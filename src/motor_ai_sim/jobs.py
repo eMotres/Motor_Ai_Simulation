@@ -72,6 +72,15 @@ first time two users ran anything.  So admission is **per context**: a call that
 is already inside an admitted job runs inline.  :data:`_IN_JOB` is that flag,
 and a ContextVar for the same reason everything else here is one.
 
+A RUN ID ALONE DOES NOT NAME A RUN
+----------------------------------
+The Simulate page numbers its runs 1, 2, 3 ... in every browser and sends the
+number as ``run_id``, so two accounts are regularly at the same number.  An id
+therefore always means "the run of the account that asks": inside a job it is
+that job (:data:`_JOB`), in a request the caller's own run, and only then
+somebody else's (an admin's view).  Stop, the slot of a running job, the record
+and the machine a run is for all go by that rule.
+
 WHAT DOES NOT CHANGE FOR THE SINGLE USER
 -----------------------------------------
 With ``WORKSPACES_ROOT`` unset (this workstation) the per-user fairness rule is
@@ -96,9 +105,10 @@ import dataclasses
 from dataclasses import asdict, dataclass, field
 from enum import IntEnum
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterator, List, Optional
+from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
 from motor_ai_sim import workspace as _WSP
+from motor_ai_sim.json_store import atomic_write_text
 
 log = logging.getLogger(__name__)
 
@@ -111,7 +121,7 @@ __all__ = [
     "recover_stale_records", "live_targets", "schedule", "server_load", "recent_failures",
     "current_owner", "current_role", "priority_for",
     "new_run_id", "async_mode", "store_path",
-    "HANDLERS", "register_handler", "register_cancel_hook",
+    "HANDLERS", "register_handler", "register_cancel_hook", "register_not_started_hook",
     "ENV_WORKERS", "ENV_ASYNC", "ENV_PER_USER", "ENV_FIELD_LIMIT",
 ]
 
@@ -134,6 +144,11 @@ ENV_FIELD_LIMIT = "SB_FIELD_MAX_CONCURRENT"
 JOBS_FILE = ".jobs.json"
 #: How many finished records one workspace keeps on disk.
 KEEP_RECORDS = 60
+#: How many records this process keeps in memory.  Only a run that is OVER is ever dropped.
+KEEP_IN_MEMORY = 512
+#: A Stop also holds for a run of the same account and id that arrives after it: the request it overtook, or the next step of
+#: the run that was stopped.  After this many seconds such an arrival is a new run (another browser at the same number).
+STOP_HOLDS_S = 600.0
 
 
 class Priority(IntEnum):
@@ -202,10 +217,12 @@ class JobAccepted(Exception):
     def __init__(self, record: "JobRecord") -> None:
         super().__init__(record.run_id)
         self.record = record
+        #: The place at the moment it was accepted (a worker may start it before the answer is written).
+        self.position = record.position
 
     def payload(self) -> Dict[str, Any]:
         return {"queued": True, "run_id": self.record.run_id,
-                "position": self.record.position,
+                "position": self.position,
                 "kind": self.record.kind,
                 "poll": "/api/jobs/%s" % self.record.run_id}
 
@@ -439,11 +456,15 @@ def _region_router(rec: "JobRecord") -> bool:
 #: Called with a fresh record of a kind that has a handler (after the owner's own nodes were offered it); True = it was sent
 #: to the peer region (``regions/foreign.py``).  Replaceable by a test.
 REGION_ROUTER: "Optional[Callable[[JobRecord], bool]]" = _region_router
-#: ``kind`` -> ``hook(run_id)``, called when a RUNNING job of that kind is
-#: cancelled.  The optimizer's subprocess killer and static3d's cancel flag hang
-#: here, so ``POST /api/jobs/{run_id}/cancel`` reaches them without this module
-#: importing a single route.
+#: ``kind`` -> ``hook(run_id)``, called ONCE when a RUNNING job of that kind is
+#: cancelled, in the workspace of that job.  The optimizer's subprocess killer and
+#: static3d's cancel flag hang here (``campaign_hooks``), so
+#: ``POST /api/jobs/{run_id}/cancel`` reaches them without this module importing a
+#: single route.
 _CANCEL_HOOKS: "Dict[str, Callable[[str], None]]" = {}
+#: ``kind`` -> ``hook(run_id, reason)``: a BACKGROUND job (:func:`admit`) ended before its work began - stopped while it
+#: waited, or refused by the queue.  Its route has answered "started" long ago, so somebody has to say that nothing runs.
+_NOT_STARTED_HOOKS: "Dict[str, Callable[[str, str], None]]" = {}
 
 
 #: Set by ``POST /api/worker/drain`` (deploy stage 2): no NEW job is admitted; queued and running ones finish.
@@ -478,6 +499,22 @@ def register_handler(kind: str, fn: Callable[[Dict[str, Any]], Any]) -> None:
 
 def register_cancel_hook(kind: str, fn: Callable[[str], None]) -> None:
     _CANCEL_HOOKS[str(kind)] = fn
+
+
+def register_not_started_hook(kind: str, fn: Callable[[str, str], None]) -> None:
+    _NOT_STARTED_HOOKS[str(kind)] = fn
+
+
+def _tell_not_started(kind: str, run_id: str, exc: BaseException) -> None:
+    hook = _NOT_STARTED_HOOKS.get(str(kind))
+    if hook is None:
+        return
+    why = ("stopped before it started" if isinstance(exc, JobCancelled)
+           else str(getattr(exc, "detail", "") or exc) or type(exc).__name__)
+    try:
+        hook(str(run_id or ""), why)
+    except Exception as err:                            # noqa: BLE001
+        log.warning("%s %s never started, and its page could not be told: %s", kind, run_id, err)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -547,9 +584,21 @@ _IN_JOB: "ContextVar[Optional[str]]" = ContextVar("motor_ai_sim_in_job",
                                                   default=None)
 
 
+#: The RECORD of that job.  Its run id alone would not do: another account may be
+#: at the same number (see the module docstring).
+_JOB: "ContextVar[Optional[JobRecord]]" = ContextVar("motor_ai_sim_job_record",
+                                                     default=None)
+
+
 def current_run_id() -> Optional[str]:
     """The run id of the admitted job this call is inside, if any."""
     return _IN_JOB.get()
+
+
+def _asking_owner() -> str:
+    """The account a bare run id is about in this call: the job's own inside a job, else the caller's."""
+    rec = _JOB.get()
+    return str(rec.owner) if rec is not None else current_owner()
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -605,10 +654,21 @@ class InProcessQueue(JobQueue):
         self._per_user = per_user
         self._persist = bool(persist)
         self._waiting: "List[_Waiter]" = []
-        self._running: "Dict[str, JobRecord]" = {}
-        self._records: "OrderedDict[str, JobRecord]" = OrderedDict()
+        #: Both by ARRIVAL NUMBER (``seq``), never by run id: two accounts may use the same id at the same moment, and a
+        #: map by id made the second hide the first (its slot, its record, its Stop).
+        self._running: "Dict[int, JobRecord]" = {}
+        self._records: "OrderedDict[int, JobRecord]" = OrderedDict()
         self._served: "Dict[str, int]" = {}
-        self._cancelled: "OrderedDict[str, float]" = OrderedDict()
+        #: ``(owner, run id)`` -> when Stop was pressed.  ``("", id)`` = an internal stop that names no account.
+        self._cancelled: "OrderedDict[Tuple[str, str], float]" = OrderedDict()
+        #: The live jobs whose cancel hook has run.
+        self._hooked: "set" = set()
+        #: seq -> the workspace of a live job, held (``WorkspaceState.hold``) so that its memory is not evicted under the work.
+        self._spaces: "Dict[int, Any]" = {}
+        #: ws_id -> the rows an earlier process of this server left in the file.
+        self._left: "Dict[str, List[Dict[str, Any]]]" = {}
+        #: One writer of record files at a time.  Taken BEFORE ``_cv``, never inside it.
+        self._file_lock = threading.Lock()
         self._seq = 0
         self._threads: "List[threading.Thread]" = []
         self._stop = threading.Event()
@@ -694,12 +754,16 @@ class InProcessQueue(JobQueue):
         rec.state = JobState.RUNNING
         rec.started_at = time.time()
         rec.position = 0
-        self._running[rec.run_id] = rec
+        self._running[rec.seq] = rec
         self._served[rec.ws_id] = self._served.get(rec.ws_id, 0) + 1
         self._positions_locked()
 
     def _finish_locked(self, rec: JobRecord, state: str, error: str = "") -> None:
-        self._running.pop(rec.run_id, None)
+        self._running.pop(rec.seq, None)
+        self._hooked.discard(rec.seq)
+        space = self._spaces.pop(rec.seq, None)
+        if space is not None:
+            space.state.let_go()
         rec.state = state
         rec.error = str(error or "")[:400]
         rec.finished_at = time.time()
@@ -707,11 +771,45 @@ class InProcessQueue(JobQueue):
         self._positions_locked()
 
     # ── records ──────────────────────────────────────────────────────────────
+    @staticmethod
+    def _over(rec: JobRecord) -> bool:
+        return rec.state not in (JobState.QUEUED, JobState.RUNNING)
+
     def _remember(self, rec: JobRecord) -> None:
-        self._records[rec.run_id] = rec
-        self._records.move_to_end(rec.run_id)
-        while len(self._records) > 512:
-            self._records.popitem(last=False)
+        """Keep the record.  What is dropped for it is OVER: an earlier run of the same account and id, or the oldest of a
+        full table.  A live record is never dropped - its Stop, its progress and its machine are looked up here."""
+        for seq, old in list(self._records.items()):
+            if self._over(old) and old.run_id == rec.run_id and old.owner == rec.owner and old.ws_id == rec.ws_id:
+                self._records.pop(seq, None)
+        self._records[rec.seq] = rec
+        surplus = len(self._records) - KEEP_IN_MEMORY
+        if surplus > 0:
+            for seq in [s for s, r in self._records.items() if self._over(r)][:surplus]:
+                self._records.pop(seq, None)
+
+    def _named(self, run_id: str) -> "List[JobRecord]":
+        """Every record with this run id, newest first."""
+        return [r for r in reversed(self._records.values()) if r.run_id == run_id]
+
+    def _meant(self, run_id: str, who: str) -> Optional[JobRecord]:
+        """The run this id means to ``who``: the own one first, then a live one, then the newest."""
+        same = self._named(run_id)
+        return min(same, key=lambda r: (str(r.owner) != who, self._over(r))) if same else None
+
+    def _stopped(self, rec: JobRecord) -> bool:
+        return ((str(rec.owner), rec.run_id) in self._cancelled
+                or ("", rec.run_id) in self._cancelled)
+
+    def _drop_old_stop(self, rec: JobRecord) -> None:
+        """A new run is not stopped by the Stop of a run that is long over (``STOP_HOLDS_S``)."""
+        now = time.time()
+        for key in ((str(rec.owner), rec.run_id), ("", rec.run_id)):
+            at = self._cancelled.get(key)
+            if at is None or now - at <= STOP_HOLDS_S:
+                continue
+            if any(not self._over(r) and (not key[0] or str(r.owner) == key[0]) for r in self._named(rec.run_id)):
+                continue                                # it is still stopping: the mark is its own
+            self._cancelled.pop(key, None)
 
     # ── submit ───────────────────────────────────────────────────────────────
     def submit(self, record: JobRecord,
@@ -724,11 +822,14 @@ class InProcessQueue(JobQueue):
         _admission_guard()
 
         w = _Waiter(record, work)
+        accepted: Optional[JobAccepted] = None
+        space = None
         try:
             # Remembered HERE, on the submitter's thread, because this is the
             # last moment the workspace is certainly resolvable: ``_save`` may
             # run on a worker thread whose context is empty.
-            self._roots[record.ws_id] = str(_WSP.workspace().root)
+            space = _WSP.workspace()
+            self._roots[record.ws_id] = str(space.root)
         except Exception:                               # noqa: BLE001
             pass
         with self._cv:
@@ -736,8 +837,12 @@ class InProcessQueue(JobQueue):
             record.seq = self._seq
             record.queued_at = record.queued_at or time.time()
             record.state = JobState.QUEUED
+            self._drop_old_stop(record)
             self._waiting.append(w)
             self._remember(record)
+            if space is not None:
+                self._spaces[record.seq] = space
+                space.state.hold()
             self._positions_locked()
             if not block:
                 # The parked job must be run in the SUBMITTER's workspace and
@@ -755,16 +860,25 @@ class InProcessQueue(JobQueue):
                 # ``workspace.WorkspaceThreadPoolExecutor``: one fresh copy per
                 # job, never one context shared by two.
                 w.ctx = contextvars.copy_context()
-                self._ensure_workers()
-                self._cv.notify_all()
                 accepted = JobAccepted(record)
-                self._save(record.ws_id)
-                raise accepted
+                self._ensure_workers()
             self._cv.notify_all()
+        if accepted is not None:
+            self._save(record.ws_id)                    # not under ``_cv``: see ``_file_lock``
+            raise accepted
 
         # Blocking mode: this thread IS the worker.  Wait for our turn.
         try:
             self._await_turn(w)
+        except JobCancelled:
+            raise
+        except BaseException as exc:                    # noqa: BLE001
+            with self._cv:                              # a caller that leaves takes its place in the queue with it
+                if w in self._waiting:
+                    self._waiting.remove(w)
+                self._finish_locked(record, JobState.FAILED, repr(exc))
+                self._cv.notify_all()
+            raise
         finally:
             self._save(record.ws_id)
         if work is None:
@@ -774,7 +888,7 @@ class InProcessQueue(JobQueue):
     def _await_turn(self, w: _Waiter) -> None:
         with self._cv:
             while True:
-                if w.record.run_id in self._cancelled:
+                if self._stopped(w.record):
                     self._finish_locked(w.record, JobState.CANCELLED)
                     try:
                         self._waiting.remove(w)
@@ -841,8 +955,7 @@ class InProcessQueue(JobQueue):
             raise
         else:
             with self._cv:
-                state = (JobState.CANCELLED if rec.run_id in self._cancelled
-                         else JobState.DONE)
+                state = JobState.CANCELLED if self._stopped(rec) else JobState.DONE
                 self._finish_locked(rec, state)
                 self._cv.notify_all()
             self._save(rec.ws_id)
@@ -894,11 +1007,17 @@ class InProcessQueue(JobQueue):
         self._save(record.ws_id)
 
     def status(self, run_id: str) -> Optional[JobRecord]:
+        rid = str(run_id)
+        inside = _JOB.get()
+        if inside is not None and inside.run_id == rid:
+            return inside
+        who = _asking_owner()
         with self._cv:
-            rec = self._records.get(str(run_id))
-            if rec is not None:
-                return rec
-        return self._load_one(str(run_id))
+            rec = self._meant(rid, who)
+        if rec is not None and str(rec.owner) == who:
+            return rec
+        # Not one of the caller's in memory: his own earlier run on disk still comes before somebody else's.
+        return self._load_one(rid) or rec
 
     def result(self, run_id: str) -> Any:
         """The answer of a finished 202-mode job, if this process still holds it."""
@@ -913,40 +1032,76 @@ class InProcessQueue(JobQueue):
         rid = str(run_id or "")
         if not rid:
             return {"cancelled": False, "run_id": "", "found": False}
-        rec = self.status(rid)
-        if rec is not None and not is_admin and requester:
-            if str(rec.owner) != str(requester):
-                raise NotOwner(rid)
+        inside = _JOB.get()
+        # From INSIDE a job (the coupled loop and the transient it drives) and from its own cancel hook the id means that job.
+        who = (str(inside.owner) if inside is not None and (inside.run_id == rid or not requester)
+               else str(requester or ""))
+        old: Optional[JobRecord] = None
         with self._cv:
-            self._cancelled[rid] = time.time()
+            same = self._named(rid)
+            hit = [r for r in same if who and str(r.owner) == who]
+            if not hit and (is_admin or not requester):
+                hit = [r for r in same if not self._over(r)] or same[:1]
+        if not hit:
+            old = self._load_one(rid)                   # an earlier run, in the caller's own file
+            if old is not None and (is_admin or not requester or str(old.owner) == who):
+                hit = [old]
+        foreign = not hit and (bool(same) or old is not None)
+        with self._cv:
+            # Also when nothing is known by this id: the Stop may have overtaken the request it is meant for.
+            now = time.time()
+            for owner in ({str(r.owner) for r in hit} or {who}):
+                self._cancelled[(owner, rid)] = now
+                self._cancelled.move_to_end((owner, rid))
             while len(self._cancelled) > 256:
                 self._cancelled.popitem(last=False)
-            waiting = [w for w in self._waiting if w.record.run_id == rid]
-            for w in waiting:
+            for w in [w for w in self._waiting if any(w.record is r for r in hit)]:
                 self._waiting.remove(w)
                 self._finish_locked(w.record, JobState.CANCELLED)
+            hooks = [(r, self._spaces.get(r.seq)) for r in hit
+                     if r.state == JobState.RUNNING and r.kind in _CANCEL_HOOKS and r.seq not in self._hooked]
+            # Marked BEFORE they are called: a hook that stops the run through this very function (the transient's does) must
+            # not call itself again.  Until 2026-12-24 every Stop of a running transient recursed to the interpreter's limit.
+            self._hooked.update(r.seq for r, _space in hooks)
             self._cv.notify_all()
-        if rec is not None and rec.state == JobState.RUNNING:
-            hook = _CANCEL_HOOKS.get(rec.kind)
-            if hook is not None:
-                try:
-                    hook(rid)
-                except Exception as exc:                # noqa: BLE001
-                    log.warning("cancel hook for %s failed: %s", rec.kind, exc)
-        if rec is not None:
-            self._save(rec.ws_id)
-        return {"cancelled": True, "run_id": rid, "found": rec is not None}
+        if foreign:
+            raise NotOwner(rid)
+        for r, space in hooks:
+            which = _JOB.set(r)                         # in the hook this id is THIS record, whoever pressed Stop
+            try:
+                with _WSP.use_workspace(space) if space is not None else _nullctx():
+                    _CANCEL_HOOKS[r.kind](rid)
+            except Exception as exc:                    # noqa: BLE001
+                log.warning("cancel hook for %s failed: %s", r.kind, exc)
+            finally:
+                _JOB.reset(which)
+        for ws_id in {r.ws_id for r in hit if r.seq}:
+            self._save(ws_id)
+        return {"cancelled": True, "run_id": rid, "found": bool(hit)}
 
     def is_cancelled(self, run_id: str) -> bool:
-        if not run_id:
+        rid = str(run_id or "")
+        if not rid:
             return False
         with self._cv:
-            return str(run_id) in self._cancelled
+            if not self._cancelled:
+                return False
+            names = {owner for owner, r in self._cancelled if r == rid}
+        if not names:
+            return False
+        who = _asking_owner()
+        if who in names or "" in names:
+            return True
+        # Another account stopped ITS run with this id.  That is an answer only for a caller that has no such run itself (a solver
+        # thread that carries no identity): better one stop too many there than a Stop that nobody hears.
+        with self._cv:
+            return not any(str(r.owner) == who for r in self._named(rid))
 
     def clear_cancelled(self, run_id: str = "") -> None:
         with self._cv:
             if run_id:
-                self._cancelled.pop(str(run_id), None)
+                for key in [k for k in self._cancelled if k[1] == str(run_id)]:
+                    self._cancelled.pop(key, None)
             else:
                 self._cancelled.clear()
 
@@ -954,22 +1109,23 @@ class InProcessQueue(JobQueue):
                        is_admin: bool = False) -> List[JobRecord]:
         with self._cv:
             live = list(self._records.values())
-        seen = {r.run_id for r in live}
+        seen = {(str(r.owner), r.run_id) for r in live}
         for r in self._load_all():
-            if r.run_id not in seen:
+            if (str(r.owner), r.run_id) not in seen:
                 live.append(r)
-                seen.add(r.run_id)
+                seen.add((str(r.owner), r.run_id))
         if not is_admin:
             live = [r for r in live if str(r.owner) == str(owner)]
         live.sort(key=lambda r: (r.queued_at, r.seq), reverse=True)
         return live[:max(1, int(limit))]
 
     def live_records(self) -> "List[JobRecord]":
-        """Copies of every RUNNING and QUEUED record of this process (all workspaces), running first."""
+        """Copies of every RUNNING and QUEUED record of this process (all workspaces), running first.  With their ``seq``: it
+        is what tells two runs at the same number apart (:func:`schedule`)."""
         with self._cv:
             running = sorted(self._running.values(), key=lambda r: r.started_at)
             waiting = [w.record for w in sorted(self._waiting, key=self._order_key)]
-            return [JobRecord(**{k: v for k, v in asdict(r).items() if k != "seq"}) for r in running + waiting]
+            return [JobRecord(**asdict(r)) for r in running + waiting]
 
     def failed_records(self, since: float) -> "List[JobRecord]":
         """Copies of the FAILED records of this process that ended after ``since`` (epoch seconds), newest first."""
@@ -982,13 +1138,14 @@ class InProcessQueue(JobQueue):
         """Everything :func:`job_eta.simulate` needs to replay this scheduler, as plain data (no ids leave the process).
 
         ``runs`` are the RUNNING and QUEUED records of every workspace (``ws`` is the workspace id, used only to count the
-        accounts); ``env`` is the scheduler's own knobs and the per-workspace START counters of rule 3.
+        accounts; ``owner`` finds the run's own progress bar); ``env`` is the scheduler's own knobs and the per-workspace START
+        counters of rule 3.
         """
         with self._cv:
-            runs = [{"run_id": r.run_id, "state": "running", "priority": int(r.priority), "ws": r.ws_id, "seq": r.seq,
+            runs = [{"run_id": r.run_id, "owner": r.owner, "state": "running", "priority": int(r.priority), "ws": r.ws_id, "seq": r.seq,
                      "kind": r.kind, "started_at": r.started_at, "queued_at": r.queued_at}
                     for r in sorted(self._running.values(), key=lambda x: x.started_at)]
-            runs += [{"run_id": w.record.run_id, "state": "queued", "priority": int(w.record.priority), "ws": w.record.ws_id,
+            runs += [{"run_id": w.record.run_id, "owner": w.record.owner, "state": "queued", "priority": int(w.record.priority), "ws": w.record.ws_id,
                       "seq": w.record.seq, "kind": w.record.kind, "started_at": 0.0, "queued_at": w.record.queued_at}
                      for w in sorted(self._waiting, key=self._order_key)]
             env = {"workers": self.workers, "field_limit": self.field_limit, "per_user": self.per_user,
@@ -1013,25 +1170,41 @@ class InProcessQueue(JobQueue):
         Why bother: a restart during a four-hour campaign otherwise leaves the
         user with a panel that says nothing ever ran.  The file is the answer to
         "what was this server doing when it went down", and it is small — sixty
-        records of a dozen scalars.
+        records of a dozen scalars.  So the rows an earlier process left are KEPT
+        (:meth:`_left_rows`): the first job after a restart used to replace the file
+        that says which campaign the restart cut off.
+
+        Never raises: a slot must be released whatever the disk says.
         """
         if not self._persist:
             return
-        with self._cv:
-            # ``target_named`` is a property of the LIVE record (coil_build reads it inside the running job): it is not written, so a rollback to code
-            # that does not know the field still reads every row (review of #1149)
-            rows = [{k: v for k, v in r.to_json().items() if k != "target_named"} for r in self._records.values()
-                    if r.ws_id == ws_id][-KEEP_RECORDS:]
-            root = self._roots.get(ws_id)
-        try:
-            p = (Path(root) / JOBS_FILE) if root else store_path()
-            p.parent.mkdir(parents=True, exist_ok=True)
-            tmp = p.with_name(p.name + ".tmp-%d" % os.getpid())
-            tmp.write_text(json.dumps({"jobs": rows}, indent=1),
-                           encoding="utf-8")
-            os.replace(str(tmp), str(p))
-        except OSError as exc:                          # noqa: BLE001
-            log.debug("job records not persisted: %s", exc)
+        # One writer at a time, and the rows are taken inside: two jobs that end together must not write the older list last.
+        with self._file_lock:
+            try:
+                with self._cv:
+                    # ``target_named`` is a property of the LIVE record (coil_build reads it inside the running job): it is not written, so a rollback to code
+                    # that does not know the field still reads every row (review of #1149)
+                    rows = [{k: v for k, v in r.to_json().items() if k != "target_named"} for r in self._records.values()
+                            if r.ws_id == ws_id]
+                    root = self._roots.get(ws_id)
+                p = (Path(root) / JOBS_FILE) if root else store_path()
+                here = {(str(r.get("owner")), r.get("run_id")) for r in rows}
+                left = [r for r in self._left_rows(ws_id, p) if (str(r.get("owner")), r.get("run_id")) not in here]
+                atomic_write_text(p, json.dumps({"jobs": (left + rows)[-KEEP_RECORDS:]}, indent=1))
+            except Exception as exc:                    # noqa: BLE001
+                log.warning("the job records of workspace %s are not written: %s", ws_id, exc)
+
+    def _left_rows(self, ws_id: str, p: Path) -> List[Dict[str, Any]]:
+        """What the file held when this process first wrote it: runs of an earlier one, so none of them is running now."""
+        rows = self._left.get(ws_id)
+        if rows is None:
+            rows = []
+            for row in _rows_of(p):
+                if row.get("state") in (JobState.RUNNING, JobState.QUEUED):
+                    row = {**row, "state": JobState.INTERRUPTED, "position": 0}
+                rows.append(row)
+            self._left[ws_id] = rows
+        return rows
 
     def _load_all(self) -> List[JobRecord]:
         """The records on disk for the workspace of THIS call.
@@ -1040,14 +1213,9 @@ class InProcessQueue(JobQueue):
         ``interrupted``: nobody knows how it ended, and the one answer that is
         certainly wrong is "still running".
         """
-        try:
-            raw = json.loads(store_path().read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return []
         out: List[JobRecord] = []
-        for row in (raw or {}).get("jobs") or []:
+        for row in _rows_of(store_path()):
             try:
-                row = dict(row)
                 row.pop("seq", None)
                 known = {f.name for f in dataclasses.fields(JobRecord)}
                 rec = JobRecord(**{k: v for k, v in row.items() if k in known})      # a row written by newer code keeps loading
@@ -1063,6 +1231,16 @@ class InProcessQueue(JobQueue):
             if r.run_id == run_id:
                 return r
         return None
+
+
+def _rows_of(path: Path) -> List[Dict[str, Any]]:
+    """The rows of one record file, each a dict of its own; ``[]`` for a file that is missing or is not one."""
+    try:
+        raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    rows = raw.get("jobs") if isinstance(raw, dict) else None
+    return [dict(r) for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
 
 
 class RedisQueue(JobQueue):
@@ -1172,11 +1350,13 @@ def _job_context(rec: JobRecord) -> Iterator[JobRecord]:
     from motor_ai_sim import progress as _prog
 
     token = _IN_JOB.set(rec.run_id)
+    which = _JOB.set(rec)
     try:
         with _prog.use_run(rec.run_id, route=rec.kind, owner=rec.owner,
                            ws_id=rec.ws_id):
             yield rec
     finally:
+        _JOB.reset(which)
         _IN_JOB.reset(token)
 
 
@@ -1236,14 +1416,22 @@ def admit(kind: str, *, priority: Priority = Priority.DUTY, run_id: str = "",
     already owns its own lifecycle (``static3d._solve_worker``, the optimizer's
     campaign threads).  BLOCKING ONLY, by construction: there is no body to hand
     a worker.  Re-entrant, like everything here.
+
+    A job that never gets to its work (stopped while it waited, or refused: the
+    worker is being updated) raises here, in a thread nobody listens to; the
+    kind's not-started hook tells the page that shows it as started.
     """
     if current_run_id() is not None:
         yield None
         return
-    require_solve_allowed()
-    rec = make_record(kind, priority=priority, run_id=run_id, body=body, target=target)
-    q = queue()
-    q.submit(rec, None, block=True)          # returns once admitted
+    try:
+        require_solve_allowed()
+        rec = make_record(kind, priority=priority, run_id=run_id, body=body, target=target)
+        q = queue()
+        q.submit(rec, None, block=True)      # returns once admitted
+    except BaseException as exc:                        # noqa: BLE001
+        _tell_not_started(kind, run_id, exc)
+        raise
     try:
         with _job_context(rec):
             yield rec
@@ -1312,9 +1500,7 @@ def recover_stale_records(root: Optional[Path] = None, before: Optional[float] =
                 changed += 1
         if changed:
             try:
-                tmp = f.with_name(f.name + ".tmp-%d" % os.getpid())
-                tmp.write_text(json.dumps({"jobs": rows}, indent=1), encoding="utf-8")
-                os.replace(str(tmp), str(f))
+                atomic_write_text(f, json.dumps({"jobs": rows}, indent=1))
                 n += changed
             except OSError as exc:                      # noqa: BLE001
                 log.warning("could not mark stale job records in %s: %s", f, exc)
@@ -1599,18 +1785,18 @@ def _note_duration(rec: JobRecord) -> None:
     """File a DONE run's duration for the ETA statistics (``job_eta``); the run's own step count is its size class."""
     try:
         from motor_ai_sim import job_eta, progress as _prog
-        entry = _prog.registry().entry(rec.run_id)
+        entry = _prog.registry().entry(rec.run_id, owner=rec.owner)
         total = entry.snapshot().get("total") if entry is not None else None
         job_eta.note_finished(rec.kind, rec.started_at, rec.finished_at, total)
     except Exception:                                       # noqa: BLE001 - statistics must never fail a run
         log.debug("duration of %s not noted", rec.run_id, exc_info=True)
 
 
-def _progress_of(run_id: str):
+def _progress_of(run_id: str, owner: str = ""):
     """``(frac | None, total)`` of one run's live bar."""
     try:
         from motor_ai_sim import progress as _prog
-        entry = _prog.registry().entry(run_id)
+        entry = _prog.registry().entry(run_id, owner=owner)
         if entry is None:
             return None, 0
         snap = entry.snapshot()
@@ -1620,9 +1806,9 @@ def _progress_of(run_id: str):
         return None, 0
 
 
-def schedule(now: Optional[float] = None) -> Dict[str, Dict[str, Any]]:
-    """``{run_id: schedule entry}`` for every live run of this process (see :func:`job_eta.simulate`); ``{}`` when the
-    queue cannot say.  Internal: the entries are keyed by run id and must not leave the process as they are."""
+def schedule(now: Optional[float] = None) -> Dict[int, Dict[str, Any]]:
+    """``{record.seq: schedule entry}`` for every live run of this process (see :func:`job_eta.simulate`); ``{}`` when the
+    queue cannot say.  By ``seq`` and not by run id: two accounts may be at the same number."""
     getter = getattr(queue(), "schedule_inputs", None)
     if getter is None:
         return {}
@@ -1631,7 +1817,8 @@ def schedule(now: Optional[float] = None) -> Dict[str, Dict[str, Any]]:
         data = getter()
         for r in data["runs"]:
             if r["state"] == "running":
-                r["frac"], r["total"] = _progress_of(r["run_id"])
+                r["frac"], r["total"] = _progress_of(r["run_id"], str(r.get("owner") or ""))
+            r["run_id"] = r["seq"]
         return job_eta.simulate(data["runs"], data["env"], time.time() if now is None else float(now), job_eta.stats())
     except Exception:                                       # noqa: BLE001 - an estimate must never break the page
         log.debug("queue schedule not computed", exc_info=True)
@@ -1686,8 +1873,8 @@ def live_targets() -> List[Dict[str, Any]]:
             continue
         progress: Optional[float] = None
         if rec.state == JobState.RUNNING:
-            progress, _total = _progress_of(rec.run_id)
-        entry = sched.get(rec.run_id)
+            progress, _total = _progress_of(rec.run_id, rec.owner)
+        entry = sched.get(rec.seq)
         row = {"kind": rec.kind, "state": rec.state, "die": tgt["die"], "config": tgt["config"],
                "duty": tgt.get("duty", ""),
                "queued_at": rec.queued_at, "started_at": rec.started_at or None, "progress": progress,

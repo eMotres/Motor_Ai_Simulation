@@ -307,6 +307,10 @@ class _BoundedList(list):
         self._name = str(name)
 
 
+#: Guards the counters only: a job is admitted while the state's own lock may be busy loading a store from disk.
+_HOLDS_LOCK = threading.Lock()
+
+
 @dataclass
 class WorkspaceState:
     """The per-workspace IN-MEMORY stores.
@@ -332,6 +336,16 @@ class WorkspaceState:
     #: read my pickle yet" flags.  Separate from ``slots`` only so ``evict``
     #: can reset them and the next call re-reads the disk store.
     flags: Dict[str, Any] = field(default_factory=dict)
+    #: How many queued or running jobs work with this memory (``jobs``).  While there is one, the registry does not evict it.
+    holds: int = 0
+
+    def hold(self) -> None:
+        with _HOLDS_LOCK:
+            self.holds += 1
+
+    def let_go(self) -> None:
+        with _HOLDS_LOCK:
+            self.holds = max(0, self.holds - 1)
 
     # ── stores ───────────────────────────────────────────────────────────────
     def store(self, name: str, factory: Callable[[str], Any],
@@ -664,19 +678,26 @@ _REG: "OrderedDict[tuple, Workspace]" = OrderedDict()
 _REG_LOCK = threading.Lock()
 
 
-def _reg_touch_locked(key: tuple) -> None:
-    """Mark a workspace used, and evict the oldest beyond the cap.
+def _reg_touch_locked(key: tuple) -> list:
+    """Mark a workspace used; returns the oldest beyond the cap, for :func:`_evict_dropped`.
 
-    Called with ``_REG_LOCK`` held.  The eviction is done OUTSIDE that lock's
-    critical work — ``state.evict()`` takes the workspace's own ``RLock`` and a
-    long-running solve may be holding it — so the entry is dropped from the
-    registry first and cleared afterwards.
+    Called with ``_REG_LOCK`` held, so nothing is evicted here: ``state.evict()``
+    takes the workspace's own ``RLock``, a long-running solve may be holding it,
+    and every request of the server passes this lock.
+
+    A workspace with a queued or running job is passed over, however long ago its
+    owner asked for something: its campaign keeps ``running``, ``cancel`` and the
+    points so far in that memory, so evicting it lost the run while it went on.
     """
     _REG.move_to_end(key)
-    dead = []
-    while len(_REG) > MAX_WORKSPACES:
-        _k, _ws = _REG.popitem(last=False)
-        dead.append(_ws)
+    over = len(_REG) - MAX_WORKSPACES
+    if over <= 0:
+        return []
+    idle = [k for k, w in _REG.items() if k != key and not w.state.holds]
+    return [_REG.pop(k) for k in idle[:over]]
+
+
+def _evict_dropped(dead: list) -> None:
     for _ws in dead:
         try:
             n = _ws.state.evict()
@@ -754,7 +775,8 @@ def workspace_for_identity(email: Optional[str]) -> Workspace:
             _new = False
         # Stage 3: LRU order + the registry cap.  Cheap (an OrderedDict move)
         # and done on EVERY resolution, so "recently used" means what it says.
-        _reg_touch_locked(key)
+        dead = _reg_touch_locked(key)
+    _evict_dropped(dead)
     if _new:
         ensure_layout(ws)
     return ws
@@ -1727,6 +1749,9 @@ class StateList(MutableSequence):
         return f"<StateList {self._name} -> {list(self.target)!r}>"
 
 
+_TAKEN = threading.local()
+
+
 class StateLock:
     """The module-level name of a per-workspace ``RLock``.
 
@@ -1735,9 +1760,10 @@ class StateLock:
     is an ``RLock`` and the originals were plain ``Lock``s — strictly more
     permissive, so no call site that worked can stop working.
 
-    ``__enter__`` and ``__exit__`` both resolve through :func:`state`, and the
-    workspace cannot change inside one ``with`` block: the ContextVar is set
-    once per request (or once per bound thread) and never mid-call.
+    What is released is the lock that was TAKEN, not the one the name means at
+    that moment: when the workspace is evicted inside the block (an account that
+    is erased, a full registry), the name already means a new, untaken lock, and
+    releasing that one raised in the middle of somebody's save.
     """
 
     __slots__ = ("_name",)
@@ -1749,17 +1775,29 @@ class StateLock:
     def target(self) -> "threading.RLock":
         return state().store(self._name, lambda _ws: threading.RLock())
 
+    def _taken(self) -> list:
+        """The locks THIS thread holds under this name, the newest last."""
+        by_name = getattr(_TAKEN, "by_name", None)
+        if by_name is None:
+            by_name = _TAKEN.by_name = {}
+        return by_name.setdefault(self._name, [])
+
     def acquire(self, *a, **kw):
-        return self.target.acquire(*a, **kw)
+        lock = self.target
+        got = lock.acquire(*a, **kw)
+        if got:
+            self._taken().append(lock)
+        return got
 
     def release(self) -> None:
-        self.target.release()
+        taken = self._taken()
+        (taken.pop() if taken else self.target).release()
 
     def __enter__(self):
-        return self.target.__enter__()
+        return self.acquire()
 
     def __exit__(self, *exc):
-        return self.target.__exit__(*exc)
+        self.release()
 
     def __repr__(self) -> str:                                  # pragma: no cover
         return f"<StateLock {self._name}>"

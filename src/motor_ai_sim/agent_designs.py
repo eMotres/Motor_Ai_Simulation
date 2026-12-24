@@ -1282,7 +1282,7 @@ def get_job(p: Principal, job_id: str) -> Dict[str, Any]:
     pub = rec.public()
     out["elapsed_s"] = pub.get("elapsed_s")
     out["waited_s"] = pub.get("waited_s")
-    e = _prog.registry().entry(rec.run_id)
+    e = _prog.registry().entry(rec.run_id, owner=rec.owner)
     if e is not None:
         snap = e.snapshot() or {}
         tot = snap.get("total") or 0

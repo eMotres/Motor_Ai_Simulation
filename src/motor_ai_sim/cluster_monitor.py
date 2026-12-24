@@ -583,7 +583,7 @@ def jobs_view(local: bool = False) -> Dict[str, Any]:
                "position": it.get("position"), "elapsed_s": it.get("elapsed_s"),
                "waited_s": it.get("waited_s"),
                "agent": (agent or {}).get("client_name") if agent else None}
-        e = _P.registry().entry(str(it.get("run_id") or ""))
+        e = _P.registry().entry(str(it.get("run_id") or ""), owner=str(it.get("owner") or ""))
         if e is not None:
             p = e.snapshot()
             row["eta_s"] = p.get("eta_s")
@@ -591,7 +591,7 @@ def jobs_view(local: bool = False) -> Dict[str, Any]:
             row["phase"] = redact(str(p.get("phase") or ""))
         try:
             from motor_ai_sim import job_usage as _U
-            lv = _U.live(str(it.get("run_id") or ""))
+            lv = _U.live(str(it.get("run_id") or ""), str(it.get("owner") or ""))
             if lv:
                 row["cpu_s"] = lv["cpu_s"]
                 # current rate (cores in use right now) and current RSS --

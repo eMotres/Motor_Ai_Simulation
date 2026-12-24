@@ -512,6 +512,63 @@ def test_the_registry_is_an_lru_with_a_cap(tmp_path, monkeypatch):
         W._REG.clear()
 
 
+def test_the_cap_never_takes_the_memory_of_a_running_job(tmp_path, monkeypatch):
+    """A campaign keeps "running", "cancel" and its points so far in that memory.  Its owner may ask for nothing for hours
+    while 32 other people do: his campaign was evicted under the running work, its page said "no campaign", and a second
+    one could be started beside it."""
+    from motor_ai_sim import jobs as J
+    from motor_ai_sim.routes import optimization as O
+    monkeypatch.setenv("WORKSPACES_ROOT", str(tmp_path / "works"))
+    monkeypatch.setattr(W, "MAX_WORKSPACES", 4)
+    monkeypatch.delenv(J.ENV_ASYNC, raising=False)
+    J.reset_queue(J.InProcessQueue(workers=2))
+    W._REG.clear()
+    inside, go = threading.Event(), threading.Event()
+
+    def campaign():
+        with W.use_workspace(W.workspace_for_identity("user0@example.com")):
+            O._refine_state.update(running=True, done=7)
+            J.run_job("optimizer.refine", lambda: (inside.set(), go.wait(20)), run_id="camp")
+
+    t = threading.Thread(target=campaign, daemon=True)
+    t.start()
+    try:
+        assert inside.wait(5)
+        for i in range(1, 9):
+            W.workspace_for_identity(f"user{i}@example.com")
+        with W.use_workspace(W.workspace_for_identity("user0@example.com")):
+            assert O._refine_state["running"] is True and O._refine_state["done"] == 7
+        assert W.registry_size() <= 5
+        go.set()
+        t.join(5)
+        for i in range(1, 9):
+            W.workspace_for_identity(f"user{i}@example.com")
+        assert W.registry_size() <= 4, "a finished job still holds the memory"
+    finally:
+        go.set()
+        W._REG.clear()
+        J.reset_queue(J.InProcessQueue(workers=2))
+
+
+def test_a_lock_taken_before_an_eviction_is_the_one_released(tmp_path, monkeypatch):
+    """An account is erased, or the registry is full, while one of its requests is inside a ``with`` block."""
+    monkeypatch.setenv("WORKSPACES_ROOT", str(tmp_path / "works"))
+    lock = W.ws_lock("test.evicted_lock")
+    ws = W.workspace_for_identity("user0@example.com")
+    with W.use_workspace(ws):
+        with lock:
+            before = lock.target
+            ws.state.evict()
+        with lock:                                      # re-entrant, and free again
+            with lock:
+                pass
+        free = []
+        t = threading.Thread(target=lambda: free.append(before.acquire(timeout=1)))
+        t.start()
+        t.join(3)
+        assert free == [True], "the lock that was taken was never released"
+
+
 # ═════════════════════════════════════════════════════════════════════════════
 #  (d)  The soak — two workspaces, 200 alternating requests, memory plateaus
 # ═════════════════════════════════════════════════════════════════════════════

@@ -58,6 +58,7 @@ REVIEW_CODES = {
     "case_collision": "two names differ only by upper / lower case",
     "duplicate_link": "a project lists the same motor twice with different statuses",
     "electronics_and_catalog": "a die / configuration is both a catalog motor and an electronics production",
+    "assembly_and_catalog": "a die / configuration is both a catalog motor and an assembly production",
 }
 
 

@@ -78,6 +78,15 @@ def test_ambiguous_links_go_to_the_review_list_not_guessed(stores):
     assert idx.resolve("item", "catalog", "GONE/L1") is None                 # nothing invented for a missing motor
 
 
+@pytest.mark.parametrize("kind", ["electronics", "assembly"])
+def test_a_production_of_another_kind_under_a_motors_name_is_reviewed_by_a_known_code(stores, kind):
+    _write(stores["production_root"] / "DIE_A" / "L20" / "production.json",
+           json.dumps({"die": "DIE A", "config": "L20", "status": "active", "product_type": kind}))
+    rows = R.backfill(**stores)["review_items"]
+    assert {"code": f"{kind}_and_catalog", "where": "DIE A/L20"} in rows
+    assert {r["code"] for r in rows} <= set(R.REVIEW_CODES)                    # every code has its explanation
+
+
 def test_a_second_run_mints_nothing_and_changes_nothing(stores):
     R.backfill(**stores)
     first = json.loads(R.store_path(stores["registry"]).read_text())

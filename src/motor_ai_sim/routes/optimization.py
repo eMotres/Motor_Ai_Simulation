@@ -252,6 +252,42 @@ def _eval_cache_path() -> str:
     return os.path.abspath(os.path.join(_config_dir_o(), ".scan_cache.jsonl"))
 
 
+def _winding_beyond_label(cfg) -> Dict[str, Any]:
+    """What a solve reads from the winding block besides the connection: two coil sides per slot, a layout written by
+    hand, the split into two three-phase sets.  Empty for an automatic single-layer three-phase winding, so the print of
+    such a machine is the one its stored sweeps carry."""
+    from motor_ai_sim.simulation.geometry_2d import build_winding_layout
+    w, g = dict(cfg.get("winding") or {}), dict(cfg.get("geometry") or {})
+    out: Dict[str, Any] = {}
+    layers = int(float(w.get("layers") or 1))
+    if layers != 1:
+        out["layers"] = layers
+    raw = str(w.get("layout") or "").strip()
+    if raw:
+        seg = float(g.get("num_seg") or 0)
+        slots = int(g.get("num_slots") or round(seg * float(g.get("num_slots_per_segment") or 0)))
+        poles = int(g.get("num_poles") or round(seg * float(g.get("num_poles_per_segment") or 0)))
+        if slots <= 0 or poles <= 0:
+            out["layout"] = raw
+        else:
+            used, auto = (build_winding_layout(slots, poles // 2, single_layer=layers == 1, layout_str=s)
+                          for s in (raw, None))
+            if used != auto:                     # an explicit copy of the automatic winding is the automatic winding
+                out["layout"] = "|".join(p if d > 0 else p.lower() for p, d in used)
+    if int(float(w.get("phases") or 3)) == 6:
+        out.update(phases=6, set1_paths=str(w.get("set1_paths") or ""),
+                   set_neutrals=str(w.get("set_neutrals") or "isolated"))
+    return out
+
+
+def _parts_not_included() -> Dict[str, str]:
+    """The parts of the machine that are not simply "included": an excluded part is solved as air, a reference part (the
+    customer's) leaves the mass.  Empty for an ordinary machine."""
+    from motor_ai_sim import part_states as _ps
+    return {k: v for k, v in _ps.config_part_states().items()
+            if v != _ps.INCLUDED and k not in _ps.ALWAYS_INCLUDED_PARTS}
+
+
 def _config_fingerprint(exclude_geo_keys=()) -> str:
     """Hash the physics config a FEM eval depends on (geometry baseline, winding,
     materials, magnet, rpm) so a Geometry / Materials / speed edit invalidates the
@@ -284,7 +320,9 @@ def _config_fingerprint(exclude_geo_keys=()) -> str:
             "star_delta": _effective_star_delta(None),
             "strand_bonding": _effective_bonding(None) or "auto",
         }
-        wind_res = {"connection": str(_conn or ""), "n_parallel": int(_npar or 1)}
+        wind_res = {"connection": str(_conn or ""), "n_parallel": int(_npar or 1),
+                    **_winding_beyond_label(cfg)}
+        _parts = _parts_not_included()
         # SWEPT KEYS ARE NOT THE MACHINE.  A sweep over magnet_height sets
         # magnet_height on every point; the base value in the config is not
         # part of anything the sweep measured.  With it in the hash, "sweep
@@ -303,7 +341,8 @@ def _config_fingerprint(exclude_geo_keys=()) -> str:
                 # into every solve — without this block a Mesh-tab edit (e.g. a
                 # per-component size) left .scan_cache.jsonl valid and re-sweeps
                 # served stale-mesh results instantly and silently.
-                "mesh": cfg.get("mesh")}
+                "mesh": cfg.get("mesh"),
+                **({"parts": _parts} if _parts else {})}
         return hashlib.md5(json.dumps(phys, sort_keys=True, default=str).encode()).hexdigest()[:16]
     except Exception:  # noqa: BLE001
         return "nofp"

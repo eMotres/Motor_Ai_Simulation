@@ -32,7 +32,7 @@ def assemble(eff, profile, materials_library=None, bearings_library=None, wire_s
                     if name in d and name not in cards:
                         cards[name] = dict(category=cat, **{k: v for k, v in d[name].items() if k not in SKIP_KEYS})
     bcard = None
-    used = [v.get("card") for v in (eff.get("bearings") or {}).values() if isinstance(v, dict) and v.get("card")]
+    used = store.drawn_bearing_cards(eff)                             # the bearing the model is drawn with, not the first one written down
     blib = bearings_library or store.default_bearings_library()
     if used and os.path.exists(blib):
         for v in _yaml(blib).values():
@@ -47,7 +47,7 @@ def assemble(eff, profile, materials_library=None, bearings_library=None, wire_s
         comps, total, src = bom.sim_components_from_config(cfg_file)
     return dict(die=eff["die"], config=eff["variant"], motor_id=profile["profile"]["motor_id"], materials=profile["profile"]["materials"],
                 cad_variant=(profile["profile"].get("cad_variant") or eff.get("cad_variant") or "full"),
-                cards=cards, bearing_card=bcard, wire_stock=ws.get("wires") or [], wire_stock_date=str(ws.get("updated") or ""), winding=eff.get("winding"), sim_materials=eff.get("materials") or {},
+                cards=cards, bearing_card=bcard, bearing_card_names=used, wire_stock=ws.get("wires") or [], wire_stock_date=str(ws.get("updated") or ""), winding=eff.get("winding"), sim_materials=eff.get("materials") or {},
                 sim_components=comps, sim_total_kg=total, sim_source=src,
                 provenance=dict(store_files={k: v["sha256"][:12] for k, v in (eff.get("files") or {}).items()}))
 

@@ -156,6 +156,42 @@ def magnet_card_text(card, name):
     return "simulation magnet card %s%s" % (name, " (data at %g C)" % t if isinstance(t, (int, float)) else "")
 
 
+#: d, D, B -> the bearing of the Fusion designs of that size, for a motor that names no card
+FUSION_BEARINGS = {(8.0, 16.0, 4.0): "618/8-2Z", (55.0, 72.0, 9.0): "61811-2RZ", (35.0, 44.0, 5.0): "61707-2RS1"}
+CLOSURE = {"shields": "non-contact shields", "contact": "contact seals"}
+
+
+def bearing_identity(d, D, B, card=None, names=()):
+    """What bearing to buy: ``{name, words, closure, source, doubt}``.  The card of the motor when it has the drawn size, else the component
+    of the Fusion design of that size, else the size alone.  ``doubt`` = what does not fit together ('' = nothing)."""
+    size = "%s x %s x %s" % (_num(d), _num(D), _num(B))
+    of_design = FUSION_BEARINGS.get((round(d, 3), round(D, 3), round(B, 3)))
+    names = list(names or ())
+    fits = bool(card) and all(card.get(k) is not None and abs(float(card[k]) - v) < 1e-3 for k, v in (("d", d), ("D", D), ("B", B)))
+    doubt = []
+    if fits:
+        cat = card.get("catalog") or {}
+        name = str(cat.get("part_number") or (names[0] if names else "") or "to be specified")
+        closure = CLOSURE.get(str(card.get("seals")), "")
+        source = "card %s in bearings_library.yaml (C %.2f kN, C0 %.3f kN, grease limit %s rpm)" % (
+            name, card.get("C_kn") or 0, card.get("C0_kn") or 0, card.get("n_limit_grease_rpm") or "?")
+        words = [x for x in (size, cat.get("manufacturer"), closure) if x]
+        if of_design and of_design != name:
+            doubt.append("the Fusion design names %s, same size: confirm the seals" % of_design)
+    else:
+        name, closure, words = of_design or "to be specified", "", [size]
+        source = "Fusion component of this size (no bearing card of the motor)" if of_design else "size of the model only"
+        if card:
+            doubt.append("the motor's bearing card %s is %s x %s x %s mm, the model is drawn with %s" % (
+                (names or ["?"])[0], card.get("d"), card.get("D"), card.get("B"), size))
+        elif names:
+            doubt.append("the motor's bearing card %s is not in bearings_library.yaml" % names[0])
+    other = sorted(set(names[1:]) - set(names[:1]))
+    if other:
+        doubt.append("the second bearing of the motor is %s, the model draws both as %s" % (", ".join(other), names[0]))
+    return dict(name=name, words=", ".join(words), closure=closure, source=source, doubt="; ".join(doubt))
+
+
 def conductor_name(material):
     m = str(material or "").lower()
     return "Copper" if "copper" in m else "Aluminium" if "alumin" in m else str(material)
@@ -464,37 +500,28 @@ def build_bom(dump, inputs):
         brg = mats.get("Bearing_outer_ring", "Steel (bearing)")
         rho, rs = density_of(brg, inputs)
         v = bo["volume"] + bi["volume"] + balls["volume"]
-        card = inputs.get("bearing_card") or {}
+        d, D, B = m.p("bearing_d"), m.p("bearing_D"), m.p("bearing_B")
+        who = bearing_identity(d, D, B, inputs.get("bearing_card"), inputs.get("bearing_card_names"))
         seal = m.get("Bearing_seal")
         m.claimed.add("Bearing_seal_2")                   # the turned-over copy of the seal inside each bearing
-        if seal and occ:                                  # 61811-2RZ (CIANO28 150): shielded
-            add("bearings", "Ball bearing 61811-2RZ (55 x 72 x 9, shielded)", "purchased", nb, "pcs", "bearing steel, steel shields both sides",
-                "d %.0f x D %.0f x B %.0f mm, %d balls Ø%.3f mm" % (m.p("bearing_d"), m.p("bearing_D"), m.p("bearing_B"),
-                                                                    round(m.p("bearing_ball_count")), m.p("bearing_ball_d")),
-                (v + 2 * seal["volume"]) * rho * 1e-6, "ISO 15 series 618; Fusion component 61811-2rz",
-                "front + back copy; mass = rings + balls + two shield models (density %.0f, %s)%s; cage not modelled; grease / clearance "
-                "class: to be specified" % (rho, rs, "; rings and shields are the Fusion bodies, the balls the template spheres (Fusion draws "
-                                                   "the 22 balls as one body)" if "Bearing_outer_ring" in fus else ""),
-                tbs_text="bearing grease and internal clearance class")
-            m.claimed.add("Bearing_seal_2")
-        elif seal:                                        # 61707-2RS1 (CIANO28 85): sealed, not in the bearings library
+        if seal and occ:                                  # CIANO28 150: the closures of the model are steel shields
+            g = (v + 2 * seal["volume"]) * rho * 1e-6
+            basis = "mass = rings + balls + two shield models (density %.0f, %s)%s; cage not modelled" % (
+                rho, rs, "; rings and shields are the Fusion bodies, the balls the template spheres (Fusion draws the balls as one body)"
+                if "Bearing_outer_ring" in fus else "")
+        elif seal:                                        # CIANO28 85: rubber seals
             rho_seal = 1200.0                              # NBR seal (assumed)
-            add("bearings", "Ball bearing 61707-2RS1 (35 x 44 x 5, rubber sealed)", "purchased", nb, "pcs", "bearing steel, NBR seals both sides",
-                "d %.0f x D %.0f x B %.0f mm, %d balls Ø%.0f mm" % (m.p("bearing_d"), m.p("bearing_D"), m.p("bearing_B"),
-                                                                    round(m.p("bearing_ball_count")), m.p("bearing_ball_d")),
-                (v * rho + 2 * seal["volume"] * rho_seal) * 1e-6, "ISO 15 series 617; Fusion component w_61707-2rs1 (not in bearings_library.yaml)",
-                "front + back copy; mass = rings + balls (density %.0f, %s) + two seals (volume-equivalent model, NBR %.0f assumed); cage not "
-                "modelled; grease / clearance class: to be specified" % (rho, rs, rho_seal), tbs_text="bearing grease, clearance class, seal material")
+            g = (v * rho + 2 * seal["volume"] * rho_seal) * 1e-6
+            basis = "mass = rings + balls (density %.0f, %s) + two seals (volume-equivalent model, NBR %.0f assumed); cage not modelled" % (rho, rs, rho_seal)
         else:
-          add("bearings", "Ball bearing 618/8-2Z (SKF 618/8-2Z, shielded)", "purchased", nb, "pcs", "bearing steel, shields both sides",
-            "d %.0f x D %.0f x B %.0f mm, %d balls Ø%.0f mm" % (m.p("bearing_d"), m.p("bearing_D"), m.p("bearing_B"),
-                                                                round(m.p("bearing_ball_count")), m.p("bearing_ball_d")),
-            v * rho * 1e-6, "ISO 15 series 618; card %s in bearings_library.yaml (C %.2f kN, C0 %.3f kN, grease limit %s rpm)" % (
-                card.get("catalog", {}).get("part_number", "618/8-2Z"), card.get("C_kn", 0), card.get("C0_kn", 0),
-                card.get("n_limit_grease_rpm", "?")),
-            "front + back copy; mass from the modelled rings and balls only (shields and cage not modelled, so the real part is "
-            "about the same or slightly heavier); density %.0f (%s); grease / clearance class: to be specified" % (rho, rs),
-            tbs_text="bearing grease and internal clearance class (C3?)")
+            g = v * rho * 1e-6
+            basis = ("mass from the modelled rings and balls only (shields and cage not modelled, so the real part is about the same or slightly "
+                     "heavier); density %.0f (%s)" % (rho, rs))
+        add("bearings", "Ball bearing %s (%s)" % (who["name"], who["words"]), "purchased", nb, "pcs",
+            "bearing steel" + (", %s both sides" % who["closure"] if who["closure"] else ""),
+            "d %s x D %s x B %s mm, %d balls Ø%s mm" % (_num(d), _num(D), _num(B), round(m.p("bearing_ball_count")), _num(m.p("bearing_ball_d"))),
+            g, who["source"], "front + back copy; %s; %sgrease / clearance class: to be specified" % (basis, who["doubt"] + "; " if who["doubt"] else ""),
+            tbs_text="bearing grease and internal clearance class" + ("; " + who["doubt"] if who["doubt"] else ""))
 
     # ---- screws -------------------------------------------------------------------------------------------------
     scr_i = m.instances("Screw")

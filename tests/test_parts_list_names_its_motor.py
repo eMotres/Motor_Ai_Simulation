@@ -111,3 +111,45 @@ def test_coils_per_phase_and_the_explained_areas_are_counted():
     coils = next(e for e in d["entries"] if e["label"] == "Coils")
     coils["n_solids"] = 12
     assert "(single-layer, 4 per phase)" in lines(d)[0]["coils"]["notes"]
+
+
+CARD_50 = dict(d=50, D=65, B=7, seals="shields", C_kn=6.76, C0_kn=6.8, n_limit_grease_rpm=12000, catalog=dict(manufacturer="SKF", part_number="61810-2Z"))
+SIZE_50 = dict(bearing_d=50.0, bearing_D=65.0, bearing_B=7.0)
+
+
+def test_the_bearing_is_the_card_of_the_motor():
+    b = lines(_dump(**SIZE_50), bearing_card=CARD_50, bearing_card_names=["61810-2Z", "61810-2Z"])[0]["bearings"]
+    assert b["part"] == "Ball bearing 61810-2Z (50 x 65 x 7, SKF, non-contact shields)" and b["qty"] == 2
+    assert "card 61810-2Z in bearings_library.yaml (C 6.76 kN" in b["source"] and "618/8" not in str(b)
+
+
+@pytest.mark.parametrize("size,name", [((8.0, 16.0, 4.0), "618/8-2Z"), ((35.0, 44.0, 5.0), "61707-2RS1"), ((6.0, 13.0, 3.5), "to be specified")])
+def test_without_a_card_the_size_decides(size, name):
+    k, b = lines(_dump(**dict(zip(("bearing_d", "bearing_D", "bearing_B"), size))))
+    text = "%g x %g x %g" % size
+    assert k["bearings"]["part"] == "Ball bearing %s (%s)" % (name, text)
+    assert "d %g x D %g x B %g mm" % size in k["bearings"]["dimensions"]                                    # 3.5 mm wide is not 4 mm
+
+
+def test_what_does_not_fit_together_is_said():
+    k, b = lines(_dump(), bearing_card=CARD_50, bearing_card_names=["61810-2Z", "628/6-2Z"])
+    todo = next(t for t in b["to_be_specified"] if t.startswith("Ball bearing"))
+    assert "card 61810-2Z is 50 x 65 x 7 mm, the model is drawn with 6 x 13 x 3.5" in todo and "second bearing of the motor is 628/6-2Z" in todo
+    assert k["bearings"]["part"].startswith("Ball bearing to be specified")
+    sealed = dict(CARD_50, d=55, D=72, B=9, seals="contact", catalog=dict(manufacturer="SKF", part_number="61811-2RS1"))
+    k, b = lines(_dump(bearing_d=55.0, bearing_D=72.0, bearing_B=9.0), bearing_card=sealed, bearing_card_names=["61811-2RS1"])
+    assert k["bearings"]["part"].startswith("Ball bearing 61811-2RS1") and "Fusion design names 61811-2RZ" in k["bearings"]["notes"]
+
+
+def test_the_parts_list_takes_the_bearing_the_model_is_drawn_with(tmp_path):
+    import yaml
+    from motor_ai_sim.cad import bom_store, store
+    lib = tmp_path / "bearings_library.yaml"
+    lib.write_text(yaml.safe_dump({"bearings": {"A1": dict(CARD_50, d=1), "B1": dict(CARD_50, d=2), "CAD": dict(CARD_50, d=3)}}), encoding="utf-8")
+    eff = dict(die="D", config="L.yaml", variant="L", dies_dir=str(tmp_path), material_cards={}, materials={}, winding={}, files={},
+               bearings={"B": {"card": "B1"}, "A": {"card": "A1"}, "lubrication": "grease"})
+    asm = lambda e: bom_store.assemble(e, {"profile": {"motor_id": "x", "materials": {}}}, materials_library=str(tmp_path / "none"), bearings_library=str(lib),
+                                       wire_stock=str(tmp_path / "none"))
+    assert store.drawn_bearing_cards(eff) == ["A1", "B1"] and asm(eff)["bearing_card"]["d"] == 1             # A is drawn, whatever is written first
+    chosen = dict(eff, cad_overrides={store.BEARING_CARD_KEY: "CAD"})
+    assert store.drawn_bearing_cards(chosen) == ["CAD"] and asm(chosen)["bearing_card"]["d"] == 3 and asm(chosen)["bearing_card_names"] == ["CAD"]

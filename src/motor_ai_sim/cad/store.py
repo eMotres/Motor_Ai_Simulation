@@ -753,17 +753,22 @@ def make_profile(eff, mp, base_profile=None, fusion_values=None, stamp=None, mot
     return pj, res
 
 
+def drawn_bearing_cards(eff):
+    """Names of the bearing cards a model is drawn after: the CAD-only choice (Geometry > Full), else the simulated bearings in the order
+    A, B.  The template has one bearing type: it draws both after the first."""
+    chosen = (eff.get("cad_overrides") or {}).get(BEARING_CARD_KEY)
+    if chosen:
+        return [str(chosen)]
+    return [str(v["card"]) for _k, v in sorted((eff.get("bearings") or {}).items()) if isinstance(v, dict) and v.get("card")]
+
+
 def bearing_profile_rows(eff, params, report):
     """Stage 3: bearing_d / bearing_D / bearing_B from the bearing card of the config (bearings A; B must be the same card,
     the template has one bearing type).  Without a card in the store: the standard 618/8 dimensions, stated."""
     if "bearing_d" not in params:
         return []
-    bear = eff.get("bearings") or {}
-    cards = [str(v.get("card")) for k, v in sorted(bear.items()) if isinstance(v, dict) and v.get("card")]
+    cards = drawn_bearing_cards(eff)                           # a CAD-only choice wins: the EM friction model keeps its own
     card = cards[0] if cards else None
-    chosen = (eff.get("cad_overrides") or {}).get(BEARING_CARD_KEY)
-    if chosen:                                                 # CAD-only choice (Geometry > Full): the EM friction model keeps its own
-        card, cards = chosen, [chosen]
     data = (eff.get("bearing_cards") or {}).get(card) if card else None
     rows = []
     if data and all(data.get(k) is not None for k in BEARING_ROWS):

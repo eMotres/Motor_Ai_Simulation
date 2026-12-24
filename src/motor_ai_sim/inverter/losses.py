@@ -74,7 +74,7 @@ log = logging.getLogger(__name__)
 
 __all__ = ["ControllerRefusal", "ColdPlate", "AirForcedCooling",
            "AirStillCooling", "COOLING_MODES", "solve_controller", "limit_rows",
-           "DEFAULT_TIM_K_W", "DEFAULT_DEAD_TIME_US", "TOL_K", "E_OSS_POLICIES", "SET_SPLITS",
+           "DEFAULT_TIM_K_W", "tim_default", "DEFAULT_DEAD_TIME_US", "TOL_K", "E_OSS_POLICIES", "SET_SPLITS",
            "V_DSS_WARN_FRACTION", "POWER_DIRECTIONS"]
 
 #: Bus utilisation above this fraction of V_DSS is a DESIGN WARNING, not a
@@ -107,12 +107,27 @@ class ControllerRefusal(ValueError):
 TOL_K = 0.1
 _MAX_ITER = 80
 
-#: Thermal interface, per device [K/W].  A DEFAULT, not a measurement: a Q-DPAK
-#: top-side tab (~9 x 7 mm of cooled area) through a 100 um, 5 W/m.K gap pad is
-#: ~0.03 K/W; a phase-change film or sintered joint is several times better.
-#: It is an INPUT and it is reported, because it is comparable with R_th(j-c)
+#: Thermal interface a request does not state: an INSULATING pad between the
+#: device's tab and the plate (the tab of a top-side cooled MOSFET carries the
+#: drain).  A DEFAULT, not a measurement — 100 um at 5 W/(m.K) is the good end
+#: of what is fitted; gap fillers are often 200 to 300 um.
+TIM_PAD_M = 100e-6
+TIM_PAD_W_MK = 5.0
+
+#: The same pad on a Q-DPAK tab, per device [K/W]: 100 um / (5 W/(m.K) x
+#: 12.00 mm x 9.83 mm) = 0.17.  2026-12-24: this was 0.03, "a 9 x 7 mm tab
+#: through a 100 um, 5 W/m.K pad" — that pad on that area is 0.32, not 0.03.
+#: It is an INPUT and it is reported, because it is larger than R_th(j-c)
 #: itself (0.1 K/W) and therefore changes the answer.
-DEFAULT_TIM_K_W = 0.03
+DEFAULT_TIM_K_W = 0.17
+
+#: Below this [mm^2 K/W] an interface is a soldered or sintered metal joint:
+#: 20 um of 3 W/(m.K) grease is 7, the pad above is 20.
+TIM_METAL_JOINT_MM2K_W = 5.0
+
+#: A circuit board under a small bottom-cooled part is not better than this
+#: [K/W per device]: a row of filled vias, or 100 um of 3 W/(m.K) dielectric.
+BOARD_PATH_MIN_K_W = 1.0
 
 #: Dead time of a MOSFET leg when the request states none [us].
 DEFAULT_DEAD_TIME_US = 0.5
@@ -177,6 +192,42 @@ PWM_LINEAR_LIMIT = {"sine": 1.0,
 # ---------------------------------------------------------------------------
 # The coldplate
 # ---------------------------------------------------------------------------
+
+def tim_default(card: DeviceCard) -> Tuple[float, str]:
+    """``(R_TIM per device [K/W], what it assumes)`` for a request that states
+    no interface: the stated pad on this device's own cooled tab."""
+    if card.direct_liquid_cooled:
+        return 0.0, "none: the module's pin fins stand in the coolant"
+    pad = (f"assumed: an insulating pad of {TIM_PAD_M * 1e6:.0f} um and "
+           f"{TIM_PAD_W_MK:g} W/(m.K)")
+    a = card.cooled_tab_mm2
+    if a is None:
+        return DEFAULT_TIM_K_W, (pad + " on a Q-DPAK tab — the card gives no "
+                                 "cooled area of its own")
+    return (round(TIM_PAD_M / (TIM_PAD_W_MK * a * 1e-6), 3),
+            pad + f" on the {a:.0f} mm2 tab")
+
+
+def _interface_warnings(card: DeviceCard, r_if: float) -> List[str]:
+    """What an interface (R_TIM + R_spread, K/W per device) cannot be on this
+    part — said where the user reads the junction temperature."""
+    out: List[str] = []
+    a = card.cooled_tab_mm2
+    if a is not None and r_if * a < TIM_METAL_JOINT_MM2K_W:
+        r_pad, pad = tim_default(card)
+        out.append(
+            f"R_th TIM {r_if:g} K/W is {r_if * a:.1f} mm2 K/W on the {a:.0f} mm2 "
+            f"tab of {card.part}: only a soldered or sintered joint without "
+            f"insulation reaches that, so the junction is hotter than shown with "
+            f"a pad ({pad.split(': ', 1)[-1]}: {r_pad:g} K/W)")
+    if card.cooled_through_board and r_if < BOARD_PATH_MIN_K_W:
+        out.append(
+            f"{card.part} is cooled through the circuit board and the board is "
+            f"not in this result: R_th TIM is {r_if:g} K/W per device, vias or an "
+            f"insulated metal board are above {BOARD_PATH_MIN_K_W:g} — add the "
+            "board's resistance to R_th TIM")
+    return out
+
 
 @dataclass
 class ColdPlate:
@@ -1387,7 +1438,9 @@ def solve_controller(req: Dict[str, Any]) -> Dict[str, Any]:
 
     # ── the thermal loop ───────────────────────────────────────────────────
     plate = _build_cooling(req.get("cooling") or {})
-    r_tim = _f((req.get("r_tim_k_w")), "r_tim_k_w", default=DEFAULT_TIM_K_W)
+    r_tim, tim_basis = tim_default(card)
+    if req.get("r_tim_k_w") is not None:
+        r_tim, tim_basis = _f(req.get("r_tim_k_w"), "r_tim_k_w"), "the request"
     r_spread = _f(req.get("r_spread_k_w"), "r_spread_k_w", default=0.0)
     r_jc = card.r_th_jc_k_w
     if r_jc is None:
@@ -1415,6 +1468,7 @@ def solve_controller(req: Dict[str, Any]) -> Dict[str, Any]:
                 "air-cooled answer does not exist — choose liquid cooling",
                 ["cooling.mode"], code="direct_liquid_module")
         r_tim = r_spread = 0.0          # inside R_th(j-f), nothing to add
+        tim_basis = tim_default(card)[1]
         _q_ref = card.r_th_jf_test_flow_lpm
         _q = plate._per_plate_flow_lpm()
         if (_q_ref is not None and _q < _q_ref - 1e-9) \
@@ -1432,6 +1486,8 @@ def solve_controller(req: Dict[str, Any]) -> Dict[str, Any]:
                 "coolant): the stated plate resistance is not used")
             plate = replace(plate, r_override_k_w=None, r_override_coolant=None,
                             r_override_flow_lpm=None)
+    else:
+        warnings += _interface_warnings(card, r_tim + r_spread)
 
     dead_us = _f(req.get("dead_time_us"), "dead_time_us",
                  default=DEFAULT_DEAD_TIME_US)
@@ -1843,7 +1899,7 @@ def solve_controller(req: Dict[str, Any]) -> Dict[str, Any]:
             "r_th_jc_k_w": r_jc,
             "r_th_jc_basis": ("request_assumption" if warnings_rth
                               else card.r_th_jc_basis),
-            "r_tim_k_w": r_tim,
+            "r_tim_k_w": r_tim, "r_tim_basis": tim_basis,
             "r_spread_k_w": r_spread,
             # what the published resistance runs to: the case (grease and a
             # plate follow), or the coolant itself (nothing follows)

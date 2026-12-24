@@ -53,7 +53,7 @@ def test_a_typed_gate_voltage_is_kept():
 
 @pytest.mark.parametrize("part, tim", [
     ("IMCQ120R004M2H", lo.DEFAULT_TIM_K_W), ("IQE050N08NM5SC", lo.DEFAULT_TIM_K_W),
-    ("IGC019S06S1", lo.DEFAULT_TIM_K_W),
+    ("IGC019S06S1", 1.763),                 # the pad on its 11 mm2 die
     ("FS03MR12A7MA2B", 0.0),                # the coolant wets its own pin fins
     ("2MBI800XNE120-50", 0.0167),           # the card's own R_th(c-s)
 ])

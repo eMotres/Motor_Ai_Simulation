@@ -1097,7 +1097,7 @@ def solve_igbt_controller(ctx: Dict[str, Any]) -> Dict[str, Any]:
             "r_th_jc_diode_k_w": r_jc_d,
             "r_th_jc_basis": card.r_th_jc_basis,
             "r_th_cs_k_w": r_cs, "r_th_cs_basis": r_cs_basis,
-            "r_tim_k_w": r_cs,
+            "r_tim_k_w": r_cs, "r_tim_basis": r_cs_basis,
             "r_spread_k_w": r_spread,
             "r_coldplate_k_w": round(float(cp["r_k_w"]), 5),
             "r_film_per_device_k_w": round(float(cp.get("r_film_per_device_k_w") or 0.0), 5),

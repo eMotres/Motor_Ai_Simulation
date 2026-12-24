@@ -48,8 +48,8 @@ footprint:
   land_pattern_note: "Outline dimensions taken from the PG-TSON-6-U01 table of IGC019S06S1 (same package family); check against this datasheet's own section 6 before a layout."
   body_height_mm: 1.032
   body_height_source: "PG-TSON-6-U01 table (A max)"
-  top_tab_mm: null
-  top_tab_note: "exposed die on top, internally connected to SOURCE (page 1 note) — size not transcribed"
+  top_tab_mm: {length_mm: 4.60, width_mm: 2.616, source: "Datasheet rev 1.1, Figure 1 (PG-TSON-6-U02), E2 x D2, EXPOSED DIE"}
+  top_tab_note: "exposed die on top, internally connected to SOURCE (page 1 note)"
   compatibility_group: tson6_3x5
   compatibility_basis: "PG-TSON-6 3 x 5 mm, same outline family as IGC019S06S1."
 datasheet_revision: "1.1, 2026-09-18"

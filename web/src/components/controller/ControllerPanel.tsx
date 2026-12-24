@@ -1012,7 +1012,9 @@ const ControllerPanel: React.FC = () => {
                       + (T?.plumbing ? ` ${T.plumbing.n_plates} plates ${T.plumbing.mode}, hottest plate in ${fmt(T.plumbing.t_plate_in_c, 1)} °C ·` : '')
                     : ` ambient ${fmt(T?.t_coolant_in_c, 0)} °C ·`}
                   {T?.r_th_reference === 'fluid' ? ` ${tx('junctionToFluid')} ${fmt(T?.r_th_jc_k_w, 3)} K/W`
-                    : ` case ${fmt(T?.t_case_c, 0)} °C · R_path ${fmt(T?.r_coldplate_k_w, 4)} K/W`}
+                    : ` case ${fmt(T?.t_case_c, 0)} °C · R_path ${fmt(T?.r_coldplate_k_w, 4)} K/W`
+                      + ` · TIM ${fmt(T?.r_tim_k_w, 3)} K/W`
+                      + (String(T?.r_tim_basis ?? '').startsWith('assumed') ? ` (${tx('interfaceAssumed')})` : '')}
                 </Typography>
                 <HelpTip title={`E_oss reference ${fmt(L?.e_oss_reference_W, 0)} W.`} />
               </Box>

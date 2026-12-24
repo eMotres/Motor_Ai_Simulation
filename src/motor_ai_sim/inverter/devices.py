@@ -45,6 +45,18 @@ __all__ = [
 #: datasheet curve (2026-11-03; the same 15 % the switching validation uses).
 SPICE_STATIC_TOL_PCT = 15.0
 
+#: The exposed top tab of a package [mm x mm], for a card that does not carry
+#: it (``footprint.top_tab_mm: null``): the outline drawing belongs to the
+#: package, not to the part.
+TOP_TAB_MM = {
+    # D1 x E2 — IMCQ120R004M2H datasheet rev 1.20, section 5, Figure 1
+    "PG-HDSOP-22-U03": (12.00, 9.83),
+    # E1 x D1, the middle of MIN and MAX — IMDQ75R004M2H rev 2.2, section 7
+    "PG-HDSOP-22-U01": (12.01, 10.33),
+    # E2 x D2, the exposed die — IGC016K10S2 rev 1.1, section 6, Figure 1
+    "PG-TSON-6": (4.60, 2.616),
+}
+
 
 class CardError(ValueError):
     """A card is missing something the loss model cannot do without."""
@@ -679,6 +691,27 @@ class DeviceCard:
         FLUID (R_th,j-f): base plate and film are inside it, and there is no
         case, no grease and no cold plate to add."""
         return str(self.doc.get("cooling") or "").strip().lower() == "direct_liquid_pinfin"
+
+    @property
+    def cooled_tab_mm2(self) -> Optional[float]:
+        """Area of the exposed TOP tab a top-side cooled part is pressed to its
+        plate with [mm^2] — the card's own, else its package's; ``None`` when
+        neither is known or the part is not cooled from the top."""
+        if str(self.doc.get("cooling") or "").strip().lower() != "top_side":
+            return None
+        tab = (self.doc.get("footprint") or {}).get("top_tab_mm")
+        if isinstance(tab, dict):
+            a, b = _num(tab.get("length_mm")), _num(tab.get("width_mm"))
+        else:
+            a, b = TOP_TAB_MM.get(str(self.doc.get("package") or "").strip(),
+                                  (None, None))
+        return None if not a or not b else float(a) * float(b)
+
+    @property
+    def cooled_through_board(self) -> bool:
+        """The published case is the BOTTOM pad of a surface-mounted part, so
+        the heat has to cross the circuit board before it meets a heatsink."""
+        return str(self.doc.get("cooling") or "").strip().lower() == "bottom_side"
 
     @property
     def r_th_jf_test_flow_lpm(self) -> Optional[float]:
@@ -1575,7 +1608,7 @@ class DeviceCard:
             "v_gs_on_V": self.v_gs_on_default_V,
             "v_gs_off_V": self.v_gs_off_default_V,
             "dead_time_us": L.DEFAULT_DEAD_TIME_US,
-            "r_tim_k_w": 0.0 if self.direct_liquid_cooled else L.DEFAULT_TIM_K_W,
+            "r_tim_k_w": L.tim_default(self)[0],
         }
 
     def row(self, *, i_switch_rms_A: Optional[float] = None) -> Dict[str, Any]:

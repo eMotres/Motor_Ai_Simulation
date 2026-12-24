@@ -36,6 +36,7 @@
   "gateOffVoltage0VOr": "关断栅压。留空 = 数据手册的值。它同时影响关断能量和死区期间体二极管压降。",
   "thermalInterface": "器件散热面与冷板或散热器之间的导热界面热阻，按每个器件计，适用于所有冷却方式。它与 R_th(j-c) 相当或更大，因此会改变结果。",
   "junctionToFluid": "结到冷却液",
+  "interfaceAssumed": "假定",
   "deadTime": "死区时间",
   "bothSwitchesOfALegOff": "同一桥臂的两个开关都关断。此时电流流经约 4 V 的 SiC 体二极管，损耗代价高——并且正是它在每个电流过零处造成输出电压畸变。",
   "carrier": "载波频率",

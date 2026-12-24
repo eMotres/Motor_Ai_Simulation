@@ -403,7 +403,7 @@ def _lock_config_and_die(die: str, config: str) -> Dict[str, bool]:
     Returns what was changed (``{"config": True, "die": True}``) so a failed new revision can put it back."""
     from motor_ai_sim.routes import family
     changed = {"config": False, "die": False}
-    with writes_allowed():
+    with family.catalog_save(), writes_allowed():
         c = family._load_yaml(family._cfg_file(die, config), "configuration")
         if c.get("locked") is not True:
             c["locked"] = True
@@ -420,7 +420,7 @@ def _lock_config_and_die(die: str, config: str) -> Dict[str, bool]:
 def _unlock_again(die: str, config: str, changed: Dict[str, bool]) -> None:
     from motor_ai_sim.routes import family
     try:
-        with writes_allowed():
+        with family.catalog_save(), writes_allowed():
             if changed.get("config"):
                 c = family._load_yaml(family._cfg_file(die, config), "configuration")
                 c["locked"] = False

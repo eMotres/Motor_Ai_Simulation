@@ -20,12 +20,16 @@ config exists here, so nothing already working can be broken by this layer.
 from __future__ import annotations
 
 import math
+import os
 import sys
+import threading
+import contextlib
 import contextvars
+import functools
 import hashlib
 import logging
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -38,6 +42,7 @@ from motor_ai_sim.applications import APPLICATIONS, config_applications, default
 from motor_ai_sim.auth import caller_identity, require_admin
 from motor_ai_sim.config import get_config
 from motor_ai_sim.duty_kind import TEST_KIND as TEST_DUTY_KIND, is_test_duty
+from motor_ai_sim.file_lock import store_lock
 from motor_ai_sim import workspace as _WS
 from motor_ai_sim.workspace import layering as _ws_layering
 from motor_ai_sim.workspace import resolve_die_dir as _ws_resolve_die_dir
@@ -48,6 +53,40 @@ from motor_ai_sim.motor_access import (MODE_ANONYMOUS, MODE_GRANTED,
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/family", tags=["family"])
+
+
+def _catalog_save_path() -> Path:
+    from motor_ai_sim.display_state import registry_root
+    return registry_root() / "catalog_save"
+
+
+#: ONE catalogue save at a time, in every process (``file_lock``).  A save is "load the document, change a part, write the
+#: document": two saves of one motor that overlap would each write what they had READ, and the later one would drop the change of
+#: the earlier one without a word.  Re-entrant: a route that calls another saving function takes it twice in one thread.
+_CATALOG_SAVE = store_lock(_catalog_save_path)
+#: How long a save waits for the one before it.  Bounded, so that two locks taken in the opposite order can never hang a request.
+_SAVE_WAIT_S = 45.0
+
+
+@contextlib.contextmanager
+def catalog_save():
+    """Hold the catalogue for one "load, change, save" (see ``_CATALOG_SAVE``).  A save that cannot start in time is refused (503)
+    with nothing written, never merged from an old copy."""
+    if not _CATALOG_SAVE.acquire(timeout=_SAVE_WAIT_S):
+        raise HTTPException(503, detail="another save of the catalogue is still running; nothing was changed - save again in a moment")
+    try:
+        yield
+    finally:
+        _CATALOG_SAVE.release()
+
+
+def one_save_at_a_time(fn):
+    """Decorator of every function that loads, changes and saves a die or configuration document (:func:`catalog_save`)."""
+    @functools.wraps(fn)
+    def run(*args, **kwargs):
+        with catalog_save():
+            return fn(*args, **kwargs)
+    return run
 
 # Migration Stage 1: the die catalog lives in the caller's WORKSPACE, resolved
 # per call.  With no workspace set that is ``Path(DEFAULT_CONFIG_PATH).parent /
@@ -1236,9 +1275,15 @@ def _save_yaml(p: Path, d: dict, history_note: Optional[str] = None) -> None:
                     d[_gk] = refresh_derived_geometry(d[_gk])
     except Exception:   # noqa: BLE001 — a refresh hiccup must never lose a save
         log.exception("derived-geometry refresh before save failed (save proceeds)")
-    tmp = p.with_suffix(".tmp")
-    with open(tmp, "w", encoding="utf-8") as f:
-        yaml.safe_dump(d, f, sort_keys=False, allow_unicode=True)
+    # the writer's OWN temp file: with one name per document a second writer truncated the first one's half-written file, and
+    # the rename published it
+    tmp = p.with_name(f"{p.stem}.{os.getpid()}-{threading.get_ident()}.tmp")
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            yaml.safe_dump(d, f, sort_keys=False, allow_unicode=True)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
     if _in_take_layer(p):                                  # a CONFIGURATION take changes its configuration only (a die-level key needs the whole motor)
         try:
             _take_scope_check(p, tmp)
@@ -1262,14 +1307,19 @@ def _save_yaml(p: Path, d: dict, history_note: Optional[str] = None) -> None:
                 except ValueError:
                     old = b""
             if old and old != tmp.read_bytes():
-                from datetime import datetime as _dt
                 hdir = p.parent.parent / ".history" / p.parent.name
                 hdir.mkdir(parents=True, exist_ok=True)
-                stamp = _dt.now().strftime("%Y%m%d-%H%M%S")
+                snaps = sorted((f for f in hdir.iterdir() if _hist_parse_stamp(f.name, p.stem)),
+                               key=lambda f: (_hist_parse_stamp(f.name, p.stem), f.name))
+                # One stamp = one version.  A save of the editor writes the document three times within a second; the second
+                # snapshot used to replace the first, so the version from BEFORE the save was the one that got lost.
+                taken = {_hist_parse_stamp(f.name, p.stem) for f in snaps}
+                when = datetime.now()
+                while when.strftime("%Y%m%d-%H%M%S") in taken:
+                    when += timedelta(seconds=1)
                 _hn = f".{history_note}" if history_note else ""     # "<stem>.<stamp>[.note].yaml"
-                (hdir / f"{p.stem}.{stamp}{_hn}.yaml").write_bytes(old)
-                snaps = sorted(hdir.glob(f"{p.stem}.*.yaml"))
-                for s in snaps[:-30]:
+                (hdir / f"{p.stem}.{when.strftime('%Y%m%d-%H%M%S')}{_hn}.yaml").write_bytes(old)
+                for s in snaps[:-29]:
                     s.unlink()
     except Exception:   # noqa: BLE001
         log.exception("catalog history snapshot failed (save proceeds)")
@@ -3170,6 +3220,7 @@ def tree_for_access(response: Response, _acc: dict, *, with_mass: bool = True,
 # ── die ──────────────────────────────────────────────────────────────────────
 
 @router.post("/die")
+@one_save_at_a_time
 def create_die(req: DieCreate, _w: dict = Depends(require_catalog_write)):
     name = _caller_die_name(_check_name(req.name or _default_die_name(_active_die_name(), _w.get("authorization")),
                                         "die"), _w.get("authorization"))
@@ -3209,6 +3260,7 @@ class DieRename(BaseModel):
 
 
 @router.patch("/die/{die}")
+@one_save_at_a_time
 def rename_die(die: str, req: DieRename, dry_run: bool = False,
                _w: dict = Depends(require_catalog_write)):
     """Rename a die - and everything that is keyed by its name.
@@ -3285,6 +3337,7 @@ def rename_die(die: str, req: DieRename, dry_run: bool = False,
 
 
 @router.delete("/die/{die}")
+@one_save_at_a_time
 def delete_die(die: str, force: bool = False, _w: dict = Depends(require_catalog_write)):
     """Delete a die.  Three shapes, one route — the layer decides which:
 
@@ -3544,6 +3597,7 @@ def _release_project_grants(die: str, cfgs: list, reason: str, w: Optional[dict]
 
 
 @router.post("/config")
+@one_save_at_a_time
 def create_config(req: ConfigCreate, _w: dict = Depends(require_catalog_write)):
     die = _check_name(req.die, "die")
     name = _check_name(req.name, "configuration")
@@ -3866,6 +3920,7 @@ def _config_rename(die: str, cfg: str, name: str, *, dry: bool, _w: dict) -> Dic
 
 
 @router.post("/config/{die}/{cfg}/rename")
+@one_save_at_a_time
 def rename_config_safe(die: str, cfg: str, req: ConfigRename, dry_run: bool = False,
                        _w: dict = Depends(require_catalog_write)):
     """RENAME a configuration - and everything keyed by ``"<die>/<cfg>"`` (``config_move.py``, rename mode).
@@ -3881,6 +3936,7 @@ def rename_config_safe(die: str, cfg: str, req: ConfigRename, dry_run: bool = Fa
 
 
 @router.patch("/config/{die}/{cfg}")
+@one_save_at_a_time
 def rename_config(die: str, cfg: str, req: ConfigRename, _w: dict = Depends(require_catalog_write)):
     """Rename a configuration.  The SAME transaction as ``POST .../rename`` (2026-11-02: this route used to move
     only the file, ``runs/``, the duties and the active context, orphaning the grants, projects, results,
@@ -3894,6 +3950,7 @@ class DieDuplicate(BaseModel):
 
 
 @router.post("/die/{die}/duplicate")
+@one_save_at_a_time
 def duplicate_die(die: str, req: DieDuplicate,
                   _w: dict = Depends(require_catalog_write)):
     """Copy a WHOLE die: the stamped geometry plus every configuration with
@@ -4010,6 +4067,7 @@ def _override_refusals(ov: Dict[str, Any]) -> list:
 
 
 @router.post("/die_from_geometry")
+@one_save_at_a_time
 def create_die_from_geometry(req: DieFromGeometry, dry_run: bool = False,
                              _w: dict = Depends(require_catalog_write)):
     """Admin: create a die and ONE configuration from an explicit sheet (coordinator 2026-12-14, the rect-magnet die).
@@ -4104,6 +4162,7 @@ class ConfigDuplicate(BaseModel):
 
 
 @router.post("/config/{die}/{cfg}/duplicate")
+@one_save_at_a_time
 def duplicate_config(die: str, cfg: str, req: ConfigDuplicate,
                      _w: dict = Depends(require_catalog_write)):
     """Copy a configuration under the SAME die — build, winding, materials,
@@ -4173,6 +4232,7 @@ def _config_build_check(src_dir: Path, dst_dir: Path, cfg_doc: dict) -> Dict[str
 
 
 @router.post("/config/{die}/{cfg}/move")
+@one_save_at_a_time
 def move_config(die: str, cfg: str, req: ConfigMove, dry_run: bool = False,
                 _w: dict = Depends(require_catalog_write)):
     """MOVE (or COPY) a configuration to another die - and everything keyed by ``"<die>/<cfg>"``.
@@ -4250,6 +4310,7 @@ def move_config(die: str, cfg: str, req: ConfigMove, dry_run: bool = False,
 
 
 @router.delete("/config/{die}/{cfg}")
+@one_save_at_a_time
 def delete_config(die: str, cfg: str, _w: dict = Depends(require_catalog_write)):
     die, cfg = _check_name(die, "die"), _check_name(cfg, "configuration")
     _require_die_write(die, _w, cfg, "pair")
@@ -4275,6 +4336,7 @@ def delete_config(die: str, cfg: str, _w: dict = Depends(require_catalog_write))
 # ── duty ─────────────────────────────────────────────────────────────────────
 
 @router.post("/duty")
+@one_save_at_a_time
 def upsert_duty(req: DutyCreate, _w: dict = Depends(require_catalog_write)):
     """Save a duty.  An explicit target whose live machine is another one is REFUSED (409 ``target_not_live`` / the die-level differences):
     nothing is re-routed.  The move path (the live machine is another lamination: the duty is filed under the die it IS) needs ``allow_move: true``,
@@ -4459,6 +4521,7 @@ def require_live_target(die: str, cfg: str, what: str) -> None:
             "target": {"die": die, "config": cfg}, "context": r["context"], "diffs": r["diffs"]})
 
 
+@one_save_at_a_time
 def _upsert_duty(req: DutyCreate, _w: dict, *, may_move: bool = True, check_target: bool = False) -> dict:
     """``POST /duty``.  ``may_move``: a save whose live machine is another
     LAMINATION than the configuration's die (only die-level differences) moves
@@ -4890,6 +4953,7 @@ def _upsert_duty(req: DutyCreate, _w: dict, *, may_move: bool = True, check_targ
 
 
 @router.post("/duty_result")
+@one_save_at_a_time
 def record_duty_result(req: DutyResult, _w: dict = Depends(require_catalog_write)):
     """Attach a finished run's numbers to a duty.  The frontend verifies the
     run WAS at this duty's operating point before calling; this endpoint only
@@ -4960,6 +5024,7 @@ def record_duty_result(req: DutyResult, _w: dict = Depends(require_catalog_write
 
 
 @router.post("/duty_run")
+@one_save_at_a_time
 def record_duty_run(req: DutyRunSave, _w: dict = Depends(require_catalog_write)):
     """File a finished run's WAVEFORMS under one excitation of one duty.
 
@@ -5138,6 +5203,7 @@ class DutyDuplicate(BaseModel):
 
 
 @router.post("/duty/{die}/{cfg}/{duty}/duplicate")
+@one_save_at_a_time
 def duplicate_duty(die: str, cfg: str, duty: str, req: DutyDuplicate,
                    _w: dict = Depends(require_catalog_write)):
     """Copy a duty VERBATIM under a new name — operating point, targets, note
@@ -5187,6 +5253,7 @@ class ContinuousPointSave(BaseModel):
 
 
 @router.post("/duty/{die}/{cfg}/{duty}/save_continuous_point")
+@one_save_at_a_time
 def save_continuous_point(die: str, cfg: str, duty: str,
                           req: Optional[ContinuousPointSave] = None,
                           _w: dict = Depends(require_catalog_write)):
@@ -5289,6 +5356,7 @@ def save_continuous_point(die: str, cfg: str, duty: str,
 
 
 @router.patch("/duty/{die}/{cfg}/{duty}")
+@one_save_at_a_time
 def rename_duty(die: str, cfg: str, duty: str, req: DutyDuplicate,
                 _w: dict = Depends(require_catalog_write)):
     """Rename a duty in place — everything else (operating point, targets,
@@ -5363,6 +5431,7 @@ def rename_duty(die: str, cfg: str, duty: str, req: DutyDuplicate,
 
 
 @router.delete("/duty/{die}/{cfg}/{duty}")
+@one_save_at_a_time
 def delete_duty(die: str, cfg: str, duty: str, _w: dict = Depends(require_catalog_write)):
     die, cfg = _check_name(die, "die"), _check_name(cfg, "configuration")
     _require_die_write(die, _w, cfg)
@@ -5458,6 +5527,7 @@ def take_material_target(part: str) -> Optional[Path]:
     return p
 
 
+@one_save_at_a_time
 def take_write_material(p: Path, part: str, material: str) -> dict:
     """Write one material assignment into the configuration file ``take_material_target`` found; ``{die, config, part, before, after}``."""
     c = _load_yaml(p, "configuration")
@@ -5955,6 +6025,7 @@ def _copy_config_into(src_die: str, dst_die: str, cfg: str) -> str:
     return dst_name
 
 
+@one_save_at_a_time
 def _auto_transition_die(die: str, cfg: Optional[str], duty: Optional[str],
                          die_doc: dict, live_geo: dict, diffs: list,
                          allow_create: bool = False) -> Optional[dict]:
@@ -6172,6 +6243,7 @@ def _matching_lamination(live_geo: dict, exclude: str) -> Optional[str]:
     return None
 
 
+@one_save_at_a_time
 def _transition_config_to_own_die(die: str, cfg: Optional[str], duty: Optional[str],
                                   die_doc: dict, live_geo: dict, diffs: list,
                                   others: List[str], reason: str = "shared_die",
@@ -6534,6 +6606,7 @@ def _sync_skipped(report: Optional[dict], reason: str, text: str) -> None:
         report.setdefault("skipped", {"reason": reason, "message": text})
 
 
+@one_save_at_a_time
 def sync_active_die_geometry(saved_geo: dict,
                              prev_geo: Optional[dict] = None, *,
                              allow_transition: bool = True,
@@ -7013,6 +7086,7 @@ def take_solved_geometry_problem(die: str, cfg: str) -> Optional[str]:
         return None
 
 
+@one_save_at_a_time
 def note_duty_solved_build(geometry: Dict[str, Any], source: str) -> bool:
     """Stamp the loaded duty with the build a recorded run was JUST solved on.
 
@@ -7315,6 +7389,7 @@ class SaveAsNewDie(BaseModel):
 
 
 @router.post("/save_as_new_die")
+@one_save_at_a_time
 def save_as_new_die(req: SaveAsNewDie, _w: dict = Depends(require_catalog_write)):
     """Keep the machine on screen when it is no longer the active die's
     lamination: a NEW die from the live geometry (unlocked, provenance
@@ -7531,6 +7606,7 @@ class LockPatch(BaseModel):
 
 
 @router.patch("/die/{die}/lock")
+@one_save_at_a_time
 def lock_die(die: str, req: LockPatch, _w: dict = Depends(require_catalog_write)):
     die = _check_name(die, "die")
     _require_die_write(die, _w)
@@ -7545,6 +7621,7 @@ def lock_die(die: str, req: LockPatch, _w: dict = Depends(require_catalog_write)
 
 
 @router.patch("/config/{die}/{cfg}/lock")
+@one_save_at_a_time
 def lock_config(die: str, cfg: str, req: LockPatch,
                 _w: dict = Depends(require_catalog_write)):
     die, cfg = _check_name(die, "die"), _check_name(cfg, "configuration")
@@ -7612,6 +7689,7 @@ def get_part_materials(die: str, config: Optional[str] = None, authorization: st
 
 
 @router.put("/die/{die}/part_materials")
+@one_save_at_a_time
 def put_part_material(die: str, req: PartMaterialPut, _w: dict = Depends(require_catalog_write)):
     """Choose the material of ONE non-active part, saved with the DIE (``die.yaml`` ``part_materials``) - the same
     permission rule as every catalog write.  The electromagnetic simulation never reads this block: it keeps the
@@ -7654,6 +7732,7 @@ class DefaultDutyPatch(BaseModel):
 
 
 @router.patch("/config/{die}/{cfg}/default_duty")
+@one_save_at_a_time
 def set_default_duty(die: str, cfg: str, req: DefaultDutyPatch,
                      _w: dict = Depends(require_catalog_write)):
     """Choose which mode the Motors row shows and loads for this configuration
@@ -7676,6 +7755,7 @@ class ApplicationsPut(BaseModel):
 
 
 @router.put("/config/{die}/{cfg}/applications")
+@one_save_at_a_time
 def set_config_applications(die: str, cfg: str, req: ApplicationsPut,
                             _w: dict = Depends(require_catalog_write)):
     """Admin: set what a configuration is for (owner 2026-10-13).  Edits ONLY the
@@ -7736,6 +7816,7 @@ class BatteryPatch(BaseModel):
 
 
 @router.patch("/config/{die}/{cfg}/battery")
+@one_save_at_a_time
 def set_battery(die: str, cfg: str, req: BatteryPatch,
                 _w: dict = Depends(require_catalog_write)):
     """The supply the configuration is built to run from — given per CELL
@@ -7812,6 +7893,7 @@ class LimitsPatch(BaseModel):
 
 
 @router.patch("/config/{die}/{cfg}/limits")
+@one_save_at_a_time
 def set_limits(die: str, cfg: str, req: LimitsPatch,
                _w: dict = Depends(require_catalog_write)):
     """The configuration's own WINDING LIMIT (owner 2026-10-26, 180 °C for every verdict of a project).  Read by every
@@ -7921,6 +8003,7 @@ def get_config_coil(die: str, cfg: str, authorization: str = Header(default=None
     return _config_coil_view(die, cfg, d, _load_yaml(cfile, "configuration"))
 
 
+@one_save_at_a_time
 def set_config_coil(die: str, cfg: str, values: Dict[str, Any], *, source: str = "form") -> Dict[str, Any]:
     """Write the SENT keys of a configuration's ``coil_overrides`` (a value in
     mm sets it, ``None`` clears it - the die's value then stands again).  The
@@ -7992,6 +8075,7 @@ class CoilPatch(BaseModel):
 
 
 @router.patch("/config/{die}/{cfg}/coil")
+@one_save_at_a_time
 def patch_config_coil(die: str, cfg: str, req: CoilPatch, _w: dict = Depends(require_catalog_write)):
     """Set or clear the configuration's own coil keys.  A field that is NOT SENT
     is left unchanged, an explicit ``null`` clears it (the die's value, or the
@@ -8012,6 +8096,7 @@ class BuiltConductorPatch(BaseModel):
 
 
 @router.patch("/config/{die}/{cfg}/built_conductor")
+@one_save_at_a_time
 def patch_config_built_conductor(die: str, cfg: str, req: BuiltConductorPatch, _w: dict = Depends(require_catalog_write)):
     """Mark the configuration as BUILT with round wire of the modelled copper area (owner 2026-12-15, ``built_conductor``): a label for
     the designation, the production specification, the test sheet and the catalog; the model, every result and every signature stay as
@@ -8085,6 +8170,7 @@ def _motor_key_value(key: str, raw: Any) -> Optional[float]:
 
 
 @router.patch("/config/{die}/{cfg}/motor_keys")
+@one_save_at_a_time
 def patch_config_motor_keys(die: str, cfg: str, req: MotorKeysPatch, dry_run: bool = False,
                             _w: dict = Depends(require_catalog_write)):
     """Admin: set or clear the configuration's own MOTOR keys (``MOTOR_GEO_KEYS``: the magnet fill and segmentation)
@@ -8255,6 +8341,7 @@ def _inside_own_take(die: str, cfg: Optional[str] = None) -> bool:
 
 
 @router.patch("/die/{die}/geometry")
+@one_save_at_a_time
 def patch_die_geometry(die: str, req: DieGeometryPatch, dry_run: bool = False,
                        _w: dict = Depends(require_catalog_write)):
     """Admin: change a die's sheet IN PLACE, keeping its name (owner 2026-11-27; the old path was a new die, a moved
@@ -8382,6 +8469,7 @@ class ConfigFreeKeysPatch(BaseModel):
 
 
 @router.patch("/config/{die}/{cfg}/free_keys")
+@one_save_at_a_time
 def patch_config_free_keys(die: str, cfg: str, req: ConfigFreeKeysPatch, dry_run: bool = False,
                            _w: dict = Depends(require_catalog_write)):
     """Admin: set or clear the configuration's own FREE geometry keys (wire stack, stack length, the OD-notch flag) in place,
@@ -8470,6 +8558,7 @@ class CadMassPut(BaseModel):
 
 
 @router.put("/config/{die}/{cfg}/cad-mass")
+@one_save_at_a_time
 def set_cad_mass(die: str, cfg: str, req: CadMassPut,
                  _w: dict = Depends(require_catalog_write)):
     """Admin: the configuration's STATED CAD whole-motor mass (owner 2026-10-27).  A motor with no server CAD bill of
@@ -8606,6 +8695,7 @@ class ControllerPatch(BaseModel):
 
 
 @router.patch("/config/{die}/{cfg}/controller")
+@one_save_at_a_time
 def set_controller(die: str, cfg: str, req: ControllerPatch,
                    _w: dict = Depends(require_catalog_write)):
     """Save the Controller tab's current settings WITH the configuration —
@@ -8765,6 +8855,7 @@ class BearingsPatch(BaseModel):
 
 
 @router.patch("/config/{die}/{cfg}/bearings")
+@one_save_at_a_time
 def set_bearings(die: str, cfg: str, req: BearingsPatch,
                  _w: dict = Depends(require_catalog_write)):
     """The BEARINGS this configuration is built with — the mechanical half of
@@ -9591,6 +9682,7 @@ class HistoryRestore(BaseModel):
 
 
 @router.post("/history/restore")
+@one_save_at_a_time
 def configuration_history_restore(req: HistoryRestore,
                                   authorization: Optional[str] = Header(None),
                                   take_id: Optional[str] = Header(None, alias="X-Take-Id")):

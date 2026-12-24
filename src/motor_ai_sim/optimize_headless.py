@@ -15,6 +15,7 @@ Request::
                  "replace_geometry": true},
      "mode": "descent" | "sweep",
      "descent": <the tab's DescentRequest body>,   # or "sweep": <its ScanRequest body>
+     "preset": "simulation",              # optional: final points (96 or more steps, 2 gap rows); default "optimization"
      "frozen": ["air_gap", ...],          # optional: refused if also a variable
      "workers": 12,                       # optional: default = cpus of the job
      "max_evals": 20}                     # optional: computed evals in this run
@@ -154,8 +155,27 @@ def _refresh_derived(cfg: Dict[str, Any]) -> Dict[str, Any]:
 _MESH_BLOCK_KEYS = ("mesh_size_mm", "min_size_mm", "outer_air_factor", "gap_layers", "n_sectors")
 
 
+def preset_of_request(req: Dict[str, Any], mode: str) -> str:
+    """The preset a request names, at its top level or on the body of its mode (the field the app's own request has):
+    ``optimization`` (the default) or ``simulation`` (final points: 96 or more steps, 2 gap rows)."""
+    said = {str(v).strip().lower() for v in (req.get("preset"), (req.get(mode) or {}).get("preset")) if str(v or "").strip()}
+    if len(said) > 1:
+        raise Refused("the request names two presets: " + " and ".join(sorted(said)))
+    name = said.pop() if said else "optimization"
+    if name not in ("optimization", "simulation"):
+        raise Refused(f"unknown preset {name!r}: 'optimization' (the default) or 'simulation' (final points)")
+    return name
+
+
+def gap_rows_reason(req: Dict[str, Any], mode: str) -> Optional[str]:
+    """Why a run may have two gap rows: the request says so, or it asks for final points, whose preset has them."""
+    return req.get("gap_layers_reason") or ("the Simulation preset" if preset_of_request(req, mode) == "simulation" else None)
+
+
 def apply_optimization_preset(req: Dict[str, Any], cfg: Dict[str, Any], mode: str) -> Dict[str, Any]:
-    """THE OPTIMIZER ALWAYS RUNS THE OPTIMIZATION PRESET (owner 2026-11-17, mesh_presets.py).
+    """THE OPTIMIZER RUNS THE OPTIMIZATION PRESET (owner 2026-11-17, mesh_presets.py) unless the request names the Simulation
+    preset (``preset_of_request``): the final points of a stored result.  That name was read by nobody, and the points somebody had
+    ordered as final were solved at 48 steps with one gap row.
 
     The preset is resolved for THIS machine and (1) written into the machine config's ``mesh`` block, where the evals read
     the sizes, the outer air, the sector, the gap rows and the per-part sizes (``coil_rel``), and (2) filled into the
@@ -164,16 +184,17 @@ def apply_optimization_preset(req: Dict[str, Any], cfg: Dict[str, Any], mode: st
     record says ``custom`` with the reason).  Returns the record stored with the run (name, version, custom, overridden,
     resolved values); ``req[mode]`` is replaced by the completed body."""
     from motor_ai_sim import mesh_presets as MP
+    name = preset_of_request(req, mode)
     try:
-        done = MP.fill_body("optimization", req[mode], cfg["geometry"], steps_key="steps_per_period")
+        done = MP.fill_body(name, req[mode], cfg["geometry"], steps_key="steps_per_period")
     except MP.PresetError as exc:
-        raise Refused(f"the Optimization preset cannot be resolved for this machine: {exc}")
+        raise Refused(f"the {name.capitalize()} preset cannot be resolved for this machine: {exc}")
     rec = done["record"]
     reason = str(req.get("preset_override_reason") or "").strip()
     if rec["overridden"] and not reason:
-        raise Refused("the optimiser runs the Optimization preset (v%s) and the request states other settings: %s; "
+        raise Refused("the optimiser runs the %s preset (v%s) and the request states other settings: %s; "
                       "remove them from the request, or give 'preset_override_reason' to run them as custom" % (
-                          rec["version"], "; ".join(f"{k} {v['requested']!r} (preset {v['preset']!r})"
+                          name.capitalize(), rec["version"], "; ".join(f"{k} {v['requested']!r} (preset {v['preset']!r})"
                                                     for k, v in sorted(rec["overridden"].items()))))
     if reason:
         rec["override_reason"] = reason
@@ -191,7 +212,7 @@ def apply_optimization_preset(req: Dict[str, Any], cfg: Dict[str, Any], mode: st
     # Name the preset on the body too: the request's mesh-size floors (1.0 / 0.1 mm) are for a request WITHOUT a preset; a
     # preset-resolved size (0.875 / 0.0875 mm at OD 70) is what the app must run, not what the floor makes of it, and the
     # runner's clamp check then agrees with the app (a small machine was refused for its own preset).
-    req[mode].setdefault("preset", "optimization")
+    req[mode]["preset"] = name
     return rec
 
 
@@ -648,7 +669,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     try:
         final = (run_sweep if mode == "sweep" else run_descent)(
             O, dict(req[mode]), frozen=list(req.get("frozen") or []), log=say, memo=memo,
-            gap_reason=req.get("gap_layers_reason"))
+            gap_reason=gap_rows_reason(req, mode))
     except Refused as e:
         say(f"REFUSED: {e}")
         return 2

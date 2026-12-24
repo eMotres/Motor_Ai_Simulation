@@ -212,7 +212,9 @@ class SteelMaterial:
     # check.  Optional: the older library entries do not carry it.
     thickness_mm: Optional[float] = None
 
-    # Bertotti model
+    # The text of the record, a description only: every record with a usable measured table P(B, f) is billed from the table
+    # and the others from the three coefficients, whatever stands here (core_loss_surface.wants_surface, owner 2026-12-24).
+    # Kept as written: the text is part of the material fingerprints of stored states.
     core_loss_model: str = "bertotti"
     core_loss_kh: float = 0.0        # W/(m³·Hz·T²)
     core_loss_kc: float = 0.0        # W/(m³·Hz²·T²)
@@ -1432,9 +1434,10 @@ def effective_loss_surface(steel: Optional["SteelMaterial"]):
     """The record's MEASURED P(B, f) surface, or ``None`` for the Bertotti path.
 
     One place where "does this steel go through the surface?" is answered, so a
-    test, the solver and a report cannot each decide differently. The surface
-    carries ``effective_bertotti``'s coefficients with it — they are what it
-    blends into outside the measured envelope.
+    test, the solver and a report cannot each decide differently: every record
+    with a usable measured table does (owner 2026-12-24). The surface carries
+    ``effective_bertotti``'s coefficients with it — their frequency law carries
+    it beyond the last measured curve.
     """
     from motor_ai_sim.core_loss_surface import get_surface
     return get_surface(steel, effective_bertotti(steel))

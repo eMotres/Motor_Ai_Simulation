@@ -252,7 +252,7 @@ def iron_loss_series(
     n_periods: float = 1.0,
     closed_window: bool = False,
 ) -> Tuple[np.ndarray, float]:
-    """Iron loss from a per-element B(t) history — measured surface, or Bertotti.
+    """Iron loss from a per-element B(t) history — the card's measured table, or Bertotti.
 
     ``closed_window=True`` declares that the history is periodic over the
     window (stator: one electrical period; rotor: the commensurate window built
@@ -260,10 +260,12 @@ def iron_loss_series(
     whether the legacy detrended DIAGNOSTIC comparator is evaluated (open
     windows only) — on a closed window it has nothing to report.
 
-    TWO models, chosen by the RECORD (see MEASURED SURFACE below). The Bertotti
-    form is described first because it is still the fallback, still what every
-    non-opted-in steel gets, and still what the surface blends into outside the
-    measured envelope.
+    EVERY steel that carries a usable measured table is billed from it, harmonic
+    by harmonic (see MEASURED SURFACE below), and the LARGER of that sum and the
+    three-coefficient formula is what is returned (owner 2026-12-24: the iron
+    loss that is larger is taken, the benches read more than either). The formula
+    is described first because it is all there is for a steel without a table,
+    and because its frequency law carries the table beyond its last curve.
 
     Returns ``(P_classical(t), P_hysteresis_and_excess)`` — the first ripples
     with the teeth passing, the second is a per-cycle quantity and therefore flat.
@@ -340,14 +342,14 @@ def iron_loss_series(
     which is pure interpolation with no library dependency of its own, so that
     property survives.
 
-    MEASURED SURFACE. A steel whose record says ``core_loss_model:
-    measured_surface`` does NOT go through the three coefficients at all: its
-    measured P(B, f) table is interpolated directly (``core_loss_surface``),
-    per harmonic of the per-element locus, per axis. The three-coefficient fit
-    survives only as the out-of-envelope fallback the surface blends into, and
-    as the SHAPE of the reported hysteresis/excess split. Every other steel is
-    on exactly the code path it was on before — the surface activates per
-    record, not per library.
+    MEASURED SURFACE. A steel with a usable table does NOT go through the three
+    coefficients: its measured P(B, f) table is interpolated directly
+    (``core_loss_surface``), per harmonic of the per-element locus, per axis.
+    The three-coefficient fit survives as the law that carries the table beyond
+    its edge, as the SHAPE of the reported hysteresis/excess split, and as the
+    comparison: ``terms['billed']`` says which of the two was the larger one
+    ("table" at every point checked so far). Until 2026-12-24 a field of the
+    record decided, and 20SW1200 was billed by the formula, 20-30 % lower.
 
     Why it was worth doing: a fixed B² cannot follow the saturation upturn, and
     on the 150 mm 24s28p at 933 Hz, 43 % of the stator loss sits above 1.5 T
@@ -360,7 +362,9 @@ def iron_loss_series(
     of being re-derived by whoever asks. On the surface path the TOTAL is the
     measured surface and ``eddy_W`` is still the honest ⟨(dB/dt)²⟩ series
     integral; the hysteresis/excess pair is what is left over, divided in the
-    Bertotti fit's proportion, and ``terms['model']`` says so.
+    Bertotti fit's proportion, and ``terms['model']`` says so. ``table_hz`` is the
+    measured frequency range and ``envelope_out_frac`` the share of the watts read
+    outside the table (``envelope_out_f_frac``: beyond its frequencies).
 
     ``n_periods`` is how many electrical periods the captured window spans —
     the DFT needs it to put harmonic ``m`` at ``m·f_elec/n_periods`` instead of
@@ -422,6 +426,14 @@ def iron_loss_series(
             P_surf_raw = None
         P_fund = float(np.sum(fund[0] * vol_steel)) if fund else 0.0
         P_eddy = float(np.mean(classical))
+        # THE LARGER OF THE TWO IS BILLED (owner 2026-12-24). The sum over the
+        # harmonics of the table was the larger one at every real point
+        # checked; should the formula ever read more, it is taken and named.
+        P_table, billed = P_surf, "table"
+        if P_bert > P_surf:
+            log.info("core loss | %s: the three-coefficient formula (%.4g W) reads more than the table's harmonic sum "
+                     "(%.4g W) — the larger one is billed", getattr(material, "name", "?"), P_bert, P_surf)
+            P_surf, billed, model = P_bert, "formula", "bertotti"
         # The time RIPPLE of the iron loss is the classical term — it is the
         # only part that is instantaneous.  Keep that series as the shape and
         # put the rest of the measured total in the per-cycle bucket, so the
@@ -453,14 +465,15 @@ def iron_loss_series(
         # ['model'] carries that caveat downstream.
         share = hyst / (hyst + excess) if (hyst + excess) > 0 else 1.0
         hyst, excess = rest * share, rest * (1.0 - share)
-        _log_surface(material, surface, exc, P_surf, P_fund, P_bert,
+        _log_surface(material, surface, exc, P_table, P_fund, P_bert,
                      legacy_wrap, P_surf_detrended)
         if terms is not None:
             terms.update({
                 "hysteresis_W": hyst, "excess_W": excess, "eddy_W": P_eddy,
                 "k_f": kf, "model": model,
-                "surface_W": P_surf, "fundamental_only_W": P_fund,
-                "bertotti_W": P_bert,
+                "surface_W": P_table, "fundamental_only_W": P_fund,
+                "bertotti_W": P_bert, "billed": billed,
+                "table_hz": (exc.get("f_lo"), exc.get("f_hi")),
                 "window_closed": bool(closed_window),
                 **({} if closed_window else {
                     "legacy_wrap_jump_frac": legacy_wrap.get("frac", 0.0),
@@ -468,6 +481,8 @@ def iron_loss_series(
                 }),
                 "envelope_out_frac": (exc.get("w_out", 0.0)
                                       / max(exc.get("w_all", 0.0), 1e-30)),
+                "envelope_out_f_frac": (exc.get("w_out_f", 0.0)
+                                        / max(exc.get("w_all", 0.0), 1e-30)),
                 **({
                     "surface_raw_window_candidate_W": P_surf_raw,
                     "surface_detrended_candidate_W": P_surf_detrended,
@@ -488,7 +503,7 @@ def _log_surface(material: Any, surface: Any, exc: dict, P_surf: float,
     """ONE line per half per solve: what the surface did, and what left it.
 
     Loud on purpose when a solve leaves the measured envelope — outside it the
-    answer is a blend into an extrapolation, which is a different epistemic
+    answer is an extrapolation, which is a different epistemic
     object from an interpolated measurement, and the user is entitled to know
     which one their watts came from.
     """
@@ -532,7 +547,7 @@ def _log_surface(material: Any, surface: Any, exc: dict, P_surf: float,
         "%s | OUTSIDE the measured envelope: %.2f %% of these WATTS came from "
         "the extrapolation, not the table; the worst point is B = %.3f T at "
         "f = %.4g Hz where the table reaches %.3f T (measured %.4g-%.4g Hz) — "
-        "blended into the three-coefficient Bertotti extrapolation there",
+        "carried on from the table's edge there (core_loss_surface)",
         head, 100.0 * frac, exc.get("B", 0.0), exc.get("f", 0.0),
         exc.get("B_env", 0.0), exc.get("f_lo", 0.0), exc.get("f_hi", 0.0))
 
@@ -934,7 +949,7 @@ def loss_density_map(
       map can show the corner/edge crowding a commercial FEM Total-Loss plot shows —
       the eddy current concentrates where the conductor faces the changing
       field, and no per-body average knows that.
-    * everything else — the modelled shapes (Bertotti for iron always; the slab
+    * everything else — the modelled shapes (the iron's billed loss model; the slab
       |dB/dt|² magnet term and the proximity copper term when the coupled solve
       did not run), each NORMALISED so its volume-integral equals the reported
       component loss.  A shape normalised to a total is smooth by construction;
@@ -1030,12 +1045,12 @@ def loss_density_map(
         _kfe = P_fe_avg / _integ_fe
         if iron_s_idx.size: _dens[iron_s_idx] += _sh_is * _kfe
         if iron_r_idx.size: _dens[_nst_e + iron_r_idx] += _sh_ir * _kfe
-        _parts.append("iron: Bertotti shape normalised to %.3g W" % P_fe_avg)
+        _parts.append("iron: shape of the billed loss model normalised to %.3g W" % P_fe_avg)
         _fe_glob = np.concatenate([np.asarray(iron_s_idx, int),
                                    _nst_e + np.asarray(iron_r_idx, int)])
         _fe_int = _integ_glob(_fe_glob)
         _log("loss map | iron   : ∫ = %.4g W vs reported %.4g W (%+.3f %%) "
-             "[Bertotti shape, normalised]"
+             "[shape of the billed loss model, normalised]"
              % (_fe_int, P_fe_avg,
                 100.0 * (_fe_int / max(P_fe_avg, 1e-30) - 1.0)))
 

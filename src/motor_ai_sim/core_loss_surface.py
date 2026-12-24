@@ -42,32 +42,67 @@ The envelope, and what happens outside it
 -----------------------------------------
 The tables are a STAIRCASE, not a rectangle: a 0.15 mm steel is measured to
 1.886 T at 50 Hz but only to 1.597 T at 1 kHz and 0.531 T at 10 kHz — the test
-rig cannot push saturated flux through a thin lamination at 10 kHz.  So the
-measured envelope is B ≤ B_env(f), with B_env interpolated (PCHIP, log-log)
-through each curve's own highest measured induction.
+rig cannot push saturated flux through a thin lamination at 10 kHz; and the
+20SW1200 table simply ends at 800 Hz.  So the measured envelope is
+f_min ≤ f ≤ f_max and B ≤ B_env(f), with B_env interpolated (PCHIP, log-log)
+through each curve's own highest measured induction.  Inside it the answer is
+the measured surface exactly.
 
-Outside it — B above B_env(f), or f outside [f_min, f_max] of the table — the
-answer is BLENDED to the Bertotti extrapolation rather than switched to it::
+Outside it nothing is measured and the answer is an EXTRAPOLATION that starts
+at the table's own value at the edge, never at the level of the fitted formula
+(the three-coefficient fit reads 14-17 % BELOW the 20SW1200 table at 800 Hz and
+1.5-1.6 T, so handing over to its level lost that much; owner 2026-12-24: the
+larger loss is taken).  Two laws can carry the edge value on:
 
-    ln P = (1 − s)·ln P_surface + s·ln P_bertotti,   s = 3u² − 2u³
+  * the table's own TREND: the straight line in log-log with the end slope;
+  * the LAW of the fitted formula, P_table(edge)·P_fit(B, f)/P_fit(edge).
+
+**In frequency** the larger of the two, reached over one octave::
+
+    ln P = ln P_trend + s·max(0, ln P_law − ln P_trend),   s = 3u² − 2u³
+
+so above the last measured frequency the answer never falls below the table's
+own trend.  Checked on the steels whose tables go on, cut at 800 Hz: at 1 T and
+above the trend alone reads 0.96 of the measurement at 1-2 kHz and 0.88 at
+2-5 kHz (the eddy share keeps growing and steepens the curve), the larger of
+the two 1.01 and 1.04; below 1 T it reads high, 1.10 and 1.20.  Below the FIRST
+measured frequency the law alone carries the edge value: the loss tends to the
+hysteresis share, proportional to f, and a trend measured at 50-100 Hz undercuts
+it (tables cut at 100 Hz read 0.99-1.02 of the measurement at 50 Hz with the
+law, 0.92-1.02 with the trend).
+
+**In induction** the trend over-reads (the loss curve flattens towards
+saturation: tables cut at 1.5 T and continued by it read 1.00-1.04 of the
+measurement at 1.6 T, 1.01-1.10 at 1.7 T, 1.12-1.19 at 1.8 T and 1.17-1.29 at
+1.9 T), so there the answer is
+BLENDED from the trend to the law::
+
+    ln P = (1 − s)·ln P_trend + s·ln P_law
 
 with u the distance outside, 0 at the boundary and 1 at the far edge of the
-blend band (a factor 1.15 in B, an octave in f).  ``s`` and ``ds/du`` are both
-zero at u = 0, so the value and its first derivative are continuous across the
-boundary: no jump, no kink, nothing for a gradient-based optimizer to trip on.
-Inside the envelope the answer is the measured surface exactly (s ≡ 0).
+blend band (a factor 1.35 in B).
+
+``s`` and ``ds/du`` are both zero at u = 0, so the value and its first
+derivative are continuous across the edge in B and the upper edge in f: no jump,
+no kink, nothing for an optimizer to trip on (at the lower edge in f, which no
+study crosses, only the value is).  How many of a solve's watts were read outside the
+envelope is accounted (``excursion``) and stated in the result.
 
 Below the lowest measured induction (0.1 T on every record here) the surface's
 own power-law continuation is used WITHOUT blending: it is well-behaved, it goes
-to zero at zero induction, and Bertotti has no better claim down there.  That
+to zero at zero induction, and the formula has no better claim down there.  That
 region is not reported as an excursion.
 
 Activation
 ----------
-Per record, by ``core_loss_model: measured_surface`` in materials_library.yaml.
-A steel that does not say so keeps the Bertotti path untouched even if it
-carries curves — the surface is only claimed for records whose tables have been
-audited against the datasheet's guaranteed anchors.
+Every record that carries a usable measured table (at least
+``MIN_FREQ_CURVES`` curves of ``MIN_POINTS_PER_CURVE`` points) is billed from
+it (owner 2026-12-24).  Until then the record's ``core_loss_model`` field
+decided, and 20SW1200 — a complete table on its card — was billed by the
+three-coefficient formula, 20-30 % below the sum over the harmonics that every
+other current steel gets: a comparison of two steels in one motor was biased by
+that.  The field stays on the record as a description; it cannot switch the
+table off.  A steel without a table keeps the formula.
 """
 from __future__ import annotations
 
@@ -79,10 +114,11 @@ import numpy as np
 
 log = logging.getLogger(__name__)
 
-# The opt-in value of the record's ``core_loss_model`` field.
+# The name of this model in a result (``P_fe_terms[half]["model"]``) and on the
+# records that were first to use it.
 SURFACE_MODEL = "measured_surface"
 
-# Blend band.  B: the weight reaches 1 (pure Bertotti) at 1.35·B_env(f).
+# Blend band.  B: the weight of the formula's law reaches 1 at 1.35·B_env(f).
 # f: one octave beyond the table's edge.
 #
 # The width in B is set by MONOTONICITY, not by taste.  Handing over from a
@@ -253,12 +289,14 @@ class MeasuredLossSurface:
                                - math.log(self.envelope_b(f_hz)) - 1e-12)
                          ) / self._ln_b_blend
         lnf = math.log(max(float(f_hz), 1e-9))
-        u_f = max(0.0, max(lnf - self.lnf[-1], self.lnf[0] - lnf)) / self._ln_f_blend
+        u_f = max(0.0, max(lnf - self.lnf[-1], self.lnf[0] - lnf) - 1e-12
+                  ) / self._ln_f_blend
         return np.minimum(1.0, np.hypot(u_b, u_f))
 
     # -- the interpolation ------------------------------------------------
     def _ln_surface(self, lnB: np.ndarray, f_hz: float) -> np.ndarray:
-        """ln P from the measured curves alone (no blend), for a SCALAR f."""
+        """ln P from the measured curves alone — interpolated inside, the
+        table's own trend outside — for a SCALAR f."""
         lnf = math.log(max(float(f_hz), 1e-9))
         n = self.f.size
         if n == 1:
@@ -287,8 +325,47 @@ class MeasuredLossSurface:
         return _hermite((lnf - self.lnf[i]) / h[i], h[i],
                         vals[i], vals[i + 1], d_i, d_j)
 
+    def _ln_formula(self, lnB: np.ndarray, f_hz: float) -> np.ndarray:
+        """ln of the fitted formula; −inf where the record has no coefficients."""
+        with np.errstate(divide="ignore"):
+            return np.log(self.bertotti_w_per_m3(np.exp(lnB), f_hz))
+
+    def _ln_beyond_f(self, lnB: np.ndarray, f_hz: float) -> np.ndarray:
+        """ln P at a scalar f, carried on beyond the last measured frequency by
+        the larger of the table's trend and the formula's law, and below the
+        first one by the law."""
+        out = self._ln_surface(lnB, f_hz)
+        lnf = math.log(max(float(f_hz), 1e-9))
+        k = -1 if lnf > self.lnf[-1] else 0 if lnf < self.lnf[0] else None
+        if k is None:
+            return out
+        f_e = float(self.f[k])
+        law = (self._ln_surface(lnB, f_e) + self._ln_formula(lnB, f_hz)
+               - self._ln_formula(lnB, f_e))
+        more = np.where(np.isfinite(law), law - out, 0.0)
+        if k == 0:
+            return out + more
+        s = float(_smoothstep(np.asarray((lnf - self.lnf[k]) / self._ln_f_blend)))
+        return out + s * np.maximum(more, 0.0)
+
+    def _ln_loss(self, lnB: np.ndarray, f_hz: float) -> np.ndarray:
+        """ln P everywhere: the measured surface inside the envelope, the
+        extrapolation of the module docstring outside it.  Scalar f."""
+        out = self._ln_beyond_f(lnB, f_hz)
+        ln_e = math.log(self.envelope_b(f_hz))
+        hi = lnB > ln_e + 1e-12
+        if not np.any(hi):
+            return out
+        edge = np.array([ln_e])
+        law = (self._ln_beyond_f(edge, f_hz)[0] + self._ln_formula(lnB[hi], f_hz)
+               - self._ln_formula(edge, f_hz)[0])
+        s = _smoothstep((lnB[hi] - ln_e) / self._ln_b_blend)
+        out = out.copy()
+        out[hi] = np.where(np.isfinite(law), (1.0 - s) * out[hi] + s * law, out[hi])
+        return out
+
     def bertotti_w_per_m3(self, B: np.ndarray, f_hz: float) -> np.ndarray:
-        """The three-coefficient form, at the SAME (B, f) — the fallback."""
+        """The three-coefficient form, at the SAME (B, f)."""
         f = float(f_hz)
         return (self.kh * f * B ** 2 + self.kc * f ** 2 * B ** 2
                 + self.ke * f ** 1.5 * np.power(np.maximum(B, 0.0), 1.5))
@@ -301,8 +378,8 @@ class MeasuredLossSurface:
         ``excursion``, when a dict is passed, accumulates what left the measured
         envelope so ONE line can be logged per solve instead of one per element.
         It is accounted in WATTS, not in volume: ``w_out`` is the part of the
-        answer that came from the Bertotti extrapolation (each point's watts
-        times its blend weight), ``w_all`` the total.  Volume-weighting would
+        answer read outside the table (``w_out_f`` beyond its frequencies, the
+        rest above its induction), ``w_all`` the total.  Volume-weighting would
         report an alarming fraction for a machine whose 20 kHz harmonics are
         outside the table at 8 mT and contribute nothing.
         """
@@ -317,35 +394,28 @@ class MeasuredLossSurface:
         if not live.any():
             return out
         Bl = B[live]
-        lnS = self._ln_surface(np.log(Bl), f_hz)
-        u = self.outsideness(Bl, f_hz)
-        s = _smoothstep(u)
-        P_b = self.bertotti_w_per_m3(Bl, f_hz)
-        # Blend in the LOG, so the result is positive by construction and the
-        # blend is geometric (a ratio, not a difference) — the two models can
-        # differ by tens of percent at the boundary and this cannot produce a
-        # negative or a spike between them.
-        usable = (s > 0.0) & (P_b > 0.0)
-        lnP = lnS.copy()
-        if usable.any():
-            lnP[usable] = ((1.0 - s[usable]) * lnS[usable]
-                           + s[usable] * np.log(P_b[usable]))
-        out[live] = np.exp(lnP)
+        out[live] = np.exp(self._ln_loss(np.log(Bl), f_hz))
 
         if excursion is not None:
             w = (np.ones(B.shape) if weight is None
                  else np.asarray(weight, float) * np.ones(B.shape))
             watts = out[live] * w[live]
-            blended = watts * s
+            u = self.outsideness(Bl, f_hz)
+            beyond = np.where(u > 0.0, watts, 0.0)
+            f_out = not (self.f[0] * (1.0 - 1e-12) <= float(f_hz)
+                         <= self.f[-1] * (1.0 + 1e-12))
             excursion["w_all"] = excursion.get("w_all", 0.0) + float(watts.sum())
-            excursion["w_out"] = excursion.get("w_out", 0.0) + float(blended.sum())
-            if blended.size and float(blended.max()) > excursion.get("w_worst", 0.0):
-                k = int(np.argmax(blended))
+            excursion["w_out"] = excursion.get("w_out", 0.0) + float(beyond.sum())
+            excursion["w_out_f"] = (excursion.get("w_out_f", 0.0)
+                                    + (float(watts.sum()) if f_out else 0.0))
+            excursion.setdefault("f_lo", float(self.f[0]))
+            excursion.setdefault("f_hi", float(self.f[-1]))
+            if beyond.size and float(beyond.max()) > excursion.get("w_worst", 0.0):
+                k = int(np.argmax(beyond))
                 excursion.update({
-                    "w_worst": float(blended[k]), "u": float(u[k]),
+                    "w_worst": float(beyond[k]), "u": float(u[k]),
                     "B": float(Bl[k]), "f": float(f_hz),
-                    "B_env": self.envelope_b(f_hz),
-                    "f_lo": float(self.f[0]), "f_hi": float(self.f[-1])})
+                    "B_env": self.envelope_b(f_hz)})
         return out
 
 
@@ -360,28 +430,45 @@ def clear_cache() -> None:
     _cache.clear()
 
 
-def wants_surface(steel: Any) -> bool:
-    """Does this RECORD opt in to direct P(B, f) interpolation?
+def usable_curves(steel: Any) -> Tuple[List[float], List[List[Tuple[float, float]]]]:
+    """The measured curves of a record a surface can be built from:
+    ``(frequencies [Hz], point lists)``."""
+    freqs: List[float] = []
+    data: List[List[Tuple[float, float]]] = []
+    for fk, curve in dict(getattr(steel, "core_loss_curves", {}) or {}).items():
+        try:
+            f = float(str(fk).lower().replace("hz", ""))
+            pts = [(float(b), float(p)) for b, p in curve
+                   if float(b) > 0.0 and float(p) > 0.0]
+        except (TypeError, ValueError):
+            continue
+        if f > 0 and len(pts) >= MIN_POINTS_PER_CURVE:
+            freqs.append(f)
+            data.append(pts)
+    return freqs, data
 
-    Opt-in, per record, not "has curves": several library steels carry measured
-    tables whose provenance has not been audited against a datasheet, and the
-    Bertotti path they are validated on must not move under them.
-    """
-    return (steel is not None
-            and str(getattr(steel, "core_loss_model", "")) == SURFACE_MODEL)
+
+def wants_surface(steel: Any) -> bool:
+    """Is this record billed from its measured table?  Yes for every steel that
+    carries a usable one (owner 2026-12-24), whatever its ``core_loss_model``
+    field says."""
+    return steel is not None and len(usable_curves(steel)[0]) >= MIN_FREQ_CURVES
 
 
 def get_surface(steel: Any, bertotti: Tuple[float, float, float]
                 ) -> Optional[MeasuredLossSurface]:
-    """The record's measured surface, or ``None`` to stay on Bertotti.
+    """The record's measured surface, or ``None`` when it carries no usable
+    table (the three-coefficient formula is then all there is).
 
     ``bertotti`` is the (k_h, k_c, k_e) the caller would otherwise use — the
-    surface carries it for the out-of-envelope blend, so the two models can
-    never disagree about what the fallback is.
+    surface carries it for the law of the extrapolation, so the two models can
+    never disagree about what the formula is.
     """
-    if not wants_surface(steel):
+    if steel is None:
         return None
     curves = dict(getattr(steel, "core_loss_curves", {}) or {})
+    if not curves:
+        return None
     key = (str(getattr(steel, "name", "?")), len(curves),
            sum(len(c) for c in curves.values()),
            round(float(getattr(steel, "density", 0.0)), 6),
@@ -389,25 +476,12 @@ def get_surface(steel: Any, bertotti: Tuple[float, float, float]
     if key in _cache:
         return _cache[key]
 
-    freqs: List[float] = []
-    data: List[Sequence[Tuple[float, float]]] = []
-    for fk, curve in curves.items():
-        try:
-            f = float(str(fk).lower().replace("hz", ""))
-        except ValueError:
-            continue
-        pts = [(float(b), float(p)) for b, p in curve
-               if float(b) > 0.0 and float(p) > 0.0]
-        if f > 0 and len(pts) >= MIN_POINTS_PER_CURVE:
-            freqs.append(f)
-            data.append(pts)
+    freqs, data = usable_curves(steel)
     if len(freqs) < MIN_FREQ_CURVES:
         log.warning(
-            "core loss | %s declares core_loss_model: %s but carries only %d "
-            "usable frequency curve(s) (need %d) — falling back to the "
-            "three-coefficient Bertotti fit",
-            getattr(steel, "name", "?"), SURFACE_MODEL, len(freqs),
-            MIN_FREQ_CURVES)
+            "core loss | %s carries only %d usable frequency curve(s) (need %d) "
+            "— falling back to the three-coefficient Bertotti fit",
+            getattr(steel, "name", "?"), len(freqs), MIN_FREQ_CURVES)
         _cache[key] = None
         return None
     surf = MeasuredLossSurface(

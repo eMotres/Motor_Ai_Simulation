@@ -14006,6 +14006,15 @@ def _fem_transient_sliding_band_once(
             if "surface_selected_candidate" in _tm:
                 _fe_row["surface_selected_candidate"] = _tm[
                     "surface_selected_candidate"]
+            if _tm.get("billed"):
+                # the larger of the table's harmonic sum and the formula is billed (losses.iron_loss_series); both are kept,
+                # and the part that no table covers is stated: an extrapolation is not a measurement
+                _fe_row["billed"] = _tm["billed"]
+                _fe_row["table_W"] = round(_tm["surface_W"] * NS, 3)
+                _fe_row["formula_W"] = round(_tm["bertotti_W"] * NS, 3)
+                _fe_row["table_hz"] = [float(_q) for _q in (_tm.get("table_hz") or ()) if _q is not None]
+                _fe_row["beyond_table_pct"] = round(100.0 * float(_tm.get("envelope_out_frac") or 0.0), 2)
+                _fe_row["beyond_table_hz_pct"] = round(100.0 * float(_tm.get("envelope_out_f_frac") or 0.0), 2)
             _fe_row["window_closed"] = bool(_tm.get("window_closed", False))
             if _half == "rotor":
                 _fe_row["window_electrical_periods"] = float(

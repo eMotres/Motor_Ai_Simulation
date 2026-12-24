@@ -674,3 +674,11 @@ def test_tapered_roller_factors_are_those_of_the_published_bearing():
     assert (x, y) == pytest.approx((0.4, 1.6), abs=0.005)
     assert p == pytest.approx(0.4 * 1000.0 + 1.6 * 2000.0, rel=2e-3)
     assert p0 == pytest.approx(0.5 * 1000.0 + 0.9 * 2000.0, rel=0.02)
+
+
+# ------------------------------------------------------------------ shaft size factor, undercut, unsaid assumptions
+
+@pytest.mark.parametrize("d, factor", [(5.0, 1.0), (7.5, 1.0), (33.54, 0.9), (150.0, 0.8), (300.0, 0.8)])
+def test_size_factor_of_a_shaft_runs_from_one_at_7_5_mm_to_0_8_at_150_mm(d, factor):
+    from motor_ai_sim.gears.parts import ShaftSectionSpec, _din743_screening_kf
+    assert _din743_screening_kf(ShaftSectionSpec("shaft", d))[2] == pytest.approx(factor, abs=1e-3)

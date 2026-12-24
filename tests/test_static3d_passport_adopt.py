@@ -48,6 +48,38 @@ def test_route_writes_the_shared_store(tmp_path, monkeypatch):
     assert S.adopt_passport(S.AdoptPassport(stage_a=_sa(k_flux=0.96)), _admin={})["replaced"] is True
 
 
+@pytest.mark.parametrize("broken", ['{"other": {"k_flux": 0.95}, "cut', "[1, 2]"])
+def test_a_store_that_cannot_be_read_is_refused_and_left_as_it_is(tmp_path, monkeypatch, broken):
+    """Read as empty and written back, the shared store held the one new factor and every other machine had lost its own."""
+    from motor_ai_sim import end3d_store
+    path = tmp_path / "end_effect_passports.json"
+    path.write_text(broken, encoding="utf-8")
+    monkeypatch.setattr(end3d_store, "shared_path", lambda: path)
+    with pytest.raises(end3d_store.StoreUnreadable, match="nothing was written"):
+        end3d_store.put_shared("new", {"k_flux": 0.96})
+    from fastapi import HTTPException
+    with pytest.raises(HTTPException) as e:
+        S.adopt_passport(S.AdoptPassport(stage_a=_sa()), _admin={})
+    assert e.value.status_code == 500 and "nothing was written" in e.value.detail
+    assert path.read_text(encoding="utf-8") == broken
+
+
+def test_two_machines_filed_at_once_are_both_kept(tmp_path, monkeypatch):
+    import threading
+
+    from motor_ai_sim import end3d_store, json_store
+    path = tmp_path / "end_effect_passports.json"
+    path.write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(end3d_store, "shared_path", lambda: path)
+    with json_store.lock_for(path):                     # the other writer has read the store and is about to write it back
+        t = threading.Thread(target=end3d_store.put_shared, args=("mine", {"k_flux": 0.96}))
+        t.start()
+        t.join(0.5)
+        path.write_text(json.dumps({"other": {"k_flux": 0.95}}), encoding="utf-8")
+    t.join(20)
+    assert set(json.loads(path.read_text(encoding="utf-8"))) == {"other", "mine"}
+
+
 def test_route_answers_422_on_a_bad_result():
     from fastapi import HTTPException
     with pytest.raises(HTTPException) as e:

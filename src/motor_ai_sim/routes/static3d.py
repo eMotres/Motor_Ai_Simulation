@@ -1159,7 +1159,10 @@ def adopt_passport(body: AdoptPassport, _admin: dict = Depends(require_admin)):
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
     from motor_ai_sim import end3d_store as _e3_store
-    replaced = _e3_store.put_shared(fp, entry)     # shared: the passport is the machine's, every account reads it
+    try:
+        replaced = _e3_store.put_shared(fp, entry)     # shared: the passport is the machine's, every account reads it
+    except _e3_store.StoreUnreadable as e:
+        raise HTTPException(status_code=500, detail=str(e))
     log.info("static3d: adopted Stage A passport %s (%s, k_flux %.4f, replaced=%s)",
              fp[:12], entry["machine"], entry["k_flux"], replaced)
     return {"ok": True, "fingerprint": fp, "replaced": replaced, "entry": entry}

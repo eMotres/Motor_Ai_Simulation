@@ -2145,7 +2145,6 @@ async def upload_document(request: Request, die: str, config: str):
     sc = scope.for_request(user, _production, die, config)
     if sc is not None and (not sc.has_part(part_id) or form.get("step_id") or form.get("section") or form.get("kind")):
         raise scope.not_found()                             # a category-scoped supplier uploads to one of his parts, nothing else
-    file_id = await _store_upload(user, die, config, uploaded)
     step_id = form.get("step_id")
     step_id = str(step_id).strip()[:40] if step_id else None
     if step_id and not all(c.isalnum() or c in "-_" for c in step_id):
@@ -2163,12 +2162,14 @@ async def upload_document(request: Request, die: str, config: str):
             raise HTTPException(status_code=422, detail="cert_status: %s expected" % " | ".join(models.CERT_STATUSES))
         internal = str(form.get("internal") or "true").strip().lower() not in ("0", "false", "no", "off")
         raw.update(section=section, group=str(form.get("group") or ""), cert_status=cert_status, internal=internal)
+    kind = str(form.get("kind") or "").strip().lower()
+    if kind and (kind != "invoice" or section):
+        raise HTTPException(status_code=422, detail="kind: 'invoice' expected (not with a certification section)")
+    # stored only after every check above: a refused request leaves no file that nothing refers to
+    file_id = await _store_upload(user, die, config, uploaded)
     doc = models.normalize_document(raw, file_id, _email(user), str(uploaded.filename or "unnamed"),
                                     part_id if part_id else None)
-    kind = str(form.get("kind") or "").strip().lower()
     if kind:
-        if kind != "invoice" or section:
-            raise HTTPException(status_code=422, detail="kind: 'invoice' expected (not with a certification section)")
         # a factory invoice (owner 2026-11-30): ours and about money - internal (hidden from the factory and project viewers on every
         # read path) and price-restricted; only who passes can_edit_costs reads it or its proposal (production/invoice.py)
         doc.update(kind="invoice", internal=True, price_restricted=True)

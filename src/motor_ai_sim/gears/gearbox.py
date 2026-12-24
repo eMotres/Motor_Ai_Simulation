@@ -718,6 +718,15 @@ def _gear_cylinder_mass_and_inertia(spec: GearSpec, mat: GearMaterial) -> Tuple[
     return mass, inertia
 
 
+def _governing_planet_flank(by_flank: Dict[str, MinerDamageResult]) -> MinerDamageResult:
+    """The flank that limits a simple planet: an unrated one first, then the one with the larger Miner damage."""
+    side = max(by_flank, key=lambda key: (by_flank[key].damage_D is None, by_flank[key].damage_D or 0.0))
+    result = by_flank[side]
+    result.applicability_evidence["governing_flank"] = side
+    result.applicability_evidence["damage_by_flank"] = {key: res.damage_D for key, res in by_flank.items()}
+    return result
+
+
 # ---------------------------------------------------------------------------
 # Stage Evaluator & Gearbox Chain
 # ---------------------------------------------------------------------------
@@ -2009,6 +2018,11 @@ class Gearbox:
                 bins_p2f, bins_p2h, p2f_facs, p2h_facs, st_p2f, st_p2h, fl_p2, mi_p2 = (
                     [], [], [], [], [], [], [], []
                 )
+                # The two flanks of a simple planet tooth have different mates: with a positive sun torque one
+                # flank meets the sun and the other the ring, a reversed torque swaps them (ISO 6336-6: the
+                # damage adds up on one physical flank, never across the two).
+                planet_flanks = {side: dict(bins=[], factors=[], states=[], flags=[], missing=[])
+                                 for side in ("sun_mesh_at_positive_sun_torque", "ring_mesh_at_positive_sun_torque")}
                 brg_p_bins, brg_in_bins, brg_out_bins = [], [], []
                 assembly_states = [worst_state([ev.stage_results[s_idx].kinematics.state, (ev.stage_results[s_idx].planetary_power_flow.state if ev.stage_results[s_idx].planetary_power_flow is not None else "valid")]) for ev in bin_evals]
                 assembly_flags = [f for ev in bin_evals for f in ev.stage_results[s_idx].kinematics.flags]
@@ -2016,6 +2030,10 @@ class Gearbox:
                 for states in (st_sf, st_sh, st_pf, st_ph, st_rh, st_p2f, st_p2h): states.extend(assembly_states)
                 for flags in (fl_sf, fl_sh, fl_pf, fl_ph, fl_rh, fl_p2): flags.extend(assembly_flags)
                 for missing in (mi_sf, mi_sh, mi_pf, mi_ph, mi_rh, mi_p2): missing.extend(assembly_missing)
+                for flank in planet_flanks.values():
+                    flank["states"].extend(assembly_states)
+                    flank["flags"].extend(assembly_flags)
+                    flank["missing"].extend(assembly_missing)
                 miner_results.append(miner_damage_from_cycles(
                     target_name=f"{st_spec.name}.ring", mechanism="bending_root",
                     bins=[(0., None)], block_hours=sum(b.duration_h for b in spec_use.bins),
@@ -2084,16 +2102,15 @@ class Gearbox:
                             st_pf.extend([pg_pr.state, rp2.bending_state])
                             fl_pf.extend(rp2.flags); mi_pf.extend(rp2.missing_inputs)
 
-                        if rp1.sigma_H_MPa >= rp2.sigma_H_MPa:
-                            bins_ph.append((rp1.sigma_H_MPa, cpm_planet, b.duration_h))
-                            ph_facs.append(rp1.Z_L * rp1.Z_v * rp1.Z_R)
-                            st_ph.extend([pg_sp.state, rp1.pitting_state])
-                            fl_ph.extend(rp1.flags); mi_ph.extend(rp1.missing_inputs)
-                        else:
-                            bins_ph.append((rp2.sigma_H_MPa, cpm_planet, b.duration_h))
-                            ph_facs.append(rp2.Z_L * rp2.Z_v * rp2.Z_R)
-                            st_ph.extend([pg_pr.state, rp2.pitting_state])
-                            fl_ph.extend(rp2.flags); mi_ph.extend(rp2.missing_inputs)
+                        flank_1, flank_2 = planet_flanks.values()
+                        if sr.member_torques_Nm["sun"] < 0.0:
+                            flank_1, flank_2 = flank_2, flank_1
+                        for flank, rp, pg_state in ((flank_1, rp1, pg_sp.state), (flank_2, rp2, pg_pr.state)):
+                            flank["bins"].append((rp.sigma_H_MPa, cpm_planet, b.duration_h))
+                            flank["factors"].append(rp.Z_L * rp.Z_v * rp.Z_R)
+                            flank["states"].extend([pg_state, rp.pitting_state])
+                            flank["flags"].extend(rp.flags)
+                            flank["missing"].extend(rp.missing_inputs)
 
                     bins_rh.append((rr.sigma_H_MPa, cpm_ring, b.duration_h))
                     rh_facs.append(rr.Z_L * rr.Z_v * rr.Z_R)
@@ -2126,11 +2143,20 @@ class Gearbox:
                     mechanism="bending_root", allowable_factors=pf_facs,
                     upstream_states=st_pf, upstream_flags=fl_pf, upstream_missing=mi_pf,
                 ))
-                miner_results.append(evaluate_gear_miner_spectrum(
-                    target_name=p1_target, material=mat_p, bins=bins_ph,
-                    mechanism="pitting_flank", allowable_factors=ph_facs,
-                    upstream_states=st_ph, upstream_flags=fl_ph, upstream_missing=mi_ph,
-                ))
+                if is_comp_st:
+                    miner_results.append(evaluate_gear_miner_spectrum(
+                        target_name=p1_target, material=mat_p, bins=bins_ph,
+                        mechanism="pitting_flank", allowable_factors=ph_facs,
+                        upstream_states=st_ph, upstream_flags=fl_ph, upstream_missing=mi_ph,
+                    ))
+                else:
+                    miner_results.append(_governing_planet_flank({
+                        side: evaluate_gear_miner_spectrum(
+                            target_name=p1_target, material=mat_p, bins=flank["bins"],
+                            mechanism="pitting_flank", allowable_factors=flank["factors"],
+                            upstream_states=flank["states"], upstream_flags=flank["flags"],
+                            upstream_missing=flank["missing"],
+                        ) for side, flank in planet_flanks.items()}))
                 if is_comp_st:
                     miner_results.append(evaluate_gear_miner_spectrum(
                         target_name=f"{st_spec.name}.planet2", material=mat_p2, bins=bins_p2f,
@@ -2481,7 +2507,16 @@ class Gearbox:
                     if spectrum.peak_torque_out_Nm is None: rec.flags.append("peak_torque_assumed_from_preset_shock_factor")
                     key=(identity,mechanism)
                     prev=found.get(key)
-                    if prev is None or rec.stress_peak_MPa>prev.stress_peak_MPa: found[key]=rec
+                    if prev is None: found[key]=rec
+                    else:
+                        # The static check takes the higher stress; the fatigue part the mesh with the larger damage
+                        # (the two meshes of a planet have their own lubricant factors).
+                        static=rec if rec.stress_peak_MPa>prev.stress_peak_MPa else prev
+                        fatigue=max((prev,rec),key=lambda r:(r.damage_D is None,r.damage_D or 0.,r.stress_peak_MPa))
+                        found[key]=replace(static,capacity_cycles=fatigue.capacity_cycles,damage_D=fatigue.damage_D,
+                            fatigue_state=fatigue.fatigue_state,state=worst_state([static.static_state,fatigue.fatigue_state]),
+                            missing_inputs=list(dict.fromkeys(static.missing_inputs+fatigue.missing_inputs)),
+                            flags=list(dict.fromkeys(static.flags+fatigue.flags)))
         return list(found.values())
 
     def to_transmission_ir(

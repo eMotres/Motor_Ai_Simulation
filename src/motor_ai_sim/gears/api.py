@@ -10,7 +10,7 @@ from .gearbox import (StageSpec, Gearbox, DutySpectrum, GearboxEvaluationResult,
 from .lubrication import GearLubricant
 from .outline import AssemblyDescription, AssemblyPoseMember, build_chain_assembly
 
-CORE_VERSION = 'gear-core-r4'
+CORE_VERSION = 'gear-core-r5'
 
 
 def _bored_stages(stages, bore):

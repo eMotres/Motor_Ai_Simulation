@@ -1,0 +1,81 @@
+"""Independent reference checks of the gear module (review of 2026-12-24).
+
+Every expected number is written out from the named rule or from plain statics in the test itself; nothing is read
+back from the function under test. Published rule used where the ISO text is not public: ABS Rules, "Gears",
+Part 4 Chapter 3 Section 1 Appendix 1 (rating of cylindrical gears, follows ISO 6336).
+"""
+import math
+from dataclasses import replace
+
+import pytest
+
+from motor_ai_sim.gears import (
+    DutyBin, DutySpectrum, GearSpec, GearboxRequest, PlanetaryStageSpec, get_gear_material,
+)
+from motor_ai_sim.gears import gearbox as gearbox_module
+
+
+def spur(z, *, m=1.0, b=12.0, **kw):
+    kw.setdefault("tooth_thickness_allowance_mm", 0.03)
+    return GearSpec(z, m, b, **kw)
+
+
+def planetary(**kw):
+    return PlanetaryStageSpec("stage", spur(40), spur(20), spur(80, is_internal=True), stage_id="stage", **kw)
+
+
+def life_of(result, target, mechanism):
+    return next(r for r in result.gear_miner_lives if r.target_name == target and r.mechanism == mechanism)
+
+
+# ------------------------------------------------------------------ planet flanks: ISO 6336-6, damage per physical flank
+
+def inject_planet_flank_stress(monkeypatch, table):
+    """Replace the planet's flank stress and lubricant factors of each mesh by table(mesh_name, F_t)."""
+    real = gearbox_module.rate_pair_iso6336
+
+    def fake(**kw):
+        res = real(**kw)
+        sigma, product = table(kw["mesh_name"], kw["mesh_forces"].F_t_N)
+        planet = "gear2_rating" if kw["mesh_name"] == "sun_planet" else "gear1_rating"
+        return replace(res, **{planet: replace(getattr(res, planet), sigma_H_MPa=sigma, Z_L=product, Z_v=1.0, Z_R=1.0)})
+
+    monkeypatch.setattr(gearbox_module, "rate_pair_iso6336", fake)
+
+
+def flank_life(bins):
+    req = GearboxRequest([planetary()], operation="spectrum", spectrum=DutySpectrum(bins), request_id="r")
+    return life_of(req.execute().result, "stage.planet", "pitting_flank")
+
+
+def test_planet_flank_life_is_the_life_of_the_weaker_flank_not_of_the_higher_stress(monkeypatch):
+    # Sun side 1500 MPa with a lubricant product 1.1, ring side 1400 MPa with 0.8: the ring side has the higher
+    # stress relative to its own limit (1400/0.8 = 1750 against 1500/1.1 = 1364 MPa) and governs.
+    inject_planet_flank_stress(monkeypatch, lambda mesh, ft: (1500.0, 1.1) if mesh == "sun_planet" else (1400.0, 0.8))
+    steel = get_gear_material(spur(20).material_name)
+    life = flank_life([DutyBin(4.0, 100.0, 1.0)])
+    # carrier 100 rpm, ring fixed: a planet tooth meets each mate |n_ring - n_carrier| * z_ring / z_planet times a minute
+    contacts_per_hour = 60.0 * 100.0 * 80 / 20
+    weak, strong = (steel.cycles_for_contact_stress(s, allowable_factor=f) / contacts_per_hour
+                    for s, f in ((1400.0, 0.8), (1500.0, 1.1)))
+    assert strong > 100.0 * weak
+    assert life.predicted_life_hours == pytest.approx(weak, rel=1e-9)
+
+
+def test_planet_flank_damage_adds_up_on_one_flank_and_a_reversed_torque_swaps_the_flanks(monkeypatch):
+    # Two one-hour bins. At the high torque the sun side is the worse one, at the low torque the ring side.
+    def table(mesh, ft):
+        high = ft > split[0]
+        return (1700.0, 1.0) if (mesh == "sun_planet") == high else (1600.0, 1.0)
+
+    split = [0.0]
+    real = GearboxRequest([planetary()], input_speed_rpm=300.0, torque_Nm=4.0, torque_at="output").execute().result
+    split[0] = 1.5 * real.stage_results[0].mesh_forces["sun_planet"].F_t_N
+    inject_planet_flank_stress(monkeypatch, table)
+    steel = get_gear_material(spur(20).material_name)
+    n = 60.0 * 100.0 * 80 / 20
+    d_hi, d_lo = (n / steel.cycles_for_contact_stress(s, allowable_factor=1.0) for s in (1700.0, 1600.0))
+    same = flank_life([DutyBin(8.0, 100.0, 1.0), DutyBin(4.0, 100.0, 1.0)])
+    assert same.damage_D == pytest.approx(d_hi + d_lo, rel=1e-9)              # one hard and one light bin on each flank
+    turned = flank_life([DutyBin(8.0, 100.0, 1.0), DutyBin(-4.0, -100.0, 1.0)])
+    assert turned.damage_D == pytest.approx(2.0 * d_hi, rel=1e-9)             # the reversed bin puts its hard mesh on the same flank

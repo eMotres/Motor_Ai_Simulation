@@ -1912,17 +1912,18 @@ def _limit_speed_auto_enabled() -> bool:
     return v not in ("0", "false", "off", "no")
 
 
-#: Cached per (geometry, loads/torque, contacts, temperatures, mesh, order,
-#: target) — a second coupled run of the SAME machine at the SAME case is a
-#: cache hit and spends nothing; a different geometry or a different case
-#: (a different duty's torque, a different rotor temperature) is not.  Small
+#: Cached per (geometry, materials, loads/torque, magnetic pull, contacts,
+#: temperatures, mesh, order, symmetry, analysed speed, target) — a second
+#: coupled run of the SAME machine at the SAME case is a cache hit and spends
+#: nothing; anything the search or its block depends on is in the key.  Small
 #: cap: this is a handful of numbers per entry, not a field.
 _LIMIT_SPEED_AUTO_MAX = 32
 _LIMIT_SPEED_AUTO_CACHE = _WSP.ws_map("mechanical.limit_speed_auto_cache",
                                       _LIMIT_SPEED_AUTO_MAX, lru_on_read=True)
 
 
-def _limit_speed_auto_cache_key(fp: Optional[str], out: Dict[str, Any]) -> tuple:
+def _limit_speed_auto_cache_key(fp: Optional[str], out: Dict[str, Any],
+                                pull_key: tuple = ()) -> tuple:
     contacts = out.get("contacts") or {}
     c_sig = tuple(sorted(
         (str(k), str(v.get("type")), round(float(v.get("mu") or 0.0), 4))
@@ -1940,8 +1941,21 @@ def _limit_speed_auto_cache_key(fp: Optional[str], out: Dict[str, Any]) -> tuple
         t_sig = (("rotor", _round5(thermal.get("rotor_temp_c", 20.0))),
                  ("sleeve", _round5(thermal.get("sleeve_temp_c", 20.0))))
     mesh = out.get("mesh") or {}
+    # The cards the solve read: another magnet or another steel in the same
+    # cross-section has another limit speed.
+    m_sig = tuple(sorted(
+        (str(part), str(v.get("material")),
+         *(round(float(v.get(k) or 0.0), 3) for k in (
+             "density", "youngs_modulus_gpa", "strength_mpa",
+             "compressive_strength_mpa")))
+        for part, v in (out.get("materials") or {}).items()
+        if isinstance(v, dict)))
+    sym = out.get("symmetry") or {}
+    case0 = (out.get("cases") or {}).get(out.get("primary_case")) or {}
     return (
-        fp,
+        fp, m_sig, tuple(pull_key),
+        str(sym.get("mode") or "full") if isinstance(sym, dict) else "full",
+        round(float(case0.get("rpm") or out.get("rpm") or 0.0), 1),
         str(out.get("loads") or "both"),
         round(float(out.get("torque_nm") or 0.0), 1),
         round(float(out.get("interference_mm") or 0.0), 4),
@@ -1952,8 +1966,9 @@ def _limit_speed_auto_cache_key(fp: Optional[str], out: Dict[str, Any]) -> tuple
     )
 
 
-def _auto_limit_speed(out: Dict[str, Any],
-                      geo: Optional[str]) -> Optional[Dict[str, Any]]:
+def _auto_limit_speed(out: Dict[str, Any], geo: Optional[str],
+                      pull: Optional[Dict[str, Any]] = None
+                      ) -> Optional[Dict[str, Any]]:
     """The block `run_rotor_stress_at` attaches to a just-solved answer.
 
     Reads the analysed point (rpm, SF, part) straight off the PRIMARY case of
@@ -1961,6 +1976,12 @@ def _auto_limit_speed(out: Dict[str, Any],
     answer in hand yet.  Everything else — loads, torque, contacts,
     interference, temperatures, mesh, order — is read off ``out`` too, so the
     search runs at EXACTLY the case that was just solved.
+
+    ``pull`` is the request's magnetic pull (``pull`` / ``pull_duty`` /
+    ``pull_mpa`` / ``pull_b_gap_t``, as ``/rotor_stress`` takes them), held
+    constant over the search like the torque.  ``out`` carries the pull only as
+    a report of forces, so it has to be handed over; without it the search
+    solved a rotor that nothing attracts and gave too high a speed.
 
     Never raises: a search that fails must not take a coupled step down with
     it, so a failure is logged and the duty is saved without the block —
@@ -1970,9 +1991,15 @@ def _auto_limit_speed(out: Dict[str, Any],
     if not _limit_speed_auto_enabled() or not isinstance(out, dict):
         return None
     try:
+        from motor_ai_sim.routes._validation import parse_geo_override
         fp = out.get("geo_fingerprint")
-        key = _limit_speed_auto_cache_key(fp, out)
-        hit = _LIMIT_SPEED_AUTO_CACHE.get(key)
+        pull = dict(pull or {})
+        pull_spec, pull_params, pull_key = _resolve_pull(
+            pull.get("pull"), pull.get("pull_duty"), pull.get("pull_mpa"),
+            pull.get("pull_b_gap_t"), parse_geo_override(geo))
+        key = _limit_speed_auto_cache_key(fp, out, pull_key)
+        # an answer without a geometry print cannot be told from another rotor
+        hit = _LIMIT_SPEED_AUTO_CACHE.get(key) if fp else None
         if hit is not None:
             return dict(hit)
 
@@ -2049,7 +2076,9 @@ def _auto_limit_speed(out: Dict[str, Any],
                         torque_nm=torque_nm, rotor_temp_c=rotor_temp_c,
                         sleeve_temp_c=sleeve_temp_c,
                         part_temps_c=(part_temps_c or None),
-                        symmetry=sym_mode, num_poles=n_poles)
+                        symmetry=sym_mode, num_poles=n_poles,
+                        **({"pull": pull_spec} if pull_spec is not None
+                           else {}))
                 except rsm.RotorRanAway as exc:
                     return 0.0, (exc.pair or None), {}
                 _name, sol_case = next(iter(sol["cases"].items()))
@@ -2078,9 +2107,12 @@ def _auto_limit_speed(out: Dict[str, Any],
             "sleeve_temp_c": sleeve_temp_c, "geo_fingerprint": fp,
             "analysed_rpm": rpm0,
         })
-        if len(_LIMIT_SPEED_AUTO_CACHE) >= _LIMIT_SPEED_AUTO_MAX:
-            _LIMIT_SPEED_AUTO_CACHE.popitem(last=False)
-        _LIMIT_SPEED_AUTO_CACHE[key] = dict(block)
+        if pull_spec is not None:
+            block["pull"] = dict(pull_params)
+        if fp:
+            if len(_LIMIT_SPEED_AUTO_CACHE) >= _LIMIT_SPEED_AUTO_MAX:
+                _LIMIT_SPEED_AUTO_CACHE.popitem(last=False)
+            _LIMIT_SPEED_AUTO_CACHE[key] = dict(block)
         return block
     except Exception:  # noqa: BLE001 — never take a coupled step down with it
         log.warning("mechanical: automatic limit-speed search failed",
@@ -2088,7 +2120,8 @@ def _auto_limit_speed(out: Dict[str, Any],
         return None
 
 
-def _refile_with_limit_speed(out: Dict[str, Any]) -> None:
+def _refile_with_limit_speed(out: Dict[str, Any],
+                             pull: Optional[Dict[str, Any]] = None) -> None:
     """Re-park `out` (now carrying `limit_speed`) as the tab's last result and
     the duty's compact copy, so a coupled run's saved duty carries the block
     without a second FEM solve.  A bookkeeping miss here must not fail the
@@ -2111,6 +2144,13 @@ def _refile_with_limit_speed(out: Dict[str, Any]) -> None:
                         for k, v in (out.get("contacts") or {}).items()
                         if isinstance(v, dict)},
         }
+        # the parts' own temperatures and the pull, as `rotor_stress` files them
+        for _k, _v in (thermal.get("part_temps_given") or {}).items():
+            if _k != "sleeve":
+                params[f"{_k}_temp_c"] = _v
+        if str((pull or {}).get("pull") or "none").strip().lower() != "none":
+            params.update({k: v for k, v in (pull or {}).items()
+                           if v is not None})
         _remember_last("rotor_stress", out, params, out.get("geo_fingerprint"))
     except Exception:  # noqa: BLE001
         log.warning("mechanical: could not re-file the limit-speed result",
@@ -2292,10 +2332,12 @@ def run_rotor_stress_at(temps: Dict[str, float],
         except Exception:  # noqa: BLE001
             recorded = True
         if recorded:
-            block = _auto_limit_speed(out, route_params.get("geo"))
+            _pull = {k: route_params.get(k) for k in (
+                "pull", "pull_duty", "pull_mpa", "pull_b_gap_t")}
+            block = _auto_limit_speed(out, route_params.get("geo"), _pull)
             if block is not None:
                 out["limit_speed"] = block
-                _refile_with_limit_speed(out)
+                _refile_with_limit_speed(out, _pull)
     return out
 
 

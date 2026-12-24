@@ -599,6 +599,96 @@ def test_auto_limit_speed_cache_miss_on_a_different_case(monkeypatch):
     assert len(calls) > n1
 
 
+def _pull_aware_solver(root_rpm=20_000.0, seen=None):
+    """The fake solver with a rotor the field attracts: every MPa of pull takes
+    half of the safety factor, so a search without the pull ends too high."""
+    plain = _fake_solve_rotor_stress(root_rpm)
+
+    def _solve(*a, pull=None, **kw):
+        out = plain(*a, **kw)
+        p_mpa = 0.0 if pull is None else round(pull.pressure_pa * 1e-6, 6)
+        if seen is not None:
+            seen.append(p_mpa)
+        for case in out["cases"].values():
+            case["sf_min"] *= 1.0 - 0.5 * p_mpa
+        return out
+    return _solve
+
+
+def test_auto_limit_speed_keeps_the_magnetic_pull(monkeypatch):
+    """The solve that was just made carried the pull; the search has to carry
+    the same one.  Without it the speed was that of a rotor nothing attracts."""
+    from motor_ai_sim.routes import mechanical as M
+    from motor_ai_sim.simulation.mechanical import rotor_stress as rsm
+
+    M._LIMIT_SPEED_AUTO_CACHE.clear()
+    seen: list = []
+    monkeypatch.setattr(rsm, "solve_rotor_stress",
+                        _pull_aware_solver(20_000.0, seen))
+    free = M._auto_limit_speed(_fake_out(fp="fp-pull"), None)
+    assert free["rpm_sf1"] == pytest.approx(20_000.0, rel=0.02)
+    assert set(seen) == {0.0} and "pull" not in free
+
+    seen.clear()
+    out = _fake_out(fp="fp-pull")
+    out["cases"]["rated"]["sf_min"] = 4.0 * (1.0 - 0.5 * 0.4)
+    held = M._auto_limit_speed(out, None, {"pull": "uniform", "pull_mpa": 0.4})
+    assert seen and set(seen) == {0.4}          # a new search, every solve of it
+    assert held["rpm_sf1"] == pytest.approx(20_000.0 * 0.8 ** 0.5, rel=0.02)
+    assert held["pull"] == {"pull": "uniform", "pull_mpa": 0.4}
+
+
+def test_the_hook_hands_the_pull_to_the_search_and_files_it(monkeypatch):
+    from motor_ai_sim.routes import mechanical as M
+
+    got: dict = {}
+    monkeypatch.setattr(M, "rotor_stress", lambda **kw: _fake_out(fp="fp-hook"))
+    monkeypatch.setattr(M, "_auto_limit_speed",
+                        lambda out, geo, pull=None: got.update(search=pull)
+                        or {"reached": True, "rpm_sf1": 1.0})
+    monkeypatch.setattr(M, "_remember_last",
+                        lambda kind, out, params, fp: got.update(filed=params))
+    M.run_rotor_stress_at({}, rpm=10_000, loads="centrifugal", torque_nm=0,
+                          pull="uniform", pull_mpa=0.4)
+    assert got["search"]["pull"] == "uniform"
+    assert got["search"]["pull_mpa"] == 0.4
+    assert got["filed"]["pull"] == "uniform"
+    assert got["filed"]["pull_mpa"] == 0.4
+
+
+def test_limit_speed_auto_cache_key_knows_the_materials_and_the_pull():
+    """Another magnet, another steel or a pull in the SAME cross-section has
+    another limit speed; the cached one of the first must not answer."""
+    from motor_ai_sim.routes import mechanical as M
+
+    card = {"material": "A", "density": 7600.0, "youngs_modulus_gpa": 200.0,
+            "strength_mpa": 350.0}
+    out = _fake_out(materials={"rotor": card})
+    k = M._limit_speed_auto_cache_key("fp", out)
+    for change in ({"material": "B"}, {"density": 7650.0},
+                   {"strength_mpa": 300.0}, {"youngs_modulus_gpa": 180.0}):
+        other = _fake_out(materials={"rotor": {**card, **change}})
+        assert M._limit_speed_auto_cache_key("fp", other) != k, change
+    assert M._limit_speed_auto_cache_key("fp", out, (("pull", "uniform", 4e5),)) != k
+    faster = _fake_out(materials={"rotor": card})
+    faster["cases"]["rated"]["rpm"] = 12_000.0
+    assert M._limit_speed_auto_cache_key("fp", faster) != k
+
+
+def test_auto_limit_speed_without_a_geometry_print_is_never_reused(monkeypatch):
+    """No fingerprint = the rotor is not known, so its answer is nobody's."""
+    from motor_ai_sim.routes import mechanical as M
+    from motor_ai_sim.simulation.mechanical import rotor_stress as rsm
+
+    M._LIMIT_SPEED_AUTO_CACHE.clear()
+    monkeypatch.setattr(rsm, "solve_rotor_stress", _fake_solve_rotor_stress(20_000.0))
+    a = M._auto_limit_speed(_fake_out(fp=None), None)
+    monkeypatch.setattr(rsm, "solve_rotor_stress", _fake_solve_rotor_stress(15_000.0))
+    b = M._auto_limit_speed(_fake_out(fp=None), None)
+    assert a["rpm_sf1"] == pytest.approx(20_000.0, rel=0.02)
+    assert b["rpm_sf1"] == pytest.approx(15_000.0, rel=0.02)
+
+
 def test_run_rotor_stress_at_attaches_the_block_end_to_end(monkeypatch):
     """The full hook the coupled loop calls: a plain rotor-stress answer, plus
     `limit_speed` riding on it, from ONE call — no separate button press."""

@@ -12,7 +12,7 @@ test('no project-stage status block on the motors view (it stays on the specific
 });
 
 test('"+ Link motor", "Latest / All versions" and the activity chip sit in the SAME row as "Updates by e-mail"; a row of their own only without it', () => {
-  assert.match(page, /const motorsActions = view === 'motors' && !isController \? <>[\s\S]*tr\('linkMotor'\)[\s\S]*versionView\.tip[\s\S]*<\/> : null;/);
+  assert.match(page, /tr\('linkMotor'\)[\s\S]*const motorsActions = view === 'motors' && !isController \? <>[\s\S]*\{linkMotorButton\}[\s\S]*versionView\.tip[\s\S]*<\/> : /);
   assert.match(page, /<DigestSettings target=\{\{ kind: 'project', id: selected\.id \}\} actions=\{motorsActions\} \/>/);
   assert.match(page, /\{!canEditSpec && <Box [^\n]*data-testid="motors-header-row">\{motorsActions\}<\/Box>\}/);
   const digest = readFileSync(new URL('../../../components/digest/DigestSettings.tsx', import.meta.url), 'utf8');

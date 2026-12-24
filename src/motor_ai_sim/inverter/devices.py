@@ -924,6 +924,20 @@ class DeviceCard:
             return curves[0]
         return min(curves, key=lambda c: abs((_num(c.get("v_gs_on_V")) or 0.0) - want))
 
+    def on_state_out_of_data(self, v_gs_on_V: float, *, spice: bool) -> Optional[str]:
+        """The text the reader sees when the on-state data is not at this gate
+        voltage (the nearest one answers), or ``None``."""
+        if spice:
+            rows = (self.static_table() or {}).get("forward") or []
+            have = min((float(r[0]) for r in rows),
+                       key=lambda g: abs(g - float(v_gs_on_V)), default=None)
+        else:
+            have = _num(self._r_curve(v_gs_on_V).get("v_gs_on_V"))
+        if have is None or abs(have - float(v_gs_on_V)) <= 0.5:
+            return None
+        return (f"no on-state resistance at V_GS(on) {float(v_gs_on_V):g} V, "
+                f"the {have:g} V one is used")
+
     def r_ds_on_note(self, v_gs_on_V: float) -> str:
         c = self._r_curve(v_gs_on_V)
         have = _num(c.get("v_gs_on_V"))
@@ -1213,27 +1227,35 @@ class DeviceCard:
         if self.switching_energy_source() == "curves":
             return self._e_switch_from_curves(
                 i_d_A=i_d_A, t_j_c=t_j_c, v_dc_V=v_dc_V,
-                v_gs_off_V=v_gs_off_V, r_g_ext_ohm=r_g_ext_ohm)
+                v_gs_off_V=v_gs_off_V, r_g_ext_ohm=r_g_ext_ohm, v_gs_on_V=v_gs_on_V)
         return self._e_switch_from_times_charges(
             i_d_A=i_d_A, t_j_c=t_j_c, v_dc_V=v_dc_V, v_gs_off_V=v_gs_off_V,
             v_gs_on_V=v_gs_on_V, r_g_ext_ohm=r_g_ext_ohm)
 
     def _e_switch_from_curves(self, *, i_d_A: float, t_j_c: float, v_dc_V: float,
                               v_gs_off_V: float = 0.0,
-                              r_g_ext_ohm: Optional[float] = None) -> Dict[str, Any]:
-        """``{e_on_J, e_off_J, e_fr_J, extrapolated, notes}`` at one point.
+                              r_g_ext_ohm: Optional[float] = None,
+                              v_gs_on_V: Optional[float] = None) -> Dict[str, Any]:
+        """``{e_on_J, e_off_J, e_fr_J, extrapolated, out_of_data, notes}`` at one point.
 
         Order of operations, and every step is a stated rule of the card:
         current interpolation on each temperature's own curve, then a linear
         blend between the two temperatures, then the voltage law, then the
         gate-resistance law.
+
+        ``out_of_data`` = ``{code: text}``: every reason why the number is not
+        inside what the datasheet publishes (empty = it is).  The solve shows
+        these texts to the reader.
         """
         sets = self._sw_sets(v_gs_off_V)
+        outside: Dict[str, str] = {}
         sw = self.doc["switching"] or {}
         scaling = sw.get("scaling") or {}
         out: Dict[str, float] = {}
         above = below = False
         i = max(float(i_d_A), 0.0)
+        i_top = float("inf")
+        one_point: Optional[float] = None
         for name, key in (("e_on_uJ", "e_on_J"), ("e_off_uJ", "e_off_J"),
                           ("e_fr_uJ", "e_fr_J")):
             by_t: List[Tuple[float, float]] = []
@@ -1246,6 +1268,9 @@ class DeviceCard:
                     continue
                 above = above or i > pts[-1][0]
                 below = below or i < pts[0][0]
+                i_top = min(i_top, pts[-1][0])
+                if len(pts) == 1:
+                    one_point = pts[0][0]
                 e = interp(pts, i)
                 t = _num(s.get("t_j_c"))
                 if e is not None and t is not None:
@@ -1263,6 +1288,14 @@ class DeviceCard:
         n_fr = float(_num(scaling.get("voltage_exponent_fr")) or n)
         vr = max(float(v_dc_V), 0.0) / v_ref if v_ref > 0 else 1.0
         kv, kv_fr = vr ** n, vr ** n_fr
+        # A card with an exponent has it from the family's own E = f(V_DD)
+        # figure (600 to 1000 V around 800 V); one without has the proportional
+        # rule, an assumption at any other bus.
+        measured_law = _num(scaling.get("voltage_exponent")) is not None
+        if abs(vr - 1.0) > (0.26 if measured_law else 0.05):
+            outside["bus"] = (f"the switching energies are the {v_ref:g} V ones, scaled to "
+                              f"{float(v_dc_V):g} V by "
+                              + (f"a power law ({n:g})" if n != 1.0 else "proportion"))
         out["e_on_J"] *= kv
         out["e_off_J"] *= kv
         out["e_fr_J"] *= kv_fr
@@ -1291,12 +1324,39 @@ class DeviceCard:
             else:
                 r_note = (f"gate resistance {float(r_g_ext_ohm):g} ohm: the card publishes no "
                           f"E = f(R_G) slope — energies NOT rescaled from {r_ref:g} ohm")
+                if abs(float(r_g_ext_ohm) / r_ref - 1.0) > 0.05:
+                    outside["gate_resistance"] = (
+                        f"the switching energies are those at a gate resistance of "
+                        f"{r_ref:g} ohm, not {float(r_g_ext_ohm):g} ohm")
+            if s_on is not None and s_off is not None and float(r_g_ext_ohm) < 0.95 * r_ref:
+                outside["gate_resistance"] = (
+                    f"the gate resistance of {float(r_g_ext_ohm):g} ohm is below the "
+                    f"{r_ref:g} ohm of the switching energies, extrapolated")
+        v_off_used = _num(sets[0].get("v_gs_off_V")) or 0.0
+        for code, name, want, have in (
+                ("gate_on", "V_GS(on)", v_gs_on_V, self.v_gs_on_default_V),
+                ("gate_off", "V_GS(off)", v_gs_off_V, v_off_used)):
+            if want is not None and abs(float(want) - have) > 0.5:
+                outside[code] = (f"no switching energies at {name} {float(want):g} V, "
+                                 f"the {have:g} V ones are used")
+        t_known = sorted({float(t) for t in (_num(s.get("t_j_c")) for s in sets)
+                          if t is not None})
+        if len(t_known) == 1 and abs(float(t_j_c) - t_known[0]) > 10.0:
+            outside["temperature"] = (f"switching energies published at {t_known[0]:g} degC "
+                                      "only, held there")
+        if one_point is not None:
+            outside["current"] = (f"switching energies published at {one_point:g} A only, "
+                                  "held there")
+        elif i > i_top * 1.02:
+            outside["current"] = (f"{i:.0f} A in one device is above the {i_top:.0f} A of "
+                                  "the switching-energy curves, extrapolated")
         notes = [
             f"E(I_D) from the card's {float(t_j_c):.0f} degC-interpolated curves "
-            f"at V_GS(off) = {float(v_gs_off_V):g} V",
+            f"at V_GS(off) = {v_off_used:g} V",
             f"bus scaling (V_dc/{v_ref:g} V)^{n:g} = {kv:.4f} on E_on/E_off"
             + (f", ^{n_fr:g} = {kv_fr:.4f} on E_fr" if n_fr != n else "")
-            + f" [{scaling.get('voltage_rule') or 'card rule'}]",
+            + " [" + str((scaling.get("voltage_exponent_source") if measured_law else None)
+                         or scaling.get("voltage_rule") or "card rule").strip() + "]",
         ]
         if r_note:
             notes.append(r_note)
@@ -1310,6 +1370,7 @@ class DeviceCard:
         # on.  It is stated, once, as a model note.
         out["extrapolated"] = above                 # type: ignore[assignment]
         out["extrapolated_below"] = below           # type: ignore[assignment]
+        out["out_of_data"] = outside                # type: ignore[assignment]
         out["notes"] = notes                        # type: ignore[assignment]
         out["switching_energy_source"] = "curves"    # type: ignore[assignment]
         return out
@@ -1489,6 +1550,9 @@ class DeviceCard:
             "e_on_J": max(e_on, 0.0), "e_off_J": max(e_off, 0.0),
             "e_fr_J": max(e_fr, 0.0),
             "extrapolated": False, "extrapolated_below": False,
+            "out_of_data": {"estimate": (
+                "the switching loss is an estimate from gate charge and switching "
+                "times (a lower bound), the card has no measured energies")},
             "notes": notes, "switching_energy_source": "times_and_charges",
         }
 

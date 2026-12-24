@@ -753,6 +753,12 @@ def _leg_losses(*, card: DeviceCard, i_leg: np.ndarray, n_par: int,
 
     e_on, e_off, e_fr = [], [], []
     extrapolated = False
+    # {code: text}: why a number is not inside the card's data.  The ladder
+    # ends at the highest current, so its text is the one that stays.
+    outside: Dict[str, str] = {}
+    on_state = card.on_state_out_of_data(v_gs_on, spice=spice_static)
+    if on_state:
+        outside["on_state"] = on_state
     notes: List[str] = []
     energy_kind = None
     for x in ladder:
@@ -762,6 +768,7 @@ def _leg_losses(*, card: DeviceCard, i_leg: np.ndarray, n_par: int,
                           r_g_off_ext_ohm=r_g_off, l_sigma_nH=l_sigma_nH)
         e_on.append(e["e_on_J"]); e_off.append(e["e_off_J"]); e_fr.append(e["e_fr_J"])
         extrapolated = extrapolated or bool(e["extrapolated"])
+        outside.update(e.get("out_of_data") or {})
         energy_kind = energy_kind or e.get("switching_energy_source")
         if not notes:
             notes = list(e["notes"])
@@ -814,12 +821,31 @@ def _leg_losses(*, card: DeviceCard, i_leg: np.ndarray, n_par: int,
         "i_device_rms_A": float(np.sqrt(np.mean(i_dev ** 2) / 2.0)),
         "i_device_peak_A": i_max,
         "extrapolated": extrapolated,
+        "out_of_data": outside,
         "notes": notes,
         "conduction_source": "spice_static" if spice_static else "datasheet",
         "third_quadrant_source": "spice_static" if spice_3q else "datasheet",
         "conduction_check": cond_check,
         "third_quadrant_check": q3_check,
     }
+
+
+def out_of_data_warnings(part: str, legs) -> List[str]:
+    """The visible lines for numbers that are not inside the card's own data:
+    one line for what was extrapolated or replaced by the nearest data, one
+    when the switching energies are an estimate altogether.  ``legs`` are the
+    per-leg results; the leg with the highest device current has the last word."""
+    outside: Dict[str, str] = {}
+    for r in sorted(legs, key=lambda x: float(x["i_device_peak_A"])):
+        outside.update(r.get("out_of_data") or {})
+    estimate = outside.pop("estimate", None)
+    lines = []
+    if outside:
+        lines.append(f"{part}, outside the data of the card: "
+                     + "; ".join(outside[k] for k in sorted(outside)))
+    if estimate:
+        lines.append(f"{part}: {estimate}")
+    return lines
 
 
 # ---------------------------------------------------------------------------
@@ -1619,7 +1645,6 @@ def solve_controller(req: Dict[str, Any]) -> Dict[str, Any]:
                                "switching_W": 0.0, "e_oss_W": 0.0}
     t_j_max_seen = -1e9
     i_dev_max = 0.0
-    extrapolated = False
     card_notes: List[str] = []
     for b in topo.bridges:
         legs_out = []
@@ -1632,7 +1657,6 @@ def solve_controller(req: Dict[str, Any]) -> Dict[str, Any]:
             tj = t_case + p_dev * r_dev
             t_j_max_seen = max(t_j_max_seen, tj)
             i_dev_max = max(i_dev_max, r["i_device_rms_A"])
-            extrapolated = extrapolated or r["extrapolated"]
             if not card_notes:
                 card_notes = list(r["notes"])
             pb += r["p_total_W"]
@@ -1724,11 +1748,7 @@ def solve_controller(req: Dict[str, Any]) -> Dict[str, Any]:
             f"unclamped one and it is a LOWER bound")
     if warnings_rth:
         warnings.append(warnings_rth)
-    if extrapolated:
-        warnings.append(
-            f"each device carries more current than the {card.part} card's "
-            "switching-energy curves cover — the energies above their last "
-            "tabulated point were linearly extrapolated")
+    warnings += out_of_data_warnings(card.part, per_leg.values())
 
     if sw_src == "spice" and card.spice_deviation_line():
         warnings.append(f"{card.part}: {card.spice_deviation_line()} — used as is "

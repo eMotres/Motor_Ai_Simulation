@@ -511,12 +511,13 @@ class MotorCtx:
         need = rpm / float(self.kv) + math.sqrt(6.0) * r * i_rms
         return need <= MODULATION * v_dc
 
-    def point(self, rpm: float, q_Nm: float, air_ms: float, ambient_c: float, v_min: Optional[float]) -> Dict[str, Any]:
+    def point(self, rpm: float, q_Nm: float, air_ms: float, ambient_c: float, v_min: Optional[float],
+              rho: Optional[float] = None) -> Dict[str, Any]:
         """The motor + controller at one point: ``ok`` False with ``state`` when no steady state exists (voltage, current cap,
         loss data); else current, losses, temperatures, electrical input power and the constraint check ``continuous``.
         ``verification`` says how the voltage was checked: ``verified`` (the passport's psi map), ``estimate`` (the simple rule of an
         estimate model) or ``unverified`` (the model has no map or no pack voltage was given: nothing is asserted)."""
-        h = s1.housing_film(max(air_ms, 1.0), ambient_c, self.od_m)
+        h = s1.housing_film(max(air_ms, 1.0), ambient_c, self.od_m, rho)         # rho: the air of the mission (None = sea level)
         p = s1.load_point(self.m, rpm, q_Nm, h, ambient_c, self.pwm, v_min)      # the voltage re-check at v_min inside the fixed point
         if p["state"] != "converged":
             return {"ok": False, "state": p["state"], "status": p.get("status")}
@@ -1056,7 +1057,7 @@ def solve_pack_point(ctx: MotorCtx, ms: Mapping[str, Any], rpm: float, q_Nm: flo
     last = None
     for it in range(1, 41):
         _chk(ms)
-        mp = ctx.point(rpm, q_Nm, air_ms, ms["ambient_c"], v * (1.0 - headroom))
+        mp = ctx.point(rpm, q_Nm, air_ms, ms["ambient_c"], v * (1.0 - headroom), ms["rho"])
         if not mp["ok"]:
             return {"ok": False, "reason": "motor_" + str(mp.get("state")), "detail": "motor: %s %s" % (mp.get("state"), mp.get("status") or ""), "iterations": it}
         st = pack_state(pk, n * mp["P_elec_W"] + ms["avionics_W"], which)

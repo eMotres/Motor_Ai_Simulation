@@ -23,6 +23,7 @@ import math
 from typing import Any, Dict, List, Optional, Tuple
 
 from motor_ai_sim import demag_limit as _dml
+from motor_ai_sim.catalog_lock import one_save_at_a_time
 
 log = logging.getLogger(__name__)
 
@@ -324,8 +325,10 @@ def prepare(body: Dict[str, Any], authorization: Optional[str], *, recorded: boo
             "assignment_sig": assignment_signature(asked) or None}
 
 
+@one_save_at_a_time
 def _file(plan: Dict[str, Any], out: Dict[str, Any], accepted: bool, filed: List[str]) -> Dict[str, Any]:
-    """The three saves; each one that is in the record is added to ``filed``, which outlives a refusal of the next."""
+    """The three saves; each one that is in the record is added to ``filed``, which outlives a refusal of the next.  One save of the
+    catalogue for all three: the duty that was checked is the duty that gets them, and nobody reads or changes it between two of them."""
     from motor_ai_sim.result_verification import assess
     from motor_ai_sim.routes import family as _fam
     die, cfg, duty, who = plan["die"], plan["config"], plan["duty"], plan["who"]

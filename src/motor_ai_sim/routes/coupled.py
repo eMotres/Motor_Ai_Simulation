@@ -2553,7 +2553,7 @@ def _pwm_final_passes(body: Dict[str, Any], *, cooling: Dict[str, Any],
                               code="pwm_rotor_window_open")
             em_k = dict(em_k, summary=_pwmf.apply_to_summary(
                 em_k.get("summary") or {}, _sel))
-            if (_sel.get("factor") or 1.0) != 1.0:
+            if _sel.get("factor") is not None and float(_sel["factor"]) != 1.0:
                 from motor_ai_sim.simulation.sb_domains import DOM_ROTOR
                 _map = _pwmf.scale_map_rotor_iron(_map, _sel,
                                                   rotor_tag=DOM_ROTOR)
@@ -9325,6 +9325,8 @@ def _cooling_label(cooling: Mapping[str, Any]) -> str:
                       "both": "housing + shaft"}.get(_hp, _hp))
     label = " + ".join(p for p in parts if p)
     amb = _ccr._num(c.get("ambient_temp"))
+    if mode == "liquid":                                    # the jacket runs at its own temperature, not the room's
+        amb = next((v for v in (_ccr._num(c.get("fluid_temp_in_c")), amb) if v is not None), None)
     if amb is not None:
         label += ", %g °C" % amb
     return label or "cooling not stated"

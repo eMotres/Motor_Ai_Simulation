@@ -6433,7 +6433,7 @@ def _fem_transient_sliding_band_once(
                 continue
             sb = Basis(half["s"]["mesh"], ElementTriP1(), elements=idx)
             g_s = np.asarray((asm(_massform, sb) * _sig_cu_T) @ _ones_s)
-            nm = (mats_full.get(int(tag)) or FEMMaterial("x")).name
+            nm = getattr(mats_full.get(int(tag)), "name", "x")
             ph = nm[-2] if nm.endswith(("+", "-")) else "A"
             dr = 1.0 if nm.endswith("+") else -1.0
             # "coil_<i>_slot<j>_<phase><+|->" — j identifies the SLOT, and

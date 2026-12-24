@@ -1260,3 +1260,20 @@ def test_loss_group_declarations_are_validated():
                 {"loss_groups_zero": ["steel"]}):                              # unknown group
         with pytest.raises(s1.S1Error):
             s1.validate_model({**m, **bad})
+
+
+def test_thin_air_cools_less(tmp_path):
+    """The altitude changed the load of the propeller and not the film of the motor (review 2026-12-24)."""
+    from motor_ai_sim import propeller as pp
+    sea = s1.housing_film(12.0, 20.0, 0.08)
+    assert s1.housing_film(12.0, 20.0, 0.08, pp.air_density(temp_c=20.0)) == pytest.approx(sea, rel=1e-12)
+    high = s1.housing_film(12.0, 20.0, 0.08, pp.air_density(temp_c=20.0, altitude_m=3000.0))
+    assert 0.76 < high / sea < 0.83                              # (p / p0) ^ 0.5 to 0.6 with p / p0 = 0.692
+    # the same torque and wash at 3000 m: the motor is hotter
+    m = s1.validate_model(_model())
+    load = lambda rpm, rho, position, factor: {"torque_Nm": 0.2, "air_speed_ms": 10.0, "thrust_N": 5.0, "shaft_power_W": 0.2 * rpm * math.pi / 30.0, "rpm": rpm,
+                                              "wake_velocity_ms": 0.0, "slipstream_position": "behind", "slipstream_factor": 1.0, "rho_kg_m3": rho,
+                                              "extrapolated": False, "power_estimated": False}
+    t = [s1.solve_point(m, None, 4000.0, ambient_c=20.0, rho=pp.air_density(temp_c=20.0, altitude_m=z), lims=s1.continuous_limits(m),
+                        load=load)["T_winding_C"] for z in (0.0, 3000.0)]
+    assert t[1] - 20.0 > 1.1 * (t[0] - 20.0)

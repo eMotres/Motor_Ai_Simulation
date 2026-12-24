@@ -193,6 +193,7 @@ class CadParamsPut(BaseModel):
     dry_run: bool = False
 
 
+@fam.one_save_at_a_time
 def _change(die: str, cfg: str, who: dict, values: Dict[str, Any], *, bearing_set: bool, bearing_card: Optional[str],
             dry_run: bool, source: str) -> Dict[str, Any]:
     cfile = fam._cfg_file(die, cfg)

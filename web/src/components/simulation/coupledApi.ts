@@ -953,6 +953,7 @@ export function timeToLimitLine(t: TimeToLimit | null | undefined):
   if (cold != null) runs.push(`${fmtSecs(cold)} from cold`);
   if (rated != null) runs.push(`${fmtSecs(rated)} from rated`);
   if (!runs.length) {
+    if (part === BR_LOSS_PART) return `Over the ${partWords(part)} limit; the time to it is not computed`;
     return `No time to the ${partWords(part)} limit: this network settles below it`;
   }
   return `Runs ${runs.join(', ')}, ${ends}`;

@@ -81,6 +81,7 @@
   "makingTheElectromagneticRunAtThe": "正在标定工作点进行电磁计算…",
   "saveTheFoundEd": "保存求得的 ED",
   "s2SettlesBelowEveryLimit": "S2——稳定在所有限值以下",
+  "s2NoTimeFound": "S2——未得出时间，不能证明可连续运行",
   "allowableEdVsCycleLength": "允许 ED 与周期长度关系",
   "tTOverOneCycle": "一个周期内的 T(t)",
   "shaftTorqueOverTheSameCycle": "同一周期内的轴转矩",

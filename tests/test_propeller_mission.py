@@ -125,7 +125,7 @@ def test_the_motor_is_cooled_by_the_same_slipstream_as_in_the_s1_rating():
             if slip:
                 self.m = {**self.m, "thermal_calibration": {"slipstream_factor": slip}}
 
-        def point(self, rpm, q, air, amb, v_min):
+        def point(self, rpm, q, air, amb, v_min, rho=None):
             self.airs.append((rpm, air))
             return super().point(rpm, q, air, amb, v_min)
 
@@ -423,7 +423,7 @@ class FakeCtx:
         self.lim = {"I_max_A": 1e9, "winding_C": 200.0, "magnet_C": 150.0}
         self.drive, self.board_cap_A, self.k, self.f, self.kv, self.m, self.estimate = {}, None, 1.0, 1.0, 400.0, {"R_phase_ohm": 0.01}, False
 
-    def point(self, rpm, q, air, amb, v_min):
+    def point(self, rpm, q, air, amb, v_min, rho=None):
         self.calls.append(v_min)
         if v_min is not None and v_min < self.v_ok:
             return {"ok": False, "state": "voltage_infeasible", "status": "infeasible"}
@@ -1016,3 +1016,14 @@ def test_the_battery_presets_are_the_resistance_of_a_cell_times_its_capacity():
 def test_the_corrected_numbers_carry_a_new_model_version():
     """Review 2026-12-24: a stored run keeps the numbers of the model it was computed with; the page compares its version with this one."""
     assert pm.MODEL_VERSION == "propeller-mission-2"
+
+
+def test_the_motor_of_a_mission_is_cooled_by_the_air_of_its_altitude(monkeypatch):
+    """The density of the mission reached the propeller and not the motor's film (review 2026-12-24)."""
+    seen = []
+    real = pm.s1.housing_film
+    monkeypatch.setattr(pm.s1, "housing_film", lambda v, t, d, rho=None: seen.append(rho) or real(v, t, d, rho))
+    _cfg, ms = _ms()
+    ctx = pm.MotorCtx(_raw(), turns=10, strip_mm=1.0, k=1.0, f=1.0, drive_id="sine", board_cap_A=None, kv_shown=None)
+    pm.solve_pack_point(ctx, ms, 4000.0, 0.1, 10.0, "end")
+    assert seen and all(r == ms["rho"] for r in seen)

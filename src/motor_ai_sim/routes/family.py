@@ -9918,6 +9918,7 @@ def _pub_results_store(dst_die: Path, die: str, cfg: Optional[str],
     try:
         import json as _json
         from motor_ai_sim import duty_results as _dr
+        from motor_ai_sim import json_store as _js
         src = (_dr.read_all().get("results") or {}).get(str(die)) or {}
         keep: Dict[str, Any] = {}
         for c, node in src.items():
@@ -9934,20 +9935,16 @@ def _pub_results_store(dst_die: Path, die: str, cfg: Optional[str],
         p = dst_die / ".duty_results.json"
         prev: Dict[str, Any] = {}
         if p.is_file():
-            try:
-                prev = ((_json.loads(p.read_text(encoding="utf-8")) or {})
-                        .get("results") or {}).get(str(die)) or {}
-            except Exception:                    # noqa: BLE001
-                prev = {}
+            # strict: a file that exists and cannot be read raises, and the results published earlier stay
+            prev = ((_js.read_json_strict(p, {}) or {}).get("results") or {}).get(str(die)) or {}
         for c, node in keep.items():
             prev.setdefault(c, {}).update(node)
         if not prev:
             return 0
-        p.write_text(_json.dumps(
+        _js.atomic_write_text(p, _json.dumps(
             {"version": _dr.VERSION,
              "updated_at": datetime.now().isoformat(timespec="seconds"),
-             "results": {str(die): prev}}, ensure_ascii=False, default=str),
-            encoding="utf-8")
+             "results": {str(die): prev}}, ensure_ascii=False, default=str))
         return sum(len(v) for v in prev.values())
     except Exception as exc:                     # noqa: BLE001
         log.warning("publish: duty results not mirrored for %s (%s)", die, exc)

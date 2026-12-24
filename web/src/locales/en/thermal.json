@@ -81,6 +81,7 @@
   "makingTheElectromagneticRunAtThe": "making the electromagnetic run at the calibration point…",
   "saveTheFoundEd": "Save the found ED",
   "s2SettlesBelowEveryLimit": "S2 — settles below every limit",
+  "s2NoTimeFound": "S2 — no time found, not shown to be continuous",
   "allowableEdVsCycleLength": "Allowable ED vs cycle length",
   "tTOverOneCycle": "T(t) over one cycle",
   "shaftTorqueOverTheSameCycle": "Shaft torque over the same cycle",

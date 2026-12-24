@@ -1116,10 +1116,16 @@ def voltage_check(m: Mapping[str, Any], drive: Mapping[str, Any], rpm: float, I:
 # Thermal (Configure's lumped estimate, thermalEstimate.ts)
 # ---------------------------------------------------------------------------
 
-def housing_film(air_speed_ms: float, ambient_c: float, d_housing_m: float) -> float:
+def housing_film(air_speed_ms: float, ambient_c: float, d_housing_m: float, rho: Optional[float] = None) -> float:
+    """Film of the air over the housing, W/m2K.  ``rho`` = density of the air there (default: sea level).  Thin air cools less: its kinematic
+    viscosity is mu / rho, so the Reynolds number falls with the pressure (viscosity and conductivity do not depend on it).  Until
+    2026-12-24 the density changed the propeller's load but not this film: at 3000 m it was 24 to 30 % too high."""
     from motor_ai_sim.simulation import cooling_models as cm
-    return float(cm.outer_air(air_speed_mps=air_speed_ms, t_ambient_c=ambient_c,
-                              d_housing_m=d_housing_m)["h_conv"])
+    props = None
+    if rho is not None:
+        air, share = cm.air_properties(ambient_c), float(rho) / pp.air_density(temp_c=ambient_c)      # the pressure against sea level
+        props = air._replace(rho=air.rho * share, nu=air.nu / share)
+    return float(cm.outer_air(air_speed_mps=air_speed_ms, t_ambient_c=ambient_c, d_housing_m=d_housing_m, props=props)["h_conv"])
 
 
 #: The calibration constants a model may carry (``thermal_calibration``), with
@@ -1476,7 +1482,7 @@ def solve_point(m: Mapping[str, Any], prop: pp.Propeller, rpm: float, *, ambient
     p_mech = _mech_W(m, rpm)
     q_em = op["torque_Nm"] + (p_mech / w if w > 0 else 0.0)
     D = float(m["thermal_geom"]["statorOD_mm"]) / 1000.0
-    h = housing_film(op["air_speed_ms"], ambient_c, D)
+    h = housing_film(op["air_speed_ms"], ambient_c, D, rho)
     # the board limit at this speed's air: the S1 air temperature (and, for the
     # slipstream class, the wash speed) — re-evaluated per point, not precomputed
     i_cont, i_cont_basis = board_limit_A(drv, ambient_c=ambient_c,

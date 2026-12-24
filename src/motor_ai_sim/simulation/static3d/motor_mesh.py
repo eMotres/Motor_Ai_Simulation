@@ -526,12 +526,10 @@ def mirror_to_full_ring(sect: Section2D, full: MotorSection) -> Section2D:
         raise ValueError("mirroring needs a sector mesh with a paired cut")
     if full.n_sectors != 1:
         raise ValueError("the target section must be the full ring")
-    n_sec = int(round(360.0 / max(sect.meta.get("sector_deg", 0.0)
-                                  or (360.0 / max(full.n_sectors, 1)), 1e-9))) \
-        if sect.meta.get("sector_deg") else 0
-    if not n_sec:
-        n_sec = int(round(2.0 * math.pi
-                          / _sector_angle_of(sect)))
+    deg = float(sect.meta.get("sector_deg") or 0.0)
+    if deg <= 0.0:
+        raise ValueError("the sector mesh does not say its angle (meta['sector_deg'])")
+    n_sec = int(round(360.0 / deg))
     a = 2.0 * math.pi / n_sec
 
     n = sect.p.shape[1]

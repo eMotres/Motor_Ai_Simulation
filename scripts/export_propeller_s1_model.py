@@ -663,16 +663,18 @@ def _anchor_row(path: str, model: Dict[str, Any]) -> Dict[str, Any]:
     n, amb = float(a["rpm"]), float(a["ambient_c"])
     prop = PP.get_propeller(a["propeller"])
     op = PP.operating_point(prop, n, PP.air_density(temp_c=amb))
-    if a.get("air_override"):
-        # a run with another slipstream factor / the bench thrust: the air speed it solved with
-        op = {**op, "air_speed_ms": float(a["air_override"]["air_speed_ms"])}
+    # the air the thermal map was SOLVED with: another slipstream factor or the bench thrust given to the run, else what the
+    # solve recorded; recomputed from the propeller (default factor) only for an old anchor that records neither
+    solved = a.get("air_override") or p.get("cooling_air_source") or {}
+    if solved.get("air_speed_ms") is not None:
+        op = {**op, "air_speed_ms": float(solved["air_speed_ms"]), "slipstream_factor": solved.get("slipstream_factor")}
     h = S1.housing_film(op["air_speed_ms"], amb, float(model["thermal_geom"]["statorOD_mm"]) / 1000.0)
     hb = (p.get("cooling") or {}).get("heat_budget") or {}
     em = (p.get("coupling") or {}).get("em") or {}
     comps = p["components"]
     return {"file": Path(path).name, "propeller": a["propeller"],
             "rpm": n, "I_rms": float(p["I_rms"]), "ambient_c": amb,
-            "air_speed_ms": op["air_speed_ms"], "h_W_m2K": h,
+            "air_speed_ms": op["air_speed_ms"], "slipstream_factor": op.get("slipstream_factor"), "h_W_m2K": h,
             "p_cu_W": float(em["P_stranded_W"]),
             "p_rotor_W": float(hb["rotor_heat_split"]["rotor_W"]),
             "p_total_W": float(hb["losses_W"]),
@@ -740,13 +742,15 @@ def calibrate(args) -> Dict[str, Any]:
     table = []
     for r, role in [(r, "fit") for r in rows] + [(r, "check") for r in checks]:
         b, a_ = temps(r, None), temps(r, cal)
-        table.append({**{k: r[k] for k in ("file", "rpm", "I_rms", "air_speed_ms", "h_W_m2K", "p_cu_W",
+        table.append({**{k: r[k] for k in ("file", "rpm", "I_rms", "air_speed_ms", "slipstream_factor", "h_W_m2K", "p_cu_W",
                                            "p_rotor_W", "p_total_W", "torque_miss")},
                       "role": role, "propeller": r.get("propeller"),
                       "fem_C": r["fem_C"],
                       "lumped_before_C": {k: b[k] for k in ("winding", "magnet", "housing")},
                       "lumped_after_C": {k: a_[k] for k in ("winding", "magnet", "housing")}})
     v_fit = [r["air_speed_ms"] for r in rows]
+    factors = getattr(args, "slipstream_factor", None) or ", ".join(
+        "%g" % f for f in sorted({round(float(r["slipstream_factor"]), 4) for r in rows if r.get("slipstream_factor") is not None})) or "not recorded"
 
     def domain(rs):
         if not rs:
@@ -769,7 +773,7 @@ def calibrate(args) -> Dict[str, Any]:
                   "air_speed_source propeller, slipstream factor %s, the machine's own frame and "
                   "Simulation settings, %g C air): the lumped network fed each anchor's own losses, "
                   "least squares on the winding hot spot, hottest magnet and stator mean (weights %s)"
-                  % (args.date, len(rows), args.slipstream_factor, rows[0]["ambient_c"], FIT_WEIGHTS)),
+                  % (args.date, len(rows), factors, rows[0]["ambient_c"], FIT_WEIGHTS)),
         "slipstream_factor_basis": args.slipstream_basis,
         "anchors": table,
     }
@@ -801,7 +805,7 @@ def main(argv=None) -> int:
     ap.add_argument("--check", action="append",
                     help="calibrate: a propanchor JSON reported against the fit, not fitted (repeat)")
     ap.add_argument("--date", default="2026-10-11")
-    ap.add_argument("--slipstream-factor", default="0.4 (behind_hub)")
+    ap.add_argument("--slipstream-factor", help="calibrate: words for the basis text (default: the factors the anchors were solved with)")
     ap.add_argument("--slipstream-basis", default="kept at 0.4 (behind_hub): the anchors use the same "
                                                   "slipstream model, so they cannot constrain it")
     ap.add_argument("--bench", help="calibrate: JSON {slipstream_factor, status bench|transferred, basis, bench} "

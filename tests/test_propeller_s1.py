@@ -424,6 +424,45 @@ def _exporter():
     return mod
 
 
+def _anchor_files(tmp_path, geom, true, factor=None):
+    """Three coupled anchors made by a network of known constants.  ``factor``: the slipstream factor the thermal solve took, recorded
+    by it as ``cooling_air_source`` (``passport_full.py propanchor``); None = an old anchor that records no air."""
+    prop = pp.get_propeller("tmotor_fpv_10x5")
+    files = []
+    for n, p_cu, p_r, p_t in ((6000.0, 3.2, 0.8, 6.8), (8500.0, 9.5, 1.4, 16.0), (9800.0, 15.0, 1.8, 24.0)):
+        op = pp.operating_point(prop, n, pp.air_density(temp_c=25.0), factor=factor)
+        h = s1.housing_film(op["air_speed_ms"], 25.0, float(geom["statorOD_mm"]) / 1000.0)
+        t = s1.temperatures(geom, p_cu, p_r, p_t, h, 25.0, true)
+        a = {"rpm": n, "ambient_c": 25.0, "propeller": "tmotor_fpv_10x5", "passes": [{
+            "I_rms": 10.0, "error": None, "torque_miss": 0.0,
+            "components": {"winding": {"max": t["winding"], "avg": t["winding"] - 0.5},
+                           "magnet": {"max": t["magnet"], "avg": t["magnet"]}, "stator": {"avg": t["housing"]}},
+            **({"cooling_air_source": {"air_speed_ms": op["air_speed_ms"], "slipstream_factor": op["slipstream_factor"]}} if factor else {}),
+            "coupling": {"em": {"P_stranded_W": p_cu}},
+            "cooling": {"heat_budget": {"losses_W": p_t, "rotor_heat_split": {"rotor_W": p_r}}}}]}
+        f = tmp_path / f"anchor_{n:.0f}.json"
+        f.write_text(json.dumps(a), encoding="utf-8")
+        files.append(str(f))
+    return files
+
+
+@pytest.mark.parametrize("factor", [None, 0.53])
+def test_the_calibration_fit_takes_the_air_the_anchors_were_solved_with(tmp_path, factor):
+    """Review 2026-12-24: the fit recomputed the air of every anchor at the default slipstream factor 0.4, so an anchor solved with a
+    motor's calibrated factor was fitted with an air speed 25 % too low (its film constants came out 17 % too high)."""
+    true = {"housing_film_factor": 1.4, "winding_air_area_m2": 3.0e-3, "rotor_air_area_m2": 1.2e-3}
+    model = {k: v for k, v in _model().items() if k != "_path"}
+    mf, out = tmp_path / "m.json", tmp_path / "out.json"
+    mf.write_text(json.dumps(model), encoding="utf-8")
+    files = _anchor_files(tmp_path, model["thermal_geom"], true, factor)
+    assert _exporter().main(["calibrate", str(mf), "--out", str(out)] + sum((["--anchor", f] for f in files), [])) == 0
+    cal = json.loads(out.read_text(encoding="utf-8"))["thermal_calibration"]
+    for k, v in true.items():
+        assert cal[k] == pytest.approx(v, rel=0.02), k
+    assert [r["slipstream_factor"] for r in cal["anchors"]] == [factor or 0.4] * 3
+    assert "slipstream factor %g," % (factor or 0.4) in cal["basis"]
+
+
 @needs_private_s1
 def test_calibration_fit_recovers_known_constants(tmp_path):
     """Anchors made by a known calibrated network: the fit gives the constants back

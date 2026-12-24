@@ -663,6 +663,7 @@ export interface OrderSummary { id: string; number: string; created_at: string; 
   /** only for who sees order prices (owner 2026-12-16): the order's total per currency and how many of its lines are priced */
   totals?: Record<string, number>; priced?: number }
 export interface OrderLine { part_id: string; position: number; name: { en: string; zh: string }; category: string; qty_per_motor: number; motors: number; spares: number;
+  /** ordered per ORDER: a fixed quantity that does not follow the motors (`qty_per_motor` is 0) */ per_order?: boolean;
   qty_computed: number; qty: number; qty_edited: boolean; received: number; production: { die: string; config: string };
   price?: { unit_price: number; currency: string; source: string; doc_id: string | null; by?: string; at?: string; history?: PriceChange[];
     /** a supplier quote (owner 2026-12-16): its break and date; "replaced" = what the line had before, shown until dismissed; "part_changed" = quoted before the part changed */

@@ -17,10 +17,12 @@ export interface EditState {
   added: string[];
   /** saved positions taken out; they stay in the table struck through until the save (Undo puts them back) */
   removed: string[];
+  /** an order of the tooling list: its quantities do not follow the motors */
+  tooling?: boolean;
 }
 
 /** A part of the order's BOM list the picker may offer. */
-export interface Candidate { part_id: string; qty_per_motor: number }
+export interface Candidate { part_id: string; qty_per_motor: number; per_order?: boolean; fixed_qty?: number }
 
 export const supplierOf = (o: OrderDetail): string => o.supplier.id ?? 'none';
 
@@ -29,7 +31,7 @@ export function initEdit(o: OrderDetail): EditState {
     motors: String(o.motors), supplier: supplierOf(o),
     spares: Object.fromEntries(o.lines.map((l) => [l.part_id, String(l.spares)])),
     totals: Object.fromEntries(o.lines.filter((l) => l.qty_edited).map((l) => [l.part_id, String(l.qty)])),
-    added: [], removed: [],
+    added: [], removed: [], tooling: !!o.list,
   };
 }
 
@@ -42,8 +44,10 @@ export function missingParts(bom: readonly Candidate[], data: CategoriesData | n
   return bom.filter((r) => !have.has(r.part_id) && !data?.parts[r.part_id]?.assembly);
 }
 
-/** `motors x per motor` (a tooling list is per list, not per motor), plus the spares: what a position would get. */
-export const totalOf = (perMotor: number, motors: number, spares: number, tooling: boolean): number => (tooling ? perMotor : perMotor * motors) + spares;
+/** What a position would get, by the server's rule (`order.build_lines`): `motors x per motor`, a tooling list its own quantity, a row ordered per ORDER its
+ *  fixed quantity whatever the motors; plus the spares. */
+export const totalOf = (row: Omit<Candidate, 'part_id'>, motors: number, spares: number, tooling: boolean): number =>
+  (row.per_order ? Math.max(1, row.fixed_qty ?? 1) : Math.max(0, row.qty_per_motor) * (tooling ? 1 : motors)) + spares;
 
 /** Add parts (by hand or by a category chip); a part already there is skipped; the new position starts with no spares. */
 export function addParts(s: EditState, ids: readonly string[]): EditState {
@@ -70,7 +74,9 @@ export const undoRemove = (s: EditState, pid: string): EditState => ({ ...s, rem
 
 const num = (v: string | undefined): number => Number(v === undefined || v === '' ? 0 : v);
 
-const computedTotal = (l: OrderLine, s: EditState): number => Number(s.motors) * l.qty_per_motor + num(s.spares[l.part_id]);
+/** A per-order line and a tooling line keep their quantity (the computed one without its spares) whatever the motors. */
+const computedTotal = (l: OrderLine, s: EditState): number =>
+  (l.per_order || s.tooling ? l.qty_computed - l.spares : Number(s.motors) * l.qty_per_motor) + num(s.spares[l.part_id]);
 
 /** The total a saved position shows: the hand-typed one, else what the motors and the spares on the screen give at once (owner 2026-12-22: «когда добавляю
  *  spare total не пересчитывается»); empty while the motors or the spares are not a number. */

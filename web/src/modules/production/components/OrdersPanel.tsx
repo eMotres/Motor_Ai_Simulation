@@ -207,10 +207,10 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
     setAddErr('');
     const list = order.list ? ('tooling' as const) : undefined;
     void Promise.all([productionApi.bom(ctx.die, ctx.config, list), productionApi.parts(ctx.die, ctx.config), productionApi.categories(ctx.die, ctx.config)])
-      .then(([rows, ps, cats]) => setAddData({ bom: rows.map((r) => ({ part_id: r.part_id, qty_per_motor: r.qty_per_motor })), parts: Object.fromEntries(ps.map((p) => [p.id, p])), cats }))
+      .then(([rows, ps, cats]) => setAddData({ bom: rows.map((r) => ({ part_id: r.part_id, qty_per_motor: r.qty_per_motor, per_order: r.per_order, fixed_qty: r.fixed_qty })), parts: Object.fromEntries(ps.map((p) => [p.id, p])), cats }))
       .catch((e) => setAddErr(t('failed', { reason: e instanceof Error ? e.message : String(e) })));
   };
-  const extra = (pid: string) => ({ name: addData?.parts[pid]?.name, per: addData?.bom.find((r) => r.part_id === pid)?.qty_per_motor ?? 0 });
+  const extra = (pid: string) => ({ name: addData?.parts[pid]?.name, row: addData?.bom.find((r) => r.part_id === pid) ?? { part_id: pid, qty_per_motor: 0 } });
   const remove = (pid: string) => { const r = removePart(order, edit, pid); setEdit(r.state); setLastRefusal(r.refused === 'last'); };
   const addable = addData ? missingParts(addData.bom, addData.cats, order, edit).length : null;
   const sumText = [sum.added ? t('orders.sum.added', { count: sum.added }) : '', sum.removed ? t('orders.sum.removed', { count: sum.removed }) : '', sum.quantities ? t('orders.sum.quantities', { count: sum.quantities }) : '',
@@ -326,8 +326,8 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
                 sx={{ cursor: gone ? undefined : 'pointer', ...(gone ? { opacity: 0.55, '& td:not(:last-child)': { textDecoration: 'line-through' } } : {}) }}>
                 <TableCell>{l.position}</TableCell>
                 <TableCell>{nameOf(l)}</TableCell>
-                <TableCell>{l.qty_per_motor}</TableCell>
-                <TableCell>{draftEdit ? motors : l.motors}</TableCell>
+                <TableCell>{l.per_order ? t('bom.perOrder') : l.qty_per_motor}</TableCell>
+                <TableCell>{l.per_order ? '' : draftEdit ? motors : l.motors}</TableCell>
                 <TableCell>{draftEdit ? <TextField size="small" value={edit.spares[l.part_id] ?? ''} disabled={gone} onClick={(e) => e.stopPropagation()} onChange={(e) => setEdit({ ...edit, spares: { ...edit.spares, [l.part_id]: e.target.value } })} sx={{ width: 70 }} inputProps={{ 'aria-label': t('orders.spares') }} /> : l.spares}</TableCell>
                 <TableCell>
                   {draftEdit ? <TextField size="small" value={totalShown(l, edit)} disabled={gone} onBlur={() => setEdit((s) => clearEmptyTotal(s, l.part_id))} onClick={(e) => e.stopPropagation()} onChange={(e) => setEdit({ ...edit, totals: { ...edit.totals, [l.part_id]: e.target.value } })} sx={{ width: 80 }} inputProps={{ 'aria-label': t('orders.total') }} />
@@ -392,10 +392,10 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
               <TableRow key={`new-${pid}`} data-testid="order-line-new">
                 <TableCell>{order.lines.length + i + 1}</TableCell>
                 <TableCell>{(x.name && (x.name[lang] || x.name.en || x.name.zh)) || pid} <Chip size="small" color="info" label={t('orders.new')} sx={{ ml: 0.5, height: 18, fontSize: 10 }} /></TableCell>
-                <TableCell>{x.per}</TableCell>
-                <TableCell>{motors}</TableCell>
+                <TableCell>{x.row.per_order ? t('bom.perOrder') : x.row.qty_per_motor}</TableCell>
+                <TableCell>{x.row.per_order ? '' : motors}</TableCell>
                 <TableCell><TextField size="small" value={edit.spares[pid] ?? ''} onChange={(e) => setEdit({ ...edit, spares: { ...edit.spares, [pid]: e.target.value } })} sx={{ width: 70 }} inputProps={{ 'aria-label': t('orders.spares') }} /></TableCell>
-                <TableCell>{Number.isFinite(sp) ? totalOf(x.per, Number(motors) || 0, sp, !!order.list) : '—'}</TableCell>
+                <TableCell>{Number.isFinite(sp) ? totalOf(x.row, Number(motors) || 0, sp, !!order.list) : '—'}</TableCell>
                 {hasPrices && <TableCell />}
                 {eur && <TableCell />}
                 <TableCell><Button size="small" sx={btn} color="inherit" startIcon={<DeleteOutlineIcon sx={{ fontSize: 16 }} />} disabled={busy} data-testid="order-line-remove" onClick={() => remove(pid)}>{t('orders.remove')}</Button></TableCell>

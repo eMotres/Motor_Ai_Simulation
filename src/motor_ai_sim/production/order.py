@@ -564,6 +564,7 @@ def build_xlsx(order: dict, production_title: str = "", product_type: str = "mot
     words = unit_words(product_type)
     from openpyxl import Workbook
     from openpyxl.styles import Alignment, Font, PatternFill
+    from motor_ai_sim.production.bom_xlsx import PER_ORDER_TEXT
     from motor_ai_sim.spreadsheet_text import force_text_cells
 
     cat = {c["id"]: c for c in categories.CATEGORIES}
@@ -588,8 +589,9 @@ def build_xlsx(order: dict, production_title: str = "", product_type: str = "mot
         f = ln.get("files") or {}
         c = cat.get(ln["category"]) or cat["other"]
         pdf = "; ".join(x["name"] for x in f.get("pdf", []))
+        per, motors = (PER_ORDER_TEXT, "") if ln.get("per_order") else (ln.get("qty_per_motor", ""), ln.get("motors", ""))      # a fixed quantity, not 0 x motors
         ws.append(["%02d" % ln["position"], _both(ln["name"]), "%s / %s" % (c["en"], c["zh"]), _both(ln["material"]), _both(ln["coating"]),
-                   ln.get("magnetisation", ""), ln.get("qty_per_motor", ""), ln.get("motors", ""), ln.get("spares", 0), ln["qty"], ln["revision"],
+                   ln.get("magnetisation", ""), per, motors, ln.get("spares", 0), ln["qty"], ln["revision"],
                    ("%s (rev %s)" % (pdf, ln["revision"])) if pdf else "", "; ".join(x["name"] for x in f.get("step", [])),
                    "; ".join(x["name"] for x in f.get("dxf", [])), _both(ln["spec"])])
     for row in ws.iter_rows(min_row=head_row + 1):

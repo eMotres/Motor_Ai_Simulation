@@ -12,9 +12,21 @@ const bom = [{ part_id: 'a', qty_per_motor: 2 }, { part_id: 'b', qty_per_motor: 
 test('the picker offers the BOM parts that are not in the order, never an assembly, and shows the total it would get', () => {
   const o = order(); const s = initEdit(o);
   assert.deepEqual(missingParts(bom, data, o, s).map((c) => c.part_id), ['c', 'd', 'e']);
-  assert.equal(totalOf(4, 10, 0, false), 40);
-  assert.equal(totalOf(4, 10, 3, false), 43);
-  assert.equal(totalOf(4, 10, 0, true), 4);                                     // a tooling list is per list, not per motor
+  assert.equal(totalOf({ qty_per_motor: 4 }, 10, 0, false), 40);
+  assert.equal(totalOf({ qty_per_motor: 4 }, 10, 3, false), 43);
+  assert.equal(totalOf({ qty_per_motor: 4 }, 10, 0, true), 4);                  // a tooling list is per list, not per motor
+});
+
+test('a line ordered per ORDER shows its fixed quantity plus the spares, whatever the motors; so does a tooling line', () => {
+  assert.equal(totalOf({ qty_per_motor: 0, per_order: true, fixed_qty: 3 }, 10, 0, false), 3);     // it showed 0, and the order could not be made
+  assert.equal(totalOf({ qty_per_motor: 0, per_order: true, fixed_qty: 3 }, 10, 1, false), 4);
+  const o = order([line('sheet', 0, { per_order: true, spares: 1, qty_computed: 4, qty: 4 }), line('b', 1)]); let s = initEdit(o);
+  assert.equal(totalShown(o.lines[0], s), '4');
+  s = { ...s, spares: { ...s.spares, sheet: '2' }, motors: '20' };
+  assert.equal(totalShown(o.lines[0], s), '5');
+  assert.deepEqual(payload(o, s).items[0], { part_id: 'sheet', spares: 2 });                       // the server computes the same 5: no hand-typed total
+  const tool = { ...order([line('jig', 2, { motors: 1, qty_computed: 2, qty: 2 })]), list: 'tooling', motors: 1 };
+  assert.equal(totalShown(tool.lines[0], { ...initEdit(tool), motors: '3' }), '2');
 });
 
 test('add by part: the position joins the order with no spares, once; the picker no longer offers it', () => {

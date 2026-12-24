@@ -670,6 +670,15 @@ export function calcAssemblyRollup(
   return rollup;
 }
 
+/** Pieces of a part the order needs: a per-order line has one quantity for the whole order, any other line its quantity per motor times the motors. */
+export const partOrderQty = (part: Pick<Part, 'qty_per_motor' | 'per_order' | 'fixed_qty'>, orderQuantity: number): number =>
+  (part.per_order ? Math.max(1, part.fixed_qty ?? 1) : part.qty_per_motor * orderQuantity);
+
+/** The quantity of the part form as it is sent: only when it was changed there, never for a per-order line (its quantity belongs to the table).  What is no
+ *  number goes out as "no number", and the server refuses it with the reason. */
+export const quantityPatch = (part: Pick<Part, 'qty_per_motor' | 'per_order'>, typed: string): { qty_per_motor?: number } =>
+  (part.per_order || typed.trim() === String(part.qty_per_motor) ? {} : { qty_per_motor: Number(typed.trim()) });
+
 export function buildAssemblyTree(
   parts: readonly Part[],
   costRows: readonly CostRow[] = [],

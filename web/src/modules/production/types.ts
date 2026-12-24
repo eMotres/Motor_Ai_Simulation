@@ -90,7 +90,11 @@ export interface Part {
   id: string;
   name: Bilingual;
   kind: 'made' | 'purchased' | 'consumable' | 'assembly';
+  /** the quantity of the part's line in the list, the number that is ordered (0 for a line with one quantity for the whole order) */
   qty_per_motor: number;
+  /** the part's line has one quantity for the whole order: `fixed_qty` */
+  per_order?: boolean;
+  fixed_qty?: number;
   material: string;
   spec: string;
   material_i18n?: Record<Lang, string>;

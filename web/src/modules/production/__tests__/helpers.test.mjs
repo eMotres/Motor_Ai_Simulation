@@ -1000,3 +1000,14 @@ t('the BOM numbers: components count on without the tooling lines, which have nu
   assert.deepEqual(H.bomRowNumbers(rows, new Set(['t', 'u'])), ['1', 'S1', '2', 'S2']);
   assert.deepEqual(H.bomRowNumbers(rows, new Set()), ['1', '2', '3', '4']);
 });
+
+test('the part card orders what the line orders: a per-order line has its fixed quantity, and only a changed number is sent', () => {
+  assert.equal(H.partOrderQty({ qty_per_motor: 4 }, 10), 40);
+  assert.equal(H.partOrderQty({ qty_per_motor: 0, per_order: true, fixed_qty: 3 }, 10), 3);
+  assert.deepEqual(H.quantityPatch({ qty_per_motor: 4 }, ' 4 '), {});
+  assert.deepEqual(H.quantityPatch({ qty_per_motor: 4 }, '6'), { qty_per_motor: 6 });
+  assert.deepEqual(H.quantityPatch({ qty_per_motor: 0, per_order: true }, '6'), {});
+  assert.equal(JSON.stringify(H.quantityPatch({ qty_per_motor: 4 }, 'four')), '{"qty_per_motor":null}');   // the server refuses it with the reason
+  assert.equal(H.buildAssemblyTree([{ id: 'c', name: { en: 'Coil', zh: '线圈' }, kind: 'made', qty_per_motor: 0, per_order: true, fixed_qty: 3 }])
+    .sub_assemblies.flatMap((s) => s.children).find((n) => n.id === 'c')?.qty_per_motor, 0);
+});

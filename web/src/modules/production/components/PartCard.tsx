@@ -27,7 +27,7 @@ import OrderPriceLink from './OrderPriceLink';
 import { DocPreview } from './FilePreview';
 import PartStepView from './PartStepView';
 import { CategoryField } from './BomCategories';
-import { canEditPrices, canEditProcurement, currentPartStepId, fileKindLabelKey, currentPdfDrawings, partFileWarnings, viewFileTitle, DEFAULT_CURRENCY, displayText, formatMoney, formatReceiptTime, getStatusColor, isServicePart, kindLabelKey, makeBilingual, partFamilies } from '../helpers';
+import { canEditPrices, canEditProcurement, currentPartStepId, fileKindLabelKey, currentPdfDrawings, partFileWarnings, partOrderQty, quantityPatch, viewFileTitle, DEFAULT_CURRENCY, displayText, formatMoney, formatReceiptTime, getStatusColor, isServicePart, kindLabelKey, makeBilingual, partFamilies } from '../helpers';
 import type {
   CategoriesData,
   CostRow,
@@ -149,7 +149,7 @@ export const PartDetailPanel: React.FC<PartDetailPanelProps> = ({
   orderQuantity,
   allParts = [],
   costRow,
-  perOrder = false,
+  perOrder: perOrderLine = false,
   procurementLine,
   documents = [],
   threads = [],
@@ -164,6 +164,7 @@ export const PartDetailPanel: React.FC<PartDetailPanelProps> = ({
 }) => {
   const { t } = useTranslation('production');
   const ui = useContentLang();
+  const perOrder = perOrderLine || !!part.per_order;
   const [editing, setEditing] = useState(false);
   const [pdfError, setPdfError] = useState<string | null>(null);
   const pdfDrawings = currentPdfDrawings(part.drawing_files, documents);
@@ -303,7 +304,7 @@ export const PartDetailPanel: React.FC<PartDetailPanelProps> = ({
         material,
         spec,
         kind,
-        qty_per_motor: Number(qty) || 0,
+        ...quantityPatch(part, qty),
         parent_id: parentId || null,
       });
       setEditing(false);
@@ -342,7 +343,7 @@ export const PartDetailPanel: React.FC<PartDetailPanelProps> = ({
   const unitPrice = costRow?.unit_price ?? null;
   const currency = costRow?.currency || DEFAULT_CURRENCY;
   const note = costRow?.note || '';
-  const orderTotalParts = part.qty_per_motor * orderQuantity;
+  const orderTotalParts = partOrderQty(part, orderQuantity);
 
   const availableAssemblies = allParts.filter((p) => p.kind === 'assembly' && p.id !== part.id);
   const parentPart = allParts.find((p) => p.id === part.parent_id);
@@ -361,12 +362,8 @@ export const PartDetailPanel: React.FC<PartDetailPanelProps> = ({
               sx={CHIP}
             />
           )}
-          {perOrder ? <Chip size="small" label={t('bom.perOrder')} sx={CHIP} /> : (
-            <>
-              <Chip size="small" label={`× ${part.qty_per_motor} (${t('parts.qty')})`} sx={CHIP} />
-              <Chip size="small" label={`${t('col.orderQty')}: ${orderTotalParts}`} sx={CHIP} />
-            </>
-          )}
+          <Chip size="small" label={perOrder ? t('bom.perOrder') : `× ${part.qty_per_motor} (${t('parts.qty')})`} sx={CHIP} />
+          {(!perOrder || part.per_order) && <Chip size="small" label={`${t('col.orderQty')}: ${orderTotalParts}`} sx={CHIP} />}
           <Chip size="small" label={t('parts.revision', { rev: part.revision })} sx={CHIP} />
           {ctx.canEdit && !editing && (
             <>
@@ -413,7 +410,7 @@ export const PartDetailPanel: React.FC<PartDetailPanelProps> = ({
                 ))}
               </TextField>
             )}
-            <TextField size="small" label={t('parts.qty')} value={qty} onChange={(e) => setQty(e.target.value)} sx={{ width: 100 }} />
+            {!perOrder && <TextField size="small" label={t('parts.qty')} value={qty} onChange={(e) => setQty(e.target.value)} sx={{ width: 100 }} />}
             <TextField size="small" label={t('parts.material')} value={material} onChange={(e) => setMaterial(e.target.value)} sx={{ flex: 1, minWidth: 160 }} />
             <TextField size="small" label={t('parts.spec')} value={spec} onChange={(e) => setSpec(e.target.value)} sx={{ flex: 1, minWidth: 160 }} />
           </Box>
@@ -655,7 +652,7 @@ export const PartDetailPanel: React.FC<PartDetailPanelProps> = ({
       )}
       <PartSection key={`${part.id}-section-procurement`} testId="section-procurement" title={t('procurement.blockTitle', 'Procurement & Incoming Inspection')}
         summary={[t(`procurement.statusValue.${procurementLine?.status || 'not_ordered'}`, procurementLine?.status || 'not_ordered'),
-          t('procurement.receivedShort', { received: procurementLine?.received_qty ?? 0, needed: procurementLine?.qty_needed ?? ((part.qty_per_motor || 1) * orderQuantity) })].join(' · ')}>
+          t('procurement.receivedShort', { received: procurementLine?.received_qty ?? 0, needed: procurementLine?.qty_needed ?? orderTotalParts })].join(' · ')}>
         {/* Procurement & Quality Inspection Block */}
         <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1, flexWrap: 'wrap', gap: 1 }}>
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
@@ -737,7 +734,7 @@ export const PartDetailPanel: React.FC<PartDetailPanelProps> = ({
               value={procQtyOrdered}
               disabled={!canProcure}
               onChange={(e) => setProcQtyOrdered(e.target.value)}
-              placeholder={String((part.qty_per_motor || 1) * orderQuantity)}
+              placeholder={String(orderTotalParts)}
               sx={{ width: 150 }}
             />
           </Box>
@@ -801,7 +798,7 @@ export const PartDetailPanel: React.FC<PartDetailPanelProps> = ({
               </span>
             )}
             <span>
-              {t('procurement.receivedSummary', 'Received')}: <strong style={{ color: procurementLine?.status === 'received' ? '#10b981' : 'var(--text-1)' }}>{procurementLine?.received_qty ?? 0} / {procurementLine?.qty_needed ?? ((part.qty_per_motor || 1) * orderQuantity)}</strong>
+              {t('procurement.receivedSummary', 'Received')}: <strong style={{ color: procurementLine?.status === 'received' ? '#10b981' : 'var(--text-1)' }}>{procurementLine?.received_qty ?? 0} / {procurementLine?.qty_needed ?? orderTotalParts}</strong>
             </span>
           </Box>
         </Box>

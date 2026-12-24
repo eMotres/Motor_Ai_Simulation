@@ -60,6 +60,34 @@
    ],
    "source": "3-D no-load field of this sheet at 3 stack lengths, flux linked by the coils (physics review 2026-12-23)",
    "generated_utc": "2026-12-24"
+  },
+  {
+   "machine": {
+    "num_slots": 24,
+    "num_poles": 28,
+    "stator_od_mm": 80.0
+   },
+   "sheet": {
+    "stator_inner_radius": 29.4,
+    "air_gap": 0.3,
+    "magnet_height": 7.0,
+    "tooth_width": 4.6,
+    "rotor_house_height": 0.8
+   },
+   "end_length_mm": 0.188,
+   "slope_Wb_per_mm": 0.000338014,
+   "rows": [
+    {
+     "stack_mm": 12.0,
+     "psi_Wb": 0.00399262
+    },
+    {
+     "stack_mm": 24.0,
+     "psi_Wb": 0.00804879
+    }
+   ],
+   "source": "3-D no-load field of this sheet at 2 stack lengths, flux linked by the coils (physics review 2026-12-23)",
+   "generated_utc": "2026-12-24"
   }
  ]
 }

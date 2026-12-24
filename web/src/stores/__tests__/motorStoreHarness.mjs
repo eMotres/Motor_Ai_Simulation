@@ -37,8 +37,8 @@ globalThis.fetch = async (url, init = {}) => {
   return new Response(JSON.stringify(a?.json ?? {}), { status, headers: { 'Content-Type': 'application/json' } });
 };
 
-/** The namespace of a REAL module, `entry` relative to this file. */
-export async function loadModule(entry) {
+/** The namespace of a REAL module, `entry` relative to this file; several entries share ONE copy of their neighbours, as on the page. */
+export async function loadModule(...entries) {
   const { build } = await import('esbuild');
   const stubs = {
     localAuth: `export const canWriteServer = () => globalThis.__storeWriter;
@@ -48,7 +48,10 @@ export async function loadModule(entry) {
     nsT: 'export const nsT = () => (key) => key;',
   };
   const out = await build({
-    entryPoints: [fileURLToPath(new URL(entry, import.meta.url))],
+    stdin: {
+      contents: entries.map((e) => `export * from ${JSON.stringify(e)};`).join('\n'),
+      resolveDir: fileURLToPath(new URL('.', import.meta.url)), loader: 'ts',
+    },
     bundle: true, platform: 'node', format: 'esm', write: false, logLevel: 'silent',
     define: { 'import.meta.env': JSON.stringify({ VITE_API_URL: 'http://test-api' }) },
     plugins: [{

@@ -206,7 +206,7 @@ def test_s1_verify_guess_is_rounded_to_the_panels_one_decimal(
 
     def _th(body, cooling, *, coil_temp_c, magnet_temp_c, rpm, **_k):
         return {"ok": True,
-               "components": {"winding": {"avg": 95.0, "max": 100.0},
+               "components": {"winding": {"avg": 103.0, "max": 108.0},
                               # 0.5 K under the 150 °C limit: inside the one-sided S1 window [-1 K, 0] (aa30c7a3, #326); 148.0
                               # (2 K under) is correctly NOT VERIFIED, so the record is never the S1 machine
                               "magnet": {"avg": 145.0, "max": 149.5}}}
@@ -335,7 +335,7 @@ def test_a_run_at_the_auto_set_point_is_a_ledger_hit(client, sandbox, solve_to):
     if solve_to == "continuous":
         cr = coupling.get("continuous_rating") or {}
         if cr.get("I_cont_A_rms") is not None:
-            current = round(float(cr["I_cont_A_rms"]), 1)
+            current = float(cr["I_cont_A_rms"])     # as applyS1AsOperatingPoint writes it
 
     probe = _panel_probe(client, coupling, current=current)
     assert probe.get("match") is True, (solve_to, probe, coupling)

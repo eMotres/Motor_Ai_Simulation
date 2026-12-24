@@ -263,6 +263,7 @@ def test_the_s1_verification_pass_is_filed_and_answers_thermal(
     """The case in the brief: the Thermal tab asks for the S1 point the record
     reports, and is answered from the loop's own verification pass."""
     from tests.test_coupled_continuous_solve_to import (_RATING_BLOCK,
+                                                        _coils_at,
                                                         _fake_rating,
                                                         _fake_verify)
     from motor_ai_sim.routes import coupled as cp
@@ -270,7 +271,7 @@ def test_the_s1_verification_pass_is_filed_and_answers_thermal(
 
     th = registry
     _fake_rating(monkeypatch, block=dict(_RATING_BLOCK))
-    _fake_verify(monkeypatch, winding_max_at=lambda i: 100.0,
+    _fake_verify(monkeypatch, winding_max_at=_coils_at,
                  # inside the one-sided S1 window [-1 K, 0] under the 149.7 °C limit (aa30c7a3, #326, 2026-10-19: a verified S1 point
                  # is never over its limit and at most 1 K under); 148.0 (1.7 K under) is now correctly NOT VERIFIED and files no pass
                  magnet_max_at=lambda i: 149.2)

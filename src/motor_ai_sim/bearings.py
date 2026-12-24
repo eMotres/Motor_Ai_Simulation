@@ -17,7 +17,8 @@ calculating the frictional moment*
     M = M_rr + M_sl + M_seal + M_drag          [N.mm]
 
     M_rr   = Phi_ish . Phi_rs . G_rr . (n.nu)^0.6      rolling
-    M_sl   = G_sl . mu_sl                              sliding
+    M_sl   = G_sl . mu_sl                              sliding, mu_sl with SKF's
+                                                       mixed-lubrication weight
     M_seal = K_S1 . d_s^beta + K_S2                    both seals of one bearing
     M_drag = 0                                         grease: no oil bath to churn
 
@@ -406,7 +407,14 @@ def walther_nu(nu40: float, nu100: float, temp_c: float) -> float:
 # The SKF frictional-moment model
 # ---------------------------------------------------------------------------
 
-_MU_SL_DEFAULT = 0.05        # grease-lubricated ball bearing (SKF)
+_MU_SL_DEFAULT = 0.05        # full-film value mu_EHL, mineral base oil (SKF p. 5)
+# Mixed lubrication, same document p. 5: where the film is thin (a slow machine,
+# a hot or thin oil) the asperities touch and the coefficient rises from mu_EHL,
+# the `mu_sl` of the card, toward mu_bl:
+#   mu_sl = phi_bl.mu_bl + (1 - phi_bl).mu_EHL ,  phi_bl = e^-(2.6e-8.(n.nu)^1.4.d_m)
+_MU_BL = 0.12
+_MU_BL_START = 0.15          # n = 0, the breakaway torque
+_K_BL = 2.6e-8
 # Replenishment / starvation constant, SKF "The SKF model for calculating the
 # frictional moment", p. 4: K_rs = 6e-8 for GREASE and OIL-AIR lubrication
 # (the two this app models), 3e-8 for low-level oil bath and oil jet.  The
@@ -420,16 +428,18 @@ _K_RS_OIL_BATH = 3.0e-8      # low-level oil bath / oil jet (not modelled yet)
 def _seal_moment(card: BearingCard) -> Tuple[float, bool, str]:
     """``(M_seal [N.mm], is_estimate, note)`` for ONE bearing, both seals.
 
-    SKF table 3.  Shields (2Z/Z) and open bearings are exactly zero — a shield
-    does not touch the inner ring, so it has no drag to model; the 2RZ
-    low-friction seal has no row of its own here and is taken as half the RS1
-    value and flagged.
+    SKF table 3, which is for CONTACT seals.  Shields (2Z/Z), the 2RZ seal and
+    open bearings are exactly zero: neither a shield nor an RZ seal touches the
+    inner ring (SKF's product pages give "sealing type: non-contact" for 2RZ),
+    so there is no drag to model.
     """
     s = (card.seals or "none").lower()
     if s in ("none", "open", ""):
         return 0.0, False, "open bearing — no seal drag"
     if s in ("shields", "shield", "2z", "z"):
         return 0.0, False, "metal shields do not touch the inner ring — no seal drag"
+    if s in ("low_friction", "2rz", "rz"):
+        return 0.0, False, "RZ seals do not touch the inner ring — no seal drag"
     ks1, ks2, beta = card.seal_ks1, card.seal_ks2, card.seal_beta
     if ks1 is None or ks2 is None or beta is None:
         return 0.0, True, (
@@ -437,10 +447,6 @@ def _seal_moment(card: BearingCard) -> Tuple[float, bool, str]:
             f"(SKF table 3) — seal drag is reported as ZERO and this answer is "
             f"an UNDER-read; add the constants to the card")
     m = float(ks1) * card.ds ** float(beta) + float(ks2)
-    if s in ("low_friction", "2rz", "rz"):
-        return 0.5 * m, True, (
-            "2RZ low-friction seal: SKF publishes no row for it, so HALF the "
-            "RS1 value is used — an ESTIMATE")
     return m, False, "SKF table 3, contact seals, both seals of one bearing"
 
 
@@ -568,7 +574,10 @@ def friction(card: BearingCard, rpm: float, f_r_n: float,
         fr_eff = fr + fa if fa > 0.0 else fr
         g_sl = s1 * dm ** -0.26 * max(fr_eff, 1e-9) ** (5.0 / 3.0)
         sl_form = "SKF table 2 radial form: S1.d_m^-0.26.F_r^(5/3)"
-    mu_sl = float(fx.get("mu_sl", _MU_SL_DEFAULT))
+    mu_ehl = float(fx.get("mu_sl", _MU_SL_DEFAULT))
+    phi_bl = math.exp(-_K_BL * (n * nu) ** 1.4 * dm)
+    mu_sl = (phi_bl * (_MU_BL if n > 0 else _MU_BL_START)
+             + (1.0 - phi_bl) * mu_ehl)
     m_sl = g_sl * mu_sl
 
     # ── seals, and the drag that is not there ────────────────────────────────
@@ -603,6 +612,8 @@ def friction(card: BearingCard, rpm: float, f_r_n: float,
         "nu_source": nu_src,
         "Phi_ish": phi_ish,
         "Phi_rs": phi_rs,
+        "phi_bl": phi_bl,
+        "mu_sl": mu_sl,
         "d_m_mm": dm,
         "d_s_mm": card.ds,
         "lubrication": lubrication,

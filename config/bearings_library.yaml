@@ -221,8 +221,9 @@ lubricants:
 #                                           F_g  = R3.d_m^4.n^2   (ball centrifugal term)
 #   K_z                     the geometry constant of Phi_rs (starvation):
 #                             3.1 deep groove, 4.4 angular contact
-#   mu_sl                   sliding coefficient, 0.05 for a grease-lubricated
-#                           ball bearing
+#   mu_sl                   sliding coefficient of a full film (SKF mu_EHL): 0.05
+#                           mineral, 0.04 synthetic base oil; the loss model
+#                           raises it toward 0.12 where the film is thin
 #   ball_density_ratio      OUR extension, not SKF's: F_g is a ball-mass term, so
 #                           a Si3N4 ball (3.2 g/cm3) makes it 0.41x what a steel
 #                           ball (7.85) makes it.  SKF publishes no separate R3
@@ -235,9 +236,8 @@ lubricants:
 #   shields       2Z / Z metal shields, they do not touch      -> 0
 #   contact       2RS1 / RS1 rubber seals, BOTH seals of one bearing
 #                 -> M_seal = K_S1 . d_s^beta + K_S2   [N.mm]  (SKF table 3)
-#   low_friction  2RZ — a contact seal with a lighter lip; SKF gives it no row
-#                 of its own here, so HALF the RS1 value is used and the result
-#                 is flagged `seal_estimate: true`.
+#   low_friction  2RZ — a seal with a gap to the inner ring, no contact -> 0,
+#                 like a shield (SKF product pages: "sealing type: non-contact")
 # d_s is the seal counterface diameter.  It is not published for most bearings;
 # omit it and the loader takes d + 0.25(D - d), which is +/-2 mm (+/-8 % on
 # M_seal) of the true value.

@@ -1464,6 +1464,53 @@ def _em_materials(m):
     return {k: v for k, v in m.items() if k not in _EM_INERT_PARTS}
 
 
+def _card_values_print(*, em_only: bool = False) -> str:
+    """The VALUES behind this machine's material names, as the solve resolves
+    them (library, private overlay, the administrator's edits, this request's
+    own props), and the bearing cards.
+
+    `_config_physics_fingerprint` holds the NAMES: an edited card left every
+    stored answer standing.  ``em_only`` leaves out the parts the field does
+    not see and the bearings."""
+    import dataclasses as _dc
+    import hashlib as _hl
+    from motor_ai_sim import materials as _ml
+    from motor_ai_sim.config import get_material_assignments as _gma
+    ov = _get_request_materials_safe() or {}
+    names = {**(_gma() or {}), **(ov.get("assignment") or {})}
+    props = ov.get("materials") or {}
+    cards: Dict[str, Any] = {}
+    for part in sorted(names):
+        if em_only and part in _EM_INERT_PARTS:
+            continue
+        name, card = str(names[part] or ""), None
+        try:
+            own = props.get(name)
+            if own:
+                card = _ml.material_from_dict(own.get("category"), name, own)
+            else:
+                for cat in _ml.PART_CATEGORIES.get(part, _ml._ALL_CATEGORIES):
+                    try:
+                        card = _ml.get_material(cat, name)
+                        break
+                    except KeyError:
+                        continue
+        except Exception:      # noqa: BLE001 — a key never fails a run
+            log.debug("card print: %s=%s was not read", part, name)
+        cards[part] = _dc.asdict(card) if _dc.is_dataclass(card) else name
+    h = _hl.md5(_json.dumps(
+        cards, sort_keys=True,
+        default=lambda o: o.tolist() if hasattr(o, "tolist") else str(o)
+    ).encode())
+    if not em_only:
+        from motor_ai_sim import bearings as _brg
+        try:
+            h.update(_brg._lib_path().read_bytes())
+        except OSError:
+            h.update(b"-")
+    return h.hexdigest()[:12]
+
+
 def _config_physics_fingerprint(*, with_request_materials: bool) -> str:
     """md5 of the shared config the SOLVE depends on but the URL doesn't carry.
 
@@ -2335,6 +2382,7 @@ def _field_snapshot_entry(field: Dict, sbres: Dict, *, eddy: bool,
         # be mutated from under the view by a later trim of the transient.
         "scalars": {k: sbres.get(k) for k in (
             "P_cu_total_solve_W", "P_cu_W", "P_fe_W", "P_mag_eddy_W",
+            "P_shaft_eddy_W", "P_sleeve_eddy_W",
             "T_avg_Nm", "rpm", "P_elec_in_W", "f_elec_Hz",
             "P_cu_ac_solve_W", "V_peak", "demag_coef_per_tri",
             "demag_report",
@@ -3338,8 +3386,12 @@ def _fem_field2d_impl(
         # it was meant to be — two independent routes to the active-length watts.
         Pcu = _mean("P_cu_W")
         Pfe = _mean("P_fe_W"); Pmag = _mean("P_mag_eddy_W")
+        # …and the other solid conductors, as the Simulation summary sums them:
+        # without the shaft and the sleeve one run had two totals and two
+        # efficiencies (0 on a snapshot stored before they were kept).
+        Pshaft = _mean("P_shaft_eddy_W"); Psleeve = _mean("P_sleeve_eddy_W")
         Tavg = float(d.get("T_avg_Nm", 0.0)); rpm = float(d.get("rpm", 0.0))
-        ploss = Pcu + Pfe + Pmag
+        ploss = Pcu + Pfe + Pmag + Pshaft + Psleeve
         # Same convention as the Simulation summary (2026-08-04): shaft out over
         # (shaft out + every reported loss).  The solved-terminal P_elec_in
         # lacks the post-processed losses (analytic iron, end-winding copper),
@@ -3354,7 +3406,9 @@ def _fem_field2d_impl(
             "T_em_Nm": round(Tavg, 3),
             "P_cu_W": round(Pcu, 1), "P_fe_W": round(Pfe, 1),
             "P_mag_eddy_W": round(Pmag, 1), "P_loss_total_W": round(ploss, 1),
-            # UNROUNDED companions (2026-09-07).  The four above are display
+            "P_shaft_eddy_W": round(Pshaft, 1),
+            "P_sleeve_eddy_W": round(Psleeve, 1),
+            # UNROUNDED companions (2026-09-07).  Those above are display
             # numbers and 0.1 W is the right resolution to print them at — but
             # the thermal solve builds its copper heat density from `P_cu_W`,
             # i.e. one solver reads another's rounded output.  On a small
@@ -3621,6 +3675,9 @@ def _append_run_journal(result: Dict) -> None:
                    "demag": result.get("demag"), "eddy": result.get("eddy_coupled")},
             "metrics": {k: _num(s.get(k)) for k in _mkeys if s.get(k) is not None},
             "end3d_k": _num((s.get("end3d") or {}).get("k_flux")) if isinstance(s.get("end3d"), dict) else None,
+            # which factor it is ("k_link" = the flux linked by the coils; absent = the mean gap field of an earlier rule)
+            **({"end3d_factor": str(s["end3d"]["k_flux_applied"])}
+               if isinstance(s.get("end3d"), dict) and s["end3d"].get("k_flux_applied") else {}),
             # the shaft-power convention of P / eta / densities above (1 = core loss on the shaft, the factor on the
             # converted power; absent = an earlier row) and where its losses sit
             **({"shaft_conv": 1, "shaft_basis": {k: s.get(k) for k in (
@@ -3796,25 +3853,80 @@ def _ledger_path_for(sb_key: tuple, geo_fp: Optional[str]):
                             % (str(geo_fp or "nogeo"), _ledger_key_hash(sb_key)))
 
 
+def _key_amps(i_rms: float) -> float:
+    """A current as a run's key holds it: four figures, never coarser than the
+    panel's 0.1 A nor finer than the 1 mA the S1 current is reported with.
+    One decimal alone made 4.96 A and 5.04 A of a small motor one run (1.6 % of
+    the current, 3 % of the copper loss)."""
+    i = float(i_rms)
+    if not i or not math.isfinite(i):
+        return i
+    return round(i, min(3, max(1, 3 - math.floor(math.log10(abs(i))))))
+
+
+def _made_with() -> Dict[str, str]:
+    """What a stored run depends on and its key does not hold, beside the
+    version of the code: the VALUES of the material and bearing cards, the
+    configuration's bearings (the shaft power and the efficiency) and the
+    configured eddy method."""
+    def _safe(f):
+        try:
+            return f()
+        except Exception as _e:     # noqa: BLE001 — never fails a run
+            log.debug("run ledger: a stamp was not read: %s", _e)
+            return "unread"
+
+    def _bearings() -> str:
+        import hashlib as _hl
+        from motor_ai_sim.mech_losses import machine_bearings
+        return _hl.md5(_json.dumps(machine_bearings()[0], sort_keys=True,
+                                   default=str).encode()).hexdigest()[:12]
+
+    def _eddy() -> str:
+        from motor_ai_sim.config import get_config as _gc
+        from motor_ai_sim.simulation.time_periodic import resolve_eddy_method
+        return resolve_eddy_method(
+            None, dict((_gc() or {}).get("simulation") or {}))
+    return {"cards": _safe(_card_values_print), "bearings": _safe(_bearings),
+            "eddy_method": _safe(_eddy)}
+
+
 def _ledger_lookup(sb_key: tuple) -> Optional[Dict]:
     """The stored result for EXACTLY this key, or None.
 
     The key is re-checked against the file's own copy after loading: a hash
     collision, or a key whose JSON rendering changed under a code edit, must
-    read as "no result", never as somebody else's numbers.
+    read as "no result", never as somebody else's numbers.  And so must a result
+    of ANOTHER RELEASE: a corrected loss or torque model was otherwise answered
+    with the very number it corrects, under "identical parameters".  The rule of
+    the other histories (``run_history``); the entry stays in the History list,
+    marked, where a person can still open it (`_ledger_set_aside`).
     """
     import gzip as _gz
+    from motor_ai_sim.run_history import code_version as _cv
     try:
         _d = _ledger_dir()
         if not _d.exists():
             return None
         # By hash, whatever machine prefix it was written under — the key check
-        # below is the authority, the prefix is only there for the trim.
-        for p in sorted(_d.glob("*-%s.json.gz" % _ledger_key_hash(sb_key))):
+        # below is the authority, the prefix is only there for the trim.  The
+        # second star: an entry of this release that another one set aside.
+        for p in sorted(_d.glob("*-%s*.json.gz" % _ledger_key_hash(sb_key)),
+                        key=lambda q: q.stat().st_mtime, reverse=True):
             with _gz.open(p, "rt", encoding="utf-8") as fh:
                 blob = _json.load(fh)
             if _retuple_from_list(blob.get("key")) == tuple(sb_key):
-                return blob
+                if blob.get("code_version") != _cv():
+                    log.info("run ledger: %s was computed by another version "
+                             "of the code — not served", p.name)
+                    continue
+                was, now = blob.get("made_with") or {}, _made_with()
+                if was == now:
+                    return blob
+                log.info("run ledger: %s was made with other %s — not served",
+                         p.name, ", ".join(k for k in now
+                                           if was.get(k) != now[k]))
+                continue
             log.warning("run ledger: %s holds a DIFFERENT key than the one "
                         "asked for — ignoring it (never serving a near miss)",
                         p.name)
@@ -3822,6 +3934,25 @@ def _ledger_lookup(sb_key: tuple) -> Optional[Dict]:
     except Exception as _e:     # noqa: BLE001 — a broken ledger must never
         log.warning("run ledger read failed (%s) — solving instead", _e)
         return None
+
+
+def _ledger_set_aside(p) -> None:
+    """Keep the entry of ANOTHER release that holds the name ``p``: it moves to
+    ``<name>.<its version>.json.gz`` instead of being overwritten, stays in the
+    History list and can still be opened.  An entry of this release is left for
+    the write to replace, as "Recompute" always did."""
+    import gzip as _gz
+    from motor_ai_sim.run_history import code_version as _cv
+    if not p.is_file():
+        return
+    try:
+        with _gz.open(p, "rt", encoding="utf-8") as fh:
+            was = _json.load(fh).get("code_version")
+    except Exception:       # noqa: BLE001 — unreadable: nothing to keep
+        return
+    if was != _cv():
+        _os_t.replace(p, p.with_name("%s.%s.json.gz" % (
+            p.name[:-len(".json.gz")], str(was or "older")[:12])))
 
 
 def _ledger_write(sb_key: tuple, result: Dict, key_fields: "OrderedDict") -> None:
@@ -3838,6 +3969,7 @@ def _ledger_write(sb_key: tuple, result: Dict, key_fields: "OrderedDict") -> Non
     read frames.
     """
     import gzip as _gz
+    from motor_ai_sim.run_history import code_version as _cv
     try:
         _d = _ledger_dir()
         _d.mkdir(parents=True, exist_ok=True)
@@ -3852,12 +3984,15 @@ def _ledger_write(sb_key: tuple, result: Dict, key_fields: "OrderedDict") -> Non
             "computed_at": result.get("computed_at"),
             "geo_fingerprint": result.get("geo_fingerprint"),
             "mat_signature": _ledger_mat_signature(),
+            "code_version": _cv(),
+            "made_with": result.get("_made_with") or _made_with(),
             "result": stripped,
         }
         p = _ledger_path_for(sb_key, result.get("geo_fingerprint"))
         tmp = p.with_suffix(".tmp")
         with _gz.open(tmp, "wt", encoding="utf-8") as fh:
             _json.dump(blob, fh, default=_json_default)
+        _ledger_set_aside(p)
         _os_t.replace(tmp, p)       # atomic: a half-written entry is never read
         _ledger_trim()
     except Exception as _e:     # noqa: BLE001 — bookkeeping never kills a run
@@ -3884,6 +4019,7 @@ def _ledger_entries() -> list:
                     "computed_at": blob.get("computed_at"),
                     "geo_fingerprint": blob.get("geo_fingerprint"),
                     "mat_signature": blob.get("mat_signature"),
+                    "code_version": blob.get("code_version"),
                     "bytes": p.stat().st_size,
                     "mtime": p.stat().st_mtime,
                 })
@@ -3918,7 +4054,11 @@ def _ledger_trim() -> None:
                 st = p.stat()
             except Exception:   # noqa: BLE001
                 continue
-            files.append((p, p.name.split("-", 1)[0], st.st_mtime, st.st_size))
+            # What another release computed and this one set aside is counted
+            # apart: it neither pushes out nor is pushed out by the new runs.
+            _aside = ".older" if p.name.count(".") > 2 else ""
+            files.append((p, p.name.split("-", 1)[0] + _aside,
+                          st.st_mtime, st.st_size))
         files.sort(key=lambda f: f[2], reverse=True)     # newest first
         _seen: Dict[str, int] = {}
         doomed, kept = [], []
@@ -5764,7 +5904,7 @@ def get_fem_transient(
         ("sampling_purpose", sampling_purpose),
         ("n_periods", round(n_periods, 2)),
         ("gamma_deg", round(gamma_deg, 1)),
-        ("I_phase_rms", round(I_phase_rms, 1)),
+        ("I_phase_rms", _key_amps(I_phase_rms)),
         ("mesh_size_mm", round(mesh_size_mm, 2)),
         ("min_size_mm", round(min_size_mm, 2)),
         ("outer_air_factor", round(outer_air_factor, 2)),
@@ -6164,6 +6304,8 @@ def get_fem_transient(
             "geometry_validation": _gate.to_dict(),
         })
 
+    # read BEFORE the solve: a card edited while it runs belongs to the next one
+    _made = _made_with()
     # Serialise concurrent identical solves.  A duplicate request (shares the
     # run_id) or a React dev double-invoke would otherwise run a SECOND full
     # sliding-band solve in parallel AND clobber the shared progress global
@@ -6749,6 +6891,7 @@ def get_fem_transient(
         # background tab was indistinguishable from a failed update).
         from datetime import datetime as _dtm
         _sbres["computed_at"] = _dtm.now().isoformat(timespec="seconds")
+        _sbres["_made_with"] = _made
         # …and stamp WHICH MACHINE produced it.  This rides with the result into
         # the cache AND onto disk (.last_transient.json), so a restore after a
         # preset switch / a YAML edit / a back-end restart can be compared
@@ -7100,7 +7243,11 @@ def _ledger_row_view(e: Dict[str, Any]) -> Dict[str, Any]:
     filename stem `POST .../ledger/{key}/load` takes back), `summary` (built
     from the NAMED key fields the entry already carries — the same "why did
     it not match" fields `_ledger_write` stores, read here for a human line
-    instead of a diff), `computed_at`."""
+    instead of a diff), `computed_at`.  ``current`` as in `/api/history`: False =
+    computed by another release, said in the line too — it can be opened, a Run
+    is never answered with it."""
+    from motor_ai_sim.run_history import code_version as _cv
+    current = e.get("code_version") == _cv()
     kf = dict(e.get("key_fields") or {})
     bits = []
     if kf.get("I_phase_rms") is not None:
@@ -7112,12 +7259,14 @@ def _ledger_row_view(e: Dict[str, Any]) -> Dict[str, Any]:
     if kf.get("drive") and kf["drive"] not in ("current", None):
         bits.append(str(kf["drive"]))
     summary = ", ".join(bits) if bits else "EM transient"
+    if not current:
+        summary += " · older version"
     key = str(e.get("file") or "")
     if key.endswith(".json.gz"):
         key = key[: -len(".json.gz")]
     return {"key": key, "kind": "simulation.fem_transient",
             "summary": summary, "computed_at": e.get("computed_at"),
-            "geo_fingerprint": e.get("geo_fingerprint")}
+            "geo_fingerprint": e.get("geo_fingerprint"), "current": current}
 
 
 @router.get("/ledger/recent")
@@ -7157,6 +7306,8 @@ def load_run_ledger_entry(key: str):
     out["history_key"] = key
     out["restored"] = False
     out["stale"] = False
+    from motor_ai_sim.run_history import code_version as _cv
+    out["older_version"] = blob.get("code_version") != _cv()
     # WHICH MACHINE, same check the restore path makes above (`_live_geo_fp`
     # in the `restore` branch): a History row can be weeks old, and loading
     # it onto a DIFFERENT
@@ -7201,8 +7352,14 @@ def _bench_cache_path():
     return _ws_root() / ".bench_ldq.json"
 
 
-def _bench_key(fp: str, conn: str, i_probe: float = _BENCH_I_PROBE_ARMS) -> str:
-    return "%s_C%s_I%.2f" % (fp, conn or "cfg", float(i_probe))
+def _bench_key(fp: str, conn: str, i_probe: float = _BENCH_I_PROBE_ARMS,
+               cards: Optional[str] = None) -> str:
+    """The machine, its connection, the probe current AND its magnet, steel and
+    conductor: the print is the geometry alone, so after a new magnet or steel
+    the old one's Ld, Lq and ψ_PM answered for it."""
+    return "%s_C%s_I%.2f_M%s" % (
+        fp, conn or "cfg", float(i_probe),
+        cards or _card_values_print(em_only=True))
 
 
 def _bench_read(fp: Optional[str], conn: Optional[str],
@@ -7217,9 +7374,10 @@ def _bench_read(fp: Optional[str], conn: Optional[str],
             conn = (_gc0().get("winding") or {}).get("connection") or ""
         import json as _j
         _all = _j.loads(_bench_cache_path().read_text(encoding="utf-8"))
+        _cards = _card_values_print(em_only=True)
         # the entry written under this fingerprint, else under its legacy49 alias (written 2026-11-15 .. 2026-11-25)
         for _f in _geo_fp_module().accepted(fp):
-            _hit = _all.get(_bench_key(_f, str(conn or ""), i_probe))
+            _hit = _all.get(_bench_key(_f, str(conn or ""), i_probe, _cards))
             if _hit:
                 return _hit
         return None
@@ -7236,6 +7394,7 @@ def _bench_compute(geo_ov: Optional[dict], conn: str,
     from motor_ai_sim.simulation.fem_solver_2d import (em_transient_eval,
                                                        noload_psi_pm)
     _fp = _geometry_fingerprint(geo_ov)
+    _cards = _card_values_print(em_only=True)
     # The MACHINE BEING PROBED, not whatever is loaded: with an override in
     # hand the pole count, symmetry and mesh scale must come from IT, or a
     # catalog motor is probed with the live machine's sector count and mesh
@@ -7308,7 +7467,7 @@ def _bench_compute(geo_ov: Optional[dict], conn: str,
             _all = _j.loads(_cpath.read_text(encoding="utf-8"))
         except Exception:
             pass
-        _all[_bench_key(_fp, conn, i_probe)] = {
+        _all[_bench_key(_fp, conn, i_probe, _cards)] = {
             k: v for k, v in out.items() if k != "cached"}
         _cpath.write_text(_j.dumps(_all, indent=1, ensure_ascii=False),
                           encoding="utf-8")
@@ -7957,6 +8116,24 @@ def _end3d_pick(store: dict, geo_fp: str, geo: Optional[dict] = None) -> Optiona
     return next((store[_f] for _f in prints[1:] if isinstance(store.get(_f), dict)), None)
 
 
+def _end3d_with_class_linkage(rec: dict, store: dict, geo: Optional[dict], desc: Optional[str] = None) -> dict:
+    """``rec`` plus the end length of the coils' linkage from another passport of the same machine class (slots / poles /
+    OD), when neither the record itself nor ``config/end3d_linkage.json`` has one.  The length belongs to the sheet, not to
+    the stack, so any measured stack of the class gives it; marked ``link_inherited`` (``end3d_factors.with_linkage``)."""
+    from motor_ai_sim import end3d_factors as _e3f
+    known = getattr(_e3f, "linkage_end_length", None)       # no rule of the linkage in this build: the record as it is
+    if known is None or known(geo, rec) is not None:
+        return rec
+    desc = desc or (rec.get("machine") if isinstance(rec.get("machine"), str) else None) or _machine_desc(geo)
+    have = [v for v in store.values() if isinstance(v, dict) and desc and v.get("machine") == desc
+            and v.get("link_end_length_mm") is not None]
+    if not have:
+        return rec
+    src = max(have, key=lambda v: str(v.get("adopted_utc") or v.get("generated_utc") or ""))
+    return {**rec, "link_end_length_mm": src["link_end_length_mm"], "linkage": src.get("linkage"), "link_inherited": True,
+            "link_note": "the end length of the linkage comes from another 3-D run of this machine class (%s)" % desc}
+
+
 def _end3d_lookup(geo_fp: Optional[str], geo: Optional[dict] = None,
                   exact: bool = False, diag: Optional[dict] = None) -> Optional[dict]:
     """The Stage A end-effect passport for THIS machine, or None.
@@ -7972,7 +8149,11 @@ def _end3d_lookup(geo_fp: Optional[str], geo: Optional[dict] = None,
     table entries and own-stack scalars, the newest winning a repeated length).  A geometry without a passport of its own
     takes the measured point within 5 % of its stack length, else the curve interpolated between its neighbours inside the
     measured span - never extrapolated.  Outside the span the answer is None and, if `diag` is given, `diag["note"]` names
-    the span ("no 3-D factor", never a silent borrow)."""
+    the span ("no 3-D factor", never a silent borrow).
+
+    Whatever is found leaves through ``end3d_factors.enrich``: when the end length of the coils' LINKAGE is known for the
+    sheet, the applied scalar is the linked-flux factor at this stack and says so (``k_flux_applied``); a machine that has
+    only such a record, and no usable gap-field passport, gets a block from it (never with ``exact``)."""
     if not geo_fp:
         return None
     try:
@@ -7986,9 +8167,16 @@ def _end3d_lookup(geo_fp: Optional[str], geo: Optional[dict] = None,
         if isinstance(rec, dict):
             # + the torque factor (measured k_T, else k_flux) — owner
             # 2026-09-30, motor_ai_sim/end3d_factors.py
-            return _e3_enrich(dict(rec), geo_fp, geo)
+            return _e3_enrich(_end3d_with_class_linkage(dict(rec), store, geo), geo_fp, geo)
         if exact:
             return None
+
+        def _link_only():
+            # no usable gap-field passport: a record of the coils' linkage is a 3-D result of this machine all the same
+            from motor_ai_sim import end3d_factors as _e3f
+            _block = getattr(_e3f, "linkage_block", None)
+            b = _block(geo) if _block is not None else None
+            return _e3_enrich(b, geo_fp, geo) if b else None
         # No passport for THIS geometry.  User 2026-09-03: the coefficient must
         # not vanish the moment a slot or a magnet is edited — keep the last
         # one measured on the SAME machine (slots/poles/OD) and say it needs a
@@ -8001,7 +8189,7 @@ def _end3d_lookup(geo_fp: Optional[str], geo: Optional[dict] = None,
                  if isinstance(v, dict) and v.get("machine") == desc
                  and v.get("k_flux") is not None]
         if not cands:
-            return None
+            return _link_only()
         stack = _geo_stack_mm(geo)
         _when = lambda v: str(v.get("adopted_utc") or v.get("generated_utc") or "")  # noqa: E731
         curve = _end3d_machine_curve(cands, _when)
@@ -8012,6 +8200,9 @@ def _end3d_lookup(geo_fp: Optional[str], geo: Optional[dict] = None,
             if max(stack / end[0], end[0] / stack) <= _END3D_NEAREST_MAX_RATIO:
                 hit, nearest_end = (end[1], "nearest, outside span"), end
         if hit is None:
+            _lo = _link_only()
+            if _lo is not None:
+                return _lo
             if diag is not None:
                 if not stack:
                     why = "this geometry has no stack length"
@@ -8049,7 +8240,7 @@ def _end3d_lookup(geo_fp: Optional[str], geo: Optional[dict] = None,
         _bases = {str((vv or {}).get("k_flux_applied") or "k_flux") for _kk, vv in cands}
         _mixed = (" The machine-class curve mixes passports applied on different bases (%s)." % ", ".join(sorted(_bases))
                   if len(_bases) > 1 else "")
-        v = {kk: vv for kk, vv in v.items() if kk not in _drop}
+        v = _end3d_with_class_linkage({kk: vv for kk, vv in v.items() if kk not in _drop}, store, geo, desc)
         return _e3_enrich({**v, "k_flux": float(kf), "k_flux_passport": v.get("k_flux"), "inherited": True,
                 "k_flux_status": "unverified",
                 "inherited_from": k, "inherited_stack_basis": basis, "inherited_for_stack_mm": float(stack),

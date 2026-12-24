@@ -81,6 +81,7 @@ class _FakeCtl:
 
 
 _INV = {"f_carrier_hz": 24000.0, "v_phase_peak_V": 12.0, "v_dc_V": 22.2,
+        "v_phase_peak_seed_V": 12.0,
         "carriers_per_period": 16, "n_steps_per_period": 96,
         "target_I_phase_rms_A": 20.0, "i_tol_pct": 1.0,
         "v_phase_peak_max_V": 14.0, "v_phase_peak_max_uncompensated_V": 14.5,
@@ -178,8 +179,8 @@ def test_s1_verification_passes_run_on_the_controller(client, monkeypatch):
     maps: list = []
     _inverter_drive(monkeypatch, ctl_kw, maps)
     _fake_rating(monkeypatch, block=_RATING_BLOCK)
-    from tests.test_coupled_continuous_solve_to import _fake_verify
-    _fake_verify(monkeypatch, winding_max_at=lambda _i: 50.0,
+    from tests.test_coupled_continuous_solve_to import _coils_at, _fake_verify
+    _fake_verify(monkeypatch, winding_max_at=_coils_at,
                  magnet_max_at=lambda i: 200.0 if i > 30.0 else 149.2)
     from motor_ai_sim.routes import coupled as cp
     current_aware_em = cp._em_run
@@ -218,6 +219,10 @@ def test_s1_verification_passes_run_on_the_controller(client, monkeypatch):
     assert c["controller"]["state"]["phase"] == "s1_verify"
     assert c["history"][-1]["phase"] == "s1_verify"
     assert c["history"][-1]["T_junction_c"] == ctl.t_j_c
+    # …and its inverter block is aimed at the S1 current, not at the duty's
+    assert c["inverter"]["target_I_phase_rms_A"] == pytest.approx(
+        cr["I_cont_A_rms"], rel=1e-3)
+    assert c["inverter"]["on_point"] is True
 
 
 def test_failed_s1_trial_restores_controller_to_the_adopted_duty_pass(

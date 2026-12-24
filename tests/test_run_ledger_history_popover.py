@@ -130,6 +130,33 @@ def test_load_flags_a_different_machine_never_silently(sim, solver, ledger_dir, 
     assert loaded["stale_geometry"] is True
 
 
+def test_an_older_releases_row_is_marked_and_still_opens(sim, solver,
+                                                         ledger_dir):
+    """2026-12-24: a Run is not answered with another release's result any more;
+    a person can still look at it, and both the row and the answer say so."""
+    first = sim.get_fem_transient(**RUN_A)
+    p = ledger_dir / (_one_key(sim, ledger_dir) + ".json.gz")
+    row = sim.get_run_ledger_recent(limit=10)["entries"][0]
+    assert row["current"] is True and "older" not in row["summary"]
+    assert sim.load_run_ledger_entry(row["key"])["older_version"] is False
+
+    with gzip.open(p, "rt", encoding="utf-8") as fh:
+        blob = json.load(fh)
+    blob["code_version"] = "0" * 40
+    with gzip.open(p, "wt", encoding="utf-8") as fh:
+        json.dump(blob, fh)
+    sim.get_fem_transient(**RUN_A)              # solved again, the old one kept
+    assert len(solver) == 2
+    rows = sim.get_run_ledger_recent(limit=10)["entries"]
+    old, = [r for r in rows if not r["current"]]
+    assert len(rows) == 2 and old["summary"].endswith("older version")
+    loaded = sim.load_run_ledger_entry(old["key"])
+    assert loaded["older_version"] is True
+    assert loaded["T_avg_Nm"] == first["T_avg_Nm"] and len(solver) == 2
+    assert sim.delete_run_ledger_entry(old["key"])["deleted"] is True
+    assert len(sim.get_run_ledger_recent(limit=10)["entries"]) == 1
+
+
 def test_load_an_unknown_key_is_a_404(sim, ledger_dir):
     from fastapi import HTTPException
     with pytest.raises(HTTPException) as exc:

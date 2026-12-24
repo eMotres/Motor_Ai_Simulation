@@ -2,7 +2,9 @@ import logging
 import math
 import os
 import re
+import shutil
 import threading
+import time
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Optional
@@ -43,6 +45,35 @@ router = APIRouter(prefix="/api/geometry")
 
 class GeometryUpdateModel(BaseModel):
     model_config = ConfigDict(extra="allow")
+
+
+def _write_live_config(path: Path, config: dict) -> None:
+    """Replace the live configuration in ONE step, as ``PATCH /api/mesh/config``
+    does.  Written in place it is empty and then half a machine for as long as
+    the YAML takes, and a solve that starts in that moment reads it."""
+    text = yaml.dump(config, allow_unicode=True, default_flow_style=False,
+                     sort_keys=False)
+    tmp = path.with_name("%s.%d-%d.tmp" % (path.name, os.getpid(),
+                                           threading.get_ident()))
+    tmp.write_text(text, encoding="utf-8")
+    try:
+        shutil.copymode(path, tmp)
+    except OSError:
+        pass
+    for attempt in range(6):
+        try:
+            os.replace(tmp, path)
+            return
+        except OSError as exc:          # Windows: a reader has the file open
+            last = exc
+            time.sleep(0.02 * 2 ** attempt)
+    # never a lost edit: the caller believes it is saved
+    log.warning("%s could not be replaced (%s) - written in place", path, last)
+    path.write_text(text, encoding="utf-8")
+    try:
+        tmp.unlink()
+    except OSError:
+        pass
 
 
 def check_geometry_submission(submitted_raw: dict, base: "dict | None" = None) -> "dict[str, list]":
@@ -164,8 +195,12 @@ def update_geometry(update: GeometryUpdateModel, request: Request = None,
             raise HTTPException(403, detail="an agent account never creates a die: the owner saves a new die explicitly")
     allow = True if allow_die_transition is None else (
         str(allow_die_transition).strip().lower() not in ("0", "false", "no", "off"))
-    return _update_geometry(update, request, reconcile_winding=True, allow_die_transition=allow,
-                            allow_new_die=new_die_ok)
+    # one writer at a time: this route and the winding PATCH both read the file,
+    # change their part of it and write the whole of it back
+    from motor_ai_sim.api import WINDING_LOCK
+    with WINDING_LOCK:
+        return _update_geometry(update, request, reconcile_winding=True, allow_die_transition=allow,
+                                allow_new_die=new_die_ok)
 
 
 class MachineLoadModel(BaseModel):
@@ -383,8 +418,7 @@ def _update_geometry(update: GeometryUpdateModel, request: Request = None, *,
                 config["geometry"] = geometry_section
         except Exception:   # noqa: BLE001 — never fail the save on the refresh
             log.exception("geometry PUT: derived refresh failed (save proceeds)")
-        with open(config_path, "w", encoding="utf-8") as f:
-            yaml.dump(config, f, allow_unicode=True, default_flow_style=False, sort_keys=False)
+        _write_live_config(config_path, config)
 
         if _audit is not None:
             # WHO and WHAT, not just the diff.  Two machine-identity clobbers
@@ -435,9 +469,7 @@ def _update_geometry(update: GeometryUpdateModel, request: Request = None, *,
                 gs = config.setdefault("geometry", {})
                 for k, v in fixes.items():
                     gs[k] = v
-                with open(config_path, "w", encoding="utf-8") as f:
-                    yaml.dump(config, f, allow_unicode=True,
-                              default_flow_style=False, sort_keys=False)
+                _write_live_config(config_path, config)
                 clear_config_cache()
         except Exception as _ce:   # noqa: BLE001
             # Never silent: if this block dies AFTER update_current_geometry()
@@ -652,8 +684,7 @@ def add_parameter(req: AddParameterRequest):
                 "order": max_order + 1,
             }
 
-        with open(config_path, "w", encoding="utf-8") as f:
-            yaml.dump(config, f, allow_unicode=True, default_flow_style=False, sort_keys=False)
+        _write_live_config(config_path, config)
 
         # Reload everything
         clear_config_cache()
@@ -704,8 +735,7 @@ def delete_parameter(name: str):
         if not removed:
             raise HTTPException(status_code=404, detail=f"Parameter '{name}' not found")
 
-        with open(config_path, "w", encoding="utf-8") as f:
-            yaml.dump(config, f, allow_unicode=True, default_flow_style=False, sort_keys=False)
+        _write_live_config(config_path, config)
 
         clear_config_cache()
         import motor_ai_sim.services.geometry_service as gs

@@ -403,6 +403,108 @@ def holder_film(*, mode: str, air_speed_mps: float, t_wall_c: float,
 
 
 # ---------------------------------------------------------------------------
+# What stands in front of the turning faces, and the hub's OWN surfaces (2026-12-24)
+# ---------------------------------------------------------------------------
+
+def per_end(block: Any, key: str, *, top: float = float("inf"),
+            where: str = "bearings.thermal_path") -> Tuple[Optional[float], Optional[float]]:
+    """``block[key]`` for the ends A and B: ``{A: .., B: ..}``, or one number for
+    both; ``None`` where nothing is stated.  A number outside 0..top is refused."""
+    v = (dict(block or {})).get(key)
+    pair = [v.get("A"), v.get("B")] if isinstance(v, Mapping) else [v, v]
+    out: List[Optional[float]] = []
+    for x in pair:
+        if x is None or x == "":
+            out.append(None)
+            continue
+        try:
+            f = float(x)
+        except (TypeError, ValueError):
+            f = float("nan")
+        if not 0.0 <= f <= top:
+            raise ValueError("%s.%s is %r; it is a number from 0%s"
+                             % (where, key, x, "" if math.isinf(top) else " to %g" % top))
+        out.append(f)
+    return out[0], out[1]
+
+
+def rotor_hub(cad: Optional[Mapping[str, Any]], *, open_frame: bool,
+              wash_mps: float, r_bore_m: float) -> Dict[str, Any]:
+    """The surfaces a hollow rotor hub shows to the air, as STATED, never guessed.
+
+    ``cad`` is the configuration's ``bearings.thermal_path``; its ``rotor_hub``
+    block says, per end ``{A: .., B: ..}``::
+
+        face_mm2        outer faces of the hub (webs, flanges) that turn in the
+                        air BESIDE the rotor iron and the magnets, which are
+                        counted already
+        open_fraction   share of these faces in front of which the bearing holder
+                        is open to the stream (not stated: none)
+        clearance_mm    axial clearance to the holder where it is solid (not
+                        stated: the part behind the holder counts nothing)
+        mouth_mm2       free section of the opening at each end of the bore
+        bore            open | closed: does air pass through the hub
+
+    A hole in the cross-section says nothing about any of this: two cups closed
+    by their webs, a drum open at both ends and a tube with a propeller bolted
+    over one mouth all show the same section.  So what is not stated is CLOSED,
+    and the answer says so.
+
+    ``ends`` is ``[(area m², open share, clearance m)]``, what
+    ``cooling_models.rotor_end_faces_open`` takes as ``holder``.
+
+    THE SPEED THROUGH AN OPEN HUB is solved from its two mouths, as in
+    ``cooling_models.gap_axial_flow``: the head of the stream pays an entrance
+    and an exit at each mouth (the drum between them is wide, so the jet of the
+    first is lost in it)::
+
+        ½ρv² = (K_in + K_out)·½ρ(Q/A_A)² + (K_in + K_out)·½ρ(Q/A_B)²
+
+    ``bore_speed_mps`` is Q over the drum's own section, what ``bore_air`` takes.
+    One closed mouth lets nothing through.  No friction in the short mouths.
+    """
+    h = dict((dict(cad or {})).get("rotor_hub") or {})
+    where = "bearings.thermal_path.rotor_hub"
+    face = per_end(h, "face_mm2", where=where)
+    opening = per_end(h, "open_fraction", top=1.0, where=where)
+    gap = per_end(h, "clearance_mm", where=where)
+    mouths = [(m or 0.0) * 1e-6 for m in per_end(h, "mouth_mm2", where=where)]
+    bore = str(h.get("bore") or "closed").strip().lower()
+    if bore not in ("open", "closed"):
+        raise ValueError("%s.bore is %r; it is 'open' or 'closed'" % (where, h.get("bore")))
+    ends = [((a or 0.0) * 1e-6, o or 0.0, (s or 0.0) * 1e-3)
+            for a, o, s in zip(face, opening, gap)]
+    area = sum(e[0] for e in ends)
+    why: List[str] = []
+    if not h:
+        why.append("the construction data say nothing about the hub, so its own "
+                   "faces and its bore are taken as closed to the air")
+    if not open_frame:
+        area, bore = 0.0, "closed"
+        why.append("a housed frame: the hub turns inside the housing")
+    elif any(e[0] > 0.0 and e[1] < 1.0 and s is None for e, s in zip(ends, gap)):
+        why.append("the clearance between the hub's faces and the bearing holder is "
+                   "not stated (rotor_hub.clearance_mm): what the holder covers is "
+                   "taken as closed to the air")
+    speed = 0.0
+    if bore == "open":
+        if min(mouths) <= 0.0 or r_bore_m <= 0.0:
+            bore = "closed"
+            why.append("an open hub needs the free section of BOTH mouths "
+                       "(rotor_hub.mouth_mm2) and a hollow shaft in the section")
+        elif wash_mps <= 0.0:
+            bore = "closed"
+            why.append("no air stream, so nothing passes through the hub")
+        else:
+            k = cm.GAP_ENTRANCE_K + cm.GAP_EXIT_K
+            q = float(wash_mps) / math.sqrt(k / mouths[0] ** 2 + k / mouths[1] ** 2)
+            speed = q / (math.pi * float(r_bore_m) ** 2)
+    return {"stated": bool(h), "faces": "in the air" if area > 0.0 else "closed",
+            "bore": bore, "face_area_m2": area, "ends": ends if area > 0.0 else [],
+            "bore_speed_mps": speed, "notes": why}
+
+
+# ---------------------------------------------------------------------------
 # The geometry of ONE end, from the configuration's CAD block or the defaults
 # ---------------------------------------------------------------------------
 

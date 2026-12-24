@@ -378,11 +378,17 @@ def _apply_air_speed_source(air_speed_source: str, propeller_id: str,
     return float(info["air_speed_mps"]), info
 
 
-BORE_IGNORED_PROPELLER = "propeller cooling: solid shaft, no bore flow"
+BORE_IGNORED_PROPELLER = ("propeller cooling: the rotor hub is closed, no air "
+                          "passes through its bore; the saved bore setting was not used")
 
 
 def _force_bore_for_propeller(air_speed_source: str, bore_mode: str):
-    """Propeller-cooled machines have a solid shaft: no bore flow (2026-10-12).
+    """Propeller-cooled machines let no air through the rotor (2026-10-12).
+
+    Not because the shaft is solid (most are hollow): the propeller's hub closes
+    the front and the webs of the rotor hub are whole.  A machine whose hub IS
+    open says so in its construction data (``bearing_holder.rotor_hub``), and
+    the solve then opens the bore with the speed it finds from the two mouths.
 
     Returns ``(bore_mode, bore_ignored)``.  With ``air_speed_source='propeller'``
     the bore mode is forced to ``none`` whatever was sent (a stale saved
@@ -5495,9 +5501,11 @@ def solve_thermal_field(
     # THE HOLDER'S OPEN FRACTION in front of the rotor face (2026-10-19): the
     # share of the rotor disc the holder does NOT cover in axial projection,
     # measured on the assembly (``bearings.thermal_path.rotor_face_open_fraction``).
-    # The air that reaches the rotor's end faces and its axial channels is the
-    # wash times that fraction (continuity through the windows).  No CAD → 1.0,
-    # the rotor face fully in the wash (what the open frame assumed until now).
+    # The rotor's end faces are in the wash over that share and turn behind the
+    # holder over the rest (2026-12-24; ``rotor_face_clearance_mm`` says how near
+    # it stands); the air that reaches the rotor's axial channels is the wash
+    # times that fraction (continuity through the windows).  No CAD → 1.0, the
+    # rotor face fully in the wash (what the open frame assumed until now).
     # It rides with ``rotor_channels``: 'off' is the map as it was, faces in
     # the full wash.
     try:
@@ -5511,7 +5519,26 @@ def solve_thermal_field(
                                     else "no CAD holder: the face is taken "
                                          "fully open")
     _phi_face = min(max(_phi_face, 0.0), 1.0)
-    _face_v = float(_open_v if _rotor_v_override is None else _rotor_v_override) * _phi_face
+    _rotor_v = float(_open_v if _rotor_v_override is None else _rotor_v_override)
+    _face_v = _rotor_v * _phi_face
+
+    # ── THE TURNING HUB'S OWN SURFACES (2026-12-24) ──────────────────────────
+    # The webs and flanges the rotor sits on turn in the same air as its end
+    # faces, joined to it by metal, and no other path here carries them (the
+    # bearing network takes heat along the shaft, never off its surface).  And a
+    # hub that IS open from end to end lets the stream through its bore.  Both
+    # only as the construction data state them; not stated is closed.
+    try:
+        _hub = _bh.rotor_hub(_bn_cad, open_frame=(frame == "open"),
+                             wash_mps=_rotor_v, r_bore_m=r_bore_m)
+        _face_gap = _bh.per_end(_bn_cad, "rotor_face_clearance_mm")
+    except ValueError as _exc:
+        raise _bad("bearings", "thermal_path", "bad_value", str(_exc))
+    if _hub["bore"] == "open" and bore_mode == "none":
+        bore_mode, bore_air_speed_mps = "air", float(_hub["bore_speed_mps"])
+    elif _hub["bore"] == "open":
+        _hub["notes"].append("the typed bore setting (%s) stands instead of the "
+                             "open hub's own stream" % bore_mode)
 
     # ── THE HOUSED FRAME's END CAPS in the propeller slipstream (2026-10-11) ──
     # A housed drone motor cooled by its own propeller has its two end caps in
@@ -5687,8 +5714,26 @@ def solve_thermal_field(
                 # the radius and reports the diameter it used.
                 "char_len_m": float(2.0 * rotor_outer_m),
                 "radius_m": float(rotor_outer_m),
-                "film": "open",
+                "film": "open", "holder": [
+                    (0.5, _phi_face, None if _s is None else _s * 1e-3) for _s in _face_gap],
                 "has_elements": bool(_mk.any())})
+        if _phi_face < 1.0 and None in _face_gap:
+            _ef_notes.append(
+                "the clearance between the rotor's end faces and the bearing holder is "
+                "not stated (thermal_path.rotor_face_clearance_mm): what the holder "
+                "covers is taken as turning far behind it")
+        if _hub["face_area_m2"] > 0.0:
+            # The hub's outer faces, on the shaft elements they are joined to
+            # (on the rotor iron where the section carries no shaft).
+            _hub_on_shaft = bool(_shaft_mask.any())
+            _ef_specs.append({
+                "name": "end_face_hub", "label": "rotor hub outer face",
+                "tags": [DOM_SHAFT if _hub_on_shaft else DOM_ROTOR],
+                "area_face_m2": float(_hub["face_area_m2"]) / max(int(_ef_n), 1),
+                "char_len_m": float(2.0 * rotor_outer_m),
+                "radius_m": float(rotor_outer_m),
+                "film": "open", "holder": list(_hub["ends"]),
+                "has_elements": bool(_hub_on_shaft or (tags == DOM_ROTOR).any())})
         _ef_notes.append(
             "the rotor's axial faces are in the SAME wash as the end turns "
             "(frame=open): a forced film at %.1f m/s (%s), not still air, and "
@@ -6117,9 +6162,9 @@ def solve_thermal_field(
                 # downstream — the sink, the payload block, the heat budget — is
                 # written once and does not know which film it asked for.
                 _rep = _cm3.rotor_end_faces_open(
-                    air_speed_mps=_face_v, rpm=rpm,
+                    air_speed_mps=_rotor_v, rpm=rpm,
                     t_wall_c=_t_wall[_s["name"]], t_ambient_c=ambient_temp,
-                    area_m2=_s["area_face_m2"],
+                    area_m2=_s["area_face_m2"], holder=_s["holder"],
                     radius_m=float(_s.get("radius_m") or rotor_outer_m),
                     n_faces=_ef_n, name=_s["label"])
             else:
@@ -6506,9 +6551,9 @@ def solve_thermal_field(
         for _s in _ef_specs:
             _ef_reports[_s["name"]] = (
                 _cm3.rotor_end_faces_open(
-                    air_speed_mps=_face_v, rpm=rpm,
+                    air_speed_mps=_rotor_v, rpm=rpm,
                     t_wall_c=_t_wall[_s["name"]], t_ambient_c=ambient_temp,
-                    area_m2=_s["area_face_m2"],
+                    area_m2=_s["area_face_m2"], holder=_s["holder"],
                     radius_m=float(_s.get("radius_m") or rotor_outer_m),
                     n_faces=_ef_n, name=_s["label"])
                 if _s.get("film") == "open" else
@@ -6922,8 +6967,35 @@ def solve_thermal_field(
             "film_kind": str(_rep.get("film_kind") or "natural"),
             "air_speed_mps": (None if _rep.get("air_speed_mps") is None
                               else round(float(_rep["air_speed_mps"]), 2)),
+            # what the bearing holder leaves in the stream (an open rotor's face)
+            "share_in_stream": (None if _rep.get("share_in_stream") is None
+                                else round(float(_rep["share_in_stream"]), 4)),
             "note": str(_rep.get("note") or ""),
         }
+    # THE HUB'S OUTER FACES belong to the rotor: its watts and its conductance
+    # carry them (so every reader of the rotor's face, the lumped network among
+    # them, has the whole of it), and ``hub`` says how much of that is the hub.
+    _hub_rep = _ef_reports.get("end_face_hub")
+    if _hub_rep is not None:
+        _hub_sk = _sink_by_name.get("end_face_hub") or {}
+        _hub_w = float(_hub_sk.get("heat_removed_W") or 0.0) * sym
+        _ef_w_total += _hub_w
+        _ef_w_by_node["rotor"] = _ef_w_by_node.get("rotor", 0.0) + _hub_w
+        _rb = end_face_block["rotor"]
+        _rb["hub"] = {
+            "mode": str(_hub_rep.get("mode") or "off"),
+            "area_m2": round(float(_hub_rep.get("area_total_m2") or 0.0), 8),
+            "share_in_stream": round(float(_hub_rep["share_in_stream"]), 4),
+            "h_total": round(float(_hub_rep.get("h_total") or 0.0), 3),
+            "G_W_per_K": round(float(_hub_rep.get("G_W_per_K") or 0.0), 5),
+            "t_mean_c": (None if _hub_sk.get("t_mean_c") is None
+                         else round(float(_hub_sk["t_mean_c"]), 2)),
+            "air_speed_mps": round(float(_hub_rep.get("air_speed_mps") or 0.0), 2),
+            "heat_removed_W": round(_hub_w, 3),
+            "note": str(_hub_rep.get("note") or "")}
+        _rb["heat_removed_W"] = round(float(_rb.get("heat_removed_W") or 0.0) + _hub_w, 3)
+        _rb["G_W_per_K"] = round(float(_rb.get("G_W_per_K") or 0.0)
+                                 + float(_hub_rep.get("G_W_per_K") or 0.0), 5)
     end_faces_block = {
         # "still" is the robotics mode's room; "forced" is the open frame's
         # wash.  A machine that asked for both carries both films, one per node
@@ -7417,6 +7489,12 @@ def solve_thermal_field(
             # the channels off, and an answer to a caller without the NDA gate
             # withholds the measured one (``construction_privacy``, R1).
             "holder_open_fraction_source": _phi_src,
+            # WHAT WAS ASSUMED ABOUT THE TURNING HUB (2026-12-24): its outer
+            # faces and its bore, closed or in the air, and whether the
+            # construction data said so.  Words only; the watts are in
+            # ``end_faces.rotor.hub`` and ``inner``.
+            "hub_air": {"faces": _hub["faces"], "bore": _hub["bore"],
+                        "stated": _hub["stated"], "notes": list(_hub["notes"])},
             # The MECHANICAL heat (2026-09-08): what the bearings and the air
             # cost this machine at this speed, at which bearing temperature and
             # from where, and what this cross-section did with each watt.

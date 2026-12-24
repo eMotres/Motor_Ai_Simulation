@@ -84,7 +84,7 @@ loop; they are deliberately stateless so the loop lives with the solver.
 from __future__ import annotations
 
 import math
-from typing import Any, Dict, Mapping, NamedTuple, Optional, Tuple
+from typing import Any, Dict, Mapping, NamedTuple, Optional, Sequence, Tuple
 
 
 class FluidProps(NamedTuple):
@@ -1877,6 +1877,33 @@ def turning_face_h(h_disc: float, h_stream: float) -> float:
     return (max(float(h_disc), 0.0) ** 3 + max(float(h_stream), 0.0) ** 3) ** (1.0 / 3.0)
 
 
+#: What a turning disc with a STANDING WALL in front of it gives off to the AIR,
+#: over the free disc's film, against the clearance s·√(ω/ν) [-].  Not measured
+#: and not fitted: the exact laminar flow between a turning and a standing disc
+#: (Batchelor 1951, Lance & Rogers 1962), each at one temperature, Pr 0.707, the
+#: heat that leaves the turning one less the heat that arrives at the wall.  A gap
+#: thinner than the boundary layers only conducts into the wall (0); a wide one is
+#: a free disc again.  From 12 on the equations have several solutions, 0.82 to
+#: 1.00, so the value at 10 is held.
+DISC_BEHIND_WALL: Tuple[Tuple[float, float], ...] = (
+    (0.0, 0.0), (1.0, 0.006), (2.0, 0.047), (3.0, 0.147), (4.0, 0.291),
+    (5.0, 0.444), (6.0, 0.579), (7.0, 0.689), (8.0, 0.781), (9.0, 0.862),
+    (10.0, 0.940))
+
+
+def disc_behind_wall(clearance_m: Optional[float], omega: float, nu: float) -> float:
+    """:data:`DISC_BEHIND_WALL` at this clearance and speed; a clearance nobody
+    states is taken as wide."""
+    last = DISC_BEHIND_WALL[-1]
+    if clearance_m is None:
+        return last[1]
+    x = max(float(clearance_m), 0.0) * math.sqrt(max(float(omega), 0.0) / max(float(nu), 1e-12))
+    for (x0, y0), (x1, y1) in zip(DISC_BEHIND_WALL, DISC_BEHIND_WALL[1:]):
+        if x <= x1:
+            return y0 + (y1 - y0) * (x - x0) / (x1 - x0)
+    return last[1]
+
+
 def flat_plate_forced_nu(re_l: float, pr: float) -> Tuple[float, str]:
     """(Nu, regime) for a FLAT PLATE in parallel forced flow, average over L.
 
@@ -1901,6 +1928,8 @@ def flat_plate_forced_nu(re_l: float, pr: float) -> Tuple[float, str]:
 def rotor_end_faces_open(*, air_speed_mps: float, rpm: float, t_wall_c: float,
                          t_ambient_c: float, area_m2: float, radius_m: float,
                          n_faces: int = 2, name: str = "rotor end face",
+                         holder: Sequence[Tuple[float, float, Optional[float]]] = (
+                             (1.0, 1.0, None),),
                          props: Optional[FluidProps] = None) -> Dict[str, Any]:
     """A rotor axial face of an OPEN machine, as a lumped conductance [W/K].
 
@@ -1925,6 +1954,16 @@ def rotor_end_faces_open(*, air_speed_mps: float, rpm: float, t_wall_c: float,
     taken alone.  Below it sits ``NATURAL_CONVECTION_H``, the same floor the
     other two open-frame paths carry.
 
+    BEHIND A BEARING HOLDER (2026-12-24).  ``holder`` says what stands in front of
+    the face, end by end: ``(share of the area, share of THAT which lies in front
+    of the holder's windows, clearance to the holder where it is solid [m])``.  In
+    front of a window the face is in the stream, both films above.  Behind the
+    solid part no stream reaches it, and its own film is what
+    :func:`disc_behind_wall` leaves of the free disc's: the part of the heat that
+    crosses the gap into the holder is not counted as gone, because the holder is
+    warm.  Until then the whole face stood in a stream slowed down by the covered
+    share.
+
     THE DISC'S OWN PUMPING IS IN HERE: the free-disc film exists because the
     turning face draws air in along the axis (0.8845·√(ν·ω), von Kármán) and
     throws it off at the rim.  There is no second term to add for it.
@@ -1948,10 +1987,20 @@ def rotor_end_faces_open(*, air_speed_mps: float, rpm: float, t_wall_c: float,
     h_forced = turning_face_h(h_disc, h_plate)
     nu, re = (nu_d, re_omega) if h_disc >= h_plate else (nu_p, re_l)   # the stronger one's
     regime = " + ".join(r_ for h_, r_ in ((h_disc, reg_d), (h_plate, reg_p)) if h_ > 0.0)
-    h_forced *= max(float(OPEN_ROTOR_FACE_H_CALIBRATION), 0.0)
-    h = max(h_forced, NATURAL_CONVECTION_H)
+    cal = max(float(OPEN_ROTOR_FACE_H_CALIBRATION), 0.0)
+    h_forced *= cal
+    h_open = max(h_forced, NATURAL_CONVECTION_H)
     if h_forced <= NATURAL_CONVECTION_H:
         regime = "at rest" if (v <= 0.0 and omega <= 0.0) else "natural (floor)"
+    # the two parts of the face, each with its own film
+    whole = sum(max(float(s), 0.0) for s, _, _ in holder) or 1.0
+    in_stream = behind = 0.0
+    for s, opening, gap_m in holder:
+        s = max(float(s), 0.0) / whole
+        phi = min(max(float(opening), 0.0), 1.0)
+        in_stream += s * phi
+        behind += s * (1.0 - phi) * disc_behind_wall(gap_m, omega, p.nu)
+    h = in_stream * h_open + behind * h_disc * cal
     g = h * a * n
     dt = float(t_wall_c) - float(t_ambient_c)
     if a <= 0.0 or n <= 0:
@@ -1961,8 +2010,11 @@ def rotor_end_faces_open(*, air_speed_mps: float, rpm: float, t_wall_c: float,
         note = (f"{n} × {a * 1e4:.1f} cm² of {name} in the wash: rotating disc "
                 f"at {abs(float(rpm)):.0f} rpm (Re_ω {re_omega:.2e}, h "
                 f"{h_disc:.0f}) with flat plate at {v:.1f} m/s (Re_D "
-                f"{re_l:.2e}, h {h_plate:.0f}), cube rule → h {h:.0f} W/m²·K → "
-                f"{g:.3f} W/K.  No radiation (the face sees the end plate and "
+                f"{re_l:.2e}, h {h_plate:.0f}), cube rule → h {h_open:.0f} W/m²·K"
+                + (f" on the {100.0 * in_stream:.0f} % of it the bearing holder "
+                   f"leaves open, {behind / (1.0 - in_stream):.2f} of the disc's film "
+                   f"behind the rest: mean h {h:.0f}" if in_stream < 1.0 - 1e-9 else "")
+                + f" → {g:.3f} W/K.  No radiation (the face sees the end plate and "
                 f"the propeller, not the room).  Films AWAIT CALIBRATION "
                 f"against the owner's thermal photographs.")
     return {
@@ -1975,6 +2027,8 @@ def rotor_end_faces_open(*, air_speed_mps: float, rpm: float, t_wall_c: float,
         "h_total": float(h),
         "h_disc": float(h_disc),
         "h_plate": float(h_plate),
+        "h_in_stream": float(h_open),
+        "share_in_stream": float(in_stream),
         "re": float(re),
         "re_omega": float(re_omega),
         "re_plate": float(re_l),
@@ -2147,8 +2201,7 @@ def gap_axial_flow(*, air_speed_mps: float, r_rotor_m: float, r_bore_m: float,
                f"{eff * 100:.0f} % of the rise to the walls → G = ṁ·cp·ε/(1 − "
                f"ε/NTU) = {g:.4f} W/K on the "
                f"gap air's MEAN temperature.  The full free-stream head is "
-               f"assumed at the inlet and the rotor's own disc pumping is NOT "
-               f"counted; the velocity AWAITS CALIBRATION."
+               f"assumed at the inlet; the velocity AWAITS CALIBRATION."
                if g > 0.0 else
                "no wash, so nothing is blown through the clearance and the gap "
                "is the closed Taylor-Couette conductor it has always been")),

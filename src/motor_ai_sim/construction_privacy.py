@@ -48,7 +48,8 @@ PUBLIC_BEARING_END_KEYS = frozenset({"card", "seals", "grease"})
 CAD_KEYS = frozenset({"thermal_path", "shaft_segments_mm", "segments_mm",
                       "arm_segments_mm", "contact_core_mm2", "film_area_mm2",
                       "char_len_mm", "rotor_face_open_fraction",
-                      "holder_open_fraction"})
+                      "holder_open_fraction", "rotor_face_clearance_mm",
+                      "rotor_hub", "face_mm2", "mouth_mm2"})
 
 WITHHELD = ("withheld: measured on the CAD assembly — the full construction "
             "needs the signed NDA and a verified account")
@@ -364,6 +365,9 @@ def cooling_is_cad_sensitive(c: Any) -> bool:
     if isinstance(bn, Mapping) and bn.get("cad"):
         return True
     if str(c.get("holder_open_fraction_source") or "").startswith("CAD"):
+        return True
+    hub = c.get("hub_air")
+    if isinstance(hub, Mapping) and hub.get("stated"):
         return True
     rc = c.get("rotor_channels")
     if isinstance(rc, Mapping):

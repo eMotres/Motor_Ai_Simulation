@@ -260,7 +260,8 @@ def test_the_gap_stream_energy_balance_closes(client, em_run):
                 open_air_speed_mps=WASH)["cooling"]["gap_flow"]
     q = gf["heat_removed_W"]
     assert q > 0.0
-    assert gf["rotor_side_W"] + gf["stator_side_W"] == pytest.approx(q, abs=1e-3)
+    # three numbers, each rounded to a milliwatt
+    assert gf["rotor_side_W"] + gf["stator_side_W"] == pytest.approx(q, abs=1.6e-3)
     assert gf["t_air_rotor_c"] is not None and gf["t_air_stator_c"] is not None
     # the two halves, each against its own conductance
     assert gf["rotor_side_W"] == pytest.approx(
@@ -319,6 +320,148 @@ def test_no_wash_leaves_the_gap_the_closed_conductor_it_always_was(client, em_ru
     assert gf["heat_removed_W"] == 0.0
     assert any("no wash" in n or "not ventilated" in n
                for n in gf.get("notes") or []), gf.get("notes")
+
+
+# ---------------------------------------------------------------------------
+# (d2) the turning hub's own surfaces: only as the construction data state them
+# ---------------------------------------------------------------------------
+
+def _state(monkeypatch, **thermal_path):
+    from motor_ai_sim.routes import thermal as th
+
+    real = th._resolve_mech_losses
+
+    def patched(*a, **k):
+        m = dict(real(*a, **k))
+        m["assignment"] = {**dict(m.get("assignment") or {}), "thermal_path": thermal_path}
+        return m
+
+    monkeypatch.setattr(th, "_resolve_mech_losses", patched)
+
+
+def _state_hub(monkeypatch, **hub):
+    _state(monkeypatch, rotor_hub=hub)
+
+
+#: Two faces of a hub, 30 % of them in front of the holder's windows.
+FACES = {"face_mm2": {"A": 150.0, "B": 90.0}, "open_fraction": {"A": 0.3, "B": 0.3},
+         "clearance_mm": {"A": 2.0, "B": 1.0}}
+
+
+def test_a_hub_nothing_is_stated_about_is_closed_and_the_answer_says_so(client, em_run):
+    c = _field(client, frame="open", open_air_speed_mps=WASH)["cooling"]
+    assert (c["hub_air"]["faces"], c["hub_air"]["bore"], c["hub_air"]["stated"]) == ("closed", "closed", False)
+    assert "taken as closed" in c["hub_air"]["notes"][0]
+    assert "hub" not in c["end_faces"]["rotor"]
+    assert c["inner"]["mode"] == "none"
+
+
+def test_the_hub_faces_take_heat_off_the_rotor_and_are_counted_once(client, em_run, monkeypatch):
+    plain = _field(client, frame="open", open_air_speed_mps=WASH)
+    _state_hub(monkeypatch, **FACES)
+    f = _field(client, frame="open", open_air_speed_mps=WASH)
+    c = f["cooling"]; rot = c["end_faces"]["rotor"]; hub = rot["hub"]
+    assert c["hub_air"] == {"faces": "in the air", "bore": "closed", "stated": True, "notes": []}
+    assert hub["area_m2"] == pytest.approx(240e-6) and hub["share_in_stream"] == pytest.approx(0.3)
+    # behind the holder no stream reaches it: less than the rotor's own open face
+    assert 0.3 * rot["h_total"] < hub["h_total"] < rot["h_total"]
+    assert hub["heat_removed_W"] == pytest.approx(
+        hub["G_W_per_K"] * (hub["t_mean_c"] - rot["t_sink_c"]), rel=0.03)
+    was = plain["cooling"]["end_faces"]["rotor"]
+    assert rot["G_W_per_K"] == pytest.approx(was["G_W_per_K"] + hub["G_W_per_K"], rel=0.02)
+    # the magnets see it, and the heat budget still closes with it counted once
+    assert f["components"]["magnet"]["avg"] < plain["components"]["magnet"]["avg"]
+    rs = c["heat_budget"]["rotor_heat_split"]
+    assert abs(rs["closure_W"]) < max(0.02 * abs(rs["rotor_W"]), 0.05)
+    assert c["heat_budget"]["end_faces_W"] == pytest.approx(
+        rot["heat_removed_W"] + c["end_faces"]["magnet"]["heat_removed_W"], abs=0.01)
+
+
+def test_a_hub_face_without_a_clearance_counts_only_where_the_holder_is_open(client, em_run, monkeypatch):
+    _state_hub(monkeypatch, **{**FACES, "clearance_mm": {"A": 2.0}})
+    c = _field(client, frame="open", open_air_speed_mps=WASH)["cooling"]
+    assert "clearance_mm" in c["hub_air"]["notes"][0] and "closed" in c["hub_air"]["notes"][0]
+    _state_hub(monkeypatch, **FACES)
+    full = _field(client, frame="open", open_air_speed_mps=WASH)["cooling"]
+    assert c["end_faces"]["rotor"]["hub"]["h_total"] < full["end_faces"]["rotor"]["hub"]["h_total"]
+
+
+def test_the_rotor_face_behind_the_holder_keeps_only_its_own_film(client, em_run, monkeypatch):
+    """The windows' share is in the stream at its full speed, the rest turns in the
+    clearance; a measured clearance that is narrow leaves less than a wide one."""
+    def face(**tp):
+        _state(monkeypatch, **tp)
+        return _field(client, frame="open", open_air_speed_mps=WASH)["cooling"]["end_faces"]
+
+    free, wide = face(), face(rotor_face_open_fraction=0.4)
+    tight = face(rotor_face_open_fraction=0.4, rotor_face_clearance_mm={"A": 0.5, "B": 0.5})
+    h = [e["magnet"]["h_total"] for e in (free, wide, tight)]
+    assert h[0] > h[1] > h[2] > 0.4 * h[0]
+    assert [e["magnet"]["share_in_stream"] for e in (free, wide, tight)] == [1.0, 0.4, 0.4]
+    assert [e["magnet"]["air_speed_mps"] for e in (free, wide, tight)] == [WASH, WASH, WASH]
+    said = [any("rotor_face_clearance_mm" in n for n in e["notes"]) for e in (free, wide, tight)]
+    assert said == [False, True, False]
+
+
+def test_an_open_hub_passes_what_its_two_mouths_let_through(client, em_run, monkeypatch):
+    """The head of the stream pays an entrance and an exit at each mouth."""
+    import math
+
+    _state_hub(monkeypatch, bore="open", mouth_mm2={"A": 5.0, "B": 8.0})
+    c = _field(client, frame="open", open_air_speed_mps=WASH)["cooling"]
+    assert c["hub_air"]["bore"] == "open" and c["inner"]["mode"] == "air"
+    flow = WASH / math.sqrt(1.5 / 5e-6 ** 2 + 1.5 / 8e-6 ** 2)
+    r = c["inner"]["r_bore_mm"] * 1e-3
+    assert c["inner"]["air_speed_mps"] == pytest.approx(flow / (math.pi * r * r), rel=1e-2)
+    assert c["inner"]["heat_removed_W"] > 0.0
+
+
+@pytest.mark.parametrize("over, why", [
+    ({"mouth_mm2": {"A": 20.0}}, "BOTH mouths"),          # one end is closed: nothing passes
+    ({"mouth_mm2": {"A": 0.0, "B": 40.0}}, "BOTH mouths"),
+])
+def test_a_hub_with_one_closed_mouth_lets_nothing_through(client, em_run, monkeypatch, over, why):
+    _state_hub(monkeypatch, bore="open", **over)
+    c = _field(client, frame="open", open_air_speed_mps=WASH)["cooling"]
+    assert c["hub_air"]["bore"] == "closed" and why in " ".join(c["hub_air"]["notes"])
+    assert c["inner"]["mode"] == "none"
+
+
+def test_a_housed_machine_keeps_its_hub_inside(client, em_run, monkeypatch):
+    housed = _field(client)
+    _state_hub(monkeypatch, bore="open", mouth_mm2={"A": 20.0, "B": 40.0}, **FACES)
+    f = _field(client)
+    assert (f["cooling"]["hub_air"]["faces"], f["cooling"]["hub_air"]["bore"]) == ("closed", "closed")
+    assert f["components"]["magnet"]["avg"] == pytest.approx(housed["components"]["magnet"]["avg"], abs=1e-6)
+
+
+def test_a_caller_without_the_agreement_gets_no_measured_hub_number(client, em_run, monkeypatch):
+    from motor_ai_sim import construction_privacy as cp
+
+    _state(monkeypatch, rotor_face_open_fraction=0.4321, rotor_hub=FACES,
+           rotor_face_clearance_mm={"A": 1.7, "B": 1.7})
+    f = _field(client, frame="open", open_air_speed_mps=WASH)
+    assert f["cooling"]["end_faces"]["rotor"]["hub"]["area_m2"] == pytest.approx(240e-6)
+    assert f["cooling"]["end_faces"]["rotor"]["share_in_stream"] == pytest.approx(0.4321)
+    c = cp.redact(f)["cooling"]
+    assert c["hub_air"]["faces"] == "in the air"               # that it was used is said
+    text = json.dumps(c)
+    assert "0.00024" not in text and '"hub"' not in text       # the numbers are not
+    assert "0.4321" not in text and "43 %" not in text
+    doc = cp.redact({"bearings": {"A": {"card": "x"}, "B": {"card": "x"}, "thermal_path": {
+        "rotor_hub": FACES, "rotor_face_clearance_mm": 1.7}}})
+    assert not any(s in json.dumps(doc) for s in ("rotor_hub", "150", "1.7"))
+
+
+@pytest.mark.parametrize("path, word", [
+    ({"rotor_hub": {"bore": "ajar"}}, "rotor_hub.bore"),
+    ({"rotor_hub": {**FACES, "open_fraction": 1.3}}, "rotor_hub.open_fraction"),
+    ({"rotor_face_clearance_mm": {"A": -1.0}}, "rotor_face_clearance_mm"),
+])
+def test_a_wrong_construction_number_is_refused(client, em_run, monkeypatch, path, word):
+    _state(monkeypatch, **path)
+    r = client.get("/api/thermal/field", params=_req(frame="open", open_air_speed_mps=WASH))
+    assert r.status_code == 422 and word in r.text
 
 
 def test_the_budget_closes_with_the_rotor_paths_counted(client, em_run):
@@ -458,6 +601,45 @@ def test_the_face_film_is_the_exact_solution_of_a_disc_turning_in_a_stream():
         assert cm.turning_face_h(disc, stream) == pytest.approx(exact, rel=0.02)
         worst = max(worst, 1.0 - max(disc, stream) / exact)
     assert worst == pytest.approx(0.18, abs=0.03)
+
+
+def test_the_film_behind_a_standing_wall_is_the_exact_solution():
+    """Turning disc, standing disc, laminar similarity flow (Batchelor 1951), Pr
+    0.707.  Integrated again here for one clearance: k'' of the profile equations
+    by finite differences, the heat off the turning disc less the heat into the
+    wall, over 0.3247, the free disc's."""
+    from motor_ai_sim.simulation import cooling_models as cm
+
+    nu, omega = 2.0e-5, 300.0
+    unit = (nu / omega) ** 0.5
+    share = lambda s: cm.disc_behind_wall(s * unit, omega, nu)
+    assert share(6.0) == pytest.approx(_disc_and_wall(6.0), abs=0.01)
+    # a thin gap only conducts into the wall, a wide one is a free disc, none stated is wide
+    assert share(0.0) == 0.0 and share(1.0) < 0.01
+    assert share(10.0) == share(40.0) == cm.disc_behind_wall(None, omega, nu) == 0.94
+    assert [share(s) for s in (2, 4, 6, 8, 10)] == sorted(share(s) for s in (2, 4, 6, 8, 10))
+
+
+def _disc_and_wall(s, pr=0.707, n=400):
+    """(heat off the turning disc - heat into the standing one) / free disc, from
+    H' = -2F, F'' = F^2 - G^2 + HF' + c, G'' = 2FG + HG', t'' = Pr H t', no net
+    flow (H = 0 on both): c is the pressure constant."""
+    import numpy as np
+    from scipy.integrate import solve_bvp
+
+    def rhs(z, y, p):
+        f, df, g, dg, h, t, dt = y
+        return np.vstack([df, f * f - g * g + h * df + p[0], dg, 2 * f * g + h * dg,
+                          -2 * f, dt, pr * h * dt])
+
+    def ends(a, b, p):
+        return np.array([a[0], a[2] - 1, a[4], a[5] - 1, b[0], b[2], b[4], b[5]])
+
+    z = np.linspace(0.0, s, n)
+    y = np.zeros((7, n)); y[2] = 1 - z / s; y[5] = 1 - z / s; y[3] = y[6] = -1 / s
+    r = solve_bvp(rhs, ends, z, y, p=[0.1], tol=1e-6, max_nodes=20000)
+    assert r.success
+    return float((-r.y[6, 0] + r.y[6, -1]) / 0.3247)
 
 
 def test_a_disc_that_turns_turbulent_does_not_jump():

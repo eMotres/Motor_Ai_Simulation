@@ -60,6 +60,7 @@ GEOMETRY_DENYLIST = frozenset({
     "thermal_path", "shaft_segments_mm", "segments_mm", "arm_segments_mm",
     "contact_core_mm2", "film_area_mm2", "char_len_mm",
     "rotor_face_open_fraction", "holder_open_fraction",
+    "rotor_face_clearance_mm", "rotor_hub", "face_mm2", "mouth_mm2",
 })
 
 

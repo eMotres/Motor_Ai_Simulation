@@ -294,7 +294,7 @@ export function RowDetails({ row, alternatives }: { row: CandidateResult | null;
 
 /** Stage 2: the optimised own propeller next to the stage-1 best, the winding it needs, its blade geometry (the Designer's own plots) and
  *  the button that saves it as a Designer draft. */
-export function RefinedCard({ refined, objective, geo, motorRadiusMm, onSave, saveMsg, busy }: { refined: Refined; objective: Objective; geo: Geometry | null; motorRadiusMm: number;
+export function RefinedCard({ refined, objective, geo, motorRadiusMm, onSave, saveMsg, busy }: { refined: Refined; objective: Objective; geo: Geometry | null; motorRadiusMm: number | null;
   onSave: () => void; saveMsg: string | null; busy: boolean }) {
   const { t } = useTranslation('simulation');
   const fv = (v: number | null) => (v === null ? '-' : objective === 'top_speed_ms' ? fmt(msToKmh(v), 1) : fmt(v, objective === 'hover_g_per_w' ? 2 : 1));

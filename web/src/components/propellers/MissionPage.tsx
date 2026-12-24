@@ -8,7 +8,7 @@ import { useTranslation } from 'react-i18next';
 
 import { Panel } from './DesignerParts';
 import { BestCard, KvGrid, MCheck, MField, MotorPicker, ObjectiveChart, RefinedCard, ResultTable, RowDetails } from './MissionParts';
-import { DEFAULT_FORM, DRAFT_PREFIX, OBJECTIVES, buildBody, draftName, errorKey, motorKey, pdLow, pdShown, pickRow, sanitizeForm, serverFieldKey, sortRows, statusKey, validRunId, withPdHigh } from '../../lib/propellerMission';
+import { DEFAULT_FORM, DRAFT_PREFIX, OBJECTIVES, buildBody, draftName, draftOperatingPoint, errorKey, motorKey, pdLow, pdShown, pickRow, runMotorRadiusMm, sanitizeForm, serverFieldKey, sortRows, statusKey, validRunId, withPdHigh } from '../../lib/propellerMission';
 import type { MissionForm, SortKey } from '../../lib/propellerMission';
 import type { Vector } from '../../lib/propellerDesign';
 import * as api from '../../lib/propellerMissionApi';
@@ -131,7 +131,9 @@ export default function MissionPage() {
     setBusy(true);
     const name = draftName(DRAFT_PREFIX, run.run_id, 1);
     try {
-      await design.putDraft(name, refined.best_vector as Vector, 'L12');
+      const v = refined.best_vector as Vector;
+      const fam = await design.getFamily(Number(v.diameter_in), Number(v.blades));
+      await design.putDraft(name, v, draftOperatingPoint(run.motor, fam.operating_points));
       setSaveMsg(t('propMissionSaved', { name }));
     } catch (e) { setSaveMsg(t('propMissionSaveFailed', { error: (e as Error).message })); } finally { setBusy(false); }
   };
@@ -283,7 +285,7 @@ export default function MissionPage() {
                   {t('propMissionOwnOutside', { lo: res.own_family.diameters_in?.[0] ?? '', hi: res.own_family.diameters_in?.[1] ?? '' })}
                 </Alert>
               )}
-              {refined ? <RefinedCard refined={refined} objective={objective} geo={geo} motorRadiusMm={20} onSave={onSaveDraft} saveMsg={saveMsg} busy={busy} /> : null}
+              {refined ? <RefinedCard refined={refined} objective={objective} geo={geo} motorRadiusMm={runMotorRadiusMm(run.motor, opts.motors)} onSave={onSaveDraft} saveMsg={saveMsg} busy={busy} /> : null}
               <BestCard best={best} objective={objective} seed={!!refined} />
               <ObjectiveChart rows={res.results} objective={objective} />
               <Panel title={t('propMissionTable')} tip={t('propMissionTableTip')}>

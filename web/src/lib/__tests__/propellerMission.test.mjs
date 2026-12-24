@@ -197,3 +197,18 @@ test('third review: failure messages are translation keys with parameters, never
   assert.equal(M.failureMessage({ rule: 'hover_end', detail: 'x', params: { reason: 'motor_voltage_infeasible', V: null } }).key, 'propMissionPointReason_motor');
   assert.equal(M.failureMessage({ rule: 'no_curve', detail: 'English' }), null);
 });
+
+t('the refined propeller is drawn and stored with the motor of its run, not with a fixed 40 mm L12', () => {
+  // the band the motor covers: half the picker row's diameter; unknown = no band
+  assert.equal(M.runMotorRadiusMm({ card_id: 'cat_c', die: null, config: null }, motors), 15);
+  assert.equal(M.runMotorRadiusMm({ card_id: null, die: 'CIANO14 40', config: 'L12' }, motors), 20);
+  assert.equal(M.runMotorRadiusMm({ card_id: null, die: 'OLD DIE', config: 'L1' }, motors), null);
+  assert.equal(M.runMotorRadiusMm({ card_id: 'gone' }, motors), null);
+  assert.equal(M.runMotorRadiusMm(null, motors), null);
+  // the draft opens in the Designer at the operating point of the same motor
+  const points = { L12: { die: 'CIANO14 40', config: 'L12' }, L20: { die: 'CIANO14 40', config: 'L20' } };
+  assert.equal(M.draftOperatingPoint({ die: 'CIANO14 40', config: 'L20' }, points), 'L20');
+  assert.equal(M.draftOperatingPoint({ die: 'OTHER', config: 'L20' }, points), 'L12');
+  assert.equal(M.draftOperatingPoint({ card_id: 'cat_b', die: null, config: null }, points), 'L12');
+  assert.equal(M.draftOperatingPoint(null, {}), 'L12');
+});

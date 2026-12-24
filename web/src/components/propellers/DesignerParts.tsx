@@ -72,7 +72,8 @@ export function VariablesPanel({ rows, vector, onChange, onReset }: { rows: VarR
   );
 }
 
-export function PlanformChart({ geo, motorRadiusMm }: { geo: Geometry | null; motorRadiusMm: number }) {
+/** ``motorRadiusMm`` null = the motor's size is not known: no motor band is drawn. */
+export function PlanformChart({ geo, motorRadiusMm }: { geo: Geometry | null; motorRadiusMm: number | null }) {
   const { t } = useTranslation('simulation');
   if (!geo) return null;
   const poly = planformPolygon(geo.outline);
@@ -84,9 +85,13 @@ export function PlanformChart({ geo, motorRadiusMm }: { geo: Geometry | null; mo
   return (
     <Panel title={t('propChartPlanform')} tip={t('propChartPlanformTip')}>
       <svg viewBox={`0 0 ${W} ${H}`} style={{ width: '100%', maxHeight: 150 }} role="img" aria-label={t('propChartPlanform')} data-testid="prop-planform">
-        <rect x={0} y={0} width={sx(motorRadiusMm)} height={H} fill="var(--brand)" opacity={0.12} />
-        <line x1={sx(motorRadiusMm)} x2={sx(motorRadiusMm)} y1={0} y2={H} stroke="var(--brand)" strokeDasharray="3 3" />
-        <text x={sx(motorRadiusMm) + 3} y={11} style={TXT}>{t('propMotorBand')}</text>
+        {motorRadiusMm != null && (
+          <>
+            <rect x={0} y={0} width={sx(motorRadiusMm)} height={H} fill="var(--brand)" opacity={0.12} />
+            <line x1={sx(motorRadiusMm)} x2={sx(motorRadiusMm)} y1={0} y2={H} stroke="var(--brand)" strokeDasharray="3 3" />
+            <text x={sx(motorRadiusMm) + 3} y={11} style={TXT}>{t('propMotorBand')}</text>
+          </>
+        )}
         <path d={d} fill="var(--text-3)" fillOpacity={0.25} stroke="var(--text-1)" strokeWidth={1} />
       </svg>
       <ResponsiveContainer width="100%" height={120}>
@@ -95,7 +100,7 @@ export function PlanformChart({ geo, motorRadiusMm }: { geo: Geometry | null; mo
           <XAxis dataKey="r_mm" type="number" domain={[0, 'dataMax']} tick={TXT} unit=" mm" />
           <YAxis tick={TXT} width={38} />
           <RcTooltip formatter={(v) => [`${fmt2(Number(v))}°`, t('propChartTwist')]} labelFormatter={(r) => `${fmt2(Number(r))} mm`} contentStyle={{ background: 'var(--panel)', fontSize: 12 }} />
-          <ReferenceLine x={motorRadiusMm} stroke="var(--brand)" strokeDasharray="3 3" />
+          {motorRadiusMm != null && <ReferenceLine x={motorRadiusMm} stroke="var(--brand)" strokeDasharray="3 3" />}
           <Line type="monotone" dataKey="twist" stroke="var(--text-1)" dot={false} isAnimationActive={false} />
         </LineChart>
       </ResponsiveContainer>

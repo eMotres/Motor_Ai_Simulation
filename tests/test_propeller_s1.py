@@ -340,16 +340,20 @@ def test_shipped_models_load_and_rate_with_their_default_propellers():
     m = s1.load_model("CIANO14 40 new", "L12")
     r = s1.s1_rating(m, pp.get_propeller("tmotor_fpv_10x5"))
     # a system rating: the propeller motor's board sits in the wash (the machine decides, no
-    # user choice, 2026-10-15) - L12 + tmotor_fpv_10x5: 3726 g, demag binds (was 2587 g with the
-    # controller binding at the 'favourable' card limit)
+    # user choice, 2026-10-15) - L12 + tmotor_fpv_10x5: the rated winding (180 °C, owner 2026-10-20)
+    # binds at 3621 g (was 2587 g with the controller binding at the 'favourable' card limit)
     assert r["drive"]["board_cooling"] == "slipstream"
-    assert r["limit"] and r["limit"]["binding"] == "demag"
+    assert r["limit"] and r["limit"]["binding"] == "winding"
+    assert r["limit"]["T_winding_C"] == pytest.approx(180.0, abs=0.5)
     assert 3000.0 < r["limit"]["rpm"] < 20000.0
     card = m["sine_controller"]["i_board_limit_A"]["favourable"]
     assert card == pytest.approx(26.1, abs=0.01)         # the 45 °C card, unchanged
     assert r["limit"]["current_A"] <= r["limit"]["controller_limit_A"] + 1e-6
     assert r["limit"]["controller_limit_A"] > card       # wash + 25 °C air on the board
-    assert r["limit"]["thrust_g"] == pytest.approx(3726.0, abs=15.0)
+    assert r["limit"]["thrust_g"] == pytest.approx(3621.0, abs=15.0)
+    # at the insulation class (200 °C, given by the caller) the demagnetisation current binds first
+    top = s1.s1_rating(m, pp.get_propeller("tmotor_fpv_10x5"), winding_limit_c=report.PROJECT_INSULATION_C)["limit"]
+    assert top["binding"] == "demag" and top["thrust_g"] == pytest.approx(3726.0, abs=15.0)
 
 
 # ---------------------------------------------------------------------------
@@ -995,8 +999,8 @@ def test_shipped_models_carry_the_system_data_and_qualify_their_limits():
     prop = pp.get_propeller("tmotor_fpv_10x5")
     for drive in ("sine", "si_48k"):
         L = s1.s1_rating(l12, prop, drive=drive)["limit"]
-        # the controller binds at the board model's 25 °C limit (above the 45 °C card)
-        assert L["binding"] == "demag" and 25.0 < L["current_A"] <= L["controller_limit_A"] + 1e-6   # board in the wash
+        # the rated winding binds, below the board model's 25 °C limit (above the 45 °C card)
+        assert L["binding"] == "winding" and 25.0 < L["current_A"] <= L["controller_limit_A"] + 1e-6   # board in the wash
         assert L["controller_limit_A"] > 26.1
         assert L["drive_feasibility"] == "checked" and "slipstream_bench" in L["flags"]
         assert "slipstream_uncalibrated" not in L["flags"] and L["cooling"]["slipstream_factor"] == pytest.approx(0.53)

@@ -727,6 +727,19 @@ def _governing_planet_flank(by_flank: Dict[str, MinerDamageResult]) -> MinerDama
     return result
 
 
+def _root_life_without_reversal(result: MinerDamageResult) -> MinerDamageResult:
+    """The duty turns the torque round: the root is bent to both sides, and how often is not an input.
+
+    The damage of the pulsating stress stays as a number, but it is no life for such a duty.
+    """
+    result.state = worst_state([result.state, "unsupported"])
+    result.predicted_life_hours = None
+    result.flags = [f for f in result.flags if f != "zero_fatigue_damage_under_miner_model"]
+    result.flags.append("root_life_does_not_cover_the_torque_reversal")
+    result.missing_inputs.append("torque_reversal_history")
+    return result
+
+
 # ---------------------------------------------------------------------------
 # Stage Evaluator & Gearbox Chain
 # ---------------------------------------------------------------------------
@@ -2331,6 +2344,21 @@ class Gearbox:
                       for role, identity in stage_member_ids(st).items()}
         for result in miner_results:
             result.target_id = target_ids[result.target_name]
+
+        # A tooth that is bent to one side per turn is bent to the other side when the torque reverses. Simple planet
+        # teeth are rated for full alternation anyway (0.7), the ring root has no rating at all.
+        for s_idx, st_spec in enumerate(self.stages):
+            driver = "gear1" if isinstance(st_spec, PairStageSpec) else "sun"
+            senses = {math.copysign(1.0, ev.stage_results[s_idx].member_torques_Nm[driver])
+                      for b, ev in zip(spec_use.bins, bin_evals)
+                      if b.duration_h > 0.0 and b.torque_out_Nm != 0.0}
+            if len(senses) < 2:
+                continue
+            one_sided = ("gear1", "gear2") if driver == "gear1" else (
+                ("sun", "planet1", "planet2") if st_spec.planet2 is not None else ("sun",))
+            for result in miner_results:
+                if result.mechanism == "bending_root" and result.target_name in {f"{st_spec.name}.{role}" for role in one_sided}:
+                    _root_life_without_reversal(result)
 
         peak_records = self._peak_ratings(spec_use, peak_out, t_eval, preset)
         peak_lookup = {(r.target_id,r.mechanism):r for r in peak_records}

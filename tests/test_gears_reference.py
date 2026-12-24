@@ -216,3 +216,33 @@ def test_only_a_simple_planet_has_the_alternating_bending_factor():
     assert stepped[0] / simple[0] == pytest.approx(1.0 / 0.7, rel=1e-3)
     assert stepped[1] / simple[1] == pytest.approx(1.0 / 0.7, rel=1e-3)
     assert stepped[2] / simple[2] == pytest.approx(1.0, rel=1e-3)             # the sun is the same in both
+
+
+# ------------------------------------------------------------------ a duty that turns the torque round
+
+@pytest.mark.parametrize("bins, reverses", [
+    ([DutyBin(4.0, 100.0, 1.0), DutyBin(3.0, 100.0, 1.0)], False),
+    ([DutyBin(4.0, 100.0, 1.0), DutyBin(-4.0, -100.0, 1.0)], True),           # driving in both directions of rotation
+    ([DutyBin(4.0, 100.0, 1.0), DutyBin(-3.0, 100.0, 1.0)], True),            # driving and braking
+    ([DutyBin(4.0, 100.0, 1.0), DutyBin(-3.0, 100.0, 0.0)], False),           # no time in the second bin
+])
+def test_a_reversing_duty_gives_no_root_life_where_alternating_bending_is_not_rated(bins, reverses):
+    from motor_ai_sim.gears import PairStageSpec
+    stages = {
+        "pair": (PairStageSpec("stage", spur(20), spur(40), stage_id="stage"), ("gear1", "gear2"), ()),
+        "simple": (planetary(), ("sun",), ("planet",)),
+        "stepped": (planetary(planet2=spur(20)), ("sun", "planet1", "planet2"), ()),
+    }
+    for stage, bent_to_one_side, bent_to_both_sides in stages.values():
+        result = GearboxRequest([stage], operation="spectrum", spectrum=DutySpectrum(bins), request_id="r").execute().result
+        for role in bent_to_one_side:
+            life = life_of(result, f"stage.{role}", "bending_root")
+            assert ("root_life_does_not_cover_the_torque_reversal" in life.flags) == reverses
+            assert ("torque_reversal_history" in life.missing_inputs) == reverses
+            assert (life.state == "unsupported") == reverses and life.damage_D is not None
+            assert not reverses or life.predicted_life_hours is None
+        for role in bent_to_both_sides:
+            life = life_of(result, f"stage.{role}", "bending_root")
+            assert life.state == "estimated" and "torque_reversal_history" not in life.missing_inputs
+        if reverses:
+            assert result.min_gear_life_h is None and not result.preset_evaluation.all_passed

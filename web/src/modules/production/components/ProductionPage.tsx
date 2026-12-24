@@ -43,6 +43,7 @@ import ShopOrdersBlock from './ShopOrderDialog';
 import { isShopOrderId } from '../shopOrders';
 import { isProductionLinkPath, parseProductionLink, type ProductionLink } from '../../../lib/productionLink';
 import { isAppLinkPath, parseAppLink, peekBareAtLoad, clearBareAtLoad } from '../../../lib/appLink';
+import { isFramed, placeStorage } from '../../../lib/framed';
 import { useHistoryLevel } from '../../../lib/historyLevels';
 import { useUIStore } from '../../../stores/uiStore';
 import MotorDesignation from '../../../components/common/MotorDesignation';
@@ -69,12 +70,13 @@ const SCOPED_TABS: readonly TabId[] = ['bom', 'quotes', 'documents', 'checklist'
 // Where the user stopped (owner 2026-10-18): the open production and its sub-tab survive a page reload.  Browser
 // storage only (a per-viewer convenience); every access guarded, a missing or stale entry falls back to the list.
 const LAST_KEY = 'production.last.v1';
+const FRAMED_RETURN_KEY = 'production.framedReturn.v1';
 const TAB_KEY = productionTabKey;              // shared with My parts' "orders waiting" link (supplierOrders.ts)
 function readStore<T>(key: string): T | null {
-  try { const v = window.localStorage.getItem(key); return v ? (JSON.parse(v) as T) : null; } catch { return null; }
+  try { const v = placeStorage().getItem(key); return v ? (JSON.parse(v) as T) : null; } catch { return null; }
 }
 function writeStore(key: string, v: unknown): void {
-  try { if (v == null) window.localStorage.removeItem(key); else window.localStorage.setItem(key, JSON.stringify(v)); } catch { /* storage off */ }
+  try { if (v == null) placeStorage().removeItem(key); else placeStorage().setItem(key, JSON.stringify(v)); } catch { /* storage off */ }
 }
 
 interface Data {
@@ -102,12 +104,12 @@ const AccessLine: React.FC<{ prod: Production; die: string; config: string }> = 
       <Typography sx={{ fontSize: 12, color: 'var(--text-2)' }}>
         {t('access.line', { members: prod.members.length, rights: (prod.order_rights ?? 'legacy') === 'explicit' ? t('access.named', { count: holders }) : t('access.everyEngineer') })}
       </Typography>
-      <Button size="small" href={productionAccessHref(die, config)} data-testid="production-access-manage" sx={{ textTransform: 'none', fontSize: 12 }}>{t('access.manage')}</Button>
+      <Button size="small" href={productionAccessHref(die, config)} {...(isFramed() ? { target: '_blank', rel: 'noopener' } : {})} data-testid="production-access-manage" sx={{ textTransform: 'none', fontSize: 12 }}>{t('access.manage')}</Button>
     </Box>
   );
 };
 
-const ProductionPage: React.FC<{ die: string; config: string; onBack: () => void; /** what the back arrow says (default: All productions) */ backLabel?: string; link?: ProductionLink | null;
+const ProductionPage: React.FC<{ die: string; config: string; onBack?: () => void; /** what the back arrow says (default: All productions) */ backLabel?: string; link?: ProductionLink | null;
   /** the tab a link named (not documents: that one comes with `link`) and the item inside it */
   initialTab?: TabId | 'proposals'; itemId?: string }> = ({ die, config, onBack, backLabel, link: linkProp = null, initialTab, itemId }) => {
   const { t } = useTranslation('production');
@@ -146,20 +148,22 @@ const ProductionPage: React.FC<{ die: string; config: string; onBack: () => void
   const ordersDirty = React.useRef(false);                                            // a draft order has unsaved position changes: leaving the Orders tab asks first
   // "open its parts in the BOM": the BOM reads ?part= when it opens, so the first part of the order is selected there
   const showPartsInBom = (ids: string[]) => {
-    try { const u = new URL(window.location.href); if (ids[0]) u.searchParams.set('part', ids[0]); window.history.replaceState(null, '', u); } catch { /* the address bar is a convenience */ }
+    try { const u = new URL(window.location.href); if (ids[0]) u.searchParams.set('part', ids[0]); window.history.replaceState(window.history.state, '', u); } catch { /* the address bar is a convenience */ }
     setTab('bom');
   };
   const showPartIn3D = (id: string) => { setModelSel({ stepId: null, partId: id }); setTab('3d'); };
   // While the page was entered by a link its address stays that link (reload / copy from the bar both work); leaving the
   // Documents view or the link's filter returns the bar to the app root.
+  const pageShown = (useUIStore((s) => s.activeTab) as string) === 'production';
   useEffect(() => {
+    if (isFramed() && !pageShown) return;                       // kept mounted behind the project: the frame's address is the project's now
     try {
-      const want = pageAddress({ die, config, tab, stepSel, hasEntryLink: !!linkProp, link, initialTab, itemId, modelItem: modelItemOf(modelSel) });
+      const want = pageAddress({ die, config, tab, stepSel, hasEntryLink: !!linkProp, link, initialTab, itemId, modelItem: modelItemOf(modelSel), framed: isFramed() });
       if (want === 'ROOT') {
         if (isProductionLinkPath(window.location.pathname) || isAppLinkPath(window.location.pathname)) window.history.replaceState(window.history.state, '', '/');
       } else if (want && want !== window.location.pathname + window.location.search) window.history.replaceState(window.history.state, '', want);
     } catch { /* no history API */ }
-  }, [linkProp, tab, link, die, config, initialTab, itemId, stepSel, modelSel]);
+  }, [linkProp, tab, link, die, config, initialTab, itemId, stepSel, modelSel, pageShown]);
   const [loading, setLoading] = useState(true);
   const [nda, setNda] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -267,7 +271,7 @@ const ProductionPage: React.FC<{ die: string; config: string; onBack: () => void
         <HeaderTabs tab="production">
           {/* the way out stays in the fixed menu (owner 2026-11-06): on a phone the link above scrolls away with the page */}
           <Box sx={{ display: 'flex', alignItems: 'center', minWidth: 0 }}>
-            <BackToListButton testId="production-back" label={backLabel ?? t('back')} onClick={onBack} />
+            {onBack && <BackToListButton testId="production-back" label={backLabel ?? t('back')} onClick={onBack} />}
             <Box sx={{ minWidth: 0, flex: 1 }}>
               <SubTabs value={tab} onChange={(v) => { if (v !== 'orders' && ordersDirty.current && !window.confirm(t('orders.unsavedLeave'))) return; if (v === 'orders') setOrderSel(null); setTab(v); }} onReselect={(v) => { if (v === 'orders') setOrderSel(null); }} ariaLabel={t('title')}
                 items={visibleTabs.map((id) => ({ id, label: id === 'changes' && toAck > 0 ? `${t('tabs.changes')} (${toAck})` : id === 'discussion' && (unreadDiscussion > 0 || openRemarks > 0) ? `${t('tabs.discussion')} (${[unreadDiscussion > 0 ? String(unreadDiscussion) : '', openRemarks > 0 ? t('discussion.openShort', { count: openRemarks }) : ''].filter(Boolean).join(' · ')})` : id === 'orders' && ordersOpen > 0 ? `${t('tabs.orders')} (${ordersOpen})` : t(`tabs.${id}`) }))} />
@@ -371,7 +375,11 @@ export const ProductionTab: React.FC = () => {
   const setSel = (v: { die: string; config: string } | null) => { clearBareAtLoad('production'); setSelState(v); writeStore(LAST_KEY, v); };       // the reader chose: the address no longer decides
   // opened from a project ("Open in Production"): going up returns to that project, not to the production list (mobile audit 2026-11:
   // test -> Production -> project -> projects list)
-  const [returnTab, setReturnTab] = useState<string | null>(null);
+  const [returnTab, setReturnTabState] = useState<string | null>(() => (isFramed() && sel && readStore<string>(FRAMED_RETURN_KEY) === `${sel.die}|${sel.config}` ? 'development' : null));
+  const setReturnTab = (tab: string | null, of?: { die: string; config: string }) => {
+    setReturnTabState(tab);
+    if (isFramed()) writeStore(FRAMED_RETURN_KEY, tab && of ? `${of.die}|${of.config}` : null);         // a reload inside the frame keeps the way back to the project
+  };
   const { t } = useTranslation('production');
   const goUp = () => {
     setEntry(null); setAppEntry(null); setSel(null);
@@ -379,12 +387,13 @@ export const ProductionTab: React.FC = () => {
   };
   // the phone's / browser's Back goes up from an open production instead of leaving the app (lib/historyLevels)
   const tabShown = (useUIStore((s) => s.activeTab) as string) === 'production';
-  useHistoryLevel(!!sel && tabShown, goUp);
+  const canGoUp = !isFramed() || returnTab !== null;              // the frame has no list of productions: only a project it was opened from
+  useHistoryLevel(!!sel && tabShown && canGoUp, goUp);
   // "Open in Production" from a project (lib/openProduction): the tab may already be mounted, so it listens
   useEffect(() => {
     const on = (e: Event) => {
       const d = (e as CustomEvent<OpenProductionDetail>).detail;
-      if (d && typeof d.die === 'string' && typeof d.config === 'string') { setEntry(null); setAppEntry(null); setSel({ die: d.die, config: d.config }); setReturnTab(typeof d.from === 'string' ? d.from : null); }
+      if (d && typeof d.die === 'string' && typeof d.config === 'string') { setEntry(null); setAppEntry(null); setSel({ die: d.die, config: d.config }); setReturnTab(typeof d.from === 'string' ? d.from : null, d); }
     };
     window.addEventListener(OPEN_PRODUCTION_EVENT, on);
     return () => window.removeEventListener(OPEN_PRODUCTION_EVENT, on);
@@ -400,11 +409,11 @@ export const ProductionTab: React.FC = () => {
     <Box sx={{ overflowY: 'auto', height: '100%' }}>
       <Box sx={{ px: 3, pt: 3, pb: 3 }}>
         {sel
-          ? <ProductionPage key={`${sel.die}|${sel.config}`} die={sel.die} config={sel.config} onBack={goUp} backLabel={returnTab === 'development' ? t('backToProject') : undefined}
+          ? <ProductionPage key={`${sel.die}|${sel.config}`} die={sel.die} config={sel.config} onBack={canGoUp ? goUp : undefined} backLabel={returnTab === 'development' ? t('backToProject') : undefined}
               link={entry && entry.die === sel.die && entry.config === sel.config ? entry : null}
               initialTab={appEntry && appEntry.tab && appEntry.tab !== 'documents' && appEntry.die === sel.die && appEntry.config === sel.config ? appEntry.tab : undefined}
               itemId={appEntry && appEntry.die === sel.die && appEntry.config === sel.config ? appEntry.item : undefined} />
-          : <ProductionListPage onOpen={(p) => { setEntry(null); setAppEntry(null); setReturnTab(null); setSel({ die: p.die, config: p.config }); }} />}
+          : isFramed() ? null : <ProductionListPage onOpen={(p) => { setEntry(null); setAppEntry(null); setReturnTab(null); setSel({ die: p.die, config: p.config }); }} />}
       </Box>
     </Box>
   );

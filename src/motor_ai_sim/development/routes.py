@@ -174,13 +174,17 @@ def _summary(project: dict, user: dict) -> dict:
     if not access.is_engineer(user):
         projection["members"] = [m for m in project.get("members", []) if m.get("email", "").lower() == _email(user)]
     # the price switches (owner 2026-11-22): a project owner or an admin manages them, so they get the minimal list the Members dialog
-    # needs - address, role, pending, flag - for the members AND the pending invites; never the notes or the grant ledgers
+    # needs - address, role, flag - for the members AND the pending invites; never the notes or the grant ledgers.  Which of them are
+    # still invites is for staff, as in the answer to an invitation: anybody else gets one list in the order of the addresses
     if access.can_manage_prices(user, project):
         projection["member_switches"] = [
             {"email": str(m.get("email") or "").lower(), "role": m.get("role"), "pending": pending,
              "sees_prices": m.get("role") == "owner" or m.get("sees_prices") is True}
             for pending, rows in ((False, project.get("members", [])), (True, project.get("pending_invites", [])))
             for m in rows if isinstance(m, dict) and m.get("email")]
+        if not access.is_staff(user):
+            projection["member_switches"] = sorted(({k: v for k, v in m.items() if k != "pending"} for m in projection["member_switches"]),
+                                                   key=lambda m: m["email"])
     return projection
 
 

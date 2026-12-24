@@ -22,6 +22,7 @@ function loadAuth(window, apiUrl) {
     require(id) {
       if (id === './sharedGet') return { sharedGet: (orig, _api, input, init) => orig(input, init) };
       if (id === './accessUi') return { refusalReasonKey: () => null };
+      if (id === './framed') return { isFramed: () => false, framedRefusal: () => null, offerOwnTab: () => {} };
       if (id === './platformAgreement') return { handleAgreementRequired: async (res) => res };
       if (id === './regionRedirect') return { wrongRegionTarget: () => null };
       if (id === './takes') return { TAKE_HEADER: 'X-Take-Id', takeHeaderFor: () => ({}) };

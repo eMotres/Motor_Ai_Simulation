@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Button, Chip, Tooltip } from '@mui/material';
 import { applyCatalogDuty } from '../../lib/catalogDutyApply';
+import { isFramed, offerOwnTab } from '../../lib/framed';
 import { canWriteServer } from '../../lib/localAuth';
 import { useUIStore } from '../../stores/uiStore';
 import type { ProjectMotor } from './types';
@@ -28,6 +29,7 @@ export function MotorOpenActions({ motor, duty, allowMotorDefault = false, engin
   const viewDuty = stored?.has_result === true && typeof stored.duty === 'string' && stored.duty.trim() ? stored.duty : null;
   const showView = !!projectId && motor.available !== false && canOpenReadOnlySimulation({ staff: liveSimulation, hasPoint: viewDuty != null });
   const openSimulation = (targetDuty: string) => {
+    if (isFramed()) { offerOwnTab(); return; }                // the Simulation tab is not one of the frame's pages: nothing is loaded
     setError('');
     void applyCatalogDuty(motor.die, motor.config, targetDuty, canWriteServer(), () => useUIStore.getState().setActiveTab('simulation' as never)).catch(() => setError(t('configureFailed')));
   };

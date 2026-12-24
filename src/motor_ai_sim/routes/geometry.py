@@ -17,6 +17,7 @@ from motor_ai_sim.auth import caller_identity
 from motor_ai_sim.auth_email import Limiter
 from motor_ai_sim.config import get_config, clear_config_cache, config_path as _resolve_cfg_path
 from motor_ai_sim import workspace as _WSG
+from motor_ai_sim.safe_paths import request_path
 from motor_ai_sim.workspace import root as _ws_root_g
 from motor_ai_sim.routes._validation import (
     DERIVED_GEOMETRY_NAMES,
@@ -825,7 +826,7 @@ def _optimizable_gate(request: Request, method: str):
     if user is None and not is_admin:
         return False, 401, ident
     role = "admin" if is_admin else str(user.get("role") or "anon")
-    need = _auth.required_role(method, request.url.path) or "engineer"
+    need = _auth.required_role(method, request_path(request)) or "engineer"
     if _auth._ROLE_RANK.get(role, -1) < _auth._ROLE_RANK.get(need, 2):
         return False, 403, ident
     return True, 200, ident

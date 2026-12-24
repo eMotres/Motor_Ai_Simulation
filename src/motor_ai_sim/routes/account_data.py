@@ -21,7 +21,7 @@ import logging
 import os
 from typing import Optional
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
@@ -58,13 +58,15 @@ def deletion_status(authorization: Optional[str] = Header(default=None)):
 
 
 @router.post("/api/account/deletion")
-def request_deletion(req: DeletionReq, authorization: Optional[str] = Header(default=None)):
+def request_deletion(req: DeletionReq, request: Request, authorization: Optional[str] = Header(default=None)):
     """Schedule MY account for deletion after the grace period.  Requires
     re-authentication: a stolen session alone must not be able to erase an
     account."""
+    from motor_ai_sim.routes.auth_local import own_password_ok
     me = _me(authorization)
-    if not AL.reauthenticate(me, password=req.password,
-                             google_credential=req.google_credential):
+    proved = (own_password_ok(me, req.password, request) if req.password
+              else AL.reauthenticate(me, google_credential=req.google_credential))
+    if not proved:
         raise HTTPException(403, detail="Re-authentication failed: enter your "
                                         "password (or sign in with Google again).")
     rec = AL.request_deletion(me, by="self")

@@ -46,6 +46,8 @@ def test_production_tabs_mirror_the_web_list():
     ts = (Path(__file__).resolve().parents[1] / "web" / "src" / "lib" / "appLink.ts").read_text(encoding="utf-8")
     web = re.search(r"export const PRODUCTION_TABS = \[([^\]]*)\]", ts).group(1)
     assert tuple(re.findall(r"'([^']+)'", web)) == RP.PRODUCTION_TABS
+    views = re.search(r"export const PROJECT_VIEWS = \[([^\]]*)\]", ts).group(1)
+    assert tuple(re.findall(r"'([^']+)'", views)) == RP.PROJECT_VIEWS
     assert RP.safe_app_path("/production/a/b/3x") is None                                           # an unknown digit tab is refused
 
 
@@ -65,6 +67,9 @@ def test_production_tabs_mirror_the_web_list():
     ("/production/SiC%20Controller%20800V/Rev%20A/documents", "/production/SiC%20Controller%20800V/Rev%20A/documents"),
     ("/production/a/b/3d?item=step.s1", "/production/a/b/3d?item=step.s1"),                         # the 3D tab (a digit in the tab)
     ("/production/a/b/3d?item=part.p-7", "/production/a/b/3d?item=part.p-7"),
+    ("/projects/p-1/model3d", "/projects/p-1/model3d"),                                             # a view with a digit
+    ("/projects/p-1/configure?die=CIANO28 85&config=L12&x=1", "/projects/p-1/configure?die=CIANO28%2085&config=L12"),
+    ("/production/a/b/quotes", "/production/a/b/quotes"),
     ("/production/a/b/bom", "/production/a/b/bom"),                                                 # letter-only tabs unchanged
 ])
 def test_valid_paths_are_canonical(raw, expected):

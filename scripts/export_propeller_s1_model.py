@@ -62,8 +62,10 @@ MU0 = 4e-7 * math.pi
 
 #: model loss group <- the passport's groups_W keys: the REQUIRED term(s) (a point
 #: without one has no value for the group: null, never 0) and the optional
-#: sub-terms that are 0 when a machine has no such part (no sleeve, no parallel paths)
-LOSS_TERMS = {"cu_ac": (("P_cu_ac_W",), ("P_cu_circulating_W",)),
+#: sub-terms that are 0 when a machine has no such part (no sleeve).  The loop loss of
+#: a delta winding (P_cu_circulating_W) is part of the copper loss and so already inside
+#: P_cu_ac_W (= copper minus its DC part): adding it here would count it twice.
+LOSS_TERMS = {"cu_ac": (("P_cu_ac_W",), ()),
               "fe_stator": (("P_fe_stator_W",), ()),
               "fe_rotor": (("P_fe_rotor_W",), ()),
               "rotor_eddy": (("P_mag_W",), ("P_shaft_W", "P_sleeve_W"))}

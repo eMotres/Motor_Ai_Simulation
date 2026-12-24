@@ -137,3 +137,49 @@ def test_only_the_approver_sees_the_approve_rights_and_the_row_carries_the_appro
     row = next(t for t in c.get("/api/takes", headers=c.hdr(OWNER)).json()["takes"] if t["id"] == tid)
     assert row["approval"]["by"] == OWNER and row["approval"]["at"] and "hash" not in row["approval"]
     assert c.get(f"/api/take/{tid}/report", headers=c.hdr(OWNER)).json()["approved"] is True
+
+
+def test_a_customer_is_told_of_the_takes_of_his_own_motors_only(stack):
+    from motor_ai_sim import users as U
+    c = stack
+    U.create_user("plain@example.com", "password-plain", role="user", name="Plain")            # an account of its own, nothing granted
+    r = c.post("/api/take", json={"die": DIE, "config": CFG, "load": False, "purpose": "recompute"}, headers=c.hdr(OWNER))
+    tid, plain = r.json()["take"]["id"], c.hdr("plain@example.com")
+    assert c.get("/api/takes", headers=plain).json()["takes"] == []
+    hidden = c.get(f"/api/take/{tid}", headers=plain)
+    assert hidden.status_code == 404 and hidden.json() == c.get("/api/take/tk_unknown", headers=plain).json()
+    U.set_motor_grants("plain@example.com", all_motors=False, dies=[DIE])
+    assert [t["id"] for t in c.get("/api/takes", headers=plain).json()["takes"]] == [tid]
+    assert c.get(f"/api/take/{tid}", headers=plain).status_code == 200
+    U.create_agent_user("agent9@example.com")                                                  # our own side is told of every take
+    U.create_user("eng@example.com", "password-eng", role="engineer", name="Eng")
+    from motor_ai_sim import agent_keys as K
+    key = K.create_key("agent9@example.com", "takes", scopes=["web_api"])[0]
+    for h in (c.hdr("eng@example.com"), {"Authorization": "Bearer " + key}, c.hdr(OTHER)):
+        assert [t["id"] for t in c.get("/api/takes", headers=h).json()["takes"]] == [tid]
+
+
+def test_the_plan_of_an_asked_rename_names_accounts_and_projects_to_our_own_side_only(stack):
+    from motor_ai_sim import agent_keys as K, users as U
+    c = stack
+    U.set_motor_grants(CUST, all_motors=False, dies=[], configs=[f"{DIE}/{CFG}"])               # what the rename will have to rewrite: a grant and the project "alpha"
+    U.create_user("plain@example.com", "password-plain", role="user", name="Plain")
+    U.set_motor_grants("plain@example.com", all_motors=False, dies=[DIE])
+    U.create_agent_user("agent9@example.com")
+    key = {"Authorization": "Bearer " + K.create_key("agent9@example.com", "takes", scopes=["web_api"])[0]}
+    for who, told in ((c.hdr("plain@example.com"), False), (key, True), (c.hdr(OWNER), True)):
+        r = c.post("/api/take", json={"die": DIE, "config": CFG, "load": False}, headers=who)
+        assert r.status_code == 200, r.text
+        tid = r.json()["take"]["id"]
+        asked = c.post(f"/api/take/{tid}/rename", json={"name": "L50 new"}, headers=who)
+        assert asked.status_code == 200, asked.text
+        digest = c.get(f"/api/take/{tid}/report", headers=c.hdr(OWNER)).json()["hash"]
+        assert c.post(f"/api/take/{tid}/approve", json={"hash": digest}, headers=c.hdr(OWNER)).status_code == 200
+        tried = c.post(f"/api/take/{tid}/promote", json={"dry_run": True}, headers=who)             # the approved take, tried: the same plan again
+        assert tried.status_code == 200 and tried.json()["ok"] is True, tried.text
+        for body in (asked.text, tried.text):
+            assert (CUST in body, "alpha" in body) == (told, told)
+        stores = {row["store"]: row for row in asked.json()["plan"]["changes"]}
+        assert {"user_grants", "projects"} <= set(stores)                                       # everybody reads WHICH stores follow the new name
+        assert ("where" in stores["user_grants"]) is told
+        assert c.post(f"/api/take/{tid}/discard", headers=who).status_code == 200

@@ -7,17 +7,20 @@
  *
  *    /production/<die>/<config>                         the production
  *    /production/<die>/<config>/<tab>[?item=<id>]       one of its tabs (bom, 3d, tooling, assembly, timeline, documents,
- *                                                       discussion, proposals, changes); documents also take since= / ids=
- *    /projects/<id>[/<view>][?die=&config=&item=]       a development project, a view (specification, motors, messages, notes),
+ *                                                       discussion, proposals, changes, ...); documents also take since= / ids=
+ *    /projects/<id>[/<view>][?die=&config=&item=]       a development project, a view (specification, motors, messages, notes, ...),
  *                                                       a motor step (die + config)
+ *    /projects/<id>/configure?die=&config=              that motor of the project in Configure
  *
  *  ONLY same-origin relative paths of these shapes are ever accepted or produced - never a URL, never `//host` (no open redirect).
  *  A link GRANTS NOTHING: the app asks the server who the caller is after sign-in. */
 import { parseProductionLink, validDay, knownQueryLength, MAX_LINK_IDS } from './productionLink.ts';
 
-export const PRODUCTION_TABS = ['bom', '3d', 'tooling', 'assembly', 'timeline', 'documents', 'discussion', 'proposals', 'changes', 'tests', 'specification', 'orders'] as const;
+export const PRODUCTION_TABS = ['bom', '3d', 'tooling', 'assembly', 'timeline', 'documents', 'discussion', 'proposals', 'changes', 'tests', 'specification', 'orders',
+  'quotes', 'certification', 'checklist'] as const;
 export type ProductionTabId = (typeof PRODUCTION_TABS)[number];
-export const PROJECT_VIEWS = ['specification', 'motors', 'messages', 'notes', 'documents'] as const;
+export const PROJECT_VIEWS = ['specification', 'motors', 'messages', 'notes', 'documents', 'configure', 'production', 'quote', 'cost', 'model3d',
+  'contract', 'certification'] as const;
 export type ProjectViewId = (typeof PROJECT_VIEWS)[number];
 
 export type AppLink =
@@ -67,7 +70,7 @@ export function parseAppLink(pathname: string, search = ''): AppLink | null {
     return { kind: 'production', die, config, ...(tab ? { tab: tab as ProductionTabId } : {}), ...(item ? { item } : {}) };
   }
 
-  const proj = /^\/projects\/([^/]+)(?:\/([a-z]+))?\/?$/.exec(pathname);
+  const proj = /^\/projects\/([^/]+)(?:\/([a-z0-9]+))?\/?$/.exec(pathname);
   if (proj) {
     const id = proj[1];
     if (id.length > 64 || !PROJECT_ID.test(id)) return null;
@@ -113,7 +116,7 @@ export function appLinkPath(link: AppLink): string | null {
 /** Is this address-bar path an app link at all (cheap test for the sign-in dialog and the router)? */
 export function isAppLinkPath(pathname: string, search = ''): boolean {
   if (/^(\/zh-cn)?\/projects\/?$/i.test(pathname)) return new URLSearchParams(search).get('new') === 'spec';
-  return /^\/(production\/[^/]+\/[^/]+(\/[a-z0-9]+)?|projects\/[^/]+(\/[a-z]+)?)\/?$/.test(pathname);
+  return /^\/(production\/[^/]+\/[^/]+(\/[a-z0-9]+)?|projects\/[^/]+(\/[a-z0-9]+)?)\/?$/.test(pathname);
 }
 
 /** What the Projects page does with a `/projects?new=spec` link (owner 2026-11-11): every account gets the New project dialog; a

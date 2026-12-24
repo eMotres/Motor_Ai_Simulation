@@ -303,6 +303,13 @@
   "notices": "Notices",
   "none": "None.",
   "markRead": "Mark read",
+  "framed": {
+    "back": "Back to project",
+    "openApp": "Open in AeroStator",
+    "ownTab": "This opens in AeroStator, in a tab of its own.",
+    "signedOut": "Sign in to AeroStator to see this page.",
+    "signIn": "Sign in"
+  },
   "refused": {
     "admin": "This needs an admin account — your account opens motors in Motors and tunes them in Configure.",
     "signIn": "Sign in to use this feature.",

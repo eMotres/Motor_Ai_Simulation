@@ -66,7 +66,8 @@ import AgentPendingPanel from './AgentPendingPanel';
   import { ProjectStatusBar, VariantStageBar } from '../StageBar';
   import { useProjectActivity } from '../useProjectActivity';
   import { isRecommended } from '../projectFlags';
-  import { openProjectMotor } from '../../../lib/openProjectMotor';
+  import { openProjectMotor, openProjectMotorByRef } from '../../../lib/openProjectMotor';
+  import { isFramed, showFramedAddress } from '../../../lib/framed';
   import { headerFlags, latestAndRecommended, motorColor, orderByGroup, variantKey } from '../motorGroups';
   import HistoryIcon from '@mui/icons-material/History';
   import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
@@ -179,6 +180,7 @@ export default function DevelopmentPage() {
   useEffect(() => {
     const open = () => { try { sessionStorage.removeItem('development.newProject'); } catch { /* storage blocked */ } setCreateOpen(true); };
     try { if (sessionStorage.getItem('development.newProject')) open(); } catch { /* storage blocked */ }
+    if (isFramed()) return;                                   // the frame shows one project; a new one starts in a tab of its own
     window.addEventListener('development:new-project', open);
     return () => window.removeEventListener('development:new-project', open);
   }, []);
@@ -367,6 +369,11 @@ export default function DevelopmentPage() {
     if (selected) writeView(developmentViewScope(identity), { project: selected.id, view, step, stepId: sections[step]?.id });
     else clearView(developmentViewScope(identity));
   }, [user?.email, selected?.id, view, step, pendingView]);
+  // in the chat's frame the address follows the project and its view: a reload comes back here
+  const shown = (useUIStore((s) => s.activeTab) as string) === 'development';
+  useEffect(() => {
+    if (shown && selected && !linkTarget.current) showFramedAddress(appLinkPath({ kind: 'project', id: selected.id, view }));
+  }, [shown, selected?.id, view]);
   // A link to a project (/projects/<id>[/<view>][?die=&config=], e.g. from an activity e-mail): open that project once, on the view
   // the link names.  Read from the address bar once at mount; the link then leaves the bar (a reload goes back to the remembered view).
   const linkTarget = useRef<Extract<AppLink, { kind: 'project' }> | null>(null);
@@ -401,7 +408,7 @@ export default function DevelopmentPage() {
     if (user?.email) viewRestoredFor.current = user.email;       // the link wins over the remembered project
     try { sessionStorage.setItem('development.openProject', link.id); } catch { /* the event below still carries the id */ }
     window.dispatchEvent(new CustomEvent(projectOpenEvent, { detail: { projectId: link.id } }));
-    try { if (appLinkPath(link) === window.location.pathname + window.location.search) window.history.replaceState(window.history.state, '', '/'); } catch { /* no history */ }
+    try { if (!isFramed() && appLinkPath(link) === window.location.pathname + window.location.search) window.history.replaceState(window.history.state, '', '/'); } catch { /* no history */ }
   }, []);
   useEffect(() => {
     const openProject = async (projectId: string | null | undefined): Promise<boolean> => {
@@ -664,9 +671,13 @@ export default function DevelopmentPage() {
     const link = linkTarget.current;
     if (!link || !selected || !spec || selected.id !== link.id) return;
     linkTarget.current = null;
-    const wanted: ViewTab = (link.view === 'notes' ? 'messages' : link.view) ?? (link.die ? 'motors' : 'specification');   // an old link to the Internal notes tab opens Messages
+    const wanted: ViewTab = (link.view === 'notes' ? 'messages' : link.view === 'configure' ? 'motors' : link.view) ?? (link.die ? 'motors' : 'specification');   // an old link to the Internal notes tab opens Messages
     const next: ViewTab = wanted;
     if (next === 'specification') setView('specification'); else void openTab(next);
+    // .../configure?die=&config=: that motor of the project in Configure, over the project's Motors view
+    if (link.view === 'configure' && link.die && link.config) {
+      openProjectMotorByRef({ id: selected.id, title: selected.title }, { die: link.die, config: link.config }).catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)));
+    }
   }, [selected, spec, canManageGlobally]);
   const changeShowAllVersions = (value: boolean) => {
     setShowAllVersions(value);
@@ -796,7 +807,7 @@ export default function DevelopmentPage() {
   const backToList = async () => { try { await flushSave(); setSelected(null); setSpec(null); setPendingProjectStatus(null); void refreshProjects(); } catch { setError(tr('saveFailedShort')); } };
   // the phone's / browser's Back closes the open project instead of leaving the app (lib/historyLevels); only while this tab is shown
   const tabShown = (useUIStore((s) => s.activeTab) as string) === 'development';
-  useHistoryLevel(!!selected && tabShown, () => { void backToList(); });
+  useHistoryLevel(!!selected && tabShown && !isFramed(), () => { void backToList(); });
   // Keep the normal-help locator current on every project subtab. The backend
   // validates membership before attaching any project guide text.
   useEffect(() => {
@@ -809,6 +820,7 @@ export default function DevelopmentPage() {
     return () => setAssistantProject(null);
   }, [tabShown, selected?.id, setAssistantProject]);
   if (loading) return <Box sx={{ p: 3, display: 'flex', gap: 1, alignItems: 'center' }}><CircularProgress size={18} /><Typography>{tr('loading')}</Typography></Box>;
+  if (!selected && isFramed()) return <Box sx={{ p: 2.5 }}>{error ? <Alert severity="error">{error}</Alert> : <CircularProgress size={18} />}</Box>;
   if (!selected) return <Box sx={{ p: 2.5, overflowY: 'auto', height: '100%' }}>
     <HeaderRight tab="development">{staffLists && <DisplayStateFilter value={displayFilter} onChange={setDisplayFilter} counts={filterCounts(projects, projectState, projectWoke)} />}{!staffLists && projects.some((p) => p.status === 'closed') && <FormControlLabel sx={{ mr: 0.5 }} control={<Checkbox size="small" data-testid="projects-show-closed" checked={showClosed} onChange={(e) => setShowClosed(e.target.checked)} />} label={<Typography sx={{ fontSize: 12 }}>{tr('showClosed')}</Typography>} />}<HelpTip title={tr('titleTip')} /><ViewModeToggle mode={viewMode} onChange={setViewMode} /><Button size="small" startIcon={<AddIcon />} onClick={() => setCreateOpen(true)}>{tr('newProject')}</Button></HeaderRight>
     {error && <Alert severity="error" sx={{ mb: 1 }}>{error}</Alert>}
@@ -833,7 +845,7 @@ export default function DevelopmentPage() {
     <HeaderTabs tab="development">
       {/* the ONE way back to the project list (owner 2026-11-18: "leave one"): in the fixed header row, so it never scrolls away */}
       <Box sx={{ display: 'flex', alignItems: 'center', minWidth: 0 }}>
-      <BackToListButton testId="project-back" label={tr('back')} tip={tr('backTip')} onClick={() => void backToList()} />
+      {!isFramed() && <BackToListButton testId="project-back" label={tr('back')} tip={tr('backTip')} onClick={() => void backToList()} />}
       <Box sx={{ minWidth: 0, flex: 1 }}>
       <SubTabs value={view} onChange={(v) => void openTab(v)} ariaLabel={selected.title} items={[
         { id: 'specification', label: tr('tabs.specification') },

@@ -6,6 +6,7 @@
  *   - anybody signed in, or a backend that does not enforce auth (the local dev server)
  *     -> `App`, the whole workspace, as a LAZY chunk;
  *   - /embed/project/<id> -> the read-only project page for the chat's frame, signed in or not;
+ *   - inside the chat's frame (lib/framed) -> the same workspace on the addresses the frame has, else one sentence with a link;
  *   - /agent-consent, /preferences and the legal texts (/terms, /privacy, /platform-agreement) -> their own small pages, also lazy.
  *
  * Why: the workspace pulls three.js, recharts, the flow editor, the FEM viewers and the
@@ -25,6 +26,8 @@ import { watchChunkImport } from './lib/chunkReload';
 import { resolveSchemasRoute } from './lib/schemasRoute';
 import { parseAppLink } from './lib/appLink';
 import { embedProjectId, isEmbedPath } from './lib/embedPage';
+import { framedAddress, isFramed } from './lib/framed';
+import { FramedPage, useFramedSession } from './components/common/FramedShell';
 import AgreementHost from './components/agreement/AgreementHost';
 import TermsUpdateLine from './components/auth/TermsUpdateLine';
 
@@ -58,10 +61,15 @@ const Root: React.FC = () => {
     const l = parseAppLink(window.location.pathname, window.location.search);
     return l && l.kind === 'production' ? { die: l.die, config: l.config } : null;   // any tab of a production passes the door
   });
+  // Inside the chat's frame: decided ONCE, like the entry link (the pages rewrite the address later)
+  const [framed] = React.useState(isFramed);
+  const [frameClosed] = React.useState(() => isFramed() && !isEmbedPath(window.location.pathname) && !framedAddress(window.location.pathname, window.location.search));
+  useFramedSession(framed && !isEmbedPath(path), user?.email);
   useEffect(() => {
     const route = resolveSchemasRoute(window.location.href);
     if (route.redirected) window.history.replaceState(null, '', route.href);
   }, []);
+  if (frameClosed) return <FramedPage kind="closed" />;
   // OAuth consent for MCP connectors (docs/MCP_2026-09-28.md) and the communication
   // preferences (mailed link, account menu) are pages of their own.
   if (path === '/agent-consent') return <Suspense fallback={<Loading />}><OAuthConsent /></Suspense>;
@@ -70,7 +78,7 @@ const Root: React.FC = () => {
   if (legalKind) return <Suspense fallback={<Loading />}><LegalPage kind={legalKind} /></Suspense>;
   if (/^(?:\/zh-cn)?\/motor-names\/?$/i.test(path)) return <Suspense fallback={<Loading />}><MotorNamesPage /></Suspense>;
   if (isEmbedPath(path)) return <Suspense fallback={<Loading />}><ProjectEmbed projectId={embedProjectId(path)} /></Suspense>;
-  if (showsLandingShell(!!user, resolved, enforced)) return <LandingShell />;
+  if (showsLandingShell(!!user, resolved, enforced)) return framed ? <FramedPage kind="signedOut" /> : <LandingShell />;
   // A link to a production page or one of its tabs (owner 2026-10-19, 2026-10-26): the link grants nothing, the server decides (a stranger gets a
   // one-line "request access" page with no names).  A signed-out visitor got the landing above, with the sign-in dialog open.
   const shareLink = user ? entryLink : null;
@@ -78,12 +86,12 @@ const Root: React.FC = () => {
     return (
       <Suspense fallback={<Loading />}>
         <ShareLinkEntry link={shareLink}><Suspense fallback={<Loading />}><App /></Suspense></ShareLinkEntry>
-        <AgreementHost />
-        <TermsUpdateLine />
+        {!framed && <AgreementHost />}
+        {!framed && <TermsUpdateLine />}
       </Suspense>
     );
   }
-  return <><Suspense fallback={<Loading />}><App /></Suspense><AgreementHost /><TermsUpdateLine /></>;
+  return <><Suspense fallback={<Loading />}><App /></Suspense>{!framed && <><AgreementHost /><TermsUpdateLine /></>}</>;
 };
 
 export default Root;

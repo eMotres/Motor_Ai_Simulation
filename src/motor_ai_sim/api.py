@@ -588,6 +588,8 @@ app.add_middleware(_NotRecordedMiddleware)
 # Which take a request works in (X-Take-Id -> a ContextVar): the holder's working layer (owner 2026-11-30).
 from motor_ai_sim.takes import TakeContextMiddleware as _TakeContextMiddleware
 app.add_middleware(_TakeContextMiddleware)
+# A Host that is no plain host name is answered with 400 before anything else reads the request.  Keep this one last = outermost.
+_safe_paths.install_host_guard(app)
 
 
 # (There is no FEM worker pool to warm any more.  It existed to hide the

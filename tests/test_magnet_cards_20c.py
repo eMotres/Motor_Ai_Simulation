@@ -113,6 +113,18 @@ def test_a_former_name_resolves_under_its_own_name_with_its_grade():
         M.get_material("magnet", "F52SH_100C")                  # never a card: not invented
 
 
+@pytest.mark.parametrize("name,grade", [("F45SH_150C", "F45SH"), ("F52SH_150C", "F52SH")])
+def test_a_former_150c_name_of_a_stored_motor_resolves_to_its_grade(name, grade):
+    """Stored motors still name these 150 °C cards.  Without an entry a run of
+    such a motor stops with an unknown material as soon as the library holds
+    only the 20 °C cards."""
+    assert M.legacy_magnet(name) == (grade, 150.0)
+    hot = M.get_magnet(name)
+    assert hot.grade_card == grade and hot.temperature_c == 150.0
+    ref = M.get_magnet(grade).at_temperature(150.0)
+    assert (hot.Br, hot.Hc, hot.h_knee) == (ref.Br, ref.Hc, ref.h_knee)
+
+
 def test_derived_cards_keep_the_solver_conventions_over_the_service_range():
     for g in ("N52UH", "N45EH", "F45SH", "F52SH"):
         card = M.get_magnet(g)

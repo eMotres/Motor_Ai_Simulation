@@ -75,7 +75,7 @@ def test_the_door_lets_only_direct_loopback_deploy_calls_through():
     from motor_ai_sim.auth import _deploy_loopback
 
     def req(path, host, headers=None):
-        return SimpleNamespace(url=SimpleNamespace(path=path), client=SimpleNamespace(host=host), headers=headers or {})
+        return SimpleNamespace(scope={"path": path}, client=SimpleNamespace(host=host), headers=headers or {})
     assert _deploy_loopback(req("/api/admin/live", "127.0.0.1"))
     assert _deploy_loopback(req("/api/admin/notice", "::1"))
     assert not _deploy_loopback(req("/api/admin/live", "172.18.0.5"))

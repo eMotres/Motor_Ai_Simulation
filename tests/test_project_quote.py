@@ -428,16 +428,22 @@ def _invite(client, email, role="customer", who="owner", **extra):
 
 
 @pytest.mark.parametrize("who", ("owner", "owner2", "admin"))
-def test_an_ordinary_owner_gets_every_member_and_pending_invite_with_the_flag(client, who):
+def test_an_ordinary_owner_gets_every_member_and_pending_invite_with_the_flag(client, who, monkeypatch):
     """The summary of an ordinary (non-staff) owner holds only his own member record; the switches need the whole list."""
+    monkeypatch.setattr(access, "_staff_account", lambda email: email == "admin@example.test")
     assert _invite(client, "later@example.test", "engineer", sees_prices=True).status_code == 200
     assert _switch(client, "viewer@example.test", True).status_code == 200
-    rows = {r["email"]: r for r in _switches(client, who)}
+    listed = _switches(client, who)
+    rows = {r["email"]: r for r in listed}
     assert set(rows) == {"customer@example.test", "eng@example.test", "viewer@example.test", "owner2@example.test", "later@example.test"}
     assert rows["customer@example.test"]["sees_prices"] is True and rows["owner2@example.test"]["sees_prices"] is True
     assert rows["eng@example.test"]["sees_prices"] is False and rows["viewer@example.test"]["sees_prices"] is True
-    assert (rows["later@example.test"]["pending"], rows["later@example.test"]["role"], rows["later@example.test"]["sees_prices"]) == (True, "engineer", True)
-    assert all(set(r) == {"email", "role", "pending", "sees_prices"} for r in rows.values())
+    assert (rows["later@example.test"]["role"], rows["later@example.test"]["sees_prices"]) == ("engineer", True)
+    assert all(set(r) - {"pending"} == {"email", "role", "sees_prices"} for r in rows.values())
+    if who == "admin":
+        assert [r["email"] for r in listed if r["pending"]] == ["later@example.test"]
+    else:                                 # one list: neither a mark nor the order tells an invite from a member
+        assert not any("pending" in r for r in listed) and [r["email"] for r in listed] == sorted(rows)
     if who != "admin":
         mine = client.get("/api/projects/alpha", headers=_h(who)).json()
         assert [m["email"] for m in mine["members"]] == [f"{'customer' if who == 'owner' else 'owner2'}@example.test"]

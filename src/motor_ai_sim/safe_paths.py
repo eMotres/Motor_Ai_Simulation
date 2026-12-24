@@ -20,6 +20,9 @@ Three layers of defence, each independently sufficient for the case it covers:
 3. :func:`safe_join` — resolve-then-contain: the joined path, with symlinks
    resolved, must stay inside the base (also resolved).  A symlink planted in a
    workspace that points at another workspace fails here.
+
+Two rules for the request itself: a check decides on :func:`request_path`, the path the router reads, and
+:class:`HostGuardMiddleware` answers 400 to a ``Host`` that is no plain host name.
 """
 from __future__ import annotations
 
@@ -155,6 +158,47 @@ def request_problem(raw_path: str, query: str) -> Optional[str]:
     return _path_problem(raw_path) or _query_problem(query)
 
 
+#: A host name or an address, with or without a port.  "_": the names of containers and of an nginx upstream.
+_HOST_RE = re.compile(rb"(?:[A-Za-z0-9._-]{1,253}|\[[0-9A-Fa-f:.]{2,45}\])(?::[0-9]{1,5})?")
+
+
+def request_path(request) -> str:
+    """The path of a request as the router reads it: what an access check decides on."""
+    return str(request.scope.get("path") or "")
+
+
+def host_problem(headers: Iterable[Tuple[bytes, bytes]]) -> Optional[str]:
+    """Why the ``Host`` of a request is refused, or None.  A request without one (HTTP/1.0, a call inside the process) passes."""
+    hosts = [v for k, v in headers if k.lower() == b"host"]
+    if len(hosts) > 1 or any(not _HOST_RE.fullmatch(v) for v in hosts):
+        return "Host is not a plain host name"
+    return None
+
+
+async def _reject(scope, send, why: str) -> None:
+    import json
+    log.warning("safe_paths: refused %s %s (%s)", scope.get("method"), str(scope.get("path") or "")[:200], why)
+    body = json.dumps({"detail": f"rejected: {why}"}).encode("utf-8")
+    await send({"type": "http.response.start", "status": 400,
+                "headers": [(b"content-type", b"application/json"),
+                            (b"content-length", str(len(body)).encode())]})
+    await send({"type": "http.response.body", "body": body})
+
+
+class HostGuardMiddleware:
+    """Pure ASGI: 400 for a ``Host`` that is no plain host name, whatever the path."""
+
+    def __init__(self, app) -> None:
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        why = host_problem(scope.get("headers") or ()) if scope.get("type") == "http" else None
+        if why is None:
+            await self.app(scope, receive, send)
+        else:
+            await _reject(scope, send, why)
+
+
 class TraversalGuardMiddleware:
     """Pure ASGI: 400 for a traversal-shaped /api request, before routing."""
 
@@ -172,7 +216,7 @@ class TraversalGuardMiddleware:
         except Exception:                                   # noqa: BLE001
             raw_path = str(scope.get("path") or "")
         raw_path = raw_path.split("?", 1)[0]
-        if not raw_path.startswith("/api"):
+        if not raw_path.startswith("/api") and not str(scope.get("path") or "").startswith("/api"):
             await self.app(scope, receive, send)
             return
         try:
@@ -183,17 +227,15 @@ class TraversalGuardMiddleware:
         if why is None:
             await self.app(scope, receive, send)
             return
-        log.warning("safe_paths: refused %s %s (%s)", scope.get("method"),
-                    raw_path[:200], why)
-        import json
-        body = json.dumps({"detail": f"rejected: {why}"}).encode("utf-8")
-        await send({"type": "http.response.start", "status": 400,
-                    "headers": [(b"content-type", b"application/json"),
-                                (b"content-length", str(len(body)).encode())]})
-        await send({"type": "http.response.body", "body": body})
+        await _reject(scope, send, why)
 
 
 def install(app) -> None:
     """Add the guard.  Call it LAST among the request middlewares (outermost
     of the app's own) so nothing downstream sees a traversal request."""
     app.add_middleware(TraversalGuardMiddleware)
+
+
+def install_host_guard(app) -> None:
+    """Add the check of the ``Host``.  Call it after every other middleware: outermost, before the MCP gate too."""
+    app.add_middleware(HostGuardMiddleware)

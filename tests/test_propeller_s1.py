@@ -912,6 +912,19 @@ def test_exporter_loss_group_never_turns_missing_into_zero():
     assert ex.loss_group({"groups_W": {"P_fe_stator_W": 0.0}}, ("P_fe_stator_W",), ()) == 0.0
 
 
+def test_exporter_counts_the_loop_loss_of_a_delta_once():
+    """The passport's AC copper is the whole copper loss minus its DC part, so the loop
+    loss (reported beside it as P_cu_circulating_W) is already in it."""
+    from motor_ai_sim.passport_v1 import jobs as J
+    d = {"P_cu_W": [130.0, 130.0], "P_cu_dc_W": 90.0, "P_cu_circulating_W": 28.0,
+         "P_fe_W": [50.0, 50.0], "P_mag_eddy_W": [5.0, 5.0]}
+    ex, r = _exporter(), J.scalars(d)
+    assert r["P_loss_total_W"] == pytest.approx(185.0)
+    groups = {g: ex.loss_group({"groups_W": r}, *ex.LOSS_TERMS[g]) for g in ("cu_ac", "rotor_eddy")}
+    assert groups["cu_ac"] == pytest.approx(40.0)
+    assert r["P_cu_dc_W"] + groups["cu_ac"] + r["P_fe_W"] + groups["rotor_eddy"] == pytest.approx(r["P_loss_total_W"])
+
+
 def test_thermal_domain_fit_validated_extrapolated():
     cal = {"housing_film_factor": 1.0, "fit_domain": {"air_speed_ms": [6.0, 10.0]},
            "validation_domain": {"air_speed_ms": [12.0, 12.0]}}

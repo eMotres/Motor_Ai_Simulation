@@ -5,6 +5,8 @@
 // Configure.  Configure decides how to display it: the full passport when the motor has one, the POINTS-LIMITED view of the
 // stored computed points when it has none (components/compare/CompareTab, modules/development/pointsLimited).  The project
 // is remembered so the Motors tab highlights its motors (stores/projectFocusStore).
+import { appLinkPath } from './appLink';
+import { showFramedAddress } from './framed';
 import { applyCatalogDuty } from './catalogDutyApply';
 import { canWriteServer } from './localAuth';
 import { useProjectFocusStore } from '../stores/projectFocusStore';
@@ -22,7 +24,10 @@ export async function openProjectMotor(project: { id: string; title?: string | n
   if (!duty) throw new Error('no duty to load');
   const known = useProjectFocusStore.getState().focus;
   useProjectFocusStore.getState().set({ id: project.id, title: project.title ?? (known?.id === project.id ? known.title : null) });
-  await applyCatalogDuty(motor.die, motor.config, duty, canWriteServer(), () => useUIStore.getState().setActiveTab('compare' as never));
+  await applyCatalogDuty(motor.die, motor.config, duty, canWriteServer(), () => {
+    useUIStore.getState().setActiveTab('compare' as never);
+    showFramedAddress(appLinkPath({ kind: 'project', id: project.id, view: 'configure', die: motor.die, config: motor.config }));
+  });
   return duty;
 }
 

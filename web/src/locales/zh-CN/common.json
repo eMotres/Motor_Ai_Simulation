@@ -303,6 +303,13 @@
   "notices": "公告",
   "none": "无。",
   "markRead": "标为已读",
+  "framed": {
+    "back": "返回项目",
+    "openApp": "在 AeroStator 中打开",
+    "ownTab": "此内容将在 AeroStator 的单独标签页中打开。",
+    "signedOut": "请登录 AeroStator 以查看此页面。",
+    "signIn": "登录"
+  },
   "refused": {
     "admin": "此操作需要管理员账号——您的账号可在“电机”中打开电机，并在“配置”中调整。",
     "signIn": "请登录后使用此功能。",

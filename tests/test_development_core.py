@@ -381,7 +381,8 @@ def test_admin_member_remove_rolls_back_on_membership_index_failure(project_root
     response = TestClient(app, raise_server_exceptions=False).delete(
         "/api/admin/projects/alpha/members?email=customer%40example.test")
     assert response.status_code == 500
-    assert store.get_project("alpha") == before_project
+    # put back against the current document, not from a snapshot: only the time of the change is new
+    assert {**store.get_project("alpha"), "updated_at": before_project["updated_at"]} == before_project
     assert store.load_membership_index() == before_index
     audit = project_root / "alpha" / "audit.jsonl"
     assert not audit.exists()
@@ -568,7 +569,7 @@ def test_a_project_owner_gets_one_answer_whether_the_address_has_an_account_or_n
     assert [m["email"] for m in project["pending_invites"]] == ["nobody@example.test"]
 
 
-def test_a_project_owner_reads_no_account_list_from_the_project(project_root, monkeypatch):
+def test_a_project_owner_reads_the_same_about_an_address_with_and_without_an_account(project_root, monkeypatch):
     invite = _invite_as(project_root, monkeypatch, "user")
     assert invite("known@example.test").status_code == 200
     assert invite("nobody@example.test").status_code == 200
@@ -579,7 +580,10 @@ def test_a_project_owner_reads_no_account_list_from_the_project(project_root, mo
     app = FastAPI(); app.include_router(router)
     view = TestClient(app).get("/api/projects/alpha", headers={"Authorization": "Bearer dev"})
     assert view.status_code == 200
-    assert "known@example.test" not in view.text and "nobody@example.test" not in view.text
+    rows = {m["email"]: m for m in view.json()["member_switches"]}      # the price switches (owner 2026-11-22) name everybody invited
+    assert rows["known@example.test"] == {**rows["nobody@example.test"], "email": "known@example.test"}
+    rest = json.dumps({k: v for k, v in view.json().items() if k != "member_switches"})
+    assert "known@example.test" not in rest and "nobody@example.test" not in rest
     assert view.json()["can_edit"] is True                                 # still the project's owner
 
 

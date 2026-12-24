@@ -1,6 +1,7 @@
 """New customer path (owner 2026-11-05): the Platform Agreement reaches a customer before the project starts and before the specification goes
 to MOTRES, because MOTRES runs the simulations for now and the gate at a job start alone would never reach them.  One internal mail tells staff
-about a new customer project and a submitted specification.  Everything runs on tmp_path; no mail leaves."""
+about a new customer project and a submitted specification; the owner's own mails about the same events have their tests in
+test_owner_decision_mail and the owner queue.  Everything runs on tmp_path; no mail leaves."""
 from __future__ import annotations
 
 import pytest
@@ -19,10 +20,17 @@ STAFF = {"email": "eng@motres-staff.test", "role": "engineer"}
 @pytest.fixture()
 def path(env, tmp_path, monkeypatch):  # noqa: F811
     monkeypatch.setenv("MOTRES_PROJECTS_ROOT", str(tmp_path / "projects"))
-    mails: list = []
-    monkeypatch.setattr(E, "send", lambda to, subject, body, **kw: mails.append((to, subject, body)) or True)
+    mails: list = []                         # the staff mail
+    every: list = []                         # whatever is sent, the staff mail included
+
+    def send(to, subject, body, **kw):
+        every.append(subject)
+        if kw.get("kind") == "project-admin":
+            mails.append((to, subject, body))
+        return True
+    monkeypatch.setattr(E, "send", send)
     monkeypatch.setattr(nda, "admin_address", lambda: "owner@motres-staff.test")
-    return {"env": env, "mails": mails}
+    return {"env": env, "mails": mails, "every": every}
 
 
 def _accept(path):
@@ -43,7 +51,7 @@ def test_without_the_agreement_a_customer_cannot_open_a_project(path, monkeypatc
     with pytest.raises(HTTPException) as e:
         _project()
     assert e.value.status_code == 428 and e.value.detail["code"] == "agreement_required" and e.value.detail["at"] == "simulation"
-    assert store.list_projects() == [] and path["mails"] == []
+    assert store.list_projects() == [] and path["every"] == []
 
 
 def test_with_the_agreement_the_project_opens_and_staff_get_one_mail(path, monkeypatch):
@@ -76,10 +84,11 @@ def test_submit_is_gated_too_and_tells_staff(path, monkeypatch):
     project = _project()                     # opened while the switch was off: an older project of the customer
     _fill(project["id"])
     path["mails"].clear()
+    path["every"].clear()
     monkeypatch.setenv(FLAG, "1")
     with pytest.raises(HTTPException) as e:
         routes.submit_spec_for(USER, project["id"], 1)
-    assert e.value.status_code == 428 and path["mails"] == []
+    assert e.value.status_code == 428 and path["every"] == []
     _accept(path)
     done = routes.submit_spec_for(USER, project["id"], 1)
     assert done["version"]["version"] == 1
@@ -89,7 +98,7 @@ def test_submit_is_gated_too_and_tells_staff(path, monkeypatch):
 
 def test_staff_are_not_gated_and_send_no_mail(path, monkeypatch):
     monkeypatch.setenv(FLAG, "1")
-    assert _project(STAFF)["id"] and path["mails"] == []
+    assert _project(STAFF)["id"] and path["every"] == []
 
 
 def test_switch_off_means_no_gate(path, monkeypatch):
@@ -147,10 +156,10 @@ def test_submitting_the_same_specification_twice_makes_no_second_version_and_no_
     path["mails"].clear()
     first = routes.submit_spec_for(USER, pid, 1)
     assert first["version"]["version"] == 1 and "unchanged" not in first and len(path["mails"]) == 1
-    wrapper = store.load_json(pid, "draft.json", None)
+    wrapper, sent = store.load_json(pid, "draft.json", None), len(path["every"])
     again = routes.submit_spec_for(USER, pid, wrapper["revision"])
     assert again["unchanged"] is True and again["version"]["version"] == 1
-    assert len(path["mails"]) == 1                                                       # staff are not told twice
+    assert len(path["mails"]) == 1 and len(path["every"]) == sent                        # staff and the owner are not told twice
     assert [v["version"] for v in routes._versions(pid)] == [1]
     state = routes._submitted_state(pid, store.load_json(pid, "draft.json", None))
     assert state["version"] == 1 and state["unchanged"] is True and state["submitted_at"]

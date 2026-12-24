@@ -23,6 +23,7 @@ import json
 import os
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Body, Depends, Header, HTTPException, Request
 from fastapi.responses import PlainTextResponse
@@ -71,9 +72,19 @@ def _refused(e: CN.Refused):
     raise HTTPException(status_code=e.status, detail=e.detail)
 
 
+#: a development machine: there the address of the request itself is the right one
+_LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1", "testserver")
+
+
 def _base_url(request: Request) -> str:
-    return (os.environ.get("PUBLIC_API_URL", "").strip()
-            or str(request.base_url)).rstrip("/")
+    """The address a node is told to call: the setting, else the public https address of this region."""
+    fixed = os.environ.get("PUBLIC_API_URL", "").strip().rstrip("/")
+    if fixed:
+        return fixed
+    if urlsplit("//" + (request.headers.get("host") or "")).hostname in _LOCAL_HOSTS:
+        return str(request.base_url).rstrip("/")
+    from motor_ai_sim.regions import config as RC
+    return RC.base_url(RC.local_region())
 
 
 def install_commands(base: str, token: str) -> Dict[str, str]:

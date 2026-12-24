@@ -55,6 +55,8 @@ import { useUnreadCounts, useUnreadPolling } from './lib/useUnreadMessages';
 import { syncMeshConfigFromServer } from './lib/meshConfigSync';
 import CompareTab from './components/compare/CompareTab';
 import UpdateBanner from './components/common/UpdateBanner';
+import { FRAMED_HOME_TAB, framedTabAllowed, isFramed } from './lib/framed';
+import { FramedBar, FramedNotice, FramedWaiting } from './components/common/FramedShell';
 import { ensureActiveMotor } from './components/common/motorSettings';
 import { useModulePanels } from './modules/moduleTabs';
 import { useTranslation } from 'react-i18next';
@@ -269,6 +271,8 @@ function App() {
   useEffect(() => { saveThemeMode(themeMode); }, [themeMode]);
   const appTheme = useMemo(() => buildAppTheme(themeMode), [themeMode]);
   const { activeTab, setActiveTab } = useUIStore();
+  // inside the chat's frame (lib/framed): the pages of FRAMED_TABS only, without the header and the menu around them
+  const [framed] = useState(isFramed);
   // tabs opened in this page session ('visited' keep-mounted tabs stay mounted after their first visit)
   const [visitedTabs, setVisitedTabs] = useState<ReadonlySet<string>>(() => new Set([activeTab]));
   useEffect(() => { setVisitedTabs((s) => (s.has(activeTab) ? s : new Set(s).add(activeTab))); }, [activeTab]);
@@ -538,10 +542,10 @@ function App() {
     // The working-motor auto-save exists for the Geometry tab's edits; a
     // standard account has no such tab and nothing to auto-save, so it is not
     // given a write it would never use.
-    if (!authResolved || standardUser) return;
+    if (!authResolved || standardUser || framed) return;
     const t = setTimeout(() => { ensureActiveMotor(); }, 1200);
     return () => clearTimeout(t);
-  }, [authPending, signedIn, authResolved, standardUser]);
+  }, [authPending, signedIn, authResolved, standardUser, framed]);
 
   // The Simulation panel is kept mounted but hidden via display:none while
   // another tab is active.  recharts' ResponsiveContainer measures 0×0 inside
@@ -557,7 +561,7 @@ function App() {
   // Not before /api/me has answered: the role is unknown until then, and a
   // provisional "anonymous" must not throw an admin off the tab he reloaded on.
   useEffect(() => {
-    if (!authResolved) return;
+    if (!authResolved || framed) return;                       // the frame's own list decides there (setActiveTab in stores/uiStore)
     if (activeTab === 'admin' && !isAdmin) { setActiveTab('motors'); return; }
     // Anonymous visitors get the catalog only — Configure + FEM require sign-in.
     if (!signedIn && activeTab !== 'motors') { setActiveTab('motors'); return; }
@@ -570,20 +574,20 @@ function App() {
     if (standardUser && !tabAllowed(activeTab, true) && !extraOk) {
       setActiveTab(landingTabForUser(hasOwnConfigureChoice(user?.email) || !!defaultMotor));
     }
-  }, [activeTab, isAdmin, standardUser, signedIn, authResolved, defaultMotor, setActiveTab, producer, designerAllowed, developmentAllowed]);
+  }, [activeTab, isAdmin, standardUser, signedIn, authResolved, defaultMotor, setActiveTab, producer, designerAllowed, developmentAllowed, framed]);
 
   // A standard account's first screen: Configure when it already has something
   // selected (his own last choice or the default motor an admin set), else the
   // Motors list.  Once per sign-in; never moves him afterwards.
   const landedRef = useRef(false);
   useEffect(() => {
-    if (!authResolved || !signedIn || !standardUser || landedRef.current) return;
+    if (!authResolved || !signedIn || !standardUser || framed || landedRef.current) return;
     landedRef.current = true;
     if (deepLinkApplied.current || deepLink.current) return;      // a link to a page names the first screen
     // a motor card on the landing page ("Open in Configure") counts as a choice made there
     const fromLanding = consumeOpenInConfigure();
     setActiveTab(landingTabForUser(hasOwnConfigureChoice(user?.email) || !!defaultMotor || fromLanding));
-  }, [authResolved, signedIn, standardUser, defaultMotor, setActiveTab]);
+  }, [authResolved, signedIn, standardUser, defaultMotor, setActiveTab, framed]);
 
   // ── Tab registry — the bar AND the content are GENERATED from this list.
   // Module-backed tabs take their title + order from the /api/modules manifests
@@ -736,13 +740,14 @@ function App() {
       order: (t.panelId ? panels[t.panelId]?.order : undefined) ?? t.order,
     }))
     .filter((t) => gateOpen(t.gate, { signedIn, fullUI, isAdmin, canSolve, producer, designer: designerAllowed, development: developmentAllowed }))
+    .filter((t) => !framed || framedTabAllowed(t.id))
     .sort((a, b) => a.order - b.order);
   // A tab this account no longer has (a remembered "3D model" tab of an engineer: the model lives in Geometry > Full for the simulation
   // UI, owner 2026-10-15) lands on the first tab it has - never on an empty body.
   useEffect(() => {
-    if (!authResolved || !signedIn || tabs.length === 0) return;
+    if (!authResolved || !signedIn || framed || tabs.length === 0) return;
     if (!tabs.some((x) => x.id === activeTab)) setActiveTab((fullUI ? 'geometry' : 'motors') as never);
-  }, [authResolved, signedIn, fullUI, activeTab, tabs.length]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [authResolved, signedIn, fullUI, activeTab, tabs.length, framed]); // eslint-disable-line react-hooks/exhaustive-deps
   // The bar: Electromagnetic / Thermal / Mechanical collapse into ONE "Simulations"
   // dropdown (owner 2026-10-13).  Every panel keeps its own tab id, gate and mount
   // rule above; only the bar is drawn differently (lib/simulationsMenu).
@@ -762,7 +767,7 @@ function App() {
       <Box sx={{ display: 'flex', flexDirection: 'column', height: '100vh', '@supports (height: 100dvh)': { height: '100dvh' }, overflow: 'hidden' }}>
 
         {/* ── AppBar ── */}
-        <AppBar
+        {framed ? <FramedBar onBack={activeTab === 'compare' ? () => setActiveTab(FRAMED_HOME_TAB as never) : undefined} /> : <AppBar
           position="static"
           elevation={0}
           sx={{ backgroundColor: 'background.paper', borderBottom: '1px solid', borderColor: 'divider', flexShrink: 0 }}
@@ -810,7 +815,7 @@ function App() {
               </IconButton>
             </Tooltip>
           </Toolbar>
-        </AppBar>
+        </AppBar>}
 
         {/* ── THE FRONT DOOR ──────────────────────────────────────────────
             A visitor who is not signed in on a backend that ENFORCES auth used
@@ -829,7 +834,7 @@ function App() {
         {authPending ? null : !signedIn ? <Landing /> : (
         <>
         {/* ── Full-width Navigation Tabs ── */}
-        <Box sx={{ bgcolor: 'background.paper', borderBottom: '1px solid', borderColor: 'divider', flexShrink: 0 }}>
+        {!framed && <Box sx={{ bgcolor: 'background.paper', borderBottom: '1px solid', borderColor: 'divider', flexShrink: 0 }}>
           <Tabs
             value={barValue(activeTab)}
             onChange={(_, v) => {
@@ -881,19 +886,18 @@ function App() {
                   ...(t.id === 'admin' ? { fontWeight: 700, color: '#fbbf24' } : {}) }} />
             ); })())}
           </Tabs>
-        </Box>
+        </Box>}
 
         {/* ── What is loaded: die / configuration / duty + save-back ── */}
-        <ActiveFamilyStrip />
+        {!framed && <ActiveFamilyStrip />}
         {/* "Take this motor": the question before a save into an existing catalogue motor (lib/takes) */}
-        <TakeDialogHost />
-        <TakeChip />
+        {!framed && <><TakeDialogHost /><TakeChip /></>}
         {/* The one question before another machine replaces this one (lib/loadGuard) */}
         <LoadGuardDialog />
         {/* A motor loading in the background (its tab is already open) / why it failed */}
         <FamilyLoadBanner />
         {/* Heavy FEM tabs: one line pointing a user / engineer at their own server (docs/BYO_COMPUTE.md) */}
-        {computeHintApplies(activeTab, enforced, isAdmin, role, canSolve) && <ComputeNodesHint />}
+        {!framed && computeHintApplies(activeTab, enforced, isAdmin, role, canSolve) && <ComputeNodesHint />}
 
         {/* ── The panel header row (owner 2026-10-30): the same row on EVERY tab - the panel's label, its sub-tabs
             (the Simulations members here; a panel's own sections come in through <HeaderTabs>) and its actions ── */}
@@ -912,6 +916,7 @@ function App() {
               mounted and are just display-toggled so the computed dashboard +
               field animation survive navigating away and back.  Each body has its
               own Suspense: a lazy tab still loading never blanks the others. */}
+          {framed && !tabs.some((t) => t.id === activeTab) && <FramedWaiting />}
           {tabs.map((t) => (
             t.keepMounted && (t.keepMounted === true || visitedTabs.has(t.id) || activeTab === t.id) ? (
               <Box key={t.id} sx={{ height: '100%', display: activeTab === t.id ? 'block' : 'none' }}>
@@ -927,9 +932,9 @@ function App() {
       <RefusedNotice />
       <ContextFollowNotice />
       <NotRecordedNotice />
-      <SupportWidget />
+      {framed ? <FramedNotice /> : <SupportWidget />}
       {/* Consent bar + GA4 (lib/analytics.ts): loads only after mount, idle and Accept; never for China */}
-      <AnalyticsConsent />
+      {!framed && <AnalyticsConsent />}
       {/* Working-time heartbeat: signed-in accounts only, tab id only (lib/activityBeat.ts) */}
       {user && <ActivityBeat />}
       {/* Publishes the per-user material override to the fetch interceptor (Stage 2b) */}

@@ -5,6 +5,7 @@
 // Scoped strictly to the backend API base, so Firebase SDK / third-party calls
 // are never touched. No-op when signed out (free endpoints stay anonymous).
 import { refusalReasonKey } from './accessUi';
+import { framedRefusal, isFramed, offerOwnTab } from './framed';
 import { sharedGet } from './sharedGet';
 import { handleAgreementRequired } from './platformAgreement';
 import { wrongRegionTarget } from './regionRedirect';
@@ -124,7 +125,8 @@ export async function noteApiAnswer(url: string, usedToken: string | null, statu
     }
     if (status === 421) {
       const target = wrongRegionTarget(421, body, window.location.href);
-      if (target) window.location.assign(target);
+      if (target && isFramed()) offerOwnTab();
+      else if (target) window.location.assign(target);
     }
   } catch { /* a notice must never break a request */ }
 }
@@ -143,6 +145,10 @@ export function installFetchAuth(): void {
         : input instanceof URL ? input.href
         : input instanceof Request ? input.url
         : String(input);
+      if (isApiUrl(url)) {
+        const refused = framedRefusal(init?.method ?? (input instanceof Request ? input.method : 'GET'), url);
+        if (refused) return refused;
+      }
       if (tokenGetter && isApiUrl(url)) {
         const token = await tokenGetter();
         const headers = new Headers(
@@ -255,13 +261,15 @@ export function installFetchAuth(): void {
     try {
       if (res.status === 421 && isApiUrl(String(res.url || url))) {
         const target = wrongRegionTarget(421, await res.clone().json().catch(() => null), window.location.href);
-        if (target) window.location.assign(target);
+        if (target && isFramed()) offerOwnTab();                     // the frame never leaves its address
+        else if (target) window.location.assign(target);
       }
     } catch { /* a redirect must never break a request */ }
     // A gated action (starting a development) answered 428 `agreement_required`: open the Platform Agreement dialog and, once
     // the company accepted, repeat the very same call (lib/platformAgreement.ts).  A Request object cannot be re-sent, so it is left alone.
     try {
-      if (res.status === 428 && !(input instanceof Request) && isApiUrl(String(res.url || url))) {
+      if (res.status === 428 && isFramed()) offerOwnTab();           // agreements are signed in a tab of their own
+      else if (res.status === 428 && !(input instanceof Request) && isApiUrl(String(res.url || url))) {
         return await handleAgreementRequired(res, () => sharedGet(orig, API, input as RequestInfo | URL, init));
       }
     } catch { /* the dialog must never break a request */ }

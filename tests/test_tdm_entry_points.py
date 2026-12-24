@@ -209,7 +209,7 @@ def test_the_optimizer_result_path_solves_the_fixture_with_tdm_for_real(monkeypa
     for bad, why in (({"steady_state": False, "steady_state_note": "demag NOT settled"},
                       "not a steady state"),
                      ({"qualified": False, "tdm_experimental": True}, "experimental")):
-        r = dict(out, cogging_sampling_purpose="cogging_quality",
+        r = dict(out, cogging_sampling_purpose="cogging_quality", n_steps_per_period_solved=108, gap_layers_per_side=2.0,
                  cogging_sampling_final_quality_sufficient=True, **bad)
         ok, reason = O._standard_quality({"ok": True, "res": r})
         assert not ok and why in reason, reason

@@ -1458,7 +1458,46 @@ def eval_hang_cap(median_s: float, expect_s: float, sampling_purpose: str) -> fl
     if sampling_purpose == _FINAL_PURPOSE:
         cap = min(_FINAL_CAP_MAX_S, max(cap, _FINAL_COST_FACTOR * max(4.0 * median_s, 3.0 * expect_s)))
     return cap
+
+
 _FINAL_OK_PURPOSES = ("cogging_quality", "standard")
+#: Owner rule 2026-11-17 for everything that is stored or shown as a RESULT (a search runs at 48 steps and one row).
+_FINAL_MIN_STEPS, _FINAL_MIN_ROWS = 96, 2.0
+
+
+def _final_resolution(steps: int, gap_layers, overrides: Optional[Dict[str, Any]] = None) -> tuple[int, float]:
+    """``(steps per electrical period, gap rows per side)`` a FINAL evaluation is ordered with: the Simulation preset's for this
+    machine (96 or more steps, nine per cogging cycle; two rows) and never fewer than the run itself used.
+
+    The finals kept the search's one row, and the solver raised their steps only to six per cogging cycle: 72 or 80 on a
+    12-slot / 14-pole or 24-slot / 28-pole machine.  At 72 steps the ripple under load reads up to 14 % low and the cogging up
+    to 19 % (steps-per-period study 2026-11-16); from 96 on the error is within 5 %."""
+    from motor_ai_sim import mesh_presets as _MP
+    geo = dict(get_config().get("geometry") or {}, **(overrides or {}))
+    rows = float(_MP.load()["presets"]["simulation"]["gap_layers"]["value"])
+    return (max(int(steps), int(_MP.steps_for("simulation", geo)), _FINAL_MIN_STEPS),
+            max(float(_resolve_gap_layers(gap_layers)[0]), rows, _FINAL_MIN_ROWS))
+
+
+def _eval_resolution(purpose: str, steps: int, gap_layers, overrides: Optional[Dict[str, Any]] = None):
+    """The pair ONE evaluation of a run is ordered with: the run's own for a candidate, ``_final_resolution`` for a final solve."""
+    return _final_resolution(steps, gap_layers, overrides) if purpose in _FINAL_OK_PURPOSES else (int(steps), gap_layers)
+
+
+def _final_sampling(r: Dict[str, Any]) -> tuple[bool, str]:
+    """Is ``r`` sampled as a final result: a final purpose, six raw samples per cogging cycle, and the DELIVERED steps and gap
+    rows (what the solver reports, never what was ordered) at the owner's minimum?"""
+    if r.get("cogging_sampling_purpose") not in _FINAL_OK_PURPOSES:
+        return False, "FEM result did not use final-quality (cogging) sampling"
+    if r.get("cogging_sampling_final_quality_sufficient") is not True:
+        return False, "raw angular sampling is below final-quality resolution"
+    for key, least, what in (("n_steps_per_period_solved", _FINAL_MIN_STEPS, "steps per electrical period"),
+                             ("gap_layers_per_side", _FINAL_MIN_ROWS, "gap rows per side")):
+        got = _pareto._f(r.get(key))
+        if got is None or got < least - 1e-9:
+            return False, "solved with %s %s; a final result needs %g" % ("an unknown number of" if got is None else "%g" % got,
+                                                                         what, least)
+    return True, ""
 
 
 # ── FIX E: a standard re-solve continues the optimization run's warm state ───
@@ -3661,6 +3700,12 @@ def _resolve_run_settings(rs, mode: str, body_magnet=None):
         _why = typed_magnet_temp_refusal(mt)      # the same limit the Simulation run refuses
         if _why:
             raise HTTPException(status_code=422, detail=_why)
+    # What the FINAL designs of this run are solved with (a sweep has none).  A display note: not part of the digest or the token.
+    _st = out["settings"]
+    _n, _rows = _final_resolution(_st["steps_per_period"], _st["gap_layers"])
+    out["finalist_note"] = (None if mode == "sweep" or (_n, _rows) == (int(_st["steps_per_period"]), float(_st["gap_layers"])) else
+                            {"min_steps": _n, "run_steps": int(_st["steps_per_period"]), "min_rows": _rows,
+                             "run_rows": float(_st["gap_layers"]), "reason": "simulation_preset"})
     if rs.expect_token is not None and str(rs.expect_token) != str(out["token"]):
         raise HTTPException(status_code=409, detail=(
             "the run settings changed since the panel showed them (the machine now resolves to other settings, e.g. the sectors); "
@@ -4230,12 +4275,13 @@ def _scan_validation_inputs(result: Dict[str, Any], req: ScanValidateRequest
             point["source_cfg_fp"] == source_fp
     if not machine_ok:
         raise HTTPException(status_code=409, detail=_machine_changed_detail(machine, swept))
+    steps, rows = _final_resolution(steps, sp["gap_layers"], geo_ov)      # a point that is validated is a final point
     args = {"overrides": geo_ov, "current_a": current, "steps": steps,
             "coil_temp_c": sp["coil_temp_c"], "n_periods": 1.0,
             "gamma_deg": gamma, "rpm": rpm,
             "mesh_size_mm": sp["mesh_size_mm"], "min_size_mm": sp["min_size_mm"],
             "pole_copy": sp["pole_copy"], "torque_filter": sp["torque_filter"],
-            "n_sectors": sp["n_sectors"], "gap_layers": sp["gap_layers"],
+            "n_sectors": sp["n_sectors"], "gap_layers": rows,
             "end_winding_factor": sp["end_winding"], "rotor_eddy": sp["rotor_eddy"],
             "hi_fidelity": sp["hi_fidelity"], "structured_gap": sp["structured_gap"],
             "airgap_macro": sp["airgap_macro"], "iron_template": sp["iron_template"],
@@ -5241,12 +5287,8 @@ def _pt(out: Dict[str, Any], kind: str):
             "overrides": {k: v for k, v in ov.items() if k != "gamma_deg"},
             "current_a": out.get("current_a") or r.get("current_a"),
             "gamma_deg": ov.get("gamma_deg"),
-            # "standard" is the UI's label for FINAL quality: a final-purpose
-            # re-solve with >= 6 raw samples per cogging cycle.
-            "sampling_quality": ("standard" if r.get("cogging_sampling_purpose")
-                                 in _FINAL_OK_PURPOSES
-                                 and r.get("cogging_sampling_final_quality_sufficient") is True
-                                 else "preliminary"),
+            # "standard" is the UI's label for FINAL quality (``_final_sampling``).
+            "sampling_quality": "standard" if _final_sampling(r)[0] else "preliminary",
             # Only in a run that measures cogging (absent otherwise: the point is unchanged).
             **({"cogging_pp": r.get("cogging_pp_Nm")} if "cogging_pp_Nm" in r else {}),
             **({"rotor_sf": r.get("rotor_sf")} if "rotor_sf" in r else {}),
@@ -5411,15 +5453,16 @@ def _attach_cogging(o: Dict[str, Any], dd: Dict[str, float], memo: Dict[tuple, D
                     lock, eval_kw: Dict[str, Any]) -> Dict[str, Any]:
     """Add the candidate's no-load cogging torque to a successful load eval (opt-in run only).
 
-    One extra solve per GEOMETRY (memo: the target-torque rescale, the final re-solve and the
-    baseline reuse it), run in the caller's own worker, so it never adds a parallel process.  The
-    value is kept only at final sampling quality (>= 6 raw samples per cogging cycle); otherwise
-    ``cogging_pp_Nm`` is None and a cap or the objective treats the design as broken."""
+    One extra solve per GEOMETRY and number of gap rows (memo: the target-torque rescale and the baseline reuse it; a final
+    re-solve has its own two rows), run in the caller's own worker, so it never adds a parallel process.  The
+    value is kept only at final sampling quality (>= 6 raw samples per cogging cycle) and with every ordered step delivered;
+    otherwise ``cogging_pp_Nm`` is None and a cap or the objective treats the design as broken.  ``cogging_steps_per_period``
+    is the number the solver delivered."""
     if not _cogging_on() or not isinstance(o, dict) or not o.get("ok") \
             or not isinstance(o.get("res"), dict):
         return o
     geo = {k: v for k, v in dd.items() if k != "gamma_deg"}
-    key = tuple(sorted((k, round(float(v), 6)) for k, v in geo.items()))
+    key = (eval_kw.get("gap_layers"),) + tuple(sorted((k, round(float(v), 6)) for k, v in geo.items()))
     steps = int(_COG_LIMIT["steps"])
     with lock:
         rec = memo.get(key)
@@ -5428,10 +5471,13 @@ def _attach_cogging(o: Dict[str, Any], dd: Dict[str, float], memo: Dict[tuple, D
                              rotor_eddy=False, demag=False, magnet_temp_c=_COGGING_TEMP_C,
                              rpm=_COGGING_RPM, ripple_pct_gate=False,
                              sampling_purpose="cogging_quality", owner="descent", **eval_kw)
-        pp, err = None, None
+        pp, err, got = None, None, None
         if c.get("ok") and isinstance(c.get("res"), dict):
             r = c["res"]
-            if r.get("cogging_sampling_final_quality_sufficient") is True:
+            got = r.get("n_steps_per_period_solved")
+            if got is not None and int(got) < steps:
+                err = "cogging solve delivered %d of the %d ordered steps" % (int(got), steps)
+            elif r.get("cogging_sampling_final_quality_sufficient") is True:
                 pp = _defined_cogging({"cogging_pp_Nm": r.get("T_ripple_pp_Nm")})
                 if pp is None:
                     err = "cogging solve gave no finite pk-pk torque"
@@ -5439,11 +5485,11 @@ def _attach_cogging(o: Dict[str, Any], dd: Dict[str, float], memo: Dict[tuple, D
                 err = "cogging solve below final sampling quality"
         else:
             err = "cogging solve failed: %s" % c.get("error")
-        rec = {"pp": pp, "error": err}
+        rec = {"pp": pp, "error": err, "steps": steps if got is None else int(got)}
         with lock:
             memo[key] = rec
     o["res"]["cogging_pp_Nm"] = rec["pp"]
-    o["res"]["cogging_steps_per_period"] = steps
+    o["res"]["cogging_steps_per_period"] = rec["steps"]
     if rec["error"]:
         o["res"]["cogging_error"] = rec["error"]
     return o
@@ -5669,10 +5715,9 @@ def _standard_quality(out: Dict[str, Any]) -> tuple[bool, str]:
     r = out.get("res") or {}
     if r.get("nonlinear_converged") is not True:
         return False, "nonlinear convergence is unconfirmed"
-    if r.get("cogging_sampling_purpose") not in _FINAL_OK_PURPOSES:
-        return False, "FEM result did not use final-quality (cogging) sampling"
-    if r.get("cogging_sampling_final_quality_sufficient") is not True:
-        return False, "raw angular sampling is below final-quality resolution"
+    sampled, why = _final_sampling(r)
+    if not sampled:
+        return False, why
     # A coupled-eddy result must be SETTLED to certify — the same rule the
     # Sweep Apply check and the on-demand re-check apply (owner 2026-09-24:
     # the winner validation used to certify a capped cold baseline A).
@@ -6162,12 +6207,13 @@ def _descent_worker(var_specs, op, ripple_max, w_eff, w_td, lam,
                        iron_template=iron_template, geo_mesh=geo_mesh, element_order=element_order)
 
         def _eval_at(d, cur, purpose="optimization"):
-            o = _subprocess_eval(d, cur, steps, coil_temp, n_periods=1.0,
+            n_steps, rows = _eval_resolution(purpose, steps, gap_layers, d)
+            o = _subprocess_eval(d, cur, n_steps, coil_temp, n_periods=1.0,
                                  gamma_deg=g, mesh_size_mm=mesh_size,
                                  min_size_mm=min_size, n_sectors=n_sectors,
                                  pole_copy=pole_copy, torque_filter=torque_filter,
                                  end_winding_factor=end_winding, rotor_eddy=rotor_eddy,
-                                 gap_layers=gap_layers, structured_gap=structured_gap,
+                                 gap_layers=rows, structured_gap=structured_gap,
                                  airgap_macro=airgap_macro,
                                  iron_template=iron_template, geo_mesh=geo_mesh,
                                  element_order=element_order,
@@ -6183,7 +6229,7 @@ def _descent_worker(var_specs, op, ripple_max, w_eff, w_td, lam,
                 o["res"]["current_a"] = float(cur)   # record solved current in best
             if isinstance(o, dict):
                 o["overrides"] = dict(d)             # stamp design → chart click-to-apply
-            return _attach_rotor_sf(_attach_cogging(o, d, _cog_memo, _cog_lock, _cog_kw), d, _sf_memo, _cog_lock)
+            return _attach_rotor_sf(_attach_cogging(o, d, _cog_memo, _cog_lock, dict(_cog_kw, gap_layers=rows)), d, _sf_memo, _cog_lock)
 
         def evalx(xx):
             # Target-torque: probe at the WARM-START current (the last geometry's
@@ -6596,12 +6642,13 @@ def _cmaes_worker(var_specs, op, ripple_max, w_eff, w_td, lam,
                        iron_template=iron_template, geo_mesh=geo_mesh, element_order=element_order)
 
         def _eval_at(dd, cur, purpose="optimization"):
-            o = _subprocess_eval(dd, cur, steps, coil_temp, n_periods=1.0,
+            n_steps, rows = _eval_resolution(purpose, steps, gap_layers, dd)
+            o = _subprocess_eval(dd, cur, n_steps, coil_temp, n_periods=1.0,
                                  gamma_deg=g, mesh_size_mm=mesh_size,
                                  min_size_mm=min_size, n_sectors=n_sectors,
                                  pole_copy=pole_copy, torque_filter=torque_filter,
                                  end_winding_factor=end_winding, rotor_eddy=rotor_eddy,
-                                 gap_layers=gap_layers, structured_gap=structured_gap,
+                                 gap_layers=rows, structured_gap=structured_gap,
                                  airgap_macro=airgap_macro,
                                  iron_template=iron_template, geo_mesh=geo_mesh,
                                  element_order=element_order,
@@ -6617,7 +6664,7 @@ def _cmaes_worker(var_specs, op, ripple_max, w_eff, w_td, lam,
                 o["res"]["current_a"] = float(cur)
             if isinstance(o, dict):
                 o["overrides"] = dict(dd)            # stamp design → chart click-to-apply
-            return _attach_rotor_sf(_attach_cogging(o, dd, _cog_memo, _cog_lock, _cog_kw), dd, _sf_memo, _cog_lock)
+            return _attach_rotor_sf(_attach_cogging(o, dd, _cog_memo, _cog_lock, dict(_cog_kw, gap_layers=rows)), dd, _sf_memo, _cog_lock)
 
         def evalx(d):
             # Target-torque with warm-start + ±2 % band: probe at the warm-start
@@ -7393,8 +7440,9 @@ def _descent_recheck_inputs(st: Dict[str, Any], req: DescentValidateRequest
         provenance = "pinned"
     else:
         provenance = "legacy_unpinned"
+    steps, rows = _final_resolution(int(ep["steps_per_period"]), ep.get("gap_layers"), ov)      # Apply writes a final point
     args = {"overrides": ov, "current_a": cur,
-            "steps": int(ep["steps_per_period"]),
+            "steps": steps,
             "coil_temp_c": float(ep.get("coil_temp_c", 120.0)), "n_periods": 1.0,
             "gamma_deg": g, "rpm": rpm,
             "mesh_size_mm": float(ep.get("mesh_size_mm", 4.0)),
@@ -7402,7 +7450,7 @@ def _descent_recheck_inputs(st: Dict[str, Any], req: DescentValidateRequest
             "n_sectors": int(ep.get("n_sectors", -1)),
             "pole_copy": ep.get("pole_copy"),
             "torque_filter": bool(ep.get("torque_filter", False)),
-            "gap_layers": _resolve_gap_layers(ep.get("gap_layers"))[0],
+            "gap_layers": rows,
             "end_winding_factor": float(ep.get("end_winding_factor", 0.0)),
             "rotor_eddy": bool(ep.get("rotor_eddy", True)),
             "structured_gap": bool(ep.get("structured_gap", False)),
@@ -8785,12 +8833,13 @@ def _auto_worker(plan: Dict[str, Any], run_id: str, bucket: str,
         return {names[i]: _grid_value(specs[i], float(xv[i])) for i in range(len(names))}
 
     def _eval_at(d, cur, purpose="optimization"):
+        n_steps, rows = _eval_resolution(purpose, int(ev["steps_per_period"]), float(ev["gap_layers"]), d)
         o = _subprocess_eval(
-            d, cur, int(ev["steps_per_period"]), float(ev["coil_temp_c"]),
+            d, cur, n_steps, float(ev["coil_temp_c"]),
             n_periods=1.0, gamma_deg=g,
             mesh_size_mm=float(ev["mesh_size_mm"]), min_size_mm=float(ev["min_size_mm"]),
             n_sectors=int(ev["n_sectors"]), pole_copy=ev["pole_copy"],
-            torque_filter=bool(ev["torque_filter"]), gap_layers=float(ev["gap_layers"]),
+            torque_filter=bool(ev["torque_filter"]), gap_layers=rows,
             end_winding_factor=float(ev["end_winding_factor"]),
             rotor_eddy=bool(ev["rotor_eddy"]), structured_gap=bool(ev["structured_gap"]),
             airgap_macro=bool(ev["airgap_macro"]), iron_template=bool(ev["iron_template"]),
@@ -9282,12 +9331,13 @@ def _screen_worker(plan: Dict[str, Any], run_id: str, bucket: str,
             else:
                 state["n_cache_pre"] += 1
             return out
+        n_steps, rows = _eval_resolution(purpose, int(ev["steps_per_period"]), float(ev["gap_layers"]), d)
         o = _subprocess_eval(
-            d, cur, int(ev["steps_per_period"]), float(ev["coil_temp_c"]),
+            d, cur, n_steps, float(ev["coil_temp_c"]),
             n_periods=1.0, gamma_deg=g,
             mesh_size_mm=float(ev["mesh_size_mm"]), min_size_mm=float(ev["min_size_mm"]),
             n_sectors=int(ev["n_sectors"]), pole_copy=ev["pole_copy"],
-            torque_filter=bool(ev["torque_filter"]), gap_layers=float(ev["gap_layers"]),
+            torque_filter=bool(ev["torque_filter"]), gap_layers=rows,
             end_winding_factor=float(ev["end_winding_factor"]),
             rotor_eddy=bool(ev["rotor_eddy"]), structured_gap=bool(ev["structured_gap"]),
             airgap_macro=bool(ev["airgap_macro"]), iron_template=bool(ev["iron_template"]),

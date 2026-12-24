@@ -208,6 +208,7 @@ def _final(purpose, flag, settled=True):
     return {"ok": True, "res": {"T_em_Nm": 1.0, "nonlinear_converged": True,
                                 "cogging_sampling_purpose": purpose,
                                 "cogging_sampling_final_quality_sufficient": flag,
+                                "n_steps_per_period_solved": 108, "gap_layers_per_side": 2.0,
                                 "eddy_settled": settled}}
 
 
@@ -249,6 +250,7 @@ def _std(x, current):
         "T_ripple_pct": 4.0, "current_a": current, "nonlinear_converged": True,
         "cogging_sampling_purpose": "standard",
         "cogging_sampling_final_quality_sufficient": True,
+        "n_steps_per_period_solved": 108, "gap_layers_per_side": 2.0,
         "eddy_settled": True}}
 
 
@@ -322,6 +324,7 @@ def _std_eval(**kw):
         "mass_total_kg": 0.15, "torque_per_mass_Nm_kg": 1.67,
         "P_loss_total_W": 12.0, "nonlinear_converged": True, "eddy_settled": True,
         "cogging_sampling_purpose": "standard",
+        "n_steps_per_period_solved": 108, "gap_layers_per_side": 2.0,
         "cogging_sampling_final_quality_sufficient": True}}
 
 
@@ -345,7 +348,9 @@ def test_legacy_run_best_is_rechecked_with_its_own_eval_settings(stored):
     assert kw["sampling_purpose"] == "cogging_quality"
     assert kw["overrides"] == {"magnet_fill_up": 0.62}
     assert (kw["current_a"], kw["gamma_deg"], kw["rpm"]) == (32.0, 6.0, 15000.0)
-    assert kw["steps"] == 48 and kw["n_sectors"] == 2 and kw["mesh_size_mm"] == 1.0
+    assert kw["n_sectors"] == 2 and kw["mesh_size_mm"] == 1.0
+    # Apply writes it as a result: the run searched at 48 steps and one gap row, the re-check is a final solve
+    assert (kw["steps"], kw["gap_layers"]) == O._final_resolution(48, 1.0) and kw["steps"] >= 96 and kw["gap_layers"] == 2.0
     assert got["provenance"] == "legacy_unpinned"
     p = got["point"]
     assert p["apply_eligible"] is True and p["sampling_quality"] == "standard"

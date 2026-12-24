@@ -45,9 +45,11 @@ class Machine:
 
     def __init__(self, td, i_ref=10.0):
         self.td, self.i_ref, self.calls = td, i_ref, []
+        self.ordered = []                                             # (sampling purpose, steps per period, gap rows)
 
     def __call__(self, overrides, current_a, *a, **kw):
         self.calls.append((dict(overrides), float(current_a), kw.get("sampling_purpose")))
+        self.ordered.append((kw.get("sampling_purpose"), a[0] if a else None, kw.get("gap_layers")))
         k = float(current_a) / self.i_ref
         t = float(self.td(overrides)) * k
         return {"ok": True, "res": {"T_em_Nm": 3.0 * t, "torque_per_mass_Nm_kg": t, "efficiency": 0.95 - 0.02 * (k - 1.0),

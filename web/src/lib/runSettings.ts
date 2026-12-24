@@ -31,8 +31,8 @@ export interface RunResolved {
   geometry?: { num_slots?: number | null; num_poles?: number | null };
   /** The magnet temperature of the run (typed, or the assigned card's own); absent on an answer from before the field existed. */
   magnet?: MagnetResolved | null;
-  /** Not part of the run's identity: what the finalists of this run are solved with (cogging quality), when it differs. */
-  finalist_note?: { min_steps: number; run_steps: number; reason: string } | null;
+  /** Not part of the run's identity: what the final designs of this run are solved with (Simulation preset), when it differs. */
+  finalist_note?: { min_steps: number; run_steps: number; min_rows: number; run_rows: number; reason: string } | null;
 }
 
 /** The values of the tabs this module needs (by the request names; a missing one is absent). */

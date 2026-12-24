@@ -15,6 +15,7 @@ def _out(x, current, *, quality=True):
         "T_ripple_pct": 4.0, "current_a": current,
         "nonlinear_converged": True, "cogging_sampling_purpose": "standard",
         "cogging_sampling_final_quality_sufficient": quality,
+        "n_steps_per_period_solved": 108, "gap_layers_per_side": 2.0,
         "eddy_settled": True,
     }}
 
@@ -116,6 +117,9 @@ def test_standard_quality_requires_explicit_purpose_convergence_and_resolution()
         ("cogging_sampling_purpose", "optimization"),
         ("nonlinear_converged", False),
         ("cogging_sampling_final_quality_sufficient", False),
+        # what the solver delivered, not what was ordered (owner 2026-11-17: a result has 96 steps or more and two gap rows)
+        ("n_steps_per_period_solved", 72), ("n_steps_per_period_solved", None),
+        ("gap_layers_per_side", 1.0), ("gap_layers_per_side", None),
         # owner 2026-09-24: an unsettled coupled-eddy result never certifies —
         # the same rule the Sweep Apply check and the re-check apply.
         ("eddy_settled", False),

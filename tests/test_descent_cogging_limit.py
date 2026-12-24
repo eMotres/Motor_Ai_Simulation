@@ -147,7 +147,7 @@ def test_the_no_load_solve_is_0_A_20_C_and_once_per_geometry(monkeypatch):
     memo, lock = {}, threading.Lock()
     kw = {"mesh_size_mm": 1.6, "min_size_mm": 0.3, "n_sectors": 2, "gap_layers": 1}
     o1 = O._attach_cogging(_load_out(), {"tooth_width": 23.3, "gamma_deg": 3.6}, memo, lock, kw)
-    o2 = O._attach_cogging(_load_out(), {"tooth_width": 23.3}, memo, lock, kw)   # rescale / final re-solve
+    o2 = O._attach_cogging(_load_out(), {"tooth_width": 23.3}, memo, lock, kw)   # the torque rescale, the baseline
     assert len(solver.calls) == 1
     geo, cur, steps, coil, ckw = solver.calls[0]
     assert geo == {"tooth_width": 23.3} and cur == 0.0 and steps == 144 and coil == 20.0
@@ -157,6 +157,27 @@ def test_the_no_load_solve_is_0_A_20_C_and_once_per_geometry(monkeypatch):
     for o in (o1, o2):
         assert o["res"]["cogging_pp_Nm"] == 0.9 and o["res"]["cogging_steps_per_period"] == 144
         assert "cogging_error" not in o["res"]
+
+
+def test_a_final_design_has_its_own_cogging_solve_with_two_gap_rows(monkeypatch):
+    solver = _Solver()
+    monkeypatch.setattr(O, "_subprocess_eval", solver)
+    O._COG_LIMIT.update(max=0.0, steps=144)
+    memo, lock = {}, threading.Lock()
+    for rows in (1.0, 2.0, 1.0, 2.0):
+        O._attach_cogging(_load_out(), {"tooth_width": 23.3}, memo, lock, {"gap_layers": rows})
+    assert [c[4]["gap_layers"] for c in solver.calls] == [1.0, 2.0]
+
+
+@pytest.mark.parametrize("delivered, kept", [(144, 0.9), (168, 0.9), (120, None)])
+def test_the_delivered_cogging_steps_are_reported_and_fewer_than_ordered_are_not_kept(monkeypatch, delivered, kept):
+    solver = _Solver(res={"T_ripple_pp_Nm": 0.9, "cogging_sampling_final_quality_sufficient": True,
+                          "n_steps_per_period_solved": delivered})
+    monkeypatch.setattr(O, "_subprocess_eval", solver)
+    O._COG_LIMIT.update(max=1.0, steps=144)
+    res = O._attach_cogging(_load_out(), {"tooth_width": 23.3}, {}, threading.Lock(), {})["res"]
+    assert res["cogging_pp_Nm"] == kept and res["cogging_steps_per_period"] == delivered
+    assert ("120 of the 144 ordered steps" in res.get("cogging_error", "")) is (kept is None)
 
 
 def test_off_means_no_extra_solve_and_an_unchanged_result(monkeypatch):
@@ -206,6 +227,7 @@ def _final_out(cog=0.5, eff=0.97, error=None, **more):
     res = {"efficiency": eff, "torque_per_mass_Nm_kg": 4.0, "T_ripple_pct": 5.0, "T_em_Nm": 1.0,
            "current_a": 10.0, "nonlinear_converged": True, "cogging_sampling_purpose": "standard",
            "cogging_sampling_final_quality_sufficient": True, "eddy_settled": True,
+           "n_steps_per_period_solved": 108, "gap_layers_per_side": 2.0,
            "cogging_pp_Nm": cog}
     res.update(more)
     if error:

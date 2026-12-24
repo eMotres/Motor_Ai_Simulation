@@ -322,7 +322,7 @@
   "runSettingsDemag": "退磁",
   "runSettingsOn": "开",
   "runSettingsOff": "关",
-  "runSettingsFinalists": "终选方案需要每周期至少 {n} 步（每个齿槽周期 6 个采样）；若其滑移环没有合适的约数，则保持本次运行的 {run} 步并标记为不足",
+  "runSettingsFinalists": "终选方案需要每周期 {n} 步、气隙单侧 {rows} 层（仿真预设；搜索时为 {run} 步、{runRows} 层）；未达到的方案不予认证",
   "runSettingsMachine": "取自电机已存设置",
   "runSettingsHelp": "运行使用网格和仿真标签页当前的值：每周期步数、气隙层数、线单元、网格尺寸和扇区。服务器会为其标注（优化预设、仿真预设或自定义），此处不可更改：请使用“在网格中更改”。其他设置会注明来源。",
   "runSettingsStale": "运行设置在显示后发生了变化，已刷新；请检查后再次点击运行。",

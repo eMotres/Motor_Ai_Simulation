@@ -183,6 +183,16 @@ def previous_sends(order: dict) -> List[dict]:
     return [s for s in order.get("sends") or [] if isinstance(s, dict) and s.get("result") == "sent"]
 
 
+def digest(order: dict, to: Optional[str], files: List[dict]) -> str:
+    """What the preview showed besides the texts a person edits: the order (manufacturer, motors, note, the lines with their quantities), the recipient and the package.
+    The text of the mail names the quantities; sent with another order sheet, the two would contradict each other.  The sheet itself is not in it by its bytes
+    (the workbook carries the time it was made); it is made from these lines."""
+    basis = [order.get("id"), (order.get("supplier") or {}).get("id"), order.get("motors"), order.get("supplier_note") or "",
+             [[ln.get("part_id"), ln.get("qty"), ln.get("revision") or ""] for ln in order.get("lines") or []], to,
+             [[f.get("name"), f.get("sha256")] for f in files if f.get("kind") == "package"]]
+    return hashlib.sha256(json.dumps(basis, ensure_ascii=False).encode("utf-8")).hexdigest()[:24]
+
+
 def preview(die: str, config: str, order: dict, user: dict, production: dict) -> Dict[str, Any]:
     """Everything the person sees before pressing Send: To, CC, Reply-To, subject, the body, the exact files with sizes, whether prices ride along, attachment or
     link, the earlier sends - and ``disabled`` (the reasons Send is not possible)."""
@@ -215,7 +225,7 @@ def preview(die: str, config: str, order: dict, user: dict, production: dict) ->
             "files": files, "mode": mode, "limit_bytes": attach_limit(), "link_days": LINK_DAYS,
             "prices": {"included": False, **{"line_" + k: v for k, v in PRICE_LINE.items()}},
             "previous_sends": [{k: s.get(k) for k in ("at", "by", "to", "result", "sha256", "mode")} for s in previous_sends(order)],
-            "disabled": reasons, "can_send": not reasons,
+            "disabled": reasons, "can_send": not reasons, "digest": digest(order, to, files),
         }
     finally:
         if built["zip_path"]:
@@ -325,11 +335,14 @@ def _release(die: str, config: str, order_id: str, token: str) -> None:
 
 
 def send(die: str, config: str, order: dict, user: dict, production: dict, *, cc: Any, subject: str, body: str, confirm_resend: bool = False,
-         to: Any = None, save_address: bool = False, may_save_address: bool = False) -> Dict[str, Any]:
-    """Build the mail exactly as the preview shows it (with the person's edits of CC, subject and body), hand it to ``SEND`` and record it with the order."""
+         to: Any = None, save_address: bool = False, may_save_address: bool = False, shown: Optional[str] = None) -> Dict[str, Any]:
+    """Build the mail exactly as the preview shows it (with the person's edits of CC, subject and body), hand it to ``SEND`` and record it with the order.
+    ``shown`` (optional): the ``digest`` of the preview the person confirms; refused when the order says something else by now."""
     p = preview(die, config, order, user, production)
     if p["disabled"]:
         raise SendError("cannot_send", "Not possible: %s." % ", ".join(p["disabled"]))
+    if shown is not None and str(shown) != p["digest"]:
+        raise SendError("stale_preview", "The order changed since the preview; open the window again.", status=409)
     if previous_sends(order) and not confirm_resend:
         raise SendError("already_sent", "This order was already sent; confirm to send it again.", status=409)
     subject = " ".join(str(subject or "").split())[:200] or p["subject"]

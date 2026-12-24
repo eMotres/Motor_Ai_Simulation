@@ -139,3 +139,18 @@ def test_a_mail_that_failed_or_never_came_back_does_not_block_the_next_one(env, 
     assert "sending" not in env["client"].get(f"{URL}/orders/{oid}", headers=env["engineer"]).json()
     left(3600)                                                                                  # a restart in the middle of a send an hour ago
     assert _send(env, oid).status_code == 200 and len(smtp.msgs) == 1
+
+
+def test_the_mail_is_not_sent_when_the_order_changed_since_the_preview(env, smtp):
+    oid = _draft(env)
+    pv = _preview(env, oid).json()
+    assert "x 20" in pv["body"]
+    c, h = env["client"], env["engineer"]
+    assert c.patch(f"{URL}/orders/{oid}", headers=env["admin"], json={"motors": 15}).status_code == 200
+    text = {"subject": pv["subject"], "body": pv["body"], "digest": pv.get("digest")}
+    late = _send(env, oid, **text)                                                              # the text says 20, the sheet attached to it would say 30
+    assert late.status_code == 409 and late.json()["detail"]["code"] == "stale_preview" and smtp.msgs == []
+    now = _preview(env, oid).json()
+    assert "x 30" in now["body"]
+    assert _send(env, oid, subject=now["subject"], body=now["body"], digest=now["digest"]).status_code == 200 and len(smtp.msgs) == 1
+    assert c.get(f"{URL}/orders/{oid}", headers=h).json()["status"] == "draft"

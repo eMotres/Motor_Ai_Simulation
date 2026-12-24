@@ -391,7 +391,7 @@ export const productionApi = {
     mail: { send: boolean; to?: string; save_address?: boolean; cc?: string[]; subject?: string; body?: string; confirm_resend?: boolean } }) =>
     call<OrderPlaceResult>('POST', `${base(die, config)}/orders/${enc(id)}/place`, body),
   orderSendPreview: (die: string, config: string, id: string) => call<OrderSendPreview>('GET', `${base(die, config)}/orders/${enc(id)}/send/preview`),
-  sendOrderMail: (die: string, config: string, id: string, body: { to?: string; save_address?: boolean; cc: string[]; subject: string; body: string; confirm_resend?: boolean }) =>
+  sendOrderMail: (die: string, config: string, id: string, body: { digest?: string; to?: string; save_address?: boolean; cc: string[]; subject: string; body: string; confirm_resend?: boolean }) =>
     call<OrderSendRecord>('POST', `${base(die, config)}/orders/${enc(id)}/send`, body),
   attachToOrder: (die: string, config: string, id: string, file: File, kind: 'invoice' | 'payment_proof' | 'other') => {
     const f = new FormData();

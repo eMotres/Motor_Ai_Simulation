@@ -696,6 +696,8 @@ export interface OrderSendPreview {
   prices: { included: boolean; line_en: string; line_zh: string };
   previous_sends: Array<{ at: string; by: string; to: string; result: string; sha256: string | null; mode: string }>;
   disabled: string[]; can_send: boolean;
+  /** what the window showed (lines, recipient, package): sent back with Send, refused when the order changed since */
+  digest?: string;
 }
 /** The place window (owner 2026-12-16): the mail as Send shows it, the message of the order thread, who of the supplier reads it, and the digest to send back. */
 export interface OrderPlacePreview {

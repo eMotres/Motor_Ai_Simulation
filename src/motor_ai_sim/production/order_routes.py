@@ -517,8 +517,9 @@ async def order_send_preview(request: Request, die: str, config: str, order_id: 
 
 @router.post("/{die}/{config}/orders/{order_id}/send")
 async def order_send(request: Request, die: str, config: str, order_id: str):
-    """Send the mail the preview showed.  Body ``{"cc": [...], "subject", "body", "confirm_resend"?}`` (the person's edits).  The answer is the stored record; the order's
-    state does not change.  409 ``already_sent`` until ``confirm_resend`` is true."""
+    """Send the mail the preview showed.  Body ``{"digest"?, "cc": [...], "subject", "body", "confirm_resend"?}`` (the person's edits).  The answer is the stored record; the
+    order's state does not change.  409 ``already_sent`` until ``confirm_resend`` is true, ``stale_preview`` when the order changed since the preview with this ``digest``,
+    ``sending`` while another person's mail of this order is on its way."""
     user, production = _writer(request, die, config)
     found = O.get_order(die, config, order_id)
     if found is None:
@@ -530,7 +531,7 @@ async def order_send(request: Request, die: str, config: str, order_id: str):
         tied = {s["id"] for s in O.allowed_suppliers(access.is_admin(user), production, die, config)}
         record = await run_in_threadpool(OS.send, die, config, found, user, production, cc=body.get("cc"), subject=body.get("subject"), body=body.get("body"),
                                          confirm_resend=body.get("confirm_resend") is True, to=body.get("to"), save_address=body.get("save_address") is True,
-                                         may_save_address=str((found.get("supplier") or {}).get("id") or "") in tied)
+                                         may_save_address=str((found.get("supplier") or {}).get("id") or "") in tied, shown=body.get("digest"))
     except OS.SendError as exc:
         raise HTTPException(status_code=exc.status, detail={"code": exc.code, "message": str(exc)})
     except O.OrderError as exc:

@@ -1453,6 +1453,7 @@
       "modeLink": "The package is over {limit}: the mail carries a download link instead of the file.",
       "previous": "Already sent {at} by {by} to {to}.",
       "confirmAgain": "Press the button again to send it once more.",
+      "changed": "The order changed since you opened this window. This is the mail as it would go now; check it and press Send again.",
       "send": "Send",
       "sendAgain": "Send again",
       "result": {

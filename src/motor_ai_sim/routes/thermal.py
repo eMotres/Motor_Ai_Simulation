@@ -4844,19 +4844,13 @@ def solve_thermal_field(
     L = float(g.get("motor_length", 30.0)) * 1e-3
     num_slots = int(g.get("num_slots") or round(float(g.get("num_seg", 1)) * float(g.get("num_slots_per_segment", 6))))
     # CONDUCTORS per slot, not wire rows: with wire_split = N each row is N
-    # strips of wire_width and the slot holds N times the copper.  Counting rows
-    # here made q_cu = Pcu/V_cu N times too big while the MESH carried all N
-    # strips, so the map deposited N·Pcu into the winding (measured 2×
-    # on a wire_split = 2 fixture, 2026-09-08).
+    # strips of wire_width and the slot holds N times the copper (the fill factor
+    # below; the copper's HEAT is spread over the elements the mesh really has).
     from motor_ai_sim.winding import conductors_per_slot as _cond_slot
     try:
         _n_cond = float(_cond_slot(g) or g.get("num_wires_per_slot", 12))
     except (ValueError, TypeError):      # unusable knob → the rows alone
         _n_cond = float(g.get("num_wires_per_slot", 12))
-    V_cu = (num_slots * _n_cond
-            * float(g.get("wire_width", 5.0)) * 1e-3
-            * float(g.get("wire_height", 0.8)) * 1e-3 * L)
-    q_cu = (Pcu_heat / V_cu) if V_cu > 1e-12 else 0.0
 
     # 3. materials → conductivities
     # The config's assignment with this request's `mat=` override on top — the
@@ -5888,6 +5882,11 @@ def solve_thermal_field(
         if not (a_tot > 1e-15 and L > 1e-12):
             return 0.0
         return float(p_machine_w) / (a_tot * L * float(sym))
+
+    # THE COPPER, the same way (2026-12-24).  Until then its watts were divided by
+    # the nominal volume, count x width x height of the strips, and a mesh whose
+    # coil area is not that one deposited another heat than the copper makes.
+    q_cu = _q_density(is_coil, Pcu_heat)
 
     _p_brg_in = float(_mech.get("P_bearings_W") or 0.0)
     _brg_modelled = bool(_shaft_len_m > 0.0 and _shaft_mask.any()

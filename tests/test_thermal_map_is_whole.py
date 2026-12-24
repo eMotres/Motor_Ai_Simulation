@@ -2,14 +2,14 @@
 
 Until then a point without an answer was set to the ambient temperature and the result was still "ok", so a machine that has no steady
 temperature read as a cold one; and the loop between the map and its cooling stopped after the fourth pass without saying that it had not
-settled.
+settled.  The copper heat was divided by the nominal volume of the strips instead of the copper the mesh really has.
 """
 from __future__ import annotations
 
 import numpy as np
 import pytest
 
-from tests.test_thermal_open_rotor import _isolate, client, em_run, _req  # noqa: F401  (fixtures)
+from tests.test_thermal_open_rotor import _isolate, client, em_run, _req, _field  # noqa: F401  (fixtures)
 from tests.test_thermal_slip_tie import _solve
 
 
@@ -51,3 +51,14 @@ def test_a_cooling_loop_that_does_not_settle_is_refused(client, em_run, monkeypa
     assert r.status_code == 422, r.text[:400]
     d = r.json()["detail"]
     assert d["error_code"] == "thermal_not_settled" and "did not settle" in d["error"]
+
+
+def test_the_copper_heat_does_not_follow_the_nominal_strip_count(client, em_run, monkeypatch):  # noqa: F811
+    """The mesh carries the copper; a nominal count that is not the mesh's must not change the watts put into it."""
+    from motor_ai_sim import winding
+    a = _field(client, ambient_temp=23.0)["cooling"]["heat_budget"]
+    real = winding.conductors_per_slot
+    monkeypatch.setattr(winding, "conductors_per_slot", lambda g: 2 * real(g))
+    b = _field(client, ambient_temp=24.0)["cooling"]["heat_budget"]
+    assert b["losses_W"] == pytest.approx(a["losses_W"], rel=1e-4)
+    assert a["losses_W"] == pytest.approx(a["em_loss_total_W"] + a["mech_loss_in_map_W"], rel=0.02)

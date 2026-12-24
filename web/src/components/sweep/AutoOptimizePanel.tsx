@@ -79,6 +79,7 @@ type Plan = {
     s_per_eval: number; s_per_eval_source: string; n_samples: number;
     n_evals_max: number; parallel_workers: number;
     est_wall_seconds: number; est_cpu_seconds: number;
+    final_solves?: { n_solves: number; steps_per_period: number; gap_layers: number; s_per_solve: number };
   };
 };
 
@@ -394,6 +395,8 @@ const AutoOptimizePanel: React.FC = () => {
               + (cost.s_per_eval_source === 'measured'
                 ? `(measured on this machine, ${cost.n_samples} evals)`
                 : '(estimated — this machine has not timed an eval yet)')
+              + (cost.final_solves ? `, then ${cost.final_solves.n_solves} final solves at ${cost.final_solves.steps_per_period} steps/period, `
+                + `${fmt(cost.final_solves.s_per_solve, 1)} s each` : '')
               + ` → ≈ ${humanSeconds(cost.est_wall_seconds)} wall clock on ${cost.parallel_workers} parallel `
               + `workers (${humanSeconds(cost.est_cpu_seconds)} CPU). The budget is a hard cap, not a guess.`} />
           </Box>

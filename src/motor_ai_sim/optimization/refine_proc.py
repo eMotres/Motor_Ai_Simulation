@@ -846,6 +846,24 @@ def run_one(overrides: Dict[str, float], current_a: float, steps: int,
     }
 
 
+def _peak_memory_mb() -> Optional[float]:
+    """The most memory this process ever held (MB), ``None`` where the system does not tell.  The final solves of a run read it
+    from the first of them to know how many fit the memory together."""
+    try:
+        import resource
+        import sys as _sys
+        kb = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / (1024.0 if _sys.platform == "darwin" else 1.0)
+        return round(kb / 1024.0, 1)
+    except Exception:  # noqa: BLE001 - not a POSIX system
+        pass
+    try:
+        import psutil
+        mi = psutil.Process().memory_info()
+        return round(float(getattr(mi, "peak_wset", 0) or mi.rss) / 2.0 ** 20, 1)
+    except Exception:  # noqa: BLE001 - only a figure for the planning
+        return None
+
+
 if __name__ == "__main__":
     import sys, json
     spec = json.loads(sys.stdin.read())
@@ -878,6 +896,7 @@ if __name__ == "__main__":
                                                         False)),
                       no_load=bool(spec.get("no_load", False)),
                       report_demag_loss=bool(spec.get("report_demag_loss", False)))
+        res["peak_rss_mb"] = _peak_memory_mb()
         sys.stdout.write("@@RESULT@@" + json.dumps({"ok": True, "res": res}))
     except Exception as e:  # noqa: BLE001
         sys.stdout.write("@@RESULT@@" + json.dumps(

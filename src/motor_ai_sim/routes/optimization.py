@@ -872,6 +872,7 @@ _SCAN_WORKERS = _scan_worker_count()   # 8 on the 12-core workstation, 6 on the 
 # Evals outside a registered job (a Sweep point's Apply check, the baseline
 # line button, a picked point's re-check) are single solves and are not
 # throttled, exactly like an interactive Simulation run.
+import contextlib as _contextlib_o
 import contextvars as _ctxv_o
 import itertools as _itertools_o
 
@@ -1267,9 +1268,43 @@ _EVAL_THREAD_KEYS = ("MKL_NUM_THREADS", "OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS
                      "NUMEXPR_NUM_THREADS", "VECLIB_MAXIMUM_THREADS")
 
 
-# Evals the sweep fan-out runs at the same time (set around its submits; the
+# Evals a fan-out runs at the same time (set around its submits; the
 # workspace pool copies the context into its workers).  None = a single eval.
 _EVAL_SIBLINGS = _ctxv_o.ContextVar("eval_siblings", default=None)
+
+
+@_contextlib_o.contextmanager
+def _evals_together(n: int):
+    """The evaluations submitted inside run up to ``n`` at a time.  Each one's memory guard then counts on the n-th part of the
+    container and changes to the marching method when its solve does not fit.  Only the sweep said it: every other fan-out let each
+    of its solves count on the whole container, and the container was killed with all of them (five searches, most of them in their
+    final solves, after hours of work)."""
+    tok = _EVAL_SIBLINGS.set(max(1, int(n)))
+    try:
+        yield
+    finally:
+        _EVAL_SIBLINGS.reset(tok)
+
+
+def _free_memory_mb() -> Optional[float]:
+    """Memory the evaluations may still take (MB): what is left under the container's limit or free on the machine, the smaller of
+    the two.  ``None`` when neither can be read."""
+    try:
+        from motor_ai_sim.solve_pool import _mem_available
+        left = _mem_available()
+    except Exception:  # noqa: BLE001 - planning only
+        return None
+    return None if left is None else float(left) / 2.0 ** 20
+
+
+def _fit_in_memory(n: int, need_mb: Any) -> int:
+    """``n`` evaluations at a time, or as many as the free memory holds when each needs ``need_mb`` (MEASURED on one of them, at the
+    same steps and gap rows); one at least.  The 0.85 is the share the solver's own guard allows, the 1.05 the spread of the meshes
+    of neighbouring designs.  Need or memory unknown: ``n``."""
+    need, free = _pareto._f(need_mb), _free_memory_mb()
+    if not need or need <= 0 or not free or free <= 0:
+        return max(1, int(n))
+    return max(1, min(int(n), int(0.85 * free / (1.05 * need))))
 
 
 # The wire cell (coil_rel) a RUN solves with when it is not the one in the machine's stored Mesh block: the Optimization / Simulation
@@ -1477,6 +1512,17 @@ def _final_resolution(steps: int, gap_layers, overrides: Optional[Dict[str, Any]
     rows = float(_MP.load()["presets"]["simulation"]["gap_layers"]["value"])
     return (max(int(steps), int(_MP.steps_for("simulation", geo)), _FINAL_MIN_STEPS),
             max(float(_resolve_gap_layers(gap_layers)[0]), rows, _FINAL_MIN_ROWS))
+
+
+def _final_solves_quote(s_per_eval: float, steps: int, gap_layers, workers: int, finalists: int = 3) -> Dict[str, Any]:
+    """What the final validation of a run costs: baseline A alone, then baseline B and the finalists together, each at the final
+    resolution.  A solve's time grows with its frames; ``s_per_eval`` is the price of one evaluation of the search."""
+    fs, rows = _final_resolution(int(steps), gap_layers)
+    one = float(s_per_eval) * fs / float(max(1, int(steps)))
+    together = max(1, min(1 + int(finalists), int(workers)))
+    return {"n_solves": 2 + int(finalists), "steps_per_period": fs, "gap_layers": rows, "s_per_solve": round(one, 2),
+            "wall_seconds": int(round(one * (1 + math.ceil((1 + int(finalists)) / float(together))))),
+            "cpu_seconds": int(round(one * (2 + int(finalists))))}
 
 
 def _eval_resolution(purpose: str, steps: int, gap_layers, overrides: Optional[Dict[str, Any]] = None):
@@ -5883,12 +5929,21 @@ def _finalize_standard_shortlist(
         return dict(_early, shortlist_count=len(shortlisted))
     jobs = [(dict(base_x), float(bump_current))] + [(dict(x), float(c))
                                                      for x, c in shortlisted]
-    n_par = max(1, min(len(jobs), _job_workers()))
+    # AS MANY AT A TIME AS THE MEMORY HOLDS.  A final solve keeps one matrix factor per frame and takes two to three times the memory
+    # of an evaluation of the search, on which the memory of a job is reserved.  Baseline A has just been solved alone at this very
+    # resolution: its measured need decides.
+    _need = base_a["res"].get("peak_rss_mb")
+    n_want = max(1, min(len(jobs), _job_workers()))
+    n_par = _fit_in_memory(n_want, _need)
+    if n_par < n_want:
+        log.info("final validation: %d solve(s) at a time instead of %d: one needs %.1f GB, %.1f GB are free",
+                 n_par, n_want, float(_need) / 1024.0, float(_free_memory_mb() or 0.0) / 1024.0)
+    timings["one_solve_mb"] = _need
     _t1 = _t_fin.monotonic()
     if n_par == 1:
         outs = [checked(x, c) for x, c in jobs]
     else:
-        with _FinPool(max_workers=n_par) as _pool:
+        with _evals_together(n_par), _FinPool(max_workers=n_par) as _pool:
             outs = list(_pool.map(lambda xc: checked(xc[0], xc[1]), jobs))
     timings["parallel_wave_s"] = round(_t_fin.monotonic() - _t1, 1)
     timings["parallel_jobs"] = len(jobs)
@@ -6154,7 +6209,7 @@ def _mtpa_gamma_sweep(geom, ref_I, steps, coil_temp, mesh_size, min_size, n_sect
                              sampling_purpose="optimization", **(run_settings or {}))
         return (float(gc), float(o["res"].get("T_em_Nm", 0.0) or 0.0)) if o.get("ok") else None
 
-    with ThreadPoolExecutor(max_workers=_job_workers()) as ex:
+    with _evals_together(min(len(cand), _job_workers())), ThreadPoolExecutor(max_workers=_job_workers()) as ex:
         pts = [p for p in ex.map(_one, cand) if p]
     if not pts:
         return None
@@ -6443,7 +6498,8 @@ def _descent_worker(var_specs, op, ripple_max, w_eff, w_td, lam,
             # ── central finite-difference gradient (parallel) ───────────────
             grad: Dict[str, float] = {}
             futs = {}
-            with ThreadPoolExecutor(max_workers=_job_workers()) as ex:
+            with _evals_together(min(2 * len(var_specs), _job_workers())), \
+                    ThreadPoolExecutor(max_workers=_job_workers()) as ex:
                 for v in var_specs:
                     for sign in (+1, -1):
                         xx = dict(best["x"])
@@ -6841,7 +6897,8 @@ def _cmaes_worker(var_specs, op, ripple_max, w_eff, w_td, lam,
                         break
                 sols = es.ask()
                 cost_by_i = {}
-                with ThreadPoolExecutor(max_workers=_job_workers()) as ex:
+                with _evals_together(min(len(sols), _job_workers())), \
+                        ThreadPoolExecutor(max_workers=_job_workers()) as ex:
                     futs = {ex.submit(evalx, to_geom(s)): i for i, s in enumerate(sols)}
                     for fut in as_completed(futs):
                         i = futs[fut]
@@ -8721,6 +8778,7 @@ def _auto_assemble(max_ripple_pct: float, budget_evals: int = 0,
             2.0                                              # baseline pair
             + math.ceil(n_screen / float(workers))           # opening screen
             + 2.0 * _rounds)                                 # descent + polish
+        final_solves = _final_solves_quote(rate["s_per_eval"], steps_pp, ev["gap_layers"], workers)
         return {
             "objective": "baseline_line",      # STANDING RULE — not configurable
             "mode": "screen",
@@ -8756,8 +8814,9 @@ def _auto_assemble(max_ripple_pct: float, budget_evals: int = 0,
                 "n_samples": rate["n_samples"],
                 "n_evals_max": budget,
                 "parallel_workers": workers,
-                "est_wall_seconds": int(round(est_wall)),
-                "est_cpu_seconds": int(round(budget * rate["s_per_eval"])),
+                "final_solves": final_solves,
+                "est_wall_seconds": int(round(est_wall)) + final_solves["wall_seconds"],
+                "est_cpu_seconds": int(round(budget * rate["s_per_eval"])) + final_solves["cpu_seconds"],
             },
         }
 
@@ -8787,6 +8846,7 @@ def _auto_assemble(max_ripple_pct: float, budget_evals: int = 0,
     workers = max(1, min(_optimizer_share(_optimizer_active_jobs() + 1), pop))
     waves = int(math.ceil(pop / float(workers)))
     est_wall = 2.0 * rate["s_per_eval"] + generations * waves * rate["s_per_eval"]
+    final_solves = _final_solves_quote(rate["s_per_eval"], steps_pp, ev["gap_layers"], workers)
 
     return {
         "objective": "baseline_line",          # STANDING RULE — not configurable
@@ -8811,8 +8871,9 @@ def _auto_assemble(max_ripple_pct: float, budget_evals: int = 0,
             "n_samples": rate["n_samples"],
             "n_evals_max": budget,
             "parallel_workers": workers,
-            "est_wall_seconds": int(round(est_wall)),
-            "est_cpu_seconds": int(round(budget * rate["s_per_eval"])),
+            "final_solves": final_solves,
+            "est_wall_seconds": int(round(est_wall)) + final_solves["wall_seconds"],
+            "est_cpu_seconds": int(round(budget * rate["s_per_eval"])) + final_solves["cpu_seconds"],
         },
     }
 
@@ -9116,7 +9177,8 @@ def _auto_worker(plan: Dict[str, Any], run_id: str, bucket: str,
                     _descent_state["best"] = _bstate()
                     _descent_state["current"] = _msum(best["metrics"])
 
-            with ThreadPoolExecutor(max_workers=_job_workers()) as pool:
+            with _evals_together(min(len(sols), _job_workers())), \
+                    ThreadPoolExecutor(max_workers=_job_workers()) as pool:
                 futs = {pool.submit(_eval_at, to_geom(s), I): i
                         for i, s in enumerate(sols) if i not in cost_by_i}
                 for fut in as_completed(futs):
@@ -9439,7 +9501,8 @@ def _screen_worker(plan: Dict[str, Any], run_id: str, bucket: str,
         if not todo:
             return
         from concurrent.futures import as_completed
-        with ThreadPoolExecutor(max_workers=max(1, _job_workers())) as pool:
+        with _evals_together(min(len(todo), _job_workers())), \
+                ThreadPoolExecutor(max_workers=max(1, _job_workers())) as pool:
             futs = {pool.submit(_eval_at, dict(d), I): k for k, d in todo.items()}
             for fut in as_completed(futs):
                 k = futs[fut]

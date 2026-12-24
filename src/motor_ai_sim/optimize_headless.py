@@ -39,6 +39,12 @@ target torque the probe current of a candidate depends on which eval of the
 previous generation finished last (as in the app); a replay that meets a
 different probe simply computes that eval.
 
+Memory of a search: its final solves run at 96 or more steps per period with two
+gap rows and need two to three times the memory of one evaluation of the search
+each.  They run as many at a time as the job's memory holds, so a job needs room
+for ONE of them at least; with less, that solve changes to the marching method,
+which is slower.  The log ends with the largest memory one evaluation took.
+
 Stop: SIGTERM / SIGINT set the run's cancel flag and kill the running evals,
 exactly as the tab's Stop does; the worker writes its checkpoint and returns.
 Exit code 0 = finished, 3 = stopped (cancel or eval cap), 4 = stopped because an

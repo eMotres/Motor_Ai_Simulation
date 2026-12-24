@@ -128,9 +128,9 @@ def test_iron_terms_select_unfiltered_raw_candidate_and_serialize(monkeypatch):
         [row.copy() for row in X], [row.copy() for row in Y],
         np.array([0]), np.array([1.0]), Material(), 1.0,
         933.33, n, lambda values: np.gradient(values, axis=0),
-        lambda material: (1.0, 1.0, 1.0), terms=terms)
+        lambda material: (1e-9, 1e-9, 1e-9), terms=terms)      # far below the fixture surface: the larger one is billed
 
-    assert terms["surface_selected_candidate"] == "raw_window_unfiltered"
+    assert terms["surface_selected_candidate"] == "raw_window_unfiltered" and terms["billed"] == "table"
     assert terms["surface_raw_window_candidate_W"] == terms["surface_W"]
     assert terms["surface_raw_window_candidate_W"] > terms[
         "surface_detrended_candidate_W"]

@@ -5,6 +5,8 @@ duty's own efficiency is never replaced - both are returned; motor and generator
 """
 from __future__ import annotations
 
+import math
+
 import pytest
 
 from motor_ai_sim import terminals as T
@@ -65,3 +67,29 @@ def test_the_catalog_view_adds_the_key_only_for_a_configuration_with_terminals()
     v = fam._terminal_loss_view(d, {"terminals": BLOCK})
     assert v["efficiency_at_terminals"] < v["efficiency"]
     assert d == {"name": "rated", "summary": SUMMARY}                                       # the duty itself is untouched
+
+
+def test_the_leads_carry_the_current_the_run_found_not_the_one_it_was_asked_for():
+    """A voltage / PWM run asked for 10 A that settled at 20 A costs 3 x 20^2 x R, not 3 x 10^2 x R."""
+    block = {"board_mohm": 10.0}
+    asked = {**SUMMARY, "I_phase_rms_A": 10.0, "efficiency": 0.9, "P_mech_W": 1000.0}
+    assert T.duty_terminal_budget(asked, block)["P_leads_board_W"] == pytest.approx(3.0, abs=0.01)
+    b = T.duty_terminal_budget({**asked, "I_phase_rms_solved_A": 20.0}, block)
+    assert b["P_leads_board_W"] == pytest.approx(12.0, abs=0.01)
+    assert b["efficiency_at_terminals"] == pytest.approx(1000.0 / (1000.0 / 0.9 + 12.0), abs=1e-5)
+    # nothing asked for (a run at given volts) still has leads
+    volts = T.duty_terminal_budget({**asked, "I_phase_rms_A": 0.0, "I_phase_rms_solved_A": 20.0}, block)
+    assert volts["P_leads_board_W"] == pytest.approx(12.0, abs=0.01)
+
+
+def test_the_solved_current_is_one_windings_and_the_line_of_a_delta_carries_root_three_of_it():
+    s = {**SUMMARY, "star_delta": "delta", "I_phase_rms_A": 20.0}
+    set_point = T.duty_terminal_budget(s, BLOCK)["P_leads_board_W"]                    # the set point is a line current
+    assert set_point == pytest.approx(23.8, abs=0.01)
+    met = T.duty_terminal_budget({**s, "I_phase_rms_solved_A": 20.0 / math.sqrt(3.0)}, BLOCK)["P_leads_board_W"]
+    assert met == pytest.approx(set_point, abs=0.01)                                   # the run met it: the same loss
+
+
+@pytest.mark.parametrize("bad", ["x", 0.0, -3.0, float("nan"), float("inf")])
+def test_an_unusable_solved_current_gives_no_budget_and_never_the_set_point(bad):
+    assert T.duty_terminal_budget({**SUMMARY, "I_phase_rms_solved_A": bad}, BLOCK) is None

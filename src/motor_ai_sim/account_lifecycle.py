@@ -27,8 +27,10 @@ comm_prefs.json             communication-preference state removed; the consent
                             history (comm_prefs_history.jsonl) is pseudonymised (proof of consent kept)
 terms_acceptances.jsonl     the acceptances of the Terms of Use / Privacy Policy are pseudonymised the same way (proof kept, person not)
 project_limits.json         the admin's open-project limit override of the address removed
-projects, productions,      memberships, open invitations, client lists of dies, the approval of the 3-D downloads, a recorded NDA and held motors
-die_access.json, ...        end (``account_rights``); listed in the admin audit so that they can be given back; what the person wrote stays
+projects, productions,      memberships, open invitations, client lists of dies, the approval of the 3-D downloads, a recorded NDA, held motors and
+die_access.json, ...        own computing servers end (``account_rights``); listed in the admin audit so that they can be given back; what the person
+                            wrote stays
+assistant_history/          the help chat of the account removed
 support access requests     removed (contact data the person gave us)
 mcp_audit.jsonl             e-mail -> subject hash (security log, kept)
 auth_events.jsonl           e-mail -> subject hash, IP re-hashed (kept)
@@ -510,6 +512,15 @@ def purge(email: str, *, actor: str, reason: str = "") -> Dict[str, Any]:
             return "kept: the account moved to the other server"
         return AR.end(email, actor=actor, reason="account_deleted", subject=subj)
 
+    def _help_chat():
+        from motor_ai_sim.development import spec_assistant_history as H
+        if reason == "region_migrated":
+            return "kept: the other server has no copy of it"
+        path = H._general_path(email)
+        had = path.is_file()
+        path.unlink(missing_ok=True)
+        return int(had)
+
     def _project_limit():
         from motor_ai_sim.development import project_limits as PL
         return PL.clear(email)
@@ -517,7 +528,7 @@ def purge(email: str, *, actor: str, reason: str = "") -> Dict[str, Any]:
     for name, fn in (("deletion_request", _request), ("sessions", _sessions), ("agent_keys", _agent_keys),
                      ("oauth", _oauth), ("applications", _applications), ("rights", _rights), ("newsletter", _newsletter),
                      ("comm_prefs", _comm_prefs), ("terms_acceptances", _terms_acceptances),
-                     ("project_limit", _project_limit),
+                     ("project_limit", _project_limit), ("help_chat", _help_chat),
                      ("support_requests", _support), ("mcp_audit", _mcp_audit),
                      ("auth_events", _auth_events), ("usage", _usage),
                      ("admin_audit", _admin_audit), ("workspace", _workspace),

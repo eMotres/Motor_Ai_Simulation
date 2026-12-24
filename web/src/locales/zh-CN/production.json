@@ -619,6 +619,7 @@
     "subject": "主题",
     "cancel": "取消",
     "sendPublish": "发布 {rev}",
+    "when": { "now": "立即发送", "not_his_parts": "与其零件无关，不通知" },
     "digestNote": "版本和确认请求会立即出现在生产中。邮件每天发送一次，与其他所有变更合并在一封摘要中。",
     "urgentMail": "紧急：立即发送邮件",
     "sendPublishUrgent": "发布 {rev} 并立即发送邮件",

@@ -582,7 +582,8 @@ export interface Revision {
 /** The exact message the publish would send (nothing is sent or written by asking for it). */
 export interface RevisionPreview {
   number: string; subject: string; body: string; link: string; will_send: boolean; mode?: 'digest' | 'urgent';
-  recipients: Array<{ email: string; role: string }>;
+  /** `when`: a supplier limited to part categories gets his notice at the publish, or none when his parts are not touched */
+  recipients: Array<{ email: string; role: string; when?: 'now' | 'not_his_parts' }>;
   files: { new: RevisionFileRow[]; superseded: RevisionFileRow[] };
 }
 

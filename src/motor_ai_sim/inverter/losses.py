@@ -1434,8 +1434,10 @@ def solve_controller(req: Dict[str, Any]) -> Dict[str, Any]:
     if dead_us < 0.0:
         raise ControllerRefusal("dead_time_us cannot be negative", ["dead_time_us"])
     dead_s = dead_us * 1e-6
-    v_gs_on = _f(req.get("v_gs_on_V"), "v_gs_on_V", default=18.0)
-    v_gs_off = _f(req.get("v_gs_off_V"), "v_gs_off_V", default=0.0)
+    v_gs_on = _f(req.get("v_gs_on_V"), "v_gs_on_V",
+                 default=card.v_gs_on_default_V)
+    v_gs_off = _f(req.get("v_gs_off_V"), "v_gs_off_V",
+                  default=card.v_gs_off_default_V)
     r_g = req.get("r_g_ext_ohm")
     r_g = None if r_g is None else _f(r_g, "r_g_ext_ohm")
     # Owner 2026-09-23: the switching energies may come from the vendor's

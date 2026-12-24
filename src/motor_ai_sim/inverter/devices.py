@@ -769,7 +769,7 @@ class DeviceCard:
                     "basis": (f"the card's published I_D(T_c) points, "
                               f"interpolated at {t:.0f} degC"),
                     "source": src}
-        r_hot = self.r_ds_on_ohm(self.t_j_max_c, 18.0)
+        r_hot = self.r_ds_on_ohm(self.t_j_max_c, self.v_gs_on_default_V)
         r_th = self.r_th_jc_k_w
         head = self.t_j_max_c - t
         if head <= 0 or r_hot <= 0 or r_th <= 0:
@@ -833,6 +833,31 @@ class DeviceCard:
 
     def gate_window(self) -> Dict[str, Any]:
         return dict((self.doc.get("gate") or {}))
+
+    @property
+    def v_gs_on_default_V(self) -> float:
+        """The gate-on voltage the datasheet characterises this part at: its
+        first R_DS(on) curve (18 V CoolSiC, 10 V OptiMOS, 5 V CoolGaN).  Used
+        when the request states none — one fixed number for every technology
+        would drive a 6 V GaN gate at 18 V."""
+        for c in (self.doc["r_ds_on"] or {}).get("curves") or []:
+            v = _num((c or {}).get("v_gs_on_V"))
+            if v is not None:
+                return v
+        return 18.0
+
+    @property
+    def v_gs_off_default_V(self) -> float:
+        """The published gate-off voltage nearest to 0 V: the switching curves'
+        first, then the third-quadrant ones' (a module characterised only at
+        -5 V is driven at -5 V when the request states nothing)."""
+        for blk in ("switching", "third_quadrant"):
+            vs = [_num((c or {}).get("v_gs_off_V"))
+                  for c in (self.doc.get(blk) or {}).get("curves") or []]
+            vs = [v for v in vs if v is not None]
+            if vs:
+                return min(vs, key=abs)
+        return 0.0
 
     # ── R_DS(on) ────────────────────────────────────────────────────────────
     def r_ds_on_ohm(self, t_j_c: float, v_gs_on_V: float) -> float:
@@ -1106,7 +1131,7 @@ class DeviceCard:
     def e_switch(self, *, i_d_A: float, t_j_c: float, v_dc_V: float,
                  v_gs_off_V: float = 0.0,
                  r_g_ext_ohm: Optional[float] = None,
-                 v_gs_on_V: float = 18.0,
+                 v_gs_on_V: Optional[float] = None,
                  source: Optional[str] = None,
                  r_g_off_ext_ohm: Optional[float] = None,
                  l_sigma_nH: Optional[float] = None) -> Dict[str, Any]:
@@ -1121,8 +1146,11 @@ class DeviceCard:
 
         Dispatches on :meth:`switching_energy_source`.  ``v_gs_on_V`` is only
         used by the times-and-charges path (the gate-drive current needs
-        BOTH rail voltages); the curves path ignores it, as before.
+        BOTH rail voltages); the curves path ignores it, as before.  ``None``
+        = the card's own (:attr:`v_gs_on_default_V`).
         """
+        if v_gs_on_V is None:
+            v_gs_on_V = self.v_gs_on_default_V
         src = (source or self.switching_source_default()).strip().lower()
         if src not in SWITCHING_SOURCES:
             raise CardError(f"switching_source must be one of {SWITCHING_SOURCES}; got {src!r}")
@@ -1537,8 +1565,9 @@ class DeviceCard:
         th = self.doc.get("thermal") or {}
         r25 = r175 = None
         try:
-            r25 = round(self.r_ds_on_ohm(25.0, 18.0) * 1e3, 2)
-            r175 = round(self.r_ds_on_ohm(175.0, 18.0) * 1e3, 2)
+            _g_on = self.v_gs_on_default_V
+            r25 = round(self.r_ds_on_ohm(25.0, _g_on) * 1e3, 2)
+            r175 = round(self.r_ds_on_ohm(175.0, _g_on) * 1e3, 2)
         except Exception:                                 # noqa: BLE001
             pass
         i_hot = self.i_d_continuous(100.0)

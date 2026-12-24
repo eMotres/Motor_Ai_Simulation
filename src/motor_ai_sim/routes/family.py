@@ -5386,8 +5386,9 @@ def save_continuous_point(die: str, cfg: str, duty: str,
     elif new_name in names:
         raise HTTPException(409, detail=f"duty '{new_name}' already exists")
     power = cp.get("power") if isinstance(cp.get("power"), dict) else {}
-    p_shaft = _ttl_num(power.get("P_shaft_W")) or _ttl_num(power.get("P_mech_W"))
-    t_em = _ttl_num(power.get("T_em_Nm"))
+    p_shaft = next((v for v in (_ttl_num(power.get(k)) for k in ("P_shaft_W", "P_rotor_W", "P_mech_W")) if v), None)
+    from motor_ai_sim.duty_headline import rating_torque
+    t_em = rating_torque(cp, src, rec)
     entry = {
         "name": new_name, "mode": src.get("mode", "motor"),
         "saved_at": datetime.now().isoformat(timespec="seconds"),

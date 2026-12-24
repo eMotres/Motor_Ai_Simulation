@@ -214,6 +214,25 @@ def of(duty: Any, end3d_now: Any = None, role: str = "motor") -> Dict[str, Any]:
     return out
 
 
+def rating_torque(point: Any, duty: Any = None, record: Any = None) -> Optional[float]:
+    """The headline torque [N*m] of a continuous point a coupled run found, by the definition of a stored duty (:func:`run_numbers`).
+
+    The point's ``power`` block (``coupled_continuous_rating``) states the 2-D field torque ``T_em_Nm`` and the rotor power
+    ``P_rotor_W``, which carries the 3-D factor and, on the shaft-side convention, the core loss.  Saved as a duty the point took
+    the 2-D torque beside that power, 5 % too high.  A motor: rotor power over speed.  A generator: the field torque x the run's
+    factor, found in the point, in the coupled ``record`` or in the ``duty`` the point was rated from."""
+    cp, power = _map(point), _map(_map(point).get("power"))
+    t, rotor, rpm = _num(power.get("T_em_Nm")), _num(power.get("P_rotor_W")), _num(cp.get("rpm"))
+    d, em = _map(duty), _map(_map(record).get("em"))
+    gen = str(em.get("op_mode") or d.get("mode") or "motor").lower().startswith("gen")
+    k = _ef.accepted_factor(power.get("k_flux"), "power.k_flux")       # an earlier run's; None on the shaft-side convention
+    if gen and k is None:
+        k = next((f for f in (_ef.accepted_factor(_map(b).get("shaft_k3d"), "shaft_k3d") for b in (em, d.get("summary"))) if f), None)
+    if gen or not rotor or not rpm or rpm <= 0.0:
+        return None if t is None else abs(t) * (k or 1.0)
+    return abs(rotor) / (2.0 * math.pi * rpm / 60.0)
+
+
 #: what the torque of each basis is, in the words a page or an export prints beside it
 TORQUE_WORDS = {
     SHAFT: "shaft torque: the converted torque with its 3-D factor less the core and rotor losses, before the bearings",

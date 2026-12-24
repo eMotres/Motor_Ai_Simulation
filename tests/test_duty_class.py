@@ -171,6 +171,37 @@ def test_save_continuous_point_takes_the_name_and_renames_the_source(
     assert by["rated_short_time"]["current_arms"] == 82.3   # renamed, intact
 
 
+def test_a_saved_continuous_point_carries_one_torque_and_its_power(
+        dies, granted, monkeypatch):
+    """The torque beside the saved power was the 2-D field torque of the point, 5 % above the power's own torque."""
+    w = 2643.0 * 2.0 * 3.141592653589793 / 60.0
+
+    def save(name, power, em=None, mode="motor"):
+        _make_rated(dies)
+        p = dies / DIE / f"{CFG}.yaml"
+        c = yaml.safe_load(p.read_text(encoding="utf-8"))
+        c["duties"][0]["mode"] = mode
+        p.write_text(yaml.safe_dump(c, sort_keys=False), encoding="utf-8")
+        point = dict(CR_L35["continuous_point"], power=power)
+        _stored(monkeypatch, dict(COUPLED_L35, em=em or {}, continuous_rating=dict(CR_L35, continuous_point=point)))
+        r = client.post(f"/api/family/duty/{DIE}/{CFG}/rated/save_continuous_point", json={"name": name}, headers=granted["admin"])
+        assert r.status_code == 200, r.text
+        return next(d for d in _cfg_doc(dies)["duties"] if d["name"] == name)
+
+    # a motor, 3-D factor 0.95: 100 N*m of 2-D torque, 95 at the rotor, 50 W of friction
+    rotor = 95.0 * w
+    d = save("cont", {"T_em_Nm": 100.0, "P_rotor_W": rotor, "P_shaft_W": rotor - 50.0, "k_flux": 0.95})
+    assert d["torque_nm"] == pytest.approx(95.0, abs=0.01)
+    assert d["power_kw"] == pytest.approx((rotor - 50.0) / 1000, abs=0.01)
+    # friction not known: the power before the bearings, not no power at all
+    d = save("cont", {"T_em_Nm": 100.0, "P_rotor_W": rotor, "k_flux": 0.95})
+    assert d["torque_nm"] == pytest.approx(95.0, abs=0.01) and d["power_kw"] == pytest.approx(rotor / 1000, abs=0.01)
+    # a generator on the shaft-side convention: the field torque with the factor of its run, not input power over speed
+    d = save("cont", {"T_em_Nm": 100.0, "P_rotor_W": rotor + 300.0, "P_shaft_W": rotor + 350.0},
+             em={"op_mode": "generator", "shaft_k3d": 0.95}, mode="generator")
+    assert d["torque_nm"] == pytest.approx(95.0, abs=0.01)
+
+
 def test_save_continuous_point_refuses_what_it_cannot_stand_behind(
         dies, granted, monkeypatch):
     _make_rated(dies)

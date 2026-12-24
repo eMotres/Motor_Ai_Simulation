@@ -897,6 +897,7 @@ class _RunSettings(MutableMapping):
 
     def __init__(self, name: str, **defaults: Any) -> None:
         self._name = str(name)
+        self._off = dict(defaults)
         self._ws = _WSP.ws_map("optimization.run_settings." + self._name, 16, seed=lambda: dict(defaults))
         _RUN_SETTING_GROUPS.append(self)
 
@@ -926,14 +927,16 @@ class _RunSettings(MutableMapping):
         return "<%s %r>" % (self._name, dict(self))
 
 
-def _capture_run_settings() -> Dict[str, Dict[str, Any]]:
-    """The objective settings as they stand for the caller, for the run it is about to start."""
-    return {g._name: dict(g) for g in _RUN_SETTING_GROUPS}
+def _capture_run_settings(judged: bool = True) -> Dict[str, Dict[str, Any]]:
+    """The objective settings as they stand for the caller, for the run it is about to start.  ``judged=False`` = none of them:
+    a sweep, a refinement and a screening study only report, and the limits of a search must not reach their evaluations."""
+    return {g._name: dict(g if judged else g._off) for g in _RUN_SETTING_GROUPS}
 
 
-def _bind_run_settings(fn):
-    """``fn`` run with the objective settings as they stand NOW (the worker may wait in the job queue for a long time)."""
-    held = _capture_run_settings()
+def _bind_run_settings(fn, judged: bool = True):
+    """``fn`` run with the objective settings as they stand NOW (the worker may wait in the job queue for a long time);
+    ``judged=False``: with none (see ``_capture_run_settings``)."""
+    held = _capture_run_settings(judged)
 
     @functools.wraps(fn)
     def _run(*a, **kw):
@@ -999,7 +1002,7 @@ class _OptimizerJob:
         if self._magnet_t is not None:
             self._magnet_tok = _RUN_MAGNET_T.set(float(self._magnet_t))
         if _RUN_SETTINGS.get() is None:
-            self._settings_tok = _RUN_SETTINGS.set(_capture_run_settings())
+            self._settings_tok = _RUN_SETTINGS.set(_capture_run_settings(judged=self.kind != "scan"))
         # THE MACHINE THIS RUN STARTED ON (incident 2026-10-29, see
         # machine_binding): every eval of the campaign - pool workers included,
         # they run in a copy of this context - is checked against it.  A caller
@@ -2287,7 +2290,7 @@ def refine_designs(req: RefineRequest):
     t = threading.Thread(target=_WSP.bind(_JOBS.as_job(          # Stage 4: queue slot
                              "optimizer.refine",
                              priority=_JOBS.Priority.CAMPAIGN,
-                             run_id=req.run_id)(_refine_worker)),
+                             run_id=req.run_id)(_bind_run_settings(_refine_worker, judged=False))),
                          args=(designs, steps, _sim_coil_temp_c(req.coil_temp_c), req.run_id),
                          daemon=True)
     t.start()
@@ -4558,7 +4561,7 @@ def doe_start(req: DoeRequest):
                 _doe_state["running"] = False
 
     threading.Thread(target=_WSP.bind(_JOBS.as_job(          # Stage 3 + Stage 4
-        "optimizer.doe", priority=_JOBS.Priority.CAMPAIGN)(_worker)),
+        "optimizer.doe", priority=_JOBS.Priority.CAMPAIGN)(_bind_run_settings(_worker, judged=False))),
         daemon=True).start()
     return {"started": True, "n": int(req.n)}
 
@@ -9993,7 +9996,7 @@ def auto_start(req: AutoOptRequest, request: Request):
             "run_id": req.run_id, "error": None, "cancel": False})
 
     worker = _screen_worker if plan["mode"] == "screen" else _auto_worker
-    threading.Thread(target=_WSP.bind(worker),    # Stage 3: carry the workspace
+    threading.Thread(target=_WSP.bind(_bind_run_settings(worker)),    # Stage 3: carry the workspace
                      args=(plan, req.run_id, bucket, name),
                      **({"kwargs": {"run_magnet_temp_c": float(plan["eval"]["magnet_temp_c"])}}
                         if plan["eval"].get("magnet_temp_c") is not None else {}),

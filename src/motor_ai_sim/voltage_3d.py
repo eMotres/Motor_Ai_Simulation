@@ -11,11 +11,14 @@ A stored duty carries the line peak in two places with two possible meanings:
 * ``summary.V_line_peak_V`` - always the 2-D value of the solve (its ``end3d`` block, when stored, names the factor of the
   passport that existed then).
 
-So: a stamped result is shown as stored (its factor is already in it, never applied again); a 2-D value is multiplied by the
-factor of the configuration's CURRENT passport (``motor_tests.model_source.resolve_end3d``, the resolver a served duty uses),
-else by the factor its own summary stored; with no factor at all the 2-D value is returned marked ``basis: "2d"``, never passed
-off as corrected.  Phase peak (``v_phase_peak_v`` / ``V_phase_peak_V``) follows the same rule.  Pure apart from
-:func:`config_k_flux`, which reads the passport store."""
+So: ONE factor for every reader, that of the configuration's CURRENT 3-D record (``motor_tests.model_source.resolve_end3d``, the
+resolver a served duty uses), applied exactly once to the 2-D value.  A stamped result is taken back to 2-D by its own stamp
+first (v / stamp), so the factor of an earlier rule does not survive in it: until 2026-12-24 the factor was the mean gap field
+inside the stack, 1 to 4 % below the flux the coils really link, and a stored peak kept that error on the UNSAFE side of the
+battery limit.  Without a current record a stamped result is shown as stored and a 2-D value takes the factor its own summary
+stored; with no factor at all the 2-D value is returned marked ``basis: "2d"``, never passed off as corrected.  Phase peak
+(``v_phase_peak_v`` / ``V_phase_peak_V``) follows the same rule.  Pure apart from :func:`config_k_flux`, which reads the
+passport store."""
 from __future__ import annotations
 
 import logging
@@ -48,8 +51,9 @@ def _factor(k: Any, what: str) -> Optional[float]:
 
 
 def config_k_flux(die_doc: Optional[Mapping[str, Any]], cfg_doc: Optional[Mapping[str, Any]]) -> Optional[float]:
-    """The flux factor of the configuration's current Stage A passport (geometry fingerprint lookup), or None (no passport, or the
-    lookup failed: then the duties' own stored factors still apply)."""
+    """The flux factor of the configuration's current 3-D record (geometry fingerprint lookup): the flux linked by the coils when
+    it is known for the sheet, else the mean gap field (``end3d_factors``); None without a record, or when the lookup failed
+    (then the duties' own stored factors still apply)."""
     try:
         from motor_ai_sim.motor_tests.model_source import resolve_end3d
         e = resolve_end3d(dict(die_doc or {}), dict(cfg_doc or {}))
@@ -57,6 +61,17 @@ def config_k_flux(die_doc: Optional[Mapping[str, Any]], cfg_doc: Optional[Mappin
         log.debug("voltage_3d: no passport for this configuration", exc_info=True)
         return None
     return _factor((e or {}).get("k_flux"), "passport k_flux") if isinstance(e, dict) else None
+
+
+def config_factor_name(die_doc: Optional[Mapping[str, Any]], cfg_doc: Optional[Mapping[str, Any]]) -> Optional[str]:
+    """What the factor of :func:`config_k_flux` IS, for the text beside the number (``end3d_factors.factor_name``)."""
+    from motor_ai_sim.end3d_factors import factor_name
+    try:
+        from motor_ai_sim.motor_tests.model_source import resolve_end3d
+        e = resolve_end3d(dict(die_doc or {}), dict(cfg_doc or {}))
+    except Exception:                                       # noqa: BLE001 - no record: nothing to name
+        return None
+    return factor_name(e) if isinstance(e, dict) else None
 
 
 def config_k_flux_for(die: str, config: str) -> Optional[float]:
@@ -82,8 +97,11 @@ def peak(duty: Optional[Mapping[str, Any]], k_now: Optional[float] = None, *, wh
     rv = _num(res.get(r_key))
     if rv is not None:
         stamp = _factor(res.get("end3d_k"), "result.end3d_k") if res.get("end3d_k") is not None else None
-        if stamp is not None:                               # recorded WITH the factor: shown as stored, never corrected again
-            return {"v": rv, "v_2d": rv / stamp, "k": stamp, "basis": BASIS_3D, "source": "result"}
+        if stamp is not None:                               # recorded WITH a factor: back to 2-D, then the current one, once
+            now = _factor(k_now, "k_now") if k_now is not None else None
+            if now is None:                                 # no current record: as stored
+                return {"v": rv, "v_2d": rv / stamp, "k": stamp, "basis": BASIS_3D, "source": "result"}
+            return {"v": rv / stamp * now, "v_2d": rv / stamp, "k": now, "basis": BASIS_3D, "source": "result"}
         v2, source = rv, "result"
     else:
         v2, source = _num(summ.get(s_key)), "summary"
@@ -102,7 +120,8 @@ def kv(duty: Optional[Mapping[str, Any]], k_now: Optional[float] = None) -> Dict
     voltage (TASK_voltage_3d_everywhere, Kv follow-up): Kv = rpm / V, so the 3-D Kv is the 2-D one DIVIDED by the flux factor.
 
     * ``result.kv_rpm_per_v`` stamped with ``result.end3d_k``: saved from the Simulation card with its 3-D view on (the card's
-      ``apply3dToSummary`` divides KV by k before the strip saves it) - shown as stored, never divided again;
+      ``apply3dToSummary`` divides KV by k before the strip saves it) - taken back to 2-D by the stamp, then divided by the
+      current factor, once; as stored when the configuration has no current record;
     * unstamped ``result.kv_rpm_per_v``, else ``summary.KV_noload_rpm_per_V_line`` (always 2-D): divided by the current
       passport's factor, else by the factor the summary stored; no factor = the 2-D value marked ``basis: "2d"``.
 
@@ -116,7 +135,11 @@ def kv(duty: Optional[Mapping[str, Any]], k_now: Optional[float] = None) -> Dict
         noload = None if res.get("kv_is_noload") is None else bool(res.get("kv_is_noload"))
         stamp = _factor(res.get("end3d_k"), "result.end3d_k") if res.get("end3d_k") is not None else None
         if stamp is not None:
-            return {"v": rv, "v_2d": rv * stamp, "k": stamp, "basis": BASIS_3D, "source": "result", "noload": noload}
+            now = _factor(k_now, "k_now") if k_now is not None else None
+            if now is None:
+                return {"v": rv, "v_2d": rv * stamp, "k": stamp, "basis": BASIS_3D, "source": "result", "noload": noload}
+            return {"v": rv * stamp / now, "v_2d": rv * stamp, "k": now, "basis": BASIS_3D, "source": "result",
+                    "noload": noload}
         v2, source = rv, "result"
     else:
         v2, source, noload = _num(summ.get("KV_noload_rpm_per_V_line")), "summary", True

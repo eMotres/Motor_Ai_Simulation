@@ -1,0 +1,65 @@
+{
+ "what": "End length d of the flux linked by the coils, per sheet: psi(L) = a (L - d), so the 3-D factor of voltage, KV, Kt and torque is k_link(L) = 1 - d / L (end3d_factors.py). Rows: stack length, amplitude of the phase linkage of one turn per coil from the application's own nonlinear 3-D solver; d is the zero of the straight line through them.",
+ "records": [
+  {
+   "machine": {
+    "num_slots": 24,
+    "num_poles": 20,
+    "stator_od_mm": 200.0
+   },
+   "sheet": {
+    "stator_inner_radius": 73.2,
+    "air_gap": 0.65,
+    "magnet_height": 16.6,
+    "tooth_width": 13.2,
+    "rotor_house_height": 2.0
+   },
+   "end_length_mm": 0.71,
+   "slope_Wb_per_mm": 0.00126804,
+   "rows": [
+    {
+     "stack_mm": 50.0,
+     "psi_Wb": 0.0625013
+    },
+    {
+     "stack_mm": 100.0,
+     "psi_Wb": 0.125903
+    }
+   ],
+   "source": "3-D no-load field of this sheet at 2 stack lengths, flux linked by the coils (physics review 2026-12-23)",
+   "generated_utc": "2026-12-24"
+  },
+  {
+   "machine": {
+    "num_slots": 24,
+    "num_poles": 28,
+    "stator_od_mm": 150.0
+   },
+   "sheet": {
+    "stator_inner_radius": 56.6,
+    "air_gap": 0.5,
+    "magnet_height": 14.0,
+    "tooth_width": 9.8,
+    "rotor_house_height": 1.2
+   },
+   "end_length_mm": 0.333,
+   "slope_Wb_per_mm": 0.000781957,
+   "rows": [
+    {
+     "stack_mm": 35.0,
+     "psi_Wb": 0.0271065
+    },
+    {
+     "stack_mm": 70.0,
+     "psi_Wb": 0.0544805
+    },
+    {
+     "stack_mm": 105.0,
+     "psi_Wb": 0.0818435
+    }
+   ],
+   "source": "3-D no-load field of this sheet at 3 stack lengths, flux linked by the coils (physics review 2026-12-23)",
+   "generated_utc": "2026-12-24"
+  }
+ ]
+}

@@ -815,3 +815,13 @@ def test_the_refresh_of_a_draft_never_overwrites_a_step_made_meanwhile(env, monk
     monkeypatch.setattr(O, "build_lines", meanwhile)
     assert env["client"].get(f"{URL}/orders/{o['id']}/order.xlsx", headers=env["engineer"]).status_code == 200
     assert (stored(o["id"])["status"], stored(o["id"])["lines"][0]["qty"]) == ("ordered", 20)
+
+
+def test_a_file_for_a_cancelled_order_is_refused_before_it_is_stored(env):
+    c, h = env["client"], env["admin"]
+    o = mk(env, ["pt_shaft"])
+    store.mutate_file(DIE, CONFIG, "orders.json", lambda d: next(x for x in d["orders"] if x["id"] == o["id"]).update(status="cancelled"))
+    before = len(store.load_file(DIE, CONFIG, "documents.json")["documents"])
+    r = c.post(f"{URL}/orders/{o['id']}/attachments", headers=h, data={"kind": "other"}, files={"file": ("x.pdf", b"%PDF-1.4 x")})
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "cancelled"
+    assert len(store.load_file(DIE, CONFIG, "documents.json")["documents"]) == before

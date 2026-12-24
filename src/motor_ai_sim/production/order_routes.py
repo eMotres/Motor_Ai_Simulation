@@ -371,8 +371,11 @@ async def order_attachment(request: Request, die: str, config: str, order_id: st
     """Attach the manufacturer's invoice (``kind=invoice``), a payment proof (``payment_proof``) or another document: stored as a production document
     that is internal and price-restricted, like an invoice.  Only who passes ``can_edit_costs``."""
     user, production = _editor(request, die, config)
-    if O.get_order(die, config, order_id) is None:
+    order = O.get_order(die, config, order_id)
+    if order is None:
         raise HTTPException(status_code=404, detail="Order not found")
+    if order.get("status") == "cancelled":                   # refused before the file and its document row are stored
+        raise HTTPException(status_code=409, detail={"code": "cancelled", "message": "A cancelled order cannot get attachments."})
     R._check_upload_length(request, user)
     form = await request.form()
     uploaded = form.get("file")

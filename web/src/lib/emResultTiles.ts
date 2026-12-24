@@ -58,7 +58,11 @@ export interface EmTileSummary {
   P_loss_total_W?: number | null;
   P_core_W?: number | null;
   /** per half (stator / rotor): the iron loss split behind the IRON LOSS tile's tooltip */
-  P_core_terms?: Record<string, { hysteresis_W: number; eddy_W: number; excess_W: number; model?: string }> | null;
+  P_core_terms?: Record<string, { hysteresis_W: number; eddy_W: number; excess_W: number; model?: string;
+    /** which of the two was the larger one and is billed: the measured table summed over the harmonics, or the formula */
+    billed?: 'table' | 'formula' | string; table_hz?: number[] | null;
+    /** the share of the watts read outside the measured table (an extrapolation), and of these beyond its frequencies */
+    beyond_table_pct?: number | null; beyond_table_hz_pct?: number | null }> | null;
   /** axial magnet slicing: the factor applied to the magnet conductivity in the field solve
    *  (applied_as 'field_sigma', since 2026-11-25), or, on an older run, to the 2-D magnet eddy watts */
   magnet_segmentation?: { slice_mm?: number | null; stack_mm?: number | null; width_mm?: number | null;
@@ -135,7 +139,7 @@ export interface EmTileSummary {
     br_worst_pct?: number | null;
   } | null;
   saturation?: { droop_pct?: number | null; T_linear_Nm?: number | null } | null;
-  end3d?: { k_flux?: number | null; inherited?: boolean | null; T_corrected_Nm?: number | null;
+  end3d?: { k_flux?: number | null; k_flux_applied?: string | null; inherited?: boolean | null; T_corrected_Nm?: number | null;
     V_line_peak_corrected_V?: number | null } | null;
   /** the part masses ("Stator core (B10AHV900M)" — the material is in the name) */
   mass_components?: Array<{
@@ -177,8 +181,8 @@ export interface EmTileSummary {
 export interface EmTileView {
   /** copper ρ(T) ratio the card is showing (1 = R at the solve temperature) */
   rf?: number;
-  /** '3-D' | '3-D flux' when the 3-D correction is applied, null for the raw 2-D solve */
-  k3dBasis?: '3-D' | '3-D flux' | null;
+  /** which 3-D factor the torque numbers carry when the correction is applied, null for the raw 2-D solve */
+  k3dBasis?: '3-D' | '3-D link' | '3-D flux' | null;
   /** The mechanical half of the loss picture (bearings + windage, analytic SKF — NOT the field
    *  solve): the run's own block, else the live fetch for runs stored before it existed.
    *  `extra_W` null = the machine has NO bearing model: the friction is UNKNOWN, not zero.
@@ -347,7 +351,8 @@ export function emWarning(s: EmTileSummary): {
 export function emTileRows(s: EmTileSummary, view: EmTileView = {}): EmTileSpec[][] {
   const rfRaw = num(view.rf);
   const rf = rfRaw != null && rfRaw > 0 ? rfRaw : 1;
-  const k3d = view.k3dBasis ? [view.k3dBasis === '3-D' ? 'configure.ktTip3d' : 'configure.ktTipFlux'] : ['configure.ktTip2d'];
+  const k3d = view.k3dBasis ? [view.k3dBasis === '3-D' ? 'configure.ktTip3d'
+    : view.k3dBasis === '3-D link' ? 'configure.ktTipLink' : 'configure.ktTipFlux'] : ['configure.ktTip2d'];
   const torqueMethod = torqueMethodKey(s);
   const pLoss = num(s.P_loss_total_W);
   const isDelta = String(s.star_delta ?? 'star').toLowerCase().startsWith('d');
@@ -460,6 +465,14 @@ export function emTileRows(s: EmTileSummary, view: EmTileView = {}): EmTileSpec[
   const hs = half('stator'), hr = half('rotor');
   // the loss model behind it: the manufacturer's MEASURED P(B, f) table, else the fitted Bertotti terms
   const ironSurface = Object.values(s.P_core_terms ?? {}).some((v) => v.model === 'measured_surface');
+  // the part of the iron loss no table covers is an extrapolation: said on the tile, amber from 1 % of the watts
+  const ironTot = (v: { hysteresis_W: number; eddy_W: number; excess_W: number }) => v.hysteresis_W + v.eddy_W + v.excess_W;
+  const ironHalves = Object.values(s.P_core_terms ?? {}).filter((v) => num(v.beyond_table_pct) != null);
+  const ironSum = ironHalves.reduce((a, v) => a + ironTot(v), 0);
+  const ironBeyond = ironSum > 0
+    ? ironHalves.reduce((a, v) => a + ironTot(v) * (v.beyond_table_pct as number), 0) / ironSum : null;
+  const ironHz = ironHalves.find((v) => (v.table_hz ?? []).length === 2)?.table_hz ?? null;
+  const ironFormula = ironHalves.some((v) => v.billed === 'formula');
   const seg = s.magnet_segmentation ?? null;
   const segSliced = num(seg?.factor) != null && (num(seg?.slice_mm) ?? 0) > 0 && (num(seg?.factor) as number) < 0.999;
   const unsettled = s.eddy_settled === false;
@@ -472,10 +485,14 @@ export function emTileRows(s: EmTileSummary, view: EmTileView = {}): EmTileSpec[
       value: bal?.lossAll ?? pLoss }),
     tile({ id: 'ironLoss', labelKey: 'configure.ironLoss', tipKey: 'emTiles.ironLossTip',
       tipExtraKeys: hs || hr ? [ironSurface ? 'emTiles.ironMeasured' : 'emTiles.ironBertotti',
+        ...(ironBeyond != null && ironBeyond >= 1 ? ['emTiles.ironBeyondTable'] : []),
+        ...(ironFormula ? ['emTiles.ironFormulaBilled'] : []),
         ...(hs ? ['emTiles.ironSplitStator'] : []), ...(hr ? ['emTiles.ironSplitRotor'] : [])] : undefined,
       tipVars: { st: hs?.tot ?? '-', sh: hs?.h ?? '-', se: hs?.e ?? '-', sx: hs?.x ?? '-',
-        rt: hr?.tot ?? '-', rh: hr?.h ?? '-', re: hr?.e ?? '-', rx: hr?.x ?? '-' },
-      unit: 'W', d: 0, value: num(s.P_core_W) }),
+        rt: hr?.tot ?? '-', rh: hr?.h ?? '-', re: hr?.e ?? '-', rx: hr?.x ?? '-',
+        beyond: ironBeyond != null ? ironBeyond.toFixed(0) : '-', f0: ironHz?.[0] ?? '-', f1: ironHz?.[1] ?? '-' },
+      unit: 'W', d: 0, value: num(s.P_core_W),
+      level: ironBeyond != null && ironBeyond >= 1 && num(s.P_core_W) != null ? 'warn' : undefined }),
     tile({ id: 'copperLoss', labelKey: 'configure.copperLoss', tipKey: 'emTiles.copperLossTip', unit: 'W', d: 0, value: num(s.P_stranded_W) }),
     tile({ id: 'magnetLoss', labelKey: 'configure.magnetLoss', tipKey: 'emTiles.magnetLossTip',
       tipExtraKeys: [...(segSliced ? [seg?.applied_as === 'field_sigma' ? 'emTiles.magnetSegSigma' : 'emTiles.magnetSeg'] : []), ...(unsettled && !notSolved ? ['emTiles.eddyUnsettled'] : [])],
@@ -690,6 +707,7 @@ export function emTileRows(s: EmTileSummary, view: EmTileView = {}): EmTileSpec[
         : (dmKept * satKept) / 100 > 95 ? 'ok' : (dmKept * satKept) / 100 > 85 ? 'warn' : 'bad' }),
     tile({ id: 'end3d', labelKey: 'configure.end3d', tipKey: 'emTiles.end3dTip',
       tipExtraKeys: [...(num(s.end3d?.T_corrected_Nm) != null ? ['emTiles.end3dCorrected'] : []),
+        ...(k3dFlux != null ? [s.end3d?.k_flux_applied === 'k_link' ? 'emTiles.end3dLinked' : 'emTiles.end3dGap'] : []),
         ...(k3dInh ? ['emTiles.end3dInherited'] : [])],
       tipVars: { k: k3dFlux != null ? k3dFlux.toFixed(3) : '-',
         t: num(s.end3d?.T_corrected_Nm) != null ? _n2(num(s.end3d?.T_corrected_Nm) as number) : '-' },

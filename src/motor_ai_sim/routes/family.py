@@ -20,12 +20,14 @@ config exists here, so nothing already working can be broken by this layer.
 from __future__ import annotations
 
 import math
+import os
 import sys
+import threading
 import contextvars
 import hashlib
 import logging
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -38,6 +40,7 @@ from motor_ai_sim.applications import APPLICATIONS, config_applications, default
 from motor_ai_sim.auth import caller_identity, require_admin
 from motor_ai_sim.config import get_config
 from motor_ai_sim.duty_kind import TEST_KIND as TEST_DUTY_KIND, is_test_duty
+from motor_ai_sim.catalog_lock import CatalogBusy, hold as catalog_save, one_save_at_a_time
 from motor_ai_sim import workspace as _WS
 from motor_ai_sim.workspace import layering as _ws_layering
 from motor_ai_sim.workspace import resolve_die_dir as _ws_resolve_die_dir
@@ -48,6 +51,7 @@ from motor_ai_sim.motor_access import (MODE_ANONYMOUS, MODE_GRANTED,
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/family", tags=["family"])
+
 
 # Migration Stage 1: the die catalog lives in the caller's WORKSPACE, resolved
 # per call.  With no workspace set that is ``Path(DEFAULT_CONFIG_PATH).parent /
@@ -1181,6 +1185,15 @@ def _load_yaml(p: Path, what: str) -> dict:
         raise HTTPException(500, detail=f"{what} file {p.name} is unreadable: {e}")
 
 
+#: libyaml writes the same text as the pure-Python writer in a third of the time.  The biggest configuration of the catalogue
+#: (2.4 MB, 85 duties) takes 1 s instead of 3, and it is written while every other save waits (``catalog_lock``).
+_YAML_DUMPER = getattr(yaml, "CSafeDumper", yaml.SafeDumper)
+
+
+def _dump_yaml(d: dict, f) -> None:
+    yaml.dump(d, f, Dumper=_YAML_DUMPER, sort_keys=False, allow_unicode=True)
+
+
 def _save_yaml(p: Path, d: dict, history_note: Optional[str] = None) -> None:
     # A configuration that is a FROZEN product revision (Rev A once Rev B exists) is read-only for good - one check here covers
     # every route that would rewrite it (owner 2026-10-27, motor_revisions).
@@ -1236,9 +1249,15 @@ def _save_yaml(p: Path, d: dict, history_note: Optional[str] = None) -> None:
                     d[_gk] = refresh_derived_geometry(d[_gk])
     except Exception:   # noqa: BLE001 — a refresh hiccup must never lose a save
         log.exception("derived-geometry refresh before save failed (save proceeds)")
-    tmp = p.with_suffix(".tmp")
-    with open(tmp, "w", encoding="utf-8") as f:
-        yaml.safe_dump(d, f, sort_keys=False, allow_unicode=True)
+    # the writer's OWN temp file: with one name per document a second writer truncated the first one's half-written file, and
+    # the rename published it
+    tmp = p.with_name(f"{p.stem}.{os.getpid()}-{threading.get_ident()}.tmp")
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            _dump_yaml(d, f)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
     if _in_take_layer(p):                                  # a CONFIGURATION take changes its configuration only (a die-level key needs the whole motor)
         try:
             _take_scope_check(p, tmp)
@@ -1262,14 +1281,19 @@ def _save_yaml(p: Path, d: dict, history_note: Optional[str] = None) -> None:
                 except ValueError:
                     old = b""
             if old and old != tmp.read_bytes():
-                from datetime import datetime as _dt
                 hdir = p.parent.parent / ".history" / p.parent.name
                 hdir.mkdir(parents=True, exist_ok=True)
-                stamp = _dt.now().strftime("%Y%m%d-%H%M%S")
+                snaps = sorted((f for f in hdir.iterdir() if _hist_parse_stamp(f.name, p.stem)),
+                               key=lambda f: (_hist_parse_stamp(f.name, p.stem), f.name))
+                # One stamp = one version.  A save of the editor writes the document three times within a second; the second
+                # snapshot used to replace the first, so the version from BEFORE the save was the one that got lost.
+                taken = {_hist_parse_stamp(f.name, p.stem) for f in snaps}
+                when = datetime.now()
+                while when.strftime("%Y%m%d-%H%M%S") in taken:
+                    when += timedelta(seconds=1)
                 _hn = f".{history_note}" if history_note else ""     # "<stem>.<stamp>[.note].yaml"
-                (hdir / f"{p.stem}.{stamp}{_hn}.yaml").write_bytes(old)
-                snaps = sorted(hdir.glob(f"{p.stem}.*.yaml"))
-                for s in snaps[:-30]:
+                (hdir / f"{p.stem}.{when.strftime('%Y%m%d-%H%M%S')}{_hn}.yaml").write_bytes(old)
+                for s in snaps[:-29]:
                     s.unlink()
     except Exception:   # noqa: BLE001
         log.exception("catalog history snapshot failed (save proceeds)")
@@ -1687,32 +1711,44 @@ def _with_mech_loss(d: Dict[str, Any]) -> Any:
     r = d.get("result")
     if not isinstance(r, dict) or r.get("loss_mech_w") is not None:
         return r
-    for run in (d.get("runs") or {}).values():
-        su = (run or {}).get("summary")
-        if not isinstance(su, dict):
+    from motor_ai_sim.duty_headline import friction_w
+    runs = d.get("runs") or {}
+    first = _primary_drive(d)
+    # the duty's own summary, then the run it came from, then the others - a run at another speed has another friction
+    for su in (d.get("summary"), *((runs.get(k) or {}).get("summary") for k in sorted(runs, key=lambda k: k != first))):
+        x = friction_w(su)
+        if x is None or not _same_speed(d.get("rpm"), su.get("rpm")):
             continue
-        brg, wind = su.get("P_bearings_W"), su.get("P_windage_W")
-        if brg is None and wind is None:
-            continue
-        try:
-            out = dict(r)
-            out["loss_mech_w"] = round(float(brg or 0.0) + float(wind or 0.0), 1)
-            out["loss_mech_derived"] = True
-            return out
-        except (TypeError, ValueError):
-            continue
+        return {**r, "loss_mech_w": round(x, 1), "loss_mech_derived": True}
     return r
+
+
+def _same_speed(duty_rpm: Any, run_rpm: Any) -> bool:
+    """Is the run at the duty's speed (0.5 rpm)?  A record that does not name one of them is not refused."""
+    try:
+        return abs(float(duty_rpm) - float(run_rpm)) <= 0.5
+    except (TypeError, ValueError):
+        return True
 
 
 def _terminal_loss_view(d: Dict[str, Any], c: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     """``terminals.duty_terminal_budget`` of the duty's stored summary and the configuration's ``terminals:`` block, or
-    None (no block, no summary, no phase current).  Never raises: a malformed block must not sink the tree."""
+    None (no block, no summary, no phase current).  Never raises: a malformed block must not sink the tree.
+
+    ``d`` = the duty with its headline (``duty_headline.view``): the efficiency at the terminals starts from the power and the
+    efficiency printed beside it, not from the 2-D ones of the solve (1 point too high on a short motor)."""
     blk = (c or {}).get("terminals")
     if not blk:
         return None
     try:
         from motor_ai_sim.terminals import duty_terminal_budget
-        return duty_terminal_budget(d.get("summary"), blk)
+        s, h, eta = d.get("summary"), d.get("headline") or {}, (d.get("result") or {}).get("efficiency_pct")
+        if h.get("basis") in ("em_3d", "em_2d") and eta is not None and d.get("power_kw"):
+            from motor_ai_sim.duty_headline import friction_w
+            keys = ("efficiency", "P_mech_W") if friction_w(s) is None else ("efficiency_shaft", "P_shaft_net_W")
+            s = {**{k: v for k, v in s.items() if k not in ("efficiency_shaft", "P_shaft_net_W")},
+                 keys[0]: float(eta) / 100.0, keys[1]: float(d["power_kw"]) * 1000.0}
+        return duty_terminal_budget(s, blk)
     except Exception:                                        # noqa: BLE001
         return None
 
@@ -1753,8 +1789,21 @@ def _restamp_results(c: dict, old_sig: str, new_sig: str) -> int:
 
 
 def _primary_drive(entry: dict) -> str:
-    """The excitation the duty's PRIMARY (top-level) snapshot was solved with."""
-    return _drive_of(None, entry.get("mesh"), entry.get("summary"))
+    """The excitation the duty's PRIMARY (top-level) snapshot was solved with.
+
+    The saved summary / mesh settings answer first.  A duty whose primary is a RESULT only (no summary, no mesh) has no
+    such witness: it keeps the excitation its result was recorded under in ``primary_drive`` (written by
+    ``record_duty_result`` when a non-sine result became primary), so a second result of that same excitation can refresh
+    it.  Rows without the key read exactly as before."""
+    s, m = entry.get("summary"), entry.get("mesh")
+    d = _drive_of(None, m, s)
+    stored = str(entry.get("primary_drive") or "").strip()
+    stated = any(x in _RUN_DRIVES for x in (
+        str(s.get("drive") or "").strip() if isinstance(s, dict) else "",
+        str(m.get("sim.drive") or "").strip() if isinstance(m, dict) else ""))
+    if not stated and stored in _RUN_DRIVES:
+        return stored
+    return d
 
 
 def _run_stem(duty: str) -> str:
@@ -1970,6 +2019,11 @@ def _store_run(die: str, cfg: str, cfg_doc: dict, entry: dict, drive: str, *,
     if not isinstance(runs, dict):
         runs = {}
     prev = runs.get(drive) if isinstance(runs.get(drive), dict) else {}
+    if summary is None and result is None and payload is None and any(prev.get(k) for k in ("summary", "result", "payload_file")):
+        # Settings alone are the definition of the NEXT run.  The stored numbers keep the settings, the build stamp and the time
+        # they were solved with: a new stamp here called an older build's run current.
+        entry["runs"] = runs
+        return prev
     rec: dict = {"recorded_at": datetime.now().isoformat(timespec="seconds")}
     try:
         rec["build_sig"] = _build_sig(_load_yaml(_die_file(die), "die"), cfg_doc)
@@ -1986,6 +2040,8 @@ def _store_run(die: str, cfg: str, cfg_doc: dict, entry: dict, drive: str, *,
         vv = v if v is not None else prev.get(k)
         if vv:
             rec[k] = dict(vv)
+    from motor_ai_sim.duty_headline import set_convention
+    set_convention(rec.get("result"), rec.get("summary") or (entry.get("summary") if drive == _primary_drive(entry) else None))
     if payload is not None:
         rel = _run_rel(cfg, str(entry.get("name") or ""), drive)
         _write_run_payload(die, rel, str(entry.get("name") or ""), drive, payload)
@@ -2038,6 +2094,14 @@ def _store_run(die: str, cfg: str, cfg_doc: dict, entry: dict, drive: str, *,
     return rec
 
 
+def _first_num(*vals: Any) -> Any:
+    """The first stated number of ``vals``; without one, the last value as it stands."""
+    for v in vals:
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v):
+            return v
+    return vals[-1] if vals else None
+
+
 def _run_rows(build_sig: Any, entry: dict, stored: Any = None) -> list[dict]:
     """What the TREE says about a duty's stored runs — never a payload.
     ``stored`` is the duty's ledger node: a coupled result newer than the run marks it (``run_currency``)."""
@@ -2064,9 +2128,10 @@ def _run_rows(build_sig: Any, entry: dict, stored: Any = None) -> list[dict]:
             **cur,
             "ripple_pct": res.get("ripple_pct", summ.get("T_ripple_pct")),
             "f_switch_hz": st.get("sim.fSwitch"),
-            "steps": st.get("sim.stepsPP"),
-            # the air-gap rows per side of the run (the catalog row mutes a ripple solved below the Simulation preset)
-            "gap_layers": st.get("mesh.gapLayers"),
+            # What the solve DELIVERED (the ring raises a count that does not divide it; a preset may have replaced the panel's), else
+            # what was asked.  The catalog row mutes a ripple solved below the Simulation preset by these two.
+            "steps": _first_num(summ.get("n_steps_per_period"), st.get("sim.stepsPP")),
+            "gap_layers": _first_num(summ.get("gap_layers_effective"), st.get("mesh.gapLayers")),
             "has_payload": bool(r.get("payload_file")),
             **({"verification": r["verification"]} if isinstance(r.get("verification"), dict) else {}),
         })
@@ -2508,10 +2573,18 @@ def duty_entry(die: str, cfg: str, duty: str) -> Optional[dict]:
     point they are about to run (``routes.coupled``'s pre-flight reads the duty
     cycle through here).  Returns ``None`` for anything it cannot read: a solver
     must never fail because the catalog was mid-rename.
+
+    Its torque, power and efficiency are the ones the catalog shows
+    (``duty_headline``): a loop that HOLDS the duty's torque aims at the torque
+    its own passes are measured by, not at a 2-D number saved beside it (a
+    generator was driven 3.4 % too hard, a motor saved with the 3-D view off
+    4.9 %).
     """
-    for d in config_duties(die, cfg):
-        if str(d.get("name") or "") == str(duty):
-            return d
+    c = config_doc(die, cfg) or {}
+    for d in (c.get("duties") or []):
+        if isinstance(d, dict) and str(d.get("name") or "") == str(duty):
+            from motor_ai_sim import duty_headline as _DH
+            return _DH.view(d, _DH.config_end3d(_die_doc_for_sig(die), c))
     return None
 
 
@@ -2538,6 +2611,26 @@ _RESULT_KEYS = ("efficiency_pct", "ripple_pct", "v_ll_peak_v", "loss_w", "mass_k
                 # the value follows the card's KV button; kv_is_noload = 1
                 # marks the no-load (bench) convention, 0 the loaded one.
                 "kv_rpm_per_v", "kv_is_noload")
+
+
+def _clean_result(raw: Any) -> dict:
+    """The numbers of a posted result that are stored: the known keys, finite, three decimals.  One rule for both routes that
+    take a result; a key the server does not know (a client's own ``shaft_conv`` too) is not stored."""
+    res = {}
+    for k in _RESULT_KEYS:
+        v = (raw or {}).get(k)
+        if v is None:
+            continue
+        try:
+            res[k] = round(float(v), 3)
+        except (TypeError, ValueError):
+            raise HTTPException(422, detail=f"result field '{k}' is not a number: {v!r}")
+        if not math.isfinite(res[k]):                  # stored, it would make every answer that carries this duty unreadable (JSON)
+            raise HTTPException(422, detail=f"result field '{k}' is not a finite number: {v!r}")
+    if not res:
+        raise HTTPException(422, detail=(
+            "empty result — expected at least one of: " + ", ".join(_RESULT_KEYS)))
+    return res
 
 
 class DutyResult(BaseModel):
@@ -2740,8 +2833,9 @@ def _build_config_row(die: dict, c: dict, name: str, _dr_cfg: dict) -> dict:
     w = c.get("winding") or {}
     _bsigs = _build_sigs(die, c)
     _bsig = _bsigs[0]
-    from motor_ai_sim import voltage_3d as _V3
-    _k3_now = _V3.config_k_flux(die, c)        # the current passport's flux factor, once per configuration (None = 2-D)
+    from motor_ai_sim import duty_headline as _DH, voltage_3d as _V3
+    # the configuration's current 3-D record, read once per row: its flux factor for the voltages, its torque factor for the rest
+    _k3_now, _e3_now = _V3.config_k_flux(die, c), _DH.config_end3d(die, c)
     _role, _role_src = _config_role(c)
     _apps, _apps_err = config_applications(c)
     return {
@@ -2819,8 +2913,11 @@ def _build_config_row(die: dict, c: dict, name: str, _dr_cfg: dict) -> dict:
              # per duty since 2026-09-13; older duties: the run's summary
              "star_delta": (d.get("star_delta")
                             or (d.get("summary") or {}).get("star_delta")),
+             # torque, power and efficiency of the duty's own run, one definition for every reader (duty_headline);
+             # `headline` names the basis and the 3-D factor, and the saved number where it was another one
              "torque_nm": d.get("torque_nm"), "power_kw": d.get("power_kw"),
              "note": d.get("note", ""), "result": _with_mech_loss(d),
+             **({"headline": _hl} if (_hl := d.get("headline")) else {}),
              # the line peak a reader is shown: 3-D corrected exactly once (voltage_3d); absent when nothing is stored
              **({"v_ll_peak": _vp} if (_vp := _shown_line_peak(d, _k3_now)) else {}),
              # The lead / phase-board loss as its own term and the efficiency AT THE TERMINALS, derived at serve time from
@@ -2856,7 +2953,7 @@ def _build_config_row(die: dict, c: dict, name: str, _dr_cfg: dict) -> dict:
              # label every page prints.  Absent when nothing says.
              **_duty_class_kv(str(d.get("name") or ""),
                               _cls.get(str(d.get("name") or "")))}
-            for d in (c.get("duties") or [])
+            for d in (_DH.view(_d, _e3_now, number=_card_number) for _d in (c.get("duties") or []))
         ],
     }
 
@@ -2882,6 +2979,15 @@ def _file_stamp(p: Path) -> Optional[tuple]:
     except OSError:
         return None
     return (st.st_mtime_ns, st.st_size)
+
+
+def _end3d_stamps() -> tuple:
+    """Which version of the 3-D records a row was built with: its torque, power, efficiency and voltage carry their factor."""
+    from motor_ai_sim import end3d_store as _e3s
+    try:
+        return tuple(_file_stamp(p) for p in (_e3s.shared_path(), _e3s.workspace_path()))
+    except Exception:                                        # noqa: BLE001 - no store: a normal state
+        return ()
 
 
 def _row_caller_key(_acc: dict) -> Any:
@@ -2930,7 +3036,7 @@ def _config_row(dd: Path, die_name: str, cf: Path, caller_key: Any, dr_die) -> d
     ``dr_die`` is a zero-argument callable giving the die's stored solver answers (``duty_results.index``): it is only called
     on a rebuild, so a request that rebuilds nothing never touches the 13 MB store."""
     from motor_ai_sim import duty_results as _dr
-    sig = (_file_stamp(dd / "die.yaml"), _file_stamp(cf), _dr.config_digest(die_name, cf.stem))
+    sig = (_file_stamp(dd / "die.yaml"), _file_stamp(cf), _dr.config_digest(die_name, cf.stem), _end3d_stamps())
     key = ("cfg", str(dd), die_name, cf.stem, _WS.workspace().id, _WS.is_verified_admin_request(), caller_key, _take_key())
     hit = _TREE_CACHE.get(key)
     cacheable = sig[0] is not None and sig[1] is not None and sig[2] is not None
@@ -3157,6 +3263,7 @@ def tree_for_access(response: Response, _acc: dict, *, with_mass: bool = True,
 # ── die ──────────────────────────────────────────────────────────────────────
 
 @router.post("/die")
+@one_save_at_a_time
 def create_die(req: DieCreate, _w: dict = Depends(require_catalog_write)):
     name = _caller_die_name(_check_name(req.name or _default_die_name(_active_die_name(), _w.get("authorization")),
                                         "die"), _w.get("authorization"))
@@ -3196,6 +3303,7 @@ class DieRename(BaseModel):
 
 
 @router.patch("/die/{die}")
+@one_save_at_a_time
 def rename_die(die: str, req: DieRename, dry_run: bool = False,
                _w: dict = Depends(require_catalog_write)):
     """Rename a die - and everything that is keyed by its name.
@@ -3272,6 +3380,7 @@ def rename_die(die: str, req: DieRename, dry_run: bool = False,
 
 
 @router.delete("/die/{die}")
+@one_save_at_a_time
 def delete_die(die: str, force: bool = False, _w: dict = Depends(require_catalog_write)):
     """Delete a die.  Three shapes, one route — the layer decides which:
 
@@ -3531,6 +3640,7 @@ def _release_project_grants(die: str, cfgs: list, reason: str, w: Optional[dict]
 
 
 @router.post("/config")
+@one_save_at_a_time
 def create_config(req: ConfigCreate, _w: dict = Depends(require_catalog_write)):
     die = _check_name(req.die, "die")
     name = _check_name(req.name, "configuration")
@@ -3853,6 +3963,7 @@ def _config_rename(die: str, cfg: str, name: str, *, dry: bool, _w: dict) -> Dic
 
 
 @router.post("/config/{die}/{cfg}/rename")
+@one_save_at_a_time
 def rename_config_safe(die: str, cfg: str, req: ConfigRename, dry_run: bool = False,
                        _w: dict = Depends(require_catalog_write)):
     """RENAME a configuration - and everything keyed by ``"<die>/<cfg>"`` (``config_move.py``, rename mode).
@@ -3868,6 +3979,7 @@ def rename_config_safe(die: str, cfg: str, req: ConfigRename, dry_run: bool = Fa
 
 
 @router.patch("/config/{die}/{cfg}")
+@one_save_at_a_time
 def rename_config(die: str, cfg: str, req: ConfigRename, _w: dict = Depends(require_catalog_write)):
     """Rename a configuration.  The SAME transaction as ``POST .../rename`` (2026-11-02: this route used to move
     only the file, ``runs/``, the duties and the active context, orphaning the grants, projects, results,
@@ -3881,6 +3993,7 @@ class DieDuplicate(BaseModel):
 
 
 @router.post("/die/{die}/duplicate")
+@one_save_at_a_time
 def duplicate_die(die: str, req: DieDuplicate,
                   _w: dict = Depends(require_catalog_write)):
     """Copy a WHOLE die: the stamped geometry plus every configuration with
@@ -3997,6 +4110,7 @@ def _override_refusals(ov: Dict[str, Any]) -> list:
 
 
 @router.post("/die_from_geometry")
+@one_save_at_a_time
 def create_die_from_geometry(req: DieFromGeometry, dry_run: bool = False,
                              _w: dict = Depends(require_catalog_write)):
     """Admin: create a die and ONE configuration from an explicit sheet (coordinator 2026-12-14, the rect-magnet die).
@@ -4091,6 +4205,7 @@ class ConfigDuplicate(BaseModel):
 
 
 @router.post("/config/{die}/{cfg}/duplicate")
+@one_save_at_a_time
 def duplicate_config(die: str, cfg: str, req: ConfigDuplicate,
                      _w: dict = Depends(require_catalog_write)):
     """Copy a configuration under the SAME die — build, winding, materials,
@@ -4160,6 +4275,7 @@ def _config_build_check(src_dir: Path, dst_dir: Path, cfg_doc: dict) -> Dict[str
 
 
 @router.post("/config/{die}/{cfg}/move")
+@one_save_at_a_time
 def move_config(die: str, cfg: str, req: ConfigMove, dry_run: bool = False,
                 _w: dict = Depends(require_catalog_write)):
     """MOVE (or COPY) a configuration to another die - and everything keyed by ``"<die>/<cfg>"``.
@@ -4237,6 +4353,7 @@ def move_config(die: str, cfg: str, req: ConfigMove, dry_run: bool = False,
 
 
 @router.delete("/config/{die}/{cfg}")
+@one_save_at_a_time
 def delete_config(die: str, cfg: str, _w: dict = Depends(require_catalog_write)):
     die, cfg = _check_name(die, "die"), _check_name(cfg, "configuration")
     _require_die_write(die, _w, cfg, "pair")
@@ -4262,6 +4379,7 @@ def delete_config(die: str, cfg: str, _w: dict = Depends(require_catalog_write))
 # ── duty ─────────────────────────────────────────────────────────────────────
 
 @router.post("/duty")
+@one_save_at_a_time
 def upsert_duty(req: DutyCreate, _w: dict = Depends(require_catalog_write)):
     """Save a duty.  An explicit target whose live machine is another one is REFUSED (409 ``target_not_live`` / the die-level differences):
     nothing is re-routed.  The move path (the live machine is another lamination: the duty is filed under the die it IS) needs ``allow_move: true``,
@@ -4446,6 +4564,42 @@ def require_live_target(die: str, cfg: str, what: str) -> None:
             "target": {"die": die, "config": cfg}, "context": r["context"], "diffs": r["diffs"]})
 
 
+def _card_number(v: Any) -> float:
+    """A duty's torque / power as it is stored: 0.01, and never fewer than four significant digits (a 6.3 W point was 0.01 kW)."""
+    x = float(v)
+    if not math.isfinite(x):
+        raise HTTPException(422, detail=f"not a number: {v!r}")
+    from motor_ai_sim.duty_headline import decimals
+    return round(x, decimals(x))
+
+
+#: What ``_upsert_duty`` writes, keeps or drops by its own rules; every other key of a stored duty survives a re-save untouched.
+_DUTY_SAVE_KEYS = frozenset((
+    "name", "mode", "saved_at", "current_arms", "rpm", "gamma_deg", "note", "kind", "torque_nm", "power_kw", "star_delta",
+    "result", "primary_drive", "mesh", "summary", "materials", "duty_cycle", "solved_on", "runs"))
+
+
+def _follow_stack_name(die: str, cfg: str, doc: dict, _w: dict) -> Optional[str]:
+    """The new name of a just saved configuration whose L-number no longer says its stack ("L12" holding 20 mm), or None (it does,
+    the name is free-form, the right name is taken, or the rename is refused: the catalog then shows its "name is not the stack" chip).
+
+    The rename is THE rename (:func:`_config_rename`): the results, the project links, the grants and the production of the motor
+    follow it.  The save used to move the file and its runs only, and everything else stayed under a name that no longer existed."""
+    new = _lname_fix(cfg, (doc.get("geometry_overrides") or {}).get("motor_length"))
+    if new:
+        new = _caller_config_name(die, new, _w.get("authorization"))
+    if not new or _cfg_file(die, new).exists():
+        return None
+    try:
+        _config_rename(die, cfg, new, dry=False, _w=_w)
+    except HTTPException as exc:
+        log.warning("family: configuration '%s/%s' keeps its name, '%s' would follow its stack: %s", die, cfg, new, exc.detail)
+        return None
+    log.info("family: configuration '%s/%s' renamed to '%s' — the L-number follows the defined stack", die, cfg, new)
+    return new
+
+
+@one_save_at_a_time
 def _upsert_duty(req: DutyCreate, _w: dict, *, may_move: bool = True, check_target: bool = False) -> dict:
     """``POST /duty``.  ``may_move``: a save whose live machine is another
     LAMINATION than the configuration's die (only die-level differences) moves
@@ -4703,8 +4857,9 @@ def _upsert_duty(req: DutyCreate, _w: dict, *, may_move: bool = True, check_targ
             "or pass from_current=true with the Simulation tab set up"))
     if not (float(d.current_arms) > 0 and float(d.rpm) > 0):
         raise HTTPException(422, detail="current_arms and rpm must be positive")
-    duties = [x for x in (c.get("duties") or []) if x.get("name") != dname]
-    prev = next((x for x in (c.get("duties") or []) if x.get("name") == dname), None)
+    duties = list(c.get("duties") or [])
+    _at = next((i for i, x in enumerate(duties) if x.get("name") == dname), None)
+    prev = duties[_at] if _at is not None else None
     entry = {"name": dname, "mode": d.mode,
              "saved_at": datetime.now().isoformat(timespec="seconds"),
              "current_arms": round(float(d.current_arms), 3),
@@ -4728,9 +4883,9 @@ def _upsert_duty(req: DutyCreate, _w: dict, *, may_move: bool = True, check_targ
     tq = d.torque_nm if d.torque_nm is not None else (prev or {}).get("torque_nm")
     pw = d.power_kw if d.power_kw is not None else (prev or {}).get("power_kw")
     if tq is not None:
-        entry["torque_nm"] = round(float(tq), 2)
+        entry["torque_nm"] = _card_number(tq)
     if pw is not None:
-        entry["power_kw"] = round(float(pw), 2)
+        entry["power_kw"] = _card_number(pw)
     # The terminal connection this duty was solved with, ON THE DUTY (user
     # 2026-09-13: "don't forget to save star or delta"): the run's
     # own summary says it; a save without a run keeps the previous value,
@@ -4744,6 +4899,8 @@ def _upsert_duty(req: DutyCreate, _w: dict, *, may_move: bool = True, check_targ
     # results die only with the duty (or when overwritten by a new record).
     if prev and prev.get("result"):
         entry["result"] = prev["result"]
+        if prev.get("primary_drive"):
+            entry["primary_drive"] = prev["primary_drive"]    # ... with the excitation it was recorded under
     # ── which EXCITATION this save is about ──────────────────────────────────
     # The SINE-current run is the duty's primary result and what the catalog
     # shows.  A PWM (or BLDC, or imposed-voltage) run of the SAME point is
@@ -4811,7 +4968,20 @@ def _upsert_duty(req: DutyCreate, _w: dict, *, may_move: bool = True, check_targ
         _store_run(die, cfg, c, entry, _drive,
                    settings=d.mesh, summary=d.summary,
                    assignment_sig=d.assignment_sig)
-    duties.append(entry)
+    if d.summary is not None and _is_primary:
+        from motor_ai_sim.duty_headline import set_convention
+        set_convention(entry.get("result"), entry.get("summary"))
+    # A key this save does not know (``duty_class`` / ``continuous_source`` of a saved continuous point, whatever a later writer
+    # adds) belongs to somebody else and stays.  "This is the continuous point" is said of ONE operating point: it goes when the
+    # point moves.
+    _moved = prev is not None and any(entry.get(k) != prev.get(k) for k in ("mode", "current_arms", "rpm", "gamma_deg"))
+    for k, v in (prev or {}).items():
+        if k not in entry and k not in _DUTY_SAVE_KEYS and not (_moved and k in ("duty_class", "continuous_source")):
+            entry[k] = v
+    if _at is None:
+        duties.append(entry)
+    else:
+        duties[_at] = entry      # in its place: "the first duty" is what a configuration without a named default shows
     c["duties"] = duties
     # A configuration written before `star_delta` existed names no terminal
     # connection; the live winding this duty was just solved with does.  Fill
@@ -4826,41 +4996,13 @@ def _upsert_duty(req: DutyCreate, _w: dict, *, may_move: bool = True, check_targ
                      "machine: %s", die, cfg, _lw_sd)
     except Exception:      # noqa: BLE001 — a fill-in must never fail a save
         log.debug("star_delta fill skipped", exc_info=True)
-    # The L-number follows the stack whenever this save DEFINED or CHANGED the
-    # build (an unlocked configuration adopting a re-tuned stack — see above):
-    # an "L12" holding 20 mm is exactly the lie this rename prevents.  Renaming
-    # is skipped when the target name is taken; the catalog then shows its
-    # "⚠ name ≠ stack" chip instead of silently keeping a wrong name.
-    if _defined_build or _build_adopted:
-        _fixn = _lname_fix(cfg, (c.get("geometry_overrides") or {}).get("motor_length"))
-        if _fixn:
-            _fixn = _caller_config_name(die, _fixn, _w.get("authorization"))
-        if _fixn and not _cfg_file(die, _fixn).exists():
-            _oldn, cfg = cfg, _fixn
-            c["name"] = cfg
-            # The runs folder is named after the configuration — it has to
-            # follow the rename, exactly as rename_config does it.
-            _refile_config_runs(die, c, _oldn, cfg, copy=False)
-            if _cc_fix:
-                _alias_count_only(_die_doc_for_sig(die), c, _cc_old)
-            _save_yaml(_cfg_file(die, cfg), c, history_note=_coil_note(_cc_fix))
-            p.unlink()
-            ctx = _read_ctx() or {}
-            if ctx.get("die") == die and ctx.get("config") == _oldn:
-                import json as _json
-                ctx["config"] = cfg
-                _ctx_file().write_text(_json.dumps(ctx), encoding="utf-8")
-            log.info("family: configuration '%s/%s' renamed to '%s' — the "
-                     "L-number follows the defined stack", die, _oldn, cfg)
-            log.info("family: duty '%s/%s/%s' saved (%s, %.1f Arms @ %.0f rpm, γ=%.2f°)",
-                     die, cfg, dname, d.mode, d.current_arms, d.rpm, d.gamma_deg)
-            return _with_slot_warning({"ok": True, "die": die, "config": cfg, "renamed_to": cfg,
-                                       "drive": _drive, "primary": _is_primary,
-                                       **({"coil_count_corrected": _cc_fix} if _cc_fix else {}),
-                                       **({"coil_count_stale": _cc_stale} if _cc_stale else {})}, c)
     if _cc_fix:
         _alias_count_only(_die_doc_for_sig(die), c, _cc_old)
     _save_yaml(p, c, history_note=_coil_note(_cc_fix))
+    renamed = _follow_stack_name(die, cfg, c, _w) if (_defined_build or _build_adopted) else None
+    if renamed:
+        cfg = renamed
+        c = _load_yaml(_cfg_file(die, cfg), "configuration")
     log.info("family: duty '%s/%s/%s' saved (%s, %.1f Arms @ %.0f rpm, γ=%.2f°, "
              "%s run, %s)", die, cfg, dname, d.mode, d.current_arms, d.rpm,
              d.gamma_deg, _drive,
@@ -4869,12 +5011,13 @@ def _upsert_duty(req: DutyCreate, _w: dict, *, may_move: bool = True, check_targ
     # bare tick: a PWM save that quietly left the sine numbers standing is
     # correct but indistinguishable from one that did nothing.
     return _with_slot_warning({"ok": True, "die": die, "config": cfg, "drive": _drive,
-                               "primary": _is_primary,
+                               "primary": _is_primary, **({"renamed_to": cfg} if renamed else {}),
                                **({"coil_count_corrected": _cc_fix} if _cc_fix else {}),
                                        **({"coil_count_stale": _cc_stale} if _cc_stale else {})}, c)
 
 
 @router.post("/duty_result")
+@one_save_at_a_time
 def record_duty_result(req: DutyResult, _w: dict = Depends(require_catalog_write)):
     """Attach a finished run's numbers to a duty.  The frontend verifies the
     run WAS at this duty's operating point before calling; this endpoint only
@@ -4889,18 +5032,7 @@ def record_duty_result(req: DutyResult, _w: dict = Depends(require_catalog_write
     if found is None:
         raise HTTPException(404, detail=f"duty '{req.duty}' not found in {die}/{cfg}")
     _check_result_destination(die, cfg, req.geo_sig, "a duty result")
-    res = {}
-    for k in _RESULT_KEYS:
-        v = req.result.get(k)
-        if v is None:
-            continue
-        try:
-            res[k] = round(float(v), 3)
-        except (TypeError, ValueError):
-            raise HTTPException(422, detail=f"result field '{k}' is not a number: {v!r}")
-    if not res:
-        raise HTTPException(422, detail=(
-            "empty result — expected at least one of: " + ", ".join(_RESULT_KEYS)))
+    res = _clean_result(req.result)
     res["recorded_at"] = datetime.now().isoformat(timespec="seconds")
     try:
         res["build_sig"] = _build_sig(_load_yaml(_die_file(die), "die"), c)
@@ -4913,9 +5045,16 @@ def record_duty_result(req: DutyResult, _w: dict = Depends(require_catalog_write
     _drive = _drive_of(req.drive)
     if _drive == "current" or not found.get("result") or _drive == _primary_drive(found):
         found["result"] = res
+        if _drive != "current":
+            found["primary_drive"] = _drive           # the witness a result-only primary lacks
+        else:
+            found.pop("primary_drive", None)
         _primary = True
     else:
         _primary = False
+    from motor_ai_sim.duty_headline import set_convention
+    _own_run = (found.get("runs") or {}).get(_drive) if isinstance(found.get("runs"), dict) else None
+    set_convention(res, (_own_run or {}).get("summary") or (found.get("summary") if _primary else None))
     _store_run(die, cfg, c, found, _drive, result=res,
                assignment_sig=req.assignment_sig)
     _save_yaml(p, c)
@@ -4941,6 +5080,7 @@ def record_duty_result(req: DutyResult, _w: dict = Depends(require_catalog_write
 
 
 @router.post("/duty_run")
+@one_save_at_a_time
 def record_duty_run(req: DutyRunSave, _w: dict = Depends(require_catalog_write)):
     """File a finished run's WAVEFORMS under one excitation of one duty.
 
@@ -4979,8 +5119,12 @@ def record_duty_run(req: DutyRunSave, _w: dict = Depends(require_catalog_write))
             "verification": verdict})
     rec = _store_run(die, cfg, c, entry, drive,
                      settings=req.settings, summary=req.summary,
-                     result=req.result, assignment_sig=req.assignment_sig,
+                     result=_clean_result(req.result) if req.result else None, assignment_sig=req.assignment_sig,
                      payload=req.payload)
+    if drive == _primary_drive(entry):
+        # the result was recorded before its run (the page sends it first): now the run says which convention it is on
+        from motor_ai_sim.duty_headline import set_convention
+        set_convention(entry.get("result"), rec.get("summary"))
     if verdict["status"] != "ok" and verdict["verified"] is False:
         rec["verification"] = verdict          # additive: shown as "not verified", never rewrites a number
     _save_yaml(p, c)
@@ -5119,6 +5263,7 @@ class DutyDuplicate(BaseModel):
 
 
 @router.post("/duty/{die}/{cfg}/{duty}/duplicate")
+@one_save_at_a_time
 def duplicate_duty(die: str, cfg: str, duty: str, req: DutyDuplicate,
                    _w: dict = Depends(require_catalog_write)):
     """Copy a duty VERBATIM under a new name — operating point, targets, note
@@ -5168,6 +5313,7 @@ class ContinuousPointSave(BaseModel):
 
 
 @router.post("/duty/{die}/{cfg}/{duty}/save_continuous_point")
+@one_save_at_a_time
 def save_continuous_point(die: str, cfg: str, duty: str,
                           req: Optional[ContinuousPointSave] = None,
                           _w: dict = Depends(require_catalog_write)):
@@ -5232,8 +5378,9 @@ def save_continuous_point(die: str, cfg: str, duty: str,
     elif new_name in names:
         raise HTTPException(409, detail=f"duty '{new_name}' already exists")
     power = cp.get("power") if isinstance(cp.get("power"), dict) else {}
-    p_shaft = _ttl_num(power.get("P_shaft_W")) or _ttl_num(power.get("P_mech_W"))
-    t_em = _ttl_num(power.get("T_em_Nm"))
+    p_shaft = next((v for v in (_ttl_num(power.get(k)) for k in ("P_shaft_W", "P_rotor_W", "P_mech_W")) if v), None)
+    from motor_ai_sim.duty_headline import rating_torque
+    t_em = rating_torque(cp, src, rec)
     entry = {
         "name": new_name, "mode": src.get("mode", "motor"),
         "saved_at": datetime.now().isoformat(timespec="seconds"),
@@ -5252,9 +5399,9 @@ def save_continuous_point(die: str, cfg: str, duty: str,
             "computed_at": rec.get("computed_at")},
     }
     if t_em is not None:
-        entry["torque_nm"] = round(abs(t_em), 2)
+        entry["torque_nm"] = _card_number(abs(t_em))
     if p_shaft is not None:
-        entry["power_kw"] = round(abs(p_shaft) / 1000.0, 2)
+        entry["power_kw"] = _card_number(abs(p_shaft) / 1000.0)
     for k in ("star_delta", "materials", "mesh"):
         if src.get(k):
             entry[k] = src[k]
@@ -5270,6 +5417,7 @@ def save_continuous_point(die: str, cfg: str, duty: str,
 
 
 @router.patch("/duty/{die}/{cfg}/{duty}")
+@one_save_at_a_time
 def rename_duty(die: str, cfg: str, duty: str, req: DutyDuplicate,
                 _w: dict = Depends(require_catalog_write)):
     """Rename a duty in place — everything else (operating point, targets,
@@ -5312,7 +5460,7 @@ def rename_duty(die: str, cfg: str, duty: str, req: DutyDuplicate,
             and ctx.get("duty") == duty):
         import json as _json
         ctx["duty"] = new
-        _ctx_file().write_text(_json.dumps(ctx), encoding="utf-8")
+        _write_ctx(_json.dumps(ctx), encoding="utf-8")
     # …AND SO DO THE DUTY'S ANSWERS (2026-09-16).  Both stores address a duty
     # by its NAME — `duty_results` by the key itself, `duty_fields` by the
     # folder the name hashes to — and this route moved neither, so a rename
@@ -5344,6 +5492,7 @@ def rename_duty(die: str, cfg: str, duty: str, req: DutyDuplicate,
 
 
 @router.delete("/duty/{die}/{cfg}/{duty}")
+@one_save_at_a_time
 def delete_duty(die: str, cfg: str, duty: str, _w: dict = Depends(require_catalog_write)):
     die, cfg = _check_name(die, "die"), _check_name(cfg, "configuration")
     _require_die_write(die, _w, cfg)
@@ -5401,6 +5550,17 @@ def _ctx_file() -> Path:
     return _ws_root() / ".family_context.json"
 
 
+def _write_ctx(text: str, encoding: str = "utf-8") -> None:
+    """The loaded motor, written whole: a page that read during a plain write found half a file, that is "no motor loaded"."""
+    p = _ctx_file()
+    tmp = p.with_name(f"{p.name}.{os.getpid()}-{threading.get_ident()}.tmp")
+    try:
+        tmp.write_text(text, encoding=encoding)
+        os.replace(tmp, p)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
 def __getattr__(name):
     _r = {"_DIES_DIR": _dies_dir, "_CTX_FILE": _ctx_file}.get(name)
     if _r is None:
@@ -5439,6 +5599,7 @@ def take_material_target(part: str) -> Optional[Path]:
     return p
 
 
+@one_save_at_a_time
 def take_write_material(p: Path, part: str, material: str) -> dict:
     """Write one material assignment into the configuration file ``take_material_target`` found; ``{die, config, part, before, after}``."""
     c = _load_yaml(p, "configuration")
@@ -5459,7 +5620,7 @@ def release_context(reason: str, by: Optional[str] = None) -> Optional[str]:
     released and why.  Returns the die that was active, or None."""
     ctx = _read_ctx() or {}
     import json as _json
-    _ctx_file().write_text(_json.dumps({
+    _write_ctx(_json.dumps({
         "die": None, "config": None, "duty": None,
         "released_from": ctx.get("die"),
         # WHICH configuration and duty were loaded, so the released strip can
@@ -5936,6 +6097,7 @@ def _copy_config_into(src_die: str, dst_die: str, cfg: str) -> str:
     return dst_name
 
 
+@one_save_at_a_time
 def _auto_transition_die(die: str, cfg: Optional[str], duty: Optional[str],
                          die_doc: dict, live_geo: dict, diffs: list,
                          allow_create: bool = False) -> Optional[dict]:
@@ -5991,7 +6153,7 @@ def _auto_transition_die(die: str, cfg: Optional[str], duty: Optional[str],
     _repick_die_windings(target, skip_locked=not created)
     import json as _json
     at = datetime.now().isoformat(timespec="seconds")
-    _ctx_file().write_text(_json.dumps({
+    _write_ctx(_json.dumps({
         "die": target, "config": target_cfg, "duty": duty, "at": at,
         "transitioned_from": {"die": die, "at": at, "diffs": diffs},
     }), encoding="utf-8")
@@ -6153,6 +6315,7 @@ def _matching_lamination(live_geo: dict, exclude: str) -> Optional[str]:
     return None
 
 
+@one_save_at_a_time
 def _transition_config_to_own_die(die: str, cfg: Optional[str], duty: Optional[str],
                                   die_doc: dict, live_geo: dict, diffs: list,
                                   others: List[str], reason: str = "shared_die",
@@ -6205,7 +6368,7 @@ def _transition_config_to_own_die(die: str, cfg: Optional[str], duty: Optional[s
         _autolink_new_config(target, target_cfg, None, copied_from=die, source_config=cfg, transition=True)
     import json as _json
     at = datetime.now().isoformat(timespec="seconds")
-    _ctx_file().write_text(_json.dumps({
+    _write_ctx(_json.dumps({
         "die": target, "config": target_cfg, "duty": duty, "at": at,
         "transitioned_from": {"die": die, "at": at, "diffs": diffs,
                               "reason": reason, "others": list(others)},
@@ -6284,7 +6447,7 @@ def _move_duty_save(die: str, cfg: str, duty: str, live_geo: dict, live_build: d
     if target and same:
         import json as _json
         at = datetime.now().isoformat(timespec="seconds")
-        _ctx_file().write_text(_json.dumps({
+        _write_ctx(_json.dumps({
             "die": target, "config": same, "duty": duty, "at": at,
             "transitioned_from": {"die": die, "config": cfg, "at": at, "diffs": diffs,
                                   "reason": "build_differs", "others": []},
@@ -6427,7 +6590,7 @@ def _record_machine_sig(die: str, cfg: str, sig: str) -> None:
     import json as _json
     ctx["machine_sig"] = sig
     try:
-        _ctx_file().write_text(_json.dumps(ctx), encoding="utf-8")
+        _write_ctx(_json.dumps(ctx), encoding="utf-8")
     except OSError as ex:
         log.warning("family: could not record the machine signature of '%s/%s': %s", die, cfg, ex)
 
@@ -6520,6 +6683,32 @@ def sync_active_die_geometry(saved_geo: dict,
                              allow_transition: bool = True,
                              report: Optional[dict] = None,
                              allow_new_die: bool = False) -> Optional[str]:
+    """:func:`_sync_active_die_geometry` as one save of the catalogue.  The geometry itself is saved already when this runs, so a
+    catalogue that is busy for too long does not raise here: the sheet did not follow, the answer says so, and the machine on
+    screen stays known as an edit of this die (the next edit writes the sheet)."""
+    try:
+        with catalog_save("the sheet of the loaded die"):
+            return _sync_active_die_geometry(saved_geo, prev_geo, allow_transition=allow_transition, report=report,
+                                             allow_new_die=allow_new_die)
+    except CatalogBusy:
+        ctx = _read_ctx() or {}
+        die = str(ctx.get("die") or "")
+        _sync_skipped(report, "busy", "another save of the catalogue was still running: the sheet of die '%s' does not have this edit yet; "
+                      "change the geometry once more to write it" % die)
+        try:
+            known = _load_yaml(_die_file(die), "die").get("geometry") or {}
+            if prev_geo and (_sig_matches(ctx.get("machine_sig"), known, prev_geo) or not _is_foreign_save({"geometry": known}, prev_geo)):
+                _record_machine_sig(die, str(ctx.get("config") or ""), _machine_sig(known, {k: v for k, v in dict(saved_geo or {}).items() if v is not None}))
+        except Exception:                                   # noqa: BLE001 - the note above is the answer; the signature only helps the next edit
+            log.debug("family: machine signature not recorded for a busy catalogue", exc_info=True)
+        return None
+
+
+def _sync_active_die_geometry(saved_geo: dict,
+                              prev_geo: Optional[dict] = None, *,
+                              allow_transition: bool = True,
+                              report: Optional[dict] = None,
+                              allow_new_die: bool = False) -> Optional[str]:
     """Refresh the ACTIVE die's geometry snapshot after a geometry save.
 
     ``allow_transition=False`` (2026-11-09): a save that WOULD move the active configuration to another
@@ -6994,6 +7183,7 @@ def take_solved_geometry_problem(die: str, cfg: str) -> Optional[str]:
         return None
 
 
+@one_save_at_a_time
 def note_duty_solved_build(geometry: Dict[str, Any], source: str) -> bool:
     """Stamp the loaded duty with the build a recorded run was JUST solved on.
 
@@ -7108,7 +7298,7 @@ def activate(req: Activate, _w: dict = Depends(require_catalog_write)):
         _design_sig = catalog_design_sig(die, cfg)           # which version of the motor this workspace is loading (a later take compares it)
     except Exception:                                        # noqa: BLE001 - the sig is bookkeeping, never a reason to refuse a load
         _design_sig = None
-    _ctx_file().write_text(
+    _write_ctx(
         json.dumps({"die": die, "config": cfg, "duty": req.duty,
                     "at": datetime.now().isoformat(timespec="seconds"),
                     **({"design_sig": _design_sig} if _design_sig else {})}),
@@ -7269,7 +7459,7 @@ def reattach(req: Reattach, _w: dict = Depends(require_catalog_write)):
             "lamination; save it as a NEW die instead of re-attaching."
             % (die, "; ".join(f"{x['label']} {x['die']} → {x['live']}" for x in diffs))))
     import json as _json
-    _ctx_file().write_text(
+    _write_ctx(
         _json.dumps({"die": die, "config": cfg, "duty": duty,
                      "at": datetime.now().isoformat(timespec="seconds")}),
         encoding="utf-8")
@@ -7296,6 +7486,7 @@ class SaveAsNewDie(BaseModel):
 
 
 @router.post("/save_as_new_die")
+@one_save_at_a_time
 def save_as_new_die(req: SaveAsNewDie, _w: dict = Depends(require_catalog_write)):
     """Keep the machine on screen when it is no longer the active die's
     lamination: a NEW die from the live geometry (unlocked, provenance
@@ -7377,7 +7568,7 @@ def save_as_new_die(req: SaveAsNewDie, _w: dict = Depends(require_catalog_write)
     _autolink_new_config(name, cfg_name, _w, copied_from=(rel.get("released_from") or None),
                          source_config=(rel.get("released_config") or None))
     import json as _json
-    _ctx_file().write_text(
+    _write_ctx(
         _json.dumps({"die": name, "config": cfg_name, "duty": duty_name,
                      "at": datetime.now().isoformat(timespec="seconds")}),
         encoding="utf-8")
@@ -7512,6 +7703,7 @@ class LockPatch(BaseModel):
 
 
 @router.patch("/die/{die}/lock")
+@one_save_at_a_time
 def lock_die(die: str, req: LockPatch, _w: dict = Depends(require_catalog_write)):
     die = _check_name(die, "die")
     _require_die_write(die, _w)
@@ -7526,6 +7718,7 @@ def lock_die(die: str, req: LockPatch, _w: dict = Depends(require_catalog_write)
 
 
 @router.patch("/config/{die}/{cfg}/lock")
+@one_save_at_a_time
 def lock_config(die: str, cfg: str, req: LockPatch,
                 _w: dict = Depends(require_catalog_write)):
     die, cfg = _check_name(die, "die"), _check_name(cfg, "configuration")
@@ -7593,6 +7786,7 @@ def get_part_materials(die: str, config: Optional[str] = None, authorization: st
 
 
 @router.put("/die/{die}/part_materials")
+@one_save_at_a_time
 def put_part_material(die: str, req: PartMaterialPut, _w: dict = Depends(require_catalog_write)):
     """Choose the material of ONE non-active part, saved with the DIE (``die.yaml`` ``part_materials``) - the same
     permission rule as every catalog write.  The electromagnetic simulation never reads this block: it keeps the
@@ -7635,6 +7829,7 @@ class DefaultDutyPatch(BaseModel):
 
 
 @router.patch("/config/{die}/{cfg}/default_duty")
+@one_save_at_a_time
 def set_default_duty(die: str, cfg: str, req: DefaultDutyPatch,
                      _w: dict = Depends(require_catalog_write)):
     """Choose which mode the Motors row shows and loads for this configuration
@@ -7657,6 +7852,7 @@ class ApplicationsPut(BaseModel):
 
 
 @router.put("/config/{die}/{cfg}/applications")
+@one_save_at_a_time
 def set_config_applications(die: str, cfg: str, req: ApplicationsPut,
                             _w: dict = Depends(require_catalog_write)):
     """Admin: set what a configuration is for (owner 2026-10-13).  Edits ONLY the
@@ -7717,6 +7913,7 @@ class BatteryPatch(BaseModel):
 
 
 @router.patch("/config/{die}/{cfg}/battery")
+@one_save_at_a_time
 def set_battery(die: str, cfg: str, req: BatteryPatch,
                 _w: dict = Depends(require_catalog_write)):
     """The supply the configuration is built to run from — given per CELL
@@ -7793,6 +7990,7 @@ class LimitsPatch(BaseModel):
 
 
 @router.patch("/config/{die}/{cfg}/limits")
+@one_save_at_a_time
 def set_limits(die: str, cfg: str, req: LimitsPatch,
                _w: dict = Depends(require_catalog_write)):
     """The configuration's own WINDING LIMIT (owner 2026-10-26, 180 °C for every verdict of a project).  Read by every
@@ -7902,6 +8100,7 @@ def get_config_coil(die: str, cfg: str, authorization: str = Header(default=None
     return _config_coil_view(die, cfg, d, _load_yaml(cfile, "configuration"))
 
 
+@one_save_at_a_time
 def set_config_coil(die: str, cfg: str, values: Dict[str, Any], *, source: str = "form") -> Dict[str, Any]:
     """Write the SENT keys of a configuration's ``coil_overrides`` (a value in
     mm sets it, ``None`` clears it - the die's value then stands again).  The
@@ -7973,6 +8172,7 @@ class CoilPatch(BaseModel):
 
 
 @router.patch("/config/{die}/{cfg}/coil")
+@one_save_at_a_time
 def patch_config_coil(die: str, cfg: str, req: CoilPatch, _w: dict = Depends(require_catalog_write)):
     """Set or clear the configuration's own coil keys.  A field that is NOT SENT
     is left unchanged, an explicit ``null`` clears it (the die's value, or the
@@ -7993,6 +8193,7 @@ class BuiltConductorPatch(BaseModel):
 
 
 @router.patch("/config/{die}/{cfg}/built_conductor")
+@one_save_at_a_time
 def patch_config_built_conductor(die: str, cfg: str, req: BuiltConductorPatch, _w: dict = Depends(require_catalog_write)):
     """Mark the configuration as BUILT with round wire of the modelled copper area (owner 2026-12-15, ``built_conductor``): a label for
     the designation, the production specification, the test sheet and the catalog; the model, every result and every signature stay as
@@ -8066,6 +8267,7 @@ def _motor_key_value(key: str, raw: Any) -> Optional[float]:
 
 
 @router.patch("/config/{die}/{cfg}/motor_keys")
+@one_save_at_a_time
 def patch_config_motor_keys(die: str, cfg: str, req: MotorKeysPatch, dry_run: bool = False,
                             _w: dict = Depends(require_catalog_write)):
     """Admin: set or clear the configuration's own MOTOR keys (``MOTOR_GEO_KEYS``: the magnet fill and segmentation)
@@ -8236,6 +8438,7 @@ def _inside_own_take(die: str, cfg: Optional[str] = None) -> bool:
 
 
 @router.patch("/die/{die}/geometry")
+@one_save_at_a_time
 def patch_die_geometry(die: str, req: DieGeometryPatch, dry_run: bool = False,
                        _w: dict = Depends(require_catalog_write)):
     """Admin: change a die's sheet IN PLACE, keeping its name (owner 2026-11-27; the old path was a new die, a moved
@@ -8363,6 +8566,7 @@ class ConfigFreeKeysPatch(BaseModel):
 
 
 @router.patch("/config/{die}/{cfg}/free_keys")
+@one_save_at_a_time
 def patch_config_free_keys(die: str, cfg: str, req: ConfigFreeKeysPatch, dry_run: bool = False,
                            _w: dict = Depends(require_catalog_write)):
     """Admin: set or clear the configuration's own FREE geometry keys (wire stack, stack length, the OD-notch flag) in place,
@@ -8451,6 +8655,7 @@ class CadMassPut(BaseModel):
 
 
 @router.put("/config/{die}/{cfg}/cad-mass")
+@one_save_at_a_time
 def set_cad_mass(die: str, cfg: str, req: CadMassPut,
                  _w: dict = Depends(require_catalog_write)):
     """Admin: the configuration's STATED CAD whole-motor mass (owner 2026-10-27).  A motor with no server CAD bill of
@@ -8587,6 +8792,7 @@ class ControllerPatch(BaseModel):
 
 
 @router.patch("/config/{die}/{cfg}/controller")
+@one_save_at_a_time
 def set_controller(die: str, cfg: str, req: ControllerPatch,
                    _w: dict = Depends(require_catalog_write)):
     """Save the Controller tab's current settings WITH the configuration —
@@ -8746,6 +8952,7 @@ class BearingsPatch(BaseModel):
 
 
 @router.patch("/config/{die}/{cfg}/bearings")
+@one_save_at_a_time
 def set_bearings(die: str, cfg: str, req: BearingsPatch,
                  _w: dict = Depends(require_catalog_write)):
     """The BEARINGS this configuration is built with — the mechanical half of
@@ -9033,10 +9240,13 @@ def duty_results(die: str, cfg: str, response: Response,
     c = _load_yaml(_cfg_file(die, cfg), "configuration")
     stored = dr.get(die, cfg)
     ctx = dr.active_context()
+    from motor_ai_sim import duty_headline as _DH
+    e3_now = _DH.config_end3d(_die_doc_for_sig(die), c)
     duties = []
     for d in (c.get("duties") or []):
         if not isinstance(d, dict):
             continue
+        d = _DH.view(d, e3_now, number=_card_number)      # the torque and power the catalog row prints
         name = str(d.get("name") or "")
         e = stored.get(name) or {}
         duties.append({
@@ -9155,7 +9365,8 @@ def datasheet(die: str, cfg: str, authorization: str = Header(default=None)):
                     and abs(float(p.get("N0") or 0)
                             - float(g.get("num_wires_per_slot") or 0)) < 1e-6)
             if same:
-                passport = dict(hit["passport"])
+                from motor_ai_sim.end3d_names import linked_passport
+                passport = dict(linked_passport(hit["passport"]))
                 # the angle the passport was measured at — the datasheet's
                 # calculator has to say that it cannot vary it
                 gam = hit.get("gamma_deg")
@@ -9353,14 +9564,17 @@ def payload(die: str, cfg: str, duty: Optional[str] = None,
         if found is None:
             raise HTTPException(404, detail=f"duty '{duty}' not found in {die}/{cfg}")
         rpm = float(found.get("rpm") or 0)
-        # A VERBATIM copy of the stored entry, which is how the duty's own
+        # A copy of the stored entry, which is how the duty's own
         # `materials:` dict (its per-duty material picks — DutySpec above)
         # reaches the frontend: `out["duty"]["materials"]` is the DUTY's partial
         # override, `out["materials"]` above is the CONFIGURATION's assignment.
         # Two different things at two different levels — do not merge them here.
         # `duty_cycle` rides along the same way, unchanged: ▶ restores the cycle
         # the duty was defined with, not whatever the last panel held.
-        out["duty"] = dict(found)
+        # Only its torque, power and efficiency are the catalog row's
+        # (duty_headline); a duty without a saved run keeps its own.
+        from motor_ai_sim import duty_headline as _DH
+        out["duty"] = _DH.view(found, _DH.config_end3d({"geometry": geo}, None))
         # The stored per-excitation runs are NOT part of the apply payload:
         # they have their own endpoint (/duty_runs) which gunzips the
         # waveforms with them, and duplicating their settings + summaries here
@@ -9572,6 +9786,7 @@ class HistoryRestore(BaseModel):
 
 
 @router.post("/history/restore")
+@one_save_at_a_time
 def configuration_history_restore(req: HistoryRestore,
                                   authorization: Optional[str] = Header(None),
                                   take_id: Optional[str] = Header(None, alias="X-Take-Id")):

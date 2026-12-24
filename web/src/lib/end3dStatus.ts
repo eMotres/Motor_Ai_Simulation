@@ -13,6 +13,18 @@ export function end3dStatusOf(end3d: { k_flux_status?: unknown } | null | undefi
   return (KNOWN as readonly string[]).includes(s) ? (s as End3dStatus) : null;
 }
 
+/** Which factor the applied one IS (twin of end3d_factors.factor_name): the flux linked by the coils, or the mean gap field that
+ *  stands in for it while the linkage of the sheet is not computed.  Label + tooltip keys, namespace "results"; null = no factor. */
+export function end3dFactorView(end3d: { k_flux?: unknown; k_flux_applied?: unknown } | null | undefined)
+  : { labelKey: string; tipKey: string; color: string } | null {
+  const k = Number(end3d?.k_flux ?? NaN);
+  if (!Number.isFinite(k)) return null;
+  const linked = end3d?.k_flux_applied === 'k_link';
+  return linked
+    ? { labelKey: 'end3dFactor_linked', tipKey: 'end3dFactorTip_linked', color: 'var(--text-2)' }
+    : { labelKey: 'end3dFactor_gap', tipKey: 'end3dFactorTip_gap', color: '#fbbf24' };
+}
+
 /** locale keys (namespace "results") and the colour of the label */
 export function end3dStatusView(s: End3dStatus): { labelKey: string; tipKey: string; color: string } {
   const color = s === 'verified' ? 'var(--text-2)'

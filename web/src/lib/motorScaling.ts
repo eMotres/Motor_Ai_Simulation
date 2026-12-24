@@ -123,6 +123,10 @@ export interface Passport {
   end3d?: { k_flux: number; k_flux_vs_L?: Record<string, number> | null;
             /** how the table's rows were formed (Stage A, 2026-11-24 fix); absent on a multi-row table = stale */
             k_flux_vs_L_method?: string | null;
+            /** 'k_link' = k_flux and the table are the flux LINKED BY THE COILS, k(L) = 1 - link_end_length_mm / L
+             *  (end3d_factors, 2026-12-24); else the mean gap field inside the stack */
+            k_flux_applied?: string | null;
+            link_end_length_mm?: number | null;
             stack_mm?: number | null;
             fidelity?: string;
             /** MEASURED 3-D torque factor (Stage B) — the only factor Kt / Km
@@ -298,10 +302,11 @@ export interface ScaledResult {
    *  reference value is used (end3dKTable) and the card shows one flag */
   k_end3d_stale: boolean;
   /** What the torque, P_mech, Kt, Km and Km/mass carry (owner 2026-09-30):
-   *  "3-D" = the passport's MEASURED torque factor k_T, "3-D flux" = the flux
-   *  factor k(L) (k_T not measured), "2-D" = no 3-D result.  EMF and KV
-   *  always carry the flux factor. */
-  kt_km_basis: '2-D' | '3-D flux' | '3-D';
+   *  "3-D" = the passport's MEASURED torque factor k_T, "3-D link" = the
+   *  factor k(L) of the flux linked by the coils, "3-D flux" = the mean gap
+   *  field (linkage not computed), "2-D" = no 3-D result.  EMF and KV always
+   *  carry the flux factor. */
+  kt_km_basis: '2-D' | '3-D flux' | '3-D link' | '3-D';
   // ── Full Simulation-card mirror (user 2026-08-25) ──────────────────────────
   power_per_mass_W_kg: number;
   loss_density_W_kg: number;
@@ -393,7 +398,7 @@ export function turnsFactor(p: Passport, k: Knobs): number {
  *  `poles` (optional) enables ψ_PM — the electrical frequency needs it. */
 /** ``k_flux_vs_L_method`` values whose per-length rows are right (Stage A since 2026-11-24;
  *  mirror of ``end3d_factors.K_FLUX_VS_L_METHODS_OK``). */
-export const K_FLUX_VS_L_METHODS_OK: ReadonlySet<string> = new Set(['own_mid_ratio', 'self_no_2d', 'self_applied']);
+export const K_FLUX_VS_L_METHODS_OK: ReadonlySet<string> = new Set(['own_mid_ratio', 'self_no_2d', 'self_applied', 'linkage']);
 
 /** The k(L) points a reader may interpolate, sorted by length, and whether a stored table was refused as STALE
  *  (mirror of ``end3d_factors.k_flux_table``).  A table with one row, or marked with a method above, is used as it is.
@@ -438,8 +443,14 @@ export function scaleMotor(p: Passport, k: Knobs, poles?: number): ScaledResult 
   // Simulation card).  Null when the machine has no Stage A measurement.
   const e3 = p.end3d;
   const kTable = end3dKTable(e3);
+  const linkD = e3?.k_flux_applied === 'k_link' ? Number(e3?.link_end_length_mm) : NaN;
   const kOfL = (L: number): number | null => {
     if (!e3) return null;
+    // the flux linked by the coils loses one fixed length per sheet, at every stack: no table, no clamp
+    if (Number.isFinite(linkD) && L > 0) {
+      const kl = 1 - linkD / L;
+      if (kl > 0.5 && kl < 1.5) return kl;
+    }
     const pts = kTable.pts;
     if (pts.length >= 2) {
       const xs = pts.map((q) => q[0]);
@@ -674,7 +685,8 @@ export function scaleMotor(p: Passport, k: Knobs, poles?: number): ScaledResult 
     Km_Nm_sqrtW: Km,
     Kt_Nm_per_A: ktFromKv(KV),
     Kt_load_Nm_per_A: k.I_A > 1e-9 ? Tk / k.I_A : null,
-    kt_km_basis: kTmeas != null ? '3-D' : (kEnd != null && kEnd0 != null ? '3-D flux' : '2-D'),
+    kt_km_basis: kTmeas != null ? '3-D' : (kEnd != null && kEnd0 != null
+      ? (e3?.k_flux_applied === 'k_link' ? '3-D link' : '3-D flux') : '2-D'),
     Km_per_mass: mass > 0 ? Km / mass : 0,
     // Inductance scales with the square of the series turns and (to first
     // order) with the stack: L ∝ N²·L·(nS)².  Slot + gap leakage follow the

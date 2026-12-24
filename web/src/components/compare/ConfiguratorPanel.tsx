@@ -278,9 +278,11 @@ const KnobSlider: React.FC<{
  *  they carry — one factor for all of them, so torque and Kt agree. */
 const KT_BASIS_TIP = (basis: string) => (basis === '3-D'
   ? tx('configure.ktTip3d')
-  : basis === '3-D flux'
-    ? tx('configure.ktTipFlux')
-    : tx('configure.ktTip2d'));
+  : basis === '3-D link'
+    ? tx('configure.ktTipLink')
+    : basis === '3-D flux'
+      ? tx('configure.ktTipFlux')
+      : tx('configure.ktTip2d'));
 
 const ConfiguratorPanel: React.FC = () => {
   const { user, enforced, isAdmin, defaultMotor, resolved: authResolved } = useAuth();   // editing the slider ranges is admin-only

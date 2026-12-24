@@ -60,7 +60,13 @@ from typing import Any, Dict, List, Optional, Tuple
 
 log = logging.getLogger(__name__)
 
-_CONFIG = Path(__file__).resolve().parents[2] / "config"
+def _data_file(name: str, base: Optional[Path] = None) -> Path:
+    """A data file this repository ships: ``<app>/config/`` in a checkout, ``<app>/config-seed/`` in the deployed image, which
+    has no ``config/`` (the rule of ``propeller.seeded_config_path``).  A path fixed to ``config/`` reads fine in every test
+    and finds nothing on the server: no error, the factor is simply absent."""
+    from motor_ai_sim.propeller import seeded_config_path
+    return seeded_config_path(name, base=base)
+
 
 #: Short labels (one per printed value) and the one-clause explanations.
 BASIS_MEASURED = "3-D"
@@ -112,7 +118,7 @@ def _records() -> List[Dict[str, Any]]:
     ``{fingerprint, k_T, slots, poles, od_mm, stack_mm, source}``."""
     out: List[Dict[str, Any]] = []
     try:
-        d = json.loads((_CONFIG / "end_effect_3d.json").read_text(encoding="utf-8"))
+        d = json.loads(_data_file("end_effect_3d.json").read_text(encoding="utf-8"))
         k = _num(((d.get("stage_b") or {}).get("torque") or {}).get("k_T"))
         m = d.get("machine") or {}
         if k:
@@ -125,7 +131,7 @@ def _records() -> List[Dict[str, Any]]:
     except Exception:          # noqa: BLE001 — no record is a normal state
         log.debug("end3d_factors: end_effect_3d.json unreadable", exc_info=True)
     try:
-        d = json.loads((_CONFIG / "stage_d_kt.json").read_text(encoding="utf-8"))
+        d = json.loads(_data_file("stage_d_kt.json").read_text(encoding="utf-8"))
         k = _num(d.get("k_T"))
         m = d.get("machine") or {}
         if k:
@@ -210,7 +216,7 @@ def measured_k_T(fingerprint: Optional[str], geo: Optional[Dict[str, Any]] = Non
 
 
 def _linkage_file() -> Path:
-    return _CONFIG / "end3d_linkage.json"
+    return _data_file("end3d_linkage.json")
 
 
 _LINK_CACHE: Dict[str, Any] = {"key": None, "records": []}

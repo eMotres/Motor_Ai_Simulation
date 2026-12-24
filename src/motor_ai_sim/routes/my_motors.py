@@ -9,6 +9,10 @@ materials), so it stays intact even if the source die is later edited.
 It would also stay when an access ends: only a motor that is open to every
 account and the person's own designs are copied (``motor_access.may_be_copied``).
 
+Sharing marks the row for the other readers of the SAME store.  Where every
+account has a workspace of its own nobody else reads it: the list says
+``can_share: false``, the page offers no button and the route says why.
+
 Clients have no engineering tabs, so nothing here ever touches the shared
 live config — loading a private motor is a client-side apply, exactly like an
 ordinary user's ▶ on a shared duty.
@@ -60,6 +64,12 @@ def _load() -> dict:
     return read_json(_store(), {}) or {}
 
 
+def _others_read_it() -> bool:
+    """One store for all accounts, or one in the workspace of each?"""
+    from motor_ai_sim.workspace import layering
+    return not layering()
+
+
 class DuplicateReq(BaseModel):
     die: str
     config: str
@@ -98,7 +108,7 @@ def list_my_motors(authorization: Optional[str] = Header(default=None)):
               for e in entries.values() if e.get("shared")]
     mine.sort(key=lambda e: e.get("created_at") or "", reverse=True)
     shared.sort(key=lambda e: e.get("created_at") or "", reverse=True)
-    return {"mine": mine, "shared": shared}
+    return {"mine": mine, "shared": shared, "can_share": _others_read_it()}
 
 
 @router.get("/{motor_id}/payload")
@@ -173,6 +183,9 @@ def share_my_motor(motor_id: str, unshare: bool = False,
     """Only the owner decides when their motor becomes visible to others."""
     ident = _ident(authorization)
     _require_own(_load(), ident, motor_id)
+    if not unshare and not _others_read_it():
+        raise HTTPException(status_code=409, detail="Every account has a motor space of its own here, so nobody else would see this motor. "
+                                                    "Nothing was changed.")
     def _m(d: dict) -> None:
         d[ident["id"]][motor_id]["shared"] = not unshare
     mutate_json(_store(), _m, default={})

@@ -153,10 +153,15 @@ def test_a_copy_belongs_to_the_person_who_made_it(stack):
 
 
 def test_a_shared_copy_is_read_by_the_others_of_the_same_store_until_it_is_taken_back(stack):
-    if stack["layered"]:
-        pytest.skip("every account has a store of its own")
     made = _duplicate(PLAIN, OPEN, "A").json()["motor"]["id"]
     path = f"/api/my_motors/{made}"
+    assert _lists(PLAIN)["can_share"] is not stack["layered"]
+    if stack["layered"]:                                                                        # a store of its own for every account: nobody else reads it
+        r = client.post(path + "/share", headers=_hdr(PLAIN))
+        assert r.status_code == 409 and "nobody else would see" in r.json()["detail"]
+        assert client.post(path + "/share?unshare=true", headers=_hdr(PLAIN)).json()["shared"] is False
+        assert [m["shared"] for m in _lists(PLAIN)["mine"]] == [False] and _lists(CLIENT)["shared"] == []
+        return
     assert client.post(path + "/share", headers=_hdr(PLAIN)).json()["shared"] is True
     assert [(m["id"], m["shared"]) for m in _lists(CLIENT)["shared"]] == [(made, True)] and _lists(PLAIN)["shared"] == []
     assert client.get(path + "/payload", headers=_hdr(CLIENT)).json()["config"] == "A"

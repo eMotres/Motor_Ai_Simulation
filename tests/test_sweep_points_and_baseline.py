@@ -4,7 +4,7 @@ from __future__ import annotations
 import pytest
 from fastapi import HTTPException
 
-from motor_ai_sim import sweep_resume as SR
+
 from motor_ai_sim.routes import optimization as O
 
 GEO = [{"name": "tooth_width", "min": 2.0, "max": 3.0, "mode": "sweep", "step": 0.5}]
@@ -48,3 +48,11 @@ def test_the_reference_point_is_solved_at_the_speed_of_its_operating_point(sweep
     assert (current, kw["gamma_deg"], kw["rpm"]) == (20.0, 7.0, 9000.0)
     assert (res["baseline"]["rpm"], res["baseline"]["gamma_deg"]) == (9000.0, 7.0) and res["baseline"]["feasible"]
     assert {p["rpm"] for p in res["points"]} == {9000.0}                                # the family it anchors
+
+
+def test_the_journal_of_a_sweep_keeps_its_magnet_temperature_and_its_screen(sweep, monkeypatch):
+    """What a restart builds from it: tests/test_sweep_resume.py."""
+    written = {}
+    monkeypatch.setattr(O._sweep_journal, "create_sweep_journal", lambda *a, **k: written.update(k["request_body"]) or None)
+    sweep(magnet_temp_c=20.0, cogging_screen=True)
+    assert written["magnet_temp_c"] == 20.0 and written["cogging_screen"] is True

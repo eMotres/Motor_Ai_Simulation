@@ -3065,8 +3065,12 @@ def _scan_worker(variables, operating_points, steps, coil_temp_c, ripple_max,
                 _req_body.update({"cogging_pp": True, "cogging_max_nm": float(cogging_max_nm),
                                   "efficiency_min_pct": float(efficiency_min_pct),
                                   "torque_min_nm": float(torque_min_nm)})
-                if magnet_temp_c is not None:
-                    _req_body["magnet_temp_c"] = float(magnet_temp_c)
+            # Both change the SOLVE of a point and belong to every sweep that set them: they were kept only beside cogging_pp (the
+            # temperature) or never (the screen), so a continued sweep solved its second half with other magnets.
+            if magnet_temp_c is not None:
+                _req_body["magnet_temp_c"] = float(magnet_temp_c)
+            if cogging_screen:
+                _req_body["cogging_screen"] = True
             _total_pts = len(_enumerate_geometries(variables, int(max_geom), n_opt=4, seed=seed)) * len(operating_points)
             if with_baseline:
                 _total_pts += 1

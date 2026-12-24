@@ -1288,6 +1288,23 @@ def _build_request(body: Dict[str, Any],
     req["f_carrier_hz"], sources["f_carrier_hz"] = _fc["hz"], _fc["source"]
     req["_origins"] = {"f_carrier_hz": _fc["origin"], "v_dc_V": _vd["origin"]}
 
+    # THE RECORD'S m BELONGS TO THE RECORD'S BUS.  The machine needs the same
+    # volts at this point whatever feeds it, so on another bus (the battery,
+    # an empty pack typed into the DC-link box, a saved manual V_dc) the index
+    # is m * V_record / V_dc.  Kept unchanged it would say that a point fits a
+    # bus on which it does not, and give the bridge a wrong power factor.
+    if (req.get("modulation_index") is not None
+            and body.get("modulation_index") is None
+            and duty.get("modulation_index") is not None):
+        v_rec, v_now = _num(duty.get("v_dc_V")), _num(req.get("v_dc_V"))
+        if v_rec and v_now and v_rec > 0 and v_now > 0 \
+                and abs(v_rec / v_now - 1.0) > 1e-6:
+            req["modulation_index"] = float(duty["modulation_index"]) * v_rec / v_now
+            sources["modulation_index"] = (
+                f"{sources['modulation_index']}; {float(duty['modulation_index']):.4g} "
+                f"at that run's {v_rec:.4g} V bus, the same machine voltage on "
+                f"{v_now:.4g} V")
+
     # ── MODULATION INDEX / POWER FACTOR (owner 2026-09-22, production,
     # Controller -> Solve on a duty solved with plain sine current: "Error:
     # send modulation_index ... or power_factor — the bridge's duty cycle

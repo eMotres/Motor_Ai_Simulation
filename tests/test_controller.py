@@ -1320,13 +1320,38 @@ def test_modulation_index_resolves_from_the_dutys_own_pwm_record(
     """A duty actually solved with PWM knows its own modulation index —
     that real number wins over anything this route could derive."""
     node = _sine_node(inv_extra={"v_dc_V": 750.4, "m": 0.87})
-    _patch_duty(monkeypatch, node, cfg_doc={"battery": _BATTERY})
+    _patch_duty(monkeypatch, node, cfg_doc={})       # the record's own bus
     r = _solve(_duty_solve_body(power_factor=None, v_dc_V=None))
     assert r.status_code == 200, r.text
     out = r.json()
+    assert out["point"]["v_dc_V"] == pytest.approx(750.4)
     assert out["point"]["modulation_index"] == pytest.approx(0.87, abs=1e-3)
     assert "PWM" in out["sources"]["modulation_index"] or \
         "inverter block" in out["sources"]["modulation_index"]
+
+
+def test_a_pwm_records_modulation_index_moves_with_the_bus(synth_dir, monkeypatch):
+    """The machine needs the same volts at the same point: m 0.96 on 800 V is
+    m 1.28 on the empty 600 V pack - over the linear range, and it must say so.
+    The displacement power factor belongs to the machine and does not move."""
+    node = _sine_node(rpm=6000.0, T_Nm=60.0, P_loss_W=1500.0, i_A=60.0,
+                      inv_extra={"v_dc_V": 800.0, "m": 0.96})
+    _patch_duty(monkeypatch, node, cfg_doc={})
+    full = _solve(_duty_solve_body(power_factor=None, v_dc_V=None)).json()
+    r = _solve(_duty_solve_body(power_factor=None, v_dc_V=600.0))
+    assert r.status_code == 200, r.text
+    low = r.json()
+    assert full["point"]["modulation_index"] == pytest.approx(0.96, abs=1e-3)
+    assert low["point"]["modulation_index"] == pytest.approx(1.28, abs=1e-3)
+    assert low["point"]["power_factor"] == pytest.approx(
+        full["point"]["power_factor"], abs=1e-3)
+    assert "800 V" in low["sources"]["modulation_index"]
+    assert "600 V" in low["sources"]["modulation_index"]
+    assert any("modulat" in w.lower() for w in low["warnings"]), low["warnings"]
+    # a typed index is the caller's own number and is never moved
+    typed = _solve(_duty_solve_body(power_factor=None, v_dc_V=600.0,
+                                    modulation_index=0.5)).json()
+    assert typed["point"]["modulation_index"] == pytest.approx(0.5, abs=1e-3)
 
 
 def _rms_pf(v1_peak, i1_rms, p_ac):

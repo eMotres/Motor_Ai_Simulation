@@ -477,27 +477,6 @@ def calibrate_kv(raw: Dict[str, Any], kv_target: float) -> Dict[str, float]:
     return {"kv_model_20C": kv_model, "kv_target": float(kv_target), "flux_scale": psi_new / psi_hot}
 
 
-def _load_point_v(m: Mapping[str, Any], drive: Mapping[str, Any], rpm: float, q_load: float, h: float, amb: float,
-                  v_min: Optional[float]) -> Optional[Dict[str, Any]]:
-    """``propeller_s1.load_point`` with the voltage re-check at ``v_min`` inside the fixed point (deeper field weakening raises the
-    current, so the losses and the temperatures): the same calls as ``load_point`` with the pack."""
-    w = 2.0 * math.pi * rpm / 60.0
-    q_em = float(q_load) + (s1._mech_W(m, rpm) / w if w > 0 else 0.0)
-    pack = {"v_min": v_min}
-    cal = s1.calibration_of(m)
-    fp = s1._fixed_point(m, rpm, q_em, h, amb, cal, dict(drive), pack, 1.0, s1.FIXED_POINT_MAX_IT)
-    if fp["state"] == "nonconverged":
-        fp2 = s1._fixed_point(m, rpm, q_em, h, amb, cal, dict(drive), pack, 0.2, 3 * s1.FIXED_POINT_MAX_IT)
-        fp = fp2 if fp2["state"] != "nonconverged" else fp
-    vc = fp.get("voltage") or {}
-    if fp["state"] != "converged":
-        return {"state": fp["state"], "status": fp.get("status"), "voltage": vc}
-    t = s1.thermal_at(m, rpm, fp["I"], h, amb, drive or None)
-    if not t or t.get("state") != "converged":
-        return {"state": (t or {}).get("state") or "loss_data", "voltage": vc}
-    return {**t, "state": "converged", "current_A": fp["I"], "I_grid_A": fp.get("I_grid"), "voltage": vc}
-
-
 class MotorCtx:
     """One winding of the motor: the re-wound validated S1 model with its drive, limits and housing diameter."""
 
@@ -531,9 +510,9 @@ class MotorCtx:
         ``verification`` says how the voltage was checked: ``verified`` (the passport's psi map), ``estimate`` (the simple rule of an
         estimate model) or ``unverified`` (the model has no map or no pack voltage was given: nothing is asserted)."""
         h = s1.housing_film(max(air_ms, 1.0), ambient_c, self.od_m)
-        p = _load_point_v(self.m, self.pwm, rpm, q_Nm, h, ambient_c, v_min)
-        if not p or p.get("state") != "converged":
-            return {"ok": False, "state": (p or {}).get("state") or "none", "status": (p or {}).get("status")}
+        p = s1.load_point(self.m, rpm, q_Nm, h, ambient_c, self.pwm, v_min)      # the voltage re-check at v_min inside the fixed point
+        if p["state"] != "converged":
+            return {"ok": False, "state": p["state"], "status": p.get("status")}
         w = 2.0 * math.pi * rpm / 60.0
         shaft = q_Nm * w
         motor_loss = float(p["losses_W"]["motor_total"])

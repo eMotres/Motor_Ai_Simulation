@@ -1282,27 +1282,32 @@ def thermal_at(m: Mapping[str, Any], rpm: float, I: float, h: float, ambient_c: 
 
 
 def load_point(m: Mapping[str, Any], rpm: float, q_load_Nm: float, h: float, ambient_c: float,
-               drive: Optional[Mapping[str, Any]] = None) -> Optional[Dict[str, Any]]:
+               drive: Optional[Mapping[str, Any]] = None, v_min: Optional[float] = None) -> Dict[str, Any]:
     """The S1 fixed point at ONE speed for a load torque already known (the propeller's at that
     speed): the current from the torque map at the magnets' own temperature, the losses, the
     calibrated network - ``_fixed_point`` itself, with the bearing + windage torque on top as
-    ``solve_point`` adds it.  The pack's voltage re-check (deeper field weakening at the minimum pack
-    voltage) is NOT applied here (no pack): where it would raise the current the S1 row carries more.
-    ``web/src/lib/s1Thermal.ts`` evaluates the same for every knob position (Configure's current and
-    temperatures in propeller mode).  None = no current makes the torque / no loss data."""
+    ``solve_point`` adds it.
+
+    ``v_min`` = the pack voltage the point has to run from: the voltage re-check then sits INSIDE the
+    fixed point as in an S1 row - deeper field weakening raises the current, with it the losses and the
+    temperatures (the Mission page and ``continuous_torque``).  None = no pack, no re-check: where it
+    would raise the current the S1 row carries more.  ``web/src/lib/s1Thermal.ts`` evaluates the
+    ``v_min`` None case for every knob position (Configure's current and temperatures in propeller mode).
+    ``state`` other than ``converged`` = no current makes the torque (``status`` says why) / no loss data."""
     w = 2.0 * math.pi * rpm / 60.0
     q_em = float(q_load_Nm) + (_mech_W(m, rpm) / w if w > 0 else 0.0)
-    fp = _fixed_point(m, rpm, q_em, h, ambient_c, calibration_of(m), dict(drive or {}), {"v_min": None},
-                      1.0, FIXED_POINT_MAX_IT)
+    args = (m, rpm, q_em, h, ambient_c, calibration_of(m), dict(drive or {}), {"v_min": v_min})
+    fp = _fixed_point(*args, 1.0, FIXED_POINT_MAX_IT)
     if fp["state"] == "nonconverged":
-        fp2 = _fixed_point(m, rpm, q_em, h, ambient_c, calibration_of(m), dict(drive or {}), {"v_min": None},
-                           0.2, 3 * FIXED_POINT_MAX_IT)
+        fp2 = _fixed_point(*args, 0.2, 3 * FIXED_POINT_MAX_IT)
         fp = fp2 if fp2["state"] != "nonconverged" else fp
+    vc = fp.get("voltage") or {}
     if fp["state"] != "converged":
-        return {"state": fp["state"], "status": fp.get("status")}
-    I = fp["I"]
-    t = thermal_at(m, rpm, I, h, ambient_c, drive)
-    return {**(t or {}), "state": "converged", "current_A": I, "torque_em_Nm": q_em}
+        return {"state": fp["state"], "status": fp.get("status"), "voltage": vc}
+    t = thermal_at(m, rpm, fp["I"], h, ambient_c, drive)
+    if not t or t.get("state") != "converged":
+        return {"state": (t or {}).get("state") or "loss_data", "voltage": vc}
+    return {**t, "current_A": fp["I"], "I_grid_A": fp.get("I_grid"), "torque_em_Nm": q_em, "voltage": vc}
 
 
 def configure_thermal_model(m: Mapping[str, Any]) -> Dict[str, Any]:
@@ -1945,48 +1950,41 @@ def s1_rating(m: Mapping[str, Any], prop: pp.Propeller, *, ambient_c: float = 25
 
 
 def continuous_torque(m: Mapping[str, Any], rpm: float, air_speed_ms: float, *, ambient_c: float = 25.0,
-                      q_max_Nm: float = 3.0, step_Nm: float = 0.05) -> Dict[str, Any]:
+                      step_Nm: float = 0.05) -> Dict[str, Any]:
     """The largest continuous LOAD torque the motor holds at ``rpm`` with ``air_speed_ms`` over the housing (no slipstream credit
-    unless the caller adds it): ``load_point`` at rising torque (steps of ``step_Nm``, then bisection at the last passing step)
-    until the winding or magnet limit, the current cap or the voltage at the pack minimum (``voltage_check``) stops it.
+    unless the caller adds it): ``load_point`` from the pack's minimum voltage at rising torque (from ``step_Nm`` up, then bisection
+    between the last passing and the first failing one) until the winding or magnet limit, the current cap or the voltage stops it.
+    The current is the real one, field weakening at that voltage included, and heats the motor.
     Used to check an opt-in propeller operating point (rpm, power) against the motor (owner 2026-11-22).
     The limits are the S1 rating's (``continuous_limits``).
     ``torque_Nm`` 0.0 = not even the first step holds; ``stops`` = what the next step breaks."""
     lims = continuous_limits(m)
-    drv = resolve_drive(m)
-    pk = resolve_pack(m)
+    v_min = resolve_pack(m).get("v_min")
     h = housing_film(float(air_speed_ms), ambient_c, float(m["thermal_geom"]["statorOD_mm"]) / 1000.0)
 
     def at(q: float) -> Tuple[bool, Dict[str, Any]]:
-        p = load_point(m, rpm, q, h, ambient_c)
-        if not p or p.get("state") != "converged":
-            return False, {"state": (p or {}).get("state"), "status": (p or {}).get("status")}
-        I = float(p["current_A"])
-        vc = voltage_check(m, drv, rpm, I, p["T_magnet_C"], p["T_winding_C"], pk.get("v_min"))
-        if vc["status"] == "infeasible":
-            return False, {"state": "voltage_infeasible", "voltage": vc["status"]}
-        I = max(I, _num(vc.get("I_A")) or I)
-        info = {"current_A": I, "T_winding_C": p["T_winding_C"], "T_magnet_C": p["T_magnet_C"], "voltage": vc["status"]}
-        return (p["T_winding_C"] <= lims["winding_C"] and p["T_magnet_C"] <= lims["magnet_C"] and I <= lims["I_max_A"]), info
+        p = load_point(m, rpm, q, h, ambient_c, None, v_min)
+        volt = (p.get("voltage") or {}).get("status")
+        if p["state"] != "converged":
+            state = "voltage_infeasible" if volt == "infeasible" else p["state"]
+            return False, {"state": state, "status": p.get("status"), "voltage": volt}
+        info = {"current_A": p["current_A"], "T_winding_C": p["T_winding_C"], "T_magnet_C": p["T_magnet_C"], "voltage": volt}
+        return (p["T_winding_C"] <= lims["winding_C"] and p["T_magnet_C"] <= lims["magnet_C"]
+                and p["current_A"] <= lims["I_max_A"]), info
 
-    last, last_info, stop = None, None, None
-    q = step_Nm
-    while q <= q_max_Nm + 1e-12:
-        ok, info = at(q)
-        if ok:
-            last, last_info = q, info
-        else:
+    lo, last_info, hi, stop = 0.0, None, float(step_Nm), None
+    while True:                                    # ends: above the model's current cap no current makes the torque
+        ok, info = at(hi)
+        if not ok:
             stop = info
             break
-        q += step_Nm
-    if last is None:
-        return {"torque_Nm": 0.0, "at": None, "stops": stop, "air_speed_ms": float(air_speed_ms), "h_W_m2K": h, "limits": lims}
-    lo, hi = last, last + step_Nm
-    for _ in range(20):
-        mid = 0.5 * (lo + hi)
-        ok, info = at(mid)
-        if ok:
-            lo, last_info = mid, info
-        else:
-            hi, stop = mid, info
+        lo, last_info, hi = hi, info, 1.25 * hi
+    if last_info is not None:
+        for _ in range(24):
+            mid = 0.5 * (lo + hi)
+            ok, info = at(mid)
+            if ok:
+                lo, last_info = mid, info
+            else:
+                hi, stop = mid, info
     return {"torque_Nm": lo, "at": last_info, "stops": stop, "air_speed_ms": float(air_speed_ms), "h_W_m2K": h, "limits": lims}

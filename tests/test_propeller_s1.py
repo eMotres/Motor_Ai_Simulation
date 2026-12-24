@@ -805,6 +805,30 @@ def test_voltage_binds_the_s1_point_at_a_low_pack(tmp_path):
                                                        rel=1e-4)        # at the iterate, within the 0.01 K tolerance
 
 
+def test_continuous_torque_heats_the_motor_with_the_field_weakening_current():
+    """Independent review 2026-12-24: the current limit saw the deeper field weakening at the pack's minimum voltage, the winding
+    temperature did not (it was the grid current's), and the search ended at 3 N*m whatever the motor."""
+    lim = {"I_max_A": 60.0, "rpm_max": 12000.0, "magnet_C": 400.0}
+    w = 2 * math.pi * 4000.0 / 60.0 * PP_PAIRS
+    low = 0.8 * w * PSI_PM * math.sqrt(3) / 0.9                 # the no-load voltage alone needs field weakening at 4000 rpm
+    m = _sys_model(limits=lim, battery={"v_min": low, "v_nom": 1.02 * low, "v_max": 1.05 * low})
+    env = s1.continuous_torque(m, 4000.0, 15.0)
+    assert env["at"]["voltage"] == "deeper_fw" and env["at"]["T_winding_C"] == pytest.approx(s1._rated_winding_c(), abs=1.0)
+    p = s1.load_point(m, 4000.0, env["torque_Nm"], env["h_W_m2K"], 25.0, None, low)
+    assert p["current_A"] > 1.1 * p["I_grid_A"] and p["current_A"] == pytest.approx(env["at"]["current_A"], rel=1e-6)
+    assert p["losses_W"]["cu_dc"] == pytest.approx(3 * p["current_A"] ** 2 * s1.resistance(m, p["T_winding_C"]), rel=1e-4)
+    # the same motor on a pack that needs no field weakening holds clearly more; without a re-check the point is the grid's
+    free = s1.continuous_torque(_sys_model(limits=lim), 4000.0, 15.0)
+    assert free["at"]["voltage"] == "ok" and free["torque_Nm"] > 1.1 * env["torque_Nm"]
+    bare = s1.load_point(m, 4000.0, env["torque_Nm"], env["h_W_m2K"], 25.0)
+    assert bare["current_A"] == bare["I_grid_A"] <= p["I_grid_A"] and bare["T_winding_C"] < p["T_winding_C"] - 20.0
+    # a stronger motor (ten times the torque per ampere) is searched to its own limit
+    g = _model()["grid"]
+    big = _model(limits=lim, grid={**g, "T_Nm": [[10.0 * x for x in r] for r in g["T_Nm"]]})
+    r = s1.continuous_torque(big, 4000.0, 15.0)
+    assert r["torque_Nm"] > 3.05 and r["at"]["T_winding_C"] == pytest.approx(s1._rated_winding_c(), abs=1.0)
+
+
 def test_demag_limit_follows_the_magnet_temperature(tmp_path):
     card = {"name": "T", "T_ref_C": 20.0, "Br_ref_T": 1.44, "alpha_br_pct_per_K": -0.12,
             "Hcj_ref_A_m": 1.592e6, "beta_hcj_pct_per_K": -0.55, "mu_rec": 1.05, "knee_fraction": 0.97}

@@ -651,3 +651,26 @@ def test_the_thrust_of_a_helical_sun_needs_an_input_bearing():
         result = GearboxRequest([stage], input_speed_rpm=300.0, torque_Nm=5.0).execute().result
         assert {m for m in result.missing_inputs if m.endswith("_bearing")} == named
         assert ("bearing_load_without_a_rated_bearing" in result.flags) == bool(named)
+
+
+# ------------------------------------------------------------------ bearings: roller curve, tapered rollers
+
+def test_roller_life_factor_is_the_curve_of_iso_281():
+    # ISO 281:2007 for radial roller bearings; the last exponent is c / e of the roller theory, (31/3) / (9/8).
+    from motor_ai_sim.gears.bearings import iso281_a_iso
+    for kappa, term in ((0.2, 1.5859 - 1.3993 / 0.2 ** 0.054381), (0.7, 1.5859 - 1.2348 / 0.7 ** 0.19087), (2.0, 1.5859 - 1.2348 / 2.0 ** 0.071739)):
+        for load in (0.1, 0.5):
+            value = iso281_a_iso(kappa=kappa, e_contamination=1.0, Cu_N=load, P_N=1.0, is_roller=True)
+            assert value == pytest.approx(0.1 * (1.0 - term * load ** 0.4) ** (-(31.0 / 3.0) / (9.0 / 8.0)), rel=5e-4)
+
+
+def test_tapered_roller_factors_are_those_of_the_published_bearing():
+    # SKF catalogue, 30206: contact angle 14.04 deg, e = 0.37, Y = 1.6, Y0 = 0.9 (X = 0.4).
+    from motor_ai_sim.gears import GearBearingSpec
+    from motor_ai_sim.gears.bearings import equivalent_bearing_loads
+    card = GearBearingSpec("30206", bearing_type="tapered_roller", d_mm=30.0, D_mm=62.0, B_mm=16.0, C_kn=50.0, C0_kn=44.0, contact_angle_deg=14.04)
+    assert equivalent_bearing_loads(card, F_r_N=1000.0, F_a_N=369.0)[2:4] == (1.0, 0.0)
+    p, p0, x, y = equivalent_bearing_loads(card, F_r_N=1000.0, F_a_N=2000.0)[:4]
+    assert (x, y) == pytest.approx((0.4, 1.6), abs=0.005)
+    assert p == pytest.approx(0.4 * 1000.0 + 1.6 * 2000.0, rel=2e-3)
+    assert p0 == pytest.approx(0.5 * 1000.0 + 0.9 * 2000.0, rel=0.02)

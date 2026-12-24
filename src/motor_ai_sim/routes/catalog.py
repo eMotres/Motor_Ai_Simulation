@@ -363,7 +363,7 @@ def _passport_copper_mass(card: Optional[dict], passport: dict) -> Optional[floa
         cy_path = ddir / f"{card['config']}.yaml"
         cy = _fsc.read_yaml(cy_path) or {}
         geo = dict(dy.get("geometry") or {})
-        geo.update(cy.get("geometry_overrides") or {})
+        geo.update({k: v for k, v in (cy.get("geometry_overrides") or {}).items() if v is not None})
         for key, val in (("motor_length", passport.get("L0_mm")),
                          ("num_wires_per_slot", passport.get("N0")),
                          ("wire_height", passport.get("wireH0_mm"))):

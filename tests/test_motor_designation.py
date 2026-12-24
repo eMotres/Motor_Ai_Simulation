@@ -70,6 +70,14 @@ def test_nothing_is_guessed():
     assert MD.parse(out["designation"]) is not None                       # the decoder still reads it
 
 
+def test_an_empty_override_says_nothing():
+    """A key left empty in the configuration: the motor has the die's value, as everywhere else in the application."""
+    die, cfg = motor()
+    die["geometry"]["wire_split"] = 2
+    cfg["geometry_overrides"].update(motor_length=None, wire_split=None)
+    assert name("CILN28 200", die, cfg)["designation"] == "CILN28 200_10 48F4SY"
+
+
 def test_rev_suffix():
     out = name("CILN28", *motor(), rev="B")
     assert out["designation"] == "CILN28 200_40 24F4SY Rev B" and MD.parse(out["designation"])["rev"] == "B"

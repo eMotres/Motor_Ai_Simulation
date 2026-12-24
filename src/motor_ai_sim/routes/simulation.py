@@ -2382,6 +2382,7 @@ def _field_snapshot_entry(field: Dict, sbres: Dict, *, eddy: bool,
         # be mutated from under the view by a later trim of the transient.
         "scalars": {k: sbres.get(k) for k in (
             "P_cu_total_solve_W", "P_cu_W", "P_fe_W", "P_mag_eddy_W",
+            "P_shaft_eddy_W", "P_sleeve_eddy_W",
             "T_avg_Nm", "rpm", "P_elec_in_W", "f_elec_Hz",
             "P_cu_ac_solve_W", "V_peak", "demag_coef_per_tri",
             "demag_report",
@@ -3385,8 +3386,12 @@ def _fem_field2d_impl(
         # it was meant to be — two independent routes to the active-length watts.
         Pcu = _mean("P_cu_W")
         Pfe = _mean("P_fe_W"); Pmag = _mean("P_mag_eddy_W")
+        # …and the other solid conductors, as the Simulation summary sums them:
+        # without the shaft and the sleeve one run had two totals and two
+        # efficiencies (0 on a snapshot stored before they were kept).
+        Pshaft = _mean("P_shaft_eddy_W"); Psleeve = _mean("P_sleeve_eddy_W")
         Tavg = float(d.get("T_avg_Nm", 0.0)); rpm = float(d.get("rpm", 0.0))
-        ploss = Pcu + Pfe + Pmag
+        ploss = Pcu + Pfe + Pmag + Pshaft + Psleeve
         # Same convention as the Simulation summary (2026-08-04): shaft out over
         # (shaft out + every reported loss).  The solved-terminal P_elec_in
         # lacks the post-processed losses (analytic iron, end-winding copper),
@@ -3401,7 +3406,9 @@ def _fem_field2d_impl(
             "T_em_Nm": round(Tavg, 3),
             "P_cu_W": round(Pcu, 1), "P_fe_W": round(Pfe, 1),
             "P_mag_eddy_W": round(Pmag, 1), "P_loss_total_W": round(ploss, 1),
-            # UNROUNDED companions (2026-09-07).  The four above are display
+            "P_shaft_eddy_W": round(Pshaft, 1),
+            "P_sleeve_eddy_W": round(Psleeve, 1),
+            # UNROUNDED companions (2026-09-07).  Those above are display
             # numbers and 0.1 W is the right resolution to print them at — but
             # the thermal solve builds its copper heat density from `P_cu_W`,
             # i.e. one solver reads another's rounded output.  On a small

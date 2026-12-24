@@ -63,6 +63,29 @@ def test_a_growing_correction_halves_the_step(client, sandbox, monkeypatch):  # 
     assert c["converged"] is False and c["damping_final"] == 0.5
 
 
+def test_a_loop_out_of_passes_says_how_far_it_still_is(client, sandbox, monkeypatch):  # noqa: F811
+    """The residual, 4.7 K, was offered as the uncertainty of a winding that has 47 K still to go."""
+    from motor_ai_sim.report import coupled_warning_words
+    _machine(monkeypatch, coil=200.0, gain=0.9)
+    c = _run(client, 22.04)
+    assert c["converged"] is False and c["residual_coil_K"] == pytest.approx(4.7, abs=0.1)
+    assert c["warning"].startswith("stopped after 6 electromagnetic run(s) without settling inside 2 K")
+    assert "the winding +47 K" in c["warning"] and c["warning"].endswith(" — raise max_iter")
+    assert "+47 K" in coupled_warning_words(c) and "max_iter" not in coupled_warning_words(c)
+
+
+def test_the_way_left_follows_the_step_that_was_taken():
+    from motor_ai_sim.routes.coupled import _still_to_go
+    row = dict(T_magnet_in=None, T_magnet_out=None)
+    full = [dict(row, T_coil_in=120.0, T_coil_out=132.0, damping_used=1.0), dict(row, T_coil_in=132.0, T_coil_out=139.2)]
+    half = [dict(row, T_coil_in=120.0, T_coil_out=132.0, damping_used=0.5), dict(row, T_coil_in=126.0, T_coil_out=135.6)]
+    assert _still_to_go(full).endswith("the winding +18 K") and _still_to_go(half).endswith("the winding +24 K")    # both to 150
+    assert _still_to_go(full[:1]) == "" and _still_to_go(None) == ""
+    away = [dict(row, T_coil_in=120.0, T_coil_out=126.0), dict(row, T_coil_in=126.0, T_coil_out=134.0)]
+    assert "do not get smaller" in _still_to_go(away)
+    assert _still_to_go(full + [dict(row, phase="limit", T_coil_in=200.0, T_coil_out=None)]) == _still_to_go(full)
+
+
 @pytest.mark.parametrize("gain", [-1 / 3 + 0.01, -1 / 3 - 0.01, -0.8, 0.3])
 def test_the_bound_is_where_a_half_step_becomes_the_better_one(gain):
     from motor_ai_sim.routes import coupled as cp

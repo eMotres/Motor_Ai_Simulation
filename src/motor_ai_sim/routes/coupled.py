@@ -5152,6 +5152,34 @@ def _bearing_temp(field: Dict[str, Any]) -> Optional[tuple]:
     return ml.bearing_temp_from_map(field)
 
 
+def _still_to_go(history: Optional[List[Dict[str, Any]]]) -> str:
+    """How far a loop that ran out of passes still is from its answer, as the
+    end of a sentence; ``""`` when two passes cannot say it.
+
+    The residual is only the NEXT step.  With the ratio ``q`` of the last two
+    corrections and the step ``s`` taken between them, the way left from the last
+    solved temperature is ``s d / (1 - q)``: at a gain of 0.9, ten residuals.
+    """
+    rows = [r for r in history or () if not r.get("phase")][-2:]
+    if len(rows) < 2:
+        return ""
+    left: List[str] = []
+    for part, key in (("the winding", "coil"), ("the magnets", "magnet")):
+        try:
+            d0, d1 = (float(r["T_%s_out" % key]) - float(r["T_%s_in" % key])
+                      for r in rows)
+        except (KeyError, TypeError, ValueError):
+            continue
+        if not d0 or abs(d1) < 0.1:
+            continue
+        if d1 / d0 >= 1.0:
+            return "; the corrections do not get smaller from pass to pass"
+        left.append("%s %+.0f K" % (part, float(rows[0].get("damping_used")
+                                                or 1.0) * d1 / (1.0 - d1 / d0)))
+    return ("; at the pace of the last two passes about this much is left: "
+            + ", ".join(left) if left else "")
+
+
 def _bulk_temp(comp: Dict[str, Any]) -> Optional[float]:
     """The temperature a BULK material property belongs at: the average.
 
@@ -8778,9 +8806,8 @@ def _run(body: Dict[str, Any],
                     "more cooling or less current" if runaway else
                     (field_open if converged else
                      "stopped after %d electromagnetic run(s) without settling "
-                     "inside %g K — raise max_iter, or read the residual below "
-                     "as the honest uncertainty on these temperatures"
-                     % (n_em, tol))),
+                     "inside %g K%s — raise max_iter"
+                     % (n_em, tol, _still_to_go(history)))),
     }
     written = _attach_coupling(em, block)
 

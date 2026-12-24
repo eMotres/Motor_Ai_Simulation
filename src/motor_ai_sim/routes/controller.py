@@ -1703,9 +1703,10 @@ def _rebuild_topology(req: Dict[str, Any]):
     if req.get("standalone"):
         from motor_ai_sim.inverter.losses import standalone_coils
         n_inv = int(req.get("n_inverters") or 1)
+        shift = req.get("phase_shift_deg")          # a typed 0 deg is a value
         topo = build_topology(
             preset="two_3ph" if n_inv == 2 else "one_3ph",
-            coils=standalone_coils(n_inv, float(req.get("phase_shift_deg") or 30.0)),
+            coils=standalone_coils(n_inv, 30.0 if shift is None else float(shift)),
             star_delta="star", device=req.get("device"),
             devices_parallel=int(req.get("devices_parallel") or 1),
             v_dc_V=req.get("v_dc_V"))

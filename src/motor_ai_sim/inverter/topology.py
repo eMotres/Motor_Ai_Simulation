@@ -11,9 +11,11 @@ named maps over that one structure:
                  delta as the DUTY says, 6 switches (3 legs x 2).
   ``two_3ph``    two three-phase inverters on the same shaft: coil set 1-3-5
                  and coil set 2-4-6, each with its own 6 switches and its own
-                 star point.  For a 6-coil/12-slot machine the two sets sit one
-                 coil apart, which on L155 (12 slots, 10 poles) is 150 degrees
-                 electrical — reported, never assumed to be 30 or 60.
+                 star point.  The electrical shift between the two sets is read
+                 phase by phase from the coils' slot angles AND winding sense
+                 (:func:`_time_shift_deg`): 0 deg on a single-layer 12-slot /
+                 10-pole machine (phase A's two coils sit 180 deg apart and are
+                 wound opposite), 30 deg on its double-layer winding.
   ``two_3ph_sets`` the SIX-PHASE winding (owner 2026-09-28): the two
                  in-phase sets of ``winding_sets`` — each set half the
                  parallel paths, in the same phase belts (0 deg) — each on its
@@ -45,6 +47,7 @@ WHAT A LEG CARRIES — and this is the number the whole loss model turns on:
 """
 from __future__ import annotations
 
+import cmath
 import math
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence, Tuple
@@ -282,13 +285,51 @@ def _three_phase_bridge(bid: str, label: str, group: Sequence[Coil],
                   coils=sorted(c.index for c in group), label=label, **kw)
 
 
-def _mean_angle_deg(coils: Sequence[Coil]) -> float:
-    """Circular mean of the electrical angles — a set's electrical position."""
-    if not coils:
-        return 0.0
-    s = sum(math.sin(math.radians(c.angle_elec_deg)) for c in coils)
-    cc = sum(math.cos(math.radians(c.angle_elec_deg)) for c in coils)
-    return math.degrees(math.atan2(s, cc)) % 360.0
+def _phasor(coils: Sequence[Coil]) -> complex:
+    """Phasor sum of ONE phase's coils, each turned by its winding sense."""
+    return sum((c.polarity * cmath.exp(1j * math.radians(c.angle_elec_deg))
+                for c in coils), 0j)
+
+
+def _wrap_deg(a: float) -> float:
+    """An angle in (-180, 180], with the rounding noise around 0 removed."""
+    a = (a + 180.0) % 360.0 - 180.0
+    a = 180.0 if a <= -180.0 + 1e-9 else a
+    return 0.0 if abs(a) < 1e-9 else a
+
+
+def _time_sense(p_a: complex, p_b: complex) -> float:
+    """+1 when a position AHEAD is a time ahead, -1 when it is a time lag.
+
+    Every bridge runs its legs at 0 / -120 / -240 deg in time.  Where the
+    winding puts phase B 120 deg of position after phase A, position is
+    therefore a lag; where it puts B before A, it is a lead."""
+    return 1.0 if (p_b / p_a).imag < 0.0 else -1.0
+
+
+def _time_shift_deg(ref: Bridge, b: Bridge, coils: Sequence[Coil]) -> float:
+    """By how much ``b``'s phase currents LEAD ``ref``'s, deg in (-180, 180].
+
+    Leg against the same leg.  The phasor sum over a whole balanced
+    three-phase set is ZERO, so an angle taken over all the coils of a set
+    (the rule here until 2026-12-24) is nothing but rounding noise.
+    """
+    by = {c.index: c for c in coils}
+    p1 = [_phasor([by[i] for i in lg.coils]) for lg in ref.legs]
+    p2 = [_phasor([by[i] for i in lg.coils]) for lg in b.legs]
+    for br, ps in ((ref, p1), (b, p2)):
+        for lg, ph in zip(br.legs, ps):
+            if abs(ph) < 1e-6 * max(len(lg.coils), 1):
+                raise TopologyError(
+                    f"{br.label or br.id}: the coils of leg {lg.name} cancel "
+                    "each other, so this set makes no voltage in that phase")
+    d = sum((q / p) / abs(q / p) for p, q in zip(p1, p2))
+    if abs(d) < 0.99 * len(p1):
+        raise TopologyError(
+            f"{b.label or b.id} is not a shifted copy of {ref.label or ref.id}: "
+            "their three phases sit at different angles to each other, so the "
+            "two inverters cannot run on one common phase shift")
+    return _wrap_deg(_time_sense(p1[0], p1[1]) * math.degrees(cmath.phase(d)))
 
 
 def build_topology(*, preset: str, coils: Sequence[Coil],
@@ -342,7 +383,15 @@ def build_topology(*, preset: str, coils: Sequence[Coil],
                 f"this winding has {len(coils)} coil(s)")
         b1 = _three_phase_bridge("INV1", "Inverter 1 (odd coils)", odd, sd, **common)
         b2 = _three_phase_bridge("INV2", "Inverter 2 (even coils)", even, sd, **common)
-        shift = (_mean_angle_deg(even) - _mean_angle_deg(odd)) % 360.0
+        for b in (b1, b2):
+            n_leg = {lg.name: len(lg.coils) for lg in b.legs}
+            if len(set(n_leg.values())) > 1:
+                raise TopologyError(
+                    f"{b.label} would get an unequal number of coils per phase ("
+                    + ", ".join(f"{k} {v}" for k, v in n_leg.items())
+                    + "): that is not a balanced three-phase set. Use one "
+                    "3-phase inverter, the H-bridge preset or a custom mapping.")
+        shift = _time_shift_deg(b1, b2, coils)
         b2.phase_shift_deg = shift
         bridges = [b1, b2]
         notes.append(
@@ -377,6 +426,9 @@ def build_topology(*, preset: str, coils: Sequence[Coil],
             raise TopologyError("h_bridge_modulation must be "
                                 + " or ".join(H_BRIDGE_MODULATIONS))
         bridges = []
+        by_phase = _phase_groups(coils)
+        pa, pb = (_phasor(by_phase.get(n, [])) for n in ("A", "B"))
+        sense = _time_sense(pa, pb) if (abs(pa) > 1e-6 and abs(pb) > 1e-6) else -1.0
         for c in coils:
             legs = [Leg(name="P", coils=[c.index], polarity=c.polarity),
                     Leg(name="N", coils=[c.index], polarity=-c.polarity)]
@@ -386,7 +438,8 @@ def build_topology(*, preset: str, coils: Sequence[Coil],
                 label=(f"H-bridge {c.index} · coil {c.index} "
                        f"{c.phase}{'+' if c.polarity > 0 else '-'}"),
                 modulation=mod,
-                phase_shift_deg=(c.angle_elec_deg - coils[0].angle_elec_deg) % 360.0,
+                phase_shift_deg=_wrap_deg(
+                    sense * (c.angle_elec_deg - coils[0].angle_elec_deg)),
                 **common))
         notes.append(
             f"one full H-bridge per coil, {mod} PWM: 4 switches per coil, each "
@@ -404,6 +457,12 @@ def build_topology(*, preset: str, coils: Sequence[Coil],
         bridges = _custom_bridges(mapping, coils, sd, common)
         notes.append("custom mapping: validated only for completeness "
                      "(every coil assigned exactly once) and leg consistency")
+        _validate(bridges, coils)
+        three = [b for b in bridges if b.kind == "three_phase_2l"]
+        for b in three[1:]:
+            b.phase_shift_deg = _time_shift_deg(three[0], b, coils)
+            notes.append(f"{b.id} sits {b.phase_shift_deg:.1f} deg electrical "
+                         f"from {three[0].id} (from the winding)")
 
     if devices_parallel_by_bridge:
         known = {b.id for b in bridges}

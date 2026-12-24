@@ -447,11 +447,60 @@ def test_presets_produce_the_right_amount_of_silicon(preset, bridges, switches):
     assert all(len(v) == 1 for v in per_bridge.values())
 
 
-def test_two_inverters_report_the_measured_electrical_shift():
-    coils = tp.coils_from_winding(12, 10)
+@pytest.mark.parametrize("slots, poles, single_layer, shift", [
+    (12, 10, True, 0.0),      # A = coils 1 and 4, 180 deg apart, wound opposite
+    (12, 14, True, 0.0),
+    (12, 10, False, 30.0),    # the dual three-phase 12-slot / 10-pole winding
+    (12, 14, False, 30.0),
+    (24, 28, False, 30.0),
+    (24, 22, True, 30.0),
+    (12, 8, True, 0.0),
+])
+def test_two_inverters_report_the_measured_electrical_shift(
+        slots, poles, single_layer, shift):
+    """Read phase by phase.  Over a whole balanced set the coil phasors sum to
+    ZERO, so an angle of that sum is rounding noise (it read 263 deg here)."""
+    coils = tp.coils_from_winding(slots, poles, single_layer=single_layer)
     t = tp.build_topology(preset="two_3ph", coils=coils)
-    assert t.bridges[1].phase_shift_deg != 0.0
+    assert t.bridges[1].phase_shift_deg == pytest.approx(shift, abs=1e-6)
     assert any("deg electrical" in n for n in t.notes)
+
+
+def test_a_split_that_is_not_two_balanced_sets_is_refused():
+    """9 slots / 8 poles: the odd coils hold phases A, B, C as 2, 2, 1."""
+    coils = tp.coils_from_winding(9, 8, single_layer=False)
+    with pytest.raises(tp.TopologyError) as exc:
+        tp.build_topology(preset="two_3ph", coils=coils)
+    assert "unequal number of coils per phase" in str(exc.value)
+
+
+def test_a_custom_mapping_of_two_inverters_gets_its_real_shift():
+    """The same two sets as the preset, typed by hand, are the same circuit."""
+    coils = tp.coils_from_winding(12, 10, single_layer=False)
+    mapping = [{"coil": c.index, "bridge": "INV1" if c.index % 2 else "INV2",
+                "leg": c.phase} for c in coils]
+    t = tp.build_topology(preset="custom", coils=coils, mapping=mapping)
+    by_id = {b.id: b for b in t.bridges}
+    assert by_id["INV1"].phase_shift_deg == 0.0
+    assert by_id["INV2"].phase_shift_deg == pytest.approx(30.0, abs=1e-6)
+
+
+def test_the_capacitor_current_uses_the_real_set_shift(synth_dir):
+    """Two inverters on sets that are IN PHASE switch together: the link
+    carries twice the ripple of one of them.  A wrong shift hid part of it."""
+    one = lo.solve_controller(_synth_request(topology="one_3ph"))
+    two = lo.solve_controller(_synth_request(topology="two_3ph",
+                                             set_split="power_split"))
+    assert two["topology"]["bridges"][1]["phase_shift_deg"] == 0.0
+    assert two["dc_link"]["i_cap_rms_A"] == pytest.approx(
+        one["dc_link"]["i_cap_rms_A"], rel=0.02)
+
+
+def test_a_typed_zero_shift_is_drawn_as_zero():
+    from motor_ai_sim.routes import controller as rc
+    topo = rc._rebuild_topology({"standalone": True, "n_inverters": 2,
+                                 "phase_shift_deg": 0.0})
+    assert topo.bridges[1].phase_shift_deg == 0.0
 
 
 def test_custom_mapping_refuses_a_coil_driven_twice():

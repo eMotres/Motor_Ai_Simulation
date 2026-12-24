@@ -79,8 +79,38 @@ def _refuse(message: str, fields: Optional[List[str]] = None,
 # The machine
 # ---------------------------------------------------------------------------
 
+def _named_machine(die: Any, cfg: Any) -> Optional[Tuple[Dict[str, Any], Dict[str, Any], str]]:
+    """``(geometry, winding, its name)`` of a configuration a request NAMES,
+    read from the catalog — ``None`` when it names none, names the one that is
+    loaded (the live machine then stands, unsaved edits included) or cannot be
+    read."""
+    if not (die and cfg):
+        return None
+    ctx = _DR.active_context()
+    if ctx and (str(die), str(cfg)) == (ctx[0], ctx[1]):
+        return None
+    try:
+        from motor_ai_sim.motor_designation import geometry_of
+        from motor_ai_sim.routes import family as _fam
+        cfg_doc = _fam.config_doc(str(die), str(cfg))
+        if not isinstance(cfg_doc, dict):
+            return None
+        geo = geometry_of(_fam._load_yaml(_fam._die_file(str(die)), "die"), cfg_doc)
+    except Exception:                                       # noqa: BLE001
+        return None
+    if _num(geo.get("num_slots")) is None or _num(geo.get("num_poles")) is None:
+        return None
+    return geo, dict(cfg_doc.get("winding") or {}), f"{die} / {cfg}"
+
+
 def _live_machine(body: Dict[str, Any]) -> Dict[str, Any]:
-    """Slots, poles, layers and connection — request first, live config second."""
+    """Slots, poles, layers and connection — request first, then the
+    configuration the request names, then the loaded machine.
+
+    A request that names another configuration than the loaded one gets THAT
+    motor: its duty record supplies the current and the power, and the pole
+    count of whatever is loaded would put them at a wrong frequency, on a wrong
+    coil map and on wrong parallel paths."""
     out: Dict[str, Any] = {}
     src: Dict[str, str] = {}
     try:
@@ -90,19 +120,23 @@ def _live_machine(body: Dict[str, Any]) -> Dict[str, Any]:
         wnd = dict(cfg.get("winding", {}) or {})
     except Exception:                                       # noqa: BLE001
         geo, wnd = {}, {}
+    whose = "the loaded machine's"
+    named = _named_machine(body.get("die"), body.get("config"))
+    if named is not None:
+        geo, wnd, whose = named[0], named[1], f"{named[2]}:"
     for key, live, default in (("num_slots", geo.get("num_slots"), None),
                                ("num_poles", geo.get("num_poles"), None)):
         if body.get(key) is not None:
             out[key], src[key] = body[key], "the request"
         elif live is not None:
-            out[key], src[key] = live, "the loaded machine's geometry"
+            out[key], src[key] = live, f"{whose} geometry"
         else:
             out[key], src[key] = default, "not available"
     if body.get("single_layer") is not None:
         out["single_layer"], src["single_layer"] = bool(body["single_layer"]), "the request"
     else:
         out["single_layer"] = int(wnd.get("layers") or 1) == 1
-        src["single_layer"] = "the loaded machine's winding block"
+        src["single_layer"] = f"{whose} winding block"
     out["winding_layout"] = body.get("winding_layout")
     if out["winding_layout"]:
         src["winding_layout"] = "the request"
@@ -113,7 +147,7 @@ def _live_machine(body: Dict[str, Any]) -> Dict[str, Any]:
         src["winding_n_parallel"] = "the request"
     elif wnd.get("n_parallel") is not None:
         out["winding_n_parallel"] = int(wnd.get("n_parallel") or 1)
-        src["winding_n_parallel"] = "the loaded machine's winding block"
+        src["winding_n_parallel"] = f"{whose} winding block"
     return {"values": out, "sources": src, "winding": wnd}
 
 
@@ -293,7 +327,7 @@ def _duty_defaults(die: Optional[str], cfg: Optional[str],
         out["rpm"] = float(rpm)
         src["rpm"] = "the duty's point"
         try:
-            poles = float(_live_machine({})["values"]["num_poles"] or 0)
+            poles = float(_live_machine({"die": die, "config": cfg})["values"]["num_poles"] or 0)
             if poles:
                 out["f_elec_hz"] = float(rpm) / 60.0 * (poles / 2.0)
                 src["f_elec_hz"] = "rpm x pole pairs"

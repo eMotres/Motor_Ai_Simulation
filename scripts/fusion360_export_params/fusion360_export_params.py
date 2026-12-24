@@ -139,7 +139,8 @@ def _collect(up, um):
 
 
 def _num(v):
-    return "%g" % float(v)
+    v = float(v)
+    return "%d" % v if v.is_integer() and abs(v) < 2.0 ** 53 else "%.12g" % v       # %g would keep six digits only
 
 
 def run(context):

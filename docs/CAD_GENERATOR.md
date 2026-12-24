@@ -627,6 +627,15 @@ with its component -> root matrix) and the two scripts (`scripts/fusion_150/`: t
   bearing / screw z positions WARN when a Fusion body disagrees with a row (build report `fusion_warnings`), they do not refuse: Fusion is the
   design truth, the rows feed the EM solver. The core sector-area invariant is skipped (the Fusion core has no template sketch).
 * **Length**: the active parts cannot move or stretch, so a build at another `motor_length` than `ref_motor_length` (35) is refused with that reason.
+* **Other dimensions**: a Fusion body keeps the shape it was exported with. Where the store has another tooth, magnet, wire or number of turns, the build
+  prints a WARNING, the manifest lists the rows (`checks.summary.fusion_bodies_differ`) and the model stays "out of date" (`body_differences` in the
+  rebuild status) until the Fusion design is exported again; it is not refused.
+* **A model installed from Fusion** (`production/install_model.py`, manifest `kind: imported`) is not a generated one: the page shows no table of construction
+  dimensions for it (the `params.json` left in the folder describes the model it replaced), an edit or a rebuild request answers 409, and `cad.build` refuses to
+  build over it (exit 3) unless it is started with `--replace-installed`.
+* **Features without template geometry**: two strips per wire row (`wire_split`), empty wire positions (`wire_omit`), a flat or rectangular magnet
+  (`magnet_flat`, `magnet_width`), a rib-root fillet and a stator without outer notches are refused before FreeCAD starts (exit 3), unless the part
+  concerned is a Fusion body (`store.NOT_DRAWN`; a sleeve is refused by the pre-check).
 * **Rows**: `fusion_parts.replaced_rows` (115 Params rows that only the replaced template geometry read: slot, rotor, magnet, coil, screw, seal,
   plate-board rows) are listed in `roles_check.replaced_by_fusion` instead of failing the role check.
 * **Fit** (`FIT_PAIRS_FUSION_ASSEMBLY`): the pairs are judged exactly now (no "approx" ring stand-ins). Kind `design` = an overlap the Fusion design
@@ -854,10 +863,12 @@ python -m motor_ai_sim.cad.rebuild_queue list --root /srv/motres/shared/cad     
 ```
 
 (inside the `motres-cad` image, with the store mounted as in "Rebuild" above). Requests of a user's workspace die are listed but not
-built unless the worker is given `--include-layer`. The UI compares the manifest's `cad_overrides_hash` with the saved overrides: a model
+built unless the worker is given `--include-layer`. The status compares the manifest's `cad_overrides_hash` with the saved overrides, and
+the simulated dimensions the model draws with the ones it was built from (manifest `geo_sig`; `changed` lists their names): a model
 that does not carry them yet stays on screen with the badge "rebuild queued" / "rebuilding" / "model out of date" (with a "Rebuild now"
 button) / "rebuild failed" (with the build's message); when the new model passes every check the badge goes away and the viewer loads
-the new GLB (it reloads on a changed `glb_sha256`).
+the new GLB (it reloads on a changed `glb_sha256`). A changed dimension does not request a rebuild by itself. `GET /api/model3d/models`
+says the same per model as `up_to_date` (`null` = cannot be told: a model installed from a Fusion file, or an old manifest).
 
 **THE part tree** is `src/motor_ai_sim/part_tree.py`: ids, EN / zh-CN names, groups and order of every part, and the GLB nodes that draw it.
 Geometry Full, Materials Full, the 3-D model's parts list (`GET /api/model3d/{die}/{config}/parts`, names only, after the NDA), the

@@ -136,6 +136,66 @@ DERIVED_EQ = {"stator_outer_radius": "stator_up_r", "stator_inner_radius": "stat
               "num_poles": "num_seg * num_poles_per_segment"}
 NO_CAD = {"wire_split": "strips across the wire width (CAD draws one strip; template requires 1)",
           "wire_parallel": "parallel wires per turn - electrical only, no CAD geometry"}
+# What the simulation draws and the parametric template has no geometry for.  A template part of such a motor is another part, so the build is
+# refused in words, as the pre-check refuses a sleeve; a body that IS the Fusion body (profile.fusion_parts.files) is not the template's business.
+NOT_DRAWN = (
+    ("wire_split", ("Core", "Coil"), lambda v: v > 1, "wire_split = %g: the template draws one strip per wire row, its slot and coil are too narrow"),
+    ("wire_omit", ("Coil",), lambda v: v > 0, "wire_omit = %g: the template fills every position of the wire grid"),
+    ("stator_outer_notches", ("Core",), lambda v: v == 0, "stator_outer_notches is off: the template always cuts the outer notches"),
+    ("magnet_flat", ("RotorCore", "Magnet"), lambda v: v != 0, "magnet_flat is on: the template draws the arc-topped magnet"),
+    ("magnet_width", ("RotorCore", "Magnet"), lambda v: v > 0, "magnet_width = %g: the template draws the wedge magnet, not the rectangular one"),
+    ("rotor_rib_root_fillet_r", ("RotorCore",), lambda v: v > 1e-4, "rotor_rib_root_fillet_r = %g: the template has no fillet at the rib root"),
+)
+_OFF_WORDS = ("", "false", "no", "off", "none")
+
+
+def _flag_or_number(v):
+    """A stored value as a number (a flag may cross YAML as a bool or a word), None when absent or unusable."""
+    if v is None:
+        return None
+    if isinstance(v, str):
+        t = v.strip().lower()
+        if t in _OFF_WORDS or t in ("true", "yes", "on"):
+            return 0.0 if t in _OFF_WORDS else 1.0
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return None
+    return f if math.isfinite(f) else None
+
+
+def features_not_drawn(geo, fusion_files=()):
+    """Sentences naming the simulated features of this machine that the template cannot draw (empty = it draws the simulated section)."""
+    out = []
+    for key, bodies, active, text in NOT_DRAWN:
+        v = _flag_or_number((geo or {}).get(key))
+        if v is not None and active(v) and any(b not in fusion_files for b in bodies):
+            out.append(text % v if "%g" in text else text)
+    return out
+
+
+# The simulated dimensions that shape an ACTIVE body.  Where the body is a Fusion STEP a changed value changes nothing in the model: the
+# body keeps the shape it was drawn with (the stack length is refused by the template itself).
+_SECTION = ("num_seg", "num_slots_per_segment", "stator_diameter", "slot_height", "core_thickness")
+_SLOT = ("tooth_width", "insulation_thickness", "wire_width", "wire_spacing_x")
+_POLE = ("air_gap", "num_poles_per_segment", "magnet_height", "magnet_down_height", "magnet_fill_up", "magnet_fill_down", "magnet_fill_radius",
+         "magnet_up_gap")
+ACTIVE_BODY_ROWS = {
+    "Core": _SECTION + _SLOT + ("tooth2_width", "cut_width", "stator_fillet_r", "stator_fillet_r1"),
+    "Coil": _SECTION + _SLOT + ("wire_height", "wire_spacing_y", "num_wires_per_slot"),
+    "RotorCore": _SECTION + _POLE + ("rotor_hole", "rotor_house_height", "rotor_fill_r"),
+    "Magnet": _SECTION + _POLE,
+}
+
+
+def fusion_bodies_differ(report, fusion_files=()):
+    """``[{body, name, body_value, motor_value}]``: dimensions in which a Fusion body of the model is not the simulated motor.  The reference
+    profile holds the values the Fusion bodies were exported with (``freecad_before`` of the pull report)."""
+    return [dict(body=b, name=r["sim_key"], body_value=r["freecad_before"], motor_value=r["sim"])
+            for b, keys in ACTIVE_BODY_ROWS.items() if b in fusion_files
+            for r in report if r["sim_key"] in keys and r.get("freecad_before") is not None and not _eq(r["freecad_before"], r["sim"])]
+
+
 FUSION_MATS = {"Core": "20SW1200", "Coil": "Copper", "RotorCore": "Steel", "Magnet": "Steel (placeholder)"}
 
 
@@ -312,8 +372,18 @@ def _eq(a, b, tol=1e-6):
     return a is not None and b is not None and abs(a - b) <= tol * max(1.0, abs(a), abs(b))
 
 
+def number_text(value):
+    """A parameter value as text that reads back as the SAME number.
+
+    ``%g`` keeps six significant digits: a ``wire_omit`` mask (a bit per grid position, up to 2**48) written as 1.04858e+06
+    comes back as another mask - other empty positions, another number of turns.  Whole numbers are written in full, the
+    rest with twelve digits (the rows are rounded to 6 or 9 decimals, so no binary noise shows)."""
+    v = float(value)
+    return "%d" % v if v.is_integer() and abs(v) < 2.0 ** 53 else "%.12g" % v
+
+
 def _fmt(v, unit):
-    return ("%g mm" % v) if unit == "mm" else ("%g" % v)
+    return (number_text(v) + " mm") if unit == "mm" else number_text(v)
 
 
 # ----------------------------------------------------------------------------------------------- mapping
@@ -368,7 +438,7 @@ def fusion_csv(rows, path):
     w.writerow(["Name", "Unit", "Expression", "Value", "Comment", "Favorite"])
     for key, fname, v, unit, desc in rows:
         comment = (("motor_ai_sim:" + key + " ") if fname != key else "") + desc
-        num = "%g" % v
+        num = number_text(v)
         from motor_ai_sim.spreadsheet_text import csv_safe_row
         w.writerow(csv_safe_row([fname, unit, num, num, comment.strip(), "False"]))
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
@@ -427,7 +497,7 @@ def cad_overrides_hash(raw):
 
 
 def _override_expression(value, unit):
-    return ("%g mm" % value) if unit == "mm" else ("%g deg" % value) if unit == "deg" else ("%g" % value)
+    return number_text(value) + (" mm" if unit == "mm" else " deg" if unit == "deg" else "")
 
 
 def apply_cad_overrides(params, overrides, die, config):
@@ -648,6 +718,7 @@ def make_profile(eff, mp, base_profile=None, fusion_values=None, stamp=None, mot
     mid = motor_id or "%s_%s" % (slug(eff["die"]), eff["variant"])
     stamp = stamp or datetime.datetime.now().isoformat(timespec="seconds")
     fp = parameter_fingerprint(eff, mp)
+    fusion_files = (prof.get("fusion_parts") or {}).get("files") or {}
     kit = eff.get("cad_variant", DEFAULT_CAD_VARIANT) == "frameless"
     if kit:
         prof["cad_variant"] = "frameless"                    # only a frameless profile carries the key: full profiles are unchanged
@@ -676,8 +747,19 @@ def make_profile(eff, mp, base_profile=None, fusion_values=None, stamp=None, mot
                             fusion_differs_from_sim=[r["name"] for r in report if r.get("fusion") is not None
                                                      and not _eq(r["fusion"], r["sim"])],
                             sim_only=[r["name"] for r in report if r.get("freecad") is None],
+                            not_drawn=features_not_drawn(geo, fusion_files),
+                            fusion_bodies_differ=fusion_bodies_differ(report, fusion_files),
                             derived_all_equal=all(d["status"] == "ok" for d in derived)))
     return pj, res
+
+
+def drawn_bearing_cards(eff):
+    """Names of the bearing cards a model is drawn after: the CAD-only choice (Geometry > Full), else the simulated bearings in the order
+    A, B.  The template has one bearing type: it draws both after the first."""
+    chosen = (eff.get("cad_overrides") or {}).get(BEARING_CARD_KEY)
+    if chosen:
+        return [str(chosen)]
+    return [str(v["card"]) for _k, v in sorted((eff.get("bearings") or {}).items()) if isinstance(v, dict) and v.get("card")]
 
 
 def bearing_profile_rows(eff, params, report):
@@ -685,12 +767,8 @@ def bearing_profile_rows(eff, params, report):
     the template has one bearing type).  Without a card in the store: the standard 618/8 dimensions, stated."""
     if "bearing_d" not in params:
         return []
-    bear = eff.get("bearings") or {}
-    cards = [str(v.get("card")) for k, v in sorted(bear.items()) if isinstance(v, dict) and v.get("card")]
+    cards = drawn_bearing_cards(eff)                           # a CAD-only choice wins: the EM friction model keeps its own
     card = cards[0] if cards else None
-    chosen = (eff.get("cad_overrides") or {}).get(BEARING_CARD_KEY)
-    if chosen:                                                 # CAD-only choice (Geometry > Full): the EM friction model keeps its own
-        card, cards = chosen, [chosen]
     data = (eff.get("bearing_cards") or {}).get(card) if card else None
     rows = []
     if data and all(data.get(k) is not None for k in BEARING_ROWS):
@@ -708,7 +786,7 @@ def bearing_profile_rows(eff, params, report):
     for key, name in BEARING_ROWS.items():
         p = params[name]
         before = p["freecad_expression"]
-        p["freecad_expression"] = "%g mm" % float(data[key])
+        p["freecad_expression"] = number_text(data[key]) + " mm"
         p["source"] = src
         rows.append(dict(card=card, field=key, name=name, value=float(data[key]), expression_before=before, source=src))
     if len(set(cards)) > 1:
@@ -886,8 +964,8 @@ def back(eff, mp, cells, out_dir, propose=False, origin="?", base_profile=None):
         w.writerow(["parameter", "sim_key", "simulation", "freecad", "delta", "unit", "freecad_expression", "where in the simulation"])
         for d in diff:
             from motor_ai_sim.spreadsheet_text import csv_safe_row
-            w.writerow(csv_safe_row([d["name"], d["sim_key"], "%g" % d["sim"], "%g" % d["freecad"], "%g" % d["delta"], d["unit"],
-                                     d["expression"], d["target"]]))
+            w.writerow(csv_safe_row([d["name"], d["sim_key"], number_text(d["sim"]), number_text(d["freecad"]), "%g" % d["delta"],
+                                     d["unit"], d["expression"], d["target"]]))
     res["files"] = [stem + ".json", stem + ".csv"]
     if propose and (diff or mechanics):
         prow = [(k, f, (vals[f] if f in vals else v), u, d) for k, f, v, u, d in rows]
@@ -905,13 +983,13 @@ def back(eff, mp, cells, out_dir, propose=False, origin="?", base_profile=None):
         for (fp, sec), ds in by_file.items():
             L += ["  - file: %s" % json.dumps(fp), "    section: %s" % sec, "    set:"]
             for d in ds:
-                L.append("      %s: %s   # was %s (FreeCAD expression: %s)" % (d["sim_key"], "%g" % d["freecad"], "%g" % d["sim"],
-                                                                             d["expression"]))
+                L.append("      %s: %s   # was %s (FreeCAD expression: %s)" % (d["sim_key"], number_text(d["freecad"]),
+                                                                             number_text(d["sim"]), d["expression"]))
         if mechanics:
             L += ["mechanics:   # CAD-only rows -> %s" % mechanics[0]["target"]]
             for d in mechanics:
-                L.append("  %s: %s   # reference %s (FreeCAD expression: %s)" % (d["name"], "%g" % d["freecad"], "%g" % d["reference"],
-                                                                            d["expression"]))
+                L.append("  %s: %s   # reference %s (FreeCAD expression: %s)" % (d["name"], number_text(d["freecad"]),
+                                                                            number_text(d["reference"]), d["expression"]))
         if any(sec == "geometry" for (_, sec) in by_file):
             L.append("warnings:\n  - die.yaml changes affect every configuration of the die (%s)" % ", ".join(configs))
         with open(pstem + ".patch.yaml", "w", encoding="utf-8") as fh:

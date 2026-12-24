@@ -35,6 +35,7 @@ from __future__ import annotations
 import csv
 import io
 import logging
+import math
 import re
 import zipfile
 from typing import Any, Dict, Iterable, List, Optional, Tuple
@@ -104,9 +105,11 @@ def _extrude(poly, length_mm: float) -> "Any":
 def build_solids(geo: Dict[str, Any]) -> Dict[str, Any]:
     """name → cq Shape for every part of the machine, extruded by the stack.
 
-    The SOLVER's polygons, not a separate display model.  Coils and magnets are
-    compounds (312 conductor polygons as one object keeps the FreeCAD tree
-    usable).  Insulation is skipped — sub-0.2 mm shells triple the file size
+    The SOLVER's polygons, not a separate display model, and the same parts as
+    the DXF bundle (``_DXF_PART_KEYS``) — a retaining sleeve included: without it
+    a housing or a rotor drawn around this file has the wrong air gap.  Coils and
+    magnets are compounds (312 conductor polygons as one object keeps the FreeCAD
+    tree usable).  Insulation is skipped — sub-0.2 mm shells triple the file size
     and add nothing a housing designer needs.
     """
     cq = _cq()
@@ -118,10 +121,10 @@ def build_solids(geo: Dict[str, Any]) -> Dict[str, Any]:
     L = float(geo.get("motor_length", 30.0))
 
     out: Dict[str, Any] = {}
-    for name, key in (("Stator", "stator"), ("Rotor", "rotor"), ("Shaft", "shaft")):
+    for layer, key in _DXF_PART_KEYS:
         p = polys.get(key)
         if p is not None and getattr(p, "area", 0.0) > 0.0:
-            out[name] = _extrude(p, L)
+            out[layer.capitalize()] = _extrude(p, L)
     mags = [mp for mp, _sign in (polys.get("magnets") or [])]
     if mags:
         out["Magnets"] = cq.Compound.makeCompound([_extrude(m, L) for m in mags])
@@ -140,6 +143,7 @@ def build_solids(geo: Dict[str, Any]) -> Dict[str, Any]:
 _COLORS = {                       # packed RGBA the FreeCAD viewer uses
     "Stator":  0x8090A0FF,        # steel grey-blue
     "Rotor":   0x707890FF,
+    "Sleeve":  0x404850FF,        # retaining ring, dark
     "Shaft":   0xB0B0B0FF,
     "Magnets": 0xC03030FF,        # red
     "Coils":   0xC08020FF,        # copper
@@ -151,17 +155,62 @@ def _xml_escape(s: str) -> str:
             .replace(">", "&gt;").replace('"', "&quot;"))
 
 
+def _text_cell(text: Any) -> str:
+    """Content of a TEXT cell as FreeCAD stores it: a leading apostrophe, so a
+    description never turns into a number or a formula."""
+    return _xml_escape("'" + str(text)) if str(text) else ""
+
+
 def _sheet_cells(params: List[Tuple[str, Any, str, str]]) -> str:
     rows = ['<Cell address="A1" content="%s" /><Cell address="B1" content="%s" />'
             '<Cell address="C1" content="%s" /><Cell address="D1" content="%s" />'
-            % tuple(_xml_escape(h) for h in _SHEET_HEADER)]
+            % tuple(_text_cell(h) for h in _SHEET_HEADER)]
     for i, (name, value, unit, desc) in enumerate(params, start=2):
-        rows.append('<Cell address="A%d" content="%s" />' % (i, _xml_escape(name)))
+        rows.append('<Cell address="A%d" content="%s" />' % (i, _text_cell(name)))
         rows.append('<Cell address="B%d" content="%s" alias="%s" />'
                     % (i, _xml_escape(value), _xml_escape(name)))
-        rows.append('<Cell address="C%d" content="%s" />' % (i, _xml_escape(unit)))
-        rows.append('<Cell address="D%d" content="%s" />' % (i, _xml_escape(desc)))
+        rows.append('<Cell address="C%d" content="%s" />' % (i, _text_cell(unit)))
+        rows.append('<Cell address="D%d" content="%s" />' % (i, _text_cell(desc)))
     return "\n".join(rows)
+
+
+_VISIBLE = ('<Property name="Visibility" type="App::PropertyBool">'
+            '<Bool value="true"/></Property>')
+#: FreeCAD's isometric view direction as an Inventor rotation (axis, angle).
+_ISO_AXIS_ANGLE = (0.742906, 0.307722, 0.594473, 1.216999)
+
+
+def _camera_settings(solids: Dict[str, Any]) -> str:
+    """Isometric orthographic camera that frames all solids (Inventor ASCII).
+
+    GuiDocument.xml must END with a ``<Camera>`` element: without it FreeCAD
+    gives up on the whole file, and the document opens with every solid hidden.
+    """
+    lo, hi = [-100.0] * 3, [100.0] * 3
+    boxes = []
+    for s in solids.values():
+        try:
+            b = s.BoundingBox()
+            boxes.append((b.xmin, b.ymin, b.zmin, b.xmax, b.ymax, b.zmax))
+        except Exception:  # noqa: BLE001 - only the first view depends on it
+            continue
+    if boxes:
+        lo = [min(b[i] for b in boxes) for i in range(3)]
+        hi = [max(b[i + 3] for b in boxes) for i in range(3)]
+    c = [(a + b) / 2.0 for a, b in zip(lo, hi)]
+    diag = max(math.dist(lo, hi), 1.0)
+    dist = 2.0 * diag
+    ax, ay, az, ang = _ISO_AXIS_ANGLE
+    # the camera looks along its own -z: position = centre + dist x (rotated z axis)
+    k, si, co = 1.0 - math.cos(ang), math.sin(ang), math.cos(ang)
+    d = (ax * az * k + ay * si, ay * az * k - ax * si, co + az * az * k)
+    pos = [c[i] + dist * d[i] for i in range(3)]
+    return ("#Inventor V2.1 ascii\n\nOrthographicCamera {\n"
+            "  viewportMapping ADJUST_CAMERA\n"
+            "  position %.6f %.6f %.6f\n  orientation %.6f %.6f %.6f  %.6f\n"
+            "  nearDistance %.3f\n  farDistance %.3f\n  aspectRatio 1\n"
+            "  focalDistance %.3f\n  height %.3f\n\n}\n"
+            % (*pos, ax, ay, az, ang, dist - diag, dist + diag, dist, 1.15 * diag))
 
 
 def write_fcstd(solids: Dict[str, Any],
@@ -169,15 +218,21 @@ def write_fcstd(solids: Dict[str, Any],
                 label: str) -> bytes:
     """Assemble the .FCStd ZIP in memory.  Layout follows what FreeCAD itself
     writes (SchemaVersion 4, one BREP per Part::Feature, spreadsheet cells in
-    a ``Spreadsheet::PropertySheet``); verified against documents saved by
-    FreeCAD 0.20/0.21/1.0 — the reader has been format-stable for years."""
+    a ``Spreadsheet::PropertySheet``).
+
+    Checked by OPENING the file in FreeCAD 1.1.3, console and GUI (2026-12-24).
+    Three things its reader insists on, each of which failed silently before:
+    ``<Cells xlink="1">`` announces an ``<XLinks>`` child (without the child the
+    sheet comes up EMPTY, so the round trip could not work); the GUI part ends
+    with ``<Camera>`` (without it the file is dropped); and visibility is a
+    stored property (without it every solid is hidden)."""
     names = list(solids)
     objects_decl = ['<Object type="Spreadsheet::Sheet" name="Parameters" />']
     objects_data = ['''<Object name="Parameters">
 <Properties Count="2">
 <Property name="Label" type="App::PropertyString"><String value="Parameters"/></Property>
 <Property name="cells" type="Spreadsheet::PropertySheet">
-<Cells Count="%d" xlink="1">
+<Cells Count="%d">
 %s
 </Cells>
 </Property>
@@ -192,11 +247,12 @@ def write_fcstd(solids: Dict[str, Any],
         breps[fn] = buf.getvalue()
         objects_decl.append('<Object type="Part::Feature" name="%s" />' % nm)
         objects_data.append('''<Object name="%s">
-<Properties Count="2">
+<Properties Count="3">
 <Property name="Label" type="App::PropertyString"><String value="%s"/></Property>
 <Property name="Shape" type="Part::PropertyPartShape"><Part file="%s"/></Property>
+%s
 </Properties>
-</Object>''' % (nm, nm, fn))
+</Object>''' % (nm, nm, fn, _VISIBLE))
 
     doc = '''<?xml version='1.0' encoding='utf-8'?>
 <Document SchemaVersion="4" ProgramVersion="0.21R" FileVersion="1">
@@ -216,17 +272,20 @@ def write_fcstd(solids: Dict[str, Any],
     gui_objs = []
     for nm in names:
         gui_objs.append('''<ViewProvider name="%s" expanded="0">
-<Properties Count="1">
+<Properties Count="2">
 <Property name="ShapeColor" type="App::PropertyColor"><PropertyColor value="%d"/></Property>
+%s
 </Properties>
-</ViewProvider>''' % (nm, _COLORS.get(nm, 0x999999FF)))
+</ViewProvider>''' % (nm, _COLORS.get(nm, 0x999999FF), _VISIBLE))
     gui = '''<?xml version='1.0' encoding='utf-8'?>
 <Document SchemaVersion="1">
 <ViewProviderData Count="%d">
 %s
 </ViewProviderData>
+<Camera settings="%s"/>
 </Document>
-''' % (len(names), "\n".join(gui_objs))
+''' % (len(names), "\n".join(gui_objs),
+       _xml_escape(_camera_settings(solids)).replace("\n", "&#10;"))
 
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
@@ -406,13 +465,16 @@ def _write_dxf_minimal(parts: List[Tuple[str, Any]]) -> bytes:
 
 
 def macro_rows(geo: Dict[str, Any]) -> List[Tuple[str, Any, str, str]]:
-    """(name, value, unit, description) for the PRIMARY parameters — the exact
-    set the Fusion channel exports, taken from its own ``_rows()`` so the two
-    channels can never drift.  Names are OUR geometry keys (not the Fusion
-    rename map): the FCStd import reads the sheet back by these aliases."""
-    from motor_ai_sim.routes.fusion import _rows
+    """(name, value, unit, description) for the PRIMARY parameters of ``geo``.
+
+    The rows of the Fusion channel WITHOUT any machine's Fusion map: names and
+    values are both OURS, because the FCStd import reads the sheet back by these
+    aliases.  A map entry may rename a parameter, divide its value by a scale or
+    say that Fusion has no variable for it; with such a map the sheet used to
+    carry Fusion's value under our name, and lacked the unmapped rows."""
+    from motor_ai_sim.routes.fusion import rows_of
     return [(our_key, value, unit, desc)
-            for _fusion_name, our_key, value, unit, desc in _rows()]
+            for _name, our_key, value, unit, desc in rows_of(dict(geo), {})]
 
 
 def write_parameters_csv(rows: List[Tuple[str, Any, str, str]]) -> bytes:
@@ -615,13 +677,15 @@ def build_macro_bundle(geo: Dict[str, Any], label: str, safe: str,
 # .FCStd reader (import path)
 # ─────────────────────────────────────────────────────────────────────────────
 
-def read_fcstd_params(data: bytes) -> Dict[str, float]:
+def read_fcstd_params(data: bytes, unread: Optional[List[str]] = None) -> Dict[str, float]:
     """alias → numeric value from every spreadsheet in the document.
 
     Reads what FreeCAD SAVED — aliases survive edits, added rows, renames of
-    the sheet itself.  Non-numeric cells (notes the user typed) are skipped;
-    a numeric cell whose alias matches nothing on our side is reported by the
-    caller, not silently dropped.
+    the sheet itself.  A cell with a formula (``=2 * wire_height + 0.1 mm``) is
+    calculated from the cells it names; a cell that gives no number (a note the
+    user typed, a formula we cannot follow) is left out and its alias goes into
+    ``unread``.  A numeric cell whose alias matches nothing on our side is
+    reported by the caller, not silently dropped.
 
     Read through the bounded streaming reader of ``motor_ai_sim.cad.store`` (security review 2026-10-20, F5): the expanded
     Document.xml, its element count and its aliased cells are capped, so a small archive cannot expand into memory."""
@@ -631,16 +695,29 @@ def read_fcstd_params(data: bytes) -> Dict[str, float]:
     except KeyError:
         raise ValueError("not a FreeCAD document: Document.xml is missing")
     out: Dict[str, float] = {}
+    left: Dict[str, str] = {}                                  # cells that are no plain number
     for alias, content in cells:
         raw = (content or "").strip()
         # FreeCAD may store '=<expr>' for computed cells; a plain number is the
         # common case.  Units typed into the cell ("7.1 mm") are tolerated.
         m = re.match(r"^=?\s*(-?\d+(?:[.,]\d+)?(?:[eE][+-]?\d+)?)\s*(?:mm|deg)?\s*$",
                      raw)
-        if not m:
-            continue
-        try:
+        if m:
             out[str(alias)] = float(m.group(1).replace(",", "."))
-        except ValueError:
-            continue
+        else:
+            left[str(alias)] = raw
+    formulas = {a: set(re.findall(r"[A-Za-z_][A-Za-z0-9_]*", raw)) for a, raw in left.items() if raw.startswith("=")}
+    for _level in range(_cs.MAX_DEPENDENCY_DEPTH):             # a formula may name other formulas: each pass settles one level
+        ready = [a for a, names in formulas.items() if not names & left.keys()]
+        if not ready:
+            break
+        for alias in ready:
+            names = formulas.pop(alias)
+            try:
+                out[alias] = _cs.evaluate({**{n: repr(out[n]) for n in names if n in out}, alias: left[alias]})[alias]
+            except ValueError:
+                continue                                       # stays in ``left``: what depends on it is not read either
+            del left[alias]
+    if unread is not None:
+        unread.extend(sorted(left))
     return out

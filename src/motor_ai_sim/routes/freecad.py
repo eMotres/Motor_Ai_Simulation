@@ -232,8 +232,9 @@ async def import_freecad(file: UploadFile = File(...),
     if not data:
         raise HTTPException(422, detail="empty upload")
     from motor_ai_sim.cad.store import FcstdLimitError
+    unread: list = []
     try:
-        vals = F.read_fcstd_params(data)
+        vals = F.read_fcstd_params(data, unread)
     except FcstdLimitError as e:        # bounded read (F5): 413 too large, 422 too complex
         raise HTTPException(e.status, detail=f"could not read the FreeCAD file: {e}")
     except Exception as e:  # noqa: BLE001
@@ -249,6 +250,12 @@ async def import_freecad(file: UploadFile = File(...),
     # accepted primaries elsewhere — still safer to take them from the
     # segment counts, which are importable.)
     from motor_ai_sim.routes._validation import DERIVED_GEOMETRY_NAMES
+    # A cell of OURS that gives no number is the value the user wanted to
+    # change: saying "every parameter already has this value" would be false.
+    lost = sorted(k for k in unread if k in geo and k not in DERIVED_GEOMETRY_NAMES)
+    if lost:
+        raise HTTPException(422, detail="no number could be read from the cell of " + ", ".join(lost)
+                            + "; enter a number there and upload the file again (nothing was changed)")
     known = {k: v for k, v in vals.items()
              if k in geo and k not in DERIVED_GEOMETRY_NAMES}
     derived = sorted(k for k in vals if k in DERIVED_GEOMETRY_NAMES)

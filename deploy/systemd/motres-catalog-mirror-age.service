@@ -1,0 +1,18 @@
+# Alarm when the US copy of the open motor library is older than one hour (docs/regions/INSTALL_US_MIRROR.md section 2b).
+#
+# On US it reads the state that the mirror job writes after every pass that went through; on EU it reads when US last asked for the
+# list of files.  Install it on BOTH: a US server that is down, or whose timer was never enabled, cannot report itself.
+#
+# Too old = the unit shows "failed" and the owner gets one mail (one a day while it lasts, one when it is over; only his address, the
+# same SMTP settings as the daily report).  Nothing is repaired or restarted by it.
+# Host uptime does not matter: the age is counted from what the job wrote, so a copy that stood still over a restart is seen at once.
+[Unit]
+Description=AeroStator: is the US copy of the motor library younger than one hour
+After=docker.service
+
+[Service]
+Type=oneshot
+Nice=15
+WorkingDirectory=/opt/motres/app/deploy
+ExecStart=/bin/bash /opt/motres/app/deploy/bluegreen.sh exec api python -m motor_ai_sim.regions.mirror_age --max-min 60 --mail
+TimeoutStartSec=180

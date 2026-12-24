@@ -64,6 +64,19 @@ Behaviour to know:
 The job deletes only files **it installed** (`/srv/motres/identity/mirror/catalog_mirror_state.json`). A corrupt US
 `.duty_results.json`, `end_effect_passports.json` or `die_access.json` is never overwritten.
 
+## 2b. Both servers: the alarm when the copy stands still
+
+```bash
+bash /opt/motres/app/deploy/bluegreen.sh exec api python -m motor_ai_sim.regions.mirror_age       # look first: sends nothing
+sudo cp deploy/systemd/motres-catalog-mirror-age.{service,timer} /etc/systemd/system/ && sudo systemctl daemon-reload
+sudo systemctl enable --now motres-catalog-mirror-age.timer                                       # every 15 min
+```
+
+Exit 0 = younger than one hour, 1 = too old, with one sentence per reason. US looks at the time of the last comparison of the files
+and of the last merge of the saved results; EU looks at when US last asked for the list of files, so a US server that is down is
+noticed too. When it is too old the unit shows *failed* and the owner gets one mail (one a day while it lasts, one when it is over).
+Exit 75 of the mirror job (EU does not answer) is a success for its own unit: only this alarm shows that it lasts.
+
 ## 3. Cross-region compute (optional, off by default)
 
 ```bash
@@ -106,5 +119,5 @@ the first hourly run.
 
 ## Rollback
 
-`systemctl disable --now motres-catalog-mirror.timer motres-directory-sync.timer motres-backup-us.timer motres-backup-us-prune.timer`;
+`systemctl disable --now motres-catalog-mirror.timer motres-catalog-mirror-age.timer motres-directory-sync.timer motres-backup-us.timer motres-backup-us-prune.timer`;
 remove `MOTRES_CROSS_REGION_COMPUTE`. The mirrored files and merged rows stay where they are.

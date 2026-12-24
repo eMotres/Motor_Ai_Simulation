@@ -1573,6 +1573,10 @@ def solve_controller(req: Dict[str, Any]) -> Dict[str, Any]:
     diverged = False
     per_leg: Dict[Tuple[str, str], Dict[str, Any]] = {}
     p_total = 0.0
+    # Module leads (terminals - chip): the leg current always runs through one
+    # switch position.  Their heat reaches the plate or the coolant and the
+    # efficiency, never the junction (the same rule as the IGBT modules).
+    r_lead = card.r_lead_ohm if bool(req.get("include_lead_resistance", True)) else 0.0
     t_case = plate.t_in_c
     t_cool_mean = plate.t_in_c
     ct: Optional[Dict[str, float]] = None
@@ -1610,8 +1614,10 @@ def solve_controller(req: Dict[str, Any]) -> Dict[str, Any]:
                                   dead_time_s=dead_s, e_oss_policy=policy,
                                   switching_source=sw_src, r_g_off=r_g_off,
                                   l_sigma_nH=l_sig)
+                res["p_lead_W"] = (float(np.mean(leg_current[key] ** 2)) * r_lead
+                                   / max(int(b.devices_parallel), 1))
                 per_leg[key] = res
-                p_total += res["p_total_W"]
+                p_total += res["p_total_W"] + res["p_lead_W"]
         if getattr(plate, "plumbing", "shared") in ("parallel", "series"):
             ct = plate.case_temperature(p_total, cp)
             t_cool_mean, t_case = ct["t_coolant_mean_c"], ct["t_case_c"]
@@ -1643,7 +1649,7 @@ def solve_controller(req: Dict[str, Any]) -> Dict[str, Any]:
     # ── per switch / per device / per bridge ───────────────────────────────
     bridges_out: List[Dict[str, Any]] = []
     split: Dict[str, float] = {"conduction_W": 0.0, "third_quadrant_W": 0.0,
-                               "switching_W": 0.0, "e_oss_W": 0.0}
+                               "switching_W": 0.0, "e_oss_W": 0.0, "lead_W": 0.0}
     t_j_max_seen = -1e9
     i_dev_max = 0.0
     card_notes: List[str] = []
@@ -1660,7 +1666,8 @@ def solve_controller(req: Dict[str, Any]) -> Dict[str, Any]:
             i_dev_max = max(i_dev_max, r["i_device_rms_A"])
             if not card_notes:
                 card_notes = list(r["notes"])
-            pb += r["p_total_W"]
+            pb += r["p_total_W"] + r["p_lead_W"]
+            split["lead_W"] += r["p_lead_W"]
             for k in ("conduction", "third_quadrant", "switching"):
                 split[k + "_W"] += r["p_" + k + "_W"]
             split["e_oss_W"] += r["p_e_oss_W"]
@@ -1671,6 +1678,7 @@ def solve_controller(req: Dict[str, Any]) -> Dict[str, Any]:
                 "i_device_rms_A": round(r["i_device_rms_A"], 1),
                 "i_device_peak_A": round(r["i_device_peak_A"], 1),
                 "p_conduction_W": round(r["p_conduction_W"], 1),
+                "p_lead_W": round(r["p_lead_W"], 1),
                 "p_third_quadrant_W": round(r["p_third_quadrant_W"], 1),
                 "p_switching_W": round(r["p_switching_W"], 1),
                 "p_switching_on_W": round(r["p_switching_on_W"], 1),
@@ -1811,14 +1819,15 @@ def solve_controller(req: Dict[str, Any]) -> Dict[str, Any]:
             "waveform grid, so it is not drawn on the chart; the LOSS it causes "
             "is integrated analytically and IS in the numbers")
     waves = wf.coil_waveforms(
-        bridges=topo.bridges, setup=st0, legs=legs_spec, r_ds_ohm=r_ds / max(n_par, 1),
+        bridges=topo.bridges, setup=st0, legs=legs_spec,
+        r_ds_ohm=(r_ds + r_lead) / max(n_par, 1),
         v_sd=_v_sd, dead_samples=dead_n)
     # ── is the link high enough, and still on the empty pack ───────────────
     f_dt = min(2.0 * dead_s * f_sw, 1.0)
     r_mean = float(np.mean([r["r_ds_on_mohm"] for r in per_leg.values()])) * 1e-3
 
     def _drop_of(n: int) -> Callable[[float, float], float]:
-        return lambda i, d: ((1.0 - f_dt) * r_mean * i / n
+        return lambda i, d: (((1.0 - f_dt) * r_mean + r_lead) * i / n
                              + (f_dt * _vsd1(i / n) if f_dt > 0.0 else 0.0))
 
     link_out = link_voltage_block(
@@ -1878,7 +1887,8 @@ def solve_controller(req: Dict[str, Any]) -> Dict[str, Any]:
                       if n_3ph >= 2 else None),
         "bridges": bridges_out,
         "losses": {
-            "conduction_W": round(split["conduction_W"], 1),
+            "conduction_W": round(split["conduction_W"] + split["lead_W"], 1),
+            "lead_W": round(split["lead_W"], 1),        # inside conduction_W
             "third_quadrant_W": round(split["third_quadrant_W"], 1),
             "switching_W": round(split["switching_W"], 1),
             "e_oss_W": round(split["e_oss_W"], 1),
@@ -2077,6 +2087,10 @@ def solve_controller(req: Dict[str, Any]) -> Dict[str, Any]:
             "conduction is integrated over the whole period because with "
             "synchronous rectification the leg current is always in a channel; "
             "the duty only decides WHICH switch carries it",
+        ] + ([
+            f"module lead resistance {r_lead * 1e3:g} mOhm per switch position "
+            "(terminals - chip, datasheet) is inside the conduction loss; it "
+            "heats the coolant, not the junctions"] if r_lead > 0.0 else []) + [
             "one hard turn-on, one hard turn-off and one body-diode recovery "
             "per carrier period per leg",
             ("E_oss is reported but NOT added: the datasheet E_on is a "

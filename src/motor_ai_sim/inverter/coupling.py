@@ -167,7 +167,7 @@ def fit_device_drop(card, *, t_j_c: float, n_parallel: int,
     n = max(int(n_parallel), 1)
     t_cap = float(card.t_j_curve_max_c())
     t_eval = min(float(t_j_c), t_cap)
-    r_dev = float(card.r_ds_on_ohm(t_eval, v_gs_on_V))
+    r_dev = float(card.r_ds_on_ohm(t_eval, v_gs_on_V)) + float(card.r_lead_ohm)
     i_dev_peak = max(abs(float(i_leg_peak_A)) / n, 1e-6)
     i_lo = 0.1 * i_dev_peak
     grid = np.linspace(i_lo, i_dev_peak, 17)

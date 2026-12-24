@@ -893,6 +893,14 @@ class DeviceCard:
         return 0.0
 
     @property
+    def r_lead_ohm(self) -> float:
+        """Module lead resistance terminals - chip, per switch (datasheet
+        ``R_DD'+SS'``), which the chip's R_DS(on) does not hold.  0 for a
+        discrete part, whose R_DS(on) is measured at its own pins."""
+        v = _num((self.doc.get("gate") or {}).get("r_lead_terminal_chip_mohm"))
+        return 0.0 if v is None else v * 1e-3
+
+    @property
     def r_g_ref_ohm(self) -> Optional[float]:
         """External gate resistance of the datasheet's switching test circuit —
         what a request that states none is solved at."""

@@ -955,7 +955,8 @@ const ControllerPanel: React.FC = () => {
                 {/* The totals do NOT go in the grid: its last two columns are
                     "per device" and "T_j", and a sum has neither. */}
                 <Typography sx={{ gridColumn: '1 / -1', fontSize: 12.5, color: 'var(--text-0)' }}>
-                  Total {fmt(L?.total_W, 0)} W — conduction {fmt(L?.conduction_W, 0)} W ·
+                  Total {fmt(L?.total_W, 0)} W — conduction {fmt(L?.conduction_W, 0)} W
+                  {L?.lead_W > 0 && ` (${tx('moduleLeads')} ${fmt(L.lead_W, 0)} W)`} ·
                   3rd quadrant {fmt(L?.third_quadrant_W, 0)} W ·
                   switching {fmt(L?.switching_W, 0)} W ·
                   E_oss {fmt(L?.e_oss_W, 0)} W

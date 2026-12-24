@@ -50,5 +50,32 @@
   "liftOff": {
     "fromZero": "from 0 rpm",
     "notKnown": "not known"
+  },
+  "scope": {
+    "static": "Static strength: fatigue and repeated start-stop loading are not computed",
+    "staticTip": "Every safety factor here is strength over stress under one steady load. Cracks that grow over many start-stop cycles or under the torque ripple need a fatigue strength, a mean-stress rule and a cycle count; friction under a repeated load needs its history. None of these is in the model.",
+    "missing": "{part}: not checked for {modes} — the material card has no value",
+    "missingTip": "The factor is the smallest one over the failure modes that were evaluated. These modes were not, because the material card carries no strength for them.",
+    "overTemp": "{part} at {temp} °C is above the {limit} °C limit of its material — its strength is not valid",
+    "overTempTip": "The strength on the material card holds up to its service temperature. Above it the factor of this part has no basis.",
+    "hubGlued": "Hub joint solved as glued: it pulls the ring inwards with {mpa} MPa at {rpm} rpm",
+    "hubGluedTip": "The ring and the hub are solved as one piece. Keys, screws or a press fit cannot pull the ring inwards, so with such a joint the ring is stressed more at speed than shown here. Keys and screws add their own stress, and a press fit adds hoop tension already at standstill.",
+    "hubGluedIdle": "Hub joint solved as glued",
+    "hubGluedIdleTip": "The ring and the hub are solved as one piece. At the solved speed the joint does not pull on the ring.",
+    "part": {
+      "rotor": "Rotor iron",
+      "magnet": "Magnets",
+      "sleeve": "Sleeve",
+      "shaft": "Hub"
+    },
+    "mode": {
+      "yield": "yielding",
+      "tension": "tension",
+      "compression": "compression",
+      "fibre_tension": "tension along the fibres",
+      "transverse_tension": "tension across the fibres",
+      "fibre_compression": "compression along the fibres",
+      "in_plane_shear": "shear"
+    }
   }
 }

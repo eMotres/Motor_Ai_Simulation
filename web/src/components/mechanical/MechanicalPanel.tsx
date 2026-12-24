@@ -59,6 +59,7 @@ import { pullMpaError } from '../../lib/mechPull';
 const tx = nsT('mechanical');
 import type { MechView } from './fieldAdapters';
 import { liftOffView } from './liftOff';
+import { scopeLines } from './strengthScope';
 import SolveGate from '../common/SolveGate';
 
 /** Tooltip on a Select: keep the hint UNDER the menu the Select opens (MUI
@@ -1204,6 +1205,24 @@ const MechanicalPanel: React.FC = () => {
             that retains it, instead of being pinned where it floated
             (2026-09-09, "the magnet must seat on the tab, like in Fusion"). The
             travel is the number to compare with Fusion's. */}
+        {/* What the factors above cover: a failure mode without a card value, a
+            part above its material's limit, the glued hub, static load only. */}
+        {scopeLines(res).map((l) => {
+          const colour = { note: 'var(--text-3)', warn: '#fbbf24', bad: '#f87171' }[l.tone];
+          const text = tx(`scope.${l.key}`, {
+            part: l.part ? tx(`scope.part.${l.part}`) : '',
+            modes: (l.modes ?? []).map((m) => tx(`scope.mode.${m}`)).join(', '),
+            mpa: fmt(l.mpa, 1), rpm: Math.round(l.rpm ?? 0).toLocaleString(),
+            temp: fmt(l.tempC, 0), limit: fmt(l.limitC, 0) });
+          return (
+            <Tooltip key={`${l.key}-${l.part ?? ''}`} title={tx(`scope.${l.key}Tip`)}>
+              <Typography sx={{ ...lbl, mt: 0.75, mr: 2, color: colour, cursor: 'help',
+                borderBottom: `1px dotted ${colour}`, display: 'inline-block' }}>
+                {l.tone === 'note' ? '' : '⚠ '}{text}
+              </Typography>
+            </Tooltip>
+          );
+        })}
         {seatedNote && (
           <Tooltip title={seatedNote.detail}>
             <Typography sx={{ ...lbl, mt: 0.75, color: '#fbbf24', cursor: 'help',

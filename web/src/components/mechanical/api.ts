@@ -9,6 +9,7 @@
 import { shaftCouplingTorqueNm } from '../../lib/shaftCoupling';
 import { noTorqueReason } from '../../lib/holderTorque';
 import type { LiftOffInfo } from './liftOff';
+import type { HubJoint, StrengthScope } from './strengthScope';
 export { shaftCouplingTorqueNm };
 const API = (import.meta.env.VITE_API_URL ?? 'http://localhost:8001') as string;
 const BASE = `${API.replace(/\/$/, '')}/api/mechanical`;
@@ -534,6 +535,10 @@ export interface RotorStress {
   lift_off_rpm: Record<string, number | null>;
   /** why a lift-off speed is there or not; absent on answers stored before it */
   lift_off_status?: Record<string, LiftOffInfo>;
+  /** which failure modes the factors cover; absent on older answers */
+  strength_scope?: StrengthScope;
+  /** how the ring sits on its hub in this answer; null without a hub */
+  hub_joint?: HubJoint | null;
   field?: FieldPayload;
   solve_time_s?: number;
   /** seconds the BACKEND spent on this answer, measured around the geometry

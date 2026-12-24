@@ -50,5 +50,32 @@
   "liftOff": {
     "fromZero": "从 0 rpm 起",
     "notKnown": "未知"
+  },
+  "scope": {
+    "static": "仅静强度：未计算疲劳和反复启停载荷",
+    "staticTip": "这里的所有安全系数都是一次稳定载荷下的强度与应力之比。多次启停或转矩脉动引起的裂纹扩展需要疲劳强度、平均应力准则和循环次数；反复载荷下的摩擦需要加载历史。模型中没有这些内容。",
+    "missing": "{part}：未校核{modes}——材料卡没有该数值",
+    "missingTip": "安全系数取已校核失效模式中的最小值。这些模式未校核，因为材料卡没有对应的强度值。",
+    "overTemp": "{part}温度 {temp} °C 高于材料上限 {limit} °C——其强度值无效",
+    "overTempTip": "材料卡上的强度只在其使用温度以内有效。超过该温度后，该零件的安全系数没有依据。",
+    "hubGlued": "轮毂连接按粘接计算：在 {rpm} rpm 时以 {mpa} MPa 向内拉住转子环",
+    "hubGluedTip": "转子环和轮毂按一个整体计算。键、螺钉或过盈配合都不能向内拉住转子环，因此采用这类连接时，转子环在高速下的应力高于此处显示值。键和螺钉会带来附加应力，过盈配合在静止时就会产生环向拉应力。",
+    "hubGluedIdle": "轮毂连接按粘接计算",
+    "hubGluedIdleTip": "转子环和轮毂按一个整体计算。在所计算的转速下，该连接没有向内拉转子环。",
+    "part": {
+      "rotor": "转子铁芯",
+      "magnet": "磁钢",
+      "sleeve": "护套",
+      "shaft": "轮毂"
+    },
+    "mode": {
+      "yield": "屈服",
+      "tension": "拉伸",
+      "compression": "压缩",
+      "fibre_tension": "沿纤维方向拉伸",
+      "transverse_tension": "垂直纤维方向拉伸",
+      "fibre_compression": "沿纤维方向压缩",
+      "in_plane_shear": "剪切"
+    }
   }
 }

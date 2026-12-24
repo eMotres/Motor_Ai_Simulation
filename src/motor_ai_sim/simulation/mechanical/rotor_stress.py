@@ -386,6 +386,9 @@ class PartMech:
     cte_2: Optional[float] = None
     cte_source: str = "missing"     # 'card' | 'missing'
     source_note: str = ""
+    #: Highest temperature the card allows (a band's matrix, a magnet's class),
+    #: °C; None = the card names none.  Above it the strength has no basis.
+    max_temp_c: Optional[float] = None
 
     @property
     def orthotropic(self) -> bool:
@@ -533,6 +536,9 @@ def part_mech(part: str, material_name: str,
     if st is None:
         st = raw.get("transverse_tensile_strength_mpa")
     cte1, cte2, cte_src = _read_cte(raw)
+    t_max = raw.get("max_service_temp_c")
+    if t_max is None:
+        t_max = raw.get("max_working_temp_c")
     return PartMech(
         part=part,
         material=material_name,
@@ -549,6 +555,7 @@ def part_mech(part: str, material_name: str,
         cte_2=cte2,
         cte_source=cte_src,
         source_note=str(raw.get("description") or ""),
+        max_temp_c=float(t_max) if t_max is not None else None,
     )
 
 
@@ -1130,6 +1137,8 @@ def free_radial_growth(mesh,
 from motor_ai_sim.simulation.mechanical.contact import (  # noqa: E402,F401
     PART_MAGNET, PART_NAMES, PART_ROTOR, PART_SHAFT, PART_SLEEVE,
     interface_facets)   # re-exported: callers have imported it from here since v1
+from motor_ai_sim.simulation.mechanical.strength_scope import (  # noqa: E402
+    hub_joint, strength_scope)
 
 
 @dataclass
@@ -4411,6 +4420,10 @@ def solve_rotor_stress(polys: dict,
                           "note": pm.source_note}
                       for n, pm in mech.items()},
         "cases": results,
+        # what the factors above cover, and how the hub was idealised
+        "strength_scope": strength_scope({n: mech[n] for n in present},
+                                         part_temp_c),
+        "hub_joint": hub_joint(results, case_rpm),
         "lift_off_rpm": lift_off,
         "lift_off_status": lift_off_state,
         # meshed vs drawn part areas, machine scale (2026-10-25, B1)

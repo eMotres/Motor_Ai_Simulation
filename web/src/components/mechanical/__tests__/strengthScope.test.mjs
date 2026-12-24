@@ -1,0 +1,48 @@
+// node --test: which limits of the safety factor the Mechanical tab prints.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { scopeLines } from '../strengthScope.ts';
+
+const scope = (o = {}) => ({ static_only: true, not_computed: ['fatigue', 'repeated_loading'],
+  modes: [], missing: [], strength_temp_c: 20, hotter_than_card: [], over_temperature: [],
+  complete: true, ...o });
+
+test('no result, no line; an old result says only that the load is static', () => {
+  assert.deepEqual(scopeLines(null), []);
+  assert.deepEqual(scopeLines({}).map((l) => l.key), ['static']);
+});
+
+test('modes without a card value are named per part', () => {
+  const l = scopeLines({ strength_scope: scope({ missing: [
+    { part: 'sleeve', mode: 'transverse_tension', checked: false },
+    { part: 'sleeve', mode: 'in_plane_shear', checked: false }] }) });
+  assert.deepEqual(l[0], { key: 'missing', tone: 'warn', part: 'sleeve',
+    modes: ['transverse_tension', 'in_plane_shear'] });
+});
+
+test('a part above its material limit comes first and is bad news', () => {
+  const l = scopeLines({ strength_scope: scope({
+    over_temperature: [{ part: 'sleeve', temp_c: 200, limit_c: 180 }] }) });
+  assert.equal(l[0].key, 'overTemp');
+  assert.equal(l[0].tone, 'bad');
+});
+
+test('a glued hub joint is named with the pull it puts on the ring', () => {
+  const hub = { type: 'bonded', assumed_glued: true, rpm: 5640, tension_max_mpa: 9, tension_mean_mpa: 3.2 };
+  assert.deepEqual(scopeLines({ hub_joint: hub })[0], { key: 'hubGlued', tone: 'warn', mpa: 3.2, rpm: 5640 });
+  assert.equal(scopeLines({ hub_joint: { ...hub, tension_mean_mpa: 0 } })[0].key, 'hubGluedIdle');
+  assert.deepEqual(scopeLines({ hub_joint: { ...hub, assumed_glued: false } }).map((l) => l.key), ['static']);
+});
+
+test('every line and every mode has its words in both languages', () => {
+  for (const lng of ['en', 'zh-CN']) {
+    const d = JSON.parse(readFileSync(new URL(`../../../locales/${lng}/mechanical.json`, import.meta.url), 'utf8'));
+    for (const k of ['static', 'missing', 'overTemp', 'hubGlued', 'hubGluedIdle']) {
+      assert.ok(d.scope[k] && d.scope[`${k}Tip`], `${lng} scope.${k}`);
+    }
+    for (const m of ['tension', 'compression', 'fibre_tension', 'transverse_tension',
+      'fibre_compression', 'in_plane_shear', 'yield']) assert.ok(d.scope.mode[m], `${lng} ${m}`);
+    for (const p of ['rotor', 'magnet', 'sleeve', 'shaft']) assert.ok(d.scope.part[p], `${lng} ${p}`);
+  }
+});

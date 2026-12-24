@@ -2911,7 +2911,7 @@ def solve_magnetostatics_p2(mesh, cell_tags: np.ndarray,
 # eddy-current (magnetodynamic) solver [S/m].  σ=0 ⇒ no eddy (air, laminated
 # iron).  These move the eddy loss INTO the field solve (J = −σ ∂A/∂t).
 SIGMA_CU_20  = 1.0 / RHO_CU_20   # ≈ 5.80e7  (temperature-corrected at use)
-SIGMA_NDFEB  = 6.7e5             # sintered NdFeB
+SIGMA_NDFEB  = 7.7e5             # sintered NdFeB, 1.30 uOhm m ACROSS the magnetisation
 SIGMA_SHAFT  = 4.5e6             # carbon-steel shaft
 # Hoop-wound T800 UD CFRP retaining sleeve, TRANSVERSE to the fibres — which is
 # the direction the 2-D solver's induced current (J_z, axial) actually flows.

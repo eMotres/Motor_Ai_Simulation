@@ -12,7 +12,7 @@ test('absent f_ma is never sent: the default body is exactly what it was before'
   for (const s of body.stages) for (const k of ['f_ma_um', 'sun_planet_f_ma_um', 'planet_ring_f_ma_um']) assert.equal(k in s, false);
 });
 
-test('a supplied value is sent per stage kind; 0 is a supplied value; a negative or non-finite value is not sent', () => {
+test('a supplied value is sent per stage kind; 0 is a supplied value; a negative one goes to the server and comes back as an error; a non-finite one is not sent', () => {
   const state = humanoidJoint();
   state.stages[0] = { ...state.stages[0], sun_planet_f_ma_um: 1, planet_ring_f_ma_um: 0, f_ma_um: 3 };   // f_ma_um is not a planetary key
   state.stages[1] = { ...state.stages[1], sun_planet_f_ma_um: -2, planet_ring_f_ma_um: Number.NaN };
@@ -20,7 +20,8 @@ test('a supplied value is sent per stage kind; 0 is a supplied value; a negative
   state.stages.push(pair);
   const body = toPlainBody(state, 'point');
   assert.deepEqual([body.stages[0].sun_planet_f_ma_um, body.stages[0].planet_ring_f_ma_um, 'f_ma_um' in body.stages[0]], [1, 0, false]);
-  assert.deepEqual(['sun_planet_f_ma_um' in body.stages[1], 'planet_ring_f_ma_um' in body.stages[1]], [false, false]);
+  assert.deepEqual([body.stages[1].sun_planet_f_ma_um, 'planet_ring_f_ma_um' in body.stages[1]], [-2, false]);
+  assert.doesNotMatch(src('../components/StageEditor.tsx'), /v >= 0 \? v : 0/);   // a wrong value is not turned into a perfect gear
   assert.deepEqual([body.stages[2].f_ma_um, 'sun_planet_f_ma_um' in body.stages[2]], [2.5, false]);
   assert.deepEqual(F_MA_KEYS.pair, ['f_ma_um']);
   assert.deepEqual(F_MA_KEYS.compound_planetary, ['sun_planet_f_ma_um', 'planet_ring_f_ma_um']);

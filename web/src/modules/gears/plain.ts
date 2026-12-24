@@ -52,8 +52,13 @@ export function defaultStage(kind: StageKind, name: string): PlainStage {
   return { uid: newUid(), kind, name, n_planets: 3, fixed_member: 'ring', gears: { sun: gear(40, 10), planet: gear(32, 10), ring: gear(104, 10) }, bearings: {} };
 }
 
+/** Root depth of the gear's own rack in modules; an opened record may have another one than the usual 1.25. */
+export const rackDepth = (g: PlainGear): number => { const h = Number(g.extra?.hf_star ?? 1.25); return Number.isFinite(h) && h > 0 ? h : 1.25; };
+
 /** Planet bearing fit (owner 2026-11-26): OD <= planet root diameter - 3 module (1.5 module of rim on each side). */
-export function planetRootDiameter(g: PlainGear): number { return g.m_n_mm * (g.z + 2 * (g.x ?? 0) - 2 * 1.25); }
+/** Pitch circle: the transverse module of a helical gear is the normal one over cos(beta). */
+export const pitchDiameter = (g: PlainGear): number => g.m_n_mm * g.z / Math.cos(((g.beta_deg ?? 0) * Math.PI) / 180);
+export function planetRootDiameter(g: PlainGear): number { return pitchDiameter(g) + 2 * g.m_n_mm * ((g.x ?? 0) - rackDepth(g)); }
 export const maxPlanetBearingOd = (g: PlainGear): number => planetRootDiameter(g) - 3 * g.m_n_mm;
 /** null when the bearing fits (or none is chosen); else the numbers for the red field message. */
 export function planetBearingMisfit(stage: PlainStage, od: number | null | undefined): { od: number; max: number } | null {
@@ -97,7 +102,7 @@ const stageBody = (s: PlainStage): Record<string, unknown> => {
     else if (s.bearings[slot]) (out.bearings as Record<string, string>)[slot] = s.bearings[slot];
   }
   if (s.kind !== 'pair') { out.n_planets = s.n_planets ?? 3; out.fixed_member = s.fixed_member ?? 'ring'; }
-  for (const k of [...F_MA_KEYS[s.kind], ...F_SH_KEYS[s.kind]]) { const v = s[k]; if (typeof v === 'number' && Number.isFinite(v) && v >= 0) out[k] = v; }   // absent stays absent
+  for (const k of [...F_MA_KEYS[s.kind], ...F_SH_KEYS[s.kind]]) { const v = s[k]; if (typeof v === 'number' && Number.isFinite(v)) out[k] = v; }   // absent stays absent; a negative value is sent, the server names the field
   return out;
 };
 

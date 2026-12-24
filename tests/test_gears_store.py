@@ -11,7 +11,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from motor_ai_sim import auth, gear_store
-from motor_ai_sim.gears import GearSpec, GearboxRequest, PairStageSpec
+from motor_ai_sim.gears import CORE_VERSION, GearSpec, GearboxRequest, PairStageSpec
 from motor_ai_sim.routes.gears_store import router
 
 B = "/api/gears/boxes"
@@ -74,7 +74,7 @@ def test_create_list_get(client):
     assert rec["version"] == 1 and rec["state"] == "active" and rec["flags"] == [] and not rec["response_stale"]
     assert rec["author"] == "local-dev" or rec["author"]  # dev user
     assert rec["id"].startswith("gb_") and rec["request"] == req().to_dict()
-    assert rec["core_version"] == "gear-core-r4" and len(rec["request_hash"]) == 64
+    assert rec["core_version"] == CORE_VERSION and len(rec["request_hash"]) == 64
     lst = client.get(B).json()
     assert [i["id"] for i in lst["items"]] == [rec["id"]] and "request" not in lst["items"][0]
     assert lst["items"][0]["has_response"] is True

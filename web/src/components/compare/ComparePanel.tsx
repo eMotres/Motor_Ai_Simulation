@@ -241,7 +241,9 @@ const RESULT_COLS: ResultCol[] = [
   // …then the loss breakdown behind its total.
   { key: 'P_core_W',             label: 'Fe loss',     unit: 'W',      d: 1, better: 'lo' },
   { key: 'P_stranded_W',         label: 'Cu loss',     unit: 'W',      d: 1, better: 'lo' },
-  { key: 'P_solid_W',            label: 'Magnet loss', unit: 'W',      d: 1, better: 'lo' },
+  // P_solid_W = magnets + shaft + sleeve (it closes the total); the magnets alone are the "Magnet loss" of the Simulation card.
+  { key: 'P_solid_W',            label: 'Rotor eddy loss', unit: 'W',  d: 1, better: 'lo' },
+  { key: 'P_mag_W',              label: 'Magnet loss', unit: 'W',      d: 1, better: 'lo' },
   { key: 'loss_density_W_kg',    label: 'Loss dens.',  unit: 'W/kg',   d: 0, better: 'lo' },
   { key: 'V_phase_peak_V',       label: 'V_ph peak',   unit: 'V',      d: 1 },
 ];

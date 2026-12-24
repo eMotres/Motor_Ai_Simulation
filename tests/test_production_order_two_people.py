@@ -4,6 +4,7 @@ somebody else's, and one mail goes to the supplier, with the quantities of the s
 from __future__ import annotations
 
 import threading
+import time
 
 from motor_ai_sim.production import order as O, order_bom, order_flow as F, order_send as OS, store
 from tests.test_production_access import ADMIN, ENGINEER
@@ -99,3 +100,42 @@ def test_a_save_made_on_an_old_view_is_refused_instead_of_undoing_somebody_elses
     assert now["lines"][0]["qty"] == 25 and now["version"] == saved.json()["version"]
     assert c.patch(url, headers=env["admin"], json={"items": items(21), "version": now["version"]}).status_code == 200
     assert c.patch(url, headers=h, json={"items": items(22)}).status_code == 200                # a caller that names no version saves as before
+
+
+def test_one_order_is_sent_by_one_person_at_a_time(env, smtp, monkeypatch):
+    oid = _draft(env)
+    production = store.load_file(DIE, CONFIG, "production.json")
+    wait = _meet()
+
+    def slow(msg):
+        smtp.msgs.append(msg)
+        wait()
+        return "sent"
+    monkeypatch.setattr(OS, "SEND", slow)
+    send = lambda who: lambda: OS.send(DIE, CONFIG, O.get_order(DIE, CONFIG, oid), {"email": who}, production, cc=[], subject="", body="")      # noqa: E731
+    out = _both(send(ENGINEER), send(ADMIN))
+    assert len(smtp.msgs) == 1 and out[0] in ("already_sent", "done") and "done" in out and out != ["done", "done"]
+    stored = O.get_order(DIE, CONFIG, oid)
+    assert len(stored["sends"]) == 1 and "sending" not in stored
+
+
+def test_a_mail_that_failed_or_never_came_back_does_not_block_the_next_one(env, smtp, monkeypatch):
+    oid = _draft(env)
+
+    def broken(msg):
+        raise RuntimeError("the mail server hung up")
+    monkeypatch.setattr(OS, "SEND", broken)
+    try:
+        OS.send(DIE, CONFIG, O.get_order(DIE, CONFIG, oid), {"email": ENGINEER}, store.load_file(DIE, CONFIG, "production.json"), cc=[], subject="", body="")
+    except RuntimeError:
+        pass
+    monkeypatch.setattr(OS, "SEND", smtp)
+
+    def left(seconds):
+        store.mutate_file(DIE, CONFIG, "orders.json", lambda d: d["orders"][0].update(sending={"token": "x", "by": ADMIN, "t": time.time() - seconds}))
+    left(1)
+    refused = _send(env, oid)
+    assert refused.status_code == 409 and refused.json()["detail"]["code"] == "sending" and smtp.msgs == []
+    assert "sending" not in env["client"].get(f"{URL}/orders/{oid}", headers=env["engineer"]).json()
+    left(3600)                                                                                  # a restart in the middle of a send an hour ago
+    assert _send(env, oid).status_code == 200 and len(smtp.msgs) == 1

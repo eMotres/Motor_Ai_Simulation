@@ -295,6 +295,35 @@ class SendError(Exception):
         self.code, self.status = code, status
 
 
+#: a send that never came back (a restart in the middle of it) blocks the next one no longer than this
+SENDING_S = 300.0
+
+
+def _claim(die: str, config: str, order_id: str, who: str, confirm_resend: bool) -> str:
+    """One mail of an order at a time: marks the stored order as being sent, or refuses - somebody is sending it right now, or it was sent since it was read."""
+    token = secrets.token_hex(8)
+
+    def put(d):
+        for o in d.get("orders", []):
+            if isinstance(o, dict) and o.get("id") == order_id:
+                busy = o.get("sending") if isinstance(o.get("sending"), dict) else {}
+                if busy and time.time() - float(busy.get("t") or 0) < SENDING_S:
+                    raise SendError("sending", "%s is sending this order right now." % (busy.get("by") or "Somebody"), status=409)
+                if previous_sends(o) and not confirm_resend:
+                    raise SendError("already_sent", "This order was already sent; confirm to send it again.", status=409)
+                o["sending"] = {"token": token, "by": who, "t": time.time()}
+    store.mutate_file(die, config, O.ORDERS_FILE, put)
+    return token
+
+
+def _release(die: str, config: str, order_id: str, token: str) -> None:
+    def put(d):
+        for o in d.get("orders", []):
+            if isinstance(o, dict) and o.get("id") == order_id and (o.get("sending") or {}).get("token") == token:
+                o.pop("sending")
+    store.mutate_file(die, config, O.ORDERS_FILE, put)
+
+
 def send(die: str, config: str, order: dict, user: dict, production: dict, *, cc: Any, subject: str, body: str, confirm_resend: bool = False,
          to: Any = None, save_address: bool = False, may_save_address: bool = False) -> Dict[str, Any]:
     """Build the mail exactly as the preview shows it (with the person's edits of CC, subject and body), hand it to ``SEND`` and record it with the order."""
@@ -319,6 +348,14 @@ def send(die: str, config: str, order: dict, user: dict, production: dict, *, cc
         saved = True
     p["to"] = to_addr
     cc_list = [a for a in clean_addresses(cc) if a != to_addr]
+    claim = _claim(die, config, order["id"], sender, confirm_resend)
+    try:
+        return _send_claimed(die, config, order, production, p, cc_list, subject, body, sender, saved)
+    finally:
+        _release(die, config, order["id"], claim)
+
+
+def _send_claimed(die: str, config: str, order: dict, production: dict, p: Dict[str, Any], cc_list: List[str], subject: str, body: str, sender: str, saved: bool) -> Dict[str, Any]:
     built = _build(die, config, order, production)
     number = order.get("number") or order["id"][-8:]
     mode = _mode(built)

@@ -497,6 +497,7 @@ def public(die: str, config: str, order: dict, with_prices: bool) -> dict:
     currency ONLY when ``with_prices`` (the caller passes ``can_edit_costs``)."""
     out = dict(order)
     out.pop("placed_changes", None)                      # the undo record is internal
+    out.pop("sending", None)                             # the mark of a mail that is on its way (order_send)
     out["version"] = O.version_of(order)                 # an edit sends it back (update_order)
     from motor_ai_sim.production import order_nesting
     out["nesting"] = order_nesting.status(die, config, order["id"])

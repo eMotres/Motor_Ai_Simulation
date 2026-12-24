@@ -58,8 +58,11 @@ const UpdateBanner: React.FC = () => {
   const noticeText = notice ? ((zh ? notice.zh : notice.en) || notice.en || '') : '';
   if (!newBuild && !noticeText) return null;
   return (
-    <Box sx={{ position: 'fixed', bottom: 16, left: '50%', transform: 'translateX(-50%)', zIndex: 2000,
-      display: 'flex', flexDirection: 'column', gap: 1, maxWidth: 'calc(100vw - 32px)' }}>
+    // On a phone the bar stands at the top left: a page that is wider than the screen makes the browser enlarge the area
+    // "fixed" refers to, and a bar at its bottom centre then lies outside the screen (2026-12-24).
+    <Box sx={{ position: 'fixed', top: { xs: 8, sm: 'auto' }, bottom: { xs: 'auto', sm: 16 }, left: { xs: 8, sm: '50%' },
+      transform: { xs: 'none', sm: 'translateX(-50%)' }, zIndex: 2000,
+      display: 'flex', flexDirection: 'column', gap: 1, maxWidth: { xs: 'calc(100vw - 16px)', sm: 'calc(100vw - 32px)' } }}>
       {noticeText && (
         <Box sx={{ bgcolor: '#1e3a8a', color: '#fff', px: 2, py: 1, borderRadius: 1.5, boxShadow: 3 }}>
           <Typography sx={{ fontSize: 13 }}>{noticeText}</Typography>

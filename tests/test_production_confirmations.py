@@ -223,3 +223,10 @@ def test_a_disagreement_is_one_message_however_often_he_opens_the_line_again(env
     r = _ans(env, "oem_nda", "1.1:c:0", "seen")
     assert r.status_code == 200 and r.json()["item"]["state"] == "disagreed" and len(said()) == 1      # it was posted a second time
     assert _ans(env, "oem_nda", "1.1:c:0", "disagreed", "still too long").status_code == 200 and len(said()) == 2
+
+
+def test_the_baseline_never_asks_for_a_document_that_was_archived(env):
+    before = env["client"].put(ADMIN_URL, headers=env["admin"], json={"mode": "B"}).json()["baseline_files"]
+    store.mutate_file(DIE, CONFIG, "documents.json", lambda d: d["documents"].append(
+        {"id": "doc_old", "file_id": "f_pdf_old", "name": "old.pdf", "archived": True, "internal": False, "part_id": "pt_shaft"}))
+    assert env["client"].put(ADMIN_URL, headers=env["admin"], json={"mode": "B"}).json()["baseline_files"] == before

@@ -6094,6 +6094,7 @@ def solve_thermal_field(
     _ef_reports: Dict[str, Dict[str, Any]] = {}
     _gf_report: Dict[str, Any] = {}
     _gf_share: Dict[str, float] = {}
+    _wall_seen: Dict[str, Tuple[float, float]] = {}      # wall: (put in, came out)
     for _p in range(MAX_PASSES):
         passes = _p + 1
         h_eff, t_sink, cooling = _cooling_bc(
@@ -6462,9 +6463,21 @@ def solve_thermal_field(
             def _wall_move(key: str, t_new) -> float:
                 if t_new is None:
                     return 0.0
-                _prev = _t_wall.get(key)
-                _t_wall[key] = float(t_new)
-                return abs(float(t_new) - float(_prev)) if _prev is not None else 0.0
+                _prev, _new = _t_wall.get(key), float(t_new)
+                _t_wall[key] = _new
+                if _prev is None:
+                    return 0.0
+                # A hotter wall has a stronger film and comes out colder.  Where that
+                # answer is steep the plain step jumps between two ends for good (a
+                # small joint in still air alone: 1369, 139, 1792, 89 °C ...), so the
+                # step is cut by the slope the last two passes showed.
+                _seen = _wall_seen.get(key)
+                _wall_seen[key] = (float(_prev), _new)
+                if _seen is not None and abs(float(_prev) - _seen[0]) > 1e-6:
+                    _slope = (_new - _seen[1]) / (float(_prev) - _seen[0])
+                    if _slope < -0.3:
+                        _t_wall[key] = float(_prev) + (_new - float(_prev)) / (1.0 - _slope)
+                return abs(_new - float(_prev))
 
             if "outer" in _wall_iterating:
                 _d = max(_d, _wall_move(

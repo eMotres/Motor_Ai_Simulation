@@ -647,6 +647,37 @@ def test_stop_through_the_queue_ends_a_started_run_as_stopped(stub):
         assert st == "stopped"
 
 
+@pytest.mark.parametrize("at", ["is_file", "read_text", "_effective"])
+def test_a_poll_at_the_moment_the_run_ends_finds_the_finished_run(stub, monkeypatch, at):
+    """Review 2026-12-24: a run writes its finished file, removes the progress file and leaves the queue.  A poll that had looked for the
+    finished file just before that got an error, "no stored mission run" or "interrupted", and the page stopped following a complete run."""
+    from pathlib import Path
+    rid = pma.start_run(_body(), [], ACCESS, background=False)["run_id"]
+    done, prog = stub / "runs" / (rid + ".run.json"), stub / "runs" / (rid + ".progress.json")
+    text = done.read_text(encoding="utf-8")
+
+    def end():
+        done.write_text(text, encoding="utf-8")
+        prog.unlink(missing_ok=True)
+    if at == "_effective":                                       # it ends while the queue is asked: the queue no longer works on it
+        monkeypatch.setattr(pma, "_effective", lambda rid_, st: st if st == "done" else (end(), "interrupted")[1])
+    else:                                                        # it ends just before the progress file is looked at
+        orig = getattr(Path, at)
+
+        def hooked(self, *a, **k):
+            if self == prog:
+                end()
+            return orig(self, *a, **k)
+        monkeypatch.setattr(Path, at, hooked)
+    for ask in (lambda: pma.get_run(rid)["status"], lambda: {r["run_id"]: r["status"] for r in pma.list_runs()["runs"]}.get(rid)):
+        done.unlink()
+        prog.write_text(json.dumps({"run_id": rid, "status": "running", "done": 1, "total": 3}), encoding="utf-8")
+        if at == "is_file":
+            monkeypatch.setattr(pma._J.queue(), "status", lambda rid_: type("Rec", (), {"state": "running", "position": 0}))
+        assert ask() == ("done" if done.is_file() else "running")
+        end()
+
+
 # ---------------------------------------------------------------- retention and delete
 def test_retention_keeps_the_last_100_and_delete_is_refused_while_running(stub, monkeypatch):
     import os

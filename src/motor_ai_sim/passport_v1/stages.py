@@ -27,6 +27,15 @@ COLD_FW = (50.0, 80.0)
 RETENTION_KNEE_PCT = 99.5
 
 
+def _levels(snap) -> Tuple[float, ...]:
+    """Current levels of the static grid: the spec's ``plan.static_levels``
+    (a superset of :data:`LEVELS`, checked by the spec loader) for a machine
+    whose peak current lies above 2.5·I0 - the map never extrapolates, so its
+    top level must reach the peak - else the default."""
+    v = (snap.get("plan") or {}).get("static_levels")
+    return tuple(float(f) for f in v) if v else LEVELS
+
+
 def _hot(snap):
     t = snap["temperatures"]
     return t["hot_magnet_c"], t["hot_coil_c"]
@@ -186,6 +195,7 @@ def stage_hot(R, snap, st) -> None:
     Tm, Tc = _hot(snap)
     b = _base(snap, st)
     I0, n0 = _I0(snap), _n0(snap)
+    levels = _levels(snap)
 
     def job(I, g, role):
         jid = "hot_I%.4g_g%s" % (I / I0, _g(g))
@@ -199,12 +209,12 @@ def stage_hot(R, snap, st) -> None:
         J.static_job("hot_I0_anchor", b, I_rms=0.0, gamma_deg=0.0, magnet_temp_c=Tm,
                      coil_temp_c=Tc, rpm=n0,
                      meta={"set": "hot", "fI": 0.0, "gamma": 0.0, "role": "anchor"})]
-    for fI in LEVELS:
+    for fI in levels:
         I = fI * I0
         for g in FW_ARM:
             fixed.append(job(I, g, "fw"))
         fixed.append(job(I, D_AXIS_ANCHOR, "d-axis anchor"))
-    for fI in LEVELS[-2:]:
+    for fI in levels[-2:]:
         fixed.append(job(fI * I0, -5.0, "gamma=-5 (saturation ridge shift)"))
     gf = (snap.get("plan") or {}).get("fixed_gamma_deg")
     if gf is not None:
@@ -217,7 +227,7 @@ def stage_hot(R, snap, st) -> None:
         st["fixed_gamma_deg"] = gf
         st["fixed_gamma_source"] = str((snap.get("plan") or {}).get("fixed_gamma_source") or "")
         lv = []
-        for fI in LEVELS:
+        for fI in levels:
             I = fI * I0
             js = [job(I, round(gf - MTPA_STEP, 4), "fixed-angle map sample"),
                   job(I, gf, "fixed operating angle"),
@@ -244,7 +254,7 @@ def stage_hot(R, snap, st) -> None:
     mtpa_rec = []
     g_hat = 0.0
     pending = list(fixed)
-    for k, fI in enumerate(LEVELS):
+    for k, fI in enumerate(levels):
         I = fI * I0
         gs = [round(g_hat - MTPA_STEP, 3), round(g_hat, 3), round(g_hat + MTPA_STEP, 3)]
         jl = [job(I, g, "mtpa bracket") for g in gs]
@@ -298,8 +308,13 @@ def hot_map(R, snap, st):
                            fixed_gamma=st.get("fixed_gamma_deg"))
 
 
+def _rated_level(st) -> Dict[str, Any]:
+    """The MTPA record of the I0 level (any level list)."""
+    return next(m for m in st["hot_mtpa"] if abs(float(m["fI"]) - 1.0) < 1e-9)
+
+
 def R_hot(R, st) -> float:
-    m = st["hot_mtpa"][LEVELS.index(1.0)]
+    m = _rated_level(st)
     return float(R.done[m["conf_id"]]["r"]["R_phase_ohm"])
 
 
@@ -334,7 +349,9 @@ def stage_demag(R, snap, st) -> None:
     steps = loss_steps(snap)
     jl = []
     mt = {round(m["fI"], 6): m for m in st["hot_mtpa"]}
-    for fI, g in DEMAG_PROBES:
+    # + the spec's levels above 2.5·I0, on the MTPA line (none by default)
+    probes = DEMAG_PROBES + tuple((f, "mtpa") for f in _levels(snap) if f > LEVELS[-1])
+    for fI, g in probes:
         gg = mt[round(fI, 6)]["gamma_mtpa"] if g == "mtpa" else float(g)
         jid = "dm_I%.4g_g%s" % (fI, "mtpa" if g == "mtpa" else _g(gg))
         jl.append(J.loss_job(jid, b, I_rms=fI * I0, gamma_deg=gg, rpm=n0,
@@ -710,11 +727,12 @@ def stage_loss3(R, snap, st) -> None:
     m = float(lp2["m"])
     vlim = PM.v_phase_limit(bus(snap, TRAJECTORY_BUS), m)
     I_pk = float(lp2["I_peak_rms"])
-    I_lim = float(st.get("demag_limit_I_rms") or LEVELS[-1] * I0)
+    levels = _levels(snap)
+    I_lim = float(st.get("demag_limit_I_rms") or levels[-1] * I0)
     # + the spec's floor levels (Ø85: 0.25·I0): Configure reads the variant grid down to
     # them even where the demag limit sits below (those rows are then labelled by it)
     floor = [float(f) for f in ((snap.get("plan") or {}).get("loss_floor_levels") or [])]
-    currents = sorted({round(f * I0, 6) for f in LEVELS if f * I0 <= I_lim * (1 + 1e-9)}
+    currents = sorted({round(f * I0, 6) for f in levels if f * I0 <= I_lim * (1 + 1e-9)}
                       | {round(c, 6) for c in lp2["currents"]}
                       | {round(f * I0, 6) for f in floor})
     pk = snap.get("peak_duty")
@@ -736,9 +754,10 @@ def stage_loss3(R, snap, st) -> None:
     st["loss_plan3"] = dict(lp2, speeds=speeds, currents=currents, points=plan,
                             current_cap_I_rms=I_lim,
                             current_cap_source=st.get("demag_limit_source")
-                            or "2.5·I0 (top static level)",
-                            extended="2026-10-05: static current levels 0.25…2.5·I0 up to "
-                                     "the demag current limit, every loss-grid speed")
+                            or "%g·I0 (top static level)" % levels[-1],
+                            extended="2026-10-05: static current levels 0.25…%g·I0 up to "
+                                     "the demag current limit, every loss-grid speed"
+                                     % levels[-1])
     from motor_ai_sim.passport_v1 import losses as LS
     for n in speeds:
         st["mech"].setdefault(str(n), LS.mech_losses(rpm=n, bearings=snap["bearings"],
@@ -848,7 +867,7 @@ def stage_checks(R, snap, st) -> None:
     jl = [sj(j, I, g, role) for j, I, g, role in st_pts]
     # (b) full-period reference at the rated MTPA vertex and at peak: P05
     #     (60° window vs full period) and B1 (terminal-work mean vs Coulomb)
-    m1 = st["hot_mtpa"][LEVELS.index(1.0)]
+    m1 = _rated_level(st)
     jl.append(sj("full_rated_mtpa", I0, m1["gamma_mtpa"], "full period @ rated MTPA vertex",
                  n_periods=1.0))
     jl.append(sj("full_peak", I_pk, g_pk if g_pk is not None else hm.gamma_mtpa(I_pk),

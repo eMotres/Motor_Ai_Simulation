@@ -175,6 +175,7 @@ def task_coupled(work: Path, a) -> None:
     panel = json.load(open(work / "inputs" / "panel_settings.json", encoding="utf-8"))
     th = dict(((panel.get("thermal") or {}).get(str(SPEC.get("workspace_user"))) or {})
               .get("settings") or {})
+    th_src = ((panel.get("thermal") or {}).get(str(SPEC.get("workspace_user"))) or {}).get("source")
     th = {k: v for k, v in th.items() if k not in ("view", "eqTemp", "showFlux",
                                                    "compareRows")}
     th["maxIter"] = str(int(a.max_iter))
@@ -221,7 +222,8 @@ def task_coupled(work: Path, a) -> None:
         _NO_WARM_CACHE_CTX.reset(tok)
     rec = {"task": "coupled", "machine": M, "wall_s": time.time() - t0, "error": err,
            "body": {k: v for k, v in body.items() if k not in ("geo", "mat")},
-           "thermal_settings_source": "owner's Thermal tab (.panel_settings.json, "
+           "thermal_settings_source": str(th_src) if th_src else
+                                      "owner's Thermal tab (.panel_settings.json, "
                                       "updated 2026-09-30) — L12 rated has no stored "
                                       "thermal record of its own",
            "coupling": (out or {}).get("coupling"),
@@ -307,6 +309,8 @@ def task_cooling(work: Path, a) -> None:
     if g is None:
         raise SystemExit("%s: no operating angle at %g A, %g rpm" % (a.study, I, n))
     th, prop_op = cooling_panel(str(sd["cooling"]), rpm=n, propeller=sd.get("propeller"))
+    # optional ``panel`` of the study: fields the stored duty has set otherwise
+    th.update({str(k): str(v) for k, v in (sd.get("panel") or {}).items()})
     th["maxIter"] = str(int(a.max_iter))
     rd = snap["rated_duty"]
     m = snap["mesh"]

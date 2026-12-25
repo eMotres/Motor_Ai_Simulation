@@ -18,7 +18,7 @@ administrator who wants to see what the ERP receives.
        "status": "ordered", "supplier_company_id": "co_0123456789ab",
        "first_placed_at": "2026-12-24T09:30:00Z",
        "status_dates": [{"status": "ordered", "at": "2026-12-24T09:30:00Z", "on": "2026-12-23"}],
-       "list": "parts", "revision": "1.2", "motors": 10, "seller_order_no": "W2026-1", "seller_order_date": "2026-12-24", "currency": "EUR",
+       "placed_by": "us", "list": "parts", "revision": "1.2", "motors": 10, "seller_order_no": "W2026-1", "seller_order_date": "2026-12-24", "currency": "EUR",
        "lines": [{"part_id": "pt_shaft", "name": {"en": "Rotor shaft", "zh": "转子轴"}, "category": "cnc", "revision": "B",
                   "qty": 11, "qty_received": 4, "unit_price": 12.5, "currency": "EUR"}],
        "changed_at": "2026-12-25T09:59:00Z"}]}
@@ -35,6 +35,7 @@ changed in that very second is given twice, so write by `id`: the same order aga
 | `supplier_company_id` | the `id` of the company in `/directory`; `null` when none is recorded |
 | `first_placed_at` | when the order was placed for the first time |
 | `status_dates` | every change of the status, the oldest first. `at` is the time of the entry, `on` the day a person typed for it (ordered, paid), or `null` |
+| `placed_by` | whose order it is: `us` (placed by one of our people or by an agent account), `factory` (placed by a producer, who buys for the motors it makes for us), or `null` when that cannot be said, for example because the account does not exist any more. Never a name or an address |
 | `list` | `parts`, or `tooling` for tools and fixtures |
 | `revision` | the revision of the production that was released when the order was placed; `null` when none was |
 | `motors` | for how many motors the parts are; `null` for tooling |
@@ -44,6 +45,10 @@ changed in that very second is given twice, so write by `id`: the same order aga
 | `currency` of the order | the one currency of its lines; `null` without prices or with different currencies |
 | `changed_at` | the time from which this feed gives the row as it is now |
 
+`placed_by` is decided once, when the order is placed, and kept with the order: a role that changes later does not change it. The role of the account goes
+before the role in the production, because our own people are members of productions too. An order that was taken back and placed again belongs to whoever
+placed it last. The orders placed before the field existed got it once, from the roles at that time.
+
 ## Status
 
 | status | |
@@ -51,7 +56,7 @@ changed in that very second is given twice, so write by `id`: the same order aga
 | `ordered` | placed with the supplier |
 | `paid` | placed and marked as paid |
 | `cancelled` | cancelled after it was placed |
-| `withdrawn` | was placed and then taken back: it is a draft again, or it was deleted. The row has no `list`, `revision`, `motors`, `seller_order_no`, `seller_order_date`, `currency` and `lines`: what is in a draft is not told |
+| `withdrawn` | was placed and then taken back: it is a draft again, or it was deleted. The row has no `placed_by`, `list`, `revision`, `motors`, `seller_order_no`, `seller_order_date`, `currency` and `lines`: what is in a draft is not told |
 
 An order that was never placed is not in the feed. An order that was taken back can be placed again: the same `id` comes with `ordered` and the lines
 it has now, and `status_dates` shows both. A cancelled or withdrawn order stays in the feed.
@@ -66,7 +71,7 @@ Bank details, payment references and proofs, names and addresses of persons, int
 files, names of customers and projects, and the orders of the web shop.
 
 The purchases of parts in a shop that are recorded afterwards, from the order of the shop ("Shop orders"), are not in the
-feed either, by design: they are records of their own beside the orders, although their numbers come from the same row (`PO-2026-…`).
+feed either, by design: they are records of their own beside the orders, although their numbers come from the same row (`PO-2026-…`). They are always our own purchases.
 
 ## Errors
 

@@ -574,6 +574,40 @@ def status_dates(o: dict) -> list[dict]:
 PLACED_FIELDS = ("supplier", "ordered_on", "qty_ordered", "po_number", "updated_by", "updated_at")
 
 
+def side_of(who: str, production: dict) -> Optional[str]:
+    """Whose order it is by the account that placed it: ``"us"`` (staff, or an agent account), ``"factory"`` (a producer: the role of the account, or its role in
+    this production), ``None`` when neither can be said or the account does not exist any more.  Our own people are members of productions too, so the role of the
+    account goes before the role in the production.  Accounts that cannot be read raise (503): that is not the same as an account that is gone."""
+    from motor_ai_sim import auth, users
+    email = str(who or "").strip().lower()
+    try:
+        account = users._load().get(email) if email else None
+    except users.StoreUnavailable as e:
+        raise json_store.StoreUnreadable("the accounts cannot be read") from e
+    if not isinstance(account, dict):
+        return None
+    role = account.get("role")
+    if account.get("kind") == "agent" or role in ("admin", "engineer"):
+        return "us"
+    if role == "oem":
+        return "factory"
+    if email in auth._ADMIN_EMAILS:
+        return "us"
+    return "factory" if models.is_member(email, production) == "oem" else None
+
+
+def decide_sides(die: str, config: str) -> list[dict]:
+    """The orders placed before the side was kept with them get it once, from the roles as they are now; returns the orders as they are read."""
+    production = store.load_file(die, config, "production.json") or {}
+
+    def put(d):
+        for o in d.get("orders", []):
+            if isinstance(o, dict) and o.get("status") != "draft" and "placed_side" not in o:
+                o["placed_side"] = side_of(o.get("placed_by"), production)
+    store.mutate_file(die, config, ORDERS_FILE, put)
+    return list_orders(die, config)
+
+
 @one_at_a_time
 def mark_placed(die: str, config: str, order_id: str, who: str, ordered_on: Optional[str], shown: Optional[dict] = None) -> tuple[dict, list[dict]]:
     """The explicit "order placed" step: the supplier and the order date go to the procurement rows of the ordered parts (merged into the
@@ -601,6 +635,7 @@ def mark_placed(die: str, config: str, order_id: str, who: str, ordered_on: Opti
     every = list_orders(die, config)
     order_bom.refuse_second(every, order_bom.received_total(die, config, ids), order.get("list") or "", order["lines"], order_id, order_bom.PLACED)
     stamp = models._now()
+    side = side_of(who, store.load_file(die, config, "production.json") or {})
     changes: list[dict] = []
     written: list[dict] = []
     before: dict[str, float] = {}
@@ -635,6 +670,7 @@ def mark_placed(die: str, config: str, order_id: str, who: str, ordered_on: Opti
         for o in d.get("orders", []):
             if o.get("id") == order_id:
                 o["status"], o["placed_at"], o["placed_by"], o["placed_on"] = "ordered", stamp, who, day
+                o["placed_side"] = side                            # kept with the order: a role that changes later does not turn it round
                 o["placed_changes"] = written
                 for ln in o.get("lines") or []:
                     ln["received_before"] = before.get(ln["part_id"], 0.0)

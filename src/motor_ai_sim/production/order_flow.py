@@ -535,6 +535,7 @@ def revert_to_draft(die: str, config: str, order_id: str, who: str, reason: Any)
         o["status"] = "draft"
         o["placed_at"], o["placed_by"], o["placed_on"] = None, None, None
         o.pop("placed_changes", None)
+        o.pop("placed_side", None)
         for ln in o.get("lines") or []:
             ln.pop("received_before", None)
         o.setdefault("history", []).append({"status": "draft", "at": stamp, "by": who, "reverted_from": "ordered", "reason": why})
@@ -548,6 +549,7 @@ def public(die: str, config: str, order: dict, with_prices: bool) -> dict:
     currency ONLY when ``with_prices`` (the caller passes ``can_edit_costs``)."""
     out = dict(order)
     out.pop("placed_changes", None)                      # the undo record is internal
+    out.pop("placed_side", None)                         # for the feed of the ERP
     out.pop("edit_cards", None)                          # which cards of the assistant changed it
     out.pop("sending", None)                             # the mark of a mail that is on its way (order_send)
     out["version"] = O.version_of(order)                 # an edit sends it back (update_order)

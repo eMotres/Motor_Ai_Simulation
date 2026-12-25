@@ -405,7 +405,7 @@ def test_the_prompt_answers_the_three_how_tos():
     p = support.SYSTEM_PROMPT
     assert "Load a motor:" in p and "▶" in p
     assert "Coupled thermal" in p
-    assert "⭳ report" in p and "⭳ datasheet" in p
+    assert "Report (Word)" in p and "Datasheet (xlsx)" in p and "⭳" not in p
 
 
 # ── the provider's own bad minute ────────────────────────────────────────────

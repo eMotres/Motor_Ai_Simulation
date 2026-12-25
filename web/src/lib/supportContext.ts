@@ -192,7 +192,9 @@ export const TAB_LABELS: Record<string, string> = {
   motors: 'Motors', geometry: 'Geometry', materials: 'Materials', mesh: 'Mesh',
   simulation: 'Electromagnetic', static3d: '3D', mechanical: 'Mechanical', thermal: 'Thermal',
   controller: 'Controller', sweep: 'Optimization', comparePoints: 'Compare', cost: 'Cost',
-  compare: 'Configure', admin: 'Admin',
+  compare: 'Configure', admin: 'Admin', model3d: '3D model', designer: 'Designer',
+  propellers: 'Propellers', gears: 'Gears', flight: 'Flight', schemas: 'Schemas',
+  development: 'Projects', production: 'Production', orders: 'Orders',
 };
 
 export interface ContextInputs {

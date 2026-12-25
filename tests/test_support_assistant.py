@@ -603,6 +603,7 @@ def test_the_prompt_knows_rated_mass_and_the_platform_facts(prompt):
     assert "full motor mass" in low and "active mass" in low
     # public motors, 3-D, advanced simulation, production link, MCP, co-development
     assert "CIANO14 50 L15" in prompt and "CIANO28 85 L15" in prompt and "frameless kit" in low
+    assert "CIANO28 80 L12-F450" in prompt and "CIANO28 80 L12-R12F052-DR" in prompt
     assert "simplified step" in low and "without an nda" in low
     assert "motres engineers run the fem simulations" in low and "prepare a ticket" in low   # 2026-11-04: simulations are run by MOTRES
     assert "link alone gives no access" in low and "membership" in low

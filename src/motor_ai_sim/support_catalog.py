@@ -69,7 +69,7 @@ _MAX_EXTRA_DUTIES = 2
 HEADER = (
     "## Published motors — the catalog, as THIS caller may open it\n"
     "These are the catalog values (saved 2-D FEM results at the stated cooling). For exact live numbers "
-    "the datasheet (**⭳ datasheet** on the Motors tab) and Configure are the source — say so when asked "
+    "the datasheet (**⋮** on the motor's row, **Datasheet (xlsx)**, on the Motors tab) and Configure are the source — say so when asked "
     "for a precise figure, and never present a number as a guarantee.\n"
     "**Rated is always a continuous point** (it holds for ever): aviation / propeller motors with the coils at "
     "180 °C at the duty's own air; robot motors with the coils at 70 °C in 30 °C air. **Peak** is a short-time "

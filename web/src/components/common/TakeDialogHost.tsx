@@ -15,12 +15,13 @@ const TakeDialogHost: React.FC = () => {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [replace, setReplace] = useState(false);
+  const [overParked, setOverParked] = useState(false);
 
   useEffect(() => {
     const on = (e: Event) => {
       const d = (e as CustomEvent<Ask>).detail;
       if (!d) return;
-      setAsk(d); setPurpose(''); setError(null); setReplace(false);
+      setAsk(d); setPurpose(''); setError(null); setReplace(false); setOverParked(false);
     };
     window.addEventListener(TAKE_ASK_EVENT, on);
     return () => window.removeEventListener(TAKE_ASK_EVENT, on);
@@ -32,14 +33,15 @@ const TakeDialogHost: React.FC = () => {
     if (!ask) return;
     setBusy(true); setError(null);
     try {
-      await takeMotor(ask.die, ask.config, purpose.trim(), replace);
+      await takeMotor(ask.die, ask.config, purpose.trim(), replace, overParked);
       close(true);
     } catch (e) {
       const err = e as Error & { code?: string };
       if (err.code === 'unsaved_work') setReplace(true);
+      if (err.code === 'parked') setOverParked(true);
       setError(err.message);
     } finally { setBusy(false); }
-  }, [ask, purpose, replace, close]);
+  }, [ask, purpose, replace, overParked, close]);
 
   return (
     <Dialog open={!!ask} onClose={() => !busy && close(false)} maxWidth="xs" fullWidth>
@@ -53,7 +55,7 @@ const TakeDialogHost: React.FC = () => {
       <DialogActions>
         <Button onClick={() => close(false)} disabled={busy}>{t('take.cancel', { defaultValue: 'Cancel' })}</Button>
         <Button variant="contained" onClick={() => void take()} disabled={busy || !purpose.trim()}>
-          {replace ? t('take.replace', { defaultValue: 'Replace my work and take' }) : t('take.take', { defaultValue: 'Take' })}
+          {replace ? t('take.replace', { defaultValue: 'Replace my work and take' }) : overParked ? t('take.overParked', { defaultValue: 'Take it all the same' }) : t('take.take', { defaultValue: 'Take' })}
         </Button>
       </DialogActions>
     </Dialog>

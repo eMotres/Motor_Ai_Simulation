@@ -10,6 +10,8 @@ reads it are in ``routes/takes.py`` and ``routes/family.py``.
 * every account may hold ``DEFAULT_TAKE_LIMIT`` motors at once unless the approver raised its limit (``limits``) - one rule for people and agents;
 * ``settings.enforce`` = ``agents`` (default) | ``all``: whose writes into an existing catalogue motor need a take (one switch, one code path);
 * a die-level take covers every configuration of the die, a configuration-level take only its own;
+* a PARKED take (``parked``) occupies no account: it keeps its id, its layer, its fingerprint, its approval and the name of the session, counts against no
+  limit, and any account of our own resumes it under the same id (``park`` / ``resume``, owner 2026-12-25);
 * a released take stays in ``closed`` (the last ``KEEP_CLOSED``) with who released it and why; every change is in ``audit``."""
 from __future__ import annotations
 
@@ -44,7 +46,7 @@ def _now() -> str:
 
 
 def _empty() -> dict:
-    return {"active": [], "closed": [], "limits": {}, "settings": {}, "audit": []}
+    return {"active": [], "parked": [], "closed": [], "limits": {}, "settings": {}, "audit": [], "cleanup": {}}
 
 
 def read() -> dict:
@@ -54,6 +56,39 @@ def read() -> dict:
 
 def active() -> list[dict]:
     return [t for t in read().get("active", []) if isinstance(t, dict)]
+
+
+def parked() -> list[dict]:
+    return [t for t in read().get("parked") or [] if isinstance(t, dict)]
+
+
+def find(take_id: str) -> Optional[dict]:
+    """The active or the parked take with this id."""
+    doc = read()
+    return next((t for t in _rows(doc) if t.get("id") == take_id), None)
+
+
+def _rows(doc: dict) -> list[dict]:
+    return [t for key in ("active", "parked") for t in doc.get(key) or [] if isinstance(t, dict)]
+
+
+def _drop(doc: dict, take_id: str) -> Optional[dict]:
+    """Take the row out of ``active`` / ``parked`` and return it."""
+    t = next((x for x in _rows(doc) if x.get("id") == take_id), None)
+    for key in ("active", "parked"):
+        doc[key] = [x for x in doc.get(key) or [] if not (isinstance(x, dict) and x.get("id") == take_id)]
+    return t
+
+
+def _clash(rows: list, die: str, cfg: str, scope: str) -> Optional[dict]:
+    """The row that stands in the way of a take of ``die`` / ``cfg`` with this scope, or None."""
+    return next((t for t in rows if isinstance(t, dict) and t.get("die") == die
+                 and (scope == "die" or t.get("scope") == "die" or t.get("config") == cfg)), None)
+
+
+def parked_on(die: str, cfg: Optional[str]) -> Optional[dict]:
+    """The parked take whose work covers ``die`` / ``cfg`` (``cfg`` None = the die itself: any parked take on it), or None."""
+    return next((t for t in parked() if _covers(t, die, cfg)), None)
 
 
 def _covers(t: dict, die: str, cfg: Optional[str]) -> bool:
@@ -79,6 +114,7 @@ def of_holder(email: str) -> list[dict]:
 def view(t: dict) -> dict:
     """A take as the routes show it (age and the idle reminder flag included)."""
     out = {k: t.get(k) for k in ("id", "die", "config", "scope", "holder", "label", "purpose", "taken_at", "status", "loaded", "rename")}
+    out.update({k: t[k] for k in ("parked_at", "parked_by", "park_reason", "resumed_at", "over_parked") if t.get(k)})
     ap = t.get("approval")
     if isinstance(ap, dict) and ap.get("by"):                    # who approved and when; the hash stays in the report (it says whether the approval still holds)
         out["approval"] = {"by": ap.get("by"), "at": ap.get("at")}
@@ -115,9 +151,24 @@ def set_setting(name: str, value: Any, by: str) -> dict:
     return json_store.mutate_json(path(), mutate, default=_empty()).get("settings", {})
 
 
-def create(die: str, cfg: str, scope: str, holder: str, label: str, purpose: str, fingerprint: str) -> dict:
-    """Record a take.  ``TakeError`` 409 ``held_by`` when the motor (or, for a die-level take, any configuration of the die) is held, 409
-    ``take_limit`` when the account already holds as many motors as it may."""
+def _refuse_held(doc: dict, die: str, cfg: str, scope: str) -> None:
+    clash = _clash(doc["active"], die, cfg, scope)
+    if clash is not None:
+        raise TakeError("held_by", "This motor is held by %s since %s (%s)." % (clash["holder"], clash["taken_at"], clash.get("purpose") or "no purpose given"),
+                        extra={"take": view(clash)})
+
+
+def _refuse_over_limit(doc: dict, holder: str) -> None:
+    mine = [t for t in doc["active"] if t.get("holder") == holder]
+    if len(mine) >= limit_for(doc, holder):
+        raise TakeError("take_limit", "This account already holds %d motor(s): %s. Release or park it first, or ask the approver to raise the limit."
+                        % (len(mine), ", ".join("%s / %s" % (t["die"], t["config"]) for t in mine)), extra={"takes": [view(t) for t in mine]})
+
+
+def create(die: str, cfg: str, scope: str, holder: str, label: str, purpose: str, fingerprint: str, over_parked: bool = False) -> dict:
+    """Record a take.  ``TakeError`` 409 ``held_by`` when the motor (or, for a die-level take, any configuration of the die) is held, 409 ``parked`` when a
+    parked take holds unfinished work on it (``over_parked`` = the caller knows and takes it all the same), 409 ``take_limit`` when the account already
+    holds as many motors as it may."""
     if scope not in ("config", "die"):
         raise TakeError("bad_scope", "scope is 'config' or 'die'.", status=422)
     made: dict = {}
@@ -125,19 +176,19 @@ def create(die: str, cfg: str, scope: str, holder: str, label: str, purpose: str
     def mutate(doc):
         for k, v in _empty().items():
             doc.setdefault(k, v)
-        clash = next((t for t in doc["active"] if t.get("die") == die and (scope == "die" or t.get("scope") == "die" or t.get("config") == cfg)), None)
-        if clash is not None:
-            raise TakeError("held_by", "This motor is held by %s since %s (%s)." % (clash["holder"], clash["taken_at"], clash.get("purpose") or "no purpose given"),
-                            extra={"take": view(clash)})
-        lim = limit_for(doc, holder)
-        mine = [t for t in doc["active"] if t.get("holder") == holder]
-        if len(mine) >= lim:
-            raise TakeError("take_limit", "This account already holds %d motor(s): %s. Release it first, or ask the approver to raise the limit."
-                            % (len(mine), ", ".join("%s / %s" % (t["die"], t["config"]) for t in mine)), extra={"takes": [view(t) for t in mine]})
+        _refuse_held(doc, die, cfg, scope)
+        waits = _clash(doc["parked"], die, cfg, scope)
+        if waits is not None and not over_parked:
+            raise TakeError("parked", "This motor has a parked take of %s since %s (%s): its work is not saved yet. Resume it (POST /api/take/%s/resume), or send "
+                            "over_parked: true to take the motor beside it - what is saved first makes the other one out of date."
+                            % (waits.get("label") or waits["holder"], waits.get("parked_at"), waits.get("purpose") or "no purpose given", waits["id"]),
+                            extra={"take": view(waits)})
+        _refuse_over_limit(doc, holder)
         t = {"id": "tk_" + secrets.token_urlsafe(9), "die": die, "config": cfg, "scope": scope, "holder": holder, "label": str(label or "")[:80],
-             "purpose": " ".join(str(purpose or "").split())[:300], "taken_at": _now(), "status": "active", "fingerprint": fingerprint, "loaded": False}
+             "purpose": " ".join(str(purpose or "").split())[:300], "taken_at": _now(), "status": "active", "fingerprint": fingerprint, "loaded": False,
+             **({"over_parked": waits["id"]} if waits is not None else {})}
         doc["active"].append(t)
-        _log(doc, holder, "take", take=t["id"], die=die, config=cfg, scope=scope, purpose=t["purpose"])
+        _log(doc, holder, "take", take=t["id"], die=die, config=cfg, scope=scope, purpose=t["purpose"], **({"over_parked": waits["id"]} if waits is not None else {}))
         made.update(t)
     json_store.mutate_json(path(), mutate, default=_empty())
     return made
@@ -150,12 +201,11 @@ def release(take_id: str, by: str, is_admin: bool, reason: str = "") -> dict:
     def mutate(doc):
         for k, v in _empty().items():
             doc.setdefault(k, v)
-        t = next((x for x in doc["active"] if x.get("id") == take_id), None)
+        t = _drop(doc, take_id)
         if t is None:
             raise TakeError("not_found", "No such active take.", status=404)
         if t.get("holder") != by and not is_admin:
             raise TakeError("not_holder", "Only the holder or an administrator releases a take.", status=403)
-        doc["active"] = [x for x in doc["active"] if x.get("id") != take_id]
         t = {**t, "status": "released", "released_at": _now(), "released_by": by, "release_reason": " ".join(str(reason or "").split())[:200]}
         doc["closed"] = (doc.get("closed") or []) + [t]
         del doc["closed"][:-KEEP_CLOSED]
@@ -163,6 +213,72 @@ def release(take_id: str, by: str, is_admin: bool, reason: str = "") -> dict:
         out.update(t)
     json_store.mutate_json(path(), mutate, default=_empty())
     return out
+
+
+# ── parking (owner 2026-12-25: «агент зашёл, сделал какие-то действия, сохранил и вышел, освободил аккаунт») ─────────────────────────────────────────────
+#
+# A parked take is in ``parked`` and not in ``active``, so everything that asks "who holds this motor / what does this account hold / in which take does this
+# request work" stops counting it without knowing about parking.  Its layer ``takes/<id>/`` is not touched.  ``cleanup`` names, per account, the motor whose load is
+# still to be taken out of that account's workspace; it is written in the SAME write as the move, so a crash between the two leaves a mark and not a dirty workspace.
+
+def park(take_id: str, by: str, is_admin: bool, reason: str = "", **keep: Any) -> dict:
+    """Move an active take to ``parked``: its holder or an administrator.  ``keep`` = what the route saved from the holder's workspace.  Parking a parked take
+    changes nothing and answers it."""
+    out: dict = {}
+
+    def mutate(doc):
+        for k, v in _empty().items():
+            doc.setdefault(k, v)
+        t = next((x for x in _rows(doc) if x.get("id") == take_id), None)
+        if t is None:
+            raise TakeError("not_found", "No such active take.", status=404)
+        if t.get("holder") != by and not is_admin:
+            raise TakeError("not_holder", "Only the holder or an administrator parks a take.", status=403)
+        if t.get("status") != "parked":
+            _drop(doc, take_id)
+            t = {**t, **keep, "status": "parked", "parked_at": _now(), "parked_by": by, "park_reason": " ".join(str(reason or "").split())[:200]}
+            doc["parked"].append(t)
+            doc["cleanup"][t["holder"]] = {"take": take_id, "die": t["die"], "config": t["config"], "at": t["parked_at"]}
+            _log(doc, by, "park", take=take_id, die=t["die"], config=t["config"], holder=t["holder"], reason=t["park_reason"])
+        out.update(t)
+    json_store.mutate_json(path(), mutate, default=_empty())
+    return out
+
+
+def resume(take_id: str, by: str, label: str = "") -> dict:
+    """Move a parked take back to ``active`` with ``by`` as its holder.  One write under the file lock: of two sessions that resume the same take one gets it, the
+    other 409 ``held_by`` with the name of the first."""
+    out: dict = {}
+
+    def mutate(doc):
+        for k, v in _empty().items():
+            doc.setdefault(k, v)
+        t = next((x for x in _rows(doc) if x.get("id") == take_id), None)
+        if t is None:
+            raise TakeError("not_found", "No such parked take.", status=404)
+        if t.get("status") != "parked":
+            raise TakeError("held_by", "This take was already resumed by %s%s." % (t["holder"], (" [%s]" % t["label"]) if t.get("label") else ""), extra={"take": view(t)})
+        _refuse_held(doc, t["die"], t["config"], t.get("scope") or "config")
+        _refuse_over_limit(doc, by)
+        _drop(doc, take_id)
+        t = {k: v for k, v in t.items() if k not in ("parked_at", "parked_by", "park_reason")}
+        t.update(status="active", holder=by, resumed_at=_now(), loaded=False, label=str(label or t.get("label") or "")[:80])
+        doc["active"].append(t)
+        _log(doc, by, "resume", take=take_id, die=t["die"], config=t["config"])
+        out.update(t)
+    json_store.mutate_json(path(), mutate, default=_empty())
+    return out
+
+
+def owed_cleanup(account: str) -> Optional[dict]:
+    return (read().get("cleanup") or {}).get(account)
+
+
+def cleanup_done(account: str, take_id: str) -> None:
+    def mutate(doc):
+        if ((doc.get("cleanup") or {}).get(account) or {}).get("take") == take_id:
+            del doc["cleanup"][account]
+    json_store.mutate_json(path(), mutate, default=_empty())
 
 
 def audit(action: str, by: str, **detail: Any) -> None:
@@ -175,16 +291,15 @@ def audit(action: str, by: str, **detail: Any) -> None:
 
 
 def close_saved(take_id: str, by: str, summary: Optional[dict] = None) -> dict:
-    """The take was written into the catalogue (promote): it leaves ``active`` with status ``saved`` and what was written."""
+    """The take was written into the catalogue (promote): it leaves the registry's open rows with status ``saved`` and what was written."""
     out: dict = {}
 
     def mutate(doc):
         for k, v in _empty().items():
             doc.setdefault(k, v)
-        t = next((x for x in doc["active"] if x.get("id") == take_id), None)
+        t = _drop(doc, take_id)
         if t is None:
             raise TakeError("not_found", "No such active take.", status=404)
-        doc["active"] = [x for x in doc["active"] if x.get("id") != take_id]
         t = {**t, "status": "saved", "saved_at": _now(), "saved_by": by, "saved": summary or {}}
         doc["closed"] = (doc.get("closed") or []) + [t]
         del doc["closed"][:-KEEP_CLOSED]
@@ -195,9 +310,9 @@ def close_saved(take_id: str, by: str, summary: Optional[dict] = None) -> dict:
 
 
 def update(take_id: str, **fields: Any) -> None:
-    """Change fields of an ACTIVE take (the fingerprint after the holder's own write, the ``loaded`` mark)."""
+    """Change fields of an active or a parked take (the fingerprint after the holder's own write, the ``loaded`` mark)."""
     def mutate(doc):
-        for t in doc.get("active", []):
+        for t in _rows(doc):
             if t.get("id") == take_id:
                 t.update(fields)
     json_store.mutate_json(path(), mutate, default=_empty())
@@ -242,6 +357,10 @@ def system_write_refusal_info(die: str, cfg: Optional[str]) -> Optional[dict]:
     import os
     ident = current_account()
     where = "%s / %s" % (die, cfg) if cfg else str(die)
+    waits = parked_request_take()
+    if waits is not None:                                     # the request means to work in a take that is parked: its result belongs to that take, not beside it
+        return {"code": "parked", "holder": waits.get("holder"), "label": waits.get("label") or "", "purpose": waits.get("purpose") or "", "motor": where,
+                "message": "Result not stored: the take of this request is parked - resume it first (POST /api/take/%s/resume)." % waits["id"]}
     held = covering_all(die, cfg)
     if held:
         mine = take_of_request()                              # the take THIS request carries the id of
@@ -262,6 +381,8 @@ def system_write_refusal_info(die: str, cfg: Optional[str]) -> Optional[dict]:
 def system_write_refusal(die: str, cfg: Optional[str]) -> Optional[str]:
     """The short text of :func:`system_write_refusal_info` (None when the write is allowed)."""
     info = system_write_refusal_info(die, cfg)
+    if info is not None and info["code"] == "parked":
+        return "parked (%s)" % (info["purpose"] or "no purpose")
     return None if info is None else ("held_by %s (%s)" % (info["holder"], info["purpose"] or "no purpose") if info["code"] == "held_by" else "take_required")
 
 
@@ -320,6 +441,12 @@ def take_of_request() -> Optional[dict]:
     if not ident or not tid:
         return None
     return next((t for t in active() if t.get("holder") == ident and t.get("id") == tid), None)
+
+
+def parked_request_take() -> Optional[dict]:
+    """The PARKED take this request names in ``X-Take-Id``, or None.  Such a request reads the catalogue view, and its writes are refused until it resumes the take."""
+    tid = _REQ_TAKE_ID.get()
+    return next((t for t in parked() if t.get("id") == tid), None) if tid else None
 
 
 def covers(t: dict, die: str, cfg: Optional[str]) -> bool:

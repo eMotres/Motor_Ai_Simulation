@@ -5,9 +5,15 @@ taker's own workspace (geometry, winding, materials, operating point - what the 
 load cannot leave another machine live.  Nothing in the catalogue files changes.  The write guard that reads the registry is
 ``routes.family._take_guard`` (called by ``_require_die_write``).
 
+PARK and RESUME (owner 2026-12-25): between two commands of a session no account is occupied.  ``/take/{id}/park`` moves the take off its account - what the workspace
+holds and the working copy does not (unsaved edits, operating point, mesh, cooling fields) goes into the take's record, the workspace is released - and
+``/take/{id}/resume`` puts it back under the same id on whichever account of our own asks.  Report, approval and save work on a parked take as they are.
+
 A motor is TAKEN by our own side only: administrators, engineers and agent accounts (owner 2026-12-24).  A take that exists works on for whoever holds it."""
 from __future__ import annotations
 
+import contextlib
+import hashlib
 import logging
 import os
 from typing import Any, Dict, Optional
@@ -18,6 +24,7 @@ from pydantic import BaseModel
 from motor_ai_sim import auth as _auth
 from motor_ai_sim import take_promote as _tp
 from motor_ai_sim import takes as _tk
+from motor_ai_sim import workspace as _ws
 from motor_ai_sim.routes import family as _fam
 
 log = logging.getLogger(__name__)
@@ -36,6 +43,21 @@ class TakeRequest(BaseModel):
     load: bool = True
     #: the caller's explicit answer to 409 ``unsaved_work``: replace the machine (and its unsaved edits) that is live in the workspace
     replace: bool = False
+    #: the caller's explicit answer to 409 ``parked``: take the motor although a parked take holds unfinished work on it
+    over_parked: bool = False
+
+
+class ParkRequest(BaseModel):
+    reason: str = ""
+
+
+class ResumeRequest(BaseModel):
+    #: the session's name; empty = the one the take already carries
+    label: str = ""
+    #: the caller's explicit answer to 409 ``unsaved_work``
+    replace: bool = False
+    #: the caller's explicit answer to 409 ``catalog_changed``: resume to READ the working copy and its results; the motor is not loaded and cannot be saved any more
+    accept_changes: bool = False
 
 
 class SettingRequest(BaseModel):
@@ -109,8 +131,10 @@ def workspace_state(die: str, cfg: str, authorization: Optional[str]) -> Dict[st
     return {"kind": kind, "edited": edited, "context": {"die": cd, "config": cc}, "stale": stale}
 
 
-def _load_into_workspace(die: str, cfg: str, who: dict, authorization: Optional[str]) -> Dict[str, Any]:
-    """What the editor's load does, in-process: geometry + winding in ONE change, every material, the operating point, then the family context."""
+def _load_into_workspace(die: str, cfg: str, who: dict, authorization: Optional[str], live: Optional[dict] = None) -> Dict[str, Any]:
+    """What the editor's load does, in-process: geometry + winding in ONE change, every material, the operating point, then the family context.
+    ``live`` = what a parked take kept of its last workspace (``_live_record``): it is laid over the stored motor."""
+    live = live or {}
     from motor_ai_sim.routes import geometry as _geo
     from motor_ai_sim.routes import simulation as _sim
     from motor_ai_sim import api as _api
@@ -121,13 +145,13 @@ def _load_into_workspace(die: str, cfg: str, who: dict, authorization: Optional[
     wnd = {"connection": sim.get("connection") or w.get("connection"), "layers": w.get("layers"), "phases": 6 if six else 3}
     if six:
         wnd.update({"set1_paths": str(w.get("set1_paths") or ""), "set_neutrals": str(w.get("set_neutrals") or "isolated")})
-    wnd = {k: v for k, v in wnd.items() if v is not None}
+    wnd = {**{k: v for k, v in wnd.items() if v is not None}, **(live.get("winding") or {})}
     # The context FIRST, as the editor's load does: the geometry lock check reads the ACTIVE die, so with another (locked) die still active the canonical
     # geometry of the taken motor was refused with 423 "geometry is locked" (first real take, 2026-11-30).  Once the taken motor is the active one, its own
     # canonical values pass every lock.
     _fam.activate(_fam.Activate(die=die, config=cfg, cancel_running=False), who)
-    _geo.load_machine(_geo.MachineLoadModel(geometry=dict(p["geometry"]), winding=wnd), None)
-    for part, mat in (p.get("materials") or {}).items():
+    _geo.load_machine(_geo.MachineLoadModel(geometry={**p["geometry"], **(live.get("geometry") or {})}, winding=wnd), None)
+    for part, mat in {**(p.get("materials") or {}), **(live.get("materials") or {})}.items():
         if mat:
             _api.update_material(_api.MaterialAssignment(part=part, material=mat))
     sp = {"max_current": sim.get("current_a"), "rpm": sim.get("rpm"), "frequency": sim.get("frequency"), "phase_offset_deg": sim.get("gamma_deg"),
@@ -135,7 +159,10 @@ def _load_into_workspace(die: str, cfg: str, who: dict, authorization: Optional[
     sp = {k: v for k, v in sp.items() if v is not None}
     d = sim.get("daxis_deg")
     sp["daxis_deg"] = d if isinstance(d, (int, float)) else ""
+    sp.update(live.get("simulation") or {})
     _sim.update_sim_config(_sim.SimConfigPatch(**sp))
+    if live.get("mesh"):
+        _api.update_mesh_config(_api.MeshConfigPatch(**live["mesh"]))
     return _fam.live_target_problems(die, cfg)
 
 
@@ -158,6 +185,7 @@ def take_motor(req: TakeRequest, authorization: str = Header(default=None), _w: 
     if not _fam._die_file(die).is_file() or not _fam._cfg_file(die, cfg).is_file():
         raise HTTPException(404, detail="No such motor: %s / %s." % (die, cfg))
     scope = req.scope if req.scope in ("config", "die") else "config"
+    _clean_owed(ident)
     fp = _fam.catalog_fingerprint(die, cfg, scope)
     # ONE behaviour for every account: the taken motor is loaded, EXCEPT that unsaved edits are never replaced silently.
     state = workspace_state(die, cfg, authorization) if req.load else {"kind": "skipped", "edited": []}
@@ -175,7 +203,7 @@ def take_motor(req: TakeRequest, authorization: str = Header(default=None), _w: 
             "message": "This workspace holds an OLDER version of %s / %s than the catalogue (the motor was changed after it was loaded here): the differing keys are "
                        "not your edits. Send replace: true to reload the motor from the catalogue (anything you changed here is lost)." % (die, cfg)})
     try:
-        t = _tk.create(die, cfg, scope, ident, req.label or os.environ.get("MOTRES_TAKE_LABEL", ""), req.purpose, fp)
+        t = _tk.create(die, cfg, scope, ident, req.label or os.environ.get("MOTRES_TAKE_LABEL", ""), req.purpose, fp, over_parked=req.over_parked)
     except _tk.TakeError as e:
         raise _refuse(e)
     from motor_ai_sim import duty_results as _dr
@@ -201,6 +229,219 @@ def take_motor(req: TakeRequest, authorization: str = Header(default=None), _w: 
         _tk.update(t["id"], loaded=True, working_keys=state["edited"])
         t["loaded"] = True
     return {"take": _tk.view(t), "fingerprint": fp, "live": live, "kept_workspace": kept, "edited": state["edited"], "layer": {"configurations_copied": seeded, "files_copied": files}}
+
+
+# ── parking ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+@contextlib.contextmanager
+def _as_account(account: str):
+    """Work in ``account``'s workspace and as that account: an administrator parks somebody else's take, a resume parks the take of a blocked account."""
+    from motor_ai_sim import users as _users
+    role = "admin" if account in _auth._ADMIN_EMAILS else str((_users.get_user(account) or {}).get("role") or "")
+    who = {"id": account, "is_admin": role == "admin", "role": role, **({"solve_exempt": True} if _users.is_agent(account) else {})}
+    with _ws.use_workspace(_ws.workspace_for_identity(account)), _ws.use_caller(who):
+        yield
+
+
+@contextlib.contextmanager
+def _in_take(take_id: str):
+    tok = _tk.set_request_take_id(take_id)
+    try:
+        yield
+    finally:
+        _tk.reset_request_take_id(tok)
+
+
+def _loaded_here(t: dict) -> Optional[tuple]:
+    """``(die, config)`` loaded in this workspace when the take covers it, or None.  A whole-motor take may have any configuration of its die loaded."""
+    ctx = _fam._read_ctx() or {}
+    cd, cc = str(ctx.get("die") or ""), str(ctx.get("config") or "")
+    return (cd, cc) if cd and _tk.covers(t, cd, cc) else None
+
+
+def _known(block: Any, fields) -> dict:
+    return {k: v for k, v in (_fam._plain(block) or {}).items() if k in fields and v is not None}
+
+
+def _live_record(t: dict, authorization: Optional[str]) -> Optional[dict]:
+    """What this workspace holds of the taken motor and the working copy does not: edited keys that are not saved, the operating point, the mesh settings, the
+    account's cooling fields for the motor.  None = the workspace holds another machine or none."""
+    from motor_ai_sim import api as _api
+    from motor_ai_sim import thermal_settings as _ths
+    from motor_ai_sim.geometry.motor_geometry import ALL_DERIVED_GEOMETRY_NAMES
+    from motor_ai_sim.routes import geometry as _geo
+    from motor_ai_sim.routes import simulation as _sim
+    here = _loaded_here(t)
+    if here is None:
+        return None
+    die, cfg = here
+    live = _fam._live_cfg()
+    geo = {k: v for k, v in (_fam._plain(live.get("geometry")) or {}).items() if v is not None and k not in ALL_DERIVED_GEOMETRY_NAMES}      # the load computes those
+    geo = {k: v for k, v in geo.items() if not _geo.check_unknown_geometry_keys({k: v})}
+    try:
+        p = _fam.payload(die, cfg, None, authorization)
+    except Exception:                                           # noqa: BLE001 - cannot compare = keep the whole machine
+        log.warning("take %s: the working copy of %s / %s is unreadable at the park", t.get("id"), die, cfg, exc_info=True)
+        p = {}
+    stored, mats = p.get("geometry") or {}, p.get("materials") or {}
+    edited = set(_edited_keys(geo, stored))
+    entry = _ths._entry_of(t["holder"])
+    motor = _ths._motor_key(die, cfg)
+    return {"context": {"die": die, "config": cfg},
+            "geometry": {k: v for k, v in geo.items() if k in edited or stored.get(k) is None},
+            "materials": {k: v for k, v in (_fam._plain(live.get("materials")) or {}).items() if isinstance(v, str) and v and v != mats.get(k) and k in _api._ASSIGNABLE_PARTS},
+            "winding": _known(live.get("winding"), ("connection", "layers", "phases", "set1_paths", "set_neutrals")),
+            "simulation": {"daxis_deg": "", **_known(live.get("simulation"), _sim.SimConfigPatch.model_fields)},      # no angle set = the automatic one
+            "mesh": _known(live.get("mesh"), _api.MeshConfigPatch.model_fields),
+            "thermal": {"motor": motor, "record": (entry.get("by_motor") or {}).get(motor),
+                        **({"settings": entry.get("settings"), "source": entry.get("source")} if (entry.get("motor") or motor) == motor else {})},
+            "problems": _fam.live_target_problems(die, cfg)["diffs"]}
+
+
+def _restore_thermal(account: str, rec: Optional[dict]) -> None:
+    """The cooling fields of a resumed take, into the panel memory of the account that resumes it."""
+    from motor_ai_sim.routes import panel_settings as _ps
+    if not rec or not (rec.get("record") or rec.get("settings")):
+        return
+    with _ps._LOCK:
+        d = _ps._load()
+        e = d.setdefault("thermal", {}).setdefault(account, {})
+        if rec.get("record"):
+            e.setdefault("by_motor", {})[rec["motor"]] = rec["record"]
+        if rec.get("settings"):
+            e.update(settings=rec["settings"], motor=rec["motor"], source=rec.get("source"))
+        e["rev"] = int(e.get("rev") or 0) + 1
+        _ps._save(d)
+
+
+def _clean_owed(account: str) -> None:
+    """Take the motor of a parked take out of the account's workspace.  The registry owes it since the write that parked the take, so whatever happened in between
+    the next take / resume / park of this account does it.  A workspace that holds another machine by now is left alone."""
+    from motor_ai_sim.file_lock import store_lock
+    if not _tk.owed_cleanup(account):
+        return
+    with store_lock(_tk.path().with_name("takes_cleanup.json")):
+        owed = _tk.owed_cleanup(account)
+        if not owed:
+            return
+        t = _tk.find(owed["take"])
+        if t is None or t.get("status") == "parked" or t.get("holder") != account:   # resumed here in the meantime: the load is wanted
+            with _as_account(account):
+                ctx = _fam._read_ctx() or {}
+                if ctx.get("die") == owed["die"] and ((t or {}).get("scope") == "die" or ctx.get("config") == owed["config"]):
+                    _fam.release_context("take parked", account)
+        _tk.cleanup_done(account, owed["take"])
+
+
+def _park(t: dict, by: str, is_admin: bool, reason: str, authorization: Optional[str] = None, force: bool = False) -> dict:
+    """Park ``t`` (see the module text).  A job of the taken motor that still runs in the workspace belongs to the take: 409 ``job_running`` unless ``force``."""
+    if t.get("holder") != by and not is_admin:
+        raise _tk.TakeError("not_holder", "Only the holder or an administrator parks a take.", status=403)
+    _clean_owed(t["holder"])
+    if t.get("status") != "parked":
+        with _as_account(t["holder"]), _in_take(t["id"]):
+            here = _loaded_here(t)
+            jobs = _fam._jobs_running_here() if here else []
+            if jobs and not force:
+                raise _tk.TakeError("job_running", "%d job(s) of this motor still run in the workspace: park the take when they are done, or cancel them." % len(jobs),
+                                    extra={"jobs": jobs})
+            live = _live_record(t, authorization)
+        keep = {} if live is None and t.get("live") else {"live": live}      # resumed without its motor: what the park before kept is still what there is
+        t = _tk.park(t["id"], by, is_admin, reason, loaded=False, **keep)
+        _clean_owed(t["holder"])
+    return t
+
+
+def _changes_since(t: dict) -> dict:
+    """What changed in the catalogue motor since the take, ``{"files": [...], "results": [...]}``; empty = nothing."""
+    out: dict = {}
+    if _fam.catalog_fingerprint(t["die"], t["config"], t.get("scope") or "config") != t.get("fingerprint"):
+        base, sd = (_tk.layer_manifest(t["id"]).get("baseline")) or {}, _tp._shared_die(str(t["die"]))
+        mine = sorted({*base, *(p.name for p in sd.glob("*.yaml"))}) if t.get("scope") == "die" else ["die.yaml", "%s.yaml" % t["config"]]
+        out["files"] = [n for n in mine if (hashlib.sha256((sd / n).read_bytes()).hexdigest() if (sd / n).is_file() else None) != base.get(n)]
+    results = sorted({c for code, _m, extra in _tp.plan(t)["problems"] if code == "catalog_changed" for c in extra.get("configs") or []})
+    if results:
+        out["results"] = results
+    return out
+
+
+@contextlib.contextmanager
+def _layer_files_kept(t: dict):
+    """The YAML documents of the working copy are byte for byte the same after the block: loading a motor writes its die back (the sheet sync), and a
+    resume changes nothing in the take."""
+    d = _tk.dies_layer_dir(t["id"])                                 # with the history copies such a write leaves
+    was = {p.relative_to(d): p.read_bytes() for p in d.rglob("*.yaml")}
+    try:
+        yield
+    finally:
+        for p in list(d.rglob("*.yaml")):
+            if p.relative_to(d) not in was:
+                p.unlink()
+        for name, data in was.items():
+            if not (d / name).is_file() or (d / name).read_bytes() != data:
+                (d / name).parent.mkdir(parents=True, exist_ok=True)
+                tmp = (d / name).with_suffix(".tmp")
+                tmp.write_bytes(data)
+                os.replace(tmp, d / name)
+
+
+@router.post("/take/{take_id}/park")
+def park_take(take_id: str, req: ParkRequest, authorization: str = Header(default=None), _w: dict = Depends(_fam.require_catalog_write)):
+    """Take the motor off the account and keep the work (the holder, or an administrator)."""
+    t = _tk.find(take_id)
+    if t is None:
+        raise HTTPException(404, detail={"code": "not_found", "message": "No such active take."})
+    try:
+        t = _park(t, _fam._who_ident(_w), bool(_w.get("is_admin")), req.reason, authorization)
+    except _tk.TakeError as e:
+        raise _refuse(e)
+    return {"parked": _tk.view(t)}
+
+
+@router.post("/take/{take_id}/resume")
+def resume_take(take_id: str, req: ResumeRequest, authorization: str = Header(default=None), _w: dict = Depends(_fam.require_catalog_write)):
+    """Go on with a parked take, on any account of our own: the caller becomes its holder, the id stays, the motor is loaded from the working copy with what the last
+    workspace held of it.  Refusals: ``held_by`` (resumed already, or the motor is taken), ``take_limit``, ``unsaved_work`` (this workspace), ``catalog_changed``."""
+    ident = _fam._who_ident(_w)
+    if not _own_side(_w):
+        raise HTTPException(403, detail={"code": "take_staff_only", "message": "Only MOTRES administrators, engineers and agent accounts resume a take."})
+    t = _tk.find(take_id)
+    if t is None:
+        raise HTTPException(404, detail={"code": "not_found", "message": "No such parked take."})
+    _fam._require_die_access(t["die"], authorization, t["config"])
+    from motor_ai_sim import users as _users
+    try:
+        if t.get("status") != "parked" and (_users.get_user(t["holder"]) or {}).get("disabled"):
+            t = _park(t, ident, True, "the account of its holder is blocked", authorization, force=True)
+        _clean_owed(ident)
+        changed = _changes_since(t) if t.get("status") == "parked" else {}
+        if changed and not req.accept_changes:
+            raise _tk.TakeError("catalog_changed", "The catalogue copy of %s / %s changed since it was taken (%s): this take cannot be saved any more. Read its report, then discard it and "
+                                "take the motor again; accept_changes: true resumes it for reading, without loading the motor."
+                                % (t["die"], t["config"], "; ".join("%s: %s" % (k, ", ".join(v) or "?") for k, v in changed.items())), extra={"changed": changed, "take": _tk.view(t)})
+        load = t.get("status") == "parked" and not changed
+        state = workspace_state(t["die"], t["config"], authorization) if load else {"edited": []}
+        if state["edited"] and not req.replace:
+            raise _tk.TakeError("unsaved_work", "This workspace holds unsaved work on %s / %s. Save or discard it first, or send replace: true to load the resumed motor over it."
+                                % (state["context"]["die"], state["context"]["config"]), extra={"context": state["context"], "edited": state["edited"][:20]})
+        t = _tk.resume(take_id, ident, req.label)
+    except _tk.TakeError as e:
+        raise _refuse(e)
+    live = None
+    if load:
+        kept = t.get("live") or {}
+        at = kept.get("context") or {"die": t["die"], "config": t["config"]}
+        try:
+            with _in_take(take_id), _layer_files_kept(t):
+                live = _load_into_workspace(at["die"], at["config"], {**_w, "take_id": take_id}, authorization, live=kept)
+            _restore_thermal(ident, kept.get("thermal"))
+            _tk.update(take_id, loaded=True, live=None)
+            t["loaded"] = True
+        except Exception as exc:                                # noqa: BLE001 - a take whose motor did not load goes back as it was, with what it kept
+            _tk.park(take_id, ident, True, "resume failed: %s" % (getattr(exc, "detail", None) or exc))
+            _clean_owed(ident)
+            raise
+    return {"take": _tk.view(t), "fingerprint": t.get("fingerprint"), "live": live, "catalog_changed": changed or None}
 
 
 def _own_side(who: dict) -> bool:
@@ -229,7 +470,8 @@ def list_takes(_w: dict = Depends(_fam.require_catalog_write)):
     req = _tk.take_of_request()
     # ``account`` / ``request_take``: what the server sees for THIS request - the account behind the credential and the take the X-Take-Id selects (null without the
     # header): the one place a session can check that its header is read the way it expects
-    out = {"takes": [_tk.view(t) for t in _shown(_tk.active(), _w)], "can_manage": can, "me": ident, "account": _tk.current_account(), "request_take": req["id"] if req else None}
+    out = {"takes": [_tk.view(t) for t in _shown(_tk.active(), _w)], "can_manage": can, "me": ident, "account": _tk.current_account(), "request_take": req["id"] if req else None,
+           "parked": [_tk.view(t) for t in _shown(_tk.parked(), _w)]}      # held by no account: they wait to be resumed
     if can:                                                    # what the admin page edits: the switch, the approver list, the per-account limits
         out.update({"settings": {"enforce": _tk.setting("enforce", "agents"), "approvers": _tk.setting("approvers", None)},
                     "limits": doc.get("limits") or {}, "default_limit": _tk.DEFAULT_TAKE_LIMIT})
@@ -240,6 +482,7 @@ def list_takes(_w: dict = Depends(_fam.require_catalog_write)):
 def my_workspace(authorization: Optional[str] = Header(default=None), _w: dict = Depends(_fam.require_catalog_write)):
     """What THIS account's workspace holds that a take would refuse to replace (409 ``unsaved_work``): the machine in the workspace and its edited keys.
     Read-only; ``unsaved`` is False for an empty workspace or one without edits.  Lets a launcher choose a clean account before a session takes a motor."""
+    _clean_owed(_fam._who_ident(_w))
     st = workspace_state("", "", authorization)
     ctx = st.get("context") or {}
     return {"unsaved": bool(st["edited"]), "context": {"die": ctx.get("die"), "config": ctx.get("config")} if ctx else None, "edited": st["edited"][:20]}
@@ -247,7 +490,7 @@ def my_workspace(authorization: Optional[str] = Header(default=None), _w: dict =
 
 @router.get("/take/{take_id}")
 def get_take(take_id: str, _w: dict = Depends(_fam.require_catalog_write)):
-    t = next((x for x in _shown(_tk.active(), _w) if x.get("id") == take_id), None)
+    t = next((x for x in _shown(_tk.active() + _tk.parked(), _w) if x.get("id") == take_id), None)
     if t is None:
         raise HTTPException(404, detail="No such active take.")
     drift = _fam.catalog_fingerprint(t["die"], t["config"], t.get("scope") or "config") != t.get("fingerprint")
@@ -259,9 +502,9 @@ def check_take(take_id: str, _w: dict = Depends(_fam.require_catalog_write)):
     """Is this take ready for work?  ``ready`` = the catalogue copy is unchanged since the take AND the machine loaded in this workspace is the taken motor
     (``live.ok``; the same test the write guard and #974 use), so a session does not write its own guards.  The holder (or an administrator) asks; the live
     machine is the CALLER's workspace, so ask from the account that holds the take."""
-    t = next((x for x in _tk.active() if x.get("id") == take_id), None)
-    if t is None:
-        raise HTTPException(404, detail={"code": "not_found", "message": "No such active take."})
+    t = _open_take(take_id)
+    if t.get("status") == "parked" and _acts_for(t, _w):
+        return {"take": _tk.view(t), "catalog_changed": bool(_changes_since(t)), "live": None, "ready": False, "parked": True, "mine": False, "layer_changes": _tk.layer_changes(t["id"])}
     ident = _fam._who_ident(_w)
     if t.get("holder") != ident and not _w.get("is_admin"):
         raise HTTPException(403, detail={"code": "not_holder", "message": "Only the holder or an administrator checks a take."})
@@ -274,8 +517,9 @@ def check_take(take_id: str, _w: dict = Depends(_fam.require_catalog_write)):
 @router.delete("/take/{take_id}")
 def release_take(take_id: str, reason: str = "", _w: dict = Depends(_fam.require_catalog_write)):
     """The holder releases it (a discard: the catalogue is untouched), or an administrator does - audited either way."""
+    held = _tk.find(take_id)
     try:
-        t = _tk.release(take_id, _fam._who_ident(_w), bool(_w.get("is_admin")), reason)
+        t = _tk.release(take_id, _fam._who_ident(_w), bool(_w.get("is_admin")) or bool(held and _acts_for(held, _w)), reason)
     except _tk.TakeError as e:
         raise _refuse(e)
     _tk.discard_layer(take_id)                                # a discard / an administrator's release: the holder's layer goes, the catalogue was never touched
@@ -307,16 +551,22 @@ def _plan_view(plan: dict, who: dict) -> dict:
     return {part: [{"store": name} for name in dict.fromkeys(str(row.get("store") or "") for row in plan.get(part) or [])] for part in ("changes", "manual")}
 
 
-def _active_take(take_id: str) -> dict:
-    t = next((x for x in _tk.active() if x.get("id") == take_id), None)
+def _open_take(take_id: str) -> dict:
+    """An active or a parked take: its report, approval, rename, save and discard need no account that holds it."""
+    t = _tk.find(take_id)
     if t is None:
         raise HTTPException(404, detail={"code": "not_found", "message": "No such active take."})
     return t
 
 
+def _acts_for(t: dict, _w: dict) -> bool:
+    """Whether the caller may act on the take: its holder; a parked one has none, so any account of our own - the same that may resume it."""
+    return _own_side(_w) if t.get("status") == "parked" else t.get("holder") == _fam._who_ident(_w)
+
+
 def _holder_or_approver(t: dict, _w: dict) -> str:
     ident = _fam._who_ident(_w)
-    if t.get("holder") != ident and not (_w.get("is_admin") and is_approver(ident)):
+    if not _acts_for(t, _w) and not (_w.get("is_admin") and is_approver(ident)):
         raise HTTPException(403, detail={"code": "not_holder", "message": "Only the holder (or an approver) reads the report of a take."})
     return ident
 
@@ -333,7 +583,7 @@ class ApproveRequest(BaseModel):
 def take_report(take_id: str, _w: dict = Depends(_fam.require_catalog_write)):
     """What this take changed, in a form the owner reads in the app: changed keys (die / configuration / materials), before / after of every stored result that changed,
     what a save would write and why it would be refused.  ``hash`` is what an approver approves."""
-    t = _active_take(take_id)
+    t = _open_take(take_id)
     _holder_or_approver(t, _w)
     return _tp.report(t)
 
@@ -341,7 +591,7 @@ def take_report(take_id: str, _w: dict = Depends(_fam.require_catalog_write)):
 @router.post("/take/{take_id}/approve")
 def approve_take(take_id: str, req: ApproveRequest, _a=Depends(require_approver)):
     """An approver's yes for the change list with this hash (owner only today: ``settings.approvers``)."""
-    t = _active_take(take_id)
+    t = _open_take(take_id)
     try:
         return {"approval": _tp.approve(t, _a["email"], req.hash)}
     except _tk.TakeError as e:
@@ -350,14 +600,19 @@ def approve_take(take_id: str, req: ApproveRequest, _a=Depends(require_approver)
 
 @router.post("/take/{take_id}/promote")
 def promote_take(take_id: str, req: PromoteRequest, dry_run: Optional[str] = None, _w: dict = Depends(_fam.require_catalog_write)):
-    """Save the take into the catalogue: its holder only.  Writes only what the take covers and only the files that differ from the seed, after a history backup, atomically
-    with a post-check; ``dry_run`` answers what it would do and what refuses it.  Refusals: ``not_holder``, ``needs_whole_motor_take`` / ``not_covered``, ``catalog_changed``,
+    """Save the take into the catalogue: its holder only (a parked take: any account of our own, without resuming it).  Writes only what the take covers and only the files
+    that differ from the seed, after a history backup, atomically with a post-check; ``dry_run`` answers what it would do and what refuses it.  Refusals: ``not_holder``, ``needs_whole_motor_take`` / ``not_covered``, ``catalog_changed``,
     ``target_not_live``, ``approval_required``, ``post_check_failed`` (everything rolled back).  ``dry_run`` is read from the JSON body AND from the query (``?dry_run=1``, like the die rename route): either one asks
     for a dry run, so a dry run asked in the query can never save for real; a query value that is not a yes/no word is a 400."""
-    t = _active_take(take_id)
+    t = _open_take(take_id)
     ident = _fam._who_ident(_w)
-    if t.get("holder") != ident:
+    if not _acts_for(t, _w):
         raise HTTPException(403, detail={"code": "not_holder", "message": "Only the holder saves a take into the catalogue."})
+    parked = t.get("status") == "parked"
+    other = _tk._clash(_tk.active(), t["die"], t["config"], t.get("scope") or "config") if parked else None
+    if other is not None:
+        raise HTTPException(409, detail={"code": "held_by", "take": _tk.view(other), "message": "%s / %s is held by %s now: a parked take is not saved under the work of another session."
+                                                                                                % (t["die"], t["config"], other.get("label") or other.get("holder"))})
     dry = bool(req.dry_run)
     if dry_run is not None:
         word = dry_run.strip().lower()
@@ -365,10 +620,14 @@ def promote_take(take_id: str, req: PromoteRequest, dry_run: Optional[str] = Non
             dry = True
         elif word not in ("0", "false", "no", "off", ""):
             raise HTTPException(400, detail={"code": "bad_dry_run", "message": "dry_run in the query must be 1/true or 0/false."})
-    live = _fam.live_target_problems(t["die"], t["config"])
+    # nothing is loaded for a parked take: what counts is whether the workspace held the taken motor when it was parked
+    live_ok = not (t.get("live") or {}).get("problems") if parked else bool(_fam.live_target_problems(t["die"], t["config"])["ok"])
     try:
-        out = _tp.promote(t, ident, live_ok=bool(live["ok"]), dry_run=dry)
+        out = _tp.promote(t, ident, live_ok=live_ok, dry_run=dry)
     except _tk.TakeError as e:
+        if parked and e.code == "target_not_live":
+            e = _tk.TakeError(e.code, "The machine in the workspace was not the taken motor when this take was parked (%s): resume it and check it before the save."
+                              % ", ".join(str(x) for x in t["live"]["problems"][:5]), extra=e.extra)
         raise _refuse(e)
     if out.get("rename_plan"):
         out["rename_plan"] = _plan_view(out["rename_plan"], _w)
@@ -387,9 +646,9 @@ def take_rename(take_id: str, req: RenameRequest, _w: dict = Depends(_fam.requir
     change list and the hash an approver approves, and the rename is executed by the save of the take (``/promote``), after the files and results, by the one executor
     of a configuration rename (``config_move``: every store keyed by the pair follows, saved optimisation runs, production, CAD, projects, results, with a backup and
     a rollback).  The holder only; a configuration take renames its own configuration, a whole-motor take any configuration of the die.  Answers the plan (dry run)."""
-    t = _active_take(take_id)
+    t = _open_take(take_id)
     ident = _fam._who_ident(_w)
-    if t.get("holder") != ident:
+    if not _acts_for(t, _w):
         raise HTTPException(403, detail={"code": "not_holder", "message": "Only the holder renames a configuration inside a take."})
     cfg = _fam._check_name(req.config, "configuration") if req.config else str(t.get("config") or "")
     if t.get("scope") != "die" and cfg != str(t.get("config")):
@@ -413,8 +672,8 @@ def take_rename(take_id: str, req: RenameRequest, _w: dict = Depends(_fam.requir
 @router.delete("/take/{take_id}/rename")
 def take_rename_clear(take_id: str, _w: dict = Depends(_fam.require_catalog_write)):
     """Withdraw the asked rename (the approval of the old change list falls with it)."""
-    t = _active_take(take_id)
-    if t.get("holder") != _fam._who_ident(_w):
+    t = _open_take(take_id)
+    if not _acts_for(t, _w):
         raise HTTPException(403, detail={"code": "not_holder", "message": "Only the holder withdraws a rename."})
     _tk.update(take_id, rename=None, approval=None)
     return {"rename": None}
@@ -423,10 +682,10 @@ def take_rename_clear(take_id: str, _w: dict = Depends(_fam.require_catalog_writ
 @router.post("/take/{take_id}/discard")
 def discard_take(take_id: str, _w: dict = Depends(_fam.require_catalog_write)):
     """Throw the working copy away (the holder, or an administrator): removes ``takes/<id>/`` only - the catalogue was never touched."""
-    t = _active_take(take_id)
+    t = _open_take(take_id)
     ch = len(_tk.layer_changes(take_id))
     try:
-        _tk.release(take_id, _fam._who_ident(_w), bool(_w.get("is_admin")), "discard")
+        _tk.release(take_id, _fam._who_ident(_w), bool(_w.get("is_admin")) or _acts_for(t, _w), "discard")
     except _tk.TakeError as e:
         raise _refuse(e)
     _tk.discard_layer(take_id)

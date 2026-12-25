@@ -130,10 +130,12 @@ def test_the_registry_survives_a_restart_and_a_take_changes_no_catalogue_file(di
     t = _take(ME)
     assert _bytes(dies) == before                                  # takes.json only
     assert json.loads(registry.read_text(encoding="utf-8"))["active"][0]["id"] == t["id"]
-    import importlib
-    importlib.reload(takes)                                        # a new process reads the same file
-    takes.path = lambda: registry
-    assert takes.covering(DIE, CFG)["holder"] == "agent1@example.com"
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("takes_of_a_new_process", takes.__file__)      # a new process reads the same file
+    fresh = importlib.util.module_from_spec(spec)                  # not a reload: that would give the modules of this one two TakeError classes
+    spec.loader.exec_module(fresh)
+    fresh.path = lambda: registry
+    assert fresh.covering(DIE, CFG)["holder"] == "agent1@example.com"
 
 
 def _route(**kw):

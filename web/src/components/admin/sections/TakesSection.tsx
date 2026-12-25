@@ -1,7 +1,7 @@
 // Admin · Motor takes - who holds which catalogue motor, since when and what for (release is one click, audited), the switch that says whose
 // saves need a take (agents only / everybody), the approver accounts and the per-account limit (owner 2026-11-30).
 import React, { useCallback, useEffect, useState } from 'react';
-import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, Paper, Select, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from '@mui/material';
+import { Alert, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, Paper, Select, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import HelpTip from '../../common/HelpTip';
 import TakeReportView from '../../common/TakeReportView';
@@ -10,9 +10,9 @@ import { approveTake, canApproveTake, fetchTakeReport, type TakeReport } from '.
 const API = (import.meta.env.VITE_API_URL ?? 'http://localhost:8001') as string;
 const PANEL = { bgcolor: 'var(--panel-2)', border: '1px solid var(--line-soft)', borderRadius: 1.5, p: 2 } as const;
 
-interface TakeRow { id: string; die: string; config: string; scope: string; holder: string; label?: string; purpose?: string; taken_at: string; age_hours?: number; idle_reminder?: boolean; approval?: { by: string; at: string } }
+interface TakeRow { id: string; die: string; config: string; scope: string; holder: string; label?: string; purpose?: string; taken_at: string; age_hours?: number; idle_reminder?: boolean; status?: string; parked_at?: string; approval?: { by: string; at: string } }
 interface TakesView {
-  takes: TakeRow[]; can_manage: boolean; me: string;
+  takes: TakeRow[]; parked?: TakeRow[]; can_manage: boolean; me: string;
   settings?: { enforce: string; approvers: string[] | null }; limits?: Record<string, number>; default_limit?: number;
 }
 
@@ -75,20 +75,23 @@ const TakesSection: React.FC = () => {
             <TableCell />
           </TableRow></TableHead>
           <TableBody>
-            {(view?.takes ?? []).map((k) => (
+            {[...(view?.takes ?? []), ...(view?.parked ?? [])].map((k) => (
               <TableRow key={k.id} data-testid="take-row">
                 <TableCell>{k.die} / {k.scope === 'die' ? t('takes.wholeMotor', { defaultValue: 'whole motor' }) : k.config}</TableCell>
-                <TableCell>{k.holder}{k.label ? ` · ${k.label}` : ''}</TableCell>
+                <TableCell>{k.status === 'parked' ? (
+                  <><Chip size="small" variant="outlined" data-testid="take-row-parked" label={t('takes.parked', { defaultValue: 'Parked' })} sx={{ mr: 1 }} />{k.label || k.holder}
+                    <HelpTip title={t('takes.parkedTip', { defaultValue: 'Kept with everything computed in it, on no account. It can be approved and saved as it is; a session resumes it on any free account.' })} /></>
+                ) : <>{k.holder}{k.label ? ` · ${k.label}` : ''}</>}</TableCell>
                 <TableCell>{k.purpose || '—'}</TableCell>
-                <TableCell sx={k.idle_reminder ? { color: '#fbbf24' } : undefined}>{k.taken_at.replace('T', ' ').replace('Z', '')}{k.age_hours != null ? ` · ${k.age_hours} h` : ''}</TableCell>
+                <TableCell sx={k.idle_reminder ? { color: '#fbbf24' } : undefined}>{(k.parked_at && k.status === 'parked' ? k.parked_at : k.taken_at).replace('T', ' ').replace('Z', '')}{k.status !== 'parked' && k.age_hours != null ? ` · ${k.age_hours} h` : ''}</TableCell>
                 <TableCell>
                   {k.approval && <Typography component="span" data-testid="take-row-approved" sx={{ fontSize: 12, mr: 1 }}>{tc('take.approvedBy', { defaultValue: 'approved by {who}, {at}', who: k.approval.by, at: k.approval.at.replace('T', ' ').replace('Z', '') })}</Typography>}
                   {manage && <Button size="small" data-testid="take-report-btn" onClick={() => void showReport(k)}>{tc('take.report', { defaultValue: 'Report' })}</Button>}
-                  <Button size="small" onClick={() => { if (window.confirm(t('takes.releaseConfirm', { defaultValue: 'Release the take of {holder}? Their working copy of {motor} is dropped; the catalogue is not changed.', holder: k.holder, motor: `${k.die} / ${k.config}` }))) void act(() => send('DELETE', `/api/take/${encodeURIComponent(k.id)}`)); }}>{t('takes.release', { defaultValue: 'Release' })}</Button>
+                  <Button size="small" onClick={() => { if (window.confirm(t('takes.releaseConfirm', { defaultValue: 'Release the take of {holder}? Their working copy of {motor} is dropped; the catalogue is not changed.', holder: k.holder || k.label || '?', motor: `${k.die} / ${k.config}` }))) void act(() => send('DELETE', `/api/take/${encodeURIComponent(k.id)}`)); }}>{t('takes.release', { defaultValue: 'Release' })}</Button>
                 </TableCell>
               </TableRow>
             ))}
-            {view && view.takes.length === 0 && <TableRow><TableCell colSpan={5}>{t('takes.none', { defaultValue: 'No motor is taken.' })}</TableCell></TableRow>}
+            {view && view.takes.length === 0 && !view.parked?.length && <TableRow><TableCell colSpan={5}>{t('takes.none', { defaultValue: 'No motor is taken.' })}</TableCell></TableRow>}
           </TableBody>
         </Table>
       </Paper>

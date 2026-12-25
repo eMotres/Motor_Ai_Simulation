@@ -45,7 +45,17 @@ export function takeHeaderFor(_method: string, storage: TakeStorage | null = def
 }
 
 /** A take as GET /api/takes lists it (what the held-motor wording needs). */
-export interface HeldTake { id: string; die: string; config: string; scope?: string; holder: string; label?: string | null; purpose?: string | null; taken_at?: string | null }
+export interface HeldTake { id: string; die: string; config: string; scope?: string; holder: string; label?: string | null; purpose?: string | null; taken_at?: string | null; status?: string; parked_at?: string | null }
+
+/** Parked work: kept with its take id, on no account, until a session resumes it (owner 2026-12-25). */
+export const isParked = (t: Pick<HeldTake, 'status'>): boolean => t.status === 'parked';
+
+/** Every take GET /api/takes lists, the open ones first: a motor that is held now says so before the work somebody parked on it. */
+export function listedTakes(view: unknown): HeldTake[] | null {
+  const v = view as { takes?: unknown; parked?: unknown } | null;
+  if (!v || !Array.isArray(v.takes)) return null;
+  return [...v.takes, ...(Array.isArray(v.parked) ? v.parked : [])] as HeldTake[];
+}
 
 /** Who holds it, in words: "label (holder)" or the holder alone. */
 export function heldWho(t: Pick<HeldTake, 'holder' | 'label'>): string {
@@ -87,10 +97,10 @@ export function refusalMessage(body: unknown, fallback: string): string {
 const API = ((import.meta as unknown as { env?: Record<string, string> }).env?.VITE_API_URL ?? 'http://localhost:8001') as string;
 
 /** POST /api/take - the server loads the motor into this workspace (unless it already holds THIS motor with edits, which it keeps).  Remembers the take. */
-export async function takeMotor(die: string, config: string, purpose: string, replace = false): Promise<StoredTake> {
+export async function takeMotor(die: string, config: string, purpose: string, replace = false, overParked = false): Promise<StoredTake> {
   const r = await fetch(`${API}/api/take`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ die, config, purpose, label: 'editor', scope: 'config', replace }),
+    body: JSON.stringify({ die, config, purpose, label: 'editor', scope: 'config', replace, over_parked: overParked }),
   });
   const body = await r.json().catch(() => ({}));
   if (!r.ok) {

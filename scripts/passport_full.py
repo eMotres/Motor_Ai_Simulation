@@ -582,7 +582,8 @@ def task_mech(work: Path, a) -> None:
                              torque_nm=T_rated, rotor_temp_c=Tm, sleeve_temp_c=Tm,
                              magnet_temp_c=Tm, rotor_core_temp_c=Tm, shaft_temp_c=Tm,
                              symmetry="full", target_sf=1.0, max_factor=20.0,
-                             max_solves=12, geo=geo, fresh=True)
+                             max_solves=12, pull="none", pull_duty=None,
+                             pull_mpa=None, pull_b_gap_t=None, geo=geo, fresh=True)
         out["limit_speed"] = r
     except Exception as e:                # noqa: BLE001
         out["limit_speed_error"] = "%s: %s" % (type(e).__name__, getattr(e, "detail", e))

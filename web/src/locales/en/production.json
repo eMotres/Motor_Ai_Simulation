@@ -649,6 +649,7 @@
       "at_risk": "At risk",
       "confirmed": "Confirmed",
       "ordered": "Ordered",
+      "partly_ordered": "Partly ordered",
       "to_order": "To order",
       "not_ordered": "Not ordered"
     },
@@ -659,6 +660,7 @@
       "at_risk": "At risk",
       "confirmed": "Confirmed",
       "ordered": "Ordered",
+      "partly_ordered": "Partly ordered",
       "to_order": "To order",
       "not_ordered": "Not ordered"
     },
@@ -696,6 +698,9 @@
     "notReadyForAssembly": "Not ready for assembly",
     "warningsTitle": "Assembly schedule warnings",
     "receivedShort": "Received {received}/{needed}",
+    "covered": "Ordered",
+    "shopOrder": "Shop order",
+    "pieces": "{n} / {needed}",
     "receiptsCount": "{count, plural, one {# receipt} other {# receipts}}"
   },
   "timeline": {

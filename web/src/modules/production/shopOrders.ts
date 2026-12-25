@@ -1,6 +1,8 @@
 // Shop orders (Orders design PR 2): purchases on an outside shop, recorded to match the ERP.  The server (production/shop_orders.py) is the
 // rule; this file only helps the form: an empty line, the total to the cent (integer cents, like the server's Decimal), the draft check.
 
+import type { TFunction } from 'i18next';
+
 export interface ShopAllocation { die: string; config: string; part_id?: string; qty: number | string }
 export interface ShopLine { line_id?: string; code: string; mpn: string; description: string; part_id: string; qty: number | string; unit_price?: number | string;
   /** the shop's own extended price when it differs from qty x unit (discount tiers); empty = qty x unit */
@@ -20,6 +22,14 @@ export interface ShopOrder {
 export const SHOP_STATES = ['ordered', 'shipped', 'partly_received', 'received', 'cancelled'] as const;
 export const SHOP_CURRENCIES = ['EUR', 'USD', 'CNY', 'GBP', 'JPY', 'CHF', 'RUB'] as const;
 export const isShopOrderId = (id: string | null | undefined): boolean => /^shp_/.test(String(id ?? ''));
+
+/** One shop order of a part, in words: number, shop, state, pieces, the day it was received or ordered. */
+export const shopOrderText = (t: TFunction<'production', undefined>, o: { number?: string; shop?: string; status: string; ordered_on: string | null; received_on: string | null; qty: number }): string =>
+  [o.number, o.shop, t(`shopOrders.status.${o.status}`, o.status), `${t('shopOrders.qty')} ${o.qty}`, (o.status === 'received' && o.received_on) || o.ordered_on].filter(Boolean).join(' · ');
+
+/** The line with its BOM part changed: the pieces allocated to this production follow, so its Procurement counts them for the new part. */
+export const withPart = (l: ShopLine, part_id: string, here: { die: string; config: string }): Partial<ShopLine> => ({
+  part_id, ...(l.allocations ? { allocations: l.allocations.map((a) => (a.die === here.die && a.config === here.config ? { ...a, part_id } : a)) } : {}) });
 
 export const emptyLine = (): ShopLine => ({ code: '', mpn: '', description: '', part_id: '', qty: 1, unit_price: '' });
 

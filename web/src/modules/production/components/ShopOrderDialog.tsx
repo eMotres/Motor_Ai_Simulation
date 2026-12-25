@@ -10,7 +10,7 @@ import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import { useTranslation } from 'react-i18next';
 import HelpTip from '../../../components/common/HelpTip';
 import { productionApi } from '../api';
-import { allocationOk, draftProblems, draftTotal, emptyLine, landedByTarget, lineCents, SHOP_CURRENCIES, SHOP_STATES, type ShopFee, type ShopLine, type ShopOrder } from '../shopOrders';
+import { allocationOk, draftProblems, draftTotal, emptyLine, landedByTarget, lineCents, SHOP_CURRENCIES, SHOP_STATES, withPart, type ShopFee, type ShopLine, type ShopOrder } from '../shopOrders';
 import { eurText, rateText, toEur } from '../eurView';
 import { useEurRates } from '../useEurRates';
 import type { Part, ProdCtx } from '../types';
@@ -99,7 +99,7 @@ const ShopOrderEditor: React.FC<{ ctx: ProdCtx; parts: Part[]; order: ShopOrder 
                     <TableCell><TextField variant="standard" value={l.mpn} disabled={!edit} onChange={(e) => setLine(i, { mpn: e.target.value })} /></TableCell>
                     <TableCell sx={{ minWidth: 200 }}><TextField variant="standard" fullWidth value={l.description} disabled={!edit} onChange={(e) => setLine(i, { description: e.target.value })} /></TableCell>
                     <TableCell sx={{ minWidth: 150 }}>
-                      <TextField variant="standard" select fullWidth value={l.part_id} disabled={!edit} onChange={(e) => setLine(i, { part_id: e.target.value })}>
+                      <TextField variant="standard" select fullWidth value={l.part_id} disabled={!edit} onChange={(e) => setLine(i, withPart(l, e.target.value, ctx))}>
                         <MenuItem value="">{t('shopOrders.noPart')}</MenuItem>
                         {parts.map((p) => <MenuItem key={p.id} value={p.id}>{p.name.en || p.name.zh || p.id}</MenuItem>)}
                       </TextField>

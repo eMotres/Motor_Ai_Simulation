@@ -290,6 +290,35 @@ def allocated_to(die: str, config: str) -> List[Dict[str, Any]]:
     return out
 
 
+def covering(die: str, config: str) -> Dict[str, List[Dict[str, Any]]]:
+    """``{part_id: [{number, shop, status, ordered_on, received_on, qty}]}``: the shop orders that bought a part of
+    ``die/config``, one entry per order, oldest first.  No money.  Pieces for stock or for another production are not in it, a cancelled order
+    counts nothing."""
+    out: Dict[str, Dict[str, Dict[str, Any]]] = {}
+    own = store.path_for(die, config) / FILE
+    for f in _shop_files():
+        home = f == own
+        for o in (store._read_json(f, default={}) or {}).get("orders", []) or []:
+            if not isinstance(o, dict) or o.get("status") == "cancelled":
+                continue
+            for ln in o.get("lines") or []:
+                allocs = ln.get("allocations")
+                if allocs is None:                          # a line stored before allocations: all of it to its production
+                    allocs = [{"die": die, "config": config, "qty": ln.get("qty")}] if home else []
+                for a in allocs:
+                    if a.get("die") != die or a.get("config") != config:
+                        continue
+                    # the BOM part chosen on the line after its pieces were allocated: the line names it
+                    pid = str(a.get("part_id") or (ln.get("part_id") if home else "") or "")
+                    if not pid:
+                        continue
+                    e = out.setdefault(pid, {}).setdefault(str(o.get("id")), {
+                        "number": o.get("number"), "shop": o.get("shop"), "status": o.get("status"), "ordered_on": o.get("ordered_on"),
+                        "received_on": o.get("received_on"), "qty": 0})
+                    e["qty"] += int(a.get("qty") or 0)
+    return {pid: sorted(es.values(), key=lambda e: (str(e["ordered_on"] or ""), str(e["number"] or ""))) for pid, es in out.items()}
+
+
 def _shop_files():
     root = store.production_root()
     return sorted(root.glob(f"*/*/{FILE}")) if root.is_dir() else []

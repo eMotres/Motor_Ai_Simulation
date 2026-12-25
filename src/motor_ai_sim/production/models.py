@@ -1580,6 +1580,51 @@ def enrich_procurement_row(
     }
 
 
+#: the keys of a shop order on a procurement row that only a reader of the orders gets
+SHOP_READER_KEYS = ("number", "shop")
+
+
+def join_shop_orders(row: dict, bought: list[dict], placed_qty: float = 0.0, bom_need: float = 0.0, readable: bool = False) -> dict:
+    """An enriched procurement row with the shop orders that bought its part (``shop_orders.covering``); a new row, nothing is stored.
+
+    ``placed_qty``: the pieces in placed orders of the BOM.  Those are other goods, so they add to the shop's; an order date or receipts typed by
+    hand may describe the same purchase, so the larger of the two counts, never the sum.  ``ordered_on`` stays the row's own field (the
+    part card saves it back); the shop's day is ``shop.ordered_on``."""
+    if not bought:
+        return row
+    out = dict(row)
+    need = float(row.get("qty_needed") or 0)
+    if placed_qty > 0:                                               # the order wrote its own quantity into the row: the BOM may need more
+        need = max(need, float(bom_need or 0))
+    own_ordered = placed_qty if placed_qty > 0 else (need if row.get("ordered_on") else 0.0)
+    own_received = float(row.get("received_qty") or 0)
+    shop_qty = float(sum(b["qty"] for b in bought))
+    shop_received = float(sum(b["qty"] for b in bought if b.get("status") == "received"))
+    both = (lambda a, b: a + b) if placed_qty > 0 else max
+    covered, received = both(own_ordered, shop_qty), both(own_received, shop_received)
+
+    full = received > 0 and received >= need
+    if full:
+        status = "received"
+    elif received > 0 or any(b.get("status") == "partly_received" for b in bought):
+        status = "partial"
+    elif row.get("status") in ("to_order", "not_ordered"):
+        status = "ordered" if covered >= need else "partly_ordered"
+    else:
+        status = row.get("status")
+    days = [b["received_on"] for b in bought if b.get("status") == "received" and b.get("received_on")]
+    own_days = [str(r.get("date")) for r in row.get("receipts") or [] if r.get("date")]
+    out.update(status=status, qty_needed=need, received_qty=received,
+               received_on=(row.get("received_on") or (max(days + own_days) if days else None)) if full else None,
+               is_late=bool(row.get("is_late")) and not full, is_at_risk=bool(row.get("is_at_risk")) and not full,
+               is_to_order=bool(row.get("is_to_order")) and covered < need)
+    ordered = [b["ordered_on"] for b in bought if b.get("ordered_on")]
+    out["shop"] = {"qty": shop_qty, "received_qty": shop_received, "covered_qty": covered, "covered": covered >= need,
+                   "ordered_on": min(ordered) if ordered else None,
+                   "orders": [{k: v for k, v in b.items() if readable or k not in SHOP_READER_KEYS} for b in bought]}
+    return out
+
+
 def compute_readiness_summary(rows: list[dict], assembly_planned_start: Optional[str] = None) -> dict:
     parts_total_count = len(rows)
     parts_received_count = sum(1 for r in rows if r.get("status") == "received")
@@ -1919,7 +1964,7 @@ def derive_ordering_phase(
     phases: list[dict], procurement_rows: list[dict], ready_for_assembly: bool
 ) -> list[dict]:
     """Derive Ordering phase actual dates and status from procurement rows if not explicitly set."""
-    ordered_dates = [r.get("ordered_on") for r in procurement_rows if r.get("ordered_on")]
+    ordered_dates = [d for r in procurement_rows for d in (r.get("ordered_on"), (r.get("shop") or {}).get("ordered_on")) if d]
     received_dates = [r.get("received_on") for r in procurement_rows if r.get("received_on")]
 
     for p in phases:
@@ -1948,7 +1993,7 @@ def update_auto_milestones(
         rule = m.get("rule")
         done = bool(m.get("done", False))
         if rule == "all_pos_placed":
-            if procurement_rows and all(bool(r.get("ordered_on")) for r in procurement_rows):
+            if procurement_rows and all(bool(r.get("ordered_on")) or bool((r.get("shop") or {}).get("covered")) for r in procurement_rows):
                 done = True
         elif rule == "all_parts_received":
             if ready_for_assembly:

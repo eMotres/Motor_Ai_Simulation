@@ -165,6 +165,7 @@ export type ProcurementStatus =
   | 'at_risk'
   | 'confirmed'
   | 'ordered'
+  | 'partly_ordered'
   | 'to_order'
   | 'not_ordered';
 
@@ -176,6 +177,16 @@ export interface Receipt {
   rejected: number;
   inspector: string;
   note: string;
+}
+
+/** The shop orders that bought a part, joined on reading; number and shop only for who reads the orders. */
+export interface ProcurementShop {
+  qty: number;
+  received_qty: number;
+  covered_qty: number;
+  covered: boolean;
+  ordered_on: string | null;
+  orders: Array<{ number?: string; shop?: string; status: string; ordered_on: string | null; received_on: string | null; qty: number }>;
 }
 
 export interface ProcurementLine {
@@ -201,6 +212,7 @@ export interface ProcurementLine {
   is_late?: boolean;
   is_at_risk?: boolean;
   is_to_order?: boolean;
+  shop?: ProcurementShop;
   has_quality_issue?: boolean;
   note: string | null;
   updated_by?: string;

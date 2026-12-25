@@ -271,8 +271,21 @@ def _list_designation(rec: dict) -> str:
 
 # ── procurement & project schedule helpers ───────────────────────────────────
 
+def _placed_quantities(die: str, config: str, list_name: str) -> Dict[str, int]:
+    """``{part_id: pieces}`` in the placed orders (ordered / paid) of one list."""
+    from motor_ai_sim.production import order, order_bom
+    out: Dict[str, int] = {}
+    for o in order.list_orders(die, config):
+        if o.get("status") in order_bom.PLACED and (o.get("list") or "") == (list_name or ""):
+            for ln in o.get("lines") or []:
+                out[str(ln.get("part_id"))] = out.get(str(ln.get("part_id")), 0) + int(ln.get("qty") or 0)
+    return out
+
+
 def _get_procurement_data(die: str, config: str, production: dict, today: Optional[str] = None,
-                          list_name: str = "") -> tuple[list[dict], dict]:
+                          list_name: str = "", orders_readable: bool = False) -> tuple[list[dict], dict]:
+    """The procurement rows of a list and their summary.  Shop orders are joined for reading only, never stored in ``procurement.json``;
+    ``orders_readable``: the caller reads the orders, so the rows carry the shop orders' numbers and shops."""
     bom = store.load_file(die, config, _bom_file(list_name))
     bom_rows = bom.get("rows", [])
     parts_data = store.load_file(die, config, "parts.json")
@@ -303,6 +316,10 @@ def _get_procurement_data(die: str, config: str, production: dict, today: Option
             if pid and pid not in target_part_ids:
                 target_part_ids.append(pid)
 
+    from motor_ai_sim.production import shop_orders
+    bought = shop_orders.covering(die, config)
+    placed = _placed_quantities(die, config, list_name) if bought else {}
+
     enriched_rows = []
     for pid in target_part_ids:
         bom_row = next((br for br in bom_rows if br.get("part_id") == pid), None)
@@ -316,6 +333,9 @@ def _get_procurement_data(die: str, config: str, production: dict, today: Option
             default_need_by=assembly_planned_start,
             today=today,
         )
+        if pid in bought:
+            bom_need = models.enrich_procurement_row({"part_id": pid}, bom_row=bom_row, part=part, order_quantity=order_qty)["qty_needed"]
+            enriched = models.join_shop_orders(enriched, bought[pid], placed.get(pid, 0), bom_need, readable=orders_readable)
         enriched_rows.append(enriched)
 
     # tooling and set-up are lines of the order, not parts the assembly waits for: they stay in the rows, not in the counts
@@ -1357,7 +1377,8 @@ async def save_assembly_cost(request: Request, die: str, config: str):
 @router.get("/{die}/{config}/procurement")
 def get_procurement(request: Request, die: str, config: str, today: Optional[str] = None):
     user, production = require_member_with_full_view(request, die, config)
-    rows, summary = _get_procurement_data(die, config, production, today=today, list_name=_list_name(request))
+    rows, summary = _get_procurement_data(die, config, production, today=today, list_name=_list_name(request),
+                                          orders_readable=access.can_read_orders(user, production))
     return {"rows": rows, "summary": summary}
 
 

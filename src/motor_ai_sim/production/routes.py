@@ -24,7 +24,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response, StreamingResponse
 
-from motor_ai_sim import auth, json_store, model3d, users
+from motor_ai_sim import auth, file_retention, json_store, model3d, users
 from motor_ai_sim.production import bom_xlsx, categories, costs_write, store, models, access, unread, project_link, revision_alert, remarks, superseded_links, spec_config
 from motor_ai_sim.production import scope
 from motor_ai_sim.production.access import (
@@ -2129,6 +2129,7 @@ async def archive_document(request: Request, die: str, config: str, doc_id: str)
             if doc.get("kind") == "invoice" and not access.can_edit_costs(user, production):
                 raise HTTPException(status_code=403, detail={"code": "order_right_required", "message": "An invoice is archived by those who may read it."})
             if restore:
+                file_retention.refuse_restore(doc)
                 for k in ("archived", "archived_at", "archived_by", "archive_reason"):
                     doc.pop(k, None)
             else:
@@ -2300,6 +2301,9 @@ def _authorized_file(request: Request, die: str, config: str, file_id: str):
         raise HTTPException(status_code=404, detail="File not found")
     path = store.read_uploaded_file(die, config, file_id)
     if path is None:
+        for d in (store.load_file(die, config, "documents.json") or {}).get("documents", []):
+            if isinstance(d, dict) and d.get("file_id") == file_id:
+                file_retention.refuse_removed(d)            # an old version removed by the retention rule: said plainly, not "not found"
         raise HTTPException(status_code=404, detail="File not found")
     return user, production, path
 

@@ -5,6 +5,7 @@ os.environ["AUTH_ENFORCE"] = "0"
 for _k in ("ADMIN_EMAILS", "MOTRES_ADMIN_EMAILS"):
     os.environ.pop(_k, None)
 
+import pytest
 from fastapi.testclient import TestClient
 
 from motor_ai_sim.api import app
@@ -14,6 +15,15 @@ client = TestClient(app)
 REQ = dict(num_wires_per_slot=2, wire_split=3, wire_width=0.2, wire_height=0.8, wire_spacing_x=0.025, wire_spacing_y=0.05,
            wire_parallel=1, wire_omit=1, wire_bore_margin=0.042, k_end_by_turns=1, magnet_flat=1, magnet_pocket_clearance=0.025,
            rotor_house_height=0.258, allow_die_transition=False)
+
+
+@pytest.fixture(autouse=True)
+def _caps_lifted(monkeypatch):
+    """The request is that of a 12 mm motor: strips of 0.2 mm and a 0.258 mm rotor wall lie below the form's own limits
+    (motor_config.yaml ``geometry_schema``: wire_width from 1 mm, rotor_house_height from 0.5 mm, enforced at the PUT since
+    f7a4fe88e, 2026-07-30).  The caps are lifted the documented way (GEO_UNBOUNDED=1, like test_topology_admissible.py), so
+    that the refusals below come from the wire grid and not from the slider range."""
+    monkeypatch.setenv("GEO_UNBOUNDED", "1")
 
 
 def _put(**ov):

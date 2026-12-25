@@ -206,6 +206,12 @@ NOT_PER_FRAME = {
     "_acc_lams",      # λ measured by each single-mode jump
     "_acc_lam_state", # λ read at each slow-mode check
     "_acc_jumps",     # one record per jump (goes into the result as a log)
+    "_eec_lam",       # λ measured by each DC-error correction (98002a37e): like
+                      # `_acc_lams`, one per correction of the eddy warm-up
+    # the magnetic pull's air field (383376dea): recorded ONLY from the first
+    # frame of the reported window on, so there is no settling prefix to trim —
+    # test_the_magnetic_pull_records_no_settling_frame holds that gate
+    "_pull_fr_bx", "_pull_fr_by", "_pull_fr_ang", "_pull_fr_t",
 }
 
 
@@ -234,6 +240,42 @@ def test_every_per_frame_series_is_in_the_settle_trim_tuple():
         "a reason): %s" % sorted(missing))
     unknown = NOT_PER_FRAME - appended
     assert not unknown, "NOT_PER_FRAME names nothing the loop appends: %s" % sorted(unknown)
+
+
+def test_the_magnetic_pull_records_no_settling_frame():
+    """The pull's series are exempt from the trim BECAUSE of their own gate:
+    every append (and the max |B|^2 over the solved frames) sits under
+    ``if k >= _pf_k0`` with ``_pf_k0 = int(_vskip) + int(_dmskip)``, the first
+    frame of the reported window.  Trimming them as well would cut the window
+    itself; dropping the gate would put the settling field into the pull.  The
+    run-time counterpart (a run WITH a settling period) is
+    test_mechanical_magnetic_pull.py::
+    test_h_f1_the_stored_frames_are_the_reported_window_after_a_settling_period."""
+    tree = ast.parse(SOLVER.read_text(encoding="utf-8"))
+    loop = next(n for n in ast.walk(tree)
+                if isinstance(n, ast.While) and "_fseq" in ast.dump(n.test))
+    first = [ast.unparse(n.value) for n in ast.walk(loop) if isinstance(n, ast.Assign)
+             and any(isinstance(t, ast.Name) and t.id == "_pf_k0" for t in n.targets)]
+    assert first == ["int(_vskip) + int(_dmskip)"]
+    gates = [n for n in ast.walk(loop)
+             if isinstance(n, ast.If) and ast.unparse(n.test) == "k >= _pf_k0"]
+    assert len(gates) == 1
+
+    def writes(node):
+        out = []
+        for n in ast.walk(node):
+            if (isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+                    and n.func.attr == "append"
+                    and ast.unparse(n.func.value).startswith("_pull_fr_")):
+                out.append(ast.unparse(n.func.value))
+            elif isinstance(n, ast.Assign) and any(
+                    isinstance(t, ast.Name) and t.id == "_pull_fr_b2max"
+                    for t in n.targets):
+                out.append("_pull_fr_b2max")
+        return sorted(out)
+    assert writes(gates[0]) == sorted(["_pull_fr_bx", "_pull_fr_by", "_pull_fr_ang",
+                                       "_pull_fr_t", "_pull_fr_b2max"])
+    assert writes(loop) == writes(gates[0]), "a pull series is written outside the gate"
 
 
 def test_sleeve_loss_and_gap_field_are_settle_trimmed():

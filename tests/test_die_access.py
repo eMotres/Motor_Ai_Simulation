@@ -105,15 +105,25 @@ def test_public_is_visible_to_every_signed_in_account(env):
     assert r.json()["can_write"] is False
 
 
-def test_public_die_is_visible_to_mcp_tools(env):
+def test_public_die_is_visible_to_mcp_tools(env, monkeypatch):
+    from motor_ai_sim import passport_store
     from motor_ai_sim.agent_keys import Principal
     from motor_ai_sim.mcp_tools import list_machines
-    _set_access(env, "public")
     # OTHER_CLIENT has no grant of their own — only the die's public flag.
     p = Principal(email=OTHER_CLIENT, credential_id="k", scopes=("read",))
-    out = list_machines(p)
-    names = {m.get("die") for m in out.get("machines", [])}
-    assert env["die"] in names
+
+    def names():
+        return {m.get("die") for m in list_machines(p).get("machines", [])}
+    # a machine without a catalogue card is shown to no agent, public or not (d1dff100c, 2026-10-19); the repository's dies have
+    # none in a clean checkout
+    monkeypatch.setattr(passport_store, "card_index", lambda: {})
+    _set_access(env, "public")
+    assert env["die"] not in names()
+    monkeypatch.setattr(passport_store, "card_index", lambda: {
+        env["die"]: {f.stem: "2026-10-19" for f in (_REAL_DIES / env["die"]).glob("*.yaml") if f.name != "die.yaml"}})
+    assert env["die"] in names()
+    _set_access(env, "private")
+    assert env["die"] not in names()
 
 
 def test_revoking_public_hides_it_again(env):

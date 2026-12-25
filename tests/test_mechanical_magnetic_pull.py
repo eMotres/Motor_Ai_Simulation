@@ -1169,6 +1169,43 @@ def test_h_f1_the_solver_stores_the_settled_frames(monkeypatch):
     assert float(np.abs(pf["bx"][0] - pf["bx"][-1]).max()) > 1e-3
 
 
+def test_h_f1_the_stored_frames_are_the_reported_window_after_a_settling_period():
+    """A run WITH a settling period (demagnetisation without the coupled eddy
+    solve marches one whole extra electrical period first and drops it): the
+    pull's record holds the frames of the REPORTED window only, one per
+    reported torque sample, starting at time 0 of that window.  Its series are
+    not in the solver's trim tuple; the gate at the append is what keeps the
+    settling field out."""
+    from motor_ai_sim.material_context import set_request_materials
+    from motor_ai_sim.simulation.fem_solver_2d import fem_transient_sliding_band
+    from tests.test_physics_regression import (CONNECTION, GEO_30MM, OVERRIDE,
+                                               RPM)
+    set_request_materials(OVERRIDE)
+    try:
+        d = fem_transient_sliding_band(
+            geo_override=dict(GEO_30MM), n_steps_per_period=4, n_periods=1.0,
+            mesh_size_mm=1.4, min_size_mm=0.35, gap_layers=1.0, n_sectors=2,
+            structured_gap=True, iron_template=True, geo_mesh=True,
+            daxis_deg=60.0, coil_temp_c=120.0, element_order=2, demag=True,
+            eddy=False, rotor_eddy=False, I_phase_rms=60.0, gamma_deg=0.0,
+            rpm=RPM, connection=CONNECTION, return_field=True)
+    finally:
+        set_request_materials(None)
+    trims = d["P2_transient_sample_history"]["retained_window"]["trim_operations"]
+    assert [(t["kind"], t["requested_frames"]) for t in trims] == [("demag_settling", 4)]
+    pf = d["field"]["pull_frames"]
+    assert len(d["T_em_Nm"]) == 4 == pf["n_window"] == pf["bx"].shape[0]
+    step = 360.0 / 28
+    ang = np.asarray(pf["rotor_angle_deg"], float)
+    np.testing.assert_allclose(np.diff(ang), step, atol=1e-3)
+    # the window starts one whole electrical period (4 steps) into the march
+    np.testing.assert_allclose(ang[0], 4 * step, atol=1e-3)
+    assert pf["time_s"][0] == 0.0
+    # the last stored frame is the stored instant, element for element
+    np.testing.assert_allclose(pf["bx"][-1], np.asarray(d["field"]["Bx"])[pf["elem"]],
+                               rtol=1e-5, atol=1e-6)
+
+
 # -- F2 ----------------------------------------------------------------------
 
 def _outer_rotor_polys(n=4, half_deg=15.0):

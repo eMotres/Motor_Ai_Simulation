@@ -118,9 +118,9 @@ def test_a_project_without_its_own_agreement_sends_the_template_by_its_version(c
     assert client.get("/api/projects/proj1/contract/template/agreement/download?version=v9", headers=hdr("t-owner")).status_code == 404
 
 
-def test_the_template_has_the_section_visibility(client, monkeypatch):
-    from motor_ai_sim.development import access
-    monkeypatch.delattr(access, "sees_prices", raising=False)
+def test_the_template_has_the_section_visibility(client):
+    # the central rule itself, ``access.sees_prices``: this test used to delete it, to try the section's own fallback of the
+    # time before that rule existed; the fallback went with 63f153ce2 (2026-11-23)
     put_template(client)
     url = "/api/projects/proj1/contract/template/agreement/download"
     assert client.get(url, headers=hdr("t-owner")).status_code == 200

@@ -11,8 +11,16 @@ from motor_ai_sim.simulation.geo_mesh import _build_pslg, _triangulate, set_cdt_
 from motor_ai_sim.simulation.geo_mesh_gmsh import _EQ
 
 
-def _spoke_pslg(angle_deg: float):
-    outer = [(-10, -10), (10, -10), (10, 10), (-10, 10), (-10, -10)]
+def _spoke_pslg(angle_deg: float, outline_step_mm: float):
+    """Two spoke magnets in a 20 mm square.  The square's outline comes DIVIDED at the mesh size, as every section of the
+    program does (slip ring, bore and outer circle): a segment of the domain boundary is frozen, the meshers take it as it
+    is.  It used to be four undivided 20 mm sides, beside elements of 0.8 mm; netgen 6.2.2607 refuses that ("left face 0
+    incompletely meshed") in the server image, and did so on the day this test was written (e64d0753b)."""
+    n = math.ceil(20.0 / outline_step_mm)
+    side = [-10.0 + 20.0 * i / n for i in range(n)]
+    outer = ([(x, -10.0) for x in side] + [(10.0, y) for y in side]
+             + [(-x, 10.0) for x in side] + [(-10.0, -y) for y in side])
+    outer.append(outer[0])
     magnets = [
         [(1, -3), (2, -3), (2, 3), (1, 3), (1, -3)],
         [(-2, -3), (-1, -3), (-1, 3), (-2, 3), (-2, -3)],
@@ -34,7 +42,7 @@ def _spoke_pslg(angle_deg: float):
 
 
 def _mesh_flanks(mesh_size_mm: float, angle_deg: float, backend: str):
-    vertices, segments, regions, rot = _spoke_pslg(angle_deg)
+    vertices, segments, regions, rot = _spoke_pslg(angle_deg, mesh_size_mm)
     area = _EQ * mesh_size_mm**2
     regions[:, 3] = area
     set_cdt_backend(backend)

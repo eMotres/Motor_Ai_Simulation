@@ -1375,17 +1375,19 @@ def _draw_gap_callout(ax, geo: Dict[str, Any], regions: Dict[str, Any], drawn: s
 
     up_mid = _mid(magnet_top_r, rotor_span[1], a_up)
     sl_mid = _mid(rotor_span[1], sleeve_or, a_sl) if sleeve_span else None
-    gap_mid = _mid(magnet_top_r, bore_r, a_gap)
+    gap_mid = _mid(rotor_span[1], bore_r, a_gap)
 
     _dim_radial(ax, magnet_top_r, rotor_span[1], a_up, "", fontsize=1)
     drawn.add("magnet_up_gap")
     if sleeve_span:
         _dim_radial(ax, rotor_span[1], sleeve_or, a_sl, "", fontsize=1)
         drawn.add("sleeve_thickness")
-    # air_gap — magnet OD to bore: the MAGNETIC gap (owner's spec), not just
-    # the sleeve-OD-to-bore open-air sliver (the two coincide only when
-    # magnet_up_gap is 0) — includes the sleeve, same as the schema value.
-    _dim_radial(ax, magnet_top_r, bore_r, a_gap, "", fontsize=1)
+    # air_gap — rotor surface to bore, the schema value (stator_inner_radius -
+    # rotor_outer_radius): it includes the sleeve, not just the open sliver
+    # above it.  Drawn from the magnet's top until 2026-12-25, which is the
+    # same radius only on a machine whose magnet_up_gap is 0, as the one of
+    # the first picture was.
+    _dim_radial(ax, rotor_span[1], bore_r, a_gap, "", fontsize=1)
     drawn.add("air_gap")
 
     # Short leaders, close in, one per clock position, SMALL font (this
@@ -1640,6 +1642,8 @@ def _draw_legend(ax, geo: Dict[str, Any], schema: Dict[str, dict],
     col_x = [i * col_w for i in range(n_cols)]
     line_h = (key_font / 72.0) * 2.2 / max(ax.get_position().height
                                             * ax.figure.get_size_inches()[1], 1e-6)
+    # the longest column decides: its last rows ran off the page once the schema had grown past 14 rows in one group
+    line_h = min(line_h, 0.95 / max(1.0, *(sum(1.8 if r[0] == "header" else 1.0 for r in col) for col in columns)))
     key_gap = 0.010 * (2.0 / n_cols)         # fixed gap between the key and its meaning
     flag_x = col_w * 0.93                     # flag sits here, right-aligned — FIXED,
                                                # so the meaning lane's available width

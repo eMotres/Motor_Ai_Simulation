@@ -1,4 +1,4 @@
-﻿"""Development project domain constants."""
+"""Development project domain constants."""
 
 PROJECT_STATUSES = ("spec", "design", "simulation", "quote", "prototype", "production", "closed")
 #: The engineering stages a project member who is not MOTRES staff (in a self-service project the owner IS the customer)

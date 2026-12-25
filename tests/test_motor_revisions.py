@@ -300,7 +300,10 @@ def test_a_named_configuration_a_taken_name_and_the_letters_beyond_z(env):
 
 # ── Rev B: a new die ─────────────────────────────────────────────────────────
 
-def test_a_new_lamination_makes_a_die_copy_and_links_it(env):
+def test_a_new_lamination_makes_a_die_copy_that_joins_no_project_by_itself(env):
+    """A copied die inherits no project link since b8174aec7 (2026-11-09; a study copy had turned up in a customer's project): the
+    project keeps showing Rev A, the staff mark "recommended" stays on it, and the new die is linked by hand.  The revision
+    record itself still names the project it belongs to."""
     lid = _lineage_id(_assign(env))
     r = _new(env, lid, new_die=True, reason="Slot opening widened: new lamination", die_name="REVDIE 40 v2")
     assert r.status_code == 200, r.text
@@ -313,8 +316,8 @@ def test_a_new_lamination_makes_a_die_copy_and_links_it(env):
     # the old die and its configuration are locked; the other configurations of the old die are untouched
     old = yaml.safe_load(_cfg_path(env, DIE, CFG).read_text(encoding="utf-8"))
     assert old["locked"] is True
-    # the new die's configuration joined the project through the die it was copied from
-    assert ("REVDIE 40 v2", CFG, "current", True) in _linked()
+    assert _linked() == [(DIE, CFG, "current", True)]
+    assert body["recommended_carried"] is False
     assert body["project_id"] == PROJECT
     # a name that is taken is refused and leaves the lineage on Rev A... after B exists the lineage is at B
     again = _new(env, lid, new_die=True, die_name=DIE)

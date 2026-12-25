@@ -121,7 +121,7 @@ test('the page: the motor table look, long texts whole, no input box, the open a
   const out = html('en', () => {});
   assert.ok(!/<(input|textarea)/.test(out), 'reading shows no input boxes');
   assert.ok(out.includes(LONG), 'a long sentence is not cut');
-  assert.ok(!out.includes('text-overflow:ellipsis') && !out.includes('white-space:nowrap;max-width:0'));
+  assert.ok(!/ellipsis|nowrap/.test(readFileSync(resolve(src, 'modules/development/components/SpecSheet.tsx'), 'utf8')), 'no text of a line is shortened');
   for (const h of ['>Parameter<', '>Value<', '>Unit<', '>Electrical<', '>Open<', '>required<']) assert.ok(out.includes(h), h);
   assert.match(out, /data-field="requirements\.2"[^>]*>|<tr[^>]*role="button"[^>]*data-field="requirements\.2"/);
   assert.ok(out.includes('data-testid="typed-spec-add-requirements"') && out.includes('data-testid="section-edit"'));

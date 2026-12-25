@@ -52,3 +52,13 @@ test('the cover shows on the project card and at the top of the project page, wi
   assert.match(page, /selected\.cover_version && <ProjectCover/);
   for (const lang of ['en', 'zh-CN']) for (const k of ['coverSet', 'coverClear', 'coverUpload', 'coverTip', 'coverNotImage']) assert.ok(locale(lang).documents[k], `${lang}.${k}`);
 });
+
+test('a narrow window keeps the file name readable: size, uploader and date move under it instead of squeezing it', () => {
+  const src = readFileSync(new URL('../components/ProjectDocuments.tsx', import.meta.url), 'utf8');
+  assert.match(src, /<Box sx=\{\{ minWidth: NAME_MIN_PX \}\}>\{d\.name\}/);
+  // the three columns leave together: a header cell and a row cell for each
+  assert.equal((src.match(/<TableCell className="doc-wide"/g) ?? []).length, 6);
+  assert.match(src, /containerType: 'inline-size'/);
+  assert.match(src, /@container \(max-width: \$\{fullWidth\}px\)[\s\S]{0,160}'& \.doc-wide': \{ display: 'none' \}[\s\S]{0,80}'& \.doc-meta': \{ display: 'block' \}/);
+  assert.match(src, /className="doc-meta"[\s\S]{0,240}formatBytes\(d\.size, language\), d\.uploader[^\]]*dateOf\(d\.uploaded_at\)/);
+});

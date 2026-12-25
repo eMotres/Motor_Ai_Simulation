@@ -13,7 +13,6 @@ import StarBorderIcon from '@mui/icons-material/StarBorder';
 import ImageOutlinedIcon from '@mui/icons-material/ImageOutlined';
 import MoreVertIcon from '@mui/icons-material/MoreVert';
 import HelpTip from '../../../components/common/HelpTip';
-import { NARROW } from '../../../lib/narrowLayout';
 import { developmentApi, downloadProjectDocument, downloadProjectDocumentsZip } from '../api';
 import type { DocumentFolder, DocumentRelease, ProjectDocument } from '../types';
 import { groupByRevision, isReleaseGroupOpen, orderByRelease } from '../documentRevisions';
@@ -23,6 +22,9 @@ import { formatBytes, isCoverImage, MAX_DOCUMENT_BYTES } from '../documentsModel
 
 const FOLDERS: DocumentFolder[] = ['kicad', 'fabrication', 'bom', '3d', 'docs'];
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/** The file name never gets narrower than this: a squeezed column broke it into pieces of four letters (owner 2026-12-25). */
+const NAME_MIN_PX = 190;
 
 interface Props {
   projectId: string;
@@ -141,10 +143,15 @@ export default function ProjectDocuments({ projectId, language, t, onCoverChange
     uploadFiles(Array.from(e.dataTransfer.files));
   };
 
+  // Width all the columns need.  A narrower table drops size, uploader and date as columns and shows them under the file name.
+  const fullWidth = 940 + (showInternal ? 110 : 0) + (canRestrict ? 130 : 0);
   const renderRow = (d: ProjectDocument) => <TableRow key={d.id} hover sx={d.archived || d.superseded ? { opacity: 0.5 } : undefined}>
     <TableCell sx={{ maxWidth: 320, overflowWrap: 'anywhere' }}>
-      {d.name}{d.archived && <Chip size="small" label={t('documents.archived')} sx={{ ml: 0.5, height: 16, fontSize: 10 }} />}
+      <Box sx={{ minWidth: NAME_MIN_PX }}>{d.name}{d.archived && <Chip size="small" label={t('documents.archived')} sx={{ ml: 0.5, height: 16, fontSize: 10 }} />}
       {d.superseded && <Tooltip title={t('documents.supersededTip')}><Chip size="small" label={t('documents.superseded')} sx={{ ml: 0.5, height: 16, fontSize: 10 }} /></Tooltip>}
+        <Box className="doc-meta" data-testid="document-meta" sx={{ display: 'none', color: 'var(--text-3)', fontSize: 11.5 }}>
+          {[formatBytes(d.size, language), d.uploader || t('documents.member'), dateOf(d.uploaded_at)].filter(Boolean).join(' · ')}</Box>
+      </Box>
     </TableCell>
     <TableCell>{canEdit
       ? <Select size="small" value={d.folder} onChange={(e) => void patch(d, { folder: e.target.value as DocumentFolder })}>
@@ -154,9 +161,9 @@ export default function ProjectDocuments({ projectId, language, t, onCoverChange
     <TableCell>{canEdit
       ? <RevisionField value={d.revision} placeholder={t('documents.revisionPlaceholder')} onCommit={(revision) => void patch(d, { revision })} />
       : d.revision}</TableCell>
-    <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>{formatBytes(d.size, language)}</TableCell>
-    <TableCell>{d.uploader || t('documents.member')}</TableCell>
-    <TableCell sx={{ whiteSpace: 'nowrap' }}>{dateOf(d.uploaded_at)}</TableCell>
+    <TableCell className="doc-wide" align="right" sx={{ whiteSpace: 'nowrap' }}>{formatBytes(d.size, language)}</TableCell>
+    <TableCell className="doc-wide">{d.uploader || t('documents.member')}</TableCell>
+    <TableCell className="doc-wide" sx={{ whiteSpace: 'nowrap' }}>{dateOf(d.uploaded_at)}</TableCell>
     {showInternal && <TableCell><Switch size="small" checked={d.internal} onChange={(e) => void patch(d, { internal: e.target.checked })} inputProps={{ 'aria-label': t('documents.colInternal') }} /></TableCell>}
     {canRestrict && <TableCell><Switch size="small" checked={!!d.price_restricted} onChange={(e) => void patch(d, { price_restricted: e.target.checked })} inputProps={{ 'aria-label': t('documents.colPriceRestricted') }} /></TableCell>}
     <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
@@ -218,16 +225,20 @@ export default function ProjectDocuments({ projectId, language, t, onCoverChange
     {error && <Alert severity="error" onClose={() => setError('')} sx={{ mb: 1 }}>{error}</Alert>}
     {canEdit && releaseCleared !== null && <Alert severity="info" data-testid="documents-release-cleared" sx={{ mb: 1 }}>{releaseCleared
       ? t('documents.releaseCleared', { release: releaseCleared }) : t('documents.releaseClearedGeneric')}</Alert>}
-    <Paper sx={{ bgcolor: 'var(--panel-2)', border: '1px solid var(--line-soft)', borderRadius: 1.5, overflow: 'auto' }}>
+    <Paper sx={{ bgcolor: 'var(--panel-2)', border: '1px solid var(--line-soft)', borderRadius: 1.5, overflow: 'auto', containerType: 'inline-size' }}>
       <Table size="small" sx={{
-        [NARROW]: { minWidth: 760 },
         '& td, & th': { borderColor: 'var(--panel)', fontSize: 12.5 },
         '& th': { color: 'var(--text-3)', fontWeight: 700, textTransform: 'uppercase', fontSize: 10, letterSpacing: '0.04em' },
+        [`@container (max-width: ${fullWidth}px)`]: {
+          '& .doc-wide': { display: 'none' },
+          '& .doc-meta': { display: 'block' },
+          '& td, & th': { borderColor: 'var(--panel)', px: 1 },
+        },
       }}>
         <TableHead><TableRow>
           <TableCell>{t('documents.colName')}</TableCell><TableCell>{t('documents.colCategory')}</TableCell>
-          <TableCell>{t('documents.colRevision')}</TableCell><TableCell align="right">{t('documents.colSize')}</TableCell>
-          <TableCell>{t('documents.colUploader')}</TableCell><TableCell>{t('documents.colDate')}</TableCell>
+          <TableCell>{t('documents.colRevision')}</TableCell><TableCell className="doc-wide" align="right">{t('documents.colSize')}</TableCell>
+          <TableCell className="doc-wide">{t('documents.colUploader')}</TableCell><TableCell className="doc-wide">{t('documents.colDate')}</TableCell>
           {showInternal && <TableCell><Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>{t('documents.colInternal')}<HelpTip title={t('documents.internalTip')} /></Box></TableCell>}
           {canRestrict && <TableCell><Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>{t('documents.colPriceRestricted')}<HelpTip title={t('documents.priceRestrictedTip')} /></Box></TableCell>}
           <TableCell />

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""agent-account: lease one of the shared site accounts agent1..agent4 for a computation (owner 2026-11-29).
+"""agent-account: lease one of the shared site accounts agent1..agent6 for a computation (owner 2026-11-29).
 
   agent-account run [--session NAME] [--ttl-min N] [--wait-min N] [--read-only | --production [--publish-revision DIE/CONFIG]] -- <command ...>
       leases a free account, runs <command> with MOTRES_API=https://aerostator.com and MOTRES_AGENT_KEY=<key>
@@ -62,7 +62,7 @@ its Retry-After (SITE_TTL_S without one); the last known answer is used meanwhil
 import argparse, contextlib, fcntl, json, os, re, signal, subprocess, sys, time
 from pathlib import Path
 
-ACCOUNTS = ["agent1", "agent2", "agent3", "agent4"]
+ACCOUNTS = [f"agent{n}" for n in range(1, 7)]                   # 5 and 6 since 2026-12-25; an account without a key file is never leased
 DOMAIN = "motresres.com"
 KEYDIR = Path.home() / ".config/motres/agent_keys"
 STATE = Path.home() / "jobs/agent_accounts/leases.json"

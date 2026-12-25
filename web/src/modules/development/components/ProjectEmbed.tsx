@@ -62,10 +62,10 @@ const EmbedDocuments: React.FC<{ projectId: string; list: ProjectDocumentList }>
 
   const row = (d: ProjectDocument) => <TableRow key={d.id} hover sx={d.superseded ? { opacity: 0.5 } : undefined}>
     <TableCell sx={{ maxWidth: 320, overflowWrap: 'anywhere' }}>
-      {d.name}
+      <Box sx={{ minWidth: 170 }}>{d.name}
       {d.superseded && <Tooltip title={t('documents.supersededTip')}><Chip size="small" label={t('documents.superseded')} sx={mark} /></Tooltip>}
       {d.internal && <Tooltip title={t('documents.internalTip')}><Chip size="small" label={t('documents.colInternal')} sx={mark} /></Tooltip>}
-      {d.price_restricted && <Tooltip title={t('documents.priceRestrictedTip')}><Chip size="small" label={t('documents.colPriceRestricted')} sx={mark} /></Tooltip>}
+      {d.price_restricted && <Tooltip title={t('documents.priceRestrictedTip')}><Chip size="small" label={t('documents.colPriceRestricted')} sx={mark} /></Tooltip>}</Box>
     </TableCell>
     <TableCell>{t(`documents.folders.${d.folder}`)}</TableCell>
     <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>{formatBytes(d.size, i18n.language)}</TableCell>

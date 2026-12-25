@@ -185,7 +185,7 @@ test('every reason and code the server can send has its words', () => {
 });
 
 test('fields of a production and of a project: every refusal, choice and left-out row has its words', () => {
-  const server = python('assistant_fields.py') + python('../development/assistant_projects.py') + python('../development/assistant_routes.py');
+  const server = python('assistant_fields.py') + python('../development/assistant_projects.py') + python('../development/assistant_routes.py') + python('assistant_open.py');
   const said = (re) => [...new Set([...server.matchAll(re)].map((m) => m[1]))];
   const refused = said(/Refused\("(\w+)"/g), choose = said(/Choose\("(\w+)"/g), left = said(/"reason": "(\w+)"/g), codes = said(/"(\w+)": \(4\d\d, "/g);
   assert.ok(refused.length > 25 && choose.length > 8 && left.length > 2, `${refused.length} ${choose.length} ${left.length}`);

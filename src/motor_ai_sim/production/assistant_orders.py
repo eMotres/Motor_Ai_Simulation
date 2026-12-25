@@ -93,7 +93,7 @@ def prompt(request: Any, place: Any, project: Any = None) -> str:
     try:
         user, production = _member(request, place)
         from motor_ai_sim.development import assistant_projects
-        from motor_ai_sim.production import assistant_boards, assistant_fields
+        from motor_ai_sim.production import assistant_boards, assistant_fields, assistant_open
         if production is not None:
             here = [production]
         elif isinstance(place, dict) and place.get("die"):
@@ -107,9 +107,11 @@ def prompt(request: Any, place: Any, project: Any = None) -> str:
         project_open, more = assistant_projects.open_here(user, project)
         skip = PROJECT_FILES if production is not None else PRODUCTION_FILES if project_open else ()   # "the drawing" is a file of the open page
         fill = [name for name in [*fill, *more] if name not in skip]
-        if not (order or read or edit or fill or production is not None):
+        places = assistant_open.open_to(user, here, project) if here or not (isinstance(place, dict) and place.get("die")) else []
+        if not (order or read or edit or fill or places or production is not None):
             return ""
-        return ops.prompt(production_open=production is not None, project_open=project_open, may_order=order, may_read_orders=read, may_edit=edit, may_fill=fill, categories=categories.CATEGORIES)
+        return ops.prompt(production_open=production is not None, project_open=project_open, may_order=order, may_read_orders=read, may_edit=edit, may_fill=fill, categories=categories.CATEGORIES,
+                          places=places)
     except Exception:                                                 # noqa: BLE001 - without rights there are no operations; the answer still goes out
         return ""
 
@@ -120,6 +122,9 @@ def answer(request: Any, place: Any, name: Any, given: Any, sid: str, project: A
     given = {k: str(v)[:ops.most(k)] for k, v in given.items() if op and k in op.inputs and v not in (None, "")} if isinstance(given, dict) else {}
     production = None
     try:
+        if op is not None and op.name == "page.open":
+            from motor_ai_sim.production import assistant_open
+            return {"name": op.name, **assistant_open.answer(request, place, project, given)}
         does = _answers().get(op.name) if op else None
         if does is None and (op is None or op.name not in PROJECT):
             raise Refused("unknown_operation")

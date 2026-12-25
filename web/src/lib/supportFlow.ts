@@ -73,6 +73,8 @@ export type Operation = { name: string; die?: string; config?: string; project_i
       left_out: OperationLeft[]; expires_at: number }
   /** the text of a message: the person puts it into the page and sends it there */
   | { kind: 'message'; title: TwoNames; tab: 'messages' | 'discussion'; text: string }
+  /** a place of the application the person opens and presses there himself (lib/assistantPages.ts) */
+  | { kind: 'page'; page: string; where: 'production' | 'project' | 'admin' | 'app'; view: string; title?: TwoNames }
   | { kind: 'choose'; about: string; word?: string; die?: string; config?: string; options: OperationOption[]; /** options that did not fit on the card */ more?: number }
   | ({ kind: 'open' } & OperationOpen)
   | { kind: 'orders'; action: string; orders: OperationOpen[] }
@@ -138,7 +140,7 @@ export function normalizeHandoff(x: unknown): Handoff | null {
 }
 
 /** The list each kind of card draws from; a card without it is not shown. */
-const OPERATION_LISTS: Record<string, string | null> = { draft: 'lines', edit: 'lines', parts: 'groups', choose: 'options', orders: 'orders', board_set: 'files_out', board_check: 'newer', shop_number: null, receipt: 'lines', fields: 'rows', message: null, open: null, refused: null };
+const OPERATION_LISTS: Record<string, string | null> = { draft: 'lines', edit: 'lines', parts: 'groups', choose: 'options', orders: 'orders', board_set: 'files_out', board_check: 'newer', shop_number: null, receipt: 'lines', fields: 'rows', message: null, page: null, open: null, refused: null };
 const IN_PRODUCTION = ['draft', 'edit', 'parts', 'board_set', 'board_check', 'shop_number', 'receipt', 'open'];
 const IN_PRODUCTION_OR_PROJECT = ['fields', 'message'];
 const WRITTEN_BY_PRESS = ['draft', 'edit', 'board_set', 'shop_number', 'receipt', 'fields'];
@@ -150,6 +152,7 @@ export function normalizeOperation(x: unknown): Operation | null {
   if (o.kind === 'refused' ? typeof o.reason !== 'string' : IN_PRODUCTION.includes(o.kind) && (typeof o.die !== 'string' || typeof o.config !== 'string')) return null;
   if (IN_PRODUCTION_OR_PROJECT.includes(o.kind) && typeof o.project_id !== 'string' && (typeof o.die !== 'string' || typeof o.config !== 'string')) return null;
   if (o.kind === 'message' && typeof o.text !== 'string') return null;
+  if (o.kind === 'page' && (typeof o.page !== 'string' || typeof o.where !== 'string' || typeof o.view !== 'string')) return null;
   if (WRITTEN_BY_PRESS.includes(o.kind) && typeof o.id !== 'string') return null;
   if (o.kind.startsWith('board_') && (!o.part || typeof o.part !== 'object')) return null;
   if ((o.kind === 'shop_number' && (!o.order || !o.shop)) || (o.kind === 'receipt' && !o.order)) return null;

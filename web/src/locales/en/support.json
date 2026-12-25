@@ -155,6 +155,10 @@
         "discussion": "Put into Discussion"
       }
     },
+    "page": {
+      "open": "Open",
+      "youPress": "The assistant only opens this place. You press there yourself."
+    },
     "choose": {
       "production": "Which production?",
       "productionLabel": "Production",
@@ -243,8 +247,10 @@
     },
     "refused": {
       "no_right": "Your account cannot do this here. The owner of the production or of the project, or a person with the right for it, can.",
+      "no_page": "This place is not known to the assistant. Say in other words what you want to open.",
+      "page_closed": "This place is not open to your account.",
       "no_production": "There is no production where your account can do this.",
-      "unknown_operation": "The assistant cannot do this yet. It can prepare or change a draft order, open an existing order, note a shop order number, record a goods receipt, fill in the schedule, the checklist, the fields of a part and its purchasing data, change the number of motors, sort documents and put them into the archive, fill in a project and its motors, prepare the text of a message, record and check the file set of a circuit board, and show what is not ordered, not received yet, missing for the assembly or without a drawing, supplier or price.",
+      "unknown_operation": "The assistant cannot do this yet. It can prepare or change a draft order, open an existing order, note a shop order number, record a goods receipt, fill in the schedule, the checklist, the fields of a part and its purchasing data, change the number of motors, sort documents and put them into the archive, fill in a project and its motors, prepare the text of a message, open the place where you press something yourself, record and check the file set of a circuit board, and show what is not ordered, not received yet, missing for the assembly or without a drawing, supplier or price.",
       "bad_number": "\"{value}\" does not fit as the {field}.",
       "all_ordered": "Everything in the BOM is already in an order.",
       "not_in_bom": "Not found in the BOM of this production: {words}",

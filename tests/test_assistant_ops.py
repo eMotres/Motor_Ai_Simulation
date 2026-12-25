@@ -18,7 +18,7 @@ def test_every_write_route_has_a_line_in_the_table():
     assert not missing, (
         "The assistant's table has no decision for new write routes. Add one line per route to src/motor_ai_sim/assistant_ops.py:\n"
         "  - a person may one day ask the assistant for it: the line \"METHOD /path\" under the fitting PLANNED operation in OPERATIONS\n"
-        "    (page.confirm for submit / send / accept, page.delete for delete);\n"
+        "    (submit, send, accept or delete: a place in assistant_pages.py, the person presses there);\n"
         "  - never through the assistant (accounts, access, legal texts, calculations, servers): the path under the fitting reason in CLOSED.\n"
         "If in doubt, CLOSED is the safe side. Nothing else has to be written for it.\nRoutes without a line:\n  " + "\n  ".join(missing))
 

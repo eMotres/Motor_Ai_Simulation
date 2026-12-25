@@ -106,6 +106,11 @@ os.environ.setdefault("TERMS_ACCEPTANCE_DISABLED", "1")
 # behaviour before the rule); tests/test_solve_admin_only.py switches it on again and pins both states.
 os.environ.setdefault("MOTRES_SOLVE_ADMIN_ONLY", "0")
 
+# ── no geometry build behind the tests' back ─────────────────────────────────
+# The application builds the loaded machine's viewer meshes in a thread 5 s after start; in a test run that is a CAD build nobody
+# asked for, in the middle of collecting the test files.  tests/test_geometry_warmup_imports.py checks what the warm-up relies on.
+os.environ.setdefault("SB_NO_MESH_WARMUP", "1")
+
 # ── presets of the CLOSED motors (owner 2026-10-19) ──────────────────────────
 # The presets of the closed motors (my_40mm_last, ...) live only in the private data repository
 # (config/motor_presets_closed.json of the checkout MOTOR_AI_SIM_PRIVATE_DATA points at).  With that checkout present the

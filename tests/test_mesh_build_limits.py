@@ -44,6 +44,9 @@ def env(tmp_path, monkeypatch):
         def get_all_mesh_data(self):
             return {"stator_core": {"vertices": [[0.0, 0.0, 0.0]], "faces": []}}
 
+        def get_extruded_mesh_data(self):
+            return {}
+
     fake = types.ModuleType("motor_ai_sim.cadquery_geometry")
     fake.CadQueryMotor = FakeMotor
     monkeypatch.setitem(sys.modules, "motor_ai_sim.cadquery_geometry", fake)

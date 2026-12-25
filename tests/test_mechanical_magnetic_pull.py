@@ -461,15 +461,22 @@ def _spoke_em():
 # (e) pull = none: nothing moves
 # ---------------------------------------------------------------------------
 
-#: Measured 2026-10-26 on the code BEFORE the pull existed (``git archive`` of
-#: 3656d121, the same fixture, SuperLU) and reproduced bit for bit after it.
+#: Measured 2026-12-25 in the server image, where the tests run, on the EU
+#: server and on us1: equal to the last digit.  Two things moved sf_min:
+#:
+#:   pin of 2026-10-26, taken on ANOTHER machine    1.40314     1.32684
+#:   the same commit (383376dea), server image      1.38901     1.32675   (its mesher draws another mesh)
+#:   df5a9774d, a laminated core is k_f metal       1.36003     1.29829
+#:
+#: That the pull itself changed nothing was shown on the first machine: the
+#: code before it (3656d121) gave the pins of 2026-10-26 bit for bit.
 PINNED = {
-    ("full", "both"): {"sf_min": 1.4031376881706277,
-                       "rotor_vm_p995": 220.22892123143603,
-                       "od_growth": 12.310842497352779},
-    ("sector", "centrifugal"): {"sf_min": 1.3268430018180795,
-                                "rotor_vm_p995": 200.28990204458694,
-                                "od_growth": 12.32326121046532},
+    ("full", "both"): {"sf_min": 1.3600338808251236,           # was 1.40314
+                       "rotor_vm_p995": 221.3010235845777,     # was 220.229
+                       "od_growth": 12.344219427176316},       # was 12.3108
+    ("sector", "centrifugal"): {"sf_min": 1.2982949048805792,          # was 1.32684
+                                "rotor_vm_p995": 200.625712019143,     # was 200.290
+                                "od_growth": 12.35237429419577},       # was 12.3233
 }
 
 

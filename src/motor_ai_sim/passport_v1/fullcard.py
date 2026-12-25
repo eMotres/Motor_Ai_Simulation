@@ -226,6 +226,12 @@ def mech_block(full_dir: Path, M: str) -> Dict[str, Any]:
                       if m.get(k)},
            "labels": ["2-D plane-stress rotor (Mechanical tab model)", "averaged stress",
                       "beam: " + PEND]}
+    if not cs and m.get("critical_speeds_status"):
+        out["critical"]["status"] = m["critical_speeds_status"]
+        out["labels"][-1] = "critical speeds not computed"
+    r = m.get("limit_speed") or {}
+    if "pull_load" in r and r["pull_load"] is None:
+        out["labels"].append("limit speed without the magnetic pull of the air gap")
     return out
 
 

@@ -1125,6 +1125,7 @@
     "cancel": "Cancel",
     "take": "Take",
     "replace": "Replace my work and take",
+    "overParked": "Take it all the same",
     "held": "Taken",
     "release": "Release",
     "discardConfirm": "Discard the working copy of {motor}? Everything edited and computed in it is lost; the catalogue is not changed.",
@@ -1144,7 +1145,8 @@
   },
   "notRecorded": {
     "take_required": "Result not stored: take the motor first",
-    "held_by": "Result not stored: the motor is held by {holder}"
+    "held_by": "Result not stored: the motor is held by {holder}",
+    "parked": "Result not stored: this take is parked, resume it first"
   },
   "name": {
     "title": "What is your name?",

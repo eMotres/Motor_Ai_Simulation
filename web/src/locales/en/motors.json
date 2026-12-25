@@ -400,6 +400,7 @@
   "held": {
     "text": "Held by {who} since {since} — {purpose}; it opens when released.",
     "noPurpose": "no purpose given",
-    "kept": "The motor that was loaded before is still loaded."
+    "kept": "The motor that was loaded before is still loaded.",
+    "parked": "Work of {who} is parked here since {since} — {purpose}. The motor opens as stored; a new take of it must be confirmed."
   }
 }

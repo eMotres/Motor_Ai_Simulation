@@ -41,6 +41,8 @@
     "die": "Die",
     "config": "Configuration",
     "none": "None",
+    "parked": "Parked",
+    "parkedTip": "Kept with everything computed in it, on no account. It can be approved and saved as it is; a session resumes it on any free account.",
     "cancel": "Cancel",
     "save": "Save",
     "colDefault": "Default motor",

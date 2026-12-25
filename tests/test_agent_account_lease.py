@@ -915,3 +915,169 @@ def test_the_fifth_and_sixth_account_are_leased_only_when_their_key_is_there(A):
     held = [take(a, tid="tk_" + a) for a in A.ACCOUNTS[:4]]
     (A.KEYDIR / "agent5.key").unlink()
     assert lease(A, "s1", held)[0] == "agent6"
+    A.STATE.unlink()
+    (A.KEYDIR / "agent5.key").write_text("\n")                    # made, but still empty: the same answer as ``status`` gives
+    assert not A._has_key("agent5") and lease(A, "s1", held)[0] == "agent6"
+
+
+# ── parking (owner 2026-12-25): no account is occupied while no command runs ──
+
+@pytest.fixture()
+def parking(A, quota_site, monkeypatch):
+    """The site of ``quota_site`` with takes that can be parked and resumed: ``posts`` = [(path, key, body)], ``refuse`` = {path end: (status, detail)}."""
+    import io, urllib.error, urllib.request
+    s, get = quota_site, urllib.request.urlopen
+    s.parked, s.posts, s.refuse, s.ran = [], [], {}, []
+
+    class R(io.BytesIO):
+        status = 200
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+
+    def fake(req, timeout=0):
+        path, key = req.full_url.replace("http://x", ""), req.get_header("Authorization").split("emk_")[1]
+        if req.get_method() == "GET":
+            if path == "/api/takes":
+                s.seen.append((path, key))
+                return R(json.dumps({"takes": s.takes, "parked": s.parked}).encode())
+            return get(req, timeout)
+        s.posts.append((path, key, json.loads(req.data)))
+        tid, what = path.split("/")[3:5]
+        no = s.refuse.get(what)
+        src, dst = (s.takes, s.parked) if what == "park" else (s.parked, s.takes)
+        t = next((x for x in src if x["id"] == tid), None)
+        if no is None and t is None:
+            no = (404, {"code": "not_found", "message": "No such active take."})
+        if no:
+            raise urllib.error.HTTPError(req.full_url, no[0], "no", {}, io.BytesIO(json.dumps({"detail": no[1]}).encode()))
+        src.remove(t); dst.append(dict(t, **({"holder": f"{key}@motresres.com"} if what == "resume" else {})))
+        return R(json.dumps({"take": dst[-1]}).encode())
+    monkeypatch.setattr(urllib.request, "urlopen", fake)
+
+    class P:
+        pid = 1
+        def __init__(self, argv, env=None):
+            s.ran.append((env["MOTRES_AGENT_ACCOUNT"].split("@")[0], [t["id"] for t in s.takes]))
+            for f in s.during:
+                f(env["MOTRES_AGENT_ACCOUNT"])
+        def wait(self): return 0
+    s.during = []
+    monkeypatch.setattr(A.subprocess, "Popen", P)
+    monkeypatch.setattr(A.time, "sleep", lambda x: setattr(s, "now", s.now + x))
+    return s
+
+
+def _go(A, monkeypatch, session, *more):
+    monkeypatch.setattr("sys.argv", ["agent-account", "run", "--session", session, "--wait-min", "1", *more, "--", "x"])
+    return A.main()
+
+
+def _takes_one(s, tid="tk_1", cfg="L8-F450-FL"):
+    s.during = [lambda who: s.takes.append(dict(take(who.split("@")[0], tid=tid, cfg=cfg)))]
+
+
+def test_a_command_leaves_no_take_behind_and_the_next_one_finds_it_again(A, parking, monkeypatch):
+    s = parking
+    _takes_one(s)
+    assert _go(A, monkeypatch, "a") == 0
+    assert s.takes == [] and [t["id"] for t in s.parked] == ["tk_1"] and "agent1" not in (json.loads(A.STATE.read_text()).get("holds") or {})
+    s.during = []
+    assert _go(A, monkeypatch, "b") == 0                          # another session: a free account, nothing resumed
+    assert s.ran[-1] == ("agent1", [])
+    assert _go(A, monkeypatch, "a") == 0
+    assert s.ran[-1] == ("agent1", ["tk_1"])
+    assert s.takes == [] and [p[0].split("/")[-1] for p in s.posts] == ["park", "resume", "park"]
+
+
+def test_the_take_is_resumed_on_whatever_account_is_free(A, parking, monkeypatch):
+    s = parking
+    s.parked = [dict(take("agent3"), label="a")]                  # parked by hand: known by the session's name in the label
+    st = {"agent3": {"session": "other", "pid": __import__("os").getpid(), "started": A._started(__import__("os").getpid()), "since": s.now, "until": s.now + 600}}
+    A.STATE.write_text(json.dumps(st))
+    assert _go(A, monkeypatch, "a") == 0
+    assert s.ran == [("agent1", ["tk_1"])]
+
+
+def test_the_account_it_was_on_is_preferred(A, parking, monkeypatch):
+    s = parking
+    s.parked = [dict(take("agent3"), label="a")]
+    assert _go(A, monkeypatch, "a") == 0
+    assert s.ran == [("agent3", ["tk_1"])]
+
+
+def test_takes_left_by_others_are_parked_when_no_clean_account_is_free(A, parking, monkeypatch, capsys):
+    s = parking
+    s.takes = [take(a, tid=f"tk_{a}", cfg=a) for a in A.ACCOUNTS]
+    A.STATE.write_text(json.dumps({"holds": {"agent1": {"session": "b", "takes": ["tk_agent1"], "at": 1}}}))
+    assert _go(A, monkeypatch, "a") == 0
+    assert s.posts[0][:2] == ("/api/take/tk_agent1/park", "agent1") and s.ran == [("agent1", [f"tk_{a}" for a in A.ACCOUNTS[1:]])]
+    assert _go(A, monkeypatch, "b") == 0                          # its session gets it back
+    assert "tk_agent1" in s.ran[-1][1]
+
+
+def test_a_take_whose_job_runs_stays_and_the_next_account_is_asked(A, parking, monkeypatch, capsys):
+    s = parking
+    s.takes = [take(a, tid=f"tk_{a}", cfg=a) for a in A.ACCOUNTS]
+    s.refuse["park"] = (409, {"code": "job_running", "message": "1 job(s) of this motor still run"})
+    assert _go(A, monkeypatch, "a") == 75
+    assert {k for _p, k, _b in s.posts} == set(A.ACCOUNTS) and len(s.posts) == len(A.ACCOUNTS) and s.ran == []
+    assert "still run" in capsys.readouterr().err
+
+
+def test_keep_take_holds_the_account_for_its_minutes_only(A, parking, monkeypatch):
+    s = parking
+    _takes_one(s)
+    assert _go(A, monkeypatch, "a", "--keep-take", "30") == 0
+    assert s.posts == [] and [t["id"] for t in s.takes] == ["tk_1"]
+    s.during = []
+    s.takes += [take(a, tid=f"tk_{a}", cfg=a) for a in A.ACCOUNTS[1:]]
+    for a in A.ACCOUNTS[1:]:                                       # everything else is really busy
+        (A.KEYDIR / f"{a}.key").unlink()
+    A._forget_takes()
+    assert _go(A, monkeypatch, "b") == 75 and s.posts == []
+    assert _go(A, monkeypatch, "a", "--keep-take") == 0 and s.ran[-1][0] == "agent1" and s.posts == []
+    s.now += 31 * 60
+    assert _go(A, monkeypatch, "b") == 0
+    assert s.posts[0][0] == "/api/take/tk_1/park" and s.ran[-1][0] == "agent1"
+
+
+def test_a_refused_resume_is_said_and_the_command_runs(A, parking, monkeypatch, capsys):
+    s = parking
+    s.parked = [dict(take("agent1"), label="a")]
+    s.refuse["resume"] = (409, {"code": "catalog_changed", "message": "The catalogue copy changed (L8-F450-FL.yaml)"})
+    assert _go(A, monkeypatch, "a") == 0
+    err = capsys.readouterr().err
+    assert "NOT resumed" in err and "L8-F450-FL.yaml" in err and s.ran == [("agent1", [])]
+
+
+def test_a_take_saved_while_parked_is_forgotten(A, parking, monkeypatch):
+    s = parking
+    _takes_one(s)
+    _go(A, monkeypatch, "a")
+    s.during, s.parked[:] = [], []
+    assert _go(A, monkeypatch, "a") == 0
+    assert json.loads(A.STATE.read_text())["parks"] == {}
+
+
+def test_the_nameless_session_resumes_nothing(A, parking, monkeypatch):
+    s = parking
+    _takes_one(s)
+    _go(A, monkeypatch, "unknown")
+    s.during = []
+    _go(A, monkeypatch, "unknown")
+    assert [p[0].split("/")[-1] for p in s.posts] == ["park"]
+
+
+def test_read_only_and_production_runs_neither_park_nor_resume(A, parking, monkeypatch):
+    s = parking
+    s.takes, s.parked = [take("agent2", tid="tk_2")], [dict(take("agent1"), label="a")]
+    _go(A, monkeypatch, "a", "--read-only")
+    _go(A, monkeypatch, "a", "--production")
+    assert s.posts == [] and len(s.ran) == 2
+
+
+def test_a_site_without_parking_gets_the_old_behaviour(A, quota_site, monkeypatch):
+    s = quota_site
+    s.takes = [take(a, tid=f"tk_{a}", cfg=a) for a in A.ACCOUNTS]
+    monkeypatch.setattr(A.time, "sleep", lambda x: setattr(s, "now", s.now + x))
+    assert _go(A, monkeypatch, "a") == 75 and {p for p, _k in s.seen} <= {"/api/takes", "/api/takes/workspace"}

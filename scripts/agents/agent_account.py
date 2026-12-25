@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """agent-account: lease one of the shared site accounts agent1..agent6 for a computation (owner 2026-11-29).
 
-  agent-account run [--session NAME] [--ttl-min N] [--wait-min N] [--read-only | --production [--publish-revision DIE/CONFIG]] -- <command ...>
+  agent-account run [--session NAME] [--ttl-min N] [--wait-min N] [--keep-take [MIN]] [--read-only | --production [--publish-revision DIE/CONFIG]] -- <command ...>
       leases a free account, runs <command> with MOTRES_API=https://aerostator.com and MOTRES_AGENT_KEY=<key>
       in ITS environment only, releases the account when the command ends (also on error / Ctrl-C).
   agent-account api PATH      (inside a lease) GET PATH with the leased key and print the answer; --method X for another
@@ -20,6 +20,15 @@ made it.  So a free account whose open takes belong to ANOTHER session is NOT le
 (GET /api/takes) and skips it, preferring an account that already holds takes of THIS session, then an account with none.  After the command it records which
 open takes the account holds for the session (leases.json "holds").  It says which account it gave and which it skipped, and why.  Without an answer
 from the site the old rule (first free account) applies, with a warning.
+
+PARKING (owner 2026-12-25: a session comes, does its work, saves, and leaves the account): no account is occupied while no command runs.  When the command ends, the open
+takes of the account are PARKED at the site (POST /api/take/{id}/park: the working copy, its results and the unsaved edits are kept), and ``leases.json`` "parks" remembers whose
+they are; at the start of the next command of the same --session the tool resumes them on whatever account it got (the last one first).  The take keeps its id, so a script
+that sends X-Take-Id changes nothing.  What does not travel with a take is the last solved field of the workspace (a thermal run after an EM run of an EARLIER command):
+such a pair belongs into one command, or the first one says ``--keep-take [MIN]`` (30): the take stays on the account, no other session gets it for MIN minutes, and after
+that the next one that needs the account parks it.  An open take of another session without that mark (a killed run, an older tool) is parked the same way when no clean account
+is free.  A take whose jobs still run at the site is not parked (409 ``job_running``) and its account is skipped as before.  Without --session nothing is resumed by itself: the
+tool prints the id.  A site without these routes gets the old behaviour.
 
 UNSAVED WORK (owner 2026-12-06, coordinator): an account's shared workspace can still hold unsaved edits of a finished session; the next POST /api/take then
 meets 409 unsaved_work.  So the tool asks the site (GET /api/takes/workspace, with that account's own key) and prefers an account with a CLEAN workspace.  When
@@ -69,6 +78,7 @@ STATE = Path.home() / "jobs/agent_accounts/leases.json"
 LOCK = STATE.with_suffix(".lock")
 LOG = STATE.parent / "lease_log.tsv"
 SITE_TTL_S = 300                                                # how long an answer of the site is used before it is asked again
+PARKED_S = 120                                                  # how long the site may take to load a resumed motor
 STOP_S = 10                                                     # how long a command that is told to end may take before it is killed
 
 def _locked(fn):
@@ -165,11 +175,20 @@ def _cache_set(section, name, value):
 def _fresh(entry):
     return bool(entry) and 0 <= time.time() - entry.get("at", 0) < SITE_TTL_S
 
+def _has_key(acc):
+    """The account's key is placed: the file is there and holds a key (an empty file waits for the owner)."""
+    kf = KEYDIR / f"{acc}.key"
+    try:
+        return kf.read_text().strip().startswith("emk_")
+    except OSError:
+        return False
+
+
 def _ask(api, path, acc):
     """GET ``path`` with the account's own key, or None: no key, no answer, or the account waits out a 429.  Never prints or logs a key."""
     import urllib.error, urllib.request
     kf = KEYDIR / f"{acc}.key"
-    if not kf.exists() or time.time() < (_cache().get("blocked") or {}).get(acc, 0):
+    if not _has_key(acc) or time.time() < (_cache().get("blocked") or {}).get(acc, 0):
         return None
     try:
         req = urllib.request.Request(api + path, headers={"Authorization": "Bearer " + kf.read_text().strip()})
@@ -186,6 +205,23 @@ def _ask(api, path, acc):
     except Exception:
         return None
 
+def _post(api, path, acc, body):
+    """POST with the account's own key: ``(status, answer)``, status None without an answer.  Never prints or logs a key."""
+    import urllib.error, urllib.request
+    try:
+        req = urllib.request.Request(api + path, data=json.dumps(body).encode("utf-8"), method="POST",
+                                     headers={"Authorization": "Bearer " + (KEYDIR / f"{acc}.key").read_text().strip(), "Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=PARKED_S) as r:
+            return r.status, json.loads(r.read().decode("utf-8")) or {}
+    except urllib.error.HTTPError as exc:
+        try:
+            detail = json.loads(exc.read().decode("utf-8")).get("detail")
+        except Exception:
+            detail = None
+        return exc.code, detail if isinstance(detail, dict) else {"message": str(detail or "")}
+    except Exception as exc:
+        return None, {"message": type(exc).__name__}
+
 def _api(api):
     return (api or os.environ.get("MOTRES_API") or "https://aerostator.com").rstrip("/")
 
@@ -201,9 +237,78 @@ def site_takes(api=None, fresh=False):
         d = _ask(api, "/api/takes", a)
         if d is not None:
             takes = list(d.get("takes") or [])
-            _cache_set("takes", api, {"at": time.time(), "takes": takes})
+            _cache_set("takes", api, {"at": time.time(), "takes": takes, "parked": d.get("parked")})
             return takes
     return known["takes"] if known and not fresh else None
+
+
+def site_parked(api=None):
+    """The parked takes in the last answer of ``site_takes``; None = the site does not know parking (or never answered)."""
+    return ((_cache().get("takes") or {}).get(_api(api)) or {}).get("parked")
+
+
+def _forget_takes(api=None):
+    """The next ``site_takes`` asks again."""
+    def f(_st):
+        known = (_cache().get("takes") or {}).get(_api(api))
+        return dict(known, at=0) if known else None
+    _cache_set("takes", _api(api), _locked(f))
+
+
+def park_takes(acc, takes, session, reason, say, api=None):
+    """Park ``takes`` with the key of ``acc``, their holder; ``leases.json`` remembers whose they are.  Returns the takes that stay."""
+    api, left = _api(api), []
+    for t in takes:
+        code, d = _post(api, "/api/take/%s/park" % t.get("id"), acc, {"reason": reason})
+        if code == 200:
+            _remember_park(t.get("id"), session, acc)
+            _log("park", acc, session, t.get("id"))
+            say("agent-account: parked %s (%s); %s is free of it" % (t.get("id"), _take_name(t), acc))
+        elif d.get("code") != "not_found":                      # not_found: saved or discarded in the meantime
+            left.append(t)
+            say("agent-account: %s (%s) stays on %s: %s" % (t.get("id"), _take_name(t), acc, d.get("message") or "HTTP %s" % code))
+    if takes:
+        _forget_takes(api)
+        forget_workspace(acc, api)
+    return left
+
+
+def _remember_park(tid, session, acc):
+    def f(st):
+        parks = st.setdefault("parks", {})
+        if session is None:
+            parks.pop(tid, None)
+        else:
+            parks[tid] = {"session": session, "account": acc, "at": time.time()}
+    _locked(f)
+
+
+def session_parks(session, parked):
+    """The parked takes of this session, the last parked first: ``[(id, account it was on), ...]``.  None is known for the nameless session."""
+    if _norm(session) in ("", "unknown"):
+        return []
+    mine = {tid: p for tid, p in (_locked(lambda st: dict(st.get("parks") or {}))).items() if p.get("session") == session}
+    for t in parked or []:
+        if t.get("id") not in mine and _is_session_take(t, session):
+            mine[t.get("id")] = {"account": str(t.get("holder") or "").split("@")[0], "at": 0}
+    return [(tid, p.get("account")) for tid, p in sorted(mine.items(), key=lambda kv: -kv[1].get("at", 0))]
+
+
+def resume_takes(acc, parks, session, say, api=None):
+    """Resume the session's parked takes on ``acc``.  A refusal is said with the site's words and the command runs all the same: it may be the one that answers it."""
+    for tid, _was in parks:
+        code, d = _post(_api(api), "/api/take/%s/resume" % tid, acc, {})
+        if code == 200:
+            _remember_park(tid, None, acc)
+            _log("resume", acc, session, tid)
+            say("agent-account: resumed %s (%s) on %s" % (tid, _take_name(d.get("take") or {}), acc))
+        elif d.get("code") == "not_found":                      # saved or discarded while it was parked
+            _remember_park(tid, None, acc)
+        else:
+            say("agent-account: %s was NOT resumed (%s): %s" % (tid, d.get("code") or "HTTP %s" % code, d.get("message") or "no answer"))
+    if parks:
+        _forget_takes(api)
+        forget_workspace(acc, api)
 
 
 def workspace_leftovers(api=None, accounts=None, ask=True):
@@ -264,11 +369,13 @@ def _pick_read_only(order, takes, dirty):
     return (taken + [a for a in rest if a in dirty] + [a for a in rest if a not in dirty])[:1]
 
 
-def acquire(session, ttl_s, pid, takes=None, say=None, dirty=None, read_only=False, production=False):
+def acquire(session, ttl_s, pid, takes=None, say=None, dirty=None, read_only=False, production=False, prefer=(), park=False, skip=()):
     """Lease a free account.  ``takes`` = the site's open takes (None = unknown: the first free account, as before).  Preference: an account that already holds
     takes of THIS session, then one with no open take; an account whose takes belong to another session is skipped (``say`` is told why).
     ``dirty`` = ``workspace_leftovers()`` (None = unknown): the account holding this session's takes always comes first (dirty or not: only the holder's account can read
     its takes); among the accounts without takes a clean workspace goes first, a dirty one is leased only when nothing else is free, and ``say`` names what it holds.
+    ``park``: the site can park takes, so an account with takes of another session is leased too when no clean one is free (the caller parks them) - unless it is in
+    ``skip`` or its takes are kept there (--keep-take) for some minutes more.  ``prefer``: accounts to choose first among the clean ones.
     ``read_only``: GET-only work, see ``_pick_read_only`` (takes of other sessions do not block it; a busy account still does).
     ``production``: production writes, chosen the same way (they use neither a take nor the workspace)."""
     say = say or (lambda msg: None)
@@ -277,7 +384,7 @@ def acquire(session, ttl_s, pid, takes=None, say=None, dirty=None, read_only=Fal
         holds = st.setdefault("holds", {})
         order, late = [], []
         for a in ACCOUNTS:
-            if not (KEYDIR / f"{a}.key").exists():
+            if not _has_key(a):
                 continue
             l = st.get(a)
             if l and _alive(l):
@@ -300,10 +407,14 @@ def acquire(session, ttl_s, pid, takes=None, say=None, dirty=None, read_only=Fal
                     mine.append(a)
                 else:
                     other.append((a, open_, h.get("session")))
+            can = [a for a, _o, _w in other if park and a not in skip and (holds.get(a) or {}).get("keep_until", 0) < time.time()]
+            clean.sort(key=lambda a: a not in prefer)           # stable: the order of the accounts otherwise
             for a, open_, who in other:
-                say("agent-account: skipped %s: it holds %s (%s)" % (a, ", ".join(_take_name(t) for t in open_), ("a take of session %r" % who) if who else "a take of another session"))
+                if a not in can:
+                    say("agent-account: skipped %s: it holds %s (%s)" % (a, ", ".join(_take_name(t) for t in open_), ("a take of session %r" % who) if who else "a take of another session"))
             # the account that holds this session's takes comes first, dirty or not (a take is read and written by its holder's account only); then a clean one; a dirty one last
-            pick = (mine + [x for x in clean if x not in dirty] + [x for x in clean if x in dirty])[:1]
+            # (one whose takes can be parked goes before it: parking leaves a clean workspace)
+            pick = (mine + [x for x in clean if x not in dirty] + can + [x for x in clean if x in dirty])[:1]
         if not pick:
             for a, l in late:
                 say("agent-account: %s is in use by session %r (pid %s) for %.1f h, longer than it asked for; if that run hangs: agent-account release %s"
@@ -330,15 +441,15 @@ def record_child(acc, pid, child):
     _locked(f)
 
 
-def record_holds(acc, session, takes):
-    """After the command: the open takes the account holds belong to this session (or the record goes when it holds none)."""
+def record_holds(acc, session, takes, keep_s=0):
+    """After the command: the open takes the account holds belong to this session (or the record goes when it holds none), for ``keep_s`` seconds to it alone."""
     def f(st):
         holds = st.setdefault("holds", {})
         open_ = _open_takes(takes, acc) if takes is not None else None
         if open_ is None:
             return
         if open_:
-            holds[acc] = {"session": session, "takes": [t.get("id") for t in open_], "at": time.time()}
+            holds[acc] = {"session": session, "takes": [t.get("id") for t in open_], "at": time.time(), **({"keep_until": time.time() + keep_s} if keep_s else {})}
         else:
             holds.pop(acc, None)
     _locked(f)
@@ -589,6 +700,8 @@ def main():
     sub = ap.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run"); r.add_argument("--session", default=os.environ.get("AGENT_SESSION", "unknown"))
     r.add_argument("--ttl-min", type=float, default=180); r.add_argument("--wait-min", type=float, default=10)
+    r.add_argument("--keep-take", type=float, nargs="?", const=30, default=0, metavar="MIN", help="leave the takes on the account after the command, for MIN minutes (30), because the "
+                                                                                                  "next command must find the workspace as it is; without it they are parked")
     mode = r.add_mutually_exclusive_group()
     mode.add_argument("--production", action="store_true", help="writes to a production's parts, BOM, orders, prices and documents, a project's 3-D model and its internal documents only (enforced): may use an account "
                                                                 "holding other sessions' takes; never records holds")
@@ -605,14 +718,14 @@ def main():
         st = _locked(lambda s: dict(s))
         left = workspace_leftovers()
         for acc in ACCOUNTS:
-            kf = KEYDIR / f"{acc}.key"
-            key = ("key ok" if kf.exists() and kf.read_text().strip().startswith("emk_") else "NO KEY (owner has not placed it, or the file is empty)")
+            key = ("key ok" if _has_key(acc) else "NO KEY (owner has not placed it, or the file is empty)")
             l = st.get(acc)
             h = (st.get("holds") or {}).get(acc)
             if acc in left:
                 key += "; " + _leftover_text(left[acc])
             if h and not l:
-                busy = "free (holds takes of session %r)" % h.get("session")
+                kept = time.strftime(", kept until %H:%M", time.localtime(h["keep_until"])) if h.get("keep_until", 0) > time.time() else ""
+                busy = "free (holds takes of session %r%s)" % (h.get("session"), kept)
                 print(f"{acc}: {busy}; {key}")
                 continue
             if l:
@@ -661,10 +774,22 @@ def main():
         print("agent-account run: give a command after --", file=sys.stderr); return 2
     deadline = time.time() + a.wait_min * 60
     pid = os.getpid()
-    acc = None
+    acc, stuck, parks, writes = None, {}, [], not (a.read_only or a.production)
+    say = lambda m: print(m, file=sys.stderr, flush=True)       # noqa: E731
     while acc is None:
-        acc = acquire(a.session, a.ttl_min * 60, pid, takes=site_takes(), say=lambda m: print(m, file=sys.stderr), dirty=workspace_leftovers(ask=not (a.read_only or a.production)),
-                      read_only=a.read_only, production=a.production)
+        takes = site_takes()
+        parked = site_parked()
+        parks = session_parks(a.session, parked) if writes else []
+        acc = acquire(a.session, a.ttl_min * 60, pid, takes=takes, say=say, dirty=workspace_leftovers(ask=writes), read_only=a.read_only, production=a.production,
+                      prefer=[was for _t, was in parks], park=parked is not None, skip=[x for x, at in stuck.items() if time.time() - at < SITE_TTL_S])
+        if acc and writes and parked is not None:               # takes of another session left on it: parked before this command gets the account
+            theirs = _locked(lambda st: (st.get("holds") or {}).get(acc) or {}).get("session")
+            alien = [t for t in _open_takes(takes, acc) if theirs != a.session and not _is_session_take(t, a.session)]
+            if alien and park_takes(acc, alien, theirs or alien[0].get("label") or "unknown", "the account is needed by session %s" % a.session, say):
+                stuck[acc] = time.time()
+                release(acc, pid)
+                acc = None
+                continue
         if acc is None:
             if time.time() > deadline:
                 print("agent-account: all site accounts busy (or no keys placed) -> use a batch job", file=sys.stderr)
@@ -704,6 +829,8 @@ def main():
         print(f"agent-account: running as {acc}@motresres.com{' (read-only)' if a.read_only else ' (production writes only)' if a.production else ''}", file=sys.stderr, flush=True)
         if a.publish_revision:
             print("agent-account: may publish ONE revision of %s" % "/".join(a.publish_revision), file=sys.stderr, flush=True)
+        if parks:
+            resume_takes(acc, parks, a.session, say)
         with gate as at:
             if at:
                 env["MOTRES_API"], env["MOTRES_AGENT_KEY"] = at
@@ -715,7 +842,10 @@ def main():
             signal.signal(s, signal.SIG_IGN)
         if not (a.read_only or a.production):                   # a read-only or production lease never touches "holds"
             forget_workspace(acc)
-            record_holds(acc, a.session, site_takes(fresh=True))
+            left = site_takes(fresh=True)
+            if left is not None and not a.keep_take and site_parked() is not None:
+                left = park_takes(acc, _open_takes(left, acc), a.session, "the command of its session ended", say)
+            record_holds(acc, a.session, left, a.keep_take * 60)
         release(acc, pid); _log("release", acc, a.session, pid)
         for s, h in before.items():
             signal.signal(s, h or signal.SIG_DFL)

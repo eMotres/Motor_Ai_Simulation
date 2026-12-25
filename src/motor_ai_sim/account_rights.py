@@ -195,8 +195,16 @@ def _takes(put: Put) -> None:
 
 def _end_takes(email: str, actor: str, reason: str) -> None:
     from motor_ai_sim import takes
-    for t in takes.of_holder(email):
-        takes.release(t["id"], actor, True, reason)         # the registry only: the folder with the unsaved work stays
+    from motor_ai_sim.routes import takes as route
+    for t in takes.of_holder(email):                        # the work is not the account's: it is parked, and any account of our own goes on with it
+        try:
+            route._park(t, actor, True, reason, force=True)
+        except Exception:                                   # noqa: BLE001 - a workspace that cannot be read does not keep the account's rights alive
+            log.exception("account rights: the workspace of take %s could not be read, only the registry is changed", t["id"])
+            takes.park(t["id"], actor, True, reason)
+    for t in takes.parked():                                # an account opened under this address later is not the one that held it
+        if t.get("holder") == email:
+            takes.update(t["id"], holder="", former_holder=email)
     if email in (takes.read().get("limits") or {}):
         takes.set_limit(email, None, actor)
 

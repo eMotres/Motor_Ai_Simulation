@@ -1037,9 +1037,14 @@ def _take_guard(die: str, who: dict, cfg: Optional[str]) -> None:
     and only while the catalogue still looks as it did when it was taken; an administrator is not let through silently either - the answer names the
     holder and offers the release.  A caller that must take (``_take_enforced_for``) writes a catalogue motor only after taking it.  Runs AFTER the
     access check (see ``_require_die_write``)."""
+    from motor_ai_sim import takes as _tk
+    waits = next((t for t in _tk.parked() if t.get("id") == (who or {}).get("take_id") and _tk.covers(t, die, cfg)), None)
+    if waits is not None:                                      # not "take it first": the session has its take, it only sleeps
+        raise HTTPException(409, detail={
+            "code": "parked", "take": _tk.view(waits),
+            "message": "The take of %s / %s is parked: resume it first (POST /api/take/%s/resume)." % (die, cfg or "-", waits["id"])})
     if not _write_lands_in_shared_layer(who):
         return
-    from motor_ai_sim import takes as _tk
     ident = _who_ident(who)
     held = _tk.covering_all(die, cfg)
     if not held:

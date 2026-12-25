@@ -6,6 +6,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Box, Chip, Divider, IconButton, Menu, MenuItem, Popover, Tooltip, Typography } from '@mui/material';
 import ArrowDropDownIcon from '@mui/icons-material/ArrowDropDown';
 import LockOutlinedIcon from '@mui/icons-material/LockOutlined';
+import PauseIcon from '@mui/icons-material/Pause';
 import HelpOutlineIcon from '@mui/icons-material/HelpOutline';
 import MoreVertIcon from '@mui/icons-material/MoreVert';
 import PlayArrowIcon from '@mui/icons-material/PlayArrow';
@@ -16,7 +17,7 @@ import { activeView, applyFilters, buildByDie, oldInActive, restrictTo, stageKey
   type StateFilter } from '../../lib/catalogByDie';
 import { useCatalogFilterStore } from '../../stores/catalogFilterStore';
 import { displayStateApi } from '../../lib/displayStateApi';
-import { TAKE_CHANGED_EVENT, takeCovering, type HeldTake } from '../../lib/takes';
+import { TAKE_CHANGED_EVENT, isParked, listedTakes, takeCovering, type HeldTake } from '../../lib/takes';
 import { heldText } from '../../lib/heldText';
 import { appLinkPath } from '../../lib/appLink';
 import { ownerQueueApi } from '../../modules/overview/decisions/ownerQueueApi';
@@ -191,7 +192,7 @@ const CatalogByDie: React.FC<Props> = ({ dies, thumbs, rated, active, isAdmin, c
     if (givenTakes !== undefined) return;
     let alive = true;
     const pull = () => fetch(`${API}/api/takes`, { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null))
-      .then((a) => { if (alive && a && Array.isArray(a.takes)) setTakes(a.takes as HeldTake[]); }).catch(() => { /* no mark */ });
+      .then((a) => { const all = listedTakes(a); if (alive && all) setTakes(all); }).catch(() => { /* no mark */ });
     void pull();
     const id = window.setInterval(() => { if (typeof document === 'undefined' || document.visibilityState === 'visible') void pull(); }, JOBS_POLL_MS);
     window.addEventListener(TAKE_CHANGED_EVENT, pull);
@@ -381,8 +382,8 @@ const CatalogByDie: React.FC<Props> = ({ dies, thumbs, rated, active, isAdmin, c
               const held = takeCovering(takes, m.die, m.config);
               return held ? (
                 <Tooltip title={heldText(t as never, held, false)}>
-                  <Chip size="small" variant="outlined" icon={<LockOutlinedIcon sx={{ fontSize: '12px !important' }} />} label={held.label || held.holder}
-                    data-testid="by-die-held" sx={markChip} />
+                  <Chip size="small" variant="outlined" icon={isParked(held) ? <PauseIcon sx={{ fontSize: '12px !important' }} /> : <LockOutlinedIcon sx={{ fontSize: '12px !important' }} />}
+                    label={held.label || held.holder} data-testid={isParked(held) ? 'by-die-parked' : 'by-die-held'} sx={markChip} />
                 </Tooltip>
               ) : null;
             })()}

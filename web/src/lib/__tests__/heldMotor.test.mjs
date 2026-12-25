@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { heldTakeOf, heldWho, takeCovering } from '../takes.ts';
+import { heldTakeOf, heldWho, isParked, listedTakes, takeCovering } from '../takes.ts';
 import { heldText } from '../heldText.ts';
 
 const T = { id: 'tk_1', die: 'CIANOFA10 200', config: 'L155', scope: 'config', holder: 'agent1@example.test', label: 'US · ferrite', purpose: 'recompute', taken_at: '2026-12-05T07:00:00Z' };
@@ -20,6 +20,20 @@ test('takeCovering: the motor itself, or every motor of a die-level take; nothin
   const dieTake = { ...T, scope: 'die', config: '' };
   assert.equal(takeCovering([dieTake], 'CIANOFA10 200', 'L100'), dieTake);
   assert.equal(takeCovering(null, 'a', 'b'), null);
+});
+
+test('parked work is listed after the open takes and named by its session, without the account it was on', () => {
+  const P = { ...T, id: 'tk_0', label: 'session A', status: 'parked', parked_at: '2026-12-25T10:00:00Z' };
+  assert.equal(takeCovering(listedTakes({ takes: [T], parked: [P] }), T.die, T.config), T);
+  assert.equal(takeCovering(listedTakes({ takes: [], parked: [P] }), T.die, T.config), P);
+  assert.deepEqual(listedTakes({ takes: [T] }), [T]);
+  assert.equal(listedTakes({}), null);
+  assert.equal(listedTakes(null), null);
+  assert.ok(isParked(P) && !isParked(T));
+  for (const dict of [EN, ZH]) {
+    const s = heldText(tr(dict), P, false);
+    assert.ok(s.includes('session A') && s.includes('recompute') && !s.includes('agent1') && !/[{}]/.test(s), s);
+  }
 });
 
 test('heldWho names the label and the holder, or the holder alone', () => {

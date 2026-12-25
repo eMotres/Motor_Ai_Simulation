@@ -5,7 +5,8 @@
       leases a free account, runs <command> with MOTRES_API=https://aerostator.com and MOTRES_AGENT_KEY=<key>
       in ITS environment only, releases the account when the command ends (also on error / Ctrl-C).
   agent-account api PATH      (inside a lease) GET PATH with the leased key and print the answer; --method X for another
-                              method, refused under a read-only lease; --json TEXT or --json @FILE sends a body
+                              method, refused under a read-only lease; --json TEXT or --json @FILE sends a body;
+                              --out FILE writes the answer there byte for byte (STEP, PDF, xlsx, ZIP) and prints its size and sha256
   agent-account status        who holds which account, since when
   agent-account release NAME  free a stuck lease (only your own session, or one past its TTL); a run that still goes on is ended first
 
@@ -68,7 +69,7 @@ the wait still looks at the local leases every 20 s, without a request.  A run t
 asks for the takes again when it ends, every time (a watcher that only reads runs with --read-only).  A read-only or production lease asks for no workspace at all.  An account that answered 429 is not asked again before
 its Retry-After (SITE_TTL_S without one); the last known answer is used meanwhile.
 """
-import argparse, contextlib, fcntl, json, os, re, signal, subprocess, sys, time
+import argparse, contextlib, fcntl, hashlib, json, os, re, signal, subprocess, sys, time
 from pathlib import Path
 
 ACCOUNTS = [f"agent{n}" for n in range(1, 7)]                   # 5 and 6 since 2026-12-25; an account without a key file is never leased
@@ -455,7 +456,13 @@ def record_holds(acc, session, takes, keep_s=0):
     _locked(f)
 
 def api_get(path, method="GET", env=None, opener=None, body=None):
-    """One request to the site with the leased key (``MOTRES_API`` + ``MOTRES_AGENT_KEY``); returns ``(status, body)``.  Under a read-only lease
+    """``api_bytes`` with the answer as text, for a caller that expects JSON."""
+    status, data = api_bytes(path, method, env, opener, body)
+    return status, data.decode("utf-8", "replace")
+
+
+def api_bytes(path, method="GET", env=None, opener=None, body=None):
+    """One request to the site with the leased key (``MOTRES_API`` + ``MOTRES_AGENT_KEY``); returns ``(status, body as bytes)``.  Under a read-only lease
     (``MOTRES_AGENT_READONLY=1``) any method but GET / HEAD is refused before anything is sent.  Never prints or logs the key."""
     import urllib.request
     env = os.environ if env is None else env
@@ -470,7 +477,27 @@ def api_get(path, method="GET", env=None, opener=None, body=None):
     if body is not None:
         req.add_header("Content-Type", "application/json")
     with (opener or urllib.request.urlopen)(req, timeout=60) as r:
-        return r.status, r.read().decode("utf-8", "replace")
+        return r.status, r.read()                               # in one read: a file cut off on the way is an error here, not a shorter file
+
+
+def give_answer(data, out=None):
+    """The answer of ``agent-account api``, unchanged: into the file ``out``, or to stdout.  Returns the exit code."""
+    if out:
+        try:
+            Path(out).write_bytes(data)
+        except OSError as exc:
+            print("agent-account api: the site answered, but the file was not written: %s" % exc, file=sys.stderr)
+            return 1
+        print("%s: %d bytes, sha256 %s" % (out, len(data), hashlib.sha256(data).hexdigest()), file=sys.stderr)
+        return 0
+    screen = sys.stdout.isatty()
+    if screen and b"\0" in data:
+        print("agent-account api: the answer is a file of %d bytes; write it with --out FILE" % len(data), file=sys.stderr)
+        return 1
+    sys.stdout.flush()
+    sys.stdout.buffer.write(data + (b"\n" if screen else b""))
+    sys.stdout.buffer.flush()
+    return 0
 
 
 #: what ``--production`` may WRITE: the segment after ``/api/production/{die}/{config}/``
@@ -712,6 +739,7 @@ def main():
     sub.add_parser("status")
     ap_ = sub.add_parser("api"); ap_.add_argument("path"); ap_.add_argument("--method", default="GET")
     ap_.add_argument("--json", default=None, help="a JSON body: the text, or @FILE")
+    ap_.add_argument("--out", default=None, metavar="FILE", help="write the answer to this file, byte for byte; nothing is written when the site refuses")
     rl = sub.add_parser("release"); rl.add_argument("name", choices=ACCOUNTS); rl.add_argument("--session", default=os.environ.get("AGENT_SESSION"))
     a = ap.parse_args()
     if a.cmd == "status":
@@ -737,8 +765,11 @@ def main():
             print(f"{acc}: {busy}; {key}")
         return 0
     if a.cmd == "api":
+        if a.out is not None and (not a.out or Path(a.out).is_dir() or not Path(a.out).absolute().parent.is_dir()):
+            print("agent-account api: --out %s: not a file name in an existing folder; nothing was sent" % (a.out or "''"), file=sys.stderr); return 2
         try:
-            code, body = api_get(a.path, a.method, body=Path(a.json[1:]).read_text("utf-8") if (a.json or "").startswith("@") else a.json)
+            code, body = api_bytes(a.path, a.method, body=Path(a.json[1:]).read_text("utf-8") if (a.json or "").startswith("@") else a.json)
+            return give_answer(body, a.out) or (0 if code < 400 else 1)
         except PermissionError as exc:
             print(exc, file=sys.stderr); return 77
         except Exception as exc:                                # noqa: BLE001 - say what failed, never the key
@@ -746,7 +777,6 @@ def main():
             if hasattr(exc, "code") and hasattr(exc, "read"):   # the site's (or the gate's) own words
                 print(exc.read(2000).decode("utf-8", "replace"), file=sys.stderr)
             return 1
-        print(body); return 0 if code < 400 else 1
     if a.cmd == "release":
         l = _locked(lambda s: s.get(a.name))
         if not l:

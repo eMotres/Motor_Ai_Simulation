@@ -1,14 +1,17 @@
-"""Read-only export of the companies catalogue and the production motor prices for MOTRES ERP (owner 2026-10-18:
-"the company catalogue must be synchronised with the ERP, and the motor price we compute in production must reach the
-ERP").  The ERP pulls; nothing here writes.  Bank details are never stored in the directory, so none can leave here.
+"""Read-only export of the companies catalogue, the production motor prices and the placed orders for MOTRES ERP (owner
+2026-10-18: "the company catalogue must be synchronised with the ERP, and the motor price we compute in production must
+reach the ERP"; orders 2026-12-25).  The ERP pulls; nothing here writes a company, a price or an order (the feed of orders
+keeps one file of its own: what it gave last).  Bank details are never stored in the directory, so none can leave here.
 """
 from __future__ import annotations
 
+import datetime
+import hashlib
 import json
 import time
 from collections import Counter
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 SCHEMA = "aerostator-erp-export-1"
 
@@ -104,3 +107,146 @@ def motor_prices_export() -> Dict[str, Any]:
     return {"schema": SCHEMA, "generated_at": _now(), "productions": out,
             "note": "unit_cost_per_motor = sum of the BOM line prices per motor + extras; factory_price_per_motor = "
                     "cost / (1 - margin); prices are per motor in the production's currency"}
+
+
+# ── placed orders (docs/ERP_ORDERS_FEED.md) ──────────────────────────────────
+#
+# When an order last changed is not stamped where it is written: an order is spread over three files (the order, its prices, the goods
+# received) and a dozen functions write them.  The feed compares what it gives now with what it gave before instead, so no way of
+# changing an order can be forgotten.
+
+#: next to the counter of the order numbers: ``{"orders": {order id: {"digest", "changed_at", "seen", "missing_since"?, "gone"?}}}``, no prices
+FEED_STATE_FILE = "erp_orders_feed.json"
+#: an order that is nowhere to be found, without a record that it was deleted, counts as withdrawn only after this time: the folder of a
+#: production is moved when its motor is renamed
+MISSING_S = 3600
+
+
+def parse_since(text: Optional[str]) -> Optional[str]:
+    """``changed_since`` in UTC, to the second; ``None`` for everything.  ``ValueError`` for a time that cannot be read or has no time zone."""
+    if text is None:
+        return None
+    at = datetime.datetime.fromisoformat(text.strip())
+    if at.tzinfo is None:
+        raise ValueError("no time zone")
+    return at.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _whole(x: float) -> Any:
+    return int(x) if x == int(x) else x
+
+
+def _revision_at(revisions: List[Any], at: str) -> Optional[str]:
+    """The revision of the production that was the released one when the order was placed; ``None`` when nothing was released yet."""
+    before = [(str(r.get("date") or ""), i, str(r.get("number") or "")) for i, r in enumerate(revisions) if isinstance(r, dict) and str(r.get("date") or "") <= at]
+    return max(before)[2] or None if before else None
+
+
+def _withdrawn(oid: str, number: Any, die: str, config: str, supplier_id: Any, dates: List[dict]) -> Dict[str, Any]:
+    """An order that was placed and is a draft again, or is deleted: only the fact.  What is in the draft now is nobody's business outside."""
+    return {"id": oid, "number": number, "production": {"id": f"{die}/{config}", "die": die, "config": config}, "status": "withdrawn",
+            "supplier_company_id": supplier_id, "first_placed_at": dates[0]["at"] if dates else None, "status_dates": dates}
+
+
+def _order_row(o: Dict[str, Any], die: str, config: str, prices: Dict[str, Any], received: Dict[str, float], revisions: List[Any]) -> Dict[str, Any]:
+    from motor_ai_sim.production import order as O
+    dates = O.status_dates(o)
+    lines = []
+    for ln in o["lines"]:
+        name = ln.get("name")
+        p = prices.get(ln["part_id"])
+        p = p if isinstance(p, dict) and p.get("unit_price") else {}
+        lines.append({"part_id": ln["part_id"], "name": name if isinstance(name, dict) else {"en": str(name or ""), "zh": ""}, "category": ln.get("category"),
+                      "revision": ln.get("revision") or None, "qty": ln.get("qty"), "qty_received": _whole(received.get(ln["part_id"], 0.0)),
+                      "unit_price": p.get("unit_price"), "currency": p.get("currency")})
+    currencies = {ln["currency"] for ln in lines if ln["currency"]}
+    placed = next((d["at"] for d in reversed(dates) if d["status"] == "ordered"), None)
+    return {"id": o["id"], "number": o.get("number") or None, "production": {"id": f"{die}/{config}", "die": die, "config": config}, "status": o["status"],
+            "supplier_company_id": (o.get("supplier") or {}).get("id"), "first_placed_at": dates[0]["at"] if dates else None, "status_dates": dates,
+            "list": o.get("list") or "parts", "revision": _revision_at(revisions, str(placed or "")), "motors": o.get("motors"),
+            "currency": currencies.pop() if len(currencies) == 1 else None, "lines": lines}
+
+
+def _order_rows(root: Path, known: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
+    """Every order that was ever placed, by its id.  A file that is there and cannot be read stops the feed (``StoreUnreadable``, 503): its orders must not
+    look as if they were gone."""
+    from motor_ai_sim.json_store import read_json_strict
+    from motor_ai_sim.production import order as O, order_bom, store
+    rows: Dict[str, Dict[str, Any]] = {}
+    for f in sorted(root.glob("*/*/" + O.ORDERS_FILE)):
+        doc = read_json_strict(f, {})
+        prod = read_json_strict(f.parent / "production.json", {})
+        die, config = str(prod.get("die") or ""), str(prod.get("config") or "")
+        if not die or not config:
+            continue
+        orders = [O._normal(o) for o in doc.get("orders") or [] if isinstance(o, dict) and o.get("id")]
+        placed = [o for o in orders if o["status"] != "draft" and (o["status"] != "cancelled" or o.get("placed_at"))]
+        if any(not o.get("number") for o in placed):
+            orders = O.list_orders(die, config)                       # gives an order from before the numbers its number, as the Orders tab does
+            placed = [o for o in orders if o["id"] in {x["id"] for x in placed}]
+        here: Dict[str, Dict[str, Any]] = {}
+        if placed:
+            prices = read_json_strict(f.parent / "order_prices.json", {}).get("orders") or {}
+            revisions = read_json_strict(f.parent / "revisions.json", {}).get("revisions") or []
+            read_json_strict(f.parent / "procurement.json", {})
+            totals = order_bom.received_total(die, config)
+            for o in placed:
+                here[o["id"]] = _order_row(o, die, config, prices.get(o["id"]) or {}, order_bom.received_of(o, orders, totals), revisions)
+        gone = [(o["id"], o.get("number"), (o.get("supplier") or {}).get("id"), O.status_dates(o)) for o in orders if o["id"] not in here]
+        gone += [(x.get("id"), x.get("number"), x["placed"].get("supplier_id"), x["placed"].get("dates") or [])
+                 for x in doc.get("deleted") or [] if isinstance(x, dict) and x.get("id") and isinstance(x.get("placed"), dict)]
+        for oid, number, supplier_id, dates in gone:
+            if dates:
+                seen = (known.get(oid) or {}).get("seen") or {}
+                here[oid] = _withdrawn(oid, number, die, config, seen.get("supplier_company_id", supplier_id), dates)
+        own = store.path_for(die, config) == f.parent.resolve()
+        rows.update({k: v for k, v in here.items() if own or k not in rows})      # a copy of the folder never replaces the production itself
+    return rows
+
+
+def orders_export(changed_since: Optional[str] = None) -> Dict[str, Any]:
+    """The orders placed in production, with ``changed_at`` = when this feed first gave the row as it is now.  The caller keeps ``as_of`` and sends it back
+    as ``changed_since``; an order that changed in that very second is given twice, never left out."""
+    from motor_ai_sim import json_store
+    from motor_ai_sim.production import store
+    since = parse_since(changed_since)
+    root = store.production_root()
+    if not root.is_dir():
+        return {"schema": SCHEMA, "generated_at": _now(), "as_of": _now(), "orders": []}
+    path = root / FEED_STATE_FILE
+    with json_store.lock_for(path):
+        known = json_store.read_json_strict(path, {}).get("orders") or {}
+        as_of = max([_now(), *(str(e.get("changed_at") or "") for e in known.values())])           # never before a time already given, whatever the clock does
+        rows = _order_rows(root, known)
+        state: Dict[str, Any] = {}
+        for oid, e in known.items():
+            if oid in rows:
+                continue
+            seen = e.get("seen") or {}
+            missing = e.get("missing_since") or as_of
+            if not e.get("gone") and _seconds(missing, as_of) < MISSING_S:
+                state[oid] = {**e, "missing_since": missing}                                       # not given this time, neither as changed nor as withdrawn
+                continue
+            if not e.get("gone"):
+                seen = {**seen, "status_dates": [*seen.get("status_dates", []), *([] if seen.get("status") == "withdrawn" else [{"status": "withdrawn", "at": missing, "on": None}])]}
+            p = seen.get("production") or {}
+            rows[oid] = {**_withdrawn(oid, seen.get("number"), p.get("die", ""), p.get("config", ""), seen.get("supplier_company_id"), seen["status_dates"]), "gone": True}
+        out = []
+        for oid, row in rows.items():
+            gone = row.pop("gone", False)
+            digest = hashlib.sha256(json.dumps(row, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
+            old = known.get(oid) or {}
+            changed_at = old["changed_at"] if old.get("digest") == digest else as_of
+            state[oid] = {"digest": digest, "changed_at": changed_at, "seen": {k: row[k] for k in ("number", "production", "status", "supplier_company_id", "status_dates")},
+                          **({"gone": True} if gone else {})}
+            if since is None or changed_at >= since:
+                out.append({**row, "changed_at": changed_at})
+        if state != known:
+            json_store.atomic_write_json(path, {"orders": state})
+    out.sort(key=lambda r: (r["changed_at"], r["id"]))
+    return {"schema": SCHEMA, "generated_at": _now(), "as_of": as_of, "orders": out}
+
+
+def _seconds(a: str, b: str) -> float:
+    f = "%Y-%m-%dT%H:%M:%SZ"
+    return (datetime.datetime.strptime(b, f) - datetime.datetime.strptime(a, f)).total_seconds()

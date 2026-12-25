@@ -74,3 +74,17 @@ def test_the_specification_context_never_lists_the_money_fields(lang, monkeypatc
     assert money_words(ctx) == [] and "123456" not in ctx and "654321" not in ctx and "EUR" not in ctx
     assert "6_1" in ctx.split("CUSTOMER DECISIONS")[1]                          # the other customer decisions are still asked
     assert models.schema(2)                                                     # the form's schema itself is untouched
+
+
+@pytest.mark.parametrize("lang", ["en", "zh-CN"])
+@pytest.mark.parametrize("tab", ["motors", "compare", "model3d", "designer"])
+def test_no_money_word_in_the_help_texts_of_the_customer_tabs(tab, lang, no_overrides):
+    """These documents go to every signed-in account (``audience`` in help_docs/registry.json)."""
+    from motor_ai_sim import help_context as H
+    from motor_ai_sim import support_context as C
+    assert H.registry()[tab]["audience"] == "signed_in"
+    doc = H.help_docs_for({"tab": tab}, lang, "user")
+    assert doc and money_words(doc) == [] and not re.search("价格|预算|报价|费用|成本", doc)     # \b does not separate Chinese words
+    ctx = C.sanitize_context({"lang": lang, "ui_context": {"tab": tab}}, "user")
+    sp = support.build_system_prompt("user", anon=False, context=ctx)
+    assert doc in sp and money_words(sp.replace(H.UNTRUSTED_SENTENCE, "")) == []            # that sentence only says what cannot be overridden

@@ -1081,3 +1081,84 @@ def test_a_site_without_parking_gets_the_old_behaviour(A, quota_site, monkeypatc
     s.takes = [take(a, tid=f"tk_{a}", cfg=a) for a in A.ACCOUNTS]
     monkeypatch.setattr(A.time, "sleep", lambda x: setattr(s, "now", s.now + x))
     assert _go(A, monkeypatch, "a") == 75 and {p for p, _k in s.seen} <= {"/api/takes", "/api/takes/workspace"}
+
+
+#: no UTF-8, a CR LF pair, a NUL and no newline at the end: what a STEP zip or a PDF has and a text round trip changes
+FILE_BYTES = b"PK\x03\x04\x00\xff\xfe\r\n\x80tail"
+
+
+@pytest.fixture()
+def file_site(monkeypatch):
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    seen = []
+
+    class H(BaseHTTPRequestHandler):
+        def do_GET(self):
+            seen.append(self.path)
+            code, body, length = {"/api/file": (200, FILE_BYTES, None), "/api/list": (200, b'{"a": "\xc3\x98"}', None), "/api/none": (200, b"", None),
+                                  "/api/cut": (200, FILE_BYTES, 9999)}.get(self.path, (404, b'{"detail": "no such file"}', None))
+            self.send_response(code)
+            self.send_header("Content-Length", str(length or len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *a):
+            pass
+    srv = HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    monkeypatch.setenv("MOTRES_API", "http://127.0.0.1:%d" % srv.server_port)
+    monkeypatch.setenv("MOTRES_AGENT_KEY", "emk_test")
+    monkeypatch.delenv("MOTRES_AGENT_READONLY", raising=False)
+    yield seen
+    srv.shutdown(); srv.server_close()
+
+
+def run_api(A, monkeypatch, *argv):
+    monkeypatch.setattr("sys.argv", ["agent-account", "api", *map(str, argv)])
+    return A.main()
+
+
+def test_api_prints_the_answer_byte_for_byte(A, file_site, monkeypatch, capfdbinary):
+    for path, want in (("/api/file", FILE_BYTES), ("/api/list", b'{"a": "\xc3\x98"}'), ("/api/none", b"")):
+        assert run_api(A, monkeypatch, path) == 0
+        assert capfdbinary.readouterr() == (want, b"")
+
+
+def test_api_out_writes_the_file_byte_for_byte_and_says_what_it_wrote(A, file_site, monkeypatch, tmp_path, capfd):
+    import hashlib
+    f = tmp_path / "a b.step"
+    f.write_bytes(b"an older and much longer file than the new one")
+    assert run_api(A, monkeypatch, "/api/file", "--out", f) == 0
+    assert f.read_bytes() == FILE_BYTES
+    out, err = capfd.readouterr()
+    assert out == "" and str(f) in err and "%d bytes" % len(FILE_BYTES) in err and hashlib.sha256(FILE_BYTES).hexdigest() in err and "emk_test" not in err
+
+
+@pytest.mark.parametrize("path", ["/api/missing", "/api/cut"])
+def test_api_out_leaves_the_file_alone_when_the_answer_is_refused_or_cut_off(A, file_site, monkeypatch, tmp_path, capfd, path):
+    old, new = tmp_path / "old.pdf", tmp_path / "new.pdf"
+    old.write_bytes(b"old")
+    assert run_api(A, monkeypatch, path, "--out", old) == 1 and run_api(A, monkeypatch, path, "--out", new) == 1
+    assert old.read_bytes() == b"old" and not new.exists()
+    assert ("no such file" if path == "/api/missing" else "IncompleteRead") in capfd.readouterr().err
+
+
+def test_api_out_refuses_a_place_it_cannot_write_before_anything_is_sent(A, file_site, monkeypatch, tmp_path, capfd):
+    for bad in (tmp_path, tmp_path / "no" / "f.zip", ""):
+        assert run_api(A, monkeypatch, "/api/file", "--out", bad) == 2
+        assert "nothing was sent" in capfd.readouterr().err
+    assert file_site == []
+
+
+def test_api_out_says_when_the_file_could_not_be_written(A, file_site, monkeypatch, capfd):
+    assert run_api(A, monkeypatch, "/api/file", "--out", "/dev/full") == 1
+    assert "was not written" in capfd.readouterr().err
+
+
+def test_api_does_not_pour_a_file_onto_the_screen(A, monkeypatch, capfdbinary):
+    monkeypatch.setattr(A.sys.stdout, "isatty", lambda: True, raising=False)
+    assert A.give_answer(FILE_BYTES) == 1
+    out, err = capfdbinary.readouterr()
+    assert out == b"" and b"--out FILE" in err
+    assert A.give_answer(b"{}") == 0 and capfdbinary.readouterr().out == b"{}\n"

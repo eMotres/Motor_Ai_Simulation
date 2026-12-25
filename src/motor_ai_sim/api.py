@@ -576,7 +576,7 @@ app.include_router(directory_admin_router)
 # Design assistant (pilot 2026-10-18): /api/design-agent, /api/admin/design-agent/usage
 from motor_ai_sim.routes.design_agent import router as design_agent_router
 app.include_router(design_agent_router)
-# MOTRES ERP export (2026-10-18): /api/erp-export/directory, /api/erp-export/motor-prices (service token)
+# MOTRES ERP export (2026-10-18): /api/erp-export/directory, /api/erp-export/motor-prices, /api/erp-export/orders (service token)
 from motor_ai_sim.routes.erp_export import router as erp_export_router
 app.include_router(erp_export_router)
 # Live status for module-wise deploys (2026-10-18): /api/admin/live, /api/notice

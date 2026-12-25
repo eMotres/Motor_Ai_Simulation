@@ -1,9 +1,10 @@
-"""MOTRES ERP pulls the companies catalogue and the production motor prices from here (owner 2026-10-18).
+"""MOTRES ERP pulls the companies catalogue, the production motor prices and the placed orders from here (owner 2026-10-18, 2026-12-25).
 
 GET /api/erp-export/directory      companies (with their people and supplier documents)
 GET /api/erp-export/motor-prices   per production: cost and factory price per motor
+GET /api/erp-export/orders         orders placed in production, ``?changed_since=`` (docs/ERP_ORDERS_FEED.md)
 
-Read-only.  Authorised by the dedicated service token ``ERP_SYNC_TOKEN`` (bearer; it opens these two routes and
+Read-only.  Authorised by the dedicated service token ``ERP_SYNC_TOKEN`` (bearer; it opens these three routes and
 nothing else) or by an admin session (to look at what the ERP receives).
 """
 from __future__ import annotations
@@ -12,7 +13,7 @@ import hmac
 import os
 from typing import Any, Dict, Optional
 
-from fastapi import APIRouter, Header
+from fastapi import APIRouter, Header, HTTPException, Query
 
 from motor_ai_sim import erp_export as _x
 from motor_ai_sim.auth import require_admin
@@ -55,3 +56,12 @@ def motor_prices(authorization: Optional[str] = Header(default=None)) -> Dict[st
     _authorise(authorization)
     return _server_data(_x.motor_prices_export)
 
+
+@router.get("/orders")
+def orders(changed_since: Optional[str] = Query(default=None), authorization: Optional[str] = Header(default=None)) -> Dict[str, Any]:
+    _authorise(authorization)
+    try:
+        _x.parse_since(changed_since)
+    except (ValueError, OverflowError):
+        raise HTTPException(status_code=422, detail="changed_since: a time with its zone is expected, for example 2026-12-25T10:00:00Z")
+    return _server_data(lambda: _x.orders_export(changed_since))

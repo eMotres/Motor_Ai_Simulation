@@ -12,6 +12,8 @@ from motor_ai_sim import help_context as H
 from motor_ai_sim import support_context as C
 from motor_ai_sim.routes import support
 
+WEB = Path(H.__file__).resolve().parents[2] / "web" / "src"
+LOW = ("user", "oem")
 DOCS = Path(H.__file__).resolve().parent / "help_docs"
 ROOT = Path(H.__file__).resolve().parents[2]
 
@@ -75,7 +77,8 @@ def test_hostile_strings_never_pass():
 def test_low_roles_get_nothing_for_a_registered_tab(role):
     assert H.sanitize_ui_context(GEARS, role) == {}
     assert H.sanitize_ui_context({"tab": "gears", "sub": "point"}, role) == {}
-    assert H.sanitize_ui_context({"tab": "cost"}, role) == {"tab": "cost"}         # an unregistered real tab: its id only
+    assert H.sanitize_ui_context({"tab": "cost"}, role) == {}
+    assert H.sanitize_ui_context({"tab": "orders"}, role) == {"tab": "orders"}     # an unregistered real tab: its id only
 
 
 def test_id_only_roles_stay_id_only_even_if_the_registry_says_otherwise(monkeypatch):
@@ -122,7 +125,7 @@ def test_doc_corrections_of_the_review_are_in_en_and_zh():
 
 
 def test_no_document_for_an_unknown_id_or_a_forged_one():
-    assert H.help_docs_for({"tab": "cost"}, "en") == ""
+    assert H.help_docs_for({"tab": "production"}, "en") == ""
     assert H._read_doc("../registry", "en") == ""
     assert H._read_doc("gears.nope", "en") == ""
 
@@ -158,7 +161,7 @@ def test_delimiters_cannot_be_forged():
 
 
 def test_window_without_a_document_says_so():
-    sp = support.build_system_prompt("admin", anon=False, context=C.sanitize_context({"lang": "en", "ui_context": {"tab": "cost"}}, "admin"))
+    sp = support.build_system_prompt("admin", anon=False, context=C.sanitize_context({"lang": "en", "ui_context": {"tab": "production"}}, "admin"))
     assert "No help document exists for this window" in sp and "do not have the step-by-step" in sp
 
 
@@ -167,7 +170,7 @@ def test_visitor_gets_no_window_detail():
     assert "ui_context" not in ctx
     sp = support.build_system_prompt("anon", anon=True, context=ctx)
     assert "UI_CONTEXT_JSON" not in sp and "humanoid" not in sp
-    ctx = C.sanitize_context({"lang": "en", "ui_context": {"tab": "cost"}}, "anon")
+    ctx = C.sanitize_context({"lang": "en", "ui_context": {"tab": "production"}}, "anon")
     assert "<UI_CONTEXT_JSON>" in support.build_system_prompt("anon", anon=True, context=ctx)
 
 
@@ -301,7 +304,7 @@ HOSTILE_UNICODE = {"tab": "gears", "sub": "point", "die": "客户@例子.公司"
 def test_every_app_tab_id_is_accepted_for_an_admin():
     for tab in sorted(H.APP_TABS):
         assert H.sanitize_ui_context({"tab": tab}, "admin")["tab"] == tab, tab
-    assert H.sanitize_ui_context({"tab": "comparePoints"}, "anon") == {"tab": "comparePoints"}
+    assert H.sanitize_ui_context({"tab": "comparePoints"}, "anon") == {}
     assert H.sanitize_ui_context({"tab": "comparePoints\n"}, "admin") == {}
     assert H.sanitize_ui_context({"tab": "ComparePoints"}, "admin") == {}
 
@@ -327,3 +330,84 @@ def test_ticket_sink_has_only_the_allowlisted_literals(monkeypatch):
     seen.clear()
     support.create_ticket({"type": "bug", "title": "t", "description": "d", "context": {"ui_context": HOSTILE_UNICODE}}, authorization="x")
     assert "ui_context" not in seen["context"]
+
+
+# ── every tab has its help text (owner 2026-12-25: the assistant knows the whole application, by role) ──
+
+#: These two have their help elsewhere: production/help_agent.py attaches it after the membership check.
+OWN_PATH = {"production": "production.tabs", "orders": "production.menu"}
+
+
+def test_every_tab_of_the_app_has_a_help_text():
+    reg = H.registry()
+    for tab in sorted(H.APP_TABS):
+        doc = OWN_PATH.get(tab) or (tab if tab in reg else "")
+        assert doc, (f"the tab '{tab}' has no help text: write src/motor_ai_sim/help_docs/{tab}.en.md and {tab}.zh-CN.md from the page "
+                     f"and add '{tab}' to help_docs/registry.json")
+        for lang in ("en", "zh-CN"):
+            assert (DOCS / f"{doc}.{lang}.md").is_file(), f"missing help document {doc}.{lang}.md"
+        if tab in reg:
+            sp = support.build_system_prompt("admin", anon=False,
+                                             context=C.sanitize_context({"lang": "en", "ui_context": {"tab": tab}}, "admin"))
+            assert (DOCS / f"{tab}.en.md").read_text(encoding="utf-8").strip() in sp, tab
+
+
+def _audience_tabs():
+    return sorted(t for t, e in H.registry().items() if e.get("audience") == "signed_in")
+
+
+def test_the_customer_tabs_are_the_ones_open_to_every_signed_in_account():
+    assert _audience_tabs() == ["compare", "designer", "model3d", "motors"]
+
+
+@pytest.mark.parametrize("role", LOW)
+def test_a_customer_gets_the_overview_of_an_own_tab_and_nothing_else(role, monkeypatch):
+    for tab in _audience_tabs():
+        out = H.sanitize_ui_context({"tab": tab, "sub": "x", "error": "load_failed", "status": ["done"]}, role)
+        assert out == {"tab": tab}
+        assert H.help_docs_for(out, "en", role) == (DOCS / f"{tab}.en.md").read_text(encoding="utf-8").strip()
+        sp = support.build_system_prompt(role, anon=False, context=C.sanitize_context({"lang": "zh-CN", "ui_context": {"tab": tab}}, role))
+        assert (DOCS / f"{tab}.zh-CN.md").read_text(encoding="utf-8").strip() in sp
+        assert H.sanitize_ui_context({"tab": tab}, "anon") == {}                    # signed out: the landing page only
+    for tab in sorted(set(H.registry()) - set(_audience_tabs())):
+        assert H.sanitize_ui_context({"tab": tab}, role) == {}, tab
+
+
+def test_the_staff_part_of_a_document_needs_the_staff_role():
+    staff = (DOCS / "motors.staff.en.md").read_text(encoding="utf-8").strip()
+    for role in ("engineer", "admin"):
+        out = H.help_docs_for({"tab": "motors"}, "en", role)
+        assert staff in out and out.startswith("# Motors\n"), role                    # both fit under MAX_DOC_CHARS
+    for role in ("user", "oem", "anon", ""):
+        assert staff not in H.help_docs_for({"tab": "motors"}, "en", role), role
+        ctx = C.sanitize_context({"lang": "en", "ui_context": {"tab": "motors"}}, role)
+        assert staff not in support.build_system_prompt(role, anon=role in ("anon", ""), context=ctx)
+
+
+def _strings(o):
+    if isinstance(o, dict):
+        return [s for v in o.values() for s in _strings(v)]
+    if isinstance(o, list):
+        return [s for v in o for s in _strings(v)]
+    return [o] if isinstance(o, str) else []
+
+
+#: The texts checked label by label against the pages on 2026-12-25; add a new one here when it is written.
+CHECKED = ("admin", "compare", "comparePoints", "controller", "cost", "designer", "flight", "geometry", "materials", "mesh", "model3d",
+           "motors", "motors.staff", "static3d", "sweep")
+
+
+@pytest.mark.parametrize("lang", ["en", "zh-CN"])
+def test_every_button_named_in_a_help_text_exists_on_the_page(lang):
+    """A bold or quoted name in these texts is a label the user looks for: it must be in the web sources or in the locale files."""
+    if not (WEB / "App.tsx").is_file():
+        pytest.skip("web sources are not in this checkout")
+    known = "\n".join(p.read_text(encoding="utf-8") for p in WEB.rglob("*.ts*") if p.suffix in (".ts", ".tsx") and "__tests__" not in p.parts)
+    for p in sorted((WEB / "locales" / lang).glob("*.json")):
+        known += "\n" + "\n".join(_strings(json.loads(p.read_text(encoding="utf-8"))))
+    missing = []
+    for doc in CHECKED:
+        text = (DOCS / f"{doc}.{lang}.md").read_text(encoding="utf-8")
+        for name in re.findall(r"\*\*(.+?)\*\*", text) + re.findall(r"[\"\u201c]([^\"\u201c\u201d\n]+)[\"\u201d]", text):
+            missing += [(doc, part) for part in name.split(" | ") if part.rstrip("\u2026.:\u3002\uff1a").strip() not in known]
+    assert missing == [], "not on any page (renamed or removed?): correct the help text"

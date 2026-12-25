@@ -1,5 +1,5 @@
 {
-  "_comment": "ONE registry of the windows the help assistant knows (tab id -> sub-views, documents, the keys its ui_context may carry). The server (help_context.py) and the web tests read this file; every document id listed here needs <id>.en.md and <id>.zh-CN.md next to it. Key kinds: \"flag\", \"count\", \"code\" (a known validation code, help_context.ERROR_CODES), {\"enum\": [...]} and {\"enums\": [...]} with EXACT allowed values. Nothing a user typed is ever forwarded: no names, no free text. min_role is the lowest role that gets more than nothing for this tab; anon, user and oem never get more than the tab id (help_context.ID_ONLY_ROLES).",
+  "_comment": "ONE registry of the windows the help assistant knows (tab id -> sub-views, documents, the keys its ui_context may carry). The server (help_context.py) and the web tests read this file; every document id listed here needs <id>.en.md and <id>.zh-CN.md next to it. Key kinds: \"flag\", \"count\", \"code\" (a known validation code, help_context.ERROR_CODES), {\"enum\": [...]} and {\"enums\": [...]} with EXACT allowed values. Nothing a user typed is ever forwarded: no names, no free text. min_role is the lowest role that gets more than nothing for this tab; anon, user and oem never get more than the tab id (help_context.ID_ONLY_ROLES), and that only for a tab they have: an entry with audience \"signed_in\" gives user and oem the tab id and the overview document <tab>, nothing else; <tab>.staff is added for engineer and admin only.",
   "gears": {
     "min_role": "engineer",
     "subs": [
@@ -247,19 +247,126 @@
   "development": {
     "min_role": "engineer",
     "subs": [],
-    "docs": ["development"],
+    "docs": [
+      "development"
+    ],
     "keys": {}
   },
   "motors": {
     "min_role": "engineer",
     "subs": [],
-    "docs": ["motors"],
-    "keys": {}
+    "docs": [
+      "motors",
+      "motors.staff"
+    ],
+    "keys": {},
+    "audience": "signed_in"
   },
   "compare": {
     "min_role": "engineer",
     "subs": [],
-    "docs": ["compare"],
+    "docs": [
+      "compare"
+    ],
+    "keys": {},
+    "audience": "signed_in"
+  },
+  "geometry": {
+    "min_role": "engineer",
+    "subs": [],
+    "docs": [
+      "geometry"
+    ],
     "keys": {}
+  },
+  "materials": {
+    "min_role": "engineer",
+    "subs": [],
+    "docs": [
+      "materials"
+    ],
+    "keys": {}
+  },
+  "mesh": {
+    "min_role": "engineer",
+    "subs": [],
+    "docs": [
+      "mesh"
+    ],
+    "keys": {}
+  },
+  "controller": {
+    "min_role": "engineer",
+    "subs": [],
+    "docs": [
+      "controller"
+    ],
+    "keys": {}
+  },
+  "flight": {
+    "min_role": "engineer",
+    "subs": [],
+    "docs": [
+      "flight"
+    ],
+    "keys": {}
+  },
+  "comparePoints": {
+    "min_role": "engineer",
+    "subs": [],
+    "docs": [
+      "comparePoints"
+    ],
+    "keys": {}
+  },
+  "designer": {
+    "min_role": "engineer",
+    "subs": [],
+    "docs": [
+      "designer"
+    ],
+    "keys": {},
+    "audience": "signed_in"
+  },
+  "static3d": {
+    "min_role": "admin",
+    "subs": [],
+    "docs": [
+      "static3d"
+    ],
+    "keys": {}
+  },
+  "sweep": {
+    "min_role": "admin",
+    "subs": [],
+    "docs": [
+      "sweep"
+    ],
+    "keys": {}
+  },
+  "cost": {
+    "min_role": "admin",
+    "subs": [],
+    "docs": [
+      "cost"
+    ],
+    "keys": {}
+  },
+  "admin": {
+    "min_role": "admin",
+    "subs": [],
+    "docs": [
+      "admin"
+    ],
+    "keys": {}
+  },
+  "model3d": {
+    "min_role": "engineer",
+    "subs": [],
+    "docs": [
+      "model3d"
+    ],
+    "keys": {},
+    "audience": "signed_in"
   }
 }

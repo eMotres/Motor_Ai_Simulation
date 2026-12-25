@@ -65,7 +65,7 @@ def test_a_session_gets_back_the_account_that_holds_its_own_take_even_when_anoth
 def test_all_accounts_holding_takes_of_others_means_none_is_leased(A):
     takes = [take(a, tid="tk_" + a) for a in A.ACCOUNTS]
     got, said = lease(A, "late", takes)
-    assert got is None and len(said) == 4
+    assert got is None and len(said) == len(A.ACCOUNTS)
 
 
 def test_without_an_answer_from_the_site_the_first_free_account_is_leased_with_a_warning(A):
@@ -907,3 +907,11 @@ def test_release_frees_only_ones_own_or_a_late_lease_and_ends_its_run(run, tmp_p
     assert r.wait(timeout=30) == 0
     assert p.wait(timeout=5) == 143 and not _ticks(tmp_path / "t")
     assert "agent1" not in _state(home) and _state(home)["holds"]["agent1"]["takes"] == ["tk_1"]
+
+
+def test_the_fifth_and_sixth_account_are_leased_only_when_their_key_is_there(A):
+    """Owner 2026-12-25: two more accounts.  Until the owner has placed a key the account is passed over, not handed out without one."""
+    assert A.ACCOUNTS == ["agent1", "agent2", "agent3", "agent4", "agent5", "agent6"]
+    held = [take(a, tid="tk_" + a) for a in A.ACCOUNTS[:4]]
+    (A.KEYDIR / "agent5.key").unlink()
+    assert lease(A, "s1", held)[0] == "agent6"

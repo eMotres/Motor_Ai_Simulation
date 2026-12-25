@@ -199,7 +199,8 @@ def _spec_file(tmp_path, plan):
     p = tmp_path / "spec_x.yaml"
     p.write_text(json.dumps({
         "die": "D", "inputs_subdir": "d", "plan": plan,
-        "machines": {"M": {"config": "c", "rated_duty": "r"}}}), encoding="utf-8")
+        "machines": {"M": {"config": "c", "rated_duty": "r", "peak_duty": "p", "version": "12S",
+                           "owner_bus_V": [36, 48, 50.4], "owner_rated": {"rpm": 1.0, "I_arms": 1.0}}}}), encoding="utf-8")
     return p
 
 
@@ -244,5 +245,5 @@ def test_static_levels_fail_closed_in_the_spec(tmp_path):
     ok = [0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 2.5, 3.0]
     assert SP.load_spec(_spec_file(tmp_path, {"static_levels": ok}))["plan"]["static_levels"] == ok
     for bad in ([0.25, 1.0, 3.5], ok[::-1], ok + [3.0]):
-        with pytest.raises(SP.SpecError):
+        with pytest.raises(SP.SpecError, match="static_levels"):
             SP.load_spec(_spec_file(tmp_path, {"static_levels": bad}))

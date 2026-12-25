@@ -29,7 +29,7 @@ export const useParamsText = () => {
 };
 
 /** The files of a set (or of one variant of it): the role, the name (a click downloads it), the marks. */
-export const BoardFiles: React.FC<{ ctx: ProdCtx; set: SetRec; variant?: string; onError: (e: string) => void }> = ({ ctx, set, variant, onError }) => {
+export const BoardFiles: React.FC<{ ctx: Pick<ProdCtx, 'die' | 'config'>; set: SetRec; variant?: string; onError: (e: string) => void }> = ({ ctx, set, variant, onError }) => {
   const { t } = useTranslation('production');
   const files = variant === undefined ? set.files : set.files.filter((f) => !f.variants.length || f.variants.includes(variant));
   return (

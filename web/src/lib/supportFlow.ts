@@ -11,7 +11,7 @@
 //   it -> Send posts it WITH the conversation and the session context.  Nothing
 //   is ever filed without that press.
 
-import type { InvoiceAssistReport } from '../modules/production/types';
+import type { BoardQuestion, BoardSet, InvoiceAssistReport } from '../modules/production/types';
 
 export type TicketType = 'bug' | 'feature' | 'question' | 'account';
 export const TICKET_TYPES: readonly TicketType[] = ['bug', 'feature', 'question', 'account'];
@@ -34,15 +34,27 @@ export interface OperationChange extends OperationLine { change: 'same' | 'chang
 export interface OperationGroup { reason: string; list: string; number?: string; rows: Array<{ part_id: string; name: TwoNames; shop_qty?: number; shop_orders?: string[]; marked_on?: string }> }
 export interface OperationLeft { reason: string; name?: TwoNames; word?: string; number?: string; list?: string }
 export interface OperationOption { label?: TwoNames; note?: string; count?: number; all?: number; die?: string; config?: string; input: OperationInput }
+/** A file that is not in the proposed set of a board: `add` = the same operation with this file in it. */
+export interface OperationFileOut { file_id?: string; name: string; role?: string | null; reason: string; add?: OperationInput | null }
+/** What a card has written: an order (made, changed or numbered), or the file set of a board. */
+export type AssistantMade = { order_id: string; number: string } | { part_id: string; revision: string };
+export interface OperationShopOrder { number: string; on: string }
 export interface OperationOpen { die: string; config: string; title: TwoNames; action: string; order: { id: string; number: string; status: string } | null }
 export type Operation = { name: string; die?: string; config?: string } & (
   | { kind: 'draft'; id: string; die: string; config: string; title: TwoNames; list: string; motors: number; motors_from: string;
-      supplier: { id: string | null; name: string; why: string; asked?: string }; lines: OperationLine[]; left_out: OperationLeft[]; stock_read: boolean; expires_at: number }
+      supplier: { id: string | null; name: string; why: string; asked?: string }; lines: OperationLine[]; left_out: OperationLeft[]; stock_read: boolean; expires_at: number;
+      /** the circuit boards a person has to answer for before the draft is made */ boards?: BoardQuestion[] }
   | { kind: 'edit'; id: string; die: string; config: string; title: TwoNames; list: string; order: { id: string; number: string }; motors: number; motors_was: number;
       supplier: { id: string | null; name: string; why: string; asked?: string }; supplier_was: string; lines: OperationChange[]; same: number; left_out: OperationLeft[];
       stock_read: boolean; expires_at: number }
   | { kind: 'parts'; about: string; die: string; config: string; title: TwoNames; categories: TwoNames[]; total: number; groups: OperationGroup[];
       offer: { name: string; input: OperationInput } | null }
+  | { kind: 'board_set'; /** "" = nothing to save, `blocked` says why */ id: string; die: string; config: string; title: TwoNames; part: { id: string; name: TwoNames }; revision_was: string;
+      set: BoardSet | null; blocked: string; files_out: OperationFileOut[]; leave: Record<string, OperationInput | null>; unchanged: Record<string, OperationInput | null>; assembly: OperationInput }
+  | { kind: 'board_check'; die: string; config: string; title: TwoNames; part: { id: string; name: TwoNames }; set: BoardSet | null;
+      newer: Array<{ name: string; role: string | null; revision: string | null }>; offer: { name: string; input: OperationInput } | null }
+  | { kind: 'shop_number'; id: string; die: string; config: string; title: TwoNames; order: { id: string; number: string; status: string }; supplier: string;
+      shop: OperationShopOrder; was: OperationShopOrder | null; expires_at: number }
   | { kind: 'choose'; about: string; word?: string; die?: string; config?: string; options: OperationOption[]; /** options that did not fit on the card */ more?: number }
   | ({ kind: 'open' } & OperationOpen)
   | { kind: 'orders'; action: string; orders: OperationOpen[] }
@@ -108,15 +120,18 @@ export function normalizeHandoff(x: unknown): Handoff | null {
 }
 
 /** The list each kind of card draws from; a card without it is not shown. */
-const OPERATION_LISTS: Record<string, string | null> = { draft: 'lines', edit: 'lines', parts: 'groups', choose: 'options', orders: 'orders', open: null, refused: null };
-const IN_PRODUCTION = ['draft', 'edit', 'parts', 'open'];
+const OPERATION_LISTS: Record<string, string | null> = { draft: 'lines', edit: 'lines', parts: 'groups', choose: 'options', orders: 'orders', board_set: 'files_out', board_check: 'newer', shop_number: null, open: null, refused: null };
+const IN_PRODUCTION = ['draft', 'edit', 'parts', 'board_set', 'board_check', 'shop_number', 'open'];
+const WRITTEN_BY_PRESS = ['draft', 'edit', 'board_set', 'shop_number'];
 export function normalizeOperation(x: unknown): Operation | null {
   const o = x as Record<string, unknown> | null;
   if (!o || typeof o !== 'object' || typeof o.name !== 'string' || typeof o.kind !== 'string' || !(o.kind in OPERATION_LISTS)) return null;
   const list = OPERATION_LISTS[o.kind];
   if (list && !Array.isArray(o[list])) return null;
   if (o.kind === 'refused' ? typeof o.reason !== 'string' : IN_PRODUCTION.includes(o.kind) && (typeof o.die !== 'string' || typeof o.config !== 'string')) return null;
-  if ((o.kind === 'draft' || o.kind === 'edit') && typeof o.id !== 'string') return null;
+  if (WRITTEN_BY_PRESS.includes(o.kind) && typeof o.id !== 'string') return null;
+  if (o.kind.startsWith('board_') && (!o.part || typeof o.part !== 'object')) return null;
+  if (o.kind === 'shop_number' && (!o.order || !o.shop)) return null;
   return x as Operation;
 }
 

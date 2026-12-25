@@ -47,6 +47,10 @@ In **Tooling**, **Unit price** is for one piece and **Line total (qty x price)**
 
 <!-- edit -->
 To place an order from BOM rows, choose parts, set quantities and use **Order this part** / **Make order**. Draft positions can be changed and saved; placing an order writes its procurement status.
+
+**File set of a circuit board.** A circuit board is ordered from a recorded set: the files of one revision that belong together (Gerber, drill, BOM, placement and the rest). Open the part in **BOM** and use **Record the file set** in **Board file set**. A recorded set never changes; a new revision gets a new set, and replaced files go to the archive.
+
+**Ask the assistant for the file set.** For example "record the files of revision 1.2", "is the set of the board complete?" or "leave the schematic out". The card lists the files the application found for that revision and the files it left out, each with the reason. **Leave out**, **Take in** and **Mark as not changed** (a file of an older revision that still holds) correct the proposal; **Record the file set** writes it. Without a Gerber file nothing is recorded. A board with several assembly variants is set up on its own page, because a person has to say which file belongs to which variant. The assistant uploads no files.
 <!-- /edit -->
 
 

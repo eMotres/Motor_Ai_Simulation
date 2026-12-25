@@ -26,6 +26,10 @@ Once an order is placed, its prices are the BOM prices, scaled by the BOM quanti
 
 **Ask the assistant to change a draft.** For example "make it 8 shafts in PO-...", "add the magnets", "take the cover out of the draft", "for 6 motors instead of 4", "one spare of each" or "the supplier is ...". The card shows old and new; **Save the change** writes it, **Do not change** leaves the draft as it is. A total typed by hand stays when the number of motors changes, and the card says so. Only a draft can be changed this way; a placed order is opened instead.
 
+**Order a circuit board.** A board needs a recorded file set with a Gerber file (part page in **BOM**, **Board file set**); without it the board does not go into an order. When the board has assembly variants or its files show a warning, the application asks first: choose the variant, confirm the warnings, then the draft is made. "Order the circuit boards" in this chat does the same with **Check the boards and create the draft**. The order package holds all files of the set and a list of their checksums. Uploading them to the shop, placing and paying is done by a person.
+
+**Shop order number.** When the shop has given its number, open the order and use **Shop order number**, or write in this chat "the shop's number for PO-... is W-123" and press **Save the number**. It is only noted: positions, files and the status of the order do not change.
+
 **Laser nesting.** Copper plates and FR4 insulation are nested by material and thickness. Stator and rotor laminations are not laser-cut in this nesting. A material group waits if any part is missing its thickness or does not have exactly one valid DXF; nesting runs in the background, and **Make nesting again** retries it.
 
 **Draft positions.** Use **Add position** to add parts and **Remove** to remove a line. Change quantities and select **Save changes** / **Save positions** before continuing. A placed order's positions cannot be edited; use **Revert to draft** only for an order that is not paid and has no receipt.

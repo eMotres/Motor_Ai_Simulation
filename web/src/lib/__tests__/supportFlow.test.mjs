@@ -204,6 +204,15 @@ t('a change of a draft and an answer about the BOM: each needs its place and its
   for (const bad of [{ ...edit, id: undefined }, { ...edit, lines: undefined }, { ...edit, config: 3 }, { ...parts, groups: {} }, { ...parts, die: undefined }]) assert.equal(F.normalizeOperation(bad), null);
 });
 
+t('the cards of a circuit board and of a shop number: place, part or order, and an id even when there is nothing to save', () => {
+  const at = { die: 'Demo die', config: 'M1' }, part = { id: 'pt_1', name: { en: 'Board', zh: '' } };
+  const set = { name: 'board.record', kind: 'board_set', id: '', ...at, part, files_out: [], set: null, blocked: 'no_gerber' };
+  const check = { name: 'board.check', kind: 'board_check', ...at, part, newer: [], set: null, offer: null };
+  const shop = { name: 'order.shop_number', kind: 'shop_number', id: 'card_3', ...at, order: { id: 'po_1', number: 'PO-1' }, shop: { number: 'W1', on: '2026-12-25' }, was: null };
+  for (const good of [set, check, shop]) assert.deepEqual(F.normalizeOperation(good), good);
+  for (const bad of [{ ...set, id: undefined }, { ...set, part: null }, { ...set, files_out: undefined }, { ...check, newer: null }, { ...check, die: 1 }, { ...shop, shop: undefined }, { ...shop, id: undefined }]) assert.equal(F.normalizeOperation(bad), null);
+});
+
 t('the content of a card never goes back to the model', () => {
   let s = F.addUserMessage(F.initialFlow(), 'order CNC');
   s = F.receiveReply(s, F.chatReplyFrom(200, { reply: 'Below.', operation: OP }));

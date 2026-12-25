@@ -57,6 +57,10 @@ OPERATIONS: tuple[Operation, ...] = (
               ("number", "motors", "parts", "qty", "more", "spares", "add", "remove", "supplier"), _lines("PATCH ~/orders/{order_id}")),
     Operation("bom.not_ordered", READ, WORKS, "whoever reads the orders of the production", "the parts of the BOM that are not ordered yet", ("category",)),
     Operation("bom.gaps", READ, WORKS, "whoever reads the orders of the production", "the parts of the BOM without a drawing or without a supplier", ("what", "category")),
+    Operation("board.record", FILL, WORKS, PAGE_RIGHT, "the file set of a circuit board revision",
+              ("board", "revision", "assembly", "add", "leave", "unchanged"), _lines("POST ~/boards/{part_id}/sets")),
+    Operation("board.check", READ, WORKS, PAGE_RIGHT, "the recorded file set of a circuit board and what looks wrong in it", ("board",)),
+    Operation("order.shop_number", FILL, WORKS, ORDERS_RIGHT, "the order number of the shop of an order", ("number", "shop", "on"), _lines("POST ~/orders/{order_id}/shop-number")),
     Operation("orders.open", SUBMIT_CONFIRM, WORKS, "whoever reads the orders of the production",
               "open an order, so that the person places, sends, pays, reverts, cancels or deletes it", ("number", "action"), _lines("""
               POST ~/orders/{order_id}/ordered
@@ -70,7 +74,6 @@ OPERATIONS: tuple[Operation, ...] = (
               DELETE ~/orders/{order_id}""")),
     # ── planned: filled by the assistant, written after the person's press ──────────────────────────────────────────────────────────────────────────────
     Operation("order.receive", FILL, PLANNED, PAGE_RIGHT, "goods receipt of an order", routes=_lines("POST ~/orders/{order_id}/receive")),
-    Operation("order.shop_number", FILL, PLANNED, ORDERS_RIGHT, "the order number of the shop of an order", routes=_lines("POST ~/orders/{order_id}/shop-number")),
     Operation("order.details", FILL, PLANNED, ORDERS_RIGHT, "attachments, nesting, prices and suppliers of an order", routes=_lines("""
               POST ~/orders/{order_id}/attachments
               PUT ~/orders/{order_id}/nesting
@@ -116,7 +119,6 @@ OPERATIONS: tuple[Operation, ...] = (
               POST ~/documents/archive-replaced
               POST ~/invoices/{doc_id}/assist
               POST ~/invoices/{doc_id}/read""")),
-    Operation("production.board_set", FILL, PLANNED, PAGE_RIGHT, "the file set of a circuit board revision", routes=_lines("""POST ~/boards/{part_id}/sets""")),
     Operation("production.discussion", FILL, PLANNED, PAGE_RIGHT, "discussions and change proposals of a production", routes=_lines("""
               POST ~/threads
               PATCH ~/threads/{thread_id}
@@ -492,7 +494,7 @@ def answer_language(turns: Iterable[Any], ui_lang: str = "") -> str:
     return f"LANGUAGE OF THIS ANSWER: {name}. This goes for the whole answer, also for the sentence before an operation; exact labels of the screen stay as they are."
 
 
-def prompt(*, production_open: bool, may_order: bool, may_read_orders: bool, categories: Iterable[dict] = ()) -> str:
+def prompt(*, production_open: bool, may_order: bool, may_read_orders: bool, may_edit: bool = False, categories: Iterable[dict] = ()) -> str:
     """The operations this signed-in person may ask for HERE.  Only fixed words of the application: no production, part, supplier or price is named."""
     if production_open:
         where = "The person has a production open, so \"here\" and \"this motor\" mean that production; the application knows which one."
@@ -530,6 +532,23 @@ def prompt(*, production_open: bool, may_order: bool, may_read_orders: bool, cat
                      "Example: [[OPERATION: order_draft.edit, number=\"PO-2026-012\", parts=\"Welle|shaft\", qty=8]]; \"put X into the draft as the supplier\": [[OPERATION: order_draft.edit, supplier=\"X\"]]\n"
                      "Words about a draft that is there already (\"in the draft\", \"to the draft\", a new value \"instead of\" an old one) mean this operation, also when no part is named. "
                      "A new order is order_draft.create; taking one part out of an order is order_draft.edit with remove, cancelling the whole order is orders.open.")
+        lines.append("### order.shop_number - note the order number a shop gave\n"
+                     "Use it when the person tells the number under which a shop or manufacturer keeps an order (\"the shop's number is ...\", \"write down the number of the board shop\"). "
+                     "It only notes the number; nothing is placed or paid by it.\n"
+                     "Inputs, only what the person said: number (OUR order number, for example PO-2026-012), shop (the number of the shop, exactly as written), "
+                     "on (the day the shop gave it, YYYY-MM-DD). When only one number is said, it is the shop's. Do not ask for a missing one: the application shows the choice.\n"
+                     "Example: [[OPERATION: order.shop_number, number=\"PO-2026-012\", shop=\"W2026-7788\"]]")
+    if may_edit:
+        lines.append("### board.record - record the file set of a circuit board\n"
+                     "Use it when the person wants to put together, record or update the files of a circuit board (PCB) revision, for example \"record the files of rev 1C4\". "
+                     "A board \"set\" (набор, 文件集) is always this file set, also \"the board set without assembly\"; it is an order only when the person says order or buy. "
+                     "The application proposes the files itself; the person does not have to name them.\n"
+                     "Inputs, all optional, only what the person said: board (the board, in the person's own word), revision (as written), assembly (yes = the shop also places the "
+                     "parts, no = bare board), add and leave (files to take in or to leave out, by name or kind, separated by ;), unchanged=yes (the person says a file did not change, or files of an older revision still hold)\n"
+                     "Example: [[OPERATION: board.record, revision=\"1C4\", assembly=yes]]\n"
+                     "### board.check - is the recorded file set of a circuit board complete and current\n"
+                     "Use it when the person asks whether the files of a board are right, complete, of one revision or ready to order. Input: board. Example: [[OPERATION: board.check]]\n"
+                     "Ordering a circuit board is order_draft.create with category=board, like any other part. Uploading a file is done by the person in the BOM, on the page of the part.")
     if may_read_orders:
         lines.append("### orders.open - open an existing order\n"
                      "Use it when the person wants to place, submit, send, pay, revert, cancel, delete or just see an existing order, or change a price in it. You never do these steps and "

@@ -168,7 +168,7 @@ def edit(request: Any, user: dict, production: Optional[dict], given: dict, sid:
         if bom.assembly(pid):
             left.append({**line, "reason": "assembly"})
         elif bom.board(pid):
-            left.append({**line, "reason": "board"})
+            left.append({**line, "reason": bom.board(pid)})
         elif pid in held:
             left.append({**line, "reason": "in_order", "number": held[pid].get("number"), "order_id": held[pid].get("id"), "status": held[pid].get("status")})
         elif not bom.per(list_name, pid) and not (qty or (more or 0) > 0):

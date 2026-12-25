@@ -124,6 +124,7 @@
       "stockNotSubtracted": "Stock is not subtracted from the quantities.",
       "stockUnseen": "Your account does not see the stock: it was not checked.",
       "create": "Create the draft",
+      "createBoards": "Check the boards and create the draft",
       "dismiss": "Do not create",
       "made": "Draft {number} is created. It is not ordered yet.",
       "closed": "Closed. Nothing was created."
@@ -134,6 +135,8 @@
       "not_in_bom": "Not found in the BOM",
       "assembly": "Assemblies are ordered by their parts",
       "board": "A circuit board: choose its variant and check its files in the BOM",
+      "board_no_set": "A circuit board without a recorded file set: record it first",
+      "board_no_gerber": "A circuit board without a Gerber file: it is not ordered",
       "no_quantity": "No quantity in the BOM",
       "other_list": "In the other list, needs an order of its own",
       "in_this_draft": "Already in this draft",
@@ -148,6 +151,9 @@
       "everything": "Everything not ordered yet ({n})",
       "allOfThem": "All of these ({n})",
       "draft": "Which draft?",
+      "order": "Which order?",
+      "board": "Which circuit board?",
+      "not_found_board": "There is no circuit board \"{word}\" here. Which one do you mean?",
       "not_found": "Not found in the BOM: {word}. These parts are still to order. Which one do you mean?",
       "not_found_new": "Not found in the BOM: {word}. These parts are still to order. Which one should be added?",
       "not_found_draft": "Not found in this draft: {word}. Which position do you mean?",
@@ -183,7 +189,7 @@
     "refused": {
       "no_right": "Your account cannot do this in this production. The owner of the production, or a person with the orders right, can.",
       "no_production": "There is no production where your account can do this.",
-      "unknown_operation": "The assistant cannot do this yet. It can prepare or change a draft order, open an existing order, and show what is not ordered or has no drawing or supplier.",
+      "unknown_operation": "The assistant cannot do this yet. It can prepare or change a draft order, open an existing order, note a shop order number, record and check the file set of a circuit board, and show what is not ordered or has no drawing or supplier.",
       "bad_number": "\"{value}\" does not fit as the {field}.",
       "all_ordered": "Everything in the BOM is already in an order.",
       "not_in_bom": "Not found in the BOM of this production: {words}",
@@ -198,6 +204,14 @@
       "no_draft": "There is no draft order here. The assistant can prepare a new one.",
       "tooling_motors": "This is an order of the Tooling list: it does not depend on the number of motors. Give the quantity of a part.",
       "nothing_changes": "This changes nothing in the draft.",
+      "no_edit_right": "Your account cannot record the files of a board in this production. An editor of the production can.",
+      "no_board": "This production has no circuit boards.",
+      "no_shop_number": "Which order number did the shop give? Write it together with the order.",
+      "no_order": "There is no order here that waits for a shop order number.",
+      "order_cancelled": "Order {value} is cancelled.",
+      "shop_number_long": "A shop order number holds at most {value} characters.",
+      "bad_date": "\"{value}\" is not a date.",
+      "shop_number_same": "Order {words} already carries the number {value}.",
       "last_position": "No position would be left in {value}. You delete a draft yourself, on its page.",
       "supplier_unknown": "\"{value}\" is not among the suppliers you can choose here. Nothing was changed.",
       "gone_from_bom": "These parts of the draft are no longer in the BOM: {names}. Take them out of the draft first."
@@ -212,6 +226,8 @@
       "order_right_required": "Your account cannot create or change orders in this production.",
       "changed_meanwhile": "The order was changed meanwhile. Nothing was saved. Ask the assistant again.",
       "order_gone": "This draft was deleted meanwhile. Nothing was saved.",
+      "board_changed": "The files of the board changed meanwhile. Nothing was saved. Ask the assistant again.",
+      "shop_number_changed": "The shop order number was changed meanwhile. Nothing was saved. Ask the assistant again.",
       "cancelled": "This order is cancelled. Nothing was saved."
     },
     "edit": {
@@ -244,6 +260,48 @@
         "no_drawing_bought": "Bought parts without a drawing",
         "no_supplier": "No supplier"
       }
+    },
+    "board": {
+      "title": "Board file set",
+      "revision": "Board revision",
+      "makeBare": "Change to a bare board",
+      "makeAssembled": "Change to with assembly",
+      "unchanged": "Mark as not changed",
+      "leaveOut": "Leave out",
+      "notInSet": "Not in the set",
+      "takeIn": "Take in",
+      "out": {
+        "replaced": "replaced or archived",
+        "no_file": "no such file",
+        "no_role": "the name does not say what it is, take it in on the page of the board",
+        "other_part": "belongs to another part",
+        "other_revision": "another revision",
+        "left": "left out"
+      },
+      "blocked": {
+        "no_gerber": "There is no Gerber file in this set. Upload it on the page of the board first.",
+        "no_revision": "The revision of the board is not known. Write it, for example \"revision 1.2\".",
+        "variants": "This board has assembly variants. Which file belongs to which variant is set on its page.",
+        "same": "This set is already recorded. Nothing changes."
+      },
+      "save": "Record the file set",
+      "dismiss": "Do not record",
+      "made": "The file set of revision {revision} is recorded.",
+      "closed": "Closed. Nothing was recorded.",
+      "noSet": "No file set is recorded for this board.",
+      "clean": "Nothing looks wrong.",
+      "newer": "Files that came after this set",
+      "found": "Files found",
+      "propose": "Prepare a new file set"
+    },
+    "shop": {
+      "title": "Shop order number for {number}",
+      "number": "Shop order number",
+      "on": "Ordered in the shop on",
+      "save": "Save the number",
+      "dismiss": "Do not save",
+      "made": "The number is saved in order {number}.",
+      "closed": "Closed. Nothing was saved."
     }
   }
 }

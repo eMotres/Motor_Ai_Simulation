@@ -402,15 +402,20 @@ async def order_paid(request: Request, die: str, config: str, order_id: str):
     return F.public(die, config, paid, True)
 
 
+async def note_shop_number(user: dict, die: str, config: str, order_id: str, body: dict, card: dict | None = None, via: str = "") -> dict:
+    """THE way the shop's number is written: the order's page and the assistant's confirmed ``card`` (``via`` then says so in the audit).  The caller checked the right."""
+    updated, was = await run_in_threadpool(_flow, F.set_shop_order, die, config, order_id, R._email(user), body, card)
+    if updated.get("shop_order") != was:
+        R._audit(R._email(user), die, config, "update", "order", order_id, {"shop_order": {"old": F.shop_note({"shop_order": was}), "new": F.shop_note(updated)},
+                                                                           "number": updated.get("number"), **({"via": via} if via else {})})
+    return updated
+
+
 @router.post("/{die}/{config}/orders/{order_id}/shop-number")
 async def order_shop_number(request: Request, die: str, config: str, order_id: str):
     """The number (and day) the shop gave this order: ``{"number", "on"}``, an empty number takes it off.  Nothing else of the order changes."""
     user, production = _writer(request, die, config)
-    body = await _json(request)
-    updated, was = await run_in_threadpool(_flow, F.set_shop_order, die, config, order_id, R._email(user), body)
-    if updated.get("shop_order") != was:
-        plain = lambda v: {k: v[k] for k in ("number", "on")} if v else None          # noqa: E731
-        R._audit(R._email(user), die, config, "update", "order", order_id, {"shop_order": {"old": plain(was), "new": plain(updated.get("shop_order"))}, "number": updated.get("number")})
+    updated = await note_shop_number(user, die, config, order_id, await _json(request))
     return F.public(die, config, updated, access.can_see_order_prices(user, production))
 
 

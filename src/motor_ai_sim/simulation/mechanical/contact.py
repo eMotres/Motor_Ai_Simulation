@@ -2370,7 +2370,10 @@ def solve_contact(K, f: np.ndarray, cs: ContactSystem, basis,
                 rec.update({
                     "part": _component_part(cs, lab, elem_v0, comp),
                     "component_id": key,
-                    "travel_m": seat_travel[key],
+                    # how far it stands from where it started, as the map shows
+                    # it.  ``seat_travel`` is the budget the cap watches: every
+                    # step and turn added up, there and back (2026-12-25)
+                    "travel_m": tn,
                     "travel_rel_m": _seat_travel_rel(
                         cs, u, u_seat, np.nonzero(land_now & cross)[0],
                         in_a, lands_on),

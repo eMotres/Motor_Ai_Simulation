@@ -219,6 +219,16 @@ def test_a_thermally_loosened_magnet_travels_onto_its_pocket_tab():
     assert ret["seated"] and len(ret["seated"]) == N_POLES
 
 
+def test_the_travel_is_the_distance_and_not_every_step_and_turn_added_up():
+    """The panel puts the travel beside the stress map, where a magnet stands as
+    far out as its three equals.  Two of the four need further steps, sideways
+    and back: added up they read 87.0 and 92.4 µm beside 78.8."""
+    travel = np.array([s["travel_um"] for s in
+                       _case(_solve(_polys(0.0), part_temps=LOOSENING))["contact"]["seated"]])
+    assert travel.size == N_POLES
+    assert travel.max() < 1.05 * travel.min(), travel
+
+
 def test_the_rotor_od_growth_is_the_rotors_own_never_a_seated_parts_travel():
     """``u`` carries the seating translation — the map must show the magnet where
     it now is — and the air-gap closure must not."""

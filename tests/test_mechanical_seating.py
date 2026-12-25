@@ -283,10 +283,16 @@ def test_the_lift_off_bisection_still_runs_on_a_seated_joint():
 #: 2026-09-29: re-measured after the magnet cards moved to the Arnold sheets
 #: (magnet density 7500 -> 7600 kg/m3: pressure_max 29.205 -> 29.576 MPa, the
 #: rest within 0.1 %).
-FROZEN_20C = {"sf_min": 1.9730, "sf_min_unaveraged": 1.729,
-              "sf_min_p05": 2.759,
-              "rotor_od_growth_um": 11.992, "max_displacement_um": 12.824,
-              "open_fraction": 0.893, "pressure_max_mpa": 29.576}
+#: 2026-12-25: measured again in the server image, where the tests run, on the
+#: EU server and on us1, equal to the last digit.  The numbers before came from
+#: another machine and its mesh: sf_min 1.973 there, 1.94969 in the server image
+#: from 383376dea (2026-10-26) on.  df5a9774d (a laminated core is k_f metal)
+#: then gave 1.94646.  Old values: 1.9730, 1.729, 2.759, 11.992, 12.824, 0.893,
+#: 29.576.
+FROZEN_20C = {"sf_min": 1.94646, "sf_min_unaveraged": 1.73123,
+              "sf_min_p05": 2.75515,
+              "rotor_od_growth_um": 12.0265, "max_displacement_um": 12.8918,
+              "open_fraction": 0.892857, "pressure_max_mpa": 29.4721}
 
 
 def test_with_nothing_loose_the_answer_is_the_one_it_always_was():

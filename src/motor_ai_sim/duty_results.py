@@ -2100,6 +2100,9 @@ def compact_coupled(out: Dict[str, Any]) -> Dict[str, Any]:
            if isinstance(c.get("start"), dict) and c["start"] else {}),
         "bearing_temp_c": _f(c.get("bearing_temp_c")),
         "bearing_temp_source": c.get("bearing_temp_source"),
+        # the seat the final map gives, beside the one the friction was billed at
+        **({"bearing_temp_map_c": _f(c.get("bearing_temp_map_c"))}
+           if c.get("bearing_temp_map_c") is not None else {}),
         "P_bearings_W": _f(c.get("P_bearings_W")),
         "P_windage_W": _f(c.get("P_windage_W")),
         "P_mech_extra_W": _f(c.get("P_mech_extra_W")),

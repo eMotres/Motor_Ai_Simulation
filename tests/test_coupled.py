@@ -936,6 +936,8 @@ def test_the_reported_mechanical_numbers_are_the_last_runs(client,
     assert c["P_bearings_W"] == pytest.approx(42.0)
     assert c["efficiency_shaft"] == pytest.approx(0.88)
     assert "exposed ends" in c["bearing_temp_note"]
+    # ... and the seat the last MAP gives stands beside it under its own name
+    assert c["bearing_temp_map_c"] == c["history"][-1]["T_bearing_out"] == 150.0
     # …and the convergence test is untouched: it is still the winding and the
     # magnet that decide, not the bearing seat.
     assert c["converged"] is False and c["tol_K"] == 0.01
@@ -971,7 +973,7 @@ def test_a_machine_with_no_bearings_grows_no_mechanical_keys(client,
 
     body = {**EM_BODY, "thermal_settings": COOLING, "max_iter": 1}
     c = client.post("/api/coupled/run", json=body).json()["coupling"]
-    for k in ("bearing_temp_c", "P_bearings_W", "P_windage_W",
+    for k in ("bearing_temp_c", "bearing_temp_map_c", "P_bearings_W", "P_windage_W",
               "P_mech_extra_W", "efficiency_shaft"):
         assert k not in c, k
     # the history row still HAS the column; it is None, which means unknown

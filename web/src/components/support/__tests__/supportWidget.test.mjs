@@ -144,11 +144,26 @@ test('the operation card: every word exists in both languages, the draft is writ
   assert.match(widget, /user && [\s\S]{0,40}m\.operation/, 'a visitor sees no operation card');
 });
 
+const python = (f) => readFileSync(join(SRC, '..', '..', 'src', 'motor_ai_sim', 'production', f), 'utf8');
 test('every reason and code the server can send has its words', () => {
-  const server = ['assistant_orders.py', 'assistant_routes.py', 'assistant_store.py'].map((f) => readFileSync(join(SRC, '..', '..', 'src', 'motor_ai_sim', 'production', f), 'utf8')).join('\n');
+  const server = ['assistant_orders.py', 'assistant_edit.py', 'assistant_routes.py', 'assistant_store.py'].map(python).join('\n');
   const refused = new Set([...server.matchAll(/Refused\("(\w+)"/g)].map((m) => m[1]));
   const left = new Set([...server.matchAll(/"reason": "(\w+)"/g)].map((m) => m[1]).filter((r) => !refused.has(r) && !(r in en.operation.refused)));
   assert.ok(refused.size > 8 && left.size > 3);
   for (const r of refused) assert.ok(en.operation.refused[r], `refused.${r}`);
   for (const r of left) assert.ok(en.operation.left[r], `left.${r}`);
+  const codes = [...server.matchAll(/"(\w+)": \(4\d\d, "/g)].map((m) => m[1]);
+  assert.ok(codes.length >= 4);
+  for (const c of codes) assert.ok(en.operation.error[c], `error.${c}`);
+  // every question of a card has its words
+  const about = [...(server + python('assistant_reads.py')).matchAll(/Choose\((?:"(\w+)" if key == "add" else )?"(\w+)"/g)].flatMap((m) => [m[1], m[2]]).filter(Boolean);
+  assert.ok(about.length >= 8 && about.includes('not_found_new'));
+  for (const a of about) assert.ok(en.operation.choose[a], `choose.${a}`);
+  // the answers about the BOM: the groups come from the tuples of reasons
+  const reads = python('assistant_reads.py');
+  for (const m of reads.matchAll(/Refused\("(\w+)"/g)) assert.ok(en.operation.refused[m[1]], `refused.${m[1]}`);
+  const groups = new Set([...reads.matchAll(/for reason in \(([^)]*)\)/g)].flatMap((m) => [...m[1].matchAll(/"(\w+)"/g)].map((x) => x[1])));
+  groups.add('in_draft');
+  assert.deepEqual([...groups].sort(), Object.keys(en.operation.parts.reason).sort());
+  for (const a of ['not_ordered', 'gaps', 'drawing', 'supplier']) assert.ok(en.operation.parts[a], a);
 });

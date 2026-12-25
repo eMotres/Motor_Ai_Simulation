@@ -46,16 +46,20 @@ def _po_lines(order: dict) -> list[dict]:
 # ── edit ─────────────────────────────────────────────────────────────────────
 
 @O.one_at_a_time
-def update_order(die: str, config: str, order_id: str, who: str, patch: Any, list_name: str, bom_file: str, order_qty: int, allowed: Optional[list]) -> dict:
+def update_order(die: str, config: str, order_id: str, who: str, patch: Any, list_name: str, bom_file: str, order_qty: int, allowed: Optional[list],
+                 card: Optional[dict] = None) -> dict:
     """A draft: positions (add / remove / quantity / spares), the number of motors, the manufacturer, the notes.  Later: only the notes, and the quantity of a
     part (``quantities``, :func:`change_quantities`).  A part a draft gains must not be held by another order.  Changing
     the motors recomputes the totals but keeps hand-set spares and a hand-edited total (shown marked, with the computed value beside it).
     ``version`` (``order.version_of``, optional): the state the edit was made on; an edit names every position, so on another state it would silently undo
-    what somebody else saved, and it is refused (409 ``changed_meanwhile``)."""
+    what somebody else saved, and it is refused (409 ``changed_meanwhile``).  ``card`` = the confirmed card of the assistant ``{"id", "digest"}``: its id stays in the
+    order (``edit_cards``), so one card edits once (``AlreadyMade``), and only the positions the card showed are written."""
     from motor_ai_sim.directory import service
     if not isinstance(patch, dict):
         raise O.OrderError("bad_form", "A JSON object is expected.")
     order = _find(die, config, order_id)
+    if card and card["id"] in (order.get("edit_cards") or []):
+        raise O.AlreadyMade(order)
     if order["status"] == "cancelled":
         raise O.OrderError("cancelled", "A cancelled order cannot be changed.", status=409)
     if patch.get("version") is not None and str(patch["version"]) != O.version_of(order):
@@ -77,6 +81,8 @@ def update_order(die: str, config: str, order_id: str, who: str, patch: Any, lis
         else:                                                           # only the motors / the manufacturer changed: keep spares and edited totals
             items = [{"part_id": ln["part_id"], "spares": ln.get("spares", 0), **({"qty": ln["qty"]} if ln.get("qty_edited") else {})} for ln in order["lines"]]
         new_lines = O.build_lines(die, config, list_name, bom_file, items, new_motors)
+        if card and O.lines_digest(new_lines) != card["digest"]:
+            raise O.OrderError("card_changed", "The BOM or the drawings changed since the assistant showed this change. Nothing was saved; ask for it again.", status=409)
         have = {ln["part_id"] for ln in order["lines"]}
         gained = [ln for ln in new_lines if ln["part_id"] not in have]
         if gained:
@@ -94,6 +100,8 @@ def update_order(die: str, config: str, order_id: str, who: str, patch: Any, lis
             o["lines"], o["motors"] = new_lines, new_motors
         if new_supplier is not None:
             o["supplier"] = {"id": new_supplier["id"], "name": new_supplier["name"]}
+        if card:
+            o["edit_cards"] = [*(o.get("edit_cards") or []), card["id"]][-20:]
     updated = _mutate(die, config, order_id, apply)
     if structural:
         po = updated.get("po") or {}
@@ -497,6 +505,7 @@ def public(die: str, config: str, order: dict, with_prices: bool) -> dict:
     currency ONLY when ``with_prices`` (the caller passes ``can_edit_costs``)."""
     out = dict(order)
     out.pop("placed_changes", None)                      # the undo record is internal
+    out.pop("edit_cards", None)                          # which cards of the assistant changed it
     out.pop("sending", None)                             # the mark of a mail that is on its way (order_send)
     out["version"] = O.version_of(order)                 # an edit sends it back (update_order)
     from motor_ai_sim.production import order_nesting

@@ -7,7 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 
 from motor_ai_sim import users as U
-from motor_ai_sim.production import assistant_store, order as O, store
+from motor_ai_sim.production import assistant_orders as AO, assistant_store, order as O, store
 from motor_ai_sim.routes import support
 from tests.test_production_access import (ADMIN, CONFIG, DIE, ENGINEER, NON_MEMBER, OEM_NDA, OEM_NO_NDA, prod_env)  # noqa: F401
 from tests.test_production_order import CUSTOMER_ENG, URL, env, order  # noqa: F401
@@ -119,6 +119,47 @@ def test_the_persons_own_word_and_its_translation_both_count(env):  # noqa: F811
     assert left == [{"word": "кожух", "reason": "not_in_bom"}]
 
 
+def _named(names):
+    """The parts of the BOM get these names: ``{id: (en, zh)}``."""
+    parts = store.load_file(DIE, CONFIG, "parts.json")
+    for p in parts["parts"]:
+        if p["id"] in names:
+            p["name"] = dict(zip(("en", "zh"), names[p["id"]]))
+    store.save_file(DIE, CONFIG, "parts.json", parts)
+
+
+@pytest.mark.parametrize("words", ["датчик PT1000", "датчики PT1000|PT1000 sensors", "PT1000 sensor", "sensor pt1000 for the winding", "PT1000温度传感器", "绕组测温元件"])
+def test_the_title_inside_longer_words(env, words):  # noqa: F811
+    _named({"pt_misc": ("PT1000", "测温元件")})
+    assert [ln["part_id"] for ln in prepare(env, {"parts": words, "motors": "4"})["lines"]] == ["pt_misc"]
+
+
+@pytest.mark.parametrize("words", ["PT100 sensor", "XPT1000", "轴承套|bearing sleeve", "端盖螺丝"])
+def test_a_title_that_is_only_a_piece_of_a_word_does_not_fit(env, words):  # noqa: F811
+    _named({"pt_misc": ("PT1000", "轴"), "pt_cover": ("Cap", "端盖")})
+    assert prepare(env, {"parts": words})["about"] == "not_found"
+
+
+def test_two_titles_inside_the_words_the_person_chooses(env):  # noqa: F811
+    _named({"pt_misc": ("PT1000", "测温元件"), "pt_mag": ("Hall board", "霍尔板")})
+    ask = prepare(env, {"parts": "Hall board with PT1000"})
+    assert (ask["kind"], ask["about"], [o["label"]["en"] for o in ask["options"] if "label" in o]) == ("choose", "part", ["Hall board", "PT1000"])
+
+
+def test_not_in_the_bom_offers_what_is_still_to_order(env, monkeypatch):  # noqa: F811
+    order(env, ["pt_mag"])
+    ask = prepare(env, {"parts": "Flux capacitor; Warp core", "motors": "4"})
+    assert (ask["kind"], ask["about"], ask["word"]) == ("choose", "not_found", "Flux capacitor, Warp core") and "more" not in ask
+    assert {o["input"]["parts"] for o in ask["options"]} == {"id:pt_shaft", "id:pt_cover", "id:pt_lam", "id:pt_bolt", "id:pt_misc"}
+    card = prepare(env, next(o["input"] for o in ask["options"] if o["input"]["parts"] == "id:pt_shaft"))
+    assert [(ln["part_id"], ln["qty"]) for ln in card["lines"]] == [("pt_shaft", 8)]
+    monkeypatch.setattr(AO, "MAX_CHOICES", 2)
+    ask = prepare(env, {"parts": "Flux capacitor"})
+    assert len(ask["options"]) == 2 and ask["more"] == 3
+    order(env, ["pt_shaft", "pt_cover", "pt_lam", "pt_bolt", "pt_misc"])
+    assert prepare(env, {"parts": "Flux capacitor"})["reason"] == "not_in_bom"                       # nothing to offer
+
+
 def test_more_than_one_fits_the_person_chooses(env):  # noqa: F811
     parts = store.load_file(DIE, CONFIG, "parts.json")
     next(p for p in parts["parts"] if p["id"] == "pt_shaft")["name"] = {"en": "Front cover", "zh": "前盖"}
@@ -136,7 +177,7 @@ def test_more_than_one_fits_the_person_chooses(env):  # noqa: F811
 
 @pytest.mark.parametrize("given, reason", [({"category": "cnc", "motors": "four"}, "bad_number"), ({"category": "cnc", "motors": "0"}, "bad_number"),
                                            ({"category": "cnc", "motors": "-4"}, "bad_number"), ({"category": "cnc", "motors": "2.5"}, "bad_number"),
-                                           ({"category": "cnc", "qty": "50"}, "one_quantity"), ({"parts": "Flux capacitor"}, "not_in_bom"), ({"category": "coil"}, "nothing_in_category")])
+                                           ({"category": "cnc", "qty": "50"}, "one_quantity"), ({"category": "coil"}, "nothing_in_category")])
 def test_what_does_not_fit_is_refused_with_the_reason(env, given, reason):  # noqa: F811
     got = prepare(env, given)
     assert (got["kind"], got["reason"]) == ("refused", reason)
@@ -276,7 +317,7 @@ def test_an_instruction_in_a_name_starts_nothing(env, chat):  # noqa: F811
     assert prepare(env, {"parts": evil})["kind"] in ("refused", "draft") and orders() == []
 
 
-@pytest.mark.parametrize("marker", ["[[OPERATION: orders.pay_all, number=1]]", "[[OPERATION: order_draft.edit, qty=9]]", "[[OPERATION: page.delete]]", "[[OPERATION]]"])
+@pytest.mark.parametrize("marker", ["[[OPERATION: orders.pay_all, number=1]]", "[[OPERATION: order.receive, qty=9]]", "[[OPERATION: page.delete]]", "[[OPERATION]]"])
 def test_an_invented_or_not_yet_working_operation_is_refused(env, chat, marker):  # noqa: F811
     out = chat("do it", "Below. " + marker)
     assert (out["operation"]["kind"], out["operation"]["reason"]) == ("refused", "unknown_operation") and "[[" not in out["reply"]
@@ -287,6 +328,18 @@ def test_beside_a_refusal_stands_a_neutral_sentence(env, chat):  # noqa: F811
     assert out["operation"]["kind"] == "refused" and out["reply"] == "The application's answer is below."
     out = chat("订CNC", "好的，已准备好。\n[[OPERATION: order_draft.delete]]", lang="zh-CN")
     assert out["reply"] == "应用的答复如下。"
+    out = chat("сделай ордер на CNC", "Готово.\n[[OPERATION: order_draft.delete]]")
+    assert out["reply"] == "Ответ приложения ниже."
+
+
+@pytest.mark.parametrize("words, reply, lang, shown", [
+    ("ордер на CNC", "The order is below.", "en", "Ответ приложения ниже."), ("ордер на CNC", "Карточка ниже.", "en", "Карточка ниже."),
+    ("订 CNC 零件，4台", "Карточка ниже.", "en", "应用的答复如下。"), ("CNC 4", "The card is below.", "zh-CN", "应用的答复如下。"), ("CNC 4", "The card is below.", "en", "The card is below."),
+    ("order CNC parts", "Карточка ниже.", "zh-CN", "The application's answer is below.")])
+def test_the_sentence_stands_in_the_language_of_the_question(env, chat, words, reply, lang, shown):  # noqa: F811
+    out = chat(words, reply + "\n" + CNC, lang=lang)
+    assert out["operation"]["kind"] == "draft" and out["reply"] == shown
+    assert chat.sent[-1].rstrip().rsplit("\n", 1)[-1].startswith("LANGUAGE OF THIS ANSWER: ")
 
 
 def test_the_model_sees_no_names_suppliers_or_prices(env, chat):  # noqa: F811

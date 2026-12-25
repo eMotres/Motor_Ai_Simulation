@@ -1,6 +1,6 @@
 /**
  * The card of an operation the assistant named (owner 2026-12-25).  The server built it from the BOM and the orders as the signed-in person: the assistant itself saw
- * none of it.  A draft order is written only by "Create the draft" here; placing, sending, paying, cancelling and deleting stay buttons of the order's own page, which
+ * none of it.  A draft order is made or changed only by the button here; placing, sending, paying, cancelling and deleting stay buttons of the order's own page, which
  * this card only opens.  A choice runs the same operation again with the more exact words, and the answer takes the place of this card.
  */
 import { useState } from 'react';
@@ -8,7 +8,7 @@ import { Box, Button, CircularProgress, MenuItem, TextField, Typography, type Th
 import { useTranslation } from 'react-i18next';
 import { appLinkPath } from '../../lib/appLink';
 import { conversationId } from '../../lib/support';
-import { groupLeftOut, normalizeOperation, type Operation, type OperationLeft, type OperationLine, type OperationOpen, type OperationOption, type TwoNames } from '../../lib/supportFlow';
+import { groupLeftOut, normalizeOperation, type Operation, type OperationChange, type OperationGroup, type OperationLeft, type OperationLine, type OperationOpen, type OperationOption, type TwoNames } from '../../lib/supportFlow';
 import { productionApi, ProductionApiError } from '../../modules/production/api';
 
 const FEW = 8;
@@ -37,17 +37,17 @@ export default function OperationCard({ first, lang }: { first: Operation; lang:
     }
     setBusy(false);
   };
-  const choose = (o: OperationOption) => run(async () => {
+  const choose = (o: OperationOption, name = op.name) => run(async () => {
     const die = o.die ?? op.die, config = o.config ?? op.config;
     if (!die || !config) return;
-    const next = normalizeOperation(await productionApi.assistantPrepare(die, config, { name: op.name, input: o.input, sid: conversationId() }));
-    if (next) setOp(next);
+    const next = normalizeOperation(await productionApi.assistantPrepare(die, config, { name, input: o.input, sid: conversationId() }));
+    if (next) { setOp(next); setAll(false); }
   });
   const create = (card: string, die: string, config: string) => run(async () => { setMade(await productionApi.assistantConfirm(die, config, card)); });
   const dismiss = (card: string, die: string, config: string) => run(async () => { await productionApi.assistantDismiss(die, config, card); setClosed(true); });
 
-  const link = (die: string, config: string, item: string | undefined, label: string) => {
-    const href = appLinkPath({ kind: 'production', die, config, tab: 'orders', ...(item ? { item } : {}) });
+  const link = (die: string, config: string, tab: 'orders' | 'bom', item: string | undefined, label: string) => {
+    const href = appLinkPath({ kind: 'production', die, config, tab, ...(item ? { item } : {}) });
     return href ? <Button size="small" variant="outlined" component="a" href={href} data-testid="operation-open" sx={{ ...button, alignSelf: 'flex-start' }}>{label}</Button> : null;
   };
 
@@ -69,40 +69,99 @@ export default function OperationCard({ first, lang }: { first: Operation; lang:
     </Typography>
   ));
 
-  const draft = (d: Extract<Operation, { kind: 'draft' }>) => {
-    const shown = all ? d.lines : d.lines.slice(0, FEW);
-    const supplier = d.supplier.id ? d.supplier.name : t('operation.draft.noSupplier');
+  const supplierWarning = (s: { why: string; asked?: string }) => (s.why && s.why !== 'none'
+    ? <Typography sx={warn}>{t(s.asked ? 'operation.draft.supplierAsked' : `operation.draft.supplierWhy.${s.why}`, { name: s.asked ?? '' })}</Typography> : null);
+  const showAll = (n: number) => (n > FEW && !all ? <Button size="small" onClick={() => setAll(true)} data-testid="operation-all" sx={button}>{t('operation.draft.showAll', { n })}</Button> : null);
+  /** the positions of a card, each with its quantity on the right and its notes below */
+  const positions = <L extends OperationLine>(lines: L[], quantity: (l: L) => string, notes: (l: L) => string[]) => (
+    <Box sx={{ mt: 0.5 }}>
+      {(all ? lines : lines.slice(0, FEW)).map((l) => (
+        <Box key={l.part_id} data-testid="operation-line" sx={{ borderTop: '1px solid var(--line-soft)', py: 0.4, display: 'flex', flexWrap: 'wrap', columnGap: 1, justifyContent: 'space-between' }}>
+          <Typography sx={{ ...text, fontWeight: 600, overflowWrap: 'anywhere' }}>{two(l.name) || l.part_id}</Typography>
+          <Typography sx={text}>{quantity(l)}</Typography>
+          {notes(l).map((n) => <Typography key={n} sx={{ ...warn, flexBasis: '100%' }}>{n}</Typography>)}
+        </Box>
+      ))}
+      {showAll(lines.length)}
+    </Box>
+  );
+  /** the person's press: what the card shows is written, or it is closed */
+  const press = (d: { id: string; die: string; config: string }, words: { save: string; leave: string; made: string; closed: string }) => (made ? (
+    <Box sx={{ mt: 0.75, display: 'flex', flexDirection: 'column', gap: 0.5 }}>
+      <Typography data-testid="operation-made" sx={{ ...text, fontWeight: 700 }}>{words.made}</Typography>
+      {link(d.die, d.config, 'orders', made.order_id, t('operation.open.order', { number: made.number }))}
+    </Box>
+  ) : closed ? <Typography sx={{ ...text, mt: 0.75 }}>{words.closed}</Typography> : (
+    <Box sx={{ mt: 0.75, display: 'flex', flexWrap: 'wrap', gap: 1 }}>
+      <Button size="small" variant="contained" data-testid="operation-create" disabled={busy} onClick={() => void create(d.id, d.die, d.config)} sx={button}>
+        {busy ? <CircularProgress size={14} /> : words.save}
+      </Button>
+      <Button size="small" data-testid="operation-dismiss" disabled={busy} onClick={() => void dismiss(d.id, d.die, d.config)} sx={button}>{words.leave}</Button>
+    </Box>
+  ));
+  const stock = (read: boolean) => <Typography sx={{ ...soft, mt: 0.5 }}>{t(read ? 'operation.draft.stockNotSubtracted' : 'operation.draft.stockUnseen')}</Typography>;
+
+  const draft = (d: Extract<Operation, { kind: 'draft' }>) => (
+    <>
+      <Typography sx={{ ...text, fontWeight: 700 }}>{t(d.list === 'tooling' ? 'operation.draft.titleTooling' : 'operation.draft.title')}: {two(d.title)}</Typography>
+      {d.list !== 'tooling' && <Typography sx={text}>{t('operation.draft.motors')}: <b>{d.motors}</b>{d.motors_from === 'production' ? ` (${t('operation.draft.motorsDefault')})` : ''}</Typography>}
+      <Typography sx={text}>{t('operation.draft.supplier')}: <b>{d.supplier.id ? d.supplier.name : t('operation.draft.noSupplier')}</b></Typography>
+      {supplierWarning(d.supplier)}
+      {positions(d.lines, (l) => sum(l, d.motors, d.list), lineNotes)}
+      {d.left_out.length > 0 && <Box sx={{ mt: 0.5 }}><Typography sx={{ ...text, fontWeight: 600 }}>{t('operation.left.title')}</Typography>{left(d.left_out)}</Box>}
+      {stock(d.stock_read)}
+      {press(d, { save: t('operation.draft.create'), leave: t('operation.draft.dismiss'), made: t('operation.draft.made', { number: made?.number ?? '' }), closed: t('operation.draft.closed') })}
+    </>
+  );
+
+  const edit = (d: Extract<Operation, { kind: 'edit' }>) => {
+    const none = t('operation.draft.noSupplier');
+    const supplier = d.supplier.id ? d.supplier.name : none;
+    const quantity = (l: OperationChange) => (l.change === 'removed' ? t('operation.edit.removed', { was: l.was })
+      : l.change === 'added' ? t('operation.edit.added', { sum: sum(l, d.motors, d.list) })
+        : l.change === 'same' ? t('operation.edit.byHand', { n: l.qty })
+          : l.was === l.qty ? sum(l, d.motors, d.list) : `${l.was} → ${sum(l, d.motors, d.list)}`);
     return (
       <>
-        <Typography sx={{ ...text, fontWeight: 700 }}>{t(d.list === 'tooling' ? 'operation.draft.titleTooling' : 'operation.draft.title')}: {two(d.title)}</Typography>
-        {d.list !== 'tooling' && <Typography sx={text}>{t('operation.draft.motors')}: <b>{d.motors}</b>{d.motors_from === 'production' ? ` (${t('operation.draft.motorsDefault')})` : ''}</Typography>}
-        <Typography sx={text}>{t('operation.draft.supplier')}: <b>{supplier}</b></Typography>
-        {d.supplier.why && d.supplier.why !== 'none' && <Typography sx={warn}>{t(d.supplier.asked ? 'operation.draft.supplierAsked' : `operation.draft.supplierWhy.${d.supplier.why}`, { name: d.supplier.asked ?? '' })}</Typography>}
-        <Box sx={{ mt: 0.5 }}>
-          {shown.map((l) => (
-            <Box key={l.part_id} data-testid="operation-line" sx={{ borderTop: '1px solid var(--line-soft)', py: 0.4, display: 'flex', flexWrap: 'wrap', columnGap: 1, justifyContent: 'space-between' }}>
-              <Typography sx={{ ...text, fontWeight: 600, overflowWrap: 'anywhere' }}>{two(l.name) || l.part_id}</Typography>
-              <Typography sx={{ ...text, whiteSpace: 'nowrap' }}>{sum(l, d.motors, d.list)}</Typography>
-              {lineNotes(l).map((n) => <Typography key={n} sx={{ ...warn, flexBasis: '100%' }}>{n}</Typography>)}
-            </Box>
-          ))}
+        <Typography sx={{ ...text, fontWeight: 700 }}>{t('operation.edit.title', { number: d.order.number })}: {two(d.title)}</Typography>
+        {d.list !== 'tooling' && <Typography sx={text}>{t('operation.draft.motors')}: <b>{d.motors === d.motors_was ? d.motors : `${d.motors_was} → ${d.motors}`}</b></Typography>}
+        <Typography sx={text}>{t('operation.draft.supplier')}: <b>{supplier === (d.supplier_was || none) ? supplier : `${d.supplier_was || none} → ${supplier}`}</b></Typography>
+        {supplierWarning(d.supplier)}
+        {positions(d.lines, quantity, (l) => (l.change === 'removed' ? [] : lineNotes(l)))}
+        {d.same > 0 && <Typography sx={soft}>{t('operation.edit.same', { n: d.same })}</Typography>}
+        {d.left_out.length > 0 && <Box sx={{ mt: 0.5 }}><Typography sx={{ ...text, fontWeight: 600 }}>{t('operation.edit.leftTitle')}</Typography>{left(d.left_out)}</Box>}
+        {stock(d.stock_read)}
+        {press(d, { save: t('operation.edit.save'), leave: t('operation.edit.dismiss'), made: t('operation.edit.made', { number: d.order.number }), closed: t('operation.edit.closed') })}
+      </>
+    );
+  };
+
+  const parts = (p: Extract<Operation, { kind: 'parts' }>) => {
+    const note = (r: OperationGroup['rows'][number]) => [
+      ...(r.marked_on ? [r.marked_on] : []), ...(r.shop_qty ? [t('operation.draft.shop', { n: r.shop_qty, numbers: (r.shop_orders ?? []).join(', ') })] : [])].join('; ');
+    const long = p.groups.some((g) => g.rows.length > FEW);
+    return (
+      <>
+        <Typography sx={{ ...text, fontWeight: 700 }}>{t(`operation.parts.${p.about}`)}: {two(p.title)}</Typography>
+        {p.categories.length > 0 && <Typography sx={text}>{p.categories.map(two).join(', ')}</Typography>}
+        {p.groups.length === 0 && <Typography sx={text}>{t('operation.parts.nothing', { n: p.total })}</Typography>}
+        {p.groups.map((g) => (
+          <Box key={`${g.reason}${g.list}${g.number ?? ''}`} data-testid="operation-group" sx={{ mt: 0.5 }}>
+            <Typography sx={{ ...text, fontWeight: 600 }}>
+              {t(`operation.parts.reason.${g.reason}`, { number: g.number ?? '' })}{g.list === 'tooling' ? ` (${t('operation.parts.tooling')})` : ''}: {g.rows.length}
+            </Typography>
+            {(all ? g.rows : g.rows.slice(0, FEW)).map((r) => (
+              <Typography key={r.part_id} sx={{ ...text, overflowWrap: 'anywhere', pl: 1 }}>{two(r.name) || r.part_id}{note(r) ? ` (${note(r)})` : ''}</Typography>
+            ))}
+          </Box>
+        ))}
+        {long && !all && <Button size="small" onClick={() => setAll(true)} data-testid="operation-all" sx={button}>{t('operation.parts.showAll')}</Button>}
+        <Box sx={{ mt: 0.75, display: 'flex', flexWrap: 'wrap', gap: 1 }}>
+          {p.offer && <Button size="small" variant="contained" data-testid="operation-offer" disabled={busy} onClick={() => void choose({ input: p.offer!.input }, p.offer!.name)} sx={button}>
+            {busy ? <CircularProgress size={14} /> : t('operation.parts.offer')}
+          </Button>}
+          {link(p.die, p.config, 'bom', undefined, t('operation.open.bom'))}
         </Box>
-        {d.lines.length > FEW && !all && <Button size="small" onClick={() => setAll(true)} data-testid="operation-all" sx={button}>{t('operation.draft.showAll', { n: d.lines.length })}</Button>}
-        {d.left_out.length > 0 && <Box sx={{ mt: 0.5 }}><Typography sx={{ ...text, fontWeight: 600 }}>{t('operation.left.title')}</Typography>{left(d.left_out)}</Box>}
-        <Typography sx={{ ...soft, mt: 0.5 }}>{t(d.stock_read ? 'operation.draft.stockNotSubtracted' : 'operation.draft.stockUnseen')}</Typography>
-        {made ? (
-          <Box sx={{ mt: 0.75, display: 'flex', flexDirection: 'column', gap: 0.5 }}>
-            <Typography data-testid="operation-made" sx={{ ...text, fontWeight: 700 }}>{t('operation.draft.made', { number: made.number })}</Typography>
-            {link(d.die, d.config, made.order_id, t('operation.open.order', { number: made.number }))}
-          </Box>
-        ) : closed ? <Typography sx={{ ...text, mt: 0.75 }}>{t('operation.draft.closed')}</Typography> : (
-          <Box sx={{ mt: 0.75, display: 'flex', flexWrap: 'wrap', gap: 1 }}>
-            <Button size="small" variant="contained" data-testid="operation-create" disabled={busy} onClick={() => void create(d.id, d.die, d.config)} sx={button}>
-              {busy ? <CircularProgress size={14} /> : t('operation.draft.create')}
-            </Button>
-            <Button size="small" data-testid="operation-dismiss" disabled={busy} onClick={() => void dismiss(d.id, d.die, d.config)} sx={button}>{t('operation.draft.dismiss')}</Button>
-          </Box>
-        )}
       </>
     );
   };
@@ -118,9 +177,12 @@ export default function OperationCard({ first, lang }: { first: Operation; lang:
         </TextField>
       ) : (
         <Box sx={{ mt: 0.5, display: 'flex', flexWrap: 'wrap', gap: 0.75 }}>
-          {c.options.map((o, i) => <Button key={i} size="small" variant="outlined" data-testid="operation-option" disabled={busy} onClick={() => void choose(o)} sx={button}>{optionText(o, c.about)}</Button>)}
+          {(all || !c.about.startsWith('not_found') ? c.options : c.options.slice(0, FEW)).map((o, i) => <Button key={i} size="small" variant="outlined" data-testid="operation-option" disabled={busy} onClick={() => void choose(o)} sx={button}>{optionText(o, c.about)}</Button>)}
+          {c.about.startsWith('not_found') && showAll(c.options.length)}
         </Box>
       )}
+      {!!c.more && <Typography sx={{ ...soft, mt: 0.5 }}>{t('operation.choose.more', { n: c.more })}</Typography>}
+      {!!c.more && c.die && c.config && link(c.die, c.config, 'bom', undefined, t('operation.open.bom'))}
       {busy && <CircularProgress size={14} sx={{ mt: 0.5 }} />}
     </>
   );
@@ -128,7 +190,7 @@ export default function OperationCard({ first, lang }: { first: Operation; lang:
   const openOne = (o: OperationOpen, key?: string) => (
     <Box key={key} sx={{ display: 'flex', flexDirection: 'column', gap: 0.25, mt: 0.5 }}>
       <Typography sx={text}>{two(o.title)}{o.order ? `: ${o.order.number}, ${t(`operation.status.${o.order.status}`, { defaultValue: o.order.status })}` : ''}</Typography>
-      {link(o.die, o.config, o.order?.id, o.order ? t('operation.open.order', { number: o.order.number }) : t('operation.open.list'))}
+      {link(o.die, o.config, 'orders', o.order?.id, o.order ? t('operation.open.order', { number: o.order.number }) : t('operation.open.list'))}
     </Box>
   );
   const orders = (action: string, list: OperationOpen[]) => (
@@ -142,15 +204,17 @@ export default function OperationCard({ first, lang }: { first: Operation; lang:
     <>
       <Typography sx={text}>{t(`operation.refused.${r.reason}`, {
         defaultValue: r.message ?? t('operation.refused.failed'), value: r.value ?? '', words: (r.words ?? []).join(', '), categories: (r.categories ?? []).map(two).join(', '),
-        field: r.field ? t(`operation.field.${r.field}`, { defaultValue: r.field }) : '', message: r.message ?? '',
+        names: (r.names ?? []).map(two).join(', '), field: r.field ? t(`operation.field.${r.field}`, { defaultValue: r.field }) : '', message: r.message ?? '',
       })}</Typography>
       {r.left_out && left(r.left_out)}
     </>
   );
 
   return (
-    <Box data-testid="operation-card" data-kind={op.kind} sx={{ mt: 0.6, border: '1px solid var(--line)', borderLeft: `3px solid ${op.kind === 'refused' ? '#f59e0b' : '#16a34a'}`, borderRadius: 1, p: 0.8, bgcolor: 'var(--panel-2)' }}>
+    <Box data-testid="operation-card" data-kind={op.kind} sx={{ overflowWrap: 'anywhere', mt: 0.6, border: '1px solid var(--line)', borderLeft: `3px solid ${op.kind === 'refused' ? '#f59e0b' : '#16a34a'}`, borderRadius: 1, p: 0.8, bgcolor: 'var(--panel-2)' }}>
       {op.kind === 'draft' && draft(op)}
+      {op.kind === 'edit' && edit(op)}
+      {op.kind === 'parts' && parts(op)}
       {op.kind === 'choose' && pick(op)}
       {op.kind === 'open' && orders(op.action, [op])}
       {op.kind === 'orders' && orders(op.action, op.orders)}

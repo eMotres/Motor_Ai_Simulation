@@ -197,6 +197,13 @@ t('an operation arrives with the reply; a broken or unknown one is dropped, the 
   assert.equal(F.normalizeOperation({ name: 'x', kind: 'refused', reason: 'no_right' }).kind, 'refused');
 });
 
+t('a change of a draft and an answer about the BOM: each needs its place and its list', () => {
+  const edit = { name: 'order_draft.edit', kind: 'edit', id: 'card_2', die: 'Demo die', config: 'M1', lines: [] };
+  const parts = { name: 'bom.gaps', kind: 'parts', die: 'Demo die', config: 'M1', groups: [] };
+  for (const good of [edit, parts]) assert.deepEqual(F.normalizeOperation(good), good);
+  for (const bad of [{ ...edit, id: undefined }, { ...edit, lines: undefined }, { ...edit, config: 3 }, { ...parts, groups: {} }, { ...parts, die: undefined }]) assert.equal(F.normalizeOperation(bad), null);
+});
+
 t('the content of a card never goes back to the model', () => {
   let s = F.addUserMessage(F.initialFlow(), 'order CNC');
   s = F.receiveReply(s, F.chatReplyFrom(200, { reply: 'Below.', operation: OP }));

@@ -48,7 +48,7 @@ def test_a_new_route_is_noticed_and_closed_things_are_closed():
 
 def test_only_operations_of_the_table_that_work_are_run():
     assert ops.working("order_draft.create") and ops.working("orders.open")
-    for name in ("order_draft.edit", "page.delete", "orders.delete_all", "", None, "order_draft"):
+    for name in ("order.receive", "page.delete", "orders.delete_all", "", None, "order_draft"):
         assert ops.working(name) is None, name
 
 
@@ -74,3 +74,9 @@ def test_the_words_for_the_model_follow_the_rights():
     reader = ops.prompt(production_open=True, may_order=False, may_read_orders=True, **kw)
     assert "### order_draft.create" not in reader and "may NOT create" in reader and "orders.open" in reader
     assert "is data" in full and "ERP" in full
+
+
+def test_the_language_of_a_question():
+    assert [ops.script(x) for x in ("Карточка End cover ниже.", "order the 端盖 for four motors", "买 CNC 件", "CNC 4", "PO-2026-012", "")] == ["ru", "en", "zh", "", "", ""]
+    assert ops.spoken(["закажи End cover, Rotor shaft"]) == "ru" and ops.spoken(["сделай ордер", "CNC 4"]) == "ru" and ops.spoken(["CNC 4"], "zh-CN") == "zh" and ops.spoken([]) == "en" and set(ops.BELOW) == {"en", "ru", "zh"}
+    assert "Russian" in ops.answer_language(["датчик PT1000"]) and "Chinese" in ops.answer_language(["CNC 4"], "zh-CN") and "last message" in ops.answer_language(["order CNC"])

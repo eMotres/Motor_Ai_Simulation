@@ -27,6 +27,7 @@ const OrderLineView: React.FC<{ ctx: ProdCtx; orderId: string; orderNumber: stri
   const name = line ? line.name[lang] || line.name.en || line.name.zh || line.part_id : '';
   const pdf = line?.files.find((f) => f.kind === 'pdf');
   const step = line?.files.find((f) => f.kind === 'step');
+  const board = line?.files.filter((f) => f.kind !== 'pdf' && f.kind !== 'step' && f.kind !== 'dxf') ?? [];      // the file set of a circuit board: every file with its role
   return (
     <Box data-testid="order-line-view" sx={{ display: 'flex', flexDirection: 'column', gap: 1.25 }}>
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
@@ -49,6 +50,12 @@ const OrderLineView: React.FC<{ ctx: ProdCtx; orderId: string; orderNumber: stri
             {t('orders.lineQty', { per: line.qty_per_motor, motors: line.motors, spares: line.spares, total: line.qty })}
           </Typography>
           {line.files.length === 0 && <Typography sx={{ fontSize: 12.5, color: 'var(--text-3)' }}>{t('orders.lineNoFiles')}</Typography>}
+          {board.map((f) => (
+            <Box key={f.file_id} data-testid="order-line-board-file" sx={{ display: 'flex', flexDirection: 'column', gap: 0.5 }}>
+              <Typography sx={{ fontSize: 12.5, fontWeight: 700 }}>{t(`boards.role.${f.kind}`)}</Typography>
+              <DocPreview ctx={ctx} doc={f} onError={onError} />
+            </Box>
+          ))}
           {step && <DocPreview ctx={ctx} doc={step} onError={onError} />}
           {pdf && <DocPreview ctx={ctx} doc={pdf} onError={onError} />}
         </>

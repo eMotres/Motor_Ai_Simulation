@@ -201,6 +201,7 @@
       "copper_plate": "Copper plates",
       "fr4_insulation": "FR4 insulation",
       "fastener": "Bolts and fasteners",
+      "board": "Circuit boards",
       "print3d": "3D printed parts",
       "other": "Everything else",
       "tooling_setup": "Tooling and setup"
@@ -1438,7 +1439,8 @@
       "disabled": {
         "not_draft": "Only a draft order is placed.",
         "no_supplier": "Choose the manufacturer first.",
-        "agent": "An agent account cannot place an order with a message to the supplier."
+        "agent": "An agent account cannot place an order with a message to the supplier.",
+        "board": "A circuit board in this order needs an answer first: open the order and press Check."
       }
     },
     "send": {
@@ -1633,6 +1635,63 @@
       "qty": "Quantity",
       "files": "Files",
       "quote": "Quote"
+    }
+  },
+  "boards": {
+    "title": "Board file set",
+    "tip": "The files of one revision that belong together: Gerber, drill, BOM, placement and the rest. A board is ordered from this set, and the order package holds all of its files. A recorded set never changes; for a new revision record a new one.",
+    "record": "Record the file set",
+    "recordTip": "Tick the files of this revision and check what each one is. The names only suggest it. Replaced and archived files are not offered.",
+    "none": "No file set is recorded.",
+    "noFiles": "There are no current files. Upload the files of the board first.",
+    "recordedBy": "Recorded by {by}, {at}",
+    "revision": "Board revision",
+    "withAssembly": "With assembly",
+    "bare": "Bare board",
+    "what": "What it is",
+    "variants": "Assembly variants",
+    "variantsTip": "Only when the board is assembled in several ways: the variants this file is for, separated by commas. Empty = the file is for every variant.",
+    "otherPart": "Other part",
+    "otherPartTip": "This file is attached to another part of the BOM.",
+    "unchanged": "Not changed",
+    "unchangedFrom": "Not changed since {rev}",
+    "unchangedTip": "The file carries an earlier revision and was knowingly taken into this one without a change.",
+    "stale": "Replaced",
+    "noGerber": "There is no Gerber file. A board is not ordered without it.",
+    "earlier": "Earlier sets: {list}",
+    "lineTip": "The recorded file set this board is ordered from.",
+    "role": {
+      "gerber": "Gerber",
+      "drill": "Drill",
+      "bom": "BOM",
+      "cpl": "Placement (CPL)",
+      "3d": "3D model",
+      "schematic": "Schematic",
+      "notes": "Notes"
+    },
+    "problem": {
+      "revision": "Enter the board revision.",
+      "files": "Tick at least one file.",
+      "role": "Say what every ticked file is."
+    },
+    "warn": {
+      "no_drill": "No drill file was found, also not inside the Gerber archive.",
+      "no_bom": "The board is assembled, but there is no BOM.",
+      "no_cpl": "The board is assembled, but there is no placement file (CPL).",
+      "several_bom": "There is more than one BOM.",
+      "several_cpl": "There is more than one placement file (CPL).",
+      "replaced": "{file} was replaced or archived after the set was recorded.",
+      "other_revision": "{file} carries another revision in its name and is not marked as not changed.",
+      "no_set": "No file set is recorded for this board. It is ordered with the ordinary files of the part."
+    },
+    "ask": {
+      "title": "Circuit boards in this order",
+      "tip": "Choose the assembly variant and tick every warning you accept. The order keeps what you confirmed. If something is wrong, cancel and record a new file set on the part.",
+      "variant": "Assembly variant",
+      "newer": "A newer file set was recorded after this draft was made. With your answer the order takes the new set.",
+      "go": "Continue with these boards",
+      "open": "Check",
+      "waiting": "To be checked before the order is placed: {names}"
     }
   }
 }

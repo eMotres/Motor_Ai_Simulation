@@ -115,6 +115,7 @@ OPERATIONS: tuple[Operation, ...] = (
               POST ~/documents/archive-replaced
               POST ~/invoices/{doc_id}/assist
               POST ~/invoices/{doc_id}/read""")),
+    Operation("production.board_set", FILL, PLANNED, PAGE_RIGHT, "the file set of a circuit board revision", routes=_lines("""POST ~/boards/{part_id}/sets""")),
     Operation("production.discussion", FILL, PLANNED, PAGE_RIGHT, "discussions and change proposals of a production", routes=_lines("""
               POST ~/threads
               PATCH ~/threads/{thread_id}

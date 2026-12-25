@@ -20,6 +20,8 @@ CATEGORIES: tuple[dict, ...] = (
     {"id": "copper_plate", "en": "Copper plates", "zh": "铜板", "colour": "#b45309", "dxf": True, "laser": True},
     {"id": "fr4_insulation", "en": "FR4 insulation", "zh": "FR4 绝缘件", "colour": "#16a34a", "dxf": True, "laser": True},
     {"id": "fastener", "en": "Bolts and fasteners", "zh": "螺栓紧固件", "colour": "#64748b", "dxf": False},
+    # circuit boards (owner 2026-12-25): ordered from a recorded file set (Gerber, BOM, placement), never from single files (``board_sets.py``)
+    {"id": "board", "en": "Circuit boards", "zh": "电路板", "colour": "#0d9488", "dxf": False, "laser": False},
     # 3-D printed parts (owner 2026-12-17: «это должно быть категория 3d printed»): no DXF, not laser cut; a supplier sees them only when
     # its company holds the category, like every other one
     {"id": "print3d", "en": "3D printed parts", "zh": "3D 打印件", "colour": "#0891b2", "dxf": False, "laser": False},
@@ -29,6 +31,7 @@ CATEGORIES: tuple[dict, ...] = (
     {"id": "other", "en": "Everything else", "zh": "其他", "colour": "#9ca3af", "dxf": False},
 )
 DEFAULT_CATEGORY = "other"
+BOARD = "board"
 
 
 #: the coating PROPOSED for a category (owner 2026-11-30): shown in the BOM and editable, never written to a part by itself
@@ -82,7 +85,7 @@ def components_first(rows, parts) -> list:
 # What a proposal reads (owner / coordinator 2026-11-30, after the first run on real data): the NAME and the MATERIAL of the part, never its
 # specification (a specification names neighbouring parts and screw holes).  Whole words only, so "coil" is not found inside another word.
 # Rules that fit are collected; exactly one decides, two different ones are "ambiguous" (-> other).  A part of kind assembly gets no proposal,
-# a printed circuit board is no coil.
+# a printed circuit board is a board and no coil.
 _NAME_RULES: tuple[tuple[str, str, "re.Pattern[str]"], ...] = tuple((c, r, re.compile(p, re.I)) for c, r, p in (
     ("magnet", "the name or material says magnet / NdFeB / a magnet grade", r"\bmagnets?\b(?!\s*wire)|ndfeb|\bN\d{2}[A-Z]{1,2}\b|磁钢|磁铁|钕铁硼"),
     ("fr4_insulation", "the name or material says FR4 / insulation", r"\bfr-?4\b|\binsulat\w*|\bslot liners?\b|\bnomex\b|环氧板|绝缘"),
@@ -116,11 +119,14 @@ def _material(part: dict) -> str:
 
 def proposal(part: dict) -> tuple[str, Optional[str]]:
     """``(category id, reason)`` suggested for a part; ``("other", None)`` when no rule recognises it, ``("other", "ambiguous: ...")`` when two
-    rules fit.  A part of kind assembly, and a printed circuit board, get no proposal.  Reads the name and the material, never the spec."""
+    rules fit.  A part of kind assembly gets no proposal; a part named a circuit board is a board, whatever else its name says.  Reads the name and the
+    material, never the spec."""
     kind = str(part.get("kind") or "")
     name, material = _name(part), _material(part)
-    if kind == "assembly" or _BOARD.search(name):
+    if kind == "assembly":
         return DEFAULT_CATEGORY, None
+    if _BOARD.search(name):
+        return BOARD, "the name says PCB / circuit board"
     text = name + " " + material
     fits = [(c, r) for c, r, rx in _NAME_RULES if rx.search(text)]
     if kind in ("purchased", "consumable") and _FASTENER.search(name):

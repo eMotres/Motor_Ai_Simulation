@@ -133,6 +133,7 @@
       "in_order": "Already in order {number}",
       "not_in_bom": "Not found in the BOM",
       "assembly": "Assemblies are ordered by their parts",
+      "board": "A circuit board: choose its variant and check its files in the BOM",
       "no_quantity": "No quantity in the BOM",
       "other_list": "In the other list, needs an order of its own",
       "in_this_draft": "Already in this draft",

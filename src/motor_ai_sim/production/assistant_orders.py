@@ -8,7 +8,7 @@ import re
 from typing import Any, Iterable, Optional
 
 from motor_ai_sim import assistant_ops as ops
-from motor_ai_sim.production import access, assistant_store, categories, models, order as O, order_bom, store
+from motor_ai_sim.production import access, assistant_store, board_sets, categories, models, order as O, order_bom, store
 
 LISTS = ("", "tooling")
 MAX_CHOICES = 40
@@ -216,6 +216,11 @@ class _Bom:
     def assembly(self, pid: str) -> bool:
         return str(self.parts[pid].get("kind") or "") == "assembly"
 
+    def board(self, pid: str) -> bool:
+        """A circuit board whose variant or warnings a person has to answer first (``board_sets``): it is ordered on the BOM page."""
+        docs = [d for d in (store.load_file(self.die, self.config, "documents.json") or {}).get("documents", []) if isinstance(d, dict)]
+        return board_sets.needs_person(self.die, self.config, self.parts[pid], docs)
+
     def per(self, name: str, pid: str) -> int:
         row = self.rows[name][pid]
         return models.fixed_qty(row) if models.is_per_order(row) else max(0, int(row.get("qty_per_motor") or 0))
@@ -416,6 +421,8 @@ def _draft(request: Any, user: dict, production: Optional[dict], given: dict, si
             left.append({**line, "reason": "in_order", "number": held.get("number"), "order_id": held.get("id"), "status": held.get("status")})
         elif not bom.per(list_name, pid) and not qty:
             left.append({**line, "reason": "no_quantity"})
+        elif bom.board(pid):
+            left.append({**line, "reason": "board"})
         else:
             items.append({"part_id": pid, "spares": spares, **({"qty": qty} if qty else {})})
     if not items:

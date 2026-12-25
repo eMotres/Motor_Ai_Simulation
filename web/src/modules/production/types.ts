@@ -671,6 +671,16 @@ export type ProductionAccess =
 export interface PartCategory { id: string; en: string; zh: string; colour: string; dxf: boolean }
 export interface PartCategoryInfo { assembly?: boolean; category: string | null; proposed: string; reason: string | null; effective: string; source: 'manual' | 'proposal' | 'none'; coating_proposed: { en: string; zh: string } | null }
 export interface CategoriesData { categories: PartCategory[]; parts: Record<string, PartCategoryInfo> }
+/** The file set of one revision of a circuit board (owner 2026-12-25). */
+export interface BoardWarning { key: string; code: string; file?: string }
+export interface BoardSetFile { file_id: string; name: string; role: string; sha256: string; variants: string[]; unchanged: boolean; stale: boolean }
+export interface BoardSet { id: string; part_id: string; revision: string; assembly: boolean; created_at: string; created_by: string; files: BoardSetFile[];
+  /** one variant with an empty name when the board is assembled in one way only */ variants: Array<{ name: string; gerber: boolean; warnings: BoardWarning[] }> }
+/** a file a set can be made of: ``role`` and ``revision`` as its name suggests them; ``own`` false = it hangs on another part */
+export interface BoardFile { file_id: string; name: string; role: string | null; revision: string | null; own: boolean; uploaded_at: string }
+export interface BoardInfo { roles: string[]; sets: BoardSet[]; files: BoardFile[] }
+export interface BoardQuestion { part_id: string; name: { en: string; zh: string }; reason: 'choose' | 'confirm' | 'no_set' | 'newer'; set: BoardSet | null }
+export interface BoardAnswer { set_id: string; variant: string; confirmed: string[] }
 export interface SupplierRec { id: string; name: string; roles: string[]; own?: boolean }
 export interface SupplierForm { legal_name: string; local_name?: string; country?: string; city?: string; contact_person?: string; email?: string; phone?: string; role: 'supplier' | 'oem_producer' }
 export type OrderStatus = 'draft' | 'ordered' | 'paid' | 'cancelled';
@@ -682,6 +692,7 @@ export interface OrderSummary { id: string; number: string; created_at: string; 
 export interface OrderLine { part_id: string; position: number; name: { en: string; zh: string }; category: string; qty_per_motor: number; motors: number; spares: number;
   /** ordered per ORDER: a fixed quantity that does not follow the motors (`qty_per_motor` is 0) */ per_order?: boolean;
   qty_computed: number; qty: number; qty_edited: boolean; received: number; production: { die: string; config: string };
+  /** a circuit board: the recorded file set it is ordered from and what the person confirmed */ board?: { set_id: string; revision: string; variant: string; assembly: boolean; confirmed: string[] };
   price?: { unit_price: number; currency: string; source: string; doc_id: string | null; by?: string; at?: string; history?: PriceChange[];
     /** a supplier quote (owner 2026-12-16): its break and date; "replaced" = what the line had before, shown until dismissed; "part_changed" = quoted before the part changed */
     offer_id?: string; qty_break?: number; quoted_at?: string; replaced?: { unit_price: number | null; currency: string | null; source: string; at?: string } | null; part_changed?: boolean;
@@ -702,6 +713,7 @@ export interface OrderDetail extends Omit<OrderSummary, 'lines' | 'pieces' | 'ca
   number_was?: string[];
   /** the supplier's last submit of prices (owner 2026-12-16), and whether its mail reached our side */
   supplier_submit?: { at: string; by: string; changes: number; mail: string | null }; history: Array<{ status: string; at: string; by: string; reason?: string; quantities?: Array<{ part_id: string; old: number; new: number }> }>;
+  /** a draft whose boards need an answer before it is placed (a newer set, a file replaced since) */ board_questions?: BoardQuestion[];
   payment_reference?: string; payment_proof?: string | null; cancelled_at?: string; totals?: Record<string, number>;
   nesting?: NestingState | null; nesting_settings?: NestingSettings }
 
@@ -763,5 +775,6 @@ export interface MyPartsProduction { die: string; config: string; title: Bilingu
 export interface OrderLineFiles {
   order_id: string; number: string; status: string; part_id: string; position: number; name: Bilingual; revision: string;
   qty_per_motor: number; motors: number; spares: number; qty: number;
-  files: Array<{ file_id: string; name: string; kind: 'pdf' | 'step' }>;
+  /** a circuit board lists the files of its set: the kind is their role (gerber, drill, bom ...) */
+  files: Array<{ file_id: string; name: string; kind: string }>;
 }

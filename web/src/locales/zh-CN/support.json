@@ -133,6 +133,7 @@
       "in_order": "已在订单 {number} 中",
       "not_in_bom": "BOM 中没有找到",
       "assembly": "装配件按其零件订货",
+      "board": "电路板：请在 BOM 中选择型号并检查文件",
       "no_quantity": "BOM 中没有数量",
       "other_list": "在另一份清单中，需要单独的订单",
       "in_this_draft": "已在此草稿中",

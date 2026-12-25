@@ -114,7 +114,7 @@ def test_a_part_without_category_or_coating_stays_bit_identical():
 def test_categories_route_and_the_editor_sets_a_category_coating_and_magnetisation(env):
     c, h = env["client"], env["engineer"]
     r = c.get(f"{URL}/categories", headers=h).json()
-    assert [x["id"] for x in r["categories"]][-1] == "other" and len(r["categories"]) == 10 and "print3d" in [x["id"] for x in r["categories"]]
+    assert [x["id"] for x in r["categories"]][-1] == "other" and len(r["categories"]) == 11 and "print3d" in [x["id"] for x in r["categories"]]
     assert r["parts"]["pt_lam"]["proposed"] == "lamination" and r["parts"]["pt_lam"]["category"] is None
     p = c.patch(f"{URL}/parts/pt_misc", headers=h, json={"category": "fastener", "coating": {"en": "Zinc", "zh": "镀锌"}, "magnetisation": ""})
     assert p.status_code == 200 and p.json()["category"] == "fastener" and p.json()["coating"] == {"en": "Zinc", "zh": "镀锌"}
@@ -308,7 +308,7 @@ def test_the_proposals_of_real_data_regression_rows():
            _row("End cover", "Stainless steel 304")]
     for part_row in cnc:
         assert categories.proposal(part_row)[0] == "cnc", part_row["name"]["en"]
-    assert categories.proposal(_row("Phase board PCB 200 24s serial")) == ("other", None)                       # no coil: a board
+    assert categories.proposal(_row("Phase board PCB 200 24s serial"))[0] == "board"                            # no coil: a board
     assert categories.proposal(_row("Coil board", kind="made")) [0] in ("other", "coil")
     for name in ("Stator assembly", "Rotor assembly", "Housing and holders"):
         assert categories.proposal(_row(name, kind="assembly", spec="magnet ring, 12 x M4 screws, insulation")) == ("other", None)

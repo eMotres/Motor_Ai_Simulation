@@ -64,7 +64,7 @@ def update_order(die: str, config: str, order_id: str, who: str, patch: Any, lis
         raise O.OrderError("cancelled", "A cancelled order cannot be changed.", status=409)
     if patch.get("version") is not None and str(patch["version"]) != O.version_of(order):
         raise O.OrderError("changed_meanwhile", "This order was changed since you opened it. Nothing was saved; check the order as it is now and enter your change again.", status=409)
-    structural = {"items", "motors", "supplier_id"} & set(patch)
+    structural = {"items", "motors", "supplier_id", "boards"} & set(patch)
     if structural and order["status"] != "draft":
         raise O.OrderError("read_only", "An order that was already placed can only get notes, attachments and receipts.", status=409)
     if "quantities" in patch:
@@ -80,7 +80,7 @@ def update_order(die: str, config: str, order_id: str, who: str, patch: Any, lis
             items = patch["items"]
         else:                                                           # only the motors / the manufacturer changed: keep spares and edited totals
             items = [{"part_id": ln["part_id"], "spares": ln.get("spares", 0), **({"qty": ln["qty"]} if ln.get("qty_edited") else {})} for ln in order["lines"]]
-        new_lines = O.build_lines(die, config, list_name, bom_file, items, new_motors)
+        new_lines = O.build_lines(die, config, list_name, bom_file, items, new_motors, boards=patch.get("boards"), was=order["lines"])
         if card and O.lines_digest(new_lines) != card["digest"]:
             raise O.OrderError("card_changed", "The BOM or the drawings changed since the assistant showed this change. Nothing was saved; ask for it again.", status=409)
         have = {ln["part_id"] for ln in order["lines"]}
@@ -188,7 +188,7 @@ def refresh_files(die: str, config: str, order_id: str, list_name: str, bom_file
         return order
     items = [{"part_id": ln["part_id"], "spares": ln.get("spares", 0), **({"qty": ln["qty"]} if ln.get("qty_edited") else {})} for ln in order["lines"]]
     try:
-        lines = O.build_lines(die, config, list_name, bom_file, items, order["motors"])
+        lines = O.build_lines(die, config, list_name, bom_file, items, order["motors"], was=order["lines"])
     except O.OrderError:                                                # a part left the BOM: names and quantities stay as recorded, the files are the current ones
         lines, keep_quantities = O.with_current_files(die, config, order["lines"]), False
     if keep_quantities:
@@ -513,6 +513,10 @@ def public(die: str, config: str, order: dict, with_prices: bool) -> dict:
     out["nesting_settings"] = order_nesting.settings_of(order)
     got = received_here(die, config, order)
     out["lines"] = [{**{k: v for k, v in ln.items() if k != "received_before"}, "received": got.get(ln["part_id"], 0.0)} for ln in order["lines"]]
+    from motor_ai_sim.production import board_sets
+    questions = board_sets.open_questions(die, config, order)
+    if questions:                                        # a draft whose board needs an answer before it can be placed
+        out["board_questions"] = questions
     if not with_prices:
         for key in ("payment_reference", "payment_proof"):
             out.pop(key, None)

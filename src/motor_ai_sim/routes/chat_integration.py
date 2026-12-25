@@ -6,6 +6,8 @@ signature is ``chat_calls``.
     GET /api/integrations/chat/projects/{id}/files/{file_id}    the bytes; ``view=glb``: the 3-D view of a model
     POST /api/integrations/chat/people/status                   are these accounts still in order, and from when on do old sign-ins and
                                                                 keys not count (``sign_on_people``; docs/OPENID_CONNECT.md)
+    POST /api/integrations/chat/people/search                   suggestions while an administrator types (``chat_people``;
+                                                                docs/CHAT_PEOPLE_SEARCH.md)
     POST /api/integrations/chat/letters                         the letter to somebody added to a project of the chat
     GET /api/integrations/chat/letters/template                 its text (``chat_letters``; docs/CHAT_LETTERS.md)
 
@@ -36,6 +38,7 @@ _MAX_PEOPLE = 200
 #: 200 ids of 128 characters are about 26 KB
 _MAX_BODY = 64 * 1024
 _MAX_LETTER = 8 * 1024
+_MAX_SEARCH = 4 * 1024
 
 
 def _refusal(e: CC.Refused) -> JSONResponse:
@@ -206,6 +209,30 @@ def _status(subs: list) -> Dict[str, Dict[str, Any]]:
         return sign_on_people.status("chat", subs)
     except (oauth.OAuthError, users.StoreUnavailable) as e:
         raise CC.Refused(503, "unavailable") from e
+
+
+@router.post("/people/search")
+async def people_search(request: Request):
+    from motor_ai_sim import chat_people as P, users
+    try:
+        raw = await CC.read_body(request, _MAX_SEARCH)
+        d = _body(raw)
+        n, q = d.get("n"), d.get("q")
+        by = "person" if "person" in d else "email"                # until the single sign-in is on, the chat knows only the address
+        who = d.get(by)
+        CC.verify("POST", CC.target_of(request), request.headers, n if isinstance(n, str) else "", raw)
+        if set(d) != {"n", by, "q"} or not isinstance(who, str) or not who.strip() or len(who) > 254 \
+                or not isinstance(q, str) or not q.strip() or len(q.strip()) > P.Q_MAX or not q.strip().isprintable():
+            raise CC.Refused(422, "bad_request")
+        key = f"{by}:{who.strip().lower()}"
+        if P.PER_PERSON.blocked(key):
+            return JSONResponse({"error": "too_many"}, status_code=429, headers={**_NO_STORE, "Retry-After": str(P.RETRY_S)})
+        P.PER_PERSON.hit(key)
+        return JSONResponse({"people": await run_in_threadpool(P.search, q.strip(), **{by: who})}, headers=_NO_STORE)
+    except CC.Refused as e:
+        return _refusal(e)
+    except users.StoreUnavailable:
+        return _refusal(CC.Refused(503, "unavailable"))
 
 
 @router.get("/letters/template")

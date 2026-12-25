@@ -406,6 +406,19 @@ class TestLossHonestyReachesTheCard:
                 / "components" / "simulation" / "SummaryTable.tsx"
                 ).read_text(encoding="utf-8")
 
+    @staticmethod
+    def _tiles_src() -> str:
+        import pathlib
+        return (pathlib.Path(__file__).resolve().parents[1] / "web" / "src" / "lib"
+                / "emResultTiles.ts").read_text(encoding="utf-8")
+
+    @staticmethod
+    def _tile_words() -> dict:
+        import json
+        import pathlib
+        return json.loads((pathlib.Path(__file__).resolve().parents[1] / "web" / "src" / "locales" / "en"
+                           / "controller.json").read_text(encoding="utf-8"))["emTiles"]
+
     def test_the_route_still_carries_the_splits_own_numbers(self):
         import inspect
         from motor_ai_sim.routes import simulation as _sim
@@ -433,26 +446,23 @@ class TestLossHonestyReachesTheCard:
         wired in SERIES — the two things that decide what the AC share means.
         ("PARALLEL" was the other half of this assertion until the user removed
         that wiring on 2026-09-08; the tile must not offer it any more.)"""
-        src = self._summary_src()
-        # the label may be the literal or its i18n key (#53: tx('strandedCopper'))
-        anchor = ("Stranded (copper)" if "Stranded (copper)" in src
-                  else "tx('strandedCopper')")
-        i = src.index("wire_split", src.index(anchor))
-        tip = src[i:i + 1600]
-        assert "wire_split" in tip and "separate conductors" in tip
-        assert "SERIES" in tip and "PARALLEL" not in tip
-        # the old warning survives ONLY as a note on a stored run that predates
-        # the drawn split — never as the description of a fresh one
-        assert "PREDATES" in tip and "OVER-read" in tip
+        # one results panel since #152: the split is said on the turns tile, shown whenever the wire is split
+        tiles = self._tiles_src()
+        i = tiles.index("tile({ id: 'turnsCoil'")
+        assert "(num(s.wire_split) ?? 1) > 1" in tiles[i - 200:i]
+        assert "strips: num(s.wire_split) ?? 1" in tiles[i:i + 400]
+        tip = self._tile_words()["turnsCoilTip"]
+        assert "{strips} strips in series" in tip and "parallel" not in tip.lower()
 
     def test_the_solid_tile_says_the_segmentation_is_a_model(self):
-        src = self._summary_src()
-        assert "magnetSegNote" in src
-        i = src.index("function magnetSegNote")
-        tip = src[i:i + 1200]
-        assert "MODEL" in tip and "Russell-Norsworthy" in tip
-        assert "LOWER bracket" in tip, \
-            "the direction of the model's error belongs in the tooltip"
+        tiles, words = self._tiles_src(), self._tile_words()
+        i = tiles.index("tile({ id: 'magnetLoss'")
+        for key in ("magnetSeg", "magnetSegSigma"):
+            assert "'emTiles.%s'" % key in tiles[i:i + 500]
+            assert "A model, and a lower bracket." in words[key], \
+                "the direction of the model's error belongs in the tooltip"
+        # runs since 2026-12-24 count the ends of every piece, so they are not called a bracket
+        assert "'emTiles.magnetEnds'" in tiles[i:i + 500] and "bracket" not in words["magnetEnds"]
 
 
 class TestRotorEddyInputs:
@@ -877,7 +887,10 @@ class TestTheViewIsServedABlankAir:
         # t = 0 / t = 1 where fract(t*bands) = 0 — and a full-strength dark wash
         # over those is what made the shaft read as filled-in air and the copper
         # (the hottest thing on the map) read as black.
-        assert "t > 0.0 && t < 1.0" in text
+        # The shader moved into the viewer module (#1114, #1128); both of its copies keep the rule.
+        internal = src.parents[2] / "modules" / "viewer3d" / "internal"
+        for name in ("FieldMapViewer.tsx", "fieldColour.ts"):
+            assert "uIso > 0.0 && t > 0.0 && t < 1.0" in (internal / name).read_text(encoding="utf-8"), name
 
     def test_only_one_frontend_renderer_consumes_the_loss_map(self):
         """A second renderer is a second chance to paint the air.

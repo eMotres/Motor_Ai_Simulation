@@ -23,6 +23,10 @@ from motor_ai_sim import data_publish as DP
 from motor_ai_sim import data_sources as DS
 from motor_ai_sim.api import app
 
+pytestmark = pytest.mark.skipif(
+    shutil.which("git") is None,
+    reason="these tests move dies between two throw-away git repositories: they need the `git` program")
+
 _ROOT = Path(__file__).resolve().parents[1]
 _DEMO = _ROOT / "data" / "open" / "dies"
 

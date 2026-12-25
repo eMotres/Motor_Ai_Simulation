@@ -25,6 +25,7 @@ import os
 import re
 import secrets
 import time
+from collections import Counter
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -44,7 +45,7 @@ ID_TOKEN_TTL_S = 600
 ACCESS_TTL_S = 900                # 15 min: a closed session or account is noticed at the next refresh or prompt=none
 REFRESH_TTL_S = 7 * 86400         # rotated on every use
 GRANT_MAX_AGE_S = 30 * 86400      # never longer than this without a new authorization
-MAX_PENDING_REQUESTS = 1000       # own cap: anonymous MCP authorizations cannot fill it, nor it theirs
+MAX_PENDING_REQUESTS = 1000       # own cap: anonymous MCP authorizations cannot fill it, nor it theirs; no reason to refuse a newcomer
 MAX_PENDING_PER_ADDRESS = 20      # sign-in pages opened from one address and not finished yet
 GOOGLE_PROOF_S = 300              # a new sign-in was asked for: Google must have confirmed the person this recently
 MAX_GRANTS_PER_ACCOUNT = 200      # a silent re-check makes a grant; the oldest go first
@@ -398,8 +399,11 @@ def start_authorization(params: List[Tuple[str, str]], cookie: Optional[str] = N
 
     def _fn(d):
         waiting = [x for x in d["requests"].values() if x.get("oidc") and (x.get("expires_at") or 0) >= now]
-        if len(waiting) >= MAX_PENDING_REQUESTS or (addr and sum(x.get("addr") == addr for x in waiting) >= MAX_PENDING_PER_ADDRESS):
+        per = Counter(x.get("addr") for x in waiting)
+        if addr and per[addr] >= MAX_PENDING_PER_ADDRESS:
             raise back("temporarily_unavailable", "too many authorizations in progress; try again in a few minutes")
+        if len(waiting) >= MAX_PENDING_REQUESTS:        # full: the oldest page of the address with the most open ones makes room
+            d["requests"].pop(min(waiting, key=lambda x: (-per[x.get("addr")], x.get("created_at") or 0))["id"])
         d["requests"][rid] = {"id": rid, "oidc": True, **r, "addr": addr, "created_at": now, "expires_at": now + _o.REQUEST_TTL_S}
     _mutate(_fn)
     return _o.consent_path(rid)

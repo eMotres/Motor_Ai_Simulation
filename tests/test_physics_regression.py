@@ -175,8 +175,13 @@ COMMON = dict(
 # 2026-12-25 — pins regenerated in the server image, on the EU server and on
 # us1: all 97 values equal to the last digit.  The pins of 2026-10-05
 # (c60af4cff) had stood red since the changes below, each of them made on
-# purpose.  Which change moved which pin, found by running the old commits in
-# the same image (the two marked * from the commit texts, not run one by one):
+# purpose.  Which change moved which pin:
+#
+#   MEASURED, by running the old commits in the same image: noload, demag and
+#   voltage.  NOT searched: load, eddy, demag_eddy, voltage_eddy and its rotor
+#   case.  They stand with the change that moved the same quantity by a like
+#   share in a measured case; the two rows marked * exist in no measured case
+#   and rest on the commit texts and dates alone.
 #
 #   86f1f456f  12-24  steel billed from its measured table, larger loss taken
 #       P_fe_W           load 4.634 -> 4.902, noload 4.153 -> 4.294,
@@ -186,10 +191,10 @@ COMMON = dict(
 #   c5edfb388  12-24  dB/dt of a closed window harmonic by harmonic
 #       P_cu_W           load 110.48 -> 111.06, demag 110.38 -> 110.95,
 #                        noload 1.568 -> 1.799, voltage 81.04 -> 81.51
-#   b72e5f428* 9ce1f8d7d*  12-24  magnet conductivity; eddy loss mode by mode
+#   * b72e5f428, 9ce1f8d7d  12-24  magnet conductivity; eddy loss mode by mode
 #       P_mag_solve_W    eddy 1.334 -> 1.388, demag_eddy 1.308 -> 1.363,
 #                        voltage_eddy_rotor 1.417 -> 1.463
-#   374831214  10-30  the sheet is drawn as the CAD measures it (#515)
+#   * 374831214  10-30  the sheet is drawn as the CAD measures it (#515)
 #       P_cu_ac_solve_W  eddy 3.356 -> 3.336, voltage_eddy 2.828 -> 2.799,
 #                        .._rotor 2.826 -> 2.798
 #   374831214, then the mesh changes up to 350425396 (11-13)

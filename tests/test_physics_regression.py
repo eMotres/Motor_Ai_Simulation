@@ -95,6 +95,10 @@ RTOL = 5e-3
 # Quantities that legitimately sit near zero (cogging ripple, shaft loss) need an
 # absolute floor or the relative test divides noise by noise.
 ATOL = {"T_ripple_pct": 0.05, "P_shaft_W": 0.05, "P_solid_W": 0.05,
+        # The no-load ripple of this machine is 0.9 uNm, the noise of the solve.
+        # The floor is below 0.5 % of the smallest ripple under load (3.7 uNm)
+        # and forty times below the 85 uNm that a coarser mesh once gave.
+        "T_ripple_pp_Nm": 2e-6,
         "P_core_W": 0.05, "demag_br_min": 0.01, "demag_br_mean": 0.01,
         # A selected zero-current terminal-work mean is machine zero; compare
         # its roundoff absolutely rather than dividing 1e-21 by 1e-21.

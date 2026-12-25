@@ -611,8 +611,12 @@ async def create_part(request: Request, die: str, config: str):
 async def update_part(request: Request, die: str, config: str, part_id: str):
     """The fields of a part.  Its quantity per motor is the one of its line in the list: a change here changes the line, with its order total
     and the piece price kept, exactly like the same change in the table (``save_bom``)."""
-    user, _production = require_editor_with_full_view(request, die, config)
-    body = await _json_or_form(request)
+    user, production = require_editor_with_full_view(request, die, config)
+    return write_part(user, production, die, config, part_id, await _json_or_form(request))
+
+
+def write_part(user: dict, _production: dict, die: str, config: str, part_id: str, body: dict, via: str = "") -> dict:
+    """The save of ``update_part``.  ``via``: who wrote it for the person (the assistant), for the audit."""
     record_qty, line_change = _quantity_sent(die, config, part_id, body["qty_per_motor"]) if "qty_per_motor" in body else (None, None)
 
     def mut(d):
@@ -716,7 +720,7 @@ async def update_part(request: Request, die: str, config: str, part_id: str):
             order_bom.link(die, config, False, [part_id], _email(user), "line_per_order")      # a placed order's price: now the order's line total
             _audit(_email(user), die, config, "update", "bom_line_per_order", part_id, turned)
     _touch(die, config)
-    _audit(_email(user), die, config, "update", "part", part_id, {"patch": body})
+    _audit(_email(user), die, config, "update", "part", part_id, {"patch": body, **({"via": via} if via else {})})
     parts = _with_line_quantity(die, config, store.load_file(die, config, "parts.json").get("parts", []))
     for p in parts:
         if p.get("id") == part_id:
@@ -1070,6 +1074,11 @@ async def set_order_quantity(request: Request, die: str, config: str):
     qty = body.get("order_quantity") if isinstance(body, dict) else None
     if isinstance(qty, bool) or not isinstance(qty, int) or not 0 <= qty <= 1_000_000:
         raise HTTPException(status_code=422, detail="order_quantity must be a whole number from 0")
+    return write_order_quantity(user, die, config, qty)
+
+
+def write_order_quantity(user: dict, die: str, config: str, qty: int, via: str = "") -> dict:
+    """The save of ``set_order_quantity``.  ``via``: who wrote it for the person (the assistant), for the audit."""
     old: Dict[str, Any] = {}
 
     def mut(d):
@@ -1084,7 +1093,7 @@ async def set_order_quantity(request: Request, die: str, config: str):
                 r["order_total"] = max(0, int(r.get("qty_per_motor") or 0)) * qty
     store.mutate_file(die, config, _bom_file(""), mut_bom)
     _touch(die, config)
-    _audit(_email(user), die, config, "update", "order_quantity", f"{die}/{config}", {"old": old.get("qty"), "new": qty})
+    _audit(_email(user), die, config, "update", "order_quantity", f"{die}/{config}", {"old": old.get("qty"), "new": qty, **({"via": via} if via else {})})
     return {"order_quantity": qty, "previous": old.get("qty")}
 
 
@@ -1388,6 +1397,11 @@ async def save_procurement_line(request: Request, die: str, config: str, part_id
     body = await _json_or_form(request)
     if not isinstance(body, dict):
         raise HTTPException(status_code=422, detail="Request body must be a JSON object.")
+    return write_procurement_line(user, die, config, part_id, body)
+
+
+def write_procurement_line(user: dict, die: str, config: str, part_id: str, body: dict, via: str = "") -> dict:
+    """The save of ``save_procurement_line``: ``body`` is the whole line.  ``via``: who wrote it for the person (the assistant), for the audit."""
     body["part_id"] = part_id
 
     normalized = models.normalize_procurement_line(body)
@@ -1411,7 +1425,7 @@ async def save_procurement_line(request: Request, die: str, config: str, part_id
 
     store.mutate_file(die, config, "procurement.json", mut)
     _touch(die, config)
-    _audit(_email(user), die, config, "update", "procurement", part_id, {"old": old_row, "new": normalized})
+    _audit(_email(user), die, config, "update", "procurement", part_id, {"old": old_row, "new": normalized, **({"via": via} if via else {})})
     return {"row": normalized}
 
 
@@ -1427,7 +1441,11 @@ async def save_schedule(request: Request, die: str, config: str):
     body = await _json_or_form(request)
     if not isinstance(body, dict):
         raise HTTPException(status_code=422, detail="Request body must be a JSON object.")
+    return write_schedule(user, production, die, config, body, is_full_editor)
 
+
+def write_schedule(user: dict, production: dict, die: str, config: str, body: dict, is_full_editor: bool, via: str = "") -> dict:
+    """The save of ``save_schedule``.  ``via``: who wrote it for the person (the assistant), for the audit."""
     existing_sched = store.load_file(die, config, "schedule.json")
     existing_phases = list(existing_sched.get("phases") or [])
     if not existing_phases:
@@ -1528,7 +1546,7 @@ async def save_schedule(request: Request, die: str, config: str):
         "baseline": saved_baseline,
     })
     _touch(die, config)
-    _audit(_email(user), die, config, action, "schedule", "schedule", {"phases": saved_phases, "milestones": saved_milestones})
+    _audit(_email(user), die, config, action, "schedule", "schedule", {"phases": saved_phases, "milestones": saved_milestones, **({"via": via} if via else {})})
     return _get_schedule_data(die, config, production)
 
 

@@ -39,6 +39,7 @@ import SupportMarkdown from './SupportMarkdown';
 import TicketDraftCard from './TicketDraftCard';
 import SpecChatCards from './SpecChatCards';
 import InvoiceAssistCard from './InvoiceAssistCard';
+import OperationCard from './OperationCard';
 import AttachFileIcon from '@mui/icons-material/AttachFile';
 import { productionApi, ProductionApiError } from '../../modules/production/api';
 
@@ -332,6 +333,7 @@ const SupportWidget: React.FC = () => {
                     onUndo={(p) => void cardOp(p, 'undo')} onApply={(p) => void cardOp(p, 'apply')} onDismiss={(p) => void cardOp(p, 'dismiss')} />
                 ) : null}
                 {m.invoice && <InvoiceAssistCard card={m.invoice} lang={lang} />}
+                {m.operation && user && <OperationCard first={m.operation} lang={lang} />}
                 {m.handoff?.status === 'sign_up' && m.handoff.path && (
                   <Button variant="contained" size="small" data-testid="assistant-signup" href={m.handoff.path} sx={{ mt: 0.75, alignSelf: 'flex-start', textTransform: 'none', fontSize: 13 }}>{t('handoff.signUp')}</Button>
                 )}

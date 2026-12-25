@@ -97,5 +97,102 @@
       "no_currency": "No currency on the line"
     },
     "days": "{n} d"
+  },
+  "operation": {
+    "draft": {
+      "title": "Draft order",
+      "titleTooling": "Draft order, Tooling list",
+      "motors": "Motors",
+      "motorsDefault": "from the production",
+      "supplier": "Supplier",
+      "noSupplier": "not chosen",
+      "supplierAsked": "\"{name}\" is not among the suppliers you can choose here. You can set the supplier on the draft.",
+      "supplierWhy": {
+        "differ": "The parts have different suppliers in the schedule. Set one on the draft, or order them separately.",
+        "unknown": "The supplier in the schedule is not in the Directory. Set it on the draft."
+      },
+      "perMotor": "{per} per motor × {motors}",
+      "perOrder": "{n} per order",
+      "spare": "{n} spare",
+      "asked": "{n}, as you asked",
+      "noDrawing": "No drawing",
+      "inStock": "In stock: {n}, not subtracted",
+      "received": "Received earlier: {n}",
+      "shop": "Bought in shop orders: {n} ({numbers})",
+      "marked": "Marked as ordered in the schedule on {date}",
+      "showAll": "Show all {n} positions",
+      "stockNotSubtracted": "Stock is not subtracted from the quantities.",
+      "stockUnseen": "Your account does not see the stock: it was not checked.",
+      "create": "Create the draft",
+      "dismiss": "Do not create",
+      "made": "Draft {number} is created. It is not ordered yet.",
+      "closed": "Closed. Nothing was created."
+    },
+    "left": {
+      "title": "Not in this draft",
+      "in_order": "Already in order {number}",
+      "not_in_bom": "Not found in the BOM",
+      "assembly": "Assemblies are ordered by their parts",
+      "no_quantity": "No quantity in the BOM",
+      "other_list": "In the other list, needs an order of its own"
+    },
+    "choose": {
+      "production": "Which production?",
+      "productionLabel": "Production",
+      "what": "What should be ordered?",
+      "part": "Several parts match \"{word}\". Which one?",
+      "supplier": "Several suppliers match \"{word}\". Which one?",
+      "everything": "Everything not ordered yet ({n})",
+      "allOfThem": "All of these ({n})"
+    },
+    "open": {
+      "order": "Open order {number}",
+      "list": "Open the orders",
+      "view": "The order is here",
+      "edit": "You change the draft on its page",
+      "place": "You place the order yourself, on its page",
+      "send": "You send the order yourself, on its page",
+      "pay": "You mark the order as paid yourself, on its page",
+      "revert": "You revert the order yourself, on its page",
+      "cancel": "You cancel the order yourself, on its page",
+      "delete": "You delete the draft yourself, on its page"
+    },
+    "status": {
+      "draft": "draft",
+      "ordered": "ordered",
+      "sent_to_supplier": "sent to supplier",
+      "paid": "paid",
+      "cancelled": "cancelled"
+    },
+    "field": {
+      "motors": "number of motors",
+      "qty": "quantity",
+      "spares": "number of spares"
+    },
+    "refused": {
+      "no_right": "Your account cannot do this in this production. The owner of the production, or a person with the orders right, can.",
+      "no_production": "There is no production where your account can do this.",
+      "unknown_operation": "The assistant cannot do this yet. It can prepare a draft order and open an existing order.",
+      "bad_number": "\"{value}\" does not fit as the {field}: it must be a whole number.",
+      "all_ordered": "Everything in the BOM is already in an order.",
+      "not_in_bom": "Not found in the BOM of this production: {words}",
+      "nothing_in_category": "This production has no parts of this category: {categories}",
+      "nothing_left": "Nothing is left to order.",
+      "one_quantity": "The quantity {value} fits one part only. Name the part, or give the number of motors.",
+      "too_many": "One order holds at most {value} positions. Choose a category.",
+      "not_possible": "The draft is not possible: {message}",
+      "order_not_found": "No order {value} was found among the orders you can see.",
+      "failed": "This did not work. Nothing was created. Please try again.",
+      "empty_bom": "The BOM of this production is empty."
+    },
+    "error": {
+      "card_not_found": "This card is not known any more. Ask the assistant again.",
+      "card_closed": "This card was closed, or a newer one replaced it. Ask the assistant again.",
+      "card_expired": "This card is older than 30 minutes. Ask the assistant again.",
+      "card_changed": "The BOM or the drawings changed since this card was shown. Nothing was created. Ask the assistant again.",
+      "card_deleted": "The draft made from this card was deleted. Ask for a new one.",
+      "already_ordered": "Some of these parts went into another order meanwhile. Nothing was created. Ask the assistant again.",
+      "order_right_required": "Your account cannot create orders in this production."
+    }
   }
 }

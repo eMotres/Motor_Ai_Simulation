@@ -213,7 +213,7 @@ def delete_order(die: str, config: str, order_id: str, who: str) -> dict:
 
     def drop(d):
         d["orders"] = [o for o in d.get("orders", []) if o.get("id") != order_id]
-        entry = {"id": order_id, "number": order.get("number"), "at": models._now(), "by": who, "lines": len(order["lines"])}
+        entry = {"id": order_id, "number": order.get("number"), "at": models._now(), "by": who, "lines": len(order["lines"]), **({"card": order["card"]} if order.get("card") else {})}
         # the number is never given back (owner 2026-12-17: one global series; a number once issued names one order only)
         d.setdefault("deleted", []).append(entry)
     store.mutate_file(die, config, O.ORDERS_FILE, drop)

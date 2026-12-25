@@ -22,6 +22,23 @@ export const MAX_DESCRIPTION = 4000;
 export interface SpecCard { id: string; field_id: string; status: string; [key: string]: unknown }
 /** What the server did after [[CREATE_SPEC]] (owner 2026-11-11: the assistant creates the specification itself). */
 export interface Handoff { token: string; status: 'agreement_required' | 'sign_up' | 'failed'; path?: string; message?: string }
+/** The card of an operation the assistant named (owner 2026-12-25): built by the server from its own data, never by the model, and never sent back to it. */
+export interface TwoNames { en: string; zh: string }
+export interface OperationInput { [key: string]: string }
+export interface OperationLine {
+  part_id: string; name: TwoNames; category: TwoNames; per_motor: number; per_order: boolean; spares: number; qty: number; edited: boolean; drawing: boolean; service: boolean;
+  stock: number; received: number; shop_qty?: number; shop_orders?: string[]; marked_on?: string;
+}
+export interface OperationLeft { reason: string; name?: TwoNames; word?: string; number?: string; list?: string }
+export interface OperationOption { label?: TwoNames; note?: string; count?: number; all?: number; die?: string; config?: string; input: OperationInput }
+export interface OperationOpen { die: string; config: string; title: TwoNames; action: string; order: { id: string; number: string; status: string } | null }
+export type Operation = { name: string; die?: string; config?: string } & (
+  | { kind: 'draft'; id: string; die: string; config: string; title: TwoNames; list: string; motors: number; motors_from: string;
+      supplier: { id: string | null; name: string; why: string; asked?: string }; lines: OperationLine[]; left_out: OperationLeft[]; stock_read: boolean; expires_at: number }
+  | { kind: 'choose'; about: string; word?: string; options: OperationOption[] }
+  | ({ kind: 'open' } & OperationOpen)
+  | { kind: 'orders'; action: string; orders: OperationOpen[] }
+  | { kind: 'refused'; reason: string; value?: string; field?: string; words?: string[]; categories?: TwoNames[]; left_out?: OperationLeft[]; message?: string });
 export interface ChatMsg {
   role: 'user' | 'assistant'; content: string;
   /** spec cards of this reply: fills (with Undo) and proposals (with Apply) */
@@ -30,6 +47,8 @@ export interface ChatMsg {
   handoff?: Handoff;
   /** the result of the invoice step on the Production tab (the server's own report; never sent back to the model) */
   invoice?: { die: string; config: string; report: InvoiceAssistReport };
+  /** the card of an operation of the assistant */
+  operation?: Operation;
 }
 export interface TicketDraft { type: TicketType; title: string; description: string; }
 export interface ChatReply {
@@ -39,6 +58,7 @@ export interface ChatReply {
   submitted?: { version: number; unchanged?: boolean } | null;
   /** a project the assistant just created, and whether to open its Specification */
   project?: { id: string; title: string } | null; openSpec?: boolean; handoff?: Handoff | null;
+  operation?: Operation;
   sources?: Array<{ url: string; title?: string }>;
 }
 
@@ -79,6 +99,29 @@ export function normalizeHandoff(x: unknown): Handoff | null {
   return { token: h.token, status: h.status as Handoff['status'], ...(path ? { path } : {}), ...(typeof h.message === 'string' ? { message: h.message } : {}) };
 }
 
+/** The list each kind of card draws from; a card without it is not shown. */
+const OPERATION_LISTS: Record<string, string | null> = { draft: 'lines', choose: 'options', orders: 'orders', open: null, refused: null };
+export function normalizeOperation(x: unknown): Operation | null {
+  const o = x as Record<string, unknown> | null;
+  if (!o || typeof o !== 'object' || typeof o.name !== 'string' || typeof o.kind !== 'string' || !(o.kind in OPERATION_LISTS)) return null;
+  const list = OPERATION_LISTS[o.kind];
+  if (list && !Array.isArray(o[list])) return null;
+  if (o.kind === 'refused' ? typeof o.reason !== 'string' : (o.kind === 'draft' || o.kind === 'open') && (typeof o.die !== 'string' || typeof o.config !== 'string')) return null;
+  if (o.kind === 'draft' && typeof o.id !== 'string') return null;
+  return x as Operation;
+}
+
+/** What a draft leaves out, one line per reason (and per order that already holds the parts). */
+export function groupLeftOut(rows: OperationLeft[]): Array<{ reason: string; number?: string; rows: OperationLeft[] }> {
+  const out = new Map<string, { reason: string; number?: string; rows: OperationLeft[] }>();
+  for (const r of rows) {
+    const key = `${r.reason}|${r.number ?? ''}`;
+    const group = out.get(key) ?? { reason: r.reason, ...(r.number ? { number: r.number } : {}), rows: [] };
+    group.rows.push(r); out.set(key, group);
+  }
+  return [...out.values()];
+}
+
 export function chatReplyFrom(status: number, body: unknown): ChatReply | null {
   const b = body as Record<string, unknown> | null;
   const reply = typeof b?.reply === 'string' ? b.reply.trim() : '';
@@ -89,7 +132,7 @@ export function chatReplyFrom(status: number, body: unknown): ChatReply | null {
     const submitted = b?.submitted as { version?: unknown; unchanged?: unknown } | undefined;
     const sources = (Array.isArray(b?.sources) ? b.sources : []) as Array<{ url?: unknown; title?: unknown }>;
     // only what the reply carries: a plain help answer stays {reply, source, ticketDraft}
-    const applied = cards(b?.applied), proposals = cards(b?.proposals), handoff = normalizeHandoff(b?.handoff);
+    const applied = cards(b?.applied), proposals = cards(b?.proposals), handoff = normalizeHandoff(b?.handoff), operation = normalizeOperation(b?.operation);
     const links = sources.filter((x) => typeof x?.url === 'string' && /^https?:\/\//.test(x.url))
       .map((x) => ({ url: String(x.url), ...(typeof x.title === 'string' ? { title: x.title } : {}) }));
     return {
@@ -98,7 +141,7 @@ export function chatReplyFrom(status: number, body: unknown): ChatReply | null {
       ...(applied.length ? { applied } : {}), ...(proposals.length ? { proposals } : {}),
       ...(submitted && typeof submitted.version === 'number' ? { submitted: { version: submitted.version, unchanged: !!submitted.unchanged } } : {}),
       ...(project && typeof project.id === 'string' ? { project: { id: project.id, title: String(project.title ?? project.id) }, openSpec: b?.openSpec === true } : {}),
-      ...(handoff ? { handoff } : {}), ...(links.length ? { sources: links } : {}),
+      ...(handoff ? { handoff } : {}), ...(operation ? { operation } : {}), ...(links.length ? { sources: links } : {}),
     };
   }
   if (status === 429) return { reply, source: String(b?.source ?? 'rate_limited'), ticketDraft: null };
@@ -136,7 +179,7 @@ export const addUserMessage = (s: FlowState, text: string): FlowState =>
 export function receiveReply(s: FlowState, r: ChatReply): FlowState {
   const extra = {
     ...(r.applied?.length ? { applied: r.applied } : {}), ...(r.proposals?.length ? { proposals: r.proposals } : {}),
-    ...(r.handoff ? { handoff: r.handoff } : {}),
+    ...(r.handoff ? { handoff: r.handoff } : {}), ...(r.operation ? { operation: r.operation } : {}),
   };
   const msgs = r.reply ? [...s.msgs, { role: 'assistant' as const, content: r.reply, ...extra }] : s.msgs;
   if (!r.ticketDraft) return { ...s, msgs };

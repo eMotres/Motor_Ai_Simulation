@@ -68,19 +68,27 @@ async def make_order(request: Request, die: str, config: str):
         body = None
     if not isinstance(body, dict):
         raise HTTPException(status_code=422, detail="A JSON object is expected.")
-    list_name = R._list_name(request)
+    created = await create_order(user, production, die, config, R._list_name(request), body)
+    return {"order": created, **O.summary(created)}
+
+
+async def create_order(user: dict, production: dict, die: str, config: str, list_name: str, body: dict, card: dict | None = None, via: str = "") -> dict:
+    """THE way a draft order is made: the BOM page and the assistant's confirmed ``card`` (``via`` then says so in the audit).  The caller checked the right."""
     allowed = await run_in_threadpool(O.allowed_suppliers, access.is_admin(user), production, die, config)
     try:
         created = await run_in_threadpool(O.make_order, die, config, R._email(user), list_name, R._bom_file(list_name), body.get("supplier_id"),
-                                          body.get("items"), R._list_order_qty(production, list_name), allowed, body.get("motors"), body.get("notes") or "", body.get("supplier_note") or "")
+                                          body.get("items"), R._list_order_qty(production, list_name), allowed, body.get("motors"), body.get("notes") or "", body.get("supplier_note") or "",
+                                          card)
+    except O.AlreadyMade as made:
+        return made.order
     except O.OrderError as exc:
         raise _fail(exc)
     R._audit(R._email(user), die, config, "create", "order", created["id"],
              {"number": created["number"], "motors": created["motors"], "supplier": created["supplier"], "po": created["po"],
-              "lines": [{"part_id": ln["part_id"], "qty": ln["qty"], "spares": ln["spares"], "edited": ln["qty_edited"]} for ln in created["lines"]]})
+              "lines": [{"part_id": ln["part_id"], "qty": ln["qty"], "spares": ln["spares"], "edited": ln["qty_edited"]} for ln in created["lines"]], **({"via": via} if via else {})})
     R._touch(die, config)
     await run_in_threadpool(NS.schedule, die, config, created["id"])                  # laser parts: the nesting is made in the background
-    return {"order": created, **O.summary(created)}
+    return created
 
 
 @router.get("/{die}/{config}/orders")

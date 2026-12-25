@@ -56,7 +56,10 @@ OPERATIONS: tuple[Operation, ...] = (
     Operation("order_draft.edit", FILL, WORKS, ORDERS_RIGHT, "quantity, motors, spares, positions and supplier of a draft order",
               ("number", "motors", "parts", "qty", "more", "spares", "add", "remove", "supplier"), _lines("PATCH ~/orders/{order_id}")),
     Operation("bom.not_ordered", READ, WORKS, "whoever reads the orders of the production", "the parts of the BOM that are not ordered yet", ("category",)),
-    Operation("bom.gaps", READ, WORKS, "whoever reads the orders of the production", "the parts of the BOM without a drawing or without a supplier", ("what", "category")),
+    Operation("bom.awaited", READ, WORKS, "whoever reads the orders of the production", "what is ordered and not received in full, per order", ("category",)),
+    Operation("bom.missing", READ, WORKS, "whoever reads the orders of the production", "the parts the assembly of the motors still waits for", ("motors", "category")),
+    Operation("bom.gaps", READ, WORKS, "whoever reads the orders of the production; prices: whoever sees the purchase prices",
+              "the parts of the BOM without a drawing, a supplier or a price", ("what", "category")),
     Operation("board.record", FILL, WORKS, PAGE_RIGHT, "the file set of a circuit board revision",
               ("board", "revision", "assembly", "add", "leave", "unchanged"), _lines("POST ~/boards/{part_id}/sets")),
     Operation("board.check", READ, WORKS, PAGE_RIGHT, "the recorded file set of a circuit board and what looks wrong in it", ("board",)),
@@ -529,7 +532,7 @@ def prompt(*, production_open: bool, may_order: bool, may_read_orders: bool, may
                      "- spares: the new number of spare pieces per part (without parts: of every position)\n"
                      "- add, remove: parts or category ids to add or to take out, separated by ;\n"
                      "- supplier: the new supplier, as written (setting or changing the supplier of a draft is this operation, never a new order)\n"
-                     "Example: [[OPERATION: order_draft.edit, number=\"PO-2026-012\", parts=\"Welle|shaft\", qty=8]]; \"put X into the draft as the supplier\": [[OPERATION: order_draft.edit, supplier=\"X\"]]\n"
+                     "Example: [[OPERATION: order_draft.edit, number=\"PO-2026-012\", parts=\"Welle|shaft\", qty=8]]; \"put X into the draft as the supplier\": [[OPERATION: order_draft.edit, supplier=\"X\"]]; \"6 motors instead of 4\": [[OPERATION: order_draft.edit, motors=6]]\n"
                      "Words about a draft that is there already (\"in the draft\", \"to the draft\", a new value \"instead of\" an old one) mean this operation, also when no part is named. "
                      "A new order is order_draft.create; taking one part out of an order is order_draft.edit with remove, cancelling the whole order is orders.open.")
         lines.append("### order.shop_number - note the order number a shop gave\n"
@@ -559,9 +562,15 @@ def prompt(*, production_open: bool, may_order: bool, may_read_orders: bool, may
         lines.append("### bom.not_ordered - which parts are not ordered yet\n"
                      "Use it when the person asks what is still to order, what is missing in the orders. Input: category (ids as above in the BOM: cnc, magnet, ...), only when the person named one.\n"
                      "Example: [[OPERATION: bom.not_ordered]]\n"
-                     "### bom.gaps - which parts have no drawing or no supplier\n"
-                     "Input: what (drawing or supplier; leave it out when the person asks for both), category as above. Example: [[OPERATION: bom.gaps, what=drawing]]\n"
-                     "The two questions change nothing. \"Order what is not ordered yet\" is order_draft.create with all=yes, not a question.")
+                     "### bom.awaited - what is ordered and has not come yet\n"
+                     "Use it when the person asks what is on its way, what has not arrived, what a supplier still owes, which deliveries are late. Input: category as above. "
+                     "Example: [[OPERATION: bom.awaited]]\n"
+                     "### bom.missing - what the assembly still waits for\n"
+                     "Use it when the person asks whether the motor can be assembled, or what is missing for the assembly (ordered or not). Inputs: motors (for how many motors, only when "
+                     "said), category as above. Example: [[OPERATION: bom.missing, motors=2]]\n"
+                     "### bom.gaps - which parts have no drawing, no supplier or no price\n"
+                     "Input: what (drawing, supplier or price, several separated by ; and left out when the person names none), category as above. Example: [[OPERATION: bom.gaps, what=drawing]]\n"
+                     "These four questions change nothing. \"Order what is not ordered yet\" is order_draft.create with all=yes, not a question.")
     if production_open and not may_order:
         lines.append("This person may NOT create or change orders in this production: say so, and that the production's owner or a person with the orders right can do it. "
                      "Write no order_draft marker.")

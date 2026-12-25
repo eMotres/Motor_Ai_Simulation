@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 from pathlib import Path
 
@@ -619,9 +620,13 @@ def test_the_transient_route_hands_the_state_to_the_catalog_writer():
     i_pop = src.index('_warm_pub = _sbres.pop("_warm_publish", None)')
     i_next = src.index('_sbres["mesh_settings_source"] = dict(_mesh_src)')
     assert i_init < i_call < i_pop < i_next
+    # two ways to file it: a run that NAMES a duty of another machine (the first), and the live machine's own run (the second)
+    calls = [m.start() for m in re.finditer(re.escape("_df.save_warm_active(_warm_pub)"), src)]
+    assert len(calls) == 2
+    named = src.rindex("if _fld_unfiled is not None:", 0, calls[0])
+    assert src.index('_df.save_active(\n                        "em", _uentry', named) < calls[0]
     i_em = src.index('_df.save_active(\n                    "em"')
-    i_warm = src.index("_df.save_warm_active(_warm_pub)")
-    assert i_em < i_warm < src.index("# Bench Ld/Lq ride with every live-machine run")
+    assert calls[0] < i_em < calls[1] < src.index("# Bench Ld/Lq ride with every live-machine run")
 
 
 # ── (g) the duty bookkeeping carries the file ───────────────────────────────
@@ -664,9 +669,12 @@ def test_the_route_asks_the_solver_for_the_state_and_the_pool_carries_it():
     # a six-phase set open is a failure case of the duty's machine: never asked
     # for, never filed (owner rule of #531, same as the duty's maps)
     assert "and _six_open is None)" in src[i_set:i_call]
-    i_save = src.index("_df.save_warm_active(_warm_pub)")
-    assert ("if _six_open is not None:\n                    raise _NotFiled()"
-            in src[i_save - 300:i_save])
+    i_named = src.index("_df.save_warm_active(_warm_pub)")
+    guard = src[src.rindex("_fld_unfiled = None", 0, i_named):i_named]
+    assert "and _six_open is None" in guard[:guard.index("_fld_unfiled = _fld_snap")]
+    i_save = src.index("_df.save_warm_active(_warm_pub)", i_named + 1)
+    guard = src[src.rindex("try:", 0, i_save):i_save]
+    assert "if _six_open is not None:\n                    raise _NotFiled()" in guard
     from motor_ai_sim import solve_pool as SP
     assert (("motor_ai_sim.simulation.fem_solver_2d", "_WANT_WARM_PUBLISH_CTX")
             in SP.CARRIED_VARS)

@@ -39,6 +39,7 @@ export default function TypedSpecForm({ projectId, projectTitle, lang, ct }: Pro
   const [history, setHistory] = useState(false);
   const [openRev, setOpenRev] = useState<number | null>(null);   // the history entry whose changes are shown in full
   const before = useRef<TsValues>({});                           // the answers as they were when the edit window opened
+  const edits = useRef(0);                                       // counts edits, so one typed while a save is in flight is not lost
 
   useEffect(() => {
     let live = true;
@@ -61,7 +62,7 @@ export default function TypedSpecForm({ projectId, projectTitle, lang, ct }: Pro
 
   const open = (e: Editing, next: TsValues = values) => { before.current = values; setValues(next); setDirty(false); setError(''); setConflict(false); setAsked(false); setEditing(e); };
   const close = () => { setValues(before.current); setDirty(false); setError(''); setConflict(false); setEditing(null); };
-  const set = (id: string, v: unknown) => { setValues((f) => withValue(f, id, v)); setDirty(true); };
+  const set = (id: string, v: unknown) => { edits.current += 1; setValues((f) => withValue(f, id, v)); setDirty(true); };
   const openLine = (field: string, row?: number) => open(row === undefined ? { kind: 'field', field } : { kind: 'row', field, row, added: false });
   const openNew = (id: string, seed: TsRow = {}) => {
     const f = fieldOf(id); if (!f) return;
@@ -73,10 +74,14 @@ export default function TypedSpecForm({ projectId, projectTitle, lang, ct }: Pro
   };
   const save = async (next: TsValues = values) => {
     setBusy(true); setError(''); setConflict(false);
+    const startedAt = edits.current;
     try {
       const saved = await typedSpecApi.save(projectId, next, spec.revision);
       setSpec((s) => (s ? { ...s, fields: saved.fields ?? {}, revision: saved.revision, updated_at: saved.updated_at, updated_by: saved.updated_by, checks: saved.checks, completeness: saved.completeness } : s));
-      setValues(saved.fields ?? {}); setDirty(false); setEditing(null);
+      before.current = saved.fields ?? {};
+      const more = next === values && edits.current !== startedAt;   // typed meanwhile: it stays in the window, unsaved; Cancel goes back to what was saved
+      setDirty(more);
+      if (!more) { setValues(before.current); setEditing(null); }
       typedSpecApi.get(projectId).then((fresh) => setSpec((s) => (s && s.revision === fresh.revision ? { ...s, history: fresh.history } : s))).catch(() => { /* the list waits for the next open */ });
     } catch (e) {
       setConflict(isConflict(e));                                // somebody saved in between: the typed values stay in the window

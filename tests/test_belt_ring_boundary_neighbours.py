@@ -184,3 +184,20 @@ def test_the_weld_keeps_a_ray_node_inside_the_circle_without_a_degenerate_seam(m
     old, _ = M._weld_belt_into_half(mesh, tags, spec, "rotor", 4)
     assert np.asarray(new.t).shape[1] == np.asarray(old.t).shape[1] + 1
     assert np.all(np.abs(_areas(new)) > 1e-14)
+
+
+def test_a_refused_rotor_mesh_names_the_shift_that_failed_and_its_worst_point():
+    """The refusal quotes the diagnostics of the shift that has no map.  With a backward map and no forward one it quoted the
+    backward numbers: a mesh that is not periodic "0 points off"."""
+    from motor_ai_sim.simulation.fem_solver_2d import _tdm_not_periodic_words
+    from motor_ai_sim.simulation.rotor_window import period_shift_map
+    ang = np.radians([0.0, 12.857, 25.714286])
+    pts = 0.07 * np.vstack([np.cos(ang), np.sin(ang)])
+    pts[:, 2] += 1.9e-6                                   # one point 1.9 um off its pole-pair image
+    bad, bad_info = period_shift_map(pts, 6.0e-8, n_sectors=4, bc_sign=-1, rot_rad=math.radians(-25.714286))
+    assert bad is None and bad_info["unmatched"] >= 1
+    words = _tdm_not_periodic_words(("j", "s"), {"max_match_distance_m": 1e-9, "tolerance_m": 6e-8}, bad_info)
+    assert "%d of 3 points have no pole-pair image" % bad_info["unmatched"] in words and "radius 70.0" in words
+    assert str(bad_info["max_match_distance_m"]) in words                 # the raw numbers stay
+    assert _tdm_not_periodic_words(None, bad_info, {"other": 1}) == words
+    assert _tdm_not_periodic_words(None, {"reason": "forced"}, {}) == "{'reason': 'forced'}"

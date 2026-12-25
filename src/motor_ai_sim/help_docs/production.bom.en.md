@@ -36,6 +36,8 @@ Use the **Tooling** tab for tooling and fixtures. Its quantities are total quant
 
 <!-- order_reader -->
 **Ask the assistant what is missing.** In this chat ask "what is not ordered yet?", "what is still to order of the magnets?" or "which parts have no drawing or no supplier?". The answer lists the parts of the BOM and of the Tooling list, grouped by reason, for example **In no order** or **No drawing**. Who may order also sees **Prepare a draft order** below the list.
+
+**Ask the assistant what is still to come.** "What is ordered and not received?" lists the open positions per order and per shop order, with the quantity received and the expected date; a date that has passed is marked late. "What is missing for the assembly?" compares the need of the BOM with what was received and what is on its way, for the motors of the production or for the number you name ("for 2 motors"). Pieces in stock are shown, not subtracted. "Which parts have no price?" is answered to people who see the purchase prices.
 <!-- /order_reader -->
 <!-- /scope:full -->
 

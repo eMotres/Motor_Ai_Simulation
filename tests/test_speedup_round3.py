@@ -5,13 +5,12 @@ import os
 import ast
 import copy
 from pathlib import Path
-import subprocess
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
-from tests.test_speedup_cache_publication import _cache, _load_candidate_solver, _set_cache_path
+from tests.test_speedup_cache_publication import _cache, _load_candidate_solver, _set_cache_path, head_source
 from tests.test_safe_warm_cache import _complete_cache
 
 
@@ -120,10 +119,11 @@ def test_writer_post_transfer_failures_do_not_close_reused_descriptor(
     assert not list(tmp_path.glob("*.tmp*"))
 
 
+# The demagnetisation history (ea22b595f) and the current history of a BDF2
+# run (1ddce8efd) belong to every cache since: they are not in this list.
 SAFE_ONLY = (
     "safe_schema", "safe_identity", "dof_region", "edcon_fp",
-    "eddy_complete", "demag_complete", "demag_history_json", "br_mat",
-    "Ib_prev_net", "Ib_prev_imposed", "Ib_prev2_net", "Ib_prev2_imposed",
+    "eddy_complete", "demag_complete", "br_mat",
 )
 
 
@@ -162,7 +162,7 @@ def test_off_never_indexes_any_safe_only_archive_member(
 def test_off_writer_never_reads_safe_only_cache_fields(tmp_path, monkeypatch, solver):
     monkeypatch.delenv("SB_SAFE_WARM_CACHE", raising=False)
     _set_cache_path(solver, tmp_path / "legacy.npz", monkeypatch)
-    safe_names = set(SAFE_ONLY) | {"br_mat", "demag_history", "Ib_prev", "Ib_prev2"}
+    safe_names = set(SAFE_ONLY)
     class Audited(dict):
         def get(self, key, default=None):
             if key in safe_names:
@@ -215,8 +215,12 @@ def test_production_safe_key_binds_fillet_parameters_and_resolved_boundaries(sol
                      "resolved_motor_parameters", "_safe_physical_boundary_digest",
                      'half["s"]["cells"]', 'half["r"]["cells"]'):
         assert required in expression
-    accept = source[source.index("_warm_seed_accept(", key_end):]
-    assert "need_br=bool(demag)" in accept[:1000]
+    # the gate of the CARRIED state is the one that is given the identity (the
+    # catalogue's stored state has a gate of its own before it); a run that
+    # starts from undamaged magnets on purpose needs no stored Br
+    accept = next(c for c in source[key_end:].split("_warm_seed_accept(")[1:]
+                  if "safe_identity=(_safe_identity" in c[:400])
+    assert "need_br=bool(demag and not _undamaged)" in accept[:400]
 
 
 def test_real_accept_gate_rejects_changed_geometry_identity_with_br_unchanged(
@@ -251,7 +255,7 @@ def test_actual_production_identity_and_accept_gate_track_resolved_iron(solver, 
         geo={"wire_parallel": 2}, _geo_fp="same", motor=SimpleNamespace(parameters={"x": 1}),
         mats_full={}, matr0={}, _noload_material_fingerprint=lambda: "same",
         coil_temp_c=80., magnet_temp_c=120., I_phase_rms=60., gamma_deg=4.,
-        daxis_eff=10., rpm=900., rotor_angle0_deg=0., _src=SimpleNamespace(),
+        _sigma_shaft_lib=2.0e6, daxis_eff=10., rpm=900., rotor_angle0_deg=0., _src=SimpleNamespace(),
         star_delta="star", six_phase=None, demag=True, rotor_eddy=True, frozen_nu=False,
         n_parallel=1, connection="4S", n_steps_per_period=24, n_periods=1.,
         _eddy_method="march", _os_sb=os, n_sectors=2, _bc_sign=-1, element_order=2,
@@ -311,8 +315,7 @@ def test_actual_head_differential_off_loader_with_complete_hostile_safe_payload(
         tmp_path, monkeypatch, solver, hostile_key):
     monkeypatch.delenv("SB_SAFE_WARM_CACHE", raising=False)
     path = "src/motor_ai_sim/simulation/fem_solver_2d.py"
-    head_tree = ast.parse(subprocess.check_output(["git", "show", "HEAD:" + path],
-                                                  cwd=Path.cwd()).decode())
+    head_tree = ast.parse(head_source(path))
     head_fn = next(n for n in head_tree.body
                    if isinstance(n, ast.FunctionDef) and n.name == "_warm_cache_load")
     head_env = dict(vars(solver), _SB_WARM_CACHE={})

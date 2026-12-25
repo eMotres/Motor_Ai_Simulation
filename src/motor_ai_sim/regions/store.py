@@ -3,11 +3,12 @@
 HOME REGION (users.json, beside the account's other registry fields)::
 
     "home_region": "us",
-    "home_region_set": {"by": "admin" | "classifier", "actor": "<admin e-mail>", "reason": "...", "iso": "..."}
+    "home_region_set": {"by": "admin" | "classifier" | "signup", "actor": "<admin e-mail>", "reason": "...", "iso": "..."}
 
-An account without the field is ``eu`` (today every account lives on the EU server).  Only an admin override
-(``set_home_region``, audited) or the classifier's ``--apply`` run writes it; the classifier never overwrites an admin's
-choice.  Changing the field moves NO data: the migration of a US account's workspace / projects / files is stage 3
+An account without the field is ``eu``: every account of the time before the second server lives on the EU server.  So an
+account a person opens on another server gets that server's region at once (``signup_fields``): without it the other region
+would not be told that the address is taken.  Later only an admin override (``set_home_region``, audited) or the classifier's
+``--apply`` run writes the field; the classifier never overwrites an admin's choice.  Changing the field moves NO data: the migration of a US account's workspace / projects / files is stage 3
 (docs/regions/DESIGN.md), and until it runs the account keeps being served where its data are.
 
 GLOBAL ACCOUNT DIRECTORY (``<identity dir>/region_directory.json``): the accounts the OTHER region hosts, as the peer
@@ -53,11 +54,21 @@ def effective_region(rec: Optional[dict]) -> str:
 
 
 def region_source(rec: Optional[dict]) -> str:
-    """``admin`` | ``classifier`` | ``default`` — who decided the region shown."""
+    """``admin`` | ``classifier`` | ``signup`` | ``default`` — who decided the region shown."""
     if not isinstance(rec, dict) or RC.norm_region(rec.get("home_region")) is None:
         return "default"
     src = rec.get("home_region_set") if isinstance(rec.get("home_region_set"), dict) else {}
-    return "admin" if src.get("by") == "admin" else "classifier"
+    return src["by"] if src.get("by") in ("admin", "signup") else "classifier"
+
+
+def signup_fields() -> Dict[str, Any]:
+    """The home of an account that a person opens on this server (by the form or with Google); nothing on the server of the default
+    region, whose accounts are known by the missing field."""
+    here = RC.local_region()
+    if here == RC.DEFAULT_REGION:
+        return {}
+    return {"home_region": here, "home_region_set": {"by": "signup", "actor": "", "reason": "signed up on this server",
+                                                     "iso": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}}
 
 
 STAFF_ROLES = frozenset({"admin", "engineer"})
@@ -253,6 +264,34 @@ def duplicates(entries: Optional[Dict[str, Any]] = None) -> List[str]:
         if isinstance(rec, dict) and effective_region(rec) == local and em in entries:
             out.append(em)
     return sorted(out)
+
+
+def unsettled() -> Dict[str, Any]:
+    """The accounts of people on this server whose home is not clear; reads only (``directory_sync --check``).
+
+    * ``both``: this server and the other one name themselves as the home.  Such an account cannot sign on to our other
+      applications (``oidc._here``).  Way out: one server gives it up, ``POST /api/admin/users/{email}/region`` THERE;
+    * ``unknown_to_peer``: it works here and nobody moved it, but its record names the other region, which holds no such account
+      either.  So the other server does not know the address and would open a second account for it.
+
+    Rows carry no address: the id is the same on both servers."""
+    from motor_ai_sim import sessions as S
+    U = _users()
+    peer, local = load_remote_directory().get("entries") or {}, RC.local_region()
+    out: Dict[str, Any] = {"region": local, "accounts": 0, "both": [], "unknown_to_peer": []}
+    for em, rec in sorted(U._load_soft().items()):
+        if not isinstance(rec, dict) or rec.get("kind") == "agent":
+            continue
+        out["accounts"] += 1
+        here = effective_region(rec) == local
+        kind = "both" if here and em in peer else "unknown_to_peer" if not here and not is_guarded(rec) and em not in peer else ""
+        if kind:
+            last = next((float(s.get("created") or 0) for s in S.list_for(em)), 0.0)
+            out[kind].append({"id": directory_entry(em, rec)["id"], "email": em, "role": str(rec.get("role") or "user"),
+                              "confirmed": U.address_proven(rec), "disabled": bool(rec.get("disabled")), "created": rec.get("created"),
+                              "home_set_by": region_source(rec),
+                              "last_sign_in": time.strftime("%Y-%m-%d", time.gmtime(last)) if last else None})
+    return out
 
 
 def upsert_remote_entry(email: str, entry: Dict[str, Any], region: str) -> Dict[str, Any]:

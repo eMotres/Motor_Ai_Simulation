@@ -9,7 +9,7 @@ import { useTranslation } from 'react-i18next';
 import { appLinkPath } from '../../lib/appLink';
 import { watchChunkImport } from '../../lib/chunkReload';
 import { conversationId } from '../../lib/support';
-import { groupLeftOut, normalizeOperation, type AssistantMade, type Operation, type OperationChange, type OperationGroup, type OperationInput, type OperationLeft, type OperationLine, type OperationOpen, type OperationOption, type TwoNames } from '../../lib/supportFlow';
+import { groupLeftOut, normalizeOperation, type AssistantMade, type Operation, type OperationChange, type OperationInput, type OperationLeft, type OperationLine, type OperationOpen, type OperationOption, type OperationRow, type TwoNames } from '../../lib/supportFlow';
 import { productionApi, ProductionApiError } from '../../modules/production/api';
 import { boardQuestions } from '../../modules/production/boardSets';
 import type { BoardAnswer, BoardQuestion } from '../../modules/production/types';
@@ -170,22 +170,29 @@ export default function OperationCard({ first, lang }: { first: Operation; lang:
   };
 
   const parts = (p: Extract<Operation, { kind: 'parts' }>) => {
-    const note = (r: OperationGroup['rows'][number]) => [
-      ...(r.marked_on ? [r.marked_on] : []), ...(r.shop_qty ? [t('operation.draft.shop', { n: r.shop_qty, numbers: (r.shop_orders ?? []).join(', ') })] : [])].join('; ');
+    const note = (r: OperationRow) => [
+      ...(['need', 'qty', 'came', 'coming', 'stock'] as const).flatMap((k) => (r[k] ? [t(`operation.parts.note.${k}`, { n: r[k] })] : [])),
+      ...(r.ordered_on ?? r.marked_on ? [t('operation.parts.note.orderedOn', { date: r.ordered_on ?? r.marked_on })] : []),
+      ...(r.expected ? [t(`operation.parts.note.${r.late ? 'late' : 'expected'}`, { date: r.expected })] : []),
+      ...(r.shop_qty ? [t('operation.draft.shop', { n: r.shop_qty, numbers: (r.shop_orders ?? []).join(', ') })] : [])].join('; ');
     const long = p.groups.some((g) => g.rows.length > FEW);
     return (
       <>
         <Typography sx={{ ...text, fontWeight: 700 }}>{t(`operation.parts.${p.about}`)}: {two(p.title)}</Typography>
         {p.categories.length > 0 && <Typography sx={text}>{p.categories.map(two).join(', ')}</Typography>}
-        {p.groups.length === 0 && <Typography sx={text}>{t('operation.parts.nothing', { n: p.total })}</Typography>}
+        {p.motors !== undefined && <Typography sx={text}>{t('operation.draft.motors')}: <b>{p.motors}</b>{p.motors_from === 'production' ? ` (${t('operation.draft.motorsDefault')})` : ''}</Typography>}
+        {p.starts_on && <Typography sx={text}>{t('operation.parts.startsOn')}: <b>{p.starts_on}</b></Typography>}
+        {p.here !== undefined && <Typography sx={text}>{t('operation.parts.here')}: <b>{p.here} / {p.total}</b></Typography>}
+        {p.groups.length === 0 && <Typography sx={text}>{t(p.about === 'awaited' ? 'operation.parts.nothingAwaited' : p.about === 'missing' && p.total > 0 ? 'operation.parts.allHere' : 'operation.parts.nothing', { n: p.total })}</Typography>}
         {p.groups.map((g) => (
           <Box key={`${g.reason}${g.list}${g.number ?? ''}`} data-testid="operation-group" sx={{ mt: 0.5 }}>
             <Typography sx={{ ...text, fontWeight: 600 }}>
-              {t(`operation.parts.reason.${g.reason}`, { number: g.number ?? '' })}{g.list === 'tooling' ? ` (${t('operation.parts.tooling')})` : ''}: {g.rows.length}
+              {t(`operation.parts.reason.${g.reason}`, { number: g.number ?? '' })}{g.supplier ? `, ${g.supplier}` : ''}{g.list === 'tooling' ? ` (${t('operation.parts.tooling')})` : ''}: {g.rows.length}
             </Typography>
             {(all ? g.rows : g.rows.slice(0, FEW)).map((r) => (
-              <Typography key={r.part_id} sx={{ ...text, overflowWrap: 'anywhere', pl: 1 }}>{two(r.name) || r.part_id}{note(r) ? ` (${note(r)})` : ''}</Typography>
+              <Typography key={r.part_id} sx={{ ...(r.late ? warn : text), overflowWrap: 'anywhere', pl: 1 }}>{two(r.name) || r.part_id}{note(r) ? ` (${note(r)})` : ''}</Typography>
             ))}
+            {g.order_id && link(p.die, p.config, 'orders', g.order_id, t('operation.open.order', { number: g.number ?? '' }))}
           </Box>
         ))}
         {long && !all && <Button size="small" onClick={() => setAll(true)} data-testid="operation-all" sx={button}>{t('operation.parts.showAll')}</Button>}

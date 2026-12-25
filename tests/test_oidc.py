@@ -644,10 +644,15 @@ def test_the_command_line_prints_no_secret(env, capsys):
         C.main(["secret", "erp", str(f)])
 
 
-def test_pending_requests_have_their_own_cap(web, monkeypatch):
-    monkeypatch.setattr(C, "MAX_PENDING_REQUESTS", 1)
-    _rid(web.get("/oauth/authorize", params=_params()[1]))
-    assert _q(web.get("/oauth/authorize", params=_params()[1]).headers["location"])["error"] == "temporarily_unavailable"
+def test_a_full_house_makes_room_for_a_newcomer(web, monkeypatch):
+    """At the cap the oldest page of the address with the most open ones goes; the others keep theirs."""
+    monkeypatch.setattr("motor_ai_sim.client_ip.from_request", lambda r: r.headers["x-real-ip"])
+    monkeypatch.setattr(C, "MAX_PENDING_REQUESTS", 4)
+    ann = _ask(web, "203.0.113.1")["request"]
+    many = [_ask(web, "203.0.113.2")["request"] for _ in range(3)]
+    ben = _ask(web, "203.0.113.3")["request"]
+    held = [web.get(f"/oauth/requests/{rid}").status_code for rid in (ann, *many, ben)]
+    assert held == [200, 404, 200, 200, 200]
 
 
 def test_a_sign_up_started_by_the_shop_comes_back_to_it(web):

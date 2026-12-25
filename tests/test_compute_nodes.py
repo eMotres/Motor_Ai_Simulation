@@ -659,3 +659,16 @@ def test_engineer_role_can_use_the_nodes_api():
     assert client.get("/api/nodes", headers=h).status_code == 200
     d = client.post("/api/nodes", json={"name": "eng box"}, headers=h).json()
     assert client.put(f"/api/nodes/{d['id']}/share", json={"enabled": False}, headers=h).status_code == 200
+
+
+def test_the_servers_of_a_blocked_account_rest_until_it_is_enabled(tmp_path, monkeypatch):
+    from motor_ai_sim import users as U
+    state = {}
+    monkeypatch.setattr(U, "get_user", lambda email: dict(state) if email == "a@x.com" else None)
+    nid, tok, _ = _node("a@x.com")
+    CN.submit("a@x.com", "wsa", _ws(tmp_path, "a"), "selftest.cpu", {})
+    state["disabled"] = True
+    assert client.post("/api/nodes/jobs/lease", json={"version": V}, headers=_hdr(tok)).status_code == 401
+    state["disabled"] = False
+    r = client.post("/api/nodes/jobs/lease", json={"version": V}, headers=_hdr(tok))
+    assert r.status_code == 200 and r.json().get("job")

@@ -252,12 +252,14 @@ def test_backward_euler_safe_seed_does_not_require_bdf2_current_history(monkeypa
                                     n_sectors=2, need_br=False) == (True, "")
 
 
-def test_current_history_changes_only_safe_bdf2_cache_format():
+def test_current_history_is_required_of_the_safe_bdf2_cache_and_written_by_every_bdf2_run():
     source = Path(inspect.getsourcefile(solver)).read_text(encoding="utf-8")
     assert 'wc.get("safe_schema") == _SAFE_WARM_CACHE_SCHEMA' in source
     assert 'wc.get("meta", {}).get("ts") == "bdf2"' in source
     assert '"Ib_prev": _wc_Ib_prev' in source
-    assert 'if _safe_warm_cache_enabled() and _eddy_bdf2 else {}' in source
+    # 1ddce8efd: every BDF2 run hands it on (the first seeded frame needs it for its midpoint loss), a run without one writes none
+    assert ('if (_eddy_bdf2 and _wc_Ib_prev is not None\n                           and _wc_Ib_prev2 is not None) else {}'
+            in source.replace("\r\n", "\n"))
 
 
 def test_cached_current_history_reproduces_full_midpoint_after_two_fallbacks():

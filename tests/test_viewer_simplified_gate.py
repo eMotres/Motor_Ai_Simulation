@@ -33,7 +33,8 @@ def test_a_plain_user_without_nda_gets_the_simplified_view_only(env):
     assert p.status_code == 403 and p.json()["detail"]["code"] == "nda_required"
     v = client.get(u + "/simplified_view.glb", headers=env["user"])
     assert v.status_code == 200 and v.content == SGLB and v.content != GLB
-    assert v.headers["cache-control"].startswith("private") and "max-age" in v.headers["cache-control"] and "no-store" not in v.headers["cache-control"]
+    # kept by the browser, but asked for again every time (27acd7e24): the ETag answers 304, a changed right answers at once
+    assert v.headers["cache-control"].startswith("private") and "no-cache" in v.headers["cache-control"] and "no-store" not in v.headers["cache-control"]
     assert v.headers["etag"] == '"%s"' % M.sha256_bytes(SGLB)
     assert _log(env) == []                                           # viewing is not downloading: nothing logged, nothing stamped
     m = _view(env, "user")

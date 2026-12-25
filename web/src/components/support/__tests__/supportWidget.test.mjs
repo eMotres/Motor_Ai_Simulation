@@ -174,7 +174,8 @@ test('every reason and code the server can send has its words', () => {
   const reads = python('assistant_reads.py');
   for (const m of reads.matchAll(/Refused\("(\w+)"/g)) assert.ok(en.operation.refused[m[1]], `refused.${m[1]}`);
   const groups = new Set([...reads.matchAll(/for reason in \(([^)]*)\)/g)].flatMap((m) => [...m[1].matchAll(/"(\w+)"/g)].map((x) => x[1])));
+  for (const m of reads.matchAll(/"(awaited_\w+|awaited)"/g)) groups.add(m[1]);
   groups.add('in_draft');
   assert.deepEqual([...groups].sort(), Object.keys(en.operation.parts.reason).sort());
-  for (const a of ['not_ordered', 'gaps', 'drawing', 'supplier']) assert.ok(en.operation.parts[a], a);
+  for (const a of ['not_ordered', 'gaps', 'several', 'drawing', 'supplier', 'price', 'awaited', 'missing']) assert.ok(en.operation.parts[a], a);
 });

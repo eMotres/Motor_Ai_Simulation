@@ -89,6 +89,7 @@ export default function ControllerSpecForm({ projectId, projectTitle = '', lang,
       const saved = await controllerSpecApi.save(projectId, payloadFields(fields, schema), spec.revision);
       const next = afterSave(fields, saved, edits.current !== startedAt);
       setSpec((s) => (s ? { ...s, revision: next.revision, updated_at: saved.updated_at, updated_by: saved.updated_by } : s));
+      before.current = next.before;                     // Cancel after this save keeps it: the older answers must not come back under the new revision
       if (!next.dirty) setFields(next.fields);
       setDirty(next.dirty);
       if (!next.dirty) setEditing(null);

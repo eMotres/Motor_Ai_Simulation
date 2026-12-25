@@ -331,3 +331,70 @@ def test_nothing_flagged_means_no_token_is_verified(env):
         raise AssertionError("verify_token called with nothing flagged")
     env["mp"].setattr(U, "verify_token", boom)
     assert _call("/api/projects", tok, "POST") == "passed"
+
+
+# ── the home of a new account ────────────────────────────────────────────────
+
+def test_a_sign_up_on_the_us_server_makes_it_the_home(env):
+    """The other server learns the address with the next directory call, so it opens no second account for it."""
+    env["mp"].setenv("TERMS_ACCEPTANCE_DISABLED", "1")
+    env["mp"].setattr(P, "get", lambda path, **kw: {"region": "eu", "entries": {}})
+    _as(env, "us")
+    assert _register("by.form@example.com").status_code == 202
+    assert env["A"]._registry_role("by.google@example.com") == "user"        # the first sign-in with Google opens the account here
+    listed = RS.local_directory()
+    for em in ("by.form@example.com", "by.google@example.com"):
+        rec = env["U"].get_user(em)
+        assert RS.effective_region(rec) == "us" and RS.region_source(rec) == "signup"
+        assert listed[em]["region"] == "us"
+        assert RR.serving_region(em) is None                                  # it is served here, with the global guard too
+        env["mp"].setenv("MOTRES_REGION_GUARD", "1")
+        assert RR.serving_region(em) is None
+        env["mp"].delenv("MOTRES_REGION_GUARD")
+    _as(env, "eu")
+    env["mp"].setattr(P, "get", lambda path, **kw: {"region": "us", "entries": listed})
+    r = _register("by.form@example.com")
+    assert r.status_code == 421 and r.json()["detail"]["region"] == "us"
+    assert env["U"].get_user("by.form@example.com") is None
+
+
+def test_a_sign_up_on_the_first_server_writes_no_region(env):
+    env["mp"].setenv("TERMS_ACCEPTANCE_DISABLED", "1")
+    env["mp"].setattr(P, "get", lambda path, **kw: {"region": "us", "entries": {}})
+    assert _register("new.eu@example.com").status_code == 202
+    rec = env["U"].get_user("new.eu@example.com")
+    assert "home_region" not in rec and RS.effective_region(rec) == "eu" and RS.region_source(rec) == "default"
+
+
+def test_an_account_an_administrator_makes_gets_no_region_by_itself(env):
+    _as(env, "us")
+    env["U"].create_user("made.by.admin@example.com", PW)
+    assert "home_region" not in env["U"].get_user("made.by.admin@example.com")
+
+
+def test_the_classifier_keeps_the_server_of_the_sign_up_until_a_country_is_known(env):
+    from motor_ai_sim.regions import classifier as CL
+    _as(env, "us")
+    env["U"].create_user("x@example.com", PW, signup=True)
+    row = CL.propose("x@example.com")
+    assert (row["proposed"], row["reason"], row["change"]) == ("us", "signup_server", False)
+    row = CL.propose("x@example.com", {**env["U"].get_user("x@example.com"), "country": "SI"})
+    assert (row["proposed"], row["change"]) == ("eu", True)
+
+
+def test_the_check_names_the_accounts_whose_home_is_not_clear(env, capsys):
+    from motor_ai_sim.regions import directory_sync as DSY
+    RS.set_home_region(US_USER, "us", by="classifier")                        # named US here, no such account there
+    _directory_has(EU_USER)                                                   # the other server names itself as the home too
+    before = (env["tmp"] / "eu" / "users.json").read_bytes()
+    assert DSY.main(["--check"]) == 0
+    text = capsys.readouterr().out
+    got = json.loads(text)
+    assert got["counts"] == {"both": 1, "unknown_to_peer": 1} and "@" not in text
+    assert DSY.main(["--check", "--names"]) == 0
+    got = json.loads(capsys.readouterr().out)
+    assert [r["email"] for r in got["both"]] == [EU_USER] and [r["email"] for r in got["unknown_to_peer"]] == [US_USER]
+    assert (env["tmp"] / "eu" / "users.json").read_bytes() == before
+    # the way out: the server that is not the home gives the account up
+    RS.set_home_region(EU_USER, "us", by="admin")
+    assert RS.unsettled()["both"] == []

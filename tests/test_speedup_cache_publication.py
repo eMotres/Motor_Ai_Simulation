@@ -11,6 +11,7 @@ import time
 import zipfile
 
 import numpy as np
+import pytest
 
 
 _CANDIDATE = Path(__file__).resolve().parents[1]
@@ -19,9 +20,19 @@ _CANDIDATE_SRC = _CANDIDATE / "src"
 
 def _repo_root_from(path: Path) -> Path:
     for ancestor in path.resolve().parents:
-        if (ancestor / ".git").exists():
+        # the tree itself, not its .git: a release job gets the files of one commit (git archive), without a history
+        if (ancestor / "pyproject.toml").is_file() and (ancestor / "src" / "motor_ai_sim").is_dir():
             return ancestor
     raise RuntimeError("could not find repository root above %s" % path)
+
+
+def head_source(path: str) -> str:
+    """``path`` as the last commit has it: what a change in the working copy is compared with.  Skips where there is no history."""
+    try:
+        return subprocess.check_output(["git", "show", "HEAD:" + path], cwd=_CANDIDATE,
+                                       stderr=subprocess.DEVNULL).decode("utf-8")
+    except (OSError, subprocess.CalledProcessError):
+        pytest.skip("no git history here: this compares a changed working copy with its last commit")
 
 
 def _load_candidate_solver(source_file: str | None = None):

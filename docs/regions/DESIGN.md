@@ -50,9 +50,10 @@ Owner 2026-11-08: **North, Central and South America and the Caribbean go to the
 server** (`AMERICAS_COUNTRIES` in `regions/classifier.py`, territories in the Americas included; US Pacific territories
 GU, AS, MP, UM are not in the Americas and go to EU). Stage 4 edge routing uses the same list.
 
-**Storage**: `users.json` record fields `home_region` (`eu` | `us`) and `home_region_set` `{by: admin|classifier, actor,
-reason, iso}`. Absent = `eu`. The registry answer (`public_user`) carries `home_region` and `home_region_source`
-(`admin` | `classifier` | `default`).
+**Storage**: `users.json` record fields `home_region` (`eu` | `us`) and `home_region_set` `{by: admin|classifier|signup, actor,
+reason, iso}`. Absent = `eu`. An account a person opens on the US server gets `us` at once (`by: signup`), so that the EU server
+is told of the address. `python -m motor_ai_sim.regions.directory_sync --check` counts the accounts whose home is not clear. The registry answer (`public_user`) carries `home_region` and `home_region_source`
+(`admin` | `classifier` | `signup` | `default`).
 
 **Override**: `POST /api/admin/users/{email}/region {region, reason}` (admin only), audit action `user.region` with the
 previous and new value. Setting the field **moves no data**; until the stage-3 migration of that account has run, the

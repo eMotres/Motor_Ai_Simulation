@@ -1119,12 +1119,14 @@ def test_h_f1_the_solver_stores_the_settled_frames(monkeypatch):
                                                RPM)
     run = dict(n_steps_per_period=4, n_periods=1.0, mesh_size_mm=1.4,
                min_size_mm=0.35, gap_layers=1.0, n_sectors=2,
-               # gmsh mesh and a GIVEN d-axis: the netgen CDT mesher (and
-               # the d-axis calibration that uses it) cannot load on a
-               # Windows workstation under App Control; the operating point
-               # does not matter to a storage test
-               structured_gap=True, iron_template=True, geo_mesh=False,
-               daxis_deg=90.0,
+               # The mesh of the physics regression.  (It was the gmsh one, so
+               # that the test also ran on a Windows workstation; that mesh has
+               # a cut edge without a partner, and since b34a08ad7 the solver
+               # refuses it.)  A GIVEN d-axis: the operating point does not
+               # matter to a storage test, but the solver refuses an axis that
+               # is not this 14p/12s 2S machine's own (60 deg)
+               structured_gap=True, iron_template=True, geo_mesh=True,
+               daxis_deg=60.0,
                coil_temp_c=120.0, element_order=2, demag=False, eddy=False,
                rotor_eddy=False, I_phase_rms=60.0, gamma_deg=0.0, rpm=RPM,
                connection=CONNECTION, return_field=True)

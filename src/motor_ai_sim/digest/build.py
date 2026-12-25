@@ -325,7 +325,8 @@ def compose(group: Group, items: list, more: int, start: float, end: float, bili
             if url:
                 t_lines.append(f"  {url}")
         h_parts.append("</ul>")
-        ack = next((it.link for it in reversed(items) if it.kind == "revision" and it.link), None) if group.kind == "production" else None
+        revisions = [it for it in items if it.kind == "revision" and it.link] if group.kind == "production" else []
+        ack = max(revisions, key=lambda it: it.ts).link if revisions else None                   # the items come newest first
         if ack:
             # a revision is in this production's digest: ONE "open and acknowledge" link to the newest of them (owner 2026-11-19)
             ack_url = _url(ack)

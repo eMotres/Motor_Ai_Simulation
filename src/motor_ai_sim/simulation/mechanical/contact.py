@@ -1932,6 +1932,7 @@ def solve_contact(K, f: np.ndarray, cs: ContactSystem, basis,
     u_seat = np.zeros(ndof)
     seat_travel: Dict[int, float] = {}
     seat_steps: Dict[int, int] = {}
+    seat_motion: Dict[int, np.ndarray] = {}      # x, y, rotation (rad), summed over the steps
     seated: Dict[int, Dict[str, Any]] = {}
     seat_capped: List[str] = []
     #: the rotor's own outer radius, from the mesh it is being solved on
@@ -2360,7 +2361,11 @@ def solve_contact(K, f: np.ndarray, cs: ContactSystem, basis,
                 # placement is no longer "as far as the first pair allows".
                 _ci = np.nonzero(cand)[0]
                 lands_on = int(_ci[int(np.argmin(gap[_ci]))])
-                dv = (np.array([a_seat[0] / t, a_seat[1] / t]) if t > 0.0 else d)
+                # Where it WENT: the sum of its steps, as the travel beside it is.  The last step alone is a correction of
+                # a fraction of a micron, and its direction says nothing about the part (2026-12-25).
+                seat_motion[key] = seat_motion.get(key, np.zeros(3)) + np.array([a_seat[0], a_seat[1], th])
+                tn = float(np.hypot(*seat_motion[key][:2]))
+                dv = seat_motion[key][:2] / tn if tn > 0.0 else d
                 rec = seated.setdefault(key, {})
                 rec.update({
                     "part": _component_part(cs, lab, elem_v0, comp),
@@ -2370,7 +2375,7 @@ def solve_contact(K, f: np.ndarray, cs: ContactSystem, basis,
                         cs, u, u_seat, np.nonzero(land_now & cross)[0],
                         in_a, lands_on),
                     "direction": [float(dv[0]), float(dv[1])],
-                    "spin_urad": float(th) * 1e6,
+                    "spin_urad": float(seat_motion[key][2]) * 1e6,
                     "landed_on": cs.interfaces[int(cs.pair_iface[lands_on])].label,
                     "n_pairs_closed": int((land_now & cross).sum()),
                 })

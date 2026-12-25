@@ -947,7 +947,7 @@ bearings:
       manufacturer: SKF
       part_number: 61810-2Z
       status: active
-      sources: [skf_catalogue, skf_friction]
+      sources: [skf_catalogue, skf_friction, distributor]
       prov:
         n_limit_grease_rpm: {type: datasheet, src: distributor, verify: true, note: "SKF: with Z shields the open bearing's limiting speed applies; open 61810 = 13000 rpm (RS Components 2076971). The factory BOM names a generic 6810 ZZ - its maker's own limit may be lower; to verify"}
         C_kn: {type: datasheet, src: skf_catalogue, verify: true, note: "catalogue value to verify"}

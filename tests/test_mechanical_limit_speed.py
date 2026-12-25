@@ -396,7 +396,7 @@ def _fake_solve_rotor_stress(root_rpm=20_000.0):
               case_mode="three", loads="centrifugal", torque_nm=0.0,
               rotor_temp_c=20.0, sleeve_temp_c=20.0, ref_temp_c=20.0,
               part_temps_c=None, thermal_model="band_fit", symmetry="full",
-              num_poles=None, progress=None):
+              num_poles=None, progress=None, pull=None):
         c = root_rpm ** 2
         sf = c / (rpm ** 2)
         part = "sleeve" if sf < 1.0 else "magnet"
@@ -463,7 +463,7 @@ def test_route_unknown_loads_is_a_422(client):
 
 
 def test_route_zero_rpm_is_a_422(client):
-    r = client.post("/api/mechanical/limit_speed", params={"rpm": 0})
+    r = client.post("/api/mechanical/limit_speed", params={"rpm": 0, "loads": "centrifugal"})
     assert r.status_code == 422
     assert r.json()["detail"]["invalid_parameters"][0]["field"] == "rpm"
 
@@ -748,8 +748,8 @@ def test_report_row_flags_the_gap_when_mechanical_solved_but_no_block():
 
     cols = [_mech_col("rated", {})]
     rows = {r[0]: r[1:] for r in R.mech_compare_rows(cols)[1]}
-    assert rows["Speed at SF = 1 (same loads)"] == [
-        "not solved — re-run the coupled loop"]
+    # no instruction to the reader in a customer's report (#445)
+    assert rows["Speed at SF = 1 (same loads)"] == ["not computed"]
 
 
 def test_report_row_reads_plain_not_solved_when_mechanical_never_ran():
@@ -757,7 +757,9 @@ def test_report_row_reads_plain_not_solved_when_mechanical_never_ran():
 
     cols = [{"duty": "rated", "em": {}, "d": {}, "res": {}}]
     rows = {r[0]: r[1:] for r in R.mech_compare_rows(cols)[1]}
-    assert rows["Speed at SF = 1 (same loads)"] == [R.NOT_SOLVED]
+    # nothing mechanical was solved at all: the table says it once, in its first rows, and carries no unanswered row (#445)
+    assert rows["Basis"] == [R.NOT_SOLVED]
+    assert "Speed at SF = 1 (same loads)" not in rows
 
 
 def test_report_row_present_and_names_the_limiting_part():
@@ -791,7 +793,7 @@ def test_report_row_flags_the_gap_per_duty_not_globally():
     rows = {r[0]: r[1:] for r in R.mech_compare_rows(cols)[1]}
     key = "Speed at SF = 1 (same loads)"
     assert rows[key][0] == "25,412 rpm — sleeve"
-    assert rows[key][1] == "not solved — re-run the coupled loop"
+    assert rows[key][1] == "not computed"
 
 
 # ---------------------------------------------------------------------------

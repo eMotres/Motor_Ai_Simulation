@@ -380,6 +380,24 @@ def test_reapply_after_restore_purges_again(env):
     assert "alice" not in AL.register_file().read_text(encoding="utf-8")
 
 
+def test_reapply_leaves_an_account_that_was_opened_again(env):
+    """The same address signed up after the deletion: that is a new account, the old entry on the register does not end it."""
+    from motor_ai_sim import account_lifecycle as AL
+    from motor_ai_sim import users as U
+    _seed_person(env, ALICE)
+    AL.purge(ALICE, actor="admin@example.com", reason="test")
+    U.create_user(ALICE, PW, role="user")
+    _seed_person(env, ALICE)
+    with U._LOCK:
+        users = U._load()
+        users[ALICE]["created"] = time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(time.time() + 2))      # not in the same second
+        U._save(users)
+    assert env["ws_of"](ALICE).is_dir()
+    rep = AL.reapply_deletions()
+    assert (rep["accounts_purged"], rep["accounts_opened_again"]) == (0, 1)
+    assert U.get_user(ALICE) is not None and env["ws_of"](ALICE).is_dir()
+
+
 def test_export_is_a_signed_single_use_link(env):
     h = _seed_person(env, ALICE)
     r = client.post("/api/account/export", headers=h)

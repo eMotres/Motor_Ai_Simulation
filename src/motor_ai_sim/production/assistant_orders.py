@@ -1,0 +1,440 @@
+"""What the assistant's order operations answer: the server reads the BOM and the orders as the signed-in person and builds the card (owner 2026-12-25).
+
+The input is the person's words as the model passed them on: it is looked up here, never trusted.  What does not fit exactly becomes a choice on the card, not a guess.
+Nothing is written but the card itself; the order is made after the person's press (``assistant_routes.confirm``).  No price stands on a card."""
+from __future__ import annotations
+
+import re
+from typing import Any, Iterable, Optional
+
+from motor_ai_sim import assistant_ops as ops
+from motor_ai_sim.production import access, assistant_store, categories, models, order as O, order_bom, store
+
+LISTS = ("", "tooling")
+MAX_CHOICES = 40
+YES = {"yes", "true", "1", "all", "everything"}
+#: ``parts`` value that names one part of the BOM exactly (a button of the card); a word of the person never starts like this
+BY_ID = "id:"
+
+
+class Refused(Exception):
+    def __init__(self, reason: str, **more: Any):
+        super().__init__(reason)
+        self.card = {"kind": "refused", "reason": reason, **more}
+
+
+class Choose(Exception):
+    """The card asks: each option is the same operation with a more exact input."""
+
+    def __init__(self, about: str, options: list[dict], **more: Any):
+        super().__init__(about)
+        self.card = {"kind": "choose", "about": about, "options": options[:MAX_CHOICES], **more}
+
+
+# ── who may ──────────────────────────────────────────────────────────────────
+
+def _member(request: Any, place: Any) -> tuple[Optional[dict], Optional[dict]]:
+    """``(user, production)`` for a member with the full view (the NDA gate included), production None otherwise.  The chat route itself is not a production route,
+    so its scope gate does not apply here: a scoped member is refused by the orders right."""
+    user = access.require_signed_in(request)
+    die, config = (place or {}).get("die"), (place or {}).get("config")
+    if not isinstance(die, str) or not isinstance(config, str) or not die or not config:
+        return user, None
+    try:
+        production = access.load_production(die[:120], config[:120])
+    except ValueError:
+        return user, None
+    if not isinstance(production, dict):
+        return user, None
+    if not access.is_admin(user):
+        if access.is_member(str(user.get("email") or ""), production) is None or access.full_view_denial(request, user, production) is not None:
+            return user, None
+    return user, production
+
+
+def _productions(request: Any, user: dict, right) -> list[dict]:
+    """The productions where this person has ``right``: signed NDA, not archived."""
+    from motor_ai_sim.production import routes as R
+    out = []
+    for p in R._production_list_for(str(user.get("email") or ""), access.is_admin(user)):
+        if p.get("status") == "archived":
+            continue
+        _u, production = _member(request, p)
+        if production is not None and right(user, production):
+            out.append(production)
+    return out
+
+
+def _title(production: dict) -> dict:
+    t = production.get("title") if isinstance(production.get("title"), dict) else {}
+    name = "%s / %s" % (production.get("die"), production.get("config"))
+    return {"en": str(t.get("en") or t.get("zh") or name), "zh": str(t.get("zh") or t.get("en") or name)}
+
+
+def _at(production: dict) -> dict:
+    return {"die": production["die"], "config": production["config"]}
+
+
+def _choose_production(request: Any, user: dict, right, given: dict) -> None:
+    found = _productions(request, user, right)
+    if not found:
+        raise Refused("no_production")
+    raise Choose("production", [{**_at(p), "label": _title(p), "note": "%s / %s" % (p["die"], p["config"]), "input": given} for p in found])
+
+
+# ── the chat ─────────────────────────────────────────────────────────────────
+
+def prompt(request: Any, place: Any) -> str:
+    """The block of the system prompt with the operations open to this person here; "" when it cannot be decided."""
+    try:
+        user, production = _member(request, place)
+        if production is not None:
+            order, read = access.can_order_and_price(user, production), access.can_read_orders(user, production)
+        elif isinstance(place, dict) and place.get("die"):
+            order = read = False                                      # a production is open, but not to this person in full (no member, no signed NDA)
+        else:
+            order = bool(_productions(request, user, access.can_order_and_price))
+            read = order or bool(_productions(request, user, access.can_read_orders))
+        if not (order or read or production is not None):
+            return ""
+        return ops.prompt(production_open=production is not None, may_order=bool(order), may_read_orders=bool(read), categories=categories.CATEGORIES)
+    except Exception:                                                 # noqa: BLE001 - without rights there are no operations; the answer still goes out
+        return ""
+
+
+def answer(request: Any, place: Any, name: Any, given: Any, sid: str) -> dict:
+    """The card for one named operation.  Every refusal is a card too: the person always reads why."""
+    op = ops.working(name)
+    given = {k: str(v)[:ops.MAX_VALUE] for k, v in given.items() if op and k in op.inputs and v not in (None, "")} if isinstance(given, dict) else {}
+    production = None
+    try:
+        if op is None or op.name not in _ANSWERS:
+            raise Refused("unknown_operation")
+        user, production = _member(request, place)
+        if production is None and isinstance(place, dict) and place.get("die"):
+            raise Refused("no_right")
+        card = _ANSWERS[op.name](request, user, production, given, sid)
+    except (Refused, Choose) as exc:
+        card = {**(_at(production) if production else {}), **exc.card}
+    return {"name": str(name or "")[:60], **card}
+
+
+# ── finding what the person named ────────────────────────────────────────────
+
+def _words(text: Any) -> list[str]:
+    """Lower-case words; a plural s is dropped, Chinese stays in one piece."""
+    out = re.findall(r"[a-z]+|\d+(?:\.\d+)?|[^\W\da-z_]+", str(text or "").lower())
+    return [w[:-1] if len(w) > 3 and w.endswith("s") and not w.endswith("ss") else w for w in out]
+
+
+def _hit(asked: str, names: Iterable[Any]) -> int:
+    """2 = the whole name, 1 = every word asked for stands in one name, 0 = not this one.  ``asked`` may be the person's word and its English one: ``端盖|end cover``."""
+    names = list(names)
+    return max(_hit_one(way, names) for way in asked.split("|"))
+
+
+def _said(asked: str) -> str:
+    """The word to show: the person's own, not its translation."""
+    return "" if asked.startswith(BY_ID) else asked.partition("|")[0].strip()[:80]
+
+
+def _hit_one(asked: str, names: list) -> int:
+    want, best = _words(asked), 0
+    if not want:
+        return 0
+    for n in names:
+        have = _words(n)
+        if have == want:
+            return 2
+        if all(w in have or (not w.isascii() and any(w in h for h in have)) for w in want):
+            best = 1
+    return best
+
+
+def _split(value: Any) -> list[str]:
+    return [x.strip() for x in re.split(r"[;,\n]", str(value or "")) if x.strip()]
+
+
+def _category(asked: str) -> Optional[str]:
+    low = asked.strip().lower()
+    if low in categories.known_ids():
+        return low
+    hits = [(c["id"], _hit(asked, (c["en"], c["zh"], c["id"].replace("_", " ")))) for c in categories.CATEGORIES]
+    whole = [c for c, h in hits if h == 2] or [c for c, h in hits if h == 1]
+    return whole[0] if len(whole) == 1 else None
+
+
+def _number(given: dict, key: str, low: int) -> Optional[int]:
+    if key not in given:
+        return None
+    raw = given[key].strip()
+    if not re.fullmatch(r"\d{1,7}", raw) or not low <= int(raw) <= O.MAX_QTY:
+        raise Refused("bad_number", field=key, value=raw[:40])
+    return int(raw)
+
+
+class _Bom:
+    """The two lists of the production with what is needed to pick positions."""
+
+    def __init__(self, die: str, config: str):
+        self.die, self.config = die, config
+        self.parts = {str(p.get("id")): p for p in (store.load_file(die, config, "parts.json") or {}).get("parts", []) if isinstance(p, dict)}
+        self.rows = {name: {pid: r for pid, r in order_bom.bom_rows(die, config, bool(name)).items() if pid in self.parts} for name in LISTS}
+        self.about = {pid: categories.describe(p) for pid, p in self.parts.items()}
+        orders, self.received = O.list_orders(die, config), order_bom.received_total(die, config)
+        self.held = {name: order_bom.active_orders(orders, self.received, name) for name in LISTS}
+
+    def name(self, pid: str) -> dict:
+        return O._bilingual(self.parts[pid].get("name"))
+
+    def assembly(self, pid: str) -> bool:
+        return str(self.parts[pid].get("kind") or "") == "assembly"
+
+    def per(self, name: str, pid: str) -> int:
+        row = self.rows[name][pid]
+        return models.fixed_qty(row) if models.is_per_order(row) else max(0, int(row.get("qty_per_motor") or 0))
+
+    def free(self, name: str, pid: str) -> bool:
+        return pid not in self.held[name] and not self.assembly(pid) and self.per(name, pid) > 0
+
+    def unquantified(self, name: str) -> list[dict]:
+        """The parts of the list that nobody ordered and that cannot be ordered as they stand: the BOM has no quantity."""
+        return [{"part_id": p, "name": self.name(p), "reason": "no_quantity"} for p in self.rows[name]
+                if p not in self.held[name] and not self.assembly(p) and not self.per(name, p)]
+
+    def of_category(self, name: str, wanted: set) -> list[str]:
+        return [pid for pid in self.rows[name] if self.about[pid]["effective"] in wanted]
+
+    def named(self, name: str, asked: str) -> list[str]:
+        """The parts of the list this word means: the exact name wins over names that only contain it."""
+        if asked.startswith(BY_ID):
+            pid = asked[len(BY_ID):]
+            return [pid] if pid in self.rows[name] else []
+        hits = [(pid, _hit(asked, (*self.name(pid).values(), pid))) for pid in self.rows[name]]
+        return [p for p, h in hits if h == 2] or [p for p, h in hits if h == 1]
+
+
+def _pick(bom: _Bom, given: dict) -> tuple[str, list[str], list[dict]]:
+    """``(list, the parts, what was named and is not in the BOM)``.  One card is for ONE list, as one order is: the motor BOM first, the Tooling list only when
+    nothing of the motor BOM was meant."""
+    cats, unknown = set(), []
+    words = _split(given.get("parts"))
+    for asked in _split(given.get("category")):
+        cid = _category(asked)
+        if cid:
+            cats.add(cid)
+        else:
+            words.append(asked)                                       # not a category: perhaps a part
+    everything = given.get("all", "").strip().lower() in YES
+    if not any(bom.rows.values()):
+        raise Refused("empty_bom")
+    if not cats and not words and not everything:
+        raise _what(bom, given)
+
+    if everything and not cats and not words:
+        for name in LISTS:
+            picked = [pid for pid in bom.rows[name] if bom.free(name, pid)]
+            if picked:                                                # what the person must know about although it is not in this draft
+                tools = [] if name else [{"part_id": p, "name": bom.name(p), "reason": "other_list", "list": "tooling"} for p in bom.rows["tooling"] if bom.free("tooling", p)]
+                return name, picked, bom.unquantified(name) + tools
+        raise _nothing(bom)
+
+    chosen = {name: bom.of_category(name, cats) for name in LISTS}
+    if everything:                                                    # "all CNC parts that are not ordered"
+        chosen = {name: [p for p in pids if bom.free(name, p)] for name, pids in chosen.items()}
+    for i, asked in enumerate(words):
+        main = bom.named("", asked)
+        found_in, hits = ("", main) if main else ("tooling", bom.named("tooling", asked))
+        if not hits:
+            cid = None if asked.startswith(BY_ID) else _category(asked)   # the model put a category among the parts
+            if cid:
+                for name in LISTS:
+                    chosen[name] += bom.of_category(name, {cid})
+            else:
+                unknown.append({"word": _said(asked), "reason": "not_in_bom"})
+            continue
+        if len(hits) > 1:
+            def with_(ids: list[str]) -> dict:
+                rest = {k: v for k, v in given.items() if k not in ("parts", "category")}
+                return {**rest, **({"category": ";".join(sorted(cats))} if cats else {}), "parts": ";".join([*words[:i], *(BY_ID + p for p in ids), *words[i + 1:]])}
+            options = [{"label": bom.name(p), "input": with_([p])} for p in hits]
+            whole = with_(hits)
+            if len(whole["parts"]) <= ops.MAX_VALUE:
+                options.append({"all": len(hits), "input": whole})
+            raise Choose("part", options, word=_said(asked))
+        chosen[found_in] += hits
+    name = "" if chosen[""] or not chosen["tooling"] else "tooling"
+    other = "tooling" if name == "" else ""
+    left = [{"part_id": p, "name": bom.name(p), "reason": "other_list", "list": other} for p in dict.fromkeys(chosen[other])]
+    picked = list(dict.fromkeys(chosen[name]))
+    if not picked:
+        if unknown:
+            raise Refused("not_in_bom", words=[u["word"] for u in unknown if u["word"]])
+        raise Refused("nothing_in_category", categories=[_label(c) for c in sorted(cats)])
+    return name, picked, left + unknown
+
+
+def _label(category_id: str) -> dict:
+    c = next((c for c in categories.CATEGORIES if c["id"] == category_id), None)
+    return {"en": c["en"], "zh": c["zh"]} if c else {"en": category_id, "zh": category_id}
+
+
+def _nothing(bom: _Bom) -> Exception:
+    """Nothing can be ordered: all of it is in orders already, or what is left has no quantity."""
+    left = [x for name in LISTS for x in bom.unquantified(name)]
+    return Refused("nothing_left", left_out=left) if left else Refused("all_ordered")
+
+
+def _what(bom: _Bom, given: dict) -> Exception:
+    """Nothing was named: the categories that still have something to order."""
+    options = []
+    for c in categories.CATEGORIES:
+        n = max(sum(1 for p in bom.of_category(name, {c["id"]}) if bom.free(name, p)) for name in LISTS)
+        if n:
+            options.append({"label": _label(c["id"]), "count": n, "input": {**given, "category": c["id"]}})
+    if not options:
+        return _nothing(bom)
+    options.append({"all": max(sum(1 for p in bom.rows[name] if bom.free(name, p)) for name in LISTS), "input": {**given, "all": "yes"}})
+    return Choose("what", options)
+
+
+# ── supplier, stock, what was bought already ─────────────────────────────────
+
+def _supplier(user: dict, production: dict, given: dict, part_ids: list[str]) -> tuple[dict, str]:
+    """``({id, name}, why not)``.  The one the person named, else the one that stands for ALL these parts in the schedule; anything else stays not chosen."""
+    die, config = production["die"], production["config"]
+    allowed = O.allowed_suppliers(access.is_admin(user), production, die, config)
+    asked = given.get("supplier", "")
+    if asked.startswith(BY_ID):
+        found = [c for c in allowed if c["id"] == asked[len(BY_ID):]]
+        return ({"id": found[0]["id"], "name": found[0]["name"]}, "") if found else ({"id": None, "name": ""}, "unknown")
+    if asked:
+        hits = [(c, _hit(asked, (c["name"],))) for c in allowed]
+        found = [c for c, h in hits if h == 2] or [c for c, h in hits if h == 1]
+        if len(found) > 1:
+            raise Choose("supplier", [{"label": {"en": c["name"], "zh": c["name"]}, "input": {**given, "supplier": BY_ID + c["id"]}} for c in found], word=asked[:80])
+        return ({"id": found[0]["id"], "name": found[0]["name"]}, "") if found else ({"id": None, "name": ""}, "unknown")
+    rows = {str(r.get("part_id")): str(r.get("supplier") or "").strip().lower() for r in (store.load_file(die, config, "procurement.json") or {}).get("rows", [])
+            if isinstance(r, dict)}
+    names = {rows.get(p, "") for p in part_ids}
+    if names == {""}:
+        return {"id": None, "name": ""}, "none"
+    if len(names) > 1:
+        return {"id": None, "name": ""}, "differ"
+    tied = O.tied_company_ids({}, [{"supplier": n} for n in names])
+    found = [c for c in allowed if c["id"] in tied]
+    return ({"id": found[0]["id"], "name": found[0]["name"]}, "") if len(found) == 1 else ({"id": None, "name": ""}, "unknown")
+
+
+def _in_stock(request: Any) -> Optional[dict[str, int]]:
+    """``{part_id: pieces}`` for who may read the stock, None for everybody else.  Never subtracted: the card only says what lies there."""
+    from fastapi import HTTPException
+    from motor_ai_sim.production import stock, stock_routes
+    try:
+        stock_routes._who(request)
+    except HTTPException:
+        return None
+    out: dict[str, int] = {}
+    for it in stock.items():
+        if it.get("part_id") and int(it.get("qty") or 0) > 0:
+            out[str(it["part_id"])] = out.get(str(it["part_id"]), 0) + int(it["qty"])
+    return out
+
+
+def _bought(die: str, config: str) -> dict[str, dict]:
+    """What was got for a part without an order of the BOM: a purchase in a shop, or an order date typed in the schedule."""
+    from motor_ai_sim.production import shop_orders
+    out: dict[str, dict] = {}
+    for b in shop_orders.allocated_to(die, config):
+        if b.get("part_id"):
+            e = out.setdefault(str(b["part_id"]), {"shop_qty": 0, "shop_orders": []})
+            e["shop_qty"] += int(b.get("qty") or 0)
+            if b.get("number") and b["number"] not in e["shop_orders"]:
+                e["shop_orders"].append(b["number"])
+    ours = {ln["part_id"] for o in O.list_orders(die, config) if o.get("placed_at") for ln in o.get("lines") or []}
+    for r in (store.load_file(die, config, "procurement.json") or {}).get("rows", []):
+        if isinstance(r, dict) and r.get("ordered_on") and str(r.get("part_id")) not in ours:
+            out.setdefault(str(r["part_id"]), {})["marked_on"] = str(r["ordered_on"])
+    return out
+
+
+# ── the operations ───────────────────────────────────────────────────────────
+
+def _draft(request: Any, user: dict, production: Optional[dict], given: dict, sid: str) -> dict:
+    if production is None:
+        _choose_production(request, user, access.can_order_and_price, given)
+    if not access.can_order_and_price(user, production):
+        raise Refused("no_right")
+    die, config = production["die"], production["config"]
+    motors, qty, spares = _number(given, "motors", 1), _number(given, "qty", 1), _number(given, "spares", 0) or 0
+    bom = _Bom(die, config)
+    list_name, picked, left = _pick(bom, given)
+    items = []
+    for pid in picked:
+        line = {"part_id": pid, "name": bom.name(pid)}
+        if bom.assembly(pid):
+            left.append({**line, "reason": "assembly"})
+        elif pid in bom.held[list_name]:
+            held = bom.held[list_name][pid]
+            left.append({**line, "reason": "in_order", "number": held.get("number"), "order_id": held.get("id"), "status": held.get("status")})
+        elif not bom.per(list_name, pid) and not qty:
+            left.append({**line, "reason": "no_quantity"})
+        else:
+            items.append({"part_id": pid, "spares": spares, **({"qty": qty} if qty else {})})
+    if not items:
+        raise Refused("nothing_left", left_out=left)
+    if qty and len(items) > 1:
+        raise Refused("one_quantity", value=str(qty))
+    if len(items) > O.MAX_LINES:
+        raise Refused("too_many", value=str(O.MAX_LINES))
+    n = 1 if list_name else motors or O.default_motors(int(production.get("order_quantity") or 0), False)
+    from motor_ai_sim.production import routes as R
+    try:
+        lines = O.build_lines(die, config, list_name, R._bom_file(list_name), items, n)
+    except O.OrderError as exc:
+        raise Refused("not_possible", message=str(exc))
+    supplier, why = _supplier(user, production, given, [ln["part_id"] for ln in lines])
+    in_stock, bought = _in_stock(request), _bought(die, config)
+    card = assistant_store.add(die, config, op="order_draft.create", by=str(user.get("email") or ""), sid=sid, digest=O.lines_digest(lines),
+                               body={"items": items, "motors": n, "supplier_id": supplier["id"] or O.NO_SUPPLIER, "list": list_name})
+
+    def shown(ln: dict) -> dict:
+        pid = ln["part_id"]
+        return {"part_id": pid, "name": ln["name"], "category": _label(ln["category"]), "per_motor": ln["qty_per_motor"], "per_order": bool(ln.get("per_order")),
+                "spares": ln["spares"], "qty": ln["qty"], "edited": ln["qty_edited"], "drawing": any(ln["files"].values()),
+                "service": categories.is_service(ln["category"]), "stock": (in_stock or {}).get(pid, 0), "received": bom.received.get(pid, 0), **bought.get(pid, {})}
+    return {"kind": "draft", "id": card["id"], **_at(production), "title": _title(production), "list": list_name, "motors": n,
+            "motors_from": "person" if motors and not list_name else "production", "supplier": {**supplier, "why": why, **({"asked": given["supplier"][:80]} if why == "unknown" and given.get("supplier") else {})},
+            "lines": [shown(ln) for ln in lines], "left_out": left, "stock_read": in_stock is not None, "expires_at": card["expires_at"]}
+
+
+ACTIONS = ("place", "send", "pay", "revert", "cancel", "delete", "edit", "view")
+
+
+def _open(request: Any, user: dict, production: Optional[dict], given: dict, sid: str) -> dict:
+    """The page of an order; the step itself is the person's press there."""
+    action = given.get("action", "").strip().lower()
+    action = action if action in ACTIONS else "view"
+    asked = re.sub(r"[^a-z0-9]", "", given.get("number", "").lower())
+    if production is not None and not access.can_read_orders(user, production):
+        raise Refused("no_right")
+    if production is None and not asked:
+        _choose_production(request, user, access.can_read_orders, given)
+    where = [production] if production is not None else _productions(request, user, access.can_read_orders)
+    if not where:
+        raise Refused("no_production")
+    if not asked:
+        return {"kind": "open", **_at(production), "title": _title(production), "action": action, "order": None}
+
+    def fits(o: dict) -> bool:
+        number = re.sub(r"[^a-z0-9]", "", str(o.get("number") or "").lower())
+        tail = re.search(r"(\d+)$", str(o.get("number") or ""))
+        return number == asked or (asked.isdigit() and tail is not None and int(tail.group(1)) == int(asked))
+    found = [(p, o) for p in where for o in O.list_orders(p["die"], p["config"]) if fits(o)]
+    cards = [{"kind": "open", **_at(p), "title": _title(p), "action": action, "order": {"id": o["id"], "number": o.get("number"), "status": o.get("status")}} for p, o in found]
+    if not cards:
+        raise Refused("order_not_found", value=given["number"][:40])
+    return cards[0] if len(cards) == 1 else {"kind": "orders", "action": action, "orders": cards[:MAX_CHOICES]}
+
+
+_ANSWERS = {"order_draft.create": _draft, "orders.open": _open}

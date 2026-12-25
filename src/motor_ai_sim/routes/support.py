@@ -1474,7 +1474,7 @@ def chat(request: Request, body: dict = Body(default={}),
     if provider == "none" and not relayed:
         return deliver(_mock_reply(messages, ui_lang), "mock")
 
-    from motor_ai_sim import assistant_estimate as E
+    from motor_ai_sim import assistant_estimate as E, assistant_ops as OPS
     from motor_ai_sim.development import spec_assistant as A
     est = None
     try:
@@ -1496,6 +1496,9 @@ def chat(request: Request, body: dict = Body(default={}),
         if isinstance(pp.get("die"), str) and isinstance(pp.get("config"), str):
             from motor_ai_sim.production import help_agent as _HA
             sp += _HA.block_for(request, pp["die"][:120], pp["config"][:120], lang)
+        from motor_ai_sim.production import assistant_orders as _AO       # the operations of the table open to this person here (owner 2026-12-25)
+        block = _AO.prompt(request, pp)
+        sp += "\n\n" + block if block else ""
     sp += "\n\n" + web_search_note(web) + ("\n\n" + E.render_for_model(est) if est else "")
     try:
         ans = provider_answer(messages, sp, web_search=web)
@@ -1522,7 +1525,17 @@ def chat(request: Request, body: dict = Body(default={}),
     charge_web_search(ident, len(ans.get("searches") or []))
     text, flags = A.take_flags(ans.get("text") or "")
     text, found = A.parse_proposals(text)
+    text, named = OPS.parse(text)                            # always cut out; only a signed-in person gets a card
     extra: dict = {}
+    if named and not anon:
+        from motor_ai_sim.production import assistant_orders as _AO
+        try:
+            extra["operation"] = _AO.answer(request, place.get("production"), named[0]["name"], named[0]["input"], str(body.get("sid") or ""))
+        except Exception as exc:                             # noqa: BLE001 - the reply still goes out, with a card that says it did not work
+            logger.warning("support: operation %s failed (%s: %s)", named[0]["name"][:60], type(exc).__name__, str(exc)[:160])
+            extra["operation"] = {"name": named[0]["name"][:60], "kind": "refused", "reason": "failed"}
+        if not text or extra["operation"].get("kind") == "refused":   # the model wrote its sentence before the answer: beside a refusal it must not read as done
+            text = "应用的答复如下。" if lang == "zh-CN" else "The application's answer is below."
     if ans.get("searches"):
         extra.update(searches=ans["searches"], sources=ans.get("sources") or [])
     if flags.get("create"):

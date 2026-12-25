@@ -36,6 +36,14 @@ class OrderError(ValueError):
         self.code, self.status = code, status
 
 
+class AlreadyMade(Exception):
+    """The card of the assistant was confirmed before: ``order`` is what that press made (a second click, or a lost answer)."""
+
+    def __init__(self, order: dict):
+        super().__init__(order.get("id"))
+        self.order = order
+
+
 def one_at_a_time(fn: Callable) -> Callable:
     """The steps on the orders of ONE production wait for each other (two clicks, two people, two server processes).  A step reads the order, checks its state
     and then writes several files - the order, the procurement rows, the PO draft, the prices in the BOM -, so the next one must see what it left.  This lock is
@@ -53,6 +61,11 @@ def version_of(order: dict) -> str:
     basis = [order.get("status"), order.get("motors"), (order.get("supplier") or {}).get("id"), order.get("notes") or "", order.get("supplier_note") or "",
              [[ln.get("part_id"), ln.get("qty"), ln.get("spares"), bool(ln.get("qty_edited"))] for ln in order.get("lines") or []]]
     return hashlib.sha256(json.dumps(basis, ensure_ascii=False).encode("utf-8")).hexdigest()[:16]
+
+
+def lines_digest(lines: list[dict]) -> str:
+    """What a card of the assistant showed, position by position with the files: an order is made from the card only while it is still the same."""
+    return hashlib.sha256(json.dumps(lines, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
 
 
 # ── the Directory side ───────────────────────────────────────────────────────
@@ -399,17 +412,24 @@ def next_number(d: dict, year: Optional[int] = None) -> str:
 
 @one_at_a_time
 def make_order(die: str, config: str, who: str, list_name: str, bom_file: str, company_id: str, items: Any, order_qty: int,
-               allowed: Optional[list] = None, motors: Any = None, notes: str = "", supplier_note: str = "") -> dict:
+               allowed: Optional[list] = None, motors: Any = None, notes: str = "", supplier_note: str = "", card: Optional[dict] = None) -> dict:
     """Validate, record the order and its PO draft; returns the stored order.  Raises ``OrderError``; a part that another order of this list still holds is
-    refused with that order's number (one active order per BOM position, ``order_bom.active_orders``)."""
+    refused with that order's number (one active order per BOM position, ``order_bom.active_orders``).  ``card`` = the confirmed card of the assistant
+    ``{"id", "digest"}``: its id stays in the order, so one card makes one order (``AlreadyMade``), and only what the card showed is written."""
     from motor_ai_sim.production import order_bom
+    if card:
+        made = order_of_card(die, config, card["id"])
+        if made:
+            raise AlreadyMade(made)
     company = chosen_supplier(company_id, allowed)              # an id outside the caller's set reads exactly like an unknown one
     n_motors = default_motors(order_qty, bool(list_name)) if motors is None else _whole(motors, 1, "The number of motors")
     lines = build_lines(die, config, list_name, bom_file, items, n_motors)
+    if card and lines_digest(lines) != card["digest"]:
+        raise OrderError("card_changed", "The BOM or the drawings changed since the assistant showed this draft. Nothing was created; ask for it again.", status=409)
     order = {"id": models._new_id("ord"), "number": "", "created_at": models._now(), "created_by": who, "list": list_name, "status": "draft",
              "motors": n_motors, "notes": str(notes or "")[:2000], "supplier_note": str(supplier_note or "")[:2000], "supplier": {"id": company["id"], "name": company["name"]}, "lines": lines,
              "po": None, "history": [{"status": "draft", "at": models._now(), "by": who}], "attachments": [],
-             "placed_at": None, "placed_by": None, "placed_on": None}
+             "placed_at": None, "placed_by": None, "placed_on": None, **({"card": card["id"]} if card else {})}
 
     received = order_bom.received_total(die, config, {ln["part_id"] for ln in lines})
 
@@ -461,6 +481,14 @@ def _normal(o: dict) -> dict:
     out["lines"] = [{"qty_per_motor": ln.get("qty", 0), "spares": 0, "qty_computed": ln.get("qty", 0), "qty_edited": False, "motors": 1,
                      "production": {"die": "", "config": ""}, **ln} for ln in out.get("lines") or []]
     return out
+
+
+def order_of_card(die: str, config: str, card_id: str) -> Optional[dict]:
+    """The order that this card of the assistant made; None when it made none.  A draft deleted since is not made again."""
+    doc = store.load_file(die, config, ORDERS_FILE) or {}
+    if any(isinstance(e, dict) and e.get("card") == card_id for e in doc.get("deleted") or []):
+        raise OrderError("card_deleted", "The draft made from this card was deleted. Ask for a new one.", status=409)
+    return next((o for o in list_orders(die, config) if o.get("card") == card_id), None)
 
 
 def list_orders(die: str, config: str) -> list[dict]:

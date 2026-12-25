@@ -22,6 +22,7 @@ const SRC = join(HERE, '..', '..', '..');
 const read = (...p) => readFileSync(join(SRC, ...p), 'utf8');
 const widget = read('components', 'support', 'SupportWidget.tsx');
 const card = read('components', 'support', 'TicketDraftCard.tsx');
+const operation = read('components', 'support', 'OperationCard.tsx');
 const md = read('components', 'support', 'SupportMarkdown.tsx');
 const en = JSON.parse(read('locales', 'en', 'support.json'));
 const zh = JSON.parse(read('locales', 'zh-CN', 'support.json'));
@@ -97,7 +98,7 @@ test('ZH is a full mirror: same keys, same placeholders, Chinese text, no mixed 
   const zhMap = new Map(flat(zh));
   assert.deepEqual([...zhMap.keys()].sort(), [...enMap.keys()].sort(), 'identical key sets');
   const ph = (s) => [...String(s).matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
-  const allowedLatin = new Set(['vadim', 'motresres', 'com', 'AeroStator', 'Google', 'Gemini']);   // the Gemini notice names its provider
+  const allowedLatin = new Set(['vadim', 'motresres', 'com', 'AeroStator', 'Google', 'Gemini', 'BOM']);   // the Gemini notice names its provider; BOM is the word of the Chinese pages too
   for (const [k, v] of zhMap) {
     assert.deepEqual(ph(v), ph(enMap.get(k)), `${k}: placeholders`);
     assert.ok(CJK.test(v), `${k}: the ZH string has no Chinese`);
@@ -108,7 +109,7 @@ test('ZH is a full mirror: same keys, same placeholders, Chinese text, no mixed 
 });
 
 test('no user-visible English is hard-coded in the components, and no small print', () => {
-  for (const [name, src] of [['widget', widget], ['card', card]]) {
+  for (const [name, src] of [['widget', widget], ['card', card], ['operation', operation.replaceAll('=> Promise<', '')]]) {
     const jsxText = [...src.matchAll(/>\s*([A-Za-z][A-Za-z ,.'’!?-]{3,})\s*</g)].map((m) => m[1]);
     assert.deepEqual(jsxText, [], `${name}: JSX text that is not translated`);
     const attrs = [...src.matchAll(/(?:label|placeholder|title|aria-label)="([^"{]+)"/g)].map((m) => m[1]);
@@ -129,4 +130,25 @@ test('My tickets has a New ticket button that goes to Ask with the box focused (
   assert.match(widget, /startNewTicket = \(\) => \{ setNewTicket\(true\); setTab\('ask'\); \}/);
   assert.match(widget, /inputRef\.current\?\.focus\(\)/);
   assert.match(widget, /newTicketPlaceholder/);
+});
+
+// The card of an operation (owner 2026-12-25)
+test('the operation card: every word exists in both languages, the draft is written only by the button, the rest opens the page', () => {
+  const words = [...operation.matchAll(/t\(\s*'([\w.]+)'/g), ...operation.matchAll(/'(operation\.[\w.]+)'/g)].map((m) => m[1]);
+  assert.ok(words.length > 15);
+  const known = new Set(flat(en).map(([k]) => k));
+  for (const k of words) assert.ok(known.has(k), k);
+  assert.equal([...operation.matchAll(/assistantConfirm\(/g)].length, 1);
+  assert.match(operation, /data-testid="operation-create"[^>]*onClick=\{\(\) => void create\(/);
+  assert.ok(!/cancelOrder|deleteOrder|placeOrder|markPaid/.test(operation), 'no step of an order is taken here');
+  assert.match(widget, /user && [\s\S]{0,40}m\.operation/, 'a visitor sees no operation card');
+});
+
+test('every reason and code the server can send has its words', () => {
+  const server = ['assistant_orders.py', 'assistant_routes.py', 'assistant_store.py'].map((f) => readFileSync(join(SRC, '..', '..', 'src', 'motor_ai_sim', 'production', f), 'utf8')).join('\n');
+  const refused = new Set([...server.matchAll(/Refused\("(\w+)"/g)].map((m) => m[1]));
+  const left = new Set([...server.matchAll(/"reason": "(\w+)"/g)].map((m) => m[1]).filter((r) => !refused.has(r) && !(r in en.operation.refused)));
+  assert.ok(refused.size > 8 && left.size > 3);
+  for (const r of refused) assert.ok(en.operation.refused[r], `refused.${r}`);
+  for (const r of left) assert.ok(en.operation.left[r], `left.${r}`);
 });

@@ -28,6 +28,7 @@ def test_help_agent_source_does_not_import_fastapi():
 
 def test_fixed_documents_have_bilingual_mirrors_and_english_screen_labels():
     labels = set(map(str, _flat(json.loads((ROOT / "web/src/locales/en/production.json").read_text(encoding="utf-8"))).values()))
+    labels |= set(map(str, _flat(json.loads((ROOT / "web/src/locales/en/support.json").read_text(encoding="utf-8"))["operation"]).values()))   # the assistant's card
     source_only = {"#", "-", "−"}
     for doc_id in HA._DOC_IDS:
         en_path = DOCS / f"{doc_id}.en.md"

@@ -182,3 +182,29 @@ t('the conversation goes to the server as text only; a kept history comes back w
   const s = F.updateCard({ msgs: rows, draft: null }, { id: 'p-1', field_id: '3_2', status: 'undone' });
   assert.equal(s.msgs[1].applied[0].status, 'undone');
 });
+
+// ── the card of an operation (owner 2026-12-25) ──────────────────────────────
+const OP = { name: 'order_draft.create', kind: 'draft', id: 'card_1', die: 'Demo die', config: 'M1', lines: [] };
+
+t('an operation arrives with the reply; a broken or unknown one is dropped, the text stays', () => {
+  assert.deepEqual(F.chatReplyFrom(200, { reply: 'Below.', operation: OP }).operation, OP);
+  for (const bad of [null, 'x', [], {}, { ...OP, kind: 'execute' }, { ...OP, kind: 'toString' }, { ...OP, lines: null }, { ...OP, id: 7 }, { ...OP, die: undefined },
+    { name: 'x', kind: 'refused' }, { name: 'x', kind: 'choose', options: 'none' }]) {
+    const r = F.chatReplyFrom(200, { reply: 'Below.', operation: bad });
+    assert.equal(r.reply, 'Below.');
+    assert.equal(r.operation, undefined, JSON.stringify(bad));
+  }
+  assert.equal(F.normalizeOperation({ name: 'x', kind: 'refused', reason: 'no_right' }).kind, 'refused');
+});
+
+t('the content of a card never goes back to the model', () => {
+  let s = F.addUserMessage(F.initialFlow(), 'order CNC');
+  s = F.receiveReply(s, F.chatReplyFrom(200, { reply: 'Below.', operation: OP }));
+  assert.deepEqual(s.msgs[1].operation, OP);
+  assert.deepEqual(F.forServer(s.msgs), [{ role: 'user', content: 'order CNC' }, { role: 'assistant', content: 'Below.' }]);
+});
+
+t('what is left out is grouped by reason and by the order that holds it', () => {
+  const rows = [{ reason: 'in_order', number: 'PO-1', word: 'a' }, { reason: 'no_quantity', word: 'b' }, { reason: 'in_order', number: 'PO-1', word: 'c' }, { reason: 'in_order', number: 'PO-2', word: 'd' }];
+  assert.deepEqual(F.groupLeftOut(rows).map((g) => [g.reason, g.number, g.rows.length]), [['in_order', 'PO-1', 2], ['no_quantity', undefined, 1], ['in_order', 'PO-2', 1]]);
+});

@@ -452,6 +452,7 @@
     "source": {
       "admin": "set by admin",
       "classifier": "set by classifier",
+      "signup": "signed up on this server",
       "default": "default"
     }
   },

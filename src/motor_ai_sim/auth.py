@@ -857,7 +857,7 @@ def _registry_role(email: str, fallback: str = "user", fail_closed: bool = False
     if email:
         try:
             import secrets as _sec
-            _users.create_user(email, _sec.token_hex(16), role=fallback)
+            _users.create_user(email, _sec.token_hex(16), role=fallback, signup=True)
         except Exception:                                   # noqa: BLE001
             pass
     return fallback

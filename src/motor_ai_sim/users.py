@@ -406,7 +406,8 @@ def needs_own_password(rec: Optional[dict]) -> bool:
 
 
 def create_user(email: str, password: Optional[str], role: str = "user",
-                name: str = "") -> dict:
+                name: str = "", *, signup: bool = False) -> dict:
+    """``signup``: the person opens the account (first Google sign-in), so this server is its home."""
     email = _norm(email)
     if not email or "@" not in email:
         raise ValueError(f"'{email}' is not an email address")
@@ -431,6 +432,8 @@ def create_user(email: str, password: Optional[str], role: str = "user",
             rec.update({"kind": "agent", "email_verified": True})
         else:
             _apply_pw(rec, password)
+        if signup:
+            rec.update(_home_here())
         users[email] = rec
         _save(users)
     return public_user(email)
@@ -717,7 +720,7 @@ def register_self(email: str, password: str, name: str = "") -> str:
                "disabled": False,
                "created": time.strftime("%Y-%m-%dT%H:%M:%S"),
                "email_verified": False, "has_password": True,
-               "signup": "email"}
+               "signup": "email", **_home_here()}
         rec.update(fields)
         rec.pop("pw_salt", None)
         rec.pop("pw_iters", None)
@@ -976,8 +979,13 @@ def public_user(email: str) -> dict:
             "nda": normalize_nda(u.get("nda")),
             # consent to share my own data with the engineering dataset (motor_ai_sim.data_sharing); default False
             "data_sharing": normalize_data_sharing(u.get("data_sharing")),
-            # two regions (docs/regions/DESIGN.md): the home region (eu when not set) and who set it (admin | classifier | default)
+            # two regions (docs/regions/DESIGN.md): the home region (eu when not set) and who set it (admin | classifier | signup | default)
             "home_region": _home_region(u), "home_region_source": _home_region_source(u)}
+
+
+def _home_here() -> dict:
+    from motor_ai_sim.regions import store as _RS
+    return _RS.signup_fields()
 
 
 def _home_region(u: dict) -> str:

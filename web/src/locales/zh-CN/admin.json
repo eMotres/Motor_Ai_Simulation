@@ -452,6 +452,7 @@
     "source": {
       "admin": "管理员设置",
       "classifier": "分类器设置",
+      "signup": "在本服务器注册",
       "default": "默认"
     }
   },

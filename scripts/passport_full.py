@@ -110,6 +110,21 @@ def _materials(snap) -> Dict[str, str]:
     return {k: v["name"] for k, v in snap["materials"].items()}
 
 
+def _name_machine(ws: Path, M: str) -> None:
+    """Name the machine in a coupled task's workspace, when its configuration has bearings.
+
+    The loop reads the bearings, their friction and the holder path off the loaded
+    configuration (``mech_losses.machine_bearings``); a workspace that names none left
+    the whole block out and only said so in the record (2026-12-25).  A configuration
+    without bearings gets the workspace it always had."""
+    import yaml
+    cfg = str(_mspec(M)["config"])
+    doc = yaml.safe_load((ws / "dies" / DIE / (cfg + ".yaml")).read_text(encoding="utf-8")) or {}
+    if doc.get("bearings"):
+        (ws / ".family_context.json").write_text(
+            json.dumps({"die": DIE, "config": cfg}, ensure_ascii=False), encoding="utf-8")
+
+
 def _task_ws(work: Path, M: str, task: str, with_dies: bool = False) -> Path:
     """A private copy of the machine's sandbox workspace for one task."""
     ws = work / "tasks" / task
@@ -123,6 +138,8 @@ def _task_ws(work: Path, M: str, task: str, with_dies: bool = False) -> Path:
         src = work / "inputs" / str(SPEC["inputs_subdir"])
         for f in ["die.yaml"] + ["%s.yaml" % m["config"] for m in SPEC["machines"].values()]:
             shutil.copy2(src / f, dd / f)
+        if task.split("_")[0] in ("coupled", "cooling", "propanchor"):
+            _name_machine(ws, M)
     return ws
 
 

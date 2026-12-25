@@ -8615,6 +8615,11 @@ def _run(body: Dict[str, Any],
             % (float(_fin), abs(float(_fin) - float(_mech_top["bearing_temp_c"])))
         ).lstrip("; ")
         _last_summary["bearing_temp_note"] = _mech_top["bearing_temp_note"]
+        # ... and as a number under its own name.  ``bearing_temp_c`` is, like
+        # ``coil_temp_c`` and ``magnet_temp_c``, what the reported pass was
+        # solved and billed AT; read beside the parts of the final map it was
+        # taken for that map's own seat (2026-12-25).
+        _mech_top["bearing_temp_map_c"] = round(float(_fin), 2)
     # ── THE CYCLE'S OWN VERDICT ─────────────────────────────────────────────
     # A duty ratio that does not fit is not a failed run: the loop solved the
     # machine and the machine cannot hold what was asked of it, which is the

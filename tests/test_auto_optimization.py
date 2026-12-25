@@ -688,6 +688,13 @@ class TestGeometryPreFence:
         # pre-fenced candidate would be filed under 'other'.
         assert O._auto_classify_error(why) == "geometry"
 
+    def test_the_block_magnets_own_limits_are_screened_like_in_the_subprocess(self, subprocess_geometry_verdict):
+        """run_one refuses a block magnet past its limits before the polygons are validated; the screen has to know them too."""
+        cand = {"magnet_width": 3.0, "rotor_hole": 1.0}
+        mine, theirs = O._auto_prefence(cand), subprocess_geometry_verdict(cand)
+        assert mine == theirs and "magnet_width (the block magnet) needs rotor_hole < 1" in str(mine)
+        assert O._auto_classify_error(mine) == "geometry"
+
     def test_a_screen_that_cannot_decide_defers_instead_of_rejecting(self, monkeypatch):
         # If the validator itself blows up, the honest answer is "cannot tell",
         # and that must cost one FEM eval - not a silent deletion.

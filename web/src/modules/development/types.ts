@@ -113,6 +113,8 @@ export interface ProjectDocument {
   uploader: string; uploaded_at: string; archived: boolean; archived_at?: string | null; is_cover?: boolean;
   /** the document belongs to a superseded release (owner 2026-11-24): listed and readable, greyed */
   superseded?: boolean;
+  /** an old version whose file the retention rule removed: listed, nothing to download */
+  file_deleted?: boolean;
 }
 /** One revision group as a release (owner 2026-11-24), computed by the server from what the caller sees. */
 export interface DocumentRelease { revision: string; current: boolean; superseded: boolean; count: number; latest_upload: string }

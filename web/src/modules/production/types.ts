@@ -426,6 +426,8 @@ export interface DocumentRec {
   /** earlier names of the same file (a rename keeps the old name here) */
   previous_names?: string[];
   archive_reason?: string;
+  /** an old version whose file the retention rule removed: the row stays, nothing to download */
+  file_deleted?: { at: string; rule: string; size: number; sha256: string };
   /** the topic an editor filed the document under (Documents tab); missing = derived (documentTopics.topicOf) */
   topic?: 'process' | 'drawings' | 'tooling' | 'tests' | 'packaging' | 'photos' | 'general';
   /** `invoice`: a factory invoice - internal and price-restricted, read only by who may edit the costs */

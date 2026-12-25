@@ -1,10 +1,10 @@
 /**
  * The Archive of the Documents tab (owner 2026-12-02): only the CURRENT files are listed everywhere; what is replaced or archived lives here, for editors only
- * (the factory never gets it).  Nothing is deleted; a file can be brought back.  The clean-up button moves the internal files that a current file of the same
+ * (the factory never gets it).  A file can be brought back, unless the retention rule removed it (only the current one and the two before it are kept).  The clean-up button moves the internal files that a current file of the same
  * part replaces; it lists them first and does nothing until it is confirmed.
  */
 import React, { useState } from 'react';
-import { Box, Button, Typography } from '@mui/material';
+import { Box, Button, Chip, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import { productionApi } from '../api';
 import type { DocumentRec, ProdCtx } from '../types';
@@ -47,7 +47,10 @@ const DocumentsArchive: React.FC<{ ctx: ProdCtx }> = ({ ctx }) => {
             <Box key={d.id} data-testid="docs-archive-row" sx={{ display: 'flex', gap: 1, alignItems: 'center', fontSize: 12.5, color: 'var(--text-3)' }}>
               <span>{d.name}</span>
               <span>{d.archive_reason || (d.status === 'superseded' ? t('docs.superseded') : '')}</span>
-              {d.archived && (
+              {d.file_deleted && (
+                <Chip size="small" data-testid="docs-file-removed" label={t('docs.fileRemoved')} title={t('docs.fileRemovedTip')} sx={{ height: 18, fontSize: 10 }} />
+              )}
+              {d.archived && !d.file_deleted && (
                 <Button size="small" sx={{ textTransform: 'none', fontSize: 11 }} data-testid="docs-archive-restore"
                   onClick={() => void productionApi.archiveDocument(ctx.die, ctx.config, d.id, { restore: true }).then(() => { ctx.reload(); return load(); }).catch(fail)}>
                   {t('docs.archiveRestore')}

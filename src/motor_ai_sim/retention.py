@@ -19,6 +19,10 @@ visitor chats               support/visitor_chats/*.jsonl   RETENTION_VISITOR_CH
 admin audit                 identity/admin_audit.jsonl      RETENTION_ADMIN_AUDIT_DAYS    730
 =========================  ==============================  =======  ==========
 
+The same pass keeps the current version and the two before it of production and
+project files (:mod:`motor_ai_sim.file_retention`, ``MOTRES_FILE_RETENTION``,
+off by default).
+
 Raw event logs are short-lived (90 d is enough for any incident or billing
 dispute we have had); aggregates that pricing needs are kept 13 months; the
 admin audit is kept two years because it is the accountability record.
@@ -230,6 +234,8 @@ def run(now: Optional[float] = None, *, dry_run: bool = False) -> Dict[str, Any]
     step("usage", lambda: prune_usage(t, dry_run=dry_run))
     step("api_logs", lambda: prune_rotated_logs(t, dry_run=dry_run))
     step("visitor_chats", lambda: prune_visitor_chats(t, dry_run=dry_run))
+    from motor_ai_sim import file_retention as FR
+    step("old_file_versions", lambda: FR.run(dry_run=dry_run))
     if not dry_run:
         from motor_ai_sim import account_lifecycle as AL
         step("account_deletions_due", lambda: AL.run_due(t))

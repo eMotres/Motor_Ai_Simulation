@@ -525,6 +525,8 @@
     "archiveShow": "Archive",
     "archiveHide": "Hide the archive",
     "archiveEmpty": "The archive is empty.",
+    "fileRemoved": "File removed",
+    "fileRemovedTip": "Only the current file and the two versions before it are kept. This older file was removed; its name, date and history stay.",
     "archiveRestore": "Restore",
     "archiveReplaced": "Archive replaced files",
     "archiveNothing": "No internal file is replaced by a current one.",
@@ -532,7 +534,7 @@
     "rename": "Rename",
     "renameTip": "Changes only the name of the file (and the name it downloads with), here and wherever it is shown. The file itself and its extension stay.",
     "renamePrompt": "New file name (the extension stays):",
-    "archiveTip": "Takes a wrongly uploaded document out of the lists. Nothing is deleted: the file stays, the reason is kept.",
+    "archiveTip": "Takes a wrongly uploaded document out of the lists; the reason is kept.",
     "archiveReason": "Why is this document archived?"
   },
   "unread": {

@@ -172,6 +172,42 @@ COMMON = dict(
 # moved a number; the old/new table and the bisect are in
 # docs/PHYSICS_BASELINE_REPIN_2026-09-29.md.
 #
+# 2026-12-25 — pins regenerated in the server image, on the EU server and on
+# us1: all 97 values equal to the last digit.  The pins of 2026-10-05
+# (c60af4cff) had stood red since the changes below, each of them made on
+# purpose.  Which change moved which pin, found by running the old commits in
+# the same image (the two marked * from the commit texts, not run one by one):
+#
+#   86f1f456f  12-24  steel billed from its measured table, larger loss taken
+#       P_fe_W           load 4.634 -> 4.902, noload 4.153 -> 4.294,
+#                        demag 4.557 -> 4.822, voltage 5.553 -> 5.970,
+#                        eddy 4.642 -> 4.911, demag_eddy 4.558 -> 4.817,
+#                        voltage_eddy 5.549 -> 5.966, .._rotor 5.550 -> 5.965
+#   c5edfb388  12-24  dB/dt of a closed window harmonic by harmonic
+#       P_cu_W           load 110.48 -> 111.06, demag 110.38 -> 110.95,
+#                        noload 1.568 -> 1.799, voltage 81.04 -> 81.51
+#   b72e5f428* 9ce1f8d7d*  12-24  magnet conductivity; eddy loss mode by mode
+#       P_mag_solve_W    eddy 1.334 -> 1.388, demag_eddy 1.308 -> 1.363,
+#                        voltage_eddy_rotor 1.417 -> 1.463
+#   374831214  10-30  the sheet is drawn as the CAD measures it (#515)
+#       P_cu_ac_solve_W  eddy 3.356 -> 3.336, voltage_eddy 2.828 -> 2.799,
+#                        .._rotor 2.826 -> 2.798
+#   374831214, then the mesh changes up to 350425396 (11-13)
+#       T_avg_Nm         voltage 0.24368 -> 0.24200, voltage_eddy
+#                        0.24224 -> 0.24058, .._rotor 0.24193 -> 0.23987
+#                        (T_avg_maxwell_Nm with it)
+#       I_A_thd_pct      1.838 -> 1.769, 1.820 -> 1.753, 1.808 -> 1.706
+#       T_ripple_pct     voltage 1.447 -> 1.646, voltage_eddy 1.630 -> 1.832,
+#                        .._rotor 2.118 -> 1.769, eddy 0.884 -> 0.329,
+#                        demag_eddy 0.705 -> 0.189 (12 steps: a pin, no result)
+#   e64d0753b  10-21  no slivers along the magnet flanks (#381), then 374831214
+#   and 350425396 (recoil slope, #660)
+#       demag_br_mean    demag 0.8953 -> 0.8670, demag_eddy 0.8951 -> 0.8376
+#       demag_br_min     demag 0.0294 -> 0.0541, demag_eddy 0 -> 0.0276
+#   between 8fe39cd85 (11-25) and 052a6859b (12-24), not narrowed further
+#       noload           T_ripple_pp_Nm 8.48e-05 -> 8.53e-07, T_avg_Nm
+#                        2.121e-04 -> 2.138e-04, Maxwell 9.73e-05 -> 5.99e-05
+#
 # Regenerating OUTSIDE pytest (script mode) needs `sleeve_thickness` pinned in
 # GEO_30MM: without conftest's sandbox the fixture used to inherit the live
 # machine's 1 mm sleeve into its 0.2 mm air gap, the structured-gap belt had no

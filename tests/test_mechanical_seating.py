@@ -168,11 +168,16 @@ def test_a_thermally_loosened_magnet_travels_onto_its_pocket_tab():
     assert len({s["component_id"] for s in seated}) == N_POLES
     assert all(s["n_pairs_closed"] >= 1 for s in seated)
 
-    # the direction is the net load's: radially outward at each pole, i.e. the
-    # four unit vectors are ±x and ±y for a rotor with poles on the axes
+    # the direction is the net load's: outward along each pole's own axis, i.e.
+    # ±x and ±y for a rotor with poles on the axes.  Sideways a magnet may only
+    # move by the play the heat opened in its pocket: the cold magnet stood in
+    # the middle of a pocket that is now 12.5 µm wider, 6.2 µm to each side
+    # (without friction it may lean on either; +15 % for the spinning rim)
     dirs = np.array([s["direction"] for s in seated])
     assert np.allclose(np.linalg.norm(dirs, axis=1), 1.0)
-    assert np.allclose(np.sort(np.abs(dirs).max(axis=1)), 1.0, atol=1e-6)
+    play_um = CTE_STEEL * (HOT_C - COLD_C) * MAG_W * 1e3
+    aside = np.array([s["travel_um"] for s in seated]) * np.abs(dirs).min(axis=1)
+    assert (aside < 1.15 * play_um / 2.0).all(), aside
 
     # -- the travel is the differential expansion, and nothing like a runaway --
     # The magnet is cold and unloaded thermally, so it stays where the mesh put

@@ -2,13 +2,12 @@
 from concurrent.futures import ThreadPoolExecutor
 import ast
 import inspect
-from pathlib import Path
-import subprocess
 
 import numpy as np
 import pytest
 
 from motor_ai_sim.simulation import fem_solver_2d as solver
+from tests.test_speedup_cache_publication import head_source
 
 
 def _legacy_cache():
@@ -105,10 +104,8 @@ def test_resolved_circuit_digest_rejects_path_bonding_mirror_and_iunit(monkeypat
 
 def test_head_differential_off_stash_publishes_and_consumes_a2(tmp_path, monkeypatch):
     path = "src/motor_ai_sim/simulation/fem_solver_2d.py"
-    root = Path.cwd()
     trees = {
-        "head": ast.parse(subprocess.check_output(["git", "show", "HEAD:" + path],
-                                                   cwd=root).decode()),
+        "head": ast.parse(head_source(path)),
         "candidate": ast.parse(inspect.getsource(solver)),
     }
     out = {}
@@ -255,9 +252,7 @@ def test_off_publication_keeps_legacy_a2_stash_and_demag_shape():
 
 def test_head_differential_off_demag_image_payload_is_identical():
     path = "src/motor_ai_sim/simulation/fem_solver_2d.py"
-    root = Path.cwd()
-    trees = [ast.parse(subprocess.check_output(["git", "show", "HEAD:" + path],
-                                               cwd=root).decode()),
+    trees = [ast.parse(head_source(path)),
              ast.parse(inspect.getsource(solver))]
     records = []
     for tree in trees:
@@ -274,8 +269,7 @@ def test_head_differential_off_demag_image_payload_is_identical():
 
 def test_head_differential_legacy_br_mutation_and_log_failure_semantics():
     path = "src/motor_ai_sim/simulation/fem_solver_2d.py"
-    trees = [ast.parse(subprocess.check_output(["git", "show", "HEAD:" + path],
-                                               cwd=Path.cwd()).decode()),
+    trees = [ast.parse(head_source(path)),
              ast.parse(inspect.getsource(solver))]
     states = []
     class FailingLog:

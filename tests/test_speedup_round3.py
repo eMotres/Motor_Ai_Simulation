@@ -5,13 +5,12 @@ import os
 import ast
 import copy
 from pathlib import Path
-import subprocess
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
-from tests.test_speedup_cache_publication import _cache, _load_candidate_solver, _set_cache_path
+from tests.test_speedup_cache_publication import _cache, _load_candidate_solver, _set_cache_path, head_source
 from tests.test_safe_warm_cache import _complete_cache
 
 
@@ -311,8 +310,7 @@ def test_actual_head_differential_off_loader_with_complete_hostile_safe_payload(
         tmp_path, monkeypatch, solver, hostile_key):
     monkeypatch.delenv("SB_SAFE_WARM_CACHE", raising=False)
     path = "src/motor_ai_sim/simulation/fem_solver_2d.py"
-    head_tree = ast.parse(subprocess.check_output(["git", "show", "HEAD:" + path],
-                                                  cwd=Path.cwd()).decode())
+    head_tree = ast.parse(head_source(path))
     head_fn = next(n for n in head_tree.body
                    if isinstance(n, ast.FunctionDef) and n.name == "_warm_cache_load")
     head_env = dict(vars(solver), _SB_WARM_CACHE={})

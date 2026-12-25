@@ -4,6 +4,7 @@ The input is the person's words as the model passed them on: it is looked up her
 Nothing is written but the card itself; the order is made after the person's press (``assistant_routes.confirm``).  No price stands on a card."""
 from __future__ import annotations
 
+import datetime
 import re
 from typing import Any, Iterable, Optional
 
@@ -88,18 +89,20 @@ def prompt(request: Any, place: Any) -> str:
     """The block of the system prompt with the operations open to this person here; "" when it cannot be decided."""
     try:
         user, production = _member(request, place)
+        from motor_ai_sim.production import assistant_boards, assistant_fields
         if production is not None:
-            order, read = access.can_order_and_price(user, production), access.can_read_orders(user, production)
+            here = [production]
         elif isinstance(place, dict) and place.get("die"):
-            order = read = False                                      # a production is open, but not to this person in full (no member, no signed NDA)
+            here = []                                                 # a production is open, but not to this person in full (no member, no signed NDA)
         else:
-            order = bool(_productions(request, user, access.can_order_and_price))
-            read = order or bool(_productions(request, user, access.can_read_orders))
-        if not (order or read or production is not None):
+            here = _productions(request, user, lambda _u, _p: True)
+        may = lambda right: any(right(user, p) for p in here)         # noqa: E731
+        order = may(access.can_order_and_price)
+        read, edit = order or may(access.can_read_orders), may(assistant_boards.may_edit)
+        fill = [name for name, right in assistant_fields.RIGHTS.items() if may(right)]
+        if not (order or read or edit or fill or production is not None):
             return ""
-        may_edit = lambda u, p: access.can_edit(str(u.get("email") or ""), p, access.is_admin(u))          # noqa: E731 - the right of the board's page
-        edit = may_edit(user, production) if production is not None else order or bool(_productions(request, user, may_edit))
-        return ops.prompt(production_open=production is not None, may_order=bool(order), may_read_orders=bool(read), may_edit=bool(edit), categories=categories.CATEGORIES)
+        return ops.prompt(production_open=production is not None, may_order=order, may_read_orders=read, may_edit=edit, may_fill=fill, categories=categories.CATEGORIES)
     except Exception:                                                 # noqa: BLE001 - without rights there are no operations; the answer still goes out
         return ""
 
@@ -198,6 +201,33 @@ def _number(given: dict, key: str, low: int) -> Optional[int]:
     if not re.fullmatch(r"[+-]?\d{1,7}", raw) or not low <= int(raw) <= O.MAX_QTY:
         raise Refused("bad_number", field=key, value=raw[:40])
     return int(raw)
+
+
+_WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+
+
+def _day(said: str) -> str:
+    """The day the person said, as YYYY-MM-DD: a date, a date without its year (the last one that was), today, yesterday, a weekday (the last one).  "" for nothing said.
+    The model does not know what day it is, so it passes the word on.  A day to come is refused; one day ahead is somebody's today."""
+    said = said.strip().lower()
+    today = datetime.datetime.now(datetime.timezone.utc).date()
+    if not said:
+        return ""
+    if said in ("today", "yesterday"):
+        return (today - datetime.timedelta(days=said == "yesterday")).isoformat()
+    if said in _WEEKDAYS:
+        return (today - datetime.timedelta(days=(today.weekday() - _WEEKDAYS.index(said)) % 7)).isoformat()
+    try:
+        if re.fullmatch(r"\d{1,2}-\d{1,2}", said):
+            month, date = (int(x) for x in said.split("-"))
+            day = next(d for d in (datetime.date(y, month, date) for y in (today.year, today.year - 1)) if d <= today + datetime.timedelta(days=1))
+        else:
+            day = datetime.date.fromisoformat(said)
+    except (ValueError, StopIteration):
+        raise Refused("bad_date", value=said[:40])
+    if day > today + datetime.timedelta(days=1):
+        raise Refused("day_to_come", value=day.isoformat())
+    return day.isoformat()
 
 
 class _Bom:
@@ -489,6 +519,8 @@ def _open(request: Any, user: dict, production: Optional[dict], given: dict, sid
 
 
 def _answers() -> dict:
-    from motor_ai_sim.production import assistant_boards, assistant_edit, assistant_reads
+    from motor_ai_sim.production import assistant_boards, assistant_edit, assistant_fields, assistant_reads, assistant_receipts
     return {"order_draft.create": _draft, "order_draft.edit": assistant_edit.edit, "orders.open": _open, "bom.not_ordered": assistant_reads.not_ordered,
-            "bom.gaps": assistant_reads.gaps, "bom.awaited": assistant_reads.awaited, "bom.missing": assistant_reads.missing, "board.record": assistant_boards.record, "board.check": assistant_boards.check, "order.shop_number": assistant_boards.shop_number}
+            "bom.gaps": assistant_reads.gaps, "bom.awaited": assistant_reads.awaited, "bom.missing": assistant_reads.missing, "board.record": assistant_boards.record, "board.check": assistant_boards.check, "order.shop_number": assistant_boards.shop_number,
+            "order.receive": assistant_receipts.receive, "schedule.fill": assistant_fields.schedule, "checklist.set": assistant_fields.checklist_set,
+            "part.fill": assistant_fields.part_fill, "part.purchase": assistant_fields.purchase, "production.motors": assistant_fields.motors}

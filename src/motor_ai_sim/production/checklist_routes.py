@@ -5,7 +5,7 @@ and its evidence): the production's owner / engineer, the factory (``oem`` role)
 Not exposed through MCP.  Every status change is written to the production's audit log."""
 from __future__ import annotations
 
-from typing import Optional
+from typing import Any, Optional
 from urllib.parse import quote
 
 from fastapi import APIRouter, HTTPException, Request
@@ -80,6 +80,11 @@ async def put_checklist_status(request: Request, die: str, config: str):
         body = await request.json()
     except ValueError:
         body = None
+    return write_status(user, production, die, config, body)
+
+
+def write_status(user: dict, production: dict, die: str, config: str, body: Any, via: str = "") -> dict:
+    """The save of ``put_checklist_status``.  ``via``: who wrote it for the person (the assistant), for the audit."""
     try:
         update = checklist.validate_update(body)
         sc = scope.for_request(user, production, die, config)
@@ -98,7 +103,7 @@ async def put_checklist_status(request: Request, die: str, config: str):
         raise HTTPException(status_code=422, detail="Unknown evidence document." if reason == "unknown_document" else reason)
     store.append_audit(die, config, models.audit_entry(
         _email(user), "update", "checklist", update["key"],
-        {"from": done["before"], "to": update["status"], "evidence": update["evidence"] if update["has_evidence"] else None}))
+        {"from": done["before"], "to": update["status"], "evidence": update["evidence"] if update["has_evidence"] else None, **({"via": via} if via else {})}))
     sc = scope.for_request(user, production, die, config)
     return done["item"] if sc is None else _item_view(done["item"], sc, production, die, config, _email(user))
 

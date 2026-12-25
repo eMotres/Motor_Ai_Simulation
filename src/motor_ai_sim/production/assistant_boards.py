@@ -5,7 +5,6 @@ wrong, the person's press writes it through ``board_sets.record`` / ``order_flow
 A file is never uploaded, replaced or archived here, and the assembly variants of a board are given on its page."""
 from __future__ import annotations
 
-import datetime
 import hashlib
 import json
 import re
@@ -201,15 +200,11 @@ def _order(request: Any, user: dict, production: Optional[dict], given: dict) ->
 
 def shop_number(request: Any, user: dict, production: Optional[dict], given: dict, sid: str) -> dict:
     production, order, given = _order(request, user, production, given)
-    number, day = " ".join(given["shop"].split()), given.get("on", "").strip()
+    number, day = " ".join(given["shop"].split()), AO._day(given.get("on", ""))
     if order["status"] == "cancelled":
         raise Refused("order_cancelled", value=str(order["number"]))
     if len(number) > F.MAX_SHOP_NUMBER:
         raise Refused("shop_number_long", value=str(F.MAX_SHOP_NUMBER))
-    try:
-        day = datetime.date.fromisoformat(day).isoformat() if day else ""
-    except ValueError:
-        raise Refused("bad_date", value=day[:40])
     was = F.shop_note(order)
     new = {"number": number, "on": day or (was["on"] if was and was["number"] == number else F._today())}
     if new == was:

@@ -132,6 +132,7 @@
     "left": {
       "title": "Not in this draft",
       "in_order": "Already in order {number}",
+      "not_awaited": "Not among the positions still to come",
       "not_in_bom": "Not found in the BOM",
       "assembly": "Assemblies are ordered by their parts",
       "board": "A circuit board: choose its variant and check its files in the BOM",
@@ -140,7 +141,8 @@
       "no_quantity": "No quantity in the BOM",
       "other_list": "In the other list, needs an order of its own",
       "in_this_draft": "Already in this draft",
-      "not_in_draft": "Not found in this draft"
+      "not_in_draft": "Not found in this draft",
+      "not_in_checklist": "Not found in the checklist"
     },
     "choose": {
       "production": "Which production?",
@@ -157,8 +159,16 @@
       "not_found": "Not found in the BOM: {word}. These parts are still to order. Which one do you mean?",
       "not_found_new": "Not found in the BOM: {word}. These parts are still to order. Which one should be added?",
       "not_found_draft": "Not found in this draft: {word}. Which position do you mean?",
+      "not_found_receipt": "Not among the positions still to come: {word}. Which one do you mean?",
       "category": "There is no category \"{word}\" in the BOM. Which one do you mean?",
-      "more": "{n} more are not shown"
+      "more": "{n} more are not shown",
+      "phase": "Which phase or milestone?",
+      "not_found_phase": "The schedule has no phase or milestone \"{word}\". Which one do you mean?",
+      "item": "Which item of the checklist?",
+      "not_found_item": "Not found in the checklist: {word}. Which item do you mean?",
+      "item_status": "Which status should be set?",
+      "which_part": "Which part?",
+      "not_found_part": "Not found in the BOM: {word}. Which part do you mean?"
     },
     "open": {
       "order": "Open order {number}",
@@ -171,7 +181,9 @@
       "revert": "You revert the order yourself, on its page",
       "cancel": "You cancel the order yourself, on its page",
       "delete": "You delete the draft yourself, on its page",
-      "bom": "Open the BOM"
+      "bom": "Open the BOM",
+      "timeline": "Open the timeline",
+      "checklist": "Open the checklist"
     },
     "status": {
       "draft": "draft",
@@ -184,12 +196,24 @@
       "motors": "number of motors",
       "qty": "quantity",
       "spares": "number of spares",
-      "more": "change of the quantity"
+      "more": "change of the quantity",
+      "percent": "progress in percent",
+      "shift": "number of days",
+      "status": "status",
+      "category": "category",
+      "thickness": "thickness in mm",
+      "lead": "lead time in days",
+      "name": "name",
+      "material": "material",
+      "spec": "specification",
+      "coating": "coating",
+      "note": "note",
+      "supplier": "supplier"
     },
     "refused": {
       "no_right": "Your account cannot do this in this production. The owner of the production, or a person with the orders right, can.",
       "no_production": "There is no production where your account can do this.",
-      "unknown_operation": "The assistant cannot do this yet. It can prepare or change a draft order, open an existing order, note a shop order number, record and check the file set of a circuit board, and show what is not ordered, not received yet, missing for the assembly or without a drawing, supplier or price.",
+      "unknown_operation": "The assistant cannot do this yet. It can prepare or change a draft order, open an existing order, note a shop order number, record a goods receipt, fill in the schedule, the checklist, the fields of a part and its purchasing data, change the number of motors, record and check the file set of a circuit board, and show what is not ordered, not received yet, missing for the assembly or without a drawing, supplier or price.",
       "bad_number": "\"{value}\" does not fit as the {field}.",
       "all_ordered": "Everything in the BOM is already in an order.",
       "not_in_bom": "Not found in the BOM of this production: {words}",
@@ -208,13 +232,33 @@
       "no_board": "This production has no circuit boards.",
       "no_shop_number": "Which order number did the shop give? Write it together with the order.",
       "no_order": "There is no order here that waits for a shop order number.",
+      "nothing_on_the_way": "No placed order here waits for goods. A purchase in a shop is marked as received in its shop order.",
+      "all_received": "All goods are received already.",
+      "not_placed": "Order {value} is a draft. Goods are received against a placed order.",
+      "more_than_ordered": "{names}: only {value} are still to come. Nothing was written.",
+      "before_order": "The order was placed on {value}. The goods cannot have come before.",
+      "day_to_come": "{value} is still to come. Nothing was written.",
       "order_cancelled": "Order {value} is cancelled.",
       "shop_number_long": "A shop order number holds at most {value} characters.",
       "bad_date": "\"{value}\" is not a date.",
       "shop_number_same": "Order {words} already carries the number {value}.",
       "last_position": "No position would be left in {value}. You delete a draft yourself, on its page.",
       "supplier_unknown": "\"{value}\" is not among the suppliers you can choose here. Nothing was changed.",
-      "gone_from_bom": "These parts of the draft are no longer in the BOM: {names}. Take them out of the draft first."
+      "gone_from_bom": "These parts of the draft are no longer in the BOM: {names}. Take them out of the draft first.",
+      "already_so": "These values are already entered. Nothing needs to be saved.",
+      "nothing_said": "What should be entered? Write the value together with the name.",
+      "too_long": "The {field} holds at most {value} characters here.",
+      "end_before_start": "{names}: the end would come before the start ({value}).",
+      "factory_schedule": "For the factory: only the actual dates, the status and the progress of ordering, assembly and testing can be changed.",
+      "milestone_auto": "{names}: this milestone is reached because of the data of the production. It cannot be taken back here.",
+      "no_plan": "There are no planned dates to move yet. Give the start and the end first.",
+      "empty_checklist": "The checklist of this production is empty.",
+      "too_many_rows": "At most {value} rows can be changed at once. Name fewer of them.",
+      "evidence_hidden": "{names}: the evidence of this item is not open to your account, so its note cannot be changed.",
+      "one_part": "A name fits one part only. Name the part.",
+      "thickness_here": "{names}: the thickness is entered for copper plates and FR4 insulation only.",
+      "per_order": "{names}: the quantity of this row is fixed per order and does not follow the number of motors. Change it in the BOM.",
+      "category_by_hand": "The category {categories} is changed only on the page of the part."
     },
     "error": {
       "card_not_found": "This card is not known any more. Ask the assistant again.",
@@ -228,7 +272,13 @@
       "order_gone": "This draft was deleted meanwhile. Nothing was saved.",
       "board_changed": "The files of the board changed meanwhile. Nothing was saved. Ask the assistant again.",
       "shop_number_changed": "The shop order number was changed meanwhile. Nothing was saved. Ask the assistant again.",
-      "cancelled": "This order is cancelled. Nothing was saved."
+      "received_meanwhile": "Goods of this order were received meanwhile. Nothing was saved. Ask the assistant again.",
+      "over_received": "More than ordered. Nothing was saved. Ask the assistant again.",
+      "not_ordered": "This order is not placed any more. Nothing was saved.",
+      "unknown_part": "A position is no longer in this order. Nothing was saved. Ask the assistant again.",
+      "cancelled": "This order is cancelled. Nothing was saved.",
+      "fields_changed": "These values were changed meanwhile. Nothing was saved. Ask the assistant again.",
+      "field_right_required": "Your account cannot change this in this production."
     },
     "edit": {
       "title": "Change draft {number}",
@@ -319,6 +369,31 @@
       "newer": "Files that came after this set",
       "found": "Files found",
       "propose": "Prepare a new file set"
+    },
+    "receipt": {
+      "title": "Goods receipt for {number}",
+      "on": "Received on",
+      "note": "Note",
+      "now": "+{n} ({sum} of {qty})",
+      "before": "Received earlier: {n}",
+      "open": "Positions still to come after this: {n}",
+      "full": "With this the order is received in full.",
+      "save": "Record the receipt",
+      "dismiss": "Do not record",
+      "made": "The goods receipt is recorded in order {number}.",
+      "closed": "Closed. Nothing was recorded."
+    },
+    "fields": {
+      "title": {
+        "timeline": "Change the schedule",
+        "checklist": "Change the checklist",
+        "bom": "Change the BOM"
+      },
+      "empty": "empty",
+      "save": "Save",
+      "dismiss": "Do not save",
+      "made": "Saved.",
+      "closed": "Closed. Nothing was saved."
     },
     "shop": {
       "title": "Shop order number for {number}",

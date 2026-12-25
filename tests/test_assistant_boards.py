@@ -319,7 +319,7 @@ def test_which_order_the_number_belongs_to(env):  # noqa: F811
     assert shop(env, card["options"][0]["input"])["order"]["id"] == b["id"]
     assert shop(env, {"number": "W-99-X"})["kind"] == "choose"                                  # one number was said and it is none of ours: the shop's
     assert shop(env, {"number": "PO-1999-999", "shop": "W1"})["reason"] == "order_not_found"
-    assert shop(env, {"number": a["number"], "shop": "9" * 81})["reason"] == "shop_number_long" and shop(env, {"number": a["number"], "shop": "W1", "on": "yesterday"})["reason"] == "bad_date"
+    assert shop(env, {"number": a["number"], "shop": "9" * 81})["reason"] == "shop_number_long" and shop(env, {"number": a["number"], "shop": "W1", "on": "someday"})["reason"] == "bad_date"
 
 
 def test_the_operations_stand_in_the_table_once():

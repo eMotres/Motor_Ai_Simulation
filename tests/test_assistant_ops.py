@@ -48,7 +48,7 @@ def test_a_new_route_is_noticed_and_closed_things_are_closed():
 
 def test_only_operations_of_the_table_that_work_are_run():
     assert ops.working("order_draft.create") and ops.working("orders.open")
-    for name in ("order.receive", "page.delete", "orders.delete_all", "", None, "order_draft"):
+    for name in ("order.details", "page.delete", "orders.delete_all", "", None, "order_draft"):
         assert ops.working(name) is None, name
 
 

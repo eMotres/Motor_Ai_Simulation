@@ -132,6 +132,7 @@
     "left": {
       "title": "未列入此草稿",
       "in_order": "已在订单 {number} 中",
+      "not_awaited": "不在尚未到货的项中",
       "not_in_bom": "BOM 中没有找到",
       "assembly": "装配件按其零件订货",
       "board": "电路板：请在 BOM 中选择型号并检查文件",
@@ -140,7 +141,8 @@
       "no_quantity": "BOM 中没有数量",
       "other_list": "在另一份清单中，需要单独的订单",
       "in_this_draft": "已在此草稿中",
-      "not_in_draft": "此草稿中没有找到"
+      "not_in_draft": "此草稿中没有找到",
+      "not_in_checklist": "检查清单中没有找到"
     },
     "choose": {
       "production": "哪个生产项目？",
@@ -157,8 +159,16 @@
       "not_found": "BOM 中没有找到：{word}。以下零件尚未订货，您指的是哪一个？",
       "not_found_new": "BOM 中没有找到：{word}。以下零件尚未订货，要加入哪一个？",
       "not_found_draft": "此草稿中没有找到：{word}。您指的是哪一项？",
+      "not_found_receipt": "尚未到货的项中没有找到：{word}。您指的是哪一项？",
       "category": "BOM 中没有“{word}”这一类别。您指的是哪一个？",
-      "more": "还有 {n} 个未显示"
+      "more": "还有 {n} 个未显示",
+      "phase": "哪个阶段或里程碑？",
+      "not_found_phase": "排程中没有阶段或里程碑“{word}”。您指的是哪一个？",
+      "item": "检查清单中的哪一项？",
+      "not_found_item": "检查清单中没有找到：{word}。您指的是哪一项？",
+      "item_status": "要设为哪个状态？",
+      "which_part": "哪个零件？",
+      "not_found_part": "BOM 中没有找到：{word}。您指的是哪个零件？"
     },
     "open": {
       "order": "打开订单 {number}",
@@ -171,7 +181,9 @@
       "revert": "请您在订单页面上自行退回草稿",
       "cancel": "请您在订单页面上自行取消",
       "delete": "请您在草稿页面上自行删除",
-      "bom": "打开 BOM"
+      "bom": "打开 BOM",
+      "timeline": "打开时间线",
+      "checklist": "打开检查清单"
     },
     "status": {
       "draft": "草稿",
@@ -184,12 +196,24 @@
       "motors": "电机数",
       "qty": "数量",
       "spares": "备品数",
-      "more": "数量的增减"
+      "more": "数量的增减",
+      "percent": "进度百分比",
+      "shift": "天数",
+      "status": "状态",
+      "category": "类别",
+      "thickness": "厚度（mm）",
+      "lead": "供货周期（天）",
+      "name": "名称",
+      "material": "材料",
+      "spec": "规格",
+      "coating": "涂层",
+      "note": "备注",
+      "supplier": "供应商"
     },
     "refused": {
       "no_right": "您的账户在此生产项目中不能执行此操作。生产项目的所有者或有订单权限的人可以执行。",
       "no_production": "没有您的账户可以执行此操作的生产项目。",
-      "unknown_operation": "助手目前还不能执行此操作。它可以准备或修改订单草稿、打开已有订单、填写商店订单号、登记和核对电路板的文件集，以及显示尚未订货、尚未收到、装配还缺、缺少图纸、供应商或价格的零件。",
+      "unknown_operation": "助手目前还不能执行此操作。它可以准备或修改订单草稿、打开已有订单、填写商店订单号、登记收货、填写排程、检查清单、零件字段及其采购数据、修改电机数、登记和核对电路板的文件集，以及显示尚未订货、尚未收到、装配还缺、缺少图纸、供应商或价格的零件。",
       "bad_number": "“{value}”不能作为{field}。",
       "all_ordered": "BOM 中的所有零件都已在订单中。",
       "not_in_bom": "此生产项目的 BOM 中没有找到：{words}",
@@ -208,13 +232,33 @@
       "no_board": "此生产项目没有电路板。",
       "no_shop_number": "商店给出的订单号是什么？请连同订单一起写出。",
       "no_order": "这里没有等待商店订单号的订单。",
+      "nothing_on_the_way": "这里没有等待到货的已下单订单。在商店购买的货物请在其商店订单中标记为已收货。",
+      "all_received": "货物已全部收到。",
+      "not_placed": "订单 {value} 还是草稿。只能对已下单的订单收货。",
+      "more_than_ordered": "{names}：只剩 {value} 件尚未到货。未写入任何内容。",
+      "before_order": "订单于 {value} 下单，货物不可能在此之前到达。",
+      "day_to_come": "{value} 还没有到。未写入任何内容。",
       "order_cancelled": "订单 {value} 已取消。",
       "shop_number_long": "商店的订单号最多 {value} 个字符。",
       "bad_date": "“{value}”不是日期。",
       "shop_number_same": "订单 {words} 已记录此号码：{value}。",
       "last_position": "{value} 将没有任何项。请您在草稿页面上自行删除草稿。",
       "supplier_unknown": "“{value}”不在您可选的供应商中。未作任何修改。",
-      "gone_from_bom": "草稿中的这些零件已不在 BOM 中：{names}。请先将其从草稿中移除。"
+      "gone_from_bom": "草稿中的这些零件已不在 BOM 中：{names}。请先将其从草稿中移除。",
+      "already_so": "这些值已经是这样，无需保存。",
+      "nothing_said": "要填写什么？请连同名称一起写出数值。",
+      "too_long": "此处的{field}最多 {value} 个字符。",
+      "end_before_start": "{names}：结束日期会早于开始日期（{value}）。",
+      "factory_schedule": "工厂只能修改采购、装配和测试阶段的实际日期、状态和进度。",
+      "milestone_auto": "{names}：此里程碑由生产数据自动达成，不能在这里撤回。",
+      "no_plan": "还没有可移动的计划日期。请先给出开始和结束日期。",
+      "empty_checklist": "此生产项目的检查清单是空的。",
+      "too_many_rows": "一次最多修改 {value} 行。请少选一些。",
+      "evidence_hidden": "{names}：您的账户不能查看此项的证据，因此不能修改其备注。",
+      "one_part": "一个名称只能用于一个零件。请说明是哪个零件。",
+      "thickness_here": "{names}：只有铜板和 FR4 绝缘件才填写厚度。",
+      "per_order": "{names}：此行的数量按订单固定，不随电机数变化。请在 BOM 中修改。",
+      "category_by_hand": "类别“{categories}”只能在零件页面上修改。"
     },
     "error": {
       "card_not_found": "此卡片已失效。请重新向助手提出。",
@@ -228,7 +272,13 @@
       "order_gone": "此草稿已被删除。未保存任何内容。",
       "board_changed": "电路板的文件在此期间已变化。未保存任何内容。请重新向助手提出。",
       "shop_number_changed": "商店的订单号在此期间已被修改。未保存任何内容。请重新向助手提出。",
-      "cancelled": "此订单已取消。未保存任何内容。"
+      "received_meanwhile": "此订单在此期间已有收货。未保存任何内容。请重新向助手提出。",
+      "over_received": "超过订货数量。未保存任何内容。请重新向助手提出。",
+      "not_ordered": "此订单已不是已下单状态。未保存任何内容。",
+      "unknown_part": "某一项已不在此订单中。未保存任何内容。请重新向助手提出。",
+      "cancelled": "此订单已取消。未保存任何内容。",
+      "fields_changed": "这些值在此期间已被修改。未保存任何内容。请重新向助手提出。",
+      "field_right_required": "您的账户不能在此生产项目中修改此内容。"
     },
     "edit": {
       "title": "修改草稿 {number}",
@@ -319,6 +369,31 @@
       "newer": "此文件集之后的新文件",
       "found": "找到的文件",
       "propose": "准备新的文件集"
+    },
+    "receipt": {
+      "title": "订单 {number} 收货",
+      "on": "收货日期",
+      "note": "备注",
+      "now": "+{n}（共 {sum} / {qty}）",
+      "before": "此前已收：{n}",
+      "open": "此后仍待到货的项：{n}",
+      "full": "至此订单已全部收货。",
+      "save": "登记收货",
+      "dismiss": "不登记",
+      "made": "收货已登记到订单 {number}。",
+      "closed": "已关闭，未登记任何内容。"
+    },
+    "fields": {
+      "title": {
+        "timeline": "修改排程",
+        "checklist": "修改检查清单",
+        "bom": "修改 BOM"
+      },
+      "empty": "空",
+      "save": "保存",
+      "dismiss": "不保存",
+      "made": "已保存。",
+      "closed": "已关闭，未保存任何内容。"
     },
     "shop": {
       "title": "订单 {number} 的商店订单号",

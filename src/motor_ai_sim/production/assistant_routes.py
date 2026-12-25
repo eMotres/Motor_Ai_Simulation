@@ -9,7 +9,7 @@ from typing import Optional
 from fastapi import APIRouter, Header, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 
-from motor_ai_sim.production import access, assistant_boards as AB, assistant_edit as AE, assistant_orders as AO, assistant_store as cards, board_sets as B, order as O, order_routes as OR
+from motor_ai_sim.production import access, assistant_boards as AB, assistant_edit as AE, assistant_fields as AF, assistant_orders as AO, assistant_receipts as AR, assistant_store as cards, board_sets as B, order as O, order_routes as OR
 from motor_ai_sim.production import routes as R
 from motor_ai_sim.production.confirm_routes import _not_agent
 
@@ -42,6 +42,10 @@ async def _mine(request: Request, die: str, config: str, card_id: str) -> tuple[
     card = await run_in_threadpool(cards.get, die, config, card_id, R._email(user))
     if card is not None and card["op"] == "board.record":
         return (*access.require_editor_with_full_view(request, die, config), card)
+    if card is not None and card["op"] == "order.receive":
+        return (*access.require_orders_reader(request, die, config), card)
+    if card is not None and card["op"] in AF.RIGHTS:
+        return (*AF.require(request, die, config, card["op"]), card)
     user, production = access.require_order_writer(request, die, config)
     if card is None:
         raise _refuse("card_not_found")
@@ -50,7 +54,7 @@ async def _mine(request: Request, die: str, config: str, card_id: str) -> tuple[
 
 def _made(die: str, config: str, card: dict) -> Optional[dict]:
     """What this card wrote already."""
-    find = {"order_draft.edit": AE.written, "board.record": AB.recorded, "order.shop_number": AB.numbered}.get(card["op"])
+    find = {"order_draft.edit": AE.written, "board.record": AB.recorded, "order.shop_number": AB.numbered, "order.receive": AR.received, **dict.fromkeys(AF.RIGHTS, AF.written)}.get(card["op"])
     return find(die, config, card) if find else O.order_of_card(die, config, card["id"])
 
 
@@ -66,8 +70,8 @@ async def _answers(request: Request, asked: list) -> dict:
 
 @router.post("/{die}/{config}/assistant/cards/{card_id}/confirm")
 async def confirm(request: Request, die: str, config: str, card_id: str, authorization: Optional[str] = Header(default=None)):
-    """Write what the card showed - a new draft order, the change of a draft, the file set of a circuit board, the shop's number of an order - through the same
-    function as the page.  Pressed twice it answers the same."""
+    """Write what the card showed - a new draft order, the change of a draft, the file set of a circuit board, the shop's number of an order, a goods receipt, fields of the
+    production - through the same function as the page.  Pressed twice it answers the same."""
     _not_agent(authorization)
     user, production, card = await _mine(request, die, config, card_id)
     try:
@@ -92,6 +96,17 @@ async def confirm(request: Request, die: str, config: str, card_id: str, authori
             await run_in_threadpool(R._touch, die, config)
         elif card["op"] == "order.shop_number":
             made = await OR.note_shop_number(user, die, config, body["order_id"], body["shop"], {"was": body["was"]}, via)
+        elif card["op"] == "order.receive":
+            try:
+                made, changes = await run_in_threadpool(AR.write, die, config, R._email(user), card_id)
+            except O.OrderError as exc:
+                raise OR._fail(exc)
+            await run_in_threadpool(OR.note_receipts, user, die, config, made["id"], changes, via)
+        elif card["op"] in AF.RIGHTS:
+            try:
+                made = await run_in_threadpool(AF.write, die, config, user, production, card_id, via)
+            except O.OrderError as exc:
+                raise OR._fail(exc)
         else:
             asked = body.get("asked") or []
             answers = {"boards": await _answers(request, asked)} if asked else {}
@@ -99,6 +114,8 @@ async def confirm(request: Request, die: str, config: str, card_id: str, authori
         await run_in_threadpool(cards.close, die, config, card_id, "done", made["id"])
     if card["op"] == "board.record":
         return {"part_id": made["part_id"], "revision": made["revision"]}
+    if card["op"] in AF.RIGHTS:
+        return {"tab": made["tab"], "item": made["item"]}
     return {"order_id": made["id"], "number": made["number"]}
 
 

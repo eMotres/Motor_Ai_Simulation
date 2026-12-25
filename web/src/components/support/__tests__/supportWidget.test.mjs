@@ -148,7 +148,7 @@ test('the operation card: every word exists in both languages, the draft is writ
 
 const python = (f) => readFileSync(join(SRC, '..', '..', 'src', 'motor_ai_sim', 'production', f), 'utf8');
 test('every reason and code the server can send has its words', () => {
-  const server = ['assistant_orders.py', 'assistant_edit.py', 'assistant_routes.py', 'assistant_store.py', 'assistant_boards.py'].map(python).join('\n');
+  const server = ['assistant_orders.py', 'assistant_edit.py', 'assistant_routes.py', 'assistant_store.py', 'assistant_boards.py', 'assistant_receipts.py'].map(python).join('\n');
   const refused = new Set([...server.matchAll(/Refused\("(\w+)"/g)].map((m) => m[1]));
   const left = new Set([...server.matchAll(/"reason": "(\w+)"/g)].map((m) => m[1]).filter((r) => !refused.has(r) && !(r in en.operation.refused) && !(r in en.operation.board.out)));
   assert.ok(refused.size > 8 && left.size > 3);
@@ -166,6 +166,8 @@ test('every reason and code the server can send has its words', () => {
   for (const r of [...blocked, 'same']) assert.ok(en.operation.board.blocked[r], `board.blocked.${r}`);
   for (const r of ['board', 'board_no_set', 'board_no_gerber']) assert.ok(en.operation.left[r] && (python('assistant_orders.py') + python('board_sets.py')).includes(`"${r}"`), `left.${r}`);
   for (const c of ['board_changed', 'shop_number_changed']) assert.ok(en.operation.error[c] && (python('board_sets.py') + python('order_flow.py')).includes(`"${c}"`), `error.${c}`);
+  // a goods receipt: what the store itself refuses at the press
+  for (const c of ['received_meanwhile', 'over_received', 'not_ordered', 'unknown_part']) assert.ok(en.operation.error[c] && (python('order_flow.py') + python('assistant_receipts.py')).includes(`"${c}"`), `error.${c}`);
   // every question of a card has its words
   const about = [...(server + python('assistant_reads.py')).matchAll(/Choose\((?:"(\w+)" if [^"]+(?:"add" )?else )?"(\w+)"/g)].flatMap((m) => [m[1], m[2]]).filter(Boolean);
   assert.ok(about.length >= 8 && about.includes('not_found_new') && about.includes('not_found_board') && about.includes('order'));

@@ -317,7 +317,7 @@ def test_an_instruction_in_a_name_starts_nothing(env, chat):  # noqa: F811
     assert prepare(env, {"parts": evil})["kind"] in ("refused", "draft") and orders() == []
 
 
-@pytest.mark.parametrize("marker", ["[[OPERATION: orders.pay_all, number=1]]", "[[OPERATION: order.receive, qty=9]]", "[[OPERATION: page.delete]]", "[[OPERATION]]"])
+@pytest.mark.parametrize("marker", ["[[OPERATION: orders.pay_all, number=1]]", "[[OPERATION: order.details, qty=9]]", "[[OPERATION: page.delete]]", "[[OPERATION]]"])
 def test_an_invented_or_not_yet_working_operation_is_refused(env, chat, marker):  # noqa: F811
     out = chat("do it", "Below. " + marker)
     assert (out["operation"]["kind"], out["operation"]["reason"]) == ("refused", "unknown_operation") and "[[" not in out["reply"]

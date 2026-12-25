@@ -44,8 +44,10 @@ Authorized order editors can create, edit, place, mark paid, cancel or delete or
 <!-- scope:full -->
 <!-- order_reader -->
 <!-- receipt_editor -->
-**Receive goods.** Use **Receive** to record total, accepted and rejected quantities for each receipt; accepted plus rejected must equal total received.
+**Receive goods.** On the page of a placed order type the quantity that came beside the position and press **Receive**; **Received on** sets the day (today by default). Never more than ordered; a delivery in parts is received in parts. Type only the good pieces here. Damaged ones are entered on the page of the part in **BOM** and stay to come: **Record Incoming Receipt** has **Accepted** and **Rejected**, which together must equal the delivered quantity.
 <!-- /receipt_editor -->
+
+**Ask the assistant to record a delivery.** In this chat write what came, for example "the shafts came", "5 of the covers arrived yesterday" or "everything of PO-... is here". The card shows the order, the day, and for each position what comes in now and how much of the ordered quantity that makes. **Record the receipt** writes it; **Do not record** closes the card. When several orders wait for the part, the application asks which one is meant. A purchase in a shop is marked as received in its shop order.
 <!-- /order_reader -->
 <!-- /scope:full -->
 

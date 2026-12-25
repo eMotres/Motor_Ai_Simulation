@@ -883,8 +883,8 @@ export default function DevelopmentPage() {
       </Box>
     </HeaderTabs>
     {view === 'specification' && selected && isMotorProject && <ProjectStatusBar data={activity} t={tr} />}
-    {view === 'specification' && isController && <ControllerSpecForm key={selected.id} projectId={selected.id} lang={lang} ct={ct} memoryScope={user?.email ? `${developmentViewScope(user.email)}.controllerStep.${selected.id}` : null} />}
-    {view === 'specification' && (projectKind === 'propeller' || projectKind === 'other') && <TypedSpecForm key={selected.id} projectId={selected.id} lang={lang} ct={ct} memoryScope={user?.email ? `${developmentViewScope(user.email)}.typedSpecStep.${selected.id}` : null} />}
+    {view === 'specification' && isController && <ControllerSpecForm key={selected.id} projectId={selected.id} projectTitle={selected.title} lang={lang} ct={ct} memoryScope={null} />}
+    {view === 'specification' && (projectKind === 'propeller' || projectKind === 'other') && <TypedSpecForm key={selected.id} projectId={selected.id} projectTitle={selected.title} lang={lang} ct={ct} />}
     {isMotorProject && <AgentPendingPanel key={selected.id} projectId={selected.id} onDone={() => { void loadProject(selected); }} />}
     {view === 'specification' && isMotorProject && <Box sx={{ minWidth: 0 }}>
       {!schema || !spec || !selected ? <CircularProgress size={18} /> : <SpecView key={selected.id} mode={specView.mode ?? 'wizard'} onOpenWizard={specView.openWizard} onRevealField={revealField} memoryScope={user?.email ? `${developmentViewScope(user.email)}.optional.${selected.id}` : null}

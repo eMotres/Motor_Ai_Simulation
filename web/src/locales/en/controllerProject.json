@@ -1,5 +1,13 @@
 {
-  "tree": {"parts": "Subprojects:", "partOf": "Part of", "main": "Main project", "tip": "The project this one is a part of. It only arranges the list of projects: members, files and the specification stay separate. Staff only.", "open": "Show the subprojects", "close": "Hide the subprojects", "count": "Subprojects: {count}"},
+  "tree": {
+    "parts": "Subprojects:",
+    "partOf": "Part of",
+    "main": "Main project",
+    "tip": "The project this one is a part of. It only arranges the list of projects: members, files and the specification stay separate. Staff only.",
+    "open": "Show the subprojects",
+    "close": "Hide the subprojects",
+    "count": "Subprojects: {count}"
+  },
   "type": {
     "label": "Project type",
     "motor": "Motor",
@@ -92,11 +100,11 @@
     "all": "All"
   },
   "typedSpec": {
-    "tipEdit": "The requirements of this project, step by step. Fields marked * are the ones the design needs; the checks under the tabs come from the last save. Save records what changed.",
+    "tipEdit": "The requirements of this project on one page. Press a line to change it; Edit opens the answers of a section, Add row a new line. A line marked as required is one the design needs. Save records what changed.",
     "tipRead": "The specification of this project. Only the project owner and admins change it.",
-    "required": "Required {answered}/{total}",
-    "requiredTip": "Fields marked * answered. A missing one never blocks a save.",
-    "missing": "Missing",
+    "required": "{answered} of {total} required answered",
+    "requiredTip": "The answers the design needs. A missing one never blocks a save.",
+    "missing": "required",
     "yes": "Yes",
     "no": "No",
     "default": "Default: {v}",
@@ -115,6 +123,14 @@
       "edited": "{n} edited"
     },
     "showChanges": "Show",
-    "hideChanges": "Hide"
+    "hideChanges": "Hide",
+    "project": "Project · {title}",
+    "parameter": "Parameter",
+    "value": "Value",
+    "edit": "Edit",
+    "openRow": "Press to change",
+    "sourceIs": "Source: {v}",
+    "nominalIs": "nominal {v}",
+    "removeSure": "Press again to remove"
   }
 }

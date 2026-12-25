@@ -355,8 +355,13 @@ def test_series_strips_double_the_turns_and_quadruple_the_resistance(runs):
     assert abs(t_b) > 1e-3, "probe torque is noise — the ratio would be too"
     assert t_s == pytest.approx(t_b, rel=0.02), (t_b, t_s)
     assert _amp(s["psi_A_Wb"]) == pytest.approx(2 * _amp(b["psi_A_Wb"]), rel=0.02)
-    assert s["R_phase_ohm"] == pytest.approx(4 * b["R_phase_ohm"], rel=0.02)
-    assert _mean(s["P_cu_dc_W"]) == pytest.approx(_mean(b["P_cu_dc_W"]), rel=0.02)
+    # R and the DC watts also carry the length of the end turns, and that is NOT the same for the two: the coil rule
+    # (4311a75ae, owner 2026-10-30) bends a flat wire at 0.6 x ITS width, so a strip half as wide turns shorter.  The
+    # x4 is therefore exact at equal end-turn factor, and the factor each run was billed with is in its result.
+    k = float(s["end_winding_factor"]) / float(b["end_winding_factor"])
+    assert 0.9 < k < 1.0, k
+    assert s["R_phase_ohm"] == pytest.approx(4 * k * b["R_phase_ohm"], rel=0.005)
+    assert _mean(s["P_cu_dc_W"]) == pytest.approx(k * _mean(b["P_cu_dc_W"]), rel=0.02)
 
     # d_r halves and the width-direction proximity term goes as d_r², so the
     # honest expectation is ~4x; 1.3x is the floor a wrong sign or a lost
@@ -507,7 +512,10 @@ def test_the_passport_records_the_split_and_the_scaling_uses_the_real_turns():
     i = ts.index("export function turnsFactor")
     body = ts[i:i + 700]
     assert "p.wire_split0 ?? 1" in body and "k.split ?? s0" in body
-    assert "((k.N / kPar) * s) / ((p.N0 / kPar0) * s0)" in body
+    # ...and takes the empty positions of the wire grid off both sides (#678), as the datasheet does
+    assert "p.wire_omit0 ?? 0" in body and "k.omit ?? o0" in body
+    assert "((k.N / kPar) * s - o) / ((p.N0 / kPar0) * s0 - o0)" in body
+    assert "turns0 = (N0 / wp0) * ws0 - om0" in dsrc
 
 
 # ─────────────────────────────────────────────────────────────────────────────

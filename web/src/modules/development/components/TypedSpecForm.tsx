@@ -171,13 +171,13 @@ export default function TypedSpecForm({ projectId, projectTitle, lang, ct }: Pro
 
 /** One row of a table to edit: every column as a named box, laid out in reading order; long text is shown whole. */
 function RowEditor({ cols, row, lang, ct, onChange }: { cols: readonly TsColumn[]; row: TsRow; lang: string; ct: T; onChange: (row: TsRow) => void }) {
-  return <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(6, minmax(0, 1fr))', gap: 1.5, pt: 1, [NARROW]: { gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' } }} data-testid="typed-spec-row">
+  return <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(6, minmax(0, 1fr))', columnGap: 1.5, rowGap: 2, pt: 1, '& .MuiInputBase-root': { minHeight: 38 }, [NARROW]: { gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' } }} data-testid="typed-spec-row">
     {editorLayout(cols).map(({ col, span }) => { const label = localized(col.label, lang), v = row[col.id], put = (x: unknown) => onChange({ ...row, [col.id]: x });
       return <Box key={col.id} sx={{ gridColumn: `span ${span}`, minWidth: 0, [NARROW]: { gridColumn: span > 2 ? 'span 2' : 'span 1' } }}>
         {col.kind === 'number' ? <NumberBox spec={col} value={v} unit={col.unit} disabled={false} ct={ct} label={label} onChange={put} />
           : col.kind === 'choice' ? <TextField select size="small" fullWidth label={label} value={typeof v === 'string' ? v : ''} onChange={(e) => put(e.target.value || null)}>
             <MenuItem value="">{ct('spec.notSet')}</MenuItem>{(col.options ?? []).map((o) => <MenuItem key={o.value} value={o.value}>{localized(o.label, lang)}</MenuItem>)}</TextField>
-          : <TextField size="small" fullWidth multiline={span > 2} minRows={col.kind === 'longtext' ? 2 : 1} label={label} value={typeof v === 'string' ? v : ''}
+          : <TextField size="small" fullWidth multiline minRows={col.kind === 'longtext' ? 2 : 1} label={label} value={typeof v === 'string' ? v : ''}
             onChange={(e) => put(col.kind === 'longtext' ? e.target.value : e.target.value.replace(/\s*\n\s*/g, ' '))} inputProps={{ maxLength: col.kind === 'longtext' ? 4000 : 200 }} />}
       </Box>; })}
   </Box>;

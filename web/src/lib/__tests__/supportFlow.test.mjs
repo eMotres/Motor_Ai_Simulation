@@ -16,6 +16,7 @@ import assert from 'node:assert/strict';
 
 let F = null;
 try { F = await import('../supportFlow.ts'); } catch { /* old Node */ }
+const { assistantPageHref } = F ? await import('../assistantPages.ts') : {};
 const t = F ? test : test.skip;
 
 const DRAFT = { type: 'bug', title: 'Efficiency reads 140 %', description: 'PWM, 8000 rpm, 30 A' };
@@ -238,6 +239,18 @@ t('a prepared message: a text and its place, nothing to write', () => {
   const there = { ...card, project_id: undefined, die: 'Demo die', config: 'M1', tab: 'discussion' };
   for (const good of [card, there]) assert.deepEqual(F.normalizeOperation(good), good);
   for (const bad of [{ ...card, project_id: undefined }, { ...card, text: undefined }, { ...there, config: undefined }]) assert.equal(F.normalizeOperation(bad), null);
+});
+
+t('a place to open: the name of the place, nothing to write', () => {
+  const card = { name: 'page.open', kind: 'page', page: 'tests', where: 'production', view: 'tests', die: 'Demo die', config: 'M1', title: { en: 'Demo', zh: '' } };
+  assert.deepEqual(F.normalizeOperation(card), card);
+  for (const bad of [{ ...card, page: undefined }, { ...card, where: 7 }, { ...card, view: undefined }]) assert.equal(F.normalizeOperation(bad), null);
+  assert.equal(assistantPageHref(card), '/production/Demo%20die/M1/tests');
+  assert.equal(assistantPageHref({ page: 'contract', where: 'project', view: 'contract', project_id: 'demo' }), '/projects/demo/contract');
+  assert.equal(assistantPageHref({ page: 'companies', where: 'admin', view: 'directory' }), '/?tab=admin&section=directory');
+  assert.equal(assistantPageHref({ page: 'companies', where: 'admin', view: '//elsewhere' }), null);
+  assert.equal(assistantPageHref({ page: 'catalog', where: 'app', view: 'motors' }), null);
+  assert.equal(assistantPageHref({ page: 'tests', where: 'production', view: 'tests' }), null);
 });
 
 t('an answer about the BOM: its groups are a list, the numbers of the assembly stay as they came', () => {

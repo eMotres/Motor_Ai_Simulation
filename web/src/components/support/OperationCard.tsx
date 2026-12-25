@@ -2,7 +2,7 @@
  * The card of an operation the assistant named (owner 2026-12-25).  The server built it from the BOM and the orders as the signed-in person: the assistant itself saw
  * none of it.  A draft order is made or changed only by the button here; placing, sending, paying, cancelling and deleting stay buttons of the order's own page, which
  * this card only opens.  The file set of a circuit board, the shop's number of an order, a goods receipt and the fields of a production (schedule, checklist, a part, the
- * number of motors), of a project and of their files are written by the same press.  A message is only text: the person puts it into the page and sends it there.  A choice runs the same operation again with the more exact words, and the answer takes the place of this card.
+ * number of motors), of a project and of their files are written by the same press.  A message is only text: the person puts it into the page and sends it there.  A place is only opened.  A choice runs the same operation again with the more exact words, and the answer takes the place of this card.
  */
 import { lazy, Suspense, useState, type ReactNode } from 'react';
 import { Box, Button, CircularProgress, MenuItem, TextField, Typography } from '@mui/material';
@@ -22,6 +22,7 @@ const boardCards = watchChunkImport(() => import('./BoardCards'));
 const BoardSetCard = lazy(() => boardCards().then((m) => ({ default: m.BoardSetCard })));
 const BoardCheckCard = lazy(() => boardCards().then((m) => ({ default: m.BoardCheckCard })));
 const BoardAnswers = lazy(() => boardCards().then((m) => ({ default: m.BoardAnswers })));
+const PageCard = lazy(watchChunkImport(() => import('./PageCard')));
 
 const FEW = 8;
 /** choices that may be long: a list to open, not a row of buttons */
@@ -33,7 +34,8 @@ const codeOf = (e: unknown): string | null => {
   return typeof code === 'string' ? code : null;
 };
 
-export default function OperationCard({ first, lang }: { first: Operation; lang: string }) {
+/** `onTab`: a tab of the application was opened behind the chat, which covers it on a phone */
+export default function OperationCard({ first, lang, onTab }: { first: Operation; lang: string; onTab?: () => void }) {
   const { t } = useTranslation('support');
   const zh = lang.toLowerCase().startsWith('zh');
   const [op, setOp] = useState<Operation>(first);
@@ -332,6 +334,7 @@ export default function OperationCard({ first, lang }: { first: Operation; lang:
       {op.kind === 'receipt' && receipt(op)}
       {op.kind === 'fields' && fields(op)}
       {op.kind === 'message' && message(op)}
+      {op.kind === 'page' && <Suspense fallback={<CircularProgress size={14} />}><PageCard card={op} title={two(op.title)} zh={zh} onTab={onTab} /></Suspense>}
       {op.kind === 'choose' && pick(op)}
       {op.kind === 'open' && orders(op.action, [op])}
       {op.kind === 'orders' && orders(op.action, op.orders)}

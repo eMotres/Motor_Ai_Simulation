@@ -206,8 +206,10 @@ def _stamp_production_revisions(draft: dict, emails: list, stamp: str) -> None:
                     continue
                 if isinstance(r.get("alert"), dict) and r["alert"].get("mode") == "urgent":
                     continue
-                rows = [x for x in r.get("digest_sent") or [] if isinstance(x, dict) and str(x.get("email")).lower() not in mine]
-                rows += [{"email": e, "sent_at": stamp} for e in sorted(mine)]
+                # the FIRST delivery to a member starts his reminders: ``emails`` of a retry names the members already served too
+                rows = [x for x in r.get("digest_sent") or [] if isinstance(x, dict)]
+                have = {str(x.get("email")).lower() for x in rows}
+                rows += [{"email": e, "sent_at": stamp} for e in sorted(mine - have)]
                 r["digest_sent"] = rows
 
         PR.mutate_file(die, config, "revisions.json", mut)

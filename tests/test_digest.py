@@ -1167,6 +1167,32 @@ def test_the_digest_send_stamps_the_revision_and_the_reminders_count_from_it(d):
     assert rows and not any(r["alerted"] for r in rows)
 
 
+def test_the_open_and_acknowledge_link_is_the_one_of_the_newest_revision(d):
+    from motor_ai_sim.digest import build as B, collect as C
+    group = B.get_group(XSCOPE)
+
+    def rev(number, ts):
+        return C.Item("revision", ts, f"Revision {number} published", f"版本 {number} 已发布",
+                      f"/production/x/L12/changes?item={number}", frozenset(), key=f"rev:{number}", link_policy="none")
+    older, newer = rev("1.0", T0 - 7200), rev("1.1", T0 - 60)
+    for items in ([newer, older], [older, newer]):                                               # the draft passes them newest first
+        text, page = B.compose(group, items, 0, T0 - 9000, T0, False)
+        ack = [line for line in text.splitlines() if line.startswith("Open and acknowledge: ")]
+        assert len(ack) == 1 and ack[0].endswith("item=1.1")
+        assert page.count("item=1.1") == 1 and "item=1.0" not in page
+
+
+def test_a_retry_to_the_others_does_not_restart_the_reminders_of_a_member_already_served(d):
+    from motor_ai_sim.digest import approval as AP
+    _revisions_file(d)
+    draft = {"scope": XSCOPE, "items": [{"kind": "revision", "key": "rev:1.1"}]}
+    AP._stamp_production_revisions(draft, [LI], at(0))
+    AP._stamp_production_revisions(draft, [LI, ANNA], at(7200))                                  # the retry: LI was served, ANNA now
+    rev = d["PR"].load_file(DIE, CFG, "revisions.json")["revisions"][0]
+    assert {x["email"]: x["sent_at"] for x in rev["digest_sent"]} == {LI: at(0), ANNA: at(7200)}
+    assert len(rev["digest_sent"]) == 2
+
+
 # -- price-restricted messages: recipients by account identity, overflow recheck (owner 2026-11-23) -------------------------------------
 
 def _restricted_world(d, *, public=25):

@@ -16,7 +16,7 @@ import zipfile
 from pathlib import Path
 from typing import Any, Optional
 
-from motor_ai_sim.production import categories, models, order as O, store
+from motor_ai_sim.production import board_params, board_tables, categories, models, order as O, store
 
 SETS_FILE = "board_sets.json"
 #: what a file of a board is, in the order of the package
@@ -139,8 +139,8 @@ def _text(value: Any, what: str, required: bool = False) -> str:
 
 
 def record(die: str, config: str, part_id: str, who: str, body: Any) -> dict:
-    """Record a set: ``{"revision", "assembly": bool, "files": [{"file_id", "role", "variants"?: [name], "unchanged"?: bool}]}``.  Only current files of this
-    production; the sha256 is taken here.  The same set sent twice (a double click) is one set."""
+    """Record a set: ``{"revision", "assembly": bool, "params"?: {...}, "files": [{"file_id", "role", "variants"?: [name], "unchanged"?: bool}]}`` (``params``:
+    :mod:`board_params`).  Only current files of this production; the sha256 is taken here.  The same set sent twice (a double click) is one set."""
     body = body if isinstance(body, dict) else {}
     parts, _docs = _load(die, config)
     part = next((p for p in parts if p.get("id") == part_id), None)
@@ -149,6 +149,7 @@ def record(die: str, config: str, part_id: str, who: str, body: Any) -> dict:
     if str(part.get("kind") or "") == "assembly":
         raise O.OrderError("assembly_part", "An assembly is not ordered as a part; record the set on the board that is ordered.")
     revision = _text(body.get("revision"), "The revision", True)
+    params = board_params.clean(body.get("params"), body.get("assembly") is True)
     asked = body.get("files")
     if not isinstance(asked, list) or not asked or len(asked) > MAX_FILES or not all(isinstance(f, dict) for f in asked):
         raise O.OrderError("no_files", "Choose 1 to %d files." % MAX_FILES)
@@ -167,19 +168,24 @@ def record(die: str, config: str, part_id: str, who: str, body: Any) -> dict:
             raise O.OrderError("bad_form", "variants: a list of names expected.")
         variants = list(dict.fromkeys(_text(v, "The name of a variant", True) for v in named))
         path = store.read_uploaded_file(die, config, fid)
+        refs = board_tables.designators(path, usable[fid]["name"]) if f["role"] in ("bom", "cpl") else None
         files.append({"file_id": fid, "name": usable[fid]["name"], "role": f["role"], "sha256": O._sha(path), "variants": variants, "unchanged": f.get("unchanged") is True,
-                      **({"drill": True} if f["role"] in ("gerber", "drill") and _has_drill(path, usable[fid]["name"]) else {})})
+                      **({"drill": True} if f["role"] in ("gerber", "drill") and _has_drill(path, usable[fid]["name"]) else {}),
+                      **({"refs": refs} if refs else {})})
     files.sort(key=lambda f: (ROLES.index(f["role"]), f["name"].casefold()))
-    new = {"id": models._new_id("bset"), "part_id": part_id, "revision": revision, "assembly": body.get("assembly") is True, "files": files, "created_at": models._now(), "created_by": who}
+    new = {"id": models._new_id("bset"), "part_id": part_id, "revision": revision, "assembly": body.get("assembly") is True, **({"params": params} if params else {}), "files": files, "created_at": models._now(), "created_by": who}
     if len(variants_of(new)) > MAX_VARIANTS:
         raise O.OrderError("bad_form", "At most %d variants." % MAX_VARIANTS)
     kept: dict = {}
-    same = ("revision", "assembly", "files")
+
+    def same(a, b):                                                       # ``refs`` are read from the file, whose sha256 is compared
+        plain = [[{k: v for k, v in f.items() if k != "refs"} for f in s.get("files") or []] for s in (a, b)]
+        return plain[0] == plain[1] and all(a.get(k) == b.get(k) for k in ("revision", "assembly", "params"))
 
     def put(d):
         rows = d.setdefault("sets", [])
         last = next((s for s in reversed(rows) if isinstance(s, dict) and s.get("part_id") == part_id), None)
-        if last is not None and all(last.get(k) == new[k] for k in same):
+        if last is not None and same(last, new):
             kept["set"] = last
             return
         rows.append(new)
@@ -187,20 +193,31 @@ def record(die: str, config: str, part_id: str, who: str, body: Any) -> dict:
     store.mutate_file(die, config, SETS_FILE, put)
     if kept.get("new"):
         store.append_audit(die, config, models.audit_entry(who, "create", "board_set", new["id"], {
-            "part_id": part_id, "revision": revision, "assembly": new["assembly"], "files": [{k: f[k] for k in ("file_id", "name", "role", "sha256", "variants", "unchanged")} for f in files]}))
+            "part_id": part_id, "revision": revision, "assembly": new["assembly"], **({"params": params} if params else {}), "files": [{k: f[k] for k in ("file_id", "name", "role", "sha256", "variants", "unchanged")} for f in files]}))
     return kept["set"]
 
 
 # ── what looks wrong ─────────────────────────────────────────────────────────
 
+def _designators(files: list[dict]) -> Optional[tuple[set, set]]:
+    """The designators of the ONE BOM and the ONE placement file; None when there is not exactly one of each, or one of them could not be read."""
+    tables = [[f for f in files if f["role"] == role] for role in ("bom", "cpl")]
+    if any(len(t) != 1 or not t[0].get("refs") for t in tables):
+        return None
+    return set(tables[0][0]["refs"]), set(tables[1][0]["refs"])
+
+
 def check(found: dict, variant: str, stale: set) -> list[dict]:
-    """The warnings of one variant of a set, ``{"key", "code", "file"?}``; ``key`` is what a person confirms.  ``stale``: the files replaced or archived by now."""
+    """The warnings of one variant of a set, ``{"key", "code", "file"?, "refs"?}``; ``key`` is what a person confirms.  ``stale``: the files replaced or archived by now."""
     files = files_of(found, variant)
     count = {r: sum(1 for f in files if f["role"] == r) for r in ROLES}
     out = [{"key": c, "code": c} for c, wrong in (
         ("no_drill", not any(f.get("drill") for f in files)),
         ("no_bom", bool(found.get("assembly")) and not count["bom"]), ("no_cpl", bool(found.get("assembly")) and not count["cpl"]),
         ("several_bom", count["bom"] > 1), ("several_cpl", count["cpl"] > 1)) if wrong]
+    refs = _designators(files) if found.get("assembly") else None
+    if refs:
+        out += [{"key": code, "code": code, "refs": board_tables.listed(odd)} for code, odd in (("not_placed", refs[0] - refs[1]), ("not_in_bom", refs[1] - refs[0])) if odd]
     want = _plain_revision(found.get("revision"))
     for f in files:
         carried = revision_in(f["name"])
@@ -217,9 +234,12 @@ def has_gerber(found: dict, variant: str) -> bool:
 
 def view(found: dict, stale: set) -> dict:
     """A set as a page shows it, every variant with its warnings (one variant without a name when the set has none)."""
-    return {**{k: found.get(k) for k in ("id", "part_id", "revision", "assembly", "created_at", "created_by")},
+    def compared(v: str) -> dict:                                         # the two tables were read and name the same parts
+        refs = _designators(files_of(found, v)) if found.get("assembly") else None
+        return {"placed": len(refs[1])} if refs and refs[0] == refs[1] else {}
+    return {**{k: found.get(k) for k in ("id", "part_id", "revision", "assembly", "created_at", "created_by")}, **({"params": found["params"]} if found.get("params") else {}),
             "files": [{**{k: f.get(k) for k in ("file_id", "name", "role", "sha256", "variants", "unchanged")}, "stale": f["file_id"] in stale} for f in found.get("files") or []],
-            "variants": [{"name": v, "gerber": has_gerber(found, v), "warnings": check(found, v, stale)} for v in variants_of(found) or [""]]}
+            "variants": [{"name": v, "gerber": has_gerber(found, v), "warnings": check(found, v, stale), **compared(v)} for v in variants_of(found) or [""]]}
 
 
 # ── the line of an order ─────────────────────────────────────────────────────
@@ -232,7 +252,7 @@ def _question(part_id: str, name: Any, reason: str, found: Optional[dict], stale
 
 def _mark(found: Optional[dict], variant: str, confirmed: list) -> dict:
     return {"set_id": found["id"] if found else "", "revision": found["revision"] if found else "", "variant": variant, "assembly": bool(found and found.get("assembly")),
-            "confirmed": sorted(confirmed)}
+            "confirmed": sorted(confirmed), **({"params": found["params"]} if found and found.get("params") else {})}
 
 
 def _line_files(found: dict, variant: str) -> dict[str, list[dict]]:
@@ -318,4 +338,5 @@ def sheet_text(line: dict) -> str:
     if mark.get("variant"):
         out.append("Variant 型号: %s" % mark["variant"])
     out.append("With assembly 含贴装" if mark.get("assembly") else "Bare board 仅裸板")
+    out += [s for s in [board_params.sheet_line(mark.get("params"))] if s]
     return "\n".join([*out, *("%s: %s" % (role, "; ".join(f["name"] for f in line["files"][role])) for role in ROLES if (line.get("files") or {}).get(role))])

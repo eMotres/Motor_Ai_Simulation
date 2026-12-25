@@ -538,7 +538,7 @@ def summary(o: dict) -> dict:
     for ln in lines:
         cats[ln.get("category")] = cats.get(ln.get("category"), 0) + 1
     return {**{k: o.get(k) for k in ("id", "number", "created_at", "created_by", "list", "status", "supplier", "po", "motors", "placed_at", "placed_by",
-                                     "placed_on", "cancelled_at", "cancel_reason", "paid_on")},
+                                     "placed_on", "cancelled_at", "cancel_reason", "paid_on")}, **({"shop_order": o["shop_order"]} if o.get("shop_order") else {}),
             "lines": len(lines), "pieces": sum(int(ln.get("qty") or 0) for ln in lines if not categories.is_service(ln.get("category"))), "categories": cats, "files": files, "has_package": files > 0}
 
 
@@ -737,7 +737,7 @@ def zip_label(name: str) -> str:
 
 
 def package_files(die: str, config: str, order: dict) -> list[dict]:
-    """The files of the package in ZIP order: ``{"arcname", "path", "file_id", "name", "sha256", "part_id"}``.  ``OrderError`` 409 when a file
+    """The files of the package in ZIP order: ``{"arcname", "path", "file_id", "name", "sha256", "part_id", "role"}``.  ``OrderError`` 409 when a file
     is gone or changed since the order was made."""
     from motor_ai_sim.production import board_sets
     from motor_ai_sim.production import routes as R
@@ -758,7 +758,7 @@ def package_files(die: str, config: str, order: dict) -> list[dict]:
                 else:
                     base = f["name"]                                  # the files of a board keep their own names: they are what the shop gets, and what is compared
                 arc = R._unique_zip_name(stem, base, used)
-                out.append({"arcname": arc, "path": path, "file_id": f["file_id"], "name": f["name"], "sha256": f["sha256"], "part_id": ln["part_id"]})
+                out.append({"arcname": arc, "path": path, "file_id": f["file_id"], "name": f["name"], "sha256": f["sha256"], "part_id": ln["part_id"], "role": kind})
     from motor_ai_sim.production import order_nesting
     return out + order_nesting.package_entries(die, config, order)                   # a READY laser nesting rides in the same ZIP
 

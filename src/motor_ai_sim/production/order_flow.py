@@ -16,6 +16,7 @@ from motor_ai_sim.production import models, order as O, order_bom, store
 
 PRICES_FILE = "order_prices.json"
 MAX_REFERENCE = 200
+MAX_SHOP_NUMBER = 80
 
 
 def _today() -> str:
@@ -259,6 +260,36 @@ def mark_paid(die: str, config: str, order_id: str, who: str, body: Any) -> dict
         o["status"], o["paid_on"], o["paid_by"], o["paid_at"], o["payment_reference"], o["payment_proof"] = "paid", day, who, stamp, reference, proof or None
         o.setdefault("history", []).append({"status": "paid", "at": stamp, "by": who, "paid_on": day, "reference": reference})
     return _mutate(die, config, order_id, apply)
+
+
+@O.one_at_a_time
+def set_shop_order(die: str, config: str, order_id: str, who: str, body: Any) -> tuple[dict, Optional[dict]]:
+    """The number the shop gave this order on its own site, and the day (``{"number", "on"}``; an empty number takes it off again).  A note beside the order: the
+    status, positions, quantities and files do not change, so it is written at any time, also after the order was placed.  Returns ``(order, what stood there before)``."""
+    from motor_ai_sim.directory.models import check_no_bank_fields
+    body = body if isinstance(body, dict) else {}
+    try:
+        check_no_bank_fields(body)
+    except ValueError as exc:
+        raise O.OrderError("bank_details", str(exc))
+    order = _find(die, config, order_id)
+    if order["status"] == "cancelled":
+        raise O.OrderError("cancelled", "A cancelled order gets no shop order number.", status=409)
+    number = " ".join(str(body.get("number") or "").split())
+    if len(number) > MAX_SHOP_NUMBER:
+        raise O.OrderError("bad_form", "The order number of the shop: at most %d characters." % MAX_SHOP_NUMBER)
+    day = str(body.get("on") or _today())
+    models.validate_iso_date(day, "on")
+    was = order.get("shop_order")
+    if (was or {}).get("number", "") == number and (not number or was.get("on") == day):
+        return order, was                                    # the same again (a double click)
+
+    def apply(o):
+        if number:
+            o["shop_order"] = {"number": number, "on": day, "by": who, "at": models._now()}
+        else:
+            o.pop("shop_order", None)
+    return _mutate(die, config, order_id, apply), was
 
 
 def received_here(die: str, config: str, order: dict) -> dict[str, float]:

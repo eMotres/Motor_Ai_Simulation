@@ -70,6 +70,7 @@ OPERATIONS: tuple[Operation, ...] = (
               DELETE ~/orders/{order_id}""")),
     # ── planned: filled by the assistant, written after the person's press ──────────────────────────────────────────────────────────────────────────────
     Operation("order.receive", FILL, PLANNED, PAGE_RIGHT, "goods receipt of an order", routes=_lines("POST ~/orders/{order_id}/receive")),
+    Operation("order.shop_number", FILL, PLANNED, ORDERS_RIGHT, "the order number of the shop of an order", routes=_lines("POST ~/orders/{order_id}/shop-number")),
     Operation("order.details", FILL, PLANNED, ORDERS_RIGHT, "attachments, nesting, prices and suppliers of an order", routes=_lines("""
               POST ~/orders/{order_id}/attachments
               PUT ~/orders/{order_id}/nesting

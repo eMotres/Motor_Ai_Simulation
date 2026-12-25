@@ -4,7 +4,7 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 
-from motor_ai_sim.production import access, board_sets as B, models, order as O, store
+from motor_ai_sim.production import access, board_params, board_sets as B, models, order as O, store
 from motor_ai_sim.production import routes as R
 
 router = APIRouter(prefix="/api/production", tags=["production"])
@@ -13,7 +13,8 @@ router = APIRouter(prefix="/api/production", tags=["production"])
 def _answer(die: str, config: str, part_id: str) -> dict:
     docs = [d for d in (store.load_file(die, config, "documents.json") or {}).get("documents", []) if isinstance(d, dict)]
     stale = models.stale_file_ids(docs)
-    return {"roles": list(B.ROLES), "sets": [B.view(s, stale) for s in reversed(B.sets_of(die, config, part_id))], "files": B.candidates(die, config, part_id)}
+    return {"roles": list(B.ROLES), "sets": [B.view(s, stale) for s in reversed(B.sets_of(die, config, part_id))], "files": B.candidates(die, config, part_id),
+            "choices": board_params.choices()}
 
 
 @router.get("/{die}/{config}/boards/{part_id}")

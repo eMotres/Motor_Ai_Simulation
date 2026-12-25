@@ -1282,6 +1282,13 @@
     "paidOn": "Paid on",
     "reason": "Reason",
     "paidNote": "Only a status mark: nothing is paid here and no bank data is kept.",
+    "sums": "SHA256 list",
+    "sumsTip": "The checksums of the files in the ZIP. Compare the files with it before you upload them to a shop.",
+    "shopNumber": "Shop order number",
+    "shopNumberOn": "Ordered in the shop on",
+    "shopNumberIs": "Shop order {number}, {on}",
+    "shopNumberTip": "Entered by {by}, {at}",
+    "shopNumberNote": "The number the shop gave this order. The positions, quantities, files and status do not change. An empty field removes the number.",
     "cancelNote": "The order stays in the list as cancelled with this reason. What it wrote into the ordering status stays as it is. Its prices stay in the BOM and can be edited there.",
     "cancelDraftNote": "The draft is cancelled and stays in the list.",
     "cancelledNote": "Cancelled: {reason}",
@@ -1312,7 +1319,8 @@
     "dialog": {
       "paid": "Mark as paid",
       "cancel": "Cancel order",
-      "revert": "Revert to draft"
+      "revert": "Revert to draft",
+      "shop": "Shop order number"
     },
     "nesting": {
       "title": "Laser nesting",
@@ -1662,6 +1670,44 @@
     "noGerber": "There is no Gerber file. A board is not ordered without it.",
     "earlier": "Earlier sets: {list}",
     "lineTip": "The recorded file set this board is ordered from.",
+    "placed": "BOM and placement match",
+    "placedTip": "The BOM and the placement file (CPL) name the same designators.",
+    "params": {
+      "tip": "What the board shop asks for. Optional. It is kept with this revision and printed on the order sheet; the Gerber files and the notes stay the source.",
+      "layers": "Layers",
+      "thickness_mm": "Thickness, mm",
+      "copper_oz": "Outer copper, oz",
+      "inner_copper_oz": "Inner copper, oz",
+      "finish": "Surface finish",
+      "colour": "Solder mask colour",
+      "sides": "Assembly sides",
+      "layersIs": "{n} layers",
+      "copperIs": "outer copper {oz} oz",
+      "innerIs": "inner copper {oz} oz",
+      "finishes": {
+        "hasl": "HASL",
+        "hasl_lead_free": "HASL lead-free",
+        "enig": "ENIG",
+        "osp": "OSP",
+        "immersion_silver": "Immersion silver",
+        "immersion_tin": "Immersion tin",
+        "hard_gold": "Hard gold"
+      },
+      "colours": {
+        "green": "Green",
+        "black": "Black",
+        "blue": "Blue",
+        "red": "Red",
+        "white": "White",
+        "yellow": "Yellow",
+        "purple": "Purple"
+      },
+      "sidesOf": {
+        "top": "Top side",
+        "bottom": "Bottom side",
+        "both": "Both sides"
+      }
+    },
     "role": {
       "gerber": "Gerber",
       "drill": "Drill",
@@ -1674,7 +1720,8 @@
     "problem": {
       "revision": "Enter the board revision.",
       "files": "Tick at least one file.",
-      "role": "Say what every ticked file is."
+      "role": "Say what every ticked file is.",
+      "params": "Correct the marked board values."
     },
     "warn": {
       "no_drill": "No drill file was found, also not inside the Gerber archive.",
@@ -1684,7 +1731,9 @@
       "several_cpl": "There is more than one placement file (CPL).",
       "replaced": "{file} was replaced or archived after the set was recorded.",
       "other_revision": "{file} carries another revision in its name and is not marked as not changed.",
-      "no_set": "No file set is recorded for this board. It is ordered with the ordinary files of the part."
+      "no_set": "No file set is recorded for this board. It is ordered with the ordinary files of the part.",
+      "not_placed": "In the BOM but not in the placement file (CPL): {refs}",
+      "not_in_bom": "In the placement file (CPL) but not in the BOM: {refs}"
     },
     "ask": {
       "title": "Circuit boards in this order",

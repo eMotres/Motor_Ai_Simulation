@@ -185,6 +185,32 @@ async def download_order_zip(request: Request, die: str, config: str, order_id: 
     return _attachment(data, "%s_package.zip" % (found.get("number") or order_id[-8:]), "application/zip")
 
 
+def _package_list(die: str, config: str, order: dict) -> list[dict]:
+    files = O.package_files(die, config, order)
+    if not files:
+        raise HTTPException(status_code=404, detail="This order has no drawings or models: no package.")
+    return files
+
+
+@router.get("/{die}/{config}/orders/{order_id}/files")
+async def list_order_files(request: Request, die: str, config: str, order_id: str):
+    """What the package holds, without the files: the name in the ZIP, the own name, the role and the sha256.  The files on a computer are compared with it before they are
+    uploaded to a shop (``agent-account files-check``)."""
+    _user, _production, found = await run_in_threadpool(_order, request, die, config, order_id)
+    files = await run_in_threadpool(_flow, _package_list, die, config, found)
+    return {"order_id": order_id, "number": found.get("number"), "status": found.get("status"),
+            "files": [{**{k: f[k] for k in ("arcname", "name", "sha256", "part_id")}, "role": f.get("role") or "nesting"} for f in files]}
+
+
+@router.get("/{die}/{config}/orders/{order_id}/SHA256SUMS.txt")
+async def download_order_sums(request: Request, die: str, config: str, order_id: str):
+    """The same list as a text file beside the ZIP (``sha256sum -c`` reads it in the unpacked package)."""
+    user, _production, found = await run_in_threadpool(_order, request, die, config, order_id)
+    files = await run_in_threadpool(_flow, _package_list, die, config, found)
+    R._audit(R._email(user), die, config, "download", "order_sums", order_id, {"number": found.get("number"), "files": len(files)})
+    return _attachment("".join("%s  %s\n" % (f["sha256"], f["arcname"]) for f in files).encode("utf-8"), "%s_SHA256SUMS.txt" % (found.get("number") or order_id[-8:]), "text/plain")
+
+
 # ── one order line on its own (owner 2026-12-15: «мне нужно отдельно чертежи и степ-файлы на эти позиции») ───────────────────────────
 
 def _line(request: Request, die: str, config: str, order_id: str, part_id: str) -> tuple[dict, dict, dict, dict, list]:
@@ -374,6 +400,18 @@ async def order_paid(request: Request, die: str, config: str, order_id: str):
     paid = await run_in_threadpool(_flow, F.mark_paid, die, config, order_id, R._email(user), body)
     R._audit(R._email(user), die, config, "update", "order", order_id, {"status": "paid", "paid_on": paid.get("paid_on"), "number": paid.get("number")})
     return F.public(die, config, paid, True)
+
+
+@router.post("/{die}/{config}/orders/{order_id}/shop-number")
+async def order_shop_number(request: Request, die: str, config: str, order_id: str):
+    """The number (and day) the shop gave this order: ``{"number", "on"}``, an empty number takes it off.  Nothing else of the order changes."""
+    user, production = _writer(request, die, config)
+    body = await _json(request)
+    updated, was = await run_in_threadpool(_flow, F.set_shop_order, die, config, order_id, R._email(user), body)
+    if updated.get("shop_order") != was:
+        plain = lambda v: {k: v[k] for k in ("number", "on")} if v else None          # noqa: E731
+        R._audit(R._email(user), die, config, "update", "order", order_id, {"shop_order": {"old": plain(was), "new": plain(updated.get("shop_order"))}, "number": updated.get("number")})
+    return F.public(die, config, updated, access.can_see_order_prices(user, production))
 
 
 @router.post("/{die}/{config}/orders/{order_id}/receive")

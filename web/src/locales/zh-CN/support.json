@@ -142,7 +142,18 @@
       "other_list": "在另一份清单中，需要单独的订单",
       "in_this_draft": "已在此草稿中",
       "not_in_draft": "此草稿中没有找到",
-      "not_in_checklist": "检查清单中没有找到"
+      "not_in_checklist": "检查清单中没有找到",
+      "no_document": "当前文档中没有找到"
+    },
+    "message": {
+      "messages": "项目消息",
+      "discussion": "讨论消息",
+      "copy": "复制文本",
+      "copied": "已复制",
+      "open": {
+        "messages": "放入“消息”",
+        "discussion": "放入“讨论”"
+      }
     },
     "choose": {
       "production": "哪个生产项目？",
@@ -168,7 +179,18 @@
       "not_found_item": "检查清单中没有找到：{word}。您指的是哪一项？",
       "item_status": "要设为哪个状态？",
       "which_part": "哪个零件？",
-      "not_found_part": "BOM 中没有找到：{word}。您指的是哪个零件？"
+      "not_found_part": "BOM 中没有找到：{word}。您指的是哪个零件？",
+      "project": "哪个项目？",
+      "projectLabel": "项目",
+      "not_found_project": "这里没有项目“{word}”。您指的是哪一个？",
+      "message_place": "消息要写到哪里？",
+      "message_placeLabel": "生产项目或项目",
+      "which_motor": "项目中的哪台电机？",
+      "not_found_motor": "项目中没有电机“{word}”。您指的是哪一台？",
+      "which_document": "哪份文档？",
+      "not_found_document": "当前文档中没有找到：{word}。您指的是哪一份？",
+      "which_newer": "由哪份文档取代？",
+      "archive_reason": "为什么放入归档？"
     },
     "open": {
       "order": "打开订单 {number}",
@@ -183,7 +205,10 @@
       "delete": "请您在草稿页面上自行删除",
       "bom": "打开 BOM",
       "timeline": "打开时间线",
-      "checklist": "打开检查清单"
+      "checklist": "打开检查清单",
+      "documents": "打开文档",
+      "motors": "打开电机",
+      "project": "打开项目"
     },
     "status": {
       "draft": "草稿",
@@ -208,12 +233,18 @@
       "spec": "规格",
       "coating": "涂层",
       "note": "备注",
-      "supplier": "供应商"
+      "supplier": "供应商",
+      "topic": "主题",
+      "reason": "原因",
+      "folder": "文件夹",
+      "revision": "版本",
+      "title": "标题",
+      "customer": "客户组织"
     },
     "refused": {
-      "no_right": "您的账户在此生产项目中不能执行此操作。生产项目的所有者或有订单权限的人可以执行。",
+      "no_right": "您的账户在这里不能执行此操作。生产项目或项目的所有者，或有相应权限的人可以执行。",
       "no_production": "没有您的账户可以执行此操作的生产项目。",
-      "unknown_operation": "助手目前还不能执行此操作。它可以准备或修改订单草稿、打开已有订单、填写商店订单号、登记收货、填写排程、检查清单、零件字段及其采购数据、修改电机数、登记和核对电路板的文件集，以及显示尚未订货、尚未收到、装配还缺、缺少图纸、供应商或价格的零件。",
+      "unknown_operation": "助手目前还不能执行此操作。它可以准备或修改订单草稿、打开已有订单、填写商店订单号、登记收货、填写排程、检查清单、零件字段及其采购数据、修改电机数、整理文档并将其放入归档、填写项目及其电机、准备消息文本、登记和核对电路板的文件集，以及显示尚未订货、尚未收到、装配还缺、缺少图纸、供应商或价格的零件。",
       "bad_number": "“{value}”不能作为{field}。",
       "all_ordered": "BOM 中的所有零件都已在订单中。",
       "not_in_bom": "此生产项目的 BOM 中没有找到：{words}",
@@ -258,7 +289,15 @@
       "one_part": "一个名称只能用于一个零件。请说明是哪个零件。",
       "thickness_here": "{names}：只有铜板和 FR4 绝缘件才填写厚度。",
       "per_order": "{names}：此行的数量按订单固定，不随电机数变化。请在 BOM 中修改。",
-      "category_by_hand": "类别“{categories}”只能在零件页面上修改。"
+      "category_by_hand": "类别“{categories}”只能在零件页面上修改。",
+      "no_documents": "这里没有当前文档。",
+      "one_document": "此操作只能用于一份文档。请写出准确名称。",
+      "released_document": "{names}：此文件属于已发布的版本，只能由新版本取代。",
+      "no_project": "没有您的账户可以执行此操作的项目。",
+      "staff_field": "此内容只能由平台工程师修改。请在“消息”中告诉他们。",
+      "no_motors": "此项目还没有关联电机。",
+      "no_text": "消息要写什么？",
+      "messages_moved": "此项目的消息在另一处编写。请打开项目中的“消息”。"
     },
     "error": {
       "card_not_found": "此卡片已失效。请重新向助手提出。",
@@ -278,7 +317,7 @@
       "unknown_part": "某一项已不在此订单中。未保存任何内容。请重新向助手提出。",
       "cancelled": "此订单已取消。未保存任何内容。",
       "fields_changed": "这些值在此期间已被修改。未保存任何内容。请重新向助手提出。",
-      "field_right_required": "您的账户不能在此生产项目中修改此内容。"
+      "field_right_required": "您的账户不能在这里修改此内容。"
     },
     "edit": {
       "title": "修改草稿 {number}",
@@ -387,7 +426,10 @@
       "title": {
         "timeline": "修改排程",
         "checklist": "修改检查清单",
-        "bom": "修改 BOM"
+        "bom": "修改 BOM",
+        "documents": "修改文档",
+        "motors": "修改项目的电机",
+        "project": "修改项目"
       },
       "empty": "空",
       "save": "保存",

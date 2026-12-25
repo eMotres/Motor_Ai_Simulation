@@ -16,6 +16,9 @@ MAX_CHOICES = 40
 YES = {"yes", "true", "1", "all", "everything"}
 #: ``parts`` value that names one part of the BOM exactly (a button of the card); a word of the person never starts like this
 BY_ID = "id:"
+#: answered by ``development.assistant_projects``
+PROJECT = ("project.fields", "project.motor", "project.document", "message.prepare")
+PROJECT_FILES, PRODUCTION_FILES = ("project.document",), ("document.fill", "document.archive")
 
 
 class Refused(Exception):
@@ -85,10 +88,11 @@ def _choose_production(request: Any, user: dict, right, given: dict) -> None:
 
 # ── the chat ─────────────────────────────────────────────────────────────────
 
-def prompt(request: Any, place: Any) -> str:
-    """The block of the system prompt with the operations open to this person here; "" when it cannot be decided."""
+def prompt(request: Any, place: Any, project: Any = None) -> str:
+    """The block of the system prompt with the operations open to this person here (``project``: the open project page); "" when it cannot be decided."""
     try:
         user, production = _member(request, place)
+        from motor_ai_sim.development import assistant_projects
         from motor_ai_sim.production import assistant_boards, assistant_fields
         if production is not None:
             here = [production]
@@ -100,23 +104,29 @@ def prompt(request: Any, place: Any) -> str:
         order = may(access.can_order_and_price)
         read, edit = order or may(access.can_read_orders), may(assistant_boards.may_edit)
         fill = [name for name, right in assistant_fields.RIGHTS.items() if may(right)]
+        project_open, more = assistant_projects.open_here(user, project)
+        skip = PROJECT_FILES if production is not None else PRODUCTION_FILES if project_open else ()   # "the drawing" is a file of the open page
+        fill = [name for name in [*fill, *more] if name not in skip]
         if not (order or read or edit or fill or production is not None):
             return ""
-        return ops.prompt(production_open=production is not None, may_order=order, may_read_orders=read, may_edit=edit, may_fill=fill, categories=categories.CATEGORIES)
+        return ops.prompt(production_open=production is not None, project_open=project_open, may_order=order, may_read_orders=read, may_edit=edit, may_fill=fill, categories=categories.CATEGORIES)
     except Exception:                                                 # noqa: BLE001 - without rights there are no operations; the answer still goes out
         return ""
 
 
-def answer(request: Any, place: Any, name: Any, given: Any, sid: str) -> dict:
-    """The card for one named operation.  Every refusal is a card too: the person always reads why."""
+def answer(request: Any, place: Any, name: Any, given: Any, sid: str, project: Any = None) -> dict:
+    """The card for one named operation (``project``: the open project page).  Every refusal is a card too: the person always reads why."""
     op = ops.working(name)
-    given = {k: str(v)[:ops.MAX_VALUE] for k, v in given.items() if op and k in op.inputs and v not in (None, "")} if isinstance(given, dict) else {}
+    given = {k: str(v)[:ops.most(k)] for k, v in given.items() if op and k in op.inputs and v not in (None, "")} if isinstance(given, dict) else {}
     production = None
     try:
         does = _answers().get(op.name) if op else None
-        if does is None:
+        if does is None and (op is None or op.name not in PROJECT):
             raise Refused("unknown_operation")
         user, production = _member(request, place)
+        if does is None:
+            from motor_ai_sim.development import assistant_projects
+            return {"name": op.name, **assistant_projects.answer(request, project, op.name, given, sid, production)}
         if production is None and isinstance(place, dict) and place.get("die"):
             raise Refused("no_right")
         card = does(request, user, production, given, sid)
@@ -523,4 +533,5 @@ def _answers() -> dict:
     return {"order_draft.create": _draft, "order_draft.edit": assistant_edit.edit, "orders.open": _open, "bom.not_ordered": assistant_reads.not_ordered,
             "bom.gaps": assistant_reads.gaps, "bom.awaited": assistant_reads.awaited, "bom.missing": assistant_reads.missing, "board.record": assistant_boards.record, "board.check": assistant_boards.check, "order.shop_number": assistant_boards.shop_number,
             "order.receive": assistant_receipts.receive, "schedule.fill": assistant_fields.schedule, "checklist.set": assistant_fields.checklist_set,
-            "part.fill": assistant_fields.part_fill, "part.purchase": assistant_fields.purchase, "production.motors": assistant_fields.motors}
+            "part.fill": assistant_fields.part_fill, "part.purchase": assistant_fields.purchase, "production.motors": assistant_fields.motors,
+            "document.fill": assistant_fields.document_fill, "document.archive": assistant_fields.document_archive}

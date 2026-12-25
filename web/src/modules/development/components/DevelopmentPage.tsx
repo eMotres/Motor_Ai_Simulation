@@ -2,6 +2,7 @@ import { matchesFieldReference } from '../reviewPresentation';
 import { accumulateHighlight, firstUnreadIndex, refreshUnread, unreadFor, unreadIdsOf, unreadLabel } from '../../../lib/unreadMessages';
 import { useUnreadCounts } from '../../../lib/useUnreadMessages';
 import { pageVisible } from '../../../lib/pageVisible';
+import { dropPrepared, preparedFor } from '../../../lib/preparedMessage';
 import { useHistoryLevel } from '../../../lib/historyLevels';
 import { useUIStore } from '../../../stores/uiStore';
 import SubTabs from '../../../components/common/SubTabs';
@@ -204,6 +205,10 @@ export default function DevelopmentPage() {
   }, [selected?.id, productionsRev]);
   const [message, setMessage] = useState('');
   const [messageFieldRef, setMessageFieldRef] = useState('');
+  useEffect(() => {                                 // a text the assistant prepared: into the field, sent only by the person
+    const text = view === 'messages' && selected ? preparedFor({ project_id: selected.id }) : '';
+    if (text) { dropPrepared(); setMessage(text); }
+  }, [view, selected?.id]);
   const [reviewField, setReviewField] = useState('');
   const [reviewComment, setReviewComment] = useState('');
   const [fieldReviewOpen, setFieldReviewOpen] = useState(false);

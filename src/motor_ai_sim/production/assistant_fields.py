@@ -1,6 +1,6 @@
-"""The assistant fills in fields of a production (owner 2026-12-25): schedule, checklist, the fields of a part, its purchasing line, the number of motors.  Rules as in
-``assistant_orders``: the server finds what the person named and reads the values, ONE kind of card shows was -> now, the person's press writes it through the same
-function as the page.  A value that changed since the card was shown stops all of it."""
+"""The assistant fills in fields of a production (owner 2026-12-25): schedule, checklist, the fields of a part, its purchasing line, the number of motors, name, topic and
+archive of a document.  Rules as in ``assistant_orders``: the server finds what the person named and reads the values, ONE kind of card shows was -> now, the person's
+press writes it through the same function as the page.  A value that changed since the card was shown stops all of it."""
 from __future__ import annotations
 
 import datetime
@@ -28,8 +28,15 @@ FIELDS = {
     "supplier": ("Supplier", "供应商"), "lead_time_days": ("Lead time (days)", "供货周期（天）"), "need_by": ("Need by (assembly)", "装配需求日"),
     "requested_on": ("Requested date", "期望交期"), "confirmed_on": ("Supplier promised", "供应商承诺到货日"), "purchase_note": ("Procurement note", "采购备注"),
     "order_quantity": ("Number of motors", "电机数"),
+    "file_name": ("File name", "文件名"), "topic": ("Topic", "主题"), "place": ("Place", "位置"), "reason": ("Reason", "原因"),
 }
-TAB = {"schedule.fill": "timeline", "checklist.set": "checklist", "part.fill": "bom", "part.purchase": "bom", "production.motors": "bom"}
+TAB = {"schedule.fill": "timeline", "checklist.set": "checklist", "part.fill": "bom", "part.purchase": "bom", "production.motors": "bom", "document.fill": "documents",
+       "document.archive": "documents"}
+#: the topics of the Documents tab (``docs.topic`` of the locale files)
+TOPICS = {"process": ("Process & assembly", "工艺与装配"), "drawings": ("Part drawings & 3-D", "零件图纸与 3-D"), "tooling": ("Tooling", "工装"), "tests": ("Tests & measurements", "测试与测量"),
+          "packaging": ("Packaging & labels", "包装与标签"), "photos": ("Photos", "照片"), "pcb": ("PCB", "电路板 (PCB)"), "general": ("General", "通用")}
+CURRENT, ARCHIVE = ("Current documents", "当前文件"), ("Archive", "归档")
+WHY = (("The file is out of date.", "文件已过时。"), ("This is the wrong file.", "上传了错误的文件。"), ("The file was uploaded twice.", "文件重复上传。"))
 
 
 # ── who may ──────────────────────────────────────────────────────────────────
@@ -59,7 +66,8 @@ def _purchase_right(user: dict, production: dict) -> bool:
     return _whole(user, production) and access.can_edit_procurement(_email(user), production, access.is_admin(user))
 
 
-RIGHTS: dict[str, Callable[[dict, dict], bool]] = {"schedule.fill": _schedule_right, "checklist.set": _checklist_right, "part.fill": _editor, "part.purchase": _purchase_right, "production.motors": _editor}
+RIGHTS: dict[str, Callable[[dict, dict], bool]] = {"schedule.fill": _schedule_right, "checklist.set": _checklist_right, "part.fill": _editor, "part.purchase": _purchase_right, "production.motors": _editor,
+                                                  "document.fill": _editor, "document.archive": _editor}
 
 
 def require(request: Request, die: str, config: str, op: str) -> tuple[dict, dict]:
@@ -538,9 +546,124 @@ def _save_motors(user: dict, production: dict, die: str, config: str, body: dict
     R.write_order_quantity(user, die, config, body["new"], via)
 
 
+# ── the documents ────────────────────────────────────────────────────────────
+
+def _documents(user: dict, production: dict) -> dict[str, dict]:
+    """The current files of the Documents tab as this person sees them there, the newest first."""
+    from motor_ai_sim.production import routes as R
+    rows = (store.load_file(production["die"], production["config"], "documents.json") or {}).get("documents") or []
+    shown = [d for d in rows if isinstance(d, dict) and d.get("id") and not models.is_stale_doc(d) and not models.is_certification(d) and not R._hidden_doc(user, production, d)]
+    return {str(d["id"]): d for d in sorted(shown, key=lambda d: str(d.get("uploaded_at") or ""), reverse=True)}
+
+
+def _doc_option(d: dict, names: list[str]) -> dict:
+    """A file on a button; the day it was uploaded only when another one has the same name."""
+    name = str(d.get("name") or "")
+    return _two("%s (%s)" % (name, str(d.get("uploaded_at") or "")[:10]) if names.count(name) > 1 else name)
+
+
+def _named(shown: dict[str, dict], given: dict, key: str, about: str) -> tuple[list[str], list[dict]]:
+    """The documents the person named, and the words that are none.  A file name may hold a comma: only ``;`` separates."""
+    if not shown:
+        raise Refused("no_documents")
+    names = [str(d.get("name") or "") for d in shown.values()]
+    words, picked, left = [w.strip() for w in re.split(r"[;\n]", given.get(key) or "") if w.strip()], [], []
+    for i, word in enumerate(words):
+        hits = AO._meant(word, {i_: (str(d.get("name") or ""),) for i_, d in shown.items()})
+        if len(hits) > 1:
+            raise _several(key, given, words, i, {h: _doc_option(shown[h], names) for h in hits}, about)
+        if not hits:
+            left.append({"word": AO._said(word), "reason": "no_document"})
+        picked += hits
+    if not picked:
+        raise Choose("not_found_document" if left else about, [{"label": _doc_option(d, names), "input": {**given, key: BY_ID + i}} for i, d in shown.items()], word=", ".join(x["word"] for x in left))
+    if len(set(picked)) > MAX_ROWS:
+        raise Refused("too_many_rows", value=str(MAX_ROWS))
+    return list(dict.fromkeys(picked)), left
+
+
+def document_fill(request: Any, user: dict, production: Optional[dict], given: dict, sid: str) -> dict:
+    from motor_ai_sim.production import routes as R
+    production = _here(request, user, production, given, "document.fill")
+    off = given.get("topic", "").strip().lower() in OFF | {"auto", "automatic"}
+    topic, name = None if off else _one_of(given, "topic", TOPICS), _text(given, "name", 180)
+    if "topic" not in given and name is None:
+        raise Refused("nothing_said")
+    shown = _documents(user, production)
+    ids, left = _named(shown, given, "document", "which_document")
+    if name is not None and len(ids) > 1:
+        raise Refused("one_document")
+    rows, changes = [], []
+    label = lambda t: _pair(TOPICS[t]) if t in TOPICS else _pair(("Automatic", "自动"))          # noqa: E731
+    for i in ids:
+        doc, new = shown[i], {}
+        old = str(doc.get("name") or "")
+        if name is not None:
+            ext = re.search(r"\.[^. ]+$", old)
+            try:                                                      # the kind of the file stays: the person says the name, the extension is the file's own
+                said = R._clean_file_name(name if not ext or name.lower().endswith(ext.group(0).lower()) else name + ext.group(0))
+            except HTTPException:
+                raise Refused("bad_number", field="name", value=given["name"].strip()[:40])
+            if said != old:
+                new["name"] = said
+                rows.append(_row(old, "file_name", old, said))
+        if "topic" in given and topic != (doc.get("topic") or None):
+            new["topic"] = topic
+            rows.append(_row(old, "topic", label(doc.get("topic")), label(topic)))
+        if new:
+            changes.append({"doc_id": i, "new": new, "was": {k: doc.get(k) or None for k in ("name", "topic")}})
+    return _card(user, production, sid, "document.fill", rows, {"new": changes}, item=ids[0] if len(ids) == 1 else "", left=left)
+
+
+def _save_documents(user: dict, production: dict, die: str, config: str, body: dict, via: str) -> None:
+    from motor_ai_sim.production import routes as R
+    shown = _documents(user, production)
+    _same([{k: shown[x["doc_id"]].get(k) or None for k in x["was"]} if x["doc_id"] in shown else None for x in body["new"]], [x["was"] for x in body["new"]])
+    for x in body["new"]:
+        R.write_document(user, die, config, x["doc_id"], x["new"], via)
+
+
+def document_archive(request: Any, user: dict, production: Optional[dict], given: dict, sid: str) -> dict:
+    """Into the Archive, never deleted (owner 2026-12-25).  An invoice only by those who may read it, a file a revision released only by a new revision, as on the page."""
+    production = _here(request, user, production, given, "document.archive")
+    shown = _documents(user, production)
+    ids, left = _named(shown, given, "document", "which_document")
+    by: list[str] = []
+    if "by" in given:
+        by, unknown = _named({i: d for i, d in shown.items() if i not in ids}, given, "by", "which_newer")
+        if unknown or len(by) > 1:
+            raise Refused("one_document")
+    if any(shown[i].get("kind") == "invoice" for i in ids) and not access.can_edit_costs(user, production):
+        raise Refused("no_right")
+    released = store.released_files(production["die"], production["config"])
+    kept = [_two(shown[i].get("name")) for i in ids if str(shown[i].get("file_id") or "") in released and store._doc_protected(shown[i])]
+    if kept:
+        raise Refused("released_document", names=kept)
+    reason = _text(given, "reason", 200) or ""
+    if by:
+        reason = "Replaced by %s.%s" % (shown[by[0]].get("name"), " " + reason if reason else "")
+    if len(reason) < 3:
+        raise Choose("archive_reason", [{"label": _pair(w), "input": {**given, "reason": w[0]}} for w in WHY])
+    rows = []
+    for i in ids:
+        name = str(shown[i].get("name") or "")
+        rows += [_row(name, "place", _pair(CURRENT), _pair(ARCHIVE)), _row(name, "reason", "", reason[:300])]
+    return _card(user, production, sid, "document.archive", rows, {"new": [{"doc_id": i, "was": str(shown[i].get("name") or "")} for i in ids], "reason": reason[:300], "by": by[0] if by else ""}, left=left)
+
+
+def _save_archive(user: dict, production: dict, die: str, config: str, body: dict, via: str) -> None:
+    from motor_ai_sim.production import routes as R
+    shown = _documents(user, production)
+    _same([str(shown[x["doc_id"]].get("name") or "") if x["doc_id"] in shown else None for x in body["new"]], [x["was"] for x in body["new"]])
+    _same(not body["by"] or body["by"] in shown, True)                  # the newer file is still there: the last version never goes into the archive
+    for x in body["new"]:
+        R.write_document_archive(user, production, die, config, x["doc_id"], {"reason": body["reason"]}, via)
+
+
 # ── the person's press ───────────────────────────────────────────────────────
 
-SAVES = {"schedule.fill": _save_schedule, "checklist.set": _save_checklist, "part.fill": _save_part, "part.purchase": _save_purchase, "production.motors": _save_motors}
+SAVES = {"schedule.fill": _save_schedule, "checklist.set": _save_checklist, "part.fill": _save_part, "part.purchase": _save_purchase, "production.motors": _save_motors,
+         "document.fill": _save_documents, "document.archive": _save_archive}
 
 
 def _same(now: Any, shown: Any) -> None:

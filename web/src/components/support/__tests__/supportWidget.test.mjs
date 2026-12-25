@@ -139,7 +139,9 @@ test('the operation card: every word exists in both languages, the draft is writ
   assert.ok(words.length > 15);
   const known = new Set(flat(en).map(([k]) => k));
   for (const k of words) assert.ok(known.has(k), k);
-  assert.equal([...operation.matchAll(/assistantConfirm\(/g)].length, 1);
+  assert.equal([...operation.matchAll(/assistantConfirm\(/g)].length, 2);
+  assert.equal([...operation.matchAll(/try \{ setMade\(at\.project_id \? await developmentApi\.assistantConfirm\([^;]*: await productionApi\.assistantConfirm\(/g)].length, 1, 'one press, of a project or of a production');
+  assert.ok(!/postThread|createThread|addMessage|sendMessage/.test(operation), 'a prepared message is never sent from the card');
   assert.match(operation, /data-testid="operation-create"[^>]*onClick=\{\(\) => void create\(/);
   assert.ok(!/cancelOrder|deleteOrder|placeOrder|markPaid/.test(operation + boards), 'no step of an order is taken here');
   assert.ok(!/productionApi|recordBoardSet/.test(boards), 'a card of a board writes nothing itself');
@@ -181,3 +183,15 @@ test('every reason and code the server can send has its words', () => {
   assert.deepEqual([...groups].sort(), Object.keys(en.operation.parts.reason).sort());
   for (const a of ['not_ordered', 'gaps', 'several', 'drawing', 'supplier', 'price', 'awaited', 'missing']) assert.ok(en.operation.parts[a], a);
 });
+
+test('fields of a production and of a project: every refusal, choice and left-out row has its words', () => {
+  const server = python('assistant_fields.py') + python('../development/assistant_projects.py') + python('../development/assistant_routes.py');
+  const said = (re) => [...new Set([...server.matchAll(re)].map((m) => m[1]))];
+  const refused = said(/Refused\("(\w+)"/g), choose = said(/Choose\("(\w+)"/g), left = said(/"reason": "(\w+)"/g), codes = said(/"(\w+)": \(4\d\d, "/g);
+  assert.ok(refused.length > 25 && choose.length > 8 && left.length > 2, `${refused.length} ${choose.length} ${left.length}`);
+  for (const r of refused) assert.ok(en.operation.refused[r], `refused.${r}`);
+  for (const r of choose) assert.ok(en.operation.choose[r], `choose.${r}`);
+  for (const r of left) assert.ok(en.operation.left[r] ?? en.operation.refused[r], `left.${r}`);
+  for (const c of codes) assert.ok(en.operation.error[c], `error.${c}`);
+});
+

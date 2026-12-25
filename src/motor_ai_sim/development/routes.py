@@ -654,7 +654,11 @@ def get_project(request: Request, project_id: str):
 @router.patch("/{project_id}")
 async def update_project(request: Request, project_id: str):
     user, project, role = access.require_project(request, project_id, edit=True)
-    body = await request.json()
+    return write_project(user, project_id, project, role, await request.json())
+
+
+def write_project(user: dict, project_id: str, project: dict, role: str | None, body: dict, via: str = "") -> dict:
+    """The save of ``update_project``; the caller let the person in as an editor of this project.  ``via``: who wrote it for the person (the assistant), for the audit."""
     if not isinstance(body, dict):
         raise HTTPException(status_code=400, detail="Expected JSON object")
     allowed = {"title", "customer_org", "owner_engineer", "status", "notes", "project_type", "parent_project"}
@@ -718,7 +722,7 @@ async def update_project(request: Request, project_id: str):
         store.mutate_project(project_id, mutate)
     changed = sorted(body) + ([PT.KEY] if kind is not None else []) + ([TREE.KEY] if parent is not None else [])
     store.append_audit(project_id, _email(user), "update", "project", project_id,
-                       {"fields": sorted(changed)} | ({PT.KEY: {"from": type_from, "to": kind}} if kind is not None else {}))
+                       {"fields": sorted(changed)} | ({PT.KEY: {"from": type_from, "to": kind}} if kind is not None else {}) | ({"via": via} if via else {}))
     return _summary(store.get_project(project_id), user)
 
 
@@ -1919,3 +1923,5 @@ from motor_ai_sim.development.order_requests import router as _order_requests_ro
 router.include_router(_order_requests_router)
 from motor_ai_sim.development.agent_pending_routes import router as _agent_pending_router  # noqa: E402
 router.include_router(_agent_pending_router)                # what an MCP agent prepared and the person confirms (agent_actions)
+from motor_ai_sim.development.assistant_routes import router as _assistant_router  # noqa: E402
+router.include_router(_assistant_router)                    # the cards of the assistant in a project: choose, confirm, close

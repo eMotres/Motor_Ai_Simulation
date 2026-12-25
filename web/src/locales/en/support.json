@@ -142,7 +142,18 @@
       "other_list": "In the other list, needs an order of its own",
       "in_this_draft": "Already in this draft",
       "not_in_draft": "Not found in this draft",
-      "not_in_checklist": "Not found in the checklist"
+      "not_in_checklist": "Not found in the checklist",
+      "no_document": "Not found among the current documents"
+    },
+    "message": {
+      "messages": "Message for the project",
+      "discussion": "Message for the discussion",
+      "copy": "Copy the text",
+      "copied": "Copied",
+      "open": {
+        "messages": "Put into Messages",
+        "discussion": "Put into Discussion"
+      }
     },
     "choose": {
       "production": "Which production?",
@@ -168,7 +179,18 @@
       "not_found_item": "Not found in the checklist: {word}. Which item do you mean?",
       "item_status": "Which status should be set?",
       "which_part": "Which part?",
-      "not_found_part": "Not found in the BOM: {word}. Which part do you mean?"
+      "not_found_part": "Not found in the BOM: {word}. Which part do you mean?",
+      "project": "Which project?",
+      "projectLabel": "Project",
+      "not_found_project": "There is no project \"{word}\" here. Which one do you mean?",
+      "message_place": "Where should the message go?",
+      "message_placeLabel": "Production or project",
+      "which_motor": "Which motor of the project?",
+      "not_found_motor": "The project has no motor \"{word}\". Which one do you mean?",
+      "which_document": "Which document?",
+      "not_found_document": "Not found among the current documents: {word}. Which one do you mean?",
+      "which_newer": "Which document replaces it?",
+      "archive_reason": "Why does it go into the archive?"
     },
     "open": {
       "order": "Open order {number}",
@@ -183,7 +205,10 @@
       "delete": "You delete the draft yourself, on its page",
       "bom": "Open the BOM",
       "timeline": "Open the timeline",
-      "checklist": "Open the checklist"
+      "checklist": "Open the checklist",
+      "documents": "Open the documents",
+      "motors": "Open the motors",
+      "project": "Open the project"
     },
     "status": {
       "draft": "draft",
@@ -208,12 +233,18 @@
       "spec": "specification",
       "coating": "coating",
       "note": "note",
-      "supplier": "supplier"
+      "supplier": "supplier",
+      "topic": "topic",
+      "reason": "reason",
+      "folder": "folder",
+      "revision": "revision",
+      "title": "title",
+      "customer": "customer organisation"
     },
     "refused": {
-      "no_right": "Your account cannot do this in this production. The owner of the production, or a person with the orders right, can.",
+      "no_right": "Your account cannot do this here. The owner of the production or of the project, or a person with the right for it, can.",
       "no_production": "There is no production where your account can do this.",
-      "unknown_operation": "The assistant cannot do this yet. It can prepare or change a draft order, open an existing order, note a shop order number, record a goods receipt, fill in the schedule, the checklist, the fields of a part and its purchasing data, change the number of motors, record and check the file set of a circuit board, and show what is not ordered, not received yet, missing for the assembly or without a drawing, supplier or price.",
+      "unknown_operation": "The assistant cannot do this yet. It can prepare or change a draft order, open an existing order, note a shop order number, record a goods receipt, fill in the schedule, the checklist, the fields of a part and its purchasing data, change the number of motors, sort documents and put them into the archive, fill in a project and its motors, prepare the text of a message, record and check the file set of a circuit board, and show what is not ordered, not received yet, missing for the assembly or without a drawing, supplier or price.",
       "bad_number": "\"{value}\" does not fit as the {field}.",
       "all_ordered": "Everything in the BOM is already in an order.",
       "not_in_bom": "Not found in the BOM of this production: {words}",
@@ -258,7 +289,15 @@
       "one_part": "A name fits one part only. Name the part.",
       "thickness_here": "{names}: the thickness is entered for copper plates and FR4 insulation only.",
       "per_order": "{names}: the quantity of this row is fixed per order and does not follow the number of motors. Change it in the BOM.",
-      "category_by_hand": "The category {categories} is changed only on the page of the part."
+      "category_by_hand": "The category {categories} is changed only on the page of the part.",
+      "no_documents": "There are no current documents here.",
+      "one_document": "This fits one document only. Name it exactly.",
+      "released_document": "{names}: this file belongs to a released revision. Only a new revision replaces it.",
+      "no_project": "There is no project where your account can do this.",
+      "staff_field": "Only the engineers of MOTRES change this. Write it to them in Messages.",
+      "no_motors": "No motor is linked to this project yet.",
+      "no_text": "What should the message say?",
+      "messages_moved": "The messages of this project are written in another place. Open Messages in the project."
     },
     "error": {
       "card_not_found": "This card is not known any more. Ask the assistant again.",
@@ -278,7 +317,7 @@
       "unknown_part": "A position is no longer in this order. Nothing was saved. Ask the assistant again.",
       "cancelled": "This order is cancelled. Nothing was saved.",
       "fields_changed": "These values were changed meanwhile. Nothing was saved. Ask the assistant again.",
-      "field_right_required": "Your account cannot change this in this production."
+      "field_right_required": "Your account cannot change this here."
     },
     "edit": {
       "title": "Change draft {number}",
@@ -387,7 +426,10 @@
       "title": {
         "timeline": "Change the schedule",
         "checklist": "Change the checklist",
-        "bom": "Change the BOM"
+        "bom": "Change the BOM",
+        "documents": "Change the documents",
+        "motors": "Change the motors of the project",
+        "project": "Change the project"
       },
       "empty": "empty",
       "save": "Save",

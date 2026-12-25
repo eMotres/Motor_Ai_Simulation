@@ -227,6 +227,19 @@ t('fields of a production: their rows and an id', () => {
   for (const bad of [{ ...card, id: undefined }, { ...card, rows: undefined }, { ...card, config: undefined }]) assert.equal(F.normalizeOperation(bad), null);
 });
 
+t('fields of a project: the project instead of the die and the configuration', () => {
+  const yes = { en: 'Quote', zh: '报价' }, card = { name: 'project.fields', kind: 'fields', id: 'card_6', project_id: 'demo', title: yes, tab: '', rows: [{ of: null, field: yes, was: yes, now: yes }], left_out: [], expires_at: 1 };
+  assert.deepEqual(F.normalizeOperation(card), card);
+  for (const bad of [{ ...card, project_id: undefined }, { ...card, project_id: 7 }, { ...card, rows: undefined }]) assert.equal(F.normalizeOperation(bad), null);
+});
+
+t('a prepared message: a text and its place, nothing to write', () => {
+  const card = { name: 'message.prepare', kind: 'message', project_id: 'demo', title: { en: 'Demo', zh: '' }, tab: 'messages', text: 'Hello' };
+  const there = { ...card, project_id: undefined, die: 'Demo die', config: 'M1', tab: 'discussion' };
+  for (const good of [card, there]) assert.deepEqual(F.normalizeOperation(good), good);
+  for (const bad of [{ ...card, project_id: undefined }, { ...card, text: undefined }, { ...there, config: undefined }]) assert.equal(F.normalizeOperation(bad), null);
+});
+
 t('an answer about the BOM: its groups are a list, the numbers of the assembly stay as they came', () => {
   const card = { name: 'bom.missing', kind: 'parts', about: 'missing', die: 'Demo die', config: 'M1', categories: [], total: 6, here: 2, motors: 2, motors_from: 'person', starts_on: '', offer: null,
     groups: [{ reason: 'coming', list: '', rows: [{ part_id: 'pt_1', name: { en: 'Shaft', zh: '' }, need: 4, came: 1, coming: 3, expected: '2026-12-30' }] }] };

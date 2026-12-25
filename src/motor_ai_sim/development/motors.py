@@ -1441,6 +1441,11 @@ def _linked_motor_for_status(project: dict, die: str, config: str) -> dict | Non
 @router.patch("/status")
 def update_project_motor_status(project_id: str, req: MotorStatusUpdate, request: Request):
     user, _project, _role = access.require_project(request, project_id, edit=True)
+    return write_motor_status(user, project_id, req)
+
+
+def write_motor_status(user: dict, project_id: str, req: MotorStatusUpdate, via: str = "") -> dict:
+    """The save of ``update_project_motor_status``.  ``via``: who wrote it for the person (the assistant), for the audit."""
     if not access.is_engineer(user):
         raise HTTPException(403, detail="Engineer access required")
     if not req.die.strip() or not req.config.strip():
@@ -1473,7 +1478,7 @@ def update_project_motor_status(project_id: str, req: MotorStatusUpdate, request
             store.mutate_project(project_id, mutate)
             store.append_audit(project_id, actor, "motor.status", "motor",
                                f"{linked.get('die', req.die)}/{linked.get('config', req.config)}",
-                               {"old": old_status, "new": req.status})
+                               {"old": old_status, "new": req.status, **({"via": via} if via else {})})
     return {"die": str(linked.get("die") or req.die), "config": str(linked.get("config") or req.config),
             "status": req.status if changed else old_status}
 
@@ -1497,6 +1502,11 @@ def _set_link_flag(project_id: str, req: FlagUpdate, request: Request, flag: str
     reviewer looked at).  ``exclusive``: at most one linked motor of the project carries the flag (the recommended variant).
     """
     user, _project, _role = access.require_project(request, project_id, edit=True)
+    return write_link_flag(user, project_id, req, flag, audit_action, exclusive=exclusive)
+
+
+def write_link_flag(user: dict, project_id: str, req: FlagUpdate, flag: str, audit_action: str, *, exclusive: bool = False, via: str = "") -> dict:
+    """The save of ``_set_link_flag``.  ``via``: who wrote it for the person (the assistant), for the audit."""
     if not access.is_engineer(user):
         raise HTTPException(403, detail="Engineer access required")
     if not req.die.strip() or not req.config.strip():
@@ -1538,7 +1548,7 @@ def _set_link_flag(project_id: str, req: FlagUpdate, request: Request, flag: str
             doc["updated_at"] = now()
         store.mutate_project(project_id, mutate)
         store.append_audit(project_id, actor, audit_action, "motor", f"{key_die}/{key_config}",
-                           {"value": bool(req.value)})
+                           {"value": bool(req.value), **({"via": via} if via else {})})
     return {"die": key_die, "config": key_config, flag: stamp if req.value else None}
 
 
@@ -1941,6 +1951,11 @@ def project_motor_sim_run(project_id: str, request: Request, response: Response,
 def update_project_motor_note(project_id: str, req: MotorNoteUpdate, request: Request):
     """Set the short design-step note shown to the customer next to a variant (engineer/owner/admin only)."""
     user, _project, _role = access.require_project(request, project_id, edit=True)
+    return write_motor_note(user, project_id, req)
+
+
+def write_motor_note(user: dict, project_id: str, req: MotorNoteUpdate, via: str = "") -> dict:
+    """The save of ``update_project_motor_note``; the caller let the person in as an editor of this project.  ``via``: who wrote it for the person (the assistant)."""
     if not req.die.strip() or not req.config.strip():
         raise HTTPException(422, detail="Invalid motor identity")
     note = _clean_note(req.note)
@@ -1969,7 +1984,7 @@ def update_project_motor_note(project_id: str, req: MotorNoteUpdate, request: Re
                 doc["updated_at"] = now()
             store.mutate_project(project_id, mutate)
             store.append_audit(project_id, actor, "motor.note", "motor", f"{key_die}/{key_config}",
-                               {"old": old, "new": note})
+                               {"old": old, "new": note, **({"via": via} if via else {})})
     return {"die": key_die, "config": key_config, "note": note}
 
 

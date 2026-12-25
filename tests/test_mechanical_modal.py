@@ -480,8 +480,11 @@ def test_zero_rpm_is_rejected_with_the_field_named(client):
 
 def test_both_modal_routes_are_role_gated(client):
     """They are the same class of compute as the field solves, so they ride the
-    same role — an entry missing from `_GATED` is an open eigensolve."""
+    same role — an entry missing from `_GATED` is an open eigensolve.
+
+    "solve:user" since a8ce0e19f (2026-11-04): a signed-in user, and where only
+    administrators start calculations (MOTRES_SOLVE_ADMIN_ONLY) an administrator."""
     from motor_ai_sim.auth import _GATED
 
-    assert _GATED[("GET", "/api/mechanical/modes")] == "user"
-    assert _GATED[("GET", "/api/mechanical/critical_speeds")] == "user"
+    assert _GATED[("GET", "/api/mechanical/modes")] == "solve:user"
+    assert _GATED[("GET", "/api/mechanical/critical_speeds")] == "solve:user"

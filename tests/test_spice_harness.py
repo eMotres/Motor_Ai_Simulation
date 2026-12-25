@@ -519,9 +519,12 @@ def test_solve_on_spice_static_and_deviation_line(monkeypatch) -> None:
     doc.pop("switching_source", None)
     doc["switching_table"] = dict(_block(), validation={
         "deviates": True, "line": "model deviates from datasheet by -17 % (E_on, 25 degC)"})
-    # a static table equal to R = 5 mohm at every T, and V_SD = 4 V flat
+    # a static table 10 % above the datasheet's R(T_j) - inside the 15 % within which the SPICE table is believed
+    # (174028947; outside it the datasheet answers: test_inverter_conduction_tj.py) - and V_SD = 4 V flat
+    r_ds = DeviceCard(doc).r_ds_on_ohm
     doc["static_table"] = {
-        "forward": [[18, t, i, 0.0, 0.005 * i] for t in (25, 175) for i in (50, 100, 200, 300)],
+        "forward": [[18, t, i, 0.0, 1.10 * r_ds(t, 18.0) * i]
+                    for t in (25, 50, 75, 100, 125, 150, 175) for i in (50, 100, 200, 300)],
         "third_quadrant": [[0, t, i, 4.0, 4.0] for t in (25, 175) for i in (50, 100, 200, 300)]}
     card = DeviceCard(doc)
     monkeypatch.setattr(lo, "get_device", lambda name: card)
@@ -531,10 +534,10 @@ def test_solve_on_spice_static_and_deviation_line(monkeypatch) -> None:
     assert L["basis_label"].startswith("SPICE")
     assert "deviates" in (L["spice_deviation_line"] or "")
     assert any("deviates" in w for w in r["warnings"])
-    # conduction: sum over legs of (1 - f_dt) * I_leg_rms^2 * 5 mohm / 3
+    # conduction: sum over legs of (1 - f_dt) * I_leg_rms^2 * R(T_j of the leg) / 3
     f_dt = 2 * 0.5e-6 * 24_000
     legs = [lg for b in r["bridges"] for lg in b["legs"]]
-    want = sum((1 - f_dt) * lg["i_leg_rms_A"] ** 2 * 0.005 / 3 for lg in legs)
+    want = sum((1 - f_dt) * lg["i_leg_rms_A"] ** 2 * 1.10 * r_ds(lg["t_j_c"], 18.0) / 3 for lg in legs)
     assert L["conduction_W"] == pytest.approx(want, rel=0.01)
     ds = lo.solve_controller(dict(_L155, device="IMCQ120R004M2H", switching_source="datasheet"))
     assert ds["losses"]["conduction_source"] == "datasheet"

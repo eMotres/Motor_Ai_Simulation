@@ -293,7 +293,10 @@ def test_inherit_sibling_of_a_die_opened_by_another_configuration_stays_hidden(e
         assert fam.config_doc(DIE, OPEN)["name"] == OPEN
     finally:
         MA._REQ_AUTH.reset(tok)
-    # MCP: list_machines / check_fit / the catalog listing
+    # MCP: list_machines / check_fit / the catalog listing.  It lists machines with a catalogue card only (d1dff100c): give
+    # EVERY configuration one, so that it is the access and not a missing card that hides the other two
+    from motor_ai_sim import passport_store
+    monkeypatch.setattr(passport_store, "card_index", lambda: {DIE: {c: "2026-10-16" for c in (OPEN, HIDDEN, SIBLING)}})
     p = Principal(email=USER, credential_id="k", scopes=("read",))
     assert sorted(m["config"] for m in T.list_machines(p)["machines"] if m["die"] == DIE) == [OPEN]
     fit = T.check_fit(p, torque_nm=1.0, speed_rpm=100.0, limit=50)

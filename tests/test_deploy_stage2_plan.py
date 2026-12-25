@@ -2,9 +2,12 @@
 from __future__ import annotations
 
 import importlib.util
+import shutil
 import subprocess
 import sys
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 _spec = importlib.util.spec_from_file_location("plan_deploy", ROOT / "deploy" / "plan_deploy.py")
@@ -84,6 +87,7 @@ def test_a_pending_worker_is_judged_from_its_own_base():
     assert P.plan([SRC + "routes/admin.py"], [SRC + "routes/admin.py"]) == ("api", "all")
 
 
+@pytest.mark.skipif(shutil.which("git") is None, reason="the application image of a test job has no git: run it on a machine with one")
 def test_cli_prints_mode_and_modules(tmp_path):
     def git(*a):
         subprocess.run(["git", *a], cwd=tmp_path, check=True, capture_output=True,

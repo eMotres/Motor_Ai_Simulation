@@ -4245,6 +4245,7 @@ def _build_mesh_from_polygons_impl(polys: dict,
     # Welding coincident nodes makes the mesh conforming.  No-op when there are
     # no duplicates (every sector model), so it's safe to always apply.
     mesh, cell_tags = _weld_coincident_nodes(mesh, cell_tags)
+    mesh, cell_tags = _split_flat_triangles(mesh, cell_tags)
 
     # Attach the (possibly modified) polys dict to the classify_fn so the API
     # can render outlines that match the actual meshed geometry.
@@ -4299,6 +4300,51 @@ def _weld_coincident_nodes(mesh, cell_tags: np.ndarray, tol_m: float = 2e-6):
     mesh2 = MeshTri(doflocs=new_p.astype(np.float64),
                     t=new_t[:, good].astype(np.int64))
     return mesh2, cell_tags[good]
+
+def _split_flat_triangles(mesh, cell_tags: np.ndarray, rel: float = 1e-7):
+    """Remove triangles without area; the mesh stays conforming.
+
+    Where one of two touching outlines has a vertex the other lacks, and that
+    vertex lies ON the other's edge, gmsh fills the seam with a triangle whose
+    three corners are on one line (recess 0.05 mm of the 50 mm machine: area
+    5e-24 m2, against 4e-7 m2 of its neighbours).  Its middle corner M divides
+    its long edge A-B.  The neighbour across A-B is divided at M into two, and
+    the flat one goes: same nodes, same outline, same area.  A mesh without such
+    a triangle is returned as it came, the same objects.
+
+    Flat = twice the area below ``rel`` x the square of the longest edge."""
+    from skfem import MeshTri
+    P, T = mesh.p, mesh.t
+    d = [np.hypot(*(P[:, T[(k + 2) % 3]] - P[:, T[(k + 1) % 3]])) for k in range(3)]
+    d = np.stack(d)                               # d[k]: the edge opposite corner k
+    x, y = P[0, T], P[1, T]
+    dbl = np.abs((x[1] - x[0]) * (y[2] - y[0]) - (x[2] - x[0]) * (y[1] - y[0]))
+    flat = np.nonzero(dbl < rel * d.max(axis=0) ** 2)[0]
+    if flat.size == 0:
+        return mesh, cell_tags
+    tris = [tuple(int(v) for v in c) for c in T.T]
+    tags = [int(v) for v in cell_tags]
+    gone = set()
+    for f in (int(i) for i in flat):
+        tri = tris[f]
+        k = max(range(3), key=lambda i: float(np.hypot(*(P[:, tri[(i + 2) % 3]] - P[:, tri[(i + 1) % 3]]))))
+        m, a, b = tri[k], tri[(k + 1) % 3], tri[(k + 2) % 3]
+        gone.add(f)
+        across = [i for i, c in enumerate(tris) if i not in gone and a in c and b in c and m not in c]
+        # a surface that is there twice has two neighbours: each takes its own
+        across = [i for i in across if tags[i] == tags[f]] or across
+        if not across:
+            continue                              # A-B lies on the boundary
+        n = across[0]
+        c = tris[n]
+        tris[n] = tuple(m if v == b else v for v in c)
+        tris.append(tuple(m if v == a else v for v in c))
+        tags.append(tags[n])
+    keep = [i for i in range(len(tris)) if i not in gone]
+    log.info("FEM: %d triangle(s) without area divided out", flat.size)
+    return (MeshTri(doflocs=P, t=np.array([tris[i] for i in keep], dtype=np.int64).T),
+            np.array([tags[i] for i in keep], dtype=np.asarray(cell_tags).dtype))
+
 
 def _read_cell_tags_by_dom(mesh_io) -> np.ndarray:
     """Map meshio physical-group ids → domain ids per triangle.

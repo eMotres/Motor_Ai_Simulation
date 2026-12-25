@@ -64,6 +64,8 @@ OPERATIONS: tuple[Operation, ...] = (
               ("board", "revision", "assembly", "add", "leave", "unchanged"), _lines("POST ~/boards/{part_id}/sets")),
     Operation("board.check", READ, WORKS, PAGE_RIGHT, "the recorded file set of a circuit board and what looks wrong in it", ("board",)),
     Operation("order.shop_number", FILL, WORKS, ORDERS_RIGHT, "the order number of the shop of an order", ("number", "shop", "on"), _lines("POST ~/orders/{order_id}/shop-number")),
+    Operation("order.receive", FILL, WORKS, "whoever reads the orders of the production", "goods receipt of a placed order, partly or in full",
+              ("number", "parts", "qty", "all", "on", "note"), _lines("POST ~/orders/{order_id}/receive")),
     Operation("orders.open", SUBMIT_CONFIRM, WORKS, "whoever reads the orders of the production",
               "open an order, so that the person places, sends, pays, reverts, cancels or deletes it", ("number", "action"), _lines("""
               POST ~/orders/{order_id}/ordered
@@ -76,7 +78,6 @@ OPERATIONS: tuple[Operation, ...] = (
               POST ~/orders/{order_id}/discard
               DELETE ~/orders/{order_id}""")),
     # ── planned: filled by the assistant, written after the person's press ──────────────────────────────────────────────────────────────────────────────
-    Operation("order.receive", FILL, PLANNED, PAGE_RIGHT, "goods receipt of an order", routes=_lines("POST ~/orders/{order_id}/receive")),
     Operation("order.details", FILL, PLANNED, ORDERS_RIGHT, "attachments, nesting, prices and suppliers of an order", routes=_lines("""
               POST ~/orders/{order_id}/attachments
               PUT ~/orders/{order_id}/nesting
@@ -539,7 +540,7 @@ def prompt(*, production_open: bool, may_order: bool, may_read_orders: bool, may
                      "Use it when the person tells the number under which a shop or manufacturer keeps an order (\"the shop's number is ...\", \"write down the number of the board shop\"). "
                      "It only notes the number; nothing is placed or paid by it.\n"
                      "Inputs, only what the person said: number (OUR order number, for example PO-2026-012), shop (the number of the shop, exactly as written), "
-                     "on (the day the shop gave it, YYYY-MM-DD). When only one number is said, it is the shop's. Do not ask for a missing one: the application shows the choice.\n"
+                     "on (the day the shop gave it: YYYY-MM-DD, MM-DD without a year, today, yesterday). When only one number is said, it is the shop's. Do not ask for a missing one: the application shows the choice.\n"
                      "Example: [[OPERATION: order.shop_number, number=\"PO-2026-012\", shop=\"W2026-7788\"]]")
     if may_edit:
         lines.append("### board.record - record the file set of a circuit board\n"
@@ -559,6 +560,17 @@ def prompt(*, production_open: bool, may_order: bool, may_read_orders: bool, may
                      "Inputs: number (the order number as written, for example PO-2026-012, also when it is only its last digits), action (one of place, send, pay, revert, cancel, delete, view).\n"
                      "When the person gives no number, write the marker without it and do NOT ask for it: the application lists the orders to choose from.\n"
                      "Example: [[OPERATION: orders.open, action=cancel]]")
+        lines.append("### order.receive - write down that ordered goods came\n"
+                     "Use it when the person TELLS that goods arrived or asks to mark, book or record a delivery (\"the shafts came\", \"5 of the 10 covers arrived yesterday\", \"everything of PO-2026-012 "
+                     "is here\"). A QUESTION what has arrived or not is bom.awaited, not this.\n"
+                     "Inputs, only what the person said: number (OUR order number as written, also only its last digits), parts (what came, separated by ; words as for order_draft.create, with = and the "
+                     "pieces after a part that has its own number: \"Welle|shaft=10; cover=5\"), qty (pieces, when ONE part is named), all=yes (everything of the order came), "
+                     "on (the day it came: YYYY-MM-DD, MM-DD without a year, today, yesterday or the English weekday; you do not know today's date, so never work out a date), "
+                     "note (only words the person wants to have noted). Do not ask for a missing one: the application finds the order or shows the choice.\n"
+                     "Example: [[OPERATION: order.receive, parts=\"Welle|shaft=10\", on=yesterday]]\n"
+                     "Only GOOD pieces are recorded here: when the person says that some of them are damaged, write the number of good ones (10 came, 2 damaged: =8) and say that the damaged ones are entered on "
+                     "the page of the part in the BOM, as a receipt with Rejected. A purchase in a shop is marked as received in its shop order there. "
+                     "A delivery is never undone by you.")
         lines.append("### bom.not_ordered - which parts are not ordered yet\n"
                      "Use it when the person asks what is still to order, what is missing in the orders. Input: category (ids as above in the BOM: cnc, magnet, ...), only when the person named one.\n"
                      "Example: [[OPERATION: bom.not_ordered]]\n"

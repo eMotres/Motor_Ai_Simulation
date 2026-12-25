@@ -4,6 +4,7 @@ The input is the person's words as the model passed them on: it is looked up her
 Nothing is written but the card itself; the order is made after the person's press (``assistant_routes.confirm``).  No price stands on a card."""
 from __future__ import annotations
 
+import datetime
 import re
 from typing import Any, Iterable, Optional
 
@@ -198,6 +199,33 @@ def _number(given: dict, key: str, low: int) -> Optional[int]:
     if not re.fullmatch(r"[+-]?\d{1,7}", raw) or not low <= int(raw) <= O.MAX_QTY:
         raise Refused("bad_number", field=key, value=raw[:40])
     return int(raw)
+
+
+_WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+
+
+def _day(said: str) -> str:
+    """The day the person said, as YYYY-MM-DD: a date, a date without its year (the last one that was), today, yesterday, a weekday (the last one).  "" for nothing said.
+    The model does not know what day it is, so it passes the word on.  A day to come is refused; one day ahead is somebody's today."""
+    said = said.strip().lower()
+    today = datetime.datetime.now(datetime.timezone.utc).date()
+    if not said:
+        return ""
+    if said in ("today", "yesterday"):
+        return (today - datetime.timedelta(days=said == "yesterday")).isoformat()
+    if said in _WEEKDAYS:
+        return (today - datetime.timedelta(days=(today.weekday() - _WEEKDAYS.index(said)) % 7)).isoformat()
+    try:
+        if re.fullmatch(r"\d{1,2}-\d{1,2}", said):
+            month, date = (int(x) for x in said.split("-"))
+            day = next(d for d in (datetime.date(y, month, date) for y in (today.year, today.year - 1)) if d <= today + datetime.timedelta(days=1))
+        else:
+            day = datetime.date.fromisoformat(said)
+    except (ValueError, StopIteration):
+        raise Refused("bad_date", value=said[:40])
+    if day > today + datetime.timedelta(days=1):
+        raise Refused("day_to_come", value=day.isoformat())
+    return day.isoformat()
 
 
 class _Bom:
@@ -489,6 +517,7 @@ def _open(request: Any, user: dict, production: Optional[dict], given: dict, sid
 
 
 def _answers() -> dict:
-    from motor_ai_sim.production import assistant_boards, assistant_edit, assistant_reads
+    from motor_ai_sim.production import assistant_boards, assistant_edit, assistant_reads, assistant_receipts
     return {"order_draft.create": _draft, "order_draft.edit": assistant_edit.edit, "orders.open": _open, "bom.not_ordered": assistant_reads.not_ordered,
-            "bom.gaps": assistant_reads.gaps, "bom.awaited": assistant_reads.awaited, "bom.missing": assistant_reads.missing, "board.record": assistant_boards.record, "board.check": assistant_boards.check, "order.shop_number": assistant_boards.shop_number}
+            "bom.gaps": assistant_reads.gaps, "bom.awaited": assistant_reads.awaited, "bom.missing": assistant_reads.missing, "board.record": assistant_boards.record, "board.check": assistant_boards.check, "order.shop_number": assistant_boards.shop_number,
+            "order.receive": assistant_receipts.receive}

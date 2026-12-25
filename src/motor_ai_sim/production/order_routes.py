@@ -419,14 +419,21 @@ async def order_shop_number(request: Request, die: str, config: str, order_id: s
     return F.public(die, config, updated, access.can_see_order_prices(user, production))
 
 
+def note_receipts(user: dict, die: str, config: str, order_id: str, changes: list[dict], via: str = "") -> None:
+    """The audit rows of a goods receipt, from the order's page or from the assistant's confirmed card (``via``)."""
+    for change in changes:
+        R._audit(R._email(user), die, config, "update", "order_receipt", change["part_id"], {"order_id": order_id, "receipt": change["receipt"], **({"via": via} if via else {})})
+    if changes:
+        R._touch(die, config)
+
+
 @router.post("/{die}/{config}/orders/{order_id}/receive")
 async def order_receive(request: Request, die: str, config: str, order_id: str):
     """A goods receipt of one position (``part_id``, ``qty``, ``date``, ``note``) into the procurement row's own receipts."""
     user, production = _editor(request, die, config)
     body = await _json(request)
     updated, change = await run_in_threadpool(_flow, F.receive, die, config, order_id, R._email(user), body)
-    R._audit(R._email(user), die, config, "update", "order_receipt", change["part_id"], {"order_id": order_id, "receipt": change["receipt"]})
-    R._touch(die, config)
+    note_receipts(user, die, config, order_id, [change])
     return F.public(die, config, updated, access.can_see_order_prices(user, production))
 
 

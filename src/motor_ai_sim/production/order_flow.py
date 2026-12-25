@@ -311,41 +311,46 @@ def receive(die: str, config: str, order_id: str, who: str, body: Any) -> tuple[
     """A goods receipt of one position (``part_id``, ``qty``, ``date`` default today, ``note``), partly or fully, written into the procurement row's
     own receipts.  Only for an ordered or paid order; never more than ordered."""
     body = body if isinstance(body, dict) else {}
+    updated, changes = take(die, config, order_id, who, [(str(body.get("part_id") or ""), body.get("qty"))], str(body.get("date") or _today()), body.get("note"))
+    return updated, changes[0]
+
+
+def take(die: str, config: str, order_id: str, who: str, came: list[tuple[str, Any]], day: str, note: Any = "") -> tuple[dict, list[dict]]:
+    """The positions ``[(part_id, qty)]`` that came on ``day``: all of them are written, or none.  The caller holds the lock of the orders (``order.one_at_a_time``)."""
     order = _find(die, config, order_id)
     if order["status"] not in ("ordered", "paid"):
         raise O.OrderError("not_ordered", "Goods are received against an ordered order.", status=409)
-    pid = str(body.get("part_id") or "")
-    line = next((ln for ln in order["lines"] if ln["part_id"] == pid), None)
-    if line is None:
-        raise O.OrderError("unknown_part", "That part is not in this order.")
-    qty = body.get("qty")
-    if isinstance(qty, bool) or not isinstance(qty, (int, float)) or qty <= 0:
-        raise O.OrderError("bad_qty", "The received quantity must be a number above 0.")
-    already = received_here(die, config, order).get(pid, 0.0)
-    if already + qty > line["qty"] + 1e-9:
-        raise O.OrderError("over_received", "More than ordered: %s of %s are received already." % (("%g" % already), line["qty"]))
-    day = str(body.get("date") or _today())
-    change: dict = {}
+    lines, here = {ln["part_id"]: ln for ln in order["lines"]}, received_here(die, config, order)
+    for pid, qty in came:
+        if pid not in lines:
+            raise O.OrderError("unknown_part", "That part is not in this order.")
+        if isinstance(qty, bool) or not isinstance(qty, (int, float)) or qty <= 0:
+            raise O.OrderError("bad_qty", "The received quantity must be a number above 0.")
+        already = here.get(pid, 0.0)
+        if already + qty > lines[pid]["qty"] + 1e-9:
+            raise O.OrderError("over_received", "More than ordered: %s of %s are received already." % (("%g" % already), lines[pid]["qty"]))
+    changes: list[dict] = []
 
     def put(d):
         rows = d.setdefault("rows", [])
-        idx = next((i for i, r in enumerate(rows) if isinstance(r, dict) and r.get("part_id") == pid), None)
-        old = dict(rows[idx]) if idx is not None else {"part_id": pid}
-        again = float(line.get("received_before") or 0) > 0                                  # ordered again: the row's order date is the first order's
-        if not old.get("receipts") and float(old.get("qty_received") or 0) > 0:              # a quantity typed without receipts stays, as the first receipt
-            old["receipts"] = [models.normalize_receipt({"date": old.get("received_on") or old.get("ordered_on") or day, "qty": old["qty_received"],
-                                                         "accepted": old["qty_received"], "rejected": 0, "inspector": "", "note": ""}, None)]
-        receipt = models.normalize_receipt({"date": day, "qty": qty, "accepted": qty, "rejected": 0, "inspector": who,
-                                            "note": " ".join(str(body.get("note") or "").split())[:300]}, order.get("placed_on") if again else old.get("ordered_on"))
-        row = models.normalize_procurement_line({**old, "receipts": [*(old.get("receipts") or []), receipt]})
-        row["updated_by"], row["updated_at"] = who, models._now()
-        if idx is None:
-            rows.append(row)
-        else:
-            rows[idx] = row
-        change.update(part_id=pid, receipt=receipt)
+        for pid, qty in came:
+            idx = next((i for i, r in enumerate(rows) if isinstance(r, dict) and r.get("part_id") == pid), None)
+            old = dict(rows[idx]) if idx is not None else {"part_id": pid}
+            again = float(lines[pid].get("received_before") or 0) > 0                        # ordered again: the row's order date is the first order's
+            if not old.get("receipts") and float(old.get("qty_received") or 0) > 0:          # a quantity typed without receipts stays, as the first receipt
+                old["receipts"] = [models.normalize_receipt({"date": old.get("received_on") or old.get("ordered_on") or day, "qty": old["qty_received"],
+                                                             "accepted": old["qty_received"], "rejected": 0, "inspector": "", "note": ""}, None)]
+            receipt = models.normalize_receipt({"date": day, "qty": qty, "accepted": qty, "rejected": 0, "inspector": who,
+                                                "note": " ".join(str(note or "").split())[:300]}, order.get("placed_on") if again else old.get("ordered_on"))
+            row = models.normalize_procurement_line({**old, "receipts": [*(old.get("receipts") or []), receipt]})
+            row["updated_by"], row["updated_at"] = who, models._now()
+            if idx is None:
+                rows.append(row)
+            else:
+                rows[idx] = row
+            changes.append({"part_id": pid, "receipt": receipt})
     store.mutate_file(die, config, "procurement.json", put)
-    return _find(die, config, order_id), change
+    return _find(die, config, order_id), changes
 
 
 # ── attachments ──────────────────────────────────────────────────────────────

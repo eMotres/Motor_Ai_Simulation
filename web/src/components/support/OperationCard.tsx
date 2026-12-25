@@ -1,7 +1,9 @@
 /**
  * The card of an operation the assistant named (owner 2026-12-25).  The server built it from the BOM and the orders as the signed-in person: the assistant itself saw
  * none of it.  A draft order is made or changed only by the button here; placing, sending, paying, cancelling and deleting stay buttons of the order's own page, which
- * this card only opens.  The file set of a circuit board and the shop's number of an order are written by the same press.  A choice runs the same operation again with the more exact words, and the answer takes the place of this card.
+ * this card only opens.  The file set of a circuit board, the shop's number of an order and a
+ * goods receipt are written by the same press.  A choice runs the same operation again with the more exact words, and the answer takes the place
+ * of this card.
  */
 import { lazy, Suspense, useState, type ReactNode } from 'react';
 import { Box, Button, CircularProgress, MenuItem, TextField, Typography } from '@mui/material';
@@ -90,7 +92,7 @@ export default function OperationCard({ first, lang }: { first: Operation; lang:
     ? <Typography sx={warn}>{t(s.asked ? 'operation.draft.supplierAsked' : `operation.draft.supplierWhy.${s.why}`, { name: s.asked ?? '' })}</Typography> : null);
   const showAll = (n: number) => (n > FEW && !all ? <Button size="small" onClick={() => setAll(true)} data-testid="operation-all" sx={button}>{t('operation.draft.showAll', { n })}</Button> : null);
   /** the positions of a card, each with its quantity on the right and its notes below */
-  const positions = <L extends OperationLine>(lines: L[], quantity: (l: L) => string, notes: (l: L) => string[]) => (
+  const positions = <L extends { part_id: string; name: TwoNames }>(lines: L[], quantity: (l: L) => string, notes: (l: L) => string[]) => (
     <Box sx={{ mt: 0.5 }}>
       {(all ? lines : lines.slice(0, FEW)).map((l) => (
         <Box key={l.part_id} data-testid="operation-line" sx={{ borderTop: '1px solid var(--line-soft)', py: 0.4, display: 'flex', flexWrap: 'wrap', columnGap: 1, justifyContent: 'space-between' }}>
@@ -144,6 +146,19 @@ export default function OperationCard({ first, lang }: { first: Operation; lang:
       <Typography sx={text}>{t('operation.shop.number')}: <b>{d.was && d.was.number !== d.shop.number ? `${d.was.number} → ${d.shop.number}` : d.shop.number}</b></Typography>
       <Typography sx={text}>{t('operation.shop.on')}: <b>{d.was && d.was.on !== d.shop.on ? `${d.was.on} → ${d.shop.on}` : d.shop.on}</b></Typography>
       {press(d, { save: t('operation.shop.save'), leave: t('operation.shop.dismiss'), made: t('operation.shop.made', { number: d.order.number }), closed: t('operation.shop.closed') })}
+    </>
+  );
+
+  const receipt = (d: Extract<Operation, { kind: 'receipt' }>) => (
+    <>
+      <Typography sx={{ ...text, fontWeight: 700 }}>{t('operation.receipt.title', { number: d.order.number })}: {two(d.title)}</Typography>
+      {d.supplier && <Typography sx={text}>{t('operation.draft.supplier')}: <b>{d.supplier}</b></Typography>}
+      <Typography sx={text}>{t('operation.receipt.on')}: <b>{d.on}</b></Typography>
+      {d.note && <Typography sx={text}>{t('operation.receipt.note')}: {d.note}</Typography>}
+      {positions(d.lines, (l) => t('operation.receipt.now', { n: l.now, sum: l.came + l.now, qty: l.qty }), (l) => (l.came > 0 ? [t('operation.receipt.before', { n: l.came })] : []))}
+      {d.left_out.length > 0 && <Box sx={{ mt: 0.5 }}>{left(d.left_out)}</Box>}
+      <Typography sx={{ ...text, mt: 0.5 }}>{d.open > 0 ? t('operation.receipt.open', { n: d.open }) : t('operation.receipt.full')}</Typography>
+      {press(d, { save: t('operation.receipt.save'), leave: t('operation.receipt.dismiss'), made: t('operation.receipt.made', { number: d.order.number }), closed: t('operation.receipt.closed') })}
     </>
   );
 
@@ -262,6 +277,7 @@ export default function OperationCard({ first, lang }: { first: Operation; lang:
         </Suspense>
       )}
       {op.kind === 'shop_number' && shopNumber(op)}
+      {op.kind === 'receipt' && receipt(op)}
       {op.kind === 'choose' && pick(op)}
       {op.kind === 'open' && orders(op.action, [op])}
       {op.kind === 'orders' && orders(op.action, op.orders)}

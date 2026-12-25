@@ -43,6 +43,8 @@ export interface OperationOption { label?: TwoNames; note?: string; count?: numb
 export interface OperationFileOut { file_id?: string; name: string; role?: string | null; reason: string; add?: OperationInput | null }
 /** What a card has written: an order (made, changed or numbered), or the file set of a board. */
 export type AssistantMade = { order_id: string; number: string } | { part_id: string; revision: string };
+/** A position of a goods receipt: ordered, received before, coming in now. */
+export interface OperationCame { part_id: string; name: TwoNames; qty: number; came: number; now: number }
 export interface OperationShopOrder { number: string; on: string }
 export interface OperationOpen { die: string; config: string; title: TwoNames; action: string; order: { id: string; number: string; status: string } | null }
 export type Operation = { name: string; die?: string; config?: string } & (
@@ -61,6 +63,8 @@ export type Operation = { name: string; die?: string; config?: string } & (
       newer: Array<{ name: string; role: string | null; revision: string | null }>; offer: { name: string; input: OperationInput } | null }
   | { kind: 'shop_number'; id: string; die: string; config: string; title: TwoNames; order: { id: string; number: string; status: string }; supplier: string;
       shop: OperationShopOrder; was: OperationShopOrder | null; expires_at: number }
+  | { kind: 'receipt'; id: string; die: string; config: string; title: TwoNames; order: { id: string; number: string; status: string }; supplier: string; on: string; note: string;
+      lines: OperationCame[]; /** positions of the order that still wait after this receipt */ open: number; left_out: OperationLeft[]; expires_at: number }
   | { kind: 'choose'; about: string; word?: string; die?: string; config?: string; options: OperationOption[]; /** options that did not fit on the card */ more?: number }
   | ({ kind: 'open' } & OperationOpen)
   | { kind: 'orders'; action: string; orders: OperationOpen[] }
@@ -126,9 +130,9 @@ export function normalizeHandoff(x: unknown): Handoff | null {
 }
 
 /** The list each kind of card draws from; a card without it is not shown. */
-const OPERATION_LISTS: Record<string, string | null> = { draft: 'lines', edit: 'lines', parts: 'groups', choose: 'options', orders: 'orders', board_set: 'files_out', board_check: 'newer', shop_number: null, open: null, refused: null };
-const IN_PRODUCTION = ['draft', 'edit', 'parts', 'board_set', 'board_check', 'shop_number', 'open'];
-const WRITTEN_BY_PRESS = ['draft', 'edit', 'board_set', 'shop_number'];
+const OPERATION_LISTS: Record<string, string | null> = { draft: 'lines', edit: 'lines', parts: 'groups', choose: 'options', orders: 'orders', board_set: 'files_out', board_check: 'newer', shop_number: null, receipt: 'lines', open: null, refused: null };
+const IN_PRODUCTION = ['draft', 'edit', 'parts', 'board_set', 'board_check', 'shop_number', 'receipt', 'open'];
+const WRITTEN_BY_PRESS = ['draft', 'edit', 'board_set', 'shop_number', 'receipt'];
 export function normalizeOperation(x: unknown): Operation | null {
   const o = x as Record<string, unknown> | null;
   if (!o || typeof o !== 'object' || typeof o.name !== 'string' || typeof o.kind !== 'string' || !(o.kind in OPERATION_LISTS)) return null;
@@ -137,7 +141,7 @@ export function normalizeOperation(x: unknown): Operation | null {
   if (o.kind === 'refused' ? typeof o.reason !== 'string' : IN_PRODUCTION.includes(o.kind) && (typeof o.die !== 'string' || typeof o.config !== 'string')) return null;
   if (WRITTEN_BY_PRESS.includes(o.kind) && typeof o.id !== 'string') return null;
   if (o.kind.startsWith('board_') && (!o.part || typeof o.part !== 'object')) return null;
-  if (o.kind === 'shop_number' && (!o.order || !o.shop)) return null;
+  if ((o.kind === 'shop_number' && (!o.order || !o.shop)) || (o.kind === 'receipt' && !o.order)) return null;
   return x as Operation;
 }
 

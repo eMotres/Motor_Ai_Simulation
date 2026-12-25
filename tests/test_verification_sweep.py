@@ -264,6 +264,30 @@ def test_daily_digest_only_when_something_waits_and_at_most_once_per_day(env):
     assert any("digest" in m["subject"].lower() for m in env["mail"])
 
 
+def test_a_digest_that_did_not_go_out_is_not_counted_and_is_tried_again(env, monkeypatch):
+    network(NET_OK)
+    t, calls = 1800000000.0, []
+    sign(env, who="gmail")
+    ST.append(ST.cases_of(GMAIL)[0]["id"], "status_changed", {"status": ENG.MANUAL_REVIEW, "reason": "testing review"}, actor="system", now=t)
+    monkeypatch.setattr(E, "send", lambda to, subject, body, **kw: calls.append(kw) or len(calls) > 1)
+    assert SV.sweep(now=t)["digest"] == 0
+    assert SV.sweep(now=t + 3600)["digest"] == 1                  # the second run of the same day
+    assert SV.sweep(now=t + 7200)["digest"] == 0
+    assert len(calls) == 2 and all(kw["block"] is True for kw in calls)
+
+
+def test_the_sweep_program_waits_for_its_letters(monkeypatch):
+    import threading
+    from motor_ai_sim.verification import sweep
+    out = []
+    def letter():
+        threading.Event().wait(0.3)
+        out.append("sent")
+    monkeypatch.setattr(SV, "sweep", lambda dry_run=False: threading.Thread(target=letter, daemon=True, name="auth-mail").start()
+                        or dict(reminded=1, escalated=0, digest=0, waiting=1))
+    assert sweep.main([]) == 0 and out == ["sent"]
+
+
 # -- Task 4: Reply page resend, 2-minute guard, daily limit & contact link --------------------------------------------
 
 def test_resend_button_cooldown_and_daily_limit(env):

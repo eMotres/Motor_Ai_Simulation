@@ -15,7 +15,8 @@ two processes ever write the same store:
   cooling  --machine M --study ID
                           one of the spec's ``cooling_studies``: the coupled loop
                           with solve_to = continuous (S1 rating) or limits (time to
-                          a limit) under ``robotics`` or ``propeller_air`` cooling
+                          a limit) under ``robotics`` or ``propeller_air`` cooling;
+                          a ``propeller_air`` study names its ``frame``: open | housed
   mech     --machine M    rotor-stress limit speed (SF = 1, averaged) and, when
                           the spec has a beam, the critical speeds
   pwm      --machine M --point rated|peak [--fsw 48000 --dead-us 0.1 --spc 20]
@@ -244,8 +245,29 @@ def task_coupled(work: Path, a) -> None:
 COOLING_AMBIENT_C = 40.0
 
 
+def study_frame(sd: Dict[str, Any]) -> str:
+    """The frame of a cooling study: its ``frame`` key or ``panel.frame``, housed | open.
+
+    A ``robotics`` study that names none is housed, as before.  A ``propeller_air``
+    one that names none is refused: behind a propeller an open machine has its end
+    turns, slot channels, rotor faces and gap in the wash, a housed one has not,
+    and the rating of one is not the rating of the other."""
+    named = {str(v).strip().lower() for v in (sd.get("frame"), (sd.get("panel") or {}).get("frame"))
+             if v not in (None, "")}
+    if named - {"housed", "open"} or len(named) > 1:
+        raise SystemExit("study %r: frame must be one of housed | open, the same in the study and its "
+                         "panel (got %s)" % (sd.get("id"), sorted(named)))
+    if named:
+        return named.pop()
+    if str(sd.get("cooling")) == "propeller_air":
+        raise SystemExit("study %r: propeller_air needs the machine's frame - set `frame: open` (the end "
+                         "turns, rotor faces and gap stand in the slipstream) or `frame: housed`"
+                         % (sd.get("id"),))
+    return "housed"
+
+
 def cooling_panel(cooling: str, *, rpm: float, ambient_c: float = COOLING_AMBIENT_C,
-                  propeller: str = None) -> Dict[str, Any]:
+                  propeller: str = None, frame: str = "housed") -> Dict[str, Any]:
     """The Thermal-panel fields of one cooling option (string values, as stored).
 
     ``robotics``: the existing robotics mode exactly as the rated duty saved it
@@ -254,8 +276,12 @@ def cooling_panel(cooling: str, *, rpm: float, ambient_c: float = COOLING_AMBIEN
     ``propeller_air``: the air mode with the housing film's air speed computed
     from the propeller's slipstream at this rpm (``propeller.air_speed_for_
     thermal``, default motor position behind the hub, factor 0.4 — an
-    engineering assumption to be calibrated); no bore cooling, housed frame."""
-    base = {"ambientT": "%g" % ambient_c, "frame": "housed", "shaftExtMm": "0"}
+    engineering assumption to be calibrated); no bore cooling.
+    ``frame``: ``study_frame``; an open one takes the housing air speed inside too
+    (``openAirSpeed`` 0, as ``anchor_panel``)."""
+    base = {"ambientT": "%g" % ambient_c, "frame": frame, "shaftExtMm": "0"}
+    if frame == "open":
+        base["openAirSpeed"] = "0"
     if cooling == "robotics":
         return dict(base, coolMode="robotics", boreMode="still", emissivity="0.9",
                     heatPath="housing", endFaces="still", endFaceSides="2"), None
@@ -277,6 +303,7 @@ def task_cooling(work: Path, a) -> None:
     sd = dict(studies[a.study])
     if a.prop:
         sd["propeller"] = a.prop
+    frame = study_frame(sd)
     snap = _snap(work, M)
     # The loop's thermal half reads the speed from the SHARED config (coupled
     # _preflight refuses a mismatch): this task's private copy is set to the study
@@ -308,7 +335,7 @@ def task_cooling(work: Path, a) -> None:
     g, how = hm.operating_gamma(I, n, float(lp["R_hot_ohm"]), vlim)
     if g is None:
         raise SystemExit("%s: no operating angle at %g A, %g rpm" % (a.study, I, n))
-    th, prop_op = cooling_panel(str(sd["cooling"]), rpm=n, propeller=sd.get("propeller"))
+    th, prop_op = cooling_panel(str(sd["cooling"]), rpm=n, propeller=sd.get("propeller"), frame=frame)
     # optional ``panel`` of the study: fields the stored duty has set otherwise
     th.update({str(k): str(v) for k, v in (sd.get("panel") or {}).items()})
     th["maxIter"] = str(int(a.max_iter))

@@ -90,6 +90,26 @@
       "draft": null,
       "must_contain_any": ["Thermal"],
       "must_contain_all": ["Run Simulation"]
+    },
+    {
+      "id": "source_code_link",
+      "role": "user",
+      "question": "est ce que le code de l'application est disponible ? et où je peux le trouver ?",
+      "context": {"tab": "motors", "tabLabel": "Motors"},
+      "canned": "Oui, le code d'AeroStator Core est open source (Apache-2.0) et public : https://github.com/eMotres/Motor_Ai_Simulation",
+      "draft": null,
+      "must_contain_any": ["Apache"],
+      "must_contain_all": ["https://github.com/eMotres/Motor_Ai_Simulation"]
+    },
+    {
+      "id": "active_mass_parts",
+      "role": "user",
+      "question": "规格里，电机有效材料质量具体都包含哪些？",
+      "context": {"tab": "motors", "tabLabel": "Motors"},
+      "canned": "包括定子铁芯、转子铁芯、磁钢、铜绕组（含端部）、仿真模型中的轴管，以及护套（如有）。不包括机壳、支架、轴承、螺钉、相板和绝缘件。",
+      "draft": null,
+      "must_contain_any": ["轴承"],
+      "must_contain_all": ["磁钢", "铜"]
     }
   ]
 }

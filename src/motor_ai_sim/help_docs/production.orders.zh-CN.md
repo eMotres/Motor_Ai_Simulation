@@ -20,6 +20,8 @@
 <!-- edit -->
 **创建并下单。** 在 **BOM** 中选择零件或类别、设置数量，然后选择 **Order this part** / **Make order**。可以暂不选择制造商，并选择 **Not chosen yet – save as draft**。应用会生成可用图纸/模型的 Excel 清单和 ZIP。在 **Place the order** 中检查消息和邮件预览。**Place, post the message and send the e-mail** 会记录订单并发送预览中的邮件；**Place and post the message** 会记录订单但不发送邮件。选择其中一个操作前不会发送内容。即使供应商尚未保存邮箱，也可以在预览的 **To** 中输入地址后发送邮件。
 
+**制造商。** 生产中没有单独的制造商管理页面。在 **BOM** 下选择零件后打开的订单面板中，**+ Add manufacturer**（+ 添加制造商）可将公司加入本生产的列表，并保存到 Directory 供管理员审核；**Remove from this production**（从本生产中移除）可将在此添加的公司移出列表，已生成的订单仍保留该公司。已保存公司的资料（名称、联系人、邮箱）由管理员修改：请提议创建工单，写明公司和需要更正的内容。
+
 **激光排版。** 铜板和 FR4 绝缘件会按材料和厚度进行排版。定子和转子叠片不会参与此激光切割排版。缺少厚度或有效 DXF 的零件会阻止其材料组排版；排版在后台运行，**Make nesting again** 可重新尝试。
 
 **草稿明细。** 使用 **Add position** 添加零件，使用 **Remove** 删除行。更改数量后，请先选择 **Save changes** / **Save positions** 再继续。已下单订单的明细不可编辑；只有尚未付款且未收货的订单才可使用 **Revert to draft**。

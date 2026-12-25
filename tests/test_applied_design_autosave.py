@@ -295,15 +295,23 @@ def _src(rel: str) -> str:
 
 
 def _body(text: str, start: str) -> str:
-    """The source from `start` up to the next top-level handler in that file —
-    enough to tell whether THIS handler calls the archive.  8000 chars, not
-    4000: applyPoint grew (2026-08-22 it started preferring the point's own
-    solved V/KV fields, with the reasoning in comments) and the archive call
-    slid past the old window while still being very much inside the handler.
-    10000 since 0f973bb: the Sweep Apply now verifies the point at 6× first
-    (server re-solve + stamp checks), which moved the archive call to ~8.8 k."""
+    """THIS handler, from its first line to the line that closes it: the first
+    later line that begins with ``}`` at the handler's own indentation.  (It was
+    a window of characters, raised from 4000 to 8000 to 10000 as applyPoint
+    grew, and the archive call slid past it once more without having moved out
+    of the handler.)"""
     i = text.index(start)
-    return text[i:i + 10000]
+    line = text.rfind("\n", 0, i) + 1
+    indent = text[line:i][:len(text[line:i]) - len(text[line:i].lstrip())]
+    end = text.index("\n" + indent + "}", i)
+    return text[i:end]
+
+
+def test_a_handler_is_read_to_its_own_end_and_no_further():
+    src = ("  const a = async () => {\n    if (x) {\n      one();\n    }\n    two();\n  };\n"
+           "  const b = () => {\n    three();\n  };\n")
+    body = _body(src, "const a = async () => {")
+    assert "one()" in body and "two()" in body and "three()" not in body
 
 
 def test_the_optimizers_apply_paths_call_the_archive():

@@ -64,6 +64,13 @@ _CIRCLE_OFFSETS = [
 _FILL_R = 0.62        # live geometry: (6.5 - 6.19) / (1 - sin 30 deg)
 
 
+@pytest.fixture(autouse=True)
+def _build_every_time(monkeypatch):
+    """No polygon memo (f074bcad8, 2026-10-31): these tests break the CONSTRUCTION of one machine in several ways, and the memo is
+    keyed on its parameters alone, so a section built whole by an earlier test was handed out instead of the broken one."""
+    monkeypatch.setenv("SB_POLY_CACHE", "0")
+
+
 @contextlib.contextmanager
 def _quiet():
     logging.disable(logging.CRITICAL)

@@ -4,6 +4,7 @@
     POST /api/gears/assembly    outline description of the chain (outline_once / outline_stride shrink the payload)
     POST /api/gears/pose        every member's placement at input_angle_deg
     POST /api/gears/template    plain editor fields -> a COMPLETE canonical GearboxRequest record (built by the core constructors)
+    POST /api/gears/step        zip: one STEP file per different gear, the gear table and the placement table (?unit=&revision=)
     GET  /api/gears/catalogues  the four lists below in one answer
     GET  /api/gears/catalogues/{materials|lubricants|bearings|presets}
 
@@ -19,9 +20,12 @@ The calculation is a screening estimate; see docs/gear_module/CORE_API_AND_LIMIT
 from __future__ import annotations
 
 import logging
+import re
+import tempfile
+from pathlib import Path
 from typing import Any, Dict, Optional
 
-from fastapi import APIRouter, Body, Depends, Header, HTTPException
+from fastapi import APIRouter, Body, Depends, Header, HTTPException, Query, Response
 
 from motor_ai_sim import auth as _auth
 from motor_ai_sim.gears import (DutyBin, DutySpectrum, FieldValidationError, GearBearingSpec, GearSpec, GearboxRequest,
@@ -92,6 +96,32 @@ def assembly(body: Any = Body(...), _staff: Dict[str, Any] = Depends(require_sta
 @router.post("/pose")
 def pose(body: Any = Body(...), _staff: Dict[str, Any] = Depends(require_staff)) -> Dict[str, Any]:
     return _run(body, "pose")
+
+
+@router.post("/step")
+def step(body: Any = Body(...), unit: str = Query("", max_length=60), revision: str = Query("A", max_length=10),
+         _staff: Dict[str, Any] = Depends(require_staff)) -> Response:
+    """The gears of the request's chain as STEP files in one zip (``gears/step_export.py``).  Nothing is stored."""
+    from motor_ai_sim.cadquery_geometry import cadquery_probe
+    from motor_ai_sim.gears import step_export
+
+    if not isinstance(body, dict):
+        raise _invalid([dict(path="", code="invalid_value", message="Expected a JSON object")])
+    usable, reason = cadquery_probe()
+    if not usable:
+        raise HTTPException(status_code=503, detail=f"The CAD kernel is not available: {reason}")
+    try:
+        request = GearboxRequest.from_dict({**body, "operation": "assembly"})
+        with tempfile.TemporaryDirectory(prefix="gear-step-") as tmp:
+            files = step_export.gear_files(request.stages, through_bore_mm=request.through_bore_mm)
+            data = step_export.zip_bytes(step_export.write_step_files(files, Path(tmp), unit=unit, revision=revision))
+    except FieldValidationError as exc:
+        raise _invalid([exc.to_dict()])
+    except (ValueError, TypeError, KeyError) as exc:
+        raise _invalid([dict(path="", code="invalid_value", message=str(exc))])
+    name = "_".join(x for x in ("Gears", re.sub(r"[^A-Za-z0-9.\-]+", "_", unit).strip("_"), "3d",
+                                "rev" + (re.sub(r"[^A-Za-z0-9.\-]+", "", revision) or "A")) if x)
+    return Response(data, media_type="application/zip", headers={"Content-Disposition": f'attachment; filename="{name}.zip"'})
 
 
 _CATALOGUES = {"materials": list_material_catalogue, "lubricants": list_lubricant_catalogue,

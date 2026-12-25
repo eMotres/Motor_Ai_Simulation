@@ -1,7 +1,8 @@
 // Gear module calls: /api/gears (staff only; auth headers come from the global fetch wrapper).
-// Routes: POST template | evaluate | assembly | pose, GET catalogues.  Every POST answers the core's schema-v1 record;
+// Routes: POST template | evaluate | assembly | pose | step (a zip), GET catalogues.  Every POST answers the core's schema-v1 record;
 // a refused body answers 422 {"detail":{"error":"validation","errors":[{path,code,message}]}}, path being an RFC 6901 pointer.
 import type { DrivetrainRequest, DrivetrainResponse } from './drivetrain';
+import { filenameFromDisposition } from '../../lib/model3d';
 import type { GearboxTreeData } from '../../lib/partTree';
 import type { BoxIndex, BoxList, BoxRecord, CataloguesAnswer, FieldError, GearboxResponse, PlainBody, RequestRecord } from './types';
 
@@ -57,6 +58,13 @@ export const gearsApi = {
   evaluate: (request: RequestRecord, signal?: AbortSignal) => call<GearboxResponse>('POST', '/evaluate', request, signal),
   assembly: (request: RequestRecord, signal?: AbortSignal) => call<GearboxResponse>('POST', '/assembly', request, signal),
   pose: (request: RequestRecord, signal?: AbortSignal) => call<GearboxResponse>('POST', '/pose', request, signal),
+  /** every different gear as a STEP file, with the gear table and the placement table, in one zip */
+  step: async (request: RequestRecord, signal?: AbortSignal): Promise<{ blob: Blob; name: string }> => {
+    const unit = encodeURIComponent(String((request as { name?: unknown }).name ?? '').slice(0, 60));
+    const r = await fetch(`${BASE}/step?unit=${unit}`, { method: 'POST', signal, cache: 'no-store', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(request) });
+    if (!r.ok) throw parseErrorBody(r.status, await r.json().catch(() => null));
+    return { blob: await r.blob(), name: filenameFromDisposition(r.headers.get('Content-Disposition'), 'Gears_3d.zip') };
+  },
   catalogues: (signal?: AbortSignal) => call<CataloguesAnswer>('GET', '/catalogues', undefined, signal),
 };
 

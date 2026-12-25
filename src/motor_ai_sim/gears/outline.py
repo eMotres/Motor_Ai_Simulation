@@ -239,7 +239,7 @@ def generate_gear_outline(
         # Allowance thins gear tooth by widening rack tooth space half-width by E_t / (2*m_t)
         allow_t = (gear.tooth_thickness_allowance_mm / cos_b) / m_t
         g_t = rho_t - hf_t + x_t
-        e_t = 0.25 * math.pi - 0.5 * allow_t - hf_t * math.tan(alpha_t) - (1.0 - math.sin(alpha_t)) / math.cos(alpha_t) * rho_t
+        e_t = 0.25 * math.pi + 0.5 * allow_t - hf_t * math.tan(alpha_t) - (1.0 - math.sin(alpha_t)) / math.cos(alpha_t) * rho_t
         xc0 = 0.5 * math.pi - e_t
 
         def _eval_fillet(ak_val: float) -> Tuple[float, float]:

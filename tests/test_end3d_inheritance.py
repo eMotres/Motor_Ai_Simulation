@@ -22,13 +22,36 @@ def env(monkeypatch):
     monkeypatch.setattr(end3d_store, "load", lambda: state["store"])
     monkeypatch.setattr(S, "_machine_desc", lambda geo=None: DESC)
     monkeypatch.setattr(S, "_geo_stack_mm", lambda geo=None: state["stack"])
+    _no_linkage_record(monkeypatch)
     return state
+
+
+def _no_linkage_record(monkeypatch):
+    """This file tests which GAP-FIELD passport is lent to which length.  Since e8ec4774e (2026-12-24) a sheet with a record
+    of the coils' linkage (config/end3d_linkage.json; the 24s/28p OD 200 of DESC has one) applies 1 - d / L instead and keeps
+    the lent value as ``k_flux_gap``: that rule has its own tests (test_linked_flux_factor.py) and one below."""
+    from motor_ai_sim import end3d_factors as F
+    monkeypatch.setattr(F, "_linkage_records", lambda: [])
 
 
 def test_exact_fingerprint_is_returned_unchanged(env):
     env["store"] = {"fp1": _rec(0.9, stack=200.0)}
     r = S._end3d_lookup("fp1", {})
     assert r["k_flux"] == 0.9 and not r.get("inherited")
+
+
+def test_with_a_linkage_record_the_lent_value_stays_beside_the_linked_factor(env, monkeypatch):
+    """The same lending, on a machine whose end length d is known: the applied scalar is 1 - d / L at the length asked for,
+    the lent gap-field value is not lost."""
+    from motor_ai_sim import end3d_factors as F
+    monkeypatch.setattr(F, "_linkage_records", lambda: [
+        {"machine": {"num_slots": 24, "num_poles": 28, "stator_od_mm": 200.0}, "end_length_mm": 0.6}])
+    env["store"] = {"a": _rec(0.946, stack=40.0), "b": _rec(0.9896, stack=200.0)}
+    env["stack"] = 120.0
+    r = S._end3d_lookup("new", {})
+    assert r["inherited_stack_basis"] == "curve" and r["k_flux_applied"] == "k_link"
+    assert r["k_flux_gap"] == pytest.approx(0.946 + (0.9896 - 0.946) * 80.0 / 160.0)
+    assert r["k_flux"] == pytest.approx(1.0 - 0.6 / 120.0)
 
 
 def test_outside_the_measured_span_there_is_no_factor_and_the_note_names_the_span(env):
@@ -210,6 +233,7 @@ def test_family_payload_says_why_a_passport_was_not_lent(tmp_path, monkeypatch):
     monkeypatch.setattr(fam, "_DIES_DIR", root)
     monkeypatch.setattr(end3d_store, "load", lambda: {"x": _rec(0.95, stack=40.0), "y": _rec(0.99, stack=200.0)})
     monkeypatch.setattr(S, "_machine_desc", lambda geo=None: DESC)
+    _no_linkage_record(monkeypatch)
     uf = tmp_path / "users.json"
     monkeypatch.setattr(U, "_USERS_FILE", uf)
     monkeypatch.setenv("AUTH_SECRET", "test-secret-not-the-real-one")
@@ -254,16 +278,18 @@ def test_dry_list_base_lookup_against_pr_lookup_on_a_tiny_catalog(tmp_path):
     import sys
     from pathlib import Path
     scr = Path(__file__).resolve().parents[1] / "scripts" / "end3d_inheritance_dry_list.py"
-    # a real die the way the catalog stores it: explicit counts, no segment keys
+    # a real die the way the catalog stores it: explicit counts, no segment keys.  Both lookups run in subprocesses on the
+    # repository's own config/, so the diameter is one no linkage record exists for (config/end3d_linkage.json, e8ec4774e):
+    # the 200 mm one gets 1 - d / L from its record and no gap-field value would be left to compare
     d = tmp_path / "dies" / "DIE"
     d.mkdir(parents=True)
-    (d / "die.yaml").write_text("geometry: {num_slots: 24, num_poles: 28, stator_diameter: 200.0}\n", encoding="utf-8")
+    (d / "die.yaml").write_text("geometry: {num_slots: 24, num_poles: 28, stator_diameter: 123.0}\n", encoding="utf-8")
     for L in (40, 150):
         (d / f"L{L}.yaml").write_text("geometry_overrides: {motor_length: %s.0}\n" % L, encoding="utf-8")
     from motor_ai_sim.config import get_config
     from motor_ai_sim.simulation.geometry_2d import merge_geo_override
-    desc = S._machine_desc(merge_geo_override(dict(get_config()["geometry"]), {"num_slots": 24, "num_poles": 28, "stator_diameter": 200.0}))
-    assert desc == "24s/28p OD 200", desc
+    desc = S._machine_desc(merge_geo_override(dict(get_config()["geometry"]), {"num_slots": 24, "num_poles": 28, "stator_diameter": 123.0}))
+    assert desc == "24s/28p OD 123", desc
     st = tmp_path / "store.json"
     st.write_text(json.dumps({"x": _rec(0.9896, stack=200.0, desc=desc),
                               "y": _rec(0.946, stack=80.0, desc=desc, when="2026-10-01T00:00:00Z")}), encoding="utf-8")

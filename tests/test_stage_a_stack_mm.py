@@ -59,6 +59,10 @@ def test_a_stage_a_shaped_entry_is_a_curve_point_for_another_length(monkeypatch)
     monkeypatch.setattr(end3d_store, "load", lambda: {"fpA": dict(entry)})
     monkeypatch.setattr(S, "_machine_desc", lambda geo=None: DESC)
     monkeypatch.setattr(S, "_geo_stack_mm", lambda geo=None: 41.5)              # another length of the same machine, within 5 %
+    # this sheet has a record of the coils' linkage, which would be applied instead (e8ec4774e, 2026-12-24); the lending of the
+    # gap-field value is what is tested here
+    from motor_ai_sim import end3d_factors as F
+    monkeypatch.setattr(F, "_linkage_records", lambda: [])
     got = S._end3d_lookup("fpB", {})
     assert got and got["k_flux"] == 0.95 and got["inherited"] and got["inherited_stack_basis"] == "point"
     # the same entry WITHOUT the length is no curve point at all (the defect)

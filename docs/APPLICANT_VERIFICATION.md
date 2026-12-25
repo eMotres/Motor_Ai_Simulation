@@ -202,7 +202,7 @@ python -m motor_ai_sim.verification.sweep [--dry-run]
 The sweep performs:
 1. **Silent applicant reminders (Day 3)**: cases in `MORE_INFORMATION_REQUIRED` where the applicant has been silent for `>= REMINDER_AFTER_DAYS` (3 days) receive a reminder email (`reminder_sent` event recorded, sent at most once).
 2. **Escalation to manual review (Day 7)**: cases silent for `>= ESCALATE_AFTER_DAYS` (7 days) transition to `MANUAL_REVIEW` (`reason = "applicant_silent"`). Both the admin (`NDA_NOTIFY_EMAIL`) and applicant are notified.
-3. **Daily digest**: if any cases are waiting (`MANUAL_REVIEW` or `PENDING > 1h`), sends a summary email to `support@aerostator.com` (at most once per calendar day, tracked in `<root>/digest.json`).
+3. **Daily digest**: if any cases are waiting (`MANUAL_REVIEW` or `PENDING > 1h`), sends a summary email to the administrator's address `NDA_NOTIFY_EMAIL` (at most once per calendar day, tracked in `<root>/digest.json`; a digest that did not go out is tried again at the next run). The address must be one whose inbox shows it: a letter from the sending mailbox to its own alias is filed by Gmail as sent only.
 
 Any applicant action (opening reply page, sending links/notes, requesting OTP) resets the silence clock.
 

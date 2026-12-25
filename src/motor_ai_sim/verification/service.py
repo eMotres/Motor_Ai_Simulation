@@ -759,14 +759,18 @@ def sweep(now: Optional[float] = None, dry_run: bool = False) -> dict:
             from motor_ai_sim import auth_email as E
             from motor_ai_sim import nda as N
             to = N.admin_address()
+            sent = False
             if to and E.smtp_configured():
                 subject, body = TX.digest_mail(waiting, E.app_url() + "/?admin=verification", t)
-                try:
-                    E.send(to, subject, body, kind="verification-digest")
-                except Exception:
-                    pass
-            ST.set_last_digest_day(current_day, now=t)
-        digest_sent = 1
+                try:                                         # block: a letter given to a thread is lost when this short program ends
+                    sent = bool(E.send(to, subject, body, block=True, kind="verification-digest"))
+                except Exception as e:                       # noqa: BLE001 - the next run of the day tries again
+                    log.warning("verification: digest to the administrator failed (%s)", type(e).__name__)
+            if sent:
+                ST.set_last_digest_day(current_day, now=t)
+            digest_sent = int(sent)
+        else:
+            digest_sent = 1
 
     return {
         "reminded": reminded,

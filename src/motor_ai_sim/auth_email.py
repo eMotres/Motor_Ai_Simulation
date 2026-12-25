@@ -166,6 +166,14 @@ def _send(to: str, subject: str, body: str, kind: str = "") -> bool:
         return False
 
 
+def finish(timeout: float = 60.0) -> int:
+    """Wait for the letters ``send`` gave to threads: a program that ends at once would take them with it.  Returns how many are still out."""
+    end = time.monotonic() + timeout
+    for th in [t for t in threading.enumerate() if t.name == "auth-mail"]:
+        th.join(max(0.0, end - time.monotonic()))
+    return sum(1 for t in threading.enumerate() if t.name == "auth-mail")
+
+
 def send(to: str, subject: str, body: str, *, block: bool = False, kind: str = "") -> bool:
     """Send in a daemon thread (the HTTP answer never waits on — or reveals
     anything through the timing of — a TLS handshake).  Returns False when

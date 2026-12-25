@@ -127,10 +127,11 @@ export const controllerSpecApi = {
 /** The form after a successful save (Astra round 1 of #832): fields AND revision from the SAME answer, so the next save is
  *  checked against what this form really holds.  An edit typed while the save was in flight is kept on top (still unsaved). */
 export function afterSave(local: Record<string, CtlStored>, saved: Pick<CtlSpec, 'fields' | 'revision'>, editedWhileSaving: boolean):
-  { fields: Record<string, CtlStored>; revision: number; dirty: boolean } {
+  { fields: Record<string, CtlStored>; /** what Cancel goes back to: the answers the server holds now */ before: Record<string, CtlStored>; revision: number; dirty: boolean } {
+  const before = saved.fields ?? {};
   return editedWhileSaving
-    ? { fields: local, revision: saved.revision, dirty: true }
-    : { fields: saved.fields ?? {}, revision: saved.revision, dirty: false };
+    ? { fields: local, before, revision: saved.revision, dirty: true }
+    : { fields: before, before, revision: saved.revision, dirty: false };
 }
 
 /** Is this error the server's "somebody saved in between" (409)? */

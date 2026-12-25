@@ -144,6 +144,9 @@ test('both forms use the table and the shared head; the steps and the input rows
   const read = (p) => readFileSync(resolve(src, 'modules/development/components', p), 'utf8');
   const typed = read('TypedSpecForm.tsx'), ctl = read('ControllerSpecForm.tsx');
   for (const s of [typed, ctl]) assert.ok(s.includes('<SpecSheet ') && s.includes('<SpecHead '));
+  // after a save Cancel goes back to what the server holds, never to the answers from before it (they would be saved again under the new revision)
+  assert.match(ctl, /before\.current = next\.before;[\s\S]*if \(!next\.dirty\) setFields/);
+  assert.match(typed, /before\.current = saved\.fields \?\? \{\};[\s\S]*setDirty\(more\)/);
   assert.ok(!typed.includes('<Tabs') && !typed.includes('RowsTable'));
   assert.match(ctl, /\{results \? <>\s*<Tabs value=\{step\}/, 'the steps stay only in the Controller sim tab');
   assert.ok(read('specWizard/SpecTable.tsx').includes("from './specTableUi'"), 'the motor page is drawn from the same parts');

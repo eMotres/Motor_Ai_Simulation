@@ -1,5 +1,13 @@
 {
-  "tree": {"parts": "子项目：", "partOf": "所属项目", "main": "主项目", "tip": "本项目所属的上级项目。仅用于排列项目列表：成员、文件和规格书仍各自独立。仅限内部员工设置。", "open": "展开子项目", "close": "收起子项目", "count": "子项目：{count}"},
+  "tree": {
+    "parts": "子项目：",
+    "partOf": "所属项目",
+    "main": "主项目",
+    "tip": "本项目所属的上级项目。仅用于排列项目列表：成员、文件和规格书仍各自独立。仅限内部员工设置。",
+    "open": "展开子项目",
+    "close": "收起子项目",
+    "count": "子项目：{count}"
+  },
   "type": {
     "label": "项目类型",
     "motor": "电机",
@@ -92,11 +100,11 @@
     "all": "全部"
   },
   "typedSpec": {
-    "tipEdit": "本项目的需求，按步骤填写。带 * 的字段是设计所需的；标签页下方的检查结果来自上次保存。保存会记录改动内容。",
+    "tipEdit": "本项目的全部需求显示在同一页。点击某一行即可修改；“编辑”打开该部分的各项内容，“添加行”新增一行。标为必填的行是设计所需的。保存会记录改动内容。",
     "tipRead": "本项目的规格书。只有项目负责人和管理员可以修改。",
-    "required": "必填 {answered}/{total}",
-    "requiredTip": "已回答的带 * 字段。缺少的字段不会阻止保存。",
-    "missing": "未填写",
+    "required": "必填项已填 {answered}/{total}",
+    "requiredTip": "设计所需的内容。缺少的内容不会阻止保存。",
+    "missing": "必填",
     "yes": "是",
     "no": "否",
     "default": "默认：{v}",
@@ -115,6 +123,14 @@
       "edited": "修改 {n}"
     },
     "showChanges": "显示",
-    "hideChanges": "隐藏"
+    "hideChanges": "隐藏",
+    "project": "项目 · {title}",
+    "parameter": "参数",
+    "value": "数值",
+    "edit": "编辑",
+    "openRow": "点击修改",
+    "sourceIs": "来源：{v}",
+    "nominalIs": "标称 {v}",
+    "removeSure": "再次点击以删除"
   }
 }

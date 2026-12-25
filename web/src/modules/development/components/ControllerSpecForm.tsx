@@ -1,6 +1,7 @@
 // The specification of a CONTROLLER project: 7 steps from the server's data-file schema; every number holds a requirement, a model
 // and a measured value, each with a source; per-build fields hold one answer per build.  ONE form, two tabs (owner 2026-11-23):
-// mode "requirements" (Specification tab) shows and edits only the requirement - the project owner and admins (`can_edit`);
+// mode "requirements" (Specification tab) shows only the requirement, as ONE table on the same page as a motor's specification
+// (owner 2026-12-25), and edits it in a window, one answer or one step at a time - the project owner and admins (`can_edit`);
 // mode "results" (Controller sim tab) shows the numbers and protections against their requirement (read-only) with the model and
 // measured values, edited by MOTRES staff (`can_edit_results`), and marks a value that breaks a max / min requirement.  The same
 // PUT and revision check for both; the server refuses a save that touches the other side.  No assistant, no submit flow.
@@ -11,6 +12,9 @@ import AddIcon from '@mui/icons-material/Add';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import HelpTip from '../../../components/common/HelpTip';
 import ControllerSimRecords from './ControllerSimRecords';
+import SpecSheet, { sheetTexts } from './SpecSheet';
+import { SpecHead } from './specWizard/specTableUi';
+import { controllerSheet } from '../specSheet';
 import { readView, writeView } from '../../../lib/viewMemory';
 import {
   afterSave, answerOf, breachOf, buildsOf, sectionsFor, buildsWithAnswers, withBuilds, cellOf, COLUMNS, controllerSpecApi, hasColumns, isConflict, localized, parseNumber, payloadFields, withAnswer, withCell,
@@ -19,14 +23,14 @@ import {
 
 type T = (key: string, args?: Record<string, unknown>) => string;
 interface Props {
-  projectId: string; lang: string; ct: T; memoryScope: string | null; mode?: 'requirements' | 'results';
+  projectId: string; /** named over the requirements table */ projectTitle?: string; lang: string; ct: T; memoryScope: string | null; mode?: 'requirements' | 'results';
   /** results mode: the project's linked motors, shown as the paired motor under the records */
   linkedMotors?: ReadonlyArray<{ die: string; config: string }>;
 }
 /** What one tab shows of a field: which columns, which of them may be typed in, and whether results are compared. */
 interface View { cols: readonly ValueStatus[]; editable: (col: ValueStatus | null) => boolean; results: boolean }
 
-export default function ControllerSpecForm({ projectId, lang, ct, memoryScope, mode = 'requirements', linkedMotors = [] }: Props) {
+export default function ControllerSpecForm({ projectId, projectTitle = '', lang, ct, memoryScope, mode = 'requirements', linkedMotors = [] }: Props) {
   const [spec, setSpec] = useState<CtlSpec | null>(null);
   const [fields, setFields] = useState<Record<string, CtlStored>>({});
   const [dirty, setDirty] = useState(false);
@@ -35,6 +39,8 @@ export default function ControllerSpecForm({ projectId, lang, ct, memoryScope, m
   const [step, setStep] = useState(0);
   const [conflict, setConflict] = useState(false);
   const [pendingBuilds, setPendingBuilds] = useState<{ next: string[]; losing: { build: string; answers: number }[] } | null>(null);
+  const [editing, setEditing] = useState<{ field?: string; section?: string } | null>(null);   // requirements: what the edit window shows
+  const before = useRef<Record<string, CtlStored>>({});  // the answers as they were when that window opened
   const edits = useRef(0);                               // counts edits, so one typed while a save is in flight is not lost
 
   useEffect(() => {
@@ -85,6 +91,7 @@ export default function ControllerSpecForm({ projectId, lang, ct, memoryScope, m
       setSpec((s) => (s ? { ...s, revision: next.revision, updated_at: saved.updated_at, updated_by: saved.updated_by } : s));
       if (!next.dirty) setFields(next.fields);
       setDirty(next.dirty);
+      if (!next.dirty) setEditing(null);
       controllerSpecApi.get(projectId).then((fresh) => setSpec((s) => (s ? { ...s, history: fresh.history } : s))).catch(() => { /* the list waits for the next open */ });
     } catch (e) {
       setConflict(isConflict(e));                       // somebody saved in between: the typed values stay, reload is the user's choice
@@ -93,29 +100,13 @@ export default function ControllerSpecForm({ projectId, lang, ct, memoryScope, m
   };
   const reload = async () => {
     setBusy(true);
-    try { const fresh = await controllerSpecApi.get(projectId); setSpec(fresh); setFields(fresh.fields ?? {}); setDirty(false); setConflict(false); setError(''); }
+    try { const fresh = await controllerSpecApi.get(projectId); setSpec(fresh); setFields(fresh.fields ?? {}); setDirty(false); setConflict(false); setError(''); setEditing(null); }
     catch (e) { setError(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); }
   };
   const labelOf = (id: string) => { const f = schema.sections.flatMap((s) => s.fields).find((x) => x.id === id); return f ? localized(f.label, lang) : id; };
 
-  return <Box sx={{ minWidth: 0 }} data-testid="controller-spec">
-    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1, flexWrap: 'wrap' }}>
-      <Typography sx={{ fontSize: 15, fontWeight: 800, color: 'var(--text-0)' }}>{results ? ct('sim.title') : localized(schema.title, lang)}</Typography>
-      <HelpTip title={ct(results ? (canEdit ? 'sim.tipEdit' : 'sim.tipRead') : (canEdit ? 'spec.tipEdit' : 'spec.tipRead'))} />
-      <Box sx={{ flex: 1 }} />
-      {spec.revision > 0 && <Tooltip title={ct('spec.revisionTip', { by: spec.updated_by ?? '', at: spec.updated_at ? new Date(spec.updated_at).toLocaleString() : '' })}><Typography sx={{ fontSize: 12, color: 'var(--text-2)' }}>{ct('spec.revision', { n: spec.revision })}</Typography></Tooltip>}
-      {canEdit && <Button size="small" variant="contained" disabled={busy || !dirty} data-testid="controller-spec-save" onClick={() => void save()}>{busy ? <CircularProgress size={14} /> : ct('spec.save')}</Button>}
-    </Box>
-    {error && <Alert severity="error" sx={{ mb: 1 }} action={conflict ? <Button color="inherit" size="small" disabled={busy} data-testid="controller-spec-reload" onClick={() => void reload()}>{ct('spec.reload')}</Button> : undefined}>{conflict ? ct('spec.conflict') : error}</Alert>}
-    <Tabs value={step} onChange={(_e, v: number) => chooseStep(v)} variant="scrollable" scrollButtons="auto" sx={{ mb: 1, minHeight: 32 }}>
-      {sections.map((s, i) => <Tab key={s.id} value={i} label={localized(s.title, lang)} sx={{ minHeight: 32, py: 0.5, fontSize: 12 }} />)}
-    </Tabs>
-    <Paper variant="outlined" sx={{ p: 1.5 }}>
-      {section.fields.some((f) => hasColumns(f.kind) || f.kind === 'thresholds') && <Box sx={{ ...grid(view.cols.length), mb: 0.5, [NARROW]: { display: 'none' } }} data-testid="controller-spec-columns">
-        <Box />{view.cols.map((col) => <Box key={col} sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}><Typography sx={{ fontSize: 12, fontWeight: 700, color: 'var(--text-1)' }}>{columnLabel(schema, col, lang)}</Typography>{col === 'requirement' && <HelpTip title={ct(results ? 'sim.requirementTip' : 'spec.statusTip')} />}</Box>)}
-      </Box>}
-      <Stack spacing={1.4}>
-        {section.fields.map((field) => <Box key={field.id}>
+  const fieldList = (list: readonly CtlField[]) => <Stack spacing={1.4}>
+        {list.map((field) => <Box key={field.id}>
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, mb: 0.5 }}>
             <Typography sx={{ fontSize: 13, fontWeight: 700 }}>{localized(field.label, lang)}{field.unit ? `, ${field.unit}` : ''}</Typography>
             {(field.tip || field.per_build) && <HelpTip title={[localized(field.tip, lang), field.per_build ? ct('spec.perBuildTip') : ''].filter(Boolean).join(' ')} />}
@@ -126,8 +117,43 @@ export default function ControllerSpecForm({ projectId, lang, ct, memoryScope, m
               : <Typography sx={{ fontSize: 12, color: 'var(--text-3)' }}>{ct('spec.noBuilds')}</Typography>)
             : <FieldRow build="" field={field} answer={answerOf(fields, field)} schema={schema} lang={lang} ct={ct} view={view} onChange={(a) => set(field, a)} />}
         </Box>)}
-      </Stack>
+      </Stack>;
+  const problem = error && <Alert severity="error" sx={{ mb: 1 }} action={conflict ? <Button color="inherit" size="small" disabled={busy} data-testid="controller-spec-reload" onClick={() => void reload()}>{ct('spec.reload')}</Button> : undefined}>{conflict ? ct('spec.conflict') : error}</Alert>;
+  const openEdit = (e: { field?: string; section?: string }) => { before.current = fields; setDirty(false); setError(''); setConflict(false); setEditing(e); };
+  const closeEdit = () => { setFields(before.current); setDirty(false); setError(''); setConflict(false); setEditing(null); };
+  const editSection = schema.sections.find((s) => s.id === editing?.section || s.fields.some((f) => f.id === editing?.field));
+  const editFields = editing?.section ? editSection?.fields ?? [] : (editSection?.fields ?? []).filter((f) => f.id === editing?.field);
+
+  return <Box sx={{ minWidth: 0 }} data-testid="controller-spec">
+    {results ? <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1, flexWrap: 'wrap' }}>
+      <Typography sx={{ fontSize: 15, fontWeight: 800, color: 'var(--text-0)' }}>{ct('sim.title')}</Typography>
+      <HelpTip title={ct(canEdit ? 'sim.tipEdit' : 'sim.tipRead')} />
+      <Box sx={{ flex: 1 }} />
+      {spec.revision > 0 && <Tooltip title={ct('spec.revisionTip', { by: spec.updated_by ?? '', at: spec.updated_at ? new Date(spec.updated_at).toLocaleString() : '' })}><Typography sx={{ fontSize: 12, color: 'var(--text-2)' }}>{ct('spec.revision', { n: spec.revision })}</Typography></Tooltip>}
+      {canEdit && <Button size="small" variant="contained" disabled={busy || !dirty} data-testid="controller-spec-save" onClick={() => void save()}>{busy ? <CircularProgress size={14} /> : ct('spec.save')}</Button>}
+    </Box>
+      : <Box sx={{ mb: 2, maxWidth: 1100 }}><SpecHead project={ct('typedSpec.project', { title: projectTitle })} title={localized(schema.title, lang)} aside={<Box component="span" sx={{ ml: 0.75, verticalAlign: 'middle' }}><HelpTip title={ct(canEdit ? 'typedSpec.tipEdit' : 'spec.tipRead')} /></Box>}>
+        {spec.revision > 0 && <Tooltip title={ct('spec.revisionTip', { by: spec.updated_by ?? '', at: spec.updated_at ? new Date(spec.updated_at).toLocaleString() : '' })}><Typography sx={{ fontSize: 12, color: 'var(--text-2)' }}>{ct('spec.revision', { n: spec.revision })}</Typography></Tooltip>}
+      </SpecHead></Box>}
+    {(results || !editing) && problem}
+    {results ? <>
+    <Tabs value={step} onChange={(_e, v: number) => chooseStep(v)} variant="scrollable" scrollButtons="auto" sx={{ mb: 1, minHeight: 32 }}>
+      {sections.map((s, i) => <Tab key={s.id} value={i} label={localized(s.title, lang)} sx={{ minHeight: 32, py: 0.5, fontSize: 12 }} />)}
+    </Tabs>
+    <Paper variant="outlined" sx={{ p: 1.5 }}>
+      {section.fields.some((f) => hasColumns(f.kind) || f.kind === 'thresholds') && <Box sx={{ ...grid(view.cols.length), mb: 0.5, [NARROW]: { display: 'none' } }} data-testid="controller-spec-columns">
+        <Box />{view.cols.map((col) => <Box key={col} sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}><Typography sx={{ fontSize: 12, fontWeight: 700, color: 'var(--text-1)' }}>{columnLabel(schema, col, lang)}</Typography>{col === 'requirement' && <HelpTip title={ct(results ? 'sim.requirementTip' : 'spec.statusTip')} />}</Box>)}
+      </Box>}
+      {fieldList(section.fields)}
     </Paper>
+    </> : <Box sx={{ maxWidth: 1100 }}><SpecSheet label={localized(schema.title, lang)} sections={controllerSheet(schema, editing ? before.current : fields, lang, sheetTexts(ct))} ct={ct}
+      onOpen={canEdit ? (field) => openEdit({ field }) : null} onEditSection={(section) => openEdit({ section })} onAddRow={() => undefined} /></Box>}
+    <Dialog open={!results && !!editing} fullWidth maxWidth="md" data-testid="controller-spec-edit" onClose={() => { if (!dirty && !busy) closeEdit(); }}>
+      <DialogTitle sx={{ fontSize: 16, fontWeight: 600 }}>{localized(editSection?.title, lang)}</DialogTitle>
+      <DialogContent onInput={() => setDirty(true)}>{problem}{fieldList(editFields)}</DialogContent>
+      <DialogActions sx={{ px: 3, pb: 2 }}><Button disabled={busy} onClick={closeEdit}>{ct('type.cancel')}</Button>
+        <Button variant="contained" disabled={busy || !dirty} data-testid="controller-spec-save" onClick={() => void save()}>{busy ? <CircularProgress size={16} /> : ct('spec.save')}</Button></DialogActions>
+    </Dialog>
     <Dialog open={!!pendingBuilds} onClose={() => setPendingBuilds(null)} maxWidth="xs" fullWidth>
       <DialogTitle sx={{ fontSize: 16 }}>{ct('spec.dropBuildTitle')}</DialogTitle>
       <DialogContent>{ct('spec.dropBuildBody', { builds: (pendingBuilds?.losing ?? []).map((x) => `${x.build} (${x.answers})`).join(', ') })}</DialogContent>

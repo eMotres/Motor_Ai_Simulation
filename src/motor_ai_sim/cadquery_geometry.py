@@ -2496,6 +2496,7 @@ class CadQueryMotor:
         self.parameters: Dict = {}
         self.parts: Dict = {}
         self.assembly = None
+        self.build_fallbacks: List[str] = []      # what the 3-D build drew simpler than asked, by name
         self._load_defaults_from_config()
     
     def _load_defaults_from_config(self) -> None:
@@ -3020,6 +3021,7 @@ class CadQueryMotor:
             # the exact shape the user removed.
             print(f"Warning: magnet top corner fillet failed in 3-D ({e}) — "
                   f"extruding the arc profile with sharp corners")
+            self.build_fallbacks.append(f"magnet corner fillet: {e}")
         # The SAME weld the 2-D build applies (`_sanitize_ring`, diameter /
         # _WELD_DIV).  The shapely fillet leaves a float-noise duplicate where
         # the corner arc meets the top arc (measured 2026-09-13 on the Ø200 at

@@ -1,9 +1,8 @@
 /**
  * The card of an operation the assistant named (owner 2026-12-25).  The server built it from the BOM and the orders as the signed-in person: the assistant itself saw
  * none of it.  A draft order is made or changed only by the button here; placing, sending, paying, cancelling and deleting stay buttons of the order's own page, which
- * this card only opens.  The file set of a circuit board, the shop's number of an order a goods receipt and
- * the fields of a production (schedule, checklist, a part, the number of motors) are written by the same press.  A choice runs the same operation again with the more exact words, and the answer takes the place
- * of this card.
+ * this card only opens.  The file set of a circuit board, the shop's number of an order, a goods receipt and the fields of a production (schedule, checklist, a part, the
+ * number of motors) are written by the same press.  A choice runs the same operation again with the more exact words, and the answer takes the place of this card.
  */
 import { lazy, Suspense, useState, type ReactNode } from 'react';
 import { Box, Button, CircularProgress, MenuItem, TextField, Typography } from '@mui/material';

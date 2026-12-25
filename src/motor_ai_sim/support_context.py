@@ -231,7 +231,7 @@ def render_for_model(ctx: dict, *, role: str = "", window: bool = True) -> str:
     head = ""
     if window and ui:
         from motor_ai_sim.help_context import render_window
-        head = render_window(ui, lang=str(ctx.get("lang") or "en"))
+        head = render_window(ui, lang=str(ctx.get("lang") or "en"), role=role)
     if not ctx and not role:
         return head
     body = dict(ctx)

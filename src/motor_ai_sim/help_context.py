@@ -8,7 +8,8 @@ against exact allowlists, so nothing a user typed (a name, a message, a number) 
   * keys: per tab in ``help_docs/registry.json``, each of a fixed kind: flag, bounded count, a known validation code, or a string
     that must be one of an exact list of allowed values;
   * names (motor, die, configuration, project, production) are never forwarded;
-  * roles: a visitor, ``user`` and ``oem`` get the tab id only (and not even that for a tab of the registry they may not open);
+  * roles: a visitor, ``user`` and ``oem`` never get more than the tab id, and that only for a tab they may open: one without a
+    registry entry, or (signed in only) one whose entry says ``"audience": "signed_in"``;
   * the help document of a window is loaded only for a caller who may open it.
 
 Owner decision D3 (2026-10-31) holds: no engineering data to a model provider.  Kept free of FastAPI and of the stores.
@@ -31,6 +32,9 @@ _ID = re.compile(r"[a-z][A-Za-z0-9_]{0,23}")
 _ROLE_RANK = {"anon": -1, "": -1, "user": 0, "oem": 1, "engineer": 2, "admin": 3, "staff": 3}
 #: These roles never get more than the tab id, whatever a registry entry says.
 ID_ONLY_ROLES = frozenset({"anon", "", "user", "oem"})
+
+#: ``audience`` of a registry entry: these roles have the tab too and get its id and its overview document, nothing else.
+SIGNED_IN_ROLES = frozenset({"user", "oem"})
 
 #: Every tab of the app (web/src/App.tsx; a test keeps the two lists equal).  Unknown ids give an empty context.
 APP_TABS = frozenset({
@@ -65,7 +69,7 @@ def _registry() -> dict:
 
 
 def registry() -> dict:
-    """tab id -> {min_role, subs, docs, keys}."""
+    """tab id -> {min_role, subs, docs, keys[, audience]}."""
     return _registry()
 
 
@@ -92,12 +96,18 @@ def _rank(role: str) -> int:
     return _ROLE_RANK.get(str(role or "").lower(), 0)
 
 
+def _permitted(reg: dict, role: str) -> bool:
+    """May this role have the sub-view, the keys and the staff document of a registered tab?"""
+    role = str(role or "").lower()
+    return role not in ID_ONLY_ROLES and _rank(role) >= max(_rank(reg.get("min_role", "admin")), _rank("engineer"))
+
+
 def sanitize_ui_context(raw: Any, role: str = "") -> dict:
     """The safe form of a client ``ui_context`` ({} when there is nothing to forward).
 
     * unknown tab (not in ``APP_TABS``), a tab that is not an exact id, or a non-dict: ``{}``;
-    * a tab that has a registry entry and a caller who may not open it (below ``min_role``, or one of ``ID_ONLY_ROLES``): ``{}``
-      (no description of a page the caller cannot see);
+    * a tab that has a registry entry and a caller below its ``min_role`` or in ``ID_ONLY_ROLES``: ``{}`` (no description of a page
+      the caller cannot see), or ``{"tab": id}`` for a signed-in caller when the entry says ``"audience": "signed_in"``;
     * another tab: ``{"tab": id}``;
     * a registered tab and a permitted role: ``tab``, a ``sub`` from the declared set, and the keys of the registry entry (plus
       ``error``), each checked against its kind.  Everything else is dropped."""
@@ -109,9 +119,8 @@ def sanitize_ui_context(raw: Any, role: str = "") -> dict:
     reg = _registry().get(tab)
     if reg is None:
         return {"tab": tab}
-    role = str(role or "").lower()
-    if role in ID_ONLY_ROLES or _rank(role) < max(_rank(reg.get("min_role", "admin")), _rank("engineer")):
-        return {}
+    if not _permitted(reg, role):
+        return {"tab": tab} if reg.get("audience") == "signed_in" and str(role or "").lower() in SIGNED_IN_ROLES else {}
     out: dict = {"tab": tab}
     sub = raw.get("sub")
     if isinstance(sub, str) and sub in (reg.get("subs") or []):
@@ -137,16 +146,18 @@ def _read_doc(doc_id: str, lang: str) -> str:
     return ""
 
 
-def help_docs_for(ui: dict, lang: str = "en") -> str:
+def help_docs_for(ui: dict, lang: str = "en", role: str = "") -> str:
     """The help documents of the window ``ui`` names, capped at ``MAX_DOC_CHARS`` including the separators ('' when none).
 
-    Priority: the sub-view document, the tab overview, then ``<tab>.saved`` when the tab has one.  Whole documents are added
+    Priority: the sub-view document, the tab overview, then ``<tab>.staff`` (only for a role the entry permits) and ``<tab>.saved``
+    when the tab has them.  Whole documents are added
     while they fit; a first document longer than the cap is cut.  A tab the caller may not open never gets here (the sanitiser
     returned nothing for it)."""
     tab, sub = ui.get("tab"), ui.get("sub")
-    if not isinstance(tab, str) or tab not in _registry():
+    reg = _registry().get(tab) if isinstance(tab, str) else None
+    if reg is None:
         return ""
-    wanted = ([f"{tab}.{sub}"] if sub else []) + [tab, f"{tab}.saved"]
+    wanted = ([f"{tab}.{sub}"] if sub else []) + [tab] + ([f"{tab}.staff"] if _permitted(reg, role) else []) + [f"{tab}.saved"]
     picked: list[tuple[str, str]] = []
     used = 0
     for d in wanted:
@@ -179,7 +190,7 @@ def _escaped_json(ui: dict) -> str:
     return txt.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
 
 
-def render_window(ui: dict, *, lang: str = "en") -> str:
+def render_window(ui: dict, *, lang: str = "en", role: str = "") -> str:
     """The block at the top of the context part: where the user is (untrusted JSON, delimited), the trusted rules, the help documents."""
     if not isinstance(ui, dict) or not ui.get("tab"):
         return ""
@@ -190,7 +201,7 @@ def render_window(ui: dict, *, lang: str = "en") -> str:
     if code in ERROR_CODES:
         out += "\nMeaning of the error code (server text): " + ERROR_CODES[code]
     out += "\n" + WINDOW_RULES
-    docs = help_docs_for(ui, lang)
+    docs = help_docs_for(ui, lang, role)
     if docs:
         out += "\n\n### Help documents for this window\n" + docs
     else:

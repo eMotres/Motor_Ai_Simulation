@@ -11,6 +11,15 @@ from typing import Any, Optional
 
 log = logging.getLogger(__name__)
 
+# shapely is loaded HERE, whole, in the thread that imports the application: the warm-up at the end of this module builds a geometry in
+# another thread, and two threads importing shapely at the same moment can hand one of them a half-loaded package (circular import).
+# The builders catch that as "no fillet" and draw sharp corners.  CadQuery needs nothing here: `cadquery_probe` holds its own lock.
+import shapely                       # noqa: F401
+import shapely.affinity              # noqa: F401
+import shapely.geometry              # noqa: F401
+import shapely.ops                   # noqa: F401
+import shapely.prepared              # noqa: F401
+import shapely.strtree               # noqa: F401
 import yaml
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict
@@ -1220,7 +1229,9 @@ def _with_warning(data, warn: Optional[dict]):
 #: a payload cached (memory slot or disk) by the old builder is not served again.
 #: 2026-10-15: the stator slot-cutter union could drop a cutter (lobe) - a lobed
 #: section cached under the live geometry's hash must not outlive the fix.
-_MESH_BUILD_REV = "stator-cutter-union-v2"
+#: 2026-12-25: a build that ran while shapely was still loading could be cached without its fillets or empty; the 3-D mesh carries
+#: the revision too since then.
+_MESH_BUILD_REV = "whole-shapely-v3"
 
 
 def _refuse_bad_outline(motor) -> None:
@@ -1303,7 +1314,7 @@ def get_geometry_mesh(geo: Optional[str] = None, request: Request = None):
         _warn = _refuse_infeasible_section(params_dict)
         params_hash = hashlib.md5(
             (json.dumps(params_dict, sort_keys=True)
-             + _part_state_cache_tag()).encode()).hexdigest()
+             + _part_state_cache_tag() + _MESH_BUILD_REV).encode()).hexdigest()
 
         if _mesh_cache["hash"] == params_hash and _mesh_cache["data"] is not None:
             return _with_warning(_mesh_cache["data"], _warn)
@@ -1320,6 +1331,7 @@ def get_geometry_mesh(geo: Optional[str] = None, request: Request = None):
             t0 = time.perf_counter()
             motor.build_all()
             data = motor.get_all_mesh_data()
+            fallbacks = list(getattr(motor, "build_fallbacks", ()))
 
             # rotor_fill_r: the 3D SOLID rotor cannot take a BRep fillet at the full
             # radius near the thin bridges (it falls back to a smaller r).  The 2D
@@ -1363,6 +1375,7 @@ def get_geometry_mesh(geo: Optional[str] = None, request: Request = None):
                                 data[_name] = _shifted(_mg)
                 except Exception as _e:
                     print(f"rotor_core extruded-fillet override skipped: {_e}")
+                    fallbacks.append(f"rotor corner fillet: {_e}")
 
             build_time = time.perf_counter() - t0
 
@@ -1370,9 +1383,12 @@ def get_geometry_mesh(geo: Optional[str] = None, request: Request = None):
         _mesh_cache["hash"] = params_hash
         _mesh_cache["data"] = data
         _mesh_cache["build_time_s"] = round(build_time, 3)
-        _mesh_disk_put("mesh3d", params_hash, data)
-        log.info("3-D viewer mesh built in %.1f s (%d parts) — cached in memory and on disk",
-                 build_time, len(data) if isinstance(data, dict) else 0)
+        if fallbacks:
+            log.warning("3-D viewer mesh built without some of its fillets (%s) - kept in memory only", "; ".join(fallbacks))
+        else:
+            _mesh_disk_put("mesh3d", params_hash, data)
+            log.info("3-D viewer mesh built in %.1f s (%d parts) — cached in memory and on disk",
+                     build_time, len(data) if isinstance(data, dict) else 0)
         return _with_warning(data, _warn)
     except HTTPException:
         raise          # a 422 from `geo=` must not be laundered into a 500
@@ -1409,6 +1425,10 @@ def get_geometry_mesh2d(geo: Optional[str] = None):
         data = _drop_excluded_meshes(motor.get_2d_mesh_data())
         _refuse_bad_outline(motor)
         build_time = time.perf_counter() - t0
+        # An EMPTY build is a failure, not a payload (the same rule as /mesh_extruded): never cached.
+        if not any(not str(k).startswith("_") for k in data):
+            raise HTTPException(status_code=500, detail=(
+                "The cross-section builder produced no parts (see the API log: a missing library or an invalid geometry)."))
 
         _mesh2d_cache["hash"] = params_hash
         _mesh2d_cache["data"] = data

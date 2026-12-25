@@ -516,10 +516,10 @@ def check_take(take_id: str, _w: dict = Depends(_fam.require_catalog_write)):
 
 @router.delete("/take/{take_id}")
 def release_take(take_id: str, reason: str = "", _w: dict = Depends(_fam.require_catalog_write)):
-    """The holder releases it (a discard: the catalogue is untouched), or an administrator does - audited either way."""
-    held = _tk.find(take_id)
+    """The holder releases it (a discard: the catalogue is untouched), or an administrator does - audited either way.  A parked take is resumed first."""
+    _hidden_parked(_tk.find(take_id), _w)
     try:
-        t = _tk.release(take_id, _fam._who_ident(_w), bool(_w.get("is_admin")) or bool(held and _acts_for(held, _w)), reason)
+        t = _tk.release(take_id, _fam._who_ident(_w), bool(_w.get("is_admin")), reason)
     except _tk.TakeError as e:
         raise _refuse(e)
     _tk.discard_layer(take_id)                                # a discard / an administrator's release: the holder's layer goes, the catalogue was never touched
@@ -552,7 +552,7 @@ def _plan_view(plan: dict, who: dict) -> dict:
 
 
 def _open_take(take_id: str) -> dict:
-    """An active or a parked take: its report, approval, rename, save and discard need no account that holds it."""
+    """An active or a parked take: its report, approval, rename and save need no account that holds it; its discard does (or an administrator)."""
     t = _tk.find(take_id)
     if t is None:
         raise HTTPException(404, detail={"code": "not_found", "message": "No such active take."})
@@ -562,6 +562,12 @@ def _open_take(take_id: str) -> dict:
 def _acts_for(t: dict, _w: dict) -> bool:
     """Whether the caller may act on the take: its holder; a parked one has none, so any account of our own - the same that may resume it."""
     return _own_side(_w) if t.get("status") == "parked" else t.get("holder") == _fam._who_ident(_w)
+
+
+def _hidden_parked(t: Optional[dict], _w: dict) -> None:
+    """403 for an account that may not resume a parked take: "resume it first" is said to our own side only."""
+    if t is not None and t.get("status") == "parked" and not _acts_for(t, _w):
+        raise HTTPException(403, detail={"code": "not_holder", "message": "Only the holder or an administrator releases a take."})
 
 
 def _holder_or_approver(t: dict, _w: dict) -> str:
@@ -681,11 +687,12 @@ def take_rename_clear(take_id: str, _w: dict = Depends(_fam.require_catalog_writ
 
 @router.post("/take/{take_id}/discard")
 def discard_take(take_id: str, _w: dict = Depends(_fam.require_catalog_write)):
-    """Throw the working copy away (the holder, or an administrator): removes ``takes/<id>/`` only - the catalogue was never touched."""
+    """Throw the working copy away (the holder, or an administrator): removes ``takes/<id>/`` only - the catalogue was never touched.  A parked take is resumed first."""
     t = _open_take(take_id)
+    _hidden_parked(t, _w)
     ch = len(_tk.layer_changes(take_id))
     try:
-        _tk.release(take_id, _fam._who_ident(_w), bool(_w.get("is_admin")) or _acts_for(t, _w), "discard")
+        _tk.release(take_id, _fam._who_ident(_w), bool(_w.get("is_admin")), "discard")
     except _tk.TakeError as e:
         raise _refuse(e)
     _tk.discard_layer(take_id)

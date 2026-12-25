@@ -322,9 +322,40 @@ def test_discard_of_a_parked_take(site):
     c = site
     tid = taken(c)
     park(c, tid)
-    assert c.post(f"/api/take/{tid}/discard", headers=c.hdr(CUST)).status_code in (401, 403)
+    before = files(c, tid)
+    assert before
+    for ask in (lambda who: c.post(f"/api/take/{tid}/discard", headers=c.hdr(who)), lambda who: c.delete(f"/api/take/{tid}", headers=c.hdr(who))):
+        assert ask(CUST).status_code in (401, 403)
+        for who in (TWO, ONE):                                    # another account of our own, and the one that parked it
+            r = ask(who)
+            assert code(r) == (409, "parked") and "resume it first" in r.json()["detail"]["message"] and r.json()["detail"]["take"]["id"] == tid
+        assert tk.find(tid)["status"] == "parked" and files(c, tid) == before
+    assert resume(c, tid).status_code == 200
+    assert code(c.post(f"/api/take/{tid}/discard", headers=c.hdr(ONE))) == (403, "not_holder") and files(c, tid) == before
     assert c.post(f"/api/take/{tid}/discard", headers=c.hdr(TWO)).status_code == 200
     assert tk.find(tid) is None and files(c, tid) == {}
+
+
+@pytest.mark.parametrize("ask", [lambda c, tid: c.post(f"/api/take/{tid}/discard", headers=c.hdr(BOSS)), lambda c, tid: c.delete(f"/api/take/{tid}", headers=c.hdr(BOSS))])
+def test_an_administrator_throws_a_parked_take_away_at_once(site, ask):
+    c = site
+    tid = taken(c)
+    park(c, tid)
+    assert files(c, tid)
+    assert ask(c, tid).status_code == 200
+    assert tk.find(tid) is None and files(c, tid) == {}
+
+
+def test_a_parked_take_whose_motor_changed_is_discarded_after_accept_changes(site):
+    c = site
+    tid = taken(c)
+    park(c, tid)
+    y = c.shared / f"{CFG}.yaml"
+    y.write_text(y.read_text(encoding="utf-8") + "\nnote_x: 1\n", encoding="utf-8")
+    assert code(resume(c, tid)) == (409, "catalog_changed")
+    assert code(c.delete(f"/api/take/{tid}", headers=c.hdr(TWO))) == (409, "parked")
+    assert resume(c, tid, accept_changes=True).status_code == 200
+    assert c.delete(f"/api/take/{tid}", headers=c.hdr(TWO)).status_code == 200 and files(c, tid) == {}
 
 
 def test_the_take_of_a_blocked_account_goes_on_elsewhere(site):

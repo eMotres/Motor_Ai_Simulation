@@ -195,7 +195,8 @@ def create(die: str, cfg: str, scope: str, holder: str, label: str, purpose: str
 
 
 def release(take_id: str, by: str, is_admin: bool, reason: str = "") -> dict:
-    """Release a take: its holder or an administrator.  ``TakeError`` 404 unknown, 403 for anybody else."""
+    """Release a take: its holder or an administrator.  ``TakeError`` 404 unknown, 403 for anybody else, 409 ``parked`` for a parked one: it has no holder, so
+    whoever wants to throw it away resumes it first (the layer has no second copy)."""
     out: dict = {}
 
     def mutate(doc):
@@ -204,6 +205,9 @@ def release(take_id: str, by: str, is_admin: bool, reason: str = "") -> dict:
         t = _drop(doc, take_id)
         if t is None:
             raise TakeError("not_found", "No such active take.", status=404)
+        if t.get("status") == "parked" and not is_admin:
+            raise TakeError("parked", "This take is parked (%s): resume it first (POST /api/take/%s/resume, {\"accept_changes\": true} if the catalogue changed since), "
+                            "then discard it." % (t.get("label") or t.get("former_holder") or t.get("holder") or "no holder", take_id), extra={"take": view(t)})
         if t.get("holder") != by and not is_admin:
             raise TakeError("not_holder", "Only the holder or an administrator releases a take.", status=403)
         t = {**t, "status": "released", "released_at": _now(), "released_by": by, "release_reason": " ".join(str(reason or "").split())[:200]}

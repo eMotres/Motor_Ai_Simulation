@@ -579,8 +579,11 @@ def list_parts(request: Request, die: str, config: str):
 @router.post("/{die}/{config}/parts")
 async def create_part(request: Request, die: str, config: str):
     user, _production = require_editor_with_full_view(request, die, config)
-    list_name = _list_name(request)
-    body = await _json_or_form(request)
+    return add_part(user, _production, die, config, _list_name(request), await _json_or_form(request))
+
+
+def add_part(user: dict, _production: dict, die: str, config: str, list_name: str, body: dict, via: str = "") -> dict:
+    """The save of ``create_part``.  ``via``: who wrote it for the person (the assistant), for the audit."""
     part = models.normalize_part(body)
     # Do not machine-translate part names: canonical English is kept or pending
     part["description"] = models.ensure_translated(part["description"])
@@ -603,7 +606,7 @@ async def create_part(request: Request, die: str, config: str):
                 rows.append(row)
         store.mutate_file(die, config, _bom_file(list_name), _add_row)
     _touch(die, config)
-    _audit(_email(user), die, config, "create", "part", part["id"], {"part": part})
+    _audit(_email(user), die, config, "create", "part", part["id"], {"part": part, **({"via": via} if via else {})})
     return part
 
 
@@ -1358,10 +1361,20 @@ async def save_assembly_cost(request: Request, die: str, config: str):
     body = await _json_or_form(request)
     if not isinstance(body, dict):
         raise HTTPException(status_code=422, detail="assembly cost: an object {amount, currency, note} is expected")
+    new = write_assembly_cost(user, die, config, body)
+    costs = store.load_file(die, config, "costs.json") or {}
+    bom_rows = store.load_file(die, config, "bom.json").get("rows", [])
+    order_qty = _list_order_qty(production, "")
+    summary = models.compute_cost_summary(bom_rows, _price_rows("", bom_rows, costs.get("rows", [])), costs.get("extras", []), costs.get("margin_pct", 0.0),
+                                          order_qty, assembly=new, service_ids=_service_ids(die, config, ""))
+    return access.costs_for_caller(user, production, {"assembly_cost": new, "summary": summary})
+
+
+def write_assembly_cost(user: dict, die: str, config: str, body: dict, via: str = "") -> Optional[dict]:
+    """The save of ``save_assembly_cost``.  ``via``: who wrote it for the person (the assistant), for the audit."""
     stored = store.load_file(die, config, "costs.json") or {}
-    if not body.get("currency"):                      # the sheet's own currency: the one most of its priced rows use, else the default
-        seen = [str(r.get("currency")) for r in stored.get("rows") or [] if isinstance(r, dict) and r.get("unit_price") is not None and r.get("currency")]
-        body = {**body, "currency": max(set(seen), key=seen.count) if seen else models.DEFAULT_CURRENCY}
+    if not body.get("currency"):
+        body = {**body, "currency": costs_write.sheet_currency(stored)}
     try:
         new = models.normalize_assembly_cost(body, strict=True)
     except ValueError as exc:
@@ -1372,13 +1385,21 @@ async def save_assembly_cost(request: Request, die: str, config: str):
         d["assembly_cost"] = new
     store.mutate_file(die, config, "costs.json", put)
     _touch(die, config)
-    _audit(_email(user), die, config, "update", "assembly_cost", "assembly_cost", {"before": before, "after": new})
-    costs = store.load_file(die, config, "costs.json") or {}
-    bom_rows = store.load_file(die, config, "bom.json").get("rows", [])
-    order_qty = _list_order_qty(production, "")
-    summary = models.compute_cost_summary(bom_rows, _price_rows("", bom_rows, costs.get("rows", [])), costs.get("extras", []), costs.get("margin_pct", 0.0),
-                                          order_qty, assembly=new, service_ids=_service_ids(die, config, ""))
-    return access.costs_for_caller(user, production, {"assembly_cost": new, "summary": summary})
+    _audit(_email(user), die, config, "update", "assembly_cost", "assembly_cost", {"before": before, "after": new, **({"via": via} if via else {})})
+    return new
+
+
+def write_piece_prices(user: dict, die: str, config: str, tooling: bool, items: list, via: str = "") -> list:
+    """The prices of single parts typed for the BOM: ``items`` = ``[{part_id, piece_price, currency}]`` (a line
+    of the whole order: ``unit_price``, the price of the line).  The rest of the cost sheet stays as it is; the price of
+    a part that a placed order holds is refused (``order_bom.PriceLocked``), like in ``save_costs``.  Returns the changes (``costs_write.apply_cost_rows``)."""
+    from motor_ai_sim.production import order_bom
+    order_bom.refuse_locked(die, config, tooling, [i["part_id"] for i in items])
+    bom_now = (store.load_file(die, config, _bom_file("tooling" if tooling else "")) or {}).get("rows", [])
+    changes = costs_write.apply_cost_rows(die, config, tooling, [{**r, "source": {}} for r in costs_write.resolve_piece_prices(items, bom_now, tooling)])
+    _touch(die, config)
+    _audit(_email(user), die, config, "update", "costs", "costs" + (":tooling" if tooling else ""), {"changes": changes, **({"via": via} if via else {})})
+    return changes
 
 
 # ── procurement & project timeline ───────────────────────────────────────────

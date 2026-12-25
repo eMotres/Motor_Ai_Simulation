@@ -194,7 +194,12 @@
       "which_document": "Which document?",
       "not_found_document": "Not found among the current documents: {word}. Which one do you mean?",
       "which_newer": "Which document replaces it?",
-      "archive_reason": "Why does it go into the archive?"
+      "archive_reason": "Why does it go into the archive?",
+      "not_found_position": "Not among the positions of this order: {word}. Which one do you mean?",
+      "currency": "In which currency?",
+      "shop_order": "Which purchase?",
+      "stock_item": "Which item of the stock?",
+      "not_found_stock_item": "Not found in the stock: {word}. Which item do you mean?"
     },
     "open": {
       "order": "Open order {number}",
@@ -243,14 +248,27 @@
       "folder": "folder",
       "revision": "revision",
       "title": "title",
-      "customer": "customer organisation"
+      "customer": "customer organisation",
+      "price": "price",
+      "amount": "amount",
+      "shipping": "cost of the shipping",
+      "currency": "currency",
+      "goods": "list",
+      "count": "number in the stock",
+      "change": "change of the stock",
+      "kind": "kind",
+      "list": "list",
+      "state": "state",
+      "shop": "name of the shop",
+      "shop_number": "shop's order number",
+      "location": "location"
     },
     "refused": {
       "no_right": "Your account cannot do this here. The owner of the production or of the project, or a person with the right for it, can.",
       "no_page": "This place is not known to the assistant. Say in other words what you want to open.",
       "page_closed": "This place is not open to your account.",
       "no_production": "There is no production where your account can do this.",
-      "unknown_operation": "The assistant cannot do this yet. It can prepare or change a draft order, open an existing order, note a shop order number, record a goods receipt, fill in the schedule, the checklist, the fields of a part and its purchasing data, change the number of motors, sort documents and put them into the archive, fill in a project and its motors, prepare the text of a message, open the place where you press something yourself, record and check the file set of a circuit board, and show what is not ordered, not received yet, missing for the assembly or without a drawing, supplier or price.",
+      "unknown_operation": "The assistant cannot do this yet. It can prepare or change a draft order, open an existing order, note a shop order number, record a goods receipt, enter the prices of an order, of a part and of the assembly, record a purchase in a shop and its arrival, correct the stock, add a part to the BOM, fill in the schedule, the checklist, the fields of a part and its purchasing data, change the number of motors, sort documents and put them into the archive, fill in a project and its motors, prepare the text of a message, open the place where you press something yourself, record and check the file set of a circuit board, and show what is not ordered, not received yet, missing for the assembly or without a drawing, supplier or price.",
       "bad_number": "\"{value}\" does not fit as the {field}.",
       "all_ordered": "Everything in the BOM is already in an order.",
       "not_in_bom": "Not found in the BOM of this production: {words}",
@@ -269,7 +287,7 @@
       "no_board": "This production has no circuit boards.",
       "no_shop_number": "Which order number did the shop give? Write it together with the order.",
       "no_order": "There is no order here that waits for a shop order number.",
-      "nothing_on_the_way": "No placed order here waits for goods. A purchase in a shop is marked as received in its shop order.",
+      "nothing_on_the_way": "No placed order here waits for goods. When a purchase from a shop came, name the shop.",
       "all_received": "All goods are received already.",
       "not_placed": "Order {value} is a draft. Goods are received against a placed order.",
       "more_than_ordered": "{names}: only {value} are still to come. Nothing was written.",
@@ -303,7 +321,24 @@
       "staff_field": "Only the engineers of MOTRES change this. Write it to them in Messages.",
       "no_motors": "No motor is linked to this project yet.",
       "no_text": "What should the message say?",
-      "messages_moved": "The messages of this project are written in another place. Open Messages in the project."
+      "messages_moved": "The messages of this project are written in another place. Open Messages in the project.",
+      "name_missing": "What is the new part called? Write its name.",
+      "part_exists": "{names}: a part with this name is in the BOM already.",
+      "no_price_here": "{names}: an assembly has no price of its own here. Prices stand at its parts.",
+      "price_in_order": "{names}: the price belongs to order {value}. Say the price together with this order.",
+      "no_quantity_price": "{names}: this row has no quantity, so it has no price per piece. Enter the quantity first.",
+      "two_currencies": "Two currencies were named: {value}. Name one.",
+      "price_twice": "{names}: two prices were named for this position.",
+      "price_reason": "Order {value} is no draft any more. Say why the price changes; the reason is kept with it.",
+      "no_orders": "There are no orders here yet.",
+      "shop_missing": "In which shop was it bought? Write the name of the shop.",
+      "goods_missing": "What was bought? Write the names and the numbers of pieces.",
+      "shop_order_exists": "This purchase is recorded already: {value}.",
+      "shop_cancel": "You cancel a purchase yourself, on the Orders tab.",
+      "no_shop_orders": "No such purchase from a shop is recorded here.",
+      "empty_stock": "The stock is empty. It is filled by the lines of a purchase that go to the stock.",
+      "stock_below_zero": "{names}: only {value} are in the stock.",
+      "stock_reason": "{names}: say why the number changes, for example \"counted\". The reason is kept."
     },
     "error": {
       "card_not_found": "This card is not known any more. Ask the assistant again.",
@@ -323,7 +358,9 @@
       "unknown_part": "A position is no longer in this order. Nothing was saved. Ask the assistant again.",
       "cancelled": "This order is cancelled. Nothing was saved.",
       "fields_changed": "These values were changed meanwhile. Nothing was saved. Ask the assistant again.",
-      "field_right_required": "Your account cannot change this here."
+      "field_right_required": "Your account cannot change this here.",
+      "price_from_order": "The price belongs to an order meanwhile. Nothing was saved. Ask the assistant again.",
+      "not_saved": "This was not accepted. Nothing was saved. Ask the assistant again."
     },
     "edit": {
       "title": "Change draft {number}",
@@ -435,8 +472,11 @@
         "bom": "Change the BOM",
         "documents": "Change the documents",
         "motors": "Change the motors of the project",
-        "project": "Change the project"
+        "project": "Change the project",
+        "orders": "Orders and purchases",
+        "stock": "Correct the stock"
       },
+      "onlyRecord": "Only a record: nothing is ordered or paid by it.",
       "empty": "empty",
       "save": "Save",
       "dismiss": "Do not save",

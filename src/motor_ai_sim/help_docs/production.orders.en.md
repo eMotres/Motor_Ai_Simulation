@@ -26,6 +26,12 @@ Once an order is placed, its prices are the BOM prices, scaled by the BOM quanti
 
 **Ask the assistant to change a draft.** For example "make it 8 shafts in PO-...", "add the magnets", "take the cover out of the draft", "for 6 motors instead of 4", "one spare of each" or "the supplier is ...". The card shows old and new; **Save the change** writes it, **Do not change** leaves the draft as it is. A total typed by hand stays when the number of motors changes, and the card says so. Only a draft can be changed this way; a placed order is opened instead.
 
+**Ask the assistant to enter the prices of an order.** "In PO-... the shaft costs 14 EUR and the cover 3.20 EUR". The card shows each price as it is now and as it will be; **Save** writes it. For an order that is placed already, say the reason too: it is kept in the price history. The supplier is changed only while the order is a draft.
+
+**Ask the assistant to record a purchase in a shop.** "I bought 10 screws at 3.20 EUR in the web shop yesterday", "the shop order S-1 has arrived". The card shows shop, positions, prices and state; **Save** records it among the shop orders. It is only a record: nothing is ordered or paid. A shop order is cancelled by the person on the page.
+
+**Ask the assistant to correct the stock.** "Four bearings are on the shelf, counted today" or "two bearings used". A correction needs a reason and is kept with who made it; the stock cannot go below zero.
+
 **Order a circuit board.** A board needs a recorded file set with a Gerber file (part page in **BOM**, **Board file set**); without it the board does not go into an order. When the board has assembly variants or its files show a warning, the application asks first: choose the variant, confirm the warnings, then the draft is made. "Order the circuit boards" in this chat does the same with **Check the boards and create the draft**. The order package holds all files of the set and a list of their checksums. Uploading them to the shop, placing and paying is done by a person.
 
 **Shop order number.** When the shop has given its number, open the order and use **Shop order number**, or write in this chat "the shop's number for PO-... is W-123" and press **Save the number**. It is only noted: positions, files and the status of the order do not change.
@@ -47,7 +53,7 @@ Authorized order editors can create, edit, place, mark paid, cancel or delete or
 **Receive goods.** On the page of a placed order type the quantity that came beside the position and press **Receive**; **Received on** sets the day (today by default). Never more than ordered; a delivery in parts is received in parts. Type only the good pieces here. Damaged ones are entered on the page of the part in **BOM** and stay to come: **Record Incoming Receipt** has **Accepted** and **Rejected**, which together must equal the delivered quantity.
 <!-- /receipt_editor -->
 
-**Ask the assistant to record a delivery.** In this chat write what came, for example "the shafts came", "5 of the covers arrived yesterday" or "everything of PO-... is here". The card shows the order, the day, and for each position what comes in now and how much of the ordered quantity that makes. **Record the receipt** writes it; **Do not record** closes the card. When several orders wait for the part, the application asks which one is meant. A purchase in a shop is marked as received in its shop order.
+**Ask the assistant to record a delivery.** In this chat write what came, for example "the shafts came", "5 of the covers arrived yesterday" or "everything of PO-... is here". The card shows the order, the day, and for each position what comes in now and how much of the ordered quantity that makes. **Record the receipt** writes it; **Do not record** closes the card. When several orders wait for the part, the application asks which one is meant. A purchase in a shop is a shop order of its own: say that the shop order has arrived.
 <!-- /order_reader -->
 <!-- /scope:full -->
 

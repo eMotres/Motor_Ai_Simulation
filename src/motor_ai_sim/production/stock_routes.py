@@ -20,14 +20,20 @@ router = APIRouter(prefix="/api/stock", tags=["stock"])
 
 def _who(request: Request) -> tuple:
     """(user, money, readable): readable = the (die, config) whose orders the caller may read, None = all (admin).  403 for a non-reader."""
-    from motor_ai_sim.development import access as DA
-    from motor_ai_sim.production import models, routes as R
     user = auth.resolve_user(request.headers.get("authorization"))
     if user is None:
         raise HTTPException(status_code=401, detail="Sign in required.")
+    money, readable = rights(user)
+    return user, money, readable
+
+
+def rights(user: dict) -> tuple:
+    """(money, readable) of ``_who`` for a signed-in person.  403 for a non-reader."""
+    from motor_ai_sim.development import access as DA
+    from motor_ai_sim.production import models, routes as R
     email = str(user.get("email") or "").strip().lower()
     if access.is_admin(user):
-        return user, True, None                             # FIRST: an admin once listed as oem somewhere (a test, a mistake) still reads
+        return True, None                             # FIRST: an admin once listed as oem somewhere (a test, a mistake) still reads
     member_of = [access.load_production(str(rec.get("die") or ""), str(rec.get("config") or "")) for rec in R._production_list_for(email, False)]
     member_of = [p for p in member_of if p is not None]
     if any(models.is_member(email, p) == "oem" for p in member_of):
@@ -36,7 +42,7 @@ def _who(request: Request) -> tuple:
         raise HTTPException(status_code=403, detail="The stock is not shared with this account.")
     readable = {(p.get("die"), p.get("config")) for p in member_of if access.can_read_orders(user, p)}
     money = any(access.can_order_and_price(user, p) for p in member_of)
-    return user, money, readable
+    return money, readable
 
 
 @router.get("")

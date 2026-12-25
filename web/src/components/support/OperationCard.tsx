@@ -119,14 +119,16 @@ export default function OperationCard({ first, lang, onTab }: { first: Operation
       {showAll(lines.length)}
     </Box>
   );
-  const openMade = ({ die = '', config = '', project_id }: Place, m: AssistantMade) => {
+  const openMade = ({ name, die = '', config = '', project_id }: Place & { name: string }, m: AssistantMade) => {
     if ('part_id' in m) return link(die, config, 'bom', m.part_id, t('operation.open.bom'));
     if ('order_id' in m) return link(die, config, 'orders', m.order_id, t('operation.open.order', { number: m.number }));
     if (project_id) return projectLink(project_id, m.tab === 'motors' || m.tab === 'documents' ? m.tab : '');
-    return m.tab === '' || m.tab === 'motors' ? null : link(die, config, m.tab, m.tab === 'bom' && m.item ? m.item : undefined, t(`operation.open.${m.tab}`));
+    if (m.tab === '' || m.tab === 'motors' || m.tab === 'stock') return null;
+    const item = m.tab === 'bom' || name === 'order.prices' ? m.item : '';                      // the id of a shop order opens nothing
+    return link(die, config, m.tab, item || undefined, t(m.tab === 'orders' ? 'operation.open.list' : `operation.open.${m.tab}`));
   };
   /** the person's press: what the card shows is written, or it is closed */
-  const press = (d: { id: string } & Place, words: { save: string; leave: string; made: string; closed: string }) => (made ? (
+  const press = (d: { id: string; name: string } & Place, words: { save: string; leave: string; made: string; closed: string }) => (made ? (
     <Box sx={{ mt: 0.75, display: 'flex', flexDirection: 'column', gap: 0.5 }}>
       <Typography data-testid="operation-made" sx={{ ...text, fontWeight: 700 }}>{words.made}</Typography>
       {openMade(d, made)}
@@ -189,7 +191,8 @@ export default function OperationCard({ first, lang, onTab }: { first: Operation
     const shown = all ? d.rows : d.rows.slice(0, FEW);
     return (
       <>
-        <Typography sx={{ ...text, fontWeight: 700 }}>{t(`operation.fields.title.${d.tab || 'project'}`)}: {two(d.title)}</Typography>
+        <Typography sx={{ ...text, fontWeight: 700 }}>{t(`operation.fields.title.${d.tab || 'project'}`)}{d.tab === 'stock' ? '' : `: ${two(d.title)}`}</Typography>
+        {d.name.startsWith('shop_order.') && <Typography data-testid="operation-only-record" sx={soft}>{t('operation.fields.onlyRecord')}</Typography>}
         {shown.map((r, i) => (
           <Box key={i} data-testid="operation-line" sx={{ mt: 0.4 }}>
             {r.of && two(r.of) !== two(shown[i - 1]?.of ?? undefined) && <Typography sx={{ ...text, fontWeight: 600, overflowWrap: 'anywhere' }}>{two(r.of)}</Typography>}

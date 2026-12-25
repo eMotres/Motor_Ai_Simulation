@@ -15,6 +15,7 @@ from __future__ import annotations
 import os
 import tempfile
 import urllib.parse
+from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
@@ -471,10 +472,15 @@ async def order_prices(request: Request, die: str, config: str, order_id: str):
     user, production = _writer(request, die, config)
     _price_right(user, production)
     body = await _json(request)
-    await run_in_threadpool(_flow, F.set_prices, die, config, order_id, R._email(user), body)
-    R._audit(R._email(user), die, config, "update", "order_prices", order_id, {"parts": sorted(((body or {}).get("lines") or {}))})
-    R._touch(die, config)
+    await run_in_threadpool(_flow, write_prices, die, config, order_id, user, body)
     return F.public(die, config, O.get_order(die, config, order_id), True)
+
+
+def write_prices(die: str, config: str, order_id: str, user: dict, body: Optional[dict], via: str = "") -> None:
+    """The save of ``order_prices``.  ``via``: who wrote it for the person (the assistant), for the audit."""
+    F.set_prices(die, config, order_id, R._email(user), body)
+    R._audit(R._email(user), die, config, "update", "order_prices", order_id, {"parts": sorted(((body or {}).get("lines") or {})), **({"via": via} if via else {})})
+    R._touch(die, config)
 
 
 @router.post("/{die}/{config}/orders/{order_id}/prices/from-invoice")

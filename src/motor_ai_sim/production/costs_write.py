@@ -51,6 +51,13 @@ def piece_of(row: dict, per_motor: int, tooling: bool) -> Optional[float]:
     return round(float(price) / per_motor, 6) if per_motor > 0 else None
 
 
+def sheet_currency(costs: dict) -> str:
+    """The cost sheet's own currency: the one most of its priced rows use, else the default."""
+    from motor_ai_sim.production import models
+    seen = [str(r.get("currency")) for r in (costs or {}).get("rows") or [] if isinstance(r, dict) and r.get("unit_price") is not None and r.get("currency")]
+    return max(set(seen), key=seen.count) if seen else models.DEFAULT_CURRENCY
+
+
 class PiecePriceError(ValueError):
     """A ``piece_price`` on a cost row that cannot be turned into the stored value (the route answers 422 with the message)."""
 

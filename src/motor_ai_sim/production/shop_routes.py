@@ -30,14 +30,30 @@ def _target_check(user: dict):
     return check
 
 
-def _audit(who: str, die: str, config: str, action: str, order: dict) -> None:
+def _audit(who: str, die: str, config: str, action: str, order: dict, via: str = "") -> None:
     """Into the shop orders' OWN audit (``shop_orders_audit.jsonl``), never the production's ``audit.jsonl``: that one is read by the
     Changes tab, the digest e-mails and the owner report, which factory members and customers reach (review of #1215)."""
     S.append_audit(die, config, models.audit_entry(who, action, "shop_order", order["id"],
                                                        {"number": order.get("number"), "shop": order.get("shop"),
                                                         "shop_order_number": order.get("shop_order_number"), "status": order.get("status"),
                                                         "lines": len(order.get("lines") or []), "currency": order.get("currency"),
-                                                        "total": S.total(order)}))
+                                                        "total": S.total(order), **({"via": via} if via else {})}))
+
+
+def record(user: dict, die: str, config: str, body, via: str = "") -> dict:
+    """The save of ``create_shop_order``.  ``via``: who wrote it for the person (the assistant), for the audit."""
+    who = str(user.get("email") or "")
+    o = S.create(die, config, who, body, _part_ids(die, config), _target_check(user))
+    _audit(who, die, config, "create", o, via)
+    return o
+
+
+def change(user: dict, die: str, config: str, order_id: str, body, via: str = "") -> dict:
+    """The save of ``update_shop_order``.  ``via``: as in ``record``."""
+    who = str(user.get("email") or "")
+    o = S.update(die, config, order_id, who, body, _part_ids(die, config), _target_check(user))
+    _audit(who, die, config, "update", o, via)
+    return o
 
 
 @router.get("/{die}/{config}/shop-orders")
@@ -60,22 +76,18 @@ def get_shop_order(request: Request, die: str, config: str, order_id: str):
 async def create_shop_order(request: Request, die: str, config: str):
     user, _production = access.require_order_writer(request, die, config)
     try:
-        o = S.create(die, config, str(user.get("email") or ""), await request.json(), _part_ids(die, config), _target_check(user))
+        return {"order": S.project(record(user, die, config, await request.json()), True)}
     except S.ShopOrderError as e:
         raise _fail(e)
-    _audit(str(user.get("email") or ""), die, config, "create", o)
-    return {"order": S.project(o, True)}
 
 
 @router.patch("/{die}/{config}/shop-orders/{order_id}")
 async def update_shop_order(request: Request, die: str, config: str, order_id: str):
     user, _production = access.require_order_writer(request, die, config)
     try:
-        o = S.update(die, config, order_id, str(user.get("email") or ""), await request.json(), _part_ids(die, config), _target_check(user))
+        return {"order": S.project(change(user, die, config, order_id, await request.json()), True)}
     except S.ShopOrderError as e:
         raise _fail(e)
-    _audit(str(user.get("email") or ""), die, config, "update", o)
-    return {"order": S.project(o, True)}
 
 
 @router.get("/{die}/{config}/shop-costs")

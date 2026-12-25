@@ -1,7 +1,8 @@
 """What the assistant's order operations answer: the server reads the BOM and the orders as the signed-in person and builds the card (owner 2026-12-25).
 
 The input is the person's words as the model passed them on: it is looked up here, never trusted.  What does not fit exactly becomes a choice on the card, not a guess.
-Nothing is written but the card itself; the order is made after the person's press (``assistant_routes.confirm``).  No price stands on a card."""
+Nothing is written but the card itself; the order is made after the person's press (``assistant_routes.confirm``).  No price stands on a card, except
+in ``assistant_purchase``: for the holder of the orders and prices right."""
 from __future__ import annotations
 
 import datetime
@@ -534,9 +535,9 @@ def _open(request: Any, user: dict, production: Optional[dict], given: dict, sid
 
 
 def _answers() -> dict:
-    from motor_ai_sim.production import assistant_boards, assistant_edit, assistant_fields, assistant_reads, assistant_receipts
+    from motor_ai_sim.production import assistant_boards, assistant_edit, assistant_fields, assistant_purchase, assistant_reads, assistant_receipts
     return {"order_draft.create": _draft, "order_draft.edit": assistant_edit.edit, "orders.open": _open, "bom.not_ordered": assistant_reads.not_ordered,
             "bom.gaps": assistant_reads.gaps, "bom.awaited": assistant_reads.awaited, "bom.missing": assistant_reads.missing, "board.record": assistant_boards.record, "board.check": assistant_boards.check, "order.shop_number": assistant_boards.shop_number,
             "order.receive": assistant_receipts.receive, "schedule.fill": assistant_fields.schedule, "checklist.set": assistant_fields.checklist_set,
             "part.fill": assistant_fields.part_fill, "part.purchase": assistant_fields.purchase, "production.motors": assistant_fields.motors,
-            "document.fill": assistant_fields.document_fill, "document.archive": assistant_fields.document_archive}
+            "document.fill": assistant_fields.document_fill, "document.archive": assistant_fields.document_archive, **assistant_purchase.ANSWERS}

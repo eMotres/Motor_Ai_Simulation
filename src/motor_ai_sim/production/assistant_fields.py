@@ -418,12 +418,8 @@ def _part_now(bom: AO._Bom, pid: str, field: str) -> Any:
     return part.get(field)
 
 
-def part_fill(request: Any, user: dict, production: Optional[dict], given: dict, sid: str) -> dict:
-    from motor_ai_sim.production import routes as R
-    production = _here(request, user, production, given, "part.fill")
-    bom = AO._Bom(production["die"], production["config"])
-    texts = {k: _text(given, k, most) for k, most in (("name", 120), ("material", 200), ("spec", 400), ("coating", 200))}
-    texts = {k: v for k, v in texts.items() if v is not None}
+def _class_said(given: dict) -> dict[str, Any]:
+    """The category and the thickness as said, only those that were said; None for one that is taken off."""
     new: dict[str, Any] = {}
     if "category" in given:
         said = given["category"].strip()
@@ -438,6 +434,16 @@ def part_fill(request: Any, user: dict, production: Optional[dict], given: dict,
         if not off and not (re.fullmatch(r"\d{1,3}(\.\d{1,4})?", raw) and 0 < float(raw) <= 100):
             raise Refused("bad_number", field="thickness", value=given["thickness"].strip()[:40])
         new["thickness_mm"] = None if off else float(raw)
+    return new
+
+
+def part_fill(request: Any, user: dict, production: Optional[dict], given: dict, sid: str) -> dict:
+    from motor_ai_sim.production import routes as R
+    production = _here(request, user, production, given, "part.fill")
+    bom = AO._Bom(production["die"], production["config"])
+    texts = {k: _text(given, k, most) for k, most in (("name", 120), ("material", 200), ("spec", 400), ("coating", 200))}
+    texts = {k: v for k, v in texts.items() if v is not None}
+    new = _class_said(given)
     qty = _whole_number(given, "qty", 1, O.MAX_QTY)
     if qty is not None:
         new["qty_per_motor"] = qty
@@ -678,17 +684,22 @@ def write(die: str, config: str, user: dict, production: dict, card_id: str, via
     if card is None:
         raise O.OrderError("card_not_found", "This card is not known here. Ask the assistant again.", status=404)
     if card["state"] == "open":
-        SAVES[card["op"]](user, production, die, config, card["body"], via)
-        assistant_store.close(die, config, card_id, "done", card_id)
+        card["order_id"] = SAVES[card["op"]](user, production, die, config, card["body"], via) or card_id
+        assistant_store.close(die, config, card_id, "done", card["order_id"])
     elif card["state"] != "done":
         raise O.OrderError("card_closed", "This card was closed. Ask the assistant again.", status=409)
     return _place(card)
 
 
 def _place(card: dict) -> dict:
-    return {"id": card["id"], "tab": TAB[card["op"]], "item": card["body"].get("item") or ""}
+    """The tab, and the line in it; a part that was just added is that line itself."""
+    made = str(card.get("order_id") or card["id"])
+    return {"id": made, "tab": TAB[card["op"]], "item": made if card["op"] == "part.add" else card["body"].get("item") or ""}
 
 
 def written(die: str, config: str, card: dict) -> Optional[dict]:
     """Where the values of this card stand; None when it did not write them yet."""
     return _place(card) if card["state"] == "done" else None
+
+
+from motor_ai_sim.production import assistant_purchase  # noqa: E402,F401 - adds its operations to the tables above

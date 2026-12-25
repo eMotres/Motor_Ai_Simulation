@@ -228,6 +228,13 @@ t('fields of a production: their rows and an id', () => {
   for (const bad of [{ ...card, id: undefined }, { ...card, rows: undefined }, { ...card, config: undefined }]) assert.equal(F.normalizeOperation(bad), null);
 });
 
+t('prices and purchases: the same card, its tab says where the result stands', () => {
+  const x = { en: 'x', zh: '' }, card = { name: 'order.prices', kind: 'fields', id: 'card_7', die: 'Demo die', config: 'M1', title: x, tab: 'orders', order: { id: 'po_1', number: 'PO-1', status: 'draft' },
+    rows: [{ of: x, field: x, was: x, now: x }], left_out: [], expires_at: 1 };
+  for (const good of [card, { ...card, name: 'shop_order.record', order: undefined }, { ...card, name: 'stock.correct', tab: 'stock', order: undefined }]) assert.deepEqual(F.normalizeOperation(good), good);
+  assert.equal(F.normalizeOperation({ ...card, rows: undefined }), null);
+});
+
 t('fields of a project: the project instead of the die and the configuration', () => {
   const yes = { en: 'Quote', zh: '报价' }, card = { name: 'project.fields', kind: 'fields', id: 'card_6', project_id: 'demo', title: yes, tab: '', rows: [{ of: null, field: yes, was: yes, now: yes }], left_out: [], expires_at: 1 };
   assert.deepEqual(F.normalizeOperation(card), card);

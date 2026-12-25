@@ -194,7 +194,12 @@
       "which_document": "哪份文档？",
       "not_found_document": "当前文档中没有找到：{word}。您指的是哪一份？",
       "which_newer": "由哪份文档取代？",
-      "archive_reason": "为什么放入归档？"
+      "archive_reason": "为什么放入归档？",
+      "not_found_position": "此订单中没有找到：{word}。您指的是哪一项？",
+      "currency": "哪种币种？",
+      "shop_order": "哪一笔采购？",
+      "stock_item": "库存中的哪一项？",
+      "not_found_stock_item": "库存中没有找到：{word}。您指的是哪一项？"
     },
     "open": {
       "order": "打开订单 {number}",
@@ -243,14 +248,27 @@
       "folder": "文件夹",
       "revision": "版本",
       "title": "标题",
-      "customer": "客户组织"
+      "customer": "客户组织",
+      "price": "单价",
+      "amount": "金额",
+      "shipping": "运费",
+      "currency": "币种",
+      "goods": "清单内容",
+      "count": "库存数量",
+      "change": "库存增减",
+      "kind": "类型",
+      "list": "清单",
+      "state": "状态",
+      "shop": "商城名称",
+      "shop_number": "商城订单号",
+      "location": "位置"
     },
     "refused": {
       "no_right": "您的账户在这里不能执行此操作。生产项目或项目的所有者，或有相应权限的人可以执行。",
       "no_page": "助手不知道这个位置。请换个说法说明您要打开什么。",
       "page_closed": "您的账户不能打开此位置。",
       "no_production": "没有您的账户可以执行此操作的生产项目。",
-      "unknown_operation": "助手目前还不能执行此操作。它可以准备或修改订单草稿、打开已有订单、填写商店订单号、登记收货、填写排程、检查清单、零件字段及其采购数据、修改电机数、整理文档并将其放入归档、填写项目及其电机、准备消息文本、打开由您自己点击操作的位置、登记和核对电路板的文件集，以及显示尚未订货、尚未收到、装配还缺、缺少图纸、供应商或价格的零件。",
+      "unknown_operation": "助手目前还不能执行此操作。它可以准备或修改订单草稿、打开已有订单、填写商店订单号、登记收货、填写订单、零件和装配的价格、登记商城采购及其到货、修正库存、在 BOM 中新增零件、填写排程、检查清单、零件字段及其采购数据、修改电机数、整理文档并将其放入归档、填写项目及其电机、准备消息文本、打开由您自己点击操作的位置、登记和核对电路板的文件集，以及显示尚未订货、尚未收到、装配还缺、缺少图纸、供应商或价格的零件。",
       "bad_number": "“{value}”不能作为{field}。",
       "all_ordered": "BOM 中的所有零件都已在订单中。",
       "not_in_bom": "此生产项目的 BOM 中没有找到：{words}",
@@ -269,7 +287,7 @@
       "no_board": "此生产项目没有电路板。",
       "no_shop_number": "商店给出的订单号是什么？请连同订单一起写出。",
       "no_order": "这里没有等待商店订单号的订单。",
-      "nothing_on_the_way": "这里没有等待到货的已下单订单。在商店购买的货物请在其商店订单中标记为已收货。",
+      "nothing_on_the_way": "这里没有等待到货的已下单订单。如果是商城采购到货，请说明商城名称。",
       "all_received": "货物已全部收到。",
       "not_placed": "订单 {value} 还是草稿。只能对已下单的订单收货。",
       "more_than_ordered": "{names}：只剩 {value} 件尚未到货。未写入任何内容。",
@@ -303,7 +321,24 @@
       "staff_field": "此内容只能由平台工程师修改。请在“消息”中告诉他们。",
       "no_motors": "此项目还没有关联电机。",
       "no_text": "消息要写什么？",
-      "messages_moved": "此项目的消息在另一处编写。请打开项目中的“消息”。"
+      "messages_moved": "此项目的消息在另一处编写。请打开项目中的“消息”。",
+      "name_missing": "新零件叫什么？请写出名称。",
+      "part_exists": "{names}：BOM 中已有同名零件。",
+      "no_price_here": "{names}：装配件在这里没有单独的价格，价格填写在其零件上。",
+      "price_in_order": "{names}：价格属于订单 {value}。请连同此订单一起说明价格。",
+      "no_quantity_price": "{names}：此行没有数量，因此没有单价。请先填写数量。",
+      "two_currencies": "提到了两种币种：{value}。请只说明一种。",
+      "price_twice": "{names}：此项给出了两个价格。",
+      "price_reason": "订单 {value} 已不是草稿。请说明价格变化的原因，原因会一并保存。",
+      "no_orders": "这里还没有订单。",
+      "shop_missing": "在哪个商城购买的？请写出商城名称。",
+      "goods_missing": "买了什么？请写出名称和件数。",
+      "shop_order_exists": "此采购已登记：{value}。",
+      "shop_cancel": "请您在“订单”标签页中自行取消采购。",
+      "no_shop_orders": "这里没有这样的商城采购记录。",
+      "empty_stock": "库存是空的。采购中分配到库存的行会填入库存。",
+      "stock_below_zero": "{names}：库存中只有 {value} 件。",
+      "stock_reason": "{names}：请说明数量变化的原因，例如“盘点”。原因会被保存。"
     },
     "error": {
       "card_not_found": "此卡片已失效。请重新向助手提出。",
@@ -323,7 +358,9 @@
       "unknown_part": "某一项已不在此订单中。未保存任何内容。请重新向助手提出。",
       "cancelled": "此订单已取消。未保存任何内容。",
       "fields_changed": "这些值在此期间已被修改。未保存任何内容。请重新向助手提出。",
-      "field_right_required": "您的账户不能在这里修改此内容。"
+      "field_right_required": "您的账户不能在这里修改此内容。",
+      "price_from_order": "该价格在此期间已属于某个订单。未保存任何内容。请重新向助手提出。",
+      "not_saved": "未被接受，未保存任何内容。请重新向助手提出。"
     },
     "edit": {
       "title": "修改草稿 {number}",
@@ -435,8 +472,11 @@
         "bom": "修改 BOM",
         "documents": "修改文档",
         "motors": "修改项目的电机",
-        "project": "修改项目"
+        "project": "修改项目",
+        "orders": "订单与采购",
+        "stock": "修正库存"
       },
+      "onlyRecord": "仅作登记：不会下单，也不会付款。",
       "empty": "空",
       "save": "保存",
       "dismiss": "不保存",

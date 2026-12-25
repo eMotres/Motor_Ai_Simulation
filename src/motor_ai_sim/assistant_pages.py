@@ -37,17 +37,24 @@ def _place(id: str, where: str, view: str, right: str, words: str, routes: str =
 
 PLACES: tuple[Place, ...] = (
     # ── a production ────────────────────────────────────────────────────────────────────────────────────────────────────────────
-    _place("bom", "production", "bom", "member", "the BOM: the list of parts, the page of a part with its files"),
+    _place("bom", "production", "bom", "member", "the BOM: the list of parts, the page of a part with its files", """
+           PUT ~/bom
+           POST ~/parts/relink"""),
     _place("part_add", "production", "bom", "edit", "add a new part"),
     _place("part_delete", "production", "bom", "edit", "delete a part, remove the rows that are no longer in the BOM", """
            DELETE ~/parts/{part_id}
            POST ~/bom/remove-missing"""),
-    _place("bom_excel", "production", "bom", "edit", "upload the BOM as an Excel file"),
+    _place("bom_excel", "production", "bom", "edit", "upload the BOM as an Excel file", "POST ~/bom/import"),
     _place("invoice", "production", "bom", "orders", "read in a supplier's invoice and confirm or discard its prices", """
            POST ~/invoices/{proposal_id}/confirm
            POST ~/invoices/{proposal_id}/discard"""),
-    _place("order_suppliers", "production", "bom", "orders", "add or remove a manufacturer of the production", "DELETE ~/order/suppliers/{company_id}"),
-    _place("order_quotations", "production", "orders", "orders", "the quotation files of the suppliers: upload, confirm", "POST ~/orders/{order_id}/quotations/{import_id}/confirm"),
+    _place("shop_orders", "production", "orders", "orders", "the purchases recorded from a shop: cancel one, correct one"),
+    _place("order_suppliers", "production", "bom", "orders", "add or remove a manufacturer of the production", """
+           POST ~/order/suppliers
+           DELETE ~/order/suppliers/{company_id}"""),
+    _place("order_quotations", "production", "orders", "orders", "the quotation files of the suppliers: upload, confirm", """
+           POST ~/orders/{order_id}/quotations
+           POST ~/orders/{order_id}/quotations/{import_id}/confirm"""),
     _place("quotes", "production", "quotes", "orders", "compare the quotes of the suppliers"),
     _place("documents", "production", "documents", "member", "the files of the production, upload a file"),
     _place("document_site", "production", "documents", "admin", "show a file on the public site or take it off", """
@@ -140,7 +147,16 @@ def place(id: object) -> Optional[Place]:
     return BY_ID.get(str(id or "").strip().lower())
 
 
+# A page that shows the thing, the place where it is changed, and what is said of the page to a person who does not get that second place.
+_LOOK = {"project_production": ("production_link", "link or unlink one"), "project_motors": ("motor_unlink", "unlink one"), "productions": ("lifecycle", "change the state of one")}
+
+
 def words(ids: Iterable[str]) -> str:
     """The list for the model, in the order of the table."""
     ids = set(ids)
-    return "\n".join("- %s: %s" % (p.id, p.words) for p in PLACES if p.id in ids)
+    out = []
+    for p in PLACES:
+        if p.id in ids:
+            act, what = _LOOK.get(p.id, (p.id, ""))
+            out.append("- %s: %s%s" % (p.id, p.words, "" if act in ids else " (only to look at: this account cannot %s here)" % what))
+    return "\n".join(out)

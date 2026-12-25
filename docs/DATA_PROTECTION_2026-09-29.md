@@ -51,15 +51,18 @@ The logic is in `account_lifecycle.py` and the routes in `routes/account_data.py
   Use one of the delete routes above to purge.
 * Purge removes: the users.json record, the workspace directory, `published/<ws_id>`,
   every session, agent key, OAuth grant/code/request, the newsletter
-  subscriber record and notice reads, and support access requests.
+  subscriber record and notice reads, support access requests, and the help
+  chat with the assistant.
   Pseudonymised to `subj_<hmac16>`: MCP audit, auth events (the IP is
   re-hashed and the UA dropped), usage rows in `history.sqlite`, and the admin
   audit. The account is then added to `deleted_subjects.jsonl`.
 * What the address held outside its record ends in the same step
   (`account_rights.py`): project and production memberships,
   open invitations, client lists of dies, the approval of the 3-D downloads, an
-  NDA recorded for the address, held motors and their limit. A new account under
-  the same address starts with nothing; a refusal of the 3-D downloads stays.
+  NDA recorded for the address, held motors and their limit, own computing
+  servers (their tokens are refused, open computations are cancelled). A new
+  account under the same address starts with nothing; a refusal of the 3-D
+  downloads stays.
   Every item is listed in the admin audit (`user.rights_end`; search the audit
   by the address), so an administrator can give it back by hand. Messages,
   documents and audit rows keep their author; the member row moves to

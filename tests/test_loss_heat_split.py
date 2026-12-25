@@ -23,6 +23,7 @@ called on its result).  Neither writes: no route, no config mutation, no cache.
 """
 from __future__ import annotations
 
+import json
 import pathlib
 from typing import Any, Dict
 
@@ -35,6 +36,11 @@ from motor_ai_sim.simulation.fem_solver_2d import fem_transient_sliding_band
 from tests.test_physics_regression import (CONNECTION, GEO_30MM, OVERRIDE, RPM)
 
 WEB = pathlib.Path(__file__).resolve().parents[1] / "web" / "src"
+
+
+def _tile_words() -> Dict[str, Any]:
+    """The English words of the result tiles ({"configure": ..., "emTiles": ...})."""
+    return json.loads((WEB / "locales" / "en" / "controller.json").read_text(encoding="utf-8"))
 
 # The regression machine at its own operating point, coarse in time (this is an
 # accounting test, not a physics pin) and with the conducting rotor ON — the
@@ -187,14 +193,25 @@ class TestThePassportScalingFallback:
     def test_the_configure_tiles_say_how_the_split_was_made(self):
         src = (WEB / "components" / "compare"
                / "ConfiguratorPanel.tsx").read_text(encoding="utf-8")
-        assert "Stator heat" in src and "Rotor heat" in src
-        assert "iron split unknown" in src and "regenerate the passport" in src
+        # the words live in the locale file since 845ff770f; the choice between them is still the panel's
+        words = _tile_words()["configure"]
+        assert words["statorHeat"] == "Stator heat" and words["rotorHeat"] == "Rotor heat"
+        for side in ("statorHeat", "rotorHeat"):
+            assert "tx(result.loss_split_measured ? 'configure.%sTipMeasured' : 'configure.%sTipUnknown')" % (side, side) in src
+            assert words[side + "TipMeasured"] != words[side + "TipUnknown"]
+        assert "iron split unknown" in words["statorHeatTipUnknown"]
+        assert "rotor iron share unknown" in words["rotorHeatTipUnknown"]
 
     def test_the_simulation_card_carries_both_cells(self):
         src = (WEB / "components" / "simulation"
                / "SummaryTable.tsx").read_text(encoding="utf-8")
-        assert "P_loss_stator_W" in src and "P_loss_rotor_W" in src
-        assert 'label="Stator heat"' in src and 'label="Rotor heat"' in src
+        # one results panel since #152: its tiles are built in lib/emResultTiles.ts
+        tiles = (WEB / "lib" / "emResultTiles.ts").read_text(encoding="utf-8")
+        for side, key in (("stator", "statorHeat"), ("rotor", "rotorHeat")):
+            i = tiles.index("tile({ id: '%s'" % key)
+            assert "value: num(s.P_loss_%s_W)" % side in tiles[i:i + 400]
+            assert "splitUnknown ? ['emTiles.splitUnknown']" in tiles[i:i + 400]
+        assert "whole core loss is billed to the stator" in _tile_words()["emTiles"]["splitUnknown"]
         # the split is a LOSS, and losses stay 2-D under the 3D toggle
         i = src.index("const s = (() => {")
         assert "P_loss_stator_W" not in src[i:src.index("as TransientSummary;", i)], \

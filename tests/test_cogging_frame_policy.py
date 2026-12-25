@@ -143,7 +143,7 @@ def test_final_count_precedes_excitation_and_schedule_and_is_reported():
               / "simulation" / "fem_solver_2d.py").read_text(encoding="utf-8")
     tree = ast.parse(source)
     solver = next(n for n in tree.body if isinstance(n, ast.FunctionDef)
-                  and n.name == "fem_transient_sliding_band")
+                  and n.name == "_fem_transient_sliding_band_once")
     policy_call = next(n for n in ast.walk(solver) if isinstance(n, ast.Call)
                        and isinstance(n.func, ast.Name)
                        and n.func.id == "_cogging_frame_policy")

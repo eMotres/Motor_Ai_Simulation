@@ -20,7 +20,7 @@ import UploadRows from '../../../components/common/UploadRows';
 import { useUploadQueue } from '../../../lib/useUploadQueue';
 import { formatBytes, isCoverImage, MAX_DOCUMENT_BYTES } from '../documentsModel';
 
-const FOLDERS: DocumentFolder[] = ['kicad', 'fabrication', 'bom', '3d', 'docs'];
+const FOLDERS: DocumentFolder[] = ['kicad', 'fabrication', 'bom', '3d', 'docs', 'calculations'];
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** The file name never gets narrower than this: a squeezed column broke it into pieces of four letters (owner 2026-12-25). */

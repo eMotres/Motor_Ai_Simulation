@@ -7,7 +7,8 @@ Several stores give a right to an ADDRESS, not to an account record:
 * the client list of a die (``die_access.json``);
 * the application behind the 3-D downloads and its approval (``verification``);
 * an NDA signed outside the platform and recorded for the address (``nda_preapproved.json``);
-* the motors it holds and how many it may hold (``takes.json``).
+* the motors it holds and how many it may hold (``takes.json``);
+* its own computing servers with their tokens, the computations that are on the way to a server and where new ones go (``compute_nodes``).
 
 :func:`end` ends all of them in the step that deletes the account (``account_lifecycle.purge``) or withdraws its invitation, so an account opened later under the
 same address starts with nothing.  Everything that ends is written line by line into the administrators' audit first (``user.rights_end``, with the role, the
@@ -209,8 +210,32 @@ def _end_takes(email: str, actor: str, reason: str) -> None:
         takes.set_limit(email, None, actor)
 
 
+def _nodes(put: Put) -> None:
+    from motor_ai_sim import compute_nodes as CN
+    for nid, n in sorted(CN._load("user_nodes.json").items()):
+        put(n.get("owner"), "own computing server: %s (%s%s)" % (n.get("name"), nid, ", revoked" if n.get("revoked") else ""))
+    for rid, j in sorted(CN._load("remote_jobs.json").items()):
+        if j.get("state") in CN._OPEN:
+            put(j.get("owner"), "computation on the way to a server: %s (%s)" % (j.get("kind"), rid))
+    for email, pref in sorted(CN._load("node_prefs.json").items()):
+        if pref != CN.DEFAULT_PREF:
+            put(email, "computations go to: %s" % pref)
+
+
+def _end_nodes(email: str, actor: str, reason: str) -> None:
+    from motor_ai_sim import compute_nodes as CN
+    for n in CN.list_nodes(email):
+        CN.delete_node(n["id"], email)                      # its token is refused from now on
+    for j in CN.list_jobs(email, limit=10 ** 9):
+        if j["state"] in CN._OPEN:
+            CN.cancel(j["run_id"], email)                   # the record stays: the other region hands a result back to it, and it is not filed
+    if CN.get_pref(email) != CN.DEFAULT_PREF:
+        CN.set_pref(email, CN.DEFAULT_PREF)
+
+
 STORES = (("projects", _projects, _end_projects), ("productions", _productions, _end_productions), ("dies", _dies, _end_dies),
-          ("downloads", _downloads, _end_downloads), ("ndas", _ndas, _end_ndas), ("takes", _takes, _end_takes))
+          ("downloads", _downloads, _end_downloads), ("ndas", _ndas, _end_ndas), ("takes", _takes, _end_takes),
+          ("nodes", _nodes, _end_nodes))
 
 
 def scan() -> Tuple[Dict[str, Dict[str, List[str]]], Dict[str, str]]:

@@ -253,10 +253,12 @@ def test_a_separation_contact_that_is_pulled_apart_opens_and_carries_nothing(rin
     ll = rep["length"]
     assert float((rep["open"] * ll).sum() / ll.sum()) > 0.99, "the joint must open"
     assert float(np.abs(rep["pressure"]).max()) < 1e3, "an open joint carries nothing"
-    # Two bodies with no load path between them; the smaller one is reported
-    # as unretained (the inner ring is the thicker of the two here, so it is
-    # the outer one that comes back named).
-    assert sol.n_components == 2 and len(sol.free_parts) == 1
+    # Two bodies with no load path between them, and both are counted.  Neither
+    # is named unretained: that word is kept for a body with a NET load and
+    # nothing to carry it (1753b1eea; test_mechanical_contact_tolerance.py), and
+    # a ring on its own axis balances its own centrifugal load.  The torque path
+    # of a rotor in this state still gives no verdict (n_components > 1).
+    assert sol.n_components == 2 and sol.free_parts == []
 
     _srr, stt = rs._polar(sig, phi)
     inner = part == ct.PART_MAGNET

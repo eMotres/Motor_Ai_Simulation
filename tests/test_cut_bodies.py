@@ -86,7 +86,7 @@ class _Lin:
     def asmK(self, _nu):
         return self.K
 
-    def solve_ff(self, M, rhs):
+    def solve_ff(self, M, rhs, spd=False):          # spd: P2Nonlinear's interface since 2938a8088
         return spsolve(csr_matrix(M).tocsc(), rhs)
 
     def pad2(self, Pro, free, x):

@@ -235,9 +235,12 @@ def test_psi_pm_and_back_emf_divide_by_k(noload):
 
 
 @pytest.mark.slow
-def test_torque_kt_and_kv_at_the_same_phase_current(loaded):
+def test_torque_kt_and_kv_at_the_same_phase_current(loaded, noload):
     d1, dk = loaded[1], loaded[K]
-    t1, tk = _mean(d1["T_avg_Nm"]), _mean(dk["T_avg_Nm"])
+    # The current's own torque: this fixture samples the cogging period once, always at the same phase, so the mean of
+    # every run carries the same cogging offset, whatever k is.  The run at 0 A of the same machine IS that offset.
+    t1 = _mean(d1["T_avg_Nm"]) - _mean(noload[1]["T_avg_Nm"])
+    tk = _mean(dk["T_avg_Nm"]) - _mean(noload[K]["T_avg_Nm"])
     assert abs(t1) > 1e-4, "probe torque is noise — the ratio would be too"
     assert math.isclose(tk / t1, 1.0 / K, rel_tol=1e-2), tk / t1
 

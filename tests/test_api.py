@@ -247,7 +247,7 @@ class TestGeometrySchema:
     def test_schema_parameter_types_are_valid(self):
         r = client.get("/api/geometry/schema")
         for p in r.json()["parameters"]:
-            assert p["type"] in ("float", "int", "string"), f"Invalid type: {p['type']}"
+            assert p["type"] in ("float", "int", "string", "bool"), f"Invalid type: {p['type']}"
 
     def test_schema_min_less_than_max(self):
         r = client.get("/api/geometry/schema")
@@ -284,7 +284,7 @@ class TestUnknownMaterialIsVisible:
         assert r.status_code == 400
         # the offending name AND what is available, or the message is useless
         assert "N42SH" in r.json()["detail"]
-        assert "F45SH_120C" in r.json()["detail"]
+        assert "'F45SH'" in r.json()["detail"]
 
     def test_material_assigned_to_the_wrong_part_is_400(self):
         import json

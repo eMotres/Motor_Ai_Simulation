@@ -387,6 +387,7 @@ export function getStatusColor(status: string | undefined): { bg: string; text: 
       return { bg: 'rgba(139, 92, 246, 0.15)', text: '#8b5cf6', border: 'rgba(139, 92, 246, 0.4)' };
     case 'ordered':
       return { bg: 'rgba(6, 182, 212, 0.15)', text: '#06b6d4', border: 'rgba(6, 182, 212, 0.4)' };
+    case 'partly_ordered':
     case 'to_order':
       return { bg: 'rgba(249, 115, 22, 0.15)', text: '#f97316', border: 'rgba(249, 115, 22, 0.4)' };
     case 'not_ordered':

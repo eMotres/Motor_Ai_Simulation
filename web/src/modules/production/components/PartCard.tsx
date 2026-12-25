@@ -28,6 +28,7 @@ import { DocPreview } from './FilePreview';
 import PartStepView from './PartStepView';
 import { CategoryField } from './BomCategories';
 import { canEditPrices, canEditProcurement, currentPartStepId, fileKindLabelKey, currentPdfDrawings, partFileWarnings, partOrderQty, quantityPatch, viewFileTitle, DEFAULT_CURRENCY, displayText, formatMoney, formatReceiptTime, getStatusColor, isServicePart, kindLabelKey, makeBilingual, partFamilies } from '../helpers';
+import { shopOrderText } from '../shopOrders';
 import type {
   CategoriesData,
   CostRow,
@@ -800,6 +801,16 @@ export const PartDetailPanel: React.FC<PartDetailPanelProps> = ({
             <span>
               {t('procurement.receivedSummary', 'Received')}: <strong style={{ color: procurementLine?.status === 'received' ? '#10b981' : 'var(--text-1)' }}>{procurementLine?.received_qty ?? 0} / {procurementLine?.qty_needed ?? orderTotalParts}</strong>
             </span>
+            {procurementLine?.shop && (
+              <span data-testid="card-covered">
+                {t('procurement.covered')}: <strong style={{ color: procurementLine.shop.covered ? 'var(--text-1)' : '#f97316' }}>{procurementLine.shop.covered_qty} / {procurementLine.qty_needed ?? orderTotalParts}</strong>
+              </span>
+            )}
+            {procurementLine?.shop?.orders.map((o, k) => (
+              <span key={k} data-testid="card-shop-order">
+                {t('procurement.shopOrder')}: <strong style={{ color: 'var(--text-1)' }}>{shopOrderText(t, o)}</strong>
+              </span>
+            ))}
           </Box>
         </Box>
       </PartSection>

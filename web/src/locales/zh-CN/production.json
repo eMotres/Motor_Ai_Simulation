@@ -649,6 +649,7 @@
       "at_risk": "有风险",
       "confirmed": "供应商确认",
       "ordered": "已下单",
+      "partly_ordered": "部分下单",
       "to_order": "待下单",
       "not_ordered": "未下单"
     },
@@ -659,6 +660,7 @@
       "at_risk": "有风险",
       "confirmed": "供应商确认",
       "ordered": "已下单",
+      "partly_ordered": "部分下单",
       "to_order": "待下单",
       "not_ordered": "未下单"
     },
@@ -696,6 +698,9 @@
     "notReadyForAssembly": "未具备装配条件",
     "warningsTitle": "装配排程冲突警告",
     "receivedShort": "已到货 {received}/{needed}",
+    "covered": "已订购",
+    "shopOrder": "网店订单",
+    "pieces": "{n} / {needed}",
     "receiptsCount": "{count} 条到货记录"
   },
   "timeline": {

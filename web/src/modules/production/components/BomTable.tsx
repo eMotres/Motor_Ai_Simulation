@@ -74,6 +74,7 @@ import {
   withPerOrder,
   withQty,
 } from '../helpers';
+import { shopOrderText } from '../shopOrders';
 import type {
   Bilingual,
   BomRow,
@@ -757,7 +758,7 @@ const BomTable: React.FC<BomTableProps> = ({
               const proc = procMap.get(r.part_id) || r.procurement;
               const pStatus = proc?.status || 'not_ordered';
               const statusColors = getStatusColor(pStatus);
-              const orderedDisplay = formatShortDate(proc?.ordered_on);
+              const orderedDisplay = formatShortDate(proc?.ordered_on || proc?.shop?.ordered_on);
               const dueDisplay = formatShortDate(proc?.need_by || proc?.due_on);
               const receivedDisplay = proc?.received_on
                 ? formatReceiptTime(proc.received_on)
@@ -869,6 +870,7 @@ const BomTable: React.FC<BomTableProps> = ({
 
                   {/* Procurement Columns */}
                   <TableCell>
+                    <Tooltip title={proc?.shop ? proc.shop.orders.map((o, k) => <div key={k}>{shopOrderText(t, o)}</div>) : ''}>
                     <Box
                       component="span"
                       sx={{
@@ -886,6 +888,10 @@ const BomTable: React.FC<BomTableProps> = ({
                     >
                       {t(`procurement.status.${pStatus}`, pStatus.replace('_', ' '))}
                     </Box>
+                    </Tooltip>
+                    {proc?.shop && <Box sx={{ fontSize: 12, color: 'var(--text-2)', whiteSpace: 'nowrap' }} data-testid="bom-shop">
+                      {[...proc.shop.orders.map((o) => o.number).filter(Boolean), t('procurement.pieces', { n: proc.shop.covered_qty, needed: proc.qty_needed ?? 0 })].join(' · ')}
+                    </Box>}
                   </TableCell>
                   <TableCell sx={{ color: 'var(--text-2)', whiteSpace: 'nowrap', fontSize: 12 }}>
                     {orderedDisplay}

@@ -27,7 +27,7 @@ Select **Show in 3D** on a part to open it in the **3D** tab.
 
 The procurement columns are:
 
-- **Procurement**: **Received** means accepted receipts meet the required quantity; **Partial** means some was accepted but the requirement is not met; **Late** means expected arrival is before today; **At risk** means expected arrival is later than the need-by date; **Confirmed** means a supplier date is recorded; **Ordered** means an order date is recorded; **To order** means the order-by date has arrived but the part is not ordered; **Not ordered** means the remaining need is not yet due to order.
+- **Procurement**: **Received** means accepted receipts meet the required quantity; **Partial** means some was accepted but the requirement is not met; **Late** means expected arrival is before today; **At risk** means expected arrival is later than the need-by date; **Confirmed** means a supplier date is recorded; **Ordered** means an order date is recorded; **To order** means the order-by date has arrived but the part is not ordered; **Not ordered** means the remaining need is not yet due to order. A purchase recorded as a shop order counts for the parts named on its lines: **Partly ordered** means fewer pieces are bought than needed; the count under the state is ordered / needed, and pointing at the state lists the purchases. A cancelled shop order counts for nothing.
 - **Ordered**: date recorded for the order.
 - **Due**: need-by date; if unset, the recorded due date.
 - **Received**: date when accepted receipts cumulatively meet the required quantity; hover the date to see receipt quantity details. It may remain blank while receipts are partial.

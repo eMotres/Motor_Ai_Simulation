@@ -345,12 +345,8 @@ def _bought(die: str, config: str) -> dict[str, dict]:
     """What was got for a part without an order of the BOM: a purchase in a shop, or an order date typed in the schedule."""
     from motor_ai_sim.production import shop_orders
     out: dict[str, dict] = {}
-    for b in shop_orders.allocated_to(die, config):
-        if b.get("part_id"):
-            e = out.setdefault(str(b["part_id"]), {"shop_qty": 0, "shop_orders": []})
-            e["shop_qty"] += int(b.get("qty") or 0)
-            if b.get("number") and b["number"] not in e["shop_orders"]:
-                e["shop_orders"].append(b["number"])
+    for pid, bought in shop_orders.covering(die, config).items():            # the same count as the BOM's Procurement
+        out[pid] = {"shop_qty": sum(b["qty"] for b in bought), "shop_orders": [b["number"] for b in bought if b["number"]]}
     ours = {ln["part_id"] for o in O.list_orders(die, config) if o.get("placed_at") for ln in o.get("lines") or []}
     for r in (store.load_file(die, config, "procurement.json") or {}).get("rows", []):
         if isinstance(r, dict) and r.get("ordered_on") and str(r.get("part_id")) not in ours:

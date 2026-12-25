@@ -105,6 +105,21 @@ def test_a_gear_keeps_its_own_bore():
         sx.gear_solid(planet)
 
 
+@pytest.mark.parametrize("own, through, expected", [(8., 5., 8.), (5., 8., 8.), (None, 5., 5.), (8., None, 8.)])
+def test_a_sun_gets_the_larger_of_its_own_and_the_through_bore(own, through, expected):
+    st = PlanetaryStageSpec("pl", gear(18, bore_diameter_mm=own), gear(18), gear(54, is_internal=True), stage_id="stage_pl")
+    files = sx.gear_files([st], through_bore_mm=through)
+    assert [(g.role, g.bore_mm) for g in files] == [("sun", expected), ("ring", None), ("planet", None)]
+
+
+def test_a_through_bore_that_does_not_pass_the_sun_is_refused(client):
+    """The 3-D view only flags it; a file of a solid sun would hide it."""
+    with pytest.raises(ValueError, match="S1_sun: through bore 17.0 mm must be smaller than the root diameter"):
+        sx.gear_files([planetary()], through_bore_mm=17.)
+    r = client.post("/api/gears/step", json=GearboxRequest([planetary()], through_bore_mm=17.).to_dict())
+    assert r.status_code == 422 and "through bore" in r.json()["detail"]["errors"][0]["message"]
+
+
 def test_planetary_files_are_valid_and_mesh_by_the_placement_table(tmp_path):
     files = sx.gear_files([planetary()], ring_outer_diameters_mm=[62.])
     assert [(g.part, len(g.placements)) for g in files] == [("S1_sun", 1), ("S1_ring", 1), ("S1_planet", 3)]

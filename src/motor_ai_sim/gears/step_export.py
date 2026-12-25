@@ -9,7 +9,8 @@ Each gear is written in its OWN frame: axis = Z, tooth 0 centred on +X, z from 0
 installed gear, the centre and the rotation about its own axis that make the teeth mesh.  A copy of a planet turned about the sun without its
 own rotation does NOT mesh, so the table is part of the result.
 
-A sun or planet gets a plain bore through its whole width when its own ``bore_diameter_mm`` (or the unit's ``through_bore_mm``) says so.
+A sun or planet gets a plain bore through its whole width when its own ``bore_diameter_mm`` says so; a sun on the
+unit's ``through_bore_mm`` gets the larger of the two, and a bore that does not pass inside the root circle is refused.
 Not modelled: bearing shoulders, hubs, keys, tip chamfers, profile and lead modifications.  The root fillet of an internal
 ring is the approximation the outline states in ``root_fillet_model``.
 """
@@ -158,10 +159,12 @@ def gear_files(stages: Sequence[Any], *, through_bore_mm: Optional[float] = None
         key = (m.stage_index, m.role)
         if key not in out:
             spec = getattr(stages[m.stage_index], m.role)
+            if "bore_exceeds_member" in m.flags:                                    # the 3-D view leaves it out; a file must not hide it
+                raise ValueError(f"S{m.stage_index + 1}_{m.role}: through bore {through_bore_mm} mm must be smaller than the root diameter {m.outline.d_f_mm:.3f} mm")
             ring_d = (rings[m.stage_index] if rings else None) if m.outline.is_internal else None
             out[key] = GearFile(f"S{m.stage_index + 1}_{m.role}", m.stage_index + 1, m.role, m.outline, spec.x, spec.tooth_thickness_allowance_mm,
                                 spec.alpha_n_deg, spec.accuracy_grade, ring_d or m.outline.outer_diameter_mm,
-                                None if m.outline.is_internal else m.bore_mm or spec.bore_diameter_mm, [])
+                                None if m.outline.is_internal else max(m.bore_mm or 0., spec.bore_diameter_mm or 0.) or None, [])
         out[key].placements.append(_placement(m, len(out[key].placements) + 1))
     return list(out.values())
 

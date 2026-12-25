@@ -242,7 +242,9 @@ def delete_node(nid: str, owner: Optional[str]) -> bool:
 
 def verify_token(authorization: Optional[str]) -> Optional[Tuple[str, Dict[str, Any]]]:
     """Bearer -> (node_id, node) or None.  Only ``mcnode_`` tokens; the admin
-    ``mnode_`` metrics tokens are a different credential and never lease."""
+    ``mnode_`` metrics tokens are a different credential and never lease.
+    A blocked account has no servers at work: the token counts again when the
+    account is enabled."""
     if not isinstance(authorization, str):
         return None
     parts = authorization.split(" ", 1)
@@ -255,7 +257,8 @@ def verify_token(authorization: Optional[str]) -> Optional[Tuple[str, Dict[str, 
     for nid, n in _load("user_nodes.json").items():
         th = n.get("token_hash") or ""
         if th and not n.get("revoked") and hmac.compare_digest(th, h):
-            return nid, n
+            from motor_ai_sim import users as U
+            return None if (U.get_user(str(n.get("owner") or "")) or {}).get("disabled") else (nid, n)
     return None
 
 

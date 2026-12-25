@@ -160,10 +160,12 @@ def _order_row(o: Dict[str, Any], die: str, config: str, prices: Dict[str, Any],
                       "revision": ln.get("revision") or None, "qty": ln.get("qty"), "qty_received": _whole(received.get(ln["part_id"], 0.0)),
                       "unit_price": p.get("unit_price"), "currency": p.get("currency")})
     currencies = {ln["currency"] for ln in lines if ln["currency"]}
+    seller = o.get("shop_order") or {}
     placed = next((d["at"] for d in reversed(dates) if d["status"] == "ordered"), None)
     return {"id": o["id"], "number": o.get("number") or None, "production": {"id": f"{die}/{config}", "die": die, "config": config}, "status": o["status"],
             "supplier_company_id": (o.get("supplier") or {}).get("id"), "first_placed_at": dates[0]["at"] if dates else None, "status_dates": dates,
             "list": o.get("list") or "parts", "revision": _revision_at(revisions, str(placed or "")), "motors": o.get("motors"),
+            "seller_order_no": seller.get("number") or None, "seller_order_date": seller.get("on") or None,
             "currency": currencies.pop() if len(currencies) == 1 else None, "lines": lines}
 
 

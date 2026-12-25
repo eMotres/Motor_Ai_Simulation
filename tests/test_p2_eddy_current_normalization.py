@@ -28,7 +28,10 @@ class LinearField:
     def asmK(self, _nu):
         return csr_matrix([[10.0]])
 
-    def solve_ff(self, matrix, rhs):
+    def solve_ff(self, matrix, rhs, spd=False):
+        # P2Nonlinear's interface since 2938a8088: spd=True sends the matrix to the Cholesky, so it has to be one
+        if spd:
+            np.linalg.cholesky(matrix.toarray())
         return np.linalg.solve(matrix.toarray(), rhs)
 
     def pad2(self, projection, _free, x):

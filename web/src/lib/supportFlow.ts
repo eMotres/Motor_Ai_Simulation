@@ -31,7 +31,12 @@ export interface OperationLine {
 }
 /** One position of a draft that is changed: `was` = the quantity before. */
 export interface OperationChange extends OperationLine { change: 'same' | 'changed' | 'added' | 'removed'; was?: number }
-export interface OperationGroup { reason: string; list: string; number?: string; rows: Array<{ part_id: string; name: TwoNames; shop_qty?: number; shop_orders?: string[]; marked_on?: string }> }
+/** One part of an answer about the BOM; `qty` = ordered, `came` = received, `coming` = ordered and not here yet, `late` = the expected day has passed. */
+export interface OperationRow {
+  part_id: string; name: TwoNames; shop_qty?: number; shop_orders?: string[]; marked_on?: string; ordered_on?: string;
+  need?: number; qty?: number; came?: number; coming?: number; expected?: string; late?: boolean; stock?: number;
+}
+export interface OperationGroup { reason: string; list: string; number?: string; order_id?: string; supplier?: string; rows: OperationRow[] }
 export interface OperationLeft { reason: string; name?: TwoNames; word?: string; number?: string; list?: string }
 export interface OperationOption { label?: TwoNames; note?: string; count?: number; all?: number; die?: string; config?: string; input: OperationInput }
 /** A file that is not in the proposed set of a board: `add` = the same operation with this file in it. */
@@ -48,6 +53,7 @@ export type Operation = { name: string; die?: string; config?: string } & (
       supplier: { id: string | null; name: string; why: string; asked?: string }; supplier_was: string; lines: OperationChange[]; same: number; left_out: OperationLeft[];
       stock_read: boolean; expires_at: number }
   | { kind: 'parts'; about: string; die: string; config: string; title: TwoNames; categories: TwoNames[]; total: number; groups: OperationGroup[];
+      /** the assembly: for how many motors, how many parts are here in full, the planned start */ motors?: number; motors_from?: string; here?: number; starts_on?: string;
       offer: { name: string; input: OperationInput } | null }
   | { kind: 'board_set'; /** "" = nothing to save, `blocked` says why */ id: string; die: string; config: string; title: TwoNames; part: { id: string; name: TwoNames }; revision_was: string;
       set: BoardSet | null; blocked: string; files_out: OperationFileOut[]; leave: Record<string, OperationInput | null>; unchanged: Record<string, OperationInput | null>; assembly: OperationInput }

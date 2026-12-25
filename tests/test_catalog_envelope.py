@@ -69,8 +69,31 @@ def _repo_library(monkeypatch):
 # Bearings + lubricants
 # ---------------------------------------------------------------------------
 
+#: Added to the bearing library ON PURPOSE since the snapshot.  Everything else on the old cards is still bit-identical,
+#: and an addition that is not named here fails.
+CARDS_ADDED = {"61810-2Z", "61814-2RZ", "6209-2Z", "6814ZZ"}
+_618 = {"friction.R2": 1.7, "friction.S2": 0.78}                          # 97beea91f, SKF table 2a (axial load)
+FIELDS_ADDED = {
+    "6010-2RZ/HC5C3": {"friction.R2": 1.7, "friction.S2": 14.6},
+    "618/8-2Z": {**_618, "n_balls": 10, "ball_d": 2.0},                   # the balls: 282c4fa5f, solved bearing nodes
+    "61811-2RS1": _618, "61814-2RS1": _618, "W 638/2-2Z": _618,
+    "61811-2Z": {**_618, "n_balls": 22, "ball_d": 4.762},
+}
+
+
+def _without_additions(name: str, card: dict) -> dict:
+    """``card`` (a _frozen dataclass or a raw body) as it was before the additions; each addition is checked and taken off."""
+    out = {k: (dict(v) if isinstance(v, dict) else v) for k, v in card.items()}
+    for key, want in FIELDS_ADDED.get(name, {}).items():
+        block, _, leaf = key.rpartition(".")
+        assert float((out[block] if block else out).pop(leaf)) == want, (name, key)
+    for key in ("n_balls", "ball_d"):                                     # empty on a card that does not state them
+        assert out.pop(key, None) is None, (name, key)
+    return out
+
+
 def test_the_same_cards_exist_as_before():
-    assert sorted(brg.list_bearings()) == sorted(B_GOLD["bearings"])
+    assert set(brg.list_bearings()) == set(B_GOLD["bearings"]) | CARDS_ADDED
     assert sorted(brg.list_lubricants()) == sorted(B_GOLD["lubricants"])
 
 
@@ -80,10 +103,11 @@ def test_bearing_old_loader_and_adapter_bit_identical(name):
     env = cb.bearing_envelope(name)
     new = cb.to_bearing_card(env)
     assert new == old                                   # dataclass equality
-    assert _frozen(old) == B_GOLD["bearings"][name]     # == before the envelope
-    assert _frozen(new) == B_GOLD["bearings"][name]
+    # == before the envelope
+    assert _without_additions(name, _frozen(old)) == B_GOLD["bearings"][name]
+    assert _without_additions(name, _frozen(new)) == B_GOLD["bearings"][name]
     # and the body is byte-for-byte the pre-envelope entry (no other key moved)
-    h = hashlib.sha256(_canon(env["body"]).encode()).hexdigest()
+    h = hashlib.sha256(_canon(_without_additions(name, env["body"])).encode()).hexdigest()
     assert h == B_GOLD["raw_sha256"]["bearings/" + name]
 
 
@@ -128,7 +152,10 @@ def test_every_bearing_envelope_is_well_formed(kind):
     for env in envs:
         assert validate_envelope(env) == [], env["id"]
         assert env["sources"], env["id"]
-        assert env["revision"].get("n") == 1
+        # the first revision, or a later one that says what was changed
+        n = env["revision"].get("n")
+        assert isinstance(n, int) and n >= 1, env["id"]
+        assert n == 1 or env["revision"].get("why"), env["id"]
 
 
 def test_61811_2rs1_is_the_validated_card_and_its_figure_stays_pinned():

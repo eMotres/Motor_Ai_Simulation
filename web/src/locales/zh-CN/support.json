@@ -189,7 +189,7 @@
     "refused": {
       "no_right": "您的账户在此生产项目中不能执行此操作。生产项目的所有者或有订单权限的人可以执行。",
       "no_production": "没有您的账户可以执行此操作的生产项目。",
-      "unknown_operation": "助手目前还不能执行此操作。它可以准备或修改订单草稿、打开已有订单、填写商店订单号、登记和核对电路板的文件集，以及显示尚未订货、缺少图纸或供应商的零件。",
+      "unknown_operation": "助手目前还不能执行此操作。它可以准备或修改订单草稿、打开已有订单、填写商店订单号、登记和核对电路板的文件集，以及显示尚未订货、尚未收到、装配还缺、缺少图纸、供应商或价格的零件。",
       "bad_number": "“{value}”不能作为{field}。",
       "all_ordered": "BOM 中的所有零件都已在订单中。",
       "not_in_bom": "此生产项目的 BOM 中没有找到：{words}",
@@ -247,10 +247,28 @@
       "gaps": "缺少图纸或供应商",
       "drawing": "缺少图纸",
       "supplier": "缺少供应商",
+      "price": "缺少价格",
+      "several": "BOM 中的缺项",
+      "awaited": "已订货，尚未收到",
+      "missing": "装配还缺什么",
+      "startsOn": "计划装配开始",
+      "here": "已全部收到的零件",
       "nothing": "没有找到。已检查零件：{n}",
+      "nothingAwaited": "没有在途货物。已检查的订货项：{n}",
+      "allHere": "零件已全部到齐。",
       "tooling": "工装清单",
       "showAll": "显示全部",
       "offer": "准备订单草稿",
+      "note": {
+        "need": "需要：{n}",
+        "qty": "已订：{n}",
+        "came": "已收：{n}",
+        "coming": "在途：{n}",
+        "stock": "库存：{n}",
+        "orderedOn": "{date} 下单",
+        "expected": "预计 {date} 到货",
+        "late": "预计 {date} 到货，已逾期"
+      },
       "reason": {
         "free": "不在任何订单中",
         "in_draft": "在草稿 {number} 中，尚未下单",
@@ -258,7 +276,15 @@
         "marked": "此处没有订单，但计划表中已标记为已订货",
         "no_drawing": "没有图纸",
         "no_drawing_bought": "没有图纸的外购件",
-        "no_supplier": "没有供应商"
+        "no_supplier": "没有供应商",
+        "no_price": "BOM 中没有价格",
+        "no_price_ordered": "已订货，BOM 中没有价格",
+        "awaited": "订单 {number}",
+        "awaited_shop": "商店订单 {number}",
+        "awaited_partly": "商店订单 {number}，已到一部分",
+        "awaited_marked": "此处没有订单，但计划表中已标记为已订货",
+        "short": "订货数量不足",
+        "coming": "已订货，尚未到货"
       }
     },
     "board": {

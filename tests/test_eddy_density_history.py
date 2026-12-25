@@ -15,7 +15,7 @@ def density_history_block():
     tree = ast.parse(source.read_text(encoding="utf-8"))
     transient = next(node for node in tree.body
                      if isinstance(node, ast.FunctionDef)
-                     and node.name == "fem_transient_sliding_band")
+                     and node.name == "_fem_transient_sliding_band_once")
     blocks = [node for node in ast.walk(transient)
               if isinstance(node, ast.If) and any(
                   isinstance(child, ast.Call)

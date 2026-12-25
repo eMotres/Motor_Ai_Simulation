@@ -198,9 +198,12 @@ def test_half_period_is_taken_only_at_round_off(tdm, monkeypatch):
 def test_a_forced_half_period_is_validated_on_both_halves(monkeypatch, tdm):
     """Finding 2, both halves: with the round-off rule bypassed (test hook
     only) the half period is taken; the closure march covers the WHOLE period
-    and rejects it on the SECOND half (measured: shaft state 8 %, ripple
-    0.13 pp, magnet loss 0.16 % off; the first half closes to 1e-5); the one
-    retry takes the full period with the strict stop and is accepted."""
+    and rejects it on the SECOND half: the shaft's state is 8 % off there,
+    while the first half closes to 1e-5; the one retry takes the full period
+    with the strict stop and is accepted.  (The torque, ripple and losses of
+    the second half were off too when this was written, ripple 0.13 pp; on
+    today's mesh they agree, ripple 0.0004 pp: it is the state, and the state
+    alone, that catches a half period taken wrongly.)"""
     monkeypatch.setattr(TP, "HALF_SYMMETRY_RTOL", 1e-2)
     monkeypatch.setenv("SB_TDM_HALF", "1")
     d = _run()
@@ -214,7 +217,9 @@ def test_a_forced_half_period_is_validated_on_both_halves(monkeypatch, tdm):
     assert prev[0]["tdm"]["period"] == "half_antiperiodic" and cl["frames"] == 12
     assert set(cl["windows"]) == {"frames 0-5", "frames 6-11"}
     assert cl["windows"]["frames 0-5"]["ok"] is True          # the first half closes
-    assert cl["windows"]["frames 6-11"]["ok"] is False        # the second does not
+    assert cl["ok"] is False                                  # the second does not:
+    assert cl["state"]["worst_at"][0] in ("frame 10", "frame 11")
+    assert cl["state"]["worst"] > 100.0 * TP.CLOSURE_GATE["state_rel"]
     lv = cl["state"]["levels"]
     assert set(lv) == {"frame 5", "frame 4", "frame 11", "frame 10"}
     assert max(lv["frame 5"].values()) < TP.CLOSURE_GATE["state_rel"]
@@ -504,12 +509,18 @@ def test_demag_pre_pass_iterates_to_a_fixed_point_in_both_methods(
         assert last["torque"]["torque_method"] == d["torque_method"] == \
             "coulomb_virtual_work"
         # the image history is complete ONLY after L pre-pass periods (fourth
-        # review: no area-mean shortcut)
+        # review: no area-mean shortcut), or once it has been TRANSFERRED to
+        # every rotor image and one more period has run on it (2aeb2d2ce) —
+        # and then it says so
         for p_ in s["prepass"]:
-            assert p_["image_history"]["complete"] is (
-                p_["image_history"]["pre_pass_periods"] >= 7)
+            h = p_["image_history"]
+            by_periods = h["pre_pass_periods"] >= 7
+            by_transfer = ("transfer" in h and h["pre_pass_periods"] >= 2)
+            assert h["complete"] is (by_periods or by_transfer)
+            assert (h.get("complete_by") == "image transfer") is (
+                by_transfer and not by_periods)
         if d["demag_settled"]:
-            assert s["prepass_periods"] >= 7
+            assert s["prepass"][-1]["image_history"]["complete"] is True
         if d["demag_settled"]:
             assert d["steady_state_note"] is None
         else:
@@ -539,7 +550,17 @@ def test_the_demag_shortcut_is_adaptive_two_windows_and_not_qualified(
     """Owner 2026-10-04: the shortcut (optimizer candidates only) = two
     windows of exactly 1/6 period, the second RE-SELECTED on the updated
     orbit; Br carried to every pole image with np.minimum (never rises);
-    labelled not qualified.  Close to the full pre-pass on the fixture."""
+    labelled not qualified.  Close to the full pre-pass on the fixture.
+
+    RED since the last line is reached again (2026-12-25), and left red: the
+    mean torque of the shortcut is 0.3983 N*m against 0.3974 of the full
+    pre-pass, 0.21 % too HIGH, limit 0.20 %.  Two windows leave part of the
+    demagnetisation out and Br never rises, so the error is on the flattering
+    side.  For the optimiser, which runs its candidates this way
+    (refine_proc.py): two candidates closer than about 0.2 % in torque are
+    not ranked by such a run (measured on this one fixture), and one near its
+    demagnetisation limit looks a little better than it is.  No reported
+    number comes from it: a final point takes the full pre-pass."""
     d = _run("p2_demag_eddy", tdm_demag="shortcut")
     assert d["eddy_method"] == "tdm"
     assert d["eddy_method_note"].startswith("tdm: demag SHORTCUT")
@@ -564,7 +585,10 @@ def test_the_demag_shortcut_is_adaptive_two_windows_and_not_qualified(
     # would have marched
     gate = d["tdm"]["gate"]
     if gate["ok"] is not True:
-        assert gate["kept_because"].startswith("demag shortcut")
+        # Br still moving beyond its own limit is named before the shortcut
+        assert gate["kept_because"].startswith(
+            "demag shortcut" if s.get("moved_settled", s["settled"])
+            else "demag not settled")
     assert d["T_avg_Nm"] == pytest.approx(tdm_demag["T_avg_Nm"], rel=2e-3)
 
 

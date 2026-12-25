@@ -27,7 +27,10 @@ class ToyNonlinearField:
     def tangent2(self, A):
         return diags(2*self.alpha*A*A, format="csr")
 
-    def solve_ff(self, matrix, rhs):
+    def solve_ff(self, matrix, rhs, spd=False):
+        # P2Nonlinear's interface since 2938a8088: spd=True sends the matrix to the Cholesky, so it has to be one
+        if spd:
+            np.linalg.cholesky(matrix.toarray())
         self.solve_count += 1
         self.rhs_shapes.append(rhs.shape)
         return np.linalg.solve(matrix.toarray(), rhs)

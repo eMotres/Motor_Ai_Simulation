@@ -27,8 +27,10 @@ comm_prefs.json             communication-preference state removed; the consent
                             history (comm_prefs_history.jsonl) is pseudonymised (proof of consent kept)
 terms_acceptances.jsonl     the acceptances of the Terms of Use / Privacy Policy are pseudonymised the same way (proof kept, person not)
 project_limits.json         the admin's open-project limit override of the address removed
-projects, productions,      memberships, open invitations, client lists of dies, the approval of the 3-D downloads, a recorded NDA and held motors
-die_access.json, ...        end (``account_rights``); listed in the admin audit so that they can be given back; what the person wrote stays
+projects, productions,      memberships, open invitations, client lists of dies, the approval of the 3-D downloads, a recorded NDA, held motors and
+die_access.json, ...        own computing servers end (``account_rights``); listed in the admin audit so that they can be given back; what the person
+                            wrote stays
+assistant_history/          the help chat of the account removed
 support access requests     removed (contact data the person gave us)
 mcp_audit.jsonl             e-mail -> subject hash (security log, kept)
 auth_events.jsonl           e-mail -> subject hash, IP re-hashed (kept)
@@ -510,6 +512,15 @@ def purge(email: str, *, actor: str, reason: str = "") -> Dict[str, Any]:
             return "kept: the account moved to the other server"
         return AR.end(email, actor=actor, reason="account_deleted", subject=subj)
 
+    def _help_chat():
+        from motor_ai_sim.development import spec_assistant_history as H
+        if reason == "region_migrated":
+            return "kept: the other server has no copy of it"
+        path = H._general_path(email)
+        had = path.is_file()
+        path.unlink(missing_ok=True)
+        return int(had)
+
     def _project_limit():
         from motor_ai_sim.development import project_limits as PL
         return PL.clear(email)
@@ -517,7 +528,7 @@ def purge(email: str, *, actor: str, reason: str = "") -> Dict[str, Any]:
     for name, fn in (("deletion_request", _request), ("sessions", _sessions), ("agent_keys", _agent_keys),
                      ("oauth", _oauth), ("applications", _applications), ("rights", _rights), ("newsletter", _newsletter),
                      ("comm_prefs", _comm_prefs), ("terms_acceptances", _terms_acceptances),
-                     ("project_limit", _project_limit),
+                     ("project_limit", _project_limit), ("help_chat", _help_chat),
                      ("support_requests", _support), ("mcp_audit", _mcp_audit),
                      ("auth_events", _auth_events), ("usage", _usage),
                      ("admin_audit", _admin_audit), ("workspace", _workspace),
@@ -568,18 +579,31 @@ def deletions(register: Optional[Path] = None) -> set:
     return {subj for subj, r in last.items() if r.get("reason") != "region_migrated"}
 
 
+def _opened_after(rec: Any, deleted_at: Any) -> bool:
+    """Is this the account a person opened again AFTER the deletion?  ``created`` is this server's local time to the second;
+    in doubt the answer is no and the deletion holds."""
+    try:
+        return time.mktime(time.strptime(str(rec["created"]), "%Y-%m-%dT%H:%M:%S")) > float(deleted_at)
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return False
+
+
 def reapply_deletions(register: Optional[Path] = None) -> Dict[str, Any]:
     """After a backup restore: purge every account / workspace that the
-    register says was deleted.  Idempotent."""
+    register says was deleted.  Idempotent.  An account that was opened under
+    the same address after the deletion is another account and stays, with its workspace."""
     from motor_ai_sim import users as U
     from motor_ai_sim import workspace as W
     reg = deleted_subjects(register)
-    subjects, gone = {r["subject"] for r in reg}, deletions(register)
+    subjects, gone = {r["subject"]: r for r in reg}, deletions(register)          # the last entry of each
     ws_ids = {r.get("ws_id") for r in reg if r.get("ws_id")}
-    purged = 0
-    for email in list(U._load_soft().keys()):
+    purged = kept = 0
+    for email, rec in list(U._load_soft().items()):
         subj = subject_hash(email)
-        if subj in subjects:                                # an account that moved stays a moved one: it keeps its memberships
+        if subj in subjects and _opened_after(rec, subjects[subj].get("deleted_at")):
+            ws_ids.discard(W.workspace_id(email))
+            kept += 1
+        elif subj in subjects:                                # an account that moved stays a moved one: it keeps its memberships
             purge(email, actor="restore-replay", reason="reapply_deletions" if subj in gone else "region_migrated")
             purged += 1
     orphans = 0
@@ -604,7 +628,7 @@ def reapply_deletions(register: Optional[Path] = None) -> Dict[str, Any]:
             except RuntimeError as e:
                 log.error("reapply: %s: %s", subj, e)
                 failed += 1
-    return {"register_entries": len(reg), "accounts_purged": purged,
+    return {"register_entries": len(reg), "accounts_purged": purged, "accounts_opened_again": kept,
             "orphan_dirs_removed": orphans, "rights_ended": ended, "rights_failed": failed}
 
 

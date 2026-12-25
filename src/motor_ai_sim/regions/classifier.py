@@ -14,7 +14,7 @@ THE RULE (owner 2026-11-08: the Americas on the US server, everyone else on the 
 3. no country anywhere -> the sign-up IP country, ONLY if the account record carries one (``signup_country``).  The app
    records the sign-up IP but no country today and this module adds no GeoIP database: stage 4 (edge routing) adds the
    country as a header set by the host nginx geo map, then new accounts carry it;
-4. nothing -> ``eu``.
+4. nothing -> the server the person signed up on (``store.signup_fields``), else ``eu``.
 
 The report is a DRY RUN unless ``apply`` is asked for; ``apply`` writes only accounts whose proposal differs from what
 is stored, never an admin's choice, and moves no data.
@@ -122,6 +122,8 @@ def propose(email: str, rec: Optional[dict] = None) -> Dict[str, Any]:
             proposed = region_for_country(cc)
             return {**out, "proposed": proposed, "reason": code, "country": cc,
                     "change": proposed != current or source == "default"}
+    if source == "signup":
+        return {**out, "proposed": current, "reason": "signup_server", "country": "", "change": False}
     return {**out, "proposed": RC.DEFAULT_REGION, "reason": "no_country", "country": "",
             "change": current != RC.DEFAULT_REGION}
 

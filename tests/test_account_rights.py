@@ -1,5 +1,6 @@
 """An account that ends takes along what its ADDRESS was given in other stores (``account_rights``): projects, productions, dies, the approval of the 3-D
-downloads, a recorded NDA, held motors.  A new account under the same address starts with nothing; the audit lists what ended; what was written stays.
+downloads, a recorded NDA, held motors, own computing servers.  A new account under the same address starts with nothing; the audit lists what ended; what was
+written stays.
 
 Made-up people and stores in a temporary folder.  Nothing is mailed, nothing is computed.
 """
@@ -197,6 +198,34 @@ def test_the_administrators_audit_lists_everything_that_ended(world):
     assert client.get("/api/account/admin_access", headers=sign_up_again()).json()["entries"] == []
 
 
+def test_the_own_computing_servers_and_the_help_chat_end_with_the_account(world):
+    from motor_ai_sim import compute_nodes as CN
+    from motor_ai_sim.development import spec_assistant_history as H
+    nid, token = CN.create_node(ANNA, "workshop")
+    _, bens = CN.create_node(BEN, "bens")
+    CN.set_pref(ANNA, CN.PREF_OWN_ONLY)
+    works = world["tmp"] / "works" / "anna"
+    waits, away = (CN.submit(ANNA, "ws", str(works), "selftest.cpu", {"n": 10})["run_id"] for _ in range(2))
+    assert CN.lease_to_region(away, "region:us")
+    H.append_general(ANNA, [{"role": "user", "text": "which bearing fits"}])
+    H.append_general(BEN, [{"role": "user", "text": "which wire fits"}])
+
+    def asks(tok):
+        return client.post("/api/nodes/jobs/lease", json={"version": CN.platform_version()}, headers={"Authorization": "Bearer " + tok})
+    assert delete(world)["ok"] is True
+    assert (asks(token).status_code, asks(bens).status_code) == (401, 200)
+    again = sign_up_again()
+    mine = client.get("/api/nodes", headers=again).json()
+    assert (mine["nodes"], mine["pref"]) == ([], CN.DEFAULT_PREF)
+    _, fresh = CN.create_node(ANNA, "another")
+    assert asks(fresh).json()["job"] is None and CN.get_job(waits)["state"] == CN.CANCELLED           # what waited goes to nobody
+    assert CN.finish_region(away, True, result={"torque": 1})["state"] == CN.CANCELLED and not works.exists()    # what comes back is not filed
+    assert H.load_general(ANNA) == [] and [m["text"] for m in H.load_general(BEN)] == ["which wire fits"]
+    lines = [line for r in AA.read(50, action="user.rights_end") for line in r["details"]["rights"]]
+    assert sorted(lines) == sorted(["account: role user", f"own computing server: workshop ({nid})", "computations go to: own_only",
+                                    f"computation on the way to a server: selftest.cpu ({waits})", f"computation on the way to a server: selftest.cpu ({away})"])
+
+
 def test_a_long_list_is_written_in_full(world):
     for n in range(45):
         project("p%02d" % n, [member(BEN, "owner"), member(ANNA, "customer")])
@@ -293,7 +322,7 @@ def test_memberships_that_come_back_with_a_backup_end_again(world):
 
 
 def test_the_count_of_rights_without_an_account_changes_nothing(world, capsys):
-    from motor_ai_sim import account_rights as AR
+    from motor_ai_sim import account_rights as AR, compute_nodes as CN
     left, back, moved, unknown = "left@example.test", "back@example.test", "moved@example.test", "unknown@example.test"
     for email, reason in ((left, "admin"), (back, "self_request_due"), (moved, "admin"), (moved, "region_migrated")):
         AL._append_register(AL.subject_hash(email), "ws", actor="admin", reason=reason)
@@ -301,14 +330,17 @@ def test_the_count_of_rights_without_an_account_changes_nothing(world, capsys):
     project("alpha", [member(BEN, "owner")] + [member(e, "customer") for e in (left, back, moved)], invites=[member(unknown, "customer")])
     production([member(left, "oem"), member(BEN, "engineer")])
     motor_access.set_die_access(DIE, visibility="selected", clients=[left, BEN])
+    server = CN.create_node(left, "workshop")[0]
+    CN.create_node(BEN, "bens")
     files = {p: p.read_bytes() for p in world["tmp"].rglob("*") if p.is_file() and not p.name.endswith(".lock")}
     out = AR.leftovers()
-    assert out["deleted"] == {"addresses": 1, "projects": 1, "productions": 1, "dies": 1}
+    assert out["deleted"] == {"addresses": 1, "projects": 1, "productions": 1, "dies": 1, "nodes": 1}
     assert out["signed_up_again"] == {"addresses": 1, "projects": 1}
     assert out["no_account"] == {"addresses": 2, "projects": 2}                                 # an open invitation; an account that moved away
     assert out["deletions_on_the_register"] == 2 and out["stores_not_read"] == {}
     assert "@" not in json.dumps(out)
-    assert AR.leftovers(names=True)["deleted"]["names"] == {left: ["project alpha: customer", f"production {DIE} / {CFG}: oem", f"die {DIE}: selected client"]}
+    assert AR.leftovers(names=True)["deleted"]["names"] == {left: ["project alpha: customer", f"production {DIE} / {CFG}: oem", f"die {DIE}: selected client",
+                                                                 f"own computing server: workshop ({server})"]}
     assert AL._main(["leftovers"]) == 0 and json.loads(capsys.readouterr().out) == out
     assert {p: p.read_bytes() for p in files} == files
     assert {p for p in world["tmp"].rglob("*") if p.is_file() and not p.name.endswith(".lock")} == set(files)

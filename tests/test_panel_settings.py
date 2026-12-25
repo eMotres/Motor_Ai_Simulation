@@ -41,7 +41,11 @@ def test_round_trip_keeps_the_panel_s_own_shapes(client):
     assert r.status_code == 200, r.text
     assert r.json()["updated_at"]
     back = client.get("/api/panel_settings/thermal").json()
-    assert back["settings"] == body["settings"]          # strings stay strings, objects objects
+    kept = {k: v for k, v in back["settings"].items() if k in body["settings"]}
+    assert kept == body["settings"]                      # strings stay strings, objects objects
+    # cooling fields nobody typed come back filled with the meaning the solver gives them (989c7c4c7)
+    from motor_ai_sim.thermal_settings import solver_effective_cooling
+    assert back["settings"] == solver_effective_cooling(body["settings"])
     # panels do not leak into one another
     assert client.get("/api/panel_settings/mechanical").json()["settings"] == {}
 

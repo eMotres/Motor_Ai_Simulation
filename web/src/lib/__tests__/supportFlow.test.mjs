@@ -213,6 +213,13 @@ t('the cards of a circuit board and of a shop number: place, part or order, and 
   for (const bad of [{ ...set, id: undefined }, { ...set, part: null }, { ...set, files_out: undefined }, { ...check, newer: null }, { ...check, die: 1 }, { ...shop, shop: undefined }, { ...shop, id: undefined }]) assert.equal(F.normalizeOperation(bad), null);
 });
 
+t('an answer about the BOM: its groups are a list, the numbers of the assembly stay as they came', () => {
+  const card = { name: 'bom.missing', kind: 'parts', about: 'missing', die: 'Demo die', config: 'M1', categories: [], total: 6, here: 2, motors: 2, motors_from: 'person', starts_on: '', offer: null,
+    groups: [{ reason: 'coming', list: '', rows: [{ part_id: 'pt_1', name: { en: 'Shaft', zh: '' }, need: 4, came: 1, coming: 3, expected: '2026-12-30' }] }] };
+  assert.deepEqual(F.normalizeOperation(card), card);
+  for (const bad of [{ ...card, groups: undefined }, { ...card, config: undefined }]) assert.equal(F.normalizeOperation(bad), null);
+});
+
 t('the content of a card never goes back to the model', () => {
   let s = F.addUserMessage(F.initialFlow(), 'order CNC');
   s = F.receiveReply(s, F.chatReplyFrom(200, { reply: 'Below.', operation: OP }));

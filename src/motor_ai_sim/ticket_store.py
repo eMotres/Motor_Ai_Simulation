@@ -138,8 +138,14 @@ def list_all(detail: bool = False) -> list[dict]:
 
 
 def list_for(email: str) -> list[dict]:
+    """The tickets of an account.  Older ones were filed by an account that had this address before it."""
+    from motor_ai_sim import users
     email = (email or "").strip().lower()
-    return [r for r in _all() if r.get("uid") == email]
+    try:
+        since = time.mktime(time.strptime(str((users.get_user(email) or {}).get("created")), "%Y-%m-%dT%H:%M:%S")) * 1000.0
+    except (ValueError, OverflowError):
+        since = 0.0                                          # a record without its date: an old account
+    return [r for r in _all() if r.get("uid") == email and float(r.get("createdAt") or 0) >= since]
 
 
 def set_status(ticket_id: str, status: str) -> Optional[dict]:

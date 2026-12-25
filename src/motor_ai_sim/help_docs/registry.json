@@ -248,7 +248,8 @@
     "min_role": "engineer",
     "subs": [],
     "docs": [
-      "development"
+      "development",
+      "development.staff"
     ],
     "keys": {}
   },

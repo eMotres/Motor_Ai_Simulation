@@ -23,6 +23,7 @@ def chat(env, monkeypatch):  # noqa: F811
     """``chat(words, reply=…)``: the model answers ``reply``; what it was sent stands in ``chat.sent``."""
     sent = []
     monkeypatch.setattr(support, "_effective", lambda: {"provider": "test"})
+    support.reset_limits()                                        # the daily limit of a visitor counts over all test files of one process
 
     def ask(words, reply, who="engineer", place=PLACE, sid="tab1", lang="en"):
         def model(messages, system, web_search=0):

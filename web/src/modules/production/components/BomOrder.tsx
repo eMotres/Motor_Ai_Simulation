@@ -11,7 +11,9 @@ import { todayLocal } from '../../../lib/today';
 import { productionApi } from '../api';
 import { totalOf } from '../orderEdit';
 import { orderReason, preselectSupplier } from '../orderReadiness';
-import type { BomRow, OrderSummary, Part, ProdCtx, SupplierForm, SupplierRec } from '../types';
+import { boardQuestions } from '../boardSets';
+import type { BoardAnswer, BoardQuestion, BomRow, OrderSummary, Part, ProdCtx, SupplierForm, SupplierRec } from '../types';
+import BoardOrderDialog from './BoardOrderDialog';
 import OrderPlaceDialog from './OrderPlaceDialog';
 
 export const defaultQty = (row: BomRow, orderQuantity: number, tooling: boolean): number =>
@@ -57,10 +59,11 @@ const BomOrder: React.FC<{ ctx: ProdCtx; parts: Part[]; rows: BomRow[]; picked: 
       sparesOk: lines.every((r) => Number.isInteger(sparesOf(r)) && sparesOf(r) >= 0) });
     const valid = reason === null;
     const fail = (e: unknown) => setErr(t('failed', { reason: e instanceof Error ? e.message : String(e) }));
-    const make = async () => {
+    const [boards, setBoards] = useState<{ questions: BoardQuestion[]; given: Record<string, BoardAnswer> } | null>(null);   // circuit boards: the variant and the warnings are answered before the order is made
+    const make = async (given?: Record<string, BoardAnswer>) => {
       setBusy(true); setErr(null);
-      try { const created = await productionApi.makeOrder(ctx.die, ctx.config, supplier, lines.map((r) => ({ part_id: r.part_id, spares: sparesOf(r), ...(qty[r.part_id] !== undefined && Number(qty[r.part_id]) !== computed(r) ? { qty: Number(qty[r.part_id]) } : {}) })), ctx.list, tooling ? undefined : Number(motors)); setMade(created); onDone(); onCreated?.(created.id); }       // the Orders tab count is read again
-      catch (e) { fail(e); } finally { setBusy(false); }
+      try { const created = await productionApi.makeOrder(ctx.die, ctx.config, supplier, lines.map((r) => ({ part_id: r.part_id, spares: sparesOf(r), ...(qty[r.part_id] !== undefined && Number(qty[r.part_id]) !== computed(r) ? { qty: Number(qty[r.part_id]) } : {}) })), ctx.list, tooling ? undefined : Number(motors), given); setBoards(null); setMade(created); onDone(); onCreated?.(created.id); }       // the Orders tab count is read again
+      catch (e) { const questions = boardQuestions(e); setBoards(questions && { questions, given: given ?? {} }); if (!questions) fail(e); } finally { setBusy(false); }
     };
     const run = (fn: () => Promise<unknown>) => { setErr(null); void fn().catch(fail); };
     return (
@@ -89,6 +92,7 @@ const BomOrder: React.FC<{ ctx: ProdCtx; parts: Part[]; rows: BomRow[]; picked: 
           {!made && <Button size="small" sx={{ textTransform: 'none', color: 'var(--text-3)', ml: 'auto' }} data-testid="order-clear" onClick={onClear}>{t('order.clear')}</Button>}
         </Box>
         {err && <Alert severity="error" sx={{ fontSize: 12.5 }}>{err}</Alert>}
+        {boards && <BoardOrderDialog ctx={ctx} questions={boards.questions} lang={lang} busy={busy} onClose={() => setBoards(null)} onAnswer={(answer) => void make({ ...boards.given, ...answer })} />}
         <Dialog open={adding} onClose={busy ? undefined : () => setAdding(false)} maxWidth="xs" fullWidth>
           <DialogTitle sx={{ fontSize: 15 }}>{t('order.addSupplier')}</DialogTitle>
           <DialogContent sx={{ display: 'flex', flexDirection: 'column', gap: 1.25, pt: 1 }}>

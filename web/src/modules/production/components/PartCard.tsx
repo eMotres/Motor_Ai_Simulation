@@ -25,6 +25,7 @@ import PartName from './PartName';
 import { downloadFile, fileObjectUrl, openFileInNewWindow, ProductionApiError, productionApi } from '../api';
 import OrderPriceLink from './OrderPriceLink';
 import { DocPreview } from './FilePreview';
+import BoardSet from './BoardSet';
 import PartStepView from './PartStepView';
 import { CategoryField } from './BomCategories';
 import { canEditPrices, canEditProcurement, currentPartStepId, fileKindLabelKey, currentPdfDrawings, partFileWarnings, partOrderQty, quantityPatch, viewFileTitle, DEFAULT_CURRENCY, displayText, formatMoney, formatReceiptTime, getStatusColor, isServicePart, kindLabelKey, makeBilingual, partFamilies } from '../helpers';
@@ -553,6 +554,10 @@ export const PartDetailPanel: React.FC<PartDetailPanelProps> = ({
           </Button>
         )}
       </Box>
+
+      {ctx.canEdit && (part.category === 'board' || categories?.parts[part.id]?.effective === 'board') && (
+        <PartSection title={t('boards.title')} summary="" testId="part-board"><BoardSet ctx={ctx} partId={part.id} /></PartSection>
+      )}
 
       {/* Linked Documents */}
       {linkedDocs.length > 0 && (

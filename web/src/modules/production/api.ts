@@ -5,7 +5,7 @@ import { xhrPost, type XhrUploadOptions } from '../../lib/uploadXhr';
 import { errorInfo, productionDocumentsZipPath, supersededPrompt, productionProcessDocumentFilename, productionProcessDocumentPath, productionZipFilename, safeFileName, unwrapList } from './helpers';
 import type { RescaledLine } from './costRescale';
 import type {
-  AssemblyProcessView, AssemblyStep, AssemblyTree, Bilingual, BomImportPlan, BomRow, CostsData, CostRowSave, CertStatus, DocumentRec, ExtraCost, Member, MemberRole, Part, PartFiles, ProcessSection, Production, Proposal, Revision, RevisionPreview, SupersedePair,
+  AssemblyProcessView, AssemblyStep, BoardAnswer, BoardInfo, AssemblyTree, Bilingual, BomImportPlan, BomRow, CostsData, CostRowSave, CertStatus, DocumentRec, ExtraCost, Member, MemberRole, Part, PartFiles, ProcessSection, Production, Proposal, Revision, RevisionPreview, SupersedePair,
   ProductionAccess, CategoriesData, NestingSettings, OrderDetail, OrderSummary, SupplierForm, SupplierRec, InvoiceEdit, InvoiceAssistReport, InvoiceUndoResult, InvoiceProposal, InvoiceProposalSummary, Thread, TranslationRef, Lang, ProcurementData, ProcurementLine, ScheduleData, ScheduleBaseline, TimelineData, OrderSendPreview, OrderSendRecord, OrderPlacePreview, OrderPlaceResult, ScopePreview, MyQuotes, MyQuote, SupplierOrder, QuoteImport, OrderQuotations, QuoteValues, OurQuotes, MyPartsProduction,
   OrderLineFiles, PublicApproval, PublicMark, PublicReview } from './types';
 
@@ -14,10 +14,13 @@ const API = (import.meta.env.VITE_API_URL ?? 'http://localhost:8001') as string;
 export class ProductionApiError extends Error {
   status: number;
   code: string | null;
-  constructor(status: number, code: string | null, message: string) {
+  /** the whole ``detail`` of the answer (the open questions of a refused order) */
+  detail: unknown;
+  constructor(status: number, code: string | null, message: string, detail: unknown = null) {
     super(message);
     this.status = status;
     this.code = code;
+    this.detail = detail;
   }
   /** 403 {code: "nda_required"}: the NDA gate of the 3-D model applies. */
   get ndaRequired(): boolean { return this.status === 403 && this.code === 'nda_required'; }
@@ -40,7 +43,7 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   const j = await r.json().catch(() => null);
   if (!r.ok) {
     const e = errorInfo(r.status, j);
-    throw new ProductionApiError(r.status, e.code, e.message);
+    throw new ProductionApiError(r.status, e.code, e.message, (j as { detail?: unknown } | null)?.detail ?? null);
   }
   return j as T;
 }
@@ -352,8 +355,11 @@ export const productionApi = {
   addSupplier: (die: string, config: string, form: SupplierForm) =>
     call<{ supplier: { id: string; name: string; roles: string[] }; created: boolean }>('POST', `${base(die, config)}/order/suppliers`, form),
   removeSupplier: async (die: string, config: string, id: string) => (await call<{ suppliers: SupplierRec[] }>('DELETE', `${base(die, config)}/order/suppliers/${enc(id)}`)).suppliers,
-  makeOrder: (die: string, config: string, supplierId: string, items: Array<{ part_id: string; qty?: number; spares?: number }>, list?: 'tooling', motors?: number) =>
-    call<{ order: { id: string } } & OrderSummary>('POST', `${base(die, config)}/order${lq(list)}`, { supplier_id: supplierId, items, ...(motors ? { motors } : {}) }),
+  makeOrder: (die: string, config: string, supplierId: string, items: Array<{ part_id: string; qty?: number; spares?: number }>, list?: 'tooling', motors?: number, boards?: Record<string, BoardAnswer>) =>
+    call<{ order: { id: string } } & OrderSummary>('POST', `${base(die, config)}/order${lq(list)}`, { supplier_id: supplierId, items, ...(motors ? { motors } : {}), ...(boards ? { boards } : {}) }),
+  board: (die: string, config: string, partId: string) => call<BoardInfo>('GET', `${base(die, config)}/boards/${enc(partId)}`),
+  recordBoardSet: (die: string, config: string, partId: string, body: { revision: string; assembly: boolean; files: Array<{ file_id: string; role: string; variants: string[]; unchanged: boolean }> }) =>
+    call<BoardInfo & { set_id: string }>('POST', `${base(die, config)}/boards/${enc(partId)}/sets`, body),
   setMemberRights: (die: string, config: string, email: string, rights: string[]) =>
     call<{ email: string; rights: string[] }>('PUT', `${base(die, config)}/members/${enc(email)}/rights`, { rights }),
   setOrderRightsMode: (die: string, config: string, mode: 'legacy' | 'explicit') =>
@@ -383,7 +389,7 @@ export const productionApi = {
     call<{ order: OrderSummary }>('POST', `${base(die, config)}/orders/${enc(id)}/placed`, orderedOn ? { ordered_on: orderedOn } : {}),
   revertOrder: (die: string, config: string, id: string, reason: string) => call<OrderDetail>('POST', `${base(die, config)}/orders/${enc(id)}/revert`, { reason }),
   order: (die: string, config: string, id: string) => call<OrderDetail>('GET', `${base(die, config)}/orders/${enc(id)}`),
-  editOrder: (die: string, config: string, id: string, patch: { items?: Array<{ part_id: string; qty?: number; spares?: number }>; quantities?: Record<string, number>; motors?: number; supplier_id?: string; notes?: string; supplier_note?: string; version?: string }) =>
+  editOrder: (die: string, config: string, id: string, patch: { items?: Array<{ part_id: string; qty?: number; spares?: number }>; quantities?: Record<string, number>; motors?: number; supplier_id?: string; notes?: string; supplier_note?: string; version?: string; boards?: Record<string, BoardAnswer> }) =>
     call<OrderDetail>('PATCH', `${base(die, config)}/orders/${enc(id)}`, patch),
   deleteOrder: (die: string, config: string, id: string) => call<{ deleted: { id: string } }>('DELETE', `${base(die, config)}/orders/${enc(id)}`),
   cancelOrder: (die: string, config: string, id: string, reason: string) => call<{ order: OrderSummary }>('POST', `${base(die, config)}/orders/${enc(id)}/cancel`, { reason }),

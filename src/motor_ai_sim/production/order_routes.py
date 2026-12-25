@@ -20,7 +20,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response
 
-from motor_ai_sim.production import access, categories, models, order as O, order_flow as F, order_nesting as NS, order_place as OP, order_quotes as OQ, order_send as OS, store
+from motor_ai_sim.production import access, board_sets, categories, models, order as O, order_flow as F, order_nesting as NS, order_place as OP, order_quotes as OQ, order_send as OS, store
 from motor_ai_sim.production import routes as R
 
 router = APIRouter(prefix="/api/production", tags=["production"])
@@ -37,7 +37,7 @@ def _writer(request: Request, die: str, config: str) -> tuple[dict, dict]:
 
 
 def _fail(exc: O.OrderError):
-    return HTTPException(status_code=exc.status, detail={"code": exc.code, "message": str(exc)})
+    return HTTPException(status_code=exc.status, detail={**exc.extra, "code": exc.code, "message": str(exc)})
 
 
 @router.get("/{die}/{config}/categories")
@@ -78,7 +78,7 @@ async def create_order(user: dict, production: dict, die: str, config: str, list
     try:
         created = await run_in_threadpool(O.make_order, die, config, R._email(user), list_name, R._bom_file(list_name), body.get("supplier_id"),
                                           body.get("items"), R._list_order_qty(production, list_name), allowed, body.get("motors"), body.get("notes") or "", body.get("supplier_note") or "",
-                                          card)
+                                          card, body.get("boards"))
     except O.AlreadyMade as made:
         return made.order
     except O.OrderError as exc:
@@ -190,7 +190,7 @@ async def download_order_zip(request: Request, die: str, config: str, order_id: 
 def _line(request: Request, die: str, config: str, order_id: str, part_id: str) -> tuple[dict, dict, dict, dict, list]:
     """(user, production, order, line, files) of one line, read only (nothing of the order is written, also for a draft).  ``files`` = the
     part's CURRENT drawing (PDF) and STEP, one per kind, by the same resolver as the Parts tab (``routes._part_files``: superseded and
-    archived files left out, internal ones hidden by the caller's own rule)."""
+    archived files left out, internal ones hidden by the caller's own rule).  A circuit board: the files of the set the line was made from."""
     user, production = _editor(request, die, config)
     found = O.get_order(die, config, order_id)
     if found is None:
@@ -198,6 +198,8 @@ def _line(request: Request, die: str, config: str, order_id: str, part_id: str) 
     line = next((ln for ln in found.get("lines") or [] if str(ln.get("part_id")) == part_id), None)
     if line is None:
         raise HTTPException(status_code=404, detail="Order line not found")
+    if (line.get("board") or {}).get("set_id"):
+        return user, production, found, line, [{"file_id": f["file_id"], "name": f["name"], "kind": role} for role in board_sets.ROLES for f in (line.get("files") or {}).get(role) or []]
     per_part = {o["part_id"]: o["files"] for o in R._part_files(die, config, user, production, found.get("list") or "")}
     files, seen = [], set()
     for f in per_part.get(part_id) or []:
@@ -236,9 +238,12 @@ async def download_order_line_zip(request: Request, die: str, config: str, order
             path = store.read_uploaded_file(die, config, f["file_id"])
             if path is None:
                 continue
-            ext = __import__("pathlib").Path(f["name"]).suffix.lower() or {"pdf": ".pdf", "step": ".step"}[f["kind"]]
-            rev = line.get("revision")
-            arc = R._unique_zip_name(stem, "%s_%s%s" % (stem, label[f["kind"]] + (("_rev" + rev) if f["kind"] == "pdf" and rev else ""), ext), used)
+            if f["kind"] in label:
+                ext = __import__("pathlib").Path(f["name"]).suffix.lower() or {"pdf": ".pdf", "step": ".step"}[f["kind"]]
+                rev = line.get("revision")
+                arc = R._unique_zip_name(stem, "%s_%s%s" % (stem, label[f["kind"]] + (("_rev" + rev) if f["kind"] == "pdf" and rev else ""), ext), used)
+            else:
+                arc = R._unique_zip_name(stem, f["name"], used)
             data = path.read_bytes()
             zf.writestr(arc, data)
             read.append((f, arc, data))
@@ -322,7 +327,7 @@ async def change_order(user: dict, production: dict, die: str, config: str, orde
                                           R._list_order_qty(production, list_name), allowed, card)
     except O.AlreadyMade as made:
         return made.order
-    R._audit(R._email(user), die, config, "update", "order", order_id, {"edited": sorted(k for k in (body or {}) if k in ("items", "motors", "quantities", "supplier_id", "notes", "supplier_note")),
+    R._audit(R._email(user), die, config, "update", "order", order_id, {"edited": sorted(k for k in (body or {}) if k in ("items", "motors", "quantities", "supplier_id", "notes", "supplier_note", "boards")),
                                                                        "number": updated.get("number"), "status": updated["status"], **({"via": via} if via else {})})
     if "quantities" in (body or {}):
         R._touch(die, config)

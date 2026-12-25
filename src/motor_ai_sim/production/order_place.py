@@ -20,7 +20,7 @@ import hashlib
 import json
 from typing import Any, Dict, List, Optional
 
-from motor_ai_sim.production import models, order as O, order_send as OS, scope, store
+from motor_ai_sim.production import board_sets, models, order as O, order_send as OS, scope, store
 
 
 def _line(ln: dict) -> str:
@@ -101,6 +101,8 @@ def preview(die: str, config: str, order: dict, user: dict, production: dict) ->
         reasons.append("no_supplier")
     if is_agent(user):
         reasons.append("agent")
+    if board_sets.open_questions(die, config, order):
+        reasons.append("board")
     return {"mail": mail, "message": message, "readers": who, "readers_missing": not who, "digest": digest(order, mail, message),
             "disabled": reasons, "can_place": not reasons}
 

@@ -29,11 +29,11 @@ PDF_EXT, STEP_EXT, DXF_EXT = (".pdf",), (".step", ".stp"), (".dxf",)
 
 
 class OrderError(ValueError):
-    """A refusal with a stable ``code`` (HTTP 422 unless ``status`` says otherwise)."""
+    """A refusal with a stable ``code`` (HTTP 422 unless ``status`` says otherwise); ``extra``: what the page needs beside the sentence."""
 
-    def __init__(self, code: str, message: str, status: int = 422):
+    def __init__(self, code: str, message: str, status: int = 422, extra: Optional[dict] = None):
         super().__init__(message)
-        self.code, self.status = code, status
+        self.code, self.status, self.extra = code, status, extra or {}
 
 
 class AlreadyMade(Exception):
@@ -59,7 +59,7 @@ def version_of(order: dict) -> str:
     """The state of what a person edits on an order (positions, quantities, motors, manufacturer, notes): the page sends back the version its edit was made on,
     and the edit is refused when somebody else changed the order since.  The files of the parts are not in it: a replaced drawing does not stand in the way of an edit."""
     basis = [order.get("status"), order.get("motors"), (order.get("supplier") or {}).get("id"), order.get("notes") or "", order.get("supplier_note") or "",
-             [[ln.get("part_id"), ln.get("qty"), ln.get("spares"), bool(ln.get("qty_edited"))] for ln in order.get("lines") or []]]
+             [[ln.get("part_id"), ln.get("qty"), ln.get("spares"), bool(ln.get("qty_edited")), *([ln["board"]] if ln.get("board") else [])] for ln in order.get("lines") or []]]
     return hashlib.sha256(json.dumps(basis, ensure_ascii=False).encode("utf-8")).hexdigest()[:16]
 
 
@@ -333,12 +333,18 @@ def default_motors(order_qty: int, tooling: bool) -> int:
     return 1 if tooling else max(1, int(order_qty or 0))
 
 
-def build_lines(die: str, config: str, list_name: str, bom_file: str, items: Any, motors: int, line_motors: Optional[dict] = None) -> list[dict]:
+def build_lines(die: str, config: str, list_name: str, bom_file: str, items: Any, motors: int, line_motors: Optional[dict] = None,
+                boards: Any = None, was: Optional[list] = None) -> list[dict]:
     """The lines of an order: every line carries its production (die, config) and its own motor count, so one order can later hold lines of
     several productions (stage 2) without a migration.  ``total = motors x per motor + spares``; a total typed by hand that differs from that is
-    kept and marked ``qty_edited`` (the computed value stays beside it, never silently overwritten)."""
+    kept and marked ``qty_edited`` (the computed value stays beside it, never silently overwritten).
+    A circuit board takes the files of its recorded set (``board_sets.for_line``): ``boards`` = the person's answers ``{part_id: {"set_id", "variant",
+    "confirmed"}}``, ``was`` = the lines as they stand in the draft that is being changed."""
+    from motor_ai_sim.production import board_sets
     if not isinstance(items, list) or not items:
         raise OrderError("no_items", "Choose at least one part.")
+    if boards is not None and not isinstance(boards, dict):
+        raise OrderError("bad_form", "boards: an object with an answer per part expected.")
     if len(items) > MAX_LINES:
         raise OrderError("too_many_items", "At most %d parts in one order." % MAX_LINES)
     rows = [r for r in (store.load_file(die, config, bom_file) or {}).get("rows", []) if isinstance(r, dict)]
@@ -348,6 +354,8 @@ def build_lines(die: str, config: str, list_name: str, bom_file: str, items: Any
     docs = [d for d in (store.load_file(die, config, "documents.json") or {}).get("documents", []) if isinstance(d, dict)]
     seen: set = set()
     lines = []
+    old = {str(ln.get("part_id")): ln for ln in was or []}
+    questions: list[dict] = []
     for it in items:
         pid = str(it.get("part_id") or "") if isinstance(it, dict) else ""
         if pid not in by_row or pid not in parts:
@@ -374,27 +382,41 @@ def build_lines(die: str, config: str, list_name: str, bom_file: str, items: Any
         if total > MAX_QTY:
             raise OrderError("bad_qty", "The quantity of a part is too large.")
         info = categories.describe(part)
-        files = part_files(die, config, part, docs, info["effective"])
+        before, answer = old.get(pid), (boards or {}).get(pid)
+        mark = from_set = None
+        if before is not None and not before.get("board") and answer is None:
+            if not info["category"] and info["effective"] == categories.BOARD:                 # a line made before boards were a category stays what it was
+                info = {**info, "effective": before.get("category"), "source": before.get("category_source")}
+        else:
+            mark, from_set, question = board_sets.for_line(die, config, part, info, docs, answer, (before or {}).get("board"))
+            if question:
+                questions.append(question)
+                continue
+        files = part_files(die, config, part, docs, info["effective"]) if from_set is None else {}
         lines.append({
             "part_id": pid, "production": {"die": die, "config": config}, "position": position[pid], "name": _bilingual(part.get("name")),
             "category": info["effective"], "category_source": info["source"], "material": _bilingual(part.get("material_i18n") or part.get("material")),
             "spec": _bilingual(part.get("spec_i18n") or part.get("spec")), "coating": _bilingual(part.get("coating")),
             "magnetisation": str(part.get("magnetisation") or ""), "revision": str(part.get("revision") or ""),
             "qty_per_motor": per, **({"per_order": True} if per_order else {}), "motors": n_motors, "spares": spares, "qty_computed": computed + spares, "qty": total, "qty_edited": edited,
-            "files": {k: [{"file_id": f["file_id"], "name": f["name"], "sha256": _sha(f["path"])} for f in v] for k, v in files.items()},
+            "files": {k: [{"file_id": f["file_id"], "name": f["name"], "sha256": _sha(f["path"])} for f in v] for k, v in files.items()} if from_set is None else from_set,
+            **({"board": mark} if mark else {}),
         })
+    if questions:
+        raise board_sets.refusal(questions)
     lines.sort(key=lambda ln: ln["position"])
     return lines
 
 
 def with_current_files(die: str, config: str, lines: list[dict]) -> list[dict]:
-    """The same lines, each with the CURRENT files and revision of its part; names and quantities stay as recorded, a part that is gone keeps everything."""
+    """The same lines, each with the CURRENT files and revision of its part; names and quantities stay as recorded, a part that is gone keeps everything,
+    and a circuit board keeps the files of its set."""
     parts = {str(p.get("id")): p for p in (store.load_file(die, config, "parts.json") or {}).get("parts", []) if isinstance(p, dict)}
     docs = [d for d in (store.load_file(die, config, "documents.json") or {}).get("documents", []) if isinstance(d, dict)]
     out = []
     for ln in lines:
         part = parts.get(str(ln.get("part_id")))
-        if part is None:
+        if part is None or (ln.get("board") or {}).get("set_id"):
             out.append(ln)
             continue
         files = part_files(die, config, part, docs, categories.describe(part)["effective"])
@@ -412,7 +434,8 @@ def next_number(d: dict, year: Optional[int] = None) -> str:
 
 @one_at_a_time
 def make_order(die: str, config: str, who: str, list_name: str, bom_file: str, company_id: str, items: Any, order_qty: int,
-               allowed: Optional[list] = None, motors: Any = None, notes: str = "", supplier_note: str = "", card: Optional[dict] = None) -> dict:
+               allowed: Optional[list] = None, motors: Any = None, notes: str = "", supplier_note: str = "", card: Optional[dict] = None,
+               boards: Any = None) -> dict:
     """Validate, record the order and its PO draft; returns the stored order.  Raises ``OrderError``; a part that another order of this list still holds is
     refused with that order's number (one active order per BOM position, ``order_bom.active_orders``).  ``card`` = the confirmed card of the assistant
     ``{"id", "digest"}``: its id stays in the order, so one card makes one order (``AlreadyMade``), and only what the card showed is written."""
@@ -423,7 +446,7 @@ def make_order(die: str, config: str, who: str, list_name: str, bom_file: str, c
             raise AlreadyMade(made)
     company = chosen_supplier(company_id, allowed)              # an id outside the caller's set reads exactly like an unknown one
     n_motors = default_motors(order_qty, bool(list_name)) if motors is None else _whole(motors, 1, "The number of motors")
-    lines = build_lines(die, config, list_name, bom_file, items, n_motors)
+    lines = build_lines(die, config, list_name, bom_file, items, n_motors, boards=boards)
     if card and lines_digest(lines) != card["digest"]:
         raise OrderError("card_changed", "The BOM or the drawings changed since the assistant showed this draft. Nothing was created; ask for it again.", status=409)
     order = {"id": models._new_id("ord"), "number": "", "created_at": models._now(), "created_by": who, "list": list_name, "status": "draft",
@@ -559,6 +582,10 @@ def mark_placed(die: str, config: str, order_id: str, who: str, ordered_on: Opti
         raise OrderError("stale_preview", "The order changed since the preview; open the window again.", status=409)
     if not (order.get("supplier") or {}).get("id"):
         raise OrderError("no_supplier", "Choose the manufacturer of this order before it is marked as ordered.", status=409)
+    from motor_ai_sim.production import board_sets
+    questions = board_sets.open_questions(die, config, order)
+    if questions:
+        raise board_sets.refusal(questions)
     day = ordered_on or datetime.datetime.now(datetime.timezone.utc).date().isoformat()
     models.validate_iso_date(day, "ordered_on")
     ids = {ln["part_id"] for ln in order["lines"]}
@@ -659,6 +686,7 @@ def build_xlsx(order: dict, production_title: str = "", product_type: str = "mot
         c.font = Font(bold=True)
         c.fill = PatternFill("solid", fgColor="E5E7EB")
         c.alignment = Alignment(wrap_text=True, vertical="top")
+    from motor_ai_sim.production import board_sets
     for ln in order["lines"]:
         f = ln.get("files") or {}
         c = cat.get(ln["category"]) or cat["other"]
@@ -667,7 +695,7 @@ def build_xlsx(order: dict, production_title: str = "", product_type: str = "mot
         ws.append(["%02d" % ln["position"], _both(ln["name"]), "%s / %s" % (c["en"], c["zh"]), _both(ln["material"]), _both(ln["coating"]),
                    ln.get("magnetisation", ""), per, motors, ln.get("spares", 0), ln["qty"], ln["revision"],
                    ("%s (rev %s)" % (pdf, ln["revision"])) if pdf else "", "; ".join(x["name"] for x in f.get("step", [])),
-                   "; ".join(x["name"] for x in f.get("dxf", [])), _both(ln["spec"])])
+                   "; ".join(x["name"] for x in f.get("dxf", [])), "\n".join(x for x in (board_sets.sheet_text(ln), _both(ln["spec"])) if x)])
     for row in ws.iter_rows(min_row=head_row + 1):
         for cell in row:
             cell.alignment = Alignment(wrap_text=True, vertical="top")
@@ -711,6 +739,7 @@ def zip_label(name: str) -> str:
 def package_files(die: str, config: str, order: dict) -> list[dict]:
     """The files of the package in ZIP order: ``{"arcname", "path", "file_id", "name", "sha256", "part_id"}``.  ``OrderError`` 409 when a file
     is gone or changed since the order was made."""
+    from motor_ai_sim.production import board_sets
     from motor_ai_sim.production import routes as R
     used: set = set()
     out = []
@@ -718,13 +747,16 @@ def package_files(die: str, config: str, order: dict) -> list[dict]:
     for ln in order["lines"]:
         part = ln["name"]["en"] or ln["name"]["zh"] or ln["part_id"]
         stem = "%02d_%s" % (ln["position"], zip_label(part))
-        for kind in ("pdf", "step", "dxf"):
+        for kind in ("pdf", "step", "dxf", *board_sets.ROLES):
             for f in (ln.get("files") or {}).get(kind, []):
                 path = store.read_uploaded_file(die, config, f["file_id"])
                 if path is None or _sha(path) != f["sha256"]:
                     raise OrderError("file_changed", "A file of this order changed or is gone since the order was made; make a new order.", status=409)
-                ext = Path(f["name"]).suffix.lower() or {"pdf": ".pdf", "step": ".step", "dxf": ".dxf"}[kind]
-                base = "%s_%s%s" % (stem, label[kind] + (("_rev" + ln["revision"]) if kind == "pdf" and ln["revision"] else ""), ext)
+                if kind in label:
+                    ext = Path(f["name"]).suffix.lower() or {"pdf": ".pdf", "step": ".step", "dxf": ".dxf"}[kind]
+                    base = "%s_%s%s" % (stem, label[kind] + (("_rev" + ln["revision"]) if kind == "pdf" and ln["revision"] else ""), ext)
+                else:
+                    base = f["name"]                                  # the files of a board keep their own names: they are what the shop gets, and what is compared
                 arc = R._unique_zip_name(stem, base, used)
                 out.append({"arcname": arc, "path": path, "file_id": f["file_id"], "name": f["name"], "sha256": f["sha256"], "part_id": ln["part_id"]})
     from motor_ai_sim.production import order_nesting

@@ -17,6 +17,7 @@ import HelpTip from '../../../components/common/HelpTip';
 import { todayLocal } from '../../../lib/today';
 import NestingPreview from './NestingPreview';
 import OrderSendDialog from './OrderSendDialog';
+import BoardOrderDialog from './BoardOrderDialog';
 import OrderPlaceDialog from './OrderPlaceDialog';
 import OrderQuotations from './OrderQuotations';
 import { PartDetailPanel, ExtraDetailPanel } from './PartCard';
@@ -25,10 +26,11 @@ import { canEditPrices, canViewCosts } from '../helpers';
 import OrderAddPicker, { type AddData } from './OrderAddPicker';
 import { carryPrices, initEdit, isDirty, missingParts, payload, removePart, sameBase, saveProblem, summarise, totalOf, undoRemove, type EditState, type TypedPrice, clearEmptyTotal, totalShown } from '../orderEdit';
 import { productionApi, ProductionApiError } from '../api';
+import { boardQuestions } from '../boardSets';
 import { incomplete, totalText } from '../orderTotals';
 import { eurText, rateText, toEur, totalsToEur } from '../eurView';
 import { useEurRates } from '../useEurRates';
-import type { NestingSettings, OrderDetail, OrderLine, OrderStatus, OrderSummary, ProdCtx, SupplierRec, Part, DocumentRec, Thread, ProcurementData, CostsData, CategoriesData, BomRow, CostRow } from '../types';
+import type { BoardAnswer, BoardQuestion, NestingSettings, OrderDetail, OrderLine, OrderStatus, OrderSummary, ProdCtx, SupplierRec, Part, DocumentRec, Thread, ProcurementData, CostsData, CategoriesData, BomRow, CostRow } from '../types';
 
 const STATUS_COLOR: Record<OrderStatus, 'default' | 'info' | 'success' | 'error'> = { draft: 'default', ordered: 'info', paid: 'success', cancelled: 'error' };
 const CURRENCIES = ['CNY', 'EUR', 'USD'];
@@ -149,6 +151,7 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
   const [dialog, setDialog] = useState<null | 'paid' | 'cancel' | 'revert'>(null);
   const [day, setDay] = useState(() => todayLocal());          // "when it happened" dates open on today's local day (editable)
   const [sendOpen, setSendOpen] = useState(false);
+  const [boards, setBoards] = useState<{ questions: BoardQuestion[]; given: Record<string, BoardAnswer>; save: boolean } | null>(null);   // circuit boards: answered before the draft is saved (``save``) or for the draft as it is
   const [placeOpen, setPlaceOpen] = useState(false);              // "Ordered": one window places the order and tells the supplier (OrderPlaceDialog)
   const [priceReason, setPriceReason] = useState('');                 // why a PLACED order's price changes (recorded in the price history)
   const [recvDay, setRecvDay] = useState(() => todayLocal());     // the day of a receipt
@@ -208,7 +211,18 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
   const motors = edit.motors;
   const problem = saveProblem(order, edit);
   const sum = summarise(order, edit);
-  const saveChanges = () => run(async () => { setMoved(false); await productionApi.editOrder(ctx.die, ctx.config, id, payload(order, edit)); ownSave.current = true; setSavedNote(true); });
+  const saveChanges = (given?: Record<string, BoardAnswer>, save = true) => run(async () => {
+    setMoved(false);
+    const body = save ? payload(order, edit) : order.version ? { version: order.version } : {};
+    try { await productionApi.editOrder(ctx.die, ctx.config, id, { ...body, ...(given ? { boards: given } : {}) }); }
+    catch (e) {                                                  // nothing was written: what is typed stays while the boards are answered
+      const questions = boardQuestions(e);
+      setBoards(questions && { questions, given: given ?? {}, save });
+      if (!questions) throw e;
+      return;
+    }
+    setBoards(null); ownSave.current = true; setSavedNote(true);
+  });
   const leave = () => { if (dirty && !window.confirm(t('orders.unsavedLeave'))) return; onBack(); };
   const navigate = (action: () => void) => { if (cardCostBusy || (dirty && !window.confirm(t('orders.unsavedLeave')))) return; action(); };
   const selectLine = (partId: string | null) => {
@@ -314,6 +328,13 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
       {draftEdit && dirty && <Alert severity="info" sx={{ fontSize: 12.5 }} data-testid="order-change-summary">{t('orders.sum.line', { what: sumText })}{problem ? ` · ${t(`orders.problem.${problem}`)}` : ''}</Alert>}
       {draftEdit && lastRefusal && <Alert severity="warning" sx={{ fontSize: 12.5 }} onClose={() => setLastRefusal(false)} data-testid="order-last-refused">{t('orders.removeLast')}</Alert>}
       {draftEdit && !dirty && savedNote && <Alert severity="success" sx={{ fontSize: 12.5 }} onClose={() => setSavedNote(false)} data-testid="order-saved-note">{t('orders.savedNote')}</Alert>}
+      {draftEdit && !!order.board_questions?.length && (
+        <Alert severity="warning" sx={{ fontSize: 12.5 }} data-testid="order-board-questions" action={(
+          <Tooltip title={dirty ? t('orders.saveFirst') : ''}><span>
+            <Button size="small" color="inherit" disabled={busy || dirty} sx={btn} data-testid="order-board-answer" onClick={() => setBoards({ questions: order.board_questions ?? [], given: {}, save: false })}>{t('boards.ask.open')}</Button>
+          </span></Tooltip>)}>{t('boards.ask.waiting', { names: order.board_questions.map((q) => q.name[lang] || q.name.en || q.name.zh || q.part_id).join(', ') })}</Alert>
+      )}
+      {boards && <BoardOrderDialog ctx={ctx} questions={boards.questions} lang={lang} busy={busy} onClose={() => setBoards(null)} onAnswer={(answer) => void saveChanges({ ...boards.given, ...answer }, boards.save)} />}
       {draft && !writer && <Typography sx={{ fontSize: 12, color: 'var(--text-3)' }}>{t('orders.positionsNoRight')}</Typography>}
       {order.status === 'ordered' && <Typography sx={{ fontSize: 12, color: 'var(--text-3)' }} data-testid="order-positions-locked">{writer ? t('orders.positionsLockedRevert') : t('orders.positionsLocked')}</Typography>}
       {(order.status === 'paid' || order.status === 'cancelled') && <Typography sx={{ fontSize: 12, color: 'var(--text-3)' }} data-testid="order-positions-locked">{t('orders.positionsLocked')}</Typography>}
@@ -341,7 +362,9 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
                 }}
                 sx={{ cursor: gone ? undefined : 'pointer', ...(gone ? { opacity: 0.55, '& td:not(:last-child)': { textDecoration: 'line-through' } } : {}) }}>
                 <TableCell>{l.position}</TableCell>
-                <TableCell>{nameOf(l)}</TableCell>
+                <TableCell>{nameOf(l)}{l.board?.set_id && (
+                  <Tooltip title={t('boards.lineTip')}><Chip size="small" variant="outlined" color="info" data-testid="order-line-board" sx={{ ml: 0.5, height: 18, fontSize: 11 }}
+                    label={[t('parts.revision', { rev: l.board.revision }), l.board.variant].filter(Boolean).join(' · ')} /></Tooltip>)}</TableCell>
                 <TableCell>{l.per_order ? t('bom.perOrder') : l.qty_per_motor}</TableCell>
                 <TableCell>{l.per_order ? '' : draftEdit ? motors : l.motors}</TableCell>
                 <TableCell>{draftEdit ? <TextField size="small" value={edit.spares[l.part_id] ?? ''} disabled={gone} onClick={(e) => e.stopPropagation()} onChange={(e) => setEdit({ ...edit, spares: { ...edit.spares, [l.part_id]: e.target.value } })} sx={{ width: 70 }} inputProps={{ 'aria-label': t('orders.spares') }} /> : l.spares}</TableCell>

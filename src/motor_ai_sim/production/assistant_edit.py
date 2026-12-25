@@ -167,6 +167,8 @@ def edit(request: Any, user: dict, production: Optional[dict], given: dict, sid:
         line = {"part_id": pid, "name": bom.name(pid)}
         if bom.assembly(pid):
             left.append({**line, "reason": "assembly"})
+        elif bom.board(pid):
+            left.append({**line, "reason": "board"})
         elif pid in held:
             left.append({**line, "reason": "in_order", "number": held[pid].get("number"), "order_id": held[pid].get("id"), "status": held[pid].get("status")})
         elif not bom.per(list_name, pid) and not (qty or (more or 0) > 0):
@@ -181,7 +183,7 @@ def edit(request: Any, user: dict, production: Optional[dict], given: dict, sid:
         raise Refused("too_many", value=str(O.MAX_LINES))
     from motor_ai_sim.production import routes as R
     try:
-        lines = O.build_lines(die, config, list_name, R._bom_file(list_name), items, n)
+        lines = O.build_lines(die, config, list_name, R._bom_file(list_name), items, n, was=order["lines"])
     except O.OrderError as exc:
         raise Refused("not_possible", message=str(exc))
 

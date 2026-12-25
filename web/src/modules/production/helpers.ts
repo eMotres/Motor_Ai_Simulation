@@ -1298,7 +1298,7 @@ export function linkifyRefs(text: string, known: ReadonlySet<string>): TextPiece
 }
 
 /** The part categories of the BOM in the order the server lists them (``categories.CATEGORIES``); a part with no stored category, or one that left the list, is `other`. */
-export const BOM_GROUP_ORDER = ['cnc', 'lamination', 'magnet', 'coil', 'copper_plate', 'fr4_insulation', 'fastener', 'print3d', 'other', 'tooling_setup'] as const;
+export const BOM_GROUP_ORDER = ['cnc', 'lamination', 'magnet', 'coil', 'copper_plate', 'fr4_insulation', 'fastener', 'board', 'print3d', 'other', 'tooling_setup'] as const;
 
 /** The categories that are services and work of the ORDER, not components (``categories.is_service`` on the server). */
 const SERVICE_CATEGORIES: readonly string[] = ['tooling_setup'];

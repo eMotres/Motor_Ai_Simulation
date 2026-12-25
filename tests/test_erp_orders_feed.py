@@ -5,10 +5,10 @@ import json
 
 import pytest
 
-from motor_ai_sim import erp_export as X
-from motor_ai_sim.production import order_flow as F, store
-from tests.test_production_access import CONFIG, DIE, prod_env  # noqa: F401
-from tests.test_production_order import URL, env, order  # noqa: F401
+from motor_ai_sim import erp_export as X, users as U
+from motor_ai_sim.production import order as O, order_flow as F, store
+from tests.test_production_access import ADMIN, CONFIG, DIE, NON_MEMBER, OEM_NDA, prod_env  # noqa: F401
+from tests.test_production_order import CUSTOMER_ENG, URL, env, order  # noqa: F401
 from tests.test_production_access import ENGINEER
 
 FEED = "/api/erp-export/orders"
@@ -81,7 +81,7 @@ def test_a_placed_order_with_everything_the_erp_needs_and_nothing_else(env, feed
     lines = row.pop("lines")
     assert row == {"id": o["id"], "number": o["number"], "production": {"id": f"{DIE}/{CONFIG}", "die": DIE, "config": CONFIG}, "status": "ordered",
                    "supplier_company_id": env["supplier"], "first_placed_at": at, "status_dates": [{"status": "ordered", "at": at, "on": "2026-12-20"}],
-                   "list": "parts", "revision": None, "motors": 10, "seller_order_no": None, "seller_order_date": None, "currency": "EUR", "changed_at": d["as_of"]}
+                   "placed_by": "us", "list": "parts", "revision": None, "motors": 10, "seller_order_no": None, "seller_order_date": None, "currency": "EUR", "changed_at": d["as_of"]}
     assert lines[0] == {"part_id": "pt_shaft", "name": {"en": "Rotor shaft", "zh": "转子轴"}, "category": "cnc", "revision": "B", "qty": 7, "qty_received": 0,
                         "unit_price": 12.5, "currency": "EUR"}
     assert lines[1]["part_id"] == "pt_cover" and lines[1]["unit_price"] is None and lines[1]["currency"] is None
@@ -172,7 +172,7 @@ def test_an_order_taken_back_is_withdrawn_and_says_nothing_of_the_new_draft(env,
     got = feed(d["as_of"])
     row = got["orders"][0]
     assert row["status"] == "withdrawn" and [x["status"] for x in row["status_dates"]] == ["ordered", "withdrawn"] and row["supplier_company_id"] == env["supplier"]
-    assert not {"lines", "currency", "motors", "revision"} & set(row) and "SPOKEN-REASON" not in json.dumps(got)
+    assert not {"lines", "currency", "motors", "revision", "placed_by"} & set(row) and "SPOKEN-REASON" not in json.dumps(got)
     # the draft is edited, gets another manufacturer, is deleted: for the ERP it stays the same withdrawn order
     step(env, o["id"], "", {"supplier_id": "none"}, "patch")
     assert feed()["orders"] == [row]
@@ -323,3 +323,104 @@ def test_a_production_without_orders_and_no_production_at_all(env, feed, monkeyp
     assert feed()["orders"] == []
     monkeypatch.setenv("MOTRES_PRODUCTION_ROOT", str(tmp_path / "nothing"))
     assert feed()["orders"] == []
+
+
+# ── whose order it is ────────────────────────────────────────────────────────
+
+AGENT = "agent-orders@example.com"
+
+
+def _members(change):
+    doc = store.load_file(DIE, CONFIG, "production.json")
+    doc["members"] = change(doc["members"])
+    store.save_file(DIE, CONFIG, "production.json", doc)
+
+
+@pytest.fixture()
+def people(env):  # noqa: F811
+    """One account of every kind; the staff account and the agent are entered as a producer in this production, which must not count."""
+    U.create_agent_user(AGENT)
+    U.create_user("plain-producer@example.com", "password-plain", role="user")
+    _members(lambda ms: [m for m in ms if m["email"] != ENGINEER] + [{"email": e, "role": "oem"} for e in (ENGINEER, AGENT, "plain-producer@example.com")])
+    return {ENGINEER: "us", ADMIN: "us", AGENT: "us", OEM_NDA: "factory", NON_MEMBER: "factory", "plain-producer@example.com": "factory", CUSTOMER_ENG: None,
+            "gone@example.com": None}
+
+
+def _by(env, ids, who):  # noqa: F811
+    o = made(env, ids, who="admin")
+    O.mark_placed(DIE, CONFIG, o["id"], who, "2026-12-20")
+    return o["id"]
+
+
+def _take_back(oid):
+    F.revert_to_draft(DIE, CONFIG, oid, ADMIN, "the next account")
+
+
+def _row(feed, oid):
+    row, = [x for x in feed()["orders"] if x["id"] == oid]
+    return row
+
+
+def test_whose_order_it_is(env, feed, people):  # noqa: F811
+    oid = made(env, ["pt_shaft"], who="admin")["id"]
+    for who, side in people.items():
+        O.mark_placed(DIE, CONFIG, oid, who, "2026-12-20")
+        row = _row(feed, oid)
+        assert "placed_by" in row and row["placed_by"] == side, who
+        assert "@" not in json.dumps(row) and "placed_side" not in json.dumps(row), who
+        _take_back(oid)
+        assert _row(feed, oid)["status"] == "withdrawn" and "placed_by" not in _row(feed, oid)
+
+
+def test_a_role_that_changes_later_does_not_turn_the_order_round(env, feed, people):  # noqa: F811
+    ours, theirs = _by(env, ["pt_shaft"], ENGINEER), _by(env, ["pt_cover"], OEM_NDA)
+    d = feed()
+    U.update_user(ENGINEER, role="oem")
+    U.delete_user(OEM_NDA)
+    _members(lambda ms: [])
+    assert feed()["orders"] == d["orders"] and _row(feed, ours)["placed_by"] == "us" and _row(feed, theirs)["placed_by"] == "factory"
+
+
+def test_an_order_placed_again_belongs_to_whoever_placed_it_last(env, feed, people):  # noqa: F811
+    oid = _by(env, ["pt_shaft"], OEM_NDA)
+    assert _row(feed, oid)["placed_by"] == "factory"
+    _take_back(oid)
+    assert "placed_side" not in store.load_file(DIE, CONFIG, "orders.json")["orders"][0]
+    O.mark_placed(DIE, CONFIG, oid, ENGINEER, "2026-12-21")
+    assert _row(feed, oid)["placed_by"] == "us"
+
+
+def test_an_order_from_before_the_field_gets_it_once(env, feed, people):  # noqa: F811
+    want = {_by(env, [p], who): side for p, (who, side) in zip(("pt_shaft", "pt_cover", "pt_lam", "pt_mag", "pt_bolt"),
+                                                                 ((ENGINEER, "us"), (OEM_NDA, "factory"), (AGENT, "us"), (CUSTOMER_ENG, None), ("gone@example.com", None)))}
+    draft = made(env, ["pt_misc"], who="admin")["id"]
+    doc = store.load_file(DIE, CONFIG, "orders.json")
+    for o in doc["orders"]:
+        o.pop("placed_side", None)
+    store.save_file(DIE, CONFIG, "orders.json", doc)
+    got = {x["id"]: x["placed_by"] for x in feed()["orders"]}
+    assert got == want
+    kept = store.load_file(DIE, CONFIG, "orders.json")["orders"]
+    assert [{k: v for k, v in o.items() if k != "placed_side"} for o in kept] == doc["orders"]      # nothing else of an order is touched
+    assert [o["id"] for o in kept if "placed_side" not in o] == [draft]
+    U.update_user(ENGINEER, role="user")
+    assert {x["id"]: x["placed_by"] for x in feed()["orders"]} == want
+
+
+def test_accounts_that_cannot_be_read_stop_the_feed_and_decide_nothing(env, feed, people):  # noqa: F811
+    _by(env, ["pt_shaft"], ENGINEER)
+    doc = store.load_file(DIE, CONFIG, "orders.json")
+    doc["orders"][0].pop("placed_side")
+    store.save_file(DIE, CONFIG, "orders.json", doc)
+    was = U._USERS_FILE.read_text()
+    U._USERS_FILE.write_text("{ broken")
+    assert env["client"].get(FEED, headers={"Authorization": "Bearer " + TOKEN}).status_code == 503
+    assert store.load_file(DIE, CONFIG, "orders.json") == doc
+    U._USERS_FILE.write_text(was)
+    assert feed()["orders"][0]["placed_by"] == "us"
+
+
+def test_the_orders_tab_does_not_show_the_mark_of_the_feed(env, feed):  # noqa: F811
+    o = placed(env, ["pt_shaft"])
+    r = env["client"].get(f"{URL}/orders/{o['id']}", headers=env["engineer"])
+    assert r.status_code == 200 and "placed_side" not in r.text

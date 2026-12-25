@@ -164,7 +164,7 @@ def _order_row(o: Dict[str, Any], die: str, config: str, prices: Dict[str, Any],
     placed = next((d["at"] for d in reversed(dates) if d["status"] == "ordered"), None)
     return {"id": o["id"], "number": o.get("number") or None, "production": {"id": f"{die}/{config}", "die": die, "config": config}, "status": o["status"],
             "supplier_company_id": (o.get("supplier") or {}).get("id"), "first_placed_at": dates[0]["at"] if dates else None, "status_dates": dates,
-            "list": o.get("list") or "parts", "revision": _revision_at(revisions, str(placed or "")), "motors": o.get("motors"),
+            "placed_by": o.get("placed_side"), "list": o.get("list") or "parts", "revision": _revision_at(revisions, str(placed or "")), "motors": o.get("motors"),
             "seller_order_no": seller.get("number") or None, "seller_order_date": seller.get("on") or None,
             "currency": currencies.pop() if len(currencies) == 1 else None, "lines": lines}
 
@@ -186,6 +186,10 @@ def _order_rows(root: Path, known: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
         if any(not o.get("number") for o in placed):
             orders = O.list_orders(die, config)                       # gives an order from before the numbers its number, as the Orders tab does
             placed = [o for o in orders if o["id"] in {x["id"] for x in placed}]
+        own = store.path_for(die, config) == f.parent.resolve()
+        if own and any("placed_side" not in o for o in placed):
+            orders = O.decide_sides(die, config)                      # an order from before the side was kept gets it once, for the same reason
+            placed = [o for o in orders if o["id"] in {x["id"] for x in placed}]
         here: Dict[str, Dict[str, Any]] = {}
         if placed:
             prices = read_json_strict(f.parent / "order_prices.json", {}).get("orders") or {}
@@ -201,7 +205,6 @@ def _order_rows(root: Path, known: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
             if dates:
                 seen = (known.get(oid) or {}).get("seen") or {}
                 here[oid] = _withdrawn(oid, number, die, config, seen.get("supplier_company_id", supplier_id), dates)
-        own = store.path_for(die, config) == f.parent.resolve()
         rows.update({k: v for k, v in here.items() if own or k not in rows})      # a copy of the folder never replaces the production itself
     return rows
 

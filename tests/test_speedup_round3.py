@@ -215,9 +215,12 @@ def test_production_safe_key_binds_fillet_parameters_and_resolved_boundaries(sol
                      "resolved_motor_parameters", "_safe_physical_boundary_digest",
                      'half["s"]["cells"]', 'half["r"]["cells"]'):
         assert required in expression
-    accept = source[source.index("_warm_seed_accept(", key_end):]
-    # a run that starts from undamaged magnets on purpose needs no stored Br
-    assert "need_br=bool(demag and not _undamaged)" in accept[:1000]
+    # the gate of the CARRIED state is the one that is given the identity (the
+    # catalogue's stored state has a gate of its own before it); a run that
+    # starts from undamaged magnets on purpose needs no stored Br
+    accept = next(c for c in source[key_end:].split("_warm_seed_accept(")[1:]
+                  if "safe_identity=(_safe_identity" in c[:400])
+    assert "need_br=bool(demag and not _undamaged)" in accept[:400]
 
 
 def test_real_accept_gate_rejects_changed_geometry_identity_with_br_unchanged(

@@ -167,3 +167,27 @@ def test_tdm_mesh_error_is_not_swallowed_by_the_march_fallback():
     j = src.index("raise TdmAttemptFailed(", i)
     block = src[i:j]
     assert "isinstance(_e_tdm, TdmMeshNotPeriodic)" in block and "raise" in block
+
+
+@pytest.mark.parametrize("n_sectors", [1, 2])
+def test_a_netgen_refusal_is_not_solved_on_another_mesh(monkeypatch, n_sectors):
+    """Fail closed (owner 2026-10-01, docs/MESHER_TRANSITION.md: "Nothing retries on gmsh or Triangle").  The tiler kept that
+    rule; the solver's mesh build above it, on the full ring and on the wedge, took the plain gmsh mesh and marched on."""
+    from motor_ai_sim.simulation import geo_mesh_netgen as gn, mesher
+
+    def refuse(*a, **k):
+        raise gn.NetgenCDTError("forced refusal")
+    other = []
+    monkeypatch.setattr(gn, "triangulate_netgen", refuse)
+    monkeypatch.setattr(mesher, "build_mesh_from_polygons",
+                        lambda *a, **k: other.append(1) or (_ for _ in ()).throw(RuntimeError("another mesher was asked")))
+    F._SB_WARM_CACHE.clear()
+    set_request_materials(OVERRIDE)
+    try:
+        with pytest.raises(gn.NetgenCDTError, match="forced refusal"):
+            F.fem_transient_sliding_band(geo_override=dict(GEO_30MM), rpm=RPM, connection=CONNECTION,
+                                         **dict(CASES["p2_eddy"], n_sectors=n_sectors))
+    finally:
+        set_request_materials(None)
+        F._SB_WARM_CACHE.clear()
+    assert not other

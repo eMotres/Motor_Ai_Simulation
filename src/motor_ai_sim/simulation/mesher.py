@@ -1320,6 +1320,19 @@ def _check_part_mesh_supported(user_cm: dict, use_geo: bool) -> None:
 _AIRLIKE_DOMS = frozenset((DOM_AIR, DOM_AIRGAP, DOM_BAND, DOM_OUTER))
 
 
+def _is_cdt_reject(exc: BaseException) -> bool:
+    """Is ``exc`` a mesh REJECT by the triangulator of the geometry-driven mesh?
+
+    Fail closed (owner 2026-10-01, docs/MESHER_TRANSITION.md): a load or meshing
+    failure of netgen or gmsh is the answer; nothing retries on another mesher.
+    The solver's build asked for gmsh's error class only, from before netgen
+    became the default, so a section netgen refused was solved on the plain gmsh
+    mesh instead, with a build note as the only trace."""
+    from motor_ai_sim.simulation.geo_mesh_gmsh import GmshCDTError
+    from motor_ai_sim.simulation.geo_mesh_netgen import NetgenCDTError
+    return isinstance(exc, (GmshCDTError, NetgenCDTError)) or "needs gmsh" in str(exc)
+
+
 def _retag_shaft_bore_as_air(mesh, tags, polys_half):
     """The bore inside the hollow shaft is AIR, not air-GAP.
 
@@ -1763,9 +1776,8 @@ def _build_sliding_band_meshes(
                     # An armed mesh budget is a verdict on the GEOMETRY — the
                     # gmsh fallback would re-pay the same pathological build.
                     raise
-                from motor_ai_sim.simulation.geo_mesh_gmsh import GmshCDTError
-                if isinstance(_te, GmshCDTError) or "needs gmsh" in str(_te):
-                    # fail closed: a gmsh CDT failure is never answered by a
+                if _is_cdt_reject(_te):
+                    # fail closed: a CDT failure is never answered by a
                     # different mesher (docs/MESHER_TRANSITION.md policy)
                     raise
                 log.warning("iron template failed (%s) — gmsh build", _te)
@@ -1893,8 +1905,7 @@ def _build_sliding_band_meshes(
                 # Same rule as the full-ring branch: the budget verdict is
                 # about the geometry, not this particular build path.
                 raise
-            from motor_ai_sim.simulation.geo_mesh_gmsh import GmshCDTError
-            if isinstance(_te, GmshCDTError) or "needs gmsh" in str(_te):
+            if _is_cdt_reject(_te):
                 raise                     # fail closed (see the full-ring branch)
             log.warning("iron template wedge failed (%s) — gmsh build", _te)
             _trace_event("iron template wedge failed -> gmsh build: %s" % _te)

@@ -46,6 +46,8 @@ export function rolesOf(cols: readonly TsColumn[]) {
 
 const isGrid = (cols: readonly TsColumn[]) => cols.some((c) => c.kind === 'number');
 const joined = (parts: (string | false | undefined)[]) => parts.filter(Boolean).join(' · ');
+/** A note that ends as a sentence is followed by the source as the next sentence, any other one by a dot between them. */
+const noted = (note: string, source: string) => (note && source ? `${note}${/[.!?。]$/.test(note) ? ' ' : ' · '}${source}` : note || source);
 
 function rowLine(field: string, cols: readonly TsColumn[], row: TsRow, i: number, lang: string, t: SheetTexts): SheetLine {
   const r = rolesOf(cols);
@@ -56,7 +58,7 @@ function rowLine(field: string, cols: readonly TsColumn[], row: TsRow, i: number
     id: `${field}.${i}`, field, row: i, no: text(r.no), label: text(r.label), unit: text(r.unit),
     value: !tolerance ? value : !value ? tolerance : /^[±+\-−]/.test(tolerance) ? `${value} ${tolerance}` : `${value} (${tolerance})`,
     detail: joined(r.rest.map((c) => { const v = text(c); return v && (c.kind === 'choice' ? v : `${localized(c.label, lang)}: ${v}`); })),
-    note: joined([text(r.note), !!text(r.source) && t.source(text(r.source))]),
+    note: noted(text(r.note), text(r.source) && t.source(text(r.source))),
     wide: !r.value, state: open ? 'open' : 'answered', stateText: open ? text(r.state) : '',
   };
 }

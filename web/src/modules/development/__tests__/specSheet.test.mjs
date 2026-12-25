@@ -39,7 +39,7 @@ test('requirements: one line each under its group, value with its tolerance, uni
   assert.equal(block.heads, null, 'the page header already says Parameter | Value | Unit');
   assert.deepEqual(block.groups.map((g) => [g.title, g.lines.map((l) => l.no)]), [['Electrical', ['R1', 'R9']], ['Mechanical', ['R2']]], 'a group named again joins its first place');
   const [r1, r9] = block.groups[0].lines, r2 = block.groups[1].lines[0];
-  assert.deepEqual([r1.label, r1.value, r1.unit, r1.detail, r1.note, r1.state, r1.stateText], ['Voltage', '48 ±2', 'V', 'Must · Test', 'Two units. · Source: proposal', 'open', 'Open']);
+  assert.deepEqual([r1.label, r1.value, r1.unit, r1.detail, r1.note, r1.state, r1.stateText], ['Voltage', '48 ±2', 'V', 'Must · Test', 'Two units. Source: proposal', 'open', 'Open']);
   assert.deepEqual([r2.value, r2.state, r2.note], ['12 (at most)', 'answered', '']);
   assert.equal(r9.row, 2, 'a line opens ITS row of the stored table, not its place on the page');
 });

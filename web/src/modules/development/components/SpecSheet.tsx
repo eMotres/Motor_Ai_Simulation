@@ -29,6 +29,7 @@ const sheetSx = {
     '& .spec-unit-inline': { display: 'inline' },
     '& > tbody > tr.spec-line': { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) auto', alignItems: 'start', py: 0.6, borderBottom: '1px solid var(--line-soft)' },
     '& > tbody > tr.spec-line > td': { border: 0, py: 0.1 },
+    '& > tbody > tr.spec-numbered > td.spec-value': { pl: '44px' },      // under its name, not under the number
     '& .spec-name': { gridColumn: 1, gridRow: 1 }, '& .spec-state': { gridColumn: 2, gridRow: 1 }, '& .spec-value': { gridColumn: '1 / -1', gridRow: 2 },
   },
 } as const;
@@ -37,7 +38,7 @@ const sheetSx = {
  *  (Edit / Add row), one line per answer or requirement with its value, unit and state, and the notes in small under it.  Texts
  *  are never cut.  A press on a line opens that line to edit; a viewer who only reads gets no button and no pressable line. */
 export default function SpecSheet({ label, sections, ct, onOpen, onEditSection, onAddRow, notices }: Props) {
-  const lineRow = (l: SheetLine) => <TableRow key={l.id} {...openRowProps(l.id, ct('typedSpec.openRow'), onOpen && (() => onOpen(l.field, l.row)))} className="spec-line">
+  const lineRow = (l: SheetLine) => <TableRow key={l.id} {...openRowProps(l.id, ct('typedSpec.openRow'), onOpen && (() => onOpen(l.field, l.row)))} className={l.no ? 'spec-line spec-numbered' : 'spec-line'}>
     <TableCell className="spec-name" colSpan={l.wide ? 3 : 1} sx={{ ...cell, color: l.wide ? 'var(--text-0)' : 'var(--text-2)', verticalAlign: 'top', overflowWrap: 'anywhere' }}>
       <Stack direction="row" spacing={1}>
         {l.no && <Box component="span" sx={{ minWidth: 26, flexShrink: 0, color: 'var(--text-3)', fontVariantNumeric: 'tabular-nums' }}>{l.no}</Box>}

@@ -8195,6 +8195,9 @@ def _auto_classify_error(err: Any) -> str:
     e = str(err or "").lower()
     if "geometry violation" in e or "not buildable" in e or "infeasible winding" in e:
         return "geometry"
+    # the refusals of the polygon builder and of the block-magnet limits name the magnet, not the class
+    if any(k in e for k in ("magnet: its bottom r", "magnet_heel:", "magnet_flat needs", "block magnet:")):
+        return "geometry"
     if "unconverged" in e:
         return "unconverged"
     # Before the generic "timeout": a mesh-budget reject IS the pre-empted
@@ -8258,7 +8261,8 @@ def _auto_reject_block(counts: Dict[str, int]) -> Dict[str, Any]:
 # silently deletes a reachable design from the search and is NOT.  So anything
 # this screen cannot decide — a mesh that cascades, a nonlinear solve that will
 # not converge, an exception raised while building the polygons — is deferred to
-# the subprocess by returning None (valid).
+# the subprocess by returning None (valid).  A ValueError of the polygon builder
+# is not such a case: it is the builder's refusal, and run_one raises the same.
 _AUTO_RESAMPLE_TRIES = 100        # replacement draws per invalid slot, then fence
 
 
@@ -8285,8 +8289,17 @@ def _auto_prefence(overrides: Dict[str, float]) -> Optional[str]:
         if n_fit < n_req:
             return ("infeasible winding: {} turns cannot fit the slot even "
                     "clamped".format(n_req))
+        from motor_ai_sim.geometry_validation import rect_magnet_errors as _rect_errs
+        _rerr = _rect_errs(geo)
+        if _rerr:
+            return "block magnet: " + "; ".join(m for _f, m, _x in _rerr)
         from motor_ai_sim.geometry_validation import validate_geometry as _vgeo
-        res = _vgeo(geo)
+        try:
+            res = _vgeo(geo)
+        except ValueError as _refused:
+            # The polygon builder REFUSES this cross-section (a magnet whose bottom is not below its top, ...).  run_one makes
+            # the same call on the same dict without a try, so the subprocess dies of this very sentence: it is a verdict.
+            return str(_refused)
         if not res.ok:
             return res.summary()
         return None

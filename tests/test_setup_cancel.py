@@ -131,13 +131,16 @@ def test_every_set_up_stage_is_a_checkpoint_in_order():
     assert sum(s.startswith("phasor initialiser, sweep") for s in main) >= 2
 
 
-def test_the_static_start_field_is_a_checkpoint_on_the_eddy_path():
+@pytest.mark.parametrize("method,stage", [
+    ("march", "static start field"),
+    # the default since the time-periodic method: it has a static start of its own, then the Newton over all frames
+    ("tdm", "TDM static start"), ("tdm", "TDM Newton")])
+def test_the_static_start_field_is_a_checkpoint_on_the_eddy_path(method, stage):
     """Current drive with the coupled eddy solve: the cold start solves the
     ∂A/∂t = 0 field before frame 0 — a Stop there must not wait for it."""
-    raised, stages, frames, _ = _run("static start field", eddy=True,
-                                     rotor_eddy=True)
+    raised, stages, frames, _ = _run(stage, eddy=True, rotor_eddy=True, eddy_method=method)
     assert raised
-    assert stages[-1] == "static start field"
+    assert stages[-1] == stage
     assert frames == []
 
 

@@ -237,7 +237,7 @@ def _client(monkeypatch):
     from motor_ai_sim.api import app
     from motor_ai_sim.routes import geometry as g
     # the content guards and the family lock are not what is tested here
-    monkeypatch.setattr(g, "check_geometry_submission", lambda raw: {})
+    monkeypatch.setattr(g, "check_geometry_submission", lambda raw, **_kw: {})
     monkeypatch.setattr(fam, "geometry_lock_check", lambda raw: None)
 
     def _no_write(**kw):                                       # a write before the 409 would be the bug

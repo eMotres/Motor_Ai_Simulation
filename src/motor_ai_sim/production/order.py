@@ -15,7 +15,7 @@ import json
 import re
 import zipfile
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Iterable, Optional
 
 from motor_ai_sim import json_store
 from motor_ai_sim.production import categories, models, store
@@ -63,8 +63,12 @@ def version_of(order: dict) -> str:
     return hashlib.sha256(json.dumps(basis, ensure_ascii=False).encode("utf-8")).hexdigest()[:16]
 
 
-def lines_digest(lines: list[dict]) -> str:
-    """What a card of the assistant showed, position by position with the files: an order is made from the card only while it is still the same."""
+def lines_digest(lines: list[dict], asked: Iterable[str] = ()) -> str:
+    """What a card of the assistant showed, position by position with the files: an order is made from the card only while it is still the same.  ``asked``: the
+    circuit boards whose files the person still had to choose on the card; their answer is checked by :mod:`board_sets`."""
+    asked = set(asked)
+    if asked:
+        lines = [{k: v for k, v in ln.items() if k not in ("board", "files")} if ln["part_id"] in asked else ln for ln in lines]
     return hashlib.sha256(json.dumps(lines, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
 
 
@@ -334,12 +338,13 @@ def default_motors(order_qty: int, tooling: bool) -> int:
 
 
 def build_lines(die: str, config: str, list_name: str, bom_file: str, items: Any, motors: int, line_motors: Optional[dict] = None,
-                boards: Any = None, was: Optional[list] = None) -> list[dict]:
+                boards: Any = None, was: Optional[list] = None, asked_boards: Optional[list] = None) -> list[dict]:
     """The lines of an order: every line carries its production (die, config) and its own motor count, so one order can later hold lines of
     several productions (stage 2) without a migration.  ``total = motors x per motor + spares``; a total typed by hand that differs from that is
     kept and marked ``qty_edited`` (the computed value stays beside it, never silently overwritten).
     A circuit board takes the files of its recorded set (``board_sets.for_line``): ``boards`` = the person's answers ``{part_id: {"set_id", "variant",
-    "confirmed"}}``, ``was`` = the lines as they stand in the draft that is being changed."""
+    "confirmed"}}``, ``was`` = the lines as they stand in the draft that is being changed.  ``asked_boards`` (a list, for a card that asks them itself) takes the
+    open questions; those lines have no files yet."""
     from motor_ai_sim.production import board_sets
     if not isinstance(items, list) or not items:
         raise OrderError("no_items", "Choose at least one part.")
@@ -391,7 +396,9 @@ def build_lines(die: str, config: str, list_name: str, bom_file: str, items: Any
             mark, from_set, question = board_sets.for_line(die, config, part, info, docs, answer, (before or {}).get("board"))
             if question:
                 questions.append(question)
-                continue
+                if asked_boards is None:
+                    continue
+                from_set = {}
         files = part_files(die, config, part, docs, info["effective"]) if from_set is None else {}
         lines.append({
             "part_id": pid, "production": {"die": die, "config": config}, "position": position[pid], "name": _bilingual(part.get("name")),
@@ -402,8 +409,10 @@ def build_lines(die: str, config: str, list_name: str, bom_file: str, items: Any
             "files": {k: [{"file_id": f["file_id"], "name": f["name"], "sha256": _sha(f["path"])} for f in v] for k, v in files.items()} if from_set is None else from_set,
             **({"board": mark} if mark else {}),
         })
-    if questions:
+    if questions and asked_boards is None:
         raise board_sets.refusal(questions)
+    if asked_boards is not None:
+        asked_boards += questions
     lines.sort(key=lambda ln: ln["position"])
     return lines
 
@@ -438,7 +447,7 @@ def make_order(die: str, config: str, who: str, list_name: str, bom_file: str, c
                boards: Any = None) -> dict:
     """Validate, record the order and its PO draft; returns the stored order.  Raises ``OrderError``; a part that another order of this list still holds is
     refused with that order's number (one active order per BOM position, ``order_bom.active_orders``).  ``card`` = the confirmed card of the assistant
-    ``{"id", "digest"}``: its id stays in the order, so one card makes one order (``AlreadyMade``), and only what the card showed is written."""
+    ``{"id", "digest", "boards"?}``: its id stays in the order, so one card makes one order (``AlreadyMade``), and only what the card showed is written."""
     from motor_ai_sim.production import order_bom
     if card:
         made = order_of_card(die, config, card["id"])
@@ -447,7 +456,7 @@ def make_order(die: str, config: str, who: str, list_name: str, bom_file: str, c
     company = chosen_supplier(company_id, allowed)              # an id outside the caller's set reads exactly like an unknown one
     n_motors = default_motors(order_qty, bool(list_name)) if motors is None else _whole(motors, 1, "The number of motors")
     lines = build_lines(die, config, list_name, bom_file, items, n_motors, boards=boards)
-    if card and lines_digest(lines) != card["digest"]:
+    if card and lines_digest(lines, card.get("boards") or ()) != card["digest"]:
         raise OrderError("card_changed", "The BOM or the drawings changed since the assistant showed this draft. Nothing was created; ask for it again.", status=409)
     order = {"id": models._new_id("ord"), "number": "", "created_at": models._now(), "created_by": who, "list": list_name, "status": "draft",
              "motors": n_motors, "notes": str(notes or "")[:2000], "supplier_note": str(supplier_note or "")[:2000], "supplier": {"id": company["id"], "name": company["name"]}, "lines": lines,

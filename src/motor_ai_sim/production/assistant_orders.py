@@ -97,7 +97,9 @@ def prompt(request: Any, place: Any) -> str:
             read = order or bool(_productions(request, user, access.can_read_orders))
         if not (order or read or production is not None):
             return ""
-        return ops.prompt(production_open=production is not None, may_order=bool(order), may_read_orders=bool(read), categories=categories.CATEGORIES)
+        may_edit = lambda u, p: access.can_edit(str(u.get("email") or ""), p, access.is_admin(u))          # noqa: E731 - the right of the board's page
+        edit = may_edit(user, production) if production is not None else order or bool(_productions(request, user, may_edit))
+        return ops.prompt(production_open=production is not None, may_order=bool(order), may_read_orders=bool(read), may_edit=bool(edit), categories=categories.CATEGORIES)
     except Exception:                                                 # noqa: BLE001 - without rights there are no operations; the answer still goes out
         return ""
 
@@ -216,10 +218,11 @@ class _Bom:
     def assembly(self, pid: str) -> bool:
         return str(self.parts[pid].get("kind") or "") == "assembly"
 
-    def board(self, pid: str) -> bool:
-        """A circuit board whose variant or warnings a person has to answer first (``board_sets``): it is ordered on the BOM page."""
+    def board(self, pid: str) -> str:
+        """Why a circuit board cannot go into an order now: ``board_no_set`` / ``board_no_gerber``, ``"board"`` = a person answers its variant or warnings first."""
         docs = [d for d in (store.load_file(self.die, self.config, "documents.json") or {}).get("documents", []) if isinstance(d, dict)]
-        return board_sets.needs_person(self.die, self.config, self.parts[pid], docs)
+        question, why = board_sets.asks(self.die, self.config, self.parts[pid], docs)
+        return why or ("board" if question else "")
 
     def per(self, name: str, pid: str) -> int:
         row = self.rows[name][pid]
@@ -421,8 +424,8 @@ def _draft(request: Any, user: dict, production: Optional[dict], given: dict, si
             left.append({**line, "reason": "in_order", "number": held.get("number"), "order_id": held.get("id"), "status": held.get("status")})
         elif not bom.per(list_name, pid) and not qty:
             left.append({**line, "reason": "no_quantity"})
-        elif bom.board(pid):
-            left.append({**line, "reason": "board"})
+        elif bom.board(pid) not in ("", "board"):
+            left.append({**line, "reason": bom.board(pid)})
         else:
             items.append({"part_id": pid, "spares": spares, **({"qty": qty} if qty else {})})
     if not items:
@@ -433,17 +436,18 @@ def _draft(request: Any, user: dict, production: Optional[dict], given: dict, si
         raise Refused("too_many", value=str(O.MAX_LINES))
     n = 1 if list_name else motors or O.default_motors(int(production.get("order_quantity") or 0), False)
     from motor_ai_sim.production import routes as R
+    questions: list = []                                                  # the circuit boards: the person answers them on the card
     try:
-        lines = O.build_lines(die, config, list_name, R._bom_file(list_name), items, n)
+        lines = O.build_lines(die, config, list_name, R._bom_file(list_name), items, n, asked_boards=questions)
     except O.OrderError as exc:
         raise Refused("not_possible", message=str(exc))
     supplier, why = _supplier(user, production, given, [ln["part_id"] for ln in lines])
-    in_stock, bought = _in_stock(request), _bought(die, config)
-    card = assistant_store.add(die, config, op="order_draft.create", by=str(user.get("email") or ""), sid=sid, digest=O.lines_digest(lines),
-                               body={"items": items, "motors": n, "supplier_id": supplier["id"] or O.NO_SUPPLIER, "list": list_name})
+    in_stock, bought, asked = _in_stock(request), _bought(die, config), [q["part_id"] for q in questions]
+    card = assistant_store.add(die, config, op="order_draft.create", by=str(user.get("email") or ""), sid=sid, digest=O.lines_digest(lines, asked),
+                               body={"items": items, "motors": n, "supplier_id": supplier["id"] or O.NO_SUPPLIER, "list": list_name, **({"asked": asked} if asked else {})})
     return {"kind": "draft", "id": card["id"], **_at(production), "title": _title(production), "list": list_name, "motors": n,
             "motors_from": "person" if motors and not list_name else "production", "supplier": {**supplier, "why": why, **({"asked": given["supplier"][:80]} if why == "unknown" and given.get("supplier") else {})},
-            "lines": [_shown(ln, bom, in_stock, bought) for ln in lines], "left_out": left, "stock_read": in_stock is not None, "expires_at": card["expires_at"]}
+            "lines": [{**_shown(ln, bom, in_stock, bought), **({"drawing": True} if ln["part_id"] in asked else {})} for ln in lines], "boards": questions, "left_out": left, "stock_read": in_stock is not None, "expires_at": card["expires_at"]}
 
 
 ACTIONS = ("place", "send", "pay", "revert", "cancel", "delete", "edit", "view")
@@ -485,6 +489,6 @@ def _open(request: Any, user: dict, production: Optional[dict], given: dict, sid
 
 
 def _answers() -> dict:
-    from motor_ai_sim.production import assistant_edit, assistant_reads
+    from motor_ai_sim.production import assistant_boards, assistant_edit, assistant_reads
     return {"order_draft.create": _draft, "order_draft.edit": assistant_edit.edit, "orders.open": _open, "bom.not_ordered": assistant_reads.not_ordered,
-            "bom.gaps": assistant_reads.gaps}
+            "bom.gaps": assistant_reads.gaps, "board.record": assistant_boards.record, "board.check": assistant_boards.check, "order.shop_number": assistant_boards.shop_number}

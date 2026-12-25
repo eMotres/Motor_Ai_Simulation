@@ -262,10 +262,17 @@ def mark_paid(die: str, config: str, order_id: str, who: str, body: Any) -> dict
     return _mutate(die, config, order_id, apply)
 
 
+def shop_note(order: dict) -> Optional[dict]:
+    """The number and the day of the shop, without who wrote them; None when there is none."""
+    was = order.get("shop_order")
+    return {k: was[k] for k in ("number", "on")} if was else None
+
+
 @O.one_at_a_time
-def set_shop_order(die: str, config: str, order_id: str, who: str, body: Any) -> tuple[dict, Optional[dict]]:
+def set_shop_order(die: str, config: str, order_id: str, who: str, body: Any, card: Optional[dict] = None) -> tuple[dict, Optional[dict]]:
     """The number the shop gave this order on its own site, and the day (``{"number", "on"}``; an empty number takes it off again).  A note beside the order: the
-    status, positions, quantities and files do not change, so it is written at any time, also after the order was placed.  Returns ``(order, what stood there before)``."""
+    status, positions, quantities and files do not change, so it is written at any time, also after the order was placed.  Returns ``(order, what stood there before)``.
+    ``card`` = the confirmed card of the assistant ``{"was"}``: written only while the number it showed as the old one stands there."""
     from motor_ai_sim.directory.models import check_no_bank_fields
     body = body if isinstance(body, dict) else {}
     try:
@@ -283,6 +290,8 @@ def set_shop_order(die: str, config: str, order_id: str, who: str, body: Any) ->
     was = order.get("shop_order")
     if (was or {}).get("number", "") == number and (not number or was.get("on") == day):
         return order, was                                    # the same again (a double click)
+    if card and shop_note(order) != card["was"]:
+        raise O.OrderError("shop_number_changed", "The order number of the shop was changed since the assistant showed this card. Nothing was written; ask again.", status=409)
 
     def apply(o):
         if number:

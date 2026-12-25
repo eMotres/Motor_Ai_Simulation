@@ -1,6 +1,6 @@
 // Production module — fetch wrappers for /api/production/* and /api/admin/production/*
 // (docs/PRODUCTION_MODULE_DESIGN.md section 5). The session token is added by the global fetch interceptor.
-import type { OperationInput } from '../../lib/supportFlow';
+import type { AssistantMade, OperationInput } from '../../lib/supportFlow';
 import { xhrPost, type XhrUploadOptions } from '../../lib/uploadXhr';
 import { errorInfo, productionDocumentsZipPath, supersededPrompt, productionProcessDocumentFilename, productionProcessDocumentPath, productionZipFilename, safeFileName, unwrapList } from './helpers';
 import type { RescaledLine } from './costRescale';
@@ -336,8 +336,8 @@ export const productionApi = {
   /** the cards of the assistant (owner 2026-12-25): choose, create the draft it showed, close it */
   assistantPrepare: (die: string, config: string, body: { name: string; input: OperationInput; sid: string }) =>
     call<{ operation: unknown }>('POST', `${base(die, config)}/assistant/prepare`, body).then((r) => r.operation),
-  assistantConfirm: (die: string, config: string, card: string) =>
-    call<{ order_id: string; number: string }>('POST', `${base(die, config)}/assistant/cards/${enc(card)}/confirm`),
+  assistantConfirm: (die: string, config: string, card: string, boards?: Record<string, BoardAnswer>) =>
+    call<AssistantMade>('POST', `${base(die, config)}/assistant/cards/${enc(card)}/confirm`, boards && { boards }),
   assistantDismiss: (die: string, config: string, card: string) => call<{ ok: boolean }>('POST', `${base(die, config)}/assistant/cards/${enc(card)}/dismiss`),
   confirmInvoice: (die: string, config: string, id: string, body: { all: true } | { lines: InvoiceEdit[] }) =>
     call<{ proposal: InvoiceProposal; skipped?: Array<{ part_id: string; order: string }> }>('POST', `${base(die, config)}/invoices/${enc(id)}/confirm`, body),

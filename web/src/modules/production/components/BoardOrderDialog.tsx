@@ -10,7 +10,7 @@ import { answersBody, answersReady, firstAnswers, warningsOf, type Answer, type 
 import type { BoardAnswer, BoardQuestion, ProdCtx } from '../types';
 import { BoardFiles, useWarningText } from './BoardSet';
 
-const BoardOrderDialog: React.FC<{ ctx: ProdCtx; questions: BoardQuestion[]; lang: 'en' | 'zh'; busy: boolean; onClose: () => void; onAnswer: (boards: Record<string, BoardAnswer>) => void }> =
+const BoardOrderDialog: React.FC<{ ctx: Pick<ProdCtx, 'die' | 'config'>; questions: BoardQuestion[]; lang: 'en' | 'zh'; busy: boolean; onClose: () => void; onAnswer: (boards: Record<string, BoardAnswer>) => void }> =
   ({ ctx, questions, lang, busy, onClose, onAnswer }) => {
     const { t } = useTranslation('production');
     const text = useWarningText();

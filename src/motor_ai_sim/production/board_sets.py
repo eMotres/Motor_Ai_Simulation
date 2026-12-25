@@ -11,6 +11,8 @@ person (or an agent) RECORDS the set: the revision, every file with its role and
 * The order line carries the mark ``board`` (:func:`for_line`).  A line without it was made before the sets existed and stays as it was."""
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 import zipfile
 from pathlib import Path
@@ -138,9 +140,9 @@ def _text(value: Any, what: str, required: bool = False) -> str:
     return out
 
 
-def record(die: str, config: str, part_id: str, who: str, body: Any) -> dict:
-    """Record a set: ``{"revision", "assembly": bool, "params"?: {...}, "files": [{"file_id", "role", "variants"?: [name], "unchanged"?: bool}]}`` (``params``:
-    :mod:`board_params`).  Only current files of this production; the sha256 is taken here.  The same set sent twice (a double click) is one set."""
+def build(die: str, config: str, part_id: str, who: str, body: Any) -> dict:
+    """The set of ``{"revision", "assembly": bool, "params"?: {...}, "files": [{"file_id", "role", "variants"?: [name], "unchanged"?: bool}]}`` (``params``:
+    :mod:`board_params`), not stored yet.  Only current files of this production; the sha256 is taken here."""
     body = body if isinstance(body, dict) else {}
     parts, _docs = _load(die, config)
     part = next((p for p in parts if p.get("id") == part_id), None)
@@ -176,11 +178,28 @@ def record(die: str, config: str, part_id: str, who: str, body: Any) -> dict:
     new = {"id": models._new_id("bset"), "part_id": part_id, "revision": revision, "assembly": body.get("assembly") is True, **({"params": params} if params else {}), "files": files, "created_at": models._now(), "created_by": who}
     if len(variants_of(new)) > MAX_VARIANTS:
         raise O.OrderError("bad_form", "At most %d variants." % MAX_VARIANTS)
-    kept: dict = {}
+    return new
 
-    def same(a, b):                                                       # ``refs`` are read from the file, whose sha256 is compared
-        plain = [[{k: v for k, v in f.items() if k != "refs"} for f in s.get("files") or []] for s in (a, b)]
-        return plain[0] == plain[1] and all(a.get(k) == b.get(k) for k in ("revision", "assembly", "params"))
+
+def _content(s: dict) -> dict:
+    """What makes two sets the same; ``refs`` are read from the file, whose sha256 is compared."""
+    return {"files": [{k: v for k, v in f.items() if k != "refs"} for f in s.get("files") or []], **{k: s.get(k) for k in ("revision", "assembly", "params")}}
+
+
+def same(a: dict, b: dict) -> bool:
+    return _content(a) == _content(b)
+
+
+def digest(s: dict) -> str:
+    return hashlib.sha256(json.dumps(_content(s), ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
+
+
+def record(die: str, config: str, part_id: str, who: str, body: Any, card: Optional[dict] = None, via: str = "") -> dict:
+    """Record a set (:func:`build`).  The same set sent twice (a double click) is one set.  ``card`` = the confirmed card of the assistant ``{"id", "digest", "was"}``
+    (``was``: the id of the set that was current then, "" = none): only what it showed is written; ``via`` then says so in the audit."""
+    new, kept = build(die, config, part_id, who, body), {}
+    if card and digest(new) != card["digest"]:
+        raise O.OrderError("board_changed", "The files changed since the assistant showed this set. Nothing was recorded; ask for it again.", status=409)
 
     def put(d):
         rows = d.setdefault("sets", [])
@@ -188,12 +207,18 @@ def record(die: str, config: str, part_id: str, who: str, body: Any) -> dict:
         if last is not None and same(last, new):
             kept["set"] = last
             return
-        rows.append(new)
+        if card and (last or {}).get("id", "") != card["was"]:
+            kept["later"] = True
+            return
+        rows.append({**new, "card": card["id"]} if card else new)
         kept["set"], kept["new"] = new, True
     store.mutate_file(die, config, SETS_FILE, put)
+    if kept.get("later"):
+        raise O.OrderError("board_changed", "Another file set was recorded since the assistant showed this one. Nothing was recorded; ask for it again.", status=409)
     if kept.get("new"):
         store.append_audit(die, config, models.audit_entry(who, "create", "board_set", new["id"], {
-            "part_id": part_id, "revision": revision, "assembly": new["assembly"], **({"params": params} if params else {}), "files": [{k: f[k] for k in ("file_id", "name", "role", "sha256", "variants", "unchanged")} for f in files]}))
+            "part_id": part_id, "revision": new["revision"], "assembly": new["assembly"], **({"params": new["params"]} if new.get("params") else {}),
+            "files": [{k: f[k] for k in ("file_id", "name", "role", "sha256", "variants", "unchanged")} for f in new["files"]], **({"via": via} if via else {})}))
     return kept["set"]
 
 
@@ -321,12 +346,17 @@ def refusal(questions: list[dict]) -> O.OrderError:
     return O.OrderError("board_confirm", "Circuit boards need an answer before the order goes on (variant or warnings): %s." % names, status=409, extra={"boards": questions})
 
 
-def needs_person(die: str, config: str, part: dict, docs: list) -> bool:
-    """Can this part not go into an order without an answer of the person (the assistant leaves it out of its drafts)."""
+def asks(die: str, config: str, part: dict, docs: list) -> tuple[Optional[dict], str]:
+    """``(question, why not)``: what a person has to answer before this part goes into an order, or the code why it cannot be ordered at all; ``(None, "")``: nothing."""
     try:
-        return for_line(die, config, part, categories.describe(part), docs)[2] is not None
-    except O.OrderError:
-        return True
+        return for_line(die, config, part, categories.describe(part), docs)[2], ""
+    except O.OrderError as exc:
+        return None, exc.code
+
+
+def needs_person(die: str, config: str, part: dict, docs: list) -> bool:
+    """Can this part not go into an order without an answer of the person."""
+    return asks(die, config, part, docs) != (None, "")
 
 
 def sheet_text(line: dict) -> str:

@@ -9,7 +9,7 @@ from typing import Optional
 from fastapi import APIRouter, Header, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 
-from motor_ai_sim.production import access, assistant_edit as AE, assistant_orders as AO, assistant_store as cards, order as O, order_routes as OR
+from motor_ai_sim.production import access, assistant_boards as AB, assistant_edit as AE, assistant_orders as AO, assistant_store as cards, board_sets as B, order as O, order_routes as OR
 from motor_ai_sim.production import routes as R
 from motor_ai_sim.production.confirm_routes import _not_agent
 
@@ -36,16 +36,42 @@ async def prepare(request: Request, die: str, config: str):
     return {"operation": await run_in_threadpool(AO.answer, request, {"die": die, "config": config}, body.get("name"), body.get("input"), str(body.get("sid") or ""))}
 
 
-@router.post("/{die}/{config}/assistant/cards/{card_id}/confirm")
-async def confirm(request: Request, die: str, config: str, card_id: str, authorization: Optional[str] = Header(default=None)):
-    """Write what the card showed - a new draft order, or the change of a draft - through the same function as the page.  Pressed twice it answers the same."""
-    _not_agent(authorization)
-    user, production = access.require_order_writer(request, die, config)
+async def _mine(request: Request, die: str, config: str, card_id: str) -> tuple[dict, dict, dict]:
+    """``(user, production, card)``: the person's own card, with the right its operation needs, asked now."""
+    user, production = access.require_member_with_full_view(request, die, config)
     card = await run_in_threadpool(cards.get, die, config, card_id, R._email(user))
+    if card is not None and card["op"] == "board.record":
+        return (*access.require_editor_with_full_view(request, die, config), card)
+    user, production = access.require_order_writer(request, die, config)
     if card is None:
         raise _refuse("card_not_found")
+    return user, production, card
+
+
+def _made(die: str, config: str, card: dict) -> Optional[dict]:
+    """What this card wrote already."""
+    find = {"order_draft.edit": AE.written, "board.record": AB.recorded, "order.shop_number": AB.numbered}.get(card["op"])
+    return find(die, config, card) if find else O.order_of_card(die, config, card["id"])
+
+
+async def _answers(request: Request, asked: list) -> dict:
+    """The person's answers about the circuit boards the card asked for; any other part is dropped."""
     try:
-        made = await run_in_threadpool(AE.written, die, config, card) if card["op"] == "order_draft.edit" else await run_in_threadpool(O.order_of_card, die, config, card_id)
+        body = await request.json() if await request.body() else {}
+    except ValueError:
+        body = {}
+    given = body.get("boards") if isinstance(body, dict) else None
+    return {k: v for k, v in given.items() if k in asked} if isinstance(given, dict) else {}
+
+
+@router.post("/{die}/{config}/assistant/cards/{card_id}/confirm")
+async def confirm(request: Request, die: str, config: str, card_id: str, authorization: Optional[str] = Header(default=None)):
+    """Write what the card showed - a new draft order, the change of a draft, the file set of a circuit board, the shop's number of an order - through the same
+    function as the page.  Pressed twice it answers the same."""
+    _not_agent(authorization)
+    user, production, card = await _mine(request, die, config, card_id)
+    try:
+        made = await run_in_threadpool(_made, die, config, card)
     except O.OrderError as exc:
         raise OR._fail(exc)
     if made is None:
@@ -58,18 +84,27 @@ async def confirm(request: Request, die: str, config: str, card_id: str, authori
             if await run_in_threadpool(O.get_order, die, config, body["order_id"]) is None:
                 raise _refuse("order_gone")
             made = await OR.change_order(user, production, die, config, body["order_id"], body["patch"], card=shown, via=via)
+        elif card["op"] == "board.record":
+            try:
+                made = await run_in_threadpool(B.record, die, config, body["part_id"], R._email(user), body["set"], {**shown, "was": body["was"]}, via)
+            except O.OrderError as exc:
+                raise OR._fail(exc)
+            await run_in_threadpool(R._touch, die, config)
+        elif card["op"] == "order.shop_number":
+            made = await OR.note_shop_number(user, die, config, body["order_id"], body["shop"], {"was": body["was"]}, via)
         else:
-            made = await OR.create_order(user, production, die, config, body["list"], body, card=shown, via=via)
+            asked = body.get("asked") or []
+            answers = {"boards": await _answers(request, asked)} if asked else {}
+            made = await OR.create_order(user, production, die, config, body["list"], {**body, **answers}, card={**shown, "boards": asked}, via=via)
         await run_in_threadpool(cards.close, die, config, card_id, "done", made["id"])
+    if card["op"] == "board.record":
+        return {"part_id": made["part_id"], "revision": made["revision"]}
     return {"order_id": made["id"], "number": made["number"]}
 
 
 @router.post("/{die}/{config}/assistant/cards/{card_id}/dismiss")
 async def dismiss(request: Request, die: str, config: str, card_id: str):
-    user, _production = access.require_order_writer(request, die, config)
-    card = await run_in_threadpool(cards.get, die, config, card_id, R._email(user))
-    if card is None:
-        raise _refuse("card_not_found")
+    _user, _production, card = await _mine(request, die, config, card_id)
     if card["state"] == "open":
         await run_in_threadpool(cards.close, die, config, card_id, "dismissed")
     return {"ok": True}

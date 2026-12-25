@@ -124,6 +124,7 @@
       "stockNotSubtracted": "数量未扣减库存。",
       "stockUnseen": "您的账户看不到库存：未核对库存。",
       "create": "创建草稿",
+      "createBoards": "核对电路板并创建草稿",
       "dismiss": "不创建",
       "made": "草稿 {number} 已创建，尚未下单。",
       "closed": "已关闭，未创建任何内容。"
@@ -134,6 +135,8 @@
       "not_in_bom": "BOM 中没有找到",
       "assembly": "装配件按其零件订货",
       "board": "电路板：请在 BOM 中选择型号并检查文件",
+      "board_no_set": "电路板没有已登记的文件集：请先登记",
+      "board_no_gerber": "电路板缺少 Gerber 文件：不能订货",
       "no_quantity": "BOM 中没有数量",
       "other_list": "在另一份清单中，需要单独的订单",
       "in_this_draft": "已在此草稿中",
@@ -148,6 +151,9 @@
       "everything": "所有未订货的（{n}）",
       "allOfThem": "以上全部（{n}）",
       "draft": "哪一个草稿？",
+      "order": "哪个订单？",
+      "board": "哪块电路板？",
+      "not_found_board": "这里没有电路板“{word}”。您指的是哪一块？",
       "not_found": "BOM 中没有找到：{word}。以下零件尚未订货，您指的是哪一个？",
       "not_found_new": "BOM 中没有找到：{word}。以下零件尚未订货，要加入哪一个？",
       "not_found_draft": "此草稿中没有找到：{word}。您指的是哪一项？",
@@ -183,7 +189,7 @@
     "refused": {
       "no_right": "您的账户在此生产项目中不能执行此操作。生产项目的所有者或有订单权限的人可以执行。",
       "no_production": "没有您的账户可以执行此操作的生产项目。",
-      "unknown_operation": "助手目前还不能执行此操作。它可以准备或修改订单草稿、打开已有订单，以及显示尚未订货、缺少图纸或供应商的零件。",
+      "unknown_operation": "助手目前还不能执行此操作。它可以准备或修改订单草稿、打开已有订单、填写商店订单号、登记和核对电路板的文件集，以及显示尚未订货、缺少图纸或供应商的零件。",
       "bad_number": "“{value}”不能作为{field}。",
       "all_ordered": "BOM 中的所有零件都已在订单中。",
       "not_in_bom": "此生产项目的 BOM 中没有找到：{words}",
@@ -198,6 +204,14 @@
       "no_draft": "这里没有订单草稿。助手可以准备一个新的。",
       "tooling_motors": "这是工装清单的订单，与电机数无关。请给出某个零件的数量。",
       "nothing_changes": "草稿不会有任何变化。",
+      "no_edit_right": "您的账户不能在此生产项目中登记电路板的文件集。生产项目的编辑者可以。",
+      "no_board": "此生产项目没有电路板。",
+      "no_shop_number": "商店给出的订单号是什么？请连同订单一起写出。",
+      "no_order": "这里没有等待商店订单号的订单。",
+      "order_cancelled": "订单 {value} 已取消。",
+      "shop_number_long": "商店的订单号最多 {value} 个字符。",
+      "bad_date": "“{value}”不是日期。",
+      "shop_number_same": "订单 {words} 已记录此号码：{value}。",
       "last_position": "{value} 将没有任何项。请您在草稿页面上自行删除草稿。",
       "supplier_unknown": "“{value}”不在您可选的供应商中。未作任何修改。",
       "gone_from_bom": "草稿中的这些零件已不在 BOM 中：{names}。请先将其从草稿中移除。"
@@ -212,6 +226,8 @@
       "order_right_required": "您的账户不能在此生产项目中创建或修改订单。",
       "changed_meanwhile": "订单在此期间已被修改。未保存任何内容。请重新向助手提出。",
       "order_gone": "此草稿已被删除。未保存任何内容。",
+      "board_changed": "电路板的文件在此期间已变化。未保存任何内容。请重新向助手提出。",
+      "shop_number_changed": "商店的订单号在此期间已被修改。未保存任何内容。请重新向助手提出。",
       "cancelled": "此订单已取消。未保存任何内容。"
     },
     "edit": {
@@ -244,6 +260,48 @@
         "no_drawing_bought": "没有图纸的外购件",
         "no_supplier": "没有供应商"
       }
+    },
+    "board": {
+      "title": "电路板文件集",
+      "revision": "电路板版本",
+      "makeBare": "改为仅裸板",
+      "makeAssembled": "改为含贴装",
+      "unchanged": "标为未修改",
+      "leaveOut": "不列入",
+      "notInSet": "未列入文件集",
+      "takeIn": "列入",
+      "out": {
+        "replaced": "已被取代或归档",
+        "no_file": "没有此文件",
+        "no_role": "名称看不出文件类型，请在电路板页面上列入",
+        "other_part": "属于另一个零件",
+        "other_revision": "另一个版本",
+        "left": "未列入"
+      },
+      "blocked": {
+        "no_gerber": "此文件集中没有 Gerber 文件。请先在电路板页面上传。",
+        "no_revision": "电路板的版本未知。请写明，例如“版本 1.2”。",
+        "variants": "此电路板有多种贴装型号。哪个文件属于哪种型号，请在其页面上设定。",
+        "same": "此文件集已登记，没有变化。"
+      },
+      "save": "登记文件集",
+      "dismiss": "不登记",
+      "made": "版本 {revision} 的文件集已登记。",
+      "closed": "已关闭，未登记任何内容。",
+      "noSet": "此电路板没有已登记的文件集。",
+      "clean": "没有发现问题。",
+      "newer": "此文件集之后的新文件",
+      "found": "找到的文件",
+      "propose": "准备新的文件集"
+    },
+    "shop": {
+      "title": "订单 {number} 的商店订单号",
+      "number": "商店订单号",
+      "on": "商店下单日期",
+      "save": "保存号码",
+      "dismiss": "不保存",
+      "made": "号码已保存到订单 {number}。",
+      "closed": "已关闭，未保存任何内容。"
     }
   }
 }

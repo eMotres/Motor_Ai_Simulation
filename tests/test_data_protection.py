@@ -386,6 +386,7 @@ def test_reapply_leaves_an_account_that_was_opened_again(env):
     from motor_ai_sim import users as U
     _seed_person(env, ALICE)
     AL.purge(ALICE, actor="admin@example.com", reason="test")
+    U.create_user(ALICE, PW, role="user")
     _seed_person(env, ALICE)
     with U._LOCK:
         users = U._load()

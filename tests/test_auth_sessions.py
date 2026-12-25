@@ -591,7 +591,7 @@ def test_an_account_sees_only_the_tickets_filed_since_it_was_opened(env, monkeyp
     old = client.post("/api/support/tickets", headers=_bearer(cli), json={"type": "bug", "title": "of the former account"}).json()["ticket"]["id"]
     new = client.post("/api/support/tickets", headers=_bearer(cli), json={"type": "bug", "title": "mine"}).json()["ticket"]["id"]
     real = T._all
-    monkeypatch.setattr(T, "_all", lambda: [{**r, "createdAt": r["createdAt"] - 86_400_000.0} if r["id"] == old else r for r in real()])
+    monkeypatch.setattr(T, "_all", lambda *a: [{**r, "createdAt": r["createdAt"] - 86_400_000.0} if r["id"] == old else r for r in real(*a)])
     mine = client.get("/api/support/tickets", headers=_bearer(cli)).json()
     assert [t["id"] for t in mine["tickets"]] == [new] and mine["count"] == 1
     assert client.get("/api/admin/tickets", headers=_bearer(adm)).json()["count"] == 2

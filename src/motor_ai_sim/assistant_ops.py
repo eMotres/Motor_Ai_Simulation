@@ -66,6 +66,14 @@ OPERATIONS: tuple[Operation, ...] = (
     Operation("order.shop_number", FILL, WORKS, ORDERS_RIGHT, "the order number of the shop of an order", ("number", "shop", "on"), _lines("POST ~/orders/{order_id}/shop-number")),
     Operation("order.receive", FILL, WORKS, "whoever reads the orders of the production", "goods receipt of a placed order, partly or in full",
               ("number", "parts", "qty", "all", "on", "note"), _lines("POST ~/orders/{order_id}/receive")),
+    Operation("schedule.fill", FILL, WORKS, "editors of the production; the factory: its own phases, what really happened", "dates, status and progress of the schedule and its milestones",
+              ("phase", "milestone", "start", "end", "started", "finished", "status", "percent", "shift", "date", "done", "note"), _lines("PUT ~/schedule")),
+    Operation("checklist.set", FILL, WORKS, PAGE_RIGHT, "status and note of checklist items", ("items", "category", "all", "status", "note"), _lines("PUT ~/checklist")),
+    Operation("part.fill", FILL, WORKS, "editors of the production", "name, category, material, specification, coating, thickness and quantity per motor of a part",
+              ("part", "name", "category", "material", "spec", "coating", "thickness", "qty"), _lines("PATCH ~/parts/{part_id}")),
+    Operation("part.purchase", FILL, WORKS, PAGE_RIGHT, "supplier, lead time, dates and note of the purchasing line of a part",
+              ("part", "supplier", "lead", "need_by", "requested", "confirmed", "note"), _lines("PUT ~/procurement/{part_id}")),
+    Operation("production.motors", FILL, WORKS, "editors of the production", "the number of motors of a production", ("motors",), _lines("PATCH ~/order-quantity")),
     Operation("orders.open", SUBMIT_CONFIRM, WORKS, "whoever reads the orders of the production",
               "open an order, so that the person places, sends, pays, reverts, cancels or deletes it", ("number", "action"), _lines("""
               POST ~/orders/{order_id}/ordered
@@ -92,20 +100,15 @@ OPERATIONS: tuple[Operation, ...] = (
               PATCH ~/shop-orders/{order_id}
               POST ~/shop-orders/parse
               POST /api/stock/corrections""")),
-    Operation("bom.fill", FILL, PLANNED, PAGE_RIGHT, "BOM rows, parts, quantities, purchasing and cost fields of a production", routes=_lines("""
+    Operation("bom.fill", FILL, PLANNED, PAGE_RIGHT, "new parts, rows, links and cost fields of the BOM", routes=_lines("""
               PUT ~/bom
               POST ~/bom/import
               POST ~/parts
-              PATCH ~/parts/{part_id}
               POST ~/parts/relink
-              PUT ~/procurement/{part_id}
-              PATCH ~/order-quantity
               PUT ~/costs
               PUT ~/assembly-cost""")),
-    Operation("production.fill", FILL, PLANNED, PAGE_RIGHT, "schedule, checklist, assembly steps and settings of a production", routes=_lines("""
-              PUT ~/schedule
+    Operation("production.fill", FILL, PLANNED, PAGE_RIGHT, "schedule baseline, assembly steps and settings of a production", routes=_lines("""
               POST ~/schedule/baseline
-              PUT ~/checklist
               PUT ~/process
               PUT ~/assembly_process
               POST ~/assembly_process/template
@@ -498,8 +501,46 @@ def answer_language(turns: Iterable[Any], ui_lang: str = "") -> str:
     return f"LANGUAGE OF THIS ANSWER: {name}. This goes for the whole answer, also for the sentence before an operation; exact labels of the screen stay as they are."
 
 
-def prompt(*, production_open: bool, may_order: bool, may_read_orders: bool, may_edit: bool = False, categories: Iterable[dict] = ()) -> str:
-    """The operations this signed-in person may ask for HERE.  Only fixed words of the application: no production, part, supplier or price is named."""
+_DAY = "YYYY-MM-DD, MM-DD without a year, today, tomorrow, +N (in N days) or the English weekday; you do not know today's date, so never work out a date"
+_FILL_RULE = ("### Filling in fields of the production\n"
+              "A plain statement of a fact IS the request to write it down (\"assembly is 60 % ready\", \"the shaft is made of X\", \"we need the covers by 1 April\", \"the insulation test is done\"): write the marker at once. "
+              "Do not ask whether to write it, which part or item exactly, which year, or for a missing value: the application looks the words up, asks by itself what it needs, and shows was -> now before anything is saved. "
+              "Pass part and item words as the person said them. A question about these things, and advice, get no marker of this group.")
+_FILL_WORDS = (
+    ("schedule.fill", "### schedule.fill - change the schedule of the production\n"
+     "Use it when the person gives a date, a status or progress of a phase or of a milestone, or moves the schedule (\"design is finished\", \"testing starts on 12 March\", \"move assembly by 5 days\").\n"
+     "Phases: requirements, design, ordering, assembly, testing, delivery. Milestones: design freeze, all POs placed, all parts received, first article approved, tests passed, shipped.\n"
+     "Inputs, only what the person said: phase (one or more of the English names above separated by ; or all), milestone (same), "
+     "start and end (the PLANNED days: " + _DAY + "), started and finished (the days it REALLY started or ended: the same words, also yesterday), "
+     "status (not_started, in_progress, done, blocked), percent (0 to 100), shift (days to move the plan, with a minus for earlier; two weeks are 14), "
+     "date (the day of a milestone), done (yes or no, for a milestone), note.\n"
+     "Examples: [[OPERATION: schedule.fill, phase=design, status=done, finished=yesterday]]; [[OPERATION: schedule.fill, phase=\"assembly;testing\", shift=5]]; [[OPERATION: schedule.fill, milestone=\"first article approved\", done=yes]]\n"
+     "\"Design is finished\" without a day is status=done alone. \"Assembly stands, no bearings\" is phase=assembly, status=blocked, note=\"no bearings\". When a single part or an order is late, that is not the schedule. Without a phase write the marker without it: the application asks."),
+    ("checklist.set", "### checklist.set - set the status of checklist items\n"
+     "Use it when the person says that items of the checklist are done, optional, to confirm or lack information, or wants a note on them.\n"
+     "Inputs, only what the person said: items (numbers or words of the items as the person wrote them, separated by ; a range is 3-7), category (assembly, checks, process, tests, parts, fasteners, packaging, discussion, "
+     "certification: only when a whole group is meant), all=yes (every open item), status (to_do, to_confirm, missing_info, optional, done), note.\n"
+     "Examples: [[OPERATION: checklist.set, items=\"3;5-7\", status=done]]; [[OPERATION: checklist.set, items=\"insulation test\", status=done, note=\"1000 V\"]]\n"
+     "Uploading a document as evidence is done by the person on the Checklist tab."),
+    ("part.fill", "### part.fill - fill in the fields of a part in the BOM\n"
+     "Use it when the person gives the material, coating, thickness, specification, category, name or the quantity PER MOTOR of a part.\n"
+     "Inputs, only what the person said: part (the part as named, words as in \"Welle|shaft\", several separated by ;), material, spec, coating, thickness (mm), "
+     "category (one of these ids: {ids}), name (the NEW name), qty (the new number of pieces per motor). none empties a text field.\n"
+     "Example: [[OPERATION: part.fill, part=\"Welle|shaft\", material=\"42CrMo4\", coating=\"black oxide\"]]\n"
+     "Write material, coating and specification exactly as the person did, never your own proposal. Pieces to ORDER are not this operation. New parts and drawings are added by the person in the BOM."),
+    ("part.purchase", "### part.purchase - fill in the purchasing line of a part in the BOM\n"
+     "Use it when the person gives the supplier, lead time or delivery dates of a PART (\"the magnets come from X\", \"lead time of the shaft is 21 days\"). The supplier of a draft ORDER is order_draft.edit.\n"
+     "Inputs, only what the person said: part (as above), supplier (as written), lead (days; two weeks are 14), need_by (the day the assembly needs it), requested (the day we ask for), confirmed (the day the supplier "
+     "promised), note. Days: " + _DAY + ".\n"
+     "Example: [[OPERATION: part.purchase, part=\"Magnet\", lead=21, confirmed=03-15]]"),
+    ("production.motors", "### production.motors - the number of motors this production makes\n"
+     "Use it only when the person changes the number of motors of the PRODUCTION (\"we build 20 motors now, not 10\"). The motors of one draft order are order_draft.edit. "
+     "Input: motors (the new number). Example: [[OPERATION: production.motors, motors=20]]"),
+)
+
+
+def prompt(*, production_open: bool, may_order: bool, may_read_orders: bool, may_edit: bool = False, may_fill: Iterable[str] = (), categories: Iterable[dict] = ()) -> str:
+    """The operations this signed-in person may ask for HERE (``may_fill``: the names of those that fill in fields).  Only fixed words of the application: no production, part, supplier or price is named."""
     if production_open:
         where = "The person has a production open, so \"here\" and \"this motor\" mean that production; the application knows which one."
     else:
@@ -507,8 +548,8 @@ def prompt(*, production_open: bool, may_order: bool, may_read_orders: bool, may
     lines = ["## Operations you can start (hidden from the user)",
              "You cannot write or change anything yourself. You NAME one operation with a marker on its own line at the end of the reply. The application then checks the "
              "person's rights, finds the data and shows a card under your reply. The person decides on the card. " + where]
+    ids, may_fill = ", ".join("%s (%s)" % (c["id"], c["en"]) for c in categories), set(may_fill)
     if may_order:
-        ids = ", ".join("%s (%s)" % (c["id"], c["en"]) for c in categories)
         lines.append("### order_draft.create - prepare a draft order from the BOM\n"
                      "Use it when the person asks to order, buy, purchase, request or prepare an order of parts, also in a very short form (\"CNC 4\", \"order magnets\"). "
                      "To put something into THE DRAFT (a part, a number, a supplier) is order_draft.edit, not this.\n"
@@ -583,6 +624,9 @@ def prompt(*, production_open: bool, may_order: bool, may_read_orders: bool, may
                      "### bom.gaps - which parts have no drawing, no supplier or no price\n"
                      "Input: what (drawing, supplier or price, several separated by ; and left out when the person names none), category as above. Example: [[OPERATION: bom.gaps, what=drawing]]\n"
                      "These four questions change nothing. \"Order what is not ordered yet\" is order_draft.create with all=yes, not a question.")
+    if may_fill:
+        lines.append(_FILL_RULE)
+    lines += [text.replace("{ids}", ids) for name, text in _FILL_WORDS if name in may_fill]
     if production_open and not may_order:
         lines.append("This person may NOT create or change orders in this production: say so, and that the production's owner or a person with the orders right can do it. "
                      "Write no order_draft marker.")

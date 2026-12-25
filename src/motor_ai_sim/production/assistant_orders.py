@@ -89,18 +89,20 @@ def prompt(request: Any, place: Any) -> str:
     """The block of the system prompt with the operations open to this person here; "" when it cannot be decided."""
     try:
         user, production = _member(request, place)
+        from motor_ai_sim.production import assistant_boards, assistant_fields
         if production is not None:
-            order, read = access.can_order_and_price(user, production), access.can_read_orders(user, production)
+            here = [production]
         elif isinstance(place, dict) and place.get("die"):
-            order = read = False                                      # a production is open, but not to this person in full (no member, no signed NDA)
+            here = []                                                 # a production is open, but not to this person in full (no member, no signed NDA)
         else:
-            order = bool(_productions(request, user, access.can_order_and_price))
-            read = order or bool(_productions(request, user, access.can_read_orders))
-        if not (order or read or production is not None):
+            here = _productions(request, user, lambda _u, _p: True)
+        may = lambda right: any(right(user, p) for p in here)         # noqa: E731
+        order = may(access.can_order_and_price)
+        read, edit = order or may(access.can_read_orders), may(assistant_boards.may_edit)
+        fill = [name for name, right in assistant_fields.RIGHTS.items() if may(right)]
+        if not (order or read or edit or fill or production is not None):
             return ""
-        may_edit = lambda u, p: access.can_edit(str(u.get("email") or ""), p, access.is_admin(u))          # noqa: E731 - the right of the board's page
-        edit = may_edit(user, production) if production is not None else order or bool(_productions(request, user, may_edit))
-        return ops.prompt(production_open=production is not None, may_order=bool(order), may_read_orders=bool(read), may_edit=bool(edit), categories=categories.CATEGORIES)
+        return ops.prompt(production_open=production is not None, may_order=order, may_read_orders=read, may_edit=edit, may_fill=fill, categories=categories.CATEGORIES)
     except Exception:                                                 # noqa: BLE001 - without rights there are no operations; the answer still goes out
         return ""
 
@@ -517,7 +519,8 @@ def _open(request: Any, user: dict, production: Optional[dict], given: dict, sid
 
 
 def _answers() -> dict:
-    from motor_ai_sim.production import assistant_boards, assistant_edit, assistant_reads, assistant_receipts
+    from motor_ai_sim.production import assistant_boards, assistant_edit, assistant_fields, assistant_reads, assistant_receipts
     return {"order_draft.create": _draft, "order_draft.edit": assistant_edit.edit, "orders.open": _open, "bom.not_ordered": assistant_reads.not_ordered,
             "bom.gaps": assistant_reads.gaps, "bom.awaited": assistant_reads.awaited, "bom.missing": assistant_reads.missing, "board.record": assistant_boards.record, "board.check": assistant_boards.check, "order.shop_number": assistant_boards.shop_number,
-            "order.receive": assistant_receipts.receive}
+            "order.receive": assistant_receipts.receive, "schedule.fill": assistant_fields.schedule, "checklist.set": assistant_fields.checklist_set,
+            "part.fill": assistant_fields.part_fill, "part.purchase": assistant_fields.purchase, "production.motors": assistant_fields.motors}

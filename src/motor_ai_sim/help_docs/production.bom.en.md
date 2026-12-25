@@ -39,6 +39,12 @@ Use the **Tooling** tab for tooling and fixtures. Its quantities are total quant
 
 **Ask the assistant what is still to come.** "What is ordered and not received?" lists the open positions per order and per shop order, with the quantity received and the expected date; a date that has passed is marked late. "What is missing for the assembly?" compares the need of the BOM with what was received and what is on its way, for the motors of the production or for the number you name ("for 2 motors"). Pieces in stock are shown, not subtracted. "Which parts have no price?" is answered to people who see the purchase prices.
 <!-- /order_reader -->
+
+**Ask the assistant to fill in the purchasing of a part.** "The lead time of the shaft is 21 days", "the supplier promised the magnets for 15 March", "we need the covers by 1 April". It fills in supplier, lead time, requested date, promised date, need-by date and the note of the part; several parts can be named at once. The card shows each field as it is now and as it will be, and **Save** writes it. If somebody changed one of these fields in the meantime, nothing is written: ask the assistant again. Order numbers, order dates and received quantities come from the orders.
+
+<!-- editor -->
+**Ask the assistant to fill in a part of the BOM.** "The material of the shaft is 42CrMo4", "two bolts per motor", "coating of the cover: black anodised", "we build 12 motors". It fills in name, material, specification, coating, thickness, category, the quantity per motor and the number of motors of the production. Prices, drawings, new parts and deleting stay on the page.
+<!-- /editor -->
 <!-- /scope:full -->
 
 <!-- bom_prices -->

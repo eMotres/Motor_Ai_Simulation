@@ -220,6 +220,13 @@ t('a goods receipt: its order, its positions and an id', () => {
   for (const bad of [{ ...card, id: undefined }, { ...card, order: undefined }, { ...card, lines: undefined }, { ...card, die: undefined }]) assert.equal(F.normalizeOperation(bad), null);
 });
 
+t('fields of a production: their rows and an id', () => {
+  const yes = { en: 'Done', zh: '已完成' }, card = { name: 'schedule.fill', kind: 'fields', id: 'card_5', die: 'Demo die', config: 'M1', title: yes, tab: 'timeline',
+    rows: [{ of: yes, field: yes, was: { en: '', zh: '' }, now: yes }], left_out: [], expires_at: 1 };
+  assert.deepEqual(F.normalizeOperation(card), card);
+  for (const bad of [{ ...card, id: undefined }, { ...card, rows: undefined }, { ...card, config: undefined }]) assert.equal(F.normalizeOperation(bad), null);
+});
+
 t('an answer about the BOM: its groups are a list, the numbers of the assembly stay as they came', () => {
   const card = { name: 'bom.missing', kind: 'parts', about: 'missing', die: 'Demo die', config: 'M1', categories: [], total: 6, here: 2, motors: 2, motors_from: 'person', starts_on: '', offer: null,
     groups: [{ reason: 'coming', list: '', rows: [{ part_id: 'pt_1', name: { en: 'Shaft', zh: '' }, need: 4, came: 1, coming: 3, expected: '2026-12-30' }] }] };

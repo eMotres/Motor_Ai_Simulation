@@ -148,7 +148,7 @@ def test_an_account_with_a_clean_workspace_is_preferred_to_a_dirty_one(A):
 
 
 def test_a_dirty_account_is_leased_only_when_nothing_clean_is_free_and_the_leftover_is_named(A):
-    A._locked(lambda st: st.update({a: {"session": "x", "pid": 1, "since": 0, "until": 9e12} for a in ("agent2", "agent3", "agent4")}))
+    A._locked(lambda st: st.update({a: {"session": "x", "pid": 1, "since": 0, "until": 9e12} for a in A.ACCOUNTS[1:]}))
     A._alive = lambda l: True
     got, said = lease_d(A, "s1", [], {"agent1": LEFT})
     assert got == "agent1"
@@ -193,7 +193,7 @@ def test_leftovers_ask_each_account_with_its_own_key_and_skip_clean_and_silent_o
     monkeypatch.setattr(urllib.request, "urlopen", fake)
     got = A.workspace_leftovers(api="http://x")
     assert got == {"agent1": {"die": "D", "config": "C", "edited": ["air_gap"]}}
-    assert len(seen) == 4
+    assert len(seen) == len(A.ACCOUNTS)
 
 
 # ── read-only leases (2026-12-21): GET-only work is not blocked by other sessions' takes ───────────────────────────────────────────────────────────────────
@@ -216,16 +216,16 @@ def test_read_only_prefers_the_accounts_a_writer_cannot_use(A):
     assert lease_ro(A, "watcher", [take("agent3")]) == "agent3"                           # open takes of another session first
     assert lease_ro(A, "watcher", [], dirty={"agent2": LEFT}) == "agent2"                # then a dirty workspace
     assert lease_ro(A, "watcher", []) == "agent1"                                        # then a clean one
-    assert lease_ro(A, "watcher", None) == "agent4"                                      # takes unknown: the last free one
+    assert lease_ro(A, "watcher", None) == A.ACCOUNTS[-1]                                 # takes unknown: the last free one
 
 
 def test_read_only_never_leases_a_busy_account_and_marks_its_own_lease(A):
     import os
-    for a in A.ACCOUNTS[:3]:
+    for a in A.ACCOUNTS[:-1]:
         A._locked(lambda st, a=a: st.update({a: {"session": "x", "pid": os.getpid(), "since": time.time(), "until": time.time() + 600}}))
     got = A.acquire("watcher", 600, os.getpid(), takes=[take("agent1")], read_only=True)
-    assert got == "agent4" and json.loads(A.STATE.read_text())["agent4"]["read_only"] is True
-    assert A.acquire("watcher2", 600, os.getpid(), takes=[], read_only=True) is None    # all four busy (one of them read-only)
+    assert got == A.ACCOUNTS[-1] and json.loads(A.STATE.read_text())[got]["read_only"] is True
+    assert A.acquire("watcher2", 600, os.getpid(), takes=[], read_only=True) is None    # all busy (one of them read-only)
     assert lease(A, "writer", [])[0] is None                                             # a read-only lease is busy for a writer too
 
 

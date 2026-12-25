@@ -61,7 +61,7 @@ def test_virtual_work_series_is_post_solve_aligned_and_trimmed():
               / "simulation" / "fem_solver_2d.py").read_text(encoding="utf-8")
     tree = ast.parse(source)
     solver = next(node for node in tree.body if isinstance(node, ast.FunctionDef)
-                  and node.name == "fem_transient_sliding_band")
+                  and node.name == "_fem_transient_sliding_band_once")
     assert any(isinstance(dec, ast.Name) and dec.id == "_pardiso_scope"
                for dec in solver.decorator_list)
     loops = [node for node in ast.walk(solver) if isinstance(node, ast.While)]
@@ -105,7 +105,7 @@ def test_virtual_work_is_opt_in_and_costs_nothing_when_off():
     assert '_os_sb.environ.get("SB_P2_VIRTUAL_WORK", "0") == "1"' in source
     tree = ast.parse(source)
     solver = next(node for node in tree.body if isinstance(node, ast.FunctionDef)
-                  and node.name == "fem_transient_sliding_band")
+                  and node.name == "_fem_transient_sliding_band_once")
 
     def _guarded(call_name):
         for node in ast.walk(solver):

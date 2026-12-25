@@ -22,7 +22,10 @@ class LinearField:
     def asmK(self, nu):
         return csr_matrix([[10.]])
 
-    def solve_ff(self, matrix, rhs):
+    def solve_ff(self, matrix, rhs, spd=False):
+        # P2Nonlinear's interface since 2938a8088: spd=True sends the matrix to the Cholesky, so it has to be one
+        if spd:
+            np.linalg.cholesky(matrix.toarray())
         result = np.linalg.solve(matrix.toarray(), rhs)
         if self.corruption is not None:
             index, error = self.corruption

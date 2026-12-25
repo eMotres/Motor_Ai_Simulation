@@ -579,18 +579,31 @@ def deletions(register: Optional[Path] = None) -> set:
     return {subj for subj, r in last.items() if r.get("reason") != "region_migrated"}
 
 
+def _opened_after(rec: Any, deleted_at: Any) -> bool:
+    """Is this the account a person opened again AFTER the deletion?  ``created`` is this server's local time to the second;
+    in doubt the answer is no and the deletion holds."""
+    try:
+        return time.mktime(time.strptime(str(rec["created"]), "%Y-%m-%dT%H:%M:%S")) > float(deleted_at)
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return False
+
+
 def reapply_deletions(register: Optional[Path] = None) -> Dict[str, Any]:
     """After a backup restore: purge every account / workspace that the
-    register says was deleted.  Idempotent."""
+    register says was deleted.  Idempotent.  An account that was opened under
+    the same address after the deletion is another account and stays, with its workspace."""
     from motor_ai_sim import users as U
     from motor_ai_sim import workspace as W
     reg = deleted_subjects(register)
-    subjects, gone = {r["subject"] for r in reg}, deletions(register)
+    subjects, gone = {r["subject"]: r for r in reg}, deletions(register)          # the last entry of each
     ws_ids = {r.get("ws_id") for r in reg if r.get("ws_id")}
-    purged = 0
-    for email in list(U._load_soft().keys()):
+    purged = kept = 0
+    for email, rec in list(U._load_soft().items()):
         subj = subject_hash(email)
-        if subj in subjects:                                # an account that moved stays a moved one: it keeps its memberships
+        if subj in subjects and _opened_after(rec, subjects[subj].get("deleted_at")):
+            ws_ids.discard(W.workspace_id(email))
+            kept += 1
+        elif subj in subjects:                                # an account that moved stays a moved one: it keeps its memberships
             purge(email, actor="restore-replay", reason="reapply_deletions" if subj in gone else "region_migrated")
             purged += 1
     orphans = 0
@@ -615,7 +628,7 @@ def reapply_deletions(register: Optional[Path] = None) -> Dict[str, Any]:
             except RuntimeError as e:
                 log.error("reapply: %s: %s", subj, e)
                 failed += 1
-    return {"register_entries": len(reg), "accounts_purged": purged,
+    return {"register_entries": len(reg), "accounts_purged": purged, "accounts_opened_again": kept,
             "orphan_dirs_removed": orphans, "rights_ended": ended, "rights_failed": failed}
 
 

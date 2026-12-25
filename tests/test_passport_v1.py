@@ -190,3 +190,60 @@ def test_loss4_plans_the_extension_skips_infeasible_and_reuses(monkeypatch):
     assert j["meta"]["set"] == "loss4" and j["kw"]["rpm"] == 3000.0 and j["kw"]["n_steps_per_period"] == 60
     assert j["kw"]["magnet_temp_c"] == 69.2 and j["kw"]["coil_temp_c"] == 75.1
     assert set(st["mech"]) == {"2500.0", "3000.0"}
+
+
+# ── plan.static_levels: a peak above 2.5·I0 (opt-in, 2026-12-25) ────────────
+
+def _spec_file(tmp_path, plan):
+    import json
+    p = tmp_path / "spec_x.yaml"
+    p.write_text(json.dumps({
+        "die": "D", "inputs_subdir": "d", "plan": plan,
+        "machines": {"M": {"config": "c", "rated_duty": "r", "peak_duty": "p", "version": "12S",
+                           "owner_bus_V": [36, 48, 50.4], "owner_rated": {"rpm": 1.0, "I_arms": 1.0}}}}), encoding="utf-8")
+    return p
+
+
+def test_static_levels_default_is_unchanged():
+    from motor_ai_sim.passport_v1 import stages as ST
+    assert ST._levels({}) is ST.LEVELS
+    assert ST._levels({"plan": {"envelope_max_factor": 4.0}}) is ST.LEVELS
+    st = {"hot_mtpa": [{"fI": f, "conf_id": "c%g" % f} for f in ST.LEVELS]}
+    assert ST._rated_level(st) is st["hot_mtpa"][ST.LEVELS.index(1.0)]
+
+
+def test_static_levels_extend_the_grid_and_the_demag_probes(monkeypatch):
+    from motor_ai_sim.passport_v1 import stages as ST
+    lv = [0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5]
+    snap = {"plan": {"static_levels": lv}, "rated_duty": {"current_arms": 10.0, "rpm": 1000.0,
+                                                          "steps_per_period": 108},
+            "temperatures": {"hot_magnet_c": 120.0, "hot_coil_c": 110.0}}
+    assert ST._levels(snap) == tuple(lv)
+
+    class _Stop(Exception):
+        pass
+
+    class _R:
+        done = {}
+
+        def run(self, jl):
+            self.ran = [j["id"] for j in jl]
+            raise _Stop
+
+    monkeypatch.setattr(ST, "_base", lambda snap, st, static=True: {"geo": "x"})
+    st = {"hot_mtpa": [{"fI": f, "gamma_mtpa": 1.0} for f in lv]}
+    for plan, extra in ((snap["plan"], ["dm_I3_gmtpa", "dm_I3.5_gmtpa"]), ({}, [])):
+        R = _R()
+        with pytest.raises(_Stop):
+            ST.stage_demag(R, dict(snap, plan=plan), st)
+        assert len(R.ran) == len(ST.DEMAG_PROBES) + len(extra)
+        assert [i for i in R.ran if i in ("dm_I3_gmtpa", "dm_I3.5_gmtpa")] == extra
+
+
+def test_static_levels_fail_closed_in_the_spec(tmp_path):
+    from motor_ai_sim.passport_v1 import spec as SP
+    ok = [0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 2.5, 3.0]
+    assert SP.load_spec(_spec_file(tmp_path, {"static_levels": ok}))["plan"]["static_levels"] == ok
+    for bad in ([0.25, 1.0, 3.5], ok[::-1], ok + [3.0]):
+        with pytest.raises(SP.SpecError, match="static_levels"):
+            SP.load_spec(_spec_file(tmp_path, {"static_levels": bad}))

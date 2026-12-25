@@ -17,6 +17,8 @@ Schema (keys not listed are rejected, so a typo fails closed)::
     plan:                            # optional stage parameters
       loss_speed_factors: [0.25, 0.5, 1.0, 1.5, 2.0]   # × rated speed (+ n_max)
       envelope_max_factor: 4.0
+      static_levels: [0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5]   # x rated current, only when
+                                     # the peak is above 2.5 x rated; must keep every default level
       fixed_gamma_deg: 1.9505        # owner-directed fixed operating angle (no per-level MTPA)
       fixed_gamma_source: "..."
     machines:
@@ -50,7 +52,7 @@ _MACHINE = {"config", "rated_duty", "peak_duty", "version", "owner_bus_V", "owne
             "not_computed_variants", "stage_a_lengths_mm", "mech", "cooling_studies",
             "audit", "k3d", "propellers", "notes"}
 _PLAN = {"loss_speed_factors", "envelope_max_factor", "refine_points", "loss_steps_per_period", "m_margin",
-         "loss_floor_levels", "fixed_gamma_deg", "fixed_gamma_source"}
+         "loss_floor_levels", "fixed_gamma_deg", "fixed_gamma_source", "static_levels"}
 
 
 class SpecError(ValueError):
@@ -72,6 +74,11 @@ def load_spec(path: Path) -> Dict[str, Any]:
     plan = dict(raw.get("plan") or {})
     if set(plan) - _PLAN:
         raise SpecError(f"{p}: unknown plan keys {sorted(set(plan) - _PLAN)}")
+    if plan.get("static_levels") is not None:
+        from motor_ai_sim.passport_v1.stages import LEVELS
+        lv = [float(f) for f in plan["static_levels"]]
+        if lv != sorted(set(lv)) or not set(LEVELS) <= set(lv):
+            raise SpecError(f"{p}: plan.static_levels must rise and keep every default level {LEVELS}")
     for tag, m in raw["machines"].items():
         if not isinstance(m, Mapping):
             raise SpecError(f"{p}: machine {tag!r} is not a mapping")

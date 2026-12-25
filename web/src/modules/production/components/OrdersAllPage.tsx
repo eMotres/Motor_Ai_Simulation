@@ -90,7 +90,7 @@ const OrdersAllPage: React.FC = () => {
               {shown.map((r) => (
                 <TableRow key={`${r.die}/${r.config}/${r.id}`} hover tabIndex={0} sx={{ cursor: 'pointer' }} data-testid="orders-row" onClick={() => open(r)}
                   onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(r); } }}>
-                  <TableCell sx={{ fontWeight: 700, whiteSpace: 'nowrap' }}>{r.number}{r.kind === 'shop' && <Typography component="span" sx={{ ml: 0.75, fontSize: 11.5, fontWeight: 400, color: 'var(--text-3)' }}>{r.shop_order_number || t('ordersAll.shop')}</Typography>}</TableCell>
+                  <TableCell sx={{ fontWeight: 700, whiteSpace: 'nowrap' }}>{r.number}{(r.kind === 'shop' || r.shop_order_number) && <Typography component="span" sx={{ ml: 0.75, fontSize: 11.5, fontWeight: 400, color: 'var(--text-3)' }}>{r.shop_order_number || t('ordersAll.shop')}</Typography>}</TableCell>
                   <TableCell>{productionOf(r)}</TableCell>
                   <TableCell sx={{ color: r.project ? 'var(--text-1)' : 'var(--text-4)' }}>{r.project ? r.project.title : t('ordersAll.none')}</TableCell>
                   <TableCell>{r.supplier}</TableCell>

@@ -1282,6 +1282,13 @@
     "paidOn": "付款日期",
     "reason": "原因",
     "paidNote": "仅为状态标记：此处不付款，也不保存银行信息。",
+    "sums": "SHA256 清单",
+    "sumsTip": "ZIP 中各文件的校验值。上传到商店之前，请先与此清单核对文件。",
+    "shopNumber": "商店订单号",
+    "shopNumberOn": "商店下单日期",
+    "shopNumberIs": "商店订单 {number}，{on}",
+    "shopNumberTip": "填写人：{by}，{at}",
+    "shopNumberNote": "商店给此订单的编号。项目、数量、文件和状态都不会改变。留空则删除编号。",
     "cancelNote": "订单将以已取消和此原因保留在列表中。它写入采购状态的内容保持不变。其价格保留在 BOM 中，并可在 BOM 中编辑。",
     "cancelDraftNote": "草稿将被取消并保留在列表中。",
     "cancelledNote": "已取消：{reason}",
@@ -1312,7 +1319,8 @@
     "dialog": {
       "paid": "标记为已付款",
       "cancel": "取消订单",
-      "revert": "退回草稿"
+      "revert": "退回草稿",
+      "shop": "商店订单号"
     },
     "nesting": {
       "title": "激光套料",
@@ -1662,6 +1670,44 @@
     "noGerber": "没有 Gerber 文件。没有该文件不能订购电路板。",
     "earlier": "以前的文件集：{list}",
     "lineTip": "订购此电路板所依据的已登记文件集。",
+    "placed": "BOM 与贴片坐标一致",
+    "placedTip": "BOM 与贴片坐标文件 (CPL) 中的位号相同。",
+    "params": {
+      "tip": "电路板厂家需要的参数，可不填。参数随此版本保存，并打印在订单表上；仍以 Gerber 文件和说明为准。",
+      "layers": "层数",
+      "thickness_mm": "板厚，mm",
+      "copper_oz": "外层铜厚，oz",
+      "inner_copper_oz": "内层铜厚，oz",
+      "finish": "表面处理",
+      "colour": "阻焊颜色",
+      "sides": "贴装面",
+      "layersIs": "{n} 层",
+      "copperIs": "外层铜厚 {oz} oz",
+      "innerIs": "内层铜厚 {oz} oz",
+      "finishes": {
+        "hasl": "喷锡 (HASL)",
+        "hasl_lead_free": "无铅喷锡",
+        "enig": "沉金 (ENIG)",
+        "osp": "OSP",
+        "immersion_silver": "沉银",
+        "immersion_tin": "沉锡",
+        "hard_gold": "镀硬金"
+      },
+      "colours": {
+        "green": "绿色",
+        "black": "黑色",
+        "blue": "蓝色",
+        "red": "红色",
+        "white": "白色",
+        "yellow": "黄色",
+        "purple": "紫色"
+      },
+      "sidesOf": {
+        "top": "顶面",
+        "bottom": "底面",
+        "both": "双面"
+      }
+    },
     "role": {
       "gerber": "Gerber",
       "drill": "钻孔",
@@ -1674,7 +1720,8 @@
     "problem": {
       "revision": "请填写电路板版本。",
       "files": "请至少勾选一个文件。",
-      "role": "请为每个勾选的文件选择类型。"
+      "role": "请为每个勾选的文件选择类型。",
+      "params": "请更正标出的电路板参数。"
     },
     "warn": {
       "no_drill": "未找到钻孔文件，Gerber 压缩包内也没有。",
@@ -1684,7 +1731,9 @@
       "several_cpl": "有多个贴片坐标文件 (CPL)。",
       "replaced": "{file} 在文件集登记后已被替换或归档。",
       "other_revision": "{file} 的文件名带有其他版本号，且未标记为未更改。",
-      "no_set": "此电路板尚未登记文件集，将按零件的普通文件订购。"
+      "no_set": "此电路板尚未登记文件集，将按零件的普通文件订购。",
+      "not_placed": "BOM 中有、贴片坐标文件 (CPL) 中没有：{refs}",
+      "not_in_bom": "贴片坐标文件 (CPL) 中有、BOM 中没有：{refs}"
     },
     "ask": {
       "title": "此订单中的电路板",

@@ -7,6 +7,9 @@
   agent-account api PATH      (inside a lease) GET PATH with the leased key and print the answer; --method X for another
                               method, refused under a read-only lease; --json TEXT or --json @FILE sends a body;
                               --out FILE writes the answer there byte for byte (STEP, PDF, xlsx, ZIP) and prints its size and sha256
+  agent-account files-check DIE CONFIG ORDER PATH ... [--roles gerber,bom,cpl]     (inside a lease, --read-only is enough) are these files on this computer exactly
+                              the files of the order (its id or number)?  Compared by sha256; folders are read whole.  Run it on what goes into a shop's cart, BEFORE it is
+                              uploaded: what already lies on the shop's site is not seen.  Exit 0 = the same files, 3 = not, each difference on its own line
   agent-account status        who holds which account, since when
   agent-account release NAME  free a stuck lease (only your own session, or one past its TTL); a run that still goes on is ended first
 
@@ -480,6 +483,65 @@ def api_bytes(path, method="GET", env=None, opener=None, body=None):
         return r.status, r.read()                               # in one read: a file cut off on the way is an error here, not a shorter file
 
 
+def compare_files(order_files, paths, roles=()):
+    """``(matched, problems)``: the files under ``paths`` against the files of an order (GET .../orders/{id}/files), by sha256; ``roles`` = only these kinds are expected.
+    ``problems`` are lines for a person: another content under the same name, a missing file, a file the order does not have or does not want here."""
+    want = [f for f in order_files if not roles or f["role"] in roles]
+    aside = {f["sha256"]: f for f in order_files if f not in want}
+    here = []
+    for p in map(Path, paths):
+        if not p.exists():
+            raise FileNotFoundError(str(p))
+        here += sorted(x for x in p.rglob("*") if x.is_file()) if p.is_dir() else [p]
+    here = [(p, hashlib.sha256(p.read_bytes()).hexdigest()) for p in here if not p.name.endswith("SHA256SUMS.txt")]
+    found, problems = {sha for _p, sha in here}, []
+    missing = {f["name"].casefold(): f for f in want if f["sha256"] not in found}
+    missing.update({f["arcname"].rsplit("/", 1)[-1].casefold(): f for f in want if f["sha256"] not in found})
+    named = set()
+    for p, sha in here:
+        if any(f["sha256"] == sha for f in want):
+            continue
+        other = missing.get(p.name.casefold())
+        if other:
+            named.add(other["arcname"])
+            problems.append("DIFFERENT  %s: another content than %s of the order" % (p, other["arcname"]))
+        elif sha in aside:
+            problems.append("NOT ASKED  %s: in the order as %s, not one of %s" % (p, aside[sha]["role"], ", ".join(roles)))
+        else:
+            problems.append("EXTRA      %s: not a file of the order" % p)
+    problems += ["MISSING    %s (%s)" % (f["arcname"], f["role"]) for f in want if f["sha256"] not in found and f["arcname"] not in named]
+    return [f for f in want if f["sha256"] in found], problems
+
+
+def files_check(die, config, order, paths, roles=(), get=api_bytes):
+    """``agent-account files-check``; returns the exit code."""
+    from urllib.parse import quote
+    base = "/api/production/%s/%s/orders" % (quote(die, safe=""), quote(config, safe=""))
+    if order.upper().startswith("PO-"):                         # the number a person knows; a route takes the id
+        rows = json.loads(get(base)[1])["orders"]
+        ids = [o["id"] for o in rows if str(o.get("number") or "").upper() == order.upper()]
+        if len(ids) != 1:
+            print("agent-account files-check: %s orders with the number %s in this production" % (len(ids) or "no", order), file=sys.stderr)
+            return 1
+        order = ids[0]
+    answer = json.loads(get("%s/%s/files" % (base, quote(order, safe="")))[1])
+    unknown = set(roles) - {f["role"] for f in answer["files"]}
+    if unknown:
+        print("agent-account files-check: the order has no file of the kind %s; it has %s" % (", ".join(sorted(unknown)), ", ".join(sorted({f["role"] for f in answer["files"]}))), file=sys.stderr)
+        return 3
+    try:
+        matched, problems = compare_files(answer["files"], paths, roles)
+    except OSError as exc:
+        print("agent-account files-check: %s" % exc, file=sys.stderr)
+        return 1
+    for f in matched:
+        print("OK         %s  %s" % (f["sha256"][:12], f["arcname"]))
+    for line in problems:
+        print(line)
+    print("%s, %s: %s" % (answer.get("number") or order, answer.get("status"), "NOT the files of the order" if problems else "the same files (%d)" % len(matched)))
+    return 3 if problems else 0
+
+
 def give_answer(data, out=None):
     """The answer of ``agent-account api``, unchanged: into the file ``out``, or to stdout.  Returns the exit code."""
     if out:
@@ -740,6 +802,8 @@ def main():
     ap_ = sub.add_parser("api"); ap_.add_argument("path"); ap_.add_argument("--method", default="GET")
     ap_.add_argument("--json", default=None, help="a JSON body: the text, or @FILE")
     ap_.add_argument("--out", default=None, metavar="FILE", help="write the answer to this file, byte for byte; nothing is written when the site refuses")
+    fc = sub.add_parser("files-check"); fc.add_argument("die"); fc.add_argument("config"); fc.add_argument("order"); fc.add_argument("paths", nargs="+", metavar="PATH")
+    fc.add_argument("--roles", default="", help="only these kinds of files are expected, by comma: gerber, drill, bom, cpl, 3d, schematic, notes, pdf, step, dxf")
     rl = sub.add_parser("release"); rl.add_argument("name", choices=ACCOUNTS); rl.add_argument("--session", default=os.environ.get("AGENT_SESSION"))
     a = ap.parse_args()
     if a.cmd == "status":
@@ -775,6 +839,14 @@ def main():
         except Exception as exc:                                # noqa: BLE001 - say what failed, never the key
             print("agent-account api: %s %s" % (type(exc).__name__, getattr(exc, "code", "")), file=sys.stderr)
             if hasattr(exc, "code") and hasattr(exc, "read"):   # the site's (or the gate's) own words
+                print(exc.read(2000).decode("utf-8", "replace"), file=sys.stderr)
+            return 1
+    if a.cmd == "files-check":
+        try:
+            return files_check(a.die, a.config, a.order, a.paths, [r.strip() for r in a.roles.split(",") if r.strip()])
+        except Exception as exc:                                # noqa: BLE001 - as above
+            print("agent-account files-check: %s %s" % (type(exc).__name__, getattr(exc, "code", "")), file=sys.stderr)
+            if hasattr(exc, "code") and hasattr(exc, "read"):
                 print(exc.read(2000).decode("utf-8", "replace"), file=sys.stderr)
             return 1
     if a.cmd == "release":

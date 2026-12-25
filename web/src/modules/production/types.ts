@@ -674,13 +674,15 @@ export interface PartCategory { id: string; en: string; zh: string; colour: stri
 export interface PartCategoryInfo { assembly?: boolean; category: string | null; proposed: string; reason: string | null; effective: string; source: 'manual' | 'proposal' | 'none'; coating_proposed: { en: string; zh: string } | null }
 export interface CategoriesData { categories: PartCategory[]; parts: Record<string, PartCategoryInfo> }
 /** The file set of one revision of a circuit board (owner 2026-12-25). */
-export interface BoardWarning { key: string; code: string; file?: string }
+export interface BoardWarning { key: string; code: string; file?: string; /** the designators a warning is about */ refs?: string }
+/** What the bare board is made of and how it is assembled; every field is optional. */
+export interface BoardParams { layers?: number; thickness_mm?: number; copper_oz?: number; inner_copper_oz?: number; finish?: string; colour?: string; sides?: string }
 export interface BoardSetFile { file_id: string; name: string; role: string; sha256: string; variants: string[]; unchanged: boolean; stale: boolean }
-export interface BoardSet { id: string; part_id: string; revision: string; assembly: boolean; created_at: string; created_by: string; files: BoardSetFile[];
-  /** one variant with an empty name when the board is assembled in one way only */ variants: Array<{ name: string; gerber: boolean; warnings: BoardWarning[] }> }
+export interface BoardSet { id: string; part_id: string; revision: string; assembly: boolean; params?: BoardParams; created_at: string; created_by: string; files: BoardSetFile[];
+  /** one variant with an empty name when the board is assembled in one way only */ variants: Array<{ name: string; gerber: boolean; warnings: BoardWarning[]; /** the BOM and the placement file name the same parts: how many */ placed?: number }> }
 /** a file a set can be made of: ``role`` and ``revision`` as its name suggests them; ``own`` false = it hangs on another part */
 export interface BoardFile { file_id: string; name: string; role: string | null; revision: string | null; own: boolean; uploaded_at: string }
-export interface BoardInfo { roles: string[]; sets: BoardSet[]; files: BoardFile[] }
+export interface BoardInfo { roles: string[]; sets: BoardSet[]; files: BoardFile[]; choices: { finish: string[]; colour: string[]; sides: string[] } }
 export interface BoardQuestion { part_id: string; name: { en: string; zh: string }; reason: 'choose' | 'confirm' | 'no_set' | 'newer'; set: BoardSet | null }
 export interface BoardAnswer { set_id: string; variant: string; confirmed: string[] }
 export interface SupplierRec { id: string; name: string; roles: string[]; own?: boolean }
@@ -688,13 +690,13 @@ export interface SupplierForm { legal_name: string; local_name?: string; country
 export type OrderStatus = 'draft' | 'ordered' | 'paid' | 'cancelled';
 export interface OrderSummary { id: string; number: string; created_at: string; created_by: string; list: string; status: OrderStatus; supplier: { id: string | null; name: string };
   po: { company_id: string; doc_id: string; number: string } | null; motors: number; placed_at: string | null; placed_on: string | null; paid_on?: string | null;
-  cancel_reason?: string | null; lines: number; pieces: number; categories: Record<string, number>; files: number; has_package: boolean;
+  cancel_reason?: string | null; /** the number the shop gave this order on its own site */ shop_order?: { number: string; on: string; by: string; at: string }; lines: number; pieces: number; categories: Record<string, number>; files: number; has_package: boolean;
   /** only for who sees order prices (owner 2026-12-16): the order's total per currency and how many of its lines are priced */
   totals?: Record<string, number>; priced?: number }
 export interface OrderLine { part_id: string; position: number; name: { en: string; zh: string }; category: string; qty_per_motor: number; motors: number; spares: number;
   /** ordered per ORDER: a fixed quantity that does not follow the motors (`qty_per_motor` is 0) */ per_order?: boolean;
   qty_computed: number; qty: number; qty_edited: boolean; received: number; production: { die: string; config: string };
-  /** a circuit board: the recorded file set it is ordered from and what the person confirmed */ board?: { set_id: string; revision: string; variant: string; assembly: boolean; confirmed: string[] };
+  /** a circuit board: the recorded file set it is ordered from and what the person confirmed */ board?: { set_id: string; revision: string; variant: string; assembly: boolean; confirmed: string[]; params?: BoardParams };
   price?: { unit_price: number; currency: string; source: string; doc_id: string | null; by?: string; at?: string; history?: PriceChange[];
     /** a supplier quote (owner 2026-12-16): its break and date; "replaced" = what the line had before, shown until dismissed; "part_changed" = quoted before the part changed */
     offer_id?: string; qty_break?: number; quoted_at?: string; replaced?: { unit_price: number | null; currency: string | null; source: string; at?: string } | null; part_changed?: boolean;

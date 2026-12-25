@@ -17,6 +17,7 @@ import HelpTip from '../../../components/common/HelpTip';
 import { todayLocal } from '../../../lib/today';
 import NestingPreview from './NestingPreview';
 import OrderSendDialog from './OrderSendDialog';
+import { useParamsText } from './BoardSet';
 import BoardOrderDialog from './BoardOrderDialog';
 import OrderPlaceDialog from './OrderPlaceDialog';
 import OrderQuotations from './OrderQuotations';
@@ -84,7 +85,7 @@ const OrdersPanel: React.FC<{ ctx: ProdCtx; openId: string | null; onOpen: (id: 
               <TableBody>
                 {list.map((o) => (
                   <TableRow key={o.id} hover sx={{ cursor: 'pointer' }} data-testid="order-row" onClick={() => onOpen(o.id)}>
-                    <TableCell sx={{ fontWeight: 700 }}>{o.number}</TableCell>
+                    <TableCell sx={{ fontWeight: 700 }}>{o.number}{o.shop_order && <Typography component="span" sx={{ ml: 0.75, fontSize: 12, color: 'var(--text-3)' }}>{o.shop_order.number}</Typography>}</TableCell>
                     <TableCell>{o.supplier.name || t('orders.supplierNone')}</TableCell>
                     <TableCell>{o.created_at.slice(0, 10)}</TableCell>
                     <TableCell>{o.lines}</TableCell>
@@ -148,7 +149,9 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
     return () => { cardRequest.current++; };
   }, [order?.id, selectedId, loadCard]);
   const [recv, setRecv] = useState<Record<string, string>>({});
-  const [dialog, setDialog] = useState<null | 'paid' | 'cancel' | 'revert'>(null);
+  const [shopNumber, setShopNumber] = useState('');
+  const paramsText = useParamsText();
+  const [dialog, setDialog] = useState<null | 'paid' | 'cancel' | 'revert' | 'shop'>(null);
   const [day, setDay] = useState(() => todayLocal());          // "when it happened" dates open on today's local day (editable)
   const [sendOpen, setSendOpen] = useState(false);
   const [boards, setBoards] = useState<{ questions: BoardQuestion[]; given: Record<string, BoardAnswer>; save: boolean } | null>(null);   // circuit boards: answered before the draft is saved (``save``) or for the draft as it is
@@ -290,10 +293,20 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
         )}
         <Typography sx={{ fontSize: 13 }}>{order.supplier.name || t('orders.supplierNone')}</Typography>
         {order.po && <Typography sx={{ fontSize: 12, color: 'var(--text-3)' }}>PO {order.po.number}</Typography>}
+        {order.shop_order && (
+          <Tooltip title={t('orders.shopNumberTip', { by: order.shop_order.by, at: order.shop_order.at.slice(0, 16).replace('T', ' ') })}>
+            <Typography data-testid="order-shop-number" sx={{ fontSize: 12.5, overflowWrap: 'anywhere' }}>{t('orders.shopNumberIs', { number: order.shop_order.number, on: order.shop_order.on })}</Typography>
+          </Tooltip>
+        )}
         <Box sx={{ flex: 1 }} />
         <Button size="small" variant="outlined" sx={btn} data-testid="order-open-bom" onClick={() => navigate(() => onShowInBom(order.lines.map((l) => l.part_id)))}>{t('orders.openInBom')}</Button>
         <Button size="small" variant="outlined" sx={btn} onClick={() => void run(() => productionApi.downloadOrderXlsx(ctx.die, ctx.config, id))}>{t('order.excel')}</Button>
         <Button size="small" variant="outlined" sx={btn} onClick={() => void run(() => productionApi.downloadOrderZip(ctx.die, ctx.config, id))}>{t('orders.zip')}</Button>
+        <Tooltip title={t('orders.sumsTip')}><Button size="small" variant="outlined" sx={btn} data-testid="order-sums" onClick={() => void run(() => productionApi.downloadOrderSums(ctx.die, ctx.config, id))}>{t('orders.sums')}</Button></Tooltip>
+        {writer && order.status !== 'cancelled' && (
+          <Button size="small" variant="outlined" sx={btn} disabled={busy || dirty} data-testid="order-shop-number-edit"
+            onClick={() => { setDay(order.shop_order?.on ?? todayLocal()); setShopNumber(order.shop_order?.number ?? ''); setDialog('shop'); }}>{t('orders.shopNumber')}</Button>
+        )}
         {writer && order.status !== 'cancelled' && (
           <Button size="small" variant="contained" color="secondary" sx={btn} disabled={busy || dirty} data-testid="order-send" onClick={() => setSendOpen(true)}>{t('orders.send.button')}</Button>
         )}
@@ -363,7 +376,7 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
                 sx={{ cursor: gone ? undefined : 'pointer', ...(gone ? { opacity: 0.55, '& td:not(:last-child)': { textDecoration: 'line-through' } } : {}) }}>
                 <TableCell>{l.position}</TableCell>
                 <TableCell>{nameOf(l)}{l.board?.set_id && (
-                  <Tooltip title={t('boards.lineTip')}><Chip size="small" variant="outlined" color="info" data-testid="order-line-board" sx={{ ml: 0.5, height: 18, fontSize: 11 }}
+                  <Tooltip title={[t('boards.lineTip'), paramsText(l.board.params)].filter(Boolean).join(' ')}><Chip size="small" variant="outlined" color="info" data-testid="order-line-board" sx={{ ml: 0.5, height: 18, fontSize: 11 }}
                     label={[t('parts.revision', { rev: l.board.revision }), l.board.variant].filter(Boolean).join(' · ')} /></Tooltip>)}</TableCell>
                 <TableCell>{l.per_order ? t('bom.perOrder') : l.qty_per_motor}</TableCell>
                 <TableCell>{l.per_order ? '' : draftEdit ? motors : l.motors}</TableCell>
@@ -540,6 +553,9 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
               <MenuItem value="">—</MenuItem>
               {order.attachments.filter((a) => a.kind === 'payment_proof').map((a) => <MenuItem key={a.doc_id} value={a.doc_id}>{a.name}</MenuItem>)}
             </TextField></>}
+          {dialog === 'shop' && <><Typography sx={{ fontSize: 12.5 }}>{t('orders.shopNumberNote')}</Typography>
+            <TextField size="small" label={t('orders.shopNumber')} value={shopNumber} onChange={(e) => setShopNumber(e.target.value)} inputProps={{ maxLength: 80, 'data-testid': 'order-shop-number-field' }} />
+            <TextField size="small" type="date" label={t('orders.shopNumberOn')} value={day} onChange={(e) => setDay(e.target.value)} InputLabelProps={{ shrink: true }} /></>}
           {dialog === 'revert' && <><Typography sx={{ fontSize: 12.5 }}>{t('orders.revertNote')}</Typography>
             <TextField size="small" label={t('orders.reason')} value={reason} onChange={(e) => setReason(e.target.value)} multiline minRows={2} inputProps={{ maxLength: 300, 'data-testid': 'order-revert-reason' }} /></>}
           {dialog === 'cancel' && <><Typography sx={{ fontSize: 12.5 }}>{draft ? t('orders.cancelDraftNote') : t('orders.cancelNote')}</Typography>
@@ -551,6 +567,7 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
             onClick={() => {
               const d = dialog; setDialog(null);
               if (d === 'paid') void run(() => productionApi.payOrder(ctx.die, ctx.config, id, { ...(day ? { paid_on: day } : {}), reference, ...(proof ? { proof_doc_id: proof } : {}) }));
+              if (d === 'shop') void run(() => productionApi.setShopOrder(ctx.die, ctx.config, id, { number: shopNumber, ...(day ? { on: day } : {}) }));
               if (d === 'cancel') void run(() => productionApi.cancelOrder(ctx.die, ctx.config, id, reason));
               if (d === 'revert') void run(() => productionApi.revertOrder(ctx.die, ctx.config, id, reason));
             }}>{t('orders.confirm')}</Button>

@@ -395,6 +395,9 @@ export const productionApi = {
   cancelOrder: (die: string, config: string, id: string, reason: string) => call<{ order: OrderSummary }>('POST', `${base(die, config)}/orders/${enc(id)}/cancel`, { reason }),
   payOrder: (die: string, config: string, id: string, body: { paid_on?: string; reference?: string; proof_doc_id?: string }) =>
     call<OrderDetail>('POST', `${base(die, config)}/orders/${enc(id)}/paid`, body),
+  /** the number the shop gave the order; an empty one takes it off */
+  setShopOrder: (die: string, config: string, id: string, body: { number: string; on?: string }) =>
+    call<OrderDetail>('POST', `${base(die, config)}/orders/${enc(id)}/shop-number`, body),
   receiveOrder: (die: string, config: string, id: string, body: { part_id: string; qty: number; date?: string; note?: string }) =>
     call<OrderDetail>('POST', `${base(die, config)}/orders/${enc(id)}/receive`, body),
   /** the place window: nothing is changed or sent (owner 2026-12-16) */
@@ -431,6 +434,7 @@ export const productionApi = {
   discardOrder: (die: string, config: string, id: string) => call<{ order: OrderSummary }>('POST', `${base(die, config)}/orders/${enc(id)}/discard`, {}),
   downloadOrderXlsx: (die: string, config: string, id: string) => saveBlob(`${base(die, config)}/orders/${enc(id)}/order.xlsx`, `order_${id.slice(-8)}.xlsx`),
   downloadOrderZip: (die: string, config: string, id: string) => saveBlob(`${base(die, config)}/orders/${enc(id)}/package.zip`, `order_${id.slice(-8)}_package.zip`),
+  downloadOrderSums: (die: string, config: string, id: string) => saveBlob(`${base(die, config)}/orders/${enc(id)}/SHA256SUMS.txt`, `order_${id.slice(-8)}_SHA256SUMS.txt`),
   orderLine: (die: string, config: string, id: string, partId: string) => call<OrderLineFiles>('GET', `${base(die, config)}/orders/${enc(id)}/lines/${enc(partId)}`),
   downloadOrderLineZip: (die: string, config: string, id: string, partId: string, name: string) =>
     saveBlob(`${base(die, config)}/orders/${enc(id)}/lines/${enc(partId)}/package.zip`, name),

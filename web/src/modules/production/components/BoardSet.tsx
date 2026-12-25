@@ -7,8 +7,8 @@ import { Alert, Box, Button, Checkbox, Chip, Dialog, DialogActions, DialogConten
 import { useTranslation } from 'react-i18next';
 import HelpTip from '../../../components/common/HelpTip';
 import { downloadFile, productionApi } from '../api';
-import { firstForm, formBody, formProblem, otherRevision, type SetForm, type SetRow } from '../boardSets';
-import type { BoardInfo, BoardSet as SetRec, BoardWarning, ProdCtx } from '../types';
+import { firstForm, formBody, formProblem, otherRevision, paramShown, paramWrong, type SetForm, type SetRow } from '../boardSets';
+import type { BoardInfo, BoardParams, BoardSet as SetRec, BoardWarning, ProdCtx } from '../types';
 
 const small = { textTransform: 'none' as const, fontSize: 12 };
 const chip = { height: 20, fontSize: 11 };
@@ -16,7 +16,16 @@ const chip = { height: 20, fontSize: 11 };
 /** One warning as a sentence. */
 export const useWarningText = () => {
   const { t } = useTranslation('production');
-  return (w: BoardWarning) => t(`boards.warn.${w.code}`, { file: w.file ?? '' });
+  return (w: BoardWarning) => t(`boards.warn.${w.code}`, { file: w.file ?? '', refs: w.refs ?? '' });
+};
+
+/** The parameters of the board in one line; "" when none were given. */
+export const useParamsText = () => {
+  const { t } = useTranslation('production');
+  return (p: BoardParams | undefined) => (!p ? '' : [
+    p.layers && t('boards.params.layersIs', { n: p.layers }), p.thickness_mm && `${p.thickness_mm} mm`,
+    p.copper_oz && t('boards.params.copperIs', { oz: p.copper_oz }), p.inner_copper_oz && t('boards.params.innerIs', { oz: p.inner_copper_oz }),
+    p.finish && t(`boards.params.finishes.${p.finish}`), p.colour && t(`boards.params.colours.${p.colour}`), p.sides && t(`boards.params.sidesOf.${p.sides}`)].filter(Boolean).join(', '));
 };
 
 /** The files of a set (or of one variant of it): the role, the name (a click downloads it), the marks. */
@@ -48,6 +57,7 @@ const RecordDialog: React.FC<{ ctx: ProdCtx; partId: string; info: BoardInfo; on
   const [err, setErr] = useState<string | null>(null);
   const problem = formProblem(form);
   const row = (id: string, change: Partial<SetRow>) => setForm((f) => ({ ...f, rows: f.rows.map((r) => (r.file.file_id === id ? { ...r, ...change } : r)) }));
+  const param = (key: keyof BoardParams, value: string) => setForm((f) => ({ ...f, params: { ...f.params, [key]: value } }));
   const save = async () => {
     setBusy(true); setErr(null);
     try { onSaved(await productionApi.recordBoardSet(ctx.die, ctx.config, partId, formBody(form))); }
@@ -62,6 +72,19 @@ const RecordDialog: React.FC<{ ctx: ProdCtx; partId: string; info: BoardInfo; on
             sx={{ width: 160 }} inputProps={{ maxLength: 40, 'data-testid': 'board-revision' }} />
           <FormControlLabel sx={{ m: 0 }} label={<Typography sx={{ fontSize: 12.5 }}>{t('boards.withAssembly')}</Typography>}
             control={<Checkbox size="small" checked={form.assembly} onChange={(e) => setForm({ ...form, assembly: e.target.checked })} inputProps={{ 'aria-label': t('boards.withAssembly') }} />} />
+        </Box>
+        <Box data-testid="board-params" sx={{ display: 'flex', gap: 1, alignItems: 'center', flexWrap: 'wrap' }}>
+          {(['layers', 'thickness_mm', 'copper_oz', 'inner_copper_oz'] as const).filter((k) => paramShown(form, k)).map((k) => (
+            <TextField key={k} size="small" label={t(`boards.params.${k}`)} value={form.params[k]} error={paramWrong(form, k)} onChange={(e) => param(k, e.target.value)}
+              sx={{ width: 150 }} inputProps={{ inputMode: 'decimal', maxLength: 6, 'data-testid': `board-param-${k}` }} />
+          ))}
+          {(['finish', 'colour', 'sides'] as const).filter((k) => paramShown(form, k)).map((k) => (
+            <TextField key={k} select size="small" label={t(`boards.params.${k}`)} value={form.params[k]} onChange={(e) => param(k, String(e.target.value))} sx={{ width: 190 }} data-testid={`board-param-${k}`}>
+              <MenuItem value="">—</MenuItem>
+              {info.choices[k].map((v) => <MenuItem key={v} value={v}>{t(`boards.params.${{ finish: 'finishes', colour: 'colours', sides: 'sidesOf' }[k]}.${v}`)}</MenuItem>)}
+            </TextField>
+          ))}
+          <HelpTip title={t('boards.params.tip')} />
         </Box>
         {form.rows.length === 0 && <Alert severity="info" sx={{ fontSize: 12.5 }}>{t('boards.noFiles')}</Alert>}
         {form.rows.map((r) => (
@@ -97,6 +120,7 @@ const RecordDialog: React.FC<{ ctx: ProdCtx; partId: string; info: BoardInfo; on
 const BoardSet: React.FC<{ ctx: ProdCtx; partId: string }> = ({ ctx, partId }) => {
   const { t } = useTranslation('production');
   const text = useWarningText();
+  const paramsText = useParamsText();
   const [info, setInfo] = useState<BoardInfo | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [form, setForm] = useState(false);
@@ -122,6 +146,10 @@ const BoardSet: React.FC<{ ctx: ProdCtx; partId: string }> = ({ ctx, partId }) =
                   <Chip size="small" color="success" label={t('parts.revision', { rev: now.revision })} sx={{ ...chip, fontWeight: 700 }} data-testid="board-current" />
                 </Tooltip>
                 <Chip size="small" variant="outlined" label={t(now.assembly ? 'boards.withAssembly' : 'boards.bare')} sx={chip} />
+                {now.params && <Typography data-testid="board-params-text" sx={{ fontSize: 12.5 }}>{paramsText(now.params)}</Typography>}
+                {now.variants.every((v) => v.placed) && (
+                  <Tooltip title={t('boards.placedTip')}><Chip size="small" color="success" variant="outlined" label={t('boards.placed')} sx={chip} data-testid="board-placed" /></Tooltip>
+                )}
               </>
             ) : <Typography sx={{ fontSize: 12.5 }}>{t('boards.none')}</Typography>}
             {/* the files may have changed since the section was opened: the form starts from the list as it is now */}

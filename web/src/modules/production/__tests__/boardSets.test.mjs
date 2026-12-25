@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { answersBody, answersReady, boardQuestions, firstAnswers, firstForm, formBody, formProblem, otherRevision, plainRevision, variantNames, warningsOf } from '../boardSets.ts';
+import { answersBody, answersReady, boardQuestions, firstAnswers, firstForm, formBody, formProblem, otherRevision, paramBody, paramShown, paramWrong, plainRevision, variantNames, warningsOf } from '../boardSets.ts';
 
 const file = (id, role, revision, extra = {}) => ({ file_id: id, name: `${id}.zip`, role, revision, own: true, uploaded_at: '2026-01-02T00:00:00Z', ...extra });
 const roles = ['gerber', 'drill', 'bom', 'cpl', '3d', 'schematic', 'notes'];
@@ -42,6 +42,18 @@ test('what is missing is named, and only the ticked files go out; "not changed" 
   assert.deepEqual(variantNames(' , '), []);
 });
 
+test('the values of the board: only what is given goes out, the inner copper with more than two layers, the sides with assembly', () => {
+  const f = firstForm({ roles, sets: [], files: [file('g', 'gerber', '1c4'), file('b', 'bom', '1c4')] });
+  const g = (params, extra = {}) => ({ ...f, ...extra, params: { ...f.params, ...params } });
+  assert.deepEqual(paramBody(f), {}); assert.equal('params' in formBody(f), false);
+  assert.deepEqual(formBody(g({ layers: '4', thickness_mm: '1,6', inner_copper_oz: '0.5', finish: 'enig', sides: 'both' })).params, { layers: 4, thickness_mm: 1.6, inner_copper_oz: 0.5, finish: 'enig', sides: 'both' });
+  assert.deepEqual(paramBody(g({ layers: '2', inner_copper_oz: '0.5', sides: 'both' }, { assembly: false })), { layers: 2 });
+  assert.equal(paramShown(f, 'inner_copper_oz'), false);
+  for (const [k, v] of [['layers', '2.5'], ['layers', '0'], ['thickness_mm', 'x'], ['copper_oz', '21']]) { assert.equal(paramWrong(g({ [k]: v }), k), true); assert.equal(formProblem(g({ [k]: v })), 'params'); }
+  const set = { id: 's', revision: '1', assembly: true, created_at: '2026-01-05T00:00:00Z', files: [], params: { layers: 6, colour: 'black' } };
+  assert.deepEqual(paramBody(firstForm({ roles, sets: [set], files: [] })), { layers: 6, colour: 'black' });      // the next revision starts from the values of the current one
+});
+
 const two = { part_id: 'p', name: { en: 'Board', zh: '' }, reason: 'choose', set: { id: 's1', variants: [
   { name: 'A', gerber: true, warnings: [{ key: 'no_cpl', code: 'no_cpl' }] }, { name: 'B', gerber: true, warnings: [] }, { name: 'C', gerber: false, warnings: [] }] } };
 const plain = { part_id: 'q', name: { en: 'PCB', zh: '' }, reason: 'no_set', set: null };
@@ -70,12 +82,12 @@ test('only the refusal for boards opens the questions', () => {
 });
 
 test('every role, problem and warning has its text in both languages', () => {
-  const warn = ['no_drill', 'no_bom', 'no_cpl', 'several_bom', 'several_cpl', 'replaced', 'other_revision', 'no_set'];
+  const warn = ['no_drill', 'no_bom', 'no_cpl', 'several_bom', 'several_cpl', 'replaced', 'other_revision', 'no_set', 'not_placed', 'not_in_bom'];
   for (const l of ['en', 'zh-CN']) {
     const d = JSON.parse(readFileSync(new URL(`../../../locales/${l}/production.json`, import.meta.url), 'utf8'));
     for (const k of roles) assert.ok(d.boards.role[k], `${l} role ${k}`);
     for (const k of warn) assert.ok(d.boards.warn[k], `${l} warn ${k}`);
-    for (const k of ['revision', 'files', 'role']) assert.ok(d.boards.problem[k]);
+    for (const k of ['revision', 'files', 'role', 'params']) assert.ok(d.boards.problem[k]);
     assert.ok(d.orders.place.disabled.board && d.bom.group.board);
   }
 });

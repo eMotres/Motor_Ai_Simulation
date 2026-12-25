@@ -2,7 +2,7 @@
  * The file set of ONE revision of a circuit board (owner 2026-12-25): what the "Record the file set" form starts with, what it sends, and the answers a
  * person gives before a board goes into an order (the variant, the warnings).  The server decides; these are the same rules shown on the page.
  */
-import type { BoardAnswer, BoardFile, BoardInfo, BoardQuestion, BoardSet, BoardWarning } from './types';
+import type { BoardAnswer, BoardFile, BoardInfo, BoardParams, BoardQuestion, BoardSet, BoardWarning } from './types';
 
 /** ``rev 1C4`` / ``v2`` / ``1c4`` -> ``1c4`` / ``2``: the revision as the server compares it. */
 export const plainRevision = (text: string): string => text.trim().toLowerCase().replace(/^(rev(ision)?[\s_.-]*|v(?=\d))/, '');
@@ -11,7 +11,29 @@ export const plainRevision = (text: string): string => text.trim().toLowerCase()
 export const otherRevision = (file: Pick<BoardFile, 'revision'>, revision: string): boolean => !!file.revision && !!revision.trim() && file.revision !== plainRevision(revision);
 
 export interface SetRow { file: BoardFile; use: boolean; role: string; variants: string; unchanged: boolean }
-export interface SetForm { revision: string; assembly: boolean; rows: SetRow[] }
+/** What is typed for the board itself; "" = not given. */
+export type ParamForm = Record<keyof BoardParams, string>;
+export interface SetForm { revision: string; assembly: boolean; rows: SetRow[]; params: ParamForm }
+
+/** number -> [from, to, whole], as the server checks them */
+export const PARAM_NUMBERS = { layers: [1, 64, true], thickness_mm: [0.1, 10, false], copper_oz: [0.25, 20, false], inner_copper_oz: [0.25, 20, false] } as const;
+const PARAM_CHOICES = ['finish', 'colour', 'sides'] as const;
+const PARAM_KEYS = [...(Object.keys(PARAM_NUMBERS) as Array<keyof typeof PARAM_NUMBERS>), ...PARAM_CHOICES];
+const typed = (text: string) => text.trim().replace(',', '.');
+
+/** The field belongs to this board: the inner copper to one with more than two layers, the sides to an assembled one. */
+export const paramShown = (form: SetForm, key: keyof BoardParams): boolean => (key === 'inner_copper_oz' ? Number(typed(form.params.layers)) > 2 : key === 'sides' ? form.assembly : true);
+
+export function paramWrong(form: SetForm, key: keyof typeof PARAM_NUMBERS): boolean {
+  const text = typed(form.params[key]);
+  const [low, high, whole] = PARAM_NUMBERS[key];
+  const n = Number(text);
+  return paramShown(form, key) && !!text && !(n >= low && n <= high && (!whole || Number.isInteger(n)));
+}
+
+/** Only what is given and belongs to this board. */
+export const paramBody = (form: SetForm): BoardParams => Object.fromEntries(PARAM_KEYS.filter((k) => paramShown(form, k) && typed(form.params[k]))
+  .map((k) => [k, k in PARAM_NUMBERS ? Number(typed(form.params[k])) : form.params[k]]));
 
 /** The form as it opens: the files of the current set that are still current, the part's own files that came after it, and for a first set every own file whose
  *  name says what it is.  Every proposal is changed by the person. */
@@ -23,21 +45,23 @@ export function firstForm(info: BoardInfo): SetForm {
     return { file, use: !!was || fresh, role: was?.role ?? file.role ?? '', variants: (was?.variants ?? []).join(', '), unchanged: false };
   });
   const gerbers = rows.filter((r) => r.use && r.role === 'gerber' && r.file.revision).sort((a, b) => b.file.uploaded_at.localeCompare(a.file.uploaded_at));
-  return { revision: gerbers[0]?.file.revision ?? now?.revision ?? '', assembly: now ? now.assembly : rows.some((r) => r.use && (r.role === 'bom' || r.role === 'cpl')), rows };
+  return { revision: gerbers[0]?.file.revision ?? now?.revision ?? '', assembly: now ? now.assembly : rows.some((r) => r.use && (r.role === 'bom' || r.role === 'cpl')), rows,
+    params: Object.fromEntries(PARAM_KEYS.map((k) => [k, String(now?.params?.[k] ?? '')])) as ParamForm };
 }
 
 export const variantNames = (text: string): string[] => [...new Set(text.split(/[,;，；]/).map((v) => v.trim()).filter(Boolean))];
 
 /** Why the form cannot be saved yet; null = it can. */
-export function formProblem(form: SetForm): 'revision' | 'files' | 'role' | null {
+export function formProblem(form: SetForm): 'revision' | 'files' | 'role' | 'params' | null {
   if (!form.revision.trim()) return 'revision';
   const used = form.rows.filter((r) => r.use);
   if (!used.length) return 'files';
-  return used.some((r) => !r.role) ? 'role' : null;
+  if (used.some((r) => !r.role)) return 'role';
+  return (Object.keys(PARAM_NUMBERS) as Array<keyof typeof PARAM_NUMBERS>).some((k) => paramWrong(form, k)) ? 'params' : null;
 }
 
 export const formBody = (form: SetForm) => ({
-  revision: form.revision.trim(), assembly: form.assembly,
+  revision: form.revision.trim(), assembly: form.assembly, ...(Object.keys(paramBody(form)).length ? { params: paramBody(form) } : {}),
   files: form.rows.filter((r) => r.use).map((r) => ({ file_id: r.file.file_id, role: r.role, variants: variantNames(r.variants), unchanged: r.unchanged && otherRevision(r.file, form.revision) })),
 });
 

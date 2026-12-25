@@ -39,7 +39,8 @@ def _row(o: dict, production: dict, project: Optional[dict]) -> Dict[str, Any]:
     return {"id": s["id"], "number": s["number"], "die": production.get("die"), "config": production.get("config"),
             "list": s.get("list") or "", "project": project, "supplier": (s.get("supplier") or {}).get("name") or "",
             "status": s.get("status"), "created_at": s.get("created_at"), "placed_on": s.get("placed_on"), "paid_on": s.get("paid_on"),
-            "paid": s.get("status") == "paid", "lines": s["lines"], "pieces": s["pieces"]}
+            "paid": s.get("status") == "paid", "lines": s["lines"], "pieces": s["pieces"],
+            **({"shop_order_number": s["shop_order"]["number"]} if s.get("shop_order") else {})}
 
 
 def _shop_row(o: dict, production: dict, project: Optional[dict], money: bool) -> Dict[str, Any]:

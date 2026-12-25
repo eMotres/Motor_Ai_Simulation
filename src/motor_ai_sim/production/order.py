@@ -519,6 +519,25 @@ def summary(o: dict) -> dict:
             "lines": len(lines), "pieces": sum(int(ln.get("qty") or 0) for ln in lines if not categories.is_service(ln.get("category"))), "categories": cats, "files": files, "has_package": files > 0}
 
 
+def status_dates(o: dict) -> list[dict]:
+    """When the order was placed, paid, cancelled or taken back, in order: ``[{"status", "at", "on"}]`` without the persons (``on`` = the day somebody typed).
+    Empty for an order that was never placed; the drafts and the cancelling of a draft are not in it."""
+    history = [h for h in o.get("history") or [] if isinstance(h, dict) and "quantities" not in h]        # a changed quantity repeats the status it was made in
+    out: list[dict] = []
+    if o.get("placed_at") and not any(STATUS_ALIASES.get(h.get("status"), h.get("status")) == "ordered" for h in history):
+        out.append({"status": "ordered", "at": o["placed_at"], "on": o.get("placed_on")})          # placed before the history existed
+    for h in history:
+        status = STATUS_ALIASES.get(h.get("status"), h.get("status"))
+        open_ = bool(out) and out[-1]["status"] not in ("withdrawn", "cancelled")
+        if status == "ordered":
+            out.append({"status": status, "at": h.get("at"), "on": h.get("ordered_on")})
+        elif status in ("paid", "cancelled") and open_:
+            out.append({"status": status, "at": h.get("at"), "on": h.get("paid_on")})
+        elif status == "draft" and h.get("reverted_from") and open_:
+            out.append({"status": "withdrawn", "at": h.get("at"), "on": None})
+    return out
+
+
 #: The procurement-row fields the "ordered" step writes (and a revert restores).
 PLACED_FIELDS = ("supplier", "ordered_on", "qty_ordered", "po_number", "updated_by", "updated_at")
 

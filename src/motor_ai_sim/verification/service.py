@@ -165,7 +165,7 @@ def _notify_admin(case: dict) -> None:
     to = N.admin_address()
     if not to or not E.smtp_configured():
         return
-    subject, body = TX.admin_mail(case, E.app_url() + "/?admin=verification")
+    subject, body = TX.admin_mail(case, E.app_url() + "/?tab=admin&section=verification")
     try:
         E.send(to, subject, body, kind="verification-admin")
     except Exception:                                        # noqa: BLE001
@@ -761,7 +761,7 @@ def sweep(now: Optional[float] = None, dry_run: bool = False) -> dict:
             to = N.admin_address()
             sent = False
             if to and E.smtp_configured():
-                subject, body = TX.digest_mail(waiting, E.app_url() + "/?admin=verification", t)
+                subject, body = TX.digest_mail(waiting, E.app_url() + "/?tab=admin&section=verification", t)
                 try:                                         # block: a letter given to a thread is lost when this short program ends
                     sent = bool(E.send(to, subject, body, block=True, kind="verification-digest"))
                 except Exception as e:                       # noqa: BLE001 - the next run of the day tries again

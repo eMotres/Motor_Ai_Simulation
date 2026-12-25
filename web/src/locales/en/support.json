@@ -134,7 +134,9 @@
       "not_in_bom": "Not found in the BOM",
       "assembly": "Assemblies are ordered by their parts",
       "no_quantity": "No quantity in the BOM",
-      "other_list": "In the other list, needs an order of its own"
+      "other_list": "In the other list, needs an order of its own",
+      "in_this_draft": "Already in this draft",
+      "not_in_draft": "Not found in this draft"
     },
     "choose": {
       "production": "Which production?",
@@ -143,19 +145,26 @@
       "part": "Several parts match \"{word}\". Which one?",
       "supplier": "Several suppliers match \"{word}\". Which one?",
       "everything": "Everything not ordered yet ({n})",
-      "allOfThem": "All of these ({n})"
+      "allOfThem": "All of these ({n})",
+      "draft": "Which draft?",
+      "not_found": "Not found in the BOM: {word}. These parts are still to order. Which one do you mean?",
+      "not_found_new": "Not found in the BOM: {word}. These parts are still to order. Which one should be added?",
+      "not_found_draft": "Not found in this draft: {word}. Which position do you mean?",
+      "category": "There is no category \"{word}\" in the BOM. Which one do you mean?",
+      "more": "{n} more are not shown"
     },
     "open": {
       "order": "Open order {number}",
       "list": "Open the orders",
       "view": "The order is here",
-      "edit": "You change the draft on its page",
+      "edit": "You change this order yourself, on its page",
       "place": "You place the order yourself, on its page",
       "send": "You send the order yourself, on its page",
       "pay": "You mark the order as paid yourself, on its page",
       "revert": "You revert the order yourself, on its page",
       "cancel": "You cancel the order yourself, on its page",
-      "delete": "You delete the draft yourself, on its page"
+      "delete": "You delete the draft yourself, on its page",
+      "bom": "Open the BOM"
     },
     "status": {
       "draft": "draft",
@@ -167,32 +176,73 @@
     "field": {
       "motors": "number of motors",
       "qty": "quantity",
-      "spares": "number of spares"
+      "spares": "number of spares",
+      "more": "change of the quantity"
     },
     "refused": {
       "no_right": "Your account cannot do this in this production. The owner of the production, or a person with the orders right, can.",
       "no_production": "There is no production where your account can do this.",
-      "unknown_operation": "The assistant cannot do this yet. It can prepare a draft order and open an existing order.",
-      "bad_number": "\"{value}\" does not fit as the {field}: it must be a whole number.",
+      "unknown_operation": "The assistant cannot do this yet. It can prepare or change a draft order, open an existing order, and show what is not ordered or has no drawing or supplier.",
+      "bad_number": "\"{value}\" does not fit as the {field}.",
       "all_ordered": "Everything in the BOM is already in an order.",
       "not_in_bom": "Not found in the BOM of this production: {words}",
       "nothing_in_category": "This production has no parts of this category: {categories}",
       "nothing_left": "Nothing is left to order.",
       "one_quantity": "The quantity {value} fits one part only. Name the part, or give the number of motors.",
       "too_many": "One order holds at most {value} positions. Choose a category.",
-      "not_possible": "The draft is not possible: {message}",
+      "not_possible": "This is not possible: {message}",
       "order_not_found": "No order {value} was found among the orders you can see.",
-      "failed": "This did not work. Nothing was created. Please try again.",
-      "empty_bom": "The BOM of this production is empty."
+      "failed": "This did not work. Nothing was written. Please try again.",
+      "empty_bom": "The BOM of this production is empty.",
+      "no_draft": "There is no draft order here. The assistant can prepare a new one.",
+      "tooling_motors": "This is an order of the Tooling list: it does not depend on the number of motors. Give the quantity of a part.",
+      "nothing_changes": "This changes nothing in the draft.",
+      "last_position": "No position would be left in {value}. You delete a draft yourself, on its page.",
+      "supplier_unknown": "\"{value}\" is not among the suppliers you can choose here. Nothing was changed.",
+      "gone_from_bom": "These parts of the draft are no longer in the BOM: {names}. Take them out of the draft first."
     },
     "error": {
       "card_not_found": "This card is not known any more. Ask the assistant again.",
       "card_closed": "This card was closed, or a newer one replaced it. Ask the assistant again.",
       "card_expired": "This card is older than 30 minutes. Ask the assistant again.",
-      "card_changed": "The BOM or the drawings changed since this card was shown. Nothing was created. Ask the assistant again.",
+      "card_changed": "The BOM or the drawings changed since this card was shown. Nothing was saved. Ask the assistant again.",
       "card_deleted": "The draft made from this card was deleted. Ask for a new one.",
-      "already_ordered": "Some of these parts went into another order meanwhile. Nothing was created. Ask the assistant again.",
-      "order_right_required": "Your account cannot create orders in this production."
+      "already_ordered": "Some of these parts went into another order meanwhile. Nothing was saved. Ask the assistant again.",
+      "order_right_required": "Your account cannot create or change orders in this production.",
+      "changed_meanwhile": "The order was changed meanwhile. Nothing was saved. Ask the assistant again.",
+      "order_gone": "This draft was deleted meanwhile. Nothing was saved.",
+      "cancelled": "This order is cancelled. Nothing was saved."
+    },
+    "edit": {
+      "title": "Change draft {number}",
+      "added": "new: {sum}",
+      "removed": "removed (was {was})",
+      "byHand": "{n}, typed by hand, unchanged",
+      "same": "Other positions, unchanged: {n}",
+      "leftTitle": "Not changed",
+      "save": "Save the change",
+      "dismiss": "Do not change",
+      "made": "Draft {number} is changed. It is not ordered yet.",
+      "closed": "Closed. The draft was not changed."
+    },
+    "parts": {
+      "not_ordered": "Not ordered yet",
+      "gaps": "Without a drawing or a supplier",
+      "drawing": "Without a drawing",
+      "supplier": "Without a supplier",
+      "nothing": "Nothing found. Parts checked: {n}",
+      "tooling": "Tooling list",
+      "showAll": "Show all",
+      "offer": "Prepare a draft order",
+      "reason": {
+        "free": "In no order",
+        "in_draft": "In draft {number}, not ordered yet",
+        "no_quantity": "No quantity in the BOM",
+        "marked": "In no order here, marked as ordered in the schedule",
+        "no_drawing": "No drawing",
+        "no_drawing_bought": "Bought parts without a drawing",
+        "no_supplier": "No supplier"
+      }
     }
   }
 }

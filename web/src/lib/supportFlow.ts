@@ -29,16 +29,24 @@ export interface OperationLine {
   part_id: string; name: TwoNames; category: TwoNames; per_motor: number; per_order: boolean; spares: number; qty: number; edited: boolean; drawing: boolean; service: boolean;
   stock: number; received: number; shop_qty?: number; shop_orders?: string[]; marked_on?: string;
 }
+/** One position of a draft that is changed: `was` = the quantity before. */
+export interface OperationChange extends OperationLine { change: 'same' | 'changed' | 'added' | 'removed'; was?: number }
+export interface OperationGroup { reason: string; list: string; number?: string; rows: Array<{ part_id: string; name: TwoNames; shop_qty?: number; shop_orders?: string[]; marked_on?: string }> }
 export interface OperationLeft { reason: string; name?: TwoNames; word?: string; number?: string; list?: string }
 export interface OperationOption { label?: TwoNames; note?: string; count?: number; all?: number; die?: string; config?: string; input: OperationInput }
 export interface OperationOpen { die: string; config: string; title: TwoNames; action: string; order: { id: string; number: string; status: string } | null }
 export type Operation = { name: string; die?: string; config?: string } & (
   | { kind: 'draft'; id: string; die: string; config: string; title: TwoNames; list: string; motors: number; motors_from: string;
       supplier: { id: string | null; name: string; why: string; asked?: string }; lines: OperationLine[]; left_out: OperationLeft[]; stock_read: boolean; expires_at: number }
-  | { kind: 'choose'; about: string; word?: string; options: OperationOption[] }
+  | { kind: 'edit'; id: string; die: string; config: string; title: TwoNames; list: string; order: { id: string; number: string }; motors: number; motors_was: number;
+      supplier: { id: string | null; name: string; why: string; asked?: string }; supplier_was: string; lines: OperationChange[]; same: number; left_out: OperationLeft[];
+      stock_read: boolean; expires_at: number }
+  | { kind: 'parts'; about: string; die: string; config: string; title: TwoNames; categories: TwoNames[]; total: number; groups: OperationGroup[];
+      offer: { name: string; input: OperationInput } | null }
+  | { kind: 'choose'; about: string; word?: string; die?: string; config?: string; options: OperationOption[]; /** options that did not fit on the card */ more?: number }
   | ({ kind: 'open' } & OperationOpen)
   | { kind: 'orders'; action: string; orders: OperationOpen[] }
-  | { kind: 'refused'; reason: string; value?: string; field?: string; words?: string[]; categories?: TwoNames[]; left_out?: OperationLeft[]; message?: string });
+  | { kind: 'refused'; reason: string; value?: string; field?: string; words?: string[]; names?: TwoNames[]; categories?: TwoNames[]; left_out?: OperationLeft[]; message?: string });
 export interface ChatMsg {
   role: 'user' | 'assistant'; content: string;
   /** spec cards of this reply: fills (with Undo) and proposals (with Apply) */
@@ -100,14 +108,15 @@ export function normalizeHandoff(x: unknown): Handoff | null {
 }
 
 /** The list each kind of card draws from; a card without it is not shown. */
-const OPERATION_LISTS: Record<string, string | null> = { draft: 'lines', choose: 'options', orders: 'orders', open: null, refused: null };
+const OPERATION_LISTS: Record<string, string | null> = { draft: 'lines', edit: 'lines', parts: 'groups', choose: 'options', orders: 'orders', open: null, refused: null };
+const IN_PRODUCTION = ['draft', 'edit', 'parts', 'open'];
 export function normalizeOperation(x: unknown): Operation | null {
   const o = x as Record<string, unknown> | null;
   if (!o || typeof o !== 'object' || typeof o.name !== 'string' || typeof o.kind !== 'string' || !(o.kind in OPERATION_LISTS)) return null;
   const list = OPERATION_LISTS[o.kind];
   if (list && !Array.isArray(o[list])) return null;
-  if (o.kind === 'refused' ? typeof o.reason !== 'string' : (o.kind === 'draft' || o.kind === 'open') && (typeof o.die !== 'string' || typeof o.config !== 'string')) return null;
-  if (o.kind === 'draft' && typeof o.id !== 'string') return null;
+  if (o.kind === 'refused' ? typeof o.reason !== 'string' : IN_PRODUCTION.includes(o.kind) && (typeof o.die !== 'string' || typeof o.config !== 'string')) return null;
+  if ((o.kind === 'draft' || o.kind === 'edit') && typeof o.id !== 'string') return null;
   return x as Operation;
 }
 

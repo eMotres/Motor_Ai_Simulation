@@ -53,6 +53,10 @@ OPERATIONS: tuple[Operation, ...] = (
     # ── works ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
     Operation("order_draft.create", FILL, WORKS, ORDERS_RIGHT, "a draft order from the BOM: a category, named parts, or everything that is not ordered yet",
               ("category", "parts", "all", "motors", "qty", "spares", "supplier"), _lines("POST ~/order")),
+    Operation("order_draft.edit", FILL, WORKS, ORDERS_RIGHT, "quantity, motors, spares, positions and supplier of a draft order",
+              ("number", "motors", "parts", "qty", "more", "spares", "add", "remove", "supplier"), _lines("PATCH ~/orders/{order_id}")),
+    Operation("bom.not_ordered", READ, WORKS, "whoever reads the orders of the production", "the parts of the BOM that are not ordered yet", ("category",)),
+    Operation("bom.gaps", READ, WORKS, "whoever reads the orders of the production", "the parts of the BOM without a drawing or without a supplier", ("what", "category")),
     Operation("orders.open", SUBMIT_CONFIRM, WORKS, "whoever reads the orders of the production",
               "open an order, so that the person places, sends, pays, reverts, cancels or deletes it", ("number", "action"), _lines("""
               POST ~/orders/{order_id}/ordered
@@ -65,7 +69,6 @@ OPERATIONS: tuple[Operation, ...] = (
               POST ~/orders/{order_id}/discard
               DELETE ~/orders/{order_id}""")),
     # ── planned: filled by the assistant, written after the person's press ──────────────────────────────────────────────────────────────────────────────
-    Operation("order_draft.edit", FILL, PLANNED, ORDERS_RIGHT, "quantity, motors, positions and supplier of a draft order", routes=_lines("PATCH ~/orders/{order_id}")),
     Operation("order.receive", FILL, PLANNED, PAGE_RIGHT, "goods receipt of an order", routes=_lines("POST ~/orders/{order_id}/receive")),
     Operation("order.details", FILL, PLANNED, ORDERS_RIGHT, "attachments, nesting, prices and suppliers of an order", routes=_lines("""
               POST ~/orders/{order_id}/attachments
@@ -461,6 +464,31 @@ def parse(reply: str) -> tuple[str, list[dict]]:
 
 # ── what the model is told ───────────────────────────────────────────────────
 
+#: the sentence above a card when the model's own cannot stand there
+BELOW = {"en": "The application's answer is below.", "ru": "Ответ приложения ниже.", "zh": "应用的答复如下。"}
+
+
+def script(text: Any) -> str:
+    """"ru" / "zh" / "en" by the letters most words are written in; "" when only codes and numbers stand there ("CNC 4").  "en" is any language in Latin letters."""
+    text = re.sub(r"\[\[.*?\]\]", " ", str(text or ""), flags=re.S)
+    found = {"ru": len(re.findall(r"[\u0400-\u04ff]{2,}", text)), "zh": (len(re.findall(r"[\u4e00-\u9fff]", text)) + 1) // 2, "en": len(re.findall(r"\b[A-Za-z][a-z]{3,}\b", text))}
+    best = max(found, key=lambda k: found[k])                         # a tie goes to the first: a foreign part name does not make the sentence English
+    return best if found[best] else ""
+
+
+def spoken(turns: Iterable[Any], ui_lang: str = "") -> str:
+    """The language of the person's last message; of an earlier one when it has no words; else of the page.  One Russian word decides:
+    the parts have English and Chinese names only, so a Russian question may be Latin for the most part."""
+    said = ("ru" if re.search(r"[\u0400-\u04ff]{2,}", str(t or "")) else script(t) for t in reversed(list(turns)))
+    return next((s for s in said if s), "zh" if str(ui_lang).lower().startswith("zh") else "en")
+
+
+def answer_language(turns: Iterable[Any], ui_lang: str = "") -> str:
+    """The last line of the instructions of a turn: found here, because a small model slips into the language of the texts above it."""
+    name = {"ru": "Russian", "zh": "Chinese (simplified)"}.get(spoken(turns, ui_lang), "the language of the person's last message (English when it has no words)")
+    return f"LANGUAGE OF THIS ANSWER: {name}. This goes for the whole answer, also for the sentence before an operation; exact labels of the screen stay as they are."
+
+
 def prompt(*, production_open: bool, may_order: bool, may_read_orders: bool, categories: Iterable[dict] = ()) -> str:
     """The operations this signed-in person may ask for HERE.  Only fixed words of the application: no production, part, supplier or price is named."""
     if production_open:
@@ -473,7 +501,8 @@ def prompt(*, production_open: bool, may_order: bool, may_read_orders: bool, cat
     if may_order:
         ids = ", ".join("%s (%s)" % (c["id"], c["en"]) for c in categories)
         lines.append("### order_draft.create - prepare a draft order from the BOM\n"
-                     "Use it when the person asks to order, buy, purchase, request or prepare an order of parts, also in a very short form (\"CNC 4\", \"order magnets\").\n"
+                     "Use it when the person asks to order, buy, purchase, request or prepare an order of parts, also in a very short form (\"CNC 4\", \"order magnets\"). "
+                     "To put something into THE DRAFT (a part, a number, a supplier) is order_draft.edit, not this.\n"
                      "Inputs, all optional, only what the person said, never invented:\n"
                      "- category: one or more of these ids separated by ; : " + ids + "\n"
                      "- parts: parts the person named, separated by ; , without quantities, each in the person's own word (singular, basic form); when that is not English, add | and the "
@@ -485,16 +514,35 @@ def prompt(*, production_open: bool, may_order: bool, may_read_orders: bool, cat
                      "- supplier: the supplier the person named, as written\n"
                      "Example: [[OPERATION: order_draft.create, category=\"cnc\", motors=4]]\n"
                      "When the person does not say which parts, write the marker without category and parts: the application shows the choice. Do not ask about it yourself.")
+        lines.append("### order_draft.edit - change a draft order that exists already\n"
+                     "Use it when the person wants to change a quantity, the number of motors, the spares or the supplier of an order, or to add parts to it or take parts out.\n"
+                     "Inputs, only what the person said:\n"
+                     "- number: the order number as written; without it the application finds the draft or asks, so do NOT ask for it\n"
+                     "- motors: the new number of motors\n"
+                     "- parts: the part whose quantity or spares change, words as for order_draft.create\n"
+                     "- qty: the NEW number of pieces of that one part; more: how many pieces MORE (or fewer, with a minus) when the person says so\n"
+                     "- spares: the new number of spare pieces per part (without parts: of every position)\n"
+                     "- add, remove: parts or category ids to add or to take out, separated by ;\n"
+                     "- supplier: the new supplier, as written (setting or changing the supplier of a draft is this operation, never a new order)\n"
+                     "Example: [[OPERATION: order_draft.edit, number=\"PO-2026-012\", parts=\"Welle|shaft\", qty=8]]; \"put X into the draft as the supplier\": [[OPERATION: order_draft.edit, supplier=\"X\"]]\n"
+                     "Words about a draft that is there already (\"in the draft\", \"to the draft\", a new value \"instead of\" an old one) mean this operation, also when no part is named. "
+                     "A new order is order_draft.create; taking one part out of an order is order_draft.edit with remove, cancelling the whole order is orders.open.")
     if may_read_orders:
         lines.append("### orders.open - open an existing order\n"
-                     "Use it when the person wants to place, submit, send, pay, revert, cancel, delete, change or just see an existing order. You never do these steps and "
+                     "Use it when the person wants to place, submit, send, pay, revert, cancel, delete or just see an existing order, or change a price in it. You never do these steps and "
                      "never say that you did: the person presses the button on the order.\n"
-                     "Inputs: number (the order number as written, for example PO-2026-012), action (one of place, send, pay, revert, cancel, delete, edit, view).\n"
+                     "Inputs: number (the order number as written, for example PO-2026-012, also when it is only its last digits), action (one of place, send, pay, revert, cancel, delete, view).\n"
                      "When the person gives no number, write the marker without it and do NOT ask for it: the application lists the orders to choose from.\n"
                      "Example: [[OPERATION: orders.open, action=cancel]]")
+        lines.append("### bom.not_ordered - which parts are not ordered yet\n"
+                     "Use it when the person asks what is still to order, what is missing in the orders. Input: category (ids as above in the BOM: cnc, magnet, ...), only when the person named one.\n"
+                     "Example: [[OPERATION: bom.not_ordered]]\n"
+                     "### bom.gaps - which parts have no drawing or no supplier\n"
+                     "Input: what (drawing or supplier; leave it out when the person asks for both), category as above. Example: [[OPERATION: bom.gaps, what=drawing]]\n"
+                     "The two questions change nothing. \"Order what is not ordered yet\" is order_draft.create with all=yes, not a question.")
     if production_open and not may_order:
         lines.append("This person may NOT create or change orders in this production: say so, and that the production's owner or a person with the orders right can do it. "
-                     "Write no order_draft.create marker.")
+                     "Write no order_draft marker.")
     lines.append("### Rules\n"
                  "- At most ONE marker per reply, and only for what the person asks for in the LAST message (earlier messages only complete it, for example the category).\n"
                  "- A question about how something works (\"how do I make an order?\") gets an explanation without a marker; you may offer to prepare it.\n"

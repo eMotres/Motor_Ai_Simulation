@@ -33,6 +33,10 @@ The procurement columns are:
 - **Received**: date when accepted receipts cumulatively meet the required quantity; hover the date to see receipt quantity details. It may remain blank while receipts are partial.
 
 Use the **Tooling** tab for tooling and fixtures. Its quantities are total quantities, independent of **Order qty**.
+
+<!-- order_reader -->
+**Ask the assistant what is missing.** In this chat ask "what is not ordered yet?", "what is still to order of the magnets?" or "which parts have no drawing or no supplier?". The answer lists the parts of the BOM and of the Tooling list, grouped by reason, for example **In no order** or **No drawing**. Who may order also sees **Prepare a draft order** below the list.
+<!-- /order_reader -->
 <!-- /scope:full -->
 
 <!-- bom_prices -->

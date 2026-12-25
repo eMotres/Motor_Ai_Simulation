@@ -134,7 +134,9 @@
       "not_in_bom": "BOM 中没有找到",
       "assembly": "装配件按其零件订货",
       "no_quantity": "BOM 中没有数量",
-      "other_list": "在另一份清单中，需要单独的订单"
+      "other_list": "在另一份清单中，需要单独的订单",
+      "in_this_draft": "已在此草稿中",
+      "not_in_draft": "此草稿中没有找到"
     },
     "choose": {
       "production": "哪个生产项目？",
@@ -143,19 +145,26 @@
       "part": "有多个零件符合“{word}”，是哪一个？",
       "supplier": "有多个供应商符合“{word}”，是哪一个？",
       "everything": "所有未订货的（{n}）",
-      "allOfThem": "以上全部（{n}）"
+      "allOfThem": "以上全部（{n}）",
+      "draft": "哪一个草稿？",
+      "not_found": "BOM 中没有找到：{word}。以下零件尚未订货，您指的是哪一个？",
+      "not_found_new": "BOM 中没有找到：{word}。以下零件尚未订货，要加入哪一个？",
+      "not_found_draft": "此草稿中没有找到：{word}。您指的是哪一项？",
+      "category": "BOM 中没有“{word}”这一类别。您指的是哪一个？",
+      "more": "还有 {n} 个未显示"
     },
     "open": {
       "order": "打开订单 {number}",
       "list": "打开订单列表",
       "view": "订单在这里",
-      "edit": "请在草稿页面上修改",
+      "edit": "请您在订单页面上自行修改",
       "place": "请您在订单页面上自行下单",
       "send": "请您在订单页面上自行发送",
       "pay": "请您在订单页面上自行标记为已付款",
       "revert": "请您在订单页面上自行退回草稿",
       "cancel": "请您在订单页面上自行取消",
-      "delete": "请您在草稿页面上自行删除"
+      "delete": "请您在草稿页面上自行删除",
+      "bom": "打开 BOM"
     },
     "status": {
       "draft": "草稿",
@@ -167,32 +176,73 @@
     "field": {
       "motors": "电机数",
       "qty": "数量",
-      "spares": "备品数"
+      "spares": "备品数",
+      "more": "数量的增减"
     },
     "refused": {
       "no_right": "您的账户在此生产项目中不能执行此操作。生产项目的所有者或有订单权限的人可以执行。",
       "no_production": "没有您的账户可以执行此操作的生产项目。",
-      "unknown_operation": "助手目前还不能执行此操作。它可以准备订单草稿，也可以打开已有订单。",
-      "bad_number": "“{value}”不能作为{field}：必须是整数。",
+      "unknown_operation": "助手目前还不能执行此操作。它可以准备或修改订单草稿、打开已有订单，以及显示尚未订货、缺少图纸或供应商的零件。",
+      "bad_number": "“{value}”不能作为{field}。",
       "all_ordered": "BOM 中的所有零件都已在订单中。",
       "not_in_bom": "此生产项目的 BOM 中没有找到：{words}",
       "nothing_in_category": "此生产项目没有该类别的零件：{categories}",
       "nothing_left": "没有可订的零件了。",
       "one_quantity": "数量 {value} 只能用于一个零件。请说明零件，或给出电机数。",
       "too_many": "一个订单最多 {value} 项。请选择一个类别。",
-      "not_possible": "无法生成草稿：{message}",
+      "not_possible": "无法执行：{message}",
       "order_not_found": "在您可以看到的订单中没有找到 {value}。",
-      "failed": "操作未成功，未创建任何内容。请重试。",
-      "empty_bom": "此生产项目的 BOM 是空的。"
+      "failed": "操作未成功，未写入任何内容。请重试。",
+      "empty_bom": "此生产项目的 BOM 是空的。",
+      "no_draft": "这里没有订单草稿。助手可以准备一个新的。",
+      "tooling_motors": "这是工装清单的订单，与电机数无关。请给出某个零件的数量。",
+      "nothing_changes": "草稿不会有任何变化。",
+      "last_position": "{value} 将没有任何项。请您在草稿页面上自行删除草稿。",
+      "supplier_unknown": "“{value}”不在您可选的供应商中。未作任何修改。",
+      "gone_from_bom": "草稿中的这些零件已不在 BOM 中：{names}。请先将其从草稿中移除。"
     },
     "error": {
       "card_not_found": "此卡片已失效。请重新向助手提出。",
       "card_closed": "此卡片已关闭或已被新卡片取代。请重新向助手提出。",
       "card_expired": "此卡片已超过 30 分钟。请重新向助手提出。",
-      "card_changed": "显示此卡片后 BOM 或图纸已变化。未创建任何内容。请重新向助手提出。",
+      "card_changed": "显示此卡片后 BOM 或图纸已变化。未保存任何内容。请重新向助手提出。",
       "card_deleted": "由此卡片创建的草稿已被删除。请重新提出。",
-      "already_ordered": "其中部分零件已进入另一个订单。未创建任何内容。请重新向助手提出。",
-      "order_right_required": "您的账户不能在此生产项目中创建订单。"
+      "already_ordered": "其中部分零件已进入另一个订单。未保存任何内容。请重新向助手提出。",
+      "order_right_required": "您的账户不能在此生产项目中创建或修改订单。",
+      "changed_meanwhile": "订单在此期间已被修改。未保存任何内容。请重新向助手提出。",
+      "order_gone": "此草稿已被删除。未保存任何内容。",
+      "cancelled": "此订单已取消。未保存任何内容。"
+    },
+    "edit": {
+      "title": "修改草稿 {number}",
+      "added": "新增：{sum}",
+      "removed": "移除（原为 {was}）",
+      "byHand": "{n}，手工填写，不变",
+      "same": "其他不变的项：{n}",
+      "leftTitle": "未修改",
+      "save": "保存修改",
+      "dismiss": "不修改",
+      "made": "草稿 {number} 已修改，尚未下单。",
+      "closed": "已关闭，草稿未修改。"
+    },
+    "parts": {
+      "not_ordered": "尚未订货",
+      "gaps": "缺少图纸或供应商",
+      "drawing": "缺少图纸",
+      "supplier": "缺少供应商",
+      "nothing": "没有找到。已检查零件：{n}",
+      "tooling": "工装清单",
+      "showAll": "显示全部",
+      "offer": "准备订单草稿",
+      "reason": {
+        "free": "不在任何订单中",
+        "in_draft": "在草稿 {number} 中，尚未下单",
+        "no_quantity": "BOM 中没有数量",
+        "marked": "此处没有订单，但计划表中已标记为已订货",
+        "no_drawing": "没有图纸",
+        "no_drawing_bought": "没有图纸的外购件",
+        "no_supplier": "没有供应商"
+      }
     }
   }
 }

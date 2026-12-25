@@ -310,25 +310,33 @@ async def revert_order(request: Request, die: str, config: str, order_id: str):
     return F.public(die, config, reverted, access.can_see_order_prices(user, production))
 
 
-@router.patch("/{die}/{config}/orders/{order_id}")
-async def edit_order(request: Request, die: str, config: str, order_id: str):
-    """A draft: ``items`` (positions with ``part_id``, ``spares``, ``qty``), ``motors``, ``supplier_id``, ``notes``.  Later: ``notes``, and ``quantities``
-    (``{part_id: quantity}``, not below what is received).  ``version`` (from the order as it was read): 409 ``changed_meanwhile`` when it moved on since."""
-    user, production = _writer(request, die, config)
-    body = await _json(request)
+async def change_order(user: dict, production: dict, die: str, config: str, order_id: str, body: dict, card: dict | None = None, via: str = "") -> dict:
+    """THE way an order is edited: the order's page and the assistant's confirmed ``card`` (``via`` then says so in the audit).  The caller checked the right."""
     current = O.get_order(die, config, order_id)
     if current is None:
         raise HTTPException(status_code=404, detail="Order not found")
     list_name = current.get("list") or ""
     allowed = await run_in_threadpool(O.allowed_suppliers, access.is_admin(user), production, die, config)
-    updated = await run_in_threadpool(_flow, F.update_order, die, config, order_id, R._email(user), body, list_name, R._bom_file(list_name),
-                                      R._list_order_qty(production, list_name), allowed)
+    try:
+        updated = await run_in_threadpool(_flow, F.update_order, die, config, order_id, R._email(user), body, list_name, R._bom_file(list_name),
+                                          R._list_order_qty(production, list_name), allowed, card)
+    except O.AlreadyMade as made:
+        return made.order
     R._audit(R._email(user), die, config, "update", "order", order_id, {"edited": sorted(k for k in (body or {}) if k in ("items", "motors", "quantities", "supplier_id", "notes", "supplier_note")),
-                                                                       "number": updated.get("number"), "status": updated["status"]})
+                                                                       "number": updated.get("number"), "status": updated["status"], **({"via": via} if via else {})})
     if "quantities" in (body or {}):
         R._touch(die, config)
     if {"items", "motors", "quantities"} & set(body or {}):
         await run_in_threadpool(NS.schedule, die, config, order_id)                   # the quantities changed: nest again (the cache answers an unchanged set)
+    return updated
+
+
+@router.patch("/{die}/{config}/orders/{order_id}")
+async def edit_order(request: Request, die: str, config: str, order_id: str):
+    """A draft: ``items`` (positions with ``part_id``, ``spares``, ``qty``), ``motors``, ``supplier_id``, ``notes``.  Later: ``notes``, and ``quantities``
+    (``{part_id: quantity}``, not below what is received).  ``version`` (from the order as it was read): 409 ``changed_meanwhile`` when it moved on since."""
+    user, production = _writer(request, die, config)
+    updated = await change_order(user, production, die, config, order_id, await _json(request))
     return F.public(die, config, updated, access.can_see_order_prices(user, production))
 
 

@@ -1500,6 +1500,8 @@ def chat(request: Request, body: dict = Body(default={}),
         block = _AO.prompt(request, pp)
         sp += "\n\n" + block if block else ""
     sp += "\n\n" + web_search_note(web) + ("\n\n" + E.render_for_model(est) if est else "")
+    asked = [m["content"] for m in messages if m.get("role") == "user"]
+    sp += "\n\n" + OPS.answer_language(asked, lang)            # last: nothing in another language stands after it
     try:
         ans = provider_answer(messages, sp, web_search=web)
     except Exception as e:
@@ -1534,8 +1536,10 @@ def chat(request: Request, body: dict = Body(default={}),
         except Exception as exc:                             # noqa: BLE001 - the reply still goes out, with a card that says it did not work
             logger.warning("support: operation %s failed (%s: %s)", named[0]["name"][:60], type(exc).__name__, str(exc)[:160])
             extra["operation"] = {"name": named[0]["name"][:60], "kind": "refused", "reason": "failed"}
-        if not text or extra["operation"].get("kind") == "refused":   # the model wrote its sentence before the answer: beside a refusal it must not read as done
-            text = "应用的答复如下。" if lang == "zh-CN" else "The application's answer is below."
+        # the model wrote its sentence before the answer: beside a refusal it must not read as done; and it stands in the language of the question
+        spoken = OPS.spoken(asked, lang)
+        if not text or extra["operation"].get("kind") == "refused" or (OPS.script(text) or spoken) != spoken:
+            text = OPS.BELOW[spoken]
     if ans.get("searches"):
         extra.update(searches=ans["searches"], sources=ans.get("sources") or [])
     if flags.get("create"):

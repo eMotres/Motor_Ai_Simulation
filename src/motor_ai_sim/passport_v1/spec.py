@@ -36,7 +36,8 @@ Schema (keys not listed are rejected, so a typo fails closed)::
         pwm_variants: [...]          # [] = no controller set
         stage_a_lengths_mm: [13.0]
         mech: {critical_speeds: false, beam: {...}}
-        cooling_studies: [...]       # coupled continuous / limits runs
+        cooling_studies: [...]       # coupled continuous / limits runs; a propeller_air one names
+                                     # its frame: open | housed
         k3d: {k_T: stage_b_inherited | k_psi}           # how the card's k_T is taken
         propellers: [ids]            # propellers judged against the motor (propeller_air)
 """

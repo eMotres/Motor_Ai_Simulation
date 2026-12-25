@@ -114,6 +114,36 @@ def test_project_engineer_cannot_share_unowned_private_shared_motor(stage1b, mon
     assert users.get_stored_motor_grants(CUSTOMER).get("configs", []) == []
 
 
+def test_linking_gives_one_answer_for_every_configuration_it_cannot_find(stage1b, monkeypatch):
+    # One 404, word for word, for a configuration the caller cannot open and for one that does not exist;
+    # neither is a server error.
+    client, current, shared = stage1b
+    root = _write_motor(shared / "dies")
+    (root / "CfgB.yaml").write_text("name: CfgB\nvisibility: public\n", encoding="utf-8")
+    _route_shared(monkeypatch, shared)
+    users.set_motor_grants(ENGINEER, all_motors=False, dies=["MixedCaseDie"], configs=[])
+    store.create_project(_project(members=[
+        {"email": ENGINEER, "role": "engineer"},
+        {"email": CUSTOMER, "role": "customer"},
+    ]))
+    headers = {"Authorization": "Bearer test"}
+    probe = TestClient(client.app, raise_server_exceptions=False)
+
+    def link(cfg):
+        return probe.post("/api/projects/alpha/motors", headers=headers,
+                          json={"die": "MixedCaseDie", "config": cfg})
+
+    for who, role in ((ENGINEER, "user"), (ADMIN, "admin")):
+        current.update(email=who, role=role)
+        missing = link("NoSuch")
+        assert missing.status_code == 404, (who, missing.text)
+        if who == ENGINEER:
+            hidden = link("CfgA")
+            assert hidden.status_code == 404
+            assert hidden.text.replace("CfgA", "<CFG>") == missing.text.replace("NoSuch", "<CFG>")
+    assert users.get_stored_motor_grants(CUSTOMER).get("configs", []) == []
+
+
 def test_unlink_preserves_manual_grants_and_one_another_project_still_demands(stage1b, monkeypatch):
     client, _current, shared = stage1b
     _write_motor(shared / "dies")

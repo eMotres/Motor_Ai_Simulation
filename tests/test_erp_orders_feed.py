@@ -81,7 +81,7 @@ def test_a_placed_order_with_everything_the_erp_needs_and_nothing_else(env, feed
     lines = row.pop("lines")
     assert row == {"id": o["id"], "number": o["number"], "production": {"id": f"{DIE}/{CONFIG}", "die": DIE, "config": CONFIG}, "status": "ordered",
                    "supplier_company_id": env["supplier"], "first_placed_at": at, "status_dates": [{"status": "ordered", "at": at, "on": "2026-12-20"}],
-                   "list": "parts", "revision": None, "motors": 10, "currency": "EUR", "changed_at": d["as_of"]}
+                   "list": "parts", "revision": None, "motors": 10, "seller_order_no": None, "seller_order_date": None, "currency": "EUR", "changed_at": d["as_of"]}
     assert lines[0] == {"part_id": "pt_shaft", "name": {"en": "Rotor shaft", "zh": "转子轴"}, "category": "cnc", "revision": "B", "qty": 7, "qty_received": 0,
                         "unit_price": 12.5, "currency": "EUR"}
     assert lines[1]["part_id"] == "pt_cover" and lines[1]["unit_price"] is None and lines[1]["currency"] is None
@@ -128,6 +128,23 @@ def test_every_write_of_a_placed_order_moves_its_time_and_only_its(env, feed):  
         assert again["orders"] == [], name                                    # nothing changed: nothing is given
     whole = {x["id"]: x for x in feed()["orders"]}
     assert set(whole) == {o["id"], other["id"]} and whole[other["id"]]["changed_at"] < whole[o["id"]]["changed_at"]
+
+
+def test_the_order_number_of_the_seller(env, feed):  # noqa: F811
+    o, tooling = placed(env, ["pt_shaft"]), placed(env, ["pt_cover"])
+    store.save_file(DIE, CONFIG, "orders.json", {"orders": [{**x, **({"list": "tooling", "motors": None} if x["id"] == tooling["id"] else {})}
+                                                            for x in store.load_file(DIE, CONFIG, "orders.json")["orders"]]})
+    d = feed()
+    for oid in (o["id"], tooling["id"]):
+        for body, want in (({"number": "W 2026-1", "on": "2026-12-24"}, ("W 2026-1", "2026-12-24")), ({"number": ""}, (None, None)), ({"number": "W 2026-2", "on": "2026-12-25"}, ("W 2026-2", "2026-12-25"))):
+            step(env, oid, "/shop-number", body)
+            d = feed(d["as_of"])
+            row, = [x for x in d["orders"] if x["changed_at"] == d["as_of"]]
+            assert (row["id"], row["seller_order_no"], row["seller_order_date"]) == (oid, *want) and ENGINEER not in json.dumps(row)
+    assert {x["list"] for x in feed()["orders"]} == {"parts", "tooling"}
+    step(env, o["id"], "/revert", {"reason": "a wrong line"})
+    row, = [x for x in feed()["orders"] if x["id"] == o["id"]]
+    assert row["status"] == "withdrawn" and "seller_order_no" not in row and "W 2026-2" not in json.dumps(row)
 
 
 def test_a_write_that_is_no_business_of_the_erp_does_not_move_the_time(env, feed):  # noqa: F811

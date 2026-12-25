@@ -491,4 +491,4 @@ def _open(request: Any, user: dict, production: Optional[dict], given: dict, sid
 def _answers() -> dict:
     from motor_ai_sim.production import assistant_boards, assistant_edit, assistant_reads
     return {"order_draft.create": _draft, "order_draft.edit": assistant_edit.edit, "orders.open": _open, "bom.not_ordered": assistant_reads.not_ordered,
-            "bom.gaps": assistant_reads.gaps, "board.record": assistant_boards.record, "board.check": assistant_boards.check, "order.shop_number": assistant_boards.shop_number}
+            "bom.gaps": assistant_reads.gaps, "bom.awaited": assistant_reads.awaited, "bom.missing": assistant_reads.missing, "board.record": assistant_boards.record, "board.check": assistant_boards.check, "order.shop_number": assistant_boards.shop_number}

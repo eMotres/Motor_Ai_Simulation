@@ -189,7 +189,7 @@
     "refused": {
       "no_right": "Your account cannot do this in this production. The owner of the production, or a person with the orders right, can.",
       "no_production": "There is no production where your account can do this.",
-      "unknown_operation": "The assistant cannot do this yet. It can prepare or change a draft order, open an existing order, note a shop order number, record and check the file set of a circuit board, and show what is not ordered or has no drawing or supplier.",
+      "unknown_operation": "The assistant cannot do this yet. It can prepare or change a draft order, open an existing order, note a shop order number, record and check the file set of a circuit board, and show what is not ordered, not received yet, missing for the assembly or without a drawing, supplier or price.",
       "bad_number": "\"{value}\" does not fit as the {field}.",
       "all_ordered": "Everything in the BOM is already in an order.",
       "not_in_bom": "Not found in the BOM of this production: {words}",
@@ -247,10 +247,28 @@
       "gaps": "Without a drawing or a supplier",
       "drawing": "Without a drawing",
       "supplier": "Without a supplier",
+      "price": "Without a price",
+      "several": "Gaps in the BOM",
+      "awaited": "Ordered, not received",
+      "missing": "Missing for assembly",
+      "startsOn": "Assembly planned to start",
+      "here": "Parts received in full",
       "nothing": "Nothing found. Parts checked: {n}",
+      "nothingAwaited": "Nothing is on its way. Ordered positions checked: {n}",
+      "allHere": "All parts are here.",
       "tooling": "Tooling list",
       "showAll": "Show all",
       "offer": "Prepare a draft order",
+      "note": {
+        "need": "needed: {n}",
+        "qty": "ordered: {n}",
+        "came": "received: {n}",
+        "coming": "on the way: {n}",
+        "stock": "in stock: {n}",
+        "orderedOn": "ordered on {date}",
+        "expected": "expected {date}",
+        "late": "expected {date}, late"
+      },
       "reason": {
         "free": "In no order",
         "in_draft": "In draft {number}, not ordered yet",
@@ -258,7 +276,15 @@
         "marked": "In no order here, marked as ordered in the schedule",
         "no_drawing": "No drawing",
         "no_drawing_bought": "Bought parts without a drawing",
-        "no_supplier": "No supplier"
+        "no_supplier": "No supplier",
+        "no_price": "No price in the BOM",
+        "no_price_ordered": "Ordered, no price in the BOM",
+        "awaited": "Order {number}",
+        "awaited_shop": "Shop order {number}",
+        "awaited_partly": "Shop order {number}, a part has come",
+        "awaited_marked": "In no order here, marked as ordered in the schedule",
+        "short": "Not enough ordered",
+        "coming": "Ordered, not here yet"
       }
     },
     "board": {

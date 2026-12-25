@@ -16,11 +16,12 @@ row) or the drawing needs a tweak:
 
     python scripts/geometry_help_sheet.py
 
-Draws CIANO10 200 opt / "L155 motor" (config/dies/CIANO10 200 opt/die.yaml +
-that configuration's geometry_overrides) — the one machine in the catalog
-that carries every drawable feature at once (a retaining sleeve, on top of
-the usual slots/teeth/yoke/magnets/shaft/air gap), so the picture has a real
-leader for as much of the schema as possible. The polygons are the real
+Draws CIANO20 150_35 new / L35, an OPEN die that is committed in this
+repository (the first pictures drew a machine that left it on 2026-10-19 with
+the private data, so nobody could run this script from a checkout), and gives
+it a retaining sleeve, with a gap that holds it, for the drawing (DRAWN_ONLY),
+so the picture has a real leader for as much of the schema as possible. The
+polygons are the real
 ``CadQueryMotor.get_2d_polygons()`` section for that machine, enlarged to one
 sector (owner's addendum, 2026-09-20: the full ring was too small to letter);
 only the printed labels are name-only.
@@ -34,8 +35,10 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "src"))
 
 OUT_DIR = REPO_ROOT / "web" / "public" / "help"
-DIE_PATH = REPO_ROOT / "config" / "dies" / "CIANO10 200 opt" / "die.yaml"
-DUTY_PATH = REPO_ROOT / "config" / "dies" / "CIANO10 200 opt" / "L155 motor.yaml"
+DIE_PATH = REPO_ROOT / "config" / "dies" / "CIANO20 150_35 new" / "die.yaml"
+DUTY_PATH = REPO_ROOT / "config" / "dies" / "CIANO20 150_35 new" / "L35.yaml"
+#: for the drawing only: the machine itself has no sleeve and a gap of 0.5 mm
+DRAWN_ONLY = {"air_gap": 1.8, "sleeve_thickness": 1.0}
 CONFIG_PATH = REPO_ROOT / "config" / "motor_config.yaml"
 
 
@@ -43,13 +46,20 @@ def main() -> None:
     import yaml
 
     from motor_ai_sim.geometry.motor_geometry import MotorGeometryParams
-    from motor_ai_sim.routes._validation import SCHEMA_FALLBACK
+    from motor_ai_sim.routes._validation import (
+        RETIRED_GEOMETRY_KEYS, SCHEMA_DESCRIPTION_OVERRIDE, SCHEMA_FALLBACK)
     from motor_ai_sim.services.dimension_sheet import build_dimension_sheet
 
     cfg = yaml.safe_load(CONFIG_PATH.read_text(encoding="utf-8"))
     schema = {k: dict(v) for k, v in (cfg.get("geometry_schema") or {}).items()}
     for k, v in SCHEMA_FALLBACK.items():
         schema.setdefault(k, dict(v))
+    # as GET /api/geometry/schema serves it: the server's own wording, and no retired key
+    for k, text in SCHEMA_DESCRIPTION_OVERRIDE.items():
+        if k in schema:
+            schema[k]["description"] = text
+    for k in RETIRED_GEOMETRY_KEYS:
+        schema.pop(k, None)
     groups_cfg = cfg.get("parameter_groups", {}) or {}
     groups = sorted(
         [{"id": gid, "label": meta.get("label", gid.title()), "order": meta.get("order", 99)}
@@ -58,7 +68,7 @@ def main() -> None:
 
     die = yaml.safe_load(DIE_PATH.read_text(encoding="utf-8"))
     duty = yaml.safe_load(DUTY_PATH.read_text(encoding="utf-8"))
-    full_geo = {**die["geometry"], **(duty.get("geometry_overrides") or {})}
+    full_geo = {**die["geometry"], **(duty.get("geometry_overrides") or {}), **DRAWN_ONLY}
     geo = MotorGeometryParams(full_geo, {}).to_dict()
 
     OUT_DIR.mkdir(parents=True, exist_ok=True)

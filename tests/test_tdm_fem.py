@@ -550,7 +550,17 @@ def test_the_demag_shortcut_is_adaptive_two_windows_and_not_qualified(
     """Owner 2026-10-04: the shortcut (optimizer candidates only) = two
     windows of exactly 1/6 period, the second RE-SELECTED on the updated
     orbit; Br carried to every pole image with np.minimum (never rises);
-    labelled not qualified.  Close to the full pre-pass on the fixture."""
+    labelled not qualified.  Close to the full pre-pass on the fixture.
+
+    RED since the last line is reached again (2026-12-25), and left red: the
+    mean torque of the shortcut is 0.3983 N*m against 0.3974 of the full
+    pre-pass, 0.21 % too HIGH, limit 0.20 %.  Two windows leave part of the
+    demagnetisation out and Br never rises, so the error is on the flattering
+    side.  For the optimiser, which runs its candidates this way
+    (refine_proc.py): two candidates closer than about 0.2 % in torque are
+    not ranked by such a run (measured on this one fixture), and one near its
+    demagnetisation limit looks a little better than it is.  No reported
+    number comes from it: a final point takes the full pre-pass."""
     d = _run("p2_demag_eddy", tdm_demag="shortcut")
     assert d["eddy_method"] == "tdm"
     assert d["eddy_method_note"].startswith("tdm: demag SHORTCUT")

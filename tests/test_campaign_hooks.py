@@ -38,6 +38,31 @@ def _fresh(monkeypatch, tmp_path):
     P.reset_registry()
 
 
+def _campaign_stores() -> dict:
+    """(id of a live workspace's memory, store name) -> (that memory, the store).  Looks, and creates nothing."""
+    names = [getattr(O, state).store_name for state, _lock in CAMPAIGNS.values()]
+    out = {}
+    for ws in WS.live_workspaces():
+        with ws.state.lock:
+            out.update({(id(ws.state), n): (ws.state, ws.state.slots[n]) for n in names if n in ws.state.slots})
+    return out
+
+
+@pytest.fixture(autouse=True)
+def _states_put_back():
+    """The cases write campaign states that say "running" into the workspaces of this process, and those outlive a test: the
+    live status, which has to see every running campaign, counted them in the files that came after."""
+    before = {key: (memory, store.copy()) for key, (memory, store) in _campaign_stores().items()}
+    yield
+    for key, (memory, store) in _campaign_stores().items():
+        if key in before:
+            store.clear()
+            store.update(before[key][1])
+        else:
+            with memory.lock:
+                memory.slots.pop(key[1], None)
+
+
 @contextmanager
 def as_user(email: str, admin: bool = False):
     with WS.use_workspace(WS.workspace_for_identity(email)), WS.use_caller({"id": email, "is_admin": admin}):

@@ -437,7 +437,7 @@ def test_erp_service_paths_accept_only_the_service_token_without_reject_events(e
     monkeypatch.setenv("ERP_SYNC_TOKEN", "erp-test-secret")
     monkeypatch.setenv("WORKSPACES_ROOT", str(env["tmp"] / "workspaces"))
     monkeypatch.setattr(env["A"], "AUTH_ENFORCE", True)
-    for path in ("/api/erp-export/directory", "/api/erp-export/motor-prices"):
+    for path in ("/api/erp-export/directory", "/api/erp-export/motor-prices", "/api/erp-export/orders"):
         before = len([e for e in _events(env) if e.get("event") == "reject"])
         assert client.get(path, headers=_bearer("erp-test-secret")).status_code == 200
         assert len([e for e in _events(env) if e.get("event") == "reject"]) == before
@@ -451,7 +451,7 @@ def test_erp_service_paths_accept_only_the_service_token_without_reject_events(e
         # must not append another copy of the same audit event.
         env["A"]._reject_seen.clear()
 
-    # The service credential has no authority outside the two export routes.
+    # The service credential has no authority outside the three export routes.
     assert client.get("/api/admin/users", headers=_bearer("erp-test-secret")).status_code == 401
 
 
@@ -460,7 +460,7 @@ def test_erp_exports_reject_signed_in_non_admin(env, monkeypatch):
     monkeypatch.setenv("WORKSPACES_ROOT", str(env["tmp"] / "workspaces"))
     monkeypatch.setattr(env["A"], "AUTH_ENFORCE", True)
     user_token = _login(CLIENT, "password-client")["token"]
-    for path in ("/api/erp-export/directory", "/api/erp-export/motor-prices"):
+    for path in ("/api/erp-export/directory", "/api/erp-export/motor-prices", "/api/erp-export/orders"):
         assert client.get(path, headers=_bearer(user_token)).status_code == 403
 
 

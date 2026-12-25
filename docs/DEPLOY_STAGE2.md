@@ -118,7 +118,7 @@ may run only once runs in exactly one place.
 | `watchdog_notify` (systemd `NOTIFY_SOCKET`) | no-op in containers | unchanged |
 | MCP session manager (`mcp_app.lifespan`) | every process | stateless streamable HTTP, nothing shared |
 | host timers: retention, usage, backup, health; `motres-cad-rebuild` (host service + its queue files) | host systemd | they `exec` into the live API colour through `bluegreen.sh exec api ...` (units updated); one writer each |
-| ERP sync | the ERP pulls `/api/erp-export/...`; no schedule inside the app | API |
+| ERP sync | the ERP pulls `/api/erp-export/...`; no schedule inside the app. `/orders` keeps what it gave last in `erp_orders_feed.json` in the production root | API |
 | node agent | host systemd, posts to `/api/admin/nodes/metrics` | API; unchanged |
 
 Nothing in the application is an in-process cron: there is no "leader" election to build - the only leader-only work (sweep

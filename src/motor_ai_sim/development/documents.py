@@ -49,7 +49,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 
-from motor_ai_sim import auth, users
+from motor_ai_sim import auth, file_retention, users
 from motor_ai_sim.development import access, models, store
 from motor_ai_sim.development.project_uploads import flush_events, queue_event
 
@@ -94,6 +94,8 @@ def _prices(user: dict, project: dict, staff: bool | None = None) -> bool:
 def _public(row: dict, staff: bool) -> dict:
     out = {k: row.get(k) for k in ("id", "name", "folder", "revision", "internal", "size", "sha256", "uploaded_at", "archived",
                                     "archived_at")}
+    if row.get("file_deleted"):
+        out["file_deleted"] = True       # an old version removed by the retention rule: listed (archive), nothing to download
     out["price_restricted"] = bool(row.get("price_restricted"))
     email = str(row.get("uploader_email") or "")
     if staff:
@@ -354,7 +356,7 @@ async def upload_document(request: Request, project_id: str):
         revision = models.clean_document_label(form.get("revision") or "", _REVISION_MAX, "revision")
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
-    used = sum(int(r.get("size") or 0) for r in store.load_documents(project_id))
+    used = sum(int(r.get("size") or 0) for r in store.load_documents(project_id) if not r.get("file_deleted"))
     if used >= PROJECT_MAX_BYTES:
         raise HTTPException(status_code=413, detail="The project's document storage is full")
     file_id = secrets.token_urlsafe(16)
@@ -433,6 +435,8 @@ async def patch_document(request: Request, project_id: str, doc_id: str):
     def apply(doc: dict) -> None:
         for row in doc.setdefault("documents", []):
             if row.get("id") == doc_id and _visible([row], staff_flag, staff_flag, prices):   # a row this caller cannot list is "not found"
+                if changes.get("archived") is False:
+                    file_retention.refuse_restore(row)
                 before = {k: row.get(k) for k in changes}
                 # the flags BEFORE this change: who could see the group a relabel leaves (the cleared-release note, Astra #852 r3)
                 found["original"] = {"internal": bool(row.get("internal")), "price_restricted": bool(row.get("price_restricted"))}
@@ -525,6 +529,7 @@ def serve(request: Request, user: dict, project_id: str, project: dict, staff: b
         raise HTTPException(status_code=403, detail="This document belongs to a superseded release: view only")
     path = store.read_document_file(project_id, str(row.get("file_id") or ""))
     if path is None:
+        file_retention.refuse_removed(row)
         raise HTTPException(status_code=404, detail="File not found")
     name = str(row.get("name") or row.get("file_id"))
     _log_download(request, user, project_id, kind="project_document", file=name, source_file=str(row.get("file_id")),

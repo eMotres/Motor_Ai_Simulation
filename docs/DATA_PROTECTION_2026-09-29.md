@@ -113,6 +113,15 @@ The person can list these entries at `GET /api/account/admin_access`.
 | visitor chats | `RETENTION_VISITOR_CHATS_DAYS` | 90 |
 | admin audit | `RETENTION_ADMIN_AUDIT_DAYS` | 730 |
 
+Old versions of production and project files (`motor_ai_sim.file_retention`): of
+the same part (or folder) and the same kind of file the current one and the two
+before it stay; an older, already archived or replaced one is removed when no
+order, published revision, message, invoice or other record names it.  The row
+stays with name, size, sha256 and date.  Invoices, order papers, certification
+and signed papers and the files of a circuit board are never removed.  `MOTRES_FILE_RETENTION` = `off` (default),
+`dry` (count only) or `on`; `python -m motor_ai_sim.file_retention` lists what
+would go and removes nothing.
+
 Monthly usage files in `/srv/motres/usage` are written before raw rows age out.
 
 ## 5. File permissions (#9)

@@ -445,6 +445,8 @@ def _project_audit_text(ev: dict) -> Optional[tuple]:
             return f"document archived: {name}{where}", "documents"
         if action == "document.restore":
             return f"document restored: {name}{where}", "documents"
+        if action == "document.file_removed":
+            return f"old version removed by the retention rule: {name}{where}", "documents"
         if action == "document.download":
             return f"document downloaded: {name}{where}", "documents"
         if action == "documents.zip":

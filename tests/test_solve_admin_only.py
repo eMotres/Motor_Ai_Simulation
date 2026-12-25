@@ -295,6 +295,7 @@ REVIEWED_NOT_A_SOLVE = {
     "POST /api/gears/evaluate": "staff-only Gears page (require_staff), analytic, no FEM, milliseconds; deliberately NOT in the solve:engineer gate (engineers keep using Gears)",
     "POST /api/gears/assembly": "staff-only Gears page (require_staff), analytic, no FEM, milliseconds; deliberately NOT in the solve:engineer gate (engineers keep using Gears)",
     "POST /api/gears/pose": "staff-only Gears page (require_staff), analytic, no FEM, milliseconds; deliberately NOT in the solve:engineer gate (engineers keep using Gears)",
+    "POST /api/gears/step": "staff-only Gears page (require_staff): STEP files of the gear outlines, no FEM, seconds, stores nothing",
     "GET /api/gears/catalogues": "staff-only Gears page (require_staff), analytic, no FEM, milliseconds; deliberately NOT in the solve:engineer gate (engineers keep using Gears)",
     "GET /api/gears/catalogues/{name}": "staff-only Gears page (require_staff), analytic, no FEM, milliseconds; deliberately NOT in the solve:engineer gate (engineers keep using Gears)",
     "POST /api/gears/template": "staff-only Gears page (require_staff), analytic, no FEM, milliseconds; deliberately NOT in the solve:engineer gate (engineers keep using Gears)",

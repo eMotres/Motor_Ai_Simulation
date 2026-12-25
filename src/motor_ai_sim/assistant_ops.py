@@ -363,6 +363,7 @@ CLOSED: tuple[tuple[str, str], ...] = tuple((r.replace("~", PRODUCTION, 1), why)
               /api/gears/drivetrain
               /api/gears/evaluate
               /api/gears/pose
+              /api/gears/step
               /api/gears/template
               /api/controller/*
               /api/motor-tests/{die}/{config}/compute

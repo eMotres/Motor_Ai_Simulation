@@ -149,6 +149,7 @@ export default function ProjectDocuments({ projectId, language, t, onCoverChange
     <TableCell sx={{ maxWidth: 320, overflowWrap: 'anywhere' }}>
       <Box sx={{ minWidth: NAME_MIN_PX }}>{d.name}{d.archived && <Chip size="small" label={t('documents.archived')} sx={{ ml: 0.5, height: 16, fontSize: 10 }} />}
       {d.superseded && <Tooltip title={t('documents.supersededTip')}><Chip size="small" label={t('documents.superseded')} sx={{ ml: 0.5, height: 16, fontSize: 10 }} /></Tooltip>}
+      {d.file_deleted && <Tooltip title={t('documents.fileRemovedTip')}><Chip size="small" data-testid="document-file-removed" label={t('documents.fileRemoved')} sx={{ ml: 0.5, height: 16, fontSize: 10 }} /></Tooltip>}
         <Box className="doc-meta" data-testid="document-meta" sx={{ display: 'none', color: 'var(--text-3)', fontSize: 11.5 }}>
           {[formatBytes(d.size, language), d.uploader || t('documents.member'), dateOf(d.uploaded_at)].filter(Boolean).join(' · ')}</Box>
       </Box>
@@ -167,14 +168,14 @@ export default function ProjectDocuments({ projectId, language, t, onCoverChange
     {showInternal && <TableCell><Switch size="small" checked={d.internal} onChange={(e) => void patch(d, { internal: e.target.checked })} inputProps={{ 'aria-label': t('documents.colInternal') }} /></TableCell>}
     {canRestrict && <TableCell><Switch size="small" checked={!!d.price_restricted} onChange={(e) => void patch(d, { price_restricted: e.target.checked })} inputProps={{ 'aria-label': t('documents.colPriceRestricted') }} /></TableCell>}
     <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
-      {d.superseded && !supersededDownload
+      {d.file_deleted ? null : d.superseded && !supersededDownload
         ? <Tooltip title={t('documents.supersededViewOnly')}><span><IconButton size="small" disabled aria-label={t('documents.supersededViewOnly')}><DownloadIcon fontSize="small" /></IconButton></span></Tooltip>
         : <Tooltip title={t('documents.download')}><IconButton size="small" aria-label={t('documents.download')} onClick={() => download(d)}><DownloadIcon fontSize="small" /></IconButton></Tooltip>}
       {canEdit && !d.archived && (d.is_cover
         ? <Tooltip title={t('documents.coverClear')}><IconButton size="small" color="primary" aria-label={t('documents.coverClear')} onClick={() => void clearCover()}><StarIcon fontSize="small" /></IconButton></Tooltip>
         : (!d.internal && !d.price_restricted && isCoverImage(d.name)) && <Tooltip title={t('documents.coverSet')}><IconButton size="small" aria-label={t('documents.coverSet')} onClick={() => void setCover(d.id)}><StarBorderIcon fontSize="small" /></IconButton></Tooltip>)}
       {canEdit && (d.archived
-        ? <Tooltip title={t('documents.restore')}><IconButton size="small" aria-label={t('documents.restore')} onClick={() => void patch(d, { archived: false })}><UnarchiveOutlinedIcon fontSize="small" /></IconButton></Tooltip>
+        ? !d.file_deleted && <Tooltip title={t('documents.restore')}><IconButton size="small" aria-label={t('documents.restore')} onClick={() => void patch(d, { archived: false })}><UnarchiveOutlinedIcon fontSize="small" /></IconButton></Tooltip>
         : <Tooltip title={t('documents.archive')}><IconButton size="small" aria-label={t('documents.archive')} onClick={() => { if (showInternal) void archiveNow(d); else setConfirmArchive(d); }}><ArchiveOutlinedIcon fontSize="small" /></IconButton></Tooltip>)}
     </TableCell>
   </TableRow>;

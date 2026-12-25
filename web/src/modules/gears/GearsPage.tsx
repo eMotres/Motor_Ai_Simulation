@@ -62,6 +62,21 @@ export default function GearsPage() {
     else { setErrors([]); setFailure(e instanceof Error ? e.message : String(e)); }
   };
 
+  /** The gears of the editor's chain as STEP files (built by the server from the same outlines as the 3-D view). */
+  const downloadStep = async () => {
+    abort.current?.abort();
+    const ctl = new AbortController(); abort.current = ctl;
+    setBusy(true); setErrors([]); setFailure(null);
+    try {
+      const rec = await gearsApi.template(toPlainBody(state, 'assembly'), ctl.signal);
+      const { blob, name } = await gearsApi.step(rec, ctl.signal);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (e) { fail(e); } finally { if (abort.current === ctl) setBusy(false); }
+  };
+
   const run = async () => {
     if (tab === 'motor') return;
     abort.current?.abort();
@@ -139,6 +154,7 @@ export default function GearsPage() {
             <SubTabs<Tab> value={tab} onChange={setTab} ariaLabel={t('l.title')} testId="gears-tabs"
               items={TABS.map((id) => ({ id, label: t(`tab.${id}`), tip: t(`tip.tab_${id}`) }))} />
             {tab !== 'motor' && <Button size="small" variant="contained" onClick={run} disabled={busy} data-testid="gears-run">{t(tab === 'assembly' ? 'l.build' : 'l.calculate')}</Button>}
+            {tab === 'assembly' && <Button size="small" variant="outlined" onClick={downloadStep} disabled={busy} title={t('tip.downloadStep')} data-testid="gears-step">{t('l.downloadStep')}</Button>}
             {busy && <CircularProgress size={16} />}
             {tab !== 'motor' && (tab === 'assembly' ? stale(assembly) : stale(shown)) && <StateChip state="estimated" label={t('state.stale')} />}
           </Box>

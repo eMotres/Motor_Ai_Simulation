@@ -526,6 +526,8 @@
     "archiveShow": "归档",
     "archiveHide": "隐藏归档",
     "archiveEmpty": "归档为空。",
+    "fileRemoved": "文件已清除",
+    "fileRemovedTip": "只保留当前文件和之前的两个版本。这个较旧的文件已清除；名称、日期和历史记录保留。",
     "archiveRestore": "恢复",
     "archiveReplaced": "归档已被替换的文件",
     "archiveNothing": "没有被现行文件替换的内部文件。",
@@ -533,7 +535,7 @@
     "rename": "重命名",
     "renameTip": "只更改文件名（及下载时的文件名），在所有显示该文件的位置同步更新。文件内容和扩展名不变。",
     "renamePrompt": "新文件名（扩展名不变）：",
-    "archiveTip": "把误传的文件移出列表。不会删除任何内容：文件保留，原因会被记录。",
+    "archiveTip": "把误传的文件移出列表；原因会被记录。",
     "archiveReason": "为什么要归档此文件？"
   },
   "unread": {

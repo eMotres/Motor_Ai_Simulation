@@ -629,3 +629,17 @@ def test_the_prompts_leak_no_doc_paths_private_motors_or_patent_content(prompt):
     for name in _PRIVATE_NAMES:
         assert name not in prompt, f"private machine named in the prompt: {name}"
     assert "PCT" not in prompt and "claim 1" not in prompt.lower()
+
+
+@pytest.mark.parametrize("prompt", [P.USER_PROMPT, P.STAFF_PROMPT])
+def test_the_prompt_gives_the_repository_the_active_mass_and_forbids_made_up_addresses(prompt):
+    """Ticket of 2026-10-26: the assistant said the code was open, had no link, made up a GitHub organisation and blamed "internal" pages."""
+    landing = (R.ROOT / "web/src/components/landing/landingLinks.ts").read_text(encoding="utf-8")
+    assert f"REPO_URL = '{P.REPO_URL}'" in landing, "the landing page and the assistant give the same address"
+    assert P.REPO_URL in prompt and "@@REPO@@" not in prompt
+    assert "Never invent an address" in prompt
+    mass = next(ln for ln in prompt.splitlines() if ln.startswith("- **Active material mass**"))
+    for part in ("stator iron", "rotor iron", "magnets", "winding copper", "shaft tube", "retaining sleeve"):
+        assert part in mass.split("does NOT include")[0], part
+    for part in ("housing", "bearings", "screws"):
+        assert part in mass.split("does NOT include")[1], part

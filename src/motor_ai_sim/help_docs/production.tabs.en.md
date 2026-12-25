@@ -4,7 +4,7 @@
 Tabs are shown according to your production access.
 
 - **3D**: choose a part or assembly step to inspect its available model; drag to rotate, scroll to zoom, and use **Home** to fit the view.
-- **Specification**: in motor productions, view the motor specification. Use the test sheet controls to download a sheet; use the embedded Configure view to inspect a proposed setup. Specification values are not edited here.
+- **Specification**: in motor productions, view the motor specification; **Download table** saves it as an Excel file (.xlsx). Use the test sheet controls to download a sheet; use the embedded Configure view to inspect a proposed setup. Specification values are not edited here.
 <!-- order_reader -->
 - **Orders**: review production orders.<!-- edit --> Order editors can create a draft, edit draft positions, record a shop purchase, or manage order status. Unsaved draft changes prompt before leaving.<!-- /edit -->
 <!-- /order_reader -->

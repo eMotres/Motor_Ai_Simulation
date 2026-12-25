@@ -152,7 +152,10 @@ def test_every_bearing_envelope_is_well_formed(kind):
     for env in envs:
         assert validate_envelope(env) == [], env["id"]
         assert env["sources"], env["id"]
-        assert env["revision"].get("n") == 1
+        # the first revision, or a later one that says what was changed
+        n = env["revision"].get("n")
+        assert isinstance(n, int) and n >= 1, env["id"]
+        assert n == 1 or env["revision"].get("why"), env["id"]
 
 
 def test_61811_2rs1_is_the_validated_card_and_its_figure_stays_pinned():

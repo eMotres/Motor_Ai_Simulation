@@ -119,10 +119,11 @@ def test_writer_post_transfer_failures_do_not_close_reused_descriptor(
     assert not list(tmp_path.glob("*.tmp*"))
 
 
+# The demagnetisation history (ea22b595f) and the current history of a BDF2
+# run (1ddce8efd) belong to every cache since: they are not in this list.
 SAFE_ONLY = (
     "safe_schema", "safe_identity", "dof_region", "edcon_fp",
-    "eddy_complete", "demag_complete", "demag_history_json", "br_mat",
-    "Ib_prev_net", "Ib_prev_imposed", "Ib_prev2_net", "Ib_prev2_imposed",
+    "eddy_complete", "demag_complete", "br_mat",
 )
 
 
@@ -161,7 +162,7 @@ def test_off_never_indexes_any_safe_only_archive_member(
 def test_off_writer_never_reads_safe_only_cache_fields(tmp_path, monkeypatch, solver):
     monkeypatch.delenv("SB_SAFE_WARM_CACHE", raising=False)
     _set_cache_path(solver, tmp_path / "legacy.npz", monkeypatch)
-    safe_names = set(SAFE_ONLY) | {"br_mat", "demag_history", "Ib_prev", "Ib_prev2"}
+    safe_names = set(SAFE_ONLY)
     class Audited(dict):
         def get(self, key, default=None):
             if key in safe_names:
@@ -215,7 +216,8 @@ def test_production_safe_key_binds_fillet_parameters_and_resolved_boundaries(sol
                      'half["s"]["cells"]', 'half["r"]["cells"]'):
         assert required in expression
     accept = source[source.index("_warm_seed_accept(", key_end):]
-    assert "need_br=bool(demag)" in accept[:1000]
+    # a run that starts from undamaged magnets on purpose needs no stored Br
+    assert "need_br=bool(demag and not _undamaged)" in accept[:1000]
 
 
 def test_real_accept_gate_rejects_changed_geometry_identity_with_br_unchanged(
@@ -250,7 +252,7 @@ def test_actual_production_identity_and_accept_gate_track_resolved_iron(solver, 
         geo={"wire_parallel": 2}, _geo_fp="same", motor=SimpleNamespace(parameters={"x": 1}),
         mats_full={}, matr0={}, _noload_material_fingerprint=lambda: "same",
         coil_temp_c=80., magnet_temp_c=120., I_phase_rms=60., gamma_deg=4.,
-        daxis_eff=10., rpm=900., rotor_angle0_deg=0., _src=SimpleNamespace(),
+        _sigma_shaft_lib=2.0e6, daxis_eff=10., rpm=900., rotor_angle0_deg=0., _src=SimpleNamespace(),
         star_delta="star", six_phase=None, demag=True, rotor_eddy=True, frozen_nu=False,
         n_parallel=1, connection="4S", n_steps_per_period=24, n_periods=1.,
         _eddy_method="march", _os_sb=os, n_sectors=2, _bc_sign=-1, element_order=2,

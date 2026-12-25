@@ -248,7 +248,7 @@ def test_daily_digest_only_when_something_waits_and_at_most_once_per_day(env):
     d = digests[0]
     assert d["to"] == ADMIN
     assert "Acme Drones Ltd" in d["body"]
-    assert "/?admin=verification" in d["body"]
+    assert "/?tab=admin&section=verification" in d["body"]
     assert "MANUAL_REVIEW" in d["body"]
 
     # Running sweep again on the same day: no duplicate digest

@@ -184,7 +184,7 @@ def test_an_administrator_without_an_id_gets_one_for_the_log(web, caplog):
     assert not U._load()["plain@example.test"].get("account_id")
 
 
-@pytest.mark.parametrize("q", ["", "   ", "a" * 65, "a\nb", "a\u0000", "\ud800", None, 7, ["a"]])
+@pytest.mark.parametrize("q", ["", "   ", "a" * 65, "a\nb", "a\u0000", chr(0xD800), None, 7, ["a"]])
 def test_what_cannot_be_typed_is_refused(web, q):
     r = call(web, q)
     assert (r.status_code, r.json()) == (422, {"error": "bad_request"})

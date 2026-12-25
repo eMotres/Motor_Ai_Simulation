@@ -36,7 +36,11 @@ def api(tmp_path, monkeypatch):
         "t-admin": {"email": ADMIN, "role": "admin"},
     }
     monkeypatch.setattr(auth, "resolve_user", lambda header: dict(people[str(header or "").replace("Bearer ", "")]) if str(header or "").replace("Bearer ", "") in people else None)
-    monkeypatch.setattr(users, "get_user", lambda email: {"email_verified": True, "name": "Gonzalo"})
+    # accounts as the user store holds them: the staff rule reads the ENABLED ACCOUNT's own role, not the role a caller claims
+    # (e27982d74, 2026-11-24)
+    roles = {p["email"]: p["role"] for p in people.values()}
+    monkeypatch.setattr(users, "get_user", lambda email: {"email_verified": True, "name": "Gonzalo",
+                                                          "role": roles.get(str(email or "").strip().lower(), "user")})
     app = FastAPI()
     app.include_router(router)
     client = TestClient(app, raise_server_exceptions=False)

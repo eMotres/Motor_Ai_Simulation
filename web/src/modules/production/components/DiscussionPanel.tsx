@@ -11,6 +11,7 @@ import { REMARK_STATES } from '../helpers';
 import type { RemarkState } from '../helpers';
 import { accumulateHighlight, refreshUnread, unreadLabel } from '../../../lib/unreadMessages';
 import { pageVisible } from '../../../lib/pageVisible';
+import { dropPrepared, preparedFor } from '../../../lib/preparedMessage';
 import { appLinkPath } from '../../../lib/appLink';
 import type { Attachment, Lang, Member, Message, Part, ProdCtx, Thread } from '../types';
 
@@ -69,7 +70,7 @@ const Composer: React.FC<{
   onSent: (back: Thread) => void; onCancel?: () => void;
 }> = ({ ctx, ui, thread, sel, root, presetState, stateOptions, revisions, onSent, onCancel }) => {
   const { t } = useTranslation('production');
-  const [text, setText] = useState('');
+  const [text, setText] = useState(() => (root ? '' : preparedFor(ctx)));      // a text the assistant prepared waits here for the person's own send
   const [lang, setLang] = useState<Lang>(ui);
   const [files, setFiles] = useState<File[]>([]);
   const [state, setState] = useState<RemarkState | ''>(presetState ?? '');
@@ -92,6 +93,7 @@ const Composer: React.FC<{
         const th = thread ?? await productionApi.createThread(ctx.die, ctx.config, sel || null);
         back = await productionApi.postMessage(ctx.die, ctx.config, th.id, makeBilingual(text, lang), files, root?.id, root && state ? { state, fixedIn: fixed } : undefined);
       }
+      if (!root) dropPrepared();
       setText(''); setFiles([]); if (fileRef.current) fileRef.current.value = '';
       onSent(back);
     } catch (e) { setErr(t('failed', { reason: e instanceof Error ? e.message : String(e) })); }
@@ -114,7 +116,7 @@ const Composer: React.FC<{
       )}
       <Box sx={{ display: 'flex', gap: 1, alignItems: 'flex-start' }}>
         <TextField size="small" fullWidth multiline minRows={1} maxRows={6} autoFocus={!!root} label={t(state === 'rejected' ? 'discussion.reason' : 'discussion.write')} value={text}
-          onChange={(e) => setText(e.target.value)} onPaste={onPaste}
+          onChange={(e) => { setText(e.target.value); if (!root) dropPrepared(); }} onPaste={onPaste}
           onKeyDown={(e) => { if (enterSends({ key: e.key, shiftKey: e.shiftKey, isComposing: e.nativeEvent.isComposing, ctrlKey: e.ctrlKey, altKey: e.altKey, metaKey: e.metaKey })) { e.preventDefault(); void send(); } }} />
         <TextField select size="small" value={lang} onChange={(e) => setLang(e.target.value as Lang)} sx={{ width: 96 }}>
           <MenuItem value="en">{t('bilingual.lang.en')}</MenuItem>

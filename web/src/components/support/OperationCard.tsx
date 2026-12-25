@@ -2,15 +2,17 @@
  * The card of an operation the assistant named (owner 2026-12-25).  The server built it from the BOM and the orders as the signed-in person: the assistant itself saw
  * none of it.  A draft order is made or changed only by the button here; placing, sending, paying, cancelling and deleting stay buttons of the order's own page, which
  * this card only opens.  The file set of a circuit board, the shop's number of an order, a goods receipt and the fields of a production (schedule, checklist, a part, the
- * number of motors) are written by the same press.  A choice runs the same operation again with the more exact words, and the answer takes the place of this card.
+ * number of motors), of a project and of their files are written by the same press.  A message is only text: the person puts it into the page and sends it there.  A choice runs the same operation again with the more exact words, and the answer takes the place of this card.
  */
 import { lazy, Suspense, useState, type ReactNode } from 'react';
 import { Box, Button, CircularProgress, MenuItem, TextField, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
-import { appLinkPath } from '../../lib/appLink';
+import { appLinkPath, type ProjectViewId } from '../../lib/appLink';
 import { watchChunkImport } from '../../lib/chunkReload';
+import { keepPrepared } from '../../lib/preparedMessage';
 import { conversationId } from '../../lib/support';
 import { groupLeftOut, normalizeOperation, type AssistantMade, type Operation, type OperationChange, type OperationInput, type OperationLeft, type OperationLine, type OperationOpen, type OperationOption, type OperationRow, type TwoNames } from '../../lib/supportFlow';
+import { developmentApi, DevelopmentApiError } from '../../modules/development/api';
 import { productionApi, ProductionApiError } from '../../modules/production/api';
 import { boardQuestions } from '../../modules/production/boardSets';
 import type { BoardAnswer, BoardQuestion } from '../../modules/production/types';
@@ -22,6 +24,14 @@ const BoardCheckCard = lazy(() => boardCards().then((m) => ({ default: m.BoardCh
 const BoardAnswers = lazy(() => boardCards().then((m) => ({ default: m.BoardAnswers })));
 
 const FEW = 8;
+/** choices that may be long: a list to open, not a row of buttons */
+const PLACES = ['production', 'project', 'message_place'];
+type Place = { die?: string; config?: string; project_id?: string };
+const codeOf = (e: unknown): string | null => {
+  if (e instanceof ProductionApiError) return e.code;
+  const code = e instanceof DevelopmentApiError ? (e.body as { detail?: { code?: unknown } } | null)?.detail?.code : null;
+  return typeof code === 'string' ? code : null;
+};
 
 export default function OperationCard({ first, lang }: { first: Operation; lang: string }) {
   const { t } = useTranslation('support');
@@ -34,27 +44,27 @@ export default function OperationCard({ first, lang }: { first: Operation; lang:
   /** the boards a person answers for before the draft is made, and what was answered already */
   const [asking, setAsking] = useState<{ questions: BoardQuestion[]; given: Record<string, BoardAnswer> } | null>(null);
   const [closed, setClosed] = useState(false);
+  const [copied, setCopied] = useState(false);
   const two = (n?: TwoNames) => (n ? (zh ? n.zh || n.en : n.en || n.zh) : '');
 
   const run = async (step: () => Promise<void>) => {
     setBusy(true); setError('');
     try { await step(); }
     catch (e) {
-      const code = e instanceof ProductionApiError ? e.code : null;
-      setError(t(`operation.error.${code ?? 'other'}`, { defaultValue: e instanceof Error ? e.message : String(e) }));
+      setError(t(`operation.error.${codeOf(e) ?? 'other'}`, { defaultValue: e instanceof Error ? e.message : String(e) }));
     }
     setBusy(false);
   };
   const choose = (o: OperationOption, name = op.name) => run(async () => {
-    const die = o.die ?? op.die, config = o.config ?? op.config;
-    if (!die || !config) return;
-    const next = normalizeOperation(await productionApi.assistantPrepare(die, config, { name, input: o.input, sid: conversationId() }));
+    const at: Place = o.project_id || o.die ? o : op, body = { name, input: o.input, sid: conversationId() };
+    if (!at.project_id && !(at.die && at.config)) return;
+    const next = normalizeOperation(at.project_id ? await developmentApi.assistantPrepare(at.project_id, body) : await productionApi.assistantPrepare(at.die!, at.config!, body));
     if (next) { setOp(next); setAll(false); }
   });
-  const create = (card: string, die: string, config: string, given?: Record<string, BoardAnswer>) => {
+  const create = (card: string, at: Place, given?: Record<string, BoardAnswer>) => {
     if (op.kind === 'draft' && op.boards?.length && !given) { setError(''); setAsking({ questions: op.boards, given: {} }); return Promise.resolve(); }
     return run(async () => {
-      try { setMade(await productionApi.assistantConfirm(die, config, card, given)); setAsking(null); }
+      try { setMade(at.project_id ? await developmentApi.assistantConfirm(at.project_id, card) : await productionApi.assistantConfirm(at.die!, at.config!, card, given)); setAsking(null); }
       catch (e) {
         const questions = boardQuestions(e);
         setAsking(questions && { questions, given: given ?? {} });
@@ -62,12 +72,16 @@ export default function OperationCard({ first, lang }: { first: Operation; lang:
       }
     });
   };
-  const dismiss = (card: string, die: string, config: string) => run(async () => { await productionApi.assistantDismiss(die, config, card); setClosed(true); });
+  const dismiss = (card: string, at: Place) => run(async () => {
+    await (at.project_id ? developmentApi.assistantDismiss(at.project_id, card) : productionApi.assistantDismiss(at.die!, at.config!, card));
+    setClosed(true);
+  });
 
-  const link = (die: string, config: string, tab: 'orders' | 'bom' | 'timeline' | 'checklist', item: string | undefined, label: string) => {
-    const href = appLinkPath({ kind: 'production', die, config, tab, ...(item ? { item } : {}) });
-    return href ? <Button size="small" variant="outlined" component="a" href={href} data-testid="operation-open" sx={{ ...button, alignSelf: 'flex-start' }}>{label}</Button> : null;
-  };
+  const openButton = (href: string | null, label: string, before?: () => void) => (href
+    ? <Button size="small" variant={before ? 'contained' : 'outlined'} component="a" href={href} onClick={before} data-testid="operation-open" sx={{ ...button, alignSelf: 'flex-start' }}>{label}</Button> : null);
+  const link = (die: string, config: string, tab: 'orders' | 'bom' | 'timeline' | 'checklist' | 'documents', item: string | undefined, label: string) =>
+    openButton(appLinkPath({ kind: 'production', die, config, tab, ...(item ? { item } : {}) }), label);
+  const projectLink = (id: string, view: ProjectViewId | '') => openButton(appLinkPath({ kind: 'project', id, ...(view ? { view } : {}) }), t(`operation.open.${view || 'project'}`));
 
   const sum = (l: OperationLine, motors: number, list: string) => {
     if (l.edited) return t('operation.draft.asked', { n: l.qty });
@@ -103,19 +117,24 @@ export default function OperationCard({ first, lang }: { first: Operation; lang:
       {showAll(lines.length)}
     </Box>
   );
+  const openMade = ({ die = '', config = '', project_id }: Place, m: AssistantMade) => {
+    if ('part_id' in m) return link(die, config, 'bom', m.part_id, t('operation.open.bom'));
+    if ('order_id' in m) return link(die, config, 'orders', m.order_id, t('operation.open.order', { number: m.number }));
+    if (project_id) return projectLink(project_id, m.tab === 'motors' || m.tab === 'documents' ? m.tab : '');
+    return m.tab === '' || m.tab === 'motors' ? null : link(die, config, m.tab, m.tab === 'bom' && m.item ? m.item : undefined, t(`operation.open.${m.tab}`));
+  };
   /** the person's press: what the card shows is written, or it is closed */
-  const press = (d: { id: string; die: string; config: string }, words: { save: string; leave: string; made: string; closed: string }) => (made ? (
+  const press = (d: { id: string } & Place, words: { save: string; leave: string; made: string; closed: string }) => (made ? (
     <Box sx={{ mt: 0.75, display: 'flex', flexDirection: 'column', gap: 0.5 }}>
       <Typography data-testid="operation-made" sx={{ ...text, fontWeight: 700 }}>{words.made}</Typography>
-      {'tab' in made ? link(d.die, d.config, made.tab, made.tab === 'bom' && made.item ? made.item : undefined, t(`operation.open.${made.tab}`))
-        : 'part_id' in made ? link(d.die, d.config, 'bom', made.part_id, t('operation.open.bom')) : link(d.die, d.config, 'orders', made.order_id, t('operation.open.order', { number: made.number }))}
+      {openMade(d, made)}
     </Box>
   ) : closed ? <Typography sx={{ ...text, mt: 0.75 }}>{words.closed}</Typography> : (
     <Box sx={{ mt: 0.75, display: 'flex', flexWrap: 'wrap', gap: 1 }}>
-      <Button size="small" variant="contained" data-testid="operation-create" disabled={busy} onClick={() => void create(d.id, d.die, d.config)} sx={button}>
+      <Button size="small" variant="contained" data-testid="operation-create" disabled={busy} onClick={() => void create(d.id, d)} sx={button}>
         {busy ? <CircularProgress size={14} /> : words.save}
       </Button>
-      <Button size="small" data-testid="operation-dismiss" disabled={busy} onClick={() => void dismiss(d.id, d.die, d.config)} sx={button}>{words.leave}</Button>
+      <Button size="small" data-testid="operation-dismiss" disabled={busy} onClick={() => void dismiss(d.id, d)} sx={button}>{words.leave}</Button>
     </Box>
   ));
   const stock = (read: boolean) => <Typography sx={{ ...soft, mt: 0.5 }}>{t(read ? 'operation.draft.stockNotSubtracted' : 'operation.draft.stockUnseen')}</Typography>;
@@ -131,7 +150,7 @@ export default function OperationCard({ first, lang }: { first: Operation; lang:
       {stock(d.stock_read)}
       {press(d, { save: t(d.boards?.length ? 'operation.draft.createBoards' : 'operation.draft.create'), leave: t('operation.draft.dismiss'), made: t('operation.draft.made', { number: made && 'number' in made ? made.number : '' }), closed: t('operation.draft.closed') })}
       {asking && <Suspense fallback={null}><BoardAnswers place={d} questions={asking.questions} lang={zh ? 'zh' : 'en'} busy={busy} onClose={() => setAsking(null)}
-        onAnswer={(boards) => void create(d.id, d.die, d.config, { ...asking.given, ...boards })} /></Suspense>}
+        onAnswer={(boards) => void create(d.id, d, { ...asking.given, ...boards })} /></Suspense>}
     </>
   );
 
@@ -168,7 +187,7 @@ export default function OperationCard({ first, lang }: { first: Operation; lang:
     const shown = all ? d.rows : d.rows.slice(0, FEW);
     return (
       <>
-        <Typography sx={{ ...text, fontWeight: 700 }}>{t(`operation.fields.title.${d.tab}`)}: {two(d.title)}</Typography>
+        <Typography sx={{ ...text, fontWeight: 700 }}>{t(`operation.fields.title.${d.tab || 'project'}`)}: {two(d.title)}</Typography>
         {shown.map((r, i) => (
           <Box key={i} data-testid="operation-line" sx={{ mt: 0.4 }}>
             {r.of && two(r.of) !== two(shown[i - 1]?.of ?? undefined) && <Typography sx={{ ...text, fontWeight: 600, overflowWrap: 'anywhere' }}>{two(r.of)}</Typography>}
@@ -181,6 +200,19 @@ export default function OperationCard({ first, lang }: { first: Operation; lang:
       </>
     );
   };
+
+  /** a message is never sent from here: its text goes into the field of the page, where the person reads it again, chooses who sees it and sends it */
+  const message = (d: Extract<Operation, { kind: 'message' }>) => (
+    <>
+      <Typography sx={{ ...text, fontWeight: 700 }}>{t(`operation.message.${d.tab}`)}: {two(d.title)}</Typography>
+      <Typography data-testid="operation-text" sx={{ ...text, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', mt: 0.5, p: 0.75, border: '1px solid var(--line-soft)', borderRadius: 1 }}>{d.text}</Typography>
+      <Box sx={{ mt: 0.75, display: 'flex', flexWrap: 'wrap', gap: 1 }}>
+        {openButton(d.project_id ? appLinkPath({ kind: 'project', id: d.project_id, view: 'messages' }) : appLinkPath({ kind: 'production', die: d.die ?? '', config: d.config ?? '', tab: 'discussion' }),
+          t(`operation.message.open.${d.tab}`), () => keepPrepared(d, d.text))}
+        <Button size="small" data-testid="operation-copy" onClick={() => void navigator.clipboard?.writeText(d.text).then(() => setCopied(true), () => undefined)} sx={button}>{t(copied ? 'operation.message.copied' : 'operation.message.copy')}</Button>
+      </Box>
+    </>
+  );
 
   const edit = (d: Extract<Operation, { kind: 'edit' }>) => {
     const none = t('operation.draft.noSupplier');
@@ -245,10 +277,10 @@ export default function OperationCard({ first, lang }: { first: Operation; lang:
   const pick = (c: Extract<Operation, { kind: 'choose' }>) => (
     <>
       <Typography sx={{ ...text, fontWeight: 700 }}>{t(`operation.choose.${c.about}`, { word: c.word ?? '' })}</Typography>
-      {c.about === 'production' ? (
-        <TextField select size="small" fullWidth value="" disabled={busy} label={t('operation.choose.productionLabel')} onChange={(e) => void choose(c.options[Number(e.target.value)])}
-          inputProps={{ 'data-testid': 'operation-production' }} sx={{ mt: 1 }}>
-          {c.options.map((o, i) => <MenuItem key={`${o.die}/${o.config}`} value={String(i)} sx={{ whiteSpace: 'normal' }}>{two(o.label)}{o.note && o.note !== two(o.label) ? ` (${o.note})` : ''}</MenuItem>)}
+      {PLACES.includes(c.about) ? (
+        <TextField select size="small" fullWidth value="" disabled={busy} label={t(`operation.choose.${c.about}Label`)} onChange={(e) => void choose(c.options[Number(e.target.value)])}
+          inputProps={{ 'data-testid': `operation-${c.about}` }} sx={{ mt: 1 }}>
+          {c.options.map((o, i) => <MenuItem key={o.project_id ?? `${o.die}/${o.config}`} value={String(i)} sx={{ whiteSpace: 'normal' }}>{two(o.label)}{o.note && o.note !== two(o.label) ? ` (${o.note})` : ''}</MenuItem>)}
         </TextField>
       ) : (
         <Box sx={{ mt: 0.5, display: 'flex', flexWrap: 'wrap', gap: 0.75 }}>
@@ -299,6 +331,7 @@ export default function OperationCard({ first, lang }: { first: Operation; lang:
       {op.kind === 'shop_number' && shopNumber(op)}
       {op.kind === 'receipt' && receipt(op)}
       {op.kind === 'fields' && fields(op)}
+      {op.kind === 'message' && message(op)}
       {op.kind === 'choose' && pick(op)}
       {op.kind === 'open' && orders(op.action, [op])}
       {op.kind === 'orders' && orders(op.action, op.orders)}

@@ -1497,7 +1497,7 @@ def chat(request: Request, body: dict = Body(default={}),
             from motor_ai_sim.production import help_agent as _HA
             sp += _HA.block_for(request, pp["die"][:120], pp["config"][:120], lang)
         from motor_ai_sim.production import assistant_orders as _AO       # the operations of the table open to this person here (owner 2026-12-25)
-        block = _AO.prompt(request, pp)
+        block = _AO.prompt(request, pp, place.get("project"))
         sp += "\n\n" + block if block else ""
     sp += "\n\n" + web_search_note(web) + ("\n\n" + E.render_for_model(est) if est else "")
     asked = [m["content"] for m in messages if m.get("role") == "user"]
@@ -1532,7 +1532,7 @@ def chat(request: Request, body: dict = Body(default={}),
     if named and not anon:
         from motor_ai_sim.production import assistant_orders as _AO
         try:
-            extra["operation"] = _AO.answer(request, place.get("production"), named[0]["name"], named[0]["input"], str(body.get("sid") or ""))
+            extra["operation"] = _AO.answer(request, place.get("production"), named[0]["name"], named[0]["input"], str(body.get("sid") or ""), place.get("project"))
         except Exception as exc:                             # noqa: BLE001 - the reply still goes out, with a card that says it did not work
             logger.warning("support: operation %s failed (%s: %s)", named[0]["name"][:60], type(exc).__name__, str(exc)[:160])
             extra["operation"] = {"name": named[0]["name"][:60], "kind": "refused", "reason": "failed"}

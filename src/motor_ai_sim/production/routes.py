@@ -1902,7 +1902,11 @@ async def patch_document(request: Request, die: str, config: str, doc_id: str):
     (``section``: ``"certification"`` | ``null``) and set its certification ``group`` label and ``cert_status``; ``topic`` (one of
     :data:`models.DOCUMENT_TOPICS`, or ``null`` to go back to the derived topic) files it under a topic of the Documents tab."""
     user, _production = require_editor_with_full_view(request, die, config)
-    body = await request.json()
+    return write_document(user, die, config, doc_id, await request.json())
+
+
+def write_document(user: dict, die: str, config: str, doc_id: str, body: dict, via: str = "") -> dict:
+    """The save of ``patch_document``.  ``via``: who wrote it for the person (the assistant), for the audit."""
     if not isinstance(body, dict) or not any(k in body for k in ("internal", "section", "group", "cert_status", "topic", "kind", "name")):
         raise HTTPException(status_code=400, detail="name, internal, section, group, cert_status, topic or kind expected")
     new_name = _clean_file_name(body["name"]) if "name" in body else None
@@ -1970,7 +1974,7 @@ async def patch_document(request: Request, die: str, config: str, doc_id: str):
     if found.get("rename"):
         _sync_part_file_name(die, config, found["rename"]["file_id"], found["rename"]["to"])
     _audit(_email(user), die, config, "update", "document", doc_id,
-           {**{k: body[k] for k in ("internal", "section", "group", "cert_status", "topic", "kind") if k in body}, **({"rename": {"from": found["rename"]["from"], "to": found["rename"]["to"]}} if found.get("rename") else {})})
+           {**{k: body[k] for k in ("internal", "section", "group", "cert_status", "topic", "kind") if k in body}, **({"rename": {"from": found["rename"]["from"], "to": found["rename"]["to"]}} if found.get("rename") else {}), **({"via": via} if via else {})})
     if found.get("rename"):
         _touch(die, config)
     return found["doc"]
@@ -2133,7 +2137,11 @@ async def archive_document(request: Request, die: str, config: str, doc_id: str)
     if not (access.can_edit(user["email"], production, access.is_admin(user)) or access.can_edit_costs(user, production)):
         raise HTTPException(status_code=403, detail={"code": "editor_required", "message": "Archiving a document needs editor access or the orders and prices right."})
     body = await request.json()
-    body = body if isinstance(body, dict) else {}
+    return write_document_archive(user, production, die, config, doc_id, body if isinstance(body, dict) else {})
+
+
+def write_document_archive(user: dict, production: dict, die: str, config: str, doc_id: str, body: dict, via: str = "") -> dict:
+    """The save of ``archive_document``.  ``via``: who wrote it for the person (the assistant), for the audit."""
     restore = body.get("restore") is True
     reason = str(body.get("reason") or "").strip()[:300]
     if not restore and len(reason) < 3:
@@ -2156,7 +2164,7 @@ async def archive_document(request: Request, die: str, config: str, doc_id: str)
     store.mutate_file(die, config, "documents.json", mut)
     if not found:
         raise HTTPException(status_code=404, detail="Document not found")
-    _audit(_email(user), die, config, "update", "document", doc_id, {"archived": not restore, "reason": reason})
+    _audit(_email(user), die, config, "update", "document", doc_id, {"archived": not restore, "reason": reason, **({"via": via} if via else {})})
     if not restore:
         relinked = _relink_parts(die, config)                   # a part that pointed at this file now points at its current replacement document
         if relinked:

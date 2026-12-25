@@ -428,7 +428,14 @@ async def patch_document(request: Request, project_id: str, doc_id: str):
     user, project, role, staff_flag = _context(request, project_id)
     prices = _prices(user, project, staff_flag)
     _require_row_then_editor(user, project_id, doc_id, role, staff_flag, prices)
-    body = await request.json()
+    return write_document(user, project_id, project, role, doc_id, await request.json())
+
+
+def write_document(user: dict, project_id: str, project: dict, role: str | None, doc_id: str, body: dict, via: str = "") -> dict:
+    """The save of ``patch_document``.  ``via``: who wrote it for the person (the assistant), for the audit."""
+    staff_flag = _staff(user, role)
+    prices = _prices(user, project, staff_flag)
+    _require_row_then_editor(user, project_id, doc_id, role, staff_flag, prices)
     allowed = ("internal", "price_restricted", "folder", "revision", "archived")
     if not isinstance(body, dict) or not any(k in body for k in allowed):
         raise HTTPException(status_code=422, detail="internal, price_restricted, folder, revision or archived expected")
@@ -476,7 +483,7 @@ async def patch_document(request: Request, project_id: str, doc_id: str):
                            for k, v in changes.items() if (bool(before[k]) if k == "price_restricted" else before[k]) != v}
                 found["row"], found["changed"] = dict(row), changed
                 if changed:                                 # old and new captured under the lock, the event written WITH the change
-                    _queue(doc, user, "document.restore" if "archived" in changed else "document.update", row, {"changes": changed})
+                    _queue(doc, user, "document.restore" if "archived" in changed else "document.update", row, {"changes": changed, **({"via": via} if via else {})})
                 return
 
     store.mutate_json(project_id, store.DOCUMENTS_JSON, apply, default={"documents": []})
@@ -507,7 +514,13 @@ def _require_row_then_editor(user: dict, project_id: str, doc_id: str, role: str
 @router.delete("/{project_id}/documents/{doc_id}")
 def archive_document(request: Request, project_id: str, doc_id: str):
     """Archive = hide.  The file stays on disk and the audit trail keeps every row; ``PATCH {"archived": false}`` restores it."""
-    user, project, role, staff_flag = _context(request, project_id)
+    user, project, role, _staff_flag = _context(request, project_id)
+    return write_document_archive(user, project_id, project, role, doc_id)
+
+
+def write_document_archive(user: dict, project_id: str, project: dict, role: str | None, doc_id: str, *, replaced_by: str = "", via: str = "") -> dict:
+    """The save of ``archive_document``.  ``replaced_by``: the document of this project that takes its place; ``via``: who wrote it for the person (the assistant)."""
+    staff_flag = _staff(user, role)
     prices = _prices(user, project, staff_flag)
     _require_row_then_editor(user, project_id, doc_id, role, staff_flag, prices)
     found: dict[str, Any] = {}
@@ -520,7 +533,7 @@ def archive_document(request: Request, project_id: str, doc_id: str):
                     row["archived"] = True
                     row["archived_at"] = models.now()
                     row["archived_by"] = _email(user)
-                    _queue(doc, user, "document.archive", row)
+                    _queue(doc, user, "document.archive", row, {**({"replaced_by": replaced_by} if replaced_by else {}), **({"via": via} if via else {})})
                 found["row"] = dict(row)
                 return
 

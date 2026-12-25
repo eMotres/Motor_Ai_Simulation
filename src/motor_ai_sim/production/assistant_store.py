@@ -1,7 +1,7 @@
 """The cards the assistant showed in one production (``assistant_cards.json`` in its own folder): what will be written, who may confirm it, until when.
 
-A card belongs to the person it was shown to.  It is confirmed once, within :data:`TTL_S`; a newer card of the same conversation closes the older one.  Whether an
-order came out of it is decided by the ORDER (its ``card`` key, ``order.order_of_card``), not here: that is written under the lock the order is made under."""
+A card belongs to the person it was shown to.  It is confirmed once, within :data:`TTL_S`; a newer card of the same conversation closes the older one.  The cards of a
+project stand in its own folder in the same form (``development.assistant_projects``: :func:`new_card`, :func:`keep`, :func:`find`, :func:`mark`).  Whether an order came out of it is decided by the ORDER (its ``card`` key, ``order.order_of_card``), not here: that is written under the lock the order is made under."""
 from __future__ import annotations
 
 import time
@@ -18,36 +18,47 @@ def _who(email: Any) -> str:
     return str(email or "").strip().lower()
 
 
-def add(die: str, config: str, *, op: str, by: str, sid: str, body: dict, digest: str) -> dict:
+def new_card(*, op: str, by: str, sid: str, body: dict, digest: str) -> dict:
     now = int(time.time())
-    card = {"id": models._new_id("card"), "op": op, "by": _who(by), "sid": str(sid or "")[:80], "created_at": now, "expires_at": now + TTL_S, "state": "open",
+    return {"id": models._new_id("card"), "op": op, "by": _who(by), "sid": str(sid or "")[:80], "created_at": now, "expires_at": now + TTL_S, "state": "open",
             "body": body, "digest": digest, "order_id": None}
 
-    def put(d: dict) -> None:
-        kept = [c for c in d.get("cards") or [] if isinstance(c, dict) and now - int(c.get("created_at") or 0) < KEEP_S]
-        for c in kept:
-            if c.get("state") == "open" and c.get("by") == card["by"] and c.get("sid") == card["sid"]:
-                c["state"] = "replaced"
-        d["cards"] = [*kept, card]
-    store.mutate_file(die, config, CARDS_FILE, put)
-    return card
+
+def keep(d: dict, card: dict) -> None:
+    """Put a new card into the file."""
+    kept = [c for c in d.get("cards") or [] if isinstance(c, dict) and card["created_at"] - int(c.get("created_at") or 0) < KEEP_S]
+    for c in kept:
+        if c.get("state") == "open" and c.get("by") == card["by"] and c.get("sid") == card["sid"]:
+            c["state"] = "replaced"
+    d["cards"] = [*kept, card]
 
 
-def get(die: str, config: str, card_id: str, by: str) -> Optional[dict]:
+def find(d: Any, card_id: str, by: str) -> Optional[dict]:
     """The card of THIS person; somebody else's card reads like a missing one."""
-    cards = (store.load_file(die, config, CARDS_FILE) or {}).get("cards") or []
-    return next((c for c in cards if isinstance(c, dict) and c.get("id") == card_id and c.get("by") == _who(by)), None)
+    return next((c for c in (d or {}).get("cards") or [] if isinstance(c, dict) and c.get("id") == card_id and c.get("by") == _who(by)), None)
+
+
+def mark(d: dict, card_id: str, state: str, order_id: Optional[str] = None) -> None:
+    for c in d.get("cards") or []:
+        if isinstance(c, dict) and c.get("id") == card_id:
+            c["state"] = state
+            if order_id:
+                c["order_id"] = order_id
 
 
 def expired(card: dict) -> bool:
     return time.time() > float(card.get("expires_at") or 0)
 
 
+def add(die: str, config: str, *, op: str, by: str, sid: str, body: dict, digest: str) -> dict:
+    card = new_card(op=op, by=by, sid=sid, body=body, digest=digest)
+    store.mutate_file(die, config, CARDS_FILE, lambda d: keep(d, card))
+    return card
+
+
+def get(die: str, config: str, card_id: str, by: str) -> Optional[dict]:
+    return find(store.load_file(die, config, CARDS_FILE), card_id, by)
+
+
 def close(die: str, config: str, card_id: str, state: str, order_id: Optional[str] = None) -> None:
-    def put(d: dict) -> None:
-        for c in d.get("cards") or []:
-            if isinstance(c, dict) and c.get("id") == card_id:
-                c["state"] = state
-                if order_id:
-                    c["order_id"] = order_id
-    store.mutate_file(die, config, CARDS_FILE, put)
+    store.mutate_file(die, config, CARDS_FILE, lambda d: mark(d, card_id, state, order_id))

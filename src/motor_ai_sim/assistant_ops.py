@@ -85,6 +85,22 @@ OPERATIONS: tuple[Operation, ...] = (
               POST ~/orders/{order_id}/revert
               POST ~/orders/{order_id}/discard
               DELETE ~/orders/{order_id}""")),
+    Operation("document.fill", FILL, WORKS, "editors of the production", "name and topic of a document of a production", ("document", "name", "topic"), _lines("PATCH ~/documents/{doc_id}")),
+    Operation("document.archive", FILL, WORKS, "editors of the production; an invoice: whoever sees the purchase prices", "a document of a production into the archive, where it stays",
+              ("document", "by", "reason"), _lines("POST ~/documents/{doc_id}/archive")),
+    Operation("project.fields", FILL, WORKS, "owner and engineers of the project; name, notes and most stages: staff", "name, customer, stage and staff notes of a project",
+              ("project", "title", "customer", "status", "note"), _lines("PATCH /api/projects/{project_id}")),
+    Operation("project.motor", FILL, WORKS, "owner and engineers of the project; status and recommendation: staff", "note, status and recommendation of a motor in a project",
+              ("project", "motor", "note", "status", "recommended"), _lines("""
+              PATCH /api/projects/{project_id}/motors/note
+              PATCH /api/projects/{project_id}/motors/status
+              PATCH /api/projects/{project_id}/motors/recommended""")),
+    Operation("project.document", FILL, WORKS, "owner and engineers of the project", "folder and revision of a document in a project, or into the archive, where it stays",
+              ("project", "document", "folder", "revision", "by", "archive"), _lines("PATCH,DELETE /api/projects/{project_id}/documents/{doc_id}")),
+    Operation("message.prepare", SUBMIT_CONFIRM, WORKS, PAGE_RIGHT, "the text of a message in a project or in the discussion of a production: the person sends it", ("project", "text"), _lines("""
+              POST /api/projects/{project_id}/thread
+              POST ~/threads
+              POST ~/threads/{thread_id}/messages""")),
     # ── planned: filled by the assistant, written after the person's press ──────────────────────────────────────────────────────────────────────────────
     Operation("order.details", FILL, PLANNED, ORDERS_RIGHT, "attachments, nesting, prices and suppliers of an order", routes=_lines("""
               POST ~/orders/{order_id}/attachments
@@ -119,17 +135,13 @@ OPERATIONS: tuple[Operation, ...] = (
               POST ~/translate/confirm
               POST ~/translate/retry
               POST ~/request_access""")),
-    Operation("production.documents", FILL, PLANNED, PAGE_RIGHT, "documents of a production: topic, name, archive", routes=_lines("""
+    Operation("production.documents", FILL, PLANNED, PAGE_RIGHT, "new documents of a production, invoices read into a proposal", routes=_lines("""
               POST ~/documents
-              PATCH ~/documents/{doc_id}
-              POST ~/documents/{doc_id}/archive
               POST ~/documents/archive-replaced
               POST ~/invoices/{doc_id}/assist
               POST ~/invoices/{doc_id}/read""")),
-    Operation("production.discussion", FILL, PLANNED, PAGE_RIGHT, "discussions and change proposals of a production", routes=_lines("""
-              POST ~/threads
+    Operation("production.discussion", FILL, PLANNED, PAGE_RIGHT, "state of discussions and change proposals of a production", routes=_lines("""
               PATCH ~/threads/{thread_id}
-              POST ~/threads/{thread_id}/messages
               PUT ~/threads/{thread_id}/messages/{message_id}/state
               POST ~/threads/{thread_id}/read
               POST ~/proposals""")),
@@ -138,9 +150,8 @@ OPERATIONS: tuple[Operation, ...] = (
               POST ~/offers/mine/{part_id}/file
               POST ~/offers/{offer_id}/copy-to-costs
               POST ~/offers/orders/{order_id}/quotation""")),
-    Operation("project.fill", FILL, PLANNED, PAGE_RIGHT, "a project: fields, specification answers, motors, notes, documents", routes=_lines("""
+    Operation("project.fill", FILL, PLANNED, PAGE_RIGHT, "a project: new projects, specification answers, motors, new documents", routes=_lines("""
               POST /api/projects
-              PATCH /api/projects/{project_id}
               PUT /api/projects/{project_id}/spec
               PUT /api/projects/{project_id}/type-spec
               PUT /api/projects/{project_id}/controller-spec
@@ -151,17 +162,12 @@ OPERATIONS: tuple[Operation, ...] = (
               POST /api/projects/{project_id}/spec/proposals/{proposal_id}/apply
               POST /api/projects/{project_id}/spec/proposals/{proposal_id}/dismiss
               POST /api/projects/{project_id}/spec/proposals/{proposal_id}/undo
-              POST /api/projects/{project_id}/thread
               POST /api/projects/{project_id}/thread/{message_id}/resolve
               PUT /api/projects/{project_id}/thread/moved
               POST /api/projects/{project_id}/thread/read
               POST /api/projects/{project_id}/documents
-              PATCH /api/projects/{project_id}/documents/{doc_id}
               PUT /api/projects/{project_id}/cover
               POST /api/projects/{project_id}/motors
-              PATCH /api/projects/{project_id}/motors/note
-              PATCH /api/projects/{project_id}/motors/recommended
-              PATCH /api/projects/{project_id}/motors/status
               PATCH /api/projects/{project_id}/motors/report_reviewed
               POST /api/projects/{project_id}/productions/link
               POST /api/projects/{project_id}/order-requests
@@ -274,7 +280,6 @@ OPERATIONS: tuple[Operation, ...] = (
               DELETE ~/order/suppliers/{company_id}
               DELETE ~/offers/mine/{part_id}
               DELETE ~/documents/{doc_id}/public
-              DELETE /api/projects/{project_id}/documents/{doc_id}
               DELETE /api/projects/{project_id}/cover
               DELETE /api/projects/{project_id}/motors
               DELETE /api/projects/{project_id}/productions/link
@@ -312,7 +317,8 @@ SELF = "the assistant's own calls"
 #: ``(route or prefix with * at the end, why)``: the first line that fits counts.
 CLOSED: tuple[tuple[str, str], ...] = tuple((r.replace("~", PRODUCTION, 1), why) for why, text in (
     (SELF, """/api/support/chat
-              ~/assistant/*"""),
+              ~/assistant/*
+              /api/projects/{project_id}/assistant/*"""),
     (ACCOUNTS, """/api/auth/*
               /oauth/*
               /api/oauth/*
@@ -448,7 +454,14 @@ def working(name: Any) -> Optional[Operation]:
 _MARK = re.compile(r"\[\[\s*OPERATION\b\s*:?\s*(.*?)(?:\]\]|\Z)", re.I | re.S)
 _NAME = re.compile(r"\s*([a-z_]+(?:\.[a-z_]+)?)", re.I)
 _PAIR = re.compile(r"""[\s,;]*([a-z_]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^,\]]*))""", re.I)
+_TEXT = re.compile(r"""\btext\s*=\s*"(.*?)"\s*(?:,\s*project\s*=[^=]*)?\Z""", re.I | re.S)
 MAX_VALUE = 400
+#: a message the assistant only prepares (``message.prepare``)
+MAX_TEXT = 4000
+
+
+def most(key: str) -> int:
+    return MAX_TEXT if key == "text" else MAX_VALUE
 
 
 def parse(reply: str) -> tuple[str, list[dict]]:
@@ -465,7 +478,10 @@ def parse(reply: str) -> tuple[str, list[dict]]:
         for p in _PAIR.finditer(body, head.end() if head else 0):
             key, value = p.group(1).lower(), next((g for g in p.groups()[1:] if g is not None), "").strip()
             if op is not None and key in op.inputs and value and key not in given:
-                given[key] = value[:MAX_VALUE]
+                given[key] = value[:most(key)]
+        whole = _TEXT.search(body)
+        if whole and "text" in given:                                 # a message may hold quotation marks
+            given["text"] = whole.group(1).strip()[:MAX_TEXT]
         found.append({"name": name, "input": given})
         return ""
 
@@ -502,10 +518,10 @@ def answer_language(turns: Iterable[Any], ui_lang: str = "") -> str:
 
 
 _DAY = "YYYY-MM-DD, MM-DD without a year, today, tomorrow, +N (in N days) or the English weekday; you do not know today's date, so never work out a date"
-_FILL_RULE = ("### Filling in fields of the production\n"
+_FILL_RULE = ("### Filling in fields of a production or a project\n"
               "A plain statement of a fact IS the request to write it down (\"assembly is 60 % ready\", \"the shaft is made of X\", \"we need the covers by 1 April\", \"the insulation test is done\"): write the marker at once. "
               "Do not ask whether to write it, which part or item exactly, which year, or for a missing value: the application looks the words up, asks by itself what it needs, and shows was -> now before anything is saved. "
-              "Pass part and item words as the person said them. A question about these things, and advice, get no marker of this group.")
+              "Pass part and item words as the person said them. The same for files: \"the old schematic\" is enough, the application lists what fits. A question about these things, above all \"how do I ...?\", and advice get no marker of this group.")
 _FILL_WORDS = (
     ("schedule.fill", "### schedule.fill - change the schedule of the production\n"
      "Use it when the person gives a date, a status or progress of a phase or of a milestone, or moves the schedule (\"design is finished\", \"testing starts on 12 March\", \"move assembly by 5 days\").\n"
@@ -536,15 +552,51 @@ _FILL_WORDS = (
     ("production.motors", "### production.motors - the number of motors this production makes\n"
      "Use it only when the person changes the number of motors of the PRODUCTION (\"we build 20 motors now, not 10\"). The motors of one draft order are order_draft.edit. "
      "Input: motors (the new number). Example: [[OPERATION: production.motors, motors=20]]"),
+    ("document.fill", "### document.fill - name and topic of a document of the production\n"
+     "Use it when the person wants a file of the Documents tab renamed or put under another topic. \"Put the X drawing to drawings\" means a file that is there already: write the marker, do not explain how to upload.\n"
+     "Inputs, only what the person said: document (the file name or words of it as written, several separated by ;), name (the NEW name), topic (one of process, drawings, tooling, tests, packaging, photos, pcb, general; "
+     "auto lets the application sort it).\n"
+     "Example: [[OPERATION: document.fill, document=\"assembly guide\", topic=process]]"),
+    ("document.archive", "### document.archive - put a document of the production into the Archive\n"
+     "Use it when the person says that a file is out of date, wrong or replaced by another one. Nothing is deleted: the file stays in the Archive.\n"
+     "Inputs: document (as above, the OLD file), by (the newer file that replaces it, only when the person names it), reason (only in the person's words). \"Delete the old file\" is this operation too.\n"
+     "Example: [[OPERATION: document.archive, document=\"drawing A\", by=\"drawing B\"]]\n"
+     "Uploading a file is done by the person on the Documents tab."),
+    ("project.fields", "### project.fields - name, customer, stage and notes of a project\n"
+     "Use it when the person gives the name, the customer organisation or the stage of a PROJECT, or wants a line in its staff notes. The specification (power, speed, size, voltage ...) is not this operation: it is filled in on the "
+     "Specification tab, where you can help too.\n"
+     "Inputs, only what the person said: project (the project as named, left out when it is the open one), title (the NEW name), customer (the organisation, exactly as written), "
+     "status (spec, design, simulation, quote, prototype, production, closed), note (a line added to the staff notes; a message to people is message.prepare).\n"
+     "Example: [[OPERATION: project.fields, status=simulation]]"),
+    ("project.motor", "### project.motor - note, status and recommendation of a motor in a project\n"
+     "Use it when the person wants a note at a motor of the project, calls it the recommended one, or makes it a trial or the current one.\n"
+     "Inputs, only what the person said: project (as above), motor (the motor as named), note (the design-step note, none empties it), status (current or trial), recommended (yes or no).\n"
+     "Example: [[OPERATION: project.motor, motor=\"M2\", recommended=yes]]\n"
+     "Values of a motor (current, turns, sizes, results) are never changed by you."),
+    ("project.document", "### project.document - folder, revision and archive of a document in a project\n"
+     "Use it when a project is open and the person says to which folder or revision a file belongs (\"the wiring plan is revision C\" is enough), or that it is out of date or replaced by another one. Nothing is deleted: the old file stays in the archive.\n"
+     "Inputs, only what the person said: project (as above), document (the file name or words of it as written, several separated by ;), folder (kicad, fabrication, bom, 3d, docs = drawings and documents, calculations), "
+     "revision (exactly as written, none empties it), by (the newer file that replaces it), archive=yes (into the archive without a newer one; \"delete the old file\" too).\n"
+     "Examples: [[OPERATION: project.document, document=\"thermal report\", folder=calculations, revision=\"B\"]]; [[OPERATION: project.document, document=\"report v1\", by=\"report v2\"]]\n"
+     "Uploading a file is done by the person on the Documents tab of the project."),
+    ("message.prepare", "### message.prepare - prepare a message to the people of a project or a production\n"
+     "Use it when the person wants to write, tell, ask, answer or announce something to the others there (the customer, the factory, the engineers, the team); \"ask the customer which ...\" is a question for the customer, not for you, so do not answer it. You prepare the text, the application puts it into the message field of "
+     "the page, and the PERSON reads and sends it. You never send, so never say that it was sent.\n"
+     "Inputs: text (the finished message: friendly, short, only facts the person gave, in the language the person asks for, else in the language of their last message; at most 1500 characters; single quotes instead of double ones and no square "
+     "brackets), project (only when the person names a project).\n"
+     "Example: [[OPERATION: message.prepare, text=\"Hello, the drawings of the housing are ready. Please check them by Friday.\"]]\n"
+     "An e-mail to somebody outside is not possible: say so."),
 )
 
 
-def prompt(*, production_open: bool, may_order: bool, may_read_orders: bool, may_edit: bool = False, may_fill: Iterable[str] = (), categories: Iterable[dict] = ()) -> str:
+def prompt(*, production_open: bool, may_order: bool, may_read_orders: bool, may_edit: bool = False, project_open: bool = False, may_fill: Iterable[str] = (), categories: Iterable[dict] = ()) -> str:
     """The operations this signed-in person may ask for HERE (``may_fill``: the names of those that fill in fields).  Only fixed words of the application: no production, part, supplier or price is named."""
     if production_open:
         where = "The person has a production open, so \"here\" and \"this motor\" mean that production; the application knows which one."
     else:
         where = "No production is open. That is no obstacle: write the marker, and the application asks the person which production is meant."
+    if project_open:
+        where += " The person has a project open: \"here\" and \"this project\" mean that project, and the input project is left out."
     lines = ["## Operations you can start (hidden from the user)",
              "You cannot write or change anything yourself. You NAME one operation with a marker on its own line at the end of the reply. The application then checks the "
              "person's rights, finds the data and shows a card under your reply. The person decides on the card. " + where]

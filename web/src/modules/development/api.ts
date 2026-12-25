@@ -1,5 +1,6 @@
 import { xhrPost, type XhrUploadOptions } from '../../lib/uploadXhr';
 import { serverErrorText } from '../../lib/uploadQueue';
+import type { AssistantMade, OperationInput } from '../../lib/supportFlow';
 import type { CatalogController } from './controllerCatalog';
 import { parseActivity } from './stageBarModel';
 import { finalComparison } from '../../lib/resultsPanel';
@@ -72,6 +73,10 @@ export const developmentApi = {
   schema: (version?: number) => call<DevelopmentSchema>('GET', `/api/projects/schema${version ? `?version=${version}` : ''}`),
   create: (v: { id?: string; title?: string; customer_org: string; owner_engineer?: string }) => call<ProjectSummary>('POST', '/api/projects', v),
   get: (id: string) => call<ProjectSummary>('GET', p(id)),
+  /** the cards of the assistant (owner 2026-12-25): choose, write what it showed, close it */
+  assistantPrepare: (id: string, body: { name: string; input: OperationInput; sid: string }) => call<{ operation: unknown }>('POST', `${p(id)}/assistant/prepare`, body).then((r) => r.operation),
+  assistantConfirm: (id: string, card: string) => call<AssistantMade>('POST', `${p(id)}/assistant/cards/${enc(card)}/confirm`),
+  assistantDismiss: (id: string, card: string) => call<{ ok: boolean }>('POST', `${p(id)}/assistant/cards/${enc(card)}/dismiss`),
   update: (id: string, v: Partial<Pick<ProjectSummary, 'title' | 'customer_org' | 'owner_engineer' | 'status' | 'notes' | 'parent_project'>>) => call<ProjectSummary>('PATCH', p(id), v),
   spec: (id: string) => call<SpecState>('GET', `${p(id)}/spec`),
   migrationPreview: (id: string) => call<{ preview: { draft: Record<string, unknown>; source_sha256: string; source_revision: number; requires_acknowledgement: boolean; issues: Array<{ code: string; message?: string }> }; revision: number }>('POST', `${p(id)}/spec/migration/preview`, {}),

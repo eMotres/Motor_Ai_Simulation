@@ -538,7 +538,7 @@ const MechanicalPanel: React.FC = () => {
         // The tangential half is only meaningful once something is pushing
         // sideways, but it is always TRUE, so it is always in the tooltip.
         const tang = i.slip_fraction === undefined ? '' :
-          ` Tangentially: ${((i.stick_fraction ?? 0) * 100).toFixed(0)} % stuck, ${((i.slip_fraction ?? 0) * 100).toFixed(0)} % sliding, largest tangential motion ${fmt(i.slip_max_um, 2)} µm.${loose ? '' : ` It carried ${fmt(i.torque_transmitted_nm, 1)} N·m; Coulomb would let it pass at most ${fmt(i.friction_capacity_nm, 0)} N·m (µ·∫p·r·dA).`} An OPEN facet and a SLIDING one both transmit nothing the joint was asked for — only the stuck share does.`;
+          ` Tangentially: ${((i.stick_fraction ?? 0) * 100).toFixed(0)} % stuck, ${((i.slip_fraction ?? 0) * 100).toFixed(0)} % sliding, largest tangential motion ${fmt(i.slip_max_um, 2)} µm.${loose ? '' : ` Coulomb would let it pass at most ${fmt(i.friction_capacity_nm, 0)} N·m (µ·∫p·r·dA).`} An OPEN facet and a SLIDING one both transmit nothing the joint was asked for — only the stuck share does.`;
         return <Cell value={`${open.toFixed(0)} %`}
           sub={`p̄ ${fmt(i.pressure_mean_mpa)} MPa`}
           colour={i.lift_off ? '#f87171' : (open > 5 ? '#fbbf24' : '#4ade80')}

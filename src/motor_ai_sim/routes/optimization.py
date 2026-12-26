@@ -313,8 +313,9 @@ def _eval_cache_path() -> str:
 def _winding_beyond_label(cfg) -> Dict[str, Any]:
     """What a solve reads from the winding block besides the connection: two coil sides per slot, a layout written by
     hand, the split into two three-phase sets.  Empty for an automatic single-layer three-phase winding, so the print of
-    such a machine is the one its stored sweeps carry."""
-    from motor_ai_sim.simulation.geometry_2d import build_winding_layout
+    such a machine is the one its stored sweeps carry; except on the slot counts whose coils came onto their own teeth on
+    2026-12-26 (``geometry_2d.coils_tag``): a sweep from before that is another machine's."""
+    from motor_ai_sim.simulation.geometry_2d import build_winding_layout, coils_tag
     w, g = dict(cfg.get("winding") or {}), dict(cfg.get("geometry") or {})
     out: Dict[str, Any] = {}
     layers = int(float(w.get("layers") or 1))
@@ -332,6 +333,9 @@ def _winding_beyond_label(cfg) -> Dict[str, Any]:
                           for s in (raw, None))
             if used != auto:                     # an explicit copy of the automatic winding is the automatic winding
                 out["layout"] = "|".join(p if d > 0 else p.lower() for p, d in used)
+    placed = coils_tag(g.get("num_slots") or round(float(g.get("num_seg") or 0) * float(g.get("num_slots_per_segment") or 0)))
+    if placed:
+        out["coil_placement"] = placed
     if int(float(w.get("phases") or 3)) == 6:
         out.update(phases=6, set1_paths=str(w.get("set1_paths") or ""),
                    set_neutrals=str(w.get("set_neutrals") or "isolated"))

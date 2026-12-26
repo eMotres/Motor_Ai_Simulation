@@ -489,7 +489,7 @@ def _winding_cache_identity(geo, wind, num_poles=None) -> str:
     """
     import hashlib
     import json
-    from motor_ai_sim.simulation.geometry_2d import build_winding_layout
+    from motor_ai_sim.simulation.geometry_2d import build_winding_layout, coils_tag
     geo, wind = geo or {}, wind or {}
     slots = int(geo.get("num_slots") or round(float(geo.get("num_seg") or 0)
                 * float(geo.get("num_slots_per_segment") or 0)))
@@ -501,7 +501,9 @@ def _winding_cache_identity(geo, wind, num_poles=None) -> str:
                                   single_layer=int(wind.get("layers", 1)) == 1,
                                   layout_str=wind.get("layout") or None)
     payload = json.dumps(layout, separators=(",", ":"), ensure_ascii=True)
-    return "w2-" + hashlib.sha256(payload.encode("ascii")).hexdigest()
+    # w3: the slot counts whose coils came onto their own teeth on 2026-12-26 (geometry_2d.first_wound_tooth); an angle
+    # or a flux measured before that belongs to another machine.  Every other count keeps the entries it has.
+    return ("w3-" if coils_tag(slots) else "w2-") + hashlib.sha256(payload.encode("ascii")).hexdigest()
 
 
 def psipm_cache_key(geo, wind, connection=None, materials=None) -> str:
@@ -2595,7 +2597,10 @@ def _field2d_static_inputs(
     n_wires      = _cond_slot(geo) or geo.get("num_wires_per_slot", 14)
     pole_pairs   = p.num_poles // 2
     I_coil_peak  = I_phase_rms / n_parallel * math.sqrt(2)
-    theta_e      = math.radians(rotor_angle_deg * pole_pairs + gamma_deg + DAXIS_SHIFT_DEG)
+    from motor_ai_sim.simulation.geometry_2d import slots_renumbered
+    # the constant was written for the slot numbers of before 2026-12-26: the same operating point in today's
+    _daxis_static = DAXIS_SHIFT_DEG - (pole_pairs * 360.0 / p.num_slots if slots_renumbered(p.num_slots) else 0.0)
+    theta_e      = math.radians(rotor_angle_deg * pole_pairs + gamma_deg + _daxis_static)
     I_ph = {
         'A': I_coil_peak * math.cos(theta_e),
         'B': I_coil_peak * math.cos(theta_e - 2 * math.pi / 3),
@@ -5331,8 +5336,19 @@ def _fem_transient_sliding_band_once(
         if not (isinstance(daxis_deg, (int, float)) and math.isfinite(float(daxis_deg))):
             raise ValueError("daxis_deg must be a finite angle in degrees; got %r"
                              % (daxis_deg,))
-        daxis_eff = float(daxis_deg) % 360.0
+        # An angle given in the slot numbers of before 2026-12-26 (a stored duty, a panel nobody cleared) is the same
+        # rotor position in today's: gamma keeps its meaning, and the answer says that it was turned.
+        from motor_ai_sim.simulation.geometry_2d import daxis_in_these_slots
+        daxis_eff, _daxis_turned = daxis_in_these_slots(
+            float(daxis_deg), p.num_slots, p.num_poles, dom.winding_layout)
         _daxis_src = "manual"
+        if _daxis_turned:
+            if waveform is not None:
+                raise ValueError(
+                    "the d axis %.1f deg and the imposed current samples are in the slot numbering of before 2026-12-26 "
+                    "(d axis %.1f deg in today's): clear the d axis and give the samples against the measured one"
+                    % (float(daxis_deg) % 360.0, daxis_eff))
+            _daxis_src = "manual (%.4g deg in the slot numbering of before 2026-12-26)" % (float(daxis_deg) % 360.0)
         # A PIN FROM ANOTHER TOPOLOGY IS REFUSED (user 2026-09-03).  The panel
         # keeps DAXIS as a persisted field, and a duty snapshot / die record
         # can carry it onto a machine it was never measured on: the 24s/28p
@@ -6545,7 +6561,10 @@ def _fem_transient_sliding_band_once(
                 "Iscale": _six_w_of(nm),
                 "phase": ph,
                 "slot": _slot_j,
-                "coil": (_slot_j // 2 if _slot_j >= 0 else -1),
+                # The coil whose two sides the MODEL holds.  A cut of a sector runs through the middle of a wound tooth
+                # on some machines (24, 48 slots): the model then has one side of one coil and the other side of its
+                # image, and those two are the coil of the periodic machine.
+                "coil": (_slot_j // 2 % max(int(p.num_slots) // int(NS) // 2, 1) if _slot_j >= 0 else -1),
                 "nodes": np.unique(half["s"]["mesh"].t[:, idx]),   # stator-local node ids
             })
         # LOUD GUARD (2026-09-23): with Iunit = ±1 per body the slot's
@@ -6766,12 +6785,15 @@ def _fem_transient_sliding_band_once(
     # sets and the strand bonding.  Two configurations of one geometry and mesh
     # with different windings are different machines; with the catalog-wide
     # hot start and the carried Br map they must never share a state.
+    from motor_ai_sim.simulation.geometry_2d import coils_tag as _coils_tag
+    _coils_tag2 = _coils_tag(p.num_slots)
     try:
         import hashlib as _hl_wind
         _wind_fp = _hl_wind.sha1(json.dumps({
             "layout": [[str(_ph), int(_sg)] for _ph, _sg in dom.winding_layout],
             "np": int(n_parallel), "sd": str(star_delta or "star"),
-            "six": six_phase, "bond": strand_bonding},
+            "six": six_phase, "bond": strand_bonding,
+            **({"coils": _coils_tag2} if _coils_tag2 else {})},
             sort_keys=True, default=repr).encode()).hexdigest()[:16]
     except Exception:                       # noqa: BLE001 — identity only
         _wind_fp = ""
@@ -8262,6 +8284,10 @@ def _fem_transient_sliding_band_once(
                         _mem += [(_lst[_m], (1.0 if _ed_con[_lst[_m]]["Iunit"]
                                              >= 0.0 else -1.0))
                                  for _m in range(_s0, len(_lst), _k_sp)]
+                    if all(sg < 0.0 for _, sg in _mem):
+                        # a coil of two images in an antiperiodic sector: both sides run against the phase; the path is
+                        # counted along them (its current and its group's voltage only change their sign)
+                        _mem = [(b, 1.0) for b, _ in _mem]
                     _prep.append(next(b for b, sg in _mem if sg > 0.0))
                     _paths.append(_mem)
                     _pgrp.append(_gi)
@@ -13005,7 +13031,8 @@ def _fem_transient_sliding_band_once(
                       (_ffk["Fx_N"], _ffk["Fy_N"], _ffk["F_rotor_side_mag_N"]))
         _pa, _pb, _pc = _psi2(A2)
         _psiA.append(_pa); _psiB.append(_pb); _psiC.append(_pc)
-        if f_set2 is not None and _six_blk.get("sets_in_model") == [1, 2]:
+        if f_set2 is not None and _six_blk.get("xy_probe_valid"):
+            # (only where the sets repeat with the model's sector: else it holds a coil, or one side of it, of one set)
             # per-set phase-A flux linkage (one branch of that set) and the
             # electrical angle it was taken at — the per-set voltage, measured
             # (not assumed equal) wherever both sets are in the model
@@ -15643,6 +15670,9 @@ def _fem_transient_sliding_band_once(
         # gamma sweep; it is one float, and it belongs in every payload.
         "daxis_deg": round(float(daxis_eff), 4),
         "daxis_source": _daxis_src,
+        # Only on the slot counts whose coils came onto their own teeth on 2026-12-26 (8, 16, 18, 24, 30, 40, 42, 48 ...):
+        # a result of such a machine WITHOUT this line was solved with them on the narrow teeth between the wound ones.
+        **({"coil_placement": _coils_tag2} if _coils_tag2 else {}),
         # Optimizer candidates only (fix B): baseline reuse or own calibration,
         # and why.  Absent on every other solve.
         **({"daxis_policy": dict(_daxis_policy)} if _daxis_policy else {}),

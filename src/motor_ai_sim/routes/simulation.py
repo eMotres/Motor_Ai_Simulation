@@ -1714,6 +1714,22 @@ def _effective_rpm(rpm=None) -> float:
         return 3950.0
 
 
+def _coil_placement_tag(geo_ov: Optional[dict] = None) -> Optional[str]:
+    """``geometry_2d.COILS_TAG`` on the slot counts whose coils came onto their own teeth on 2026-12-26, else None.
+
+    A result of such a machine from before that day was solved with the coils on the narrow teeth between the wound ones:
+    another machine, so the tag rides in every key a stored result is looked up by.  Any other count keeps its keys."""
+    from motor_ai_sim.config import get_config as _gc
+    from motor_ai_sim.simulation.geometry_2d import coils_tag
+    g = dict((_gc() or {}).get("geometry") or {})
+    g.update(geo_ov if isinstance(geo_ov, dict) else {})
+    try:
+        return coils_tag(g.get("num_slots") or round(float(g.get("num_seg") or 0)
+                                                     * float(g.get("num_slots_per_segment") or 0)))
+    except (TypeError, ValueError):
+        return None
+
+
 def _effective_winding(n_parallel=None, connection=None) -> tuple:
     """(n_parallel, connection) a solve will ACTUALLY use — explicit arguments
     first, then the connection label, then the shared config.
@@ -2170,6 +2186,9 @@ def _field_snap_key_fields(*, gamma_deg, I_phase_rms, mesh_size_mm, min_size_mm,
         # explicit and config-default spellings of the same machine collide.
         ("winding", _effective_winding(n_parallel, connection)),
     ))
+    _placed = _coil_placement_tag(geo_ov)
+    if _placed:
+        _kf["coil_placement"] = _placed
     # MAGNET TEMPERATURE.  The card's Br and its whole demagnetisation curve
     # move with it, so a snapshot solved with a 163 °C magnet is a different
     # field — and a different loss map — from the same request at 150 °C.
@@ -3679,6 +3698,7 @@ def _append_run_journal(result: Dict) -> None:
                    "connection": s.get("connection"), "coil_temp_C": s.get("coil_temp_C"),
                    "daxis_deg": _num(result.get("daxis_deg")),
                    "daxis_source": result.get("daxis_source"),
+                   "coil_placement": result.get("coil_placement"),
                    "demag": result.get("demag"), "eddy": result.get("eddy_coupled")},
             "metrics": {k: _num(s.get(k)) for k in _mkeys if s.get(k) is not None},
             "end3d_k": _num((s.get("end3d") or {}).get("k_flux")) if isinstance(s.get("end3d"), dict) else None,
@@ -6061,6 +6081,9 @@ def get_fem_transient(
         _mseg = None
     if _mseg is not None:
         _sb_key_fields["magnet_segmentation"] = ("mseg", _mseg)
+    _placed = _coil_placement_tag(_geo_ov)     # results of before 2026-12-26 had the coils on other teeth
+    if _placed:
+        _sb_key_fields["coil_placement"] = _placed
     # THE COIL an AUTO end-winding factor is billed at (review of #1149): a named configuration's coil / lead edits change k_end, so two configurations
     # of one geometry must never share an entry.  Only when a configuration's edit applies - every other machine keeps the key it always had.
     if float(end_winding_factor) <= 0.0:
@@ -9286,6 +9309,8 @@ def _build_transient_summary(
         # connection and nothing moved" became unanswerable.
         "connection": _conn,
         "n_parallel": _npar,
+        # on the slot counts whose coils came onto their own teeth on 2026-12-26: a stored point without it is older
+        **({"coil_placement": sbres["coil_placement"]} if sbres.get("coil_placement") else {}),
         # STRANDS IN HAND, STRIPS PER ROW, and what they make the coil.  The
         # slot holds num_wires_per_slot wire ROWS of wire_split strips each, a
         # row's strips being consecutive SERIES turns; turns_per_coil =

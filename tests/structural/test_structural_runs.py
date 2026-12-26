@@ -120,6 +120,34 @@ def test_one_run_from_the_upload_to_the_pdf(client, tmp_path):
     assert client.get(URL + "/runs", headers=hdr("t-staff")).json()["runs"][0]["outdated"] is True
 
 
+def test_the_report_of_everything_a_set_up_can_hold(client, tmp_path):
+    """Bolts with a seat, a spring support, a joint with a stiffness, a mass and every kind of load: one page, and it is there."""
+    plate = cq.Workplane("XY").box(80, 40, 10, centered=(True, True, False)).faces(">Z").workplane().pushPoints([(-30, 0), (30, 0)]).hole(8)
+    block = cq.Workplane("XY").box(30, 30, 20, centered=(True, True, False)).translate((0, 0, 10))
+    cq.exporters.export(cq.Workplane(cq.Compound.makeCompound([plate.val(), block.val()])), str(tmp_path / "stand.step"))
+    g = reading(client, upload(client, (tmp_path / "stand.step").read_bytes(), name="stand_r1.step"))
+    faces = g["geometry"]["faces"]
+    walls = [f["id"] for f in faces if f.get("hole")]
+    top = [f["id"] for f in faces if f.get("normal") == [0, 0, 1] and f["centre"][2] > 29]
+    side = [f["id"] for f in faces if f.get("normal") == [1, 0, 0] and f["body"] == faces[top[0]]["body"]]
+    setup = {"bodies": [{"material": STEEL}] * 2, "modes": 2, "mesh": {"size": 8.0}, "power_w": 1000,
+             "supports": [{"kind": "bolts", "name": "Two bolts", "faces": walls, "hold": "seat", "seat_d": 14.0, "end": 0, "k": [1e5, 1e5, 2e5]}],
+             "joints": [{"name": "Glue", "a": 0, "b": 1, "k": [1e6, 1e6, 1e6]}],
+             "masses": [{"name": "Rotor", "faces": top, "kg": 1.0, "inertia": [1e-4, 1e-4, 1e-4], "centre": [0, 0, 40], "link": "spread"}],
+             "loads": [{"kind": "g", "case": "shock", "vector": [10, 0, 0]}, {"kind": "force", "case": "shock", "faces": side, "vector": [-100, 0, 0]},
+                       {"kind": "torque", "case": "turn", "faces": top, "vector": [0, 0, 2]}, {"kind": "pressure", "case": "press", "faces": top, "mpa": 0.5},
+                       {"kind": "temperature", "case": "warm", "dT": 50}]}
+    r = client.post(URL + "/runs", headers=hdr("t-staff"), json={"geometry": g["key"], "setup": setup, "name": "Stand"})
+    assert r.status_code == 200, r.text
+    r = wait(client, "%s/runs/%s" % (URL, r.json()["id"]))
+    assert r["status"] == "done", r
+    assert [c["case"] for c in r["result"]["fine"]["cases"]] == ["shock", "turn", "press", "warm"]
+    assert max(c["balance"] for c in r["result"]["fine"]["cases"]) < 1e-6, "heat alone too: nothing is put on from outside"
+    assert r["summary"]["upper_bound"] is False
+    pdf = client.get("%s/runs/%s/report.pdf" % (URL, r["id"]), headers=hdr("t-staff")).content
+    assert pdf[:5] == b"%PDF-" and pdf.count(b"/Type /Page\n") == 1
+
+
 def test_who_sees_and_who_computes(client, tmp_path):
     data = bar(tmp_path)
     src = upload(client, data)

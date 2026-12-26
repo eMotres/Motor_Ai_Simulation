@@ -151,10 +151,12 @@ def test_heat():
     r = p.static()[0]
     near(r["u"].reshape(-1, 3)[:, 0].max(), 50 * 12e-6 * 100, 1e-6)
     assert p.stresses(r["u"], r["dT"], 1.0)["vm"].max() < 1e-6
+    assert r["balance"] < 1e-6                                      # nothing is put on from outside: not noise over noise
     p.free()
     p = Problem(m, None, grid.setup(loads=heat, supports=[{"kind": "roller", "name": n, "faces": f} for n, f in (("x", [0, 1]), ("y", [2]), ("z", [4]))]), grid.geometry(m))
     r = p.static()[0]
     near(p.stresses(r["u"], r["dT"], 1.0)["vm"].max(), E * 12e-6 * 100, 1e-6)
+    assert r["balance"] < 1e-6                                      # nothing is put on from outside: not noise over noise
     p.free()
 
 

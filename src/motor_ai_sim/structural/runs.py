@@ -526,7 +526,7 @@ def _work(pid: str, rid: str, reading_dir: Path, geo: dict, st: dict) -> None:
             row = next(r for r in _doc(pid)["runs"] if r["id"] == rid)
             project = store.get_project(pid) or {}
             try:
-                child.call("report", w, {"result": result, "setup": st, "geometry": {"bodies": geo["bodies"], "box": geo["box"]}, "name": row["name"], "source": geo["source"],
+                child.call("report", w, {"result": result, "setup": st, "geometry": geo, "name": row["name"], "source": geo["source"],
                                          "created_at": row["created_at"], "run": rid, "project": str(project.get("title") or project.get("name") or pid)}, should_stop=stop)
             except child.ChildError as ex:                  # the numbers are there: a run is not lost for its paper
                 log.error("structural: %s without a PDF: %s", rid, ex)

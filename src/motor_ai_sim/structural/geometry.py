@@ -139,7 +139,7 @@ def describe(step_path: str, out_dir: str, bodies: list[int] | None = None) -> d
     wall = 2 * sum(b["volume"] for b in brows) / max(sum(b["area"] for b in brows), 1e-9)
     return {"schema": "structural-geometry-1", "bodies": brows, "faces": rows, "bodies_in_file": total,
             "box": _r((box.xmin, box.ymin, box.zmin, box.xmax, box.ymax, box.zmax), 4), "diagonal": round(diag, 4),
-            "wall": round(wall, 4), "size": suggested_size(wall, diag)}
+            "wall": round(wall, 4), "size": suggested_size(wall, diag, sum(b["area"] for b in brows), len(rows))}
 
 
 def _hole_ends(rows, pos, tri_face) -> None:
@@ -169,8 +169,11 @@ def _hole_ends(rows, pos, tri_face) -> None:
             r["ends"].append({"centre": _r(c), "normal": _r(sign * a), "plane": best["id"] if best else None})
 
 
-def suggested_size(wall: float, diag: float) -> float:
-    """The element size of the "normal" mesh, mm: about the mean wall thickness, inside sane bounds, two digits."""
-    h = min(max(1.5 * wall, diag / 120), diag / 12)
+def suggested_size(wall: float, diag: float, area: float = 0.0, faces: int = 0) -> float:
+    """The element size a new set-up starts with, mm, two digits: about 60,000 points (measured: 11 for every element side on the surface
+    and 165 for every face), from half the mean wall thickness to one and a half of it."""
+    spare = 6e4 - 165.0 * faces
+    h = min(max(math.sqrt(11.0 * area / spare), 0.5 * wall), 1.5 * wall) if area > 0 and spare > 0 else 1.5 * wall
+    h = min(max(h, diag / 120), diag / 12)
     k = 10 ** (math.floor(math.log10(h)) - 1)
     return round(round(h / k) * k, 6)

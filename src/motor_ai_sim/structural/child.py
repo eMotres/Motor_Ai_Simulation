@@ -7,6 +7,7 @@ own process with limits on memory, time and file size.  ``<folder>/task.json`` s
 from __future__ import annotations
 
 import json
+import logging
 import os
 import signal
 import subprocess
@@ -14,6 +15,8 @@ import sys
 import time
 import traceback
 from pathlib import Path
+
+log = logging.getLogger(__name__)
 
 GB = 1024 ** 3
 #: seconds and memory of every step
@@ -67,13 +70,25 @@ def call(step: str, folder: Path, task: dict, *, should_stop=None, threads: int 
     try:
         out = json.loads(answer.read_text(encoding="utf-8"))
     except (OSError, ValueError):
+        _tell(folder, step, code)
         raise ChildError("%s stopped without an answer (%s). The part may be too large or damaged" % (_WHAT[step], code))
     if not out.get("ok"):
+        _tell(folder, step, code)
         raise ChildError(str(out.get("error") or "%s failed" % _WHAT[step]))
     return out
 
 
 _WHAT = {"geometry": "Reading the STEP", "mesh": "Meshing", "solve": "The calculation", "report": "The PDF"}
+
+
+def _tell(folder: Path, step: str, code) -> None:
+    """The end of what the child wrote, for the log of the server: the folder is deleted, the person sees only our own text."""
+    try:
+        end = (folder / (step + ".log")).read_bytes()[-2000:].decode("utf-8", "replace").strip()
+    except OSError:
+        end = ""
+    if end:
+        log.warning("structural: %s ended with %s\n%s", step, code, end)
 
 
 def _kill(p) -> None:

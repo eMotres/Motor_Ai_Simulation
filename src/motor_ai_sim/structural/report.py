@@ -8,6 +8,7 @@ from pathlib import Path
 import numpy as np
 
 from motor_ai_sim.structural import arrays, picture
+from motor_ai_sim.structural.setup import holes
 
 _GREY = (0.35, 0.38, 0.42)
 SUPPORT_TEXT = {"fixed": "held", "roller": "free along the face", "slide": "free in one direction", "bolts": "bolt circle"}
@@ -77,9 +78,9 @@ def _legend(top: float, width: int = 900):
                 c.setFillColor(Color(*rgb[i])); c.setStrokeColor(Color(*rgb[i]))
                 c.rect(i * w, 4 * mm, w, 3 * mm, fill=1, stroke=0)
             c.setFillColor(Color(*_GREY)); c.setFont("Helvetica", 6.5)
-            for i in (0, 2, 4, 6, 8, 10):
+            for i in (0, 2, 4, 6, 8):
                 c.drawString(i * w, 1.2 * mm, _n(top * i / n, 2))
-            c.drawRightString(self.width, 1.2 * mm, "MPa")
+            c.drawRightString(self.width, 1.2 * mm, "%s MPa" % _n(top, 3))
     return Bar()
 
 
@@ -106,6 +107,12 @@ def build(folder: Path, task: dict) -> None:
                                ("BOTTOMPADDING", (0, 0), (-1, -1), 1.2), ("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 5)]))
         return t
     b = lambda s: "<b>%s</b>" % s
+
+    def few(items, n, row, wide=1):
+        """The first ``n`` entries as rows, and a row that says how many are left out."""
+        items = list(items)
+        rest = len(items) - n
+        return [row(x) for x in items[:n]] + ([["and %d more, see the run" % rest] + [""] * wide] if rest > 0 else [])
     src = task["source"]
     story = [p(_safe(task["name"]), title),
              p("Strength, finite elements, not measured. %s · %s%s · %s" % (_safe(task.get("project", "")), _safe(src["name"]),
@@ -143,24 +150,27 @@ def build(folder: Path, task: dict) -> None:
             story.append(p("Upper bound: taken as rigid are %s. The real part vibrates lower." % ", ".join(_safe(x) for x in r["upper_bound"]), text))
     rows = [[b("Two meshes"), b("Coarse"), b("Fine"), b("Change")]]
     label = {"hz": "First frequency, Hz", "u": "Movement, mm", "stress": "Averaged stress, MPa", "peak": "Peak, MPa"}
-    for q in r["two_meshes"][:14]:
-        rows.append([label[q["what"]] + (", " + _safe(q["case"]) if q.get("case") else ""), _n(q["coarse"]), _n(q["fine"]), "%+.1f %%%s" % (100 * q["change"], " still depends on the mesh" if q["mark"] else "")])
+    rows += few(r["two_meshes"], 16, lambda q: [label[q["what"]] + (", " + _safe(q["case"]) if q.get("case") else ""), _n(q["coarse"]), _n(q["fine"]),
+                                                "%+.1f %%%s" % (100 * q["change"], " still depends on the mesh" if q["mark"] else "")], 3)
     story += [p("Mesh check: %s and %s points" % ("{:,}".format(r["coarse"]["nodes"]), "{:,}".format(fine["nodes"])), head), table(rows, (70, 28, 28, 56))]
 
     # what went in
     rows = [[b("Body"), b("Material"), b("E, GPa"), b("Yield, MPa"), b("Mass, kg")]]
-    for n, x, kg in list(zip(names, setup["bodies"], fine["mass"]["bodies_kg"]))[:12]:
-        m = x["material"]
-        rows.append([n, _safe(m["name"]), _n(m["E"] / 1000), _n(m["yield_mpa"]), _n(kg)])
+    rows += few(zip(names, (x["material"] for x in setup["bodies"]), fine["mass"]["bodies_kg"]), 14,
+                lambda q: [q[0], _safe(q[1]["name"]), _n(q[1]["E"] / 1000), _n(q[1]["yield_mpa"]), _n(q[2])], 4)
     left = [p("Bodies", head), table(rows, (30, 26, 12, 14, 13))]
     m = r["mass"]
-    rows = [["Mass", "%s kg" % _n(m["kg"], 4)], ["Centre of gravity, mm", ", ".join("%.1f" % v for v in m["centre"])],
+    rows = [["Mass", "%s kg" % _n(m["kg"], 4)], ["Centre of gravity, mm", ", ".join("%.1f" % (round(v, 1) + 0.0) for v in m["centre"])],
             ["Inertia about it, kg m2", ", ".join(_n(m["inertia_kgm2"][i][i]) for i in range(3))]]
     if r.get("power_per_mass"):
         rows.append(["Power per mass", "%s kW/kg" % _n(r["power_per_mass"] / 1000)])
-    rows += [["Support: " + _safe(s["name"]), "%s, %d faces, %s" % (SUPPORT_TEXT[s["kind"]], len(s["faces"]), "rigid" if "k" not in s else " / ".join(_n(v / 1000) for v in s["k"]) + " kN/mm")] for s in setup["supports"][:5]]
-    rows += [["Load: " + _safe(l["name"]), _load_text(l)] for l in setup["loads"][:8]]
-    rows += [["Mass: " + _safe(q["name"]), "%s kg at %s mm, %s" % (_n(q["kg"]), ", ".join("%.0f" % v for v in q["centre"]), q["link"])] for q in setup["masses"][:4]]
+    stiff = lambda k: " / ".join(_n(v / 1000) for v in k) + " kN/mm"
+    held = lambda s: "%d bolts, seat %s mm" % (len(holes(s, geo)), _n(s["seat_d"])) if s["kind"] == "bolts" and s.get("seat_d") else \
+        "%s, %d faces" % (SUPPORT_TEXT[s["kind"]], len(s["faces"]))
+    rows += few(setup["supports"], 6, lambda s: ["Support: " + _safe(s["name"]), "%s, %s" % (held(s), stiff(s["k"]) if "k" in s else "rigid")])
+    rows += few(setup["joints"], 5, lambda j: ["Joint: " + _safe(j["name"]), "%s / %s, %s" % (names[j["a"]], names[j["b"]], stiff(j["k"]) if any(j["k"]) else "open")])
+    rows += few(setup["loads"], 8, lambda l: ["Load: " + _safe(l["name"]), _load_text(l)])
+    rows += few(setup["masses"], 4, lambda q: ["Mass: " + _safe(q["name"]), "%s kg at %s mm, %s" % (_n(q["kg"]), ", ".join("%.0f" % (round(v) + 0.0) for v in q["centre"]), q["link"])])
     rows.append(["Reaction balance", "%.1e of the load" % r["balance"]])
     right = [p("Set-up", head), table(rows, (34, 50))]
     story.append(Table([[left, right]], colWidths=[97 * mm, 85 * mm], style=TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 0)]), hAlign="LEFT"))

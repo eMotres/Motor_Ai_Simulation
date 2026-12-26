@@ -312,7 +312,7 @@ class Problem:
         r = (self.K @ u - f).reshape(-1, 3)                             # what the held points take
         held = np.zeros(self.mesh.n, bool); held[self.red.held_nodes] = True
         taken = np.zeros(self.mesh.n, bool)
-        R, rows, gross = np.zeros(6), [], 0.0
+        R, rows = np.zeros(6), []
 
         def resultant(nodes, F):
             q = np.r_[F.sum(axis=0), np.cross(X[nodes], F).sum(axis=0)]
@@ -328,7 +328,6 @@ class Problem:
                 taken[m] = True
             q, row = resultant(m, src[m])
             R += q
-            gross += float(np.linalg.norm(q[:3]))
             if holes:
                 row["holes"] = [resultant(h, src[h])[1] for h in holes]
             rows.append({"support": s["name"], **row})
@@ -337,7 +336,8 @@ class Problem:
             n = np.unique(a)
             joints.append({"joint": j["name"], **resultant(n, (J @ u).reshape(-1, 3)[n])[1]})
         L = float(np.abs(X).max()) or 1.0
-        scale = max(float(np.linalg.norm(total[:3])), float(np.linalg.norm(total[3:])) / L, 1e-3 * gross, 1e-12)
+        inner = float(np.linalg.norm(np.asarray(f).reshape(-1, 3), axis=1).sum())   # heat alone puts nothing on the part from outside: measured against the forces inside it
+        scale = max(float(np.linalg.norm(total[:3])), float(np.linalg.norm(total[3:])) / L, 1e-3 * inner, 1e-12)
         err = max(float(np.linalg.norm(R[:3] + total[:3])), float(np.linalg.norm(R[3:] + total[3:])) / L) / scale
         return {"reactions": rows, "joints": joints, "balance": err,
                 "applied": {"force": _round(total[:3], 4), "moment": _round(total[3:] / 1000, 5)}}

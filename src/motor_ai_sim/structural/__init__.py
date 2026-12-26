@@ -5,6 +5,8 @@
     mesher     quadratic tetrahedra on that geometry (child process, gmsh; never beside Intel MKL)
     fem, constraints, linsolve, solve
                the calculation (child process)
+    analysis   both meshes, their comparison, mass and power per mass; what the page and the report read
+    arrays     the binary file of the result the page draws
     picture, report
                the pictures and the one-page PDF
     setup      what a run may contain, checked before anything starts

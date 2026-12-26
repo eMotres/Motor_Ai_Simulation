@@ -246,3 +246,6 @@ def test_the_size_of_the_normal_mesh():
     assert geometry.suggested_size(4.0, 230.0) == pytest.approx(6.0)
     assert geometry.suggested_size(0.1, 1000.0) == pytest.approx(8.3)
     assert geometry.suggested_size(100.0, 100.0) == pytest.approx(8.3)
+    # a simple part gets a finer start, a casting with a thousand faces does not
+    assert geometry.suggested_size(10.5, 273.5, 153046.0, 16) == pytest.approx(5.4)
+    assert geometry.suggested_size(14.8, 444.0, 569187.0, 998) == pytest.approx(22.0)

@@ -64,9 +64,10 @@ cannot be written the file is not served.
 
 When the last message was written in the room of a project: `{"n": "<random>", "projects": {"<project id>": "<ISO time>" | null}}`, null
 for a room without a message, 200 projects at most, signed over the body like every call. Answer `{"ok": true}`. Send it once a day for
-every linked project, to the EU server (the other one answers 503 `unavailable`). Only these times are kept, only of linked projects; an
-unknown id is dropped without a word. A project with a message in the last 30 days is not archived; a linked project the chat has not
-reported for 3 days is not archived either.
+every project that has a room, to the EU server (the other one answers 503 `unavailable`). "Files in the chat" does not matter for this
+call. Only these times are kept; an unknown id is dropped, and when nothing of a report could be kept the server log says so. A project
+with a message in the last 30 days is not archived, nor is one whose last report is older than 3 days, nor one with "Files in the chat"
+on that was never reported.
 
 ## Refusals
 

@@ -164,14 +164,16 @@ def _by_rule(rec: Any) -> bool:
 # ── what the chat reports ────────────────────────────────────────────────────
 
 def chat_report(rooms: Dict[str, Optional[datetime]]) -> None:
-    """The time of the last message in the rooms of these projects (None: no message yet).  Only times, only of projects linked to the
-    chat; an unknown id is dropped."""
+    """The time of the last message in the rooms of these projects (None: no message yet).  Only times; an unknown id is dropped.  Whether
+    the files of a project are open in the chat (``chat_linked``) does not matter here: a room is in use with or without them."""
     from motor_ai_sim.development import store
     now = _now()
-    known = {pid: t for pid, t in rooms.items() if store.valid_id(pid) and (store.get_project(pid) or {}).get("chat_linked") is True}
+    known = {pid: t for pid, t in rooms.items() if store.valid_id(pid) and store.get_project(pid) is not None}
     if known:
         _write(lambda doc: doc["chat"].update({pid: {"message": _iso(min(t, now)) if t else None, "at": _iso(now)}
                                                for pid, t in known.items()}), now)
+    elif rooms:
+        log.warning("the chat reported %d projects and none of them is known here: nothing was kept", len(rooms))
 
 
 # ── what holds a project: the one list ───────────────────────────────────────
@@ -277,10 +279,11 @@ def _message(look: Look, project: Dict[str, Any]) -> bool:
 
 
 def _chat_room(look: Look, project: Dict[str, Any]) -> bool:
-    """A message in its room in the last ``DAYS``.  Until the chat reports the room, and when its report is old, that counts as yes."""
-    if project.get("chat_linked") is not True:
-        return False
+    """A message in its room in the last ``DAYS``, as the chat reported it; an old report counts as yes.  A project the chat never reported
+    has no room, unless its files are open in the chat (``chat_linked``)."""
     row = look.doc["chat"].get(project["id"])
+    if row is None:
+        return project.get("chat_linked") is True
     at = parse_time(row.get("at")) if isinstance(row, dict) else None
     if at is None or look.now - at > CHAT_REPORT_HOLDS:
         return True

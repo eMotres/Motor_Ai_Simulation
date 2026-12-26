@@ -12,6 +12,8 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
 import numpy as np
 
+from motor_ai_sim.simulation.static3d.engine import knee_flux_density      # the one limit of the magnet, for both solvers
+
 from .run_format import RunWriter, kind_of, sector_copies
 from .settings import problem
 
@@ -86,27 +88,6 @@ def magnet_card(name: Optional[str]) -> Any:
     from motor_ai_sim.material_context import get_request_materials
     own = ((get_request_materials() or {}).get("materials") or {}).get(name)
     return ML.material_from_dict((own or {}).get("category") or "magnet", str(name), own) if own else ML.get_magnet(str(name))
-
-
-def knee_flux_density(card: Any, lost: float = 0.02) -> Optional[float]:
-    """B along the magnetisation, T, below which the magnet loses more than ``lost`` of its remanence for good: from there the recoil line comes back to
-    ``(1 - lost) Br``.  2 % is the limit every motor is judged by; the recoil slope is taken as in ``simulation/demag.py``, from the reversible branch.
-    ``None`` for a card without a curve; a curve that ends before that point gives its last value.
-
-    Not the curve at ``card.h_knee``: on most cards that is where the polarisation is already gone, and a margin counted from there looks safe when nothing is."""
-    curve = sorted((float(h), float(b)) for h, b in (getattr(card, "bh_curve", None) or ()))
-    knee = getattr(card, "h_knee", None)
-    if len(curve) < 2 or knee is None or curve[-1][1] <= 0.0:
-        return None
-    h, b = np.array(curve).T
-    line = h >= 0.6 * float(knee)
-    slope = float(np.polyfit(h[line], b[line], 1)[0]) if line.sum() >= 3 else float((b[-1] - b[-2]) / (h[-1] - h[-2]))
-    back = (b - slope * h) / b[-1]                                              # what is left of the remanence after a visit to each point
-    for i in range(h.size - 2, -1, -1):
-        if back[i] < 1.0 - lost:
-            part = (back[i + 1] - (1.0 - lost)) / (back[i + 1] - back[i])
-            return float(b[i + 1] + part * (b[i] - b[i + 1]))
-    return float(b[0])
 
 
 def _parts(tm: Any, section: Any) -> List[Dict[str, Any]]:

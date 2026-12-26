@@ -49,23 +49,13 @@ def line_to_line(M: np.ndarray) -> float:
 
 
 def knee_flux_density(card: Any, lost: float = 0.02) -> Optional[float]:
-    """``B`` along the magnetisation [T] below which a magnet of this card loses more than the part ``lost`` of its remanence for good: from that point of
-    the card's curve the recoil line comes back to ``(1 - lost) Br``.  The rule and the recoil slope are those of ``simulation/demag.py``; 2 % is the
-    owner's limit for every motor.  A curve that ends before gives its last point, a card without a curve ``None``.
+    """``B`` along the magnetisation [T] below which a magnet of this card loses more than the part ``lost`` of its remanence for good; ``None`` for a card
+    without a curve.  The one rule of the application (``demag_limit.knee_point``); 2 % is the owner's limit for every motor.
 
     Not the curve at ``card.h_knee``: on most cards that is the field where the polarisation is already gone (150 C, 52SH: -0.57 T instead of +0.61 T)."""
-    curve = sorted((float(h), float(b)) for h, b in (getattr(card, "bh_curve", None) or ()))
-    if len(curve) < 2 or curve[-1][1] <= 0.0:
-        return None
-    h, b = np.array(curve).T
-    branch = h >= 0.6 * float(card.h_knee)
-    slope = np.polyfit(h[branch], b[branch], 1)[0] if branch.sum() >= 3 else (b[-1] - b[-2]) / (h[-1] - h[-2])
-    back = (b - slope * h) / b[-1]
-    for i in range(h.size - 2, -1, -1):
-        if back[i] < 1.0 - lost:
-            part = (back[i + 1] - 1.0 + lost) / (back[i + 1] - back[i])
-            return float(b[i + 1] + part * (b[i] - b[i + 1]))
-    return float(b[0])
+    from motor_ai_sim.demag_limit import knee_point
+    point = knee_point(getattr(card, "bh_curve", None), 100.0 * lost)
+    return point[1] if point else None
 
 
 def _peak_gb() -> Optional[float]:

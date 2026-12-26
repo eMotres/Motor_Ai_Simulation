@@ -283,6 +283,7 @@ def test_a_read_only_run_gets_the_flag_and_records_no_holds(A, tmp_path):
 
 P = "/api/production/CIANO28%2080/L8-F450/"
 M3 = "/api/projects/prj_1/model3d"
+S3 = "/api/projects/prj_1/schemas"
 D3 = "/api/projects/prj_1/documents"
 
 
@@ -333,7 +334,7 @@ def test_every_write_the_gate_allows_is_a_production_route_that_reads_no_machine
 @pytest.mark.parametrize("method,path", [
     ("POST", P + "documents"), ("POST", P + "documents/d1/archive"), ("GET", P + "documents"), ("GET", P + "files/f1"),
     ("GET", M3), ("GET", M3 + "?archived=1"), ("GET", M3 + "/m1/model.glb"), ("POST", M3), ("PATCH", M3 + "/m1"),
-    ("GET", D3), ("GET", D3 + "?archived=1"), ("POST", D3)])
+    ("GET", D3), ("GET", D3 + "?archived=1"), ("POST", D3), ("GET", S3), ("GET", S3 + "/main"), ("GET", S3 + "/main/versions/2"), ("PUT", S3 + "/main")])
 def test_production_gate_lets_a_document_and_the_project_model_through(A, method, path):
     assert A.production_refusal(method, path) is None
     assert "take" in A.production_refusal(method, path, {"X-Take-Id": "tk_1"})
@@ -348,6 +349,7 @@ def test_production_gate_lets_a_document_and_the_project_model_through(A, method
     ("GET", M3 + "/m1/download"), ("POST", M3 + "/../members"), ("GET", "/api/projects"), ("GET", "/api/projects/prj_1"), ("PATCH", "/api/projects/prj_1"),
     ("GET", "/api/projects/prj_1/spec"), ("PUT", "/api/projects/prj_1/spec"), ("POST", "/api/projects/prj_1/members"), ("POST", "/api/projects/prj_1/messages"),
     ("DELETE", D3), ("DELETE", D3 + "/d1"), ("PATCH", D3), ("PATCH", D3 + "/d1"), ("PUT", D3), ("POST", D3 + "/d1"), ("PUT", D3 + "/release"), ("GET", D3 + "/d1/download"),
+    ("POST", S3), ("PUT", S3), ("PATCH", S3 + "/main"), ("DELETE", S3 + "/main"), ("POST", S3 + "/main"), ("PUT", S3 + "/main/versions/2"), ("PUT", S3 + "/a%2Fb"),
     ("GET", D3 + ".zip"), ("POST", D3 + "/d1%2Farchive"), ("GET", "/api/projects/prj_1/prices"), ("POST", "/api/admin/projects/prj_1/model3d")])
 def test_production_gate_refuses_delete_and_the_neighbours_of_the_upload_routes(A, method, path):
     assert A.production_refusal(method, path)
@@ -357,11 +359,13 @@ def test_every_upload_route_the_gate_allows_is_served_and_the_project_model_read
     import re
     model = (ROOT / "src/motor_ai_sim/development/project_model3d.py").read_text(encoding="utf-8")
     docs = (ROOT / "src/motor_ai_sim/development/documents.py").read_text(encoding="utf-8")
+    schemas = (ROOT / "src/motor_ai_sim/development/project_schema_routes.py").read_text(encoding="utf-8")
+    drawing = "".join((ROOT / "src/motor_ai_sim/development" / f).read_text(encoding="utf-8") for f in ("project_schema.py", "project_schema_facts.py"))
     served = set()
-    for prefix, text in (("/api/production", (ROOT / "src/motor_ai_sim/production/routes.py").read_text(encoding="utf-8")), ("/api/projects", model), ("/api/projects", docs)):
+    for prefix, text in (("/api/production", (ROOT / "src/motor_ai_sim/production/routes.py").read_text(encoding="utf-8")), ("/api/projects", model), ("/api/projects", docs), ("/api/projects", schemas)):
         served |= {(m.upper(), prefix + re.sub(r"\{[^}]+\}", "*", p)) for m, p in re.findall(r'@router\.(\w+)\("([^"]+)"', text)}
     assert A.PRODUCTION_ROUTES <= served
-    assert not re.search(r"_require_die_write|take_of_request|motor_ai_sim import takes|get_motor_config|load_config\(|config_file\(\)|_active_ctx|/family/activate", model + docs)
+    assert not re.search(r"_require_die_write|take_of_request|motor_ai_sim import takes|get_motor_config|load_config\(|config_file\(\)|_active_ctx|/family/activate", model + docs + schemas + drawing)
 
 
 # ── the documents of a project (2026-12-23): only internal ones, judged on the form itself ──────────────────────────────────────────────────────────────────
@@ -455,6 +459,58 @@ def test_the_gate_uploads_a_project_document_only_where_the_site_keeps_it_intern
             else:
                 code, said = post(good)
                 assert code == 403 and "internal" in said and seen == [("GET", D3, b"")]
+    finally:
+        srv.shutdown(); srv.server_close()
+
+
+# ── the diagrams of a project (2026-12-26): only internal ones, and never one that a customer reads already ──────────────────────────────
+
+@pytest.mark.parametrize("body,passes", [
+    (b'{"revision": 0, "internal": true, "diagram": {}}', True), (b'{"internal": true, "document": "d1"}', True),
+    *[(b, False) for b in (None, b"", b"{}", b"[]", b"true", b'[{"internal": true}]', b'{"diagram": {"internal": true}}', b'{"Internal": true}', b'{"internal": 1}', b'{"internal": "true"}',
+                           b'{"internal": false}', b'{"internal": null}', b'{"internal": true, "internal": false}', b'{"internal": false, "internal": true}',
+                           b'{"internal": true} x', b"[" * 200000)]])
+def test_a_diagram_is_saved_plainly_internal(A, body, passes):
+    assert (A.internal_diagram_refusal(body) is None) is passes
+
+
+@pytest.mark.parametrize("listed,why", [
+    ({"staff": True, "schemas": []}, None),
+    ({"staff": True, "schemas": [{"id": "main", "automatic": True}]}, None),
+    ({"staff": True, "schemas": [{"id": "main", "automatic": False, "internal": True}]}, None),
+    ({"staff": True, "schemas": [{"id": "wiring", "automatic": False}]}, None),
+    ({"staff": True, "schemas": [{"id": "main", "automatic": False}]}, "open to everybody"),
+    ({"staff": False, "schemas": []}, "internal"), ({"schemas": []}, "internal"), ({"staff": True}, "did not say"), (None, "did not say")])
+def test_the_gate_saves_a_diagram_only_where_no_customer_reads_it(A, listed, why):
+    import threading, urllib.error, urllib.request
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    seen = []
+
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a): pass
+        def go(self):
+            seen.append((self.command, self.path, self.rfile.read(int(self.headers.get("Content-Length") or 0))))
+            data = json.dumps(listed).encode()
+            self.send_response(200 if listed is not None else 404); self.send_header("Content-Length", str(len(data))); self.end_headers(); self.wfile.write(data)
+        do_GET = do_PUT = go
+    srv = HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        with A.production_gate("http://127.0.0.1:%d" % srv.server_address[1], "emk_secret") as (at, token):
+            def put(body):
+                req = urllib.request.Request(at + S3 + "/main", method="PUT", data=body, headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"})
+                try:
+                    with urllib.request.urlopen(req, timeout=20) as r:
+                        return r.status, ""
+                except urllib.error.HTTPError as e:
+                    return e.code, json.loads(e.read())["detail"]["message"]
+            assert put(b'{"revision": 0}')[0] == 403 and seen == []
+            good = b'{"revision": 0, "internal": true}'
+            code, said = put(good)
+            if why is None:
+                assert code == 200 and seen == [("GET", S3, b""), ("PUT", S3 + "/main", good)]
+            else:
+                assert code == 403 and why in said and seen == [("GET", S3, b"")]
     finally:
         srv.shutdown(); srv.server_close()
 

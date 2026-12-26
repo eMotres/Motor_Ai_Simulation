@@ -16,7 +16,7 @@ from fastapi.testclient import TestClient
 
 from motor_ai_sim import activity, auth, chat_calls as CC, display_state as DS, json_store, project_auto_archive as A, retention
 from motor_ai_sim import owner_queue as OQ, users as U
-from motor_ai_sim.development import order_requests, project_contract, project_model3d, routes, store
+from motor_ai_sim.development import order_requests, project_contract, project_model3d, project_schema_routes, routes, store
 from motor_ai_sim.production import order as O, store as pstore
 from motor_ai_sim.regions import store as RS
 from motor_ai_sim.routes import chat_integration as CI
@@ -429,12 +429,12 @@ def test_the_daily_job_and_the_list(env, monkeypatch, capsys):
 def pages(env, monkeypatch):
     monkeypatch.setattr(auth, "resolve_user", lambda authorization, **_k: person(str(authorization or "").split(" ")[-1]))
     app = FastAPI()
-    for module in (routes, project_model3d, project_contract, CI):
+    for module in (routes, project_model3d, project_contract, project_schema_routes, CI):
         app.include_router(module.router)
     return TestClient(app)
 
 
-@pytest.mark.parametrize("path", ["", "/spec", "/spec/versions", "/thread", "/documents", "/model3d", "/contract"])
+@pytest.mark.parametrize("path", ["", "/spec", "/spec/versions", "/thread", "/documents", "/model3d", "/contract", "/schemas", "/schemas/main"])
 def test_the_pages_of_a_project_count(env, pages, path):
     project(env)
     assert run(env, 40) == ["p1"]

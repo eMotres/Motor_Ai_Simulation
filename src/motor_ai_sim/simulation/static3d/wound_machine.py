@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import math
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
@@ -27,6 +27,7 @@ from .motor_geometry import MM, MotorSection, load_motor_section
 from .motor_mesh import Section2D, build_section_mesh_2d
 from .omega import MU0, Linear, OmegaModel, OmegaSolution, SheetIron, section_model
 from .prism import PrismSpace
+from .rotation import SlipRing, ring_cells, tear, torque, turning_field
 from .strip_coil import StripCoil, coil_angles_deg, require_no_intersections, strip_coil_from_geo
 
 __all__ = ["Sizes", "WoundMachine", "shaft_levels"]
@@ -141,20 +142,25 @@ class WoundMachine:
     report: Dict[str, Any] = field(default_factory=dict)
     seconds: Dict[str, float] = field(default_factory=dict)
     parts: Optional[Tuple[Any, ...]] = None                 #: materials, their numbers per slab and triangle, the field of the coils
+    ring: Optional[SlipRing] = None                         #: the torn ring in the air gap: this machine can be turned
+    position: int = 0                                       #: ring edges by which the rotor stands turned, counter-clockwise
 
     @classmethod
     def build(cls, geo: Mapping[str, Any], *, stack_mm: Optional[float] = None, coil: Optional[Mapping[str, Any]] = None, sizes: Optional[Sizes] = None,
               scale: float = 1.0, outer: str = "open", sect: Optional[Section2D] = None, section: Optional[MotorSection] = None, linear_shaft: bool = False,
-              corner: float = 0.0, check_only: bool = False, outline: bool = True, rotor: bool = True, **size_over: float) -> "WoundMachine":
+              corner: float = 0.0, check_only: bool = False, outline: bool = True, rotor: bool = True, steps: int = 0, magnet_temp_c: Optional[float] = None,
+              **size_over: float) -> "WoundMachine":
         """``outer`` = "open": the field leaves the air box at right angles; "closed": it stays inside.  The truth lies between the two.
         ``outline``: triangle edges along the coil sides (:func:`coil_outline`).  ``corner``: see :class:`omega.SheetIron`.  ``check_only``: stop after the
-        checks of the coils and of the mesh, nothing but :meth:`plane` to solve.  ``rotor`` = False: the wound stator alone, as it is measured before assembly."""
+        checks of the coils and of the mesh, nothing but :meth:`plane` to solve.  ``rotor`` = False: the wound stator alone, as it is measured before assembly.
+        ``steps`` > 0: the rotor can be turned (:meth:`turned`), in that many steps per electrical period or a multiple of them.  ``magnet_temp_c``: the
+        magnets at this temperature (``None``: as their card quotes them)."""
         clock: Dict[str, float] = {}
         t = time.perf_counter()
         g = dict(geo)
         if stack_mm is not None:
             g["motor_length"] = float(stack_mm)
-        section = section or load_motor_section(geo_override=g, stack_mm=stack_mm)
+        section = section or load_motor_section(geo_override=g, stack_mm=stack_mm, magnet_temp_c=magnet_temp_c)
         body = strip_coil_from_geo(section.geo, coil, stack_mm=section.stack_mm)
         clear = require_no_intersections(body, section.polys_full, section.geo)
         clock["section and coil"] = time.perf_counter() - t
@@ -162,7 +168,11 @@ class WoundMachine:
         s = sizes or Sizes.of(section, body, scale, **size_over)
         if sect is None:
             sect = build_section_mesh_2d(section, box_factor=s.box, h_gap=s.gap, h_solid=s.solid, h_far=s.box * section.r_stator_out_mm / 6.0,
-                                         lines=coil_outline(section, body, 0.3 * min(s.solid, body.strip_w)) if outline else ())
+                                         lines=coil_outline(section, body, 0.3 * min(s.solid, body.strip_w)) if outline else (),
+                                         ring=ring_cells(section, steps, 1.25 * s.gap)[0] if steps else 0)
+        ring = None
+        if steps:
+            sect, ring = tear(sect, section)
         clock["triangles"] = time.perf_counter() - t
         t = time.perf_counter()
         half = section.stack_mm / 2.0
@@ -179,7 +189,7 @@ class WoundMachine:
             raise ValueError("outer must be 'open' or 'closed'")
         if outer == "closed" and not (sect.slaves.size and sg < 0):
             zero[int(np.argmax(rad))] = True                      # a potential needs one fixed point
-        space = PrismSpace(p * MM, sect.t, z * MM, ties=ties, zero=zero, zero_top=outer == "open")
+        space = PrismSpace(p * MM, sect.t, z * MM, ties=ties, zero=zero, zero_top=outer == "open", slip=ring.ties(0) if ring else None)
         clock["numbering"] = time.perf_counter() - t
         t = time.perf_counter()
         materials: List[Any] = [Linear() for _ in sect.names]
@@ -204,11 +214,24 @@ class WoundMachine:
         cs.require_clean_mesh(report)
         clock["coils on the mesh"] = time.perf_counter() - t
         if check_only:
-            return cls(section, sect, body, s, z, space, None, dict(sect.names), drive, turned, clear, report, clock, (materials, material, source))
+            return cls(section, sect, body, s, z, space, None, dict(sect.names), drive, turned, clear, report, clock, (materials, material, source), ring)
         t = time.perf_counter()
         model = OmegaModel(space, materials, material, source, copies=copies)
         clock["matrices of air and magnets"] = time.perf_counter() - t
-        return cls(section, sect, body, s, z, space, model, dict(sect.names), drive, turned, clear, report, clock, (materials, material, source))
+        return cls(section, sect, body, s, z, space, model, dict(sect.names), drive, turned, clear, report, clock, (materials, material, source), ring)
+
+    def turned(self, m: int) -> "WoundMachine":
+        """The same machine with its rotor turned by ``m`` edges of the ring from the position of the drawing."""
+        if self.ring is None:
+            raise ValueError("built without steps: this rotor cannot be turned")
+        space = self.space.with_slip(self.ring.ties(m))
+        return replace(self, space=space, model=None if self.model is None else self.model.turned(space), position=int(m))
+
+    def torque(self, sol: OmegaSolution) -> float:
+        """Torque on the rotor [N m], counter-clockwise: :func:`rotation.torque`."""
+        if self.ring is None:
+            raise ValueError("built without steps: no torque")
+        return torque(sol, turning_field(self.sect, self.section))
 
     # ── solving ──
     def solve(self, currents: Optional[Mapping[str, float]] = None, **kw: Any) -> OmegaSolution:

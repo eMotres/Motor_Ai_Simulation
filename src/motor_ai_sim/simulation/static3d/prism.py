@@ -22,6 +22,7 @@ Units: metres.
 """
 from __future__ import annotations
 
+import copy
 import math
 from typing import Dict, Optional, Sequence, Tuple
 
@@ -128,6 +129,11 @@ class _Pattern:
             self._indices, self._indptr = ind, ptr.astype(it)
         return sp.csr_matrix((data, self._indices, self._indptr), shape=(self.n, self.n), copy=False)
 
+    def forget(self) -> None:
+        """Drop the index arrays of the matrices; :meth:`matrix` and :meth:`planes` make them again."""
+        for name in ("_indices", "_indptr", "_plane_ind", "_plane_ptr"):
+            self.__dict__.pop(name, None)
+
     def gather(self, values: np.ndarray, sub: Optional[np.ndarray] = None) -> np.ndarray:
         """``values`` (nloc * nloc, T) of a 2-D element matrix -> the entries of the 2-D pattern."""
         pos, sg = (self.pos2, self.sgn2) if sub is None else (self.pos2[:, sub], self.sgn2[:, sub])
@@ -153,10 +159,11 @@ class PrismSpace:
 
     ``p`` (2, V) and ``z`` in metres.  ``ties`` = ``(slaves, masters, signs)`` vertex numbers; two tied vertices joined by an edge tie its
     midpoint too.  ``zero`` marks vertices held at 0 (an edge between two of them on the boundary is held too).  ``zero_bottom`` / ``zero_top``
-    hold the first / last level; otherwise that face is natural."""
+    hold the first / last level; otherwise that face is natural.  ``slip`` = ``(vertices (2, n), their signs, edges by their ends (2, 2, m), their signs)``:
+    further ties across a line on which the mesh is torn, see :mod:`rotation`; :meth:`with_slip` gives the same elements with others."""
 
     def __init__(self, p: np.ndarray, t: np.ndarray, z: Sequence[float], *, ties: Optional[Tuple[np.ndarray, np.ndarray, np.ndarray]] = None,
-                 zero: Optional[np.ndarray] = None, zero_bottom: bool = False, zero_top: bool = True):
+                 zero: Optional[np.ndarray] = None, zero_bottom: bool = False, zero_top: bool = True, slip: Optional[Tuple[np.ndarray, ...]] = None):
         self.p, self.t = np.asarray(p, float), np.asarray(t, np.int64)
         self.z = np.asarray(z, float)
         self.h = np.diff(self.z)
@@ -185,19 +192,33 @@ class PrismSpace:
         self.boundary_edge = count == 1
         self.N2 = self.V + self.E
         self.conn = np.vstack([self.t, self.V + self.tri_edges])
-        self.zero_bottom, self.zero_top, self.ties, self.zero = bool(zero_bottom), bool(zero_top), ties, zero
-        self._constrain(ties, np.zeros(self.V, bool) if zero is None else np.asarray(zero, bool))
-        first, last = (1 if zero_bottom else 0), 2 * self.n_slab + (0 if zero_top else 1)
-        self.fine = _Pattern(self.red2[self.conn], self.sgn2[self.conn], self.n2, self.n_slab, 2, first, last)
-        cfirst, clast = (1 if zero_bottom else 0), self.n_slab + (0 if zero_top else 1)
-        self.coarse = _Pattern(self.red1[self.t], self.sgn2[self.t], self.n1, self.n_slab, 1, cfirst, clast)
-        self.n = self.fine.n
+        self.zero_bottom, self.zero_top, self.ties, self.zero, self.slip = bool(zero_bottom), bool(zero_top), ties, zero, slip
+        self._number()
         #: gradients of the quadratic functions at the 6 points: (6 points, 2, 6 functions, T)
         self.dphi = np.einsum("qak,kdT->qdaT", _DPHI_L, self.dlam)
         self._S2 = np.einsum("q,qdaT,qdbT->abT", TRI_W, self.dphi, self.dphi) * self.area
         self._M2 = np.einsum("q,qa,qb->ab", TRI_W, PHI, PHI)[:, :, None] * self.area
 
     # ── constraints ──
+    def _number(self) -> None:
+        self._constrain(self.ties, np.zeros(self.V, bool) if self.zero is None else np.asarray(self.zero, bool))
+        first, last = (1 if self.zero_bottom else 0), 2 * self.n_slab + (0 if self.zero_top else 1)
+        self.fine = _Pattern(self.red2[self.conn], self.sgn2[self.conn], self.n2, self.n_slab, 2, first, last)
+        cfirst, clast = (1 if self.zero_bottom else 0), self.n_slab + (0 if self.zero_top else 1)
+        self.coarse = _Pattern(self.red1[self.t], self.sgn2[self.t], self.n1, self.n_slab, 1, cfirst, clast)
+        self.n = self.fine.n
+
+    def with_slip(self, slip: Optional[Tuple[np.ndarray, ...]]) -> "PrismSpace":
+        """The same elements tied together another way: only the numbers of the unknowns and the patterns of the matrices are new."""
+        other = copy.copy(self)
+        other.slip = slip
+        other._number()
+        return other
+
+    def forget(self) -> None:
+        self.fine.forget()
+        self.coarse.forget()
+
     def _constrain(self, ties, zero: np.ndarray) -> None:
         from .band import SignedUF
         uf = SignedUF(self.N2)
@@ -226,6 +247,17 @@ class PrismSpace:
                     continue
                 if f != e and not uf.union(int(self.V + e), int(self.V + f), int(isg[a])):
                     raise ValueError("contradictory ties at edge %d-%d" % (a, b))
+        if self.slip is not None:
+            vert, vs, edge, es = self.slip
+            for a, b, q in zip(vert[0].tolist(), vert[1].tolist(), np.asarray(vs, int).tolist()):
+                if not uf.union(a, b, q):
+                    raise ValueError("contradictory ties at vertex %d of the slip line" % a)
+            for (a, b), (c, d), q in zip(edge[0].T.tolist(), edge[1].T.tolist(), np.asarray(es, int).tolist()):
+                e, f = self.edge_number(a, b), self.edge_number(c, d)
+                if e is None or f is None:
+                    raise ValueError("the slip line has no edge between %d-%d and %d-%d" % (a, b, c, d))
+                if not uf.union(self.V + e, self.V + f, q):
+                    raise ValueError("contradictory ties at edge %d-%d of the slip line" % (a, b))
         root, sign = uf.classes()
         dead = np.zeros(self.N2, bool)
         np.logical_or.at(dead, root, zero2)

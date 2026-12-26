@@ -189,6 +189,13 @@ def physical_mesh_sizes(section: MotorSection,
                 n_magnet=int(n_magnet))
 
 
+def ring_points(section: MotorSection, n: int) -> np.ndarray:
+    """``(2, ...)`` [mm]: the corners of the ring of ``n`` equal chords in the middle of the air gap of one sector; both cuts for a sector, no corner twice for a
+    whole machine."""
+    a = math.radians(section.sector_deg) * np.arange(n + (1 if section.n_sectors > 1 else 0)) / n
+    return section.mid_r_mm * np.stack([np.cos(a), np.sin(a)])
+
+
 def build_section_mesh_2d(section: MotorSection,
                           r_box_mm: Optional[float] = None,
                           box_factor: float = 4.0,
@@ -197,7 +204,8 @@ def build_section_mesh_2d(section: MotorSection,
                           h_far: Optional[float] = None,
                           grade_far: float = 1.0,
                           verbose: bool = False,
-                          lines: Sequence[Sequence[Tuple[float, float]]] = ()) -> Section2D:
+                          lines: Sequence[Sequence[Tuple[float, float]]] = (),
+                          ring: int = 0) -> Section2D:
     """Mesh the sector cross-section out to an air disk of radius ``r_box_mm``.
 
     ``h_gap`` is the element size at the air-gap surfaces, ``h_solid`` inside and
@@ -211,6 +219,10 @@ def build_section_mesh_2d(section: MotorSection,
     material changes there (the outline of a coil side).  They must stay inside
     the sector and clear of its cuts.
 
+    ``ring`` = N: the circle in the middle of the air gap is a line of the mesh, N
+    equal triangle edges from cut to cut, so that the rotor can be turned by whole
+    edges against the stator (:mod:`rotation`).
+
     Runs out of process (see ``motor_ai_sim.simulation.gmsh_worker``).
     """
     from motor_ai_sim.simulation import gmsh_worker
@@ -218,7 +230,7 @@ def build_section_mesh_2d(section: MotorSection,
     return gmsh_worker.call(
         "motor_ai_sim.simulation.static3d.motor_mesh:_build_section_mesh_2d_impl",
         args=(section, r_box_mm, box_factor, h_gap, h_solid, h_far,
-              grade_far, verbose, tuple(tuple((float(x), float(y)) for x, y in q) for q in lines)),
+              grade_far, verbose, tuple(tuple((float(x), float(y)) for x, y in q) for q in lines), int(ring)),
     )
 
 
@@ -230,7 +242,8 @@ def _build_section_mesh_2d_impl(section: MotorSection,
                           h_far: Optional[float] = None,
                           grade_far: float = 1.0,
                           verbose: bool = False,
-                          lines: Sequence[Sequence[Tuple[float, float]]] = ()) -> Section2D:
+                          lines: Sequence[Sequence[Tuple[float, float]]] = (),
+                          ring: int = 0) -> Section2D:
     """Worker-side implementation of ``build_section_mesh_2d``."""
     import gmsh
 
@@ -297,6 +310,9 @@ def _build_section_mesh_2d_impl(section: MotorSection,
             box_s = occ.addPlaneSurface([_loop(arc)])
             tool_tags = [_surface(pl) for _nm, pl in solids]
             seams = [occ.addLine(_pt(*a), _pt(*b)) for q in lines for a, b in zip(q[:-1], q[1:])]
+            if ring:
+                circle = [_pt(*q) for q in ring_points(section, ring).T]
+                seams += [occ.addLine(a, b) for a, b in zip(circle, circle[1:] + ([] if section.n_sectors > 1 else circle[:1]))]
             occ.fragment([(2, box_s)], [(2, t) for t in tool_tags] + [(1, c) for c in seams])
             occ.synchronize()
 
@@ -357,6 +373,13 @@ def _build_section_mesh_2d_impl(section: MotorSection,
             gmsh.option.setNumber("Mesh.MeshSizeMax", h_far)
             gmsh.option.setNumber("Mesh.Algorithm", 6)
 
+            if ring:                                          # one element per piece of the ring, whatever the size field wants there
+                r_ring = section.mid_r_mm * math.cos(a_sec / (2.0 * ring))
+                for (_d, c) in gmsh.model.getEntities(1):
+                    cm = gmsh.model.occ.getCenterOfMass(1, c)
+                    if abs(math.hypot(cm[0], cm[1]) - r_ring) < 1e-5 and abs(gmsh.model.occ.getMass(1, c) - 2.0 * section.mid_r_mm * math.sin(a_sec / (2.0 * ring))) < 1e-5:
+                        gmsh.model.mesh.setTransfiniteCurve(c, 2)
+
             # ---- rotational periodicity on the two radial cuts ------------
             n_per = 0
             if section.n_sectors > 1:
@@ -368,7 +391,7 @@ def _build_section_mesh_2d_impl(section: MotorSection,
             sect.meta = dict(h_gap=h_gap, h_solid=h_solid, h_far=h_far,
                              r_box_mm=r_box, n_periodic_curves=n_per,
                              n_sectors=int(section.n_sectors),
-                             sector_deg=float(section.sector_deg),
+                             sector_deg=float(section.sector_deg), ring=int(ring),
                              mesh_time_s=time.perf_counter() - t0)
         finally:
             try:

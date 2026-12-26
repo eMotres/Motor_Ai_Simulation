@@ -15,7 +15,6 @@ import MoreVertIcon from '@mui/icons-material/MoreVert';
 import SchemaOutlinedIcon from '@mui/icons-material/SchemaOutlined';
 import HelpTip from '../../../components/common/HelpTip';
 import { isDiagramFile, MAX_DIAGRAM_BYTES } from '../../../components/diagram/projectDiagram';
-import { parseAppLink } from '../../../lib/appLink';
 import { developmentApi, downloadProjectDocument, downloadProjectDocumentsZip, readProjectJsonDocument } from '../api';
 import type { DocumentFolder, DocumentRelease, ProjectDocument } from '../types';
 import { groupByRevision, isReleaseGroupOpen, orderByRelease } from '../documentRevisions';
@@ -36,9 +35,11 @@ interface Props {
   t: (key: string, opts?: Record<string, unknown>) => any;
   /** the project's cover changed (new cache key, or null when removed): the page updates the header image */
   onCoverChange?: (version: string | null) => void;
+  /** the file name an opened link names for this project; given once */
+  takeLinkItem?: (projectId: string) => string | undefined;
 }
 
-export default function ProjectDocuments({ projectId, language, t, onCoverChange }: Props) {
+export default function ProjectDocuments({ projectId, language, t, onCoverChange, takeLinkItem }: Props) {
   const [docs, setDocs] = useState<ProjectDocument[]>([]);
   const [canEdit, setCanEdit] = useState(false);
   // the INTERNAL switch is MOTRES staff's: a customer-side owner uploads and archives, but never sees or ticks it
@@ -90,15 +91,11 @@ export default function ProjectDocuments({ projectId, language, t, onCoverChange
   }, [projectId, showArchived]);
   useEffect(() => { setDocs([]); setError(''); setLoaded(false); void load(); }, [load]);
   useEffect(() => { setToggled({}); setDiagram(null); }, [projectId]);
-  // /projects/<id>/documents?item=<file name> opens that diagram: the name stays when a new edition gets a new id
-  const linkedDiagram = useRef('');
+  // /projects/<id>/documents?item=<file name> opens that diagram, once: the name stays when a new edition gets a new id
   useEffect(() => {
-    if (!loaded || linkedDiagram.current === projectId) return;
-    linkedDiagram.current = projectId;
-    const link = parseAppLink(window.location.pathname, window.location.search);
-    if (link?.kind !== 'project' || link.id !== projectId || link.view !== 'documents' || !link.item || !isDiagramFile(link.item)) return;
-    setDiagram(docs.find((d) => d.name === link.item && !d.archived) ?? null);
-  }, [loaded, docs, projectId]);
+    const item = loaded ? takeLinkItem?.(projectId) : undefined;
+    if (item && isDiagramFile(item)) setDiagram(docs.find((d) => d.name === item && !d.archived) ?? null);
+  }, [loaded, docs, projectId, takeLinkItem]);
 
   // every file is its own row with bytes sent and a progress bar; two at a time, the rest wait as "queued" (owner 2026-11-26)
   const uploadOptions = useRef({ folder: undefined as DocumentFolder | undefined, priceRestricted: false });

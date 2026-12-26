@@ -9,8 +9,8 @@ import datetime
 import re
 from typing import Any, Iterable, Optional
 
-from motor_ai_sim import assistant_ops as ops
-from motor_ai_sim.production import access, assistant_store, board_sets, categories, models, order as O, order_bom, store
+from motor_ai_sim import assistant_day, assistant_ops as ops
+from motor_ai_sim.production import access, assistant_store, assistant_words, board_sets, categories, models, order as O, order_bom, store
 
 LISTS = ("", "tooling")
 MAX_CHOICES = 40
@@ -19,6 +19,8 @@ YES = {"yes", "true", "1", "all", "everything"}
 BY_ID = "id:"
 #: answered by ``development.assistant_projects``
 PROJECT = ("project.fields", "project.motor", "project.document", "message.prepare")
+#: answered by ``assistant_mine``: they need no open project and no open production
+PERSONAL = ("list.state", "project.new", "company.card", "person.card", "ticket.state", "my.settings")
 PROJECT_FILES, PRODUCTION_FILES = ("project.document",), ("document.fill", "document.archive")
 
 
@@ -93,6 +95,7 @@ def prompt(request: Any, place: Any, project: Any = None) -> str:
     """The block of the system prompt with the operations open to this person here (``project``: the open project page); "" when it cannot be decided."""
     try:
         user, production = _member(request, place)
+        from motor_ai_sim import assistant_mine
         from motor_ai_sim.development import assistant_projects
         from motor_ai_sim.production import assistant_boards, assistant_fields, assistant_open
         if production is not None:
@@ -107,7 +110,7 @@ def prompt(request: Any, place: Any, project: Any = None) -> str:
         fill = [name for name, right in assistant_fields.RIGHTS.items() if may(right)]
         project_open, more = assistant_projects.open_here(user, project)
         skip = PROJECT_FILES if production is not None else PRODUCTION_FILES if project_open else ()   # "the drawing" is a file of the open page
-        fill = [name for name in [*fill, *more] if name not in skip]
+        fill = [name for name in [*fill, *more] if name not in skip] + assistant_mine.open_to(user)
         places = assistant_open.open_to(user, here, project) if here or not (isinstance(place, dict) and place.get("die")) else []
         if not (order or read or edit or fill or places or production is not None):
             return ""
@@ -119,17 +122,26 @@ def prompt(request: Any, place: Any, project: Any = None) -> str:
 
 def answer(request: Any, place: Any, name: Any, given: Any, sid: str, project: Any = None) -> dict:
     """The card for one named operation (``project``: the open project page).  Every refusal is a card too: the person always reads why."""
+    return assistant_words.on(_answer(request, place, name, given, sid, project))
+
+
+def _answer(request: Any, place: Any, name: Any, given: Any, sid: str, project: Any) -> dict:
     op = ops.working(name)
     given = {k: str(v)[:ops.most(k)] for k, v in given.items() if op and k in op.inputs and v not in (None, "")} if isinstance(given, dict) else {}
     production = None
+    assistant_day.hear(request)
+    assistant_words.begin(given)
     try:
         if op is not None and op.name == "page.open":
             from motor_ai_sim.production import assistant_open
             return {"name": op.name, **assistant_open.answer(request, place, project, given)}
         does = _answers().get(op.name) if op else None
-        if does is None and (op is None or op.name not in PROJECT):
+        if does is None and (op is None or op.name not in PROJECT + PERSONAL):
             raise Refused("unknown_operation")
         user, production = _member(request, place)
+        if op.name in PERSONAL:
+            from motor_ai_sim import assistant_mine
+            return {"name": op.name, **assistant_mine.answer(request, user, op.name, given, sid, production, project)}
         if does is None:
             from motor_ai_sim.development import assistant_projects
             return {"name": op.name, **assistant_projects.answer(request, project, op.name, given, sid, production)}
@@ -226,7 +238,7 @@ def _day(said: str) -> str:
     """The day the person said, as YYYY-MM-DD: a date, a date without its year (the last one that was), today, yesterday, a weekday (the last one).  "" for nothing said.
     The model does not know what day it is, so it passes the word on.  A day to come is refused; one day ahead is somebody's today."""
     said = said.strip().lower()
-    today = datetime.datetime.now(datetime.timezone.utc).date()
+    today = assistant_day.today()
     if not said:
         return ""
     if said in ("today", "yesterday"):
@@ -535,9 +547,9 @@ def _open(request: Any, user: dict, production: Optional[dict], given: dict, sid
 
 
 def _answers() -> dict:
-    from motor_ai_sim.production import assistant_boards, assistant_edit, assistant_fields, assistant_purchase, assistant_reads, assistant_receipts
+    from motor_ai_sim.production import assistant_boards, assistant_edit, assistant_fields, assistant_life, assistant_purchase, assistant_reads, assistant_receipts
     return {"order_draft.create": _draft, "order_draft.edit": assistant_edit.edit, "orders.open": _open, "bom.not_ordered": assistant_reads.not_ordered,
             "bom.gaps": assistant_reads.gaps, "bom.awaited": assistant_reads.awaited, "bom.missing": assistant_reads.missing, "board.record": assistant_boards.record, "board.check": assistant_boards.check, "order.shop_number": assistant_boards.shop_number,
             "order.receive": assistant_receipts.receive, "schedule.fill": assistant_fields.schedule, "checklist.set": assistant_fields.checklist_set,
             "part.fill": assistant_fields.part_fill, "part.purchase": assistant_fields.purchase, "production.motors": assistant_fields.motors,
-            "document.fill": assistant_fields.document_fill, "document.archive": assistant_fields.document_archive, **assistant_purchase.ANSWERS}
+            "document.fill": assistant_fields.document_fill, "document.archive": assistant_fields.document_archive, **assistant_purchase.ANSWERS, **assistant_life.ANSWERS}

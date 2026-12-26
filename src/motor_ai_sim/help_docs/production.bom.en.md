@@ -45,7 +45,7 @@ Use the **Tooling** tab for tooling and fixtures. Its quantities are total quant
 <!-- editor -->
 **Ask the assistant to fill in a part of the BOM.** "The material of the shaft is 42CrMo4", "two bolts per motor", "coating of the cover: black anodised", "we build 12 motors". It fills in name, material, specification, coating, thickness, category, the quantity per motor and the number of motors of the production. Drawings and deleting stay on the page.
 
-**Ask the assistant to add a part.** "Add a washer M4, material A2, eight per motor" or "add an assembly fixture to the tooling". A part with the same name is not added a second time. The card shows the fields; **Save** adds the part and its line in the list.
+**Ask the assistant to add a part.** "Add a washer M4, material A2, eight per motor" or "add an assembly fixture to the tooling". A part with the same name is not added a second time. The card shows the fields; **Save** adds the part and its line in the list. When you do not say whether the part is made, purchased or consumable, it is taken from the category or the name, for example a washer or a bearing is purchased; if the name does not tell, the card asks.
 <!-- /editor -->
 <!-- /scope:full -->
 

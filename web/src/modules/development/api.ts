@@ -1,5 +1,6 @@
 import { xhrPost, type XhrUploadOptions } from '../../lib/uploadXhr';
 import { serverErrorText } from '../../lib/uploadQueue';
+import { personDay } from '../../lib/personDay';
 import type { AssistantMade, OperationInput } from '../../lib/supportFlow';
 import type { CatalogController } from './controllerCatalog';
 import { parseActivity } from './stageBarModel';
@@ -20,9 +21,9 @@ export class DevelopmentApiError extends Error {
   body: unknown;
   constructor(status: number, message: string, body: unknown) { super(message); this.status = status; this.body = body; }
 }
-async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+async function call<T>(method: string, path: string, body?: unknown, more?: Record<string, string>): Promise<T> {
   const isForm = typeof FormData !== 'undefined' && body instanceof FormData;
-  const r = await fetch(`${API}${path}`, { method, headers: body === undefined || isForm ? undefined : { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : isForm ? (body as FormData) : JSON.stringify(body) });
+  const r = await fetch(`${API}${path}`, { method, headers: body === undefined || isForm ? undefined : { 'Content-Type': 'application/json', ...more }, body: body === undefined ? undefined : isForm ? (body as FormData) : JSON.stringify(body) });
   const data = await r.json().catch(() => null);
   if (!r.ok) {
     const detail = data?.detail;
@@ -74,9 +75,13 @@ export const developmentApi = {
   create: (v: { id?: string; title?: string; customer_org: string; owner_engineer?: string }) => call<ProjectSummary>('POST', '/api/projects', v),
   get: (id: string) => call<ProjectSummary>('GET', p(id)),
   /** the cards of the assistant (owner 2026-12-25): choose, write what it showed, close it */
-  assistantPrepare: (id: string, body: { name: string; input: OperationInput; sid: string }) => call<{ operation: unknown }>('POST', `${p(id)}/assistant/prepare`, body).then((r) => r.operation),
+  assistantPrepare: (id: string, body: { name: string; input: OperationInput; sid: string }) => call<{ operation: unknown }>('POST', `${p(id)}/assistant/prepare`, body, personDay()).then((r) => r.operation),
   assistantConfirm: (id: string, card: string) => call<AssistantMade>('POST', `${p(id)}/assistant/cards/${enc(card)}/confirm`),
   assistantDismiss: (id: string, card: string) => call<{ ok: boolean }>('POST', `${p(id)}/assistant/cards/${enc(card)}/dismiss`),
+  /** ... of the cards that belong to no project and no production: the person's settings, the lists, the directory, a new project */
+  assistantPrepareOwn: (body: { name: string; input: OperationInput; sid: string }) => call<{ operation: unknown }>('POST', '/api/assistant/prepare', body, personDay()).then((r) => r.operation),
+  assistantConfirmOwn: (card: string) => call<AssistantMade>('POST', `/api/assistant/cards/${enc(card)}/confirm`),
+  assistantDismissOwn: (card: string) => call<{ ok: boolean }>('POST', `/api/assistant/cards/${enc(card)}/dismiss`),
   update: (id: string, v: Partial<Pick<ProjectSummary, 'title' | 'customer_org' | 'owner_engineer' | 'status' | 'notes' | 'parent_project'>>) => call<ProjectSummary>('PATCH', p(id), v),
   spec: (id: string) => call<SpecState>('GET', `${p(id)}/spec`),
   migrationPreview: (id: string) => call<{ preview: { draft: Record<string, unknown>; source_sha256: string; source_revision: number; requires_acknowledgement: boolean; issues: Array<{ code: string; message?: string }> }; revision: number }>('POST', `${p(id)}/spec/migration/preview`, {}),

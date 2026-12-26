@@ -11,7 +11,7 @@ import re
 from pathlib import Path
 from typing import Any, Optional
 
-from motor_ai_sim import assistant_ops as ops
+from motor_ai_sim import assistant_day, assistant_ops as ops
 from motor_ai_sim.production import access, assistant_orders as AO, assistant_store, board_sets as B, categories, models, order as O, order_flow as F, store
 from motor_ai_sim.production.assistant_orders import BY_ID, Choose, Refused
 
@@ -206,7 +206,7 @@ def shop_number(request: Any, user: dict, production: Optional[dict], given: dic
     if len(number) > F.MAX_SHOP_NUMBER:
         raise Refused("shop_number_long", value=str(F.MAX_SHOP_NUMBER))
     was = F.shop_note(order)
-    new = {"number": number, "on": day or (was["on"] if was and was["number"] == number else F._today())}
+    new = {"number": number, "on": day or (was["on"] if was and was["number"] == number else assistant_day.today().isoformat())}
     if new == was:
         raise Refused("shop_number_same", value=number, words=[str(order["number"])])
     die, config = production["die"], production["config"]

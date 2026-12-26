@@ -21,3 +21,5 @@ Warnings:
 - A deleted account cannot be brought back; disable it when you are not sure.
 
 Usual order for a new customer: approve the sign-up, check the NDA, open the motors, then add the person to the project.
+
+**Ask the assistant** to fill in a company or person of the directory, or the state of a ticket; **Save** writes it.

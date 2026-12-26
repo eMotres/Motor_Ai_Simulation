@@ -1,5 +1,6 @@
 // Production module — fetch wrappers for /api/production/* and /api/admin/production/*
 // (docs/PRODUCTION_MODULE_DESIGN.md section 5). The session token is added by the global fetch interceptor.
+import { personDay } from '../../lib/personDay';
 import type { AssistantMade, OperationInput } from '../../lib/supportFlow';
 import { xhrPost, type XhrUploadOptions } from '../../lib/uploadXhr';
 import { errorInfo, productionDocumentsZipPath, supersededPrompt, productionProcessDocumentFilename, productionProcessDocumentPath, productionZipFilename, safeFileName, unwrapList } from './helpers';
@@ -33,11 +34,11 @@ const base = (die: string, config: string) => `/api/production/${enc(die)}/${enc
 const lq = (list?: 'tooling') => (list ? `?list=${list}` : '');
 const adminBase = (die: string, config: string) => `/api/admin/production/${enc(die)}/${enc(config)}`;
 
-async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+async function call<T>(method: string, path: string, body?: unknown, more?: Record<string, string>): Promise<T> {
   const isForm = typeof FormData !== 'undefined' && body instanceof FormData;
   const r = await fetch(`${API}${path}`, {
     method,
-    headers: body === undefined || isForm ? undefined : { 'Content-Type': 'application/json' },
+    headers: body === undefined || isForm ? undefined : { 'Content-Type': 'application/json', ...more },
     body: body === undefined ? undefined : isForm ? (body as FormData) : JSON.stringify(body),
   });
   const j = await r.json().catch(() => null);
@@ -335,7 +336,7 @@ export const productionApi = {
     call<InvoiceProposal>('POST', `${base(die, config)}/invoices/${enc(docId)}/read${lq(list)}`),
   /** the cards of the assistant (owner 2026-12-25): choose, create the draft it showed, close it */
   assistantPrepare: (die: string, config: string, body: { name: string; input: OperationInput; sid: string }) =>
-    call<{ operation: unknown }>('POST', `${base(die, config)}/assistant/prepare`, body).then((r) => r.operation),
+    call<{ operation: unknown }>('POST', `${base(die, config)}/assistant/prepare`, body, personDay()).then((r) => r.operation),
   assistantConfirm: (die: string, config: string, card: string, boards?: Record<string, BoardAnswer>) =>
     call<AssistantMade>('POST', `${base(die, config)}/assistant/cards/${enc(card)}/confirm`, boards && { boards }),
   assistantDismiss: (die: string, config: string, card: string) => call<{ ok: boolean }>('POST', `${base(die, config)}/assistant/cards/${enc(card)}/dismiss`),

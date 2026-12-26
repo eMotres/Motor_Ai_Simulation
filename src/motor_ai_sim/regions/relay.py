@@ -267,7 +267,7 @@ def execute_llm(payload: Dict[str, Any]) -> Dict[str, Any]:
         size = _llm_size(system, messages)
     else:
         text = p.get("text")
-        if not isinstance(text, str) or p.get("src") not in ("en", "zh") or p.get("tgt") not in ("en", "zh"):
+        if not isinstance(text, str) or p.get("src") not in ("en", "zh", "other") or p.get("tgt") not in ("en", "zh"):
             return _refuse("bad_request")
         size = len(text)
     if size > MAX_LLM_CHARS:

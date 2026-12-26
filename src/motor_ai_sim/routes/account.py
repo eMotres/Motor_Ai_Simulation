@@ -78,6 +78,13 @@ def _prefs_load() -> dict:
     return _load_dict(_prefs_path())
 
 
+def save_locale(who: str, loc: str) -> None:
+    with _PREF_LOCK:
+        d = _prefs_load()
+        d.setdefault(who, {})["locale"] = loc
+        _save_dict(_prefs_path(), d)
+
+
 @router.get("/api/me/preferences")
 def get_preferences(authorization: Optional[str] = Header(default=None)):
     from motor_ai_sim.routes.panel_settings import _who
@@ -99,10 +106,7 @@ def put_preferences(body: dict = Body(...),
                        f"locale must be one of {', '.join(SUPPORTED_LOCALES)}",
                        {"locale": str(loc), "supported": ", ".join(SUPPORTED_LOCALES)})
     who = _who(authorization)
-    with _PREF_LOCK:
-        d = _prefs_load()
-        d.setdefault(who, {})["locale"] = loc
-        _save_dict(_prefs_path(), d)
+    save_locale(who, loc)
     return {"user": who, "locale": loc}
 
 

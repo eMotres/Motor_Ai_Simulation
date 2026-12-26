@@ -117,6 +117,11 @@ def _material(part: dict) -> str:
     return " ".join([_both(part.get("material_i18n")), str(part.get("material") or "")])
 
 
+def named_machined(name: str) -> bool:
+    """A name of a part that is machined (shaft, housing, cover ...)."""
+    return bool(_MACHINED_NAME.search(name or ""))
+
+
 def proposal(part: dict) -> tuple[str, Optional[str]]:
     """``(category id, reason)`` suggested for a part; ``("other", None)`` when no rule recognises it, ``("other", "ambiguous: ...")`` when two
     rules fit.  A part of kind assembly gets no proposal; a part named a circuit board is a board, whatever else its name says.  Reads the name and the

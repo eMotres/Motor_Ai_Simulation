@@ -25,6 +25,8 @@ export interface Handoff { token: string; status: 'agreement_required' | 'sign_u
 /** The card of an operation the assistant named (owner 2026-12-25): built by the server from its own data, never by the model, and never sent back to it. */
 export interface TwoNames { en: string; zh: string }
 export interface OperationInput { [key: string]: string }
+/** texts the server translated into English, and the request they came from: a corrected one prepares the card again */
+export type OperationTranslated = { input: OperationInput; texts: Array<{ key: string; said: string; en: string }> };
 export interface OperationLine {
   part_id: string; name: TwoNames; category: TwoNames; per_motor: number; per_order: boolean; spares: number; qty: number; edited: boolean; drawing: boolean; service: boolean;
   stock: number; received: number; shop_qty?: number; shop_orders?: string[]; marked_on?: string;
@@ -38,20 +40,23 @@ export interface OperationRow {
 }
 export interface OperationGroup { reason: string; list: string; number?: string; order_id?: string; supplier?: string; rows: OperationRow[] }
 export interface OperationLeft { reason: string; name?: TwoNames; word?: string; number?: string; list?: string }
-export interface OperationOption { label?: TwoNames; note?: string; count?: number; all?: number; die?: string; config?: string; project_id?: string; input: OperationInput }
+export interface OperationOption { label?: TwoNames; note?: string; /** what kind of thing it is, or `new`: none of those listed, a new one */ word?: 'project' | 'production' | 'new'; count?: number; all?: number; die?: string; config?: string; project_id?: string; input: OperationInput }
 /** A file that is not in the proposed set of a board: `add` = the same operation with this file in it. */
 export interface OperationFileOut { file_id?: string; name: string; role?: string | null; reason: string; add?: OperationInput | null }
 /** What a card has written: an order (made, changed or numbered), or the file set of a board. */
 export type OperationField = { of: TwoNames | null; field: TwoNames; was: TwoNames; now: TwoNames };
-export type AssistantMade = { order_id: string; number: string } | { part_id: string; revision: string } | { tab: OperationTab; item: string };
+export type AssistantMade = { order_id: string; number: string } | { part_id: string; revision: string } | { tab: OperationTab; item: string }
+  /** of a card without a project or production: where its result stands, or the language the page takes over */
+  | { tab: OwnTab; project_id?: string; die?: string; config?: string; item?: string; locale?: string };
 /** The tab a card of fields belongs to: of a production, or of a project ('' = the project itself); the stock is one for all productions. */
-export type OperationTab = 'timeline' | 'checklist' | 'bom' | 'documents' | 'motors' | 'orders' | 'stock' | '';
+export type OperationTab = 'timeline' | 'checklist' | 'bom' | 'documents' | 'motors' | 'orders' | 'stock' | 'discussion' | 'tests' | '';
+export type OwnTab = 'list' | 'new_project' | 'directory' | 'tickets' | 'mine';
 /** A position of a goods receipt: ordered, received before, coming in now. */
 export interface OperationCame { part_id: string; name: TwoNames; qty: number; came: number; now: number }
 export interface OperationShopOrder { number: string; on: string }
 export interface OperationOpen { die: string; config: string; title: TwoNames; action: string; order: { id: string; number: string; status: string } | null }
-/** A card belongs to a production (`die` + `config`) or to a project (`project_id`). */
-export type Operation = { name: string; die?: string; config?: string; project_id?: string } & (
+/** A card belongs to a production (`die` + `config`), to a project (`project_id`) or to neither (`own`: the person's settings, the lists, the directory). */
+export type Operation = { name: string; die?: string; config?: string; project_id?: string; own?: boolean } & (
   | { kind: 'draft'; id: string; die: string; config: string; title: TwoNames; list: string; motors: number; motors_from: string;
       supplier: { id: string | null; name: string; why: string; asked?: string }; lines: OperationLine[]; left_out: OperationLeft[]; stock_read: boolean; expires_at: number;
       /** the circuit boards a person has to answer for before the draft is made */ boards?: BoardQuestion[] }
@@ -68,9 +73,9 @@ export type Operation = { name: string; die?: string; config?: string; project_i
   | { kind: 'shop_number'; id: string; die: string; config: string; title: TwoNames; order: { id: string; number: string; status: string }; supplier: string;
       shop: OperationShopOrder; was: OperationShopOrder | null; expires_at: number }
   | { kind: 'receipt'; id: string; die: string; config: string; title: TwoNames; order: { id: string; number: string; status: string }; supplier: string; on: string; note: string;
-      lines: OperationCame[]; /** positions of the order that still wait after this receipt */ open: number; left_out: OperationLeft[]; expires_at: number }
-  | { kind: 'fields'; id: string; title: TwoNames; tab: OperationTab; /** each value: what it is of, what stands there, what comes */ rows: OperationField[];
-      left_out: OperationLeft[]; expires_at: number }
+      lines: OperationCame[]; /** positions of the order that still wait after this receipt */ open: number; left_out: OperationLeft[]; translated?: OperationTranslated; expires_at: number }
+  | { kind: 'fields'; id: string; title: TwoNames; tab: OperationTab | OwnTab; /** each value: what it is of, what stands there, what comes */ rows: OperationField[];
+      left_out: OperationLeft[]; translated?: OperationTranslated; expires_at: number }
   /** the text of a message: the person puts it into the page and sends it there */
   | { kind: 'message'; title: TwoNames; tab: 'messages' | 'discussion'; text: string }
   /** a place of the application the person opens and presses there himself (lib/assistantPages.ts) */
@@ -150,7 +155,7 @@ export function normalizeOperation(x: unknown): Operation | null {
   const list = OPERATION_LISTS[o.kind];
   if (list && !Array.isArray(o[list])) return null;
   if (o.kind === 'refused' ? typeof o.reason !== 'string' : IN_PRODUCTION.includes(o.kind) && (typeof o.die !== 'string' || typeof o.config !== 'string')) return null;
-  if (IN_PRODUCTION_OR_PROJECT.includes(o.kind) && typeof o.project_id !== 'string' && (typeof o.die !== 'string' || typeof o.config !== 'string')) return null;
+  if (IN_PRODUCTION_OR_PROJECT.includes(o.kind) && !(o.kind === 'fields' && o.own === true) && typeof o.project_id !== 'string' && (typeof o.die !== 'string' || typeof o.config !== 'string')) return null;
   if (o.kind === 'message' && typeof o.text !== 'string') return null;
   if (o.kind === 'page' && (typeof o.page !== 'string' || typeof o.where !== 'string' || typeof o.view !== 'string')) return null;
   if (WRITTEN_BY_PRESS.includes(o.kind) && typeof o.id !== 'string') return null;

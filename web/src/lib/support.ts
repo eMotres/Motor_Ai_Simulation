@@ -7,6 +7,7 @@
 // answers, asks for what is missing and proposes a TICKET DRAFT that the user
 // confirms.  The pure rules (what a reply means, the draft's life) live in
 // ./supportFlow so they can be tested alone.
+import { personDay } from './personDay';
 import { errorMessageOf } from './supportContext';
 import {
   chatReplyFrom, forServer, fromHistory, type ChatMsg, type ChatReply, type SpecCard, type TicketPayload, type TicketType,
@@ -69,7 +70,7 @@ export interface AskPlace { projectId?: string; projectHelpId?: string; fill?: b
  *  `context` is the sanitised session snapshot the model reads as hidden text. */
 export async function askAssistant(messages: ChatMsg[], context?: Record<string, unknown>, lang?: string, place?: AskPlace): Promise<ChatReply> {
   const r = await fetch(`${API}/api/support/chat`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    method: 'POST', headers: { 'Content-Type': 'application/json', ...personDay() },
     body: JSON.stringify({
       messages: forServer(messages), ...(context ? { context } : {}), ...(lang ? { lang } : {}), ...(conversationId() ? { sid: conversationId() } : {}),
       ...(place?.projectId ? { place: { project_id: place.projectId, view: 'specification' }, fill: place.fill !== false }

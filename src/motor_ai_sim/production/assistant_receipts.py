@@ -8,8 +8,8 @@ import json
 import re
 from typing import Any, Optional
 
-from motor_ai_sim import assistant_ops as ops
-from motor_ai_sim.production import access, assistant_orders as AO, assistant_store, order as O, order_flow as F
+from motor_ai_sim import assistant_day, assistant_ops as ops
+from motor_ai_sim.production import access, assistant_orders as AO, assistant_store, assistant_words, order as O, order_flow as F
 from motor_ai_sim.production.assistant_orders import BY_ID, Choose, Refused
 from motor_ai_sim.production.assistant_reads import _count, _on_the_way
 
@@ -101,7 +101,7 @@ def _several(names: dict, given: dict, words: list, i: int, hits: list[str]) -> 
 
 
 def receive(request: Any, user: dict, production: Optional[dict], given: dict, sid: str) -> dict:
-    words, day = _words(given), AO._day(given.get("on", "")) or F._today()
+    words, day = _words(given), AO._day(given.get("on", "")) or assistant_day.today().isoformat()
     production, bom, order, came = _which(request, user, production, given, words)
     names, picked, left = {ln["part_id"]: ln["name"] for ln in order["lines"]}, {}, []
     for i, (word, n) in enumerate(words):
@@ -121,7 +121,7 @@ def receive(request: Any, user: dict, production: Optional[dict], given: dict, s
         raise Refused("before_order", value=str(order["placed_on"]))
     lines = [{"part_id": pid, "name": names[pid], "qty": _count(came[pid][0]), "came": _count(came[pid][1]), "now": _count(picked[pid] or came[pid][0] - came[pid][1])}
              for pid in names if pid in picked]
-    body = {"order_id": order["id"], "lines": [[ln["part_id"], ln["came"], ln["now"]] for ln in lines], "on": day, "note": " ".join(given.get("note", "").split())[:300]}
+    body = {"order_id": order["id"], "lines": [[ln["part_id"], ln["came"], ln["now"]] for ln in lines], "on": day, "note": assistant_words.english("note", " ".join(given.get("note", "").split())[:300])[:300]}
     die, config = production["die"], production["config"]
     card = assistant_store.add(die, config, op="order.receive", by=str(user.get("email") or ""), sid=sid, digest=hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest(), body=body)
     return {"kind": "receipt", "id": card["id"], **AO._at(production), "title": AO._title(production), "order": {k: order.get(k) for k in ("id", "number", "status")},

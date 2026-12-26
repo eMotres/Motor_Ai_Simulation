@@ -120,36 +120,31 @@ OPERATIONS: tuple[Operation, ...] = (
               _lines("PATCH ~/shop-orders/{order_id}")),
     Operation("stock.correct", FILL, WORKS, ORDERS_RIGHT, "a correction of the stock: number of pieces and location", ("item", "count", "change", "location", "reason"),
               _lines("POST /api/stock/corrections")),
-    # ── planned: filled by the assistant, written after the person's press ──────────────────────────────────────────────────────────────────────────────
-    Operation("production.fill", FILL, PLANNED, PAGE_RIGHT, "schedule baseline, assembly steps and settings of a production", routes=_lines("""
-              POST ~/schedule/baseline
-              PUT ~/process
-              PUT ~/assembly_process
-              POST ~/assembly_process/template
-              POST ~/assembly/default
-              PUT ~/spec_config
-              PUT ~/motor_test_sheet/settings
-              POST ~/revisions/preview
-              POST ~/translate/confirm
-              POST ~/translate/retry
-              POST ~/request_access""")),
-    Operation("production.documents", FILL, PLANNED, PAGE_RIGHT, "new documents of a production, invoices read into a proposal", routes=_lines("""
-              POST ~/documents
-              POST ~/documents/archive-replaced
-              POST ~/invoices/{doc_id}/assist
-              POST ~/invoices/{doc_id}/read""")),
-    Operation("production.discussion", FILL, PLANNED, PAGE_RIGHT, "state of discussions and change proposals of a production", routes=_lines("""
-              PATCH ~/threads/{thread_id}
-              PUT ~/threads/{thread_id}/messages/{message_id}/state
-              POST ~/threads/{thread_id}/read
-              POST ~/proposals""")),
-    Operation("offers.fill", FILL, PLANNED, "the supplier's own offers, or the orders right", "supplier offers", routes=_lines("""
-              PUT ~/offers/mine/{part_id}
-              POST ~/offers/mine/{part_id}/file
-              POST ~/offers/{offer_id}/copy-to-costs
-              POST ~/offers/orders/{order_id}/quotation""")),
-    Operation("project.fill", FILL, PLANNED, PAGE_RIGHT, "a project: new projects, specification answers, motors, new documents", routes=_lines("""
+    Operation("remark.state", FILL, WORKS, "editors of the production; the author of a remark may open it again", "the state of a remark in the discussion of a production: open, fixed, answered",
+              ("number", "state", "revision"), _lines("PUT ~/threads/{thread_id}/messages/{message_id}/state")),
+    Operation("test.add", FILL, WORKS, "owner, engineers and producers of the production", "the measured values of a test of the motor",
+              ("on", "title", "instrument", "note", "resistance", "temperature", "inductance", "frequency", "insulation", "hipot", "surge", "weight", "dimensions", "cogging"),
+              _lines("POST /api/motor-tests/{die}/{config}/tests")),
+    # these belong to no open project and no open production (``assistant_mine``)
+    Operation("list.state", FILL, WORKS, "staff", "Active, Parked or Archived: where a project or a production stands in the lists", ("name", "state", "reason"),
+              _lines("PUT /api/display-state")),
+    Operation("project.new", FILL, WORKS, "staff", "a new project, without a specification yet", ("title", "type", "part_of", "customer"), _lines("""
               POST /api/projects
+              POST /api/admin/projects""")),
+    Operation("company.card", FILL, WORKS, "administrators", "a company of the Directory, no bank data",
+              ("company", "new", "local_name", "country", "address", "phone", "website", "reg_no", "vat_no", "roles", "notes"), _lines("""
+              POST /api/admin/directory/companies
+              PATCH /api/admin/directory/companies/{company_id}""")),
+    Operation("person.card", FILL, WORKS, "administrators", "a person of the Directory: a contact, no account", ("person", "new", "emails", "phone", "notes"), _lines("""
+              POST /api/admin/directory/people
+              PATCH /api/admin/directory/people/{person_id}""")),
+    Operation("ticket.state", FILL, WORKS, "administrators", "the state of a support ticket", ("ticket", "state"), _lines("POST /api/admin/tickets/status")),
+    Operation("my.settings", FILL, WORKS, "the person", "the person's own name, language and daily e-mail summary", ("name", "language", "digest", "which"), _lines("""
+              PATCH /api/me/name
+              PUT /api/me/preferences
+              PUT /api/digest/mine""")),
+    # ── planned: filled by the assistant, written after the person's press ──────────────────────────────────────────────────────────────────────────────
+    Operation("specification.fill", FILL, PLANNED, "the owner of the project and administrators", "the answers of a project's specification", routes=_lines("""
               PUT /api/projects/{project_id}/spec
               PUT /api/projects/{project_id}/type-spec
               PUT /api/projects/{project_id}/controller-spec
@@ -159,80 +154,7 @@ OPERATIONS: tuple[Operation, ...] = (
               POST /api/projects/{project_id}/spec/migration/apply
               POST /api/projects/{project_id}/spec/proposals/{proposal_id}/apply
               POST /api/projects/{project_id}/spec/proposals/{proposal_id}/dismiss
-              POST /api/projects/{project_id}/spec/proposals/{proposal_id}/undo
-              POST /api/projects/{project_id}/thread/{message_id}/resolve
-              PUT /api/projects/{project_id}/thread/moved
-              POST /api/projects/{project_id}/thread/read
-              POST /api/projects/{project_id}/documents
-              PUT /api/projects/{project_id}/cover
-              POST /api/projects/{project_id}/motors
-              PATCH /api/projects/{project_id}/motors/report_reviewed
-              POST /api/projects/{project_id}/productions/link
-              POST /api/projects/{project_id}/order-requests
-              PATCH /api/projects/{project_id}/order-requests/{request_id}
-              PUT /api/projects/{project_id}/certification
-              POST /api/projects/{project_id}/certification/files
-              PUT /api/certification/standards
-              POST /api/projects/{project_id}/contract/files
-              PATCH /api/projects/{project_id}/contract/files/{file_id}
-              POST /api/projects/{project_id}/model3d
-              PATCH /api/projects/{project_id}/model3d/{model_id}
-              POST /api/admin/projects
-              PUT /api/admin/projects/{project_id}/timeline
-              POST /api/admin/projects/{project_id}/timeline/baseline
-              POST /api/admin/projects/{project_id}/timeline/seed
-              PUT /api/admin/projects/{project_id}/cost-estimate
-              POST /api/admin/projects/{project_id}/cost-estimate/snapshot
-              POST /api/admin/projects/{project_id}/cost-estimate/suggest
-              POST /api/admin/projects/{project_id}/cost-estimate/suggestions""")),
-    Operation("directory.fill", FILL, PLANNED, "administrators", "company and people cards of the Directory", routes=_lines("""
-              POST /api/admin/directory/companies
-              PATCH /api/admin/directory/companies/{company_id}
-              POST /api/admin/directory/companies/{company_id}/documents
-              PATCH /api/admin/directory/companies/{company_id}/documents/{doc_id}
-              POST /api/admin/directory/people
-              PATCH /api/admin/directory/people/{person_id}
-              POST /api/admin/directory/affiliations""")),
-    Operation("motor_tests.fill", FILL, PLANNED, PAGE_RIGHT, "records of motor tests", routes=_lines("""
-              POST /api/motor-tests/{die}/{config}/tests
-              PUT /api/motor-tests/{die}/{config}/tests/{test_id}
-              PATCH /api/motor-tests/{die}/{config}/settings""")),
-    Operation("my.fill", FILL, PLANNED, "the person's own settings and saved work", "own name, notices, saved views, designs and presets", routes=_lines("""
-              PATCH /api/me/name
-              PUT /api/me/last_motor
-              PUT /api/me/preferences
-              PUT /api/me/comm-prefs
-              PUT /api/digest/mine
-              PUT /api/digest/settings/production/{die}/{config}
-              PUT /api/digest/settings/project/{project_id}
-              POST /api/notices/{nid}/read
-              PUT /api/panel_settings/{panel}
-              POST /api/presets
-              POST /api/presets/from_applied
-              PATCH /api/presets/{preset_id}
-              POST /api/presets/{preset_id}/apply
-              POST /api/presets/{preset_id}/lock
-              POST /api/presets/{preset_id}/open
-              POST /api/presets/{preset_id}/settings
-              PUT /api/propellers/design/drafts/{name}
-              POST /api/gears/boxes
-              PUT /api/gears/boxes/{rid}
-              PUT /api/system/graphs/{name}
-              POST /api/sims/saved
-              PATCH /api/sims/saved/{sim_id}
-              POST /api/history/{key}/load
-              POST /api/design-agent/conversations
-              POST /api/design-agent/conversations/{cid}/messages
-              PATCH /api/agent_designs/{design_id}
-              POST /api/agent_designs/{design_id}/revert
-              PATCH /api/my_motors/{motor_id}
-              POST /api/my_motors/duplicate""")),
-    Operation("ticket.fill", FILL, PLANNED, PAGE_RIGHT, "support requests and their state", routes=_lines("""
-              POST /api/support/tickets
-              POST /api/admin/tickets/status
-              POST /api/admin/support
-              PATCH /api/admin/support/requests/{request_id}""")),
-    Operation("lists.fill", FILL, PLANNED, "staff", "Active / Parked state of projects and productions", routes=_lines("PUT /api/display-state")),
+              POST /api/projects/{project_id}/spec/proposals/{proposal_id}/undo""")),
     # ── the assistant opens the place, the person presses there ──────────────────────────────────────────────────────────────────
     Operation("page.open", SUBMIT_CONFIRM, WORKS, PAGE_RIGHT, "open the place where the person submits, confirms, publishes, uploads or deletes: the person presses there",
               inputs=("page", "project"), routes=assistant_pages.ROUTES),
@@ -247,26 +169,51 @@ SERVER = "servers, workers and the technical exchange between systems"
 SELF = "the assistant's own calls"
 IN_CHAT = "a button of the chat window itself: the person presses it there"
 NO_BUTTON = "no page has a button for it"
+PAGE_KEEPS = "kept by the page itself while the person works there: nothing to ask for"
 SUPPLIER = "only a supplier with a category limit does this on the page, and the assistant does nothing for that account"
 
 #: ``(route or prefix with * at the end, why)``: the first line that fits counts.
 CLOSED: tuple[tuple[str, str], ...] = tuple((r.replace("~", PRODUCTION, 1), why) for why, text in (
     (SELF, """/api/support/chat
+              /api/assistant/*
               ~/assistant/*
               /api/projects/{project_id}/assistant/*"""),
     (IN_CHAT, """/api/support/history
+              /api/support/tickets
+              ~/invoices/{doc_id}/assist
               /api/support/handoff/{token}/create
               /api/projects/{project_id}/spec/assistant/history
               ~/invoices/{proposal_id}/undo"""),
-    (NO_BUTTON, """~/proposals/{proposal_id}/accept
+    (PAGE_KEEPS, """/api/me/last_motor
+              /api/panel_settings/{panel}
+              /api/notices/{nid}/read
+              /api/projects/{project_id}/thread/read
+              ~/threads/{thread_id}/read
+              ~/revisions/preview
+              /api/presets/from_applied
+              /api/presets/{preset_id}/open
+              /api/presets/{preset_id}/settings"""),
+    (NO_BUTTON, """~/proposals
+              /api/admin/directory/affiliations
+              ~/proposals/{proposal_id}/accept
               ~/proposals/{proposal_id}/implement
               ~/proposals/{proposal_id}/reject
               /api/projects/{project_id}/thread/moved
+              /api/projects/{project_id}/motors/report_reviewed
+              /api/projects/{project_id}/order-requests/{request_id}
+              /api/admin/projects/{project_id}/timeline*
+              ~/assembly/default
+              ~/spec_config
+              ~/translate/*
               /api/motor-revisions/{lineage}/{rev}/agreed
               /api/presets/{preset_id}
+              /api/presets/{preset_id}/apply
+              /api/presets/{preset_id}/lock
               /api/admin/owner-report/send
               /api/admin/notice"""),
     (SUPPLIER, """~/offers/mine/{part_id}
+              ~/offers/mine/{part_id}/file
+              ~/offers/orders/{order_id}/quotation
               ~/offers/orders/{order_id}/submit
               ~/offers/orders/{order_id}/quotation/{import_id}/accept"""),
     (ACCOUNTS, """/api/auth/*
@@ -279,12 +226,14 @@ CLOSED: tuple[tuple[str, str], ...] = tuple((r.replace("~", PRODUCTION, 1), why)
               /api/admin/sessions/*
               /api/admin/users/*
               /api/comm-prefs/*
+              /api/me/comm-prefs
               /api/newsletter/*
               /api/digest/unsubscribe/*
               /api/verification/*
               /api/admin/verification/*
               /api/owner-queue/tokens*"""),
     (ACCESS, """~/members/*
+              ~/request_access
               ~/files/{file_id}/share
               /api/admin/production/*
               /api/admin/dies/*
@@ -347,7 +296,8 @@ CLOSED: tuple[tuple[str, str], ...] = tuple((r.replace("~", PRODUCTION, 1), why)
               /api/freecad/*
               /api/fusion/*
               /api/model3d/*"""),
-    (SERVER, """/api/admin/nodes*
+    (SERVER, """/api/admin/support
+              /api/admin/nodes*
               /api/admin/cluster/*
               /api/admin/regions/*
               /api/nodes*
@@ -413,7 +363,7 @@ MAX_LIST = 2000
 
 
 def most(key: str) -> int:
-    return {"text": MAX_TEXT, "goods": MAX_LIST, "prices": MAX_LIST}.get(key, MAX_VALUE)
+    return {"text": MAX_TEXT, "goods": MAX_LIST, "prices": MAX_LIST, "resistance": MAX_LIST, "inductance": MAX_LIST, "insulation": MAX_LIST, "dimensions": MAX_LIST}.get(key, MAX_VALUE)
 
 
 def parse(reply: str) -> tuple[str, list[dict]]:
@@ -470,10 +420,10 @@ def answer_language(turns: Iterable[Any], ui_lang: str = "") -> str:
 
 
 _DAY = "YYYY-MM-DD, MM-DD without a year, today, tomorrow, +N (in N days) or the English weekday; you do not know today's date, so never work out a date"
-_FILL_RULE = ("### Filling in fields of a production or a project\n"
+_FILL_RULE = ("### Filling in fields: a production, a project, the lists, the directory, the person's own settings\n"
               "A plain statement of a fact IS the request to write it down (\"assembly is 60 % ready\", \"the shaft is made of X\", \"we need the covers by 1 April\", \"the insulation test is done\"): write the marker at once. "
               "Do not ask whether to write it, which part or item exactly, which year, or for a missing value: the application looks the words up, asks by itself what it needs, and shows was -> now before anything is saved. "
-              "Pass part and item words as the person said them. The same for files: \"the old schematic\" is enough, the application lists what fits. A question about these things, above all \"how do I ...?\", and advice get no marker of this group.")
+              "Pass part and item words as the person said them, and names, materials, notes and reasons in the person's own language: the application translates them and shows it. The same for files: \"the old schematic\" is enough, the application lists what fits. A question about these things, above all \"how do I ...?\", and advice get no marker of this group.")
 _FILL_WORDS = (
     ("schedule.fill", "### schedule.fill - change the schedule of the production\n"
      "Use it when the person gives a date, a status or progress of a phase or of a milestone, or moves the schedule (\"design is finished\", \"testing starts on 12 March\", \"move assembly by 5 days\").\n"
@@ -495,10 +445,10 @@ _FILL_WORDS = (
      "Inputs, only what the person said: part (the part as named, words as in \"Welle|shaft\", several separated by ;), material, spec, coating, thickness (mm), "
      "category (one of these ids: {ids}), name (the NEW name), qty (the new number of pieces per motor). none empties a text field.\n"
      "Example: [[OPERATION: part.fill, part=\"Welle|shaft\", material=\"42CrMo4\", coating=\"black oxide\"]]\n"
-     "Write material, coating and specification exactly as the person did, never your own proposal. Pieces to ORDER are not this operation. A part that is not in the BOM yet is part.add; a drawing is uploaded by the person on the page of the part (page.open, page=bom)."),
+     "Write material, coating and specification exactly as the person did, never your own proposal and never your translation. Pieces to ORDER are not this operation. A part that is not in the BOM yet is part.add; a drawing is uploaded by the person on the page of the part (page.open, page=bom)."),
     ("part.add", "### part.add - add a new part to the BOM\n"
      "Use it when the person wants a NEW part, screw, plate or tool in the BOM (\"add a washer M4 to the BOM\"). A part that is there already is part.fill; pieces to buy are order_draft.create.\n"
-     "Inputs, only what the person said: name (exactly as the person wrote it), category (one of these ids: {ids}), material, spec, coating, thickness (mm), qty (pieces per motor), kind (made, purchased or consumable), "
+     "Inputs, only what the person said: name (exactly as the person wrote it), category (one of these ids: {ids}), material, spec, coating, thickness (mm), qty (pieces per motor), kind (made, purchased or consumable; only when the person said it, else the application finds it or asks), "
      "list=tooling (only for a tool or fixture that is not a part of the motor).\n"
      "Example: [[OPERATION: part.add, name=\"Washer M4\", material=\"A2\", qty=8]]"),
     ("part.price", "### part.price - the price of a part in the BOM\n"
@@ -553,7 +503,7 @@ _FILL_WORDS = (
      "Use it when the person gives the name, the customer organisation or the stage of a PROJECT, or wants a line in its staff notes. The specification (power, speed, size, voltage ...) is not this operation: it is filled in on the "
      "Specification tab, where you can help too.\n"
      "Inputs, only what the person said: project (the project as named, left out when it is the open one), title (the NEW name), customer (the organisation, exactly as written), "
-     "status (spec, design, simulation, quote, prototype, production, closed), note (a line added to the staff notes; a message to people is message.prepare).\n"
+     "status (spec, design, simulation, quote, prototype, production, closed), note (a line about the PROJECT added to the staff notes; a message to people is message.prepare; what the person asks for and you have no operation for, such as the phone or the VAT number of a company, or parking, is never put here instead: say that their account cannot do it).\n"
      "Example: [[OPERATION: project.fields, status=simulation]]"),
     ("project.motor", "### project.motor - note, status and recommendation of a motor in a project\n"
      "Use it when the person wants a note at a motor of the project, calls it the recommended one, or makes it a trial or the current one.\n"
@@ -573,6 +523,47 @@ _FILL_WORDS = (
      "brackets), project (only when the person names a project).\n"
      "Example: [[OPERATION: message.prepare, text=\"Hello, the drawings of the housing are ready. Please check them by Friday.\"]]\n"
      "An e-mail to somebody outside is not possible: say so."),
+    ("remark.state", "### remark.state - set the state of a remark in the discussion of a production\n"
+     "Use it when the person says that a remark or a point of the discussion is fixed, answered or open again (\"remark 12 is fixed in revision B\"). An answer in words is message.prepare; "
+     "rejecting a remark needs a reason and is done by the person: page.open, page=discussion.\n"
+     "Inputs, only what the person said: number (the number of the remark), state (open, fixed, answered), revision (the revision in which it is fixed, as written).\n"
+     "Example: [[OPERATION: remark.state, number=12, state=fixed, revision=\"B\"]]"),
+    ("test.add", "### test.add - enter the measured values of a bench test of the motor\n"
+     "Use it when the person gives values MEASURED on the finished motor: resistance, inductance, insulation, high voltage, surge, weight, sizes, cogging torque (\"we measured 35.2 mohm between the phases\"). "
+     "A test under load, without load or of the temperatures has tables: the person enters it on the Tests tab (page.open, page=tests). That a test is done, without values, is checklist.set.\n"
+     "Inputs, only what the person said, every value WITH its unit and a decimal POINT, several separated by ;: on (the day of the test, as above), title, instrument, note, "
+     "resistance (\"1-2 = 35.2 mohm; 2-3 = 35.1 mohm\", one value alone too), temperature (of the winding at the resistance test, degrees C), inductance (\"1-2 = 120 uH\"), frequency (of the inductance test), "
+     "insulation (test voltage = resistance: \"500 V = >200 Mohm\"), hipot (test voltage = leakage: \"1500 V = 0.2 mA\"), surge (\"3000 V = ok\"), weight (\"rotor = 1.2 kg; stator = 2.1 kg\"), "
+     "dimensions (\"shaft = 11.998 mm\"), cogging (\"0.12 N*m\").\n"
+     "When a unit was not said, write the number without it: the application asks. Never convert or judge a value.\n"
+     "Example: [[OPERATION: test.add, on=today, resistance=\"1-2 = 35.2 mohm; 2-3 = 35.1 mohm; 3-1 = 35.3 mohm\", temperature=\"22\"]]"),
+    ("list.state", "### list.state - Active, Parked or Archived in the lists\n"
+     "Use it when the person wants a whole PROJECT or PRODUCTION parked, put aside, archived or active again. It only moves it in the lists, nothing is deleted. A file that goes into the archive is another operation; "
+     "a stage of the project (simulation, quote ...) is project.fields.\n"
+     "Inputs, only what the person said: name (the project or production as named, left out when it is the open one), state (active, parked, archived), reason (in the person's words).\n"
+     "Example: [[OPERATION: list.state, state=parked, reason=\"waits for the customer\"]]"),
+    ("project.new", "### project.new - make a new project\n"
+     "Use it when the person wants a NEW project. It starts empty: the specification, the files and the members are filled in on its page afterwards.\n"
+     "Inputs, only what the person said: title (the name), type (motor, controller, propeller, other), part_of (the project it belongs to, as named), customer (the organisation, as written). "
+     "When a name was not said, write the marker without it: the application asks.\n"
+     "Example: [[OPERATION: project.new, title=\"Pump drive\", type=motor]]"),
+    ("company.card", "### company.card - a company in the Directory\n"
+     "Use it when the person wants a company added to the Directory or gives its address, phone, website, registration or VAT number, country or role. NEVER for a bank account: that is entered by the person on the page.\n"
+     "Inputs, only what the person said: company (its name as written), new=yes (only when it is to be ADDED), local_name (the name in its own language), country (two letters, DE, CN), address, phone, website, reg_no, vat_no, "
+     "roles (oem_producer, supplier, customer, partner; separated by ;), notes. none empties a field.\n"
+     "Example: [[OPERATION: company.card, company=\"Any Works Ltd\", new=yes, country=CN, roles=supplier]]"),
+    ("person.card", "### person.card - a person in the Directory\n"
+     "Use it when the person wants a CONTACT added to the Directory or gives a name, e-mail or phone of one. It makes no account and gives no access: a person is invited by an administrator on the Admin page.\n"
+     "Inputs, only what the person said: person (the name), new=yes (only when the contact is to be ADDED), emails (separated by ;), phone, notes.\n"
+     "Example: [[OPERATION: person.card, person=\"A. Example\", phone=\"+49 30 000\"]]"),
+    ("ticket.state", "### ticket.state - the state of a support ticket\n"
+     "Use it when the person says that a TICKET of the support is in progress, resolved, closed or open again. Inputs: ticket (its number, or words of its subject), state (open, in_progress, resolved, closed).\n"
+     "Example: [[OPERATION: ticket.state, ticket=\"T-0012\", state=resolved]]"),
+    ("my.settings", "### my.settings - the person's own name, language and daily e-mail summary\n"
+     "Use it when the person wants the language of the PAGE changed (\"switch the site to Chinese\"; not the language of your answer), their own displayed name, or the daily summary by e-mail switched on or off.\n"
+     "Inputs, only what the person said: name (the new displayed name), language (en or zh-CN; asked for another one, say that the page has only English and Chinese), digest (on or off), which (the project or production whose summary is meant, as named; all).\n"
+     "Example: [[OPERATION: my.settings, language=zh-CN]]\n"
+     "Password, e-mail address, roles and other e-mails are not here: the person changes them in the account menu."),
 )
 
 
@@ -680,6 +671,8 @@ def prompt(*, production_open: bool, may_order: bool, may_read_orders: bool, may
     if may_fill:
         lines.append(_FILL_RULE)
     lines += [text.replace("{ids}", ids) for name, text in _FILL_WORDS if name in may_fill]
+    if "project.fields" in may_fill and "list.state" not in may_fill:
+        lines.append("Parking or archiving a whole project is done by the MOTRES staff: say so and write no marker, not even for a note.")
     open_words = assistant_pages.words(places)
     if open_words:
         lines.append(_PAGE_WORDS + open_words)

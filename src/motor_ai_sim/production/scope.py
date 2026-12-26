@@ -174,7 +174,8 @@ SHARES_FILE = "file_shares.json"
 #: the keys of a part a scoped supplier reads (an explicit projection: a new part field stays ours until it is listed here)
 PART_KEYS = ("id", "name", "kind", "qty_per_motor", "per_order", "fixed_qty", "material", "spec", "material_i18n", "spec_i18n", "description", "revision", "category",
              "coating", "thickness_mm", "magnetisation", "number", "part_number")
-_EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[A-Za-z]{2,}")
+#: an address in a text; the longest name before the @ is 64 characters, so a long word without one is passed over quickly
+_EMAIL = re.compile(r"[^@\s]{1,64}@[^@\s]{1,255}\.[A-Za-z]{2,}")
 #: what a scoped supplier reads instead of another person's address (owner 2026-12-15: he does not learn who else is in the production)
 LABEL_STAFF, LABEL_FACTORY, LABEL_SUPPLIER = "MOTRES engineer", "Factory", "Supplier"
 NEUTRAL_SUMMARY = {"en": "Changes to your parts", "zh": "您的零件有变更"}

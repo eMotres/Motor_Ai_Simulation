@@ -31,6 +31,8 @@ _NAMES = ("parameter", "interface", "constraint", "item", "test", "question", "l
 _UNIT = {"g": "gram"}
 _N = r"([-+−]?\s*\d+(?:[.,]\d+)?)"
 _SPAN = re.compile(rf"(?:from\b|от\b|从)?\s*{_N}\s*([^\d]*?)\s*(?:\.\.+|…|–|—|-|\bto\b|\bдо\b|至|到|~)\s*{_N}\s*(.*)", re.S | re.I)
+#: two numbers with their units; a longer text is no range, and is not searched for one
+MAX_SPAN = 120
 
 
 # ── the questions ────────────────────────────────────────────────────────────
@@ -170,6 +172,12 @@ def _one(key: str, field: dict, said: str) -> Any:
     return _text(key, said)
 
 
+def _span(said: str) -> Optional[re.Match]:
+    """"from 40 to 60 V": the two ends of a range."""
+    said = " ".join(said.split())
+    return _SPAN.fullmatch(said) if len(said) <= MAX_SPAN else None
+
+
 def _several(key: str, field: dict, before: Optional[list], sign: str, said: str) -> list:
     given = [_one(key, field, x) for x in (s.strip() for s in re.split(r"[;,，、\n]", said)) if x]
     before = list(before or [])
@@ -188,7 +196,7 @@ def _range(field: dict, before: Any, end: str, said: str, ends: tuple[str, ...])
         return {**out, end: None if _nothing(said) else _number(said, field)}
     if _nothing(said):
         return dict.fromkeys(ends)
-    span = _SPAN.fullmatch(said)
+    span = _span(said)
     if span:
         low, unit, high, last = span.groups()                                            # "40-60 V": the unit is said once
         return {**out, "min": _number(f"{low} {unit or last}", field), "max": _number(f"{high} {last or unit}", field)}
@@ -219,7 +227,7 @@ def _thresholds(field: dict, before: dict, opt: str, sign: str, said: str, answe
     if _plain(said, list(YES_NO.items())) is True:
         return {**out, name: out.get(name) or {"unit": "", "value": None}}
     found = _NUMBER.fullmatch(" ".join(said.split()))
-    if not found or _SPAN.fullmatch(said):
+    if not found or _span(said):
         raise Left("spec_range" if found else "spec_number")
     value, unit = number(found[1] + found[2], ""), found[3].strip() or (out.get(name) or {}).get("unit") or ""     # each acts in its own unit: it is kept as said
     if not unit:

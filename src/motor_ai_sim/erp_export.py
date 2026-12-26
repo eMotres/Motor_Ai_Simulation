@@ -148,23 +148,28 @@ def _withdrawn(oid: str, number: Any, die: str, config: str, supplier_id: Any, d
             "supplier_company_id": supplier_id, "first_placed_at": dates[0]["at"] if dates else None, "status_dates": dates}
 
 
+def _fit(text: Any, most: int) -> Any:
+    """A text no longer than the ERP takes it (section 11 of its contract): it refuses the whole answer for one that is longer."""
+    return text.strip()[:most - 1] + "…" if isinstance(text, str) and len(text.strip()) > most else text
+
+
 def _order_row(o: Dict[str, Any], die: str, config: str, prices: Dict[str, Any], received: Dict[str, float], revisions: List[Any]) -> Dict[str, Any]:
     from motor_ai_sim.production import order as O
     dates = O.status_dates(o)
     lines = []
     for ln in o["lines"]:
-        name = ln.get("name")
+        name = ln.get("name") if isinstance(ln.get("name"), dict) else {"en": str(ln.get("name") or ""), "zh": ""}
         p = prices.get(ln["part_id"])
         p = p if isinstance(p, dict) and p.get("unit_price") else {}
-        lines.append({"part_id": ln["part_id"], "name": name if isinstance(name, dict) else {"en": str(name or ""), "zh": ""}, "category": ln.get("category"),
-                      "revision": ln.get("revision") or None, "qty": ln.get("qty"), "qty_received": _whole(received.get(ln["part_id"], 0.0)),
+        lines.append({"part_id": ln["part_id"], "name": {k: _fit(v, 300) for k, v in name.items()}, "category": _fit(ln.get("category"), 60),
+                      "revision": _fit(ln.get("revision"), 60) or None, "qty": ln.get("qty"), "qty_received": _whole(received.get(ln["part_id"], 0.0)),
                       "unit_price": p.get("unit_price"), "currency": p.get("currency")})
     currencies = {ln["currency"] for ln in lines if ln["currency"]}
     seller = o.get("shop_order") or {}
     placed = next((d["at"] for d in reversed(dates) if d["status"] == "ordered"), None)
-    return {"id": o["id"], "number": o.get("number") or None, "production": {"id": f"{die}/{config}", "die": die, "config": config}, "status": o["status"],
+    return {"id": o["id"], "number": _fit(o.get("number"), 100) or None, "production": {"id": f"{die}/{config}", "die": die, "config": config}, "status": o["status"],
             "supplier_company_id": (o.get("supplier") or {}).get("id"), "first_placed_at": dates[0]["at"] if dates else None, "status_dates": dates,
-            "placed_by": o.get("placed_side"), "list": o.get("list") or "parts", "revision": _revision_at(revisions, str(placed or "")), "motors": o.get("motors"),
+            "placed_by": o.get("placed_side"), "list": o.get("list") or "parts", "revision": _fit(_revision_at(revisions, str(placed or "")), 40), "motors": o.get("motors"),
             "seller_order_no": seller.get("number") or None, "seller_order_date": seller.get("on") or None,
             "currency": currencies.pop() if len(currencies) == 1 else None, "lines": lines}
 

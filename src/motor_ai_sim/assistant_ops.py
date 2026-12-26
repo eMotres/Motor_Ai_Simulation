@@ -353,7 +353,7 @@ def working(name: Any) -> Optional[Operation]:
 
 _MARK = re.compile(r"\[\[\s*OPERATION\b\s*:?\s*(.*?)(?:\]\]|\Z)", re.I | re.S)
 _NAME = re.compile(r"\s*([a-z_]+(?:\.[a-z_]+)?)", re.I)
-_PAIR = re.compile(r"""[\s,;]*([a-z_]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^,\]]*))""", re.I)
+_PAIR = re.compile(r"""(?<![a-z_])([a-z_]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^,\]]*))""", re.I)
 _TEXT = re.compile(r"""\btext\s*=\s*"(.*?)"\s*(?:,\s*project\s*=[^=]*)?\Z""", re.I | re.S)
 MAX_VALUE = 400
 #: a message the assistant only prepares (``message.prepare``)

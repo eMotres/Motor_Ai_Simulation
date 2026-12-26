@@ -18,7 +18,7 @@ from typing import Any, List, Optional, Tuple
 
 _NOTE_KEY = re.compile(r"(?:^|[_.])(?:note|notes|remark|remarks|comment|comments|history)$", re.I)
 _REASON_KEY = re.compile(r"(?:^|[_.])reason$", re.I)
-_EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[A-Za-z]{2,}")
+_EMAIL = re.compile(r"[^@\s]{1,64}@[^@\s]{1,255}\.[A-Za-z]{2,}")
 
 
 #: the narrow set for payloads whose OTHER notes and reasons are our generated explanations (the bench-test comparison): only the keys that

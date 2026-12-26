@@ -1741,18 +1741,23 @@ _ADDED_NOTICE_DAY_MAX = 30
 _added_notices: dict[tuple[str, str], int] = {}
 
 
+#: A project name with an address or a telephone number in it is not repeated in the letter: the only link there is ours.
+_CONTACT_IN_NAME = re.compile(r"(?i)://|@|[^\W_][.．][^\W\d_]{2,}|(?:\d[\s().+/-]*){7,}")
+
+
 def _added_notice_text(project: dict, project_id: str, who: str, url: str) -> tuple[str, str]:
     """Subject and body of the notice to an address just added to a project, English then Chinese.  No prices, no promises."""
     title = " ".join(str(project.get("title") or project_id).split())[:120]
+    named = not _CONTACT_IN_NAME.search(title)
     link = f"{url}/projects/{project_id}/specification"
-    subject = f"[AeroStator] You were added to a project / 您已被添加到项目: {title}"
+    subject = "[AeroStator] You were added to a project / 您已被添加到项目" + (f": {title}" if named else "")
     body = "\n".join((
         "Hello,", "",
-        f'{who} added you to the project "{title}" on AeroStator.', "",
+        f'{who} added you to the project "{title}" on AeroStator.' if named else f"{who} added you to a project on AeroStator.", "",
         f"Open it: {link}",
         "If you have no account yet, create one with this address and the project will be in your list.", "",
         "您好，", "",
-        f"{who} 已将您添加到 AeroStator 项目“{title}”。", "",
+        f"{who} 已将您添加到 AeroStator 项目“{title}”。" if named else f"{who} 已将您添加到 AeroStator 的一个项目。", "",
         f"打开项目：{link}",
         "如果您还没有账户，请用此邮箱注册，项目会出现在您的列表中。", "",
         "AeroStator support: support@aerostator.com", ""))
@@ -1791,7 +1796,7 @@ async def add_member(request: Request, project_id: str):
     body = await request.json()
     email = str(body.get("email") or "").strip().lower() if isinstance(body, dict) else ""
     role = str(body.get("role") or "customer") if isinstance(body, dict) else "customer"
-    if not email or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email) or role not in ("customer", "engineer", "owner"):
+    if not 0 < len(email) <= 254 or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email) or role not in ("customer", "engineer", "owner"):
         raise HTTPException(status_code=422, detail="Valid email and role required")
     before = store.get_project(project_id) or {}
     want_prices = body.get("sees_prices") if isinstance(body, dict) else None

@@ -12,6 +12,7 @@ from motor_ai_sim.production import models, store
 CARDS_FILE = "assistant_cards.json"
 TTL_S = 30 * 60
 KEEP_S = 7 * 24 * 3600
+KEEP_MAX = 200                      # of one person: the oldest go first, they are past their half hour long ago
 
 
 def _who(email: Any) -> str:
@@ -30,7 +31,8 @@ def keep(d: dict, card: dict) -> None:
     for c in kept:
         if c.get("state") == "open" and c.get("by") == card["by"] and c.get("sid") == card["sid"]:
             c["state"] = "replaced"
-    d["cards"] = [*kept, card]
+    old = [c["id"] for c in kept if c.get("by") == card["by"] and c.get("id")][:1 - KEEP_MAX]
+    d["cards"] = [*(c for c in kept if c.get("id") not in old), card]
 
 
 def find(d: Any, card_id: str, by: str) -> Optional[dict]:

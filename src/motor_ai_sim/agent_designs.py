@@ -218,8 +218,7 @@ def delete_design(design_id: str, owner: str) -> bool:
 
 
 # ── ADMIN ONLY: cross-account views ─────────────────────────────────────────
-# "Agent activity" in the web Admin tab (2026-09-30, owner: drafts/runs do not
-# belong on the Motors catalog page).  These never filter by owner — every
+# API only since 2026-12-26 (the page "Agent activity" of the web Admin tab is gone).  These never filter by owner — every
 # caller MUST be gated by routes.admin.require_admin, same as every other
 # cross-account listing there (usage, sessions, tickets).
 

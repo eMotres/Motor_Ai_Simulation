@@ -124,7 +124,7 @@ def test_staff_and_admin(env, chat):  # noqa: F811
     staff, admin = offered(chat, "engineer"), offered(chat, "admin")
     assert {"bom", "part_add", "part_delete", "changes", "tests", "catalog", "gears", "materials", "project_new"} <= staff
     assert not {p.id for p in pages.PLACES if p.right == "admin"} & staff
-    assert {"companies", "digests", "notices", "decisions", "lifecycle", "document_site"} <= admin and staff - {"test_delete"} <= admin
+    assert {"companies", "digests", "decisions", "lifecycle", "document_site"} <= admin and staff - {"test_delete"} <= admin
 
 
 def test_the_customer_of_a_project(projects, chat):  # noqa: F811

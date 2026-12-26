@@ -2302,8 +2302,7 @@ ${s1Text.text}` : '';
         </Alert>
       )}
       {/* This account's OWN drafts (MCP Stage 3), moved here from the Motors
-          catalog page 2026-09-30 — cross-account drafts + runs live in
-          Admin -> Agent activity instead.  Renders nothing while empty. */}
+          catalog page 2026-09-30.  Renders nothing while empty. */}
       <MyAgentDraftsBlock />
       {/* Header — NO reference picker (user 2026-08-25 "drop this menu"):
           the Configurator always mirrors ONE machine — the opened draft when

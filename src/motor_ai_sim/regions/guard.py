@@ -80,7 +80,7 @@ def _account_kind(token: str) -> Optional[Tuple[str, dict, str]]:
     if res.ok:
         email = U._norm(str((res.user or {}).get("email") or res.email or ""))
         kind = "session"
-    elif res.reason in ("expired", "revoked", "disabled", "unknown_user", "idle_timeout", "store_unavailable"):
+    elif res.reason in ("expired", "revoked", "disabled", "unknown_user", "idle_timeout", "no_session", "store_unavailable"):
         return None                                         # definitively ours and bad: the role gate answers it
     else:
         from motor_ai_sim import auth as A

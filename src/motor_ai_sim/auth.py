@@ -1034,7 +1034,7 @@ def resolve_user_detail(authorization: Optional[str], *, renew: bool = False,
 
     # A token that is definitively OURS and definitively bad — do not waste a
     # Google round trip on it, and say so.
-    if res.reason in ("expired", "revoked", "disabled", "unknown_user", "idle_timeout"):
+    if res.reason in ("expired", "revoked", "disabled", "unknown_user", "idle_timeout", "no_session"):
         if res.reason == "idle_timeout":
             from motor_ai_sim import session_activity as _sa
             _sa.note_auth_reason("idle_timeout")             # the response says so (X-Auth-Reason)

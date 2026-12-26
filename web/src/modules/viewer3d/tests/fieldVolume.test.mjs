@@ -128,6 +128,21 @@ test('field lines of a uniform field are straight', () => {
   const t = tubes(l, 0.1); assert.equal(t.pos.length, 3 * t.val.length); assert.ok(t.val.length > 0);
 });
 
+test('a field line goes round once, not many times', () => {
+  const m = ringMesh({ nr: 30, na: 60 }), v = volumeFrom(m.buffer());                                     // a screw about (0, 10), nothing beyond 5 mm of it: no line meets its start
+  const near10 = (g) => cornerField(m, (x, y) => (Math.hypot(x, y - 10) < 5 ? g(x, y) : 0)).data, c = [near10((x, y) => 10 - y), near10((x) => x), near10(() => 0.3)], d = new Float32Array(3 * m.cells);
+  for (const k of [0, 1, 2]) for (let i = 0; i < m.cells; i++) for (let j = 0; j < 6; j++) d[k * m.cells + i] += c[k][6 * i + j] / 6;
+  v.setField('B', { comps: 3, location: 'cell', data: d });
+  const l = v.fieldLines('B', { r: 10, count: 12, levels: [1], base: true });
+  let round = 0;
+  for (let i = 0; i + 1 < l.start.length; i++) {
+    let turned = 0;
+    for (let k = l.start[i] + 1; k < l.start[i + 1]; k++) { const p = Math.atan2(l.pos[3 * k - 2] - 10, l.pos[3 * k - 3]), q = Math.atan2(l.pos[3 * k + 1] - 10, l.pos[3 * k]); turned += Math.atan2(Math.sin(q - p), Math.cos(q - p)); }
+    assert.ok(turned < 1.15 * 2 * Math.PI, `line ${i} turned ${turned}`); if (turned > 0.85 * 2 * Math.PI) round++;
+  }
+  assert.ok(round > 6, `${round} lines went round`);
+});
+
 test('sections: what is taken away and which faces are cut', () => {
   const on = { on: true, cut: true };
   const { groups, faces } = sectionPlan([{ id: 'a', kind: 'z', pos: 2, ...on }, { id: 'b', kind: 'sector', from: 270, to: 360, ...on }, { id: 'c', kind: 'x', pos: 0, on: true, cut: false }, { id: 'd', kind: 'y', pos: 0, on: false, cut: true }]);

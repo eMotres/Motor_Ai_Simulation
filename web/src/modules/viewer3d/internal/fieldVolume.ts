@@ -592,7 +592,7 @@ export class FieldVolume {
 
   // ── field lines ───────────────────────────────────────────────────────────
   /** Lines of a vector field, seeded on the cylinder r = R with a density that follows |radial component| (equal flux between neighbours), both ways from the
-   *  seed.  `base` keeps them in the solved sector.  Points x,y,z and the magnitude there; `start` holds the first point of every line. */
+   *  seed, once round: in 3-D a line hardly ever meets its own start, so it ends where it comes through that cylinder for the second time.  `base` keeps them in the solved sector.  Points x,y,z and the magnitude there; `start` holds the first point of every line. */
   fieldLines(field: string, o: { r: number; count: number; levels: number[]; base?: boolean; maxPoints?: number }): { pos: Float32Array; val: Float32Array; start: Uint32Array } {
     const nd = this.atNodes(field), P = new Grow(1 << 15), V = new Grow(1 << 13), start: number[] = [], b = [0, 0, 0], f = [0, 0, 0];
     const m = this.copies.map((c) => this.factors(field, c)), vol = this.volumes();
@@ -615,7 +615,7 @@ export class FieldVolume {
         const a = ((i + (want - w[i]) / Math.max(1e-30, w[i + 1] - w[i])) / many) * span;
         const seed = [o.r * Math.cos(a), o.r * Math.sin(a), z0], side: number[][] = [[], []];
         for (const dir of [1, -1]) {
-          let x = seed[0], y = seed[1], z = seed[2], way = 0; const out = side[dir > 0 ? 0 : 1];
+          let x = seed[0], y = seed[1], z = seed[2], way = 0, outside = 0, passed = 0; const out = side[dir > 0 ? 0 : 1];
           for (let n = 0; n < max; n++) {
             const h = at(x, y, z); if (h < 1e-3 * top || h <= 0) break;
             out.push(x, y, z, h);
@@ -623,9 +623,11 @@ export class FieldVolume {
             const h2 = at(x + 0.5 * ds * ux, y + 0.5 * ds * uy, z + 0.5 * ds * uz); if (h2 <= 0) break;
             x += (ds * f[0]) / h2; y += (ds * f[1]) / h2; z += (ds * f[2]) / h2; way += Math.abs(ds);
             if (Math.hypot(x, y) > far || Math.abs(z) > far) break;
+            const now = Math.hypot(x, y) > o.r ? 1 : -1; if (outside && now !== outside) passed++; outside = now;
+            if (passed === 2) { way = -1; break; }
             if (dir > 0 && way > 3 && Math.hypot(x - seed[0], y - seed[1], z - seed[2]) < 0.6 * Math.abs(ds)) { out.push(seed[0], seed[1], seed[2], h); way = -1; break; }
           }
-          if (way === -1) break;                      // the line closed on itself: the other direction is the same line
+          if (way === -1) break;                      // once round: the other direction is the same line
         }
         const back = side[1], fwd = side[0], n = (back.length + fwd.length) / 4; if (n < 3) continue;
         start.push(P.n / 3); P.room(3 * n); V.room(n);

@@ -108,6 +108,9 @@ def block(point: Mapping[str, Any], geo: Mapping[str, Any], mats: Mapping[str, A
     from motor_ai_sim.simulation.geometry_2d import coils_tag, slots_of
     if coils_tag(slots_of(geo)):
         out["coil_placement"] = coils_tag(slots_of(geo))     # a run with current from before 26 Dec 2026 took its d axis in other numbers of the slots
+    from motor_ai_sim.winding import conductors_per_slot
+    if conductors_per_slot(geo) != int(round(_num(geo.get("num_wires_per_slot")) or 0)):
+        out["strips"] = conductors_per_slot(geo)             # split rows: a run from before 27 Dec 2026 gave each strip only its share of the coil's current
     out["stack_mm"] = geo.get("motor_length")
     return out
 
@@ -154,6 +157,8 @@ def changes(then: Mapping[str, Any], now: Mapping[str, Any], geo_then: Optional[
         out.append({"key": "own_cards", "from": None, "to": None, "unit": ""})
     if solve_type != "no_load" and then.get("coil_placement") != now.get("coil_placement") and then.get("geometry_fp") == now.get("geometry_fp"):
         out.append({"key": "coils", "from": None, "to": None, "unit": ""})
+    if then.get("strips") != now.get("strips") and then.get("geometry_fp") == now.get("geometry_fp"):
+        out.append({"key": "strips", "from": None, "to": None, "unit": ""})
     if then.get("parts") != now.get("parts"):
         out.append({"key": "parts", "from": None, "to": None, "unit": ""})
     if then.get("geometry_fp") != now.get("geometry_fp"):

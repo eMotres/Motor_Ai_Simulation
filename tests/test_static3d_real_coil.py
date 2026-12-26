@@ -302,7 +302,8 @@ def test_copper_volume_and_moment_on_the_mesh(coil, mirror):
 
 @pytest.mark.parametrize("slots", [12, 24, 36, 48])
 def test_every_real_coil_gets_one_phase_and_opposite_sides(monkeypatch, slots):
-    """The 2-D winding, slot by slot as that solver assigns it, put onto the coils; three strands in hand share the current of a turn."""
+    """The 2-D winding, slot by slot as that solver assigns it, put onto the coils.  Three strips in a row are three turns in series: each carries the whole
+    ampere of the coil, and a winding that gives them only a share of it is refused."""
     from shapely.affinity import rotate
     from shapely.geometry import box as rect
     from types import SimpleNamespace
@@ -316,15 +317,20 @@ def test_every_real_coil_gets_one_phase_and_opposite_sides(monkeypatch, slots):
     polys = [rotate(rect(at(side, q)[0], c.layer_top[k] - 0.2, at(side, q)[1], c.layer_top[k]), a, origin=(0, 0))
              for a in np.arange(slots // 2) * 720.0 / slots for side, k, q in strips]
 
-    def slot_currents(_section, amps):
-        d = np.array([amps[ph] * sg for ph, sg in (lay[coil_slot_index(p, slots)] for p in polys)])
-        return polys, d * 2.0 / 6.0 / 0.04e-6, {"n_wires_per_slot": 2}
+    def slot_currents(turns):
+        def of(_section, amps):
+            d = np.array([amps[ph] * sg for ph, sg in (lay[coil_slot_index(p, slots)] for p in polys)])
+            return polys, d * turns / 6.0 / 0.04e-6, {"n_wires_per_slot": turns}
+        return of
 
-    monkeypatch.setattr(winding3d, "slot_current_densities", slot_currents)
+    monkeypatch.setattr(winding3d, "slot_current_densities", slot_currents(2))
+    with pytest.raises(ValueError, match="one ampere in the coil gives 0.333333 ... 0.333333 A"):
+        cs.strip_currents(SimpleNamespace(geo={"num_slots": slots}), c)
+    monkeypatch.setattr(winding3d, "slot_current_densities", slot_currents(6))
     drive, shift = cs.strip_currents(SimpleNamespace(geo={"num_slots": slots}), c)
     assert shift == 0, "the 2-D winding stands on the teeth that carry the coils"
     v = np.stack([drive[p] for p in "ABC"])
-    assert np.count_nonzero(v) == slots // 2 and np.abs(np.abs(v[v != 0.0]) - 1.0 / 3.0).max() < 1e-9
+    assert np.count_nonzero(v) == slots // 2 and np.abs(np.abs(v[v != 0.0]) - 1.0).max() < 1e-9
     # the star of the coils: three phases 120 degrees apart, equally strong
     e = np.exp(1j * np.radians(np.arange(slots // 2) * 720.0 / slots * (poles // 2)))
     star = v @ e
@@ -554,6 +560,37 @@ def test_cells_corners_and_points_show_one_field(motor):
     with pytest.raises(KeyboardInterrupt):
         flat.solve({"A": 40.0, "B": -20.0, "C": -20.0}, tol=1e-3)
     flat.release()
+
+
+@pytest.mark.parametrize("columns,empty", [(2, ()), (3, ()), (2, ((1, 0),))], ids=["two in a row", "three in a row", "two in a row, one place empty"])
+def test_strips_side_by_side_are_turns_in_series(card, columns, empty):
+    """The same slot filled with rows of one wide strip and with rows of narrow ones.  Every strip carries the ampere of the coil, so the magnets' flux linkage
+    grows with the number of strips and the inductance with its square, as in the 2-D solver, whose number of series turns is :func:`winding.turns_per_coil`."""
+    from motor_ai_sim.simulation.static3d.motor_geometry import load_motor_section
+    from motor_ai_sim.simulation.static3d.winding3d import build_winding_T
+    from motor_ai_sim.simulation.static3d.wound_machine import WoundMachine
+    from motor_ai_sim.winding import turns_per_coil, wire_omit_mask
+    gap = 2.0 * card["wire_spacing_x"]
+    narrow = dict(card, wire_split=columns, wire_width=(card["wire_width"] - (columns - 1) * gap) / columns, wire_omit=wire_omit_mask(empty))
+    seen = []
+    for geo in (card, narrow):
+        section = load_motor_section(geo_override=dict(geo))
+        m = WoundMachine.build(section.geo, section=section, scale=2.0, box=3.0, check_only=True)
+        n = m.coil.turns
+        assert n == turns_per_coil(section.geo) == int(card["num_wires_per_slot"]) * int(section.geo.get("wire_split") or 1) - (len(empty) if geo is narrow else 0)
+        v = np.stack([m.drive[p] for p in "ABC"])
+        assert np.abs(np.abs(v[v != 0.0]) - 1.0).max() < 1e-9 and np.count_nonzero(v) == section.num_slots // 2
+        flat = m.plane()
+        pm, one = flat.solve({}, tol=1e-3), flat.solve({"A": 1.0}, magnets=False, linear_iron=True, tol=1e-6)
+        seen.append((n, three(pm), one.linkage["A"]))
+        flat.release()
+        # the older smeared winding counts the same ampere-turns
+        smeared = build_winding_T(section, {"A": 1.0, "B": -0.5, "C": -0.5}).ampere_turns_per_slot
+        assert max(abs(q) for q in smeared.values()) == pytest.approx(n)
+    (n0, pm0, l0), (n1, pm1, l1) = seen
+    size = lambda q: math.sqrt(2.0 / 3.0 * float(((q - q.mean()) ** 2).sum()))
+    assert size(pm1) / size(pm0) == pytest.approx(n1 / n0, rel=0.01)
+    assert l1 / l0 == pytest.approx((n1 / n0) ** 2, rel=0.02)
 
 
 def test_wound_stator_alone(card, motor):

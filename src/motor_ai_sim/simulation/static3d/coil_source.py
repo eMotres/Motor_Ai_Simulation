@@ -148,8 +148,9 @@ def ring_moment(coil: StripCoil, *, mirror: bool = False) -> float:
 def strip_currents(section: Any, coil: StripCoil) -> Tuple[Dict[str, np.ndarray], int]:
     """``({phase: current in each strip of every coil}, slots)`` for one ampere in the coils of that phase, ``+`` = ``T0`` points outward.
 
-    Read back from the 2-D solver's own winding (:func:`winding3d.slot_current_densities`): which slot belongs to which phase, the direction, and how the
-    current of a turn is shared by strips that are drawn side by side but are strands of one conductor.
+    Read back from the 2-D solver's own winding (:func:`winding3d.slot_current_densities`): which slot belongs to which phase, and the direction.  All strips
+    of a coil are turns in series, also those side by side in a row (``wire_split``), so every one of them has to come back with the whole ampere; anything
+    else is refused here, because the field would then belong to another number of turns than the copper loss.
 
     That code gives slots ``2c`` and ``2c + 1`` to one coil and numbers them so that the pair embraces a wound tooth (``field_ops.coil_slot_index``): the tooth
     on the +y axis and every second one from there, where our coils sit; ``slots`` is then 0.  A winding whose pairs embrace the teeth BETWEEN the coils, as
@@ -163,13 +164,13 @@ def strip_currents(section: Any, coil: StripCoil) -> Tuple[Dict[str, np.ndarray]
         if len(polys) != 2 * per_side * n:
             raise ValueError("the section has %d strips, the coils %d" % (len(polys), 2 * per_side * n))
         amps = (Jz * np.array([q.area for q in polys]) * MM * MM).reshape(n, 2, per_side)
-        share = float(prov["n_wires_per_slot"]) / per_side                # turns / strips drawn: below 1 with strands in hand
         sides[ph] = amps.mean(2)                                          # (coil, +x side / -x side)
-        off = np.abs(np.abs(amps) - share * (np.abs(amps) > 0.5 * share))
-        if share > 1.0 + 1e-9 or off.max() > 1e-6 * share:
-            raise ValueError("phase %s: the strips carry %.6f ... %.6f A per ampere of the coil, expected 0 or %.6f"
-                             % (ph, float(np.abs(amps).min()), float(np.abs(amps).max()), share))
-    small = 1e-6 * share
+        on = np.abs(sides[ph]) > 1e-6                                     # the coil sides of this phase
+        if not on.any() or np.abs(np.abs(amps) - on[:, :, None]).max() > 1e-6:
+            q = np.abs(amps[on]) if on.any() else np.zeros(1)
+            raise ValueError("phase %s: one ampere in the coil gives %.6f ... %.6f A in its strips instead of one in each (%d strips on a side of the coil, "
+                             "the 2-D winding counts %d)" % (ph, q.min(), q.max(), per_side, int(prov["n_wires_per_slot"])))
+    small = 1e-6
     if all(np.abs(q[:, 0] + q[:, 1]).max() <= small for q in sides.values()):
         out, turned = {ph: -q[:, 0] for ph, q in sides.items()}, 0
     elif all(np.abs(q[:, 1] + np.roll(q[:, 0], -1)).max() <= small for q in sides.values()):

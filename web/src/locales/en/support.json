@@ -153,7 +153,16 @@
       "spec_price": "Prices do not belong into the specification",
       "spec_no_unknown": "\"Not known yet\" fits the whole question only",
       "spec_added": "Nothing can be added to this answer; say the whole value",
-      "spec_limit": "Outside the values this answer may have"
+      "spec_limit": "Outside the values this answer may have",
+      "sheet_ends": "Say the smallest and the largest value",
+      "sheet_results": "The engineers have results here, so it stays",
+      "sheet_unit": "Say this value with its unit",
+      "sheet_hidden": "Asked only after another answer on the sheet",
+      "sheet_table": "A table: say which row is meant",
+      "sheet_no_unknown": "This sheet has no \"not known\"; leave the answer empty",
+      "sheet_build": "This build is not in the sheet",
+      "sheet_row": "No such row in the table",
+      "sheet_full": "The table is full"
     },
     "message": {
       "messages": "Message for the project",
@@ -416,11 +425,15 @@
       "no_revision": "This production has no revision {value}.",
       "no_unit": "In which unit is the {field} {value}? Write it with the unit.",
       "spec_right": "Only the owner of the project and administrators change the specification. You can write a recommendation in Messages; ask me for its text.",
-      "spec_sheet": "This project has a sheet of its own instead of the motor specification. It is filled in on the Specification tab.",
+      "spec_sheet": "This project has a sheet of its own instead of the motor specification. Open the project and say it there again.",
       "spec_too_much": "That is too much for one card. Say it in smaller parts.",
       "spec_old_form": "This specification has the older form. Open its Specification tab first; it offers the change to the current one.",
       "spec_broken": "An answer in this specification cannot be read. Correct it on the Specification tab first.",
       "spec_nothing_fits": "None of these values can be entered:",
+      "sheet_open": "Open the project first. The sheet of each kind of project has its own questions.",
+      "sheet_motor": "This is a motor project. Its values go into the motor specification; say them again and I fill them in there.",
+      "sheet_order": "{names}: the smallest value would stand above the largest. Say both.",
+      "row_several": "Several rows match \"{value}\": {words}. Name one of them exactly.",
       "point_several": "Several operating points match \"{value}\": {words}. Name one of them exactly.",
       "point_power": "{value}: the power alone is not enough. Say the speed too, then the torque follows from both.",
       "point_incomplete": "There is no operating point \"{value}\" yet. For a new one say also: {names}. Points in the specification: {words}",
@@ -559,7 +572,15 @@
         "order": "{of}, {field}: the lower value would stand above the higher one.",
         "speed": "{field}: an operating point is faster than this.",
         "cooling": "{of}, {field}: does not fit the load.",
-        "size": "{of}: an accepted size is larger than the maximum."
+        "size": "{of}: an accepted size is larger than the maximum.",
+        "no_load": "{of}, {field}: a thrust or a shaft power is still needed.",
+        "two_airs": "{of}, {field}: the altitude and the density are both given; the density counts.",
+        "no_airspeed": "{of}, {field}: the airspeed is still needed (0 for hover).",
+        "tip_speed": "{of}, {field}: the blade tip gets too fast.",
+        "fluid": "{field}: water does not fit this application.",
+        "number_twice": "{of}, {field}: this number is used twice.",
+        "unverified": "{of}, {field}: how this must be verified is not said.",
+        "unknown_rows": "{of}, {field}: refers to a row that does not exist."
       }
     },
     "fields": {

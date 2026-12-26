@@ -18,10 +18,10 @@ YES = {"yes", "true", "1", "all", "everything"}
 #: ``parts`` value that names one part of the BOM exactly (a button of the card); a word of the person never starts like this
 BY_ID = "id:"
 #: answered by ``development.assistant_projects``
-PROJECT = ("project.fields", "project.motor", "project.document", "specification.fill", "message.prepare")
+PROJECT = ("project.fields", "project.motor", "project.document", "specification.fill", "specification.sheet", "message.prepare")
 #: answered by ``assistant_mine``: they need no open project and no open production
 PERSONAL = ("list.state", "project.new", "company.card", "person.card", "ticket.state", "my.settings")
-PROJECT_PAGE, PRODUCTION_FILES = ("project.document", "specification.fill"), ("document.fill", "document.archive")
+PROJECT_PAGE, PRODUCTION_FILES = ("project.document", "specification.fill", "specification.sheet"), ("document.fill", "document.archive")
 
 
 class Refused(Exception):
@@ -115,7 +115,8 @@ def prompt(request: Any, place: Any, project: Any = None) -> str:
         if not (order or read or edit or fill or places or production is not None):
             return ""
         return ops.prompt(production_open=production is not None, project_open=project_open, may_order=order, may_read_orders=read, may_edit=edit, may_fill=fill, categories=categories.CATEGORIES,
-                          places=places, questions=assistant_spec.words() if assistant_spec.NAME in fill else "")
+                          places=places, questions=assistant_spec.words() if assistant_spec.NAME in fill else "",
+                          sheet=assistant_projects.sheet_words(user, project) if project_open else ("", ""))
     except Exception:                                                 # noqa: BLE001 - without rights there are no operations; the answer still goes out
         return ""
 

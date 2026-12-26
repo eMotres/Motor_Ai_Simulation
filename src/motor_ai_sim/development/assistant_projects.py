@@ -13,7 +13,7 @@ from typing import Any, Callable, Optional
 from fastapi import HTTPException
 
 from motor_ai_sim import assistant_ops as ops, json_store
-from motor_ai_sim.development import PROJECT_STATUSES, access, assistant_spec, documents, models, motors, store, status_change_allowed, thread_moved
+from motor_ai_sim.development import PROJECT_STATUSES, access, assistant_sheets, assistant_spec, documents, models, motors, project_type, store, status_change_allowed, thread_moved
 from motor_ai_sim.production import assistant_fields as AF, assistant_orders as AO, assistant_store
 from motor_ai_sim.production.assistant_orders import BY_ID, Choose, Refused
 from motor_ai_sim.production.assistant_store import CARDS_FILE
@@ -27,7 +27,7 @@ YES_NO = {True: ("yes", "是"), False: ("no", "否")}
 FIELDS = {"title": ("Name", "名称"), "customer_org": ("Customer organisation", "客户组织"), "status": ("Status", "状态"), "notes": ("Added to the notes", "添加到备注"),
           "note": ("Design-step note", "设计步骤备注"), "motor_status": ("Motor status", "电机状态"), "recommended": ("Recommended", "推荐"),
           "folder": ("Folder", "文件夹"), "revision": ("Revision", "版本"), "place": ("Place", "位置"), "replaced_by": ("Replaced by", "替换为")}
-TAB = {"project.fields": "", "project.motor": "motors", "project.document": "documents", assistant_spec.NAME: "specification"}
+TAB = {"project.fields": "", "project.motor": "motors", "project.document": "documents", assistant_spec.NAME: "specification", assistant_sheets.NAME: "specification"}
 
 
 # ── who may, and which project ───────────────────────────────────────────────
@@ -246,9 +246,9 @@ def message(request: Any, user: dict, production: Optional[dict], project: Optio
 #: the operation -> its function and the inputs of which it needs one
 DOES = {"project.fields": (fields, {"title", "customer", "status", "note"}), "project.motor": (motor, {"note", "status", "recommended"}),
         "project.document": (document, {"folder", "revision", "by", "archive"}),
-        assistant_spec.NAME: (assistant_spec.fill, {"set", "points"})}
+        assistant_spec.NAME: (assistant_spec.fill, {"set", "points"}), assistant_sheets.NAME: (assistant_sheets.fill, {"set", "rows"})}
 #: the operations that need more than the edit right of the project
-RIGHTS: dict[str, Callable[[dict, dict], bool]] = {assistant_spec.NAME: assistant_spec.right}
+RIGHTS: dict[str, Callable[[dict, dict], bool]] = {assistant_spec.NAME: assistant_spec.right, assistant_sheets.NAME: assistant_sheets.right}
 
 
 def _place(place: Any) -> Any:
@@ -260,7 +260,13 @@ def open_here(user: dict, place: Any) -> tuple[bool, list[str]]:
     project = _open(user, _place(place))
     mine = [project] if project is not None else [] if _place(place) else store.list_projects()
     mine = [p for p in mine if access.can_view(user, p)]
-    return project is not None, [*(name for name in DOES if any(RIGHTS.get(name, _editor)(user, p) for p in mine)), *(["message.prepare"] if any(_writes(user, p) for p in mine) else [])]
+    return project is not None, [*(name for name in DOES if any(RIGHTS.get(name, _editor)(user, p) for p in mine) and (project is not None or name != assistant_sheets.NAME)), *(["message.prepare"] if any(_writes(user, p) for p in mine) else [])]
+
+
+def sheet_words(user: dict, place: Any) -> tuple[str, str]:
+    """What the prompt says of the sheet of the open project: ``(its kind, its questions)``."""
+    kind = project_type.of(_open(user, _place(place)))
+    return (kind, assistant_sheets.words(kind)) if kind in assistant_sheets.KINDS else ("", "")
 
 
 def answer(request: Any, place: Any, name: str, given: dict, sid: str, production: Optional[dict] = None) -> dict:
@@ -275,6 +281,8 @@ def answer(request: Any, place: Any, name: str, given: dict, sid: str, productio
         does, needs = DOES[name]
         if name == assistant_spec.NAME and "project" not in given:
             assistant_spec.refuse(user, project)
+        if name == assistant_sheets.NAME:
+            assistant_sheets.refuse(user, project, given.pop("project", ""))
         if not needs & set(given):
             raise Refused("nothing_said")
         project = _which(user, project, given, RIGHTS.get(name, _editor))   # from here on a choice stands at this project
@@ -285,7 +293,8 @@ def answer(request: Any, place: Any, name: str, given: dict, sid: str, productio
 
 # ── the person's press ───────────────────────────────────────────────────────
 
-SAVES = {"project.fields": _save_fields, "project.motor": _save_motor, "project.document": _save_document, assistant_spec.NAME: assistant_spec.save}
+SAVES = {"project.fields": _save_fields, "project.motor": _save_motor, "project.document": _save_document, assistant_spec.NAME: assistant_spec.save,
+         assistant_sheets.NAME: assistant_sheets.save}
 
 
 def get(project_id: str, card_id: str, user: dict) -> Optional[dict]:

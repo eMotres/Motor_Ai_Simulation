@@ -273,3 +273,6 @@ def test_the_ids_are_those_of_the_form():
     here = "HAS a project open now"                                                         # a requirement said on its own belongs to the open project
     for project_open, fill, said in ((True, [OP], True), (False, [OP], False), (True, ["project.fields"], False)):
         assert (here in ops.prompt(production_open=False, may_order=False, may_read_orders=False, project_open=project_open, may_fill=fill, questions=words)) is said
+    reads = "may NOT change its specification"                                                # who only reads it is told so, and offered a text for Messages
+    for project_open, fill, said in ((True, ["message.prepare"], True), (False, ["message.prepare"], False), (True, ["message.prepare", OP], False), (True, [], False)):
+        assert (reads in ops.prompt(production_open=False, may_order=False, may_read_orders=False, project_open=project_open, may_fill=fill, questions=words)) is said

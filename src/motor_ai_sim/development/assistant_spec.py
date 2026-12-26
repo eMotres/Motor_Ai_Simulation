@@ -50,9 +50,14 @@ _UNITS: dict[str, dict[str, Any]] = {
     "kg": {"kg": 1, "g": 1e-3, "lb": 0.45359237, "lbs": 0.45359237, "кг": 1, "г": 1e-3, "公斤": 1, "千克": 1, "克": 1e-3},
     "n": {"n": 1, "kn": 1000, "kgf": 9.80665, "lbf": 4.4482216, "н": 1, "кн": 1000, "кгс": 9.80665}, "rad/s": {"rad/s": 1, "deg/s": math.pi / 180}, "g": {"g": 1, "m/s2": 1 / 9.80665},
     "kgm2": {"kgm2": 1, "kgm^2": 1, "gm2": 1e-3, "gcm2": 1e-7, "kgcm2": 1e-4},
+    # the sheets of the other projects (``assistant_sheets``)
+    "gram": {"g": 1, "kg": 1000, "mg": 1e-3, "lb": 453.59237, "lbs": 453.59237, "oz": 28.349523, "г": 1, "кг": 1000, "克": 1, "公斤": 1000, "千克": 1000}, "pcs": _COUNT,
+    "µf": {"µf": 1, "μf": 1, "uf": 1, "nf": 1e-3, "mf": 1000, "мкф": 1, "微法": 1}, "mω": {"mω": 1, "mohm": 1, "ω": 1000, "ohm": 1000, "µω": 1e-3, "μω": 1e-3, "мом": 1, "ом": 1000, "毫欧": 1},
+    "khz": {"khz": 1, "hz": 1e-3, "mhz": 1000, "кгц": 1, "гц": 1e-3, "千赫": 1}, "kbit/s": {"kbit/s": 1, "kbps": 1, "mbit/s": 1000, "mbps": 1000, "кбит/с": 1, "мбит/с": 1000},
+    "rpm/v": {"rpm/v": 1, "kv": 1, "об/мин/в": 1}, "kg/m3": {"kg/m3": 1, "kg/m^3": 1, "g/cm3": 1000, "кг/м3": 1},
 }
-#: SI writes these prefixes apart by the letter's case only: mN·m and MN·m, mW and MW, mPa and MPa.  Said in the wrong case they would be a million times off
-_CASE = re.compile(r"\s*(MN|mW|mPa|MV|MA|Kn)")
+#: SI writes these prefixes apart by the letter's case only: mN·m and MN·m, mW and MW, mPa and MPa, mΩ and MΩ.  Said in the wrong case they would be a million times off
+_CASE = re.compile(r"\s*(MN|mW|mPa|MV|MA|Kn|M[ΩΩ]|M[Oo]hm|МОм|mHz)")
 _NUMBER = re.compile(r"([-+−]?)\s*(\d{1,3}(?: \d{3})+(?:\.\d+)?|\d+(?:[.,]\d+)?|\.\d+)\s*(.*)", re.S)
 #: a price said inside a text: commercial terms do not belong to the answers
 _PRICE = re.compile(r"\d\s*(?:€|\$|£|¥|₽|usd\b|eur\b|rmb\b|cny\b|euros?\b|dollars?\b|евро|доллар|руб|юан|元|美元|欧元)|(?:€|\$|£|¥|₽|\busd|\beur|\brmb|\bcny)\s*\d", re.I)

@@ -5,7 +5,8 @@ One engine for every project type whose form is a data file: ``<kind>_schema.jso
 fields in EN + zh-CN, so the list changes without code.  The answers are stored beside the project as ``<kind>_spec.json``
 (``{schema_version, revision, updated_at, updated_by, fields}``) and every save appends what changed to
 ``<kind>_spec_history.jsonl``, as the controller specification does.  The same edit rule as the motor and the controller
-specification (``access.can_edit_spec``).  Internal only: no order flow, no prices, no MCP tool and no assistant reads it.
+specification (``access.can_edit_spec``).  Internal only: no order flow, no prices, no MCP tool; the help assistant prepares changes of it
+for the people of that rule (``assistant_sheets``).
 
 Field kinds: ``text`` / ``longtext``, ``number`` (``min`` / ``max`` are hard validation limits, ``integer``), ``range`` (min / max),
 ``choice``, ``multi``, ``bool``, ``list`` (short texts) and ``rows`` (a table: typed columns of ``text`` / ``longtext`` / ``number`` /
@@ -221,7 +222,7 @@ def completeness(kind: str, values: dict) -> dict:
 
 
 def checks(kind: str, values: dict) -> list[dict]:
-    """The cross-field checks of ``kind`` on a stored map: ``[{field, level: error | warning | info, message, ...}]``."""
+    """The cross-field checks of ``kind`` on a stored map: ``[{field, level: error | warning | info, code, message, ...}]``."""
     rule = CHECKS.get(kind)
     return rule(values) if rule else []
 
@@ -240,16 +241,16 @@ def _propeller_checks(v: dict) -> list[dict]:
     out: list[dict] = []
     d_max, d_min = v.get("diameter_max_mm"), v.get("diameter_min_mm")
     if d_max is not None and d_min is not None and d_min > d_max:
-        out.append({"field": "diameter_min_mm", "level": "error", "message": "the smallest diameter is above the largest"})
+        out.append({"field": "diameter_min_mm", "level": "error", "code": "diameters", "message": "the smallest diameter is above the largest"})
     points = v.get("design_points") or []
     for i, p in enumerate(points):
         if p.get("thrust_N") is None and p.get("shaft_power_W") is None:
-            out.append({"field": "design_points", "row": i, "level": "warning", "message": "give a thrust or a shaft power at this point"})
+            out.append({"field": "design_points", "row": i, "level": "warning", "code": "no_load", "message": "give a thrust or a shaft power at this point"})
         if p.get("altitude_m") is not None and p.get("density_kgm3") is not None:
-            out.append({"field": "design_points", "row": i, "level": "warning",
+            out.append({"field": "design_points", "row": i, "level": "warning", "code": "two_airs",
                         "message": "altitude and density are both given: the density is used, the altitude is ignored"})
         if p.get("airspeed_ms") is None:
-            out.append({"field": "design_points", "row": i, "level": "warning", "message": "give the axial airspeed (0 for hover / static)"})
+            out.append({"field": "design_points", "row": i, "level": "warning", "code": "no_airspeed", "message": "give the axial airspeed (0 for hover / static)"})
     fluid = v.get("fluid") or ("sea_water" if v.get("application") == "marine" else "air")
     d_m = (d_max or 0.0) / 1000.0
     for i, p in enumerate(points):
@@ -261,17 +262,17 @@ def _propeller_checks(v: dict) -> list[dict]:
             mach_max = v.get("tip_mach_max") or 0.7
             a = _isa_speed_of_sound(float(p.get("temperature_C") if p.get("temperature_C") is not None else 15.0))
             if tip > mach_max * a:
-                out.append({"field": "design_points", "row": i, "level": "warning", "tip_speed_ms": round(tip, 1),
+                out.append({"field": "design_points", "row": i, "level": "warning", "code": "tip_speed", "tip_speed_ms": round(tip, 1),
                             "message": f"tip speed {tip:.0f} m/s at the largest diameter is above Mach {mach_max:g} ({mach_max * a:.0f} m/s)"})
         elif v.get("tip_speed_max_ms") and tip > float(v["tip_speed_max_ms"]):
-            out.append({"field": "design_points", "row": i, "level": "warning", "tip_speed_ms": round(tip, 1),
+            out.append({"field": "design_points", "row": i, "level": "warning", "code": "tip_speed", "tip_speed_ms": round(tip, 1),
                         "message": f"tip speed {tip:.0f} m/s at the largest diameter is above the limit {v['tip_speed_max_ms']:g} m/s"})
     mass, rotors = v.get("vehicle_mass_kg"), v.get("rotor_count")
     if mass and rotors and not any(p.get("name") == "hover" for p in points):
-        out.append({"field": "design_points", "level": "info", "hover_thrust_N": round(mass * G / rotors, 2),
+        out.append({"field": "design_points", "level": "info", "code": "no_hover", "hover_thrust_N": round(mass * G / rotors, 2),
                     "message": f"no hover point: the vehicle mass gives {mass * G / rotors:.1f} N per rotor"})
     if fluid != "air" and v.get("application") not in (None, "marine"):
-        out.append({"field": "fluid", "level": "warning", "message": "a water propeller on an application that is not marine"})
+        out.append({"field": "fluid", "level": "warning", "code": "fluid", "message": "a water propeller on an application that is not marine"})
     return out
 
 
@@ -288,25 +289,25 @@ def _other_checks(v: dict) -> list[dict]:
         if not no:
             continue
         if no.casefold() in ids:
-            out.append({"field": "requirements", "row": i, "level": "warning", "message": f"the number {no} is used twice (also row {ids[no.casefold()] + 1})"})
+            out.append({"field": "requirements", "row": i, "level": "warning", "code": "number_twice", "message": f"the number {no} is used twice (also row {ids[no.casefold()] + 1})"})
         else:
             ids[no.casefold()] = i
         if r.get("priority") == "must" and not r.get("verification"):
-            out.append({"field": "requirements", "row": i, "level": "warning", "message": "a must requirement without a verification"})
+            out.append({"field": "requirements", "row": i, "level": "warning", "code": "unverified", "message": "a must requirement without a verification"})
     # a test may prove a requirement, a safety item, an interface or a constraint (A6 -> S1, R24: US · thruststand 2026-12-13)
     provable = set(ids) | {(r.get("no") or "").strip().casefold() for t in ("safety", "interfaces", "constraints") for r in v.get(t) or []}
     for i, r in enumerate(v.get("acceptance_tests") or []):
         named = [x.strip() for x in (r.get("requirements") or "").replace(";", ",").split(",") if x.strip()]
         stray = [x for x in named if x.casefold() not in provable]
         if stray:
-            out.append({"field": "acceptance_tests", "row": i, "level": "warning", "message": f"no requirement, safety, interface or constraint row numbered {', '.join(stray)}"})
+            out.append({"field": "acceptance_tests", "row": i, "level": "warning", "code": "unknown_rows", "message": f"no requirement, safety, interface or constraint row numbered {', '.join(stray)}"})
     for table in _OPEN_TABLES:
         n = sum(1 for r in v.get(table) or [] if r.get("status") == "open")
         if n:
-            out.append({"field": table, "level": "info", "open": n, "message": f"{n} row(s) still open"})
+            out.append({"field": table, "level": "info", "code": "rows_open", "open": n, "message": f"{n} row(s) still open"})
     q = sum(1 for r in v.get("open_questions") or [] if r.get("state") != "answered")
     if q:
-        out.append({"field": "open_questions", "level": "info", "open": q, "message": f"{q} question(s) not answered"})
+        out.append({"field": "open_questions", "level": "info", "code": "questions_open", "open": q, "message": f"{q} question(s) not answered"})
     return out
 
 

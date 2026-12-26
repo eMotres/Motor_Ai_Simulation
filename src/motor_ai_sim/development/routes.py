@@ -884,13 +884,21 @@ async def put_controller_spec(request: Request, project_id: str):
     """Save the whole ``fields`` map at ``revision`` (409 when somebody saved in between); the change is recorded field by field.
     The requirements (Specification tab) are changed by the project owner and admins, the model / measured results (Controller sim
     tab) by MOTRES staff (owner 2026-11-23); a save that touches a side the caller may not change is refused whole (403)."""
-    from motor_ai_sim.development import controller_spec as CS
     user, project, _ = _readable_project(request, project_id)
     _controller_project(project)
-    may = {"requirements": access.can_edit_spec(user, project), "results": access.is_engineer(user)}
-    if not any(may.values()):
+    if not any(_controller_may(user, project).values()):
         raise HTTPException(status_code=403, detail="Only the project owner or an admin can edit the specification")
-    body = await request.json()
+    return save_controller_spec_for(user, project, await request.json())
+
+
+def _controller_may(user: dict, project: dict) -> dict[str, bool]:
+    return {"requirements": access.can_edit_spec(user, project), "results": access.is_engineer(user)}
+
+
+def save_controller_spec_for(user: dict, project: dict, body: Any, *, audit_details: dict | None = None) -> dict:
+    """The work of ``PUT /{id}/controller-spec`` for a resolved caller; the help assistant's card saves through here too."""
+    from motor_ai_sim.development import controller_spec as CS
+    project_id, may = project["id"], _controller_may(user, project)
     if not isinstance(body, dict) or set(body) - {"fields", "revision"}:
         raise HTTPException(status_code=400, detail="Expected {fields, revision}")
     try:
@@ -922,7 +930,7 @@ async def put_controller_spec(request: Request, project_id: str):
         store.append_jsonl(project_id, CS.HISTORY, {"revision": doc["revision"], "at": doc["updated_at"], "by": _email(user),
                                                     "changes": out["changes"]})
         store.append_audit(project_id, _email(user), "update", "controller_spec", "controller_spec",
-                           {"revision": doc["revision"], "fields": [c["field"] for c in out["changes"]]})
+                           {"revision": doc["revision"], "fields": [c["field"] for c in out["changes"]]} | dict(audit_details or {}))
     # the normalized fields on EVERY answer, a no-op save too (its stored file may still hold an earlier shape; Astra on #834)
     return _controller_authors({**doc, "fields": fields, "changed": [c["field"] for c in out["changes"]]}, user)
 
@@ -966,12 +974,22 @@ def get_type_spec(request: Request, project_id: str):
 async def put_type_spec(request: Request, project_id: str):
     """Save the whole ``fields`` map at ``revision`` (409 when somebody saved in between), the project owner and admins only (the
     rule of every specification); the change is recorded field by field in the history and the audit."""
-    from motor_ai_sim.development import typed_spec as TS
     user, project, _ = _readable_project(request, project_id)
-    kind = _typed_kind(project)
+    _typed_kind(project)
+    _typed_right(user, project)
+    return save_type_spec_for(user, project, await request.json())
+
+
+def _typed_right(user: dict, project: dict) -> None:
     if not access.can_edit_spec(user, project):
         raise HTTPException(status_code=403, detail="Only the project owner or an admin can edit the specification")
-    body = await request.json()
+
+
+def save_type_spec_for(user: dict, project: dict, body: Any, *, audit_details: dict | None = None) -> dict:
+    """The work of ``PUT /{id}/type-spec`` for a resolved caller; the help assistant's card saves through here too."""
+    from motor_ai_sim.development import typed_spec as TS
+    project_id, kind = project["id"], _typed_kind(project)
+    _typed_right(user, project)
     if not isinstance(body, dict) or set(body) - {"fields", "revision"}:
         raise HTTPException(status_code=400, detail="Expected {fields, revision}")
     try:
@@ -996,7 +1014,7 @@ async def put_type_spec(request: Request, project_id: str):
         store.append_jsonl(project_id, TS.history_name(kind), {"revision": doc["revision"], "at": doc["updated_at"], "by": _email(user),
                                                                "changes": out["changes"]})
         store.append_audit(project_id, _email(user), "update", f"{kind}_spec", f"{kind}_spec",
-                           {"revision": doc["revision"], "fields": [c["field"] for c in out["changes"]]})
+                           {"revision": doc["revision"], "fields": [c["field"] for c in out["changes"]]} | dict(audit_details or {}))
     return _controller_authors({**_typed_answer(kind, doc, values), "changed": [c["field"] for c in out["changes"]]}, user)
 
 

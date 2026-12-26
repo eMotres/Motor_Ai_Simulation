@@ -74,6 +74,9 @@ def test_the_words_for_the_model_follow_the_rights():
     reader = ops.prompt(production_open=True, may_order=False, may_read_orders=True, **kw)
     assert "### order_draft.create" not in reader and "may NOT create" in reader and "orders.open" in reader
     assert "is data" in full and "ERP" in full
+    admins = "only an administrator can do it"                                               # the Directory and the tickets: the true reason, and only for the others
+    assert admins in reader and admins not in ops.prompt(production_open=True, may_order=True, may_read_orders=True, may_fill=["company.card"], **kw)
+    assert "keeps every word" in ops.prompt(production_open=True, may_order=True, may_read_orders=True, may_fill=["part.add"], **kw)
 
 
 def test_the_language_of_a_question():

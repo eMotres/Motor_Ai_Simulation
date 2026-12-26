@@ -1,6 +1,6 @@
 # The assistant in a project
 
-**Ask the assistant to fill in the project.** The project owner and project engineers can ask in this chat: "the customer is ...", "note at motor M2: waiting for the winding data". MOTRES staff can also ask for the name, the stage, a line in the staff notes, and which motor is recommended, current or a trial. The card shows each field as it is now and as it will be; **Save** writes it. The specification itself is filled in on its own page.
+**Ask the assistant to fill in the project.** The project owner and project engineers can ask in this chat: "the customer is ...", "note at motor M2: waiting for the winding data". MOTRES staff can also ask for the name, the stage, a line in the staff notes, and which motor is recommended, current or a trial. The card shows each field as it is now and as it will be; **Save** writes it. Only the project owner and administrators change the specification that way.
 
 **Ask the assistant to sort the files.** For example "the thermal report belongs to calculations", "the drawing is revision B" or "report v1 is replaced by report v2". Check the card, then press **Save**. A replaced file goes into the archive; nothing is deleted. The assistant uploads no files.
 

@@ -270,6 +270,8 @@ const MECH_RESULT_COLS: ColumnDef[] = [
   { key: 'sleeve_hoop_p995_mpa', label: 'Sleeve σθ', unit: 'MPa', d: 0,
     better: 'lo', kind: 'result' },
   { key: 'sf_iron', label: 'SF iron', d: 2, better: 'hi', kind: 'result' },
+  // only a row whose contact did not settle with friction carries it
+  { key: 'contact_friction', label: 'Friction', kind: 'result' },
   { key: 'iron_vm_p995_mpa', label: 'Iron VM p99.5', unit: 'MPa', d: 0,
     better: 'lo', kind: 'result' },
   { key: 'magnet_s1_p995_mpa', label: 'Magnet σ1', unit: 'MPa', d: 0,

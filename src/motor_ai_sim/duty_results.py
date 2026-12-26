@@ -2135,6 +2135,7 @@ def compact_coupled(out: Dict[str, Any]) -> Dict[str, Any]:
         # `critical_speeds` rides along for the same reason and carries the
         # Campbell sweep the diagram is drawn from (A4, same day).
         "mechanical": _pick(mech, ("verdict", "sf_min", "sf_min_part",
+                                   "friction_note",
                                    "rpm", "refused", "reason", "modes",
                                    "critical_speeds")),
         "elapsed_s": _f(o.get("elapsed_s")),

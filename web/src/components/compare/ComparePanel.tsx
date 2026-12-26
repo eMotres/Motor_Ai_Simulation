@@ -321,6 +321,8 @@ const MECH_COLS: ResultCol[] = ([
   { key: 'sf_sleeve', label: 'SF sleeve', d: 2, better: 'hi' },
   { key: 'sleeve_hoop_p995_mpa', label: 'Sleeve hoop', unit: 'MPa', d: 0, better: 'lo' },
   { key: 'sf_iron', label: 'SF iron', d: 2, better: 'hi' },
+  // only a row whose contact did not settle with friction carries it
+  { key: 'contact_friction', label: 'Friction', text: true },
   { key: 'iron_vm_p995_mpa', label: 'Iron VM', unit: 'MPa', d: 0, better: 'lo' },
   { key: 'magnet_s1_p995_mpa', label: 'Magnet σ1', unit: 'MPa', d: 1, better: 'lo' },
   // Growth comes straight off the air gap, which is why it sits with the stresses.

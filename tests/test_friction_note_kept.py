@@ -98,3 +98,44 @@ def test_the_coupled_block_carries_the_note(monkeypatch, note):
     monkeypatch.setattr(coupled, "_bulk_temp", lambda _c: 80.0)
     block = coupled._mechanical_step({"mechanical": True}, {}, rpm=1000.0)
     assert block["ok"] and block.get("friction_note") == note
+
+
+LIMIT = {"rpm_sf1": 12_900.0, "reached": True, "limiting_part": "sleeve", "n_solves": 5, "analysed_rpm": 9000.0}
+
+
+@pytest.mark.parametrize("loose", [True, False])
+def test_every_reader_of_the_stored_factor_says_it(loose):
+    from motor_ai_sim import datasheet, report_customer
+    from motor_ai_sim.development import motor_view
+    from motor_ai_sim.digest import readable
+    words = "solved without friction"
+    case = _case(NOTE if loose else None)
+    ls = {**LIMIT, **({"without_friction_rpm": [12_800.0, 13_000.0]} if loose else {})}
+    rs = duty_results.compact_mechanical("rotor_stress", {"primary_case": "a", "cases": {"a": case}, "limit_speed": ls}, {}, None)
+    kinds = {"rotor_stress": rs}
+
+    block = motor_view.duty_rotor_stress(kinds)
+    assert block["sf_min"] == 3.0
+    assert block.get("without_friction") is (True if loose else None)
+    assert block.get("limit_speed_without_friction") == ([2, 6] if loose else None)
+    assert NOTE not in str(block)                           # the short form only
+    assert motor_view.worst_case_rotor_stress({"d": kinds}).get("without_friction") is (True if loose else None)
+
+    texts = [report_customer.overspeed_cell([{"res": kinds}], 1000)[0], report.overspeed_case_cell(rs, 1000), readable.headline(kinds),
+             *[v for k, v in _rows(rs).items() if k.startswith("Lowest safety factor")],
+             datasheet.limit_speed_datasheet_row({"d": kinds})[2]]
+    assert len(texts) == 5
+    for text in texts:
+        assert (words in text) is loose, text
+    en, zh = readable.result_line("d", kinds)
+    assert (words in en) is loose and ("无摩擦" in zh) is loose
+    warned = [w["quantity"] for w in report.duty_warnings({"sf_min": 1.5, "sf_min_part": "magnet", "sf_without_friction": loose})
+              if w["rule"] == "safety_factor"]
+    assert warned and all((words in q) is loose for q in warned)
+
+
+def test_the_stored_coupled_result_keeps_the_note():
+    def kept(mech):
+        return duty_results.compact_coupled({"coupling": {"mechanical": {"sf_min": 3.0, **mech}}})["mechanical"]
+    assert kept({"friction_note": NOTE})["friction_note"] == NOTE
+    assert "friction_note" not in kept({})

@@ -23,6 +23,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from motor_ai_sim import workspace as _WSP
 from motor_ai_sim import jobs as _JOBS
 from motor_ai_sim import run_history as _RH
+from motor_ai_sim.friction_note import solved_without_friction
 from motor_ai_sim.progress import poll as _progress_poll
 from motor_ai_sim.progress import route_progress as _route_progress
 
@@ -1491,11 +1492,6 @@ def _tip_speed_cap(motor) -> tuple:
                  f"(r = {r_mm:.1f} mm) — no rotor steel survives beyond it")
 
 
-def _solved_without_friction(case: Any) -> bool:
-    """The contact did not settle with friction and this case is the frictionless rotor (``contact.friction_note``)."""
-    return isinstance(case, dict) and bool((case.get("contact") or {}).get("friction_note"))
-
-
 def _limit_speed_summary(out0: Dict[str, Any]) -> str:
     try:
         blk = out0.get("limit_speed") or {}
@@ -1732,7 +1728,7 @@ def limit_speed(
                 # speed nobody asked to see reported.
                 return 0.0, (exc.pair or None), {}, None
             _case_name, case = next(iter(out["cases"].items()))
-            if _solved_without_friction(case):
+            if solved_without_friction(case):
                 no_friction.append(float(cand_rpm))
             if rsm.case_failed(case):
                 # Not retained without adhesive at this speed (2026-10-25): a
@@ -2071,7 +2067,7 @@ def _auto_limit_speed(out: Dict[str, Any], geo: Optional[str],
 
             solves_done = 0
             # speeds answered without friction, the analysed one included
-            no_friction = [rpm0] if _solved_without_friction(case0) else []
+            no_friction = [rpm0] if solved_without_friction(case0) else []
 
             def _solve_rpm(cand_rpm: float):
                 nonlocal solves_done
@@ -2098,7 +2094,7 @@ def _auto_limit_speed(out: Dict[str, Any], geo: Optional[str],
                 except rsm.RotorRanAway as exc:
                     return 0.0, (exc.pair or None), {}
                 _name, sol_case = next(iter(sol["cases"].items()))
-                if _solved_without_friction(sol_case):
+                if solved_without_friction(sol_case):
                     no_friction.append(float(cand_rpm))
                 if rsm.case_failed(sol_case):
                     # not retained without adhesive — below any target

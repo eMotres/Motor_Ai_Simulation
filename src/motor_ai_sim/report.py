@@ -48,6 +48,8 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 
 from motor_ai_sim.sleeve import has_sleeve
+from motor_ai_sim import friction_note as _FN
+from motor_ai_sim.friction_note import solved_without_friction
 
 
 def _col_sleeved(col: Any) -> bool:
@@ -6184,8 +6186,9 @@ def duty_warnings(ctx: Dict[str, Any]) -> List[Dict[str, Any]]:
             "note": str(ctx["rotor_not_retained"])})
     out.append(_warn(
         "safety_factor", duty,
-        "Mechanical safety factor%s" % (
-            " (%s)" % ctx["sf_min_part"] if ctx.get("sf_min_part") else ""),
+        "Mechanical safety factor%s%s" % (
+            " (%s)" % ctx["sf_min_part"] if ctx.get("sf_min_part") else "",
+            ", " + _FN.SHORT if ctx.get("sf_without_friction") else ""),
         ctx.get("sf_min"), ctx.get("sf_limit", SF_ACCEPT), "",
         "Thicken the sleeve or raise its interference, shorten the magnet "
         "overhang, add material at the bridge root%s.%s"
@@ -9098,6 +9101,7 @@ def _warning_context(col: Dict[str, Any], *, mats: Dict[str, Any],
         parts = ms.get("parts") or {}
         ctx["sf_min"] = _numf(ms.get("sf_min"))
         ctx["sf_min_part"] = ms.get("sf_min_part")
+        ctx["sf_without_friction"] = solved_without_friction(ms)
         # "not retained — fails" (owner rule 2026-10-25, no adhesive): a FAIL
         # has no SF, and the reason is what the warnings row prints instead.
         _ret = ms.get("retention") if isinstance(ms.get("retention"), dict) else {}
@@ -19987,11 +19991,6 @@ def short_cell(text: Any, limit: int = 70) -> Optional[str]:
     return t if len(t) <= limit else t[:limit - 1].rstrip() + "…"
 
 
-def solved_without_friction(m: Any) -> bool:
-    """The solve with friction did not settle and the stored answer has frictionless joints (``contact.friction_note``)."""
-    return isinstance(m, dict) and bool((m.get("contact") or {}).get("friction_note"))
-
-
 def torque_path_cell(m: Optional[Dict[str, Any]]) -> Optional[str]:
     """'held' / 'slips' / 'no verdict (friction alone 1,097 N·m vs 722 applied)' (owner 2026-10-26, edit 2)."""
     if not isinstance(m, dict):
@@ -20052,7 +20051,7 @@ def overspeed_case_cell(m: Optional[Dict[str, Any]], overspeed_rpm: Any) -> str:
     rpm = _numf((m or {}).get("rpm")) if isinstance(m, dict) else None
     sf = _numf((m or {}).get("sf_min")) if isinstance(m, dict) else None
     if ov is not None and rpm is not None and sf is not None and rpm >= ov - 0.5:
-        return "SF %s at %s" % (_fmt(sf, 2), _fmt(rpm, 0, "rpm"))
+        return "SF %s at %s%s" % (_fmt(sf, 2), _fmt(rpm, 0, "rpm"), ", " + _FN.SHORT if solved_without_friction(m) else "")
     return "pending" + (" (%s)" % _fmt(ov, 0, "rpm") if ov is not None else "")
 
 
@@ -20100,7 +20099,8 @@ def mech_compare_rows(cols: List[Dict[str, Any]],
     # hold its magnets without adhesive reads as a FAIL, never as an SF.
     S("Lowest safety factor (target ≥ %s)" % _fmt(ROTOR_SF_TARGET, 0),
       lambda c: (ROTOR_NOT_RETAINED if case_not_retained(_m(c))
-                 else rotor_sf_cell((_m(c) or {}).get("sf_min"))))
+                 else rotor_sf_cell((_m(c) or {}).get("sf_min"))
+                 + ("; " + _FN.SHORT if solved_without_friction(_m(c)) else "")))
     S("…on part", lambda c: (_m(c) or {}).get("sf_min_part"))
     S("Worst case solved", lambda c: rotor_worst_case_words(_m(c)))
     S("Magnetic pull in the case", lambda c: (short_cell(((_m(c) or {}).get("pull") or {}).get("label"), 50)
@@ -20222,10 +20222,8 @@ def mech_compare_rows(cols: List[Dict[str, Any]],
 def _limit_speed_words(ls: Optional[Dict[str, Any]]) -> Optional[str]:
     """The limit speed in words, and whether the search used speeds that were solved without friction."""
     txt = _limit_speed_found(ls)
-    n = len((ls or {}).get("without_friction_rpm") or []) if isinstance(ls, dict) else 0
-    if txt is None or not n:
-        return txt
-    return "%s; solved without friction at %d of %d speeds" % (txt, n, int(ls.get("n_solves") or 0) + 1)
+    loose = _FN.limit_speed_words(ls)
+    return "%s; %s" % (txt, loose) if txt is not None and loose else txt
 
 
 def _limit_speed_found(ls: Optional[Dict[str, Any]]) -> Optional[str]:

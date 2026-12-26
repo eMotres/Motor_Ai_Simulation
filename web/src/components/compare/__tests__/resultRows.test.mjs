@@ -184,8 +184,14 @@ function mechanicalRowFromResult(stress, modal, rotordyn, wantCase) {
   put(out, 'retention_verdict', str(c?.magnet_retention?.verdict));
 
   const tp = c?.torque_path;
-  put(out, 'torque_path_verdict', str(tp?.verdict));
-  if (typeof tp?.held === 'boolean') out.poles_held = tp.held;
+  const loose = !!c?.contact?.friction_note;
+  if (loose) out.contact_friction = 'solved without';
+  if (loose && !str(tp?.verdict)?.startsWith('poles held by')) {
+    if (str(tp?.verdict)) out.torque_path_verdict = 'no verdict';
+  } else {
+    put(out, 'torque_path_verdict', str(tp?.verdict));
+    if (typeof tp?.held === 'boolean') out.poles_held = tp.held;
+  }
 
   const modes = modal?.modes ?? [];
   put(out, 'mode1_hz', num(modes[0]?.f_hz));
@@ -624,6 +630,19 @@ test('the verdicts ride as text, and "not held" is stored as false', () => {
   const noVerdict = { ...STRESS, cases: { '23,000 rpm':
     { ...CASE, torque_path: { ...CASE.torque_path, held: null } } } };
   assert.ok(!('poles_held' in mechanicalRowFromResult(noVerdict, null, null)));
+});
+
+test('a row solved without friction says so and carries no friction verdict', () => {
+  const with_ = (over) => ({ ...STRESS, cases: { '23,000 rpm': { ...CASE, ...over } } });
+  const contact = { ...CASE.contact, friction_note: 'never settled' };
+  const r = mechanicalRowFromResult(with_({ contact }), null, null);
+  assert.equal(r.contact_friction, 'solved without');
+  assert.equal(r.torque_path_verdict, 'no verdict');
+  assert.ok(!('poles_held' in r));
+  // pocket walls hold by pressure: that verdict stays
+  const walls = mechanicalRowFromResult(with_({ contact, torque_path: { verdict: 'poles held by the pocket walls', held: null } }), null, null);
+  assert.equal(walls.torque_path_verdict, 'poles held by the pocket walls');
+  assert.ok(!('contact_friction' in mechanicalRowFromResult(STRESS, null, null)));
 });
 
 test('a machine with no sleeve simply has no sleeve columns', () => {

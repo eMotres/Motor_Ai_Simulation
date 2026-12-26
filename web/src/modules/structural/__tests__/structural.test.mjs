@@ -88,7 +88,9 @@ test('a copied run on a newer file keeps what was found and counts what was not'
     loads: [{ kind: 'force', name: 'F', case: '', faces: [6], vector: [1, 0, 0] }, { kind: 'g', name: 'G', case: '', vector: [0, 0, -1] }], masses: [], modes: 6, mesh: { size: 5 }, power_w: 1000 };
   const m = { faces: { 2: { state: 'same', face: 2 }, 3: { state: 'changed', face: 3 }, 4: { state: 'lost', face: null }, 6: { state: 'lost', face: null } }, bodies: [0, null] };
   const r = P.fromRun('Run', setup, g, m);
-  assert.deepEqual([r.changed, r.lost], [1, 2]);
+  assert.deepEqual([r.changed, r.lost], [[], ['B', 'F']]);
+  const half = P.fromRun('Run', setup, g, { ...m, faces: { ...m.faces, 4: { state: 'same', face: 4 }, 6: { state: 'same', face: 6 } } });
+  assert.deepEqual([half.changed, half.lost], [['B'], []]);
   assert.deepEqual(r.draft.supports[0].faces, [2, 3]);
   assert.deepEqual(r.draft.loads.map((l) => l.name), ['G']);                // the force lost its face
   assert.deepEqual(r.draft.joints, []);
@@ -113,6 +115,9 @@ test('numbers: three figures, a round top of the scale, a round enlargement, how
   assert.deepEqual(P.modeMoves([0, 0, 0, 0, 0, 0.7]), { key: 'turns', axis: 'Z' });
   assert.equal(P.modeMoves([0.01, 0, 0, 0, 0, 0.02]).key, 'local');
   assert.equal(P.pct(-0.0274), '−2.7 %');
+  assert.deepEqual([10, -20000, 0.15, 1 / 3].map(P.typed), ['10', '-20000', '0.15', '0.333333']);
+  const c = (safety, stress) => ({ safety, stress, nodal: 0 });
+  assert.deepEqual([P.worstCase([]), P.worstCase([c(4, 9), c(2, 5), c(3, 99)]), P.worstCase([c(null, 9), c(null, 20)])], [0, 1, 1]);
 });
 
 test('the scene: faces to pick, edges between faces only, and fields with a movement', () => {

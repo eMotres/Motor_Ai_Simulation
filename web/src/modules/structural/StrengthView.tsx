@@ -34,7 +34,7 @@ export default function StrengthView(p: Props) {
   const items: SubTabItem<ViewId>[] = [
     { id: 'setup', label: t('view.setup') },
     ...(fields && c ? [{ id: 'stress' as const, label: t('view.stress') }, { id: 'safety' as const, label: t('view.safety'), disabled: !p.yields.some((y) => y) }, { id: 'u' as const, label: t('view.u') }] : []),
-    ...(fields ? modes.map((m, i) => ({ id: `mode${i}` as ViewId, label: `${t('view.mode', { n: i + 1 })}  ${fmt(m.hz)} Hz`, testId: `view-mode${i}` })) : []),
+    ...(fields ? modes.map((m, i) => ({ id: `mode${i}` as ViewId, label: `${t('view.mode', { n: i + 1 })} · ${fmt(m.hz)} Hz`, testId: `view-mode${i}` })) : []),
   ];
   const view: ViewId = items.some((i) => i.id === p.view && !i.disabled) ? p.view : 'setup';
   const { onView } = p;
@@ -88,7 +88,7 @@ export default function StrengthView(p: Props) {
         )}
       </Box>
       <Box sx={{ position: 'relative', height: { xs: '56vh', lg: 'calc(100vh - 470px)' }, minHeight: { xs: 300, lg: 440 } }}>
-        <UnifiedViewer sourceKey={p.sourceKey} resetKey={p.sourceKey} activeParts={drawn.parts} toolbarSpec="full" keepView contextLostText={t('contextLost')} noViewText={t('nothingYet')}
+        <UnifiedViewer sourceKey={p.sourceKey} resetKey={p.sourceKey} activeParts={drawn.parts} toolbarSpec="full" keepView initialView="iso" contextLostText={t('contextLost')} noViewText={t('nothingYet')}
           onSceneSelect={select} highlightNames={lit} hiddenNames={p.hidden} />
         {drawn.scale && <Legend scale={drawn.scale} />}
       </Box>
@@ -100,13 +100,13 @@ const ticks = (top: number): Array<[number, string]> => [0, 0.25, 0.5, 0.75, 1].
 
 /** The colour scale: the same bands as the view paints. */
 const Legend: React.FC<{ scale: Scale }> = ({ scale }) => (
-  <Box data-testid="strength-legend" sx={{ position: 'absolute', right: 12, top: { xs: 150, sm: 170 }, bottom: 24, maxHeight: 300, display: 'flex', gap: 0.75, pointerEvents: 'none', fontSize: 11.5, color: 'var(--text-1)' }}>
+  <Box data-testid="strength-legend" sx={{ position: 'absolute', right: { xs: 'auto', sm: 12 }, left: { xs: 0, sm: 'auto' }, top: { xs: 'auto', sm: 208 }, bottom: 16, height: { xs: 190, sm: 'auto' }, maxHeight: 300, display: 'flex', gap: 0.75, pointerEvents: 'none', fontSize: 11.5, color: 'var(--text-1)' }}>
     <Box sx={{ position: 'relative', width: 46 }}>
       {scale.ticks.map(([x, label]) => <Box key={x} sx={{ position: 'absolute', right: 0, bottom: `calc(${100 * x}% - 8px)`, bgcolor: 'var(--overlay)', px: 0.4, borderRadius: 0.5 }}>{label}</Box>)}
     </Box>
     <Box sx={{ width: 15, display: 'flex', flexDirection: 'column-reverse', border: '1px solid var(--line)' }}>
       {Array.from({ length: N_BANDS }, (_, i) => <Box key={i} sx={{ flex: 1, bgcolor: `rgb(${bandColor(i, N_BANDS).map(Math.round).join(',')})` }} />)}
     </Box>
-    <Box sx={{ position: 'absolute', top: -24, right: 0, whiteSpace: 'nowrap', bgcolor: 'var(--overlay)', px: 0.4, borderRadius: 0.5 }}>{scale.title}</Box>
+    <Box sx={{ position: 'absolute', top: -24, right: { xs: 'auto', sm: 0 }, left: { xs: 10, sm: 'auto' }, whiteSpace: 'nowrap', bgcolor: 'var(--overlay)', px: 0.4, borderRadius: 0.5 }}>{scale.title}</Box>
   </Box>
 );

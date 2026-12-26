@@ -40,7 +40,7 @@ export interface ViewerState {
 
 /** Faces meeting at more than this angle draw an outline; tessellated cylinders (a few degrees per facet) stay smooth. */
 const EDGE_ANGLE_DEG = 25;
-const PICKED: Vec3 = [0.02, 0.22, 0.95];               // a CAD face named in the highlight (linear RGB)
+const PICKED: Vec3 = [0.85, 0.02, 0.42];               // a CAD face named in the highlight (linear RGB): magenta, no support or load has it
 const SWING_S = 1.6;                                   // one full swing of a part with a movement, seconds
 const EDGE_SLICE_MS = 12;                              // outline work per slice; the rest waits for the next tick
 

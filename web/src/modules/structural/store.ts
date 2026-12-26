@@ -9,7 +9,7 @@ import type { Geometry, Run, RunRow, Source } from './types';
 type SourceRef = Pick<Source, 'kind' | 'id'>;
 export interface Fields { mesh: FieldMesh; arrays: Record<string, FieldArray> }
 /** What a copied set-up needs a look at after its faces were looked for on another revision. */
-export interface Rebased { changed: number; lost: number }
+export type Rebased = Pick<ReturnType<typeof fromRun>, 'changed' | 'lost'>;
 
 interface State {
   projects: ProjectRow[] | null; project: string;

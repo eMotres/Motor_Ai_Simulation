@@ -23,15 +23,15 @@ const Tile: React.FC<{ label: string; value: string; tip?: string; colour?: stri
 export function ResultTiles({ result: r, caseIndex, names }: { result: Result; caseIndex: number; names: string[] }) {
   const { t } = useTranslation('structural');
   const c = r.fine.cases[Math.min(caseIndex, r.fine.cases.length - 1)], hz = r.fine.modes[0]?.hz;
-  const bound = r.upper_bound.length > 0;
+  const bound = r.upper_bound.length > 0, of = r.fine.cases.length > 1 && c ? ` · ${c.case}` : '';
   return (
     <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'repeat(2, minmax(0, 1fr))', md: 'repeat(5, minmax(0, 1fr))' }, gap: 1.25 }} data-testid="strength-tiles">
       {hz !== undefined && <Tile label={t(bound ? 'tile.hzRigid' : 'tile.hz')} value={`${bound ? '≤ ' : ''}${fmt(hz)} Hz`} tip={bound ? t('tile.boundTip', { list: r.upper_bound.join(', ') }) : undefined} testId="tile-hz" />}
       {c && <>
-        <Tile label={t('tile.safety')} value={c.safety === null ? '–' : fmt(c.safety, 2)} colour={c.safety !== null && c.safety < 1 ? '#dc2626' : undefined} tip={c.safety_body !== null ? t('tile.safetyTip', { body: names[c.safety_body] ?? '' }) : t('tile.noYield')} testId="tile-safety" />
-        <Tile label={t('tile.stress')} value={`${fmt(c.stress)} MPa`} tip={t('tile.stressTip', { volume: fmt(r.fine.hot_mm3, 2), clear: fmt(r.fine.clear_mm, 2) })} testId="tile-stress" />
-        <Tile label={t('tile.peak')} value={`${fmt(c.peak)} MPa`} colour={AMBER} tip={t('tile.peakTip')} testId="tile-peak" />
-        <Tile label={t('tile.u')} value={`${fmt(c.u)} mm`} testId="tile-u" />
+        <Tile label={t('tile.safety') + of} value={c.safety === null ? '–' : fmt(c.safety, 2)} colour={c.safety !== null && c.safety < 1 ? '#dc2626' : undefined} tip={c.safety_body !== null ? t('tile.safetyTip', { body: names[c.safety_body] ?? '' }) : t('tile.noYield')} testId="tile-safety" />
+        <Tile label={t('tile.stress') + of} value={`${fmt(c.stress)} MPa`} tip={t('tile.stressTip', { volume: fmt(r.fine.hot_mm3, 2), clear: fmt(r.fine.clear_mm, 2) })} testId="tile-stress" />
+        <Tile label={t('tile.peak') + of} value={`${fmt(c.peak)} MPa`} colour={AMBER} tip={t('tile.peakTip')} testId="tile-peak" />
+        <Tile label={t('tile.u') + of} value={`${fmt(c.u)} mm`} testId="tile-u" />
       </>}
     </Box>
   );

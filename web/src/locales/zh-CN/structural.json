@@ -102,7 +102,7 @@
   "allEqualTip": "加入该实体上与所选孔或面相同的全部孔或面。",
   "clear": "清除",
   "meshAndModes": "网格与模态",
-  "meshSize": "单元尺寸",
+  "meshSize": "单元",
   "meshSizeTip": "两套网格中较细网格的尺寸；小孔和圆角会自动加密。本零件建议值：{size} mm。",
   "modesCount": "模态数",
   "power": "功率",
@@ -115,7 +115,8 @@
     "power": "功率不是有效数字。",
     "load": "没有可计算的内容：请添加载荷或设置模态数。"
   },
-  "rebased": "已将设置套用到新版本文件。{changed} 个面有变化，请检查；{lost} 个面未找到，请重新选择。",
+  "rebasedChanged": "在新版本文件中有移动或变化，请检查：{names}。",
+  "rebasedLost": "在新版本文件中未找到，请重新选择：{names}。",
   "overlap": "实体重叠 {volume} mm³。公共体积只计入其中一个实体。",
   "view": {
     "label": "视图",

@@ -102,8 +102,8 @@
   "allEqualTip": "Adds every hole or face of this body that is the same as the picked ones.",
   "clear": "Clear",
   "meshAndModes": "Mesh and modes",
-  "meshSize": "Element size",
-  "meshSizeTip": "Size of the finer of the two meshes; small holes and fillets are meshed finer by themselves. Suggested for this part: {size} mm.",
+  "meshSize": "Element",
+  "meshSizeTip": "Element size of the finer of the two meshes; small holes and fillets are meshed finer by themselves. Suggested for this part: {size} mm.",
   "modesCount": "Modes",
   "power": "Power",
   "powerTip": "Optional: the power the assembly gives. The result then names the power per mass.",
@@ -115,7 +115,8 @@
     "power": "The power is not a number.",
     "load": "Nothing to compute: add a load or ask for modes."
   },
-  "rebased": "The set-up was put on the newer file. {changed, plural, one {# face} other {# faces}} changed: check them. {lost, plural, one {# face was} other {# faces were}} not found: pick them again.",
+  "rebasedChanged": "Moved or changed in the newer file, please check: {names}.",
+  "rebasedLost": "Not found in the newer file, pick again: {names}.",
   "overlap": "Bodies overlap by {volume} mm³. The common volume was given to one of them.",
   "view": {
     "label": "Picture",

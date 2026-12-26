@@ -7,7 +7,7 @@ import VisibilityIcon from '@mui/icons-material/VisibilityOutlined';
 import VisibilityOffIcon from '@mui/icons-material/VisibilityOffOutlined';
 import { useTranslation } from 'react-i18next';
 import HelpTip from '../../components/common/HelpTip';
-import { COLOUR, LOAD_KINDS, SUPPORT_KINDS, countHoles, equalFaces, fmt, holeSides, isSupport, needsFaces, newForm, num, toRow, type Draft, type Form, type FormKind } from './plain';
+import { COLOUR, LOAD_KINDS, SUPPORT_KINDS, countHoles, equalFaces, fmt, holeSides, isSupport, needsFaces, newForm, num, toRow, typed, type Draft, type Form, type FormKind } from './plain';
 import { bodyColour } from './scene';
 import type { Geometry, Load, Mass, Material, Support } from './types';
 
@@ -87,9 +87,9 @@ export default function SetupColumn(p: Props) {
         {p.form && !isSupport(p.form.kind) && p.form.kind !== 'joint' && formCard}
       </Card>
 
-      {g.bodies.length > 1 && (
+      {g.bodies.length > 1 && (!readOnly || d.joints.length > 0) && (
         <Card title={t('joints')} tip={t('jointsTip')} testId="strength-joints" right={!readOnly && <Button size="small" onClick={() => open('joint')} data-testid="add-joint" sx={{ textTransform: 'none', minWidth: 0 }}>+ {t('add')}</Button>}>
-          {d.joints.map((j, i) => row(`j${i}`, COLOUR.joint, j.name, `${g.bodies[j.a]?.name} / ${g.bodies[j.b]?.name} · ${j.k.some((k) => k > 0) ? `${j.k.map((k) => fmt(k / 1000)).join(' / ')} kN/mm` : t('open')}`,
+          {d.joints.map((j, i) => row(`j${i}`, COLOUR.joint, j.name, `${g.bodies[j.a]?.name} / ${g.bodies[j.b]?.name} · ${j.k.some((k) => k > 0) ? `${j.k.map((k) => typed(k / 1000)).join(' / ')} kN/mm` : t('open')}`,
             () => change({ joints: d.joints.filter((_, k) => k !== i) })))}
           {p.form?.kind === 'joint' && formCard}
         </Card>
@@ -110,13 +110,13 @@ export default function SetupColumn(p: Props) {
 type T = (key: string, o?: Record<string, unknown>) => string;
 
 const supportText = (s: Support, g: Geometry, t: T): string => [
-  s.kind === 'bolts' ? t('boltsCount', { n: countHoles(g, s.faces) }) + (s.seat_d ? `, Ø${fmt(s.seat_d)}` : '') : `${t(`short.${s.kind}`)}, ${t('facesCount', { n: s.faces.length })}`,
-  s.k ? `${s.k.map((k) => fmt(k / 1000)).join(' / ')} kN/mm` : '',
+  s.kind === 'bolts' ? t('boltsCount', { n: countHoles(g, s.faces) }) + (s.seat_d ? `, Ø${typed(s.seat_d)}` : '') : `${t(`short.${s.kind}`)}, ${t('facesCount', { n: s.faces.length })}`,
+  s.k ? `${s.k.map((k) => typed(k / 1000)).join(' / ')} kN/mm` : '',
 ].filter(Boolean).join(' · ');
-const massText = (m: Mass, t: T): string => `${fmt(m.kg)} kg, ${t(`link.${m.link}`)}`;
+const massText = (m: Mass, t: T): string => `${typed(m.kg)} kg, ${t(`link.${m.link}`)}`;
 const UNIT = { force: 'N', torque: 'N·m', g: 'g' } as const;
 const loadText = (l: Load): string => {
-  const v = l.kind === 'pressure' ? `${fmt(l.mpa)} MPa` : l.kind === 'temperature' ? `${(l.dT ?? 0) > 0 ? '+' : ''}${fmt(l.dT)} K` : `${(l.vector ?? []).map((x) => fmt(x)).join(' / ')} ${UNIT[l.kind]}`;
+  const v = l.kind === 'pressure' ? `${typed(l.mpa)} MPa` : l.kind === 'temperature' ? `${(l.dT ?? 0) > 0 ? '+' : ''}${typed(l.dT)} K` : `${(l.vector ?? []).map(typed).join(' / ')} ${UNIT[l.kind]}`;
   return l.case ? `${v} · ${l.case}` : v;
 };
 

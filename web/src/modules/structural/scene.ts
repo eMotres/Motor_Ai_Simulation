@@ -84,10 +84,25 @@ export function setupParts(meshes: readonly BodyMesh[], g: Geometry, colours: Re
   });
   d.loads.forEach((l, i) => {
     if (!l.vector) return;
-    const at = l.faces ? middle(g, l.faces) : [(g.box[0] + g.box[3]) / 2, (g.box[1] + g.box[4]) / 2, (g.box[2] + g.box[5]) / 2] as Vec;
+    const at = l.faces ? before(g, l.faces, l.vector, l.kind === 'force' ? 0.22 * g.diagonal : 0) : beside(g, l.vector);
     if (at) parts.push({ key: `arrow_${i}`, family: 'arrow', colour: COLOUR[l.kind], vertices: [], segments: { positions: arrow(at, l.vector, 0.22 * g.diagonal, l.kind === 'torque') }, noFit: true, explode: 0 });
   });
   return parts;
+}
+
+/** The middle of the loaded faces; a force that presses on a flat face is drawn outside the part, with its tip on the face. */
+function before(g: Geometry, faces: readonly number[], v: Vec, length: number): Vec | null {
+  const at = middle(g, faces), l = Math.hypot(...v) || 1;
+  if (!at) return null;
+  const push = faces.reduce((a, i) => { const f = g.faces[i]; return a + (f?.normal ? f.area * f.normal.reduce((b, x, k) => b + x * v[k], 0) : 0); }, 0);
+  return push < 0 ? at.map((x, k) => x - (length * v[k]) / l) as Vec : at;
+}
+
+/** Where the arrow of a load on the whole part starts: outside the part, on the side it points to. */
+function beside(g: Geometry, v: Vec): Vec {
+  const l = Math.hypot(...v) || 1, half = [0, 1, 2].map((k) => (g.box[k + 3] - g.box[k]) / 2);
+  const out = Math.min(...[0, 1, 2].map((k) => (Math.abs(v[k]) > 1e-9 * l ? (half[k] * l) / Math.abs(v[k]) : Infinity))) + 0.03 * g.diagonal;
+  return [0, 1, 2].map((k) => (g.box[k] + g.box[k + 3]) / 2 + (out * v[k]) / l) as Vec;
 }
 
 /** An arrow as line segments, its tail at `at`; a torque gets two heads. */

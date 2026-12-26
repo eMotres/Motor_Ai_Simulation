@@ -6,7 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { useMaterialsLibrary } from '../../components/materials/useMaterialsLibrary';
 import { useRememberedView } from '../../lib/useRememberedView';
 import { strengthApi } from './api';
-import { draftOf, fmt, toSetup, usableMaterials, validView, type Form, type RememberedView } from './plain';
+import { draftOf, fmt, toSetup, usableMaterials, validView, worstCase, type Form, type RememberedView } from './plain';
 import { ResultTiles, Modes, Reactions, RunChecks, TwoMeshes } from './ResultCards';
 import { strengthRoute, withoutStrength } from './route';
 import SetupColumn, { BodiesDialog } from './SetupColumn';
@@ -47,7 +47,9 @@ export default function AnyPartPage() {
 
   // another part or another run: nothing of the last one stays selected
   const shown = `${s.geometryKey ?? ''}|${s.run?.id ?? ''}`;
-  useEffect(() => { setPicked([]); setForm(null); setMissing(null); setHidden(new Set()); setCase(0); }, [shown]);
+  useEffect(() => { setPicked([]); setForm(null); setMissing(null); setHidden(new Set()); }, [shown]);
+  const cases = s.run?.result?.fine.cases;
+  useEffect(() => setCase(worstCase(cases ?? [])), [cases]);
   const hasFields = !!s.fields;
   useEffect(() => { setView(hasFields ? (useStrengthStore.getState().run?.result?.fine.cases.length ? 'stress' : 'mode0') : 'setup'); }, [hasFields, s.run?.id]);
 
@@ -105,7 +107,8 @@ export default function AnyPartPage() {
       {s.error && <Alert severity="error" onClose={s.clearError}>{s.error}{!g && (s.fileBodies?.length ?? 0) > 1 && <Button size="small" onClick={() => setChoosing(true)} sx={{ ml: 1, textTransform: 'none' }}>{t('chooseBodies')}</Button>}</Alert>}
       {missing && <Alert severity="error" onClose={() => setMissing(null)} data-testid="strength-missing">{missing}</Alert>}
       {run?.error && <Alert severity="error">{run.error}</Alert>}
-      {s.rebased && (s.rebased.changed > 0 || s.rebased.lost > 0) && <Alert severity="warning" data-testid="strength-rebased">{t('rebased', { changed: s.rebased.changed, lost: s.rebased.lost })}</Alert>}
+      {!!s.rebased?.changed.length && <Alert severity="warning" data-testid="strength-rebased">{t('rebasedChanged', { names: s.rebased.changed.join(', ') })}</Alert>}
+      {!!s.rebased?.lost.length && <Alert severity="error" data-testid="strength-lost">{t('rebasedLost', { names: s.rebased.lost.join(', ') })}</Alert>}
       {overlap > 1 && <Alert severity="warning" data-testid="strength-overlap">{t('overlap', { volume: fmt(overlap) })}</Alert>}
       {(s.loading || s.reading) && !g && <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', fontSize: 13 }}><CircularProgress size={18} />{t(s.reading ? 'readingStep' : 'loading')}</Box>}
       {s.project && !s.loading && !s.reading && !g && !s.error && <Alert severity="info">{t(s.sources.length ? 'choosePart' : 'noParts')}</Alert>}
@@ -113,7 +116,7 @@ export default function AnyPartPage() {
       {g && draft && (
         <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', lg: '372px minmax(0, 1fr)' }, gap: 1.25, alignItems: 'start' }}>
           <Box sx={{ order: { xs: 2, lg: 1 }, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 1.25 }}>
-            <SetupColumn geometry={g} draft={draft} readOnly={!!run || !s.canEdit} onChange={s.setDraft} materials={materials} picked={picked} onPicked={setPicked} form={run ? null : form}
+            <SetupColumn geometry={g} draft={draft} readOnly={!!run || !s.canEdit} onChange={(d) => { setMissing(null); s.setDraft(d); }} materials={materials} picked={picked} onPicked={setPicked} form={run ? null : form}
               onForm={(f) => { setForm(f); if (f) setView('setup'); }} hidden={hidden} onHidden={onHidden} massOf={result?.mass.bodies_kg} fileBodies={s.fileBodies}
               onBodies={(ids) => s.source && void s.openSource(s.source, ids)} />
             {result && run && <RunChecks result={result} setup={run.setup} />}

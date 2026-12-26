@@ -129,29 +129,28 @@ export function toSetup(d: Draft, g: Geometry): { setup: Setup } | { missing: st
 /** The set-up of a stored run as the left column shows it. */
 export const draftOf = (name: string, s: Setup): Draft => ({ name, bodies: s.bodies.map((b) => b.material), supports: s.supports, joints: s.joints, loads: s.loads, masses: s.masses, size: String(s.mesh.size), modes: String(s.modes), power: s.power_w ? String(s.power_w / 1000) : '' });
 
-/** A stored run as a draft on `g`.  With `m` (the faces found again on another revision) a lost face is left out; `changed` and `lost` count what
- *  somebody has to look at.  An entry that lost every face is dropped and counted as lost. */
-export function fromRun(name: string, s: Setup, g: Geometry, m: Matched | null): { draft: Draft; changed: number; lost: number } {
-  let changed = 0, lost = 0;
-  const seen = new Set<string>();
-  const one = (id: number): number[] => {
+/** A stored run as a draft on `g`.  With `m` (the faces found again on another revision) a lost face is left out; `changed` and `lost` name the
+ *  entries somebody has to look at.  An entry that lost every face is dropped and named as lost. */
+export function fromRun(name: string, s: Setup, g: Geometry, m: Matched | null): { draft: Draft; changed: string[]; lost: string[] } {
+  const changed = new Set<string>(), lost = new Set<string>();
+  const one = (of: string) => (id: number): number[] => {
     if (!m) return [id];
     const r = m.faces[String(id)];
-    if (!seen.has(String(id))) { seen.add(String(id)); if (!r || r.state === 'lost') lost += 1; else if (r.state === 'changed') changed += 1; }
+    if (!r || r.face === null) lost.add(of); else if (r.state === 'changed') changed.add(of);
     return r && r.face !== null ? [r.face] : [];
   };
   const body = (b: number): number | null => (m ? m.bodies[b] ?? null : b);
-  const keep = <T extends { faces: number[] }>(rows: T[]): T[] => rows.map((r) => ({ ...r, faces: r.faces.flatMap(one) })).filter((r) => r.faces.length);
+  const keep = <T extends { name: string; faces: number[] }>(rows: T[]): T[] => rows.map((r) => ({ ...r, faces: r.faces.flatMap(one(r.name)) })).filter((r) => r.faces.length);
   const bodies: Array<Material | null> = g.bodies.map(() => null);
   s.bodies.forEach((b, i) => { const to = body(i); if (to !== null && to < bodies.length) bodies[to] = b.material; });
   return {
     draft: {
       name, bodies, supports: keep(s.supports), masses: keep(s.masses),
-      loads: s.loads.map((l) => ({ ...l, ...(l.faces ? { faces: l.faces.flatMap(one) } : {}), ...(l.bodies ? { bodies: l.bodies.map(body).filter((b): b is number => b !== null) } : {}) }))
-        .filter((l) => !needsFaces(l.kind) || (l.faces?.length ?? 0) > 0),
+      loads: s.loads.map((l) => ({ ...l, ...(l.faces ? { faces: l.faces.flatMap(one(l.name)) } : {}), ...(l.bodies ? { bodies: l.bodies.map(body).filter((b): b is number => b !== null) } : {}) }))
+        .filter((l, i) => (!needsFaces(l.kind) || (l.faces?.length ?? 0) > 0) && !(s.loads[i].bodies?.length && !l.bodies?.length)),
       joints: s.joints.flatMap((j) => { const a = body(j.a), b = body(j.b); return a !== null && b !== null ? [{ ...j, a, b }] : []; }),
       size: String(s.mesh.size), modes: String(s.modes), power: s.power_w ? String(s.power_w / 1000) : '',
-    }, changed, lost,
+    }, changed: [...changed].filter((n) => !lost.has(n)), lost: [...lost],
   };
 }
 
@@ -255,6 +254,19 @@ export function fmt(v: number | null | undefined, digits = 3): string {
   if (a < 1e-4 || a >= 1e7) return v.toExponential(digits - 1);
   const d = Math.max(0, digits - 1 - Math.floor(Math.log10(a)));
   return d ? v.toFixed(d) : Number(v.toPrecision(digits)).toLocaleString('en-US').replace(/,/g, ' ');
+}
+
+/** A number somebody typed, as he typed it: no figures added, six at most. */
+export const typed = (v: number | null | undefined): string => (v === null || v === undefined ? '–' : String(Number(v.toPrecision(6))));
+
+/** The load case a run opens with: the lowest safety factor, without yield strengths the highest stress. */
+export function worstCase(cases: ReadonlyArray<{ safety: number | null; stress: number | null; nodal: number }>): number {
+  let best = 0;
+  cases.forEach((c, i) => {
+    const b = cases[best];
+    if (c.safety !== null && b.safety !== null ? c.safety < b.safety : (c.stress ?? c.nodal) > (b.stress ?? b.nodal)) best = i;
+  });
+  return best;
 }
 
 /** The top of a colour scale: 1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6 or 8 times a power of ten, not below `v`. */

@@ -19,7 +19,7 @@ import { parseProductionLink, validDay, knownQueryLength, MAX_LINK_IDS } from '.
 export const PRODUCTION_TABS = ['bom', '3d', 'tooling', 'assembly', 'timeline', 'documents', 'discussion', 'proposals', 'changes', 'tests', 'specification', 'orders',
   'quotes', 'certification', 'checklist'] as const;
 export type ProductionTabId = (typeof PRODUCTION_TABS)[number];
-export const PROJECT_VIEWS = ['specification', 'motors', 'messages', 'notes', 'documents', 'configure', 'production', 'quote', 'cost', 'model3d',
+export const PROJECT_VIEWS = ['specification', 'schemas', 'motors', 'messages', 'notes', 'documents', 'configure', 'production', 'quote', 'cost', 'model3d',
   'contract', 'certification'] as const;
 export type ProjectViewId = (typeof PROJECT_VIEWS)[number];
 

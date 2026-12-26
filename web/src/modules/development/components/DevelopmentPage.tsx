@@ -54,6 +54,7 @@ import AgentPendingPanel from './AgentPendingPanel';
   import { useContractVisible } from '../../../components/contract/contractModel';
   import CertificationTabLabel from '../../../components/certification/CertificationTabLabel';   // section "Certification" (owner 2026-12-05); lazy like the Contract one
   import { useCertificationVisible } from '../../../components/certification/certificationModel';
+  import { mayLeave } from '../../../lib/unsavedPage';
   import { lazy as lazyContract, Suspense as ContractSuspense } from 'react';
   import { watchChunkImport as watchContractChunk } from '../../../lib/chunkReload';
   import CostEstimateWizard from './costEstimate/CostEstimateWizard';
@@ -96,7 +97,8 @@ import { hasMotorsTab } from '../projectTabs';
 const ProjectModel3D = lazyModel3d(watchModel3dChunk(() => import('../../../components/model3d/ProjectModel3D')));   // tab "3D model" (owner 2026-11-22): the viewer loads when the tab opens
 const ProjectCertification = lazyContract(watchContractChunk(() => import('../../../components/certification/ProjectCertification')));   // loads when the tab opens
 const ProjectContract = lazyContract(watchContractChunk(() => import('../../../components/contract/ProjectContract')));   // section "Contract" (owner 2026-11-22): loads when the tab opens
-type ViewTab = 'specification' | 'motors' | 'messages' | 'documents' | 'production' | 'quote' | 'cost' | 'model3d' | 'contract' | 'certification';
+const ProjectSchemas = lazyModel3d(watchModel3dChunk(() => import('./ProjectSchemas')));   // tab "Schemas" (owner 2026-12-26): the diagram canvas loads when the tab opens
+type ViewTab = 'specification' | 'schemas' | 'motors' | 'messages' | 'documents' | 'production' | 'quote' | 'cost' | 'model3d' | 'contract' | 'certification';
 const DEFAULT_DRAFT: SpecDraft = { schema_version: 2, fields: {}, mission_profile: [], production: {} };
 /** The ONE progress number everywhere (owner 2026-11-06): the required fields ANSWERED of all required.  A field marked "Answer later" is not
  *  answered; `filled_required` of the API counts it, so it is only the fallback of an answer that has no `answered`. */
@@ -311,6 +313,7 @@ export default function DevelopmentPage() {
     if (user?.email) void refreshProjects();
   }, [user?.email, refreshProjects]);
   const loadProject = useCallback(async (p: ProjectSummary, requestedEpoch?: number): Promise<boolean> => {
+    if (!mayLeave()) return true;                         // a diagram with unsaved changes stays open
     const openEpoch = requestedEpoch ?? ++projectOpenEpochRef.current;
     if (selected && spec) {
       try { await flushSaveRef.current(); }
@@ -384,6 +387,7 @@ export default function DevelopmentPage() {
   }, [shown, selected?.id, view]);
   // A link to a project (/projects/<id>[/<view>][?die=&config=], e.g. from an activity e-mail): open that project once, on the view
   // the link names.  Read from the address bar once at mount; the link then leaves the bar (a reload goes back to the remembered view).
+  const linkSchema = useRef('');                         // .../schemas?item=<id>: the diagram the link named
   const linkTarget = useRef<Extract<AppLink, { kind: 'project' }> | null>(null);
   const linkRead = useRef(false);
   const linkItem = useRef<{ id: string; item: string } | null>(null);     // the document the link names; the documents view takes it once
@@ -671,6 +675,7 @@ export default function DevelopmentPage() {
     void developmentApi.markThreadRead(id, last).then(() => refreshUnread()).catch(() => { markedUpToRef.current = ''; });
   }, [view, selected?.id, messages, visibleTick]);
   const openTab = async (tab: ViewTab) => {
+    if (tab !== view && !mayLeave()) return;
     setView(tab); if (!selected) return;
     const id = selected.id; const token = projectToken.current;
     try {
@@ -683,6 +688,7 @@ export default function DevelopmentPage() {
     const link = linkTarget.current;
     if (!link || !selected || !spec || selected.id !== link.id) return;
     linkTarget.current = null;
+    linkSchema.current = link.view === 'schemas' ? link.item ?? '' : '';
     const wanted: ViewTab = (link.view === 'notes' ? 'messages' : link.view === 'configure' ? 'motors' : link.view) ?? (link.die ? 'motors' : 'specification');   // an old link to the Internal notes tab opens Messages
     const next: ViewTab = wanted;
     if (next === 'specification') setView('specification'); else void openTab(next);
@@ -827,7 +833,7 @@ export default function DevelopmentPage() {
     ? tr('saveRejected.title', { fields: Object.keys(rejected).map((id) => { const f = sections.flatMap((s) => s.fields).find((x) => x.id === id); return f ? label(f.short_label ?? f.label) : id; }).join(', ') })
     : '';
   // UP one level, the same from the back arrow in the fixed header row, the button above the project and the browser's Back
-  const backToList = async () => { try { await flushSave(); setSelected(null); setSpec(null); setPendingProjectStatus(null); void refreshProjects(); } catch { setError(tr('saveFailedShort')); } };
+  const backToList = async () => { if (!mayLeave()) return; try { await flushSave(); setSelected(null); setSpec(null); setPendingProjectStatus(null); void refreshProjects(); } catch { setError(tr('saveFailedShort')); } };
   // the phone's / browser's Back closes the open project instead of leaving the app (lib/historyLevels); only while this tab is shown
   const tabShown = (useUIStore((s) => s.activeTab) as string) === 'development';
   useHistoryLevel(!!selected && tabShown && !isFramed(), () => { void backToList(); });
@@ -874,6 +880,7 @@ export default function DevelopmentPage() {
       <Box sx={{ minWidth: 0, flex: 1 }}>
       <SubTabs value={view} onChange={(v) => void openTab(v)} ariaLabel={selected.title} items={[
         { id: 'specification', label: tr('tabs.specification') },
+        { id: 'schemas' as const, label: tr('tabs.schemas') },   // the interactive diagrams of the project (owner 2026-12-26)
         ...(motorsTab ? [{ id: 'motors' as const, label: isController ? ct('tabs.controllerSim') : tr('tabs.motors') }] : []),   // owner 2026-11-23: "Controller sim"
         { id: 'messages', label: projectUnread(selected) > 0 ? <Tooltip title={tr('unread.tip', { count: projectUnread(selected) })}><span>{tr('tabs.messages')} <Chip size="small" color="primary" label={unreadLabel(projectUnread(selected))} sx={{ height: 16, fontSize: 10, ml: 0.5 }} /></span></Tooltip> : tr('tabs.messages') },
         { id: 'documents' as const, label: tr('tabs.documents') },
@@ -953,6 +960,7 @@ export default function DevelopmentPage() {
       </Box>; })()}
     </Box>}
     {view === 'messages' && <Box><Stack spacing={0.8} sx={{ mb: 1 }}>{messages.map((m, i) => <Box key={`${m.created_at}-${i}`}>{i === firstUnreadIndex(messages, shownUnread) && <Divider sx={{ mb: 0.8, fontSize: 10.5 }}><Chip size="small" color="primary" label={tr('unread.new')} sx={{ height: 16, fontSize: 10 }} /></Divider>}<Paper sx={{ p: 1, bgcolor: m.staff_only ? 'var(--internal-tint, rgba(255, 193, 7, 0.12))' : 'var(--panel-2)', ...(m.staff_only ? { borderLeft: '3px solid', borderLeftColor: 'warning.main' } : {}), ...(m.id && shownUnread.has(m.id) ? { borderLeft: '3px solid', borderLeftColor: 'primary.main' } : {}) }}><Typography sx={{ fontSize: 10, color: 'var(--text-3)' }}>{m.author_display_name || tr('projectMember')} · {m.created_at}</Typography><Typography sx={{ fontSize: 12, whiteSpace: 'pre-wrap', color: 'var(--text-1)' }}>{m.text}</Typography>{m.field_ref && <Chip size="small" label={m.field_ref} />}{m.staff_only && <Tooltip title={tr('internalMessageTip')}><Chip size="small" color="warning" label={tr('internalMessage')} sx={{ ml: 0.5 }} /></Tooltip>}{m.price_restricted && <Tooltip title={tr('priceRestrictedTip')}><Chip size="small" label={tr('priceRestricted')} sx={{ ml: 0.5 }} /></Tooltip>}</Paper></Box>)}</Stack>{selected.thread_moved ? <Alert severity="info" sx={{ fontSize: 12 }}>{tr('threadMoved')}{selected.thread_moved.url && <> <a href={selected.thread_moved.url} target="_blank" rel="noopener noreferrer">{selected.thread_moved.url}</a></>}</Alert> : <><Box sx={{ display: 'flex', gap: 1 }}><TextField size="small" fullWidth multiline maxRows={4} value={message} onChange={(e) => setMessage(e.target.value)} placeholder={tr('writeMessage')} /><Select size="small" displayEmpty value={messageFieldRef} onChange={(e) => setMessageFieldRef(e.target.value)}><MenuItem value="">{tr('noFieldReference')}</MenuItem>{sections.flatMap((section) => (section.fields ?? []).map((f) => <MenuItem key={`${section.id}:${f.id}`} value={`${section.id}:${f.id}`}>{label(f.short_label ?? f.label)}</MenuItem>))}</Select><Tooltip title={audienceBlocked ? tr(audienceBlocked) : ''}><span><Button disabled={busy || !message.trim() || audienceBlocked !== null} onClick={() => void postMessage()}>{tr('send')}</Button></span></Tooltip></Box>{canPostInternal && <Box sx={{ mt: 0.5 }}><MessageAudience value={audience} fixed={null} onChange={(value) => setAudienceState({ project: selected.id, identity: user?.email ?? '', value })} t={tr} /></Box>}{canSetPrices && <Tooltip title={tr('priceRestrictedTip')}><FormControlLabel sx={{ ml: 0 }} control={<Switch size="small" checked={messageRestricted} onChange={(e) => setMessageRestricted(e.target.checked)} />} label={<Typography sx={{ fontSize: 12 }}>{tr('priceRestricted')}</Typography>} /></Tooltip>}<Typography sx={{ mt: 0.5, fontSize: 10.5, color: 'var(--text-4)' }}>{tr('noEmail')}</Typography></>}</Box>}
+    {view === 'schemas' && <Model3DSuspense fallback={<CircularProgress size={18} />}><ProjectSchemas key={selected.id} projectId={selected.id} projectTitle={selected.title} language={i18n.language} takeLinkItem={() => { const id = linkSchema.current; linkSchema.current = ''; return id; }} t={tr} /></Model3DSuspense>}
     {view === 'documents' && <ProjectDocuments projectId={selected.id} language={i18n.language} t={tr} takeLinkItem={(id) => { const l = linkItem.current; if (l?.id !== id) return undefined; linkItem.current = null; return l.item; }} onCoverChange={(version) => { setSelected((cur) => (cur && cur.id === selected.id ? { ...cur, cover_version: version } : cur)); }} />}
     {view === 'model3d' && <Model3DSuspense fallback={<CircularProgress size={18} />}><ProjectModel3D projectId={selected.id} controller={isController} motors={[...motors.filter((m) => m.kind !== 'history' && m.recommended), ...motors.filter((m) => m.kind !== 'history' && !m.recommended)]} language={i18n.language} /></Model3DSuspense>}
     {view === 'certification' && certificationVisible && <ContractSuspense fallback={<CircularProgress size={18} />}><ProjectCertification projectId={selected.id} isAdmin={isAdmin} /></ContractSuspense>}

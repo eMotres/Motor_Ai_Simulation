@@ -48,6 +48,7 @@ export const FRAMED_WRITES: ReadonlyArray<readonly [method: string, path: RegExp
   ['POST', at(`${PROJECT}/thread/[^/]+/resolve`)],
   ['PATCH', at(`${PROJECT}/motors/note`)],
   ['POST', at(`${PROJECT}/documents`)],
+  ['PUT', at(`${PROJECT}/schemas/[^/]+`)],
   // one production
   ['POST', at(`/api/model3d/[^/]+/[^/]+/model\\.step/subset`)],
   ['POST', at(`${PRODUCTION}/revisions/preview`)],

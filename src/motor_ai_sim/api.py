@@ -98,6 +98,7 @@ from motor_ai_sim.routes.geometry import router as geometry_router
 from motor_ai_sim.routes.pipeline import router as pipeline_router
 from motor_ai_sim.routes.simulation import router as simulation_router
 from motor_ai_sim.routes.static3d import router as static3d_router
+from motor_ai_sim.routes.field3d import router as field3d_router
 from motor_ai_sim.routes.mechanical import router as mechanical_router
 from motor_ai_sim.routes.panel_settings import router as panel_settings_router
 from motor_ai_sim.routes.thermal import router as thermal_router
@@ -384,6 +385,7 @@ app.include_router(pipeline_router)
 app.include_router(simulation_router)
 app.include_router(cogging_router)   # /api/simulation/cogging/*: no-load cogging torque of a configuration (owner 2026-10-26)
 app.include_router(static3d_router)
+app.include_router(field3d_router)   # /api/static3d/runs: 3-D field runs of the motor in work
 app.include_router(mechanical_router)
 # /api/panel_settings — the server-side memory of every tab's input fields (the
 # same bargain the Simulation tab has with the config): see routes/panel_settings.

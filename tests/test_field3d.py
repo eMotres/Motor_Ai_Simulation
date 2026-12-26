@@ -1,0 +1,428 @@
+"""3-D field runs: the stored format, what counts as changed on the 2-D side, settings and estimate, the comparison tables, the watched process, the routes.
+
+No field is solved here.  The solving process is replaced by small scripts, so Cancel, a crash and the memory limit are tested on a real process.
+"""
+from __future__ import annotations
+
+import json
+import sys
+import time
+
+import numpy as np
+import pytest
+from fastapi.testclient import TestClient
+
+from motor_ai_sim.api import app
+from motor_ai_sim.field3d import compare as C, engine as E, inputs as I, runner as R, settings as S, store as ST
+from motor_ai_sim.field3d.pack import coil_block, field_block, mesh_block, pack, unpack
+from motor_ai_sim.field3d.run_format import FormatError, OldRun, Run, RunWriter, sector_copies
+from test_config_visibility import DIE, PRIV, PUB, env  # noqa: F401 - the accounts and the catalogue of the visibility tests
+
+client = TestClient(app)
+REGIONS = [{"id": 0, "name": "air", "kind": "air"}, {"id": 1, "name": "stator_core", "kind": "stator"}]
+
+
+def write_run(folder, *, run_id=None, inputs=None, preset="quick", numbers=(), solve_type="static", geometry=None, coil=False, **head):
+    """Two prisms on top of each other over one triangle: iron below, air above."""
+    w = RunWriter(folder, {"run_id": run_id or folder.name, "preset": preset, "solve_type": solve_type, "inputs": inputs or {}, "geometry": geometry or {}, "settings": {}, **head})
+    w.mesh_prism([[0, 1e-3, 0], [0, 0, 1e-3]], [[0], [1], [2]], [0, 1e-3, 2e-3], [[1], [0]], REGIONS,
+                 {"sector_deg": 180, "antiperiodic": True, "half_length": True, "copies": sector_copies(2, 180, True, True)}, unknowns=9)
+    if coil:
+        w.coil(np.arange(24, dtype=float).reshape(3, 8, 1) * 1e-3, [{"rot_deg": 0, "phase": "A"}, {"rot_deg": 90, "phase": "B"}])
+    w.state(0.0, B=np.arange(6, dtype=float).reshape(3, 2), B_corner=np.arange(36, dtype=float).reshape(3, 2, 6))
+    for name, value, method in numbers:
+        w.number(name, value, method)
+    w.finish()
+    return Run.open(folder)
+
+
+# ── format ──
+
+def test_a_run_comes_back_as_it_was_written(tmp_path):
+    r = write_run(tmp_path / "r3d-20261226T100000-abcd", coil=True)
+    assert r.doc["status"] == "done" and r.doc["mesh"]["cells"] == 2 and r.doc["timing"]["states"] == 1
+    m = unpack(mesh_block(r))
+    assert m["head"]["kind"] == "prism" and m["arrays"]["z"].tolist() == [0, 1, 2] and m["arrays"]["material"].tolist() == [[1], [0]]
+    assert [c["sign"] for c in m["head"]["symmetry"]["copies"]] == [1, -1, 1, -1]
+    b = unpack(field_block(r, 0, "B"))
+    assert b["head"]["location"] == "corner" and b["arrays"]["data"].shape == (3, 2, 6) and b["arrays"]["data"][2, 1, 5] == 35
+    c = unpack(coil_block(r))
+    assert [g["name"] for g in c["head"]["regions"]] == ["coil_A", "coil_B"] and c["arrays"]["x"].shape == (3, 8, 2)
+    assert not any(k["mirror_z"] for k in c["head"]["symmetry"]["copies"])          # a coil body is whole, the mesh is half
+    with pytest.raises(KeyError):
+        field_block(r, 0, "J")
+
+
+def test_a_run_without_a_winding_body_has_none(tmp_path):
+    assert coil_block(write_run(tmp_path / "a")) is None
+
+
+def test_the_browser_block_starts_every_array_at_a_multiple_of_eight():
+    block = pack({"name": "µ"}, {"a": np.array([1, 2, 3], np.int16), "b": np.array([1.5, -2.5], np.float32)})
+    n = int.from_bytes(block[4:8], "little")
+    assert block[:4] == b"F3D1" and (-(-(8 + n) // 8) * 8) % 8 == 0
+    out = unpack(block)
+    assert out["head"]["name"] == "µ" and out["head"]["arrays"]["b"]["offset"] == 8
+    assert out["arrays"]["a"].tolist() == [1, 2, 3] and out["arrays"]["b"].tolist() == [1.5, -2.5]
+
+
+@pytest.mark.parametrize("name", ["torque_mean_Nm", "torque_ripple_pct"])
+def test_a_torque_that_is_not_from_the_energy_is_refused(tmp_path, name):
+    w = RunWriter(tmp_path / "t", {})
+    with pytest.raises(FormatError, match="Maxwell"):
+        w.number(name, 1.0, "maxwell")
+    w.number(name, 1.0, "energy")
+    with pytest.raises(FormatError):
+        w.series("torque_Nm", [1.0], "maxwell")
+
+
+def test_a_field_of_another_mesh_is_refused(tmp_path):
+    w = RunWriter(tmp_path / "t", {})
+    with pytest.raises(FormatError, match="mesh comes before"):
+        w.state(0.0, B=np.zeros((3, 2)))
+    with pytest.raises(FormatError, match="part"):
+        w.mesh_prism([[0, 1, 0], [0, 0, 1]], [[0], [1], [2]], [0, 1], [[7]], REGIONS, {})
+    w.mesh_prism([[0, 1, 0], [0, 0, 1]], [[0], [1], [2]], [0, 1], [[1]], REGIONS, {})
+    with pytest.raises(FormatError, match="shape"):
+        w.state(0.0, B=np.zeros((3, 5)))
+    with pytest.raises(FormatError, match="unknown"):
+        w.state(0.0, Bmaxwell=np.zeros((3, 1)))
+
+
+def test_a_solve_of_the_older_tab_reads_as_a_run(tmp_path):
+    stem = "0123456789abcdef__coarse__magnet_nonlinear"
+    np.savez(tmp_path / (stem + ".npz"), p=np.eye(3, 4) * 1e-3, t=np.array([[0], [1], [2], [3]]), cell_region=np.array([1]), B=np.ones((3, 1), np.float32),
+             Bmag=np.ones(1, np.float32), demag_el=np.zeros(1, np.float32))
+    (tmp_path / (stem + ".json")).write_text(json.dumps({"fingerprint": stem[:16], "fidelity": "coarse", "names": {"air": 0, "stator": 1}, "solve": {"tets": 1, "picard_converged": True},
+                                                         "mesh_meta": {"sector_deg": 180.0, "antiperiodic": True}, "spill": {"k_flux_self": 0.96}}), encoding="utf-8")
+    r = OldRun.read(tmp_path / (stem + ".npz"))
+    assert r.id == "old-" + stem and r.fields(0) == ["B", "demag_el"] and len(r.doc["symmetry"]["copies"]) == 4
+    assert unpack(field_block(r, 0, "B"))["arrays"]["data"].tolist() == [[1], [1], [1]]
+    rows = {x["key"]: x for x in C.tables(r.doc, {"missing": "no_duty"})["main"]}
+    assert rows["axial_leakage_pct"]["value"] == pytest.approx(4.0) and rows["torque_mean_Nm"]["value"] is None
+
+
+# ── what comes from 2-D ──
+
+GEO = {"num_slots": 12, "num_poles": 14, "motor_length": 12.0, "tooth_width": 4.0, "airgap_mesh": 3}
+MATS = {"assignment": {"stator_core": "S", "rotor_core": "S", "magnet": "M", "slot_insulation": "X"}, "materials": {}}
+PT = {"die": "D", "config": "C", "duty": "rated", "current_A": 10, "gamma_deg": 5, "rpm": 3000, "magnet_temp_c": 80}
+
+
+def test_the_checksum_moves_with_the_field_and_with_nothing_else():
+    a = I.block(PT, GEO, MATS)
+    assert I.changes(a, I.block({**PT, "current_A": "10.0", "duty": "other name"}, {**GEO, "airgap_mesh": 1}, MATS)) == []
+    assert I.changes(a, I.block(PT, GEO, {**MATS, "assignment": {**MATS["assignment"], "slot_insulation": "Y"}})) == []
+    ch = I.changes(a, I.block({**PT, "current_A": 12}, GEO, MATS))
+    assert [(c["key"], c["from"], c["to"], c["unit"]) for c in ch] == [("current_A", 10, 12, "A")]
+    ch = I.changes(a, I.block(PT, {**GEO, "tooth_width": 4.1}, MATS), GEO, {**GEO, "tooth_width": 4.1})
+    assert [(c["key"], c["part"], c["from"], c["to"]) for c in ch] == [("geometry", "tooth_width", 4.0, 4.1)]
+    ch = I.changes(a, I.block(PT, GEO, {**MATS, "assignment": {**MATS["assignment"], "magnet": "N"}}))
+    assert [(c["key"], c["part"]) for c in ch] == [("material", "magnet")]
+
+
+def test_an_edited_card_of_the_same_name_outdates_a_run():
+    own = lambda br: {**MATS, "materials": {"M": {"category": "magnet", "Br": br}}}                                            # noqa: E731
+    assert [c["key"] for c in I.changes(I.block(PT, GEO, own(1.2)), I.block(PT, GEO, own(1.3)))] == ["own_cards"]
+
+
+def test_a_run_of_the_magnets_alone_does_not_depend_on_the_current():
+    a, b = I.block(PT, GEO, MATS), I.block({**PT, "current_A": 99, "rpm": 1}, GEO, MATS)
+    assert I.changes(a, b, solve_type="no_load") == [] and I.changes(a, b, solve_type="static")
+    assert [c["key"] for c in I.changes(a, I.block({**PT, "magnet_temp_c": 100}, GEO, MATS), solve_type="no_load")] == ["magnet_temp_c"]
+
+
+def test_what_is_missing_on_the_2d_side_is_named():
+    a = I.block({"current_A": 5, "drive": "voltage"}, GEO, {"assignment": {"stator_core": "S"}, "materials": {}})
+    assert {e.field for e in I.ready(a, "static")} == {"gamma_deg", "rpm", "drive", "materials"}
+    assert {e.field for e in I.ready(a, "no_load")} == {"materials"}
+    with pytest.raises(I.InputError):
+        I.block({"current_A": -1}, GEO, MATS)
+
+
+# ── settings, estimate, limits ──
+
+MACHINE = {"od_mm": 40.0, "gap_mm": 0.5, "gap_radius_mm": 12.0, "slots": 12, "poles": 14, "sectors": 2, "sector_deg": 180.0, "stack_mm": 12.0}
+
+
+def test_both_presets_are_valid_and_final_is_the_finer_one():
+    p = S.presets(40.0, 0.5)
+    q, f = S.validate(p["quick"]), S.validate(p["final"])
+    assert f["h_gap_mm"] < q["h_gap_mm"] and f["n_angles"] > q["n_angles"] and f["tol"] < q["tol"]
+    assert S.preset_of(q, p) == "quick" and S.preset_of({**f, "solve_type": "static"}, p) == "final" and S.preset_of({**q, "layers_stack": 6}, p) == "custom"
+    big = S.presets(200.0, 2.0)["final"]
+    assert big["h_solid_mm"] == pytest.approx(5.0) and S.validate(big)
+
+
+@pytest.mark.parametrize("field,value", [("h_gap_mm", 0), ("h_gap_mm", "x"), ("h_gap_mm", None), ("layers_stack", 2.5), ("tol", float("nan")), ("n_angles", 1),
+                                         ("solve_type", "all"), ("element_order", 3), ("max_iter", True)])
+def test_a_wrong_setting_is_named_and_not_corrected(field, value):
+    with pytest.raises(S.SettingsError) as e:
+        S.validate({**S.presets(40.0, 0.5)["quick"], field: value})
+    assert field in {p["field"] for p in e.value.problems}
+
+
+def test_the_estimate_says_what_it_stands_on_and_leaves_out_what_nobody_measured():
+    s = S.validate(S.presets(40.0, 0.5)["quick"])
+    e = S.estimate(MACHINE, s, "prisms")
+    assert e["cells"] > 0 and e["states"] == 12 and e["seconds"] > 0 and e["memory_gb"] > 0 and "s3x-4" in e["basis"]["from"]
+    assert S.estimate(MACHINE, {**s, "h_solid_mm": 0.7}, "prisms")["seconds"] > e["seconds"]
+    loaded = S.estimate(MACHINE, {**s, "solve_type": "static", "element_order": 1}, "edges")
+    assert loaded["seconds"] > 0 and loaded["memory_gb"] is None and loaded["states"] == 1
+    own = [{"engine": "edges", "cells": 10, "unknowns": loaded["unknowns"], "first_s": 11.0, "next_s": 11.0, "gb": 2.0, "threads": 2, "from": "run of today"}]
+    mine = S.estimate(MACHINE, {**s, "solve_type": "static", "element_order": 1}, "edges", own)
+    assert mine["seconds"] == 11 and mine["memory_gb"] == 2.0 and mine["basis"]["from"] == "run of today"
+
+
+def test_a_run_that_is_too_large_is_refused_before_it_starts():
+    lim = {"cells": 100, "memory_gb": 1.0, "hours": 0.001}
+    assert {p["field"] for p in S.too_large({"cells": 101, "memory_gb": 2.0, "seconds": 60}, lim)} == {"cells", "memory", "time"}
+    assert S.too_large({"cells": 99, "memory_gb": None, "seconds": 1}, lim) == []
+
+
+def test_what_the_solver_does_not_do_yet_is_said():
+    assert E.capabilities()["solve_types"] == ["no_load", "static"]
+    bad = E.not_delivered({"solve_type": "losses", "coil_model": "strip", "element_order": 1, "symmetry": "sector_half"})
+    assert {b["field"] for b in bad} == {"solve_type", "coil_model"}
+
+
+# ── beside the 2-D numbers ──
+
+TWO_D = {"numbers": {"T_em_avg_Nm": 0.5, "psi_pm_Wb": 1e-3, "psi_d_Wb": 3e-3, "psi_q_Wb": 4e-3, "Ld_mH": 0.02, "T_ripple_pct": 4.0, "n_steps_per_period": 48, "P_cu_dc_W": 10.0,
+                     "P_core_stator_W": 2.0}, "computed_at": "2026-12-26T09:00:00Z"}
+
+
+def test_a_number_that_was_not_calculated_is_empty_and_never_zero():
+    t = C.tables({"numbers": {}, "states": [{}]}, TWO_D)
+    assert all(r["value"] is None and r["diff"] is None for r in t["main"] + t["losses"]) and t["total"]["value"] is None
+    assert {r["key"] for r in t["losses"]} == {k for k, _ in C.LOSSES}
+
+
+def test_difference_in_percent_of_the_2d_value():
+    doc = {"numbers": {"torque_mean_Nm": {"value": 0.45}, "flux_linkage_Wb": {"value": 4e-3}, "inductance_d_H": {"value": 2.2e-5}, "gap_spill": {"value": 0.97}}, "states": [{}]}
+    rows = {r["key"]: r for r in C.tables(doc, TWO_D)["main"]}
+    assert rows["torque_mean_Nm"]["diff"] == pytest.approx(-10.0)
+    assert (rows["flux_linkage_Wb"]["value"], rows["flux_linkage_Wb"]["ref"]) == (pytest.approx(4.0), pytest.approx(5.0))
+    assert rows["inductance_d_H"]["ref"] == pytest.approx(0.02) and rows["inductance_d_H"]["diff"] == pytest.approx(10.0)
+    assert rows["axial_leakage_pct"]["value"] == pytest.approx(3.0) and rows["axial_leakage_pct"]["ref"] is None
+
+
+def test_a_ripple_of_few_steps_is_no_reference_and_no_result():
+    rows = {r["key"]: r for r in C.tables({"numbers": {"torque_ripple_pct": {"value": 5.0}}, "states": [{}] * 12}, TWO_D)["main"]}
+    assert rows["torque_ripple_pct"]["ref"] is None and set(rows["torque_ripple_pct"]["notes"]) == {"ref_few_steps", "few_angles"}
+
+
+def test_the_total_is_given_only_when_every_part_is_there():
+    some = {"numbers": {"loss_copper_dc_W": {"value": 11.0}}, "states": [{}]}
+    assert C.tables(some, TWO_D)["total"]["value"] is None and "not_complete" in C.tables(some, TWO_D)["total"]["notes"]
+    every = {"numbers": {k: {"value": 1.0} for k, _ in C.LOSSES}, "states": [{}]}
+    assert C.tables(every, TWO_D)["total"]["value"] == 6.0 and C.tables(every, TWO_D)["total"]["ref"] is None
+
+
+def test_the_2d_result_must_be_of_the_same_motor_and_the_same_point(monkeypatch):
+    from motor_ai_sim import duty_results
+    numbers = {"I_phase_rms_A": 10.0, "gamma_deg": 5.0, "rpm": 3000.0, "magnet_temp_used_c": 80.0, "daxis_deg": 12.5}
+    row = {"numbers": numbers, "computed_at": "x", "geometry_fingerprint_v2": "aa"}
+    monkeypatch.setattr(duty_results, "get", lambda d, c: {"rated": {"em_run": row}})
+    assert C.stored_2d(PT, "aa")["daxis_deg"] == 12.5 and C.stored_2d(PT, "aa")["checked"] is True
+    assert C.stored_2d(PT, None)["checked"] is False
+    assert C.stored_2d(PT, "bb") == {"missing": "other_motor"}
+    for k, v in (("current_A", 11), ("gamma_deg", 6), ("rpm", 3100), ("magnet_temp_c", 90)):
+        assert C.stored_2d({**PT, k: v}, "aa") == {"missing": "other_point"}, k
+    assert C.stored_2d({**PT, "duty": "peak"}, "aa") == {"missing": "no_run"} and C.stored_2d({**PT, "die": ""}, "aa") == {"missing": "no_duty"}
+
+
+# ── the solving process ──
+
+FAKE = """
+import json, sys, time
+from pathlib import Path
+import numpy as np
+from motor_ai_sim.field3d.run_format import RunWriter, write_json
+folder, mode = Path(sys.argv[2]), sys.argv[1]
+spec = json.loads((folder / "spec.json").read_text(encoding="utf-8"))
+write_json(folder / "progress.json", {"stage": "solve", "fraction": 0.4, "text": "x", "elapsed_s": 1})
+if mode == "crash": raise SystemExit("native library died")
+if mode == "refuse": write_json(folder / "error.json", {"type": "ValueError", "text": "the slot is empty"}); raise SystemExit(1)
+if mode == "hang":
+    while True: time.sleep(0.1)
+if mode == "slow": time.sleep(1.2)
+w = RunWriter(folder, {**spec["head"], "inputs": spec["inputs"], "geometry": spec["geometry"], "settings": spec["settings"]})
+w.mesh_prism([[0, 1e-3, 0], [0, 0, 1e-3]], [[0], [1], [2]], [0, 1e-3], [[1]], [{"id": 1, "name": "stator_core", "kind": "stator"}], {}, unknowns=9)
+w.state(0.0, B=np.ones((3, 1)))
+w.finish()
+"""
+SPEC = {"head": {"solve_type": "static", "preset": "quick"}, "inputs": {}, "geometry": {}, "settings": {}}
+
+
+@pytest.fixture
+def fake(tmp_path):
+    f = tmp_path / "fake_solver.py"
+    f.write_text(FAKE, encoding="utf-8")
+    return lambda mode: [sys.executable, str(f), mode]
+
+
+def go(folder, command, cancelled=lambda: False, seen=None, **lim):
+    return R.run(folder, SPEC, (seen if seen is not None else []).append, cancelled, limits=lim, poll_s=0.05, command=command)
+
+
+def test_a_finished_process_leaves_a_run_with_its_time_and_memory(tmp_path, fake):
+    seen = []
+    go(tmp_path / "r", fake("slow"), seen=seen)
+    d = Run.open(tmp_path / "r").doc
+    assert d["solver"]["wall_s"] > 1 and d["solver"]["peak_gb"] > 0 and seen and seen[0]["fraction"] == 0.4
+    assert sorted(p.name for p in (tmp_path / "r").iterdir()) == ["mesh.npz", "run.json", "state_000.npz"] and not (tmp_path / "r.part").exists()
+
+
+@pytest.mark.parametrize("mode,text", [("crash", "native library died"), ("refuse", "the slot is empty")])
+def test_a_process_that_dies_says_why_and_leaves_nothing(tmp_path, fake, mode, text):
+    with pytest.raises(R.RunFailed, match=text):
+        go(tmp_path / "r", fake(mode))
+    assert not (tmp_path / "r").exists() and not (tmp_path / "r.part").exists()
+
+
+def test_cancel_ends_a_process_that_does_not_listen(tmp_path, fake, monkeypatch):
+    monkeypatch.setattr(R, "GRACE_S", 0.3)
+    t0 = time.monotonic()
+    with pytest.raises(R.RunCancelled):
+        go(tmp_path / "r", fake("hang"), cancelled=lambda: time.monotonic() - t0 > 0.5)
+    assert time.monotonic() - t0 < 15 and not (tmp_path / "r.part").exists()
+
+
+@pytest.mark.parametrize("lim,text", [({"memory_gb": 0.001}, "memory"), ({"hours": 0.0001}, "longer")])
+def test_the_limits_end_a_process(tmp_path, fake, lim, text):
+    with pytest.raises(R.RunFailed, match=text):
+        go(tmp_path / "r", fake("hang"), **lim)
+
+
+# ── the store ──
+
+@pytest.fixture
+def folder(tmp_path, monkeypatch):
+    from motor_ai_sim.routes import static3d
+    monkeypatch.setattr(static3d, "_CACHE_DIR", tmp_path / "cache", raising=False)
+    (tmp_path / "cache" / "runs").mkdir(parents=True)
+    return tmp_path / "cache"
+
+
+def rid(n):
+    return "r3d-20261226T1000%02d-abcd" % n
+
+
+def test_an_id_never_becomes_a_path_by_itself(folder):
+    write_run(folder / "runs" / rid(1))
+    assert ST.open_run(rid(1)).id == rid(1)
+    for bad in ("", "..", "../runs/" + rid(1), "old-../../x", "old-a/b__c", rid(1) + "/..", "r3d-x"):
+        with pytest.raises(KeyError):
+            ST.open_run(bad)
+
+
+def test_the_oldest_runs_go_and_the_newest_of_every_preset_stays(folder):
+    for n in range(6):
+        write_run(folder / "runs" / rid(n), inputs={"die": "D", "config": "C"}, preset="final" if n == 0 else "quick")
+    assert ST.tidy(keep_per_motor=3) == [rid(2), rid(1)]
+    assert [r.id for r in ST.of_motor("D", "C")] == [rid(5), rid(4), rid(3), rid(0)]
+    (folder / "runs" / (rid(9) + R.PART)).mkdir()
+    assert rid(9) + R.PART not in [r.id for r in ST.all_runs()]
+    ST.drop_unfinished()
+    assert not (folder / "runs" / (rid(9) + R.PART)).exists()
+
+
+# ── routes ──
+
+def wait(run_id, headers, until=("done", "error", "cancelled")):
+    for _ in range(400):
+        p = client.get("/api/static3d/runs/progress", params={"run_id": run_id}, headers=headers).json()
+        if p["status"] in until:
+            return p
+        time.sleep(0.05)
+    raise AssertionError(p)
+
+
+@pytest.fixture
+def solver(fake, monkeypatch):
+    real, mode = R.run, {"mode": "slow"}
+    monkeypatch.setattr(R, "run", lambda folder, spec, p, c: real(folder, spec, p, c, poll_s=0.05, command=fake(mode["mode"])))
+    monkeypatch.setattr(R, "GRACE_S", 0.3)
+    return mode
+
+
+BODY = {"point": {"current_A": 10, "gamma_deg": 5, "rpm": 3000, "daxis_deg": 0, "magnet_temp_c": 80}, "preset": "quick",
+        "geo": None, "mat": json.dumps({"assignment": {"stator_core": "20SW1200", "rotor_core": "20SW1200", "magnet": "N45SH"}, "materials": {}})}
+
+
+def test_plan_start_progress_list_read_delete(env, folder, solver):                                                             # noqa: F811
+    h = env["admin"]
+    p = client.post("/api/static3d/runs/plan", json=BODY, headers=h)
+    assert p.status_code == 200, p.text
+    p = p.json()
+    assert p["problems"] == [] and p["inputs"]["current_A"] == 10 and set(p["presets"]) == {"quick", "final"} and p["runs"] == []
+    assert p["settings"]["solve_type"] in p["capabilities"]["solve_types"] and p["estimate"]["basis"]["from"]
+    r = client.post("/api/static3d/runs", json=BODY, headers=h)
+    assert r.status_code == 202, r.text
+    run_id = r.json()["run_id"]
+    assert client.post("/api/static3d/runs", json=BODY, headers=h).status_code == 409
+    assert wait(run_id, h)["status"] == "done"
+    one = client.get(f"/api/static3d/runs/{run_id}", headers=h).json()
+    assert one["states"][0]["fields"] == ["B"] and one["inputs"]["current_A"] == 10 and one["tables"]["total"]["value"] is None
+    m = client.get(f"/api/static3d/runs/{run_id}/mesh.bin", headers=h)
+    assert unpack(m.content)["head"]["kind"] == "prism"
+    assert client.get(f"/api/static3d/runs/{run_id}/mesh.bin", headers={**h, "If-None-Match": m.headers["etag"]}).status_code == 304
+    assert client.get(f"/api/static3d/runs/{run_id}/field.bin", params={"field": "B"}, headers=h).status_code == 200
+    assert client.get(f"/api/static3d/runs/{run_id}/field.bin", params={"field": "J"}, headers=h).status_code == 404
+    assert client.get(f"/api/static3d/runs/{run_id}/coil.bin", headers=h).status_code == 404
+    same = client.post("/api/static3d/runs/plan", json=BODY, headers=h).json()["runs"]
+    assert [(x["run_id"], x["changes"]) for x in same] == [(run_id, [])]
+    other = client.post("/api/static3d/runs/plan", json={**BODY, "point": {**BODY["point"], "current_A": 11}}, headers=h).json()["runs"]
+    assert [c["key"] for c in other[0]["changes"]] == ["current_A"]
+    assert client.delete(f"/api/static3d/runs/{run_id}", headers=h).status_code == 200
+    assert client.get(f"/api/static3d/runs/{run_id}", headers=h).status_code == 404
+
+
+def test_cancel_and_a_failure_reach_the_page(env, folder, solver):                                                              # noqa: F811
+    h = env["admin"]
+    solver["mode"] = "hang"
+    a = client.post("/api/static3d/runs", json=BODY, headers=h).json()["run_id"]
+    wait(a, h, until=("running",))
+    assert client.post(f"/api/static3d/runs/{a}/cancel", headers=h).json()["cancelled"] is True
+    assert wait(a, h)["status"] == "cancelled"
+    solver["mode"] = "refuse"
+    b = client.post("/api/static3d/runs", json=BODY, headers=h)
+    assert b.status_code == 202, b.text
+    end = wait(b.json()["run_id"], h)
+    assert end["status"] == "error" and end["error"] == "the slot is empty"
+    assert client.get("/api/static3d/runs", headers=h).json()["runs"] == []
+
+
+def test_problems_stop_a_start(env, folder, solver):                                                                            # noqa: F811
+    h = env["admin"]
+    r = client.post("/api/static3d/runs", json={**BODY, "point": {"rpm": 100}}, headers=h)
+    assert r.status_code == 422 and {"current_A", "gamma_deg", "daxis_deg"} <= {p["field"] for p in r.json()["detail"]["problems"]}
+    bad = {**client.post("/api/static3d/runs/plan", json=BODY, headers=h).json()["settings"], "h_gap_mm": 0}
+    p = client.post("/api/static3d/runs/plan", json={**BODY, "settings": bad}, headers=h).json()
+    assert [x["field"] for x in p["problems"]] == ["h_gap_mm"] and p["estimate"] is None
+    assert client.post("/api/static3d/runs/plan", json={**BODY, "geo": "{"}, headers=h).status_code == 422
+
+
+def test_a_run_of_a_hidden_motor_does_not_exist_for_a_stranger(env, folder):                                                     # noqa: F811
+    for n, cfg in ((1, PRIV), (2, PUB)):
+        write_run(folder / "runs" / rid(n), inputs={"die": DIE, "config": cfg})
+    nothing = rid(3)
+    for who in ("eng", "plain"):
+        for path in ("", "/mesh.bin", "/coil.bin", "/field.bin"):
+            a = client.get(f"/api/static3d/runs/{rid(1)}{path}", headers=env[who])
+            b = client.get(f"/api/static3d/runs/{nothing}{path}", headers=env[who])
+            assert (a.status_code, a.json()) == (b.status_code, b.json()) == (404, b.json()), (who, path)
+        a = client.get("/api/static3d/runs", params={"die": DIE, "config": PRIV}, headers=env[who])
+        b = client.get("/api/static3d/runs", params={"die": DIE, "config": "L99"}, headers=env[who])
+        assert a.status_code == b.status_code == 404 and a.text.replace(PRIV, "x") == b.text.replace("L99", "x"), (a.text, b.text)
+    assert client.get(f"/api/static3d/runs/{rid(1)}", headers=env["admin"]).status_code == 200
+    assert client.get(f"/api/static3d/runs/{rid(2)}/mesh.bin", headers=env["eng"]).status_code == 200
+
+
+def test_only_an_administrator_starts_and_deletes(env, folder, monkeypatch):                                                     # noqa: F811
+    from motor_ai_sim import auth
+    monkeypatch.delenv("MOTRES_SOLVE_ADMIN_ONLY", raising=False)
+    for method, path in (("POST", "/api/static3d/runs"), ("POST", "/api/static3d/runs/plan"), ("POST", f"/api/static3d/runs/{rid(1)}/cancel"), ("DELETE", f"/api/static3d/runs/{rid(1)}")):
+        assert auth.required_role(method, path) == "admin", (method, path)
+    assert auth.is_solve_route("POST", "/api/static3d/runs")

@@ -60,6 +60,7 @@ SOLVE_ROUTES = {
     ("POST", "/api/motor-tests/DIE/CFG/compute"): None,
     ("GET", "/api/static3d/mesh"): None,
     ("POST", "/api/static3d/solve"): "admin",
+    ("POST", "/api/static3d/runs"): "admin",
     # VIEW-ONLY SIMULATIONS (owner 2026-11-04): the preview meshes of the Electromagnetic / Thermal / Mechanical tabs and the Simulation
     # tab's stored-answer lookup (no Configure, 3-D or project view calls them)
     ("GET", "/api/simulation/mesh/build2d"): "user",
@@ -264,6 +265,12 @@ REVIEWED_NOT_A_SOLVE = {
     "GET /api/static3d/geometry": "left open: Configure's own call or a non-Simulation tab (owner 2026-11-04: only the Simulations workbench is view-only)",
     "GET /api/static3d/machine": "left open: Configure's own call or a non-Simulation tab (owner 2026-11-04: only the Simulations workbench is view-only)",
     "GET /api/static3d/passport": "reads a stored result",
+    "GET /api/static3d/runs": "the stored 3-D runs of a motor, behind the gate of its 2-D results",
+    "GET /api/static3d/runs/progress": "job list / progress / cancel / history of runs that already exist",
+    "GET /api/static3d/runs/{run_id}": "reads a stored result",
+    "GET /api/static3d/runs/{run_id}/coil.bin": "reads a stored result",
+    "GET /api/static3d/runs/{run_id}/field.bin": "reads a stored result",
+    "GET /api/static3d/runs/{run_id}/mesh.bin": "reads a stored result",
     "GET /api/static3d/solve/progress": "job list / progress / cancel / history of runs that already exist",
     "GET /api/static3d/solves": "reads a stored result",
     "GET /api/sweep/config": "reads / edits the caller's own workspace machine; the 3-D viewer and Configure draw it (CAD tessellation, no physics)",
@@ -329,7 +336,7 @@ DATA_MODULES = frozenset({
 #: Router modules that can compute: every route in them is admin-only or reviewed above.
 COMPUTE_MODULES = frozenset({
     "simulation", "thermal", "mechanical", "coupled", "controller", "controller_catalog", "bearings", "propellers", "optimization",
-    "static3d", "kernel", "pipeline", "freecad", "fusion", "geometry", "system_graph", "design_agent", "compute_nodes", "cogging",
+    "static3d", "field3d", "kernel", "pipeline", "freecad", "fusion", "geometry", "system_graph", "design_agent", "compute_nodes", "cogging",
     "construction", "components", "report", "model3d", "catalog", "catalog_cards", "motor_view", "history", "jobs_api", "presets",
     "saved_sims", "sweep_config", "wire_stock",
     "flight",                           # REVIEWED 2026-12-01: staff-only analytic flight run, both routes in REVIEWED_NOT_A_SOLVE

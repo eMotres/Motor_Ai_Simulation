@@ -1,0 +1,309 @@
+"""One 3-D run on disk, format version 1.
+
+A run is a folder with ``run.json`` (numbers, texts, parts, symmetry), ``mesh.npz``, one ``state_NNN.npz`` per rotor angle, ``mean.npz`` (loss
+densities over the period) and ``coil.npz`` (the copper as a body of its own).  Units SI.  A quantity that was not calculated is ABSENT; NaN means
+"does not exist here".  ``run.json`` is written last and in one step, so a folder without it is not a result.
+
+Two mesh kinds: ``prism`` (triangles of the section times levels along the shaft; cell = slab * triangles + triangle) and ``tet``.
+The solves of the older 3-D tab (``<fingerprint>__<fidelity>__magnet_nonlinear.npz/.json``) are read as ``tet`` runs with one state.
+"""
+from __future__ import annotations
+
+import json
+import math
+import os
+import time
+from pathlib import Path
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
+
+import numpy as np
+
+FORMAT, VERSION = "static3d-run", 1
+MESH, MEAN, COIL, RUN = "mesh.npz", "mean.npz", "coil.npz", "run.json"
+KINDS = ("air", "stator", "rotor", "magnet", "shaft", "sleeve", "coil", "housing", "other")
+#: field name -> components; ``*_corner`` holds one value per corner of every cell (jumps between materials are kept)
+VECTORS = ("B", "H", "J")
+STATE_SCALARS = ("demag_el", "demag_margin", "temp_c")
+MEAN_SCALARS = ("p_iron", "p_magnet", "p_solid")
+COIL_STATE, COIL_MEAN = ("coil_J",), ("coil_p",)
+#: names whose value is a torque: only the energy method may stand behind them (Maxwell stress on this gap field read
+#: 37 % too much under load, config/end_effect_3d.json; the winding functional dW_T/dtheta is not a torque, torque3d.py)
+TORQUES = ("torque_Nm", "torque_mean_Nm", "torque_ripple_pct")
+
+
+class FormatError(ValueError):
+    """The run breaks a rule of the format; the message says which."""
+
+
+def finite(o: Any) -> Any:
+    """``o`` as plain JSON values; a number that is not finite becomes ``None`` (absent), never a zero."""
+    if isinstance(o, Mapping):
+        return {str(k): finite(v) for k, v in o.items()}
+    if isinstance(o, (list, tuple, np.ndarray)):
+        return [finite(v) for v in (o.tolist() if isinstance(o, np.ndarray) else o)]
+    if isinstance(o, (bool, np.bool_)):
+        return bool(o)
+    if isinstance(o, (int, np.integer)):
+        return int(o)
+    if isinstance(o, (float, np.floating)):
+        return float(o) if math.isfinite(float(o)) else None
+    return o if o is None or isinstance(o, str) else str(o)
+
+
+def write_json(path: Path, doc: Any) -> None:
+    tmp = path.with_name("%s.%d.tmp" % (path.name, os.getpid()))
+    tmp.write_text(json.dumps(finite(doc), ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def save_npz(path: Path, arrays: Mapping[str, np.ndarray]) -> None:
+    tmp = path.with_name("%s.%d.tmp.npz" % (path.stem, os.getpid()))
+    np.savez(tmp, **arrays)
+    os.replace(tmp, path)
+
+
+def _f4(a: Any) -> np.ndarray:
+    return np.asarray(a, dtype=np.float32)
+
+
+# ── checks ──
+
+def check_symmetry(sym: Mapping[str, Any]) -> Dict[str, Any]:
+    copies = [dict(rot_deg=float(c.get("rot_deg", 0.0)), mirror_z=bool(c.get("mirror_z", False)), sign=int(c.get("sign", 1))) for c in sym.get("copies") or [{}]]
+    if any(c["sign"] not in (1, -1) for c in copies):
+        raise FormatError("symmetry: the sign of a copy is 1 or -1")
+    if copies[0] != {"rot_deg": 0.0, "mirror_z": False, "sign": 1}:
+        raise FormatError("symmetry: the first copy is the solved body itself")
+    return {"sector_deg": float(sym.get("sector_deg", 360.0)), "antiperiodic": bool(sym.get("antiperiodic", False)),
+            "half_length": bool(sym.get("half_length", False)), "copies": copies}
+
+
+def sector_copies(n_sectors: int, sector_deg: float, antiperiodic: bool, half_length: bool) -> List[Dict[str, Any]]:
+    """Every body that makes the whole machine out of one sector (and one half of its length)."""
+    out = [{"rot_deg": float(k * sector_deg), "mirror_z": False, "sign": -1 if antiperiodic and k % 2 else 1} for k in range(max(int(n_sectors), 1))]
+    return out + ([dict(c, mirror_z=True) for c in out] if half_length else [])
+
+
+def check_regions(regions: Sequence[Mapping[str, Any]], used: Iterable[int]) -> List[Dict[str, Any]]:
+    out = []
+    for r in regions:
+        if r.get("kind") not in KINDS:
+            raise FormatError("part %r: kind must be one of %s" % (r.get("name"), ", ".join(KINDS)))
+        out.append({**r, "id": int(r["id"]), "name": str(r["name"])})
+    known = {r["id"] for r in out}
+    if len(known) != len(out):
+        raise FormatError("two parts have the same number")
+    missing = sorted(set(int(u) for u in used) - known)
+    if missing:
+        raise FormatError("the mesh has cells of part %s, which is not in the list of parts" % missing)
+    return out
+
+
+def check_number(name: str, value: Any, method: Optional[str]) -> Dict[str, Any]:
+    v = float(value)
+    if not math.isfinite(v):
+        raise FormatError("%s is not a finite number; leave it out" % name)
+    if name in TORQUES and str(method or "").lower() != "energy":
+        raise FormatError("%s: only the energy method is accepted (got %r); Maxwell stress on the 3-D gap field is not a torque here" % (name, method))
+    return {"value": v, **({"method": str(method)} if method else {})}
+
+
+# ── writer ──
+
+class RunWriter:
+    """What a solver hands its result to.  Every array is checked against the mesh when it arrives."""
+
+    def __init__(self, folder: Path, head: Mapping[str, Any]):
+        self.folder = Path(folder)
+        self.folder.mkdir(parents=True, exist_ok=True)
+        self.doc: Dict[str, Any] = {"format": FORMAT, "format_version": VERSION, **dict(head), "states": [], "numbers": {}, "series": {}, "warnings": [],
+                                    "coils": [], "solver": {}}
+        self.cells = self.corners = 0
+        self.n_coils = self.pieces = 0
+        self.clock = [time.perf_counter()]                       # the start, then the end of every rotor angle: the next estimate stands on it
+
+    def _mesh(self, kind: str, arrays: Dict[str, np.ndarray], part: np.ndarray, regions: Any, symmetry: Any, extra: Dict[str, Any]) -> None:
+        self.doc["regions"] = check_regions(regions, np.unique(part))
+        self.doc["symmetry"] = check_symmetry(symmetry)
+        self.cells, self.corners = int(part.size), 6 if kind == "prism" else 4
+        save_npz(self.folder / MESH, arrays)
+        self.doc["mesh"] = {"kind": kind, "cells": self.cells, **extra}
+
+    def mesh_prism(self, p2, t2, z, material, regions, symmetry, unknowns: Optional[int] = None) -> None:
+        p2, t2, z, material = np.asarray(p2, float), np.asarray(t2, np.int32), np.asarray(z, float), np.asarray(material, np.int16)
+        if p2.shape[0] != 2 or t2.shape[0] != 3 or material.shape != (z.size - 1, t2.shape[1]):
+            raise FormatError("prism mesh: p2 (2, V), t2 (3, T), z (S+1), material (S, T)")
+        if np.any(np.diff(z) <= 0):
+            raise FormatError("the levels along the shaft must grow")
+        self._mesh("prism", {"p2": p2, "t2": t2, "z": z, "material": material}, material, regions, symmetry,
+                   {"points": int(p2.shape[1] * z.size), "unknowns": unknowns, "levels_mm": [float(v) * 1e3 for v in z]})
+
+    def mesh_tet(self, p, t, cell_region, regions, symmetry, unknowns: Optional[int] = None) -> None:
+        p, t, cell_region = np.asarray(p, float), np.asarray(t, np.int32), np.asarray(cell_region, np.int16)
+        if p.shape[0] != 3 or t.shape[0] != 4 or cell_region.shape != (t.shape[1],):
+            raise FormatError("tetrahedra: p (3, N), t (4, E), cell_region (E)")
+        self._mesh("tet", {"p": p, "t": t, "cell_region": cell_region}, cell_region, regions, symmetry, {"points": int(p.shape[1]), "unknowns": unknowns})
+
+    def coil(self, x, coils: Sequence[Mapping[str, Any]], turn=None, layer=None, strip=None, part=None) -> None:
+        """``x`` (3, 8, K) m: the pieces of one whole coil (both ends); ``coils``: the coils of the solved sector (angle, phase, sense, path)."""
+        x = np.asarray(x, float)
+        if x.ndim != 3 or x.shape[:2] != (3, 8):
+            raise FormatError("coil: x (3, 8, K)")
+        self.pieces, self.n_coils = int(x.shape[2]), len(coils)
+        z = np.zeros(self.pieces, np.int16)
+        save_npz(self.folder / COIL, {"x": x, "turn": np.asarray(z if turn is None else turn, np.int16), "layer": np.asarray(z if layer is None else layer, np.int16),
+                                      "strip": np.asarray(z if strip is None else strip, np.int16), "part": np.asarray(z if part is None else part, np.int8)})
+        self.doc["coils"] = [{"rot_deg": float(c.get("rot_deg", 0.0)), "phase": str(c.get("phase", "")), "sense": int(c.get("sense", 1)), "path": int(c.get("path", 1))} for c in coils]
+
+    def _fields(self, arrays: Mapping[str, Any], allowed: Sequence[str]) -> Dict[str, np.ndarray]:
+        out = {}
+        for k, v in arrays.items():
+            if v is None:
+                continue
+            if k not in allowed:
+                raise FormatError("unknown field %r" % k)
+            a = _f4(v)
+            base, corner = (k[:-7], True) if k.endswith("_corner") else (k, False)
+            want = (self.n_coils, self.pieces) if base.startswith("coil_") else ((3, self.cells) if base in VECTORS else (self.cells,)) + ((self.corners,) if corner else ())
+            if a.shape != want:
+                raise FormatError("%s has shape %s, the mesh needs %s" % (k, a.shape, want))
+            out[k] = a
+        return out
+
+    def state(self, theta_deg: float, *, electrical_deg: Optional[float] = None, currents: Optional[Mapping[str, float]] = None, fields: bool = True, **arrays: Any) -> None:
+        if not self.cells:
+            raise FormatError("the mesh comes before the fields")
+        name = "state_%03d.npz" % len(self.doc["states"])
+        got = self._fields(arrays, [*VECTORS, *(v + "_corner" for v in VECTORS), *STATE_SCALARS, *COIL_STATE])
+        row = {"theta_deg": float(theta_deg), "electrical_deg": electrical_deg, "current_A": dict(currents or {}), "fields": bool(fields and got)}
+        if row["fields"]:
+            save_npz(self.folder / name, got)
+            row.update(file=name, names=sorted(got))
+        self.doc["states"].append(row)
+        self.clock.append(time.perf_counter())
+
+    def mean(self, **arrays: Any) -> None:
+        got = self._fields(arrays, [*MEAN_SCALARS, *COIL_MEAN])
+        if got:
+            save_npz(self.folder / MEAN, got)
+            self.doc["mean"] = {"file": MEAN, "names": sorted(got)}
+
+    def number(self, name: str, value: Any, method: Optional[str] = None) -> None:
+        self.doc["numbers"][str(name)] = check_number(str(name), value, method)
+
+    def series(self, name: str, values: Sequence[float], method: Optional[str] = None) -> None:
+        if name == "torque_Nm" and str(method or "").lower() != "energy":
+            raise FormatError("torque over the period: only the energy method is accepted")
+        self.doc["series"][str(name)] = [float(v) for v in values]
+
+    def solver(self, name: str, version: str = "", formulation: str = "", **more: Any) -> None:
+        self.doc["solver"].update({"name": name, "version": version, "formulation": formulation, **more})
+
+    def warning(self, text: str) -> None:
+        self.doc["warnings"].append(str(text))
+
+    def finish(self, **more: Any) -> Dict[str, Any]:
+        if not self.cells or not self.doc["states"]:
+            raise FormatError("a run has a mesh and at least one rotor angle")
+        t = np.diff(self.clock)
+        self.doc["timing"] = {"first_s": round(float(t[0]), 1), "next_s": round(float(t[1:].mean()), 1) if t.size > 1 else None, "states": int(t.size)}
+        self.doc.update(more, status="done", finished_utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                        files={p.name: {"bytes": p.stat().st_size} for p in sorted(self.folder.glob("*.npz")) if ".tmp" not in p.name})
+        write_json(self.folder / RUN, self.doc)
+        return self.doc
+
+
+# ── reader ──
+
+class Run:
+    """A finished run, read lazily."""
+
+    def __init__(self, folder: Path, doc: Dict[str, Any]):
+        self.folder, self.doc = Path(folder), doc
+
+    @property
+    def id(self) -> str:
+        return str(self.doc.get("run_id") or self.folder.name)
+
+    @classmethod
+    def open(cls, folder: Path) -> "Run":
+        folder = Path(folder)
+        doc = json.loads((folder / RUN).read_text(encoding="utf-8"))
+        if doc.get("format") != FORMAT or int(doc.get("format_version") or 0) > VERSION:
+            raise FormatError("%s is not a 3-D run this version can read" % folder.name)
+        return cls(folder, doc)
+
+    def _npz(self, name: str):
+        return np.load(self.folder / name, allow_pickle=False)
+
+    def mesh(self) -> Dict[str, np.ndarray]:
+        with self._npz(MESH) as d:
+            return {k: d[k] for k in d.files}
+
+    def has_coil(self) -> bool:
+        return bool(self.doc.get("coils")) and (self.folder / COIL).is_file()
+
+    def coil(self) -> Dict[str, np.ndarray]:
+        with self._npz(COIL) as d:
+            return {k: d[k] for k in d.files}
+
+    def fields(self, state: int) -> List[str]:
+        """Everything that can be drawn at this rotor angle; the loss densities belong to the period and are there at every angle."""
+        rows = self.doc.get("states") or []
+        got = list(rows[state].get("names") or []) if 0 <= state < len(rows) and rows[state].get("fields") else []
+        return sorted(set(got) | set((self.doc.get("mean") or {}).get("names") or []))
+
+    def field(self, state: int, name: str) -> np.ndarray:
+        mean = self.doc.get("mean") or {}
+        file = mean.get("file") if name in (mean.get("names") or []) else (self.doc["states"][state].get("file") if name in self.fields(state) else None)
+        if not file:
+            raise KeyError(name)
+        with self._npz(str(file)) as d:
+            return d[name]
+
+
+# ── the solves of the older tab ──
+
+def kind_of(name: str) -> str:
+    """The kind of a part from the name the mesh builder gives it."""
+    head = name.split("_")[0].lower()
+    return {"coil": "coil", "copper": "coil", "winding": "coil"}.get(head, head if head in KINDS else "other")
+
+
+OLD = "old-"
+
+
+class OldRun(Run):
+    """``<fingerprint>__<fidelity>__<kind>.npz`` with its JSON, shown as a run with one state and no current."""
+
+    def __init__(self, npz: Path, meta: Dict[str, Any]):
+        self.npz, self.meta = Path(npz), meta
+        solve = meta.get("solve") or {}
+        mm = meta.get("mesh_meta") or {}
+        sector = float(mm.get("sector_deg") or 360.0)
+        anti = bool(mm.get("antiperiodic"))
+        doc = {"format": FORMAT, "format_version": VERSION, "run_id": OLD + npz.stem, "status": "done", "older": True, "preset": str(meta.get("fidelity") or ""),
+               "solve_type": "no_load", "created_utc": meta.get("solved_utc"), "finished_utc": meta.get("solved_utc"),
+               "geometry_fp": meta.get("fingerprint"), "materials": meta.get("materials") or {}, "materials_mode": meta.get("materials_mode"),
+               "regions": [{"id": int(i), "name": str(n), "kind": kind_of(str(n))} for n, i in sorted((meta.get("names") or {}).items(), key=lambda x: int(x[1]))],
+               "symmetry": check_symmetry({"sector_deg": sector, "antiperiodic": anti, "half_length": True, "copies": sector_copies(round(360.0 / sector), sector, anti, True)}),
+               "settings": {"solve_type": "no_load", "element_order": solve.get("element_order")}, "numbers": {}, "series": {}, "coils": [], "warnings": [],
+               "states": [{"file": npz.name, "fields": True, "theta_deg": 0.0, "current_A": {}, "names": ["B", "demag_el"]}],
+               "solver": {"name": "static3d", "formulation": solve.get("formulation"), "wall_s": solve.get("wall_s") or meta.get("wall_s"),
+                          "converged": solve.get("picard_converged"), "residual": solve.get("picard_residual"), "tol": solve.get("picard_tol")},
+               "mesh": {"kind": "tet", "cells": solve.get("tets"), "points": solve.get("nodes"), "unknowns": solve.get("ndofs")}}
+        spill = (meta.get("spill") or {}).get("k_flux_self")
+        if isinstance(spill, (int, float)) and math.isfinite(spill):
+            doc["numbers"]["gap_spill"] = {"value": float(spill)}
+        super().__init__(npz.parent, doc)
+
+    @classmethod
+    def read(cls, npz: Path) -> "OldRun":
+        return cls(npz, json.loads(npz.with_suffix(".json").read_text(encoding="utf-8")))
+
+    def _npz(self, name: str):
+        return np.load(self.npz, allow_pickle=False)
+
+    def mesh(self) -> Dict[str, np.ndarray]:
+        with self._npz("") as d:
+            return {k: d[k] for k in ("p", "t", "cell_region")}

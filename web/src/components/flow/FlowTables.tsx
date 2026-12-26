@@ -3,7 +3,7 @@ import React from 'react';
 import { Alert, Box, Chip, Link, Tooltip } from '@mui/material';
 import { getI18n, useTranslation } from 'react-i18next';
 import { CartesianGrid, Legend, Line as Curve, LineChart, ReferenceLine, ResponsiveContainer, Tooltip as ChartTip, XAxis, YAxis } from 'recharts';
-import { fixed, fmt, lossRows, passColumns, slug, temperatureRows, unitText, type Basis, type Pass, type Plan, type PointChange, type Result, type Series } from './flowModel';
+import { fixed, fmt, lossRows, passColumns, slug, temperatureRows, unitText, type Basis, type Num, type Pass, type Plan, type PointChange, type Result, type Series } from './flowModel';
 import { Card, Grid } from './flowUi';
 
 type T = ReturnType<typeof useTranslation>['t'];
@@ -39,9 +39,10 @@ export const Headline: React.FC<{ r: Result }> = ({ r }) => {
 
 export const Temperatures: React.FC<{ r: Result | null; plan: Plan | null; changes: PointChange[] }> = ({ r, plan, changes }) => {
   const { t } = useTranslation('flow'), today = r ? r.today : plan?.today ?? null, same = changes.length === 0 && r?.outdated !== true, rows = temperatureRows(r?.temperatures ?? [], today, same), any = !!r?.temperatures.length;
+  const value = (v: Num, is: 'max' | 'mean' | null): React.ReactNode => (v === null ? '–' : <Box component="span" sx={{ whiteSpace: 'nowrap' }}>{is && <Box component="span" sx={{ color: 'text.secondary', mr: 0.5 }}>{t(`temps.${is}`)}</Box>}{fmt(v)}</Box>);
   return <Card title={t('temps.title')} tip={t('temps.tip')} testId="flow-temperatures">
     {rows.length > 0 && <Grid cols={[{ label: '' }, { label: t('temps.flow'), right: true }, { label: t('temps.today'), right: true }, { label: t('temps.diff'), right: true }]}
-      rows={rows.map((x) => [partName(t, x.part), x.flow === null ? '–' : <Tooltip key="f" title={x.flowIs ? t(`temps.${x.flowIs}`) : ''} arrow><span>{fmt(x.flow)}</span></Tooltip>, fmt(x.today), x.diff === null ? '–' : signed(x.diff)])} />}
+      rows={rows.map((x) => [partName(t, x.part), value(x.flow, x.flowIs), value(x.today, x.todayIs), x.diff === null ? '–' : signed(x.diff)])} />}
     {r && !any && <Box data-testid="flow-no-temperatures" sx={{ fontSize: 13, mt: rows.length ? 0.75 : 0 }}>{t(r.verdict.usable ? 'temps.notCalculated' : 'temps.withheld')}</Box>}
     {r && any && !same && <Box sx={{ fontSize: 13, mt: 0.75 }}>{t('temps.otherPoint')}</Box>}
     {!rows.length && !r && plan && <Box sx={{ fontSize: 13 }}>{t('temps.none')}</Box>}

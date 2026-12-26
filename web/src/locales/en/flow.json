@@ -38,6 +38,7 @@
     "propeller": "The motor in the air stream of its own propeller."
   },
   "notYet": "not available yet",
+  "loading": "Loading",
   "notSet": "not set",
   "fineness": {
     "coarse": "Coarse",
@@ -208,7 +209,7 @@
     "mesh": "Calculated on {levels} meshes from {from} to {to} cells; the mesh leaves an uncertainty of {pct} %."
   },
   "verdict": {
-    "passed": "Yes, all {judged} checks passed",
+    "passed": "Yes, {judged, plural, one {its one check} other {all # checks}} passed",
     "failed": "No, check not passed: {failed}",
     "unchecked": "No, nothing was checked",
     "unfinished": "No, the run did not finish"
@@ -227,8 +228,8 @@
     "flow": "Flow run",
     "today": "Application today",
     "diff": "Difference, K",
-    "max": "Highest",
-    "mean": "Mean",
+    "max": "max",
+    "mean": "mean",
     "notCalculated": "This run did not calculate temperatures of the parts: it took them from the application and calculated the heat that goes into the air.",
     "withheld": "No temperatures: the run did not pass its checks.",
     "otherPoint": "No difference is given: the two columns belong to different points.",

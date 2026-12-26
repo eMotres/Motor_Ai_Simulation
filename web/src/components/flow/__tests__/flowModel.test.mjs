@@ -33,7 +33,7 @@ t('temperatures: highest beside highest, mean beside mean, never mixed; no diffe
   const run = [{ part: 'winding', mean_c: 110, max_c: null }, { part: 'magnet', mean_c: 70, max_c: null }, { part: 'housing', mean_c: null, max_c: 55 }];
   const rows = M.temperatureRows(run, today(), true);
   assert.deepEqual(rows.map((r) => r.part), ['winding', 'magnet', 'housing']);
-  assert.deepEqual(rows[0], { part: 'winding', flow: 110, flowIs: 'mean', today: 120, diff: -10 });
+  assert.deepEqual(rows[0], { part: 'winding', flow: 110, flowIs: 'mean', today: 120, todayIs: 'mean', diff: -10 });
   assert.equal(rows[1].diff, null);        // the run has a mean, the application only the highest
   assert.equal(rows[2].today, null);
   assert.ok(M.temperatureRows(run, today(), false).every((r) => r.diff === null));

@@ -3,7 +3,7 @@
 // Everything the 2-D side knows comes from the duty on the server (motor, point, losses, cooling); this page keeps only what a flow run has and a duty has not.
 // It writes nothing into the motor or its duty.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Link, Tooltip, Typography } from '@mui/material';
+import { Alert, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, LinearProgress, Link, Tooltip, Typography } from '@mui/material';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import { useTranslation } from 'react-i18next';
 import { activeDuty } from '../../lib/dutySettings';
@@ -86,7 +86,7 @@ const FlowPage: React.FC = () => {
     <Tooltip title={t('from2d.tip')} arrow><Typography sx={{ fontSize: 13, fontWeight: 700, color: 'text.secondary', mr: 1.5 }}>{t('from2d.title')}</Typography></Tooltip>
     {fact(t('from2d.motor'), title, link('geometry'))}{fact(t('from2d.duty'), motor.duty)}
     {today && <>{fact(t('from2d.speed'), typeof today.rpm === 'number' ? `${Math.round(today.rpm)} rpm` : t('notSet'))}{fact(t('from2d.current'), num(today.current_a, 'A'), link('simulation'))}{fact(t('from2d.losses'), num(today.loss_w, 'W', 3))}
-      {fact(t('from2d.cooling'), `${num(today.air_speed_ms, 'm/s', 3)}, ${num(today.air_temp_c, '°C', 3)}`, link('thermal'))}</>}
+      {fact(t('from2d.cooling'), [today.air_speed_ms === null ? '' : num(today.air_speed_ms, 'm/s', 3), today.air_temp_c === null ? '' : num(today.air_temp_c, '°C', 3)].filter(Boolean).join(', ') || t('notSet'), link('thermal'))}</>}
   </Box>;
 
   const chip = (x: Row): React.ReactNode => (x.verdict !== 'passed' ? <Chip size="small" color="error" label={t(`runs.${x.verdict}`)} sx={{ height: 20 }} />
@@ -100,13 +100,13 @@ const FlowPage: React.FC = () => {
       </Box>
       {plan?.can_delete && <IconButton size="small" aria-label={t('runs.delete')} onClick={() => setAsked(x)}><DeleteOutlineIcon sx={{ fontSize: 18 }} /></IconButton>}
     </Box>)}
-    {ended.map((x) => <Box key={x.id} sx={{ borderTop: '1px solid', borderColor: 'divider', fontSize: 13, py: 0.75, px: 0.5 }}><b>{t(`status.${x.status}`)}</b>{x.error ? `: ${x.error}` : ''}</Box>)}
+    {ended.map((x) => <Box key={x.id} sx={{ borderTop: '1px solid', borderColor: 'divider', fontSize: 13, py: 0.75, px: 0.5 }}><b>{t(`status.${x.status}`)}</b>{x.error ? `: ${x.error}` : ''}{x.settings?.case ? <><br />{[t(`kind.${x.settings.case}`), x.created ? when(new Date(1000 * x.created).toISOString(), i18n.language) : '', x.settings.fineness ? t(`fineness.${x.settings.fineness}`) : ''].filter(Boolean).join(', ')}</> : null}</Box>)}
     {(plan?.broken ?? []).map((x) => <Alert key={x.id} severity="warning" sx={{ py: 0, mt: 0.5, fontSize: 13 }}>{t('runs.broken', { id: x.id, why: x.error })}</Alert>)}
   </Card>;
 
   const centre = <Box data-testid="flow-centre" sx={{ bgcolor: 'background.paper', border: '1px solid', borderColor: 'divider', borderRadius: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
     {resultError && <Alert severity="error" sx={{ m: 0.75 }}>{resultError}</Alert>}
-    {r ? <FlowPicture r={r} height={narrow ? '62vh' : 'clamp(420px, 62vh, 820px)'} /> : <Box sx={{ display: 'grid', placeItems: 'center', minHeight: narrow ? 160 : 420, p: 2, fontSize: 14, textAlign: 'center' }}>{plan && !shownId ? t('noResult') : ''}</Box>}
+    {r ? <FlowPicture r={r} height={narrow ? '62vh' : 'clamp(420px, 62vh, 820px)'} /> : <Box sx={{ display: 'grid', placeItems: 'center', minHeight: narrow ? 160 : 420, p: 2, fontSize: 14, textAlign: 'center' }}>{plan && !shownId ? t('noResult') : shownId && !resultError ? <LinearProgress aria-label={t('loading')} sx={{ width: '40%' }} /> : ''}</Box>}
   </Box>;
   const column = { display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0 } as const, value = (k: string, v: number): string => (k === 'rpm' ? `${Math.round(v)} rpm` : k === 'air_temp_c' ? `${fmt(v)} °C` : `${fmt(v)} m/s`);
   return <Box data-testid="flow-page" sx={{ ...column, p: { xs: 0.75, sm: 1 }, overflow: 'auto', flex: 1, minHeight: 0 }}>

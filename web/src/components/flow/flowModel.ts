@@ -19,7 +19,7 @@ export interface Engine { connected: boolean; kind?: string | null; why?: string
 export interface Expected { minutes: number; memory_gb: Num; cpus: Num; cells: Num; basis: 'same_motor' | 'other_motor'; runs: number }
 export interface Row { id: string; kind: string; title: string; subtitle?: string; created_at: string; duty: string | null; fineness?: string | null; coupled: boolean; verdict: Verdict; views: number; outdated: boolean | null }
 export type Verdict = 'passed' | 'failed' | 'unchecked' | 'unfinished';
-export interface Run { id: string; status: string; stage?: string | null; fraction?: Num; text?: string | null; passes?: Pass[]; elapsed_s?: Num; left_s?: Num; error?: string | null; settings?: Partial<Settings>; can_stop?: boolean; result_id?: string | null; waits_for?: string | null }
+export interface Run { id: string; status: string; stage?: string | null; fraction?: Num; text?: string | null; passes?: Pass[]; elapsed_s?: Num; left_s?: Num; error?: string | null; settings?: Partial<Settings>; created?: Num; can_stop?: boolean; result_id?: string | null; waits_for?: string | null }
 export interface Plan {
   die: string; config: string; duty: string; duties: string[]; today: Today; defaults: Settings; defaults_basis: Record<string, string>; settings: Settings; problems: Problem[];
   engine: Engine; expected: Expected | null; limits: Record<string, [number, number]>; results: Row[]; runs: Run[]; can_delete: boolean; broken?: { id: string; error: string }[];
@@ -107,7 +107,7 @@ export function pointChanges(r: Pick<Result, 'settings' | 'inputs'>, today: Toda
   });
 }
 
-export interface TempRow { part: string; flow: Num; flowIs: 'max' | 'mean' | null; today: Num; diff: Num }
+export interface TempRow { part: string; flow: Num; flowIs: 'max' | 'mean' | null; today: Num; todayIs: 'max' | 'mean' | null; diff: Num }
 export const PARTS = ['winding', 'magnet', 'stator', 'rotor', 'housing', 'bearing', 'shaft'] as const;
 /** Every part the application or the run gives a temperature for; the difference only between two numbers of the same kind (highest with highest, mean with mean). */
 export function temperatureRows(run: Result['temperatures'], today: Today | null, comparable: boolean): TempRow[] {
@@ -116,8 +116,9 @@ export function temperatureRows(run: Result['temperatures'], today: Today | null
     const f = run.find((t) => t.part === part), d = today?.temperatures.find((t) => t.part === part);
     const both = (k: 'max_c' | 'mean_c'): boolean => typeof f?.[k] === 'number' && typeof d?.[k] === 'number';
     const kind = both('max_c') ? 'max_c' : both('mean_c') ? 'mean_c' : null;
-    const flowKey = kind ?? (typeof f?.max_c === 'number' ? 'max_c' : typeof f?.mean_c === 'number' ? 'mean_c' : null);
-    return { part, flow: flowKey ? f![flowKey] : null, flowIs: flowKey === 'max_c' ? 'max' : flowKey === 'mean_c' ? 'mean' : null, today: kind ? d![kind] : d?.max_c ?? d?.mean_c ?? null,
+    const only = (x: { max_c: Num; mean_c: Num } | undefined): 'max_c' | 'mean_c' | null => (typeof x?.max_c === 'number' ? 'max_c' : typeof x?.mean_c === 'number' ? 'mean_c' : null);
+    const flowKey = kind ?? only(f), todayKey = kind ?? only(d), word = (k: 'max_c' | 'mean_c' | null): 'max' | 'mean' | null => (k === 'max_c' ? 'max' : k === 'mean_c' ? 'mean' : null);
+    return { part, flow: flowKey ? f![flowKey] : null, flowIs: word(flowKey), today: todayKey ? d![todayKey] : null, todayIs: word(todayKey),
       diff: kind && comparable ? (f![kind] as number) - (d![kind] as number) : null };
   });
 }

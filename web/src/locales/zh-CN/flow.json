@@ -38,6 +38,7 @@
     "propeller": "电机处于自身螺旋桨的气流中。"
   },
   "notYet": "暂不可用",
+  "loading": "加载中",
   "notSet": "未设置",
   "fineness": {
     "coarse": "粗",

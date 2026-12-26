@@ -14,6 +14,7 @@ exist.  Nothing here writes into the catalogue or into the stored results of a d
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import APIRouter, Header, HTTPException, Request, Response
@@ -31,9 +32,18 @@ RUN_NOT_FOUND = "flow run not found"
 
 # ── rights ──
 
-def _motor(die: str, config: str, authorization: Optional[str]) -> Tuple[str, str, Any, Dict[str, Any]]:
-    from motor_ai_sim.routes.motor_view import _motor as gate
-    return gate(die, config, authorization)
+Motor = Tuple[str, str, Any, Dict[str, Any]]
+
+
+def _motor(die: str, config: str, authorization: Optional[str]) -> Motor:
+    """The gate of the 2-D results (``routes/motor_view``), with the configuration read through the cache of parsed files: the largest one takes seconds to parse."""
+    from motor_ai_sim.routes import family
+    die, config = family._check_name(die, "die"), family._check_name(config, "configuration")
+    family._require_die_access(die, authorization, config)
+    path = Path(str(family._cfg_file(die, config)))
+    if not path.is_file():
+        raise HTTPException(404, detail=f"configuration not found: {config}.yaml")
+    return die, config, path, family._load_yaml(path, "configuration")
 
 
 def _is_admin() -> bool:
@@ -41,14 +51,18 @@ def _is_admin() -> bool:
     return bool(catalog_access(None).get("is_admin"))
 
 
-def _may_see(belongs: Dict[str, Any], authorization: Optional[str]) -> bool:
-    """The gate of the 2-D results of that motor.  A motor that is not in the catalogue has no gate to ask: only an administrator sees its results."""
+def _look(belongs: Dict[str, Any], authorization: Optional[str]) -> Tuple[bool, Optional[Motor]]:
+    """May the caller see what belongs to that motor, and the motor.  A motor that is not in the catalogue has no gate to ask: only an administrator sees its results."""
     die, config = str(belongs.get("die") or ""), str(belongs.get("configuration") or "")
     try:
-        _motor(die, config, authorization)
+        motor = _motor(die, config, authorization)
     except HTTPException:
-        return _is_admin()
-    return _shared(die, config)
+        return _is_admin(), None
+    return _shared(die, config), motor
+
+
+def _may_see(belongs: Dict[str, Any], authorization: Optional[str]) -> bool:
+    return _look(belongs, authorization)[0]
 
 
 def _shared(die: str, config: str) -> bool:
@@ -69,14 +83,15 @@ def _outdated(result: Dict[str, Any], die: str, doc: Dict[str, Any]) -> Optional
     return None if not build else build not in _builds(die, doc)
 
 
-def _result(result_id: str, authorization: Optional[str]) -> Dict[str, Any]:
+def _result(result_id: str, authorization: Optional[str]) -> Tuple[Dict[str, Any], Optional[Motor]]:
     try:
         doc = ST.open_result(result_id)
     except KeyError:
         raise HTTPException(404, detail=NOT_FOUND) from None
-    if not _may_see(doc["belongs_to"], authorization):
+    seen, motor = _look(doc["belongs_to"], authorization)
+    if not seen:
         raise HTTPException(404, detail=NOT_FOUND)
-    return doc
+    return doc, motor
 
 
 def _run(run_id: str, authorization: Optional[str]) -> Dict[str, Any]:
@@ -208,23 +223,23 @@ def cancel(run_id: str, authorization: str = Header(default=None)):
 @router.get("/results/{result_id}")
 def one(result_id: str, response: Response, authorization: str = Header(default=None)):
     response.headers["Cache-Control"] = "no-store"
-    doc = _result(result_id, authorization)
-    b = doc["belongs_to"]
+    doc, motor = _result(result_id, authorization)
     today: Optional[Dict[str, Any]] = None
     outdated: Optional[bool] = None
-    try:
-        die, config, path, cfg = _motor(b["die"], b["configuration"], authorization)
+    if motor is not None:                                    # else the motor is gone: the result stands alone
+        die, config, path, cfg = motor
         outdated = _outdated(doc, die, cfg)
-        today = T.of_duty(die, config, path, cfg, b["duty"], authorization)
-    except (HTTPException, KeyError):
-        pass                                                 # the motor or its duty is gone: the result stands alone
+        try:
+            today = T.of_duty(die, config, path, cfg, doc["belongs_to"]["duty"], authorization)
+        except KeyError:
+            pass                                             # its duty is gone
     return {**R.public(doc), "id": result_id, "today": today, "outdated": outdated, "bytes": ST.size(result_id)}
 
 
 @router.get("/results/{result_id}/files/{name}")
 def picture(result_id: str, name: str, request: Request, authorization: str = Header(default=None)):
     """A finished picture never changes, so the browser keeps it and asks only whether it still may see it."""
-    doc = _result(result_id, authorization)
+    doc, _seen = _result(result_id, authorization)
     if name not in R.files_of(doc):
         raise HTTPException(404, detail=NOT_FOUND)
     path = ST.folder(result_id) / name

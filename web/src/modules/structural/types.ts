@@ -23,21 +23,26 @@ export interface Joint { name: string; a: number; b: number; k: Vec }
 export interface Setup { bodies: Array<{ material: Material | null }>; supports: Support[]; joints: Joint[]; loads: Load[]; masses: Mass[]; modes: number; mesh: { size: number }; power_w: number | null; cases?: string[] }
 
 export interface Resultant { force: Vec; moment: Vec; point: Vec }
+/** What the common face of two bonded bodies carries across it; `opens` = a real contact without glue or bolts would open there. */
+export interface Pull { a: number; b: number; area: number; pull_n: number; press_n: number; pull_mpa: number; pull_area: number; opens: boolean }
 export interface CaseResult {
   case: string; u: number; u_at: Vec; stress: number | null; nodal: number; peak: number; safety: number | null; safety_body: number | null;
   bodies: Array<{ body: number; stress: number | null; nodal: number; peak: number; safety: number | null }>;
   reactions: Array<Resultant & { support: string; holes?: Resultant[] }>; joints: Array<Resultant & { joint: string }>; balance: number;
+  edge?: boolean; at?: Vec | null; pulls?: Pull[];
 }
-export interface Mode { hz: number; share: number[]; error?: number }
+export interface Mode { hz: number; share: number[]; error?: number; change?: number | null; mark?: boolean }
 export interface MeshNote { nodes: number; elements: number; size: number; overlap_mm3?: number }
-export interface MeshRow { what: 'hz' | 'u' | 'stress' | 'peak'; coarse: number; fine: number; change: number; mark: boolean; case?: string }
+export interface MeshRow { what: 'hz' | 'u' | 'stress' | 'peak'; coarse: number; fine: number; change: number; mark: boolean; case?: string; edge?: boolean }
+/** `schema` structural-result-1 = computed before the stress beside rollers and in small radii was repaired (26 December 2026). */
 export interface Result {
+  schema?: string; same_mesh?: boolean; bonded?: Array<[number, number]>; apart?: number[][]; no_yield?: number[];
   fine: { cases: CaseResult[]; modes: Mode[]; nodes: number; elements: number; unknowns: number; clear_mm: number; hot_mm3: number };
   coarse: { cases: CaseResult[]; modes: Mode[]; nodes: number; elements: number; unknowns: number };
   two_meshes: MeshRow[]; upper_bound: string[]; mass: { kg: number; centre: Vec; inertia_kgm2: number[][]; bodies_kg: number[] };
   balance: number; power_per_mass: number | null; meshes?: { fine?: MeshNote; coarse?: MeshNote }; seconds?: number;
 }
-export interface Summary { hz: number | null; upper_bound: boolean; safety: number | null; stress: number | null; peak: number | null; u: number | null; kg: number; marks: number }
+export interface Summary { hz: number | null; upper_bound: boolean; safety: number | null; stress: number | null; peak: number | null; u: number | null; kg: number; marks: number; edge?: boolean; rules?: number }
 export interface RunRow {
   id: string; name: string; source: Source; geometry: string; created_at: string; finished_at?: string | null; summary: Summary | null; error?: string | null;
   phase?: 'mesh' | 'solve' | 'report' | null; status: Status; position?: number | null; outdated: boolean; why: 'gone' | 'changed' | 'newer' | null; revision: string | null; current?: Pick<Source, 'kind' | 'id' | 'name' | 'revision'> | null;

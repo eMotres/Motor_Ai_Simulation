@@ -57,6 +57,7 @@ export default function SetupColumn(p: Props) {
         {total !== null && <Typography sx={{ fontSize: 12.5, color: 'var(--text-2)' }}>{fmt(total)} kg</Typography>}
         {!readOnly && (p.fileBodies?.length ?? 0) > 1 && <Button size="small" onClick={() => setChoosing(true)} sx={{ textTransform: 'none', minWidth: 0 }}>{t('chooseBodies')}</Button>}
       </>}>
+        <Tooltip title={t('partSizeTip')}><Typography sx={{ fontSize: 12.5, color: 'var(--text-2)' }} data-testid="strength-part-size">{[0, 1, 2].map((k) => fmt(g.box[k + 3] - g.box[k])).join(' × ')} mm</Typography></Tooltip>
         <Box sx={{ maxHeight: 260, overflowY: 'auto' }}>
           {g.bodies.map((b, i) => (
             <Box key={b.id} sx={{ display: 'flex', alignItems: 'center', gap: 1, py: 0.4, minWidth: 0 }}>

@@ -182,7 +182,15 @@ export function noteDutyOpEdit(key: string | null, lsKey: string, value: unknown
   writeStore(s);
 }
 
-/** Write this duty's remembered point back into the panel's keys.
+/** The one remembered value that says nothing: an EMPTY magnet temperature.  A
+ *  panel mounted without one files its empty default as an edit of the duty, and
+ *  that emptied the temperature the duty was saved with - the next run was then
+ *  solved at the card's temperature.  Zero is a value, blank is not. */
+const saysNothing = (k: string, v: unknown): boolean =>
+  k === 'sim.magnetTempC' && String(v ?? '').trim() === '';
+
+/** Write this duty's remembered point back into the panel's keys, over what the
+ *  stored duty has just put there.
  *  Returns how many fields the overlay actually had to say. */
 export function restoreDutyOp(key: string | null): number {
   if (!key) return 0;
@@ -190,7 +198,7 @@ export function restoreDutyOp(key: string | null): number {
   if (!e) return 0;
   let n = 0;
   for (const [k, v] of Object.entries(e.op)) {
-    if (!OP.has(k)) continue;
+    if (!OP.has(k) || saysNothing(k, v)) continue;
     try { localStorage.setItem(k, JSON.stringify(v)); n++; } catch { /* quota */ }
   }
   return n;

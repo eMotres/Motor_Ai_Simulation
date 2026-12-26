@@ -29,6 +29,11 @@ export interface SectorInfo {
   topology: string;
 }
 
+/** Why one sector stands for the whole motor, said of the motor that is open. */
+export const sectorTip = (m: SectorInfo): string =>
+  `${m.num_slots} slots / ${m.num_poles} poles repeats every ${m.sector_deg}°: a ${m.sector_deg}° rotation maps the machine onto itself${m.antiperiodic
+    ? ', with every magnet reversed (the sector holds an odd number of poles)' : ''}. The solver models one sector of the z ≥ 0 half; "repeat" and "mirror" below are viewing transforms of that one solved body, not extra physics.`;
+
 /** One connected piece of a cross-section: an outer ring and its holes, mm. */
 export interface PolyPart {
   outer: number[][];

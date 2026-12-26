@@ -26,7 +26,7 @@ import { HeaderTabs } from '../common/PanelHeader';
 import GeometryWarningBanner from '../viewer3d/GeometryWarningBanner';
 import Static3DView from './Static3DView';
 import Run3DPage from './Run3DPage';
-import { fetchGeometry, fetchMachine, fetchMesh, Static3DError } from './api';
+import { fetchGeometry, fetchMachine, fetchMesh, sectorTip, Static3DError } from './api';
 import type { GeometryPayload, MachinePayload, SurfacePayload } from './api';
 
 type Panel = 'geometry' | 'mesh' | 'fields';
@@ -158,7 +158,7 @@ const ModelView: React.FC<{ panel: 'geometry' | 'mesh' }> = ({ panel }) => {
           {sectorDeg}° sector, {sector.antiperiodic ? 'anti-periodic' : 'periodic'} — the machine is {nSectors}× this
           {panel !== 'geometry' || modelledHalfOnly ? `, and z ≥ 0 only (mirror plane at z = 0)` : ''}
         </Typography>
-        <HelpTip title={`12 slots / 14 poles repeats every ${sectorDeg}°, and that half holds an odd number of poles, so a ${sectorDeg}° rotation maps the machine onto itself with every magnet reversed. The solver models one sector of the z ≥ 0 half; "repeat" and "mirror" below are viewing transforms of that one solved body, not extra physics.`} />
+        <HelpTip title={sectorTip(sector)} />
         {machine?.passport?.match?.matches === false && (
           <Chip size="small" color="warning" label="passport is for a different geometry"
             sx={{ height: 18, fontSize: 10 }} />

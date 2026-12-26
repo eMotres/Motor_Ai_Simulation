@@ -123,4 +123,4 @@ def test_gated_prefix_table_differs_from_the_base_only_by_the_mission_entries(en
     assert [e for e in rest if e[1] == "/api/propellers/design"] == [
         (m, "/api/propellers/design", "solve:engineer") for m in ("GET", "POST", "PUT", "DELETE")]
     assert got.index(("GET", MISSION, "solve:engineer")) > got.index(("DELETE", "/api/propellers/design", "solve:engineer"))
-    assert len(rest) == len(got) - 3 == 55      # 55 entries outside the mission prefix (57 on the base with GET and POST, #919)
+    assert len(rest) == len(got) - 3 == 56      # 56 entries outside the mission prefix (57 on the base with GET and POST, #919; + DELETE /api/static3d)

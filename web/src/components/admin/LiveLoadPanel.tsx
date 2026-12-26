@@ -105,21 +105,21 @@ interface ProcRow {
   procKey: string; isJob: boolean; user: string; job: string; state: string;
   client: string; node: string; cpuPct: number | null; memPct: number | null;
   rss: number | null; threads: number | null; elapsedS: number | null;
-  cpuS: number | null; color: string; runId?: string;
+  color: string; runId?: string;
 }
-type SortKey = 'user' | 'job' | 'state' | 'client' | 'node' | 'cpuPct' | 'memPct'
-  | 'rss' | 'threads' | 'elapsedS' | 'cpuS';
+type SortKey = 'user' | 'job' | 'state' | 'client' | 'cpuPct' | 'memPct'
+  | 'rss' | 'threads' | 'elapsedS';
 const SORT_GETTERS: Record<SortKey, (r: ProcRow) => number | string | null | undefined> = {
   user: (r) => r.user, job: (r) => r.job, state: (r) => r.state, client: (r) => r.client,
-  node: (r) => r.node, cpuPct: (r) => r.cpuPct, memPct: (r) => r.memPct, rss: (r) => r.rss,
-  threads: (r) => r.threads, elapsedS: (r) => r.elapsedS, cpuS: (r) => r.cpuS,
+  cpuPct: (r) => r.cpuPct, memPct: (r) => r.memPct, rss: (r) => r.rss,
+  threads: (r) => r.threads, elapsedS: (r) => r.elapsedS,
 };
 const COLUMNS: { key: SortKey; label: string; numeric?: boolean }[] = [
   { key: 'user', label: 'user' }, { key: 'job', label: 'job' }, { key: 'state', label: 'state' },
-  { key: 'client', label: 'client' }, { key: 'node', label: 'node' },
+  { key: 'client', label: 'client' },   // no server column: the rows stand under the total of their server
   { key: 'cpuPct', label: 'CPU %', numeric: true }, { key: 'memPct', label: 'MEM %', numeric: true },
   { key: 'rss', label: 'RSS GB', numeric: true }, { key: 'threads', label: 'threads', numeric: true },
-  { key: 'elapsedS', label: 'elapsed', numeric: true }, { key: 'cpuS', label: 'CPU-s', numeric: true },
+  { key: 'elapsedS', label: 'elapsed', numeric: true },
 ];
 
 /** Task-Manager-style mini bar: a coloured fill inside a track, width = pct
@@ -334,7 +334,7 @@ const LiveLoadPanel: React.FC<{ remote?: string }> = ({ remote }) => {
     client: j.agent ? `🤖 ${j.agent}` : 'web', node: j.node ?? '—',
     cpuPct: j.cpu_pct_server ?? null, memPct: j.mem_pct_server ?? null,
     rss: j.rss ?? null, threads: j.cpu_rate ?? null,
-    elapsedS: j.elapsed_s ?? null, cpuS: j.cpu_s ?? null,
+    elapsedS: j.elapsed_s ?? null,
     color: userColor(j.owner, mode), runId: j.run_id,
   }));
   const outsideRows: ProcRow[] = outsideNow.map((c) => ({
@@ -343,7 +343,7 @@ const LiveLoadPanel: React.FC<{ remote?: string }> = ({ remote }) => {
     client: c.name === HOST_KEY ? 'host' : 'container', node: c.node,
     cpuPct: c.cpu_pct_server ?? null, memPct: c.mem_pct_server ?? null,
     rss: c.mem ?? null, threads: c.cpu != null ? c.cpu / 100 : null,
-    elapsedS: c.uptime_s, cpuS: null,
+    elapsedS: c.uptime_s,
     color: c.name === HOST_KEY ? hostColor(mode) : containerColor(c.name, mode).stroke,
   }));
   const rowsByNode = new Map<string, ProcRow[]>();
@@ -599,7 +599,7 @@ const LiveLoadPanel: React.FC<{ remote?: string }> = ({ remote }) => {
             </TableRow>
           ) : entry.kind === 'totals' ? (
             <TableRow key={entry.flatKey} sx={{ bgcolor: 'var(--panel-3, rgba(255,255,255,0.05))' }}>
-              <TableCell colSpan={5} sx={{ fontSize: 11, fontWeight: 700 }}>{entry.node} — total</TableCell>
+              <TableCell colSpan={4} sx={{ fontSize: 11, fontWeight: 700 }}>{entry.node} — total</TableCell>
               <TableCell><MiniBar pct={entry.totals.cpuTotal} /></TableCell>
               <TableCell><MiniBar pct={entry.totals.memTotal} /></TableCell>
               <TableCell colSpan={3} sx={{ fontSize: 10.5, color: 'var(--text-3)' }}>
@@ -608,21 +608,18 @@ const LiveLoadPanel: React.FC<{ remote?: string }> = ({ remote }) => {
                 {' · idle '}{Math.round(entry.totals.cpuIdle)} % / {Math.round(entry.totals.memIdle)} %
               </TableCell>
               <TableCell />
-              <TableCell />
             </TableRow>
           ) : (
             <TableRow key={entry.flatKey}>
               <TableCell><ColorDot color={entry.row.color} />{entry.row.user}</TableCell>
-              <TableCell>{entry.row.job}</TableCell>
+              <TableCell>{entry.row.job}{nodeMeta[entry.row.node] ? '' : ` (${entry.row.node})`}</TableCell>
               <TableCell>{entry.row.state}</TableCell>
               <TableCell>{entry.row.client}</TableCell>
-              <TableCell>{entry.row.node}</TableCell>
               <TableCell><MiniBar pct={entry.row.cpuPct} /></TableCell>
               <TableCell><MiniBar pct={entry.row.memPct} /></TableCell>
               <TableCell>{entry.row.rss != null ? gb(entry.row.rss) : '—'}</TableCell>
               <TableCell>{entry.row.threads != null ? entry.row.threads.toFixed(1) : '—'}</TableCell>
               <TableCell>{dur(entry.row.elapsedS)}</TableCell>
-              <TableCell>{entry.row.cpuS != null ? entry.row.cpuS.toFixed(1) : '—'}</TableCell>
               <TableCell>
                 {!remote && entry.row.isJob && entry.row.state === 'running' && (
                   <Button size="small" color="error" sx={{ p: 0, minWidth: 0, fontSize: 11 }}

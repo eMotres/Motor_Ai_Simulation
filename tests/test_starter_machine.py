@@ -61,7 +61,7 @@ def test_the_numbers_are_those_of_the_open_demo_die():
 
 def test_a_new_workspace_holds_nothing_of_the_server_machine(place):
     mine = _read(W.workspace_for_identity(WHO).config_file)
-    assert mine["geometry"] == sm.GEOMETRY and mine["simulation"]["rpm"] == 3000.0
+    assert mine["geometry"] == sm.document({})["geometry"] and mine["simulation"]["rpm"] == 3000.0
     assert mine["geometry_schema"] == place["geometry_schema"] and mine["mesh"] == place["mesh"]
     assert "notes" not in mine and mine["custom_materials"] == {}
     text = json.dumps({k: v for k, v in mine.items() if k not in sm.FORM_KEYS})
@@ -70,7 +70,7 @@ def test_a_new_workspace_holds_nothing_of_the_server_machine(place):
 
 def test_an_untouched_copy_of_the_server_file_moves(place):
     ws = _hold(place)
-    assert _read(_again().config_file)["geometry"] == sm.GEOMETRY
+    assert _read(_again().config_file)["geometry"] == sm.document({})["geometry"]
     before = Path(str(ws.config_file)).read_bytes()
     _again()
     assert Path(str(ws.config_file)).read_bytes() == before
@@ -116,3 +116,16 @@ def test_the_machine_is_sound_and_the_routes_serve_it(place):
         assert report["ok"] and not report.get("violations"), report
     finally:
         W._WS.reset(token)
+
+
+def test_the_file_carries_every_derived_field_the_server_file_carries():
+    """A write refreshes only the derived fields a file already holds, and the solver sizes its mesh by ``slot_width``: without them a new
+    account would compute on another mesh than everybody else."""
+    from motor_ai_sim.geometry.motor_geometry import fresh_derived_values, stale_derived_fields
+    server = yaml.safe_load((DEMO.parents[3] / "config" / "motor_config.yaml").read_text(encoding="utf-8"))
+    geo = sm.document(server)["geometry"]
+    derived = set(fresh_derived_values(server["geometry"])) & set(server["geometry"])
+    assert "slot_width" in derived and derived <= set(geo)
+    assert stale_derived_fields(geo) == {}
+    assert (geo["num_slots"], geo["num_poles"], geo["stator_outer_radius"]) == (24, 28, 40)
+    assert geo["slot_width"] == pytest.approx(2.8)

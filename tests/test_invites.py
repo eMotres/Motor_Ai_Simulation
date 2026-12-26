@@ -218,7 +218,7 @@ def test_the_workspace_is_seeded_at_sign_in_not_at_the_first_solve(env, google):
         "the workspace was not seeded when the token was issued")
     seeded = yaml.safe_load((ws / "motor_config.yaml").read_text(encoding="utf-8"))
     from motor_ai_sim import starter_machine
-    assert seeded["geometry"] == starter_machine.GEOMETRY, "seeded from the wrong machine"
+    assert seeded["geometry"] == starter_machine.document({})["geometry"], "seeded from the wrong machine"
 
 
 def _reach(x) -> float:

@@ -232,7 +232,7 @@ def test_ensure_layout_gives_a_new_workspace_a_working_machine(tmp_path, monkeyp
     mine = yaml.safe_load(Path(str(fresh.config_file)).read_text(encoding="utf-8"))
     server = yaml.safe_load(Path(str(DEFAULT_CONFIG_PATH)).read_text(encoding="utf-8"))
     assert mine["geometry_schema"] == server["geometry_schema"]
-    assert mine["geometry"] == starter_machine.GEOMETRY
+    assert mine["geometry"] == starter_machine.document({})["geometry"]
 
 
 def _probe() -> dict:

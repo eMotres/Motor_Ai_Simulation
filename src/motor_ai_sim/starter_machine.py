@@ -41,9 +41,12 @@ SETTING_KEYS = ("steps_per_period", "demag", "coil_temp_c", "eddy", "rotor_eddy"
 def document(server: Optional[Mapping[str, Any]]) -> Dict[str, Any]:
     """The whole ``motor_config.yaml`` of a new workspace.  Only the named keys pass from ``server``: a key added there later stays out
     until somebody lists it here."""
+    from motor_ai_sim.geometry.motor_geometry import fresh_derived_values
     server = server or {}
     sim = server.get("simulation") if isinstance(server.get("simulation"), Mapping) else {}
-    out: Dict[str, Any] = {"geometry": dict(GEOMETRY)}
+    # with the derived fields (radii, counts, pitches, slot width): a later write refreshes only those the file already carries, and the
+    # solver sizes its mesh by the slot width it finds there
+    out: Dict[str, Any] = {"geometry": {**GEOMETRY, **fresh_derived_values(GEOMETRY)}}
     out.update({k: copy.deepcopy(server[k]) for k in FORM_KEYS if k in server})
     out.update(materials=dict(MATERIALS), custom_materials={}, winding=dict(WINDING),
                simulation={**{k: sim[k] for k in SETTING_KEYS if k in sim}, **SIMULATION})

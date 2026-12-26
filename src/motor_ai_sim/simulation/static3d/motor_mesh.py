@@ -449,6 +449,23 @@ def _curves_on_solid_boundaries(gmsh, section: MotorSection, r_box: float,
     return sorted(set(out))
 
 
+#: What a region's meshed area may differ from its polygon's, as a part of that polygon.  Measured: 1e-15 on the public
+#: 24-slot example at 30, 100 and 500 mm; 3e-10 with every corner of the 500 mm stator rounded in steps of 0.002 mm; at most
+#: 1.2e-5 over 325 machines of 12 to 500 mm, on a 500 mm stator whose border has points closer together than the 1e-3 mm at
+#: which the boolean joins them (Geometry.ToleranceBoolean below).  A face that is really lost or counted twice is a hundred
+#: times more: one rounded corner of a magnet is 1e-3 of the magnet and 2e-4 of a stator of the same machine.
+REGION_AREA_TOL = 3e-5
+
+
+def check_region_area(name: str, meshed_mm2: float, polygon_mm2: float) -> None:
+    """Refuse a cross-section whose meshed region is not the polygon it was made from."""
+    if abs(meshed_mm2 - polygon_mm2) > REGION_AREA_TOL * max(polygon_mm2, 1.0):
+        raise RuntimeError(
+            f"region {name!r} meshed at {meshed_mm2:.6f} mm^2 but its polygon is "
+            f"{polygon_mm2:.6f} mm^2 — the cross-section boolean lost or "
+            "duplicated geometry")
+
+
 def _extract_section(gmsh, section: MotorSection,
                      a_sec: float, r_box: float) -> Section2D:
     node_tags, node_coords, _ = gmsh.model.mesh.getNodes()
@@ -476,12 +493,7 @@ def _extract_section(gmsh, section: MotorSection,
     # A boolean that quietly duplicated or dropped a face shows up here and
     # nowhere else until the field is already wrong.
     for r in section.regions:
-        got = _tri_area(xyz[:2], t[:, tri_region == names[r.name]])
-        if abs(got - r.area_mm2) > 3e-5 * max(r.area_mm2, 1.0):       # 1.2e-5 is what a 500 mm stator with thousands of short edges loses
-            raise RuntimeError(
-                f"region {r.name!r} meshed at {got:.6f} mm^2 but its polygon is "
-                f"{r.area_mm2:.6f} mm^2 — the cross-section boolean lost or "
-                "duplicated geometry")
+        check_region_area(r.name, _tri_area(xyz[:2], t[:, tri_region == names[r.name]]), r.area_mm2)
 
     used = np.unique(t)
     remap = -np.ones(xyz.shape[1], dtype=np.int64)

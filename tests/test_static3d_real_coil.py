@@ -571,3 +571,46 @@ def test_wound_stator_alone(card, motor):
     assert np.all(np.diag(z["L"]) < d) and np.all(np.diag(z["L"]) > 0.9 * d)
     assert np.abs(z["loss"].sum(1) / (0.5 * np.diag(z["R"])) - 1.0).max() < 0.01
     m.release()
+
+
+# ── the area gate of the cross-section, up to 500 mm ─────────────────────────────────────────────────────────────────
+
+#: the public 24-slot / 28-pole example (config/dies/100 mm . 24s-28p mid-torque), all lengths in mm
+G100 = {"stator_diameter": 100.0, "slot_height": 9.0, "core_thickness": 3.3, "air_gap": 0.5, "tooth_width": 6.5,
+        "tooth2_width": 2.4, "cut_width": 4.0, "insulation_thickness": 0.2, "wire_width": 3.2, "wire_height": 0.65,
+        "wire_spacing_x": 0.1, "wire_spacing_y": 0.13, "slot_hs": 0.13, "magnet_height": 11.5, "rotor_house_height": 1.0,
+        "shaft_height": 4.0, "magnet_fill_radius": 1.5, "magnet_up_gap": 1.3, "rotor_hole": 0.6, "magnet_down_height": 1.3,
+        "rotor_fill_r": 0.3, "motor_length": 15.0}
+C100 = {"num_seg": 4, "num_slots_per_segment": 6, "num_poles_per_segment": 7, "num_slots": 24, "num_poles": 28,
+        "num_wires_per_slot": 10, "wire_split": 1, "wire_parallel": 1, "magnet_fill_down": 0.9, "magnet_fill_up": 0.5,
+        "magnet_lamination": 0, "stator_fillet_r": 0.0, "stator_fillet_r1": 0.0}
+
+
+@pytest.mark.parametrize("diameter,round_mm", [(30.0, 0.0), (500.0, 0.0), (500.0, 0.4)])
+def test_every_region_keeps_its_area_up_to_500_mm(diameter, round_mm):
+    """The last case: every corner of the 500 mm stator rounded with edges of a few thousandths of a millimetre, about the
+    distance at which the boolean joins two points."""
+    from dataclasses import replace
+    from motor_ai_sim.simulation.static3d import motor_mesh as MM
+    from motor_ai_sim.simulation.static3d.motor_geometry import load_motor_section
+    f = diameter / 100.0
+    section = load_motor_section({**{k: v * f for k, v in G100.items()}, **C100})
+    if round_mm:
+        section = replace(section, regions=[replace(r, polygon=r.polygon.buffer(-round_mm).buffer(round_mm, quad_segs=300))
+                                            if r.name == "stator" else r for r in section.regions])
+    sect = MM.build_section_mesh_2d(section, h_gap=0.8 * f, h_solid=2.5 * f)        # refuses a region that lost or gained area
+    off = {r.name: abs(sect.region_area_mm2(r.name) - r.area_mm2) / r.area_mm2 for r in section.regions}
+    worst = max(off, key=off.get)
+    print("%.0f mm, corners %.1f: worst region %s %.2e of its area, %d triangles" % (diameter, round_mm, worst, off[worst], sect.n_tri))
+    assert off[worst] < MM.REGION_AREA_TOL
+
+
+def test_a_lost_face_is_refused_at_500_mm():
+    from motor_ai_sim.simulation.static3d.motor_mesh import check_region_area
+    stator, corner = 60000.0, 0.25 * (4.0 - math.pi) * 1.5 ** 2 * 25.0      # a 500 mm stator; one rounded corner of a 500 mm magnet
+    check_region_area("stator", stator * (1.0 - 1.2e-5), stator)
+    for lost in (corner, 2.5):
+        with pytest.raises(RuntimeError, match="lost or duplicated"):
+            check_region_area("stator", stator - lost, stator)
+    with pytest.raises(RuntimeError, match="lost or duplicated"):
+        check_region_area("magnet", 8.0 - 0.01, 8.0)

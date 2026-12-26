@@ -141,17 +141,24 @@ def build(folder: Path, task: dict) -> None:
     names = [_safe(x["name"]) for x in geo["bodies"]]
     if fine["cases"]:
         rows = [[b("Load case"), b("Largest movement, mm"), b("Averaged stress, MPa"), b("Peak, MPa"), b("Safety on yield")]]
+        edge = lambda c: " at a sharp edge" if c.get("edge") else ""
         for c in fine["cases"]:
-            rows.append([_safe(c["case"]), _n(c["u"]), _n(c["stress"]), _n(c["peak"]), "%s (%s)" % (_n(c["safety"], 2), names[c["safety_body"]]) if c["safety"] is not None else "–"])
+            rows.append([_safe(c["case"]), _n(c["u"]), _n(c["stress"]) + edge(c), _n(c["peak"]), "%s (%s)" % (_n(c["safety"], 2), names[c["safety_body"]]) if c["safety"] is not None else "–"])
         story += [p("Loads", head), table(rows, (52, 34, 34, 24, 38))]
+        for note in notes(r, names):
+            story.append(p(note, text))
     if fine["modes"]:
         story += [p("Natural frequencies, Hz", head), p(" · ".join(_n(m["hz"], 4) for m in fine["modes"]))]
-        if r["upper_bound"]:
-            story.append(p("Upper bound: taken as rigid are %s. The real part vibrates lower." % ", ".join(_safe(x) for x in r["upper_bound"]), text))
+        rigid = [_safe(x) for x in r["upper_bound"]] + ["%s / %s" % (names[i], names[j]) for i, j in (r.get("bonded") or [])[:4]]
+        if rigid:
+            story.append(p("Upper bound: taken as rigid or as one piece are %s. The real part vibrates lower." % ", ".join(rigid), text))
+        loose = [str(i + 1) for i, m in enumerate(fine["modes"]) if m.get("mark")]
+        if loose:
+            story.append(p("Still depends on the mesh: mode %s." % ", ".join(loose), text))
     rows = [[b("Two meshes"), b("Coarse"), b("Fine"), b("Change")]]
     label = {"hz": "First frequency, Hz", "u": "Movement, mm", "stress": "Averaged stress, MPa", "peak": "Peak, MPa"}
     rows += few(r["two_meshes"], 16, lambda q: [label[q["what"]] + (", " + _safe(q["case"]) if q.get("case") else ""), _n(q["coarse"]), _n(q["fine"]),
-                                                "%+.1f %%%s" % (100 * q["change"], " still depends on the mesh" if q["mark"] else "")], 3)
+                                                "%+.1f %%%s" % (100 * q["change"], " sharp edge, no end value" if q.get("edge") else " still depends on the mesh" if q["mark"] else "")], 3)
     story += [p("Mesh check: %s and %s points" % ("{:,}".format(r["coarse"]["nodes"]), "{:,}".format(fine["nodes"])), head), table(rows, (70, 28, 28, 56))]
 
     # what went in
@@ -174,12 +181,31 @@ def build(folder: Path, task: dict) -> None:
     rows.append(["Reaction balance", "%.1e of the load" % r["balance"]])
     right = [p("Set-up", head), table(rows, (34, 50))]
     story.append(Table([[left, right]], colWidths=[97 * mm, 85 * mm], style=TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 0)]), hAlign="LEFT"))
-    story += [Spacer(1, 4), p("Linear calculation: touching bodies are bonded unless a joint is listed; no bolt preload, no sliding, no fatigue. Averaged stress = the value only the hottest "
-                              "%s mm3 exceed, %s mm away from rigid supports; the peak at a sharp edge grows with every finer mesh. Run %s. STEP SHA-256 %s." %
+    story += [Spacer(1, 4), p("Linear calculation: touching bodies are bonded unless a joint is listed; no bolt preload, no sliding, no fatigue. Averaged stress = the highest von Mises stress "
+                              "averaged round a point; at a sharp inner edge, where it has no end, the value only the hottest %s mm3 exceed. Left out: %s mm round rigid supports. Run %s. STEP SHA-256 %s." %
                               (_n(fine["hot_mm3"], 2), _n(fine["clear_mm"], 2), _safe(task["run"]), _safe(src["sha256"])), small)]
     doc = SimpleDocTemplate(str(Path(folder) / "report.pdf"), pagesize=A4, leftMargin=14 * mm, rightMargin=14 * mm, topMargin=12 * mm, bottomMargin=10 * mm,
                             title="Strength of %s" % task["name"], author="AeroStator", creator="AeroStator")
     doc.build([KeepInFrame(182 * mm, 274 * mm, story, mode="shrink")])
+
+
+def notes(r: dict, names: list) -> list:
+    """What the numbers do not say by themselves (the page shows the same)."""
+    out = []
+    if r["schema"] == "structural-result-1":
+        out.append("Computed before 26 December 2026: the stress left out the zone beside rollers and the hottest place of small radii, the safety factor may be too high. Compute it again.")
+    for c in r["fine"]["cases"]:
+        for q in sorted((q for q in c.get("pulls") or [] if q["opens"]), key=lambda q: -q["pull_n"])[:2]:
+            out.append("%s: the joined face %s / %s is pulled apart with %s N, on average %s MPa over %d %% of its area, more at the rim. Without glue, a weld or bolts it opens there and the result does not hold." %
+                       (_safe(c["case"]), names[q["a"]], names[q["b"]], _n(q["pull_n"]), _n(q["pull_mpa"], 2), round(100 * q["pull_area"])))
+    out = out[:6]
+    if r.get("apart"):
+        out.append("These bodies do not touch, no force goes from one to the other: %s." % " | ".join(" + ".join(names[i] for i in g) for g in r["apart"][:6]))
+    if r.get("no_yield") and len(r["no_yield"]) < len(names):
+        out.append("No yield strength given, not in the safety factor: %s." % ", ".join(names[i] for i in r["no_yield"][:8]))
+    if r.get("same_mesh"):
+        out.append("The two meshes are nearly the same, their comparison says nothing.")
+    return out
 
 
 def _nice(x: float) -> float:

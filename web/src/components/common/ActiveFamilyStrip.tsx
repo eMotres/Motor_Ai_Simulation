@@ -1125,17 +1125,17 @@ const ActiveFamilyStrip: React.FC = () => {
             </>)}
             {ctx.duty && !ctx.can_write ? <>{' / '}<b style={{ color: '#60a5fa' }}>{ctx.duty}</b></> : null}
             {ctx.duty && ctx.can_write ? <>{' / '}
-              <Tooltip title="Mode of this configuration — pick another to load its point and last stored results (nothing is solved)">
+              <Tooltip title={tc('modeStrip.modeTip')}>
                 <select value={ctx.duty} disabled={busy}
                   onChange={(e) => { if (e.target.value === '__new__') newMode(); else switchMode(e.target.value); }}
                   style={{ fontSize: 12, fontWeight: 700, color: '#60a5fa', background: 'transparent',
                            border: '1px solid var(--line-soft)', borderRadius: 4, padding: '0 2px' }}>
                   {(modes.includes(ctx.duty) ? modes : [ctx.duty, ...modes]).map((m) => (
                     <option key={m} value={m}>
-                      {m.trim().toLowerCase() !== 'rated' && isShortTime(ctx.duty_classes?.[m]) ? `${m} — short-time` : m}
+                      {m.trim().toLowerCase() !== 'rated' && isShortTime(ctx.duty_classes?.[m]) ? `${m}, ${tc('modeStrip.shortTime')}` : m}
                     </option>
                   ))}
-                  <option value="__new__">{'＋ new mode'}</option>
+                  <option value="__new__">{`＋ ${tc('modeStrip.newMode')}`}</option>
                 </select>
               </Tooltip></> : null}
             {/* SHORT-TIME (owner 2026-10-19): the loaded duty cannot be held
@@ -1200,11 +1200,11 @@ const ActiveFamilyStrip: React.FC = () => {
       )}
       {p && (
         <Tooltip title={drifted
-          ? `The panel is OFF this duty's stored point (${p.current_arms} A @ ${p.rpm} rpm, γ=${p.gamma_deg}°, ${p.mode}) — Save to duty writes the panel's point into it`
-          : 'The Simulation panel sits exactly on this duty’s stored point'}>
+          ? tc('modeStrip.changedTip', { point: `${p.current_arms} A, ${p.rpm} rpm, γ ${p.gamma_deg}°, ${p.mode}` })
+          : tc('modeStrip.onPointTip')}>
           <Typography component="span" sx={{ fontSize: 11, cursor: 'help',
             color: drifted ? '#fbbf24' : '#34d399' }}>
-            {drifted ? '≠ point changed' : '= on point'}
+            {drifted ? `≠ ${tc('modeStrip.changed')}` : `= ${tc('modeStrip.onPoint')}`}
           </Typography>
         </Tooltip>
       )}
@@ -1271,7 +1271,7 @@ const ActiveFamilyStrip: React.FC = () => {
           color={buildClash || saveFailed ? 'error' : 'primary'}
           sx={{ textTransform: 'none', fontSize: 11, py: 0, minHeight: 22, maxWidth: '100%' }}>
           {busy ? <CircularProgress size={11} />
-            : buildClash || saveFailed ? `✗ Save to ${ctx.duty} — not saved` : `💾 Save to ${ctx.duty}`}
+            : buildClash || saveFailed ? `✗ ${tc('modeStrip.notSaved', { duty: ctx.duty })}` : `💾 ${tc('modeStrip.save', { duty: ctx.duty })}`}
         </Button>
       )}
       <TextPromptDialog state={askCfg} onClose={() => setAskCfg(null)} />

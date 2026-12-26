@@ -48,6 +48,8 @@ import {
 } from '../../lib/eddySteps';
 import { fetchCoupledLast, setCoupledControllerRef } from './coupledApi';
 import MeshPresetSelect from '../mesh/MeshPresetSelect';
+import PresetSwitch, { PresetName, stepsGapText } from './PresetSwitch';
+import FoldRow from './FoldRow';
 // The Drive selector (2026-09-22, Stage 2's open item): whether the CONTROLLER
 // has a device saved for this configuration at all — the same read the
 // Controller tab itself does on mount, reused here only to GATE the option
@@ -1857,6 +1859,74 @@ const SimulationPanel: React.FC<{ active?: boolean }> = ({ active = false }) => 
   }));
 
   // ─────────────────────────────────────────────────────────────────────────
+  // ── What this run will actually SOLVE, before it is launched ──────
+  // A run does not solve `steps` frames.  fem_transient_sliding_band
+  // prepends a whole extra period when demag is on (_dmskip, the
+  // settling pass whose frames are stripped from the result) and
+  // warm-up frames at θ<0 when the coupled eddy solve is on — so with
+  // both ticked at 36 steps it solves 74+, and nothing on screen said
+  // so.  The rule is mirrored here (same shape as SLIP_PER_PERIOD
+  // above) and RECONCILED after every run against the solver's own
+  // n_frames_solved, so the seconds-per-frame quoted is one this
+  // machine actually produced.  No history yet → the frame count only;
+  // a made-up time is worse than no time.
+  // The eddy warm-up is ADAPTIVE (the solver keeps solving discarded
+  // frames until the σ·∂A/∂t start-up transient is quiet, up to one
+  // electrical period), so it CANNOT be computed here: a big solid
+  // shaft needs a whole period where a small one needs 2.  Quote the
+  // count the last run on this machine actually needed, and the probe
+  // length when there is no history — never a constant that the
+  // solver stopped honouring.
+  const runCost = (() => {    // BOTH imposed-voltage sources march the settling periods: the
+    // currents are circuit state either way, and the PWM run pays the
+    // same ten periods (times its much finer step count — which is why
+    // this line is worth reading before launching one).
+    const vdrive    = drive === 'voltage' || drive === 'pwm_voltage';
+    // _vskip: settling PERIODS, because the currents are state.  The
+    // sinusoid marches 10 at the run's own step.  PWM (solver
+    // 2026-09-02): periods = clamp(ceil(3·τ_e/T_e), 2, 12) with τ_e =
+    // max(Ld, Lq)/R from the last summary on this machine (2 when
+    // there is none), marched COARSE (largest divisor of `steps` ≤ 40)
+    // when the run is a coarse/partial pass (< 16 steps per carrier),
+    // plus a two-carrier fine pre-roll — mirrors _build_schedule.
+    const vSettle = (() => {
+      if (!vdrive) return 0;
+      if (drive === 'voltage') return 10 * Math.max(2, steps);
+      let per = 2;
+      try {
+        const ls = JSON.parse(localStorage.getItem('sim.lastSummary') || 'null');
+        const L = Math.max(Number(ls?.Ld_mH) || 0, Number(ls?.Lq_mH) || 0) * 1e-3;
+        const R = Number(ls?.R_phase_ohm) || 0;
+        if (L > 0 && R > 0 && frequency > 0)
+          per = Math.min(12, Math.max(2, Math.ceil(3 * (L / R) * frequency)));
+      } catch { /* no history → the static default */ }
+      const carriers = Math.max(1, Math.round(ctrlFsw / Math.max(frequency, 1e-9)));
+      if (steps / carriers >= 16) return per * Math.max(2, steps);
+      let coarse = 1;
+      for (let d = 1; d <= steps; d++) if (steps % d === 0 && d <= 40) coarse = d;
+      const ratio = Math.max(1, Math.floor(steps / coarse));
+      const preroll = Math.min(steps - ratio,
+        ratio * Math.ceil((steps * 2 / carriers) / ratio));
+      // the pre-roll is carved OUT of the last coarse period, not added
+      return per * coarse - Math.floor(Math.max(0, preroll) / ratio) + Math.max(0, preroll);
+    })();
+    const dmSettle  = demag ? steps : 0;              // _dmskip
+    const eddyWarm  = (eddyCoupled && !vdrive)
+      ? Math.max(2, solveCost?.warm ?? 0) : 0;   // adaptive: >= the probe
+    // Voltage drive also runs the matched-fundamental CURRENT-drive
+    // reference for ΔP_harm (harm_ref): a second transient, same steps
+    // and same demag, no eddy, no settling prefix.
+    const refFrames = vdrive ? steps + dmSettle : 0;
+    const framesSolved = steps + vSettle + dmSettle + eddyWarm + refFrames;
+    const rate = (solveCost && solveCost.frames > 0)
+      ? solveCost.wall_s / solveCost.frames : 0;
+    const est = rate * framesSolved;
+    const detail = [[steps, 'reported'], [vSettle, 'voltage'], [dmSettle, 'demag'], [eddyWarm, 'eddy'], [refFrames, 'reference']]
+      .filter(([n]) => n).map(([n, k]) => tx(`frames.${k}`, { n })).join(' + ')
+      + (rate > 0 ? ` · ${tx('frames.rate', { s: rate.toFixed(1) })}` : '');
+    return { est, framesSolved, detail };
+  })();
+
   return (
     <Box sx={{ display: 'flex', height: '100%', overflow: 'hidden', bgcolor: 'var(--panel-2)', ...narrowSplitOuter }}>
 
@@ -1867,308 +1937,113 @@ const SimulationPanel: React.FC<{ active?: boolean }> = ({ active = false }) => 
         display: 'flex', flexDirection: 'column', gap: 2, ...narrowSplitColumn,
       }}>
 
-        {/* Winding connection */}
-        <Box>
-          <Typography sx={{ fontSize: '0.65rem', fontWeight: 700, color: 'var(--text-4)',
-            letterSpacing: '0.1em', textTransform: 'uppercase', mb: 1 }}>
-            {tx('windingConnection')}
-          </Typography>
-          <Typography sx={{ fontSize: 10, color: 'var(--line)', mb: 1.2 }}>
-            {nCoilsPerPhase} coils/phase · {nWiresPerSlot} wires/slot
-          </Typography>
-
-          {/* Connection buttons */}
-          <Box sx={{ display: 'flex', gap: 0.75, mb: 1.5, flexWrap: 'wrap' }}>
-            {windConns.map(c => (
-              <Tooltip key={c.label} title={`${c.n_series} series × ${c.n_parallel} parallel`} placement="top">
-                <Button
-                  size="small"
-                  variant={connection === c.label ? 'contained' : 'outlined'}
-                  onClick={() => { setConnection(c.label); applyWinding({ connection: c.label }); }}
-                  disabled={isRunning}
-                  sx={{ flex: 1, minWidth: 52, fontSize: 11, fontWeight: 700, py: 0.5,
-                    textTransform: 'none',
-                    ...(connection === c.label ? {} : { color: 'var(--text-3)', borderColor: 'var(--line)' })
-                  }}
-                >
-                  {c.label}
-                </Button>
-              </Tooltip>
-            ))}
-          </Box>
-
-          {/* STAR / DELTA — the terminal connection.  Changes no ampere-turn
-              and therefore no torque: it trades √3 of current for √3 of
-              voltage, which is the whole reason to want delta (√3 more turns
-              on the same bus), and it closes the loop the winding's own
-              zero-sequence triplen EMF drives a circulating current round. */}
-          <Box sx={{ display: 'flex', gap: 0.75, mb: 1.25 }}>
-            {([
-              ['star',  'Y',  'Star — V_line = √3·V_phase, I_line = I_phase. No zero-sequence loop: the winding\u2019s triplen EMF cancels line-to-line and nothing circulates.'],
-              ['delta', '\u0394', 'Delta — V_line = V_phase, I_line = √3·I_phase, so √3 more turns fit the same bus. Closes a loop the triplen EMF drives current round; the run reports that current and adds its loss to the copper.'],
-            ] as const).map(([val, glyph, tip]) => (
-              <Tooltip key={val} title={tip} placement="top">
-                <Button
-                  size="small"
-                  variant={starDelta === val ? 'contained' : 'outlined'}
-                  onClick={() => setStarDelta(val)}
-                  disabled={isRunning}
-                  sx={{ flex: 1, fontSize: 11, fontWeight: 700, py: 0.5,
-                    textTransform: 'none',
-                    ...(starDelta === val ? {} : { color: 'var(--text-3)', borderColor: 'var(--line)' })
-                  }}
-                >
-                  {glyph}&nbsp;{val === 'star' ? 'Star' : 'Delta'}
-                </Button>
-              </Tooltip>
-            ))}
-          </Box>
-
-          {/* PHASES — 3, or 6 = two in-phase 3-phase sets (owner 2026-09-28):
-              the parallel paths split between the sets, each on its own
-              inverter.  Stored on the winding; refused loudly by the backend
-              when the paths cannot be split. */}
-          <Box sx={{ display: 'flex', gap: 0.75, mb: 0.75, alignItems: 'center' }}>
-            {([3, 6] as const).map(n => {
-              const cur = Number(windCfg?.phases ?? 3);
-              return (
-                <Button key={n} size="small"
-                  variant={cur === n ? 'contained' : 'outlined'}
-                  disabled={isRunning}
-                  onClick={() => {
-                    if (n === 6) {
-                      const prob = sixPhaseProblem(nParallel);
-                      if (prob) { setWindErr(prob); return; }
-                    }
-                    applyWinding({ phases: n });
-                  }}
-                  sx={{ flex: 1, fontSize: 11, fontWeight: 700, py: 0.5, textTransform: 'none',
-                    ...(cur === n ? {} : { color: 'var(--text-3)', borderColor: 'var(--line)' }) }}>
-                  {n === 3 ? '3 phases' : '6 phases (2 sets)'}
-                </Button>
-              );
-            })}
-            <HelpTip title={'6 phases: the parallel paths are split into two 3-phase sets, '
-              + 'each connected star or delta as above and each fed by its own inverter. '
-              + 'The two sets lie in the same phase belts, so they are IN PHASE (0°) and carry '
-              + 'identical currents: torque and flux are those of the 3-phase winding, each set '
-              + 'takes half the phase current at the full phase voltage. Needs an even number '
-              + 'of parallel paths. The run also measures L_xy — the inductance that limits '
-              + 'current circulating between the sets — and the Controller uses it.'} />
-          </Box>
-          {Number(windCfg?.phases ?? 3) === 6 && (
-            <Box sx={{ display: 'flex', gap: 0.75, mb: 0.75, alignItems: 'center' }}>
-              <TextField size="small" label={tx('set1Paths')} placeholder={tx('firstHalf')}
-                defaultValue={windCfg?.set1_paths ?? ''}
-                key={`s1-${windCfg?.set1_paths ?? ''}`}
-                disabled={isRunning}
-                onBlur={(e) => {
-                  const v = normalizeSet1Paths(e.target.value);
-                  if (v === null) { setWindErr('set 1 paths: path numbers, e.g. 1,2'); return; }
-                  if (v !== String(windCfg?.set1_paths ?? '')) applyWinding({ set1_paths: v });
-                }}
-                sx={{ flex: 1 }}
-                InputProps={{ endAdornment: <HelpTip title={'Which parallel paths form set 1 '
-                  + `(1–${nParallel}); set 2 takes the rest. Empty = the first half. Each set `
-                  + 'must hold exactly half of the paths.'} /> }} />
-              {(['isolated', 'common'] as const).map(nz => (
-                <Button key={nz} size="small"
-                  variant={(windCfg?.set_neutrals ?? 'isolated') === nz ? 'contained' : 'outlined'}
-                  disabled={isRunning}
-                  onClick={() => applyWinding({ set_neutrals: nz })}
-                  sx={{ fontSize: 10.5, py: 0.5, textTransform: 'none',
-                    ...((windCfg?.set_neutrals ?? 'isolated') === nz ? {}
-                      : { color: 'var(--text-3)', borderColor: 'var(--line)' }) }}>
-                  {nz === 'isolated' ? 'Neutrals isolated' : 'Neutrals tied'}
-                </Button>
-              ))}
-              <HelpTip title={'Isolated (default): each set has its own star point, so no '
-                + 'zero-sequence current flows between the sets. Tied: one common neutral — '
-                + 'the Controller ripple then needs L_0.'} />
-            </Box>
-          )}
-          {sixPhaseLine(windCfg) && (
-            <Typography sx={{ fontSize: 10.5, color: 'var(--text-3)', mb: 1 }}>
-              {sixPhaseLine(windCfg)}
-            </Typography>
-          )}
-
-          {/* The stored connection is not possible on this slot count — the
-              server's reason, one line.  Nothing was changed for the user. */}
-          {windStoredErr && !windErr && (
-            <Typography sx={{ fontSize: 10.5, color: '#f87171', mt: -0.75, mb: 1 }}>
-              ⚠ {windStoredErr}
-            </Typography>
-          )}
-
-          {/* The backend refused the change — one line, the reason it gave. */}
-          {windErr && (
-            <Typography sx={{ fontSize: 10.5, color: '#f87171', mt: -0.75, mb: 1 }}>
-              ⚠ winding not changed — {windErr}
-            </Typography>
-          )}
-
-        </Box>
-
-        <Divider sx={{ borderColor: 'var(--panel)' }}/>
-
-        {/* ── Coil layout — currents (phase + sign) per slot ── */}
-        <Box>
-          <Typography sx={{ fontSize: '0.65rem', fontWeight: 700, color: 'var(--text-4)',
-            letterSpacing: '0.1em', textTransform: 'uppercase', mb: 1 }}>
-            {tx('coilLayoutCurrentsPerSlot')}
-          </Typography>
-
-          {/* single-layer winding (this machine has no double-layer variant) */}
-          <Typography sx={{ fontSize: 10, color: 'var(--text-3)', mb: 1 }}>
-            Single-layer winding · {windCfg?.num_slots ?? 24} slots
-          </Typography>
-
-          {/* phase map: one cell per slot (A=red B=green C=blue, +full −faded) */}
-          <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: '2px', mb: 1 }}>
-            {(windCfg?.layout_slots || []).map(([ph, d]: [string, number], i: number) => (
-              <Tooltip key={i} title={`slot ${i}: ${ph}${d > 0 ? '+' : '−'}`}>
-                <Box sx={{ width: 16, height: 18, borderRadius: '2px',
-                  display: 'flex', alignItems: 'center', justifyContent: 'center',
-                  fontSize: 9, fontWeight: 700, color: '#fff',
-                  bgcolor: PHASE_COLOR[ph] || 'var(--text-3)',
-                  opacity: d > 0 ? 1 : 0.4,
-                  border: d > 0 ? '1px solid rgba(255,255,255,0.45)' : '1px solid transparent' }}>
-                  {d > 0 ? ph : ph.toLowerCase()}
-                </Box>
-              </Tooltip>
-            ))}
-          </Box>
-
-        </Box>
-
-        <Divider sx={{ borderColor: 'var(--panel)' }}/>
-
-        {/* Operating point */}
-        <Box>
-          <Typography sx={{ fontSize: '0.65rem', fontWeight: 700, color: 'var(--text-4)',
-            letterSpacing: '0.1em', textTransform: 'uppercase', mb: 1.5 }}>
-            {tx('operatingPoint')}
-          </Typography>
-          {magInfo && (
-            <Tooltip placement="right" title={tx('magnetChipTip')}>
-              {/* Two rows (user 2026-09-09): the name on the first, Br and the
-                  knee on the second; the temperature picker keeps its click
-                  but shows no arrow. */}
-              <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', gap: 0.75, mb: 1.25,
-                px: 1, py: 0.5, borderRadius: 0.5, cursor: 'help',
-                border: '1px solid var(--line)', bgcolor: 'var(--panel-2)' }}>
-                <Typography sx={{ fontSize: 9.5, color: 'var(--text-4)', textTransform: 'uppercase',
-                  letterSpacing: '0.06em' }}>{tx('magnet')}</Typography>
-                {/* The name is the TEMPERATURE picker when the grade is in the
-                    library at more than one temperature — the duty's magnet
-                    temperature, one line, the rest in the tooltip. */}
-                {magVariants.length >= 2 ? (
-                  <Tooltip title={dutyOn
-                    ? 'Temperature this DUTY solves its magnets at — same grade, the '
-                      + 'library\'s record for that temperature. Stored for this duty and '
-                      + 'sent with the solve; it reaches the yaml on Save to duty. The '
-                      + 'machine\'s magnet itself is changed in Materials.'
-                    : 'A magnet temperature belongs to a duty — select a duty first. '
-                      + 'The machine\'s own magnet is changed in Materials.'}>
-                    <span onClick={(e) => e.stopPropagation()}>
-                      {/* The live magnet is always an option, even when the
-                          library list this page fetched at mount predates it
-                          (a card added while the page was open showed a blank
-                          picker — user 2026-09-09: "why doesn't it say here
-                          which magnets"). */}
-                      <Select value={liveMagnet || ''}
-                        disabled={!dutyOn} variant="standard" disableUnderline
-                        IconComponent={() => null}
-                        onChange={(e) => {
-                          const v = String(e.target.value);
-                          const pick = v === machineMagnet ? null : v;
-                          setDutyMagnet(pick);       // per-duty overlay + ?mat=
-                          // Belt and braces: the setter's own event already
-                          // syncs this state; re-reading keeps the badge right
-                          // even if the dispatch is ever swallowed.
-                          setDutyMats(activeDutyMaterials());
-                        }}
-                        sx={{ fontWeight: 700, color: '#2563eb',
-                          '& .MuiSelect-select': { pl: 0, pr: '0 !important', fontWeight: 700, color: '#2563eb' },
-                          '&.Mui-disabled .MuiSelect-select': {
-                            WebkitTextFillColor: '#2563eb', opacity: 0.7 } }}>
-                        {(liveMagnet && !magVariants.includes(liveMagnet)
-                          ? [...magVariants, liveMagnet] : magVariants).map(v => (
-                          <MenuItem key={v} value={v} sx={{ fontSize: 11 }}>
-                            {v}{v === machineMagnet ? ' (machine)' : ''}
-                          </MenuItem>
-                        ))}
-                      </Select>
-                    </span>
-                  </Tooltip>
-                ) : (
-                  <Typography sx={{ fontSize: 11, fontWeight: 700, color: '#2563eb' }}>{magInfo.name}</Typography>
-                )}
-                {/* second row: the numbers */}
-                <Box sx={{ flexBasis: '100%', display: 'flex', gap: 1.25, alignItems: 'baseline' }}>
-                  {magInfo.Br != null && (
-                    <Typography sx={{ fontSize: 10, color: 'var(--text-3)' }}>
-                      Br {magInfo.Br.toFixed(2)} T{magInfo.atC != null ? ` @ ${magInfo.atC} °C` : ''}
-                    </Typography>
-                  )}
-                  {magInfo.knee != null && (
-                    <Typography sx={{ fontSize: 10, color: demag ? 'var(--text-3)' : 'var(--text-4)' }}>
-                      {tx(demag ? 'magnetChipKnee' : 'magnetChipKneeUnused', { knee: (magInfo.knee / 1000).toFixed(0) })}
-                    </Typography>
-                  )}
-                </Box>
-              </Box>
+        {/* ── The two presets and Run, on top (owner 2026-12-26): what the run will be is said before it starts ── */}
+        <Box data-testid="sim-run-box">
+          <PresetSwitch steps={steps} demag={demag} disabled={simBusy} seconds={runCost.est} frames={runCost.framesSolved} detail={runCost.detail} perPass={coupled} />
+          {fieldJobs > 0 && (
+            <Tooltip placement="top" title={
+              <Box sx={{ whiteSpace: 'pre-line', fontSize: 11 }}>
+                {(fieldBusy?.items ?? [])
+                  .map(it => `${it.state === 'queued' ? 'queued ' : 'solving'} · `
+                    + `${it.kind} · ${Math.round(it.since_s)}s · ${it.key_short}`
+                    + (it.waiters ? ` · ${it.waiters} duplicate request(s) riding on it` : ''))
+                  .join('\n')
+                + `\n\nField views (J⟳ / Loss / Temp / Demag) solve on this same `
+                + `server, at most ${fieldBusy?.limit ?? 2} at a time; the rest queue. `
+                + `Your transient does not wait for them — it has its own lock — `
+                + `but it shares the machine, so it will run slower until they finish.`}
+              </Box>}>
+              <Typography sx={{ fontSize: 11, color: '#fbbf24', textAlign: 'center',
+                mb: 0.75, cursor: 'help' }}>
+                server busy: {fieldBusy?.solving ?? 0} field solve
+                {(fieldBusy?.solving ?? 0) === 1 ? '' : 's'}
+                {' '}({fieldBusy?.queued ?? 0} queued) ⓘ
+              </Typography>
             </Tooltip>
           )}
-
-          {/* The machine's SUPPLY, in the same chip form as the magnet: the
-              Controller's DC-link source, and what a duty's voltage is judged
-              against.  Click to edit — same dialog as the Family catalog's 🔋. */}
-          <Tooltip placement="right" title={
-            (battery
-              ? `${battery.cells ?? '?'} cells in series, `
-                + `${battery.v_min}–${battery.v_max} V pack`
-                + (battery.v_nom != null ? ` (nominal ${battery.v_nom} V)` : '')
-                + '. The Controller’s DC link is the NOMINAL unless set there — v_min/v_max are '
-                + 'the corners a duty is judged against, not the voltage it runs at. '
-              : 'This machine has no battery yet. ')
-            + (batCtx.canWrite && batCtx.die && batCtx.config
-                ? `Click to edit — it is saved on the configuration ${batCtx.die}/${batCtx.config}, `
-                  + 'so the catalog, Configure and the datasheet see the same pack.'
-                : 'Click to set one — it is remembered for THIS motor in this browser '
-                  + '(the vendor’s catalog copy is untouched).')}>
-            <Box onClick={() => setBatOpen(true)}
-              sx={{ display: 'flex', alignItems: 'baseline', gap: 0.75, mb: 1.25,
-                px: 1, py: 0.5, borderRadius: 0.5, cursor: 'pointer',
-                border: '1px solid var(--line)', bgcolor: 'var(--panel-2)',
-                '&:hover': { borderColor: 'var(--text-4)' } }}>
-              <Typography sx={{ fontSize: 9.5, color: 'var(--text-4)', textTransform: 'uppercase',
-                letterSpacing: '0.06em' }}>{tx('battery')}</Typography>
-              <Typography sx={{ fontSize: 11, fontWeight: 700,
-                color: battery ? '#f59e0b' : 'var(--text-4)' }}>
-                {batteryChipLabel(battery)}
-              </Typography>
-              {/* no machine tag on the chip (user 2026-09-09) — the tooltip
-                  says where the pack is saved */}
-            </Box>
-          </Tooltip>
-          {batMsg && (
-            <Typography sx={{ fontSize: 10, mb: 1,
-              color: batMsg.startsWith('✗') ? '#fca5a5' : '#38bdf8' }}>
-              {batMsg}
+          {simBusy ? (
+            <Button
+              fullWidth
+              variant="contained"
+              onClick={() => { window.dispatchEvent(new CustomEvent('sim:stop')); setCancelledRun(true); }}
+              startIcon={<StopIcon />}
+              sx={{
+                py: 1.2, fontWeight: 700, fontSize: 13, letterSpacing: 0.5,
+                textTransform: 'none', borderRadius: 2,
+                bgcolor: '#dc2626', '&:hover': { bgcolor: '#b91c1c' },
+                boxShadow: '0 2px 12px rgba(220,38,38,0.4)',
+              }}
+            >
+              {tx('page.stop')}
+            </Button>
+          ) : (
+            <SolveGate fullWidth>
+              <Button
+                fullWidth
+                variant="contained"
+                disabled={fitBusy || !!magTempWhy}
+                onClick={() => {
+                  if (cancelledRun) { setAskResume(true); return; }
+                  if (drive === 'current' && targetKind !== 'off') { void fitAndRun(); return; }
+                  launchRun(true);
+                }}
+                startIcon={<PlayArrowIcon />}
+                sx={{
+                  py: 1.2, fontWeight: 700, fontSize: 13, letterSpacing: 0.5,
+                  textTransform: 'none', borderRadius: 2,
+                  bgcolor: '#2563eb', '&:hover': { bgcolor: '#1d4ed8' },
+                  boxShadow: '0 2px 12px rgba(37,99,235,0.4)',
+                }}
+              >
+                {fitBusy ? tx('page.fitting')
+                  : drive === 'current' && targetKind !== 'off' ? tx('page.fitRun', { t: Number(targetValue.toFixed(1)) }) : tx('page.run')}
+              </Button>
+            </SolveGate>
+          )}
+          {fitMsg && (
+            <Typography sx={{ fontSize: 10.5, textAlign: 'center', mt: 0.5,
+              color: fitMsg.startsWith('✗') ? '#fca5a5' : '#38bdf8' }}>
+              {fitMsg}
             </Typography>
           )}
-          <BatteryDialog open={batOpen}
-            configName={batCtx.canWrite && batCtx.die && batCtx.config
-              ? `${batCtx.die}/${batCtx.config}`
-              : (batCtx.die && batCtx.config ? `${batCtx.die}/${batCtx.config} (your copy)`
-                                             : (getActiveMotor()?.name ?? 'this motor'))}
-            initial={battery as BatteryValue | null}
-            onClose={() => setBatOpen(false)}
-            onSave={(v) => { void saveBattery(v as CellSpec); }} />
+          {/* WHY the run did not happen — one line, right under the button that
+              was pressed.  The whole sentence is the tooltip (UI rule: one short
+              line + tooltip, never a wall of text in the rail). */}
+          {runNotice && !simBusy && (
+            <Tooltip placement="top" title={runNotice.full}>
+              <Typography sx={{ fontSize: 10.5, mt: 0.75, px: 1, py: 0.5,
+                borderRadius: 1, cursor: 'help',
+                color: runNotice.kind === 'error' ? '#fca5a5' : '#38bdf8',
+                bgcolor: runNotice.kind === 'error'
+                  ? 'rgba(239,68,68,0.10)' : 'rgba(56,189,248,0.10)',
+                border: `1px solid ${runNotice.kind === 'error' ? '#7f1d1d' : '#0369a1'}` }}>
+                {runNotice.kind === 'error' ? '⚠ not solved — ' : ''}{runNotice.text}
+              </Typography>
+            </Tooltip>
+          )}
+          {emptyStoreDuty && (
+            <Typography component="div" sx={{ fontSize: 11, color: '#fbbf24', textAlign: 'center', mt: 0.75 }}
+              title="This browser holds no panel settings (a reset profile or a new browser), so the fields show factory defaults. Nothing is applied by itself — click to pull the active duty's saved settings and operating point.">
+              panel settings are empty — {' '}
+              <span onClick={() => void restoreFromDuty()}
+                style={{ cursor: 'pointer', textDecoration: 'underline', color: '#60a5fa' }}>
+                restore from {emptyStoreDuty}
+              </span>
+            </Typography>
+          )}
+          {cancelledRun && !simBusy && (
+            <Typography sx={{ fontSize: 11, color: 'var(--text-2)', textAlign: 'center', mt: 0.75 }}>{tx('page.stopped')}</Typography>
+          )}
+        </Box>
 
-          <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+        {srvErr && (
+          <Alert severity="error" sx={{ fontSize: 11 }}>{srvErr}</Alert>
+        )}
+
+        {/* ── Operating point ── */}
+        <Box>
+          <Typography sx={{ fontSize: 12, fontWeight: 700, color: 'var(--text-2)', mb: 1 }}>{tx('operatingPoint')}</Typography>
+          <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
             {/* Drive mode: imposed sinusoidal current (design work) vs imposed
                 sinusoidal voltage (FOC-drive verification — currents become the
                 machine's own response incl. back-EMF-harmonic parasitics). */}
@@ -2179,63 +2054,13 @@ const SimulationPanel: React.FC<{ active?: boolean }> = ({ active = false }) => 
                   color={m === 'generator' ? 'warning' : 'primary'}
                   onClick={() => setOpMode(m)}
                   sx={{ fontSize: '0.7rem', textTransform: 'none', py: 0.3 }}>
-                  {m === 'motor' ? 'Motor' : 'Generator'}
+                  {tx(m === 'motor' ? 'page.motor' : 'page.generator')}
                 </Button>
               ))}
               <HelpTip title={'Generator mode drives the SAME gamma shifted 180 deg el: the current '
                 + 'vector opposes the EMF, torque is braking (negative), mechanical power flows in and '
                 + 'the efficiency becomes P_electrical_out / P_mechanical_in. Everything else — current, '
                 + 'speed, winding, d-axis — stays exactly as set here.'} />
-            </Box>
-            <Box sx={{ display: 'flex', gap: 0.5 }}>
-              {/* The ideal sinusoidal VOLTAGE drive is HIDDEN from the menu,
-                  not deleted (user request) — everything behind it stays.  A
-                  real inverter's chopped voltage is the Controller's (Coupled,
-                  Drive = inverter), not a source on this tab. */}
-              {(['current'] as const).map(m => (
-                <Button key={m} size="small" fullWidth disabled={isRunning || fitBusy}
-                  variant={drive === m && targetKind === 'off' ? 'contained' : 'outlined'}
-                  onClick={() => { setDrive(m); setTargetKind('off'); }}
-                  sx={{ fontSize: '0.7rem', textTransform: 'none', py: 0.3 }}>
-                  {tx('sineCurrent')}
-                </Button>
-              ))}
-              <Button size="small" fullWidth disabled={isRunning || fitBusy}
-                variant={targetKind !== 'off' ? 'contained' : 'outlined'}
-                onClick={() => { setDrive('current'); setTargetKind(k => (k === 'off' ? 'nm' : k)); }}
-                sx={{ fontSize: '0.7rem', textTransform: 'none', py: 0.3 }}>
-                {tx('targetTP')}
-              </Button>
-              <HelpTip title={'Sine current: imposed sinusoidal phase currents — the ideal ' +
-                'reference, and the right one for design work. Target T / P: the current is ' +
-                'fitted to a torque or power. BLDC 120°: six-step block commutation. Custom I: ' +
-                'any periodic phase-current waveform. PWM is not set here: the carrier, DC ' +
-                'link and dead time are the Controller tab’s, and a coupled run with Drive = ' +
-                'inverter feeds the machine that Controller’s real waveform.'} />
-            </Box>
-            {/* The non-ideal CURRENT sources, on their own row so the labels
-                fit.  No PWM button (2026-09-24: «PWM needs to be dropped from
-                Electromagnetic») — the drive is the Controller's. */}
-            <Box sx={{ display: 'flex', gap: 0.5 }}>
-              {([['bldc_current', 'BLDC 120°'],
-                 ['custom_current', 'Custom I']] as const).map(([m, label]) => (
-                <Button key={m} size="small" fullWidth disabled={isRunning || fitBusy}
-                  variant={drive === m ? 'contained' : 'outlined'}
-                  color="secondary"
-                  onClick={() => {
-                    setDrive(m); setTargetKind('off');
-                    // Seed the amplitudes from what is already on screen so the
-                    // source arrives at the SAME operating point rather than at
-                    // zero: the BLDC block that matches this run's copper loss
-                    // (I_rms·√(3/2)), and the fundamental voltage from the last
-                    // run's V₁ when the panel has one.
-                    if (m === 'bldc_current' && !(iBlock > 0))
-                      setIBlock(+(current * Math.sqrt(1.5)).toFixed(2));
-                  }}
-                  sx={{ fontSize: '0.7rem', textTransform: 'none', py: 0.3 }}>
-                  {label}
-                </Button>
-              ))}
             </Box>
             {/* A STORED PWM RUN restored into this panel (old records stay
                 readable and re-runnable).  There are no PWM controls here any
@@ -2527,7 +2352,7 @@ const SimulationPanel: React.FC<{ active?: boolean }> = ({ active = false }) => 
                 inputProps={{ step: 5, min: 0, max: 707 }} disabled={isRunning}
                 InputProps={{ endAdornment: <HelpTip title={'Peak of the sinusoidal phase current = RMS·√2. Editing this recomputes the RMS — the solver always receives RMS.'} /> }}/>
               <TextField label={nSets === 2 ? tx('iPhaseRmsPerSetA')
-                  : starDelta === 'delta' ? 'I line RMS (Arms) — winding ÷√3' : 'I phase RMS (Arms)'} type="number" size="small" fullWidth
+                  : tx(starDelta === 'delta' ? 'page.iLineRms' : 'page.iRms')} type="number" size="small" fullWidth
                 value={Number(perSetFromTotal(current, nSets).toFixed(2))}
                 onChange={e => setCurrent(totalFromPerSet(+e.target.value, nSets))}
                 inputProps={{ step: 5, min: 0, max: 500 }} disabled={isRunning}
@@ -2556,6 +2381,7 @@ const SimulationPanel: React.FC<{ active?: boolean }> = ({ active = false }) => 
                   : 'reference only — the run uses the waveform above'}
               </Typography>
             )}
+            <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1, rowGap: 2 }}>
             {/* Frequency ↔ Speed are mutually locked:
                   f_elec [Hz]  =  rpm × pole_pairs / 60
                   rpm          =  f_elec × 60 / pole_pairs
@@ -2569,18 +2395,6 @@ const SimulationPanel: React.FC<{ active?: boolean }> = ({ active = false }) => 
               }}
               inputProps={{ step: 100, min: 0 }} disabled={isRunning}
               InputProps={{ endAdornment: <HelpTip title={`electrical f = ${Number(frequency.toFixed(1))} Hz`} /> }}/>
-            {/* Frequency is DERIVED from rpm (f = rpm × pole_pairs / 60) — read-only,
-                single source is the speed above.  Editing rpm recomputes it. */}
-            <TextField label={tx('frequencyHzDerived')} type="number" size="small" fullWidth
-              value={Number(frequency.toFixed(2))}
-              disabled
-              InputProps={{ endAdornment: <HelpTip title={`f = rpm × ${polePairs} / 60 — derived from speed`} /> }}/>
-            {/* The "Rotor Angle (°)" initial-position field was removed —
-                in the auto-run architecture the Field Animation sweeps the
-                whole 25.71° electrical period itself, so picking a single
-                starting angle adds nothing.  Only the current-vector
-                load-angle γ is user-facing now. */}
-
             {/* Current-vector angle (γ) — the only operating-point control
                 left.  Convention:  I_total points at (90° + γ) electrical
                 relative to the rotor d-axis.  γ = 0 keeps I purely on the
@@ -2588,7 +2402,7 @@ const SimulationPanel: React.FC<{ active?: boolean }> = ({ active = false }) => 
                 weakening at high speed; γ > 0 retards (used to flatten
                 cogging-torque ripple in some control schemes). */}
             <TextField
-              label={tx('currentVectorOffsetFromQAxis')}
+              label={tx('page.gamma')}
               type="number" size="small" fullWidth
               value={phaseOffset}
               onChange={e => setPhaseOffset(+e.target.value)}
@@ -2649,100 +2463,331 @@ const SimulationPanel: React.FC<{ active?: boolean }> = ({ active = false }) => 
               sx={coupled ? { '& input': { color: '#34d399' } }
                 : magShown.isCard ? { '& input': { color: 'var(--text-3)' } } : undefined}
             />
-            <TextField
-              label={`End-winding factor k_end — ${endWindingSourceLabel(endWindingTyped)}`}
-              type="number" size="small" fullWidth
-              value={endWinding}
-              onChange={e => {
-                const raw = e.target.value;
-                if (raw.trim() === '') {                 // cleared → back to the coil's number
-                  setEndWindingTypedOn('');
-                  if (endWindingGeo > 0) setEndWinding(endWindingGeo);
-                  return;
-                }
-                setEndWinding(+raw);
-                setEndWindingTypedOn(geomKey);
-              }}
-              inputProps={{ step: 0.05, min: 0, max: 6 }}
-              // No helper line under the field (UI rule): the coil's numbers live in the tooltip,
-              // the way back from a typed value is the reset button.
-              InputProps={{ endAdornment: <InputAdornment position="end" sx={{ gap: 0.25 }}>
-                {endWindingTyped && (
-                  <Tooltip title={`Use the coil value ${endWindingGeo ? endWindingGeo.toFixed(3) : ''}`}>
-                    <IconButton size="small" aria-label="use the coil value"
-                      onClick={() => { setEndWindingTypedOn(''); if (endWindingGeo > 0) setEndWinding(endWindingGeo); }}>
-                      <RestartAltIcon sx={{ fontSize: 16 }} />
-                    </IconButton>
+            </Box>
+          </Box>
+          <Box sx={{ mt: 1.5 }}>
+          {magInfo && (
+            <Tooltip placement="right" title={tx('magnetChipTip')}>
+              {/* Two rows (user 2026-09-09): the name on the first, Br and the
+                  knee on the second; the temperature picker keeps its click
+                  but shows no arrow. */}
+              <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', gap: 0.75, mb: 1.25,
+                px: 1, py: 0.5, borderRadius: 0.5, cursor: 'help',
+                border: '1px solid var(--line)', bgcolor: 'var(--panel-2)' }}>
+                <Typography sx={{ fontSize: 9.5, color: 'var(--text-4)', textTransform: 'uppercase',
+                  letterSpacing: '0.06em' }}>{tx('magnet')}</Typography>
+                {/* The name is the TEMPERATURE picker when the grade is in the
+                    library at more than one temperature — the duty's magnet
+                    temperature, one line, the rest in the tooltip. */}
+                {magVariants.length >= 2 ? (
+                  <Tooltip title={dutyOn
+                    ? 'Temperature this DUTY solves its magnets at — same grade, the '
+                      + 'library\'s record for that temperature. Stored for this duty and '
+                      + 'sent with the solve; it reaches the yaml on Save to duty. The '
+                      + 'machine\'s magnet itself is changed in Materials.'
+                    : 'A magnet temperature belongs to a duty — select a duty first. '
+                      + 'The machine\'s own magnet is changed in Materials.'}>
+                    <span onClick={(e) => e.stopPropagation()}>
+                      {/* The live magnet is always an option, even when the
+                          library list this page fetched at mount predates it
+                          (a card added while the page was open showed a blank
+                          picker — user 2026-09-09: "why doesn't it say here
+                          which magnets"). */}
+                      <Select value={liveMagnet || ''}
+                        disabled={!dutyOn} variant="standard" disableUnderline
+                        IconComponent={() => null}
+                        onChange={(e) => {
+                          const v = String(e.target.value);
+                          const pick = v === machineMagnet ? null : v;
+                          setDutyMagnet(pick);       // per-duty overlay + ?mat=
+                          // Belt and braces: the setter's own event already
+                          // syncs this state; re-reading keeps the badge right
+                          // even if the dispatch is ever swallowed.
+                          setDutyMats(activeDutyMaterials());
+                        }}
+                        sx={{ fontWeight: 700, color: '#2563eb',
+                          '& .MuiSelect-select': { pl: 0, pr: '0 !important', fontWeight: 700, color: '#2563eb' },
+                          '&.Mui-disabled .MuiSelect-select': {
+                            WebkitTextFillColor: '#2563eb', opacity: 0.7 } }}>
+                        {(liveMagnet && !magVariants.includes(liveMagnet)
+                          ? [...magVariants, liveMagnet] : magVariants).map(v => (
+                          <MenuItem key={v} value={v} sx={{ fontSize: 11 }}>
+                            {v}{v === machineMagnet ? ' (machine)' : ''}
+                          </MenuItem>
+                        ))}
+                      </Select>
+                    </span>
                   </Tooltip>
+                ) : (
+                  <Typography sx={{ fontSize: 11, fontWeight: 700, color: '#2563eb' }}>{magInfo.name}</Typography>
                 )}
-                <HelpTip title={`End-winding copper: scales the coil resistance, copper loss and copper mass by the end-turn length a 2-D solve can't see.` +
-                          ` k_end = mean turn / (2·L_stack) of the tooth coil built by ONE rule for every machine (rectangular end, edgewise bend R = 0.6 x wire width, overhang and leads from the machine size): ${endWindingGeo ? endWindingGeo.toFixed(3) : '—'}` +
-                          (endWindingTyped ? ` (you typed ${endWinding}).` : '.') +
-                          (endWindingCoil ? ` ${endWindingCoil.source ?? ''}. Bend radius ${fmtMm(endWindingCoil.wire_beng_r_mm)}, straight overhang ${fmtMm(endWindingCoil.coil_straight_extra_mm)}, ${endWindingCoil.coil_lead_total_mm === undefined ? '' : `leads ${fmtMm(endWindingCoil.coil_lead_total_mm)}, mean turn ${fmtMm(endWindingCoil.mean_turn_length_mm)} `}(${endWindingCoil.turns_per_coil ?? '—'} turns)` +
-                            ((endWindingCoil.typed_keys?.length ?? 0) > 0 ? ` - ${endWindingCoil.typed_keys!.join(', ')} typed in the die.` : '.') +
-                            ` For comparison only: the idealised semicircle end turn ${endWindingCoil.k_end_semicircle ?? '—'}, the CIANO14 40 template coil ${endWindingCoil.k_end_template ?? '—'}.` : '') +
-                          ` Re-derived on EVERY geometry change and used in all simulations AND optimizations.` +
-                          ` A typed value overrides it until you clear it or the geometry changes.`} />
-              </InputAdornment> }}
-              disabled={isRunning}
-            />
-            <TextField
-              label="d-axis DAXIS (°) — empty = measure"
-              type="text" size="small" fullWidth
-              value={daxisDeg}
-              placeholder={lastDaxis != null ? `${lastDaxis.toFixed(4)} (measured)` : 'auto'}
-              onChange={e => {
-                const v = e.target.value;
-                setDaxisDeg(v);
-                // EXPLICIT write, debounced: a number pins, an emptied field
-                // clears — but only a hand that typed here does either.
-                if (daxisPatchTimer.current) clearTimeout(daxisPatchTimer.current);
-                daxisPatchTimer.current = setTimeout(() => {
-                  const t = v.trim();
-                  const body = (t === '' || !Number.isFinite(Number(t)))
-                    ? { daxis_deg: '' } : { daxis_deg: Number(t) };
-                  fetch(`${API}/api/simulation/config`, {
-                    method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(body),
-                  }).catch(() => {});
-                }, 600);
-              }}
-              InputProps={{ endAdornment: <HelpTip title={
-                'The zero γ is measured FROM. γ is the angle from the q-axis, so the solver has to know'
-                + ' where the q-axis sits in this cross-section — it finds it by holding the current still,'
-                + ' turning the rotor and taking the peak of the phase-A flux linkage (a 24-frame no-load'
-                + ' solve, ~39 s, cached per geometry).'
-                + (lastDaxis != null ? ` Last run solved at ${lastDaxis.toFixed(4)}°.` : '')
-                + ' Type a number to PIN it: the calibration is then skipped and your value is used. The angle'
-                + ' counts from slot 1, whose coil stands on a wound tooth (24s/28p: 210°). An angle pinned before'
-                + ' 26 December 2026 (24s/28p: 60°) is recognised and turned to today\u2019s slot numbers; the result'
-                + ' says so. An angle more than 30° away from the axis of this winding is refused. Clear the box to'
-                + ' measure it again. Every result says which of the two it used.'} /> }}
-              disabled={isRunning}
-            />
+                {/* second row: the numbers */}
+                <Box sx={{ flexBasis: '100%', display: 'flex', gap: 1.25, alignItems: 'baseline' }}>
+                  {magInfo.Br != null && (
+                    <Typography sx={{ fontSize: 10, color: 'var(--text-3)' }}>
+                      Br {magInfo.Br.toFixed(2)} T{magInfo.atC != null ? ` @ ${magInfo.atC} °C` : ''}
+                    </Typography>
+                  )}
+                  {magInfo.knee != null && (
+                    <Typography sx={{ fontSize: 10, color: demag ? 'var(--text-3)' : 'var(--text-4)' }}>
+                      {tx(demag ? 'magnetChipKnee' : 'magnetChipKneeUnused', { knee: (magInfo.knee / 1000).toFixed(0) })}
+                    </Typography>
+                  )}
+                </Box>
+              </Box>
+            </Tooltip>
+          )}
 
-            {/* Cooling inputs live on the Thermal tab (2026-09-07), together
-                with the solve they are inputs to. */}
+          {/* The machine's SUPPLY, in the same chip form as the magnet: the
+              Controller's DC-link source, and what a duty's voltage is judged
+              against.  Click to edit — same dialog as the Family catalog's 🔋. */}
+          <Tooltip placement="right" title={
+            (battery
+              ? `${battery.cells ?? '?'} cells in series, `
+                + `${battery.v_min}–${battery.v_max} V pack`
+                + (battery.v_nom != null ? ` (nominal ${battery.v_nom} V)` : '')
+                + '. The Controller’s DC link is the NOMINAL unless set there — v_min/v_max are '
+                + 'the corners a duty is judged against, not the voltage it runs at. '
+              : 'This machine has no battery yet. ')
+            + (batCtx.canWrite && batCtx.die && batCtx.config
+                ? `Click to edit — it is saved on the configuration ${batCtx.die}/${batCtx.config}, `
+                  + 'so the catalog, Configure and the datasheet see the same pack.'
+                : 'Click to set one — it is remembered for THIS motor in this browser '
+                  + '(the vendor’s catalog copy is untouched).')}>
+            <Box onClick={() => setBatOpen(true)}
+              sx={{ display: 'flex', alignItems: 'baseline', gap: 0.75, mb: 1.25,
+                px: 1, py: 0.5, borderRadius: 0.5, cursor: 'pointer',
+                border: '1px solid var(--line)', bgcolor: 'var(--panel-2)',
+                '&:hover': { borderColor: 'var(--text-4)' } }}>
+              <Typography sx={{ fontSize: 9.5, color: 'var(--text-4)', textTransform: 'uppercase',
+                letterSpacing: '0.06em' }}>{tx('battery')}</Typography>
+              <Typography sx={{ fontSize: 11, fontWeight: 700,
+                color: battery ? '#f59e0b' : 'var(--text-4)' }}>
+                {battery ? batteryChipLabel(battery) : tx('page.noBattery')}
+              </Typography>
+              {/* no machine tag on the chip (user 2026-09-09) — the tooltip
+                  says where the pack is saved */}
+            </Box>
+          </Tooltip>
+          {batMsg && (
+            <Typography sx={{ fontSize: 10, mb: 1,
+              color: batMsg.startsWith('✗') ? '#fca5a5' : '#38bdf8' }}>
+              {batMsg}
+            </Typography>
+          )}
+          <BatteryDialog open={batOpen}
+            configName={batCtx.canWrite && batCtx.die && batCtx.config
+              ? `${batCtx.die}/${batCtx.config}`
+              : (batCtx.die && batCtx.config ? `${batCtx.die}/${batCtx.config} (your copy)`
+                                             : (getActiveMotor()?.name ?? 'this motor'))}
+            initial={battery as BatteryValue | null}
+            onClose={() => setBatOpen(false)}
+            onSave={(v) => { void saveBattery(v as CellSpec); }} />
 
-            {/* Slot currents bar / PINN Training settings / RUN SIMULATION
-                button removed.  The Simulation tab now uses real FEM via the
-                Physics Dashboard auto-runs on the right — no PINN training
-                step is needed.  The instantaneous phase currents are still
-                visible inside the Transient I(t) chart with full per-step
-                detail. */}
           </Box>
         </Box>
 
-        {srvErr && (
-          <Alert severity="error" sx={{ fontSize: 11 }}>{srvErr}</Alert>
-        )}
+        {/* ── Settings: everything a preset or the machine decides, folded; every row shows the value in force ── */}
+        <Box>
+          <Typography sx={{ fontSize: 12, fontWeight: 700, color: 'var(--text-2)', mb: 0.75 }}>{tx('page.settings')}</Typography>
+          <Box sx={{ border: '1px solid var(--line-soft)', borderRadius: 1.5, overflow: 'hidden' }}>
+            <FoldRow id="winding" label={tx('page.winding')}
+              value={`${connection || '—'} · ${tx(starDelta === 'delta' ? 'page.delta' : 'page.star')} · ${tx('page.phases', { n: Number(windCfg?.phases ?? 3) })}`}
+              alert={windErr ? tx('page.windingRefused', { why: windErr }) : windStoredErr || null}>
+              <Typography sx={{ fontSize: 12, color: 'var(--text-2)' }}>{tx('page.windingParts', { coils: nCoilsPerPhase, wires: nWiresPerSlot, slots: windCfg?.num_slots ?? '—' })}</Typography>
+              <Box>
+          {/* Connection buttons */}
+          <Box sx={{ display: 'flex', gap: 0.75, mb: 1.5, flexWrap: 'wrap' }}>
+            {windConns.map(c => (
+              <Tooltip key={c.label} title={`${c.n_series} series × ${c.n_parallel} parallel`} placement="top">
+                <Button
+                  size="small"
+                  variant={connection === c.label ? 'contained' : 'outlined'}
+                  onClick={() => { setConnection(c.label); applyWinding({ connection: c.label }); }}
+                  disabled={isRunning}
+                  sx={{ flex: 1, minWidth: 52, fontSize: 11, fontWeight: 700, py: 0.5,
+                    textTransform: 'none',
+                    ...(connection === c.label ? {} : { color: 'var(--text-3)', borderColor: 'var(--line)' })
+                  }}
+                >
+                  {c.label}
+                </Button>
+              </Tooltip>
+            ))}
+          </Box>
 
-        {/* ── Run Simulation — launches ONE FEM solve with the current
-              operating point + mesh settings.  Flows directly under the fields
-              above (the panel scrolls if needed); no bottom-pin, which used to
-              leave a big empty gap now that the cooling/PINN sections are gone. ── */}
-        <Box sx={{ pt: 1 }}>
-          <Box sx={{ mb: 1.25 }}><MeshPresetSelect dense readOnly /></Box>
+          {/* STAR / DELTA — the terminal connection.  Changes no ampere-turn
+              and therefore no torque: it trades √3 of current for √3 of
+              voltage, which is the whole reason to want delta (√3 more turns
+              on the same bus), and it closes the loop the winding's own
+              zero-sequence triplen EMF drives a circulating current round. */}
+          <Box sx={{ display: 'flex', gap: 0.75, mb: 1.25 }}>
+            {([
+              ['star',  'Y',  'Star — V_line = √3·V_phase, I_line = I_phase. No zero-sequence loop: the winding\u2019s triplen EMF cancels line-to-line and nothing circulates.'],
+              ['delta', '\u0394', 'Delta — V_line = V_phase, I_line = √3·I_phase, so √3 more turns fit the same bus. Closes a loop the triplen EMF drives current round; the run reports that current and adds its loss to the copper.'],
+            ] as const).map(([val, glyph, tip]) => (
+              <Tooltip key={val} title={tip} placement="top">
+                <Button
+                  size="small"
+                  variant={starDelta === val ? 'contained' : 'outlined'}
+                  onClick={() => setStarDelta(val)}
+                  disabled={isRunning}
+                  sx={{ flex: 1, fontSize: 11, fontWeight: 700, py: 0.5,
+                    textTransform: 'none',
+                    ...(starDelta === val ? {} : { color: 'var(--text-3)', borderColor: 'var(--line)' })
+                  }}
+                >
+                  {glyph}&nbsp;{val === 'star' ? 'Star' : 'Delta'}
+                </Button>
+              </Tooltip>
+            ))}
+          </Box>
+
+          {/* PHASES — 3, or 6 = two in-phase 3-phase sets (owner 2026-09-28):
+              the parallel paths split between the sets, each on its own
+              inverter.  Stored on the winding; refused loudly by the backend
+              when the paths cannot be split. */}
+          <Box sx={{ display: 'flex', gap: 0.75, mb: 0.75, alignItems: 'center' }}>
+            {([3, 6] as const).map(n => {
+              const cur = Number(windCfg?.phases ?? 3);
+              return (
+                <Button key={n} size="small"
+                  variant={cur === n ? 'contained' : 'outlined'}
+                  disabled={isRunning}
+                  onClick={() => {
+                    if (n === 6) {
+                      const prob = sixPhaseProblem(nParallel);
+                      if (prob) { setWindErr(prob); return; }
+                    }
+                    applyWinding({ phases: n });
+                  }}
+                  sx={{ flex: 1, fontSize: 11, fontWeight: 700, py: 0.5, textTransform: 'none',
+                    ...(cur === n ? {} : { color: 'var(--text-3)', borderColor: 'var(--line)' }) }}>
+                  {n === 3 ? '3 phases' : '6 phases (2 sets)'}
+                </Button>
+              );
+            })}
+            <HelpTip title={'6 phases: the parallel paths are split into two 3-phase sets, '
+              + 'each connected star or delta as above and each fed by its own inverter. '
+              + 'The two sets lie in the same phase belts, so they are IN PHASE (0°) and carry '
+              + 'identical currents: torque and flux are those of the 3-phase winding, each set '
+              + 'takes half the phase current at the full phase voltage. Needs an even number '
+              + 'of parallel paths. The run also measures L_xy — the inductance that limits '
+              + 'current circulating between the sets — and the Controller uses it.'} />
+          </Box>
+          {Number(windCfg?.phases ?? 3) === 6 && (
+            <Box sx={{ display: 'flex', gap: 0.75, mb: 0.75, alignItems: 'center' }}>
+              <TextField size="small" label={tx('set1Paths')} placeholder={tx('firstHalf')}
+                defaultValue={windCfg?.set1_paths ?? ''}
+                key={`s1-${windCfg?.set1_paths ?? ''}`}
+                disabled={isRunning}
+                onBlur={(e) => {
+                  const v = normalizeSet1Paths(e.target.value);
+                  if (v === null) { setWindErr('set 1 paths: path numbers, e.g. 1,2'); return; }
+                  if (v !== String(windCfg?.set1_paths ?? '')) applyWinding({ set1_paths: v });
+                }}
+                sx={{ flex: 1 }}
+                InputProps={{ endAdornment: <HelpTip title={'Which parallel paths form set 1 '
+                  + `(1–${nParallel}); set 2 takes the rest. Empty = the first half. Each set `
+                  + 'must hold exactly half of the paths.'} /> }} />
+              {(['isolated', 'common'] as const).map(nz => (
+                <Button key={nz} size="small"
+                  variant={(windCfg?.set_neutrals ?? 'isolated') === nz ? 'contained' : 'outlined'}
+                  disabled={isRunning}
+                  onClick={() => applyWinding({ set_neutrals: nz })}
+                  sx={{ fontSize: 10.5, py: 0.5, textTransform: 'none',
+                    ...((windCfg?.set_neutrals ?? 'isolated') === nz ? {}
+                      : { color: 'var(--text-3)', borderColor: 'var(--line)' }) }}>
+                  {nz === 'isolated' ? 'Neutrals isolated' : 'Neutrals tied'}
+                </Button>
+              ))}
+              <HelpTip title={'Isolated (default): each set has its own star point, so no '
+                + 'zero-sequence current flows between the sets. Tied: one common neutral — '
+                + 'the Controller ripple then needs L_0.'} />
+            </Box>
+          )}
+          {sixPhaseLine(windCfg) && (
+            <Typography sx={{ fontSize: 10.5, color: 'var(--text-3)', mb: 1 }}>
+              {sixPhaseLine(windCfg)}
+            </Typography>
+          )}
+
+          {/* phase map: one cell per slot (A=red B=green C=blue, +full −faded) */}
+          <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: '2px', mb: 1 }}>
+            {(windCfg?.layout_slots || []).map(([ph, d]: [string, number], i: number) => (
+              <Tooltip key={i} title={`slot ${i}: ${ph}${d > 0 ? '+' : '−'}`}>
+                <Box sx={{ width: 16, height: 18, borderRadius: '2px',
+                  display: 'flex', alignItems: 'center', justifyContent: 'center',
+                  fontSize: 9, fontWeight: 700, color: '#fff',
+                  bgcolor: PHASE_COLOR[ph] || 'var(--text-3)',
+                  opacity: d > 0 ? 1 : 0.4,
+                  border: d > 0 ? '1px solid rgba(255,255,255,0.45)' : '1px solid transparent' }}>
+                  {d > 0 ? ph : ph.toLowerCase()}
+                </Box>
+              </Tooltip>
+            ))}
+          </Box>
+
+              </Box>
+            </FoldRow>
+            <FoldRow id="current" label={tx('page.currentShape')}
+              value={tx(drive === 'bldc_current' ? 'page.shapeBlock' : drive === 'custom_current' ? 'page.shapeCustom' : drive === 'current'
+                ? (targetKind !== 'off' ? 'page.shapeTarget' : 'page.shapeSine') : 'page.shapeVoltage')}>
+            <Box sx={{ display: 'flex', gap: 0.5 }}>
+              {/* The ideal sinusoidal VOLTAGE drive is HIDDEN from the menu,
+                  not deleted (user request) — everything behind it stays.  A
+                  real inverter's chopped voltage is the Controller's (Coupled,
+                  Drive = inverter), not a source on this tab. */}
+              {(['current'] as const).map(m => (
+                <Button key={m} size="small" fullWidth disabled={isRunning || fitBusy}
+                  variant={drive === m && targetKind === 'off' ? 'contained' : 'outlined'}
+                  onClick={() => { setDrive(m); setTargetKind('off'); }}
+                  sx={{ fontSize: '0.7rem', textTransform: 'none', py: 0.3 }}>
+                  {tx('sineCurrent')}
+                </Button>
+              ))}
+              <Button size="small" fullWidth disabled={isRunning || fitBusy}
+                variant={targetKind !== 'off' ? 'contained' : 'outlined'}
+                onClick={() => { setDrive('current'); setTargetKind(k => (k === 'off' ? 'nm' : k)); }}
+                sx={{ fontSize: '0.7rem', textTransform: 'none', py: 0.3 }}>
+                {tx('targetTP')}
+              </Button>
+              <HelpTip title={'Sine current: imposed sinusoidal phase currents — the ideal ' +
+                'reference, and the right one for design work. Target T / P: the current is ' +
+                'fitted to a torque or power. BLDC 120°: six-step block commutation. Custom I: ' +
+                'any periodic phase-current waveform. PWM is not set here: the carrier, DC ' +
+                'link and dead time are the Controller tab’s, and a coupled run with Drive = ' +
+                'inverter feeds the machine that Controller’s real waveform.'} />
+            </Box>
+            {/* The non-ideal CURRENT sources, on their own row so the labels
+                fit.  No PWM button (2026-09-24: «PWM needs to be dropped from
+                Electromagnetic») — the drive is the Controller's. */}
+            <Box sx={{ display: 'flex', gap: 0.5 }}>
+              {([['bldc_current', 'BLDC 120°'],
+                 ['custom_current', 'Custom I']] as const).map(([m, label]) => (
+                <Button key={m} size="small" fullWidth disabled={isRunning || fitBusy}
+                  variant={drive === m ? 'contained' : 'outlined'}
+                  color="secondary"
+                  onClick={() => {
+                    setDrive(m); setTargetKind('off');
+                    // Seed the amplitudes from what is already on screen so the
+                    // source arrives at the SAME operating point rather than at
+                    // zero: the BLDC block that matches this run's copper loss
+                    // (I_rms·√(3/2)), and the fundamental voltage from the last
+                    // run's V₁ when the panel has one.
+                    if (m === 'bldc_current' && !(iBlock > 0))
+                      setIBlock(+(current * Math.sqrt(1.5)).toFixed(2));
+                  }}
+                  sx={{ fontSize: '0.7rem', textTransform: 'none', py: 0.3 }}>
+                  {label}
+                </Button>
+              ))}
+            </Box>
+            </FoldRow>
+            <FoldRow id="mesh" label={tx('page.mesh')} value={<PresetName steps={steps} demag={demag} />}>
+              <MeshPresetSelect dense readOnly />
+            </FoldRow>
+            <FoldRow id="steps" label={tx('page.stepsAndGap')} value={stepsGapText(steps, storedGapLayers())}>
           <FormControl size="small" fullWidth sx={{ mb: 1.25 }} disabled={simBusy}>
             <InputLabel id="steps-pp-label">{tx('stepsPerElectricalPeriod')}</InputLabel>
             <Select
@@ -2775,6 +2820,36 @@ const SimulationPanel: React.FC<{ active?: boolean }> = ({ active = false }) => 
               <HelpTip title={stepsLine} />
             </Box>
           )}
+          {caches && (
+            <Typography sx={{ fontSize: 10, color: 'var(--text-4)', textAlign: 'center', mt: 0.25 }}>
+              <Tooltip placement="top" title={
+                'Server-side physics caches.  Every Run solves and then REPLACES them: '
+                + 'the field-view cache is emptied and the snapshot store is reduced to '
+                + 'that run alone, so no older entry can be served beside the new one.  '
+                + '"clear" empties them by hand — memory only, the saved last run and the '
+                + 'optimizer cache on disk are untouched.'}>
+                <span style={{ cursor: 'help' }}>
+                  caches: field {caches.field_cache} · snapshots {caches.snapshots}
+                  {caches.last_refreshed_by
+                    ? ` · refreshed ${String(caches.last_refreshed_by).slice(11, 16)}`
+                    : ''}
+                </span>
+              </Tooltip>
+              {' · '}
+              <span
+                onClick={() => {
+                  fetch(`${API}/api/simulation/caches/clear`, { method: 'POST' })
+                    .then(r => (r.ok ? r.json() : null))
+                    .then(j => { if (j) setCaches(j); })
+                    .catch(() => { /* nothing user-facing */ });
+                }}
+                style={{ cursor: 'pointer', textDecoration: 'underline', color: '#60a5fa' }}>
+                {tx('clear')}
+              </span>
+            </Typography>
+          )}
+            </FoldRow>
+            <FoldRow id="demag" label={tx('page.demag')} value={tx(demag ? 'page.on' : 'page.off')}>
           {/* Per-element irreversible demagnetisation (commercial-FEM-style).  A pre-pass
               sweeps the period at full Br, finds the worst demag field at every
               magnet element, and de-rates Br on the recoil line → the torque /
@@ -2795,130 +2870,9 @@ const SimulationPanel: React.FC<{ active?: boolean }> = ({ active = false }) => 
               }
             />
           </Tooltip>
-          {/* The "Coupled eddy solve" checkbox lived here until 2026-09-05;
-              the coupled σ·∂A/∂t solve is now always on (user: "I always
-              use it") — see `eddyCoupled` above. */}
-          {/* The torque band-limit checkbox that lived here was removed at the
-              user's request (2026-07-29): it was a P1-era crutch — P2's raw
-              ripple is mesh-convergent and honest, so the headline is ALWAYS
-              the raw torque now.  The backend still returns both series and
-              T_noise_floor_pct, so the 6·k decomposition remains inspectable
-              in the harmonic chart without a mode switch. */}
-          {/* ── What this run will actually SOLVE, before it is launched ──────
-              A run does not solve `steps` frames.  fem_transient_sliding_band
-              prepends a whole extra period when demag is on (_dmskip, the
-              settling pass whose frames are stripped from the result) and
-              warm-up frames at θ<0 when the coupled eddy solve is on — so with
-              both ticked at 36 steps it solves 74+, and nothing on screen said
-              so.  The rule is mirrored here (same shape as SLIP_PER_PERIOD
-              above) and RECONCILED after every run against the solver's own
-              n_frames_solved, so the seconds-per-frame quoted is one this
-              machine actually produced.  No history yet → the frame count only;
-              a made-up time is worse than no time.
-              The eddy warm-up is ADAPTIVE (the solver keeps solving discarded
-              frames until the σ·∂A/∂t start-up transient is quiet, up to one
-              electrical period), so it CANNOT be computed here: a big solid
-              shaft needs a whole period where a small one needs 2.  Quote the
-              count the last run on this machine actually needed, and the probe
-              length when there is no history — never a constant that the
-              solver stopped honouring. */}
-          {(() => {
-            // BOTH imposed-voltage sources march the settling periods: the
-            // currents are circuit state either way, and the PWM run pays the
-            // same ten periods (times its much finer step count — which is why
-            // this line is worth reading before launching one).
-            const vdrive    = drive === 'voltage' || drive === 'pwm_voltage';
-            // _vskip: settling PERIODS, because the currents are state.  The
-            // sinusoid marches 10 at the run's own step.  PWM (solver
-            // 2026-09-02): periods = clamp(ceil(3·τ_e/T_e), 2, 12) with τ_e =
-            // max(Ld, Lq)/R from the last summary on this machine (2 when
-            // there is none), marched COARSE (largest divisor of `steps` ≤ 40)
-            // when the run is a coarse/partial pass (< 16 steps per carrier),
-            // plus a two-carrier fine pre-roll — mirrors _build_schedule.
-            const vSettle = (() => {
-              if (!vdrive) return 0;
-              if (drive === 'voltage') return 10 * Math.max(2, steps);
-              let per = 2;
-              try {
-                const ls = JSON.parse(localStorage.getItem('sim.lastSummary') || 'null');
-                const L = Math.max(Number(ls?.Ld_mH) || 0, Number(ls?.Lq_mH) || 0) * 1e-3;
-                const R = Number(ls?.R_phase_ohm) || 0;
-                if (L > 0 && R > 0 && frequency > 0)
-                  per = Math.min(12, Math.max(2, Math.ceil(3 * (L / R) * frequency)));
-              } catch { /* no history → the static default */ }
-              const carriers = Math.max(1, Math.round(ctrlFsw / Math.max(frequency, 1e-9)));
-              if (steps / carriers >= 16) return per * Math.max(2, steps);
-              let coarse = 1;
-              for (let d = 1; d <= steps; d++) if (steps % d === 0 && d <= 40) coarse = d;
-              const ratio = Math.max(1, Math.floor(steps / coarse));
-              const preroll = Math.min(steps - ratio,
-                ratio * Math.ceil((steps * 2 / carriers) / ratio));
-              // the pre-roll is carved OUT of the last coarse period, not added
-              return per * coarse - Math.floor(Math.max(0, preroll) / ratio) + Math.max(0, preroll);
-            })();
-            const dmSettle  = demag ? steps : 0;              // _dmskip
-            const eddyWarm  = (eddyCoupled && !vdrive)
-              ? Math.max(2, solveCost?.warm ?? 0) : 0;   // adaptive: >= the probe
-            // Voltage drive also runs the matched-fundamental CURRENT-drive
-            // reference for ΔP_harm (harm_ref): a second transient, same steps
-            // and same demag, no eddy, no settling prefix.
-            const refFrames = vdrive ? steps + dmSettle : 0;
-            const framesSolved = steps + vSettle + dmSettle + eddyWarm + refFrames;
-            const rate = (solveCost && solveCost.frames > 0)
-              ? solveCost.wall_s / solveCost.frames : 0;
-            const est = rate * framesSolved;
-            const hhmm = (s: number) => (s >= 90
-              ? `${Math.floor(s / 60)} min ${Math.round(s % 60)} s`
-              : `${Math.round(s)} s`);
-            // ONE short neutral line (the amber multi-line breakdown read as a
-            // warning — user asked for it gone); the full frame budget lives
-            // in the tooltip.
-            const detail = `${steps} reported`
-              + (vSettle ? ` + ${vSettle} voltage settling` : '')
-              + (dmSettle ? ` + ${dmSettle} demag settling` : '')
-              + (eddyWarm ? ` + ${eddyWarm} eddy warm-up (adaptive)` : '')
-              + (refFrames ? ` + ${refFrames} ΔP_harm reference` : '')
-              + (rate > 0 ? ` · at the last run's ${rate.toFixed(1)} s/frame` : '');
-            return (
-              <Typography sx={{ fontSize: 10, mb: 0.75, color: 'var(--text-4)' }}>
-                {rate > 0 ? `≈ ${hhmm(est)} · ` : ''}{framesSolved} frames
-                <Tooltip title={detail} placement="top">
-                  <span style={{ marginLeft: 4, cursor: 'help' }}>ⓘ</span>
-                </Tooltip>
-                {/* The ETA above is a clean-machine estimate.  The transient
-                    keeps its OWN lock — it does not wait in the field-solve
-                    queue — but it does share the CPU with whatever is in it,
-                    so the estimate is optimistic while that is non-zero, and
-                    the honest thing is to say which of the two it is. */}
-                {fieldJobs > 0 && (
-                  <span style={{ color: '#fbbf24' }}>
-                    {' · sharing the CPU with '}{fieldJobs} field solve{fieldJobs > 1 ? 's' : ''}
-                  </span>
-                )}
-              </Typography>
-            );
-          })()}
-          {fieldJobs > 0 && (
-            <Tooltip placement="top" title={
-              <Box sx={{ whiteSpace: 'pre-line', fontSize: 11 }}>
-                {(fieldBusy?.items ?? [])
-                  .map(it => `${it.state === 'queued' ? 'queued ' : 'solving'} · `
-                    + `${it.kind} · ${Math.round(it.since_s)}s · ${it.key_short}`
-                    + (it.waiters ? ` · ${it.waiters} duplicate request(s) riding on it` : ''))
-                  .join('\n')
-                + `\n\nField views (J⟳ / Loss / Temp / Demag) solve on this same `
-                + `server, at most ${fieldBusy?.limit ?? 2} at a time; the rest queue. `
-                + `Your transient does not wait for them — it has its own lock — `
-                + `but it shares the machine, so it will run slower until they finish.`}
-              </Box>}>
-              <Typography sx={{ fontSize: 11, color: '#fbbf24', textAlign: 'center',
-                mb: 0.75, cursor: 'help' }}>
-                server busy: {fieldBusy?.solving ?? 0} field solve
-                {(fieldBusy?.solving ?? 0) === 1 ? '' : 's'}
-                {' '}({fieldBusy?.queued ?? 0} queued) ⓘ
-              </Typography>
-            </Tooltip>
-          )}
+            </FoldRow>
+            <FoldRow id="coupled" label={tx('page.coupled')} value={tx(coupled ? 'page.on' : 'page.off')}>
+              <Box>
           {/* ── The EM<->thermal orchestrator, on or off ────────────────────
               User 2026-09-08: "don't mix everything together, we need an
               orchestrator" and "so that it can be switched on and off".  One switch, one
@@ -3040,113 +2994,83 @@ const SimulationPanel: React.FC<{ active?: boolean }> = ({ active = false }) => 
               </Select>
             </FormControl>
           )}
-          {simBusy ? (
-            <Button
-              fullWidth
-              variant="contained"
-              onClick={() => { window.dispatchEvent(new CustomEvent('sim:stop')); setCancelledRun(true); }}
-              startIcon={<StopIcon />}
-              sx={{
-                py: 1.2, fontWeight: 700, fontSize: 13, letterSpacing: 0.5,
-                textTransform: 'none', borderRadius: 2,
-                bgcolor: '#dc2626', '&:hover': { bgcolor: '#b91c1c' },
-                boxShadow: '0 2px 12px rgba(220,38,38,0.4)',
+              </Box>
+            </FoldRow>
+            <FoldRow id="endwinding" label={tx('page.endWinding')} value={endWindingTyped ? tx('page.typed', { k: endWinding }) : tx('page.coilRule')}>
+            <TextField
+              label={`End-winding factor k_end — ${endWindingSourceLabel(endWindingTyped)}`}
+              type="number" size="small" fullWidth
+              value={endWinding}
+              onChange={e => {
+                const raw = e.target.value;
+                if (raw.trim() === '') {                 // cleared → back to the coil's number
+                  setEndWindingTypedOn('');
+                  if (endWindingGeo > 0) setEndWinding(endWindingGeo);
+                  return;
+                }
+                setEndWinding(+raw);
+                setEndWindingTypedOn(geomKey);
               }}
-            >
-              Stop Simulation
-            </Button>
-          ) : (
-            <SolveGate fullWidth>
-              <Button
-                fullWidth
-                variant="contained"
-                disabled={fitBusy || !!magTempWhy}
-                onClick={() => {
-                  if (cancelledRun) { setAskResume(true); return; }
-                  if (drive === 'current' && targetKind !== 'off') { void fitAndRun(); return; }
-                  launchRun(true);
-                }}
-                startIcon={<PlayArrowIcon />}
-                sx={{
-                  py: 1.2, fontWeight: 700, fontSize: 13, letterSpacing: 0.5,
-                  textTransform: 'none', borderRadius: 2,
-                  bgcolor: '#2563eb', '&:hover': { bgcolor: '#1d4ed8' },
-                  boxShadow: '0 2px 12px rgba(37,99,235,0.4)',
-                }}
-              >
-                {fitBusy ? 'Fitting current…'
-                  : drive === 'current' && targetKind !== 'off'
-                    ? `Fit ${Number(targetValue.toFixed(1))} Nm & Run`
-                    : runNonce === 0 ? 'Run Simulation' : 'Re-run Simulation'}
-              </Button>
-            </SolveGate>
-          )}
-          {fitMsg && (
-            <Typography sx={{ fontSize: 10.5, textAlign: 'center', mt: 0.5,
-              color: fitMsg.startsWith('✗') ? '#fca5a5' : '#38bdf8' }}>
-              {fitMsg}
-            </Typography>
-          )}
-          {/* WHY the run did not happen — one line, right under the button that
-              was pressed.  The whole sentence is the tooltip (UI rule: one short
-              line + tooltip, never a wall of text in the rail). */}
-          {runNotice && !simBusy && (
-            <Tooltip placement="top" title={runNotice.full}>
-              <Typography sx={{ fontSize: 10.5, mt: 0.75, px: 1, py: 0.5,
-                borderRadius: 1, cursor: 'help',
-                color: runNotice.kind === 'error' ? '#fca5a5' : '#38bdf8',
-                bgcolor: runNotice.kind === 'error'
-                  ? 'rgba(239,68,68,0.10)' : 'rgba(56,189,248,0.10)',
-                border: `1px solid ${runNotice.kind === 'error' ? '#7f1d1d' : '#0369a1'}` }}>
-                {runNotice.kind === 'error' ? '⚠ not solved — ' : ''}{runNotice.text}
-              </Typography>
-            </Tooltip>
-          )}
-          {emptyStoreDuty && (
-            <Typography component="div" sx={{ fontSize: 11, color: '#fbbf24', textAlign: 'center', mt: 0.75 }}
-              title="This browser holds no panel settings (a reset profile or a new browser), so the fields show factory defaults. Nothing is applied by itself — click to pull the active duty's saved settings and operating point.">
-              panel settings are empty — {' '}
-              <span onClick={() => void restoreFromDuty()}
-                style={{ cursor: 'pointer', textDecoration: 'underline', color: '#60a5fa' }}>
-                restore from {emptyStoreDuty}
-              </span>
-            </Typography>
-          )}
-          <Typography sx={{ fontSize: 10, color: 'var(--text-4)', textAlign: 'center', mt: 0.75 }}>
-            {simBusy
-              ? 'Solving the transient — press Stop to cancel'
-              : cancelledRun
-                ? 'Stopped — Run to resume the finished frames or start fresh'
-                : 'Edit γ / current / mesh settings, then launch one solve'}
-          </Typography>
-          {caches && (
-            <Typography sx={{ fontSize: 10, color: 'var(--text-4)', textAlign: 'center', mt: 0.25 }}>
-              <Tooltip placement="top" title={
-                'Server-side physics caches.  Every Run solves and then REPLACES them: '
-                + 'the field-view cache is emptied and the snapshot store is reduced to '
-                + 'that run alone, so no older entry can be served beside the new one.  '
-                + '"clear" empties them by hand — memory only, the saved last run and the '
-                + 'optimizer cache on disk are untouched.'}>
-                <span style={{ cursor: 'help' }}>
-                  caches: field {caches.field_cache} · snapshots {caches.snapshots}
-                  {caches.last_refreshed_by
-                    ? ` · refreshed ${String(caches.last_refreshed_by).slice(11, 16)}`
-                    : ''}
-                </span>
-              </Tooltip>
-              {' · '}
-              <span
-                onClick={() => {
-                  fetch(`${API}/api/simulation/caches/clear`, { method: 'POST' })
-                    .then(r => (r.ok ? r.json() : null))
-                    .then(j => { if (j) setCaches(j); })
-                    .catch(() => { /* nothing user-facing */ });
-                }}
-                style={{ cursor: 'pointer', textDecoration: 'underline', color: '#60a5fa' }}>
-                {tx('clear')}
-              </span>
-            </Typography>
-          )}
+              inputProps={{ step: 0.05, min: 0, max: 6 }}
+              // No helper line under the field (UI rule): the coil's numbers live in the tooltip,
+              // the way back from a typed value is the reset button.
+              InputProps={{ endAdornment: <InputAdornment position="end" sx={{ gap: 0.25 }}>
+                {endWindingTyped && (
+                  <Tooltip title={`Use the coil value ${endWindingGeo ? endWindingGeo.toFixed(3) : ''}`}>
+                    <IconButton size="small" aria-label="use the coil value"
+                      onClick={() => { setEndWindingTypedOn(''); if (endWindingGeo > 0) setEndWinding(endWindingGeo); }}>
+                      <RestartAltIcon sx={{ fontSize: 16 }} />
+                    </IconButton>
+                  </Tooltip>
+                )}
+                <HelpTip title={`End-winding copper: scales the coil resistance, copper loss and copper mass by the end-turn length a 2-D solve can't see.` +
+                          ` k_end = mean turn / (2·L_stack) of the tooth coil built by ONE rule for every machine (rectangular end, edgewise bend R = 0.6 x wire width, overhang and leads from the machine size): ${endWindingGeo ? endWindingGeo.toFixed(3) : '—'}` +
+                          (endWindingTyped ? ` (you typed ${endWinding}).` : '.') +
+                          (endWindingCoil ? ` ${endWindingCoil.source ?? ''}. Bend radius ${fmtMm(endWindingCoil.wire_beng_r_mm)}, straight overhang ${fmtMm(endWindingCoil.coil_straight_extra_mm)}, ${endWindingCoil.coil_lead_total_mm === undefined ? '' : `leads ${fmtMm(endWindingCoil.coil_lead_total_mm)}, mean turn ${fmtMm(endWindingCoil.mean_turn_length_mm)} `}(${endWindingCoil.turns_per_coil ?? '—'} turns)` +
+                            ((endWindingCoil.typed_keys?.length ?? 0) > 0 ? ` - ${endWindingCoil.typed_keys!.join(', ')} typed in the die.` : '.') +
+                            ` For comparison only: the idealised semicircle end turn ${endWindingCoil.k_end_semicircle ?? '—'}, the CIANO14 40 template coil ${endWindingCoil.k_end_template ?? '—'}.` : '') +
+                          ` Re-derived on EVERY geometry change and used in all simulations AND optimizations.` +
+                          ` A typed value overrides it until you clear it or the geometry changes.`} />
+              </InputAdornment> }}
+              disabled={isRunning}
+            />
+            <TextField
+              label="d-axis DAXIS (°) — empty = measure"
+              type="text" size="small" fullWidth
+              value={daxisDeg}
+              placeholder={lastDaxis != null ? `${lastDaxis.toFixed(4)} (measured)` : 'auto'}
+              onChange={e => {
+                const v = e.target.value;
+                setDaxisDeg(v);
+                // EXPLICIT write, debounced: a number pins, an emptied field
+                // clears — but only a hand that typed here does either.
+                if (daxisPatchTimer.current) clearTimeout(daxisPatchTimer.current);
+                daxisPatchTimer.current = setTimeout(() => {
+                  const t = v.trim();
+                  const body = (t === '' || !Number.isFinite(Number(t)))
+                    ? { daxis_deg: '' } : { daxis_deg: Number(t) };
+                  fetch(`${API}/api/simulation/config`, {
+                    method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(body),
+                  }).catch(() => {});
+                }, 600);
+              }}
+              InputProps={{ endAdornment: <HelpTip title={
+                'The zero γ is measured FROM. γ is the angle from the q-axis, so the solver has to know'
+                + ' where the q-axis sits in this cross-section — it finds it by holding the current still,'
+                + ' turning the rotor and taking the peak of the phase-A flux linkage (a 24-frame no-load'
+                + ' solve, ~39 s, cached per geometry).'
+                + (lastDaxis != null ? ` Last run solved at ${lastDaxis.toFixed(4)}°.` : '')
+                + ' Type a number to PIN it: the calibration is then skipped and your value is used. The angle'
+                + ' counts from slot 1, whose coil stands on a wound tooth (24s/28p: 210°). An angle pinned before'
+                + ' 26 December 2026 (24s/28p: 60°) is recognised and turned to today\u2019s slot numbers; the result'
+                + ' says so. An angle more than 30° away from the axis of this winding is refused. Clear the box to'
+                + ' measure it again. Every result says which of the two it used.'} /> }}
+              disabled={isRunning}
+            />
+
+            </FoldRow>
+          </Box>
         </Box>
 
         {/* ── Resume / fresh dialog (after a Stop) ── */}

@@ -45,7 +45,7 @@ test('the strip opens the dialog on a refusal, keeps the "not saved" state and t
   assert.match(strip, /throw new SaveRefusedError\(r\.status, dj\)/);
   assert.match(strip, /if \(e instanceof SaveRefusedError && !e\.refusal\.quiet\) setRefused\(e\.refusal\)/);
   assert.match(strip, /<SaveRefusedDialog refusal=\{refused\} onClose=\{\(\) => setRefused\(null\)\}/);
-  assert.match(strip, /buildClash \|\| saveFailed \? `✗ Save to/);
+  assert.match(strip, /buildClash \|\| saveFailed \? `✗ \$\{tc\('modeStrip\.notSaved'/);
   for (const lang of ['en', 'zh-CN']) {
     const c = JSON.parse(readFileSync(new URL(`../../locales/${lang}/common.json`, import.meta.url), 'utf8'));
     assert.deepEqual(Object.keys(c.saveRefused).sort(), ['build', 'close', 'newDie', 'next', 'other', 'sheetButton', 'sheetDropped', 'sheetFailed', 'sheetLocked', 'sheetNo', 'sheetPlan', 'sheetShared', 'sync', 'title']);

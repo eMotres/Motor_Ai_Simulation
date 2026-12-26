@@ -8323,7 +8323,8 @@ def _machine_desc(geo: Optional[dict] = None) -> Optional[str]:
 
 def _magnet_temperature_stamp(magnet_temp_c: Optional[float]) -> dict:
     """``{magnet_temp_used_c, magnet_temp_source, magnet_card, magnet_card_temp_c,
-    magnet_Br_used_T, magnet_knee_used_kA_m}`` for the run summary.
+    magnet_Br_used_T, magnet_knee_used_kA_m, magnet_knee_kA_m}`` for the run
+    summary.
 
     ``magnet_temp_source`` is ``"typed"`` when the request named a temperature
     (the Simulation tab's field, or the coupled loop through it) and ``"card"``
@@ -8346,7 +8347,12 @@ def _magnet_temperature_stamp(magnet_temp_c: Optional[float]) -> dict:
             out.setdefault("magnet_temp_used_c", float(card.temperature_c))
         out["magnet_Br_used_T"] = round(float(used.Br), 4)
         if used.h_knee is not None:
+            # the curve point the solver reads, kept as the record of the run; the
+            # KNEE a reader is shown is the next one (2 % of Br lost for good)
             out["magnet_knee_used_kA_m"] = round(float(used.h_knee) / 1e3, 0)
+        _knee = getattr(used, "knee", None)
+        if _knee is not None:
+            out["magnet_knee_kA_m"] = round(float(_knee[0]) / 1e3, 0)
         # A card whose coercivity GROWS with temperature (ferrite) is weakest
         # cold: said here, absent on every other card.
         if float(getattr(card, "beta_hcj_pct_per_k", None) or 0.0) > 0.0:
@@ -8481,6 +8487,11 @@ def _refresh_summary_shape(res: dict) -> dict:
     sections and the inertia polar moments are memoised by geometry)."""
     try:
         s = res.get("summary") or {}
+        # the knee a reader is shown, for a run recorded before that field
+        from motor_ai_sim.materials import with_magnet_knee
+        _k = with_magnet_knee(s)
+        if _k is not s:
+            s, res = _k, {**res, "summary": _k}
         _cur = int(s.get("summary_shape_v", 1) or 1) >= _SUMMARY_SHAPE_V
         # Same shape is NOT always fresh: a Stage-A passport can be measured
         # AFTER the run was solved — the stored summary then carries
@@ -8515,7 +8526,7 @@ def _refresh_summary_shape(res: dict) -> dict:
         # the magnet-temperature stamp is the RUN's, not something to re-derive
         for _k, _v in s.items():
             if (str(_k).startswith("magnet_temp_") or str(_k).startswith("magnet_card")
-                    or _k in ("magnet_Br_used_T", "magnet_knee_used_kA_m",
+                    or _k in ("magnet_Br_used_T", "magnet_knee_used_kA_m", "magnet_knee_kA_m",
                               "magnet_limit_c", "magnet_over_limit",
                               "psi_pm_magnet_temp_c")):
                 out["summary"][_k] = _v

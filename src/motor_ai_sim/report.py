@@ -12922,7 +12922,7 @@ def em_demag_text(em: Dict[str, Any],
     return ("Br kept %s of the magnet volume, energy ((BH)max) lost %s%s.%s%s%s%s"
             % (_fmt(dem.get("br_kept_vol_pct"), 3, "%"),
                _fmt(dem.get("bh_loss_pct"), 3, "%"),
-               (", knee field %s kA/m" % _fmt(knee, 1)) if knee is not None else "",
+               (", knee of the curve (2 %% of Br lost for good) at %s kA/m" % _fmt(knee, 1)) if knee is not None else "",
                grade, _cc_txt, (" " + _corner) if _corner else "", _recomp))
 
 

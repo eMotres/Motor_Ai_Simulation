@@ -6,13 +6,15 @@
  * Simulation tab.  Plots T(t), P_cu/P_fe/P_total(t) and V_A/B/C(t).
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { useTranslation } from 'react-i18next';
 import { whenVisible } from '../../lib/pageVisible';
 import {
   Box, Paper, Typography, Tooltip, CircularProgress, TextField,
 } from '@mui/material';
 import {
   ResponsiveContainer, LineChart, Line, XAxis, YAxis,
-  CartesianGrid, Tooltip as RcTooltip, Legend, BarChart, Bar, Cell,
+  CartesianGrid, Tooltip as RcTooltip, Legend, BarChart, Bar, Cell, ReferenceLine,
 } from 'recharts';
 
 const API = import.meta.env.VITE_API_URL ?? 'http://localhost:8001';
@@ -45,6 +47,10 @@ import {
 import HelpTip from '../common/HelpTip';
 import SolveGate from '../common/SolveGate';
 import { SIM_BLOCK_SX } from './simLayout';
+import PlotCard, { MoreCharts } from './PlotCard';
+import { nsT } from '../../i18n/nsT';
+
+const txs = nsT('simulation');
 
 // Spectrum colours shared by every harmonic chart (torque = the reference).
 const SPEC_BAR = '#3b82f6';
@@ -278,6 +284,12 @@ interface Props {
    *  progress poll, no restore from the workbench's localStorage, no history / recompute / refine controls, no
    *  comparison with the live geometry.  The project members' Simulation view uses it. */
   readOnly?: boolean;
+  /** the Electromagnetic page: the pieces go into the page's own grid (areas `status`, `torque`, `volt`, `more`) instead of one long card */
+  page?: boolean;
+  /** where the page's result head keeps the history button */
+  historySlot?: HTMLElement | null;
+  /** the place under the bars of the page's Losses card: the losses over the period */
+  lossSlot?: HTMLElement | null;
   payloadOverride?: unknown;
 }
 
@@ -354,7 +366,8 @@ function loadLastTransient(): TransientPayload | null {
 }
 
 // (live recompute progress strip: elapsed + points, driven by busy + /progress)
-const TransientCharts: React.FC<Props> = ({ gamma_deg = 0, I_phase_rms = 85, onSummary, runNonce = 0, onBusyChange, steps = 12, fresh = false, fieldLosses = true, demag = false, appliedNote = null, drive = 'current', vPeak = 0, vDelta = 0, iBlock = 0, waveform = '', eddyCoupled = true, battery = null, busCouple = false, chargeMax = false, readOnly = false, payloadOverride = null }) => {
+const TransientCharts: React.FC<Props> = ({ gamma_deg = 0, I_phase_rms = 85, onSummary, runNonce = 0, onBusyChange, steps = 12, fresh = false, fieldLosses = true, demag = false, appliedNote = null, drive = 'current', vPeak = 0, vDelta = 0, iBlock = 0, waveform = '', eddyCoupled = true, battery = null, busCouple = false, chargeMax = false, readOnly = false, payloadOverride = null, page = false, historySlot = null, lossSlot = null }) => {
+  useTranslation('simulation');
   // `steps` (n_steps_per_period) is controlled from the left panel and
   // matches the animation viewer's n_frames so both hit the same backend
   // cache key (one solve, not two).
@@ -1410,7 +1423,8 @@ const TransientCharts: React.FC<Props> = ({ gamma_deg = 0, I_phase_rms = 85, onS
                 // …and which MATERIALS, for the same reason: the summary card
                 // dims itself when the assignment moved under a finished run.
                 _matSig: data._matSig ?? undefined,
-                _geoStaleBackend: data.stale_geometry === true });
+                _geoStaleBackend: data.stale_geometry === true,
+                _staleNote: data.stale_note ?? undefined });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data, ripplePct]);
 
@@ -1537,6 +1551,7 @@ const TransientCharts: React.FC<Props> = ({ gamma_deg = 0, I_phase_rms = 85, onS
             position: 'insideLeft', offset: 12,
             style: { fontSize: 10, fill: 'var(--text-4)' } }}/>
         <RcTooltip {...TOOLTIP}/>
+        {page && <ReferenceLine y={tSign * (data?.T_avg_Nm ?? 0)} stroke="var(--text-3)" strokeDasharray="4 3"/>}
         <Line type="monotone" dataKey="T_em" stroke="#34d399"
           strokeWidth={1.25}
           dot={(d: any) => <circle key={d.index} cx={d.cx} cy={d.cy}
@@ -2126,20 +2141,16 @@ const TransientCharts: React.FC<Props> = ({ gamma_deg = 0, I_phase_rms = 85, onS
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5,
         px: 1.25, py: 0.75, borderRadius: 1, bgcolor: 'rgba(239,68,68,0.10)',
         border: '1px solid #b91c1c', color: '#f87171', fontSize: 12, fontWeight: 700 }}>
-        {data?.stale_note ? '⚠ STALE — OLDER RESULT · Run Simulation' : '⚠ STALE — DIFFERENT MACHINE · Run Simulation'}
-          <HelpTip title={(data?.stale_note ? `These waveforms were ${data.stale_note}`
-            : 'These waveforms were solved on a different machine than the one now loaded')
-            + (data?.computed_at ? ` (run of ${data.computed_at})` : '')
-            + '. Nothing below describes the current geometry. Press Run Simulation.'} />
-        </Box>
-      ) : (stale || (!!appliedNote && !!data)) && (
-        <Tooltip title={`The waveforms below were computed ${appliedNote
-            ? appliedNote : 'for different inputs'} — run Simulation to recompute.`}
-          placement="top">
-          <Box sx={{ alignSelf: 'flex-start', px: 1, py: 0.25, borderRadius: 1,
-            bgcolor: 'rgba(251,191,36,0.12)', border: '1px solid #b45309',
-            fontSize: 11, color: '#fbbf24', fontWeight: 700, cursor: 'help' }}>
-            ⚠ stale
+        ⚠ {txs(data?.stale_note ? 'page.staleOlder' : 'page.staleMachine')}
+        <HelpTip title={data?.stale_note ? txs('page.staleOlderTip') : txs('page.staleMachineTip')} />
+      </Box>
+    ) : (stale || (!!appliedNote && !!data)) && (
+      <Tooltip title={txs('page.staleTip', { why: appliedNote || txs('page.staleInputs') })}
+        placement="top">
+        <Box sx={{ alignSelf: 'flex-start', px: 1, py: 0.25, borderRadius: 1,
+          bgcolor: 'rgba(251,191,36,0.12)', border: '1px solid #b45309',
+          fontSize: 12, color: 'warning.main', fontWeight: 700, cursor: 'help' }}>
+          ⚠ {txs('page.stale')}
         </Box>
       </Tooltip>
     )}
@@ -2265,18 +2276,12 @@ const TransientCharts: React.FC<Props> = ({ gamma_deg = 0, I_phase_rms = 85, onS
     )}
     {/* History (2026-09-22): the last 10 stored runs of each kind, a click
         away from being shown with nothing solved — see HistoryPopover.
-        Two buttons because they are two different stores (the EM ledger
-            predates `run_history`; the coupled kind is `run_history`-backed)
-            and two different questions ("which EM waveform" vs "which
-            EM+thermal loop"). */}
-        {!readOnly && <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.25 }}>
-          <HistoryPopover label="EM transient runs" disabled={busy}
-            list={listLedgerHistory} onLoad={loadLedgerHistory}
-            onDelete={deleteLedgerHistory} />
-          <HistoryPopover label="coupled runs" disabled={busy}
-            list={listCoupledHistory} onLoad={loadCoupledHistory}
-            onDelete={deleteCoupledHistory} />
-        </Box>}
+        One button, two lists: they are two different stores (the EM ledger
+        predates `run_history`; the coupled kind is `run_history`-backed). */}
+    {!readOnly && <HistoryPopover disabled={busy} sections={[
+      { label: txs('page.historyEm'), list: listLedgerHistory, onLoad: loadLedgerHistory, onDelete: deleteLedgerHistory },
+      { label: txs('page.historyCoupled'), list: listCoupledHistory, onLoad: loadCoupledHistory, onDelete: deleteCoupledHistory },
+    ]} />}
   </>);
   const errorLine = (<>
     {error && (
@@ -2286,6 +2291,30 @@ const TransientCharts: React.FC<Props> = ({ gamma_deg = 0, I_phase_rms = 85, onS
       </Typography>
     )}
   </>);
+
+  if (page) return (
+    <>
+      {/* gone when it has nothing to say */}
+      <Box sx={{ gridArea: 'status', display: 'flex', alignItems: 'center', columnGap: 1.5, rowGap: 0.5, flexWrap: 'wrap', minWidth: 0, '&:empty': { display: 'none' } }}>{staleMark}{runNotes}{errorLine}</Box>
+      {historySlot && createPortal(historyButtons, historySlot)}
+      {lossPlot && (lossSlot ? createPortal(lossPlot, lossSlot) : <PlotCard area="loss" title={txs('page.lossesW')} note="W">{lossPlot}</PlotCard>)}
+      {!data && !busy && !error && (
+        <Typography sx={{ gridArea: 'torque', fontSize: 13, color: 'var(--text-3)', textAlign: 'center', p: 4, border: '1px dashed var(--line)', borderRadius: 1.5 }}>
+          {txs('page.noRun')}
+        </Typography>
+      )}
+      {data && charts && (
+        <>
+          <PlotCard area="torque" title={txs('page.torque')} note={txs('page.torqueMean', { t: (tSign * data.T_avg_Nm).toPrecision(3) })}
+            tip={txs('page.stepsTip', { steps: data.n_steps_per_period, period: (data.T_period_s * 1e3).toFixed(2), hz: data.f_elec_Hz.toFixed(1) })}>{torquePlot}</PlotCard>
+          <PlotCard area="volt" title={txs('page.lineVoltages')} note={vllHarm ? txs('page.lineVoltagesNote', { v1: vllHarm.v1.toFixed(1), thd: vllHarm.thd.toFixed(1) }) : 'V'}>{lineVPlot}</PlotCard>
+          <MoreCharts>
+            {charts.torqueHarm}{charts.currents}{charts.phaseV}{charts.phaseVHarm}{charts.lineVHarm}{charts.excitation}{charts.carrier}{charts.dcLink}{charts.dcVolt}
+          </MoreCharts>
+        </>
+      )}
+    </>
+  );
 
   return (
     <Paper sx={{ ...SIM_BLOCK_SX, bgcolor: 'var(--panel-2)', border: '1px solid var(--line-soft)', p: 2,
@@ -2349,7 +2378,7 @@ const TransientCharts: React.FC<Props> = ({ gamma_deg = 0, I_phase_rms = 85, onS
           p: 3, border: '1px dashed var(--panel)', borderRadius: 1 }}>
           {readOnly
             ? 'No waveforms are stored for this run.'
-            : <>Press <b>Run Simulation</b> (left panel) to launch a transient FEM
+            : <>Press <b>Run</b> (left panel) to launch a transient FEM
               sweep over one electrical period.<br/>
               {steps} steps/period.</>}
         </Typography>

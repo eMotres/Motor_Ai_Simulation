@@ -48,6 +48,8 @@ import {
 } from '../../lib/eddySteps';
 import { fetchCoupledLast, setCoupledControllerRef } from './coupledApi';
 import MeshPresetSelect from '../mesh/MeshPresetSelect';
+import PresetSwitch, { PresetName, stepsGapText } from './PresetSwitch';
+import FoldRow from './FoldRow';
 // The Drive selector (2026-09-22, Stage 2's open item): whether the CONTROLLER
 // has a device saved for this configuration at all — the same read the
 // Controller tab itself does on mount, reused here only to GATE the option
@@ -1919,19 +1921,13 @@ const SimulationPanel: React.FC<{ active?: boolean }> = ({ active = false }) => 
     const rate = (solveCost && solveCost.frames > 0)
       ? solveCost.wall_s / solveCost.frames : 0;
     const est = rate * framesSolved;
-    const hhmm = (s: number) => (s >= 90
-      ? `${Math.floor(s / 60)} min ${Math.round(s % 60)} s`
-      : `${Math.round(s)} s`);
-    // ONE short neutral line (the amber multi-line breakdown read as a
-    // warning — user asked for it gone); the full frame budget lives
-    // in the tooltip.
     const detail = `${steps} reported`
       + (vSettle ? ` + ${vSettle} voltage settling` : '')
       + (dmSettle ? ` + ${dmSettle} demag settling` : '')
       + (eddyWarm ? ` + ${eddyWarm} eddy warm-up (adaptive)` : '')
       + (refFrames ? ` + ${refFrames} ΔP_harm reference` : '')
       + (rate > 0 ? ` · at the last run's ${rate.toFixed(1)} s/frame` : '');
-    return { est, framesSolved, detail, hhmm };
+    return { est, framesSolved, detail };
   })();
 
   return (
@@ -1944,27 +1940,9 @@ const SimulationPanel: React.FC<{ active?: boolean }> = ({ active = false }) => 
         display: 'flex', flexDirection: 'column', gap: 2, ...narrowSplitColumn,
       }}>
 
-        {/* ── Run Simulation — launches ONE FEM solve with the current
-              operating point + mesh settings.  Flows directly under the fields
-              above (the panel scrolls if needed); no bottom-pin, which used to
-              leave a big empty gap now that the cooling/PINN sections are gone. ── */}
-        <Box sx={{ pt: 1 }}>
-          <Typography sx={{ fontSize: 10, mb: 0.75, color: 'var(--text-4)' }}>
-            {runCost.est > 0 ? `≈ ${runCost.hhmm(runCost.est)} · ` : ''}{runCost.framesSolved} frames
-            <Tooltip title={runCost.detail} placement="top">
-              <span style={{ marginLeft: 4, cursor: 'help' }}>ⓘ</span>
-            </Tooltip>
-            {/* The ETA above is a clean-machine estimate.  The transient
-                keeps its OWN lock — it does not wait in the field-solve
-                queue — but it does share the CPU with whatever is in it,
-                so the estimate is optimistic while that is non-zero, and
-                the honest thing is to say which of the two it is. */}
-            {fieldJobs > 0 && (
-              <span style={{ color: '#fbbf24' }}>
-                {' · sharing the CPU with '}{fieldJobs} field solve{fieldJobs > 1 ? 's' : ''}
-              </span>
-            )}
-          </Typography>
+        {/* ── The two presets and Run, on top (owner 2026-12-26): what the run will be is said before it starts ── */}
+        <Box data-testid="sim-run-box">
+          <PresetSwitch steps={steps} demag={demag} disabled={simBusy} seconds={runCost.est} frames={runCost.framesSolved} detail={runCost.detail} perPass={coupled} />
           {fieldJobs > 0 && (
             <Tooltip placement="top" title={
               <Box sx={{ whiteSpace: 'pre-line', fontSize: 11 }}>
@@ -1999,7 +1977,7 @@ const SimulationPanel: React.FC<{ active?: boolean }> = ({ active = false }) => 
                 boxShadow: '0 2px 12px rgba(220,38,38,0.4)',
               }}
             >
-              Stop Simulation
+              {tx('page.stop')}
             </Button>
           ) : (
             <SolveGate fullWidth>
@@ -2020,10 +1998,8 @@ const SimulationPanel: React.FC<{ active?: boolean }> = ({ active = false }) => 
                   boxShadow: '0 2px 12px rgba(37,99,235,0.4)',
                 }}
               >
-                {fitBusy ? 'Fitting current…'
-                  : drive === 'current' && targetKind !== 'off'
-                    ? `Fit ${Number(targetValue.toFixed(1))} Nm & Run`
-                    : runNonce === 0 ? 'Run Simulation' : 'Re-run Simulation'}
+                {fitBusy ? tx('page.fitting')
+                  : drive === 'current' && targetKind !== 'off' ? tx('page.fitRun', { t: Number(targetValue.toFixed(1)) }) : tx('page.run')}
               </Button>
             </SolveGate>
           )}
@@ -2058,26 +2034,19 @@ const SimulationPanel: React.FC<{ active?: boolean }> = ({ active = false }) => 
               </span>
             </Typography>
           )}
-          <Typography sx={{ fontSize: 10, color: 'var(--text-4)', textAlign: 'center', mt: 0.75 }}>
-            {simBusy
-              ? 'Solving the transient — press Stop to cancel'
-              : cancelledRun
-                ? 'Stopped — Run to resume the finished frames or start fresh'
-                : 'Edit γ / current / mesh settings, then launch one solve'}
-          </Typography>
+          {cancelledRun && !simBusy && (
+            <Typography sx={{ fontSize: 11, color: 'var(--text-2)', textAlign: 'center', mt: 0.75 }}>{tx('page.stopped')}</Typography>
+          )}
         </Box>
 
         {srvErr && (
           <Alert severity="error" sx={{ fontSize: 11 }}>{srvErr}</Alert>
         )}
 
-        {/* Operating point */}
+        {/* ── Operating point ── */}
         <Box>
-          <Typography sx={{ fontSize: '0.65rem', fontWeight: 700, color: 'var(--text-4)',
-            letterSpacing: '0.1em', textTransform: 'uppercase', mb: 1.5 }}>
-            {tx('operatingPoint')}
-          </Typography>
-          <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+          <Typography sx={{ fontSize: 12, fontWeight: 700, color: 'var(--text-2)', mb: 1 }}>{tx('operatingPoint')}</Typography>
+          <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
             {/* Drive mode: imposed sinusoidal current (design work) vs imposed
                 sinusoidal voltage (FOC-drive verification — currents become the
                 machine's own response incl. back-EMF-harmonic parasitics). */}
@@ -2088,7 +2057,7 @@ const SimulationPanel: React.FC<{ active?: boolean }> = ({ active = false }) => 
                   color={m === 'generator' ? 'warning' : 'primary'}
                   onClick={() => setOpMode(m)}
                   sx={{ fontSize: '0.7rem', textTransform: 'none', py: 0.3 }}>
-                  {m === 'motor' ? 'Motor' : 'Generator'}
+                  {tx(m === 'motor' ? 'page.motor' : 'page.generator')}
                 </Button>
               ))}
               <HelpTip title={'Generator mode drives the SAME gamma shifted 180 deg el: the current '
@@ -2386,7 +2355,7 @@ const SimulationPanel: React.FC<{ active?: boolean }> = ({ active = false }) => 
                 inputProps={{ step: 5, min: 0, max: 707 }} disabled={isRunning}
                 InputProps={{ endAdornment: <HelpTip title={'Peak of the sinusoidal phase current = RMS·√2. Editing this recomputes the RMS — the solver always receives RMS.'} /> }}/>
               <TextField label={nSets === 2 ? tx('iPhaseRmsPerSetA')
-                  : starDelta === 'delta' ? 'I line RMS (Arms) — winding ÷√3' : 'I phase RMS (Arms)'} type="number" size="small" fullWidth
+                  : tx(starDelta === 'delta' ? 'page.iLineRms' : 'page.iRms')} type="number" size="small" fullWidth
                 value={Number(perSetFromTotal(current, nSets).toFixed(2))}
                 onChange={e => setCurrent(totalFromPerSet(+e.target.value, nSets))}
                 inputProps={{ step: 5, min: 0, max: 500 }} disabled={isRunning}
@@ -2415,7 +2384,7 @@ const SimulationPanel: React.FC<{ active?: boolean }> = ({ active = false }) => 
                   : 'reference only — the run uses the waveform above'}
               </Typography>
             )}
-            <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+            <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1, rowGap: 2 }}>
             {/* Frequency ↔ Speed are mutually locked:
                   f_elec [Hz]  =  rpm × pole_pairs / 60
                   rpm          =  f_elec × 60 / pole_pairs
@@ -2429,18 +2398,6 @@ const SimulationPanel: React.FC<{ active?: boolean }> = ({ active = false }) => 
               }}
               inputProps={{ step: 100, min: 0 }} disabled={isRunning}
               InputProps={{ endAdornment: <HelpTip title={`electrical f = ${Number(frequency.toFixed(1))} Hz`} /> }}/>
-            {/* Frequency is DERIVED from rpm (f = rpm × pole_pairs / 60) — read-only,
-                single source is the speed above.  Editing rpm recomputes it. */}
-            <TextField label={tx('frequencyHzDerived')} type="number" size="small" fullWidth
-              value={Number(frequency.toFixed(2))}
-              disabled
-              InputProps={{ endAdornment: <HelpTip title={`f = rpm × ${polePairs} / 60 — derived from speed`} /> }}/>
-            {/* The "Rotor Angle (°)" initial-position field was removed —
-                in the auto-run architecture the Field Animation sweeps the
-                whole 25.71° electrical period itself, so picking a single
-                starting angle adds nothing.  Only the current-vector
-                load-angle γ is user-facing now. */}
-
             {/* Current-vector angle (γ) — the only operating-point control
                 left.  Convention:  I_total points at (90° + γ) electrical
                 relative to the rotor d-axis.  γ = 0 keeps I purely on the
@@ -2448,7 +2405,7 @@ const SimulationPanel: React.FC<{ active?: boolean }> = ({ active = false }) => 
                 weakening at high speed; γ > 0 retards (used to flatten
                 cogging-torque ripple in some control schemes). */}
             <TextField
-              label={tx('currentVectorOffsetFromQAxis')}
+              label={tx('page.gamma')}
               type="number" size="small" fullWidth
               value={phaseOffset}
               onChange={e => setPhaseOffset(+e.target.value)}
@@ -2609,7 +2566,7 @@ const SimulationPanel: React.FC<{ active?: boolean }> = ({ active = false }) => 
                 letterSpacing: '0.06em' }}>{tx('battery')}</Typography>
               <Typography sx={{ fontSize: 11, fontWeight: 700,
                 color: battery ? '#f59e0b' : 'var(--text-4)' }}>
-                {batteryChipLabel(battery)}
+                {battery ? batteryChipLabel(battery) : tx('page.noBattery')}
               </Typography>
               {/* no machine tag on the chip (user 2026-09-09) — the tooltip
                   says where the pack is saved */}
@@ -2633,16 +2590,14 @@ const SimulationPanel: React.FC<{ active?: boolean }> = ({ active = false }) => 
           </Box>
         </Box>
 
+        {/* ── Settings: everything a preset or the machine decides, folded; every row shows the value in force ── */}
         <Box>
-          <Box>
-            <Box>
-          <Typography sx={{ fontSize: '0.65rem', fontWeight: 700, color: 'var(--text-4)',
-            letterSpacing: '0.1em', textTransform: 'uppercase', mb: 1 }}>
-            {tx('windingConnection')}
-          </Typography>
-          <Typography sx={{ fontSize: 10, color: 'var(--line)', mb: 1.2 }}>
-            {nCoilsPerPhase} coils/phase · {nWiresPerSlot} wires/slot
-          </Typography>
+          <Typography sx={{ fontSize: 12, fontWeight: 700, color: 'var(--text-2)', mb: 0.75 }}>{tx('page.settings')}</Typography>
+          <Box sx={{ border: '1px solid var(--line-soft)', borderRadius: 1.5, overflow: 'hidden' }}>
+            <FoldRow id="winding" label={tx('page.winding')}
+              value={`${connection || '—'} · ${tx(starDelta === 'delta' ? 'page.delta' : 'page.star')} · ${tx('page.phases', { n: Number(windCfg?.phases ?? 3) })}`}
+              alert={windErr ? tx('page.windingRefused', { why: windErr }) : windStoredErr || null}>
+              <Typography sx={{ fontSize: 12, color: 'var(--text-2)' }}>{tx('page.windingParts', { coils: nCoilsPerPhase, wires: nWiresPerSlot, slots: windCfg?.num_slots ?? '—' })}</Typography>
               <Box>
           {/* Connection buttons */}
           <Box sx={{ display: 'flex', gap: 0.75, mb: 1.5, flexWrap: 'wrap' }}>
@@ -2760,32 +2715,6 @@ const SimulationPanel: React.FC<{ active?: boolean }> = ({ active = false }) => 
             </Typography>
           )}
 
-          {/* The stored connection is not possible on this slot count — the
-              server's reason, one line.  Nothing was changed for the user. */}
-          {windStoredErr && !windErr && (
-            <Typography sx={{ fontSize: 10.5, color: '#f87171', mt: -0.75, mb: 1 }}>
-              ⚠ {windStoredErr}
-            </Typography>
-          )}
-
-          {/* The backend refused the change — one line, the reason it gave. */}
-          {windErr && (
-            <Typography sx={{ fontSize: 10.5, color: '#f87171', mt: -0.75, mb: 1 }}>
-              ⚠ winding not changed — {windErr}
-            </Typography>
-          )}
-
-          {/* ── Coil layout — currents (phase + sign) per slot ── */}
-          <Typography sx={{ fontSize: '0.65rem', fontWeight: 700, color: 'var(--text-4)',
-            letterSpacing: '0.1em', textTransform: 'uppercase', mb: 1 }}>
-            {tx('coilLayoutCurrentsPerSlot')}
-          </Typography>
-
-          {/* single-layer winding (this machine has no double-layer variant) */}
-          <Typography sx={{ fontSize: 10, color: 'var(--text-3)', mb: 1 }}>
-            Single-layer winding · {windCfg?.num_slots ?? 24} slots
-          </Typography>
-
           {/* phase map: one cell per slot (A=red B=green C=blue, +full −faded) */}
           <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: '2px', mb: 1 }}>
             {(windCfg?.layout_slots || []).map(([ph, d]: [string, number], i: number) => (
@@ -2803,8 +2732,10 @@ const SimulationPanel: React.FC<{ active?: boolean }> = ({ active = false }) => 
           </Box>
 
               </Box>
-            </Box>
-            <Box>
+            </FoldRow>
+            <FoldRow id="current" label={tx('page.currentShape')}
+              value={tx(drive === 'bldc_current' ? 'page.shapeBlock' : drive === 'custom_current' ? 'page.shapeCustom' : drive === 'current'
+                ? (targetKind !== 'off' ? 'page.shapeTarget' : 'page.shapeSine') : 'page.shapeVoltage')}>
             <Box sx={{ display: 'flex', gap: 0.5 }}>
               {/* The ideal sinusoidal VOLTAGE drive is HIDDEN from the menu,
                   not deleted (user request) — everything behind it stays.  A
@@ -2855,11 +2786,11 @@ const SimulationPanel: React.FC<{ active?: boolean }> = ({ active = false }) => 
                 </Button>
               ))}
             </Box>
-            </Box>
-            <Box>
+            </FoldRow>
+            <FoldRow id="mesh" label={tx('page.mesh')} value={<PresetName steps={steps} demag={demag} />}>
               <MeshPresetSelect dense readOnly />
-            </Box>
-            <Box>
+            </FoldRow>
+            <FoldRow id="steps" label={tx('page.stepsAndGap')} value={stepsGapText(steps, storedGapLayers())}>
           <FormControl size="small" fullWidth sx={{ mb: 1.25 }} disabled={simBusy}>
             <InputLabel id="steps-pp-label">{tx('stepsPerElectricalPeriod')}</InputLabel>
             <Select
@@ -2920,8 +2851,8 @@ const SimulationPanel: React.FC<{ active?: boolean }> = ({ active = false }) => 
               </span>
             </Typography>
           )}
-            </Box>
-            <Box>
+            </FoldRow>
+            <FoldRow id="demag" label={tx('page.demag')} value={tx(demag ? 'page.on' : 'page.off')}>
           {/* Per-element irreversible demagnetisation (commercial-FEM-style).  A pre-pass
               sweeps the period at full Br, finds the worst demag field at every
               magnet element, and de-rates Br on the recoil line → the torque /
@@ -2942,8 +2873,8 @@ const SimulationPanel: React.FC<{ active?: boolean }> = ({ active = false }) => 
               }
             />
           </Tooltip>
-            </Box>
-            <Box>
+            </FoldRow>
+            <FoldRow id="coupled" label={tx('page.coupled')} value={tx(coupled ? 'page.on' : 'page.off')}>
               <Box>
           {/* ── The EM<->thermal orchestrator, on or off ────────────────────
               User 2026-09-08: "don't mix everything together, we need an
@@ -3067,8 +2998,8 @@ const SimulationPanel: React.FC<{ active?: boolean }> = ({ active = false }) => 
             </FormControl>
           )}
               </Box>
-            </Box>
-            <Box>
+            </FoldRow>
+            <FoldRow id="endwinding" label={tx('page.endWinding')} value={endWindingTyped ? tx('page.typed', { k: endWinding }) : tx('page.coilRule')}>
             <TextField
               label={`End-winding factor k_end — ${endWindingSourceLabel(endWindingTyped)}`}
               type="number" size="small" fullWidth
@@ -3141,7 +3072,7 @@ const SimulationPanel: React.FC<{ active?: boolean }> = ({ active = false }) => 
               disabled={isRunning}
             />
 
-            </Box>
+            </FoldRow>
           </Box>
         </Box>
 

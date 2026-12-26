@@ -33,9 +33,13 @@ import { useTranslation } from 'react-i18next';
 import { nsT } from '../../i18n/nsT';
 import SolveGate from '../common/SolveGate';
 import { SIM_BLOCK_SX } from './simLayout';
+import { LossBars, ResultGroups } from './ResultGroups';
+import { stepsGapText } from './PresetSwitch';
+import { rippleNotFinal, runPreset, runTime } from '../../lib/simPage';
 
 // UI strings: locales/<lng>/results.json (docs/I18N.md).
 const tx = nsT('results');
+const txs = nsT('simulation');
 
 /** Bench-probe result riding in the summary (backend measures it once per
  *  machine during the run) — small-signal Ld/Lq at the I≈0 iron state, the
@@ -405,6 +409,8 @@ export interface TransientSummary {
   // The backend's independent verdict on a RESTORED run (its own fingerprint of
   // the machine it solved vs the machine loaded now).  Either witness is enough.
   _geoStaleBackend?:     boolean;
+  /** the server's reason when the machine is the same but the result is an older kind */
+  _staleNote?:           string;
   /** rms TERMINAL phase current the run SOLVED — present only where the
    *  current was the answer (imposed voltage / PWM / imposed waveform), absent
    *  on a current-drive run where the request already states it. */
@@ -482,6 +488,13 @@ interface Props {
    *  (live geometry, materials, operating point), nothing is fetched, written or offered: no Compare, Recompute or
    *  Refine ripple. */
   readOnly?: boolean;
+  /** the Electromagnetic page: result head, eight figures and groups in the grid area `sum`, the loss bars in `loss` */
+  page?: boolean;
+  /** the head hands out the place of the history buttons (they belong to the charts' state) */
+  historyRef?: (el: HTMLElement | null) => void;
+  lossRef?: (el: HTMLElement | null) => void;
+  /** on the page: the figures belong to another machine; they are dimmed, History stays usable */
+  off?: boolean;
 }
 
 /** Short label of a run's torque method (its own stored label). */
@@ -548,8 +561,8 @@ const Cell: React.FC<{
   return tooltip ? <Tooltip title={tooltip} placement="top">{cell}</Tooltip> : cell;
 };
 
-const SummaryTable: React.FC<Props> = ({ summary, loading, fromSweep, liveOp, readOnly = false }) => {
-  useTranslation('results'); // re-render on language change; lazy-loads the namespace
+const SummaryTable: React.FC<Props> = ({ summary, loading, fromSweep, liveOp, readOnly = false, page = false, historyRef, lossRef, off = false }) => {
+  const { i18n } = useTranslation(['results', 'simulation']); // re-render on language change; lazy-loads the namespace
   // Hook FIRST — the empty-state early-return below must not sit between the
   // component entry and a hook call.
   const geometry = useMotorStore(s => s.geometry);
@@ -662,6 +675,15 @@ const SummaryTable: React.FC<Props> = ({ summary, loading, fromSweep, liveOp, re
     try { localStorage.setItem('sim.apply3d', v ? '1' : '0'); } catch { /* quota */ }
   };
 
+  if (!summary && page) {
+    return (
+      <Box data-testid="sim-result" sx={{ gridArea: 'sum', display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+        <Typography component="h2" sx={{ fontSize: 16, fontWeight: 700, color: 'var(--text-0)' }}>{txs('page.result')}</Typography>
+        <Box ref={historyRef} sx={{ ml: 'auto', display: 'flex' }} />
+        <AddToCompareButton />
+      </Box>
+    );
+  }
   if (!summary) {
     // Keep the header (and the disabled "+ Compare") in place even with nothing to
     // show: the button vanishing entirely before the first run made it impossible
@@ -680,7 +702,7 @@ const SummaryTable: React.FC<Props> = ({ summary, loading, fromSweep, liveOp, re
         <Typography sx={{ fontSize: 11, color: 'var(--text-3)' }}>
           {readOnly ? 'No summary is stored for this run.' : loading
             ? 'Computing transient FEM — summary will appear when the run completes…'
-            : 'No transient data yet — press “Run Simulation” in the left panel.'}
+            : 'No transient data yet — press Run in the left panel.'}
         </Typography>
       </Paper>
     );
@@ -1100,7 +1122,7 @@ const SummaryTable: React.FC<Props> = ({ summary, loading, fromSweep, liveOp, re
               + `${Number.isFinite(liveI as number) ? `I = ${fmt(liveI as number, 2)} A` : ''}`
               + `${dG > 0.05 && Number.isFinite(liveG as number) ? `, γ = ${fmt(liveG as number, 0)}°` : ''}`
               + `${dN > 0.5 && Number.isFinite(liveN as number) ? `, ${fmt(liveN as number, 0)} rpm` : ''}. `)
-          + 'Run Simulation to recompute at the current point.'} placement="top">
+          + 'Press Run to compute at the current point.'} placement="top">
           <span style={{ marginLeft: 6, cursor: 'help' }}>
             ⚠{matStale ? ' materials changed' : ''}
           </span>
@@ -1371,6 +1393,42 @@ const SummaryTable: React.FC<Props> = ({ summary, loading, fromSweep, liveOp, re
       );
     })()}
   </>);
+  if (page) {
+    const preset = runPreset(s.n_steps_per_period, s.gap_layers_effective);
+    const open = rippleNotFinal(s.n_steps_per_period);
+    const k3dBasis = apply3d && k3d != null ? ktBasis : null;
+    return (
+      <>
+        <Box data-testid="sim-result" sx={{ gridArea: 'sum', display: 'flex', flexDirection: 'column', gap: 1.25, minWidth: 0,
+          ...(off ? { '& > *:not([data-keep]), & > [data-keep] > *:not([data-keep])': { opacity: 0.35, pointerEvents: 'none' } } : {}) }}>
+          <Box data-keep sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+            <Typography component="h2" sx={{ fontSize: 16, fontWeight: 700, color: 'var(--text-0)' }}>{txs('page.result')}</Typography>
+            {s.n_steps_per_period != null && (
+              <Tooltip title={txs('page.presetTip')}>
+                <Chip size="small" data-testid="sim-result-preset" sx={{ fontSize: 12, fontWeight: 600 }}
+                  label={`${preset ? `${txs(`page.preset.${preset}`)} · ` : ''}${stepsGapText(s.n_steps_per_period, s.gap_layers_effective)}`} />
+              </Tooltip>
+            )}
+            {s._runAt && <Typography sx={{ fontSize: 12, color: 'var(--text-3)' }}>{runTime(s._runAt, i18n.language, (time) => txs('page.today', { time }))}</Typography>}
+            {open && (
+              <Tooltip title={txs('page.rippleNotFinalTip', { n: s.n_steps_per_period })}>
+                <Chip size="small" color="warning" variant="outlined" data-testid="sim-ripple-open" label={txs('page.rippleNotFinal')} sx={{ fontSize: 12, fontWeight: 600 }} />
+              </Tooltip>
+            )}
+            {k3d != null && threeD}{meshNotes}{rippleMarks}{warnings}
+            <Box data-keep ref={historyRef} sx={{ ml: 'auto', display: 'flex' }} />
+            <AddToCompareButton />
+          </Box>
+          {coupledRows}
+          <Box sx={{ opacity: stale ? 0.55 : 1 }}>
+            <ResultGroups summary={s} rf={rf} k3dBasis={k3dBasis} mech={mechView} rippleOpen={open} extras={{ winding: rToggle, constants: <>{method}{kvNote}</> }} />
+          </Box>
+          {charging}
+        </Box>
+        <LossBars summary={s} rf={rf} k3dBasis={k3dBasis} mech={mechView} dim={stale} off={off} plotRef={lossRef} />
+      </>
+    );
+  }
 
   return (
     <Paper sx={{ ...SIM_BLOCK_SX, bgcolor: 'var(--panel-2)', border: '1px solid var(--line-soft)', p: 2,

@@ -476,9 +476,11 @@ t('ONE panel: the old card of small cells is gone from SummaryTable, the chargin
   assert.match(st, /mech=\{mechView\}/);
   // (the three coupled-run status lines above the panel are their own thing; nothing BELOW it but charging)
   const cells = [...st.matchAll(/<Cell /g)].map((m) => m.index);
-  const [rows, charging] = ['const coupledRows = ', 'const charging = '].map((s) => st.indexOf(s)), end = st.indexOf('</>);', charging);
+  const [rows, charging, end] = ['const coupledRows = ', 'const charging = ', 'if (page) {'].map((s) => st.indexOf(s));
   assert.ok(rows > 0 && rows < charging && charging < end);
   assert.ok(cells.length > 0 && cells.every((i) => i > rows && i < end), 'a Cell outside the coupled-run lines and the charging card');
+  // both layouts show the same pieces: the stored view one under the other, the page around its eight figures
+  for (const piece of ['coupledRows', 'charging']) assert.equal(st.match(new RegExp(`\\{${piece}\\}`, 'g')).length, 2, piece);
   // and the panel renders the mass row through the same tile component
   assert.match(read('components/simulation/EmResultTiles.tsx'), /width=\{t\.width\}/);
 });

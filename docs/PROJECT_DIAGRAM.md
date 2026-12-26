@@ -7,8 +7,8 @@ It is an ordinary project document named `<name>.diagram.json`. There is no sepa
 marking, editions and the archive are those of the Documents tab. The tab shows a diagram button beside such a file. A link that
 stays valid over editions: `/projects/<id>/documents?item=<name>.diagram.json`.
 
-A person who may change the project's documents can edit it: move blocks, draw wires from point to point, change texts, add and delete.
-Saving uploads a new edition with `replaces`, so the previous one stays in the document's history.
+From the Documents tab a diagram is opened for reading only; a new upload with `replaces` is a new edition. The view itself can edit (move
+blocks, draw wires, change texts, add and delete) for a page that gives it `canEdit` and `save`.
 
 `ProjectDiagramView` fills the box it stands in, so it can also be a part of a page; `ProjectDiagramDialog` is the same view full screen.
 

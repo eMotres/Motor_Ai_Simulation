@@ -295,13 +295,8 @@ export default function ProjectDocuments({ projectId, language, t, onCoverChange
         </TableBody>
       </Table>
     </Paper>
-    {diagram && <Suspense fallback={null}><ProjectDiagramDialog key={`${projectId}:${diagram.name}`} name={diagram.name} t={t} canEdit={canEdit && !diagram.archived && !diagram.superseded}
-      load={() => readProjectJsonDocument(projectId, diagram, MAX_DIAGRAM_BYTES)} onClose={() => setDiagram(null)}
-      save={async (next) => {
-        const file = new File([JSON.stringify(next, null, 1)], diagram.name, { type: 'application/json' });
-        setDiagram(await developmentApi.uploadDocument(projectId, file, { folder: diagram.folder, revision: diagram.revision, replaces: diagram.id }));
-        await load();
-      }} /></Suspense>}
+    {diagram && <Suspense fallback={null}><ProjectDiagramDialog key={`${projectId}:${diagram.name}`} name={diagram.name} t={t} canEdit={false}
+      load={() => readProjectJsonDocument(projectId, diagram, MAX_DIAGRAM_BYTES)} onClose={() => setDiagram(null)} /></Suspense>}
     <Dialog open={!!confirmArchive} onClose={() => setConfirmArchive(null)} maxWidth="xs" fullWidth>
       <DialogTitle>{t('documents.archiveConfirmTitle')}</DialogTitle>
       <DialogContent><Typography sx={{ fontSize: 13 }}>{confirmArchive && t('documents.archiveConfirm', { name: confirmArchive.name })}</Typography></DialogContent>

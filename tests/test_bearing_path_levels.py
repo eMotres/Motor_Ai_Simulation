@@ -264,6 +264,37 @@ def test_where_the_holders_heat_the_rotor_the_low_level_is_not_called_safe():
     assert "not the safe side" in s["path"]
 
 
+@pytest.mark.parametrize("level", [None, "low"])
+def test_the_gap_of_the_cycle_network_is_not_read_off_two_equal_means(level):
+    """0.36 W over 0.6 K is not a gap of 0.6 W/K.  Without a level: as it was."""
+    from motor_ai_sim import thermal_duty_cycle as dc
+
+    def net(gap_w, t_rotor):
+        means = {"winding": 105.0, "stator": 100.0, "rotor": t_rotor, "magnet": t_rotor}
+        node = {"mode": "solved", "shaft_to_bearings_W": 1.0,
+                "delta": {"G_rotor_air_W_per_K": 0.02, "P_to_rotor_W": 0.1,
+                          "P_to_stator_W": 0.0, "P_to_air_W": 0.1},
+                **({"level": level} if level else {})}
+        return dc.network_from_steady(
+            {"components": {n: {"avg": t, "max": t} for n, t in means.items()},
+             "cooling": {"bearing_node": node,
+                         "gap": {"k_eff": 0.03, "delta_mm": 0.3, "r_mean_mm": 30.0},
+                         "heat_budget": {"losses_W": 20.0, "housing_W": 18.0, "gap_W": gap_w,
+                                         "bearings_W": 1.0, "coil_W": 15.0}},
+             "P_cu_exact_W": 15.0, "P_mag_eddy_W": 1.0, "ambient_temp": T_AMB},
+            geometry={"motor_length": 12.0, "air_gap": 0.3, "rotor_outer_radius": 29.85,
+                      "stator_inner_radius": 30.15, "magnet_height": 7.0}).links["r_s"]
+    closed = 0.03 * math.pi * 0.06 * 0.012 / 0.3e-3                     # conduction alone
+    near = net(-0.36, 99.4)
+    if level is None:
+        assert near["kind"] == "calibrated" and near["G_W_per_K"] == pytest.approx(0.6)
+    else:
+        assert near["kind"] == "physical" and "times off" in near["why_not_calibrated"]
+        assert closed < near["G_W_per_K"] < 1.2 * closed
+    far = net(2.7, 115.0)                                               # a fit that means something
+    assert far["kind"] == "calibrated" and far["G_W_per_K"] == pytest.approx(0.18)
+
+
 # ---------------------------------------------------------------------------
 # The route
 # ---------------------------------------------------------------------------

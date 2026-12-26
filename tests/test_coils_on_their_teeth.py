@@ -136,6 +136,35 @@ def test_a_d_axis_of_a_machine_that_did_not_move_is_left_alone(n, poles, axis):
 
 # ── keys of stored results ───────────────────────────────────────────────────────────────────────────────────────────
 
+@pytest.mark.parametrize("n,poles", [(12, 14), (24, 28), (24, 20), (48, 56)])
+def test_the_still_picture_keeps_its_operating_point(monkeypatch, n, poles):
+    """The static field picture places gamma with one constant, written for the old slot numbers.  The wave of the ampere-turns round the gap
+    has to stand where it stood: counted from the places of the slots, not from their numbers."""
+    from motor_ai_sim import cadquery_geometry
+    from motor_ai_sim.simulation import fem_solver_2d as F
+    geo = dict(GEO_24, num_seg=n // 6, num_slots=n, num_poles=poles, num_poles_per_segment=poles * 6 // n)
+    seen = {}
+
+    class NoDrawing:
+        def get_2d_polygons(self, **_kw):
+            return {}
+
+    monkeypatch.setattr(cadquery_geometry, "CadQueryMotor", NoDrawing)
+    monkeypatch.setattr(G, "params_from_config", lambda: F._params_from_geo_dict(geo))
+    monkeypatch.setattr(F, "build_materials", lambda currents, layout, *_a, **_kw: seen.update(currents=currents, layout=layout) or {})
+    F._field2d_static_inputs(rotor_angle_deg=1.3, gamma_deg=20.0, I_phase_rms=10.0)
+    p, pitch = poles // 2, 2.0 * math.pi / n
+
+    def wave(currents, first):                      # the working wave of slots whose number 0 begins `first` slots past +x
+        return sum(d * currents[phase] * np.exp(-1j * p * (j + 0.5 + first) * pitch) for j, (phase, d) in enumerate(seen["layout"]))
+
+    was = math.radians(1.3 * p + 20.0 + F.DAXIS_SHIFT_DEG)
+    before = wave({"A": math.cos(was), "B": math.cos(was - 2 * math.pi / 3), "C": math.cos(was + 2 * math.pi / 3)}, 0)
+    after = wave(seen["currents"], 1 if G.slots_renumbered(n) else 0)
+    assert abs(after) > 0.0
+    assert G._far(math.degrees(np.angle(after)), math.degrees(np.angle(before))) < 1e-6
+
+
 def test_results_of_the_other_placement_never_answer(monkeypatch):
     from motor_ai_sim import config as cfgmod
     from motor_ai_sim.routes import simulation as S

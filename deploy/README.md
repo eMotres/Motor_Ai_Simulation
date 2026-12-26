@@ -349,8 +349,10 @@ touch it — that is the whole reason the named volume went away. The seed
 one-shot is **not** re-run on an update; it is only for a fresh tree or a
 deliberate re-import.
 
-If `requirements.txt` changed, the build reinstalls the whole native stack
-(gmsh + OCP + MKL, ~5 min and ~1.5 GB). Nothing else about an update is slow.
+If `requirements.txt` or `constraints.txt` changed, or the Python base image is
+a newer one, the build reinstalls the whole native stack (gmsh + OCP + MKL,
+~5 min and ~1.5 GB) in exactly the versions of `constraints.txt`. Nothing else
+about an update is slow.
 
 ## Rollback
 
@@ -434,7 +436,8 @@ Containers are the recommendation — the native dependency set is exactly what
 you do not want to reproduce by hand on a rebuild, and the image pins it. Use
 [`systemd/motres-api.service`](systemd/motres-api.service) when you need
 pinning finer than compose's `cpuset`, or on a host where Docker is unwanted.
-It expects a venv at `/opt/motres/venv` built from the same `requirements.txt`.
+It expects a venv at `/opt/motres/venv` built the same way:
+`pip install -r requirements.txt -c constraints.txt`.
 
 `Restart=always` covers a crash. `WatchdogSec=300` covers the **hang** — process
 alive, port open, nothing ever answering — which is the case

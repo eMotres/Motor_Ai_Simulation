@@ -54,6 +54,8 @@ import AgentPendingPanel from './AgentPendingPanel';
   import { useContractVisible } from '../../../components/contract/contractModel';
   import CertificationTabLabel from '../../../components/certification/CertificationTabLabel';   // section "Certification" (owner 2026-12-05); lazy like the Contract one
   import { useCertificationVisible } from '../../../components/certification/certificationModel';
+  import { useStrengthVisible } from '../../structural/useStrengthVisible';
+  import { hasSimulationUI, tabVisible } from '../../../lib/accessUi';
   import { mayLeave } from '../../../lib/unsavedPage';
   import { lazy as lazyContract, Suspense as ContractSuspense } from 'react';
   import { watchChunkImport as watchContractChunk } from '../../../lib/chunkReload';
@@ -97,8 +99,9 @@ import { hasMotorsTab } from '../projectTabs';
 const ProjectModel3D = lazyModel3d(watchModel3dChunk(() => import('../../../components/model3d/ProjectModel3D')));   // tab "3D model" (owner 2026-11-22): the viewer loads when the tab opens
 const ProjectCertification = lazyContract(watchContractChunk(() => import('../../../components/certification/ProjectCertification')));   // loads when the tab opens
 const ProjectContract = lazyContract(watchContractChunk(() => import('../../../components/contract/ProjectContract')));   // section "Contract" (owner 2026-11-22): loads when the tab opens
+const StrengthRuns = lazyModel3d(watchModel3dChunk(() => import('../../structural/StrengthRuns')));   // tab "Strength" (owner 2026-12-26)
 const ProjectSchemas = lazyModel3d(watchModel3dChunk(() => import('./ProjectSchemas')));   // tab "Schemas" (owner 2026-12-26): the diagram canvas loads when the tab opens
-type ViewTab = 'specification' | 'schemas' | 'motors' | 'messages' | 'documents' | 'production' | 'quote' | 'cost' | 'model3d' | 'contract' | 'certification';
+type ViewTab = 'specification' | 'schemas' | 'motors' | 'strength' | 'messages' | 'documents' | 'production' | 'quote' | 'cost' | 'model3d' | 'contract' | 'certification';
 const DEFAULT_DRAFT: SpecDraft = { schema_version: 2, fields: {}, mission_profile: [], production: {} };
 /** The ONE progress number everywhere (owner 2026-11-06): the required fields ANSWERED of all required.  A field marked "Answer later" is not
  *  answered; `filled_required` of the API counts it, so it is only the fallback of an answer that has no `answered`. */
@@ -118,7 +121,7 @@ export default function DevelopmentPage() {
   // makes that wait happen when the page opens, not in the middle of a click on the Supply step after a reload)
   const { t: tr, i18n } = useTranslation(['development', 'controller', 'controllerProject']);
   const ct = (key: string, args?: Record<string, unknown>) => tr(key, { ns: 'controllerProject', ...args });
-  const { user, isAdmin, role } = useAuth();
+  const { user, isAdmin, role, enforced, canSolve } = useAuth();
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [selected, setSelected] = useState<ProjectSummary | null>(null);
   const [schema, setSchema] = useState<DevelopmentSchema | null>(null);
@@ -128,6 +131,8 @@ export default function DevelopmentPage() {
   const [view, setView] = useState<ViewTab>('specification');
   const contractVisible = useContractVisible(selected?.id);   // the server decides (staff, owner, members who see prices); null = not known yet
   useEffect(() => { if (view === 'contract' && contractVisible === false) setView('specification'); }, [view, contractVisible]);
+  const strengthVisible = useStrengthVisible(selected?.id, isAdmin || role === 'engineer');
+  useEffect(() => { if (view === 'strength' && strengthVisible === false) setView('specification'); }, [view, strengthVisible]);
   const certificationVisible = useCertificationVisible(selected?.id);   // the server decides (members, staff; never a factory account); null = not known yet
   useEffect(() => { if (view === 'certification' && certificationVisible === false) setView('specification'); }, [view, certificationVisible]);   // a remembered Contract view the caller may not open
   const [viewMode, setViewMode] = useViewMode(VIEW_MODE_KEYS.development, 'cards');
@@ -882,6 +887,7 @@ export default function DevelopmentPage() {
         { id: 'specification', label: tr('tabs.specification') },
         { id: 'schemas' as const, label: tr('tabs.schemas') },   // the interactive diagrams of the project (owner 2026-12-26)
         ...(motorsTab ? [{ id: 'motors' as const, label: isController ? ct('tabs.controllerSim') : tr('tabs.motors') }] : []),   // owner 2026-11-23: "Controller sim"
+        ...(strengthVisible ? [{ id: 'strength' as const, label: tr('tabs.strength') }] : []),   // the strength runs of the project (owner 2026-12-26)
         { id: 'messages', label: projectUnread(selected) > 0 ? <Tooltip title={tr('unread.tip', { count: projectUnread(selected) })}><span>{tr('tabs.messages')} <Chip size="small" color="primary" label={unreadLabel(projectUnread(selected))} sx={{ height: 16, fontSize: 10, ml: 0.5 }} /></span></Tooltip> : tr('tabs.messages') },
         { id: 'documents' as const, label: tr('tabs.documents') },
         { id: 'model3d' as const, label: <ProjectModel3DTabLabel /> },   // the SAME viewer as Configure (owner 2026-11-22)
@@ -960,6 +966,7 @@ export default function DevelopmentPage() {
       </Box>; })()}
     </Box>}
     {view === 'messages' && <Box><Stack spacing={0.8} sx={{ mb: 1 }}>{messages.map((m, i) => <Box key={`${m.created_at}-${i}`}>{i === firstUnreadIndex(messages, shownUnread) && <Divider sx={{ mb: 0.8, fontSize: 10.5 }}><Chip size="small" color="primary" label={tr('unread.new')} sx={{ height: 16, fontSize: 10 }} /></Divider>}<Paper sx={{ p: 1, bgcolor: m.staff_only ? 'var(--internal-tint, rgba(255, 193, 7, 0.12))' : 'var(--panel-2)', ...(m.staff_only ? { borderLeft: '3px solid', borderLeftColor: 'warning.main' } : {}), ...(m.id && shownUnread.has(m.id) ? { borderLeft: '3px solid', borderLeftColor: 'primary.main' } : {}) }}><Typography sx={{ fontSize: 10, color: 'var(--text-3)' }}>{m.author_display_name || tr('projectMember')} · {m.created_at}</Typography><Typography sx={{ fontSize: 12, whiteSpace: 'pre-wrap', color: 'var(--text-1)' }}>{m.text}</Typography>{m.field_ref && <Chip size="small" label={m.field_ref} />}{m.staff_only && <Tooltip title={tr('internalMessageTip')}><Chip size="small" color="warning" label={tr('internalMessage')} sx={{ ml: 0.5 }} /></Tooltip>}{m.price_restricted && <Tooltip title={tr('priceRestrictedTip')}><Chip size="small" label={tr('priceRestricted')} sx={{ ml: 0.5 }} /></Tooltip>}</Paper></Box>)}</Stack>{selected.thread_moved ? <Alert severity="info" sx={{ fontSize: 12 }}>{tr('threadMoved')}{selected.thread_moved.url && <> <a href={selected.thread_moved.url} target="_blank" rel="noopener noreferrer">{selected.thread_moved.url}</a></>}</Alert> : <><Box sx={{ display: 'flex', gap: 1 }}><TextField size="small" fullWidth multiline maxRows={4} value={message} onChange={(e) => setMessage(e.target.value)} placeholder={tr('writeMessage')} /><Select size="small" displayEmpty value={messageFieldRef} onChange={(e) => setMessageFieldRef(e.target.value)}><MenuItem value="">{tr('noFieldReference')}</MenuItem>{sections.flatMap((section) => (section.fields ?? []).map((f) => <MenuItem key={`${section.id}:${f.id}`} value={`${section.id}:${f.id}`}>{label(f.short_label ?? f.label)}</MenuItem>))}</Select><Tooltip title={audienceBlocked ? tr(audienceBlocked) : ''}><span><Button disabled={busy || !message.trim() || audienceBlocked !== null} onClick={() => void postMessage()}>{tr('send')}</Button></span></Tooltip></Box>{canPostInternal && <Box sx={{ mt: 0.5 }}><MessageAudience value={audience} fixed={null} onChange={(value) => setAudienceState({ project: selected.id, identity: user?.email ?? '', value })} t={tr} /></Box>}{canSetPrices && <Tooltip title={tr('priceRestrictedTip')}><FormControlLabel sx={{ ml: 0 }} control={<Switch size="small" checked={messageRestricted} onChange={(e) => setMessageRestricted(e.target.checked)} />} label={<Typography sx={{ fontSize: 12 }}>{tr('priceRestricted')}</Typography>} /></Tooltip>}<Typography sx={{ mt: 0.5, fontSize: 10.5, color: 'var(--text-4)' }}>{tr('noEmail')}</Typography></>}</Box>}
+    {view === 'strength' && strengthVisible && <Model3DSuspense fallback={<CircularProgress size={18} />}><StrengthRuns projectId={selected.id} simulations={tabVisible('mechanical', { signedIn: true, fullUI: hasSimulationUI(enforced, isAdmin, role), isAdmin, canSolve })} /></Model3DSuspense>}
     {view === 'schemas' && <Model3DSuspense fallback={<CircularProgress size={18} />}><ProjectSchemas key={selected.id} projectId={selected.id} projectTitle={selected.title} language={i18n.language} takeLinkItem={() => { const id = linkSchema.current; linkSchema.current = ''; return id; }} t={tr} /></Model3DSuspense>}
     {view === 'documents' && <ProjectDocuments projectId={selected.id} language={i18n.language} t={tr} takeLinkItem={(id) => { const l = linkItem.current; if (l?.id !== id) return undefined; linkItem.current = null; return l.item; }} onCoverChange={(version) => { setSelected((cur) => (cur && cur.id === selected.id ? { ...cur, cover_version: version } : cur)); }} />}
     {view === 'model3d' && <Model3DSuspense fallback={<CircularProgress size={18} />}><ProjectModel3D projectId={selected.id} controller={isController} motors={[...motors.filter((m) => m.kind !== 'history' && m.recommended), ...motors.filter((m) => m.kind !== 'history' && !m.recommended)]} language={i18n.language} /></Model3DSuspense>}

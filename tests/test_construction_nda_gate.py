@@ -311,3 +311,24 @@ def test_the_cad_exports_need_a_signed_in_account_but_no_nda(gate, path, monkeyp
     if path != "/api/freecad/export":                                  # the bundle builds solids: not run here (CPU)
         r = client.get(path, headers=gate["plain"])                    # signed in, no NDA
         assert r.status_code == 200, r.text[:200]
+
+
+def test_the_lead_edits_of_a_configuration_are_shown_with_the_gate_only(gate, monkeypatch):
+    """The coil of a configuration, the coil of the loaded machine (``/api/config``) and a stored result: bend, overhang and k_end stay."""
+    from motor_ai_sim import coil_build as CB, construction_privacy as CP
+    path = f"/api/family/config/{DIE}/{PUB}/coil"
+    monkeypatch.setattr(CB, "context_with_source", lambda: ({"die": DIE, "config": PUB}, "scope"))
+    lead = ("coil_lead_total", "coil_lead_total_mm", "mean_turn_length_mm")
+    for blocks, edited in (({}, False), ({"coil_lead_ext": 21.125, "coil_lead_len": 13.0}, True)):
+        monkeypatch.setattr(CB, "_config_blocks", lambda die, cfg: {"cad_overrides": blocks, "coil_overrides": {}})
+        monkeypatch.setattr(CB, "machine_scope", lambda *a, **k: __import__("contextlib").nullcontext())
+        for who in (gate["online"], gate["verified"], gate["flagged"]):
+            open_ = who is not gate["online"]
+            for coil in (client.get(path, headers=who).json()["coil"], client.get("/api/config", headers=who).json()["end_winding_coil"]):
+                assert any(k.startswith("wire_beng_r") for k in coil) and any(k.startswith("coil_straight_extra") for k in coil)
+                assert sum(k in coil for k in lead) == (2 if open_ or not edited else 0)
+                if edited:
+                    assert ("21.12" in coil["source"]) is open_ and ("34.125" in str(coil)) is open_
+                    assert open_ or ("signed NDA" in coil["source"] and "cad_overrides" not in coil["source"])
+    note = {"source": CB.coil_rule({}, {"coil_lead_len": 13.0})["source"], "coil_lead_total": 20.0, "k_end": 1.5, "wire_beng_r": 1.0}
+    assert set(CP.redact({"end_winding_coil": note})["end_winding_coil"]) == {"source", "k_end", "wire_beng_r"}

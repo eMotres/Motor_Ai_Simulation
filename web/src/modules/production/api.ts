@@ -7,7 +7,7 @@ import { errorInfo, productionDocumentsZipPath, supersededPrompt, productionProc
 import type { RescaledLine } from './costRescale';
 import type {
   AssemblyProcessView, AssemblyStep, BoardAnswer, BoardInfo, AssemblyTree, Bilingual, BomImportPlan, BomRow, CostsData, CostRowSave, CertStatus, DocumentRec, ExtraCost, Member, MemberRole, Part, PartFiles, ProcessSection, Production, Proposal, Revision, RevisionPreview, SupersedePair,
-  ProductionAccess, CategoriesData, NestingSettings, OrderDetail, OrderSummary, SupplierForm, SupplierRec, InvoiceEdit, InvoiceAssistReport, InvoiceUndoResult, InvoiceProposal, InvoiceProposalSummary, Thread, TranslationRef, Lang, ProcurementData, ProcurementLine, ScheduleData, ScheduleBaseline, TimelineData, OrderSendPreview, OrderSendRecord, OrderPlacePreview, OrderPlaceResult, ScopePreview, MyQuotes, MyQuote, SupplierOrder, QuoteImport, OrderQuotations, QuoteValues, OurQuotes, MyPartsProduction,
+  ProductionAccess, CategoriesData, NestingSettings, OrderDetail, OrderSummary, SupplierForm, SupplierRec, InvoiceEdit, InvoiceAssistReport, InvoiceUndoResult, InvoiceProposal, InvoiceProposalSummary, Thread, TranslationRef, Lang, ProcurementData, ProcurementLine, ScheduleData, ScheduleBaseline, TimelineData, OrderSendPreview, OrderSendRecord, OrderPlacePreview, OrderPlaceResult, ScopePreview, MyQuotes, MyQuote, SupplierOrder, QuoteImport, OrderFilesView, OrderQuotations, QuoteValues, OurQuotes, MyPartsProduction,
   OrderLineFiles, PublicApproval, PublicMark, PublicReview } from './types';
 
 const API = (import.meta.env.VITE_API_URL ?? 'http://localhost:8001') as string;
@@ -522,6 +522,13 @@ export const productionApi = {
   acceptMyQuotation: (die: string, config: string, orderId: string, importId: string, lines: Record<string, QuoteValues>, submit: boolean) =>
     call<{ saved: string[]; changed?: string[] }>('POST', `${base(die, config)}/offers/orders/${enc(orderId)}/quotation/${enc(importId)}/accept`, { lines, submit }),
   /** our side: the quotation files read for this order, and our upload of a supplier's mailed file (owner 2026-12-16) */
+  /** the valid files of a placed order, the replaced ones, and what is known as issued / confirmed */
+  orderFiles: (die: string, config: string, orderId: string) => call<OrderFilesView>('GET', `${base(die, config)}/orders/${enc(orderId)}/file-history`),
+  renewOrderFiles: (die: string, config: string, orderId: string) => call<OrderFilesView>('POST', `${base(die, config)}/orders/${enc(orderId)}/file-history/renew`, {}),
+  noteOrderFile: (die: string, config: string, orderId: string, body: { file_id: string; state: 'issued' | 'confirmed'; on?: string; note?: string; off?: boolean }) =>
+    call<OrderFilesView>('POST', `${base(die, config)}/orders/${enc(orderId)}/file-history/note`, body),
+  /** the package with exactly the files of one earlier set */
+  downloadOrderSet: (die: string, config: string, id: string, set: number) => saveBlob(`${base(die, config)}/orders/${enc(id)}/package.zip?set=${set}`, `order_${id.slice(-8)}_files_${set}.zip`),
   orderQuotations: (die: string, config: string, orderId: string) => call<OrderQuotations>('GET', `${base(die, config)}/orders/${enc(orderId)}/quotations`),
   uploadSupplierQuotation: (die: string, config: string, orderId: string, file: File) => {
     const fd = new FormData();

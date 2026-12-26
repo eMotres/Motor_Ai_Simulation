@@ -1,0 +1,43 @@
+{
+  "wire": {
+    "change": {
+      "wire_width": 2.48
+    },
+    "warning": {
+      "code": "wire_too_wide_for_slot",
+      "field": "wire_width",
+      "value": 2.48,
+      "message": "wire too wide for this slot: max wire width 2.30 mm at 6 turns",
+      "max": 2.3,
+      "turns": 6,
+      "fill_r_mm": -0.36,
+      "wire_split": 1,
+      "series_turns": 6,
+      "column_mm": 2.48,
+      "limit_mm": 5.35,
+      "side_at_mm": 5.53,
+      "over_mm": 0.18
+    }
+  },
+  "split": {
+    "change": {
+      "wire_split": 2,
+      "wire_width": 1.6
+    },
+    "warning": {
+      "code": "wire_too_wide_for_slot",
+      "field": "wire_split",
+      "value": 2.0,
+      "message": "wire split too wide for this slot: wire_split = 2 puts 2 strips of 1.6 mm side by side in each of the 6 wire rows (12 series turns); the 3.400 mm column puts the half-slot side at 6.450 mm, past the 5.350 mm the tooth pitch leaves, by 1.100 mm; max 1 strip of the current wire width",
+      "max": 1.0,
+      "turns": 6,
+      "fill_r_mm": -2.2,
+      "wire_split": 2,
+      "series_turns": 12,
+      "column_mm": 3.4,
+      "limit_mm": 5.35,
+      "side_at_mm": 6.45,
+      "over_mm": 1.1
+    }
+  }
+}

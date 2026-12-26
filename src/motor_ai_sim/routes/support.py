@@ -1531,7 +1531,7 @@ def chat(request: Request, body: dict, authorization: Optional[str] = None):
              f"again in a minute — or {where}."
              if rate_limited else
              f"Sorry — I couldn't answer just now. Please try again, or {where}."),
-            "error", detail=msg[:200])
+            "error", **({"detail": msg[:200]} if not anon and _PA.is_staff(role) else {}))    # the provider's own words: for our people
     if ans.get("source") == "mock":
         return deliver(_mock_reply(messages, ui_lang), "mock")
     charge_web_search(ident, len(ans.get("searches") or []))

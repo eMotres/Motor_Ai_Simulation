@@ -11,7 +11,7 @@
   "start": "开始",
   "cancel": "取消",
   "again": "重新计算",
-  "loading": "正在加载场数据",
+  "loading": "加载中",
   "contextLost": "三维视图丢失了显卡上下文；请刷新页面",
   "outdated": "本次计算之后二维侧有改动：{changes}。该三维计算已过期。",
   "parts": "零件",

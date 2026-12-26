@@ -30,11 +30,12 @@ const Rows: React.FC<{ rows: TableRow[]; total?: TableRow }> = ({ rows, total })
 };
 
 const CURVES = ['torque_Nm', 'emf_A_V', 'flux_linkage_A_Wb'] as const;
-const Run3DTables: React.FC<{ run: RunDoc | null }> = ({ run }) => {
+/** `empty`: what is said while there is no run to show (none yet, or one on its way). */
+const Run3DTables: React.FC<{ run: RunDoc | null; empty: string }> = ({ run, empty }) => {
   const { t, i18n } = useTranslation('field3d');
   const names = useMemo(() => { if (!run) return []; const all = Object.keys(run.series).filter((c) => c !== 'theta_deg' && c !== 'electrical_deg'); return [...CURVES.filter((c) => all.includes(c)), ...all.filter((c) => !(CURVES as readonly string[]).includes(c))].filter((c) => periodRows(run, c).length > 0); }, [run]);
   const [curve, setCurve] = useState<string>('torque_Nm'), name = names.includes(curve) ? curve : names[0];
-  if (!run) return <Card title={t('compare.title')} testId="run3d-compare"><Box sx={{ fontSize: 13 }}>{t('noRun')}</Box></Card>;
+  if (!run) return <Card title={t('compare.title')} testId="run3d-compare"><Box sx={{ fontSize: 13 }}>{empty}</Box></Card>;
   const { tables: T } = run, pts = name ? periodRows(run, name) : [], mean2d = name === 'torque_Nm' ? T.main.find((r) => r.key === 'torque_mean_Nm')?.ref ?? null : null, wall = run.solver.wall_s ? span(run.solver.wall_s) : null;
   const source = T.two_d.source ? t(`source2d.${T.two_d.source}`, { date: when(T.two_d.computed_at, i18n.language, true) }) : '';
   const facts: Array<[string, string]> = [

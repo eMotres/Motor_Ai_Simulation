@@ -11,7 +11,7 @@
   "start": "Start",
   "cancel": "Cancel",
   "again": "Run again",
-  "loading": "Loading the field",
+  "loading": "Loading",
   "contextLost": "The 3-D view lost the graphics card; reload the page",
   "outdated": "Changed in 2-D after this run: {changes}. This 3-D run is outdated.",
   "parts": "Parts",

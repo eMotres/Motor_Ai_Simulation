@@ -203,7 +203,7 @@ const Run3DPage: React.FC = () => {
     {row && changes.length > 0 && <Alert severity="warning" data-testid="run3d-outdated" sx={{ py: 0, alignItems: 'center' }} action={<Button size="small" variant="contained" disabled={!!busy || starting || !plan || plan.problems.length > 0} onClick={start}>{t('again')}</Button>}>{t('outdated', { changes: changeText })}</Alert>}
     <Box sx={{ display: 'grid', gap: 1, alignItems: 'start', gridTemplateColumns: narrow ? 'minmax(0, 1fr)' : 'minmax(290px, 320px) minmax(0, 1fr) minmax(320px, 370px)' }}>
       {/* on a phone the picture comes first once there is a run; one tree with another order, so that turning the phone does not load the run again */}
-      <Box sx={{ ...column, order: narrow && shownId ? 3 : 0 }}>{left}</Box><Box sx={{ ...column, order: 1 }}>{centre}</Box><Box sx={{ ...column, order: 2 }}><Run3DTables run={doc} /></Box>
+      <Box sx={{ ...column, order: narrow && shownId ? 3 : 0 }}>{left}</Box><Box sx={{ ...column, order: 1 }}>{centre}</Box><Box sx={{ ...column, order: 2 }}><Run3DTables run={doc} empty={!plan ? '' : !shownId ? t('noRun') : loading ? t('loading') : '–'} /></Box>
     </Box>
     <Dialog open={!!asked} onClose={() => setAsked(null)}><DialogTitle>{t('runs.deleteTitle')}</DialogTitle><DialogContent>{asked && t('runs.deleteText', { when: when(asked.finished_utc, i18n.language) })}</DialogContent><DialogActions><Button onClick={() => setAsked(null)}>{t('runs.keep')}</Button><Button color="error" onClick={remove}>{t('runs.delete')}</Button></DialogActions></Dialog>
   </Box>;

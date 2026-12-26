@@ -88,13 +88,25 @@ def magnet_card(name: Optional[str]) -> Any:
     return ML.material_from_dict((own or {}).get("category") or "magnet", str(name), own) if own else ML.get_magnet(str(name))
 
 
-def knee_flux_density(card: Any) -> Optional[float]:
-    """B at the knee of the card's curve, T; ``None`` for a card without a curve."""
-    h = getattr(card, "h_knee", None)
-    curve = getattr(card, "bh_curve", None)
-    if h is None or not curve:
+def knee_flux_density(card: Any, lost: float = 0.02) -> Optional[float]:
+    """B along the magnetisation, T, below which the magnet loses more than ``lost`` of its remanence for good: from there the recoil line comes back to
+    ``(1 - lost) Br``.  2 % is the limit every motor is judged by; the recoil slope is taken as in ``simulation/demag.py``, from the reversible branch.
+    ``None`` for a card without a curve; a curve that ends before that point gives its last value.
+
+    Not the curve at ``card.h_knee``: on most cards that is where the polarisation is already gone, and a margin counted from there looks safe when nothing is."""
+    curve = sorted((float(h), float(b)) for h, b in (getattr(card, "bh_curve", None) or ()))
+    knee = getattr(card, "h_knee", None)
+    if len(curve) < 2 or knee is None or curve[-1][1] <= 0.0:
         return None
-    return float(np.interp(float(h), [float(a) for a, _ in curve], [float(b) for _, b in curve]))
+    h, b = np.array(curve).T
+    line = h >= 0.6 * float(knee)
+    slope = float(np.polyfit(h[line], b[line], 1)[0]) if line.sum() >= 3 else float((b[-1] - b[-2]) / (h[-1] - h[-2]))
+    back = (b - slope * h) / b[-1]                                              # what is left of the remanence after a visit to each point
+    for i in range(h.size - 2, -1, -1):
+        if back[i] < 1.0 - lost:
+            part = (back[i + 1] - (1.0 - lost)) / (back[i + 1] - back[i])
+            return float(b[i + 1] + part * (b[i] - b[i + 1]))
+    return float(b[0])
 
 
 def _parts(tm: Any, section: Any) -> List[Dict[str, Any]]:
@@ -161,8 +173,6 @@ def solve_today(spec: Mapping[str, Any], out: RunWriter, progress: Callable[...,
                   "copies": sector_copies(section.n_sectors, section.sector_deg, section.antiperiodic, True)}, unknowns=int(run.sol.ndofs))
     mag = _magnets(tm, section, B, H, knee)
     out.state(0.0, electrical_deg=0.0, currents=amps, B=B, H=H, **mag)
-    if "demag_margin" in mag and np.isfinite(mag["demag_margin"]).any():
-        out.number("demag_margin_min_T", float(np.nanmin(mag["demag_margin"])))
     pic = dict(run.sol.picard or {})
     out.solver("static3d", formulation="edge elements, tetrahedra" if loaded else "scalar potential, tetrahedra, order %d" % s["element_order"],
                converged=pic.get("converged") if s["nonlinear"] else True, residual=(pic.get("history") or [None])[-1], iterations=pic.get("iterations"))

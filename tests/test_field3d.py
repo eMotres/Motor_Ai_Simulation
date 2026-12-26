@@ -53,6 +53,34 @@ def test_a_run_comes_back_as_it_was_written(tmp_path):
         field_block(r, 0, "J")
 
 
+def test_the_knee_is_where_two_percent_of_the_remanence_stay_away():
+    from types import SimpleNamespace
+    from motor_ai_sim.field3d.engine import knee_flux_density
+    mu, br = 1.05 * 4e-7 * np.pi, 1.2
+    top = [(-1e5 * k, br - mu * 1e5 * k) for k in range(8)]                                    # reversible down to -700 kA/m, then the fall
+    card = SimpleNamespace(bh_curve=[(-8e5, -0.8), *top[::-1]], h_knee=-8e5)
+    knee = knee_flux_density(card)
+    last, end = top[-1][1], -0.8
+    assert end < knee < last and (knee - last) / (end - last) == pytest.approx(0.02 * br / (br - (end + mu * 8e5)), rel=1e-3)
+    assert knee_flux_density(SimpleNamespace(bh_curve=top, h_knee=-7e5)) == pytest.approx(last)  # a curve that ends before gives its last point
+    assert knee_flux_density(SimpleNamespace(bh_curve=[], h_knee=None)) is None
+
+
+def test_the_share_of_the_magnet_beyond_the_knee_counts_volume_and_every_angle(tmp_path):
+    parts = [{"id": 0, "name": "air", "kind": "air"}, {"id": 1, "name": "magnet_0", "kind": "magnet"}]
+    w = RunWriter(tmp_path / "a", {})
+    w.mesh_prism([[0, 1, 0], [0, 0, 1]], [[0], [1], [2]], [0, 1, 4, 5, 6], [[1], [1], [1], [0]], parts, {})        # heights 1, 3, 1; the last one is air
+    for margin in ([0.2, 0.1, -0.3, np.nan], [-0.1, 0.4, 0.2, np.nan]):
+        w.state(0.0, demag_margin=margin)
+    n = w.finish()["numbers"]
+    assert n["demag_volume_pct"]["value"] == pytest.approx(100 * 2 / 5) and n["demag_margin_min_T"]["value"] == pytest.approx(-0.3)
+    t = RunWriter(tmp_path / "b", {})
+    t.mesh_tet([[0, 1, 0, 0, 0], [0, 0, 1, 0, 0], [0, 0, 0, 1, -3]], [[0, 0], [1, 1], [2, 2], [3, 4]], [1, 1], parts, {})  # volumes 1 to 3
+    t.state(0.0, demag_margin=[-0.1, 0.1])
+    assert t.finish()["numbers"]["demag_volume_pct"]["value"] == pytest.approx(25)
+    assert "demag_volume_pct" not in write_run(tmp_path / "c").doc["numbers"]                    # no magnet field, no number
+
+
 def test_a_run_without_a_winding_body_has_none(tmp_path):
     assert coil_block(write_run(tmp_path / "a")) is None
 

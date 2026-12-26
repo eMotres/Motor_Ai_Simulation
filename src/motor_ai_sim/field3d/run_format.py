@@ -120,6 +120,8 @@ class RunWriter:
                                     "coils": [], "solver": {}}
         self.cells = self.corners = 0
         self.n_coils = self.pieces = 0
+        self.volume: Optional[np.ndarray] = None
+        self.margin: Optional[np.ndarray] = None                 # the smallest one of every cell over the rotor angles
         self.clock = [time.perf_counter()]                       # the start, then the end of every rotor angle: the next estimate stands on it
 
     def _mesh(self, kind: str, arrays: Dict[str, np.ndarray], part: np.ndarray, regions: Any, symmetry: Any, extra: Dict[str, Any]) -> None:
@@ -135,6 +137,8 @@ class RunWriter:
             raise FormatError("prism mesh: p2 (2, V), t2 (3, T), z (S+1), material (S, T)")
         if np.any(np.diff(z) <= 0):
             raise FormatError("the levels along the shaft must grow")
+        a, b, c = (p2[:, t2[i]] for i in range(3))
+        self.volume = np.outer(np.diff(z), 0.5 * np.abs((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]))).ravel()
         self._mesh("prism", {"p2": p2, "t2": t2, "z": z, "material": material}, material, regions, symmetry,
                    {"points": int(p2.shape[1] * z.size), "unknowns": unknowns, "levels_mm": [float(v) * 1e3 for v in z]})
 
@@ -142,6 +146,8 @@ class RunWriter:
         p, t, cell_region = np.asarray(p, float), np.asarray(t, np.int32), np.asarray(cell_region, np.int16)
         if p.shape[0] != 3 or t.shape[0] != 4 or cell_region.shape != (t.shape[1],):
             raise FormatError("tetrahedra: p (3, N), t (4, E), cell_region (E)")
+        e = p[:, t[1:]] - p[:, t[:1]]                            # (3, 3, E): three edges of every cell
+        self.volume = np.abs(np.einsum("ik,ik->k", e[:, 0], np.cross(e[:, 1], e[:, 2], axis=0))) / 6.0
         self._mesh("tet", {"p": p, "t": t, "cell_region": cell_region}, cell_region, regions, symmetry, {"points": int(p.shape[1]), "unknowns": unknowns})
 
     def coil(self, x, coils: Sequence[Mapping[str, Any]], turn=None, layer=None, strip=None, part=None) -> None:
@@ -175,6 +181,8 @@ class RunWriter:
             raise FormatError("the mesh comes before the fields")
         name = "state_%03d.npz" % len(self.doc["states"])
         got = self._fields(arrays, [*VECTORS, *(v + "_corner" for v in VECTORS), *STATE_SCALARS, *COIL_STATE])
+        if "demag_margin" in got:
+            self.margin = got["demag_margin"] if self.margin is None else np.fmin(self.margin, got["demag_margin"])
         row = {"theta_deg": float(theta_deg), "electrical_deg": electrical_deg, "current_A": dict(currents or {}), "fields": bool(fields and got)}
         if row["fields"]:
             save_npz(self.folder / name, got)
@@ -205,6 +213,10 @@ class RunWriter:
     def finish(self, **more: Any) -> Dict[str, Any]:
         if not self.cells or not self.doc["states"]:
             raise FormatError("a run has a mesh and at least one rotor angle")
+        known = np.isfinite(self.margin) if self.margin is not None else np.zeros(1, bool)
+        if known.any():
+            self.number("demag_margin_min_T", self.margin[known].min())
+            self.number("demag_volume_pct", 100.0 * self.volume[known & (self.margin < 0.0)].sum() / self.volume[known].sum())
         t = np.diff(self.clock)
         self.doc["timing"] = {"first_s": round(float(t[0]), 1), "next_s": round(float(t[1:].mean()), 1) if t.size > 1 else None, "states": int(t.size)}
         self.doc.update(more, status="done", finished_utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),

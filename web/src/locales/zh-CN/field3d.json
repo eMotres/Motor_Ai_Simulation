@@ -340,6 +340,7 @@
     "inductance_q_H": "电感 Lq",
     "inductance_end_H": "端部绕组电感",
     "axial_leakage_pct": "端部漏磁",
+    "demag_volume_pct": "超过拐点的磁钢体积",
     "demag_margin_min_T": "至拐点最小裕量",
     "loss_copper_dc_W": "铜，直流",
     "loss_copper_ac_W": "铜，交流",
@@ -354,6 +355,7 @@
     "ref_few_steps": "已存的二维脉动步数少于每周期 96 步，不是最终值。",
     "few_angles": "转子角度少于 96 个：不是最终值。",
     "ref_other_temp": "已存的二维铜耗对应其他铜温。",
+    "knee": "拐点指磁钢在其温度下的退磁曲线上使剩磁永久损失 2 % 的点。最小裕量取最差的单个单元；体积统计所有超过拐点的单元。按未受损磁钢计算。",
     "not_complete": "所有零件都计算后才显示合计。"
   },
   "source2d": {

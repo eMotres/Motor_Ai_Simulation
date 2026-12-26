@@ -49,6 +49,7 @@ MAIN: Tuple[Tuple[str, str, float, Partner, str], ...] = (
     ("inductance_end_H", "µH", 1e6, None, "pct"),
     ("axial_leakage_pct", "%", 1.0, None, "abs"),
     ("demag_margin_min_T", "T", 1.0, None, "abs"),
+    ("demag_volume_pct", "%", 1.0, None, "abs"),
 )
 LOSSES: Tuple[Tuple[str, Partner], ...] = (("loss_copper_dc_W", _copper_dc), ("loss_copper_ac_W", _copper_ac), ("loss_iron_stator_W", "P_core_stator_W"),
                                        ("loss_iron_rotor_W", "P_core_rotor_W"), ("loss_magnet_W", "P_mag_W"), ("loss_shaft_W", "P_shaft_W"))
@@ -137,7 +138,7 @@ def tables(doc: Mapping[str, Any], two_d: Mapping[str, Any]) -> Dict[str, Any]:
     main = []
     for key, unit, k, partner, diff in MAIN:
         v2 = _partner(partner, n2)
-        notes: List[str] = [] if partner else ["no_partner"]
+        notes: List[str] = ["knee"] if key.startswith("demag_") else [] if partner else ["no_partner"]
         if key == "torque_ripple_pct":
             if v2 is not None and float(n2.get("n_steps_per_period") or 0) < RIPPLE_STEPS:
                 v2, notes = None, notes + ["ref_few_steps"]

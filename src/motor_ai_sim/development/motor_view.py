@@ -1282,11 +1282,57 @@ def with_build_verdict(payload: Dict[str, Any], die: str, cfg_doc: Dict[str, Any
     return payload
 
 
+#: how far two spellings of one stored temperature may differ (K): the records round to 0.01 .. 0.1
+_SAME_TEMP_K = 0.2
+
+
+def _same_temps(a: Any, b: Any) -> bool:
+    """Do two ``{node: degC}`` blocks state the same temperatures?  Every node both name must agree, and one must be named."""
+    a, b = (a if isinstance(a, dict) else {}), (b if isinstance(b, dict) else {})
+    pairs = [(_num(a[k]), _num(b[k])) for k in ("winding", "stator", "rotor", "magnet") if k in a and k in b]
+    pairs = [(x, y) for x, y in pairs if x is not None and y is not None]
+    return bool(pairs) and all(abs(x - y) <= _SAME_TEMP_K for x, y in pairs)
+
+
+def short_time_map(stored: Any, computed_at: Any) -> Optional[Dict[str, Any]]:
+    """Which state the stored temperature map of a SHORT-TIME duty shows - or ``None`` when there is nothing to say.
+
+    ``{"state": "steady" | "limited", "part", "limit_c", "time_s", "start_c"}``.  ``steady``: the temperatures the motor
+    would settle at if the load never stopped; it reaches the part's limit after ``time_s`` from ``start_c``, so it never
+    gets there.  ``limited``: the moment that limit is reached.  Every value is read from the duty's stored records, and only
+    from the run the map belongs to: the thermal row has the map's own date, and the coupled row states the map's own
+    temperatures (the settled ones or those at the limit).  A continuous duty, or a record that does not state the time, says
+    nothing."""
+    from motor_ai_sim.duty_class import short_time_info
+    stored = stored if isinstance(stored, dict) else {}
+    th = stored.get("thermal")
+    if not isinstance(th, dict) or not computed_at or th.get("computed_at") != computed_at:
+        return None
+    state = str(th.get("state") or "steady").lower()
+    comps = th.get("components") if isinstance(th.get("components"), dict) else {}
+    hottest = {k: v.get("max") for k, v in comps.items() if isinstance(v, dict)}
+    at_limit = (th.get("transient_snapshot") or {}).get("node_temps_c") if isinstance(th.get("transient_snapshot"), dict) else None
+    for kind in ("coupled", "coupled_limit"):
+        row = stored.get(kind) if isinstance(stored.get(kind), dict) else {}
+        tl = row.get("time_to_limit") if isinstance(row.get("time_to_limit"), dict) else None
+        info = short_time_info({"time_to_limit": tl}) if tl else None
+        if not info:
+            continue
+        cold = tl["starts"]["cold"]
+        same = (_same_temps(cold.get("state_at_limit_c"), at_limit) if state == "limited"
+                else state == "steady" and _same_temps(tl.get("at_point_c"), hottest))
+        if same:
+            start = cold.get("start_state_c") if isinstance(cold.get("start_state_c"), dict) else {}
+            return {"state": state, "part": info["part"], "limit_c": info["limit_c"], "time_s": info["time_to_limit_s"],
+                    "start_c": _num(start.get("winding"))}
+    return None
+
+
 def field_payload(die: str, config: str, duty: str, kind: str) -> Optional[Dict[str, Any]]:
     """The stored field of one duty, shaped like the payload its tab's adapter draws - or ``None`` (not computed).
 
     ``{"kind", "payload", "provenance", "point"}``; the arrays are rounded (5 significant figures) so a map is
-    a few hundred kB of JSON, not megabytes.
+    a few hundred kB of JSON, not megabytes.  The temperature map of a short-time duty also carries ``short_time_map``.
     """
     from motor_ai_sim import duty_fields as df
     kind = field_kind(kind)
@@ -1301,7 +1347,13 @@ def field_payload(die: str, config: str, duty: str, kind: str) -> Optional[Dict[
     meta = d.get("meta") or {}
     rows = (df.have(die, config) or {}).get(duty) or []
     row = next((r for r in rows if r.get("kind") == kind), {})
-    return {"kind": kind, "duty": duty, "payload": payload,
-            "provenance": provenance({}, {**meta, "n_triangles": row.get("n_triangles"),
-                                           "saved_at": meta.get("saved_at")}),
-            "point": _meta_point(meta)}
+    out = {"kind": kind, "duty": duty, "payload": payload,
+           "provenance": provenance({}, {**meta, "n_triangles": row.get("n_triangles"),
+                                          "saved_at": meta.get("saved_at")}),
+           "point": _meta_point(meta)}
+    if kind == "thermal":
+        from motor_ai_sim import duty_results as dr
+        state = short_time_map(dr.get(die, config).get(duty), meta.get("computed_at"))
+        if state:
+            out["short_time_map"] = state
+    return out

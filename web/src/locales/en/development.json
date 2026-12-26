@@ -849,7 +849,23 @@
       "whole": "Whole motor",
       "wholeTip": "Frame the whole motor, not only the solved part. Zoom and Fit work as everywhere.",
       "otherPoint": "The stored map was solved at {field} rpm, not at this point's {point} rpm.",
-      "loadFailed": "Could not load the map"
+      "loadFailed": "Could not load the map",
+      "shortTime": {
+        "steady": "Steady temperatures if this load never stopped. This duty is short-time: from cold ({start} °C) the {part} reaches its {limit} °C limit after {time}.",
+        "steadyNoLimit": "Steady temperatures if this load never stopped. This duty is short-time: from cold ({start} °C) the {part} reaches its limit after {time}.",
+        "steadyFlux": "Steady temperatures if this load never stopped. This duty is short-time: from cold ({start} °C) the {part} reach their limit of lost flux after {time}.",
+        "limited": "Temperatures at the moment the {part} reaches its {limit} °C limit: {time} after a start from cold ({start} °C). This duty is short-time.",
+        "limitedNoLimit": "Temperatures at the moment the {part} reaches its limit: {time} after a start from cold ({start} °C). This duty is short-time.",
+        "limitedFlux": "Temperatures at the moment the {part} reach their limit of lost flux: {time} after a start from cold ({start} °C). This duty is short-time.",
+        "part": {
+          "winding": "winding",
+          "magnet": "hottest magnet",
+          "bearing": "bearing seat",
+          "housing": "housing",
+          "magnet_br": "magnets",
+          "other": "first part"
+        }
+      }
     },
     "drawer": {
       "title": "Computed results · {duty}",

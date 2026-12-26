@@ -8,7 +8,7 @@
  * (operating point, mesh, solver, date).
  */
 import React, { useMemo, useState } from 'react';
-import { Box, Button, Tooltip } from '@mui/material';
+import { Box, Button, Tooltip, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import { FieldMapViewer as FieldViewer } from '../../modules/viewer3d';
 import { outputStub } from '../common/fieldOutput';
@@ -18,6 +18,7 @@ import { THERMAL_MENU, thermalOutputs } from '../thermal/fieldAdapters';
 import { MECH_MENU, mechOutputs } from '../mechanical/fieldAdapters';
 import type { MechView } from '../mechanical/fieldAdapters';
 import { drawnExtent, isCropped, mapExtent, outlineEntries, outlineLoops } from '../../modules/development/storedFieldPayload';
+import { shortTimeMapWords } from '../../modules/development/pointsLimited';
 import type { StoredField } from '../../modules/development/types';
 
 interface Props {
@@ -75,8 +76,16 @@ const StoredFieldViewer: React.FC<Props> = ({ field, contextLabel, height = 420 
     () => built.map((o) => (o.id === selected && o.geometry ? { ...o, extent: mapExtent(o.extent, crop, whole || !cropped) ?? o.extent } : o)),
     [built, selected, crop, whole, cropped]);
 
+  // a short-time duty's map is not what the motor reaches in that time: said above the map, wherever it is shown
+  const words = field.kind === 'thermal' ? shortTimeMapWords(field.short_time_map) : null;
+
   return (
     <Box data-testid={`stored-field-${field.kind}`}>
+      {words && (
+        <Typography data-testid="stored-field-short-time" sx={{ fontSize: 13, color: 'var(--text-1)', mb: 0.75, overflowWrap: 'anywhere' }}>
+          {t(words.key, { ...words.values, part: t(words.part) })}
+        </Typography>
+      )}
       <FieldViewer
         outputs={outputs}
         selected={selected}

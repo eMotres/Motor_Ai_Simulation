@@ -134,6 +134,8 @@ export function problemText(t: Say, p: Problem): string {
 }
 /** The text of a field as a number (a decimal comma is a decimal point); text that is no number goes to the server as it is and comes back as a named problem. */
 export function typed(text: string): number | string { const s = text.trim().replace(',', '.'); return s !== '' && Number.isFinite(Number(s)) ? Number(s) : text; }
+/** What a solver says about its progress: a count ("5 / 24") stands beside the stage; its own sentence is English and stays under the pointer. */
+export function countOf(text: string): string { return /^[\d\s/.,%]+$/.test(text) ? ` ${text.trim()}` : ''; }
 /** Why a field cannot be changed: the question asked needs no such value, or this version of the solver does not read it. */
 export function idle(field: string, solveType: string, caps: Capabilities): 'question' | 'solver' | null {
   if (field === 'n_angles' && (solveType === 'no_load' || solveType === 'static')) return 'question';

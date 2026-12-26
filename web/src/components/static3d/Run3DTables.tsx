@@ -10,7 +10,7 @@ import { fmt, fmtDiff, periodRows, smallInput, span, thousands, when, type RunDo
 
 const cell = { fontSize: 13, py: 0.5, px: 0.5, whiteSpace: 'nowrap' } as const;
 /** Notes that change what a number is worth: they are seen, not only found under the pointer. */
-const SEEN = ['few_angles', 'ref_few_steps', 'ref_other_temp', 'knee'];
+const SEEN = ['few_angles', 'ref_few_steps', 'ref_other_temp', 'ref_at_current', 'knee'];
 const Rows: React.FC<{ rows: TableRow[]; total?: TableRow }> = ({ rows, total }) => {
   const { t } = useTranslation('field3d');
   const line = (r: TableRow, bold = false): React.ReactNode => {
@@ -23,8 +23,8 @@ const Rows: React.FC<{ rows: TableRow[]; total?: TableRow }> = ({ rows, total })
         : <><TableCell align="right" sx={{ ...cell, fontWeight: w, color: amber }}>{fmt(r.value)} {r.unit}</TableCell><TableCell align="right" sx={cell}>{r.ref === null ? '–' : fmt(r.ref)}</TableCell><TableCell align="right" sx={cell}>{fmtDiff(r.diff, r.diff_unit)}</TableCell></>}
     </Tr>;
   };
-  return <Table size="small" sx={{ '& td:first-of-type, & th:first-of-type': { pl: 0 }, '& td:last-of-type, & th:last-of-type': { pr: 0 } }}>
-    <TableHead><Tr><TableCell sx={cell} /><TableCell align="right" sx={cell}>{t('col.3d')}</TableCell><TableCell align="right" sx={cell}>{t('col.2d')}</TableCell><TableCell align="right" sx={cell}>{t('col.diff')}</TableCell></Tr></TableHead>
+  return <Table size="small" sx={{ tableLayout: 'fixed', '& td:first-of-type, & th:first-of-type': { pl: 0 }, '& td:last-of-type, & th:last-of-type': { pr: 0 } }}>
+    <TableHead><Tr><TableCell sx={cell} /><TableCell align="right" sx={{ ...cell, width: '28%' }}>{t('col.3d')}</TableCell><TableCell align="right" sx={{ ...cell, width: '22%' }}>{t('col.2d')}</TableCell><TableCell align="right" sx={{ ...cell, width: '20%' }}>{t('col.diff')}</TableCell></Tr></TableHead>
     <TableBody>{rows.map((r) => line(r))}{total && line(total, true)}</TableBody>
   </Table>;
 };

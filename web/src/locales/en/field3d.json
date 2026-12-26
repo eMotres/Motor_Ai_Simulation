@@ -340,7 +340,7 @@
     "inductance_q_H": "Inductance Lq",
     "inductance_end_H": "Inductance of the end turns",
     "axial_leakage_pct": "Flux lost at the ends",
-    "demag_volume_pct": "Magnet volume beyond the knee",
+    "demag_volume_pct": "Magnet beyond the knee",
     "demag_margin_min_T": "Least margin to the knee",
     "loss_copper_dc_W": "Copper, DC",
     "loss_copper_ac_W": "Copper, AC",
@@ -355,6 +355,8 @@
     "ref_few_steps": "The stored 2-D ripple was taken with fewer than 96 steps per period and is not a final value.",
     "few_angles": "Fewer than 96 rotor angles: not a final value.",
     "ref_other_temp": "The stored 2-D copper loss is at another copper temperature.",
+    "ref_at_current": "Calculated without current. The 2-D inductances are those under load, where the iron is more saturated, so they are not set beside it.",
+    "other": "A further number of the solver.",
     "knee": "The knee is the point of the magnet's curve, at the temperature of the magnet, from which 2 % of the remanence is lost for good. The least margin is that of the worst single cell; the volume counts every cell beyond the knee. Calculated with an undamaged magnet.",
     "not_complete": "A total is shown when every part has been calculated."
   },
@@ -386,6 +388,7 @@
   },
   "warning": {
     "not_converged": "The saturation of the iron did not settle: do not use the numbers",
+    "leads_and_star_not_in_field": "The leads and the star connection are not part of the field",
     "simplified_end_turns": "Simplified end turns"
   }
 }

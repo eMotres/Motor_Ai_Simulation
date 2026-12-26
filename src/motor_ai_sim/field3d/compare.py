@@ -44,8 +44,8 @@ MAIN: Tuple[Tuple[str, str, float, Partner, str], ...] = (
     ("flux_linkage_pm_Wb", "mWb", 1e3, "psi_pm_Wb", "pct"),
     ("flux_linkage_Wb", "mWb", 1e3, _load_flux, "pct"),
     ("emf_phase_rms_V", "V", 1.0, None, "pct"),
-    ("inductance_d_H", "mH", 1e3, _henry("Ld_mH"), "pct"),
-    ("inductance_q_H", "mH", 1e3, _henry("Lq_mH"), "pct"),
+    ("inductance_d_H", "µH", 1e6, _henry("Ld_mH"), "pct"),
+    ("inductance_q_H", "µH", 1e6, _henry("Lq_mH"), "pct"),
     ("inductance_end_H", "µH", 1e6, None, "pct"),
     ("axial_leakage_pct", "%", 1.0, None, "abs"),
     ("demag_margin_min_T", "T", 1.0, None, "abs"),
@@ -132,13 +132,16 @@ def _partner(p: Partner, n2: Mapping[str, float]) -> Optional[float]:
 def tables(doc: Mapping[str, Any], two_d: Mapping[str, Any]) -> Dict[str, Any]:
     n3 = {k: float(v["value"]) for k, v in (doc.get("numbers") or {}).items() if isinstance(v, Mapping) and isinstance(v.get("value"), (int, float))}
     n2: Mapping[str, float] = two_d.get("numbers") or {}
-    if "axial_leakage_pct" not in n3 and "gap_spill" in n3:
-        n3["axial_leakage_pct"] = 100.0 * (1.0 - n3["gap_spill"])
+    kept = n3.get("k_flux", n3.get("gap_spill"))             # flux linkage of the magnets with the ends / of the same section without ends
+    if "axial_leakage_pct" not in n3 and kept is not None:
+        n3["axial_leakage_pct"] = 100.0 * (1.0 - kept)
     angles = len(doc.get("states") or [])
     main = []
     for key, unit, k, partner, diff in MAIN:
         v2 = _partner(partner, n2)
         notes: List[str] = ["knee"] if key.startswith("demag_") else [] if partner else ["no_partner"]
+        if v2 is not None and doc.get("solve_type") == "no_load" and key in ("inductance_d_H", "inductance_q_H"):
+            v2, notes = None, notes + ["ref_at_current"]     # the 2-D ones are those of the point under load, where the iron is more saturated
         if key == "torque_ripple_pct":
             if v2 is not None and float(n2.get("n_steps_per_period") or 0) < RIPPLE_STEPS:
                 v2, notes = None, notes + ["ref_few_steps"]
@@ -146,7 +149,7 @@ def tables(doc: Mapping[str, Any], two_d: Mapping[str, Any]) -> Dict[str, Any]:
                 notes.append("few_angles")
         v3 = n3.get(key)
         main.append(_row(key, unit, None if v3 is None else v3 * k, None if v2 is None else v2 * k, diff, notes))
-    shown = {k for k, *_ in MAIN} | {k for k, _ in LOSSES} | {"gap_spill", "loss_total_W"}
+    shown = {k for k, *_ in MAIN} | {k for k, _ in LOSSES} | {"gap_spill", "k_flux", "loss_total_W"}
     extra = [{"key": k, "unit": "", "value": v, "ref": None, "diff": None, "diff_unit": "", "notes": ["other"]} for k, v in sorted(n3.items()) if k not in shown]
     mine, theirs = (doc.get("inputs") or {}).get("coil_temp_c"), n2.get("coil_temp_C")
     warm = mine is not None and theirs is not None and not _near(mine, theirs, 0, 0.6)      # copper losses of two temperatures are not compared

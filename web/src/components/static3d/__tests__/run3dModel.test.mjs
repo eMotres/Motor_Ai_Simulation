@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import {
-  fieldsNeeded, fmt, fmtDiff, freeId, idle, modeOf, modesOf, newSection, NEW_KINDS, partGroups, periodRows, pickRun, problemText, QUANTITIES, quantityOf, readSections, span, startSections, typed, withMode, shown } from '../run3dModel.ts';
+  countOf, fieldsNeeded, fmt, fmtDiff, freeId, idle, modeOf, modesOf, newSection, NEW_KINDS, partGroups, periodRows, pickRun, problemText, QUANTITIES, quantityOf, readSections, span, startSections, typed, withMode, shown } from '../run3dModel.ts';
 
 const REACH = { r: 20, z0: -6, z1: 6 };
 const read = (p) => fs.readFileSync(new URL(p, import.meta.url), 'utf8');
@@ -86,4 +86,9 @@ test('both languages have a word for every quantity, row, stage, problem and war
   need.push(...['daxis', 'mesh', 'coil', 'solve', 'torque', 'losses', 'write', 'done'].map((s) => `stage.${s}`));
   for (const kind of ['row.torque', 'row.loss', 'problem.', 'warning.', 'missing2d.']) assert.ok(need.some((k) => k.startsWith(kind)), `nothing found for ${kind}`);
   for (const k of new Set(need)) for (const [l, o] of [['en', EN], ['zh-CN', ZH]]) assert.equal(typeof at(o, k), 'string', `${l} ${k}`);
+});
+
+test('a count stands beside the stage, a sentence of the solver does not', () => {
+  assert.equal(countOf('5 / 24'), ' 5 / 24'); assert.equal(countOf(''), '');
+  assert.equal(countOf('step 28, misfit of the field 5.5e-03, wanted 3.0e-03'), '');
 });

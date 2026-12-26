@@ -282,8 +282,17 @@ def test_difference_in_percent_of_the_2d_value():
     rows = {r["key"]: r for r in C.tables(doc, TWO_D)["main"]}
     assert rows["torque_mean_Nm"]["diff"] == pytest.approx(-10.0)
     assert (rows["flux_linkage_Wb"]["value"], rows["flux_linkage_Wb"]["ref"]) == (pytest.approx(4.0), pytest.approx(5.0))
-    assert rows["inductance_d_H"]["ref"] == pytest.approx(0.02) and rows["inductance_d_H"]["diff"] == pytest.approx(10.0)
+    assert rows["inductance_d_H"]["ref"] == pytest.approx(20) and rows["inductance_d_H"]["unit"] == "µH" and rows["inductance_d_H"]["diff"] == pytest.approx(10.0)
     assert rows["axial_leakage_pct"]["value"] == pytest.approx(3.0) and rows["axial_leakage_pct"]["ref"] is None
+
+
+def test_inductances_without_current_are_not_compared_with_those_under_load():
+    doc = {"solve_type": "no_load", "numbers": {"inductance_d_H": {"value": 2.2e-5}, "flux_linkage_pm_Wb": {"value": 0.97e-3}, "k_flux": {"value": 0.98}}, "states": [{}]}
+    rows = {r["key"]: r for r in C.tables(doc, TWO_D)["main"]}
+    ld = rows["inductance_d_H"]
+    assert ld["value"] == pytest.approx(22) and ld["ref"] is None and ld["diff"] is None and ld["notes"] == ["ref_at_current"]
+    assert rows["flux_linkage_pm_Wb"]["diff"] == pytest.approx(-3.0)
+    assert rows["axial_leakage_pct"]["value"] == pytest.approx(2.0) and "k_flux" not in rows
 
 
 def test_a_ripple_of_few_steps_is_no_reference_and_no_result():

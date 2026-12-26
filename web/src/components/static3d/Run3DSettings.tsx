@@ -4,7 +4,7 @@ import { Alert, Box, Button, LinearProgress, MenuItem, Select, TextField, Toggle
 import { useTranslation } from 'react-i18next';
 import HelpTip from '../common/HelpTip';
 import { Card, Row } from './run3dUi';
-import { idle, problemText, shown, smallInput, span, thousands, typed, type Plan, type Progress, type Settings } from './run3dModel';
+import { countOf, idle, problemText, shown, smallInput, span, thousands, typed, type Plan, type Progress, type Settings } from './run3dModel';
 
 const NumberBox: React.FC<{ value: string | number; error?: string; disabled?: boolean; label: string; width?: number; onCommit: (v: number | string) => void }> = ({ value, error, disabled, label, width = 78, onCommit }) => {
   const [text, setText] = useState(String(value));
@@ -80,7 +80,7 @@ const Run3DSettings: React.FC<SettingsProps> = ({ plan, preset, busy, foreign, s
     </Box>
     {busy && <Box sx={{ mt: 1 }} data-testid="run3d-progress">
       <Box sx={{ display: 'flex', justifyContent: 'space-between', gap: 1, fontSize: 13, mb: 0.5 }}>
-        <span>{foreign ? t('progress.foreign') : busy.status === 'queued' ? t('progress.queued') : `${t(`stage.${busy.stage || 'mesh'}`, { defaultValue: busy.stage })}${busy.text ? ` ${busy.text}` : ''}`}</span>
+        <span title={busy.text || undefined}>{foreign ? t('progress.foreign') : busy.status === 'queued' ? t('progress.queued') : `${t(`stage.${busy.stage || 'mesh'}`, { defaultValue: busy.stage })}${countOf(busy.text)}`}</span>
         {left && busy.status === 'running' && <span>{t('progress.left', { time: t(`time.${left.unit}`, { value: left.value }) })}</span>}
       </Box>
       <LinearProgress variant={busy.status === 'running' ? 'determinate' : 'indeterminate'} value={Math.round(100 * Math.max(busy.fraction, busy.left_s != null ? busy.elapsed_s / Math.max(busy.elapsed_s + busy.left_s, 1) : 0))} />

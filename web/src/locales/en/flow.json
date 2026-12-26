@@ -73,7 +73,13 @@
     "flow": "Flow",
     "heat": "Heat",
     "coupling": "Coupling",
-    "write": "Writing the result"
+    "write": "Writing the result",
+    "prepare": "Preparing",
+    "solve": "Flow",
+    "couple": "Losses and temperatures",
+    "result": "Result",
+    "finished": "Finished",
+    "stopped": "Stopped"
   },
   "problem": {
     "unknown": "{field}: unknown setting",
@@ -523,5 +529,35 @@
     "loop_balance": "losses against the heat that leaves",
     "loop_table": "thermal map against the calculated air",
     "loop_change": "last change of the temperatures"
+  },
+  "line": {
+    "waiting_for_a_free_place_on_the_server": "waiting for a free place on the server",
+    "reading_the_section_of_the_motor": "reading the section of the motor",
+    "section_read_n_slots_n_poles_clearance_n_mm": "section read: {a} slots, {b} poles, clearance {c} mm",
+    "mesh_n_of_n_building_the_mesh": "mesh {a} of {b}: building the mesh",
+    "mesh_n_of_n_n_of_n_turns": "mesh {a} of {b}: {c} of {d} turns",
+    "mesh_n_of_n_building_the_mesh_longer_because_the_heat_still_moved": "mesh {a} of {b}: going on, the heat still moved",
+    "mesh_n_of_n_n_of_n_turns_longer_because_the_heat_still_moved": "mesh {a} of {b}: {c} of {d} turns, longer because the heat still moved",
+    "mesh_n_of_n_finished": "mesh {a} of {b} finished",
+    "mesh_n_of_n_finished_but_its_numbers_still_move": "mesh {a} of {b} finished, but its numbers still move",
+    "coarsest_mesh_again_half_the_head_building_the_mesh": "coarsest mesh again, half the head: building the mesh",
+    "coarsest_mesh_again_half_the_head_n_of_n_turns": "coarsest mesh again, half the head: {a} of {b} turns",
+    "coarsest_mesh_again_half_the_head_building_the_mesh_longer_because_the_heat_still_moved": "coarsest mesh again, half the head: going on, the heat still moved",
+    "coarsest_mesh_again_half_the_head_n_of_n_turns_longer_because_the_heat_still_moved": "coarsest mesh again, half the head: {a} of {b} turns, longer because the heat still moved",
+    "coarsest_mesh_again_half_the_head_finished": "coarsest mesh again, half the head finished",
+    "coarsest_mesh_again_half_the_head_finished_but_its_numbers_still_move": "coarsest mesh again, half the head finished, but its numbers still move",
+    "losses_and_temperatures_round_n_winding_n_c": "round {a}: winding {b} °C",
+    "losses_and_temperatures_electromagnetics_of_the_first_round": "electromagnetics of the first round",
+    "losses_and_temperatures_from_the_cold_motor_round_n_winding_n_c": "round {a} from the cold motor: winding {b} °C",
+    "losses_and_temperatures_from_the_cold_motor_electromagnetics_of_the_first_round": "electromagnetics of the first round from the cold motor",
+    "losses_and_temperatures_from_the_hot_motor_round_n_winding_n_c": "round {a} from the hot motor: winding {b} °C",
+    "losses_and_temperatures_from_the_hot_motor_electromagnetics_of_the_first_round": "electromagnetics of the first round from the hot motor",
+    "writing_numbers_and_pictures": "writing numbers and pictures",
+    "finished": "finished",
+    "stopped": "stopped",
+    "stopped_on_request": "stopped on request",
+    "this_case_is_not_ready_yet_only_the_air_gap_can_be_calculated_now": "This case is not ready yet: only the air gap can be calculated now.",
+    "the_speed_of_the_rotor_must_be_above_n": "The speed of the rotor must be above 0.",
+    "the_losses_follow_from_the_current_and_this_operating_point_has_none_stored_order_the_flow_alone_or_compute_the_operating_point_first": "The losses follow from the current, and this operating point has none stored: order the flow alone, or compute the operating point first."
   }
 }

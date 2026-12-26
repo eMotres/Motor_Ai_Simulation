@@ -15,7 +15,7 @@ import { deleteResult, fetchPlan, fetchResult, fetchRun, FlowError, startRun, st
 import { changed, fmt, live, pick, pointChanges, when, type Plan, type Result, type Row, type Run, type Settings } from './flowModel';
 import FlowPicture from './FlowPicture';
 import FlowSettings, { problemText } from './FlowSettings';
-import { Compare, Headline, HeatPaths, Inputs, Losses, More, Rounds, Sources, Temperatures, Trust } from './FlowTables';
+import { Compare, Headline, HeatPaths, Inputs, Losses, More, Rounds, Sources, Temperatures, Trust, said } from './FlowTables';
 import { Card } from './flowUi';
 
 const readMotor = (): Motor | null => { const d = activeDuty(); return d ? { die: d.die, config: d.config, duty: d.duty } : null; };
@@ -52,7 +52,7 @@ const FlowPage: React.FC = () => {
     const id = window.setInterval(() => { fetchRun(runId).then((r) => {
       if (!on) return; setRun(r); if (live(r)) return;
       if (r.status === 'done') { setRunError(null); setWanted(r.result_id ?? r.id); }
-      if (r.status === 'error') setRunError(t('runFailed', { why: r.error ?? '' }));
+      if (r.status === 'error') setRunError(t('runFailed', { why: said(t, r.error) }));
       reload();
     }).catch(() => undefined); }, 1500);
     return () => { on = false; window.clearInterval(id); };
@@ -100,7 +100,7 @@ const FlowPage: React.FC = () => {
       </Box>
       {plan?.can_delete && <IconButton size="small" aria-label={t('runs.delete')} onClick={() => setAsked(x)}><DeleteOutlineIcon sx={{ fontSize: 18 }} /></IconButton>}
     </Box>)}
-    {ended.map((x) => <Box key={x.id} sx={{ borderTop: '1px solid', borderColor: 'divider', fontSize: 13, py: 0.75, px: 0.5 }}><b>{t(`status.${x.status}`)}</b>{x.error ? `: ${x.error}` : ''}{x.settings?.case ? <><br />{[t(`kind.${x.settings.case}`), x.created ? when(x.created, i18n.language) : '', x.settings.fineness ? t(`fineness.${x.settings.fineness}`) : ''].filter(Boolean).join(', ')}</> : null}</Box>)}
+    {ended.map((x) => <Box key={x.id} sx={{ borderTop: '1px solid', borderColor: 'divider', fontSize: 13, py: 0.75, px: 0.5 }}><b>{t(`status.${x.status}`)}</b>{x.error ? `: ${said(t, x.error)}` : ''}{x.settings?.case ? <><br />{[t(`kind.${x.settings.case}`), x.created ? when(x.created, i18n.language) : '', x.settings.fineness ? t(`fineness.${x.settings.fineness}`) : ''].filter(Boolean).join(', ')}</> : null}</Box>)}
     {(plan?.broken ?? []).map((x) => <Alert key={x.id} severity="warning" sx={{ py: 0, mt: 0.5, fontSize: 13 }}>{t('runs.broken', { id: x.id, why: x.error })}</Alert>)}
   </Card>;
 

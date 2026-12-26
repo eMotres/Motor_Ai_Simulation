@@ -73,7 +73,13 @@
     "flow": "流动",
     "heat": "传热",
     "coupling": "耦合",
-    "write": "写入结果"
+    "write": "写入结果",
+    "prepare": "准备",
+    "solve": "流动计算",
+    "couple": "损耗与温度",
+    "result": "结果",
+    "finished": "已完成",
+    "stopped": "已停止"
   },
   "problem": {
     "unknown": "{field}：未知设置",
@@ -523,5 +529,35 @@
     "loop_balance": "损耗与散出热量的平衡",
     "loop_table": "热模型与流动计算结果的一致性",
     "loop_change": "最后一轮温度变化"
+  },
+  "line": {
+    "waiting_for_a_free_place_on_the_server": "等待服务器空闲",
+    "reading_the_section_of_the_motor": "读取电机截面",
+    "section_read_n_slots_n_poles_clearance_n_mm": "已读取截面：{a} 槽，{b} 极，气隙 {c} mm",
+    "mesh_n_of_n_building_the_mesh": "第 {a}/{b} 个网格：生成网格",
+    "mesh_n_of_n_n_of_n_turns": "第 {a}/{b} 个网格：第 {c} 转，共 {d} 转",
+    "mesh_n_of_n_building_the_mesh_longer_because_the_heat_still_moved": "第 {a}/{b} 个网格：热量尚未稳定，继续计算",
+    "mesh_n_of_n_n_of_n_turns_longer_because_the_heat_still_moved": "第 {a}/{b} 个网格：第 {c} 转，共 {d} 转（热量尚未稳定，延长计算）",
+    "mesh_n_of_n_finished": "第 {a}/{b} 个网格：完成",
+    "mesh_n_of_n_finished_but_its_numbers_still_move": "第 {a}/{b} 个网格：完成，但数值尚未稳定",
+    "coarsest_mesh_again_half_the_head_building_the_mesh": "最粗网格再算一次，动压减半：生成网格",
+    "coarsest_mesh_again_half_the_head_n_of_n_turns": "最粗网格再算一次，动压减半：第 {a} 转，共 {b} 转",
+    "coarsest_mesh_again_half_the_head_building_the_mesh_longer_because_the_heat_still_moved": "最粗网格再算一次，动压减半：热量尚未稳定，继续计算",
+    "coarsest_mesh_again_half_the_head_n_of_n_turns_longer_because_the_heat_still_moved": "最粗网格再算一次，动压减半：第 {a} 转，共 {b} 转（热量尚未稳定，延长计算）",
+    "coarsest_mesh_again_half_the_head_finished": "最粗网格再算一次，动压减半：完成",
+    "coarsest_mesh_again_half_the_head_finished_but_its_numbers_still_move": "最粗网格再算一次，动压减半：完成，但数值尚未稳定",
+    "losses_and_temperatures_round_n_winding_n_c": "第 {a} 轮：绕组 {b} °C",
+    "losses_and_temperatures_electromagnetics_of_the_first_round": "第一轮电磁计算",
+    "losses_and_temperatures_from_the_cold_motor_round_n_winding_n_c": "第 {a} 轮（从冷态开始）：绕组 {b} °C",
+    "losses_and_temperatures_from_the_cold_motor_electromagnetics_of_the_first_round": "第一轮电磁计算（从冷态开始）",
+    "losses_and_temperatures_from_the_hot_motor_round_n_winding_n_c": "第 {a} 轮（从热态开始）：绕组 {b} °C",
+    "losses_and_temperatures_from_the_hot_motor_electromagnetics_of_the_first_round": "第一轮电磁计算（从热态开始）",
+    "writing_numbers_and_pictures": "写入数值和图片",
+    "finished": "已完成",
+    "stopped": "已停止",
+    "stopped_on_request": "已按要求停止",
+    "this_case_is_not_ready_yet_only_the_air_gap_can_be_calculated_now": "该算例尚未就绪：目前只能计算气隙。",
+    "the_speed_of_the_rotor_must_be_above_n": "转子转速必须大于 0。",
+    "the_losses_follow_from_the_current_and_this_operating_point_has_none_stored_order_the_flow_alone_or_compute_the_operating_point_first": "损耗由电流决定，而该工况没有存储电流：请只计算流动，或先计算该工况。"
   }
 }

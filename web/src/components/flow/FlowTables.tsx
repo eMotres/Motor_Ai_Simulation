@@ -3,12 +3,18 @@ import React from 'react';
 import { Alert, Box, Chip, Link, Tooltip } from '@mui/material';
 import { getI18n, useTranslation } from 'react-i18next';
 import { CartesianGrid, Legend, Line as Curve, LineChart, ReferenceLine, ResponsiveContainer, Tooltip as ChartTip, XAxis, YAxis } from 'recharts';
-import { fixed, fmt, lossRows, passColumns, slug, temperatureRows, unitText, type Basis, type Num, type Pass, type Plan, type PointChange, type Result, type Series } from './flowModel';
+import { fixed, fmt, lossRows, passColumns, slug, spoken, temperatureRows, unitText, type Basis, type Num, type Pass, type Plan, type PointChange, type Result, type Series } from './flowModel';
 import { Card, Grid } from './flowUi';
 
 type T = ReturnType<typeof useTranslation>['t'];
 /** A name the solver writes in English, in the language of the page when it is a known one. */
 export const named = (t: T, text: string): string => { const key = `name.${slug(text)}`; return getI18n()?.exists(key, { ns: 'flow' }) ? t(key) : text; };
+/** A line of progress in the language of the page: the words are looked up, the numbers stay as the solver wrote them. */
+export const said = (t: T, text: string | null | undefined): string => {
+  if (!text) return '';
+  const { key, numbers: [a, b, c, d] } = spoken(text), full = `line.${key}`;
+  return getI18n()?.exists(full, { ns: 'flow' }) ? t(full, { a, b, c, d }) : text;
+};
 /** What stands between a run and its numbers, in words: checks that failed, checks that nobody made. */
 export const reasons = (t: T, r: Pick<Result, 'verdict'>): { failed: string; missing: string } => ({
   failed: r.verdict.failed.map((x) => named(t, x)).join('; '), missing: r.verdict.missing.map((x) => t(`need.${x}`, { defaultValue: named(t, x) })).join('; ') });

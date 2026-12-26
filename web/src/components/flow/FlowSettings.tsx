@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next';
 import HelpTip from '../common/HelpTip';
 import { CASES, FINENESS, fmt, live, span, typed, when, type Plan, type Problem, type Run, type Settings } from './flowModel';
 import { Card, Line, smallInput } from './flowUi';
-import { RoundsTable } from './FlowTables';
+import { RoundsTable, said } from './FlowTables';
 
 type T = ReturnType<typeof useTranslation>['t'];
 /** A refusal in the language of the page; the server's English text when this page does not know its code. */
@@ -63,7 +63,7 @@ const FlowSettings: React.FC<FlowSettingsProps> = ({ plan, run, starting, error,
     {run && busy && <Box data-testid="flow-progress" sx={{ mt: 0.5 }}>
       <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 1, fontSize: 13 }}><b>{t(`status.${run.status}`, { defaultValue: run.status })}</b><Box sx={{ flex: 1 }} />{typeof run.fraction === 'number' && run.status === 'running' && <span>{Math.round(100 * run.fraction)} %</span>}</Box>
       <LinearProgress sx={{ my: 0.5 }} {...(typeof run.fraction === 'number' && run.status === 'running' ? { variant: 'determinate', value: 100 * run.fraction } : {})} />
-      <Box sx={{ fontSize: 13 }}>{[run.stage && t(`stage.${run.stage}`, { defaultValue: run.stage }), run.text].filter(Boolean).join(': ')}</Box>
+      <Box sx={{ fontSize: 13 }}>{[run.stage && t(`stage.${run.stage}`, { defaultValue: run.stage }), said(t, run.text)].filter(Boolean).join(': ')}</Box>
       <Box sx={{ fontSize: 13 }}>{[typeof run.elapsed_s === 'number' ? t('elapsed', { time: spanText(t, run.elapsed_s) }) : '', typeof run.left_s === 'number' ? t('left', { time: spanText(t, run.left_s) }) : ''].filter(Boolean).join(', ')}</Box>
       {!!run.passes?.length && <RoundsTable passes={run.passes} testId="flow-progress-rounds" />}
       {run.can_stop && <Button fullWidth variant="outlined" color="error" disabled={run.status === 'stopping'} onClick={onStop} data-testid="flow-stop" sx={{ textTransform: 'none', mt: 0.75 }}>{t('stop')}</Button>}

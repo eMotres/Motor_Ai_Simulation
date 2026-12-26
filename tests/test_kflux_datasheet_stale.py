@@ -4,13 +4,13 @@ from pathlib import Path
 
 import pytest
 
-FIX = Path(__file__).resolve().parents[1] / "web/src/lib/__tests__/fixtures/live_l12_reference_cards.json"
+FIX = Path(__file__).resolve().parents[1] / "web/src/lib/__tests__/fixtures/made_up_reference_cards.json"
 
 
 def _pp(**end3d):
     if not FIX.is_file():
         pytest.skip("web fixture not present in this checkout")
-    pp = json.loads(FIX.read_text(encoding="utf-8"))["cat_ciano14_40_new"]["passport"]["passport"]
+    pp = json.loads(FIX.read_text(encoding="utf-8"))["cat_made_up_40"]["passport"]["passport"]
     pp = dict(pp)
     pp["end3d"] = {**pp["end3d"], **end3d}
     return pp

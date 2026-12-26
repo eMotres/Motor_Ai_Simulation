@@ -4,14 +4,14 @@ import { Alert, Box, Button, LinearProgress, MenuItem, Select, TextField, Toggle
 import { useTranslation } from 'react-i18next';
 import HelpTip from '../common/HelpTip';
 import { Card, Row } from './run3dUi';
-import { countOf, idle, problemText, shown, smallInput, span, thousands, typed, type Plan, type Progress, type Settings } from './run3dModel';
+import { countOf, idle, problemText, shown, span, thousands, typed, type Plan, type Progress, type Settings } from './run3dModel';
 
 const NumberBox: React.FC<{ value: string | number; error?: string; disabled?: boolean; label: string; width?: number; onCommit: (v: number | string) => void }> = ({ value, error, disabled, label, width = 78, onCommit }) => {
   const [text, setText] = useState(String(value));
   useEffect(() => { setText(String(value)); }, [value]);
   const commit = (): void => { if (text !== String(value)) onCommit(typed(text)); };
   return <TextField size="small" value={text} error={!!error} disabled={disabled} title={error} onChange={(e) => setText(e.target.value)} onBlur={commit} onKeyDown={(e) => { if (e.key === 'Enter') commit(); }}
-    slotProps={{ htmlInput: { 'aria-label': label, inputMode: 'decimal', style: { textAlign: 'right' } } }} sx={{ width, ...smallInput }} />;
+    slotProps={{ htmlInput: { 'aria-label': label, inputMode: 'decimal', style: { textAlign: 'right' } } }} sx={{ width }} />;
 };
 
 export interface SettingsProps {
@@ -38,8 +38,8 @@ const Run3DSettings: React.FC<SettingsProps> = ({ plan, preset, busy, foreign, s
   const choice = (k: string, all: readonly (string | number)[], have: readonly (string | number)[]): React.ReactNode => (
     <Row label={t(`set.${k}`)} tip={why(k) ?? t(`tip.${k}`)} muted={!!why(k)}>
       <Select size="small" value={String(s[k] ?? '')} disabled={!!why(k)} error={!!of(k)} onChange={(e) => set(k, k === 'element_order' ? Number(e.target.value) : e.target.value)}
-        inputProps={{ 'aria-label': t(`set.${k}`) }} sx={{ ...smallInput, fontSize: 13, maxWidth: 178 }}>
-        {all.map((v) => <MenuItem key={v} value={String(v)} disabled={!have.includes(v)} sx={{ fontSize: 13 }}>{t(`choice.${k}.${v}`, { deg: plan.machine.sector_deg })}{have.includes(v) ? '' : ` (${t('notYet')})`}</MenuItem>)}
+        inputProps={{ 'aria-label': t(`set.${k}`) }} sx={{ maxWidth: 178 }}>
+        {all.map((v) => <MenuItem key={v} value={String(v)} disabled={!have.includes(v)}>{t(`choice.${k}.${v}`, { deg: plan.machine.sector_deg })}{have.includes(v) ? '' : ` (${t('notYet')})`}</MenuItem>)}
       </Select>
     </Row>);
   const box = (k: string, unit = ''): React.ReactNode => (

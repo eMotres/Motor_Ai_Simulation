@@ -90,7 +90,7 @@ Representative examples inspected and confirmed compliant:
 
 ### Catalog
 `FamilyCatalog.tsx`, `MotorsCatalog.tsx`, `MyMotorsPanel.tsx`,
-`MyDesigns.tsx`, `ConfigHistoryDialog.tsx`: confirm dialogs use short
+`ConfigHistoryDialog.tsx`: confirm dialogs use short
 `body:` strings (one or two clauses, e.g. "An empty die is removed at once;
 a die that still has configurations asks once more.") shown once, in a
 confirm dialog the user must read before an irreversible action — these are

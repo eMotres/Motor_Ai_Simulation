@@ -6,7 +6,7 @@ import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Too
 import { useTranslation } from 'react-i18next';
 import HelpTip from '../common/HelpTip';
 import { Card } from './run3dUi';
-import { fmt, fmtDiff, periodRows, smallInput, span, thousands, when, type RunDoc, type TableRow } from './run3dModel';
+import { fmt, fmtDiff, periodRows, span, thousands, when, type RunDoc, type TableRow } from './run3dModel';
 
 const cell = { fontSize: 13, py: 0.5, px: 0.5, whiteSpace: 'nowrap' } as const;
 /** Notes that change what a number is worth: they are seen, not only found under the pointer. */
@@ -51,7 +51,7 @@ const Run3DTables: React.FC<{ run: RunDoc | null; empty: string }> = ({ run, emp
       <Rows rows={T.main} />
     </Card>
     <Card title={t('losses.title')} testId="run3d-losses"><Rows rows={T.losses} total={T.total} /></Card>
-    <Card title={t('period.title')} testId="run3d-period" right={names.length > 1 ? <Select size="small" value={name} onChange={(e) => setCurve(e.target.value)} inputProps={{ 'aria-label': t('period.title') }} sx={{ ...smallInput, fontSize: 13 }}>{names.map((c) => <MenuItem key={c} value={c} sx={{ fontSize: 13 }}>{t(`curve.${c}`, { defaultValue: c })}</MenuItem>)}</Select> : undefined}>
+    <Card title={t('period.title')} testId="run3d-period" right={names.length > 1 ? <Select size="small" value={name} onChange={(e) => setCurve(e.target.value)} inputProps={{ 'aria-label': t('period.title') }}>{names.map((c) => <MenuItem key={c} value={c}>{t(`curve.${c}`, { defaultValue: c })}</MenuItem>)}</Select> : undefined}>
       {pts.length ? <Box sx={{ height: 170 }}><ResponsiveContainer width="100%" height="100%"><LineChart data={pts} margin={{ top: 6, right: 8, left: -6, bottom: 0 }}>
         <CartesianGrid stroke="var(--line)" vertical={false} /><XAxis dataKey="angle" type="number" domain={['dataMin', 'dataMax']} tick={{ fontSize: 12 }} tickFormatter={(v: number) => `${Math.round(v)}°`} />
         <YAxis domain={['auto', 'auto']} tick={{ fontSize: 12 }} width={52} tickFormatter={(v: number) => fmt(v)} /><ChartTip formatter={(v) => [fmt(Number(v), 4), t(`curve.${name}`, { defaultValue: name })]} labelFormatter={(v) => `${Number(v).toFixed(1)}°`} />

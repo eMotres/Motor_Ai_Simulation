@@ -318,22 +318,22 @@ t('the motor-only efficiency stays in the controller group: the model in Sine, m
   assert.deepEqual(T.driveRowTiles('sine', null, 150, 90).map((x) => x.id), [...T.DRIVE_ROW_IDS]);
 });
 
-// ── THE TILES ADD UP — real passport, real pilot variants (owner 2026-10-05) ─────────────────
+// ── THE TILES ADD UP — an invented motor and its PWM record (owner 2026-10-05) ─────────────────
 // EFFICIENCY = POWER / (POWER + TOTAL LOSS) with the numbers the tiles show, in Sine AND in PWM, and the
 // controller tile carries the board copper (so the loss tiles add up too).
-t('the tiles add up: EFFICIENCY = POWER / (POWER + TOTAL LOSS), Sine and PWM, on the real L12 passport', async () => {
+t('the tiles add up: EFFICIENCY = POWER / (POWER + TOTAL LOSS), Sine and PWM', async () => {
   const M = await import('../motorScaling.ts');
   const D = await import('../configuratorDrive.ts');
-  const CARD = JSON.parse(readFileSync(join(SRC, 'lib', '__tests__', 'fixtures', 'live_l12_reference_cards.json'), 'utf8')).cat_ciano14_40_new.passport;
-  const L12 = JSON.parse(readFileSync(join(SRC, '..', '..', 'config', 'passports', 'CIANO14 40 new', 'L12.json'), 'utf8'));
-  const variants = D.usableVariants(L12.pwm_variants);
-  assert.ok(variants.length >= 4);
+  const { PASSPORT, POLES, PWM_VARIANTS } = await import('./fixtures/madeUpPwmMotor.mjs');
+  const variants = D.usableVariants(PWM_VARIANTS);
+  assert.equal(variants.length, 5);
   let checked = 0;
+  const split = new Set();
   for (const v of variants) {
     for (const [rpm, I] of [[6000, 30], [13000, 45], [16000, 60], [9000, 80]]) {
       const r = D.readVariant(v, rpm, I);
       if (!r.ok) continue;
-      const res = M.scaleMotor(CARD.passport, { N: 7, L_mm: 12, wireH_mm: 0.6, nP: 1, split: 1, I_A: I, rpm }, CARD.poles);
+      const res = M.scaleMotor(PASSPORT, { N: 10, L_mm: 20, wireH_mm: 0.5, nP: 1, split: 1, I_A: I, rpm }, POLES);
       // what the tiles print
       const P = res.P_mech_W;
       const sineTotal = T.totalLossShown(res.P_loss_W, 'sine', null);
@@ -345,17 +345,20 @@ t('the tiles add up: EFFICIENCY = POWER / (POWER + TOTAL LOSS), Sine and PWM, on
       const eff = T.systemEfficiency('pwm', r.values, P, res.P_loss_W).value;
       if (total == null) { assert.equal(eff, null); continue; }                 // a point lacking a part shows dashes in BOTH
       assert.ok(Math.abs(eff - 100 * P / (P + total)) < 1e-9, `PWM identity at ${v.id} ${rpm}/${I}`);
-      // TOTAL LOSS is exactly the sum of the loss tiles: motor losses + PWM extra + controller (incl. board copper)
+      // TOTAL LOSS is exactly the sum of the loss tiles, with the PWM extra split by part or whole: motor losses + PWM extra + controller (incl. board copper)
+      const parts = T.lossPartTiles('pwm', r.values, { iron: res.P_fe_W, copper: res.P_cu_W, magnet: res.P_mag_W }).reduce((a, x) => a + x.value, 0);
+      split.add(r.values.motor_pwm_loss_parts_W != null);
       const [extra, ctrl] = T.lossTailTiles('pwm', r.values).map((x) => x.value);
-      assert.ok(Math.abs(total - (res.P_loss_W + extra + ctrl)) < 1e-9);
+      assert.ok(Math.abs(total - (parts + extra + ctrl)) < 1e-9);
       assert.ok(Math.abs(ctrl - (r.values.inv_cond_W + r.values.inv_sw_W + r.values.inv_dead_W + r.values.board_copper_W)) < 1e-9);
-      assert.ok(r.values.board_copper_W > 0, 'the board copper is a real number in the pilot record');
+      assert.ok(r.values.board_copper_W > 0, 'the board copper is a real number in the record');
       // the controller and the PWM extra can only lower the efficiency, never raise it
       assert.ok(eff < sineEff, 'PWM system efficiency is below the Sine one');
       checked += 1;
     }
   }
-  assert.ok(checked >= 8, `only ${checked} points checked`);
+  assert.equal(checked, 20);
+  assert.equal(split.size, 2, 'both kinds of record are checked');
 });
 
 t('the panel: EFFICIENCY is the system, the saved column and the ranking follow it, no duplicate eta drive column', () => {
@@ -536,7 +539,6 @@ const BARE_TIPS = [
   'configurePropeller.tHousingTip',
   'configurePropeller.airSpeedTip',
   'configurePropeller.s1CtrlTip',
-  'configurePropeller.curvesTip',
   'configureApplication.tip',
 ];
 for (const l of ['en', 'zh-CN']) {

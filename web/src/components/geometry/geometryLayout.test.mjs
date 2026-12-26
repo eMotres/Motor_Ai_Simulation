@@ -6,14 +6,14 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import ts from 'typescript';
+import { build } from 'esbuild';
 
 const directory = dirname(fileURLToPath(import.meta.url));
 const componentPath = join(directory, 'GeometryLayout.tsx');
-const source = readFileSync(componentPath, 'utf8');
-const compiled = ts.transpileModule(source, { compilerOptions: { jsx:ts.JsxEmit.ReactJSX, module:ts.ModuleKind.CommonJS, target:ts.ScriptTarget.ES2020 } }).outputText;
+// The component with its own imports; React and MUI stay the ones this test renders with.
+const compiled = await build({ entryPoints: [componentPath], bundle: true, format: 'cjs', packages: 'external', jsx: 'automatic', write: false, logLevel: 'silent' });
 const module = { exports:{} };
-new Function('require','module','exports',compiled)(createRequire(componentPath), module, module.exports);
+new Function('require','module','exports',compiled.outputFiles[0].text)(createRequire(componentPath), module, module.exports);
 const GeometryLayout = module.exports.default;
 
 test('Geometry layout renders the shared EM column, optional CAD editor, divider and viewer in order', () => {

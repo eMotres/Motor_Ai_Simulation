@@ -13,7 +13,7 @@ workspace; no cross-user clobbering; works on stateless, auto-scaling Cloud Run.
   (RS256 vs Google public certs, no secrets, Cloud-Run-friendly) → `{uid,email,tier}`.
 - **Tier gate** — `TierGateMiddleware` gates expensive endpoints (FEM, optimize,
   CAD) by tier (anon→free→pro→team→admin). **OFF** until `AUTH_ENFORCE=1`.
-- **Per-user library** — `MyDesigns.tsx` saves/loads/deletes the user's designs in
+- **Per-user library** (not used since the own sign-in of 2026-08-20; code deleted 2026-12-26) — `MyDesigns.tsx` saved/loaded/deleted the user's designs in
   Firestore `users/{uid}/designs`. Isolated by uid.
 
 ## The one real gap

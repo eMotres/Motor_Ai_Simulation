@@ -35,7 +35,7 @@ test('the finder sees a repeated key and not the same key in two objects', () =>
 test('no locale file writes a key twice in one object', () => {
   for (const lang of fs.readdirSync(root)) {
     const dir = new URL(`${lang}/`, root);
-    if (!fs.statSync(dir).isDirectory()) continue;
+    if (!fs.statSync(new URL(lang, root)).isDirectory()) continue;   // GLOSSARY.md stands beside the languages
     for (const file of fs.readdirSync(dir).filter((f) => f.endsWith('.json'))) {
       assert.deepEqual(duplicates(fs.readFileSync(new URL(file, dir), 'utf8')), [], `${lang}/${file}`);
     }

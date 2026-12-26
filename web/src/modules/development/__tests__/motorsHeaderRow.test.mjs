@@ -7,8 +7,8 @@ import { readFileSync } from 'node:fs';
 const page = readFileSync(new URL('../components/DevelopmentPage.tsx', import.meta.url), 'utf8');
 
 test('no project-stage status block on the motors view (it stays on the specification view)', () => {
-  assert.match(page, /\{view === 'specification' && selected && !isController && <ProjectStatusBar data=\{activity\} t=\{tr\} \/>\}/);
-  assert.doesNotMatch(page, /\(view === 'specification' \|\| view === 'motors'\) && selected && !isController && <ProjectStatusBar/);
+  assert.match(page, /\{view === 'specification' && selected && isMotorProject && <ProjectStatusBar data=\{activity\} t=\{tr\} \/>\}/);
+  assert.equal((page.match(/<ProjectStatusBar\b/g) ?? []).length, 1);
 });
 
 test('"+ Link motor", "Latest / All versions" and the activity chip sit in the SAME row as "Updates by e-mail"; a row of their own only without it', () => {

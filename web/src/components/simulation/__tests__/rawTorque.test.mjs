@@ -12,12 +12,12 @@ const source = readFileSync(new URL('../TransientCharts.tsx', import.meta.url), 
 function chartMemo(name) {
   const start = source.indexOf(`  const ${name} = React.useMemo`);
   assert.ok(start >= 0);
-  const endMarker = '\n  }, [data]);';
-  const end = source.indexOf(endMarker, start);
-  assert.ok(end > start);
-  const declaration = source.slice(start, end + endMarker.length);
+  const endMarker = /\n  \}, \[data(?:, tSign)?\]\);/g;
+  endMarker.lastIndex = start;
+  assert.ok(endMarker.exec(source));
+  const declaration = source.slice(start, endMarker.lastIndex);
   const js = ts.transpileModule(
-    `(data, torqueFilter) => { ${declaration}; return ${name}; }`,
+    `(data, torqueFilter, tSign = 1) => { ${declaration}; return ${name}; }`,
     { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   return runInNewContext(js, { React: { useMemo: callback => callback() } });
 }
@@ -30,6 +30,12 @@ test('chart preserves raw samples even if old filter preference is true', () => 
   const data = { T_em_raw_Nm: [1, 3], T_em_Nm: [1, 3], T_em_filt_Nm: [2, 2] };
   assert.deepEqual(plain(torque(data, true)), [1, 3]);
   assert.deepEqual(plain(torque(data, false)), [1, 3]);
+});
+
+test('generator mode turns the sign of every sample and changes nothing else', () => {
+  const data = { T_em_raw_Nm: [-1, -3], T_em_Nm: [-1, -3], T_em_filt_Nm: [-2, -2] };
+  assert.deepEqual(plain(torque(data, true, -1)), [1, 3]);
+  assert.deepEqual(data.T_em_raw_Nm, [-1, -3]);
 });
 
 test('chart accepts legacy raw key but never filtered-only samples', () => {

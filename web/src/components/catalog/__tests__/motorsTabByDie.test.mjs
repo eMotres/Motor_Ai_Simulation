@@ -26,7 +26,8 @@ const TREE = { can_write: true, dies: [
       designation: 'CILN28 200_40 24F4SY', designation_complete: true, family: 'CILN28 200', beside: { steel: 'B15AHV950M' },
       sheet_id: 'sheet:cil' }] },
   // a later stored record of the SAME stamped sheet (owner 2026-11-17: one header, one icon per physical die)
-  { name: 'CILN28 R2', slots: 24, poles: 28, stator_diameter: 200, locked: false, layer: 'workspace', family: 'CILN28 200', configs: [
+  // not "CILN28 ...": a name that starts with another die's name is a personal copy with its own header
+  { name: 'R2 sheet', slots: 24, poles: 28, stator_diameter: 200, locked: false, layer: 'workspace', family: 'CILN28 200', configs: [
     { name: 'L65', role: 'motor', card_date: '2026-11-02', duties: [{ name: 'rated', power_kw: 2, torque_nm: 3 }], stack_mm: 65,
       designation: 'CILN28 200_65 17F4SY', designation_complete: true, family: 'CILN28 200', sheet_id: 'sheet:cil' }] },
   { name: 'CIANO28 80_11 vadim 5', slots: 24, poles: 28, stator_diameter: 80, layer: 'shared', family: 'CIANO28 80', configs: [
@@ -153,9 +154,9 @@ for (const [who, isAdmin] of [['admin', true], ['member', false]]) {
     if (isAdmin) {
       assert.equal((head.match(/data-testid="by-die-lock"/g) || []).length, 2);         // its own lock ...
       assert.equal((head.match(/data-testid="by-die-die-menu"/g) || []).length, 2);     // ... and its own menu
-      assert.ok(head.includes('aria-label="Stored record CILN28 R2: 1 motor of this sheet'), head);
+      assert.ok(head.includes('aria-label="Stored record R2 sheet: 1 motor of this sheet'), head);
     } else {
-      assert.ok(!head.includes('Stored record') && !head.includes('CILN28 R2'), 'no stored record name for a non-staff viewer');
+      assert.ok(!head.includes('Stored record') && !head.includes('R2 sheet'), 'no stored record name for a non-staff viewer');
     }
   });
 }

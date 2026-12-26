@@ -116,11 +116,16 @@ def solved_gamma(inputs: Mapping[str, Any]) -> float:
     return float(inputs["gamma_deg"]) + (180.0 if str(inputs.get("mode") or "motor").lower() == "generator" else 0.0)
 
 
-def currents(spec: Mapping[str, Any], section: Any, theta_deg: float) -> Dict[str, float]:
-    """Phase currents of one coil at this rotor angle, from the 2-D solver's own excitation."""
+def currents(spec: Mapping[str, Any], section: Any, theta_deg: float, axis_turned_deg: float = 0.0) -> Dict[str, float]:
+    """Phase currents of one coil at this rotor angle, from the 2-D solver's own excitation.
+
+    ``axis_turned_deg`` is added to the d axis of the 2-D side [electrical deg] when the phases of the 3-D model stand elsewhere than those it was measured
+    with (``WoundMachine.axis_turned_deg``).  The real coils sit on the teeth they are wound on; with 24 or 48 slots the 2-D numbers of the slots put them one
+    slot further, 210 degrees with 28 or 56 poles."""
     from motor_ai_sim.simulation.static3d.winding3d import phase_currents
     i = spec["inputs"]
-    amps, _ = phase_currents(section, float(i["current_A_rms"]), solved_gamma(i), theta_deg, connection=i.get("connection"), daxis_deg=float(i["daxis_deg"]))
+    amps, _ = phase_currents(section, float(i["current_A_rms"]), solved_gamma(i), theta_deg, connection=i.get("connection"),
+                             daxis_deg=(float(i["daxis_deg"]) + axis_turned_deg) % 360.0)
     return {k: float(v) for k, v in amps.items()}
 
 

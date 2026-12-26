@@ -120,7 +120,7 @@ def solve_run(spec: Mapping[str, Any], out: Any, progress: Callable[..., None], 
             parts.append({"id": int(i), "name": name, "kind": kind, **({"material": str(card)} if card else {}), **({"M_dir": direction[name]} if name in direction else {})})
         out.mesh_prism(m.space.p, m.space.t, m.space.z, m.model.material, parts,
                        {"sector_deg": section.sector_deg, "antiperiodic": section.antiperiodic, "half_length": True, "copies": copies}, unknowns=m.space.n)
-        amps = currents(spec, section, 0.0) if loaded else {}
+        amps = currents(spec, section, 0.0, m.axis_turned_deg) if loaded else {}
         tol, last = float(s["tol"]), [1.0]
 
         def step(it: int, misfit: float) -> None:

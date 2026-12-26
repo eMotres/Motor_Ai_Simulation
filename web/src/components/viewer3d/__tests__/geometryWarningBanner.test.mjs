@@ -26,7 +26,8 @@ import en from '${rel('locales/en/geometry.json')}';
 import zh from '${rel('locales/zh-CN/geometry.json')}';
 export { splitWarnings } from '${rel('stores/geometryWarningStore.ts')}';
 export const makeI18n = (lng) => createI18n({ lng, resources: { en: { geometry: en }, 'zh-CN': { geometry: zh } } });
-export const render = (i18n, warnings) => renderToStaticMarkup(React.createElement(I18nextProvider, { i18n }, React.createElement(Banner, { warnings })));
+export { refusalOf, sectorTip } from '${rel('components/static3d/api.ts')}';
+export const render = (i18n, warnings, refused) => renderToStaticMarkup(React.createElement(I18nextProvider, { i18n }, React.createElement(Banner, { warnings, refused })));
 `);
 await build({
   entryPoints: [join(tmp, 'entry.jsx')], bundle: true, platform: 'node', format: 'esm',
@@ -73,4 +74,26 @@ test('the banner is on both pictures, and the warning goes with the picture it c
   assert.match(cross, /splitWarnings\(answer \?\? \{\}\)/);
   assert.match(cross, /<GeometryWarningBanner warnings=\{warnings\} \/>/);
   assert.match(cross, /geoOverrideBody\(storeGeo\)/);
+});
+
+test('3D > Geometry and Mesh: a refused motor says why in the same words, without the promise of a picture', async () => {
+  const plain = async (lng, e) => { const i18n = m.makeI18n(lng); await ready(i18n); return m.render(i18n, e.warnings, true).replace(/<style[\s\S]*?<\/style>/g, '').replace(/<[^>]+>/g, ''); };
+  const e = m.refusalOf(422, JSON.stringify({ detail: { error: '1 geometry violation', warnings: [samples.wire.warning] } }));
+  assert.equal(e.message, '1 geometry violation');
+  assert.equal(await plain('en', e), 'The winding does not fit the slot: the wire is 2.48 mm wide, there is room for 2.30 mm (wire rows per slot: 6). The 3-D model needs a winding that fits.');
+  assert.ok((await plain('zh-CN', e)).endsWith('三维模型需要能放进槽内的绕组。'));
+  assert.ok((await plain('en', m.refusalOf(422, JSON.stringify({ detail: { error: 'x', warnings: [samples.split.warning] } })))).endsWith('The 3-D model needs a winding that fits.'));
+  // another refusal keeps the server's words; an answer that is no JSON keeps its text
+  assert.deepEqual(m.refusalOf(422, JSON.stringify({ detail: { error: 'two parts overlap', warnings: [] } })).warnings, []);
+  assert.equal(m.refusalOf(502, 'Bad gateway').message, 'HTTP 502: Bad gateway');
+  assert.match(read('components/static3d/Static3DPanel.tsx'), /<GeometryWarningBanner warnings=\{err\.warnings\} refused \/>/);
+  // and the sector line is only there for a motor that was built
+  assert.match(read('components/static3d/Static3DPanel.tsx'), /\{sector && <Box[^]{0,400}° sector/);
+});
+
+test('the tooltip of the sector line speaks of the motor that is open', () => {
+  assert.ok(m.sectorTip({ num_slots: 12, num_poles: 14, sector_deg: 180, antiperiodic: true }).startsWith('12 slots / 14 poles repeats every 180°: a 180° rotation maps the machine onto itself, with every magnet reversed (the sector holds an odd number of poles). '));
+  assert.ok(m.sectorTip({ num_slots: 24, num_poles: 20, sector_deg: 90, antiperiodic: true }).startsWith('24 slots / 20 poles repeats every 90°'));
+  assert.ok(m.sectorTip({ num_slots: 18, num_poles: 16, sector_deg: 180, antiperiodic: false }).includes('maps the machine onto itself. The solver'));
+  assert.doesNotMatch(read('components/static3d/Static3DPanel.tsx'), /12 slots/);
 });

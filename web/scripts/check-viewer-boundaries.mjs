@@ -67,7 +67,8 @@ export function inspectBoundary(importer, source) {
   }
   return violations;
 }
-function files(dir) { return readdirSync(dir,{withFileTypes:true}).flatMap((e)=>e.isDirectory()?files(join(dir,e.name)):[join(dir,e.name)]).filter((p)=>/\.[cm]?[jt]sx?$/.test(extname(p))); }
+// Tests may read the internals they check: the boundary is about what the pages import.
+function files(dir) { return readdirSync(dir,{withFileTypes:true}).filter((e)=>!(e.isDirectory()&&e.name==='__tests__')).flatMap((e)=>e.isDirectory()?files(join(dir,e.name)):[join(dir,e.name)]).filter((p)=>/\.[cm]?[jt]sx?$/.test(extname(p))); }
 export function scanTree(srcRoot) {
   const root=resolve(srcRoot), violations=[];
   for (const file of files(root)) {

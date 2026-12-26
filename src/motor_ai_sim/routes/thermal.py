@@ -4191,6 +4191,8 @@ def solve_thermal_field(
     # ``bearing_node``: shaft stub → bearing → holder → air / stator as solved
     # lumped nodes (``simulation.bearing_holder``), on every machine that names
     # its bearings and has no exposed-shaft or robotics shaft path of its own.
+    # 'low' | 'middle' | 'high' (2026-12-26) runs that path on a stated level
+    # whatever the configuration chose (``bearings.thermal_path.level``).
     # ``rotor_channels``: the rotor's open axial windows as ventilated channels
     # on an OPEN frame (``cooling_models.rotor_axial_channels``).  'off' is the
     # map as it was before, bit for bit.
@@ -4631,11 +4633,14 @@ def solve_thermal_field(
     # configuration's bearing block (cards, preload, the CAD thermal_path).
     bearing_node = str(bearing_node or "auto").strip().lower()
     rotor_channels = str(rotor_channels or "auto").strip().lower()
-    if bearing_node not in ("auto", "off"):
+    from motor_ai_sim.simulation import bearing_holder as _bh
+    if bearing_node not in ("auto", "off", *_bh.LEVELS):
         raise _bad("bearing_node", bearing_node, "bad_value",
                    "bearing_node is 'auto' (the shaft / bearing / holder path "
-                   "is solved whenever the machine names its bearings) or "
-                   "'off'.", error="unknown bearing_node %r" % (bearing_node,))
+                   "is solved whenever the machine names its bearings, on the "
+                   "level its configuration chose), 'low', 'middle' or 'high' "
+                   "(that level for this solve) or 'off'.",
+                   error="unknown bearing_node %r" % (bearing_node,))
     if rotor_channels not in ("auto", "off"):
         raise _bad("rotor_channels", rotor_channels, "bad_value",
                    "rotor_channels is 'auto' (the rotor's open axial windows "
@@ -5388,7 +5393,6 @@ def solve_thermal_field(
     # when the shaft stubs are already a path (``shaft_ext_length_mm``) or the
     # robotics heat path already carries the shaft (``heat_path`` 'shaft' /
     # 'both') — one model per path, never two.
-    from motor_ai_sim.simulation import bearing_holder as _bh
     _bn_on = False
     _bn_notes: List[str] = []
     _bn_ends: List[Dict[str, Any]] = []
@@ -5399,6 +5403,13 @@ def solve_thermal_field(
     _bn_air_v = 0.0
     _bn_assign = dict(_mech.get("assignment") or {})
     _bn_cad = dict(_bn_assign.get("thermal_path") or {})
+    _bn_measured = bool(set(_bn_cad) - {"level"})
+    try:
+        _bn_level = _bh.path_level(
+            _bn_cad, bearing_node if bearing_node in _bh.LEVELS else None)
+    except ValueError as exc:
+        raise _bad("bearings.thermal_path.level", _bn_cad.get("level"),
+                   "bad_value", str(exc), error=str(exc))
     if bearing_node == "off":
         _bn_notes.append("bearing_node = 'off': no bearing / holder path")
     elif not _mech.get("has_bearings"):
@@ -5456,11 +5467,23 @@ def solve_thermal_field(
                 _bn_notes.append("bearing %s: card %r unreadable (%s) — this "
                                  "end has no node" % (_end, _cname, _exc))
                 continue
-            _geom = _bh.end_geometry(
-                end=_end, card=_card, cad=_bn_cad.get(_end), stack_m=L,
-                shaft_area_stack_m2=_a_shaft_stack,
-                shaft_bore_d_m=2.0 * max(r_bore_m, 0.0),
-                stator_od_m=2.0 * R_house, stator_bore_m=2.0 * stator_inner_m)
+            try:
+                _geom = _bh.end_geometry(
+                    end=_end, card=_card, cad=_bn_cad.get(_end), stack_m=L,
+                    shaft_area_stack_m2=_a_shaft_stack,
+                    shaft_bore_d_m=2.0 * max(r_bore_m, 0.0),
+                    stator_od_m=2.0 * R_house, stator_bore_m=2.0 * stator_inner_m,
+                    level=_bn_level,
+                    # closed: a housed frame whose ends are not open to the room
+                    closed=(frame != "open" and not (
+                        cooling_mode == "robotics" and end_faces == "still")),
+                    # ...and its covers' skin is counted by the housing body, or
+                    # by the end caps in the propeller's stream
+                    body_has_covers=bool(_hp_housing or (
+                        cooling_mode == "air" and _prop_cooling is not None)))
+            except ValueError as exc:
+                raise _bad("bearings.thermal_path", _end, "bad_value", str(exc),
+                           error=str(exc))
             _bn_ends.append({
                 "end": _end, "card": _card, "geom": _geom,
                 "f_r_n": float((_per_end.get(_end) or {}).get("F_r_N") or 0.0),
@@ -5486,7 +5509,10 @@ def solve_thermal_field(
                     "coolant_area_mm2): the arms end in a rim node that the "
                     "pads and the jacket's own film (the OD's h and sink) "
                     "share" % cooling_mode)
-            if not _bn_cad:
+            if _bn_level:
+                _bn_notes.append("level %s; %s" % (_bh.LEVEL_WORDS[_bn_level],
+                                                   _bh.LEVEL_BASIS))
+            if not _bn_measured:
                 _bn_notes.append(
                     "this configuration carries no CAD thermal_path for its "
                     "bearings, so the shaft stand-off and the holder are the "
@@ -6666,7 +6692,7 @@ def solve_thermal_field(
             "holder_to": _bn_holder_to, "air_mode": _bn_air_mode,
             "coolant_rim": _bn_coolant_on,
             "air_speed_mps": round(float(_bn_air_v), 3),
-            "cad": bool(_bn_cad), "notes": _bn_notes,
+            "cad": _bn_measured, "notes": _bn_notes,
             "advisory": ("the bearing temperature is REPORTED and flagged "
                          "against its lubricant; it never limits the rating"),
         }
@@ -6728,6 +6754,12 @@ def solve_thermal_field(
                 "axial_length_mm": round(
                     float(_hp_bearing["axial_length_m"]) * 1e3, 3),
                 "heat_W": round(_brg_w, 3)}),
+            # what the bearing holders hand the housing (2026-12-26)
+            **({"holders_W": round(sum(
+                    float(v.get("heat_W") or 0.0) * sym
+                    for v in (th.get("node_links") or [])
+                    if str(v.get("name") or "").endswith("_holder_body")), 3)}
+               if _bn_on and _bn_level and _hp_housing else {}),
             "note": ("%s Ø%.0f × %.0f mm (sized from the stator), %.1f °C "
                      "carrying %.2f W to %.0f °C still air — touch limit "
                      "%.0f °C" % (_body_name, float(_hp_body["diameter_m"]) * 1e3,

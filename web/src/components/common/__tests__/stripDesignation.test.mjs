@@ -10,9 +10,9 @@ import { dirname, join } from 'node:path';
 
 const strip = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'ActiveFamilyStrip.tsx'), 'utf8');
 
-test('the designation is fetched for the loaded motor and only a COMPLETE one is used', () => {
+test('the designation is fetched for the loaded motor and only a COMPLETE one is used, the one of the built motor first', () => {
   assert.match(strip, /import \{ fetchDesignation \} from '\.\/MotorDesignation';/);
-  assert.match(strip, /fetchDesignation\(String\(ctx\.die\), String\(ctx\.config\)\)[\s\S]{0,120}a\?\.complete && a\.designation \? a\.designation : null/);
+  assert.match(strip, /fetchDesignation\(String\(ctx\.die\), String\(ctx\.config\)\)[\s\S]{0,120}a\?\.complete && a\.designation \? \(a\.built\?\.designation \?\? a\.designation\) : null/);
   assert.match(strip, /\}, \[ctx\?\.die, ctx\?\.config\]\);/);
 });
 

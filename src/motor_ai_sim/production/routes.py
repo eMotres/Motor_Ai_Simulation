@@ -1170,11 +1170,12 @@ async def import_bom_xlsx(request: Request, die: str, config: str):
     if not access.can_edit_costs(user, production):
         raise HTTPException(status_code=403, detail="Editor access required")
     list_name = _list_name(request)
+    _check_upload_length(request, user, bom_xlsx.MAX_FILE_BYTES)
     form = await request.form()
     uploaded = form.get("file")
     if uploaded is None or not hasattr(uploaded, "read"):
         raise HTTPException(status_code=400, detail="No file uploaded")
-    data = await uploaded.read()
+    data = await uploaded.read(bom_xlsx.MAX_FILE_BYTES + 1)
     if not data:
         raise HTTPException(status_code=400, detail="Empty file")
     # the file is parsed and translated off the event loop: a long BOM must not stall the other requests
@@ -2240,13 +2241,13 @@ def _member_upload_bytes(die: str, config: str) -> int:
     return total
 
 
-def _check_upload_length(request: Request, user: dict) -> None:
-    """Refuse a body that is too large by its own account, before it is parsed into a temporary file."""
+def _check_upload_length(request: Request, user: dict, limit: int = 0) -> None:
+    """Refuse a body that is too large by its own account, before it is parsed into a temporary file (``limit``: the route's own)."""
     try:
         declared = int(request.headers.get("content-length") or 0)
     except ValueError:
         declared = 0
-    limit = UPLOAD_STAFF_FILE_MAX_BYTES if _is_upload_staff(user) else UPLOAD_MEMBER_FILE_MAX_BYTES
+    limit = limit or (UPLOAD_STAFF_FILE_MAX_BYTES if _is_upload_staff(user) else UPLOAD_MEMBER_FILE_MAX_BYTES)
     if declared > limit + 2 * _UPLOAD_CHUNK:
         raise HTTPException(status_code=413, detail="The file is larger than %d MB" % (limit // (1024 * 1024)))
 

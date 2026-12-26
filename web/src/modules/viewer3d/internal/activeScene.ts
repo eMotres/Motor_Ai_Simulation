@@ -19,6 +19,10 @@ export interface ActiveMeshPart {
   outline?: { positions: number[]; colour: string };
   /** a value 0..1 per vertex, banded PER PIXEL by the field maps' shader (a band edge is a true iso-level of the interpolated field); overrides `colour` and `vertexColours` */
   band?: { values: number[]; bands: number; iso: number };
+  /** faces that meet at less than this angle [deg] are shaded as one round surface (a bend); absent: every triangle is flat */
+  creaseDeg?: number;
+  /** the part's own edges as runs of consecutive vertices ([first, count]), drawn like the edges the viewer finds by angle and in their place */
+  edges?: number[][];
   /** lit parts only: how much of the part's own colour it gives off (0..1), so a dark part still reads in a scene with no environment light */
   emissive?: number;
   /** the part drawn once more for each entry, all sharing ONE geometry: a rigid copy turned about z (radians) and optionally mirrored through z = 0,
@@ -26,6 +30,8 @@ export interface ActiveMeshPart {
   instances?: Array<{ rotationZ?: number; mirrorZ?: boolean; colour?: string }>;
   /** line segments with an optional colour per point (x,y,z and r,g,b triples): arrows of a vector field, a grid.  A part with `segments` and no triangles is just those lines. */
   segments?: { positions: number[]; colours?: number[] };
+  /** how far the part goes outward at the end of the Exploded view slider [mm]; absent: a share of the motor length, as every part */
+  explodeMm?: number;
   /** the part is drawn but the view does not frame it (the air around a machine, a reference grid): Fit and Home frame the other parts */
   noFit?: boolean;
 }
@@ -39,9 +45,52 @@ function geometryOf(part: ActiveMeshPart, banded = false): BufferGeometry {
   if (banded && part.band?.values.length === vertices.length / 3) geometry.setAttribute('aVal', new Float32BufferAttribute(part.band.values, 1));
   if (part.faces?.length) {
     geometry.setIndex(part.faces.flatMap((face) => [face[0], face[1], face[2]]));
-    const flat = geometry.toNonIndexed(); geometry.dispose(); flat.computeVertexNormals(); return flat;
+    const flat = geometry.toNonIndexed();
+    if (part.creaseDeg) flat.setAttribute('normal', new Float32BufferAttribute(creasedNormals(flat.getAttribute('position').array, geometry.index!.array, part.creaseDeg), 3));
+    else flat.computeVertexNormals();
+    geometry.dispose(); return flat;
   }
   geometry.computeVertexNormals(); return geometry;
+}
+/** One normal per triangle corner: the faces around its vertex that meet this face at less than `deg`, weighted by area.  `corners` = the positions
+ *  corner by corner (non-indexed), `vertexOf` = the vertex of each corner. */
+export function creasedNormals(corners: ArrayLike<number>, vertexOf: ArrayLike<number>, deg: number): Float32Array {
+  const faces = vertexOf.length / 3, limit = Math.cos(deg * Math.PI / 180);
+  const cross = new Float32Array(faces * 3), size = new Float32Array(faces);
+  const around = new Map<number, number[]>();
+  for (let f = 0; f < faces; f++) {
+    const i = f * 9;
+    const ux = corners[i + 3] - corners[i], uy = corners[i + 4] - corners[i + 1], uz = corners[i + 5] - corners[i + 2];
+    const vx = corners[i + 6] - corners[i], vy = corners[i + 7] - corners[i + 1], vz = corners[i + 8] - corners[i + 2];
+    const x = uy * vz - uz * vy, y = uz * vx - ux * vz, z = ux * vy - uy * vx;
+    cross[f * 3] = x; cross[f * 3 + 1] = y; cross[f * 3 + 2] = z; size[f] = Math.hypot(x, y, z) || 1;
+    for (let c = 0; c < 3; c++) {
+      const v = vertexOf[f * 3 + c], list = around.get(v);
+      if (list) list.push(f); else around.set(v, [f]);
+    }
+  }
+  const out = new Float32Array(faces * 9);
+  for (let f = 0; f < faces; f++) for (let c = 0; c < 3; c++) {
+    let x = 0, y = 0, z = 0;
+    for (const g of around.get(vertexOf[f * 3 + c])!) {
+      const dot = cross[f * 3] * cross[g * 3] + cross[f * 3 + 1] * cross[g * 3 + 1] + cross[f * 3 + 2] * cross[g * 3 + 2];
+      if (dot < limit * size[f] * size[g]) continue;
+      x += cross[g * 3]; y += cross[g * 3 + 1]; z += cross[g * 3 + 2];
+    }
+    const l = Math.hypot(x, y, z) || 1, o = f * 9 + c * 3;
+    out[o] = x / l; out[o + 1] = y / l; out[o + 2] = z / l;
+  }
+  return out;
+}
+/** The part's own edges ([first, count] runs of its vertices) as line-segment positions. */
+function edgeRunsOf(part: ActiveMeshPart): Float32Array | null {
+  if (!part.edges?.length) return null;
+  const nested = Array.isArray(part.vertices[0]);
+  const at = (i: number): number[] => nested ? (part.vertices as number[][])[i] : (part.vertices as number[]).slice(i * 3, i * 3 + 3);
+  const out = new Float32Array(part.edges.reduce((n, [, count]) => n + Math.max(0, count - 1) * 6, 0));
+  let o = 0;
+  for (const [first, count] of part.edges) for (let i = first; i < first + count - 1; i++) { out.set(at(i), o); out.set(at(i + 1), o + 3); o += 6; }
+  return out;
 }
 /** Every triangle edge once per triangle side, as line-segment positions (a, b, b, c, c, a). */
 function wireOf(geometry: BufferGeometry): Float32Array {
@@ -96,6 +145,7 @@ function segmentsOf(part: ActiveMeshPart): LineSegments | null {
 export function buildActiveScene(parts: readonly ActiveMeshPart[], key: string): ActiveScene | null {
   const root = new Group(); root.name = 'ActiveMotor';
   const groups: PartGroup[] = [];
+  const bodies = new Map<ActiveMeshPart['vertices'], { geometry: BufferGeometry; edges: BufferGeometry | null }>();      // parts over the SAME vertices share one geometry
   for (const part of parts) {
     if (!part.vertices.length && !part.segments?.positions.length) continue;
     const name = part.key.startsWith('coil_') ? `coil:${Number(part.key.slice(5))}`
@@ -106,7 +156,14 @@ export function buildActiveScene(parts: readonly ActiveMeshPart[], key: string):
     const lines = segmentsOf(part);
     if (lines) node.add(lines);
     if (part.vertices.length) {
-      const geometry = geometryOf(part, !!part.band);
+      const painted = !!part.band || !!part.vertexColours;
+      let body = painted ? undefined : bodies.get(part.vertices);
+      if (!body) {
+        const runs = edgeRunsOf(part);
+        body = { geometry: geometryOf(part, !!part.band), edges: runs ? new BufferGeometry().setAttribute('position', new Float32BufferAttribute(runs, 3)) : null };
+        if (!painted) bodies.set(part.vertices, body);
+      } else body.geometry.userData.shared = true;
+      const { geometry, edges } = body;
       const wire = part.wire ? wireOf(geometry) : null;
       const outline = part.outline?.positions.length ? new Float32Array(part.outline.positions) : null;
       const wireStyle = typeof part.wire === 'object' ? part.wire : { colour: '#000000', opacity: 0.25 };
@@ -119,6 +176,7 @@ export function buildActiveScene(parts: readonly ActiveMeshPart[], key: string):
         }
         const mesh = new Mesh(geometry, materialOf(part, geometry, copy.colour ?? part.colour));
         mesh.name = part.key; holder.add(mesh);
+        if (edges) { const line = new LineSegments(edges); line.userData.ownEdge = true; line.visible = false; line.raycast = () => {}; mesh.add(line); }
         // the part's own lines: the viewer's automatic feature outlines are skipped for it (they would double these) and the Edges control shows / hides them
         if (part.wire || part.outline) mesh.userData.ownEdges = true;
         if (wire) holder.add(edgeLines(wire, wireStyle.colour, wireStyle.opacity, `${part.key}:wire`));
@@ -126,7 +184,7 @@ export function buildActiveScene(parts: readonly ActiveMeshPart[], key: string):
       });
     }
     const box = new Box3().setFromObject(node);
-    groups.push({ name, family: part.family, explode: 0.35, explodeDirection: radialDirection(part.key, box.getCenter(new Vector3())), children: [part.key], colour: part.colour });
+    groups.push({ name, family: part.family, explode: 0.35, ...(part.explodeMm === undefined ? {} : { explodeMm: part.explodeMm }), explodeDirection: radialDirection(part.key, box.getCenter(new Vector3())), children: [part.key], colour: part.colour });
   }
   const box = new Box3().setFromObject(root);
   if (box.isEmpty()) return null;

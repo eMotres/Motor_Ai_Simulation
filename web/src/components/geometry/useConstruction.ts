@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { getStoredToken } from '../../lib/localAuth';
 import { useLastMotorState } from '../../lib/lastMotor';
 import { useApiReady } from '../../contexts/AuthContext';
-import { refusalLines, shouldPoll, type CadParamsData } from '../../lib/cadParams';
+import { CONSTRUCTION_SAVED, refusalLines, shouldPoll, type CadParamsData } from '../../lib/cadParams';
 import type { ModelInfo } from '../../lib/model3d';
 import type { PartTreeData } from '../../lib/partTree';
 import { parseAccess, type AccessInfo } from '../../lib/verification';
@@ -136,6 +136,7 @@ export function useCadParams(die: string | null, config: string | null, enabled:
       if (!r.ok) return { ok: false, lines: refusalLines((j as { detail?: unknown }).detail).concat(r.status === 403 ? ['403'] : []) };
       const t = (j as { table?: CadParamsData }).table;
       if (t) { setData(t); was.current = t.rebuild?.state ?? null; } else void refresh(true);
+      window.dispatchEvent(new CustomEvent(CONSTRUCTION_SAVED));
       return { ok: true, lines: [] };
     } catch (e) { return { ok: false, lines: [String(e)] }; } finally { setSaving(false); }
   }, [url, refresh]);
@@ -165,6 +166,7 @@ export function useCadParams(die: string | null, config: string | null, enabled:
       if (!dry) {
         const t = (j as { table?: CadParamsData }).table;
         if (t) { setData(t); was.current = t.rebuild?.state ?? null; } else void refresh(true);
+        window.dispatchEvent(new CustomEvent(CONSTRUCTION_SAVED));
       }
       return { ok: true, lines: [], changed: ((j as { changed?: string[] }).changed ?? []) };
     } catch (e) { return { ok: false, lines: [String(e)], changed: [] }; }

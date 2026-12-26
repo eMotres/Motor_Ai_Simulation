@@ -6,6 +6,8 @@ import type { DiagramEdge, DiagramGroup, DiagramNode, ProjectDiagram } from './p
 
 export const BLOCK_W = 220;
 const PAD = 26, HEAD = 40, ROW_GAP = 34, ROOM = 60;
+/** A row up to this length is read on the screen; a longer one is folded (a frame: sooner, it stands beside others). */
+const LONG = 2600, LONG_FRAME = 1300;
 
 // -- text and the size of a block -------------------------------------------------------------------------------------------------------------
 
@@ -82,14 +84,52 @@ export function adopt(d: ProjectDiagram): ProjectDiagram {
  *  somebody placed, and the neighbours make room.  `room` is the screen (width by height): a diagram nobody placed runs from left to right or
  *  downwards, whichever is shown larger there. */
 export function arrange(d: ProjectDiagram, all = false, room = 1.7): ProjectDiagram {
-  const across = arrangeTo(d, all, 'LR');
+  const across = arrangeTo(d, all, 'LR', room);
   if (!all && [...d.nodes, ...d.groups].some((r) => r.placed !== false)) return across;
-  const down = arrangeTo(d, all, 'TB');
   const size = (x: ProjectDiagram) => { const v = closeGroups(x, new Set(x.groups.filter((g) => g.closed).map((g) => g.id))), b = bounds([...v.groups, ...v.nodes]); return Math.max(b.w, b.h * room); };
+  const down = arrangeTo(d, all, 'TB', room, size(across) > LONG);                                // one readable row is not folded into columns
   return size(down) < size(across) * 0.9 ? down : across;
 }
 
-function arrangeTo(d: ProjectDiagram, all: boolean, rankdir: 'LR' | 'TB'): ProjectDiagram {
+/** A long row of steps goes on in a next row under it, as a text does (steps downwards: in a next column), with as many rows as show it largest. */
+function fold(rows: Row[], down: boolean, room: number, long: number, gap: number, shift: (r: Row, dx: number, dy: number) => void): void {
+  const [at, size, side, high] = down ? (['y', 'h', 'x', 'w'] as const) : (['x', 'w', 'y', 'h'] as const);
+  const whole = bounds(rows), shown = (l: number, h: number) => (down ? Math.max(h, l * room) : Math.max(l, h * room));
+  if (shown(whole[size], whole[high]) <= long) return;
+  const steps: Row[][] = [];
+  for (const r of [...rows].sort((a, b) => a[at] + a[size] / 2 - b[at] - b[size] / 2)) {        // the blocks of one step stand on one line
+    const last = steps[steps.length - 1]?.[0];
+    if (last && Math.abs(last[at] + last[size] / 2 - r[at] - r[size] / 2) < 3) steps[steps.length - 1].push(r); else steps.push([r]);
+  }
+  const length = steps.map((s) => Math.max(...s.map((r) => r[size])));
+  const lines = (most: number): number[][] => {
+    const out: number[][] = [[]];
+    let sum = 0;
+    length.forEach((l, i) => { if (out[out.length - 1].length && sum + l > most) { out.push([]); sum = 0; } out[out.length - 1].push(i); sum += l + gap; });
+    return out;
+  };
+  const height = (line: number[]) => bounds(line.flatMap((i) => steps[i]))[high], extent = (line: number[]) => line.reduce((s, i) => s + length[i] + gap, -gap);
+  const cost = (l: number[][]) => shown(Math.max(...l.map(extent)), l.reduce((s, x) => s + height(x) + ROOM, -ROOM));
+  let best = lines(Infinity);
+  for (let i = 0; i < length.length; i++) for (let j = i, sum = 0; j < length.length; j++) {     // a row is as long as some run of steps
+    sum += length[j] + (j > i ? gap : 0);
+    const next = lines(sum);
+    if (cost(next) < cost(best) * 0.98) best = next;
+  }
+  if (cost(best) > shown(whole[size], whole[high]) * 0.8) return;
+  let y = whole[side];
+  for (const line of best) {
+    const top = bounds(line.flatMap((i) => steps[i]))[side], h = height(line);
+    let x = whole[at];
+    for (const i of line) {
+      for (const r of steps[i]) { const l = Math.round(x + (length[i] - r[size]) / 2 - r[at]), a = Math.round(y - top); shift(r, down ? a : l, down ? l : a); }
+      x += length[i] + gap;
+    }
+    y += h + ROOM;
+  }
+}
+
+function arrangeTo(d: ProjectDiagram, all: boolean, rankdir: 'LR' | 'TB', room: number, folding = true): ProjectDiagram {
   const nodes = d.nodes.map(sized), groups = d.groups.map((g) => ({ ...g }));
   const rows: Row[] = [...groups, ...nodes], kids = members(rows), frames = new Map(groups.map((g) => [g.id, g]));
   const stored = new Map(d.nodes.map((n) => [n.id, n]));
@@ -111,12 +151,12 @@ function arrangeTo(d: ProjectDiagram, all: boolean, rankdir: 'LR' | 'TB'): Proje
 
   const spread = (list: Row[], at: string): void => {
     const g = new dagre.graphlib.Graph({ multigraph: true });
-    const words = Math.max(0, ...d.edges.map((e) => textWidth(wireLabel(e), 11.5, true)));
-    g.setGraph({ rankdir, nodesep: ROW_GAP, edgesep: 14, ranksep: rankdir === 'TB' ? 70 : Math.min(220, Math.max(90, words + 50)), marginx: 0, marginy: 0 });
-    g.setDefaultEdgeLabel(() => ({}));
     const mine = new Set(list), linked = new Set<Row>(), power = new Set(d.layers.filter((l) => l.power || l.kind === 'shaft').map((l) => l.id));
     const fixing = new Set(d.layers.filter((l) => l.kind === 'fixing').map((l) => l.id)), rest = d.edges.filter((e) => !fixing.has(e.layer));
     const ends = (e: DiagramEdge) => [memberOf(e.from, at), memberOf(e.to, at)], here = (e: DiagramEdge) => { const [a, b] = ends(e); return !!a && !!b && a !== b && mine.has(a) && mine.has(b); };
+    const words = Math.max(0, ...d.edges.filter(here).map((e) => textWidth(wireLabel(e), 11.5, true))), ranksep = rankdir === 'TB' ? 70 : Math.min(220, Math.max(90, words + 50));
+    g.setGraph({ rankdir, nodesep: ROW_GAP, edgesep: 14, ranksep, marginx: 0, marginy: 0 });
+    g.setDefaultEdgeLabel(() => ({}));
     // what only carries the others does not stand in the row of what flows, unless there is nothing else
     for (const e of rest.some(here) ? rest : d.edges) {
       if (!here(e)) continue;
@@ -126,6 +166,7 @@ function arrangeTo(d: ProjectDiagram, all: boolean, rankdir: 'LR' | 'TB'): Proje
     }
     if (linked.size) dagre.layout(g);
     for (const r of linked) { const p = g.node(r.id); shift(r, Math.round(p.x - r.w / 2) - r.x, Math.round(p.y - r.h / 2) - r.y); }
+    if (folding && linked.size) fold([...linked], rankdir === 'TB', at ? 1.7 : room, at ? LONG_FRAME : LONG, ranksep, shift);
     // a block without any wire stands in rows under the rest
     const alone = list.filter((r) => !linked.has(r));
     const area = alone.reduce((s, r) => s + (r.w + ROW_GAP) * (r.h + ROW_GAP), 0);

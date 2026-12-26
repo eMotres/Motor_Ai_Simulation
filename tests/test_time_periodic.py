@@ -211,17 +211,24 @@ def _ring_of_magnets(n_mag=5, n_el=6, r=0.05):
     return mags, cen, np.full(cen.shape[1], 1e-6), pitch
 
 
-def test_shortcut_maps_the_reference_magnet_to_every_pole():
+def test_shortcut_carries_the_damage_of_every_magnet_to_every_pole():
+    """In one window the magnets meet different instants, so two of them carry
+    damage at two different ends: every pole gets BOTH, element by element (the
+    worst magnet's alone lost the other's until 2026-12-26)."""
     mags, cen, ar, pitch = _ring_of_magnets()
     maps, info = tp.magnet_image_maps(mags, cen, ar, 2, -1, pitch, len(mags))
     assert maps is not None, info
+    assert 1 + len(maps) == len(mags)          # every image of every magnet
     br = np.ones(cen.shape[1])
-    ref = 2
-    br[mags[ref]["idx"]] = np.linspace(0.8, 0.95, len(mags[ref]["idx"]))
-    new, mi = tp.map_br_from_reference(mags, ref, br, maps)
-    assert mi["complete"]
-    for d in mags:                     # every magnet carries the same map,
-        assert np.allclose(new[d["idx"]], br[mags[ref]["idx"]])   # element by element
+    n = len(mags[0]["idx"])
+    br[mags[2]["idx"][:2]] = (0.80, 0.90)      # the worst magnet
+    br[mags[4]["idx"][-1]] = 0.95              # another one, at its other end
+    want = np.ones(n)
+    want[:2] = (0.80, 0.90)
+    want[-1] = 0.95
+    new = tp.image_min_br(mags, br, maps)
+    for d in mags:
+        assert np.allclose(new[d["idx"]], want)
 
 
 def test_image_min_is_the_elementwise_minimum_over_poles():
@@ -459,6 +466,37 @@ def test_the_shortcut_window_is_exactly_one_sixth():
     assert tp.demag_window_frames(40) == 7          # rounded up where it does not divide
     assert tp.demag_window_frames(12) == 2
     assert tp.demag_window_frames(6) == 2           # at least two frames
+
+
+def test_the_first_march_of_the_shortcut_starts_on_the_full_grid_and_goes_on():
+    """The window that holds the worst instant, on the 1/6-period grid the full
+    pre-pass starts on (frame 0), the next window and the one half a period
+    later, as runs of consecutive frames: a magnet meets them one after the
+    other, each with its own damage."""
+    assert tp.demag_first_march(29, 8, 48) == [list(range(24, 40)),
+                                               list(range(48, 56))]
+    # few steps per period: touching windows are ONE run, no frame twice
+    assert tp.demag_first_march(7, 2, 12) == [[6, 7, 8, 9], [12, 13]]
+    assert tp.demag_first_march(1, 2, 6) == [[1, 2, 3, 4, 5]]
+    # 40 steps do not divide by 6: the nearest frame of each sixth (0, 7, 13,
+    # 20, 27, 33), never 7 frames after 7 frames, which drifts off the grid by
+    # 15 electrical degrees
+    assert [tp.demag_first_march(k, 7, 40)[0][0] for k in (6, 7, 12, 14, 39)] == [
+        0, 7, 7, 13, 33]
+    for n in (12, 24, 36, 40, 48, 96):
+        w = tp.demag_window_frames(n)
+        for worst in range(n):
+            runs = tp.demag_first_march(worst, w, n)
+            flat = [k for r in runs for k in r]
+            assert abs(flat[0] - round(flat[0] * 6 / n) * n / 6) <= 0.5
+            assert flat[0] <= worst < flat[0] + w
+            assert flat == sorted(set(flat))
+            assert set(flat) == {flat[0] + s + j for s in (0, w, n // 2)
+                                 for j in range(w)}
+            for r in runs:
+                assert r == list(range(r[0], r[-1] + 1))
+            for a, b in zip(runs, runs[1:]):
+                assert b[0] > a[-1] + 1
 
 
 def test_the_shortcut_is_never_taken_from_the_environment():

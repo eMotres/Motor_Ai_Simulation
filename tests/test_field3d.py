@@ -231,7 +231,8 @@ def test_final_has_the_steps_a_final_ripple_needs_and_fits_the_limits():
 def test_the_estimate_says_what_it_stands_on_and_leaves_out_what_nobody_measured(monkeypatch):
     s = S.validate(S.presets(40.0, 0.5)["quick"])
     e = S.estimate(MACHINE, s, "prisms")
-    assert e["cells"] > 0 and e["states"] == 12 and e["seconds"] > 0 and e["memory_gb"] > 0 and "s3x-25" in e["basis"]["from"]
+    assert e["cells"] > 0 and e["states"] == 12 and e["seconds"] > 0 and e["memory_gb"] > 0
+    assert e["basis"]["from"] in {r["from"] for r in S.MEASURED if r["engine"] == "prisms"}
     assert S.estimate(MACHINE, {**s, "h_solid_mm": 0.7}, "prisms")["seconds"] > e["seconds"]
     loaded = S.estimate(MACHINE, {**s, "solve_type": "static", "element_order": 1}, "edges")
     assert loaded["seconds"] > 0 and loaded["memory_gb"] > 0 and loaded["states"] == 1 and "s3ui-api4" in loaded["memory_basis"]
@@ -261,8 +262,9 @@ def test_a_run_that_is_too_large_is_refused_before_it_starts():
 
 def test_what_the_solver_does_not_do_yet_is_said():
     assert E.capabilities()["solve_types"] == ["no_load", "static"]
-    bad = E.not_delivered({"solve_type": "losses", "coil_model": "strip", "element_order": 1, "symmetry": "sector_half"})
-    assert {b["field"] for b in bad} == {"solve_type", "coil_model"}
+    asked = {"solve_type": "losses", "coil_model": "strip", "element_order": 1, "symmetry": "sector_half"}
+    assert {b["field"] for b in E.not_delivered(asked)} == {"solve_type", "element_order"}                                     # the solver of the real coils
+    assert {b["field"] for b in E.not_delivered(asked, E.TODAY)} == {"solve_type", "coil_model"}                               # the ones before it
 
 
 # ── beside the 2-D numbers ──

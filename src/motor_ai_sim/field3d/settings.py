@@ -138,6 +138,14 @@ MEMORY_POWER = 1.1
 TRI_FIT = (60.2, 2.12, 2.68, 51.5)
 
 
+def _scaled(rows: Sequence[Mapping[str, Any]], key: str, unknowns: int, power: float) -> float:
+    """A measured figure carried over to this many unknowns: the mean (of the logarithms) over the runs of up to twice or half the size, else the nearest run.
+    One run alone would make a finer mesh look cheaper as soon as another run, made on a busier server, comes nearest."""
+    far = [abs(math.log(max(unknowns, 1) / float(r["unknowns"]))) for r in rows]
+    near = [r for r, d in zip(rows, far) if d <= math.log(2.0)] or [rows[far.index(min(far))]]
+    return math.exp(sum(math.log(float(r[key])) + power * math.log(max(unknowns, 1) / float(r["unknowns"])) for r in near) / len(near))
+
+
 def triangles(machine: Mapping[str, float], s: Mapping[str, Any]) -> int:
     """Triangles of the solved sector, from the wished sizes: area over size squared, with the sizes as ``motor_mesh.build_section_mesh_2d`` grades them
     (the gap size within 0.3 mm of the gap, from there growing evenly to the size of the far air)."""
@@ -196,19 +204,18 @@ def estimate(machine: Mapping[str, float], s: Mapping[str, Any], engine: str, ow
     out: Dict[str, Any] = {"cells": cells, "unknowns": unknowns, "states": states, "seconds": None, "memory_gb": None, "basis": None, "memory_basis": None}
     if rows:
         near = min(rows, key=lambda r: abs(math.log(max(unknowns, 1) / float(r["unknowns"]))))
-        q = max(unknowns, 1) / float(near["unknowns"])
+        first = _scaled(rows, "first_s", unknowns, TIME_POWER)
         # a run at one angle says nothing about the next one: the ratio of the nearest run over several angles, else as long as the first
         pair = [r for r in rows + MEASURED if r["engine"] == engine and r.get("next_s")]
         ratio = float(pair[0]["next_s"]) / float(pair[0]["first_s"]) if pair else 1.0
-        nxt = float(near.get("next_s") or float(near["first_s"]) * ratio)
-        out["seconds"] = round((float(near["first_s"]) + nxt * (states - 1)) * q ** TIME_POWER)
+        ratio = float(near["next_s"]) / float(near["first_s"]) if near.get("next_s") else ratio
+        out["seconds"] = round(first * (1.0 + ratio * (states - 1)))
         out["basis"] = {"from": near.get("from"), "cells": near.get("cells"), "seconds": near.get("first_s"), "gb": near.get("gb"), "threads": near.get("threads")}
         # the nearest run may have no measured memory while another one of the same solver has
         heavy = [r for r in rows if r.get("gb")] or [r for r in MEASURED if r["engine"] == engine and r.get("gb")]
         if heavy:
-            m = min(heavy, key=lambda r: abs(math.log(max(unknowns, 1) / float(r["unknowns"]))))
-            out["memory_gb"] = round(max(0.7, float(m["gb"]) * (max(unknowns, 1) / float(m["unknowns"])) ** MEMORY_POWER), 1)
-            out["memory_basis"] = m.get("from")
+            out["memory_gb"] = round(max(0.7, _scaled(heavy, "gb", unknowns, MEMORY_POWER)), 1)
+            out["memory_basis"] = min(heavy, key=lambda r: abs(math.log(max(unknowns, 1) / float(r["unknowns"])))).get("from")
     return out
 
 

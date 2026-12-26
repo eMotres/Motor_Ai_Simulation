@@ -261,3 +261,94 @@ def test_the_recess_meshes_for_every_gap(gap):
     assert r["min_area"] > 1e-12, r          # no numerically-zero triangle
     assert r["n_sub_deg"] == 0, r            # no sliver anywhere
     assert r["min_ang"] > 0.5, r
+
+
+_CHILD_APP = textwrap.dedent("""
+    import json, sys
+    import numpy as np
+    from motor_ai_sim.cadquery_geometry import CadQueryMotor
+    from motor_ai_sim.simulation.fem_solver_2d import (
+        _build_full_disk_from_halves, _simplify_polys, build_mesh_from_polygons)
+    geo = json.loads(sys.argv[1])
+    m = CadQueryMotor(); m.set_parameters(geo)
+    out = {}
+    for ns in (2, 1):
+        polys = _simplify_polys(m.get_2d_polygons(0.0), tol_mm=0.01)
+        if ns == 1:
+            r = _build_full_disk_from_halves(polys, 0.0, 1.5, 0.3, 1.2, False, 0.4, m.parameters, None)
+        else:
+            r = build_mesh_from_polygons(polys, 0.0, mesh_size_mm=1.5, geo_cfg=m.parameters, n_sectors=2)
+        mesh = r[0]
+        x, y = mesh.p[0, mesh.t], mesh.p[1, mesh.t]
+        ar = 0.5*np.abs((x[1]-x[0])*(y[2]-y[0]) - (x[2]-x[0])*(y[1]-y[0]))
+        def ang(a, b, c):
+            v1 = np.stack([x[b]-x[a], y[b]-y[a]]); v2 = np.stack([x[c]-x[a], y[c]-y[a]])
+            n = np.maximum(np.linalg.norm(v1, axis=0)*np.linalg.norm(v2, axis=0), 1e-30)
+            return np.degrees(np.arccos(np.clip((v1*v2).sum(0)/n, -1, 1)))
+        am = np.minimum(np.minimum(ang(0,1,2), ang(1,0,2)), ang(2,0,1))
+        once = np.unique(np.sort(mesh.t, axis=0), axis=1).shape[1]
+        out[str(ns)] = {"ne": int(mesh.t.shape[1]), "twice": int(mesh.t.shape[1] - once),
+                        "min_ang": float(am.min()), "min_area": float(ar.min()), "n_sub_deg": int((am < 1).sum())}
+    print(json.dumps(out))
+""")
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("gap", [0.0, 0.03, 0.05, 0.07, 0.1])
+def test_the_recess_meshes_on_the_paths_the_program_uses(gap):
+    """The same recesses through the two paths of the Mesh view: a half, and the full ring stitched from two halves.  The
+    program left the closed ring of the test above on 2026-06-09 (85d8b0c01), because gmsh meshes the iron twice there.  At
+    0.1 mm the half carried two triangles without area (the full ring four) until ``_split_flat_triangles``.
+    The sharpest corner here (0.48 deg, two elements) does not depend on the recess and is not judged by this test."""
+    import json
+    env = dict(os.environ)
+    env.pop("SB_NEEDLE_TOL_MM", None)
+    out = subprocess.run([sys.executable, "-c", _CHILD_APP, json.dumps(dict(GEO_50, magnet_up_gap=gap))],
+                         capture_output=True, text=True, timeout=300, env=env)
+    assert out.returncode == 0, out.stderr[-3000:]
+    for ns, r in json.loads(out.stdout.strip().splitlines()[-1]).items():
+        assert r["ne"] > 5000 and r["twice"] == 0, (ns, r)      # no triangle is there twice
+        assert r["min_area"] > 1e-12, (ns, r)
+
+
+# ---------------------------------------------------------------------------
+# Triangles without area
+
+
+def _square_with_a_flat_triangle():
+    """A unit square of two regions, below and above y = 0.5.  The lower one has the vertex M = (0.4, 0.5) on the seam, the
+    upper one does not: the flat triangle A-M-B closes the seam."""
+    import numpy as np
+    from skfem import MeshTri
+    p = np.array([[0, 0], [1, 0], [1, .5], [.4, .5], [0, .5], [0, 1], [1, 1]], float).T
+    t = np.array([[0, 1, 3], [1, 2, 3], [0, 3, 4], [4, 3, 2], [4, 2, 6], [4, 6, 5]]).T
+    return MeshTri(p, t), np.array([5, 5, 5, 3, 3, 3], dtype=np.int16)
+
+
+def _areas(mesh):
+    import numpy as np
+    x, y = mesh.p[0, mesh.t], mesh.p[1, mesh.t]
+    return 0.5 * np.abs((x[1] - x[0]) * (y[2] - y[0]) - (x[2] - x[0]) * (y[1] - y[0]))
+
+
+def test_a_flat_triangle_is_divided_out_and_the_mesh_stays_conforming():
+    import numpy as np
+    from motor_ai_sim.simulation.mesher import _split_flat_triangles
+    mesh, tags = _square_with_a_flat_triangle()
+    assert _areas(mesh).min() == 0.0
+    out, new = _split_flat_triangles(mesh, tags)
+    assert _areas(out).min() > 0.01
+    assert np.array_equal(out.p, mesh.p)                                      # no node moved, none added
+    for tag in (3, 5):                                                        # each region keeps its area
+        assert _areas(out)[new == tag].sum() == pytest.approx(_areas(mesh)[tags == tag].sum(), abs=1e-15)
+    edges = np.sort(np.hstack([out.t[[0, 1]], out.t[[1, 2]], out.t[[2, 0]]]), axis=0)
+    _, n = np.unique(edges, axis=1, return_counts=True)
+    assert set(n) == {1, 2} and (n == 1).sum() == 6                           # the six edges of the outline, no crack inside
+    assert new.dtype == tags.dtype
+
+
+def test_a_mesh_without_a_flat_triangle_is_handed_back_untouched():
+    from motor_ai_sim.simulation.mesher import _split_flat_triangles
+    mesh, tags = _split_flat_triangles(*_square_with_a_flat_triangle())
+    again, same = _split_flat_triangles(mesh, tags)
+    assert again is mesh and same is tags

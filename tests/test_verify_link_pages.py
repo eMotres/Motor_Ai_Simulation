@@ -209,7 +209,9 @@ def test_expired_unknown_and_forged_links_show_the_resend_page(env):
     _register()
     U = env["U"]
     old = U.issue_short_link(NEW, "verify", ttl_s=-5)
-    for sid in (old, "AAAAAAAAAAAAAAAA", "x", sid_of(env["outbox"][-1])[:-1] + "_"):
+    good = sid_of(env["outbox"][-1])
+    forged = good[:-1] + ("-" if good.endswith("_") else "_")               # one id in 64 ends with "_" by itself
+    for sid in (old, "AAAAAAAAAAAAAAAA", "x", forged):
         r = client.get(f"{LINK}/v/{sid}")
         assert r.status_code == 200 and 'method="post"' in r.text and 'action="/api/auth/link/resend"' in r.text
         assert "expired" in r.text and not U.is_verified(U.get_user(NEW)), sid

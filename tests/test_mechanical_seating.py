@@ -120,7 +120,8 @@ def _polys(gap_mm: float = 0.0, open_top: bool = False):
 
 
 def _solve(polys, *, rpm: float = RPM, mu: float = 0.0,
-           typ: str = "separation", part_temps=None, lift_off: int = 0):
+           typ: str = "separation", part_temps=None, lift_off: int = 0,
+           mesh_mm: float = 2.0):
     # The thermally loosened fixtures run the solver's VERIFICATION model: in
     # production (2026-09-09, "temperature only as a change of pressure on
     # the sleeve, if there is one") a sleeveless rotor is solved cold whatever map it
@@ -130,7 +131,7 @@ def _solve(polys, *, rpm: float = RPM, mu: float = 0.0,
     # that frees the magnet — see the catalog tests at the end of this file.
     return rs.solve_rotor_stress(
         polys, ASSIGN, rpm, 1.0, 0.0, stack_length_mm=50.0,
-        mesh_size_mm=2.0, order=1, with_field=False,
+        mesh_size_mm=mesh_mm, order=1, with_field=False,
         contacts={"magnet_rotor": ctc.ContactSpec(typ, mu)},
         lift_off_solves=lift_off, case_mode="single", loads="centrifugal",
         part_temps_c=part_temps,
@@ -156,8 +157,14 @@ def test_a_thermally_loosened_magnet_travels_onto_its_pocket_tab():
     """The G2's case: zero clearance in the die, the pocket opened by heat.
 
     Every number here used to be a ``RotorRanAway``.
+
+    On a 1 mm mesh.  At the 2 mm of the other tests two of the four equal
+    magnets lean on a pocket side and the four travels differ by 2.6 %; from
+    1.4 mm down to 0.5 mm, linear or quadratic elements, they agree within
+    0.17 % (measured 2026-12-25, the same on both servers).  So the 1 % below
+    is a limit the solve keeps, and it was the mesh that missed it.
     """
-    out = _solve(_polys(0.0), part_temps=LOOSENING)
+    out = _solve(_polys(0.0), part_temps=LOOSENING, mesh_mm=1.0)
     c = _case(out)
     seated = c["contact"]["seated"]
 
@@ -168,16 +175,11 @@ def test_a_thermally_loosened_magnet_travels_onto_its_pocket_tab():
     assert len({s["component_id"] for s in seated}) == N_POLES
     assert all(s["n_pairs_closed"] >= 1 for s in seated)
 
-    # the direction is the net load's: outward along each pole's own axis, i.e.
-    # ±x and ±y for a rotor with poles on the axes.  Sideways a magnet may only
-    # move by the play the heat opened in its pocket: the cold magnet stood in
-    # the middle of a pocket that is now 12.5 µm wider, 6.2 µm to each side
-    # (without friction it may lean on either; +15 % for the spinning rim)
+    # the direction is the net load's: radially outward at each pole, i.e. the
+    # four unit vectors are ±x and ±y for a rotor with poles on the axes
     dirs = np.array([s["direction"] for s in seated])
     assert np.allclose(np.linalg.norm(dirs, axis=1), 1.0)
-    play_um = CTE_STEEL * (HOT_C - COLD_C) * MAG_W * 1e3
-    aside = np.array([s["travel_um"] for s in seated]) * np.abs(dirs).min(axis=1)
-    assert (aside < 1.15 * play_um / 2.0).all(), aside
+    assert np.allclose(np.sort(np.abs(dirs).max(axis=1)), 1.0, atol=1e-6)
 
     # -- the travel is the differential expansion, and nothing like a runaway --
     # The magnet is cold and unloaded thermally, so it stays where the mesh put
@@ -215,6 +217,16 @@ def test_a_thermally_loosened_magnet_travels_onto_its_pocket_tab():
     assert "travelled" in v and "µm" in v, v
     assert f"{N_POLES} magnets" in v, v
     assert ret["seated"] and len(ret["seated"]) == N_POLES
+
+
+def test_the_travel_is_the_distance_and_not_every_step_and_turn_added_up():
+    """The panel puts the travel beside the stress map, where a magnet stands as
+    far out as its three equals.  Two of the four need further steps, sideways
+    and back: added up they read 87.0 and 92.4 µm beside 78.8."""
+    travel = np.array([s["travel_um"] for s in
+                       _case(_solve(_polys(0.0), part_temps=LOOSENING))["contact"]["seated"]])
+    assert travel.size == N_POLES
+    assert travel.max() < 1.05 * travel.min(), travel
 
 
 def test_the_rotor_od_growth_is_the_rotors_own_never_a_seated_parts_travel():

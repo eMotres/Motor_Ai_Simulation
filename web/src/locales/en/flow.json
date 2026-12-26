@@ -14,7 +14,7 @@
     "motor": "Motor"
   },
   "tip": {
-    "air_speed_ms": "Speed of the air that reaches the motor.",
+    "air_speed_ms": "Speed of the air that reaches the motor. 0 = the ends of the gap are closed.",
     "air_temp_c": "Temperature of the air before it reaches the motor.",
     "rpm": "Speed at which the rotor turns in the calculation.",
     "fineness": "How finely the air is divided into cells. Coarse is for a first look, medium for a result, fine to prove a result. The run states its uncertainty.",
@@ -22,6 +22,7 @@
   },
   "basis": {
     "duty": "Taken from the operating point.",
+    "closed": "The motor is housed: no air is blown through the gap.",
     "assumed": "Not in the operating point: this value is assumed.",
     "typed": "Changed here, for this run only."
   },
@@ -89,7 +90,8 @@
     "range": "{field} must lie between {low} and {high}",
     "not_delivered": "{field}: the connected solver cannot do this yet",
     "own_motor": "Flow runs are kept for motors of the shared catalogue only",
-    "no_current": "The losses follow from the current, and this operating point has no stored current. Order the flow alone, or compute the operating point first."
+    "no_current": "The losses follow from the current, and this operating point has no stored current. Order the flow alone, or compute the operating point first.",
+    "closed_gap": "Losses and temperatures together can be calculated for open motors only so far: the heat of a closed motor leaves through its housing and its mount, which an order does not contain yet. Switch this off for a closed gap."
   },
   "from2d": {
     "title": "From 2-D",
@@ -234,6 +236,7 @@
     "withheld": "No temperatures: the run did not pass its checks.",
     "otherPoint": "No difference is given: the two columns belong to different points.",
     "none": "The application has no temperatures for this operating point yet.",
+    "storedAt": "The application calculated its values on {when}.",
     "rangeTip": "The range that the uncertainty of the calculated flow leaves, in kelvin."
   },
   "losses": {
@@ -557,6 +560,7 @@
     "stopped": "stopped",
     "stopped_on_request": "stopped on request",
     "this_case_is_not_ready_yet_only_the_air_gap_can_be_calculated_now": "This case is not ready yet: only the air gap can be calculated now.",
+    "losses_and_temperatures_together_can_be_calculated_for_open_motors_only_so_far_order_the_closed_gap_alone": "Losses and temperatures together can be calculated for open motors only so far: order the closed gap alone.",
     "the_speed_of_the_rotor_must_be_above_n": "The speed of the rotor must be above 0.",
     "the_losses_follow_from_the_current_and_this_operating_point_has_none_stored_order_the_flow_alone_or_compute_the_operating_point_first": "The losses follow from the current, and this operating point has none stored: order the flow alone, or compute the operating point first.",
     "n_cells_first_cell_centre_at_y_n_on_the_faces_at_the_gap_n_on_the_sides_of_slots_and_recesses_n_at_most": "{a} cells; first cell centre at y+ {b} on the faces at the gap, {c} on the sides of slots and recesses, {d} at most",

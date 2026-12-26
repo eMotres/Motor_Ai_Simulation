@@ -18,10 +18,11 @@ def problem(field: str, code: str, text: str, **values: Any) -> Dict[str, Any]:
 
 def defaults(today: Mapping[str, Any]) -> Dict[str, Any]:
     """Settings that work without knowing anything about flow: those of the duty, and where each came from."""
-    speed = today.get("air_speed_ms")
+    closed = today.get("open") is False                      # a housed motor: the ends of the gap are closed, whatever blows along its outside
+    speed = 0.0 if closed else today.get("air_speed_ms")
     air = today.get("air_temp_c")
-    return {"values": {"case": "gap", "air_speed_ms": speed if speed is not None else 10.0, "air_temp_c": air if air is not None else AIR_TEMP_C, "rpm": today.get("rpm"), "fineness": "medium", "coupled": bool(today.get("current_a"))},
-            "basis": {"air_speed_ms": "duty" if speed is not None else "assumed", "air_temp_c": "duty" if air is not None else "assumed", "rpm": "duty" if today.get("rpm") is not None else "missing"}}
+    return {"values": {"case": "gap", "air_speed_ms": speed if speed is not None else 10.0, "air_temp_c": air if air is not None else AIR_TEMP_C, "rpm": today.get("rpm"), "fineness": "medium", "coupled": bool(today.get("current_a")) and not closed},
+            "basis": {"air_speed_ms": "closed" if closed else "duty" if speed is not None else "assumed", "air_temp_c": "duty" if air is not None else "assumed", "rpm": "duty" if today.get("rpm") is not None else "missing"}}
 
 
 def validate(raw: Mapping[str, Any], base: Mapping[str, Any]) -> Dict[str, Any]:

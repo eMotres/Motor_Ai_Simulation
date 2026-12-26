@@ -32,7 +32,7 @@ const FlowSettings: React.FC<FlowSettingsProps> = ({ plan, run, starting, error,
   if (!plan) return <Card title={t('settings.title')} testId="flow-settings">{error ? <Alert severity="error">{error}</Alert> : <LinearProgress />}</Card>;
   const s = plan.settings, e = plan.engine, busy = live(run), no = plan.problems.find((p) => p.code === 'engine_none' || p.code === 'engine_silent');
   const say = (f: string): string | undefined => { const p = plan.problems.find((x) => x.field === f); return p && problemText(t, p); };
-  const from = (k: string): string => (s[k as keyof Settings] === plan.defaults[k as keyof Settings] ? t(`basis.${plan.defaults_basis[k] === 'duty' ? 'duty' : 'assumed'}`) : t('basis.typed'));
+  const from = (k: string): string => (s[k as keyof Settings] === plan.defaults[k as keyof Settings] ? t(`basis.${['duty', 'closed'].includes(plan.defaults_basis[k]) ? plan.defaults_basis[k] : 'assumed'}`) : t('basis.typed'));
   const box = (k: 'air_speed_ms' | 'air_temp_c' | 'rpm', unit: string): React.ReactNode => (
     <Line label={t(`set.${k}`)} tip={`${t(`tip.${k}`)} ${from(k)}`}><NumberBox label={t(`set.${k}`)} value={s[k] ?? ''} error={say(k)} onCommit={(v) => onChange({ [k]: v } as Partial<Settings>)} /><Typography sx={{ fontSize: 13, width: 30 }}>{unit}</Typography></Line>);
   const cases = CASES.filter((c) => e.cases.includes(c));

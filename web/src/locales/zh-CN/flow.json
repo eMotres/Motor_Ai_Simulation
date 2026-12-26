@@ -14,7 +14,7 @@
     "motor": "电机"
   },
   "tip": {
-    "air_speed_ms": "到达电机的空气速度。",
+    "air_speed_ms": "到达电机的空气速度。0 = 气隙两端封闭。",
     "air_temp_c": "空气到达电机之前的温度。",
     "rpm": "计算中转子的转速。",
     "fineness": "空气划分网格的细密程度。粗：初步查看；中：正式结果；细：验证结果。计算会给出其不确定度。",
@@ -22,6 +22,7 @@
   },
   "basis": {
     "duty": "取自工况。",
+    "closed": "电机带外壳：没有空气吹过气隙。",
     "assumed": "工况中没有：此值为假定值。",
     "typed": "在此处修改，仅用于本次计算。"
   },
@@ -89,7 +90,8 @@
     "range": "{field}必须在 {low} 与 {high} 之间",
     "not_delivered": "{field}：当前连接的求解器暂不支持",
     "own_motor": "流动计算仅适用于共享目录中的电机",
-    "no_current": "损耗由电流决定，而该工况没有存储电流。请只计算流动，或先计算该工况。"
+    "no_current": "损耗由电流决定，而该工况没有存储电流。请只计算流动，或先计算该工况。",
+    "closed_gap": "损耗与温度的耦合计算目前仅适用于开放式电机：封闭式电机的热量通过外壳和安装面散出，订单中尚不包含这部分。计算封闭气隙时请关闭此项。"
   },
   "from2d": {
     "title": "来自 2D",
@@ -234,6 +236,7 @@
     "withheld": "无温度：计算未通过检查。",
     "otherPoint": "不给出差值：两列属于不同工况。",
     "none": "应用尚无该工况的温度。",
+    "storedAt": "应用的数值计算于 {when}。",
     "rangeTip": "由流动计算的不确定度造成的温度范围，单位 K。"
   },
   "losses": {
@@ -557,6 +560,7 @@
     "stopped": "已停止",
     "stopped_on_request": "已按要求停止",
     "this_case_is_not_ready_yet_only_the_air_gap_can_be_calculated_now": "该算例尚未就绪：目前只能计算气隙。",
+    "losses_and_temperatures_together_can_be_calculated_for_open_motors_only_so_far_order_the_closed_gap_alone": "损耗与温度的耦合计算目前仅适用于开放式电机：封闭气隙请单独计算。",
     "the_speed_of_the_rotor_must_be_above_n": "转子转速必须大于 0。",
     "the_losses_follow_from_the_current_and_this_operating_point_has_none_stored_order_the_flow_alone_or_compute_the_operating_point_first": "损耗由电流决定，而该工况没有存储电流：请只计算流动，或先计算该工况。",
     "n_cells_first_cell_centre_at_y_n_on_the_faces_at_the_gap_n_on_the_sides_of_slots_and_recesses_n_at_most": "{a} 个单元；首层单元中心的 y+：气隙两侧表面 {b}，槽口和凹槽侧面 {c}，最大 {d}",

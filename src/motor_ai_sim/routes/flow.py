@@ -139,6 +139,8 @@ def _plan(req: PlanRequest, authorization: Optional[str]) -> Dict[str, Any]:
         problems.append(S.problem("motor", "own_motor", "flow runs are kept for motors of the shared catalogue"))
     if settings.get("coupled") is True and not next((d for d in doc.get("duties") or [] if isinstance(d, dict) and d.get("name") == duty), {}).get("current_arms"):
         problems.append(S.problem("coupled", "no_current", "the losses follow from the current, and this operating point has none stored"))
+    if settings.get("coupled") is True and settings.get("air_speed_ms") == 0:
+        problems.append(S.problem("coupled", "closed_gap", "losses and temperatures together can be calculated for open motors only so far: the heat of a closed one leaves through housing and mount"))
     if not problems:
         problems += RUNS.not_delivered(settings, eng)
         measured = eng["measured"] + [m for m in (S.measured_of(d) for _i, d in ST.all_results()) if m]
@@ -171,6 +173,8 @@ def start(req: PlanRequest, authorization: str = Header(default=None)):
     # the motor travels with the order as it stands in the catalogue now; the solver writes nothing back
     spec = {"belongs_to": {"die": p["die"], "configuration": p["config"], "duty": p["duty"]}, "settings": p["settings"], "today": p["today"], "build": _builds(p["die"], p["_doc"])[0],
             "machine": {"die": family._die_doc_for_sig(p["die"]), "configuration": p["_doc"]}}
+    if p["settings"].get("coupled"):
+        spec["machine"]["cards"] = _cards(spec["machine"])
     try:
         run_id = RUNS.start(_plain(spec), _JOBS.current_owner(), p["engine"], p["expected"])
     except RUNS.Busy as e:
@@ -189,6 +193,33 @@ def start(req: PlanRequest, authorization: str = Header(default=None)):
                 RUNS.not_started(run_id, str(e), cancelled=False)
         _WSP.bind_thread(work, daemon=True, name="flow-run").start()
     return {"id": run_id, "expected": p["expected"]}
+
+
+def _cards(machine: Any) -> Dict[str, str]:
+    """The library cards that the motor names, as this server has them now, YAML text by file: the losses may be calculated on another computer whose copy of the library is older.
+    They stay in the order; no answer of the page shows them."""
+    import yaml
+    from motor_ai_sim import bearings, materials
+    libs = {"materials_library.yaml": materials._load(), "bearings_library.yaml": bearings._load()}
+    out: Dict[str, Dict[str, Dict[Any, Any]]] = {f: {} for f in libs}
+    todo, names = [machine], set()
+    while todo:                                              # a bearing names its grease: the cards are looked through as well
+        while todo:
+            v = todo.pop()
+            if isinstance(v, dict):
+                todo += v.values()
+            elif isinstance(v, (list, tuple)):
+                todo += v
+            elif isinstance(v, str):
+                former = materials.legacy_magnet(v)          # "F52SH_150C" stands for the card F52SH
+                names |= {v, materials.canonical_material_name(v), *(former[:1] if former else ())}
+        for f, lib in libs.items():
+            for section, cards in lib.items():
+                for n in (set(cards) & names if isinstance(cards, dict) else ()):
+                    if isinstance(cards[n], dict) and n not in out[f].get(section, {}):
+                        out[f].setdefault(section, {})[n] = cards[n]
+                        todo.append(cards[n])
+    return {f: yaml.safe_dump(s, sort_keys=False, allow_unicode=True) for f, s in out.items() if s}
 
 
 def _plain(v: Any) -> Any:

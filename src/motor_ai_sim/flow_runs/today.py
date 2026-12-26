@@ -53,13 +53,27 @@ def of_row(row: Mapping[str, Any]) -> Dict[str, Any]:
             "stale": row.get("build_stale")}
 
 
+def _open(die: str, config: str, cfg: Mapping[str, Any], duty: str) -> Optional[bool]:
+    """Whether air is blown through the motor: as its stored temperatures were calculated, without them as its thermal settings say; ``None`` = nobody has said it."""
+    from motor_ai_sim import duty_results
+    from motor_ai_sim.coupled_continuous_rating import cooling_from_duty_thermal
+    kept = (duty_results.get(die, config) or {}).get(duty) or {}
+    for kind in ("thermal", "coupled"):
+        th = kept.get(kind)
+        if isinstance(th, dict) and isinstance(th.get("cooling"), dict):
+            return cooling_from_duty_thermal(th).get("frame") == "open"
+    d = next((d for d in cfg.get("duties") or [] if isinstance(d, dict) and d.get("name") == duty), {})
+    frame = [x.get("frame") for x in (d.get("thermal"), cfg.get("thermal_defaults")) if isinstance(x, dict) and x.get("frame")]
+    return str(frame[0]).strip().lower() == "open" if frame else None
+
+
 def of_duty(die: str, config: str, path: Any, cfg: Dict[str, Any], duty: str, authorization: Optional[str]) -> Dict[str, Any]:
     """``KeyError`` when the configuration has no such duty."""
     from motor_ai_sim.development import motors
     view = motors.motor_view_for(die, config, path, cfg, authorization)
     for row in view.get("duties") or []:
         if row.get("duty") == duty:
-            return of_row({**row, "electromagnetic": {"p_sleeve_w": _sleeve(cfg, duty), **(row.get("electromagnetic") or {})}})
+            return {**of_row({**row, "electromagnetic": {"p_sleeve_w": _sleeve(cfg, duty), **(row.get("electromagnetic") or {})}}), "open": _open(die, config, cfg, duty)}
     if duty in {str(d.get("name")) for d in cfg.get("duties") or [] if isinstance(d, dict)}:
-        return of_row({"duty": duty})
+        return {**of_row({"duty": duty}), "open": _open(die, config, cfg, duty)}
     raise KeyError(duty)

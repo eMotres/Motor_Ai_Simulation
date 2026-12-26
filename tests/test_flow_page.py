@@ -13,6 +13,7 @@ import time
 from pathlib import Path
 
 import pytest
+import yaml
 
 import flow_standin_solver as FAKE
 from motor_ai_sim import auth
@@ -226,6 +227,21 @@ def test_a_wrong_setting_is_named_and_not_repaired(flow, wrong, field):
     assert [x["field"] for x in plan(flow, **wrong).json()["problems"]] == [field]
 
 
+def test_a_housed_motor_starts_with_closed_ends_and_without_the_losses(flow, monkeypatch):
+    from motor_ai_sim import duty_results
+    d = S.defaults({"rpm": 100.0, "current_a": 5.0, "air_speed_ms": 15.0, "open": False})
+    assert d["values"]["air_speed_ms"] == 0.0 and d["values"]["coupled"] is False and d["basis"]["air_speed_ms"] == "closed"      # what blows along its outside is not in its gap
+    assert S.defaults({"rpm": 100.0, "air_speed_ms": 15.0, "open": True})["values"]["air_speed_ms"] == 15.0
+    assert [(x["field"], x["code"]) for x in plan(flow, coupled=True, air_speed_ms=0).json()["problems"]][:1] == [("coupled", "closed_gap")]
+    cfg = {"duties": [{"name": "rated"}]}
+    assert T._open("D", "C", cfg, "rated") is None and T._open("D", "C", {**cfg, "thermal_defaults": {"frame": "open"}}, "rated") is True
+    kept = {"point": {"cooling_mode": "air"}, "cooling": {"outer": {"mode": "air", "air_speed_mps": 15.0}, "end_windings": {"mode": "housed"}}}
+    monkeypatch.setattr(duty_results, "get", lambda die, config: {"rated": {"thermal": kept}})
+    assert T._open("D", "C", {**cfg, "thermal_defaults": {"frame": "open"}}, "rated") is False                                    # the stored map wins over the settings
+    kept["cooling"]["end_windings"] = {"mode": "air", "air_speed_mps": 15.0}
+    assert T._open("D", "C", cfg, "rated") is True
+
+
 def test_still_air_is_a_question_for_the_gap():
     assert S.CASES == ("gap",) and not S.validate({"air_speed_ms": 0}, S.defaults({"rpm": 100.0})["values"])["problems"]
 
@@ -328,6 +344,17 @@ def test_run_from_start_to_result(solver):
     assert before == {p: p.read_bytes() for p in solver["dies_dir"].rglob("*.yaml")}      # the catalogue is as it was
     order = json.loads((ST.runs_dir() / rid / "spec.json").read_text())
     assert order["machine"]["die"]["geometry"]["num_slots"] == 12 and order["settings"]["case"] == "gap" and order["build"]
+    assert isinstance(order["machine"].get("cards"), dict) == order["settings"]["coupled"]      # the library travels only with an order that calculates losses
+
+
+def test_a_coupled_order_carries_the_cards_that_the_motor_names(monkeypatch):
+    from motor_ai_sim import bearings, materials
+    from motor_ai_sim.routes import flow
+    monkeypatch.setattr(materials, "_load", lambda: {"note": "text", "steel": {"S1": {"loss": {50: 1.0}}, "S2": {"loss": {50: 2.0}}}, "magnet": {"F52SH": {"br": 1.2}, "M2": {"br": 1.3}}})
+    monkeypatch.setattr(bearings, "_load", lambda: {"bearings": {"B1": {"d": 25, "lubricant": "G1"}, "B2": {"d": 30}}, "lubricants": {"G1": {"nu40": 100.0}, "G2": {"nu40": 50.0}}})
+    got = {f: yaml.safe_load(t) for f, t in flow._cards({"die": {"geometry": {}}, "configuration": {"materials": {"stator_core": "S1", "magnet": "F52SH_150C"}, "bearings": {"front": {"name": "B1"}}}}).items()}
+    assert got == {"materials_library.yaml": {"steel": {"S1": {"loss": {50: 1.0}}}, "magnet": {"F52SH": {"br": 1.2}}},
+                   "bearings_library.yaml": {"bearings": {"B1": {"d": 25, "lubricant": "G1"}}, "lubricants": {"G1": {"nu40": 100.0}}}}
 
 
 def test_a_changed_motor_makes_the_run_outdated(solver):

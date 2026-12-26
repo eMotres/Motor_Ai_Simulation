@@ -100,7 +100,7 @@ const FlowPage: React.FC = () => {
       </Box>
       {plan?.can_delete && <IconButton size="small" aria-label={t('runs.delete')} onClick={() => setAsked(x)}><DeleteOutlineIcon sx={{ fontSize: 18 }} /></IconButton>}
     </Box>)}
-    {ended.map((x) => <Box key={x.id} sx={{ borderTop: '1px solid', borderColor: 'divider', fontSize: 13, py: 0.75, px: 0.5 }}><b>{t(`status.${x.status}`)}</b>{x.error ? `: ${x.error}` : ''}{x.settings?.case ? <><br />{[t(`kind.${x.settings.case}`), x.created ? when(new Date(1000 * x.created).toISOString(), i18n.language) : '', x.settings.fineness ? t(`fineness.${x.settings.fineness}`) : ''].filter(Boolean).join(', ')}</> : null}</Box>)}
+    {ended.map((x) => <Box key={x.id} sx={{ borderTop: '1px solid', borderColor: 'divider', fontSize: 13, py: 0.75, px: 0.5 }}><b>{t(`status.${x.status}`)}</b>{x.error ? `: ${x.error}` : ''}{x.settings?.case ? <><br />{[t(`kind.${x.settings.case}`), x.created ? when(x.created, i18n.language) : '', x.settings.fineness ? t(`fineness.${x.settings.fineness}`) : ''].filter(Boolean).join(', ')}</> : null}</Box>)}
     {(plan?.broken ?? []).map((x) => <Alert key={x.id} severity="warning" sx={{ py: 0, mt: 0.5, fontSize: 13 }}>{t('runs.broken', { id: x.id, why: x.error })}</Alert>)}
   </Card>;
 

@@ -197,7 +197,7 @@ const FlowSceneViewer: React.FC<FlowSceneViewerProps> = (props) => {
 
   const bands = useMemo(() => Array.from({ length: N_BANDS }, (_, i) => N_BANDS - 1 - i), []);
   return <Box ref={host} data-testid="flow-view" sx={{ position: 'relative', width: '100%', height: '100%', overflow: 'hidden', bgcolor: 'var(--panel-2)', touchAction: 'none' }}>
-    <Box data-testid="flow-legend" sx={{ position: 'absolute', left: 10, top: 10, zIndex: 3, px: 1, py: 0.75, borderRadius: 1, bgcolor: 'background.paper', border: '1px solid', borderColor: 'divider', fontSize: 12, lineHeight: 1.2, pointerEvents: 'none', maxWidth: 150 }}>
+    <Box data-testid="flow-legend" sx={{ position: 'absolute', left: 10, top: 10, zIndex: 3, px: 1, py: 0.75, borderRadius: 1, bgcolor: 'background.paper', border: '1px solid', borderColor: 'divider', fontSize: 12, lineHeight: 1.2, pointerEvents: 'none', maxWidth: { xs: 104, sm: 150 } }}>
       <Box sx={{ fontWeight: 700, mb: 0.75 }}>{legendTitle}</Box>
       <Box sx={{ display: 'flex' }}>
         <Box sx={{ width: 14 }}>{bands.map((k) => <Box key={k} sx={{ height: 15, bgcolor: `rgb(${bandColor(k, N_BANDS).map(Math.round).join(',')})` }} />)}</Box>

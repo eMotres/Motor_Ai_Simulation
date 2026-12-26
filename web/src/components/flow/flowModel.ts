@@ -15,7 +15,7 @@ export interface Today {
   losses: { part: string; watts: number; source: 'em' | 'formula' }[];
   temperatures: { part: string; max_c: Num; mean_c: Num }[];
 }
-export interface Engine { connected: boolean; kind?: string | null; why?: string | null; last_seen?: string | null; cases: string[]; fineness: string[]; coupled: boolean; cpus?: Num; memory_gb?: Num }
+export interface Engine { connected: boolean; kind?: string | null; why?: string | null; last_seen?: Num; cases: string[]; fineness: string[]; coupled: boolean; cpus?: Num; memory_gb?: Num }
 export interface Expected { minutes: number; memory_gb: Num; cpus: Num; cells: Num; basis: 'same_motor' | 'other_motor'; runs: number }
 export interface Row { id: string; kind: string; title: string; subtitle?: string; created_at: string; duty: string | null; fineness?: string | null; coupled: boolean; verdict: Verdict; views: number; outdated: boolean | null }
 export type Verdict = 'passed' | 'failed' | 'unchecked' | 'unfinished';
@@ -70,8 +70,9 @@ export function span(seconds: number): { unit: 's' | 'min' | 'h'; value: string 
   if (seconds < 5400) return { unit: 'min', value: String(Math.round(seconds / 60)) };
   return { unit: 'h', value: (seconds / 3600).toFixed(1) };
 }
-export function when(iso: string | null | undefined, lang: string): string {
-  const d = iso ? new Date(iso) : null;
+/** A moment: the text of a result file, or the server's clock in seconds. */
+export function when(at: string | number | null | undefined, lang: string): string {
+  const d = at ? new Date(typeof at === 'number' ? 1000 * at : at) : null;
   return !d || Number.isNaN(d.getTime()) ? '–' : d.toLocaleString(lang, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 }
 /** What was typed in a number field: a number, or the text itself, so that the server can say what is wrong with it. */

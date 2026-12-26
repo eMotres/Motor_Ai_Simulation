@@ -60,7 +60,7 @@
   },
   "engine": {
     "none": "This server cannot calculate the flow: no flow solver is connected to it. Stored results are shown as usual.",
-    "silent": "The flow solver does not answer since {when}. Stored results are shown as usual."
+    "silent": "The flow solver has not answered since {when}. Stored results are shown as usual."
   },
   "start": "Start",
   "stop": "Stop",

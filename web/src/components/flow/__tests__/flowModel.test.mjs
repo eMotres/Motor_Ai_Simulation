@@ -72,3 +72,9 @@ t('colours: a quantity with a sign keeps its middle, one name with two meanings 
   const f = (key, label, min, max) => ({ key, label, unit: 'C', scale: 'sequential', min, max }), v = (...fields) => ({ id: 'x', title: '', fields, files: [] });
   assert.deepEqual(M.fieldsOf([v(f('temperature', 'Air', 20, 90)), v(f('temperature', 'Part', 25, 120)), v(f('temperature', 'Air', 10, 50))]).map((x) => [x.label, x.min, x.max]), [['Air / Part', 10, 120]]);
 });
+
+t('a moment is read from a text and from the clock of the server in seconds', () => {
+  assert.equal(M.when(Date.UTC(2026, 11, 26, 17, 8) / 1000, 'en'), M.when('2026-12-26T17:08:00Z', 'en'));
+  assert.match(M.when(Date.UTC(2026, 11, 26, 12, 0) / 1000, 'en'), /Dec 26/);
+  assert.equal(M.when(null, 'en'), '\u2013');
+});

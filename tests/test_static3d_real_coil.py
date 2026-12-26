@@ -15,7 +15,7 @@ import scipy.sparse as sp
 from motor_ai_sim.simulation.static3d import coil_source as cs
 from motor_ai_sim.simulation.static3d import filaments as fil
 from motor_ai_sim.simulation.static3d.omega import MU0, EdgeField, Linear, OmegaModel, SheetIron
-from motor_ai_sim.simulation.static3d.prism import GZ, TRI_L, Multilevel, NotPositive, PrismSpace, pcg
+from motor_ai_sim.simulation.static3d.prism import GZ, TRI_L, Direct, Multilevel, NotPositive, Patch, PlaneSpace, PrismSpace, pcg
 from motor_ai_sim.simulation.static3d.strip_coil import CoilIntersection, StripCoil
 
 
@@ -88,17 +88,78 @@ def test_both_ways_to_assemble_agree_and_the_coarse_operator_is_the_projected_on
     assert np.abs(s.reduce(s.load(F, np.arange(s.n_slab), tri)) - A @ x).max() < 1e-12 * np.abs(A @ x).max()
 
 
+def _soft(rng, *shape):
+    """Tensors of a material that is soft across one direction in the plane and 1000 times harder along it, another direction at every place."""
+    a = rng.uniform(0.0, math.pi, shape)
+    e = np.stack([np.cos(a), np.sin(a), 0.0 * a])
+    return 1000.0 * np.eye(3).reshape((3, 3) + (1,) * len(shape)) - 999.0 * e[:, None] * e[None]
+
+
+def test_a_patch_of_iron_is_added_where_it_belongs_and_nothing_else_moves(box):
+    """Some prisms of some slabs, added as one patch, against the same prisms one slab after the other; only the entries it names change, and the solver that
+    takes over nothing but those is the one that is made anew."""
+    s, rng = box, np.random.default_rng(3)
+    base, slabs, tri = s.new(), [1, 2, 3], np.array([0, 3, 4, 7, 11, 20])
+    for k in range(s.n_slab):
+        s.add_linear(base, k, np.ones(s.T), np.full(s.T, 0.4))
+    patch, reach = Patch(s, slabs, tri), None
+    M = Multilevel(s)
+    for turn in range(3):
+        D, data, want = _soft(rng, len(slabs), 3, 6, tri.size), *(tuple(d.copy() for d in base) for _ in range(2))
+        patch.add(data, D)
+        for i, k in enumerate(slabs):
+            s.add_blocks(want, k, tri, s.blocks(tri), D[:, :, i])
+        for i in range(3):
+            assert np.abs(data[i] - want[i]).max() < 1e-13 * np.abs(want[i]).max()
+            assert np.unique(patch.reach[i]).size == patch.reach[i].size
+            still = np.ones(data[i].size, bool)
+            still[patch.reach[i]] = False
+            assert np.array_equal(data[i].ravel()[still], base[i].ravel()[still]) and still.any()
+        reach = reach or [patch.reach[0]]
+        M.update(s.fine.matrix(data[0]), data, reach)
+        fresh, r = Multilevel(s), rng.standard_normal(s.n)
+        fresh.update(s.fine.matrix(data[0]), data)
+        for (A, _), (B, _) in zip(M.lines.before + M.lines.after, fresh.lines.before + fresh.lines.after):
+            assert np.array_equal(A.data, B.data)
+        assert np.abs(M(r) - fresh(r)).max() < 1e-5 * np.abs(fresh(r)).max()
+        fresh.release()
+    M.release()
+
+
+def test_the_plane_alone_is_one_slab_whose_field_is_the_same_at_every_height():
+    """Unknowns, loads and matrix of the plane against those of a slab with free faces, held to functions that do not change along ``z``."""
+    p, t = grid(np.linspace(0.0, 1.0, 5), np.linspace(0.0, 1.3, 4))
+    left, right = np.flatnonzero(p[0] < 1e-9), np.flatnonzero(p[0] > 1.0 - 1e-9)
+    how = dict(ties=(right, left, np.full(left.size, -1)), zero=p[1] < 1e-9)
+    slab, plane, rng = PrismSpace(p, t, [0.0, 0.3], zero_top=False, **how), PlaneSpace(p, t, 0.3, **how), np.random.default_rng(4)
+    tri, mu = np.arange(slab.T), np.exp(rng.standard_normal(slab.T))
+    D = _soft(rng, 6, slab.T)[:, :, None].repeat(3, 2)                                        # the same in the three heights
+    a, b = slab.new(), plane.new()
+    for s, data in ((slab, a), (plane, b)):
+        s.add_linear(data, 0, mu, mu)
+        s.add_blocks(data, 0, tri, s.blocks(tri), D)
+    Z = np.kron(np.ones((3, 1)), np.eye(plane.n))                                             # values of the plane -> the same on the three levels
+    A, B = slab.fine.matrix(a[0]).toarray(), plane.fine.matrix(b[0]).toarray()
+    assert np.abs(Z.T @ A @ Z - B).max() < 1e-13 * np.abs(B).max()
+    x = rng.standard_normal(plane.n)
+    assert np.array_equal(plane.full(x), slab.full(Z @ x))
+    H = slab.gradient(slab.full(Z @ x), [0], tri)
+    assert np.abs(plane.gradient(plane.full(x), [0], tri) - H).max() < 1e-12 * np.abs(H).max()
+    F = rng.standard_normal((3, 1, 3, 6, slab.T))
+    want = Z.T @ slab.reduce(slab.load(F, [0], tri))
+    assert np.abs(plane.reduce(plane.load(F, [0], tri)) - want).max() < 1e-12 * np.abs(want).max()
+    M, r = Direct(plane), rng.standard_normal(plane.n)
+    M.update(plane.fine.matrix(b[0]))
+    assert np.abs(M(r) - np.linalg.solve(B, r)).max() < 1e-10 * np.abs(M(r)).max()
+    M.release()
+
+
 def test_the_cycle_of_the_solver_step_by_step(box):
     """Iron that is soft along one direction, another one in every prism: what saturation makes of it.  The cycle against the same steps written out with full
     matrices; it is symmetric and positive, and a solve with it ends at the right place."""
     s, rng = box, np.random.default_rng(2)
-    a = rng.uniform(0.0, math.pi, (s.n_slab, s.T))
-    e = np.stack([np.cos(a), np.sin(a), 0.0 * a])
     data, tri = s.new(), np.arange(s.T)
-    G = s.blocks(tri)
-    for k in range(s.n_slab):
-        D = 1000.0 * np.eye(3)[:, :, None] - 999.0 * e[:, None, k] * e[None, :, k]
-        s.add_blocks(data, k, tri, G, np.broadcast_to(D[:, :, None, None], (3, 3, 3, 6, s.T)))
+    Patch(s, np.arange(s.n_slab), tri).add(data, np.broadcast_to(_soft(rng, s.n_slab, 1, 1, s.T), (3, 3, s.n_slab, 3, 6, s.T)))
     A = s.fine.matrix(data[0])
     M = Multilevel(s)
     M.update(A, data)

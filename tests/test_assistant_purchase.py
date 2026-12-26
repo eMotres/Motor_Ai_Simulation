@@ -11,9 +11,10 @@ from tests.test_assistant_boards import audit, press
 from tests.test_assistant_edit import rename
 from tests.test_assistant_fields import fill, part_of, saved, scoped, shown
 from tests.test_assistant_orders import chat, prepare  # noqa: F401
-from tests.test_assistant_reads_2 import day, place, shop
+from tests.test_assistant_reads_2 import place, shop
 from tests.test_production_access import CONFIG, DIE, ENGINEER, prod_env  # noqa: F401
 from tests.test_production_order import URL, env, order  # noqa: F401
+from tests.utc_day import day, one_day  # noqa: F401
 
 ADD, PRICE, COST, PRICES, BOUGHT, CAME, STOCK = AP.ANSWERS
 #: one valid request of each operation (``ready`` prepares what it needs)

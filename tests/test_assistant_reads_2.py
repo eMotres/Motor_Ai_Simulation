@@ -1,7 +1,6 @@
 """The assistant answers what is ordered and not here, what the assembly waits for and what has no price (owner 2026-12-25).  Reading only.  Generic fixtures."""
 from __future__ import annotations
 
-import datetime
 import json
 
 import pytest
@@ -12,13 +11,9 @@ from tests.test_assistant_edit import groups, rename
 from tests.test_assistant_orders import SECRETS, chat, orders, prepare  # noqa: F401
 from tests.test_production_access import ADMIN, CONFIG, DIE, prod_env  # noqa: F401
 from tests.test_production_order import URL, env, order  # noqa: F401
+from tests.utc_day import day, one_day  # noqa: F401
 
 ASKED = ("bom.awaited", "bom.missing", "bom.gaps, what=price")
-TODAY = datetime.date.today()
-
-
-def day(n):
-    return (TODAY + datetime.timedelta(days=n)).isoformat()
 
 
 def place(env, ids, on=None, qty=None):  # noqa: F811

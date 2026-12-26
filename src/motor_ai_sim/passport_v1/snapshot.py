@@ -332,8 +332,22 @@ def machine_snapshot(*, tag: str, die: Mapping[str, Any], cfg: Mapping[str, Any]
     }
     if plan:
         snap["plan"] = dict(plan)
+    from motor_ai_sim.simulation.geometry_2d import coils_tag, slots_of
+    placed = coils_tag(slots_of(geo))
+    if placed:                          # absent on every slot count whose coils have not moved: its snapshots keep their shape
+        snap["coil_placement"] = placed
     snap["signatures"] = signatures(snap)
     return snap
+
+
+def older_coils_problem(snap: Mapping[str, Any]) -> Optional[str]:
+    """Why a work folder with this snapshot must not be continued or assembled by today's code; ``None`` when it may.  Its
+    results, its calibration and its d axis were solved with the coils on the teeth between the wound ones."""
+    from motor_ai_sim.simulation.geometry_2d import OLDER_COILS_NOTE, older_coils, slots_of
+    if not older_coils(slots_of(dict(snap.get("geometry") or {})), snap.get("coil_placement")):
+        return None
+    return ("the results in this folder were " + OLDER_COILS_NOTE.split(";")[0]
+            + "; new ones do not belong beside them: prepare a new work folder")
 
 
 def signatures(snap: Mapping[str, Any]) -> Dict[str, str]:

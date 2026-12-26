@@ -23,10 +23,12 @@ const mappedTemperature = (temperatures: Record<string, unknown>, aliases: strin
   }
   return undefined;
 };
-const formatValue = (value: unknown, partial = false, t: (key: string) => string = (x) => x) => {
+/** Decimals of a result by its unit: a voltage of 48.213 V says no more than 48.2 V (below 10: two).  A unit that is not listed keeps three. */
+const DIGITS: Record<string, number> = { V: 1, W: 1, '°C': 1, 'A/mm²': 1, '%': 2, 'N·m/kg': 2 };
+const formatValue = (value: unknown, partial = false, t: (key: string) => string = (x) => x, unit?: string) => {
   if (value === null || value === undefined || value === '') return '-';
   if (typeof value === 'boolean') return value ? t('comparison.yes') : t('comparison.no');
-  if (typeof value === 'number') return `${Number(value.toFixed(3))}${partial ? '*' : ''}`;
+  if (typeof value === 'number') return `${Number(value.toFixed(Math.max(DIGITS[unit ?? ''] ?? 3, Math.abs(value) < 10 ? 2 : 0)))}${partial ? '*' : ''}`;
   return `${String(value)}${partial ? '*' : ''}`;
 };
 /** `specPoints` (owner 2026-11-09): when given, a variant's duty rows are cut to the specification's points + one cold no-load duty
@@ -95,9 +97,14 @@ export function developmentComparisonRows(motors: ProjectMotor[], specPoints: Sp
     });
   });
 }
+/** What may be ranked against what: the same duty of the project's motors.  A no-load point beside a peak says nothing about either. */
+export const comparisonRankGroup = (row: DevelopmentComparisonRow): string => {
+  const torque = finite(row.values.keyTorque);
+  return torque !== undefined && Math.abs(torque) < 1e-9 ? 'no load' : String(row.inputs.duty ?? '').trim().toLowerCase();
+};
 export function developmentComparisonColumns(t: (key: string, args?: Record<string, unknown>) => string, rows: DevelopmentComparisonRow[] = []): SharedComparisonColumn<DevelopmentComparisonRow>[] {
   const input = (key: string, label: string, unit?: string): SharedComparisonColumn<DevelopmentComparisonRow> => ({ key, label: t(`comparison.column.${label}`), unit, kind: 'input', value: (r) => r.inputs[key], format: (v) => formatValue(v, false, t) });
-  const result = (key: string, label: string, unit: string | undefined, better?: 'hi' | 'lo'): SharedComparisonColumn<DevelopmentComparisonRow> => ({ key, label: t(`comparison.column.${label}`), unit, kind: 'result', better, value: (r) => r.values[key], format: (v) => formatValue(v, false, t) });
+  const result = (key: string, label: string, unit: string | undefined, better?: 'hi' | 'lo'): SharedComparisonColumn<DevelopmentComparisonRow> => ({ key, label: t(`comparison.column.${label}`), unit, kind: 'result', better, value: (r) => r.values[key], format: (v) => formatValue(v, false, t, unit) });
     const mass = result('mass', 'mass', 'kg', 'lo');
   mass.rankValues = (comparisonRows) => {
     const measured = comparisonRows.filter((r) => finite(r.values.mass) !== undefined);
@@ -116,7 +123,7 @@ export function developmentComparisonColumns(t: (key: string, args?: Record<stri
   };
   torqueMass.noColor = (r, comparisonRows) => r.values.massPartial === true
     && comparisonRows.some((row) => row.values.massPartial !== true && finite(row.values.torqueMass) !== undefined);
-  torqueMass.format = (v, r) => formatValue(v, r.values.massPartial === true, t);
+  torqueMass.format = (v, r) => formatValue(v, r.values.massPartial === true, t, 'N·m/kg');
   torqueMass.title = mass.title;
   const losses = result('losses', 'totalLosses', 'W', 'lo');
   losses.rankValues = (comparisonRows) => {
@@ -126,14 +133,14 @@ export function developmentComparisonColumns(t: (key: string, args?: Record<stri
   };
   losses.noColor = (r, comparisonRows) => r.values.lossPartial === true
     && comparisonRows.some((row) => row.values.lossPartial !== true && finite(row.values.losses) !== undefined);
-  losses.format = (v, r) => formatValue(v, r.values.lossPartial === true, t);
+  losses.format = (v, r) => formatValue(v, r.values.lossPartial === true, t, 'W');
   losses.title = (_v, r) => r.values.lossPartial === true ? t('comparison.partialLosses') : undefined;
   const dynamicTemperatures = Array.from(new Set(rows.flatMap((row) => Object.keys(row.values).filter((key) => key.startsWith('temperature:'))))).sort()
     .map((key): SharedComparisonColumn<DevelopmentComparisonRow> => ({
       key, label: t('comparison.componentTemp', { part: translatedTemperatureParts[key.slice('temperature:'.length)]
         ? t(`comparison.temperaturePart.${translatedTemperatureParts[key.slice('temperature:'.length)]}`)
         : key.slice('temperature:'.length).replace(/_/g, ' ') }),
-      unit: '°C', kind: 'result', better: 'lo', value: (r) => r.values[key], format: (v) => formatValue(v, false, t),
+      unit: '°C', kind: 'result', better: 'lo', value: (r) => r.values[key], format: (v) => formatValue(v, false, t, '°C'),
     }));
   // Die and configuration are already in the row label (Variant) - no second copy of them (owner 2026-10-25).
   const keyPoint = (key: string, label: string, unit: string, targetFlag?: string, digits = 1): SharedComparisonColumn<DevelopmentComparisonRow> => ({

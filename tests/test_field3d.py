@@ -383,8 +383,17 @@ def test_a_catalogue_motor_brings_its_own_2d_result(card):
     assert C.stored_2d(pt, "aa", None)["checked"] is False
     assert C.stored_2d({**pt, "rpm": 3100}, "aa", CARD_GEO) == {"missing": "other_point"} and C.stored_2d({**pt, "duty": "peak"}, "aa", CARD_GEO) == {"missing": "no_run"}
     for other in ({"connection": "4P"}, {"star_delta": "delta"}, {"materials": {"magnet": "M2"}}, {"own_cards": "x"}):
-        assert C.stored_2d({**pt, **other}, "aa", CARD_GEO) == {"missing": "other_motor"}, other
-    assert C.stored_2d(pt, "aa", {**CARD_GEO, "air_gap": 0.0005}) == {"missing": "other_motor"}
+        want = {"connection": {"key": "connection", "from": "2S", "to": "4P"}, "star_delta": {"key": "star_delta", "from": "star", "to": "delta"},
+                "materials": {"key": "material", "part": "magnet", "from": "M1", "to": "M2"}, "own_cards": {"key": "own_cards", "from": None, "to": None}}[next(iter(other))]
+        got = C.stored_2d({**pt, **other}, "aa", CARD_GEO)
+        assert got == {"missing": "other_motor", "differs": [{**want, "unit": ""}]}, other
+        assert C.tables({"numbers": {}}, got)["two_d"] == got                                           # and the page gets the names
+    assert C.stored_2d(pt, "aa", {**CARD_GEO, "air_gap": 0.0005}) == {
+        "missing": "other_motor", "differs": [{"key": "geometry", "part": "air_gap", "from": 0.0003, "to": 0.0005, "unit": ""}]}
+    both = C.stored_2d(pt, "aa", {**CARD_GEO, "air_gap": 0.0005, "stator_outer_radius": 0.021})["differs"]
+    assert [d["part"] for d in both] == ["air_gap"]                                                      # a radius that follows from others is left out ...
+    only = C.stored_2d(pt, "aa", {**CARD_GEO, "stator_outer_radius": 0.021})["differs"]
+    assert [d["part"] for d in only] == ["stator_outer_radius"]                                          # ... unless it is all there is
     card["stale"] = True
     assert C.stored_2d(pt, "aa", CARD_GEO) == {"missing": "other_motor"}                                # the card was changed after its result
     card["stale"] = None
@@ -556,7 +565,7 @@ def solver(fake, monkeypatch):
     return mode
 
 
-BODY = {"point": {"current_A_rms": 10, "gamma_deg": 5, "rpm": 3000, "daxis_deg": 0, "magnet_temp_c": 80}, "preset": "quick",
+BODY = {"point": {"current_A_rms": 10, "gamma_deg": 5, "rpm": 3000, "daxis_deg": 210, "magnet_temp_c": 80}, "preset": "quick",
         "geo": None, "mat": json.dumps({"assignment": {"stator_core": "20SW1200", "rotor_core": "20SW1200", "magnet": "N45SH"}, "materials": {}})}
 
 
@@ -617,7 +626,7 @@ def test_cancel_and_a_failure_reach_the_page(env, folder, solver):              
 def test_an_unknown_d_axis_is_no_obstacle_and_a_known_one_is_taken_over(env, folder, monkeypatch):                             # noqa: F811
     from motor_ai_sim.field3d import daxis
     body = {**BODY, "point": {k: v for k, v in BODY["point"].items() if k != "daxis_deg"}}
-    for there in (None, 60.0):
+    for there in (None, 210.0):
         monkeypatch.setattr(daxis, "known", lambda override, connection: there)
         p = client.post("/api/static3d/runs/plan", json=body, headers=env["admin"]).json()
         assert p["inputs"].get("daxis_deg") == there and not [x for x in p["problems"] if x["field"] == "daxis_deg"]

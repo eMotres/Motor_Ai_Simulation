@@ -308,16 +308,21 @@ def superseded_run_rows(take: dict, results: list) -> list:
     """Duties whose coupled result this take changes while the saved run record in the holder's copy is still the older one: the catalogue row would keep showing the old
     numbers after the save.  Warning only (not part of the approval hash): ``[{config, duty, drive, recorded_at, reason, coupled_at}]``."""
     from motor_ai_sim import run_currency as _rc
+    from motor_ai_sim.routes import family as _fam
     die, led, out = str(take["die"]), _ledger(_tk.ledger_path(take["id"])), []
+
+    def read(name: str) -> dict:
+        p = _tk.dies_layer_dir(take["id"]) / die / name
+        return _load(p if p.is_file() else _shared_die(die) / name)
     for cfg, duty in sorted({(r["config"], r["duty"]) for r in results if r["kind"] == "coupled" and r["status"] != "removed"}):
-        p = _tk.dies_layer_dir(take["id"]) / die / ("%s.yaml" % cfg)
         try:
-            doc = _load(p if p.is_file() else _shared_die(die) / p.name)
+            doc, slots = read("%s.yaml" % cfg), 0
+            slots = _fam._slots_of(read("die.yaml"), doc)
         except Exception:                                   # noqa: BLE001 - an unreadable file is the change list's business, not a warning's
             continue
         entry = next((d for d in doc.get("duties") or [] if isinstance(d, dict) and str(d.get("name")) == duty), None)
         kinds = ((((led.get("results") or {}).get(die)) or {}).get(cfg) or {}).get(duty)
-        out += [{"config": cfg, "duty": duty, **r} for r in _rc.rows(entry, kinds)]
+        out += [{"config": cfg, "duty": duty, **r} for r in _rc.rows(entry, kinds, slots)]
     return out
 
 

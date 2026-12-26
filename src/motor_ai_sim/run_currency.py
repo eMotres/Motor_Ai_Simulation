@@ -93,12 +93,36 @@ def _coupled_row(kinds: Any, drive: str) -> Optional[Dict[str, Any]]:
     return None
 
 
-def superseded(duty: Any, drive: str, kinds: Any) -> Optional[Dict[str, Any]]:
+def _older_coils(slots: Any, holder: Any) -> bool:
+    """Was this summary solved with the coils on the teeth between the wound ones (``geometry_2d.older_coils``)?"""
+    from motor_ai_sim.simulation.geometry_2d import older_coils
+    s = _dict(holder)
+    return bool(s) and older_coils(slots, s.get("coil_placement"))
+
+
+def bench_ldq(duties: Any, slots: int = 0) -> Optional[Dict[str, Any]]:
+    """The configuration's stored Ld/Lq probe without current (``summary.bench_ldq`` of its duties): ``{"duty", "block",
+    "older_coils"}`` of the first duty solved with the coils where they stand today, else of the first that has a probe."""
+    found = None
+    for d in duties or []:
+        summ = _dict(_dict(d).get("summary"))
+        blk = _dict(summ.get("bench_ldq"))
+        if _num(blk.get("Ld_mH")) and _num(blk.get("Lq_mH")):
+            row = {"duty": _dict(d).get("name"), "block": blk, "older_coils": _older_coils(slots, summ)}
+            if not row["older_coils"]:
+                return row
+            found = found or row
+    return found
+
+
+def superseded(duty: Any, drive: str, kinds: Any, slots: int = 0) -> Optional[Dict[str, Any]]:
     """Why the saved run of ``duty`` for ``drive`` is not its latest answer, or ``None``.
 
     ``kinds`` is the duty's ledger node (``duty_results.get(die, cfg).get(duty)``).  ``{"reason": "newer_coupled",
     "coupled_at"}``: a coupled result of the same operating point was solved after the run.  ``{"reason": "other_point",
     "current_arms", "rpm", "gamma_deg"}``: the run was solved at that point and the duty states another one now.  ``{"reason":
+    "before_coil_placement"}``: ``slots`` is a count whose coils stood on other teeth until 2026-12-26 and the run is from
+    before (its summary has no ``coil_placement``); a coupled result from before is no newer answer to it.  ``{"reason":
     "before_gap_fix"}``: the run came from a coupled solve made before the air-gap heat-transfer correction."""
     duty = _dict(duty)
     run = _dict(duty.get("runs")).get(drive)
@@ -108,8 +132,10 @@ def superseded(duty: Any, drive: str, kinds: Any) -> Optional[Dict[str, Any]]:
     row = _coupled_row(kinds, drive)
     if row is not None and mine is not None:
         at = when(row.get("computed_at"))
-        if at is not None and at > mine and _same_point(duty, run, row):
+        if at is not None and at > mine and _same_point(duty, run, row) and not _older_coils(slots, row.get("em")):
             return {"reason": "newer_coupled", "coupled_at": row.get("computed_at")}
+    if _older_coils(slots, run.get("summary")):
+        return {"reason": "before_coil_placement"}
     elsewhere = other_point(duty, run)
     if elsewhere:
         return {"reason": "other_point", **elsewhere}
@@ -119,11 +145,11 @@ def superseded(duty: Any, drive: str, kinds: Any) -> Optional[Dict[str, Any]]:
     return None
 
 
-def view(duty: Any, drive: str, kinds: Any) -> Dict[str, Any]:
+def view(duty: Any, drive: str, kinds: Any, slots: int = 0) -> Dict[str, Any]:
     """The keys a served run row adds: ``superseded`` when it is, ``solver`` when the run's solver version is known (a run saved
     before the stamp existed has none: unknown, and it stays so)."""
     run = _dict(_dict(_dict(duty).get("runs")).get(drive))
-    sup = superseded(duty, drive, kinds)
+    sup = superseded(duty, drive, kinds, slots)
     return {**({"superseded": sup} if sup else {}),
             **({"solver": dict(run["solver"])} if isinstance(run.get("solver"), dict) and run["solver"] else {})}
 
@@ -159,16 +185,16 @@ def of_duty(die: str, cfg: str, duty: str) -> List[Dict[str, Any]]:
         from motor_ai_sim.routes import family as _fam
         doc = _fam._load_yaml(_fam._cfg_file(die, cfg), "configuration")
         entry = next((d for d in (doc.get("duties") or []) if isinstance(d, dict) and str(d.get("name")) == str(duty)), None)
-        return rows(entry, _dr.get(die, cfg).get(str(duty)))
+        return rows(entry, _dr.get(die, cfg).get(str(duty)), _fam._slots_of(_fam._die_doc_for_sig(die), doc))
     except Exception:                                       # noqa: BLE001
         return []
 
 
-def rows(entry: Any, kinds: Any) -> List[Dict[str, Any]]:
+def rows(entry: Any, kinds: Any, slots: int = 0) -> List[Dict[str, Any]]:
     """:func:`of_duty` over a duty entry and a ledger node already in hand."""
     out = []
     for drive, run in _dict(_dict(entry).get("runs")).items():
-        sup = superseded(entry, drive, kinds)
+        sup = superseded(entry, drive, kinds, slots)
         if sup:
             out.append({"drive": drive, "recorded_at": run.get("recorded_at"), **sup})
     return out

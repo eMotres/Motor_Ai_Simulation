@@ -213,5 +213,15 @@
   "optimizableOffTip": "固定：扫描与优化不会改动该参数。开启后允许其变化。",
   "optimizableLast": "至少要保留一个可优化参数。",
   "optimizableReadOnly": "可调整哪些参数由本服务器的管理员设定。",
-  "optimizableAria": "{name}：可优化"
+  "optimizableAria": "{name}：可优化",
+  "saveNoMotor": "没有打开的电机，未保存任何内容。",
+  "noMotor": "没有打开的电机。",
+  "openMotors": "打开电机列表",
+  "reset": "重置",
+  "resetTip": "按目录中保存的数据重新加载 {name}",
+  "resetTitle": "重新加载已保存的电机？",
+  "resetBody": "将按目录中保存的数据重新加载 {name}：几何、绕组、材料和工作点。未保存的修改和计算结果将丢失。",
+  "resetYes": "重新加载",
+  "resetNo": "取消",
+  "resetFailed": "未加载：{why}"
 }

@@ -355,13 +355,15 @@ def build_sheet(*, die: str, config: str, cfg_doc: Mapping[str, Any], die_doc: M
     l_test = _bi("Inductance, line to line, three pairs", "线间电感（三对）")
     l_method = _bi("LCR meter, 1 kHz; turn the rotor slowly, record the minimum and the maximum",
                    "LCR 表，1 kHz；缓慢转动转子，记录最小和最大值")
-    bench = next((d["summary"]["bench_ldq"] for d in (cfg_doc.get("duties") or []) if isinstance(d, Mapping)
-                  and isinstance(d.get("summary"), Mapping) and isinstance(d["summary"].get("bench_ldq"), Mapping)
-                  and _f(d["summary"]["bench_ldq"].get("Ld_mH")) and _f(d["summary"]["bench_ldq"].get("Lq_mH"))), None)
+    from motor_ai_sim.run_currency import bench_ldq
+    bench = bench_ldq(cfg_doc.get("duties"), int(slots or 0))
     l_ref = model.get("l_ref") or None
+    l_stale = None
     if bench:
-        ld, lq, basis = float(bench["Ld_mH"]), float(bench["Lq_mH"]), _bi("simulated LCR reading at I ≈ 0", "I ≈ 0 时的仿真 LCR 读数")
+        ld, lq = float(bench["block"]["Ld_mH"]), float(bench["block"]["Lq_mH"])
+        basis = _bi("simulated LCR reading at I ≈ 0", "I ≈ 0 时的仿真 LCR 读数")
         l_src = None
+        l_stale = _stale_text({"duty": bench["duty"], "older_build": True}) if bench["older_coils"] else None
     elif l_ref and _f(l_ref.get("ld_mh")) and _f(l_ref.get("lq_mh")):
         ld, lq = float(l_ref["ld_mh"]), float(l_ref["lq_mh"])
         basis = _bi("incremental Ld/Lq of duty %s" % l_ref.get("duty"), "工况 %s 的增量 Ld/Lq" % l_ref.get("duty"))
@@ -375,7 +377,7 @@ def build_sheet(*, die: str, config: str, cfg_doc: Mapping[str, Any], die_doc: M
                          expected=_bi("%s – %s mH (%s, 2-D, without end windings)" % (_sig(lo, 3), _sig(hi, 3), basis["en"]),
                                       "%s – %s mH（%s，二维，不含端部）" % (_sig(lo, 3), _sig(hi, 3), basis["zh"])),
                          limit=_bi("record only", "仅记录"), limit_kind="record",
-                         stale=_stale_text(source_flags(cfg_doc, l_src, build_sigs)) if l_src else None, source=l_src, required=True))
+                         stale=_stale_text(source_flags(cfg_doc, l_src, build_sigs)) if l_src else l_stale, source=l_src, required=True))
     else:
         rows.append(_row(num.get("inductance", 0), "inductance", l_test, l_method, missing=_missing("no stored Ld/Lq", "无已存 Ld/Lq"),
                          limit=_bi("record only", "仅记录"), limit_kind="record", required=True))

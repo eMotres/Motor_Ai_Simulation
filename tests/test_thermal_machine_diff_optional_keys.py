@@ -21,6 +21,11 @@ def _current():
     return T._current_machine(None)
 
 
+def _run():
+    """the key fields of a run solved today: on the slot counts whose coils came onto their own teeth on 2026-12-26 it says so"""
+    return {"coil_placement": S._coil_placement_tag()}
+
+
 @pytest.fixture()
 def sharp_run():
     """the run record of the machine that is loaded NOW, and the geometry to restore afterwards"""
@@ -34,10 +39,10 @@ def sharp_run():
 @pytest.mark.parametrize("edit", [{"magnet_flat": 1}, {"magnet_pocket_clearance": 0.04}, {"wire_bore_margin": 0.05}, {"stator_outer_notches": False}])
 def test_a_run_of_another_machine_that_differs_in_one_optional_key_is_refused(sharp_run, edit):
     client = TestClient(app)
-    assert T._machine_diff({}, sharp_run, _current(), None) == {}                      # the same machine: served
+    assert T._machine_diff(_run(), sharp_run, _current(), None) == {}                      # the same machine: served
     r = client.put("/api/geometry", json=edit)
     assert r.status_code == 200, r.text
-    diff = T._machine_diff({}, sharp_run, _current(), None)
+    diff = T._machine_diff(_run(), sharp_run, _current(), None)
     assert diff.get("geometry"), (edit, diff)                                          # on the base this is {}: the stale run was served
     assert next(iter(edit)) in diff["geometry"][0]
 
@@ -50,10 +55,10 @@ def test_a_record_that_carries_a_default_and_a_current_machine_that_omits_it_are
     cur = _current()
     cur["geometry"].pop("magnet_flat", None)
     cur["geometry"].pop("magnet_pocket_clearance", None)
-    assert T._machine_diff({}, rec, cur, None) == {}
+    assert T._machine_diff(_run(), rec, cur, None) == {}
 
 
 def test_a_real_difference_in_a_both_sides_key_is_still_reported(sharp_run):
     cur = _current()
     cur["geometry"]["magnet_height"] = float(cur["geometry"]["magnet_height"]) + 0.5
-    assert T._machine_diff({}, sharp_run, cur, None)["geometry"][0].startswith("magnet_height")
+    assert T._machine_diff(_run(), sharp_run, cur, None)["geometry"][0].startswith("magnet_height")

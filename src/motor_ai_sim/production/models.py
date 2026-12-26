@@ -1485,13 +1485,14 @@ def enrich_procurement_row(
         except ValueError:
             order_by = None
 
-    # expected_arrival = confirmed_on or requested_on or (ordered_on + lead_time_days) or due_on
+    # expected_arrival = confirmed_on or requested_on or (ordered_on + lead_time_days) or due_on.  0 days = no delivery time was given
+    # (the field's empty value): the order date is not an arrival date, so such a line is late only by a date somebody set.
     expected_arrival: Optional[str] = None
     if confirmed_on:
         expected_arrival = confirmed_on
     elif requested_on:
         expected_arrival = requested_on
-    elif ordered_on and lead_time_days >= 0:
+    elif ordered_on and lead_time_days > 0:
         try:
             od_date = datetime.date.fromisoformat(ordered_on)
             expected_arrival = (od_date + datetime.timedelta(days=lead_time_days)).isoformat()

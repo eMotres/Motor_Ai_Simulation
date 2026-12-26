@@ -394,6 +394,10 @@ def last(geo: Optional[str] = Query(default=None)) -> Dict[str, Any]:
     fp = _LAST.get("geometry_fingerprint")
     from motor_ai_sim.geo_fingerprint import same as _gfp_same
     stale = None if (not fp or not live or live == "nofp") else (not _gfp_same(fp, live))
+    from motor_ai_sim.routes.simulation import _older_coils_of
+    _em = (_LAST.get("coupling") or {}).get("em") or {}
+    if stale is False and _older_coils_of(_em, parse_geo_override(geo)):
+        stale = True                           # the same cross-section with other teeth wound (before 2026-12-26)
     _snap = getattr(_LAST, "snapshot", None)
     return {"has_result": True,
             # Under the store's lock: a coupled run finishing while this GET
@@ -1242,7 +1246,7 @@ _EM_FACE_KEYS = ("T_em_avg_Nm", "T_ripple_pct", "P_stranded_W", "P_core_W",
                  "P_solid_W", "P_mag_W", "P_shaft_W", "P_sleeve_W",
                  "P_loss_total_W", "efficiency", "I1_phase_rms_A",
                  "THD_I_pct", "THD_LL_pct", "V_line_peak_V",
-                 "n_steps_per_period")
+                 "n_steps_per_period", "coil_placement")
 
 #: The shaft-power convention of the last run (motor_ai_sim.shaft_convention), copied
 #: whole into the record's ``em`` block with the shaft power and the mode it belongs to.
@@ -9278,6 +9282,8 @@ def _cr_em_summary() -> Dict[str, Any]:
     try:
         from motor_ai_sim.routes import simulation as _sim
         res = dict(_sim._last_transient_ref.get("result") or {})
+        if _sim._older_coils_of(res):          # solved with other teeth wound (before 2026-12-26): no run of this machine
+            return {}
         return dict(res.get("summary") or {})
     except Exception:  # noqa: BLE001
         log.debug("continuous_rating: no last transient summary", exc_info=True)

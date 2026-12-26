@@ -78,3 +78,15 @@ def test_the_order_sheet_says_per_order_instead_of_zero_per_motor(env):
     rows = {str(r[1]).split("\n")[0]: r for r in xlsx_cells(env, made["id"]) if str(r[0] or "").isdigit()}
     assert rows["End cover"][6:10] == [bom_xlsx.PER_ORDER_TEXT, None, 0, 3]                          # it read "0 per motor, 10 motors, total 3"
     assert rows["Rotor shaft"][6:10] == [2, 10, 0, 20]
+
+
+def test_an_order_without_a_delivery_time_is_late_only_by_a_date_somebody_set():
+    row = {"part_id": "a", "ordered_on": "2026-12-01", "lead_time_days": 0}
+
+    def got(**kw):
+        return models.enrich_procurement_row({**row, **kw}, bom_row={"part_id": "a", "qty_per_motor": 1}, order_quantity=1, today="2026-12-20")
+    assert (got()["status"], got()["expected_arrival"]) == ("ordered", None)
+    assert got(need_by="2027-01-15")["status"] == "ordered"
+    assert got(need_by="2026-12-10")["status"] == "late"
+    assert got(lead_time_days=10)["status"] == "late"
+    assert got(lead_time_days=40)["status"] == "ordered"

@@ -151,10 +151,10 @@ def strip_currents(section: Any, coil: StripCoil) -> Tuple[Dict[str, np.ndarray]
     Read back from the 2-D solver's own winding (:func:`winding3d.slot_current_densities`): which slot belongs to which phase, the direction, and how the
     current of a turn is shared by strips that are drawn side by side but are strands of one conductor.
 
-    That code numbers the slots from the +x axis and gives slots ``2c`` and ``2c + 1`` to one coil.  Our coils sit on the tooth on the +y axis and on every
-    second one from there.  With 12 or 36 slots the two agree; with 24 or 48 the pair embraces the tooth BETWEEN two coils, and the sides of a real coil
-    would belong to different phases.  The same winding is then turned back by one slot, onto the wound teeth (``slots`` = -1, else 0): the phase axes
-    turn with it, by one slot pitch."""
+    That code gives slots ``2c`` and ``2c + 1`` to one coil and numbers them so that the pair embraces a wound tooth (``field_ops.coil_slot_index``): the tooth
+    on the +y axis and every second one from there, where our coils sit; ``slots`` is then 0.  A winding whose pairs embrace the teeth BETWEEN the coils, as
+    24 and 48 slots had it until 2026-12-26, would give the two sides of a real coil to different phases; it is turned back by one slot, onto the wound teeth
+    (``slots`` = -1), and its phase axes turn with it."""
     from .winding3d import slot_current_densities
     n, per_side = len(coil_angles_deg(section.geo)), coil.turns
     sides: Dict[str, np.ndarray] = {}

@@ -3,6 +3,7 @@
  *  with an amount, a currency, a source chip and a note.  Autosaves with the server's optimistic revision.
  *  Owner 2026-11-02 (later): a "Table | Steps" toggle (Table by default, remembered per viewer; Steps kept for rollback) -
  *  both edit the same estimate; every line has a duration in weeks and the iteration / project durations are shown. */
+import { stampText } from '../../../../lib/stampText';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert, Box, Button, ButtonBase, ButtonGroup, Chip, CircularProgress, Collapse, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, MenuItem, Select,
@@ -437,7 +438,7 @@ export default function CostEstimateWizard({ projectId, language, t, who, onShar
     <StepCard title={t('costEstimate.snapshots')} tip={t('costEstimate.snapshotTip')}>
       {snapshots.length === 0 ? <Typography sx={{ fontSize: 13, color: 'var(--text-3)' }}>{t('costEstimate.noSnapshots')}</Typography>
         : <Stack spacing={0.6}>{snapshots.map((s) => <Tooltip key={s.id} title={s.diff.slice(0, 12).map((d) => d.path).join('\n') || t('costEstimate.firstSnapshot')}><Typography sx={{ fontSize: 12.5, color: 'var(--text-1)' }}>
-          #{s.n} · {s.created_at.slice(0, 16).replace('T', ' ')} · {s.note || '—'} · {snapshotTotalText(s)} · {t('costEstimate.changes', { count: s.diff.length })}</Typography></Tooltip>)}</Stack>}
+          #{s.n} · {stampText(s.created_at, lang)} · {s.note || '—'} · {snapshotTotalText(s)} · {t('costEstimate.changes', { count: s.diff.length })}</Typography></Tooltip>)}</Stack>}
     </StepCard>
   </Stack>;
 

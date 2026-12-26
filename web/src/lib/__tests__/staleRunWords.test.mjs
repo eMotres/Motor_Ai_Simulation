@@ -11,5 +11,6 @@ test('a run of another operating point says which one', () => {
 test('the other reasons keep their words', () => {
   assert.equal(staleRunWords({ superseded: { reason: 'before_gap_fix' } }), 'solved before the air-gap heat-transfer correction');
   assert.equal(staleRunWords({}), 'solved on a different build/materials');
+  assert.match(staleRunWords({ superseded: { reason: 'before_coil_placement' } }), /before 26 December 2026 .*coils.*solve it again/);
   assert.match(staleRunWords({ superseded: { reason: 'newer_coupled', coupled_at: 'T' } }), /newer coupled result exists \(T\)/);
 });

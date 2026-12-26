@@ -173,6 +173,7 @@
     "negative": "The current of the 2-D point is negative",
     "point_missing": "{name}: the 2-D point has no value",
     "voltage": "The 2-D point is driven by a voltage; a 3-D run needs a given current",
+    "foreign_axis": "The d axis typed on the 2-D side ({value}°) belongs to another motor; this one has it at {own}°. Clear the field",
     "no_material": "No material is chosen for the {part}",
     "geometry": "The geometry in work has no slots or no poles"
   },
@@ -205,6 +206,7 @@
     "parts": "materials of single parts",
     "geometry": "geometry",
     "geometryKey": "geometry, {key}",
+    "coils": "teeth the coils stand on (corrected on 26 December 2026)",
     "other": "inputs"
   },
   "matPart": {
@@ -307,6 +309,8 @@
     "no_duty": "No 2-D numbers: no saved duty point is open",
     "no_run": "No 2-D numbers yet: this point has no 2-D run. Run it on the Electromagnetic page, then they appear here.",
     "other_motor": "No 2-D numbers yet: the stored 2-D run is of another geometry or other materials. Run this point again on the Electromagnetic page, then they appear here.",
+    "other_motor_named": "No 2-D numbers yet: the motor on this page is not the one of the stored 2-D run. Otherwise than in the catalogue: {changes}. Run this point again on the Electromagnetic page, then the 2-D numbers appear here.",
+    "older_coils": "No 2-D numbers yet: the stored 2-D run is older than 26 December 2026 and has the coils on the teeth between the wound ones. Run this point again on the Electromagnetic page, then they appear here.",
     "other_point": "No 2-D numbers yet: the stored 2-D run is at another current, angle, speed or magnet temperature. Run this point again on the Electromagnetic page, then they appear here."
   },
   "losses": {

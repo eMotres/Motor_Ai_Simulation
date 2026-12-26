@@ -184,11 +184,13 @@ def test_manual_pin_guard_only_uses_same_versioned_winding(monkeypatch, tmp_path
         disk.write_text(json.dumps({"_".join(map(str, key)): 120.}), encoding="utf-8")
         monkeypatch.setattr(fem, "_daxis_disk_path", lambda: str(disk))
     def intercept(**kwargs):
-        assert kwargs["daxis_deg"] == 60.
+        assert kwargs["daxis_deg"] == 180.
         raise SolveIntercepted
     monkeypatch.setattr(fem, "_Excitation", intercept)
     expected = pytest.raises(ValueError, match="d-axis pin") if identity == "same" else pytest.raises(SolveIntercepted)
     with expected:
-        fem.fem_transient_sliding_band(geo_override=geo_override, n_sectors=1, daxis_deg=60.,
+        # The axis of THIS winding: its phases are renamed, 120 deg from the 60 of the automatic one.  (60 itself is refused
+        # by the layout alone, whatever the store holds: tests/test_coils_older_results.py.)
+        fem.fem_transient_sliding_band(geo_override=geo_override, n_sectors=1, daxis_deg=180.,
                                       rpm=15000., I_phase_rms=0., connection="2S", n_parallel=1,
                                       eddy=False, rotor_eddy=False)

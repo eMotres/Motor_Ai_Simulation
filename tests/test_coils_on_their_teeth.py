@@ -182,6 +182,17 @@ def test_the_axis_is_measured_where_the_symmetry_puts_it_and_an_old_pin_is_the_s
     assert np.allclose(old["psi_A_Wb"], now["psi_A_Wb"], rtol=1e-9, atol=1e-15)
 
 
+@pytest.mark.parametrize("change,sectors,axis", [({"num_poles_per_segment": 5, "num_poles": 20}, 4, 330.0),
+                                                 ({"stator_diameter": 175.0, "num_seg": 8, "num_slots": 48, "num_poles": 56}, 8, 210.0)])
+def test_the_axis_of_20_poles_and_of_48_slots_is_measured_where_their_layout_puts_it(change, sectors, axis):
+    """The 100 mm sheet with 5 poles to a segment, and with twice the segments on the diameter that keeps its slot pitch."""
+    got = _solve(change, n_sectors=sectors, n_steps_per_period=3, connection="%dP" % sectors)
+    assert got["daxis_source"] == "calibrated" and got["coil_placement"] == G.COILS_TAG
+    assert G._far(got["daxis_deg"], axis) < 1.5
+    layout = G.build_winding_layout(24 * sectors // 4, change["num_poles"] // 2)
+    assert G._far(G.daxis_of_layout(len(layout), change["num_poles"], layout), axis) < 1e-6
+
+
 def test_the_sector_is_the_full_ring():
     quarter, ring = _solve(daxis_deg=210.0), _solve(daxis_deg=210.0, n_sectors=1)
     assert quarter["T_avg_Nm"] == pytest.approx(ring["T_avg_Nm"], rel=0.01)

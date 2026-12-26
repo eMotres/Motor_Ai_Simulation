@@ -576,8 +576,9 @@ def daxis_in_these_slots(daxis_deg: float, num_slots: int, num_poles: int, layou
 
     It may have been measured with the numbers of before 2026-12-26 (60 deg on every 24/28 machine).  The coils moved by one
     slot against the iron, so the same rotor position is now ``p * pitch`` further back; an angle near the old axis is
-    turned by exactly that and gamma keeps its meaning.  The two axes are 120 deg apart or more, so no angle is near both,
-    and one that was turned is not turned again.  One near neither is left alone, for :func:`foreign_daxis` to refuse."""
+    turned by exactly that and gamma keeps its meaning.  The two axes are 180 deg * poles / slots apart, 210 for 24/28 and
+    more than 70 for any concentrated winding, so no angle is near both and one that was turned is not turned again.  One near
+    neither is left alone, for :func:`foreign_daxis` to refuse."""
     g = float(daxis_deg) % 360.0
     now = daxis_of_layout(num_slots, num_poles, layout) if slots_renumbered(num_slots) else None
     if now is None:

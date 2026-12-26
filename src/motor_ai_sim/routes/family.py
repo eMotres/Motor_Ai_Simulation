@@ -1573,7 +1573,7 @@ def _build_sigs(die_doc: dict, cfg_doc: dict, *, coils: bool = True) -> tuple:
     their own teeth (``geometry_2d.coils_tag``) — for a result no current flows
     in (``cogging.block_build_sigs``)."""
     mats = cfg_doc.get("materials") or {}
-    out = [_build_sig_of(die_doc, cfg_doc, mats, coils=coils)]          # the stamp itself, first
+    out = [_build_sig(die_doc, cfg_doc) if coils else _build_sig_of(die_doc, cfg_doc, mats, coils=False)]          # the stamp itself, first
     for alt in (_materials_without_defaults(mats), _materials_with_defaults(mats)):
         s = _build_sig_of(die_doc, cfg_doc, alt, coils=coils)
         if s not in out:

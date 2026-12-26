@@ -5,6 +5,8 @@
  * `decimated` — are the ones the panel is obliged to put on screen: a picture
  * of half a machine that does not say it is half a machine is a wrong picture.
  */
+import type { GeometryWarning } from '../../stores/geometryWarningStore';
+
 const API = (import.meta.env.VITE_API_URL ?? 'http://localhost:8001') as string;
 const BASE = `${API.replace(/\/$/, '')}/api/static3d`;
 
@@ -147,13 +149,27 @@ export interface MachinePayload {
   }[];
 }
 
+/** A refused request: the server's words, and what does not fit when the motor cannot be built (422 of `_get_section`). */
+export class Static3DError extends Error {
+  warnings: GeometryWarning[];
+  constructor(message: string, warnings: GeometryWarning[] = []) { super(message); this.warnings = warnings; }
+}
+
+export function refusalOf(status: number, body: string): Static3DError {
+  let detail: unknown;
+  try { detail = (JSON.parse(body) as { detail?: unknown }).detail; } catch { /* not JSON: the raw text below */ }
+  const d = detail as { error?: unknown; warnings?: unknown } | null | undefined;
+  if (d && typeof d === 'object' && typeof d.error === 'string') return new Static3DError(d.error, Array.isArray(d.warnings) ? d.warnings as GeometryWarning[] : []);
+  return new Static3DError(`HTTP ${status}: ${body.slice(0, 400)}`);
+}
+
 async function get<T>(path: string, params: Record<string, string | number | boolean | null | undefined>): Promise<T> {
   const qs = new URLSearchParams();
   Object.entries(params).forEach(([k, v]) => {
     if (v !== null && v !== undefined) qs.set(k, String(v));
   });
   const r = await fetch(`${BASE}${path}?${qs.toString()}`, { cache: 'no-store' });
-  if (!r.ok) throw new Error(`HTTP ${r.status}: ${(await r.text()).slice(0, 400)}`);
+  if (!r.ok) throw refusalOf(r.status, await r.text());
   return r.json() as Promise<T>;
 }
 

@@ -23,9 +23,10 @@ import { useRememberedView } from '../../lib/useRememberedView';
 import HelpTip from '../common/HelpTip';
 import SubTabs, { type SubTabItem } from '../common/SubTabs';
 import { HeaderTabs } from '../common/PanelHeader';
+import GeometryWarningBanner from '../viewer3d/GeometryWarningBanner';
 import Static3DView from './Static3DView';
 import Run3DPage from './Run3DPage';
-import { fetchGeometry, fetchMachine, fetchMesh } from './api';
+import { fetchGeometry, fetchMachine, fetchMesh, Static3DError } from './api';
 import type { GeometryPayload, MachinePayload, SurfacePayload } from './api';
 
 type Panel = 'geometry' | 'mesh' | 'fields';
@@ -83,7 +84,7 @@ const ModelView: React.FC<{ panel: 'geometry' | 'mesh' }> = ({ panel }) => {
   const [geom, setGeom] = useState<GeometryPayload | null>(null);
   const [surface, setSurface] = useState<SurfacePayload | null>(null);
   const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<unknown>(null);
 
   const MATERIALS = 'stage_a';
 
@@ -92,7 +93,7 @@ const ModelView: React.FC<{ panel: 'geometry' | 'mesh' }> = ({ panel }) => {
     let dead = false;
     fetchMachine(PRESET, MATERIALS)
       .then((m) => { if (!dead) setMachine(m); })
-      .catch((e) => { if (!dead) setErr(String(e)); });
+      .catch((e) => { if (!dead) setErr(e); });
     return () => { dead = true; };
   }, []);
 
@@ -109,7 +110,7 @@ const ModelView: React.FC<{ panel: 'geometry' | 'mesh' }> = ({ panel }) => {
     const n = begin();
     fetchGeometry(PRESET, MATERIALS)
       .then((d) => { if (current(n)) setGeom(d); })
-      .catch((e) => { if (current(n)) setErr(String(e)); })
+      .catch((e) => { if (current(n)) setErr(e); })
       .finally(() => { if (current(n)) setBusy(false); });
   }, []);
 
@@ -117,7 +118,7 @@ const ModelView: React.FC<{ panel: 'geometry' | 'mesh' }> = ({ panel }) => {
     const n = begin();
     fetchMesh(PRESET, MATERIALS, fidelity, { z: cutZ, theta: cutTheta }, showAir, 35000)
       .then((d) => { if (current(n)) setSurface(d); })
-      .catch((e) => { if (current(n)) setErr(String(e)); })
+      .catch((e) => { if (current(n)) setErr(e); })
       .finally(() => { if (current(n)) setBusy(false); });
   }, [fidelity, cutZ, cutTheta, showAir]);
 
@@ -253,9 +254,9 @@ const ModelView: React.FC<{ panel: 'geometry' | 'mesh' }> = ({ panel }) => {
         </Box>
       )}
 
-      {err && (
-        <Alert severity="error" sx={{ fontSize: 11, py: 0 }}>{err}</Alert>
-      )}
+      {err != null && (err instanceof Static3DError && err.warnings.length
+        ? <GeometryWarningBanner warnings={err.warnings} refused />
+        : <Alert severity="error" sx={{ fontSize: 11, py: 0, whiteSpace: 'pre-line' }}>{err instanceof Error ? err.message : String(err)}</Alert>)}
 
       {/* ── the canvas ───────────────────────────────────────────────────── */}
       <Box sx={{ position: 'relative', flex: 1, minHeight: 320, border: '1px solid var(--line)', borderRadius: 1, overflow: 'hidden' }}>

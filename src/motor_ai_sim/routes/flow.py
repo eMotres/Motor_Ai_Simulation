@@ -137,6 +137,8 @@ def _plan(req: PlanRequest, authorization: Optional[str]) -> Dict[str, Any]:
     expected = None
     if not _shared(die, config):
         problems.append(S.problem("motor", "own_motor", "flow runs are kept for motors of the shared catalogue"))
+    if settings.get("coupled") is True and not next((d for d in doc.get("duties") or [] if isinstance(d, dict) and d.get("name") == duty), {}).get("current_arms"):
+        problems.append(S.problem("coupled", "no_current", "the losses follow from the current, and this operating point has none stored"))
     if not problems:
         problems += RUNS.not_delivered(settings, eng)
         measured = eng["measured"] + [m for m in (S.measured_of(d) for _i, d in ST.all_results()) if m]

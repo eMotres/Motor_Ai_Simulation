@@ -230,6 +230,16 @@ def test_still_air_is_a_question_for_the_gap():
     assert S.CASES == ("gap",) and not S.validate({"air_speed_ms": 0}, S.defaults({"rpm": 100.0})["values"])["problems"]
 
 
+def test_losses_need_a_current(flow, monkeypatch):
+    """Ordered without one the solver would find out only after its meshes."""
+    assert S.defaults({"rpm": 100.0})["values"]["coupled"] is False and S.defaults({"rpm": 100.0, "current_a": 5.0})["values"]["coupled"] is True
+    from motor_ai_sim.routes import flow as page
+    real = page._motor
+    monkeypatch.setattr(page, "_motor", lambda *a: (lambda die, config, path, doc: (die, config, path, {**doc, "duties": [{k: v for k, v in d.items() if k != "current_arms"} for d in doc["duties"]]}))(*real(*a)))
+    assert [(x["field"], x["code"]) for x in plan(flow, coupled=True).json()["problems"]][:1] == [("coupled", "no_current")]
+    assert "no_current" not in [x["code"] for x in plan(flow, coupled=False).json()["problems"]]
+
+
 def test_what_the_solver_does_not_name_it_cannot_do(flow):
     ST.root().mkdir(parents=True)
     H.write(ST.root() / H.RUNNER, {"at": time.time()})

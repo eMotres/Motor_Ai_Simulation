@@ -20,7 +20,7 @@ def defaults(today: Mapping[str, Any]) -> Dict[str, Any]:
     """Settings that work without knowing anything about flow: those of the duty, and where each came from."""
     speed = today.get("air_speed_ms")
     air = today.get("air_temp_c")
-    return {"values": {"case": "gap", "air_speed_ms": speed if speed is not None else 10.0, "air_temp_c": air if air is not None else AIR_TEMP_C, "rpm": today.get("rpm"), "fineness": "medium", "coupled": True},
+    return {"values": {"case": "gap", "air_speed_ms": speed if speed is not None else 10.0, "air_temp_c": air if air is not None else AIR_TEMP_C, "rpm": today.get("rpm"), "fineness": "medium", "coupled": bool(today.get("current_a"))},
             "basis": {"air_speed_ms": "duty" if speed is not None else "assumed", "air_temp_c": "duty" if air is not None else "assumed", "rpm": "duty" if today.get("rpm") is not None else "missing"}}
 
 

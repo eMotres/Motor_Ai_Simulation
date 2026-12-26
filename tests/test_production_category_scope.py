@@ -83,6 +83,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(auth, "_ADMIN_EMAILS", {ADMIN})
     monkeypatch.setattr(auth, "AUTH_ENFORCE", False)
     monkeypatch.setenv("ADMIN_AUDIT_FILE", str(tmp_path / "admin_audit.jsonl"))
+    monkeypatch.setenv("SUPPORT_STORE_DIR", str(tmp_path / "support"))      # a request for access is a support ticket
     monkeypatch.setattr(model_source, "collect", lambda die, config: {"available": False, "duties": [], "noload": [], "r_ref": None,
                                                                        "l_ref": None, "l_stator_only": None, "magnet": {"points": []},
                                                                        "mass_kg": None, "mech": None, "connection": "star",

@@ -106,8 +106,6 @@ from dataclasses import dataclass, asdict, field
 from typing import Any, Dict, Optional, Tuple
 
 # ── Material constants that are genuinely universal ──────────────────────────
-RHO_CU_20 = 1.724e-8      # copper resistivity @20 °C [Ω·m]
-ALPHA_CU  = 0.00393       # copper temp coefficient [1/K]
 
 # ── Fallbacks, used ONLY when the assigned material cannot be resolved ───────
 # (a headless call with no config, a material name the library does not know).
@@ -472,7 +470,8 @@ def _measured_copper_area_m2(geo: Dict[str, Any]) -> Optional[float]:
 
 
 def _copper_loss(p: _P, geo: Dict[str, Any], I_phase_rms: float,
-                 n_parallel: float, coil_temp_c: float) -> Tuple[float, str]:
+                 n_parallel: float, coil_temp_c: float,
+                 conductor_card=None) -> Tuple[float, str]:
     """ρ_Cu(T)·J²·V_cu·k_end (replicates field_ops.copper_loss_W).
 
     The strand section is MEASURED on the CAD conductor polygons, exactly as the
@@ -503,7 +502,8 @@ def _copper_loss(p: _P, geo: Dict[str, Any], I_phase_rms: float,
         return 0.0, source
     V_cu_slot = p.num_slots * wire_area * n_wires * p.stack_length
     k_end = _end_winding_factor(p, geo)
-    rho = RHO_CU_20 * (1.0 + ALPHA_CU * (coil_temp_c - 20.0))
+    from motor_ai_sim.materials import winding_resistivity
+    rho = winding_resistivity(conductor_card, coil_temp_c)
     I_coil = I_phase_rms / n_par
     J = I_coil / wire_area
     return rho * J * J * V_cu_slot * k_end, source
@@ -534,7 +534,7 @@ def _raw_physics(geo: Dict[str, Any], wind: Dict[str, Any], sim: Dict[str, Any],
                  gamma_deg: float, current_a: float, rpm: float,
                  coil_temp_c: float,
                  magnet: Optional[str] = None,
-                 steel: Optional[str] = None) -> Optional[Dict[str, Any]]:
+                 steel: Optional[str] = None, conductor_card=None) -> Optional[Dict[str, Any]]:
     """Every quantity the surrogate models, BEFORE any calibration scalar.
 
     Returns None for a geometry the radii reject.  Split out from
@@ -624,7 +624,8 @@ def _raw_physics(geo: Dict[str, Any], wind: Dict[str, Any], sim: Dict[str, Any],
 
     # ── Copper loss — no calibration, same formula AND same measured conductor
     #    section as the solver ──────────────────────────────────────────────────
-    P_cu, cu_area_source = _copper_loss(p, geo, I_rms, n_parallel, coil_temp_c)
+    P_cu, cu_area_source = _copper_loss(p, geo, I_rms, n_parallel, coil_temp_c,
+                                        conductor_card=conductor_card)
 
     # ── Cogging / slot-ripple INDEX (dimensionless, calibrated below) ─────────
     slot_opening = max(slot_pitch - tooth_w, 0.5e-3)
@@ -806,7 +807,9 @@ def evaluate_design(geo: Dict[str, Any], wind: Dict[str, Any], sim: Dict[str, An
     derived (first call) AND this geometry's conductor section has been measured;
     a geometry seen for the first time costs one CadQuery polygon build, ~35 ms.
     Still in-memory — nothing here touches the config or Simulation state."""
-    raw = _raw_physics(geo, wind, sim, gamma_deg, current_a, rpm, coil_temp_c)
+    from motor_ai_sim.materials import resolve_winding_conductor
+    raw = _raw_physics(geo, wind, sim, gamma_deg, current_a, rpm, coil_temp_c,
+                       conductor_card=resolve_winding_conductor())
     if raw is None:
         return DesignMetrics(feasible=False, reason="invalid geometry (radii)",
                              overrides=overrides or {})

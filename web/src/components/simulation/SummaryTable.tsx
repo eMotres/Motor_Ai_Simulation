@@ -754,10 +754,11 @@ const SummaryTable: React.FC<Props> = ({ summary, loading, fromSweep, liveOp, re
   })();
   const fmt = (n: number, d = 2) => Number(n).toFixed(d);
 
-  // Copper ρ(T) ratio for the R@25°C view (0.393 %/°C, referenced to 20 °C).
+  // ρ(T) ratio of the winding conductor for the R@25°C view (copper 0.393 %/°C, referenced to 20 °C; a run with another conductor states its own).
+  const alphaW = Number((s as { winding_alpha_per_k?: number | null }).winding_alpha_per_k) || 0.00393;
   const solveT = s.coil_temp_C ?? null;
   const rf = (r25 && solveT != null)
-    ? (1 + 0.00393 * (25 - 20)) / (1 + 0.00393 * (solveT - 20))
+    ? (1 + alphaW * (25 - 20)) / (1 + alphaW * (solveT - 20))
     : 1;
 
   // ── The summary AS DISPLAYED, for Compare snapshots ──────────────────────
@@ -985,7 +986,7 @@ const SummaryTable: React.FC<Props> = ({ summary, loading, fromSweep, liveOp, re
           ? 'This run predates the coil-temperature stamp — re-run to enable.'
           : (r25
               ? `Showing R at 25 °C for checking against an ohmmeter (solved at ${fmt(solveT, 0)} °C). Losses and η stay at ${fmt(solveT, 0)} °C — for a true cold loss set, set coil temperature to 25 and re-run. Click to show solve-temperature R.`
-              : `Show R phase / R line-line converted to 25 °C (copper 0.393 %/°C) to check against a bench ohmmeter. Losses stay at ${fmt(solveT, 0)} °C. Click to enable.`)}>
+              : `Show R phase / R line-line converted to 25 °C (${(s as { winding_material?: string | null }).winding_material || 'copper'} ${(100 * alphaW).toFixed(3)} %/°C) to check against a bench ohmmeter. Losses stay at ${fmt(solveT, 0)} °C. Click to enable.`)}>
           <span>
             <Button size="small" variant={r25 && solveT != null ? 'contained' : 'outlined'}
               disabled={solveT == null}

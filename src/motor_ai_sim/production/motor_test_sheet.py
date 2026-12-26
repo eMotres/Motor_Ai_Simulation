@@ -304,8 +304,22 @@ def build_sheet(*, die: str, config: str, cfg_doc: Mapping[str, Any], die_doc: M
     r_ref = model.get("r_ref") or None
     r20 = None
     r_flags = None
+    alpha = 0.00393
+    copper_winding = True
+    material_name = ((r_ref or {}).get("winding_material") or (cfg_doc.get("materials") or {}).get("slot")
+                     or (die_doc.get("materials") or {}).get("slot"))
+    if material_name:
+        from motor_ai_sim.materials import (winding_conductor_from_summary,
+                                            conductor_resistivity_coefficients, is_copper_conductor)
+        card = winding_conductor_from_summary(r_ref or {}, material_name)
+        copper_winding = is_copper_conductor(card)
+        if not copper_winding:
+            alpha = conductor_resistivity_coefficients(card)[1]
     if r_ref and _f(r_ref.get("r_phase_ohm")) and _f(r_ref.get("coil_temp_c")) is not None:
-        r20 = float(r_ref["r_phase_ohm"]) * (CU_T0 + TEST_TEMP_C) / (CU_T0 + float(r_ref["coil_temp_c"]))
+        if copper_winding:
+            r20 = float(r_ref["r_phase_ohm"]) * (CU_T0 + TEST_TEMP_C) / (CU_T0 + float(r_ref["coil_temp_c"]))
+        else:
+            r20 = float(r_ref["r_phase_ohm"]) / (1.0 + alpha * (float(r_ref["coil_temp_c"]) - TEST_TEMP_C))
         r_flags = source_flags(cfg_doc, r_ref.get("duty"), build_sigs)
     no_r = _missing("no stored phase resistance (no computed duty)", "无已存相电阻（无已计算工况）")
     coil_method = _bi("4-wire ohmmeter; correct to 20 °C: R20 = R / [1 + 0.00393 (T − 20)]", "四线法；换算到 20 °C：R20 = R / [1 + 0.00393 (T − 20)]")

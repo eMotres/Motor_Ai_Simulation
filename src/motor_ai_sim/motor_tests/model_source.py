@@ -276,7 +276,13 @@ def from_docs(die_doc: Dict[str, Any], cfg_doc: Dict[str, Any], stored_by_duty: 
             mass = num(s.get("mass_total_kg"))
         r_ph, t_coil = num(s.get("R_phase_ohm")), num(s.get("coil_temp_C"))
         if r_ph and t_coil is not None and r_ref is None:
-            r_ref = {"duty": name, "r_phase_ohm": r_ph, "coil_temp_c": t_coil, "connection": conn}
+            r_ref = {"duty": name, "r_phase_ohm": r_ph, "coil_temp_c": t_coil, "connection": conn,
+                     "winding_material": (s.get("winding_material") or (d.get("materials") or {}).get("slot")
+                                          or (cfg_doc.get("materials") or {}).get("slot")
+                                          or (die_doc.get("materials") or {}).get("slot")),
+                     "winding_rho20_ohm_m": s.get("winding_rho20_ohm_m"),
+                     "winding_alpha_per_k": s.get("winding_alpha_per_k"),
+                     "winding_sigma_s_per_m": s.get("winding_sigma_s_per_m")}
         ld = num(s.get("Ld_inc_mH")) or num(s.get("Ld_mH"))
         lq = num(s.get("Lq_inc_mH")) or num(s.get("Lq_mH"))
         if ld and lq:

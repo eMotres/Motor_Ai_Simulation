@@ -190,11 +190,12 @@ class MagnetostaticsSolver2D:
         log.info("\n%s", domains.summary())
 
         li = self._loss_inputs()
+        from motor_ai_sim.materials import resolve_winding_conductor
         cu = compute_copper_losses(**{k: li[k] for k in [
             "I_phase_rms", "n_coils_per_phase", "n_parallel", "n_series",
             "n_wires_per_slot", "wire_width_m", "wire_height_m",
             "motor_length_m", "r_slot_mid_m", "n_slots",
-        ]})
+        ]}, conductor_card=resolve_winding_conductor())
         log.info("Copper losses: %.1f W  (R_phase = %.4f Ω)", cu["P_cu_total_W"], cu["R_phase_ohm"])
 
         # Efficiency cannot be computed without torque

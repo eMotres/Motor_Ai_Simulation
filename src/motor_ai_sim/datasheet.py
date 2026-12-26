@@ -470,6 +470,7 @@ def _build_calculator(wb, *, pp: Dict[str, Any], geo: Dict[str, Any],
                       wind: Dict[str, Any], duties: List[Dict[str, Any]],
                       gamma0: Optional[float] = None,
                       slot: Optional[Dict[str, float]] = None,
+                      winding_alpha: float = 0.00393,
                       bearings: Optional[Dict[str, Any]] = None,
                       mass_fixed_kg: float = 0.0, mass_partial: bool = True, mass_kit: bool = False) -> None:
     from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
@@ -647,7 +648,7 @@ def _build_calculator(wb, *, pp: Dict[str, Any], geo: Dict[str, Any],
     R_R = r
     r = line(r, "Phase resistance",
              f"=((1-{ewf})*{B(R_FL)}+{ewf})*{R0}*{B(R_FN)}/{B(R_FH)}"
-             f"*{B(R_FC)}^2*(1+0.00393*({B(R_T)}-20))/(1+0.00393*({T_ref}-20))",
+             f"*{B(R_FC)}^2*(1+{winding_alpha}*({B(R_T)}-20))/(1+{winding_alpha}*({T_ref}-20))",
              "Ω", "active copper follows the stack, the end winding does not", OUT, "0.0000")
     R_CUDC = r
     r = line(r, "Copper loss, I²R", f"=3*{B(R_I)}^2*{B(R_R)}", "W", "", OUT, "0.0")
@@ -1931,13 +1932,19 @@ def build_datasheet(*, die: str, cfg: str, die_doc: Dict[str, Any],
         one("Phase resistance, hot (mΩ)" + (" — winding" if (_delta or _t_info["stated"]) else ""),
             1000 * float(r_phase),
             f"at {t_coil:g} °C, end winding included", 2)
-        r_25 = 1000 * float(r_phase) * (1 + 0.00393 * (25 - 20)) / (1 + 0.00393 * (t_coil - 20))
+        from motor_ai_sim.materials import get_conductor, conductor_resistivity_coefficients, winding_conductor_from_summary
+        _r_card = (_g(_rd, "summary.winding_material") or (_rd.get("materials") or {}).get("slot")
+                   or mats.get("slot") or (die_doc.get("materials") or {}).get("slot"))
+        _r_resolved = winding_conductor_from_summary(_g(_rd, "summary") or {}, _r_card)
+        _alpha = (conductor_resistivity_coefficients(_r_resolved)[1]
+                  if _r_resolved else 0.00393)
+        r_25 = 1000 * float(r_phase) * (1 + _alpha * (25 - 20)) / (1 + _alpha * (t_coil - 20))
         one("Phase resistance, 25 °C (mΩ)" + (" — winding" if (_delta or _t_info["stated"]) else ""),
             r_25,
             "what an ohmmeter reads on a cold motor" if not _delta else
             "of ONE winding; an ohmmeter across two terminals of the delta reads ⅔ of it", 2)
         if _t_info["stated"]:
-            r_w_20 = float(r_phase) / (1 + 0.00393 * (t_coil - 20))
+            r_w_20 = float(r_phase) / (1 + _alpha * (t_coil - 20))
             r_term_20, _ = terminal_phase_resistance(r_w_20, _t_block, temp_c=20.0)
             one("Phase resistance, 20 °C — terminals (mΩ)",
                 1000 * r_term_20,
@@ -2322,7 +2329,12 @@ def build_datasheet(*, die: str, cfg: str, die_doc: Dict[str, Any],
 
     # ── Calculator (live formulas over the measured data) ───────────────────
     if pp and (pp.get("current") or pp.get("loss_grid")):
+        from motor_ai_sim.materials import get_conductor, conductor_resistivity_coefficients
+        _calculator_card = mats.get("slot") or (die_doc.get("materials") or {}).get("slot")
+        _calculator_alpha = (conductor_resistivity_coefficients(get_conductor(str(_calculator_card)))[1]
+                             if _calculator_card else 0.00393)
         _build_calculator(wb, pp=pp, geo=geo, wind=wind, duties=duties,
+                          winding_alpha=_calculator_alpha,
                           gamma0=(passport or {}).get("gamma_deg"), slot=slot,
                           bearings=(_brg_assign if _has_brg else None),
                           mass_fixed_kg=(0.0 if (mass_info is None or mass_info.get("partial"))

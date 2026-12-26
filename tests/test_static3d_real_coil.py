@@ -584,9 +584,9 @@ def test_strips_side_by_side_are_turns_in_series(card, columns, empty):
         pm, one = flat.solve({}, tol=1e-3), flat.solve({"A": 1.0}, magnets=False, linear_iron=True, tol=1e-6)
         seen.append((n, three(pm), one.linkage["A"]))
         flat.release()
-        # the older smeared winding counts the same ampere-turns
+        # the older smeared winding counts the same ampere-turns (as sampled on its grid)
         smeared = build_winding_T(section, {"A": 1.0, "B": -0.5, "C": -0.5}).ampere_turns_per_slot
-        assert max(abs(q) for q in smeared.values()) == pytest.approx(n)
+        assert max(abs(q) for q in smeared.values()) == pytest.approx(n, rel=5e-3)
     (n0, pm0, l0), (n1, pm1, l1) = seen
     size = lambda q: math.sqrt(2.0 / 3.0 * float(((q - q.mean()) ** 2).sum()))
     assert size(pm1) / size(pm0) == pytest.approx(n1 / n0, rel=0.01)

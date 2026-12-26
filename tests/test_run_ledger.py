@@ -144,6 +144,31 @@ def test_the_internal_memo_is_still_not_the_ledger(sim, solver):
     assert not out.get("ledger_hit"), "a background run was served the ledger"
 
 
+@pytest.mark.parametrize("shortcut", [True, False])
+def test_an_optimizer_candidate_on_the_demag_shortcut_is_stored_nowhere(
+        sim, solver, ledger_dir, monkeypatch, shortcut):
+    """A search starts from the loaded machine, so its first candidate IS the
+    geometry on screen.  On the demag shortcut the solver marks the result
+    `tdm_experimental` / not `qualified`; until 2026-12-26 it was stored as this
+    machine's run all the same: ledger, last run, and the duty's own row, which
+    keeps numbers only and so lost the mark.  Without the mark everything is
+    stored as before."""
+    import motor_ai_sim.duty_results as dr
+    import motor_ai_sim.simulation.fem_solver_2d as fs
+    noted, base = [], fs.em_transient_eval
+    monkeypatch.setattr(dr, "note_em_run", lambda *a, **k: noted.append(a))
+    monkeypatch.setattr(fs, "em_transient_eval", lambda **kw: dict(
+        base(**kw), tdm_experimental=shortcut, qualified=not shortcut))
+    before = sim._last_transient_ref.get("result")
+
+    res = sim.get_fem_transient(sampling_purpose="optimization", **RUN)
+
+    assert res["T_avg_Nm"] == 1.234 and res["qualified"] is (not shortcut)
+    stored = (len(_files(ledger_dir)), len(noted),
+              sim._last_transient_ref.get("result") is not before)
+    assert stored == ((0, 0, False) if shortcut else (1, 1, True))
+
+
 # ── (c) ANY changed key field means a solve ─────────────────────────────────
 
 @pytest.mark.parametrize("change", [

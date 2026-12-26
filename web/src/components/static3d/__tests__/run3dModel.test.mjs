@@ -1,0 +1,85 @@
+// The 3-D Simulation page without a browser: sections, menus, what a run shows, texts of both languages.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { createRequire } from 'node:module';
+import {
+  fieldsNeeded, fmt, fmtDiff, freeId, idle, modeOf, modesOf, newSection, NEW_KINDS, partGroups, periodRows, pickRun, problemText, QUANTITIES, quantityOf, readSections, span, startSections, typed, withMode,
+} from '../run3dModel.ts';
+
+const REACH = { r: 20, z0: -6, z1: 6 };
+const read = (p) => fs.readFileSync(new URL(p, import.meta.url), 'utf8');
+const EN = JSON.parse(read('../../../locales/en/field3d.json')), ZH = JSON.parse(read('../../../locales/zh-CN/field3d.json'));
+const at = (o, key) => key.split('.').reduce((x, k) => x?.[k], o);
+
+test('every kind of section can be added, is remembered as it is, and has a mode', () => {
+  const list = NEW_KINDS.reduce((l, k) => [...l, newSection(k, freeId(l), REACH, 12)], []);
+  assert.equal(new Set(list.map((s) => s.id)).size, NEW_KINDS.length);
+  assert.deepEqual(readSections(JSON.parse(JSON.stringify(list))), list);
+  for (const s of list) for (const m of modesOf(s)) assert.equal(modeOf(withMode(s, m)), m, `${s.kind} ${m}`);
+  assert.deepEqual(startSections(REACH, 12).filter((s) => s.on).map((s) => s.kind), ['sector', 'cylinder']);
+});
+test('a remembered list with anything strange in it is not used', () => {
+  const ok = { id: 's1', on: true, cut: false, kind: 'x', pos: 1 };
+  assert.ok(readSections([ok]));
+  for (const bad of [null, 'x', [{ ...ok, pos: 'a' }], [{ ...ok, pos: null }], [ok, ok], [{ ...ok, kind: 'cone' }], [{ ...ok, kind: 'free' }], [{ ...ok, kind: 'box', min: [0, 0], max: [1, 1, 1] }], [{ ...ok, on: 1 }], Array.from({ length: 9 }, (_, i) => ({ ...ok, id: `s${i}` }))]) assert.equal(readSections(bad), null);
+});
+test('only what a picture needs is fetched, and only what the run holds', () => {
+  assert.deepEqual(fieldsNeeded('B_r', ['B', 'H'], true, true), ['B']);
+  assert.deepEqual(fieldsNeeded('demag_margin', ['B', 'demag_margin'], true, false), ['demag_margin', 'B']);
+  assert.deepEqual(fieldsNeeded('p_iron', ['B'], false, false), []);
+  assert.equal(quantityOf('nonsense').id, 'B_mag');
+});
+test('numbers: three digits, a true minus for a difference, a dash for nothing', () => {
+  assert.deepEqual([1.8437, 0.000911, 12, 0, -0.00000001, 123456, null, NaN].map((v) => fmt(v)), ['1.84', '9.11e-4', '12.0', '0', '-1.00e-8', '123456', '–', '–']);
+  assert.deepEqual([fmtDiff(-6.71, '%'), fmtDiff(0.31, '%'), fmtDiff(null, '%'), fmtDiff(14.2, '%')], ['−6.7 %', '+0.3 %', '–', '+14 %']);
+  assert.deepEqual([span(45), span(1081), span(9000)], [{ unit: 's', value: '45' }, { unit: 'min', value: '18' }, { unit: 'h', value: '2.5' }]);
+  assert.deepEqual([typed('0,25'), typed(' 12 '), typed(''), typed('abc')], [0.25, 12, '', 'abc']);
+});
+test('a field the solver does not read is off, and says which of the two reasons it is', () => {
+  const caps = { unused: { static: ['element_order'] } };
+  assert.deepEqual([idle('n_angles', 'static', caps), idle('n_angles', 'angles', caps), idle('element_order', 'static', caps), idle('coil_model', 'no_load', caps), idle('h_gap_mm', 'static', caps)], ['question', null, 'solver', 'question', null]);
+});
+test('the run on the screen: the wanted one, else the newest that still stands, else the newest', () => {
+  const r = (run_id, changes = [], older = false) => ({ run_id, changes, older });
+  assert.equal(pickRun([], 'a'), null);
+  assert.equal(pickRun([r('a', [1]), r('b')], null), 'b');
+  assert.equal(pickRun([r('a', [1]), r('b', [1])], 'gone'), 'a');
+  assert.equal(pickRun([r('a', [1]), r('b')], 'a'), 'a');
+});
+test('a curve needs one value for every rotor angle', () => {
+  const states = [{ theta_deg: 5, electrical_deg: 35 }, { theta_deg: 0, electrical_deg: 0 }];
+  assert.deepEqual(periodRows({ states, series: { torque_Nm: [2, 1] } }, 'torque_Nm'), [{ angle: 0, value: 1 }, { angle: 35, value: 2 }]);
+  assert.deepEqual(periodRows({ states, series: { torque_Nm: [2] } }, 'torque_Nm'), []);
+  assert.deepEqual(periodRows({ states: [states[0]], series: { torque_Nm: [2] } }, 'torque_Nm'), []);
+  assert.deepEqual(periodRows({ states, series: {} }, 'torque_Nm'), []);
+});
+test('parts of the mesh and of the winding fall into the groups of the tree, the air into none', () => {
+  const g = partGroups([{ id: 0, name: 'air', kind: 'air' }, { id: 1, name: 'stator', kind: 'stator' }, { id: 2, name: 'magnet_0', kind: 'magnet' }, { id: 3, name: 'magnet_1', kind: 'magnet' }, { id: 4, name: 'odd', kind: 'glue' }, { id: 64, name: 'coil_A', kind: 'coil' }]);
+  assert.deepEqual(g.map((x) => [x.kind, x.parts.length]), [['stator', 1], ['coil', 1], ['magnet', 2], ['other', 1]]);
+});
+
+test('a problem is said in the language of the page, the tolerance in percent; an unknown one in the words of the server', () => {
+  const require = createRequire(import.meta.url), { default: i18next } = { default: require('i18next') }, ICU = require('i18next-icu');
+  const inst = (i18next.default ?? i18next).createInstance(); inst.use(ICU.default ?? ICU);
+  void inst.init({ lng: 'en', fallbackLng: false, resources: { en: { field3d: EN } }, defaultNS: 'field3d', ns: ['field3d'], initAsync: false });
+  const t = inst.t.bind(inst);
+  assert.equal(problemText(t, { field: 'h_gap_mm', code: 'outside', text: 'x', args: { value: 9, low: 0.01, high: 5 } }), 'Mesh, air gap: 9 is outside what the solver takes (0.01 to 5)');
+  assert.equal(problemText(t, { field: 'tol', code: 'outside', text: 'x', args: { value: 0.5, low: 1e-6, high: 0.05 } }), 'Tolerance: 50 is outside what the solver takes (0.0001 to 5)');
+  assert.equal(problemText(t, { field: 'current_A', code: 'point_missing', text: 'x', args: {} }), 'current: the 2-D point has no value');
+  assert.equal(problemText(t, { field: 'materials', code: 'no_material', text: 'x', args: { part: 'magnet' } }), 'No material is chosen for the magnets');
+  assert.equal(problemText(t, { field: 'q', code: 'new_code', text: 'plain words', args: {} }), 'plain words');
+  assert.equal(problemText(t, { field: 'q', text: 'plain words' }), 'plain words');
+});
+
+// ── the words for everything the server can send: read from its own source, so that a new key cannot appear without them ──
+const py = (f) => read(`../../../../../src/motor_ai_sim/${f}`);
+test('both languages have a word for every quantity, row, stage, problem and warning of the server', () => {
+  const need = QUANTITIES.map((q) => `quantity.${q.id}`), compare = py('field3d/compare.py'), all = ['engine', 'settings', 'inputs', 'compare', 'run_format'].map((f) => py(`field3d/${f}.py`)).join('\n') + py('routes/field3d.py');
+  need.push(...[...compare.matchAll(/^\s+\("([a-z][A-Za-z_]+)", "[^"]*", /gm)].map((m) => `row.${m[1]}`), ...[...compare.matchAll(/^\s*\(?"(loss_[a-z_]+W)"/gm)].map((m) => `row.${m[1]}`));
+  need.push(...[...all.matchAll(/(?:problem|InputError)\([^,\n]+, "([a-z_]+)"/g)].map((m) => `problem.${m[1]}`), ...[...all.matchAll(/\.warning\("([a-z_]+)"\)/g)].map((m) => `warning.${m[1]}`));
+  need.push(...[...compare.matchAll(/"missing": "([a-z_]+)"/g)].map((m) => `missing2d.${m[1]}`));
+  need.push(...['mesh', 'coil', 'solve', 'torque', 'losses', 'write', 'done'].map((s) => `stage.${s}`));
+  for (const kind of ['row.torque', 'row.loss', 'problem.', 'warning.', 'missing2d.']) assert.ok(need.some((k) => k.startsWith(kind)), `nothing found for ${kind}`);
+  for (const k of new Set(need)) for (const [l, o] of [['en', EN], ['zh-CN', ZH]]) assert.equal(typeof at(o, k), 'string', `${l} ${k}`);
+});

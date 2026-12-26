@@ -1,0 +1,60 @@
+// Right column of the 3-D Simulation page: the numbers beside the stored 2-D run, the losses by part, the curve over the period, facts of the run.
+// A number that was not calculated is said so in words; nothing here has a default value.
+import React, { useMemo, useState } from 'react';
+import { Alert, Box, MenuItem, Select, Table, TableBody, TableCell, TableHead, TableRow as Tr, Tooltip } from '@mui/material';
+import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip as ChartTip, XAxis, YAxis } from 'recharts';
+import { useTranslation } from 'react-i18next';
+import { Card } from './run3dUi';
+import { fmt, fmtDiff, periodRows, smallInput, span, thousands, type RunDoc, type TableRow } from './run3dModel';
+
+const cell = { fontSize: 13, py: 0.5, px: 0.5, whiteSpace: 'nowrap' } as const;
+const Rows: React.FC<{ rows: TableRow[]; total?: TableRow }> = ({ rows, total }) => {
+  const { t } = useTranslation('field3d');
+  const line = (r: TableRow, bold = false): React.ReactNode => {
+    const w = bold ? 700 : 400, name = t(`row.${r.key}`, { defaultValue: r.key }), notes = r.notes.map((n) => t(`note.${n}`, { defaultValue: '' })).filter(Boolean).join(' ');
+    return <Tr key={r.key} data-row={r.key}>
+      <TableCell sx={{ ...cell, fontWeight: w, whiteSpace: 'normal', cursor: notes ? 'help' : undefined }}><Tooltip title={notes} arrow enterTouchDelay={0}><span>{name}</span></Tooltip></TableCell>
+      {r.value === null
+        ? <><TableCell align="right" colSpan={r.ref === null ? 3 : 1} sx={{ ...cell, whiteSpace: r.ref === null ? 'nowrap' : 'normal', fontStyle: 'italic', color: 'text.secondary' }}>{t(bold ? 'notComplete' : 'notCalculated')}</TableCell>{r.ref !== null && <><TableCell align="right" sx={cell}>{fmt(r.ref)} {r.unit}</TableCell><TableCell align="right" sx={cell}>–</TableCell></>}</>
+        : <><TableCell align="right" sx={{ ...cell, fontWeight: w }}>{fmt(r.value)} {r.unit}</TableCell><TableCell align="right" sx={cell}>{r.ref === null ? '–' : fmt(r.ref)}</TableCell><TableCell align="right" sx={cell}>{fmtDiff(r.diff, r.diff_unit)}</TableCell></>}
+    </Tr>;
+  };
+  return <Table size="small" sx={{ '& td:first-of-type, & th:first-of-type': { pl: 0 }, '& td:last-of-type, & th:last-of-type': { pr: 0 } }}>
+    <TableHead><Tr><TableCell sx={cell} /><TableCell align="right" sx={cell}>{t('col.3d')}</TableCell><TableCell align="right" sx={cell}>{t('col.2d')}</TableCell><TableCell align="right" sx={cell}>{t('col.diff')}</TableCell></Tr></TableHead>
+    <TableBody>{rows.map((r) => line(r))}{total && line(total, true)}</TableBody>
+  </Table>;
+};
+
+const CURVES = ['torque_Nm', 'emf_A_V', 'flux_linkage_A_Wb'] as const;
+const Run3DTables: React.FC<{ run: RunDoc | null }> = ({ run }) => {
+  const { t } = useTranslation('field3d');
+  const names = useMemo(() => { if (!run) return []; const all = Object.keys(run.series); return [...CURVES.filter((c) => all.includes(c)), ...all.filter((c) => !(CURVES as readonly string[]).includes(c))].filter((c) => periodRows(run, c).length > 0); }, [run]);
+  const [curve, setCurve] = useState<string>('torque_Nm'), name = names.includes(curve) ? curve : names[0];
+  if (!run) return <Card title={t('compare.title')} testId="run3d-compare"><Box sx={{ fontSize: 13 }}>{t('noRun')}</Box></Card>;
+  const { tables: T } = run, pts = name ? periodRows(run, name) : [], mean2d = name === 'torque_Nm' ? T.main.find((r) => r.key === 'torque_mean_Nm')?.ref ?? null : null, wall = run.solver.wall_s ? span(run.solver.wall_s) : null;
+  const facts: Array<[string, string]> = [
+    [t('fact.mesh'), run.mesh.cells ? t(`fact.${run.mesh.kind}`, { n: thousands(run.mesh.cells) }) : t('notMeasured')], [t('fact.unknowns'), run.mesh.unknowns ? thousands(run.mesh.unknowns) : t('notMeasured')],
+    [t('fact.time'), wall ? t(`time.${wall.unit}`, { value: wall.value }) : t('notMeasured')], [t('fact.memory'), run.solver.peak_gb ? `${run.solver.peak_gb} GB` : t('notMeasured')],
+    [t('fact.converged'), run.solver.converged === true ? t('yes') : run.solver.converged === false ? t('no') : t('notMeasured')], [t('fact.coil'), run.has_coil ? t('yes') : t('fact.noCoil')]];
+  return <>
+    <Card title={t('compare.title')} tip={t('compare.tip')} testId="run3d-compare">
+      {T.two_d.missing && <Alert severity="info" sx={{ py: 0, mb: 0.5, fontSize: 13 }}>{t(`missing2d.${T.two_d.missing}`)}</Alert>}
+      {T.two_d.checked === false && <Alert severity="warning" sx={{ py: 0, mb: 0.5, fontSize: 13 }}>{t('unchecked2d')}</Alert>}
+      <Rows rows={T.main} />
+    </Card>
+    <Card title={t('losses.title')} testId="run3d-losses"><Rows rows={T.losses} total={T.total} /></Card>
+    <Card title={t('period.title')} testId="run3d-period" right={names.length > 1 ? <Select size="small" value={name} onChange={(e) => setCurve(e.target.value)} inputProps={{ 'aria-label': t('period.title') }} sx={{ ...smallInput, fontSize: 13 }}>{names.map((c) => <MenuItem key={c} value={c} sx={{ fontSize: 13 }}>{t(`curve.${c}`, { defaultValue: c })}</MenuItem>)}</Select> : undefined}>
+      {pts.length ? <Box sx={{ height: 170 }}><ResponsiveContainer width="100%" height="100%"><LineChart data={pts} margin={{ top: 6, right: 8, left: -6, bottom: 0 }}>
+        <CartesianGrid stroke="var(--line)" vertical={false} /><XAxis dataKey="angle" type="number" domain={['dataMin', 'dataMax']} tick={{ fontSize: 12 }} tickFormatter={(v: number) => `${Math.round(v)}°`} />
+        <YAxis domain={['auto', 'auto']} tick={{ fontSize: 12 }} width={52} tickFormatter={(v: number) => fmt(v)} /><ChartTip formatter={(v) => [fmt(Number(v), 4), t(`curve.${name}`, { defaultValue: name })]} labelFormatter={(v) => `${Number(v).toFixed(1)}°`} />
+        {mean2d !== null && <ReferenceLine y={mean2d} stroke="#b45309" strokeDasharray="5 4" label={{ value: t('period.mean2d'), fontSize: 12, position: 'insideTopRight' }} />}
+        <Line dataKey="value" stroke="#2563eb" strokeWidth={2} dot={pts.length < 30} isAnimationActive={false} />
+      </LineChart></ResponsiveContainer></Box> : <Box sx={{ fontSize: 13, fontStyle: 'italic', color: 'text.secondary' }}>{t('notCalculated')}</Box>}
+    </Card>
+    <Card title={t('fact.title')} testId="run3d-facts">
+      <Table size="small"><TableBody>{facts.map(([k, v]) => <Tr key={k}><TableCell sx={{ ...cell, pl: 0 }}>{k}</TableCell><TableCell align="right" sx={{ ...cell, pr: 0, whiteSpace: 'normal' }}>{v}</TableCell></Tr>)}</TableBody></Table>
+      {run.warnings.map((w) => <Alert key={w} severity="warning" sx={{ py: 0, mt: 0.5, fontSize: 13 }}>{(/^[a-z_]+$/.test(w) ? t(`warning.${w}`, { defaultValue: w }) : w)}</Alert>)}
+    </Card>
+  </>;
+};
+export default Run3DTables;

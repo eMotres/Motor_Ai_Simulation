@@ -1,0 +1,372 @@
+{
+  "notCalculated": "not calculated in 3-D yet",
+  "notComplete": "not complete",
+  "notMeasured": "not measured",
+  "notSet": "not set",
+  "notYet": "not available yet",
+  "noValue": "no value here",
+  "noRun": "No 3-D run of this motor yet",
+  "yes": "yes",
+  "no": "no",
+  "start": "Start",
+  "cancel": "Cancel",
+  "again": "Run again",
+  "loading": "Loading the field",
+  "contextLost": "The 3-D view lost the graphics card; reload the page",
+  "outdated": "Changed in 2-D after this run: {changes}. This 3-D run is outdated.",
+  "parts": "Parts",
+  "unchecked2d": "The stored 2-D run does not say which geometry it was computed for",
+  "from2d": {
+    "title": "From 2-D",
+    "tip": "These values are changed on the 2-D side only; the links lead there",
+    "motor": "Motor",
+    "unnamed": "not saved",
+    "point": "Point",
+    "current": "Current per phase, rms",
+    "gamma": "Current angle γ",
+    "speed": "Speed",
+    "mode": "Mode",
+    "temps": "Copper / magnet",
+    "cardTemp": "material card",
+    "iron": "Iron",
+    "magnet": "Magnet",
+    "shaft": "Shaft",
+    "winding": "Winding"
+  },
+  "motorMode": {
+    "motor": "motor",
+    "generator": "generator"
+  },
+  "star": {
+    "star": "star",
+    "delta": "delta"
+  },
+  "link": {
+    "geometry": "Geometry",
+    "simulation": "Simulations",
+    "materials": "Materials"
+  },
+  "settings": {
+    "title": "3-D settings",
+    "tip": "Only what exists in 3-D. A preset fills every value below and each can be changed.",
+    "presets": "Presets"
+  },
+  "preset": {
+    "quick": "Quick",
+    "final": "Final",
+    "custom": "Own"
+  },
+  "set": {
+    "solve_type": "Solve",
+    "n_angles": "Rotor angles",
+    "coil_model": "End turns",
+    "symmetry": "Symmetry",
+    "element_order": "Order of elements",
+    "h_gap_mm": "Mesh, air gap",
+    "h_solid_mm": "Mesh, iron and magnets",
+    "h_end_mm": "Mesh, end turns",
+    "layers": "Layers: stack / end turns / air",
+    "layers_stack": "Layers in half of the stack",
+    "layers_end": "Layers over the end turns",
+    "layers_air": "Layers in the air beyond",
+    "air": "Air beside / above the ends",
+    "air_radial": "Air beside the stator",
+    "air_axial": "Air above the ends",
+    "tol": "Tolerance",
+    "max_iter": "Largest number of steps"
+  },
+  "tip": {
+    "solve_type": "Magnets only: no current. One angle: with current, rotor standing still. Several angles: torque and back-EMF over an electrical period. With losses: the same plus the losses of every part.",
+    "n_angles": "Rotor angles spread over one electrical period. A torque ripple is final from 96 on.",
+    "coil_model": "Real coil: the wound strip with its bends. Simplified: straight sides joined by arcs.",
+    "symmetry": "The part of the machine that is solved. The rest is drawn by symmetry.",
+    "element_order": "Second order gives a smoother and more exact field on the same mesh and takes longer.",
+    "h_gap_mm": "Size of an element in the air gap",
+    "h_solid_mm": "Size of an element in the solid parts",
+    "h_end_mm": "Size of an element around the end turns",
+    "layers": "Layers of elements along the shaft: half of the stack, the end turns, the air beyond them",
+    "air": "How far the air reaches beyond the stator, in outer radii",
+    "tol": "Change of the field from one step of the iron saturation to the next at which the solve ends"
+  },
+  "choice": {
+    "solve_type": {
+      "no_load": "Magnets only",
+      "static": "One rotor angle",
+      "angles": "Several rotor angles",
+      "losses": "With losses"
+    },
+    "coil_model": {
+      "strip": "real coil",
+      "simplified": "simplified"
+    },
+    "symmetry": {
+      "sector_half": "{deg, number}° sector, half length",
+      "sector": "{deg, number}° sector, full length"
+    },
+    "element_order": {
+      "1": "1st",
+      "2": "2nd"
+    }
+  },
+  "short": {
+    "no_load": "magnets only",
+    "static": "one angle",
+    "angles": "several angles",
+    "losses": "with losses"
+  },
+  "idle": {
+    "question": "Not used for this kind of solve.",
+    "solver": "The present solver does not read this value.",
+    "some": "Not read by the present solver: {fields}."
+  },
+  "expected": {
+    "label": "Expected",
+    "noTime": "time not known",
+    "noMemory": "memory not measured",
+    "cells": "{value} cells",
+    "basis": "Time scaled from a measured run: {from}, {cells} cells, {time}.",
+    "memoryBasis": "Memory scaled from {from}.",
+    "memoryNone": "Nobody has measured the memory of this kind of solve yet."
+  },
+  "time": {
+    "s": "{value} s",
+    "min": "{value} min",
+    "h": "{value} h"
+  },
+  "progress": {
+    "queued": "Waiting",
+    "foreign": "A 3-D run of another motor is in work",
+    "left": "about {time} left",
+    "lost": "The server no longer knows this run: it was restarted. Start it again."
+  },
+  "stage": {
+    "mesh": "Meshing",
+    "coil": "Field of the coils",
+    "solve": "Solving",
+    "torque": "Torque",
+    "losses": "Losses",
+    "write": "Writing the result",
+    "done": "Done"
+  },
+  "problem": {
+    "choice": "{name}: this choice does not exist",
+    "number": "{name}: enter a number",
+    "outside": "{name}: {value} is outside what the solver takes ({low} to {high})",
+    "whole": "{name}: enter a whole number",
+    "gap_coarser": "The mesh in the air gap is coarser than in the iron",
+    "not_delivered": "{name}: this choice is not available yet",
+    "cells": "About {value} million elements; the limit is {limit} million",
+    "memory": "About {value} GB of memory; the limit is {limit} GB",
+    "time": "About {value} hours; the limit is {limit} hours",
+    "negative": "The current of the 2-D point is negative",
+    "point_missing": "{name}: the 2-D point has no value",
+    "voltage": "The 2-D point is driven by a voltage; a 3-D run needs a given current",
+    "no_material": "No material is chosen for the {part}",
+    "daxis": "Run this point in 2-D first: the position of the d axis is taken from there",
+    "geometry": "The geometry in work has no slots or no poles"
+  },
+  "runs": {
+    "title": "Runs of this motor",
+    "none": "None yet",
+    "older": "3-D tab before this page",
+    "current": "current",
+    "outdated": "outdated",
+    "notConverged": "not converged",
+    "delete": "Delete",
+    "keep": "Keep",
+    "deleteTitle": "Delete this 3-D run?",
+    "deleteText": "The run of {when} is removed for good."
+  },
+  "change": {
+    "none": "none",
+    "more": "and {n} more",
+    "current_A": "current",
+    "gamma_deg": "angle γ",
+    "rpm": "speed",
+    "coil_temp_c": "copper temperature",
+    "magnet_temp_c": "magnet temperature",
+    "daxis_deg": "position of the d axis",
+    "connection": "winding connection",
+    "star_delta": "star or delta",
+    "mode": "motor or generator",
+    "material": "material of the {part}",
+    "own_cards": "values of a material card",
+    "parts": "materials of single parts",
+    "geometry": "geometry",
+    "geometryKey": "geometry, {key}",
+    "other": "inputs"
+  },
+  "matPart": {
+    "stator_core": "stator",
+    "rotor_core": "rotor",
+    "magnet": "magnets",
+    "shaft": "shaft",
+    "sleeve": "sleeve"
+  },
+  "toolbar": {
+    "quantity": "Field",
+    "show": "Show",
+    "surfaces": "Surfaces",
+    "sections": "Sections",
+    "air": "Air",
+    "arrows": "Arrows",
+    "lines": "Lines",
+    "scale": "Scale",
+    "auto": "Scale: automatic",
+    "log": "Scale: logarithmic",
+    "fixed": "Scale: fixed",
+    "min": "Lowest value of the scale",
+    "max": "Highest value of the scale",
+    "angle": "Rotor",
+    "extent": "Extent",
+    "whole": "Whole motor",
+    "solved": "Solved part",
+    "values": "Values",
+    "smooth": "Smoothed",
+    "cells": "Per element",
+    "picture": "Picture"
+  },
+  "section": {
+    "title": "Sections",
+    "add": "+ Section",
+    "x": "Plane X",
+    "y": "Plane Y",
+    "z": "Plane Z",
+    "free": "Free plane",
+    "cylinder": "Cylinder",
+    "sector": "Cut sector",
+    "box": "Cut box",
+    "from": "from",
+    "to": "to",
+    "tilt": "Tilt",
+    "turn": "Turn",
+    "handle": "Handle",
+    "mode": "What the section does",
+    "remove": "Remove the section"
+  },
+  "mode": {
+    "show": "Show",
+    "cut": "Cut away",
+    "cutBack": "Cut other side",
+    "flat": "Unrolled"
+  },
+  "map": {
+    "label": "{name} on the cylinder r = {r} mm",
+    "height": "{mm} mm along the shaft"
+  },
+  "quantityGroup": {
+    "B": "Flux density",
+    "H": "Field strength",
+    "other": "Copper, magnets, losses"
+  },
+  "quantity": {
+    "B_mag": "|B|",
+    "B_x": "Bx",
+    "B_y": "By",
+    "B_z": "Bz, along the shaft",
+    "B_r": "Br, radial",
+    "B_t": "Bt, tangential",
+    "H_mag": "|H|",
+    "H_x": "Hx",
+    "H_y": "Hy",
+    "H_z": "Hz, along the shaft",
+    "H_r": "Hr, radial",
+    "H_t": "Ht, tangential",
+    "coil_J": "J in the copper",
+    "demag_margin": "Magnet margin to the knee",
+    "demag_el": "H along the magnetisation",
+    "p_iron": "Iron loss density",
+    "coil_p": "Copper loss density",
+    "p_magnet": "Magnet eddy loss density",
+    "temp_c": "Temperature"
+  },
+  "part": {
+    "stator": "Stator",
+    "rotor": "Rotor",
+    "magnet": "Magnet",
+    "shaft": "Shaft",
+    "sleeve": "Sleeve",
+    "coil": "Winding",
+    "housing": "Housing",
+    "other": "Other",
+    "air": "Air"
+  },
+  "group": {
+    "stator": "Stator",
+    "rotor": "Rotor",
+    "magnet": "Magnets",
+    "shaft": "Shaft",
+    "sleeve": "Sleeve",
+    "coil": "Winding",
+    "housing": "Housing",
+    "other": "Other"
+  },
+  "col": {
+    "3d": "3-D",
+    "2d": "2-D",
+    "diff": "Difference"
+  },
+  "compare": {
+    "title": "3-D against 2-D",
+    "tip": "2-D is the stored result of the same motor at the same point. The torque comes from the energy, not from the stress in the air gap."
+  },
+  "missing2d": {
+    "no_duty": "No 2-D numbers: no saved duty point is open",
+    "no_run": "No 2-D numbers: this point has no stored 2-D run",
+    "other_motor": "No 2-D numbers: the stored 2-D run belongs to another geometry",
+    "other_point": "No 2-D numbers: the stored 2-D run was made at another current, angle or speed"
+  },
+  "losses": {
+    "title": "Losses by part"
+  },
+  "row": {
+    "torque_mean_Nm": "Torque, mean",
+    "torque_ripple_pct": "Torque ripple",
+    "flux_linkage_pm_Wb": "Flux linkage, magnets",
+    "flux_linkage_Wb": "Flux linkage, loaded",
+    "emf_phase_rms_V": "Back-EMF, phase",
+    "inductance_d_H": "Inductance Ld",
+    "inductance_q_H": "Inductance Lq",
+    "inductance_end_H": "Inductance of the end turns",
+    "axial_leakage_pct": "Flux lost at the ends",
+    "demag_margin_min_T": "Least margin to the knee",
+    "loss_copper_dc_W": "Copper, DC",
+    "loss_copper_ac_W": "Copper, AC",
+    "loss_iron_stator_W": "Stator iron",
+    "loss_iron_rotor_W": "Rotor iron",
+    "loss_magnet_W": "Magnets",
+    "loss_shaft_W": "Shaft",
+    "loss_total_W": "Total"
+  },
+  "note": {
+    "no_partner": "Exists in 3-D only.",
+    "ref_few_steps": "The stored 2-D ripple was taken with fewer than 96 steps per period and is not a final value.",
+    "few_angles": "Fewer than 96 rotor angles: not a final value.",
+    "not_complete": "A total is shown when every part has been calculated."
+  },
+  "period": {
+    "title": "Over the period",
+    "mean2d": "2-D mean"
+  },
+  "curve": {
+    "torque_Nm": "Torque, N·m",
+    "emf_A_V": "Back-EMF of phase A, V",
+    "flux_linkage_A_Wb": "Flux linkage of phase A, Wb"
+  },
+  "fact": {
+    "title": "The run",
+    "mesh": "Mesh",
+    "tet": "{n} tetrahedra",
+    "prism": "{n} prisms",
+    "unknowns": "Unknowns",
+    "time": "Time",
+    "memory": "Memory",
+    "converged": "Converged",
+    "coil": "Shape of the winding",
+    "noCoil": "not in this run"
+  },
+  "warning": {
+    "not_converged": "The saturation of the iron did not settle: do not use the numbers",
+    "simplified_end_turns": "Simplified end turns"
+  }
+}

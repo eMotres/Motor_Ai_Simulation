@@ -5086,7 +5086,7 @@ class _Source:
 
     def __init__(self, name: str, stamp: Any, fp: Any, live_fp: Optional[str],
                  report_fp: Optional[str] = None,
-                 delta: Optional[List[str]] = None):
+                 delta: Optional[List[str]] = None, older_coils: bool = False):
         self.name = name
         # The stamp is KEPT but no longer printed (user 2026-09-10: "I think
         # the timestamps can just be removed entirely").  A reader compared two of
@@ -5111,6 +5111,8 @@ class _Source:
             self.stale = None
         else:
             self.stale = not _gfp_same(self.fp, live_fp)
+        if older_coils:                 # the same cross-section, but other teeth were wound (before 2026-12-26)
+            self.stale = True
 
     def line(self) -> str:
         if self.stale is True:
@@ -7338,6 +7340,9 @@ def _duty_columns(die: str, cfg: str, cfg_doc: Dict[str, Any],
         why = ("matched by the operating point it was solved at — the editor "
                "has another machine open")
 
+    from motor_ai_sim.routes import family as _fam
+    from motor_ai_sim.simulation.geometry_2d import OLDER_COILS_NOTE, older_coils
+    slots = _fam._slots_of(_fam._die_doc_for_sig(die), cfg_doc)
     cols: List[Dict[str, Any]] = []
     for d in duties:
         name = str(d.get("name") or "-")
@@ -7367,6 +7372,10 @@ def _duty_columns(die: str, cfg: str, cfg_doc: Dict[str, Any],
         _fp, _agree, _per = duty_fingerprint_check(res, col.get("em") or {})
         col["fp"], col["fp_agree"], col["fp_per_kind"] = _fp, _agree, _per
         col["fp_note"] = duty_fingerprint_note(_fp, _agree, _per)
+        if col.get("em") and older_coils(slots, col["em"].get("coil_placement")):
+            col["fp_agree"] = False
+            col["fp_note"] = " ".join(x for x in (
+                "The electromagnetic numbers of this duty were %s." % OLDER_COILS_NOTE, "" if _agree else col["fp_note"]) if x)
         # M2 (L13 server audit round 4): the mesh-independent print for THIS
         # duty, stamped or computed on the fly from what this duty's own
         # records store — the §3 "Geometry snapshot" row's own hashes are v1
@@ -9426,15 +9435,16 @@ def gather_report_data(*, die: str, cfg: str, die_doc: Dict[str, Any],
                  die, cfg, report_fp, live_fp)
 
     def _src(name: str, entry: Optional[Dict[str, Any]],
-             key: str = "geometry_fingerprint") -> _Source:
+             key: str = "geometry_fingerprint", older: bool = False) -> _Source:
         e = entry or {}
         return _Source(name, e.get("computed_at"), e.get(key), live_fp,
-                       report_fp=report_fp, delta=delta)
+                       report_fp=report_fp, delta=delta, older_coils=older)
 
+    from motor_ai_sim.simulation.geometry_2d import older_coils as _older, slots_of as _slots
     sources: List[_Source] = []
     if em_run:
         sources.append(_src("Electromagnetic transient", em_run,
-                            "geo_fingerprint"))
+                            "geo_fingerprint", _older(_slots(geo), em_run.get("coil_placement"))))
     if th.get("field"):
         sources.append(_src("Thermal map", th["field"]))
     if th.get("coupled"):
@@ -9445,7 +9455,8 @@ def gather_report_data(*, die: str, cfg: str, die_doc: Dict[str, Any],
         sources.append(_src("Rotordynamics critical speeds",
                             me["critical_speeds"]))
     if cp:
-        sources.append(_src("Coupled EM/thermal run", cp))
+        _cem = (cp.get("coupling") or {}).get("em") if isinstance(cp.get("coupling"), dict) else None
+        sources.append(_src("Coupled EM/thermal run", cp, older=bool(_cem) and _older(_slots(geo), _cem.get("coil_placement"))))
 
     # ── ANOTHER MACHINE'S ANSWER IS NOT IN THIS REPORT ──────────────────────
     #

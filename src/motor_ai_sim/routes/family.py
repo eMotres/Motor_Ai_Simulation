@@ -1499,14 +1499,14 @@ def config_default_duty(c: dict) -> Optional[str]:
     return low[0] if low else names[0]
 
 
-def _cogging_view(die_doc: dict, cfg_doc: dict, stored_by_duty: Optional[dict], build_sig: Any) -> Optional[dict]:
+def _cogging_view(die_doc: dict, cfg_doc: dict, stored_by_duty: Optional[dict]) -> Optional[dict]:
     """The saved cogging torque of a configuration as a screen shows it (None = nothing saved; never raises)."""
     try:
         from motor_ai_sim import cogging as _cg
         blk = _cg.block_of(cfg_doc)
         if blk is None:
             return None
-        return _cg.view(blk, current_sig=build_sig, cfg_doc=cfg_doc, stored_by_duty=stored_by_duty)
+        return _cg.view(blk, current_sig=_cg.block_build_sigs(die_doc, cfg_doc), cfg_doc=cfg_doc, stored_by_duty=stored_by_duty)
     except Exception:                                        # noqa: BLE001 - a display number must never fail the tree
         return None
 
@@ -1540,7 +1540,17 @@ def _materials_with_defaults(mats: dict) -> dict:
     return out
 
 
-def _build_sigs(die_doc: dict, cfg_doc: dict) -> tuple:
+def _slots_of(die_doc: dict, cfg_doc: dict) -> int:
+    """The slot count of the configuration as the CAD resolves it; 0 when its documents name none."""
+    from motor_ai_sim.simulation.geometry_2d import merge_geo_override, slots_of
+    try:
+        return slots_of(merge_geo_override(dict((die_doc or {}).get("geometry") or {}),
+                                           dict((cfg_doc or {}).get("geometry_overrides") or {})))
+    except Exception:                                        # noqa: BLE001 - unknown, never a false alarm
+        return 0
+
+
+def _build_sigs(die_doc: dict, cfg_doc: dict, *, coils: bool = True) -> tuple:
     """Every signature that names the configuration's CURRENT build — the
     stamp :func:`_build_sig` writes first, then the same build spelled with
     the default liner / enamel / conductor left unnamed, then spelled with
@@ -1557,11 +1567,15 @@ def _build_sigs(die_doc: dict, cfg_doc: dict) -> tuple:
     (``_restamp_results``); the files edited elsewhere were not, so the
     judgement accepts both spellings instead.  A material that CONTRADICTS
     the default (Al2O3 where the default is Nomex) is a different build and
-    still moves the signature."""
+    still moves the signature.
+
+    ``coils=False``: the stamps the same build had before its coils came onto
+    their own teeth (``geometry_2d.coils_tag``) — for a result no current flows
+    in (``cogging.block_build_sigs``)."""
     mats = cfg_doc.get("materials") or {}
-    out = [_build_sig(die_doc, cfg_doc)]          # the stamp itself, first
+    out = [_build_sig_of(die_doc, cfg_doc, mats, coils=coils)]          # the stamp itself, first
     for alt in (_materials_without_defaults(mats), _materials_with_defaults(mats)):
-        s = _build_sig_of(die_doc, cfg_doc, alt)
+        s = _build_sig_of(die_doc, cfg_doc, alt, coils=coils)
         if s not in out:
             out.append(s)
     # Stamps written while the stored coil count was stale: a save that healed the count recorded the signatures of
@@ -1573,6 +1587,15 @@ def _build_sigs(die_doc: dict, cfg_doc: dict) -> tuple:
             if isinstance(alias, str) and alias and alias not in out:
                 out.append(alias)
     return tuple(out)
+
+
+def _stamp_for(die_doc: dict, cfg_doc: dict, summary: Any) -> str:
+    """The build stamp of numbers being SAVED: today's build - or, when their summary says they were solved with the coils
+    where they stood before 2026-12-26, that build's: an older run stays one however late it is saved."""
+    from motor_ai_sim.simulation.geometry_2d import older_coils
+    s = summary if isinstance(summary, dict) else {}
+    older = bool(s) and older_coils(_slots_of(die_doc, cfg_doc), s.get("coil_placement"))
+    return _build_sig_of(die_doc, cfg_doc, cfg_doc.get("materials") or {}, coils=not older)
 
 
 def build_sig_moved(stamp: Any, sigs: Any) -> bool:
@@ -1617,10 +1640,12 @@ def stored_build_stale(die_doc: dict, cfg_doc: dict, duty: str) -> Optional[bool
     return build_sig_moved(stamp, sigs)
 
 
-def _build_sig_of(die_doc: dict, cfg_doc: dict, materials: dict) -> str:
+def _build_sig_of(die_doc: dict, cfg_doc: dict, materials: dict, *, coils: bool = True) -> str:
     """The hash behind :func:`_build_sig`, over an explicit materials map."""
     import hashlib
     import json as _json
+    from motor_ai_sim.simulation.geometry_2d import coils_tag
+    _placed = coils_tag(_slots_of(die_doc, cfg_doc)) if coils else None
     src = {
         "geo": die_doc.get("geometry") or {},
         "ov": cfg_doc.get("geometry_overrides") or {},
@@ -1641,6 +1666,10 @@ def _build_sig_of(die_doc: dict, cfg_doc: dict, materials: dict) -> str:
         # result computed before the edit is on an older build.  Absent block =
         # the signature every configuration had before.
         **({"coil": cfg_doc["coil_overrides"]} if cfg_doc.get("coil_overrides") else {}),
+        # WHERE THE COILS STAND (2026-12-26): on the slot counts whose coils
+        # came onto their own teeth a result of before was solved with other
+        # teeth wound — an older build.  Every other count: the key is absent.
+        **({"coil_placement": _placed} if _placed else {}),
     }
     return hashlib.sha1(
         _json.dumps(src, sort_keys=True, default=str).encode()).hexdigest()[:12]
@@ -2031,7 +2060,8 @@ def _store_run(die: str, cfg: str, cfg_doc: dict, entry: dict, drive: str, *,
         return prev
     rec: dict = {"recorded_at": datetime.now().isoformat(timespec="seconds")}
     try:
-        rec["build_sig"] = _build_sig(_load_yaml(_die_file(die), "die"), cfg_doc)
+        rec["build_sig"] = _stamp_for(_load_yaml(_die_file(die), "die"), cfg_doc,
+                                      summary if summary is not None else prev.get("summary"))
     except HTTPException:
         pass                            # a die that cannot be read is not fatal here
     # WHEN and with WHICH SOLVER it was solved, not only when it was saved (run_currency).  Never inherited: a call that
@@ -2107,9 +2137,10 @@ def _first_num(*vals: Any) -> Any:
     return vals[-1] if vals else None
 
 
-def _run_rows(build_sig: Any, entry: dict, stored: Any = None) -> list[dict]:
+def _run_rows(build_sig: Any, entry: dict, stored: Any = None, slots: int = 0) -> list[dict]:
     """What the TREE says about a duty's stored runs — never a payload.
-    ``stored`` is the duty's ledger node: a coupled result newer than the run marks it (``run_currency``)."""
+    ``stored`` is the duty's ledger node: a coupled result newer than the run marks it (``run_currency``); ``slots`` the
+    configuration's slot count, which says whether a run from before 2026-12-26 had its coils on other teeth."""
     from motor_ai_sim import run_currency as _rc
     prim = _primary_drive(entry)
     rows: list[dict] = []
@@ -2120,7 +2151,7 @@ def _run_rows(build_sig: Any, entry: dict, stored: Any = None) -> list[dict]:
         st = r.get("settings") if isinstance(r.get("settings"), dict) else {}
         summ = r.get("summary") if isinstance(r.get("summary"), dict) else {}
         res = r.get("result") if isinstance(r.get("result"), dict) else {}
-        cur = _rc.view(entry, drive, stored)
+        cur = _rc.view(entry, drive, stored, slots)
         rows.append({
             "drive": drive,
             "primary": drive == prim,
@@ -2836,7 +2867,7 @@ def _build_config_row(die: dict, c: dict, name: str, _dr_cfg: dict) -> dict:
     THIS configuration.  Pure: no caller, no access - what ``tree`` caches per configuration (see ``_config_row``)."""
     ov = c.get("geometry_overrides") or {}
     w = c.get("winding") or {}
-    _bsigs = _build_sigs(die, c)
+    _bsigs, _slots = _build_sigs(die, c), _slots_of(die, c)
     _bsig = _bsigs[0]
     from motor_ai_sim import duty_headline as _DH, voltage_3d as _V3
     # the configuration's current 3-D record, read once per row: its flux factor for the voltages, its torque factor for the rest
@@ -2906,7 +2937,7 @@ def _build_config_row(die: dict, c: dict, name: str, _dr_cfg: dict) -> dict:
         "controller": c.get("controller"),
         # The no-load cogging torque of the configuration (owner 2026-10-26): pk-pk, half-amplitude, share of
         # the continuous torque, `stale` when the build moved.  Absent when none is saved.
-        **({"cogging": _cg} if (_cg := _cogging_view(die, c, _dr_cfg, _bsigs)) else {}),
+        **({"cogging": _cg} if (_cg := _cogging_view(die, c, _dr_cfg)) else {}),
         "duties": [
             {"name": d.get("name"), "mode": d.get("mode", "motor"),
              # "test" = a bench-test / validation point: the public Motors row, its mode list and the
@@ -2940,7 +2971,7 @@ def _build_config_row(die: dict, c: dict, name: str, _dr_cfg: dict) -> dict:
              # on every catalog render).  Empty list = a duty that has
              # only ever been saved the way duties always were.
              "primary_drive": _primary_drive(d),
-             "runs": _run_rows(_bsigs, d, _dr_cfg.get(str(d.get("name") or ""))),
+             "runs": _run_rows(_bsigs, d, _dr_cfg.get(str(d.get("name") or "")), _slots),
              # HOW LONG MAY IT RUN (2026-09-17).  Absent — never null —
              # on a duty with no coupled record, on a record older than
              # the feature, and on a point inside every limit it has.
@@ -5039,15 +5070,17 @@ def record_duty_result(req: DutyResult, _w: dict = Depends(require_catalog_write
     _check_result_destination(die, cfg, req.geo_sig, "a duty result")
     res = _clean_result(req.result)
     res["recorded_at"] = datetime.now().isoformat(timespec="seconds")
+    _drive = _drive_of(req.drive)
+    _saved = ((found.get("runs") or {}).get(_drive) if isinstance(found.get("runs"), dict) else None) or {}
     try:
-        res["build_sig"] = _build_sig(_load_yaml(_die_file(die), "die"), c)
+        res["build_sig"] = _stamp_for(_load_yaml(_die_file(die), "die"), c, _saved.get("summary")
+                                      or (found.get("summary") if _drive == _primary_drive(found) else None))
     except HTTPException:
         pass
     # Same split as the duty save: the headline numbers the catalog row shows
     # belong to the SINE run, and a PWM/BLDC result is recorded under its own
     # excitation without disturbing them.  A duty with no result yet takes the
     # first one it is given, whatever ran it.
-    _drive = _drive_of(req.drive)
     if _drive == "current" or not found.get("result") or _drive == _primary_drive(found):
         found["result"] = res
         if _drive != "current":
@@ -5210,7 +5243,7 @@ def get_duty_runs(die: str, cfg: str, duty: str,
             log.exception("family: stored run %s/%s/%s/%s is unreadable",
                           die, cfg, duty, drive)
             payload = None
-        cur = _rc.view(entry, drive, stored)
+        cur = _rc.view(entry, drive, stored, _slots_of(d, c))
         out.append({
             "drive": drive, "primary": drive == prim,
             "recorded_at": r.get("recorded_at"),
@@ -5250,7 +5283,7 @@ def get_duty_run(die: str, cfg: str, duty: str, drive: str,
     rel = r.get("payload_file")
     payload = _read_run_payload(die, str(rel)) if rel else None
     from motor_ai_sim import duty_results as _dr, run_currency as _rc
-    cur = _rc.view(entry, drive, _dr.get(die, cfg).get(duty))
+    cur = _rc.view(entry, drive, _dr.get(die, cfg).get(duty), _slots_of(d, c))
     return {
         "die": die, "config": cfg, "duty": duty, "drive": drive,
         "recorded_at": r.get("recorded_at"),

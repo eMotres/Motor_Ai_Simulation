@@ -162,7 +162,21 @@ def list_saved(request: Request):
     from motor_ai_sim import motor_access as MA
     if not MA.catalog_access(request.headers.get("authorization")).get("is_admin"):
         sims = [s for s in sims if not _hidden_for_archive(s)]
-    return {"sims": sims}
+    return {"sims": [_with_note(s) for s in sims]}
+
+
+def _with_note(entry: dict) -> dict:
+    """The row as the Compare tab shows it: one whose numbers were solved with the coils on other teeth (before 2026-12-26)
+    says so in ``note``; two rows of one motor, one from before and one from after, are not two variants of it."""
+    from motor_ai_sim.simulation.geometry_2d import OLDER_COILS_NOTE, merge_geo_override, older_coils, slots_of
+    p, r = entry.get("params"), entry.get("results")
+    if not (isinstance(p, dict) and isinstance(r, dict) and r.get("T_em_avg_Nm") is not None):
+        return entry
+    try:
+        slots = slots_of(merge_geo_override({}, p))
+    except Exception:                                       # noqa: BLE001 - a row without a readable machine is shown as it is
+        return entry
+    return {**entry, "note": OLDER_COILS_NOTE} if older_coils(slots, r.get("coil_placement")) else entry
 
 
 def _hidden_for_archive(entry: dict) -> bool:

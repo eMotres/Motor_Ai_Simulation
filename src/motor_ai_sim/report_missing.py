@@ -24,6 +24,7 @@ ITEM_MECH = "Mechanics with magnetic pull"
 REASON_MISSING = "not computed yet"
 REASON_SUPERSEDED = "the stored result predates the contact-solver repair; to be recomputed"
 REASON_GEOMETRY = "the stored result is of another geometry; to be recomputed"
+REASON_COILS = "the stored result was solved before 26 December 2026 with the coils on the teeth between the wound ones; to be recomputed"
 MOTOR_LEVEL = "all duties (the rotor stress is one answer for the motor)"
 
 
@@ -36,17 +37,25 @@ def still_to_compute(die: str, cfg: str, cfg_doc: Dict[str, Any]) -> List[Dict[s
         stored = dr.get(die, cfg) or {}
     except Exception:                                       # noqa: BLE001 - a store that cannot be read means "nothing stored"
         stored = {}
+    from motor_ai_sim.routes import family
+    from motor_ai_sim.simulation.geometry_2d import older_coils
+    slots = family._slots_of(family._die_doc_for_sig(die), cfg_doc)
     rows: List[Dict[str, str]] = []
     for d in (cfg_doc.get("duties") or []):
         if not isinstance(d, dict) or not d.get("name"):
             continue
         name = str(d["name"])
         kinds = stored.get(name) or {}
-        if not (d.get("result") or d.get("summary")):
+        summ = d.get("summary") if isinstance(d.get("summary"), dict) else {}
+        if not (d.get("result") or summ):
             rows.append({"duty": name, "item": ITEM_EM, "reason": REASON_MISSING})
+        elif summ and older_coils(slots, summ.get("coil_placement")):
+            rows.append({"duty": name, "item": ITEM_EM, "reason": REASON_COILS})
         coupled = kinds.get("coupled") if isinstance(kinds.get("coupled"), dict) else None
         if coupled is None or dr.is_limit_search(coupled):
             rows.append({"duty": name, "item": ITEM_COUPLED, "reason": REASON_MISSING})
+        elif isinstance(coupled.get("em"), dict) and coupled["em"] and older_coils(slots, coupled["em"].get("coil_placement")):
+            rows.append({"duty": name, "item": ITEM_COUPLED, "reason": REASON_COILS})
         has_s1 = any(isinstance(r, dict) and r.get("continuous_rating")
                      for r in (kinds.get("coupled_limit"), coupled, kinds.get("continuous_rating"))) \
             or bool(kinds.get("continuous_rating"))

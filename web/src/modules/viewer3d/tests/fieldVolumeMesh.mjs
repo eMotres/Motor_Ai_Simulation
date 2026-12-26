@@ -20,7 +20,7 @@ export function ringMesh({ nr = 12, na = 24, nz = 5, sectorDeg = 180 } = {}) {
   const head = { kind: 'prism', regions: [{ id: 0, name: 'air', kind: 'air' }, { id: 1, name: 'rotor', kind: 'rotor' }, { id: 2, name: 'magnet_0', kind: 'magnet' }],
     symmetry: { sector_deg: sectorDeg, half_length: true, copies } };
   const arrays = { p2: { data: p2, shape: [2, V] }, t2: { data: t2, shape: [3, T] }, z: { data: z, shape: [S + 1] }, material: { data: material, shape: [S, T] } };
-  return { head, arrays, buffer: () => pack(head, arrays), cells: S * T, V, T, S, z, p2, t2 };
+  return { head, arrays, buffer: () => pack(head, arrays), cells: S * T, V, T, S, z, p2, t2, material };
 }
 /** One number per cell corner from f(x, y, z). */
 export function cornerField(m, f) {

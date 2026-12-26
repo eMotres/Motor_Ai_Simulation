@@ -15,7 +15,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from motor_ai_sim import agent_keys, auth, auth_email as E, chat_calls as CC, legal_texts as LT, oauth as O, oidc as C, sessions as S, users as U
-from motor_ai_sim import sign_on_people as P
+from motor_ai_sim import client_ip, sign_on_people as P
 from motor_ai_sim.routes import account as RA
 from motor_ai_sim.routes import auth_local as RL
 from motor_ai_sim.routes import chat_integration as CI
@@ -817,6 +817,7 @@ def test_sign_out_and_blocking_call_nobody(web, monkeypatch):
     _, two = _login()
     out = [_sign_on(web, c, hdr=h) for c, h in (("chat", one), ("shop", one), ("erp", two))]
     called = []
+    monkeypatch.setattr(client_ip, "resolver", lambda host: [])          # our own front server, asked for once a minute, is not an application
 
     def no(*a, **k):
         called.append(a)

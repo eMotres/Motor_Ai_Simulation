@@ -57,6 +57,7 @@ LABELS: Dict[str, str] = {
     "thermal.flow": "Flow and heat run",
     "cogging": "Cogging torque",
     "static3d.solve": "3-D end-effect run",
+    "static3d.run": "3-D field run",
 }
 FAMILY_LABELS: Dict[str, str] = {
     "mechanical": "Mechanics",

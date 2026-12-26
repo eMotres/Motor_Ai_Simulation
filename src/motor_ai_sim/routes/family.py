@@ -5164,6 +5164,8 @@ def _summary_with_full_mass(summary: Any, die: str, cfg: str) -> Any:
     yaml; a mass hiccup returns the summary as it was."""
     if not isinstance(summary, dict):
         return summary
+    from motor_ai_sim.materials import with_magnet_knee
+    summary = with_magnet_knee(summary)                    # the knee a reader is shown, for a run recorded before that field
     try:
         from motor_ai_sim.modules import motor_mass as _mm
         return _mm.stamp_run_summary(dict(summary), die, cfg, dies_dir=_die_dir(die).parent)

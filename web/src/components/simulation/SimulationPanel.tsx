@@ -40,6 +40,7 @@ import HelpTip from '../common/HelpTip';
 import { normalizeSet1Paths, sixPhaseLine, sixPhaseProblem } from './sixPhase';
 import { currentText, perSetFromTotal, setsOf, totalFromPerSet } from '../../lib/perSetCurrent';
 import { magnetTempError, magnetTempOverLimit, magnetTempShown, parseMagnetTempC } from '../../lib/magnetTemp';
+import { kneePoint } from '../../lib/magnetKnee';
 import {
   EDDY_DEFAULT_STEPS, RIPPLE_SAMPLES_PER_COGGING_CYCLE, coggingCyclesPerPeriod,
   rippleGradeSteps, adoptSteps, isStepsSource, snapStepsToRing, stepsNote,
@@ -978,9 +979,7 @@ const SimulationPanel: React.FC<{ active?: boolean }> = ({ active = false }) => 
       let Br: number | undefined, knee: number | undefined, tmax: number | undefined;
       let cardC: number | undefined;   // the card's OWN temperature: what a blank field solves at
       let atC: number | null = null;
-      const kneeOf = (bh: unknown) => (Array.isArray(bh) && bh.length > 1)
-        ? Number((bh[0] as any)?.[1] <= 0 ? (bh[1] as any)?.[0] : (bh[0] as any)?.[0])
-        : undefined;
+      const kneeOf = (bh: unknown) => kneePoint(bh)?.H;   // 2 % of Br lost for good (lib/magnetKnee)
       try {   // a user material's props travel with the request, not the library
         const ov = JSON.parse(currentMatJson() || 'null');
         const p = ov?.materials?.[liveMagnet];
@@ -2071,11 +2070,7 @@ const SimulationPanel: React.FC<{ active?: boolean }> = ({ active = false }) => 
             {tx('operatingPoint')}
           </Typography>
           {magInfo && (
-            <Tooltip placement="right" title={
-              `The magnet these results are solved with. Br sets the flux; the knee is how much `
-              + `demagnetising field it survives. Two magnets with the same Br but different knees `
-              + `behave IDENTICALLY unless "Demagnetisation" below is ticked — that is the only `
-              + `model that reads the knee.`}>
+            <Tooltip placement="right" title={tx('magnetChipTip')}>
               {/* Two rows (user 2026-09-09): the name on the first, Br and the
                   knee on the second; the temperature picker keeps its click
                   but shows no arrow. */}
@@ -2138,7 +2133,7 @@ const SimulationPanel: React.FC<{ active?: boolean }> = ({ active = false }) => 
                   )}
                   {magInfo.knee != null && (
                     <Typography sx={{ fontSize: 10, color: demag ? 'var(--text-3)' : 'var(--text-4)' }}>
-                      knee {(magInfo.knee / 1000).toFixed(0)} kA/m{demag ? '' : ' (unused)'}
+                      {tx(demag ? 'magnetChipKnee' : 'magnetChipKneeUnused', { knee: (magInfo.knee / 1000).toFixed(0) })}
                     </Typography>
                   )}
                 </Box>
@@ -2702,7 +2697,7 @@ const SimulationPanel: React.FC<{ active?: boolean }> = ({ active = false }) => 
                 <HelpTip title={`End-winding copper: scales the coil resistance, copper loss and copper mass by the end-turn length a 2-D solve can't see.` +
                           ` k_end = mean turn / (2·L_stack) of the tooth coil built by ONE rule for every machine (rectangular end, edgewise bend R = 0.6 x wire width, overhang and leads from the machine size): ${endWindingGeo ? endWindingGeo.toFixed(3) : '—'}` +
                           (endWindingTyped ? ` (you typed ${endWinding}).` : '.') +
-                          (endWindingCoil ? ` ${endWindingCoil.source ?? ''}. Bend radius ${fmtMm(endWindingCoil.wire_beng_r_mm)}, straight overhang ${fmtMm(endWindingCoil.coil_straight_extra_mm)}, leads ${fmtMm(endWindingCoil.coil_lead_total_mm)}, mean turn ${fmtMm(endWindingCoil.mean_turn_length_mm)} (${endWindingCoil.turns_per_coil ?? '—'} turns)` +
+                          (endWindingCoil ? ` ${endWindingCoil.source ?? ''}. Bend radius ${fmtMm(endWindingCoil.wire_beng_r_mm)}, straight overhang ${fmtMm(endWindingCoil.coil_straight_extra_mm)}, ${endWindingCoil.coil_lead_total_mm === undefined ? '' : `leads ${fmtMm(endWindingCoil.coil_lead_total_mm)}, mean turn ${fmtMm(endWindingCoil.mean_turn_length_mm)} `}(${endWindingCoil.turns_per_coil ?? '—'} turns)` +
                             ((endWindingCoil.typed_keys?.length ?? 0) > 0 ? ` - ${endWindingCoil.typed_keys!.join(', ')} typed in the die.` : '.') +
                             ` For comparison only: the idealised semicircle end turn ${endWindingCoil.k_end_semicircle ?? '—'}, the CIANO14 40 template coil ${endWindingCoil.k_end_template ?? '—'}.` : '') +
                           ` Re-derived on EVERY geometry change and used in all simulations AND optimizations.` +

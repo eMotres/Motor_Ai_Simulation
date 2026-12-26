@@ -1,0 +1,147 @@
+"""Start the solving process, watch it, end it: on Cancel, over the memory limit, over the time limit."""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Mapping, Optional
+
+from . import settings as S
+from .child import CANCEL, ERROR, PROGRESS, SPEC
+from .run_format import RUN, write_json
+
+PART = ".part"
+GRACE_S = 4.0
+
+
+class RunFailed(RuntimeError):
+    pass
+
+
+class RunCancelled(RuntimeError):
+    pass
+
+
+def threads() -> int:
+    return max(1, int(S._env("MOTRES_FIELD3D_THREADS", 2)))
+
+
+def _env() -> Dict[str, str]:
+    """The child reads the machine of the caller's workspace, as every solve that runs in a process of its own does."""
+    env = dict(os.environ)
+    from motor_ai_sim import workspace as ws
+    from motor_ai_sim.config import config_path
+    try:
+        env["MOTOR_AI_SIM_CONFIG"] = str(config_path())
+    except Exception as e:                                   # noqa: BLE001
+        if ws.layering():
+            raise RunFailed("the motor configuration of this account cannot be found: %s" % e) from e
+    env.update({k: str(threads()) for k in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS")})
+    src = str(Path(__file__).resolve().parents[2])
+    env["PYTHONPATH"] = os.pathsep.join([src] + [p for p in env.get("PYTHONPATH", "").split(os.pathsep) if p and p != src])
+    from motor_ai_sim.simulation.pardiso_runtime import pardiso_subprocess_env
+    return pardiso_subprocess_env(env)
+
+
+def _tree(pid: int) -> List[Any]:
+    import psutil
+    try:
+        p = psutil.Process(pid)
+        return [p, *p.children(recursive=True)]
+    except psutil.Error:
+        return []
+
+
+def _memory_gb(pid: int) -> float:
+    total = 0
+    for p in _tree(pid):
+        try:
+            total += p.memory_info().rss
+        except Exception:                                    # noqa: BLE001 - it ended between the two calls
+            pass
+    return total / 1e9
+
+
+def _end(proc: subprocess.Popen) -> None:
+    for p in _tree(proc.pid)[::-1]:
+        try:
+            p.kill()
+        except Exception:                                    # noqa: BLE001
+            pass
+    proc.wait(timeout=30)
+
+
+def _read(path: Path) -> Optional[Dict[str, Any]]:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def _watch(proc: subprocess.Popen, work: Path, on_progress: Callable[[Dict[str, Any]], None], cancelled: Callable[[], bool], lim: Mapping[str, float], poll_s: float) -> float:
+    """Until the process ends; the answer is the largest memory seen, GB."""
+    t0 = time.monotonic()
+    asked = seen = peak = 0.0
+    while proc.poll() is None:
+        time.sleep(poll_s)
+        now = time.monotonic()
+        if cancelled():
+            if not asked:
+                asked = now
+                (work / CANCEL).touch()
+            elif now - asked > GRACE_S:
+                _end(proc)
+                break
+        if now - seen < 2 * poll_s:
+            continue
+        seen = now
+        used = _memory_gb(proc.pid)
+        peak = max(peak, used)
+        if used > lim["memory_gb"]:
+            _end(proc)
+            raise RunFailed("stopped: it needed more than %g GB of memory" % lim["memory_gb"])
+        if now - t0 > lim["hours"] * 3600:
+            _end(proc)
+            raise RunFailed("stopped: it ran longer than %g hours" % lim["hours"])
+        p = _read(work / PROGRESS)
+        if p:
+            on_progress({**p, "memory_gb": round(used, 2)})
+    return peak
+
+
+def run(folder: Path, spec: Mapping[str, Any], on_progress: Callable[[Dict[str, Any]], None], cancelled: Callable[[], bool],
+        limits: Optional[Mapping[str, float]] = None, poll_s: float = 0.5, command: Optional[List[str]] = None) -> Path:
+    """Solve ``spec`` into ``folder``.  The folder appears only when the run is complete; a run that failed or was cancelled leaves nothing."""
+    lim = {**S.limits(), **(limits or {})}
+    work = folder.with_name(folder.name + PART)
+    work.mkdir(parents=True, exist_ok=False)
+    t0 = time.monotonic()
+    try:
+        write_json(work / SPEC, spec)
+        with open(work / "log.txt", "wb") as log:
+            proc = subprocess.Popen((command or [sys.executable, "-m", "motor_ai_sim.field3d.child"]) + [str(work)], env=_env(), stdin=subprocess.DEVNULL, stdout=log, stderr=log)
+            try:
+                peak = _watch(proc, work, on_progress, cancelled, lim, poll_s)
+            finally:
+                if proc.poll() is None:
+                    _end(proc)
+        if cancelled():
+            raise RunCancelled("cancelled")
+        doc = _read(work / RUN)
+        if proc.returncode != 0 or doc is None:
+            why = _read(work / ERROR) or {}
+            tail = (work / "log.txt").read_text(encoding="utf-8", errors="replace")[-600:].strip()
+            raise RunFailed(str(why.get("text") or "the solver ended without a result (code %s): %s" % (proc.returncode, tail)))
+        doc["solver"] = {**(doc.get("solver") or {}), "wall_s": round(time.monotonic() - t0, 1), "peak_gb": round(peak, 2), "threads": threads()}
+        for name in (SPEC, PROGRESS, "log.txt"):
+            (work / name).unlink(missing_ok=True)
+        write_json(work / RUN, doc)
+        os.replace(work, folder)
+        return folder
+    finally:
+        if work.exists():
+            shutil.rmtree(work, ignore_errors=True)

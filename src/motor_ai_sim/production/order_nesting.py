@@ -266,7 +266,7 @@ def preview_png(die: str, config: str, order_id: str, index: int) -> Optional[Pa
 def package_entries(die: str, config: str, order: dict) -> list[dict]:
     """The nesting files of a READY nesting for the ZIP: DXF and PNG per group, hash-checked; none when it is not ready.  ``file_id`` is a
     synthetic id for the download log."""
-    rec = status(die, config, order["id"])
+    rec = order["nesting_record"] if "nesting_record" in order else status(die, config, order["id"])          # an earlier file set carries its own (order_files.as_set)
     if not rec or rec.get("status") != "ready":
         return []
     base = _dir(die, config, rec["key"])

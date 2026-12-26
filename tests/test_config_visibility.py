@@ -373,6 +373,9 @@ BODY_ROUTES = {          # (method, path) -> body builder(cfg)
     # flow and heat: behind the gate of the motor's 2-D results (routes/flow._motor; tests/test_flow_page.py)
     ("POST", "/api/thermal/flow/plan"): lambda c: {"die": DIE, "config": c, "duty": DUTY},
     ("POST", "/api/thermal/flow/runs"): lambda c: {"die": DIE, "config": c, "duty": DUTY},
+    # the 3-D field runs: behind the gate of the motor's 2-D results (routes/field3d._motor)
+    ("POST", "/api/static3d/runs/plan"): lambda c: {"die": DIE, "config": c, "duty": DUTY, "point": {"current_A_rms": 1.0, "gamma_deg": 0.0, "rpm": 100.0}},
+    ("POST", "/api/static3d/runs"): lambda c: {"die": DIE, "config": c, "duty": DUTY, "point": {"current_A_rms": 1.0, "gamma_deg": 0.0, "rpm": 100.0}},
     ("POST", "/api/family/config"): lambda c: {"die": DIE, "name": c},     # CREATE: nothing hidden to leak, covered by its own test
 }
 SELF_GATED = {           # routes whose natural "missing" answer is not a 404: gated in-route and tested below
@@ -395,6 +398,8 @@ SELF_GATED = {           # routes whose natural "missing" answer is not a 404: g
     # saved optimisation runs (die + config as query / body): _require_die_access(die, auth, config) answers 404 for a hidden
     # configuration, the import is catalog-write plus die-write; tested below
     ("GET", "/api/optimization/runs"), ("GET", "/api/optimization/runs/{run_id}"), ("POST", "/api/optimization/runs/import"),
+    # the list of 3-D field runs names the motor in the query: gated in-route, tested below
+    ("GET", "/api/static3d/runs"),
     # bearing fit / holder strength: a hidden configuration answers 404 in-route (_gate_config), tested below
     ("GET", "/api/mechanical/bearing_fit"), ("GET", "/api/mechanical/holder_strength"), ("POST", "/api/mechanical/holder_fem_job"),
     # product revisions (Rev A, B ...): a hidden configuration answers 404 like a missing one, writes are staff only (tests/test_motor_revisions.py)
@@ -1746,6 +1751,14 @@ def test_readers_outside_a_request_are_not_gated(env):
     assert MA.request_is_bound() is False
     assert fam.config_doc(DIE, PRIV)["name"] == PRIV
     assert MA.hidden_for_request(DIE, PRIV) is False
+
+
+def test_static3d_runs_of_a_hidden_configuration_are_not_listed(env):
+    for who in ("eng", "plain", "anon"):
+        a, b = (client.get("/api/static3d/runs", params={"die": DIE, "config": c}, headers=env[who]) for c in (PRIV, NOSUCH))
+        _same_as_missing(a, b, PRIV)
+    for who in ("admin", "granted"):
+        assert client.get("/api/static3d/runs", params={"die": DIE, "config": PRIV}, headers=env[who]).status_code == 200, who
 
 
 def test_static3d_presets_of_a_hidden_configuration_do_not_exist(env, tmp_path, monkeypatch):

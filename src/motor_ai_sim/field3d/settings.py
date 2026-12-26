@@ -1,0 +1,234 @@
+"""What belongs to 3-D only: the settings of a run, the two presets, the limits, the expected time and memory."""
+from __future__ import annotations
+
+import math
+import os
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
+
+SOLVE_TYPES = ("no_load", "static", "angles", "losses")
+COIL_MODELS = ("strip", "simplified")
+SYMMETRIES = ("sector_half", "sector")
+#: name -> (kind, smallest, largest)
+RULES: Dict[str, Tuple[str, float, float]] = {
+    "theta_deg": ("float", -360.0, 360.0), "n_angles": ("int", 2, 192),
+    "h_gap_mm": ("float", 0.02, 50.0), "h_solid_mm": ("float", 0.05, 100.0), "h_end_mm": ("float", 0.05, 100.0),
+    "h_stack_mm": ("float", 0.05, 200.0), "h_winding_mm": ("float", 0.05, 100.0),
+    "layers_stack": ("int", 1, 80), "layers_end": ("int", 1, 80), "layers_air": ("int", 1, 80),
+    "air_radial": ("float", 0.3, 8.0), "air_axial": ("float", 0.3, 8.0),
+    "tol": ("float", 1e-5, 0.05), "max_iter": ("int", 3, 300),
+}
+CHOICES: Dict[str, Sequence[Any]] = {"solve_type": SOLVE_TYPES, "coil_model": COIL_MODELS, "symmetry": SYMMETRIES, "element_order": (1, 2)}
+_COMMON = {"solve_type": "angles", "theta_deg": 0.0, "coil_model": "strip", "symmetry": "sector_half", "element_order": 2, "max_iter": 60, "nonlinear": True}
+#: 96 rotor angles over the electrical period in Final: a ripple from fewer is not a final value (owner's rule of 17 Nov 2026)
+PRESETS: Dict[str, Dict[str, Any]] = {
+    "quick": {**_COMMON, "n_angles": 12, "h_gap_mm": 0.6, "h_solid_mm": 1.5, "h_end_mm": 0.5, "h_stack_mm": 3.0, "h_winding_mm": 1.5, "layers_stack": 5, "layers_end": 6, "layers_air": 5, "air_radial": 1.0, "air_axial": 1.0, "tol": 3e-3},
+    "final": {**_COMMON, "n_angles": 96, "h_gap_mm": 0.3, "h_solid_mm": 1.0, "h_end_mm": 0.35, "h_stack_mm": 2.0, "h_winding_mm": 1.0, "layers_stack": 8, "layers_end": 10, "layers_air": 8, "air_radial": 2.0, "air_axial": 2.0, "tol": 1e-3},
+}
+#: the mesh sizes of the presets are written for a motor of this outer diameter
+PRESET_OD_MM = 40.0
+MAX_CELLS = 3_000_000          # what the browser is measured to draw fluently
+
+
+def problem(field: str, code: str, text: str, **args: Any) -> Dict[str, Any]:
+    """Why a run cannot start: ``text`` in plain English for a caller, ``code`` and ``args`` for the page, which says it in its own language."""
+    return {"field": field, "code": code, "text": text, "args": args}
+
+
+class SettingsError(ValueError):
+    """``problems``: one per wrong value, see :func:`problem`."""
+
+    def __init__(self, problems: List[Dict[str, Any]]):
+        super().__init__("; ".join(p["text"] for p in problems))
+        self.problems = problems
+
+
+def _env(name: str, default: float) -> float:
+    try:
+        return float(os.environ.get(name) or default)
+    except ValueError:
+        return default
+
+
+def limits() -> Dict[str, float]:
+    return {"cells": MAX_CELLS, "memory_gb": _env("MOTRES_FIELD3D_MAX_GB", 24.0), "hours": _env("MOTRES_FIELD3D_MAX_HOURS", 24.0)}
+
+
+def _round(v: float) -> float:
+    step = 0.05 if v < 2 else 0.5
+    return round(max(step, round(v / step) * step), 3)
+
+
+def presets(od_mm: float, gap_mm: float) -> Dict[str, Dict[str, Any]]:
+    """The two presets for this motor: sizes follow the outer diameter, and the gap keeps at least one (Quick) or two (Final) elements over its height."""
+    f = max(float(od_mm), 1.0) / PRESET_OD_MM
+    out = {}
+    for name, p in PRESETS.items():
+        q = dict(p)
+        for k in ("h_gap_mm", "h_solid_mm", "h_end_mm", "h_stack_mm", "h_winding_mm"):
+            q[k] = _round(p[k] * f)
+        if gap_mm > 0:
+            q["h_gap_mm"] = min(q["h_gap_mm"], round(max(0.02, gap_mm / (1 if name == "quick" else 2)), 3))
+        out[name] = q
+    return out
+
+
+def validate(raw: Mapping[str, Any]) -> Dict[str, Any]:
+    """Settings with the right types, or :class:`SettingsError` naming every wrong one.  Nothing is corrected in silence."""
+    out: Dict[str, Any] = {}
+    bad: List[Dict[str, Any]] = []
+    for k, allowed in CHOICES.items():
+        v = raw.get(k)
+        v = int(v) if k == "element_order" and isinstance(v, (int, float, str)) and str(v).strip() in ("1", "2") else v
+        if v not in allowed:
+            bad.append(problem(k, "choice", "%s: %r is not one of %s" % (k, v, ", ".join(map(str, allowed)))))
+        out[k] = v
+    for k, (kind, lo, hi) in RULES.items():
+        v = raw.get(k)
+        try:
+            f = float(v) if not isinstance(v, bool) and v not in (None, "") else float("nan")
+        except (TypeError, ValueError):
+            f = float("nan")
+        if not math.isfinite(f):
+            bad.append(problem(k, "number", "%s: a number is missing" % k))
+        elif f < lo or f > hi:
+            bad.append(problem(k, "outside", "%s = %g is outside what the solver takes (%g to %g)" % (k, f, lo, hi), value=f, low=lo, high=hi))
+        elif kind == "int" and f != int(f):
+            bad.append(problem(k, "whole", "%s must be a whole number" % k))
+        out[k] = int(f) if kind == "int" and math.isfinite(f) else f
+    out["nonlinear"] = raw.get("nonlinear") is not False
+    if not bad and out["h_gap_mm"] > out["h_solid_mm"]:
+        bad.append(problem("h_gap_mm", "gap_coarser", "the mesh in the gap is coarser than in the iron"))
+    if bad:
+        raise SettingsError(bad)
+    return out
+
+
+def preset_of(s: Mapping[str, Any], of: Mapping[str, Mapping[str, Any]]) -> str:
+    """"quick", "final" or "custom"; which question is asked (solve type, angle) does not make a preset a custom one."""
+    for name, p in of.items():
+        if all(k in ("solve_type", "theta_deg", "nonlinear", "max_iter", "coil_model") or s.get(k) == v for k, v in p.items()):
+            return name
+    return "custom"
+
+
+# ── how large, how long ──
+
+#: Finished runs measured on 26 Dec 2026 or before, of 40 mm motors unless said.  Every figure stands in the record named in ``from``; ``None`` = nobody measured it.
+#: Prisms: seconds of the point with current, the longer one; without current half to all of it.  The ``page`` rows were started from the page's own backend on a busy server.
+#: engine, cells, unknowns, seconds for the first angle, seconds for a further one (it starts from the one before), GB, threads
+MEASURED: List[Dict[str, Any]] = [
+    {"engine": "prisms", "cells": 49704, "unknowns": 198432, "first_s": 98.0, "next_s": None, "gb": 1.2, "threads": 2, "from": "page, 26 Dec 2026, 200 mm, Quick"},
+    {"engine": "prisms", "cells": 88214, "unknowns": 352324, "first_s": 171.0, "next_s": None, "gb": 1.6, "threads": 2, "from": "page, 26 Dec 2026, 40 mm, Quick"},
+    {"engine": "prisms", "cells": 90000, "unknowns": 360000, "first_s": 46.0, "next_s": 32.0, "gb": 2.4, "threads": 2, "from": "job s3x-25, 26 Dec 2026"},
+    {"engine": "prisms", "cells": 95670, "unknowns": 382200, "first_s": 134.0, "next_s": None, "gb": 1.7, "threads": 2, "from": "page, 26 Dec 2026, 200 mm, Final"},
+    {"engine": "prisms", "cells": 179911, "unknowns": 718998, "first_s": 404.0, "next_s": None, "gb": 2.8, "threads": 2, "from": "page, 26 Dec 2026, 40 mm, Final"},
+    {"engine": "potential", "cells": 77166, "unknowns": 15232, "first_s": 218.1, "next_s": None, "gb": None, "threads": None, "from": "stored solve of 20 Aug 2026"},
+    {"engine": "potential", "cells": 107000, "unknowns": 152000, "first_s": 660.0, "next_s": None, "gb": None, "threads": None, "from": "static3d/viewer.py, COST_BASIS medium"},
+    {"engine": "potential", "cells": 309750, "unknowns": 430418, "first_s": 3650.0, "next_s": None, "gb": 7.55, "threads": 2, "from": "job s3x-4, 26 Dec 2026"},
+    {"engine": "potential", "cells": 302160, "unknowns": 54145, "first_s": 202.1, "next_s": None, "gb": 3.66, "threads": 2, "from": "job s3ui-api1, 26 Dec 2026"},
+    {"engine": "edges", "cells": 164475, "unknowns": 198834, "first_s": 781.9, "next_s": 315.6, "gb": None, "threads": 1, "from": "config/end_effect_3d.json, stage_b"},
+    {"engine": "edges", "cells": 132930, "unknowns": 162718, "first_s": 831.4, "next_s": None, "gb": 1.87, "threads": 2, "from": "job s3ui-api4, 26 Dec 2026"},
+]
+#: time grows with this power of the unknowns: from the 660 s and the 3 650 s above (two machines, so a guide and not a law)
+TIME_POWER = 1.64
+#: assumed, not measured: slightly more than proportional, as the factors of a sparse matrix grow
+MEMORY_POWER = 1.1
+
+
+#: weights fitted to 16 meshes of 40, 80 and 200 mm motors (26 Dec 2026): corners of the drawing, iron, band of the air gap, air around; within 10 % on all of them
+TRI_FIT = (60.2, 2.12, 2.68, 51.5)
+
+
+def _scaled(rows: Sequence[Mapping[str, Any]], key: str, unknowns: int, power: float) -> float:
+    """A measured figure carried over to this many unknowns: the mean (of the logarithms) over the runs of up to twice or half the size, else the nearest run.
+    One run alone would make a finer mesh look cheaper as soon as another run, made on a busier server, comes nearest."""
+    far = [abs(math.log(max(unknowns, 1) / float(r["unknowns"]))) for r in rows]
+    near = [r for r, d in zip(rows, far) if d <= math.log(2.0)] or [rows[far.index(min(far))]]
+    return math.exp(sum(math.log(float(r[key])) + power * math.log(max(unknowns, 1) / float(r["unknowns"])) for r in near) / len(near))
+
+
+def triangles(machine: Mapping[str, float], s: Mapping[str, Any]) -> int:
+    """Triangles of the solved sector, from the wished sizes: area over size squared, with the sizes as ``motor_mesh.build_section_mesh_2d`` grades them
+    (the gap size within 0.3 mm of the gap, from there growing evenly to the size of the far air)."""
+    f = float(machine["sector_deg"]) / 360.0
+    ro, rm = float(machine["od_mm"]) / 2.0, float(machine["gap_radius_mm"])
+    a, b, c, d = TRI_FIT
+    hg, hs, box = float(s["h_gap_mm"]), float(s["h_solid_mm"]), 1.0 + float(s["air_radial"])
+    far, around = max(box * ro / 6.0, hs), 2.0 * math.pi * rm * f
+    growth = max((far - hg) / (max(2.5, 6.0 * hs) - 0.3), 1e-3)
+    band = around * float(machine.get("gap_mm") or 0.0) / hg ** 2 + 2.0 * around * (0.3 / hg ** 2 + max(0.0, 1.0 / hg - 1.0 / max(hs, hg)) / growth)
+    iron, air = math.pi * ro * ro * f / hs ** 2, math.pi * (box ** 2 - 1.0) * ro * ro * f / far ** 2
+    return int(a * (machine["slots"] + machine["poles"]) * f + b * iron + c * band + d * air)
+
+
+def machine_of(geo: Mapping[str, Any]) -> Dict[str, float]:
+    """The few lengths the estimate and the presets need, straight from the geometry in work."""
+    slots, poles = int(float(geo.get("num_slots") or 0)), int(float(geo.get("num_poles") or 0))
+    if slots < 1 or poles < 2:
+        raise ValueError("the geometry has no slots or no poles")
+    gap = float(geo.get("air_gap") or 0.0)
+    ro = float(geo.get("stator_outer_radius") or float(geo.get("stator_diameter") or 0.0) / 2.0)
+    ri = float(geo.get("stator_inner_radius") or 0.0)
+    n = math.gcd(slots, poles)
+    return {"od_mm": 2.0 * ro, "gap_mm": gap, "gap_radius_mm": ri - gap / 2.0 if ri > gap else 0.6 * ro, "slots": slots, "poles": poles, "sectors": n,
+            "sector_deg": 360.0 / n, "stack_mm": float(geo.get("motor_length") or 0.0)}
+
+
+def _slabs(length: float, first: float, largest: float, growth: float) -> int:
+    n, h, got = 0, first, 0.0
+    while got < length and n < 400:
+        got, h, n = got + h, min(h * growth, largest), n + 1
+    return max(n, 1)
+
+
+def layers(s: Mapping[str, Any], machine: Mapping[str, float], engine: str) -> int:
+    """Levels along the shaft.  The prism solver grades them itself from the sizes (as ``wound_machine.shaft_levels``); the end turns count as 0.15 of the outer diameter high."""
+    if engine == "prisms":
+        he, od = float(s["h_end_mm"]), float(machine["od_mm"])
+        n = (_slabs(float(machine["stack_mm"]) / 2.0, he, float(s["h_stack_mm"]), 1.5) + _slabs(0.15 * od, he, float(s["h_winding_mm"]), 1.5)
+             + _slabs(float(s["air_axial"]) * od / 2.0, 1.7 * float(s["h_winding_mm"]), math.inf, 1.7))
+    else:
+        n = int(s["layers_stack"]) + int(s["layers_end"]) + int(s["layers_air"])
+    return n * (2 if s["symmetry"] == "sector" else 1)
+
+
+def estimate(machine: Mapping[str, float], s: Mapping[str, Any], engine: str, own: Iterable[Mapping[str, Any]] = ()) -> Dict[str, Any]:
+    """Cells, unknowns, seconds and GB of a run that has not started, scaled from the measured ones of the same solver."""
+    tri = triangles(machine, s)
+    prisms = tri * layers(s, machine, engine)
+    tet = engine != "prisms"
+    cells = prisms * (3 if tet else 1)
+    per_cell = {"prisms": (0.55, 4.0), "edges": (1.21, 1.21), "potential": (0.20, 1.40)}[engine][int(s["element_order"]) - 1]
+    unknowns = int(cells * per_cell)
+    rows = [r for r in own if r.get("engine") == engine and r.get("unknowns") and r.get("first_s")] or [r for r in MEASURED if r["engine"] == engine]
+    states = 1 if s["solve_type"] in ("no_load", "static") else int(s["n_angles"])
+    out: Dict[str, Any] = {"cells": cells, "unknowns": unknowns, "states": states, "seconds": None, "memory_gb": None, "basis": None, "memory_basis": None}
+    if rows:
+        near = min(rows, key=lambda r: abs(math.log(max(unknowns, 1) / float(r["unknowns"]))))
+        first = _scaled(rows, "first_s", unknowns, TIME_POWER)
+        # a run at one angle says nothing about the next one: the ratio of the nearest run over several angles, else as long as the first
+        pair = [r for r in rows + MEASURED if r["engine"] == engine and r.get("next_s")]
+        ratio = float(pair[0]["next_s"]) / float(pair[0]["first_s"]) if pair else 1.0
+        ratio = float(near["next_s"]) / float(near["first_s"]) if near.get("next_s") else ratio
+        out["seconds"] = round(first * (1.0 + ratio * (states - 1)))
+        out["basis"] = {"from": near.get("from"), "cells": near.get("cells"), "seconds": near.get("first_s"), "gb": near.get("gb"), "threads": near.get("threads")}
+        # the nearest run may have no measured memory while another one of the same solver has
+        heavy = [r for r in rows if r.get("gb")] or [r for r in MEASURED if r["engine"] == engine and r.get("gb")]
+        if heavy:
+            out["memory_gb"] = round(max(0.7, _scaled(heavy, "gb", unknowns, MEMORY_POWER)), 1)
+            out["memory_basis"] = min(heavy, key=lambda r: abs(math.log(max(unknowns, 1) / float(r["unknowns"])))).get("from")
+    return out
+
+
+def too_large(est: Mapping[str, Any], lim: Optional[Mapping[str, float]] = None) -> List[Dict[str, Any]]:
+    lim = lim or limits()
+    bad = []
+    if est.get("cells") and est["cells"] > lim["cells"]:
+        bad.append(problem("cells", "cells", "about %.1f million cells; the limit is %.1f million" % (est["cells"] / 1e6, lim["cells"] / 1e6),
+                           value=round(est["cells"] / 1e6, 1), limit=round(lim["cells"] / 1e6, 1)))
+    if est.get("memory_gb") and est["memory_gb"] > lim["memory_gb"]:
+        bad.append(problem("memory", "memory", "about %.0f GB of memory; the limit is %.0f GB" % (est["memory_gb"], lim["memory_gb"]),
+                           value=round(est["memory_gb"]), limit=round(lim["memory_gb"])))
+    if est.get("seconds") and est["seconds"] > lim["hours"] * 3600:
+        bad.append(problem("time", "time", "about %.0f hours; the limit is %.0f hours" % (est["seconds"] / 3600, lim["hours"]), value=round(est["seconds"] / 3600), limit=round(lim["hours"])))
+    return bad

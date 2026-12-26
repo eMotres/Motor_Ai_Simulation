@@ -8350,8 +8350,9 @@ def _magnet_temperature_stamp(magnet_temp_c: Optional[float]) -> dict:
             # the curve point the solver reads, kept as the record of the run; the
             # KNEE a reader is shown is the next one (2 % of Br lost for good)
             out["magnet_knee_used_kA_m"] = round(float(used.h_knee) / 1e3, 0)
-        if used.knee is not None:
-            out["magnet_knee_kA_m"] = round(float(used.knee[0]) / 1e3, 0)
+        _knee = getattr(used, "knee", None)
+        if _knee is not None:
+            out["magnet_knee_kA_m"] = round(float(_knee[0]) / 1e3, 0)
         # A card whose coercivity GROWS with temperature (ferrite) is weakest
         # cold: said here, absent on every other card.
         if float(getattr(card, "beta_hcj_pct_per_k", None) or 0.0) > 0.0:

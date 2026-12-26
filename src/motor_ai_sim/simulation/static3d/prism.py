@@ -28,7 +28,7 @@ from typing import Dict, Optional, Sequence, Tuple
 import numpy as np
 import scipy.sparse as sp
 
-__all__ = ["PrismSpace", "Multilevel", "Direct", "pcg", "TRI_L", "TRI_W", "GZ", "GW"]
+__all__ = ["PrismSpace", "Multilevel", "Direct", "NotPositive", "pcg", "TRI_L", "TRI_W", "GZ", "GW"]
 
 # ── reference element ────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -347,7 +347,12 @@ class PrismSpace:
             for d in range(2):
                 v = Kc[:, 3 * c:3 * c + 3, 3 * d:3 * d + 3].reshape(n, 9).T
                 self.coarse.add(data[1], slab + c, slab + d, self.coarse.gather(v, tri))
-        self._add_planes(data[2], slab, lambda c: self.coarse.gather(np.einsum("ai,nab,bj->nij", _P2D, K[:, 6 * c:6 * c + 6, 6 * c:6 * c + 6], _P2D, optimize=True).reshape(n, 9).T, tri))
+
+        def level(c: int) -> np.ndarray:
+            v = np.einsum("ai,nab,bj->nij", _P2D, K[:, 6 * c:6 * c + 6, 6 * c:6 * c + 6], _P2D, optimize=True)
+            return self.coarse.gather(v.reshape(n, 9).T, tri)
+
+        self._add_planes(data[2], slab, level)
 
     def in_plane(self) -> sp.csr_matrix:
         """Linear -> quadratic functions of the cross-section, on the unknowns of one level ``(n2, n1)``."""
@@ -552,8 +557,11 @@ class Direct:
     def name(self) -> str:
         return self.chol.name
 
-    def update(self, A: sp.csr_matrix, data=None) -> None:
+    def update(self, A: sp.csr_matrix, data=None, tangent: bool = False) -> None:
         self.chol.factorize(A)
+
+    def renew(self) -> bool:
+        return False
 
     def __call__(self, r: np.ndarray) -> np.ndarray:
         return self.chol(r)
@@ -571,10 +579,14 @@ class Multilevel:
        linear functions do not contain them (68 steps instead of 16 to 1e-5 on the thin motor with linear iron, 84 instead of 32 saturated);
     3. linear in all directions: factorised."""
 
-    #: ``sqrt(r . M r)`` is about half the true error in the energy norm (0.50 ... 0.66, measured)
+    #: ``sqrt(r . M r)`` is about half the true error in the energy norm (0.50 ... 0.66 with linear iron, 0.29 ... 0.59 saturated, measured)
     quality = 0.5
     #: largest eigenvalue of the operator against its blocks within the levels: that of the quadratic line element, exact for a tensor product
     PLANES = 15.0 / 7.0
+    #: No eigenvalue of ``(line blocks)^-1 A`` lies above 6, because an element has six lines of nodes, and the smoother stays below 1 up to 7/6 of
+    #: ``lmax``: with 6 / (7/6) the cycle is positive definite whatever the material does.  Isotropic material has 2.2, the slope of a saturated curve,
+    #: which is soft in one direction only, up to 4.7.  Looking for the value in every step takes as long as it saves (thin motor, both states together).
+    SAFE = 5.2
 
     def __init__(self, space: PrismSpace, *, sweeps: int = 2):
         self.space, self.sweeps = space, int(sweeps)
@@ -582,37 +594,39 @@ class Multilevel:
         self.L = sp.kron(space.along(), sp.identity(space.n1), format="csr")
         self.Pt, self.Lt = self.P.T.tocsr(), self.L.T.tocsr()
         self.linear, self.planes = _Cholesky(), _Cholesky()
-        self._top: Optional[np.ndarray] = None
         self.applied = 0
 
     @property
     def name(self) -> str:
         return self.linear.name
 
-    def update(self, A: sp.csr_matrix, data: Tuple[np.ndarray, np.ndarray, np.ndarray]) -> None:
+    def update(self, A: sp.csr_matrix, data: Tuple[np.ndarray, np.ndarray, np.ndarray], tangent: bool = False) -> None:
+        """``tangent``: the material is the slope of a magnetisation curve; the largest eigenvalue is not looked for then, :attr:`SAFE` is taken."""
         s = self.space
         self.A = A
         self.line = _LineSolver(s.fine, data[0])
         self.linear.factorize(s.coarse.matrix(data[1]))
         self.planes.factorize(s.coarse.planes(data[2]))
-        # the smoother damps the upper part of the spectrum of (line blocks)^-1 A: its end is found by Lanczos steps, the next time from what is known
-        noise = np.random.default_rng(0).standard_normal(s.n)
-        if self._top is None:
-            top, self._top = self._lanczos(noise, 10)
-        else:
-            u = A @ self._top
-            top, self._top = self._lanczos(u + noise * (0.1 * np.linalg.norm(u) / math.sqrt(s.n)), 5)
-        self.lmax = 1.1 * top
-        self.lmin = self.lmax / 6.0
+        # the smoother damps the upper part of the spectrum of (line blocks)^-1 A
+        self._range(self.SAFE if tangent else min(1.1 * self._lanczos(np.random.default_rng(0).standard_normal(s.n), 10), self.SAFE))
 
-    def _lanczos(self, u: np.ndarray, steps: int) -> Tuple[float, np.ndarray]:
-        """Largest eigenvalue of ``A x = lambda (line blocks) x`` seen from ``u`` and its vector."""
-        al, be, Q = [], [], []
+    def renew(self) -> bool:
+        """After a solve that went wrong: the largest eigenvalue is no longer guessed.  False when that was so already."""
+        if self.lmax >= self.SAFE:
+            return False
+        self._range(self.SAFE)
+        return True
+
+    def _range(self, top: float) -> None:
+        self.lmax, self.lmin = top, top / 6.0
+
+    def _lanczos(self, u: np.ndarray, steps: int) -> float:
+        """Largest eigenvalue of ``A x = lambda (line blocks) x`` seen from ``u``."""
+        al, be = [], []
         v = self.line(u)
         n = math.sqrt(float(u @ v))
         old, u, v = 0.0, u / n, v / n
         for j in range(steps):
-            Q.append(v)
             w = self.A @ v
             al.append(float(v @ w))
             w -= al[-1] * u + (be[-1] * old if j else 0.0)
@@ -622,8 +636,7 @@ class Multilevel:
                 break
             old, u, v = u, w / be[-1], z / be[-1]
         k = len(al)
-        e, y = np.linalg.eigh(np.diag(al) + np.diag(be[:k - 1], 1) + np.diag(be[:k - 1], -1))
-        return float(e[-1]), sum(c * q for c, q in zip(y[:, -1], Q))
+        return float(np.linalg.eigvalsh(np.diag(al) + np.diag(be[:k - 1], 1) + np.diag(be[:k - 1], -1))[-1])
 
     def _smooth(self, r: np.ndarray) -> np.ndarray:
         """Chebyshev iteration for ``A x = r`` from zero."""
@@ -652,14 +665,21 @@ class Multilevel:
         self.planes.release()
 
 
+class NotPositive(RuntimeError):
+    """The preconditioner is not positive definite: conjugate gradients cannot use it."""
+
+
 def pcg(A, b: np.ndarray, M, *, tol: float = 1e-8, floor: float = 0.0, maxiter: int = 400, x0: Optional[np.ndarray] = None) -> Tuple[np.ndarray, Dict[str, float]]:
     """Conjugate gradients; stops on the preconditioned residual norm ``sqrt(r . M r)``, which for a good ``M`` is close to the energy norm of the
     error: at ``tol`` times its start, or at ``floor`` (absolute).  ``residual`` = that norm at the end."""
     x = np.zeros_like(b) if x0 is None else x0.copy()
-    r = b - A @ x if x0 is not None else b.copy()
+    size = None if x0 is None else float(b @ M(b))
+    r = b.copy() if x0 is None else b - A @ x
     z = M(r)
     rz = float(r @ z)
-    ref = math.sqrt(max(float(b @ M(b)), 0.0)) if x0 is not None else math.sqrt(max(rz, 0.0))
+    if rz < 0.0:
+        raise NotPositive("the preconditioner is not positive definite")
+    ref = math.sqrt(max(rz if size is None else size, 0.0))
     if ref == 0.0:
         return x, {"iterations": 0, "residual": 0.0}
     p, it = z.copy(), 0
@@ -673,7 +693,7 @@ def pcg(A, b: np.ndarray, M, *, tol: float = 1e-8, floor: float = 0.0, maxiter: 
         z = M(r)
         new = float(r @ z)
         if not new >= -1e-14 * ref * ref:
-            raise RuntimeError("the preconditioner is not positive definite")
+            raise NotPositive("the preconditioner is not positive definite")
         p = z + (new / rz) * p
         rz = new
         it += 1

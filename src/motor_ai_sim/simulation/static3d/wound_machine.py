@@ -18,14 +18,14 @@ from __future__ import annotations
 import math
 import time
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Mapping, Optional, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
 
 from . import coil_source as cs
 from .motor_geometry import MM, MotorSection, load_motor_section
 from .motor_mesh import Section2D, build_section_mesh_2d
-from .omega import MU0, Linear, OmegaModel, OmegaSolution, SheetIron
+from .omega import MU0, Linear, OmegaModel, OmegaSolution, SheetIron, section_model
 from .prism import PrismSpace
 from .strip_coil import StripCoil, coil_angles_deg, require_no_intersections, strip_coil_from_geo
 
@@ -140,13 +140,15 @@ class WoundMachine:
     clearances: List[Dict[str, Any]] = field(default_factory=list)
     report: Dict[str, Any] = field(default_factory=dict)
     seconds: Dict[str, float] = field(default_factory=dict)
+    parts: Optional[Tuple[Any, ...]] = None                 #: materials, their numbers per slab and triangle, the field of the coils
 
     @classmethod
     def build(cls, geo: Mapping[str, Any], *, stack_mm: Optional[float] = None, coil: Optional[Mapping[str, Any]] = None, sizes: Optional[Sizes] = None,
               scale: float = 1.0, outer: str = "open", sect: Optional[Section2D] = None, section: Optional[MotorSection] = None, linear_shaft: bool = False,
-              corner: float = 0.0, check_only: bool = False, outline: bool = True, **size_over: float) -> "WoundMachine":
+              corner: float = 0.0, check_only: bool = False, outline: bool = True, rotor: bool = True, **size_over: float) -> "WoundMachine":
         """``outer`` = "open": the field leaves the air box at right angles; "closed": it stays inside.  The truth lies between the two.
-        ``outline``: triangle edges along the coil sides (:func:`coil_outline`).  ``corner``: see :class:`omega.SheetIron`.  ``check_only``: stop after the checks of the coils and of the mesh, nothing to solve."""
+        ``outline``: triangle edges along the coil sides (:func:`coil_outline`).  ``corner``: see :class:`omega.SheetIron`.  ``check_only``: stop after the
+        checks of the coils and of the mesh, nothing but :meth:`plane` to solve.  ``rotor`` = False: the wound stator alone, as it is measured before assembly."""
         clock: Dict[str, float] = {}
         t = time.perf_counter()
         g = dict(geo)
@@ -185,6 +187,8 @@ class WoundMachine:
         for r in section.regions:
             i = sect.names[r.name]
             solid.append(i)
+            if not rotor and r.name != "stator":
+                continue                                                  # air in its place, the same mesh
             if r.kind == "magnet":
                 materials[i] = Linear(float(r.mu_r), tuple(MU0 * float(v) for v in r.M))
             elif r.bh_curve and not (linear_shaft and r.name == "shaft"):
@@ -200,24 +204,39 @@ class WoundMachine:
         cs.require_clean_mesh(report)
         clock["coils on the mesh"] = time.perf_counter() - t
         if check_only:
-            return cls(section, sect, body, s, z, space, None, dict(sect.names), drive, turned, clear, report, clock)
+            return cls(section, sect, body, s, z, space, None, dict(sect.names), drive, turned, clear, report, clock, (materials, material, source))
         t = time.perf_counter()
         model = OmegaModel(space, materials, material, source, copies=copies)
         clock["matrices of air and magnets"] = time.perf_counter() - t
-        return cls(section, sect, body, s, z, space, model, dict(sect.names), drive, turned, clear, report, clock)
+        return cls(section, sect, body, s, z, space, model, dict(sect.names), drive, turned, clear, report, clock, (materials, material, source))
 
     # ── solving ──
     def solve(self, currents: Optional[Mapping[str, float]] = None, **kw: Any) -> OmegaSolution:
         return self.model.solve(dict(currents or {}), **kw)
 
-    def inductances(self, *, linear: bool = True, magnets: bool = False) -> Tuple[List[str], np.ndarray]:
-        """``(phases, matrix [H])`` of all coils of a phase in series, one solve per phase, unsaturated iron."""
+    def inductances(self, *, linear: bool = True, magnets: bool = False, at: Optional[OmegaSolution] = None) -> Tuple[List[str], np.ndarray]:
+        """``(phases, matrix [H])`` of all coils of a phase in series.  ``at`` = a solved state: small-signal values there.  Without it: unsaturated iron,
+        magnets off, one solve per phase."""
         names = list(self.drive)
+        if at is not None:
+            return names, self.model.incremental(at)
         out = np.empty((len(names), len(names)))
         for j, n in enumerate(names):
             q = self.solve({n: 1.0}, magnets=magnets, linear_iron=linear)
             out[:, j] = [q.linkage[k] for k in names]
         return names, out
+
+    def impedances(self, frequencies: Sequence[float], at: OmegaSolution, *, sheet_resistivity: float = 5.5e-7) -> Dict[float, Dict[str, Any]]:
+        """What a meter with a small alternating current sees around a solved state: per frequency [Hz] the matrices ``"L"`` [H] and ``"R"`` [Ohm] between the
+        phases (all coils in series), with the currents in the plane of the sheets (:mod:`sheet_eddies`; ``sheet_resistivity`` of the steel, Ohm m).  ``"R"`` is
+        the loss in the sheets alone: the resistance of the copper is not in it."""
+        from .sheet_eddies import SheetEddies
+        e = SheetEddies(at, {self.names[r.name]: 1.0 / sheet_resistivity for r in self.section.regions if r.kind == "iron"})
+        return {float(f): e.at(float(f)) for f in frequencies}
+
+    def plane(self) -> OmegaModel:
+        """The same machine without ends, a 2-D problem: linkages, energies and inductances of the whole stack length."""
+        return section_model(self.space, *self.parts, length=0.5e-3 * self.section.stack_mm, copies=2.0 * self.section.n_sectors)
 
     def release(self) -> None:
         if self.model is not None:

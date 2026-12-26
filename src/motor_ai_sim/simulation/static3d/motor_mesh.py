@@ -477,7 +477,7 @@ def _extract_section(gmsh, section: MotorSection,
     # nowhere else until the field is already wrong.
     for r in section.regions:
         got = _tri_area(xyz[:2], t[:, tri_region == names[r.name]])
-        if abs(got - r.area_mm2) > 1e-5 * max(r.area_mm2, 1.0):
+        if abs(got - r.area_mm2) > 3e-5 * max(r.area_mm2, 1.0):       # 1.2e-5 is what a 500 mm stator with thousands of short edges loses
             raise RuntimeError(
                 f"region {r.name!r} meshed at {got:.6f} mm^2 but its polygon is "
                 f"{r.area_mm2:.6f} mm^2 — the cross-section boolean lost or "

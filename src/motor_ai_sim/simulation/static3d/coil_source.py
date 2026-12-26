@@ -167,7 +167,8 @@ def strip_currents(section: Any, coil: StripCoil) -> Tuple[Dict[str, np.ndarray]
         sides[ph] = amps.mean(2)                                          # (coil, +x side / -x side)
         off = np.abs(np.abs(amps) - share * (np.abs(amps) > 0.5 * share))
         if share > 1.0 + 1e-9 or off.max() > 1e-6 * share:
-            raise ValueError("phase %s: the strips carry %.6f ... %.6f A per ampere of the coil, expected 0 or %.6f" % (ph, float(np.abs(amps).min()), float(np.abs(amps).max()), share))
+            raise ValueError("phase %s: the strips carry %.6f ... %.6f A per ampere of the coil, expected 0 or %.6f"
+                             % (ph, float(np.abs(amps).min()), float(np.abs(amps).max()), share))
     small = 1e-6 * share
     if all(np.abs(q[:, 0] + q[:, 1]).max() <= small for q in sides.values()):
         out, turned = {ph: -q[:, 0] for ph, q in sides.items()}, 0
@@ -292,7 +293,7 @@ def mesh_report(space: PrismSpace, field: EdgeField, geo: Mapping[str, Any], coi
     in_solid = 0.0
     if solid.any():
         k, t = np.nonzero(solid)
-        in_solid = max(float(np.max(np.abs(tri[:, k, t]))), float(np.max(np.abs(tri[:, k + 1, t]))), float(np.max(np.abs(wall[:, k][:, np.arange(k.size), space.tri_edges[:, t]]))))
+        in_solid = max(float(np.max(np.abs(tri[:, k, t]))), float(np.max(np.abs(tri[:, k + 1, t]))), float(np.max(np.abs(wall[:, k, space.tri_edges[:, t]]))))
     return {"copper_mm3": float(vol.sum()) * copies * 1e9, "copper_exact_mm3": exact * n_coils * 1e9,
             "copper_in_solid_mm3": float(vol[solid].sum()) * copies * 1e9, "elements_with_copper": int((vol > 0).sum()),
             "elements_with_copper_and_solid": int(((vol > 0) & solid).sum()),

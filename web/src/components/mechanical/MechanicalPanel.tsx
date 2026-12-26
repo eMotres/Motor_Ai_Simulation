@@ -1233,7 +1233,7 @@ const MechanicalPanel: React.FC = () => {
             temp: fmt(l.tempC, 0), limit: fmt(l.limitC, 0) });
           return (
             <Tooltip key={`${l.key}-${l.part ?? ''}`} title={tx(`scope.${l.key}Tip`)}>
-              <Typography sx={{ ...lbl, mt: 0.75, mr: 2, color: colour, cursor: 'help',
+              <Typography sx={{ ...lbl, whiteSpace: 'normal', mt: 0.75, mr: 2, color: colour, cursor: 'help',
                 borderBottom: `1px dotted ${colour}`, display: 'inline-block' }}>
                 {l.tone === 'note' ? '' : '⚠ '}{text}
               </Typography>

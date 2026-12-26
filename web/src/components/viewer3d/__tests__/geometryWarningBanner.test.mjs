@@ -87,4 +87,6 @@ test('3D > Geometry and Mesh: a refused motor says why in the same words, withou
   assert.deepEqual(m.refusalOf(422, JSON.stringify({ detail: { error: 'two parts overlap', warnings: [] } })).warnings, []);
   assert.equal(m.refusalOf(502, 'Bad gateway').message, 'HTTP 502: Bad gateway');
   assert.match(read('components/static3d/Static3DPanel.tsx'), /<GeometryWarningBanner warnings=\{err\.warnings\} refused \/>/);
+  // and the sector line is only there for a motor that was built
+  assert.match(read('components/static3d/Static3DPanel.tsx'), /\{sector && <Box[^]{0,400}° sector/);
 });

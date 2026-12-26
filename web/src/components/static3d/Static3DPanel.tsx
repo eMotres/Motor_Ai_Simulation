@@ -148,14 +148,14 @@ const ModelView: React.FC<{ panel: 'geometry' | 'mesh' }> = ({ panel }) => {
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, gap: 0.75, p: 1 }}>
 
-      {/* ── the one thing that must never scroll off ─────────────────────── */}
-      <Box sx={{
+      {/* ── the one thing that must never scroll off; nothing is said of a motor that is not there */}
+      {sector && <Box sx={{
         display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap',
         px: 1, py: 0.5, borderRadius: 1, bgcolor: 'rgba(59,130,246,0.10)',
         border: '1px solid #1d4ed8',
       }}>
         <Typography sx={{ fontSize: 11.5, fontWeight: 700, color: '#93c5fd' }}>
-          {sectorDeg}° sector, {sector?.antiperiodic ? 'anti-periodic' : 'periodic'} — the machine is {nSectors}× this
+          {sectorDeg}° sector, {sector.antiperiodic ? 'anti-periodic' : 'periodic'} — the machine is {nSectors}× this
           {panel !== 'geometry' || modelledHalfOnly ? `, and z ≥ 0 only (mirror plane at z = 0)` : ''}
         </Typography>
         <HelpTip title={`12 slots / 14 poles repeats every ${sectorDeg}°, and that half holds an odd number of poles, so a ${sectorDeg}° rotation maps the machine onto itself with every magnet reversed. The solver models one sector of the z ≥ 0 half; "repeat" and "mirror" below are viewing transforms of that one solved body, not extra physics.`} />
@@ -163,7 +163,7 @@ const ModelView: React.FC<{ panel: 'geometry' | 'mesh' }> = ({ panel }) => {
           <Chip size="small" color="warning" label="passport is for a different geometry"
             sx={{ height: 18, fontSize: 10 }} />
         )}
-      </Box>
+      </Box>}
 
       {/* ── selector row ─────────────────────────────────────────────────── */}
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, flexWrap: 'wrap' }}>

@@ -47,9 +47,11 @@ def test_the_tests_run_with_the_pinned_version(name):
     assert version(name) == _pins("constraints.txt")[name]
 
 
-@pytest.mark.parametrize("body", [b"a=&" * 200_000, b"a=" + b"b" * 3_000_000], ids=["many fields", "one long field"])
-def test_a_form_beyond_the_bounds_is_refused_at_once(body):
+@pytest.mark.parametrize("body, answer", [(b"a=&" * 80_000, 400), (b"a=&" * 200_000, 413), (b"a=" + b"b" * 3_000_000, 413)],
+                         ids=["many fields", "many fields, long", "one long field"])
+def test_a_form_beyond_the_bounds_is_refused_at_once(body, answer):
+    """400: the library's bound on the number of fields; 413: ours on the length of a body without sign-in (body_limit.py)."""
     from motor_ai_sim.api import app
     t0 = time.monotonic()
     r = TestClient(app).post("/api/verification/reply/none", content=body, headers={"Content-Type": "application/x-www-form-urlencoded"})
-    assert r.status_code == 400 and time.monotonic() - t0 < 5
+    assert r.status_code == answer and time.monotonic() - t0 < 5

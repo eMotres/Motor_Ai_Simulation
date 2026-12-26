@@ -125,6 +125,15 @@ test('default view: a specification with answers opens on the TABLE, a brand-new
   assert.equal(m.initialSpecView(null, PARTLY), 'table');
 });
 
+test('a new project carries one value set in advance (1 prototype): it still opens on the form', () => {
+  const fresh = { ...EMPTY, fields: { '6_1': filled({ prototypes: 1 }) } };
+  assert.equal(m.specHasAnswers(fresh), false);
+  assert.equal(m.initialSpecView('table', fresh), 'wizard');
+  assert.ok(isWizard(m.renderView({ schema, draft: fresh })));
+  assert.equal(m.specHasAnswers({ ...EMPTY, fields: { '6_1': filled({ prototypes: 3 }) } }), true, 'a number somebody changed is an answer');
+  assert.equal(m.specHasAnswers({ ...EMPTY, fields: { '6_1': filled({ prototypes: 1, series: 200 }) } }), true);
+});
+
 test('the switch Table | Wizard sits in the project TITLE row for both views, not in the specification card; remembered per viewer', () => {
   store.clear();
   for (const draft of [PARTLY, EMPTY]) {

@@ -4,7 +4,7 @@
  *  the table and the review never disagree; this file only adds the rows that are still open, the unit column and the points. */
 import { CONTINUOUS } from '../../keyPoints.ts';
 import type { ProjectThreadMessage } from '../../types';
-import { fieldApplies, type SpecDraft } from '../../wizardState.ts';
+import { fieldApplies, SPEC_DEFAULTS, type SpecDraft } from '../../wizardState.ts';
 import { formatNumber, operatingRows, pointRoles, shaftPowerOf, formatPower } from './operatingPoints.ts';
 import { localized, reviewItems, type Translate } from './reviewSummary.ts';
 import { answerPresent, fieldState, type WizardStep } from './steps.ts';
@@ -14,11 +14,20 @@ export type SpecViewMode = 'table' | 'wizard';
 export const SPEC_VIEW_MODES: readonly SpecViewMode[] = ['table', 'wizard'];
 export const parseSpecViewMode = (raw: unknown): SpecViewMode | null => (raw === 'table' || raw === 'wizard' ? raw : null);
 
-/** True when the specification holds any answer: a value, an "answer later" mark, a mission phase or a production plan. */
+/** True for a field that holds nothing but the value the program set in advance (SPEC_DEFAULTS, prototypes = 1): nobody typed it. */
+function onlyPreset(id: string, raw: unknown): boolean {
+  const preset = SPEC_DEFAULTS[id];
+  const value = (raw as { value?: unknown } | null | undefined)?.value;
+  if (!preset || !value || typeof value !== 'object') return false;
+  return Object.entries(value).every(([k, v]) => v === null || v === undefined || v === '' || v === preset[k]);
+}
+
+/** True when the specification holds any answer: a value, an "answer later" mark, a mission phase or a production plan.  A value set in
+ *  advance is not one: it stands in every new project, which would then never open on the form. */
 export function specHasAnswers(draft: SpecDraft | null | undefined): boolean {
   if (!draft) return false;
   const stores = [draft.fields, draft.production].filter(Boolean) as Array<Record<string, unknown>>;
-  if (stores.some((s) => Object.values(s).some(answerPresent))) return true;
+  if (stores.some((s) => Object.entries(s).some(([id, raw]) => answerPresent(raw) && !onlyPreset(id, raw)))) return true;
   return (draft.mission_profile ?? []).length > 0;
 }
 

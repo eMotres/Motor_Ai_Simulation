@@ -313,6 +313,14 @@ t('procurement permissions: OEM can edit procurement, only editors can edit sche
   assert.equal(H.canEditScheduleOem('oem'), true);
 });
 
+t('ordered without a delivery time is not late the next day: only a date somebody set makes it late', () => {
+  const line = { ordered_on: '2026-10-10', lead_time_days: 0, today: '2026-10-20' };
+  assert.equal(H.computeClientProcurementStatus(line), 'ordered');
+  assert.equal(H.computeClientProcurementStatus({ ...line, need_by: '2026-11-30' }), 'ordered');
+  assert.equal(H.computeClientProcurementStatus({ ...line, need_by: '2026-10-15' }), 'late');
+  assert.equal(H.computeClientProcurementStatus({ ...line, lead_time_days: 5 }), 'late');
+});
+
 t('procurement status calculation priority: received > partial > late > at_risk > confirmed > ordered > to_order > not_ordered', () => {
   const today = '2026-10-20';
 

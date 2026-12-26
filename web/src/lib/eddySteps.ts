@@ -1,5 +1,5 @@
 /**
- * Steps per electrical period — the eddy-run default and the slip-ring snap.
+ * Steps per electrical period — the eddy-run default and the picker's list.
  *
  * Owner decision 2026-09-26: runs with the coupled eddy solve (the Simulation
  * tab — eddy is always on there — the coupled loop, and the duty runs a report
@@ -77,10 +77,9 @@ export type StepsSource = 'eddy_default' | 'user';
 export const isStepsSource = (v: unknown): v is StepsSource =>
   v === 'eddy_default' || v === 'user';
 
-/** Nearest count the sliding band can run: a divisor of the ring's nodes per
- *  period (ties go up).  Above the ring any count is legal — the solver raises
- *  the ring to it — so it is returned unchanged.  Same rule as the solver's
- *  `_snap_steps_to_nodes` and the panel's picker. */
+/** Nearest count that fits the slip ring AS IT IS: a divisor of the ring's nodes per period (ties go up).  Only the PWM card uses it, to
+ *  suggest a count that does not raise the ring.  It is NOT what a run does: since 2026-11-01 the solver raises the ring to any count that
+ *  does not divide it and solves exactly the count asked for (fem_solver_2d, "FINE STEPS ARE LEGAL"). */
 export function snapStepsToRing(v: number, ring: number): number {
   if (!(ring > 0) || !(v > 0)) return v;
   if (v > ring) return v;
@@ -115,16 +114,16 @@ export function adoptSteps(stored: number | null, source: unknown): {
   return { steps: n, source: 'user', migratedFrom: null };
 }
 
-/** ONE line, or null, when the count that runs is not the count asked for. */
-export function stepsNote(requested: number, ran: number, ring: number,
-                          migratedFrom: number | null = null): string | null {
-  if (migratedFrom !== null) {
-    return `Steps ${migratedFrom} → ${ran}: eddy runs now default to ${EDDY_DEFAULT_STEPS}`
-      + (ran !== EDDY_DEFAULT_STEPS
-        ? ` (${ran} = nearest divisor of the ${ring}-node slip ring)` : '')
-      + '.';
-  }
-  if (requested === ran) return null;
-  return `Steps ${requested} → ${ran}: the count must divide this machine's `
-    + `${ring}-node slip ring.`;
+/** The counts of the two presets: optimisation, and the least a final point is solved at (simulation/mesh_presets on the server). */
+export const PRESET_STEPS: readonly number[] = [48, 96];
+
+/** The picker's list: the counts of the ring as it is, the presets' counts, the machine's default, the PWM suggestion (0 = none) and
+ *  always the count that is set - the solver runs each of them as picked. */
+export function stepsChoices(ringCounts: readonly number[], steps: number, defaultSteps: number, suggested: number): number[] {
+  return Array.from(new Set([...ringCounts, ...PRESET_STEPS, steps, defaultSteps, suggested])).filter((n) => n > 0).sort((a, b) => a - b);
+}
+
+/** ONE line, or null, when this browser's old default was replaced.  A run is solved with the count that is set, whatever the ring. */
+export function stepsNote(steps: number, migratedFrom: number | null): string | null {
+  return migratedFrom === null ? null : `Steps ${migratedFrom} → ${steps}: eddy runs now default to ${EDDY_DEFAULT_STEPS}.`;
 }

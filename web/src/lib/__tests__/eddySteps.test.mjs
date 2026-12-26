@@ -4,10 +4,11 @@
 //
 // Owner 2026-09-26: eddy runs default to 72 steps per electrical period, the
 // picker stays editable everywhere, and a count the user picked is always the
-// count that is asked for.  Where the slip-ring rule moves the count, one line
-// says so.
+// count that is solved: a count that does not divide the slip ring raises the ring
+// (solver, 2026-11-01), so the page never names another one.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 
 /* ── copied verbatim from lib/eddySteps.ts ───────────────────────────────── */
 const EDDY_DEFAULT_STEPS = 72;
@@ -39,16 +40,13 @@ function adoptSteps(stored, source) {
   return { steps: n, source: 'user', migratedFrom: null };
 }
 
-function stepsNote(requested, ran, ring, migratedFrom = null) {
-  if (migratedFrom !== null) {
-    return `Steps ${migratedFrom} → ${ran}: eddy runs now default to ${EDDY_DEFAULT_STEPS}`
-      + (ran !== EDDY_DEFAULT_STEPS
-        ? ` (${ran} = nearest divisor of the ${ring}-node slip ring)` : '')
-      + '.';
-  }
-  if (requested === ran) return null;
-  return `Steps ${requested} → ${ran}: the count must divide this machine's `
-    + `${ring}-node slip ring.`;
+const PRESET_STEPS = [48, 96];
+function stepsChoices(ringCounts, steps, defaultSteps, suggested) {
+  return Array.from(new Set([...ringCounts, ...PRESET_STEPS, steps, defaultSteps, suggested])).filter((n) => n > 0).sort((a, b) => a - b);
+}
+
+function stepsNote(steps, migratedFrom) {
+  return migratedFrom === null ? null : `Steps ${migratedFrom} → ${steps}: eddy runs now default to ${EDDY_DEFAULT_STEPS}.`;
 }
 /* ─────────────────────────────────────────────────────────────────────────── */
 
@@ -98,13 +96,21 @@ test('snap: a divisor is kept, a non-divisor goes to the nearest (ties up), abov
   assert.equal(snapStepsToRing(500, 192), 500);
 });
 
-test('one line when the ring moves the count, none when it does not', () => {
-  assert.equal(stepsNote(72, 72, 144), null);
-  assert.equal(stepsNote(72, 64, 192),
-    "Steps 72 → 64: the count must divide this machine's 192-node slip ring.");
-  assert.equal(stepsNote(40, 72, 144, 40), 'Steps 40 → 72: eddy runs now default to 72.');
-  assert.equal(stepsNote(72, 64, 192, 40),
-    'Steps 40 → 64: eddy runs now default to 72 (64 = nearest divisor of the 192-node slip ring).');
-  for (const l of [stepsNote(72, 64, 192), stepsNote(72, 64, 192, 40)])
-    assert.ok(!l.includes('\n'));
+test('the page never says that another count is solved than the one that is set', () => {
+  for (const n of [40, 48, 72, 96, 108]) assert.equal(stepsNote(n, null), null);
+  assert.equal(stepsNote(72, 40), 'Steps 40 → 72: eddy runs now default to 72.');
+});
+
+test('the picker holds the counts of both presets and the set count, also when they do not divide the ring', () => {
+  const ring120 = [12, 15, 20, 24, 30, 40, 60, 120];          // 48 and 96 do not divide 120
+  assert.deepEqual(stepsChoices(ring120, 48, 72, 0), [12, 15, 20, 24, 30, 40, 48, 60, 72, 96, 120]);
+  assert.ok(stepsChoices(ring120, 52, 72, 0).includes(52));
+  assert.ok(stepsChoices(ring120, 48, 72, 560).includes(560));
+});
+
+test('the panel shows the set count itself: no snapped value, no "(auto)" line', () => {
+  const panel = readFileSync(new URL('../../components/simulation/SimulationPanel.tsx', import.meta.url), 'utf8');
+  assert.ok(panel.includes('value={steps}'));
+  assert.ok(!panel.includes('(auto)'));
+  assert.ok(!/snapSteps\(/.test(panel));
 });

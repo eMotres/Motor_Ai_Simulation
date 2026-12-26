@@ -8,15 +8,17 @@ import { lazy, Suspense, useState, type ReactNode } from 'react';
 import { Box, Button, CircularProgress, MenuItem, TextField, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import { appLinkPath, type ProjectViewId } from '../../lib/appLink';
+import { setLocale } from '../../i18n/persist';
 import { watchChunkImport } from '../../lib/chunkReload';
 import { keepPrepared } from '../../lib/preparedMessage';
 import { conversationId } from '../../lib/support';
-import { groupLeftOut, normalizeOperation, type AssistantMade, type Operation, type OperationChange, type OperationInput, type OperationLeft, type OperationLine, type OperationOpen, type OperationOption, type OperationRow, type TwoNames } from '../../lib/supportFlow';
+import { groupLeftOut, normalizeOperation, type AssistantMade, type OwnTab, type Operation, type OperationChange, type OperationInput, type OperationLeft, type OperationLine, type OperationOpen, type OperationOption, type OperationRow, type TwoNames } from '../../lib/supportFlow';
 import { developmentApi, DevelopmentApiError } from '../../modules/development/api';
 import { productionApi, ProductionApiError } from '../../modules/production/api';
 import { boardQuestions } from '../../modules/production/boardSets';
 import type { BoardAnswer, BoardQuestion } from '../../modules/production/types';
 import { button, soft, text, warn } from './cardStyles';
+import TranslatedWords from './TranslatedWords';
 
 const boardCards = watchChunkImport(() => import('./BoardCards'));
 const BoardSetCard = lazy(() => boardCards().then((m) => ({ default: m.BoardSetCard })));
@@ -26,8 +28,9 @@ const PageCard = lazy(watchChunkImport(() => import('./PageCard')));
 
 const FEW = 8;
 /** choices that may be long: a list to open, not a row of buttons */
-const PLACES = ['production', 'project', 'message_place'];
-type Place = { die?: string; config?: string; project_id?: string };
+const PLACES = ['production', 'project', 'message_place', 'listed', 'not_found_listed', 'project_above', 'not_found_project_above', 'digest', 'not_found_digest'];
+type Place = { die?: string; config?: string; project_id?: string; own?: boolean };
+const isOwn = (m: AssistantMade): m is Extract<AssistantMade, { tab: OwnTab }> => 'tab' in m && ['list', 'new_project', 'directory', 'tickets', 'mine'].includes(m.tab);
 const codeOf = (e: unknown): string | null => {
   if (e instanceof ProductionApiError) return e.code;
   const code = e instanceof DevelopmentApiError ? (e.body as { detail?: { code?: unknown } } | null)?.detail?.code : null;
@@ -36,7 +39,7 @@ const codeOf = (e: unknown): string | null => {
 
 /** `onTab`: a tab of the application was opened behind the chat, which covers it on a phone */
 export default function OperationCard({ first, lang, onTab }: { first: Operation; lang: string; onTab?: () => void }) {
-  const { t } = useTranslation('support');
+  const { t, i18n } = useTranslation('support');
   const zh = lang.toLowerCase().startsWith('zh');
   const [op, setOp] = useState<Operation>(first);
   const [busy, setBusy] = useState(false);
@@ -46,6 +49,8 @@ export default function OperationCard({ first, lang, onTab }: { first: Operation
   /** the boards a person answers for before the draft is made, and what was answered already */
   const [asking, setAsking] = useState<{ questions: BoardQuestion[]; given: Record<string, BoardAnswer> } | null>(null);
   const [closed, setClosed] = useState(false);
+  /** the card whose translated text the person is changing: it is saved only after the corrected text was taken */
+  const [correcting, setCorrecting] = useState('');
   const [copied, setCopied] = useState(false);
   const two = (n?: TwoNames) => (n ? (zh ? n.zh || n.en : n.en || n.zh) : '');
 
@@ -59,14 +64,14 @@ export default function OperationCard({ first, lang, onTab }: { first: Operation
   };
   const choose = (o: OperationOption, name = op.name) => run(async () => {
     const at: Place = o.project_id || o.die ? o : op, body = { name, input: o.input, sid: conversationId() };
-    if (!at.project_id && !(at.die && at.config)) return;
-    const next = normalizeOperation(at.project_id ? await developmentApi.assistantPrepare(at.project_id, body) : await productionApi.assistantPrepare(at.die!, at.config!, body));
+    if (!op.own && !at.project_id && !(at.die && at.config)) return;
+    const next = normalizeOperation(op.own ? await developmentApi.assistantPrepareOwn(body) : at.project_id ? await developmentApi.assistantPrepare(at.project_id, body) : await productionApi.assistantPrepare(at.die!, at.config!, body));
     if (next) { setOp(next); setAll(false); }
   });
   const create = (card: string, at: Place, given?: Record<string, BoardAnswer>) => {
     if (op.kind === 'draft' && op.boards?.length && !given) { setError(''); setAsking({ questions: op.boards, given: {} }); return Promise.resolve(); }
     return run(async () => {
-      try { setMade(at.project_id ? await developmentApi.assistantConfirm(at.project_id, card) : await productionApi.assistantConfirm(at.die!, at.config!, card, given)); setAsking(null); }
+      try { setMade(at.own ? takeOver(await developmentApi.assistantConfirmOwn(card)) : at.project_id ? await developmentApi.assistantConfirm(at.project_id, card) : await productionApi.assistantConfirm(at.die!, at.config!, card, given)); setAsking(null); }
       catch (e) {
         const questions = boardQuestions(e);
         setAsking(questions && { questions, given: given ?? {} });
@@ -74,14 +79,16 @@ export default function OperationCard({ first, lang, onTab }: { first: Operation
       }
     });
   };
+  /** the language is saved already: the page only takes it over */
+  const takeOver = (m: AssistantMade) => { if ('locale' in m && (m.locale === 'en' || m.locale === 'zh-CN')) void setLocale(i18n, m.locale, { remote: false }); return m; };
   const dismiss = (card: string, at: Place) => run(async () => {
-    await (at.project_id ? developmentApi.assistantDismiss(at.project_id, card) : productionApi.assistantDismiss(at.die!, at.config!, card));
+    await (at.own ? developmentApi.assistantDismissOwn(card) : at.project_id ? developmentApi.assistantDismiss(at.project_id, card) : productionApi.assistantDismiss(at.die!, at.config!, card));
     setClosed(true);
   });
 
   const openButton = (href: string | null, label: string, before?: () => void) => (href
     ? <Button size="small" variant={before ? 'contained' : 'outlined'} component="a" href={href} onClick={before} data-testid="operation-open" sx={{ ...button, alignSelf: 'flex-start' }}>{label}</Button> : null);
-  const link = (die: string, config: string, tab: 'orders' | 'bom' | 'timeline' | 'checklist' | 'documents', item: string | undefined, label: string) =>
+  const link = (die: string, config: string, tab: 'orders' | 'bom' | 'timeline' | 'checklist' | 'documents' | 'discussion' | 'tests', item: string | undefined, label: string) =>
     openButton(appLinkPath({ kind: 'production', die, config, tab, ...(item ? { item } : {}) }), label);
   const projectLink = (id: string, view: ProjectViewId | '') => openButton(appLinkPath({ kind: 'project', id, ...(view ? { view } : {}) }), t(`operation.open.${view || 'project'}`));
 
@@ -119,9 +126,15 @@ export default function OperationCard({ first, lang, onTab }: { first: Operation
       {showAll(lines.length)}
     </Box>
   );
+  const openOwn = (m: Extract<AssistantMade, { tab: OwnTab }>) => {
+    if (m.project_id) return projectLink(m.project_id, '');
+    if (m.die && m.config) return openButton(appLinkPath({ kind: 'production', die: m.die, config: m.config }), t('operation.open.production'));
+    return m.tab === 'directory' ? openButton(`${zh ? '/zh-cn' : ''}/?tab=admin&section=directory`, t('operation.open.directory')) : null;
+  };
   const openMade = ({ name, die = '', config = '', project_id }: Place & { name: string }, m: AssistantMade) => {
     if ('part_id' in m) return link(die, config, 'bom', m.part_id, t('operation.open.bom'));
     if ('order_id' in m) return link(die, config, 'orders', m.order_id, t('operation.open.order', { number: m.number }));
+    if (isOwn(m)) return openOwn(m);
     if (project_id) return projectLink(project_id, m.tab === 'motors' || m.tab === 'documents' ? m.tab : '');
     if (m.tab === '' || m.tab === 'motors' || m.tab === 'stock') return null;
     const item = m.tab === 'bom' || name === 'order.prices' ? m.item : '';                      // the id of a shop order opens nothing
@@ -135,7 +148,7 @@ export default function OperationCard({ first, lang, onTab }: { first: Operation
     </Box>
   ) : closed ? <Typography sx={{ ...text, mt: 0.75 }}>{words.closed}</Typography> : (
     <Box sx={{ mt: 0.75, display: 'flex', flexWrap: 'wrap', gap: 1 }}>
-      <Button size="small" variant="contained" data-testid="operation-create" disabled={busy} onClick={() => void create(d.id, d)} sx={button}>
+      <Button size="small" variant="contained" data-testid="operation-create" disabled={busy || correcting === d.id} onClick={() => void create(d.id, d)} sx={button}>
         {busy ? <CircularProgress size={14} /> : words.save}
       </Button>
       <Button size="small" data-testid="operation-dismiss" disabled={busy} onClick={() => void dismiss(d.id, d)} sx={button}>{words.leave}</Button>
@@ -157,6 +170,10 @@ export default function OperationCard({ first, lang, onTab }: { first: Operation
         onAnswer={(boards) => void create(d.id, d, { ...asking.given, ...boards })} /></Suspense>}
     </>
   );
+
+  /** what was said in a language the application does not keep; gone once the card was pressed */
+  const translated = (d: Extract<Operation, { kind: 'fields' | 'receipt' }>) => (d.translated && !made && !closed
+    ? <TranslatedWords key={d.id} of={d.translated} busy={busy} onChanged={(on) => setCorrecting(on ? d.id : '')} onCorrect={(input) => void choose({ input })} /> : null);
 
   /** the parts every card of a board shares */
   const board = (b: Extract<Operation, { kind: 'board_set' | 'board_check' }>): { two: typeof two; busy: boolean; again: (input: OperationInput, name?: string) => void; page: ReactNode } => ({
@@ -181,6 +198,7 @@ export default function OperationCard({ first, lang, onTab }: { first: Operation
       {positions(d.lines, (l) => t('operation.receipt.now', { n: l.now, sum: l.came + l.now, qty: l.qty }), (l) => (l.came > 0 ? [t('operation.receipt.before', { n: l.came })] : []))}
       {d.left_out.length > 0 && <Box sx={{ mt: 0.5 }}>{left(d.left_out)}</Box>}
       <Typography sx={{ ...text, mt: 0.5 }}>{d.open > 0 ? t('operation.receipt.open', { n: d.open }) : t('operation.receipt.full')}</Typography>
+      {translated(d)}
       {press(d, { save: t('operation.receipt.save'), leave: t('operation.receipt.dismiss'), made: t('operation.receipt.made', { number: d.order.number }), closed: t('operation.receipt.closed') })}
     </>
   );
@@ -201,6 +219,7 @@ export default function OperationCard({ first, lang, onTab }: { first: Operation
         ))}
         {showAll(d.rows.length)}
         {d.left_out.length > 0 && <Box sx={{ mt: 0.5 }}>{left(d.left_out)}</Box>}
+        {translated(d)}
         {press(d, { save: t('operation.fields.save'), leave: t('operation.fields.dismiss'), made: t('operation.fields.made'), closed: t('operation.fields.closed') })}
       </>
     );
@@ -278,14 +297,16 @@ export default function OperationCard({ first, lang, onTab }: { first: Operation
     );
   };
 
-  const optionText = (o: OperationOption, about: string) => (o.all ? t(about === 'what' ? 'operation.choose.everything' : 'operation.choose.allOfThem', { n: o.all }) : `${two(o.label)}${o.count ? ` (${o.count})` : ''}`);
+  /** what tells two options of one name apart */
+  const beside = (o: OperationOption) => [o.word ? t(`operation.choose.${o.word}Label`) : '', o.note && o.note !== two(o.label) ? o.note : ''].filter(Boolean).map((x) => ` (${x})`).join('');
+  const optionText = (o: OperationOption, about: string) => (o.word === 'new' ? t('operation.choose.addNew', { word: two(o.label) }) : o.all ? t(about === 'what' ? 'operation.choose.everything' : 'operation.choose.allOfThem', { n: o.all }) : `${two(o.label)}${o.count ? ` (${o.count})` : ''}${beside(o)}`);
   const pick = (c: Extract<Operation, { kind: 'choose' }>) => (
     <>
       <Typography sx={{ ...text, fontWeight: 700 }}>{t(`operation.choose.${c.about}`, { word: c.word ?? '' })}</Typography>
       {PLACES.includes(c.about) ? (
         <TextField select size="small" fullWidth value="" disabled={busy} label={t(`operation.choose.${c.about}Label`)} onChange={(e) => void choose(c.options[Number(e.target.value)])}
           inputProps={{ 'data-testid': `operation-${c.about}` }} sx={{ mt: 1 }}>
-          {c.options.map((o, i) => <MenuItem key={o.project_id ?? `${o.die}/${o.config}`} value={String(i)} sx={{ whiteSpace: 'normal' }}>{two(o.label)}{o.note && o.note !== two(o.label) ? ` (${o.note})` : ''}</MenuItem>)}
+          {c.options.map((o, i) => <MenuItem key={i} value={String(i)} sx={{ whiteSpace: 'normal' }}>{two(o.label)}{beside(o)}</MenuItem>)}
         </TextField>
       ) : (
         <Box sx={{ mt: 0.5, display: 'flex', flexWrap: 'wrap', gap: 0.75 }}>

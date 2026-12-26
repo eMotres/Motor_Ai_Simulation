@@ -122,15 +122,20 @@ async def add_test(request: Request, die: str, config: str):
     die, config = _names(die, config)
     ctx = A.resolve(request, die, config)
     A.require_add(ctx)
+    return write_test(ctx, die, config, await _body(request))
+
+
+def write_test(ctx: Dict[str, Any], die: str, config: str, body: Any, via: str = "") -> Dict[str, Any]:
+    """One new test of the motor.  ``via``: who wrote it for the person (the assistant)."""
     who = A.email(ctx["user"])
     try:
         # the factory cannot set the internal note: it is dropped silently
-        rec = models.normalize(await _body(request), who=who, allow_internal=bool(ctx["internal"]))
+        rec = models.normalize(body, who=who, allow_internal=bool(ctx["internal"]))
     except models.TestInputError as e:
         raise HTTPException(422, detail=str(e))
     _check_documents(rec, _documents(die, config, ctx))
     store.mutate(die, config, lambda d: d["tests"].append(rec),
-                 audit=lambda _r: _entry(who, "create", rec["id"], {"after": rec}))
+                 audit=lambda _r: _entry(who, "create", rec["id"], {"after": rec, **({"via": via} if via else {})}))
     return rec if ctx["internal"] else _strip_internal([rec])[0]
 
 

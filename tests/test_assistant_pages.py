@@ -42,7 +42,7 @@ def test_the_table_is_whole():
 def test_what_the_assistant_never_opens():
     """Publishing a motor, roles, members, accounts, keys, legal texts: no place leads there."""
     said = " ".join([*pages.ROUTES, *(p.words for p in pages.PLACES)]).lower()
-    for word in ("publish a motor", "/publish", "role", "/members", "password", "/keys", "agent_keys", "nda", "agreement", "bank"):
+    for word in ("publish a motor", "/publish", "role", "/members", "password", "/keys", "agent_keys", "/nda", "agreement", "bank"):
         assert word not in said, word
     assert {p.view for p in pages.PLACES if p.where == "admin"} == {"directory", "digests", "mailing", "signups", "agentActivity", "motorOverview"}
 

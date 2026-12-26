@@ -3154,7 +3154,11 @@ async def set_remark_state(request: Request, die: str, config: str, thread_id: s
     _scoped_thread(user, production, die, config, thread_id)
     body = await request.json()
     new = str((body or {}).get("state") or "") if isinstance(body, dict) else ""
-    fixed_in = str(body.get("fixed_in") or "") or None
+    return write_remark_state(user, production, die, config, thread_id, message_id, new, str(body.get("fixed_in") or "") or None)
+
+
+def write_remark_state(user: dict, production: dict, die: str, config: str, thread_id: str, message_id: str, new: str, fixed_in: Optional[str], via: str = "") -> dict:
+    """The new state of one remark; the thread was opened to ``user`` before (``_scoped_thread``).  ``via``: who wrote it for the person (the assistant)."""
     if new not in remarks.STATES:
         raise HTTPException(status_code=422, detail="state: one of %s" % ", ".join(remarks.STATES))
     if new == "rejected":
@@ -3190,8 +3194,8 @@ async def set_remark_state(request: Request, die: str, config: str, thread_id: s
     store.mutate_file(die, config, "threads.json", mut)
     if done:
         _touch(die, config)
-        _audit(actor, die, config, "update", "remark_state", message_id, {"thread_id": thread_id, **done["change"]})
-        _audit(actor, die, config, "create", "thread_message", done["notice"], {"thread_id": thread_id})      # the digest reads the thread messages
+        _audit(actor, die, config, "update", "remark_state", message_id, {"thread_id": thread_id, **done["change"], **({"via": via} if via else {})})
+        _audit(actor, die, config, "create", "thread_message", done["notice"], {"thread_id": thread_id, **({"via": via} if via else {})})      # the digest reads the thread messages
     return _thread_out(user, production, die, config, _find_thread(die, config, thread_id))
 
 

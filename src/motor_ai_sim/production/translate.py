@@ -35,6 +35,8 @@ TIMEOUT_S = 60.0
 #: OpenRouter provider routing sent with every OpenRouter request (see the module docstring).
 PROVIDER_PREFS = {"data_collection": "deny", "order": ["DeepInfra"], "allow_fallbacks": True}
 _NAMES = {"en": "English", "zh": "Simplified Chinese"}
+#: a text may also come in another language (the assistant): the model reads which one it is
+_SOURCES = {**_NAMES, "other": "the language it is written in"}
 _warned_model: set = set()
 
 
@@ -76,7 +78,7 @@ def model() -> str:
 
 
 def _payload(text: str, src_lang: str, tgt_lang: str) -> dict:
-    system = SYSTEM_PROMPT.format(src=_NAMES[src_lang], tgt=_NAMES[tgt_lang])
+    system = SYSTEM_PROMPT.format(src=_SOURCES[src_lang], tgt=_NAMES[tgt_lang])
     if provider() == "anthropic":
         # No ``temperature``: the current Claude models reject it ("deprecated for this model", HTTP 400, 2026-10-31).
         return {"model": model(), "max_tokens": MAX_TOKENS, "system": system,
@@ -113,8 +115,8 @@ def _post(payload: dict, timeout: float) -> dict:
 
 def translate_text(text: str, src_lang: str, tgt_lang: str,
                    http_post: Optional[Callable[[dict, float], dict]] = None) -> str:
-    """``text`` translated from ``src_lang`` to ``tgt_lang`` ("en" | "zh"); raises ``TranslateError`` on any failure."""
-    if src_lang not in _NAMES or tgt_lang not in _NAMES:
+    """``text`` translated from ``src_lang`` ("en" | "zh" | "other") to ``tgt_lang`` ("en" | "zh"); raises ``TranslateError`` on any failure."""
+    if src_lang not in _SOURCES or tgt_lang not in _NAMES:
         raise TranslateError("unsupported language pair %s -> %s" % (src_lang, tgt_lang))
     if not str(text or "").strip():
         return ""

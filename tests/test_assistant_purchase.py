@@ -123,7 +123,7 @@ def test_an_instruction_inside_a_name_starts_nothing(env):  # noqa: F811
 # ── a new part ───────────────────────────────────────────────────────────────
 
 def test_a_new_part_the_same_as_from_the_bom_page(env):  # noqa: F811
-    r = env["client"].post(f"{URL}/parts", headers=env["engineer"], json={"name": {"en": "Washer M5", "zh": "", "src_lang": "en"}, "kind": "made", "qty_per_motor": 8, "category": None, "material_i18n": {"en": "A2"}})
+    r = env["client"].post(f"{URL}/parts", headers=env["engineer"], json={"name": {"en": "Washer M5", "zh": "", "src_lang": "en"}, "kind": "purchased", "qty_per_motor": 8, "category": None, "material_i18n": {"en": "A2"}})
     assert r.status_code in (200, 201), r.text
     card = fill(env, ADD, **VALID[ADD])
     assert shown(card)[("Washer M4", "Material / finish")] == ("", "A2") and shown(card)[("Washer M4", "List")][1] == "Motor BOM"
@@ -339,3 +339,24 @@ def test_every_refusal_choice_and_field_has_its_text():
             assert names and not [n for n in names if n not in said[what]], (lang, what)
         assert not [n for op in VALID for n in ops.working(op).inputs if n not in said["field"] and n not in ("part", "number", "prices", "item", "on", "received", "stock")], lang
         assert {t for t in AP.AF.TAB.values() if t} <= set(said["fields"]["title"]), lang
+
+
+# ── made, purchased or used up, when the person did not say it (owner 2026-12-26) ────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("given, kind", [
+    ({"name": "Washer M3"}, "purchased"), ({"name": "Bearing 6001-2Z"}, "purchased"), ({"name": "Socket cap screw M4x10"}, "purchased"), ({"name": "Power cable 6 mm²"}, "purchased"),
+    ({"name": "Magnet segment"}, "purchased"), ({"name": "Retaining ring 20"}, "purchased"), ({"name": "垫圈 M3"}, "purchased"), ({"name": "轴承 6001"}, "purchased"),
+    ({"name": "Threadlocker"}, "consumable"), ({"name": "Second shaft"}, "made"), ({"name": "Gizmo", "category": "fastener"}, "purchased"), ({"name": "Gizmo", "category": "cnc"}, "made"),
+    ({"name": "Washer M3", "kind": "made"}, "made")])
+def test_the_kind_comes_from_the_person_the_category_or_the_name(env, given, kind):  # noqa: F811
+    card = fill(env, ADD, **given)
+    assert next(r["now"]["en"] for r in card["rows"] if r["field"]["en"] == AP.AF.FIELDS["kind"][0]) == AP.KINDS[kind][0]
+    assert part_of(saved(env, card)["item"])["kind"] == kind
+
+
+@pytest.mark.parametrize("name", ["Gizmo", "Bearing housing", "Magnet holder"])
+def test_a_name_that_does_not_tell_the_kind_is_asked_about(env, name):  # noqa: F811
+    card = fill(env, ADD, name=name, qty=2)
+    assert card["kind"] == "choose" and card["about"] == "kind" and card["word"] == name and [o["label"]["en"] for o in card["options"]] == ["Made", "Purchased", "Consumable"]
+    pid = saved(env, fill(env, ADD, **card["options"][1]["input"]))["item"]
+    assert part_of(pid)["kind"] == "purchased" and part_of(pid)["name"]["en"] == name

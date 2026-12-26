@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
@@ -273,7 +274,8 @@ def test_a_member_without_the_orders_right(env, chat):  # noqa: F811
 def test_no_signed_nda_or_no_member(env, chat, who):  # noqa: F811
     out = chat("order CNC", CNC, who=who)
     assert (out["operation"]["kind"], out["operation"]["reason"]) == ("refused", "no_right")
-    assert not set(out["operation"]) & {"lines", "title"} and "Operations you can start" not in chat.sent[-1]
+    assert not set(out["operation"]) & {"lines", "title"}
+    assert re.findall(r"^### ([a-z_]+\.[a-z_]+)", chat.sent[-1], re.M) == ["my.settings"]          # the own account only, nothing of the production
     assert env["client"].post(f"{URL}/assistant/prepare", headers=env[who], json={"name": "order_draft.create", "input": {}}).status_code in (403, 404, 428, 451)
     assert chat("order CNC", CNC, who=who, place=None)["operation"]["reason"] == "no_production"
 

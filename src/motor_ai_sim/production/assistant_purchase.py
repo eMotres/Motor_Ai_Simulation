@@ -6,8 +6,8 @@ from __future__ import annotations
 import re
 from typing import Any, Callable, Iterable, Optional
 
-from motor_ai_sim import assistant_ops as ops
-from motor_ai_sim.production import (access, assistant_fields as AF, assistant_orders as AO, assistant_receipts as AR, categories, costs_write, models, order as O, order_bom,
+from motor_ai_sim import assistant_day, assistant_ops as ops
+from motor_ai_sim.production import (access, assistant_fields as AF, assistant_orders as AO, assistant_receipts as AR, assistant_words, categories, costs_write, models, order as O, order_bom,
                                      order_flow as F, shop_orders as S, stock as ST, store)
 from motor_ai_sim.production.assistant_orders import BY_ID, Choose, Refused
 
@@ -92,6 +92,30 @@ def _write(step: Callable, *args: Any) -> Any:
 
 # ── a new part ───────────────────────────────────────────────────────────────
 
+#: what is bought, and what is used up, by its name; the parts the workshop makes are ``categories.proposal`` of a made part
+_BOUGHT = re.compile(r"\b(bearings?|cables?|wires?|connectors?|plugs?|sockets?|terminals?|sensors?|thermistors?|thermocouples?|encoders?|resolvers?|seals?|o-?rings?|gaskets?|springs?"
+                     r"|(retaining|snap|lock|locking) rings?|keys?|pins?|fans?|hoses?|glands?|inserts?|clamps?)\b|轴承|电缆|导线|接头|连接器|端子|传感器|热敏电阻|热电偶|编码器|油封|密封圈|弹簧|平键|风扇|软管", re.I)
+_USED_UP = re.compile(r"\b(glues?|adhesives?|loctite|threadlockers?|grease|lubricants?|oil|varnish|epoxy|sealants?|thermal paste|potting( compound)?|tapes?|solder|cleaner)\b|胶水|胶带|润滑脂|润滑油|清漆|灌封胶|密封胶|导热膏|焊锡", re.I)
+_NO_CAP = re.compile(r"\bcap\s+(?=head|screws?|bolts?)|\b(retaining|snap|lock|locking|o)[\s-]?rings?\b|轴承", re.I)      # "socket cap screw" is no cap, 轴承 no 轴
+KIND_OF = {"magnet": "purchased", "fastener": "purchased", "cnc": "made", "lamination": "made", "coil": "made", "copper_plate": "made", "fr4_insulation": "made", "print3d": "made"}
+
+
+def _kind(category: Optional[str], name: dict, material: dict) -> str:
+    """Made, purchased or used up, when the person did not say it: from the category, else from the name.  "" when the name says nothing or two things
+    ("bearing housing"): then the card asks."""
+    if category in KIND_OF:
+        return KIND_OF[category]
+    said = name.get("en") or name.get("zh") or ""
+    plain, found = _NO_CAP.sub("", said), set()
+    if _USED_UP.search(said):
+        found.add("consumable")
+    if _BOUGHT.search(said) or KIND_OF.get(categories.proposal({"name": said, "kind": "purchased"})[0]) == "purchased":
+        found.add("purchased")
+    if categories.named_machined(plain) or KIND_OF.get(categories.proposal({"name": plain, "kind": "made", **({} if found else {"material_i18n": material})})[0]) == "made":
+        found.add("made")
+    return found.pop() if len(found) == 1 else ""
+
+
 def _same_name(bom: AO._Bom, name: str) -> list[str]:
     return [pid for pid in bom.parts if AO._hit(name, bom.name(pid).values()) == 2]
 
@@ -109,8 +133,14 @@ def add(request: Any, user: dict, production: Optional[dict], given: dict, sid: 
     category = said.get("category")
     kind, qty = AF._one_of(given, "kind", KINDS), AF._whole_number(given, "qty", 1, O.MAX_QTY) or 1
     where = "tooling" if AF._one_of(given, "list", {"bom": ("Motor BOM", "电机 BOM"), "tooling": ("Tooling", "工装")}) == "tooling" else ""
-    names = {k: AF._both(v) for k, v in texts.items()}
-    body: dict[str, Any] = {"name": AF._sent("name", names["name"]), "category": category, "kind": kind or "made", "qty_per_motor": qty,
+    names = assistant_words.both(texts)
+    there = _same_name(bom, names["name"]["en"]) if assistant_words.foreign(texts["name"]) else []
+    if there:
+        raise Refused("part_exists", names=[bom.name(p) for p in there])
+    kind = kind or _kind(category, names["name"], names["material"])
+    if not kind:                                                      # never a guess that looks like an answer
+        raise Choose("kind", [{"label": AF._pair(pair), "input": {**given, "kind": k}} for k, pair in KINDS.items()], word=names["name"]["en"] or texts["name"])
+    body: dict[str, Any] = {"name": AF._sent("name", names["name"]), "category": category, "kind": kind, "qty_per_motor": qty,
                             **{k + "_i18n": names[k] for k in ("material", "spec") if texts[k]}, **({"coating": names["coating"]} if texts["coating"] else {})}
     if said.get("thickness_mm") is not None:
         body["thickness_mm"] = said["thickness_mm"]
@@ -118,7 +148,7 @@ def add(request: Any, user: dict, production: Optional[dict], given: dict, sid: 
             raise Refused("thickness_here", names=[names["name"]])
     rows = [AF._row(names["name"], k, "", now) for k, now in (("kind", AF._pair(KINDS[body["kind"]])), ("list", AF._pair(PART_LISTS[where])), ("category", AO._label(category) if category else None),
             ("material", names["material"]), ("spec", names["spec"]), ("coating", names["coating"]), ("thickness_mm", body.get("thickness_mm")), ("qty_per_motor", qty)) if any(AF._two(now).values())]
-    return AF._card(user, production, sid, "part.add", rows, {"list": where, "part": body, "said": texts["name"]})
+    return AF._card(user, production, sid, "part.add", rows, {"list": where, "part": body, "said": names["name"]["en"] or texts["name"]})
 
 
 def _save_new(user: dict, production: dict, die: str, config: str, body: dict, via: str) -> str:
@@ -312,9 +342,13 @@ def _goods(bom: AO._Bom, given: dict) -> list[dict]:
             entries[i] = (word, tail)
             options = [{"label": bom.name(p), "input": _again(given, "goods", entries, i, BY_ID + p)} for p in hits]
             raise Choose("part", [*options, {"label": {"en": "Not a part of the BOM", "zh": "不在 BOM 中"}, "input": _again(given, "goods", entries, i, AS_SAID + AO._said(word))}], word=AO._said(word))
-        label = bom.name(hits[0]) if hits else AF._two(word.removeprefix(AS_SAID).partition("|")[0].strip())
-        if not hits and (word.startswith(BY_ID) or not label["en"]):
+        if hits:
+            label = bom.name(hits[0])
+        elif word.startswith(BY_ID) or not (said := AO._said(word.removeprefix(AS_SAID))):
             raise Refused("nothing_said")
+        else:                                                         # "Lager|bearing": the English word of the marker, when the person's own is in another language
+            other = word.partition("|")[2].partition("|")[0].strip()
+            label = AF._two(other if other and assistant_words.foreign(said) and not assistant_words.foreign(other) else assistant_words.english("goods", said, fix=False))
         out.append({"name": label, "part_id": hits[0] if hits else "", "qty": qty, "price": value, "sign": sign})
     return out
 
@@ -338,8 +372,8 @@ def shop_record(request: Any, user: dict, production: Optional[dict], given: dic
     currency = currency or costs_write.sheet_currency(_priced(die, config, False))
     came = AO._day(given.get("received", ""))
     state = _shop_state(given) or ("received" if came else "ordered")
-    came = came or (F._today() if state == "received" else "")
-    ordered = AO._day(given.get("on", "")) or ("" if came else F._today())
+    came = came or (assistant_day.today().isoformat() if state == "received" else "")
+    ordered = AO._day(given.get("on", "")) or ("" if came else assistant_day.today().isoformat())
     if ordered and came and came < ordered:
         raise Refused("before_order", value=ordered)
     to_stock = given.get("stock", "").strip().lower() in AO.YES
@@ -394,7 +428,7 @@ def shop_state(request: Any, user: dict, production: Optional[dict], given: dict
         raise Choose("shop_order", [{**AO._at(p), "label": _shop_label(p if production is None else None, o), "input": {**given, "number": str(o["number"])}} for p, o in reversed(waiting)])
     production, order = waiting[0]
     if new.get("status") in ("received", "partly_received"):
-        new["received_on"] = came or order.get("received_on") or F._today()
+        new["received_on"] = came or order.get("received_on") or assistant_day.today().isoformat()
         if order.get("ordered_on") and new["received_on"] < str(order["ordered_on"]):
             raise Refused("before_order", value=str(order["ordered_on"]))
     was = {k: order.get(k) or "" for k in new}

@@ -11,11 +11,13 @@ from typing import Any, Callable, Iterable, Optional
 
 from fastapi import HTTPException, Request
 
-from motor_ai_sim import assistant_ops as ops
-from motor_ai_sim.production import access, assistant_orders as AO, assistant_store, categories, checklist, checklist_routes, models, order as O, process_steps, scope, store
+from motor_ai_sim import assistant_day, assistant_ops as ops
+from motor_ai_sim.production import access, assistant_orders as AO, assistant_store, assistant_words, categories, checklist, checklist_routes, models, order as O, process_steps, scope, store
 from motor_ai_sim.production.assistant_orders import BY_ID, Choose, Refused
 
 MAX_ROWS = 40
+#: inputs that keep ONE text, in English when the person speaks another language (Chinese stays); names of people, companies and shops stay as said
+ENGLISH = {"note", "notes", "title", "reason", "location", "instrument"}
 OFF = {"none", "no", "-", "empty", "无"}                                   # "take the coating off"
 #: what the factory may set in the schedule (``routes.write_schedule``)
 FACTORY_PHASES, FACTORY_FIELDS = ("ordering", "assembly", "testing"), ("actual_start", "actual_end", "status", "percent_complete")
@@ -92,7 +94,7 @@ def _planned(said: str) -> str:
     """A day of a plan, as YYYY-MM-DD: a date, a date without its year (the next one, unless it was within the last two months), today, tomorrow, +N days, a weekday (the
     next one).  The model does not know what day it is, so it passes the word on."""
     said = said.strip().lower()
-    today = datetime.datetime.now(datetime.timezone.utc).date()
+    today = assistant_day.today()
     if not said:
         return ""
     if said in ("yesterday", "today", "tomorrow"):
@@ -128,7 +130,7 @@ def _one_of(given: dict, key: str, known: dict[str, tuple]) -> Optional[str]:
     if key not in given:
         return None
     said = " ".join(given[key].replace("_", " ").lower().split())
-    found = next((i for i, names in known.items() if said in (i.replace("_", " "), *(n.lower() for n in names))), None)
+    found = next((i for i, names in known.items() if said in (i.replace("_", " ").lower(), *(n.lower() for n in names))), None)
     if found is None:
         raise Refused("bad_number", field=key, value=given[key].strip()[:40])
     return found
@@ -141,7 +143,13 @@ def _text(given: dict, key: str, most: int) -> Optional[str]:
     said, most = " ".join(given[key].split()), min(most, ops.MAX_VALUE - 1)          # a longer value reaches this place cut off
     if len(given[key]) > most:
         raise Refused("too_long", field=key, value=str(most))
-    return "" if said.lower() in OFF else said
+    if said.lower() in OFF:
+        return ""
+    if key in ENGLISH:
+        said = assistant_words.english(key, said)
+        if len(said) > most:
+            raise Refused("too_long", field=key, value=str(most))
+    return said
 
 
 def _two(value: Any) -> dict:
@@ -397,11 +405,6 @@ def _parts(bom: AO._Bom, given: dict) -> tuple[list[str], list[dict]]:
     return picked, left
 
 
-def _both(text: str) -> dict:
-    """The text in both languages as the page keeps it: the other one is machine-translated now, so that the person sees it on the card."""
-    return models.ensure_i18n_translated({"zh" if models._CJK_RE.search(text) else "en": text}) if text else {"en": "", "zh": ""}
-
-
 def _part_now(bom: AO._Bom, pid: str, field: str) -> Any:
     part = bom.parts[pid]
     if field == "name":
@@ -467,7 +470,7 @@ def part_fill(request: Any, user: dict, production: Optional[dict], given: dict,
                 raise Refused("not_possible", message=str(exc.detail))
         if "category" in new and categories.is_service(bom.about[pid]["category"]):
             raise Refused("category_by_hand", categories=[AO._label(bom.about[pid]["category"])])
-    new.update({k: _both(v) for k, v in texts.items()})
+    new.update(assistant_words.both(texts))
     rows, changes = [], []
     for pid in pids:
         was = {k: _part_now(bom, pid, k) for k in new}
@@ -593,6 +596,7 @@ def document_fill(request: Any, user: dict, production: Optional[dict], given: d
     production = _here(request, user, production, given, "document.fill")
     off = given.get("topic", "").strip().lower() in OFF | {"auto", "automatic"}
     topic, name = None if off else _one_of(given, "topic", TOPICS), _text(given, "name", 180)
+    name = name and assistant_words.english("name", name)
     if "topic" not in given and name is None:
         raise Refused("nothing_said")
     shown = _documents(user, production)
@@ -702,4 +706,4 @@ def written(die: str, config: str, card: dict) -> Optional[dict]:
     return _place(card) if card["state"] == "done" else None
 
 
-from motor_ai_sim.production import assistant_purchase  # noqa: E402,F401 - adds its operations to the tables above
+from motor_ai_sim.production import assistant_life, assistant_purchase  # noqa: E402,F401 - they add their operations to the tables above

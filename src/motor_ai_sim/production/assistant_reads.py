@@ -6,6 +6,7 @@ from __future__ import annotations
 import datetime
 from typing import Any, Optional
 
+from motor_ai_sim import assistant_day
 from motor_ai_sim.production import access, assistant_orders as AO, categories, costs_write, models, order as O, order_bom, store
 from motor_ai_sim.production.assistant_orders import LISTS, Choose, Refused
 
@@ -99,7 +100,7 @@ def _expected(row: dict) -> str:
 
 def _when(row: dict) -> dict:
     day = _expected(row)
-    return {**({"expected": day} if day else {}), **({"late": True} if day and day < datetime.date.today().isoformat() else {})}
+    return {**({"expected": day} if day else {}), **({"late": True} if day and day < assistant_day.today().isoformat() else {})}
 
 
 def _soonest(rows: list[dict]) -> list[dict]:

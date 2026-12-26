@@ -283,6 +283,7 @@ SOLVER_TIERS = {
     ("POST", "/api/optimization/auto"): "admin",
     ("POST", "/api/pipeline/generate"): "admin",
     ("POST", "/api/static3d/solve"): "admin",
+    ("POST", "/api/static3d/runs"): "admin",
     ("PATCH", "/api/simulation/config"): "admin",
 }
 

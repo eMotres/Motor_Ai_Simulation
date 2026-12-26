@@ -378,6 +378,7 @@ _GATED: dict[tuple[str, str], str] = {
     #  * static 3-D: the tet-mesh build behind GET /mesh (gmsh); the solve itself was admin already
     ("GET",  "/api/static3d/mesh"): "solve:open",
     ("POST", "/api/static3d/solve"): "solve:admin",
+    ("POST", "/api/static3d/runs"): "solve:admin",
     ("POST", "/api/simulation/run"): "solve:admin",
     #  * admin before and after; named here so that a refused non-admin reads the same sentence as everywhere else
     #    (the rest of /api/optimization, /api/pipeline and /api/static3d keeps the prefix entries below)
@@ -563,6 +564,7 @@ _GATED_PREFIX: list[tuple[str, str, str]] = [
     ("DELETE", "/api/optimization", "admin"),
     ("POST",   "/api/pipeline", "admin"),
     ("POST",   "/api/static3d", "admin"),
+    ("DELETE", "/api/static3d", "admin"),
     # The own-propeller designer (Simulations > Propellers, owner 2026-11-15): blade-element evaluations and the caller's own drafts.
     # Gated like a solve - admin while SOLVE_ADMIN_ONLY is on, an engineer when it is off - and listed BEFORE nothing else: the plain
     # catalogue routes under /api/propellers stay open for Configure.

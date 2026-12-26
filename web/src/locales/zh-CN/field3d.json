@@ -1,0 +1,394 @@
+{
+  "notCalculated": "尚未进行三维计算",
+  "notComplete": "不完整",
+  "notMeasured": "未测量",
+  "notSet": "未设置",
+  "notYet": "暂不可用",
+  "noValue": "此处无数值",
+  "noRun": "该电机还没有三维计算",
+  "yes": "是",
+  "no": "否",
+  "start": "开始",
+  "cancel": "取消",
+  "again": "重新计算",
+  "loading": "加载中",
+  "contextLost": "三维视图丢失了显卡上下文；请刷新页面",
+  "outdated": "本次计算之后二维侧有改动：{changes}。该三维计算已过期。",
+  "parts": "零件",
+  "unchecked2d": "已存的二维计算未记录其对应的几何",
+  "from2d": {
+    "title": "取自二维",
+    "tip": "这些数值只在二维侧修改；链接指向对应页面",
+    "motor": "电机",
+    "unnamed": "未保存",
+    "point": "工况点",
+    "current": "相电流有效值",
+    "gamma": "电流角 γ",
+    "speed": "转速",
+    "mode": "模式",
+    "temps": "铜 / 磁钢温度",
+    "cardTemp": "材料卡",
+    "iron": "铁心材料",
+    "magnet": "磁钢",
+    "shaft": "轴",
+    "winding": "绕组"
+  },
+  "motorMode": {
+    "motor": "电动机",
+    "generator": "发电机"
+  },
+  "star": {
+    "star": "星形",
+    "delta": "三角形"
+  },
+  "link": {
+    "geometry": "几何",
+    "simulation": "仿真",
+    "materials": "材料"
+  },
+  "settings": {
+    "title": "三维设置",
+    "tip": "仅包含三维特有的设置。预设会填入以下全部数值，均可修改。",
+    "presets": "预设"
+  },
+  "preset": {
+    "quick": "快速",
+    "final": "最终",
+    "custom": "自定义"
+  },
+  "set": {
+    "solve_type": "求解",
+    "n_angles": "转子角度数",
+    "coil_model": "端部绕组",
+    "symmetry": "对称性",
+    "element_order": "单元阶次",
+    "h_gap_mm": "网格，气隙",
+    "h_solid_mm": "网格，铁心与磁钢",
+    "h_end_mm": "网格，端部绕组",
+    "layers": "层数：铁心 / 端部 / 空气",
+    "layers_stack": "半个铁心的层数",
+    "layers_end": "端部绕组的层数",
+    "layers_air": "其外空气的层数",
+    "slabs": "轴向分层：铁心 / 端部",
+    "h_stack_mm": "铁心内最大层厚",
+    "h_winding_mm": "端部绕组范围最大层厚",
+    "air": "空气：径向 / 轴向",
+    "air_radial": "定子径向空气",
+    "air_axial": "端部轴向空气",
+    "tol": "收敛容差",
+    "max_iter": "最大迭代步数"
+  },
+  "tip": {
+    "solve_type": "仅磁钢：无电流。单角度：有电流，转子静止。多角度：一个电周期内的转矩与反电动势。含损耗：另加各零件的损耗。",
+    "n_angles": "在一个电周期内均布的转子角度数。达到 96 个后转矩脉动才是最终值。",
+    "coil_model": "真实线圈：含弯折的绕制扁线。简化：直边加圆弧连接。",
+    "symmetry": "实际求解的部分；其余部分按对称性绘制。",
+    "element_order": "同一网格上二阶单元的场更平滑、更精确，但耗时更长。",
+    "h_gap_mm": "气隙中的单元尺寸",
+    "h_solid_mm": "实体零件中的单元尺寸",
+    "h_end_mm": "端部绕组周围的单元尺寸",
+    "layers": "沿轴向的单元层数：半个铁心、端部绕组、其外的空气",
+    "slabs": "沿轴向单元层的最大厚度：铁心中部、端部绕组范围。端面处的层厚与端部绕组网格一致。",
+    "air": "空气域超出定子的距离，以外半径为单位",
+    "tol": "铁心饱和迭代中相邻两步的场变化小于该值时停止求解"
+  },
+  "choice": {
+    "solve_type": {
+      "no_load": "仅磁钢",
+      "static": "单个转子角度",
+      "angles": "多个转子角度",
+      "losses": "含损耗"
+    },
+    "coil_model": {
+      "strip": "真实线圈",
+      "simplified": "简化"
+    },
+    "symmetry": {
+      "sector_half": "{deg, number}° 扇区，半长",
+      "sector": "{deg, number}° 扇区，全长"
+    },
+    "element_order": {
+      "1": "一阶",
+      "2": "二阶"
+    }
+  },
+  "short": {
+    "no_load": "仅磁钢",
+    "static": "单角度",
+    "angles": "多角度",
+    "losses": "含损耗"
+  },
+  "tab": {
+    "label": "三维视图",
+    "geometry": "几何",
+    "mesh": "网格",
+    "fields": "仿真"
+  },
+  "idle": {
+    "question": "此类求解不使用该项。",
+    "solver": "当前求解器不读取该值。",
+    "some": "当前求解器不读取：{fields}。"
+  },
+  "expected": {
+    "label": "预计",
+    "noTime": "时间未知",
+    "noMemory": "内存未测量",
+    "cells": "{value} 单元",
+    "basis": "时间由实测计算换算：{from}，{cells} 单元，{time}。",
+    "daxis": "其中约 {n} 秒用于确定 d 轴位置，每台电机一次。",
+    "memoryBasis": "内存由 {from} 换算。",
+    "memoryNone": "此类求解的内存尚无实测数据。"
+  },
+  "time": {
+    "s": "{value} 秒",
+    "min": "{value} 分钟",
+    "h": "{value} 小时"
+  },
+  "progress": {
+    "queued": "等待中",
+    "foreign": "另一台电机的三维计算正在进行",
+    "left": "约剩 {time}",
+    "lost": "服务器已重启，不再有该计算的记录。请重新开始。"
+  },
+  "stage": {
+    "daxis": "d 轴位置（二维空载）",
+    "mesh": "划分网格",
+    "coil": "线圈磁场",
+    "solve": "求解",
+    "torque": "转矩",
+    "losses": "损耗",
+    "write": "写入结果",
+    "done": "完成"
+  },
+  "problem": {
+    "choice": "{name}：没有该选项",
+    "number": "{name}：请输入数值",
+    "outside": "{name}：{value} 超出求解器范围（{low} 至 {high}）",
+    "whole": "{name}：请输入整数",
+    "gap_coarser": "气隙网格比铁心网格更粗",
+    "not_delivered": "{name}：该选项暂不可用",
+    "cells": "约 {value} 百万单元；上限为 {limit} 百万",
+    "memory": "约需 {value} GB 内存；上限为 {limit} GB",
+    "time": "约需 {value} 小时；上限为 {limit} 小时",
+    "negative": "二维工况点的电流为负",
+    "point_missing": "{name}：二维工况点没有数值",
+    "voltage": "二维工况点为电压驱动；三维计算需要给定电流",
+    "no_material": "尚未为{part}选择材料",
+    "geometry": "当前几何没有槽或没有极"
+  },
+  "runs": {
+    "title": "该电机的计算",
+    "none": "暂无",
+    "older": "旧版三维页面",
+    "current": "有效",
+    "outdated": "已过期",
+    "notConverged": "未收敛",
+    "delete": "删除",
+    "keep": "保留",
+    "deleteTitle": "删除该三维计算？",
+    "deleteText": "{when} 的计算将被永久删除。"
+  },
+  "change": {
+    "none": "无",
+    "more": "以及另外 {n} 项",
+    "current_A_rms": "电流",
+    "gamma_deg": "角 γ",
+    "rpm": "转速",
+    "coil_temp_c": "铜温",
+    "magnet_temp_c": "磁钢温度",
+    "daxis_deg": "d 轴位置",
+    "connection": "绕组连接",
+    "star_delta": "星形或三角形",
+    "mode": "电动机或发电机",
+    "material": "{part}材料",
+    "own_cards": "材料卡数值",
+    "parts": "单个零件的材料",
+    "geometry": "几何",
+    "geometryKey": "几何，{key}",
+    "other": "输入"
+  },
+  "matPart": {
+    "stator_core": "定子",
+    "rotor_core": "转子",
+    "magnet": "磁钢",
+    "shaft": "轴",
+    "sleeve": "护套"
+  },
+  "toolbar": {
+    "quantity": "场量",
+    "show": "显示",
+    "surfaces": "表面",
+    "sections": "剖面",
+    "air": "空气",
+    "arrows": "箭头",
+    "lines": "磁力线",
+    "scale": "色标",
+    "auto": "色标：自动",
+    "log": "色标：对数",
+    "fixed": "色标：固定",
+    "min": "色标最小值",
+    "max": "色标最大值",
+    "angle": "转子",
+    "extent": "范围",
+    "whole": "整机",
+    "solved": "求解部分",
+    "values": "数值",
+    "smooth": "平滑",
+    "cells": "逐单元",
+    "picture": "保存图片"
+  },
+  "section": {
+    "title": "剖面",
+    "add": "+ 剖面",
+    "x": "平面 X",
+    "y": "平面 Y",
+    "z": "平面 Z",
+    "free": "自由平面",
+    "cylinder": "圆柱面",
+    "sector": "切除扇区",
+    "box": "切除方块",
+    "from": "从",
+    "to": "到",
+    "tilt": "倾角",
+    "turn": "方位角",
+    "handle": "手柄",
+    "mode": "剖面作用",
+    "remove": "移除剖面"
+  },
+  "mode": {
+    "show": "显示",
+    "cut": "切除",
+    "cutBack": "切除另一侧",
+    "flat": "展开"
+  },
+  "map": {
+    "label": "圆柱面 r = {r} mm 上的 {name}",
+    "height": "沿轴向 {mm} mm"
+  },
+  "quantityGroup": {
+    "B": "磁通密度",
+    "H": "磁场强度",
+    "other": "铜、磁钢、损耗"
+  },
+  "quantity": {
+    "B_mag": "|B|",
+    "B_x": "Bx",
+    "B_y": "By",
+    "B_z": "Bz，轴向",
+    "B_r": "Br，径向",
+    "B_t": "Bt，切向",
+    "H_mag": "|H|",
+    "H_x": "Hx",
+    "H_y": "Hy",
+    "H_z": "Hz，轴向",
+    "H_r": "Hr，径向",
+    "H_t": "Ht，切向",
+    "coil_J": "铜中 J",
+    "demag_margin": "磁钢至拐点裕量",
+    "demag_el": "沿磁化方向的 H",
+    "p_iron": "铁损密度",
+    "coil_p": "铜损密度",
+    "p_magnet": "磁钢涡流损耗密度",
+    "temp_c": "温度"
+  },
+  "part": {
+    "stator": "定子",
+    "rotor": "转子",
+    "magnet": "磁钢",
+    "shaft": "轴",
+    "sleeve": "护套",
+    "coil": "绕组",
+    "housing": "外壳",
+    "other": "其他",
+    "air": "空气"
+  },
+  "group": {
+    "stator": "定子",
+    "rotor": "转子",
+    "magnet": "磁钢",
+    "shaft": "轴",
+    "sleeve": "护套",
+    "coil": "绕组",
+    "housing": "外壳",
+    "other": "其他"
+  },
+  "col": {
+    "3d": "三维",
+    "2d": "二维",
+    "diff": "差值"
+  },
+  "compare": {
+    "title": "三维与二维对比",
+    "tip": "二维为同一电机同一工况点的已存结果。转矩由能量法得出，而非由气隙应力得出。"
+  },
+  "missing2d": {
+    "no_duty": "无二维数值：未打开已保存的工况点",
+    "no_run": "无二维数值：该工况点没有已存的二维计算",
+    "other_motor": "无二维数值：已存的二维结果对应其他几何或材料",
+    "other_point": "无二维数值：已存的二维结果对应其他电流、角度、转速或磁钢温度"
+  },
+  "losses": {
+    "title": "各零件损耗"
+  },
+  "row": {
+    "torque_mean_Nm": "平均转矩",
+    "torque_ripple_pct": "转矩脉动",
+    "flux_linkage_pm_Wb": "磁链，磁钢",
+    "flux_linkage_Wb": "磁链，负载",
+    "emf_phase_rms_V": "相反电动势",
+    "inductance_d_H": "电感 Ld",
+    "inductance_q_H": "电感 Lq",
+    "inductance_end_H": "端部绕组电感",
+    "axial_leakage_pct": "端部漏磁",
+    "demag_volume_pct": "超过拐点的磁钢",
+    "demag_margin_min_T": "至拐点最小裕量",
+    "loss_copper_dc_W": "铜，直流",
+    "loss_copper_ac_W": "铜，交流",
+    "loss_iron_stator_W": "定子铁心",
+    "loss_iron_rotor_W": "转子铁心",
+    "loss_magnet_W": "磁钢",
+    "loss_shaft_W": "轴",
+    "loss_total_W": "合计"
+  },
+  "note": {
+    "no_partner": "仅三维有此项。",
+    "ref_few_steps": "已存的二维脉动步数少于每周期 96 步，不是最终值。",
+    "few_angles": "转子角度少于 96 个：不是最终值。",
+    "ref_other_temp": "已存的二维铜耗对应其他铜温。",
+    "ref_at_current": "此处为空载计算。二维电感为负载下的数值，铁心更饱和，因此不作对比。",
+    "other": "求解器给出的其他数值。",
+    "knee": "拐点指磁钢在其温度下的退磁曲线上使剩磁永久损失 2 % 的点。最小裕量取最差的单个单元；体积统计所有超过拐点的单元。按未受损磁钢计算。",
+    "not_complete": "所有零件都计算后才显示合计。"
+  },
+  "source2d": {
+    "run": "二维：该工况点最近一次二维计算，{date}。",
+    "card": "二维：随该工况点保存的结果，{date}。"
+  },
+  "period": {
+    "title": "一个周期内",
+    "mean2d": "二维平均"
+  },
+  "curve": {
+    "torque_Nm": "转矩，N·m",
+    "emf_A_V": "A 相反电动势，V",
+    "flux_linkage_A_Wb": "A 相磁链，Wb"
+  },
+  "fact": {
+    "title": "本次计算",
+    "mesh": "网格",
+    "tet": "{n} 四面体",
+    "prism": "{n} 棱柱",
+    "unknowns": "未知数",
+    "time": "用时",
+    "memory": "内存",
+    "converged": "收敛",
+    "bound": "是，场误差不超过 {value} %（能量范数）",
+    "coil": "绕组形状",
+    "noCoil": "本次计算不含"
+  },
+  "warning": {
+    "not_converged": "铁心饱和迭代未收敛：请勿使用这些数值",
+    "leads_and_star_not_in_field": "引出线和星点连接未计入磁场",
+    "simplified_end_turns": "端部绕组为简化模型"
+  }
+}

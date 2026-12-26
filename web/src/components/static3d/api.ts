@@ -118,51 +118,6 @@ export interface SurfacePayload {
   what?: string;
 }
 
-export interface SolveMeta {
-  excitation: string; formulation: string; iron: string;
-  laminated_iron: boolean; element_order: number;
-  tets: number; nodes: number; ndofs: number; solver: string;
-  solve_time_s: number; wall_s: number;
-  picard_iterations: number | null; picard_converged: boolean | null;
-  picard_residual: number | null; picard_tol: number | null;
-  picard_max_iter: number | null;
-  boundary_flux_Wb: number; Br_T: number; mu_rec: number;
-}
-
-export interface FieldPayload extends SurfacePayload {
-  available: true;
-  quantity: string;
-  scale: { vmin: number; vmax: number; unit: string; clip: string; note: string };
-  solve: SolveMeta;
-  solved_utc: string;
-  spill: {
-    z_over_half: number[]; B1_T: number[]; profile: number[];
-    B1_mid_T: number; k_flux_self: number; stack_half_m: number;
-  } | null;
-  demag_slices: {
-    slices: { z_mid_m: number; worst_H_A_per_m: number; mean_H_A_per_m: number }[];
-    mid_worst_H: number; end_worst_H: number;
-    mid_mean_H: number; end_mean_H: number;
-    worst_shift_A_per_m: number; note: string;
-  } | null;
-  vectors: {
-    points: number[]; vectors: number[]; shown: number; total: number;
-    decimated: boolean;
-  } | null;
-  stale_geometry: boolean | null;
-  stale_reason: string | null;
-  fingerprint_live: string;
-  fingerprint_solved: string | null;
-}
-
-export interface FieldOffer {
-  available: false;
-  preset: string; fingerprint: string; fidelity: string;
-  quantity: string; nonlinear: boolean;
-  quote_s: number | null; quote_basis: string | null;
-  quote_note: string; reason: string;
-}
-
 export interface MachinePayload {
   preset: string;
   fingerprint: string;
@@ -192,12 +147,6 @@ export interface MachinePayload {
   }[];
 }
 
-export interface SolveProgress {
-  running: boolean; phase: string; progress: number;
-  elapsed_s: number; error: string | null; quote_s: number | null;
-  fidelity: string | null; nonlinear: boolean | null; message: string | null;
-}
-
 async function get<T>(path: string, params: Record<string, string | number | boolean | null | undefined>): Promise<T> {
   const qs = new URLSearchParams();
   Object.entries(params).forEach(([k, v]) => {
@@ -221,39 +170,3 @@ export const fetchMesh = (
   preset, materials, fidelity, cut_z_mm: cut.z ?? null,
   cut_theta_deg: cut.theta ?? null, air, max_tris: maxTris,
 });
-
-export const fetchField = (
-  preset: string, materials: string, fidelity: string, nonlinear: boolean,
-  quantity: string, cut: { z?: number | null; theta?: number | null },
-  vectors: boolean, maxTris: number,
-) => get<FieldPayload | FieldOffer>('/field', {
-  preset, materials, fidelity, nonlinear, quantity,
-  cut_z_mm: cut.z ?? null, cut_theta_deg: cut.theta ?? null,
-  vectors, max_tris: maxTris, max_vectors: vectors ? 1200 : 0,
-});
-
-export async function startSolve(body: {
-  preset: string; materials: string; fidelity: string; nonlinear: boolean;
-}): Promise<{ started: boolean; quote_s: number | null }> {
-  const r = await fetch(`${BASE}/solve`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-  if (!r.ok) throw new Error(`HTTP ${r.status}: ${(await r.text()).slice(0, 300)}`);
-  return r.json();
-}
-
-export const fetchSolveProgress = () => get<SolveProgress>('/solve/progress', {});
-
-export async function cancelSolve(): Promise<void> {
-  await fetch(`${BASE}/solve/cancel`, { method: 'POST' });
-}
-
-/** Seconds → the shortest honest phrasing. */
-export function quote(s: number | null | undefined): string {
-  if (s === null || s === undefined) return 'unknown';
-  if (s < 90) return `${Math.round(s)} s`;
-  if (s < 5400) return `${Math.round(s / 60)} min`;
-  return `${(s / 3600).toFixed(1)} h`;
-}

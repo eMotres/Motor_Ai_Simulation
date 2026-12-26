@@ -1,0 +1,49 @@
+// The picture of the 3-D field view: which pieces are computed again, what goes into the machine and what becomes a flat map; and the block the server writes.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { airReach, buffersOf, NO_VALUE, PictureMaker } from '../internal/fieldVolumeJob.ts';
+import { pack, packedArrays } from '../internal/fieldVolumePack.ts';
+import { HALF, ringMesh } from './fieldVolumeMesh.mjs';
+
+const M = ringMesh();
+const block = (b) => { const d = new Float32Array(3 * M.cells); for (let k = 0; k < 3; k++) d.fill(b[k], k * M.cells, (k + 1) * M.cells); return pack({ comps: 3, location: 'cell' }, { data: { data: d, shape: [3, M.cells] } }); };
+const make = () => { const p = new PictureMaker(); p.load(M.buffer(), null); p.field('B', block([1, 0, 0])); return p; };
+const ASK = { quantity: { field: 'B', part: 'mag' }, smooth: true, whole: true, hidden: [], bodies: true, faces: true, air: false, arrows: false, lines: false, outline: false, sections: [], arrowStep: 2, lineCount: 8, lineRadius: 9 };
+const Z = { id: 'z', kind: 'z', pos: 2, on: true, cut: false }, CYL = { id: 'c', kind: 'cylinder', pos: 8.3, on: true, cut: false, flat: true };
+
+test('only what changed is computed again', () => {
+  const p = make(), a = p.picture({ ...ASK, sections: [Z] });
+  assert.deepEqual(Object.keys(a.pieces).sort(), [...a.slots].sort()); assert.ok(a.slots.includes('body') && a.slots.includes('face:z:0'));
+  const again = p.picture({ ...ASK, sections: [Z] }); assert.deepEqual(Object.keys(again.pieces), []); assert.deepEqual([...again.slots].sort(), [...a.slots].sort());
+  const moved = p.picture({ ...ASK, sections: [{ ...Z, pos: 3 }] }); assert.ok(moved.pieces['face:z:0'] && !moved.pieces.body);
+  p.dropFields(); const bare = p.picture({ ...ASK, sections: [Z] });
+  assert.ok(bare.pieces.body.val.every((v) => v === Math.fround(NO_VALUE)), 'values of the old rotor angle stay'); assert.equal(bare.range, null);
+});
+test('an unrolled cylinder is a map and not a ring in the machine; its values are those of the field', () => {
+  const a = make().picture({ ...ASK, quantity: { field: 'B', part: 'r' }, sections: [CYL] }), m = a.maps.c;
+  assert.deepEqual(a.mapSlots, ['c']); assert.ok(!a.slots.some((s) => s.startsWith('face:c')));
+  for (const u of [10, 95, 200, 330]) { const i = Math.floor((u - m.u0) / m.du), j = Math.floor(m.h / 2), v = m.data[j * m.w + i]; assert.ok(Math.abs(v - Math.cos((u * Math.PI) / 180)) < 0.02, `${u} degrees: ${v}`); }
+  const drawn = make().picture({ ...ASK, sections: [{ ...CYL, flat: false }] }); assert.ok(drawn.slots.some((s) => s.startsWith('face:c'))); assert.deepEqual(drawn.mapSlots, []);
+});
+test('the air of a section and of a map ends a little beyond the machine', () => {
+  const a = make().picture({ ...ASK, air: true, sections: [Z, CYL] }), lim = airReach({ r: 12, z0: -HALF, z1: HALF }), p = a.pieces['face:z:0'].pos; let far = 0;
+  for (let i = 0; i < p.length; i += 3) far = Math.max(far, Math.hypot(p[i], p[i + 1]));
+  assert.ok(far >= lim.r - 0.01 && far < 16, `air up to ${far}, limit ${lim.r}`); const m = a.maps.c; assert.ok(m.v0 >= -lim.z - Math.abs(m.dv) && m.v0 + m.h * m.dv <= lim.z + Math.abs(m.dv));
+});
+test('arrows on a coloured face are ink, and they stand on the section', () => {
+  const a = make().picture({ ...ASK, arrows: true, sections: [Z] }).pieces.arrows;
+  assert.ok(a.pos.length > 0 && a.val.every((v) => v === Math.fround(NO_VALUE)));
+  const free = make().picture({ ...ASK, bodies: false, faces: false, arrows: true, sections: [] }).pieces.arrows; assert.ok(free.val.some((v) => Math.abs(v - 1) < 1e-5));
+});
+test('hidden parts leave the picture; a buffer is handed over once', () => {
+  const p = make(), all = p.picture(ASK), one = p.picture({ ...ASK, hidden: [2] }).pieces.body;
+  assert.ok(one.reg.every((r) => r !== 2) && one.pos.length < all.pieces.body.pos.length); const b = buffersOf(all); assert.equal(new Set(b).size, b.length);
+});
+test('the block written by the server (field3d/pack.py) is read as it was meant', () => {
+  // the same text stands in tests/test_field3d.py, where Python has to write exactly these bytes
+  const py = fs.readFileSync(new URL('../../../../../tests/test_field3d.py', import.meta.url), 'utf8'), b64 = /BLOCK_B64 = "([^"]+)"/.exec(py)[1], raw = Buffer.from(b64, 'base64');
+  const { head, arrays } = packedArrays(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.length));
+  assert.deepEqual([head.comps, head.name], [3, 'Б']); assert.deepEqual([...arrays.data.data], [1.5, -2.25, 0, 3, Math.fround(1e-3), -7]); assert.deepEqual(arrays.data.shape, [3, 2]);
+  assert.deepEqual([...arrays.part.data], [-1, 2, 300]); assert.deepEqual([...arrays.t.data], [0, 70000]);
+});

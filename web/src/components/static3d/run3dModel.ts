@@ -1,0 +1,166 @@
+// What the 3-D Simulation page shows and asks, without React and without fetch (tests: __tests__/run3dModel.test.mjs).
+import type { SectionDef, VolumeQuantity } from '../../modules/viewer3d';
+
+export interface Region { id: number; name: string; kind: string; material?: string; phase?: string }
+export interface Problem { field: string; text: string; code?: string; args?: Record<string, string | number> }
+export interface Change { key: string; part?: string | null; from: unknown; to: unknown; unit: string }
+export interface RunRow {
+  run_id: string; created_utc: string | null; finished_utc: string | null; preset: string; solve_type: string; duty: string | null; older: boolean;
+  cells: number | null; states: number; wall_s: number | null; converged: boolean | null; bytes: number; changes?: Change[];
+}
+export interface TableRow { key: string; unit: string; value: number | null; ref: number | null; diff: number | null; diff_unit: string; notes: string[] }
+export interface Tables { main: TableRow[]; losses: TableRow[]; total: TableRow; two_d: { missing?: string; computed_at?: string; checked?: boolean; source?: 'run' | 'card' } }
+export interface RunState { theta_deg: number; electrical_deg: number | null; current_A: Record<string, number>; fields: string[] }
+export interface RunDoc {
+  run_id: string; preset: string; solve_type: string; older?: boolean; created_utc?: string; finished_utc?: string; regions: Region[]; states: RunState[]; has_coil: boolean; warnings: string[];
+  mesh: { kind: string; cells: number | null; unknowns: number | null }; solver: { wall_s?: number | null; peak_gb?: number | null; converged?: boolean | null; formulation?: string; error_bound?: number | null; error_meaning?: string };
+  series: Record<string, number[]>; tables: Tables; inputs?: Record<string, unknown>; symmetry: { sector_deg: number; half_length: boolean };
+}
+export type Settings = Record<string, string | number | boolean>;
+export interface Estimate { cells: number; unknowns: number; states: number; seconds: number | null; memory_gb: number | null; basis: { from: string; cells: number; seconds: number; gb: number | null; threads: number | null } | null; memory_basis: string | null; daxis_s?: number }
+export interface Capabilities { name: string; solve_types: string[]; coil_models: string[]; element_orders: number[]; symmetries: string[]; unused: Record<string, string[]> }
+export interface Inputs {
+  die?: string; config?: string; duty?: string; current_A_rms?: number; gamma_deg?: number; rpm?: number; coil_temp_c?: number; magnet_temp_c?: number; daxis_deg?: number;
+  connection?: string; star_delta?: string; mode?: string; drive?: string; materials: Record<string, string>; stack_mm?: number;
+}
+export interface Plan {
+  inputs: Inputs; settings: Settings; preset: string; presets: Record<'quick' | 'final', Settings>; capabilities: Capabilities; limits: { cells: number; memory_gb: number; hours: number };
+  estimate: Estimate | null; problems: Problem[]; machine: { od_mm: number; gap_mm: number; gap_radius_mm: number; sector_deg: number; stack_mm: number }; runs: RunRow[]; two_d: { missing?: string; computed_at?: string };
+}
+export interface Progress { status: 'idle' | 'queued' | 'running' | 'done' | 'error' | 'cancelled' | 'unknown'; run_id: string; stage: string; fraction: number; text: string; elapsed_s: number; left_s?: number | null; error: string | null; die: string | null; config: string | null; memory_gb: number | null }
+
+// ── quantities ──
+export interface QuantityDef { id: string; group: 'B' | 'H' | 'other'; q: VolumeQuantity; unit: string; signed: boolean }
+const v3 = (f: 'B' | 'H', unit: string): QuantityDef[] => (['mag', 'x', 'y', 'z', 'r', 't'] as const).map((part) => ({ id: `${f}_${part}`, group: f, q: { field: f, part }, unit, signed: part !== 'mag' }));
+/** Every field of the format, in the order of the menu.  One a run does not hold stays in the menu and says that it was not calculated. */
+export const QUANTITIES: readonly QuantityDef[] = [
+  ...v3('B', 'T'), ...v3('H', 'A/m'),
+  { id: 'coil_J', group: 'other', q: { field: 'coil_J', part: 'value' }, unit: 'A/m²', signed: true },
+  { id: 'demag_margin', group: 'other', q: { field: 'demag_margin', part: 'value' }, unit: 'T', signed: true },
+  { id: 'demag_el', group: 'other', q: { field: 'demag_el', part: 'value' }, unit: 'A/m', signed: true },
+  { id: 'p_iron', group: 'other', q: { field: 'p_iron', part: 'value' }, unit: 'W/m³', signed: false },
+  { id: 'coil_p', group: 'other', q: { field: 'coil_p', part: 'value' }, unit: 'W/m³', signed: false },
+  { id: 'p_magnet', group: 'other', q: { field: 'p_magnet', part: 'value' }, unit: 'W/m³', signed: false },
+  { id: 'temp_c', group: 'other', q: { field: 'temp_c', part: 'value' }, unit: '°C', signed: false },
+];
+export const quantityOf = (id: string): QuantityDef => QUANTITIES.find((x) => x.id === id) ?? QUANTITIES[0];
+/** The fields to fetch for a picture: the one that is painted, and a vector field for arrows and lines. */
+export function fieldsNeeded(id: string, have: readonly string[], arrows: boolean, lines: boolean): string[] {
+  const q = quantityOf(id).q.field, out = have.includes(q) ? [q] : [];
+  if ((arrows || lines) && !['B', 'H'].includes(q) && have.includes('B')) out.push('B');
+  return out;
+}
+
+// ── parts ──
+export const KIND_ORDER = ['stator', 'coil', 'rotor', 'magnet', 'shaft', 'sleeve', 'housing', 'other'] as const;
+export function partGroups(regions: readonly Region[]): Array<{ kind: string; parts: Region[] }> {
+  return KIND_ORDER.map((kind) => ({ kind, parts: regions.filter((r) => (KIND_ORDER as readonly string[]).includes(r.kind) ? r.kind === kind : kind === 'other' && r.kind !== 'air') })).filter((g) => g.parts.length > 0);
+}
+
+// ── sections ──
+export type NewKind = 'x' | 'y' | 'z' | 'free' | 'cylinder' | 'sector' | 'box';
+export const NEW_KINDS: readonly NewKind[] = ['x', 'y', 'z', 'free', 'cylinder', 'sector', 'box'];
+export interface Reach { r: number; z0: number; z1: number }
+export const MAX_SECTIONS = 8;
+export function newSection(kind: NewKind, id: string, reach: Reach, gapR: number): SectionDef {
+  const b = { id, on: true, cut: false };
+  if (kind === 'free') return { ...b, kind, normal: [0.5, 0, 0.8660254], pos: 0 };
+  if (kind === 'cylinder') return { ...b, kind, pos: gapR, flat: true };
+  if (kind === 'sector') return { ...b, cut: true, kind, from: 270, to: 360 };
+  if (kind === 'box') return { ...b, cut: true, kind, min: [0, -reach.r, 0], max: [reach.r, 0, reach.z1] };
+  return { ...b, kind, pos: 0 };
+}
+export const freeId = (list: readonly SectionDef[]): string => { let n = 1; while (list.some((s) => s.id === `s${n}`)) n++; return `s${n}`; };
+export function startSections(reach: Reach, gapR: number): SectionDef[] {
+  return [newSection('sector', 's1', reach, gapR), { ...newSection('z', 's2', reach, gapR), on: false }, { ...newSection('free', 's3', reach, gapR), on: false }, newSection('cylinder', 's4', reach, gapR)];
+}
+/** What a section does, as one choice; the box and the sector only cut. */
+export type SectionMode = 'show' | 'cut' | 'cutBack' | 'flat';
+export const modesOf = (s: SectionDef): SectionMode[] => (s.kind === 'cylinder' ? ['flat', 'show', 'cut', 'cutBack'] : s.kind === 'sector' || s.kind === 'box' ? ['cut'] : ['show', 'cut', 'cutBack']);
+export function modeOf(s: SectionDef): SectionMode {
+  if (s.kind === 'sector' || s.kind === 'box') return 'cut';
+  if (s.cut) return s.flip ? 'cutBack' : 'cut';
+  return s.kind === 'cylinder' && s.flat ? 'flat' : 'show';
+}
+export function withMode(s: SectionDef, m: SectionMode): SectionDef {
+  if (s.kind === 'sector' || s.kind === 'box') return s;
+  const cut = m === 'cut' || m === 'cutBack', flip = m === 'cutBack';
+  return s.kind === 'cylinder' ? { ...s, cut, flip, flat: m === 'flat' } : { ...s, cut, flip };
+}
+const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+const vec = (v: unknown): v is [number, number, number] => Array.isArray(v) && v.length === 3 && v.every(num);
+/** A remembered list, or null when anything in it is not a section. */
+export function readSections(raw: unknown): SectionDef[] | null {
+  if (!Array.isArray(raw) || raw.length > MAX_SECTIONS) return null;
+  const ids = new Set<string>();
+  for (const s of raw as Array<Record<string, unknown>>) {
+    if (!s || typeof s !== 'object' || typeof s.id !== 'string' || ids.has(s.id) || typeof s.on !== 'boolean' || typeof s.cut !== 'boolean') return null;
+    ids.add(s.id);
+    const ok = s.kind === 'sector' ? num(s.from) && num(s.to) : s.kind === 'box' ? vec(s.min) && vec(s.max) : s.kind === 'free' ? vec(s.normal) && num(s.pos) : ['x', 'y', 'z', 'cylinder'].includes(String(s.kind)) && num(s.pos);
+    if (!ok) return null;
+  }
+  return raw as SectionDef[];
+}
+
+// ── numbers ──
+/** Three significant digits, no exponent between 0.001 and 10 000 000, no "-0". */
+export function fmt(v: number | null | undefined, digits = 3): string {
+  if (v === null || v === undefined || !Number.isFinite(v)) return '–';
+  if (v === 0) return '0';
+  const a = Math.abs(v); if (a >= 1e7 || a < 1e-3) return v.toExponential(digits - 1);
+  const s = v.toFixed(Math.max(0, digits - 1 - Math.floor(Math.log10(a)))); return Number(s) === 0 ? '0' : s;
+}
+export function fmtDiff(v: number | null, unit: string): string { return v === null || !Number.isFinite(v) ? '–' : `${v > 0 ? '+' : v < 0 ? '−' : ''}${fmt(Math.abs(v), Math.abs(v) < 1 ? 1 : 2)}${unit ? ` ${unit}` : ''}`; }
+export type Span = { unit: 's' | 'min' | 'h'; value: string };
+export function span(seconds: number): Span {
+  if (seconds < 90) return { unit: 's', value: String(Math.max(1, Math.round(seconds))) };
+  if (seconds < 5400) return { unit: 'min', value: String(Math.round(seconds / 60)) };
+  return { unit: 'h', value: (seconds / 3600).toFixed(1) };
+}
+export const thousands = (n: number): string => (n >= 1e6 ? `${(n / 1e6).toFixed(n >= 1e7 ? 0 : 1)} M` : n >= 1000 ? `${Math.round(n / 1000)} k` : String(n));
+
+// ── settings ──
+type Say = (key: string, o?: Record<string, unknown>) => string;
+/** A problem in the language of the page; the server's English text when this page does not know its code. */
+/** Fields with a label of their own in the settings, and values of the 2-D side; a problem of the run as a whole (memory, time) names neither. */
+const POINT = ['current_A_rms', 'gamma_deg', 'rpm', 'coil_temp_c', 'magnet_temp_c', 'connection', 'star_delta', 'mode'];
+const SETTINGS = ['solve_type', 'n_angles', 'coil_model', 'symmetry', 'element_order', 'h_gap_mm', 'h_solid_mm', 'h_end_mm', 'h_stack_mm', 'h_winding_mm', 'layers_stack', 'layers_end', 'layers_air', 'air_radial', 'air_axial', 'tol', 'max_iter'];
+export function problemText(t: Say, p: Problem): string {
+  if (!p.code) return p.text;
+  const a = p.args ?? {}, k = p.field === 'tol' ? 100 : 1;   // the page shows the tolerance in percent
+  const args = Object.fromEntries(Object.entries(a).map(([n, v]) => [n, typeof v === 'number' ? Number((v * k).toPrecision(6)) : v]));
+  const group = SETTINGS.includes(p.field) ? 'set' : POINT.includes(p.field) ? 'change' : null, name = group ? t(`${group}.${p.field}`) : p.field;
+  return t(`problem.${p.code}`, { ...args, name, part: a.part ? t(`matPart.${a.part}`) : '', defaultValue: p.text });
+}
+/** The text of a field as a number (a decimal comma is a decimal point); text that is no number goes to the server as it is and comes back as a named problem. */
+export function typed(text: string): number | string { const s = text.trim().replace(',', '.'); return s !== '' && Number.isFinite(Number(s)) ? Number(s) : text; }
+/** What a solver says about its progress: a count ("5 / 24") stands beside the stage; its own sentence is English and stays under the pointer. */
+export function countOf(text: string): string { return /^[\d\s/.,%]+$/.test(text) ? ` ${text.trim()}` : ''; }
+/** Why a field cannot be changed: the question asked needs no such value, or this version of the solver does not read it. */
+export function idle(field: string, solveType: string, caps: Capabilities): 'question' | 'solver' | null {
+  if (field === 'n_angles' && (solveType === 'no_load' || solveType === 'static')) return 'question';
+  if (field === 'coil_model' && solveType === 'no_load') return 'question';
+  return (caps.unused[solveType] ?? []).includes(field) ? 'solver' : null;
+}
+/** Settings that only one kind of solver has (it counts layers, or it grades the slabs itself): a solver that never reads them does not show them at all. */
+const OWN_OF_A_SOLVER = ['element_order', 'layers_stack', 'layers_end', 'layers_air', 'h_stack_mm', 'h_winding_mm'];
+export function shown(field: string, caps: Capabilities): boolean {
+  return !OWN_OF_A_SOLVER.includes(field) || !caps.solve_types.length || !caps.solve_types.every((s) => (caps.unused[s] ?? []).includes(field));
+}
+/** The run to show: the one asked for, else the newest that still stands, else the newest. */
+export function pickRun(runs: readonly RunRow[], wanted: string | null): string | null {
+  if (wanted && runs.some((r) => r.run_id === wanted)) return wanted;
+  return (runs.find((r) => !r.older && !(r.changes?.length)) ?? runs[0])?.run_id ?? null;
+}
+/** Points of the chart: only series with one value per rotor angle. */
+export function periodRows(doc: Pick<RunDoc, 'states' | 'series'>, name: string): Array<{ angle: number; value: number }> {
+  const s = doc.series[name], n = doc.states.length; if (!s || n < 2 || s.length !== n) return [];
+  return doc.states.map((x, i) => ({ angle: x.electrical_deg ?? x.theta_deg, value: s[i] })).sort((a, b) => a.angle - b.angle);
+}
+/** Day and time in the language of the page; `day` = the day with its year. */
+export function when(iso: string | null | undefined, lang: string, day = false): string {
+  const d = iso ? new Date(iso) : null; if (!d || Number.isNaN(d.getTime())) return '–';
+  return d.toLocaleString(lang, day ? { day: 'numeric', month: 'short', year: 'numeric' } : { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+}
+/** Fields and menus of the page in one height. */
+export const smallInput = { '& .MuiInputBase-input': { fontSize: 13, py: 0.5, px: 1 }, '& .MuiSelect-select': { py: 0.5 } } as const;

@@ -6,19 +6,28 @@ export interface ActiveMeshPart {
   key: string;
   family: string;
   colour: string;
-  vertices: number[] | number[][];
+  vertices: number[] | number[][] | Float32Array;
   faces?: number[][];
+  /** one normal per vertex, flat, for a part given without `faces` (three vertices per triangle): smooth over a curved face, sharp at its edges */
+  normals?: Float32Array;
   opacity?: number;
   /** one RGB triple (0..1) per vertex, flat: a field painted on the surface; overrides `colour` where given (a solved field, a domain map) */
-  vertexColours?: number[];
+  vertexColours?: number[] | Float32Array;
+  /** the number of the CAD face each vertex belongs to (a part without `faces`): a click in the view reports `<key>/<number>` instead of the part, and the
+   *  faces named so in `highlightNames` are painted while nothing is dimmed and nothing is built again */
+  faceOf?: Float32Array;
+  /** how far the exploded view moves the part (default 0.35; 0 = it stays) */
+  explode?: number;
   /** unlit: the colours are shown exactly as given (a field or a mesh map, never shaded by the light) */
   flat?: boolean;
   /** draw every triangle edge as a thin line over the part; shown with the Edges control, hidden with it (default: thin black lines, 25 % opaque) */
   wire?: boolean | { colour: string; opacity: number };
   /** extra line segments (x,y,z triples, two points per segment) drawn over the part in `colour`; shown and hidden with the Edges control, as `wire` */
-  outline?: { positions: number[]; colour: string };
+  outline?: { positions: number[] | Float32Array; colour: string };
   /** a value 0..1 per vertex, banded PER PIXEL by the field maps' shader (a band edge is a true iso-level of the interpolated field); overrides `colour` and `vertexColours` */
-  band?: { values: number[]; bands: number; iso: number };
+  band?: { values: number[] | Float32Array; bands: number; iso: number; /** the section plane cuts this part too */ cut?: boolean };
+  /** with `band`: the largest movement of every vertex (x,y,z).  The view swings the part between + and - this movement while it is on screen (a natural mode) */
+  motion?: Float32Array;
   /** lit parts only: how much of the part's own colour it gives off (0..1), so a dark part still reads in a scene with no environment light */
   emissive?: number;
   /** the part drawn once more for each entry, all sharing ONE geometry: a rigid copy turned about z (radians) and optionally mirrored through z = 0,
@@ -32,7 +41,7 @@ export interface ActiveMeshPart {
 export interface ActiveScene { root: Object3D; groups: PartGroup[]; box: Box; key: string }
 
 function geometryOf(part: ActiveMeshPart, banded = false): BufferGeometry {
-  const vertices = Array.isArray(part.vertices[0]) ? (part.vertices as number[][]).flat() : part.vertices as number[];
+  const vertices = Array.isArray(part.vertices[0]) ? (part.vertices as number[][]).flat() : part.vertices as number[] | Float32Array;
   const geometry = new BufferGeometry();
   geometry.setAttribute('position', new Float32BufferAttribute(vertices, 3));
   if (part.vertexColours?.length === vertices.length && !banded) geometry.setAttribute('color', new Float32BufferAttribute(part.vertexColours, 3));
@@ -41,8 +50,27 @@ function geometryOf(part: ActiveMeshPart, banded = false): BufferGeometry {
     geometry.setIndex(part.faces.flatMap((face) => [face[0], face[1], face[2]]));
     const flat = geometry.toNonIndexed(); geometry.dispose(); flat.computeVertexNormals(); return flat;
   }
-  geometry.computeVertexNormals(); return geometry;
+  if (part.faceOf?.length === vertices.length / 3) geometry.setAttribute('aFace', new Float32BufferAttribute(part.faceOf, 1));
+  if (banded && part.motion?.length === vertices.length) geometry.setAttribute('aMove', new Float32BufferAttribute(part.motion, 3));
+  if (part.normals?.length === vertices.length) geometry.setAttribute('normal', new Float32BufferAttribute(part.normals, 3));
+  else geometry.computeVertexNormals();
+  return geometry;
 }
+/** The field maps' shader for a part that swings and is cut by the section plane; the colours are the shared BAND_FRAG. */
+const MOVE_VERT = `
+  #include <clipping_planes_pars_vertex>
+  attribute float aVal;
+  attribute vec3 aMove;
+  uniform float uPhase;
+  varying float vVal;
+  void main() {
+    vVal = aVal;
+    vec4 mvPosition = modelViewMatrix * vec4(position + aMove * uPhase, 1.0);
+    gl_Position = projectionMatrix * mvPosition;
+    #include <clipping_planes_vertex>
+  }
+`;
+const CUT_FRAG = `#include <clipping_planes_pars_fragment>\n${BAND_FRAG.replace('void main() {', 'void main() {\n    #include <clipping_planes_fragment>')}`;
 /** Every triangle edge once per triangle side, as line-segment positions (a, b, b, c, c, a). */
 function wireOf(geometry: BufferGeometry): Float32Array {
   const pos = geometry.getAttribute('position');
@@ -74,6 +102,10 @@ function radialDirection(key: string, center: Vector3): Vec3 {
 function materialOf(part: ActiveMeshPart, geometry: BufferGeometry, colour: string) {
   const opacity = part.opacity ?? 1;
   const transparent = opacity < 1;
+  if (part.band && geometry.getAttribute('aVal') && (part.band.cut || geometry.getAttribute('aMove'))) {
+    return new ShaderMaterial({ vertexShader: MOVE_VERT, fragmentShader: CUT_FRAG, side: DoubleSide, transparent, opacity, depthWrite: !transparent, clipping: true,
+      uniforms: { uBands: { value: part.band.bands }, uIso: { value: part.band.iso }, uPhase: { value: 0 } } });
+  }
   if (part.band && geometry.getAttribute('aVal')) {
     return new ShaderMaterial({ vertexShader: BAND_VERT, fragmentShader: BAND_FRAG, side: DoubleSide, transparent, opacity, depthWrite: !transparent,
       uniforms: { uBands: { value: part.band.bands }, uIso: { value: part.band.iso } } });
@@ -120,13 +152,13 @@ export function buildActiveScene(parts: readonly ActiveMeshPart[], key: string):
         const mesh = new Mesh(geometry, materialOf(part, geometry, copy.colour ?? part.colour));
         mesh.name = part.key; holder.add(mesh);
         // the part's own lines: the viewer's automatic feature outlines are skipped for it (they would double these) and the Edges control shows / hides them
-        if (part.wire || part.outline) mesh.userData.ownEdges = true;
+        if (part.wire || part.outline || part.motion) mesh.userData.ownEdges = true;
         if (wire) holder.add(edgeLines(wire, wireStyle.colour, wireStyle.opacity, `${part.key}:wire`));
         if (outline) holder.add(edgeLines(outline, part.outline!.colour, 1, `${part.key}:outline`));
       });
     }
     const box = new Box3().setFromObject(node);
-    groups.push({ name, family: part.family, explode: 0.35, explodeDirection: radialDirection(part.key, box.getCenter(new Vector3())), children: [part.key], colour: part.colour });
+    groups.push({ name, family: part.family, explode: part.explode ?? 0.35, explodeDirection: radialDirection(part.key, box.getCenter(new Vector3())), children: [part.key], colour: part.colour });
   }
   const box = new Box3().setFromObject(root);
   if (box.isEmpty()) return null;

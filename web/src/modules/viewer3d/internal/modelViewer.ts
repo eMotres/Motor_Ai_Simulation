@@ -8,7 +8,7 @@ import {
   AmbientLight, Box3, BufferGeometry, Color, DataTexture, DirectionalLight, DoubleSide, Float32BufferAttribute, Group,
   EdgesGeometry, HemisphereLight, Line, LineBasicMaterial, LineSegments, LinearMipmapLinearFilter, LinearFilter, Material, Mesh, MeshBasicMaterial,
   MeshStandardMaterial, Object3D, PerspectiveCamera, OrthographicCamera, Plane, Raycaster, RepeatWrapping, RGBAFormat, Scene, SphereGeometry,
-  UnsignedByteType, Vector2, Vector3, WebGLRenderer,
+  UnsignedByteType, Vector2, Vector3, WebGLRenderer, type ShaderMaterial,
 } from 'three';
 import { makeGltfLoader } from './gltfLoader';
 import {
@@ -40,6 +40,8 @@ export interface ViewerState {
 
 /** Faces meeting at more than this angle draw an outline; tessellated cylinders (a few degrees per facet) stay smooth. */
 const EDGE_ANGLE_DEG = 25;
+const PICKED: Vec3 = [0.02, 0.22, 0.95];               // a CAD face named in the highlight (linear RGB)
+const SWING_S = 1.6;                                   // one full swing of a part with a movement, seconds
 const EDGE_SLICE_MS = 12;                              // outline work per slice; the rest waits for the next tick
 
 export interface CameraPose {
@@ -71,6 +73,7 @@ export class ModelViewer {
   private loadToken = 0;
   private threadMap: DataTexture | null = null;       // ONE shared normal map for every thread of the model
   private threadMeshes: Array<{ mesh: Mesh; info: ThreadInfo }> = [];
+  private swinging: ShaderMaterial[] = [];            // parts drawn with a movement (ActiveMeshPart.motion): the view moves them while they are shown
   private hints = false;
   private hoverText = '';
   private measurementSceneSignature = '';
@@ -159,6 +162,7 @@ export class ModelViewer {
     this.applyThreads(ownedRoot);
     ownedRoot.traverse((o) => {
       const m = o as Mesh;
+      if (m.isMesh && m.geometry.getAttribute('aMove')) this.swinging.push(m.material as ShaderMaterial);
       if (m.isMesh) for (const mt of Array.isArray(m.material) ? m.material : [m.material]) {
         (mt as Material).side = DoubleSide;
         (mt as Material).clippingPlanes = [this.plane];
@@ -207,6 +211,7 @@ export class ModelViewer {
     this.root = null;
     this.groups = [];
     this.threadMeshes = [];
+    this.swinging = [];
     this.clearMarks();
   }
 
@@ -386,6 +391,7 @@ export class ModelViewer {
   private applyHighlight(names: ReadonlySet<string> | undefined): void {
     const on = !!names && names.size > 0;
     for (const g of this.groups) {
+      if (this.paintFaces(g.node, g.part.name, names)) continue;
       const groupHit = on && names!.has(g.part.name);
       g.node.traverse((o) => {
         const m = o as Mesh;
@@ -413,6 +419,27 @@ export class ModelViewer {
         }
       });
     }
+  }
+
+  /** A part that knows its CAD faces (ActiveMeshPart.faceOf): the named faces are painted, the rest stays as it is.  false = an ordinary part. */
+  private paintFaces(node: Object3D, name: string, names: ReadonlySet<string> | undefined): boolean {
+    let found = false;
+    node.traverse((o) => {
+      const m = o as Mesh;
+      const face = m.isMesh ? m.geometry.getAttribute('aFace') : undefined;
+      const colour = face && m.geometry.getAttribute('color');
+      if (!face || !colour) return;
+      found = true;
+      const lit = new Set<number>();
+      for (const n of names ?? []) if (n.startsWith(name + '/')) lit.add(Number(n.slice(name.length + 1)));
+      const keep = m.geometry.getAttribute('aColour') ?? m.geometry.setAttribute('aColour', colour.clone()).getAttribute('aColour');
+      for (let i = 0; i < face.count; i += 1) {
+        if (lit.has(face.getX(i))) colour.setXYZ(i, PICKED[0], PICKED[1], PICKED[2]);
+        else colour.setXYZ(i, keep.getX(i), keep.getY(i), keep.getZ(i));
+      }
+      colour.needsUpdate = true;
+    });
+    return found;
   }
 
   sectionRange(axis: Axis): { min: number; max: number } { return sectionRange(this.box, axis); }
@@ -525,7 +552,8 @@ export class ModelViewer {
     if (!this.measuring) {
       let node: Object3D | null = hits[0].object;
       while (node && !this.groups.some((g) => g.node === node)) node = node.parent;
-      this.onSelect(node?.name ?? null);
+      const face = (hits[0].object as Mesh).geometry?.getAttribute('aFace');
+      this.onSelect(node ? face && hits[0].face ? `${node.name}/${face.getX(hits[0].face.a)}` : node.name : null);
       return;
     }
     if (this.picks.length >= 2) this.clearMarks();
@@ -586,6 +614,11 @@ export class ModelViewer {
   private loop = (): void => {
     if (this.disposed) return;
     this.frame = requestAnimationFrame(this.loop);
+    if (this.swinging.length) {
+      const phase = Math.sin(performance.now() / 1000 / SWING_S * 2 * Math.PI);
+      for (const m of this.swinging) m.uniforms.uPhase.value = phase;
+      this.dirty = true;
+    }
     if (!this.dirty) return;
     this.dirty = false;
     this.renderer.render(this.scene, this.camera);

@@ -13,7 +13,8 @@ Simulation:
 - **Runs of this motor**: "outdated" means that the 2-D side has changed since.
 
 The picture:
-- The first menu picks the field. One that the run does not hold is grey.
+- The first menu picks the field, the same maps as in 2-D: flux density |B|, current density J, eddy currents, loss density, demagnetisation (per cent of Br left). One that the run does not hold is grey. The flux lines of 2-D are the switch **Lines**.
+- Demagnetisation is that of the rotor position of the run, not the worst of a whole period.
 - **Surfaces**, **Sections**, **Air**, **Arrows**, **Lines** switch what is drawn; the value under the pointer is shown beside it.
 - **Sections**: planes X, Y, Z, a free plane with a handle, a cylinder, a cut sector, a cut box; several at once. "Unrolled" draws the cylinder as a map from 0° to 360°.
 - The scale is automatic, logarithmic or fixed. **Picture** saves the view.

@@ -20,6 +20,14 @@ test('only what changed is computed again', () => {
   p.dropFields(); const bare = p.picture({ ...ASK, sections: [Z] });
   assert.ok(bare.pieces.body.val.every((v) => v === Math.fround(NO_VALUE)), 'values of the old rotor angle stay'); assert.equal(bare.range, null);
 });
+test('the losses of the mesh and of the strips are one picture on one scale', () => {
+  const one = (v) => pack({ comps: 1, location: 'cell' }, { data: { data: new Float32Array(M.cells).fill(v), shape: [M.cells] } });
+  const p = new PictureMaker(), ask = { ...ASK, quantity: { field: 'loss', part: 'value', coil: 'coil_p' } }; p.load(M.buffer(), M.buffer());
+  p.field('loss', one(2)); const iron = p.picture(ask); assert.deepEqual([iron.range.min, iron.range.max], [2, 2]); assert.ok(iron.pieces.coil.val.every((v) => v === Math.fround(NO_VALUE)));
+  p.field('coil_p', one(50)); const both = p.picture(ask);
+  assert.deepEqual([both.range.min, both.range.max], [2, 50]); assert.ok(both.pieces.body.val.every((v) => Math.abs(v - 2) < 1e-4) && both.pieces.coil.val.every((v) => Math.abs(v - 50) < 1e-3));
+  const q = new PictureMaker(); q.load(M.buffer(), M.buffer()); q.field('coil_p', one(50)); assert.equal(q.picture(ask).range.max, 50, 'copper alone');
+});
 test('an unrolled cylinder is a map and not a ring in the machine; its values are those of the field', () => {
   const a = make().picture({ ...ASK, quantity: { field: 'B', part: 'r' }, sections: [CYL] }), m = a.maps.c;
   assert.deepEqual(a.mapSlots, ['c']); assert.ok(!a.slots.some((s) => s.startsWith('face:c')));

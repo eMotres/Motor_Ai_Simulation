@@ -265,31 +265,12 @@
     "label": "{name} on the cylinder r = {r} mm",
     "height": "{mm} mm along the shaft"
   },
-  "quantityGroup": {
-    "B": "Flux density",
-    "H": "Field strength",
-    "other": "Copper, magnets, losses"
-  },
   "quantity": {
-    "B_mag": "|B|",
-    "B_x": "Bx",
-    "B_y": "By",
-    "B_z": "Bz, along the shaft",
-    "B_r": "Br, radial",
-    "B_t": "Bt, tangential",
-    "H_mag": "|H|",
-    "H_x": "Hx",
-    "H_y": "Hy",
-    "H_z": "Hz, along the shaft",
-    "H_r": "Hr, radial",
-    "H_t": "Ht, tangential",
-    "coil_J": "J in the copper",
-    "demag_margin": "Magnet margin to the knee",
-    "demag_el": "H along the magnetisation",
-    "p_iron": "Iron loss density",
-    "coil_p": "Copper loss density",
-    "p_magnet": "Magnet eddy loss density",
-    "temp_c": "Temperature"
+    "Bmag": "Flux density |B|",
+    "J": "Current density J",
+    "Jeddy": "Eddy currents J⟳",
+    "Loss": "Loss density",
+    "Demag": "Demagnetisation, % of Br left"
   },
   "part": {
     "stator": "Stator",

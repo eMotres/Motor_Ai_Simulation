@@ -6,7 +6,7 @@ Use **Projects** to create and follow a motor project. Choose **New project**, t
 
 Use **Wizard** to move through specification steps or **Table** to review values together. The supported project roles are **Customer**, **Engineer**, and **Project owner**. Only the project owner and global admins can edit the specification. Customers and project engineers can read it, try values in **Configure**, and write recommendations in **Messages**.
 
-The owner can also ask in this chat: "cruise is 40 Nm at 2500 rpm". The card shows was and will be, and which recalculation follows; **Save** writes it, **Submit specification** stays yours.
+The owner can also ask in this chat: "cruise is 40 Nm at 2500 rpm". The card shows was and will be, and which recalculation follows; **Save** writes it, **Submit specification** stays yours. The sheet of a controller, propeller or equipment project works likewise, once open.
 
 Project owners, project engineers, and MOTRES staff can use **Invite member** to add a **Customer**, **Engineer**, or **Project owner**. Use the role control to choose the project role.
 

@@ -230,7 +230,7 @@ export default function OperationCard({ first, lang, onTab }: { first: Operation
   const effect = (s: OperationSpec) => (
     <Box data-testid="operation-spec" sx={{ mt: 0.75, display: 'flex', flexDirection: 'column', gap: 0.4 }}>
       {s.checks.map((c, i) => <Typography key={i} data-testid="operation-spec-check" sx={warn}>{t(`operation.spec.check.${c.code}`, { of: two(c.of), field: two(c.field) })}</Typography>)}
-      <Typography data-testid="operation-spec-recalculation" sx={text}>{s.recalculation.needed ? t('operation.spec.recalculation', { what: two(s.recalculation.text) }) : t('operation.spec.noRecalculation')}</Typography>
+      {s.recalculation && <Typography data-testid="operation-spec-recalculation" sx={text}>{s.recalculation.needed ? t('operation.spec.recalculation', { what: two(s.recalculation.text) }) : t('operation.spec.noRecalculation')}</Typography>}
       {s.submitted !== null && <Typography data-testid="operation-spec-submitted" sx={text}>{t('operation.spec.submitted', { version: s.submitted })}</Typography>}
     </Box>
   );

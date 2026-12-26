@@ -50,8 +50,8 @@ export type AssistantMade = { order_id: string; number: string } | { part_id: st
   | { tab: OwnTab; project_id?: string; die?: string; config?: string; item?: string; locale?: string };
 /** The tab a card of fields belongs to: of a production, or of a project ('' = the project itself); the stock is one for all productions. */
 export type OperationTab = 'timeline' | 'checklist' | 'bom' | 'documents' | 'motors' | 'orders' | 'stock' | 'discussion' | 'tests' | 'specification' | '';
-/** What changed answers of a specification bring with them: the recalculation they ask for, the version that is submitted already, answers that contradict each other. */
-export interface OperationSpec { recalculation: { needed: boolean; text: TwoNames }; submitted: number | null; checks: Array<{ code: string; of: TwoNames; field: TwoNames }> }
+/** What changed answers of a specification bring with them: the recalculation they ask for (null = the sheet of a project without a motor asks for none), the version that is submitted already, answers that contradict each other. */
+export interface OperationSpec { recalculation: { needed: boolean; text: TwoNames } | null; submitted: number | null; checks: Array<{ code: string; of: TwoNames; field: TwoNames }> }
 export type OwnTab = 'list' | 'new_project' | 'directory' | 'tickets' | 'mine';
 /** A position of a goods receipt: ordered, received before, coming in now. */
 export interface OperationCame { part_id: string; name: TwoNames; qty: number; came: number; now: number }

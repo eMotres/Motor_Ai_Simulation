@@ -153,7 +153,16 @@
       "spec_price": "价格不属于规格",
       "spec_no_unknown": "“暂不清楚”只能用于整个问题",
       "spec_added": "此答案不能追加内容，请说出完整数值",
-      "spec_limit": "超出此答案允许的数值"
+      "spec_limit": "超出此答案允许的数值",
+      "sheet_ends": "请说明最小值和最大值",
+      "sheet_results": "工程师已在此填写结果，因此保留",
+      "sheet_unit": "请连同单位一起说明此数值",
+      "sheet_hidden": "需先回答表格中的另一个问题",
+      "sheet_table": "这是表格：请说明是哪一行",
+      "sheet_no_unknown": "此表格没有“暂不清楚”，请留空",
+      "sheet_build": "表格中没有此配置",
+      "sheet_row": "表格中没有这一行",
+      "sheet_full": "表格已满"
     },
     "message": {
       "messages": "项目消息",
@@ -416,11 +425,15 @@
       "no_revision": "此生产项目没有版本 {value}。",
       "no_unit": "{field} {value} 是什么单位？请连同单位一起写出。",
       "spec_right": "只有项目所有者和管理员可以修改规格。您可以在“消息”中写建议，我可以为您准备文本。",
-      "spec_sheet": "此项目没有电机规格，而是使用自己的表格，请在“规格”标签页中填写。",
+      "spec_sheet": "此项目没有电机规格，而是使用自己的表格。请打开该项目，再说一遍。",
       "spec_too_much": "内容太多，一张卡片放不下。请分几次说明。",
       "spec_old_form": "此规格采用旧格式。请先打开“规格”标签页，按提示转换为当前格式。",
       "spec_broken": "此规格中有一个答案无法读取。请先在“规格”标签页中更正。",
       "spec_nothing_fits": "这些值都不能填写：",
+      "sheet_open": "请先打开该项目。每类项目的表格都有各自的问题。",
+      "sheet_motor": "这是电机项目，数值应填入电机规格；请再说一遍，我会在那里填写。",
+      "sheet_order": "{names}：最小值会大于最大值。请同时说明两个数值。",
+      "row_several": "有多行与“{value}”相符：{words}。请写出其中一行的准确名称。",
       "point_several": "有多个工作点与“{value}”相符：{words}。请写出其中一个的准确名称。",
       "point_power": "{value}：只有功率还不够。请同时说明转速，由两者得出转矩。",
       "point_incomplete": "还没有工作点“{value}”。新建工作点还需要：{names}。规格中的工作点：{words}",
@@ -559,7 +572,15 @@
         "order": "{of}，{field}：较小的值会高于较大的值。",
         "speed": "{field}：有一个工作点的转速更高。",
         "cooling": "{of}，{field}：与负载不匹配。",
-        "size": "{of}：有一个可接受的尺寸大于最大值。"
+        "size": "{of}：有一个可接受的尺寸大于最大值。",
+        "no_load": "{of}，{field}：还需要推力或轴功率。",
+        "two_airs": "{of}，{field}：同时给出了海拔和密度，以密度为准。",
+        "no_airspeed": "{of}，{field}：还需要空速（悬停为 0）。",
+        "tip_speed": "{of}，{field}：叶尖速度过高。",
+        "fluid": "{field}：水不适用于此用途。",
+        "number_twice": "{of}，{field}：此编号使用了两次。",
+        "unverified": "{of}，{field}：没有说明如何验证此必须项。",
+        "unknown_rows": "{of}，{field}：引用了不存在的行。"
       }
     },
     "fields": {

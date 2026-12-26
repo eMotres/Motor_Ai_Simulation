@@ -187,14 +187,17 @@ test('every reason and code the server can send has its words', () => {
 });
 
 test('fields of a production and of a project: every refusal, choice and left-out row has its words', () => {
-  const server = python('assistant_fields.py') + python('../development/assistant_projects.py') + python('../development/assistant_routes.py') + python('assistant_open.py') + python('../development/assistant_spec.py');
+  const server = python('assistant_fields.py') + python('../development/assistant_projects.py') + python('../development/assistant_routes.py') + python('assistant_open.py') + python('../development/assistant_spec.py') + python('../development/assistant_sheets.py');
   const said = (re) => [...new Set([...server.matchAll(re)].map((m) => m[1]))];
-  const refused = said(/Refused\("(\w+)"/g), choose = said(/Choose\("(\w+)"/g), left = [...said(/"reason": "(\w+)"/g), ...said(/"(spec_\w+)"/g)], codes = said(/"(\w+)": \(4\d\d, "/g);
+  const refused = said(/Refused\("(\w+)"/g), choose = said(/Choose\("(\w+)"/g), left = [...said(/"reason": "(\w+)"/g), ...said(/"(spec_\w+)"/g), ...said(/"(sheet_\w+)"/g)], codes = said(/"(\w+)": \(4\d\d, "/g);
   assert.ok(refused.length > 25 && choose.length > 8 && left.length > 2, `${refused.length} ${choose.length} ${left.length}`);
   for (const r of refused) assert.ok(en.operation.refused[r], `refused.${r}`);
   for (const r of choose) assert.ok(en.operation.choose[r], `choose.${r}`);
   for (const r of left) assert.ok(en.operation.left[r] ?? en.operation.refused[r], `left.${r}`);
   for (const c of codes) assert.ok(en.operation.error[c], `error.${c}`);
   for (const c of [...python('../development/assistant_spec.py').matchAll(/\("(\w+)", models\.\w+_errors/g)].map((m) => m[1])) assert.ok(en.operation.spec.check[c], `spec.check.${c}`);
+  const warned = [...python('../development/typed_spec.py').matchAll(/"level": "warning", "code": "(\w+)"/g)].map((m) => m[1]);
+  assert.ok(warned.length > 7);
+  for (const c of warned) assert.ok(en.operation.spec.check[c], `spec.check.${c}`);
 });
 

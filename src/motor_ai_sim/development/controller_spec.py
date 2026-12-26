@@ -9,7 +9,8 @@ measured later).  An answer stored with the earlier one-value-one-status shape i
 Stored beside the project as ``controller_spec.json`` (``{schema_version, revision, updated_at, updated_by, fields}``); every
 save appends what changed to ``controller_spec_history.jsonl``.  The same edit rule as the motor specification: the project
 owner and global admins change it (``access.require_spec_editor``).  A motor project never has these files.  Internal only:
-no order flow, no prices, no MCP tool and no specification assistant read it."""
+no order flow, no prices, no MCP tool; the help assistant prepares changes of the requirements for the people of that rule
+(``assistant_sheets``)."""
 from __future__ import annotations
 
 import copy

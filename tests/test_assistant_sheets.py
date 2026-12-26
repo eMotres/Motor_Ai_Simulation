@@ -296,3 +296,18 @@ def test_the_questions_of_each_kind():
         assert words in prompt and "that is specification.sheet" in prompt and "{sheet" not in prompt and "ITS sheet" in prompt
         for name, given in ((f["name"], f["input"]) for f in ops.parse("x\n" + "\n".join(line for line in SH._EXAMPLES[kind].replace("]];", "]]\n").splitlines() if "[[" in line))[1]):
             assert name == OP and given
+
+
+def test_a_value_without_a_place_in_the_open_sheet():
+    """Nothing is called noted that is not written; the reader is told who may write, the writer that the sheet has no field."""
+    common = dict(production_open=False, may_order=False, may_read_orders=False, project_open=True)
+    for kind in SH.KINDS:
+        words = SH.words(kind)
+        writer, reader = (ops.prompt(**common, may_fill=may, sheet=(kind, words)) for may in ([OP], ["message.prepare"]))
+        for prompt in (writer, reader):
+            assert ops._SHEET_FOREIGN[kind] in prompt and 'never say \\"noted\\"'.replace("\\", "") in prompt.replace("Never", "never")
+            assert not [x for x in ("{foreign}", "{no_place}", "{said}", "{what}") if x in prompt], kind
+        assert ("has no field for it, so nothing is written" in writer) == (kind != "other") and ("a new row of the requirements" in writer) == (kind == "other")
+        assert "only the owner of the project and administrators can change the specification" in reader and "nothing is written" not in reader
+    motor = ops.prompt(**common, may_fill=["message.prepare"])
+    assert ops._FOREIGN in motor and "{foreign}" not in motor

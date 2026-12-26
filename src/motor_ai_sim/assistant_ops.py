@@ -611,22 +611,43 @@ _ANSWERS_HERE = ("- The person HAS a project open now. You do not see it, the ap
 
 _SHEET_OF = {"other": "equipment"}
 _SHEET_SAID = {
-    "controller": "\"continuous current 40 A\", \"the PWM is 60 kHz\", \"PWM 60 kHz\", \"peak 90 A for 10 seconds\", \"sensorless FOC\", \"12S: the bus from 36 to 50 V\", \"we need regeneration\" (a mode of the controller, not of the motor), \"add a test: double pulse, overshoot below 70 V\", \"remove the value of the mass\"",
+    "controller": "\"continuous current 40 A\", \"the PWM is 60 kHz\", \"PWM 60 kHz\", \"peak 90 A for 10 seconds\", \"sensorless FOC\", \"12S: the bus from 36 to 50 V\", \"we need regeneration\", \"add a test: double pulse, overshoot below 70 V\", \"remove the value of the mass\"",
     "propeller": "\"not larger than 22 inches\", \"three blades\", \"hover: 45 N at 3200 rpm\", \"it turns counter-clockwise\", \"not louder than 70 dBA\", \"remove the value of the mass\"",
     "other": "\"the title is Propeller stand\", \"add a requirement: sampling rate 1000 Hz\", \"change R12 to 600 N\", \"R3 is verified by a test\", \"add a question: which sensor do we take?\", \"question 1 is answered: a load cell\"",
 }
+# values that have no place in the sheet of such a project
+_SHEET_FOREIGN = {
+    "controller": "\"the propeller not larger than 22 inches\", \"not larger than 22 inches\", \"three blades\", \"torque 40 Nm\"",
+    "propeller": "\"PWM 60 kHz\", \"continuous current 40 A\", \"the battery is 14S\"",
+    "other": "\"three blades\", \"continuous current 40 A\", \"PWM 60 kHz\"",
+}
+_SHEET_MORE = {
+    "controller": "Regeneration, energy recovery and regenerative braking are a mode of THIS controller, never an operating point of a motor or a setting of the Electromagnetic page: set=\"modes+=regen\" at once, ask nothing. ",
+    "propeller": "The computed PWM frequencies, transistors and currents of these instructions are for motors in Configure: with this project open do not answer from them. ",
+}
+_NO_PLACE = {"other": "A value that has no field of its own ({foreign}) is a new row of the requirements: write the marker for it at once as well. "}
+_NO_PLACE_ELSE = ("A value that this sheet has no field for ({foreign}) is still meant for this project, not for Configure. It always gets this answer, in the language of the person and in at most two sentences: "
+                  "the specification of this {what} has no field for it, so nothing is written; it belongs into the specification of the project of the part it is about. Write no marker with it, ask nothing, convert no units, and never say \"noted\", \"understood\" or that it is taken into account. A price, a cost limit or a budget is no such value and has no place in any specification or page: the rules about prices hold, and no page is opened for it. ")
 _SHEET_HERE = ("- The person HAS a project open now. You do not see it, the application does, so never answer that none is open and never ask which one. So a requirement said on its own ({said}) is an answer for ITS sheet: write the marker specification.sheet at once, start no new project and no proposal, and ask nothing first. "
                "It is about the {what} of this project: do not explain the term, do not ask which motor it is for, and do not compare it with Configure or the motors of the catalog. "
+               "{no_place}"
+               "Beside the marker say only that the application's answer is below: nothing is written before the person confirms it, so never say \"noted\", \"recorded\" or \"added\". "
                "A test that has to be passed, with its limit, is a row of the sheet; test.add is only for values already measured on a motor. "
                "A delivery date of the project and how many are wanted (\"500 a year\") are entered on the page (page.open, page=project_specification).")
 
 # the open project is one whose specification this person only reads
 _SAID = "\"maximum speed 6000\", \"cruise 40 Nm at 2500 rpm\", \"the battery is 14S\", \"change the peak torque to 95 Nm\", \"not larger than 120 mm\", \"remove the answer about the mass\""
+_FOREIGN = "\"three blades\", \"PWM 60 kHz\""
 _READS_HERE = ("- The person HAS a project open now, for a {what}. You do not see it, the application does, so never answer that none is open, and never ask which project, which {what} or what the value is meant for. "
-               "This person may NOT change its specification. A value, a requirement or a change of one said on its own ({said}) is meant for that specification, not for Configure, and always gets this answer, in the language of the person and in at most two sentences: "
+               "This person may NOT change its specification. A value, a requirement or a change of one said on its own ({said}), also one that a {what} does not have ({foreign}), is meant for that specification, not for Configure, and always gets this answer, in the language of the person and in at most two sentences: "
                "only the owner of the project and administrators can change the specification; shall I prepare your recommendation as a text for Messages? Explain nothing about the value, and write no marker with it, not even [[CREATE_SPEC]]. "
-               "Never say or promise that you noted it or that you will write it into the specification. When the person says yes, or asked from the start to suggest, recommend or write it to somebody (\"suggest to the customer to raise the speed to 7000\"): message.prepare at once. "
+               "Never say \"noted\" or \"understood\", never say or promise that it is taken into account or that you will write it into the specification. When the person says yes, or asked from the start to suggest, recommend or write it to somebody (\"suggest to the customer to raise the speed to 7000\"): message.prepare at once. "
                "Questions are answered as usual, and a specification for ANOTHER, new motor is no change of this one.")
+
+
+def _sheet_words(text: str, kind: str, what: str) -> str:
+    """The examples and the name of the open sheet in one of the texts above."""
+    return text.replace("{said}", _SHEET_SAID.get(kind, _SAID)).replace("{foreign}", _SHEET_FOREIGN.get(kind, _FOREIGN)).replace("{what}", what)
 
 
 def prompt(*, production_open: bool, may_order: bool, may_read_orders: bool, may_edit: bool = False, project_open: bool = False, may_fill: Iterable[str] = (), categories: Iterable[dict] = (),
@@ -746,7 +767,7 @@ def prompt(*, production_open: bool, may_order: bool, may_read_orders: bool, may
                  "calculations are never started by you.\n"
                  "- Purchases that are not motor parts (office, tools, transport, invoices) are made in the company's ERP system, not here: say so. Parts of a motor bought in a shop, and the stock of them, are kept here." % (", also not with page.open" if open_words else " yet"))
     if project_open and answers:
-        lines[-1] += "\n" + (_ANSWERS_HERE if answers == "specification.fill" else _SHEET_HERE.replace("{said}", _SHEET_SAID.get(sheet[0], "")).replace("{what}", words["{sheet_of}"]))
+        lines[-1] += "\n" + (_ANSWERS_HERE if answers == "specification.fill" else _sheet_words(_SHEET_HERE.replace("{no_place}", _SHEET_MORE.get(sheet[0], "") + _NO_PLACE.get(sheet[0], _NO_PLACE_ELSE)), sheet[0], words["{sheet_of}"]))
     elif project_open and "message.prepare" in may_fill:
-        lines[-1] += "\n" + _READS_HERE.replace("{said}", _SHEET_SAID.get(sheet[0], _SAID)).replace("{what}", words["{sheet_of}"] or "motor")
+        lines[-1] += "\n" + _sheet_words(_READS_HERE, sheet[0], words["{sheet_of}"] or "motor")
     return "\n\n".join(lines)

@@ -791,9 +791,9 @@ def build_planetary_assembly(
 
     # The ring tip reaches below the start of the planet's involute, into its root fillet: said here, the mesh and the rating stay as they are.
     # An undercut planet has its own flag.
-    flags = list(kin.flags)
+    ring_flags: List[str] = []
     if not pr.involute_interference and not pr.gear1.has_undercut and pr.d_Nf1_mm < rack_form_diameter(p_ring) - 1e-6:
-        flags.append("ring_tip_below_planet_involute")
+        ring_flags.append("ring_tip_below_planet_involute")
 
     spd = kin.member_speeds_rpm
     w_in = spd[input_member]
@@ -842,6 +842,7 @@ def build_planetary_assembly(
             face_width_mm=ring.b_mm,
             reference_angle_deg=phi_r,
             speed_ratio_to_input=r_ring,
+            flags=list(ring_flags),                                 # on the ring, so a chain shows which stage it is
         ),
     ]
 
@@ -909,7 +910,7 @@ def build_planetary_assembly(
         overall_ratio=kin.ratio,
         state=kin.state,
         applicability_evidence={"n_planets": n_planets, "a_orb_mm": a_orb, "assembly_ok": kin.assembly_ok},
-        flags=flags,
+        flags=list(kin.flags) + ring_flags,
     )
 
 

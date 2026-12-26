@@ -180,5 +180,6 @@ def test_ring_tip_below_the_start_of_the_planet_involute(m, z, b, x):
         ring = GearSpec(z=z[2], m_n_mm=m, b_mm=b, x=x[2], is_internal=True, ha_star=ha, rho_fp_star=0.25, tooth_thickness_allowance_mm=0.01)
         assembly, pair = build_planetary_assembly(sun=sun, planet=planet, ring=ring), analyze_pair(planet, ring)
         assert ("ring_tip_below_planet_involute" in assembly.flags) == below == (0.5 * pair.d_Nf1_mm < start)
+        assert [m.role for m in assembly.members if "ring_tip_below_planet_involute" in m.flags] == (["ring"] if below else [])
         assert assembly.state == "valid" and "ring_tip_below_planet_involute" not in pair.flags
     assert min(abs(math.hypot(px, py) - start) for px, py in generate_gear_outline(planet).outline_mm) < 1e-6

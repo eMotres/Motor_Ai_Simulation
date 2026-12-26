@@ -7,6 +7,7 @@ import { PART_COLORS } from '../../lib/partColors';
 import * as THREE from 'three';
 import { useMotorStore, useUIStore, useBuildTimingStore } from '../../stores/motorStore';
 import { usePartStates } from '../materials/usePartStates';
+import { CONSTRUCTION_SAVED } from '../../lib/cadParams';
 
 // ─── Per-part accounting: an EXCLUDED part is INVISIBLE ──────────────────────
 // "it should be invisible" — no ghost outline, no selectable body, nothing.
@@ -55,7 +56,15 @@ const API_BASE_URL = import.meta.env.VITE_API_URL ?? 'http://localhost:8001';
 export interface ComponentMeshData {
   vertices: number[] | number[][];
   faces?: number[][];
+  /** runs of consecutive vertices ([first, count]) that are the part's own edges (a wound strip) */
+  edges?: number[][];
+  /** no mesh of its own: the part named here, turned about the shaft */
+  same_as?: string;
+  rotation_deg?: number;
 }
+
+/** what the server drew for the winding (motor_ai_sim.coil_view) and why it is not the real coil, if it is not */
+export interface CoilsDrawn { kind: 'wound' | 'envelope' | 'straight'; reason: string | null; links_not_drawn: boolean; key: string }
 
 export type AllMeshData = Record<string, ComponentMeshData>;
 
@@ -324,11 +333,26 @@ const meshExtrudedCache = new Map<string, AllMeshData>();
 let inflightRequestExt: Promise<AllMeshData> | null = null;
 let inflightGeometryKeyExt = '';
 
+// The leads and the bend radius of the coils belong to the loaded CONFIGURATION, not to the geometry (coil_build.coil_parameters on the server):
+// another configuration loaded, or its construction saved, and a kept mesh may show the coils of the one before.
+const COIL_EVENTS = ['family-changed', CONSTRUCTION_SAVED];
+let coilsEpoch = 0;                     // an answer asked for before the last of these events is shown until the next one comes, but never kept
+if (typeof window !== 'undefined') for (const ev of COIL_EVENTS) window.addEventListener(ev, () => { coilsEpoch += 1; meshExtrudedCache.clear(); inflightGeometryKeyExt = ''; });
+
+/** The coils entry of a mesh answer (absent from an answer of an older server, or when the winding is excluded). */
+export const coilsDrawn = (data: AllMeshData | null): CoilsDrawn | null => (data?._coils as unknown as CoilsDrawn | undefined) ?? null;
+
 export function useMotorMeshExtruded() {
   const { geometry, connectedToApi, setGeometryUpdating } = useMotorStore();
   const { setMeshExtTime, setMesh2dTime } = useBuildTimingStore();
   const [data, setData] = useState<AllMeshData | null>(null);
+  const [coilsAsked, setCoilsAsked] = useState(0);
   const geometryKey = JSON.stringify(geometry);
+  useEffect(() => {
+    const again = () => setCoilsAsked((n) => n + 1);
+    for (const ev of COIL_EVENTS) window.addEventListener(ev, again);
+    return () => { for (const ev of COIL_EVENTS) window.removeEventListener(ev, again); };
+  }, []);
 
   useEffect(() => {
     if (!connectedToApi) { setData(null); return; }
@@ -337,7 +361,8 @@ export function useMotorMeshExtruded() {
 
     if (!inflightRequestExt || inflightGeometryKeyExt !== geometryKey) {
       inflightGeometryKeyExt = geometryKey;
-      inflightRequestExt = fetch(`${API_BASE_URL}/api/geometry/mesh_extruded`)
+      const epoch = coilsEpoch;
+      inflightRequestExt = fetch(`${API_BASE_URL}/api/geometry/mesh_extruded?coils=wound`)
         .then(r => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json() as Promise<AllMeshData>; })
         .then(result => {
           // extract timing then strip from mesh data
@@ -348,17 +373,20 @@ export function useMotorMeshExtruded() {
           const { warnings, rest: meshOnly } = splitWarnings(withWarnings);
           warningCache.set(`ext:${geometryKey}`, warnings);
           useGeometryWarningStore.getState().setWarnings(warnings);     // the machine is drawn; the window says what does not fit
-          meshExtrudedCache.set(geometryKey, meshOnly as AllMeshData);
+          if (epoch === coilsEpoch) meshExtrudedCache.set(geometryKey, meshOnly as AllMeshData);
           return meshOnly as AllMeshData;
         })
         .catch(err => { console.error('Failed to fetch extruded mesh:', err); return null as unknown as AllMeshData; })
         .finally(() => { inflightRequestExt = null; });
     }
+    let live = true;
     inflightRequestExt.then(result => {
-      if (result) setData(result);
+      // asked again only because the configuration may have changed, and it is the same machine: the scene (and the camera) stays
+      if (result && live) setData((old) => (old && coilsDrawn(old) && coilsDrawn(old)?.key === coilsDrawn(result)?.key ? old : result));
       setGeometryUpdating(false);   // clear on settle (success OR failure)
     });
-  }, [connectedToApi, geometryKey]);
+    return () => { live = false; };
+  }, [connectedToApi, geometryKey, coilsAsked]);
 
   return data;
 }

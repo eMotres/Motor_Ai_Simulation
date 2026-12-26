@@ -171,6 +171,18 @@
     "rotor": "Rotor Core",
     "coils": "Windings",
     "coil": "Coil {n}",
+    "coilLinks": "The links between the strips side by side in a layer are not drawn: only the first and the last end of the coil have a lead.",
+    "coilEnvelope": "End turns simplified: {reason}. The sides in the slots are the real ones, the smooth body at each end is as high as the end turns.",
+    "coilStraight": "End turns not drawn: {reason}.",
+    "coilWhy": {
+      "round_wire": "round wire is not drawn turn by turn",
+      "strands_in_hand": "several strands wound in hand are not drawn turn by turn",
+      "touches_itself": "with these values the strip would touch itself where it crosses from layer to layer",
+      "touches_stator": "with these values the winding would touch the stator core",
+      "touches_neighbour": "with these values two neighbouring coils would touch",
+      "touches_rotor": "with these values the coils would touch the rotor or the shaft",
+      "not_buildable": "the coil cannot be built from these values"
+    },
     "magnets": "Magnets",
     "magnet": "Magnet {n} {pole}",
     "shaft": "Shaft",

@@ -45,6 +45,8 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
+from motor_ai_sim.winding import conductors_per_slot
+
 MM = 1e-3
 
 
@@ -498,8 +500,7 @@ def load_motor_section(geo_override: Optional[dict] = None,
     # Materials + per-magnet magnetisation from the 2D solver's own builder.
     layout = build_winding_layout(num_slots, num_poles // 2)
     mats = build_materials({"A": 0.0, "B": 0.0, "C": 0.0}, layout, polys,
-                           0.0, 1e-5, int(round(p["num_wires_per_slot"])),
-                           magnet_temp_c=magnet_temp_c)
+                           0.0, 1e-5, conductors_per_slot(p), magnet_temp_c=magnet_temp_c)
     m_stator, m_rotor, m_shaft = mats[DOM_STATOR], mats[DOM_ROTOR], mats[DOM_SHAFT]
 
     # Magnet directions come from the FULL-ring polygons: clipping can move a

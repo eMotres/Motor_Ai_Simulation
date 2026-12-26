@@ -10,6 +10,8 @@ signature is ``chat_calls``.
                                                                 docs/CHAT_PEOPLE_SEARCH.md)
     POST /api/integrations/chat/letters                         the letter to somebody added to a project of the chat
     GET /api/integrations/chat/letters/template                 its text (``chat_letters``; docs/CHAT_LETTERS.md)
+    POST /api/integrations/chat/translate                       one message in the language somebody reads in (``chat_translate``;
+                                                                docs/CHAT_TRANSLATE.md)
 
 AeroStator decides per call, per person and per file, by the rules of the project page; the chat's own roles add nothing.  Closed here
 in addition: price-restricted and archived files, for everybody.  A project answers only while an admin has linked it to the chat
@@ -39,6 +41,8 @@ _MAX_PEOPLE = 200
 _MAX_BODY = 64 * 1024
 _MAX_LETTER = 8 * 1024
 _MAX_SEARCH = 4 * 1024
+#: 17000 characters, each written as \uXXXX
+_MAX_TRANSLATE = 128 * 1024
 
 
 def _refusal(e: CC.Refused) -> JSONResponse:
@@ -233,6 +237,29 @@ async def people_search(request: Request):
         return _refusal(e)
     except users.StoreUnavailable:
         return _refusal(CC.Refused(503, "unavailable"))
+
+
+@router.post("/translate")
+async def translate(request: Request):
+    from motor_ai_sim import chat_translate as T
+    try:
+        raw = await CC.read_body(request, _MAX_TRANSLATE)
+        d = _body(raw)
+        n, text, to, about, names = d.get("n"), d.get("text"), d.get("to"), d.get("about", ""), d.get("names", [])
+        CC.verify("POST", CC.target_of(request), request.headers, n if isinstance(n, str) else "", raw)
+        if set(d) - {"about", "names"} != {"n", "text", "to"} or not isinstance(text, str) or not text.strip() or not isinstance(about, str) \
+                or not isinstance(to, str) or to not in T.LANGUAGES or len(about) > T.ABOUT_MAX or not isinstance(names, list) \
+                or len(names) > T.NAMES_MAX or not all(isinstance(x, str) and 0 < len(x) <= 80 and x.isprintable() for x in names):
+            raise CC.Refused(422, "bad_request")
+        if len(text) > T.TEXT_MAX:
+            raise CC.Refused(422, "too_long")
+        return JSONResponse(await run_in_threadpool(T.translate, text, to, about, names), headers=_NO_STORE)
+    except CC.Refused as e:
+        return _refusal(e)
+    except T.Busy:
+        return JSONResponse({"error": "too_many"}, status_code=429, headers={**_NO_STORE, "Retry-After": "2"})
+    except T.Failed as e:
+        return JSONResponse({"error": e.code, "usd": round(e.spent, 7)}, status_code=422 if e.code == "too_long" else 503, headers=_NO_STORE)
 
 
 @router.get("/letters/template")

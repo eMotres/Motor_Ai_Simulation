@@ -87,10 +87,10 @@ for (const [lng, inTurns, sets, perSet, help] of [
     for (const s of [inTurns, sets, perSet]) assert.ok(html.includes(s), `${s} in ${html}`);
     assert.ok(!html.includes('designation.'), html);
   });
-  test(`${lng}: the help page shows the new example and says where the double winding went`, async () => {
+  test(`${lng}: the help page shows the example and says where the double winding went`, async () => {
     const i18n = m.makeI18n(lng); await ready(i18n);
     const html = decode(m.helpPage(i18n));
-    assert.ok(html.includes('CIANO56 400_90 30F4SY') && !html.includes('CIANDO56'), html);
+    assert.ok(html.includes('CIANO20 200_50 15F2S2PY') && !html.includes('CIANDO'), html);
     assert.ok(html.includes(help), html);
     assert.ok(!html.includes('designation.'), html);
   });

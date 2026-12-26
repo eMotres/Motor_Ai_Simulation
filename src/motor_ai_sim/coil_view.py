@@ -32,10 +32,13 @@ VERSION = "coils-1"
 
 def resolve(params: Mapping[str, Any]) -> Dict[str, Any]:
     """What the picture depends on beside the geometry itself (goes into the cache key): bend radius, overhang and leads by the one rule of the
-    application (:func:`coil_build.coil_parameters`, the configuration's own values included) and whether the conductor is round wire."""
+    application (:func:`coil_build.coil_parameters`, the configuration's own values included) and whether the conductor is round wire.
+
+    The lead edits of Geometry > Full are construction data: who may not open the full construction sees the leads of the general rule."""
     from motor_ai_sim.coil_build import COIL_KEYS, clear_cache, coil_parameters
+    from motor_ai_sim.construction_privacy import may_see_full_construction
     clear_cache()                                       # a lead saved, or a configuration loaded, a moment ago is drawn at once
-    coil = coil_parameters(params)
+    coil = coil_parameters(params, cad_overrides=None if may_see_full_construction() else {})
     return {**{k: round(float(coil[k]), 4) for k in COIL_KEYS}, "round_wire": _round_wire(params, coil), "version": VERSION}
 
 

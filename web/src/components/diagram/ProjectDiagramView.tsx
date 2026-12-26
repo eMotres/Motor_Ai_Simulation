@@ -1,5 +1,5 @@
 /** A project's system diagram, filling the box it stands in (a page, or ProjectDiagramDialog): blocks, wires in layers, the details of what is clicked, and editing for those who may
- *  change the project's documents.  Saving files a new edition of the same document (docs/PROJECT_DIAGRAM.md). */
+ *  change the project's documents.  `save` stores it (docs/PROJECT_DIAGRAM.md). */
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { MutableRefObject } from 'react';
 import { Alert, Box, Button, Chip, CircularProgress, IconButton, Link, MenuItem, Stack, TextField, Tooltip, Typography } from '@mui/material';
@@ -61,8 +61,8 @@ export interface ProjectDiagramProps {
   name: string;
   canEdit: boolean;
   load: () => Promise<unknown>;
-  /** store the diagram as the new edition of the document; the page reloads its list */
-  save: (diagram: ProjectDiagram) => Promise<void>;
+  /** store the edited diagram; needed with canEdit */
+  save?: (diagram: ProjectDiagram) => Promise<void>;
   /** shows the close button; asks first when there are unsaved changes */
   onClose?: () => void;
   /** what Escape does (close the details, then the diagram): the dialog around it calls this */
@@ -176,7 +176,7 @@ export default function ProjectDiagramView({ name, canEdit, load, save, onClose,
     setPick(null);
   };
   const store = async () => {
-    if (!doc) return;
+    if (!doc || !save) return;
     setSaving(true); setError('');
     try { const d = parseDiagram(doc); await save(d); setStored(d); setDoc(d); setEditing(false); }
     catch (e) { setError(e instanceof Error ? e.message : String(e)); }
@@ -202,7 +202,7 @@ export default function ProjectDiagramView({ name, canEdit, load, save, onClose,
       <Stack direction="row" sx={{ ml: 'auto', alignItems: 'center', gap: 1 }}>
         {editing && <Button size="small" startIcon={<AddIcon />} onClick={addBlock}>{t('diagram.addBlock')}</Button>}
         {editing && <Button size="small" variant="contained" disabled={saving || !dirty} data-testid="diagram-save" onClick={() => void store()}>{t('diagram.save')}</Button>}
-        {canEdit && doc && !editing && <Tooltip title={t('diagram.editTip')}><Button size="small" startIcon={<EditOutlinedIcon />} data-testid="diagram-edit" onClick={() => setEditing(true)}>{t('diagram.edit')}</Button></Tooltip>}
+        {canEdit && save && doc && !editing && <Tooltip title={t('diagram.editTip')}><Button size="small" startIcon={<EditOutlinedIcon />} data-testid="diagram-edit" onClick={() => setEditing(true)}>{t('diagram.edit')}</Button></Tooltip>}
         {onClose && <IconButton size="small" aria-label={t('diagram.close')} onClick={close}><CloseIcon fontSize="small" /></IconButton>}
       </Stack>
     </Stack>

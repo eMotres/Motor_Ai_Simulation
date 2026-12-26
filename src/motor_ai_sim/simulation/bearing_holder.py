@@ -186,12 +186,13 @@ K_ALUMINIUM_6061 = 167.0
 #:   ``high``    the circuit times ``MEASURED_MOTOR_RATIO``, the mean of the two
 #:               greased motor bearings (b).
 #:
-#: THE JOINTS (ring seats, holder pads, screwed flanges), Incropera et al.,
+#: THE JOINTS (ring seats, screwed flanges of the shaft line), Incropera et al.,
 #: Table 3.2(b), aluminium at 1e5 N/m2: 2.75e-4 m2K/W with air in the
 #: interstices, 0.525e-4 with silicone oil.  Beside it: 1.5e-4 to 2.5e-4
 #: measured on an interference fit in an aluminium housing at 5.5 to 9.7 MPa
 #: (Cousineau et al., NREL, OSTI 1437928), so the air value is the safe side of
-#: a shrink fit too.
+#: a shrink fit too.  The holder's pads are the same at every level: they carry
+#: the stator's heat as well, and a level is about the rotor's way out.
 LEVELS = ("low", "middle", "high")
 MEASURED_MOTOR_RATIO = 2.8
 CONTACT_R_BY_LEVEL = {"low": CONTACT_R_M2K_W, "middle": CONTACT_R_M2K_W,
@@ -902,7 +903,7 @@ def network(*, ends: Sequence[Mapping[str, Any]], k_shaft: float, rpm: float,
         g_fit_i = fit_conductance(g["inner_fit_area_m2"], rs["inner"][0])
         g_fit_o = fit_conductance(g["outer_fit_area_m2"], rs["outer"][0])
         r_arms = series_conduction(g["holder_arm_segments_m"], g["holder_k"])
-        g_pad = fit_conductance(g["holder_contact_m2"], r_joint)
+        g_pad = fit_conductance(g["holder_contact_m2"])
         # the ring that TURNS sits on the rotor, the other one in the holder
         g_fit_r, g_fit_s = ((g_fit_o, g_fit_i) if turns == "outer"
                             else (g_fit_i, g_fit_o))
@@ -1026,7 +1027,7 @@ def network(*, ends: Sequence[Mapping[str, Any]], k_shaft: float, rpm: float,
              "source": "arms Σ L/(k·A) (k %.0f W/m·K) %.2f K/W + pads %.1f mm² "
                        "at R'' %.2e m²K/W %.2f K/W; %s"
                        % (g["holder_k"], r_arms, g["holder_contact_m2"] * 1e6,
-                          r_joint,
+                          CONTACT_R_M2K_W,
                           (1.0 / g_pad if g_pad > 0 else float("inf")),
                           g["sources"]["holder"])},
         ]

@@ -25,6 +25,7 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 
 from motor_ai_sim.duty_kind import is_test_duty
+from motor_ai_sim import friction_note
 
 log = logging.getLogger(__name__)
 
@@ -112,20 +113,22 @@ def limit_speed_datasheet_row(mech_by_duty: Dict[str, Dict[str, Any]]
     mechanical speed (SF = 1)" line — pure, one clause of prose either way."""
     label = "Max mechanical speed (SF = 1)"
     ls = pick_limit_speed(mech_by_duty)
+    loose = friction_note.limit_speed_words(ls)
+    loose = "; " + loose if loose else ""
     if isinstance(ls, dict) and ls.get("reached"):
         return (label, ls.get("rpm_sf1"),
                 "same torque, contacts, interference and temperatures as "
                 "the case analysed; limited by the %s. Not a burst test"
-                % (ls.get("limiting_part") or "—"), 0)
+                % (ls.get("limiting_part") or "—") + loose, 0)
     if isinstance(ls, dict):
         to = ls.get("searched_to_rpm")
         if isinstance(to, (int, float)) and math.isfinite(to):
             return (label, "not reached",
                     "SF = 1 not crossed; searched to %s rpm, stopped at %s"
-                    % (f"{to:,.0f}", ls.get("cap_reason") or "the search cap"),
+                    % (f"{to:,.0f}", ls.get("cap_reason") or "the search cap") + loose,
                     0)
         return (label, "not reached",
-                "the search did not bracket SF = 1 within the range tried", 0)
+                "the search did not bracket SF = 1 within the range tried" + loose, 0)
     return (label, "not solved",
             "run the coupled loop, or press Limit speed on the Mechanical "
             "tab", 0)

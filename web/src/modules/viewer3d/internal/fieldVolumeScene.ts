@@ -72,8 +72,8 @@ const FRAG = `
     gl_FragColor = vec4(col * mix(1.0, 0.55 + 0.55 * min(light, 1.0), uShade), uOpacity);
   }`;
 const LINE_FRAG = `
-  uniform vec4 uInk; ${CLIP}
-  void main() { if (gone()) discard; gl_FragColor = uInk; }`;
+  uniform vec4 uInk; uniform vec3 uAir; ${CLIP}
+  void main() { if (gone() || length(vP.xy) > uAir.y || abs(vP.z) > uAir.z) discard; gl_FragColor = uInk; }`;
 
 type Uniform = { value: unknown };
 
@@ -111,7 +111,7 @@ export class FieldVolumeScene {
       let o: Mesh | LineSegments;
       if (p.kind === 'lines') {
         o = new LineSegments(g, new ShaderMaterial({ vertexShader: 'varying vec3 vP; void main() { vec4 w = modelMatrix * vec4(position, 1.0); vP = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }', fragmentShader: LINE_FRAG, transparent: true, depthWrite: false,
-          uniforms: { ...this.shared, uGroup: { value: p.group }, uOwn: { value: p.own }, uInk: { value: new Vector4(0.07, 0.09, 0.15, k.startsWith('faceedge') || k.startsWith('coiledge:') ? 0.9 : 0.5) } } }));
+          uniforms: { ...this.shared, uGroup: { value: p.group }, uOwn: { value: p.own }, uInk: { value: new Vector4(0.07, 0.09, 0.15, k.startsWith('faceedge') || k.startsWith('coiledge:') ? 0.9 : k === 'mesh' || k.startsWith('facemesh') ? 0.3 : 0.5) } } }));
         o.renderOrder = 3;
       } else {
         g.setAttribute('aVal', new Float32BufferAttribute(p.val!, 1)); g.setAttribute('aReg', new Float32BufferAttribute(p.reg!, 1));

@@ -106,7 +106,7 @@ export function buildAppTheme(mode: AppMode): Theme {
           icon: { fontSize: 18, right: 4 },
         },
       },
-      MuiMenuItem: { styleOverrides: { root: { '.MuiMenu-list.MuiList-dense &': { fontSize: FIELD_STYLE.menuFontSize, minHeight: FIELD_STYLE.menuItemMinHeight } } } },
+      MuiMenuItem: { styleOverrides: { root: { '[role="listbox"] &, .MuiMenu-list.MuiList-dense &': { fontSize: FIELD_STYLE.menuFontSize, minHeight: FIELD_STYLE.menuItemMinHeight } } } },
       MuiSlider: { styleOverrides: { root: { color: t.brand } } },
       MuiAppBar: {
         styleOverrides: {

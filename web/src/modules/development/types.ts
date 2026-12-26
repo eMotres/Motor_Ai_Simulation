@@ -86,6 +86,10 @@ export interface StoredRotorStress { case?: string; sf_min?: number; sf_min_part
   /** differs = another machine print than the newest EM / thermal record of the motor */
   geometry_status?: 'match' | 'differs' | 'unknown';
   stale?: boolean;
+  /** the contact did not settle with friction: the factors are of the rotor with frictionless joints */
+  without_friction?: boolean;
+  /** [speeds solved without friction, of all] of the limit-speed search; absent when none was */
+  limit_speed_without_friction?: [number, number];
   retention?: { status?: string; verdict?: string; message?: string }; magnet_retention?: Record<string, unknown>; air_gap?: Record<string, number>; parts?: Record<string, { material?: string; safety_factor?: number; von_mises_max_mpa?: number; strength_mpa?: number }>; provenance?: StoredProvenance }
 export interface StoredMechanical { rotor_stress?: StoredRotorStress; modes?: { frequencies_hz?: number[]; provenance?: StoredProvenance }; critical_speeds?: { verdict?: string; rated_rpm?: number; critical_speeds?: Array<{ rpm?: number }>; provenance?: StoredProvenance } }
 /** The results panel of a stored point (server: motor_view.build_panel): the electromagnetic summary the Configure tiles read,

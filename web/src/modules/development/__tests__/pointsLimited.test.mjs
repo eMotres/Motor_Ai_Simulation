@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  configureShow, dutyToOpen, fieldKindFromName, isNotComputed, mechStaleReasons, mechTiles, thermalSource, worstCaseLabel, partSafetyFactors, pickPointDuty, pointDuties, provenanceLine, retentionVerdict,
+  configureShow, dutyToOpen, fieldKindFromName, isNotComputed, mechStaleReasons, frictionMarks, mechTiles, thermalSource, worstCaseLabel, partSafetyFactors, pickPointDuty, pointDuties, provenanceLine, retentionVerdict,
   storedFieldKinds, thermalTiles, limitKind, ownRotorStress, pointBlocks, pointMechanical, pointThermal, plausibleC, sameRpm, shortTimeMapWords,
 } from '../pointsLimited.ts';
 import { highlightIndex, isConfigHighlighted, isDieHighlighted, motorKey, pickFocusProject } from '../projectFocus.ts';
@@ -85,6 +85,17 @@ test('mechanical tiles, retention verdict and the safety factors per part (small
   assert.deepEqual(partSafetyFactors(m).map((p) => p.part), ['sleeve', 'rotor_core']);   // the part with no SF is not listed
   assert.deepEqual(mechTiles(null), []);
   assert.deepEqual(mechTiles({ modes: {} }), []);
+});
+
+test('a record solved without friction is marked, one that settled is not', () => {
+  assert.deepEqual(frictionMarks({ rotor_stress: { sf_min: 2 } }), []);
+  assert.deepEqual(frictionMarks(null), []);
+  assert.deepEqual(frictionMarks({ rotor_stress: { sf_min: 2, without_friction: true, limit_speed_without_friction: [3, 6] } }),
+    [{ id: 'factors' }, { id: 'limit', n: 3, total: 6 }]);
+  for (const lng of ['en', 'zh-CN']) {
+    const w = JSON.parse(readFileSync(new URL(`../../../locales/${lng}/development.json`, import.meta.url), 'utf8')).points.mech.friction;
+    assert.ok(w.factors && w.factorsTip && w.limit && w.limitTip);
+  }
 });
 
 test('provenance line names the date, the solver and the mesh; missing parts are left out', () => {

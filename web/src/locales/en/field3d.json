@@ -219,6 +219,7 @@
     "show": "Show",
     "surfaces": "Surfaces",
     "sections": "Sections",
+    "mesh": "Mesh",
     "air": "Air",
     "arrows": "Arrows",
     "lines": "Lines",
@@ -265,31 +266,12 @@
     "label": "{name} on the cylinder r = {r} mm",
     "height": "{mm} mm along the shaft"
   },
-  "quantityGroup": {
-    "B": "Flux density",
-    "H": "Field strength",
-    "other": "Copper, magnets, losses"
-  },
   "quantity": {
-    "B_mag": "|B|",
-    "B_x": "Bx",
-    "B_y": "By",
-    "B_z": "Bz, along the shaft",
-    "B_r": "Br, radial",
-    "B_t": "Bt, tangential",
-    "H_mag": "|H|",
-    "H_x": "Hx",
-    "H_y": "Hy",
-    "H_z": "Hz, along the shaft",
-    "H_r": "Hr, radial",
-    "H_t": "Ht, tangential",
-    "coil_J": "J in the copper",
-    "demag_margin": "Magnet margin to the knee",
-    "demag_el": "H along the magnetisation",
-    "p_iron": "Iron loss density",
-    "coil_p": "Copper loss density",
-    "p_magnet": "Magnet eddy loss density",
-    "temp_c": "Temperature"
+    "Bmag": "Flux density |B|",
+    "J": "Current density J",
+    "Jeddy": "Eddy currents J⟳",
+    "Loss": "Loss density",
+    "Demag": "Demagnetisation, % of Br left"
   },
   "part": {
     "stator": "Stator",
@@ -323,9 +305,9 @@
   },
   "missing2d": {
     "no_duty": "No 2-D numbers: no saved duty point is open",
-    "no_run": "No 2-D numbers: this point has no stored 2-D run",
-    "other_motor": "No 2-D numbers: the stored 2-D result is of another geometry or other materials",
-    "other_point": "No 2-D numbers: the stored 2-D result is at another current, angle, speed or magnet temperature"
+    "no_run": "No 2-D numbers yet: this point has no 2-D run. Run it on the Electromagnetic page, then they appear here.",
+    "other_motor": "No 2-D numbers yet: the stored 2-D run is of another geometry or other materials. Run this point again on the Electromagnetic page, then they appear here.",
+    "other_point": "No 2-D numbers yet: the stored 2-D run is at another current, angle, speed or magnet temperature. Run this point again on the Electromagnetic page, then they appear here."
   },
   "losses": {
     "title": "Losses by part"

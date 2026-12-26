@@ -133,4 +133,5 @@ def test_loaded_run_carries_the_current_in_the_wire(runs):
     assert abs(sum(amps.values())) < 1e-9 * max(map(abs, amps.values())) and max(map(abs, amps.values())) > 20.0
     assert {c["phase"] for c in doc["coils"]} <= {"A", "B", "C"} and all(c["sense"] in (-1, 1) for c in doc["coils"])
     assert doc["numbers"]["flux_linkage_Wb"]["value"] > runs["no_load"][0]["numbers"]["flux_linkage_pm_Wb"]["value"]
+    assert "br_left_pct" in doc["states"][0]["names"]
     assert doc["numbers"]["demag_margin_min_T"]["value"] < runs["no_load"][0]["numbers"]["demag_margin_min_T"]["value"] < 2.1          # cold: knee near -0.6 T, B in a magnet below 1.44 T

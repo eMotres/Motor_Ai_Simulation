@@ -197,6 +197,14 @@ export function mechTiles(m: MotorViewDuty['mechanical']): ResultTile[] {
   return out.filter((tile) => tile.value !== null);
 }
 
+/** The marks of a record solved without friction: the factors themselves, and the speeds of the limit-speed search. */
+export function frictionMarks(m: MotorViewDuty['mechanical']): Array<{ id: 'factors' } | { id: 'limit'; n: number; total: number }> {
+  const r = m?.rotor_stress;
+  const share = r?.limit_speed_without_friction;
+  return [...(r?.without_friction ? [{ id: 'factors' as const }] : []),
+    ...(share ? [{ id: 'limit' as const, n: share[0], total: share[1] }] : [])];
+}
+
 /** "<rpm>, <torque>" - the load case the stored record was solved at (its own speed and torque), the parts that are known. */
 export function worstCaseLabel(m: MotorViewDuty['mechanical']): string {
   const w = m?.rotor_stress?.worst_case;

@@ -305,8 +305,16 @@ export function mechanicalRowFromResult(
      true / false / null "no verdict" (the solve ran away or a part came
      loose) — so it is stored only when it is a real boolean. */
   const tp = c?.torque_path;
-  put(out, 'torque_path_verdict', str(tp?.verdict));
-  if (typeof tp?.held === 'boolean') out.poles_held = tp.held;
+  /* The contact did not settle with friction: the factors above are of the rotor with
+     frictionless joints, and a path graded on friction has no verdict in that answer. */
+  const loose = !!c?.contact?.friction_note;
+  if (loose) out.contact_friction = 'solved without';
+  if (loose && !str(tp?.verdict)?.startsWith('poles held by')) {
+    if (str(tp?.verdict)) out.torque_path_verdict = 'no verdict';
+  } else {
+    put(out, 'torque_path_verdict', str(tp?.verdict));
+    if (typeof tp?.held === 'boolean') out.poles_held = tp.held;
+  }
 
   /* The two frequency models: the ring modes of the iron, and the shaft line's
      critical speeds.  Both are separate solves on the same tab, and a row that

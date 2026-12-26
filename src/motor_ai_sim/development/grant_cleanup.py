@@ -28,7 +28,7 @@ import logging
 from typing import Iterable
 
 from motor_ai_sim import users
-from motor_ai_sim.development import store
+from motor_ai_sim.development import members, store
 
 log = logging.getLogger(__name__)
 
@@ -67,8 +67,7 @@ def _linked_identities(project: dict) -> set[tuple[str, str]]:
 
 def _granting_members(project: dict) -> set[str]:
     roles = _motors().MOTOR_GRANT_ROLES
-    return {str(m.get("email") or "").strip().lower() for m in project.get("members") or []
-            if isinstance(m, dict) and m.get("role") in roles and str(m.get("email") or "").strip()}
+    return {members.address(m) for m in members.effective(project) if m.get("role") in roles and members.address(m)}
 
 
 def _warranted_by_other_projects(project: dict, grant_key: str) -> set[str]:

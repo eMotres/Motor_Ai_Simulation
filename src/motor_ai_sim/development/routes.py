@@ -13,7 +13,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Request
 
 from motor_ai_sim import auth, platform_agreement, project_auto_archive, users
-from motor_ai_sim.development import access, models, self_service, spec_proposals, store, unread
+from motor_ai_sim.development import access, members, models, self_service, spec_proposals, store, unread
 from motor_ai_sim.development.motors import _metric_projection
 from motor_ai_sim.development.quote_routes import quote_shared
 from motor_ai_sim.development.timeline_routes import timeline_ready
@@ -174,7 +174,7 @@ def _summary(project: dict, user: dict) -> dict:
         projection["notes"] = project.get("notes", "")
     # Only expose the current caller's member record to customers.
     if not access.is_engineer(user):
-        projection["members"] = [m for m in project.get("members", []) if m.get("email", "").lower() == _email(user)]
+        projection["members"] = [m for m in members.effective(project) if members.address(m) == _email(user)]
     # the price switches (owner 2026-11-22): a project owner or an admin manages them, so they get the minimal list the Members dialog
     # needs - address, role, flag - for the members AND the pending invites; never the notes or the grant ledgers.  Which of them are
     # still invites is for staff, as in the answer to an invitation: anybody else gets one list in the order of the addresses
@@ -182,7 +182,7 @@ def _summary(project: dict, user: dict) -> dict:
         projection["member_switches"] = [
             {"email": str(m.get("email") or "").lower(), "role": m.get("role"), "pending": pending,
              "sees_prices": m.get("role") == "owner" or m.get("sees_prices") is True}
-            for pending, rows in ((False, project.get("members", [])), (True, project.get("pending_invites", [])))
+            for pending, rows in ((False, members.own(project)), (True, project.get("pending_invites", [])))
             for m in rows if isinstance(m, dict) and m.get("email")]
         if not access.is_staff(user):
             projection["member_switches"] = sorted(({k: v for k, v in m.items() if k != "pending"} for m in projection["member_switches"]),
@@ -1798,7 +1798,7 @@ async def add_member(request: Request, project_id: str):
     body = await request.json()
     email = str(body.get("email") or "").strip().lower() if isinstance(body, dict) else ""
     role = str(body.get("role") or "customer") if isinstance(body, dict) else "customer"
-    if not 0 < len(email) <= 254 or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email) or role not in ("customer", "engineer", "owner"):
+    if not 0 < len(email) <= 254 or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email) or role not in members.ROLES:
         raise HTTPException(status_code=422, detail="Valid email and role required")
     before = store.get_project(project_id) or {}
     want_prices = body.get("sees_prices") if isinstance(body, dict) else None
@@ -1927,8 +1927,8 @@ def notify_project_members(project_id: str, message: dict) -> None:
 def notification_recipients(project: dict, message: dict) -> list[str]:
     """The project members (by address) who may be told about ``message``: every message-visibility mark is applied by ACCOUNT identity."""
     out = []
-    for m in project.get("members", []):
-        email = str(m.get("email") or "").strip().lower() if isinstance(m, dict) else ""
+    for m in members.own(project):
+        email = members.address(m)
         if not email:
             continue
         if message.get("staff_only") and not access.is_staff_email(email):

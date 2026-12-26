@@ -150,12 +150,11 @@ def _local_users() -> List[Dict[str, Any]]:
 
 
 def _local_projects() -> List[Dict[str, Any]]:
-    from motor_ai_sim.development import store as DS
+    from motor_ai_sim.development import members, store as DS
     reg = RC.local_region()
     rows = []
     for p in DS.list_projects():
-        owners = [str(m.get("email") or "") for m in (p.get("members") or [])
-                  if isinstance(m, dict) and m.get("role") == "owner"]
+        owners = [str(m.get("email") or "") for m in members.own(p) if m.get("role") == "owner"]
         rows.append({"id": p.get("id"), "title": p.get("title", ""), "status": p.get("status", ""),
                      "owners": owners, "region": reg})
     return rows

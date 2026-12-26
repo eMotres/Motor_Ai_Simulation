@@ -15,7 +15,7 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel
 
 from motor_ai_sim import users
-from motor_ai_sim.development import access, store
+from motor_ai_sim.development import access, members, store
 
 log = logging.getLogger(__name__)
 
@@ -368,15 +368,15 @@ def _grant(email: str, key: str) -> bool:
 
 
 #: every project role sees the project's motors: the customer's owner and engineers work on them too (owner 2026-10-26)
-MOTOR_GRANT_ROLES = ("customer", "engineer", "owner")
+MOTOR_GRANT_ROLES = members.ROLES
 
 
 def _customers(project: dict) -> set[str]:
     result = set()
-    for member in project.get("members", []):
-        if not isinstance(member, dict) or member.get("role") not in MOTOR_GRANT_ROLES:
+    for member in members.effective(project):
+        if member.get("role") not in MOTOR_GRANT_ROLES:
             continue
-        email = str(member.get("email") or "").strip().lower()
+        email = members.address(member)
         account = users.get_user(email) if email else None
         if account and not account.get("disabled"):
             result.add(email)

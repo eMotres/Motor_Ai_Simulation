@@ -202,7 +202,7 @@ def can_read_timeline(user: Optional[dict], project: dict) -> bool:
         return False
     if str(user.get("role") or "").lower() == "admin":
         return True
-    return access.membership(str(user.get("email") or ""), project) is not None
+    return access.takes_part(str(user.get("email") or ""), project)
 
 
 def timeline_ready(user: Optional[dict], project: dict) -> bool:

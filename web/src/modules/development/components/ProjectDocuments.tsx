@@ -1,6 +1,6 @@
 /** Documents tab of a development project (owner 2026-11-01): the production package - KiCad projects, fabrication zips,
  *  BOM, 3-D models, drawings.  Upload button + drag & drop; staff set category / revision / internal and archive. */
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Menu, MenuItem, Paper, Select, Stack, Switch, Table, TableBody, TableCell, TableHead, TableRow, TextField, Tooltip, Typography } from '@mui/material';
 import UploadFileIcon from '@mui/icons-material/UploadFile';
 import DownloadIcon from '@mui/icons-material/Download';
@@ -12,14 +12,18 @@ import StarIcon from '@mui/icons-material/Star';
 import StarBorderIcon from '@mui/icons-material/StarBorder';
 import ImageOutlinedIcon from '@mui/icons-material/ImageOutlined';
 import MoreVertIcon from '@mui/icons-material/MoreVert';
+import SchemaOutlinedIcon from '@mui/icons-material/SchemaOutlined';
 import HelpTip from '../../../components/common/HelpTip';
-import { developmentApi, downloadProjectDocument, downloadProjectDocumentsZip } from '../api';
+import { isDiagramFile, MAX_DIAGRAM_BYTES } from '../../../components/diagram/projectDiagram';
+import { parseAppLink } from '../../../lib/appLink';
+import { developmentApi, downloadProjectDocument, downloadProjectDocumentsZip, readProjectJsonDocument } from '../api';
 import type { DocumentFolder, DocumentRelease, ProjectDocument } from '../types';
 import { groupByRevision, isReleaseGroupOpen, orderByRelease } from '../documentRevisions';
 import UploadRows from '../../../components/common/UploadRows';
 import { useUploadQueue } from '../../../lib/useUploadQueue';
 import { formatBytes, isCoverImage, MAX_DOCUMENT_BYTES } from '../documentsModel';
 
+const ProjectDiagramDialog = lazy(() => import('../../../components/diagram/ProjectDiagramDialog'));
 const FOLDERS: DocumentFolder[] = ['kicad', 'fabrication', 'bom', '3d', 'docs', 'calculations'];
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -54,6 +58,7 @@ export default function ProjectDocuments({ projectId, language, t, onCoverChange
   const [moreAnchor, setMoreAnchor] = useState<HTMLElement | null>(null);
   const [confirmDoc, setConfirmDoc] = useState<ProjectDocument | null>(null);   // a superseded document asked for: confirm first
   const [confirmArchive, setConfirmArchive] = useState<ProjectDocument | null>(null);   // customer side: archived = restorable by staff only
+  const [diagram, setDiagram] = useState<ProjectDocument | null>(null);   // the system diagram that is open (a *.diagram.json document)
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [loaded, setLoaded] = useState(false);      // the empty state only after a load finished (a failed load shows the error)
@@ -84,7 +89,16 @@ export default function ProjectDocuments({ projectId, language, t, onCoverChange
     } catch (e) { if (projectRef.current === id) setError(msg(e)); }
   }, [projectId, showArchived]);
   useEffect(() => { setDocs([]); setError(''); setLoaded(false); void load(); }, [load]);
-  useEffect(() => { setToggled({}); }, [projectId]);
+  useEffect(() => { setToggled({}); setDiagram(null); }, [projectId]);
+  // /projects/<id>/documents?item=<file name> opens that diagram: the name stays when a new edition gets a new id
+  const linkedDiagram = useRef('');
+  useEffect(() => {
+    if (!loaded || linkedDiagram.current === projectId) return;
+    linkedDiagram.current = projectId;
+    const link = parseAppLink(window.location.pathname, window.location.search);
+    if (link?.kind !== 'project' || link.id !== projectId || link.view !== 'documents' || !link.item || !isDiagramFile(link.item)) return;
+    setDiagram(docs.find((d) => d.name === link.item && !d.archived) ?? null);
+  }, [loaded, docs, projectId]);
 
   // every file is its own row with bytes sent and a progress bar; two at a time, the rest wait as "queued" (owner 2026-11-26)
   const uploadOptions = useRef({ folder: undefined as DocumentFolder | undefined, priceRestricted: false });
@@ -168,6 +182,7 @@ export default function ProjectDocuments({ projectId, language, t, onCoverChange
     {showInternal && <TableCell><Switch size="small" checked={d.internal} onChange={(e) => void patch(d, { internal: e.target.checked })} inputProps={{ 'aria-label': t('documents.colInternal') }} /></TableCell>}
     {canRestrict && <TableCell><Switch size="small" checked={!!d.price_restricted} onChange={(e) => void patch(d, { price_restricted: e.target.checked })} inputProps={{ 'aria-label': t('documents.colPriceRestricted') }} /></TableCell>}
     <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
+      {isDiagramFile(d.name) && !d.file_deleted && <Tooltip title={t('diagram.open')}><IconButton size="small" color="primary" data-testid="document-open-diagram" aria-label={t('diagram.open')} onClick={() => setDiagram(d)}><SchemaOutlinedIcon fontSize="small" /></IconButton></Tooltip>}
       {d.file_deleted ? null : d.superseded && !supersededDownload
         ? <Tooltip title={t('documents.supersededViewOnly')}><span><IconButton size="small" disabled aria-label={t('documents.supersededViewOnly')}><DownloadIcon fontSize="small" /></IconButton></span></Tooltip>
         : <Tooltip title={t('documents.download')}><IconButton size="small" aria-label={t('documents.download')} onClick={() => download(d)}><DownloadIcon fontSize="small" /></IconButton></Tooltip>}
@@ -280,6 +295,13 @@ export default function ProjectDocuments({ projectId, language, t, onCoverChange
         </TableBody>
       </Table>
     </Paper>
+    {diagram && <Suspense fallback={null}><ProjectDiagramDialog key={`${projectId}:${diagram.name}`} name={diagram.name} t={t} canEdit={canEdit && !diagram.archived && !diagram.superseded}
+      load={() => readProjectJsonDocument(projectId, diagram, MAX_DIAGRAM_BYTES)} onClose={() => setDiagram(null)}
+      save={async (next) => {
+        const file = new File([JSON.stringify(next, null, 1)], diagram.name, { type: 'application/json' });
+        setDiagram(await developmentApi.uploadDocument(projectId, file, { folder: diagram.folder, revision: diagram.revision, replaces: diagram.id }));
+        await load();
+      }} /></Suspense>}
     <Dialog open={!!confirmArchive} onClose={() => setConfirmArchive(null)} maxWidth="xs" fullWidth>
       <DialogTitle>{t('documents.archiveConfirmTitle')}</DialogTitle>
       <DialogContent><Typography sx={{ fontSize: 13 }}>{confirmArchive && t('documents.archiveConfirm', { name: confirmArchive.name })}</Typography></DialogContent>

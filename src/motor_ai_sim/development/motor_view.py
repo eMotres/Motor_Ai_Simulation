@@ -634,8 +634,10 @@ def em_run_block(stored: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     ctx = row.get("shaft_context") if isinstance(row.get("shaft_context"), dict) else None
     if (ctx or _num(nums.get("shaft_conv")) == 1) and not summary_from_compact(row):
         return None
+    placed = (row.get("text") if isinstance(row.get("text"), dict) else {}).get("coil_placement")
     return {"numbers": {k: v for k, v in nums.items() if _num(v) is not None},
             **({"shaft_context": dict(ctx)} if ctx else {}),
+            **({"coil_placement": placed} if placed else {}),
             "provenance": provenance(row)}
 
 
@@ -816,12 +818,13 @@ def _panel_coupling(cp: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def build_panel(duty_summary: Any, kept: Dict[str, Any], thermal: Optional[Dict[str, Any]],
-                em_run: Optional[Dict[str, Any]], comparison: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
+                em_run: Optional[Dict[str, Any]], comparison: Optional[Dict[str, Any]] = None, slots: int = 0) -> Optional[Dict[str, Any]]:
     """The ONE results-panel block of a duty (see the section comment), or ``None`` when no EM numbers are stored at all.
 
     ``duty_summary`` - the duty's saved EM summary; ``kept`` - the duty's OWN records (``own_records``); ``thermal`` - its
     ``thermal_block``; ``em_run`` - its ``em_run_block``; ``comparison`` - the duty's flat row, of which only the configuration's saved
-    cogging torque (``cogging_*``) is read.
+    cogging torque (``cogging_*``) is read; ``slots`` - the configuration's slot count: with it a torque solved before the coils came onto
+    their own teeth (2026-12-26) is named an older calculation (``source.older_coils``).
     """
     base: Dict[str, Any] = {}
     em_from = None
@@ -829,7 +832,8 @@ def build_panel(duty_summary: Any, kept: Dict[str, Any], thermal: Optional[Dict[
         base = _panel_plain(duty_summary) or {}
         em_from = "summary"
     elif em_run and em_run.get("numbers"):
-        base = {**em_run["numbers"], **(em_run.get("shaft_context") or {})}
+        base = {**em_run["numbers"], **(em_run.get("shaft_context") or {}),
+                **({"coil_placement": em_run["coil_placement"]} if em_run.get("coil_placement") else {})}
         em_from = "em_run"
     cp = kept.get("coupled") if isinstance(kept.get("coupled"), dict) else None
     cl = kept.get("coupled_limit") if isinstance(kept.get("coupled_limit"), dict) else None
@@ -909,6 +913,9 @@ def build_panel(duty_summary: Any, kept: Dict[str, Any], thermal: Optional[Dict[
         source["f_carrier_hz"] = f_carrier
     if em_source == "em_run" and _num(base.get("coil_temp_C")) is not None:
         source["em_winding_c"] = _num(base["coil_temp_C"])
+    from motor_ai_sim.simulation.geometry_2d import older_coils
+    if older_coils(slots, (final.get("em") if em_overlaid else base).get("coil_placement")):
+        source["older_coils"] = True
     cogging = {k: v for k, v in (comparison or {}).items() if str(k).startswith("cogging") and v is not None}
     return {"summary": base, "cooling": cooling, "source": source, **({"cogging": _panel_plain(cogging, 1)} if cogging else {})}
 
@@ -943,12 +950,12 @@ def light_panel(panel: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     return {"summary": out, "source": panel.get("source") or {}}
 
 
-def panel_for_duty(cfg_duty: Any, stored_duty: Any, op: Dict[str, Optional[float]], comparison: Optional[Dict[str, Any]] = None
-                   ) -> Optional[Dict[str, Any]]:
+def panel_for_duty(cfg_duty: Any, stored_duty: Any, op: Dict[str, Optional[float]], comparison: Optional[Dict[str, Any]] = None,
+                   slots: int = 0) -> Optional[Dict[str, Any]]:
     """The panel of ONE duty from its config entry and its stored records (the steps feed has no ``build_view`` row)."""
     kept, _hidden = own_records(stored_duty or {}, op)
     summary = cfg_duty.get("summary") if isinstance(cfg_duty, dict) else None
-    return build_panel(summary, kept, thermal_block(kept), em_run_block(kept), comparison)
+    return build_panel(summary, kept, thermal_block(kept), em_run_block(kept), comparison, slots)
 
 
 def fields_block(rows: Any) -> Dict[str, Any]:
@@ -968,12 +975,12 @@ def fields_block(rows: Any) -> Dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 def build_view(die: str, config: str, result_rows: List[Dict[str, Any]], stored_by_duty: Dict[str, Any],
-               fields_by_duty: Dict[str, Any], configure_duties: set) -> Dict[str, Any]:
+               fields_by_duty: Dict[str, Any], configure_duties: set, slots: int = 0) -> Dict[str, Any]:
     """The view of one motor: the points-limited decision plus, per duty, everything that is stored.
 
     ``result_rows`` are ``motors._results`` rows (operating point, electromagnetic numbers, comparison);
     ``stored_by_duty`` is ``duty_results.get``; ``fields_by_duty`` is ``duty_fields.have``;
-    ``configure_duties`` the duties Configure can open through a full passport.
+    ``configure_duties`` the duties Configure can open through a full passport; ``slots`` the slot count (``build_panel``).
     """
     from motor_ai_sim import duty_results as dr
     duties = []
@@ -987,7 +994,7 @@ def build_view(die: str, config: str, result_rows: List[Dict[str, Any]], stored_
         thermal = thermal_block(kept)
         mechanical = mechanical_block(kept, duty_rotor_stress(kept))
         em_run = em_run_block(kept)
-        panel = build_panel(row.get("em_summary"), kept, thermal, em_run, row.get("comparison"))
+        panel = build_panel(row.get("em_summary"), kept, thermal, em_run, row.get("comparison"), slots)
         # the duty's own saved electromagnetic result (yaml) or any of its own records makes it a stored point
         has_anything = bool(row.get("electromagnetic") or row.get("comparison") or thermal or mechanical or em_run or fields)
         em_nums = row.get("electromagnetic") if isinstance(row.get("electromagnetic"), dict) else {}

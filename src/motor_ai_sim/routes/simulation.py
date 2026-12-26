@@ -1714,6 +1714,30 @@ def _effective_rpm(rpm=None) -> float:
         return 3950.0
 
 
+def _coil_placement_tag(geo_ov: Optional[dict] = None) -> Optional[str]:
+    """``geometry_2d.COILS_TAG`` on the slot counts whose coils came onto their own teeth on 2026-12-26, else None.
+
+    A result of such a machine from before that day was solved with the coils on the narrow teeth between the wound ones:
+    another machine, so the tag rides in every key a stored result is looked up by.  Any other count keeps its keys."""
+    from motor_ai_sim.config import get_config as _gc
+    from motor_ai_sim.simulation.geometry_2d import coils_tag, merge_geo_override, slots_of
+    return coils_tag(slots_of(merge_geo_override(dict((_gc() or {}).get("geometry") or {}),
+                                                 geo_ov if isinstance(geo_ov, dict) else None)))
+
+
+def _older_coils_of(res: Optional[dict], geo_ov: Optional[dict] = None) -> bool:
+    """Was this stored result of the loaded machine solved with its coils on other teeth (before 2026-12-26)?"""
+    tag = _coil_placement_tag(geo_ov) if res else None
+    return bool(tag) and res.get("coil_placement") != tag
+
+
+def _mark_older_coils(out: Dict[str, Any], geo_ov: Optional[dict] = None) -> None:
+    """Such a result is shown as one of another machine, with the reason (``stale_note``)."""
+    if not out.get("stale_geometry") and _older_coils_of(out, geo_ov):
+        from motor_ai_sim.simulation.geometry_2d import OLDER_COILS_NOTE
+        out.update(stale_geometry=True, stale_note=OLDER_COILS_NOTE)
+
+
 def _effective_winding(n_parallel=None, connection=None) -> tuple:
     """(n_parallel, connection) a solve will ACTUALLY use — explicit arguments
     first, then the connection label, then the shared config.
@@ -2170,6 +2194,9 @@ def _field_snap_key_fields(*, gamma_deg, I_phase_rms, mesh_size_mm, min_size_mm,
         # explicit and config-default spellings of the same machine collide.
         ("winding", _effective_winding(n_parallel, connection)),
     ))
+    _placed = _coil_placement_tag(geo_ov)
+    if _placed:
+        _kf["coil_placement"] = _placed
     # MAGNET TEMPERATURE.  The card's Br and its whole demagnetisation curve
     # move with it, so a snapshot solved with a 163 °C magnet is a different
     # field — and a different loss map — from the same request at 150 °C.
@@ -3679,6 +3706,7 @@ def _append_run_journal(result: Dict) -> None:
                    "connection": s.get("connection"), "coil_temp_C": s.get("coil_temp_C"),
                    "daxis_deg": _num(result.get("daxis_deg")),
                    "daxis_source": result.get("daxis_source"),
+                   "coil_placement": result.get("coil_placement"),
                    "demag": result.get("demag"), "eddy": result.get("eddy_coupled")},
             "metrics": {k: _num(s.get(k)) for k in _mkeys if s.get(k) is not None},
             "end3d_k": _num((s.get("end3d") or {}).get("k_flux")) if isinstance(s.get("end3d"), dict) else None,
@@ -6061,6 +6089,9 @@ def get_fem_transient(
         _mseg = None
     if _mseg is not None:
         _sb_key_fields["magnet_segmentation"] = ("mseg", _mseg)
+    _placed = _coil_placement_tag(_geo_ov)     # results of before 2026-12-26 had the coils on other teeth
+    if _placed:
+        _sb_key_fields["coil_placement"] = _placed
     # THE COIL an AUTO end-winding factor is billed at (review of #1149): a named configuration's coil / lead edits change k_end, so two configurations
     # of one geometry must never share an entry.  Only when a configuration's edit applies - every other machine keeps the key it always had.
     if float(end_winding_factor) <= 0.0:
@@ -6162,6 +6193,7 @@ def get_fem_transient(
             _out["geo_fingerprint_live"] = _live_geo_fp
             _out["stale_geometry"] = (
                 None if not _saved_geo_fp else (not _geo_fp_module().same(_saved_geo_fp, _live_geo_fp, _geo_ov)))
+            _mark_older_coils(_out, _geo_ov)
             _out["stale_reason"] = (
                 "geometry" if _out["stale_geometry"]
                 else ("inputs" if _out["stale"] else None))
@@ -7044,7 +7076,8 @@ def get_fem_transient(
                 _bconn = str(_sbres.get("connection")
                              or (_gcb().get("winding") or {}).get("connection")
                              or "")
-                if _bench_read(_sbres.get("geo_fingerprint"), _bconn) is None:
+                if _bench_read(_sbres.get("geo_fingerprint"), _bconn,
+                               placement=_sbres.get("coil_placement")) is None:
                     log.info("bench Ld/Lq: not cached for this machine — "
                              "measuring (3 quick solves)…")
                     _bench_compute(_geo_ov, _bconn)
@@ -7343,6 +7376,7 @@ def load_run_ledger_entry(key: str):
     _saved_geo_fp = out.get("geo_fingerprint")
     out["stale_geometry"] = (None if not _saved_geo_fp
                              else (not _geo_fp_module().same(_saved_geo_fp, _geometry_fingerprint(None))))
+    _mark_older_coils(out)
     log.info("run ledger: %s served from the History popover (computed %s)",
              key, blob.get("computed_at"))
     return out
@@ -7378,19 +7412,24 @@ def _bench_cache_path():
 
 
 def _bench_key(fp: str, conn: str, i_probe: float = _BENCH_I_PROBE_ARMS,
-               cards: Optional[str] = None) -> str:
+               cards: Optional[str] = None, placement: Optional[str] = None) -> str:
     """The machine, its connection, the probe current AND its magnet, steel and
     conductor: the print is the geometry alone, so after a new magnet or steel
-    the old one's Ld, Lq and ψ_PM answered for it."""
-    return "%s_C%s_I%.2f_M%s" % (
+    the old one's Ld, Lq and ψ_PM answered for it.  ``P12`` = the mean of twelve
+    rotor positions (``fem_solver_2d.PROBE_POSITIONS``; an entry without it is
+    one position), ``placement`` = the coils' mark (``geometry_2d.coils_tag``)."""
+    return "%s_C%s_I%.2f_M%s_P12%s" % (
         fp, conn or "cfg", float(i_probe),
-        cards or _card_values_print(em_only=True))
+        cards or _card_values_print(em_only=True), "_" + placement if placement else "")
 
 
 def _bench_read(fp: Optional[str], conn: Optional[str],
-                i_probe: float = _BENCH_I_PROBE_ARMS) -> Optional[dict]:
+                i_probe: float = _BENCH_I_PROBE_ARMS,
+                placement: Optional[str] = None) -> Optional[dict]:
     """Cache-only lookup — the summary builder calls this on EVERY build
-    (including restore rebuilds), so it must never start a solve."""
+    (including restore rebuilds), so it must never start a solve.  A caller that
+    leaves ``placement`` out on a machine that has one misses; it is never handed
+    the other coils' values."""
     if not fp:
         return None
     try:
@@ -7402,7 +7441,7 @@ def _bench_read(fp: Optional[str], conn: Optional[str],
         _cards = _card_values_print(em_only=True)
         # the entry written under this fingerprint, else under its legacy49 alias (written 2026-11-15 .. 2026-11-25)
         for _f in _geo_fp_module().accepted(fp):
-            _hit = _all.get(_bench_key(_f, str(conn or ""), i_probe, _cards))
+            _hit = _all.get(_bench_key(_f, str(conn or ""), i_probe, _cards, placement))
             if _hit:
                 return _hit
         return None
@@ -7416,7 +7455,8 @@ def _bench_compute(geo_ov: Optional[dict], conn: str,
     Raises on any frame/convergence doubt; writes the cache on success."""
     import json as _j, math as _m, time as _t2
     from motor_ai_sim.config import get_config as _gc
-    from motor_ai_sim.simulation.fem_solver_2d import (em_transient_eval,
+    from motor_ai_sim.simulation.fem_solver_2d import (PROBE_POSITIONS,
+                                                       em_transient_eval,
                                                        noload_psi_pm)
     _fp = _geometry_fingerprint(geo_ov)
     _cards = _card_values_print(em_only=True)
@@ -7435,7 +7475,7 @@ def _bench_compute(geo_ov: Optional[dict], conn: str,
                      int(_geo_cfg.get("num_poles") or 1)) or 1
     _cal_D = float(_geo_cfg.get("stator_diameter") or 0.0) or 40.0
     _cal_mesh = round(min(2.0, max(0.5, 1.4 * _cal_D / 150.0)), 2)
-    _knobs = dict(n_steps_per_period=6, n_periods=1.0,
+    _knobs = dict(**PROBE_POSITIONS,
                   mesh_size_mm=_cal_mesh, min_size_mm=0.3,
                   outer_air_factor=1.2, gap_layers=2.0,
                   n_sectors=_cal_ns if _cal_ns >= 2 else -1,
@@ -7477,6 +7517,7 @@ def _bench_compute(geo_ov: Optional[dict], conn: str,
         "psi_pm_mWb": round(1e3 * float(_pm), 3),
         "I_probe_arms": float(i_probe),
         "daxis_deg": round(_dax, 3),
+        **({"coil_placement": _rq["coil_placement"]} if _rq.get("coil_placement") else {}),
         "connection": conn or None,
         "geo_fingerprint": _fp,
         "method": ("small-signal probe at the I=0 iron state — bench/LCR "
@@ -7492,7 +7533,7 @@ def _bench_compute(geo_ov: Optional[dict], conn: str,
             _all = _j.loads(_cpath.read_text(encoding="utf-8"))
         except Exception:
             pass
-        _all[_bench_key(_fp, conn, i_probe, _cards)] = {
+        _all[_bench_key(_fp, conn, i_probe, _cards, _rq.get("coil_placement"))] = {
             k: v for k, v in out.items() if k != "cached"}
         _cpath.write_text(_j.dumps(_all, indent=1, ensure_ascii=False),
                           encoding="utf-8")
@@ -7613,7 +7654,8 @@ def get_pwm_waveform(
     if _need_bench:
         _conn = str(connection or (_cfg.get("winding", {}) or {})
                     .get("connection") or "")
-        _bench = (_bench_read(_geometry_fingerprint(_geo_ov), _conn)
+        _bench = (_bench_read(_geometry_fingerprint(_geo_ov), _conn,
+                              placement=_coil_placement_tag(_geo_ov))
                   or _bench_compute(_geo_ov, _conn))
     _ld = float(Ld_mH if Ld_mH is not None else _bench["Ld_mH"]) * 1e-3
     _lq = float(Lq_mH if Lq_mH is not None else _bench["Lq_mH"]) * 1e-3
@@ -7666,7 +7708,8 @@ def get_bench_ldq(
     _conn = str(connection or (_gc().get("winding", {}) or {})
                 .get("connection") or "")
     if not fresh:
-        _hit = _bench_read(_geometry_fingerprint(_geo_ov), _conn)
+        _hit = _bench_read(_geometry_fingerprint(_geo_ov), _conn,
+                           placement=_coil_placement_tag(_geo_ov))
         if _hit:
             return {**_hit, "cached": True}
     return _bench_compute(_geo_ov, _conn)
@@ -8768,6 +8811,15 @@ def _build_transient_summary(
     # primaries, so an applied design was billed against a chimera's mass.
     from motor_ai_sim.simulation.geometry_2d import merge_geo_override as _merge_geo
     _geo_cfg = _merge_geo(dict(_gc().get("geometry", {})), geo_override)
+    # A REBUILD of a run whose coils stood on other teeth (before 2026-12-26) keeps the no-load flux and the bench values it
+    # was reported with: a probe of today would put this machine's into that one's inductances and droop.
+    from motor_ai_sim.simulation.geometry_2d import (OLDER_COILS_NOTE as _OLDER_COILS_NOTE,
+                                                     older_coils as _older_coils, slots_of as _slots_of)
+    _other_coils = _older_coils(_slots_of(_geo_cfg), sbres.get("coil_placement"))
+    _had = dict(sbres.get("summary") or {}) if _other_coils else {}
+    _bench_block = (_had.get("bench_ldq") if _other_coils
+                    else _bench_read(sbres.get("geo_fingerprint"), sbres.get("connection"),
+                                     placement=sbres.get("coil_placement")))
     _masses = _compute_masses(_p, _geo_cfg,
                               k_end=float(sbres.get("end_winding_factor", 0.0) or 0.0))
     # TOTAL (active + shaft) stays the divisor of torque/power/loss density — the
@@ -9091,7 +9143,7 @@ def _build_transient_summary(
             from motor_ai_sim.simulation.fem_solver_2d import noload_psi_pm
             _geo_sum = dict(_geo_cfg)
             _pp_sum = int(_geo_sum.get("num_poles", 0)) // 2
-            _pm, _q0 = noload_psi_pm(
+            _pm, _q0 = (float(_had.get("psi_pm_Wb") or 0.0), 0.0) if _other_coils else noload_psi_pm(
                 _geo_sum, dict(_gc().get("winding", {}) or {}), _pp_sum,
                 0, float(sbres.get("daxis_deg", 0.0)),
                 geo_override=geo_override,
@@ -9099,7 +9151,9 @@ def _build_transient_summary(
                 connection=(str(sbres.get("connection")) or None),
                 # …and at the RUN's own magnet temperature (2026-10-30).
                 magnet_temp_c=magnet_temp_c)
-            if abs(_pm) > 1e-9 and abs(_q0) > 0.05 * abs(_pm):
+            if _other_coils and not _pm:
+                _dq_note = "no no-load flux was stored with this run, and it was " + _OLDER_COILS_NOTE
+            elif abs(_pm) > 1e-9 and abs(_q0) > 0.05 * abs(_pm):
                 _dq_note = ("no-load ψq is %.1f%% of ψ_PM — frame suspect, "
                             "Ld/Lq withheld" % (100 * abs(_q0 / _pm)))
             else:
@@ -9147,8 +9201,7 @@ def _build_transient_summary(
             # when no bench Ld/Lq exist for this machine yet.
             _T_rel = None
             try:
-                _b = (_bench_read(sbres.get("geo_fingerprint"),
-                                  sbres.get("connection")) or {})
+                _b = _bench_block or {}
                 if _b.get("Ld_mH") and _b.get("Lq_mH") and _id_s is not None:
                     _T_rel = (1.5 * _pp_s
                               * (float(_b["Ld_mH"]) - float(_b["Lq_mH"])) * 1e-3
@@ -9286,6 +9339,8 @@ def _build_transient_summary(
         # connection and nothing moved" became unanswerable.
         "connection": _conn,
         "n_parallel": _npar,
+        # on the slot counts whose coils came onto their own teeth on 2026-12-26: a stored point without it is older
+        **({"coil_placement": sbres["coil_placement"]} if sbres.get("coil_placement") else {}),
         # STRANDS IN HAND, STRIPS PER ROW, and what they make the coil.  The
         # slot holds num_wires_per_slot wire ROWS of wire_split strips each, a
         # row's strips being consecutive SERIES turns; turns_per_coil =
@@ -9750,8 +9805,7 @@ def _build_transient_summary(
         # values at the I≈0 iron state, per machine + connection.  Cache READ
         # only (this builder also runs on restore rebuilds); the live-machine
         # solve path fills the cache right before building this summary.
-        "bench_ldq": _bench_read(sbres.get("geo_fingerprint"),
-                                 sbres.get("connection")),
+        "bench_ldq": _bench_block,
         # Torque lost to SATURATION — the demag cell's sibling (user's point:
         # torque falls to saturation too, and the two must not be conflated).
         # Zero extra solves: the unsaturated PM torque is 1.5·p·ψ_PM·i_q with

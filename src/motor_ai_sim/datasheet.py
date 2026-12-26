@@ -1457,7 +1457,7 @@ def build_datasheet(*, die: str, cfg: str, die_doc: Dict[str, Any],
     try:
         from motor_ai_sim import cogging as _cog
         _cv = _cog.view(_cog.block_of(cfg_doc),
-                        current_sig=_cog.current_build_sigs(die_doc, cfg_doc),
+                        current_sig=_cog.block_build_sigs(die_doc, cfg_doc),
                         cfg_doc=cfg_doc, stored_by_duty=_ctrl_by_duty)
     except Exception:                            # noqa: BLE001 - a missing row must not fail a datasheet
         _cv = None
@@ -1959,21 +1959,24 @@ def build_datasheet(*, die: str, cfg: str, die_doc: Dict[str, Any],
     # value an LCR meter reads at I≈0, the LOADED pair is the incremental
     # (frozen-permeability) value at the duty's own iron state.  Both are
     # stated, each labelled with its own basis.
-    bench = next((_g(d, "summary.bench_ldq") for d in duties
-                  if _g(d, "summary.bench_ldq")), None) or \
+    from motor_ai_sim import run_currency as _rc
+    from motor_ai_sim.simulation.geometry_2d import OLDER_COILS_NOTE, slots_of
+    _probe = _rc.bench_ldq(duties, slots_of(geo)) or {}
+    bench = _probe.get("block") or \
         (((passport or {}).get("passport") or {}).get("ldq0") if passport else None)
+    _probe_note = "; " + OLDER_COILS_NOTE if _probe.get("older_coils") else ""
     if bench and bench.get("Ld_mH") and _delta:
         one("Ld, bench, star-equivalent (mH)", float(bench["Ld_mH"]) / 3.0,
             "winding value ÷ 3 — the per-phase inductance of the equivalent "
-            "star; the winding's own is below", 4)
+            "star; the winding's own is below" + _probe_note, 4)
         one("Lq, bench, star-equivalent (mH)", float(bench["Lq_mH"]) / 3.0,
             "", 4)
     if bench and bench.get("Ld_mH"):
         one("Ld, bench (mH)" + (" — winding" if _delta else ""), bench.get("Ld_mH"),
             "small-signal at the I≈0 iron state, rotor locked on a magnet — what "
-            "an LCR meter measures on the finished motor", 4)
+            "an LCR meter measures on the finished motor" + _probe_note, 4)
         one("Lq, bench (mH)" + (" — winding" if _delta else ""), bench.get("Lq_mH"),
-            "same probe, rotor locked between magnets", 4)
+            "same probe, rotor locked between magnets" + _probe_note, 4)
         if bench.get("Ld_mH") and bench.get("Lq_mH"):
             one("Saliency Lq / Ld (bench)",
                 float(bench["Lq_mH"]) / float(bench["Ld_mH"]),

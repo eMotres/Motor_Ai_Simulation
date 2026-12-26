@@ -585,7 +585,7 @@ def solver(fake, monkeypatch):
     return mode
 
 
-BODY = {"point": {"current_A_rms": 10, "gamma_deg": 5, "rpm": 3000, "daxis_deg": 0, "magnet_temp_c": 80}, "preset": "quick",
+BODY = {"point": {"current_A_rms": 10, "gamma_deg": 5, "rpm": 3000, "daxis_deg": 210, "magnet_temp_c": 80}, "preset": "quick",
         "geo": None, "mat": json.dumps({"assignment": {"stator_core": "20SW1200", "rotor_core": "20SW1200", "magnet": "N45SH"}, "materials": {}})}
 
 
@@ -651,7 +651,7 @@ def test_an_unknown_d_axis_is_no_obstacle_and_a_known_one_is_taken_over(env, fol
     from motor_ai_sim.field3d import daxis
     for ask, needed in ((STILL, True), (BODY, False)):
         body = {**ask, "point": {k: v for k, v in BODY["point"].items() if k != "daxis_deg"}}
-        for there in (None, 60.0):
+        for there in (None, 210.0):
             monkeypatch.setattr(daxis, "known", lambda override, connection: there)
             p = client.post("/api/static3d/runs/plan", json=body, headers=env["admin"]).json()
             assert p["inputs"].get("daxis_deg") == there and not [x for x in p["problems"] if x["field"] == "daxis_deg"]

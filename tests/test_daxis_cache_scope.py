@@ -159,7 +159,7 @@ def test_an_unusable_disk_entry_is_a_miss_and_is_replaced(tmp_path, solver, junk
     alice = _ws(tmp_path, "alice")
     skey = "_".join(str(x) for x in F._daxis_topology_key(_P, GEO, WIND))
     disk = alice.root / ".daxis_cache.json"
-    other = "psipm_v3_fp_L1_C2S_w2-x_T6P1_m0"      # a ψ_PM entry sharing the file
+    other = "psipm_v4_fp_L1_C2S_w2-x_T6P1_m0"      # a ψ_PM entry sharing the file
     disk.write_text(json.dumps({skey: junk, other: [1.0, 2.0]}))
     with WS.use_workspace(alice):
         assert _resolve() == pytest.approx(DAX_A)
@@ -274,12 +274,12 @@ def test_psi_pm_disk_entry_of_other_cards_or_old_version_is_not_served(
     try:
         k_n52 = F.psipm_cache_key(_MAT_GEO, _MAT_WIND,
                                   materials=F._noload_material_fingerprint())
-        v2 = k_n52.replace("psipm_v3_", "psipm_v2_").rsplit("_", 1)[0]
+        v2 = k_n52.replace("psipm_v4_", "psipm_v2_").rsplit("_", 1)[0]
     finally:
         set_request_materials(None)
     ldq = {"Ld_mH": 0.1, "Lq_mH": 0.2}
     disk.write_text(json.dumps({k_n52: [2.0e-4, 1e-9], v2: [9.0, 9.0],
-                                "ldq0_v2_%s_M20" % k_n52: ldq}))
+                                "ldq0_v3_%s_M20" % k_n52: ldq}))
 
     set_request_materials(n52)
     try:                      # the same cards: served, no solve

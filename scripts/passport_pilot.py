@@ -104,6 +104,8 @@ def cmd_prepare(a: argparse.Namespace) -> None:
     for M, spec in MACHINES.items():
         os.environ["MOTOR_AI_SIM_CONFIG"] = str(work / "inputs" / "ws_motor_config.yaml")
         from motor_ai_sim.passport_v1 import snapshot as S
+        if (work / "out" / M / "results.jsonl").exists() and (work / "out" / M / "snapshot.json").exists():
+            _snap(work / "out" / M)                 # stops here when those results are of the older coil placement
         cfg = _load_yaml(inp / sub / f"{spec['config']}.yaml")
         src = {
             "die.yaml": _sha(inp / sub / "die.yaml"),
@@ -254,8 +256,13 @@ class Runner:
 
 
 def _snap(od: Path) -> Dict[str, Any]:
+    from motor_ai_sim.passport_v1.snapshot import older_coils_problem
     with open(od / "snapshot.json", encoding="utf-8") as fh:
-        return json.load(fh)
+        snap = json.load(fh)
+    why = older_coils_problem(snap)
+    if why:
+        raise SystemExit(f"{od}: {why}")
+    return snap
 
 
 def _state(od: Path) -> Dict[str, Any]:

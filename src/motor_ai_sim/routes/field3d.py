@@ -111,6 +111,10 @@ def _plan(req: PlanRequest, authorization: Optional[str]) -> Dict[str, Any]:
         axis = DX.known(override, inputs.get("connection"))
         if axis is not None:
             inputs["daxis_deg"] = round(axis, 4)
+    foreign = None
+    if inputs.get("daxis_deg") is not None:                  # typed, or of a 2-D run: the 3-D winding stands on today's slots
+        here, foreign = DX.in_these_slots(inputs["daxis_deg"], override, inputs.get("connection"))
+        inputs["daxis_deg"] = I._plain(round(here, 4))
     caps = E.capabilities()
     presets = {n: _deliverable(p, caps) for n, p in S.presets(machine["od_mm"], machine["gap_mm"]).items()}
     if req.settings is None and req.preset not in presets:
@@ -121,6 +125,9 @@ def _plan(req: PlanRequest, authorization: Optional[str]) -> Dict[str, Any]:
         settings = S.validate(raw)
         problems += E.not_delivered(settings, caps)
         problems += [e.problem for e in I.ready(inputs, settings["solve_type"])]
+        if foreign is not None and settings["solve_type"] in S.AXIS_OF_2D:
+            problems.append(S.problem("daxis_deg", "foreign_axis", "the d axis of the 2-D side, %.4g deg, is another motor's: this one has it at %.4g deg; clear the field"
+                                      % (inputs["daxis_deg"], foreign), value=inputs["daxis_deg"], own=foreign))
         engine = caps["cost"].get(settings["solve_type"])
         if engine:
             est = S.estimate(machine, settings, engine, ST.measured(caps["cost"], caps.get("version")))

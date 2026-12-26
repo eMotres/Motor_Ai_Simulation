@@ -489,7 +489,7 @@ def _winding_cache_identity(geo, wind, num_poles=None) -> str:
     """
     import hashlib
     import json
-    from motor_ai_sim.simulation.geometry_2d import build_winding_layout
+    from motor_ai_sim.simulation.geometry_2d import build_winding_layout, coils_tag
     geo, wind = geo or {}, wind or {}
     slots = int(geo.get("num_slots") or round(float(geo.get("num_seg") or 0)
                 * float(geo.get("num_slots_per_segment") or 0)))
@@ -501,7 +501,9 @@ def _winding_cache_identity(geo, wind, num_poles=None) -> str:
                                   single_layer=int(wind.get("layers", 1)) == 1,
                                   layout_str=wind.get("layout") or None)
     payload = json.dumps(layout, separators=(",", ":"), ensure_ascii=True)
-    return "w2-" + hashlib.sha256(payload.encode("ascii")).hexdigest()
+    # w3: the slot counts whose coils came onto their own teeth on 2026-12-26 (geometry_2d.first_wound_tooth); an angle
+    # or a flux measured before that belongs to another machine.  Every other count keeps the entries it has.
+    return ("w3-" if coils_tag(slots) else "w2-") + hashlib.sha256(payload.encode("ascii")).hexdigest()
 
 
 def psipm_cache_key(geo, wind, connection=None, materials=None) -> str:
@@ -555,11 +557,19 @@ def psipm_cache_key(geo, wind, connection=None, materials=None) -> str:
     # divides that error by a small i_d — a stale ψ_PM put Ld 29 % and 17 %
     # low (40 mm 12s/14p: 28 % and ~75 %).
     # v2 entries are simply never matched again (a miss, not a wrong answer).
-    return "psipm_v3_%s_L%s_C%s_%s_%s_%s" % (
+    # v4 (2026-12-26): the mean of twelve positions (PROBE_POSITIONS); a v3
+    # entry is one position solved six times.
+    return "psipm_v4_%s_L%s_C%s_%s_%s_%s" % (
         _fp, int((wind or {}).get("layers", 1) or 1), _conn_pm or "cfg",
         _winding_cache_identity(geo, wind), _scale,
         str(materials) if materials else "m-unspecified")
 
+
+#: WHERE THE ROTOR STANDS IN THE NO-LOAD AND SMALL-CURRENT PROBES: twelve positions 5 electrical degrees apart.
+#: In the d-q frame a three-phase machine repeats every 60 electrical degrees, so the six frames of one period the probes
+#: used to take (60 degrees apart) were ONE position solved six times: psi_PM, the no-load KV and Ld / Lq carried the
+#: slot ripple of that position (200 mm, 24 slots / 28 poles: psi_PM 1.4 % low).  A sixth of a period, evenly filled.
+PROBE_POSITIONS = {"n_steps_per_period": 72, "n_periods": 1.0 / 6.0}
 
 #: The parts whose cards the NO-LOAD field sees: the magnets that drive it and
 #: every solid that can carry or shunt it.  Copper, the slot liner and the wire
@@ -878,7 +888,7 @@ def noload_psi_pm(geo, wind, pole_pairs, n_sectors, daxis_deg,
                  magnet_temp_c=None):
     """Magnet flux linkage ψ_PM [Wb, phase] — the d-axis flux at I = 0.
 
-    One cheap no-load transient (6 frames on the calibration mesh), parked into
+    One cheap no-load transient (``PROBE_POSITIONS``, on the calibration mesh), parked into
     the same d-q frame the loaded solve uses, cached per geometry next to the
     d-axis angle: ψ_PM is what separates Ld from the PM contribution in
     ψd = ψ_PM + Ld·id, and without it a single load point cannot yield Ld.
@@ -918,13 +928,13 @@ def noload_psi_pm(geo, wind, pole_pairs, n_sectors, daxis_deg,
     # ("the summary will carry none") from 13:23 to 22:30 that day.
     _conn_pm = str(connection or (wind or {}).get("connection") or "")
     cal = em_transient_eval(
-        n_steps_per_period=6, n_periods=1.0, gamma_deg=0.0, I_phase_rms=0.0,
+        **PROBE_POSITIONS, gamma_deg=0.0, I_phase_rms=0.0,
         mesh_size_mm=_cal_mesh, min_size_mm=0.3, outer_air_factor=1.2,
         gap_layers=2.0, n_sectors=_cal_ns if _cal_ns >= 2 else -1,
         coil_temp_c=120.0, rotor_eddy=False, iron_template=True,
         structured_gap=True, geo_mesh=True, geo_override=geo_override,
         element_order=2, daxis_deg=float(daxis_deg), progress_cb=progress_cb,
-        # ψ sampler, not a cogging run: 6 frames, never raised (8997bb3 made
+        # ψ sampler, not a cogging run: 12 frames, never raised (8997bb3 made
         # this probe 96/120 frames — +50–70 s per new geometry).
         sampling_purpose="internal_probe",
         magnet_temp_c=(None if magnet_temp_c is None else float(magnet_temp_c)),
@@ -936,9 +946,12 @@ def noload_psi_pm(geo, wind, pole_pairs, n_sectors, daxis_deg,
     from motor_ai_sim.simulation.drive import park as _park
     ang = cal.get("rotor_angle_deg") or []
     pa, pb, pc = cal.get("psi_A_Wb"), cal.get("psi_B_Wb"), cal.get("psi_C_Wb")
+    # The angle the solve USED, not the one it was handed: an angle in the slot numbers of before 2026-12-26 is turned
+    # inside, and these flux linkages belong to the coils of today.
+    _dax = float(cal.get("daxis_deg", daxis_deg))
     ds, qs = [], []
     for k, a in enumerate(ang):
-        th = _m.radians(a * float(pole_pairs) + float(daxis_deg) - 90.0)
+        th = _m.radians(a * float(pole_pairs) + _dax - 90.0)
         d, q = _park(pa[k], pb[k], pc[k], th)
         ds.append(d); qs.append(q)
     import numpy as _np
@@ -981,7 +994,7 @@ def noload_incremental_ldq(geo, wind, pole_pairs, daxis_deg,
     document does too — *"Ld/Lq also need to be given at 20 degrees and at
     zero current, like KV"*.
 
-    ONE cheap no-load transient (the ψ_PM calibration knobs: 6 frames on the
+    ONE cheap no-load transient (the ψ_PM calibration knobs: ``PROBE_POSITIONS`` on the
     calibration mesh) with the magnets and the winding at ``magnet_temp_c`` /
     ``coil_temp_c``, and the differential probe of
     ``frozen_permeability_ldq`` run on its frames.  "Zero current" is not
@@ -997,7 +1010,8 @@ def noload_incremental_ldq(geo, wind, pole_pairs, daxis_deg,
     import json as _j, os as _os
     # v2 (2026-10-11): the block's Ld/Lq are the DIFFERENTIAL values; a v1
     # entry holds the frozen-permeability secant ones and must not be served.
-    key = "ldq0_v2_%s_M%g" % (psipm_cache_key(
+    # v3 (2026-12-26): over four DIFFERENT positions (PROBE_POSITIONS).
+    key = "ldq0_v3_%s_M%g" % (psipm_cache_key(
                                   geo, wind, connection,
                                   materials=_noload_material_fingerprint()),
                               float(magnet_temp_c))
@@ -1016,7 +1030,7 @@ def noload_incremental_ldq(geo, wind, pole_pairs, daxis_deg,
     _cal_mesh = round(min(2.0, max(0.5, 1.4 * _cal_D / 150.0)), 2)
     _conn = str(connection or (wind or {}).get("connection") or "")
     cal = em_transient_eval(
-        n_steps_per_period=6, n_periods=1.0, gamma_deg=0.0, I_phase_rms=0.0,
+        **PROBE_POSITIONS, gamma_deg=0.0, I_phase_rms=0.0,
         mesh_size_mm=_cal_mesh, min_size_mm=0.3, outer_air_factor=1.2,
         gap_layers=2.0, n_sectors=_cal_ns if _cal_ns >= 2 else -1,
         coil_temp_c=float(coil_temp_c), magnet_temp_c=float(magnet_temp_c),
@@ -2595,7 +2609,10 @@ def _field2d_static_inputs(
     n_wires      = _cond_slot(geo) or geo.get("num_wires_per_slot", 14)
     pole_pairs   = p.num_poles // 2
     I_coil_peak  = I_phase_rms / n_parallel * math.sqrt(2)
-    theta_e      = math.radians(rotor_angle_deg * pole_pairs + gamma_deg + DAXIS_SHIFT_DEG)
+    from motor_ai_sim.simulation.geometry_2d import slots_renumbered
+    # the constant was written for the slot numbers of before 2026-12-26: the same operating point in today's
+    _daxis_static = DAXIS_SHIFT_DEG - (pole_pairs * 360.0 / p.num_slots if slots_renumbered(p.num_slots) else 0.0)
+    theta_e      = math.radians(rotor_angle_deg * pole_pairs + gamma_deg + _daxis_static)
     I_ph = {
         'A': I_coil_peak * math.cos(theta_e),
         'B': I_coil_peak * math.cos(theta_e - 2 * math.pi / 3),
@@ -4626,11 +4643,13 @@ def _fem_transient_sliding_band_once(
                                  # eta -0.86 pp (docs/SOLVER_TRIALS_2026-07-30.md F2).
     daxis_deg: Optional[float] = None,  # ← THE D-AXIS REFERENCE, GIVEN.  None = measure
                                  # it (a 24-frame no-load solve, ~39 s, cached per
-                                 # geometry).  A number is taken AS IS and nothing
-                                 # is solved for it: on a topology whose zero is
-                                 # already known — 24s/28p sits on 60.000° across
-                                 # every cross-section measured — re-deriving it
-                                 # per geometry buys nothing.  It is the user's
+                                 # geometry).  Nothing is solved for a number: on a
+                                 # topology whose zero is already known (24s/28p sits
+                                 # on 210° in every cross-section measured) re-deriving
+                                 # it per geometry buys nothing.  One in the slot
+                                 # numbers of before 2026-12-26 (24s/28p: 60°) is
+                                 # turned (`geometry_2d.daxis_in_these_slots`), one of
+                                 # another machine is refused.  It is the user's
                                  # number then, and the result says so
                                  # (`daxis_source`), because a reference nobody
                                  # can see is how γ ends up measured from the
@@ -5331,8 +5350,24 @@ def _fem_transient_sliding_band_once(
         if not (isinstance(daxis_deg, (int, float)) and math.isfinite(float(daxis_deg))):
             raise ValueError("daxis_deg must be a finite angle in degrees; got %r"
                              % (daxis_deg,))
-        daxis_eff = float(daxis_deg) % 360.0
-        _daxis_src = "manual"
+        # An angle given in the slot numbers of before 2026-12-26 (a stored duty, a panel nobody cleared) is the same
+        # rotor position in today's: gamma keeps its meaning, and the answer says that it was turned.  Imposed current
+        # samples need no turning: they are given against the DRIVE angle (pole pairs * rotor + gamma + d axis), which
+        # does not count slots.
+        from motor_ai_sim.simulation.geometry_2d import daxis_in_these_slots, foreign_daxis
+        daxis_eff, _daxis_turned = daxis_in_these_slots(
+            float(daxis_deg), p.num_slots, p.num_poles, dom.winding_layout)
+        _daxis_src = ("manual (%.4g deg in the slot numbering of before 2026-12-26)" % (float(daxis_deg) % 360.0)
+                      if _daxis_turned else "manual")
+        # The layout itself says where the d axis is, so an angle of another topology is refused on a machine nobody has
+        # measured yet too (the check against the measurements on file, below, is the finer one).
+        _of_layout = foreign_daxis(daxis_eff, p.num_slots, p.num_poles, dom.winding_layout)
+        if _of_layout is not None:
+            raise ValueError(
+                "d-axis pin %.1f° does not belong to this machine: the d axis of a %dp/%ds machine with this winding is "
+                "at %.1f°, so γ would sit %.0f° off the q-axis.  Clear the DAXIS field (empty = measure)."
+                % (float(daxis_deg) % 360.0, p.num_poles, p.num_slots, _of_layout,
+                   abs((daxis_eff - _of_layout + 180.0) % 360.0 - 180.0)))
         # A PIN FROM ANOTHER TOPOLOGY IS REFUSED (user 2026-09-03).  The panel
         # keeps DAXIS as a persisted field, and a duty snapshot / die record
         # can carry it onto a machine it was never measured on: the 24s/28p
@@ -6545,7 +6580,10 @@ def _fem_transient_sliding_band_once(
                 "Iscale": _six_w_of(nm),
                 "phase": ph,
                 "slot": _slot_j,
-                "coil": (_slot_j // 2 if _slot_j >= 0 else -1),
+                # The coil whose two sides the MODEL holds.  A cut of a sector runs through the middle of a wound tooth
+                # on some machines (24, 48 slots): the model then has one side of one coil and the other side of its
+                # image, and those two are the coil of the periodic machine.
+                "coil": (_slot_j // 2 % max(int(p.num_slots) // int(NS) // 2, 1) if _slot_j >= 0 else -1),
                 "nodes": np.unique(half["s"]["mesh"].t[:, idx]),   # stator-local node ids
             })
         # LOUD GUARD (2026-09-23): with Iunit = ±1 per body the slot's
@@ -6766,12 +6804,15 @@ def _fem_transient_sliding_band_once(
     # sets and the strand bonding.  Two configurations of one geometry and mesh
     # with different windings are different machines; with the catalog-wide
     # hot start and the carried Br map they must never share a state.
+    from motor_ai_sim.simulation.geometry_2d import coils_tag as _coils_tag
+    _coils_tag2 = _coils_tag(p.num_slots)
     try:
         import hashlib as _hl_wind
         _wind_fp = _hl_wind.sha1(json.dumps({
             "layout": [[str(_ph), int(_sg)] for _ph, _sg in dom.winding_layout],
             "np": int(n_parallel), "sd": str(star_delta or "star"),
-            "six": six_phase, "bond": strand_bonding},
+            "six": six_phase, "bond": strand_bonding,
+            **({"coils": _coils_tag2} if _coils_tag2 else {})},
             sort_keys=True, default=repr).encode()).hexdigest()[:16]
     except Exception:                       # noqa: BLE001 — identity only
         _wind_fp = ""
@@ -8262,6 +8303,10 @@ def _fem_transient_sliding_band_once(
                         _mem += [(_lst[_m], (1.0 if _ed_con[_lst[_m]]["Iunit"]
                                              >= 0.0 else -1.0))
                                  for _m in range(_s0, len(_lst), _k_sp)]
+                    if all(sg < 0.0 for _, sg in _mem):
+                        # a coil of two images in an antiperiodic sector: both sides run against the phase; the path is
+                        # counted along them (its current and its group's voltage only change their sign)
+                        _mem = [(b, 1.0) for b, _ in _mem]
                     _prep.append(next(b for b, sg in _mem if sg > 0.0))
                     _paths.append(_mem)
                     _pgrp.append(_gi)
@@ -13005,7 +13050,8 @@ def _fem_transient_sliding_band_once(
                       (_ffk["Fx_N"], _ffk["Fy_N"], _ffk["F_rotor_side_mag_N"]))
         _pa, _pb, _pc = _psi2(A2)
         _psiA.append(_pa); _psiB.append(_pb); _psiC.append(_pc)
-        if f_set2 is not None and _six_blk.get("sets_in_model") == [1, 2]:
+        if f_set2 is not None and _six_blk.get("xy_probe_valid"):
+            # (only where the sets repeat with the model's sector: else it holds a coil, or one side of it, of one set)
             # per-set phase-A flux linkage (one branch of that set) and the
             # electrical angle it was taken at — the per-set voltage, measured
             # (not assumed equal) wherever both sets are in the model
@@ -15643,6 +15689,9 @@ def _fem_transient_sliding_band_once(
         # gamma sweep; it is one float, and it belongs in every payload.
         "daxis_deg": round(float(daxis_eff), 4),
         "daxis_source": _daxis_src,
+        # Only on the slot counts whose coils came onto their own teeth on 2026-12-26 (8, 16, 18, 24, 30, 40, 42, 48 ...):
+        # a result of such a machine WITHOUT this line was solved with them on the narrow teeth between the wound ones.
+        **({"coil_placement": _coils_tag2} if _coils_tag2 else {}),
         # Optimizer candidates only (fix B): baseline reuse or own calibration,
         # and why.  Absent on every other solve.
         **({"daxis_policy": dict(_daxis_policy)} if _daxis_policy else {}),

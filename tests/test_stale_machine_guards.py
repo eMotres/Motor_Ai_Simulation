@@ -79,7 +79,8 @@ def test_restore_of_the_same_machine_is_not_geometry_stale(monkeypatch):
     a banner that cries wolf is a banner nobody reads."""
     from motor_ai_sim.routes import simulation as sim
 
-    saved = {"time_s": [0.0], "T_avg_Nm": 1.23, "geo_fingerprint": "same_fp"}
+    saved = {"time_s": [0.0], "T_avg_Nm": 1.23, "geo_fingerprint": "same_fp",
+             "coil_placement": sim._coil_placement_tag()}     # solved with the coils of today
     # Empty cache: a warm entry would be returned BEFORE the restore branch,
     # and whether one exists depends on what this machine last solved.
     monkeypatch.setattr(sim, "_fem_transient_cache", {})
@@ -103,7 +104,8 @@ def test_restore_of_an_unstamped_run_reports_unknown(monkeypatch):
     monkeypatch.setattr(sim, "_fem_transient_cache", {})
     monkeypatch.setitem(sim._last_transient_ref, "key", ("k",))
     monkeypatch.setitem(sim._last_transient_ref, "result",
-                        {"time_s": [0.0], "T_avg_Nm": 1.0})
+                        {"time_s": [0.0], "T_avg_Nm": 1.0,
+                         "coil_placement": sim._coil_placement_tag()})
     monkeypatch.setattr(sim, "_geometry_fingerprint", lambda *a, **k: "fp")
 
     out = sim.get_fem_transient(restore=True)

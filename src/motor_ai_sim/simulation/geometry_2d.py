@@ -477,13 +477,147 @@ def parse_winding_layout(layout_str: str) -> List[Tuple[str, int]]:
     return out
 
 
+# WHERE THE COILS ARE (2026-12-26).  The CAD winds every SECOND tooth and one of the wound teeth stands at +Y
+# (cadquery_geometry's coils, iron_template, static3d.strip_coil.coil_angles_deg).  Every reader of a layout takes slots
+# 2c and 2c + 1 as the two sides of coil c, so the slot NUMBERS have to begin at a side of a wound tooth.  They used to
+# begin at +x on every machine: right where +Y is an odd number of slot pitches from +x (12, 20, 28, 36, 60 slots), one
+# slot too far where it is an even number (8, 16, 24, 40, 48 ...): there each "coil" embraced the narrow tooth BETWEEN
+# two coils and the solver excited a machine nobody can wind (24 slots / 28 poles, 200 mm: torque 2.2 % low).
+
+def first_wound_tooth(num_slots: int) -> float:
+    """The tooth of coil 0, in slot pitches counter-clockwise from +x: the first wound tooth past the +x axis."""
+    return (int(num_slots) / 4.0) % 2.0 or 2.0
+
+
+def slot_of_angle(angle_deg: float, num_slots: int) -> int:
+    """The slot whose copper lies at ``angle_deg``: slots ``2c`` and ``2c + 1`` are the two sides of coil ``c``.
+
+    Counted from the wound tooth the copper lies against, so the answer does not hang on where the slot's middle is
+    (the wound and the narrow teeth differ in width).  An odd count has no "every second tooth": numbered from +x."""
+    n = int(num_slots)
+    if n % 2:
+        return int(float(angle_deg) % 360.0 * n / 360.0) % n
+    u = float(angle_deg) % 360.0 * n / 360.0 - first_wound_tooth(n)
+    c = math.floor(u / 2.0 + 0.5)
+    return (2 * c + (1 if u > 2 * c else 0)) % n
+
+
+def slots_renumbered(num_slots: int) -> bool:
+    """True where every number moved by one slot on 2026-12-26 (8, 16, 24, 32, 40, 48 ... slots)."""
+    return int(num_slots) > 0 and int(num_slots) % 8 == 0
+
+
+#: Identity of the coil placement in every key of a stored result, only on the machines where it changed.
+COILS_TAG = "coils-on-wound-teeth"
+
+
+def coils_tag(num_slots) -> Optional[str]:
+    """``COILS_TAG`` where a result from before 2026-12-26 is another machine's, else None (its keys stay as they were).
+
+    Those are the counts whose numbers moved, and 18, 30, 42 ... slots, where the two sides of a coil lay ON the old
+    border between two numbers and could both get the same one."""
+    try:
+        n = int(num_slots)
+    except (TypeError, ValueError):
+        return None
+    return COILS_TAG if n > 0 and n % 2 == 0 and n % 8 != 4 else None
+
+
+def slots_of(geo) -> int:
+    """The slot count of a geometry dict (``num_slots``, or segments times slots per segment); 0 when it names none."""
+    g = geo if isinstance(geo, dict) else {}
+    try:
+        return int(g.get("num_slots") or round(float(g.get("num_seg") or 0) * float(g.get("num_slots_per_segment") or 0)))
+    except (TypeError, ValueError):
+        return 0
+
+
+def older_coils(num_slots, placement) -> bool:
+    """A stored result (its ``coil_placement``) solved with the coils where they stood before 2026-12-26: another machine's."""
+    tag = coils_tag(num_slots)
+    return bool(tag) and placement != tag
+
+
+#: Said wherever such a result is shown.
+OLDER_COILS_NOTE = ("solved before 26 December 2026 with the coils on the teeth between the wound ones; "
+                    "solve it again before comparing")
+
+
+def daxis_of_layout(num_slots: int, num_poles: int, layout) -> Optional[float]:
+    """The d axis [electrical deg] the symmetry of the machine gives for this layout; None without a phase A or with an odd
+    slot count (its numbers begin at +x, not at a wound tooth).
+
+    A magnet of the CAD's rotor stands one pole pitch from +x, and a rotor field links most of phase A a quarter turn behind
+    the middle of phase A's copper, so ``DAXIS = 180 - arg(sum of direction * exp(j p angle))`` over the slots of phase A.
+    Measured: 60 for 12/14 and 36/42, 120 for 12/10, 330 for 24/20, 210 for 24/28 and 48/56, over 1000 cross-sections."""
+    n, pp = int(num_slots), int(num_poles) // 2
+    if n % 2:
+        return None
+    t0, z = first_wound_tooth(n), 0j
+    for k, (phase, direction) in enumerate(layout):
+        if str(phase) == "A" and direction:
+            a = math.radians((t0 - 0.5 + k) * 360.0 / n * pp)
+            z += direction * complex(math.cos(a), math.sin(a))
+    return None if abs(z) < 1e-9 else round(180.0 - math.degrees(math.atan2(z.imag, z.real)), 6) % 360.0
+
+
+def _far(a: float, b: float) -> float:
+    """The angle between two directions [deg]."""
+    return abs((float(a) - float(b) + 180.0) % 360.0 - 180.0)
+
+
+#: A given d axis further than this from the one of the layout is another machine's number.  Measured axes keep within 1 deg
+#: of it, one unsymmetric cross-section stands 15 deg off; two topologies differ by 60 deg and more.
+DAXIS_FOREIGN_DEG = 30.0
+
+
+def daxis_in_these_slots(daxis_deg: float, num_slots: int, num_poles: int, layout) -> Tuple[float, bool]:
+    """``(angle, moved)``: a GIVEN d axis in today's slot numbers.
+
+    It may have been measured with the numbers of before 2026-12-26 (60 deg on every 24/28 machine).  The coils moved by one
+    slot against the iron, so the same rotor position is now ``p * pitch`` further back; an angle near the old axis is
+    turned by exactly that and gamma keeps its meaning.  The two axes are 180 deg * poles / slots apart, 210 for 24/28 and
+    more than 70 for any concentrated winding, so no angle is near both and one that was turned is not turned again.  One near
+    neither is left alone, for :func:`foreign_daxis` to refuse."""
+    g = float(daxis_deg) % 360.0
+    now = daxis_of_layout(num_slots, num_poles, layout) if slots_renumbered(num_slots) else None
+    if now is None:
+        return g, False
+    turn = (int(num_poles) // 2) * 360.0 / int(num_slots)
+    if _far(g, now + turn) <= DAXIS_FOREIGN_DEG < _far(g, now):
+        return (g - turn) % 360.0, True
+    return g, False
+
+
+def foreign_daxis(daxis_deg: float, num_slots: int, num_poles: int, layout) -> Optional[float]:
+    """The d axis of the layout when a given one is another machine's (``DAXIS_FOREIGN_DEG``), else None.  Needs no measurement."""
+    now = daxis_of_layout(num_slots, num_poles, layout)
+    return now if now is not None and _far(daxis_deg, now) > DAXIS_FOREIGN_DEG else None
+
+
+def _on_wound_teeth(layout: List[Tuple[str, int]]) -> List[Tuple[str, int]]:
+    """A typed single-layer layout with its coils at slots (2c, 2c + 1).
+
+    A winding tool may begin its text in the middle of a coil (``a|c|C| ... |A``): the coils then stand at slots
+    (2c + 1, 2c + 2), around teeth that carry none.  Such a text is turned by one slot; any other is left as typed."""
+    n = len(layout)
+
+    def coils_at(first: int) -> bool:
+        return all(layout[(k + first) % n][0] == layout[(k + first + 1) % n][0]
+                   and layout[(k + first) % n][1] == -layout[(k + first + 1) % n][1] for k in range(0, n, 2))
+    if n % 2 or coils_at(0) or not coils_at(1):
+        return layout
+    return layout[1:] + layout[:1]
+
+
 def build_winding_layout(num_slots: int, num_pole_pairs: int,
                          single_layer: bool = True,
                          layout_str: str = None) -> List[Tuple[str, int]]:
     """Return [(phase, direction), ...] for each slot.
 
-    layout_str : if given AND it has exactly num_slots tokens, it is used VERBATIM
-        (paste-from-winding-tool path).  Otherwise the layout is generated:
+    layout_str : if given AND it has exactly num_slots tokens, it is used as typed
+        (paste-from-winding-tool path; a single-layer text that begins in the middle
+        of a coil is turned by one slot, ``_on_wound_teeth``).  Otherwise the layout is generated:
 
       single_layer=True  → SINGLE-LAYER concentrated winding: one coil per TWO
         slots (coils on alternate teeth).  A coil's two sides sit in adjacent
@@ -492,13 +626,13 @@ def build_winding_layout(num_slots: int, num_pole_pairs: int,
         each coil's sides alternate sign — matches the single-layer winding
         tools (verified vs emetor for 24s/28p: A a c C B b a A C c b B …).
 
-      single_layer=False → DOUBLE-LAYER: one star-of-slots phasor per slot
-        (++ −− sign groups).
+      single_layer=False → one star-of-slots phasor per slot (++ −− sign groups);
+        no field is solved with it (``refuse_two_layers``).
     """
     if layout_str:
         parsed = parse_winding_layout(layout_str)
         if len(parsed) == num_slots:
-            return parsed
+            return _on_wound_teeth(parsed) if single_layer else parsed
         # wrong length → ignore and auto-generate
 
     alpha_e = num_pole_pairs * 360.0 / num_slots   # electrical angle step [deg]
@@ -515,6 +649,17 @@ def build_winding_layout(num_slots: int, num_pole_pairs: int,
 
     # double-layer (one phasor per slot)
     return [_slot_phase_sector((k * alpha_e) % 360.0) for k in range(num_slots)]
+
+
+def refuse_two_layers(layers, layout_str, num_slots) -> None:
+    """ValueError for a two-layer winding whose layout nobody typed.  The stator of the CAD carries one coil on every second
+    tooth, and the automatic rule for two layers gives ONE phase per slot, not two coil sides: which teeth it would wind
+    follows from the slot numbers alone.  A layout typed slot by slot is taken as typed."""
+    if int(float(layers or 1)) == 1 or (layout_str and len(parse_winding_layout(layout_str)) == int(num_slots)):
+        return
+    raise ValueError(
+        "A two-layer winding has no automatic layout: this stator carries one coil on every second tooth, which is a "
+        "single-layer winding. Set the winding to one layer, or type the layout slot by slot (%d entries)." % int(num_slots))
 
 
 def validate_sector_symmetry(num_slots, num_poles, n_sectors, winding_layout,
@@ -619,6 +764,7 @@ class MotorDomains2D:
             _wcfg = (_gc().get("winding", {}) or {})
         except Exception:
             _wcfg = {}
+        refuse_two_layers(_wcfg.get("layers", 1), _wcfg.get("layout"), p.num_slots)
         self.winding_layout = build_winding_layout(
             p.num_slots, p.num_poles // 2,
             single_layer=(int(_wcfg.get("layers", 1)) == 1),

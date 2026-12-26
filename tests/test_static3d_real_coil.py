@@ -382,8 +382,8 @@ def test_copper_volume_and_moment_on_the_mesh(coil, mirror):
     assert m[1] == pytest.approx(cs.ring_moment(coil, mirror=mirror), rel=4e-3)
 
 
-@pytest.mark.parametrize("slots, turned", [(12, 0), (24, -1), (36, 0)])
-def test_every_real_coil_gets_one_phase_and_opposite_sides(monkeypatch, slots, turned):
+@pytest.mark.parametrize("slots", [12, 24, 36, 48])
+def test_every_real_coil_gets_one_phase_and_opposite_sides(monkeypatch, slots):
     """The 2-D winding, slot by slot as that solver assigns it, put onto the coils; three strands in hand share the current of a turn."""
     from shapely.affinity import rotate
     from shapely.geometry import box as rect
@@ -404,7 +404,7 @@ def test_every_real_coil_gets_one_phase_and_opposite_sides(monkeypatch, slots, t
 
     monkeypatch.setattr(winding3d, "slot_current_densities", slot_currents)
     drive, shift = cs.strip_currents(SimpleNamespace(geo={"num_slots": slots}), c)
-    assert shift == turned
+    assert shift == 0, "the 2-D winding stands on the teeth that carry the coils"
     v = np.stack([drive[p] for p in "ABC"])
     assert np.count_nonzero(v) == slots // 2 and np.abs(np.abs(v[v != 0.0]) - 1.0 / 3.0).max() < 1e-9
     # the star of the coils: three phases 120 degrees apart, equally strong

@@ -21,7 +21,8 @@ Any other field is refused. The body is at most 128 KB. The answer, `Cache-Contr
 
     {"text": "...", "numbers": true, "model": "claude-haiku-5-5", "usd": 0.00046}
 
-- `numbers` is `false` when the digits of the translation are not those of the message, after a second try too. The chat says so beside the text.
+- `numbers` is `false` when the digits of the translation are not those of the message, after a second try too. The chat says so beside the text. A month may
+  be named in one language and a number in the other (28 December, 28.12, 12月28日).
 - `usd` is what the calls of the model cost by the public price list, both tries together.
 
 | status | code | |

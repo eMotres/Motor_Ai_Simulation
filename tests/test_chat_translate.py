@@ -97,6 +97,29 @@ def test_digits_count_alike_in_every_way_of_writing():
     assert T.digits("1,5 мм, 12 000, 25.12.2026") == T.digits("12,000 and 1.5 mm on 2026-12-25") != T.digits("1,5 мм")
 
 
+@pytest.mark.parametrize("a,b", [
+    ("The shaft goes out on 28 December", "转轴将于12月28日发出"), ("The shaft goes out on 28 December", "Вал уходит 28 декабря"),
+    ("Срок до 28.05, момент 1,05 Н·м", "截止日期为5月28日，转矩1.05 N·m"), ("Срок 05.01.2026", "January 5, 2026"), ("2026-05-28", "2026年5月28日"),
+    ("в декабре и в мае", "12月和5月"), ("in October", "十月"), ("in December", "十二月"), ("Jan 12, 2027", "2027年1月12日"), ("28.05 и 30.05", "5月28日和5月30日"),
+    ("В марте 40 штук", "40 pieces in March"), ("May I send 3 of them?", "Можно отправить 3?"), ("сталь мартенситная 1.4542", "martensitic steel 1.4542")])
+def test_a_month_may_be_named_or_a_number(a, b):
+    assert T.same_numbers(a, b) and T.same_numbers(b, a)
+
+
+@pytest.mark.parametrize("a,b", [
+    ("on 28 December", "12月27日"), ("on 28 December", "11月28日"), ("28 декабря 12 штук", "12月28日"), ("зазор 1,05 мм", "间隙1.5 mm"), ("28.05 mm", "28.5 mm"),
+    ("в мае 1,05 мм", "5月，1.5 mm"), ("срок 28.05", "6月28日"), ("20 instead of 4", "4 instead of 2"),
+    ("goes out on 28 December, 12 pieces", "28号发货，共12件"), ("12 magnets", "12月")])
+def test_another_number_is_seen_beside_a_date(a, b):
+    assert not T.same_numbers(a, b) and not T.same_numbers(b, a)
+
+
+def test_a_date_in_chinese_needs_no_second_model():
+    zh = "转轴将于12月28日发出"
+    d = T.translate("The shaft goes out on 28 December", "zh", post=Model(zh))
+    assert d == {"text": zh, "numbers": True, "model": "claude-haiku-5-5", "usd": 0.00015}
+
+
 def test_what_goes_wrong_is_a_code_without_a_word_of_the_text(web, monkeypatch, caplog):
     monkeypatch.setattr(T, "_post", Model(OSError("net " + RU)))
     r = call(web, text=RU, to="en")

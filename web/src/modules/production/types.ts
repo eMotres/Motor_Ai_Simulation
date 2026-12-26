@@ -754,6 +754,14 @@ export interface QuoteImport { id: string; order_id: string; name: string; at: s
   lines: Array<{ part_id: string; values: QuoteValues | null; flags: Array<'review' | 'ambiguous' | 'unreadable'>; source_text: string }>; unmatched: string[];
   accepted?: { at: string; parts: string[] } | null; uploaded_by_us?: boolean }
 /** Our side's list of the quotation files read for one order (owner 2026-12-16): who uploaded each, and what happens next after OUR upload. */
+/** How it is known that a file was issued or confirmed. */
+export interface OrderFileState { at: string | null; how: 'mail' | 'opened' | 'announced' | 'noted' | 'acknowledged' | 'agreed' | 'disagreed'; by?: string | null; note?: string }
+export interface OrderFileRow { part_id: string; position: number; name: { en: string; zh: string }; kind: string; file_id: string; file: string; revision: string | null;
+  issued: OrderFileState | null; confirmed: OrderFileState | null; refused: OrderFileState | null;
+  /** only in the history */ set?: number; until?: string; replaced_by?: string | null; replaced_in?: string | null }
+export interface OrderFileSet { no: number; from: string | null; until: string | null; revision: string | null }
+export interface OrderFilesView { set: number; sets: OrderFileSet[]; active: OrderFileRow[]; history: OrderFileRow[];
+  behind: Array<{ part_id: string; kind: string; old: string; new: string | null; revision: string }> }
 export interface OrderQuotations { imports: Array<QuoteImport & { supplier?: string | null; uploaded_by?: string | null }>;
   next: 'supplier' | 'ours' | null; can_upload: boolean }
 export interface MyQuote extends QuoteValues { id: string; part_id: string; file?: { file_id: string; name: string } | null; updated_at?: string; state: QuoteState }

@@ -1,7 +1,7 @@
 """Finish a revision publish that stopped half way (owner 2026-12-04: 1.6 of a live production had its record but no alert and a file that was not archived).
 
 ``finish_publish`` lists, and with ``apply`` does, ONLY what the revision lacks: the superseded files not yet archived and the links of the parts that still point at them,
-the current revision of the production when it still names an older one, and the standard alert (the Discussion line and the digest, or the urgent mail) when
+the current revision of the production when it still names an older one, the files of the placed orders, and the standard alert (the Discussion line and the digest, or the urgent mail) when
 neither the revision nor the audit has it.  A dry run unless ``apply``; nothing is sent in a dry run.  Done twice it finds nothing the second time."""
 from __future__ import annotations
 
@@ -51,6 +51,8 @@ def finish_publish(die: str, config: str, number: str, apply: bool = False, urge
     latest = max((str(r.get("number")) for r in revisions if isinstance(r, dict)), key=lambda n: [int(x) if x.isdigit() else 0 for x in n.split(".")], default="")
     if str(rev.get("number")) == latest and str((store.load_file(die, config, "production.json") or {}).get("current_revision")) != str(number):
         todo.append({"step": "current", "what": "set the production's current revision to %s" % number})
+    if rev.get("order_files") == "due":
+        todo.append({"step": "orders", "what": "give the placed orders the files of the revision; the replaced ones go into their history"})
     if not rev.get("alert") and not _has_alert_audit(die, config, number):
         todo.append({"step": "alert", "what": "post the 'Revision %s was published' line in the Discussion and the %s alert to the members" % (number, "urgent mail" if urgent else "daily-digest")})
     if not (apply and todo):
@@ -66,6 +68,8 @@ def finish_publish(die: str, config: str, number: str, apply: bool = False, urge
             store.mutate_file(die, config, "parts.json", fix)
     if "current" in steps:
         store.mutate_file(die, config, "production.json", lambda d: d.update({"current_revision": str(number), "updated_at": models._now()}))
+    if "orders" in steps:
+        routes._renew_order_files(die, config, rev, author)
     if "alert" in steps:
         routes._deliver_alert(die, config, str(number), rev, author, urgent)
     store.append_audit(die, config, models.audit_entry(who, "update", "revision", "finish_publish", {"number": str(number), "steps": sorted(steps)}))

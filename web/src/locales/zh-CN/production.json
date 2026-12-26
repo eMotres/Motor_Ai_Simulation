@@ -1489,6 +1489,44 @@
       "toMissing": "请输入供应商的电子邮件地址",
       "saveAddress": "将此地址保存到供应商记录"
     },
+    "files": {
+      "title": "有效文件",
+      "tip": "本订单目前依据的文件。发布新版本后，被替换的文件会自动移入历史；草稿版本不改变任何内容。已全部收货的行、已取消的订单和电路板保留下单时的文件。",
+      "history": "历史（{count}）",
+      "behind": "已发布的版本替换了本订单的文件。",
+      "renew": "采用有效文件",
+      "withdrawn": "无有效文件",
+      "replacedBy": "已由 {name} 替换",
+      "until": "有效至 {date}",
+      "set": "资料包 {dates}",
+      "setTip": "仅含当时文件的资料包。",
+      "issued": "已发放",
+      "notIssued": "未发放",
+      "confirmed": "已确认",
+      "notConfirmed": "未确认",
+      "refused": "不同意",
+      "how": {
+        "mail": "随本订单邮件发送",
+        "opened": "制造商已在应用中打开",
+        "announced": "已向制造商通知该版本",
+        "noted": "记录人",
+        "acknowledged": "制造商已确认该版本",
+        "agreed": "制造商同意该文件",
+        "disagreed": "制造商不同意",
+        "handed": "交付方式",
+        "answered": "确认方式"
+      },
+      "noteTip": {
+        "issued": "记录制造商已通过其他方式收到此文件",
+        "confirmed": "记录制造商已通过其他方式确认此文件"
+      },
+      "noteTitle": {
+        "issued": "文件已交付",
+        "confirmed": "文件已确认"
+      },
+      "on": "日期",
+      "takeBack": "撤回记录"
+    },
     "lineZip": "下载此项",
     "lineQty": "每台 {per} × {motors} 台 + 备件 {spares} = {total}",
     "lineNoFiles": "该零件没有当前图纸或 STEP。"

@@ -76,8 +76,10 @@ OPERATIONS: tuple[Operation, ...] = (
               ("part", "supplier", "lead", "need_by", "requested", "confirmed", "note"), _lines("PUT ~/procurement/{part_id}")),
     Operation("production.motors", FILL, WORKS, "editors of the production", "the number of motors of a production", ("motors",), _lines("PATCH ~/order-quantity")),
     Operation("orders.open", SUBMIT_CONFIRM, WORKS, "whoever reads the orders of the production",
-              "open an order, so that the person places, sends, pays, reverts, cancels or deletes it, attaches files or sets the nesting", ("number", "action"), _lines("""
+              "open an order, so that the person places, sends, pays, reverts, cancels or deletes it, attaches files, keeps its valid files or sets the nesting", ("number", "action"), _lines("""
               POST ~/orders/{order_id}/attachments
+              POST ~/orders/{order_id}/file-history/renew
+              POST ~/orders/{order_id}/file-history/note
               PUT ~/orders/{order_id}/nesting
               POST ~/orders/{order_id}/nesting/run
               POST ~/orders/{order_id}/prices/from-invoice

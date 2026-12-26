@@ -96,17 +96,65 @@ def test_a_link_in_a_mail_stays_the_sent_zip_and_the_mail_makes_only_that_file_i
     assert env["client"].post(f"{URL}/orders/{oid}/ordered", headers=env["engineer"], json={}).status_code == 200
     assert history(env, oid)["active"][0]["issued"] is None                                          # placed is not issued
     assert _send(env, oid).status_code == 200
-    link = next(w for w in smtp.msgs[0].get_body().get_content().split() if "/api/order-links/" in w).split("/api/")[1]
-    sent = env["client"].get("/api/" + link).content
+    link = mailed(smtp)
+    sent = env["client"].get(link).content
     shown = _preview(env, oid).json()["digest"]
     publish(pair())
-    assert env["client"].get("/api/" + link).content == sent                                         # the old link: the old revision
+    assert env["client"].get(link + "?sent=1").content == sent                                       # the old link: the old revision
     v = history(env, oid)
     old, new = v["history"][0], next(a for a in v["active"] if a["file_id"] == "f_pdf_shaft_c")
     assert old["issued"]["how"] == "mail" and new["issued"] is None and new["confirmed"] is None      # published is not issued
     assert _preview(env, oid).json()["digest"] != shown                                              # a window opened before the publish does not send
     assert _send(env, oid, confirm_resend=True).status_code == 200
     assert next(a for a in history(env, oid)["active"] if a["file_id"] == "f_pdf_shaft_c")["issued"]["how"] == "mail"
+
+
+def mailed(smtp, n=0):
+    return "/api/" + next(w for w in smtp.msgs[n].get_body().get_content().split() if "/api/order-links/" in w).split("/api/")[1]
+
+
+HTML = {"accept": "text/html,application/xhtml+xml"}
+
+
+def test_an_old_link_says_first_that_a_newer_revision_is_valid(env, smtp, monkeypatch):
+    publish()
+    monkeypatch.setattr(OS, "attach_limit", lambda: 1)
+    oid, other = _draft(env, ("pt_shaft",)), _draft(env, ("pt_cover",))
+    for o in (oid, other):
+        assert env["client"].post(f"{URL}/orders/{o}/ordered", headers=env["engineer"], json={}).status_code == 200 and _send(env, o).status_code == 200
+    c, link = env["client"], mailed(smtp)
+    first = c.get(link, headers=HTML)
+    assert first.status_code == 200 and first.headers["content-type"] == "application/zip"            # nothing changed: the ZIP at once
+    publish(pair())
+    counted = lambda: sum(len(json.loads(p.read_text())["downloads"]) for p in store.path_for(DIE, CONFIG).glob("order_links/*.json"))    # noqa: E731
+    was = counted()
+    page = c.get(link, headers=HTML)
+    assert page.status_code == 409 and page.headers["content-type"].startswith("text/html") and "content-disposition" not in page.headers
+    day = store.load_file(DIE, CONFIG, "revisions.json")["revisions"][-1]["date"][:10]
+    assert "1.1" in page.text and day in page.text and "本订单现行版本" in page.text and "?sent=1" in page.text and "/production/" in page.text
+    assert not any(x in page.text for x in ("pt_shaft", "f_pdf", ".pdf"))                             # no name of a file
+    program = c.get(link)                                                                             # what a download program gets: no ZIP, no page
+    assert program.status_code == 409 and program.json()["code"] == "order_link.newer_revision" and "content-disposition" not in program.headers
+    assert "pt_shaft" not in program.text and counted() == was                                        # telling is not a download
+    sent = c.get(link + "?sent=1", headers=HTML)
+    assert sent.status_code == 200 and sent.content == first.content and counted() == was + 1
+    assert c.get(mailed(smtp, 1), headers=HTML).status_code == 200                                    # an order the revision does not touch
+    assert _send(env, oid, confirm_resend=True).status_code == 200 and c.get(mailed(smtp, 2)).status_code == 200          # a new mail: the new files
+    for f in store.path_for(DIE, CONFIG).glob("order_links/*.json"):                                  # a link made before the sets were counted: told by its time
+        meta = json.loads(f.read_text())
+        f.write_text(json.dumps({k: v for k, v in meta.items() if k not in ("file_set", "draft")} | {"created_at": "2026-01-01T00:00:00Z"}))
+    assert c.get(link).status_code == 409
+
+
+def test_a_link_mailed_from_a_draft_tells_it_too(env, smtp, monkeypatch):
+    publish()
+    monkeypatch.setattr(OS, "attach_limit", lambda: 1)
+    oid = _draft(env, ("pt_shaft",))
+    assert _send(env, oid).status_code == 200 and env["client"].get(mailed(smtp)).status_code == 200
+    publish(pair())
+    assert env["client"].get(mailed(smtp)).json()["params"]["revision"] == "1.1"
+    assert env["client"].post(f"{URL}/orders/{oid}/ordered", headers=env["engineer"], json={}).status_code == 200
+    assert "file_sets" not in raw(oid) and env["client"].get(mailed(smtp)).status_code == 409
 
 
 def test_received_cancelled_draft_and_board_lines_keep_their_files(env):

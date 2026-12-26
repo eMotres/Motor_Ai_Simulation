@@ -3,7 +3,8 @@ it replaces leaves the line and goes into the history of the order.  Nothing is 
 
 SETS.  The files of an order at one time are a numbered set.  Set 1 is what was ordered; every change makes the next one.  ``order["file_sets"]`` keeps the sets
 that are over, each with its lines and files as they were, so the package of any set is built again byte for byte (``as_set``).  A link names its set: it never
-starts to give the files of a later one.  (A link in a mail is a copy of the ZIP that was sent, ``order_send.create_link``: it never changes either.)
+starts to give the files of a later one.  A link in a mail is a copy of the ZIP that was sent
+(``order_send.create_link``) and never changes either; once the order has other files it says so first (``newer_than_link``).
 
 WHEN.  ``on_revision`` runs with the publish of a revision, for the lines that hold a file this revision replaces.  An order placed before this existed, or one a
 publish could not reach, is brought up to date one at a time by a person (``renew``).  Never changed: a draft (it takes the current files anyway), a cancelled
@@ -190,6 +191,34 @@ def as_set(order: dict, number: Any) -> dict:
         return order
     past = order["file_sets"][n - 1]
     return {**order, "lines": past["lines"], "nesting_record": past.get("nesting")}
+
+
+def newer_than_link(die: str, config: str, meta: dict) -> Optional[dict]:
+    """``{"revision", "date"}`` of the published revision that is valid for the order of a mailed link instead of the ZIP behind it; None while that ZIP is right."""
+    order = O.get_order(die, config, str(meta.get("order_id") or ""))
+    if order is None:
+        return None
+    past, made = order.get("file_sets") or [], str(meta.get("created_at") or "")
+    later = past[meta["file_set"] - 1:] if isinstance(meta.get("file_set"), int) else [s for s in past if str(s.get("at") or "") > made]
+    if later:
+        numbers = [later[-1].get("revision") or ""] if later[-1].get("revision") else [c["revision"] for c in later[-1]["changes"]]
+    elif order["status"] == "draft" or (meta["draft"] if "draft" in meta else made < str(order.get("placed_at") or "")):            # mailed as a draft: a draft takes new files without making a set
+        sent = next((s.get("package_files") or [] for s in order.get("sends") or [] if s.get("sha256") == meta.get("sha256")), [])
+        have, names = {(f.get("name"), f.get("sha256")) for f in sent}, {f.get("name") for f in sent}
+        docs, numbers = _docs(die, config), []
+        repl = _replacements(docs)
+        for d in docs:
+            if str(d.get("file_id")) in repl and d.get("name") in names:
+                path = store.read_uploaded_file(die, config, str(d["file_id"]))
+                if path is not None and (d.get("name"), O._sha(path)) in have:
+                    numbers.append(repl[str(d["file_id"])]["revision"])
+    else:
+        return None
+    if not numbers:
+        return None
+    number = max(numbers, key=lambda n: [int(x) if x.isdigit() else 0 for x in n.split(".")])
+    rev = next((r for r in (store.load_file(die, config, "revisions.json") or {}).get("revisions", []) if isinstance(r, dict) and str(r.get("number")) == number), {})
+    return {"revision": number, "date": str(rev.get("date") or (later[-1].get("at") if later else ""))[:10]}
 
 
 # ── issued / confirmed ───────────────────────────────────────────────────────

@@ -738,11 +738,40 @@ async def order_place(request: Request, die: str, config: str, order_id: str):
 link_router = APIRouter(prefix="/api/order-links", tags=["production"])
 
 
+def _link_notice(request: Request, die: str, config: str, newer: dict) -> Response:
+    """The answer of a mailed link whose files are not the valid ones any more: 409, a short page for a browser and JSON (``order_link.newer_revision``) for a program,
+    so that neither is ever saved as the ZIP.  It names the revision and its day, never a file."""
+    import html
+    from motor_ai_sim.api_errors import ApiError
+    from motor_ai_sim.production import revision_alert
+    number, day = newer["revision"], newer["date"]
+    if "text/html" not in (request.headers.get("accept") or ""):
+        raise ApiError(409, "order_link.newer_revision", "Revision %s of %s is valid for this order now. This link holds the ZIP that was sent before; add ?sent=1 to the link to download that ZIP." % (number, day),
+                       {"revision": number, "date": day, "sent": "?sent=1"})
+    e = html.escape
+    page = ("<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><meta name=robots content=noindex>"
+            "<title>Newer revision / 新版本</title><body style='font-family:sans-serif;max-width:640px;margin:3em auto;padding:0 1em;line-height:1.5'>"
+            "<h2 style='color:#b45309'>Newer revision / 新版本</h2>"
+            "<p>Revision <b>%s</b> of %s is valid for this order. It replaces files of the ZIP that was sent before; do not make parts from the replaced files.</p>"
+            "<p lang=zh>本订单现行版本为 <b>%s</b>（%s）。它替换了之前发送的 ZIP 中的部分文件，请勿按被替换的文件制造零件。</p>"
+            "<p><a href='%s' style='display:inline-block;background:#1d4ed8;color:#fff;padding:.7em 1.2em;border-radius:6px;text-decoration:none'>Open the valid revision / 打开现行版本</a></p>"
+            "<p><a href='?sent=1' style='color:#6b7280'>Download the ZIP that was sent then / 下载当时发送的 ZIP</a></p></body></html>"
+            % (e(number), e(day), e(number), e(day), e(revision_alert.link(die, config, number), quote=True)))
+    return Response(content=page, status_code=409, media_type="text/html; charset=utf-8", headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
+
+
 @link_router.get("/{token}")
 async def order_link_download(request: Request, token: str):
-    """The package of a sent order for the supplier: no login, an unguessable token, 14 days, every download logged.  Anything else is a plain 404."""
+    """The package of a sent order for the supplier: no login, an unguessable token, 14 days, every download logged.  Anything else is a plain 404.
+    When a published revision replaced files of the order since, the link says that first (``_link_notice``); ``?sent=1`` gives the ZIP that was sent."""
     from motor_ai_sim.client_ip import from_request
     found = OS.find_link(token)
+    if found and request.query_params.get("sent") != "1":
+        looked = OS.open_link(found[0], found[1], token, count=False)
+        newer = await run_in_threadpool(OF.newer_than_link, found[0], found[1], looked["meta"]) if looked else None
+        if newer:
+            R._audit("supplier-link", found[0], found[1], "view", "order_link", str(looked["meta"].get("order_id")), {"sha256": looked["meta"].get("sha256"), "newer_revision": newer["revision"]})
+            return _link_notice(request, found[0], found[1], newer)
     opened = OS.open_link(found[0], found[1], token, from_request(request)) if found else None
     if opened is None:
         raise HTTPException(status_code=404, detail="This link is not valid (any more).")

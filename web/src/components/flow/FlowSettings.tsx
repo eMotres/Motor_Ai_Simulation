@@ -35,21 +35,21 @@ const FlowSettings: React.FC<FlowSettingsProps> = ({ plan, run, starting, error,
   const from = (k: string): string => (s[k as keyof Settings] === plan.defaults[k as keyof Settings] ? t(`basis.${plan.defaults_basis[k] === 'duty' ? 'duty' : 'assumed'}`) : t('basis.typed'));
   const box = (k: 'air_speed_ms' | 'air_temp_c' | 'rpm', unit: string): React.ReactNode => (
     <Line label={t(`set.${k}`)} tip={`${t(`tip.${k}`)} ${from(k)}`}><NumberBox label={t(`set.${k}`)} value={s[k] ?? ''} error={say(k)} onCommit={(v) => onChange({ [k]: v } as Partial<Settings>)} /><Typography sx={{ fontSize: 13, width: 30 }}>{unit}</Typography></Line>);
-  const offered = (list: string[], v: string): boolean => !e.connected || !list?.length || list.includes(v);
+  const cases = CASES.filter((c) => e.cases.includes(c));
   const x = plan.expected, shownProblems = plan.problems.filter((p) => p !== no);
   return <Card title={t('settings.title')} tip={t('settings.tip')} testId="flow-settings" right={own ? <Button size="small" onClick={onReset} sx={{ textTransform: 'none', fontSize: 13, py: 0 }}>{t('settings.reset')}</Button> : undefined}>
     <Line label={t('set.case')} tip={t(`caseTip.${s.case}`)}>
-      <Select size="small" value={s.case} onChange={(ev) => onChange({ case: ev.target.value as Settings['case'] })} inputProps={{ 'aria-label': t('set.case') }} sx={{ ...smallInput, fontSize: 13, maxWidth: 200 }}>
-        {CASES.map((c) => <MenuItem key={c} value={c} disabled={!offered(e.cases, c)} sx={{ fontSize: 13 }}>{t(`case.${c}`)}{offered(e.cases, c) ? '' : ` (${t('notYet')})`}</MenuItem>)}
-      </Select>
+      {cases.length > 1 ? <Select size="small" value={s.case} onChange={(ev) => onChange({ case: ev.target.value as Settings['case'] })} inputProps={{ 'aria-label': t('set.case') }} sx={{ ...smallInput, fontSize: 13, maxWidth: 200 }}>
+        {cases.map((c) => <MenuItem key={c} value={c} sx={{ fontSize: 13 }}>{t(`case.${c}`)}</MenuItem>)}
+      </Select> : <Box data-testid="flow-case" sx={{ fontSize: 13, fontWeight: 700, textAlign: 'right' }}>{t(`case.${s.case}`)}</Box>}
     </Line>
     {box('air_speed_ms', 'm/s')}{box('air_temp_c', '°C')}{box('rpm', 'rpm')}
     <Line label={t('set.fineness')} tip={t('tip.fineness')}>
       <ToggleButtonGroup exclusive size="small" value={s.fineness} onChange={(_, v) => { if (v) onChange({ fineness: v as Settings['fineness'] }); }} aria-label={t('set.fineness')}>
-        {FINENESS.map((f) => <ToggleButton key={f} value={f} disabled={!offered(e.fineness, f)} sx={{ px: 1, py: 0.25, textTransform: 'none', fontSize: 13 }}>{t(`fineness.${f}`)}</ToggleButton>)}
+        {FINENESS.map((f) => <ToggleButton key={f} value={f} disabled={!e.fineness.includes(f)} sx={{ px: 1, py: 0.25, textTransform: 'none', fontSize: 13 }}>{t(`fineness.${f}`)}</ToggleButton>)}
       </ToggleButtonGroup>
     </Line>
-    <Line label={t('set.coupled')} tip={t('tip.coupled')}><Switch size="small" checked={s.coupled} onChange={(ev) => onChange({ coupled: ev.target.checked })} slotProps={{ input: { 'aria-label': t('set.coupled') } }} /></Line>
+    <Line label={t('set.coupled')} tip={t('tip.coupled')}><Switch size="small" checked={s.coupled} disabled={!e.coupled && !s.coupled} onChange={(ev) => onChange({ coupled: ev.target.checked })} slotProps={{ input: { 'aria-label': t('set.coupled') } }} /></Line>
     <Box sx={{ borderTop: '1px solid', borderColor: 'divider', mt: 0.5, pt: 0.5 }}>
       <Line label={t('expected.label')}>
         <Box data-testid="flow-expected" sx={{ fontSize: 13, fontWeight: 700, textAlign: 'right' }}>{x ? [spanText(t, 60 * x.minutes), x.memory_gb != null ? `${fmt(x.memory_gb)} GB` : t('expected.noMemory')].join(', ') : t('expected.none')}</Box>

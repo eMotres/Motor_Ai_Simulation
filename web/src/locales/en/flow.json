@@ -26,18 +26,11 @@
     "typed": "Changed here, for this run only."
   },
   "case": {
-    "gap": "Air gap and slot openings",
-    "housing_inside": "Closed housing, inside",
-    "housing_outside": "Housing in the wind",
-    "propeller": "Motor behind its propeller"
+    "gap": "Air gap and slot openings"
   },
   "caseTip": {
-    "gap": "Air between rotor and stator and in the slot openings, both ends open.",
-    "housing_inside": "Air that circulates inside a closed housing and carries heat from winding and rotor to the wall.",
-    "housing_outside": "Air that flows round the housing from outside.",
-    "propeller": "The motor in the air stream of its own propeller."
+    "gap": "The air between rotor and stator and in the slot openings. Open motor: the stream through them and the heat it takes away. Closed motor: the heat that crosses the gap."
   },
-  "notYet": "not available yet",
   "loading": "Loading",
   "notSet": "not set",
   "fineness": {
@@ -88,7 +81,6 @@
     "missing": "{field} is missing",
     "number": "{field}: not a number",
     "range": "{field} must lie between {low} and {high}",
-    "needs_air": "This case needs an air speed above 0",
     "not_delivered": "{field}: the connected solver cannot do this yet",
     "own_motor": "Flow runs are kept for motors of the shared catalogue only"
   },
@@ -124,7 +116,7 @@
     "none": "None yet",
     "passed": "Checks passed",
     "failed": "Check failed",
-    "unchecked": "Not checked",
+    "unchecked": "Not fully checked",
     "unfinished": "Not finished",
     "outdated": "Motor changed",
     "coupled": "coupled",
@@ -195,14 +187,14 @@
   },
   "withheld": {
     "failed": "This run did not pass its checks: {failed}. Its numbers are not shown because they are not a result.",
-    "unchecked": "This run carries no checks. Its numbers are not shown because nothing proves them.",
+    "unchecked": "Not every check that this result needs was made. Missing: {missing}. Its numbers are not shown because nothing proves them.",
     "unfinished": "This run did not finish. It has no result.",
     "show": "Show the picture without numbers",
     "stamp": "Not a result: checks not passed"
   },
   "trust": {
     "title": "Can this be used?",
-    "tip": "The run is judged by its own checks. One failed check and none of its numbers is shown.",
+    "tip": "A run is judged by its own checks. If one of them fails, or one that a result of its kind needs is missing, none of its numbers is shown.",
     "check": "Check",
     "value": "Value",
     "limit": "Limit",
@@ -211,7 +203,7 @@
   "verdict": {
     "passed": "Yes, {judged, plural, one {its one check} other {all # checks}} passed",
     "failed": "No, check not passed: {failed}",
-    "unchecked": "No, nothing was checked",
+    "unchecked": "No, not everything was checked. Missing: {missing}",
     "unfinished": "No, the run did not finish"
   },
   "check": {
@@ -220,7 +212,8 @@
     "info": "for information"
   },
   "headline": {
-    "title": "Result"
+    "title": "Result",
+    "range": "{low} to {high} with the inputs nobody measured"
   },
   "temps": {
     "title": "Temperatures, °C",
@@ -233,20 +226,23 @@
     "notCalculated": "This run did not calculate temperatures of the parts: it took them from the application and calculated the heat that goes into the air.",
     "withheld": "No temperatures: the run did not pass its checks.",
     "otherPoint": "No difference is given: the two columns belong to different points.",
-    "none": "The application has no temperatures for this operating point yet."
+    "none": "The application has no temperatures for this operating point yet.",
+    "rangeTip": "The range that the uncertainty of the calculated flow leaves, in kelvin."
   },
   "losses": {
     "title": "Losses by part",
-    "tip": "All losses that heat the motor at this point, each with where its number comes from.",
+    "tip": "All losses that heat the motor at this point, each with where its number comes from. A run of the flow alone adds the friction it found beside the sum, so that nothing is counted twice.",
     "source": "Source",
-    "sum": "Sum"
+    "sum": "Sum",
+    "beside": "beside the sum"
   },
   "lossSource": {
     "flow": "flow run",
     "flow_input": "given to the run",
     "em": "electromagnetic run",
     "formula": "formula",
-    "assumed": "assumed"
+    "assumed": "assumed",
+    "measured": "measured"
   },
   "rounds": {
     "title": "Coupling, round by round",
@@ -335,7 +331,9 @@
     "sheet": "Sheet",
     "air_friction": "Air friction",
     "air": "Air",
-    "mechanical": "Air friction and bearings"
+    "mechanical": "Air friction and bearings",
+    "sleeve": "Sleeve",
+    "solid": "Magnets, shaft and sleeve, stored as one number"
   },
   "name": {
     "winding_in_the_thermal_map": "Winding, change in the thermal map",
@@ -427,5 +425,19 @@
     "none_all_that_the_mesh_carries_a_quarter_of_the_momentum_upwind": "none (all that the mesh carries), a quarter of the momentum upwind",
     "calculated": "calculated",
     "today_s_estimate": "today's estimate"
+  },
+  "need": {
+    "reference_case": "a published or measured case that this kind of calculation was held against",
+    "complete": "calculated to the planned end",
+    "heat_balance": "balance of the heat",
+    "mass_balance": "balance of the air",
+    "torque_balance": "torque of rotor and stator against each other",
+    "top_speed": "fastest air against the speed of the rotor",
+    "y_plus": "wall distance of the first cell",
+    "mesh": "comparison of at least two meshes",
+    "settled_heat": "whether the heat has stopped moving",
+    "loop_balance": "losses against the heat that leaves",
+    "loop_table": "thermal map against the calculated air",
+    "loop_change": "last change of the temperatures"
   }
 }

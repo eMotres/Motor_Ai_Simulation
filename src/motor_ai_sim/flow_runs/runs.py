@@ -31,7 +31,7 @@ def command() -> List[str]:
 
 
 def engine() -> Dict[str, Any]:
-    """``{"connected", "kind", "why", "cases", "fineness", "coupled", "cpus", "memory_gb", "measured"}``"""
+    """``{"connected", "kind", "why", "cases", "fineness", "coupled", "cpus", "memory_gb", "measured"}``.  What the solver does not name it cannot do."""
     if command():
         caps, kind = H.read(Path(os.environ.get("MOTRES_FLOW_CAPABILITIES", "") or os.devnull)) or {}, "command"
     else:
@@ -42,8 +42,8 @@ def engine() -> Dict[str, Any]:
     silent = kind == "handover" and (at is None or time.time() - at > SILENT_S)
 
     def some(key: str, all_: tuple) -> List[str]:
-        return [x for x in all_ if x in caps[key]] if isinstance(caps.get(key), list) else list(all_)
-    return {"connected": not silent, "kind": kind, "why": "silent" if silent else None, "last_seen": at, "cases": some("cases", S.CASES), "fineness": some("fineness", S.FINENESS), "coupled": caps.get("coupled") is not False,
+        return [x for x in all_ if x in caps[key]] if isinstance(caps.get(key), list) else []
+    return {"connected": not silent, "kind": kind, "why": "silent" if silent else None, "last_seen": at, "cases": some("cases", S.CASES), "fineness": some("fineness", S.FINENESS), "coupled": caps.get("coupled") is True,
             "cpus": S._num(caps.get("cpus")), "memory_gb": S._num(caps.get("memory_gb")), "measured": S.clean_measured(caps.get("measured"))}
 
 

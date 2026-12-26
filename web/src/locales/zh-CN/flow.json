@@ -26,18 +26,11 @@
     "typed": "在此处修改，仅用于本次计算。"
   },
   "case": {
-    "gap": "气隙和槽口",
-    "housing_inside": "封闭机壳内部",
-    "housing_outside": "气流中的机壳",
-    "propeller": "螺旋桨后的电机"
+    "gap": "气隙和槽口"
   },
   "caseTip": {
-    "gap": "转子与定子之间以及槽口内的空气，两端敞开。",
-    "housing_inside": "封闭机壳内循环的空气，将绕组和转子的热量带到壁面。",
-    "housing_outside": "从外部流过机壳的空气。",
-    "propeller": "电机处于自身螺旋桨的气流中。"
+    "gap": "转子与定子之间以及槽口内的空气。开放式电机：流经其中的气流及其带走的热量。封闭式电机：穿过气隙的热量。"
   },
-  "notYet": "暂不可用",
   "loading": "加载中",
   "notSet": "未设置",
   "fineness": {
@@ -88,7 +81,6 @@
     "missing": "缺少{field}",
     "number": "{field}：不是数字",
     "range": "{field}必须在 {low} 与 {high} 之间",
-    "needs_air": "此项计算需要大于 0 的风速",
     "not_delivered": "{field}：当前连接的求解器暂不支持",
     "own_motor": "流动计算仅适用于共享目录中的电机"
   },
@@ -124,7 +116,7 @@
     "none": "暂无",
     "passed": "检查通过",
     "failed": "检查未通过",
-    "unchecked": "未检查",
+    "unchecked": "检查不完整",
     "unfinished": "未完成",
     "outdated": "电机已修改",
     "coupled": "耦合",
@@ -195,14 +187,14 @@
   },
   "withheld": {
     "failed": "此次计算未通过检查：{failed}。其数值不构成结果，因此不予显示。",
-    "unchecked": "此次计算没有任何检查。其数值没有依据，因此不予显示。",
+    "unchecked": "该结果必需的检查未全部完成。缺少：{missing}。由于没有依据，不显示其数值。",
     "unfinished": "此次计算未完成，没有结果。",
     "show": "显示不带数值的图像",
     "stamp": "非正式结果：未通过检查"
   },
   "trust": {
     "title": "结果是否可用？",
-    "tip": "计算以自身的检查来判定。只要一项未通过，就不显示任何数值。",
+    "tip": "计算结果由其自身的检查项判定。若有一项未通过，或缺少此类结果必需的检查项，则不显示任何数值。",
     "check": "检查",
     "value": "数值",
     "limit": "限值",
@@ -211,7 +203,7 @@
   "verdict": {
     "passed": "可用，{judged} 项检查全部通过",
     "failed": "不可用，检查未通过：{failed}",
-    "unchecked": "不可用，未做任何检查",
+    "unchecked": "否，检查不完整。缺少：{missing}",
     "unfinished": "不可用，计算未完成"
   },
   "check": {
@@ -220,7 +212,8 @@
     "info": "仅供参考"
   },
   "headline": {
-    "title": "结果"
+    "title": "结果",
+    "range": "计入未经实测的输入后为 {low} 至 {high}"
   },
   "temps": {
     "title": "温度，°C",
@@ -233,20 +226,23 @@
     "notCalculated": "此次计算未计算各部件温度：温度取自应用，计算的是进入空气的热量。",
     "withheld": "无温度：计算未通过检查。",
     "otherPoint": "不给出差值：两列属于不同工况。",
-    "none": "应用尚无该工况的温度。"
+    "none": "应用尚无该工况的温度。",
+    "rangeTip": "由流动计算的不确定度造成的温度范围，单位 K。"
   },
   "losses": {
     "title": "各部件损耗",
-    "tip": "该工况下使电机发热的全部损耗，以及各数值的来源。",
+    "tip": "该工况下使电机发热的全部损耗，并注明每个数值的来源。仅计算流动时，所得摩擦损耗列在合计之外，以免重复计入。",
     "source": "来源",
-    "sum": "合计"
+    "sum": "合计",
+    "beside": "不计入合计"
   },
   "lossSource": {
     "flow": "流动计算",
     "flow_input": "计算输入",
     "em": "电磁计算",
     "formula": "公式",
-    "assumed": "假定"
+    "assumed": "假定",
+    "measured": "实测"
   },
   "rounds": {
     "title": "逐轮耦合",
@@ -335,7 +331,9 @@
     "sheet": "硅钢片",
     "air_friction": "风摩",
     "air": "空气",
-    "mechanical": "风摩和轴承"
+    "mechanical": "风摩和轴承",
+    "sleeve": "护套",
+    "solid": "磁体、轴和护套（仅存有总值）"
   },
   "name": {
     "winding_in_the_thermal_map": "热图中绕组温度的变化",
@@ -427,5 +425,19 @@
     "none_all_that_the_mesh_carries_a_quarter_of_the_momentum_upwind": "无（仅网格所能分辨的），动量四分之一采用迎风格式",
     "calculated": "计算",
     "today_s_estimate": "当前估算"
+  },
+  "need": {
+    "reference_case": "用于核对此类计算的已发表或实测案例",
+    "complete": "计算到预定终点",
+    "heat_balance": "热量平衡",
+    "mass_balance": "空气流量平衡",
+    "torque_balance": "转子与定子转矩对比",
+    "top_speed": "最大空气速度与转子表面速度对比",
+    "y_plus": "首层网格壁面距离",
+    "mesh": "至少两套网格的对比",
+    "settled_heat": "热量是否已稳定",
+    "loop_balance": "损耗与散出热量的平衡",
+    "loop_table": "热模型与流动计算结果的一致性",
+    "loop_change": "最后一轮温度变化"
   }
 }

@@ -1,8 +1,8 @@
 """Reader of one flow result: ``result.json`` and the ``.glb`` pictures beside it.
 
 The file comes from another program, so nothing in it is taken on trust: the structure is checked here again (not with the solver's own ``validate``), only
-the files the views name can be opened, and ``verdict`` decides on the server whether the numbers are a result.  A run that failed one of its checks leaves
-this module without its numbers.
+the files the views name can be opened, and ``verdict`` decides on the server whether the numbers are a result.  A run that failed one of its checks, or
+that lacks one of the checks a result of its kind needs, leaves this module without its numbers.
 """
 from __future__ import annotations
 
@@ -20,6 +20,12 @@ BASIS = ("given", "measured", "calculated", "assumed", "app_estimate", "publishe
 MAX_JSON, MAX_GLB = 8 * 2 ** 20, 200 * 2 ** 20
 #: everything that is a number of the run; a run with a failed check is answered without these
 NUMBERS = ("headline", "statements", "tables", "series", "heat_paths", "losses", "limits", "compare", "coupling", "temperatures", "mesh_study")
+#: what a result has to prove before its numbers are shown: every one of these checks is there and passed.  A kind without a list has no reference case
+#: behind it yet, so nothing can prove it; it gets its list together with that case.
+REQUIRED = {("gap", "open"): ("complete", "heat_balance", "mass_balance", "y_plus", "mesh", "settled_heat"),
+            ("gap", "closed"): ("complete", "heat_balance", "torque_balance", "top_speed", "y_plus", "mesh", "settled_heat")}
+#: on top of those of its kind when losses and temperatures were ordered or delivered
+REQUIRED_COUPLED = ("loop_balance", "loop_table", "loop_change")
 _FILE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_\-]{0,79}\.glb$")
 _LISTS = ("inputs", "checks", "tables", "series", "views", "losses", "limits", "statements", "sources")
 
@@ -123,28 +129,42 @@ def read(folder: Path) -> Dict[str, Any]:
 
 # ── may the numbers be shown? ──
 
+def _judge(c: Mapping[str, Any]) -> Optional[bool]:
+    """Passed, failed or open.  A value beyond its limit has failed whatever the file says; without a value nothing has passed."""
+    value, limit = _num(c.get("value")), _num(c.get("limit"))
+    if c.get("ok") is False or (value is not None and limit is not None and abs(value) > limit * (1 + 1e-9)):
+        return False
+    return True if c.get("ok") is True and value is not None else None
+
+
+def required(doc: Mapping[str, Any]) -> Optional[tuple]:
+    """Ids of the checks this result needs; ``None`` = nobody has a reference case for its kind."""
+    own = REQUIRED.get((str(doc.get("kind")), str(doc.get("variant"))))
+    coupled = doc.get("coupling") or _dict(doc.get("settings")).get("coupled")
+    return own and own + (REQUIRED_COUPLED if coupled else ())
+
+
 def verdict(doc: Mapping[str, Any]) -> Dict[str, Any]:
-    """``status``: passed | failed | unchecked | unfinished.  Only ``passed`` lets the numbers out."""
-    checks = _rows(doc.get("checks"))
-    failed = [c for c in checks if c.get("ok") is False]
-    judged = [c for c in checks if c.get("ok") is not None]
-    if doc.get("state") != "finished":
-        status = "unfinished"
-    elif failed:
-        status = "failed"
-    elif not judged:
-        status = "unchecked"
-    else:
-        status = "passed"
-    return {"status": status, "usable": status == "passed", "failed": [str(c.get("name")) for c in failed], "judged": len(judged), "open": len(checks) - len(judged)}
+    """``status``: passed | failed | unchecked | unfinished.  Only ``passed`` lets the numbers out.
+
+    ``missing``: ids of required checks that are not there or not answered, and names of other checks that have a limit and no answer.
+    """
+    rows = [(c, _judge(c)) for c in _rows(doc.get("checks"))]
+    failed, need = [str(c.get("name")) for c, ok in rows if ok is False], required(doc)
+    seen = {str(c.get("id")) for c, ok in rows if ok is not None}
+    missing = ["reference_case"] if need is None else [i for i in need if i not in seen]
+    missing += [str(c.get("name")) for c, ok in rows if ok is None and c.get("limit") is not None and str(c.get("id")) not in missing]
+    status = "unfinished" if doc.get("state") != "finished" else "failed" if failed else "unchecked" if missing else "passed"
+    judged = sum(ok is not None for _c, ok in rows)
+    return {"status": status, "usable": status == "passed", "failed": failed, "missing": missing, "judged": judged, "open": len(rows) - judged}
 
 
 def temperatures(doc: Mapping[str, Any]) -> List[Dict[str, Any]]:
-    """Temperatures this run CALCULATED: ``[{part, mean_c, max_c, unc, from}]``.
+    """Temperatures this run CALCULATED: ``[{part, mean_c, max_c, unc, low_c, high_c, from}]``; ``low_c`` / ``high_c`` are the range of the mean.
 
     The nodes of ``heat_paths`` are not read here: in a run without coupling they are the surface temperatures it was given, not an answer.
     """
-    out = [{"part": str(t.get("part")), "mean_c": _num(t.get("mean")), "max_c": _num(t.get("max")), "unc": _num(t.get("unc")), "from": "result"}
+    out = [{"part": str(t.get("part")), "mean_c": _num(t.get("mean")), "max_c": _num(t.get("max")), "unc": _num(t.get("unc")), "low_c": _num(t.get("low")), "high_c": _num(t.get("high")), "from": "result"}
            for t in _rows(doc.get("temperatures")) if t.get("basis") == "calculated"]
     if out:
         return [t for t in out if t["mean_c"] is not None or t["max_c"] is not None]
@@ -153,14 +173,14 @@ def temperatures(doc: Mapping[str, Any]) -> List[Dict[str, Any]]:
     if not passes or c.get("settled") is not True:
         return []
     last = passes[-1]
-    return [{"part": part, "mean_c": _num(last.get(key)), "max_c": None, "unc": None, "from": "coupling"}
+    return [{"part": part, "mean_c": _num(last.get(key)), "max_c": None, "unc": None, "low_c": None, "high_c": None, "from": "coupling"}
             for part, key in (("winding", "winding_c"), ("magnet", "magnet_c"), ("housing", "housing_c"), ("bearing", "bearing_c")) if _num(last.get(key)) is not None]
 
 
 def public(doc: Mapping[str, Any]) -> Dict[str, Any]:
     """The document for the browser.  Without a passed verdict every number of the run is taken out here, on the server, and named under ``withheld``."""
     v = verdict(doc)
-    out = {k: doc.get(k) for k in ("id", "kind", "title", "subtitle", "belongs_to", "created_at", "state", "solver", "run", "settings", "inputs", "method", "checks", "views", "sources", *NUMBERS)}
+    out = {k: doc.get(k) for k in ("id", "kind", "variant", "title", "subtitle", "belongs_to", "created_at", "state", "solver", "run", "settings", "inputs", "method", "checks", "views", "sources", *NUMBERS)}
     out["temperatures"] = temperatures(doc)
     if not v["usable"]:
         out["withheld"] = [k for k in NUMBERS if out.get(k)]

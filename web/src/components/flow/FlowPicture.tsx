@@ -9,7 +9,7 @@ import { useActiveViewerAdapter } from '../model3d/ActiveModelAdapter';
 import { fetchPicture } from './flowApi';
 import { colourRange, fieldsOf, fmt, planeOf, typed, readSections, startSections, unitText, type Reach, type Result, type SectionDef } from './flowModel';
 import FlowSections from './FlowSections';
-import { named } from './FlowTables';
+import { named, reasons } from './FlowTables';
 import { smallInput } from './flowUi';
 
 interface Look { motor: boolean; surfaces: boolean; lines: boolean; cuts: boolean }
@@ -89,7 +89,7 @@ const FlowPicture: React.FC<{ r: Result; height: string; asked: boolean; onAsk: 
   }, [sections, t, usable, field]);
 
   if (!files.length) return <Box sx={{ p: 2, fontSize: 14 }}>{t('picture.none')}</Box>;
-  if (!wanted) return <Box data-testid="flow-withheld" sx={{ display: 'grid', placeItems: 'center', minHeight: 240, p: 2, textAlign: 'center' }}><Box><Box sx={{ fontSize: 14, mb: 1.5, maxWidth: 520 }}>{t(`withheld.${r.verdict.status}`, { failed: r.verdict.failed.map((x) => named(t, x)).join('; ') })}</Box><Button variant="outlined" onClick={onAsk} sx={{ textTransform: 'none' }}>{t('withheld.show')}</Button></Box></Box>;
+  if (!wanted) return <Box data-testid="flow-withheld" sx={{ display: 'grid', placeItems: 'center', minHeight: 240, p: 2, textAlign: 'center' }}><Box><Box sx={{ fontSize: 14, mb: 1.5, maxWidth: 520 }}>{t(`withheld.${r.verdict.status}`, reasons(t, r))}</Box><Button variant="outlined" onClick={onAsk} sx={{ textTransform: 'none' }}>{t('withheld.show')}</Button></Box></Box>;
   const inSurfaces = !!field && (loaded?.surfaces ?? []).some((s) => s.parts.some((p) => p.fields[field.key])), inCuts = !!field && (loaded?.cuts ?? []).some((p) => p.fields[field.key]);
   const choose = (key: string): void => {                    // a quantity that no visible layer holds would show nothing: its layer comes on with it
     setQuantity(key);

@@ -4,12 +4,11 @@ from __future__ import annotations
 import math
 from typing import Any, Dict, Iterable, List, Mapping, Optional
 
-CASES = ("gap", "housing_inside", "housing_outside", "propeller")
+#: what can be ordered.  A case stands here once it was held against a published or measured one, not before
+CASES = ("gap",)
 FINENESS = ("coarse", "medium", "fine")
 #: name -> (lowest, highest); outside = refused with a sentence, never moved into the range
 LIMITS = {"air_speed_ms": (0.0, 150.0), "air_temp_c": (-60.0, 90.0), "rpm": (0.0, 200000.0)}
-#: cases that need moving air to be a question at all
-_NEEDS_AIR = ("housing_outside", "propeller")
 AIR_TEMP_C = 25.0
 
 
@@ -51,8 +50,6 @@ def validate(raw: Mapping[str, Any], base: Mapping[str, Any]) -> Dict[str, Any]:
             bad.append(problem(k, "number", "%s is not a number" % k))
         elif not lo <= v <= hi:
             bad.append(problem(k, "range", "%s must lie between %g and %g" % (k, lo, hi), low=lo, high=hi))
-    if not bad and out["case"] in _NEEDS_AIR and not out["air_speed_ms"] > 0:
-        bad.append(problem("air_speed_ms", "needs_air", "this case needs an air speed above 0"))
     return {"settings": out, "problems": bad}
 
 

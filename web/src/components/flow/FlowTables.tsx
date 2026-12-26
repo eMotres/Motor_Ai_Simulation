@@ -9,6 +9,9 @@ import { Card, Grid } from './flowUi';
 type T = ReturnType<typeof useTranslation>['t'];
 /** A name the solver writes in English, in the language of the page when it is a known one. */
 export const named = (t: T, text: string): string => { const key = `name.${slug(text)}`; return getI18n()?.exists(key, { ns: 'flow' }) ? t(key) : text; };
+/** What stands between a run and its numbers, in words: checks that failed, checks that nobody made. */
+export const reasons = (t: T, r: Pick<Result, 'verdict'>): { failed: string; missing: string } => ({
+  failed: r.verdict.failed.map((x) => named(t, x)).join('; '), missing: r.verdict.missing.map((x) => t(`need.${x}`, { defaultValue: named(t, x) })).join('; ') });
 const partName = (t: T, part: string): string => t(`part.${slug(part)}`, { defaultValue: part });
 const signed = (v: number, digits = 3): string => `${v > 0 ? '+' : ''}${fmt(v, digits)}`;
 const BasisTag: React.FC<{ basis: Basis }> = ({ basis }) => { const { t } = useTranslation('flow'); return <Tooltip title={t(`basisTip.${basis}`, { defaultValue: '' })} arrow><Chip size="small" variant="outlined" label={t(`basisName.${basis}`, { defaultValue: basis })} color={basis === 'assumed' ? 'warning' : 'default'} sx={{ height: 20, fontSize: 12 }} /></Tooltip>; };
@@ -21,7 +24,7 @@ export const RoundsTable: React.FC<{ passes: Pass[]; testId?: string }> = ({ pas
 export const Trust: React.FC<{ r: Result }> = ({ r }) => {
   const { t } = useTranslation('flow'), v = r.verdict, m = r.mesh_study;
   return <Card title={t('trust.title')} tip={t('trust.tip')} testId="flow-trust">
-    <Alert severity={v.usable ? 'success' : 'error'} data-testid="flow-verdict" sx={{ py: 0, mb: 0.75, fontSize: 13 }}>{t(`verdict.${v.status}`, { failed: v.failed.map((x) => named(t, x)).join('; '), judged: v.judged })}</Alert>
+    <Alert severity={v.usable ? 'success' : 'error'} data-testid="flow-verdict" sx={{ py: 0, mb: 0.75, fontSize: 13 }}>{t(`verdict.${v.status}`, { ...reasons(t, r), judged: v.judged })}</Alert>
     <Grid testId="flow-checks" cols={[{ label: t('trust.check') }, { label: t('trust.value'), right: true }, { label: t('trust.limit'), right: true }, { label: '' }]} tips={r.checks.map((c) => c.note || undefined)}
       rows={r.checks.map((c) => [named(t, c.name), <Box key="v" component="span" sx={{ whiteSpace: 'nowrap' }}>{fmt(c.value)} {unitText(c.unit)}</Box>, c.limit === null ? '–' : fmt(c.limit), <Box key="ok" component="span" sx={{ fontWeight: 700, color: c.ok === false ? 'error.main' : c.ok ? 'success.dark' : 'text.secondary', whiteSpace: 'nowrap' }}>{t(c.ok === false ? 'check.failed' : c.ok ? 'check.passed' : 'check.info')}</Box>])} />
     {m && <Box sx={{ fontSize: 13, mt: 0.75 }}>{t('trust.mesh', { levels: m.levels.length, from: Math.min(...m.levels.map((l) => l.cells)).toLocaleString(), to: Math.max(...m.levels.map((l) => l.cells)).toLocaleString(), pct: fmt(m.unc_pct, 2) })}</Box>}
@@ -33,7 +36,8 @@ export const Headline: React.FC<{ r: Result }> = ({ r }) => {
   if (!r.headline.length) return null;
   return <Card title={t('headline.title')} testId="flow-headline">
     <Grid cols={[{ label: '' }, { label: '', right: true }]} tips={r.headline.map((h) => h.note || undefined)}
-      rows={r.headline.map((h) => [named(t, h.name), <Box key="v" component="span" sx={{ fontWeight: 700, whiteSpace: 'nowrap' }}>{fmt(h.value)} {unitText(h.unit)}{h.unc ? <Box component="span" sx={{ fontWeight: 400 }}> ± {fmt(h.unc, 2)}</Box> : null}</Box>])} />
+      rows={r.headline.map((h) => [named(t, h.name), <Box key="v" component="span" sx={{ fontWeight: 700, whiteSpace: 'nowrap' }}>{fmt(h.value)} {unitText(h.unit)}{h.unc ? <Box component="span" sx={{ fontWeight: 400 }}> ± {fmt(h.unc, 2)}</Box> : null}
+        {typeof h.low === 'number' && typeof h.high === 'number' && <Box data-testid="flow-range" sx={{ fontWeight: 400, fontSize: 12 }}>{t('headline.range', { low: fmt(h.low), high: fmt(h.high) })}</Box>}</Box>])} />
   </Card>;
 };
 
@@ -42,7 +46,7 @@ export const Temperatures: React.FC<{ r: Result | null; plan: Plan | null; chang
   const value = (v: Num, is: 'max' | 'mean' | null): React.ReactNode => (v === null ? '–' : <Box component="span" sx={{ whiteSpace: 'nowrap' }}>{is && <Box component="span" sx={{ color: 'text.secondary', mr: 0.5 }}>{t(`temps.${is}`)}</Box>}{fmt(v)}</Box>);
   return <Card title={t('temps.title')} tip={t('temps.tip')} testId="flow-temperatures">
     {rows.length > 0 && <Grid cols={[{ label: '' }, { label: t('temps.flow'), right: true }, { label: t('temps.today'), right: true }, { label: t('temps.diff'), right: true }]}
-      rows={rows.map((x) => [partName(t, x.part), value(x.flow, x.flowIs), value(x.today, x.todayIs), x.diff === null ? '–' : signed(x.diff)])} />}
+      rows={rows.map((x) => [partName(t, x.part), x.less !== null && x.more !== null ? <Tooltip key="v" title={t('temps.rangeTip')} arrow><span>{value(x.flow, x.flowIs)} <Box component="span" sx={{ color: 'text.secondary', whiteSpace: 'nowrap' }}>{`−${fmt(x.less, 2)} +${fmt(x.more, 2)}`}</Box></span></Tooltip> : value(x.flow, x.flowIs), value(x.today, x.todayIs), x.diff === null ? '–' : signed(x.diff)])} />}
     {r && !any && <Box data-testid="flow-no-temperatures" sx={{ fontSize: 13, mt: rows.length ? 0.75 : 0 }}>{t(r.verdict.usable ? 'temps.notCalculated' : 'temps.withheld')}</Box>}
     {r && any && !same && <Box sx={{ fontSize: 13, mt: 0.75 }}>{t('temps.otherPoint')}</Box>}
     {!rows.length && !r && plan && <Box sx={{ fontSize: 13 }}>{t('temps.none')}</Box>}
@@ -50,11 +54,11 @@ export const Temperatures: React.FC<{ r: Result | null; plan: Plan | null; chang
 };
 
 export const Losses: React.FC<{ r: Result | null; plan: Plan | null }> = ({ r, plan }) => {
-  const { t } = useTranslation('flow'), today = r ? r.today : plan?.today ?? null, rows = lossRows(r?.losses ?? [], today), sum = rows.reduce((n, x) => n + (x.watts ?? 0), 0);
+  const { t } = useTranslation('flow'), today = r ? r.today : plan?.today ?? null, rows = lossRows(r?.losses ?? [], today), sum = rows.reduce((n, x) => n + (x.counted ? x.watts ?? 0 : 0), 0), beside = rows.filter((x) => !x.counted), line = (x: (typeof rows)[number]): React.ReactNode[] => [x.label ? named(t, x.label) : partName(t, x.part), fmt(x.watts), t(`lossSource.${x.source}`)];
   if (!rows.length) return null;
   return <Card title={t('losses.title')} tip={t('losses.tip')} testId="flow-losses">
-    <Grid cols={[{ label: '' }, { label: 'W', right: true }, { label: t('losses.source') }]} tips={[...rows.map((x) => x.note), undefined]}
-      rows={[...rows.map((x) => [x.label ? named(t, x.label) : partName(t, x.part), fmt(x.watts), t(`lossSource.${x.source}`)]), [<b key="s">{t('losses.sum')}</b>, <b key="w">{fmt(sum)}</b>, '']]} />
+    <Grid cols={[{ label: '' }, { label: 'W', right: true }, { label: t('losses.source') }]} tips={[...rows.filter((x) => x.counted).map((x) => x.note), undefined, ...beside.map((x) => x.note)]}
+      rows={[...rows.filter((x) => x.counted).map(line), [<b key="s">{t('losses.sum')}</b>, <b key="w">{fmt(sum)}</b>, ''], ...beside.map((x) => { const [name, w, from] = line(x); return [<>{name} <Box component="span" sx={{ color: 'text.secondary' }}>({t('losses.beside')})</Box></>, w, from]; })]} />
   </Card>;
 };
 

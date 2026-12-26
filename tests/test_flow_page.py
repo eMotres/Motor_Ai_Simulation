@@ -52,7 +52,7 @@ def plan(env, who="eng", config=PUB, **settings):            # noqa: F811
 def test_reader_takes_a_whole_result_and_names_what_is_wrong(tmp_path):
     FAKE.document(tmp_path / "a", OWN)
     doc = R.read(tmp_path / "a")
-    assert R.verdict(doc) == {"status": "passed", "usable": True, "failed": [], "judged": 1, "open": 1}
+    assert R.verdict(doc) == {"status": "passed", "usable": True, "failed": [], "missing": [], "judged": 9, "open": 1}
     raw = json.loads((tmp_path / "a" / "result.json").read_text())
 
     def wrong(**change):
@@ -87,7 +87,8 @@ def test_temperatures_come_only_from_what_was_calculated():
     assert R.temperatures({"coupling": {"passes": passes, "settled": False}}) == []
     assert [(t["part"], t["mean_c"]) for t in R.temperatures({"coupling": {"passes": passes, "settled": True}})] == [("winding", 116.0), ("magnet", 77.0)]
     assert R.temperatures({"temperatures": [{"part": "housing", "max": 60.0, "basis": "calculated"}, {"part": "winding", "max": 99.0, "basis": "assumed"}]}) == [
-        {"part": "housing", "mean_c": None, "max_c": 60.0, "unc": None, "from": "result"}]
+        {"part": "housing", "mean_c": None, "max_c": 60.0, "unc": None, "low_c": None, "high_c": None, "from": "result"}]
+    assert R.temperatures({"temperatures": [{"part": "winding", "mean": 100.0, "low": 97.0, "high": 104.0, "basis": "calculated"}]})[0]["high_c"] == 104.0
 
 
 # ── a failed check ──
@@ -106,11 +107,35 @@ def test_a_failed_check_takes_every_number_out_of_the_answer(flow):
     assert next(c for c in bad["checks"] if c["ok"] is False)["value"] == 7.5       # the check itself says by how much
 
 
-@pytest.mark.parametrize("change,status", [(lambda d: d.update(state="stopped"), "unfinished"), (lambda d: d.update(checks=[]), "unchecked"), (lambda d: [c.update(ok=None) for c in d["checks"]], "unchecked")])
-def test_without_a_passed_check_there_is_no_result(flow, change, status):
+@pytest.mark.parametrize("change,status", [(lambda d: d.update(state="stopped"), "unfinished"), (lambda d: d.update(checks=[]), "unchecked"), (lambda d: [c.update(ok=None) for c in d["checks"]], "unchecked"),
+                                           (lambda d: d.update(checks=d["checks"][:1]), "unchecked")])       # one passed check is not enough
+def test_without_every_needed_check_there_is_no_result(flow, change, status):
     put("run-x", change=change)
     d = client.get(P + "/results/run-x", headers=flow["eng"]).json()
     assert d["verdict"]["status"] == status and not d["headline"] and not d["temperatures"]
+
+
+def test_which_checks_a_result_needs(tmp_path):
+    good = FAKE.document(tmp_path, OWN)
+
+    def judged(ids=(), **change):
+        """The good document without the checks ``ids`` and with these changes."""
+        return R.verdict({**good, "checks": [c for c in good["checks"] if c["id"] not in ids], **change})
+    for i in R.REQUIRED["gap", "open"] + R.REQUIRED_COUPLED:                     # each of them alone is enough to hold the numbers back
+        v = judged([i])
+        assert v["status"] == "unchecked" and v["missing"] == [i] and not v["usable"], i
+    loop = set(R.REQUIRED_COUPLED)
+    assert judged(loop, coupling=None)["status"] == "passed"                     # a run of the flow alone needs none of the coupling
+    assert judged(loop, coupling=None, settings={"coupled": True})["missing"] == list(R.REQUIRED_COUPLED)      # unless it was ordered
+    assert judged(variant="closed")["missing"] == ["torque_balance", "top_speed"]
+    for other in ({"variant": None}, {"kind": "open_motor"}, {"kind": "propeller"}):                           # nothing it could have been held against
+        assert judged(**other)["missing"][0] == "reference_case"
+    more = [*good["checks"], FAKE.check("settled_cross_flow", "Cross flow", None, limit=20.0, ok=None)]
+    assert judged(checks=more)["missing"] == ["Cross flow"]                      # a check of its own that nobody answered
+    more[-1].update(value=35.0, ok=True)
+    assert judged(checks=more)["failed"] == ["Cross flow"]                       # the word of the file against its own numbers
+    more[-1].update(value=None, limit=None)
+    assert judged(checks=more)["status"] == "passed" and judged(checks=[{**c, "value": None} for c in good["checks"]])["status"] == "unchecked"
 
 
 # ── who may see what ──
@@ -196,15 +221,24 @@ def test_plan_gives_defaults_and_says_plainly_that_no_solver_is_here(flow):
 
 
 @pytest.mark.parametrize("wrong,field", [({"air_speed_ms": 400}, "air_speed_ms"), ({"air_temp_c": "warm"}, "air_temp_c"), ({"case": "soup"}, "case"), ({"fineness": "best"}, "fineness"), ({"rpm": True}, "rpm"),
-                                         ({"coupled": "yes"}, "coupled"), ({"colour": 1}, "colour"), ({"case": "housing_outside", "air_speed_ms": 0}, "air_speed_ms")])
+                                         ({"coupled": "yes"}, "coupled"), ({"colour": 1}, "colour"), ({"case": "housing_outside"}, "case")])
 def test_a_wrong_setting_is_named_and_not_repaired(flow, wrong, field):
     assert [x["field"] for x in plan(flow, **wrong).json()["problems"]] == [field]
 
 
-def test_still_air_is_a_question_for_the_gap_and_the_closed_housing():
-    base = S.defaults({"rpm": 100.0})["values"]
-    for case, bad in (("gap", 0), ("housing_inside", 0), ("housing_outside", 1), ("propeller", 1)):
-        assert len(S.validate({"case": case, "air_speed_ms": 0}, base)["problems"]) == bad, case
+def test_still_air_is_a_question_for_the_gap():
+    assert S.CASES == ("gap",) and not S.validate({"air_speed_ms": 0}, S.defaults({"rpm": 100.0})["values"])["problems"]
+
+
+def test_what_the_solver_does_not_name_it_cannot_do(flow):
+    ST.root().mkdir(parents=True)
+    H.write(ST.root() / H.RUNNER, {"at": time.time()})
+    e = plan(flow).json()["engine"]
+    assert e["connected"] and not e["cases"] and not e["fineness"] and e["coupled"] is False
+    assert [x["code"] for x in plan(flow).json()["problems"]] == ["not_delivered"] * 3
+    H.write(ST.root() / H.RUNNER, {"at": time.time(), "cases": ["gap", "propeller"], "fineness": "all", "coupled": "yes"})
+    e = plan(flow).json()["engine"]
+    assert e["cases"] == ["gap"] and not e["fineness"] and e["coupled"] is False       # what this page does not know is not offered either
 
 
 def test_time_is_expected_only_from_measured_runs():
@@ -223,9 +257,16 @@ def test_todays_losses_and_temperatures_with_their_source():
     row = {"duty": "rated", "electromagnetic": {"p_stranded_w": 50.0, "p_core_w": 9.0, "p_solid_w": 3.0, "p_shaft_w": 0.0, "p_windage_w": 0.4, "p_bearings_w": 0.6, "loss_mech_w": 1.0, "rpm": 100.0},
            "comparison": {"temperatures_c": {"winding": 120.0, "magnet": 80.0, "gap_air": 70.0}}, "thermal": {"duty_temps": {"winding_c": 115.0, "bearing_c": 60.0}, "cooling_air_speed_mps": 13.6}}
     t = T.of_row(row)
-    assert [(x["part"], x["watts"], x["source"]) for x in t["losses"]] == [("copper", 50.0, "em"), ("sheet", 9.0, "em"), ("magnets", 3.0, "em"), ("air_friction", 0.4, "formula"), ("bearings", 0.6, "formula")]
+    assert [(x["part"], x["watts"], x["source"]) for x in t["losses"]] == [("copper", 50.0, "em"), ("sheet", 9.0, "em"), ("solid", 3.0, "em"), ("air_friction", 0.4, "formula"), ("bearings", 0.6, "formula")]
     assert t["loss_w"] == 63.0 and t["air_speed_ms"] == 13.6
     assert {x["part"]: (x["mean_c"], x["max_c"]) for x in t["temperatures"]} == {"winding": (115.0, 120.0), "magnet": (None, 80.0), "bearing": (None, 60.0)}
+    for more, want in (({"p_mag_w": 1.9, "p_shaft_w": 1.0}, [("magnets", 1.9), ("shaft", 1.0)]),                             # 0.1 W of rounding is no part of its own
+                       ({"p_mag_w": 1.0, "p_shaft_w": 0.5}, [("magnets", 1.0), ("shaft", 0.5), ("solid", 1.5)]),               # the rest of the sum is shown, not lost
+                       ({"p_mag_w": 1.0, "p_shaft_w": 0.5, "p_sleeve_w": 1.5}, [("magnets", 1.0), ("shaft", 0.5), ("sleeve", 1.5)]),
+                       ({"p_mag_w": 3.0, "p_shaft_w": 0.0, "p_sleeve_w": 0.0042}, [("magnets", 3.0), ("sleeve", 0.0042)])):
+        got = T.of_row({"electromagnetic": {"p_solid_w": 3.0, **more}})
+        assert [(x["part"], x["watts"]) for x in got["losses"]] == want and got["loss_w"] == pytest.approx(3.0, abs=0.11)
+    assert T._sleeve({"duties": [{"name": "a", "result": {"P_sleeve_W": 0.3}}, {"name": "b", "summary": {"P_sleeve_W": None}}]}, "a") == 0.3 and T._sleeve({}, "b") is None
     only = T.of_row({"duty": "x", "electromagnetic": {"loss_mech_w": 2.0}})
     assert only["losses"] == [{"part": "mechanical", "watts": 2.0, "source": "formula"}] and only["temperatures"] == [] and only["rpm"] is None
 
@@ -233,8 +274,10 @@ def test_todays_losses_and_temperatures_with_their_source():
 # ── a run in the worker ──
 
 @pytest.fixture()
-def solver(flow, monkeypatch):
+def solver(flow, tmp_path, monkeypatch):
     monkeypatch.setenv("MOTRES_FLOW_COMMAND", "%s %s" % (sys.executable, STANDIN))
+    monkeypatch.setenv("MOTRES_FLOW_CAPABILITIES", str(tmp_path / "can.json"))
+    (tmp_path / "can.json").write_text(json.dumps({"cases": ["gap"], "fineness": ["coarse", "medium", "fine"], "coupled": True}))
     monkeypatch.setattr(H, "GRACE_S", 1.0)
     return flow
 
@@ -323,6 +366,13 @@ def test_a_run_whose_check_failed_is_kept_without_numbers(solver):
     assert plan(solver).json()["results"][0]["verdict"] == "failed"
 
 
+def test_a_run_that_leaves_a_check_out_is_kept_without_numbers(solver):
+    rid = begin(solver, air_temp_c=16)
+    assert until(solver, rid, ended)[0]["status"] == "done"
+    d = client.get("%s/results/%s" % (P, rid), headers=solver["eng"]).json()
+    assert d["verdict"]["status"] == "unchecked" and d["verdict"]["missing"] == ["mesh"] and not d["headline"] and not d["temperatures"]
+
+
 def test_the_solver_cannot_file_its_result_under_another_motor(solver):
     rid = begin(solver, air_temp_c=15)
     until(solver, rid, ended)
@@ -369,7 +419,7 @@ def test_order_goes_to_the_outside_runner_and_the_result_comes_back(flow, tmp_pa
                 break
             time.sleep(0.05)
         assert not p["problems"] and p["expected"] == {"minutes": 3.0, "memory_gb": 0.6, "cpus": 1.0, "cells": None, "basis": "other_motor", "runs": 1}
-        assert [(x["field"], x["code"]) for x in plan(flow, case="propeller", fineness="fine").json()["problems"]] == [("case", "not_delivered"), ("fineness", "not_delivered"), ("coupled", "not_delivered")]
+        assert [(x["field"], x["code"]) for x in plan(flow, fineness="fine").json()["problems"]] == [("fineness", "not_delivered"), ("coupled", "not_delivered")]
         rid = begin(flow, coupled=False, fineness="coarse")
         s, _ = until(flow, rid, ended)
         assert s["status"] == "done", s

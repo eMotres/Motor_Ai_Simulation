@@ -33,16 +33,24 @@ t('temperatures: highest beside highest, mean beside mean, never mixed; no diffe
   const run = [{ part: 'winding', mean_c: 110, max_c: null }, { part: 'magnet', mean_c: 70, max_c: null }, { part: 'housing', mean_c: null, max_c: 55 }];
   const rows = M.temperatureRows(run, today(), true);
   assert.deepEqual(rows.map((r) => r.part), ['winding', 'magnet', 'housing']);
-  assert.deepEqual(rows[0], { part: 'winding', flow: 110, flowIs: 'mean', today: 120, todayIs: 'mean', diff: -10 });
+  assert.deepEqual(rows[0], { part: 'winding', flow: 110, flowIs: 'mean', less: null, more: null, today: 120, todayIs: 'mean', diff: -10 });
   assert.equal(rows[1].diff, null);        // the run has a mean, the application only the highest
   assert.equal(rows[2].today, null);
   assert.ok(M.temperatureRows(run, today(), false).every((r) => r.diff === null));
   assert.deepEqual(M.temperatureRows([], null, true), []);
+  const [w] = M.temperatureRows([{ part: 'winding', mean_c: 110, max_c: 118, low_c: 106, high_c: 117 }], today(), true);
+  assert.deepEqual([w.flow, w.flowIs, w.less, w.more], [118, 'max', 4, 7]);     // stated for the mean, holds for the highest place too
 });
 
-t('losses: those of the run first, the application fills in the parts the run is silent about, none twice', () => {
-  const rows = M.lossRows([{ id: 'gap_air', label: 'Air friction', part: 'air', watts: 2, basis: 'calculated', source: '', where: 'air', counted: false }], today());
-  assert.deepEqual(rows.map((r) => [r.part, r.watts, r.source]), [['air', 2, 'flow'], ['copper', 40, 'em'], ['sheet', 15, 'em'], ['magnets', 3, 'em'], ['bearings', 1, 'formula']]);
+t('losses: a run of the flow alone stands beside the list of the application, a coupled run brings the whole list, none counted twice', () => {
+  const own = { id: 'gap_air', label: 'Air friction', part: 'air', watts: 2, basis: 'calculated', source: '', where: 'air', counted: false }, sum = (rows) => rows.reduce((n, r) => n + (r.counted ? r.watts : 0), 0);
+  const alone = M.lossRows([own], today());
+  assert.deepEqual(alone.map((r) => [r.part, r.watts, r.source, r.counted]), [['copper', 40, 'em', true], ['sheet', 15, 'em', true], ['magnets', 3, 'em', true], ['air_friction', 1, 'formula', true], ['bearings', 1, 'formula', true], ['air', 2, 'flow', false]]);
+  assert.equal(sum(alone), 60);
+  const line = (id, part, watts, source) => ({ id, label: id, part, watts, basis: 'app_estimate', source, where: 'solid', counted: true });
+  const both = M.lossRows([line('copper_dc', 'winding', 42, 'em'), line('iron', 'stator', 14, 'em'), line('gap', 'air', 1.5, 'app'), own, { ...line('extra', 'stator', 5, 'bench'), basis: 'measured' }], today());
+  assert.deepEqual(both.map((r) => [r.part, r.source, r.counted]), [['winding', 'em', true], ['stator', 'em', true], ['air', 'formula', true], ['stator', 'measured', true], ['air', 'flow', false]]);
+  assert.equal(sum(both), 62.5);               // and not the 60 W of the application on top
   assert.equal(M.lossRows([{ id: 'x', label: 'x', part: 'sheet', watts: null, basis: 'assumed' }], null)[0].source, 'assumed');
 });
 

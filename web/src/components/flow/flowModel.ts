@@ -3,7 +3,7 @@
 export type Num = number | null;
 export type Basis = 'given' | 'measured' | 'published' | 'calculated' | 'app_estimate' | 'assumed';
 export const BASES: readonly Basis[] = ['given', 'measured', 'published', 'calculated', 'app_estimate', 'assumed'];
-export const CASES = ['gap', 'housing_inside', 'housing_outside', 'propeller'] as const;
+export const CASES = ['gap'] as const;                       // the others come with their reference case (settings.CASES of the server)
 export const FINENESS = ['coarse', 'medium', 'fine'] as const;
 export type FlowCase = (typeof CASES)[number];
 export type Fineness = (typeof FINENESS)[number];
@@ -38,15 +38,15 @@ export interface Result {
   inputs: { name: string; value: Num | string; unit: string; basis: Basis; source?: string; unc?: Num }[];
   method: { equations?: string; turbulence?: string; mesh?: string; time_step?: string; averaging?: string; left_out?: string[] } | null;
   checks: Check[]; views: View[]; sources: { id: string; text: string; url?: string | null }[];
-  headline: { name: string; value: Num; unit: string; unc?: Num; note?: string }[]; statements: string[]; tables: Table[]; series: Series[];
+  headline: { name: string; value: Num; unit: string; unc?: Num; low?: Num; high?: Num; note?: string }[]; statements: string[]; tables: Table[]; series: Series[];
   heat_paths: null | { nodes: { id: string; label: string; temperature_c?: { mean: Num; max: Num } }[]; links: { from: string; to: string; watts: Num; how: string; basis: Basis; app_watts?: Num }[]; balance: { in_w: Num; out_w: Num; open_pct: Num }; note?: string };
   losses: { id: string; label: string; part: string; watts: Num; basis: Basis; source?: string; where: string; counted: boolean; note?: string }[];
   limits: { part: string; what: string; value: Num; limit: Num; unit: string; ok: boolean | null; note?: string }[];
   coupling: null | { held?: string; start?: string; settled?: boolean; limit_k?: Num; passes?: Pass[] };
   compare: null | { title: string; note?: string; rows: { name: string; unit: string; calculated: Num; unc?: Num; app_estimate?: Num; measured?: Num; digits?: number; note?: string }[] };
   mesh_study: null | { quantity: string; unit: string; levels: { cells: number; value: number }[]; extrapolated?: Num; unc_pct: Num };
-  temperatures: { part: string; mean_c: Num; max_c: Num; unc: Num; from: string }[];
-  verdict: { status: Verdict; usable: boolean; failed: string[]; judged: number; open: number }; withheld?: string[];
+  temperatures: { part: string; mean_c: Num; max_c: Num; unc: Num; low_c?: Num; high_c?: Num; from: string }[];
+  verdict: { status: Verdict; usable: boolean; failed: string[]; missing: string[]; judged: number; open: number }; withheld?: string[];
   today: Today | null; outdated: boolean | null; bytes: number;
 }
 
@@ -108,9 +108,10 @@ export function pointChanges(r: Pick<Result, 'settings' | 'inputs'>, today: Toda
   });
 }
 
-export interface TempRow { part: string; flow: Num; flowIs: 'max' | 'mean' | null; today: Num; todayIs: 'max' | 'mean' | null; diff: Num }
+export interface TempRow { part: string; flow: Num; flowIs: 'max' | 'mean' | null; less: Num; more: Num; today: Num; todayIs: 'max' | 'mean' | null; diff: Num }
 export const PARTS = ['winding', 'magnet', 'stator', 'rotor', 'housing', 'bearing', 'shaft'] as const;
-/** Every part the application or the run gives a temperature for; the difference only between two numbers of the same kind (highest with highest, mean with mean). */
+/** Every part the application or the run gives a temperature for; the difference only between two numbers of the same kind (highest with highest, mean with mean).
+ *  `less` and `more`: how many kelvin the uncertainty of the run leaves below and above; it is stated for the mean and holds for the highest as well. */
 export function temperatureRows(run: Result['temperatures'], today: Today | null, comparable: boolean): TempRow[] {
   const names = [...new Set([...run.map((t) => t.part), ...(today?.temperatures ?? []).map((t) => t.part)])], at = (p: string): number => { const i = (PARTS as readonly string[]).indexOf(p); return i < 0 ? 99 : i; };
   return names.sort((a, b) => at(a) - at(b)).map((part) => {
@@ -118,18 +119,22 @@ export function temperatureRows(run: Result['temperatures'], today: Today | null
     const both = (k: 'max_c' | 'mean_c'): boolean => typeof f?.[k] === 'number' && typeof d?.[k] === 'number';
     const kind = both('max_c') ? 'max_c' : both('mean_c') ? 'mean_c' : null;
     const only = (x: { max_c: Num; mean_c: Num } | undefined): 'max_c' | 'mean_c' | null => (typeof x?.max_c === 'number' ? 'max_c' : typeof x?.mean_c === 'number' ? 'mean_c' : null);
+    const off = (v: Num | undefined): Num => (typeof v === 'number' && typeof f?.mean_c === 'number' ? Math.abs(v - f.mean_c) : null);
     const flowKey = kind ?? only(f), todayKey = kind ?? only(d), word = (k: 'max_c' | 'mean_c' | null): 'max' | 'mean' | null => (k === 'max_c' ? 'max' : k === 'mean_c' ? 'mean' : null);
-    return { part, flow: flowKey ? f![flowKey] : null, flowIs: word(flowKey), today: todayKey ? d![todayKey] : null, todayIs: word(todayKey),
+    return { part, flow: flowKey ? f![flowKey] : null, flowIs: word(flowKey), less: off(f?.low_c), more: off(f?.high_c), today: todayKey ? d![todayKey] : null, todayIs: word(todayKey),
       diff: kind && comparable ? (f![kind] as number) - (d![kind] as number) : null };
   });
 }
 
-export interface LossRow { part: string; watts: Num; source: 'flow' | 'flow_input' | 'em' | 'formula' | 'assumed'; label?: string; note?: string }
-/** Every loss by part: those of the run first, the application's for the parts the run says nothing about. */
+export interface LossRow { part: string; watts: Num; source: 'flow' | 'flow_input' | 'em' | 'formula' | 'assumed' | 'measured'; label?: string; note?: string; counted: boolean }
+/** Every loss by part.  A coupled run brings the whole list, and its counted lines are the heat of its balance.  A run of the flow alone knows only the friction of the air: the list is the
+ *  application's, and what the run found stands beside it, not in the sum. */
 export function lossRows(run: Result['losses'], today: Today | null): LossRow[] {
-  const own = run.map((l): LossRow => ({ part: l.part, watts: l.watts, label: l.label, note: l.note || undefined, source: l.basis === 'calculated' ? (l.source === 'em' ? 'em' : 'flow') : l.basis === 'app_estimate' ? 'formula' : l.basis === 'assumed' ? 'assumed' : 'flow_input' }));
-  const covered = new Set(run.map((l) => (l.part === 'air' ? 'air_friction' : l.part)));
-  return [...own, ...(today?.losses ?? []).filter((l) => !covered.has(l.part)).map((l): LossRow => ({ part: l.part, watts: l.watts, source: l.source }))];
+  const whole = run.some((l) => l.counted && l.source === 'em');
+  const own = run.map((l): LossRow => ({ part: l.part, watts: l.watts, label: l.label, note: l.note || undefined, counted: whole && l.counted,
+    source: l.source === 'em' ? 'em' : l.basis === 'calculated' ? 'flow' : l.basis === 'app_estimate' ? 'formula' : l.basis === 'assumed' ? 'assumed' : l.basis === 'measured' ? 'measured' : 'flow_input' }));
+  const rest = whole ? [] : (today?.losses ?? []).map((l): LossRow => ({ part: l.part, watts: l.watts, source: l.source, counted: true }));
+  return [...own.filter((l) => l.counted), ...rest, ...own.filter((l) => !l.counted)];
 }
 /** The columns of the table of rounds: the known ones in their order, then whatever else the solver sent. */
 export function passColumns(passes: readonly Pass[]): string[] {

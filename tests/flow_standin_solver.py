@@ -1,7 +1,7 @@
 """A stand-in for the flow solver in the tests: made-up ring, made-up numbers, no flow.  ``python flow_standin_solver.py <run folder>``
 
 ``settings.air_temp_c`` chooses what it does: 11 = fails, 12 = delivers a file that is not a result, 13 = one check fails, 14 = works until it is stopped,
-15 = says it belongs to another motor; everything else = a good result after three rounds.
+15 = says it belongs to another motor, 16 = leaves a check out that its result needs; everything else = a good result after three rounds.
 """
 import json
 import math
@@ -47,6 +47,18 @@ def glb(path, parts, field="speed"):
             "fields": {field: {"min": min(allv), "max": max(allv)}}}
 
 
+def check(cid, name, value, unit="%", limit=None, ok=True):
+    return {"id": cid, "name": name, "value": value, "unit": unit, "limit": limit, "ok": ok, "note": ""}
+
+
+def checks(coupled=True, ok=True):
+    """All checks the page asks of an open gap, and one that is for information only."""
+    return [check("heat_balance", "Heat balance", 0.4 if ok else 7.5, limit=2.0, ok=ok), check("mass_balance", "Air balance", 0.1, limit=0.5), check("y_plus", "Wall distance", 0.8, "", 1.0), check("mesh", "Mesh", 4.0, limit=10.0),
+            check("settled_heat", "Halves of the mean", 0.3, limit=3.0), check("complete", "Share of the planned time", 100.0)] + (
+           [check("loop_balance", "Losses against heat", 0.2, limit=2.0), check("loop_table", "Map against table", 0.1, limit=1.0), check("loop_change", "Last change", 0.2, "K", 0.5)] if coupled else []) + [
+           check("", "For information", 1.0, "", None, None)]
+
+
 def document(folder, belongs, coupled=True, ok=True, rid="made-up"):
     """A whole made-up result in ``folder``."""
     folder = Path(folder)
@@ -54,11 +66,11 @@ def document(folder, belongs, coupled=True, ok=True, rid="made-up"):
     files = [glb(folder / ("cut_%d.glb" % k), [("cut %d" % k, ring(z))]) for k, z in enumerate((1.0, 5.0, 9.0))]
     walls = glb(folder / "walls.glb", [("ring", ring(5.0, r0=9.0, r1=10.0))], "heat_flux")
     passes = [{"n": 1, "loss_w": 100.0, "winding_c": 120.0, "magnet_c": 80.0, "change_k": None}, {"n": 2, "loss_w": 98.0, "winding_c": 116.0, "magnet_c": 77.0, "change_k": -4.0}, {"n": 3, "loss_w": 97.9, "winding_c": 115.8, "magnet_c": 76.9, "change_k": -0.2}]
-    doc = {"format": "flow-result", "version": 1, "id": rid, "kind": "gap", "title": "Made-up ring", "subtitle": "stand-in, not a calculation", "belongs_to": belongs, "private": False,
+    doc = {"format": "flow-result", "version": 1, "id": rid, "kind": "gap", "variant": "open", "title": "Made-up ring", "subtitle": "stand-in, not a calculation", "belongs_to": belongs, "private": False,
            "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "state": "finished", "solver": {"name": "stand-in", "version": "1", "cpus": 1, "hours": 0.05}, "run": {"stage": "finished", "progress": 1.0, "history": {"x": {"label": "Round", "unit": ""}, "lines": []}},
            "inputs": [{"name": "Speed", "value": 1000, "unit": "rpm", "basis": "given", "source": "duty", "unc": None}], "method": {"equations": "none", "left_out": ["everything"]},
-           "headline": [{"name": "Heat into the air", "value": 12.5, "unit": "W", "unc": 1.0, "note": ""}],
-           "checks": [{"name": "Heat balance", "value": 0.4 if ok else 7.5, "unit": "%", "limit": 2.0, "ok": ok, "note": ""}, {"name": "For information", "value": 1.0, "unit": "", "limit": None, "ok": None, "note": ""}],
+           "headline": [{"name": "Heat into the air", "value": 12.5, "unit": "W", "unc": 1.0, "low": 9.0, "high": 13.5, "note": ""}],
+           "checks": checks(coupled, ok),
            "mesh_study": None, "tables": [], "series": [], "heat_paths": None, "limits": [], "statements": ["Made-up sentence with 12.5 W."], "sources": [], "compare": None,
            "losses": [{"id": "gap_air", "label": "Air friction", "part": "air", "watts": 0.5, "basis": "calculated", "source": "", "where": "air", "counted": True, "note": ""}],
            "coupling": {"held": "losses of the duty", "start": "today", "passes": passes, "settled": True, "limit_k": 0.5} if coupled else None,
@@ -94,6 +106,11 @@ def main(run):
         time.sleep(0.05)
     belongs = {"die": "SOMEBODY ELSE", "configuration": "X", "duty": "y"} if what == 15 else spec["belongs_to"]
     document(run / "result", belongs, coupled=spec["settings"]["coupled"], ok=what != 13)
+    if what == 16:
+        f = run / "result" / "result.json"
+        doc = json.loads(f.read_text(encoding="utf-8"))
+        doc["checks"] = [c for c in doc["checks"] if c["id"] != "mesh"]
+        f.write_text(json.dumps(doc), encoding="utf-8")
     if what == 12:
         (run / "result" / "result.json").write_text("[1, 2]", encoding="utf-8")
     say("finished", 1.0, rounds)

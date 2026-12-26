@@ -134,7 +134,7 @@ class Problem:
         self.vol = self.check["element_volume"]
         X = mesh.nodes
 
-        held, elastic, self.support_of = [], [], []
+        held, elastic, self.support_of, rollers = [], [], [], []
         for i, s in enumerate(setup["supports"]):
             sel, holes = self._support_faces(i, s, tri_seat, seats)
             nodes = np.unique(mesh.tris[sel])
@@ -142,6 +142,7 @@ class Problem:
             if "k" in s:
                 elastic.append((i, sel, np.asarray(s["k"], float)))
             elif s["kind"] == "roller":
+                rollers.append((len(held), sel))
                 held.append((nodes, _normals(mesh, sel)[nodes]))
             elif s["kind"] == "slide":
                 d = np.asarray(s["free"], float)
@@ -179,6 +180,8 @@ class Problem:
             K = K + J
         self.K = K
         self.weights = fem.consistent_mass_vector(mesh, self.mats)
+        edges = _edges(mesh)
+        self.bonds, self.sharp = _bonds(mesh), _sharp(mesh, edges)
         self.time["assembly"] = time.time() - t
         self.Kr = self.red.reduce(self.K)
         try:
@@ -186,15 +189,26 @@ class Problem:
         except NotPositive:
             raise SolveError("Something can still move: check that the supports hold every body in every direction")
         self.time["factor"] = self.F.seconds
-        edge = [h[0] for h in held] + [l.nodes for l in links] + [n for i, n, _h in self.support_of if i in self.springs]
+        flat = np.concatenate([sel for _i, sel in rollers]) if rollers else np.zeros(0, int)
+        rims = {i: _roller_rim(edges, sel, flat, len(mesh.tris)) for i, sel in rollers}
+        edge = [rims.get(i, h[0]) for i, h in enumerate(held)] + [l.nodes for l in links] + [n for i, n, _h in self.support_of if i in self.springs]
         self.far = np.ones(mesh.n, bool)
-        if edge and clear > 0:
+        if sum(map(len, edge)) and clear > 0:
             from scipy.spatial import cKDTree
             d, _ = cKDTree(X[np.unique(np.concatenate(edge))]).query(X, distance_upper_bound=clear)
             self.far = ~np.isfinite(d)
 
     def on(self, faces):
         return np.where(np.isin(self.mesh.tri_face, faces))[0]
+
+    def _acts_on(self, l):
+        """The triangles a load acts on.  A face between two joined bodies is no outer face any more: a load put there would act on nothing (or
+        on the rest of the picked faces only) without a word, so it is refused."""
+        sel, rows = self.on(l["faces"]), self.geometry["faces"]
+        gone = [i for i in l["faces"] if i < len(rows) and i not in set(self.mesh.tri_face[sel].tolist())]
+        if not len(sel) or sum(rows[i]["area"] for i in gone) > 0.01 * sum(rows[i]["area"] for i in l["faces"] if i < len(rows)):
+            raise SolveError("%s: a picked face lies between two bodies that touch, so nothing can act on it. Pick outer faces only" % l["name"])
+        return sel
 
     # -- supports -------------------------------------------------------------------------------------------------------------
     def _support_faces(self, i, s, tri_seat, seats):
@@ -263,13 +277,13 @@ class Problem:
             if l["case"] and l["case"] != case:
                 continue
             if l["kind"] in ("force", "torque"):
-                sel = self.on(l["faces"])
+                sel = self._acts_on(l)
                 s = fem.surface(mesh, sel)
                 c = np.einsum("kq,kqi->i", s.w, s.x) / max(s.area, 1e-300)
                 v = np.asarray(l["vector"], float)
                 f += spread(mesh, sel, c) @ (np.r_[v, 0, 0, 0] if l["kind"] == "force" else np.r_[0, 0, 0, v * 1000.0])
             elif l["kind"] == "pressure":
-                s = fem.surface(mesh, self.on(l["faces"]))
+                s = fem.surface(mesh, self._acts_on(l))
                 f += s.nodal(mesh.n, -l["mpa"] * s.normal).ravel()
             elif l["kind"] == "g":
                 a = np.asarray(l["vector"], float) * G
@@ -344,9 +358,13 @@ class Problem:
 
     # -- stress ---------------------------------------------------------------------------------------------------------------
     def stresses(self, u, dT, hot_volume):
-        """Per body: the averaged stress (mean of the elements around a point) that only the hottest ``hot_volume`` mm³ exceed, away from
-        supports and rigid joints; the highest averaged value and the highest single value anywhere.  The value at the points is used,
-        not the mean of an element: a coarse element across a bent wall would hide the stress at its surface."""
+        """Per body, away from supports and rigid joints: ``stress`` (the mean of the elements around a point) with its place and ``edge``; the
+        highest averaged value and the highest single value anywhere.  The value at the points is used, not the mean of an element: a coarse
+        element across a bent wall would hide the stress at its surface.
+
+        Beside a hole or a fillet the stress has an end: there ``stress`` is the highest value.  At a sharp inner edge it has none, it grows with
+        every finer mesh: there it is the value that only the hottest ``hot_volume`` mm³ exceed, and ``edge`` says so.  The larger of the two
+        counts."""
         m = self.mesh
         s = fem.stress(m, self.mats, u, dT if np.any(dT) else None)
         val, node, body, inv = fem.nodal_average(m, s, self.vol)
@@ -356,11 +374,14 @@ class Problem:
         for b in range(len(self.mats)):
             i = np.where(m.body == b)[0]
             e = np.where((body == b) & self.far[node])[0]
-            row = {"body": b, "stress": None, "at": None}
+            row = {"body": b, "stress": None, "at": None, "edge": False}
             if len(e):
                 o = e[np.argsort(-vm_node[e])]
                 k = min(int(np.searchsorted(np.cumsum(share[o]), min(hot_volume, 0.01 * self.vol[i].sum()))), len(o) - 1)
-                row["stress"], row["at"] = float(vm_node[o[k]]), _round(m.nodes[node[o[0]]], 3)
+                smooth = o[~self.sharp[node[o]]][:1]
+                row["edge"] = not len(smooth) or bool(vm_node[o[k]] > vm_node[smooth[0]] * (1 + 1e-9))
+                top = o[0] if row["edge"] else smooth[0]
+                row["stress"], row["at"] = float(vm_node[o[k]] if row["edge"] else vm_node[top]), _round(m.nodes[node[top]], 3)
             row["nodal"] = float(vm_node[body == b].max())
             c = np.unravel_index(int(np.argmax(vm_corner[i])), (len(i), 4))
             row["peak"], row["peak_at"] = float(vm_corner[i][c]), _round(m.nodes[m.tets[i[c[0]], c[1]]], 3)
@@ -368,7 +389,72 @@ class Problem:
             row["safety"] = y / row["stress"] if y and row["stress"] else None
             row["safety_peak"] = y / row["peak"] if y and row["peak"] else None
             rows.append(row)
-        return {"bodies": rows, "vm": vm_node, "node": node, "body": body}
+        return {"bodies": rows, "vm": vm_node, "node": node, "body": body, "tensor": val}
+
+    # -- bodies that touch ----------------------------------------------------------------------------------------------------
+    def apart(self):
+        """The bodies in groups that hang together (by a common face, a joint with a stiffness, or one rigid mass); one group = one piece."""
+        top = list(range(len(self.mats)))
+
+        def root(i):
+            while top[i] != i:
+                i = top[i]
+            return i
+        pairs = [tuple(p) for p in self.bonds] + [(j["a"], j["b"]) for j in self.setup.get("joints") or [] if any(j["k"])]
+        owner = tri_body(self.mesh)
+        for m in self.setup["masses"]:
+            if m["link"] == "rigid":
+                b = np.unique(owner[self.on(m["faces"])]).tolist()
+                pairs += list(zip(b, b[1:]))
+        for a, b in pairs:
+            top[root(a)] = root(b)
+        out: dict = {}
+        for i in range(len(top)):
+            out.setdefault(root(i), []).append(i)
+        return sorted(out.values())
+
+    def _across(self, a, nodes, u, dT):
+        """The nodal forces the body ``a`` passes on through ``nodes``: they balance the loads exactly, averaged stresses do not."""
+        m = self.mesh
+        on = np.zeros(m.n, bool)
+        on[nodes] = True
+        e = np.where((m.body == a) & on[m.tets].any(axis=1))[0]
+        sub = fem.TetMesh(m.nodes, m.tets[e], m.body[e], m.tris[:0])
+        dN = fem.dshape(fem.QP4)
+        det, inv = fem.det_inv(fem.jacobians(sub.nodes, sub.tets, dN))
+        G = np.einsum("qaj,mqji->mqai", dN, inv, optimize=True)
+        sg = np.einsum("qc,mck->mqk", np.column_stack([1 - fem.QP4.sum(axis=1), fem.QP4]), fem.stress(sub, self.mats, u, dT), optimize=True)
+        full = sg[..., [[0, 3, 5], [3, 1, 4], [5, 4, 2]]]
+        f = np.zeros((m.n, 3))
+        np.add.at(f, sub.tets, np.einsum("mq,mqai,mqij->maj", det * fem.QW4, G, full, optimize=True))
+        return f
+
+    def pulls(self, s, u, dT):
+        """What the common face of every two bonded bodies carries across it: a real contact without glue or bolts opens where it is pulled.
+
+        ``pull_n`` / ``press_n`` = the pulling and the pressing part of the force (N), ``pull_area`` = the share of the area that is pulled,
+        ``pull_mpa`` = the mean over that part (the rim is a sharp edge, its own value has no end), ``opens`` = more than noise."""
+        n, key = self.mesh.n, s["body"].astype(np.int64) * self.mesh.n + s["node"]
+        order = np.argsort(key)
+        out, most = [], float(s["vm"].max()) if len(s["vm"]) else 0.0
+        for (a, b), tris in self.bonds.items():
+            srf = fem.surface(fem.TetMesh(self.mesh.nodes, self.mesh.tets, self.mesh.body, tris), np.arange(len(tris)))
+            area = srf.w.sum(axis=1)
+            nv = np.einsum("kq,kqi->ki", srf.w, srf.normal) / area[:, None]
+            T = sum(s["tensor"][order[np.searchsorted(key[order], q * n + tris[:, :3].astype(np.int64))]] for q in (a, b)) / 2          # (k,3,6)
+            x, y, z = nv[:, None, 0], nv[:, None, 1], nv[:, None, 2]
+            p = T[..., 0] * x * x + T[..., 1] * y * y + T[..., 2] * z * z + 2 * (T[..., 3] * x * y + T[..., 4] * y * z + T[..., 5] * z * x)
+            w = np.repeat(area / 3, 3); p = p.ravel()
+            nodes, normal = np.unique(tris), np.zeros((n, 3))
+            np.add.at(normal, tris.ravel(), np.repeat(nv * area[:, None], 6, axis=0))
+            f = self._across(a, nodes, u, dT if np.any(dT) else None)[nodes]
+            across = np.einsum("ij,ij->i", f, normal[nodes] / np.maximum(np.linalg.norm(normal[nodes], axis=1), 1e-300)[:, None])
+            pull, press = float(np.maximum(across, 0).sum()), float(np.maximum(-across, 0).sum())
+            part = float(w[p > 0].sum())
+            mean = pull / part if part > 0 else 0.0
+            out.append({"a": int(a), "b": int(b), "area": float(w.sum()), "pull_n": pull, "press_n": press, "pull_mpa": mean,
+                        "pull_area": part / float(w.sum()), "opens": bool(pull > 0.05 * (pull + press) and mean > 1e-3 * most and mean > 1e-6)})
+        return out
 
     # -- mass -----------------------------------------------------------------------------------------------------------------
     def mass(self):
@@ -390,6 +476,7 @@ class Problem:
     def modes(self, count, tol=1e-6):
         """The first ``count`` modes: Hz, shape (3n), and how much of the mass each one moves along and about X, Y, Z."""
         import scipy.sparse.linalg as sla
+        from scipy.linalg import block_diag
         if not count:
             return []
         t = time.time()
@@ -410,14 +497,42 @@ class Problem:
         n = self.red.nq
         count = min(count, n - 2)
         op = sla.LinearOperator((n, n), matvec=mass, matmat=mass, dtype=float)
-        inv = sla.LinearOperator((n, n), matvec=lambda x: self.F.solve(np.asarray(x).ravel()), dtype=float)
-        try:
-            val, vec = sla.eigsh(self.Kr, k=count, M=op, sigma=0.0, OPinv=inv, ncv=min(n - 1, max(2 * count + 8, 20)), tol=tol,
-                                 v0=np.random.default_rng(7).standard_normal(n))
-        except sla.ArpackNoConvergence as ex:
-            raise SolveError("The natural modes did not converge on this mesh") from ex
-        o = np.argsort(val)
-        val, vec = val[o], vec[:, o]
+        start = np.random.default_rng(7).standard_normal(n)
+
+        def modes_at(shift, solve, tol):
+            inv = sla.LinearOperator((n, n), matvec=lambda x: solve(np.asarray(x).ravel()), dtype=float)
+            try:
+                val, vec = sla.eigsh(self.Kr, k=count, M=op, sigma=-shift, OPinv=inv, ncv=min(n - 1, max(2 * count + 8, 20)), tol=tol, v0=start)
+            except sla.ArpackNoConvergence as ex:
+                raise SolveError("The natural modes did not converge on this mesh") from ex
+            o = np.argsort(val)
+            val, vec = val[o], vec[:, o]
+            err = []
+            for v, q in zip(val, vec.T):
+                Kq, Mq = self.Kr @ q, mass(q)
+                err.append(float(np.linalg.norm(Kq - v * Mq) / max(np.linalg.norm(Kq) + shift * np.linalg.norm(Mq), 1e-300)))
+            return val, vec, err
+        val, vec, err = modes_at(0.0, self.F.solve, tol)
+        if max(err) > 1e-3:
+            # a part on very soft springs: K alone is nearly singular and its factor has no digits left for the modes of the part itself, which
+            # then come out as frequencies that do not exist.  K + shift·M has them.
+            shift = 0.1 * max(float(np.max(np.abs(val))), 1.0)
+            F = Factor(sp.csr_matrix(self.Kr + shift * Mr))
+            try:
+                solve = F.solve
+                if low:
+                    D, m = sp.hstack([d for d, _m in low]).toarray(), shift * block_diag(*[m for _d, m in low])
+                    Y = F.solve(D)
+                    W = np.linalg.solve(np.eye(len(m)) + m @ (D.T @ Y), m)
+
+                    def solve(b):
+                        x = F.solve(b)
+                        return x - Y @ (W @ (D.T @ x))
+                val, vec, err = modes_at(shift, solve, 1e-10)
+            finally:
+                F.free()
+            if max(err) > 1e-3:
+                raise SolveError("The natural modes cannot be computed exactly enough: a support or a joint is too soft or too stiff against the parts")
         total, centre, _J, lumps = self.mass()
         R = rigid_rows(self.mesh.nodes, centre).reshape(-1, 6)
         MR = np.asarray(self.M @ R)
@@ -433,9 +548,8 @@ class Problem:
             for D, m, c, _r in self.soft:
                 L = L + _rigid6(c, centre).T @ (m @ (D.T @ u))
             peak = float(np.linalg.norm(u.reshape(-1, 3), axis=1).max())
-            Kq = self.Kr @ q
             out.append({"hz": math.sqrt(max(val[k], 0.0)) / 2 / math.pi, "share": _round(L ** 2 / gen / np.maximum(full, 1e-300), 4),
-                        "shape": u / max(peak, 1e-300), "error": float(np.linalg.norm(Kq - val[k] * mass(q)) / max(np.linalg.norm(Kq), 1e-300))})
+                        "shape": u / max(peak, 1e-300), "error": err[k]})
         self.time["modes"] = time.time() - t
         return out
 
@@ -452,6 +566,58 @@ def _rigid6(point, centre):
     B[:3] = rigid_rows(np.asarray(point, float)[None], centre)[0]
     B[3:, 3:] = _I3
     return B
+
+
+def _bonds(mesh):
+    """The faces two bodies have in common, by pair (lower body first), turned out of the lower body."""
+    if not len(mesh.body) or not mesh.body.max():
+        return {}
+    tris, pair = interfaces(mesh)
+    return {(int(a), int(b)): tris[(pair[:, 0] == a) & (pair[:, 1] == b)] for a, b in np.unique(pair, axis=0)}
+
+
+#: two faces that meet at an inner edge at more than this (degrees) make a sharp edge; a rounded surface does not turn between two curved triangles
+SHARP_DEG = 25.0
+
+
+def _edges(mesh):
+    """The edges between two outer triangles: ``(nodes (n,3) corner corner middle, triangle a, triangle b, cosine between the normals, inner)``;
+    ``inner`` = the material goes more than half round the edge."""
+    if not len(mesh.tris):
+        z = np.zeros(0, int)
+        return np.zeros((0, 3), int), z, z, np.zeros(0), np.zeros(0, bool)
+    d = fem.tri_dshape(np.array([[.5, 0], [.5, .5], [0, .5]]))
+    g = np.einsum("kai,qaj->kqij", mesh.nodes[mesh.tris], d, optimize=True)
+    nv = np.cross(g[..., 0], g[..., 1])
+    nv = (nv / np.maximum(np.linalg.norm(nv, axis=-1), 1e-300)[..., None]).reshape(-1, 3)              # the normal in the middle of every side
+    inward = (mesh.nodes[mesh.tris[:, [2, 0, 1]]] - mesh.nodes[mesh.tris[:, 3:]]).reshape(-1, 3)      # from there to the corner across
+    e = np.sort(mesh.tris[:, [[0, 1], [1, 2], [2, 0]]].reshape(-1, 2), axis=1).astype(np.int64)
+    key = e[:, 0] * mesh.n + e[:, 1]
+    o = np.argsort(key, kind="stable")
+    i = np.where(key[o][1:] == key[o][:-1])[0]
+    a, b = o[i], o[i + 1]
+    inner = (np.einsum("ij,ij->i", nv[a], inward[b]) > 0) & (np.einsum("ij,ij->i", nv[b], inward[a]) > 0)
+    return np.column_stack([e[a], mesh.tris[:, 3:].ravel()[a]]), a // 3, b // 3, np.einsum("ij,ij->i", nv[a], nv[b]), inner
+
+
+def _sharp(mesh, edges):
+    """The points at a sharp inner edge and those of the elements around it: the stress has no end there.  Outer edges are harmless."""
+    nodes, _a, _b, turn, inner = edges
+    on = np.zeros(mesh.n, bool)
+    on[nodes[(turn < math.cos(math.radians(SHARP_DEG))) & inner, :2].ravel()] = True
+    out = np.zeros(mesh.n, bool)
+    out[mesh.tets[on[mesh.tets[:, :4]].any(axis=1)].ravel()] = True
+    return out
+
+
+def _roller_rim(edges, sel, rollers, n_tris):
+    """The points where a roller makes a stress without an end: where it stops on a face that goes on, or at an angle above a right one.  Over the
+    rest of the roller the stress is the true one: on a plane of symmetry lies the hottest place of a hole that was cut in half."""
+    nodes, a, b, turn, inner = edges
+    this, other = np.zeros(n_tris, bool), np.zeros(n_tris, bool)
+    this[sel] = True; other[rollers] = True
+    rim = (this[a] != this[b]) & (inner | (~(other[a] & other[b]) & (turn > math.cos(math.radians(85.0)))))
+    return np.unique(nodes[rim])
 
 
 def _normals(mesh, sel):

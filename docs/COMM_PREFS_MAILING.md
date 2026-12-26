@@ -97,4 +97,4 @@ On the server run it with the API's environment (`MOTOR_AI_SIM_CONFIG`, `SMTP_*`
   skipped, never retried blindly; `--retry-failed` retries only definite failures.
 * 3 seconds between messages (`--delay`), stops after 5 failures in a row, refuses to start while a `.lock` of the same campaign
   exists, refuses without SMTP settings.
-* Admin > Mailing & notices shows the **Mailing** card (opt-ins per topic, unsubscribed count, last campaign from the log, the old newsletter as history) and the in-app notices panel.
+* The administrator's page Mailing & notices (opt-ins per topic, last campaign, old newsletter, in-app notices) was removed on 2026-12-26; the figures and the notices stay in the API (`/api/newsletter/admin/*`, `/api/notices/admin`).

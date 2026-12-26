@@ -181,6 +181,25 @@ def test_who_sees_and_who_computes(client, tmp_path):
     assert client.get(one, headers=cust).status_code == 404 and client.get(one, headers=hdr("t-staff")).status_code == 200
 
 
+def test_who_may_only_look_changes_nothing(client, tmp_path):
+    """Every route that starts, stops, renames, archives or adds something, tried by a member who may only look (the customer role)."""
+    data = bar(tmp_path)
+    src = upload(client, data, "t-owner")
+    g = reading(client, src, "t-owner")
+    r = finished(client, g, "t-owner")
+    look, one = hdr("t-customer"), "%s/runs/%s" % (URL, r["id"])
+    before = client.get(URL + "/runs", headers=look).json()
+    assert [x["id"] for x in before["runs"]] == [r["id"]] and before["can_edit"] is False
+    tries = [client.post(URL + "/upload", headers=look, files={"file": ("a.step", data)}),
+             client.post(URL + "/geometry", headers=look, json={"kind": "upload", "id": src["id"]}),
+             client.post(URL + "/runs", headers=look, json={"geometry": g["key"], "setup": plan(g["geometry"]), "name": "Mine"}),
+             client.post(one + "/stop", headers=look), client.patch(one, headers=look, json={"name": "x"}), client.patch(one, headers=look, json={"archived": True})]
+    assert [t.status_code for t in tries] == [403] * len(tries)
+    # there is no route that deletes, for nobody
+    assert {client.delete(one, headers=hdr(w)).status_code for w in ("t-customer", "t-owner", "t-admin")} == {405}
+    assert client.get(URL + "/runs", headers=look).json() == before
+
+
 def test_a_run_on_a_project_model_is_as_visible_as_the_model(client, tmp_path):
     row = client.post("/api/projects/proj1/model3d", headers=hdr("t-staff"), files={"file": ("bracket.step", bar(tmp_path))}, data={"revision": "A"}).json()
     src = next(s for s in client.get(URL + "/sources", headers=hdr("t-staff")).json()["sources"] if s["kind"] == "model3d")

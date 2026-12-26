@@ -185,3 +185,19 @@ def test_stator_pieces_violation_flags_a_real_split_only():
     real = box(20, 0, 24, 4)
     v = stator_pieces_violation(MultiPolygon([body, real]))
     assert v is not None and v["n"] == 2 and "separate pieces" in v["message"]
+
+
+def test_the_warnings_the_web_test_reads_are_what_the_server_sends():
+    """web/src/components/viewer3d/__tests__/geometryWarningBanner.test.mjs turns these samples into the text on the picture; a field
+    renamed here must fail here, not leave the picture without its warning."""
+    path = os.path.join(os.path.dirname(__file__), "..", "web", "src", "stores", "__tests__", "fixtures", "geometryWarnings.json")
+    if not os.path.isfile(path):
+        pytest.skip("the web sources are not in this checkout")
+    with open(path, encoding="utf-8") as fh:
+        samples = json.load(fh)
+    assert set(samples) == {"wire", "split"}
+    for s in samples.values():
+        w = slot_mouth_infeasibility({**_GEO, **s["change"]})
+        assert set(w) == set(s["warning"])
+        for k, v in s["warning"].items():
+            assert w[k] == (pytest.approx(v, abs=1e-4) if isinstance(v, float) else v), k

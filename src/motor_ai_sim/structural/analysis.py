@@ -10,9 +10,11 @@ from motor_ai_sim.structural import arrays, fem
 from motor_ai_sim.structural import setup as _setup
 from motor_ai_sim.structural.solve import Problem, tri_body
 
-SCHEMA = "structural-result-1"
+SCHEMA = "structural-result-2"          # 2: the stress beside rollers and in small radii is in the averaged stress and the safety factor (26 December 2026)
 #: a change between the two meshes above this is marked on the page
 MESH_LIMIT = {"hz": 0.03, "u": 0.03, "stress": 0.10}
+#: two meshes nearer to each other than this (points of the fine one over the coarse one) check nothing
+MESH_STEP = 1.3
 
 
 def _load(path: Path):
@@ -37,6 +39,8 @@ def one(mesh, tri_seat, setup, geometry, *, keep=False):
             cases.append({"case": r["case"], "u": float(size[i]), "u_at": [round(float(v), 3) for v in p.mesh.nodes[i]],
                           "stress": top["stress"] if top else None, "nodal": max(b["nodal"] for b in s["bodies"]), "peak": max(b["peak"] for b in s["bodies"]),
                           "safety": min((b["safety"] for b in worst), default=None), "safety_body": min(worst, key=lambda b: b["safety"])["body"] if worst else None,
+                          "edge": bool(top and (top["edge"] or worst and min(worst, key=lambda b: b["safety"])["edge"])), "at": top["at"] if top else None,
+                          "pulls": p.pulls(s, r["u"], r["dT"]),
                           "masses": [{"name": m["name"], "move": [float(v) for v in r["q"][p.red.link_dofs(k)]]} for k, _m, _c, m in p.rigid],
                           "bodies": s["bodies"], "reactions": r["reactions"], "joints": r["joints"], "applied": r["applied"], "balance": r["balance"],
                           "residual": r["residual"]})
@@ -44,7 +48,7 @@ def one(mesh, tri_seat, setup, geometry, *, keep=False):
                 fields.append((r, s))
         modes = p.modes(setup["modes"])
         total, centre, J, _ = p.mass()
-        out = {"cases": cases, "modes": [{k: m[k] for k in ("hz", "share", "error")} for m in modes], "nodes": p.mesh.n, "elements": len(p.mesh.tets),
+        out = {"cases": cases, "apart": p.apart(), "bonded": sorted(p.bonds), "modes": [{k: m[k] for k in ("hz", "share", "error")} for m in modes], "nodes": p.mesh.n, "elements": len(p.mesh.tets),
                "unknowns": p.red.nq, "worst_ratio": p.check["worst_ratio"], "solver": p.F.kind, "factor_gb": round(p.F.memory_gb, 2),
                "seconds": {k: round(v, 1) for k, v in p.time.items()}, "clear_mm": clear, "hot_mm3": hot,
                "mass": {"kg": total * 1000, "centre": [round(float(v), 4) for v in centre], "inertia_kgm2": (J * 1e-3).tolist(),
@@ -55,21 +59,35 @@ def one(mesh, tri_seat, setup, geometry, *, keep=False):
 
 
 def compare(coarse: dict, fine: dict) -> list:
-    """The rows of the two-mesh table; ``mark`` = the number still depends on the mesh."""
-    rows = []
+    """The rows of the two-mesh table; ``mark`` = the number still depends on the mesh, or nobody can tell: the two meshes are about the same, or
+    the stress stands at a sharp inner edge (``edge``), where it has no end value whatever the change is."""
+    rows, same = [], alike(coarse, fine)
 
     def row(what, a, b, limit, **kw):
         if a is None or b is None:
             return
         ch = b / a - 1 if a else 0.0
-        rows.append({"what": what, "coarse": a, "fine": b, "change": ch, "mark": bool(abs(ch) > limit), **kw})
+        rows.append({"what": what, "coarse": a, "fine": b, "change": ch, "mark": bool(abs(ch) > limit or same or kw.get("edge")), **kw})
     if fine["modes"] and coarse["modes"]:
         row("hz", coarse["modes"][0]["hz"], fine["modes"][0]["hz"], MESH_LIMIT["hz"])
     for a, b in zip(coarse["cases"], fine["cases"]):
         row("u", a["u"], b["u"], MESH_LIMIT["u"], case=b["case"])
-        row("stress", a["stress"], b["stress"], MESH_LIMIT["stress"], case=b["case"])
+        row("stress", a["stress"], b["stress"], MESH_LIMIT["stress"], case=b["case"], **({"edge": True} if b.get("edge") else {}))
         row("peak", a["peak"], b["peak"], MESH_LIMIT["stress"], case=b["case"])
     return rows
+
+
+def alike(coarse: dict, fine: dict) -> bool:
+    return fine["nodes"] < MESH_STEP * coarse["nodes"]
+
+
+def _modes_checked(coarse: dict, fine: dict) -> None:
+    """Every mode with its change between the two meshes: a higher mode needs a finer mesh than the first one."""
+    same = alike(coarse, fine)
+    for i, m in enumerate(fine["modes"]):
+        a = coarse["modes"][i]["hz"] if i < len(coarse["modes"]) else None
+        m["change"] = m["hz"] / a - 1 if a else None
+        m["mark"] = bool(same or a is None or (a and abs(m["change"]) > MESH_LIMIT["hz"]))
 
 
 def run(folder: Path, geometry: dict, setup: dict) -> dict:
@@ -79,10 +97,13 @@ def run(folder: Path, geometry: dict, setup: dict) -> dict:
     m, s = _load(folder / "fine.npz")
     fine, kept = one(m, s, setup, geometry, keep=True)
     write_fields(folder / "fields.bin", *kept)
+    _modes_checked(coarse, fine)
+    apart, bonded = fine.pop("apart"), fine.pop("bonded")
     mass = fine["mass"]
     worst = max((c["balance"] for c in fine["cases"]), default=0.0)
     out = {"schema": SCHEMA, "fine": fine, "coarse": {k: coarse[k] for k in ("cases", "modes", "nodes", "elements", "unknowns", "seconds")},
-           "two_meshes": compare(coarse, fine), "upper_bound": _setup.upper_bound(setup), "mass": mass, "balance": worst,
+           "two_meshes": compare(coarse, fine), "same_mesh": alike(coarse, fine), "upper_bound": _setup.upper_bound(setup), "bonded": bonded,
+           "apart": apart if len(apart) > 1 else [], "no_yield": [i for i, b in enumerate(setup["bodies"]) if not b["material"]["yield_mpa"]], "mass": mass, "balance": worst,
            "power_per_mass": setup["power_w"] / mass["kg"] if setup.get("power_w") and mass["kg"] > 0 else None}
     return _plain(out)
 

@@ -7,7 +7,7 @@ import { useMaterialsLibrary } from '../../components/materials/useMaterialsLibr
 import { useRememberedView } from '../../lib/useRememberedView';
 import { strengthApi } from './api';
 import { draftOf, fmt, toSetup, usableMaterials, validView, worstCase, type Form, type RememberedView } from './plain';
-import { ResultTiles, Modes, Reactions, RunChecks, TwoMeshes } from './ResultCards';
+import { ResultNotes, ResultTiles, Modes, Reactions, RunChecks, TwoMeshes } from './ResultCards';
 import { strengthRoute, withoutStrength } from './route';
 import SetupColumn, { BodiesDialog } from './SetupColumn';
 import { isBusy, rememberedOf, useStrengthStore } from './store';
@@ -123,9 +123,10 @@ export default function AnyPartPage() {
           </Box>
           <Box sx={{ order: { xs: 1, lg: 2 }, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 1.25 }}>
             {result && <ResultTiles result={result} caseIndex={caseIndex} names={g.bodies.map((b) => b.name)} />}
+            {result && <ResultNotes result={result} caseIndex={caseIndex} names={g.bodies.map((b) => b.name)} />}
             <StrengthView sourceKey={`structural|${s.project}|${s.geometryKey}`} geometry={g} meshes={s.meshes} draft={draft} picking={!run && s.canEdit} picked={picked} onPicked={setPicked} hidden={hidden}
               result={result} fields={s.fields} yields={yields} view={view} onView={setView} caseIndex={caseIndex} onCase={setCase} />
-            {result && <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: 'repeat(2, minmax(0, 1fr))' }, gap: 1.25, alignItems: 'start' }}><TwoMeshes result={result} /><Modes result={result} /><Reactions result={result} caseIndex={caseIndex} /></Box>}
+            {result && <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: 'repeat(2, minmax(0, 1fr))' }, gap: 1.25, alignItems: 'start' }}><TwoMeshes result={result} /><Modes result={result} names={g.bodies.map((b) => b.name)} /><Reactions result={result} caseIndex={caseIndex} /></Box>}
           </Box>
         </Box>
       )}

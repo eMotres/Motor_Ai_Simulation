@@ -16,8 +16,6 @@ import UsersSection from './sections/UsersSection';
 import SignupsSection from './sections/SignupsSection';
 import ServersSection from './sections/ServersSection';
 import UsageSection from './sections/UsageSection';
-import AgentsSection from './sections/AgentsSection';
-import AgentActivitySection from './sections/AgentActivitySection';
 import TakesSection from './sections/TakesSection';
 import CatalogsSection from './sections/CatalogsSection';
 import MotorsAccessSection from './sections/MotorsAccessSection';
@@ -31,8 +29,6 @@ import VerificationSection from './sections/VerificationSection';
 import AnalyticsSection from './sections/AnalyticsSection';
 import ActivitySection from './sections/ActivitySection';
 import DirectorySection from './sections/DirectorySection';
-import MailingCard from './MailingCard';
-import NoticesPanel from './NoticesPanel';
 import { useTranslation } from 'react-i18next';
 
 // UI strings: locales/<lng>/admin.json (docs/I18N.md).
@@ -95,8 +91,6 @@ const AdminPanel: React.FC = () => {
       case 'signups': return <SignupsSection onInvite={openInvite} reload={() => setReloadKey((k) => k + 1)} key={reloadKey} />;
       case 'servers': return <ServersSection />;
       case 'usage': return <UsageSection />;
-      case 'agents': return <AgentsSection />;
-      case 'agentActivity': return <AgentActivitySection />;
       case 'takes': return <TakesSection />;
       case 'catalogs': return <CatalogsSection />;
       case 'motorsAccess': return <MotorsAccessSection />;
@@ -104,7 +98,6 @@ const AdminPanel: React.FC = () => {
       case 'motorOverview': return <OverviewPage />;
       case 'projects': return <ProjectsSection />;
       case 'digests': return <DigestsSection />;
-      case 'mailing': return <><MailingCard /><NoticesPanel /></>;
       case 'logs': return <LogsSection />;
       case 'downloads3d': return <Downloads3dSection />;
       case 'verification': return <VerificationSection />;

@@ -145,6 +145,16 @@ test('the scene: faces to pick, edges between faces only, and fields with a move
   assert.equal(swing.vertices[5], 0); assert.equal(swing.motion[5], 20);
 });
 
+test('what a result does not say by itself: joints that open, bonded bodies, a run from before the repair', () => {
+  const pull = (a, b, pull_n, opens) => ({ a, b, area: 100, pull_n, press_n: 1, pull_mpa: 1, pull_area: .5, opens });
+  assert.deepEqual(P.opened({ pulls: [pull(0, 1, 10, true), pull(1, 2, 99, false), pull(0, 2, 30, true)] }).map((q) => q.pull_n), [30, 10]);
+  assert.deepEqual(P.opened(undefined), []); assert.deepEqual(P.opened({}), []);                  // a run from before has no such list
+  assert.deepEqual(P.bondNames({ bonded: [[0, 1]] }, ['Plate', 'Post']), ['Plate / Post']);
+  assert.deepEqual(P.bondNames({ bonded: [[0, 1], [0, 2], [0, 3], [1, 2], [2, 3]] }, ['A', 'B', 'C', 'D']), ['A / B', 'A / C', 'A / D', '+2']);
+  assert.deepEqual(P.bondNames({}, []), []);
+  assert.equal(P.computedBefore({ schema: 'structural-result-1' }), true); assert.equal(P.computedBefore({ schema: 'structural-result-2' }), false);
+});
+
 test('a link names one run of one project and nothing else', () => {
   const run = 'str-0123456789ab';
   assert.equal(strengthHref('p-1', run), `/?tab=mechanical&strength=p-1/${run}`);

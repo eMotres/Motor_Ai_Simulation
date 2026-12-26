@@ -395,6 +395,23 @@ def _same_limit(a: Optional[float], b: Optional[float]) -> bool:
 REQUIREMENTS_HEAD = ["Requirement", "Achieved", "Source", "Status"]
 
 
+def medium_temperatures(req: Mapping[str, Any], records: Sequence[Any]) -> List[float]:
+    """The temperatures of the medium the requirement is about, at which the stored thermal runs were solved: the ambient air, or - for a
+    motor cooled by a liquid - the inlet temperature of its liquid surfaces.  The air of the map never stands in for the coolant; a run
+    that states no inlet says nothing about it."""
+    from motor_ai_sim.report import ambient_c_of
+    if str(req.get("thermal_medium") or "air") == "air":
+        got = [ambient_c_of(r) for r in records]
+    else:
+        got = []
+        for r in records:
+            cooling = r.get("cooling") if isinstance(r, Mapping) else None
+            for s in (cooling.values() if isinstance(cooling, Mapping) else ()):
+                if isinstance(s, Mapping) and str(s.get("mode") or "").lower().startswith("liq"):
+                    got.append(_num(s.get("t_in_c")))
+    return [float(v) for v in got if v is not None]
+
+
 def requirements_rows(req: Mapping[str, Any], cols: Sequence[Mapping[str, Any]], *,
                       winding_limit_c: Optional[float] = None,
                       batt: Optional[Mapping[str, Any]] = None,
@@ -509,8 +526,7 @@ def requirements_rows(req: Mapping[str, Any], cols: Sequence[Mapping[str, Any]],
     # ── the ambient ─────────────────────────────────────────────────────
     amb = _num(req.get("ambient_max_c"))
     if amb is not None:
-        from motor_ai_sim.report import ambient_c_of
-        ambs = [a for a in (ambient_c_of((c.get("res") or {}).get("thermal")) for c in cols) if a is not None]
+        ambs = medium_temperatures(req, [(c.get("res") or {}).get("thermal") for c in cols])
         label = "%s %s" % ({"liquid": "Coolant inlet", "submerged": "Water temperature"}.get(
             str(req.get("thermal_medium") or "air"), "Maximum ambient"), _fmt(amb, 0, "°C"))
         if not ambs:

@@ -1645,6 +1645,7 @@ def list_project_motors(project_id: str, request: Request, show_all: bool = Fals
     ident = _identity(request)
     entries_cache: list = []
     link_stamps = linked_at_index(project)
+    spec = _requirements_for_staff(user, project_id)
     for link in project.get("linked_motors", []):
         if not isinstance(link, dict): continue
         die, config = str(link.get("die") or ""), str(link.get("config") or "")
@@ -1703,10 +1704,51 @@ def list_project_motors(project_id: str, request: Request, show_all: bool = Fals
                 "report_reviewed": link.get("report_reviewed") if isinstance(link.get("report_reviewed"), dict) else None,
                 "recommended": link.get("recommended") if isinstance(link.get("recommended"), dict) else None,
                 "results": result_rows}
+        if spec and available:
+            item["requirements"] = _requirement_check(spec, open_die, cfg, result_rows, stored)
         results.append(item)
         if is_customer:
             store.append_audit(project_id, str(user.get("email") or ""), "motor.results.read", "motor", f"{die}/{config}")
+    if spec:
+        from motor_ai_sim.development import requirement_check
+        return {"motors": results, "requirements": requirement_check.public(spec)}
     return {"motors": results}
+
+
+def _requirements_for_staff(user: dict, project_id: str) -> dict | None:
+    """The requirements of the project's specification, for MOTRES staff only (owner 2026-12-26: a customer sees the page as before)."""
+    if not access.is_staff(user):
+        return None
+    try:
+        from motor_ai_sim import report_customer
+        from motor_ai_sim.development import requirement_check
+        draft, words = report_customer._latest_spec_draft(project_id)
+        spec = requirement_check.requirements(draft, words)
+        return spec if spec["rows"] else None
+    except Exception:  # noqa: BLE001 - the list of motors never fails over the comparison
+        log.warning("requirements of project %s unreadable", project_id, exc_info=True)
+        return None
+
+
+def _requirement_check(spec: dict, die: str, cfg: dict, rows: list[dict], stored: dict) -> dict | None:
+    """One motor against the requirements, judged on the rows the page shows."""
+    try:
+        from motor_ai_sim import report
+        from motor_ai_sim.development import requirement_check
+        from motor_ai_sim.routes import family
+        duties = {str(d.get("name") or ""): d for d in cfg.get("duties") or [] if isinstance(d, dict)}
+        points = []
+        for row in rows:
+            summary = (duties.get(row["duty"]) or {}).get("summary")
+            points.append({**row, "stored": report.own_point_records(stored.get(row["duty"]), duties.get(row["duty"]) or {}),
+                           **({"steps": summary.get("n_steps_per_period"), "mass_active_kg": summary.get("mass_active_kg")} if isinstance(summary, dict) else {})})
+        size, mats = _motor_dimensions_docs(family._die_doc_for_sig(die) or {}, cfg), cfg.get("materials") or {}
+        return requirement_check.judge(spec, {"points": points, "diameter_mm": size["diameter_mm"], "stack_mm": size["stack_mm"],
+                                              "winding_c": report._insulation_limit(mats, cfg)[0],
+                                              "winding_peak_c": report._insulation_limit(mats, cfg, peak=True)[0]})
+    except Exception:  # noqa: BLE001
+        log.warning("requirement check of %s failed", die, exc_info=True)
+        return None
 
 
 _POINT_KEYS = ("duty", "operating_point", "electromagnetic", "comparison", "stored_results")

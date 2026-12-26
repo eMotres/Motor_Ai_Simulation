@@ -73,6 +73,9 @@ import { mayLeave } from '../../../lib/unsavedPage';
   import { ProjectStatusBar, VariantStageBar } from '../StageBar';
   import { useProjectActivity } from '../useProjectActivity';
   import { isRecommended } from '../projectFlags';
+  import PersonAddAlt1OutlinedIcon from '@mui/icons-material/PersonAddAlt1Outlined';
+  import { RequirementTable } from './RequirementTable';
+  import { checkedMotors, type ProjectRequirements } from '../requirementCheck';
   import { openProjectMotor, openProjectMotorByRef } from '../../../lib/openProjectMotor';
   import { isFramed, showFramedAddress } from '../../../lib/framed';
   import { headerFlags, latestAndRecommended, motorColor, orderByGroup, variantKey } from '../motorGroups';
@@ -86,7 +89,7 @@ import { mayLeave } from '../../../lib/unsavedPage';
   import { filterPickerCatalog, groupPickerCatalog, pickerDisplayLabel, pickerReasonKey, snapshotSourceKey } from '../pickerModel';
   import { acceptedProjectStatus, allowedProjectStatuses, cancelProjectStatus, pendingStatusForProject, proposeProjectStatus, visibleProjectVersions } from '../motorStatus';
   import { NARROW } from '../../../lib/narrowLayout';
-  import { clearView, readView, writeView } from '../../../lib/viewMemory';
+  import { clearView, readView, text, writeView } from '../../../lib/viewMemory';
   import { audienceBlockedReason, choiceFor, fixedAudience, isInternal, reconcileChoice, replyPayload, type AudienceChoice } from '../internalMessage';
   import { MessageAudience } from './MessageAudience';
   import { developmentViewScope, parseDevelopmentView, restorableView, type DevelopmentView } from '../viewState';
@@ -222,6 +225,8 @@ export default function DevelopmentPage() {
   const [fieldReviewOpen, setFieldReviewOpen] = useState(false);
   const [reloadPreview, setReloadPreview] = useState<{ project: string; token: string; fresh: SpecState } | null>(null);
   const [motors, setMotors] = useState<ProjectMotor[]>([]);
+  const [requirements, setRequirements] = useState<ProjectRequirements | null>(null);   // the specification's rows: the server sends them to staff only
+  const [pickedMotor, setPickedMotor] = useState('');
   useProjectStripContext(selected, motors);   // the strip under the tabs names this project and its motors
   const activity = useProjectActivity(view === 'motors' || view === 'specification' ? selected?.id : null);   // live runs, queue place + ETA and the five stages of the project's motors: one poll per project, 30 s, only while the page is visible
   const activityRows = activity.rows;
@@ -311,7 +316,7 @@ export default function DevelopmentPage() {
     projectToken.current = `identity:${user?.email ?? 'signed-out'}:${Date.now()}`;
     setHistoryDetail(null);
     currentProjectRef.current = '';
-    setSelected(null); setSpec(null); setProjects([]); setMessages([]); setMotors([]); setSnapshots([]); setShowAllVersions(false); setPendingProjectStatus(null); setVersions([]); setCompareVersions(null);
+    setSelected(null); setSpec(null); setProjects([]); setMessages([]); setMotors([]); setRequirements(null); setSnapshots([]); setShowAllVersions(false); setPendingProjectStatus(null); setVersions([]); setCompareVersions(null);
     setReloadPreview(null); setMigrationOpen(false); setMigrationPreview(null); setMigrationAck(false); setFieldReviewOpen(false); setReviewField(''); setReviewComment('');    setError(''); setBusy(false); setLinkOpen(false); setUnlinkTarget(null); setSubmitError([]); setFieldErrors({});
     draftRef.current = { ...DEFAULT_DRAFT }; revisionRef.current = 0;
     // this reset cancels an open already in flight: a project link not yet opened must survive it (the link used to land on the list)
@@ -330,7 +335,7 @@ export default function DevelopmentPage() {
     }
     if (openEpoch !== projectOpenEpochRef.current) return true;
     const identityEpoch = projectEpochRef.current;
-    setSelected(p); setView('specification'); setStep(0); setSpec(null); setMessages([]); setMotors([]); setSnapshots([]); setShowAllVersions(false); setPendingProjectStatus(null); setError(''); setBusy(false); setLinkOpen(false); setUnlinkTarget(null); setHistoryDetail(null); motorLoadEpochRef.current += 1; setSubmitError([]);
+    setSelected(p); setView('specification'); setStep(0); setSpec(null); setMessages([]); setMotors([]); setRequirements(null); setSnapshots([]); setShowAllVersions(false); setPendingProjectStatus(null); setError(''); setBusy(false); setLinkOpen(false); setUnlinkTarget(null); setHistoryDetail(null); motorLoadEpochRef.current += 1; setSubmitError([]);
     setReloadPreview(null); setMigrationOpen(false); setMigrationPreview(null); setMigrationAck(false); setFieldReviewOpen(false); setReviewField(''); setReviewComment('');    setVersions([]); setCompareVersions(null); setVersionA(null); setVersionB(null); setFieldErrors({}); setRejected({}); setSubmitted(null); setMessageFieldRef('');
     const token = `${p.id}:${Date.now()}`; projectToken.current = token; currentProjectRef.current = p.id;
     try {
@@ -656,11 +661,12 @@ export default function DevelopmentPage() {
     const epoch = ++motorLoadEpochRef.current;
     try {
       const [result, history] = await Promise.all([
-        developmentApi.motors(id, showAll),
+        developmentApi.motorsAnswer(id, showAll),
         showAll ? developmentApi.snapshots(id) : Promise.resolve([] as ProjectSnapshot[]),
       ]);
       if (epoch === motorLoadEpochRef.current && projectToken.current === token && currentProjectRef.current === id && showAllVersionsRef.current === showAll) {
-        setMotors(result); setSnapshots(history);
+        setMotors(result.motors); setRequirements(result.requirements?.rows.length ? result.requirements : null); setSnapshots(history);
+        setPickedMotor(user?.email ? readView(`${developmentViewScope(user.email)}.motor.${id}`, (v) => text(v) ?? null) ?? '' : '');
       }
     } catch (e) {
       if (epoch === motorLoadEpochRef.current && projectToken.current === token && currentProjectRef.current === id) setError(e instanceof Error ? e.message : String(e));
@@ -868,15 +874,19 @@ export default function DevelopmentPage() {
   const motorsActions = view === 'motors' && !isController ? <>
         <ActivityChip rows={activityRows} t={tr} />
         {linkMotorButton}
-        <Tooltip title={tr('versionView.tip')}><ToggleButtonGroup exclusive size="small" value={showAllVersions ? 'all' : 'latest'} onChange={(_, next: 'latest' | 'all' | null) => { if (next) changeShowAllVersions(next === 'all'); }} aria-label={tr('versionView.label')}>
+        <Tooltip title={requirements ? tr('requirements.versionsTip') : tr('versionView.tip')}><ToggleButtonGroup exclusive size="small" value={showAllVersions ? 'all' : 'latest'} onChange={(_, next: 'latest' | 'all' | null) => { if (next) changeShowAllVersions(next === 'all'); }} aria-label={tr('versionView.label')}>
           <ToggleButton value="latest" sx={{ textTransform: 'none', px: 1.2, py: 0.2, fontSize: 11 }}>{tr('versionView.latest')}</ToggleButton>
           <ToggleButton value="all" sx={{ textTransform: 'none', px: 1.2, py: 0.2, fontSize: 11 }}>{tr('versionView.all')}</ToggleButton>
         </ToggleButtonGroup></Tooltip>
 </> : view === 'specification' && !motorsTab ? linkMotorButton : null;
   return <Box sx={{ p: 2, overflowY: 'auto', height: '100%', width: '100%' }}>
-    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1.5, flexWrap: 'wrap' }}><Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, flex: 1, minWidth: 0, [NARROW]: { flex: '1 1 100%' } }}>{selected.cover_version && <ProjectCover projectId={selected.id} version={selected.cover_version} height={36} alt={selected.title} sx={{ width: 54, flexShrink: 0, mr: 0.5 }} />}<Tooltip title={selected.customer_org || ''}><Typography sx={{ fontSize: 17, fontWeight: 800, color: 'var(--text-0)' }}>{selected.title}</Typography></Tooltip>{canManageGlobally && <Tooltip title={tr('renameProjectTip')}><IconButton size="small" data-testid="rename-project" aria-label={tr('renameProject')} disabled={busy} onClick={() => setRenameTo(selected.title)} sx={{ color: 'var(--text-3)' }}><EditOutlinedIcon sx={{ fontSize: 16 }} /></IconButton></Tooltip>}</Box>{isAdmin ? <ProjectTypeSelect value={projectTypeOf(selected)} busy={busy} onChange={setPendingType} ct={ct} /> : !isMotorProject && <Chip size="small" data-testid="project-type-chip" icon={<ProjectTypeIcon type={projectKind} size={15} />} label={ct(`type.${projectKind}`)} />}{view === 'specification' && isMotorProject && specView.mode && <SpecViewSwitch mode={specView.mode} onChange={specView.byHand} tr={tr} />}{view !== 'specification' && isMotorProject && <Chip size="small" label={tr('completeness', { filled: completeCounts.filled, total: completeCounts.total })} />}{!canEditSpec && view !== 'specification' && isMotorProject && <Tooltip title={tr('specReadOnlyTip')}><Chip size="small" label={tr('specReadOnly')} /></Tooltip>}{staffLists && <DisplayStateRowControl rec={displayStates?.projects[selected.id]} busy={busy} onChange={(next, reason) => setProjectState(selected, next, reason)} />}<HelpTip title={tr(canManageGlobally ? 'projectStatusTip' : 'projectStatusTipCustomer')} />{canManageGlobally && allowedProjectStatuses(canManageGlobally, selected.status).length > 1 ? <><Typography sx={{ fontSize: 12, color: 'var(--text-2)' }}>{tr('statusLabel')}</Typography><Select size="small" value={selected.status} disabled={busy} onChange={(e) => setPendingProjectStatus(proposeProjectStatus(selected.id, selected.status, e.target.value as ProjectSummary['status']))} aria-label={tr('statusLabel')}>{allowedProjectStatuses(canManageGlobally, selected.status).map((s) => <MenuItem key={s} value={s}>{tr(`status.${s}`)}</MenuItem>)}</Select></> : <Typography sx={{ fontSize: 12, color: 'var(--text-2)' }}>{tr('statusLabel')}: {statusText(selected.status, selected.spec_submitted)}</Typography>}{!canManageGlobally && canEditProject && ['spec', 'design', 'simulation'].includes(selected.status) && <Button size="small" disabled={busy} onClick={() => setPendingProjectStatus(proposeProjectStatus(selected.id, selected.status, 'closed'))}>{tr('closeProject')}</Button>}</Box>
+    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1.5, flexWrap: 'wrap' }}><Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, flex: 1, minWidth: 0, [NARROW]: { flex: '1 1 100%' } }}>{selected.cover_version && <ProjectCover projectId={selected.id} version={selected.cover_version} height={36} alt={selected.title} sx={{ width: 54, flexShrink: 0, mr: 0.5 }} />}<Tooltip title={selected.customer_org || ''}><Typography sx={{ fontSize: 17, fontWeight: 800, color: 'var(--text-0)' }}>{selected.title}</Typography></Tooltip>{canManageGlobally && <Tooltip title={tr('renameProjectTip')}><IconButton size="small" data-testid="rename-project" aria-label={tr('renameProject')} disabled={busy} onClick={() => setRenameTo(selected.title)} sx={{ color: 'var(--text-3)' }}><EditOutlinedIcon sx={{ fontSize: 16 }} /></IconButton></Tooltip>}</Box>{isAdmin ? <ProjectTypeSelect value={projectTypeOf(selected)} busy={busy} onChange={setPendingType} ct={ct} /> : !isMotorProject && <Chip size="small" data-testid="project-type-chip" icon={<ProjectTypeIcon type={projectKind} size={15} />} label={ct(`type.${projectKind}`)} />}{view === 'specification' && isMotorProject && specView.mode && <SpecViewSwitch mode={specView.mode} onChange={specView.byHand} tr={tr} />}{view !== 'specification' && isMotorProject && <Chip size="small" label={tr('completeness', { filled: completeCounts.filled, total: completeCounts.total })} />}{!canEditSpec && view !== 'specification' && isMotorProject && <Tooltip title={tr('specReadOnlyTip')}><Chip size="small" label={tr('specReadOnly')} /></Tooltip>}{staffLists && <DisplayStateRowControl rec={displayStates?.projects[selected.id]} busy={busy} onChange={(next, reason) => setProjectState(selected, next, reason)} />}<HelpTip title={tr(canManageGlobally ? 'projectStatusTip' : 'projectStatusTipCustomer')} />{canManageGlobally && allowedProjectStatuses(canManageGlobally, selected.status).length > 1 ? <><Typography sx={{ fontSize: 12, color: 'var(--text-2)' }}>{tr('statusLabel')}</Typography><Select size="small" value={selected.status} disabled={busy} onChange={(e) => setPendingProjectStatus(proposeProjectStatus(selected.id, selected.status, e.target.value as ProjectSummary['status']))} aria-label={tr('statusLabel')}>{allowedProjectStatuses(canManageGlobally, selected.status).map((s) => <MenuItem key={s} value={s}>{tr(`status.${s}`)}</MenuItem>)}</Select></> : <Typography sx={{ fontSize: 12, color: 'var(--text-2)' }}>{tr('statusLabel')}: {statusText(selected.status, selected.spec_submitted)}</Typography>}{!canManageGlobally && canEditProject && ['spec', 'design', 'simulation'].includes(selected.status) && <Button size="small" disabled={busy} onClick={() => setPendingProjectStatus(proposeProjectStatus(selected.id, selected.status, 'closed'))}>{tr('closeProject')}</Button>}{canManageGlobally && canEditSpec && <DigestSettings compact target={{ kind: 'project', id: selected.id }} />}{canManageGlobally && canEditProject && <Button size="small" data-testid="invite-head" startIcon={<PersonAddAlt1OutlinedIcon />} onClick={() => setInviteOpen(true)}>{tr('invite')}</Button>}</Box>
+    {/* staff: the project's place in the tree and the page's own buttons share one row */}
+    <Box sx={canManageGlobally ? { display: 'flex', alignItems: 'center', flexWrap: 'wrap', columnGap: 2, rowGap: 0.75, mb: 1.5, '& > [data-testid=project-family]': { flex: '1 1 auto', mb: 0 } } : undefined}>
     <ProjectFamily project={selected} projects={projects} staff={canManageGlobally} busy={busy} onOpen={(p) => void loadProject(p)} onParent={(id) => void submitParent(id)} ct={ct} />
-    {canEditSpec && <DigestSettings target={{ kind: 'project', id: selected.id }} actions={motorsActions} />}
+    {canManageGlobally && motorsActions && <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', columnGap: 1.5, rowGap: 0.5 }} data-testid="staff-actions">{motorsActions}</Box>}
+    </Box>
+    {canEditSpec && !canManageGlobally && <DigestSettings target={{ kind: 'project', id: selected.id }} actions={motorsActions} />}
     
     {error && <Alert severity="error" sx={{ mb: 1 }}>{error}</Alert>}
     <HeaderTabs tab="development">
@@ -922,13 +932,18 @@ export default function DevelopmentPage() {
     {view === 'motors' && isController && <ControllerSpecForm key={`sim-${selected.id}`} mode="results" projectId={selected.id} lang={lang} ct={ct}
       linkedMotors={motors.filter((m) => m.kind !== 'history')} memoryScope={user?.email ? `${developmentViewScope(user.email)}.controllerSimStep.${selected.id}` : null} />}
     {view === 'motors' && !isController && <Box>
-      {!canEditSpec && <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', flexWrap: 'wrap', columnGap: 1.5, rowGap: 0.5, mb: 1 }} data-testid="motors-header-row">{motorsActions}</Box>}
+      {!canEditSpec && !canManageGlobally && <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', flexWrap: 'wrap', columnGap: 1.5, rowGap: 0.5, mb: 1 }} data-testid="motors-header-row">{motorsActions}</Box>}
       {canEditProject && !!selected.grant_removal_candidates?.length && <Tooltip title={<Stack spacing={0.4}><Typography sx={{ fontSize: 11 }}>{tr('grantReviewTip')}</Typography>{selected.grant_removal_candidates.map((candidate) => <Typography key={`${candidate.email}/${candidate.die}/${candidate.config}`} sx={{ fontSize: 11 }}>{candidate.email} · {candidate.die}/{candidate.config} · {tr(`grantReason.${candidate.reason}`)}</Typography>)}</Stack>}><Alert severity="info" sx={{ mb: 1, py: 0 }}>{tr('grantReviewCount', { count: selected.grant_removal_candidates.length })}</Alert></Tooltip>}
       {(() => {
         // ONE group per geometry variant (name + step note once in its header, a colour accent per die), its duties as compact sub-rows;
         // history snapshots sit under their variant and show only in "All versions" (owner 2026-10-26)
         const versions = visibleProjectVersions(motors, snapshots, showAllVersions);
-        const visibleMotors = showAllVersions ? orderByGroup(versions) : latestAndRecommended(versions);
+        // staff: every requirement beside every motor of the project, the best first; the points below are the chosen motor's
+        const checked = requirements ? checkedMotors(motors) : [];
+        const picked = checked.find((m) => variantKey(m) === pickedMotor) ?? checked[0] ?? null;
+        const visibleMotors = picked ? orderByGroup(versions).filter((m) => variantKey(m) === variantKey(picked)) : showAllVersions ? orderByGroup(versions) : latestAndRecommended(versions);
+        const pick = (m: ProjectMotor) => { setPickedMotor(variantKey(m)); if (user?.email) writeView(`${developmentViewScope(user.email)}.motor.${selected.id}`, variantKey(m)); };
+        const openMotor = (m: ProjectMotor, duty?: string) => void openProjectMotor({ id: selected.id, title: selected.title }, m, duty).catch((e) => setError(e instanceof Error ? e.message : String(e)));
         const rows = developmentComparisonRows(visibleMotors, specPointRefs(spec?.draft as SpecDraft | undefined));
         const rowMotors = rows.map((r) => r.motor);
         const stepNote = (m: ProjectMotor) => m.note ? <Typography data-testid="step-note" sx={{ fontSize: 13, color: 'var(--text-2)', whiteSpace: 'normal', maxWidth: 640 }}>{m.note}</Typography> : null;
@@ -945,7 +960,7 @@ export default function DevelopmentPage() {
             </Stack>
             {live && selected && <VariantControls projectId={selected.id} motor={live} staff={canManageGlobally} busy={busy} t={tr} showAll={showAllVersions}
               onChanged={async () => { await loadProjectMotors(selected.id, projectToken.current); }} />}
-            {live && selected && <OrderMotorButton projectId={selected.id} motor={live} canOrder={canEditProject} t={tr} lang={lang} />}
+            {live && selected && !picked && <OrderMotorButton projectId={selected.id} motor={live} canOrder={canEditProject} t={tr} lang={lang} />}
             {live && selected && <ProjectMotorTests projectId={selected.id} motor={live} showAll={showAllVersions} t={tr} />}
             {live && <ActivityChip rows={activityRows} motor={live} t={tr} />}
             {live && <Stack direction="row" spacing={0.5} alignItems="center">
@@ -963,6 +978,14 @@ export default function DevelopmentPage() {
           {stepNote(r.motor)}
         </Stack>);
         return <Box ref={motorsViewRef} sx={{ minWidth: 0 }}>
+        {picked && requirements && <>
+          <RequirementTable requirements={requirements} motors={checked} picked={picked} onPick={pick} onOpen={(m) => openMotor(m, m.results?.find((r) => r.has_result)?.duty)} activity={activityRows} t={tr}
+            actions={(m) => <OrderMotorButton projectId={selected.id} motor={m} canOrder={canEditProject} t={tr} lang={lang} />} />
+          <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 1 }} data-testid="points-of-motor">
+            <Typography sx={{ fontSize: 14, fontWeight: 700, color: 'var(--text-0)' }}>{tr('requirements.points')}</Typography>
+            {checked.length > 1 && <Select size="small" value={variantKey(picked)} onChange={(e) => { const m = checked.find((x) => variantKey(x) === e.target.value); if (m) pick(m); }} inputProps={{ 'aria-label': tr('requirements.motor') }} sx={{ minWidth: 0 }}>{checked.map((m) => <MenuItem key={variantKey(m)} value={variantKey(m)}>{m.die} / {m.config}</MenuItem>)}</Select>}
+          </Stack>
+        </>}
         {visibleMotors.length === 0 ? <Typography sx={{ color: 'var(--text-3)', fontSize: 12 }}>{tr('noMotors')}</Typography> : <SharedComparisonTable rows={rows} columns={developmentComparisonColumns(tr, rows)} rowKey={(r) => r.id} rankGroup={comparisonRankGroup} rowLabel={() => <span />} labelHeader="" rowAccent={(r) => motorColor(r.motor)} onRowClick={(r) => { if (!r.history) void openProjectMotor({ id: selected.id, title: selected.title }, r.motor, r.result.duty).catch((e) => setError(e instanceof Error ? e.message : String(e))); }} headInGroups renderGroupHeader={(r, index, _all, colSpan, headRow) => { const flags = headerFlags(rowMotors, index); return flags.group || flags.history ? <>{flags.group && groupHeader(r, colSpan)}{flags.group && headRow}{flags.history && historyHeader(r, colSpan)}</> : null; }} showAllInputs inputHeaderColor="var(--text-2)" resultHeaderColor="var(--text-2)" enableColumnPicker columnPickerTitle={tr('comparison.columns')} columnPickerLabel={tr('comparison.chooseColumns')} empty={<Typography>{tr('noResults')}</Typography>} renderHeadEnd={() => <Box component="th" sx={{ px: 1, py: 0.65, fontSize: 10, color: 'var(--text-3)', borderBottom: '1px solid var(--line-soft)', bgcolor: 'var(--panel-2)', textAlign: 'left' }}>{tr('comparison.actions')}</Box>} renderRowEnd={(r) => <Box component="td" onClick={(e) => e.stopPropagation()} sx={{ px: 0.5, borderBottom: '1px solid var(--app-bg)', whiteSpace: 'nowrap', cursor: 'default' }}>{r.history ? null : <MotorOpenActions motor={r.motor} duty={r.result.duty} engineer={canManageGlobally} t={tr} projectId={selected.id} projectTitle={selected.title} showAll={showAllVersions} />}</Box>} />}
       </Box>; })()}
     </Box>}
@@ -985,7 +1008,7 @@ export default function DevelopmentPage() {
     <Dialog open={!!unlinkTarget} onClose={() => !busy && setUnlinkTarget(null)}><DialogTitle>{tr('unlink')} {unlinkTarget?.die} / {unlinkTarget?.config}?</DialogTitle><DialogContent>{tr('unlinkConfirm')}</DialogContent><DialogActions><Button disabled={busy} onClick={() => setUnlinkTarget(null)}>{tr('cancel')}</Button><Button color="error" disabled={busy} onClick={() => void confirmUnlink()}>{tr('unlink')}</Button></DialogActions></Dialog>
     <Dialog open={!!pendingStatusForProject(pendingProjectStatus, selected.id)} onClose={() => !busy && setPendingProjectStatus((value) => cancelProjectStatus(value))}><DialogTitle>{tr('confirmProjectStatus.title')}</DialogTitle><DialogContent>{tr('confirmProjectStatus.body', { status: pendingProjectStatus ? tr(`status.${pendingProjectStatus.proposed}`) : '' })}</DialogContent><DialogActions><Button disabled={busy} onClick={() => setPendingProjectStatus((value) => cancelProjectStatus(value))}>{tr('cancel')}</Button><Button disabled={busy} variant="contained" onClick={() => void confirmProjectStatus()}>{tr('confirmProjectStatus.confirm')}</Button></DialogActions></Dialog>
         <Dialog open={fieldReviewOpen} onClose={() => setFieldReviewOpen(false)} fullWidth maxWidth="sm"><DialogTitle>{reviewField.startsWith('section:') ? tr('sectionReview') : tr('fieldReview')}: {reviewField.startsWith('mission_profile:') ? tr('field.missionProfileRow', { row: reviewField.slice('mission_profile:'.length) }) : (() => { const id = reviewField.split('.').pop(); const field = sections.flatMap((section) => section.fields).find((item) => item.id === id); if (field) return label(field.short_label ?? field.label); if (reviewField.startsWith('section:')) { const section = sections.find((item) => item.id === reviewField.slice('section:'.length)); return section ? sectionTitle(section.title) : tr('sectionReview'); } return reviewField; })()}</DialogTitle><DialogContent><Stack spacing={0.8} sx={{ pt: 0.5 }}>{messages.filter((message) => reviewRefs(reviewField).some((ref) => matchesFieldReference(message.field_ref, ref))).map((message, index) => <Paper key={message.id ?? `${message.created_at}-${index}`} variant="outlined" sx={{ p: 1 }}><Typography sx={{ fontSize: 10, color: 'var(--text-3)' }}>{message.author_display_name || tr('projectMember')} · {message.version ? `v${message.version}` : tr('currentDraft')}</Typography><Typography sx={{ fontSize: 12, whiteSpace: 'pre-wrap' }}>{message.text}</Typography>{message.staff_only && <Chip size="small" color="warning" label={tr('internalMessage')} sx={{ mr: 0.5 }} />}{message.resolved && <Chip size="small" label={tr('resolved')} />}{canEditSpec && message.id && <Button size="small" variant={message.id === reviewTargetId ? 'contained' : 'text'} onClick={() => { setReviewTargetId(message.id === reviewTargetId ? null : message.id!); setReviewAudienceState(null); }}>{tr('answerNote')}</Button>}{canEditSpec && message.id && <Button size="small" onClick={() => void resolveReviewMessage(message.id!, !message.resolved)}>{message.resolved ? tr('reopen') : tr('resolve')}</Button>}</Paper>)}{!messages.some((message) => reviewRefs(reviewField).some((ref) => matchesFieldReference(message.field_ref, ref))) && <Typography sx={{ fontSize: 12, color: 'var(--text-3)' }}>{tr('noFieldComments')}</Typography>}{canEditSpec && <><TextField size="small" multiline minRows={3} value={reviewComment} onChange={(event) => setReviewComment(event.target.value)} placeholder={tr('writeFieldReview')} />{canPostInternal && <MessageAudience value={reviewAudience} fixed={fixedAudience(canPostInternal, reviewParent)} onChange={(value) => setReviewAudienceState({ project: selected.id, identity: user?.email ?? '', value })} t={tr} />}<Tooltip title={reviewAudienceBlocked ? tr(reviewAudienceBlocked) : ''}><span><Button disabled={busy || !reviewComment.trim() || reviewAudienceBlocked !== null} onClick={() => void postFieldReview()}>{tr('addFieldReview')}</Button></span></Tooltip></>}</Stack></DialogContent><DialogActions><Button onClick={() => setFieldReviewOpen(false)}>{tr('close')}</Button></DialogActions></Dialog>    <Dialog open={!!historyDetail} onClose={() => setHistoryDetail(null)} fullWidth maxWidth="sm"><DialogTitle>{tr('snapshots.history')} · {historyDetail?.die} / {historyDetail?.config}</DialogTitle><DialogContent><Stack spacing={0.7} sx={{ pt: 0.5 }}><Typography variant="body2">{historyDetail?.author_display_name} · {historyDetail?.created_at ? new Date(historyDetail.created_at).toLocaleString() : ''}</Typography>{historyDetail?.source && <Typography variant="body2">{tr('snapshots.source')}: {snapshotSourceLabel(historyDetail.source, tr)}</Typography>}{historyDetail?.note && <Tooltip title={historyDetail.note}><Typography variant="body2" noWrap sx={{ maxWidth: '100%' }}>{historyDetail.note}</Typography></Tooltip>}</Stack></DialogContent><DialogActions><Button onClick={() => setHistoryDetail(null)}>{tr('close')}</Button></DialogActions></Dialog>
-    {canEditProject && <Button size="small" sx={{ mt: 1 }} onClick={() => setInviteOpen(true)}>{tr('invite')}</Button>}
+    {canEditProject && !canManageGlobally && <Button size="small" sx={{ mt: 1 }} onClick={() => setInviteOpen(true)}>{tr('invite')}</Button>}
     {compareVersions && <VersionDiffDialog open onClose={() => setCompareVersions(null)} a={versionA} b={versionB} t={tr} schema={schema} lang={lang} />}
     <Dialog open={!!reloadPreview} onClose={() => setReloadPreview(null)} fullWidth maxWidth="md">
       <DialogTitle>{tr('reloadReview')}</DialogTitle><DialogContent>

@@ -530,6 +530,8 @@
     "reload": "Reload"
   },
   "digest": {
+    "button": "Updates: {how}",
+    "short": "Updates",
     "title": "Updates by e-mail",
     "tip": "A short e-mail saying what changed. Auto: sent by itself every day at 06:00 Slovenian time. Approve: drafted, and sent only after the owner approves the text in Admin, Digests. Off: nothing. A day with no changes sends nothing.",
     "tipCustomer": "A short e-mail saying what changed. Auto: sent by itself every day at 06:00 Slovenian time. Off: nothing. A day with no changes sends nothing.",

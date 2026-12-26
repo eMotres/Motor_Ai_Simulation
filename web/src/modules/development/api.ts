@@ -12,7 +12,7 @@ import type { ExistingSize } from './odSizes';
 import type { SchemaAnswer, SchemaList, SchemaSave, SchemaVersion } from './schemas';
 import type { ProjectQuote, SharedQuoteMark } from './quote';
 import type { SimStoredPoints, SimStoredRun } from '../../lib/simReadOnly';
-import type { ProjectDocument, ProjectDocumentList, DevelopmentSchema, FieldKind, MotorPointsAnswer, MotorView, StoredField, ProjectSummary, ProjectThreadMessage, ProjectMotor, ProjectMotorPickerItem, ProjectSnapshot, SpecState, SpecSnapshot } from './types';
+import type { ProjectDocument, ProjectDocumentList, DevelopmentSchema, FieldKind, MotorPointsAnswer, MotorView, StoredField, ProjectSummary, ProjectThreadMessage, ProjectMotor, ProjectMotorsAnswer, ProjectMotorPickerItem, ProjectSnapshot, SpecState, SpecSnapshot } from './types';
 
 const API = (import.meta.env.VITE_API_URL ?? 'http://localhost:8001') as string;
 const enc = encodeURIComponent;
@@ -128,6 +128,8 @@ export const developmentApi = {
   /** a project owner (or an admin) switches who sees the prices: the shared quote and the price-restricted documents / messages */
   setSeesPrices: (id: string, email: string, value: boolean) => call<{ email: string; sees_prices: boolean }>('PATCH', `${p(id)}/members/sees_prices`, { email, sees_prices: value }),
   motors: async (id: string, showAll = false) => (await call<{ motors: ProjectMotor[] }>('GET', `${p(id)}/motors${showAll ? '?show_all=true' : ''}`)).motors,
+  /** the same answer with the specification's requirements (staff only) */
+  motorsAnswer: (id: string, showAll = false) => call<ProjectMotorsAnswer>('GET', `${p(id)}/motors${showAll ? '?show_all=true' : ''}`),
   /** Live runs on the project's motors (one request per project; polled every 30 s while the page is visible). */
   activity: async (id: string, since?: string | null) => parseActivity(await call<unknown>('GET', `${p(id)}/activity${since ? `?since=${encodeURIComponent(since)}` : ''}`)),
   motorPoints: (id: string, o: { die?: string; config?: string; showAll?: boolean } = {}) => {

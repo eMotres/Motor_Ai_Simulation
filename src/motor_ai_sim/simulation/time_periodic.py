@@ -58,7 +58,8 @@ refused by the caller, loudly.
 
 The irreversible demag ratchet is not periodic; it stays a pre-pass that the
 caller runs ON the orbit (``demag_march``), with the owner's shortcut
-(``shortcut_window`` / ``map_br_from_reference``) as an option.
+(``demag_first_march`` / ``predicted_demag`` / ``image_min_br``) for optimizer
+candidates.
 """
 from __future__ import annotations
 
@@ -1358,6 +1359,56 @@ def demag_window_frames(n_steps: int, fraction: Any = "1/6") -> int:
     return max(2, int(math.ceil(frac * int(n_steps) - 1e-9)))
 
 
+#: The demag shortcut marches two windows, and further ones only while the
+#: shared settle rule is not met; never more than this many (the full pre-pass
+#: allows itself 8 periods).  Two or three do in most cases; where the damage
+#: creeps, each window leaves about 0.6 of the rest, and it took up to seven
+#: (deep field weakening, where the full pre-pass takes 7 periods).
+DEMAG_SHORTCUT_MAX_WINDOWS = 8
+
+
+def demag_first_march(worst_frame: int, window: int, n_steps: int
+                      ) -> List[List[int]]:
+    """The frames the shortcut marches from the UNDAMAGED magnet, as runs of
+    consecutive frames (each run starts from the orbit's own history): the
+    ``window`` of 1/6 period that holds ``worst_frame``, the window right after
+    it, and the window half a period after the first.
+
+    WHY THESE (measured window by window, 2026-12-26; the numbers are in
+    docs/TDM_PROTOTYPE_2026-09-30.md, section 6.3).  The ratchet is
+    irreversible, so the damage remembers the ORDER in which a magnet met the
+    bad instants, and the first frame counts most: there a whole magnet meets
+    the load at once.
+
+      * THE START.  The full pre-pass starts at frame 0.  A balanced
+        three-phase machine repeats its field pattern every 1/6 period, on
+        other magnets, so a start at 0, 1/6, 2/6, ... of the period leaves the
+        same damage up to the pole image, and a start between them another one.
+        The window is therefore taken on that grid (its nearest frame where the
+        steps do not divide by 6), not centred on the worst instant.
+      * MARCHED ON.  In the full pre-pass a magnet that has met one bad
+        instant meets the next one already weakened, and loses more there than
+        the undamaged magnet of the first window did: in heavy damage in the
+        next window, in light damage half a period later, when the magnet
+        stands where its neighbour stood, under the reversed current.  Both
+        windows go on from each magnet's OWN damage; the pole images are
+        merged after them, not between.
+
+    Overlapping or touching windows (few steps per period) are one run."""
+    W = max(1, int(window))
+    k0 = max(k for k in (int(round(j * int(n_steps) / 6.0)) for j in range(6))
+             if k <= int(worst_frame))
+    want = sorted({k0 + s + j for s in (0, W, int(n_steps) // 2)
+                   for j in range(W)})
+    runs: List[List[int]] = []
+    for k in want:
+        if runs and k == runs[-1][-1] + 1:
+            runs[-1].append(k)
+        else:
+            runs.append([k])
+    return runs
+
+
 def predicted_demag(mags: Sequence[Dict[str, Any]], Bx: np.ndarray,
                     By: np.ndarray, br: np.ndarray, area: np.ndarray,
                     MU0: float) -> np.ndarray:
@@ -1400,27 +1451,6 @@ def magnet_image_maps(mags: Sequence[Dict[str, Any]], centroids: np.ndarray,
     if maps is None:
         return None, info
     return {k + 1: idx[m[0]] for k, m in enumerate(maps)}, info
-
-
-def map_br_from_reference(mags: Sequence[Dict[str, Any]], ref: int,
-                          br: np.ndarray, maps: Dict[int, np.ndarray]
-                          ) -> Tuple[np.ndarray, Dict[str, Any]]:
-    """Every magnet element takes the Br of its image in magnet ``ref``
-    (the owner's shortcut: every pole repeats the reference magnet's
-    history, shifted in time).  Returns the new Br array and info."""
-    idx = np.concatenate([np.asarray(d["idx"], int) for d in mags])
-    in_ref = np.zeros(br.size, bool)
-    in_ref[np.asarray(mags[ref]["idx"], int)] = True
-    new = br.copy()
-    done = np.zeros(idx.size, bool)
-    done[in_ref[idx]] = True
-    for k in sorted(maps):
-        img = maps[k]
-        hit = (~done) & in_ref[img]
-        new[idx[hit]] = br[img[hit]]
-        done |= hit
-    return new, {"mapped": int(np.sum(done)), "of": int(idx.size),
-                 "complete": bool(np.all(done))}
 
 
 def image_min_br(mags: Sequence[Dict[str, Any]], br: np.ndarray,

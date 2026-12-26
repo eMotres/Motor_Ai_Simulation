@@ -208,7 +208,7 @@ reported period with the ratchet active (as the march does).
   with the largest predicted Br loss is located (`predicted_demag`, the ratchet rule
   without the update); only a window of ⌈N_steps/6⌉ frames around it is marched with
   the ratchet; that magnet's Br map is copied to every other magnet through the pole
-  image map (`magnet_image_maps`, `map_br_from_reference`).
+  image map (`magnet_image_maps`, `map_br_from_reference`). (Today's shortcut: §6.3.)
 - Diagnostic of the full mode: `image_min_gap` = how far the one-period pre-pass is from
   the fractional-slot asymptote (element-wise minimum over the pole images: over q
   periods every magnet sees what its images saw in one).
@@ -1094,32 +1094,38 @@ asymptote of 4.0729 W.
 
 ### 6.3 The demag shortcut for optimizer candidates (owner decision, 2026-10-04)
 
-The adaptive two-window demag shortcut is the method of **optimizer candidate
-evaluations** only (`refine_proc.run_one` with `sampling_purpose="optimization"`).
-The full pre-pass stays for everything reported: the EM tab, the coupled loop,
-passports, MCP, reports, and the optimizer's final verification of its chosen
-candidates (standard / final-quality evaluations).
+The adaptive demag shortcut (two windows, further ones only while they are needed)
+is the method of **optimizer candidate evaluations** only (`refine_proc.run_one`
+with `sampling_purpose="optimization"`). The full pre-pass stays for everything
+reported: the EM tab, the coupled loop, passports, MCP, reports, and the optimizer's
+final verification of its chosen candidates (standard / final-quality evaluations).
 
 - **Method** (Codex docs `fem-tdm-repeat-short-windows-2026-10-02`,
-  `fem-tdm-l155-adaptive-windows-2026-10-03`): on the current orbit and Br,
-  `predicted_demag` locates the (magnet, instant) with the largest predicted Br
-  loss. A window of exactly 1/6 period around it is marched with the ratchet
-  (`demag_window_frames`: 6 of 36; the old `ceil(0.1666667·N)` gave 7). That
-  magnet's Br map goes to every pole image, taken with `np.minimum` against the
-  current Br; Br never rises, and this is checked. The orbit is then re-solved.
-  The selection is repeated on the updated orbit for the second window.
+  `fem-tdm-l155-adaptive-windows-2026-10-03`; repaired 2026-12-26, below): on the
+  current orbit and Br, `predicted_demag` locates the (magnet, instant) with the
+  largest predicted Br loss. The first march (`demag_first_march`) takes the window
+  of exactly 1/6 period that holds this instant, on the 1/6-period grid the full
+  pre-pass starts on (`demag_window_frames`: 6 of 36), then the next window and the
+  one half a period later; each magnet goes on from its own damage. Then the damage
+  of EVERY magnet goes to every pole image (`image_min_br`), taken with
+  `np.minimum` against the current Br; Br never rises, and this is checked. The
+  orbit is re-solved. The selection is repeated on the updated orbit for the second
+  window (1/6 period around the new worst instant), and for further ones only while
+  the settle rule finds the last one not settled, at most
+  `DEMAG_SHORTCUT_MAX_WINDOWS` (8, as many as the full pre-pass has periods).
 - **Settle checks**: the shared ones. They are the Br change of the reported
-  period, the reported-torque drift between the two windows' orbits, and every
-  image map complete.
+  period, the reported-torque and ripple drift between the last two windows'
+  orbits, and every image map complete.
 - **Labels**: `qualified: false`, `tdm_experimental: true`, and a note. The
   optimizer's final certification (`_standard_quality`) refuses unqualified
-  results, so a chosen candidate is always verified with the full pre-pass.
+  results, so a chosen candidate is always verified with the full pre-pass. Such a
+  result is not a pre-pass a later run may continue either (2026-12-26).
 - **Who can select it**: only a ContextVar (`_TDM_DEMAG_REQUEST`) that
   `refine_proc` sets around the candidate solve and the solve pool carries into
   its child. The environment (`SB_TDM_DEMAG`) and the routes cannot.
 
-**Server check, shortcut against the full pre-pass** (TDM, same code, Coulomb
-torque, duty settings, `--cpus 8`):
+**Server check, shortcut against the full pre-pass** (2026-10-04, before the repair;
+TDM, same code, Coulomb torque, duty settings, `--cpus 8`):
 
 | point | ΔT_avg | Δripple | Δtotal loss | wall full → shortcut | shortcut verdict |
 |---|---:|---:|---:|---|---|
@@ -1131,6 +1137,99 @@ Both points are inside the owner's terms (torque 1 %, ripple 0.5 pp, total loss
 point the two windows do not reach the demag fixed point. The result says so
 (`steady_state: false` with the drift in the note), so the optimizer flags the
 point. The chosen candidates are re-verified with the full pre-pass in any case.
+
+**Repaired 2026-12-26.** The shortcut stood above the full pre-pass: +0.21 % of the
+torque on the 30 mm fixture at 12 steps (the limit of its test is 0.20 %), and up to
++1.3 % on an 80 mm machine that loses 14 % of its Br. The orbits were not the cause
+(each one is solved to its own limit), nor a missing period of settling. The cause is
+the memory of the ratchet. Br never comes back, so the damage depends on the order in
+which a magnet meets the bad instants, and the two windows met them in another order
+than the full pre-pass. Torque of the orbit after ONE march from the undamaged magnet,
+against the orbit of the full pre-pass (48 steps, windows of 8 frames, every magnet's
+damage on every image):
+
+| frames marched | 30 mm, 1.4 % of Br lost | 80 mm, 13.9 % lost |
+|---|---:|---:|
+| one window centred on the worst instant (before) | +0.27 % | +1.27 % |
+| one window on the 1/6-period grid from frame 0 | +0.19 % | +0.27 % |
+| that one and the window half a period later | +0.05 % | +0.27 % |
+| that one and the next | +0.19 % | +0.04 % |
+| all three (now) | +0.05 % | +0.04 % |
+| the whole first period of the full pre-pass, for comparison | +0.06 % | +0.00 % |
+
+- **The start.** The first marched frame counts most: there a whole magnet meets the
+  load at once. The full pre-pass starts at frame 0. The field pattern of a balanced
+  three-phase machine comes back every 1/6 period on other magnets, so a start at any
+  multiple of 1/6 period leaves the same damage up to the pole image, and a start
+  between them another one.
+- **Marched on.** A magnet that has met one bad instant loses more at the next one
+  than an undamaged magnet does: in the next window when much is lost, half a period
+  later when little is.
+- **Every magnet.** Only the worst magnet's Br map went to the images; what the others
+  met in the same frames was thrown away (0.06, 0.03 and 0.06 % of the torque of the
+  30 mm fixture at 12, 24 and 48 steps).
+- **More windows only when needed.** Two windows are enough in most cases. Where the
+  damage creeps (each pass weakens the neighbours a little more; the full pre-pass
+  needs up to 7 periods there), the settle rule asks for further ones, up to seven in
+  the cases below.
+
+Reported values against the full pre-pass, before → now (48 steps unless stated, the
+optimization preset, F45SH magnets on the 80, 100 and 150 mm machines, ferrite on the
+200 mm one; open machines only: the 30 mm fixture, the 80 mm sheet of
+`tests/test_die_sheet.py`, the 100 and 150 mm dies of `config/dies`, the 200 mm machine
+of `tests/test_die_from_geometry.py`):
+
+| machine, duty | Br lost | torque | ripple, points | solves full / before / now |
+|---|---:|---:|---:|---:|
+| 30 mm fixture, 60 A, 12 steps | 1.2 % | +0.21 → 0.00 % | +0.17 → +0.01 | 434 / 193 / 230 |
+| 30 mm fixture, 5 A, 20 °C, 12 steps | 0.0 % | 0.00 → 0.00 % | 0.00 → 0.00 | 48 / 28 / 32 |
+| 30 mm fixture, 60 A, 40 steps | 1.4 % | +0.17 → +0.05 % | +0.03 → 0.00 | 1117 / 576 / 620 |
+| 30 mm fixture, 60 A, 48 steps | 1.4 % | +0.15 → -0.01 % | +0.06 → 0.00 | 1351 / 703 / 695 |
+| 30 mm fixture, 60 A, γ 60°, 48 steps | 3.2 % | +1.12 → +0.08 % | +1.41 → +0.04 | 4495 / 816 / 1463 |
+| 80 mm 24s/28p, 60 A, 150 °C, 40 steps | 14.0 % | +1.30 → -0.03 % | +0.06 → 0.00 | 934 / 559 / 449 |
+| 80 mm 24s/28p, 60 A, 120 °C, 48 steps | 0.6 % | +0.04 → -0.01 % | +0.01 → 0.00 | 1601 / 597 / 741 |
+| 80 mm 24s/28p, 60 A, 120 °C, γ 60°, 48 steps | 0.7 % | -0.02 → -0.01 % | +0.13 → +0.02 | 2184 / 753 / 892 |
+| 80 mm 24s/28p, 120 A, 120 °C, 48 steps | 2.9 % | +0.29 → +0.06 % | +0.13 → +0.03 | 3256 / 816 / 1134 |
+| 80 mm 24s/28p, 60 A, 150 °C, 48 steps | 13.9 % | +1.26 → +0.04 % | +0.05 → 0.00 | 930 / 535 / 444 |
+| 100 mm 24s/28p, 46 A, 150 °C, γ 12°, 40 steps | 3.0 % | +0.17 → +0.05 % | +0.01 → 0.00 | 1185 / 527 / 614 |
+| 100 mm 24s/28p, 46 A, 150 °C, γ 12°, 48 steps | 2.9 % | +0.15 → +0.01 % | +0.05 → +0.01 | 1366 / 584 / 712 |
+| 100 mm 24s/28p, 92 A, 150 °C, γ 12°, 48 steps | 9.3 % | +0.31 → +0.01 % | 0.00 → 0.00 | 1230 / 498 / 568 |
+| 150 mm 24s/20p, 144 A, 150 °C, γ 10°, 48 steps | 0.2 % | 0.00 → 0.00 % | 0.00 → 0.00 | 583 / 258 / 360 |
+| 150 mm 24s/20p, 144 A, 150 °C, γ 45°, 48 steps | 0.3 % | 0.00 → 0.00 % | +0.01 → 0.00 | 665 / 308 / 414 |
+| 150 mm 24s/20p, 216 A, 150 °C, γ 10°, 48 steps | 1.5 % | +0.16 → +0.05 % | +0.06 → +0.02 | 1660 / 639 / 868 |
+| 150 mm 24s/20p, 288 A, 150 °C, γ 10°, 48 steps | 4.5 % | +0.34 → +0.06 % | +0.21 → +0.03 | 2446 / 816 / 1224 |
+| 200 mm 12s/14p, ferrite, 60 A, -20 °C, 48 steps | 0.1 % | 0.00 → 0.00 % | +0.02 → 0.00 | 1059 / 445 / 494 |
+| 200 mm 12s/14p, ferrite, 120 A, 20 °C, 48 steps | 0.5 % | +0.01 → 0.00 % | +0.02 → +0.01 | 1519 / 561 / 698 |
+
+Magnet loss and flux linkage moved with the torque: magnet loss from up to 0.7 % off to
+0.07 % at most, the fundamental flux linkage from up to 2.1 % to 0.13 % at most.
+
+- **Cost.** The 19 duties above, time in units of each run's own first orbit solve (free
+  of the load of the server): 1.10 times the old shortcut (median; 0.71 to 1.52, the
+  largest where the damage creeps), 0.71 of the full pre-pass (0.44 to 0.92; the old
+  shortcut 0.65). 23 points timed one after the other on one core, 18 of them the
+  ranking candidates below: 1.01 of the old shortcut (0.73 to 1.18), 0.70 of the full
+  pre-pass. It marches 24 + 8 frames of 48 instead of 8 + 8, and no longer solves the
+  last orbit twice.
+- **Ranking**, nine neighbouring candidates each (tooth widths, magnet width, bridge,
+  corner radius, slot opening, yoke): 80 mm with 12-14 % of Br lost: the shortcut put
+  the wrong candidate first and one pair of 36 the wrong way round, the difference of a
+  pair was off by up to 0.42 % of the torque; now the order of the full pre-pass in
+  torque, efficiency and ripple, pairs within 0.021 %. 30 mm with 1.2-1.8 % lost: 1
+  pair of 36 wrong by torque and 3 by ripple; now none by torque and one by ripple,
+  whose true difference is 0.003 points.
+- **Tried and not taken**: a window centred on the worst instant and marched on (no
+  gain in heavy damage), a whole period with fewer ratchet passes a frame (worse for
+  the same solves), a relaxed ratchet (it overshoots, and Br does not come back), an
+  extrapolation of the Br change.
+- **Unchanged**: the full pre-pass, bit for bit (result and warm cache compared on the
+  30 mm and the 80 mm machine). It depends on the order of visit too: started half way
+  between two positions of the 1/6-period grid it gives +0.5 % torque in the heavy
+  80 mm case and +0.04 % on the 30 mm fixture (48 steps). The shortcut follows its
+  convention, not a better truth.
+- **Tests**: `test_tdm_fem.py::test_the_demag_shortcut_is_adaptive_two_windows_and_not_qualified`
+  (red until this repair, its limit untouched) and `::test_the_shortcut_goes_on_while_the_damage_creeps`;
+  `test_time_periodic.py` for the first march and the transfer to the pole images.
 
 ### 6.4 Tests (server image `motres-api:tdmfix5`, 2026-10-04)
 

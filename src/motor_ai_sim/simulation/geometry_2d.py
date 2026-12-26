@@ -523,45 +523,75 @@ def coils_tag(num_slots) -> Optional[str]:
     return COILS_TAG if n > 0 and n % 2 == 0 and n % 8 != 4 else None
 
 
-def daxis_of_layout(num_slots: int, num_poles: int, layout) -> Optional[float]:
-    """The d axis [electrical deg] the symmetry of the machine gives for this layout, None for a layout without a phase A.
+def slots_of(geo) -> int:
+    """The slot count of a geometry dict (``num_slots``, or segments times slots per segment); 0 when it names none."""
+    g = geo if isinstance(geo, dict) else {}
+    try:
+        return int(g.get("num_slots") or round(float(g.get("num_seg") or 0) * float(g.get("num_slots_per_segment") or 0)))
+    except (TypeError, ValueError):
+        return 0
 
-    A magnet of the CAD's rotor stands one pole pitch from +x, so ``DAXIS = 270 - (electrical angle of phase A's axis)``:
-    60 for 12/14, 36/42 and 120 for 12/10, measured.  Only used to tell WHICH numbering a given angle was measured in."""
+
+def older_coils(num_slots, placement) -> bool:
+    """A stored result (its ``coil_placement``) solved with the coils where they stood before 2026-12-26: another machine's."""
+    tag = coils_tag(num_slots)
+    return bool(tag) and placement != tag
+
+
+#: Said wherever such a result is shown.
+OLDER_COILS_NOTE = ("solved before 26 December 2026 with the coils on the teeth between the wound ones; "
+                    "solve it again before comparing")
+
+
+def daxis_of_layout(num_slots: int, num_poles: int, layout) -> Optional[float]:
+    """The d axis [electrical deg] the symmetry of the machine gives for this layout; None without a phase A or with an odd
+    slot count (its numbers begin at +x, not at a wound tooth).
+
+    A magnet of the CAD's rotor stands one pole pitch from +x, and a rotor field links most of phase A a quarter turn behind
+    the middle of phase A's copper, so ``DAXIS = 180 - arg(sum of direction * exp(j p angle))`` over the slots of phase A.
+    Measured: 60 for 12/14 and 36/42, 120 for 12/10, 330 for 24/20, 210 for 24/28 and 48/56, over 1000 cross-sections."""
     n, pp = int(num_slots), int(num_poles) // 2
-    t0 = first_wound_tooth(n)
-    z = 0j
+    if n % 2:
+        return None
+    t0, z = first_wound_tooth(n), 0j
     for k, (phase, direction) in enumerate(layout):
         if str(phase) == "A" and direction:
-            # the two sides of a coil link the flux of its tooth: +k side on the clockwise side, minus on the other
             a = math.radians((t0 - 0.5 + k) * 360.0 / n * pp)
             z += direction * complex(math.cos(a), math.sin(a))
-    if abs(z) < 1e-9:
-        return None
-    # sides at t0 -+ 1/2: their difference points a quarter turn before the tooth's axis
-    lead = 90.0 if math.sin(math.pi * pp / n) > 0 else -90.0
-    return (270.0 - (math.degrees(math.atan2(z.imag, z.real)) + lead)) % 360.0
+    return None if abs(z) < 1e-9 else round(180.0 - math.degrees(math.atan2(z.imag, z.real)), 6) % 360.0
+
+
+def _far(a: float, b: float) -> float:
+    """The angle between two directions [deg]."""
+    return abs((float(a) - float(b) + 180.0) % 360.0 - 180.0)
+
+
+#: A given d axis further than this from the one of the layout is another machine's number.  Measured axes keep within 1 deg
+#: of it, one unsymmetric cross-section stands 15 deg off; two topologies differ by 60 deg and more.
+DAXIS_FOREIGN_DEG = 30.0
 
 
 def daxis_in_these_slots(daxis_deg: float, num_slots: int, num_poles: int, layout) -> Tuple[float, bool]:
     """``(angle, moved)``: a GIVEN d axis in today's slot numbers.
 
-    A stored duty may carry the angle that was measured with the numbers of before 2026-12-26 (60 deg on every 24/28
-    machine).  The coils moved by one slot against the iron, so the same rotor position is now ``p * pitch`` further; an
-    angle that stands nearer to the old axis than to today's is turned by exactly that.  gamma keeps its meaning."""
+    It may have been measured with the numbers of before 2026-12-26 (60 deg on every 24/28 machine).  The coils moved by one
+    slot against the iron, so the same rotor position is now ``p * pitch`` further back; an angle near the old axis is
+    turned by exactly that and gamma keeps its meaning.  The two axes are 120 deg apart or more, so no angle is near both,
+    and one that was turned is not turned again.  One near neither is left alone, for :func:`foreign_daxis` to refuse."""
     g = float(daxis_deg) % 360.0
-    if not slots_renumbered(num_slots):
-        return g, False
-    now = daxis_of_layout(num_slots, num_poles, layout)
+    now = daxis_of_layout(num_slots, num_poles, layout) if slots_renumbered(num_slots) else None
     if now is None:
         return g, False
     turn = (int(num_poles) // 2) * 360.0 / int(num_slots)
-
-    def far(a: float, b: float) -> float:
-        return abs((a - b + 180.0) % 360.0 - 180.0)
-    if far(g, now + turn) < far(g, now):
+    if _far(g, now + turn) <= DAXIS_FOREIGN_DEG < _far(g, now):
         return (g - turn) % 360.0, True
     return g, False
+
+
+def foreign_daxis(daxis_deg: float, num_slots: int, num_poles: int, layout) -> Optional[float]:
+    """The d axis of the layout when a given one is another machine's (``DAXIS_FOREIGN_DEG``), else None.  Needs no measurement."""
+    now = daxis_of_layout(num_slots, num_poles, layout)
+    return now if now is not None and _far(daxis_deg, now) > DAXIS_FOREIGN_DEG else None
 
 
 def _on_wound_teeth(layout: List[Tuple[str, int]]) -> List[Tuple[str, int]]:
@@ -595,8 +625,8 @@ def build_winding_layout(num_slots: int, num_pole_pairs: int,
         each coil's sides alternate sign — matches the single-layer winding
         tools (verified vs emetor for 24s/28p: A a c C B b a A C c b B …).
 
-      single_layer=False → DOUBLE-LAYER: one star-of-slots phasor per slot
-        (++ −− sign groups).
+      single_layer=False → one star-of-slots phasor per slot (++ −− sign groups);
+        no field is solved with it (``refuse_two_layers``).
     """
     if layout_str:
         parsed = parse_winding_layout(layout_str)
@@ -618,6 +648,17 @@ def build_winding_layout(num_slots: int, num_pole_pairs: int,
 
     # double-layer (one phasor per slot)
     return [_slot_phase_sector((k * alpha_e) % 360.0) for k in range(num_slots)]
+
+
+def refuse_two_layers(layers, layout_str, num_slots) -> None:
+    """ValueError for a two-layer winding whose layout nobody typed.  The stator of the CAD carries one coil on every second
+    tooth, and the automatic rule for two layers gives ONE phase per slot, not two coil sides: which teeth it would wind
+    follows from the slot numbers alone.  A layout typed slot by slot is taken as typed."""
+    if int(float(layers or 1)) == 1 or (layout_str and len(parse_winding_layout(layout_str)) == int(num_slots)):
+        return
+    raise ValueError(
+        "A two-layer winding has no automatic layout: this stator carries one coil on every second tooth, which is a "
+        "single-layer winding. Set the winding to one layer, or type the layout slot by slot (%d entries)." % int(num_slots))
 
 
 def validate_sector_symmetry(num_slots, num_poles, n_sectors, winding_layout,
@@ -722,6 +763,7 @@ class MotorDomains2D:
             _wcfg = (_gc().get("winding", {}) or {})
         except Exception:
             _wcfg = {}
+        refuse_two_layers(_wcfg.get("layers", 1), _wcfg.get("layout"), p.num_slots)
         self.winding_layout = build_winding_layout(
             p.num_slots, p.num_poles // 2,
             single_layer=(int(_wcfg.get("layers", 1)) == 1),

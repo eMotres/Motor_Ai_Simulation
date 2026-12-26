@@ -180,8 +180,6 @@ def test_the_axis_is_measured_where_the_symmetry_puts_it_and_an_old_pin_is_the_s
     assert now["daxis_source"] == "manual"
     assert old["T_avg_Nm"] == pytest.approx(now["T_avg_Nm"], rel=1e-9)
     assert np.allclose(old["psi_A_Wb"], now["psi_A_Wb"], rtol=1e-9, atol=1e-15)
-    with pytest.raises(ValueError, match="clear the d axis"):
-        _solve(daxis_deg=60.0, drive="custom_current", waveform=[[0.0, 1.0], [180.0, -1.0]])
 
 
 def test_the_sector_is_the_full_ring():

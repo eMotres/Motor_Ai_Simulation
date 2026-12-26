@@ -305,9 +305,9 @@
   },
   "missing2d": {
     "no_duty": "No 2-D numbers: no saved duty point is open",
-    "no_run": "No 2-D numbers: this point has no stored 2-D run",
-    "other_motor": "No 2-D numbers: the stored 2-D result is of another geometry or other materials",
-    "other_point": "No 2-D numbers: the stored 2-D result is at another current, angle, speed or magnet temperature"
+    "no_run": "No 2-D numbers yet: this point has no 2-D run. Run it on the Electromagnetic page, then they appear here.",
+    "other_motor": "No 2-D numbers yet: the stored 2-D run is of another geometry or other materials. Run this point again on the Electromagnetic page, then they appear here.",
+    "other_point": "No 2-D numbers yet: the stored 2-D run is at another current, angle, speed or magnet temperature. Run this point again on the Electromagnetic page, then they appear here."
   },
   "losses": {
     "title": "Losses by part"

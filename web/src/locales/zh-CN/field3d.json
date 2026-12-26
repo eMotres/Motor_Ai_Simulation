@@ -118,6 +118,12 @@
     "angles": "多角度",
     "losses": "含损耗"
   },
+  "tab": {
+    "label": "三维视图",
+    "geometry": "几何",
+    "mesh": "网格",
+    "fields": "仿真"
+  },
   "idle": {
     "question": "此类求解不使用该项。",
     "solver": "当前求解器不读取该值。",

@@ -13,6 +13,7 @@
  * repeat toggles are labelled as VIEWING transforms.
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   Alert, Box, Chip, CircularProgress, FormControlLabel,
   MenuItem, Select, Slider, Switch, Typography,
@@ -28,11 +29,7 @@ import { fetchGeometry, fetchMachine, fetchMesh } from './api';
 import type { GeometryPayload, MachinePayload, SurfacePayload } from './api';
 
 type Panel = 'geometry' | 'mesh' | 'fields';
-const PANEL_TABS: readonly SubTabItem<Panel>[] = [
-  { id: 'geometry', label: 'Geometry' },
-  { id: 'mesh', label: 'Mesh' },
-  { id: 'fields', label: 'Simulation' },
-];
+const PANELS = ['geometry', 'mesh', 'fields'] as const;
 
 // 'live' = the machine currently loaded in the app (backend snapshots the
 // active config per request); a preset name from motor_presets.json pins a
@@ -53,11 +50,13 @@ const Stat: React.FC<{ k: string; v: React.ReactNode; tip?: React.ReactNode }> =
 );
 
 const Static3DPanel: React.FC = () => {
-  const [panel, setPanel] = useRememberedView<Panel>('static3d.panel', 'geometry', oneOf(['geometry', 'mesh', 'fields'] as const));
+  const [panel, setPanel] = useRememberedView<Panel>('static3d.panel', 'geometry', oneOf(PANELS));
+  const { t } = useTranslation('field3d');
+  const items: SubTabItem<Panel>[] = PANELS.map((id) => ({ id, label: t(`tab.${id}`) }));
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>
       <HeaderTabs tab="static3d">
-        <SubTabs value={panel} items={PANEL_TABS} onChange={setPanel} ariaLabel="3D view" testId="static3d-tabs" />
+        <SubTabs value={panel} items={items} onChange={setPanel} ariaLabel={t('tab.label')} testId="static3d-tabs" />
       </HeaderTabs>
       {panel === 'fields' ? <Run3DPage /> : <ModelView panel={panel} />}
     </Box>

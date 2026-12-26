@@ -118,6 +118,12 @@
     "angles": "several angles",
     "losses": "with losses"
   },
+  "tab": {
+    "label": "3-D view",
+    "geometry": "Geometry",
+    "mesh": "Mesh",
+    "fields": "Simulation"
+  },
   "idle": {
     "question": "Not used for this kind of solve.",
     "solver": "The present solver does not read this value.",

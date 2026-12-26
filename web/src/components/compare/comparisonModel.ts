@@ -61,3 +61,12 @@ export function bestValueColor(value: unknown, direction: ComparisonDirection | 
   if (Math.abs(n - (direction === 'hi' ? extent.min : extent.max)) < tolerance) return 'worst';
   return null;
 }
+/** The extents of every group of rows that may be ranked against each other; empty without a grouping. */
+export function rankedGroups<T>(rows: T[], columns: ComparisonColumn<T>[], groupOf?: (row: T) => string):
+    Map<string, { rows: T[]; extents: ComparisonModel<T>['extents'] }> {
+  const out = new Map<string, { rows: T[]; extents: ComparisonModel<T>['extents'] }>();
+  if (!groupOf) return out;
+  for (const row of rows) { const g = groupOf(row), e = out.get(g); if (e) e.rows.push(row); else out.set(g, { rows: [row], extents: {} }); }
+  for (const e of out.values()) e.extents = buildComparisonModel(e.rows, columns).extents;
+  return out;
+}

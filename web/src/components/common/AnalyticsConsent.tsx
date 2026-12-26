@@ -24,8 +24,9 @@ export function useAnalyticsState(): AnalyticsState {
  * the app has mounted, sends sanitised page views on tab changes, and shows the small
  * consent bar when the visitor has not chosen yet.  Renders nothing at all where
  * analytics is blocked (China, Do Not Track, Global Privacy Control).
+ * `inPage`: on a phone the bar stands in the page where it is mounted instead of over it (the public page: it covered "Create account").
  */
-const AnalyticsConsent: React.FC = () => {
+const AnalyticsConsent: React.FC<{ inPage?: boolean }> = ({ inPage = false }) => {
   const { t, i18n } = useTranslation('common');
   const a = getAnalytics();
   const state = useAnalyticsState();
@@ -56,7 +57,8 @@ const AnalyticsConsent: React.FC = () => {
   return (
     <Paper role="region" aria-label={t('cookies.title')} elevation={6}
       sx={{
-        position: 'fixed', bottom: 12, left: 12, right: { xs: 12, sm: 'auto' }, zIndex: 1400,
+        position: { xs: inPage ? 'static' : 'fixed', sm: 'fixed' }, m: { xs: inPage ? 1.5 : 0, sm: 0 },
+        bottom: 12, left: 12, right: { xs: 12, sm: 'auto' }, zIndex: 1400,
         maxWidth: 560, px: 1.5, py: 1, display: 'flex', alignItems: 'center',
         gap: 1.5, flexWrap: 'wrap', border: '1px solid', borderColor: 'divider',
       }}>

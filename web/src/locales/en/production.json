@@ -711,7 +711,7 @@
     "zoomMonth": "Month",
     "zoomWeek": "Week",
     "zoomDay": "Day",
-    "showAllConfigs": "Show L12 & L20 together",
+    "showAllConfigs": "All productions of {die}",
     "onlyAtRisk": "Only Late / At Risk parts",
     "freezeBaseline": "Freeze Baseline",
     "baselineFrozen": "Schedule baseline frozen successfully.",

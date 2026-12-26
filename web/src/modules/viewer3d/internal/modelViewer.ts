@@ -141,10 +141,13 @@ export class ModelViewer {
     this.loadToken++;
     this.clear();
     const ownedRoot = root.clone(true);
+    const copies = new Map<BufferGeometry, BufferGeometry>();           // parts over one body (the coils of a machine) stay over one copy of it
     ownedRoot.traverse((o) => {
       const m = o as Mesh;
       if (!m.isMesh) return;
-      m.geometry = m.geometry.clone();
+      const copy = copies.get(m.geometry) ?? m.geometry.clone();
+      if (m.geometry.userData.shared) copies.set(m.geometry, copy);
+      m.geometry = copy;
       m.material = Array.isArray(m.material) ? m.material.map((mt) => mt.clone()) : m.material.clone();
     });
     this.root = ownedRoot;
@@ -321,7 +324,7 @@ export class ModelViewer {
     for (const g of this.groups) {
       g.node.visible = !s.hidden.has(g.part.family) && !s.hiddenNodes?.has(g.part.name);
       for (const c of g.node.children) c.visible = !s.hiddenNodes?.has(c.name);          // one instance (Coil 3, Screw 2 ...)
-      const shift = explodeShift(g.part.explode, this.motorLength, s.explode);
+      const shift = g.part.explodeMm === undefined ? explodeShift(g.part.explode, this.motorLength, s.explode) : explodeShift(1, g.part.explodeMm, s.explode);
       if (g.part.explodeDirection) g.node.position.copy(g.base).add(new Vector3(...g.part.explodeDirection).multiplyScalar(shift));
       else g.node.position.copy(g.base).add(new Vector3(0, 0, shift));
     }
@@ -359,12 +362,14 @@ export class ModelViewer {
     this.root.traverse((o) => { if ((o as Mesh).isMesh && !o.userData.ownEdges) meshes.push(o as Mesh); });
     const root = this.root;
     this.edgeJob = runSliced(meshes, (m) => {
-      const line = new LineSegments(new EdgesGeometry(m.geometry, EDGE_ANGLE_DEG), this.edgeMatFor(m, mat));
+      const own = m.children.find((c) => c.userData.ownEdge) as LineSegments | undefined;      // the edges the part brought itself, else those found by angle
+      const line = own ?? new LineSegments(new EdgesGeometry(m.geometry, EDGE_ANGLE_DEG));
+      line.material = this.edgeMatFor(m, mat);
       line.name = '';
       line.userData.edge = true;
       line.raycast = () => {};            // picking and measuring hit the faces, never the outlines
       line.visible = this.edgesOn;
-      m.add(line);
+      if (!own) m.add(line);
       this.edgeLines.push(line);
     }, { sliceMs: EDGE_SLICE_MS, alive: () => !this.disposed && this.root === root, afterSlice: () => this.invalidate() });
   }

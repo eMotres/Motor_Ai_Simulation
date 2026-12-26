@@ -7,7 +7,7 @@ import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 
 log = logging.getLogger(__name__)
 
@@ -1445,11 +1445,14 @@ def get_geometry_mesh2d(geo: Optional[str] = None):
 
 
 @router.get("/mesh_extruded")
-def get_geometry_mesh_extruded(depth: Optional[float] = None, geo: Optional[str] = None):
+def get_geometry_mesh_extruded(depth: Optional[float] = None, geo: Optional[str] = None,
+                               coils: Optional[Literal["wound"]] = None):
     """
     Return 3-D meshes built by extruding 2-D Shapely cross-sections (no CadQuery).
 
     Query param ``depth`` overrides the motor_length config parameter.
+    ``coils=wound`` draws the winding with its end turns, crossings and leads (motor_ai_sim.coil_view): one body in ``coil_0``, the
+    other coils as turned copies of it, ``_coils`` says what was drawn.  Without it the coils are the extruded section, as ever.
     Response includes ``_timing`` metadata with build times for both this
     endpoint and the cached CadQuery 3D build (if available).
     """
@@ -1458,8 +1461,12 @@ def get_geometry_mesh_extruded(depth: Optional[float] = None, geo: Optional[str]
         import hashlib, json, time
         params_dict = _resolve_geo_dict(geo)
         _warn = _refuse_infeasible_section(params_dict)
+        how = None
+        if coils:
+            from motor_ai_sim import coil_view
+            how = coil_view.resolve(params_dict)      # the coil's own values (the configuration's leads and bend radius) are not in the geometry
         cache_key = hashlib.md5(
-            (json.dumps({**params_dict, "_depth": depth}, sort_keys=True)
+            (json.dumps({**params_dict, "_depth": depth, **({"_coils": how} if how else {})}, sort_keys=True)
              + _part_state_cache_tag() + _MESH_BUILD_REV).encode()
         ).hexdigest()
 
@@ -1472,6 +1479,8 @@ def get_geometry_mesh_extruded(depth: Optional[float] = None, geo: Optional[str]
         t0 = time.perf_counter()
         data = _drop_excluded_meshes(motor.get_extruded_mesh_data(depth=depth))
         _refuse_bad_outline(motor)
+        if how:
+            data = coil_view.draw(data, params_dict, how, float(depth if depth is not None else params_dict.get("motor_length", 30.0)))
         build_time = round(time.perf_counter() - t0, 3)
         # An EMPTY build is a failure, not a payload: the 2-D builder used to
         # return {} on a missing native triangulator and this route cached the
@@ -1489,6 +1498,9 @@ def get_geometry_mesh_extruded(depth: Optional[float] = None, geo: Optional[str]
             "cadquery_3d_s": _mesh_cache.get("build_time_s"),   # None if never built
             "mesh2d_s":    _mesh2d_cache.get("build_time_s"),
         }
+
+        if "_coils" in data:
+            data["_coils"]["key"] = cache_key             # the same key = the same picture: the viewer keeps its scene
 
         _mesh_extruded_cache["hash"] = cache_key
         _mesh_extruded_cache["data"] = data

@@ -15,6 +15,8 @@ export interface PartGroup {
   children?: string[];
   colour?: string;
   explodeDirection?: Vec3;
+  /** the distance at the end of the slider [mm], in place of `explode` motor lengths */
+  explodeMm?: number;
 }
 export interface ViewerSettings {
   hidden: ReadonlySet<string>;

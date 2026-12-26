@@ -8,6 +8,7 @@ import * as THREE from 'three';
 import { useMotorStore, useUIStore, useBuildTimingStore } from '../../stores/motorStore';
 import { usePartStates } from '../materials/usePartStates';
 import { CONSTRUCTION_SAVED } from '../../lib/cadParams';
+import { coilsDrawn } from '../model3d/coilBodies';
 
 // ─── Per-part accounting: an EXCLUDED part is INVISIBLE ──────────────────────
 // "it should be invisible" — no ghost outline, no selectable body, nothing.
@@ -62,9 +63,6 @@ export interface ComponentMeshData {
   same_as?: string;
   rotation_deg?: number;
 }
-
-/** what the server drew for the winding (motor_ai_sim.coil_view) and why it is not the real coil, if it is not */
-export interface CoilsDrawn { kind: 'wound' | 'envelope' | 'straight'; reason: string | null; links_not_drawn: boolean; key: string }
 
 export type AllMeshData = Record<string, ComponentMeshData>;
 
@@ -338,9 +336,6 @@ let inflightGeometryKeyExt = '';
 const COIL_EVENTS = ['family-changed', CONSTRUCTION_SAVED];
 let coilsEpoch = 0;                     // an answer asked for before the last of these events is shown until the next one comes, but never kept
 if (typeof window !== 'undefined') for (const ev of COIL_EVENTS) window.addEventListener(ev, () => { coilsEpoch += 1; meshExtrudedCache.clear(); inflightGeometryKeyExt = ''; });
-
-/** The coils entry of a mesh answer (absent from an answer of an older server, or when the winding is excluded). */
-export const coilsDrawn = (data: AllMeshData | null): CoilsDrawn | null => (data?._coils as unknown as CoilsDrawn | undefined) ?? null;
 
 export function useMotorMeshExtruded() {
   const { geometry, connectedToApi, setGeometryUpdating } = useMotorStore();

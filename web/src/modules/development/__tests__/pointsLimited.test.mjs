@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   configureShow, dutyToOpen, fieldKindFromName, isNotComputed, mechStaleReasons, mechTiles, thermalSource, worstCaseLabel, partSafetyFactors, pickPointDuty, pointDuties, provenanceLine, retentionVerdict,
-  storedFieldKinds, thermalTiles, limitKind, ownRotorStress, pointBlocks, pointMechanical, pointThermal, plausibleC, sameRpm,
+  storedFieldKinds, thermalTiles, limitKind, ownRotorStress, pointBlocks, pointMechanical, pointThermal, plausibleC, sameRpm, shortTimeMapWords,
 } from '../pointsLimited.ts';
 import { highlightIndex, isConfigHighlighted, isDieHighlighted, motorKey, pickFocusProject } from '../projectFocus.ts';
 import { outlineLoops, parametersLine, partBoundaryEdges, segmentSet, weldVertices } from '../storedFieldPayload.ts';
@@ -343,4 +343,39 @@ test('wiring: blocks without real results are not drawn at all - no header, no e
   assert.match(panel, /\{showTiles && panel && <Box/);
   assert.match(panel, /\{!focus && kinds\.length > 0 && <Box/);                                       // the maps panel only when a map belongs to the point
   assert.doesNotMatch(panel, /field\?\.missing && <Typography|kinds\.length === 0 &&/);
+});
+
+test('the temperature map of a short-time duty says which state it shows and how long the duty runs, in every language', () => {
+  const steady = { state: 'steady', part: 'magnet', limit_c: 180, time_s: 1333.7, start_c: 40 };
+  const text = (lng, m) => {
+    const doc = JSON.parse(readFileSync(new URL(`../../../locales/${lng}/development.json`, import.meta.url), 'utf8'));
+    const say = (key, values) => key.split('.').reduce((o, k) => o[k], doc).replace(/\{(\w+)\}/g, (_, k) => values[k]);
+    const w = shortTimeMapWords(m);
+    return say(w.key, { ...w.values, part: say(w.part, {}) });
+  };
+  assert.equal(text('en', steady),
+    'Steady temperatures if this load never stopped. This duty is short-time: from cold (40 °C) the hottest magnet reaches its 180 °C limit after 22 min 14 s.');
+  assert.equal(text('en', { ...steady, state: 'limited', part: 'winding', limit_c: 200, time_s: 50 }),
+    'Temperatures at the moment the winding reaches its 200 °C limit: 50 s after a start from cold (40 °C). This duty is short-time.');
+  assert.equal(text('zh-CN', { ...steady, part: 'winding', limit_c: 200, time_s: 50 }),
+    '假设此负载一直持续时的稳态温度。该工况为短时工况：从冷态（40 °C）起，绕组经 50 s 达到 200 °C 限值。');
+  for (const lng of ['en', 'zh-CN']) {
+    for (const state of ['steady', 'limited']) {
+      for (const part of ['winding', 'magnet', 'bearing', 'housing', 'magnet_br', 'another', null]) {
+        for (const limit_c of [150, null]) {
+          const said = text(lng, { ...steady, state, part, limit_c });
+          assert.ok(said.includes('22 min 14 s') && !/[{}]|undefined|null|NaN/.test(said), said);
+          if (limit_c === null) assert.ok(!said.includes('0 °C limit') && !said.includes('0 °C 限值'), said);
+        }
+      }
+    }
+  }
+  // no time or no start temperature on the record: nothing is said, never guessed
+  for (const m of [undefined, null, { ...steady, time_s: null }, { ...steady, start_c: undefined }]) assert.equal(shortTimeMapWords(m), null);
+});
+
+test('the sentence stands in the one viewer every page draws a stored map with', () => {
+  const viewer = readFileSync(new URL('../../../components/compare/StoredFieldViewer.tsx', import.meta.url), 'utf8');
+  assert.match(viewer, /shortTimeMapWords\(field\.short_time_map\)/);
+  assert.match(viewer, /data-testid="stored-field-short-time" sx=\{\{ fontSize: 13/);
 });

@@ -5,8 +5,9 @@
  *  stores computed duty points, it opens POINTS-LIMITED: only the stored points, a discrete mode switch, no
  *  interpolation, the continuous knobs disabled.  The server decides (`MotorView.mode`); these helpers turn that into
  *  what the page does.  No React, no window: `node --test` imports this file. */
+import { fmtDuration } from '../../lib/dutyClass.ts';
 import { pointOperating } from './pointsOnly.ts';
-import type { FieldKind, MotorView, MotorViewDuty, ProjectMotor, StoredMechanical, StoredProvenance, StoredRotorStress, StoredThermal } from './types';
+import type { FieldKind, MotorView, MotorViewDuty, ProjectMotor, ShortTimeMap, StoredMechanical, StoredProvenance, StoredRotorStress, StoredThermal } from './types';
 
 export type ConfigureShow = 'full' | 'points-limited';
 
@@ -135,6 +136,23 @@ export function provenanceLine(p: StoredProvenance | null | undefined): string {
   if (mesh) parts.push(mesh);
   return parts.join(' · ');
 }
+
+/** The sentence above the temperature map of a short-time duty: its text key and values.  null = nothing to say (a continuous duty, another
+ *  kind of map, or a record without the time). */
+export function shortTimeMapWords(m: ShortTimeMap | null | undefined): { key: string; part: string; values: { limit: string; time: string; start: string } } | null {
+  const time = num(m?.time_s);
+  const start = num(m?.start_c);
+  const limit = num(m?.limit_c);
+  if (!m || time === null || start === null) return null;
+  const state = m.state === 'limited' ? 'limited' : 'steady';
+  const part = SHORT_TIME_PARTS.includes(m.part ?? '') ? m.part! : 'other';
+  // the magnet's loss of flux has no temperature limit of its own; a record without the limit is worded without the number
+  const how = part === 'magnet_br' ? 'Flux' : limit === null ? 'NoLimit' : '';
+  return { key: `points.fields.shortTime.${state}${how}`, part: `points.fields.shortTime.part.${part}`,
+    values: { limit: String(Number((limit ?? 0).toFixed(1))), time: fmtDuration(time), start: String(Number(start.toFixed(1))) } };
+}
+
+const SHORT_TIME_PARTS = ['winding', 'magnet', 'bearing', 'housing', 'magnet_br'];
 
 /** One value tile of the stored thermal / mechanical result. */
 export interface ResultTile { id: string; value: number | null; unit: string; d: number }

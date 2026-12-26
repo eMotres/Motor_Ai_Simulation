@@ -102,7 +102,10 @@ export interface MotorViewDuty extends MotorPoint { /** where the EM tiles come 
 /** `mode`: full = a passport exists (ordinary Configure); points = stored points only (points-limited Configure); empty = nothing stored. */
 export interface MotorView { die: string; config: string; configure_available: boolean; configure_duties: string[]; mode: 'full' | 'points' | 'empty'; duties: MotorViewDuty[]; solver_now?: { code_version?: string; version?: string } }
 /** One stored field map: the payload has the shape the tab adapter of its kind draws. */
-export interface StoredField { kind: FieldKind; duty: string; payload: Record<string, unknown> & { views: string[] }; provenance: StoredProvenance; point?: Record<string, number>; /** the Motors-view route only: the point's stored result is of another build than the configuration's current one; null/absent = unknown */ build_stale?: boolean | null }
+/** What the temperature map of a short-time duty shows: the state the motor would settle at if the load never stopped, or the moment a part
+ *  reaches its limit.  All values from the stored record; absent for a continuous duty. */
+export interface ShortTimeMap { state: 'steady' | 'limited'; part?: string | null; limit_c?: number | null; time_s?: number | null; start_c?: number | null }
+export interface StoredField { short_time_map?: ShortTimeMap; kind: FieldKind; duty: string; payload: Record<string, unknown> & { views: string[] }; provenance: StoredProvenance; point?: Record<string, number>; /** the Motors-view route only: the point's stored result is of another build than the configuration's current one; null/absent = unknown */ build_stale?: boolean | null }
 export interface ProjectMotorPickerItem { die: string; config: string; label?: string; diameter_mm?: number; slots?: number; poles?: number; stack_mm?: number; linked_at?: string; unlinked_at?: string; unlinked_by?: string; disabled?: boolean; reason?: string }
 export interface ProjectSnapshot { id: string; kind: 'history'; die?: string; config?: string; label?: string; diameter_mm?: number; slots?: number; poles?: number; stack_mm?: number; created_at?: string; author_display_name?: string; note?: string; source?: string; results?: MotorResult[] }
 

@@ -880,3 +880,78 @@ def test_d_stored_maps_and_the_view_carry_the_build_verdict(client, sandbox):
     assert client.get(f"/api/motor-view/{DIE}/{CFG}/{DUTY}/field/thermal").json()["build_stale"] is True
     view = client.get(f"/api/motor-view/{DIE}/{CFG}", headers={"x-user": "customer"}).json()
     assert {d["duty"]: d["build_stale"] for d in view["duties"]}[DUTY] is True
+
+
+# ---------------------------------------------------------------------------
+# (k) the temperature map of a short-time duty says which state it shows
+# ---------------------------------------------------------------------------
+
+AT_LIMIT = {"winding": 118.0, "stator": 90.0, "rotor": 61.0, "magnet": 60.0}
+
+
+def _short_time_run(at_point=None, part="winding", limit=100.0, time_s=50.0, **extra) -> dict:
+    """A coupled answer over a limit, as ``coupled_time_to_limit.build`` words it; ``at_point`` = the settled hottest temperatures."""
+    out = coupled_out()
+    out["coupling"].update({"mode": "steady", "time_to_limit": {
+        "within_limits": False, "limiting_part": part, "time_to_limit_s": time_s, "limits_c": {"winding": 100.0, "magnet": 150.0, part: limit},
+        "at_point_c": at_point or {"winding": 120.0, "magnet": 75.0}, "over_parts": [part],
+        "starts": {"cold": {"start": "cold", "start_state_c": {k: 40.0 for k in AT_LIMIT}, "time_to_limit_s": time_s,
+                            "limiting_part": part, "state_at_limit_c": dict(AT_LIMIT)}}}, **extra})
+    return out
+
+
+def _thermal_map(result=None):
+    from motor_ai_sim.routes import thermal as th
+    th._remember_last("field", result or thermal_result(), {"rpm": 3000.0, "mesh_size_mm": 2.0}, "fp1")
+
+
+def _said():
+    got = motor_view.field_payload(DIE, CFG, DUTY, "thermal")
+    assert got["payload"]["T_max"] == pytest.approx(120.0)         # the numbers of the map never move
+    return got.get("short_time_map")
+
+
+def test_k_the_steady_map_of_a_short_time_duty_says_so(sandbox):
+    _thermal_map()
+    assert _said() is None                                          # no coupled record: nothing says what the duty is
+    dr.note_coupled(_short_time_run())
+    assert _said() == {"state": "steady", "part": "winding", "limit_c": 100.0, "time_s": 50.0, "start_c": 40.0}
+    dr.note_coupled(_short_time_run(part="magnet", limit=70.0, time_s=371.0))
+    assert _said() == {"state": "steady", "part": "magnet", "limit_c": 70.0, "time_s": 371.0, "start_c": 40.0}
+
+
+def test_k_a_map_at_the_limit_says_that_instead(sandbox):
+    limited = {**thermal_result(), "state": "limited", "transient_snapshot": {"kind": "time_to_limit", "node_temps_c": dict(AT_LIMIT)}}
+    _thermal_map(limited)
+    dr.note_coupled(_short_time_run(mode="limited", solve_to="limits"))
+    assert _said()["state"] == "limited" and _said()["time_s"] == 50.0
+    # the limit search of another run than the map's
+    _thermal_map({**limited, "transient_snapshot": {"kind": "time_to_limit", "node_temps_c": {**AT_LIMIT, "winding": 90.0}}})
+    assert _said() is None
+
+
+def test_k_nothing_is_said_for_a_continuous_duty_or_a_map_of_another_run(sandbox):
+    _thermal_map()
+    dr.note_coupled(_short_time_run(at_point={"winding": 180.0, "magnet": 75.0}))       # the record settled elsewhere
+    assert _said() is None
+    inside = coupled_out()
+    inside["coupling"]["time_to_limit"] = {"within_limits": True, "at_point_c": {"winding": 120.0, "magnet": 75.0}}
+    dr.note_coupled(inside)
+    assert _said() is None
+    # over a limit, but the time was not computed: no time is invented
+    dr.note_coupled(_short_time_run(time_s=None))
+    assert _said() is None
+    # the map file of another solve than the thermal numbers
+    dr.note_coupled(_short_time_run())
+    stored = dr.get(DIE, CFG)[DUTY]
+    assert motor_view.short_time_map(stored, stored["thermal"]["computed_at"])["state"] == "steady"
+    assert motor_view.short_time_map(stored, "2026-01-01T00:00:00") is None and motor_view.short_time_map(stored, None) is None
+    assert motor_view.short_time_map(None, "2026-01-01T00:00:00") is None
+
+
+def test_k_the_project_page_and_the_motor_page_say_the_same(client, sandbox):
+    _thermal_map()
+    dr.note_coupled(_short_time_run())
+    own = client.get(f"/api/motor-view/{DIE}/{CFG}/{DUTY}/field/thermal").json()["short_time_map"]
+    project = pget(client, "customer", "field", die=DIE, config=CFG, duty=DUTY, kind="thermal").json()["short_time_map"]
+    assert own == project == {"state": "steady", "part": "winding", "limit_c": 100.0, "time_s": 50.0, "start_c": 40.0}

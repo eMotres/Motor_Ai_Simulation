@@ -849,7 +849,23 @@
       "whole": "整台电机",
       "wholeTip": "显示整台电机，而不仅是已计算的部分。缩放和适配的用法不变。",
       "otherPoint": "已存储的场图是在 {field} rpm 下计算的，不是该点的 {point} rpm。",
-      "loadFailed": "无法加载场图"
+      "loadFailed": "无法加载场图",
+      "shortTime": {
+        "steady": "假设此负载一直持续时的稳态温度。该工况为短时工况：从冷态（{start} °C）起，{part}经 {time} 达到 {limit} °C 限值。",
+        "steadyNoLimit": "假设此负载一直持续时的稳态温度。该工况为短时工况：从冷态（{start} °C）起，{part}经 {time} 达到其限值。",
+        "steadyFlux": "假设此负载一直持续时的稳态温度。该工况为短时工况：从冷态（{start} °C）起，{part}经 {time} 达到磁通损失限值。",
+        "limited": "{part}达到 {limit} °C 限值时刻的温度：从冷态（{start} °C）启动后 {time}。该工况为短时工况。",
+        "limitedNoLimit": "{part}达到其限值时刻的温度：从冷态（{start} °C）启动后 {time}。该工况为短时工况。",
+        "limitedFlux": "{part}达到磁通损失限值时刻的温度：从冷态（{start} °C）启动后 {time}。该工况为短时工况。",
+        "part": {
+          "winding": "绕组",
+          "magnet": "最热磁钢",
+          "bearing": "轴承座",
+          "housing": "机壳",
+          "magnet_br": "磁钢",
+          "other": "首个部件"
+        }
+      }
     },
     "drawer": {
       "title": "已计算结果 · {duty}",

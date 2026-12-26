@@ -70,6 +70,7 @@ import { useRememberedView } from './lib/useRememberedView';
 import { resolveSchemasRoute } from './lib/schemasRoute';
 import { isGearsRoute } from './lib/gearsRoute';
 import { isFlightRoute } from './lib/flightRoute';
+import { strengthRoute } from './modules/structural/route';
 import RefusedNotice from './components/common/RefusedNotice';
 import ContextFollowNotice from './components/common/ContextFollowNotice';
 import NotRecordedNotice from './components/common/NotRecordedNotice';
@@ -100,7 +101,7 @@ const WireStockTable = lazy(watchChunkImport(() => import('./components/material
 const MeshPanel = lazy(watchChunkImport(() => import('./components/mesh/MeshPanel')));
 const SimulationPanel = lazy(watchChunkImport(() => import('./components/simulation/SimulationPanel')));
 const Static3DPanel = lazy(watchChunkImport(() => import('./components/static3d/Static3DPanel')));
-const MechanicalPanel = lazy(watchChunkImport(() => import('./components/mechanical/MechanicalPanel')));
+const MechanicalTab = lazy(watchChunkImport(() => import('./modules/structural/MechanicalTab')));   // the motor's page and "Any part" (owner 2026-12-26)
 const ThermalPanel = lazy(watchChunkImport(() => import('./components/thermal/ThermalPanel')));
 const ControllerPanel = lazy(watchChunkImport(() => import('./components/controller/ControllerPanel')));
 const SystemPanel = lazy(watchChunkImport(() => import('./components/system/SystemPanel')));
@@ -283,6 +284,7 @@ function App() {
     if (route.activeTab) setActiveTab(route.activeTab);
     else if (isGearsRoute(window.location.href)) setActiveTab('gears');   // direct link /gears (owner 2026-11-26)
     else if (isFlightRoute(window.location.href)) setActiveTab('flight'); // direct link /flight (owner 2026-12-01)
+    else if (strengthRoute(window.location.href)) setActiveTab('mechanical' as never);   // a link to one strength run (modules/structural/route)
   }, [setActiveTab]);
   const { user, isAdmin, role, enforced, defaultMotor, canSolve, resolved: authResolved } = useAuth();
   // Interface language (docs/I18N.md): adopt the signed-in user's stored choice.
@@ -655,7 +657,7 @@ function App() {
     // draws its own picture (the deformed rotor cross-section), so it does not
     // take the AppBar's viewer cluster — those controls drive MotorScene.
     { id: 'mechanical', label: 'Mechanical', order: 57, gate: TAB_GATES.mechanical, showViewer: false,
-      render: () => <MechanicalPanel /> },
+      render: () => <MechanicalTab /> },
     // The steady-state temperature map and the coupled EM↔thermal loop.  Split
     // out of the Simulation tab's field viewer on 2026-09-07: a conduction
     // solve has its own mesh, its own boundary conditions and its own minute of

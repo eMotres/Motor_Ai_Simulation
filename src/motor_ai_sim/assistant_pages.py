@@ -122,6 +122,7 @@ PLACES: tuple[Place, ...] = (
     _place("project_schemas", "project", "schemas", "view", "the diagrams of the project: blocks and links between them, zoom, open a part, edit and save a version, save as picture", """
            PUT /api/projects/{project_id}/schemas/{schema_id}
            PATCH /api/projects/{project_id}/schemas/{schema_id}"""),
+    _place("project_strength", "project", "strength", "view", "the strength runs of the project: stress, safety factor and natural frequencies of a part, the report as PDF"),
     _place("cost_share", "project", "cost", "admin", "the cost estimate of the project: fill it in, share it with the customer or take it back", """
            PUT /api/admin/projects/{project_id}/cost-estimate
            POST /api/admin/projects/{project_id}/cost-estimate/snapshot

@@ -19,9 +19,11 @@ import json
 from pathlib import Path
 from typing import Any, Dict, Mapping, Optional
 
-__all__ = ["clean", "from_call", "active", "resolve", "job_machine", "job_machine_named", "run_machine", "EMPTY"]
+__all__ = ["clean", "from_call", "active", "resolve", "job_machine", "job_machine_named", "run_machine", "EMPTY", "NO_MACHINE"]
 
 EMPTY: Dict[str, str] = {}
+#: ``run_job(target=NO_MACHINE)``: a run that is about no catalogued machine at all, whatever the workspace has loaded
+NO_MACHINE: Dict[str, str] = {"die": "", "config": ""}
 
 
 def _s(value: Any) -> str:
@@ -134,6 +136,8 @@ def resolve(explicit: Any = None) -> Dict[str, str]:
 
     A request that names the machine but not the duty keeps the loaded duty only when the loaded machine IS that machine,
     so a run for one variant is never labelled with another variant's duty."""
+    if explicit is NO_MACHINE:
+        return {}
     named = clean(explicit) if explicit else {}
     ctx = active()
     if named:

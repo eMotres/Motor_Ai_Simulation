@@ -414,6 +414,7 @@
   "tabs": {
     "specification": "规格",
     "schemas": "系统图",
+    "strength": "强度",
     "motors": "电机与结果",
     "messages": "消息",
     "documents": "文档",

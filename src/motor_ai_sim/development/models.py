@@ -1325,7 +1325,7 @@ def validation_errors(draft: dict) -> list[dict]:
     return errors
 
 def project_record(project_id: str, body: dict, email: str) -> dict:
-    from motor_ai_sim.development import PROJECT_STATUSES
+    from motor_ai_sim.development import MEMBER_ROLES, PROJECT_STATUSES
     title = str(body.get("title") or "").strip()
     if not title:
         raise ValueError("title required")
@@ -1343,7 +1343,7 @@ def project_record(project_id: str, body: dict, email: str) -> dict:
             raise ValueError("each member must be an object")
         e = str(member.get("email") or "").strip().lower()
         role = member.get("role")
-        if not e or role not in ("customer", "engineer", "owner"):
+        if not e or role not in MEMBER_ROLES:
             raise ValueError("each member needs an email and valid role")
         if e in seen:
             raise ValueError("duplicate project member email")

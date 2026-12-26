@@ -75,7 +75,7 @@ EXPLICIT_REASON = "explicit"
 #: The event log is trimmed to its second half when it grows past this.
 _EVENTS_MAX_BYTES = 20 * 1024 * 1024
 
-EVENTS = ("login", "logout", "renew", "reject", "store_unavailable", "revoke", "sidless")   # idle close = "revoke", reason idle_timeout
+EVENTS = ("login", "logout", "renew", "reject", "store_unavailable", "revoke", "sidless", "server_token")   # idle close = "revoke", reason idle_timeout
 
 
 class StoreUnavailable(RuntimeError):
@@ -153,7 +153,9 @@ def new_sid() -> str:
 
 
 #: How a sign-in can begin; anything else is stored as "" (unknown), never as one of these.
-LOGIN_METHODS = ("password", "google", "region_handoff")
+LOGIN_METHODS = ("password", "google", "region_handoff", "server")
+#: Opened by a command on the server (server_token.py): nobody signed in.
+SERVER = "server"
 
 
 def create(email: str, *, expires: float, login_method: str = "password",

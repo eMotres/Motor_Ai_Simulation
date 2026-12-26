@@ -210,6 +210,8 @@ both-kinds check in `mcp_tools.check_fit` and `passport_v1.fullcard._cooling_htm
 | `src/motor_ai_sim/passport_v1/psimap.py:249` (1) | no | Confirmed: interpolation samples raw solver T_avg_Nm for field torque/flux maps, not marked shaft summaries. |
 | `src/motor_ai_sim/passport_v1/stages.py:146` (6) | no | Confirmed: MTPA bracket/confirmation diagnostics compare raw field torque from passport jobs; no shaft output or efficiency reconstruction. |
 | `src/motor_ai_sim/simulation/static3d/band2d.py:12` (1) | no | Confirmed: T_avg_Nm appears in documentation of raw 2-D versus frozen-current 3-D field-torque comparison only. |
+| `src/motor_ai_sim/structural/analysis.py:86` (1) | no | Confirmed: power per mass of the structural module is the power a person typed for the checked part divided by the mass of that part; no motor summary is read. |
+| `src/motor_ai_sim/structural/report.py:165` (1) | no | Confirmed: power per mass of the structural module is the power a person typed for the checked part divided by the mass of that part; no motor summary is read. |
 | `web/src/components/catalog/MyDesigns.tsx:107` (1) | no | Confirmed: saved design metrics render field T_avg_Nm and ripple only; no shaft power, efficiency or convention ranking. |
 | `web/src/components/simulation/TransientCharts.tsx:92` (8) | no | Confirmed: raw torque curves, field-average diagnostics and harmonic percentages use raw transient data; no shaft output is synthesized. |
 | `web/src/lib/designs.ts:16` (1) | no | Confirmed: saved-design type declares raw T_avg_Nm and ripple; storage forwards complete design documents. |
@@ -218,3 +220,5 @@ both-kinds check in `mcp_tools.check_fit` and `passport_v1.fullcard._cooling_htm
 | `web/src/modules/development/components/specWizard/OperatingChart.tsx:14` (2) | no | Confirmed: chart points show specification torque requirements and durations, not solved motor torque. |
 | `web/src/modules/development/components/specWizard/operatingPoints.ts:157` (3) | no | Confirmed: chart scaling reads requested specification/mission torque coordinates only, independent of solver convention. |
 | `web/src/modules/development/components/specWizard/SpecTable.tsx:71` (1) | no | Confirmed: table renders specification point torque and power requirements, not achieved motor summary values. |
+| `web/src/modules/structural/ResultCards.tsx:101` (1) | no | Confirmed: power per mass of the structural module is the power a person typed for the checked part divided by the mass of that part; no motor summary is read. |
+| `web/src/modules/structural/types.ts:38` (1) | no | Confirmed: power per mass of the structural module is the power a person typed for the checked part divided by the mass of that part; no motor summary is read. |

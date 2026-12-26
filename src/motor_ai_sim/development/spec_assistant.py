@@ -94,7 +94,7 @@ def may_use(user: dict, project: dict) -> bool:
         return False
     if access.is_engineer(user):
         return True
-    return access.membership(str(user.get("email") or ""), project) is not None
+    return access.takes_part(str(user.get("email") or ""), project)
 
 
 # ── the marker ───────────────────────────────────────────────────────────────

@@ -116,7 +116,14 @@ def _migrate_role(rec: dict) -> str:
 #: success; only `store_unavailable` is NOT the client's fault and must never
 #: cost the user their session.
 REASONS = ("ok", "expired", "bad_signature", "malformed", "unknown_user",
-           "disabled", "revoked", "idle_timeout", "store_unavailable")
+           "disabled", "revoked", "idle_timeout", "no_session", "store_unavailable")
+
+#: ``on``: a token that names no session is refused (``no_session``).  Default off: it works until it runs out, as before.
+NEEDS_SESSION_ENV = "MOTRES_TOKEN_NEEDS_SESSION"
+
+
+def token_needs_session() -> bool:
+    return os.environ.get(NEEDS_SESSION_ENV, "").strip().lower() in ("on", "1", "true", "yes")
 
 
 @dataclasses.dataclass
@@ -1655,7 +1662,8 @@ def issue_token(email: str, sid: Optional[str] = None,
                 ttl_s: Optional[int] = None) -> str:
     """Sign a bearer for `email`.  `sid` names the server-side session; it is
     optional only so old call sites (and tests) keep working — a token without
-    one simply cannot be listed or revoked."""
+    one simply cannot be listed or revoked, and is refused where
+    ``MOTRES_TOKEN_NEEDS_SESSION`` is on.  A script takes ``server_token.open_token``."""
     email = _norm(email)
     u = _load_soft().get(email) or {}
     if u.get("kind") == "agent":
@@ -1742,6 +1750,9 @@ def verify_token(token: str, *, renew: bool = False) -> TokenResult:
     if u.get("disabled"):
         return TokenResult("disabled", email=email, sid=sid, exp=exp)
 
+    if not sid and token_needs_session():
+        return TokenResult("no_session", email=email, exp=exp)
+
     # The session registry is consulted only for tokens that CARRY a sid; a
     # legacy token predates the registry and cannot be revoked through it.
     if sid:
@@ -1767,7 +1778,8 @@ def verify_token(token: str, *, renew: bool = False) -> TokenResult:
         S.maybe_sweep_idle()
 
     renewed = None
-    if renew and sid and exp and (exp - time.time()) < RENEW_WINDOW_S:
+    # (a token of a server command keeps the end it was given)
+    if renew and sid and exp and (exp - time.time()) < RENEW_WINDOW_S and rec.get("login_method") != S.SERVER:
         try:
             renewed = issue_token(email, sid=sid)
             from motor_ai_sim import sessions as S

@@ -199,12 +199,11 @@ def _is(email: str, *fields: str):
 
 def _owned_projects(email: str) -> Tuple[List[dict], List[dict]]:
     """(projects whose owner is this account, every other project)."""
-    from motor_ai_sim.development import store as DS
+    from motor_ai_sim.development import members, store as DS
     U = _U()
     mine, other = [], []
     for p in DS.list_projects():
-        owners = [U._norm(str(m.get("email") or "")) for m in (p.get("members") or [])
-                  if isinstance(m, dict) and m.get("role") == "owner"]
+        owners = [U._norm(members.address(m)) for m in members.own(p) if m.get("role") == "owner"]
         (mine if email in owners else other).append(p)
     return mine, other
 
@@ -347,10 +346,11 @@ def _staff_emails() -> set:
 
 def _other_members(p: dict, email: str, staff: set) -> List[str]:
     """Non-staff members of a project other than ``email``: they would keep writing to the EU copy after the move."""
+    from motor_ai_sim.development import members
     U = _U()
     out = []
-    for m in p.get("members") or []:
-        em = U._norm(str((m or {}).get("email") or "")) if isinstance(m, dict) else ""
+    for m in members.own(p):
+        em = U._norm(members.address(m))
         if em and em != email and em not in staff and em not in out:
             out.append(em)
     return out

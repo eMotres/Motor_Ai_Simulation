@@ -172,10 +172,9 @@ def project_export(project: dict, records: list, registry: dict, admins: set, fa
     if not title or len(title) > 200:
         raise Refused("title_length")
     thread, counts = normalise(records, fallback_author)
+    from motor_ai_sim.development import members as project_members
     members, emails = [], []
-    for m in project.get("members", []):
-        if not isinstance(m, dict):
-            continue
+    for m in project_members.effective(project):
         email = _norm(m.get("email"))
         if not EMAIL.fullmatch(email) or m.get("role") not in PROJECT_ROLES or email in emails:
             raise Refused("bad_or_duplicate_member")

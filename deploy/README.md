@@ -166,9 +166,20 @@ An admin token for these calls is minted on the server, never pasted from a
 browser:
 
 ```bash
-bash deploy/bluegreen.sh exec api \
-  python -c "from motor_ai_sim import users as U; print(U.issue_token('<admin email>'))"
+bash deploy/bluegreen.sh exec api python -m motor_ai_sim.server_token '<admin email>'
 ```
+
+It prints the token, and the id of its session on the error output. The token
+holds for 60 minutes (`--minutes`, 24 hours at most). The idle rule of sessions
+holds too: 30 minutes without a writing request or a computation of the account
+end it, and reading alone does not keep it open. It stands in Admin > Sessions, where it can be ended;
+`--end <session id>` ends it from the shell. In a Python script on the server:
+`from motor_ai_sim.server_token import open_token` and `open_token(email)`.
+
+`MOTRES_TOKEN_NEEDS_SESSION=on` refuses every token without a session (reason
+`no_session`), so what `users.issue_token(email)` alone gives stops working. Off
+by default. Before it is switched on, Admin > Sessions must show no more
+`sidless` events with the reason `no_session_id`.
 
 Sign-in itself provisions: `routes/auth_local._start_session` calls
 `workspace.provision(email)`, so the account's `<WORKSPACES_ROOT>/<ws_id>/`

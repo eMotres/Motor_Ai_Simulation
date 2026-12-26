@@ -1,0 +1,48 @@
+// The answers of /api/structural (src/motor_ai_sim/routes/structural.py) and the set-up it takes (structural/setup.py).
+export type Vec = [number, number, number];
+
+export interface Source { kind: 'model3d' | 'document' | 'upload' | 'motor'; id: string; name: string; revision: string; sha256: string; size: number | null; at: string | null; newest?: boolean }
+
+export interface HoleEnd { centre: Vec; normal: Vec; plane: number | null }
+export interface Face {
+  id: number; body: number; type: 'plane' | 'cylinder' | 'cone' | 'sphere' | 'torus' | 'other'; area: number; centre: Vec; box: number[];
+  normal?: Vec; axis?: Vec; point?: Vec; radius?: number; hole?: boolean; ends?: HoleEnd[];
+}
+export interface Body { id: number; name: string; volume: number; area: number; faces: [number, number]; centre: Vec; box: number[] }
+export interface Geometry { bodies: Body[]; faces: Face[]; bodies_in_file: number; box: number[]; diagonal: number; wall: number; size: number; source: Source }
+export type Status = 'queued' | 'running' | 'done' | 'failed' | 'stopped' | 'interrupted' | 'stopping';
+export interface Reading { key: string; status: Status; geometry?: Geometry; error?: string | null; list?: Array<{ id: number; name: string; volume?: number }> | null }
+
+export interface Material { name: string; E: number; nu: number; rho: number; yield_mpa: number | null; alpha: number | null }
+export type SupportKind = 'fixed' | 'bolts' | 'roller' | 'slide';
+export interface Support { kind: SupportKind; name: string; faces: number[]; k?: Vec; free?: Vec; hold?: 'seat' | 'wall' | 'both'; end?: 0 | 1 | 'both'; seat_d?: number }
+export type LoadKind = 'force' | 'torque' | 'pressure' | 'g' | 'temperature';
+export interface Load { kind: LoadKind; name: string; case: string; faces?: number[]; vector?: Vec; mpa?: number; dT?: number; bodies?: number[] }
+export interface Mass { name: string; faces: number[]; kg: number; centre: Vec; inertia: Vec; link: 'rigid' | 'spread' }
+export interface Joint { name: string; a: number; b: number; k: Vec }
+export interface Setup { bodies: Array<{ material: Material | null }>; supports: Support[]; joints: Joint[]; loads: Load[]; masses: Mass[]; modes: number; mesh: { size: number }; power_w: number | null; cases?: string[] }
+
+export interface Resultant { force: Vec; moment: Vec; point: Vec }
+export interface CaseResult {
+  case: string; u: number; u_at: Vec; stress: number | null; nodal: number; peak: number; safety: number | null; safety_body: number | null;
+  bodies: Array<{ body: number; stress: number | null; nodal: number; peak: number; safety: number | null }>;
+  reactions: Array<Resultant & { support: string; holes?: Resultant[] }>; joints: Array<Resultant & { joint: string }>; balance: number;
+}
+export interface Mode { hz: number; share: number[]; error?: number }
+export interface MeshNote { nodes: number; elements: number; size: number; overlap_mm3?: number }
+export interface MeshRow { what: 'hz' | 'u' | 'stress' | 'peak'; coarse: number; fine: number; change: number; mark: boolean; case?: string }
+export interface Result {
+  fine: { cases: CaseResult[]; modes: Mode[]; nodes: number; elements: number; unknowns: number; clear_mm: number; hot_mm3: number };
+  coarse: { cases: CaseResult[]; modes: Mode[]; nodes: number; elements: number; unknowns: number };
+  two_meshes: MeshRow[]; upper_bound: string[]; mass: { kg: number; centre: Vec; inertia_kgm2: number[][]; bodies_kg: number[] };
+  balance: number; power_per_mass: number | null; meshes?: { fine?: MeshNote; coarse?: MeshNote }; seconds?: number;
+}
+export interface Summary { hz: number | null; upper_bound: boolean; safety: number | null; stress: number | null; peak: number | null; u: number | null; kg: number; marks: number }
+export interface RunRow {
+  id: string; name: string; source: Source; geometry: string; created_at: string; finished_at?: string | null; summary: Summary | null; error?: string | null;
+  phase?: 'mesh' | 'solve' | 'report' | null; status: Status; position?: number | null; outdated: boolean; why: 'gone' | 'changed' | 'newer' | null; revision: string | null; current?: Pick<Source, 'kind' | 'id' | 'name' | 'revision'> | null;
+  archived?: boolean; internal?: boolean; author?: string;
+}
+export interface Run extends RunRow { setup: Setup; signatures?: Record<string, unknown>; result?: Result }
+export interface FaceMatch { state: 'same' | 'changed' | 'lost'; face: number | null; moved_mm?: number; area_change?: number }
+export interface Matched { faces: Record<string, FaceMatch>; bodies: Array<number | null> }

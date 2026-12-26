@@ -582,6 +582,9 @@ _GATED_PREFIX: list[tuple[str, str, str]] = [
 _GATED_PATTERN: list[tuple[str, "re.Pattern[str]", str]] = [
     # The Tests tab's "Compute it": writes test duties into the catalog and queues their solve (motor_tests/compute.py)
     ("POST", re.compile(r"^/api/motor-tests/[^/]+/[^/]+/compute$"), "solve:open"),
+    # Strength of any part (Simulations > Mechanical > Any part): reading a STEP and the calculation are jobs of the queue; who may do
+    # it in this project is decided by the route (structural/runs.py)
+    ("POST", re.compile(r"^/api/structural/[^/]+/(?:geometry|runs)$"), "solve:user"),
     # The catalog passport: minutes of FEM (and a Stage A subprocess on a miss) inside the request - admin before and after
     ("POST", re.compile(r"^/api/catalog/[^/]+/passport$"), "solve:admin"),
 ]
@@ -1034,7 +1037,7 @@ def resolve_user_detail(authorization: Optional[str], *, renew: bool = False,
 
     # A token that is definitively OURS and definitively bad — do not waste a
     # Google round trip on it, and say so.
-    if res.reason in ("expired", "revoked", "disabled", "unknown_user", "idle_timeout"):
+    if res.reason in ("expired", "revoked", "disabled", "unknown_user", "idle_timeout", "no_session"):
         if res.reason == "idle_timeout":
             from motor_ai_sim import session_activity as _sa
             _sa.note_auth_reason("idle_timeout")             # the response says so (X-Auth-Reason)

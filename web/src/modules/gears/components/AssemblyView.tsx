@@ -96,7 +96,11 @@ export default function AssemblyView({ assembly, sourceKey, busy }: { assembly: 
                     <TableCell>{r.dims}</TableCell><TableCell>{r.count}</TableCell><TableCell>{r.mass_kg === null ? '' : <Tooltip title={r.mass_estimate ? t('construction.massEstimate') : ''}><span>{r.mass_estimate ? '\u2248 ' : ''}{Math.round(r.mass_kg * 1e4) / 1e4} kg</span></Tooltip>}</TableCell>
                     <TableCell>
                       {r.derived && <Tooltip title={r.derived_fields.join('\n')}><Chip size="small" color="warning" variant="outlined" label={t('construction.derived')} sx={{ height: 18, fontSize: 10.5 }} /></Tooltip>}
-                      {r.flags.map((fl) => <Chip key={fl} size="small" color="warning" variant="outlined" label={t(`construction.flag.${fl}`, { defaultValue: fl })} sx={{ height: 18, fontSize: 10.5, ml: 0.5 }} />)}
+                      {r.flags.map((fl) => (
+                        <Tooltip key={fl} title={t(`construction.flagTip.${fl}`, { defaultValue: '' })}>
+                          <Chip size="small" color="warning" variant="outlined" label={t(`construction.flag.${fl}`, { defaultValue: fl })} data-testid="gears-part-flag" sx={{ height: 18, fontSize: 10.5, ml: 0.5 }} />
+                        </Tooltip>
+                      ))}
                     </TableCell>
                   </TableRow>
                 );

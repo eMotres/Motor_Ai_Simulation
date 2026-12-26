@@ -306,10 +306,11 @@ def _session(sid: str) -> Optional[Dict[str, Any]]:
 
 
 def _live_session(sid: str) -> Optional[Dict[str, Any]]:
-    """The session when it could be used in AeroStator right now.  The check itself is not user activity."""
+    """The session when it could be used in AeroStator right now.  The check itself is not user activity.  A session a command on the
+    server opened is nobody's sign-in and opens no other application."""
     from motor_ai_sim import sessions as S
     rec = _session(sid)
-    if not rec or rec.get("revoked") or float(rec.get("expires") or 0) <= time.time() or S.check_idle(sid, rec):
+    if not rec or rec.get("login_method") == S.SERVER or rec.get("revoked") or float(rec.get("expires") or 0) <= time.time() or S.check_idle(sid, rec):
         return None
     return rec
 

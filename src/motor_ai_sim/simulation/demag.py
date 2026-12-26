@@ -47,6 +47,7 @@ from typing import Any, Dict, List, Optional
 
 import numpy as np
 
+from motor_ai_sim.demag_limit import knee_point
 from motor_ai_sim.simulation.field_ops import MU0
 
 log = logging.getLogger(__name__)
@@ -89,9 +90,13 @@ def _descriptor(tag: int, idx: np.ndarray, mat: Any) -> Optional[Dict[str, Any]]
         mu_rec_c = abs(float(bs[-1] - bs[-2])) / max(abs(float(hs[-1] - hs[-2])), 1e-9) / MU0
     else:
         mu_rec_c = float(mat.mu_r)
+    # The knee the REPORT states and counts its margin from: 2 % of Br lost for good (demag_limit.knee_point).  ``knee``
+    # above is the curve point this rule reads the reversible branch from; it stays what it was and is never shown.
+    shown = knee_point(bh)
     return dict(
         tag=int(tag), idx=np.asarray(idx, int), Mx=mat.Mx, My=mat.My, Mm=Mm,
-        knee=float(knee), mu_r=float(mat.mu_r), hs=hs, bs=bs,
+        knee=float(knee), knee_shown=float(shown[0] if shown else knee),
+        mu_r=float(mat.mu_r), hs=hs, bs=bs,
         Js=bs - MU0 * hs,            # intrinsic curve; the load line lives in (H, J)
         mu_rec_c=mu_rec_c, Br0=Mm * MU0,
     )
@@ -219,16 +224,19 @@ class MagnetDemag:
         return H_op, J_op
 
     def report(self) -> List[Dict[str, Any]]:
-        """Per-magnet summary for the UI panel — only the ones worth flagging."""
+        """Per-magnet summary — only the ones worth flagging.
+
+        ``knee_proximity`` = the worst demagnetising field over the field of the knee; above 1 (``demagnetised``) the worst
+        element lost more than 2 % of its Br for good."""
         out = []
         for d in self.mags:
             hmin = float(self.seen.get(d["tag"], 0.0))
-            prox = hmin / d["knee"] if d["knee"] < 0 else 0.0
+            prox = hmin / d["knee_shown"] if d["knee_shown"] < 0 else 0.0
             if prox > 0.85:
                 out.append({
                     "magnet_index": int(d["tag"]),
                     "H_min_kA_per_m": round(hmin * 1e-3, 1),
-                    "H_knee_kA_per_m": round(d["knee"] * 1e-3, 1),
+                    "H_knee_kA_per_m": round(d["knee_shown"] * 1e-3, 1),
                     "knee_proximity": round(prox, 2),
                     "demagnetised": bool(prox > 1.0),
                     "Br_factor": round(float(np.min(self.br[d["idx"]])), 3),
@@ -269,7 +277,7 @@ class MagnetDemag:
                 "H_worst_per_tri": np.concatenate(
                     [np.full(n_stator_tri, np.nan),
                      np.where(np.isinf(self.H_worst), np.nan, self.H_worst)]).tolist(),
-                "H_knee_per_mag": {str(int(d["tag"])): float(d["knee"])
+                "H_knee_per_mag": {str(int(d["tag"])): float(d["knee_shown"])
                                    for d in self.mags},
             })
         return coef, field, self.report()

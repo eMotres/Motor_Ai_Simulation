@@ -20,6 +20,31 @@ test('only what changed is computed again', () => {
   p.dropFields(); const bare = p.picture({ ...ASK, sections: [Z] });
   assert.ok(bare.pieces.body.val.every((v) => v === Math.fround(NO_VALUE)), 'values of the old rotor angle stay'); assert.equal(bare.range, null);
 });
+test('the mesh switch draws the borders of the solved prisms and not those of the tetrahedra they are cut into', () => {
+  const z0 = { ...Z, pos: 2.5 }, p = make(), off = p.picture({ ...ASK, sections: [z0] }); assert.ok(!off.slots.some((s) => s === 'mesh' || s.startsWith('facemesh')));
+  const a = p.picture({ ...ASK, sections: [z0], mesh: true }); assert.deepEqual(Object.keys(a.pieces).sort(), ['facemesh:z:0', 'mesh'], 'only the lines are new');
+  const level = [...new Set(M.z)].filter((z) => z <= HALF), s = a.pieces.mesh.pos, seen = new Set();
+  for (let i = 0; i < s.length; i += 6) {
+    const up = Math.abs(s[i + 2] - s[i + 5]) > 1e-4, along = Math.hypot(s[i] - s[i + 3], s[i + 1] - s[i + 4]) > 1e-4; assert.ok(up !== along, 'an edge of a prism lies in a level or goes straight up');
+    for (const z of [s[i + 2], s[i + 5]]) assert.ok(level.some((l) => Math.abs(Math.abs(z) - l) < 1e-4));
+    const ends = [s.slice(i, i + 3), s.slice(i + 3, i + 6)].map((v) => [...v].map((x) => x.toFixed(3)).join()).sort().join('|'); seen.add(ends);
+  }
+  assert.ok(seen.size > 500 && s.length / 6 < 3 * seen.size, `${seen.size} different lines, ${s.length / 6} drawn`);
+  // a plane across the shaft cuts every solid column once: what is drawn is the outline of every triangle, and nothing across it
+  const f = a.pieces['facemesh:z:0'].pos, copies = 2; let drawn = 0, sides = 0;
+  for (let i = 0; i < f.length; i += 6) drawn += Math.hypot(f[i] - f[i + 3], f[i + 1] - f[i + 4]);
+  for (let j = 0; j < M.T; j++) { if (M.material[j] === 0) continue; const v = [0, 1, 2].map((k) => M.t2[k * M.T + j]); for (let k = 0; k < 3; k++) { const u = v[k], w = v[(k + 1) % 3]; sides += Math.hypot(M.p2[u] - M.p2[w], M.p2[M.V + u] - M.p2[M.V + w]); } }
+  assert.ok(Math.abs(drawn / (copies * sides) - 1) < 1e-4, `${drawn} instead of ${copies * sides}`);
+  for (let i = 2; i < f.length; i += 3) assert.ok(Math.abs(f[i] - 2.5) < 1e-5);
+});
+test('the losses of the mesh and of the strips are one picture on one scale', () => {
+  const one = (v) => pack({ comps: 1, location: 'cell' }, { data: { data: new Float32Array(M.cells).fill(v), shape: [M.cells] } });
+  const p = new PictureMaker(), ask = { ...ASK, quantity: { field: 'loss', part: 'value', coil: 'coil_p' } }; p.load(M.buffer(), M.buffer());
+  p.field('loss', one(2)); const iron = p.picture(ask); assert.ok(Math.abs(iron.range.min - 2) < 1e-4 && Math.abs(iron.range.max - 2) < 1e-4); assert.ok(iron.pieces.coil.val.every((v) => v === Math.fround(NO_VALUE)));
+  p.field('coil_p', one(50)); const both = p.picture(ask);
+  assert.ok(Math.abs(both.range.min - 2) < 1e-4 && Math.abs(both.range.max - 50) < 1e-3); assert.ok(both.pieces.body.val.every((v) => Math.abs(v - 2) < 1e-4) && both.pieces.coil.val.every((v) => Math.abs(v - 50) < 1e-3));
+  const q = new PictureMaker(); q.load(M.buffer(), M.buffer()); q.field('coil_p', one(50)); assert.ok(Math.abs(q.picture(ask).range.max - 50) < 1e-3, 'copper alone');
+});
 test('an unrolled cylinder is a map and not a ring in the machine; its values are those of the field', () => {
   const a = make().picture({ ...ASK, quantity: { field: 'B', part: 'r' }, sections: [CYL] }), m = a.maps.c;
   assert.deepEqual(a.mapSlots, ['c']); assert.ok(!a.slots.some((s) => s.startsWith('face:c')));

@@ -50,7 +50,9 @@ def main(folder: Path) -> int:
         if spec["inputs"].get("daxis_deg") is None and spec["head"].get("solve_type") != "no_load":
             from . import daxis
             progress("daxis", 0.0)
+            begun = time.time()
             spec["inputs"]["daxis_deg"] = round(daxis.measure(spec.get("override"), spec["inputs"].get("connection"), progress), 4)
+            spec["head"]["daxis_s"] = round(time.time() - begun, 1)
             if cancelled():
                 return 3
         progress("mesh", 0.01)

@@ -23,8 +23,11 @@ MESH, MEAN, COIL, RUN = "mesh.npz", "mean.npz", "coil.npz", "run.json"
 KINDS = ("air", "stator", "rotor", "magnet", "shaft", "sleeve", "coil", "housing", "other")
 #: field name -> components; ``*_corner`` holds one value per corner of every cell (jumps between materials are kept)
 VECTORS = ("B", "H", "J")
-STATE_SCALARS = ("demag_el", "demag_margin", "temp_c")
+#: br_left_pct: per cent of its remanence a magnet cell keeps for good (100 = undamaged), the map "Demag" of the 2-D page
+STATE_SCALARS = ("demag_el", "demag_margin", "br_left_pct", "temp_c")
 MEAN_SCALARS = ("p_iron", "p_magnet", "p_solid")
+#: read only: one map of what every solid cell loses, put together from MEAN_SCALARS; the copper is ``coil_p`` on the strips
+LOSS = "loss"
 COIL_STATE, COIL_MEAN = ("coil_J",), ("coil_p",)
 #: names whose value is a torque: only the energy method may stand behind them (Maxwell stress on this gap field read
 #: 37 % too much under load, config/end_effect_3d.json; the winding functional dW_T/dtheta is not a torque, torque3d.py)
@@ -263,10 +266,14 @@ class Run:
         """Everything that can be drawn at this rotor angle; the loss densities belong to the period and are there at every angle."""
         rows = self.doc.get("states") or []
         got = list(rows[state].get("names") or []) if 0 <= state < len(rows) and rows[state].get("fields") else []
-        return sorted(set(got) | set((self.doc.get("mean") or {}).get("names") or []))
+        mean = set((self.doc.get("mean") or {}).get("names") or [])
+        return sorted(set(got) | mean | ({LOSS} if mean & set(MEAN_SCALARS) else set()))
 
     def field(self, state: int, name: str) -> np.ndarray:
         mean = self.doc.get("mean") or {}
+        if name == LOSS and name in self.fields(state):
+            parts = np.stack([self.field(state, k) for k in MEAN_SCALARS if k in mean["names"]])
+            return np.where(np.isfinite(parts).any(0), np.nansum(parts, 0), np.nan).astype(np.float32)
         file = mean.get("file") if name in (mean.get("names") or []) else (self.doc["states"][state].get("file") if name in self.fields(state) else None)
         if not file:
             raise KeyError(name)

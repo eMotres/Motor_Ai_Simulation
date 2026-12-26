@@ -16,7 +16,7 @@ import { MetricTile, PANEL, LABEL, TileRow } from '../common/ResultTiles';
 import { BR_LOSS_LIMIT_PCT } from '../../lib/emResultTiles';
 import {
   limitKind, mechTiles, partSafetyFactors, plausibleC, pointBlocks, pointMechanical, pointThermal, provenanceLine, retentionVerdict, thermalSource, thermalTiles,
-  worstCaseLabel,
+  frictionMarks, worstCaseLabel,
 } from '../../modules/development/pointsLimited';
 import type { MotorViewDuty } from '../../modules/development/types';
 
@@ -64,12 +64,16 @@ const StoredPointResults: React.FC<{ duty: MotorViewDuty }> = ({ duty }) => {
       </Box>}
 
       {blocks.mechanical && <Box sx={{ ...PANEL, p: 1, minWidth: 260, flex: '1 1 320px' }} data-testid="stored-mechanical">
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
           <Tooltip title={`${mechProv || t('points.noProvenance')}${rs?.filed_under ? ` · ${t('points.mech.filedUnder', { duty: rs.filed_under })}` : ''}`}><Typography sx={LABEL}>{t('points.mech.title')}{solvedAt ? ` · ${t('points.mech.atCase', { case: solvedAt })}` : ''}</Typography></Tooltip>
           {verdict !== 'unknown' && (
             <Tooltip title={rs?.retention?.message ?? t('points.mech.retentionTip')}>
               <Box component="span" sx={{ fontSize: 10, px: 0.75, borderRadius: 1, color: verdict === 'pass' ? '#4ade80' : '#f87171', bgcolor: 'var(--panel-3, var(--panel-2))' }}>{t(`points.mech.retention.${verdict}`)}</Box>
             </Tooltip>)}
+          {frictionMarks(mechanical).map((mark) => (
+            <Tooltip key={mark.id} title={t(`points.mech.friction.${mark.id}Tip`)}>
+              <Box component="span" data-testid={`mech-friction-${mark.id}`} sx={{ fontSize: 10, px: 0.75, borderRadius: 1, color: '#fbbf24', bgcolor: 'var(--panel-3, var(--panel-2))' }}>{t(`points.mech.friction.${mark.id}`, 'n' in mark ? { n: mark.n, total: mark.total } : {})}</Box>
+            </Tooltip>))}
         </Box>
         <Box data-testid="mech-body">
           <TileRow>

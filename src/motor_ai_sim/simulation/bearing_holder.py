@@ -1217,16 +1217,22 @@ def _delta_through_body(delta: Mapping[str, Any], *, t_rotor_c: Optional[float],
 def _level_block(net: Mapping[str, Any], ends: Sequence[Mapping[str, Any]]
                  ) -> Dict[str, Any]:
     """What a path that was ASKED for says of itself: the level, that it is
-    calculated, and one sentence with its watts.  Nothing on a stored machine."""
+    calculated, and one sentence with its watts.  Nothing on a stored machine.
+    Where the holders (or the friction) are hotter than the rotor the heat runs
+    the other way, the low level is not its safe side, and the sentence says so."""
     lvl = next((r.get("level") for r in (net.get("ends") or []) if r.get("level")), None)
     if not lvl:
         return {}
     w = [float(e["shaft_to_bearing_W"]) for e in ends]
     p = sum(float(e["friction_W"]) for e in ends)
     to = str(net.get("holder_to") or "stator")
+    into = sum(w) < 0.0
     return {"level": lvl, "basis": LEVEL_BASIS, "path": (
-        "rotor → shaft → bearings → holders → %s and air: %.2f W leave the rotor "
+        "rotor → shaft → bearings → holders → %s and air: %.2f W %s the rotor "
         "(%s), %.2f W of bearing friction join them; level %s; %s"
-        % ("housing" if to == "heat_path" else "stator core", sum(w),
+        % ("housing" if to == "heat_path" else "stator core", abs(sum(w)),
+           "ENTER" if into else "leave",
            ", ".join("%s %.2f W" % (e["end"], x) for e, x in zip(ends, w)),
-           p, LEVEL_WORDS[lvl], LEVEL_BASIS))}
+           p, LEVEL_WORDS[lvl].replace("the safe side: ", "") if into else LEVEL_WORDS[lvl],
+           LEVEL_BASIS + ("; heat enters the rotor here, so the low level is not the "
+                          "safe side for it: compare with the high one" if into else "")))}

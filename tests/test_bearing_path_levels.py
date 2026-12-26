@@ -255,6 +255,15 @@ def test_the_answer_names_the_path_its_watts_and_that_it_is_not_measured():
     assert bh.path_level({"level": "high"}, "low") == "low"
 
 
+def test_where_the_holders_heat_the_rotor_the_low_level_is_not_called_safe():
+    """A lossless rotor beside a bearing with friction: the watts run inwards."""
+    net = _net([_end(OUTER, "low", p_w=1.0)], holder_to="stator")
+    s = _run(net, q_shaft=0.0)[1]
+    assert s["shaft_to_bearings_W"] < 0.0
+    assert "ENTER the rotor" in s["path"] and "(dry contacts" in s["path"]
+    assert "not the safe side" in s["path"]
+
+
 # ---------------------------------------------------------------------------
 # The route
 # ---------------------------------------------------------------------------

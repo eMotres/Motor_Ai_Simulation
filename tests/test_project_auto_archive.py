@@ -482,20 +482,59 @@ def test_archived_by_a_person_stays_closed_in_the_chat(env, pages):
 
 
 def test_a_room_in_use_holds_its_project(env, pages):
+    """With "Files in the chat" and without: a mixed list is kept whole, only the unknown id is dropped."""
     project(env, chat_linked=True)
-    project(env, "other")
+    project(env, "plain")
+    project(env, "quiet")
+    project(env, "roomless")
     env.day(40)
-    said = {"p1": iso(env.now - datetime.timedelta(days=29)), "other": iso(env.now), "unknown": None}
-    assert report(pages, {"projects": said}).status_code == 200
-    assert set(A.load()["chat"]) == {"p1"}                     # only what is linked to the chat
-    assert run(env) == ["other"]
-    assert run(env, 41) == ["p1"]
+    recent = iso(env.now - datetime.timedelta(days=29))
+    assert report(pages, {"projects": {"p1": recent, "plain": recent, "quiet": None, "unknown": recent}}).status_code == 200
+    assert set(A.load()["chat"]) == {"p1", "plain", "quiet"}
+    assert sorted(run(env)) == ["quiet", "roomless"]
+    assert sorted(run(env, 41)) == ["p1", "plain"]
 
 
-def test_an_old_report_of_the_chat_holds_it(env, pages):
-    project(env, chat_linked=True)
+@pytest.mark.parametrize("files", [True, False])
+def test_an_old_report_of_the_chat_holds_it(env, pages, files):
+    project(env, **({"chat_linked": True} if files else {}))
     report(pages, {"projects": {"p1": None}})
     assert run(env, 40) == []
+
+
+def test_a_room_the_chat_no_longer_reports_is_gone(env, pages):
+    """One old row beside fresh ones holds nothing, whatever its last message was; when all rows are old, the chat is silent: all stay."""
+    for pid in ("p1", "quiet", "used"):
+        project(env, pid)
+    project(env, "files", chat_linked=True)
+    env.day(35)
+    report(pages, {"projects": {"p1": iso(env.now), "files": iso(env.now), "quiet": None, "used": iso(env.now)}})
+    assert run(env, 39) == []                                  # 4 days of silence about everything
+    report(pages, {"projects": {"quiet": None, "used": iso(env.now)}})
+    assert sorted(run(env)) == ["p1", "quiet"]
+
+
+def test_without_a_report_only_open_files_hold_it(env):
+    project(env, chat_linked=True)
+    project(env, "plain")
+    assert run(env, 40) == ["plain"]
+
+
+def test_a_report_of_which_nothing_is_kept_is_in_the_log(env, pages, caplog):
+    project(env)
+    with caplog.at_level("WARNING", logger=A.log.name):
+        report(pages, {"projects": {"p1": None, "elsewhere": None}})
+        report(pages, {"projects": {}})
+        assert not caplog.records
+        assert report(pages, {"projects": {"elsewhere": None, "gone": None}}).json() == {"ok": True}
+    assert [r.getMessage() for r in caplog.records] == ["the chat reported 2 projects and none of them is known here: nothing was kept"]
+
+
+def test_a_report_opens_no_files(env, pages):
+    project(env)
+    report(pages, {"projects": {"p1": iso(env.now)}})
+    assert set(A.load()["chat"]) == {"p1"} and "chat_linked" not in store.get_project("p1")
+    assert chat(env, pages).status_code == 404
 
 
 def test_bad_reports(env, pages):

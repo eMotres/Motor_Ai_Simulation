@@ -1119,7 +1119,9 @@ final verification of its chosen candidates (standard / final-quality evaluation
 - **Labels**: `qualified: false`, `tdm_experimental: true`, and a note. The
   optimizer's final certification (`_standard_quality`) refuses unqualified
   results, so a chosen candidate is always verified with the full pre-pass. Such a
-  result is not a pre-pass a later run may continue either (2026-12-26).
+  result is stored neither as the loaded machine's run (last run, results ledger,
+  the duty's row: a search starts from the loaded machine itself) nor as a pre-pass
+  a later run may continue (2026-12-26).
 - **Who can select it**: only a ContextVar (`_TDM_DEMAG_REQUEST`) that
   `refine_proc` sets around the candidate solve and the solve pool carries into
   its child. The environment (`SB_TDM_DEMAG`) and the routes cannot.
@@ -1229,7 +1231,8 @@ Magnet loss and flux linkage moved with the torque: magnet loss from up to 0.7 %
   convention, not a better truth.
 - **Tests**: `test_tdm_fem.py::test_the_demag_shortcut_is_adaptive_two_windows_and_not_qualified`
   (red until this repair, its limit untouched) and `::test_the_shortcut_goes_on_while_the_damage_creeps`;
-  `test_time_periodic.py` for the first march and the transfer to the pole images.
+  `test_time_periodic.py` for the first march and the transfer to the pole images;
+  `test_run_ledger.py` for what is not stored.
 
 ### 6.4 Tests (server image `motres-api:tdmfix5`, 2026-10-04)
 

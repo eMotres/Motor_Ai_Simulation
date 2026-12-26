@@ -25,10 +25,12 @@ import re
 import urllib.request
 import xml.etree.ElementTree as ET
 import zipfile
+import zlib
 from io import BytesIO
 from pathlib import Path
 from typing import Any, Callable, Optional
 
+from motor_ai_sim.archive_limits import part
 from motor_ai_sim.production import costs_write, models, store
 
 log = logging.getLogger(__name__)
@@ -131,6 +133,17 @@ def _xml(raw: bytes):
         raise InvoiceError("unreadable", "a workbook part is not valid XML") from None
 
 
+_MAX_WORKBOOK_BYTES = 80 * 1024 * 1024
+
+
+def _part(zf: zipfile.ZipFile, name: str) -> bytes:
+    """One part of the workbook, unpacked within the limit whatever its header states."""
+    try:
+        return part(zf, name, _MAX_WORKBOOK_BYTES)
+    except (ValueError, zipfile.BadZipFile, zlib.error, RuntimeError, EOFError):
+        raise InvoiceError("unreadable", "a workbook part cannot be read") from None
+
+
 def xlsx_to_text(data: bytes) -> str:
     """The cell text of the first sheets of a workbook as tab-separated lines (no formulas are evaluated, nothing is executed)."""
     try:
@@ -138,11 +151,11 @@ def xlsx_to_text(data: bytes) -> str:
     except zipfile.BadZipFile:
         raise InvoiceError("unreadable", "not a workbook") from None
     names = set(zf.namelist())
-    if sum(i.file_size for i in zf.infolist()) > 80 * 1024 * 1024:
+    if sum(i.file_size for i in zf.infolist()) > _MAX_WORKBOOK_BYTES:
         raise InvoiceError("too_large", "workbook expands too much")
     shared: list[str] = []
     if "xl/sharedStrings.xml" in names:
-        root = _xml(zf.read("xl/sharedStrings.xml"))
+        root = _xml(_part(zf, "xl/sharedStrings.xml"))
         # ``iterfind`` and not ``iter``: only the ElementPath calls understand the ``{*}`` namespace wildcard (``iter("{*}si")`` matches nothing)
         for si in root.iterfind(".//{*}si"):
             shared.append("".join(t.text or "" for t in si.iterfind(".//{*}t")))
@@ -150,7 +163,7 @@ def xlsx_to_text(data: bytes) -> str:
     lines: list[str] = []
     for sheet in sheets:
         lines.append("## " + Path(sheet).stem)
-        root = _xml(zf.read(sheet))
+        root = _xml(_part(zf, sheet))
         for r_i, row in enumerate(root.iterfind(".//{*}row")):
             if r_i >= 600:
                 break

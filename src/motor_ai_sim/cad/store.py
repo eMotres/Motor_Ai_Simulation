@@ -820,6 +820,8 @@ def _document_xml_chunks(source, max_bytes):
         info = z.getinfo("Document.xml")                                   # KeyError: not a FreeCAD file
         if info.file_size > max_bytes:
             raise FcstdLimitError("Document.xml expands to %d bytes; the limit is %d" % (info.file_size, max_bytes), 413)
+        if info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):     # the others are not unpacked in pieces by every Python
+            raise FcstdLimitError("Document.xml is packed in a way FreeCAD does not use", 422)
         total = 0
         with z.open(info) as fh:
             while True:

@@ -7,7 +7,6 @@ from __future__ import annotations
 import csv
 import io
 import re
-import zipfile
 from pathlib import Path
 from typing import Any, Iterable, Optional
 
@@ -76,11 +75,9 @@ def _from_text(data: bytes) -> Optional[list[str]]:
 def _from_xlsx(data: bytes) -> Optional[list[str]]:
     from openpyxl import load_workbook
 
+    from motor_ai_sim.archive_limits import repacked
     from motor_ai_sim.production.bom_xlsx import MAX_UNZIPPED_BYTES
-    with zipfile.ZipFile(io.BytesIO(data)) as zf:
-        if sum(i.file_size for i in zf.infolist()) > MAX_UNZIPPED_BYTES:
-            return None
-    wb = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+    wb = load_workbook(repacked(data, MAX_UNZIPPED_BYTES), read_only=True, data_only=True)       # (over the limit: ``designators`` answers None)
     try:
         for ws in wb.worksheets:
             rows = []

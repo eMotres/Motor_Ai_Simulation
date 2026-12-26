@@ -101,6 +101,7 @@ from fastapi import APIRouter, Body, Header, Request
 from fastapi.responses import JSONResponse
 
 from motor_ai_sim import support_catalog, support_context
+from motor_ai_sim.client_ip import bucket as _counted
 from motor_ai_sim.support_prompt import (
     CREATE_SPEC_PROTOCOL, DATA_RULES, FULL_UI_ROLES, NO_PRICE_RULE, STAFF_PROMPT, TICKET_PROTOCOL, USER_PROMPT, prompt_for_role,
     web_search_note,
@@ -989,7 +990,7 @@ def _charge_anonymous(ip: str, now: Optional[float] = None) -> Optional[str]:
     nothing.
     """
     now = time.time() if now is None else now
-    key = ip or "?"
+    key = _counted(ip) or "?"
     with _rl_lock:
         hits = [t for t in _ip_hits.get(key, ()) if now - t < _DAY_S]
         recent = sum(1 for t in hits if now - t < ANON_BURST_WINDOW_S)

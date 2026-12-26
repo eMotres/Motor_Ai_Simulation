@@ -345,6 +345,8 @@ def per_day_limit() -> int:
 _Q_LOCK = threading.Lock()
 _minute: Dict[str, Deque[float]] = {}
 _day: Dict[str, Tuple[str, int]] = {}
+#: From this many callers on, those of an earlier minute / day are forgotten.
+_MAX_COUNTED = 5000
 
 
 def _day_key(t: float) -> str:
@@ -367,11 +369,18 @@ def take_quota(cred_id: str, now: Optional[float] = None, *,
     """Count one call.  ``(True, 0)`` when allowed, else ``(False, retry_after_s)``.
 
     ``per_min`` / ``per_day`` override the key limits — the anonymous tier
-    counts per client IP (bucket ``anon:<ip>``) with its own, lower limits."""
+    counts per client IP (``anon:`` + ``client_ip.bucket``) with its own, lower limits."""
     t = _now() if now is None else now
     lim_min = per_minute_limit() if per_min is None else max(1, int(per_min))
     lim_day = per_day_limit() if per_day is None else max(1, int(per_day))
     with _Q_LOCK:
+        if len(_day) > _MAX_COUNTED:
+            today = _day_key(t)
+            for k in [k for k, (day, _n) in _day.items() if day != today]:
+                del _day[k]
+        if len(_minute) > _MAX_COUNTED:
+            for k in [k for k, hits in _minute.items() if not hits or t - hits[-1] >= 60.0]:
+                del _minute[k]
         dq = _minute.setdefault(cred_id, deque())
         while dq and t - dq[0] >= 60.0:
             dq.popleft()

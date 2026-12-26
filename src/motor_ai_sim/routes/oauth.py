@@ -156,7 +156,8 @@ def _server_of(request: Request, form: dict):
 
 
 def _failure_keys(request: Request, form: dict) -> tuple:
-    ip = _ip(request)
+    from motor_ai_sim.client_ip import bucket
+    ip = bucket(_ip(request))
     cid = _o.parse_basic(request.headers.get("authorization"))[0] or form.get("client_id") or ""
     return ip, f"{ip} {cid[:128]}"
 

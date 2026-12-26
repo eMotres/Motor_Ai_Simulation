@@ -427,6 +427,9 @@ Neither is ever in git, in an image layer, or in a compose file.
   parses.
 * Alert on: health failing > 300 s (five consecutive runs), queue depth > 2N for
   10 min, disk > 80 %, a backup timer failure.
+* `systemd/motres-library-notes.{service,timer}` — once a night: are there new
+  notices about the software that runs here (`library_notes.sh`)? One mail to the
+  owner when something new and serious is there, none otherwise.
 
 ---
 

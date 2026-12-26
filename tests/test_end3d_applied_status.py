@@ -188,13 +188,13 @@ def test_readers_of_a_failed_entry_agree_with_its_k_flux_self_scalar():
 def test_the_datasheet_calculator_reads_the_self_rows(tmp_path):
     import json
     from pathlib import Path
-    fx = Path(__file__).resolve().parents[1] / "web/src/lib/__tests__/fixtures/live_l12_reference_cards.json"
+    fx = Path(__file__).resolve().parents[1] / "web/src/lib/__tests__/fixtures/made_up_reference_cards.json"
     if not fx.is_file():
         pytest.skip("web fixture not present in this checkout")
     from openpyxl import Workbook
     from motor_ai_sim.datasheet import _build_calculator
     _fp, e = S.adopt_entry(_sa(two_d=_two_d("FAIL", "failed")))
-    pp = dict(json.loads(fx.read_text(encoding="utf-8"))["cat_ciano14_40_new"]["passport"]["passport"])
+    pp = dict(json.loads(fx.read_text(encoding="utf-8"))["cat_made_up_40"]["passport"]["passport"])
     pp["end3d"] = e
     wb = Workbook()
     _build_calculator(wb, pp=pp, geo={"num_poles": 14}, wind={}, duties=[])

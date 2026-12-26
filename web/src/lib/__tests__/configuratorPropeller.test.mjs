@@ -1,9 +1,9 @@
 // node --test — Configure with a propeller (owner 2026-10-05): the load from the propeller, the
 // cooling from its slipstream, red "> 200" temperatures, thermal zones on the knobs.
 //
-// Real data: the series fixture is the BACKEND's own `/api/propellers/{id}/series` output
+// The series fixture is the BACKEND's own `/api/propellers/{id}/series` output
 // (motor_ai_sim.propeller.series + cooling_models.outer_air, 25 degC, Ø40 housing) and the motor is
-// the REAL L12 passport (live_l12_reference_cards.json).  Nothing here is a mock.
+// a made-up passport (fixtures/made_up_reference_cards.json).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -20,10 +20,10 @@ const t = P ? test : test.skip;
 
 const HERE = join(dirname(fileURLToPath(import.meta.url)));
 const SERIES = JSON.parse(readFileSync(join(HERE, 'fixtures', 'propeller_series_25c_d40.json'), 'utf8'));
-const CARD = JSON.parse(readFileSync(join(HERE, 'fixtures', 'live_l12_reference_cards.json'), 'utf8')).cat_ciano14_40_new.passport;
+const CARD = JSON.parse(readFileSync(join(HERE, 'fixtures', 'made_up_reference_cards.json'), 'utf8')).cat_made_up_40.passport;
 const S12 = SERIES.tmotor_p12x4;
 
-const KNOBS = { N: 7, L_mm: 12, wireH_mm: 0.6, nP: 1, split: 1, I_A: 40, rpm: 5000 };
+const KNOBS = { N: 8, L_mm: 12, wireH_mm: 0.5, nP: 1, split: 1, I_A: 40, rpm: 5000 };
 const torqueAt = (rpm) => (I) => M.scaleMotor(CARD.passport, { ...KNOBS, rpm, I_A: I }, CARD.poles).T_Nm;
 
 t('seriesAt: exact on a node, linear between nodes, null outside the grid', () => {
@@ -55,7 +55,7 @@ t('the propeller torque is increasing, so it can be inverted (and so can its air
   }
 });
 
-t('LOAD: the derived current is the one whose torque IS the propeller torque (real L12 passport + real P12x4)', () => {
+t('LOAD: the derived current is the one whose torque IS the propeller torque (made-up passport + real P12x4)', () => {
   for (const rpm of [3000, 4500, 6000]) {
     const need = P.seriesAt(S12, rpm).torque_Nm;
     const r = P.currentForTorque(need, torqueAt(rpm), 90);
@@ -69,7 +69,7 @@ t('LOAD: the derived current is the one whose torque IS the propeller torque (re
 });
 
 t('LOAD: when the motor cannot make the propeller torque the answer is a loud refusal that says what it gives', () => {
-  const rpm = 20000;                                              // a 12-in prop at 20 krpm needs 1.5 N·m; the Ø40 motor gives 1.17 at 90 A
+  const rpm = 20000;                                              // a 12-in prop at 20 krpm needs 1.5 N·m; the Ø40 motor gives 1.06 at 90 A
   const need = P.seriesAt(S12, rpm).torque_Nm;
   const r = P.currentForTorque(need, torqueAt(rpm), 90);
   assert.equal(r.ok, false); assert.equal(r.kind, 'torque');
@@ -252,7 +252,7 @@ t('thermal zones: green below the limits, red beyond, neutral where not judged',
   assert.deepEqual(xs, [1250, 1750, 2250, 2750]);                          // the centre of each cell
 });
 
-t('ZONES on the real motor: with the real propeller the speed knob goes green -> red as the winding heats', () => {
+t('ZONES on the made-up motor: with the real propeller the speed knob goes green -> red as the winding heats', () => {
   // The motor's own torque cannot follow a 12-in prop to high rpm, and its heat grows with speed:
   // across the range there must be a green start and a red end — the zones are not all one colour.
   const geo = { statorOD_mm: 40, stackLength_mm: 12, numSlots: 12, slotHeight_mm: CARD.fit.slotHeight_mm, slotWidth_mm: CARD.fit.slotWidth_mm,

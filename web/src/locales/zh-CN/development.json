@@ -1,5 +1,5 @@
 {
-  "embed": {"documents": "文件", "model": "3D 模型", "openApp": "在 AeroStator 中打开", "signIn": "登录", "signedOut": "请登录 AeroStator 以查看此项目。", "closed": "您的账户无法查看此项目。", "retry": "重试"},
+  "embed": {"documents": "文件", "model": "3D 模型", "schemas": "系统图", "openApp": "在 AeroStator 中打开", "signIn": "登录", "signedOut": "请登录 AeroStator 以查看此项目。", "closed": "您的账户无法查看此项目。", "retry": "重试"},
   "orgTree": {"count": "{count} 个项目"},
   "openComments": "待解决的评论",
   "openComment": "打开评论",
@@ -325,7 +325,15 @@
     "tip": "{count} 条未读消息",
     "new": "新消息"
   },
-  "diagram": {"open": "打开系统图", "unreadable": "无法读取此系统图：{reason}", "discard": "不保存更改并关闭？", "edit": "编辑", "editTip": "移动模块、在连接点之间画线、修改详细信息", "save": "保存", "addBlock": "添加模块", "newBlock": "新模块", "delete": "删除", "close": "关闭系统图", "closeDetails": "关闭详细信息", "title": "标题", "subtitle": "第二行", "label": "标签", "layer": "图层", "direction": "方向", "oneWay": "单向", "bothWays": "双向", "statusLabel": "状态", "params": "参数，每行一个", "note": "备注", "openPoints": "待定事项", "connections": "连接", "mismatch": "两侧参数不匹配", "specification": "打开技术规格", "status": {"decided": "已确定", "open": "建议", "gap": "未解决"}},
+  "diagram": {"open": "打开系统图", "unreadable": "无法读取此系统图：{reason}", "discard": "不保存更改并关闭？", "edit": "编辑", "editTip": "移动模块、在连接点之间画线、修改详细信息", "save": "保存", "addBlock": "添加模块", "newBlock": "新模块", "delete": "删除", "close": "关闭系统图", "closeDetails": "关闭详细信息", "title": "标题", "subtitle": "第二行", "label": "标签", "layer": "图层", "direction": "方向", "oneWay": "单向", "bothWays": "双向", "statusLabel": "状态", "params": "参数，每行一个", "note": "备注", "openPoints": "待定事项", "connections": "连接", "mismatch": "两侧参数不匹配", "specification": "打开技术规格", "closeGroup": "收起分组", "arrange": "自动排列", "arrangeTip": "按连接关系重新排列所有模块", "undo": "撤销", "cancel": "取消", "picture": "保存为图片", "pictureFailed": "无法生成图片", "addPart": "项目部件", "addBox": "普通模块", "kind": "类型", "startsClosed": "打开页面时收起", "status": {"decided": "已确定", "open": "建议", "gap": "未解决"}},
+  "schemas": {
+    "main": "整个系统", "unnamed": "系统图", "automatic": "自动生成，未经检查", "automaticTip": "模块和连接来自技术规格。有人保存后，系统图会显示保存人和版本号。", "version": "版本 {number}", "saveTitle": "保存系统图", "note": "更改内容", "name": "名称", "add": "新建系统图", "addCopy": "以此图新建", "addEmpty": "新建空白系统图", "addFrom": "从 {name} 新建系统图", "takeOver": "使用已上传的系统图", "takeOverTip": "将文档中的 {name} 作为已保存版本", "more": "系统图", "showFirst": "优先显示此图", "rename": "重命名", "archive": "移至归档", "restore": "从归档中恢复：{name}", "putBack": "恢复此版本", "showPresent": "显示当前版本", "conflict": "您编辑期间，{by}保存了版本 {number}。您的更改尚未保存。", "takeTheirs": "打开版本 {number}", "takeTheirsAsk": "打开已保存的版本并放弃您的更改？", "saveApart": "将我的图另存为新系统图",
+    "kind": {"battery": "电池", "charger": "充电器", "generator": "发电机", "distribution": "配电", "controller": "电机控制器", "control": "控制单元", "motor": "电机", "gearbox": "减速器", "propeller": "螺旋桨", "sensor": "传感器", "cooling": "冷却", "chassis": "底盘", "supply": "电源", "load": "负载", "switch": "开关", "other": "其他"},
+    "link": {"dc": "直流电源", "phases": "电机相线", "shaft": "轴", "signal": "CAN 和信号", "sensor": "传感器", "cooling": "冷却", "fixing": "固定"},
+    "fact": {"voltage": "电压", "voltage_empty": "电池放空时电压", "voltage_full": "电池充满时电压", "cells": "串联电芯数", "energy": "能量", "current": "持续电流", "current_peak": "峰值电流", "torque": "持续转矩", "torque_peak": "峰值转矩", "torque_out": "持续输出转矩", "torque_out_peak": "峰值输出转矩", "torque_in": "输入转矩", "speed": "转速", "speed_out": "输出转速", "speed_in": "最高输入转速", "power": "功率", "ratio": "传动比", "bus": "总线", "mass": "质量", "payload": "有效载荷", "speed_travel": "行驶速度", "range": "续航里程", "size": "尺寸", "thrust": "推力", "diameter": "直径", "model": "型号", "count": "数量", "medium": "介质", "cooling_type": "冷却方式", "coolant": "冷却液", "inlet": "入口温度", "flow": "流量", "load_type": "负载", "shaft": "轴"},
+    "medium": {"air": "空气", "liquid": "液体", "submerged": "水下"},
+    "issue": {"voltage_high": "{a}最高输出 {x} V，{b}最高允许 {y} V", "voltage_low": "{a}最低降至 {x} V，{b}至少需要 {y} V", "phase_current": "{a}持续输出 {x} A，{b}需要 {y} A", "phase_current_peak": "{a}峰值输出 {x} A，{b}需要 {y} A", "speed_low": "{a}最高 {x} rpm，{b}需要 {y} rpm", "torque_in": "{a}输出 {x} N·m，{b}输入端最高允许 {y} N·m", "speed_in": "{a}最高 {x} rpm，{b}输入端最高允许 {y} rpm", "torque_out": "{a}经减速后输出 {x} N·m，{b}输出端额定 {y} N·m", "torque_out_peak": "{a}经减速后峰值输出 {x} N·m，{b}输出端峰值额定 {y} N·m", "power_low": "{a}输出 {x} kW，{b}需要 {y} kW"}
+  },
   "documents": {
     "loading": "正在加载文件…",
     "upload": "上传",
@@ -404,6 +412,7 @@
   },
   "tabs": {
     "specification": "规格",
+    "schemas": "系统图",
     "motors": "电机与结果",
     "messages": "消息",
     "documents": "文档",

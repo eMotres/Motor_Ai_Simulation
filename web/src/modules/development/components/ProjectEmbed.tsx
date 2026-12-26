@@ -1,4 +1,4 @@
-// The project page inside a frame of the chat (/embed/project/<id>, owner 2026-12-23): the documents and the 3-D model, to look at and
+// The project page inside a frame of the chat (/embed/project/<id>, owner 2026-12-23): the documents, the 3-D model and the diagrams, to look at and
 // to download.  No menu, no uploads, no approvals, no orders: whoever wants more opens the project itself in a new tab.
 //
 // The session of the browser is used (the chat is the same site).  A signed-out visitor gets a link to the sign-in in a NEW tab,
@@ -28,9 +28,10 @@ import { formatBytes } from '../documentsModel';
 import type { ProjectDocument, ProjectDocumentList, ProjectMotor, ProjectSummary } from '../types';
 
 const ProjectModel3D = lazy(watchChunkImport(() => import('../../../components/model3d/ProjectModel3D')));
+const ProjectSchemas = lazy(watchChunkImport(() => import('./ProjectSchemas')));
 
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
-type View = 'documents' | 'model3d';
+type View = 'documents' | 'model3d' | 'schemas';
 
 const centre = (children: React.ReactNode) => <Box sx={{ minHeight: '60vh', display: 'grid', placeItems: 'center', textAlign: 'center' }}><Box>{children}</Box></Box>;
 
@@ -136,7 +137,7 @@ const EmbedProject: React.FC<{ projectId: string }> = ({ projectId }) => {
   const [list, setList] = useState<ProjectDocumentList | null>(null);
   const [motors, setMotors] = useState<ProjectMotor[] | null>(null);
   const [failed, setFailed] = useState<{ closed: boolean; text: string } | null>(null);
-  const [view, setView] = useRememberedView<View>(`embed.project.view.${projectId}`, 'documents', oneOf(['documents', 'model3d'] as const));
+  const [view, setView] = useRememberedView<View>(`embed.project.view.${projectId}`, 'documents', oneOf(['documents', 'model3d', 'schemas'] as const));
   const email = user?.email ?? null;
   const open = !!user || (resolved && !enforced);   // a backend without sign-in (the local dev server) shows the page at once
 
@@ -197,12 +198,14 @@ const EmbedProject: React.FC<{ projectId: string }> = ({ projectId }) => {
     <Tabs value={view} onChange={(_e, v: View) => setView(v)} sx={{ minHeight: 36, mb: 1.5, '& .MuiTab-root': { minHeight: 36, textTransform: 'none' } }}>
       <Tab value="documents" label={t('embed.documents')} />
       <Tab value="model3d" label={t('embed.model')} />
+      <Tab value="schemas" label={t('embed.schemas')} />
     </Tabs>
     {failed && <Alert severity="error" onClose={() => setFailed(null)} sx={{ mb: 1 }}>{failed.text}</Alert>}
     {view === 'documents' && <EmbedDocuments projectId={projectId} list={list} />}
     {view === 'model3d' && (motors
       ? <Suspense fallback={<CircularProgress size={18} />}><ProjectModel3D viewOnly projectId={projectId} motors={variants} language={i18n.language} /></Suspense>
       : !failed && <CircularProgress size={18} />)}
+    {view === 'schemas' && <Suspense fallback={<CircularProgress size={18} />}><ProjectSchemas viewOnly projectId={projectId} projectTitle={project.title} language={i18n.language} t={t} /></Suspense>}
   </>;
 
   return <EmbedFrame>{body}</EmbedFrame>;

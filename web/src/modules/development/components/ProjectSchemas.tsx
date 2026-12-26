@@ -24,7 +24,7 @@ type Conflict = { revision: number; by: string; mine: ProjectDiagram };
 /** one small dialog for every text the page asks for */
 type Ask = { kind: 'note'; diagram: ProjectDiagram; done: (answer: unknown) => void } | { kind: 'new'; from: string; diagram?: ProjectDiagram } | { kind: 'rename' };
 
-const ProjectSchemas: FC<{ projectId: string; projectTitle: string; language: string; viewOnly?: boolean; t: (key: string, opts?: Record<string, unknown>) => string }> = ({ projectId, projectTitle, language, viewOnly, t }) => {
+const ProjectSchemas: FC<{ projectId: string; projectTitle: string; language: string; viewOnly?: boolean; /** the diagram a link named (…/schemas?item=<id>), once */ takeLinkItem?: () => string; t: (key: string, opts?: Record<string, unknown>) => string }> = ({ projectId, projectTitle, language, viewOnly, takeLinkItem, t }) => {
   const [list, setList] = useState<SchemaList | null>(null);
   const [error, setError] = useState('');
   const [wanted, setWanted] = useRememberedView<string>(`project.schemas.${projectId}`, '', (raw) => text(raw) ?? null);
@@ -32,6 +32,7 @@ const ProjectSchemas: FC<{ projectId: string; projectTitle: string; language: st
   const [shown, setShown] = useState<SchemaAnswer | null>(null);   // the present version of the diagram on the screen
   const [oldHead, setOldHead] = useState<SchemaVersion | null>(null);
   const [readAgain, setReadAgain] = useState(0);
+  const [fresh, setFresh] = useState(0);                    // counts the times the drawing on the screen was given up
   const [state, setState] = useState({ editing: false, dirty: false });
   const [parts, setParts] = useState<DiagramPart[]>([]);
   const [menu, setMenu] = useState<{ kind: 'versions' | 'more'; at: HTMLElement } | null>(null);
@@ -49,9 +50,14 @@ const ProjectSchemas: FC<{ projectId: string; projectTitle: string; language: st
   const open = (schema: string, version: number | null = null) => { setWanted(schema); setOld(version); setConflict(null); setMenu(null); };
   useEffect(() => {
     let live = true;
-    schemasApi.list(projectId).then((l) => { if (live) setList(l); }).catch((e: unknown) => { if (live) setError(msg(e)); });
+    schemasApi.list(projectId).then((l) => {
+      if (!live) return;
+      const linked = takeLinkItem?.();
+      if (linked && l.schemas.some((s) => s.id === linked)) setWanted(linked);
+      setList(l);
+    }).catch((e: unknown) => { if (live) setError(msg(e)); });
     return () => { live = false; };
-  }, [projectId]);
+  }, [projectId]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   // what somebody else, or an agent, saved appears by itself; never under the hands of a person who is drawing
   const now = useRef({ id, revision: 0, busy: false });
@@ -148,14 +154,14 @@ const ProjectSchemas: FC<{ projectId: string; projectTitle: string; language: st
     {error && !ask && <Alert severity="error" onClose={() => setError('')}>{error}</Alert>}
     {conflict && <Alert severity="warning" data-testid="schemas-conflict" action={<>
       <Button color="inherit" size="small" onClick={() => { setValue(''); setAsk({ kind: 'new', from: 'mine', diagram: conflict.mine }); }}>{t('schemas.saveApart')}</Button>
-      <Button color="inherit" size="small" onClick={() => { if (window.confirm(t('schemas.takeTheirsAsk'))) { setConflict(null); setState({ editing: false, dirty: false }); setReadAgain((n) => n + 1); setShown(null); } }}>{t('schemas.takeTheirs', { number: conflict.revision })}</Button></>}>
+      <Button color="inherit" size="small" onClick={() => { if (window.confirm(t('schemas.takeTheirsAsk'))) { setConflict(null); setState({ editing: false, dirty: false }); setFresh((n) => n + 1); } }}>{t('schemas.takeTheirs', { number: conflict.revision })}</Button></>}>
       {t('schemas.conflict', { number: conflict.revision, by: conflict.by })}</Alert>}
     {old !== null && <Alert severity="info" data-testid="schemas-old" action={<>
       {canEdit && <Button color="inherit" size="small" disabled={busy} onClick={() => void putBack()}>{t('schemas.putBack')}</Button>}
       <Button color="inherit" size="small" onClick={() => setOld(null)}>{t('schemas.showPresent')}</Button></>}>
       {[t('schemas.version', { number: old }), oldHead?.revision === old ? when(oldHead) : '', oldHead?.revision === old ? oldHead.by : '', oldHead?.revision === old ? oldHead.note : ''].filter(Boolean).join(', ')}</Alert>}
     {!id ? <Box sx={{ p: 2 }}>{canEdit && <Button size="small" onClick={(e) => setMenu({ kind: 'more', at: e.currentTarget })}>{t('schemas.more')}</Button>}</Box> : <Box sx={{ flex: 1, minHeight: 0 }}>
-      <ProjectDiagramView key={`${id}:${old ?? ''}:${conflict ? 'c' : ''}`.replace(/:c$/, ':')} name={`${projectTitle}: ${title(row!)}`} canEdit={canEdit && old === null} load={load} reloadKey={readAgain} save={save} onState={setState}
+      <ProjectDiagramView key={`${id}:${old ?? ''}:${fresh}`} name={`${projectTitle}: ${title(row!)}`} canEdit={canEdit && old === null} load={load} reloadKey={readAgain} save={save} onState={setState}
         self={projectId} parts={id === MAIN ? undefined : parts} stamp={stamp} t={t}
         left={<Box sx={{ display: 'flex', alignItems: 'center', gap: 1, minWidth: 0 }}>
           {list.schemas.length > 1 ? <Select size="small" value={id} disabled={state.editing} onChange={(e) => open(e.target.value)} inputProps={{ 'aria-label': t('tabs.schemas') }} data-testid="schemas-choose" sx={{ maxWidth: 260, fontWeight: 700, fontSize: 14, '& .MuiSelect-select': { py: 0.5 } }}>

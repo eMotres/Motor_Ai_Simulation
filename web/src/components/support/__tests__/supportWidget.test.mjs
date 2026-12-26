@@ -73,6 +73,7 @@ test('assistant answers are rendered as sanitised markdown, user text as plain t
     assert.ok(!/dangerouslySetInnerHTML|innerHTML|insertAdjacentHTML|document\.write/.test(code(src)), `${name}: raw HTML sink`);
   }
   assert.match(md, /rel="noopener noreferrer"/);
+  assert.match(md, /const place = linkPlace\(n\.href, inlineText\(n\.c\)\)/);
   assert.match(md, /from '\.\.\/\.\.\/lib\/supportMarkdown'/);
 });
 

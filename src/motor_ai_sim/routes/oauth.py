@@ -119,6 +119,10 @@ def authorize(request: Request):
     try:
         rid = _o.start_authorization(q)
     except _o.AuthorizeRedirectError as e:
+        # RFC 9700, 4.11.2: a browser is sent on by itself only to the address of a program a person has let in; for a new one the
+        # answer stays here
+        if not _o.approved_before(q.get("client_id") or ""):
+            return _err(_o.OAuthError(e.error, e.description))
         return RedirectResponse(e.location(), status_code=302)
     except _o.OAuthError as e:
         # bad client / redirect URI: never redirect to an unverified URI
@@ -156,7 +160,8 @@ def _server_of(request: Request, form: dict):
 
 
 def _failure_keys(request: Request, form: dict) -> tuple:
-    ip = _ip(request)
+    from motor_ai_sim.client_ip import bucket
+    ip = bucket(_ip(request))
     cid = _o.parse_basic(request.headers.get("authorization"))[0] or form.get("client_id") or ""
     return ip, f"{ip} {cid[:128]}"
 

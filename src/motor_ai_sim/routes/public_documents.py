@@ -10,6 +10,7 @@ from typing import Dict, List, Tuple
 
 from fastapi import APIRouter, HTTPException, Request, Response
 
+from motor_ai_sim.client_ip import bucket as _counted
 from motor_ai_sim.production import public_documents as PD
 from motor_ai_sim.routes.support import client_ip
 
@@ -30,7 +31,7 @@ def reset_limits() -> None:
 
 
 def _charge(what: str, request: Request) -> None:
-    now, key = time.time(), (what, client_ip(request) or "?")
+    now, key = time.time(), (what, _counted(client_ip(request)) or "?")
     with _lock:
         hits = [t for t in _hits.get(key, ()) if now - t < WINDOW_S]
         over = len(hits) >= MAX_HITS[what]

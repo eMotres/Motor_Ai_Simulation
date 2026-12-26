@@ -22,6 +22,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import Response
 
 from motor_ai_sim.production import access, costs_write, models, offers, order_bom, scope, store
+from motor_ai_sim.waiting import in_waiting_thread
 
 router = APIRouter(prefix="/api/production", tags=["production"])
 
@@ -221,7 +222,6 @@ def _do_submit(die: str, config: str, user: dict, production: dict, order: dict)
 async def import_my_quotation(request: Request, die: str, config: str, order_id: str):
     """One PDF, picture or xlsx for this order of his company: stored as a quotation file, read by the site agent into a proposal per order
     line.  Nothing is saved into his prices or the order here."""
-    from fastapi.concurrency import run_in_threadpool
     from motor_ai_sim.production import quote_import as QI
     from motor_ai_sim.production.routes import _check_upload_length, _store_upload
     user, production, _sc = _supplier(request, die, config)
@@ -240,7 +240,7 @@ async def import_my_quotation(request: Request, die: str, config: str, order_id:
     path = store.read_uploaded_file(die, config, file_id)
     data = path.read_bytes() if path is not None else b""
     try:
-        rec = await run_in_threadpool(QI.read, die, config, order, _email(user), file_id, str(uploaded.filename or "quotation"), data)
+        rec = await in_waiting_thread(QI.read, die, config, order, _email(user), file_id, str(uploaded.filename or "quotation"), data)
     except QI.ImportError_ as exc:
         raise HTTPException(status_code=exc.status, detail={"code": exc.code, "message": str(exc)})
     store.append_audit(die, config, models.audit_entry(_email(user), "upload", "quotation_import", rec["id"],
@@ -323,7 +323,6 @@ def _may_upload_ours(user: dict, production: dict) -> bool:
 async def upload_supplier_quotation(request: Request, die: str, config: str, order_id: str):
     """Our side uploads a supplier's quotation file (one he mailed) on a placed order: the same reader and caps as his own upload; the
     proposal is stored against the order, marked as uploaded by us.  Nothing goes into a price here."""
-    from fastapi.concurrency import run_in_threadpool
     from motor_ai_sim.production import order as O, quote_import as QI
     from motor_ai_sim.production.routes import _check_upload_length, _store_upload
     user, production = access.require_member_with_full_view(request, die, config)
@@ -345,7 +344,7 @@ async def upload_supplier_quotation(request: Request, die: str, config: str, ord
     QI.register_file(die, config, file_id)
     path = store.read_uploaded_file(die, config, file_id)
     try:
-        rec = await run_in_threadpool(QI.read, die, config, order, "", file_id, str(uploaded.filename or "quotation"),
+        rec = await in_waiting_thread(QI.read, die, config, order, "", file_id, str(uploaded.filename or "quotation"),
                                       path.read_bytes() if path is not None else b"", None, None, _email(user))
     except QI.ImportError_ as exc:
         raise HTTPException(status_code=exc.status, detail={"code": exc.code, "message": str(exc)})

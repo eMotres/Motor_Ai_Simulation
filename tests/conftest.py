@@ -19,6 +19,7 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import sys
 import tempfile
 from pathlib import Path
 
@@ -243,15 +244,26 @@ def _restore_the_sandbox_machine_after_each_module():
 
     Restoring the FILE is not restoring the MACHINE: the geometry service keeps
     the last PUT in memory, so the caches are dropped and the machine re-read.
+    That holds for a module that put its file back itself as well (2026-12-26:
+    tests/test_winding_connection_slots.py left a 48-slot machine in memory and
+    the stator modes of the next module were solved on it).
     """
     from motor_ai_sim.config import DEFAULT_CONFIG_PATH as _cfg_path
+
+    def _in_memory():                                       # never imports the service: some modules count imports
+        gs = sys.modules.get("motor_ai_sim.services.geometry_service")
+        return gs._geom_get() if gs is not None else None
+
+    machine = _in_memory()
     backup = _cfg_path.read_bytes() if _cfg_path.exists() else None
     lazy_before = _lazy_resolver_modules()
     yield
     _drop_stale_lazy_overrides(lazy_before)
     try:
-        if backup is not None and _cfg_path.exists() and _cfg_path.read_bytes() != backup:
+        written = backup is not None and _cfg_path.exists() and _cfg_path.read_bytes() != backup
+        if written:
             _cfg_path.write_bytes(backup)
+        if written or _in_memory() is not machine:
             from motor_ai_sim.config import clear_config_cache
             clear_config_cache()
             from motor_ai_sim.services import geometry_service as _gs

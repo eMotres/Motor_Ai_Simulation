@@ -76,6 +76,16 @@ def test_a_declared_length_over_the_limit_is_refused_before_it_is_parsed(env):
     assert env["client"].post(URL, headers=headers, content=b"x").status_code == 413
 
 
+def test_a_parts_list_has_its_own_limit(env):
+    from motor_ai_sim.production import bom_xlsx
+    url = "/api/production/%s/%s/bom/import" % (DIE, CONFIG)
+    headers = {**env["admin"], "Content-Length": str(bom_xlsx.MAX_FILE_BYTES + 3 * 1024 * 1024)}
+    assert env["client"].post(url, headers=headers, content=b"x").status_code == 413
+    # just over the limit (inside what is left for the multipart wrapping): read to the limit, answered in the preview
+    r = env["client"].post(url, headers=env["admin"], files={"file": ("bom.xlsx", b"x" * (bom_xlsx.MAX_FILE_BYTES + 1024))})
+    assert r.status_code == 200 and "file_too_large" in r.text, r.text
+
+
 def test_the_quota_stops_a_member_and_a_refusal_keeps_the_stored_files(env, monkeypatch):
     monkeypatch.setattr(R, "UPLOAD_MEMBER_PRODUCTION_MAX_BYTES", 30)
     assert _send(env, "oem_nda", "a.pdf", b"x" * 20).status_code == 200

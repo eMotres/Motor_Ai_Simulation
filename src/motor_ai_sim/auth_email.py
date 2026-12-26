@@ -30,6 +30,8 @@ import time
 import urllib.parse
 from email.message import EmailMessage
 
+from motor_ai_sim.client_ip import bucket as _counted
+
 log = logging.getLogger(__name__)
 
 SMTP_TIMEOUT_S = 10.0
@@ -281,6 +283,7 @@ class Limiter:
         self._lock = threading.Lock()
 
     def _key(self, key: str) -> str:
+        key = _counted(key)                     # an address: the one its connection is counted by; an account: itself
         return hashlib.sha256(key.encode("utf-8")).hexdigest()[:32] if self._store else key
 
     def _trim(self, hits: dict) -> None:

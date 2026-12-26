@@ -965,8 +965,9 @@ class McpGate:
 
     async def _anonymous(self, scope, receive, send, body: bytes, parsed, msgs) -> None:
         """No Authorization header: the public tier, fail closed."""
+        from motor_ai_sim.client_ip import bucket
         ip = _client_ip(scope)
-        ok, retry = _keys.take_quota("anon:" + ip, per_min=_keys.anon_per_minute_limit(),
+        ok, retry = _keys.take_quota("anon:" + bucket(ip), per_min=_keys.anon_per_minute_limit(),
                                      per_day=_keys.anon_per_day_limit())
         method = scope.get("method")
         if ok and method != "POST":

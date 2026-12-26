@@ -17,6 +17,7 @@ from typing import Dict, List
 from fastapi import APIRouter, HTTPException, Request, Response
 
 from motor_ai_sim import public_motors as PM
+from motor_ai_sim.client_ip import bucket as _counted
 from motor_ai_sim.routes.support import client_ip
 
 log = logging.getLogger(__name__)
@@ -51,7 +52,7 @@ def reset_limits() -> None:
 def _charge(ip: str, now: float | None = None) -> bool:
     """Record one request; False when this address is over its window."""
     now = time.time() if now is None else now
-    key = ip or "?"
+    key = _counted(ip) or "?"
     with _lock:
         hits = [t for t in _hits.get(key, ()) if now - t < BURST_WINDOW_S]
         if len(hits) >= _cap():

@@ -36,6 +36,8 @@ PLAUSIBLE_ROLE_WORDS = (
 # -- network ---------------------------------------------------------------------------------------------------------
 USER_AGENT = "AeroStatorVerification/1.0 (+https://aerostator.com; respects robots.txt; contact support@aerostator.com)"
 HTTP_TIMEOUT_S = 6.0
+#: One page from the first byte to the last, redirects included.
+FETCH_TOTAL_S = 20.0
 FETCH_MAX_BYTES = 400_000
 FETCH_MAX_REDIRECTS = 3
 #: pages of the official website searched for the company name and the applicant's name (homepage first); the budget counts requests, answered or not

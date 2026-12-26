@@ -12,6 +12,7 @@ from motor_ai_sim import assistant_mine as AM
 from motor_ai_sim.production import assistant_orders as AO, order as O, order_routes as OR
 from motor_ai_sim.production.access import require_signed_in
 from motor_ai_sim.production.confirm_routes import _not_agent
+from motor_ai_sim.waiting import in_waiting_thread
 
 router = APIRouter(prefix="/api/assistant", tags=["assistant"])
 
@@ -23,7 +24,7 @@ async def prepare(request: Request):
     body = await request.json()
     if not isinstance(body, dict):
         raise HTTPException(status_code=422, detail="JSON object body required")
-    return {"operation": await run_in_threadpool(AO.answer, request, None, body.get("name"), body.get("input"), str(body.get("sid") or ""))}
+    return {"operation": await in_waiting_thread(AO.answer, request, None, body.get("name"), body.get("input"), str(body.get("sid") or ""))}
 
 
 @router.post("/cards/{card_id}/confirm")

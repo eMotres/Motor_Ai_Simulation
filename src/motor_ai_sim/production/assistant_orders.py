@@ -140,6 +140,7 @@ def _answer(request: Any, place: Any, name: Any, given: Any, sid: str, project: 
         if does is None and (op is None or op.name not in PROJECT + PERSONAL):
             raise Refused("unknown_operation")
         user, production = _member(request, place)
+        assistant_words.whose(user)
         if op.name in PERSONAL:
             from motor_ai_sim import assistant_mine
             return {"name": op.name, **assistant_mine.answer(request, user, op.name, given, sid, production, project)}

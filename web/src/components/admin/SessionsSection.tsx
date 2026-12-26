@@ -4,7 +4,7 @@
 // This is the instrument the daily-sign-out investigation lacked. The session
 // table answers "which browser is that, and when did it last talk to us"; the
 // event table answers "was the token REJECTED, and for what reason" — expired,
-// revoked, bad_signature, unknown_user, disabled, or store_unavailable (our own
+// revoked, bad_signature, unknown_user, disabled, no_session, or store_unavailable (our own
 // file lock, which is explicitly not a logout).
 import React, { useCallback, useEffect, useState } from 'react';
 import {
@@ -31,11 +31,11 @@ interface AuthEvent {
  *  amber = our own store hiccuped (not the user's fault). */
 const EVENT_COLOR: Record<string, string> = {
   login: '#4ade80', logout: 'var(--text-3)', renew: '#60a5fa',
-  reject: '#f87171', store_unavailable: '#fbbf24', revoke: '#a78bfa',
+  reject: '#f87171', store_unavailable: '#fbbf24', revoke: '#a78bfa', server_token: '#60a5fa',
 };
 const REASON_COLOR: Record<string, string> = {
   expired: '#fbbf24', revoked: '#a78bfa', bad_signature: '#f87171',
-  malformed: '#f87171', unknown_user: '#f87171', disabled: '#f87171',
+  malformed: '#f87171', unknown_user: '#f87171', disabled: '#f87171', no_session: '#f87171',
   store_unavailable: '#fbbf24', ok: '#4ade80',
 };
 

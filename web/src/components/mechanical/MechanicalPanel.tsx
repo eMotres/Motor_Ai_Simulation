@@ -533,14 +533,16 @@ const MechanicalPanel: React.FC = () => {
         const i = c.interfaces?.[pair];
         if (!i) return <Cell value="—" tooltip="these two parts do not touch in this cross-section" />;
         const open = i.open_fraction * 100;
+        // solved without friction: the joint's µ is the asked one, not the one of this answer
+        const loose = !!c.contact?.friction_note;
         // The tangential half is only meaningful once something is pushing
         // sideways, but it is always TRUE, so it is always in the tooltip.
         const tang = i.slip_fraction === undefined ? '' :
-          ` Tangentially: ${((i.stick_fraction ?? 0) * 100).toFixed(0)} % stuck, ${((i.slip_fraction ?? 0) * 100).toFixed(0)} % sliding, largest tangential motion ${fmt(i.slip_max_um, 2)} µm. It carried ${fmt(i.torque_transmitted_nm, 1)} N·m; Coulomb would let it pass at most ${fmt(i.friction_capacity_nm, 0)} N·m (µ·∫p·r·dA). An OPEN facet and a SLIDING one both transmit nothing the joint was asked for — only the stuck share does.`;
+          ` Tangentially: ${((i.stick_fraction ?? 0) * 100).toFixed(0)} % stuck, ${((i.slip_fraction ?? 0) * 100).toFixed(0)} % sliding, largest tangential motion ${fmt(i.slip_max_um, 2)} µm.${loose ? '' : ` It carried ${fmt(i.torque_transmitted_nm, 1)} N·m; Coulomb would let it pass at most ${fmt(i.friction_capacity_nm, 0)} N·m (µ·∫p·r·dA).`} An OPEN facet and a SLIDING one both transmit nothing the joint was asked for — only the stuck share does.`;
         return <Cell value={`${open.toFixed(0)} %`}
           sub={`p̄ ${fmt(i.pressure_mean_mpa)} MPa`}
           colour={i.lift_off ? '#f87171' : (open > 5 ? '#fbbf24' : '#4ade80')}
-          tooltip={`${i.type}${i.mu ? `, µ ${i.mu}` : ''} · ${open.toFixed(1)} % of the ${fmt(i.length_mm, 1)} mm interface is OPEN, largest gap ${fmt(i.gap_max_um, 2)} µm. Contact pressure ${fmt(i.pressure_min_mpa)} … ${fmt(i.pressure_max_mpa)} MPa (a negative value is tension a bonded tie is holding). Net radial force ${fmt(i.radial_force_kn_per_m, 0)} kN per metre of stack. Recovered σn across the facets: ${fmt(i.normal_min_mpa)} … ${fmt(i.normal_max_mpa)} MPa, p95 ${fmt(i.normal_p95_mpa)}.${tang}`} />;
+          tooltip={`${i.type}${loose ? `, ${tx('scope.noFriction')}` : i.mu ? `, µ ${i.mu}` : ''} · ${open.toFixed(1)} % of the ${fmt(i.length_mm, 1)} mm interface is OPEN, largest gap ${fmt(i.gap_max_um, 2)} µm. Contact pressure ${fmt(i.pressure_min_mpa)} … ${fmt(i.pressure_max_mpa)} MPa (a negative value is tension a bonded tie is holding). Net radial force ${fmt(i.radial_force_kn_per_m, 0)} kN per metre of stack. Recovered σn across the facets: ${fmt(i.normal_min_mpa)} … ${fmt(i.normal_max_mpa)} MPa, p95 ${fmt(i.normal_p95_mpa)}.${tang}`} />;
       },
     });
     out.push(ifaceRow('iface', 'Magnet/iron open', 'magnet_rotor',

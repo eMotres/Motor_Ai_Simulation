@@ -92,3 +92,19 @@ t('every load of another machine asks first, a Compare row too, and the question
     'the question comes before anything is released or written');
   assert.match(read('../../components/common/LoadGuardDialog.tsx'), /targetLabel\(ask\.target\)/);
 });
+
+t('a wire that the load itself fitted to the slot is nobody\'s edit (2026-12-26)', () => {
+  const saved = { stack_mm: 12, wire_height_mm: 0.65, turns: 9 };
+  const opened = { motor_length: 12, num_wires_per_slot: 9, wire_height: 0.525555 };
+  mem.clear();
+  assert.equal(U.editedBuild('D', 'L12', saved, opened).any, true, 'without the note: compared with the stored configuration');
+  U.noteOpenedBuild('D', 'L12', opened);
+  assert.equal(U.editedBuild('D', 'L12', saved, opened).any, false);
+  assert.deepEqual(U.editedBuild('D', 'L12', saved, { ...opened, num_wires_per_slot: 10 }).turns, [9, 10], 'a real edit still asks');
+  assert.equal(U.editedBuild('D', 'L12', saved, { ...opened, wire_height: 0.5 }).any, true);
+  assert.equal(U.editedBuild('D', 'L20', saved, opened).any, true, 'the note is for the motor that was opened');
+  assert.equal(U.editedBuild('D', 'L12', { ...saved, wire_height_mm: 0.525555 }, opened).any, false);
+  mem.set('sim.openedBuild', '{broken'); assert.equal(U.editedBuild('D', 'L12', saved, opened).any, true);
+  mem.set('sim.openedBuild', JSON.stringify({ die: 'D', config: 'L12', build: {} })); assert.equal(U.editedBuild('D', 'L12', saved, opened).any, true, 'an empty note proves nothing');
+  mem.clear();
+});

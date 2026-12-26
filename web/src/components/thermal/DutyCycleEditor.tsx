@@ -964,7 +964,7 @@ const DutyCycleEditor: React.FC = () => {
                         label={{ value: 'T [°C]', angle: -90, position: 'insideLeft',
                           offset: 12, style: { fontSize: 10, fill: 'var(--text-4)' } }} />
                       <RcTooltip {...TOOLTIP} />
-                      <Legend wrapperStyle={{ fontSize: 10 }} />
+                      <Legend verticalAlign="top" height={20} wrapperStyle={{ fontSize: 10 }} />
                       {/* the class, drawn rather than described */}
                       <ReferenceLine y={lim.winding_limit_c} stroke="#f87171"
                         strokeDasharray="4 4" ifOverflow="extendDomain"

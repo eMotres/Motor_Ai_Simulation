@@ -70,6 +70,8 @@ export function routeWires(d: ProjectDiagram, edges: DiagramEdge[] = d.edges, mo
   const cost = new Float32Array(blocked.length * 2), prev = new Int32Array(blocked.length * 2), stamp = new Uint16Array(blocked.length * 2), heap = new Heap();
   let run = 0, steps = 0;
   const labels: Rect[] = [], titles: Rect[] = d.groups.map((g) => ({ x: g.x, y: g.y, w: Math.min(g.w, textWidth(g.title, 15, true) + 60), h: 28 }));
+  /** what a name over a block costs: more, the more of it is covered, so a name that is too long for its gap stands in the middle of it */
+  const over = (list: Rect[], b: Rect) => list.filter((n) => hits(n, b)).reduce((s, n) => s + 200 + Math.min(n.x + n.w, b.x + b.w) - Math.max(n.x, b.x), 0);
   const hits = (a: Rect, b: Rect) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 
   for (const e of edges) {
@@ -141,7 +143,7 @@ export function routeWires(d: ProjectDiagram, edges: DiagramEdge[] = d.edges, mo
         const at = k / parts;
         const c: Point = [a[0] + (b[0] - a[0]) * at, a[1] + (b[1] - a[1]) * at]; const box = { x: c[0] - w / 2, y: c[1] - h / 2, w, h };
         const s = Math.min(len, a[1] === b[1] ? w * 2 : 90) - Math.abs(at - 0.5) * 20 - labels.filter((l) => hits(l, box)).length * 300
-          - d.nodes.filter((n) => hits(n, box)).length * 200 - titles.filter((n) => hits(n, box)).length * 200;
+          - over(d.nodes, box) - titles.filter((n) => hits(n, box)).length * 200;
         if (s > score) { score = s; best = c; }
       }
     }

@@ -98,9 +98,12 @@ def test_the_pending_cap_refuses_a_new_request_and_keeps_the_pending_ones(client
     assert first.status_code == 302 and _authorize(client, cid, ip="198.51.100.2").status_code == 302
     before = dict(_store()["requests"])
     refused = _authorize(client, cid, ip="198.51.100.3")
-    assert refused.status_code == 302
-    assert refused.headers["location"].startswith(REDIRECT) and "error=temporarily_unavailable" in refused.headers["location"]
-    assert "state=xyz" in refused.headers["location"]
+    assert refused.status_code in (400, 503) and refused.json()["error"] == "temporarily_unavailable"
+    assert _store()["requests"] == before
+    monkeypatch.setattr(O, "approved_before", lambda c: c == cid)        # a program somebody has let in hears it at its own address
+    told = _authorize(client, cid, ip="198.51.100.3")
+    assert told.status_code == 302 and told.headers["location"].startswith(REDIRECT)
+    assert "error=temporarily_unavailable" in told.headers["location"] and "state=xyz" in told.headers["location"]
     assert _store()["requests"] == before
 
 

@@ -463,7 +463,8 @@ def test_our_tokens_open_neither_the_api_nor_mcp(web, monkeypatch):
 def test_an_ai_app_cannot_take_our_scopes_or_answer_our_requests(web):
     reg = web.post("/oauth/register", json={"redirect_uris": ["https://claude.ai/cb"], "client_name": "eMotres ERP"}).json()
     ver, p = _params(client_id=reg["client_id"], redirect_uri="https://claude.ai/cb")
-    assert _q(web.get("/oauth/authorize", params=p).headers["location"])["error"] == "invalid_scope"
+    r = web.get("/oauth/authorize", params=p)              # nobody has let this program in yet: the error is answered here
+    assert r.status_code == 400 and r.json()["error"] == "invalid_scope"
     p["scope"] = "catalog:read"
     rid = _q(web.get("/oauth/authorize", params=p).headers["location"])["request"]
     hdr = _login()[1]

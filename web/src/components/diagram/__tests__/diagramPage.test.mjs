@@ -32,6 +32,18 @@ test('blocks without a place are arranged for the shape of the page and do not c
   assert.ok(apart(wide) && apart(tall));
 });
 
+test('a long diagram goes on in a next row, a short one stays in one', () => {
+  const one = arrange(parseDiagram(chain(6)), true, 3); assert.equal(new Set(one.nodes.map((n) => n.y)).size, 1);
+  const d = chain(40, { groups: Array.from({ length: 4 }, (_, i) => ({ id: `g${i}`, title: `G${i}`, x: 0, y: 0, w: 0, h: 0 })) });
+  d.nodes.forEach((n, i) => { n.group = `g${Math.floor(i / 10)}`; });
+  for (const room of [1.9, 0.55]) {
+    const long = arrange(parseDiagram(d), true, room), [w, h] = spread(long);
+    assert.ok(Math.max(w, h * room) < 4500, `${w} by ${h}`);                        // 40 blocks in one row: more than 12000
+    assert.ok(apart(long) && apart({ nodes: long.groups }));
+    for (const n of long.nodes) { const g = long.groups.find((x) => x.id === n.group); assert.ok(n.x >= g.x && n.y >= g.y && n.x + n.w <= g.x + g.w && n.y + n.h <= g.y + g.h, n.id); }
+  }
+});
+
 test('a new block joins a diagram without moving the others', () => {
   const placed = arrange(parseDiagram(chain(3)));
   const more = { ...placed, nodes: [...placed.nodes, box('new')] };

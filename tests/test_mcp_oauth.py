@@ -142,11 +142,21 @@ def test_authorize_rejects(oenv):
     r = _authorize(c, cid, ch, redirect_uri=REDIRECT + "/")
     assert r.status_code == 400
     assert _authorize(c, "emc_nope", ch).status_code == 400
-    # plain PKCE refused -> error redirected back to the client
+    # a program nobody has let in yet: the error is answered here
     r = _authorize(c, cid, ch, code_challenge_method="plain")
-    assert r.status_code == 302 and "error=invalid_request" in r.headers["location"]
+    assert r.status_code == 400 and r.json()["error"] == "invalid_request" and "location" not in r.headers
     r = _authorize(c, cid, ch, scope="simulate:run")
-    assert "error=invalid_scope" in r.headers["location"]
+    assert r.status_code == 400 and r.json()["error"] == "invalid_scope"
+
+
+def test_the_errors_of_a_program_a_person_has_let_in_go_back_to_it(oenv):
+    c = oenv["c"]
+    cid, _tok = _flow(c)
+    _, ch = _pkce()
+    r = _authorize(c, cid, ch, code_challenge_method="plain")
+    assert r.status_code == 302 and r.headers["location"].startswith(REDIRECT) and "error=invalid_request" in r.headers["location"]
+    r = _authorize(c, cid, ch, scope="simulate:run")
+    assert r.status_code == 302 and "error=invalid_scope" in r.headers["location"]
 
 
 def test_full_flow_and_scopes(oenv):

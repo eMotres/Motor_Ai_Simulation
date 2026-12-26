@@ -101,10 +101,12 @@ from fastapi import APIRouter, Body, Header, Request
 from fastapi.responses import JSONResponse
 
 from motor_ai_sim import support_catalog, support_context
+from motor_ai_sim.client_ip import bucket as _counted
 from motor_ai_sim.support_prompt import (
     CREATE_SPEC_PROTOCOL, DATA_RULES, FULL_UI_ROLES, NO_PRICE_RULE, STAFF_PROMPT, TICKET_PROTOCOL, USER_PROMPT, prompt_for_role,
     web_search_note,
 )
+from motor_ai_sim.waiting import in_waiting_thread
 
 logger = logging.getLogger(__name__)
 
@@ -198,7 +200,7 @@ _MARKER_CUT_RE = re.compile(r"\s*\[\[\s*ACCESS_REQUEST\s*:[^\]]*\]\][ \t]*",
 _MARKER_TAIL_RE = re.compile(r"\s*\[\[\s*ACCESS_REQUEST\s*:.*\Z",
                              re.IGNORECASE | re.DOTALL)
 _FIELD_RE = re.compile(
-    r"""(?P<key>[A-Za-z_]+)\s*=\s*(?:"(?P<dq>[^"]*)"|'(?P<sq>[^']*)'|(?P<bare>[^;]*))""",
+    r"""(?<![A-Za-z_])(?P<key>[A-Za-z_]+)\s*=\s*(?:"(?P<dq>[^"]*)"|'(?P<sq>[^']*)'|(?P<bare>[^;]*))""",
     re.DOTALL)
 #: Deliberately plain: one @, a dotted domain, a 2+ letter TLD, no spaces.  It is
 #: a guard against "the model wrote a sentence where the address goes", not an
@@ -988,7 +990,7 @@ def _charge_anonymous(ip: str, now: Optional[float] = None) -> Optional[str]:
     nothing.
     """
     now = time.time() if now is None else now
-    key = ip or "?"
+    key = _counted(ip) or "?"
     with _rl_lock:
         hits = [t for t in _ip_hits.get(key, ()) if now - t < _DAY_S]
         recent = sum(1 for t in hits if now - t < ANON_BURST_WINDOW_S)
@@ -1031,22 +1033,26 @@ def _account_usage_file():
 
 def _charge_account(ident: str, now: Optional[float] = None) -> bool:
     """Check AND record one message of a signed-in account, atomically: ``False`` when it is over today's cap (a refusal is not
-    recorded).  Only a hash of the address is stored and only today's rows are kept.  A store that cannot be read or written
-    never blocks the chat."""
+    recorded)."""
+    return charge_day(ident, "", _cap("account_day"), 1, now)
+
+
+def charge_day(ident: str, what: str, cap: int, times: int = 1, now: Optional[float] = None) -> bool:
+    """``times`` more of ``what`` ("" = messages) for one account today, when that stays within ``cap``.  Only a hash of the address is
+    stored and only today's rows are kept.  A store that cannot be read or written never blocks the chat."""
     import hashlib
 
     from motor_ai_sim import json_store
     day = time.strftime("%Y-%m-%d", time.gmtime(time.time() if now is None else now))
-    key = hashlib.sha256(str(ident).strip().lower().encode("utf-8")).hexdigest()
-    cap = _cap("account_day")
+    key = hashlib.sha256((str(ident).strip().lower() + (" " + what if what else "")).encode("utf-8")).hexdigest()
     allowed = {"ok": False}
 
     def _mut(doc):
         rows = doc.get("counts") if isinstance(doc, dict) and doc.get("day") == day else None
         rows = rows if isinstance(rows, dict) else {}
         n = int(rows.get(key) or 0)
-        if n < cap:
-            rows[key] = n + 1
+        if n + times <= cap:
+            rows[key] = n + times
             allowed["ok"] = True
         return {"day": day, "counts": rows}
     try:
@@ -1404,8 +1410,12 @@ def _spec_chat(request: Request, body: dict, authorization: Optional[str], role:
 
 
 @router.post("/chat")
-def chat(request: Request, body: dict = Body(default={}),
-         authorization: Optional[str] = Header(default=None)):
+async def chat_answer(request: Request, body: dict = Body(default={}),
+                      authorization: Optional[str] = Header(default=None)):
+    return await in_waiting_thread(chat, request, body, authorization)
+
+
+def chat(request: Request, body: dict, authorization: Optional[str] = None):
     role = _caller_role(authorization)
     anon = role == "anon"
     messages = _sanitize(
@@ -1521,7 +1531,7 @@ def chat(request: Request, body: dict = Body(default={}),
              f"again in a minute — or {where}."
              if rate_limited else
              f"Sorry — I couldn't answer just now. Please try again, or {where}."),
-            "error", detail=msg[:200])
+            "error", **({"detail": msg[:200]} if not anon and _PA.is_staff(role) else {}))    # the provider's own words: for our people
     if ans.get("source") == "mock":
         return deliver(_mock_reply(messages, ui_lang), "mock")
     charge_web_search(ident, len(ans.get("searches") or []))

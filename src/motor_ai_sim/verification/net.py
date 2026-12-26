@@ -3,15 +3,13 @@
 * :class:`Http` - ``get`` / ``post_json`` with short timeouts and a size cap.  ``public_only=True`` is for every URL that a person
   typed (the website, the pages they point to): the scheme must be http(s), the port 80 / 443, and every address the host
   resolves to - at the start and after each redirect - must be a global one (no loopback, private, link-local, reserved
-  range).  The fetched text is never shown to anybody except as a yes/no finding.
+  range).  The connection goes to the address that was looked at, and a page has ``FETCH_TOTAL_S`` in all.  The fetched text is
+  never shown to anybody except as a yes/no finding.
 * :func:`mx_records` - a stdlib DNS MX query over UDP (the same approach as :mod:`motor_ai_sim.email_domain`, no dependency).
-
-Residual risk, documented in docs/APPLICANT_VERIFICATION.md: the address is checked before the request is made, so a hostile DNS
-server could change its answer between the check and the connection (DNS rebinding); the response is never returned to the
-caller, which limits what that could leak to a yes / no.
 """
 from __future__ import annotations
 
+import contextlib
 import ipaddress
 import json
 import logging
@@ -19,6 +17,8 @@ import random
 import re
 import socket
 import struct
+import threading
+import time
 import urllib.parse
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
@@ -59,20 +59,25 @@ def _resolve_all(host: str) -> list[str]:
 
 def check_public_url(url: str, resolver: Optional[Callable[[str], list]] = None) -> Optional[str]:
     """None when the URL may be fetched, else the reason it may not (a short code)."""
+    return public_addresses(url, resolver)[0]
+
+
+def public_addresses(url: str, resolver: Optional[Callable[[str], list]] = None) -> tuple[Optional[str], list[str]]:
+    """(None, the public addresses of the host) when the URL may be fetched, else (the reason, [])."""
     try:
         u = urllib.parse.urlsplit(url)
     except ValueError:
-        return "bad_url"
+        return "bad_url", []
     if u.scheme not in ("http", "https") or not u.hostname:
-        return "scheme"
+        return "scheme", []
     if u.username or u.password:
-        return "credentials"
+        return "credentials", []
     try:
         port = u.port
     except ValueError:
-        return "bad_port"
+        return "bad_port", []
     if port not in (None, 80, 443):
-        return "port"
+        return "port", []
     host = u.hostname
     try:
         ipaddress.ip_address(host)
@@ -81,16 +86,37 @@ def check_public_url(url: str, resolver: Optional[Callable[[str], list]] = None)
         try:
             ips = (resolver or _resolve_all)(host)
         except (OSError, UnicodeError):
-            return "unresolvable"
+            return "unresolvable", []
     if not ips:
-        return "unresolvable"
+        return "unresolvable", []
     for ip in ips:
         try:
             if not ipaddress.ip_address(ip).is_global:
-                return "not_public"
+                return "not_public", []
         except ValueError:
-            return "bad_address"
-    return None
+            return "bad_address", []
+    return None, sorted(ips, key=lambda ip: ":" in ip)            # IPv4 first: not every server of ours has IPv6
+
+
+def _at_address(url: str, ip: str) -> tuple[str, dict, dict]:
+    """The same request, sent to ``ip``: (URL with the address, the ``Host`` header, the name for TLS)."""
+    u = urllib.parse.urlsplit(url)
+    at = ("[%s]" % ip if ":" in ip else ip) + (":%d" % u.port if u.port else "")
+    name = u.hostname.encode("idna").decode("ascii") if not u.hostname.isascii() else u.hostname
+    host = ("[%s]" % name if ":" in name else name) + (":%d" % u.port if u.port else "")
+    return urllib.parse.urlunsplit((u.scheme, at, u.path, u.query, "")), {"Host": host}, {"sni_hostname": name}
+
+
+@contextlib.contextmanager
+def _closed_after(client, seconds: float):
+    """The client's own timeouts are per read; this one ends a connection that stays open longer than ``seconds`` in all."""
+    t = threading.Timer(seconds + 1.0, client.close)
+    t.daemon = True
+    t.start()
+    try:
+        yield
+    finally:
+        t.cancel()
 
 
 class Http:
@@ -109,14 +135,19 @@ class Http:
         cap = max_bytes or C.FETCH_MAX_BYTES
         cur = url
         redirects = [url]
+        total = max(C.FETCH_TOTAL_S, timeout)
+        until = time.monotonic() + total
         try:
-            with self._client(timeout) as cl:
+            with self._client(timeout) as cl, _closed_after(cl, total):
                 for _hop in range(C.FETCH_MAX_REDIRECTS + 1):
+                    to, more, ext = cur, dict(headers or {}), {}
                     if public_only:
-                        why = check_public_url(cur, self._resolver)
+                        why, ips = public_addresses(cur, self._resolver)
                         if why:
                             return HttpResult(cur, 0, error="blocked:" + why)
-                    with cl.stream("GET", cur, headers=headers, auth=auth) as r:
+                        to, name, ext = _at_address(cur, ips[0])
+                        more.update(name)
+                    with cl.stream("GET", to, headers=more, auth=auth, extensions=ext) as r:
                         if r.status_code in (301, 302, 303, 307, 308) and r.headers.get("location"):
                             cur = urllib.parse.urljoin(cur, r.headers["location"])
                             redirects.append(cur)
@@ -127,6 +158,8 @@ class Http:
                             if len(buf) > cap:
                                 buf, trunc = buf[:cap], True
                                 break
+                            if time.monotonic() > until:
+                                return HttpResult(cur, 0, error="timeout: more than %d s for one page" % total)
                         enc = r.encoding or "utf-8"
                         return HttpResult(cur, r.status_code, buf.decode(enc, errors="replace"), dict(r.headers), truncated=trunc,
                                           redirect_chain=redirects)

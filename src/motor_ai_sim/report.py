@@ -145,14 +145,29 @@ def _wa(s: str) -> bool:
         return False
 
 
+#: The tags the literals of this module write.  A part, a material or a duty is named by a person: anything else in it is text.
+_OWN_TAG_RE = re.compile(r"</?(?:b|i|u|br|font|sub|sup|super)(?:\s[^<>]*)?/?>", re.IGNORECASE)
+
+
+def _only_own_tags(s: str) -> str:
+    """`s` with every other ``<`` written as text (``&lt;``)."""
+    if "<" not in s:
+        return s
+    out, at = [], 0
+    for m in _OWN_TAG_RE.finditer(s):
+        out += [s[at:m.start()].replace("<", "&lt;"), m.group(0)]
+        at = m.end()
+    return "".join(out + [s[at:].replace("<", "&lt;")])
+
+
 def _txt(s: Any) -> str:
     """Paragraph markup for `s`, with the non-WinAnsi runs set in DejaVu.
 
-    Existing markup in the caller's string is passed through — every literal in
-    this module writes its own <b>/<font>, and escaping them here would print
-    the tags.
+    The markup of this module in the caller's string is passed through — every
+    literal here writes its own <b>/<font>, and escaping them would print the
+    tags.  Any other tag is text (:func:`_only_own_tags`).
     """
-    s = "" if s is None else str(s)
+    s = _only_own_tags("" if s is None else str(s))
     if _wa(s):
         return s
     font = _register_unicode_font()

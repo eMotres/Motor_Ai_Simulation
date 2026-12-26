@@ -5,11 +5,12 @@
  * elements. There is NO dangerouslySetInnerHTML anywhere: every text node goes
  * through React's escaping, so raw HTML from the model is shown as characters,
  * and the only attribute that carries model text is a link's href, which the
- * parser has already restricted to http(s) / mailto.
+ * parser has already restricted to http(s) / mailto; where a link goes stands
+ * beside a text that does not say it.
  */
 import React from 'react';
 import { Box } from '@mui/material';
-import { parseMarkdown, type Inline, type Block } from '../../lib/supportMarkdown';
+import { parseMarkdown, inlineText, linkPlace, type Inline, type Block } from '../../lib/supportMarkdown';
 
 const inline = (nodes: Inline[], keyPrefix = ''): React.ReactNode[] =>
   nodes.map((n, i) => {
@@ -25,13 +26,18 @@ const inline = (nodes: Inline[], keyPrefix = ''): React.ReactNode[] =>
             sx={{ fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: '0.92em',
                   bgcolor: 'var(--panel)', px: 0.5, borderRadius: 0.5 }}>{n.v}</Box>
         );
-      case 'link':
+      case 'link': {
+        const place = linkPlace(n.href, inlineText(n.c));
         return (
-          <Box component="a" key={key} href={n.href} target="_blank" rel="noopener noreferrer"
-            sx={{ color: '#60a5fa', textDecoration: 'underline', wordBreak: 'break-word' }}>
-            {inline(n.c, `${key}.`)}
-          </Box>
+          <React.Fragment key={key}>
+            <Box component="a" href={n.href} target="_blank" rel="noopener noreferrer"
+              sx={{ color: '#60a5fa', textDecoration: 'underline', wordBreak: 'break-word' }}>
+              {inline(n.c, `${key}.`)}
+            </Box>
+            {place && ` (${place})`}
+          </React.Fragment>
         );
+      }
     }
   });
 

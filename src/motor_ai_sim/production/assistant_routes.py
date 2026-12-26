@@ -12,6 +12,7 @@ from fastapi.concurrency import run_in_threadpool
 from motor_ai_sim.production import access, assistant_boards as AB, assistant_edit as AE, assistant_fields as AF, assistant_orders as AO, assistant_receipts as AR, assistant_store as cards, board_sets as B, order as O, order_routes as OR
 from motor_ai_sim.production import routes as R
 from motor_ai_sim.production.confirm_routes import _not_agent
+from motor_ai_sim.waiting import in_waiting_thread
 
 router = APIRouter(prefix="/api/production", tags=["production"])
 
@@ -33,7 +34,7 @@ async def prepare(request: Request, die: str, config: str):
     body = await request.json()
     if not isinstance(body, dict):
         raise HTTPException(status_code=422, detail="JSON object body required")
-    return {"operation": await run_in_threadpool(AO.answer, request, {"die": die, "config": config}, body.get("name"), body.get("input"), str(body.get("sid") or ""))}
+    return {"operation": await in_waiting_thread(AO.answer, request, {"die": die, "config": config}, body.get("name"), body.get("input"), str(body.get("sid") or ""))}
 
 
 async def _mine(request: Request, die: str, config: str, card_id: str) -> tuple[dict, dict, dict]:

@@ -29,7 +29,7 @@ LIPO_CELL_V = (3.0, 3.7, 4.2)        # min / nominal / max per cell
 SYSTEM_EFFICIENCY = 0.85             # battery -> shaft (motor + controller), for the battery-current estimate only
 SPECIFIC_POWER_KW_KG = (5.0, 8.0)    # propeller-cooled drone outrunners at max (short-time) shaft power: the mass CLASS shown in chat
 
-_INCH = r"(?:\"|''|”|″|\s*-?\s*(?:in\b|inch|inches|дюйм\w*|дуй\w*|英寸|寸))"
+_INCH = r"(?:\"|''|”|″|\s*(?:-\s*)?(?:in\b|inch|inches|дюйм\w*|дуй\w*|英寸|寸))"
 _SIZE_RE = re.compile(r"(?<![\d.])(\d{1,2}(?:[.,]\d)?)\s*(?:[x×х*]|by)\s*(\d{1,2}(?:[.,]\d{1,2})?)(?![\d])", re.IGNORECASE)
 _DIAM_RE = re.compile(r"(?<![\d.])(\d{1,2}(?:[.,]\d)?)" + _INCH, re.IGNORECASE)
 _PROP_WORD_DIAM_RE = re.compile(r"(?:propell?er|prop|пропеллер\w*|винт\w*|螺旋桨)\D{0,12}?(\d{1,2}(?:[.,]\d)?)(?![\d.,])", re.IGNORECASE)

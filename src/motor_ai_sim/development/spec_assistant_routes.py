@@ -16,8 +16,10 @@ The assistant never writes the draft itself; only ``apply`` / fill mode do, thro
 from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
 
 from motor_ai_sim.development import access, models, spec_assistant as A, spec_assistant_history as H, spec_proposals as P, store
+from motor_ai_sim.waiting import in_waiting_thread
 
 router = APIRouter(prefix="/api/projects", tags=["development-spec-assistant"])
 
@@ -71,8 +73,9 @@ async def assistant_turn(request: Request, project_id: str):
         base = S.build_system_prompt(S._caller_role(auth), anon=False, authorization=auth, spec=True)
     except Exception:                                         # noqa: BLE001 - the customer prompt is the fallback
         base = None
-    out = A.turn(project_id, project, user, body.get("messages"), body.get("lang"), can_apply=can_apply, fill=fill, base_prompt=base)
-    _remember(project_id, user, body.get("messages"), out)
+    # the model answers in seconds: in a thread, so that the server goes on answering everybody else
+    out = await in_waiting_thread(A.turn, project_id, project, user, body.get("messages"), body.get("lang"), can_apply=can_apply, fill=fill, base_prompt=base)
+    await run_in_threadpool(_remember, project_id, user, body.get("messages"), out)
     return out
 
 

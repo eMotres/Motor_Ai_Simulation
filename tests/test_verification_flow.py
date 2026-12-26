@@ -629,3 +629,24 @@ def test_a_denial_can_carry_one_public_sentence_and_the_reason_stays_internal(en
     assert note in mail["body"] and "company not in any register" not in mail["body"]
     ev = [e for e in ST.events_of(c["id"]) if e["type"] == "admin_action"][-1]
     assert ev["data"]["public_note"] == note and ev["data"]["reason"] == "company not in any register"
+
+
+def test_what_comes_while_the_checks_run_is_looked_at_by_one_more_run(monkeypatch):
+    import threading
+    going, go_on, runs = threading.Event(), threading.Event(), []
+
+    def checks(case_id, *, trigger, actor, notify):
+        runs.append(trigger)
+        going.set()
+        assert go_on.wait(10)
+    monkeypatch.setattr(SV, "BACKGROUND", True)
+    monkeypatch.setattr(SV, "run_checks", checks)
+    SV.schedule_checks("v-one", trigger="first")
+    assert going.wait(10)
+    for i in range(20):
+        SV.schedule_checks("v-one", trigger="later-%d" % i)
+    assert sum(t.name == "verification-v-one" for t in threading.enumerate()) == 1
+    go_on.set()
+    for t in [t for t in threading.enumerate() if t.name == "verification-v-one"]:
+        t.join(10)
+    assert runs == ["first", "later-19"] and "v-one" not in SV._following

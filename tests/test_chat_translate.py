@@ -93,6 +93,18 @@ def test_the_language_is_read_from_the_letters(text, lang):
     assert T.language(text) == lang
 
 
+@pytest.mark.parametrize("unit", [".", "a.", "h", "`", "`a`b.", "https:/", "电机的气隙是"])
+def test_a_message_without_spaces_is_read_as_fast_as_any_other(unit):
+    text = (unit * T.TEXT_MAX)[:T.TEXT_MAX]
+    began = time.process_time()
+    T.language(text), T.left_over(text, "en")
+    assert time.process_time() - began < 0.2
+
+
+def test_links_code_and_file_names_do_not_count():
+    assert T._AS_IT_IS.sub("", "см. [SKF](https://www.skf.com/uk) и `code here`, drawing_v2.step, @Vadim #7") == "см.  и , ,  "
+
+
 def test_digits_count_alike_in_every_way_of_writing():
     assert T.digits("1,5 мм, 12 000, 25.12.2026") == T.digits("12,000 and 1.5 mm on 2026-12-25") != T.digits("1,5 мм")
 

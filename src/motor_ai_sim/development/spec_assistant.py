@@ -21,8 +21,8 @@ ONE ASSISTANT (owner 2026-11-11: «Зачем нам два разных асс�
 in-app assistant.  The chat bubble (``routes/support.py`` ``POST /api/support/chat`` with a ``place`` naming the project) calls
 ``turn`` with the help prompt for the caller's role as ``base_prompt``; the spec section (``support_prompt.SPEC_SECTION``), the data
 rules, a server-computed PROPELLER ESTIMATE (``assistant_estimate``) and the SPECIFICATION CONTEXT follow.  Two more markers:
-``[[SUBMIT_SPEC]]`` (the user confirmed in the chat: the server submits through ``routes.submit_spec_for``, the Submit button's
-path) and ``status="not_known_yet"`` in a SPEC_PROPOSAL (the customer's own "not known yet").  Customer decisions are written only
+``[[SUBMIT_SPEC]]`` (taken only when the person's last message says so, ``asked_to_submit``: the server submits through
+``routes.submit_spec_for``, the Submit button's path) and ``status="not_known_yet"`` in a SPEC_PROPOSAL (the customer's own "not known yet").  Customer decisions are written only
 with basis "stated"; the application, the key operating points and the supply voltage only with basis "stated" or "derived".
 
 Access: every member of the project (and staff) - the assistant is everybody's help chat; only a spec editor's markers are applied.
@@ -65,6 +65,8 @@ REPLIES = {
     "unchanged": {"en": "Nothing changed since version {version}, so no new version was made.",
                   "zh-CN": "自第 {version} 版以来没有变化，未生成新版本。"},
     "submit_blocked": {"en": "Not submitted yet - still missing: {missing}.", "zh-CN": "尚未提交，仍缺少：{missing}。"},
+    "submit_ask": {"en": "Not submitted. To submit the specification, answer \"yes, submit\" or use the Submit button in the review step.",
+                   "zh-CN": "尚未提交。如需提交规格书，请回复“是，提交”，或在审核步骤中使用提交按钮。"},
     "submit_owner": {"en": "Not submitted: only the project owner can submit the specification.",
                      "zh-CN": "未提交：只有项目负责人可以提交规格书。"},
     "submit_failed": {"en": "Not submitted: {reason} Please use the Submit button in the review step.",
@@ -468,6 +470,21 @@ def _clean_messages(raw: Any) -> list[dict]:
     return out
 
 
+#: the person's own word for the submission: a short message that says so, or a plain yes to the question whether to submit
+_SUBMIT_WORD = re.compile(r"\bsubmit|\bsend (?:it|this|the spec)|提交|发送(?!给我)|отправ\w*(?!\w*\s+мне)|подав|подай|сабми", re.I)
+_YES_WORD = re.compile(r"\W*(?:yes|yep|ok|okay|sure|confirm(?:ed)?|go ahead|please do|да|ага|хорошо|подтверждаю|是的?|好的?|可以|确认|行)\b", re.I)
+_NO_WORD = re.compile(r"\b(?:not|no|never|wait|later|before|if|how|when|what|don|dont|can.?t|не|нет|потом|позже|подожд\w*|если|как|когда|что)\b|n[’']t\b|[?？]|不|别|未|先|等|没有|还没|吗", re.I)
+
+
+def asked_to_submit(messages: list[dict]) -> bool:
+    """Did the person say it in the last message?  The marker is the model's word, the submission is the person's."""
+    said = str(messages[-1].get("content") or "") if messages and messages[-1].get("role") == "user" else ""
+    if not said.strip() or len(said) > 200 or _NO_WORD.search(said):
+        return False
+    before = next((str(m.get("content") or "") for m in reversed(messages[:-1]) if m.get("role") == "assistant"), "")
+    return bool(_SUBMIT_WORD.search(said) or (_YES_WORD.match(said) and _SUBMIT_WORD.search(before)))
+
+
 def _submit(project_id: str, user: dict, lang: str) -> tuple[str, Optional[dict]]:
     """The user confirmed in the chat: submit through the Submit button's path.  (server line, {version, unchanged} | None)."""
     from fastapi import HTTPException
@@ -531,7 +548,7 @@ def turn(project_id: str, project: dict, user: dict, raw_messages: Any, raw_lang
     note = server_notes(project_id, applied, stored, lang)
     submitted = None
     if flags.get("submit"):
-        line, submitted = _submit(project_id, user, lang)
+        line, submitted = _submit(project_id, user, lang) if asked_to_submit(messages) else (REPLIES["submit_ask"][lang], None)
         note = "\n".join(x for x in (note, line) if x)
     if note:
         clean = f"{clean}\n\n{note}"

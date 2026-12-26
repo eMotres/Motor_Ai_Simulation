@@ -455,6 +455,22 @@ def test_a_real_error_is_not_retried(env, monkeypatch):
     assert calls["n"] == 1, "a broken key must not be tried twice"
 
 
+def test_the_providers_own_words_go_to_our_people_only(env, monkeypatch):
+    def broken(msgs, key, model, sp):
+        raise ValueError("account 4711 has no credit")
+
+    monkeypatch.setattr(support, "_effective", lambda: {
+        "provider": "gemini",
+        "gemini": {"key": "k", "model": "m", "key_source": "env"},
+        "anthropic": {"key": "", "model": "m", "key_source": "none"},
+    })
+    monkeypatch.setattr(support, "_gemini_reply", broken)
+    for headers in (None, env["client"]):
+        r = ask(headers=headers)
+        assert r.json()["source"] == "error" and "4711" not in r.text
+    assert "4711" in ask(headers=env["admin"]).json()["detail"]
+
+
 def test_a_failed_call_never_sends_anyone_to_a_tab_that_does_not_exist(env, monkeypatch):
     """The provider's own quota is real (the live key is a free tier with 20
     calls a DAY, met on 2026-09-17), so this branch is what a user sees on a bad

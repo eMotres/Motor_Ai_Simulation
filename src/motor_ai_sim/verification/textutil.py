@@ -87,9 +87,8 @@ def name_in_text(name: str, text: str) -> bool:
         return False
     first, last = toks[0], toks[-1]
     words = hay.split()
-    pos_first = [i for i, w in enumerate(words) if w == first]
-    pos_last = [i for i, w in enumerate(words) if w == last]
-    return any(abs(i - j) <= 5 for i in pos_first for j in pos_last if i != j)
+    pos_last = {i for i, w in enumerate(words) if w == last}
+    return any(j in pos_last for i, w in enumerate(words) if w == first for j in range(i - 5, i + 6) if j != i)
 
 
 def officer_matches(officer_name: str, applicant: str) -> bool:

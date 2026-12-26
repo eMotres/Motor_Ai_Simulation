@@ -1,21 +1,20 @@
 # 3D
 
-What it is for: the magnetic field solved in three dimensions, to see what 2-D cannot show: leakage at the ends of the stack, the end turns, the field along the shaft. Administrators only.
+What it is for: the magnetic field in three dimensions: leakage at the ends of the stack, the end turns, the field along the shaft. Administrators only.
 
 Sub-tabs: **Geometry** (the solid parts), **Mesh** (the volume mesh), **Simulation** (runs, fields, numbers, losses).
 
 Simulation:
 - **From 2-D**: motor, point, current, angle, speed, temperatures, materials, winding. Read only; the links lead to where they are changed.
-- An orange bar names what changed in 2-D after the run; **Run again** repeats it.
-- **3-D settings**: only what exists in 3-D. **Quick** and **Final** fill every value; each can be changed. A grey field is not used; its tip says why.
+- An orange bar names what changed in 2-D since; **Run again** repeats it.
+- **3-D settings**: only what exists in 3-D. **Quick** and **Final** fill every value; each can be changed. A grey field is not used (see its tip).
 - **Expected**: time, memory and elements, scaled from a measured run that the tip names.
 - **Start**, **Cancel**, stage and time left. One 3-D run at a time; it goes on when the page is closed.
 - **Runs of this motor**: "outdated" means that the 2-D side has changed since.
 
 The picture:
-- The first menu picks the field, the same maps as in 2-D: flux density |B|, current density J, eddy currents, loss density, demagnetisation (per cent of Br left). One that the run does not hold is grey. The flux lines of 2-D are the switch **Lines**.
-- Demagnetisation is that of the rotor position of the run, not the worst of a whole period.
-- **Surfaces**, **Sections**, **Air**, **Arrows**, **Lines** switch what is drawn; the value under the pointer is shown beside it.
+- The first menu picks the field, the same maps as in 2-D. One that the run does not hold is grey. Demagnetisation: per cent of Br left at the rotor position of the run.
+- **Surfaces**, **Sections**, **Mesh** (of this run), **Air**, **Arrows**, **Lines** (flux lines) switch what is drawn.
 - **Sections**: planes X, Y, Z, a free plane with a handle, a cylinder, a cut sector, a cut box; several at once. "Unrolled" draws the cylinder as a map from 0° to 360°.
 - The scale is automatic, logarithmic or fixed. **Picture** saves the view.
 

@@ -19,7 +19,7 @@ export interface VolumeHeader {
   symmetry?: { sector_deg?: number; half_length?: boolean; copies?: Array<{ rot_deg?: number; mirror_z?: boolean; sign?: number }> };
 }
 /** One drawable triangle soup: x,y,z triples; one value and one part number per corner; the tetrahedron and the copy each triangle came from. */
-export interface Soup { pos: Float32Array; val: Float32Array; reg: Float32Array; tet: Uint32Array; copy: Uint8Array }
+export interface Soup { pos: Float32Array; val: Float32Array; reg: Float32Array; tet: Uint32Array; copy: Uint8Array; /** the borders of the solved cells on a section, x,y,z pairs (only when asked for) */ mesh?: Float32Array }
 export interface VectorField { comps: 3; location: 'cell' | 'corner'; data: Float32Array }
 export interface ScalarField { comps: 1; location: 'cell' | 'corner'; data: Float32Array }
 export type VolumeField = VectorField | ScalarField;
@@ -332,13 +332,13 @@ export class FieldVolume {
         return ax * ax + ay * ay < R * R - 1e-6 || nx * nx + ny * ny > R * R + 1e-6;
       },
     }));
-    for (let i = 0; i < s.pos.length; i += 3) { const f = R / Math.max(1e-9, Math.hypot(s.pos[i], s.pos[i + 1])); s.pos[i] *= f; s.pos[i + 1] *= f; }
+    for (const p of [s.pos, s.mesh ?? new Float32Array(0)]) for (let i = 0; i < p.length; i += 3) { const f = R / Math.max(1e-9, Math.hypot(p[i], p[i + 1])); p[i] *= f; p[i + 1] *= f; }
     return s;
   }
 
   private cut(o: CutOptions, q: Quantity | null, make: (c: VolumeCopy) => { level: (x: number, y: number, z: number) => number; skip: (B: Float32Array, i: number) => boolean }): Soup {
     const { pos, tet, reg, boxes } = this;
-    const P = new Grow(1 << 16), V = new Grow(1 << 14), G = new Grow(1 << 14), Q = new Grow(1 << 13), C = new Grow(1 << 13);
+    const P = new Grow(1 << 16), V = new Grow(1 << 14), G = new Grow(1 << 14), Q = new Grow(1 << 13), C = new Grow(1 << 13), M = o.mesh ? new Grow(1 << 15) : null, sides = CELL_FACES[this.nCorners];
     const keep = new Uint8Array(65536); for (const r of this.regions) keep[r.id] = o.use(r.id) ? 1 : 0;
     const L = new Float32Array(this.nNodes), seen = new Int32Array(this.nNodes).fill(-1);
     const list = o.copies ?? this.copies.map((_, i) => i);
@@ -373,6 +373,12 @@ export class FieldVolume {
             vx[3 * j] = co * x - si * y; vx[3 * j + 1] = si * x + co * y; vx[3 * j + 2] = mz * (pos[3 * A + 2] + t * (pos[3 * Z + 2] - pos[3 * A + 2]));
             vv[j] = !s ? NaN : o.smooth ? s[A] + t * (s[Z] - s[A]) : s[i];
           }
+          if (M && M.n < 6 * MESH_LINES) for (let j = 0; j < k; j++) {
+            const w = (j + 1) % k, on3 = (1 << this.corner[4 * i + E[2 * j]]) | (1 << this.corner[4 * i + E[2 * j + 1]]) | (1 << this.corner[4 * i + E[2 * w]]) | (1 << this.corner[4 * i + E[2 * w + 1]]);
+            if (sides && !sides.some((f) => (on3 & ~f) === 0)) continue;
+            if (Math.abs(vx[3 * j] - vx[3 * w]) + Math.abs(vx[3 * j + 1] - vx[3 * w + 1]) + Math.abs(vx[3 * j + 2] - vx[3 * w + 2]) < 1e-6) continue;
+            M.room(6); for (const u of [j, w]) for (let d = 0; d < 3; d++) M.a[M.n++] = vx[3 * u + d];
+          }
           P.room(18); V.room(6); G.room(6); Q.room(2); C.room(2);
           for (let tr = 0; tr < k - 2; tr++) {
             for (const j of tr === 0 ? T0 : T1) {
@@ -384,7 +390,7 @@ export class FieldVolume {
         }
       }
     }
-    return { pos: P.take(), val: V.take(), reg: G.take(), tet: Uint32Array.from(Q.a.subarray(0, Q.n)), copy: Uint8Array.from(C.a.subarray(0, C.n)) };
+    return { pos: P.take(), val: V.take(), reg: G.take(), tet: Uint32Array.from(Q.a.subarray(0, Q.n)), copy: Uint8Array.from(C.a.subarray(0, C.n)), ...(M ? { mesh: M.take() } : {}) };
   }
 
   // ── the surfaces of the parts ─────────────────────────────────────────────
@@ -480,7 +486,10 @@ export class FieldVolume {
   /** Outline segments of the parts shown, x,y,z pairs. */
   outlineSegments(o: { use: (r: number) => boolean; copies: number[]; closed: boolean }): Float32Array {
     if (this.surface().reg.length > 1_500_000) return new Float32Array(0);
-    const e = this.outline(), g = new Grow(1 << 15), p = this.pos;
+    return this.segments(this.outline(), o);
+  }
+  private segments(e: { ab: Uint32Array; reg: Uint16Array; cut: Uint8Array }, o: { use: (r: number) => boolean; copies: number[]; closed: boolean }): Float32Array {
+    const g = new Grow(1 << 15), p = this.pos;
     for (const ci of o.copies) {
       const c = this.copies[ci], co = Math.cos(c.rot), si = Math.sin(c.rot), mz = c.mirror ? -1 : 1;
       for (let i = 0; i < e.reg.length; i++) {
@@ -490,6 +499,27 @@ export class FieldVolume {
       }
     }
     return g.take();
+  }
+
+  private lattice: { ab: Uint32Array; reg: Uint16Array; cut: Uint8Array } | null = null;
+  /** The borders of the solved cells on the surfaces of the parts, each once. */
+  private cellEdges(): { ab: Uint32Array; reg: Uint16Array; cut: Uint8Array } {
+    if (this.lattice) return this.lattice;
+    const s = this.surface(), F = s.reg.length, N = this.nNodes, sides = CELL_FACES[this.nCorners], at = new Map<number, number>(), ab: number[] = [], reg: number[] = [], cut: number[] = [];
+    const cornerOf = (i: number, v: number): number => { for (let k = 0; k < 4; k++) if (this.tet[4 * i + k] === v) return this.corner[4 * i + k]; return 0; };
+    for (let f = 0; f < F; f++) for (let k = 0; k < 3; k++) {
+      let a = s.node[3 * f + k], b = s.node[3 * f + ((k + 1) % 3)];
+      if (sides) { const two = (1 << cornerOf(s.tet[f], a)) | (1 << cornerOf(s.tet[f], b)); if (sides.filter((x) => (two & ~x) === 0).length < 2) continue; }
+      if (a > b) { const h = a; a = b; b = h; }
+      const key = a * N + b, got = at.get(key);
+      if (got !== undefined) { if (!s.cut[f]) cut[got] = 0; continue; }          // on the border of the solved part and on a real surface: drawn with the surface
+      at.set(key, reg.length); ab.push(a, b); reg.push(s.reg[f]); cut.push(s.cut[f]);
+    }
+    return (this.lattice = { ab: Uint32Array.from(ab), reg: Uint16Array.from(reg), cut: Uint8Array.from(cut) });
+  }
+  /** The mesh on the surfaces of the parts shown, x,y,z pairs.  A mesh too fine for all copies is drawn on the first ones. */
+  meshSegments(o: { use: (r: number) => boolean; copies: number[]; closed: boolean }): Float32Array {
+    const e = this.cellEdges(); return this.segments(e, { ...o, copies: o.copies.slice(0, Math.max(1, Math.floor(MESH_LINES / Math.max(1, e.reg.length)))) });
   }
 
   /** The outlines of the parts on a section: where a plane or a cylinder crosses their faces. */
@@ -648,10 +678,17 @@ export interface CutOptions {
   /** air cells only within this radius and half length, mm (the far field says nothing and hides the machine) */
   airWithin?: { r: number; z: number } | null;
   copies?: number[];
+  /** the borders of the cells too */
+  mesh?: boolean;
 }
 
 const FACES = [[1, 2, 3], [0, 3, 2], [0, 1, 3], [0, 2, 1]];
 const T0 = [0, 1, 2], T1 = [0, 2, 3];
+/** The faces of a stored cell as sets of its corners, by the number of corners: a prism and a hexahedron are cut into tetrahedra, and the borders between those are not
+ *  borders of the solved mesh.  A tetrahedron has no such borders. */
+const CELL_FACES: Record<number, number[]> = { 6: [0b000111, 0b111000, 0b011011, 0b110110, 0b101101], 8: [0x0f, 0xf0, 0x33, 0x66, 0xcc, 0x99] };
+/** More lines than this say nothing on a screen and fill the memory of the graphics card. */
+const MESH_LINES = 2_000_000;
 /** Per pattern of corners in front of the plane: the crossed edges in the order of a convex polygon (3 or 4 corners). */
 const CASES: number[][] = Array.from({ length: 16 }, (_, m) => {
   const inn = [0, 1, 2, 3].filter((k) => m & (1 << k)), out = [0, 1, 2, 3].filter((k) => !(m & (1 << k)));

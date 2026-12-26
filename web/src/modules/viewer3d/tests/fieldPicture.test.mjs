@@ -20,6 +20,20 @@ test('only what changed is computed again', () => {
   p.dropFields(); const bare = p.picture({ ...ASK, sections: [Z] });
   assert.ok(bare.pieces.body.val.every((v) => v === Math.fround(NO_VALUE)), 'values of the old rotor angle stay'); assert.equal(bare.range, null);
 });
+test('the mesh switch draws the borders of the solved prisms and not those of the tetrahedra they are cut into', () => {
+  const z0 = { ...Z, pos: 2.5 }, p = make(), off = p.picture({ ...ASK, sections: [z0] }); assert.ok(!off.slots.some((s) => s === 'mesh' || s.startsWith('facemesh')));
+  const a = p.picture({ ...ASK, sections: [z0], mesh: true }); assert.deepEqual(Object.keys(a.pieces).sort(), ['facemesh:z:0', 'mesh'], 'only the lines are new');
+  const level = [...new Set(M.z)].filter((z) => z <= HALF), s = a.pieces.mesh.pos, seen = new Set();
+  for (let i = 0; i < s.length; i += 6) {
+    const up = Math.abs(s[i + 2] - s[i + 5]) > 1e-4, along = Math.hypot(s[i] - s[i + 3], s[i + 1] - s[i + 4]) > 1e-4; assert.ok(up !== along, 'an edge of a prism lies in a level or goes straight up');
+    for (const z of [s[i + 2], s[i + 5]]) assert.ok(level.some((l) => Math.abs(Math.abs(z) - l) < 1e-4));
+    const ends = [s.slice(i, i + 3), s.slice(i + 3, i + 6)].map((v) => [...v].map((x) => x.toFixed(3)).join()).sort().join('|'); seen.add(ends);
+  }
+  assert.ok(seen.size > 500 && s.length / 6 < 3 * seen.size, `${seen.size} different lines, ${s.length / 6} drawn`);
+  // a plane across the shaft cuts every solid column once: three sides per triangle, each side of two neighbours drawn twice
+  const f = a.pieces['facemesh:z:0'].pos, solid = M.T * (8 / 12), copies = 2; assert.equal(f.length / 6, 3 * solid * copies);
+  for (let i = 2; i < f.length; i += 3) assert.ok(Math.abs(f[i] - 2.5) < 1e-5);
+});
 test('the losses of the mesh and of the strips are one picture on one scale', () => {
   const one = (v) => pack({ comps: 1, location: 'cell' }, { data: { data: new Float32Array(M.cells).fill(v), shape: [M.cells] } });
   const p = new PictureMaker(), ask = { ...ASK, quantity: { field: 'loss', part: 'value', coil: 'coil_p' } }; p.load(M.buffer(), M.buffer());

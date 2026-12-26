@@ -46,6 +46,8 @@ export interface FieldVolumeViewerProps {
   air: boolean;
   arrows: boolean;
   lines: boolean;
+  /** the borders of the solved cells on what is drawn */
+  meshLines?: boolean;
   sections: SectionDef[];
   arrowStep: number;
   lineRadius: number;
@@ -182,10 +184,10 @@ const FieldVolumeViewer = forwardRef<FieldVolumeHandle, FieldVolumeViewerProps>(
   const sectionKey = JSON.stringify(p.sections), hiddenKey = hidden.join(',');
   useEffect(() => {
     if (!info) return;
-    want.current = { quantity: p.quantity, smooth: p.smooth, whole: p.whole, hidden, bodies: p.bodies, faces: p.faces, air: p.air, arrows: p.arrows, lines: p.lines, outline: edges, sections: p.sections,
+    want.current = { quantity: p.quantity, smooth: p.smooth, whole: p.whole, hidden, bodies: p.bodies, faces: p.faces, air: p.air, arrows: p.arrows, lines: p.lines, outline: edges, mesh: !!p.meshLines, sections: p.sections,
       arrowStep: p.arrowStep, lineCount: p.lineCount ?? 60, lineRadius: p.lineRadius };
     pump();
-  }, [info, p.fields, p.fieldsKey, p.quantity.field, p.quantity.part, p.quantity.coil, p.smooth, p.whole, hiddenKey, p.bodies, p.faces, p.air, p.arrows, p.lines, edges, sectionKey, p.arrowStep, p.lineCount, p.lineRadius, pump]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [info, p.fields, p.fieldsKey, p.quantity.field, p.quantity.part, p.quantity.coil, p.smooth, p.whole, hiddenKey, p.bodies, p.faces, p.air, p.arrows, p.lines, p.meshLines, edges, sectionKey, p.arrowStep, p.lineCount, p.lineRadius, pump]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   const shown = useMemo(() => {
     if (p.scale) return p.scale; if (!range || !Number.isFinite(range.lo)) return null;

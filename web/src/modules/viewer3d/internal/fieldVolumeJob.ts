@@ -21,6 +21,8 @@ export interface PictureRequest {
   arrows: boolean;
   lines: boolean;
   outline: boolean;
+  /** the borders of the solved cells on what is drawn */
+  mesh?: boolean;
   sections: SectionDef[];
   /** mm between arrows; lines per level */
   arrowStep: number;
@@ -114,12 +116,15 @@ export class PictureMaker {
       if (this.coil) put('coiledge', k, () => ({ kind: 'lines', pos: this.coil!.outlineSegments({ use, copies: coilCopies, closed: true }), group: -1, own: -1 }), 'outlines');
     }
 
+    // the mesh the field was solved on; the strips of the winding are bodies beside it, not a part of it
+    if (r.mesh && r.bodies) put('mesh', JSON.stringify([this.stamp, r.whole, r.hidden]), () => ({ kind: 'lines', pos: mesh.meshSegments({ use, copies, closed: !r.whole }), group: -1, own: -1 }), 'mesh');
+
     // the sections: one soup per face, used for the picture, the arrows and the flat maps
     const { groups, faces } = sectionPlan(r.sections), e = mesh.extent(), soups = new Map<string, Soup>();
     const withAir = r.air && !!mq, limit = airReach(e);
     const cut = (f: SectionFace, vol: FieldVolume, qq: Quantity | null, cs: number[], air: boolean): Soup => {
       const slot = `${vol === mesh ? 'm' : 'c'}${f.id}:${f.index}`; const got = soups.get(slot); if (got) return got;
-      const o = { use: (id: number) => (vol === mesh && id === mesh.airId ? air : use(id)), smooth: r.smooth, air, airWithin: limit, copies: cs };
+      const o = { use: (id: number) => (vol === mesh && id === mesh.airId ? air : use(id)), smooth: r.smooth, air, airWithin: limit, copies: cs, mesh: !!r.mesh && vol === mesh };
       const s = 'n' in f.surface ? vol.cutPlane(f.surface.n, f.surface.d, qq, o) : vol.cutCylinder(f.surface.r, qq, o);
       soups.set(slot, s); return s;
     };
@@ -128,6 +133,7 @@ export class PictureMaker {
     if (r.faces) for (const f of inScene) {
       const k = JSON.stringify([base, f, withAir]), slot = `${f.id}:${f.index}`;
       put(`face:${slot}`, k, () => soup(cut(f, mesh, mq, copies, withAir), f.group, f.own), 'sections');
+      if (r.mesh) put(`facemesh:${slot}`, JSON.stringify([this.stamp, r.whole, r.hidden, f, withAir]), () => ({ kind: 'lines', pos: cut(f, mesh, mq, copies, withAir).mesh ?? new Float32Array(0), group: f.group, own: f.own }), 'mesh');
       // copper over the air of the same section would hide the field in the slot: there only its outline is drawn
       if (this.coil && !(withAir && !cq)) put(`coilface:${slot}`, k, () => soup(cut(f, this.coil!, cq, coilCopies, false), f.group, f.own), 'sections');
       const line = 'n' in f.surface ? { n: f.surface.n, d: f.surface.d } : { r: f.surface.r }, lk = JSON.stringify([this.stamp, r.whole, r.hidden, f]);

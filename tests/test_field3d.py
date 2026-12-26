@@ -140,6 +140,16 @@ def test_what_is_missing_on_the_2d_side_is_named():
         I.block({"current_A_rms": -1}, GEO, MATS)
 
 
+#: read by web/src/modules/viewer3d/tests/fieldPicture.test.mjs too: both ends of the wire against the same bytes
+BLOCK_B64 = "RjNEMccAAAB7ImNvbXBzIjogMywgIm5hbWUiOiAi0JEiLCAiYXJyYXlzIjogeyJkYXRhIjogeyJkdHlwZSI6ICJmNCIsICJzaGFwZSI6IFszLCAyXSwgIm9mZnNldCI6IDB9LCAicGFydCI6IHsiZHR5cGUiOiAiaTIiLCAic2hhcGUiOiBbM10sICJvZmZzZXQiOiAyNH0sICJ0IjogeyJkdHlwZSI6ICJpNCIsICJzaGFwZSI6IFsxLCAyXSwgIm9mZnNldCI6IDMyfX19AAAAwD8AABDAAAAAAAAAQEBvEoM6AADgwP//AgAsAQAAAAAAAHARAQA="
+
+
+def test_the_block_for_the_browser_is_written_byte_for_byte():
+    import base64
+    got = pack({"comps": 3, "name": "Б"}, {"data": np.array([[1.5, -2.25], [0.0, 3.0], [1e-3, -7.0]], np.float32), "part": np.array([-1, 2, 300], np.int16), "t": np.array([[0, 70000]], np.int32)})
+    assert base64.b64encode(got).decode() == BLOCK_B64
+
+
 # ── settings, estimate, limits ──
 
 MACHINE = {"od_mm": 40.0, "gap_mm": 0.5, "gap_radius_mm": 12.0, "slots": 12, "poles": 14, "sectors": 2, "sector_deg": 180.0, "stack_mm": 12.0}

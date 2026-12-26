@@ -247,10 +247,10 @@ def test_every_direct_request_of_a_new_account_answers_with_the_demonstration_ma
         assert {k: got[k] for k in sm.GEOMETRY} == pytest.approx(sm.GEOMETRY), url
     assert get("/api/simulation/config").json()["rpm"] == sm.SIMULATION["rpm"]
     shapes = get("/api/geometry/mesh2d").json()
-    vertices = [v for part in shapes.values() if isinstance(part, dict) for k, v in part.items() if "vert" in k or "pos" in k]
+    vertices = [v for k, v in shapes["stator_core"].items() if k == "vertices"]      # not the air around the motor
     assert vertices and 30 < _reach(vertices) < 41                               # a radius of 40 mm, not the server's
     sheet = get("/api/geometry/dimension_sheet").text
-    assert "stator_diameter" in sheet and "%g" % server["slot_height"] not in sheet
+    assert "stator_diameter = %g mm" % sm.GEOMETRY["stator_diameter"] in sheet
 
 
 def test_the_first_request_after_sign_in_reads_that_workspace(env, google):

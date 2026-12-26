@@ -7,11 +7,13 @@ Everything lies in the project's own folder beside its 3-D models::
     structural/geometry/<key>/       a STEP read once: geometry.json, surface.bin (what the page draws), bodies.brep (what is meshed)
     structural/runs/<run id>/        result.json, fields.bin, report.pdf
 
+Every run is a job of the queue on its own (``run_target.NO_MACHINE``: it is about no motor of the catalogue, whatever is loaded).
+
 A run names the STEP it was computed on by its source, revision and SHA-256.  Nothing is recomputed when that file changes: the run is
 marked outdated when it is read (``state_of``).
 
-Who sees what: a run is as visible as the STEP under it.  From a project model or a document: whoever may see that row now.  From an upload
-or a motor's CAD model: staff, and the customer side only when the run is not marked internal.  Whoever may change the project's documents
+Who sees what: staff see every run; the customer side sees a run that is not marked internal and whose STEP it may see now: the row of the
+project model or document, or the full CAD model of the motor (NDA).  A run on an upload carries its own mark only.  Whoever may change the project's documents
 may set up and compute; the solve permission of the application (``jobs.require_solve_allowed``) stands on top of that.
 """
 from __future__ import annotations
@@ -32,6 +34,7 @@ from typing import Any
 from fastapi import HTTPException
 
 from motor_ai_sim import jobs as _J
+from motor_ai_sim import run_target
 from motor_ai_sim.development import access, documents, project_model3d, store
 from motor_ai_sim.development.project_uploads import flush_events, queue_event
 from motor_ai_sim.structural import child, faces
@@ -55,6 +58,12 @@ MAX_BYTES = 30 * 1024 * 1024
 
 def _now() -> str:
     return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+
+
+def _may_compute() -> None:
+    """Who starts calculations at all (the rule of every solve of the application), before the rights in the project count."""
+    _J.require_solve_allowed()
+    _J.require_agreement_at_simulation()
 
 
 def _email(user: dict) -> str:
@@ -123,19 +132,28 @@ def stem(name: str) -> str:
     return re.sub(r"[ _\-.]+", " ", _REV.sub(" ", _REV.sub(" ", s))).strip().lower() or s.lower()
 
 
+def _listed(c: Caller, kind: str | None = None) -> list[dict]:
+    """The STEP files of one kind (or of every kind) that this caller may see now."""
+    rows = []
+    if kind in (None, "model3d"):
+        for r in project_model3d.visible_rows(project_model3d.load_rows(c.id), c.staff):
+            rows.append(_source("model3d", r["id"], r.get("name"), r.get("revision"), r.get("sha256"), r.get("size"), r.get("uploaded_at")))
+    if kind in (None, "document"):
+        for r in documents._visible(store.load_documents(c.id), c.staff, prices=c.prices):
+            if str(r.get("name") or "").lower().endswith(STEP_EXT) and not r.get("file_deleted"):
+                rows.append(_source("document", r["id"], r.get("name"), r.get("revision"), r.get("sha256"), r.get("size"), r.get("uploaded_at")))
+    if kind in (None, "upload"):
+        for r in _doc(c.id)["files"]:
+            if c.staff or not r.get("internal"):
+                rows.append(_source("upload", r["id"], r.get("name"), r.get("revision"), r.get("sha256"), r.get("size"), r.get("uploaded_at")))
+    if kind in (None, "motor"):
+        rows += _motors(c)
+    return rows
+
+
 def sources(c: Caller) -> list[dict]:
     """Every STEP this caller may compute on, newest first; ``newest`` = no later revision of the same part exists."""
-    rows = []
-    for r in project_model3d.visible_rows(project_model3d.load_rows(c.id), c.staff):
-        rows.append(_source("model3d", r["id"], r.get("name"), r.get("revision"), r.get("sha256"), r.get("size"), r.get("uploaded_at")))
-    for r in documents._visible(store.load_documents(c.id), c.staff, prices=c.prices):
-        if str(r.get("name") or "").lower().endswith(STEP_EXT) and not r.get("file_deleted"):
-            rows.append(_source("document", r["id"], r.get("name"), r.get("revision"), r.get("sha256"), r.get("size"), r.get("uploaded_at")))
-    for r in _doc(c.id)["files"]:
-        if c.staff or not r.get("internal"):
-            rows.append(_source("upload", r["id"], r.get("name"), r.get("revision"), r.get("sha256"), r.get("size"), r.get("uploaded_at")))
-    rows += _motors(c)
-    rows.sort(key=lambda r: str(r["at"] or ""), reverse=True)
+    rows = sorted(_listed(c), key=lambda r: str(r["at"] or ""), reverse=True)
     seen: set = set()
     for r in rows:
         k = (r["kind"], stem(r["name"]) if r["kind"] != "motor" else r["id"])
@@ -179,7 +197,7 @@ def find_source(c: Caller, kind: str, id_: str) -> tuple[dict, Path]:
     if kind not in SOURCES:
         raise HTTPException(422, "Unknown source of the STEP file")
     path = None
-    row = next((r for r in sources(c) if r["kind"] == kind and r["id"] == str(id_)), None)
+    row = next((r for r in _listed(c, kind) if r["id"] == str(id_)), None)
     if row is None:
         raise HTTPException(404, "STEP file not found")
     if kind == "model3d":
@@ -259,6 +277,7 @@ def reading_key(sha: str, bodies: list[int] | None) -> str:
 def start_reading(c: Caller, kind: str, id_: str, bodies: list[int] | None) -> dict:
     """The STEP as bodies and faces: at once when it was read before, otherwise a short job of the queue."""
     c.require_edit()
+    _may_compute()
     if bodies is not None and (not isinstance(bodies, list) or not bodies or not all(isinstance(b, int) and not isinstance(b, bool) and b >= 0 for b in bodies)):
         raise HTTPException(422, "Pick at least one body")
     row, path = find_source(c, kind, id_)
@@ -273,7 +292,7 @@ def start_reading(c: Caller, kind: str, id_: str, bodies: list[int] | None) -> d
     def work():
         _read(dest, path, bodies, rid)
     try:
-        _J.run_job(KIND_READ, work, run_id=rid, priority=_J.Priority.INTERACTIVE, body={"file": row["name"]}, block=False)
+        _J.run_job(KIND_READ, work, run_id=rid, priority=_J.Priority.INTERACTIVE, body={"file": row["name"]}, target=run_target.NO_MACHINE, block=False)
     except _J.JobAccepted:
         pass
     _prune_readings(c.id)
@@ -320,7 +339,7 @@ def _reading(c: Caller, key: str) -> Path:
         src = json.loads((d / "state.json").read_text(encoding="utf-8"))["source"]
     except (OSError, ValueError, KeyError):
         raise HTTPException(404, "Geometry not found")
-    if not _sees_source(c, src, None):
+    if not _sees_source(c, src) and not any(r.get("geometry") == key for r in visible_runs(c)):
         raise HTTPException(404, "Geometry not found")
     return d
 
@@ -339,11 +358,11 @@ def reading(c: Caller, key: str) -> dict:
     return {"key": key, "status": status, "error": st.get("error"), "list": st.get("list")}
 
 
-def surface_path(c: Caller, key: str) -> Path:
+def surface_path(c: Caller, key: str) -> tuple[Path, dict]:
     p = _reading(c, key) / "surface.bin"
     if not p.is_file():
         raise HTTPException(404, "Geometry not found")
-    return p
+    return p, json.loads((p.parent / "state.json").read_text(encoding="utf-8"))["source"]
 
 
 def _prune_readings(project_id: str) -> None:
@@ -361,24 +380,14 @@ def _prune_readings(project_id: str) -> None:
 
 # ── the runs ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
-def _sees_source(c: Caller, src: dict, internal: bool | None) -> bool:
-    if c.staff:
-        return True
-    kind, id_ = src.get("kind"), str(src.get("id"))
-    if kind == "model3d":
-        return any(r.get("id") == id_ for r in project_model3d.visible_rows(project_model3d.load_rows(c.id), False))
-    if kind == "document":
-        return any(r.get("id") == id_ for r in documents._visible(store.load_documents(c.id), False, prices=c.prices))
-    if kind == "upload":
-        row = next((r for r in _doc(c.id)["files"] if r.get("id") == id_), None)
-        return bool(row) and not row.get("internal")
-    return internal is False
+def _sees_source(c: Caller, src: dict) -> bool:
+    return c.staff or any(r["kind"] == src.get("kind") and r["id"] == str(src.get("id")) for r in _listed(c, src.get("kind")))
 
 
 def visible_runs(c: Caller, archived: bool = False) -> list[dict]:
     rows = [r for r in _doc(c.id)["runs"] if (archived and c.staff) or not r.get("archived")]
     if not c.staff:
-        rows = [r for r in rows if not r.get("internal") and _sees_source(c, r["source"], bool(r.get("internal")))]
+        rows = [r for r in rows if not r.get("internal") and (r["source"].get("kind") == "upload" or _sees_source(c, r["source"]))]
     return sorted(rows, key=lambda r: str(r.get("created_at") or ""), reverse=True)
 
 
@@ -400,20 +409,20 @@ def _status(row: dict) -> str:
 
 
 def state_of(row: dict, now: list[dict]) -> dict:
-    """Is the run still about the part of today?  ``now`` = ``sources()``.  ``{"outdated": bool, "why": code, "revision": the newer one}``."""
+    """Is the run still about the part of today?  ``now`` = ``sources()``.  ``why`` = "gone" | "changed" | "newer", ``revision`` and ``current`` = the file
+    to take instead, when there is one."""
     src = row["source"]
     same = next((s for s in now if s["kind"] == src["kind"] and s["id"] == src["id"]), None)
-    if same is None:
-        if src["kind"] == "motor" or not any(s["kind"] == src["kind"] and stem(s["name"]) == stem(src["name"]) for s in now):
-            return {"outdated": True, "why": "gone", "revision": None}
-    elif same["sha256"] and same["sha256"] != src["sha256"]:
-        return {"outdated": True, "why": "changed", "revision": same["revision"]}
-    if src["kind"] != "motor":
-        later = [s for s in now if s["kind"] == src["kind"] and stem(s["name"]) == stem(src["name"]) and s["sha256"] != src["sha256"]
-                 and str(s["at"] or "") > str(src.get("at") or "")]
-        if later:
-            return {"outdated": True, "why": "newer", "revision": later[0]["revision"] or later[0]["name"]}
-    return {"outdated": False, "why": None, "revision": None}
+    part = [] if src["kind"] == "motor" else [s for s in now if s["kind"] == src["kind"] and stem(s["name"]) == stem(src["name"]) and s["sha256"] != src["sha256"]]
+    later = [s for s in part if str(s["at"] or "") > str(src.get("at") or "")]
+    why, take = None, None
+    if same is not None and same["sha256"] and same["sha256"] != src["sha256"]:
+        why, take = "changed", same
+    elif later:
+        why, take = "newer", later[0]
+    elif same is None:
+        why = "gone"
+    return {"outdated": why is not None, "why": why, "revision": take and (take["revision"] or take["name"]), "current": take and {k: take[k] for k in ("kind", "id", "name", "revision")}}
 
 
 def public(c: Caller, row: dict, now: list[dict]) -> dict:
@@ -455,7 +464,7 @@ def run_file(c: Caller, run_id: str, name: str) -> tuple[Path, dict]:
 def start_run(c: Caller, key: str, raw: dict, name: str = "", internal: bool | None = None) -> dict:
     """Check the set-up and put the run into the queue."""
     c.require_edit()
-    _J.require_solve_allowed()
+    _may_compute()
     d = _reading(c, key)
     try:
         geo = json.loads((d / "geometry.json").read_text(encoding="utf-8"))
@@ -478,7 +487,7 @@ def start_run(c: Caller, key: str, raw: dict, name: str = "", internal: bool | N
     _change(c.id, put)
     pid = c.id
     try:
-        _J.run_job(KIND, lambda: _work(pid, rid, d, geo, st), run_id=rid, body={"project": pid, "part": row["name"]}, block=False)
+        _J.run_job(KIND, lambda: _work(pid, rid, d, geo, st), run_id=rid, body={"project": pid, "part": row["name"]}, target=run_target.NO_MACHINE, block=False)
     except _J.JobAccepted:
         pass
     except BaseException:

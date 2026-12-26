@@ -95,6 +95,7 @@ def worker_url() -> str:
 #: * ``/api/family/report`` - the report reads the four solver routers' in-memory last-result stores;
 #: * ``/api/propellers/mission``, ``/api/flight/runs`` - missions that run as jobs of the queue (the short flight,
 #:   ``/api/flight/run``, is answered inside its request and stays on the API);
+#: * ``/api/structural`` - strength of any part: reads and writes ``projects/<id>/structural`` and asks the queue for its runs;
 #: * ``/mcp`` - an agent's ``simulate`` queues a job and ``get_job`` reads it back from the queue it was queued on.
 WORKER_PREFIXES = (
     "/api/simulation", "/api/static3d", "/api/mechanical", "/api/thermal", "/api/coupled", "/api/optimization",
@@ -104,6 +105,7 @@ WORKER_PREFIXES = (
     "/api/family/report",
     "/api/propellers/mission",
     "/api/flight/runs",
+    "/api/structural",
     "/mcp",
 )
 #: Exact paths (the same path with a sub-path is NOT the worker's): the material assignment is the worker's, the

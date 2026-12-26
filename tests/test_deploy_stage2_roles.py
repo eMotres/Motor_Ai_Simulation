@@ -43,6 +43,7 @@ def test_role_defaults_to_all_and_only_api_refuses_compute(monkeypatch):
     "/api/catalog/CIANO28/passport",          # minutes of FEM inside the request
     "/api/family/die/CIANO14 50 vadim",       # die rename / delete: the shared catalog is read-only in the API containers
     "/api/flight/runs", "/api/flight/runs/flt-0123456789/stop",       # a long flight is a job of the queue
+    "/api/structural/p1/runs", "/api/structural/p1/geometry/0123",    # strength of any part: jobs of the queue
     "/api/family/activate", "/api/family/cancel_running",             # they ask what runs in the workspace
 ])
 def test_worker_paths(path):

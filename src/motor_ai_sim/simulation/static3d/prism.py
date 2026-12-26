@@ -11,9 +11,9 @@ of 2-D blocks.  That structure is used everywhere here:
 * a part of the machine that is linear is assembled from two 2-D matrices per slab (:meth:`PrismSpace.add_linear`); only saturating iron
   needs element matrices (:meth:`PrismSpace.add_blocks`);
 * the preconditioner (:class:`Multilevel`) works in three nested spaces of the same mesh: the full one, where every vertical line of nodes is solved
-  exactly (thin slabs at the stack end couple along ``z`` far more strongly than across); linear in the plane and quadratic along ``z``, where
-  every plane is solved exactly (thick slabs of air couple the other way round); and linear in all directions, factorised, one eighth of the
-  unknowns.
+  exactly (thin slabs at the stack end couple along ``z`` far more strongly than across), colour after colour; linear in the plane and quadratic along
+  ``z``, where every plane is solved exactly (thick slabs of air couple the other way round); and linear in all directions, factorised, one eighth of
+  the unknowns.
 
 Constraints: ``u(slave) = sign * u(master)`` (sector cuts, a rotated rotor) and ``u = 0``.  They are applied to the numbering, so the matrix
 never holds a constrained unknown.
@@ -22,11 +22,13 @@ Units: metres.
 """
 from __future__ import annotations
 
+import copy
 import math
 from typing import Dict, Optional, Sequence, Tuple
 
 import numpy as np
 import scipy.sparse as sp
+from scipy.linalg.lapack import spbtrf, spbtrs
 
 __all__ = ["PrismSpace", "Multilevel", "Direct", "NotPositive", "pcg", "TRI_L", "TRI_W", "GZ", "GW"]
 
@@ -128,6 +130,11 @@ class _Pattern:
             self._indices, self._indptr = ind, ptr.astype(it)
         return sp.csr_matrix((data, self._indices, self._indptr), shape=(self.n, self.n), copy=False)
 
+    def forget(self) -> None:
+        """Drop the index arrays of the matrices; :meth:`matrix` and :meth:`planes` make them again."""
+        for name in ("_indices", "_indptr", "_plane_ind", "_plane_ptr"):
+            self.__dict__.pop(name, None)
+
     def gather(self, values: np.ndarray, sub: Optional[np.ndarray] = None) -> np.ndarray:
         """``values`` (nloc * nloc, T) of a 2-D element matrix -> the entries of the 2-D pattern."""
         pos, sg = (self.pos2, self.sgn2) if sub is None else (self.pos2[:, sub], self.sgn2[:, sub])
@@ -153,10 +160,11 @@ class PrismSpace:
 
     ``p`` (2, V) and ``z`` in metres.  ``ties`` = ``(slaves, masters, signs)`` vertex numbers; two tied vertices joined by an edge tie its
     midpoint too.  ``zero`` marks vertices held at 0 (an edge between two of them on the boundary is held too).  ``zero_bottom`` / ``zero_top``
-    hold the first / last level; otherwise that face is natural."""
+    hold the first / last level; otherwise that face is natural.  ``slip`` = ``(vertices (2, n), their signs, edges by their ends (2, 2, m), their signs)``:
+    further ties across a line on which the mesh is torn, see :mod:`rotation`; :meth:`with_slip` gives the same elements with others."""
 
     def __init__(self, p: np.ndarray, t: np.ndarray, z: Sequence[float], *, ties: Optional[Tuple[np.ndarray, np.ndarray, np.ndarray]] = None,
-                 zero: Optional[np.ndarray] = None, zero_bottom: bool = False, zero_top: bool = True):
+                 zero: Optional[np.ndarray] = None, zero_bottom: bool = False, zero_top: bool = True, slip: Optional[Tuple[np.ndarray, ...]] = None):
         self.p, self.t = np.asarray(p, float), np.asarray(t, np.int64)
         self.z = np.asarray(z, float)
         self.h = np.diff(self.z)
@@ -185,19 +193,33 @@ class PrismSpace:
         self.boundary_edge = count == 1
         self.N2 = self.V + self.E
         self.conn = np.vstack([self.t, self.V + self.tri_edges])
-        self.zero_bottom, self.zero_top, self.ties, self.zero = bool(zero_bottom), bool(zero_top), ties, zero
-        self._constrain(ties, np.zeros(self.V, bool) if zero is None else np.asarray(zero, bool))
-        first, last = (1 if zero_bottom else 0), 2 * self.n_slab + (0 if zero_top else 1)
-        self.fine = _Pattern(self.red2[self.conn], self.sgn2[self.conn], self.n2, self.n_slab, 2, first, last)
-        cfirst, clast = (1 if zero_bottom else 0), self.n_slab + (0 if zero_top else 1)
-        self.coarse = _Pattern(self.red1[self.t], self.sgn2[self.t], self.n1, self.n_slab, 1, cfirst, clast)
-        self.n = self.fine.n
+        self.zero_bottom, self.zero_top, self.ties, self.zero, self.slip = bool(zero_bottom), bool(zero_top), ties, zero, slip
+        self._number()
         #: gradients of the quadratic functions at the 6 points: (6 points, 2, 6 functions, T)
         self.dphi = np.einsum("qak,kdT->qdaT", _DPHI_L, self.dlam)
         self._S2 = np.einsum("q,qdaT,qdbT->abT", TRI_W, self.dphi, self.dphi) * self.area
         self._M2 = np.einsum("q,qa,qb->ab", TRI_W, PHI, PHI)[:, :, None] * self.area
 
     # ── constraints ──
+    def _number(self) -> None:
+        self._constrain(self.ties, np.zeros(self.V, bool) if self.zero is None else np.asarray(self.zero, bool))
+        first, last = (1 if self.zero_bottom else 0), 2 * self.n_slab + (0 if self.zero_top else 1)
+        self.fine = _Pattern(self.red2[self.conn], self.sgn2[self.conn], self.n2, self.n_slab, 2, first, last)
+        cfirst, clast = (1 if self.zero_bottom else 0), self.n_slab + (0 if self.zero_top else 1)
+        self.coarse = _Pattern(self.red1[self.t], self.sgn2[self.t], self.n1, self.n_slab, 1, cfirst, clast)
+        self.n = self.fine.n
+
+    def with_slip(self, slip: Optional[Tuple[np.ndarray, ...]]) -> "PrismSpace":
+        """The same elements tied together another way: only the numbers of the unknowns and the patterns of the matrices are new."""
+        other = copy.copy(self)
+        other.slip = slip
+        other._number()
+        return other
+
+    def forget(self) -> None:
+        self.fine.forget()
+        self.coarse.forget()
+
     def _constrain(self, ties, zero: np.ndarray) -> None:
         from .band import SignedUF
         uf = SignedUF(self.N2)
@@ -226,6 +248,17 @@ class PrismSpace:
                     continue
                 if f != e and not uf.union(int(self.V + e), int(self.V + f), int(isg[a])):
                     raise ValueError("contradictory ties at edge %d-%d" % (a, b))
+        if self.slip is not None:
+            vert, vs, edge, es = self.slip
+            for a, b, q in zip(vert[0].tolist(), vert[1].tolist(), np.asarray(vs, int).tolist()):
+                if not uf.union(a, b, q):
+                    raise ValueError("contradictory ties at vertex %d of the slip line" % a)
+            for (a, b), (c, d), q in zip(edge[0].T.tolist(), edge[1].T.tolist(), np.asarray(es, int).tolist()):
+                e, f = self.edge_number(a, b), self.edge_number(c, d)
+                if e is None or f is None:
+                    raise ValueError("the slip line has no edge between %d-%d and %d-%d" % (a, b, c, d))
+                if not uf.union(self.V + e, self.V + f, q):
+                    raise ValueError("contradictory ties at edge %d-%d of the slip line" % (a, b))
         root, sign = uf.classes()
         dead = np.zeros(self.N2, bool)
         np.logical_or.at(dead, root, zero2)
@@ -445,45 +478,81 @@ class _TriFinder:
 
 # ── the solver ───────────────────────────────────────────────────────────────────────────────────────────────────────
 
-class _LineSolver:
-    """Every vertical line of nodes solved exactly: the blocks are symmetric with two off-diagonals, factorised for all lines at once."""
+class _Lines:
+    """The vertical lines of nodes, every line solved exactly, colour after colour: no two lines of one colour share a triangle, so they do not see each other
+    and are solved all at once.  In single precision: half the numbers to carry to and fro, and a preconditioner needs no better.
 
-    def __init__(self, pat: _Pattern, data: np.ndarray):
+    ``order``: the unknown at every place of the new order, by colour, node, level; ``back``: the way back."""
+
+    def __init__(self, pat: _Pattern):
         nl, n2 = pat.nl, pat.n2
-        d2 = np.flatnonzero(pat.row2 == pat.col2)
+        colour = self._colours(pat)
+        node = np.argsort(colour, kind="stable")
+        place = np.empty(n2, np.int64)
+        place[node] = np.arange(n2)
+        self.order = (node[:, None] + n2 * np.arange(nl)).ravel()
+        self.back = (nl * place + np.arange(nl)[:, None]).ravel()
+        ends = np.concatenate([[0], np.cumsum(np.bincount(colour))])
+        self.colours, self.span = ends.size - 1, [slice(nl * a, nl * b) for a, b in zip(ends[:-1], ends[1:])]
+        # the pairs of levels that see each other: (level, number of its partner)
+        it = np.int64 if max(pat.nnz, pat.n) > 2 ** 31 - 2 else np.int32
+        i = np.repeat(np.arange(nl), pat.cnt)
+        m = np.arange(i.size) - np.repeat(np.cumsum(pat.cnt) - pat.cnt, pat.cnt)
+        row, col, hue = place[pat.row2], place[pat.col2], colour[pat.col2] - colour[pat.row2]
 
-        def entry(i: int, k: int) -> np.ndarray:
-            l, m = i + pat.first, i + k + pat.first
-            if i + k >= nl or m > pat.mlo[i] + pat.cnt[i] - 1:
-                return np.zeros(n2)
-            return data[pat.where(l, m)[d2]]
+        def half(side: np.ndarray, k: int) -> Tuple[sp.csr_matrix, np.ndarray]:
+            """What the lines of colour ``k`` see of the lines on one ``side``, and where its numbers stand in the matrix."""
+            e = np.flatnonzero(side & (colour[pat.row2] == k))
+            e = e[np.argsort(row[e], kind="stable")]
+            r = row[e] - ends[k]
+            deg = np.bincount(r, minlength=ends[k + 1] - ends[k])
+            start = np.cumsum(deg) - deg
+            to = i.size * start[r][:, None] + deg[r][:, None] * np.arange(i.size) + (np.arange(e.size) - start[r])[:, None]
+            at, ind = np.empty(to.size, it), np.empty(to.size, it)
+            at[to] = pat.lstart[i] + pat.cnt[i] * pat._sa_r[e][:, None] + m * pat._deg_r[e][:, None] + pat._j[e][:, None]
+            ind[to] = nl * col[e][:, None] + pat.mlo[i] - pat.first + m
+            ptr = np.append((i.size * start[:, None] + deg[:, None] * (np.cumsum(pat.cnt) - pat.cnt)).ravel(), to.size).astype(it)
+            return sp.csr_matrix((np.zeros(to.size, np.float32), ind, ptr), shape=(deg.size * nl, pat.n)), at
 
-        self.D, self.e, self.f = np.empty((nl, n2)), np.zeros((nl, n2)), np.zeros((nl, n2))
-        for l in range(nl):
-            a, b, c = entry(l, 0), entry(l, 1), entry(l, 2)
-            if l >= 1:
-                a = a - self.e[l - 1] ** 2 * self.D[l - 1]
-                b = b - self.f[l - 1] * self.D[l - 1] * self.e[l - 1]
-            if l >= 2:
-                a = a - self.f[l - 2] ** 2 * self.D[l - 2]
-            self.D[l] = a
-            self.e[l], self.f[l] = b / a, c / a
-        if not np.all(self.D > 0.0):
+        self.before, self.after = ([half(side, k) for k in range(self.colours)] for side in (hue < 0, hue > 0))
+        # the lines themselves: the diagonal and two more beside it, -1 where a level has no such partner
+        own = np.flatnonzero(pat.row2 == pat.col2)[node][:, None]
+        lev = np.arange(nl)
+        self.own = np.stack([np.where(lev + k + pat.first < pat.mlo + pat.cnt, pat.lstart[:-1] + pat.cnt * pat._sa_r[own]
+                                      + (lev + k + pat.first - pat.mlo) * pat._deg_r[own] + pat._j[own], -1).ravel() for k in range(3)])
+
+    @staticmethod
+    def _colours(pat: _Pattern) -> np.ndarray:
+        """Greedy, the nodes with the most neighbours first."""
+        near, start = pat.col2.tolist(), pat.start.tolist()
+        out = [-1] * pat.n2
+        for n in np.argsort(-pat.deg, kind="stable").tolist():
+            used = {out[k] for k in near[start[n]:start[n + 1]]}
+            c = 0
+            while c in used:
+                c += 1
+            out[n] = c
+        return np.array(out)
+
+    def update(self, data: np.ndarray) -> None:
+        for A, at in self.before + self.after:
+            A.data = data[at].astype(np.float32)
+        band = np.where(self.own < 0, 0.0, data[self.own])
+        self.factor, wrong = spbtrf(band.astype(np.float32), lower=1)
+        if wrong:
             raise ValueError("the operator is not positive definite")
-        self.nl, self.n2 = nl, n2
 
-    def __call__(self, r: np.ndarray) -> np.ndarray:
-        y = r.reshape(self.nl, self.n2).copy()
-        for l in range(1, self.nl):
-            y[l] -= self.e[l - 1] * y[l - 1]
-            if l >= 2:
-                y[l] -= self.f[l - 2] * y[l - 2]
-        y /= self.D
-        for l in range(self.nl - 2, -1, -1):
-            y[l] -= self.e[l] * y[l + 1]
-            if l + 2 < self.nl:
-                y[l] -= self.f[l] * y[l + 2]
-        return y.ravel()
+    def relax(self, k: int, b: np.ndarray, x: np.ndarray, first: bool = False) -> None:
+        """Solve the lines of colour ``k`` with what the others hold; ``first``: the later colours hold nothing yet."""
+        a = self.span[k]
+        t = b[a] - self.before[k][0] @ x
+        if not first:
+            t -= self.after[k][0] @ x
+        x[a] = spbtrs(self.factor[:, a], t, lower=1, overwrite_b=1)[0]
+
+    def left(self, x: np.ndarray) -> np.ndarray:
+        """What a first sweep leaves of the right side: only what a later colour did to an earlier one."""
+        return -np.concatenate([A @ x for A, _at in self.after])
 
 
 class _Cholesky:
@@ -557,11 +626,8 @@ class Direct:
     def name(self) -> str:
         return self.chol.name
 
-    def update(self, A: sp.csr_matrix, data=None, tangent: bool = False) -> None:
+    def update(self, A: sp.csr_matrix, data=None) -> None:
         self.chol.factorize(A)
-
-    def renew(self) -> bool:
-        return False
 
     def __call__(self, r: np.ndarray) -> np.ndarray:
         return self.chol(r)
@@ -573,24 +639,22 @@ class Direct:
 class Multilevel:
     """One symmetric cycle through three nested spaces, for conjugate gradients.
 
-    1. all functions: a few Chebyshev-accelerated sweeps of the line smoother, before and after the rest;
+    1. all functions: the lines of nodes colour by colour (:class:`_Lines`), once forwards before the rest and once backwards after it;
     2. linear in the plane, quadratic along ``z``: every level solved exactly in the plane, side by side.  Without this step the iteration crawls: in
        a slab much thicker than its triangles the functions of the middle level hang on their neighbours in the plane, not on their line, and the
        linear functions do not contain them (68 steps instead of 16 to 1e-5 on the thin motor with linear iron, 84 instead of 32 saturated);
-    3. linear in all directions: factorised."""
+    3. linear in all directions: factorised.
+
+    It is positive definite for any material: the lines are solved exactly, and the two other steps together reach at most twice the right step."""
 
     #: ``sqrt(r . M r)`` is about half the true error in the energy norm (0.50 ... 0.66 with linear iron, 0.29 ... 0.59 saturated, measured)
     quality = 0.5
     #: largest eigenvalue of the operator against its blocks within the levels: that of the quadratic line element, exact for a tensor product
     PLANES = 15.0 / 7.0
-    #: No eigenvalue of ``(line blocks)^-1 A`` lies above 6, because an element has six lines of nodes, and the smoother stays below 1 up to 7/6 of
-    #: ``lmax``: with 6 / (7/6) the cycle is positive definite whatever the material does.  Isotropic material has 2.2, the slope of a saturated curve,
-    #: which is soft in one direction only, up to 4.7.  Looking for the value in every step takes as long as it saves (thin motor, both states together).
-    SAFE = 5.2
 
-    def __init__(self, space: PrismSpace, *, sweeps: int = 2):
-        self.space, self.sweeps = space, int(sweeps)
-        self.P = sp.kron(sp.identity(space.fine.nl), space.in_plane(), format="csr")
+    def __init__(self, space: PrismSpace):
+        self.space, self.lines = space, _Lines(space.fine)
+        self.P = sp.kron(sp.identity(space.fine.nl), space.in_plane(), format="csr")[self.lines.order].astype(np.float32)
         self.L = sp.kron(space.along(), sp.identity(space.n1), format="csr")
         self.Pt, self.Lt = self.P.T.tocsr(), self.L.T.tocsr()
         self.linear, self.planes = _Cholesky(), _Cholesky()
@@ -600,65 +664,24 @@ class Multilevel:
     def name(self) -> str:
         return self.linear.name
 
-    def update(self, A: sp.csr_matrix, data: Tuple[np.ndarray, np.ndarray, np.ndarray], tangent: bool = False) -> None:
-        """``tangent``: the material is the slope of a magnetisation curve; the largest eigenvalue is not looked for then, :attr:`SAFE` is taken."""
+    def update(self, A: sp.csr_matrix, data: Tuple[np.ndarray, np.ndarray, np.ndarray]) -> None:
         s = self.space
-        self.A = A
-        self.line = _LineSolver(s.fine, data[0])
+        self.lines.update(data[0])
         self.linear.factorize(s.coarse.matrix(data[1]))
         self.planes.factorize(s.coarse.planes(data[2]))
-        # the smoother damps the upper part of the spectrum of (line blocks)^-1 A
-        self._range(self.SAFE if tangent else min(1.1 * self._lanczos(np.random.default_rng(0).standard_normal(s.n), 10), self.SAFE))
-
-    def renew(self) -> bool:
-        """After a solve that went wrong: the largest eigenvalue is no longer guessed.  False when that was so already."""
-        if self.lmax >= self.SAFE:
-            return False
-        self._range(self.SAFE)
-        return True
-
-    def _range(self, top: float) -> None:
-        self.lmax, self.lmin = top, top / 6.0
-
-    def _lanczos(self, u: np.ndarray, steps: int) -> float:
-        """Largest eigenvalue of ``A x = lambda (line blocks) x`` seen from ``u``."""
-        al, be = [], []
-        v = self.line(u)
-        n = math.sqrt(float(u @ v))
-        old, u, v = 0.0, u / n, v / n
-        for j in range(steps):
-            w = self.A @ v
-            al.append(float(v @ w))
-            w -= al[-1] * u + (be[-1] * old if j else 0.0)
-            z = self.line(w)
-            be.append(math.sqrt(max(float(w @ z), 0.0)))
-            if be[-1] <= 1e-12 * al[0]:
-                break
-            old, u, v = u, w / be[-1], z / be[-1]
-        k = len(al)
-        return float(np.linalg.eigvalsh(np.diag(al) + np.diag(be[:k - 1], 1) + np.diag(be[:k - 1], -1))[-1])
-
-    def _smooth(self, r: np.ndarray) -> np.ndarray:
-        """Chebyshev iteration for ``A x = r`` from zero."""
-        th, de = 0.5 * (self.lmax + self.lmin), 0.5 * (self.lmax - self.lmin)
-        s1 = th / de
-        rho = 1.0 / s1
-        d = self.line(r) / th
-        x = d.copy()
-        for _ in range(self.sweeps - 1):
-            r = r - self.A @ d
-            new = 1.0 / (2.0 * s1 - rho)
-            d = new * rho * d + 2.0 * new / de * self.line(r)
-            rho = new
-            x += d
-        return x
 
     def __call__(self, r: np.ndarray) -> np.ndarray:
         self.applied += 1
-        x = self._smooth(r)
-        q = self.Pt @ (r - self.A @ x)
-        x += self.P @ (self.planes(q) / self.PLANES + self.L @ self.linear(self.Lt @ q))
-        return x + self._smooth(r - self.A @ x)
+        g = self.lines
+        b = r[g.order].astype(np.float32)
+        x = np.zeros_like(b)
+        for k in range(g.colours):
+            g.relax(k, b, x, first=True)
+        q = (self.Pt @ g.left(x)).astype(float)
+        x += self.P @ (self.planes(q) / self.PLANES + self.L @ self.linear(self.Lt @ q)).astype(np.float32)
+        for k in reversed(range(g.colours)):
+            g.relax(k, b, x)
+        return x[g.back].astype(float)
 
     def release(self) -> None:
         self.linear.release()

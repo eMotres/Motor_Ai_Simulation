@@ -127,6 +127,16 @@ def phase_currents(section: MotorSection, i_phase_rms: float,
     return exc.currents(float(rotor_angle_deg)), prov
 
 
+def winding_layout(section: MotorSection) -> List[Tuple[str, int]]:
+    """``(phase, direction)`` slot by slot, the winding the 2-D solver gives this machine: the automatic one, or the text typed into the winding block of
+    the configuration when it has one entry for every slot."""
+    from motor_ai_sim.config import get_config
+    from motor_ai_sim.simulation.geometry_2d import build_winding_layout
+    wind = dict((get_config() or {}).get("winding") or {})
+    return build_winding_layout(int(section.num_slots), int(section.num_poles) // 2, single_layer=int(float(wind.get("layers") or 1)) == 1,
+                                layout_str=wind.get("layout") or None)
+
+
 def slot_current_densities(section: MotorSection, I_ph: Dict[str, float]
                            ) -> Tuple[List[object], np.ndarray, dict]:
     """(coil polygons, J_z per polygon, provenance), straight out of the 2D solver.
@@ -140,7 +150,6 @@ def slot_current_densities(section: MotorSection, I_ph: Dict[str, float]
     machine than the 2D model it is being compared with.
     """
     from motor_ai_sim.simulation.fem_solver_2d import DOM_COIL_BASE, build_materials
-    from motor_ai_sim.simulation.geometry_2d import build_winding_layout
 
     polys = section.polys_full
     if polys is None:
@@ -150,7 +159,7 @@ def slot_current_densities(section: MotorSection, I_ph: Dict[str, float]
         raise ValueError(
             "the cross-section carries no coil polygons — there is no winding "
             "to close, and a torque computed without one would be cogging")
-    layout = build_winding_layout(section.num_slots, section.num_poles // 2)
+    layout = winding_layout(section)
     n_wires = int(round(section.geo["num_wires_per_slot"]))
     mats = build_materials(dict(I_ph), layout, polys, 0.0, 1e-5, n_wires)
 
@@ -364,8 +373,7 @@ def build_winding_T(section: MotorSection,
     n_slot = int(section.num_slots)
     want: Dict[int, float] = {}
     n_wires = int(round(section.geo["num_wires_per_slot"]))
-    from motor_ai_sim.simulation.geometry_2d import build_winding_layout
-    layout = build_winding_layout(n_slot, section.num_poles // 2)
+    layout = winding_layout(section)
     for k in range(n_slot):
         ph, d = layout[k]
         want[k] = float(d) * float(I_ph[ph]) * n_wires

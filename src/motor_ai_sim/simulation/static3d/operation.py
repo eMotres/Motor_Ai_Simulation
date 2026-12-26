@@ -1,0 +1,365 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) MOTRES d.o.o. and contributors
+"""A machine at work: its rotor taken through an electrical period with the currents that belong to every position.
+
+    w = Operation(WoundMachine.build(geo, steps=48), 48, workers=4)
+    r = w.period(current_rms=48.9, gamma_deg=20.0, rpm=4000.0)     # current of one coil
+    r["torque"], r["linkage"], r["voltage_line_peak"]
+    lost = w.demagnetise(70.0, 20.0)                               # the magnets after the peak load; period() then runs with what is left
+    w.release()
+
+Conventions are those of the 2-D solver: the rotor turns counter-clockwise, ``gamma`` counts from the q axis against the direction of the magnets' flux (positive:
+the current weakens the magnets), phase B follows A by 120 degrees.  The d axis is not a table: it is where the magnets' own linkages point.
+
+One third of half a period is computed.  60 electrical degrees later the machine is in the same state again, with the phases changed over and the sign
+turned, because the winding is symmetric; :meth:`Operation.symmetry` checks this on the section, for every winding anew.
+
+``workers`` > 1: neighbouring positions go to a process of their own, which keeps its solutions as starts for the next time.  The processes are forked, so
+nothing may have been solved in the parent before (the direct solver's threads do not survive a fork); where there is no fork, one process does everything."""
+from __future__ import annotations
+
+import math
+import multiprocessing
+import time
+from multiprocessing.connection import wait
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+
+import numpy as np
+
+from .magnets import MagnetLoss, MagnetState
+from .omega import OmegaModel, OmegaSolution
+from .rotation import torque, turning_field
+from .sheet_loss import SheetLoss
+from .strip_loss import StripLoss
+from .wound_machine import WoundMachine
+
+__all__ = ["Operation", "whole_period", "derivative"]
+
+_E3 = np.exp(2j * np.pi / 3.0 * np.arange(3))
+PHASES = ("A", "B", "C")
+
+
+def whole_period(sixth: np.ndarray, sense: int = 1) -> np.ndarray:
+    """Phase values ``(n, 3)`` over 60 electrical degrees -> ``(6 n, 3)`` over the period: ``A(t + 60) = -B(t)`` and so on; ``sense`` = -1 for the phases in the
+    order A, C, B."""
+    out, turn = [np.asarray(sixth, float)], [1, 2, 0] if sense > 0 else [2, 0, 1]
+    for _ in range(5):
+        out.append(-out[-1][:, turn])
+    return np.concatenate(out)
+
+
+def derivative(v: np.ndarray) -> np.ndarray:
+    """``dv / d angle`` [per electrical radian] of values sampled over exactly one period, by their Fourier series."""
+    n = len(v)
+    k = np.fft.fftfreq(n, 1.0 / n)
+    if n % 2 == 0:
+        k[n // 2] = 0.0
+    return np.fft.ifft(1j * k.reshape((-1,) + (1,) * (np.ndim(v) - 1)) * np.fft.fft(v, axis=0), axis=0).real
+
+
+def _serve(pipe, op: "Operation") -> None:
+    """A worker: does what it is asked on its own copy of the machine until it is sent ``None``."""
+    op.workers, op._crew = 1, []
+    op._tell = lambda *a: pipe.send(("tell", a))
+    while True:
+        job = pipe.recv()
+        if job is None:
+            return
+        try:
+            pipe.send(("done", getattr(op, job[0])(*job[1:])))
+        except Exception as exc:                                                              # the parent raises it again
+            pipe.send(("failed", "%s: %s" % (type(exc).__name__, exc)))
+
+
+class Operation:
+    """One machine at any position of its rotor.  Positions are numbered in steps: ``steps`` of them make an electrical period."""
+
+    def __init__(self, machine: WoundMachine, steps: int, *, tol: float = 3e-3, flat_tol: float = 1e-4, max_newton: int = 60, workers: int = 1):
+        if machine.ring is None:
+            raise ValueError("build the machine with steps=%d: its rotor cannot be turned" % steps)
+        r, p = machine.ring, machine.section.pole_pairs
+        edges = r.cells * r.sectors
+        if edges % (p * steps):
+            raise ValueError("a ring of %d edges cannot make %d steps in each of %d periods" % (edges, steps, p))
+        if steps % 6:
+            raise ValueError("the number of steps must be a multiple of 6")
+        self.machine, self.steps, self.edges = machine, int(steps), edges // (p * steps)
+        self.tol, self.flat_tol, self.max_newton = float(tol), float(flat_tol), int(max_newton)
+        self.flat0 = machine.plane()
+        self.share = turning_field(machine.sect, machine.section)
+        self.names = list(machine.drive)
+        self._kept: Dict[int, Tuple[Optional[OmegaSolution], OmegaSolution]] = {}             #: position -> the last solution there, whole and section
+        self._axis: Optional[Tuple[float, int]] = None
+        self.magnets: Optional[MagnetState] = None                                            #: what the magnets have lost; None = as new
+        self.workers = min(int(workers), self.steps // 6) if "fork" in multiprocessing.get_all_start_methods() else 1
+        self._crew: List[Tuple[Any, Any]] = []
+        self._tell: Callable[..., None] = lambda *a: None
+        self.steel: Dict[str, SheetLoss] = {}                                                 #: the fields in the sheets of the last period, for pictures
+
+    # ── positions ──
+    def _model(self, base: OmegaModel, j: int) -> OmegaModel:
+        return base.turned(base.space.with_slip(self.machine.ring.ties(self.edges * int(j))))
+
+    def _flat(self, j: int, currents: Dict[str, float], start: Optional[OmegaSolution] = None) -> OmegaSolution:
+        mod = self._model(self.flat0, j)
+        sol = mod.solve(currents, tol=self.flat_tol, max_newton=self.max_newton, start=None if start is None else mod.beginning(start))
+        mod.release()                                                                       # matrices and factors; the solution keeps the elements
+        return sol
+
+    def linkage(self, sol: OmegaSolution) -> np.ndarray:
+        return np.array([sol.linkage[n] for n in self.names])
+
+    def torque(self, sol: OmegaSolution) -> float:
+        return torque(sol, self.share)
+
+    @property
+    def axis(self) -> Tuple[float, int]:
+        """``(angle, sense)``: where the magnets' linkages point in the plane of the phases at position 0 [rad], and the direction this angle takes when the
+        rotor turns counter-clockwise."""
+        if self._axis is None:
+            self._axis = self._ask([("_find_axis",)])[0]
+            if self._crew:
+                self._ask([("_take_axis", self._axis)] * len(self._crew))
+        return self._axis
+
+    def _find_axis(self) -> Tuple[float, int]:
+        a = self._flat(0, {})
+        b = self._flat(1, {}, a)
+        va, vb = (complex(self.linkage(q)[:3] @ _E3) for q in (a, b))
+        return float(np.angle(va)), 1 if (vb * np.conj(va)).imag > 0.0 else -1
+
+    def _take_axis(self, axis: Tuple[float, int]) -> None:
+        self._axis = axis
+
+    def currents(self, j: int, amplitude: float, gamma_deg: float) -> Dict[str, float]:
+        """Current of one coil of every phase [A] at position ``j``: ``amplitude`` at ``gamma`` from the q axis."""
+        a0, sense = self.axis
+        te = a0 + sense * (0.5 * math.pi + math.radians(gamma_deg) + 2.0 * math.pi * j / self.steps)
+        return {n: float(amplitude * math.cos(te - 2.0 * math.pi * k / 3.0)) for k, n in enumerate(PHASES)}
+
+    def symmetry(self, amplitude: float = 0.0, gamma_deg: float = 0.0) -> float:
+        """By how much the section 60 degrees later differs from what the symmetry says, as a part of the largest linkage."""
+        self.axis
+        return self._ask([("_symmetry", amplitude, gamma_deg)])[0]
+
+    def _symmetry(self, amplitude: float, gamma_deg: float) -> float:
+        n = self.steps // 6
+        a, b = (self._flat(j, self.currents(j, amplitude, gamma_deg) if amplitude else {}) for j in (0, n))
+        want = whole_period(self.linkage(a)[None, :3], self.axis[1])[1]
+        return float(np.abs(self.linkage(b)[:3] - want).max() / np.abs(want).max())
+
+    def at(self, j: int, currents: Dict[str, float], *, ends: bool = True) -> Dict[str, Any]:
+        """The machine at position ``j``: ``flat`` (the section over the length of the stack) and, with ``ends``, the whole one.  The start is the last solution
+        at this position, or at the nearest one there is."""
+        t, j = time.perf_counter(), int(j)
+        order = sorted(self._kept, key=lambda k: (abs(k - j), k))
+        flat = self._flat(j, currents, self._kept[order[0]][1] if order else None)
+        out: Dict[str, Any] = {"position": j, "currents": dict(currents), "flat": flat, "seconds_flat": time.perf_counter() - t}
+        sol, before = next((self._kept[k] for k in order if self._kept[k][0] is not None), (None, None))
+        if ends:
+            t = time.perf_counter()
+            mod = self._model(self.machine.model, j)
+            if sol is None:
+                x = OmegaSolution(mod, np.zeros(mod.space.n), np.zeros(len(self.names)), True, False, state=mod._extruded(flat))
+            else:
+                x = mod.beginning(sol, before, flat)
+            sol = mod.solve(currents, tol=self.tol, max_newton=self.max_newton, start=x)
+            mod.release()
+            self._kept[j] = (sol, flat)
+            out.update(sol=sol, seconds=time.perf_counter() - t)
+        elif sol is None:
+            self._kept[j] = (None, flat)
+        return out
+
+    # ── the workers ──
+    def _ask(self, jobs: Sequence[Tuple[Any, ...]], watch: Optional[Callable[..., None]] = None) -> List[Any]:
+        """Method names with their arguments, one per worker, done side by side; ``watch`` gets what they tell on the way."""
+        if self.workers <= 1:
+            self._tell = watch or (lambda *a: None)
+            return [getattr(self, q[0])(*q[1:]) for q in jobs]
+        if not self._crew:
+            ctx = multiprocessing.get_context("fork")
+            for _ in range(self.workers):
+                here, there = ctx.Pipe()
+                p = ctx.Process(target=_serve, args=(there, self), daemon=True)
+                p.start()
+                there.close()
+                self._crew.append((here, p))
+        pipes = {}
+        for i, q in enumerate(jobs):
+            self._crew[i][0].send(q)
+            pipes[self._crew[i][0]] = i
+        out, wrong = [None] * len(jobs), None
+        while pipes:
+            for c in wait(list(pipes)):
+                try:
+                    kind, what = c.recv()
+                except EOFError:
+                    kind, what = "failed", "a worker died (memory?)"
+                if kind == "tell":
+                    if watch is not None:
+                        watch(*what)
+                    continue
+                i = pipes.pop(c)
+                if kind == "done":
+                    out[i] = what
+                else:
+                    wrong = wrong or what
+        if wrong:
+            raise RuntimeError(wrong)
+        return out
+
+    def _shares(self, n: int) -> List[List[int]]:
+        return [q.tolist() for q in np.array_split(np.arange(n), max(self.workers, 1)) if q.size]
+
+    # ── the magnets ──
+    def demagnetise(self, current_rms: float, gamma_deg: float = 0.0, *, ends: bool = True, passes: int = 20, tol: float = 2e-5, alike: bool = True,
+                    watch: Optional[Callable[..., None]] = None) -> Dict[str, Any]:
+        """The magnets, as new, under this load until they stop losing: the rotor goes through the positions again and again, and every converged field may weaken
+        them (:class:`magnets.MagnetState`).  They stay as they are afterwards; :meth:`renew` takes it back.
+
+        A round that takes less than ``tol`` of all remanence is the last one.  ``settled`` = ``False``: they were still losing after ``passes`` rounds (magnets
+        far beyond the end of their curve); ``last_round_pct`` says how much."""
+        self.renew()
+        self.axis                                                                             # where it points is asked while the magnets are new
+        state = MagnetState(self.machine, self.machine.model if ends else self.flat0, alike=alike)
+        amp = math.sqrt(2.0) * float(current_rms)
+        for used in range(1, passes + 1):
+            before = state.left()
+            for part in self._ask([("_wear", js, amp, gamma_deg, ends, alike, state.part) for js in self._shares(self.steps // 6)], watch):
+                np.minimum(state.part, part, out=state.part)
+            fell = before - state.left()
+            if fell <= tol:
+                break
+        self.magnets = state
+        self._everybody("_weaken", state.strength, ends)
+        return dict(state.summary(), passes=used, settled=fell <= tol, last_round_pct=100.0 * fell)
+
+    def _wear(self, js: Sequence[int], amp: float, gamma_deg: float, ends: bool, alike: bool, part: np.ndarray) -> np.ndarray:
+        state = MagnetState(self.machine, self.machine.model if ends else self.flat0, alike=alike)
+        state.part[:] = part
+        self._weaken(state.strength, ends)
+        for j in js:
+            q = self.at(j, self.currents(j, amp, gamma_deg), ends=ends)
+            if state.update(q["sol"] if ends else q["flat"]):
+                self._weaken(state.strength, ends)
+            self._tell(j, 100.0 * (1.0 - state.left()), q.get("seconds", q["seconds_flat"]))
+        return state.part.copy()
+
+    def _weaken(self, strength: Optional[np.ndarray], ends: bool) -> None:
+        if ends:
+            self.machine.model.weaken(strength)
+            self.flat0.weaken(None if strength is None else strength[[0]])                    # the lowest slab is the middle of the stack
+        else:
+            self.flat0.weaken(strength)
+
+    def _everybody(self, name: str, *args: Any) -> None:
+        self._ask([(name, *args)] * max(len(self._crew), 1))
+        if self._crew:
+            getattr(self, name)(*args)
+
+    def renew(self) -> None:
+        """Magnets as new."""
+        if self.magnets is not None or self.flat0.strength is not None:
+            self._everybody("_weaken", None, self.machine.model is not None)
+        self.magnets = None
+
+    # ── a period ──
+    def period(self, current_rms: float, gamma_deg: float = 0.0, *, rpm: float = 0.0, parallel: int = 1, ends: bool = True, resistance: float = 0.0,
+               watch: Optional[Callable[..., None]] = None, magnet_sigma: float = 0.0, slice_mm: float = 0.0, sheets: bool = False,
+               strip_resistivity: float = 0.0) -> Dict[str, Any]:
+        """The machine over a period.  ``current_rms`` of one COIL [A]; ``parallel`` paths of the winding, ``resistance`` of a phase between terminal and star
+        [Ohm].  Torque [N m], linkages of a phase at its terminals [Wb], voltages [V]; ``flat_*`` are the same without ends.
+
+        ``sheets``: the loss in the sheets (:class:`sheet_loss.SheetLoss`).  ``magnet_sigma`` [S/m]: the loss in the magnets, whole or in slices of
+        ``slice_mm`` along the shaft (:class:`magnets.MagnetLoss`); one position more is solved for it.  ``strip_resistivity`` [Ohm m]: what the end turns lose
+        beyond their plain resistance (:class:`strip_loss.StripLoss`), beside it ``plain``, the loss of an even current in them."""
+        n, p = self.steps // 6, self.machine.section.pole_pairs
+        amp = math.sqrt(2.0) * float(current_rms)
+        cur = [self.currents(j, amp, gamma_deg) for j in range(self.steps)]
+        eddy = MagnetLoss(self.machine, magnet_sigma, slice_mm) if magnet_sigma > 0.0 and rpm and ends else None
+        steel = {"flat": SheetLoss(self.machine, self.flat0)} if sheets and rpm else {}
+        if steel and ends:
+            steel["whole"] = SheetLoss(self.machine)
+        wanted = {"flat": {}, "whole": {}}
+        for k, m in steel.items():
+            wanted[k]["sheets"] = (SheetLoss.sample, m.index)
+        if eddy is not None:
+            wanted["whole"]["magnets"] = (MagnetLoss.sample, eddy.tri, eddy.z)
+        strips = StripLoss(self.machine, strip_resistivity) if strip_resistivity > 0.0 and rpm and ends else None
+        if strips is not None:
+            wanted["whole"]["strips"] = (StripLoss.sample, *strips.points)
+        got = self._ask([("_through", js, amp, gamma_deg, ends, wanted) for js in self._shares(n + (eddy is not None))], watch)
+        points = [e for part in got for e in part]
+        for e in points:
+            f = e.pop("fields")
+            if eddy is not None:
+                eddy.fields.append(f["whole"]["magnets"])
+            if strips is not None and len(strips.samples) < n:
+                strips.samples.append(f["whole"]["strips"])
+            for k, m in steel.items():
+                if len(m.samples) < n:
+                    m.samples.append(f[k]["sheets"])
+        points = points[:n]
+        amps = np.array([[c[q] for q in PHASES] for c in cur])
+        out = {"steps": self.steps, "current_coil_rms": float(current_rms), "gamma_deg": float(gamma_deg), "rpm": float(rpm), "parallel": int(parallel), "points": points,
+               "axis_deg": math.degrees(self.axis[0]), "sense": self.axis[1]}
+        out.update({"flat_" + k: v for k, v in self._results([e["flat"] for e in points], amps, rpm, parallel, resistance).items()})
+        if ends:
+            out.update(self._results([e["whole"] for e in points], amps, rpm, parallel, resistance))
+        if eddy is not None:
+            out["magnets"] = eddy.loss(60.0 / (rpm * p * self.steps))
+        for k, m in steel.items():
+            out["sheets" if k == "whole" else "flat_sheets"] = m.loss(rpm / 60.0 * p)
+        if strips is not None:
+            coil = self.machine.coil
+            out["strips"] = dict(strips.loss(rpm / 60.0 * p), plain=strip_resistivity * float(current_rms) ** 2 * 2.0 * float(strips.length.sum()) * coil.turns * strips.coils
+                                 / (coil.strip_w * coil.strip_h * 1e-6))
+        self.steel = steel
+        return out
+
+    def _through(self, js: Sequence[int], amp: float, gamma_deg: float, ends: bool, wanted: Dict[str, Dict[str, Tuple[Any, ...]]]) -> List[Dict[str, Any]]:
+        """The positions ``js`` one after the other; ``wanted``: what to keep of the fields, ``{"flat" | "whole": {name: (function, arguments after the solution)}}``."""
+        out = []
+        for j in js:
+            q = self.at(j, self.currents(j, amp, gamma_deg), ends=ends)
+            e = {"position": j, "currents": q["currents"], "flat": self._read(q["flat"]), "seconds_flat": q["seconds_flat"]}
+            if ends:
+                e.update(whole=self._read(q["sol"]), seconds=q["seconds"], newton=q["sol"].info["newton"], cg=q["sol"].info["cg"])
+            self._tell(j, e)
+            e["fields"] = {k: {name: f[0](q["flat" if k == "flat" else "sol"], *f[1:]) for name, f in w.items()} for k, w in wanted.items()}
+            out.append(e)
+        return out
+
+    def _read(self, sol: OmegaSolution) -> Dict[str, Any]:
+        return {"linkage": self.linkage(sol).tolist(), "torque": self.torque(sol), "co_energy": sol.co_energy}
+
+    def _results(self, q: Sequence[Dict[str, Any]], amps: np.ndarray, rpm: float, parallel: int, resistance: float) -> Dict[str, Any]:
+        T = np.array([e["torque"] for e in q])
+        psi = whole_period(np.array([e["linkage"][:3] for e in q]), self.axis[1])                       # of all coils of a phase in series
+        d = derivative(psi)
+        p = self.machine.section.pole_pairs
+        mean = float(T.mean())
+        out = {"torque": mean, "torque_points": T.tolist(), "ripple_pct": 100.0 * float(T.max() - T.min()) / abs(mean) if mean else float("nan"),
+               "torque_from_linkages": p * float((amps * d).sum(1).mean()),                              # work of the currents over a period: the check of the mean
+               "linkage": (psi / parallel).tolist(), "linkage_first": (np.abs(np.fft.fft(psi, axis=0)[1]) * 2.0 / len(psi) / parallel).tolist()}
+        if rpm:
+            w = 2.0 * math.pi * rpm / 60.0 * p
+            v = resistance * amps * parallel + w * d / parallel
+            line = v - np.roll(v, -1, axis=1)
+            out.update(voltage_phase=v.tolist(), voltage_line_peak=float(np.abs(line).max()), voltage_line_rms=float(np.sqrt((line ** 2).mean())))
+        return out
+
+    def release(self) -> None:
+        for pipe, p in self._crew:
+            try:
+                pipe.send(None)
+            except (BrokenPipeError, OSError):
+                pass
+            p.join(5.0)
+            if p.is_alive():
+                p.terminate()
+        self._crew = []
+        self._kept.clear()
+        self.flat0.release()
+        self.machine.release()

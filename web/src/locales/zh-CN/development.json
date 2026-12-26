@@ -325,6 +325,7 @@
     "tip": "{count} 条未读消息",
     "new": "新消息"
   },
+  "diagram": {"open": "打开系统图", "unreadable": "无法读取此系统图：{reason}", "discard": "不保存更改并关闭？", "edit": "编辑", "editTip": "移动模块、在连接点之间画线、修改详细信息", "save": "保存", "addBlock": "添加模块", "newBlock": "新模块", "delete": "删除", "close": "关闭系统图", "closeDetails": "关闭详细信息", "title": "标题", "subtitle": "第二行", "label": "标签", "layer": "图层", "direction": "方向", "oneWay": "单向", "bothWays": "双向", "statusLabel": "状态", "params": "参数，每行一个", "note": "备注", "openPoints": "待定事项", "connections": "连接", "mismatch": "两侧参数不匹配", "specification": "打开技术规格", "status": {"decided": "已确定", "open": "建议", "gap": "未解决"}},
   "documents": {
     "loading": "正在加载文件…",
     "upload": "上传",

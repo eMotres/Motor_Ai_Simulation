@@ -49,7 +49,8 @@ const Block = memo(function Block({ data, selected }: NodeProps<Node<BlockData>>
     </Box>
     {block.stage && <Typography noWrap sx={{ fontSize: 11.5, lineHeight: '15px', color: INK_2 }}>{words.stage(block.stage)}</Typography>}
     {block.subtitle && <Typography sx={{ fontSize: 12, lineHeight: '15px', color: INK_2 }}>{block.subtitle}</Typography>}
-    {block.facts?.map((f, i) => <Typography key={i} noWrap sx={{ fontSize: 12, lineHeight: '16px' }}><Box component="span" sx={{ color: INK_2 }}>{words.fact(f)}: </Box>{f.text}</Typography>)}
+    {block.facts?.map((f, i) => <Typography key={i} component="div" sx={{ fontSize: 12, lineHeight: '16px', display: 'flex', gap: '4px', whiteSpace: 'nowrap' }}><Box component="span" sx={{ color: INK_2, minWidth: 0, flexShrink: 1, overflow: 'hidden', textOverflow: 'ellipsis' }}>{words.fact(f)}:</Box>
+      <Box component="span" sx={{ minWidth: 0, flexShrink: 0, maxWidth: 'calc(100% - 34px)', overflow: 'hidden', textOverflow: 'ellipsis' }}>{f.text}</Box></Typography>)}
     <Ports editing={editing} />
   </Box>;
 });
@@ -124,7 +125,7 @@ async function svgToPng(svg: string, width: number, height: number): Promise<Blo
   } finally { URL.revokeObjectURL(url); }
 }
 
-const read = (raw: unknown): ProjectDiagram => arrange(adopt(parseDiagram(raw)));
+const FIT = { padding: 0.03, maxZoom: 1.4 };
 const NOTHING: ReadonlySet<string> = new Set();
 
 export default function ProjectDiagramView({ name, canEdit, load, reloadKey, save, onClose, escape, onState, left, right, self, parts, stamp, t }: ProjectDiagramProps) {
@@ -139,6 +140,9 @@ export default function ProjectDiagramView({ name, canEdit, load, reloadKey, sav
   const [saving, setSaving] = useState(false);
   const [menu, setMenu] = useState<{ kind: 'add' | 'picture'; at: HTMLElement } | null>(null);
   const loader = useRef(load); loader.current = load;
+  const area = useRef<HTMLDivElement>(null);
+  const room = () => { const b = area.current; return b?.clientWidth && b.clientHeight ? b.clientWidth / b.clientHeight : undefined; };
+  const read = (raw: unknown): ProjectDiagram => arrange(adopt(parseDiagram(raw)), false, room());
   const latest = useRef(doc); latest.current = doc;
   const known = useRef<Set<string>>(new Set());
 
@@ -223,15 +227,20 @@ export default function ProjectDiagramView({ name, canEdit, load, reloadKey, sav
 
   // The details take a part of the screen: the whole diagram is fitted again, or, after the reader has zoomed, and on a phone, what was clicked is brought into view.
   const flow = useRef<ReactFlowInstance | null>(null);
-  const area = useRef<HTMLDivElement>(null);
   const zoomed = useRef(false);
+  useEffect(() => {
+    if (!area.current) return undefined;
+    let timer = 0;   // a moment later: the drawing learns its new size from an observer of its own
+    const seen = new ResizeObserver(() => { window.clearTimeout(timer); timer = window.setTimeout(() => { if (!zoomed.current) void flow.current?.fitView(FIT); }, 80); });
+    seen.observe(area.current); return () => { window.clearTimeout(timer); seen.disconnect(); };
+  }, []);
   const pickKey = pick ? `${pick.kind}:${pick.id}` : '', openKey = editing ? 'all' : [...closed].join(' ');
   useEffect(() => {
     const timer = window.setTimeout(() => {
       const f = flow.current, box = area.current?.getBoundingClientRect(), d = drawn.current;
       if (!f || !box || !d) return;
       const narrow = box.width < 800;
-      if (!zoomed.current && !(narrow && pickKey)) { void f.fitView({ padding: 0.03, duration: 200 }); return; }
+      if (!zoomed.current && !(narrow && pickKey)) { void f.fitView({ ...FIT, duration: 200 }); return; }
       const id = pickKey.slice(pickKey.indexOf(':') + 1);
       const n = pickKey.startsWith('node:') ? d.nodes.find((x) => x.id === id) : pickKey.startsWith('group:') ? d.groups.find((x) => x.id === id) : undefined;
       const at = n ? [n.x + n.w / 2, n.y + n.h / 2] : kept.current.get(id)?.label;
@@ -340,7 +349,7 @@ export default function ProjectDiagramView({ name, canEdit, load, reloadKey, sav
       <Stack direction="row" sx={{ ml: 'auto', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
         {editing && <>
           <Button size="small" startIcon={<AddIcon />} data-testid="diagram-add" onClick={(e) => setMenu({ kind: 'add', at: e.currentTarget })}>{t('diagram.addBlock')}</Button>
-          <Tooltip title={t('diagram.arrangeTip')}><Button size="small" startIcon={<AccountTreeOutlinedIcon />} data-testid="diagram-arrange" onClick={() => { change((d) => arrange(d, true)); zoomed.current = false; window.setTimeout(() => void flow.current?.fitView({ padding: 0.03, duration: 200 }), 60); }}>{t('diagram.arrange')}</Button></Tooltip>
+          <Tooltip title={t('diagram.arrangeTip')}><Button size="small" startIcon={<AccountTreeOutlinedIcon />} data-testid="diagram-arrange" onClick={() => { change((d) => arrange(d, true, room())); zoomed.current = false; window.setTimeout(() => void flow.current?.fitView({ ...FIT, duration: 200 }), 60); }}>{t('diagram.arrange')}</Button></Tooltip>
           <Tooltip title={t('diagram.undo')}><span><IconButton size="small" disabled={!past.length} aria-label={t('diagram.undo')} data-testid="diagram-undo" onClick={undo}><UndoIcon fontSize="small" /></IconButton></span></Tooltip>
           <Button size="small" onClick={leave}>{t('diagram.cancel')}</Button>
           <Button size="small" variant="contained" disabled={saving || !dirty} data-testid="diagram-save" onClick={() => void store()}>{t('diagram.save')}</Button>
@@ -367,7 +376,7 @@ export default function ProjectDiagramView({ name, canEdit, load, reloadKey, sav
         {!doc && !error && <Stack sx={{ height: '100%', alignItems: 'center', justifyContent: 'center' }}><CircularProgress size={28} /></Stack>}
         {doc && <ReactFlow nodes={nodes} edges={edges} nodeTypes={NODE_TYPES} edgeTypes={EDGE_TYPES} onInit={(f) => { flow.current = f; }} onMove={(e) => { if (e && e.type !== 'mousedown' && e.type !== 'mouseup') zoomed.current = true; }}
           onNodeDragStart={() => { step.current = ''; setDragging(true); }} onNodeDragStop={(_, n) => { change((d) => settle(d, n.type === 'frame' ? n.id.slice(FRAME.length) : n.id), 'drag'); step.current = ''; setDragging(false); }}
-          colorMode="light" fitView fitViewOptions={{ padding: 0.03 }} minZoom={0.05} maxZoom={2.5} connectionMode={ConnectionMode.Loose}
+          colorMode="light" fitView fitViewOptions={FIT} minZoom={0.05} maxZoom={2.5} connectionMode={ConnectionMode.Loose}
           nodesConnectable={editing} deleteKeyCode={null} onNodesChange={onNodesChange} onConnect={onConnect} proOptions={{ hideAttribution: true }}
           onNodeClick={click} onEdgeClick={(_, e) => setPick({ kind: 'edge', id: e.id })} onPaneClick={() => setPick(null)}>
           <Background gap={24} color="#e2e8f0" /><Controls showInteractive={false} onZoomIn={() => { zoomed.current = true; }} onZoomOut={() => { zoomed.current = true; }} onFitView={() => { zoomed.current = false; }} />

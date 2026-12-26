@@ -225,7 +225,7 @@ export const schemasApi = {
   get: (id: string, schema: string) => call<SchemaAnswer>('GET', sc(id, schema)),
   version: (id: string, schema: string, revision: number) => call<SchemaVersion>('GET', `${sc(id, schema)}/versions/${revision}`),
   save: (id: string, schema: string, body: SchemaSave) => call<SchemaAnswer>('PUT', sc(id, schema), body),
-  change: (id: string, schema: string, body: { name?: string; archived?: boolean; first?: true }) => call<SchemaList>('PATCH', sc(id, schema), body),
+  change: (id: string, schema: string, body: { name?: string; archived?: boolean; internal?: boolean; first?: true }) => call<SchemaList>('PATCH', sc(id, schema), body),
 };
 
 const coverCache = new Map<string, Promise<string>>();

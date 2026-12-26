@@ -79,8 +79,17 @@ export function adopt(d: ProjectDiagram): ProjectDiagram {
 // -- the arrangement --------------------------------------------------------------------------------------------------------------------------
 
 /** The blocks without a place get one (all: every block does).  A frame holds what stands in it; blocks that came later stand under the ones
- *  somebody placed, and the neighbours make room. */
-export function arrange(d: ProjectDiagram, all = false): ProjectDiagram {
+ *  somebody placed, and the neighbours make room.  `room` is the screen (width by height): a diagram nobody placed runs from left to right or
+ *  downwards, whichever is shown larger there. */
+export function arrange(d: ProjectDiagram, all = false, room = 1.7): ProjectDiagram {
+  const across = arrangeTo(d, all, 'LR');
+  if (!all && [...d.nodes, ...d.groups].some((r) => r.placed !== false)) return across;
+  const down = arrangeTo(d, all, 'TB');
+  const size = (x: ProjectDiagram) => { const v = closeGroups(x, new Set(x.groups.filter((g) => g.closed).map((g) => g.id))), b = bounds([...v.groups, ...v.nodes]); return Math.max(b.w, b.h * room); };
+  return size(down) < size(across) * 0.9 ? down : across;
+}
+
+function arrangeTo(d: ProjectDiagram, all: boolean, rankdir: 'LR' | 'TB'): ProjectDiagram {
   const nodes = d.nodes.map(sized), groups = d.groups.map((g) => ({ ...g }));
   const rows: Row[] = [...groups, ...nodes], kids = members(rows), frames = new Map(groups.map((g) => [g.id, g]));
   const stored = new Map(d.nodes.map((n) => [n.id, n]));
@@ -103,12 +112,15 @@ export function arrange(d: ProjectDiagram, all = false): ProjectDiagram {
   const spread = (list: Row[], at: string): void => {
     const g = new dagre.graphlib.Graph({ multigraph: true });
     const words = Math.max(0, ...d.edges.map((e) => textWidth(wireLabel(e), 11.5, true)));
-    g.setGraph({ rankdir: 'LR', nodesep: ROW_GAP, edgesep: 14, ranksep: Math.min(220, Math.max(90, words + 50)), marginx: 0, marginy: 0 });
+    g.setGraph({ rankdir, nodesep: ROW_GAP, edgesep: 14, ranksep: rankdir === 'TB' ? 70 : Math.min(220, Math.max(90, words + 50)), marginx: 0, marginy: 0 });
     g.setDefaultEdgeLabel(() => ({}));
     const mine = new Set(list), linked = new Set<Row>(), power = new Set(d.layers.filter((l) => l.power || l.kind === 'shaft').map((l) => l.id));
-    for (const e of d.edges) {
-      const a = memberOf(e.from, at), b = memberOf(e.to, at);
-      if (!a || !b || a === b || !mine.has(a) || !mine.has(b)) continue;
+    const fixing = new Set(d.layers.filter((l) => l.kind === 'fixing').map((l) => l.id)), rest = d.edges.filter((e) => !fixing.has(e.layer));
+    const ends = (e: DiagramEdge) => [memberOf(e.from, at), memberOf(e.to, at)], here = (e: DiagramEdge) => { const [a, b] = ends(e); return !!a && !!b && a !== b && mine.has(a) && mine.has(b); };
+    // what only carries the others does not stand in the row of what flows, unless there is nothing else
+    for (const e of rest.some(here) ? rest : d.edges) {
+      if (!here(e)) continue;
+      const [a, b] = ends(e) as [Row, Row];
       for (const r of [a, b]) if (!linked.has(r)) { linked.add(r); g.setNode(r.id, { width: r.w, height: r.h }); }
       g.setEdge(a.id, b.id, { weight: power.has(e.layer) ? 4 : 1 }, e.id);
     }

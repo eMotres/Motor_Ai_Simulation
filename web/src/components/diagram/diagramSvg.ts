@@ -56,7 +56,7 @@ export function diagramSvg(d: ProjectDiagram, routes: ReadonlyMap<string, WireRo
     const first = lines.length;
     if (n.stage) lines.push([cut(words.stage(n.stage), n.w - 24, 11.5), 11.5, `fill="${INK_2}"`, 15]);
     if (n.subtitle) for (const s of wrapText(n.subtitle, n.w - 24, 12)) lines.push([s, 12, `fill="${INK_2}"`, 15]);
-    for (const f of n.facts ?? []) lines.push([cut(`${words.fact(f)}: ${f.text}`, n.w - 24, 12), 12, '', 16]);
+    for (const f of n.facts ?? []) { const all = n.w - 24, value = cut(f.text, all - 34, 12); lines.push([`${cut(`${words.fact(f)}:`, all - 4 - textWidth(value, 12), 12)} ${value}`, 12, '', 16]); }   // the number is never the part that is cut
     let y = n.y + (n.h - lines.reduce((s, l) => s + l[3], 0)) / 2;
     const path = n.kind ? KIND_ICON[n.kind] : undefined;
     if (path) out.push(`<path transform="translate(${n.x + 13} ${y - 1}) scale(0.75)" d="${path}" fill="${INK_2}"/>`);

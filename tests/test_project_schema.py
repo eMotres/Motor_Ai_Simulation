@@ -261,6 +261,46 @@ def test_a_diagram_document_becomes_the_first_version(env, monkeypatch, tmp_path
     assert env(OUT).get("/api/projects/rig/schemas", headers=H).json()["documents"] == []
 
 
+def test_a_diagram_is_internal_until_somebody_opens_it(env, monkeypatch, tmp_path):
+    def listed(c):
+        return {s["id"]: s.get("internal", False) for s in c.get("/api/projects/rig/schemas", headers=H).json()["schemas"]}
+    path = tmp_path / "f.json"
+    path.write_text(json.dumps(SMALL), encoding="utf-8")
+    monkeypatch.setattr(store, "load_documents", lambda pid: [{"id": "doc-2", "name": "in.diagram.json", "internal": True, "file_id": "f", "revision": 1}])
+    monkeypatch.setattr(store, "read_document_file", lambda pid, fid: path)
+    c = env(ADMIN)
+    assert c.get("/api/projects/rig/schemas", headers=H).json()["documents"] == [{"id": "doc-2", "name": "in.diagram.json", "internal": True}]
+    assert _put(c, {"revision": 0, "document": "doc-2"}).json()["internal"] is True
+    assert _put(c, {"revision": 0, "name": "Open", "internal": False, "diagram": SMALL}, "open").status_code == 200
+    asked = _put(c, {"revision": 1, "document": "doc-2"}, "open")
+    assert asked.status_code == 422 and "internal" in asked.json()["detail"]
+    assert _put(c, {"revision": 0, "name": "Mine", "internal": "no", "diagram": SMALL}, "mine").status_code == 422
+    assert listed(c) == {"main": True, "open": False}
+    for who in (ENG, OUT):                                                     # they see the automatic one, and nothing of the other
+        c = env(who)
+        seen = _get(c)
+        assert listed(c) == {"main": False, "open": False} and seen["automatic"] and seen["revision"] == 0 and not seen["versions"] and not seen["can_edit"]
+        assert "Main switch" not in json.dumps(seen) and c.get("/api/projects/rig/schemas/main/versions/1", headers=H).status_code == 404
+    c = env(ENG)
+    assert _put(c, {"revision": 0, "diagram": SMALL}).status_code == 403 and _put(c, {"revision": 1, "version": 1}).status_code == 403
+    assert _put(c, {"revision": 0, "name": "X", "internal": True, "diagram": SMALL}, "x").status_code == 422
+    assert c.patch("/api/projects/rig/schemas/open", headers=H, json={"internal": True}).status_code == 403
+    c = env(ADMIN)
+    assert _put(c, {"revision": 1, "diagram": SMALL}).json()["internal"] is True                                             # it stays what it was
+    assert c.patch("/api/projects/rig/schemas/main", headers=H, json={"internal": False}).status_code == 200
+    c = env(OUT)
+    assert [v["revision"] for v in _get(c)["versions"]] == [2] and c.get("/api/projects/rig/schemas/main/versions/1", headers=H).status_code == 404
+    assert c.get("/api/projects/rig/schemas/main/versions/2", headers=H).status_code == 200
+
+
+def test_a_diagram_of_an_agent_account_is_internal_by_default(env, monkeypatch):
+    monkeypatch.setattr(users, "is_agent", lambda email: email == ENG)
+    c = env(ENG)
+    assert _put(c, {"revision": 0, "name": "Wiring", "diagram": SMALL}, "wiring").json()["internal"] is True and _get(c, "wiring")["revision"] == 1
+    assert _put(c, {"revision": 0, "name": "Open", "internal": False, "diagram": SMALL}, "open").status_code == 200
+    assert [s["id"] for s in env(OUT).get("/api/projects/rig/schemas", headers=H).json()["schemas"]] == ["main", "open"]
+
+
 def test_a_hidden_name_does_not_come_with_a_refused_save(env):
     c = env(ENG)
     assert _put(c, {"revision": 0, "note": "x", "diagram": SMALL}).status_code == 200

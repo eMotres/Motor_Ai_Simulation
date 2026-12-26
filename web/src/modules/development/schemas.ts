@@ -3,12 +3,12 @@
 import { DIAGRAM_SUFFIX } from '../../components/diagram/projectDiagram.ts';
 
 export const MAIN = 'main';
-export interface SchemaHead { revision: number; at?: string | null; by?: string; note?: string }
+export interface SchemaHead { /** read by MOTRES staff only */ internal?: boolean; revision: number; at?: string | null; by?: string; note?: string }
 export interface SchemaRow extends SchemaHead { id: string; name: string; automatic: boolean }
-export interface SchemaList { schemas: SchemaRow[]; first: string | null; can_edit: boolean; archived: { id: string; name: string }[]; documents: { id: string; name: string }[] }
+export interface SchemaList { schemas: SchemaRow[]; first: string | null; can_edit: boolean; staff?: boolean; archived: { id: string; name: string }[]; documents: { id: string; name: string; internal?: boolean }[] }
 export interface SchemaAnswer extends SchemaRow { can_edit: boolean; diagram: unknown; versions: SchemaHead[] }
 export interface SchemaVersion extends SchemaHead { id: string; diagram: unknown }
-export type SchemaSave = { revision: number; name?: string; note?: string } & ({ diagram: unknown } | { document: string } | { version: number });
+export type SchemaSave = { revision: number; name?: string; note?: string; internal?: boolean } & ({ diagram: unknown } | { document: string } | { version: number });
 
 /** The id a new diagram gets from its name: small letters, digits and hyphens, not one of `taken`. */
 export function schemaId(name: string, taken: Iterable<string>): string {
@@ -18,7 +18,7 @@ export function schemaId(name: string, taken: Iterable<string>): string {
   for (let n = 2; ; n += 1) if (!used.has(`${base}-${n}`)) return `${base}-${n}`;
 }
 
-/** The name a diagram gets from the document it is taken from: "UGV_system.diagram.json" -> "UGV system". */
+/** The name a diagram gets from the document it is taken from: "Rig_system.diagram.json" -> "Rig system". */
 export const documentTitle = (file: string): string => (file.toLowerCase().endsWith(DIAGRAM_SUFFIX) ? file.slice(0, -DIAGRAM_SUFFIX.length) : file).replace(/_+/g, ' ').trim().slice(0, 80);
 
 /** The diagram to show: the one asked for while it is there, else the one that is shown first. */

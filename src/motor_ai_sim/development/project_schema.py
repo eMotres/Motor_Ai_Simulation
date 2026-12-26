@@ -577,8 +577,10 @@ def first(project_id: str) -> str:
     return str(store.load_json(project_id, FILE, {}).get("first") or MAIN)
 
 
-def save(reader: _Reader, schema_id: str, revision: int, by: str, at: str, *, diagram: dict, name: Optional[str] = None, note: str = "", **more: Any) -> dict:
-    """Store ``diagram`` (checked, ``incoming``) as the next version; ``Outdated`` when ``revision`` is not the present one."""
+def save(reader: _Reader, schema_id: str, revision: int, by: str, at: str, *, diagram: dict, name: Optional[str] = None, note: str = "", internal: Optional[bool] = None,
+         **more: Any) -> dict:
+    """Store ``diagram`` (checked, ``incoming``) as the next version; ``Outdated`` when ``revision`` is not the present one.  ``internal``:
+    ``None`` keeps what it was."""
     saved: dict = {}
 
     def edit(doc: dict) -> None:
@@ -589,7 +591,7 @@ def save(reader: _Reader, schema_id: str, revision: int, by: str, at: str, *, di
         if not present and len(rows) >= MAX_SCHEMAS:
             raise ValueError(f"a project holds at most {MAX_SCHEMAS} diagrams")
         merged = normalize(merge(reader, present.get("diagram"), diagram))
-        head = {"revision": revision + 1, "at": at, "by": by, "note": note}
+        head = {"revision": revision + 1, "at": at, "by": by, "note": note, **({"internal": True} if (present.get("internal") if internal is None else internal) else {})}
         saved.update({"name": present.get("name") or "" if name is None else name, **head, "diagram": merged,
                       **({"document": present["document"]} if present.get("document") else {}), **more})
         # the line first: a version that is present is always in the history, and of a number written twice the last one counts
@@ -599,11 +601,12 @@ def save(reader: _Reader, schema_id: str, revision: int, by: str, at: str, *, di
     return saved
 
 
-def change(project_id: str, schema_id: str, *, name: Optional[str] = None, archived: Optional[bool] = None, show_first: bool = False) -> None:
-    """Name, archive and the first diagram of a project: no new version."""
+def change(project_id: str, schema_id: str, *, name: Optional[str] = None, archived: Optional[bool] = None, internal: Optional[bool] = None, show_first: bool = False) -> None:
+    """Name, archive, internal and the first diagram of a project: no new version.  Opening a diagram opens its present version; the ones before
+    stay as they were saved."""
     def edit(doc: dict) -> None:
         row = (doc.setdefault("schemas", {})).get(schema_id)
-        if row is None and (name is not None or archived is not None or schema_id != MAIN):
+        if row is None and (name is not None or archived is not None or internal is not None or schema_id != MAIN):
             raise KeyError(schema_id)
         if name is not None:
             row["name"] = name
@@ -611,6 +614,11 @@ def change(project_id: str, schema_id: str, *, name: Optional[str] = None, archi
             row.pop("archived", None)
             if archived:
                 row["archived"] = True
+        if internal is not None:
+            for head in [row, *(v for v in row.get("versions") or [] if v["revision"] == row["revision"])]:
+                head.pop("internal", None)
+                if internal:
+                    head["internal"] = True
         if show_first:
             doc["first"] = schema_id
     store.mutate_json(project_id, FILE, edit, default={})

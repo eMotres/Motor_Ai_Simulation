@@ -82,7 +82,6 @@ const FieldVolumeViewer = forwardRef<FieldVolumeHandle, FieldVolumeViewerProps>(
   const cb = useRef(p); useLayoutEffect(() => { cb.current = p; });
   const link = useRef<{ w: Worker; next: number; wait: Map<number, (m: { ok: boolean; error?: string; info?: MeshInfo; answer?: PictureAnswer }) => void> } | null>(null);
   const [info, setInfo] = useState<MeshInfo | null>(null);
-  const [ready, setReady] = useState(0);                      // fields handed to the thread; a picture is asked for again
   const [range, setRange] = useState<Range | null>(null);
   const [dir, setDir] = useState<Vec3>([1, -1, 1]);
   const [up, setUp] = useState<Vec3>([0, 0, 1]);
@@ -90,6 +89,10 @@ const FieldVolumeViewer = forwardRef<FieldVolumeHandle, FieldVolumeViewerProps>(
   const [edges, setEdges] = useState(true);
   const [hiddenKeys, setHiddenKeys] = useState<ReadonlySet<string>>(new Set());
   const [hover, setHover] = useState<{ x: number; y: number; width: number; hit: FieldVolumePick } | null>(null);
+  // another mesh: nothing of the old one stays; another list of parts: its own choice of what is hidden at first (both set while drawing, so no picture with the old values comes between)
+  const [meshOf, setMeshOf] = useState({ mesh: p.mesh, coil: p.coil }), treeKey = p.tree.map((n) => n.key).join('|'), [treeOf, setTreeOf] = useState('');
+  if (meshOf.mesh !== p.mesh || meshOf.coil !== p.coil) { setMeshOf({ mesh: p.mesh, coil: p.coil }); setInfo(null); setRange(null); setHover(null); }
+  if (treeOf !== treeKey) { setTreeOf(treeKey); setHiddenKeys(hiddenKeysByDefault(p.tree)); }
   const maps = useRef<Record<string, FlatMap>>({});
   const framed = useRef('');
   const want = useRef<PictureRequest | null>(null), busy = useRef(false);
@@ -130,7 +133,7 @@ const FieldVolumeViewer = forwardRef<FieldVolumeHandle, FieldVolumeViewerProps>(
   // ── mesh, then fields ───────────────────────────────────────────────────────
   const sentFields = useRef<{ key: string; names: Map<string, ArrayBuffer> }>({ key: '', names: new Map() });
   useEffect(() => {
-    let live = true; setInfo(null); setRange(null); setHover(null); sentFields.current = { key: '', names: new Map() };
+    let live = true; sentFields.current = { key: '', names: new Map() };
     engine.current?.s.update({}, []); engine.current?.v.invalidate(); maps.current = {}; cb.current.onMaps?.({});
     if (!p.mesh) return undefined;
     ask({ op: 'mesh', mesh: p.mesh, coil: p.coil ?? null }).then((a) => {
@@ -149,14 +152,10 @@ const FieldVolumeViewer = forwardRef<FieldVolumeHandle, FieldVolumeViewerProps>(
   useEffect(() => {
     if (!info) return; const s = sentFields.current;
     if (s.key !== p.fieldsKey) { s.key = p.fieldsKey; s.names.clear(); void ask({ op: 'drop' }); }
-    let n = 0;
-    for (const [name, buffer] of Object.entries(p.fields)) if (s.names.get(name) !== buffer) { s.names.set(name, buffer); n++; void ask({ op: 'field', name, buffer }).then((a) => { if (!a.ok) fail(a.error ?? name); }); }
-    if (n) setReady((k) => k + 1);
+    for (const [name, buffer] of Object.entries(p.fields)) if (s.names.get(name) !== buffer) { s.names.set(name, buffer); void ask({ op: 'field', name, buffer }).then((a) => { if (!a.ok) fail(a.error ?? name); }); }
   }, [info, p.fields, p.fieldsKey, ask, fail]);
 
   // ── the tree ────────────────────────────────────────────────────────────────
-  const treeKey = p.tree.map((n) => n.key).join('|');
-  useEffect(() => { setHiddenKeys(hiddenKeysByDefault(p.tree)); }, [treeKey]);   // eslint-disable-line react-hooks/exhaustive-deps
   const hidden = useMemo(() => [...hiddenSceneNames(p.tree, hiddenKeys)].map(partOf).filter(Number.isFinite).sort((a, b) => a - b), [p.tree, hiddenKeys]);
 
   // ── pictures: one at a time, only the newest wish waits ─────────────────────
@@ -175,13 +174,14 @@ const FieldVolumeViewer = forwardRef<FieldVolumeHandle, FieldVolumeViewerProps>(
     };
     void (async () => { while (want.current) { const next = want.current; want.current = null; await one(next); } busy.current = false; })();
   }, [ask, fail]);
+  // stands after the effect that hands the fields over: the thread gets them before it is asked for the picture
   const sectionKey = JSON.stringify(p.sections), hiddenKey = hidden.join(',');
   useEffect(() => {
     if (!info) return;
     want.current = { quantity: p.quantity, smooth: p.smooth, whole: p.whole, hidden, bodies: p.bodies, faces: p.faces, air: p.air, arrows: p.arrows, lines: p.lines, outline: edges, sections: p.sections,
       arrowStep: p.arrowStep, lineCount: p.lineCount ?? 60, lineRadius: p.lineRadius };
     pump();
-  }, [info, ready, p.quantity.field, p.quantity.part, p.smooth, p.whole, hiddenKey, p.bodies, p.faces, p.air, p.arrows, p.lines, edges, sectionKey, p.arrowStep, p.lineCount, p.lineRadius, pump]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [info, p.fields, p.fieldsKey, p.quantity.field, p.quantity.part, p.smooth, p.whole, hiddenKey, p.bodies, p.faces, p.air, p.arrows, p.lines, edges, sectionKey, p.arrowStep, p.lineCount, p.lineRadius, pump]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   const shown = useMemo(() => {
     if (p.scale) return p.scale; if (!range || !Number.isFinite(range.lo)) return null;

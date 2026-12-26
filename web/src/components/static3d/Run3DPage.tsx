@@ -27,6 +27,7 @@ interface Look { surfaces: boolean; sections: boolean; arrows: boolean; lines: b
 const LOOK: Look = { surfaces: true, sections: true, arrows: false, lines: false, air: false, whole: true, smooth: true, log: false };
 const readLook = shape<Look>({ surfaces: bool, sections: bool, arrows: bool, lines: bool, air: bool, whole: bool, smooth: bool, log: bool });
 const COLOURS: Record<string, string> = { stator: PART_COLORS.statorIron, rotor: PART_COLORS.rotorIron, magnet: PART_COLORS.magnetS, shaft: PART_COLORS.shaft, sleeve: PART_COLORS.sleeve, coil: PART_COLORS.copper, housing: '#94a3b8', air: '#e5e7eb', other: '#94a3b8' };
+const NO_FIELDS: Record<string, ArrayBuffer> = {};            // one object: a new one in every drawing would ask for the picture again and again
 const words = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 const refusal = (t: Parameters<typeof problemText>[0], e: unknown): string => (e instanceof RequestError && e.problems.length ? e.problems.map((p) => problemText(t, p)).join('; ') : words(e));
 const busyNow = (p: Progress | null): boolean => p?.status === 'queued' || p?.status === 'running';
@@ -184,7 +185,7 @@ const Run3DPage: React.FC = () => {
     </Box>
     {viewError && <Alert severity="error" sx={{ m: 0.75 }}>{viewError}</Alert>}
     <Box sx={{ position: 'relative', height: narrow ? '68vh' : 'clamp(420px, 62vh, 820px)' }}>
-      {shownId ? <FieldVolumeViewer ref={viewer} sourceKey={shownId} mesh={mesh} coil={coil} fields={blocks.key === key ? blocks.got : {}} fieldsKey={key} quantity={q.q} smooth={look.smooth} whole={look.whole} bodies={look.surfaces} look="solid" faces={look.sections} air={look.air}
+      {shownId ? <FieldVolumeViewer ref={viewer} sourceKey={shownId} mesh={mesh} coil={coil} fields={blocks.key === key ? blocks.got : NO_FIELDS} fieldsKey={key} quantity={q.q} smooth={look.smooth} whole={look.whole} bodies={look.surfaces} look="solid" faces={look.sections} air={look.air}
         arrows={look.arrows} lines={look.lines} sections={look.sections ? list : []} arrowStep={reach.r / 10} lineRadius={gapR} scale={fixed} log={look.log && !q.signed} unit={q.unit} title={[title, plan?.inputs.duty].filter(Boolean).join(', ')} colours={colours} tree={tree} treeTitle={t('parts')} partName={partName}
         noValueText={t('noValue')} contextLostText={t('contextLost')} handle={handle} onHandle={(id, normal, pos) => setSections(list.map((s) => (s.id === id && s.kind === 'free' ? { ...s, normal, pos } : s)))} onInfo={setInfo} onRange={(_, s) => { if (!fixed) setAuto(s); }} onMaps={setMaps} onError={(e) => setViewError(e)} />
         : <Box sx={{ display: 'grid', placeItems: 'center', height: '100%', p: 2 }}><Typography sx={{ fontSize: 14, textAlign: 'center' }}>{plan ? t('noRun') : ''}</Typography></Box>}

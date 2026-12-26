@@ -366,7 +366,7 @@
     "time": "用时",
     "memory": "内存",
     "converged": "收敛",
-    "bound": "是，能量误差不超过 {value} %",
+    "bound": "是，场误差不超过 {value} %（能量范数）",
     "coil": "绕组形状",
     "noCoil": "本次计算不含"
   },

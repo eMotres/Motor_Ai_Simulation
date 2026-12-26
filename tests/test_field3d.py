@@ -474,6 +474,17 @@ def test_the_oldest_runs_go_and_the_newest_of_every_preset_stays(folder):
     assert not (folder / "runs" / (rid(9) + R.PART)).exists()
 
 
+def test_the_next_run_is_expected_to_take_as_long_as_the_whole_last_one(folder):
+    p = folder / "runs" / rid(1) / "run.json"
+    write_run(p.parent)
+    for states, seconds in ((1, 130.0), (12, 60.0)):                                                                            # the rest of a run over many angles is not repeated by every angle
+        doc = json.loads(p.read_text(encoding="utf-8"))
+        doc["timing"], doc["solver"] = {"first_s": 60.0, "next_s": None, "states": states}, {**doc["solver"], "wall_s": 130.0, "peak_gb": 1.5}
+        p.write_text(json.dumps(doc), encoding="utf-8")
+        row, = ST.measured({"static": "prisms"})
+        assert (row["engine"], row["first_s"], row["gb"]) == ("prisms", seconds, 1.5)
+
+
 # ── routes ──
 
 def wait(run_id, headers, until=("done", "error", "cancelled")):

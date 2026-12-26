@@ -113,12 +113,14 @@ def tidy(keep_per_motor: int = KEEP_PER_MOTOR, keep_bytes: int = KEEP_BYTES) -> 
 
 
 def measured(engine_cost: Mapping[str, str]) -> List[Dict[str, Any]]:
-    """Finished runs of this workspace in the shape of ``settings.MEASURED``."""
+    """Finished runs of this workspace in the shape of ``settings.MEASURED``.  A run at one rotor angle counts with its whole time, from the start of the process to
+    the files: the angle alone leaves out the inductances and the start, a third of it."""
     out = []
     for r in all_runs():
         d, t, s = r.doc, r.doc.get("timing") or {}, r.doc.get("solver") or {}
         engine = d.get("cost_engine") or engine_cost.get(str(d.get("solve_type")))
         if engine and t.get("first_s") and (d.get("mesh") or {}).get("unknowns"):
-            out.append({"engine": engine, "cells": d["mesh"].get("cells"), "unknowns": d["mesh"]["unknowns"], "first_s": t["first_s"], "next_s": t.get("next_s"),
+            whole = s.get("wall_s") if t.get("states") == 1 else None
+            out.append({"engine": engine, "cells": d["mesh"].get("cells"), "unknowns": d["mesh"]["unknowns"], "first_s": max(t["first_s"], float(whole or 0.0)), "next_s": t.get("next_s"),
                         "gb": s.get("peak_gb") or None, "threads": s.get("threads"), "from": "run of %s UTC" % str(d.get("finished_utc") or "")[:16].replace("T", " ")})
     return out

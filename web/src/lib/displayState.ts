@@ -1,7 +1,8 @@
 /** Active / Parked / Archived (owner 2026-11-16): how staff lists show a project or a production.
  *  A presentation state for our side only (backend: motor_ai_sim/display_state.py); customers and the factory never load it.
  *  A parked object never wakes by itself (owner correction): new activity only shows as a count on the filter chip and a
- *  badge on the row inside the Parked / Archived list.  Pure functions, so they run under `node --test`. */
+ *  badge on the row inside the Parked / Archived list.  One exception (owner 2026-12-26): a customer project that nobody opened for
+ *  30 days is archived by itself (`by: auto`, backend: project_auto_archive.py) and is Active again when the customer opens it.  Pure functions, so they run under `node --test`. */
 
 export const DISPLAY_STATES = ['active', 'parked', 'archived'] as const;
 export type DisplayState = typeof DISPLAY_STATES[number];
@@ -17,6 +18,11 @@ export const productionStateKey = (die: string, config: string) => `${die}/${con
 export function stateOf(map: Record<string, DisplayStateRec> | undefined, key: string): DisplayState {
   const s = map?.[key]?.state;
   return s && (DISPLAY_STATES as readonly string[]).includes(s) ? s : 'active';
+}
+
+/** The day a project went to the archive by itself; '' when a person put it there or it is not there. */
+export function byItselfOn(rec: DisplayStateRec | undefined): string {
+  return rec?.state === 'archived' && rec.explicit && rec.by === 'auto' ? (rec.at || '').slice(0, 10) : '';
 }
 
 /** Something happened in the object after it was parked / archived: a newer activity stamp than the state's own. */

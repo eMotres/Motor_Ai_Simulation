@@ -236,6 +236,8 @@ def run(now: Optional[float] = None, *, dry_run: bool = False) -> Dict[str, Any]
     step("visitor_chats", lambda: prune_visitor_chats(t, dry_run=dry_run))
     from motor_ai_sim import file_retention as FR
     step("old_file_versions", lambda: FR.run(dry_run=dry_run))
+    from motor_ai_sim import project_auto_archive as PAA
+    step("unopened_projects", lambda: PAA.run(t, dry_run=dry_run))
     if not dry_run:
         from motor_ai_sim import account_lifecycle as AL
         step("account_deletions_due", lambda: AL.run_due(t))

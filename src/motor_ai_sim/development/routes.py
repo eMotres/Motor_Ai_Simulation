@@ -12,7 +12,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
-from motor_ai_sim import auth, platform_agreement, users
+from motor_ai_sim import auth, platform_agreement, project_auto_archive, users
 from motor_ai_sim.development import access, models, self_service, spec_proposals, store, unread
 from motor_ai_sim.development.motors import _metric_projection
 from motor_ai_sim.development.quote_routes import quote_shared
@@ -500,7 +500,9 @@ def list_snapshots(request: Request, project_id: str):
 
 def _readable_project(request: Request, project_id: str):
     _find_project_id(project_id)
-    return access.require_project(request, project_id)
+    user, project, role = access.require_project(request, project_id)
+    project_auto_archive.visit(user, project)
+    return user, project, role
 
 
 @router.get("/schema")

@@ -50,7 +50,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, Response
 
-from motor_ai_sim import users
+from motor_ai_sim import project_auto_archive, users
 from motor_ai_sim.development import access, contract_templates, models, store
 from motor_ai_sim.development.file_structure import DOC_EXT, SCAN_EXT, content_matches
 from motor_ai_sim.development.project_uploads import bounded_form, flush_events, queue_event
@@ -476,6 +476,7 @@ def _context(request: Request, project_id: str):
     user, project, _role = access.require_project(request, project_id)
     if not may_read(user, project):
         raise HTTPException(status_code=404, detail="Project not found")       # the body of an unknown project: no oracle
+    project_auto_archive.visit(user, project)
     return user, project
 
 

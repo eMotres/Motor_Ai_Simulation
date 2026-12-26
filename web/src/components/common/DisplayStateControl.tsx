@@ -5,8 +5,9 @@ import React, { useState } from 'react';
 import { Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Menu, MenuItem, TextField, ToggleButton, ToggleButtonGroup, Tooltip } from '@mui/material';
 import EditNoteOutlinedIcon from '@mui/icons-material/EditNoteOutlined';
 import MoreHorizIcon from '@mui/icons-material/MoreHoriz';
+import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
-import { DISPLAY_FILTERS, DISPLAY_STATES, type DisplayFilter, type DisplayState, type DisplayStateRec, type FilterCounts } from '../../lib/displayState';
+import { byItselfOn, DISPLAY_FILTERS, DISPLAY_STATES, type DisplayFilter, type DisplayState, type DisplayStateRec, type FilterCounts } from '../../lib/displayState';
 
 export const DisplayStateFilter: React.FC<{ value: DisplayFilter; onChange: (f: DisplayFilter) => void; counts: FilterCounts; tip?: string }> = ({ value, onChange, counts, tip }) => {
   const { t } = useTranslation('common');
@@ -27,15 +28,18 @@ export const DisplayStateFilter: React.FC<{ value: DisplayFilter; onChange: (f: 
   return tip ? <Tooltip title={tip} placement="bottom-start"><span>{box}</span></Tooltip> : box;
 };
 
+/** Who / when / why; a project that went to the archive by itself also says how it comes back. */
+const stateTip = (t: TFunction, rec?: DisplayStateRec) => (!rec?.explicit ? t('displayState.defaultTip')
+  : byItselfOn(rec) ? t('displayState.autoTip', { reason: rec.reason || '—' })
+    : t('displayState.setTip', { by: rec.by || '—', at: (rec.at || '').slice(0, 10), reason: rec.reason || '—' }));
+
 /** One click each way; the optional one-line reason is edited behind the note icon.  Who / when / why sit in the tooltip. */
 export const DisplayStateControl: React.FC<{ rec?: DisplayStateRec; busy?: boolean; onChange: (state: DisplayState, reason: string) => Promise<void> | void }> = ({ rec, busy, onChange }) => {
   const { t } = useTranslation('common');
   const [noteOpen, setNoteOpen] = useState(false);
   const [note, setNote] = useState('');
   const state = rec?.state ?? 'active';
-  const tip = rec?.explicit
-    ? t('displayState.setTip', { by: rec.by || '—', at: (rec.at || '').slice(0, 10), reason: rec.reason || '—' })
-    : t('displayState.defaultTip');
+  const tip = stateTip(t, rec);
   const stop = (e: React.SyntheticEvent) => e.stopPropagation();   // a click on a list row's control does not open the row
   return (
     <Box sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.25 }} onClick={stop} onKeyDown={stop} data-testid="display-state-control">
@@ -129,8 +133,8 @@ export const DisplayStateRowControl: React.FC<{ rec?: DisplayStateRec; busy?: bo
   return (
     <Box sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5, ml: 0.5 }} onClick={stop} onKeyDown={stop} data-testid="display-state-row">
       {state !== 'active' && (
-        <Tooltip title={rec?.explicit ? t('displayState.setTip', { by: rec.by || '—', at: (rec.at || '').slice(0, 10), reason: rec.reason || '—' }) : t('displayState.defaultTip')}>
-          <Chip size="small" label={t(`displayState.${state}`)} data-testid="display-state-label" sx={{ height: 18, fontSize: 10.5 }} />
+        <Tooltip title={stateTip(t, rec)}>
+          <Chip size="small" label={byItselfOn(rec) ? t('displayState.archivedAuto', { date: byItselfOn(rec) }) : t(`displayState.${state}`)} data-testid="display-state-label" sx={{ height: 18, fontSize: 10.5 }} />
         </Tooltip>
       )}
       <DisplayStateMenu rec={rec} busy={busy} onChange={onChange} />

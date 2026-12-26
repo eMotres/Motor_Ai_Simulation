@@ -9,6 +9,7 @@ import type { LinkableProduction, ProjectProductionEntry } from './projectProduc
 import type { CostEstimate, CostEstimateAnswer, CostSnapshot, CostSuggestions } from './costEstimate';
 import type { OrderRequest } from './orderRequests';
 import type { ExistingSize } from './odSizes';
+import type { SchemaAnswer, SchemaList, SchemaSave, SchemaVersion } from './schemas';
 import type { ProjectQuote, SharedQuoteMark } from './quote';
 import type { SimStoredPoints, SimStoredRun } from '../../lib/simReadOnly';
 import type { ProjectDocument, ProjectDocumentList, DevelopmentSchema, FieldKind, MotorPointsAnswer, MotorView, StoredField, ProjectSummary, ProjectThreadMessage, ProjectMotor, ProjectMotorPickerItem, ProjectSnapshot, SpecState, SpecSnapshot } from './types';
@@ -216,6 +217,16 @@ export const readProjectJsonDocument = async (id: string, doc: Pick<ProjectDocum
 export const downloadProjectDocumentsZip = async (id: string, revision?: string): Promise<void> =>
   saveResponse(await fetch(`${API}${p(id)}/documents.zip${revision === undefined ? '' : `?revision=${encodeURIComponent(revision)}`}`),
     revision ? `${id}_${revision}_documents.zip` : `${id}_documents.zip`);
+
+const sc = (id: string, schema: string) => `${p(id)}/schemas/${enc(schema)}`;
+/** The diagrams of a project, tab Schemas (docs/PROJECT_DIAGRAM.md). */
+export const schemasApi = {
+  list: (id: string) => call<SchemaList>('GET', `${p(id)}/schemas`),
+  get: (id: string, schema: string) => call<SchemaAnswer>('GET', sc(id, schema)),
+  version: (id: string, schema: string, revision: number) => call<SchemaVersion>('GET', `${sc(id, schema)}/versions/${revision}`),
+  save: (id: string, schema: string, body: SchemaSave) => call<SchemaAnswer>('PUT', sc(id, schema), body),
+  change: (id: string, schema: string, body: { name?: string; archived?: boolean; first?: true }) => call<SchemaList>('PATCH', sc(id, schema), body),
+};
 
 const coverCache = new Map<string, Promise<string>>();
 /** The cover thumbnail as an object URL (the session header is added by the global fetch, so a plain <img src> would 401).

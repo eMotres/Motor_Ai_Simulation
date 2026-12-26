@@ -103,14 +103,14 @@ const LandingShell: React.FC = () => {
             </Tooltip>
           </Toolbar>
         </AppBar>
+        {/* Consent bar + GA4 (lib/analytics.ts): loads only after mount, idle and Accept; never for China */}
+        <AnalyticsConsent inPage />
         <Landing />
       </Box>
       <RefusedNotice />
       <WhenIdle>
         <Suspense fallback={null}><SupportWidget /></Suspense>
       </WhenIdle>
-      {/* Consent bar + GA4 (lib/analytics.ts): loads only after mount, idle and Accept; never for China */}
-      <AnalyticsConsent />
     </ThemeProvider>
   );
 };

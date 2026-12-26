@@ -711,7 +711,7 @@
     "zoomMonth": "月",
     "zoomWeek": "周",
     "zoomDay": "日",
-    "showAllConfigs": "同时显示 L12 与 L20",
+    "showAllConfigs": "{die} 的全部生产项目",
     "onlyAtRisk": "仅看延期与风险物料",
     "freezeBaseline": "冻结基准线",
     "baselineFrozen": "排程基准线已成功冻结。",

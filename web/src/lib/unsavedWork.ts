@@ -14,7 +14,8 @@
  *     `markRunsSaved` keep the one bit that is not derivable: "a solve has
  *     finished since this machine was loaded or last saved");
  *   • the live GEOMETRY differs from the loaded configuration (the strip's own
- *     amber "unsaved" test: stack, turns, wire height);
+ *     amber "unsaved" test: stack, turns, wire height) and from what the load
+ *     itself put on screen (`noteOpenedBuild`);
  *
  * The operating point the panel holds is NOT counted: ▶ files it under the duty
  * being left and brings it back with that duty (lib/dutyLocalApply.leaveForDuty).
@@ -76,6 +77,32 @@ export function buildDrift(saved: SavedBuild | null | undefined,
     if (differs(s, l)) { (out as unknown as Record<string, unknown>)[k] = [s, l]; out.any = true; }
   }
   return out;
+}
+
+const KEY_OPENED = 'sim.openedBuild';
+const buildOf = (g: Record<string, unknown>): SavedBuild =>
+  ({ stack_mm: Number(g.motor_length), turns: Number(g.num_wires_per_slot), wire_height_mm: Number(g.wire_height) });
+
+/** The build a motor was OPENED with: the load fits a stored wire to the slot (0.65 mm stored, 0.526 mm opened), and that is nobody's edit. */
+export function noteOpenedBuild(die: string, config: string, live: Record<string, unknown> | null | undefined): void {
+  try {
+    if (!live) localStorage.removeItem(KEY_OPENED);
+    else localStorage.setItem(KEY_OPENED, JSON.stringify({ die, config, build: buildOf(live) }));
+  } catch { /* storage blocked: the question compares with the stored configuration alone */ }
+}
+
+/** What the person changed: the live build differs from the stored configuration AND from the build this motor was opened with. */
+export function editedBuild(die: string, config: string, saved: SavedBuild | null | undefined,
+                            live: Record<string, unknown> | null | undefined): BuildDrift {
+  const drift = buildDrift(saved, live);
+  if (!drift.any || !live) return drift;
+  try {
+    const o = JSON.parse(lsGet(KEY_OPENED) ?? 'null') as { die?: string; config?: string; build?: SavedBuild } | null;
+    const b = o?.build;
+    const whole = !!b && [b.stack_mm, b.turns, b.wire_height_mm].every((x) => typeof x === 'number');
+    if (whole && o?.die === die && o?.config === config && !buildDrift(b, live).any) return { any: false };
+  } catch { /* not ours: as without a note */ }
+  return drift;
 }
 
 export interface RunningJob { run_id: string; kind: string; state: string }

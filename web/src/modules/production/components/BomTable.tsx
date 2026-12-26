@@ -148,9 +148,6 @@ export const AddPart: React.FC<{ die: string; config: string; onDone: () => void
   );
 };
 
-/** height of the sticky tab menu of the production page (ProductionPage.tsx), the header sticks right below it */
-const STICKY_TABS_PX = 33;
-
 interface BomTableProps {
   rows: BomRow[];
   parts: Part[];
@@ -709,8 +706,8 @@ const BomTable: React.FC<BomTableProps> = ({
           sideways it now overflows into the page's own scroller (the header still sticks), up and down it is still clipped */}
       <Paper sx={{ bgcolor: 'var(--panel-2)', border: '1px solid var(--line-soft)', borderRadius: 1.5, overflowY: 'clip', overflowX: 'visible', [NARROW]: { overflowX: 'auto' } }}>
         <Table size="small" sx={{ '& td, & th': { borderColor: 'var(--line-soft)', fontSize: 12.5, py: 0.6 },
-          // the column header stays visible under the fixed tab menu while the page scrolls (owner 2026-10-17)
-          '& thead th': { position: 'sticky', top: STICKY_TABS_PX, zIndex: 15, bgcolor: 'var(--panel)' },
+          // the column header stays visible at the top while the page scrolls (owner 2026-10-17); the tab menu scrolls away
+          '& thead th': { position: 'sticky', top: 0, zIndex: 15, bgcolor: 'var(--panel)' },
           // the part title keeps a readable width: it broke one letter per line ("Stat / or / cor / e") on every screen (audit 2026-11)
           '& th:nth-of-type(2), & td:nth-of-type(2)': { minWidth: 140 },
           // phone: the Paper is the sideways scroller, so a sticky header stuck 33 px into it and covered the first row; there it

@@ -628,7 +628,7 @@ const DirectorySection: React.FC = () => {
                       <Box sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap' }}>
                         {c.roles && c.roles.length > 0 ? (
                           c.roles.map((r) => (
-                            <Chip key={r} label={r} size="small" sx={{ fontSize: 10, height: 20 }} />
+                            <Chip key={r} label={t(`directory.role.${r}`, { defaultValue: r })} size="small" sx={{ fontSize: 10, height: 20 }} />
                           ))
                         ) : (
                           <Typography sx={{ fontSize: 11, color: 'var(--text-4)' }}>—</Typography>

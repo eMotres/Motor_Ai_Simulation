@@ -65,8 +65,8 @@ export function fmt(v: unknown, digits = 3): string {
 export const fixed = (v: unknown, digits?: number): string => (typeof v === 'number' && Number.isFinite(v) ? (digits === undefined ? fmt(v) : v.toFixed(Math.max(0, Math.min(6, digits)))) : typeof v === 'string' ? v : '–');
 export const unitText = (u?: string): string => (u ?? '').replace('W/m2', 'W/m²').replace('m2', 'm²').replace('/(m² K)', '/(m²·K)').replace(/^C$/, '°C');
 export const slug = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
-/** A line of the solver taken apart: its words (key of the translation, every number is an `n`) and its numbers in their order. */
-export const spoken = (s: string): { key: string; numbers: string[] } => { const numbers: string[] = []; return { key: slug(s.replace(/\d+(?:\.\d+)?/g, (x) => { numbers.push(x); return ' n '; })), numbers }; };
+/** A line of the solver taken apart: its words (key of the translation, every number is an `n`, so is a row like 8560 / 26032) and its numbers in their order. */
+export const spoken = (s: string): { key: string; numbers: string[] } => { const numbers: string[] = []; return { key: slug(s.replace(/\d+(?:\.\d+)?(?: \/ \d+(?:\.\d+)?)*/g, (x) => { numbers.push(x); return ' n '; })), numbers }; };
 export function span(seconds: number): { unit: 's' | 'min' | 'h'; value: string } {
   if (seconds < 90) return { unit: 's', value: String(Math.max(1, Math.round(seconds))) };
   if (seconds < 5400) return { unit: 'min', value: String(Math.round(seconds / 60)) };

@@ -558,6 +558,15 @@
     "stopped_on_request": "已按要求停止",
     "this_case_is_not_ready_yet_only_the_air_gap_can_be_calculated_now": "该算例尚未就绪：目前只能计算气隙。",
     "the_speed_of_the_rotor_must_be_above_n": "转子转速必须大于 0。",
-    "the_losses_follow_from_the_current_and_this_operating_point_has_none_stored_order_the_flow_alone_or_compute_the_operating_point_first": "损耗由电流决定，而该工况没有存储电流：请只计算流动，或先计算该工况。"
+    "the_losses_follow_from_the_current_and_this_operating_point_has_none_stored_order_the_flow_alone_or_compute_the_operating_point_first": "损耗由电流决定，而该工况没有存储电流：请只计算流动，或先计算该工况。",
+    "n_cells_first_cell_centre_at_y_n_on_the_faces_at_the_gap_n_on_the_sides_of_slots_and_recesses_n_at_most": "{a} 个单元；首层单元中心的 y+：气隙两侧表面 {b}，槽口和凹槽侧面 {c}，最大 {d}",
+    "none_what_the_mesh_carries_is_resolved_nothing_is_modelled": "不用湍流模型：网格能分辨的流动直接求解",
+    "largest_courant_number_n_at_least_n_steps_a_turn_friction_crosses_the_first_wall_cell_n_times_a_step_at_most": "最大库朗数 {a}；每转至少 {b} 步，每步内黏性扩散至多穿过首层单元 {c} 次",
+    "last_n_of_n_turns": "{b} 转中的最后 {a} 转",
+    "flow_of_constant_density_unsteady_one_unit_field_of_temperature_for_every_group_of_surfaces": "定密度非定常流动；每组表面各求解一个单位温度场",
+    "last_thermal_result_of_the_application_for_this_duty": "应用中该工况最近一次的热计算结果",
+    "settings_of_this_run": "本次计算的设置",
+    "stored_motor": "已保存的电机",
+    "electromagnetic_calculation_of_the_application_n_steps_a_period_at_the_temperatures_of_the_last_round": "应用的电磁计算，每电周期 {a} 步，采用最后一轮的温度"
   }
 }

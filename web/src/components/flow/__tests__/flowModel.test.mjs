@@ -84,9 +84,11 @@ t('colours: a quantity with a sign keeps its middle, one name with two meanings 
 
 t('a line of the solver: the words are looked up, the numbers stay', () => {
   assert.deepEqual(M.spoken('Mesh 1 of 2: 0.34 of 2.40 turns'), { key: 'mesh_n_of_n_n_of_n_turns', numbers: ['1', '2', '0.34', '2.40'] });
+  assert.equal(M.spoken('8560 / 26032 / 71000 cells').numbers[0], '8560 / 26032 / 71000');
   for (const lang of ['en', 'zh-CN']) {
     const line = JSON.parse(readFileSync(new URL(`../../../locales/${lang}/flow.json`, import.meta.url), 'utf8')).line;
-    for (const [text, n] of [['Waiting for a free place on the server', 0], ['Mesh 1 of 3: building the mesh', 2], ['Mesh 2 of 3: 0.34 of 2.40 turns, longer because the heat still moved', 4], ['Losses and temperatures from the cold motor, round 3: winding 138.1 C', 2]]) {
+    for (const [text, n] of [['Waiting for a free place on the server', 0], ['Mesh 1 of 3: building the mesh', 2], ['Mesh 2 of 3: 0.34 of 2.40 turns, longer because the heat still moved', 4], ['Losses and temperatures from the cold motor, round 3: winding 138.1 C', 2],
+      ['8560 / 26032 cells; first cell centre at y+ 0.69 on the faces at the gap, 2.06 on the sides of slots and recesses, 4.8 at most', 4], ['last 0.23 of 0.45 turns', 2], ['Settings of this run', 0]]) {
       const { key, numbers } = M.spoken(text);
       assert.equal(numbers.length, n); assert.ok(line[key], `${lang}: ${key}`);
       for (const [i, x] of ['{a}', '{b}', '{c}', '{d}'].entries()) assert.equal(line[key].includes(x), i < n, `${lang}: ${key} ${x}`);

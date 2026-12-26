@@ -137,11 +137,11 @@ export const More: React.FC<{ r: Result; narrow: boolean }> = ({ r, narrow }) =>
 };
 export const Sources: React.FC<{ r: Result }> = ({ r }) => {
   const { t } = useTranslation('flow'), m = r.method ?? {}, s = r.solver ?? {};
-  const rows: [string, React.ReactNode][] = (['mesh', 'turbulence', 'time_step', 'averaging', 'equations'] as const).filter((k) => m[k]).map((k) => [t(`method.${k}`), m[k]]);
+  const rows: [string, React.ReactNode][] = (['mesh', 'turbulence', 'time_step', 'averaging', 'equations'] as const).filter((k) => m[k]).map((k) => [t(`method.${k}`), said(t, m[k])]);
   if (s.name) rows.push([t('method.solver'), [s.name, s.version].filter(Boolean).join(' ')]);
   if (typeof s.hours === 'number') rows.push([t('method.time'), t('method.took', { hours: fmt(s.hours, 2), cpus: s.cpus ?? 0 })]);
   return <Card title={t('method.title')} testId="flow-method">
     <Grid cols={[{ label: '' }, { label: '' }]} rows={rows} />
-    {r.sources.length > 0 && <Box component="ol" sx={{ fontSize: 13, pl: 2.25, mb: 0 }}>{r.sources.map((x) => <li key={x.id}>{x.url && /^https?:\/\//.test(x.url) ? <Link href={x.url} target="_blank" rel="noreferrer">{x.text}</Link> : x.text}</li>)}</Box>}
+    {r.sources.length > 0 && <Box component="ol" sx={{ fontSize: 13, pl: 2.25, mb: 0 }}>{r.sources.map((x) => <li key={x.id}>{x.url && /^https?:\/\//.test(x.url) ? <Link href={x.url} target="_blank" rel="noreferrer">{x.text}</Link> : said(t, x.text)}</li>)}</Box>}
   </Card>;
 };

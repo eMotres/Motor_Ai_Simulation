@@ -558,6 +558,15 @@
     "stopped_on_request": "stopped on request",
     "this_case_is_not_ready_yet_only_the_air_gap_can_be_calculated_now": "This case is not ready yet: only the air gap can be calculated now.",
     "the_speed_of_the_rotor_must_be_above_n": "The speed of the rotor must be above 0.",
-    "the_losses_follow_from_the_current_and_this_operating_point_has_none_stored_order_the_flow_alone_or_compute_the_operating_point_first": "The losses follow from the current, and this operating point has none stored: order the flow alone, or compute the operating point first."
+    "the_losses_follow_from_the_current_and_this_operating_point_has_none_stored_order_the_flow_alone_or_compute_the_operating_point_first": "The losses follow from the current, and this operating point has none stored: order the flow alone, or compute the operating point first.",
+    "n_cells_first_cell_centre_at_y_n_on_the_faces_at_the_gap_n_on_the_sides_of_slots_and_recesses_n_at_most": "{a} cells; first cell centre at y+ {b} on the faces at the gap, {c} on the sides of slots and recesses, {d} at most",
+    "none_what_the_mesh_carries_is_resolved_nothing_is_modelled": "none: what the mesh carries is resolved, nothing is modelled",
+    "largest_courant_number_n_at_least_n_steps_a_turn_friction_crosses_the_first_wall_cell_n_times_a_step_at_most": "largest Courant number {a}; at least {b} steps a turn, friction crosses the first wall cell {c} times a step at most",
+    "last_n_of_n_turns": "last {a} of {b} turns",
+    "flow_of_constant_density_unsteady_one_unit_field_of_temperature_for_every_group_of_surfaces": "flow of constant density, unsteady; one unit field of temperature for every group of surfaces",
+    "last_thermal_result_of_the_application_for_this_duty": "Last thermal result of the application for this duty",
+    "settings_of_this_run": "Settings of this run",
+    "stored_motor": "Stored motor",
+    "electromagnetic_calculation_of_the_application_n_steps_a_period_at_the_temperatures_of_the_last_round": "Electromagnetic calculation of the application, {a} steps a period, at the temperatures of the last round"
   }
 }

@@ -119,9 +119,9 @@ const FlowPage: React.FC = () => {
       <Box sx={{ ...column, order: narrow && shownId ? 3 : 0 }}>
         <FlowSettings plan={plan} run={live(run) ? run : null} starting={starting} error={runError ?? planError} own={Object.keys(settings).length > 0} onChange={change} onReset={() => setSettings({})} onStart={start} onStop={stop} />{list}
       </Box>
-      <Box sx={{ ...column, order: 1 }}>{centre}{r && !narrow && <><More r={r} narrow={false} /><Sources r={r} /></>}</Box>
+      <Box sx={{ ...column, order: 1 }}>{centre}{r && !narrow && <>{r.coupling && <Rounds r={r} />}<More r={r} narrow={false} /><Sources r={r} /></>}</Box>
       <Box sx={{ ...column, order: 2 }}>
-        {r && <Trust r={r} />}{r && <Headline r={r} />}<Temperatures r={r} plan={plan} changes={changes} />{r && <Rounds r={r} />}<Losses r={r} plan={plan} />{r && <><Compare r={r} /><HeatPaths r={r} /><Inputs r={r} /></>}{r && narrow && <><More r={r} narrow /><Sources r={r} /></>}
+        {r && <Trust r={r} />}{r && <Headline r={r} />}<Temperatures r={r} plan={plan} changes={changes} />{r && (narrow || !r.coupling) && <Rounds r={r} />}<Losses r={r} plan={plan} />{r && <><Compare r={r} /><HeatPaths r={r} /><Inputs r={r} /></>}{r && narrow && <><More r={r} narrow /><Sources r={r} /></>}
       </Box>
     </Box>
     <Dialog open={!!asked} onClose={() => setAsked(null)}><DialogTitle>{t('runs.deleteTitle')}</DialogTitle><DialogContent>{asked && t('runs.deleteText', { when: when(asked.created_at, i18n.language) })}</DialogContent><DialogActions><Button onClick={() => setAsked(null)}>{t('runs.keep')}</Button><Button color="error" onClick={remove}>{t('runs.delete')}</Button></DialogActions></Dialog>

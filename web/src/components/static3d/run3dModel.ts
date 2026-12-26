@@ -1,5 +1,5 @@
 // What the 3-D Simulation page shows and asks, without React and without fetch (tests: __tests__/run3dModel.test.mjs).
-import type { SectionDef, VolumeQuantity } from '../../modules/viewer3d';
+import type { SectionDef, VolumeQuantity, VolumeRange } from '../../modules/viewer3d';
 
 export interface Region { id: number; name: string; kind: string; material?: string; phase?: string }
 export interface Problem { field: string; text: string; code?: string; args?: Record<string, string | number> }
@@ -9,7 +9,7 @@ export interface RunRow {
   cells: number | null; states: number; wall_s: number | null; converged: boolean | null; bytes: number; changes?: Change[];
 }
 export interface TableRow { key: string; unit: string; value: number | null; ref: number | null; diff: number | null; diff_unit: string; notes: string[] }
-export interface Tables { main: TableRow[]; losses: TableRow[]; total: TableRow; two_d: { missing?: string; computed_at?: string; checked?: boolean; source?: 'run' | 'card' } }
+export interface Tables { main: TableRow[]; losses: TableRow[]; total: TableRow; two_d: { missing?: string; differs?: Change[]; computed_at?: string; checked?: boolean; source?: 'run' | 'card' } }
 export interface RunState { theta_deg: number; electrical_deg: number | null; current_A: Record<string, number>; fields: string[] }
 export interface RunDoc {
   run_id: string; preset: string; solve_type: string; older?: boolean; created_utc?: string; finished_utc?: string; regions: Region[]; states: RunState[]; has_coil: boolean; warnings: string[];
@@ -30,24 +30,27 @@ export interface Plan {
 export interface Progress { status: 'idle' | 'queued' | 'running' | 'done' | 'error' | 'cancelled' | 'unknown'; run_id: string; stage: string; fraction: number; text: string; elapsed_s: number; left_s?: number | null; error: string | null; die: string | null; config: string | null; memory_gb: number | null }
 
 // ── quantities ──
-export interface QuantityDef { id: string; group: 'B' | 'H' | 'other'; q: VolumeQuantity; unit: string; signed: boolean }
-const v3 = (f: 'B' | 'H', unit: string): QuantityDef[] => (['mag', 'x', 'y', 'z', 'r', 't'] as const).map((part) => ({ id: `${f}_${part}`, group: f, q: { field: f, part }, unit, signed: part !== 'mag' }));
-/** Every field of the format, in the order of the menu.  One a run does not hold stays in the menu and says that it was not calculated. */
+export interface QuantityDef { id: string; q: VolumeQuantity; unit: string; signed: boolean; autoScale?: (r: VolumeRange) => { min: number; max: number } }
+/** The scale of the 2-D map: up to 100 %, from the band the weakest place falls in, never narrower than the two top bands: an undamaged magnet looks undamaged. */
+const KEPT = [0, 50, 70, 80, 85, 90, 93, 95, 97, 98];
+export const keptScale = (r: { min: number }): { min: number; max: number } => ({ min: KEPT.filter((e) => e <= r.min).pop() ?? 0, max: 100 });
+/** The maps of the 2-D page (`EM_MENU` in simulation/fieldView.ts), in its order and no others (owner 2026-12-26: «нужно точно то что у нас есть в 2d»).  A_z has no
+ *  counterpart in 3-D, the field lines are the switch "Lines".  One a run does not hold stays in the menu and says that it was not calculated. */
 export const QUANTITIES: readonly QuantityDef[] = [
-  ...v3('B', 'T'), ...v3('H', 'A/m'),
-  { id: 'coil_J', group: 'other', q: { field: 'coil_J', part: 'value' }, unit: 'A/m²', signed: true },
-  { id: 'demag_margin', group: 'other', q: { field: 'demag_margin', part: 'value' }, unit: 'T', signed: true },
-  { id: 'demag_el', group: 'other', q: { field: 'demag_el', part: 'value' }, unit: 'A/m', signed: true },
-  { id: 'p_iron', group: 'other', q: { field: 'p_iron', part: 'value' }, unit: 'W/m³', signed: false },
-  { id: 'coil_p', group: 'other', q: { field: 'coil_p', part: 'value' }, unit: 'W/m³', signed: false },
-  { id: 'p_magnet', group: 'other', q: { field: 'p_magnet', part: 'value' }, unit: 'W/m³', signed: false },
-  { id: 'temp_c', group: 'other', q: { field: 'temp_c', part: 'value' }, unit: '°C', signed: false },
+  { id: 'Bmag', q: { field: 'B', part: 'mag' }, unit: 'T', signed: false },
+  { id: 'J', q: { field: 'coil_J', part: 'value' }, unit: 'A/m²', signed: true },
+  { id: 'Jeddy', q: { field: 'J', part: 'mag' }, unit: 'A/m²', signed: false },
+  { id: 'Loss', q: { field: 'loss', part: 'value', coil: 'coil_p' }, unit: 'W/m³', signed: false },
+  { id: 'Demag', q: { field: 'br_left_pct', part: 'value' }, unit: '% Br', signed: false, autoScale: keptScale },
 ];
 export const quantityOf = (id: string): QuantityDef => QUANTITIES.find((x) => x.id === id) ?? QUANTITIES[0];
-/** The fields to fetch for a picture: the one that is painted, and a vector field for arrows and lines. */
+const fieldsOf = (d: QuantityDef): string[] => (d.q.coil ? [d.q.field, d.q.coil] : [d.q.field]);
+/** Can this run show it?  The losses of the iron without those of the copper (or the other way round) are shown as they are. */
+export const canShow = (d: QuantityDef, have: readonly string[]): boolean => fieldsOf(d).some((f) => have.includes(f));
+/** The fields to fetch for a picture: what is painted, and a vector field for arrows and lines. */
 export function fieldsNeeded(id: string, have: readonly string[], arrows: boolean, lines: boolean): string[] {
-  const q = quantityOf(id).q.field, out = have.includes(q) ? [q] : [];
-  if ((arrows || lines) && !['B', 'H'].includes(q) && have.includes('B')) out.push('B');
+  const d = quantityOf(id), out = fieldsOf(d).filter((f) => have.includes(f));
+  if ((arrows || lines) && !(d.q.field === 'B' || (d.q.field === 'J' && !lines)) && have.includes('B')) out.push('B');
   return out;
 }
 
@@ -162,5 +165,3 @@ export function when(iso: string | null | undefined, lang: string, day = false):
   const d = iso ? new Date(iso) : null; if (!d || Number.isNaN(d.getTime())) return '–';
   return d.toLocaleString(lang, day ? { day: 'numeric', month: 'short', year: 'numeric' } : { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 }
-/** Fields and menus of the page in one height. */
-export const smallInput = { '& .MuiInputBase-input': { fontSize: 13, py: 0.5, px: 1 }, '& .MuiSelect-select': { py: 0.5 } } as const;

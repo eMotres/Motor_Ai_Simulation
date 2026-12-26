@@ -125,6 +125,15 @@ test('default view: a specification with answers opens on the TABLE, a brand-new
   assert.equal(m.initialSpecView(null, PARTLY), 'table');
 });
 
+test('a new project carries one value set in advance (1 prototype): it still opens on the form', () => {
+  const fresh = { ...EMPTY, fields: { '6_1': filled({ prototypes: 1 }) } };
+  assert.equal(m.specHasAnswers(fresh), false);
+  assert.equal(m.initialSpecView('table', fresh), 'wizard');
+  assert.ok(isWizard(m.renderView({ schema, draft: fresh })));
+  assert.equal(m.specHasAnswers({ ...EMPTY, fields: { '6_1': filled({ prototypes: 3 }) } }), true, 'a number somebody changed is an answer');
+  assert.equal(m.specHasAnswers({ ...EMPTY, fields: { '6_1': filled({ prototypes: 1, series: 200 }) } }), true);
+});
+
 test('the switch Table | Wizard sits in the project TITLE row for both views, not in the specification card; remembered per viewer', () => {
   store.clear();
   for (const draft of [PARTLY, EMPTY]) {
@@ -147,9 +156,11 @@ test('the switch Table | Wizard sits in the project TITLE row for both views, no
   assert.match(view, /openWizard: \(\) => show\('wizard'\)/, 'openWizard does not write the memory');
   // the card headers carry no switch any more ("N of N required answered" stays there)
   for (const f of ['SpecTable.tsx', 'SpecWizard.tsx']) assert.ok(!readFileSync(resolve(src, 'modules/development/components/specWizard', f), 'utf8').includes('headerExtra'), f);
-  // the page: the switch right after the title and its pencil, only on the Specification tab
+  // the page: the switch follows the title, its pencil and the project type in the title row, only on the Specification tab of a motor
   const page = readFileSync(resolve(src, 'modules/development/components/DevelopmentPage.tsx'), 'utf8');
-  assert.ok(page.includes("<EditOutlinedIcon sx={{ fontSize: 16 }} /></IconButton></Tooltip>}</Box>{view === 'specification' && specView.mode && <SpecViewSwitch mode={specView.mode} onChange={specView.byHand} tr={tr} />}"));
+  const at = ['data-testid="rename-project"', 'data-testid="project-type-chip"', "{view === 'specification' && isMotorProject && specView.mode && <SpecViewSwitch mode={specView.mode} onChange={specView.byHand} tr={tr} />}"].map((s) => page.indexOf(s));
+  assert.ok(at[0] > 0 && at[0] < at[1] && at[1] < at[2], String(at));
+  assert.ok(!page.slice(at[0], at[2]).includes('\n'), 'one row');
   assert.equal((page.match(/<SpecViewSwitch\b/g) || []).length, 1);
 });
 

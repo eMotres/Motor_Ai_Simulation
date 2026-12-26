@@ -102,7 +102,7 @@ const OverviewSection: React.FC<{ onGoto: (s: AdminSectionId) => void }> = ({ on
     { label: 'Users total', value: users.length, sub: `${newThisWeek} new this week`, goto: 'users' },
     { label: 'Active 7 d', value: activeThisWeek, sub: 'distinct signed-in accounts', goto: 'logs',
       help: 'Accounts with a live, non-revoked session seen in the last 7 days.' },
-    { label: 'Jobs', value: `${app?.jobs.running ?? 0} / ${app?.jobs.queued ?? 0}`, sub: 'running / queued', color: '#60a5fa', goto: 'agents' },
+    { label: 'Jobs', value: `${app?.jobs.running ?? 0} / ${app?.jobs.queued ?? 0}`, sub: 'running / queued', color: '#60a5fa' },
     { label: 'Cluster load', value: `${cpuPct}%`, sub: `RAM ${ramPct}% · ${cluster?.cores ?? 0} cores`, color: cpuPct > 85 ? '#f87171' : '#4ade80', goto: 'servers' },
     ...(tile ? [{
       label: t('regions.serverName', { region: tile.region }),
@@ -112,7 +112,7 @@ const OverviewSection: React.FC<{ onGoto: (s: AdminSectionId) => void }> = ({ on
       help: t('regions.remoteTileTip', { region: tile.region }), goto: 'servers' as const,
     }] : []),
     { label: 'Pending sign-ups', value: pending, color: pending ? '#fbbf24' : undefined, goto: 'signups' },
-    { label: 'MCP calls', value: app?.mcp.calls_per_min ?? 0, sub: `per min · ${app?.mcp.throttled_429 ?? 0} throttled (429)`, goto: 'agents' },
+    { label: 'MCP calls', value: app?.mcp.calls_per_min ?? 0, sub: `per min · ${app?.mcp.throttled_429 ?? 0} throttled (429)` },
     { label: 'Auth errors', value: rejects24h, sub: 'rejected tokens, 24 h', color: rejects24h ? '#f87171' : undefined, goto: 'logs',
       help: 'Rejected auth tokens in the last 24 h (expired, revoked, bad signature, disabled, and similar). Idle session closes are excluded. See Logs / Events for reasons.' },
   ];

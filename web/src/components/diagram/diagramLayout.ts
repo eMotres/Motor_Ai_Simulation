@@ -2,21 +2,16 @@
  *  wire without a port.  Pure: `node --test` imports this file. */
 import dagre from '@dagrejs/dagre';
 import { SLOTS, wireLabel } from './projectDiagram.ts';
+import { textWidth } from '../../lib/textWidth.ts';
 import type { DiagramEdge, DiagramGroup, DiagramNode, ProjectDiagram } from './projectDiagram.ts';
 
+export { textWidth };
 export const BLOCK_W = 220;
 const PAD = 26, HEAD = 40, ROW_GAP = 34, ROOM = 60;
 /** A row up to this length is read on the screen; a longer one is folded (a frame: sooner, it stands beside others). */
 const LONG = 2600, LONG_FRAME = 1300;
 
 // -- text and the size of a block -------------------------------------------------------------------------------------------------------------
-
-/** Width of a text in px, near enough for wrapping: a Chinese character is as wide as it is high. */
-export function textWidth(s: string, size: number, bold = false): number {
-  let w = 0;
-  for (const c of s) w += c.codePointAt(0)! > 0x2e7f ? 1 : /[ilj.,:;'|!()[\]]/.test(c) ? 0.31 : /[A-ZMWm@%]/.test(c) ? 0.72 : 0.56;
-  return w * size * (bold ? 1.06 : 1);
-}
 
 export function wrapText(s: string, width: number, size: number, bold = false, most = 3): string[] {
   const lines: string[] = [];
@@ -154,7 +149,7 @@ function arrangeTo(d: ProjectDiagram, all: boolean, rankdir: 'LR' | 'TB', room: 
     const mine = new Set(list), linked = new Set<Row>(), power = new Set(d.layers.filter((l) => l.power || l.kind === 'shaft').map((l) => l.id));
     const fixing = new Set(d.layers.filter((l) => l.kind === 'fixing').map((l) => l.id)), rest = d.edges.filter((e) => !fixing.has(e.layer));
     const ends = (e: DiagramEdge) => [memberOf(e.from, at), memberOf(e.to, at)], here = (e: DiagramEdge) => { const [a, b] = ends(e); return !!a && !!b && a !== b && mine.has(a) && mine.has(b); };
-    const words = Math.max(0, ...d.edges.filter(here).map((e) => textWidth(wireLabel(e), 11.5, true))), ranksep = rankdir === 'TB' ? 70 : Math.min(220, Math.max(90, words + 50));
+    const words = Math.max(0, ...d.edges.filter(here).map((e) => textWidth(wireLabel(e), 11.5, true))), ranksep = rankdir === 'TB' ? 70 : Math.min(340, Math.max(90, words + 50));
     g.setGraph({ rankdir, nodesep: ROW_GAP, edgesep: 14, ranksep, marginx: 0, marginy: 0 });
     g.setDefaultEdgeLabel(() => ({}));
     // what only carries the others does not stand in the row of what flows, unless there is nothing else

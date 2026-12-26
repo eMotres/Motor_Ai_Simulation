@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { Dialog, DialogTitle, DialogContent, DialogActions, Button, Box, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
-import type { SaveRefusal } from '../../lib/saveRefusal';
+import { useMotorStore } from '../../stores/motorStore';
+import { shownDiff, type SaveRefusal } from '../../lib/saveRefusal';
 import { applySheetWrite, planSheetWrite, sheetKeysOf, sheetWritable, type SheetPlan } from '../../lib/sheetWrite';
 
 /** "Not saved": a refused motor save cannot be missed (owner 2026-12-09: a sweep point was applied, the Save was refused, the motor was left
@@ -14,6 +15,9 @@ const SaveRefusedDialog: React.FC<{
   onSheetWritten?: () => void;
 }> = ({ refusal, onClose, canWriteSheet = false, onSheetWritten }) => {
   const { t } = useTranslation('common');
+  const schema = useMotorStore((s) => s.parameterSchema);
+  const nameOf = (key: string) => schema?.find((p) => p.name === key);
+  const shown = (line: string) => shownDiff(line, nameOf);
   const [plan, setPlan] = useState<SheetPlan | null>(null);
   const [failed, setFailed] = useState('');
   const [busy, setBusy] = useState(false);
@@ -46,8 +50,8 @@ const SaveRefusedDialog: React.FC<{
                 : t('saveRefused.other', { reason: refusal.message })}
             </Typography>
             {refusal.diffs.length > 0 && (
-              <Box component="ul" data-testid="save-refused-diffs" sx={{ m: 0, pl: 2.5, color: 'var(--text-1)', fontSize: 13, fontFamily: 'monospace' }}>
-                {refusal.diffs.map((x) => <li key={x}>{x}</li>)}
+              <Box component="ul" data-testid="save-refused-diffs" sx={{ m: 0, pl: 2.5, color: 'var(--text-1)', fontSize: 13 }}>
+                {refusal.diffs.map((x) => <li key={x}>{shown(x)}</li>)}
               </Box>
             )}
             {refusal.syncNote && (
@@ -61,10 +65,10 @@ const SaveRefusedDialog: React.FC<{
                 {sheetWritable(plan) && (
                   <>
                     <Typography sx={{ color: 'var(--text-1)', fontSize: 13 }}>{t('saveRefused.sheetPlan', { die: plan.die })}</Typography>
-                    <Box component="ul" sx={{ m: 0, pl: 2.5, color: 'var(--text-1)', fontSize: 13, fontFamily: 'monospace' }}>{plan.lines.map((x) => <li key={x}>{x}</li>)}</Box>
+                    <Box component="ul" sx={{ m: 0, pl: 2.5, color: 'var(--text-1)', fontSize: 13 }}>{plan.lines.map((x) => <li key={x}>{shown(x)}</li>)}</Box>
                   </>
                 )}
-                {plan.dropped.length > 0 && <Typography sx={{ color: 'var(--text-2)', fontSize: 12 }}>{t('saveRefused.sheetDropped', { keys: plan.dropped.join(', ') })}</Typography>}
+                {plan.dropped.length > 0 && <Typography sx={{ color: 'var(--text-2)', fontSize: 12 }}>{t('saveRefused.sheetDropped', { keys: plan.dropped.map((k) => nameOf(k)?.label || k.replace(/_/g, ' ')).join(', ') })}</Typography>}
                 {failed && <Typography sx={{ color: '#fca5a5', fontSize: 13 }}>{t('saveRefused.sheetFailed', { reason: failed })}</Typography>}
               </Box>
             )}

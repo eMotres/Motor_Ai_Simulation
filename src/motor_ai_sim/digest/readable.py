@@ -14,6 +14,8 @@ import math
 import re
 from typing import Any, Iterable, Optional
 
+from motor_ai_sim.friction_note import solved_without_friction
+
 NB = " "            # thousands separator: a no-break space, so "1 770" never wraps in the middle
 
 
@@ -359,9 +361,10 @@ def result_line(duty: str, kinds: dict, mixed: bool = False) -> tuple:
             parts_en.append(f"thermal map: hottest part {fmt_temp(max(hot))}")
             parts_zh.append(f"温度场：最热部件 {fmt_temp(max(hot))}")
     sf = num(_d(kinds.get("rotor_stress")).get("sf_min"))
+    loose = solved_without_friction(kinds.get("rotor_stress"))
     if sf is not None:
-        parts_en.append(f"rotor safety factor {fmt_num(sf, 2)}")
-        parts_zh.append(f"转子安全系数 {fmt_num(sf, 2)}")
+        parts_en.append(f"rotor safety factor {fmt_num(sf, 2)}" + (" (solved without friction)" if loose else ""))
+        parts_zh.append(f"转子安全系数 {fmt_num(sf, 2)}" + ("（按无摩擦求解）" if loose else ""))
     if not parts_en:
         names = [KIND_WORDS.get(k, (k, k)) for k in sorted(kinds)]
         en_list = sorted({n[0] for n in names})
@@ -397,8 +400,9 @@ def headline(kinds: dict, mixed: bool = False) -> str:
         if hot:
             parts.append(f"hottest part {fmt_temp(max(hot))}")
     sf = num(_d(kinds.get("rotor_stress")).get("sf_min"))
+    loose = solved_without_friction(kinds.get("rotor_stress"))
     if sf is not None:
-        parts.append(f"rotor SF {fmt_num(sf, 2)}")
+        parts.append(f"rotor SF {fmt_num(sf, 2)}" + (" (solved without friction)" if loose else ""))
     return ", ".join(parts)
 
 

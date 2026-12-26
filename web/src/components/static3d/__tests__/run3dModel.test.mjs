@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import {
-  countOf, fieldsNeeded, fmt, fmtDiff, freeId, idle, modeOf, modesOf, newSection, NEW_KINDS, partGroups, periodRows, pickRun, problemText, QUANTITIES, quantityOf, readSections, span, startSections, typed, withMode, shown } from '../run3dModel.ts';
+  canShow, countOf, fieldsNeeded, keptScale, fmt, fmtDiff, freeId, idle, modeOf, modesOf, newSection, NEW_KINDS, partGroups, periodRows, pickRun, problemText, QUANTITIES, quantityOf, readSections, span, startSections, typed, withMode, shown } from '../run3dModel.ts';
 
 const REACH = { r: 20, z0: -6, z1: 6 };
 const read = (p) => fs.readFileSync(new URL(p, import.meta.url), 'utf8');
@@ -24,10 +24,22 @@ test('a remembered list with anything strange in it is not used', () => {
   for (const bad of [null, 'x', [{ ...ok, pos: 'a' }], [{ ...ok, pos: null }], [ok, ok], [{ ...ok, kind: 'cone' }], [{ ...ok, kind: 'free' }], [{ ...ok, kind: 'box', min: [0, 0], max: [1, 1, 1] }], [{ ...ok, on: 1 }], Array.from({ length: 9 }, (_, i) => ({ ...ok, id: `s${i}` }))]) assert.equal(readSections(bad), null);
 });
 test('only what a picture needs is fetched, and only what the run holds', () => {
-  assert.deepEqual(fieldsNeeded('B_r', ['B', 'H'], true, true), ['B']);
-  assert.deepEqual(fieldsNeeded('demag_margin', ['B', 'demag_margin'], true, false), ['demag_margin', 'B']);
-  assert.deepEqual(fieldsNeeded('p_iron', ['B'], false, false), []);
-  assert.equal(quantityOf('nonsense').id, 'B_mag');
+  assert.deepEqual(fieldsNeeded('Bmag', ['B', 'H'], true, true), ['B']);
+  assert.deepEqual(fieldsNeeded('Demag', ['B', 'br_left_pct'], true, false), ['br_left_pct', 'B']);
+  assert.deepEqual(fieldsNeeded('Loss', ['B', 'loss', 'coil_p', 'p_iron'], false, false), ['loss', 'coil_p']);
+  assert.deepEqual([fieldsNeeded('Jeddy', ['B', 'J'], true, false), fieldsNeeded('Jeddy', ['B', 'J'], true, true)], [['J'], ['J', 'B']]);
+  assert.deepEqual(fieldsNeeded('Loss', ['B'], false, false), []);
+  assert.deepEqual([canShow(quantityOf('Loss'), ['B', 'coil_p']), canShow(quantityOf('Loss'), ['B'])], [true, false]);
+  assert.equal(quantityOf('B_t').id, 'Bmag', 'a remembered field that is gone');
+});
+test('the maps are those of the 2-D page, in its order, without the potential that 3-D does not have (owner 2026-12-26)', () => {
+  const menu = read('../../simulation/fieldView.ts'), ids = [...menu.slice(menu.indexOf('export const EM_MENU')).matchAll(/\{ id: '([A-Za-z]+)',\s+menuLabel/g)].map((m) => m[1]);
+  assert.equal(ids[0], 'Az');
+  assert.deepEqual(QUANTITIES.map((q) => q.id), ids.slice(1));
+});
+test('the scale of what a magnet keeps goes to 100 % and starts at a band edge', () => {
+  assert.deepEqual([100, 99.6, 98, 96.2, 72, 12, -1].map((min) => keptScale({ min }).min), [98, 98, 98, 95, 70, 0, 0]);
+  assert.equal(keptScale({ min: 100 }).max, 100);
 });
 test('numbers: three digits, a true minus for a difference, a dash for nothing', () => {
   assert.deepEqual([1.8437, 0.000911, 12, 0, -0.00000001, 123456, null, NaN].map((v) => fmt(v)), ['1.84', '9.11e-4', '12.0', '0', '-1.00e-8', '123456', '–', '–']);

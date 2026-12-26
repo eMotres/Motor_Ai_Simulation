@@ -44,7 +44,7 @@ def test_what_the_assistant_never_opens():
     said = " ".join([*pages.ROUTES, *(p.words for p in pages.PLACES)]).lower()
     for word in ("publish a motor", "/publish", "role", "/members", "password", "/keys", "agent_keys", "/nda", "agreement", "bank"):
         assert word not in said, word
-    assert {p.view for p in pages.PLACES if p.where == "admin"} == {"directory", "digests", "mailing", "signups", "agentActivity", "motorOverview"}
+    assert {p.view for p in pages.PLACES if p.where == "admin"} == {"directory", "digests", "signups", "motorOverview"}
 
 
 def test_the_card_says_the_texts_of_the_page():
@@ -124,7 +124,7 @@ def test_staff_and_admin(env, chat):  # noqa: F811
     staff, admin = offered(chat, "engineer"), offered(chat, "admin")
     assert {"bom", "part_add", "part_delete", "changes", "tests", "catalog", "gears", "materials", "project_new"} <= staff
     assert not {p.id for p in pages.PLACES if p.right == "admin"} & staff
-    assert {"companies", "digests", "notices", "decisions", "lifecycle", "document_site"} <= admin and staff - {"test_delete"} <= admin
+    assert {"companies", "digests", "decisions", "lifecycle", "document_site"} <= admin and staff - {"test_delete"} <= admin
 
 
 def test_the_customer_of_a_project(projects, chat):  # noqa: F811

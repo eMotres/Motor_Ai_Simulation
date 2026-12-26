@@ -138,9 +138,27 @@ def _mesh(folder: Path, task: dict) -> dict:
     seats, size, out = setup.seats(st, geo), st["mesh"]["size"], {}
     n = int(os.environ.get("STRUCTURAL_THREADS", "1"))
     ratio = None
+
+    def build(name, h):
+        return mesher.build_impl(str(folder), geo, size=h, name=name, seats=seats, threads=n, ratio=ratio, max_nodes=task.get("max_nodes") or MAX_NODES)
     for name, h in (("fine", size), ("coarse", size * COARSE)):
-        out[name] = mesher.build_impl(str(folder), geo, size=h, name=name, seats=seats, threads=n, ratio=ratio, max_nodes=task.get("max_nodes") or MAX_NODES)
+        out[name] = build(name, h)
         ratio = out[name]["ratio"]
+    # a size above the thickness or the width of the part changes nothing any more: both meshes are then the same one and the comparison would
+    # always say "no change".  The finer mesh is made finer until the two differ.
+    for _ in range(4):
+        if out["fine"]["nodes"] >= 1.3 * out["coarse"]["nodes"]:
+            break
+        size /= COARSE
+        try:
+            finer = build("finer", size)
+        except mesher.MeshingError:                             # too many points: the result says that the two meshes check nothing
+            break
+        if out["fine"]["nodes"] > out["coarse"]["nodes"]:
+            os.replace(folder / "fine.npz", folder / "coarse.npz")
+            out["coarse"] = out["fine"]
+        os.replace(folder / "finer.npz", folder / "fine.npz")
+        out["fine"] = finer
     return {"meshes": out}
 
 

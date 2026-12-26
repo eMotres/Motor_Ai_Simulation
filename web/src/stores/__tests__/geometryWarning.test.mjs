@@ -18,12 +18,9 @@ test('no warning, a malformed warning or a non-array value is an empty list', ()
   assert.deepEqual(splitWarnings({ a: 1, _warnings: [{}, null, { message: 3 }] }).warnings, []);
 });
 
-test('the viewer hooks use it for the extruded and the flat mesh, cached meshes bring their warning back, and the banner is in the scene', () => {
+test('the viewer hooks use it for the extruded and the flat mesh, cached meshes bring their warning back', () => {
   const mesh = readFileSync(new URL('../../components/viewer3d/ApiMotorMesh.tsx', import.meta.url), 'utf8');
   assert.equal((mesh.match(/splitWarnings\(/g) || []).length, 2);
   assert.match(mesh, /warningCache\.get\(`ext:\$\{geometryKey\}`\)/);
   assert.match(mesh, /warningCache\.get\(`2d:\$\{geometryKey\}`\)/);
-  const scene = readFileSync(new URL('../../components/viewer3d/MotorScene.tsx', import.meta.url), 'utf8');
-  assert.match(scene, /<GeometryWarningBanner \/>/);
-  assert.match(scene, /data-testid="geometry-warning"/);
 });

@@ -71,7 +71,8 @@ def read_step(step_path: str) -> list[tuple]:
         raise GeometryError("The STEP file could not be read") from ex
     out, seen = [], {}
     for solid, _faces, name, path in found or []:
-        if not hasattr(solid, "Volume") or not solid.isValid() and solid.Volume() == 0:
+        # a surface without a thickness comes as a face or a shell, and its "volume" is then its area
+        if solid.ShapeType() != "Solid" or not solid.isValid() and solid.Volume() == 0:
             continue
         name = name or (path[-1] if path else "") or "Body"
         seen[name] = seen.get(name, 0) + 1
@@ -91,7 +92,7 @@ def describe(step_path: str, out_dir: str, bodies: list[int] | None = None) -> d
     if bodies is not None:
         solids = [s for i, s in enumerate(solids) if i in set(bodies)]
     if not solids:
-        raise GeometryError("The STEP file has no solid body")
+        raise GeometryError("The STEP file has no solid body. Surfaces without a thickness cannot be computed: export the part as a solid")
     if len(solids) > MAX_BODIES:
         raise GeometryError("The STEP file has %d bodies; the limit is %d. Pick the bodies that carry the load" % (len(solids), MAX_BODIES))
     n_faces = sum(len(s.Faces()) for s, _ in solids)

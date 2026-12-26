@@ -204,7 +204,7 @@ test('no battery: the line-line peak voltage of the point, labelled so; a missin
   const html = decode(m.render(i18n, { dies: [nob], isAdmin: false, canWrite: false, overview: null }));
   const c = rowCells(html, 0);
   assert.equal(c[5], '48.7'); assert.equal(c[6], '—');
-  assert.ok(html.includes('aria-label="No battery set: line-line peak voltage of the point"'), html);
+  assert.ok(html.includes('aria-label="No battery set: line-line peak voltage of the point, 2-D (no 3-D end-effect correction is known for this motor)"'), html);
 });
 
 test('cogging, application and marks sit in their own columns; a customer has no project / production columns at all', async () => {

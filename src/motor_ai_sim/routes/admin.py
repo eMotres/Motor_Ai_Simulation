@@ -849,7 +849,7 @@ def revoke_invite(email: str, _admin: dict = Depends(require_admin)):
                           "exists": bool(ws_dir and ws_dir.is_dir())}}
 
 
-# ── Agent activity (MCP Stage 3) — drafts + runs of EVERY account ───────────
+# ── drafts of EVERY account (MCP Stage 3); API only, its Admin page is gone since 2026-12-26 ──
 # Moved off the Motors catalog page (owner 2026-09-30: that page is not the
 # right place for every AI agent's draft designs and job queue — move it into
 # Admin). The job queue itself is already cross-account here (GET

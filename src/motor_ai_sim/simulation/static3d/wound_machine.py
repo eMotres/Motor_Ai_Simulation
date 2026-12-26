@@ -242,6 +242,12 @@ class WoundMachine:
         if self.model is not None:
             self.model.release()
 
+    @property
+    def axis_turned_deg(self) -> float:
+        """What has to be added to the d axis the 2-D side gives, for the phases of this winding [electrical deg].  The d axis is counted against the rotor:
+        a winding that stands one slot further back (:data:`turned_slots` = -1) meets the magnets one slot earlier, and the angle GROWS by that slot."""
+        return -self.turned_slots * 360.0 / self.section.num_slots * self.section.pole_pairs
+
     def summary(self) -> Dict[str, Any]:
         s = self.space
         return {"triangles": s.T, "slabs": s.n_slab, "slabs_in_stack": int(np.sum(self.levels_mm[1:] <= self.section.stack_mm / 2.0 + 1e-9)), "prisms": s.T * s.n_slab,

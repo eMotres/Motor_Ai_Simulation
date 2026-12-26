@@ -67,6 +67,8 @@ export interface ConfirmState {
   onConfirm: () => void;
   /** the red button's word — "Delete" when absent (every existing caller) */
   confirmLabel?: string;
+  /** the other button's word - "Cancel" when absent */
+  cancelLabel?: string;
 }
 
 export const ConfirmDialog: React.FC<{
@@ -92,7 +94,7 @@ export const ConfirmDialog: React.FC<{
       )}
       <DialogActions>
         <Button onClick={onClose}
-          sx={{ textTransform: 'none', color: 'var(--text-2)' }}>Cancel</Button>
+          sx={{ textTransform: 'none', color: 'var(--text-2)' }}>{state?.cancelLabel ?? 'Cancel'}</Button>
         <Button variant="contained" color="error" onClick={confirm}
           sx={{ textTransform: 'none' }}>{state?.confirmLabel ?? 'Delete'}</Button>
       </DialogActions>

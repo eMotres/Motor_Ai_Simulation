@@ -46,6 +46,7 @@ PUBLIC_BEARING_END_KEYS = frozenset({"card", "seals", "grease"})
 #: The CAD-measured keys this module knows by name — the MCP's geometry
 #: denylist re-checks them on every agent answer.
 CAD_KEYS = frozenset({"thermal_path", "shaft_segments_mm", "segments_mm",
+                      "shaft_joints_mm2", "inner_clearance_mm", "outer_clearance_mm",
                       "arm_segments_mm", "contact_core_mm2", "film_area_mm2",
                       "char_len_mm", "rotor_face_open_fraction",
                       "holder_open_fraction", "rotor_face_clearance_mm",
@@ -564,7 +565,8 @@ def _redact_heat_path_model(m: Mapping[str, Any]) -> Dict[str, Any]:
     out = dict(m)
     sinks = []
     for s_ in m.get("sinks") or []:
-        if isinstance(s_, Mapping) and s_.get("id") in ("end_face_rotor", "end_face_magnet"):
+        if isinstance(s_, Mapping) and s_.get("id") in ("end_face_rotor", "end_face_magnet",
+                                                        "bearings"):
             s_ = {k: (v if k in ("id", "group", "label", "short", "mode", "active",
                                  "placement") else None) for k, v in s_.items()}
             s_["note"] = NDA_DETAIL

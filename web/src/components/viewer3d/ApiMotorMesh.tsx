@@ -350,7 +350,7 @@ export function useMotorMeshExtruded() {
   }, []);
 
   useEffect(() => {
-    if (!connectedToApi) { setData(null); return; }
+    if (!connectedToApi) { useGeometryWarningStore.getState().setWarnings([]); setData(null); return; }
     const cached = meshExtrudedCache.get(geometryKey);
     if (cached) { useGeometryWarningStore.getState().setWarnings(warningCache.get(`ext:${geometryKey}`) ?? []); setData(cached); setGeometryUpdating(false); return; }
 
@@ -367,7 +367,6 @@ export function useMotorMeshExtruded() {
           const { _timing: _, ...withWarnings } = result as any;
           const { warnings, rest: meshOnly } = splitWarnings(withWarnings);
           warningCache.set(`ext:${geometryKey}`, warnings);
-          useGeometryWarningStore.getState().setWarnings(warnings);     // the machine is drawn; the window says what does not fit
           if (epoch === coilsEpoch) meshExtrudedCache.set(geometryKey, meshOnly as AllMeshData);
           return meshOnly as AllMeshData;
         })
@@ -377,6 +376,8 @@ export function useMotorMeshExtruded() {
     let live = true;
     inflightRequestExt.then(result => {
       // asked again only because the configuration may have changed, and it is the same machine: the scene (and the camera) stays
+      // the warning goes with the picture: a late answer for the motor before must not mark this one
+      if (result && live) useGeometryWarningStore.getState().setWarnings(warningCache.get(`ext:${geometryKey}`) ?? []);     // the machine is drawn; the window says what does not fit
       if (result && live) setData((old) => (old && coilsDrawn(old) && coilsDrawn(old)?.key === coilsDrawn(result)?.key ? old : result));
       setGeometryUpdating(false);   // clear on settle (success OR failure)
     });

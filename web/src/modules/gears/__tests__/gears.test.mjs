@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 const fx = (n) => JSON.parse(readFileSync(fileURLToPath(new URL(`./fixtures/${n}.json`, import.meta.url)), 'utf8'));
 let P = null, V = null, M = null, A = null, Pose = null;
-try { P = await import('../plain.ts'); V = await import('../view.ts'); M = await import('../mesh.ts'); A = await import('../api.ts'); Pose = await import('../pose.ts'); } catch (e) { /* old Node */ }
+try { P = await import('../plain.ts'); V = await import('../view.ts'); M = await import('../mesh.ts'); A = await import('../api.ts'); Pose = await import('../pose.ts'); } catch (e) { if (process.features.typescript) throw e; /* old Node cannot read .ts */ }
 const t = P ? test : test.skip;
 
 t('the TS humanoid default mirrors the server template default (no drift)', () => {

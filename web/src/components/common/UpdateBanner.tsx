@@ -1,44 +1,62 @@
-// Soft updates (2026-10-18): a deploy never reloads the page somebody works in.  One exception, see lib/quietReload.ts: a phone
-// that comes back to the page after a while and where nothing was typed.  When the served build changes, a small bar offers
-// "A new version is available - Reload"; when the server announces a short API restart (/api/notice), a bar says so
-// beforehand.  /build.json is written into the web image at build time (deploy/Dockerfile.web, BUILD_ID).
-import React, { useEffect, useRef, useState } from 'react';
+// Soft updates (2026-10-18): a deploy never takes away the page somebody works in.  When the served build differs from the build of this
+// page, a small bar offers "A new version is available - Reload"; the page takes the new version by itself only when nothing can be lost
+// (lib/quietReload.ts).  When the server announces a short API restart (/api/notice), a bar says so beforehand.  /build.json and the build
+// in the page itself are written at build time (web/scripts/stamp-build.mjs, BUILD_ID).
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Box, Button, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import { useUIStore } from '../../stores/motorStore';
-import { quietReload } from '../../lib/quietReload';
+import { needsRest, quietReload, type ReloadMoment } from '../../lib/quietReload';
+import { changedModules, mayReloadFor, ownBuild, parseBuild, type Build } from '../../lib/pageBuild';
+import { pageAtRest } from '../../lib/pageAtRest';
 
 const API = (import.meta.env.VITE_API_URL ?? 'http://localhost:8001') as string;
+const isPhone = () => window.matchMedia('(max-width: 767.95px)').matches;
+const session = (): Storage | null => { try { return window.sessionStorage; } catch { return null; } };
+/** a production-only update concerns only the Production tab (owner 2026-10-18); core changes concern everybody */
+const concerns = (changed: ReadonlySet<string>, tab: string) => changed.has('core') || (changed.has('production') && tab === 'production');
 const visible = () => typeof document === 'undefined' || document.visibilityState === 'visible';
 
 const UpdateBanner: React.FC = () => {
   const { t, i18n } = useTranslation('common');
-  const loaded = useRef<{ build: string; modules: Record<string, string> | null } | null>(null);
+  // the build of this page: its own tag, or (a page without one) the first build.json that was read
+  const loaded = useRef<Build | null>(ownBuild(document));
+  const served = useRef<{ build: string; changed: ReadonlySet<string> } | null>(null);
   // which modules changed since this page loaded; with no module data (an old build.json) a new build is "core"
   const [changed, setChanged] = useState<ReadonlySet<string>>(new Set());
   const { activeTab } = useUIStore();
   const hiddenAt = useRef<number | null>(null);
   const typed = useRef(false);
+  const tab = useRef<string>(activeTab);
+  tab.current = activeTab;
+  const takeNew = useCallback(async (moment: ReloadMoment, awayMs = 0) => {
+    const now = served.current;
+    if (!now) return;
+    const phone = isPhone();
+    // at the start every difference counts: the page as a whole is an old one
+    const may = () => quietReload({ applies: moment === 'start' || concerns(now.changed, tab.current), phone, moment, awayMs, typed: typed.current });
+    if (!may() || (needsRest({ phone, moment }) && !(await pageAtRest())) || !may()) return;      // typed while the question was open
+    if (visible() && mayReloadFor(session(), now.build)) window.location.reload();
+  }, []);
   const [notice, setNotice] = useState<{ en?: string; zh?: string } | null>(null);
 
   useEffect(() => {
-    let alive = true;
-    const readBuild = (awayMs = 0) => {   // awayMs: this reading is the one of coming back to the page after that time
+    let alive = true, firstRead = true, seen = false;
+    const readBuild = (moment: ReloadMoment, awayMs = 0) => {   // awayMs: this reading is the one of coming back to the page after that time
       if (!visible()) return;
       fetch(`/build.json?t=${Date.now()}`, { cache: 'no-store' })
         .then((r) => (r.ok ? r.json() : null))
         .then((j) => {
-          const b = j && typeof j.build === 'string' ? j.build : null;
+          const b = parseBuild(j);
           if (!alive || !b) return;
-          const mods = j && typeof j.modules === 'object' && j.modules ? (j.modules as Record<string, string>) : null;
-          if (loaded.current === null) { loaded.current = { build: b, modules: mods }; return; }
-          if (b === loaded.current.build) return;
-          const old = loaded.current.modules;
-          const diff = new Set<string>();
-          if (!old || !mods) diff.add('core');
-          else for (const k of new Set([...Object.keys(old), ...Object.keys(mods)])) if (old[k] !== mods[k]) diff.add(k);
+          // the first answer in a page that was just opened, or that was opened in the background and is looked at now
+          const first = firstRead; firstRead = false;
+          if (loaded.current === null) { loaded.current = b; return; }
+          const diff = changedModules(loaded.current, b);
+          served.current = diff.size ? { build: b.build, changed: diff } : null;
           setChanged(diff);
-          if (quietReload({ core: diff.has('core'), phone: window.matchMedia('(max-width: 767.95px)').matches, awayMs, typed: typed.current })) window.location.reload();
+          if (diff.size) void takeNew(first && (!seen || performance.now() < 60_000) ? 'start' : moment, awayMs);
+          seen = true;
         })
         .catch(() => { /* local dev or offline: no bar */ });
     };
@@ -49,14 +67,15 @@ const UpdateBanner: React.FC = () => {
         .then((j) => { if (alive) setNotice(j?.notice?.message ?? null); })
         .catch(() => { /* the restart itself: keep the last answer */ });
     };
-    readBuild(); readNotice();
-    const a = setInterval(() => readBuild(), 120000);
+    if (visible()) { readBuild('start'); seen = true; }
+    readNotice();
+    const a = setInterval(() => readBuild('poll'), 120000);
     const b = setInterval(readNotice, 30000);
     const onShow = () => {
       if (!visible()) { hiddenAt.current = Date.now(); return; }
       const awayMs = hiddenAt.current === null ? 0 : Date.now() - hiddenAt.current;
       hiddenAt.current = null;
-      readBuild(awayMs); readNotice();
+      readBuild('back', awayMs); readNotice();
     };
     // anything typed or chosen since the page was loaded may be unsaved work: then only the bar is shown
     const onInput = () => { typed.current = true; };
@@ -67,8 +86,13 @@ const UpdateBanner: React.FC = () => {
     return () => { alive = false; clearInterval(a); clearInterval(b); document.removeEventListener('visibilitychange', onShow); document.removeEventListener('input', onInput, true); document.removeEventListener('click', onPick, true); };
   }, []);
 
-  // a production-only update asks only the Production tab to reload (owner 2026-10-18); core changes ask everybody
-  const newBuild = changed.has('core') || (changed.has('production') && (activeTab as string) === 'production');
+  const firstTab = useRef(true);
+  useEffect(() => {
+    if (firstTab.current) { firstTab.current = false; return; }
+    void takeNew('section');
+  }, [activeTab, takeNew]);
+
+  const newBuild = concerns(changed, activeTab);
   const zh = (i18n.resolvedLanguage ?? 'en').startsWith('zh');
   const noticeText = notice ? ((zh ? notice.zh : notice.en) || notice.en || '') : '';
   if (!newBuild && !noticeText) return null;

@@ -185,3 +185,42 @@ def test_stator_pieces_violation_flags_a_real_split_only():
     real = box(20, 0, 24, 4)
     v = stator_pieces_violation(MultiPolygon([body, real]))
     assert v is not None and v["n"] == 2 and "separate pieces" in v["message"]
+
+
+def test_the_warnings_the_web_test_reads_are_what_the_server_sends():
+    """web/src/components/viewer3d/__tests__/geometryWarningBanner.test.mjs turns these samples into the text on the picture; a field
+    renamed here must fail here, not leave the picture without its warning."""
+    path = os.path.join(os.path.dirname(__file__), "..", "web", "src", "stores", "__tests__", "fixtures", "geometryWarnings.json")
+    if not os.path.isfile(path):
+        pytest.skip("the web sources are not in this checkout")
+    with open(path, encoding="utf-8") as fh:
+        samples = json.load(fh)
+    assert set(samples) == {"wire", "split"}
+    for s in samples.values():
+        w = slot_mouth_infeasibility({**_GEO, **s["change"]})
+        assert set(w) == set(s["warning"])
+        for k, v in s["warning"].items():
+            assert w[k] == (pytest.approx(v, abs=1e-4) if isinstance(v, float) else v), k
+
+
+@pytest.mark.parametrize("route", ["machine", "geometry", "mesh"])
+def test_the_3d_page_refuses_it_and_names_the_limit(route, monkeypatch):
+    """3D > Geometry / Mesh: such a motor has no 3-D model; the answer is a 422 with the same warning the drawn pictures carry."""
+    from fastapi.testclient import TestClient
+    from motor_ai_sim.api import app
+    from motor_ai_sim.routes import static3d as s3
+
+    wide = {**_GEO, "wire_width": 2.48}
+    monkeypatch.setattr(s3, "_preset_geometry", lambda _name: dict(wide))
+    r = TestClient(app).get(f"/api/static3d/{route}")
+    assert r.status_code == 422, r.text[:300]
+    detail = r.json()["detail"]
+    assert detail["warnings"] == [slot_mouth_infeasibility(wide)]
+    assert "max wire width 2.30 mm" in detail["error"]
+
+
+def test_the_3d_page_still_shows_a_winding_that_fits(monkeypatch):
+    from motor_ai_sim.routes import static3d as s3
+
+    monkeypatch.setattr(s3, "_preset_geometry", lambda _name: dict(_GEO))
+    assert s3.geometry(preset="live", materials="stage_a")["regions"]

@@ -98,7 +98,7 @@ const OrdersPanel: React.FC<{ ctx: ProdCtx; openId: string | null; onOpen: (id: 
                       )}
                     </TableCell>}
                     {eur && <TableCell sx={{ whiteSpace: 'nowrap' }} data-testid="order-row-total-eur">{eurText(totalsToEur(o.totals, eur))}</TableCell>}
-                    <TableCell>{Object.entries(o.categories).map(([c, n]) => <Chip key={c} size="small" label={`${c} ${n}`} sx={{ mr: 0.5, height: 18, fontSize: 10.5 }} />)}</TableCell>
+                    <TableCell>{Object.entries(o.categories).map(([c, n]) => <Chip key={c} size="small" label={`${t(`bom.group.${c}`, { defaultValue: c })} ${n}`} sx={{ mr: 0.5, height: 18, fontSize: 10.5 }} />)}</TableCell>
                     <TableCell><Chip size="small" color={STATUS_COLOR[o.status]} label={t(`orders.status.${o.status}`)} sx={{ height: 20, fontSize: 11 }} /></TableCell>
                     <TableCell>{o.created_by}</TableCell>
                   </TableRow>

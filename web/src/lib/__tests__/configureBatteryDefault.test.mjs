@@ -1,13 +1,11 @@
-// node --test — regression: the live L12 showed "NMC 100 cells / 370 V" beside a 6S machine
-// (owner 2026-10-05, deploy e7b1ba2).
+// node --test — Configure must show the battery of the loaded machine, never the stock default ("NMC 100 cells / 370 V").
 //
-// ROOT CAUSE: two reference cards share L12's cross-section AND build — the real
-// "CIANO14 40 new" (has the pack, the controller, the variants) and an older duplicate
-// "CIANO14 40_12" (has none).  Configure took the first of a TIE, which on the live catalogue
-// is the duplicate, so its context carried no pack and the stock 100-cell default stayed.
+// ROOT CAUSE of the old defect: two reference cards share the machine's cross-section size AND build — the machine itself
+// (has the pack, the controller, the variants) and a twin (has none).  Configure took the first of a TIE; when that was
+// the twin, its context carried no pack and the stock 100-cell default stayed.
 //
-// Data: web/src/lib/__tests__/fixtures/live_l12_reference_cards.json — the two REAL cards'
-// passports, copied from the live catalogue.  Imports the .ts modules themselves (Node >= 22.18 / 24).
+// Data: fixtures/made_up_reference_cards.json — two made-up cards with that tie.
+// Imports the .ts modules themselves (Node >= 22.18 / 24).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -23,13 +21,13 @@ try {
 const t = G ? test : test.skip;
 
 const CARDS = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'fixtures',
-  'live_l12_reference_cards.json'), 'utf8'));
+  'made_up_reference_cards.json'), 'utf8'));
 const ref = (id, hasMachine) => ({ id, hasMachine, name: CARDS[id].name, geo: CARDS[id].passport.geo,
   passport: CARDS[id].passport.passport, poles: CARDS[id].passport.poles });
 
-// the loaded L12 (what the store holds): geometry of the real machine
-const LOADED = { motor_length: 12, num_wires_per_slot: 7, wire_height: 0.6,
-                 stator_outer_radius: 20, magnet_height: 5.7 };
+// the loaded machine (what the store holds)
+const LOADED = { motor_length: 12, num_wires_per_slot: 8, wire_height: 0.5,
+                 stator_outer_radius: 20, magnet_height: 5.0 };
 const dist = (r) => {
   const rel = (a, b) => (a > 0 && b > 0 ? Math.abs(Math.log(a / b)) : 5);
   const p0 = r.passport;
@@ -37,20 +35,20 @@ const dist = (r) => {
 };
 const geoDist = (r) => Math.abs(r.geo.magnetHeight_mm - LOADED.magnet_height) + Math.abs(r.geo.statorOR_mm - LOADED.stator_outer_radius);
 
-t('the two live cards really tie on build (the trap)', () => {
-  const a = ref('cat_my_40mm_last', false), b = ref('cat_ciano14_40_new', true);
+t('the two cards really tie on build (the trap)', () => {
+  const a = ref('cat_made_up_40_twin', false), b = ref('cat_made_up_40', true);
   assert.ok(Math.abs(dist(a) - dist(b)) < 1e-9, 'same L0 / N0 / wire');
-  assert.equal(CARDS.cat_my_40mm_last.name, 'CIANO14 40_12');
+  assert.equal(CARDS.cat_made_up_40_twin.name, 'Made-up 40 twin');
 });
 
-t('the loaded L12 gets the real "CIANO14 40 new" card, whatever the catalogue order', () => {
-  for (const order of [['cat_my_40mm_last', 'cat_ciano14_40_new'], ['cat_ciano14_40_new', 'cat_my_40mm_last']]) {
+t('the loaded machine gets its own card, whatever the catalogue order', () => {
+  for (const order of [['cat_made_up_40_twin', 'cat_made_up_40'], ['cat_made_up_40', 'cat_made_up_40_twin']]) {
     // flags as the server sends them: only the real machine is one
-    const cands = order.map((id) => ref(id, id === 'cat_ciano14_40_new'));
-    assert.equal(G.pickReference(cands, dist, geoDist).id, 'cat_ciano14_40_new', order.join(','));
+    const cands = order.map((id) => ref(id, id === 'cat_made_up_40'));
+    assert.equal(G.pickReference(cands, dist, geoDist).id, 'cat_made_up_40', order.join(','));
     // and even on an OLD server without the flag (geometry alone settles it)
     const noFlag = order.map((id) => ref(id, undefined));
-    assert.equal(G.pickReference(noFlag, dist, geoDist).id, 'cat_ciano14_40_new', 'no flag: ' + order.join(','));
+    assert.equal(G.pickReference(noFlag, dist, geoDist).id, 'cat_made_up_40', 'no flag: ' + order.join(','));
   }
 });
 
@@ -68,11 +66,11 @@ t('pickReference: build first, then geometry, then "is a machine", then catalogu
 t('a stored "edit" equal to the stock 100-cell default is never an edit', () => {
   const stock = { type: 'NMC', cells: 100, nom: 3.7, max: 4.2, min: 3.0 };
   assert.ok(B.isStockBattery(stock) && !B.isStockBattery({ ...stock, cells: 6 }));
-  const raw = JSON.stringify({ 'cat:cat_ciano14_40_new': stock });
-  assert.equal(B.readBatteryEdit(raw, 'cat:cat_ciano14_40_new'), null);
+  const raw = JSON.stringify({ 'cat:cat_made_up_40': stock });
+  assert.equal(B.readBatteryEdit(raw, 'cat:cat_made_up_40'), null);
   // so the machine's own pack wins
   const pack = B.batteryFromPack({ chemistry: 'NMC', cells: 6, v_cell_min: 3, v_cell_nom: 3.7, v_cell_max: 4.2 });
-  assert.equal(B.wantedBattery(B.readBatteryEdit(raw, 'cat:cat_ciano14_40_new'), pack).cells, 6);
+  assert.equal(B.wantedBattery(B.readBatteryEdit(raw, 'cat:cat_made_up_40'), pack).cells, 6);
 });
 
 t('the one-time cleanup drops stock entries and keeps real edits', () => {
@@ -88,23 +86,23 @@ t('the one-time cleanup drops stock entries and keeps real edits', () => {
   assert.equal(B.dropStockEdits(same), same);                      // nothing to drop: untouched
 });
 
-// ── the motor marker vs the catalogue table ────────────────────────────────────────────────
-// The marker is the DC bus the machine needs at the CURRENT knobs: sqrt(3) x the phase peak
-// voltage = the line peak.  At the catalogue's own duty points it must agree with the
-// catalogue's V L-L: the owner reads ~20 V (peak 48.8 A, 14400 rpm) and ~18 V (rated 42.78 A, 13000 rpm).
-t('the marker at the catalogue duty points agrees with its V L-L table (20 V peak / 18 V rated)', () => {
-  const c = CARDS.cat_ciano14_40_new.passport;
+// ── the motor marker vs the line voltage ───────────────────────────────────────────────────
+// The marker is the DC bus the machine needs at the CURRENT knobs: sqrt(3) x the phase peak voltage = the line peak.
+// Worked by hand from the card: EMF 9 V and load drop 1 V at 36 A / 12000 rpm, end factor 0.95 on the EMF:
+//   36 A, 12000 rpm: sqrt(3) (0.95 * 9 + 1)                        = 16.541 V
+//   45 A, 15000 rpm: sqrt(3) (0.95 * 9 * 1.25 + 1 * 1.25 * 1.25)   = 21.218 V
+t('the marker at two duty points is the line peak worked by hand (16.5 V / 21.2 V)', () => {
+  const c = CARDS.cat_made_up_40.passport;
   const at = (I, rpm, extra = {}) => M.scaleMotor(c.passport,
-    { N: 7, L_mm: 12, wireH_mm: 0.6, nP: 1, split: 1, I_A: I, rpm, ...extra }, c.poles);
-  const rated = at(42.78, 13000), peak = at(48.79, 14400);
+    { N: 8, L_mm: 12, wireH_mm: 0.5, nP: 1, split: 1, I_A: I, rpm, ...extra }, c.poles);
+  const rated = at(36, 12000), peak = at(45, 15000);
   const bus = (r) => r.Vphase_peak_V * Math.sqrt(3);
-  assert.ok(Math.abs(bus(rated) - 18) / 18 < 0.06, `rated ${bus(rated)}`);
-  assert.ok(Math.abs(bus(peak) - 20) / 20 < 0.06, `peak ${bus(peak)}`);
+  assert.ok(Math.abs(bus(rated) - 16.541) < 1e-3, `rated ${bus(rated)}`);
+  assert.ok(Math.abs(bus(peak) - 21.218) < 1e-3, `peak ${bus(peak)}`);
   assert.ok(Math.abs(bus(rated) - rated.Vline_peak_V) < 1e-9);       // the same quantity, no hidden factor
-  // The marker reads ~69 V only for a knob state that is NOT one of those duty points — e.g.
-  // L20's 25000 rpm with the strips of the other connection: that is a stale/foreign knob state,
-  // which is why the marker now says which operating point it is for.
-  const foreign = at(80.61, 25000, { split: 2 });
+  // a knob state that is NOT one of those points (a higher speed, the strips of another connection) reads far more:
+  // that is why the marker says which operating point it is for
+  const foreign = at(80, 25000, { split: 2 });
   assert.ok(bus(foreign) > 60, `foreign state ${bus(foreign)}`);
 });
 

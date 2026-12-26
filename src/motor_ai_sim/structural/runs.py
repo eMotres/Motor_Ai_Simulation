@@ -550,9 +550,10 @@ def summary(result: dict) -> dict:
     """The few numbers of the list."""
     f = result["fine"]
     safe = [c["safety"] for c in f["cases"] if c.get("safety") is not None]
-    return {"hz": f["modes"][0]["hz"] if f["modes"] else None, "upper_bound": bool(result["upper_bound"]), "safety": min(safe) if safe else None,
+    return {"hz": f["modes"][0]["hz"] if f["modes"] else None, "upper_bound": bool(result["upper_bound"] or result.get("bonded")), "safety": min(safe) if safe else None,
             "stress": max((c["stress"] for c in f["cases"] if c["stress"] is not None), default=None), "peak": max((c["peak"] for c in f["cases"]), default=None),
-            "u": max((c["u"] for c in f["cases"]), default=None), "kg": result["mass"]["kg"], "marks": sum(bool(r["mark"]) for r in result["two_meshes"] if r["what"] != "peak")}
+            "u": max((c["u"] for c in f["cases"]), default=None), "kg": result["mass"]["kg"], "marks": sum(bool(r["mark"]) for r in result["two_meshes"] if r["what"] != "peak"),
+            "edge": any(c.get("edge") for c in f["cases"]), "rules": 1 if result.get("schema") == "structural-result-1" else 2}
 
 
 def stop_run(c: Caller, run_id: str) -> dict:

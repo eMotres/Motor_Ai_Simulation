@@ -270,7 +270,6 @@ interface MotorState {
   updateMeshSettings: (settings: Partial<MeshSettings>) => void;
   setViewMode: (mode: ViewMode) => void;
   fetchPointCloudFromApi: (nPoints?: number) => Promise<void>;
-  resetToDefaults: () => void;
   loadConfig: (config: MotorConfig) => void;
   getConfig: () => MotorConfig;
   
@@ -479,12 +478,6 @@ export const useMotorStore = create<MotorState>()(
           });
         }
       },
-      
-      resetToDefaults: () => set({
-        geometry: { ...defaultGeometryParams },
-        materials: defaultMaterialAssignments,
-        meshSettings: defaultMeshSettings,
-      }),
       
       loadConfig: (config) => set({
         geometry: config.geometry,
@@ -802,7 +795,7 @@ export const useMotorStore = create<MotorState>()(
           });
         } catch (error) {
           console.error('Failed to reset geometry via API:', error);
-          // OFFLINE: no resetToDefaults() fallback — the frontend's compiled
+          // OFFLINE: no fallback to local defaults — the frontend's compiled
           // defaults need not match the backend's reset target
           // (motor_config.yaml), so a local "reset" showed a geometry the
           // server never held and the next reconnect snapped it to something

@@ -1,5 +1,5 @@
 /** The strength page without React: the draft of a set-up, the forms, picking helpers, numbers.  Pure, imported by node --test. */
-import type { Face, Geometry, Joint, Load, LoadKind, Mass, Matched, Material, Setup, Source, Support, SupportKind, Vec } from './types';
+import type { CaseResult, Face, Geometry, Joint, Load, LoadKind, Mass, Matched, Material, Pull, Result, Setup, Source, Support, SupportKind, Vec } from './types';
 
 export interface Draft {
   name: string; bodies: Array<Material | null>; supports: Support[]; joints: Joint[]; loads: Load[]; masses: Mass[]; size: string; modes: string; power: string;
@@ -258,6 +258,18 @@ export function fmt(v: number | null | undefined, digits = 3): string {
 
 /** A number somebody typed, as he typed it: no figures added, six at most. */
 export const typed = (v: number | null | undefined): string => (v === null || v === undefined ? '–' : String(Number(v.toPrecision(6))));
+
+/** The joined faces of a case that are pulled, the strongest first: a real contact opens there. */
+export const opened = (c: Pick<CaseResult, 'pulls'> | undefined): Pull[] => (c?.pulls ?? []).filter((q) => q.opens).sort((a, b) => b.pull_n - a.pull_n);
+
+/** The joined faces as names, three at most: a bonded joint is stiffer than a real one, so the frequencies are upper bounds. */
+export function bondNames(r: Pick<Result, 'bonded'>, names: readonly string[]): string[] {
+  const all = (r.bonded ?? []).map(([a, b]) => `${names[a] ?? ''} / ${names[b] ?? ''}`);
+  return all.length > 3 ? [...all.slice(0, 3), `+${all.length - 3}`] : all;
+}
+
+/** A run from before 26 December 2026: its stress left out the zone beside rollers and the hottest place of small radii, so its safety factor may be too high. */
+export const computedBefore = (r: Pick<Result, 'schema'>): boolean => r.schema !== 'structural-result-2';
 
 /** The load case a run opens with: the lowest safety factor, without yield strengths the highest stress. */
 export function worstCase(cases: ReadonlyArray<{ safety: number | null; stress: number | null; nodal: number }>): number {

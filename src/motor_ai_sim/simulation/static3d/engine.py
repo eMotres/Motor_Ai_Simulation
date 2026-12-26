@@ -88,10 +88,9 @@ def _magnets(m: WoundMachine, sol: Any, knee: Optional[float]) -> Dict[str, np.n
 
 
 def solve_run(spec: Mapping[str, Any], out: Any, progress: Callable[..., None], cancelled: Callable[[], bool]) -> None:
-    from motor_ai_sim.field3d.engine import currents, hot_section, magnet_card
+    from motor_ai_sim.field3d.engine import currents, hot_magnet, hot_section, remanence_left
     from motor_ai_sim.field3d.run_format import kind_of, sector_copies
     from motor_ai_sim.winding import parse_connection
-    from .motor_geometry import effective_material_assignments
 
     def go_on(stage: str, part: float, text: str = "") -> None:
         if cancelled():
@@ -105,8 +104,8 @@ def solve_run(spec: Mapping[str, Any], out: Any, progress: Callable[..., None], 
     try:
         go_on("mesh", 0.02)
         section, _ = hot_section(spec)
-        magnet, warm = magnet_card(effective_material_assignments().get("magnet")), given.get("magnet_temp_c")
-        knee = knee_flux_density(magnet if warm is None else magnet.at_temperature(float(warm)))
+        magnet = hot_magnet(spec)
+        knee = knee_flux_density(magnet)
         sizes = Sizes(gap=s["h_gap_mm"], solid=s["h_solid_mm"], end=s["h_end_mm"], stack=s["h_stack_mm"], winding=s["h_winding_mm"], box=1.0 + s["air_radial"])
         m = WoundMachine.build(section.geo, section=section, sizes=sizes)
         t1 = time.perf_counter()
@@ -120,7 +119,7 @@ def solve_run(spec: Mapping[str, Any], out: Any, progress: Callable[..., None], 
             parts.append({"id": int(i), "name": name, "kind": kind, **({"material": str(card)} if card else {}), **({"M_dir": direction[name]} if name in direction else {})})
         out.mesh_prism(m.space.p, m.space.t, m.space.z, m.model.material, parts,
                        {"sector_deg": section.sector_deg, "antiperiodic": section.antiperiodic, "half_length": True, "copies": copies}, unknowns=m.space.n)
-        amps = currents(spec, section, 0.0) if loaded else {}
+        amps = currents(spec, section, 0.0, m.axis_turned_deg) if loaded else {}
         tol, last = float(s["tol"]), [1.0]
 
         def step(it: int, misfit: float) -> None:
@@ -136,7 +135,9 @@ def solve_run(spec: Mapping[str, Any], out: Any, progress: Callable[..., None], 
         magnets = _magnets(m, sol, knee)
         paths = max(int(parse_connection(str(given.get("connection") or "1S"))[0]), 1)
         coil_J = _coil(section, m, amps, out)
-        out.state(0.0, electrical_deg=0.0, currents=amps, **m.model.cells(sol), **magnets, **({"coil_J": coil_J} if coil_J is not None else {}))
+        cells, of = m.model.cells(sol), np.asarray(m.model.material).ravel()
+        magnets.update(remanence_left(cells["B"], [(np.flatnonzero(of == m.names[r.name]), r) for r in section.magnet_regions()], magnet))
+        out.state(0.0, electrical_deg=0.0, currents=amps, **cells, **magnets, **({"coil_J": coil_J} if coil_J is not None else {}))
         if "demag_margin" in magnets and np.isfinite(magnets["demag_margin"]).any():
             out.number("demag_margin_min_T", float(np.nanmin(magnets["demag_margin"])))
         psi = np.array([sol.linkage[p] for p in ("A", "B", "C")])

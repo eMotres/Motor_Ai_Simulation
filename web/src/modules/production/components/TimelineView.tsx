@@ -8,7 +8,7 @@
  * - Milestone diamonds with automatic completion
  * - Part lanes with order_by tick, ordered -> arrival bar, need_by tick, receipt markers
  * - Today line and legend
- * - L12 + L20 cross-config toggle and late/at-risk filter
+ * - toggle: all productions of the die and late/at-risk filter
  * - Client-side SVG -> Canvas -> PNG download
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
@@ -37,6 +37,7 @@ import {
   formatShortDate,
   getStatusColor,
 } from '../helpers';
+import { textWidth } from '../../../lib/textWidth';
 import type {
   Milestone,
   ProcurementLine,
@@ -55,7 +56,16 @@ interface TimelineViewProps {
 type ZoomLevel = 'month' | 'week' | 'day';
 
 const ROW_HEIGHT = 28;
-const TREE_WIDTH = 260;
+const TREE_WIDTH = 320;
+/** `s` cut to `px`, measured for its size (a Chinese character is twice as wide as a letter) */
+const fit = (s: string, px: number, size: number, bold = false): string => {
+  if (textWidth(s, size, bold) <= px) return s;
+  let n = s.length; while (n > 1 && textWidth(`${s.slice(0, n)}…`, size, bold) > px) n -= 1;
+  return `${s.slice(0, n).trimEnd()}…`;
+};
+/** the most room of the right-hand text (slack, or order number and supplier); the name on the left gets the rest */
+const SUB_WIDTH = 140;
+const subWidth = (s: string) => Math.min(SUB_WIDTH, textWidth(s, 10));
 const HEADER_HEIGHT = 44;
 
 export const TimelineView: React.FC<TimelineViewProps> = ({ ctx, prod }) => {
@@ -309,7 +319,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({ ctx, prod }) => {
           type: 'part',
           id: `${ap.config}_part_${part.part_id}`,
           label: pName,
-          subLabel: `${part.supplier || '—'} · PO ${part.po_number || '—'}`,
+          subLabel: [part.po_number, part.supplier].filter(Boolean).join(' · '),
           config: ap.config,
           data: part,
           rowIndex: currentRow++,
@@ -371,8 +381,8 @@ export const TimelineView: React.FC<TimelineViewProps> = ({ ctx, prod }) => {
         }}
       >
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, flexWrap: 'wrap' }}>
-          {/* L12 + L20 Toggle */}
-          <FormControlLabel
+          {/* the other productions of this die: only where there is another one */}
+          {(crossConfigData?.productions.length ?? 0) > 1 && <FormControlLabel
             control={
               <Switch
                 size="small"
@@ -382,10 +392,10 @@ export const TimelineView: React.FC<TimelineViewProps> = ({ ctx, prod }) => {
             }
             label={
               <Typography sx={{ fontSize: 12.5, fontWeight: 600 }}>
-                {t('timeline.showAllConfigs', 'Show L12 & L20 together')}
+                {t('timeline.showAllConfigs', { die: ctx.die })}
               </Typography>
             }
-          />
+          />}
 
           {/* Filter late / at risk */}
           <FormControlLabel
@@ -589,7 +599,8 @@ export const TimelineView: React.FC<TimelineViewProps> = ({ ctx, prod }) => {
                       fontSize={r.type === 'config_header' ? '12.5' : '11.5'}
                       fontWeight={r.type === 'config_header' ? '700' : r.data?.is_critical ? '700' : '500'}
                     >
-                      {r.label.length > 22 ? `${r.label.slice(0, 22)}…` : r.label}
+                      {r.type === 'config_header' ? r.label : fit(r.label, TREE_WIDTH - 24 - 12 - (r.subLabel ? subWidth(r.subLabel) + 10 : 0), 11.5, true)}
+                      <title>{r.label}</title>
                     </text>
 
                     {/* Sub label on tree (slack days or PO info) */}
@@ -601,7 +612,8 @@ export const TimelineView: React.FC<TimelineViewProps> = ({ ctx, prod }) => {
                         fill={r.data?.is_critical ? '#f59e0b' : '#64748b'}
                         fontSize="10"
                       >
-                        {r.subLabel}
+                        {fit(r.subLabel, SUB_WIDTH, 10)}
+                        <title>{r.subLabel}</title>
                       </text>
                     )}
                   </g>

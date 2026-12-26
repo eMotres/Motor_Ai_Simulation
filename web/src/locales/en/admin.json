@@ -12,11 +12,8 @@
     "signups": "Sign-ups",
     "servers": "Servers",
     "usage": "Usage & pricing",
-    "agents": "Agents",
-    "agentActivity": "Agent activity",
     "catalogs": "Catalogs",
     "motorsAccess": "Motors access",
-    "mailing": "Mailing & notices",
     "logs": "Logs / Events",
     "downloads3d": "3D downloads",
     "analytics": "Analytics",
@@ -366,6 +363,7 @@
     }
   },
   "directory": {
+    "role": { "oem_producer": "Manufacturer", "supplier": "Supplier", "customer": "Customer", "partner": "Partner" },
     "title": "Companies & people",
     "subtitle": "Directory of enterprise partners, OEMs, people, and relations",
     "companiesTab": "Companies",

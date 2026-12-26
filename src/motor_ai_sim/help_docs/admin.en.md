@@ -9,9 +9,9 @@ Where to do what:
 - **Motors access**: who sees which motor: private, public, or chosen clients; also per configuration.
 - **Production access**: the members of a production, which parts each one sees, and the supplier company of a member.
 - **Projects**: all projects with members and links. **Overview**: all motors.
-- **Mailing & notices**: notices inside the application. **Digests**: a digest is read here first and sent only with the button.
+- **Digests**: a digest is read here first and sent only with the button.
 - **Servers** and **Load**: how busy the computers are. **Usage & pricing**: machine time per account.
-- **Agents**, **Agent activity**, **Motor takes**: what the agents do, and who holds which motor; a take can be released here.
+- **Motor takes**: who holds which motor; a take can be released here.
 - **Catalogs**: stored passports and modules. **Logs / Events**: sign-ins, events and support tickets. **3D downloads**: who took which file. **Analytics** and **Activity**: visits and working time.
 
 Warnings:

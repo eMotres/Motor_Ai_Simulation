@@ -95,22 +95,22 @@ const ShopOrderEditor: React.FC<{ ctx: ProdCtx; parts: Part[]; order: ShopOrder 
               <TableBody>
                 {d.lines.map((l, i) => (
                   <TableRow key={l.line_id ?? `new-${i}`} data-testid="shop-line">
-                    <TableCell><TextField variant="standard" value={l.code} disabled={!edit} onChange={(e) => setLine(i, { code: e.target.value })} /></TableCell>
-                    <TableCell><TextField variant="standard" value={l.mpn} disabled={!edit} onChange={(e) => setLine(i, { mpn: e.target.value })} /></TableCell>
-                    <TableCell sx={{ minWidth: 200 }}><TextField variant="standard" fullWidth value={l.description} disabled={!edit} onChange={(e) => setLine(i, { description: e.target.value })} /></TableCell>
+                    <TableCell><TextField value={l.code} disabled={!edit} onChange={(e) => setLine(i, { code: e.target.value })} /></TableCell>
+                    <TableCell><TextField value={l.mpn} disabled={!edit} onChange={(e) => setLine(i, { mpn: e.target.value })} /></TableCell>
+                    <TableCell sx={{ minWidth: 200 }}><TextField fullWidth value={l.description} disabled={!edit} onChange={(e) => setLine(i, { description: e.target.value })} /></TableCell>
                     <TableCell sx={{ minWidth: 150 }}>
-                      <TextField variant="standard" select fullWidth value={l.part_id} disabled={!edit} onChange={(e) => setLine(i, withPart(l, e.target.value, ctx))}>
+                      <TextField select fullWidth value={l.part_id} disabled={!edit} onChange={(e) => setLine(i, withPart(l, e.target.value, ctx))}>
                         <MenuItem value="">{t('shopOrders.noPart')}</MenuItem>
                         {parts.map((p) => <MenuItem key={p.id} value={p.id}>{p.name.en || p.name.zh || p.id}</MenuItem>)}
                       </TextField>
                     </TableCell>
-                    <TableCell align="right" sx={{ width: 80 }}><TextField variant="standard" value={l.qty} disabled={!edit} inputProps={{ inputMode: 'numeric', style: { textAlign: 'right' } }} onChange={(e) => setLine(i, { qty: e.target.value })} /></TableCell>
+                    <TableCell align="right" sx={{ width: 80 }}><TextField value={l.qty} disabled={!edit} inputProps={{ inputMode: 'numeric', style: { textAlign: 'right' } }} onChange={(e) => setLine(i, { qty: e.target.value })} /></TableCell>
                     <TableCell sx={{ minWidth: 140 }}>
                       <Button size="small" disabled={!edit} data-testid="shop-alloc" onClick={() => startAlloc(i)}
                         sx={{ textTransform: 'none', fontSize: 11.5, color: allocationOk(l) ? 'var(--text-2)' : '#f87171', justifyContent: 'flex-start' }}>{allocText(l)}</Button>
                     </TableCell>
-                    {money && <TableCell align="right" sx={{ width: 100 }}><TextField variant="standard" value={l.unit_price ?? ''} disabled={!edit} inputProps={{ inputMode: 'decimal', style: { textAlign: 'right' } }} onChange={(e) => setLine(i, { unit_price: e.target.value })} /></TableCell>}
-                    {money && <TableCell align="right" sx={{ width: 100 }}><TextField variant="standard" value={l.line_total ?? ''} placeholder={(lineCents({ ...l, line_total: null }) / 100).toFixed(2)} disabled={!edit} inputProps={{ inputMode: 'decimal', style: { textAlign: 'right' } }} onChange={(e) => setLine(i, { line_total: e.target.value })} /></TableCell>}
+                    {money && <TableCell align="right" sx={{ width: 100 }}><TextField value={l.unit_price ?? ''} disabled={!edit} inputProps={{ inputMode: 'decimal', style: { textAlign: 'right' } }} onChange={(e) => setLine(i, { unit_price: e.target.value })} /></TableCell>}
+                    {money && <TableCell align="right" sx={{ width: 100 }}><TextField value={l.line_total ?? ''} placeholder={(lineCents({ ...l, line_total: null }) / 100).toFixed(2)} disabled={!edit} inputProps={{ inputMode: 'decimal', style: { textAlign: 'right' } }} onChange={(e) => setLine(i, { line_total: e.target.value })} /></TableCell>}
                     {edit && <TableCell sx={{ width: 36 }}><IconButton size="small" aria-label={t('shopOrders.removeLine')} onClick={() => setD({ ...d, lines: d.lines.filter((_, j) => j !== i) })}><DeleteOutlineIcon sx={{ fontSize: 16 }} /></IconButton></TableCell>}
                   </TableRow>
                 ))}

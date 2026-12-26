@@ -981,6 +981,20 @@ def apply_preset(preset_id: str,
             "owner": _owner_of(p), "locked": _is_locked(p)}
 
 
+def _refuse_emptied(geometry: Optional[dict]) -> None:
+    """422 for a geometry that is no machine: named but empty, or with a size or a count of zero.
+
+    A page can lose its geometry (nothing open, a reset) and still offer Save.  An empty one was then filled from the server's own
+    configuration, which is another motor, and zeros were stored as they came.  The geometry route refuses such sizes already."""
+    if geometry is None:
+        return
+    from motor_ai_sim.geometry_validation import _POSITIVE_INT, _POSITIVE_MM
+    zero = [k for k in (*_POSITIVE_MM, *_POSITIVE_INT) if (v := _num_or_none(geometry.get(k))) is not None and v <= 0]
+    if not geometry or zero:
+        raise HTTPException(status_code=422, detail="nothing was saved: the geometry is empty"
+                            + (f" ({', '.join(zero)} = 0)" if zero else ""))
+
+
 @router.post("")
 def save_current_as_preset(req: SavePresetRequest,
                            authorization: Optional[str] = Header(default=None)):
@@ -990,6 +1004,7 @@ def save_current_as_preset(req: SavePresetRequest,
     rename or a delete is, and gated the same way: only the owner or an admin.
     """
     from motor_ai_sim.config import get_config
+    _refuse_emptied(req.geometry)
     cfg = get_config()
     sim = cfg.get("simulation", {})
     # Explicit geometry wins; the config snapshot is only the no-geometry
@@ -1240,6 +1255,7 @@ def archive_applied_design(req: ArchiveAppliedRequest,
       returns 200 without a motor in the store.
     """
     from motor_ai_sim.config import get_config
+    _refuse_emptied(req.geometry)
     cfg = get_config() or {}
     src_geo = dict(req.geometry) if req.geometry else dict(cfg.get("geometry", {}) or {})
     geometry = {k: v for k, v in src_geo.items()
@@ -1437,6 +1453,7 @@ def save_motor_settings(preset_id: str, patch: SettingsPatch,
     if not _existing:
         raise HTTPException(status_code=404, detail=f"motor '{preset_id}' not found")
     _require_write_access(_existing, preset_id, _caller_identity(authorization))
+    _refuse_emptied(patch.geometry)
     # Read-latest → patch → write, all inside the store lock: the patch is
     # applied to the entry AS IT IS ON DISK, not to a copy read before the
     # request did its other work.  This is the autosave path — it fires on every

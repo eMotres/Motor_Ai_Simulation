@@ -18,6 +18,9 @@ import { useMotorStore } from '../../stores/motorStore';
 import { nsT } from '../../i18n/nsT';
 import i18n from '../../i18n';
 import { crossSectionState, refusedReason, type SlotMouthLimit } from '../../lib/slotMouthFit';
+import { geoOverrideBody } from '../../lib/geometryFlag';
+import { splitWarnings, type GeometryWarning } from '../../stores/geometryWarningStore';
+import GeometryWarningBanner from '../viewer3d/GeometryWarningBanner';
 
 const tx = nsT('controller');   // EN source, ZH mirror (docs/I18N.md)
 
@@ -30,6 +33,7 @@ type Comp = { vertices: number[][]; faces: number[][] };
 type Mesh2D = Record<string, Comp>;
 
 const meshCache = new Map<string, Mesh2D>();
+const warningCache = new Map<string, GeometryWarning[]>();     // what the server says does not fit, beside the drawing it came with
 
 /** The one line a refused (impossible) geometry shows instead of a drawing. */
 const infeasibleLine = (l: SlotMouthLimit): string =>
@@ -82,7 +86,13 @@ const CrossSectionReal: React.FC<{ geoStr: string }> = ({ geoStr }) => {
           }
           return r.json() as Promise<Mesh2D>;
         })
-        .then((d) => { if (cancel || d === null) return; if (!d || Object.keys(d).length === 0) throw new Error('empty'); meshCache.set(geoStr, d); setMesh(d); setState('idle'); })
+        .then((answer) => {
+          if (cancel || answer === null) return;
+          const { warnings, rest: d } = splitWarnings(answer ?? {});     // `_warnings` is not a part of the motor
+          if (Object.keys(d).length === 0) throw new Error('empty');
+          warningCache.set(geoStr, warnings);
+          meshCache.set(geoStr, d as Mesh2D); setMesh(d as Mesh2D); setState('idle');
+        })
         .catch(() => { if (!cancel) setState('error'); });
     }, 280);
     return () => { cancel = true; clearTimeout(t); };
@@ -126,9 +136,12 @@ const CrossSectionReal: React.FC<{ geoStr: string }> = ({ geoStr }) => {
   }, [mesh, feas.kind, refused]);
 
   const reason = feas.kind === 'infeasible' ? infeasibleLine(feas.limit) : refused;
+  const warnings = !reason && state === 'idle' && mesh ? warningCache.get(geoStr) ?? [] : [];
 
   return (
-    <Box sx={{ position: 'relative', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+    <Box sx={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
+    <GeometryWarningBanner warnings={warnings} />
+    <Box sx={{ position: 'relative', flex: 1, minHeight: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
       <canvas ref={canvasRef} width={720} height={720} style={{ height: '100%', width: 'auto', maxWidth: '100%', maxHeight: '100%', objectFit: 'contain', aspectRatio: '1 / 1', display: 'block', opacity: state === 'loading' ? 0.4 : 1, transition: 'opacity .15s' }} />
       {state === 'loading' && <CircularProgress size={20} sx={{ color: '#3b82f6', position: 'absolute', top: '50%', left: '50%', mt: '-10px', ml: '-10px' }} />}
       {reason && (
@@ -138,6 +151,7 @@ const CrossSectionReal: React.FC<{ geoStr: string }> = ({ geoStr }) => {
         </Typography>
       )}
       {state === 'error' && !reason && <Typography sx={{ fontSize: 11, color: '#f87171', position: 'absolute', top: '46%', left: 0, right: 0 }}>{tx('configure.previewNeedsBackend')}</Typography>}
+    </Box>
     </Box>
   );
 };
@@ -199,8 +213,7 @@ const GeometryProjections: React.FC<{ ref0: ReferenceMotor; knobs: Knobs }> = ({
   // thickness → wire height — so the backend rebuilds the actual winding and the
   // drawing reacts to the knobs (the backend models individual wires).
   const geoStr = useMemo(() => {
-    const g: Record<string, number> = {};
-    for (const [k, v] of Object.entries(storeGeo || {})) if (typeof v === 'number') g[k] = v;
+    const g = geoOverrideBody(storeGeo) ?? {};     // with the flags: without them a stator with a plain outside was judged as a notched one
     g.num_wires_per_slot = knobs.N;
     g.wire_height = knobs.wireH_mm;
     return JSON.stringify(g);

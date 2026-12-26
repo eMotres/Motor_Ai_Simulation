@@ -86,7 +86,7 @@ test('extraction_rev 2: the AC copper comes from the stored watts', () => {
   near(r.P_cu_W - 3 * p.I0_A ** 2 * p.R0_ohm, acw[1][1], 1e-9, 'AC watts');
 });
 
-test('torque, Kt, Km: measured k_T, else k_flux, else 2-D — one factor', () => {
+test('torque and Km: measured k_T, else k_flux, else 2-D; Kt and EMF: k_flux', () => {
   const p0 = base();
   const r0 = scaleMotor(p0, K(p0));                     // no 3-D at all
   assert.equal(r0.kt_km_basis, '2-D');
@@ -99,7 +99,8 @@ test('torque, Kt, Km: measured k_T, else k_flux, else 2-D — one factor', () =>
   const p3 = base({ end3d: { k_flux: 0.95, k_T: 0.98 } });
   const r3 = scaleMotor(p3, K(p3));
   near(r3.T_Nm, r0.T_Nm * 0.98, 1e-12, 'torque × k_T');
-  near(r3.Kt_Nm_per_A, r0.Kt_Nm_per_A * 0.98, 1e-12, 'Kt × k_T');
+  near(r3.Kt_Nm_per_A, r0.Kt_Nm_per_A * 0.95, 1e-12, 'Kt follows the one Kv, so the flux factor');
+  near(r3.Km_Nm_sqrtW, r0.Km_Nm_sqrtW * 0.98, 1e-12, 'Km follows the torque');
   near(r3.Vemf_peak_V, r0.Vemf_peak_V * 0.95, 1e-12, 'EMF keeps k_flux');
   assert.equal(r3.kt_km_basis, '3-D');
 });

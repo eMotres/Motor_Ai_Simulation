@@ -93,7 +93,7 @@ export default function FlightPage() {
   );
   const srcChip = (k: FrameKey) => (
     <TextField select size="small" value={ed.src[k]} onChange={(e) => setSrc(k, e.target.value as FrameSource)} data-testid={`src-${k}`}
-      sx={{ minWidth: 118, '& .MuiSelect-select': { color: SRC_COLOR[ed.src[k]], fontWeight: 600, fontSize: 12 } }}>
+      sx={{ minWidth: 118, '& .MuiSelect-select': { color: SRC_COLOR[ed.src[k]], fontWeight: 600 } }}>
       {SOURCES.map((s) => <MenuItem key={s} value={s}>{t(`source.${s}`)}</MenuItem>)}
     </TextField>
   );

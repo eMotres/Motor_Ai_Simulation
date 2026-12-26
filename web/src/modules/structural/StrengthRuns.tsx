@@ -1,7 +1,7 @@
 /** The strength runs of one project, as the project page lists them.  Staff open a run in Simulations > Mechanical > Any part; everybody who may see the
  *  run has its one-page report. */
 import { useEffect, useState } from 'react';
-import { Alert, Box, Button, CircularProgress, Link, Paper, Table, TableBody, TableCell, TableHead, TableRow } from '@mui/material';
+import { Alert, Box, Button, CircularProgress, Link, Paper, Table, TableBody, TableCell, TableHead, TableRow, Tooltip } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import { writeView } from '../../lib/viewMemory';
 import { useUIStore } from '../../stores/uiStore';
@@ -46,7 +46,8 @@ export default function StrengthRuns({ projectId, simulations }: { projectId: st
                   <TableCell sx={cell}>{simulations ? <Link href={strengthHref(projectId, r.id)} onClick={open(r.id)} underline="hover">{r.name}</Link> : r.name}</TableCell>
                   <TableCell sx={cell}>{r.source.name}{r.source.revision ? `, ${t('rev', { n: r.source.revision })}` : ''}</TableCell>
                   <TableCell align="right" sx={cell}>{r.summary?.hz ? `${r.summary.upper_bound ? '≤ ' : ''}${fmt(r.summary.hz)} Hz` : '–'}</TableCell>
-                  <TableCell align="right" sx={cell}>{fmt(r.summary?.safety, 2)}</TableCell>
+                  <TableCell align="right" sx={{ ...cell, ...(r.summary && (r.summary.rules !== 2 || r.summary.edge) ? { color: '#b45309' } : {}) }}>
+                    <Tooltip title={!r.summary || r.summary.safety === null ? '' : r.summary.rules !== 2 ? t('note.old') : r.summary.edge ? t('sharpEdge') : ''}><span>{fmt(r.summary?.safety, 2)}</span></Tooltip></TableCell>
                   <TableCell sx={cell}><StateChip run={r} /></TableCell>
                   <TableCell align="right" sx={cell}>
                     {r.status === 'done' && <Button size="small" onClick={() => void strengthApi.report(projectId, r.id, r.name).catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))} sx={{ textTransform: 'none', minWidth: 0 }}>PDF</Button>}

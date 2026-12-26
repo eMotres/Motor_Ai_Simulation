@@ -114,3 +114,48 @@ def test_the_web_server_writes_the_same_links_without_their_secret():
     fmt = re.search(r"log_format motres_safe (.*?);", text, re.S).group(1)
     for raw in ("$request ", "$request\"", "$request_uri", "$uri", "$args", "$query_string", "$http_referer", "$http_authorization", "$http_cookie"):
         assert raw not in fmt, raw
+
+
+_PLAIN_JWT = re.compile(r"\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}")
+
+
+def test_a_signed_token_is_found_wherever_it_stands():
+    """The pattern that reads a line once replaces exactly what its plain form replaces (generated lines, fixed seed)."""
+    import random
+    from motor_ai_sim import log_redaction as L
+    bits = ["eyJ", "eyJabcde", "eyJab", "a", "-", "_", ".", " ", "\u00e9", "abcde", "abcdef-", "12345", "eyJhbGci.eyJzdWIi.c2lnbmF0", ".abcde", "-eyJabcdef",
+            "xeyJabcdef", "\u00e9eyJabcdef", "\n", "=", "token=", "/", '"', "eyJeyJeyJ", "Bearer ", ":"]
+    rnd, found = random.Random(11), 0
+    for _ in range(20000):
+        s = "".join(rnd.choice(bits) for _ in range(rnd.randint(1, 14)))
+        want = _PLAIN_JWT.sub("[JWT]", s)
+        assert L._JWT_RE.sub(r"\1[JWT]", s) == want, s
+        found += want != s
+    assert found > 1000, "the generated lines do hold tokens"
+    assert redact("sent --eyJhbGci.eyJzdWIi.c2lnbmF0 twice") == "sent --[JWT] twice"
+
+
+@pytest.mark.parametrize("unit", ["-eyJ", "eyJ", "eyJabcde", "eyJabcde.", ".eyJabcde", "a", "-", " "])
+def test_a_long_line_costs_no_more_than_its_length(unit):
+    import time
+    t = time.process_time()
+    redact("unknown key id '" + unit * (200000 // len(unit)) + "' (2 keys)")
+    assert time.process_time() - t < 2.0
+
+
+def test_the_note_about_a_foreign_sign_in_token_is_short(monkeypatch, caplog):
+    import base64
+    import json
+    from motor_ai_sim import auth as A
+    pytest.importorskip("jwt")
+
+    def part(d):
+        return base64.urlsafe_b64encode(json.dumps(d).encode()).rstrip(b"=").decode()
+    monkeypatch.setattr(A, "GOOGLE_CLIENT_ID", "this-client")
+    monkeypatch.setattr(A, "_google_keys", lambda force=False: {"known": object()})
+    for head, load in (({"alg": "RS256", "kid": "k" * 5000}, {}), ({"alg": "RS256", "kid": "known"}, {"aud": "a" * 5000})):
+        caplog.clear()
+        with caplog.at_level(logging.WARNING, logger=A.logger.name):
+            assert A._verify_google_token(part(head) + "." + part(load) + ".c2lnbmF0dXJl") is None
+        lines = [r.getMessage() for r in caplog.records if "google verify" in r.getMessage()]
+        assert len(lines) == 1 and len(lines[0]) < 700, lines

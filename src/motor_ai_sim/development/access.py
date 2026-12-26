@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from fastapi import HTTPException, Request
 from motor_ai_sim import auth
-from motor_ai_sim.development import store
+from motor_ai_sim.development import members, store
 
 
 def _agent_call() -> bool:
@@ -19,11 +19,12 @@ def is_engineer(user: dict) -> bool:
 
 
 def membership(email: str, project: dict) -> str | None:
-    email = email.strip().lower()
-    for member in project.get("members", []):
-        if isinstance(member, dict) and str(member.get("email") or "").strip().lower() == email:
-            return member.get("role")
-    return None
+    return (members.entry(project, email) or {}).get("role")
+
+
+def takes_part(email: str, project: dict) -> bool:
+    """Whether the address is in the project with a role that opens the whole of it (``members.ROLES``)."""
+    return membership(email, project) in members.ROLES
 
 
 def holds_price_grant(entry: dict | None) -> bool:
@@ -50,11 +51,7 @@ def sees_prices(user: dict | None, project: dict) -> bool:
         return False
     if role in ("admin", "engineer"):
         return True
-    email = str(user.get("email") or "").strip().lower()
-    for member in project.get("members", []):
-        if isinstance(member, dict) and str(member.get("email") or "").strip().lower() == email:
-            return holds_price_grant(member)
-    return False
+    return holds_price_grant(members.entry(project, user.get("email")))
 
 
 def _staff_account(email: str) -> bool:
@@ -171,7 +168,7 @@ def can_manage_prices(user: dict | None, project: dict) -> bool:
 
 
 def can_view(user: dict, project: dict) -> bool:
-    return is_engineer(user) or membership(str(user.get("email") or ""), project) is not None
+    return is_engineer(user) or takes_part(str(user.get("email") or ""), project)
 
 
 def can_edit_spec(user: dict, project: dict) -> bool:

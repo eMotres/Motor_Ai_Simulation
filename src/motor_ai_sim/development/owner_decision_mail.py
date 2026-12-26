@@ -184,7 +184,7 @@ def unsubmitted_rows(now: Optional[float] = None) -> list:
     fingerprint, draft, mailed}`` (``mailed`` = this very content was already put to the owner).  Read only; a project that cannot be read is
     skipped.  ``age_h`` = hours since the draft last changed."""
     import time as _time
-    from motor_ai_sim.development import store
+    from motor_ai_sim.development import members, store
     from motor_ai_sim.owner_report.sources import ts_of
     now = _time.time() if now is None else float(now)
     out = []
@@ -203,7 +203,7 @@ def unsubmitted_rows(now: Optional[float] = None) -> list:
             changed = ts_of((cur or {}).get("updated_at")) or ts_of(project.get("updated_at")) or now
             fp = _fingerprint(draft)
             notice = store.load_json(pid, NOTICE_FILE, {}) or {}
-            who = next((str(m.get("email") or "") for m in project.get("members") or [] if isinstance(m, dict) and m.get("role") in ("owner", "customer")), "")
+            who = next((str(m.get("email") or "") for m in members.own(project) if m.get("role") in ("owner", "customer")), "")
             out.append({"id": pid, "title": _line(project.get("title") or pid, 120), "org": _line(project.get("customer_org") or "-"), "who": who,
                         "age_h": max(0.0, (now - changed) / 3600.0), "last_change": changed, "fingerprint": fp, "draft": draft, "project": project,
                         "mailed": notice.get("fingerprint") == fp})

@@ -92,9 +92,9 @@ def header_safe(value: str) -> bool:
     return bool(value) and not _UNSAFE_RE.search(value)
 
 
-def _members(record: dict) -> list:
+def _members(rows) -> list:
     out = []
-    for m in record.get("members") or []:
+    for m in rows or []:
         if isinstance(m, dict) and str(m.get("email") or "").strip():
             out.append((str(m["email"]).strip().lower(), str(m.get("role") or "")))
     return out
@@ -104,10 +104,11 @@ def project_group(project: dict) -> Group:
     pid = str(project.get("id") or "")
     title = safe_text(project.get("title"), pid)
     # by ACCOUNT identity, the one central rule (a factory account never, staff always; owner 2026-11-23), resolved at build AND at send
-    from motor_ai_sim.development import access as _access
-    prices = frozenset(e for e, _role in _members(project) if _access.sees_prices_email(e, project))
-    staff = frozenset(e for e, _role in _members(project) if _access.is_staff_email(e))     # staff-only messages: by account, never by project role
-    return Group(DS.project_scope(pid), "project", project, title, title, _members(project),
+    from motor_ai_sim.development import access as _access, members as PM
+    people = _members(PM.own(project))
+    prices = frozenset(e for e, _role in people if _access.sees_prices_email(e, project))
+    staff = frozenset(e for e, _role in people if _access.is_staff_email(e))     # staff-only messages: by account, never by project role
+    return Group(DS.project_scope(pid), "project", project, title, title, people,
                  str(project.get("status") or "spec") != "closed", RP.project_path(pid), price_emails=prices, staff_emails=staff)
 
 
@@ -118,7 +119,7 @@ def production_group(production: dict) -> Group:
     t_zh = safe_text(t_zh, t_en)
     # a factory member limited to part categories gets no production digest (its text is one for all recipients; production/scope.py)
     from motor_ai_sim.production import scope as PSC
-    members = [(e, role) for e, role in _members(production) if PSC.member_categories(e, production) is None]
+    members = [(e, role) for e, role in _members(production.get("members")) if PSC.member_categories(e, production) is None]
     return Group(DS.production_scope(die, config), "production", production, t_en, t_zh, members,
                  str(production.get("status") or "active") == "active", RP.production_path(die, config))
 

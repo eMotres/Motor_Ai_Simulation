@@ -1,0 +1,167 @@
+// What the background thread of the 3-D field view does with a request: from "draw this" to triangles.  Kept apart from the worker file so that node can test it.
+//
+// One request describes the WHOLE picture; the answer holds only the pieces that changed since the last answer (a piece is named by its slot and remembered by
+// the key of what went into it).  So a slider that moves one section computes one face, and switching the arrows on computes the arrows.
+import { packedArrays } from './fieldVolumePack.ts';
+import { volumeFrom, type FieldVolume, type Quantity, type Range, type Soup, type VolumeField } from './fieldVolume.ts';
+import { sectionPlan, type SectionDef, type SectionFace } from './fieldSections.ts';
+import { arrowsOn, flatMap, tubes, type FlatMap } from './fieldVolumeShapes.ts';
+
+export interface PictureRequest {
+  quantity: Quantity;
+  smooth: boolean;
+  /** the whole motor or only what was solved */
+  whole: boolean;
+  /** part numbers not drawn (of the mesh and of the winding) */
+  hidden: number[];
+  bodies: boolean;
+  faces: boolean;
+  /** air on the sections (the gap, the slots, the space over the end turns) */
+  air: boolean;
+  arrows: boolean;
+  lines: boolean;
+  outline: boolean;
+  sections: SectionDef[];
+  /** mm between arrows; lines per level */
+  arrowStep: number;
+  lineCount: number;
+  lineRadius: number;
+}
+/** `group`, `own`: the place in the clip groups (fieldSections.ts); -1 = an ordinary body, -2 = never cut */
+export interface Piece { kind: 'soup' | 'lines'; pos: Float32Array; val?: Float32Array; reg?: Float32Array; group: number; own: number }
+export interface PictureAnswer {
+  /** changed pieces by slot; a slot that is not in `slots` is gone */
+  pieces: Record<string, Piece>;
+  slots: string[];
+  maps: Record<string, FlatMap>;
+  mapSlots: string[];
+  range: Range | null;
+  /** what each kind of piece took, ms */
+  ms: Record<string, number>;
+}
+export interface MeshInfo { regions: FieldVolume['regions']; extent: ReturnType<FieldVolume['extent']>; cells: number; tets: number; copies: number; ms: number; coil: boolean }
+
+/** `NaN` cannot travel through a vertex shader: "no value here" is a number no field has. */
+export const NO_VALUE = -1e30;
+const clean = (a: Float32Array): Float32Array => { for (let i = 0; i < a.length; i++) if (a[i] !== a[i]) a[i] = NO_VALUE; return a; };
+const now = (): number => performance.now();
+/** Fields that live on the strips of the winding, not on the mesh. */
+export const onCoil = (field: string): boolean => field === 'coil_J' || field === 'coil_p';
+
+export class PictureMaker {
+  mesh: FieldVolume | null = null;
+  coil: FieldVolume | null = null;
+  private keys = new Map<string, string>();
+  private mapKeys = new Map<string, string>();
+  private rangeKey = '';
+  private range: Range | null = null;
+  private stamp = 0;
+
+  load(mesh: ArrayBuffer, coil: ArrayBuffer | null): MeshInfo {
+    const t = now();
+    this.mesh = volumeFrom(mesh); this.coil = coil ? volumeFrom(coil) : null; this.forget();
+    const e = this.mesh.extent();
+    if (this.coil) { const c = this.coil.extent(); e.r = Math.max(e.r, c.r); e.z0 = Math.min(e.z0, c.z0); e.z1 = Math.max(e.z1, c.z1); }
+    return { regions: [...this.mesh.regions, ...(this.coil?.regions ?? [])], extent: e, cells: this.mesh.nCells, tets: this.mesh.nTet, copies: this.mesh.copies.length, ms: now() - t, coil: !!this.coil };
+  }
+  forget(): void { this.keys.clear(); this.mapKeys.clear(); this.rangeKey = ''; this.stamp++; }
+
+  field(name: string, buffer: ArrayBuffer): void {
+    const { head, arrays } = packedArrays(buffer), d = arrays.data;
+    if (!d || !(d.data instanceof Float32Array)) throw new Error(`field ${name}: no data`);
+    const vol = onCoil(name) ? this.coil : this.mesh; if (!vol) throw new Error(`field ${name}: nothing to put it on`);
+    vol.setField(name, { comps: head.comps === 3 ? 3 : 1, location: head.location === 'corner' ? 'corner' : 'cell', data: d.data } as VolumeField);
+    this.forget();
+  }
+  /** Another rotor angle: the old values must not stay on the screen under the new name. */
+  dropFields(): void { this.mesh?.clearFields(); this.coil?.clearFields(); this.forget(); }
+
+  has(field: string): boolean { return !!(onCoil(field) ? this.coil : this.mesh)?.hasField(field); }
+
+  picture(r: PictureRequest): PictureAnswer {
+    const mesh = this.mesh; if (!mesh) throw new Error('no mesh');
+    const out: PictureAnswer = { pieces: {}, slots: [], maps: {}, mapSlots: [], range: null, ms: {} };
+    const q = this.has(r.quantity.field) ? r.quantity : null, hidden = new Set(r.hidden);
+    const use = (id: number): boolean => id !== mesh.airId && !hidden.has(id);
+    const copies = r.whole ? mesh.copies.map((_, i) => i) : [0], coilCopies = !this.coil ? [] : r.whole ? this.coil.copies.map((_, i) => i) : [0];
+    const base = JSON.stringify([this.stamp, r.quantity, r.smooth, r.whole, r.hidden, !!q]), mq = q && !onCoil(q.field) ? q : null, cq = q && onCoil(q.field) ? q : null;
+    const put = (slot: string, key: string, make: () => Piece | null, name: string): void => {
+      out.slots.push(slot); if (this.keys.get(slot) === key) return;
+      const t = now(), p = make(); this.keys.set(slot, key); if (p) out.pieces[slot] = p; out.ms[name] = (out.ms[name] ?? 0) + now() - t;
+    };
+    const soup = (s: Soup, group = -1, own = -1): Piece => ({ kind: 'soup', pos: s.pos.slice(), val: clean(s.val.slice()), reg: s.reg.slice(), group, own });
+
+    if (r.bodies) {
+      put('body', base, () => soup(mesh.surfaceSoup(mq, { use, smooth: r.smooth, copies, closed: !r.whole })), 'surfaces');
+      if (this.coil) put('coil', base, () => soup(this.coil!.surfaceSoup(cq, { use, smooth: r.smooth, copies: coilCopies, closed: true })), 'surfaces');
+    }
+    if (r.outline && r.bodies) {
+      const k = JSON.stringify([this.stamp, r.whole, r.hidden]);
+      put('edge', k, () => ({ kind: 'lines', pos: mesh.outlineSegments({ use, copies, closed: !r.whole }), group: -1, own: -1 }), 'outlines');
+      if (this.coil) put('coiledge', k, () => ({ kind: 'lines', pos: this.coil!.outlineSegments({ use, copies: coilCopies, closed: true }), group: -1, own: -1 }), 'outlines');
+    }
+
+    // the sections: one soup per face, used for the picture, the arrows and the flat maps
+    const { groups, faces } = sectionPlan(r.sections), e = mesh.extent(), soups = new Map<string, Soup>();
+    const withAir = r.air && !!mq, limit = { r: e.r * 1.12, z: Math.max(Math.abs(e.z0), Math.abs(e.z1)) + 0.35 * e.r };
+    const cut = (f: SectionFace, vol: FieldVolume, qq: Quantity | null, cs: number[], air: boolean): Soup => {
+      const slot = `${vol === mesh ? 'm' : 'c'}${f.id}:${f.index}`; const got = soups.get(slot); if (got) return got;
+      const o = { use: (id: number) => (vol === mesh && id === mesh.airId ? air : use(id)), smooth: r.smooth, air, airWithin: limit, copies: cs };
+      const s = 'n' in f.surface ? vol.cutPlane(f.surface.n, f.surface.d, qq, o) : vol.cutCylinder(f.surface.r, qq, o);
+      soups.set(slot, s); return s;
+    };
+    if (r.faces) for (const f of faces) {
+      const k = JSON.stringify([base, f, withAir]), slot = `${f.id}:${f.index}`;
+      put(`face:${slot}`, k, () => soup(cut(f, mesh, mq, copies, withAir), f.group, f.own), 'sections');
+      // copper over the air of the same section would hide the field in the slot: there only its outline is drawn
+      if (this.coil && !(withAir && !cq)) put(`coilface:${slot}`, k, () => soup(cut(f, this.coil!, cq, coilCopies, false), f.group, f.own), 'sections');
+      const line = 'n' in f.surface ? { n: f.surface.n, d: f.surface.d } : { r: f.surface.r }, lk = JSON.stringify([this.stamp, r.whole, r.hidden, f]);
+      put(`faceedge:${slot}`, lk, () => ({ kind: 'lines', pos: mesh.sectionOutline({ use, copies }, line), group: f.group, own: f.own }), 'sections');
+      if (this.coil) put(`coiledge:${slot}`, lk, () => ({ kind: 'lines', pos: this.coil!.sectionOutline({ use, copies: coilCopies }, line), group: f.group, own: f.own }), 'sections');
+    }
+
+    const vector = ['B', 'H', 'J'].includes(r.quantity.field) && this.has(r.quantity.field) ? r.quantity.field : this.has('B') ? 'B' : null;
+    if (r.arrows && vector) {
+      const key = JSON.stringify([base, faces, groups, withAir, r.arrowStep]);
+      put('arrows', key, () => {
+        const src = faces.length ? faces.map((f) => ({ soup: cut(f, mesh, mq, copies, withAir), face: f as SectionFace | null }))
+          : [{ soup: mesh.surfaceSoup(null, { use, smooth: true, copies, closed: !r.whole }), face: null }];
+        const top = mesh.range({ field: vector, part: 'mag' }, false, (id) => id !== mesh.airId, false).hi || 1;
+        const a = arrowsOn(mesh, src, vector, { step: r.arrowStep, top, groups });
+        return { kind: 'soup', pos: a.pos, val: a.val, reg: a.reg, group: -2, own: -1 };
+      }, 'arrows');
+    }
+    if (r.lines && vector && vector !== 'J') {
+      const z1 = Math.max(Math.abs(e.z0), Math.abs(e.z1)), levels = mesh.half || e.z0 < -0.2 * z1 ? [0.02 * z1, 0.9 * z1] : [0.5 * (e.z0 + e.z1), e.z1 * 0.98];
+      put('lines', JSON.stringify([this.stamp, vector, r.whole, r.lineCount, r.lineRadius]), () => {
+        const t = tubes(mesh.fieldLines(vector, { r: r.lineRadius, count: r.lineCount, levels, base: !r.whole }), Math.max(0.03, 0.005 * e.r));
+        return { kind: 'soup', ...t, group: -2, own: -1 };
+      }, 'lines');
+    }
+
+    for (const s of r.sections) {
+      if (!s.on || !('flat' in s) || !s.flat || s.kind !== 'cylinder' || !mq) continue;
+      const f = faces.find((x) => x.id === s.id); if (!f || !('r' in f.surface)) continue;
+      out.mapSlots.push(s.id); const k = JSON.stringify([base, f.surface, r.hidden]); if (this.mapKeys.get(s.id) === k) continue;
+      this.mapKeys.set(s.id, k); const t = now();
+      const full = mesh.cutCylinder(f.surface.r, mq, { use: (id) => id === mesh.airId || use(id), smooth: r.smooth, air: true, airWithin: limit, copies });
+      out.maps[s.id] = flatMap(full, { r: f.surface.r }, { width: 1440, maxHeight: 360, airId: mesh.airId }); out.ms.maps = (out.ms.maps ?? 0) + now() - t;
+    }
+
+    if (q) {
+      const vol = cq ? this.coil! : mesh, k = JSON.stringify([this.stamp, r.quantity, r.smooth, r.whole, r.hidden]);
+      if (k !== this.rangeKey) { const t = now(); this.rangeKey = k; this.range = vol.range(q, r.smooth, use, r.whole); out.ms.range = now() - t; }
+      out.range = this.range;
+    }
+    for (const k of [...this.keys.keys()]) if (!out.slots.includes(k)) this.keys.delete(k);
+    for (const k of [...this.mapKeys.keys()]) if (!out.mapSlots.includes(k)) this.mapKeys.delete(k);
+    return out;
+  }
+}
+/** The buffers of an answer that can be handed over instead of copied. */
+export function buffersOf(a: PictureAnswer): ArrayBuffer[] {
+  const s = new Set<ArrayBuffer>();
+  for (const p of Object.values(a.pieces)) for (const x of [p.pos, p.val, p.reg]) if (x) s.add(x.buffer as ArrayBuffer);
+  for (const m of Object.values(a.maps)) { s.add(m.data.buffer as ArrayBuffer); s.add(m.reg.buffer as ArrayBuffer); }
+  return [...s];
+}

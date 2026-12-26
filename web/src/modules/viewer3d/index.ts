@@ -14,3 +14,12 @@ export type { FieldMapViewerProps } from './internal/FieldMapViewer';
 export * from './internal/fieldOutput';
 export * from './internal/fieldScale';
 export { guardCanvas } from './internal/webglGuard';
+// The 3-D field view: a solved volume with sections, arrows and field lines; the arithmetic runs in a background thread (fieldVolume.worker.ts).
+export { default as FieldVolumeViewer, sceneNameOf } from './internal/FieldVolumeViewer';
+export type { FieldVolumeViewerProps, FieldVolumeHandle } from './internal/FieldVolumeViewer';
+export type { SectionDef, SectionKind } from './internal/fieldSections';
+export { anglesOf, normalFrom, spanOf } from './internal/fieldSections';
+export type { FlatMap } from './internal/fieldVolumeShapes';
+export type { MeshInfo } from './internal/fieldVolumeJob';
+export type { Quantity as VolumeQuantity, Range as VolumeRange } from './internal/fieldVolume';
+export { packedArrays } from './internal/fieldVolumePack';

@@ -35,7 +35,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, Response
 
-from motor_ai_sim import users
+from motor_ai_sim import project_auto_archive, users
 from motor_ai_sim.development import access, models, store
 from motor_ai_sim.development.project_uploads import bounded_form, flush_events, queue_event
 
@@ -211,6 +211,7 @@ def _context(request: Request, project_id: str):
     if str(user.get("role") or "").lower() == "oem":
         # the factory never sees the project model, even when it is (also) a project member: it has Production (owner 2026-11-22)
         raise HTTPException(status_code=404, detail="Project not found")
+    project_auto_archive.visit(user, project)
     return user, project, role, _staff(user)
 
 

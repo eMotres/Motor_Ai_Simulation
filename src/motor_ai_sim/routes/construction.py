@@ -268,7 +268,7 @@ def put_cad_params(die: str, cfg: str, req: CadParamsPut, _w: dict = Depends(fam
                    bearing_card=req.bearing_card, dry_run=req.dry_run, source="form")
 
 
-_NUM = re.compile(r"^\s*([-+]?\d+(?:[.,]\d+)?(?:[eE][-+]?\d+)?)\s*([A-Za-z]*)\s*$")
+_NUM = re.compile(r"^\s*([-+]?\d+(?:[.,]\d+)?(?:[eE][-+]?\d+)?)\s*(?:([A-Za-z]+)\s*)?$")
 
 
 def _plain(expr: str, unit: str) -> Optional[float]:

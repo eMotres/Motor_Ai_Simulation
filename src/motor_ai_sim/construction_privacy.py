@@ -78,19 +78,38 @@ _FACE_NOTE_SUB = ("the air reaches the rotor face through the holder's "
 
 #: The open rotor-face film's note (``cooling_models.rotor_end_faces_open``):
 #: it prints the face air speed — the wash × the MEASURED open fraction — and
-#: its Reynolds number (re-audit #2 R6).  Replaced WHOLE, with no numbers.
-_END_FACE_NOTE = re.compile(
-    r"\d+ × [-+0-9.eE]+ cm² of (?P<name>.+?) in the wash: rotating disc at "
-    r".*?flat plate at [-+0-9.eE]+ m/s.*?(?:photographs\.|$)", re.S)
+#: its Reynolds number (re-audit #2 R6).  Replaced WHOLE, with no numbers, from
+#: its first number to "photographs." or the end of the text (:func:`_without_end_face_notes`).
+_END_FACE_HEAD = re.compile(r"(?<!\d)\d+ × [-+0-9.eE]+ cm² of ")
+_END_FACE_WASH = " in the wash: rotating disc at "
+_END_FACE_SPEED = re.compile(r"flat plate at [-+0-9.eE]+ m/s")
+_END_FACE_LAST = "photographs."
 #: …and the rotor axial channels' note (``rotor_axial_channels``), same speed.
 _CHANNEL_NOTE = re.compile(
-    r"\d+ of \d+ rotor air region\(s\) are open axial channels; the air "
+    r"(?<!\d)\d+ of \d+ rotor air region\(s\) are open axial channels; the air "
     r"reaches the rotor face at [-+0-9.eE]+ m/s;.*?(?:CALIBRATION\.|$)", re.S)
 _END_FACE_NEUTRAL = ("{name} in the wash through the holder's measured windows: "
                      "a forced film from the solved model (the air speed and its "
                      "Reynolds number are " + WITHHELD + ")")
 _CHANNEL_NEUTRAL = ("the rotor's open axial channels are ventilated through the "
                     "holder's measured windows (the air speed is " + WITHHELD + ")")
+
+
+def _without_end_face_notes(s: str) -> str:
+    """``s`` with every open rotor-face note replaced.  The pieces of a note are looked for one after the other, each from where
+    the one before ended: the text is read once, however long it is."""
+    out, at = [], 0
+    while (head := _END_FACE_HEAD.search(s, at)):
+        wash = s.find(_END_FACE_WASH, head.end() + 1)                  # the name between them has at least one character
+        speed = _END_FACE_SPEED.search(s, wash + len(_END_FACE_WASH)) if wash >= 0 else None
+        if speed is None:                                              # then no later beginning has them either
+            break
+        last = s.find(_END_FACE_LAST, speed.end())
+        out += (s[at:head.start()], _END_FACE_NEUTRAL.format(name=s[head.end():wash]))
+        at = last + len(_END_FACE_LAST) if last >= 0 else len(s) - s.endswith("\n")
+    return "".join(out) + s[at:]
+
+
 #: The phrases that say THIS cooling block's rotor face ran on the CAD fraction.
 _FACE_CAD_TEXT = ("CAD (bearings.thermal_path.rotor_face_open_fraction)",
                   "holder's measured windows")
@@ -797,8 +816,7 @@ def _redact(obj: Any, ctx: "_Ctx") -> Any:
         if "holder open fraction" in obj:
             obj = _FACE_NOTE.sub(_FACE_NOTE_SUB, obj)
         if "flat plate at" in obj and "in the wash: rotating disc" in obj:
-            obj = _END_FACE_NOTE.sub(lambda m: _END_FACE_NEUTRAL.format(
-                name=m.group("name")), obj)
+            obj = _without_end_face_notes(obj)
         if "open axial channels; the air reaches the rotor face at" in obj:
             obj = _CHANNEL_NOTE.sub(_CHANNEL_NEUTRAL, obj)
         return obj

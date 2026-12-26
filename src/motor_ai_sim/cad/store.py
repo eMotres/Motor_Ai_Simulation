@@ -247,7 +247,7 @@ def sha256_file(path):
 
 # ----------------------------------------------------------------------------------------------- expression evaluator
 _UNIT = {"mm": 1.0, "cm": 10.0, "m": 1000.0, "um": 1e-3, "deg": 1.0, "rad": 180.0 / math.pi, "in": 25.4}
-_NUM_UNIT = re.compile(r"(\d+\.?\d*(?:[eE][-+]?\d+)?)\s*(mm|cm|um|deg|rad|in|m)\b")
+_NUM_UNIT = re.compile(r"(?<!\d)(\d+(?:\.\d*)?(?:[eE][-+]?\d+)?)\s*(mm|cm|um|deg|rad|in|m)\b")
 _FUN = dict(pi=math.pi, sqrt=math.sqrt, abs=abs, min=min, max=max, ceil=math.ceil, floor=math.floor, sin=lambda d: math.sin(math.radians(d)),
             cos=lambda d: math.cos(math.radians(d)), tan=lambda d: math.tan(math.radians(d)))
 
@@ -351,6 +351,8 @@ def evaluate(exprs):
             raise ValueError("expression dependency chain deeper than %d cells at %s" % (MAX_DEPENDENCY_DEPTH, n))
         busy.add(n)
         e = str(exprs[n]).strip().lstrip("=")
+        if len(e) > _MAX_EXPR_CHARS:                         # refused before the patterns read it, as it is after them
+            raise ValueError("expression too long")
         e = _NUM_UNIT.sub(lambda m: "(%s*%r)" % (m.group(1), _UNIT[m.group(2)]), e)
         e = re.sub(r"\b(mm|deg)\b", "1", e).replace("^", "**")
         e = freecad_call_separators(e)                       # FreeCAD's min(a; b) -> min(a, b), only inside calls

@@ -1,7 +1,7 @@
 // node --test: Active / Parked / Archived list helpers (lib/displayState.ts).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { activityAfter, filterCounts, filterRows, stateOf } from '../displayState.ts';
+import { activityAfter, byItselfOn, filterCounts, filterRows, stateOf } from '../displayState.ts';
 
 const rec = (state, at = '2026-11-10T00:00:00Z') => ({ state, explicit: true, default: 'active', reason: '', by: 'a', at });
 const map = { a: rec('active'), p: rec('parked'), x: rec('archived') };
@@ -21,6 +21,13 @@ test('filter and counts', () => {
   const c = filterCounts(rows, st, (r) => r.id !== 'a');
   assert.deepEqual(c.counts, { active: 2, parked: 1, archived: 1, all: 4 });
   assert.deepEqual(c.woke, { active: 0, parked: 1, archived: 1, all: 2 });   // activity in an active row is not "woke"
+});
+
+test('only a project archived by the rule says "by itself"', () => {
+  assert.equal(byItselfOn({ ...rec('archived', '2026-12-26T00:50:00Z'), by: 'auto' }), '2026-12-26');
+  assert.equal(byItselfOn(rec('archived')), '');
+  assert.equal(byItselfOn({ ...rec('active'), by: 'auto' }), '');       // the customer opened it again
+  assert.equal(byItselfOn(undefined), '');
 });
 
 test('activity after hiding never changes the state, it only marks the row', () => {

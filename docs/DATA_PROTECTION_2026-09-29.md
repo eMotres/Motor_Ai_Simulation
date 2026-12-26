@@ -125,6 +125,15 @@ and signed papers and the files of a circuit board are never removed.  `MOTRES_F
 `dry` (count only) or `on`; `python -m motor_ai_sim.file_retention` lists what
 would go and removes nothing.
 
+Last visit of a customer project (`motor_ai_sim.project_auto_archive`): one date
+per project in `project_visits.json` beside the display states, the last time a
+customer owner opened it; no list of visits and no person.  After 30 days
+without a visit the project shows as Archived in our own lists, unless something
+runs in it; the customer's page and rights do not change, and the next visit sets
+it back to Active.  `MOTRES_PROJECT_AUTO_ARCHIVE` = `off` (default), `dry` or
+`on`; `python -m motor_ai_sim.project_auto_archive` lists what would happen and
+changes nothing.
+
 Monthly usage files in `/srv/motres/usage` are written before raw rows age out.
 
 ## 5. File permissions (#9)

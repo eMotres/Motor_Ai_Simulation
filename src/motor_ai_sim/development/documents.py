@@ -49,7 +49,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 
-from motor_ai_sim import auth, file_retention, users
+from motor_ai_sim import auth, file_retention, project_auto_archive, users
 from motor_ai_sim.development import access, models, store
 from motor_ai_sim.development.project_uploads import flush_events, queue_event
 
@@ -157,6 +157,7 @@ def _context(request: Request, project_id: str, *, edit: bool = False):
     if not store.valid_id(project_id):
         raise HTTPException(status_code=404, detail="Project not found")
     user, project, role = access.require_project(request, project_id, edit=edit)
+    project_auto_archive.visit(user, project)
     return user, project, role, _staff(user, role)
 
 

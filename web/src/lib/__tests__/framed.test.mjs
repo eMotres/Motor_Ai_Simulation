@@ -32,7 +32,7 @@ const P = '/api/projects/p-1';
 const M = '/api/production/CIANO14%2040%20new/L12';
 
 const ALLOWED = [
-  ['PUT', `${P}/spec`], ['PUT', `${P}/type-spec`], ['PUT', `${P}/controller-spec`], ['PUT', `${P}/controller-sim`], ['POST', `${P}/spec/assistant`],
+  ['PUT', `${P}/schemas/main`], ['PUT', `${P}/spec`], ['PUT', `${P}/type-spec`], ['PUT', `${P}/controller-spec`], ['PUT', `${P}/controller-sim`], ['POST', `${P}/spec/assistant`],
   ['POST', `${P}/spec/proposals/x1/apply`], ['POST', `${P}/spec/proposals/x1/undo`], ['POST', `${P}/spec/proposals/x1/dismiss`],
   ['POST', `${P}/thread`], ['POST', `${P}/thread/read`], ['POST', `${P}/thread/m1/resolve`], ['PATCH', `${P}/motors/note`], ['POST', `${P}/documents`],
   ['POST', '/api/model3d/CIANO14%2040%20new/L12/model.step/subset'], ['POST', `${M}/revisions/preview`], ['POST', `${M}/bom/import`], ['PUT', `${M}/bom`],

@@ -46,7 +46,9 @@ from typing import Optional
 _REDACTED = "[REDACTED]"
 
 _BEARER_RE = re.compile(r"(?i)\b(bearer)\s+[A-Za-z0-9._~+/=-]{6,}")
-_JWT_RE = re.compile(r"\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}")
+# One look at each run of token characters: what stands in it before the token is group 1.  A long line costs its length.
+_JWT_RE = re.compile(r"(?<![A-Za-z0-9_-])((?:(?!\beyJ[A-Za-z0-9_-]{5})[A-Za-z0-9_-])*)"
+                     r"\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}")
 _OWN_TOKEN_RE = re.compile(r"\b(em[kor]_|(?:eo[ar]_|mc?node_|oq_)(?=[A-Za-z0-9_-]{16}))[A-Za-z0-9_-]{6,}")
 # A path segment or a query value that everybody who reads it can use.
 _LINK_PATH_RE = re.compile(
@@ -130,7 +132,7 @@ def redact(text: str) -> str:
         return text
     try:
         s = _BEARER_RE.sub(lambda m: f"{m.group(1)} {_REDACTED}", text)
-        s = _JWT_RE.sub("[JWT]", s)
+        s = _JWT_RE.sub(r"\1[JWT]", s)
         s = _OWN_TOKEN_RE.sub(lambda m: m.group(1) + _REDACTED, s)
         s = _LINK_PATH_RE.sub(lambda m: m.group(1) + _REDACTED, s)
         s = _LINK_QUERY_RE.sub(lambda m: m.group(1) + _REDACTED, s)

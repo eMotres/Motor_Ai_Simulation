@@ -190,15 +190,26 @@ tabs they cannot open yet.
 #: rest of the reply.
 _MARKER_RE = re.compile(r"\[\[\s*ACCESS_REQUEST\s*:(?P<body>[^\]]*)\]\]",
                         re.IGNORECASE | re.DOTALL)
-#: The same thing, plus the whitespace that only existed to separate it from the
-#: sentence above: removing the marker alone leaves the visitor's message ending
-#: in a hole where it used to be.
-_MARKER_CUT_RE = re.compile(r"\s*\[\[\s*ACCESS_REQUEST\s*:[^\]]*\]\][ \t]*",
+#: The same thing with the blanks behind it.
+_MARKER_CUT_RE = re.compile(r"\[\[\s*ACCESS_REQUEST\s*:[^\]]*\]\][ \t]*",
                             re.IGNORECASE | re.DOTALL)
 #: A marker the model started and never closed: it must still not reach the
 #: visitor, and there is nothing after it worth keeping.
-_MARKER_TAIL_RE = re.compile(r"\s*\[\[\s*ACCESS_REQUEST\s*:.*\Z",
-                             re.IGNORECASE | re.DOTALL)
+_MARKER_TAIL_RE = re.compile(r"\[\[\s*ACCESS_REQUEST\s*:", re.IGNORECASE)
+
+
+def _without_markers(text: str) -> str:
+    """The reply without its markers, and without the whitespace before each: it only separated the marker from the sentence above, and
+    would leave the visitor's message ending in a hole.  Looked for from the marker backwards, so a reply is read once."""
+    out, pos = [], 0
+    for m in _MARKER_CUT_RE.finditer(text):
+        out.append(text[pos:m.start()].rstrip())
+        pos = m.end()
+    clean = "".join(out) + text[pos:]
+    open_ = _MARKER_TAIL_RE.search(clean)
+    return clean[:open_.start()].rstrip() if open_ else clean
+
+
 _FIELD_RE = re.compile(
     r"""(?<![A-Za-z_])(?P<key>[A-Za-z_]+)\s*=\s*(?:"(?P<dq>[^"]*)"|'(?P<sq>[^']*)'|(?P<bare>[^;]*))""",
     re.DOTALL)
@@ -257,8 +268,7 @@ def parse_access_request(reply: str) -> tuple[str, Optional[dict]]:
                 "company": f.get("company", "")[:200],
                 "email": email,
                 "note": f.get("note", "")[:1000]}
-    clean = _MARKER_CUT_RE.sub("", text)
-    clean = _MARKER_TAIL_RE.sub("", clean)
+    clean = _without_markers(text)
     # Collapse the blank lines the removal left behind, so the visitor's bubble
     # does not end in a hole where the marker used to be.
     clean = re.sub(r"\n{3,}", "\n\n", clean).strip()
@@ -353,7 +363,7 @@ def parse_ticket_draft(reply: str) -> tuple[str, Optional[dict]]:
             draft = d
         pos = end
     clean = "".join(out)
-    clean = re.sub(r"[ \t]+\n", "\n", clean)
+    clean = re.sub(r"(?<![ \t])[ \t]+\n", "\n", clean)
     clean = re.sub(r"\n{3,}", "\n\n", clean).strip()
     return clean, draft
 

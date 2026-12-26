@@ -515,6 +515,15 @@ def _fmt_projects(start: float, end: float) -> list:
     except Exception as exc:                                 # noqa: BLE001 - never hides the rest of the section
         log.warning("owner_report: unsubmitted drafts unreadable (%s)", exc)
     try:
+        from motor_ai_sim import project_auto_archive as PAA
+        back = [B.Line(at.timestamp(), f"Customer opened {(PS.get_project(pid) or {}).get('title') or pid} again after {days} days",
+                       RP.project_path(pid) or "", "", "customer")
+                for at, pid, days in PAA.came_back() if _in(at.timestamp(), start, end)]
+        if back:
+            blocks.append(B.Block("Back from the archive", back))
+    except Exception as exc:                                 # noqa: BLE001 - never hides the rest of the section
+        log.warning("owner_report: projects back from the archive unreadable (%s)", exc)
+    try:
         from motor_ai_sim import platform_agreement as PA
         agree = []
         for r in PA.read_records(10_000):

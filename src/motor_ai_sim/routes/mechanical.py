@@ -3005,7 +3005,7 @@ def _resolve_die_diameter(die: Optional[str] = None, config: Optional[str] = Non
         pass
     if die:
         import re
-        m = re.search(r"(\d+)\s*(?:mm|_)", str(die))
+        m = re.search(r"(?<!\d)(\d+)\s*(?:mm|_)", str(die))
         if m:
             return float(m.group(1))
     return 40.0

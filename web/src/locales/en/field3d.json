@@ -301,7 +301,8 @@
   },
   "compare": {
     "title": "3-D against 2-D",
-    "tip": "2-D is the stored result of the same motor at the same point. The torque comes from the energy, not from the stress in the air gap."
+    "tip": "2-D is the stored result of the same motor at the same point. The torque comes from the energy, not from the stress in the air gap.",
+    "scope": "The 3-D number contains the ends of the motor: the field that leaves at both end faces, and the end turns. The 2-D number is one cross-section times the stack length."
   },
   "missing2d": {
     "no_duty": "No 2-D numbers: no saved duty point is open",
@@ -310,8 +311,13 @@
     "other_motor_named": "No 2-D numbers yet: the motor on this page is not the one of the stored 2-D run. Otherwise than in the catalogue: {changes}. Run this point again on the Electromagnetic page, then the 2-D numbers appear here.",
     "other_point": "No 2-D numbers yet: the stored 2-D run is at another current, angle, speed or magnet temperature. Run this point again on the Electromagnetic page, then they appear here."
   },
+  "openPart": {
+    "loss_copper_ac_W": "extra copper loss in the slot (AC)",
+    "loss_shaft_W": "loss in the shaft"
+  },
   "losses": {
-    "title": "Losses by part"
+    "title": "Losses by part",
+    "open": "Not calculated in 3-D yet: {{parts}}. The 2-D total contains them, so no 3-D total is given."
   },
   "row": {
     "torque_mean_Nm": "Torque, mean",

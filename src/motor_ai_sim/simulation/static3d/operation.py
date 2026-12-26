@@ -238,31 +238,32 @@ class Operation:
 
         A round that takes less than ``tol`` of all remanence is the last one.  ``settled`` = ``False``: they were still losing after ``passes`` rounds (magnets
         far beyond the end of their curve); ``last_round_pct`` says how much."""
+        told = None if watch is None else (lambda j, e: watch(j, e["lost_pct"], e.get("seconds", e["seconds_flat"])))
+        return self._rounds(range(self.steps // 6), math.sqrt(2.0) * float(current_rms), gamma_deg, ends, told, wear=(passes, tol, alike))[1]
+
+    def _rounds(self, js: Sequence[int], amp: float, gamma_deg: float, ends: bool, watch: Optional[Callable[..., None]], wanted: Any = None, keep: Any = None,
+                slopes: Sequence[int] = (), wear: Optional[Tuple[int, float, bool]] = None) -> Tuple[List[Dict[str, Any]], Optional[Dict[str, Any]]]:
+        """The positions ``js`` once, or with ``wear`` = (most rounds, ``tol``, ``alike``), as in :meth:`demagnetise`, until the magnets are settled: what comes back
+        is of the last round, whose fields are those of the settled magnets.  Beside it what they have lost."""
+        def go(*worn: Any) -> List[Any]:
+            return self._ask([("_through", q, amp, gamma_deg, ends, wanted or {}, keep or {}, tuple(slopes), *worn) for q in self._shares(js)], watch)
+
+        if wear is None:
+            return [e for q in go() for e in q[0]], None
+        passes, tol, alike = wear
         self.renew()
         self.axis                                                                             # where it points is asked while the magnets are new
         state = MagnetState(self.machine, self.machine.model if ends else self.flat0, alike=alike)
-        amp = math.sqrt(2.0) * float(current_rms)
         for used in range(1, passes + 1):
-            before = state.left()
-            for part in self._ask([("_wear", js, amp, gamma_deg, ends, alike, state.part) for js in self._shares(range(self.steps // 6))], watch):
+            before, got = state.left(), go(state.part, alike)
+            for _points, part in got:
                 np.minimum(state.part, part, out=state.part)
             fell = before - state.left()
             if fell <= tol:
                 break
         self.magnets = state
         self._everybody("_weaken", state.strength, ends)
-        return dict(state.summary(), passes=used, settled=fell <= tol, last_round_pct=100.0 * fell)
-
-    def _wear(self, js: Sequence[int], amp: float, gamma_deg: float, ends: bool, alike: bool, part: np.ndarray) -> np.ndarray:
-        state = MagnetState(self.machine, self.machine.model if ends else self.flat0, alike=alike)
-        state.part[:] = part
-        self._weaken(state.strength, ends)
-        for j in js:
-            q = self.at(j, self.currents(j, amp, gamma_deg), ends=ends, load=(amp, gamma_deg))
-            if state.update(q["sol"] if ends else q["flat"]):
-                self._weaken(state.strength, ends)
-            self._tell(j, 100.0 * (1.0 - state.left()), q.get("seconds", q["seconds_flat"]))
-        return state.part.copy()
+        return [e for q in got for e in q[0]], dict(state.summary(), passes=used, settled=fell <= tol, last_round_pct=100.0 * fell)
 
     def _weaken(self, strength: Optional[np.ndarray], ends: bool) -> None:
         if ends:
@@ -286,7 +287,7 @@ class Operation:
     def period(self, current_rms: float, gamma_deg: float = 0.0, *, rpm: float = 0.0, parallel: int = 1, ends: bool = True, resistance: float = 0.0,
                watch: Optional[Callable[..., None]] = None, magnet_sigma: float = 0.0, slice_mm: float = 0.0, sheets: bool = False,
                strip_resistivity: float = 0.0, every: int = 1, slopes: Sequence[int] = (), keep: Optional[Dict[str, Dict[str, Tuple[Any, ...]]]] = None,
-               density: bool = False) -> Dict[str, Any]:
+               density: bool = False, wear: bool = False) -> Dict[str, Any]:
         """The machine over a period.  ``current_rms`` of one COIL [A]; ``parallel`` paths of the winding, ``resistance`` of a phase between terminal and star
         [Ohm].  Torque [N m], linkages of a phase at its terminals [Wb], voltages [V]; ``flat_*`` are the same without ends.
 
@@ -296,7 +297,10 @@ class Operation:
 
         ``every``: only every so many-th position.  ``slopes``: positions at which the incremental inductances are made, ``points[..]["whole"]["slope"]``.
         ``keep`` = ``{"flat" | "whole": {name: (positions or None for all, function, arguments after the solution ...)}}``: more to bring from the fields, in
-        ``points[..]["kept"]``.  ``density``: the losses of the sheets also per volume, and in ``magnets`` the maps of :meth:`magnets.MagnetLoss.maps`."""
+        ``points[..]["kept"]``.  ``density``: the losses of the sheets also per volume, and in ``magnets`` the maps of :meth:`magnets.MagnetLoss.maps`.
+
+        ``wear``: the magnets start as new and may lose remanence under this very load.  The rotor goes round until they are settled, and everything is of the last
+        round; ``lost`` says what they have lost (as :meth:`demagnetise`), and they stay so."""
         n, p = self.steps // 6, self.machine.section.pole_pairs
         if n % every:
             raise ValueError("every %d-th of the %d positions of a sixth is not a whole number of them" % (every, n))
@@ -315,8 +319,7 @@ class Operation:
         strips = StripLoss(self.machine, strip_resistivity) if strip_resistivity > 0.0 and rpm and ends else None
         if strips is not None:
             wanted["whole"]["strips"] = (js, StripLoss.sample, *strips.points)
-        got = self._ask([("_through", part, amp, gamma_deg, ends, wanted, keep or {}, tuple(slopes)) for part in self._shares(js + ([n] if eddy is not None else []))], watch)
-        points = [e for part in got for e in part]
+        points, lost = self._rounds(js + ([n] if eddy is not None else []), amp, gamma_deg, ends, watch, wanted, keep, slopes, (20, 2e-5, True) if wear else None)
         for e in points:
             f = e.pop("fields")
             if eddy is not None:
@@ -329,7 +332,7 @@ class Operation:
         points = points[:len(js)]
         amps = np.array([[c[q] for q in PHASES] for c in cur])
         out = {"steps": self.steps // every, "current_coil_rms": float(current_rms), "gamma_deg": float(gamma_deg), "rpm": float(rpm), "parallel": int(parallel), "points": points,
-               "axis_deg": math.degrees(self.axis[0]), "sense": self.axis[1]}
+               "axis_deg": math.degrees(self.axis[0]), "sense": self.axis[1], **({"lost": lost} if wear else {})}
         out.update({"flat_" + k: v for k, v in self._results([e["flat"] for e in points], amps, rpm, parallel, resistance).items()})
         if ends:
             out.update(self._results([e["whole"] for e in points], amps, rpm, parallel, resistance))
@@ -352,20 +355,29 @@ class Operation:
         return out
 
     def _through(self, js: Sequence[int], amp: float, gamma_deg: float, ends: bool, wanted: Dict[str, Dict[str, Tuple[Any, ...]]],
-                 keep: Dict[str, Dict[str, Tuple[Any, ...]]], slopes: Sequence[int]) -> List[Dict[str, Any]]:
-        """The positions ``js`` one after the other; ``wanted``, ``keep``: what to bring of the fields, see :meth:`period`."""
-        out = []
+                 keep: Dict[str, Dict[str, Tuple[Any, ...]]], slopes: Sequence[int], part: Optional[np.ndarray] = None, alike: bool = True) -> Tuple[List[Dict[str, Any]], Any]:
+        """The positions ``js`` one after the other; ``wanted``, ``keep``: what to bring of the fields, see :meth:`period`.  With ``part``, what the magnets still
+        have, every solved field may take more of it: it comes back beside the points."""
+        out, state = [], None
+        if part is not None:
+            state = MagnetState(self.machine, self.machine.model if ends else self.flat0, alike=alike)
+            state.part[:] = part
+            self._weaken(state.strength, ends)
         for j in js:
             q = self.at(j, self.currents(j, amp, gamma_deg), ends=ends, slope=j in slopes, load=(amp, gamma_deg))
             e = {"position": j, "currents": q["currents"], "flat": self._read(q["flat"]), "seconds_flat": q["seconds_flat"]}
             if ends:
                 e.update(whole=self._read(q["sol"]), seconds=q["seconds"], newton=q["sol"].info["newton"], cg=q["sol"].info["cg"],
                          misfit=next(h["error"] for h in reversed(q["sol"].info["history"]) if "error" in h))
+            brought = {to: {k: {name: f[1](q["flat" if k == "flat" else "sol"], *f[2:]) for name, f in w.items() if f[0] is None or j in f[0]} for k, w in what.items()}
+                       for to, what in (("fields", wanted), ("kept", keep))}
+            if state is not None:                                                            # after everything that is read with the magnets this field was solved with
+                if state.update(q["sol"] if ends else q["flat"]):
+                    self._weaken(state.strength, ends)
+                e["lost_pct"] = 100.0 * (1.0 - state.left())
             self._tell(j, e)
-            for to, what in (("fields", wanted), ("kept", keep)):
-                e[to] = {k: {name: f[1](q["flat" if k == "flat" else "sol"], *f[2:]) for name, f in w.items() if f[0] is None or j in f[0]} for k, w in what.items()}
-            out.append(e)
-        return out
+            out.append({**e, **brought})
+        return out, None if state is None else state.part.copy()
 
     def _read(self, sol: OmegaSolution) -> Dict[str, Any]:
         return {"linkage": self.linkage(sol).tolist(), "torque": self.torque(sol), "co_energy": sol.co_energy, **({"slope": sol.info["slope"]} if "slope" in sol.info else {})}

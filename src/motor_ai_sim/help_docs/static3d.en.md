@@ -7,13 +7,14 @@ Sub-tabs: **Geometry** (the solid parts), **Mesh** (the volume mesh), **Simulati
 Simulation:
 - **From 2-D**: motor, point, current, angle, speed, temperatures, materials, winding. Read only; the links lead to where they are changed.
 - An orange bar names what changed in 2-D since; **Run again** repeats it.
+- **Solve**: magnets only; one rotor angle with the current; full period: the rotor turns, and the run gives torque, ripple, back-EMF, inductances, demagnetisation and losses.
 - **3-D settings**: only what exists in 3-D. **Quick** and **Final** fill every value; each can be changed. A grey field is not used (see its tip).
 - **Expected**: time, memory and elements, scaled from a measured run that the tip names.
 - **Start**, **Cancel**, stage and time left. One 3-D run at a time; it goes on when the page is closed.
 - **Runs of this motor**: "outdated" means that the 2-D side has changed since.
 
 The picture:
-- The first menu picks the field, the same maps as in 2-D. One that the run does not hold is grey. Demagnetisation: per cent of Br left at the rotor position of the run.
+- The first menu picks the field, the same maps as in 2-D. One that the run does not hold is grey. Demagnetisation: per cent of Br left, after a full period the worst of the whole turn.
 - **Surfaces**, **Sections**, **Mesh** (of this run), **Air**, **Arrows**, **Lines** (flux lines) switch what is drawn.
 - **Sections**: planes X, Y, Z, a free plane with a handle, a cylinder, a cut sector, a cut box; several at once. "Unrolled" draws the cylinder as a map from 0° to 360°.
 - The scale is automatic, logarithmic or fixed. **Picture** saves the view.
@@ -21,7 +22,7 @@ The picture:
 Numbers: the 3-D value, the stored 2-D value of the same point, the difference. "not calculated in 3-D yet" is never a zero. A total needs every part.
 
 Problems:
-- The first run with current of a motor starts with a short 2-D solve that finds the d axis.
+- The first run at one rotor angle of a motor starts with a short 2-D solve that finds the d axis; a full period finds it by itself.
 - "No 2-D numbers": the stored 2-D run is missing or belongs to another geometry or point.
 - "not converged": do not use the numbers; try a finer mesh.
 

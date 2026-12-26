@@ -29,8 +29,6 @@ _STILL = [*_UNUSED, "n_angles"]
 CAPABILITIES: Dict[str, Any] = {"name": "prisms", "version": VERSION, "solve_types": ["no_load", "static", "period"], "coil_models": ["strip"], "element_orders": [2],
                                 "symmetries": ["sector_half"], "unused": {"no_load": _STILL, "static": _STILL, "period": _UNUSED},
                                 "cost": {"no_load": "prisms", "static": "prisms", "period": "turning"}}
-#: magnets that lost less than this part of their remanence in the field of new magnets are taken as new
-UNDAMAGED = 2e-5
 #: electrical degrees: the d axis of the 2-D side may be this far from the one found here before the page says so
 AXIS_APART = 2.0
 
@@ -143,10 +141,13 @@ def _settled(misfit: float, tol: float) -> float:
 
 
 def solve_run(spec: Mapping[str, Any], out: Any, progress: Callable[..., None], cancelled: Callable[[], bool]) -> None:
+    shown = [0.0]                                              # the bar never goes back
+
     def go_on(stage: str, part: float, text: str = "") -> None:
         if cancelled():
             raise _Cancelled
-        progress(stage, part, text)
+        shown[0] = max(shown[0], part)
+        progress(stage, shown[0], text)
 
     hold: List[Any] = []                                       # what has to be given back, whatever happens
     try:
@@ -263,10 +264,11 @@ def _turning(spec: Mapping[str, Any], out: Any, go_on: Callable[..., None], hold
     n = steps // 6
     idle, busy = passes(steps)
     every, busy = n // idle, busy if rpm else n                                              # the last position is for the currents in the magnets alone
-    todo, seen, span, spent, misfit, newton = idle + busy, [0, 0.0], (0.05, 0.80), [], [0.0], [0]           # seen: positions behind us, the way of the one in work
+    todo, seen, spent, misfit, newton = idle + busy, [0, 0.0], [], [0.0], [0]                               # seen: positions behind us, the way of the one in work
 
     def said() -> None:
-        go_on("solve", span[0] + span[1] * min((seen[0] + seen[1]) / todo, 1.0), "%d / %d" % (min(seen[0] + 1, todo), todo))
+        k = min(seen[0], todo - 1) if seen[0] <= todo else seen[0] - todo                    # beyond the planned ones: once more, with what the magnets have left
+        go_on("solve" if seen[0] <= todo else "demag", 0.05 + 0.80 * min((seen[0] + seen[1]) / todo, 1.0), "%d / %d" % ((k + 1, todo) if seen[0] <= todo else (k % busy + 1, busy)))
 
     def step(it: int, miss: float) -> None:
         seen[1] = max(seen[1], 0.9 * _settled(miss, tol))                                    # two processes tell of two positions
@@ -276,10 +278,10 @@ def _turning(spec: Mapping[str, Any], out: Any, go_on: Callable[..., None], hold
         seen[0], seen[1] = seen[0] + 1, 0.0
         spent.append(e["seconds"] + e["seconds_flat"])
         misfit[0], newton[0] = max(misfit[0], e["misfit"]), newton[0] + e["newton"]
-        if seen[0] < todo:
-            said()
+        if seen[0] == todo:
+            go_on("losses", 0.85)
         else:
-            go_on("losses", span[0] + span[1])
+            said()
 
     w.on_step = step
     said()
@@ -294,26 +296,13 @@ def _turning(spec: Mapping[str, Any], out: Any, go_on: Callable[..., None], hold
     keep = {"whole": {"magnets": (range(n), _in_magnets, *where), "picture": ((0,), _picture)}}
     under = dict(rpm=rpm, parallel=paths, watch=done, magnet_sigma=sigma, slice_mm=float(section.geo.get("magnet_lamination") or 0.0), sheets=True, density=True,
                  strip_resistivity=rho, slopes=(0, n // 2), keep=keep)
-    r = w.period(coil_rms, gamma, **under)
     try:
-        state = MagnetState(m, m.model)
+        MagnetState(m, m.model)
+        under["wear"] = True
     except ValueError:                                                                       # a card without a curve: nothing can be said, and nothing is
-        state = None
-    if state is not None:
-        for e in r["points"]:
-            state.take(e["kept"]["whole"]["magnets"][0])
-        if 1.0 - state.left() > UNDAMAGED:                                                   # the field of new magnets takes something from them: until they are settled, then once more
-            rounds = [0]
-
-            def worn(j: int, lost_pct: float, _seconds: float) -> None:
-                rounds[0] += 1
-                go_on("demag", 0.85, "%d" % rounds[0])
-
-            seen[0], todo, span = 0, busy, (0.86, 0.05)
-            w.on_step = lambda it, miss: go_on("demag", 0.85, "%d" % rounds[0])
-            w.demagnetise(coil_rms, gamma, watch=worn)
-            state, w.on_step = w.magnets, step
-            r = w.period(coil_rms, gamma, **under)
+        pass
+    r = w.period(coil_rms, gamma, **under)
+    state = w.magnets
     t2 = time.perf_counter()
 
     # numbers

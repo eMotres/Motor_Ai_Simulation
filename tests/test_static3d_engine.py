@@ -128,7 +128,8 @@ def runs(tmp_path_factory):
     from motor_ai_sim.material_context import set_request_materials
     set_request_materials(MATERIALS)
     given = {"current_A_rms": 28.0, "rpm": 6000.0, "connection": "2S"}
-    yield {k: solved(spec_of("CIANO14 30_10", "L10.yaml", k, given, h_solid_mm=2.0, h_winding_mm=2.0), tmp_path_factory.mktemp(k)) for k in ("no_load", "static")}
+    points = {"no_load": ("no_load", 0.0), "static": ("static", 0.0), "against": ("static", 90.0)}                                    # the last one: all of the current against the magnets
+    yield {n: solved(spec_of("CIANO14 30_10", "L10.yaml", k, dict(given, gamma_deg=g), h_solid_mm=2.0, h_winding_mm=2.0), tmp_path_factory.mktemp(n)) for n, (k, g) in points.items()}
     set_request_materials(None)
 
 
@@ -165,7 +166,14 @@ def test_loaded_run_carries_the_current_in_the_wire(runs):
     assert {c["phase"] for c in doc["coils"]} <= {"A", "B", "C"} and all(c["sense"] in (-1, 1) for c in doc["coils"])
     assert doc["numbers"]["flux_linkage_Wb"]["value"] > runs["no_load"][0]["numbers"]["flux_linkage_pm_Wb"]["value"]
     assert "br_left_pct" in doc["states"][0]["names"]
-    assert doc["numbers"]["demag_margin_min_T"]["value"] < runs["no_load"][0]["numbers"]["demag_margin_min_T"]["value"] < 2.1          # cold: knee near -0.6 T, B in a magnet below 1.44 T
+    assert 0.0 < doc["numbers"]["demag_margin_min_T"]["value"] < 2.1                                                               # cold: knee near -0.6 T, B in a magnet below 1.44 T
+
+
+def test_current_against_the_magnets_weakens_them(runs):
+    """gamma = 90 degrees is current on the negative d axis: less flux in the phases, less flux density in the magnets.  A current turned by one slot does not do this."""
+    idle, against = (runs[k][0]["numbers"] for k in ("no_load", "against"))
+    assert against["flux_linkage_Wb"]["value"] < 0.98 * idle["flux_linkage_pm_Wb"]["value"]
+    assert against["demag_margin_min_T"]["value"] < idle["demag_margin_min_T"]["value"] - 0.01
 
 
 def test_values_between_the_solved_ones_follow_the_same_series():

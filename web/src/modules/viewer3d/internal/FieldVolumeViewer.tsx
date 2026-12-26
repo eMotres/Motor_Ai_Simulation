@@ -52,6 +52,8 @@ export interface FieldVolumeViewerProps {
   lineCount?: number;
   /** null: the 1 % and 99 % values of the parts shown */
   scale: { min: number; max: number } | null;
+  /** the automatic scale of a quantity whose values have a meaning of their own; a function that stays the same between renders */
+  autoScale?: (r: Range) => { min: number; max: number };
   log: boolean;
   unit: string;
   title: string;
@@ -183,13 +185,14 @@ const FieldVolumeViewer = forwardRef<FieldVolumeHandle, FieldVolumeViewerProps>(
     want.current = { quantity: p.quantity, smooth: p.smooth, whole: p.whole, hidden, bodies: p.bodies, faces: p.faces, air: p.air, arrows: p.arrows, lines: p.lines, outline: edges, sections: p.sections,
       arrowStep: p.arrowStep, lineCount: p.lineCount ?? 60, lineRadius: p.lineRadius };
     pump();
-  }, [info, p.fields, p.fieldsKey, p.quantity.field, p.quantity.part, p.smooth, p.whole, hiddenKey, p.bodies, p.faces, p.air, p.arrows, p.lines, edges, sectionKey, p.arrowStep, p.lineCount, p.lineRadius, pump]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [info, p.fields, p.fieldsKey, p.quantity.field, p.quantity.part, p.quantity.coil, p.smooth, p.whole, hiddenKey, p.bodies, p.faces, p.air, p.arrows, p.lines, edges, sectionKey, p.arrowStep, p.lineCount, p.lineRadius, pump]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   const shown = useMemo(() => {
     if (p.scale) return p.scale; if (!range || !Number.isFinite(range.lo)) return null;
+    if (p.autoScale) return p.autoScale(range);
     if (p.log) { const hi = range.max > 0 ? range.max : 1; return { min: Math.max(range.lo, hi * 1e-4), max: hi }; }
     return { min: range.lo, max: range.hi };
-  }, [p.scale, p.log, range]);
+  }, [p.scale, p.autoScale, p.log, range]);
   useEffect(() => { cb.current.onRange?.(range, shown); }, [range, shown]);
   useEffect(() => { const g = engine.current; if (g && shown) { g.s.setScale({ ...shown, log: p.log, bands: N_BANDS }); g.v.invalidate(); } }, [shown, p.log]);
   useEffect(() => { const g = engine.current; if (g) { g.s.setColours(p.colours); g.v.invalidate(); } }, [p.colours]);

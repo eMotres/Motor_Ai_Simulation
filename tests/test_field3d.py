@@ -81,6 +81,41 @@ def test_the_share_of_the_magnet_beyond_the_knee_counts_volume_and_every_angle(t
     assert "demag_volume_pct" not in write_run(tmp_path / "c").doc["numbers"]                    # no magnet field, no number
 
 
+def test_the_loss_map_holds_every_solid_part_and_is_absent_without_losses(tmp_path):
+    parts = [{"id": 0, "name": "air", "kind": "air"}, {"id": 1, "name": "stator_core", "kind": "stator"}, {"id": 2, "name": "magnet_0", "kind": "magnet"}]
+    w = RunWriter(tmp_path / "a", {})
+    w.mesh_prism([[0, 1, 0], [0, 0, 1]], [[0], [1], [2]], [0, 1, 2, 3], [[1], [2], [0]], parts, {})
+    w.state(0.0, B=np.zeros((3, 3)))
+    w.mean(p_iron=[7.0, np.nan, np.nan], p_magnet=[np.nan, 3.0, np.nan])
+    w.finish()
+    r = Run.open(tmp_path / "a")
+    assert "loss" in r.fields(0) and "loss" not in (r.doc["mean"]["names"])
+    np.testing.assert_array_equal(unpack(field_block(r, 0, "loss"))["arrays"]["data"], [7.0, 3.0, np.nan])
+    none = write_run(tmp_path / "b")
+    assert "loss" not in none.fields(0)
+    with pytest.raises(KeyError):
+        none.field(0, "loss")
+
+
+def test_the_demagnetisation_map_is_the_rule_of_the_2d_page():
+    """A magnet above its knee keeps everything; beyond it the loss is what the 2-D class says for the same field."""
+    from types import SimpleNamespace
+    from motor_ai_sim.field3d.engine import remanence_left
+    from motor_ai_sim.simulation.demag import MagnetDemag
+    mu0, mu, br = 4e-7 * np.pi, 1.05, 1.2
+    top = [(-1e5 * k, br - mu * mu0 * 1e5 * k) for k in range(6)]                              # reversible to -500 kA/m, then the fall
+    card = SimpleNamespace(bh_curve=[(-6e5, -0.6), *top[::-1]])
+    M = br / mu0
+    B = np.array([[0.9, 0.2, -0.9, 5.0], [0.0, 0.0, 0.0, 0.0], [0.3, 0.3, 0.3, 0.3]])          # two cells along +x, one of a magnet along -x, one outside
+    east, west = SimpleNamespace(M=(M, 0.0, 0.0), mu_r=mu), SimpleNamespace(M=(-M, 0.0, 0.0), mu_r=mu)
+    left = remanence_left(B, [(np.array([0, 1]), east), (np.array([2]), west)], card)["br_left_pct"]
+    assert left[0] == pytest.approx(100.0, abs=0.1) and left[2] == pytest.approx(left[0]) and np.isnan(left[3])
+    own = np.ones(1)
+    MagnetDemag({0: np.array([0])}, {0: SimpleNamespace(Mx=M, My=0.0, mu_r=mu, bh_curve=card.bh_curve)}, None, own).update(np.array([0.2]), np.array([0.0]))
+    assert left[1] == pytest.approx(100.0 * own[0]) and left[1] < 98.0
+    assert remanence_left(B, [(np.array([0]), east)], SimpleNamespace(bh_curve=None)) == {}
+
+
 def test_a_run_without_a_winding_body_has_none(tmp_path):
     assert coil_block(write_run(tmp_path / "a")) is None
 

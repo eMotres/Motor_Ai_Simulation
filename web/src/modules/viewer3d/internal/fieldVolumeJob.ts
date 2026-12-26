@@ -48,6 +48,14 @@ const now = (): number => performance.now();
 /** Fields that live on the strips of the winding, not on the mesh. */
 export const onCoil = (field: string): boolean => field === 'coil_J' || field === 'coil_p';
 
+/** One scale for the mesh and the strips; a part without a value (NaN) does not count. */
+export function widest(a: Range | null, b: Range | null): Range | null {
+  if (!a || !b) return a ?? b;
+  if (!Number.isFinite(a.max)) return b; if (!Number.isFinite(b.max)) return a;
+  const low = a.min <= b.min ? a : b, high = a.max >= b.max ? a : b;
+  return { ...high, min: low.min, minAt: low.minAt, minReg: low.minReg, lo: Math.min(a.lo, b.lo), hi: Math.max(a.hi, b.hi), count: a.count + b.count };
+}
+
 /** How far beyond the machine the air of a section is drawn. */
 export const airReach = (e: { r: number; z0: number; z1: number }): { r: number; z: number } => ({ r: e.r * 1.12, z: Math.max(Math.abs(e.z0), Math.abs(e.z1)) + 0.35 * e.r });
 
@@ -84,10 +92,12 @@ export class PictureMaker {
   picture(r: PictureRequest): PictureAnswer {
     const mesh = this.mesh; if (!mesh) throw new Error('no mesh');
     const out: PictureAnswer = { pieces: {}, slots: [], maps: {}, mapSlots: [], range: null, ms: {} };
-    const q = this.has(r.quantity.field) ? r.quantity : null, hidden = new Set(r.hidden);
+    const has = this.has(r.quantity.field), strips = r.quantity.coil, hidden = new Set(r.hidden);
+    const mq = has && !onCoil(r.quantity.field) ? r.quantity : null;
+    const cq: Quantity | null = has && onCoil(r.quantity.field) ? r.quantity : strips && this.has(strips) ? { field: strips, part: 'value' } : null;
     const use = (id: number): boolean => id !== mesh.airId && !hidden.has(id);
     const copies = r.whole ? mesh.copies.map((_, i) => i) : [0], coilCopies = !this.coil ? [] : r.whole ? this.coil.copies.map((_, i) => i) : [0];
-    const base = JSON.stringify([this.stamp, r.quantity, r.smooth, r.whole, r.hidden, !!q]), mq = q && !onCoil(q.field) ? q : null, cq = q && onCoil(q.field) ? q : null;
+    const base = JSON.stringify([this.stamp, r.quantity, r.smooth, r.whole, r.hidden, !!mq, !!cq]);
     const put = (slot: string, key: string, make: () => Piece | null, name: string): void => {
       out.slots.push(slot); if (this.keys.get(slot) === key) return;
       const t = now(), p = make(); this.keys.set(slot, key); if (p) out.pieces[slot] = p; out.ms[name] = (out.ms[name] ?? 0) + now() - t;
@@ -155,9 +165,10 @@ export class PictureMaker {
       out.maps[s.id] = flatMap(full, { r: f.surface.r }, { width: 1440, maxHeight: 360, airId: mesh.airId, vMax: limit.z }); out.ms.maps = (out.ms.maps ?? 0) + now() - t;
     }
 
-    if (q) {
-      const vol = cq ? this.coil! : mesh, k = JSON.stringify([this.stamp, r.quantity, r.smooth, r.whole, r.hidden]);
-      if (k !== this.rangeKey) { const t = now(); this.rangeKey = k; this.range = vol.range(q, r.smooth, use, r.whole); out.ms.range = now() - t; }
+    if (mq || cq) {
+      if (base !== this.rangeKey) {
+        const t = now(); this.rangeKey = base; this.range = widest(mq && mesh.range(mq, r.smooth, use, r.whole), cq && this.coil!.range(cq, r.smooth, use, r.whole)); out.ms.range = now() - t;
+      }
       out.range = this.range;
     }
     for (const k of [...this.keys.keys()]) if (!out.slots.includes(k)) this.keys.delete(k);

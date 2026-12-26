@@ -25,7 +25,8 @@ export interface ScalarField { comps: 1; location: 'cell' | 'corner'; data: Floa
 export type VolumeField = VectorField | ScalarField;
 export type Part3 = 'mag' | 'x' | 'y' | 'z' | 'r' | 't' | 'value';
 /** What is painted: a stored field and which number of it. */
-export interface Quantity { field: string; part: Part3 }
+/** `coil`: a field of the strips drawn on the winding together with `field` on the mesh, on one scale (the losses of all parts) */
+export interface Quantity { field: string; part: Part3; coil?: string }
 export interface Range { min: number; max: number; lo: number; hi: number; minAt: [number, number, number]; maxAt: [number, number, number]; minReg: number; maxReg: number; count: number }
 
 /** Tetrahedra per cell and the local corners of each (hexahedron: six around the diagonal 0-6). */

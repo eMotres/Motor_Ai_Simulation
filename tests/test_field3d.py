@@ -485,6 +485,23 @@ def test_the_next_run_is_expected_to_take_as_long_as_the_whole_last_one(folder):
         assert (row["engine"], row["first_s"], row["gb"]) == ("prisms", seconds, 1.5)
 
 
+def axis_runs(folder, *seconds):
+    """Finished runs of 50 s each that measured their d axis first, in so many seconds."""
+    for n, took in enumerate(seconds):
+        p = folder / "runs" / rid(n) / "run.json"
+        write_run(p.parent)
+        doc = json.loads(p.read_text(encoding="utf-8"))
+        doc["timing"], doc["solver"], doc["daxis_s"] = {"first_s": 40.0, "next_s": None, "states": 1}, {**doc["solver"], "wall_s": 50.0 + took, "peak_gb": 1.5}, took
+        p.write_text(json.dumps(doc), encoding="utf-8")
+
+
+def test_measuring_the_d_axis_is_learnt_apart_from_the_run_itself(folder):
+    """A motor needs it once: it is no part of what its next run takes, and a new motor is told what the others needed."""
+    assert ST.axis_seconds() is None
+    axis_runs(folder, 20.0, 90.0, 30.0)
+    assert ST.axis_seconds() == 30.0 and [r["first_s"] for r in ST.measured({"static": "prisms"})] == [50.0] * 3
+
+
 # ── routes ──
 
 def wait(run_id, headers, until=("done", "error", "cancelled")):
@@ -506,6 +523,17 @@ def solver(fake, monkeypatch):
 
 BODY = {"point": {"current_A_rms": 10, "gamma_deg": 5, "rpm": 3000, "daxis_deg": 0, "magnet_temp_c": 80}, "preset": "quick",
         "geo": None, "mat": json.dumps({"assignment": {"stator_core": "20SW1200", "rotor_core": "20SW1200", "magnet": "N45SH"}, "materials": {}})}
+
+
+def test_the_plan_of_a_motor_without_a_d_axis_counts_the_time_to_measure_it(env, folder, solver, monkeypatch):                  # noqa: F811
+    from motor_ai_sim.field3d import daxis
+    monkeypatch.setattr(daxis, "known", lambda *a: None)
+    ask = lambda axis: client.post("/api/static3d/runs/plan", json={**BODY, "point": {**BODY["point"], "daxis_deg": axis}}, headers=env["admin"]).json()["estimate"]  # noqa: E731
+    first, typed = ask(None), ask(0)
+    assert first["daxis_s"] == daxis.SECONDS and first["seconds"] == typed["seconds"] + daxis.SECONDS and "daxis_s" not in typed
+    axis_runs(folder, 20.0, 90.0, 30.0)
+    first, typed = ask(None), ask(0)
+    assert first["daxis_s"] == 30 and first["seconds"] == typed["seconds"] + 30
 
 
 def test_plan_start_progress_list_read_delete(env, folder, solver):                                                             # noqa: F811

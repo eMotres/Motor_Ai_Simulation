@@ -145,11 +145,7 @@ PLACES: tuple[Place, ...] = (
            POST /api/admin/digests/{draft_id}/send
            POST /api/admin/digests/{draft_id}/discard
            POST /api/admin/digests/run"""),
-    _place("notices", "admin", "mailing", "admin", "the notices to the users: publish or withdraw one", """
-           POST /api/notices/admin
-           POST /api/notices/admin/{nid}/withdraw"""),
     _place("support_requests", "admin", "signups", "admin", "the requests of visitors: change the state of one, delete one", "PATCH,DELETE /api/admin/support/requests/{request_id}"),
-    _place("agent_drafts", "admin", "agentActivity", "admin", "the drafts of all agents: delete one", "DELETE /api/admin/agent_designs/{design_id}"),
     _place("decisions", "admin", "motorOverview", "admin", "the questions that wait for a decision of the owner", "POST /api/owner-queue/items/{iid}/answer"),
     # ── the tabs of the application ─────────────────────────────────────────────────────────────────────────────────────────────
     _place("catalog", "app", "motors", "signed_in", "the motors of the catalogue"),

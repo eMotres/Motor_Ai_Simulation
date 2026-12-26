@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, Dict
 
 SPEC, PROGRESS, CANCEL, ERROR = "spec.json", "progress.json", "cancel", "error.json"
-STAGES = ("mesh", "coil", "solve", "torque", "losses", "write")
+STAGES = ("daxis", "mesh", "coil", "solve", "torque", "losses", "write")
 
 
 def _end_with_parent(pid: int) -> None:
@@ -47,6 +47,12 @@ def main(folder: Path) -> int:
         from motor_ai_sim.material_context import set_request_materials
         from .engine import solve
         set_request_materials(spec["materials"])
+        if spec["inputs"].get("daxis_deg") is None and spec["head"].get("solve_type") != "no_load":
+            from . import daxis
+            progress("daxis", 0.0)
+            spec["inputs"]["daxis_deg"] = round(daxis.measure(spec.get("override"), spec["inputs"].get("connection"), progress), 4)
+            if cancelled():
+                return 3
         progress("mesh", 0.01)
         out = RunWriter(folder, {**spec["head"], "inputs": spec["inputs"], "settings": spec["settings"], "geometry": spec["geometry"]})
         solve(spec, out, progress, cancelled)

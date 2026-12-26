@@ -17,7 +17,7 @@ import { useNarrow } from '../common/useNarrow';
 import { fetchDesignation } from '../common/MotorDesignation';
 import { FieldVolumeViewer, sceneNameOf, type FieldVolumeHandle, type FieldVolumeViewerProps, type FlatMap, type MeshInfo, type SectionDef } from '../../modules/viewer3d';
 import { cancelRun, deleteRun, fetchCoil, fetchFieldBlock, fetchPlan, fetchProgress, fetchRun, fetchVolume, mark2d, RequestError, startRun } from './run3dApi';
-import { fieldsNeeded, fmt, partGroups, pickRun, problemText, QUANTITIES, quantityOf, readSections, smallInput, startSections, type Change, type Plan, type Progress, type RunDoc, type RunRow, type Settings } from './run3dModel';
+import { fieldsNeeded, fmt, partGroups, pickRun, problemText, QUANTITIES, quantityOf, readSections, smallInput, startSections, when, type Change, type Plan, type Progress, type RunDoc, type RunRow, type Settings } from './run3dModel';
 import Run3DSettings from './Run3DSettings';
 import Run3DSections, { UnrolledMap } from './Run3DSections';
 import Run3DTables from './Run3DTables';
@@ -31,7 +31,6 @@ const NO_FIELDS: Record<string, ArrayBuffer> = {};            // one object: a n
 const words = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 const refusal = (t: Parameters<typeof problemText>[0], e: unknown): string => (e instanceof RequestError && e.problems.length ? e.problems.map((p) => problemText(t, p)).join('; ') : words(e));
 const busyNow = (p: Progress | null): boolean => p?.status === 'queued' || p?.status === 'running';
-const when = (iso: string | null | undefined, lang: string): string => { const d = iso ? new Date(iso) : null; return d && !Number.isNaN(d.getTime()) ? d.toLocaleString(lang, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '–'; };
 
 const Run3DPage: React.FC = () => {
   const { t, i18n } = useTranslation('field3d');

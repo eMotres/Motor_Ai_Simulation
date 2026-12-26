@@ -114,8 +114,9 @@ _NAMES = ("die", "config", "duty")
 
 
 def checksum(inputs: Mapping[str, Any], solve_type: str = "static") -> str:
-    """A magnets-only run does not depend on the current, so a new current does not outdate it."""
-    skip = set(_NAMES) | {"drive"} | ({"current_A_rms", "gamma_deg", "rpm", "coil_temp_c", "connection", "star_delta", "mode", "daxis_deg"} if solve_type == "no_load" else set())
+    """A magnets-only run does not depend on the current, so a new current does not outdate it.  The d axis is no input of its own, it follows from the motor:
+    :func:`axis_moved` looks at it."""
+    skip = set(_NAMES) | {"drive", "daxis_deg"} | ({"current_A_rms", "gamma_deg", "rpm", "coil_temp_c", "connection", "star_delta", "mode"} if solve_type == "no_load" else set())
     return fingerprint({k: v for k, v in inputs.items() if k not in skip})
 
 
@@ -124,16 +125,23 @@ def _same(a: Any, b: Any) -> bool:
     return math.isclose(x, y, rel_tol=1e-9, abs_tol=1e-9) if x is not None and y is not None else a == b
 
 
+def axis_moved(then: Mapping[str, Any], now: Mapping[str, Any]) -> bool:
+    """Two measured or typed positions that differ by more than the measurement does; one that is not known says nothing."""
+    a, b = _num(then.get("daxis_deg")), _num(now.get("daxis_deg"))
+    return a is not None and b is not None and abs((a - b + 180.0) % 360.0 - 180.0) > 0.25
+
+
 def changes(then: Mapping[str, Any], now: Mapping[str, Any], geo_then: Optional[Mapping[str, Any]] = None, geo_now: Optional[Mapping[str, Any]] = None,
             solve_type: str = "static") -> List[Dict[str, Any]]:
     """What is different now: ``[{"key", "from", "to", "unit"}]``; empty when the run still stands for the motor in work."""
-    if checksum(then, solve_type) == checksum(now, solve_type):
+    moved = solve_type != "no_load" and axis_moved(then, now)
+    if checksum(then, solve_type) == checksum(now, solve_type) and not moved:
         return []
     out: List[Dict[str, Any]] = []
     for k in (*POINT, "connection", "star_delta", "mode"):
         if solve_type == "no_load" and k != "magnet_temp_c":
             continue
-        if not _same(then.get(k), now.get(k)):
+        if moved if k == "daxis_deg" else not _same(then.get(k), now.get(k)):
             out.append({"key": k, "from": then.get(k), "to": now.get(k), "unit": POINT.get(k, ("",))[0]})
     m0, m1 = then.get("materials") or {}, now.get("materials") or {}
     for part in MAGNETIC_PARTS:

@@ -22,7 +22,7 @@ from fastapi import APIRouter, Header, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
 from motor_ai_sim import jobs as _JOBS, progress as _PROG, workspace as _WSP
-from motor_ai_sim.field3d import compare as C, engine as E, inputs as I, runner as R, settings as S, store as ST
+from motor_ai_sim.field3d import compare as C, daxis as DX, engine as E, inputs as I, runner as R, settings as S, store as ST
 from motor_ai_sim.field3d.pack import coil_block, field_block, mesh_block
 from motor_ai_sim.field3d.run_format import Run
 from motor_ai_sim.routes._validation import parse_geo_override, parse_mat_override
@@ -104,9 +104,13 @@ def _plan(req: PlanRequest, authorization: Optional[str]) -> Dict[str, Any]:
     except ValueError as e:
         raise HTTPException(422, detail={"error": str(e), "problems": [S.problem("geometry", "geometry", str(e))]}) from e
     fp2 = I.machine_print(override, mats)
-    two_d = C.stored_2d(inputs, fp2)
+    two_d = C.stored_2d(inputs, fp2, geo)
     if inputs.get("daxis_deg") is None and two_d.get("daxis_deg") is not None:
         inputs["daxis_deg"] = I._plain(two_d["daxis_deg"])
+    if inputs.get("daxis_deg") is None:
+        axis = DX.known(override, inputs.get("connection"))
+        if axis is not None:
+            inputs["daxis_deg"] = round(axis, 4)
     caps = E.capabilities()
     presets = {n: _deliverable(p, caps) for n, p in S.presets(machine["od_mm"], machine["gap_mm"]).items()}
     if req.settings is None and req.preset not in presets:
@@ -117,15 +121,13 @@ def _plan(req: PlanRequest, authorization: Optional[str]) -> Dict[str, Any]:
         settings = S.validate(raw)
         problems += E.not_delivered(settings, caps)
         problems += [e.problem for e in I.ready(inputs, settings["solve_type"])]
-        if settings["solve_type"] != "no_load" and inputs.get("daxis_deg") is None:
-            problems.append(S.problem("daxis_deg", "daxis", "the position of the d axis is not known: run this point in 2-D first"))
         engine = caps["cost"].get(settings["solve_type"])
         if engine:
             est = S.estimate(machine, settings, engine, ST.measured(caps["cost"]))
             problems += S.too_large(est)
     except S.SettingsError as e:
         settings, problems = raw, problems + e.problems
-    return {"inputs": inputs, "geometry": geo, "materials": mats, "machine": machine, "machine_print": fp2, "settings": settings,
+    return {"inputs": inputs, "override": override, "geometry": geo, "materials": mats, "machine": machine, "machine_print": fp2, "settings": settings,
             "preset": S.preset_of(settings, presets), "presets": presets, "capabilities": caps, "limits": S.limits(), "estimate": est, "problems": problems, "two_d": two_d}
 
 
@@ -181,7 +183,7 @@ def start(req: PlanRequest, authorization: str = Header(default=None)):
     run_id, i = ST.new_id(), p["inputs"]
     head = {"run_id": run_id, "created_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "preset": p["preset"], "solve_type": p["settings"]["solve_type"],
             "machine": p["machine"], "machine_print": p["machine_print"], "cost_engine": p["capabilities"]["cost"].get(p["settings"]["solve_type"])}
-    spec = {"head": head, "inputs": i, "settings": p["settings"], "geometry": p["geometry"], "materials": p["materials"]}
+    spec = {"head": head, "inputs": i, "settings": p["settings"], "override": p["override"], "geometry": p["geometry"], "materials": p["materials"]}
     with _lock:
         live = _live()
         if live is not None and live.get("status") in BUSY:
@@ -291,7 +293,7 @@ def one(run_id: str, response: Response):
     response.headers["Cache-Control"] = "no-store"
     r = _run(run_id)
     d = r.doc
-    two_d = C.stored_2d(d.get("inputs") or {}, d.get("machine_print")) if not d.get("older") else {"missing": "no_duty"}
+    two_d = C.stored_2d(d.get("inputs") or {}, d.get("machine_print"), d.get("geometry")) if not d.get("older") else {"missing": "no_duty"}
     return {**{k: v for k, v in d.items() if k not in ("files", "machine_print")}, "run_id": r.id, "has_coil": r.has_coil(),
             "states": [{**{k: v for k, v in s.items() if k not in ("file", "names")}, "fields": r.fields(n)} for n, s in enumerate(d.get("states") or [])],
             "tables": C.tables(d, two_d), "bytes": ST.size(r)}

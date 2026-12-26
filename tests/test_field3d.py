@@ -57,6 +57,28 @@ def test_a_run_without_a_winding_body_has_none(tmp_path):
     assert coil_block(write_run(tmp_path / "a")) is None
 
 
+def test_the_d_axis_outdates_a_run_only_when_it_really_moved():
+    a = I.block({**PT, "daxis_deg": 60.0}, GEO, MATS)
+    for now, moved in ((60.02, False), (None, False), (-299.9, False), (47.5, True)):
+        got = I.changes(a, I.block({**PT, **({} if now is None else {"daxis_deg": now})}, GEO, MATS))
+        assert [c["key"] for c in got] == (["daxis_deg"] if moved else []), now
+    assert I.changes(a, I.block({**PT, "daxis_deg": 47.5}, GEO, MATS), solve_type="no_load") == []
+
+
+@pytest.mark.parametrize("given, solve_type, measured", [(None, "static", True), (12.5, "static", False), (None, "no_load", False)])
+def test_the_process_measures_the_d_axis_when_nobody_has(tmp_path, monkeypatch, given, solve_type, measured):
+    from motor_ai_sim.field3d import child, daxis, engine
+    seen = []
+    monkeypatch.setattr(daxis, "measure", lambda override, connection, progress: seen.append((override, connection)) or 60.00004)
+    monkeypatch.setattr(engine, "solve", lambda spec, out, progress, cancelled: (out.mesh_prism([[0, 1, 0], [0, 0, 1]], [[0], [1], [2]], [0, 1], [[1]], REGIONS, {}), out.state(0.0, B=np.zeros((3, 1)))))
+    inputs = {"connection": "2S", **({} if given is None else {"daxis_deg": given})}
+    spec = {"head": {"solve_type": solve_type}, "inputs": inputs, "override": {"air_gap": 1}, "geometry": {}, "materials": {}, "settings": {}}
+    (tmp_path / "spec.json").write_text(json.dumps(spec), encoding="utf-8")
+    assert child.main(tmp_path) == 0
+    assert seen == ([({"air_gap": 1}, "2S")] if measured else [])
+    assert json.loads((tmp_path / "run.json").read_text(encoding="utf-8"))["inputs"].get("daxis_deg") == (60.0 if measured else given)
+
+
 def test_the_browser_block_starts_every_array_at_a_multiple_of_eight():
     block = pack({"name": "µ"}, {"a": np.array([1, 2, 3], np.int16), "b": np.array([1.5, -2.5], np.float32)})
     n = int.from_bytes(block[4:8], "little")
@@ -251,8 +273,57 @@ def test_the_2d_result_must_be_of_the_same_motor_and_the_same_point(monkeypatch)
     assert C.stored_2d(PT, None)["checked"] is False
     assert C.stored_2d(PT, "bb") == {"missing": "other_motor"}
     for k, v in (("current_A_rms", 11), ("gamma_deg", 6), ("rpm", 3100), ("magnet_temp_c", 90)):
-        assert C.stored_2d({**PT, k: v}, "aa") == {"missing": "other_point"}, k
+        assert C.stored_2d({**PT, k: v}, "aa") == {"missing": "other_point", "daxis_deg": 12.5}, k      # the d axis belongs to the motor
+        assert C.stored_2d({**PT, k: v}, None) == {"missing": "other_point"}, k
     assert C.stored_2d({**PT, "duty": "peak"}, "aa") == {"missing": "no_run"} and C.stored_2d({**PT, "die": ""}, "aa") == {"missing": "no_duty"}
+
+
+CARD_GEO = {"stator_outer_radius": 0.02, "air_gap": 0.0003, "num_poles": 14}
+CARD = {"num": {"I_phase_rms_A": 10.0, "gamma_deg": 5.0, "rpm": 3000.0, "magnet_temp_used_c": 80.0, "coil_temp_C": 150.0, "R_phase_ohm": 0.01, "P_stranded_W": 3.5, "T_em_avg_Nm": 0.5, "connection": "2S", "ok": True}}
+
+
+@pytest.fixture
+def card(monkeypatch):
+    """A catalogue motor with one point, no filed 2-D run."""
+    from motor_ai_sim import duty_results
+    from motor_ai_sim.routes import family
+    duty = {"name": "rated", "summary": dict(CARD["num"]), "result": {"recorded_at": "2026-11-25T03:44:18"}, "star_delta": "star"}
+    doc, state = {"duties": [duty], "geometry_overrides": {"air_gap": 0.0003, "hub_width": None}, "materials": {"magnet": "M1"}}, {"stale": False}
+    monkeypatch.setattr(duty_results, "get", lambda d, c: {})
+    monkeypatch.setattr(family, "config_doc", lambda d, c: doc if (d, c) == ("D", "C") else None)
+    monkeypatch.setattr(family, "_die_doc_for_sig", lambda d: {"geometry": {**CARD_GEO, "air_gap": 0.0005}})
+    monkeypatch.setattr(family, "stored_build_stale", lambda a, b, n: state["stale"])
+    return state
+
+
+def test_a_catalogue_motor_brings_its_own_2d_result(card):
+    pt = {**PT, "connection": "2S", "star_delta": "star", "materials": {"magnet": "M1"}}
+    got = C.stored_2d(pt, "aa", CARD_GEO)
+    assert (got["source"], got["checked"], got["computed_at"]) == ("card", True, "2026-11-25T03:44:18") and "ok" not in got["numbers"] and "connection" not in got["numbers"]
+    assert C.stored_2d(pt, "aa", None)["checked"] is False
+    assert C.stored_2d({**pt, "rpm": 3100}, "aa", CARD_GEO) == {"missing": "other_point"} and C.stored_2d({**pt, "duty": "peak"}, "aa", CARD_GEO) == {"missing": "no_run"}
+    for other in ({"connection": "4P"}, {"star_delta": "delta"}, {"materials": {"magnet": "M2"}}, {"own_cards": "x"}):
+        assert C.stored_2d({**pt, **other}, "aa", CARD_GEO) == {"missing": "other_motor"}, other
+    assert C.stored_2d(pt, "aa", {**CARD_GEO, "air_gap": 0.0005}) == {"missing": "other_motor"}
+    card["stale"] = True
+    assert C.stored_2d(pt, "aa", CARD_GEO) == {"missing": "other_motor"}                                # the card was changed after its result
+    card["stale"] = None
+    assert C.stored_2d(pt, "aa", CARD_GEO)["checked"] is False
+
+
+def test_copper_losses_of_two_temperatures_are_not_compared(card):
+    every = {k: {"value": 2.0} for k, _ in C.LOSSES}
+    two_d = C.stored_2d(PT, "aa", CARD_GEO)
+    for temp, dc, ac, notes in ((150, 3.0, 0.5, []), (120, None, None, ["ref_other_temp"]), (None, 3.0, 0.5, [])):
+        rows = {r["key"]: r for r in C.tables({"numbers": every, "states": [{}], "inputs": {**PT, "coil_temp_c": temp}}, two_d)["losses"]}
+        assert (rows["loss_copper_dc_W"]["ref"], rows["loss_copper_ac_W"]["ref"], rows["loss_copper_dc_W"]["notes"]) == (dc if dc is None else pytest.approx(dc), ac if ac is None else pytest.approx(ac), notes), temp
+        assert rows["loss_magnet_W"]["notes"] == []
+
+
+def test_a_magnet_without_a_typed_temperature_stands_at_the_one_of_its_card():
+    n = {"I_phase_rms_A": 10.0, "gamma_deg": 5.0, "rpm": 3000.0, "magnet_card_temp_c": 150.0}
+    untyped = {k: v for k, v in PT.items() if k != "magnet_temp_c"}
+    assert C.same_point(untyped, {**n, "magnet_temp_used_c": 150.0}) and not C.same_point(untyped, {**n, "magnet_temp_used_c": 88.0}) and C.same_point(untyped, n)
 
 
 def test_a_generator_is_solved_half_a_turn_further_as_in_2d():
@@ -424,10 +495,19 @@ def test_cancel_and_a_failure_reach_the_page(env, folder, solver):              
     assert client.get("/api/static3d/runs", headers=h).json()["runs"] == []
 
 
+def test_an_unknown_d_axis_is_no_obstacle_and_a_known_one_is_taken_over(env, folder, monkeypatch):                             # noqa: F811
+    from motor_ai_sim.field3d import daxis
+    body = {**BODY, "point": {k: v for k, v in BODY["point"].items() if k != "daxis_deg"}}
+    for there in (None, 60.0):
+        monkeypatch.setattr(daxis, "known", lambda override, connection: there)
+        p = client.post("/api/static3d/runs/plan", json=body, headers=env["admin"]).json()
+        assert p["inputs"].get("daxis_deg") == there and not [x for x in p["problems"] if x["field"] == "daxis_deg"]
+
+
 def test_problems_stop_a_start(env, folder, solver):                                                                            # noqa: F811
     h = env["admin"]
     r = client.post("/api/static3d/runs", json={**BODY, "point": {"rpm": 100}}, headers=h)
-    assert r.status_code == 422 and {"current_A_rms", "gamma_deg", "daxis_deg"} <= {p["field"] for p in r.json()["detail"]["problems"]}
+    assert r.status_code == 422 and {p["field"] for p in r.json()["detail"]["problems"]} == {"current_A_rms", "gamma_deg"}
     bad = {**client.post("/api/static3d/runs/plan", json=BODY, headers=h).json()["settings"], "h_gap_mm": 0}
     p = client.post("/api/static3d/runs/plan", json={**BODY, "settings": bad}, headers=h).json()
     assert [x["field"] for x in p["problems"]] == ["h_gap_mm"] and p["estimate"] is None

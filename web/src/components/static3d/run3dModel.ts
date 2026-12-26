@@ -9,7 +9,7 @@ export interface RunRow {
   cells: number | null; states: number; wall_s: number | null; converged: boolean | null; bytes: number; changes?: Change[];
 }
 export interface TableRow { key: string; unit: string; value: number | null; ref: number | null; diff: number | null; diff_unit: string; notes: string[] }
-export interface Tables { main: TableRow[]; losses: TableRow[]; total: TableRow; two_d: { missing?: string; computed_at?: string; checked?: boolean } }
+export interface Tables { main: TableRow[]; losses: TableRow[]; total: TableRow; two_d: { missing?: string; computed_at?: string; checked?: boolean; source?: 'run' | 'card' } }
 export interface RunState { theta_deg: number; electrical_deg: number | null; current_A: Record<string, number>; fields: string[] }
 export interface RunDoc {
   run_id: string; preset: string; solve_type: string; older?: boolean; created_utc?: string; finished_utc?: string; regions: Region[]; states: RunState[]; has_coil: boolean; warnings: string[];
@@ -122,13 +122,14 @@ export const thousands = (n: number): string => (n >= 1e6 ? `${(n / 1e6).toFixed
 // ── settings ──
 type Say = (key: string, o?: Record<string, unknown>) => string;
 /** A problem in the language of the page; the server's English text when this page does not know its code. */
-/** Fields with a label of their own in the settings; the others are values of the 2-D side. */
+/** Fields with a label of their own in the settings, and values of the 2-D side; a problem of the run as a whole (memory, time) names neither. */
+const POINT = ['current_A_rms', 'gamma_deg', 'rpm', 'coil_temp_c', 'magnet_temp_c', 'connection', 'star_delta', 'mode'];
 const SETTINGS = ['solve_type', 'n_angles', 'coil_model', 'symmetry', 'element_order', 'h_gap_mm', 'h_solid_mm', 'h_end_mm', 'h_stack_mm', 'h_winding_mm', 'layers_stack', 'layers_end', 'layers_air', 'air_radial', 'air_axial', 'tol', 'max_iter'];
 export function problemText(t: Say, p: Problem): string {
   if (!p.code) return p.text;
   const a = p.args ?? {}, k = p.field === 'tol' ? 100 : 1;   // the page shows the tolerance in percent
   const args = Object.fromEntries(Object.entries(a).map(([n, v]) => [n, typeof v === 'number' ? Number((v * k).toPrecision(6)) : v]));
-  const name = t(`${SETTINGS.includes(p.field) ? 'set' : 'change'}.${p.field}`, { defaultValue: p.field });
+  const group = SETTINGS.includes(p.field) ? 'set' : POINT.includes(p.field) ? 'change' : null, name = group ? t(`${group}.${p.field}`) : p.field;
   return t(`problem.${p.code}`, { ...args, name, part: a.part ? t(`matPart.${a.part}`) : '', defaultValue: p.text });
 }
 /** The text of a field as a number (a decimal comma is a decimal point); text that is no number goes to the server as it is and comes back as a named problem. */
@@ -153,6 +154,11 @@ export function pickRun(runs: readonly RunRow[], wanted: string | null): string 
 export function periodRows(doc: Pick<RunDoc, 'states' | 'series'>, name: string): Array<{ angle: number; value: number }> {
   const s = doc.series[name], n = doc.states.length; if (!s || n < 2 || s.length !== n) return [];
   return doc.states.map((x, i) => ({ angle: x.electrical_deg ?? x.theta_deg, value: s[i] })).sort((a, b) => a.angle - b.angle);
+}
+/** Day and time in the language of the page; `day` = the day with its year. */
+export function when(iso: string | null | undefined, lang: string, day = false): string {
+  const d = iso ? new Date(iso) : null; if (!d || Number.isNaN(d.getTime())) return '–';
+  return d.toLocaleString(lang, day ? { day: 'numeric', month: 'short', year: 'numeric' } : { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 }
 /** Fields and menus of the page in one height. */
 export const smallInput = { '& .MuiInputBase-input': { fontSize: 13, py: 0.5, px: 1 }, '& .MuiSelect-select': { py: 0.5 } } as const;

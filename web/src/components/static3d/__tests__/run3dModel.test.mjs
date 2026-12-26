@@ -83,7 +83,7 @@ test('both languages have a word for every quantity, row, stage, problem and war
   need.push(...[...compare.matchAll(/^\s+\("([a-z][A-Za-z_]+)", "[^"]*", /gm)].map((m) => `row.${m[1]}`), ...[...compare.matchAll(/^\s*\(?"(loss_[a-z_]+W)"/gm)].map((m) => `row.${m[1]}`));
   need.push(...[...all.matchAll(/(?:problem|InputError)\([^,\n]+, "([a-z_]+)"/g)].map((m) => `problem.${m[1]}`), ...[...all.matchAll(/\.warning\("([a-z_]+)"\)/g)].map((m) => `warning.${m[1]}`));
   need.push(...[...compare.matchAll(/"missing": "([a-z_]+)"/g)].map((m) => `missing2d.${m[1]}`));
-  need.push(...['mesh', 'coil', 'solve', 'torque', 'losses', 'write', 'done'].map((s) => `stage.${s}`));
+  need.push(...['daxis', 'mesh', 'coil', 'solve', 'torque', 'losses', 'write', 'done'].map((s) => `stage.${s}`));
   for (const kind of ['row.torque', 'row.loss', 'problem.', 'warning.', 'missing2d.']) assert.ok(need.some((k) => k.startsWith(kind)), `nothing found for ${kind}`);
   for (const k of new Set(need)) for (const [l, o] of [['en', EN], ['zh-CN', ZH]]) assert.equal(typeof at(o, k), 'string', `${l} ${k}`);
 });

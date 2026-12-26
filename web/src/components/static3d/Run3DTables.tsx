@@ -6,16 +6,16 @@ import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Too
 import { useTranslation } from 'react-i18next';
 import HelpTip from '../common/HelpTip';
 import { Card } from './run3dUi';
-import { fmt, fmtDiff, periodRows, smallInput, span, thousands, type RunDoc, type TableRow } from './run3dModel';
+import { fmt, fmtDiff, periodRows, smallInput, span, thousands, when, type RunDoc, type TableRow } from './run3dModel';
 
 const cell = { fontSize: 13, py: 0.5, px: 0.5, whiteSpace: 'nowrap' } as const;
 /** Notes that change what a number is worth: they are seen, not only found under the pointer. */
-const NOT_FINAL = ['few_angles', 'ref_few_steps'];
+const SEEN = ['few_angles', 'ref_few_steps', 'ref_other_temp'];
 const Rows: React.FC<{ rows: TableRow[]; total?: TableRow }> = ({ rows, total }) => {
   const { t } = useTranslation('field3d');
   const line = (r: TableRow, bold = false): React.ReactNode => {
     const w = bold ? 700 : 400, name = t(`row.${r.key}`, { defaultValue: r.key }), notes = r.notes.map((n) => t(`note.${n}`, { defaultValue: '' })).filter(Boolean).join(' ');
-    const open = r.notes.some((n) => NOT_FINAL.includes(n)), amber = r.notes.includes('few_angles') ? 'warning.dark' : undefined;
+    const open = r.notes.some((n) => SEEN.includes(n)), amber = r.notes.includes('few_angles') ? 'warning.dark' : undefined;
     return <Tr key={r.key} data-row={r.key}>
       <TableCell sx={{ ...cell, fontWeight: w, whiteSpace: 'normal', cursor: notes ? 'help' : undefined }}><Tooltip title={open ? '' : notes} arrow enterTouchDelay={0}><span>{name}</span></Tooltip>{open && <Box component="span" data-testid="run3d-not-final" sx={{ color: 'warning.dark', ml: 0.5 }}><HelpTip title={notes} /></Box>}</TableCell>
       {r.value === null
@@ -31,17 +31,18 @@ const Rows: React.FC<{ rows: TableRow[]; total?: TableRow }> = ({ rows, total })
 
 const CURVES = ['torque_Nm', 'emf_A_V', 'flux_linkage_A_Wb'] as const;
 const Run3DTables: React.FC<{ run: RunDoc | null }> = ({ run }) => {
-  const { t } = useTranslation('field3d');
+  const { t, i18n } = useTranslation('field3d');
   const names = useMemo(() => { if (!run) return []; const all = Object.keys(run.series).filter((c) => c !== 'theta_deg' && c !== 'electrical_deg'); return [...CURVES.filter((c) => all.includes(c)), ...all.filter((c) => !(CURVES as readonly string[]).includes(c))].filter((c) => periodRows(run, c).length > 0); }, [run]);
   const [curve, setCurve] = useState<string>('torque_Nm'), name = names.includes(curve) ? curve : names[0];
   if (!run) return <Card title={t('compare.title')} testId="run3d-compare"><Box sx={{ fontSize: 13 }}>{t('noRun')}</Box></Card>;
   const { tables: T } = run, pts = name ? periodRows(run, name) : [], mean2d = name === 'torque_Nm' ? T.main.find((r) => r.key === 'torque_mean_Nm')?.ref ?? null : null, wall = run.solver.wall_s ? span(run.solver.wall_s) : null;
+  const source = T.two_d.source ? t(`source2d.${T.two_d.source}`, { date: when(T.two_d.computed_at, i18n.language, true) }) : '';
   const facts: Array<[string, string]> = [
     [t('fact.mesh'), run.mesh.cells ? t(`fact.${run.mesh.kind}`, { n: thousands(run.mesh.cells) }) : t('notMeasured')], [t('fact.unknowns'), run.mesh.unknowns ? thousands(run.mesh.unknowns) : t('notMeasured')],
     [t('fact.time'), wall ? t(`time.${wall.unit}`, { value: wall.value }) : t('notMeasured')], [t('fact.memory'), run.solver.peak_gb ? `${run.solver.peak_gb} GB` : t('notMeasured')],
     [t('fact.converged'), run.solver.converged === true ? (typeof run.solver.error_bound === 'number' ? t('fact.bound', { value: fmt(100 * run.solver.error_bound, 2) }) : t('yes')) : run.solver.converged === false ? t('no') : t('notMeasured')], [t('fact.coil'), run.has_coil ? t('yes') : t('fact.noCoil')]];
   return <>
-    <Card title={t('compare.title')} tip={t('compare.tip')} testId="run3d-compare">
+    <Card title={t('compare.title')} tip={[t('compare.tip'), source].filter(Boolean).join(' ')} testId="run3d-compare">
       {T.two_d.missing && <Alert severity="info" sx={{ py: 0, mb: 0.5, fontSize: 13 }}>{t(`missing2d.${T.two_d.missing}`)}</Alert>}
       {T.two_d.checked === false && <Alert severity="warning" sx={{ py: 0, mb: 0.5, fontSize: 13 }}>{t('unchecked2d')}</Alert>}
       <Rows rows={T.main} />

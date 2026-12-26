@@ -144,6 +144,7 @@
     "lost": "The server no longer knows this run: it was restarted. Start it again."
   },
   "stage": {
+    "daxis": "Position of the d axis, 2-D without current",
     "mesh": "Meshing",
     "coil": "Field of the coils",
     "solve": "Solving",
@@ -166,7 +167,6 @@
     "point_missing": "{name}: the 2-D point has no value",
     "voltage": "The 2-D point is driven by a voltage; a 3-D run needs a given current",
     "no_material": "No material is chosen for the {part}",
-    "daxis": "Run this point in 2-D first: the position of the d axis is taken from there",
     "geometry": "The geometry in work has no slots or no poles"
   },
   "runs": {
@@ -346,7 +346,12 @@
     "no_partner": "Exists in 3-D only.",
     "ref_few_steps": "The stored 2-D ripple was taken with fewer than 96 steps per period and is not a final value.",
     "few_angles": "Fewer than 96 rotor angles: not a final value.",
+    "ref_other_temp": "The stored 2-D copper loss is at another copper temperature.",
     "not_complete": "A total is shown when every part has been calculated."
+  },
+  "source2d": {
+    "run": "2-D: the last 2-D run of this point, {date}.",
+    "card": "2-D: the result stored with this point, {date}."
   },
   "period": {
     "title": "Over the period",

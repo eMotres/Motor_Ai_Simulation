@@ -5,7 +5,7 @@ import { Alert, Box, MenuItem, Select, Table, TableBody, TableCell, TableHead, T
 import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip as ChartTip, XAxis, YAxis } from 'recharts';
 import { useTranslation } from 'react-i18next';
 import HelpTip from '../common/HelpTip';
-import { Card } from './run3dUi';
+import { Card, useChangeWords } from './run3dUi';
 import { fmt, fmtDiff, periodRows, span, thousands, when, type RunDoc, type TableRow } from './run3dModel';
 
 const cell = { fontSize: 13, py: 0.5, px: 0.5, whiteSpace: 'nowrap' } as const;
@@ -34,7 +34,7 @@ const Rows: React.FC<{ rows: TableRow[]; total?: TableRow }> = ({ rows, total })
 const CURVES = ['torque_Nm', 'emf_A_V', 'flux_linkage_A_Wb'] as const;
 /** `empty`: what is said while there is no run to show (none yet, or one on its way). */
 const Run3DTables: React.FC<{ run: RunDoc | null; empty: string }> = ({ run, empty }) => {
-  const { t, i18n } = useTranslation('field3d');
+  const { t, i18n } = useTranslation('field3d'), { list } = useChangeWords();
   const names = useMemo(() => { if (!run) return []; const all = Object.keys(run.series).filter((c) => c !== 'theta_deg' && c !== 'electrical_deg'); return [...CURVES.filter((c) => all.includes(c)), ...all.filter((c) => !(CURVES as readonly string[]).includes(c))].filter((c) => periodRows(run, c).length > 0); }, [run]);
   const [curve, setCurve] = useState<string>('torque_Nm'), name = names.includes(curve) ? curve : names[0];
   if (!run) return <Card title={t('compare.title')} testId="run3d-compare"><Box sx={{ fontSize: 13 }}>{empty}</Box></Card>;
@@ -46,7 +46,7 @@ const Run3DTables: React.FC<{ run: RunDoc | null; empty: string }> = ({ run, emp
     [t('fact.converged'), run.solver.converged === true ? (typeof run.solver.error_bound === 'number' ? t('fact.bound', { value: fmt(100 * run.solver.error_bound, 2) }) : t('yes')) : run.solver.converged === false ? t('no') : t('notMeasured')], [t('fact.coil'), run.has_coil ? t('yes') : t('fact.noCoil')]];
   return <>
     <Card title={t('compare.title')} tip={[t('compare.tip'), source].filter(Boolean).join(' ')} testId="run3d-compare">
-      {T.two_d.missing && <Alert severity="info" sx={{ py: 0, mb: 0.5, fontSize: 13 }}>{t(`missing2d.${T.two_d.missing}`)}</Alert>}
+      {T.two_d.missing && <Alert severity="info" sx={{ py: 0, mb: 0.5, fontSize: 13 }}>{T.two_d.differs?.length ? t('missing2d.other_motor_named', { changes: list(T.two_d.differs) }) : t(`missing2d.${T.two_d.missing}`)}</Alert>}
       {T.two_d.checked === false && <Alert severity="warning" sx={{ py: 0, mb: 0.5, fontSize: 13 }}>{t('unchecked2d')}</Alert>}
       <Rows rows={T.main} />
     </Card>

@@ -17,11 +17,11 @@ import { useNarrow } from '../common/useNarrow';
 import { fetchDesignation } from '../common/MotorDesignation';
 import { FieldVolumeViewer, sceneNameOf, type FieldVolumeHandle, type FieldVolumeViewerProps, type FlatMap, type MeshInfo, type SectionDef } from '../../modules/viewer3d';
 import { cancelRun, deleteRun, fetchCoil, fetchFieldBlock, fetchPlan, fetchProgress, fetchRun, fetchVolume, mark2d, RequestError, startRun } from './run3dApi';
-import { canShow, fieldsNeeded, fmt, partGroups, pickRun, problemText, QUANTITIES, quantityOf, readSections, startSections, when, type Change, type Plan, type Progress, type RunDoc, type RunRow, type Settings } from './run3dModel';
+import { canShow, fieldsNeeded, fmt, partGroups, pickRun, problemText, QUANTITIES, quantityOf, readSections, startSections, when, type Plan, type Progress, type RunDoc, type RunRow, type Settings } from './run3dModel';
 import Run3DSettings from './Run3DSettings';
 import Run3DSections, { UnrolledMap } from './Run3DSections';
 import Run3DTables from './Run3DTables';
-import { Card } from './run3dUi';
+import { Card, useChangeWords } from './run3dUi';
 
 interface Look { surfaces: boolean; sections: boolean; arrows: boolean; lines: boolean; mesh: boolean; air: boolean; whole: boolean; smooth: boolean; log: boolean }
 const LOOK: Look = { surfaces: true, sections: true, arrows: false, lines: false, mesh: false, air: false, whole: true, smooth: true, log: false };
@@ -124,12 +124,8 @@ const Run3DPage: React.FC = () => {
   }, [doc, state, name, q, title, shownId, t, i18n.language]);
 
   // ── words for what changed ──
-  const say = useCallback((c: Change): string => {
-    const v = (x: unknown): string => (x === null || x === undefined ? t('change.none') : typeof x === 'number' ? fmt(x, 4) : String(x)), unit = c.unit === 'deg' ? '°' : c.unit ? ` ${c.unit}` : '';
-    const what = c.key === 'material' ? t('change.material', { part: t(`matPart.${c.part}`, { defaultValue: c.part ?? '' }) }) : c.key === 'geometry' ? (c.part ? t('change.geometryKey', { key: c.part }) : t('change.geometry')) : t(`change.${c.key}`, { defaultValue: c.key });
-    return c.from === null && c.to === null ? what : `${what} (${v(c.from)} → ${v(c.to)}${unit})`;
-  }, [t]);
-  const changes = row?.changes ?? [], changeText = changes.slice(0, 3).map(say).join(', ') + (changes.length > 3 ? ` ${t('change.more', { n: changes.length - 3 })}` : '');
+  const { say, list } = useChangeWords();
+  const changes = row?.changes ?? [], changeText = list(changes);
   const [asked, setAsked] = useState<RunRow | null>(null);
   const remove = (): void => { const r = asked; setAsked(null); if (r) deleteRun(r.run_id).then(reload).catch((e: unknown) => setRunError(words(e))); };
 

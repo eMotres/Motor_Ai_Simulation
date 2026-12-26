@@ -49,6 +49,13 @@ def _score(sig, f, diag):
     return s
 
 
+def _limit(sig, f):
+    """How far a face may be from its signature: a face of the same size and shape may have moved with a longer or shorter part."""
+    size = lambda b: [b[k + 3] - b[k] for k in range(3)]
+    alike = abs(sig["area"] - f["area"]) <= 0.01 * max(sig["area"], 1e-9) and max(abs(a - b) for a, b in zip(size(sig["box"]), size(f["box"]))) <= 0.01 * math.dist(sig["box"][:3], sig["box"][3:])
+    return 0.35 if alike else 0.08
+
+
 def match(signatures: list[dict], geometry: dict) -> list[dict]:
     """For each signature ``{"state": "same" | "changed" | "lost", "face": id or None, "moved_mm", "area_change"}``; one face is given
     to one signature only."""
@@ -76,11 +83,11 @@ def match(signatures: list[dict], geometry: dict) -> list[dict]:
             if f["id"] in taken:
                 continue
             s = _score(sig, f, diag)
-            if s is not None and s < 0.08:
+            if s is not None:
                 pairs.append((s, i, f["id"]))
     pairs.sort()
     for s, i, f in pairs:
-        if out[i] is not None or f in taken:
+        if out[i] is not None or f in taken or s >= _limit(signatures[i], faces[f]):
             continue
         if any(j == i and g != f and g not in taken and x < 1.3 * s + 1e-6 for x, j, g in pairs):
             continue                                        # another candidate is about as good: nobody can tell which one it is

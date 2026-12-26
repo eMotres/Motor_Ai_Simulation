@@ -200,16 +200,46 @@ def clean(raw: dict, geometry: dict) -> dict:
             "cases": cases, "modes": modes, "mesh": {"size": size}, "power_w": None if power in (None, "") else _num(power, "Power", 0, 1e12)}
 
 
+def holes(support: dict, geometry: dict) -> list[list[int]]:
+    """The picked walls as holes: many programs write one hole as two half cylinders, and both belong to one bolt."""
+    out: list = []
+    for i in support["faces"]:
+        f = geometry["faces"][i]
+        for group in out:
+            g = geometry["faces"][group[0]]
+            if f["body"] == g["body"] and abs(f["radius"] - g["radius"]) < 1e-3 and _one_line(f, g) and _overlap(f, g):
+                group.append(i)
+                break
+        else:
+            out.append([i])
+    return out
+
+
+def _one_line(f: dict, g: dict) -> bool:
+    d = [a - b for a, b in zip(f["point"], g["point"])]
+    along = sum(a * b for a, b in zip(d, g["axis"]))
+    return abs(sum(a * b for a, b in zip(f["axis"], g["axis"]))) > 1 - 1e-8 and math.sqrt(max(sum(a * a for a in d) - along * along, 0.0)) < 1e-2
+
+
+def _overlap(f: dict, g: dict) -> bool:
+    if not f.get("ends") or not g.get("ends"):
+        return True
+    span = [sorted(sum(a * b for a, b in zip(e["centre"], g["axis"])) for e in q["ends"]) for q in (f, g)]
+    return min(span[0][1], span[1][1]) - max(span[0][0], span[1][0]) > 1e-3
+
+
 def seats(setup: dict, geometry: dict) -> list:
-    """The rings under the bolt heads (or on the mating flange) that are cut into the flat faces before meshing."""
+    """The rings under the bolt heads (or on the mating flange) that are cut into the flat faces before meshing: one per hole and end."""
     out = []
     for n, s in enumerate(setup["supports"]):
         if s["kind"] != "bolts" or s["hold"] == "wall":
             continue
-        for i in s["faces"]:
-            for k, e in enumerate(geometry["faces"][i].get("ends") or []):
+        for group in holes(s, geometry):
+            found = [e for i in group for e in geometry["faces"][i].get("ends") or [] if e["plane"] is not None]
+            for k, e in enumerate(geometry["faces"][group[0]].get("ends") or []):
+                e = e if e["plane"] is not None else next((q for q in found if math.dist(q["centre"], e["centre"]) < 1e-2), e)
                 if e["plane"] is not None and s["end"] in (k, "both"):
-                    out.append({"support": n, "hole": i, "face": e["plane"], "centre": e["centre"], "axis": e["normal"], "radius": s["seat_d"] / 2})
+                    out.append({"support": n, "hole": group[0], "face": e["plane"], "centre": e["centre"], "axis": e["normal"], "radius": s["seat_d"] / 2})
     return out
 
 

@@ -8,6 +8,7 @@ import numpy as np
 import scipy.sparse as sp
 
 from motor_ai_sim.structural import fem
+from motor_ai_sim.structural import setup as _setup
 from motor_ai_sim.structural.constraints import Reduction, RigidLink, free_movements, rigid_rows
 from motor_ai_sim.structural.linsolve import Factor, NotPositive
 
@@ -201,15 +202,15 @@ class Problem:
         holes = []
         if s["kind"] == "bolts":
             parts = []
-            for h in s["faces"]:
+            for group in _setup.holes(s, self.geometry):
                 sel = np.zeros(0, int)
                 if s["hold"] != "wall":
-                    mine = [k for k, q in enumerate(seats) if q["support"] == i and q["hole"] == h]
+                    mine = [k for k, q in enumerate(seats) if q["support"] == i and q["hole"] == group[0]]
                     sel = np.where(np.isin(tri_seat, mine))[0]
                     if not len(sel):
                         raise SolveError("%s: the seat ring of a hole was not found on the mesh" % s["name"])
                 if s["hold"] != "seat":
-                    sel = np.union1d(sel, self.on([h]))
+                    sel = np.union1d(sel, self.on(group))
                 parts.append(sel)
                 holes.append(np.unique(self.mesh.tris[sel]))
             sel = np.unique(np.concatenate(parts))

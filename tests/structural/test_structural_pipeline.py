@@ -113,6 +113,19 @@ def two_blocks():
     return a
 
 
+def test_a_hole_written_as_two_half_cylinders_is_one_bolt(tmp_path):
+    ring = cq.Workplane("XY").rect(60, 60).moveTo(5, 0).threePointArc((0, 5), (-5, 0)).threePointArc((0, -5), (5, 0)).close().extrude(6, clean=False)
+    geo = read(tmp_path, step(tmp_path, ring))
+    halves = pick(geo, type="cylinder", hole=True)
+    assert len(halves) == 2
+    support = {"kind": "bolts", "faces": halves, "hold": "both", "seat_d": 16.0, "end": "both"}
+    assert setup.holes(support, geo) == [halves]
+    r, _ = compute(tmp_path, geo, {"bodies": [{"material": ALU}], "supports": [support], "modes": 0, "mesh": {"size": 5.0},
+                                   "loads": [{"kind": "force", "faces": pick(geo, normal=(1, 0, 0)), "vector": [0, 0, -100.0]}]})
+    row = r["fine"]["cases"][0]["reactions"][0]
+    assert len(row["holes"]) == 1 and row["holes"][0]["force"][2] == pytest.approx(100.0, rel=1e-6)
+
+
 def test_two_bodies_are_one_piece_unless_a_joint_says_otherwise(tmp_path):
     geo = read(tmp_path, step(tmp_path, two_blocks()))
     assert [b["name"] for b in geo["bodies"]] == ["Lower", "Upper"]
@@ -154,6 +167,17 @@ def test_two_equal_candidates_are_never_guessed():
     f = lambda i, x: {"id": i, "body": 0, "type": "plane", "area": 100.0, "centre": [x, 0, 0], "box": [x, -5, -5, x, 5, 5], "normal": [1, 0, 0]}
     geo = {"bodies": [{"name": "A"}], "diagonal": 100.0, "faces": [f(0, 1.0), f(1, -1.0)]}
     s = {**f(9, 0.0), "body": "A"}
+    assert faces.match([s], geo)[0]["state"] == "lost"
+
+
+def test_a_face_moved_with_a_longer_part_is_found_but_a_second_equal_one_stops_it():
+    f = lambda i, x, a=100.0: {"id": i, "body": 0, "type": "plane", "area": a, "centre": [x, 0, 0], "box": [x, -5, -5, x, 5, 5], "normal": [1, 0, 0]}
+    s = {**f(9, 60.0), "body": "A"}
+    geo = {"bodies": [{"name": "A"}], "diagonal": 100.0, "faces": [f(0, 80.0)]}
+    assert faces.match([s], geo)[0] == {"state": "changed", "face": 0, "moved_mm": 20.0, "area_change": 0.0}
+    geo["faces"].append(f(1, 37.0))
+    assert faces.match([s], geo)[0]["state"] == "lost"
+    geo["faces"] = [f(0, 80.0, 60.0)]                       # moved and of another size: not the same face
     assert faces.match([s], geo)[0]["state"] == "lost"
 
 

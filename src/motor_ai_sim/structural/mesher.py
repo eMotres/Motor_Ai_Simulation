@@ -16,14 +16,23 @@ class MeshingError(ValueError):
     """The part cannot be meshed with this size; the text is ours and may be shown."""
 
 
-def _key(area, c):
-    return (round(area, 2), round(c[0], 2), round(c[1], 2), round(c[2], 2))
+#: (the smallest size at holes and fillets as a part of the mesh size, elements around a full circle); thin places are refined below it by ``_untangle``
+RATIOS = ((8.0, 14), (5.0, 12), (3.2, 10), (2.0, 8))
+#: the share of the point limit the first estimate may take; the refinement at thin places and the inside need the rest
+BUDGET = 0.85
+#: gmsh: the sizes on the edges spread over the faces but not into the inside, which grows coarser by itself (a fifth fewer points)
+EXTEND = -2
+MAX_ROUNDS = 7
+MAX_SPOTS = 1500
 
 
 def build(out_dir: str, geometry: dict, *, size: float, name: str, seats=(), local=None, bond_gap: float = 0.0, threads: int = 1,
-          max_nodes: int = 300_000, curvature: int = 14) -> dict:
+          max_nodes: int = 300_000, ratio: float | None = None) -> dict:
     """Mesh ``bodies.brep`` of ``out_dir`` and write ``<name>.npz``: nodes, tets (gmsh order turned into ours), body, tris, tri_face
     (the face of the STEP), tri_seat (the number of the bolt seat, -1 elsewhere).
+
+    Small holes and fillets are meshed down to ``size / ratio``.  Without ``ratio`` the finest one of RATIOS is taken that stays inside
+    ``max_nodes``; the second mesh of a run gets the ratio of the first, so that both differ by their size only.
 
     ``seats`` = ``[{"face": id of the plane, "centre": [x,y,z], "axis": [..], "radius": r}, ...]``; ``local`` = ``{face id: size}``."""
     import gmsh
@@ -70,20 +79,28 @@ def build(out_dir: str, geometry: dict, *, size: float, name: str, seats=(), loc
         else:
             body_of = {v[1]: b for b, v in enumerate(vols)}
             overlap, volumes = 0.0, [v[1] for v in vols]
-        opt("Mesh.MeshSizeMax", size); opt("Mesh.MeshSizeMin", size / 8.0)
-        opt("Mesh.MeshSizeFromCurvature", curvature); opt("Mesh.MeshSizeExtendFromBoundary", 1)
+        opt("Mesh.MeshSizeMax", size)
+        opt("Mesh.MeshSizeExtendFromBoundary", EXTEND)
         opt("Mesh.Algorithm", 6); opt("Mesh.Algorithm3D", 10 if threads > 1 or len(volumes) == 1 else 1)
         opt("Mesh.ElementOrder", 1); opt("Mesh.Optimize", 1)
         if local:
             _local_sizes(gmsh, local, read_face if work == "as_read" else None, faces, size)
         try:
-            gmsh.model.mesh.generate(2)
+            for q, around in RATIOS:
+                if ratio and q != ratio:
+                    continue
+                opt("Mesh.MeshSizeMin", size / q); opt("Mesh.MeshSizeFromCurvature", around)
+                gmsh.model.mesh.clear()
+                gmsh.model.mesh.generate(2)
+                est = _estimate(gmsh)
+                if est <= BUDGET * max_nodes:
+                    break
+            if est > 1.3 * max_nodes:
+                raise _too_many(est, max_nodes, size)
+            refined = _untangle(gmsh, volumes, size, q)
             face_of, seat_of = _map_mesh_faces(gmsh, work, volumes, body_of, read_face, geometry, seats, size)
             gmsh.model.setCurrent(work)
-            est = _estimate(gmsh)
-            if est > 3.0 * max_nodes:
-                raise MeshingError("This size gives about %d thousand nodes; the limit is %d thousand. Choose a coarser mesh" % (est // 1000, max_nodes // 1000))
-            gmsh.model.mesh.generate(3)
+            _fill(gmsh, volumes)
         except MeshingError:
             raise
         except Exception as ex:                                          # noqa: BLE001 - gmsh's own text names tags nobody knows
@@ -102,7 +119,7 @@ def build(out_dir: str, geometry: dict, *, size: float, name: str, seats=(), loc
         T, B = np.concatenate(T).astype(np.int64), np.concatenate(B)
         used = np.unique(T)
         if len(used) > max_nodes:
-            raise MeshingError("This size gives %d thousand nodes; the limit is %d thousand. Choose a coarser mesh" % (len(used) // 1000, max_nodes // 1000))
+            raise _too_many(len(used), max_nodes, size)
         order = np.argsort(nt)
         X = xyz[order[np.searchsorted(nt[order], used)]]
         place[used] = np.arange(len(used))
@@ -120,15 +137,137 @@ def build(out_dir: str, geometry: dict, *, size: float, name: str, seats=(), loc
         S = _outward(X, T, S)
         np.savez_compressed(out / (name + ".npz"), nodes=X, tets=T.astype(np.int32), body=B.astype(np.int32), tris=S.astype(np.int32),
                             tri_face=SF.astype(np.int32), tri_seat=SS.astype(np.int32))
-        return {"nodes": int(len(X)), "elements": int(len(T)), "size": size, "straightened": straightened, "overlap_mm3": round(overlap, 3),
+        return {"nodes": int(len(X)), "elements": int(len(T)), "size": size, "straightened": straightened, "refined": refined, "ratio": q, "overlap_mm3": round(overlap, 3),
                 "faces_without_elements": sorted({f["id"] for f in faces} - set(SF.tolist()))}
     finally:
         gmsh.finalize()
 
 
+def _crossed(gmsh, volumes) -> np.ndarray:
+    """``crossings`` of every body with itself.  Two bodies may cross: parts that sit in each other with a small clearance do so between
+    the straight chords of their meshes, and it does no harm because every body is filled by itself."""
+    nt, xyz, _ = gmsh.model.mesh.getNodes()
+    at, xyz = np.zeros(int(nt.max()) + 1, int), xyz.reshape(-1, 3)
+    at[nt] = np.arange(len(nt))
+    out = []
+    for v in volumes:
+        T = np.concatenate([gmsh.model.mesh.getElementsByType(2, t)[1] for _d, t in gmsh.model.getBoundary([(3, v)], oriented=False)])
+        out.append(crossings(xyz, at[T.astype(np.int64)].reshape(-1, 3)))
+    return np.concatenate(out)
+
+
+def crossings(X: np.ndarray, T: np.ndarray) -> np.ndarray:
+    """Where an edge of the triangles goes through a triangle it has no corner in common with: [(x, y, z, edge length), ...]."""
+    from scipy.spatial import cKDTree
+    E = np.unique(np.sort(T[:, [[0, 1], [1, 2], [2, 0]]].reshape(-1, 2), axis=1), axis=0)
+    A, B = X[E[:, 0]], X[E[:, 1]]
+    half, mid = 0.5 * np.linalg.norm(B - A, axis=1), 0.5 * (A + B)
+    P = X[T]
+    c = P.mean(axis=1)
+    R = np.linalg.norm(P - c[:, None], axis=2).max(axis=1)
+    out = []
+    # triangles in classes of about the same size: a long edge then does not collect every small triangle around it with a large radius
+    cls = np.floor(np.log2(np.maximum(R, 1e-9))).astype(int)
+    for k in np.unique(cls):
+        tri = np.where(cls == k)[0]
+        tree, Rmax = cKDTree(c[tri]), R[tri].max()
+        for lo in range(0, len(E), 20000):
+            e = np.arange(lo, min(lo + 20000, len(E)))
+            near = tree.query_ball_point(mid[e], half[e] + Rmax)
+            n = np.fromiter((len(q) for q in near), int, len(near))
+            if not n.sum():
+                continue
+            i, j = np.repeat(e, n), tri[np.concatenate([q for q in near if q]).astype(int)]
+            ok = (np.minimum(A[i], B[i]) <= P[j].max(axis=1)).all(axis=1) & (np.maximum(A[i], B[i]) >= P[j].min(axis=1)).all(axis=1)
+            i, j = i[ok], j[ok]
+            ok = ~(T[j][:, :, None] == E[i][:, None, :]).any(axis=(1, 2))
+            i, j = i[ok], j[ok]
+            if not len(i):
+                continue
+            d, e1, e2, s = B[i] - A[i], P[j, 1] - P[j, 0], P[j, 2] - P[j, 0], A[i] - P[j, 0]
+            h = np.cross(d, e2)
+            a = np.einsum("ij,ij->i", e1, h)
+            scale = np.linalg.norm(d, axis=1) * np.linalg.norm(e1, axis=1) * np.linalg.norm(e2, axis=1)
+            flat = np.abs(a) < 1e-9 * scale                              # edge in the plane of the triangle: seen by the other edges
+            f = 1.0 / np.where(flat, 1.0, a)
+            u = f * np.einsum("ij,ij->i", s, h)
+            q = np.cross(s, e1)
+            v = f * np.einsum("ij,ij->i", d, q)
+            t = f * np.einsum("ij,ij->i", e2, q)
+            m = 1e-9
+            hit = ~flat & (u >= -m) & (v >= -m) & (u + v <= 1 + m) & (t >= -m) & (t <= 1 + m)
+            if hit.any():
+                x = A[i[hit]] + t[hit, None] * d[hit]
+                out.append(np.column_stack([x, np.maximum(2 * half[i[hit]], R[j[hit]])]))
+    return np.concatenate(out) if out else np.zeros((0, 4))
+
+
+def _untangle(gmsh, volumes, size: float, ratio: float) -> int:
+    """At a very thin wall beside a curved face the straight chords of the mesh go through the other side and no volume can be filled.
+    Such places are found and meshed finer, and only they.  Returns the number of places."""
+    spots = np.zeros((0, 4))
+    for _ in range(MAX_ROUNDS):
+        hit = _crossed(gmsh, volumes)
+        if not len(hit):
+            return len(spots)
+        # one ball for every group of crossings: centre, and the size that is wanted there
+        for x in hit[np.argsort(hit[:, 3])]:
+            want = x[3] / 2.5
+            if len(spots):
+                d = np.linalg.norm(spots[:, :3] - x[:3], axis=1)
+                k = int(np.argmin(d))
+                if d[k] < 1.5 * x[3]:
+                    spots[k, 3] = min(spots[k, 3], want)
+                    continue
+            spots = np.vstack([spots, [*x[:3], want]])
+        if len(spots) > MAX_SPOTS or spots[:, 3].min() < size / 400:
+            break
+        field = gmsh.model.mesh.field
+        for f in field.list():
+            field.remove(f)
+        balls = []
+        for x, y, z, h in spots:
+            f = field.add("Ball")
+            for name, v in (("XCenter", x), ("YCenter", y), ("ZCenter", z), ("VIn", h), ("VOut", size), ("Radius", 2 * h), ("Thickness", 2 * size)):
+                field.setNumber(f, name, v)
+            balls.append(f)
+        f = field.add("Min")
+        field.setNumbers(f, "FieldsList", balls)
+        field.setAsBackgroundMesh(f)
+        gmsh.option.setNumber("Mesh.MeshSizeMin", min(size / ratio, float(spots[:, 3].min())))
+        gmsh.model.mesh.clear()
+        gmsh.model.mesh.generate(2)
+    raise MeshingError("The part has a wall or an edge near %s mm that is too thin to be meshed. Repair the STEP there" %
+                       ", ".join("%.1f" % v for v in hit[0, :3]))
+
+
+def _fill(gmsh, volumes) -> None:
+    """Tetrahedra body by body, on the common surface mesh."""
+    if len(volumes) == 1:
+        gmsh.model.mesh.generate(3)
+        return
+    every = gmsh.model.getEntities()
+    gmsh.option.setNumber("Mesh.MeshOnlyVisible", 1)
+    try:
+        for v in volumes:
+            gmsh.model.setVisibility(every, 0)
+            gmsh.model.setVisibility([(3, v)], 1, recursive=True)
+            gmsh.model.mesh.generate(3)
+    finally:
+        gmsh.option.setNumber("Mesh.MeshOnlyVisible", 0)
+        gmsh.model.setVisibility(every, 1)
+
+
 def _estimate(gmsh) -> int:
-    n = len(gmsh.model.mesh.getNodes()[0])
-    return int(n * 4)
+    """Points of the quadratic mesh of the volume, from the corners on the surface (measured on thin-walled castings: 7.2 to 8 for one)."""
+    return int(7.5 * len(gmsh.model.mesh.getNodes()[0]))
+
+
+def _too_many(points: int, limit: int, size: float) -> MeshingError:
+    step = size * math.sqrt(points / limit) * 1.1
+    step = round(step, 1 if step < 10 else 0)
+    return MeshingError("A size of %g mm gives about %d thousand points; the limit is %d thousand. Try %g mm, or leave out small bodies and holes" %
+                        (size, points // 1000, limit // 1000, step))
 
 
 def _map_read_faces(gmsh, vols, geometry):

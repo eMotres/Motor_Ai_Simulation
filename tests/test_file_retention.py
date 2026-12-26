@@ -174,6 +174,7 @@ def test_a_file_shown_as_current_stays_however_old(prod):
 
 @pytest.mark.parametrize("store, data", [
     ("production/{die}/{cfg}/orders.json", {"orders": [{"id": "or_1", "lines": [{"files": {"pdf": {"file_id": fid(0)}}}]}]}),
+    ("production/{die}/{cfg}/orders.json", {"orders": [{"id": "or_1", "lines": [], "file_sets": [{"lines": [{"files": {"pdf": [{"file_id": fid(0)}]}}]}]}]}),    # only in the history of an order
     ("production/{die}/{cfg}/orders.json", {"orders": [{"id": "or_1", "package_files": [fid(0) + ".pdf"]}]}),
     ("production/{die}/{cfg}/threads.json", {"threads": [{"messages": [{"text": "see /files/%s?x=1" % fid(0)}]}]}),
     ("production/{die}/{cfg}/revisions.json", {"revisions": [{"number": "R1", "files": {"released_files": [fid(0)]}}]}),

@@ -3484,6 +3484,8 @@ def _publish_revision(die: str, config: str, user: dict, summary: dict, changes:
             "changes": changes,
             "files": files,
         })
+        if files["superseded"]:
+            revision["order_files"] = "due"                      # the placed orders still hold the replaced files (below; finish_publish looks at it)
         snapshots = {name: copy.deepcopy(store.load_file(die, config, name)) for name in ("documents.json", "parts.json", "production.json")}
         try:
             if files["superseded"]:
@@ -3498,6 +3500,11 @@ def _publish_revision(die: str, config: str, user: dict, summary: dict, changes:
         _audit(_email(user), die, config, "publish_revision", "revision", number, {"revision": revision})
     except Exception as exc:                                  # noqa: BLE001 - the record exists: never fail the call now
         logging.getLogger(__name__).warning("publish %s: touch / audit failed: %s", number, exc)
+    if files["superseded"]:
+        try:
+            revision = {**revision, **_renew_order_files(die, config, revision, _email(user))}
+        except Exception as exc:                              # noqa: BLE001 - the revision stays "due": finish_publish completes it
+            logging.getLogger(__name__).warning("publish %s: files of the orders: %s", number, exc)
     if notify:
         try:
             alert = _deliver_alert(die, config, number, revision, _email(user), urgent)
@@ -3505,6 +3512,21 @@ def _publish_revision(die: str, config: str, user: dict, summary: dict, changes:
         except Exception as exc:                              # noqa: BLE001
             logging.getLogger(__name__).warning("publish %s: alert failed: %s", number, exc)
     return revision
+
+
+def _renew_order_files(die: str, config: str, revision: dict, author: str) -> dict:
+    """The placed orders take the files of the revision, the replaced ones go into their history (``order_files``); marks the revision as done."""
+    from motor_ai_sim.production import order_files
+    number = str(revision["number"])
+    for order_id, found in order_files.on_revision(die, config, revision, author).items():
+        _audit(author, die, config, "update", "order_files", order_id, {"revision": number, "changes": found})
+
+    def done(d):
+        for r in d.get("revisions", []):
+            if isinstance(r, dict) and str(r.get("number")) == number:
+                r["order_files"] = "done"
+    store.mutate_file(die, config, "revisions.json", done)
+    return {"order_files": "done"}
 
 
 def _deliver_alert(die: str, config: str, number: str, revision: dict, author: str, urgent: bool) -> dict:

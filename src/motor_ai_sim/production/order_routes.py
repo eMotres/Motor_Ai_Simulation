@@ -21,7 +21,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response
 
-from motor_ai_sim.production import access, board_sets, categories, models, order as O, order_flow as F, order_nesting as NS, order_place as OP, order_quotes as OQ, order_send as OS, store
+from motor_ai_sim.production import access, board_sets, categories, models, order as O, order_files as OF, order_flow as F, order_nesting as NS, order_place as OP, order_quotes as OQ, order_send as OS, store
 from motor_ai_sim.production import routes as R
 
 router = APIRouter(prefix="/api/production", tags=["production"])
@@ -163,9 +163,10 @@ O_XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 @router.get("/{die}/{config}/orders/{order_id}/package.zip")
 async def download_order_zip(request: Request, die: str, config: str, order_id: str):
-    """The ZIP of the order's files; 404 when no chosen part has a file (there is no ZIP then).  One log line per file BEFORE anything is sent."""
+    """The ZIP of the order's files (``?set=N``: of that file set, ``order_files``, so a link keeps giving the files it was made for); 404 when no chosen part has a file (there is no ZIP then).  One log line per file BEFORE anything is sent."""
     user, _production, found = await run_in_threadpool(_order, request, die, config, order_id)
     try:
+        found = OF.as_set(found, request.query_params.get("set"))
         files = await run_in_threadpool(O.package_files, die, config, found)
         if not files:
             raise HTTPException(status_code=404, detail="This order has no drawings or models: no package.")
@@ -198,7 +199,7 @@ async def list_order_files(request: Request, die: str, config: str, order_id: st
     """What the package holds, without the files: the name in the ZIP, the own name, the role and the sha256.  The files on a computer are compared with it before they are
     uploaded to a shop (``agent-account files-check``)."""
     _user, _production, found = await run_in_threadpool(_order, request, die, config, order_id)
-    files = await run_in_threadpool(_flow, _package_list, die, config, found)
+    files = await run_in_threadpool(_flow, _package_list, die, config, _flow(OF.as_set, found, request.query_params.get("set")))
     return {"order_id": order_id, "number": found.get("number"), "status": found.get("status"),
             "files": [{**{k: f[k] for k in ("arcname", "name", "sha256", "part_id")}, "role": f.get("role") or "nesting"} for f in files]}
 
@@ -207,7 +208,7 @@ async def list_order_files(request: Request, die: str, config: str, order_id: st
 async def download_order_sums(request: Request, die: str, config: str, order_id: str):
     """The same list as a text file beside the ZIP (``sha256sum -c`` reads it in the unpacked package)."""
     user, _production, found = await run_in_threadpool(_order, request, die, config, order_id)
-    files = await run_in_threadpool(_flow, _package_list, die, config, found)
+    files = await run_in_threadpool(_flow, _package_list, die, config, _flow(OF.as_set, found, request.query_params.get("set")))
     R._audit(R._email(user), die, config, "download", "order_sums", order_id, {"number": found.get("number"), "files": len(files)})
     return _attachment("".join("%s  %s\n" % (f["sha256"], f["arcname"]) for f in files).encode("utf-8"), "%s_SHA256SUMS.txt" % (found.get("number") or order_id[-8:]), "text/plain")
 
@@ -229,11 +230,46 @@ def _line(request: Request, die: str, config: str, order_id: str, part_id: str) 
         return user, production, found, line, [{"file_id": f["file_id"], "name": f["name"], "kind": role} for role in board_sets.ROLES for f in (line.get("files") or {}).get(role) or []]
     per_part = {o["part_id"]: o["files"] for o in R._part_files(die, config, user, production, found.get("list") or "")}
     files, seen = [], set()
+    if found.get("status") != "draft":                                          # a placed line: its own valid files; only a kind it was ordered without is read from the part
+        files = OF.valid_files(die, config, found, part_id)
+        seen = {f["kind"] for f in files}
     for f in per_part.get(part_id) or []:
         if f.get("kind") in ("pdf", "step") and f["kind"] not in seen:
             seen.add(f["kind"])
             files.append(f)
     return user, production, found, line, files
+
+
+# ── the valid files of a placed order and their history (order_files) ─────────────────────────────────────────────────────────────
+
+@router.get("/{die}/{config}/orders/{order_id}/file-history")
+def order_file_history(request: Request, die: str, config: str, order_id: str):
+    """The valid files per line, the ones a revision replaced, and for each whether it was issued to the manufacturer and confirmed by them."""
+    _user, production = _editor(request, die, config)
+    found = O.get_order(die, config, order_id)
+    if found is None:
+        raise HTTPException(status_code=404, detail="Order not found")
+    return OF.view(die, config, found, production)
+
+
+@router.post("/{die}/{config}/orders/{order_id}/file-history/renew")
+async def renew_order_files(request: Request, die: str, config: str, order_id: str):
+    """One placed order takes the files of the published revisions (an order placed before a publish did this by itself); the replaced ones go into its history."""
+    user, production = _writer(request, die, config)
+    found = await run_in_threadpool(_flow, OF.renew, die, config, order_id, R._email(user))
+    if found:
+        R._audit(R._email(user), die, config, "update", "order_files", order_id, {"revision": None, "changes": found})
+        R._touch(die, config)
+    return await run_in_threadpool(order_file_history, request, die, config, order_id)
+
+
+@router.post("/{die}/{config}/orders/{order_id}/file-history/note")
+async def note_order_file(request: Request, die: str, config: str, order_id: str):
+    """A person writes down that the manufacturer got a file, or confirmed it, outside the application (``order_files.mark``)."""
+    user, _production = _writer(request, die, config)
+    row = await run_in_threadpool(_flow, OF.mark, die, config, order_id, R._email(user), await _json(request))
+    R._audit(R._email(user), die, config, "update", "order_file_note", order_id, row)
+    return await run_in_threadpool(order_file_history, request, die, config, order_id)
 
 
 @router.get("/{die}/{config}/orders/{order_id}/lines/{part_id}")
@@ -702,11 +738,40 @@ async def order_place(request: Request, die: str, config: str, order_id: str):
 link_router = APIRouter(prefix="/api/order-links", tags=["production"])
 
 
+def _link_notice(request: Request, die: str, config: str, newer: dict) -> Response:
+    """The answer of a mailed link whose files are not the valid ones any more: 409, a short page for a browser and JSON (``order_link.newer_revision``) for a program,
+    so that neither is ever saved as the ZIP.  It names the revision and its day, never a file."""
+    import html
+    from motor_ai_sim.api_errors import ApiError
+    from motor_ai_sim.production import revision_alert
+    number, day = newer["revision"], newer["date"]
+    if "text/html" not in (request.headers.get("accept") or ""):
+        raise ApiError(409, "order_link.newer_revision", "Revision %s of %s is valid for this order now. This link holds the ZIP that was sent before; add ?sent=1 to the link to download that ZIP." % (number, day),
+                       {"revision": number, "date": day, "sent": "?sent=1"})
+    e = html.escape
+    page = ("<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><meta name=robots content=noindex>"
+            "<title>Newer revision / 新版本</title><body style='font-family:sans-serif;max-width:640px;margin:3em auto;padding:0 1em;line-height:1.5'>"
+            "<h2 style='color:#b45309'>Newer revision / 新版本</h2>"
+            "<p>Revision <b>%s</b> of %s is valid for this order. It replaces files of the ZIP that was sent before; do not make parts from the replaced files.</p>"
+            "<p lang=zh>本订单现行版本为 <b>%s</b>（%s）。它替换了之前发送的 ZIP 中的部分文件，请勿按被替换的文件制造零件。</p>"
+            "<p><a href='%s' style='display:inline-block;background:#1d4ed8;color:#fff;padding:.7em 1.2em;border-radius:6px;text-decoration:none'>Open the valid revision / 打开现行版本</a></p>"
+            "<p><a href='?sent=1' style='color:#6b7280'>Download the ZIP that was sent then / 下载当时发送的 ZIP</a></p></body></html>"
+            % (e(number), e(day), e(number), e(day), e(revision_alert.link(die, config, number), quote=True)))
+    return Response(content=page, status_code=409, media_type="text/html; charset=utf-8", headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
+
+
 @link_router.get("/{token}")
 async def order_link_download(request: Request, token: str):
-    """The package of a sent order for the supplier: no login, an unguessable token, 14 days, every download logged.  Anything else is a plain 404."""
+    """The package of a sent order for the supplier: no login, an unguessable token, 14 days, every download logged.  Anything else is a plain 404.
+    When a published revision replaced files of the order since, the link says that first (``_link_notice``); ``?sent=1`` gives the ZIP that was sent."""
     from motor_ai_sim.client_ip import from_request
     found = OS.find_link(token)
+    if found and request.query_params.get("sent") != "1":
+        looked = OS.open_link(found[0], found[1], token, count=False)
+        newer = await run_in_threadpool(OF.newer_than_link, found[0], found[1], looked["meta"]) if looked else None
+        if newer:
+            R._audit("supplier-link", found[0], found[1], "view", "order_link", str(looked["meta"].get("order_id")), {"sha256": looked["meta"].get("sha256"), "newer_revision": newer["revision"]})
+            return _link_notice(request, found[0], found[1], newer)
     opened = OS.open_link(found[0], found[1], token, from_request(request)) if found else None
     if opened is None:
         raise HTTPException(status_code=404, detail="This link is not valid (any more).")

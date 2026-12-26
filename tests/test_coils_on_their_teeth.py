@@ -39,8 +39,9 @@ def _text(layout):
 
 
 def _wound_teeth(n):
+    """Angles of the teeth the CAD winds, counter-clockwise from the first one PAST +x (a tooth at +x itself is the last)."""
     from motor_ai_sim.simulation.static3d.strip_coil import coil_angles_deg
-    return sorted((90.0 + a) % 360.0 for a in coil_angles_deg({"num_slots": n}))
+    return sorted((90.0 + a) % 360.0 or 360.0 for a in coil_angles_deg({"num_slots": n}))
 
 
 # ── the numbers ──────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -155,7 +156,7 @@ def test_results_of_the_other_placement_never_answer(monkeypatch):
 
 RUN = dict(n_steps_per_period=6, n_periods=1.0, mesh_size_mm=3.0, min_size_mm=0.6, gap_layers=1.0, structured_gap=True,
            iron_template=True, geo_mesh=True, coil_temp_c=120.0, element_order=2, demag=False, rotor_eddy=False,
-           rpm=3800.0, I_phase_rms=46.0, gamma_deg=12.0, connection="8P", end_winding_factor=1.8)
+           rpm=3800.0, I_phase_rms=46.0, gamma_deg=12.0, connection="4P", end_winding_factor=1.8)
 
 
 def _solve(geo=None, **kw):

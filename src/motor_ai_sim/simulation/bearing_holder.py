@@ -84,6 +84,14 @@ nothing here is tuned to a measurement:
     the route applies to the stator OD (``routes.thermal._cooling_bc``), on
     the holder's wetted area.  Nothing new is fitted.
 
+THREE LEVELS (2026-12-26).  Beside measured bearings the numbers above are a
+MIDDLE, not a safe side (``LEVELS`` states the comparison), and in a CLOSED
+machine the holder's film stood in the room's air although the housing is
+between them.  ``bearings.thermal_path.level`` = ``low`` | ``middle`` | ``high``
+in a configuration switches the repaired path on; without the key every number
+is the one it was.  The application's choice is ``low``.  None of the three is
+measured on the machine, and the answer says so (``basis``).
+
 THE BEARING IS ADVISORY.  Its temperature is reported, it drives the grease
 viscosity in the friction model, and ``time_to_limit.advisories`` flags it over
 the lubricant's limit; it never limits rated (owner rule, 2026-10-19).
@@ -150,6 +158,109 @@ K_ALUMINIUM_6061 = 167.0
 
 
 # ---------------------------------------------------------------------------
+# The three levels of the path (2026-12-26)
+# ---------------------------------------------------------------------------
+
+#: How well the path through a bearing conducts is known to a factor, not to a
+#: percent, so it has three levels and the machine is told which one it runs on.
+#:
+#: RING TO RING, this module's own circuit beside measured bearings [W/K]:
+#:
+#:   bearing                                               measured     circuit
+#:   20 x 42 x 12, 40 N axial, vacuum, little oil (a)      0.09-0.18    0.30-0.36
+#:   d_m 46 mm, greased, 4 kW motor at 1450 rpm (b)        1.14         0.41
+#:   d_m 77.5 mm, greased, 15 kW motor at 1450 rpm (b)     2.08         0.73
+#:
+#:   (a) Takeuchi et al. (The Aerospace Corporation), "A Methodology for
+#:       Measuring Thermal Properties of Bearings in Motion", TFAWS 2004.
+#:   (b) Kylander, "Thermal modelling of small cage induction motors", thesis,
+#:       Chalmers 1995, section 5.7: 0.88 and 0.48 K/W, chosen so that the
+#:       calculated ring temperatures come close to the measured ones.
+#:
+#:   ``low``     the contact spots of the LOAD alone (Hertz) and dry AIR around
+#:               them: no oil meniscus.  The meniscus is what the circuit rests on
+#:               and nobody measured it; a model of flat parallel columns, which
+#:               this wedge is, gives 5 to 10 times the conductance of a true
+#:               meniscus (arXiv:2502.16765).
+#:   ``middle``  the circuit as it stands (oil out to a gap of 50 um).
+#:   ``high``    the circuit times ``MEASURED_MOTOR_RATIO``, the mean of the two
+#:               greased motor bearings (b).
+#:
+#: THE JOINTS (ring seats, screwed flanges of the shaft line), Incropera et al.,
+#: Table 3.2(b), aluminium at 1e5 N/m2: 2.75e-4 m2K/W with air in the
+#: interstices, 0.525e-4 with silicone oil.  Beside it: 1.5e-4 to 2.5e-4
+#: measured on an interference fit in an aluminium housing at 5.5 to 9.7 MPa
+#: (Cousineau et al., NREL, OSTI 1437928), so the air value is the safe side of
+#: a shrink fit too.  The holder's pads are the same at every level: they carry
+#: the stator's heat as well, and a level is about the rotor's way out.
+LEVELS = ("low", "middle", "high")
+MEASURED_MOTOR_RATIO = 2.8
+CONTACT_R_BY_LEVEL = {"low": CONTACT_R_M2K_W, "middle": CONTACT_R_M2K_W,
+                      "high": 0.525e-4}
+LEVEL_BASIS = ("calculated from published formulas, not measured on this machine")
+LEVEL_WORDS = {
+    "low": "low (the safe side: dry contacts, the largest clearance of a loose ring)",
+    "middle": "middle (oil at the contacts)",
+    "high": "high (greased bearings as measured in motors, wetted seats)"}
+
+#: IT6 [um] by the nominal diameter [mm] up to and including, ISO 286-1.  A ring
+#: that is taken off by hand sits on an h6 seat; a rolling bearing's bore is
+#: never larger than nominal, so IT6 is the largest clearance of the pair.
+_IT6_UM = ((3, 6), (6, 8), (10, 9), (18, 11), (30, 13), (50, 16), (80, 19),
+           (120, 22), (180, 25), (250, 29))
+
+
+def path_level(cad: Optional[Mapping[str, Any]], asked: Optional[str] = None
+               ) -> Optional[str]:
+    """The level this machine's bearing path runs on: ``asked`` (the caller's
+    word) before ``bearings.thermal_path.level``; ``None`` = not chosen, the
+    network of a stored machine, unchanged."""
+    v = asked if asked not in (None, "") else dict(cad or {}).get("level")
+    if v in (None, ""):
+        return None
+    v = str(v).strip().lower()
+    if v not in LEVELS:
+        raise ValueError("bearings.thermal_path.level is %r; it is one of %s"
+                         % (v, ", ".join(LEVELS)))
+    return v
+
+
+def loose_fit_clearance_m(d_mm: float) -> float:
+    """The largest diametral clearance [m] of a removable ring on an h6 seat."""
+    for top, um in _IT6_UM:
+        if float(d_mm) <= top:
+            return um * 1e-6
+    return _IT6_UM[-1][1] * 1e-6
+
+
+def seat_resistance(*, level: Optional[str], fit: str, d_mm: float,
+                    clearance_mm: Optional[float], k_air: float) -> Tuple[float, str]:
+    """``(R'' [m2K/W], words)`` of one ring's seat.
+
+    ``fit``: ``shrunk`` (an interference fit) or ``loose`` (a ring that is taken
+    off by hand).  A loose ring touches its seat on one side and stands off on
+    the other: the metallic contact in series with air of the MEAN gap, half the
+    diametral clearance.  Air of the mean gap conducts less than the real
+    crescent does, so this is the safe side of it."""
+    if level is None:
+        return CONTACT_R_M2K_W, "Incropera Table 3.2"
+    r = CONTACT_R_BY_LEVEL[level]
+    words = "Incropera Table 3.2, %s in the joint" % ("oil" if level == "high" else "air")
+    if fit not in ("shrunk", "loose"):
+        raise ValueError("a bearing seat is 'shrunk' or 'loose', not %r" % (fit,))
+    if fit == "shrunk":
+        return r, "shrink fit, " + words
+    c = None if clearance_mm in (None, "") else max(float(clearance_mm), 0.0) * 1e-3
+    said = "stated"
+    if c is None:
+        c, said = ((loose_fit_clearance_m(d_mm), "h6 seat, ISO 286") if level == "low"
+                   else (0.0, "not stated"))
+    return r + 0.5 * c / max(float(k_air), 1e-6), (
+        "loose fit, %s, and air of half the clearance %.0f um (%s)"
+        % (words, c * 1e6, said))
+
+
+# ---------------------------------------------------------------------------
 # One ball-race contact
 # ---------------------------------------------------------------------------
 
@@ -203,7 +314,8 @@ def wedge_conductance(*, r_x: float, r_y: float, y_max: float,
 
 def _contact(*, kind: str, d_w: float, d_m: float, f_n: float,
              k_s: float, k_air: float, conformity: float,
-             g_wedge: Optional[float] = None) -> Dict[str, Any]:
+             g_wedge: Optional[float] = None,
+             h_men: Optional[float] = None) -> Dict[str, Any]:
     """One ball on one race: Hertz constriction ∥ lubricant/air wedge.
 
     ``g_wedge`` may be passed in: it depends on the geometry only, so a caller
@@ -223,7 +335,7 @@ def _contact(*, kind: str, d_w: float, d_m: float, f_n: float,
     if g_wedge is None:
         g_wedge = wedge_conductance(
             r_x=r_x, r_y=r_y, y_max=GROOVE_HALF_WIDTH_FRAC * d_w,
-            x_max=0.5 * d_w, k_air=k_air)
+            x_max=0.5 * d_w, k_air=k_air, h_men=h_men)
     return {"r_x_m": r_x, "r_y_m": r_y, "a_m": a, "b_m": b, "F_N": f_n,
             "G_hertz_W_per_K": g_hertz, "G_wedge_W_per_K": g_wedge,
             "G_W_per_K": g_hertz + g_wedge}
@@ -251,7 +363,9 @@ def ball_set(card: Mapping[str, Any]) -> Dict[str, Any]:
 
 
 def bearing_internal(card: Mapping[str, Any], *, rpm: float, f_r_n: float,
-                     f_a_n: float = 0.0, t_c: float = 80.0) -> Dict[str, Any]:
+                     f_a_n: float = 0.0, t_c: float = 80.0,
+                     level: Optional[str] = None,
+                     rotating_ring: str = "inner") -> Dict[str, Any]:
     """Inner ring ↔ balls ↔ outer ring of ONE bearing, as conductances [W/K].
 
     Returns ``G_inner_balls``, ``G_balls_outer`` (all balls in parallel; each
@@ -260,6 +374,11 @@ def bearing_internal(card: Mapping[str, Any], *, rpm: float, f_r_n: float,
     from the Stribeck distribution F_ψ = F_max·cos^(3/2)ψ, F_max = 5·F_r/z
     (Harris & Kotzalas); an axial load is shared by all balls; the balls'
     centrifugal force loads the outer race on top.
+
+    ``level`` — see ``LEVELS``; ``None`` is the circuit of a stored machine.
+    ``rotating_ring`` = ``"outer"``: the cage turns at ½·ω·(1 + D_w/d_m), and an
+    outer ring that turns round a standing one raises no Taylor vortices, so the
+    air between the lands only conducts.
     """
     bs = ball_set(card)
     z = int(bs["n_balls"])
@@ -274,7 +393,9 @@ def bearing_internal(card: Mapping[str, Any], *, rpm: float, f_r_n: float,
     f_max = 5.0 * max(float(f_r_n), 0.0) / max(z, 1)
     f_ax = max(float(f_a_n), 0.0) / max(z, 1)
     omega = abs(float(rpm)) * 2.0 * math.pi / 60.0
-    omega_cage = 0.5 * omega * (1.0 - d_w / d_m)
+    outer_turns = rotating_ring == "outer"
+    omega_cage = 0.5 * omega * (1.0 + d_w / d_m if outer_turns else 1.0 - d_w / d_m)
+    h_men = 0.0 if level == "low" else None
     m_ball = 7800.0 * math.pi / 6.0 * d_w ** 3
     f_cf = m_ball * omega_cage ** 2 * 0.5 * d_m
     g_in = g_out = 0.0
@@ -282,9 +403,11 @@ def bearing_internal(card: Mapping[str, Any], *, rpm: float, f_r_n: float,
     r_ball_body = 1.0 / (k_s * d_w)
     per_ball: List[Dict[str, Any]] = []
     gw_i = _contact(kind="inner", d_w=d_w, d_m=d_m, f_n=0.0, k_s=k_s,
-                    k_air=air.k, conformity=CONFORMITY_INNER)["G_wedge_W_per_K"]
+                    k_air=air.k, conformity=CONFORMITY_INNER,
+                    h_men=h_men)["G_wedge_W_per_K"]
     gw_o = _contact(kind="outer", d_w=d_w, d_m=d_m, f_n=0.0, k_s=k_s,
-                    k_air=air.k, conformity=CONFORMITY_OUTER)["G_wedge_W_per_K"]
+                    k_air=air.k, conformity=CONFORMITY_OUTER,
+                    h_men=h_men)["G_wedge_W_per_K"]
     for j in range(z):
         psi = 2.0 * math.pi * j / z
         c = math.cos(psi)
@@ -312,10 +435,12 @@ def bearing_internal(card: Mapping[str, Any], *, rpm: float, f_r_n: float,
     g_ann = 0.0
     tc = None
     if r_land_o > r_land_i and B > 0.0:
-        tc = cm.taylor_couette_gap(rpm=float(rpm), r_rotor_m=r_land_i,
+        tc = cm.taylor_couette_gap(rpm=0.0 if outer_turns else float(rpm), r_rotor_m=r_land_i,
                                    r_bore_m=r_land_o, t_gap_c=float(t_c))
         k_eff = float(tc.get("k_eff") or air.k)
         g_ann = 2.0 * math.pi * k_eff * B / math.log(r_land_o / r_land_i)
+    if level == "high":
+        g_in, g_out, g_ann = (MEASURED_MOTOR_RATIO * x for x in (g_in, g_out, g_ann))
     g_total = 1.0 / (1.0 / g_in + 1.0 / g_out) + g_ann
     return {
         "card": card.get("name"),
@@ -338,7 +463,11 @@ def bearing_internal(card: Mapping[str, Any], *, rpm: float, f_r_n: float,
                   "conforming groove (f_i %.2f, f_o %.2f; h0 %.1f µm, oil "
                   "meniscus to %.0f µm); ball body 1/(k·D_w); land annulus "
                   "Taylor–Couette" % (CONFORMITY_INNER, CONFORMITY_OUTER,
-                                      WEDGE_H0_M * 1e6, WEDGE_MENISCUS_M * 1e6)),
+                                      WEDGE_H0_M * 1e6,
+                                      (0.0 if level == "low" else WEDGE_MENISCUS_M) * 1e6)
+                  + (" x %.1f (greased bearings as measured in motors, Kylander 1995)"
+                     % MEASURED_MOTOR_RATIO if level == "high" else "")),
+        **({"level": level, "rotating_ring": rotating_ring} if level else {}),
     }
 
 
@@ -347,7 +476,9 @@ def bearing_internal(card: Mapping[str, Any], *, rpm: float, f_r_n: float,
 # ---------------------------------------------------------------------------
 
 def series_conduction(segments: Sequence[Sequence[float]], k: float) -> float:
-    """``Σ L_i/(k·A_i)`` [K/W] over ``[(L_m, A_m2), ...]``."""
+    """``Σ L_i/(k·A_i)`` [K/W] over ``[(L_m, A_m2), ...]``; a third number in a
+    segment is that piece's own conductivity [W/m·K] (a steel hub web in an
+    aluminium hub)."""
     r = 0.0
     for seg in segments:
         L, A = float(seg[0]), float(seg[1])
@@ -355,7 +486,7 @@ def series_conduction(segments: Sequence[Sequence[float]], k: float) -> float:
             continue
         if A <= 0.0:
             raise ValueError("a conduction segment of %.3g m has no section" % L)
-        r += L / (max(float(k), 1e-9) * A)
+        r += L / (max(float(seg[2] if len(seg) > 2 and seg[2] else k), 1e-9) * A)
     return r
 
 
@@ -511,14 +642,39 @@ def rotor_hub(cad: Optional[Mapping[str, Any]], *, open_frame: bool,
 def end_geometry(*, end: str, card: Mapping[str, Any],
                  cad: Optional[Mapping[str, Any]], stack_m: float,
                  shaft_area_stack_m2: float, shaft_bore_d_m: float,
-                 stator_od_m: float, stator_bore_m: float) -> Dict[str, Any]:
+                 stator_od_m: float, stator_bore_m: float,
+                 level: Optional[str] = None, closed: bool = False,
+                 body_has_covers: bool = False) -> Dict[str, Any]:
     """Shaft segments, holder sections and areas for one end [SI].
 
     ``cad`` is the configuration's ``bearings.thermal_path.<end>`` block
     (millimetres), measured on the assembly; absent keys fall back to the
     stated defaults below and the payload says which ones did.
+
+    Keys an end may state besides (2026-12-26)::
+
+        rotating_ring       inner (default) | outer: which ring turns
+        inner_fit, outer_fit    loose | shrunk (default: the outer ring is
+                            shrunk into its seat, the inner one comes off)
+        inner_clearance_mm, outer_clearance_mm   diametral, for a loose ring
+        shaft_joints_mm2    contact areas of the screwed or pressed joints the
+                            heat crosses between the 2-D shaft and the ring
+
+    ``level`` (see ``LEVELS``) also repairs the AIR of a CLOSED machine: the
+    inside of an end cover stands in the machine's own hot air, not in the room,
+    so a default cover counts its outer face only; and where a lumped housing
+    body carries the covers already (``body_has_covers``), the holder has no
+    film of its own at all.  Without a level nothing of this applies.
     """
     cad = dict(cad or {})
+    turns = str(cad.get("rotating_ring") or "inner").strip().lower()
+    if turns not in ("inner", "outer"):
+        raise ValueError("bearings.thermal_path.%s.rotating_ring is %r; it is "
+                         "'inner' or 'outer'" % (end, turns))
+    if turns == "outer" and not (cad.get("holder") and cad.get("shaft_segments_mm")):
+        raise ValueError("bearings.thermal_path.%s: the outer ring turns, so the "
+                         "default end plate and journal do not describe this end; "
+                         "it needs shaft_segments_mm and holder" % end)
     d = float(card.get("d") or 0.0) * 1e-3
     D = float(card.get("D") or 0.0) * 1e-3
     B = float(card.get("B") or 0.0) * 1e-3
@@ -528,8 +684,8 @@ def end_geometry(*, end: str, card: Mapping[str, Any],
     # the shaft, from the stack's mean point to the bearing centre
     segs = [(stack_m / 6.0, shaft_area_stack_m2)]
     if cad.get("shaft_segments_mm"):
-        segs += [(float(L) * 1e-3, float(A) * 1e-6)
-                 for L, A in cad["shaft_segments_mm"]]
+        segs += [(float(q[0]) * 1e-3, float(q[1]) * 1e-6, *(float(k) for k in q[2:3]))
+                 for q in cad["shaft_segments_mm"]]
         src["shaft"] = "CAD: stack/6 in the stack + %d measured segment(s)" % (
             len(cad["shaft_segments_mm"]))
     else:
@@ -542,8 +698,8 @@ def end_geometry(*, end: str, card: Mapping[str, Any],
     od = stator_od_m
     if h:
         contact = float(h.get("contact_core_mm2") or 0.0) * 1e-6
-        arms = [(float(L) * 1e-3, float(A) * 1e-6)
-                for L, A in (h.get("arm_segments_mm") or [])]
+        arms = [(float(q[0]) * 1e-3, float(q[1]) * 1e-6, *(float(k) for k in q[2:3]))
+                for q in (h.get("arm_segments_mm") or [])]
         film_a = float(h.get("film_area_mm2") or 0.0) * 1e-6
         lc = float(h.get("char_len_mm") or od * 1e3) * 1e-3
         cool_a = max(float(h.get("coolant_area_mm2") or 0.0), 0.0) * 1e-6
@@ -569,6 +725,19 @@ def end_geometry(*, end: str, card: Mapping[str, Any],
                          "the stator OD, both faces wetted, pads on 10 % of the "
                          "yoke annulus")
     k_h = float(h.get("k_W_per_mK") or K_ALUMINIUM_6061)
+    if level and closed:
+        if body_has_covers:
+            film_a = 0.0
+            src["holder"] += ("; no film of its own: the housing body's skin "
+                              "counts the end covers already")
+        elif not h:
+            film_a *= 0.5
+            src["holder"] += ("; closed machine: the outer face only (the inner "
+                              "one stands in the machine's own air)")
+    joints = [float(a) * 1e-6 for a in (cad.get("shaft_joints_mm2") or [])]
+    if any(a <= 0.0 for a in joints):
+        raise ValueError("bearings.thermal_path.%s.shaft_joints_mm2: a joint "
+                         "needs an area" % end)
     return {
         "end": end,
         "shaft_segments_m": segs,
@@ -583,6 +752,12 @@ def end_geometry(*, end: str, card: Mapping[str, Any],
         # the holder's rim wetted by the coolant jacket [m²] (0: dry holder)
         "holder_coolant_area_m2": cool_a,
         "sources": src,
+        "level": level,
+        "rotating_ring": turns,
+        "shaft_joints_m2": joints,
+        "fits": {r: {"fit": str(cad.get(r + "_fit") or f).strip().lower(),
+                     "clearance_mm": cad.get(r + "_clearance_mm")}
+                 for r, f in (("inner", "loose"), ("outer", "shrunk"))},
     }
 
 
@@ -709,14 +884,29 @@ def network(*, ends: Sequence[Mapping[str, Any]], k_shaft: float, rpm: float,
         g = e["geom"]
         card = e["card"]
         p_w = max(float(e.get("p_w") or 0.0), 0.0)
+        lvl = g.get("level")
+        turns = str(g.get("rotating_ring") or "inner")
+        t_brg = float(e.get("t_c") or 80.0)
         brg = bearing_internal(card, rpm=rpm, f_r_n=float(e.get("f_r_n") or 0.0),
                                f_a_n=float(e.get("f_a_n") or 0.0),
-                               t_c=float(e.get("t_c") or 80.0))
-        r_shaft = series_conduction(g["shaft_segments_m"], k_shaft)
-        g_fit_i = fit_conductance(g["inner_fit_area_m2"])
-        g_fit_o = fit_conductance(g["outer_fit_area_m2"])
+                               t_c=t_brg, level=lvl, rotating_ring=turns)
+        r_joint = CONTACT_R_BY_LEVEL[lvl] if lvl else CONTACT_R_M2K_W
+        r_shaft = (series_conduction(g["shaft_segments_m"], k_shaft)
+                   + sum(r_joint / a for a in (g.get("shaft_joints_m2") or [])))
+        k_air = cm.air_properties(t_brg).k
+        fits = dict(g.get("fits") or {})
+        rs = {r: seat_resistance(
+                  level=lvl, k_air=k_air, d_mm=float(card.get(dim) or 0.0),
+                  fit=str((fits.get(r) or {}).get("fit") or f),
+                  clearance_mm=(fits.get(r) or {}).get("clearance_mm"))
+              for r, dim, f in (("inner", "d", "loose"), ("outer", "D", "shrunk"))}
+        g_fit_i = fit_conductance(g["inner_fit_area_m2"], rs["inner"][0])
+        g_fit_o = fit_conductance(g["outer_fit_area_m2"], rs["outer"][0])
         r_arms = series_conduction(g["holder_arm_segments_m"], g["holder_k"])
         g_pad = fit_conductance(g["holder_contact_m2"])
+        # the ring that TURNS sits on the rotor, the other one in the holder
+        g_fit_r, g_fit_s = ((g_fit_o, g_fit_i) if turns == "outer"
+                            else (g_fit_i, g_fit_o))
         r_hold_stator = r_arms + (1.0 / g_pad if g_pad > 0 else float("inf"))
         # the jacket on the holder's rim (2026-10-20)
         a_cool = float(g.get("holder_coolant_area_m2") or 0.0)
@@ -743,18 +933,19 @@ def network(*, ends: Sequence[Mapping[str, Any]], k_shaft: float, rpm: float,
             {"name": n_h, "G_W_per_K": float(film["G_W_per_K"]),
              "t_sink_c": t_ambient_c, "symmetry_mult": sym},
         ]
-        # shaft (2-D) → inner ring: stub conduction + the journal fit, in series
-        g_shaft_in = 1.0 / (r_shaft + 1.0 / g_fit_i)
+        n_rot, n_sta = (n_out, n_in) if turns == "outer" else (n_in, n_out)
+        # shaft (2-D) → turning ring: stub conduction + the seat, in series
+        g_shaft_in = 1.0 / (r_shaft + 1.0 / g_fit_r) if g_fit_r > 0.0 else 0.0
         sinks.append({"name": "bearing_%s_shaft" % nm, "tags": list(shaft_tags),
                       "G_W_per_K": g_shaft_in, "t_sink_c": t_ambient_c,
-                      "node": n_in, "symmetry_mult": sym})
+                      "node": n_rot, "symmetry_mult": sym})
         links += [
             {"name": "brg%s_inner_balls" % nm, "a": n_in, "b": n_ba,
              "G_W_per_K": brg["G_inner_balls_W_per_K"]},
             {"name": "brg%s_balls_outer" % nm, "a": n_ba, "b": n_out,
              "G_W_per_K": brg["G_balls_outer_W_per_K"]},
-            {"name": "brg%s_outer_holder" % nm, "a": n_out, "b": n_h,
-             "G_W_per_K": g_fit_o},
+            {"name": "brg%s_%s_holder" % (nm, "inner" if turns == "outer" else "outer"),
+             "a": n_sta, "b": n_h, "G_W_per_K": g_fit_s},
         ]
         if brg["G_annulus_W_per_K"] > 0.0:
             links.append({"name": "brg%s_annulus" % nm, "a": n_in, "b": n_out,
@@ -796,13 +987,19 @@ def network(*, ends: Sequence[Mapping[str, Any]], k_shaft: float, rpm: float,
                               "b": str(holder_to), "G_W_per_K": g_hs})
         res = [
             {"path": "shaft (2-D mean) → bearing seat", "R_K_per_W": r_shaft,
-             "source": "1-D conduction Σ L/(k·A), k_shaft %.1f W/m·K; %s"
-                       % (k_shaft, g["sources"]["shaft"]),
-             "segments_mm": [[round(L * 1e3, 3), round(A * 1e6, 3)]
-                             for L, A in g["shaft_segments_m"]]},
-            {"path": "journal → inner ring (fit)", "R_K_per_W": 1.0 / g_fit_i,
-             "source": "contact R'' %.2e m²K/W (Incropera Table 3.2) over "
-                       "π·d·B = %.1f mm²" % (CONTACT_R_M2K_W,
+             "source": "1-D conduction Σ L/(k·A), k_shaft %.1f W/m·K; %s%s"
+                       % (k_shaft, g["sources"]["shaft"],
+                          "; %d joint(s) at R'' %.2e m²K/W"
+                          % (len(g["shaft_joints_m2"]), r_joint)
+                          if g.get("shaft_joints_m2") else ""),
+             "segments_mm": [[round(q[0] * 1e3, 3), round(q[1] * 1e6, 3),
+                              *(round(k, 1) for k in q[2:3])]
+                             for q in g["shaft_segments_m"]]},
+            {"path": ("journal → inner ring (fit)" if turns == "inner"
+                      else "inner ring → standing seat (fit)"),
+             "R_K_per_W": 1.0 / g_fit_i if g_fit_i > 0.0 else None,
+             "source": "contact R'' %.2e m²K/W (%s) over "
+                       "π·d·B = %.1f mm²" % (*rs["inner"],
                                              g["inner_fit_area_m2"] * 1e6)},
             {"path": "inner ring → balls", "R_K_per_W":
              1.0 / brg["G_inner_balls_W_per_K"], "source": brg["model"]},
@@ -814,9 +1011,11 @@ def network(*, ends: Sequence[Mapping[str, Any]], k_shaft: float, rpm: float,
              "source": "Taylor–Couette annulus over the bearing width, "
                        "k_eff %s W/m·K" % (None if brg["annulus_k_eff"] is None
                                           else round(brg["annulus_k_eff"], 4))},
-            {"path": "outer ring → holder (fit)", "R_K_per_W": 1.0 / g_fit_o,
-             "source": "contact R'' %.2e m²K/W (Incropera Table 3.2) over "
-                       "π·D·B = %.1f mm²" % (CONTACT_R_M2K_W,
+            {"path": ("outer ring → holder (fit)" if turns == "inner"
+                      else "rotor hub → outer ring (fit)"),
+             "R_K_per_W": 1.0 / g_fit_o if g_fit_o > 0.0 else None,
+             "source": "contact R'' %.2e m²K/W (%s) over "
+                       "π·D·B = %.1f mm²" % (*rs["outer"],
                                              g["outer_fit_area_m2"] * 1e6)},
             {"path": "holder → air", "R_K_per_W":
              (1.0 / film["G_W_per_K"] if film["G_W_per_K"] > 0 else None),
@@ -848,7 +1047,8 @@ def network(*, ends: Sequence[Mapping[str, Any]], k_shaft: float, rpm: float,
         g_rr = (1.0 / (1.0 / brg["G_inner_balls_W_per_K"]
                        + 1.0 / brg["G_balls_outer_W_per_K"])
                 + brg["G_annulus_W_per_K"])
-        g_r = 1.0 / (1.0 / g_shaft_in + 1.0 / g_rr + 1.0 / g_fit_o)
+        g_r = (1.0 / (1.0 / g_shaft_in + 1.0 / g_rr + 1.0 / g_fit_s)
+               if g_shaft_in > 0.0 and g_fit_s > 0.0 else 0.0)
         # With a wetted rim the coolant joins the AIR side of the delta (both
         # are sinks outside the machine) and the rim adds its own stator ↔
         # coolant leg.  The two are not at one temperature when the jacket runs
@@ -869,11 +1069,15 @@ def network(*, ends: Sequence[Mapping[str, Any]], k_shaft: float, rpm: float,
                  # the stator and the air all at one temperature — so the
                  # delta + these three watts reproduce the solved network
                  # exactly (linear network, films frozen at this pass).
+                 # (its "inner" is the ring on the rotor, its "outer" the one
+                 # in the holder)
                  **source_split(p_w, g_shaft_in=g_shaft_in,
-                                g_inner_balls=brg["G_inner_balls_W_per_K"],
-                                g_balls_outer=brg["G_balls_outer_W_per_K"],
+                                g_inner_balls=brg["G_balls_outer_W_per_K" if turns == "outer"
+                                                  else "G_inner_balls_W_per_K"],
+                                g_balls_outer=brg["G_inner_balls_W_per_K" if turns == "outer"
+                                                  else "G_balls_outer_W_per_K"],
                                 g_annulus=brg["G_annulus_W_per_K"],
-                                g_fit_outer=g_fit_o, g_holder_stator=g_hs,
+                                g_fit_outer=g_fit_s, g_holder_stator=g_hs,
                                 g_holder_air=g_a)}
         if g_cool > 0.0:
             delta["coolant_sink_c"] = t_cool
@@ -885,10 +1089,13 @@ def network(*, ends: Sequence[Mapping[str, Any]], k_shaft: float, rpm: float,
                         "bearing": brg, "film": film,
                         "G_shaft_to_inner_W_per_K": g_shaft_in,
                         "G_holder_to_stator_W_per_K": g_hs,
+                        **({"level": lvl, "rotating_ring": turns,
+                            "G_rotor_holder_W_per_K": g_r} if lvl else {}),
                         "nodes": ([n_in, n_ba, n_out, n_h]
                                   + ([n_rim] if g_cool > 0.0 else [])),
                         "resistances": res})
-    return {"nodes": nodes, "links": links, "sinks": sinks, "ends": reports}
+    return {"nodes": nodes, "links": links, "sinks": sinks, "ends": reports,
+            "holder_to": holder_to}
 
 
 def summarize(solved: Mapping[str, Any], net: Mapping[str, Any],
@@ -948,7 +1155,16 @@ def summarize(solved: Mapping[str, Any], net: Mapping[str, Any],
                         if k != "contact_example"},
             "film": rep["film"],
             "delta": rep.get("delta") or {},
+            **({k: rep[k] for k in ("rotating_ring", "G_rotor_holder_W_per_K")}
+               if rep.get("level") else {}),
         })
+    if str(net.get("holder_to") or "stator") != "stator":
+        for e, rep in zip(out_ends, net.get("ends") or []):
+            if rep.get("level"):
+                e["delta"] = _delta_through_body(
+                    e["delta"], t_rotor_c=e["shaft_seat_mean_c"],
+                    t_body_c=(nodes.get(str(net["holder_to"])) or {}).get("t_c"),
+                    t_ambient_c=t_ambient_c)
     _dl = [e.get("delta") or {} for e in out_ends]
     _rims = [float(d["coolant_sink_c"]) for d in _dl
              if d.get("coolant_sink_c") is not None]
@@ -967,4 +1183,56 @@ def summarize(solved: Mapping[str, Any], net: Mapping[str, Any],
             "holders_to_coolant_W": round(sum(e["holder_to_coolant_W"]
                                               for e in out_ends), 4),
             "friction_W": round(sum(e["friction_W"] for e in out_ends), 4),
-            "t_ambient_c": float(t_ambient_c)}
+            "t_ambient_c": float(t_ambient_c),
+            **_level_block(net, out_ends)}
+
+
+def _delta_through_body(delta: Mapping[str, Any], *, t_rotor_c: Optional[float],
+                        t_body_c: Optional[float], t_ambient_c: float
+                        ) -> Dict[str, Any]:
+    """The delta of an end whose holder ends in a lumped HOUSING BODY, for a
+    transient network that has no node for that body.
+
+    Its "stator" leg is the body's.  Hung on the stator node it would carry
+    G·(T_rotor − T_stator) instead of G·(T_rotor − T_body), and a housing is
+    tens of kelvin colder than the stator.  So the leg becomes a conductance to
+    the room with the map's own watts, as the housing's film itself is carried
+    (``thermal_duty_cycle.network_from_steady``): right at the calibration point,
+    and the friction that goes to the body goes to the room."""
+    d = dict(delta)
+    g = float(d.get("G_rotor_stator_W_per_K") or 0.0)
+    dt = (0.0 if t_rotor_c is None else float(t_rotor_c)) - float(t_ambient_c)
+    if t_rotor_c is None or t_body_c is None or dt <= 1.0:
+        return d
+    d["G_rotor_body_W_per_K"] = g
+    d["G_rotor_air_W_per_K"] = (float(d.get("G_rotor_air_W_per_K") or 0.0)
+                                + g * max(float(t_rotor_c) - float(t_body_c), 0.0) / dt)
+    d["G_rotor_stator_W_per_K"] = 0.0
+    d["G_stator_air_W_per_K"] = 0.0
+    d["P_to_air_W"] = float(d.get("P_to_air_W") or 0.0) + float(d.get("P_to_stator_W") or 0.0)
+    d["P_to_stator_W"] = 0.0
+    return d
+
+
+def _level_block(net: Mapping[str, Any], ends: Sequence[Mapping[str, Any]]
+                 ) -> Dict[str, Any]:
+    """What a path that was ASKED for says of itself: the level, that it is
+    calculated, and one sentence with its watts.  Nothing on a stored machine.
+    Where the holders (or the friction) are hotter than the rotor the heat runs
+    the other way, the low level is not its safe side, and the sentence says so."""
+    lvl = next((r.get("level") for r in (net.get("ends") or []) if r.get("level")), None)
+    if not lvl:
+        return {}
+    w = [float(e["shaft_to_bearing_W"]) for e in ends]
+    p = sum(float(e["friction_W"]) for e in ends)
+    to = str(net.get("holder_to") or "stator")
+    into = sum(w) < 0.0
+    return {"level": lvl, "basis": LEVEL_BASIS, "path": (
+        "rotor → shaft → bearings → holders → %s and air: %.2f W %s the rotor "
+        "(%s), %.2f W of bearing friction join them; level %s; %s"
+        % ("housing" if to == "heat_path" else "stator core", abs(sum(w)),
+           "ENTER" if into else "leave",
+           ", ".join("%s %.2f W" % (e["end"], x) for e, x in zip(ends, w)),
+           p, LEVEL_WORDS[lvl].replace("the safe side: ", "") if into else LEVEL_WORDS[lvl],
+           LEVEL_BASIS + ("; heat enters the rotor here, so the low level is not the "
+                          "safe side for it: compare with the high one" if into else "")))}

@@ -1534,6 +1534,15 @@ def network_from_steady(thermal_result: Mapping[str, Any], *,
                 why = ("%.0f times weaker (%.4f W/K) than the closed form of the magnet root (%.3f W/K): the only watts that cross this interface in the map "
                        "are the magnet's own %.3f W, which cannot say how well the magnet is coupled to the iron it sits in"
                        % (float(_ph["G_W_per_K"]) / fit, fit, float(_ph["G_W_per_K"]), p_w))
+        if (key == "r_s" and not unresolved and not allow_merge
+                and _bn_delta and _bn.get("level")):
+            _ph = _physical("r_s")
+            _g = float(_ph["G_W_per_K"]) if _ph is not None else 0.0
+            if _g > 0.0 and not (_g / R_S_FIT_RATIO <= fit <= _g * R_S_FIT_RATIO):
+                unresolved = True
+                why = ("more than %.0f times off (%.4f W/K) the closed form of the "
+                       "gap (%.4f W/K): the two means are too close to each other "
+                       "to say how well the gap conducts" % (R_S_FIT_RATIO, fit, _g))
         if not unresolved:
             G[key] = fit
             links[key] = {
@@ -2178,6 +2187,14 @@ SINK_TOL_K = 0.05
 
 #: a fitted magnet-root conductance more than this many times below the closed form is refused (a bond line takes 2-3 off the closed form, not 20)
 M_R_FIT_FLOOR_RATIO = 20.0
+
+#: With a bearing path on a stated level (``bearings.thermal_path.level``) the
+#: rotor comes within a few kelvin of the stator, and the gap's watts over the
+#: difference of the two MEANS stop being a conductance: the gap is driven by the
+#: bore surface, which is a kelvin or two off the stator's mean.  One gap of one
+#: motor fitted 0.12, 0.08 and 0.60 W/K on three maps that agree on 0.16 between
+#: themselves.  A fit further than this factor from the closed form is refused.
+R_S_FIT_RATIO = 2.0
 
 #: a march that ran out of chunks counts as settled when its last chunk moved no node by more than this (K)
 SETTLED_TOL_K = 0.05

@@ -409,21 +409,30 @@ class TestTheDAxisCanBePinned:
             pass
 
         monkeypatch.setattr(F, "_Excitation", _Exc)
-        try:
-            # n_sectors=1 (full ring) on purpose: this case runs on whatever
-            # machine the config holds, and the default n_sectors=4 is legal
-            # only while gcd(slots, poles) is a multiple of 4.  The live config
-            # moved to 12s/10p (gcd 2) and the solver — rightly — raised before
-            # the excitation was ever built, so the test read `daxis_deg: None`
-            # off an empty dict and blamed the pin.  1 divides every machine.
-            F.fem_transient_sliding_band(daxis_deg=45.5, n_steps_per_period=4,
-                                         n_sectors=1)
-        except _Stop:
-            pass
-        except Exception as e:               # any other failure is a real one
-            if not isinstance(e, _Stop):
-                assert "daxis" not in str(e).lower(), e
-        assert seen.get("daxis_deg") == 45.5, seen.get("daxis_deg")
+        used = {}
+        for pin in (45.5, 225.5):
+            seen.clear()
+            try:
+                # n_sectors=1 (full ring) on purpose: this case runs on whatever
+                # machine the config holds, and the default n_sectors=4 is legal
+                # only while gcd(slots, poles) is a multiple of 4.  The live config
+                # moved to 12s/10p (gcd 2) and the solver — rightly — raised before
+                # the excitation was ever built, so the test read `daxis_deg: None`
+                # off an empty dict and blamed the pin.  1 divides every machine.
+                F.fem_transient_sliding_band(daxis_deg=pin, n_steps_per_period=4,
+                                             n_sectors=1)
+            except _Stop:
+                pass
+            except Exception as e:               # any other failure is a real one
+                if not isinstance(e, _Stop):
+                    assert "daxis" not in str(e).lower(), e
+            used[pin] = seen.get("daxis_deg")
+        # An angle near the axis of the machine is used as it is.  Where the slots got new numbers (24 and 48 of them) the other
+        # one stands near the axis of before: the same rotor position, one slot of electrical angle further.
+        same = [pin for pin in used if used[pin] == pin]
+        assert same, used
+        for pin in set(used) - set(same):
+            assert abs((used[pin] - pin) % 180.0) > 1.0 and abs(used[pin] - same[0]) < 45.0, used
         assert not called, "the calibration ran even though the angle was given"
 
     def test_a_pinned_angle_must_be_a_finite_number(self):

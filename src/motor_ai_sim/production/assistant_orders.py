@@ -18,10 +18,10 @@ YES = {"yes", "true", "1", "all", "everything"}
 #: ``parts`` value that names one part of the BOM exactly (a button of the card); a word of the person never starts like this
 BY_ID = "id:"
 #: answered by ``development.assistant_projects``
-PROJECT = ("project.fields", "project.motor", "project.document", "message.prepare")
+PROJECT = ("project.fields", "project.motor", "project.document", "specification.fill", "message.prepare")
 #: answered by ``assistant_mine``: they need no open project and no open production
 PERSONAL = ("list.state", "project.new", "company.card", "person.card", "ticket.state", "my.settings")
-PROJECT_FILES, PRODUCTION_FILES = ("project.document",), ("document.fill", "document.archive")
+PROJECT_PAGE, PRODUCTION_FILES = ("project.document", "specification.fill"), ("document.fill", "document.archive")
 
 
 class Refused(Exception):
@@ -96,7 +96,7 @@ def prompt(request: Any, place: Any, project: Any = None) -> str:
     try:
         user, production = _member(request, place)
         from motor_ai_sim import assistant_mine
-        from motor_ai_sim.development import assistant_projects
+        from motor_ai_sim.development import assistant_projects, assistant_spec
         from motor_ai_sim.production import assistant_boards, assistant_fields, assistant_open
         if production is not None:
             here = [production]
@@ -109,13 +109,13 @@ def prompt(request: Any, place: Any, project: Any = None) -> str:
         read, edit = order or may(access.can_read_orders), may(assistant_boards.may_edit)
         fill = [name for name, right in assistant_fields.RIGHTS.items() if may(right)]
         project_open, more = assistant_projects.open_here(user, project)
-        skip = PROJECT_FILES if production is not None else PRODUCTION_FILES if project_open else ()   # "the drawing" is a file of the open page
+        skip = PROJECT_PAGE if production is not None else PRODUCTION_FILES if project_open else ()   # "the drawing" is a file of the open page, "the speed" a value of it
         fill = [name for name in [*fill, *more] if name not in skip] + assistant_mine.open_to(user)
         places = assistant_open.open_to(user, here, project) if here or not (isinstance(place, dict) and place.get("die")) else []
         if not (order or read or edit or fill or places or production is not None):
             return ""
         return ops.prompt(production_open=production is not None, project_open=project_open, may_order=order, may_read_orders=read, may_edit=edit, may_fill=fill, categories=categories.CATEGORIES,
-                          places=places)
+                          places=places, questions=assistant_spec.words() if assistant_spec.NAME in fill else "")
     except Exception:                                                 # noqa: BLE001 - without rights there are no operations; the answer still goes out
         return ""
 

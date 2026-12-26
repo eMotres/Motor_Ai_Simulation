@@ -143,7 +143,17 @@
       "in_this_draft": "Already in this draft",
       "not_in_draft": "Not found in this draft",
       "not_in_checklist": "Not found in the checklist",
-      "no_document": "Not found among the current documents"
+      "no_document": "Not found among the current documents",
+      "spec_unknown": "Not known to the assistant",
+      "spec_page": "Filled in on the Specification tab only",
+      "spec_number": "Not clear as a number",
+      "spec_range": "One value is needed, not a range",
+      "spec_unit": "This unit does not fit here",
+      "spec_choice": "None of the possible answers",
+      "spec_price": "Prices do not belong into the specification",
+      "spec_no_unknown": "\"Not known yet\" fits the whole question only",
+      "spec_added": "Nothing can be added to this answer; say the whole value",
+      "spec_limit": "Outside the values this answer may have"
     },
     "message": {
       "messages": "Message for the project",
@@ -244,6 +254,7 @@
       "project": "Open the project",
       "production": "Open the production",
       "directory": "Open Companies & people",
+      "specification": "Open the specification",
       "tests": "Open the tests",
       "discussion": "Open the discussion"
     },
@@ -316,7 +327,7 @@
       "no_page": "This place is not known to the assistant. Say in other words what you want to open.",
       "page_closed": "This place is not open to your account.",
       "no_production": "There is no production where your account can do this.",
-      "unknown_operation": "The assistant cannot do this yet. It can prepare or change a draft order, open an existing order, note a shop order number, record a goods receipt, enter the prices of an order, of a part and of the assembly, record a purchase in a shop and its arrival, correct the stock, add a part to the BOM, fill in the schedule, the checklist, the fields of a part and its purchasing data, change the number of motors, sort documents and put them into the archive, fill in a project and its motors, make a new project, move a project or production to Active, Parked or Archived, change the state of a remark, record the measured values of a motor, fill in Companies & people, change the state of a request and your own settings, prepare the text of a message, open the place where you press something yourself, record and check the file set of a circuit board, and show what is not ordered, not received yet, missing for the assembly or without a drawing, supplier or price.",
+      "unknown_operation": "The assistant cannot do this yet. It can prepare or change a draft order, open an existing order, note a shop order number, record a goods receipt, enter the prices of an order, of a part and of the assembly, record a purchase in a shop and its arrival, correct the stock, add a part to the BOM, fill in the schedule, the checklist, the fields of a part and its purchasing data, change the number of motors, sort documents and put them into the archive, fill in a project, its motors and the specification of a motor, make a new project, move a project or production to Active, Parked or Archived, change the state of a remark, record the measured values of a motor, fill in Companies & people, change the state of a request and your own settings, prepare the text of a message, open the place where you press something yourself, record and check the file set of a circuit board, and show what is not ordered, not received yet, missing for the assembly or without a drawing, supplier or price.",
       "bad_number": "\"{value}\" does not fit as the {field}.",
       "all_ordered": "Everything in the BOM is already in an order.",
       "not_in_bom": "Not found in the BOM of this production: {words}",
@@ -404,6 +415,15 @@
       "revision_only_fixed": "A revision is named only with a remark that is fixed.",
       "no_revision": "This production has no revision {value}.",
       "no_unit": "In which unit is the {field} {value}? Write it with the unit.",
+      "spec_right": "Only the owner of the project and administrators change the specification. You can write a recommendation in Messages; ask me for its text.",
+      "spec_sheet": "This project has a sheet of its own instead of the motor specification. It is filled in on the Specification tab.",
+      "spec_too_much": "That is too much for one card. Say it in smaller parts.",
+      "spec_old_form": "This specification has the older form. Open its Specification tab first; it offers the change to the current one.",
+      "spec_broken": "An answer in this specification cannot be read. Correct it on the Specification tab first.",
+      "spec_nothing_fits": "None of these values can be entered:",
+      "point_several": "Several operating points match \"{value}\": {words}. Name one of them exactly.",
+      "point_power": "{value}: the power alone is not enough. Say the speed too, then the torque follows from both.",
+      "point_incomplete": "There is no operating point \"{value}\" yet. For a new one say also: {names}. Points in the specification: {words}",
       "no_measurement": "What was measured? Write the values with their units, for example the resistance 1-2 = 35.2 mΩ."
     },
     "error": {
@@ -531,6 +551,17 @@
       "made": "The goods receipt is recorded in order {number}.",
       "closed": "Closed. Nothing was recorded."
     },
+    "spec": {
+      "recalculation": "This change asks the engineers for a recalculation: {what}. Saving starts no calculation.",
+      "noRecalculation": "No recalculation is needed for this change.",
+      "submitted": "Version {version} is submitted and stays as it is. You submit the changed specification yourself, on its tab.",
+      "check": {
+        "order": "{of}, {field}: the lower value would stand above the higher one.",
+        "speed": "{field}: an operating point is faster than this.",
+        "cooling": "{of}, {field}: does not fit the load.",
+        "size": "{of}: an accepted size is larger than the maximum."
+      }
+    },
     "fields": {
       "title": {
         "timeline": "Change the schedule",
@@ -546,6 +577,7 @@
         "directory": "Companies & people",
         "tickets": "State of a request",
         "mine": "My settings",
+        "specification": "Change the specification",
         "tests": "Record a test",
         "discussion": "State of a remark"
       },

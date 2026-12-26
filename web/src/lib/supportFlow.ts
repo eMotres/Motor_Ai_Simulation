@@ -49,7 +49,9 @@ export type AssistantMade = { order_id: string; number: string } | { part_id: st
   /** of a card without a project or production: where its result stands, or the language the page takes over */
   | { tab: OwnTab; project_id?: string; die?: string; config?: string; item?: string; locale?: string };
 /** The tab a card of fields belongs to: of a production, or of a project ('' = the project itself); the stock is one for all productions. */
-export type OperationTab = 'timeline' | 'checklist' | 'bom' | 'documents' | 'motors' | 'orders' | 'stock' | 'discussion' | 'tests' | '';
+export type OperationTab = 'timeline' | 'checklist' | 'bom' | 'documents' | 'motors' | 'orders' | 'stock' | 'discussion' | 'tests' | 'specification' | '';
+/** What changed answers of a specification bring with them: the recalculation they ask for, the version that is submitted already, answers that contradict each other. */
+export interface OperationSpec { recalculation: { needed: boolean; text: TwoNames }; submitted: number | null; checks: Array<{ code: string; of: TwoNames; field: TwoNames }> }
 export type OwnTab = 'list' | 'new_project' | 'directory' | 'tickets' | 'mine';
 /** A position of a goods receipt: ordered, received before, coming in now. */
 export interface OperationCame { part_id: string; name: TwoNames; qty: number; came: number; now: number }
@@ -74,7 +76,7 @@ export type Operation = { name: string; die?: string; config?: string; project_i
       shop: OperationShopOrder; was: OperationShopOrder | null; expires_at: number }
   | { kind: 'receipt'; id: string; die: string; config: string; title: TwoNames; order: { id: string; number: string; status: string }; supplier: string; on: string; note: string;
       lines: OperationCame[]; /** positions of the order that still wait after this receipt */ open: number; left_out: OperationLeft[]; translated?: OperationTranslated; expires_at: number }
-  | { kind: 'fields'; id: string; title: TwoNames; tab: OperationTab | OwnTab; /** each value: what it is of, what stands there, what comes */ rows: OperationField[];
+  | { kind: 'fields'; id: string; title: TwoNames; tab: OperationTab | OwnTab; /** each value: what it is of, what stands there, what comes */ rows: OperationField[]; spec?: OperationSpec;
       left_out: OperationLeft[]; translated?: OperationTranslated; expires_at: number }
   /** the text of a message: the person puts it into the page and sends it there */
   | { kind: 'message'; title: TwoNames; tab: 'messages' | 'discussion'; text: string }

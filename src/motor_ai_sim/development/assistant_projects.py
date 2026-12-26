@@ -1,6 +1,6 @@
 """The assistant fills in fields of a project (owner 2026-12-25): name, customer, stage and staff notes; note, status and recommendation of a motor; folder, revision and
 archive of a document.  Rules as in ``production.assistant_fields``: the server finds what the person named, the card shows was -> now, the person's press writes it
-through the same function as the page.  What this person cannot see on the page (a trial motor, an internal or price-restricted file) is never named on a card.
+through the same function as the page.  The answers of the specification are in ``assistant_spec``, with a right of their own.  What this person cannot see on the page (a trial motor, an internal or price-restricted file) is never named on a card.
 
 :func:`message` only prepares the text of a message, for a project or for the discussion of a production: the page opens with the text in its field, the person sends."""
 from __future__ import annotations
@@ -13,7 +13,7 @@ from typing import Any, Callable, Optional
 from fastapi import HTTPException
 
 from motor_ai_sim import assistant_ops as ops, json_store
-from motor_ai_sim.development import PROJECT_STATUSES, access, documents, models, motors, store, status_change_allowed, thread_moved
+from motor_ai_sim.development import PROJECT_STATUSES, access, assistant_spec, documents, models, motors, store, status_change_allowed, thread_moved
 from motor_ai_sim.production import assistant_fields as AF, assistant_orders as AO, assistant_store
 from motor_ai_sim.production.assistant_orders import BY_ID, Choose, Refused
 from motor_ai_sim.production.assistant_store import CARDS_FILE
@@ -27,7 +27,7 @@ YES_NO = {True: ("yes", "是"), False: ("no", "否")}
 FIELDS = {"title": ("Name", "名称"), "customer_org": ("Customer organisation", "客户组织"), "status": ("Status", "状态"), "notes": ("Added to the notes", "添加到备注"),
           "note": ("Design-step note", "设计步骤备注"), "motor_status": ("Motor status", "电机状态"), "recommended": ("Recommended", "推荐"),
           "folder": ("Folder", "文件夹"), "revision": ("Revision", "版本"), "place": ("Place", "位置"), "replaced_by": ("Replaced by", "替换为")}
-TAB = {"project.fields": "", "project.motor": "motors", "project.document": "documents"}
+TAB = {"project.fields": "", "project.motor": "motors", "project.document": "documents", assistant_spec.NAME: "specification"}
 
 
 # ── who may, and which project ───────────────────────────────────────────────
@@ -245,7 +245,10 @@ def message(request: Any, user: dict, production: Optional[dict], project: Optio
 
 #: the operation -> its function and the inputs of which it needs one
 DOES = {"project.fields": (fields, {"title", "customer", "status", "note"}), "project.motor": (motor, {"note", "status", "recommended"}),
-        "project.document": (document, {"folder", "revision", "by", "archive"})}
+        "project.document": (document, {"folder", "revision", "by", "archive"}),
+        assistant_spec.NAME: (assistant_spec.fill, {"set", "points"})}
+#: the operations that need more than the edit right of the project
+RIGHTS: dict[str, Callable[[dict, dict], bool]] = {assistant_spec.NAME: assistant_spec.right}
 
 
 def _place(place: Any) -> Any:
@@ -257,7 +260,7 @@ def open_here(user: dict, place: Any) -> tuple[bool, list[str]]:
     project = _open(user, _place(place))
     mine = [project] if project is not None else [] if _place(place) else store.list_projects()
     mine = [p for p in mine if access.can_view(user, p)]
-    return project is not None, [*(DOES if any(_editor(user, p) for p in mine) else ()), *(["message.prepare"] if any(_writes(user, p) for p in mine) else [])]
+    return project is not None, [*(name for name in DOES if any(RIGHTS.get(name, _editor)(user, p) for p in mine)), *(["message.prepare"] if any(_writes(user, p) for p in mine) else [])]
 
 
 def answer(request: Any, place: Any, name: str, given: dict, sid: str, production: Optional[dict] = None) -> dict:
@@ -270,9 +273,11 @@ def answer(request: Any, place: Any, name: str, given: dict, sid: str, productio
         if project is None and _place(place):
             raise Refused("no_right")
         does, needs = DOES[name]
+        if name == assistant_spec.NAME and "project" not in given:
+            assistant_spec.refuse(user, project)
         if not needs & set(given):
             raise Refused("nothing_said")
-        project = _which(user, project, given)                          # from here on a choice stands at this project
+        project = _which(user, project, given, RIGHTS.get(name, _editor))   # from here on a choice stands at this project
         return does(user, project, {k: v for k, v in given.items() if k != "project"}, sid)
     except (Refused, Choose) as exc:
         return {**({"project_id": project["id"]} if project is not None else {}), **exc.card}
@@ -280,7 +285,7 @@ def answer(request: Any, place: Any, name: str, given: dict, sid: str, productio
 
 # ── the person's press ───────────────────────────────────────────────────────
 
-SAVES = {"project.fields": _save_fields, "project.motor": _save_motor, "project.document": _save_document}
+SAVES = {"project.fields": _save_fields, "project.motor": _save_motor, "project.document": _save_document, assistant_spec.NAME: assistant_spec.save}
 
 
 def get(project_id: str, card_id: str, user: dict) -> Optional[dict]:

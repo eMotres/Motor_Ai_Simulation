@@ -12,7 +12,7 @@ import { setLocale } from '../../i18n/persist';
 import { watchChunkImport } from '../../lib/chunkReload';
 import { keepPrepared } from '../../lib/preparedMessage';
 import { conversationId } from '../../lib/support';
-import { groupLeftOut, normalizeOperation, type AssistantMade, type OwnTab, type Operation, type OperationChange, type OperationInput, type OperationLeft, type OperationLine, type OperationOpen, type OperationOption, type OperationRow, type TwoNames } from '../../lib/supportFlow';
+import { groupLeftOut, normalizeOperation, type AssistantMade, type OwnTab, type Operation, type OperationChange, type OperationInput, type OperationLeft, type OperationLine, type OperationOpen, type OperationOption, type OperationRow, type OperationSpec, type TwoNames } from '../../lib/supportFlow';
 import { developmentApi, DevelopmentApiError } from '../../modules/development/api';
 import { productionApi, ProductionApiError } from '../../modules/production/api';
 import { boardQuestions } from '../../modules/production/boardSets';
@@ -135,8 +135,8 @@ export default function OperationCard({ first, lang, onTab }: { first: Operation
     if ('part_id' in m) return link(die, config, 'bom', m.part_id, t('operation.open.bom'));
     if ('order_id' in m) return link(die, config, 'orders', m.order_id, t('operation.open.order', { number: m.number }));
     if (isOwn(m)) return openOwn(m);
-    if (project_id) return projectLink(project_id, m.tab === 'motors' || m.tab === 'documents' ? m.tab : '');
-    if (m.tab === '' || m.tab === 'motors' || m.tab === 'stock') return null;
+    if (project_id) return projectLink(project_id, m.tab === 'motors' || m.tab === 'documents' || m.tab === 'specification' ? m.tab : '');
+    if (m.tab === '' || m.tab === 'motors' || m.tab === 'stock' || m.tab === 'specification') return null;
     const item = m.tab === 'bom' || name === 'order.prices' ? m.item : '';                      // the id of a shop order opens nothing
     return link(die, config, m.tab, item || undefined, t(m.tab === 'orders' ? 'operation.open.list' : `operation.open.${m.tab}`));
   };
@@ -219,11 +219,21 @@ export default function OperationCard({ first, lang, onTab }: { first: Operation
         ))}
         {showAll(d.rows.length)}
         {d.left_out.length > 0 && <Box sx={{ mt: 0.5 }}>{left(d.left_out)}</Box>}
+        {d.spec && effect(d.spec)}
         {translated(d)}
         {press(d, { save: t('operation.fields.save'), leave: t('operation.fields.dismiss'), made: t('operation.fields.made'), closed: t('operation.fields.closed') })}
       </>
     );
   };
+
+  /** what the changed answers of a specification bring with them; read before the press */
+  const effect = (s: OperationSpec) => (
+    <Box data-testid="operation-spec" sx={{ mt: 0.75, display: 'flex', flexDirection: 'column', gap: 0.4 }}>
+      {s.checks.map((c, i) => <Typography key={i} data-testid="operation-spec-check" sx={warn}>{t(`operation.spec.check.${c.code}`, { of: two(c.of), field: two(c.field) })}</Typography>)}
+      <Typography data-testid="operation-spec-recalculation" sx={text}>{s.recalculation.needed ? t('operation.spec.recalculation', { what: two(s.recalculation.text) }) : t('operation.spec.noRecalculation')}</Typography>
+      {s.submitted !== null && <Typography data-testid="operation-spec-submitted" sx={text}>{t('operation.spec.submitted', { version: s.submitted })}</Typography>}
+    </Box>
+  );
 
   /** a message is never sent from here: its text goes into the field of the page, where the person reads it again, chooses who sees it and sends it */
   const message = (d: Extract<Operation, { kind: 'message' }>) => (

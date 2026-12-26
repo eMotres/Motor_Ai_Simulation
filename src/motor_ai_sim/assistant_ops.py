@@ -143,18 +143,13 @@ OPERATIONS: tuple[Operation, ...] = (
               PATCH /api/me/name
               PUT /api/me/preferences
               PUT /api/digest/mine""")),
-    # ── planned: filled by the assistant, written after the person's press ──────────────────────────────────────────────────────────────────────────────
-    Operation("specification.fill", FILL, PLANNED, "the owner of the project and administrators", "the answers of a project's specification", routes=_lines("""
-              PUT /api/projects/{project_id}/spec
+    Operation("specification.fill", FILL, WORKS, "the owner of the project and administrators", "the answers of the specification of a motor project; submitting it stays with the person",
+              ("project", "set", "points"), _lines("PUT /api/projects/{project_id}/spec")),
+    # ── planned: filled by the assistant, written after the person's press ────────────────────────────────────────────────────────────
+    Operation("specification.sheet", FILL, PLANNED, "the owner of the project and administrators; test results: staff", "the sheet of a controller, propeller or other project", routes=_lines("""
               PUT /api/projects/{project_id}/type-spec
               PUT /api/projects/{project_id}/controller-spec
-              PUT /api/projects/{project_id}/controller-sim
-              POST /api/projects/{project_id}/spec/assistant
-              POST /api/projects/{project_id}/spec/migration/preview
-              POST /api/projects/{project_id}/spec/migration/apply
-              POST /api/projects/{project_id}/spec/proposals/{proposal_id}/apply
-              POST /api/projects/{project_id}/spec/proposals/{proposal_id}/dismiss
-              POST /api/projects/{project_id}/spec/proposals/{proposal_id}/undo""")),
+              PUT /api/projects/{project_id}/controller-sim""")),
     # ── the assistant opens the place, the person presses there ──────────────────────────────────────────────────────────────────
     Operation("page.open", SUBMIT_CONFIRM, WORKS, PAGE_RIGHT, "open the place where the person submits, confirms, publishes, uploads or deletes: the person presses there",
               inputs=("page", "project"), routes=assistant_pages.ROUTES),
@@ -167,6 +162,7 @@ COMPUTE = "calculations: started by our engineers on their pages, closed for cus
 MOTOR = "motor data of the catalog: changed on the motor's page"
 SERVER = "servers, workers and the technical exchange between systems"
 SELF = "the assistant's own calls"
+OLD_FORM = "an old specification is carried over to the present form by the person, who compares both on the page"
 IN_CHAT = "a button of the chat window itself: the person presses it there"
 NO_BUTTON = "no page has a button for it"
 PAGE_KEEPS = "kept by the page itself while the person works there: nothing to ask for"
@@ -177,12 +173,15 @@ CLOSED: tuple[tuple[str, str], ...] = tuple((r.replace("~", PRODUCTION, 1), why)
     (SELF, """/api/support/chat
               /api/assistant/*
               ~/assistant/*
-              /api/projects/{project_id}/assistant/*"""),
+              /api/projects/{project_id}/assistant/*
+              /api/projects/{project_id}/spec/assistant"""),
+    (OLD_FORM, "/api/projects/{project_id}/spec/migration/*"),
     (IN_CHAT, """/api/support/history
               /api/support/tickets
               ~/invoices/{doc_id}/assist
               /api/support/handoff/{token}/create
               /api/projects/{project_id}/spec/assistant/history
+              /api/projects/{project_id}/spec/proposals/*
               ~/invoices/{proposal_id}/undo"""),
     (PAGE_KEEPS, """/api/me/last_motor
               /api/panel_settings/{panel}
@@ -363,7 +362,7 @@ MAX_LIST = 2000
 
 
 def most(key: str) -> int:
-    return {"text": MAX_TEXT, "goods": MAX_LIST, "prices": MAX_LIST, "resistance": MAX_LIST, "inductance": MAX_LIST, "insulation": MAX_LIST, "dimensions": MAX_LIST}.get(key, MAX_VALUE)
+    return {"text": MAX_TEXT, "set": MAX_TEXT, "points": MAX_LIST, "goods": MAX_LIST, "prices": MAX_LIST, "resistance": MAX_LIST, "inductance": MAX_LIST, "insulation": MAX_LIST, "dimensions": MAX_LIST}.get(key, MAX_VALUE)
 
 
 def parse(reply: str) -> tuple[str, list[dict]]:
@@ -450,7 +449,8 @@ _FILL_WORDS = (
      "Use it when the person wants a NEW part, screw, plate or tool in the BOM (\"add a washer M4 to the BOM\"). A part that is there already is part.fill; pieces to buy are order_draft.create.\n"
      "Inputs, only what the person said: name (exactly as the person wrote it), category (one of these ids: {ids}), material, spec, coating, thickness (mm), qty (pieces per motor), kind (made, purchased or consumable; only when the person said it, else the application finds it or asks), "
      "list=tooling (only for a tool or fixture that is not a part of the motor).\n"
-     "Example: [[OPERATION: part.add, name=\"Washer M4\", material=\"A2\", qty=8]]"),
+     "The material keeps every word the person said about it: \"stainless steel A2\" is not \"A2\".\n"
+     "Example: [[OPERATION: part.add, name=\"Washer M4\", material=\"stainless steel A2\", qty=8]]"),
     ("part.price", "### part.price - the price of a part in the BOM\n"
      "Use it when the person tells what a PART costs (\"the shaft costs 12.50 euro\"). A price in a certain ORDER is order.prices.\n"
      "Inputs, only what the person said: part (as above), price (of ONE piece, a number with a decimal POINT), currency (CNY, EUR or USD, only when said).\n"
@@ -500,8 +500,7 @@ _FILL_WORDS = (
      "Example: [[OPERATION: document.archive, document=\"drawing A\", by=\"drawing B\"]]\n"
      "Uploading a file is done by the person on the Documents tab (page.open, page=documents)."),
     ("project.fields", "### project.fields - name, customer, stage and notes of a project\n"
-     "Use it when the person gives the name, the customer organisation or the stage of a PROJECT, or wants a line in its staff notes. The specification (power, speed, size, voltage ...) is not this operation: it is filled in on the "
-     "Specification tab, where you can help too.\n"
+     "Use it when the person gives the name, the customer organisation or the stage of a PROJECT, or wants a line in its staff notes. The specification (power, speed, size, voltage ...) is not this operation{specification}.\n"
      "Inputs, only what the person said: project (the project as named, left out when it is the open one), title (the NEW name), customer (the organisation, exactly as written), "
      "status (spec, design, simulation, quote, prototype, production, closed), note (a line about the PROJECT added to the staff notes; a message to people is message.prepare; what the person asks for and you have no operation for, such as the phone or the VAT number of a company, or parking, is never put here instead: say that their account cannot do it).\n"
      "Example: [[OPERATION: project.fields, status=simulation]]"),
@@ -522,7 +521,19 @@ _FILL_WORDS = (
      "Inputs: text (the finished message: friendly, short, only facts the person gave, in the language the person asks for, else in the language of their last message; at most 1500 characters; single quotes instead of double ones and no square "
      "brackets), project (only when the person names a project).\n"
      "Example: [[OPERATION: message.prepare, text=\"Hello, the drawings of the housing are ready. Please check them by Friday.\"]]\n"
+     "A change of the SPECIFICATION wanted by somebody who may not change it is such a message too: a recommendation with the value wanted and the reason the person gave, without a price, a date or a promise.\n"
      "An e-mail to somebody outside is not possible: say so."),
+    ("specification.fill", "### specification.fill - answers of the specification of a motor project\n"
+     "Use it when the person says what the motor of the project has to do or fit (power, torque, speed, voltage, battery, cooling, size, mass, environment, standards, quantity ...), wants an answer changed, emptied or marked as not known. "
+     "The application shows was -> now and what has to be calculated again; the person confirms. SUBMITTING the specification stays with the person (page.open, page=specification_submit). A question what a value should be is advice, without a marker.\n"
+     "Inputs, only what the person said, never your own proposal: project (as above), set (answers as id=value, separated by ; with the ids below), points (the operating points).\n"
+     "In set: a number with the unit the person used (1_6.maximum_rpm=6000 rpm); one number, never a range: the worst case; for a list of choices one of them; other texts short, in the person's own words; unknown when the person says that it is not known yet, always for the whole question, the number before the dot (3_2=unknown, 2_1=unknown); "
+     "the word empty to remove an answer (4_2.complete_mass_kg=empty); += instead of = adds to a text that is already there (5_1+=CE). No prices, budgets or dates and no numbers per year: they are entered on the page (page.open, page=project_specification).\n"
+     "In points: name: torque=, speed=, duration= (seconds or continuous), several points separated by ; - power= instead of torque= when the person gives the power; the usual names in English (Cruise, Peak, Take-off, Continuous); for a point that exists only what changes. "
+     "Never work out a torque, a voltage or a power yourself. Removing a point is done on the page.\n"
+     "Examples: [[OPERATION: specification.fill, set=\"2_1.series_cells=14; 2_1.chemistry=NMC; 4_1.outer_diameter_mm=120 mm; 4_6=unknown\"]]; "
+     "[[OPERATION: specification.fill, points=\"Cruise: torque=12 Nm, speed=3000 rpm, duration=continuous; Peak: torque=30 Nm, duration=30 s\"]]\n"
+     "The ids, with name, unit and choices:\n{questions}"),
     ("remark.state", "### remark.state - set the state of a remark in the discussion of a production\n"
      "Use it when the person says that a remark or a point of the discussion is fixed, answered or open again (\"remark 12 is fixed in revision B\"). An answer in words is message.prepare; "
      "rejecting a remark needs a reason and is done by the person: page.open, page=discussion.\n"
@@ -580,9 +591,15 @@ The places open to this person:
 """
 
 
+_ANSWERS_HERE = ("- The person HAS a project open now. You do not see it, the application does, so never answer that none is open and never ask which one. So a requirement said on its own (\"maximum speed 6000\", \"the battery is 14S\", \"air cooling, the air up to 45 degrees\", \"not larger than 120 mm\", \"it has to meet CE\", \"peak 90 Nm for 30 seconds\", \"change the peak torque to 95 Nm\", "
+                 "\"remove the answer about the mass\", \"the voltage is not known yet\") is an answer for ITS specification: write the marker specification.fill at once, start no new project and no proposal, and ask nothing first; when several answers fit (two masses), name them all. That no motor is open does not matter; Configure and Thermal are "
+                 "for trying values, name them only when the person wants to try or calculate something. A delivery date of the project is entered on the page (page.open, page=project_specification).")
+
+
 def prompt(*, production_open: bool, may_order: bool, may_read_orders: bool, may_edit: bool = False, project_open: bool = False, may_fill: Iterable[str] = (), categories: Iterable[dict] = (),
-           places: Iterable[str] = ()) -> str:
-    """The operations this signed-in person may ask for HERE (``may_fill``: the names of those that fill in fields, ``places``: the ids of ``assistant_pages`` to open).  Only fixed words of the application: no production, part, supplier or price is named."""
+           places: Iterable[str] = (), questions: str = "") -> str:
+    """The operations this signed-in person may ask for HERE (``may_fill``: the names of those that fill in fields, ``places``: the ids of ``assistant_pages`` to open,
+    ``questions``: the ids of the specification).  Only fixed words of the application: no production, part, supplier or price is named."""
     if production_open:
         where = "The person has a production open, so \"here\" and \"this motor\" mean that production; the application knows which one."
     else:
@@ -670,9 +687,14 @@ def prompt(*, production_open: bool, may_order: bool, may_read_orders: bool, may
                      "These four questions change nothing. \"Order what is not ordered yet\" is order_draft.create with all=yes, not a question.")
     if may_fill:
         lines.append(_FILL_RULE)
-    lines += [text.replace("{ids}", ids) for name, text in _FILL_WORDS if name in may_fill]
+    words = {"{ids}": ids, "{questions}": questions,
+             "{specification}": ": that is specification.fill" if "specification.fill" in may_fill else ". Its answers are changed on the Specification tab, by the owner of the project and administrators"}
+    lines += [re.sub("|".join(map(re.escape, words)), lambda m: words[m[0]], text) for name, text in _FILL_WORDS if name in may_fill]
     if "project.fields" in may_fill and "list.state" not in may_fill:
         lines.append("Parking or archiving a whole project is done by the MOTRES staff: say so and write no marker, not even for a note.")
+    if "company.card" not in may_fill:
+        lines.append("Companies and people of the Directory and the state of support tickets are changed by administrators only: when the person asks for that, answer that only an administrator can do it, "
+                     "give no other reason, and write no marker.")
     open_words = assistant_pages.words(places)
     if open_words:
         lines.append(_PAGE_WORDS + open_words)
@@ -689,4 +711,6 @@ def prompt(*, production_open: bool, may_order: bool, may_read_orders: bool, may
                  "- Any other change of data is not possible for you%s: explain where the person does it in the application. Passwords, access rights, legal texts, publishing a motor in the catalogue and "
                  "calculations are never started by you.\n"
                  "- Purchases that are not motor parts (office, tools, transport, invoices) are made in the company's ERP system, not here: say so. Parts of a motor bought in a shop, and the stock of them, are kept here." % (", also not with page.open" if open_words else " yet"))
+    if project_open and "specification.fill" in may_fill:
+        lines[-1] += "\n" + _ANSWERS_HERE
     return "\n\n".join(lines)

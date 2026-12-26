@@ -23,7 +23,7 @@
 #     (chore/image-without-intel-openmp): this image is published to
 #     third-party BYO nodes on ghcr.io, so it must never carry the Intel
 #     EULA'd intel-openmp / intel-cmplr-lib-ur packages even by accident.
-FROM python:3.11-slim
+FROM python:3.11-slim-trixie
 ARG VERSION=0
 ENV MOTRES_PLATFORM_VERSION=${VERSION} PYTHONUNBUFFERED=1
 

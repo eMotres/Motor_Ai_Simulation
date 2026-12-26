@@ -32,7 +32,8 @@
 #     anyway.  See the comment above the WITH_PARDISO block and
 #     THIRD_PARTY_NOTICES.md note 2.
 
-FROM python:3.11-slim AS base
+# trixie by name: the release script refreshes this image, and that must never change the Debian release under the solvers.
+FROM python:3.11-slim-trixie AS base
 
 # gmsh + OCP (cadquery) native runtime libs; libgomp for MKL/OpenMP;
 # fonts-dejavu-core for reportlab's existing symbol fallback, plus WQY Zen Hei

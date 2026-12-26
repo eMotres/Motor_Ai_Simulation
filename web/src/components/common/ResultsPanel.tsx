@@ -22,10 +22,18 @@ const ResultsPanel: React.FC<{ panel: StoredPanel }> = ({ panel }) => {
   const caption = panelCaption(panel.source);
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.75, minWidth: 0 }} data-testid="results-panel">
-      <Tooltip title={tx(`emTiles.${caption.tipKey}`)}>
-        <Chip size="small" label={tx(`emTiles.${caption.key}`, caption.vars)} data-testid="em-source-chip"
-          sx={{ alignSelf: 'flex-start', height: 20, fontSize: 11, color: 'var(--text-2)', bgcolor: 'var(--panel-2)' }} />
-      </Tooltip>
+      <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5 }}>
+        <Tooltip title={tx(`emTiles.${caption.tipKey}`)}>
+          <Chip size="small" label={tx(`emTiles.${caption.key}`, caption.vars)} data-testid="em-source-chip"
+            sx={{ height: 20, fontSize: 11, color: 'var(--text-2)', bgcolor: 'var(--panel-2)' }} />
+        </Tooltip>
+        {panel.source.older_coils && (
+          <Tooltip title={tx('emTiles.olderCoilsTip')}>
+            <Chip size="small" label={tx('emTiles.olderCoils')} data-testid="em-older-chip"
+              sx={{ height: 20, fontSize: 11, color: '#fbbf24', bgcolor: 'var(--panel-2)' }} />
+          </Tooltip>
+        )}
+      </Box>
       <EmResultTiles summary={summary} k3dBasis={k3dBasis} mech={panelMech(panel.summary)} cooling={panel.cooling ?? null} cogging={panelCogging(panel)} look="configure" emSource={panel.source?.em} />
     </Box>
   );

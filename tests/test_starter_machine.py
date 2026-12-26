@@ -129,3 +129,56 @@ def test_the_file_carries_every_derived_field_the_server_file_carries():
     assert stale_derived_fields(geo) == {}
     assert (geo["num_slots"], geo["num_poles"], geo["stator_outer_radius"]) == (24, 28, 40)
     assert geo["slot_width"] == pytest.approx(2.8)
+
+
+@pytest.mark.parametrize("opened", [True, False])
+def test_work_that_comes_in_while_the_file_is_written_stays(place, monkeypatch, opened):
+    """A motor opened, or a value saved, between the comparison and the replacement."""
+    ws = _hold(place)
+    cfg, real = Path(str(ws.config_file)), sm.document
+
+    def slow(server):
+        if opened:
+            (ws.root / ".family_context.json").write_text(json.dumps({"die": "Some die"}), encoding="utf-8")
+        else:
+            cfg.write_text("geometry: {motor_length: 9.0}\n", encoding="utf-8")
+        return real(server)
+    before = cfg.read_bytes()
+    monkeypatch.setattr(sm, "document", slow)
+    _again()
+    assert cfg.read_bytes() == (before if opened else b"geometry: {motor_length: 9.0}\n")
+    assert not list(ws.root.glob("*.tmp"))
+
+
+def test_a_new_file_never_replaces_one_that_came_in_meanwhile(place, monkeypatch):
+    real = sm.document
+
+    def slow(server):
+        (Path(str(W.workspaces_root())) / W.workspace_id(WHO) / "motor_config.yaml").write_text("mine: 1\n", encoding="utf-8")
+        return real(server)
+    monkeypatch.setattr(sm, "document", slow)
+    ws = W.workspace_for_identity(WHO)
+    assert _read(ws.config_file) == {"mine": 1} and not list(ws.root.glob("*.tmp"))
+
+
+def test_the_second_first_request_waits_for_the_machine(place, monkeypatch):
+    import threading
+    real, inside, go, seen = sm.document, threading.Event(), threading.Event(), []
+
+    def slow(server):
+        inside.set()
+        assert go.wait(20)
+        return real(server)
+    monkeypatch.setattr(sm, "document", slow)
+
+    def ask():
+        seen.append(Path(str(W.workspace_for_identity(WHO).config_file)).is_file())
+    one, two = threading.Thread(target=ask), threading.Thread(target=ask)
+    one.start()
+    assert inside.wait(20)
+    two.start()
+    two.join(0.3)
+    assert two.is_alive() and seen == []
+    go.set()
+    one.join(20), two.join(20)
+    assert seen == [True, True]

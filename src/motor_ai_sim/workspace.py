@@ -440,6 +440,8 @@ class Workspace:
     state: WorkspaceState = field(default_factory=WorkspaceState)
     #: True only for the fallback workspace — see :func:`process_workspace`.
     is_process: bool = False
+    #: True once :func:`ensure_layout` has run for this entry of the registry.
+    laid_out: bool = False
 
     def __post_init__(self) -> None:
         self.root = Path(self.root)
@@ -676,6 +678,8 @@ def workspace_id(email: str) -> str:
 #: MEMORY only (:meth:`WorkspaceState.evict`) — see there.
 _REG: "OrderedDict[tuple, Workspace]" = OrderedDict()
 _REG_LOCK = threading.Lock()
+#: One folder is prepared at a time.  Taken after ``_REG_LOCK`` is released, never inside it.
+_LAYOUT_LOCK = threading.Lock()
 
 
 def _reg_touch_locked(key: tuple) -> list:
@@ -770,15 +774,17 @@ def workspace_for_identity(email: Optional[str]) -> Workspace:
             _REG[key] = ws
             # Once per new workspace, never per request.
             log.info("workspace %s -> %s", wsid, ws.root)
-            _new = True
-        else:
-            _new = False
+        # The entry is in the registry before its folder is ready: a second first request must wait for the machine too.
+        _new = not ws.laid_out
         # Stage 3: LRU order + the registry cap.  Cheap (an OrderedDict move)
         # and done on EVERY resolution, so "recently used" means what it says.
         dead = _reg_touch_locked(key)
     _evict_dropped(dead)
     if _new:
-        ensure_layout(ws)
+        with _LAYOUT_LOCK:
+            if not ws.laid_out:
+                ensure_layout(ws)
+                ws.laid_out = True
     return ws
 
 
@@ -816,9 +822,19 @@ def ensure_layout(ws: Workspace) -> Workspace:
         tmp = cfg.with_name(cfg.name + ".seed-%d-%d.tmp" % (os.getpid(), threading.get_ident()))
         tmp.write_text(yaml.dump(starter_machine.document(server), allow_unicode=True, default_flow_style=False, sort_keys=False),
                        encoding="utf-8")
-        if not fresh:
-            shutil.copymode(str(cfg), str(tmp))
-        os.replace(str(tmp), str(cfg))
+        try:
+            if fresh:
+                try:
+                    os.link(str(tmp), str(cfg))         # never over a file that came in meanwhile
+                except FileExistsError:
+                    return ws
+            else:
+                shutil.copymode(str(cfg), str(tmp))
+                if _has_open_motor(ws) or cfg.read_bytes() != raw:
+                    return ws                           # opened or changed while the file was written
+                os.replace(str(tmp), str(cfg))
+        finally:
+            tmp.unlink(missing_ok=True)
         log.info("workspace %s %s the demonstration machine", ws.id, "seeded with" if fresh else "moved to")
     except Exception as exc:            # noqa: BLE001 — never fail a request here
         log.warning("workspace %s layout unavailable: %s", ws.id, exc)

@@ -15,7 +15,9 @@
  * and panels are gone; the "real FEM" chip in the header is now literal.
  */
 import React from 'react';
-import { Box, Typography, Chip } from '@mui/material';
+import { Box, Button } from '@mui/material';
+import { nsT } from '../../i18n/nsT';
+import { useTranslation } from 'react-i18next';
 import FemFieldChart       from './FemFieldChart';
 import FemAnimationViewer  from './FemAnimationViewer';
 import TransientCharts     from './TransientCharts';
@@ -31,6 +33,8 @@ import { applyS1AsOperatingPoint, s1AutoSetPlan, s1AutoSetNoticeText }
                             from './coupledApi';
 import type { TransientSummary } from './SummaryTable';
 import type { FemPayload } from './fem-types';
+
+const tx = nsT('simulation');
 
 interface Props {
   gamma_deg:      number;
@@ -166,6 +170,11 @@ const PhysicsDashboard: React.FC<Props> = ({ gamma_deg, I_phase_rms, connection 
   React.useEffect(() => {
     if (runPending && transientSummary) { setAppliedSummary(null); setRunPending(false); }
   }, [runPending, transientSummary]);
+  useTranslation('simulation');
+  const [historySlot, setHistorySlot] = React.useState<HTMLElement | null>(null);
+  const [lossSlot, setLossSlot] = React.useState<HTMLElement | null>(null);
+  const [rotor, setRotor] = React.useState(false);
+  const [rotorSeen, setRotorSeen] = React.useState(false);   // mounted once opened, so a finished animation survives closing it
   const shownSummary = appliedSummary ?? transientSummary;
   // ── MACHINE IDENTITY of the shown numbers ──────────────────────────────
   // The summary card is the LAST thing the user reads, and it kept presenting
@@ -236,14 +245,7 @@ const PhysicsDashboard: React.FC<Props> = ({ gamma_deg, I_phase_rms, connection 
     <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
 
       {/* ── Header ── */}
-      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, flexWrap: 'wrap' }}>
-        <Typography variant="h6" sx={{ color: 'var(--text-0)', fontWeight: 700 }}>
-          Physics Dashboard
-        </Typography>
-        {/* Now literally true: every panel below is a FEM solve.  It used to sit
-            above a /physics fetch whose analytic MMF / B_r / loss estimates were
-            all rendered into display:none Papers. */}
-        <Chip label="real FEM" size="small" sx={{ fontSize: 10, bgcolor: 'var(--ok-bg)', color: '#4ade80' }}/>
+      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, flexWrap: 'wrap', '&:empty': { display: 'none' } }}>
         {/* The motor's computed POINTS (its duties): load one, charts included,
             with nothing solved.  The run chips beside it then belong to the
             chosen point.  Renders nothing for a motor with a single point. */}
@@ -251,7 +253,6 @@ const PhysicsDashboard: React.FC<Props> = ({ gamma_deg, I_phase_rms, connection 
         {/* Which of this duty's SAVED runs is on screen (sine / PWM / BLDC).
             Renders nothing until the loaded duty has more than one. */}
         <StoredRunSelector />
-        <Box sx={{ flex: 1 }}/>
       </Box>
 
       {/* ── S1 auto-set notice (owner 2026-09-21, fourth round) — never silent:
@@ -278,36 +279,39 @@ const PhysicsDashboard: React.FC<Props> = ({ gamma_deg, I_phase_rms, connection 
           px: 1.25, py: 0.75, borderRadius: 1, bgcolor: 'rgba(239,68,68,0.10)',
           border: '1px solid #b91c1c', color: '#f87171', fontSize: 12,
           fontWeight: 700, alignSelf: 'flex-start' }}>
-          ⚠ STALE — DIFFERENT MACHINE · Run Simulation
+          ⚠ {tx((transientSummary as any)?._staleNote ? 'page.staleOlder' : 'page.staleMachine')}
         </Box>
       )}
-      <Box sx={summaryStale ? { opacity: 0.35, pointerEvents: 'none' } : undefined}>
-        <SummaryTable summary={shownSummary} fromSweep={!!appliedSummary}
+      {/* ── The page (owner 2026-12-26): result, then field beside torque and losses beside voltages; one column on a phone ── */}
+      <Box data-testid="sim-page-grid" sx={{ display: 'grid', gap: 1.5, gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)',
+        gridTemplateAreas: `"sum sum" "status status" "field torque" "loss volt" "anim anim" "more more"`,
+        '@media (max-width: 1100px)': { gridTemplateColumns: 'minmax(0, 1fr)', gridTemplateAreas: `"sum" "status" "field" "torque" "loss" "volt" "anim" "more"` } }}>
+        <SummaryTable summary={shownSummary} fromSweep={!!appliedSummary} page off={summaryStale} historyRef={setHistorySlot} lossRef={setLossSlot}
           liveOp={{ current: I_phase_rms, gamma: gamma_deg, connection, rpm }}/>
+        {/* the field: its own maps solve only when asked (Re-solve), a finished run's maps come from the server's store */}
+        <Box data-testid="sim-card-field" sx={{ gridArea: 'field', minWidth: 0, display: 'grid', '& > *': { minWidth: 0 } }}>
+          <FemFieldChart gamma_deg={gamma_deg} I_phase_rms={I_phase_rms} compact extraAction={
+            <Button size="small" aria-expanded={rotor} onClick={() => { setRotor(!rotor); setRotorSeen(true); }} sx={{ fontSize: 12, textTransform: 'none' }}>
+              {tx(rotor ? 'page.hideRotor' : 'page.turnRotor')}
+            </Button>} />
+        </Box>
+        {/* the turning rotor: its own solve, started by its own button only; hidden, it keeps the frames it has */}
+        {rotorSeen && (
+          <Box sx={{ gridArea: 'anim', minWidth: 0, display: rotor ? 'block' : 'none' }}>
+            <FemAnimationViewer gamma_deg={gamma_deg} I_phase_rms={I_phase_rms}
+              n_frames={Math.min(steps, 24)} runNonce={runNonce} fresh={fresh} onPayload={setFemPayload}/>
+          </Box>
+        )}
+        {/* T(t), P(t), V(t): one FEM solve per time step */}
+        <TransientCharts page historySlot={historySlot} lossSlot={lossSlot} gamma_deg={gamma_deg} I_phase_rms={I_phase_rms} fieldLosses={fieldLosses}
+          demag={demag} torqueFilter={torqueFilter} eddyCoupled={eddyCoupled}
+          drive={drive} vPeak={vPeak} vDelta={vDelta}
+          iBlock={iBlock} waveform={waveform}
+          battery={battery as never} busCouple={busCouple} chargeMax={chargeMax}
+          steps={steps} runNonce={runNonce} fresh={fresh} onBusyChange={onBusyChange}
+          appliedNote={appliedChartsNote(!!appliedSummary, appliedSource)}
+          onSummary={setTransientSummary}/>
       </Box>
-
-      {/* ── Field viewer / animation — one widget covers both the static
-            initial snapshot (frame[0] at rotor_angle = 0) AND the full
-            playback across one electrical period.  Slider lets you scrub
-            through the rotor positions; play button auto-advances. ── */}
-      <FemAnimationViewer gamma_deg={gamma_deg} I_phase_rms={I_phase_rms}
-        n_frames={Math.min(steps, 24)} runNonce={runNonce} fresh={fresh} onPayload={setFemPayload}/>
-
-      {/* ── Field inspector: Magnetostatic ↔ Eddy-current solve ──────────
-          Standalone FemFieldChart (fetches its own data, no payloadOverride)
-          with the Magneto/Eddy toggle — switch to "Eddy" to run the σ·∂A/∂t
-          solve and inspect A_z / |B| / J (real current density in the copper). */}
-      <FemFieldChart gamma_deg={gamma_deg} I_phase_rms={I_phase_rms}/>
-
-      {/* ── Transient: T(t), P(t), V(t) — one FEM solve per time step ── */}
-      <TransientCharts gamma_deg={gamma_deg} I_phase_rms={I_phase_rms} fieldLosses={fieldLosses}
-        demag={demag} torqueFilter={torqueFilter} eddyCoupled={eddyCoupled}
-        drive={drive} vPeak={vPeak} vDelta={vDelta}
-        iBlock={iBlock} waveform={waveform}
-        battery={battery as never} busCouple={busCouple} chargeMax={chargeMax}
-        steps={steps} runNonce={runNonce} fresh={fresh} onBusyChange={onBusyChange}
-        appliedNote={appliedChartsNote(!!appliedSummary, appliedSource)}
-        onSummary={setTransientSummary}/>
     </Box>
   );
 };

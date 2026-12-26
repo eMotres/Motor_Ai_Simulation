@@ -33,9 +33,13 @@ import { useTranslation } from 'react-i18next';
 import { nsT } from '../../i18n/nsT';
 import SolveGate from '../common/SolveGate';
 import { SIM_BLOCK_SX } from './simLayout';
+import { LossBars, ResultGroups } from './ResultGroups';
+import { stepsGapText } from './PresetSwitch';
+import { rippleNotFinal, runPreset, runTime } from '../../lib/simPage';
 
 // UI strings: locales/<lng>/results.json (docs/I18N.md).
 const tx = nsT('results');
+const txs = nsT('simulation');
 
 /** Bench-probe result riding in the summary (backend measures it once per
  *  machine during the run) — small-signal Ld/Lq at the I≈0 iron state, the
@@ -405,6 +409,8 @@ export interface TransientSummary {
   // The backend's independent verdict on a RESTORED run (its own fingerprint of
   // the machine it solved vs the machine loaded now).  Either witness is enough.
   _geoStaleBackend?:     boolean;
+  /** the server's reason when the machine is the same but the result is an older kind */
+  _staleNote?:           string;
   /** rms TERMINAL phase current the run SOLVED — present only where the
    *  current was the answer (imposed voltage / PWM / imposed waveform), absent
    *  on a current-drive run where the request already states it. */
@@ -482,6 +488,13 @@ interface Props {
    *  (live geometry, materials, operating point), nothing is fetched, written or offered: no Compare, Recompute or
    *  Refine ripple. */
   readOnly?: boolean;
+  /** the Electromagnetic page: result head, eight figures and groups in the grid area `sum`, the loss bars in `loss` */
+  page?: boolean;
+  /** the head hands out the place of the history buttons (they belong to the charts' state) */
+  historyRef?: (el: HTMLElement | null) => void;
+  lossRef?: (el: HTMLElement | null) => void;
+  /** on the page: the figures belong to another machine; they are dimmed, History stays usable */
+  off?: boolean;
 }
 
 /** Short label of a run's torque method (its own stored label). */
@@ -548,8 +561,8 @@ const Cell: React.FC<{
   return tooltip ? <Tooltip title={tooltip} placement="top">{cell}</Tooltip> : cell;
 };
 
-const SummaryTable: React.FC<Props> = ({ summary, loading, fromSweep, liveOp, readOnly = false }) => {
-  useTranslation('results'); // re-render on language change; lazy-loads the namespace
+const SummaryTable: React.FC<Props> = ({ summary, loading, fromSweep, liveOp, readOnly = false, page = false, historyRef, lossRef, off = false }) => {
+  const { i18n } = useTranslation(['results', 'simulation']); // re-render on language change; lazy-loads the namespace
   // Hook FIRST — the empty-state early-return below must not sit between the
   // component entry and a hook call.
   const geometry = useMotorStore(s => s.geometry);
@@ -662,6 +675,15 @@ const SummaryTable: React.FC<Props> = ({ summary, loading, fromSweep, liveOp, re
     try { localStorage.setItem('sim.apply3d', v ? '1' : '0'); } catch { /* quota */ }
   };
 
+  if (!summary && page) {
+    return (
+      <Box data-testid="sim-result" sx={{ gridArea: 'sum', display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+        <Typography component="h2" sx={{ fontSize: 16, fontWeight: 700, color: 'var(--text-0)' }}>{txs('page.result')}</Typography>
+        <Box ref={historyRef} sx={{ ml: 'auto', display: 'flex' }} />
+        <AddToCompareButton />
+      </Box>
+    );
+  }
   if (!summary) {
     // Keep the header (and the disabled "+ Compare") in place even with nothing to
     // show: the button vanishing entirely before the first run made it impossible
@@ -680,7 +702,7 @@ const SummaryTable: React.FC<Props> = ({ summary, loading, fromSweep, liveOp, re
         <Typography sx={{ fontSize: 11, color: 'var(--text-3)' }}>
           {readOnly ? 'No summary is stored for this run.' : loading
             ? 'Computing transient FEM — summary will appear when the run completes…'
-            : 'No transient data yet — press “Run Simulation” in the left panel.'}
+            : 'No transient data yet — press Run in the left panel.'}
         </Typography>
       </Paper>
     );
@@ -916,6 +938,498 @@ const SummaryTable: React.FC<Props> = ({ summary, loading, fromSweep, liveOp, re
   })();
   const matStale = matDiffs.length > 0;
   const stale = opStale || geoStale || matStale;
+  const threeD = (<>
+    {/* 3D-corrections toggle (user's design): ON → flux-proportional tiles
+        rescaled by this machine's Stage-A k_flux; OFF → pure 2D; without a
+        passport the switch is disabled and says so honestly.  DISPLAY-level
+        only — Compare snapshots and saved duties stay pure 2D. */}
+    <Tooltip title={k3d != null
+      ? ((summary.end3d?.inherited
+            ? `⚠ ${summary.end3d.inherited_note ?? 'inherited from an earlier geometry of this machine — recompute Stage A'}. `
+            : '')
+         + (apply3d
+          ? `3D end-effect ×${k3d.toFixed(3)} APPLIED to torque, power, voltages, KV, ψ_PM, Km, efficiency and the charging card (P_charge = k·P_mech − losses, bus re-rooted on the pack; losses kept 2D — conservative). Compare/saves stay pure 2D. Click to show raw 2D.`
+          : `Apply this machine's 3D end-effect (×${k3d.toFixed(3)}) to the flux-proportional tiles. Click to enable.`))
+      : '3D correction: not measured for this machine — run Stage A first; toggling changes nothing.'}>
+      <span>
+        {/* INHERITED (user 2026-09-03): a geometry edit no longer drops the
+            coefficient — the last one measured on this machine stays,
+            amber, until Stage A is re-run. */}
+        <Button size="small" variant={apply3d && k3d != null ? 'contained' : 'outlined'}
+          disabled={k3d == null}
+          color={summary.end3d?.inherited ? 'warning' : 'primary'}
+          onClick={() => setApply3d(!apply3d)}
+          sx={{ fontSize: 10, py: 0, px: 1, minWidth: 0, textTransform: 'none' }}>
+          {k3d != null ? `3D ×${k3d.toFixed(3)}${summary.end3d?.inherited ? ' ⚠ recompute' : ''}` : '3D: n/a'}
+        </Button>
+      </span>
+    </Tooltip>
+    {(() => {
+      // which factor it is: the flux linked by the coils, or the gap field standing in for it
+      const v = k3d != null ? end3dFactorView(summary.end3d) : null;
+      return v ? (
+        <Tooltip title={tx(v.tipKey)}>
+          <Typography component="span" sx={{ fontSize: 11, color: v.color, cursor: 'help' }}>
+            {tx(v.labelKey)}
+          </Typography>
+        </Tooltip>
+      ) : null;
+    })()}
+    {(() => {
+      // ONE short label + its tooltip: the 2-D check status of the 3-D factor (no caption line)
+      const st = k3d != null ? end3dStatusOf(summary.end3d) : null;
+      if (!st) return null;
+      const v = end3dStatusView(st);
+      return (
+        <Tooltip title={tx(v.tipKey)}>
+          <Typography component="span" sx={{ fontSize: 11, color: v.color, cursor: 'help' }}>
+            {tx(v.labelKey)}
+          </Typography>
+        </Tooltip>
+      );
+    })()}
+  </>);
+  const rToggle = (<>
+    {/* R at 25 °C — bench-check view (user: "so it can be checked").
+        Rescales ONLY the two R cells by the copper ρ(T) ratio; losses and
+        η stay at the solve temperature — a cold loss set needs a cold
+        re-solve, not display math. */}
+    <Tooltip title={solveT == null
+      ? 'This run predates the coil-temperature stamp — re-run to enable.'
+      : (r25
+          ? `Showing R at 25 °C for checking against an ohmmeter (solved at ${fmt(solveT, 0)} °C). Losses and η stay at ${fmt(solveT, 0)} °C — for a true cold loss set, set coil temperature to 25 and re-run. Click to show solve-temperature R.`
+          : `Show R phase / R line-line converted to 25 °C (copper 0.393 %/°C) to check against a bench ohmmeter. Losses stay at ${fmt(solveT, 0)} °C. Click to enable.`)}>
+      <span>
+        <Button size="small" variant={r25 && solveT != null ? 'contained' : 'outlined'}
+          disabled={solveT == null}
+          onClick={() => setR25(!r25)}
+          sx={{ fontSize: 10, py: 0, px: 1, minWidth: 0, textTransform: 'none' }}>
+          {r25 && solveT != null ? 'R @ 25 °C' : `R @ ${solveT != null ? fmt(solveT, 0) : '—'} °C`}
+        </Button>
+      </span>
+    </Tooltip>
+  </>);
+  const kvNote = (<>
+    {s.KV_noload_rpm_per_V_line == null && (
+      <Tooltip title="This run predates the no-load KV stamp: KV is formed from the waveform peak of its terminal voltage. Re-run for the fundamental.">
+        <Typography sx={{ fontSize: 10, color: 'var(--text-3)', cursor: 'help' }}>KV: from waveform peak</Typography>
+      </Tooltip>
+    )}
+  </>);
+  const method = (<>
+    {/* Torque method of THIS run (its own label — an older run keeps its
+        hybrid label) and the ripple self-check badge. */}
+    {s.torque_method && (
+      <Tooltip title={torqueMethodTooltip(s.torque_method)}>
+        <Typography sx={{ fontSize: 10, color: 'var(--text-3)', cursor: 'help' }}>
+          {torqueMethodShort(s.torque_method)}
+        </Typography>
+      </Tooltip>
+    )}
+  </>);
+  const meshNotes = (<>
+    {s.mesh_settings_note && (
+      <Tooltip title={`${s.mesh_settings_note}. Save the Mesh tab for this machine to set it.`}>
+        <Typography sx={{ fontSize: 10, color: '#fbbf24', cursor: 'help' }}>
+          Mesh: fallback
+        </Typography>
+      </Tooltip>
+    )}
+    {s.gap_refinement?.applied && (
+      <Tooltip title={s.gap_layers_note ?? 'Re-solved with more air-gap layers per side.'}>
+        <Typography sx={{ fontSize: 10, color: 'var(--text-3)', cursor: 'help' }}>
+          {`Gap ${s.gap_refinement.first?.gap_layers_per_side ?? '?'}→${s.gap_refinement.gap_layers_per_side ?? '?'}/side`}
+        </Typography>
+      </Tooltip>
+    )}
+  </>);
+  const rippleMarks = (<>
+    {/* RIPPLE ACCURACY (owner 2026-10-29, option 1): the configured gap
+        layers run; a ripple whose ring check failed is marked and refined
+        only on request — the same point at >= 3 layers/side, nothing about
+        the machine's mesh or the duty changes. */}
+    {!readOnly && canRefineRipple(s) && (
+      <>
+        <Tooltip title={tx('rippleNotAccurateTip', {
+          err: s.ripple_self_check_rel != null ? fmt(s.ripple_self_check_rel * 100, 0) : '>5',
+          layers: s.gap_layers_effective != null ? fmt(s.gap_layers_effective, 0) : '?' })
+          + (refine.error ? ` — ${refine.error}` : '')}>
+          <Chip size="small" color={refine.error ? 'error' : 'warning'} variant="outlined"
+            label={tx('rippleNotAccurate')} sx={{ fontSize: 10, height: 18 }}/>
+        </Tooltip>
+        <SolveGate>
+          <Button size="small" variant="outlined" color="warning"
+            disabled={refine.busy || stale}
+            onClick={() => { try { window.dispatchEvent(new CustomEvent('sim-refine-ripple')); } catch { /* SSR */ } }}
+            sx={{ fontSize: 10, py: 0, px: 1, minWidth: 0, lineHeight: 1.6, textTransform: 'none' }}>
+            {refine.busy ? tx('refiningRipple') : tx('refineRipple')}
+          </Button>
+        </SolveGate>
+      </>
+    )}
+    {quotedRipple(s).refined && (
+      <Tooltip title={tx('rippleRefinedTip', {
+        base: fmt(quotedRipple(s).baseValue ?? NaN, 1),
+        baseLayers: fmt(quotedRipple(s).baseLayers ?? NaN, 0),
+        layers: fmt(quotedRipple(s).layers ?? NaN, 0) })}>
+        <Typography sx={{ fontSize: 10, color: 'var(--text-3)', cursor: 'help' }}>
+          {tx('rippleRefined', { layers: fmt(quotedRipple(s).layers ?? NaN, 0) })}
+        </Typography>
+      </Tooltip>
+    )}
+  </>);
+  const compareBtn = (<>
+    {/* Snapshot THIS design as a comparison point (Compare tab). Sits next to
+        the numbers it captures, so it is obvious what gets saved. */}
+    {!readOnly && <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, ml: 'auto' }}>
+      <AddToCompareButton />
+    </Box>}
+  </>);
+  const warnings = (<>
+    {/* Operating-point text removed (user: "remove it — it's clear without it",
+        the panel inputs above already say it).  The line SURVIVES as the
+        carrier of the warnings: stale ⚠, non-converged, snapped steps,
+        generator chip — those must never disappear with it. */}
+    <Typography sx={{ fontSize: 10, color: stale ? '#f59e0b' : 'var(--text-4)' }}>
+      {s.op_mode === 'generator' && (
+        <span style={{ color: '#fbbf24', fontWeight: 700 }}> · GENERATOR</span>
+      )}
+      {/* Computed on ANOTHER BUILD (owner 2026-10-29): a duty always opens
+          on the configuration's current build, so its older saved numbers
+          say so here — one short chip, what moved in the tooltip, and the
+          one click that refreshes them (`sim-rerun`, SimulationPanel). */}
+      {geoStale && (
+        <>
+          <Tooltip title={tx('staleBuildTip', { keys: staleBuildKeysText(
+            geoSigDiffRows(s._geoSig, geometry as Record<string, unknown>)) || '…' })}
+            placement="top">
+            <span style={{ marginLeft: 6, cursor: 'help' }}>{tx('staleBuild')}</span>
+          </Tooltip>
+          <SolveGate>
+            <Button size="small" variant="outlined" color="warning"
+              onClick={() => { try { window.dispatchEvent(new CustomEvent('sim-rerun')); } catch { /* SSR */ } }}
+              sx={{ ml: 0.75, fontSize: 10, py: 0, px: 1, minWidth: 0, lineHeight: 1.6,
+                    textTransform: 'none' }}>
+              {tx('recompute')}
+            </Button>
+          </SolveGate>
+        </>
+      )}
+      {(matStale || (opStale && !geoStale)) && (
+        <Tooltip title={(matStale
+            ? `Solved with OTHER MATERIALS than now assigned (${matDiffs.join('; ')}). `
+            : `Computed at I = ${s.I_phase_rms_A} A, γ = ${s.gamma_deg}°, ${fmt(Number(s.rpm), 0)} rpm — the panel is now set to `
+              + `${Number.isFinite(liveI as number) ? `I = ${fmt(liveI as number, 2)} A` : ''}`
+              + `${dG > 0.05 && Number.isFinite(liveG as number) ? `, γ = ${fmt(liveG as number, 0)}°` : ''}`
+              + `${dN > 0.5 && Number.isFinite(liveN as number) ? `, ${fmt(liveN as number, 0)} rpm` : ''}. `)
+          + 'Press Run to compute at the current point.'} placement="top">
+          <span style={{ marginLeft: 6, cursor: 'help' }}>
+            ⚠{matStale ? ' materials changed' : ''}
+          </span>
+        </Tooltip>
+      )}
+      {s.nonlinear_converged === false && (
+        <Tooltip title={
+          'Nonlinear solve did NOT converge on '
+          + `${s.nonlinear_unconverged_frames?.length
+                ? `frame(s) ${s.nonlinear_unconverged_frames.join(', ')}`
+                : 'at least one frame'}`
+          + ` — worst residual ${(s.nonlinear_resid_max ?? 0).toExponential(2)}`
+          + ` against tol ${(s.nonlinear_tol ?? 0).toExponential(0)}. `
+          + 'Every number on this card is an average that includes that frame, '
+          + 'so treat it as indicative, not as a result. Torque ripple and the '
+          + 'dB/dt losses (core, AC copper) are the most affected.'} placement="top">
+          <span style={{ marginLeft: 6, color: '#f87171', cursor: 'help',
+            fontWeight: 700 }}>⚠ not converged</span>
+        </Tooltip>
+      )}
+      {s.steps_snapped && (
+        <Tooltip title={
+          `Requested ${s.n_steps_per_period_requested} steps per electrical period; `
+          + `the rotor has to land on whole slip-ring nodes `
+          + `(${s.slip_nodes_per_period ?? '?'} per period), so the solver snapped to the `
+          + `nearest divisor and ran ${s.n_steps_per_period}. Every number on this card is `
+          + 'at the SNAPPED resolution. Pick a divisor of the slip-node count to get '
+          + 'exactly what you asked for.'} placement="top">
+          <span style={{ marginLeft: 6, color: '#fbbf24', cursor: 'help' }}>
+            ⚠ steps {s.n_steps_per_period_requested} → {s.n_steps_per_period}
+          </span>
+        </Tooltip>
+      )}
+      {fromSweep && (
+        <Tooltip title="These are the applied design's OWN FEM numbers, computed when the point was evaluated — nothing was re-solved here. Press Run for waveforms, field maps, or an independent check." placement="top">
+          <span style={{ marginLeft: 6, color: '#fbbf24', cursor: 'help' }}>← applied point</span>
+        </Tooltip>
+      )}
+      {/* "vs applied point" delta chip removed (user request 2026-08-20):
+          too small to read in the header line and its η delta was
+          routinely nonsense when the applied point carried no results. */}
+    </Typography>
+  </>);
+  const coupledRows = (<>
+    {/* WHICH CURRENT THE TILES BELOW ARE AT (owner 2026-09-21, third round:
+        screenshot showing the tiles at the S1 machine while the Operating
+        point panel still read the setpoint — *«the currents don't match again»*).
+        Only once a real S1 verification pass has REPLACED this record
+        (`record_is_s1`): every other run's tiles are simply the setpoint's,
+        which is what "no line here" already means on every card today. */}
+    {s.coupling && s1ResultsAtLine(s.coupling) && (
+      <Typography sx={{ fontSize: 11, color: '#4ade80', opacity: stale ? 0.55 : 1 }}>
+        {s1ResultsAtLine(s.coupling)}
+      </Typography>
+    )}
+    {/* ── SEVEN FIXED ROWS (user 2026-09-04: "order the output by rows"):
+          1 torque · power · mass · efficiency · ripple  (+ the two densities)
+          2 total loss · core · stranded · solid · sleeve · stator/rotor heat
+          3 voltages + J coil (unchanged)
+          4 phase section · wire coating · lead cable · R phase · R line-line
+          5 Ld · Lq · ψ_PM · Lq/Ld
+          6 KV · Kt · Km · Km/mass · rotor inertia
+          7 demag koef · saturation koef · 3D coef · total koef
+        Every row is its own grid: the cells of a row share its width and
+        NEVER wrap into the row below, so a row stays a row whatever the
+        window width and whichever optional cells this run carries. */}
+    {/* ── THE COUPLED RUN, FIRST ────────────────────────────────────
+        Directly under the card's heading (user 2026-09-09: "move it
+        right after Physics Dashboard").  It is the sentence that
+        says at WHICH temperatures everything below was computed, so
+        it is read before the numbers it qualifies, not after them.
+        Its own row, one cell wide: the value is a sentence, and a
+        sentence in a nine-column row is an ellipsis.  The pass-by-pass
+        trace stays in the tooltip (UI rule). */}
+    {s.coupling && (
+      <Box sx={{ ...ROW, opacity: stale ? 0.55 : 1 }}>
+        <Cell label={tx('coupledEmThermal')} value={couplingLine(s.coupling)}
+          accent={s.coupling.runaway ? 'red'
+                  : s.coupling.converged ? 'green' : 'amber'}
+          tooltip={couplingTooltip(s.coupling)}/>
+      </Box>
+    )}
+    {/* …AND THE CURRENT THE DUTY'S TORQUE WAS HELD AT (owner 2026-10-27):
+        one line, the basis in the tooltip; nothing on a fixed-current record. */}
+    {s.coupling && heldTorqueValues(s.coupling) && (() => {
+      const h = heldTorqueValues(s.coupling) as NonNullable<ReturnType<typeof heldTorqueValues>>;
+      return (
+        <Box sx={{ ...ROW, opacity: stale ? 0.55 : 1 }}>
+          <Cell label={tx('torqueHeld')}
+            value={tx(h.held ? 'torqueHeldLine' : 'torqueNotHeldLine', h)}
+            accent={h.held ? 'green' : 'amber'}
+            tooltip={tx('torqueHeldTip', h)}/>
+        </Box>
+      );
+    })()}
+    {/* …AND HOW LONG IT MAY RUN (owner 2026-09-17).  Directly under the
+        temperatures it qualifies: a winding past its class is half an
+        answer, and this is the other half.  One short line, the model
+        behind it in the tooltip (no-walls-of-text rule); nothing at all
+        on a point that is inside every limit it states. */}
+    {/* …and on a `limits` run (owner 2026-09-18) the same line says what the
+        numbers ABOVE it are: the machine at that moment, not a state it
+        holds.  `coupledStateLine` picks whichever sentence this record's own
+        mode calls for — there is never more than one. */}
+    {s.coupling && coupledStateLine(s.coupling) && (
+      <Box sx={{ ...ROW, opacity: stale ? 0.55 : 1 }}>
+        <Cell label={s.coupling.mode === 'limited' ? 'At the limit'
+                                                   : 'Time to the limit'}
+          value={coupledStateLine(s.coupling) as string}
+          accent="amber"
+          tooltip={coupledStateTip(s.coupling)}/>
+      </Box>
+    )}
+    {/* ── THE CONTINUOUS (S1) RATING (owner 2026-09-21) ───────────────────
+        "let's make a button, or better add one more item to the menu" —
+        the third `solve_to` option's own line, beside the limit line above
+        it: the largest current this machine holds for ever at this duty's
+        own saved cooling.  Green when a current came back, amber when the
+        search refused (no capacities, a non-monotone map, …) — the same
+        "something is always said" rule as the limit line. */}
+    {s.coupling?.continuous_rating && (
+      <Box sx={{ ...ROW, opacity: stale ? 0.55 : 1, alignItems: 'center' }}>
+        <Cell label={tx('continuousRating')}
+          value={continuousRatingLine(s.coupling) as string}
+          accent={s.coupling.continuous_rating.ok
+                  && s.coupling.continuous_rating.verified === true
+                  && s.coupling.continuous_rating.feasible !== false
+                  && s.coupling.continuous_rating.trustworthy !== false
+                  ? 'green' : 'amber'}
+          tooltip={continuousRatingTip(s.coupling)}/>
+        {/* No rating at the duty's speed → save the speed that holds
+            as a duty of its own (owner 2026-10-19), behind a dialog. */}
+        <SaveContinuousPointButton coupling={s.coupling}/>
+        {/* The manual "Use N A as the operating point" button (owner
+            2026-09-21, third round) is GONE (owner, fourth round, looking at
+            it: *«can't you just record this current yourself and run the
+            solver with it automatically?»*) — a verified S1 run now writes the panel by
+            itself (`PhysicsDashboard`'s `s1AutoSetPlan` effect, still the
+            SAME `applyS1AsOperatingPoint` setter), with the one visible
+            notice + undo that rule requires instead of a click nobody
+            noticed at the end of this row. */}
+      </Box>
+    )}
+    {/* ── SINE | INVERTER | Δ (owner 2026-09-25) ─────────────────────────
+        On a drive=inverter coupled run: the same point on the ideal sine
+        current beside the controller's PWM.  One caption + HelpTip. */}
+    {s.coupling?.sine_comparison?.rows?.length ? (
+      <Box sx={{ opacity: stale ? 0.55 : 1 }}>
+        <SineVsInverterTable sc={s.coupling.sine_comparison}/>
+      </Box>
+    ) : null}
+  </>);
+  const charging = (<>
+    {/* ── CHARGING: generator → battery through the PWM bridge ─────────
+         Present only when the run carried a battery AND was driven from an
+         imposed voltage — the key simply does not exist otherwise, so every
+         current-drive card renders exactly as it always has.
+         The headline P_charge is the ENERGY BALANCE (shaft in minus every
+         loss the card above reports); the switched number beside it is the
+         2-D circuit's own terminal power, which does not carry the iron loss
+         or the end-winding copper.  The gap between them is stated, not
+         averaged away. */}
+    {s.battery_charge && (() => {
+      const b = s.battery_charge;
+      const ph = b.placeholders || {};
+      const phTip = (k: string) => (ph[k] ? ` — ${ph[k]}` : '');
+      const chg = b.P_charge_W > 0;
+      return (
+    <Box sx={{ mt: 0.75, opacity: stale ? 0.55 : 1 }}>
+      <Typography sx={{ fontSize: 10, fontWeight: 700, color: 'var(--text-3)',
+        mb: 0.4, display: 'flex', alignItems: 'center', gap: 0.75 }}>
+        <span>{chg ? 'CHARGING THE PACK' : 'NOT CHARGING'}</span>
+        <span style={{ fontWeight: 400, color: 'var(--text-4)' }}>
+          {b.chemistry ? `${b.chemistry} · ` : ''}
+          {b.cells_series ? `${b.cells_series}S` : ''}
+          {b.cells_parallel && b.cells_parallel > 1 ? `${b.cells_parallel}P` : ''}
+          {` · ${b.method || ''}`}
+        </span>
+      </Typography>
+      {b.verdict && (
+        <Typography sx={{ fontSize: 10, color: chg ? 'var(--text-3)' : '#f59e0b',
+          mb: 0.4 }}>{b.verdict}</Typography>
+      )}
+      <Box sx={{ display: 'grid', gap: 0.75,
+        gridTemplateColumns: 'repeat(auto-fit, minmax(118px, 1fr))' }}>
+        <Cell label={tx('pCharge')} value={fmt(b.P_charge_W, 1)} unit="W"
+          accent={chg ? 'green' : 'red'}
+          tooltip={"Watts reaching the pack, from the ENERGY BALANCE: mechanical power in ("
+                 + `${fmt(b.P_mech_in_W, 1)} W) minus every loss this card reports (${fmt(b.P_loss_machine_W, 1)} W). `
+                 + "This is the headline rather than the DC-link integral because the 2-D circuit does not "
+                 + "carry the iron loss or the end-winding copper — both are post-processed and never flow "
+                 + "through its terminals. " + (b.bridge_model || '')}/>
+        <Cell label={tx('iCharge')} value={fmt(b.I_charge_A, 2)} unit="A DC"
+          accent={b.over_i_charge_max ? 'red' : chg ? 'green' : 'default'}
+          tooltip={`P_charge / V_bus = ${fmt(b.P_charge_W, 1)} W / ${fmt(b.V_bus_V, 2)} V. `
+                 + (b.i_charge_max_A != null
+                     ? `Pack limit ${fmt(b.i_charge_max_A, 1)} A${phTip('i_charge_max_a')}; `
+                       + `headroom ${fmt(b.i_charge_headroom_A ?? 0, 1)} A. ` : '')
+                 + "Negative = this operating point EMPTIES the pack."}/>
+        {b.C_rate != null && (
+          <Cell label={tx('cRate')} value={fmt(b.C_rate, 2)} unit="C"
+            accent={b.C_rate > 2 ? 'amber' : 'default'}
+            tooltip={`I_charge over the pack capacity (${fmt(b.capacity_ah ?? 0, 1)} Ah)`
+                   + `${phTip('capacity_ah')}.`}/>
+        )}
+        <Cell label={tx('vBus')} value={fmt(b.V_bus_V, 2)} unit="V"
+          tooltip={`Under load. Open circuit ${fmt(b.V_oc_V, 2)} V${phTip('v_oc')}, `
+                 + `pack R ${fmt(b.R_pack_ohm * 1000, 1)} mΩ `
+                 + `(${fmt(b.r_int_mohm_per_cell ?? 0, 1)} mΩ/cell${phTip('r_int_mohm')}), `
+                 + `so charging lifts it by ${fmt(b.V_bus_rise_V, 2)} V. `
+                 + "No state-of-charge model: V_oc is the pack nominal, not a point on a charge curve."}/>
+        {b.eta_charge != null && (
+          <Cell label={tx('charge')} value={fmt(b.eta_charge * 100, 1)} unit="%"
+            accent={b.eta_charge > 0.85 ? 'green' : b.eta_charge > 0.6 ? 'amber' : 'red'}
+            tooltip={"Shaft in → pack in. P_charge / P_mech_in = "
+                   + `${fmt(b.P_charge_W, 1)} / ${fmt(b.P_mech_in_W, 1)} W. `
+                   + "The bridge is modelled lossless, so this is the MACHINE's charge efficiency; "
+                   + "a real ESC subtracts its own conduction and switching loss on top."}/>
+        )}
+        {b.I_dc_mean_A != null && (
+          <Cell label={tx('iDcCircuit')} value={fmt(-b.I_dc_mean_A, 2)} unit="A"
+            tooltip={"DC-link current straight off the modulator's switch states: "
+                   + "⟨Σ s_phase·i_phase⟩ integrated exactly across the switching edges inside every solve "
+                   + `step. rms ${fmt(b.I_dc_rms_A ?? 0, 2)} A, ripple ${fmt(b.I_dc_ripple_pp_A ?? 0, 2)} A p-p. `
+                   + "Sign flipped here so positive means INTO the pack."}/>
+        )}
+        {b.balance_gap_W != null && (
+          <Cell label={tx('balanceGap')} value={fmt(b.balance_gap_W, 1)} unit="W"
+            accent={Math.abs(b.balance_gap_pct ?? 0) < 25 ? 'default' : 'amber'}
+            tooltip={`Switched (${fmt(b.P_charge_circuit_W ?? 0, 1)} W) minus balance `
+                   + `(${fmt(b.P_charge_W, 1)} W) = ${fmt(b.balance_gap_pct ?? 0, 1)} %. `
+                   + (b.balance_gap_note || '')
+                   + " It is the model's own cross-check: two independent routes to the same watts."}/>
+        )}
+        {b.P_pack_r_loss_W != null && (
+          <Cell label={tx('packIR')} value={fmt(b.P_pack_r_loss_W, 1)} unit="W"
+            tooltip={"Burnt in the pack's own internal resistance while charging. NOT a machine loss — "
+                   + "it is deliberately outside the motor's efficiency so the two are never conflated."}/>
+        )}
+        {b.bus_coupling && (
+          <Cell label={tx('busCoupling')}
+            value={b.bus_coupling.converged ? `${b.bus_coupling.iterations} it` : 'not conv.'}
+            accent={b.bus_coupling.converged ? 'green' : 'red'}
+            tooltip={"Fixed point V_bus = V_oc + I_charge·R_pack around the whole transient — charging raises "
+                   + "the terminal it charges into, which moves the modulation index. "
+                   + `${b.bus_coupling.iterations} of at most ${b.bus_coupling.max_iterations} full solves, `
+                   + `tolerance ${b.bus_coupling.tol_pct} %. `
+                   + b.bus_coupling.trace.map(t => `#${t.iteration}: ${fmt(t.V_bus_V, 3)} V → `
+                       + `${fmt(t.I_charge_A, 2)} A → ${fmt(t.V_bus_next_V, 3)} V`).join(' · ')
+                   + (b.bus_coupling.converged ? '' : ` — ${b.bus_coupling.note || ''}`)}/>
+        )}
+        {b.charge_search && (
+          <Cell label={tx('maxCharge')}
+            value={`${fmt(b.charge_search.best.V1_peak_V, 2)} V`}
+            accent="blue"
+            tooltip={`Best (V₁, δ) found: ${fmt(b.charge_search.best.V1_peak_V, 3)} V peak at `
+                   + `${fmt(b.charge_search.best.delta_deg, 2)}°, from the seed `
+                   + `(${fmt(b.charge_search.seed.V1_peak_V, 3)} V, ${fmt(b.charge_search.seed.delta_deg, 2)}°). `
+                   + `${b.charge_search.n_coarse_solves} coarse solves at `
+                   + `${b.charge_search.coarse_steps_per_period} steps/period, confirmed at `
+                   + `${b.charge_search.fine_steps_per_period}`
+                   + (b.charge_search.coarse_to_fine_shift_W != null
+                       ? ` (coarse→fine moved P_charge by ${fmt(b.charge_search.coarse_to_fine_shift_W, 1)} W)` : '')
+                   + `. ${b.charge_search.method}. ${b.charge_search.caveat}.`}/>
+        )}
+      </Box>
+    </Box>
+      );
+    })()}
+  </>);
+  if (page) {
+    const preset = runPreset(s.n_steps_per_period, s.gap_layers_effective);
+    const open = rippleNotFinal(s.n_steps_per_period);
+    const k3dBasis = apply3d && k3d != null ? ktBasis : null;
+    return (
+      <>
+        <Box data-testid="sim-result" sx={{ gridArea: 'sum', display: 'flex', flexDirection: 'column', gap: 1.25, minWidth: 0,
+          ...(off ? { '& > *:not([data-keep]), & > [data-keep] > *:not([data-keep])': { opacity: 0.35, pointerEvents: 'none' } } : {}) }}>
+          <Box data-keep sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+            <Typography component="h2" sx={{ fontSize: 16, fontWeight: 700, color: 'var(--text-0)' }}>{txs('page.result')}</Typography>
+            {s.n_steps_per_period != null && (
+              <Tooltip title={txs('page.presetTip')}>
+                <Chip size="small" data-testid="sim-result-preset" sx={{ fontSize: 12, fontWeight: 600 }}
+                  label={`${preset ? `${txs(`page.preset.${preset}`)} · ` : ''}${stepsGapText(s.n_steps_per_period, s.gap_layers_effective)}`} />
+              </Tooltip>
+            )}
+            {s._runAt && <Typography sx={{ fontSize: 12, color: 'var(--text-3)' }}>{runTime(s._runAt, i18n.language, (time) => txs('page.today', { time }))}</Typography>}
+            {open && (
+              <Tooltip title={txs('page.rippleNotFinalTip', { n: s.n_steps_per_period })}>
+                <Chip size="small" color="warning" variant="outlined" data-testid="sim-ripple-open" label={txs('page.rippleNotFinal')} sx={{ fontSize: 12, fontWeight: 600 }} />
+              </Tooltip>
+            )}
+            {k3d != null && threeD}{meshNotes}{rippleMarks}{warnings}
+            <Box data-keep ref={historyRef} sx={{ ml: 'auto', display: 'flex' }} />
+            <AddToCompareButton />
+          </Box>
+          {coupledRows}
+          <Box sx={{ opacity: stale ? 0.55 : 1 }}>
+            <ResultGroups summary={s} rf={rf} k3dBasis={k3dBasis} mech={mechView} rippleOpen={open} extras={{ winding: rToggle, constants: <>{method}{kvNote}</> }} />
+          </Box>
+          {charging}
+        </Box>
+        <LossBars summary={s} rf={rf} k3dBasis={k3dBasis} mech={mechView} dim={stale} off={off} plotRef={lossRef} />
+      </>
+    );
+  }
+
   return (
     <Paper sx={{ ...SIM_BLOCK_SX, bgcolor: 'var(--panel-2)', border: '1px solid var(--line-soft)', p: 2,
       display: 'flex', flexDirection: 'column', gap: 1 }}>
@@ -928,329 +1442,16 @@ const SummaryTable: React.FC<Props> = ({ summary, loading, fromSweep, liveOp, re
         <Typography sx={{ fontSize: 13, color: 'var(--text-1)', fontWeight: 700 }}>
           {tx('simulationSummaryRealFemResults')}
         </Typography>
-        {/* 3D-corrections toggle (user's design): ON → flux-proportional tiles
-            rescaled by this machine's Stage-A k_flux; OFF → pure 2D; without a
-            passport the switch is disabled and says so honestly.  DISPLAY-level
-            only — Compare snapshots and saved duties stay pure 2D. */}
-        <Tooltip title={k3d != null
-          ? ((summary.end3d?.inherited
-                ? `⚠ ${summary.end3d.inherited_note ?? 'inherited from an earlier geometry of this machine — recompute Stage A'}. `
-                : '')
-             + (apply3d
-              ? `3D end-effect ×${k3d.toFixed(3)} APPLIED to torque, power, voltages, KV, ψ_PM, Km, efficiency and the charging card (P_charge = k·P_mech − losses, bus re-rooted on the pack; losses kept 2D — conservative). Compare/saves stay pure 2D. Click to show raw 2D.`
-              : `Apply this machine's 3D end-effect (×${k3d.toFixed(3)}) to the flux-proportional tiles. Click to enable.`))
-          : '3D correction: not measured for this machine — run Stage A first; toggling changes nothing.'}>
-          <span>
-            {/* INHERITED (user 2026-09-03): a geometry edit no longer drops the
-                coefficient — the last one measured on this machine stays,
-                amber, until Stage A is re-run. */}
-            <Button size="small" variant={apply3d && k3d != null ? 'contained' : 'outlined'}
-              disabled={k3d == null}
-              color={summary.end3d?.inherited ? 'warning' : 'primary'}
-              onClick={() => setApply3d(!apply3d)}
-              sx={{ fontSize: 10, py: 0, px: 1, minWidth: 0, textTransform: 'none' }}>
-              {k3d != null ? `3D ×${k3d.toFixed(3)}${summary.end3d?.inherited ? ' ⚠ recompute' : ''}` : '3D: n/a'}
-            </Button>
-          </span>
-        </Tooltip>
-        {(() => {
-          // which factor it is: the flux linked by the coils, or the gap field standing in for it
-          const v = k3d != null ? end3dFactorView(summary.end3d) : null;
-          return v ? (
-            <Tooltip title={tx(v.tipKey)}>
-              <Typography component="span" sx={{ fontSize: 11, color: v.color, cursor: 'help' }}>
-                {tx(v.labelKey)}
-              </Typography>
-            </Tooltip>
-          ) : null;
-        })()}
-        {(() => {
-          // ONE short label + its tooltip: the 2-D check status of the 3-D factor (no caption line)
-          const st = k3d != null ? end3dStatusOf(summary.end3d) : null;
-          if (!st) return null;
-          const v = end3dStatusView(st);
-          return (
-            <Tooltip title={tx(v.tipKey)}>
-              <Typography component="span" sx={{ fontSize: 11, color: v.color, cursor: 'help' }}>
-                {tx(v.labelKey)}
-              </Typography>
-            </Tooltip>
-          );
-        })()}
-        {/* R at 25 °C — bench-check view (user: "so it can be checked").
-            Rescales ONLY the two R cells by the copper ρ(T) ratio; losses and
-            η stay at the solve temperature — a cold loss set needs a cold
-            re-solve, not display math. */}
-        <Tooltip title={solveT == null
-          ? 'This run predates the coil-temperature stamp — re-run to enable.'
-          : (r25
-              ? `Showing R at 25 °C for checking against an ohmmeter (solved at ${fmt(solveT, 0)} °C). Losses and η stay at ${fmt(solveT, 0)} °C — for a true cold loss set, set coil temperature to 25 and re-run. Click to show solve-temperature R.`
-              : `Show R phase / R line-line converted to 25 °C (copper 0.393 %/°C) to check against a bench ohmmeter. Losses stay at ${fmt(solveT, 0)} °C. Click to enable.`)}>
-          <span>
-            <Button size="small" variant={r25 && solveT != null ? 'contained' : 'outlined'}
-              disabled={solveT == null}
-              onClick={() => setR25(!r25)}
-              sx={{ fontSize: 10, py: 0, px: 1, minWidth: 0, textTransform: 'none' }}>
-              {r25 && solveT != null ? 'R @ 25 °C' : `R @ ${solveT != null ? fmt(solveT, 0) : '—'} °C`}
-            </Button>
-          </span>
-        </Tooltip>
-        {s.KV_noload_rpm_per_V_line == null && (
-          <Tooltip title="This run predates the no-load KV stamp: KV is formed from the waveform peak of its terminal voltage. Re-run for the fundamental.">
-            <Typography sx={{ fontSize: 10, color: 'var(--text-3)', cursor: 'help' }}>KV: from waveform peak</Typography>
-          </Tooltip>
-        )}
-        {/* Torque method of THIS run (its own label — an older run keeps its
-            hybrid label) and the ripple self-check badge. */}
-        {s.torque_method && (
-          <Tooltip title={torqueMethodTooltip(s.torque_method)}>
-            <Typography sx={{ fontSize: 10, color: 'var(--text-3)', cursor: 'help' }}>
-              {torqueMethodShort(s.torque_method)}
-            </Typography>
-          </Tooltip>
-        )}
-        {s.mesh_settings_note && (
-          <Tooltip title={`${s.mesh_settings_note}. Save the Mesh tab for this machine to set it.`}>
-            <Typography sx={{ fontSize: 10, color: '#fbbf24', cursor: 'help' }}>
-              Mesh: fallback
-            </Typography>
-          </Tooltip>
-        )}
-        {s.gap_refinement?.applied && (
-          <Tooltip title={s.gap_layers_note ?? 'Re-solved with more air-gap layers per side.'}>
-            <Typography sx={{ fontSize: 10, color: 'var(--text-3)', cursor: 'help' }}>
-              {`Gap ${s.gap_refinement.first?.gap_layers_per_side ?? '?'}→${s.gap_refinement.gap_layers_per_side ?? '?'}/side`}
-            </Typography>
-          </Tooltip>
-        )}
-        {/* RIPPLE ACCURACY (owner 2026-10-29, option 1): the configured gap
-            layers run; a ripple whose ring check failed is marked and refined
-            only on request — the same point at >= 3 layers/side, nothing about
-            the machine's mesh or the duty changes. */}
-        {!readOnly && canRefineRipple(s) && (
-          <>
-            <Tooltip title={tx('rippleNotAccurateTip', {
-              err: s.ripple_self_check_rel != null ? fmt(s.ripple_self_check_rel * 100, 0) : '>5',
-              layers: s.gap_layers_effective != null ? fmt(s.gap_layers_effective, 0) : '?' })
-              + (refine.error ? ` — ${refine.error}` : '')}>
-              <Chip size="small" color={refine.error ? 'error' : 'warning'} variant="outlined"
-                label={tx('rippleNotAccurate')} sx={{ fontSize: 10, height: 18 }}/>
-            </Tooltip>
-            <SolveGate>
-              <Button size="small" variant="outlined" color="warning"
-                disabled={refine.busy || stale}
-                onClick={() => { try { window.dispatchEvent(new CustomEvent('sim-refine-ripple')); } catch { /* SSR */ } }}
-                sx={{ fontSize: 10, py: 0, px: 1, minWidth: 0, lineHeight: 1.6, textTransform: 'none' }}>
-                {refine.busy ? tx('refiningRipple') : tx('refineRipple')}
-              </Button>
-            </SolveGate>
-          </>
-        )}
-        {quotedRipple(s).refined && (
-          <Tooltip title={tx('rippleRefinedTip', {
-            base: fmt(quotedRipple(s).baseValue ?? NaN, 1),
-            baseLayers: fmt(quotedRipple(s).baseLayers ?? NaN, 0),
-            layers: fmt(quotedRipple(s).layers ?? NaN, 0) })}>
-            <Typography sx={{ fontSize: 10, color: 'var(--text-3)', cursor: 'help' }}>
-              {tx('rippleRefined', { layers: fmt(quotedRipple(s).layers ?? NaN, 0) })}
-            </Typography>
-          </Tooltip>
-        )}
-        {/* Snapshot THIS design as a comparison point (Compare tab). Sits next to
-            the numbers it captures, so it is obvious what gets saved. */}
-        {!readOnly && <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, ml: 'auto' }}>
-          <AddToCompareButton />
-        </Box>}
-        {/* Operating-point text removed (user: "remove it — it's clear without it",
-            the panel inputs above already say it).  The line SURVIVES as the
-            carrier of the warnings: stale ⚠, non-converged, snapped steps,
-            generator chip — those must never disappear with it. */}
-        <Typography sx={{ fontSize: 10, color: stale ? '#f59e0b' : 'var(--text-4)' }}>
-          {s.op_mode === 'generator' && (
-            <span style={{ color: '#fbbf24', fontWeight: 700 }}> · GENERATOR</span>
-          )}
-          {/* Computed on ANOTHER BUILD (owner 2026-10-29): a duty always opens
-              on the configuration's current build, so its older saved numbers
-              say so here — one short chip, what moved in the tooltip, and the
-              one click that refreshes them (`sim-rerun`, SimulationPanel). */}
-          {geoStale && (
-            <>
-              <Tooltip title={tx('staleBuildTip', { keys: staleBuildKeysText(
-                geoSigDiffRows(s._geoSig, geometry as Record<string, unknown>)) || '…' })}
-                placement="top">
-                <span style={{ marginLeft: 6, cursor: 'help' }}>{tx('staleBuild')}</span>
-              </Tooltip>
-              <SolveGate>
-                <Button size="small" variant="outlined" color="warning"
-                  onClick={() => { try { window.dispatchEvent(new CustomEvent('sim-rerun')); } catch { /* SSR */ } }}
-                  sx={{ ml: 0.75, fontSize: 10, py: 0, px: 1, minWidth: 0, lineHeight: 1.6,
-                        textTransform: 'none' }}>
-                  {tx('recompute')}
-                </Button>
-              </SolveGate>
-            </>
-          )}
-          {(matStale || (opStale && !geoStale)) && (
-            <Tooltip title={(matStale
-                ? `Solved with OTHER MATERIALS than now assigned (${matDiffs.join('; ')}). `
-                : `Computed at I = ${s.I_phase_rms_A} A, γ = ${s.gamma_deg}°, ${fmt(Number(s.rpm), 0)} rpm — the panel is now set to `
-                  + `${Number.isFinite(liveI as number) ? `I = ${fmt(liveI as number, 2)} A` : ''}`
-                  + `${dG > 0.05 && Number.isFinite(liveG as number) ? `, γ = ${fmt(liveG as number, 0)}°` : ''}`
-                  + `${dN > 0.5 && Number.isFinite(liveN as number) ? `, ${fmt(liveN as number, 0)} rpm` : ''}. `)
-              + 'Run Simulation to recompute at the current point.'} placement="top">
-              <span style={{ marginLeft: 6, cursor: 'help' }}>
-                ⚠{matStale ? ' materials changed' : ''}
-              </span>
-            </Tooltip>
-          )}
-          {s.nonlinear_converged === false && (
-            <Tooltip title={
-              'Nonlinear solve did NOT converge on '
-              + `${s.nonlinear_unconverged_frames?.length
-                    ? `frame(s) ${s.nonlinear_unconverged_frames.join(', ')}`
-                    : 'at least one frame'}`
-              + ` — worst residual ${(s.nonlinear_resid_max ?? 0).toExponential(2)}`
-              + ` against tol ${(s.nonlinear_tol ?? 0).toExponential(0)}. `
-              + 'Every number on this card is an average that includes that frame, '
-              + 'so treat it as indicative, not as a result. Torque ripple and the '
-              + 'dB/dt losses (core, AC copper) are the most affected.'} placement="top">
-              <span style={{ marginLeft: 6, color: '#f87171', cursor: 'help',
-                fontWeight: 700 }}>⚠ not converged</span>
-            </Tooltip>
-          )}
-          {s.steps_snapped && (
-            <Tooltip title={
-              `Requested ${s.n_steps_per_period_requested} steps per electrical period; `
-              + `the rotor has to land on whole slip-ring nodes `
-              + `(${s.slip_nodes_per_period ?? '?'} per period), so the solver snapped to the `
-              + `nearest divisor and ran ${s.n_steps_per_period}. Every number on this card is `
-              + 'at the SNAPPED resolution. Pick a divisor of the slip-node count to get '
-              + 'exactly what you asked for.'} placement="top">
-              <span style={{ marginLeft: 6, color: '#fbbf24', cursor: 'help' }}>
-                ⚠ steps {s.n_steps_per_period_requested} → {s.n_steps_per_period}
-              </span>
-            </Tooltip>
-          )}
-          {fromSweep && (
-            <Tooltip title="These are the applied design's OWN FEM numbers, computed when the point was evaluated — nothing was re-solved here. Press Run for waveforms, field maps, or an independent check." placement="top">
-              <span style={{ marginLeft: 6, color: '#fbbf24', cursor: 'help' }}>← applied point</span>
-            </Tooltip>
-          )}
-          {/* "vs applied point" delta chip removed (user request 2026-08-20):
-              too small to read in the header line and its η delta was
-              routinely nonsense when the applied point carried no results. */}
-        </Typography>
+        {threeD}
+        {rToggle}
+        {kvNote}
+        {method}
+        {meshNotes}
+        {rippleMarks}
+        {compareBtn}
+        {warnings}
       </Box>
-      {/* WHICH CURRENT THE TILES BELOW ARE AT (owner 2026-09-21, third round:
-          screenshot showing the tiles at the S1 machine while the Operating
-          point panel still read the setpoint — *«the currents don't match again»*).
-          Only once a real S1 verification pass has REPLACED this record
-          (`record_is_s1`): every other run's tiles are simply the setpoint's,
-          which is what "no line here" already means on every card today. */}
-      {s.coupling && s1ResultsAtLine(s.coupling) && (
-        <Typography sx={{ fontSize: 11, color: '#4ade80', opacity: stale ? 0.55 : 1 }}>
-          {s1ResultsAtLine(s.coupling)}
-        </Typography>
-      )}
-
-      {/* ── SEVEN FIXED ROWS (user 2026-09-04: "order the output by rows"):
-            1 torque · power · mass · efficiency · ripple  (+ the two densities)
-            2 total loss · core · stranded · solid · sleeve · stator/rotor heat
-            3 voltages + J coil (unchanged)
-            4 phase section · wire coating · lead cable · R phase · R line-line
-            5 Ld · Lq · ψ_PM · Lq/Ld
-            6 KV · Kt · Km · Km/mass · rotor inertia
-            7 demag koef · saturation koef · 3D coef · total koef
-          Every row is its own grid: the cells of a row share its width and
-          NEVER wrap into the row below, so a row stays a row whatever the
-          window width and whichever optional cells this run carries. */}
-
-      {/* ── THE COUPLED RUN, FIRST ────────────────────────────────────
-          Directly under the card's heading (user 2026-09-09: "move it
-          right after Physics Dashboard").  It is the sentence that
-          says at WHICH temperatures everything below was computed, so
-          it is read before the numbers it qualifies, not after them.
-          Its own row, one cell wide: the value is a sentence, and a
-          sentence in a nine-column row is an ellipsis.  The pass-by-pass
-          trace stays in the tooltip (UI rule). */}
-      {s.coupling && (
-        <Box sx={{ ...ROW, opacity: stale ? 0.55 : 1 }}>
-          <Cell label={tx('coupledEmThermal')} value={couplingLine(s.coupling)}
-            accent={s.coupling.runaway ? 'red'
-                    : s.coupling.converged ? 'green' : 'amber'}
-            tooltip={couplingTooltip(s.coupling)}/>
-        </Box>
-      )}
-      {/* …AND THE CURRENT THE DUTY'S TORQUE WAS HELD AT (owner 2026-10-27):
-          one line, the basis in the tooltip; nothing on a fixed-current record. */}
-      {s.coupling && heldTorqueValues(s.coupling) && (() => {
-        const h = heldTorqueValues(s.coupling) as NonNullable<ReturnType<typeof heldTorqueValues>>;
-        return (
-          <Box sx={{ ...ROW, opacity: stale ? 0.55 : 1 }}>
-            <Cell label={tx('torqueHeld')}
-              value={tx(h.held ? 'torqueHeldLine' : 'torqueNotHeldLine', h)}
-              accent={h.held ? 'green' : 'amber'}
-              tooltip={tx('torqueHeldTip', h)}/>
-          </Box>
-        );
-      })()}
-      {/* …AND HOW LONG IT MAY RUN (owner 2026-09-17).  Directly under the
-          temperatures it qualifies: a winding past its class is half an
-          answer, and this is the other half.  One short line, the model
-          behind it in the tooltip (no-walls-of-text rule); nothing at all
-          on a point that is inside every limit it states. */}
-      {/* …and on a `limits` run (owner 2026-09-18) the same line says what the
-          numbers ABOVE it are: the machine at that moment, not a state it
-          holds.  `coupledStateLine` picks whichever sentence this record's own
-          mode calls for — there is never more than one. */}
-      {s.coupling && coupledStateLine(s.coupling) && (
-        <Box sx={{ ...ROW, opacity: stale ? 0.55 : 1 }}>
-          <Cell label={s.coupling.mode === 'limited' ? 'At the limit'
-                                                     : 'Time to the limit'}
-            value={coupledStateLine(s.coupling) as string}
-            accent="amber"
-            tooltip={coupledStateTip(s.coupling)}/>
-        </Box>
-      )}
-      {/* ── THE CONTINUOUS (S1) RATING (owner 2026-09-21) ───────────────────
-          "let's make a button, or better add one more item to the menu" —
-          the third `solve_to` option's own line, beside the limit line above
-          it: the largest current this machine holds for ever at this duty's
-          own saved cooling.  Green when a current came back, amber when the
-          search refused (no capacities, a non-monotone map, …) — the same
-          "something is always said" rule as the limit line. */}
-      {s.coupling?.continuous_rating && (
-        <Box sx={{ ...ROW, opacity: stale ? 0.55 : 1, alignItems: 'center' }}>
-          <Cell label={tx('continuousRating')}
-            value={continuousRatingLine(s.coupling) as string}
-            accent={s.coupling.continuous_rating.ok
-                    && s.coupling.continuous_rating.verified === true
-                    && s.coupling.continuous_rating.feasible !== false
-                    && s.coupling.continuous_rating.trustworthy !== false
-                    ? 'green' : 'amber'}
-            tooltip={continuousRatingTip(s.coupling)}/>
-          {/* No rating at the duty's speed → save the speed that holds
-              as a duty of its own (owner 2026-10-19), behind a dialog. */}
-          <SaveContinuousPointButton coupling={s.coupling}/>
-          {/* The manual "Use N A as the operating point" button (owner
-              2026-09-21, third round) is GONE (owner, fourth round, looking at
-              it: *«can't you just record this current yourself and run the
-              solver with it automatically?»*) — a verified S1 run now writes the panel by
-              itself (`PhysicsDashboard`'s `s1AutoSetPlan` effect, still the
-              SAME `applyS1AsOperatingPoint` setter), with the one visible
-              notice + undo that rule requires instead of a click nobody
-              noticed at the end of this row. */}
-        </Box>
-      )}
-      {/* ── SINE | INVERTER | Δ (owner 2026-09-25) ─────────────────────────
-          On a drive=inverter coupled run: the same point on the ideal sine
-          current beside the controller's PWM.  One caption + HelpTip. */}
-      {s.coupling?.sine_comparison?.rows?.length ? (
-        <Box sx={{ opacity: stale ? 0.55 : 1 }}>
-          <SineVsInverterTable sc={s.coupling.sine_comparison}/>
-        </Box>
-      ) : null}
-
+      {coupledRows}
       {/* ── THE RESULT TILES — the ONE results panel of this tab ─────────────
           Configure's compact tile block, fed from this run (owner 2026-10-12).
           The old card of small cells that used to sit below it is GONE (owner
@@ -1263,123 +1464,7 @@ const SummaryTable: React.FC<Props> = ({ summary, loading, fromSweep, liveOp, re
         <EmResultTiles summary={s} rf={rf} k3dBasis={apply3d && k3d != null ? ktBasis : null} mech={mechView}/>
       </Box>
 
-      {/* ── CHARGING: generator → battery through the PWM bridge ─────────
-           Present only when the run carried a battery AND was driven from an
-           imposed voltage — the key simply does not exist otherwise, so every
-           current-drive card renders exactly as it always has.
-           The headline P_charge is the ENERGY BALANCE (shaft in minus every
-           loss the card above reports); the switched number beside it is the
-           2-D circuit's own terminal power, which does not carry the iron loss
-           or the end-winding copper.  The gap between them is stated, not
-           averaged away. */}
-      {s.battery_charge && (() => {
-        const b = s.battery_charge;
-        const ph = b.placeholders || {};
-        const phTip = (k: string) => (ph[k] ? ` — ${ph[k]}` : '');
-        const chg = b.P_charge_W > 0;
-        return (
-      <Box sx={{ mt: 0.75, opacity: stale ? 0.55 : 1 }}>
-        <Typography sx={{ fontSize: 10, fontWeight: 700, color: 'var(--text-3)',
-          mb: 0.4, display: 'flex', alignItems: 'center', gap: 0.75 }}>
-          <span>{chg ? 'CHARGING THE PACK' : 'NOT CHARGING'}</span>
-          <span style={{ fontWeight: 400, color: 'var(--text-4)' }}>
-            {b.chemistry ? `${b.chemistry} · ` : ''}
-            {b.cells_series ? `${b.cells_series}S` : ''}
-            {b.cells_parallel && b.cells_parallel > 1 ? `${b.cells_parallel}P` : ''}
-            {` · ${b.method || ''}`}
-          </span>
-        </Typography>
-        {b.verdict && (
-          <Typography sx={{ fontSize: 10, color: chg ? 'var(--text-3)' : '#f59e0b',
-            mb: 0.4 }}>{b.verdict}</Typography>
-        )}
-        <Box sx={{ display: 'grid', gap: 0.75,
-          gridTemplateColumns: 'repeat(auto-fit, minmax(118px, 1fr))' }}>
-          <Cell label={tx('pCharge')} value={fmt(b.P_charge_W, 1)} unit="W"
-            accent={chg ? 'green' : 'red'}
-            tooltip={"Watts reaching the pack, from the ENERGY BALANCE: mechanical power in ("
-                   + `${fmt(b.P_mech_in_W, 1)} W) minus every loss this card reports (${fmt(b.P_loss_machine_W, 1)} W). `
-                   + "This is the headline rather than the DC-link integral because the 2-D circuit does not "
-                   + "carry the iron loss or the end-winding copper — both are post-processed and never flow "
-                   + "through its terminals. " + (b.bridge_model || '')}/>
-          <Cell label={tx('iCharge')} value={fmt(b.I_charge_A, 2)} unit="A DC"
-            accent={b.over_i_charge_max ? 'red' : chg ? 'green' : 'default'}
-            tooltip={`P_charge / V_bus = ${fmt(b.P_charge_W, 1)} W / ${fmt(b.V_bus_V, 2)} V. `
-                   + (b.i_charge_max_A != null
-                       ? `Pack limit ${fmt(b.i_charge_max_A, 1)} A${phTip('i_charge_max_a')}; `
-                         + `headroom ${fmt(b.i_charge_headroom_A ?? 0, 1)} A. ` : '')
-                   + "Negative = this operating point EMPTIES the pack."}/>
-          {b.C_rate != null && (
-            <Cell label={tx('cRate')} value={fmt(b.C_rate, 2)} unit="C"
-              accent={b.C_rate > 2 ? 'amber' : 'default'}
-              tooltip={`I_charge over the pack capacity (${fmt(b.capacity_ah ?? 0, 1)} Ah)`
-                     + `${phTip('capacity_ah')}.`}/>
-          )}
-          <Cell label={tx('vBus')} value={fmt(b.V_bus_V, 2)} unit="V"
-            tooltip={`Under load. Open circuit ${fmt(b.V_oc_V, 2)} V${phTip('v_oc')}, `
-                   + `pack R ${fmt(b.R_pack_ohm * 1000, 1)} mΩ `
-                   + `(${fmt(b.r_int_mohm_per_cell ?? 0, 1)} mΩ/cell${phTip('r_int_mohm')}), `
-                   + `so charging lifts it by ${fmt(b.V_bus_rise_V, 2)} V. `
-                   + "No state-of-charge model: V_oc is the pack nominal, not a point on a charge curve."}/>
-          {b.eta_charge != null && (
-            <Cell label={tx('charge')} value={fmt(b.eta_charge * 100, 1)} unit="%"
-              accent={b.eta_charge > 0.85 ? 'green' : b.eta_charge > 0.6 ? 'amber' : 'red'}
-              tooltip={"Shaft in → pack in. P_charge / P_mech_in = "
-                     + `${fmt(b.P_charge_W, 1)} / ${fmt(b.P_mech_in_W, 1)} W. `
-                     + "The bridge is modelled lossless, so this is the MACHINE's charge efficiency; "
-                     + "a real ESC subtracts its own conduction and switching loss on top."}/>
-          )}
-          {b.I_dc_mean_A != null && (
-            <Cell label={tx('iDcCircuit')} value={fmt(-b.I_dc_mean_A, 2)} unit="A"
-              tooltip={"DC-link current straight off the modulator's switch states: "
-                     + "⟨Σ s_phase·i_phase⟩ integrated exactly across the switching edges inside every solve "
-                     + `step. rms ${fmt(b.I_dc_rms_A ?? 0, 2)} A, ripple ${fmt(b.I_dc_ripple_pp_A ?? 0, 2)} A p-p. `
-                     + "Sign flipped here so positive means INTO the pack."}/>
-          )}
-          {b.balance_gap_W != null && (
-            <Cell label={tx('balanceGap')} value={fmt(b.balance_gap_W, 1)} unit="W"
-              accent={Math.abs(b.balance_gap_pct ?? 0) < 25 ? 'default' : 'amber'}
-              tooltip={`Switched (${fmt(b.P_charge_circuit_W ?? 0, 1)} W) minus balance `
-                     + `(${fmt(b.P_charge_W, 1)} W) = ${fmt(b.balance_gap_pct ?? 0, 1)} %. `
-                     + (b.balance_gap_note || '')
-                     + " It is the model's own cross-check: two independent routes to the same watts."}/>
-          )}
-          {b.P_pack_r_loss_W != null && (
-            <Cell label={tx('packIR')} value={fmt(b.P_pack_r_loss_W, 1)} unit="W"
-              tooltip={"Burnt in the pack's own internal resistance while charging. NOT a machine loss — "
-                     + "it is deliberately outside the motor's efficiency so the two are never conflated."}/>
-          )}
-          {b.bus_coupling && (
-            <Cell label={tx('busCoupling')}
-              value={b.bus_coupling.converged ? `${b.bus_coupling.iterations} it` : 'not conv.'}
-              accent={b.bus_coupling.converged ? 'green' : 'red'}
-              tooltip={"Fixed point V_bus = V_oc + I_charge·R_pack around the whole transient — charging raises "
-                     + "the terminal it charges into, which moves the modulation index. "
-                     + `${b.bus_coupling.iterations} of at most ${b.bus_coupling.max_iterations} full solves, `
-                     + `tolerance ${b.bus_coupling.tol_pct} %. `
-                     + b.bus_coupling.trace.map(t => `#${t.iteration}: ${fmt(t.V_bus_V, 3)} V → `
-                         + `${fmt(t.I_charge_A, 2)} A → ${fmt(t.V_bus_next_V, 3)} V`).join(' · ')
-                     + (b.bus_coupling.converged ? '' : ` — ${b.bus_coupling.note || ''}`)}/>
-          )}
-          {b.charge_search && (
-            <Cell label={tx('maxCharge')}
-              value={`${fmt(b.charge_search.best.V1_peak_V, 2)} V`}
-              accent="blue"
-              tooltip={`Best (V₁, δ) found: ${fmt(b.charge_search.best.V1_peak_V, 3)} V peak at `
-                     + `${fmt(b.charge_search.best.delta_deg, 2)}°, from the seed `
-                     + `(${fmt(b.charge_search.seed.V1_peak_V, 3)} V, ${fmt(b.charge_search.seed.delta_deg, 2)}°). `
-                     + `${b.charge_search.n_coarse_solves} coarse solves at `
-                     + `${b.charge_search.coarse_steps_per_period} steps/period, confirmed at `
-                     + `${b.charge_search.fine_steps_per_period}`
-                     + (b.charge_search.coarse_to_fine_shift_W != null
-                         ? ` (coarse→fine moved P_charge by ${fmt(b.charge_search.coarse_to_fine_shift_W, 1)} W)` : '')
-                     + `. ${b.charge_search.method}. ${b.charge_search.caveat}.`}/>
-          )}
-        </Box>
-      </Box>
-        );
-      })()}
-
+      {charging}
     </Paper>
   );
 };

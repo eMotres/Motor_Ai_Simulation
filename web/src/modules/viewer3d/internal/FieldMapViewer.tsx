@@ -615,6 +615,8 @@ export interface FieldMapViewerProps {
   selected: string;
   onSelect: (id: string) => void;
   height?: number;
+  /** the part list starts closed (a small card: the open list would cover the picture) */
+  treeCollapsed?: boolean;
   /** per-output extras, rendered in the same toolbar row as short controls */
   controls?: React.ReactNode;
   /** host actions on the right of the toolbar (Re-solve, Solve, …) */
@@ -633,7 +635,7 @@ export interface FieldMapViewerProps {
 }
 
 const FieldMapViewer: React.FC<FieldMapViewerProps> = ({
-  outputs, selected, onSelect, height = 460, controls, actions,
+  outputs, selected, onSelect, height = 460, treeCollapsed, controls, actions,
   contextLabel, contextTip, contextColor, busy, busyNote, error, placeholder,
   fitKey,
 }) => {
@@ -929,6 +931,7 @@ const FieldMapViewer: React.FC<FieldMapViewerProps> = ({
               hiddenKeys={treeHidden}
               onToggle={toggleTree}
               style={{ top: 8, left: 8, zIndex: 4, width: 176 }}
+              defaultCollapsed={treeCollapsed}
               rowsMaxHeight={Math.max(120, height - 70)}
             />
           )}

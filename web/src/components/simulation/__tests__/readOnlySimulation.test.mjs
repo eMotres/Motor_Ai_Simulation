@@ -111,7 +111,7 @@ test('TransientCharts read-only: every effect that fetches, listens to the workb
   ];
   for (const m of markers) assert.match(src, m, String(m));
   // controls: history popovers and both Recompute links are not rendered
-  assert.match(src, /\{!readOnly && <Box sx=\{\{ display: 'flex', alignItems: 'center', gap: 0\.25 \}\}>\s*<HistoryPopover/);
+  assert.match(src, /\{!readOnly && <HistoryPopover/);
   assert.match(src, /\{!readOnly && !geoStale && historyNoticeFor\(data\)/);
   assert.match(src, /\{!readOnly && coupledHistory && !busy/);
   assert.match(src, /const geoStale = !readOnly && !!data/);

@@ -3,20 +3,18 @@
  * numbers resolved for the open machine.  Choosing a preset fills the stored Mesh-tab and step-count fields (lib/meshPresets);
  * every manual control stays; a manual change reads "custom".
  */
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React from 'react';
 import { MenuItem, Select, Tooltip, Box, Typography, Chip } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import { nsT } from '../../i18n/nsT';
 import { useUIStore } from '../../stores/uiStore';
-import {
-  applyPreset, fetchMeshPresets, matchPreset, readCurrentSettings,
-  type PresetChoice, type PresetSet, type ResolvedPreset,
-} from '../../lib/meshPresets';
+import { applyPreset, type ResolvedPreset } from '../../lib/meshPresets';
+import { useMeshPresets } from '../../lib/useMeshPresets';
 
 const tx = nsT('simulation');
-const EVENTS = ['sim-settings-restored', 'mesh-preset-applied', 'sim-design-applied', 'family-changed', 'descent-eval-params', 'storage'];
 
-function numbersOf(p: ResolvedPreset): string {
+/** The numbers behind a preset, one line. */
+export function presetNumbers(p: ResolvedPreset): string {
   const v = p.values;
   if (!v) return p.error ?? '';
   const sec = v.n_sectors > 1 ? `1/${v.n_sectors}` : tx('meshPresetFullRing');
@@ -33,25 +31,9 @@ function numbersOf(p: ResolvedPreset): string {
 export const MeshPresetSelect: React.FC<{ dense?: boolean; readOnly?: boolean }> = ({ dense = false, readOnly = false }) => {
   useTranslation('simulation');
   const goToTab = useUIStore((st: any) => st.setActiveTab);                       // re-render on language change; lazy-loads the namespace
-  const [set, setSet] = useState<PresetSet | null>(null);
-  const [failed, setFailed] = useState<string | null>(null);
-  const [tick, setTick] = useState(0);
-  const load = useCallback(() => {
-    fetchMeshPresets().then(s => { setSet(s); setFailed(null); }).catch((e: unknown) => setFailed(e instanceof Error ? e.message : String(e)));
-  }, []);
-  useEffect(() => {
-    load();
-    const bump = () => setTick(t => t + 1);
-    const machine = () => { load(); bump(); };
-    for (const e of EVENTS) window.addEventListener(e, e === 'family-changed' || e === 'sim-design-applied' ? machine : bump);
-    return () => { for (const e of EVENTS) {
-      window.removeEventListener(e, e === 'family-changed' || e === 'sim-design-applied' ? machine : bump);
-    } };
-  }, [load]);
-  // the match is re-read from the stored fields whenever any panel changes them
-  const choice: PresetChoice = useMemo(() => matchPreset(readCurrentSettings(), set), [set, tick]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const { set, failed, choice } = useMeshPresets();
   const tip = set
-    ? set.presets.map(p => `${p.label}: ${numbersOf(p)}`).join('\n') + `\n${tx('meshPresetVersion')} ${set.version}`
+    ? set.presets.map(p => `${p.label}: ${presetNumbers(p)}`).join('\n') + `\n${tx('meshPresetVersion')} ${set.version}`
     : (failed ? `${tx('meshPresetUnavailable')}: ${failed}` : '');
   if (readOnly) {
     // The preset is switched in ONE place, the Mesh tab (owner 2026-11-17); here it only shows which one is active.

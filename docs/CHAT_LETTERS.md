@@ -1,7 +1,12 @@
 # The letter to somebody added to a project of the chat
 
 When a person is added to a project in AeroStator Chat, the chat asks AeroStator to send one letter. AeroStator owns the text: it is fixed,
-in English, plain text, with one link, the address of the chat. It carries no code and no token, gives no right and creates no account.
+in English and then the same in Chinese, plain text, with one link, the address of the chat (once in each language). It carries no code
+and no token, gives no right and creates no account.
+
+One letter for everybody (2026-12-26): it says to sign in with the AeroStator account or with Google, using the address it went to, and
+that somebody without an AeroStator account presses "Sign in with AeroStator", then "Create account", and registers with the same address.
+The chat finds the person by that address only when AeroStator or Google has confirmed it.
 
 The calls are signed as described in [CHAT_PROJECT_FILES.md](CHAT_PROJECT_FILES.md). Without `MOTRES_CHAT_CALLS_SECRET` both routes are a
 404 and everything else works as before.

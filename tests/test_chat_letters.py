@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 import json
 import secrets
 import time
@@ -59,12 +60,21 @@ def test_the_letter_as_the_person_gets_it(web):
     assert r.headers["cache-control"] == "no-store"
     msg, = web.out
     assert msg["To"] == "New.One@example.test" and not msg["Cc"] and not msg["Bcc"] and not msg.is_multipart()
-    assert msg["Subject"] == 'Invitation to the project "Плата {email} 80 V" in AeroStator Chat'
+    assert msg["Subject"] == 'Invitation to the project "Плата {email} 80 V" in AeroStator Chat / 邀请您加入 AeroStator Chat 项目“Плата {email} 80 V”'
     assert msg.get_content() == (
         'Hello,\n\nAnn Example invites you to the project "Плата {email} 80 V" in AeroStator Chat.\n\n'
-        "Open the chat: https://chat.aerostator.com\nSign in with Google using this e-mail address: New.One@example.test\n\n"
-        "If you did not expect this letter, you can ignore it.\n\nAeroStator Chat\n")
-    assert msg.get_content().count("://") == 1
+        "Open the chat: https://chat.aerostator.com\n"
+        "Sign in with your AeroStator account or with Google, using this e-mail address: New.One@example.test\n"
+        'No AeroStator account yet? Press "Sign in with AeroStator", then "Create account", and register with the same address.\n\n'
+        "If you did not expect this letter, you can ignore it.\n\n"
+        "您好，\n\nAnn Example 邀请您加入 AeroStator Chat 中的项目“Плата {email} 80 V”。\n\n"
+        "打开聊天： https://chat.aerostator.com\n"
+        "请使用此邮箱地址，通过您的 AeroStator 账户或 Google 登录：New.One@example.test\n"
+        "还没有 AeroStator 账户？请点击“使用 AeroStator 登录”，然后点击“创建账户”，并使用同一邮箱地址注册。\n\n"
+        "如果您没有预料到这封邮件，可以忽略它。\n\nAeroStator Chat\n")
+    # one link, the chat's, once in each language; nothing else a mail program would turn into one
+    assert re.findall(r"https?://\S+", msg.get_content()) == ["https://chat.aerostator.com"] * 2
+    assert not L._LINK.search(msg.get_content().replace("https://chat.aerostator.com", ""))
 
 
 def test_the_template_is_the_text_that_is_sent(web):

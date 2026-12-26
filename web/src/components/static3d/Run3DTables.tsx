@@ -11,11 +11,13 @@ import { fmt, fmtDiff, periodRows, smallInput, span, thousands, when, type RunDo
 const cell = { fontSize: 13, py: 0.5, px: 0.5, whiteSpace: 'nowrap' } as const;
 /** Notes that change what a number is worth: they are seen, not only found under the pointer. */
 const SEEN = ['few_angles', 'ref_few_steps', 'ref_other_temp', 'ref_at_current', 'knee'];
+/** Up to here the row stays plain: the limit is 2 % of the magnet lost for good, and a few cells at an edge are always beyond the knee. */
+const KNEE_VOLUME_PCT = 2;
 const Rows: React.FC<{ rows: TableRow[]; total?: TableRow }> = ({ rows, total }) => {
   const { t } = useTranslation('field3d');
   const line = (r: TableRow, bold = false): React.ReactNode => {
     const w = bold ? 700 : 400, name = t(`row.${r.key}`, { defaultValue: r.key }), notes = r.notes.map((n) => t(`note.${n}`, { defaultValue: '' })).filter(Boolean).join(' ');
-    const open = r.notes.some((n) => SEEN.includes(n)), amber = r.notes.includes('few_angles') || (r.key === 'demag_volume_pct' && (r.value ?? 0) > 0) ? 'warning.dark' : undefined;
+    const open = r.notes.some((n) => SEEN.includes(n)), amber = r.notes.includes('few_angles') || (r.key === 'demag_volume_pct' && (r.value ?? 0) > KNEE_VOLUME_PCT) ? 'warning.dark' : undefined;
     return <Tr key={r.key} data-row={r.key}>
       <TableCell sx={{ ...cell, fontWeight: w, whiteSpace: 'normal', cursor: notes ? 'help' : undefined }}><Tooltip title={open ? '' : notes} arrow enterTouchDelay={0}><span>{name}</span></Tooltip>{open && <Box component="span" data-testid="run3d-note" sx={{ color: amber, ml: 0.5 }}><HelpTip title={notes} /></Box>}</TableCell>
       {r.value === null

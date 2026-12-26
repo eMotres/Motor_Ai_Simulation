@@ -41,6 +41,12 @@ def _cold():
         pass
 
 
+#: The pre-pass history each plain `_run` of a case left beside its magnet for
+#: the NEXT run of the machine, by (case, demag method): read before the caches
+#: are cleared.
+_HISTORY_LEFT: Dict[Any, Any] = {}
+
+
 def _run(case: str = "p2_eddy", **over: Any) -> Dict[str, Any]:
     kw = dict(CASES[case]); kw.update(over)
     _cold()
@@ -49,6 +55,9 @@ def _run(case: str = "p2_eddy", **over: Any) -> Dict[str, Any]:
         return fem_transient_sliding_band(geo_override=dict(GEO_30MM), rpm=RPM,
                                           connection=CONNECTION, **kw)
     finally:
+        if set(over) <= {"tdm_demag"}:
+            _HISTORY_LEFT[case, over.get("tdm_demag")] = (
+                F._SB_WARM_CACHE.get("last") or {}).get("demag_history")
         set_request_materials(None)
         _cold()
 
@@ -552,15 +561,14 @@ def test_the_demag_shortcut_is_adaptive_two_windows_and_not_qualified(
     orbit; Br carried to every pole image with np.minimum (never rises);
     labelled not qualified.  Close to the full pre-pass on the fixture.
 
-    RED since the last line is reached again (2026-12-25), and left red: the
-    mean torque of the shortcut is 0.3983 N*m against 0.3974 of the full
-    pre-pass, 0.21 % too HIGH, limit 0.20 %.  Two windows leave part of the
-    demagnetisation out and Br never rises, so the error is on the flattering
-    side.  For the optimiser, which runs its candidates this way
-    (refine_proc.py): two candidates closer than about 0.2 % in torque are
-    not ranked by such a run (measured on this one fixture), and one near its
-    demagnetisation limit looks a little better than it is.  No reported
-    number comes from it: a final point takes the full pre-pass."""
+    The last line was RED until 2026-12-26: 0.3983 N*m against 0.3974 of the
+    full pre-pass, 0.21 % too HIGH, limit 0.20 %.  Repaired in the calculation,
+    with the same limit, reference and machine (now 0.39742 against 0.39743):
+    each window handed on the damage of its worst magnet alone, and the first
+    one started between two positions of the full pre-pass's 1/6-period grid
+    and stopped before a magnet met its next bad instant.  Other machines and
+    the cost: docs/TDM_PROTOTYPE_2026-09-30.md, section 6.3.  No reported
+    number comes from the shortcut: a final point takes the full pre-pass."""
     d = _run("p2_demag_eddy", tdm_demag="shortcut")
     assert d["eddy_method"] == "tdm"
     assert d["eddy_method_note"].startswith("tdm: demag SHORTCUT")
@@ -577,19 +585,56 @@ def test_the_demag_shortcut_is_adaptive_two_windows_and_not_qualified(
         assert w["torque"]["torque_method"] == d["torque_method"]
     # the second window is chosen on the UPDATED orbit (its own prediction)
     assert ws[1]["selection"]["predicted_drop"] != ws[0]["selection"]["predicted_drop"]
+    # the first one lies on the full pre-pass's 1/6-period grid and is marched
+    # on (the next window, the one half a period later); the second is not
+    first, second = (w["selection"] for w in ws)
+    assert first["window_frames"][0] % 2 == 0
+    assert first["marched_frames"] == [
+        [r[0], r[-1]] for r in TP.demag_first_march(first["worst_frame"], 2, 12)]
+    assert second["marched_frames"] == [second["window_frames"]]
+    assert [w["frames"] for w in ws] == [6, 2]
     s = d["demag_settle"]
     assert s["image_history"]["method"].startswith("pole-image transfer")
+    # two windows were enough, by the rule that also ends the full pre-pass
+    assert s["settled"] is True
     # the Br the two windows did not reach is ratcheted in the reported
-    # window: a gate miss there is kept, labelled (measured on the fixture:
-    # state 1.5e-3, torque 7.8e-4) — never silently; a rejected attempt
-    # would have marched
+    # window: a gate miss there is kept, labelled (measured on the fixture
+    # before the repair: state 1.5e-3, torque 7.8e-4; now none) — never
+    # silently; a rejected attempt would have marched
     gate = d["tdm"]["gate"]
     if gate["ok"] is not True:
         # Br still moving beyond its own limit is named before the shortcut
         assert gate["kept_because"].startswith(
             "demag shortcut" if s.get("moved_settled", s["settled"])
             else "demag not settled")
+    # its magnet is not a full pre-pass's: the next run of this machine builds
+    # its own, so the map is left without the history that run would check it
+    # against (the full pre-pass leaves one)
+    assert _HISTORY_LEFT["p2_demag_eddy", None]["validated"] is True
+    assert _HISTORY_LEFT["p2_demag_eddy", "shortcut"] is None
     assert d["T_avg_Nm"] == pytest.approx(tdm_demag["T_avg_Nm"], rel=2e-3)
+
+
+def test_the_shortcut_goes_on_while_the_damage_creeps():
+    """Deep field weakening: each pass weakens the neighbours a little more, and
+    the full pre-pass itself needs six periods.  Two windows stopped there until
+    2026-12-26; the shared settle rule asks for further ones, each at the new
+    worst instant, until it is met.  Measured against the full pre-pass of this
+    duty (0.206182 N*m): the orbit +1.05 % after two windows, +0.10 % after the
+    seventh, the reported torque +0.06 %.  Only the rule is checked here: that
+    full pre-pass takes twice as long as this test."""
+    d = _run("p2_demag_eddy", gamma_deg=60.0, tdm_demag="shortcut")
+    ws = d["tdm"]["demag"]["windows"]
+    assert 2 < len(ws) <= TP.DEMAG_SHORTCUT_MAX_WINDOWS
+    assert d["demag_settle"]["settled"] is True
+    assert d["tdm_experimental"] is True and d["qualified"] is False
+    # the torque closes on its end, each step shorter than the one before, and
+    # what the last two say is still ahead is inside the limit used above
+    T = [w["torque"]["T_mean"] for w in ws]
+    step = [abs(b - a) for a, b in zip(T, T[1:])]
+    assert all(b < a for a, b in zip(step, step[1:])), T
+    q = step[-1] / step[-2]
+    assert step[-1] * q / (1.0 - q) < 2e-3 * abs(T[-1]), T
 
 
 def test_the_environment_cannot_select_the_shortcut(monkeypatch, tdm_demag):

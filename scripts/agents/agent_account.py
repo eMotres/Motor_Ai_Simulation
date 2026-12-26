@@ -60,6 +60,9 @@ PROJECT DOCUMENTS (2026-12-23, coordinator): it may also list the documents of a
 ``internal=true`` exactly once and hold nothing but file, folder, revision and internal (``price_restricted`` is refused whatever it says); a form it cannot read to the
 last byte is refused.  The site drops ``internal`` without a word when the account is not MOTRES staff, so the gate asks it first.  Archiving stays closed: the site
 archives a project document with DELETE only.
+DIAGRAMS (2026-12-26, coordinator): the same lease reads the diagrams of a project (tab Schemas) and saves one, PUT .../schemas/{id}, with "internal": true only; a
+diagram that is open to everybody already is not saved this way, nor opened, renamed or archived: that takes an ordinary lease.
+
 ONE REVISION (2026-12-23, coordinator): ``--production --publish-revision "<die>/<config>"`` also opens POST .../revisions/preview, POST .../revisions and
 PUT .../files/{file_id}/share (the new files go to the categories that saw the old ones) of THAT production.
 Publishing tells the supplier (the Discussion and the digest; with ``urgent`` a mail to every member at once), so it needs the owner's yes on the preview's text and is never
@@ -570,7 +573,9 @@ PRODUCTION_ROUTES = frozenset({
     ("POST", "/api/production/*/*/documents"), ("POST", "/api/production/*/*/documents/*/archive"),
     ("GET", "/api/projects/*/model3d"), ("GET", "/api/projects/*/model3d/*/model.glb"),
     ("POST", "/api/projects/*/model3d"), ("PATCH", "/api/projects/*/model3d/*"),
-    ("GET", "/api/projects/*/documents"), ("POST", "/api/projects/*/documents")})      # the upload: see internal_upload_refusal
+    ("GET", "/api/projects/*/documents"), ("POST", "/api/projects/*/documents"),        # the upload: see internal_upload_refusal
+    ("GET", "/api/projects/*/schemas"), ("GET", "/api/projects/*/schemas/*"), ("GET", "/api/projects/*/schemas/*/versions/*"),
+    ("PUT", "/api/projects/*/schemas/*")})                                              # a saved diagram: see internal_diagram_refusal and Gate.open_diagram
 #: ... and may read besides ``/api/production``
 PRODUCTION_READS = ("/api/production", "/api/orders", "/api/stock")
 #: request headers the gate passes on; ``X-Take-Id`` is refused, the rest is dropped
@@ -633,6 +638,27 @@ def internal_upload_refusal(ctype, body):
     return None if "file" in form else "no file"
 
 
+def is_diagram_save(method, target):
+    """Whether the request saves a diagram of a project (tab Schemas)."""
+    split = production_path(target)
+    return method == "PUT" and split is not None and split[0][:2] == ["api", "projects"] and split[0][3:4] == ["schemas"]
+
+
+def internal_diagram_refusal(body):
+    """Why the save of a diagram is refused, or None when its body says ``"internal": true`` once.  Read as the site reads it (``json.loads`` of the bytes)."""
+    def once(pairs):
+        if len({k for k, _ in pairs}) != len(pairs):
+            raise ValueError("a name is given twice")
+        return dict(pairs)
+    try:
+        got = json.loads(body or b"", object_pairs_hook=once)
+    except (ValueError, RecursionError):
+        return "the body is not one plain JSON object"
+    if not isinstance(got, dict):
+        return "the body is not one plain JSON object"
+    return None if got.get("internal") is True else 'a diagram is saved with "internal": true only'
+
+
 def publish_target(text):
     """``DIE/CONFIG`` of ``--publish-revision`` as ``(die, config)``."""
     parts = tuple(text.split("/"))
@@ -669,7 +695,7 @@ def production_refusal(method, target, headers=None, publish=None):
     if publish and revision_route(method, segs):
         return None if tuple(segs[2:4]) == tuple(publish) else "this lease publishes a revision and shares files of %s only" % "/".join(publish)
     if method in ("GET", "HEAD"):
-        return None if "/" + "/".join(segs[:2]) in PRODUCTION_READS else "it reads %s and a project's model3d and document list only" % ", ".join(PRODUCTION_READS)
+        return None if "/" + "/".join(segs[:2]) in PRODUCTION_READS else "it reads %s and a project's model3d, document list and diagrams only" % ", ".join(PRODUCTION_READS)
     if method not in ("POST", "PUT", "PATCH", "DELETE"):
         return "method %s" % method
     if segs[:2] != ["api", "production"] or len(segs) < 5 or segs[4] not in PRODUCTION_WRITES:
@@ -726,6 +752,21 @@ def production_gate(api, key, publish=None, note=None):
                 staff_of.add(path)
             return None
 
+        def open_diagram(self):
+            """Such a save must not change what a customer reads: a diagram that is open to everybody is renewed under an ordinary lease.  Asked before every save."""
+            segs, path = production_path(self.path)
+            try:
+                url = api + path.partition("?")[0].rpartition("/")[0]
+                with site.open(urllib.request.Request(url, headers={"Authorization": "Bearer " + key}), timeout=60) as r:
+                    got = json.loads(r.read().decode("utf-8"))
+                if got.get("staff") is not True:
+                    return "the site would not keep the diagram internal for this account"
+                if any(row["id"] == segs[4] and not row.get("internal") and row.get("automatic") is not True for row in got["schemas"]):
+                    return "the diagram %s is open to everybody; save yours under another name, or take an ordinary lease" % segs[4]
+            except Exception as exc:                            # noqa: BLE001 - say what failed, never the key
+                return "the site did not say who reads this diagram (%s)" % (getattr(exc, "code", None) or type(exc).__name__)
+            return None
+
         def handle_one(self):
             if not hmac.compare_digest((self.headers.get("Authorization") or "").encode(), ("Bearer " + token).encode()):
                 return self.refuse(401, "production_lease", "agent-account: not the token of this lease")
@@ -742,6 +783,10 @@ def production_gate(api, key, publish=None, note=None):
                 why = internal_upload_refusal(self.headers.get("Content-Type"), body) or self.not_staff()
                 if why:
                     return self.refuse(403, "production_lease", "agent-account: POST refused under a --production lease: %s" % why)
+            if is_diagram_save(self.command, self.path):
+                why = internal_diagram_refusal(body) or self.open_diagram()
+                if why:
+                    return self.refuse(403, "production_lease", "agent-account: PUT refused under a --production lease: %s" % why)
             publication = is_publication(self.command, self.path)
             if publication and not once.acquire(blocking=False):
                 return self.refuse(403, "production_lease", "agent-account: one publication per lease, and this lease has used it")

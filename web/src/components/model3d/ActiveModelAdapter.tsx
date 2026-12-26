@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import { PART_COLORS } from '../../lib/partColors';
 import { useMotorStore } from '../../stores/motorStore';
 import { useMotorMeshExtruded } from '../viewer3d/ApiMotorMesh';
+import { coilBodies, coilsHint } from './coilBodies';
 import { usePartStates } from '../materials/usePartStates';
 import type { PartTreeProps, UnifiedViewerProps } from '../../modules/viewer3d';
 import { useTranslation } from 'react-i18next';
@@ -23,11 +24,11 @@ export function useActiveViewerAdapter() {
   const parts = useMemo(() => {
     if (!data) return null;
     const parts: NonNullable<UnifiedViewerProps['activeParts']> = [];
-    for (const [key,mesh] of Object.entries(data)) {
+    for (const [key,mesh] of Object.entries(coilBodies(data))) {
       const state=stateKey(key); if (state&&excluded.has(state)) continue;
       if (!mesh?.vertices?.length) continue;
       const translucent=key==='in_band'||key==='out_band';
-      parts.push({key,family:familyOf(key),colour:colourOf(key),vertices:mesh.vertices,faces:mesh.faces,opacity:translucent ? 0.12 : 1});
+      parts.push({key,family:familyOf(key),colour:colourOf(key),vertices:mesh.vertices,faces:mesh.faces,opacity:translucent ? 0.12 : 1,edges:mesh.edges,creaseDeg:mesh.creaseDeg,instances:mesh.instances,explodeMm:mesh.explodeMm});
     }
     return parts;
   },[data,excluded]);
@@ -40,11 +41,11 @@ export function useActiveViewerAdapter() {
       ['wire_insulation',t('activeTree.enamel'),PART_COLORS.enamel],['in_band',t('activeTree.inBand'),PART_COLORS.inBand],['out_band',t('activeTree.outBand'),PART_COLORS.outBand]] as const) {
       const p=parts.find(x=>x.key===key); if (p) tree.push({key:key==='stator_core'?'stator':key==='rotor_core'?'rotor':key,label,colour,sceneNames:[p.key],defaultVisible:!translucentKey(key)});
     }
-    const coils=names('coils'), magnets=names('magnets');
-    if (coils.length) tree.splice(2,0,{key:'coils',label:t('activeTree.coils'),colour:PART_COLORS.copper,sceneNames:coils.map(p=>`coil:${Number(p.key.slice(5))}`),children:coils.map(p=>({key:p.key,label:t('activeTree.coil',{n:Number(p.key.slice(5))+1}),colour:p.colour,sceneNames:[`coil:${Number(p.key.slice(5))}`]}))});
+    const coils=names('coils'), magnets=names('magnets'), hint=coilsHint(data,(key,values)=>t(`activeTree.${key}`,values));
+    if (coils.length) tree.splice(2,0,{key:'coils',label:t('activeTree.coils'),hint,colour:PART_COLORS.copper,sceneNames:coils.map(p=>`coil:${Number(p.key.slice(5))}`),children:coils.map(p=>({key:p.key,label:t('activeTree.coil',{n:Number(p.key.slice(5))+1}),hint,colour:p.colour,sceneNames:[`coil:${Number(p.key.slice(5))}`]}))});
     if (magnets.length) tree.splice(coils.length?3:2,0,{key:'magnets',label:t('activeTree.magnets'),colour:PART_COLORS.magnetN,sceneNames:magnets.map(p=>`magnet:${Number(p.key.slice(7))}`),children:magnets.map(p=>({key:p.key,label:t('activeTree.magnet',{n:Number(p.key.slice(7))+1,pole:Number(p.key.slice(7))%2===0?'N':'S'}),colour:p.colour,sceneNames:[`magnet:${Number(p.key.slice(7))}`]}))});
     return tree;
-  },[parts,t]);
+  },[parts,data,t]);
   return {parts,tree,sourceKey:`${JSON.stringify(geometry)}:${parts?.map(p=>p.key).join(',') ?? ''}:${[...excluded].sort().join(',')}`};
 }
 function translucentKey(key:string):boolean { return key==='in_band'||key==='out_band'||key==='wire_insulation'||key==='slot_insulation'; }

@@ -10109,7 +10109,7 @@ def _fem_transient_sliding_band_once(
                         # below, once the orbit re-solve is defined.
                         _td_dm["experimental"] = True
                         _dm_shortcut_used = True
-                        _tdm_note = ("tdm: demag SHORTCUT (adaptive two 1/6-period "
+                        _tdm_note = ("tdm: demag SHORTCUT (adaptive 1/6-period "
                                      "windows; optimizer candidates only, not "
                                      "qualified) — the full pre-pass gives the "
                                      "reported numbers")
@@ -10164,15 +10164,32 @@ def _fem_transient_sliding_band_once(
                         # CURRENT orbit and Br, the (magnet, instant) with the
                         # largest predicted Br loss (`predicted_demag`, the
                         # ratchet rule without the update) is located; a window
-                        # of exactly 1/6 period around it is marched with the
-                        # ratchet; that magnet's Br map is carried to every pole
-                        # image and taken element-wise with np.minimum against the
-                        # current Br (irreversible: Br never rises, checked); the
-                        # orbit is re-solved — and the selection is REPEATED on
-                        # the updated orbit for the second window.  The reported
+                        # of exactly 1/6 period there is marched with the
+                        # ratchet; the damage is carried to every pole image and
+                        # taken element-wise with np.minimum against the current
+                        # Br (irreversible: Br never rises, checked); the orbit
+                        # is re-solved — and the selection is REPEATED on the
+                        # updated orbit for the second window.  The reported
                         # period's settle checks are the shared ones (Br change,
-                        # and the drift of the reported torque between the two
-                        # windows' orbits).
+                        # and the drift of the reported torque between the last
+                        # two windows' orbits).
+                        #
+                        # REPAIRED 2026-12-26 (docs/TDM_PROTOTYPE_2026-09-30.md
+                        # section 6.3, measured window by window): it stood up to
+                        # 0.3 % of the torque above the full pre-pass in light
+                        # and medium damage and 1.3 % above it in heavy damage.
+                        #   * EVERY magnet's damage is carried to all images, as
+                        #     the full pre-pass does; it was the worst magnet's
+                        #     alone, and what the others met in the same frames
+                        #     was thrown away.
+                        #   * The first window starts on the full pre-pass's own
+                        #     1/6-period grid and is marched on, each magnet with
+                        #     its own damage, before the images are merged
+                        #     (`demag_first_march` says why).
+                        #   * A further window only while the shared rule finds
+                        #     the last one not settled (Br change, torque and
+                        #     ripple drift), at most
+                        #     DEMAG_SHORTCUT_MAX_WINDOWS.
                         # exactly 6 frames for 1/6 of 36 (the old ceil(0.1666667 N)
                         # gave 7)
                         _W = _tdm.demag_window_frames(
@@ -10180,7 +10197,7 @@ def _fem_transient_sliding_band_once(
                         _td_dm["window_frames_count"] = int(_W)
                         _td_dm["windows"] = []
                         _td_dm["march"] = {"frames": 0, "solves": 0, "ratchet_trips": 0}
-                        for _wi in (1, 2):
+                        for _wi in range(1, _tdm.DEMAG_SHORTCUT_MAX_WINDOWS + 1):
                             _t_sel = _t.time()
                             _pred = []
                             for _k in range(_td_nspp):
@@ -10194,48 +10211,67 @@ def _fem_transient_sliding_band_once(
                                                    "predicted demag")
                             _kw, _mw = np.unravel_index(int(np.argmax(_pred)),
                                                         _pred.shape)
-                            _k0 = int(_kw) - _W // 2
+                            if _wi == 1:
+                                _runs = _tdm.demag_first_march(int(_kw), _W, _td_nspp)
+                            else:
+                                _k0 = int(_kw) - _W // 2
+                                _runs = [list(range(_k0, _k0 + _W))]
+                            _k0 = int(_runs[0][0])
                             _sel = {"window": _wi, "worst_frame": int(_kw),
                                     "worst_magnet_tag": int(_dmst.mags[_mw]["tag"]),
                                     "predicted_drop": float(_pred[_kw, _mw]),
-                                    "window_frames": [int(_k0), int(_k0 + _W - 1)],
+                                    "window_frames": [_k0, _k0 + _W - 1],
+                                    "marched_frames": [[int(_r_[0]), int(_r_[-1])]
+                                                       for _r_ in _runs],
                                     "selection_s": _t.time() - _t_sel}
                             if float(_pred.max()) <= 0.0:
                                 _sel["skipped"] = "no element reaches the knee on the orbit"
                                 _td_dm["windows"].append(_sel)
                                 break
                             _b0w = _br_glob.copy()
-                            _mres = _tdm.demag_march(
-                                list(range(_k0, _k0 + _W)),
-                                (_td_orbit(_k0 - 1, _td_As), _td_orbit(_k0 - 2, _td_As)),
-                                _td_orbit_start, _td_solve_frame, _td_ratchet, log=log)
-                            _new, _mapi = _tdm.map_br_from_reference(
-                                _dmst.mags, int(_mw), _br_glob, _td_maps)
+                            _nfw = 0
+                            for _run in _runs:
+                                _mres = _tdm.demag_march(
+                                    _run, (_td_orbit(_run[0] - 1, _td_As),
+                                           _td_orbit(_run[0] - 2, _td_As)),
+                                    _td_orbit_start, _td_solve_frame, _td_ratchet,
+                                    log=log)
+                                _nfw += int(_mres["frames"])
+                                for _ck in ("frames", "solves", "ratchet_trips"):
+                                    _td_dm["march"][_ck] += int(_mres[_ck])
+                            _n_dmpre += _nfw
+                            # every magnet's damage on every pole image (the maps
+                            # cover all images of all magnet elements, or there is
+                            # no shortcut at all: `_td_maps` None above)
+                            _mapi = {"images": 1 + len(_td_maps),
+                                     "of": int(_poles_per_sector),
+                                     "complete": bool(1 + len(_td_maps)
+                                                      == int(_poles_per_sector))}
                             if not _mapi["complete"]:
                                 raise RuntimeError(
-                                    "TDM demag shortcut: the pole map left %d of %d "
-                                    "magnet elements unmapped"
-                                    % (_mapi["of"] - _mapi["mapped"], _mapi["of"]))
-                            _br_glob[:] = np.minimum(_br_glob, _new)
+                                    "TDM demag shortcut: the pole map knows %d of %d "
+                                    "pole images" % (_mapi["images"], _mapi["of"]))
+                            _br_glob[:] = np.minimum(_br_glob, _tdm.image_min_br(
+                                _dmst.mags, _br_glob, _td_maps))
                             if np.any(_br_glob > _b0w + 1e-12):
                                 raise RuntimeError("TDM demag shortcut: Br rose "
                                                    "(irreversibility violated)")
                             _td_rebuild_fmag()
-                            _n_dmpre += int(_mres["frames"])
-                            for _ck in ("frames", "solves", "ratchet_trips"):
-                                _td_dm["march"][_ck] += int(_mres[_ck])
                             _td_resolve_orbit("after demag shortcut window %d" % _wi)
                             _td_mark("demag")
                             _ow = _td_observe(_td_As, _td_Us, _td_orbit(-1, _td_As),
                                               _td_orbit(-2, _td_As), list(range(_td_N)))
                             _rec_w = dict(_dm_change(_b0w, _br_glob),
-                                          frames=int(_mres["frames"]), map=_mapi,
+                                          frames=_nfw, map=_mapi,
                                           selection=_sel, monotone=True,
                                           torque={"T_mean": float(_ow["T_mean"]),
                                                   "ripple_pct": float(_ow["ripple_pct"]),
                                                   "torque_method": _ow["torque_method"]})
                             _td_dm["windows"].append(_rec_w)
                             _dm_passes.append(_rec_w)
+                            if (_wi >= 2 and _dm_is_settled(_rec_w)
+                                    and _dm_drift(_dm_passes)["ok"]):
+                                break
                     if not (_td_dmode == "shortcut" and _td_maps is not None):
                         # THE FIXED POINT (shared rule, `_dm_settle_tol`): the
                         # period BEFORE the reported window, θ < 0 — the march's
@@ -10307,8 +10343,10 @@ def _fem_transient_sliding_band_once(
                     _td_dm["br_map"] = [float("%.6g" % _v) for _v in _br_glob[_mi_all]]
                     _tdm_info["t"]["demag"] = (_t.time() - _t_s
                                                - _tdm_info["t"].get("resolve", 0.0))
-                    # the orbit on the final magnet
-                    _td_resolve_orbit("final")
+                    # the orbit on the final magnet (the shortcut re-solves it
+                    # after every window, so its last one IS on this Br map)
+                    if not _dm_shortcut_used:
+                        _td_resolve_orbit("final")
                     _tdm_info["resolve"] = _td_rs
                     _tdm_info["demag"] = _td_dm
                 elif demag and _dm_seeded:
@@ -13492,8 +13530,8 @@ def _fem_transient_sliding_band_once(
         _dm_moved_ok = _dm_is_settled(_dm_settle)
         try:
             if _dm_shortcut_used:
-                # the shortcut carries the worst magnet's history to EVERY pole
-                # image by the symmetry map: complete when every map was
+                # the shortcut carries every magnet's history to ALL pole
+                # images by the symmetry map: complete when every map was
                 _dm_img_ok = bool(_dm_passes) and all(
                     (_p_.get("map") or {}).get("complete") for _p_ in _dm_passes)
                 _dm_img_rec = {"method": "pole-image transfer (demag shortcut)",
@@ -13639,7 +13677,7 @@ def _fem_transient_sliding_band_once(
             elif ("error" not in _gate and _dm_shortcut_used and _dm_settle is not None
                   and float(_dm_settle.get("element_max") or 0.0) > 0.0):
                 # the demag SHORTCUT (optimizer candidates, not qualified): the
-                # Br its two windows did not reach is still ratcheted in the
+                # Br its windows did not reach is still ratcheted in the
                 # reported window, so the window departs from the frozen-Br
                 # orbit by the ratchet, not by an orbit error (the closure march
                 # and the error estimate judge the orbit).  Kept, labelled.
@@ -14293,8 +14331,13 @@ def _fem_transient_sliding_band_once(
             # Br map (the same-machine carry below the seed) judges its one
             # checking period against this history; the safe cache was its
             # only reader before.
+            # Never from the demag SHORTCUT (as in the warm library below): its
+            # map is not a full pre-pass, and with a history beside it the next
+            # run of this machine would check it with one period instead of
+            # building its own.
             if (demag and _dm_settle
-                    and _dm_settle.get("settled") is True):
+                    and _dm_settle.get("settled") is True
+                    and not _dm_shortcut_used):
                 _history0 = (_dm_inherited_history or {}) if _dm_seeded else {}
                 _pass_rows = list(_history0.get("prepass") or [])
                 for _pr in (_dm_settle.get("prepass") or []):

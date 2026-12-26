@@ -4,6 +4,9 @@
 
 import type { PartNames } from './partTree';
 
+/** window event after a saved construction table: what is drawn from the configuration (the leads of the coils) may have changed */
+export const CONSTRUCTION_SAVED = 'motor:construction-saved';
+
 export interface CadRow {
   name: string;
   /** short human-readable label ("Glass-fibre ring - thickness"); the technical template name is `name` */

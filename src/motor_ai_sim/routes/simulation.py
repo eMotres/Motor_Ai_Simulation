@@ -6945,9 +6945,14 @@ def get_fem_transient(
         # hours earlier).  The resolved fingerprint answers it properly.
         # …and a BACKGROUND solve is never "the motor on screen" even when it
         # solves the very same geometry (passport sweeps — see _BACKGROUND_RUN).
+        # Nor is an optimizer candidate on the demag shortcut, although a search
+        # starts from the loaded machine itself: the solver marks its result not
+        # qualified, and it was filed as this machine's last run, in the results
+        # ledger and, there without the mark, under the duty (2026-12-26).
         _is_live_machine = ((not _geo_ov or
                              _geo_fp_module().same(_sbres.get("geo_fingerprint"), _geometry_fingerprint(None)))
-                            and not _BACKGROUND_RUN.get())
+                            and not _BACKGROUND_RUN.get()
+                            and not _sbres.get("tdm_experimental"))
         # A field of a machine that is NOT the live one (agent / headless
         # saves by explicit routes, 2026-12-21) is not the view's, but it is
         # still some duty's map: filed under the duty the request named, else

@@ -171,6 +171,18 @@
     "rotor": "转子",
     "coils": "线圈",
     "coil": "线圈 {n}",
+    "coilLinks": "同一层并排扁线之间的连接未画出：只有线圈的首端和末端带引线。",
+    "coilEnvelope": "端部已简化：{reason}。槽内直线段为真实形状，两端的光滑实体与端部绕组等高。",
+    "coilStraight": "端部未画出：{reason}。",
+    "coilWhy": {
+      "round_wire": "圆线不逐匝绘制",
+      "strands_in_hand": "多股并绕不逐匝绘制",
+      "touches_itself": "按当前数值，扁线在换层处会与自身接触",
+      "touches_stator": "按当前数值，绕组会碰到定子铁芯",
+      "touches_neighbour": "按当前数值，相邻线圈会相互接触",
+      "touches_rotor": "按当前数值，线圈会碰到转子或轴",
+      "not_buildable": "按当前数值无法生成该线圈"
+    },
     "magnets": "永磁体",
     "magnet": "永磁体 {n} {pole}",
     "shaft": "轴",

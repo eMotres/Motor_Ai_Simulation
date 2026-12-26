@@ -48,6 +48,9 @@ def stored(inputs: Mapping[str, Any], geometry: Optional[Mapping[str, Any]]) -> 
     if not numbers:
         return {"missing": "no_run"}
     die_doc = family._die_doc_for_sig(die)
+    from motor_ai_sim.simulation.geometry_2d import older_coils
+    if older_coils(family._slots_of(die_doc, doc), (duty.get("summary") or {}).get("coil_placement")):
+        return {"missing": "older_coils"}
     moved = family.stored_build_stale(die_doc, doc, name)
     if moved or (geometry is not None and not same_motor(inputs, geometry, die_doc, doc, duty)):
         return {"missing": "other_motor"}

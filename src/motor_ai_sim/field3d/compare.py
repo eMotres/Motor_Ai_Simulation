@@ -86,12 +86,13 @@ def same_point(inputs: Mapping[str, Any], numbers: Mapping[str, Any]) -> bool:
 
 def stored_2d(inputs: Mapping[str, Any], machine: Optional[str] = None, geometry: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
     """``{"numbers", "computed_at", "daxis_deg", "checked", "source"}`` of the 2-D result of this duty point, or ``{"missing": reason}``: ``no_duty``,
-    ``no_run``, ``other_motor`` (its geometry, materials or winding are not those of the 3-D run), ``other_point``.  ``checked`` is False when it cannot be
-    said which motor it is of.  ``source``: ``run`` = the last 2-D run of the point, ``card`` = the result stored with the catalogue motor.  The position of
-    the d axis belongs to the motor, not to the point: a run of the same motor gives it whatever its current was."""
+    ``no_run``, ``other_motor`` (its geometry, materials or winding are not those of the 3-D run), ``older_coils`` (solved before 26 Dec 2026 with the coils
+    on the teeth between the wound ones), ``other_point``.  ``checked`` is False when it cannot be said which motor it is of.  ``source``: ``run`` = the last
+    2-D run of the point, ``card`` = the result stored with the catalogue motor.  The position of the d axis belongs to the motor, not to the point: a run of
+    the same motor gives it whatever its current was."""
     if not (inputs.get("die") and inputs.get("config") and inputs.get("duty")):
         return {"missing": "no_duty"}
-    run = _filed(inputs, machine)
+    run = _filed(inputs, machine, geometry)
     if "missing" not in run:
         return run
     card = card2d.stored(inputs, geometry)
@@ -102,7 +103,7 @@ def stored_2d(inputs: Mapping[str, Any], machine: Optional[str] = None, geometry
     return out if axis is None else {**out, "daxis_deg": axis}
 
 
-def _filed(inputs: Mapping[str, Any], machine: Optional[str]) -> Dict[str, Any]:
+def _filed(inputs: Mapping[str, Any], machine: Optional[str], geometry: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
     die, cfg, duty = inputs["die"], inputs["config"], inputs["duty"]
     from motor_ai_sim import duty_results
     row = ((duty_results.get(str(die), str(cfg)) or {}).get(str(duty)) or {}).get("em_run") or {}
@@ -113,8 +114,12 @@ def _filed(inputs: Mapping[str, Any], machine: Optional[str]) -> Dict[str, Any]:
     if machine and theirs and machine != theirs:
         return {"missing": "other_motor"}
     checked = bool(machine and theirs)
+    axis = {"daxis_deg": numbers["daxis_deg"]} if checked and numbers.get("daxis_deg") is not None else {}
+    from motor_ai_sim.simulation.geometry_2d import older_coils, slots_of
+    if older_coils(slots_of(dict(geometry or {})), (row.get("text") or {}).get("coil_placement")):
+        return {"missing": "older_coils", **axis}            # its d axis still says where the axis is: the caller turns it into today's slots
     if not same_point(inputs, numbers):
-        return {"missing": "other_point", **({"daxis_deg": numbers["daxis_deg"]} if checked and numbers.get("daxis_deg") is not None else {})}
+        return {"missing": "other_point", **axis}
     return {"numbers": numbers, "computed_at": row.get("computed_at"), "daxis_deg": numbers.get("daxis_deg"), "checked": checked, "source": "run"}
 
 

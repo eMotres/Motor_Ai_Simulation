@@ -105,6 +105,9 @@ def block(point: Mapping[str, Any], geo: Mapping[str, Any], mats: Mapping[str, A
     if mats.get("parts"):
         out["parts"] = dict(sorted(mats["parts"].items()))
     out["geometry_fp"] = fingerprint({k: v for k, v in geo.items() if k not in NOT_FIELD})[:16]
+    from motor_ai_sim.simulation.geometry_2d import coils_tag, slots_of
+    if coils_tag(slots_of(geo)):
+        out["coil_placement"] = coils_tag(slots_of(geo))     # a run with current from before 26 Dec 2026 took its d axis in other numbers of the slots
     out["stack_mm"] = geo.get("motor_length")
     return out
 
@@ -116,7 +119,7 @@ _NAMES = ("die", "config", "duty")
 def checksum(inputs: Mapping[str, Any], solve_type: str = "static") -> str:
     """A magnets-only run does not depend on the current, so a new current does not outdate it.  The d axis is no input of its own, it follows from the motor:
     :func:`axis_moved` looks at it."""
-    skip = set(_NAMES) | {"drive", "daxis_deg"} | ({"current_A_rms", "gamma_deg", "rpm", "coil_temp_c", "connection", "star_delta", "mode"} if solve_type == "no_load" else set())
+    skip = set(_NAMES) | {"drive", "daxis_deg"} | ({"current_A_rms", "gamma_deg", "rpm", "coil_temp_c", "connection", "star_delta", "mode", "coil_placement"} if solve_type == "no_load" else set())
     return fingerprint({k: v for k, v in inputs.items() if k not in skip})
 
 
@@ -149,6 +152,8 @@ def changes(then: Mapping[str, Any], now: Mapping[str, Any], geo_then: Optional[
             out.append({"key": "material", "part": part, "from": m0.get(part), "to": m1.get(part), "unit": ""})
     if then.get("own_cards") != now.get("own_cards") and not any(c["key"] == "material" for c in out):
         out.append({"key": "own_cards", "from": None, "to": None, "unit": ""})
+    if solve_type != "no_load" and then.get("coil_placement") != now.get("coil_placement") and then.get("geometry_fp") == now.get("geometry_fp"):
+        out.append({"key": "coils", "from": None, "to": None, "unit": ""})
     if then.get("parts") != now.get("parts"):
         out.append({"key": "parts", "from": None, "to": None, "unit": ""})
     if then.get("geometry_fp") != now.get("geometry_fp"):

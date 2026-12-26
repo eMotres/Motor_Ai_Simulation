@@ -39,6 +39,16 @@ def known(override: Optional[Mapping[str, Any]], connection: Optional[str]) -> O
         return None
 
 
+def in_these_slots(angle: float, override: Optional[Mapping[str, Any]], connection: Optional[str]) -> Tuple[float, Optional[float]]:
+    """``(angle, None)``: a typed or stored angle in today's numbers of the slots, by the rule of the 2-D solver (``geometry_2d.daxis_in_these_slots``: one from
+    before 26 Dec 2026 is turned, once).  ``(angle, the motor's own)``: it is the d axis of another machine, which the 2-D solver refuses."""
+    from motor_ai_sim.simulation.geometry_2d import build_winding_layout, daxis_in_these_slots, foreign_daxis
+    p, _geo, wind = _machine(override, connection)
+    layout = build_winding_layout(p.num_slots, p.num_poles // 2, single_layer=int(wind.get("layers") or 1) == 1, layout_str=wind.get("layout") or None)
+    here, _turned = daxis_in_these_slots(float(angle), p.num_slots, p.num_poles, layout)
+    return here, foreign_daxis(here, p.num_slots, p.num_poles, layout)
+
+
 def measure(override: Optional[Mapping[str, Any]], connection: Optional[str], progress: Callable[..., None]) -> float:
     """Solves the no-load period of the 2-D side when nobody has yet; raises when that solve does not converge."""
     from motor_ai_sim.simulation import fem_solver_2d as F

@@ -49,7 +49,7 @@ test('numbers: three digits, a true minus for a difference, a dash for nothing',
 });
 test('a field the solver does not read is off, and says which of the two reasons it is', () => {
   const caps = { unused: { static: ['element_order'] } };
-  assert.deepEqual([idle('n_angles', 'static', caps), idle('n_angles', 'angles', caps), idle('element_order', 'static', caps), idle('coil_model', 'no_load', caps), idle('h_gap_mm', 'static', caps)], ['question', null, 'solver', 'question', null]);
+  assert.deepEqual([idle('n_angles', 'static', caps), idle('n_angles', 'period', caps), idle('element_order', 'static', caps), idle('coil_model', 'no_load', caps), idle('h_gap_mm', 'static', caps)], ['question', null, 'solver', 'question', null]);
 });
 test('a setting only another solver has is not on the page, one this solver reads for some question is', () => {
   const caps = { solve_types: ['no_load', 'static'], unused: { no_load: ['h_stack_mm', 'h_end_mm'], static: ['h_stack_mm', 'element_order', 'h_end_mm'] } };
@@ -95,7 +95,7 @@ test('both languages have a word for every quantity, row, stage, problem and war
   need.push(...[...compare.matchAll(/^\s+\("([a-z][A-Za-z_]+)", "[^"]*", /gm)].map((m) => `row.${m[1]}`), ...[...compare.matchAll(/^\s*\(?"(loss_[a-z_]+W)"/gm)].map((m) => `row.${m[1]}`));
   need.push(...[...all.matchAll(/(?:problem|InputError)\([^,\n]+, "([a-z_]+)"/g)].map((m) => `problem.${m[1]}`), ...[...all.matchAll(/\.warning\("([a-z_]+)"\)/g)].map((m) => `warning.${m[1]}`));
   need.push(...[...compare.matchAll(/"missing": "([a-z_]+)"/g)].map((m) => `missing2d.${m[1]}`));
-  need.push(...['daxis', 'mesh', 'coil', 'solve', 'torque', 'losses', 'write', 'done'].map((s) => `stage.${s}`));
+  need.push(...['daxis', 'mesh', 'coil', 'solve', 'demag', 'torque', 'losses', 'write', 'done'].map((s) => `stage.${s}`));
   for (const kind of ['row.torque', 'row.loss', 'problem.', 'warning.', 'missing2d.']) assert.ok(need.some((k) => k.startsWith(kind)), `nothing found for ${kind}`);
   for (const k of new Set(need)) for (const [l, o] of [['en', EN], ['zh-CN', ZH]]) assert.equal(typeof at(o, k), 'string', `${l} ${k}`);
 });

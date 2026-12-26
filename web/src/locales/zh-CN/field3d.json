@@ -79,8 +79,8 @@
     "max_iter": "最大迭代步数"
   },
   "tip": {
-    "solve_type": "仅磁钢：无电流。单角度：有电流，转子静止。多角度：一个电周期内的转矩与反电动势。含损耗：另加各零件的损耗。",
-    "n_angles": "在一个电周期内均布的转子角度数。达到 96 个后转矩脉动才是最终值。",
+    "solve_type": "仅磁钢：无电流。单角度：有电流，转子静止。整周期：转子转动，给出转矩、反电动势、电感、退磁与损耗。",
+    "n_angles": "在一个电周期内均布的转子角度数，须为 6 的倍数。只求解其中六分之一，其余由对称性得出。达到 96 个后转矩脉动才是最终值。",
     "coil_model": "真实线圈：含弯折的绕制扁线。简化：直边加圆弧连接。",
     "symmetry": "实际求解的部分；其余部分按对称性绘制。",
     "element_order": "同一网格上二阶单元的场更平滑、更精确，但耗时更长。",
@@ -96,8 +96,7 @@
     "solve_type": {
       "no_load": "仅磁钢",
       "static": "单个转子角度",
-      "angles": "多个转子角度",
-      "losses": "含损耗"
+      "period": "整周期"
     },
     "coil_model": {
       "strip": "真实线圈",
@@ -115,8 +114,7 @@
   "short": {
     "no_load": "仅磁钢",
     "static": "单角度",
-    "angles": "多角度",
-    "losses": "含损耗"
+    "period": "整周期"
   },
   "tab": {
     "label": "三维视图",
@@ -155,6 +153,7 @@
     "mesh": "划分网格",
     "coil": "线圈磁场",
     "solve": "求解",
+    "demag": "该负载下的磁钢",
     "torque": "转矩",
     "losses": "损耗",
     "write": "写入结果",
@@ -165,6 +164,7 @@
     "number": "{name}：请输入数值",
     "outside": "{name}：{value} 超出求解器范围（{low} 至 {high}）",
     "whole": "{name}：请输入整数",
+    "multiple": "{name}：{value} 不是 {of} 的倍数",
     "gap_coarser": "气隙网格比铁心网格更粗",
     "not_delivered": "{name}：该选项暂不可用",
     "cells": "约 {value} 百万单元；上限为 {limit} 百万",
@@ -370,6 +370,7 @@
   "warning": {
     "not_converged": "铁心饱和迭代未收敛：请勿使用这些数值",
     "leads_and_star_not_in_field": "引出线和星点连接未计入磁场",
-    "simplified_end_turns": "端部绕组为简化模型"
+    "simplified_end_turns": "端部绕组为简化模型",
+    "daxis_2d_elsewhere": "二维工况点的 d 轴与本模型求得的位置不一致；计算采用本模型自身的 d 轴"
   }
 }

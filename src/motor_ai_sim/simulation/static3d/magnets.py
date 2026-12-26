@@ -33,9 +33,30 @@ import scipy.sparse.linalg as spl
 from .omega import OmegaModel, OmegaSolution
 from .prism import GW, GZ, PHI, TRI_L, TRI_W, _DPHI_L, _line_p2
 
-__all__ = ["MagnetState", "BlockCurrents", "MagnetLoss"]
+__all__ = ["MagnetState", "BlockCurrents", "MagnetLoss", "same_places"]
 
 _EDGE = ((0, 1), (1, 2), (2, 0))
+
+
+def same_places(space, sect, sec, tri: np.ndarray) -> np.ndarray:
+    """``(triangles, poles)``: the one of the magnet triangles ``tri`` that lies at the place of each one in every pole of the sector; every one is the image of
+    exactly one other."""
+    c = sect.p[:, sect.t[:, tri]].mean(1)
+    r, a = np.hypot(c[0], c[1]), np.arctan2(c[1], c[0])
+    whole, pitch = 2.0 * math.pi / sec.n_sectors, 2.0 * math.pi / sec.num_poles
+    find = space.finder()
+    at = np.full(space.T + 1, -1)                                                             # the last one for a point outside
+    at[tri] = np.arange(tri.size)
+    out = []
+    for k in range(int(round(whole / pitch))):
+        b = np.mod(a + k * pitch, whole)
+        q = np.stack([r * np.cos(b), r * np.sin(b)])
+        hit = at[find(q[0] * 1e-3, q[1] * 1e-3)[0]]
+        if hit.min() < 0 or np.unique(hit).size != hit.size or np.hypot(*(q - c[:, hit])).max() > 1e-6 * sec.r_rotor_out_mm:
+            raise ValueError("the poles of this mesh are not copies of one another, their magnets cannot share what they have lost: use the mesh of a "
+                             "machine built with steps, or alike=False")
+        out.append(hit)
+    return np.stack(out, 1)
 
 
 class MagnetState:
@@ -60,26 +81,7 @@ class MagnetState:
         self.rule = MagnetDemag({i: np.flatnonzero(flat == i) for i in mats}, mats, None, self.part.reshape(-1))
         if not self.rule.active:
             raise ValueError("no magnet of this machine has a usable demagnetisation curve")
-        self.same = self._same_places(sect, sec) if alike else None
-
-    def _same_places(self, sect, sec) -> np.ndarray:
-        """``(triangles, poles)``: the magnet triangle at the place of each one in every pole of the sector; every one is the image of exactly one other."""
-        c = sect.p[:, sect.t[:, self.tri]].mean(1)
-        r, a = np.hypot(c[0], c[1]), np.arctan2(c[1], c[0])
-        whole, pitch = 2.0 * math.pi / sec.n_sectors, 2.0 * math.pi / sec.num_poles
-        find = self.space.finder()
-        at = np.full(self.space.T + 1, -1)                                                    # the last one for a point outside
-        at[self.tri] = np.arange(self.tri.size)
-        out = []
-        for k in range(int(round(whole / pitch))):
-            b = np.mod(a + k * pitch, whole)
-            q = np.stack([r * np.cos(b), r * np.sin(b)])
-            hit = at[find(q[0] * 1e-3, q[1] * 1e-3)[0]]
-            if hit.min() < 0 or np.unique(hit).size != hit.size or np.hypot(*(q - c[:, hit])).max() > 1e-6 * sec.r_rotor_out_mm:
-                raise ValueError("the poles of this mesh are not copies of one another, their magnets cannot share what they have lost: use the mesh of a "
-                                 "machine built with steps, or alike=False")
-            out.append(hit)
-        return np.stack(out, 1)
+        self.same = same_places(self.space, sect, sec, self.tri) if alike else None
 
     def left(self, part: Optional[np.ndarray] = None, power: int = 1) -> float:
         """Volume mean of the remanence the magnets still have (``power`` 2: of its square)."""
@@ -88,10 +90,13 @@ class MagnetState:
 
     def update(self, sol: OmegaSolution) -> bool:
         """A solved field; ``True`` when any piece became weaker."""
-        before = self.part.copy()
         u, w = sol.model.space.full(sol.x), GW[:, None] * TRI_W[None, :]
-        B = np.stack([np.einsum("gq,dgqT->dT", w, sol.model.slab_points(sol, int(k), u)[0][:2][..., self.tri]) for k in self.slabs], 1)     # (2, slabs, T)
-        self.rule.update(B[0].ravel(), B[1].ravel())
+        return self.take(np.stack([np.einsum("gq,dgqT->dT", w, sol.model.slab_points(sol, int(k), u)[0][:2][..., self.tri]) for k in self.slabs], 1))
+
+    def take(self, B: np.ndarray) -> bool:
+        """The same from the mean flux density of every prism of the magnets, ``(2, slabs, triangles)``."""
+        before = self.part.copy()
+        self.rule.update(np.asarray(B[0], float).ravel(), np.asarray(B[1], float).ravel())
         self.share()
         return bool((before - self.part).max() > 1e-6)
 
@@ -175,7 +180,7 @@ class BlockCurrents:
         for m, (i, j, l) in enumerate(((0, 1, 2), (1, 2, 0))):
             w[:, 6 + m] = L[:, l][:, None, None] * (L[:, i][:, None, None] * dl[j][None] - L[:, j][:, None, None] * dl[i][None])
             c[:, 6 + m] = (3.0 * L[:, l] - 1.0)[:, None] * k
-        self._w, self._area = w, area
+        self._w, self._c, self._area = w, c, area
         C = self._matrix(np.einsum("q,qaT,qbT->abT", TRI_W, c, c, optimize=True) * area)
         W = self._matrix(np.einsum("q,qadT,qbdT->abT", TRI_W, w, w, optimize=True) * area)
         # along the shaft: quadratics that vanish at both faces, in the modes of (stiffness, mass)
@@ -194,6 +199,7 @@ class BlockCurrents:
         for i in range(nz):
             chi[3 * i:3 * i + 3, 2 * i:2 * i + 3] = _line_p2(GZ)[0]
         self._modes = (chi[:, 1:-1] @ vec) * self._wz[:, None]                                  # (points, modes)
+        self._levels, self._vec = z, vec
         self._lu = [spl.splu((C + m * W).tocsc()) for m in mu]
         # T along the shaft: quadratic in the plane, zero on the surface
         self.length = float(z[-1] - z[0])
@@ -211,7 +217,7 @@ class BlockCurrents:
         eloc = np.where(ed >= 0, ed + vfree.size, -1)
         self._loc2, self._sg2 = np.concatenate([vnum[t], eloc]), np.concatenate([nsign[t], even[inv]])
         self._n2 = vfree.size + nE
-        dphi = np.einsum("qak,kdT->qdaT", _DPHI_L, dl)
+        dphi = self._dphi = np.einsum("qak,kdT->qdaT", _DPHI_L, dl)
         K = self._matrix(np.einsum("q,qdaT,qdbT->abT", TRI_W, dphi, dphi, optimize=True) * area, self._loc2, self._sg2, self._n2)
         self._lu2 = spl.splu(K.tocsc()) if self._n2 else None
 
@@ -223,21 +229,48 @@ class BlockCurrents:
         v = (m.reshape(k * k, -1) * np.repeat(sg, k, 0) * np.tile(sg, (k, 1)))[ok]
         return sp.csr_matrix((v, (r[ok], c[ok])), (n, n))
 
-    def loss(self, dB: np.ndarray) -> float:
-        """Power [W] in one block (all bodies of the mesh) for ``dB/dt`` [T/s] at the points: ``(3, z-points, 6 points, T)``."""
+    def solve(self, dB: np.ndarray) -> Tuple[float, np.ndarray, np.ndarray]:
+        """``(power [W], T in the plane (modes, unknowns), T along the shaft)`` of one block (all bodies of the mesh) for ``dB/dt`` [T/s] at the points:
+        ``(3, z-points, 6 points, T)``."""
         f = np.einsum("zk,dzqT->dkqT", self._modes, dB[:2], optimize=True)
         f = np.einsum("q,qadT,dkqT->kaT", TRI_W, self._w, f, optimize=True) * self._area * self._sg
-        on = self._loc >= 0
-        P = 0.0
+        on, P, x, y = self._loc >= 0, 0.0, np.zeros((len(self._lu), self.n)), np.zeros(self._n2)
         for k, lu in enumerate(self._lu):
             r = np.bincount(self._loc[on], f[k][on], self.n)
-            P += float(r @ lu.solve(r))
+            x[k] = lu.solve(r)
+            P += float(r @ x[k])
         if self._lu2 is not None:
             g = np.einsum("z,zqT,q,qa->aT", self._wz, dB[2], TRI_W, PHI, optimize=True) * self._area * self._sg2
             on = self._loc2 >= 0
             r = np.bincount(self._loc2[on], g[on], self._n2)
-            P += float(r @ self._lu2.solve(r)) / self.length
-        return self.sigma * P
+            y = self._lu2.solve(r) / self.length
+            P += float(r @ y)
+        return self.sigma * P, -self.sigma * x, -self.sigma * y
+
+    def loss(self, dB: np.ndarray) -> float:
+        """Power [W] in one block, see :meth:`solve`."""
+        return self.solve(dB)[0]
+
+    def currents(self, x: np.ndarray, y: np.ndarray, z: np.ndarray) -> np.ndarray:
+        """``J = curl T`` [A/m2] of a solution at the heights ``z`` [m] of the block, in the 6 points of every triangle: ``(3, z, 6, T)``."""
+        lev, h = self._levels, np.diff(self._levels)
+        i = np.clip(np.searchsorted(lev, z, side="right") - 1, 0, h.size - 1)
+        N, dN = _line_p2((np.asarray(z, float) - lev[i]) / h[i])
+        at, chi, dchi = np.arange(len(i)), np.zeros((len(i), 2 * h.size + 1)), np.zeros((len(i), 2 * h.size + 1))
+        for c in range(3):
+            chi[at, 2 * i + c], dchi[at, 2 * i + c] = N[:, c], dN[:, c] / h[i]
+
+        def local(v: np.ndarray, loc: np.ndarray, sg: np.ndarray) -> np.ndarray:
+            return np.where(loc >= 0, v[..., np.maximum(loc, 0)], 0.0) * sg
+
+        a, da = (local(q[:, 1:-1] @ self._vec @ x, self._loc, self._sg) for q in (chi, dchi))                  # (z, 8, T)
+        out = np.stack([-np.einsum("zaT,qaT->zqT", da, self._w[:, :, 1], optimize=True), np.einsum("zaT,qaT->zqT", da, self._w[:, :, 0], optimize=True),
+                        np.einsum("zaT,qaT->zqT", a, self._c, optimize=True)])
+        if self._lu2 is not None:
+            g = local(y, self._loc2, self._sg2)
+            out[0] += np.einsum("aT,qaT->qT", g, self._dphi[:, 1], optimize=True)
+            out[1] -= np.einsum("aT,qaT->qT", g, self._dphi[:, 0], optimize=True)
+        return out
 
 
 class MagnetLoss:
@@ -279,8 +312,38 @@ class MagnetLoss:
 
     def loss(self, seconds: float) -> Dict[str, Any]:
         """Mean power [W] of the whole machine between the first position seen and the last, and the power of every step."""
-        n, out = self.block.z.size, []
+        out = [self.copies * sum(w * p for (p, _x, _y), (_m, w) in zip(got, self.slices)) for got in self._steps(seconds)]
+        return {"loss": float(np.mean(out)), "steps": out, "slices": self.count, "slice_mm": self.slice_mm}
+
+    def _steps(self, seconds: float):
+        n = self.block.z.size
         for a, b in zip(self.fields[:-1], self.fields[1:]):
             d = (b.astype(float) - a) / seconds
-            out.append(self.copies * sum(w * self.block.loss(d[:, i * n:(i + 1) * n]) for i, (_m, w) in enumerate(self.slices)))
-        return {"loss": float(np.mean(out)), "steps": out, "slices": self.count, "slice_mm": self.slice_mm}
+            yield [self.block.solve(d[:, i * n:(i + 1) * n]) for i in range(len(self.slices))]
+
+    def maps(self, seconds: float, levels: np.ndarray, same: Optional[np.ndarray] = None) -> Tuple[np.ndarray, np.ndarray, Dict[str, Any]]:
+        """``(p, J, loss)`` for a picture on the slabs of the machine between the ``levels`` [m] from the middle of the stack to its end: the mean power density
+        ``(slabs, triangles)`` [W/m3], the current density ``(3, slabs, triangles)`` [A/m2] between the first two positions, the mean of every prism, and what
+        :meth:`loss` says.  ``same`` (:func:`same_places`): every magnet meets what the others meet now, so its mean over a period is the mean over the poles.
+        The map is scaled to give the loss when it is summed up (its slabs are not those the currents were solved on)."""
+        lev, h = np.asarray(levels, float), np.diff(np.asarray(levels, float))
+        z = (lev[:-1, None] + h[:, None] * GZ[None]).ravel()
+        long = 1e-3 * self.slice_mm
+        of = np.argmin(np.abs(z[:, None] - 1e-3 * np.array([m for m, _w in self.slices])[None]), axis=1)
+        p, J, out = np.zeros((h.size, self.tri.size)), None, []
+        for got in self._steps(seconds):
+            out.append(self.copies * sum(w * q[0] for q, (_m, w) in zip(got, self.slices)))
+            j = np.empty((3, z.size, 6, self.tri.size))
+            for i, (_p, x, y) in enumerate(got):
+                on = np.flatnonzero(of == i)
+                if on.size:
+                    j[:, on] = self.block.currents(x, y, np.clip(z[on] - 1e-3 * self.slices[i][0], -0.5 * long, 0.5 * long))
+            j = j.reshape(3, h.size, 3, 6, -1)
+            p += np.einsum("dkgqT,dkgqT,g,q->kT", j, j, GW, TRI_W, optimize=True) / self.block.sigma
+            J = np.einsum("dkgqT,g,q->dkT", j, GW, TRI_W, optimize=True) if J is None else J
+        p /= len(out)
+        if same is not None:
+            p = p[:, same].mean(2)
+        loss = float(np.mean(out))
+        summed = 2.0 * self.copies * float(h @ p @ self.block._area)
+        return p * (loss / summed if summed > 0.0 else 0.0), J, {"loss": loss, "steps": out, "slices": self.count, "slice_mm": self.slice_mm, "map_before_scaling": summed}

@@ -5,7 +5,9 @@ import math
 import os
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
-SOLVE_TYPES = ("no_load", "static", "angles", "losses")
+SOLVE_TYPES = ("no_load", "static", "period")
+#: the solve types that stand on the d axis measured on the 2-D side; a run over a period finds its own
+AXIS_OF_2D = ("static",)
 COIL_MODELS = ("strip", "simplified")
 SYMMETRIES = ("sector_half", "sector")
 #: name -> (kind, smallest, largest)
@@ -18,12 +20,14 @@ RULES: Dict[str, Tuple[str, float, float]] = {
     "tol": ("float", 1e-5, 0.05), "max_iter": ("int", 3, 300),
 }
 CHOICES: Dict[str, Sequence[Any]] = {"solve_type": SOLVE_TYPES, "coil_model": COIL_MODELS, "symmetry": SYMMETRIES, "element_order": (1, 2)}
-_COMMON = {"solve_type": "angles", "theta_deg": 0.0, "coil_model": "strip", "symmetry": "sector_half", "element_order": 2, "max_iter": 60, "nonlinear": True}
+_COMMON = {"solve_type": "period", "theta_deg": 0.0, "coil_model": "strip", "symmetry": "sector_half", "element_order": 2, "max_iter": 60, "nonlinear": True}
 #: 96 rotor angles over the electrical period in Final: a ripple from fewer is not a final value (owner's rule of 17 Nov 2026)
 PRESETS: Dict[str, Dict[str, Any]] = {
-    "quick": {**_COMMON, "n_angles": 12, "h_gap_mm": 0.6, "h_solid_mm": 1.5, "h_end_mm": 0.5, "h_stack_mm": 3.0, "h_winding_mm": 1.5, "layers_stack": 5, "layers_end": 6, "layers_air": 5, "air_radial": 1.0, "air_axial": 1.0, "tol": 3e-3},
+    "quick": {**_COMMON, "n_angles": 48, "h_gap_mm": 0.6, "h_solid_mm": 1.5, "h_end_mm": 0.5, "h_stack_mm": 3.0, "h_winding_mm": 1.5, "layers_stack": 5, "layers_end": 6, "layers_air": 5, "air_radial": 1.0, "air_axial": 1.0, "tol": 3e-3},
     "final": {**_COMMON, "n_angles": 96, "h_gap_mm": 0.3, "h_solid_mm": 1.0, "h_end_mm": 0.35, "h_stack_mm": 2.0, "h_winding_mm": 1.0, "layers_stack": 8, "layers_end": 10, "layers_air": 8, "air_radial": 2.0, "air_axial": 2.0, "tol": 1e-3},
 }
+#: a run over a period solves one sixth of it, the rest follows from the symmetry: the rotor angles come in whole sixths
+SIXTH = 6
 #: the mesh sizes of the presets are written for a motor of this outer diameter
 PRESET_OD_MM = 40.0
 MAX_CELLS = 3_000_000          # what the browser is measured to draw fluently
@@ -96,11 +100,20 @@ def validate(raw: Mapping[str, Any]) -> Dict[str, Any]:
             bad.append(problem(k, "whole", "%s must be a whole number" % k))
         out[k] = int(f) if kind == "int" and math.isfinite(f) else f
     out["nonlinear"] = raw.get("nonlinear") is not False
+    if not bad and out["solve_type"] == "period" and out["n_angles"] % SIXTH:
+        bad.append(problem("n_angles", "multiple", "%d rotor angles: a multiple of %d is needed" % (out["n_angles"], SIXTH), value=out["n_angles"], of=SIXTH))
     if not bad and out["h_gap_mm"] > out["h_solid_mm"]:
         bad.append(problem("h_gap_mm", "gap_coarser", "the mesh in the gap is coarser than in the iron"))
     if bad:
         raise SettingsError(bad)
     return out
+
+
+def passes(n_angles: int) -> Tuple[int, int]:
+    """Rotor positions really solved for ``n_angles`` in a period: without current every second one of a sixth (only the voltage is asked for), with the current
+    every one and the first of the next sixth (what changes from one to the next drives the currents in the magnets)."""
+    n = int(n_angles) // SIXTH
+    return n // 2 if n % 2 == 0 else n, n + 1
 
 
 def preset_of(s: Mapping[str, Any], of: Mapping[str, Mapping[str, Any]]) -> str:
@@ -129,6 +142,8 @@ MEASURED: List[Dict[str, Any]] = [
     {"engine": "edges", "cells": 164475, "unknowns": 198834, "first_s": 781.9, "next_s": 315.6, "gb": None, "threads": 1, "from": "config/end_effect_3d.json, stage_b"},
     {"engine": "edges", "cells": 132930, "unknowns": 162718, "first_s": 831.4, "next_s": None, "gb": 1.87, "threads": 2, "from": "job s3ui-api4, 26 Dec 2026"},
 ]
+#: the solvers on extruded prisms: one rotor position, and the machine over a period
+PRISMS = ("prisms", "turning")
 #: time grows with this power of the unknowns: from the 660 s and the 3 650 s above (two machines, so a guide and not a law)
 TIME_POWER = 1.64
 #: assumed, not measured: slightly more than proportional, as the factors of a sparse matrix grow
@@ -183,7 +198,7 @@ def _slabs(length: float, first: float, largest: float, growth: float) -> int:
 
 def layers(s: Mapping[str, Any], machine: Mapping[str, float], engine: str) -> int:
     """Levels along the shaft.  The prism solver grades them itself from the sizes (as ``wound_machine.shaft_levels``); the end turns count as 0.15 of the outer diameter high."""
-    if engine == "prisms":
+    if engine in PRISMS:
         he, od = float(s["h_end_mm"]), float(machine["od_mm"])
         n = (_slabs(float(machine["stack_mm"]) / 2.0, he, float(s["h_stack_mm"]), 1.5) + _slabs(0.15 * od, he, float(s["h_winding_mm"]), 1.5)
              + _slabs(float(s["air_axial"]) * od / 2.0, 1.7 * float(s["h_winding_mm"]), math.inf, 1.7))
@@ -196,12 +211,12 @@ def estimate(machine: Mapping[str, float], s: Mapping[str, Any], engine: str, ow
     """Cells, unknowns, seconds and GB of a run that has not started, scaled from the measured ones of the same solver."""
     tri = triangles(machine, s)
     prisms = tri * layers(s, machine, engine)
-    tet = engine != "prisms"
+    tet = engine not in PRISMS
     cells = prisms * (3 if tet else 1)
-    per_cell = {"prisms": (0.55, 4.0), "edges": (1.21, 1.21), "potential": (0.20, 1.40)}[engine][int(s["element_order"]) - 1]
+    per_cell = {"prisms": (0.55, 4.0), "turning": (0.55, 4.0), "edges": (1.21, 1.21), "potential": (0.20, 1.40)}[engine][int(s["element_order"]) - 1]
     unknowns = int(cells * per_cell)
     rows = [r for r in own if r.get("engine") == engine and r.get("unknowns") and r.get("first_s")] or [r for r in MEASURED if r["engine"] == engine]
-    states = 1 if s["solve_type"] in ("no_load", "static") else int(s["n_angles"])
+    states = sum(passes(s["n_angles"])) if s["solve_type"] == "period" else 1
     out: Dict[str, Any] = {"cells": cells, "unknowns": unknowns, "states": states, "seconds": None, "memory_gb": None, "basis": None, "memory_basis": None}
     if rows:
         near = min(rows, key=lambda r: abs(math.log(max(unknowns, 1) / float(r["unknowns"]))))

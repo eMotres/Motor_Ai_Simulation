@@ -11,7 +11,7 @@ import math
 from typing import Any, Dict, List, Mapping, Optional
 
 from .run_format import finite
-from .settings import problem
+from .settings import AXIS_OF_2D, problem
 
 #: request name -> (unit, needed for a run with current)
 POINT = {"current_A_rms": ("A", True), "gamma_deg": ("deg", True), "rpm": ("rpm", True), "coil_temp_c": ("°C", False), "magnet_temp_c": ("°C", False),
@@ -134,7 +134,7 @@ def axis_moved(then: Mapping[str, Any], now: Mapping[str, Any]) -> bool:
 def changes(then: Mapping[str, Any], now: Mapping[str, Any], geo_then: Optional[Mapping[str, Any]] = None, geo_now: Optional[Mapping[str, Any]] = None,
             solve_type: str = "static") -> List[Dict[str, Any]]:
     """What is different now: ``[{"key", "from", "to", "unit"}]``; empty when the run still stands for the motor in work."""
-    moved = solve_type != "no_load" and axis_moved(then, now)
+    moved = solve_type in AXIS_OF_2D and axis_moved(then, now)
     if checksum(then, solve_type) == checksum(now, solve_type) and not moved:
         return []
     out: List[Dict[str, Any]] = []

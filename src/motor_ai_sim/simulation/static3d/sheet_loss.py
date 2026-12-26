@@ -156,7 +156,8 @@ class SheetLoss:
     # ── losses ──
     def loss(self, frequency: float, *, density: bool = False, reaction: Optional[OmegaSolution] = None, harmonics: int = 7) -> Dict[str, Any]:
         """Watts of the whole machine at the electrical ``frequency`` [Hz].  Per part: ``along`` (law of the application; ``table`` and ``formula`` are its two
-        sums), ``along_by_slab``, ``across`` with its slabs and harmonics.  ``density``: W/m3 of stack per slab and triangle.  ``reaction``: a solved state of the
+        sums), ``along_by_slab``, ``across`` with its slabs and harmonics.  ``density``: W/m3 of stack per slab and triangle, both together
+        (``across`` without the reaction).  ``reaction``: a solved state of the
         whole machine; the first ``harmonics`` of the stator are then done again with the field of the currents themselves."""
         from motor_ai_sim.materials import effective_bertotti, effective_loss_surface
         from motor_ai_sim.simulation.losses import iron_loss_series, periodic_derivative, surface_loss_density
@@ -192,6 +193,8 @@ class SheetLoss:
             freq = frequency * np.arange(1, frames // 2) / periods
             w = 2.0 * math.pi * freq
             each = np.array([plane.loss(v[1:frames // 2], w) * float(s.h[k]) for v, k in zip(b, q["slabs"])]) * c              # (slabs, harmonics)
+            if density:
+                dens += np.array([plane.density(v[1:frames // 2], w) for v in b])
             top = np.argsort(-each.sum(0))[:8]
             e: Dict[str, Any] = {"along": max(table, formula) if table else formula, "table": table, "formula": formula, "along_by_slab": by.tolist(),
                                  "across": float(each.sum()), "across_by_slab": each.sum(1).tolist(), "across_by_frequency": [(float(freq[j]), float(each[:, j].sum())) for j in sorted(top)],
@@ -229,6 +232,7 @@ class _Plane:
         v = (s._S2[:, :, tri] / sigma).reshape(36, -1) * np.repeat(sign, 6, 0) * np.tile(sign, (6, 1))
         self.R = sp.csc_matrix((v[ok], (ia[ok], ib[ok])), (self.n, self.n))
         self.lu = spl.splu(self.R)
+        self._of_triangle, self._numbers, self._signs = s._S2[:, :, tri] / (sigma * s.area[tri]), loc, sign
         phi = _tri_p2(_AT)[0]                                                 # (3 points, 6)
         self.w = np.einsum("pa,aT,T->paT", phi, sign, s.area[tri] / 3.0)
         self.loc = np.broadcast_to(loc[None], self.w.shape)
@@ -250,3 +254,13 @@ class _Plane:
             return np.zeros(len(b))
         x = self.lu.solve(np.vstack([b.real, b.imag]).T.copy()).T
         return 0.5 * w * w * ((x[:len(b)] * b.real).sum(1) + (x[len(b):] * b.imag).sum(1))
+
+    def density(self, b: np.ndarray, w: np.ndarray) -> np.ndarray:
+        """The same, all harmonics together, as W/m3 of stack in every triangle."""
+        out = np.zeros(self._numbers.shape[1])
+        if self.n:
+            for f, v in zip(w, b):
+                for part in (v.real, v.imag):
+                    t = np.where(self._numbers >= 0, self.lu.solve(np.ascontiguousarray(part))[np.maximum(self._numbers, 0)], 0.0) * self._signs
+                    out += 0.5 * f * f * np.einsum("iT,ijT,jT->T", t, self._of_triangle, t, optimize=True)
+        return out

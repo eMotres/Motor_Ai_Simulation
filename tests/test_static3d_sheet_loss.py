@@ -33,6 +33,8 @@ def test_a_sheet_in_an_alternating_field_across_it():
     want = sigma * _torsion(a, b) / 8.0
     assert P[0] == pytest.approx(want * (w[0] * 0.3) ** 2, rel=2e-3) and P[4] == pytest.approx(want * (w[4] * 0.05) ** 2, rel=2e-3)
     assert np.delete(P, [0, 4]).max() < 1e-12 * P[0]
+    each = q.density(h[1:n // 2], w)
+    assert each.min() >= 0.0 and float(each @ s.area[tri]) == pytest.approx(P.sum(), rel=1e-9)                    # the picture holds the same watts
 
 
 def test_currents_driven_by_a_solved_field_are_the_ones_of_the_coil():
@@ -116,5 +118,10 @@ def test_ends_of_a_stack_have_their_own_loss(work):
     s = whole["parts"]["stator"]
     each = np.array(s["across_by_slab"]) / np.diff(s["levels_mm"])
     assert each[-1] == each.max() and each[0] < 0.2 * each[-1]                                                    # the last sheets take most of it, the middle little
+    drawn = work.steel["whole"].loss(100.0 * work.machine.section.pole_pairs, density=True)["parts"]
+    for g in work.steel["whole"].parts:
+        of, copies = drawn[g["name"]], 2.0 * work.machine.section.n_sectors
+        assert of["density"].shape == (g["slabs"].size, g["tri"].size)
+        assert copies * float(np.diff(work.machine.space.z)[g["slabs"]] @ of["density"] @ work.machine.space.area[g["tri"]]) == pytest.approx(of["along"] + of["across"], rel=1e-6)
     full = work.steel["whole"].loss(700.0, reaction=work.at(0, work.currents(0, 40.0 * math.sqrt(2.0), 0.0))["sol"], harmonics=2)["parts"]["stator"]
     assert 0.0 < full["across_with_reaction"] < full["across"]

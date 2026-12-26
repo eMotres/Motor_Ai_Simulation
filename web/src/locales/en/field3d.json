@@ -79,8 +79,8 @@
     "max_iter": "Largest number of steps"
   },
   "tip": {
-    "solve_type": "Magnets only: no current. One angle: with current, rotor standing still. Several angles: torque and back-EMF over an electrical period. With losses: the same plus the losses of every part.",
-    "n_angles": "Rotor angles spread over one electrical period. A torque ripple is final from 96 on.",
+    "solve_type": "Magnets only: no current. One angle: with current, rotor standing still. Full period: the rotor turns; torque, back-EMF, inductances, demagnetisation and losses.",
+    "n_angles": "Rotor angles spread over one electrical period, a multiple of 6. One sixth of them is solved, the rest follows from the symmetry. A torque ripple is final from 96 on.",
     "coil_model": "Real coil: the wound strip with its bends. Simplified: straight sides joined by arcs.",
     "symmetry": "The part of the machine that is solved. The rest is drawn by symmetry.",
     "element_order": "Second order gives a smoother and more exact field on the same mesh and takes longer.",
@@ -96,8 +96,7 @@
     "solve_type": {
       "no_load": "Magnets only",
       "static": "One rotor angle",
-      "angles": "Several rotor angles",
-      "losses": "With losses"
+      "period": "Full period"
     },
     "coil_model": {
       "strip": "real coil",
@@ -115,8 +114,7 @@
   "short": {
     "no_load": "magnets only",
     "static": "one angle",
-    "angles": "several angles",
-    "losses": "with losses"
+    "period": "full period"
   },
   "tab": {
     "label": "3-D view",
@@ -155,6 +153,7 @@
     "mesh": "Meshing",
     "coil": "Field of the coils",
     "solve": "Solving",
+    "demag": "Magnets under this load",
     "torque": "Torque",
     "losses": "Losses",
     "write": "Writing the result",
@@ -165,6 +164,7 @@
     "number": "{name}: enter a number",
     "outside": "{name}: {value} is outside what the solver takes ({low} to {high})",
     "whole": "{name}: enter a whole number",
+    "multiple": "{name}: {value} is not a multiple of {of}",
     "gap_coarser": "The mesh in the air gap is coarser than in the iron",
     "not_delivered": "{name}: this choice is not available yet",
     "cells": "About {value} million elements; the limit is {limit} million",
@@ -370,6 +370,7 @@
   "warning": {
     "not_converged": "The saturation of the iron did not settle: do not use the numbers",
     "leads_and_star_not_in_field": "The leads and the star connection are not part of the field",
-    "simplified_end_turns": "Simplified end turns"
+    "simplified_end_turns": "Simplified end turns",
+    "daxis_2d_elsewhere": "The d axis of the 2-D point is not where this model finds it; the run used its own"
   }
 }

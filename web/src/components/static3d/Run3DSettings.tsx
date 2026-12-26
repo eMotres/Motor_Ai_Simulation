@@ -54,7 +54,7 @@ const Run3DSettings: React.FC<SettingsProps> = ({ plan, preset, busy, foreign, s
     <ToggleButtonGroup exclusive size="small" value={preset} onChange={(_, v) => { if (v) onPreset(v as 'quick' | 'final'); }} aria-label={t('settings.presets')}>
       {(['quick', 'final'] as const).map((p) => <ToggleButton key={p} value={p} sx={{ px: 1.25, py: 0.25, textTransform: 'none', fontSize: 13 }}>{t(`preset.${p}`)}</ToggleButton>)}
     </ToggleButtonGroup>}>
-    {choice('solve_type', ['no_load', 'static', 'angles', 'losses'], caps.solve_types)}
+    {choice('solve_type', ['no_load', 'static', 'period'], caps.solve_types)}
     {box('n_angles')}
     {choice('coil_model', ['strip', 'simplified'], caps.coil_models)}
     {choice('symmetry', ['sector_half', 'sector'], caps.symmetries)}

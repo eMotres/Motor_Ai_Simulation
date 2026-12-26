@@ -96,28 +96,59 @@ def test_the_current_stands_a_quarter_turn_from_the_magnets_of_the_same_model(na
         set_request_materials(None)
 
 
+MATERIALS = {"assignment": {"stator_core": "B15AHV950M", "rotor_core": "B15AHV950M", "magnet": "F52SH_120C", "shaft": "Aluminium_6061"}, "materials": {}}
+
+
+def spec_of(folder, config, kind, point, **sizes):
+    """A run of the page on a public motor: its Quick preset with the sizes of a test."""
+    import pathlib
+    import yaml
+    from motor_ai_sim.field3d import settings
+    from motor_ai_sim.passport_v1.snapshot import resolve_geometry
+    d = pathlib.Path(__file__).resolve().parents[1] / "config" / "dies" / folder
+    geo = resolve_geometry(*(yaml.safe_load((d / n).read_text(encoding="utf-8")) for n in ("die.yaml", config)))
+    machine = settings.machine_of(geo)
+    s = settings.validate({**settings.presets(machine["od_mm"], machine["gap_mm"])["quick"], "solve_type": kind, "coil_model": "strip", "tol": 1e-2, **sizes})
+    return {"head": {"run_id": kind, "solve_type": kind, "preset": "custom", "machine": machine}, "geometry": geo, "override": geo, "materials": MATERIALS, "settings": s,
+            "inputs": {"gamma_deg": 0.0, "mode": "motor", "daxis_deg": 0.0, "magnet_temp_c": 20.0, "star_delta": "star", **point}}
+
+
+def solved(spec, folder, progress=lambda *a: None, cancelled=lambda: False):
+    """In this process, through the page's caller and its writer."""
+    from motor_ai_sim.field3d import engine as page
+    from motor_ai_sim.field3d.run_format import Run, RunWriter
+    w = RunWriter(folder, {**spec["head"], "settings": spec["settings"], "inputs": spec["inputs"]})
+    page.solve(spec, w, progress, cancelled)
+    return w.finish(), Run.open(folder)
+
+
 @pytest.fixture(scope="module")
 def runs(tmp_path_factory):
     pytest.importorskip("motor_ai_sim.field3d.run_format")          # the page's own package
-    import pathlib
-    import yaml
-    from motor_ai_sim.field3d import engine as page, settings
-    from motor_ai_sim.field3d.run_format import Run, RunWriter
     from motor_ai_sim.material_context import set_request_materials
-    from motor_ai_sim.passport_v1.snapshot import resolve_geometry
-    d = pathlib.Path(__file__).resolve().parents[1] / "config" / "dies" / "CIANO14 30_10"
-    die, cfg = (yaml.safe_load((d / n).read_text(encoding="utf-8")) for n in ("die.yaml", "L10.yaml"))
-    set_request_materials({"assignment": {"stator_core": "B15AHV950M", "rotor_core": "B15AHV950M", "magnet": "F52SH_120C", "shaft": "Aluminium_6061"}, "materials": {}})
-    out = {}
-    for kind in ("no_load", "static"):
-        s = settings.validate(dict(settings.presets(30.0, 0.3)["quick"], solve_type=kind, coil_model="strip", h_solid_mm=2.0, h_winding_mm=2.0, tol=1e-2))
-        given = {"current_A_rms": 28.0, "gamma_deg": 0.0, "rpm": 6000.0, "connection": "2S", "mode": "motor", "daxis_deg": 0.0, "magnet_temp_c": 20.0}
-        w = RunWriter(tmp_path_factory.mktemp(kind), {"run_id": kind, "settings": s, "inputs": given})
-        page.solve({"geometry": resolve_geometry(die, cfg), "inputs": given, "settings": s}, w, lambda *a: None, lambda: False)
-        doc = w.finish()
-        out[kind] = (doc, Run.open(w.dir) if hasattr(w, "dir") else None)
-    yield out
+    set_request_materials(MATERIALS)
+    given = {"current_A_rms": 28.0, "rpm": 6000.0, "connection": "2S"}
+    yield {k: solved(spec_of("CIANO14 30_10", "L10.yaml", k, given, h_solid_mm=2.0, h_winding_mm=2.0), tmp_path_factory.mktemp(k)) for k in ("no_load", "static")}
     set_request_materials(None)
+
+
+#: public motors at work: folder, configuration, the point, sizes of the mesh
+AT_WORK = {"12 slots": ("CIANO14 30_10", "L10.yaml", {"current_A_rms": 28.0, "rpm": 15000.0, "connection": "2S", "coil_temp_c": 100.0}, {"h_solid_mm": 2.0, "h_winding_mm": 2.0, "n_angles": 24}),
+           "24 slots": ("100 mm \u00b7 24s-28p mid-torque", "L15.yaml", {"current_A_rms": 30.0, "rpm": 3800.0, "connection": "2P", "coil_temp_c": 100.0}, {"h_solid_mm": 6.0, "h_winding_mm": 5.0, "n_angles": 12})}
+
+
+@pytest.fixture(scope="module", params=list(AT_WORK))
+def at_work(request, tmp_path_factory):
+    """The run over a period as the page starts it: watched, in its own process and, where there is a fork, with two more for the positions."""
+    pytest.importorskip("motor_ai_sim.field3d.run_format")
+    from motor_ai_sim.field3d import runner
+    from motor_ai_sim.field3d.run_format import Run
+    folder, config, point, sizes = AT_WORK[request.param]
+    spec, told, where = spec_of(folder, config, "period", point, **sizes), [], tmp_path_factory.mktemp("at_work") / "r3d"
+    with pytest.MonkeyPatch.context() as m:
+        m.setenv("MOTRES_FIELD3D_THREADS", "2")
+        runner.run(where, spec, told.append, lambda: False, poll_s=0.2)
+    return spec, Run.open(where), told
 
 
 def test_no_load_run_gives_flux_ends_and_inductances(runs):
@@ -135,3 +166,84 @@ def test_loaded_run_carries_the_current_in_the_wire(runs):
     assert doc["numbers"]["flux_linkage_Wb"]["value"] > runs["no_load"][0]["numbers"]["flux_linkage_pm_Wb"]["value"]
     assert "br_left_pct" in doc["states"][0]["names"]
     assert doc["numbers"]["demag_margin_min_T"]["value"] < runs["no_load"][0]["numbers"]["demag_margin_min_T"]["value"] < 2.1          # cold: knee near -0.6 T, B in a magnet below 1.44 T
+
+
+def test_values_between_the_solved_ones_follow_the_same_series():
+    x = 2.0 * np.pi * np.arange(24) / 24
+    wave = lambda t: np.cos(t - 0.4) + 0.2 * np.sin(5.0 * t)                                                                       # noqa: E731
+    assert real._between(wave(x)[::2], 24) == pytest.approx(wave(x), abs=1e-12) and real._between(wave(x), 24) == pytest.approx(wave(x))
+    assert real._between([1.0, -1.0], 4) == pytest.approx([1.0, 0.0, -1.0, 0.0], abs=1e-12)
+
+
+def test_a_period_gives_every_number_of_the_page_but_two(at_work):
+    """Torque, voltage, inductances and losses of one run; the two that are not calculated yet are missing, not zero."""
+    from motor_ai_sim.field3d import compare
+    _spec, run, told = at_work
+    n = {k: v["value"] for k, v in run.doc["numbers"].items()}
+    assert {"torque_mean_Nm", "torque_ripple_pct", "emf_phase_rms_V", "flux_linkage_pm_Wb", "flux_linkage_Wb", "inductance_d_H", "inductance_q_H", "inductance_end_H", "k_flux", "loss_copper_dc_W",
+            "loss_iron_stator_W", "loss_iron_rotor_W", "loss_magnet_W", "demag_margin_min_T"} <= set(n) and not {"loss_copper_ac_W", "loss_shaft_W"} & set(n)
+    assert all(n[k] > 0.0 for k in n if k.startswith(("loss_", "inductance_", "flux_", "torque_", "emf_"))) and 0.8 < n["k_flux"] < 1.0
+    assert run.doc["numbers"]["torque_mean_Nm"]["method"] == "energy" and n["inductance_end_H"] < 0.5 * n["inductance_q_H"]
+    t = compare.tables(run.doc, {"missing": "no_run"})
+    assert t["total"]["value"] is None and "not_complete" in t["total"]["notes"]
+    assert any(p["stage"] == "solve" and "/" in p["text"] for p in told) and run.doc["solver"]["converged"] is True
+    assert [p["fraction"] for p in told] == sorted(p["fraction"] for p in told)
+
+
+def test_the_period_is_there_with_one_picture(at_work):
+    spec, run, _told = at_work
+    d, n = run.doc, spec["settings"]["n_angles"]
+    assert len(d["states"]) == n and [bool(s["fields"]) for s in d["states"]] == [True] + [False] * (n - 1)
+    assert [s["electrical_deg"] for s in d["states"]] == pytest.approx([360.0 * j / n for j in range(n)])
+    assert all(len(d["series"][k]) == n for k in ("torque_Nm", "flux_linkage_A_Wb", "emf_A_V"))
+    assert np.mean(d["series"]["torque_Nm"]) == pytest.approx(d["numbers"]["torque_mean_Nm"]["value"])
+    assert {"B", "coil_J", "J", "demag_margin", "br_left_pct", "p_iron", "p_magnet"} <= set(run.fields(0)) and run.fields(1) == []
+
+
+def test_the_current_works_against_the_voltage_of_the_magnets(at_work):
+    """The standing check of every run with current, on 12 and on 24 slots: gamma = 0 is current in phase with the voltage the magnets induce, and the power of
+    the shaft is what this voltage gives the current.  A winding turned by one slot is 30 electrical degrees off and more, and fails both."""
+    spec, run, _told = at_work
+    d, given = run.doc, spec["inputs"]
+    e, i = np.array(d["series"]["emf_A_V"]), np.array([s["current_A"]["A"] for s in d["states"]])
+    phase = lambda v: float(np.degrees(np.angle(np.fft.fft(v)[1])))                                                                # noqa: E731
+    assert (phase(e) - phase(i) + 180.0) % 360.0 - 180.0 == pytest.approx(0.0, abs=2.0)
+    paths = 2.0 if given["connection"].endswith("P") else 1.0
+    first = lambda v: float(np.abs(np.fft.fft(v)[1]) * 2.0 / len(v) / math.sqrt(2.0))                                               # noqa: E731
+    assert first(i) * paths == pytest.approx(given["current_A_rms"], rel=1e-6)
+    power = d["numbers"]["torque_mean_Nm"]["value"] * 2.0 * math.pi * given["rpm"] / 60.0
+    assert power == pytest.approx(3.0 * first(e) * given["current_A_rms"], rel=0.1)
+    assert d["numbers"]["emf_phase_rms_V"]["value"] == pytest.approx(math.sqrt(float((e ** 2).mean())), rel=1e-3)
+    assert ("daxis_2d_elsewhere" in d["warnings"]) == (abs(d["solver"]["daxis_2d_off_deg"]) > 2.0)
+
+
+def test_the_pictures_hold_the_losses_of_the_table(at_work):
+    """Summed over the mesh, a loss map gives the watts of its part."""
+    _spec, run, _told = at_work
+    m = run.mesh()
+    corners = np.asarray(m["p2"], float)[:, np.asarray(m["t2"], int)]
+    a, b = corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0]
+    volume = 0.5 * np.abs(a[0] * b[1] - a[1] * b[0])[None] * np.diff(np.asarray(m["z"], float))[:, None]
+    copies = len(run.doc["symmetry"]["copies"])
+    n = {k: v["value"] for k, v in run.doc["numbers"].items()}
+    for name, watts in (("p_iron", n["loss_iron_stator_W"] + n["loss_iron_rotor_W"]), ("p_magnet", n["loss_magnet_W"])):
+        q = np.asarray(run.field(0, name), float).reshape(volume.shape)
+        assert copies * float(np.nansum(q * volume)) == pytest.approx(watts, rel=1e-2), name
+
+
+def test_cancel_ends_a_run_over_a_period(tmp_path, monkeypatch):
+    """In this process: the run stops at the next step of the solver and leaves no state behind."""
+    pytest.importorskip("motor_ai_sim.field3d.run_format")
+    from motor_ai_sim.field3d import engine as page
+    from motor_ai_sim.field3d.run_format import RunWriter
+    from motor_ai_sim.material_context import set_request_materials
+    monkeypatch.delenv("MOTRES_FIELD3D_WORKERS", raising=False)
+    set_request_materials(MATERIALS)
+    try:
+        folder, config, point, sizes = AT_WORK["12 slots"]
+        spec, asked = spec_of(folder, config, "period", point, **sizes), []
+        w = RunWriter(tmp_path / "r", {"run_id": "r", "settings": spec["settings"], "inputs": spec["inputs"]})
+        page.solve(spec, w, lambda stage, part, text="": asked.append(text), lambda: sum("/" in q for q in asked) > 3)
+        assert w.doc["states"] == [] and w.doc["numbers"] == {} and len(asked) < 12
+    finally:
+        set_request_materials(None)

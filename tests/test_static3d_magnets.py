@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 from motor_ai_sim.simulation.static3d.magnets import BlockCurrents
+from motor_ai_sim.simulation.static3d.prism import TRI_L, TRI_W
 
 SIGMA = 7.7e5
 
@@ -56,6 +57,20 @@ def test_the_middle_of_a_long_block_is_the_plane_problem():
     P = [BlockCurrents(p, t, np.linspace(0.0, L, int(L / 2e-3) + 1), SIGMA) for L in (40e-3, 60e-3)]
     grown = P[1].loss(_field(P[1], 1, 300.0)) - P[0].loss(_field(P[0], 1, 300.0))
     assert grown == pytest.approx(SIGMA * 300.0 ** 2 * w ** 2 / 12.0 * w * d * 20e-3, rel=1e-6)
+
+
+def test_the_currents_of_a_block_make_its_loss_and_leave_through_no_face():
+    """The density that is drawn, in a field that changes across the block and along it: its heat is the loss of the solve."""
+    w, d, L = 6e-3, 4e-3, 5e-3
+    p, t = _rect(0.0, w, 0.0, d, 6, 4)
+    b = BlockCurrents(p, t, np.linspace(-0.5 * L, 0.5 * L, 7), SIGMA)
+    x, y = np.einsum("dcT,qc->dqT", p[:, t], TRI_L)
+    along = 1.0 + 2.0 * b.z[:, None, None] / L
+    P, plane, shaft = b.solve(np.stack([300.0 * (1.0 + y / d) * along, -200.0 * along * np.ones_like(x), 500.0 * (1.0 - x / w) * along]))
+    J = b.currents(plane, shaft, b.z)
+    assert np.einsum("dzqT,dzqT,z,q,T->", J, J, b._wz, TRI_W, b._area) / SIGMA == pytest.approx(P, rel=1e-9)
+    ends = b.currents(plane, shaft, np.array([-0.5 * L, 0.5 * L]))
+    assert np.abs(ends[2]).max() < 1e-9 * np.abs(J[2]).max() and np.abs(ends[:2]).max() > 0.1 * np.abs(J[:2]).max()
 
 
 def test_a_block_cut_by_the_sector_is_one_block():

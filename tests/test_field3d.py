@@ -125,10 +125,11 @@ def test_the_d_axis_outdates_a_run_only_when_it_really_moved():
     for now, moved in ((60.02, False), (None, False), (-299.9, False), (47.5, True)):
         got = I.changes(a, I.block({**PT, **({} if now is None else {"daxis_deg": now})}, GEO, MATS))
         assert [c["key"] for c in got] == (["daxis_deg"] if moved else []), now
-    assert I.changes(a, I.block({**PT, "daxis_deg": 47.5}, GEO, MATS), solve_type="no_load") == []
+    for finds_its_own in ("no_load", "period"):
+        assert I.changes(a, I.block({**PT, "daxis_deg": 47.5}, GEO, MATS), solve_type=finds_its_own) == []
 
 
-@pytest.mark.parametrize("given, solve_type, measured", [(None, "static", True), (12.5, "static", False), (None, "no_load", False)])
+@pytest.mark.parametrize("given, solve_type, measured", [(None, "static", True), (12.5, "static", False), (None, "no_load", False), (None, "period", False)])
 def test_the_process_measures_the_d_axis_when_nobody_has(tmp_path, monkeypatch, given, solve_type, measured):
     from motor_ai_sim.field3d import child, daxis, engine
     seen = []
@@ -249,7 +250,7 @@ def test_both_presets_are_valid_and_final_is_the_finer_one():
     assert big["h_solid_mm"] == pytest.approx(5.0) and S.validate(big)
 
 
-@pytest.mark.parametrize("field,value", [("h_gap_mm", 0), ("h_gap_mm", "x"), ("h_gap_mm", None), ("layers_stack", 2.5), ("tol", float("nan")), ("n_angles", 1),
+@pytest.mark.parametrize("field,value", [("h_gap_mm", 0), ("h_gap_mm", "x"), ("h_gap_mm", None), ("layers_stack", 2.5), ("tol", float("nan")), ("n_angles", 1), ("n_angles", 50),
                                          ("solve_type", "all"), ("element_order", 3), ("max_iter", True)])
 def test_a_wrong_setting_is_named_and_not_corrected(field, value):
     with pytest.raises(S.SettingsError) as e:
@@ -259,14 +260,21 @@ def test_a_wrong_setting_is_named_and_not_corrected(field, value):
 
 def test_final_has_the_steps_a_final_ripple_needs_and_fits_the_limits():
     f = S.validate(S.presets(40.0, 0.25)["final"])
-    assert f["n_angles"] == 96
-    assert S.too_large(S.estimate({**MACHINE, "gap_mm": 0.25, "gap_radius_mm": 11.875}, f, "prisms"), S.limits()) == []
+    assert f["n_angles"] == 96 and f["solve_type"] == "period"
+    e = S.estimate({**MACHINE, "gap_mm": 0.25, "gap_radius_mm": 11.875}, f, "turning")
+    assert e["seconds"] > 0 and e["memory_gb"] > 0 and S.too_large(e, S.limits()) == []
+
+
+@pytest.mark.parametrize("n, idle, busy", [(48, 4, 9), (96, 8, 17), (24, 2, 5), (6, 1, 2), (18, 3, 4)])
+def test_a_period_is_solved_as_one_sixth_and_once_more_without_current(n, idle, busy):
+    assert S.passes(n) == (idle, busy)
+    assert S.estimate(MACHINE, S.validate({**S.presets(40.0, 0.5)["quick"], "n_angles": n}), "turning")["states"] == idle + busy
 
 
 def test_the_estimate_says_what_it_stands_on_and_leaves_out_what_nobody_measured(monkeypatch):
-    s = S.validate(S.presets(40.0, 0.5)["quick"])
+    s = S.validate({**S.presets(40.0, 0.5)["quick"], "solve_type": "static"})
     e = S.estimate(MACHINE, s, "prisms")
-    assert e["cells"] > 0 and e["states"] == 12 and e["seconds"] > 0 and e["memory_gb"] > 0
+    assert e["cells"] > 0 and e["states"] == 1 and e["seconds"] > 0 and e["memory_gb"] > 0
     assert e["basis"]["from"] in {r["from"] for r in S.MEASURED if r["engine"] == "prisms"}
     assert S.estimate(MACHINE, {**s, "h_solid_mm": 0.7}, "prisms")["seconds"] > e["seconds"]
     loaded = S.estimate(MACHINE, {**s, "solve_type": "static", "element_order": 1}, "edges")
@@ -275,8 +283,8 @@ def test_the_estimate_says_what_it_stands_on_and_leaves_out_what_nobody_measured
         m.setattr(S, "MEASURED", [r for r in S.MEASURED if r["engine"] != "edges"])
         unknown = S.estimate(MACHINE, {**s, "solve_type": "static"}, "edges")
     assert unknown["seconds"] is None and unknown["memory_gb"] is None and unknown["basis"] is None and unknown["cells"] > 0
-    period = S.estimate(MACHINE, {**s, "solve_type": "angles", "n_angles": 11, "element_order": 1}, "edges")
-    assert loaded["seconds"] < period["seconds"] < 11 * loaded["seconds"]                                                       # the next angle starts from the last one
+    period = S.estimate(MACHINE, {**s, "solve_type": "period", "n_angles": 24, "element_order": 1}, "edges")
+    assert period["states"] == 7 and loaded["seconds"] < period["seconds"] < 7 * loaded["seconds"]                              # the next angle starts from the last one
     own = [{"engine": "edges", "cells": 10, "unknowns": loaded["unknowns"], "first_s": 11.0, "next_s": 11.0, "gb": 2.0, "threads": 2, "from": "run of today"}]
     mine = S.estimate(MACHINE, {**s, "solve_type": "static", "element_order": 1}, "edges", own)
     assert mine["seconds"] == 11 and mine["memory_gb"] == 2.0 and mine["basis"]["from"] == "run of today"
@@ -296,9 +304,9 @@ def test_a_run_that_is_too_large_is_refused_before_it_starts():
 
 
 def test_what_the_solver_does_not_do_yet_is_said():
-    assert E.capabilities()["solve_types"] == ["no_load", "static"]
-    asked = {"solve_type": "losses", "coil_model": "strip", "element_order": 1, "symmetry": "sector_half"}
-    assert {b["field"] for b in E.not_delivered(asked)} == {"solve_type", "element_order"}                                     # the solver of the real coils
+    assert E.capabilities()["solve_types"] == ["no_load", "static", "period"]
+    asked = {"solve_type": "period", "coil_model": "strip", "element_order": 1, "symmetry": "sector_half"}
+    assert {b["field"] for b in E.not_delivered(asked)} == {"element_order"}                                                   # the solver of the real coils
     assert {b["field"] for b in E.not_delivered(asked, E.TODAY)} == {"solve_type", "coil_model"}                               # the ones before it
 
 
@@ -520,6 +528,18 @@ def test_the_next_run_is_expected_to_take_as_long_as_the_whole_last_one(folder):
         assert (row["engine"], row["first_s"], row["gb"]) == ("prisms", seconds, 1.5)
 
 
+def test_the_runs_of_another_version_of_the_solver_say_nothing_about_its_time(folder):
+    """The page expects as long as the last runs took: those of a slower solver are not among them."""
+    for n, version in enumerate(("1", "2")):
+        p = folder / "runs" / rid(n) / "run.json"
+        write_run(p.parent)
+        doc = json.loads(p.read_text(encoding="utf-8"))
+        doc["timing"], doc["solver"] = {"first_s": 40.0, "next_s": None, "states": 1}, {**doc["solver"], "version": version, "wall_s": 100.0 * (n + 1), "peak_gb": 1.5}
+        p.write_text(json.dumps(doc), encoding="utf-8")
+    assert sorted(r["first_s"] for r in ST.measured({"static": "prisms"})) == [100.0, 200.0]
+    assert [r["first_s"] for r in ST.measured({"static": "prisms"}, "2")] == [200.0]
+
+
 def axis_runs(folder, *seconds):
     """Finished runs of 50 s each that measured their d axis first, in so many seconds."""
     for n, took in enumerate(seconds):
@@ -560,10 +580,14 @@ BODY = {"point": {"current_A_rms": 10, "gamma_deg": 5, "rpm": 3000, "daxis_deg":
         "geo": None, "mat": json.dumps({"assignment": {"stator_core": "20SW1200", "rotor_core": "20SW1200", "magnet": "N45SH"}, "materials": {}})}
 
 
+#: the same with the rotor standing still: the one question that needs the d axis of the 2-D side
+STILL = {**BODY, "settings": {**S.presets(40.0, 0.5)["quick"], "solve_type": "static"}}
+
+
 def test_the_plan_of_a_motor_without_a_d_axis_counts_the_time_to_measure_it(env, folder, solver, monkeypatch):                  # noqa: F811
     from motor_ai_sim.field3d import daxis
     monkeypatch.setattr(daxis, "known", lambda *a: None)
-    ask = lambda axis: client.post("/api/static3d/runs/plan", json={**BODY, "point": {**BODY["point"], "daxis_deg": axis}}, headers=env["admin"]).json()["estimate"]  # noqa: E731
+    ask = lambda axis: client.post("/api/static3d/runs/plan", json={**STILL, "point": {**BODY["point"], "daxis_deg": axis}}, headers=env["admin"]).json()["estimate"]  # noqa: E731
     first, typed = ask(None), ask(0)
     assert first["daxis_s"] == daxis.SECONDS and first["seconds"] == typed["seconds"] + daxis.SECONDS and "daxis_s" not in typed
     axis_runs(folder, 20.0, 90.0, 30.0)
@@ -616,12 +640,13 @@ def test_cancel_and_a_failure_reach_the_page(env, folder, solver):              
 
 def test_an_unknown_d_axis_is_no_obstacle_and_a_known_one_is_taken_over(env, folder, monkeypatch):                             # noqa: F811
     from motor_ai_sim.field3d import daxis
-    body = {**BODY, "point": {k: v for k, v in BODY["point"].items() if k != "daxis_deg"}}
-    for there in (None, 60.0):
-        monkeypatch.setattr(daxis, "known", lambda override, connection: there)
-        p = client.post("/api/static3d/runs/plan", json=body, headers=env["admin"]).json()
-        assert p["inputs"].get("daxis_deg") == there and not [x for x in p["problems"] if x["field"] == "daxis_deg"]
-        assert p["estimate"].get("daxis_s") == (daxis.SECONDS if there is None else None)                                        # its time is in the expected time
+    for ask, needed in ((STILL, True), (BODY, False)):
+        body = {**ask, "point": {k: v for k, v in BODY["point"].items() if k != "daxis_deg"}}
+        for there in (None, 60.0):
+            monkeypatch.setattr(daxis, "known", lambda override, connection: there)
+            p = client.post("/api/static3d/runs/plan", json=body, headers=env["admin"]).json()
+            assert p["inputs"].get("daxis_deg") == there and not [x for x in p["problems"] if x["field"] == "daxis_deg"]
+            assert p["estimate"].get("daxis_s") == (daxis.SECONDS if needed and there is None else None)                         # its time is in the expected time
 
 
 def test_problems_stop_a_start(env, folder, solver):                                                                            # noqa: F811

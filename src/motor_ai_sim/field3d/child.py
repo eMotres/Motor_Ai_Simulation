@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, Dict
 
 SPEC, PROGRESS, CANCEL, ERROR = "spec.json", "progress.json", "cancel", "error.json"
-STAGES = ("daxis", "mesh", "coil", "solve", "torque", "losses", "write")
+STAGES = ("daxis", "mesh", "coil", "solve", "demag", "torque", "losses", "write")
 
 
 def _end_with_parent(pid: int) -> None:
@@ -28,6 +28,7 @@ def _end_with_parent(pid: int) -> None:
 
 def main(folder: Path) -> int:
     from .run_format import RunWriter, write_json
+    from .settings import AXIS_OF_2D
     spec: Dict[str, Any] = json.loads((folder / SPEC).read_text(encoding="utf-8"))
     t0, last = time.time(), [0.0, ""]
 
@@ -47,7 +48,7 @@ def main(folder: Path) -> int:
         from motor_ai_sim.material_context import set_request_materials
         from .engine import solve
         set_request_materials(spec["materials"])
-        if spec["inputs"].get("daxis_deg") is None and spec["head"].get("solve_type") != "no_load":
+        if spec["inputs"].get("daxis_deg") is None and spec["head"].get("solve_type") in AXIS_OF_2D:
             from . import daxis
             progress("daxis", 0.0)
             begun = time.time()

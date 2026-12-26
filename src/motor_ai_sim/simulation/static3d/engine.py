@@ -2,27 +2,37 @@
 # Copyright (C) MOTRES d.o.o. and contributors
 """One run of the 3-D page with the real strip coils: from the settings of the page to the writer of its result files.
 
-The page (``motor_ai_sim.field3d``) owns the formats of the request and of the result and calls :func:`solve_run`; this module only translates.  Now: one
-rotor position (the d axis of the drawing, angle 0), without current or at the current of the 2-D point.  Rotation, torque and losses are not here yet
-and are not in :data:`CAPABILITIES`, so the page does not offer them."""
+The page (``motor_ai_sim.field3d``) owns the formats of the request and of the result and calls :func:`solve_run`; this module only translates.  Three
+questions: the magnets alone and the current of the 2-D point, both at the rotor position of the drawing, and the machine at work (:mod:`operation`): one
+sixth of an electrical period solved with the current and without it, the rest follows from the symmetry.
+
+The machine at work stands on its own d axis, found where the linkages of its own magnets point; the run with the rotor at rest uses the one of the 2-D
+side."""
 from __future__ import annotations
 
 import math
 import os
 import time
-from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
 
+from .prism import GW, TRI_W
 from .strip_coil import coil_angles_deg
 from .wound_machine import Sizes, WoundMachine
 
 __all__ = ["CAPABILITIES", "solve_run", "dq_inductances", "knee_flux_density"]
 
-VERSION = "1"
-_UNUSED = ["layers_stack", "layers_end", "layers_air", "element_order", "max_iter", "nonlinear", "air_axial", "theta_deg", "n_angles"]
-CAPABILITIES: Dict[str, Any] = {"name": "prisms", "solve_types": ["no_load", "static"], "coil_models": ["strip"], "element_orders": [2], "symmetries": ["sector_half"],
-                                "unused": {"no_load": _UNUSED, "static": _UNUSED}, "cost": {"no_load": "prisms", "static": "prisms"}}
+VERSION = "2"
+_UNUSED = ["layers_stack", "layers_end", "layers_air", "element_order", "max_iter", "nonlinear", "air_axial", "theta_deg"]
+_STILL = [*_UNUSED, "n_angles"]
+CAPABILITIES: Dict[str, Any] = {"name": "prisms", "version": VERSION, "solve_types": ["no_load", "static", "period"], "coil_models": ["strip"], "element_orders": [2],
+                                "symmetries": ["sector_half"], "unused": {"no_load": _STILL, "static": _STILL, "period": _UNUSED},
+                                "cost": {"no_load": "prisms", "static": "prisms", "period": "turning"}}
+#: magnets that lost less than this part of their remanence in the field of new magnets are taken as new
+UNDAMAGED = 2e-5
+#: electrical degrees: the d axis of the 2-D side may be this far from the one found here before the page says so
+AXIS_APART = 2.0
 
 
 class _Cancelled(Exception):
@@ -66,107 +76,318 @@ def _peak_gb() -> Optional[float]:
     return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1048576.0
 
 
-def _magnets(m: WoundMachine, sol: Any, knee: Optional[float]) -> Dict[str, np.ndarray]:
-    """``H`` along the magnetisation, mean of a prism, and how far the smallest ``B`` along it in the prism lies above the knee; NaN outside the magnets."""
-    s, half = m.space, m.section.stack_mm / 2.0 * 1e-3
-    h = np.full((s.n_slab, s.T), np.nan)
-    margin = np.full((s.n_slab, s.T), np.nan)
-    from .prism import GW, TRI_W
-    w = GW[:, None] * TRI_W[None, :]
-    parts = []
+def _magnet_cells(m: WoundMachine) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Slabs of the stack, triangles of the magnets, and the direction of the magnetisation in each, ``(2, triangles)``."""
+    number = np.zeros(max(m.names.values()) + 1), np.zeros((2, max(m.names.values()) + 1))
     for r in m.section.magnet_regions():
         v = np.asarray(r.M, float)
-        parts.append((np.flatnonzero(m.sect.tri_region == m.names[r.name]), v / max(float(np.linalg.norm(v)), 1e-300)))
-    u = s.full(sol.x)
-    for k in np.flatnonzero(0.5 * (s.z[1:] + s.z[:-1]) < half):
-        B, H = m.model.slab_points(sol, int(k), u)
-        for tri, v in parts:
-            h[k, tri] = np.einsum("d,dgqT,gq->T", v, H[..., tri], w)
-            if knee is not None:
-                margin[k, tri] = np.einsum("d,dgqT->gqT", v, B[..., tri]).min((0, 1)) - knee
-    return {"demag_el": h.ravel(), **({"demag_margin": margin.ravel()} if knee is not None else {})}
+        number[0][m.names[r.name]], number[1][:, m.names[r.name]] = 1.0, v[:2] / max(float(np.linalg.norm(v)), 1e-300)
+    tri, s = np.flatnonzero(number[0][m.sect.tri_region]), m.space
+    return np.flatnonzero(0.5 * (s.z[1:] + s.z[:-1]) < 0.5e-3 * m.section.stack_mm), tri, number[1][:, m.sect.tri_region[tri]]
+
+
+def _in_magnets(sol: Any, slabs: np.ndarray, tri: np.ndarray, along: np.ndarray) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """In every prism of the magnets: the mean flux density ``(2, slabs, triangles)``, the mean ``H`` and the smallest ``B`` along the magnetisation."""
+    model, w = sol.model, GW[:, None] * TRI_W[None, :]
+    u, b, h, low = model.space.full(sol.x), [], [], []
+    for k in slabs:
+        B, H = (v[:2][..., tri] for v in model.slab_points(sol, int(k), u))
+        b.append(np.einsum("dgqT,gq->dT", B, w))
+        h.append(np.einsum("dT,dgqT,gq->T", along, H, w))
+        low.append(np.einsum("dT,dgqT->gqT", along, B).min((0, 1)))
+    return np.stack(b, 1), np.stack(h), np.stack(low)
+
+
+def _picture(sol: Any) -> Dict[str, np.ndarray]:
+    return sol.model.cells(sol)
+
+
+def _on_cells(m: WoundMachine, slabs: np.ndarray, tri: np.ndarray, v: np.ndarray) -> np.ndarray:
+    """Values ``(.., slabs, triangles)`` of a part on all prisms of the mesh, NaN where the part is not."""
+    out = np.full(np.shape(v)[:-2] + m.model.material.shape, np.nan)
+    out[(..., *np.ix_(slabs, tri))] = v
+    return out.reshape(np.shape(v)[:-2] + (-1,))
+
+
+def _machine(spec: Mapping[str, Any], steps: int = 0) -> WoundMachine:
+    from motor_ai_sim.field3d.engine import hot_section
+    s, (section, _knee) = spec["settings"], hot_section(spec)
+    sizes = Sizes(gap=s["h_gap_mm"], solid=s["h_solid_mm"], end=s["h_end_mm"], stack=s["h_stack_mm"], winding=s["h_winding_mm"], box=1.0 + s["air_radial"])
+    return WoundMachine.build(section.geo, section=section, sizes=sizes, steps=steps)
+
+
+def _describe(m: WoundMachine, out: Any) -> None:
+    """The mesh and its parts, for the page."""
+    from motor_ai_sim.field3d.run_format import kind_of, sector_copies
+    section = m.section
+    copies = sector_copies(section.n_sectors, section.sector_deg, section.antiperiodic, True)
+    direction = {r.name: [float(v) for v in r.M] for r in section.regions if r.kind == "magnet"}
+    cards = {"stator": "stator_core", "rotor": "rotor_core", "magnet": "magnet", "shaft": "shaft"}
+    parts: List[Dict[str, Any]] = []
+    for name, i in sorted(m.names.items(), key=lambda q: q[1]):
+        kind = kind_of(name)
+        card = section.materials.get(cards.get(kind, ""))
+        parts.append({"id": int(i), "name": name, "kind": kind, **({"material": str(card)} if card else {}), **({"M_dir": direction[name]} if name in direction else {})})
+    out.mesh_prism(m.space.p, m.space.t, m.space.z, m.model.material, parts,
+                   {"sector_deg": section.sector_deg, "antiperiodic": section.antiperiodic, "half_length": True, "copies": copies}, unknowns=m.space.n)
+
+
+def _paths(given: Mapping[str, Any]) -> int:
+    from motor_ai_sim.winding import parse_connection
+    return max(int(parse_connection(str(given.get("connection") or "1S"))[0]), 1)
+
+
+def _settled(misfit: float, tol: float) -> float:
+    """How much of the way of Newton's method is behind it, 0 to 1."""
+    return min(math.log(max(1.0 / max(misfit, tol), 1.0)) / math.log(1.0 / tol), 1.0)
 
 
 def solve_run(spec: Mapping[str, Any], out: Any, progress: Callable[..., None], cancelled: Callable[[], bool]) -> None:
-    from motor_ai_sim.field3d.engine import currents, hot_magnet, hot_section, remanence_left
-    from motor_ai_sim.field3d.run_format import kind_of, sector_copies
-    from motor_ai_sim.winding import parse_connection
-
     def go_on(stage: str, part: float, text: str = "") -> None:
         if cancelled():
             raise _Cancelled
         progress(stage, part, text)
 
-    t0 = time.perf_counter()
-    s, given = spec["settings"], spec["inputs"]
-    loaded = s["solve_type"] == "static"
-    m: Optional[WoundMachine] = None
+    hold: List[Any] = []                                       # what has to be given back, whatever happens
     try:
         go_on("mesh", 0.02)
-        section, _ = hot_section(spec)
-        magnet = hot_magnet(spec)
-        knee = knee_flux_density(magnet)
-        sizes = Sizes(gap=s["h_gap_mm"], solid=s["h_solid_mm"], end=s["h_end_mm"], stack=s["h_stack_mm"], winding=s["h_winding_mm"], box=1.0 + s["air_radial"])
-        m = WoundMachine.build(section.geo, section=section, sizes=sizes)
-        t1 = time.perf_counter()
-        copies = sector_copies(section.n_sectors, section.sector_deg, section.antiperiodic, True)
-        direction = {r.name: [float(v) for v in r.M] for r in section.regions if r.kind == "magnet"}
-        cards = {"stator": "stator_core", "rotor": "rotor_core", "magnet": "magnet", "shaft": "shaft"}
-        parts: List[Dict[str, Any]] = []
-        for name, i in sorted(m.names.items(), key=lambda q: q[1]):
-            kind = kind_of(name)
-            card = section.materials.get(cards.get(kind, ""))
-            parts.append({"id": int(i), "name": name, "kind": kind, **({"material": str(card)} if card else {}), **({"M_dir": direction[name]} if name in direction else {})})
-        out.mesh_prism(m.space.p, m.space.t, m.space.z, m.model.material, parts,
-                       {"sector_deg": section.sector_deg, "antiperiodic": section.antiperiodic, "half_length": True, "copies": copies}, unknowns=m.space.n)
-        amps = currents(spec, section, 0.0, m.axis_turned_deg) if loaded else {}
-        tol, last = float(s["tol"]), [1.0]
-
-        def step(it: int, misfit: float) -> None:
-            last[0] = misfit
-            done = math.log(max(1.0 / max(misfit, tol), 1.0)) / math.log(1.0 / tol)
-            go_on("solve", 0.15 + 0.60 * done, "step %d, misfit of the field %.1e, wanted %.1e" % (it + 1, misfit, tol))
-
-        m.model.watch = step
-        go_on("solve", 0.15)
-        sol = m.solve(amps, tol=tol)
-        t2 = time.perf_counter()
-        go_on("write", 0.78)
-        magnets = _magnets(m, sol, knee)
-        paths = max(int(parse_connection(str(given.get("connection") or "1S"))[0]), 1)
-        coil_J = _coil(section, m, amps, out)
-        cells, of = m.model.cells(sol), np.asarray(m.model.material).ravel()
-        magnets.update(remanence_left(cells["B"], [(np.flatnonzero(of == m.names[r.name]), r) for r in section.magnet_regions()], magnet))
-        out.state(0.0, electrical_deg=0.0, currents=amps, **cells, **magnets, **({"coil_J": coil_J} if coil_J is not None else {}))
-        if "demag_margin" in magnets and np.isfinite(magnets["demag_margin"]).any():
-            out.number("demag_margin_min_T", float(np.nanmin(magnets["demag_margin"])))
-        psi = np.array([sol.linkage[p] for p in ("A", "B", "C")])
-        out.number("flux_linkage_Wb" if loaded else "flux_linkage_pm_Wb", amplitude(psi) / paths)
-        if not loaded:
-            go_on("solve", 0.85, "the same section without ends, inductances")
-            flat = m.plane()
-            try:
-                ref = flat.solve({}, tol=min(tol, 1e-4), max_newton=80)
-                out.number("k_flux", amplitude(psi) / amplitude(np.array([ref.linkage[p] for p in ("A", "B", "C")])))
-                go_on("solve", 0.90)
-                M = m.model.incremental(sol) / paths ** 2
-                Ld, Lq = dq_inductances(M, psi)
-                out.number("inductance_d_H", Ld)
-                out.number("inductance_q_H", Lq)
-                out.number("inductance_end_H", 0.5 * (line_to_line(M) - line_to_line(flat.incremental(ref) / paths ** 2)))
-            finally:
-                flat.release()
-        t3 = time.perf_counter()
-        out.solver("wound_machine", version=VERSION, formulation="T0-Omega, prisms, order 2", converged=True, iterations=sol.info["newton"], tolerance=tol, error_bound=last[0],
-                   error_meaning="energy norm; its square is the relative error of the co-energy", wall_s=t3 - t0,
-                   stages_s={"mesh": t1 - t0, "solve": t2 - t1, "results": t3 - t2}, peak_gb=_peak_gb(), threads=int(os.environ.get("OMP_NUM_THREADS") or os.cpu_count() or 1))
+        (_turning if spec["settings"]["solve_type"] == "period" else _standing)(spec, out, go_on, hold)
         out.warning("leads_and_star_not_in_field")
         progress("write", 1.0, "")
     except _Cancelled:
         return
     finally:
-        if m is not None:
-            m.release()
+        for q in hold[::-1]:
+            q.release()
+
+
+def _standing(spec: Mapping[str, Any], out: Any, go_on: Callable[..., None], hold: List[Any]) -> None:
+    """The rotor where the drawing has it, without current or at the current of the 2-D point."""
+    from motor_ai_sim.field3d.engine import currents, hot_magnet, remanence_left
+    t0 = time.perf_counter()
+    s, given = spec["settings"], spec["inputs"]
+    loaded = s["solve_type"] == "static"
+    m = _machine(spec)
+    hold.append(m)
+    section, magnet, paths = m.section, hot_magnet(spec), _paths(given)
+    knee = knee_flux_density(magnet)
+    t1 = time.perf_counter()
+    _describe(m, out)
+    amps = currents(spec, section, 0.0, m.axis_turned_deg) if loaded else {}
+    tol, last = float(s["tol"]), [1.0]
+
+    def step(it: int, misfit: float) -> None:
+        last[0] = misfit
+        go_on("solve", 0.15 + 0.60 * _settled(misfit, tol), "step %d, misfit of the field %.1e, wanted %.1e" % (it + 1, misfit, tol))
+
+    m.model.watch = step
+    go_on("solve", 0.15)
+    sol = m.solve(amps, tol=tol)
+    t2 = time.perf_counter()
+    go_on("write", 0.78)
+    slabs, tri, along = _magnet_cells(m)
+    _b, h, low = _in_magnets(sol, slabs, tri, along)
+    magnets = {"demag_el": _on_cells(m, slabs, tri, h), **({"demag_margin": _on_cells(m, slabs, tri, low - knee)} if knee is not None else {})}
+    coil_J = _coil(section, m, amps, out)
+    cells, of = m.model.cells(sol), np.asarray(m.model.material).ravel()
+    magnets.update(remanence_left(cells["B"], [(np.flatnonzero(of == m.names[r.name]), r) for r in section.magnet_regions()], magnet))
+    out.state(0.0, electrical_deg=0.0, currents=amps, **cells, **magnets, **({"coil_J": coil_J} if coil_J is not None else {}))
+    psi = np.array([sol.linkage[p] for p in ("A", "B", "C")])
+    out.number("flux_linkage_Wb" if loaded else "flux_linkage_pm_Wb", amplitude(psi) / paths)
+    if not loaded:
+        go_on("solve", 0.85, "the same section without ends, inductances")
+        flat = m.plane()
+        try:
+            ref = flat.solve({}, tol=min(tol, 1e-4), max_newton=80)
+            out.number("k_flux", amplitude(psi) / amplitude(np.array([ref.linkage[p] for p in ("A", "B", "C")])))
+            go_on("solve", 0.90)
+            M = m.model.incremental(sol) / paths ** 2
+            Ld, Lq = dq_inductances(M, psi)
+            out.number("inductance_d_H", Ld)
+            out.number("inductance_q_H", Lq)
+            out.number("inductance_end_H", 0.5 * (line_to_line(M) - line_to_line(flat.incremental(ref) / paths ** 2)))
+        finally:
+            flat.release()
+    t3 = time.perf_counter()
+    _signed(out, sol.info["newton"], tol, last[0], t3 - t0, {"mesh": t1 - t0, "solve": t2 - t1, "results": t3 - t2})
+
+
+def _signed(out: Any, newton: int, tol: float, misfit: float, seconds: float, stages: Mapping[str, float], **more: Any) -> None:
+    out.solver("wound_machine", version=VERSION, formulation="T0-Omega, prisms, order 2", converged=True, iterations=newton, tolerance=tol, error_bound=misfit,
+               error_meaning="energy norm; its square is the relative error of the co-energy", wall_s=seconds, stages_s=dict(stages), peak_gb=_peak_gb(),
+               threads=int(os.environ.get("OMP_NUM_THREADS") or os.cpu_count() or 1), **more)
+
+
+# ── the machine at work ──
+
+def _axes(M: np.ndarray, angle: float) -> Tuple[float, float]:
+    """``(L_d, L_q)`` of a phase matrix when the magnets' linkages point to ``angle`` [rad]."""
+    return dq_inductances(M, np.cos(angle - 2.0 * np.pi / 3.0 * np.arange(3)))
+
+
+def _between(v: np.ndarray, n: int) -> np.ndarray:
+    """Values at even places of one period, ``n`` of them instead of ``len(v)``: the same Fourier series."""
+    f, k = np.fft.rfft(np.asarray(v, float)), len(v)
+    if n == k:
+        return np.asarray(v, float)
+    if k % 2 == 0:
+        f[-1] *= 0.5                                                      # the highest one belongs to both signs
+    return np.fft.irfft(f, n) * (n / k)
+
+
+def _turning(spec: Mapping[str, Any], out: Any, go_on: Callable[..., None], hold: List[Any]) -> None:
+    """One sixth of an electrical period without current and with the current of the 2-D point: torque, voltage, inductances, magnets, losses."""
+    from motor_ai_sim.field3d.engine import currents, hot_magnet, solved_gamma
+    from motor_ai_sim.field3d.settings import passes
+    from motor_ai_sim.simulation.fem_solver_2d import SIGMA_NDFEB
+    from motor_ai_sim.simulation.field_ops import ALPHA_CU, RHO_CU_20
+    from .magnets import MagnetState
+    from .operation import Operation
+    t0 = time.perf_counter()
+    s, given = spec["settings"], spec["inputs"]
+    steps, tol, paths = int(s["n_angles"]), float(s["tol"]), _paths(given)
+    rpm, gamma, coil_rms = float(given["rpm"]), solved_gamma(given), float(given["current_A_rms"]) / paths
+    m = _machine(spec, steps)
+    hold.append(m)
+    section, magnet = m.section, hot_magnet(spec)
+    knee, turns = knee_flux_density(magnet), rpm / 60.0 * section.pole_pairs
+    _describe(m, out)
+    w = Operation(m, steps, tol=tol, workers=int(os.environ.get("MOTRES_FIELD3D_WORKERS") or 1))
+    hold.append(w)
+    t1 = time.perf_counter()
+    go_on("solve", 0.03)
+    apart = w.symmetry()
+    if apart > 5e-3:
+        raise ValueError("this winding does not repeat itself every 60 electrical degrees (%.1f %% apart): a run over a period is not possible" % (100.0 * apart))
+
+    n = steps // 6
+    idle, busy = passes(steps)
+    every, busy = n // idle, busy if rpm else n                                              # the last position is for the currents in the magnets alone
+    todo, seen, span, spent, misfit, newton = idle + busy, [0, 0.0], (0.05, 0.80), [], [0.0], [0]           # seen: positions behind us, the way of the one in work
+
+    def said() -> None:
+        go_on("solve", span[0] + span[1] * min((seen[0] + seen[1]) / todo, 1.0), "%d / %d" % (min(seen[0] + 1, todo), todo))
+
+    def step(it: int, miss: float) -> None:
+        seen[1] = max(seen[1], 0.9 * _settled(miss, tol))                                    # two processes tell of two positions
+        said()
+
+    def done(j: int, e: Mapping[str, Any]) -> None:
+        seen[0], seen[1] = seen[0] + 1, 0.0
+        spent.append(e["seconds"] + e["seconds_flat"])
+        misfit[0], newton[0] = max(misfit[0], e["misfit"]), newton[0] + e["newton"]
+        if seen[0] < todo:
+            said()
+        else:
+            go_on("losses", span[0] + span[1])
+
+    w.on_step = step
+    said()
+    empty = w.period(0.0, rpm=rpm, parallel=paths, every=every, watch=done)
+    pm, pm_flat = (float(np.mean(empty[k])) for k in ("linkage_first", "flat_linkage_first"))
+    e0 = np.array(empty["voltage_phase"]) if rpm else None
+
+    where = _magnet_cells(m)
+    warm = given.get("coil_temp_c")
+    rho = RHO_CU_20 * (1.0 + ALPHA_CU * (float(warm) - 20.0)) if warm is not None else 0.0
+    sigma = float(getattr(magnet, "sigma", 0.0) or 0.0) or SIGMA_NDFEB
+    keep = {"whole": {"magnets": (range(n), _in_magnets, *where), "picture": ((0,), _picture)}}
+    under = dict(rpm=rpm, parallel=paths, watch=done, magnet_sigma=sigma, slice_mm=float(section.geo.get("magnet_lamination") or 0.0), sheets=True, density=True,
+                 strip_resistivity=rho, slopes=(0, n // 2), keep=keep)
+    r = w.period(coil_rms, gamma, **under)
+    try:
+        state = MagnetState(m, m.model)
+    except ValueError:                                                                       # a card without a curve: nothing can be said, and nothing is
+        state = None
+    if state is not None:
+        for e in r["points"]:
+            state.take(e["kept"]["whole"]["magnets"][0])
+        if 1.0 - state.left() > UNDAMAGED:                                                   # the field of new magnets takes something from them: until they are settled, then once more
+            rounds = [0]
+
+            def worn(j: int, lost_pct: float, _seconds: float) -> None:
+                rounds[0] += 1
+                go_on("demag", 0.85, "%d" % rounds[0])
+
+            seen[0], todo, span = 0, busy, (0.86, 0.05)
+            w.on_step = lambda it, miss: go_on("demag", 0.85, "%d" % rounds[0])
+            w.demagnetise(coil_rms, gamma, watch=worn)
+            state, w.on_step = w.magnets, step
+            r = w.period(coil_rms, gamma, **under)
+    t2 = time.perf_counter()
+
+    # numbers
+    go_on("write", 0.92)
+    sign = -1.0 if str(given.get("mode") or "motor").lower() == "generator" else 1.0         # a generator's torque is quoted positive, its curve keeps its sign
+    out.number("torque_mean_Nm", sign * r["torque"], "energy")
+    if abs(r["torque"]) > 1e-9 and math.isfinite(r["ripple_pct"]):
+        out.number("torque_ripple_pct", r["ripple_pct"], "energy")
+    out.number("flux_linkage_pm_Wb", pm)
+    out.number("flux_linkage_Wb", float(np.mean(r["linkage_first"])))
+    out.number("k_flux", pm / pm_flat)
+    if e0 is not None:
+        out.number("emf_phase_rms_V", math.sqrt(float((e0 ** 2).mean())))
+    a0, sense = w.axis
+    L, ends = [], []
+    for j in under["slopes"]:
+        M, F = (r["points"][j][k]["slope"][:3, :3] / paths ** 2 for k in ("whole", "flat"))
+        L.append(_axes(M, a0 + sense * 2.0 * math.pi * j / steps))
+        ends.append(0.5 * (line_to_line(M) - line_to_line(F)))
+    out.number("inductance_d_H", np.mean([v[0] for v in L]))                                 # two positions 30 degrees apart: the sixth harmonic drops out
+    out.number("inductance_q_H", np.mean([v[1] for v in L]))
+    out.number("inductance_end_H", np.mean(ends))
+    more: Dict[str, Any] = {}
+    if rho:
+        area = m.coil.strip_w * m.coil.strip_h
+        out.number("loss_copper_dc_W", rho * (coil_rms / area) ** 2 * 1e3 * m.coil.copper_volume() * len(coil_angles_deg(section.geo)))       # A2/mm4, mm3
+    iron = np.full(m.model.material.size, np.nan)
+    if turns:
+        steel = r["sheets"]["parts"]
+        for name, rotor in (("loss_iron_stator_W", False), ("loss_iron_rotor_W", True)):
+            of = [q for q in steel.values() if q["rotor"] == rotor]
+            if of:
+                out.number(name, sum(q["along"] + q["across"] for q in of))
+        more["sheets_across_W"] = r["sheets"]["across"]
+        for g in w.steel["whole"].parts:
+            iron = np.fmax(iron, _on_cells(m, g["slabs"], g["tri"], steel[g["name"]]["density"]))
+        if rho:
+            more["copper_beyond_dc_in_end_turns_W"] = r["strips"]["loss"]
+    eddy = r.get("magnets")
+    if eddy:
+        out.number("loss_magnet_W", eddy["loss"])
+
+    # pictures: the first position with its fields, the magnets as the whole turn left them
+    kept = [e["kept"]["whole"] for e in r["points"]]
+    cells = kept[0]["picture"]
+    magnets = {"demag_el": _on_cells(m, *where[:2], kept[0]["magnets"][1])}
+    if knee is not None:
+        magnets["demag_margin"] = _on_cells(m, *where[:2], np.min([q["magnets"][2] for q in kept], axis=0) - knee)
+    if state is not None:
+        magnets["br_left_pct"] = _on_cells(m, state.slabs, state.tri, 100.0 * state.part)
+    if eddy:
+        magnets["J"] = _on_cells(m, *where[:2], eddy["currents"])
+    amps = r["points"][0]["currents"]
+    coil_J = _coil(section, m, amps, out)
+    step_deg = 360.0 / steps
+    for j in range(steps):                                                                   # the period is there in full, its pictures only once
+        more_fields = {**cells, **magnets, **({"coil_J": coil_J} if coil_J is not None else {})} if j == 0 else {}
+        out.state(j * step_deg / section.pole_pairs, electrical_deg=j * step_deg, currents=w.currents(j, math.sqrt(2.0) * coil_rms, gamma), fields=j == 0, **more_fields)
+    out.mean(p_iron=iron if turns else None, p_magnet=_on_cells(m, *where[:2], eddy["density"]) if eddy else None)
+    out.series("torque_Nm", np.tile(r["torque_points"], 6), "energy")
+    out.series("flux_linkage_A_Wb", np.array(r["linkage"])[:, 0])
+    if e0 is not None:
+        out.series("emf_A_V", _between(e0[:, 0], steps))
+    if given.get("daxis_deg") is not None and coil_rms:
+        theirs = currents(spec, section, 0.0, m.axis_turned_deg)
+        vector = lambda q: complex(np.array([q[p] for p in "ABC"]) @ np.exp(2j * np.pi / 3.0 * np.arange(3)))                    # noqa: E731
+        off = math.degrees(float(np.angle(vector(theirs) / vector(amps))))
+        more["daxis_2d_off_deg"] = off
+        if abs(off) > AXIS_APART:
+            out.warning("daxis_2d_elsewhere")
+    t3 = time.perf_counter()
+    each = float(np.median(spent)) / w.workers
+    out.timing(first_s=max(t3 - t0 - each * (todo - 1), each), next_s=each, states=todo)
+    _signed(out, newton[0], tol, misfit[0], t3 - t0, {"mesh": t1 - t0, "solve and losses": t2 - t1, "results": t3 - t2}, positions=todo, workers=w.workers, **more)
 
 
 def _coil(section: Any, m: WoundMachine, amps: Mapping[str, float], out: Any) -> Optional[np.ndarray]:

@@ -30,8 +30,9 @@ def threads() -> int:
     return max(1, int(S._env("MOTRES_FIELD3D_THREADS", 2)))
 
 
-def _env() -> Dict[str, str]:
-    """The child reads the machine of the caller's workspace, as every solve that runs in a process of its own does."""
+def _env(solve_type: str = "") -> Dict[str, str]:
+    """The child reads the machine of the caller's workspace, as every solve that runs in a process of its own does.  A run over a period puts the threads it
+    may use into processes that take the rotor positions side by side, one thread each; that needs a fork, which Windows has not."""
     env = dict(os.environ)
     from motor_ai_sim import workspace as ws
     from motor_ai_sim.config import config_path
@@ -40,7 +41,9 @@ def _env() -> Dict[str, str]:
     except Exception as e:                                   # noqa: BLE001
         if ws.layering():
             raise RunFailed("the motor configuration of this account cannot be found: %s" % e) from e
-    env.update({k: str(threads()) for k in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS")})
+    n = threads()
+    side_by_side = n if solve_type == "period" and hasattr(os, "fork") else 1
+    env.update({k: str(n // side_by_side) for k in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS")}, MOTRES_FIELD3D_WORKERS=str(side_by_side))
     src = str(Path(__file__).resolve().parents[2])
     env["PYTHONPATH"] = os.pathsep.join([src] + [p for p in env.get("PYTHONPATH", "").split(os.pathsep) if p and p != src])
     from motor_ai_sim.simulation.pardiso_runtime import pardiso_subprocess_env
@@ -123,7 +126,7 @@ def run(folder: Path, spec: Mapping[str, Any], on_progress: Callable[[Dict[str, 
     try:
         write_json(work / SPEC, spec)
         with open(work / "log.txt", "wb") as log:
-            proc = subprocess.Popen((command or [sys.executable, "-m", "motor_ai_sim.field3d.child"]) + [str(work)], env=_env(), stdin=subprocess.DEVNULL, stdout=log, stderr=log)
+            proc = subprocess.Popen((command or [sys.executable, "-m", "motor_ai_sim.field3d.child"]) + [str(work)], env=_env(str((spec.get("settings") or {}).get("solve_type") or "")), stdin=subprocess.DEVNULL, stdout=log, stderr=log)
             try:
                 peak = _watch(proc, work, on_progress, cancelled, lim, poll_s)
             finally:

@@ -104,7 +104,8 @@ def hot_section(spec: Mapping[str, Any]) -> Tuple[Any, Optional[float]]:
     card = magnet_card(effective_material_assignments().get("magnet"))
     hot = card.at_temperature(float(t)) if t is not None else card
     k = float(hot.Br) / float(card.Br)
-    section.regions = [replace(r, M=tuple(k * float(v) for v in r.M), mu_r=float(hot.mu_rec)) if r.kind == "magnet" else r for r in section.regions]
+    section.regions = [replace(r, M=tuple(k * float(v) for v in r.M), mu_r=float(hot.mu_rec), demag_curve=list(hot.bh_curve or []) or None) if r.kind == "magnet" else r
+                       for r in section.regions]
     section.Br_T, section.mu_rec = float(hot.Br), float(hot.mu_rec)
     return section, knee_flux_density(hot)
 

@@ -240,6 +240,62 @@ def test_loss_in_the_magnets_falls_with_the_square_of_the_slice(work):
 
 
 @pytest.mark.skipif("fork" not in __import__("multiprocessing").get_all_start_methods(), reason="no fork here")
+def test_half_the_positions_and_what_is_brought_along(work):
+    """Every second position is the same machine; inductances and whatever a caller wants of the fields come with the positions they were asked for."""
+    full = work.period(30.0, 10.0, rpm=6000.0, magnet_sigma=6e5)
+    half = work.period(30.0, 10.0, rpm=6000.0, magnet_sigma=6e5, every=2, density=True, slopes=(0,), keep={"flat": {"energy": ((2,), _co_energy, 2.0)}, "whole": {"energy": (None, _co_energy, 1.0)}})
+    assert half["steps"] == STEPS // 2 and half["torque_points"] == pytest.approx(full["torque_points"][::2], rel=2e-3)
+    assert [sorted(e["kept"]["flat"]) for e in half["points"]] == [[], ["energy"]] and half["points"][1]["kept"]["flat"]["energy"] == pytest.approx(2.0 * half["points"][1]["flat"]["co_energy"])
+    assert all(e["kept"]["whole"]["energy"] == pytest.approx(e["whole"]["co_energy"]) for e in half["points"])
+    for k in ("flat", "whole"):
+        L = half["points"][0][k]["slope"]
+        assert "slope" not in half["points"][1][k] and np.abs(L - L.T).max() < 5e-3 * np.abs(L).max() and np.linalg.eigvalsh(0.5 * (L + L.T))[-2] > 0.0
+    # the picture of the magnets holds the watts of the loss, on every pole the same
+    m, s = half["magnets"], work.machine.space
+    h = np.diff(s.z[: m["density"].shape[0] + 1])
+    assert 2.0 * work.machine.section.n_sectors * float(h @ m["density"] @ s.area[m["triangles"]]) == pytest.approx(m["loss"], rel=1e-9)
+    assert m["map_before_scaling"] == pytest.approx(m["loss"], rel=0.1) and m["currents"].shape == (3,) + m["density"].shape
+    of = work.machine.sect.tri_region[m["triangles"]]
+    each = [float(h @ m["density"][:, of == r] @ s.area[m["triangles"][of == r]]) for r in np.unique(of)]
+    assert min(each) == pytest.approx(max(each), rel=1e-6)
+    with pytest.raises(ValueError, match="whole number"):
+        work.period(30.0, every=3)
+
+
+def _co_energy(sol, times):
+    return times * sol.co_energy
+
+
+def test_a_listener_may_end_a_period(card):
+    """What the page does on Cancel: the exception comes through at once and nothing goes on, one process or several (in a process of its own, as below)."""
+    import json
+    import subprocess
+    import sys
+    code = """
+import json, multiprocessing, sys
+from motor_ai_sim.material_context import set_request_materials
+from motor_ai_sim.simulation.static3d.operation import Operation
+from motor_ai_sim.simulation.static3d.wound_machine import WoundMachine
+set_request_materials({"assignment": {"stator_core": "B15AHV950M", "rotor_core": "B15AHV950M", "magnet": "F52SH_120C", "shaft": "Aluminium_6061"}, "materials": {}})
+class Enough(Exception): pass
+out = []
+for k in (2, 1):
+    m, seen = WoundMachine.build(json.loads(sys.argv[1]), scale=2.5, box=2.0, steps=12), []
+    w = Operation(m, 12, tol=3e-2, workers=k)
+    def step(number, misfit):
+        seen.append(misfit)
+        if len(seen) > 2: raise Enough
+    w.on_step = step
+    try: w.period(10.0); out.append("went on")
+    except Enough: out.append(len(seen))
+    w.release(); m.release(); out.append(len(multiprocessing.active_children()))
+print("RESULT" + json.dumps(out))
+"""
+    q = subprocess.run([sys.executable, "-c", code, json.dumps(card, default=float)], capture_output=True, text=True, timeout=600)
+    line = [v for v in q.stdout.splitlines() if v.startswith("RESULT")]
+    assert line and json.loads(line[0][6:]) == [3, 0, 3, 0], (line, q.stderr[-1500:])
+
+
 def test_workers_give_the_same_period(card):
     """In a process of its own: nothing may have been solved before the workers are forked."""
     import json

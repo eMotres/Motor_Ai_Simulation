@@ -13,12 +13,13 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 import numpy as np
 
 from .run_format import RunWriter, kind_of, sector_copies
+from .settings import problem
 
 MU0 = 4.0e-7 * math.pi
 NEW = "motor_ai_sim.simulation.static3d.engine"
-#: what the solvers of today take; ``unused`` = settings they do not read
+#: what the solvers of today take; ``unused`` = settings they do not read, per solve type (the edge elements exist in one order only)
 TODAY: Dict[str, Any] = {"name": "today", "solve_types": ["no_load", "static"], "coil_models": ["simplified"], "element_orders": [1, 2], "symmetries": ["sector_half"],
-                         "unused": ["h_end_mm", "air_axial", "n_angles", "theta_deg"], "cost": {"no_load": "potential", "static": "edges"}}
+                         "unused": {"no_load": ["h_end_mm", "h_stack_mm", "h_winding_mm", "air_axial", "n_angles", "theta_deg", "coil_model"], "static": ["h_end_mm", "h_stack_mm", "h_winding_mm", "air_axial", "n_angles", "theta_deg", "element_order"]}, "cost": {"no_load": "potential", "static": "edges"}}
 
 
 class NotDelivered(ValueError):
@@ -39,16 +40,17 @@ def capabilities() -> Dict[str, Any]:
     m = _new()
     if m is None:
         return dict(TODAY)
-    c = {"name": "prisms", "solve_types": ["static"], "coil_models": ["strip"], "element_orders": [2], "symmetries": ["sector_half"], "unused": [], "cost": {},
+    c = {"name": "prisms", "solve_types": ["static"], "coil_models": ["strip"], "element_orders": [2], "symmetries": ["sector_half"], "unused": {}, "cost": {},
          **dict(getattr(m, "CAPABILITIES", {}) or {})}
+    c["unused"] = {t: list(c["unused"].get(t) or []) for t in c["solve_types"]}
     c["cost"] = {t: c["cost"].get(t, "prisms") for t in c["solve_types"]}
     return c
 
 
-def not_delivered(s: Mapping[str, Any], caps: Optional[Mapping[str, Any]] = None) -> List[Dict[str, str]]:
+def not_delivered(s: Mapping[str, Any], caps: Optional[Mapping[str, Any]] = None) -> List[Dict[str, Any]]:
     caps = caps or capabilities()
     asked = (("solve_type", "solve_types"), ("coil_model", "coil_models"), ("element_order", "element_orders"), ("symmetry", "symmetries"))
-    return [{"field": k, "text": "%s = %s is not delivered by the solver yet" % (k, s[k])} for k, have in asked if s.get(k) not in caps[have]]
+    return [problem(k, "not_delivered", "%s = %s is not delivered by the solver yet" % (k, s[k])) for k, have in asked if s.get(k) not in caps[have]]
 
 
 def solve(spec: Mapping[str, Any], out: RunWriter, progress: Callable[..., None], cancelled: Callable[[], bool]) -> None:
@@ -116,11 +118,16 @@ def _magnets(tm: Any, section: Any, B: np.ndarray, H: np.ndarray, knee: Optional
     return {"demag_el": h, **({"demag_margin": m} if knee is not None else {})}
 
 
+def solved_gamma(inputs: Mapping[str, Any]) -> float:
+    """The angle that goes into the solver: a generator runs at the angle of the page plus 180 degrees, as in 2-D (``routes/simulation.py``)."""
+    return float(inputs["gamma_deg"]) + (180.0 if str(inputs.get("mode") or "motor").lower() == "generator" else 0.0)
+
+
 def currents(spec: Mapping[str, Any], section: Any, theta_deg: float) -> Dict[str, float]:
     """Phase currents of one coil at this rotor angle, from the 2-D solver's own excitation."""
     from motor_ai_sim.simulation.static3d.winding3d import phase_currents
     i = spec["inputs"]
-    amps, _ = phase_currents(section, float(i["current_A"]), float(i["gamma_deg"]), theta_deg, connection=i.get("connection"), daxis_deg=float(i["daxis_deg"]))
+    amps, _ = phase_currents(section, float(i["current_A_rms"]), solved_gamma(i), theta_deg, connection=i.get("connection"), daxis_deg=float(i["daxis_deg"]))
     return {k: float(v) for k, v in amps.items()}
 
 

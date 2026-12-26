@@ -11,9 +11,10 @@ import math
 from typing import Any, Dict, List, Mapping, Optional
 
 from .run_format import finite
+from .settings import problem
 
 #: request name -> (unit, needed for a run with current)
-POINT = {"current_A": ("A", True), "gamma_deg": ("deg", True), "rpm": ("rpm", True), "coil_temp_c": ("°C", False), "magnet_temp_c": ("°C", False),
+POINT = {"current_A_rms": ("A", True), "gamma_deg": ("deg", True), "rpm": ("rpm", True), "coil_temp_c": ("°C", False), "magnet_temp_c": ("°C", False),
          "daxis_deg": ("deg", False)}
 TEXTS = ("die", "config", "duty", "connection", "star_delta", "mode", "drive")
 #: parts whose material changes the magnetic field
@@ -23,11 +24,11 @@ NOT_FIELD = ("airgap_mesh",)
 
 
 class InputError(ValueError):
-    """``field`` is the name of the value that is wrong."""
+    """``field`` is the name of the value that is wrong, ``problem`` the same in the form every problem of a run has."""
 
-    def __init__(self, field: str, text: str):
+    def __init__(self, field: str, code: str, text: str, **args: Any):
         super().__init__(text)
-        self.field = field
+        self.field, self.problem = field, problem(field, code, text, **args)
 
 
 def _num(v: Any) -> Optional[float]:
@@ -95,8 +96,8 @@ def block(point: Mapping[str, Any], geo: Mapping[str, Any], mats: Mapping[str, A
         v = _num(point.get(k))
         if v is not None:
             out[k] = _plain(v)
-    if out.get("current_A", 0) < 0:
-        raise InputError("current_A", "the current of the 2-D point is negative")
+    if out.get("current_A_rms", 0) < 0:
+        raise InputError("current_A_rms", "negative", "the current of the 2-D point is negative")
     out["materials"] = {k: mats["assignment"][k] for k in MAGNETIC_PARTS if mats["assignment"].get(k)}
     own = {v: mats["materials"][v] for v in out["materials"].values() if v in mats["materials"]}
     if own:
@@ -114,7 +115,7 @@ _NAMES = ("die", "config", "duty")
 
 def checksum(inputs: Mapping[str, Any], solve_type: str = "static") -> str:
     """A magnets-only run does not depend on the current, so a new current does not outdate it."""
-    skip = set(_NAMES) | {"drive"} | ({"current_A", "gamma_deg", "rpm", "coil_temp_c", "connection", "star_delta", "mode", "daxis_deg"} if solve_type == "no_load" else set())
+    skip = set(_NAMES) | {"drive"} | ({"current_A_rms", "gamma_deg", "rpm", "coil_temp_c", "connection", "star_delta", "mode", "daxis_deg"} if solve_type == "no_load" else set())
     return fingerprint({k: v for k, v in inputs.items() if k not in skip})
 
 
@@ -155,10 +156,10 @@ def ready(inputs: Mapping[str, Any], solve_type: str) -> List[InputError]:
     if solve_type != "no_load":
         for k, (_u, needed) in POINT.items():
             if needed and inputs.get(k) is None:
-                bad.append(InputError(k, "the 2-D point has no value for %s" % k))
+                bad.append(InputError(k, "point_missing", "the 2-D point has no value for %s" % k))
         if str(inputs.get("drive") or "current") != "current":
-            bad.append(InputError("drive", "the 2-D point is driven by a voltage; a 3-D run needs a point with a given current"))
+            bad.append(InputError("drive", "voltage", "the 2-D point is driven by a voltage; a 3-D run needs a point with a given current"))
     for part in ("stator_core", "rotor_core", "magnet"):
         if not (inputs.get("materials") or {}).get(part):
-            bad.append(InputError("materials", "no material is chosen for %s" % part))
+            bad.append(InputError("materials", "no_material", "no material is chosen for %s" % part, part=part))
     return bad

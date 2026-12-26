@@ -106,15 +106,15 @@ def test_a_solve_of_the_older_tab_reads_as_a_run(tmp_path):
 
 GEO = {"num_slots": 12, "num_poles": 14, "motor_length": 12.0, "tooth_width": 4.0, "airgap_mesh": 3}
 MATS = {"assignment": {"stator_core": "S", "rotor_core": "S", "magnet": "M", "slot_insulation": "X"}, "materials": {}}
-PT = {"die": "D", "config": "C", "duty": "rated", "current_A": 10, "gamma_deg": 5, "rpm": 3000, "magnet_temp_c": 80}
+PT = {"die": "D", "config": "C", "duty": "rated", "current_A_rms": 10, "gamma_deg": 5, "rpm": 3000, "magnet_temp_c": 80}
 
 
 def test_the_checksum_moves_with_the_field_and_with_nothing_else():
     a = I.block(PT, GEO, MATS)
-    assert I.changes(a, I.block({**PT, "current_A": "10.0", "duty": "other name"}, {**GEO, "airgap_mesh": 1}, MATS)) == []
+    assert I.changes(a, I.block({**PT, "current_A_rms": "10.0", "duty": "other name"}, {**GEO, "airgap_mesh": 1}, MATS)) == []
     assert I.changes(a, I.block(PT, GEO, {**MATS, "assignment": {**MATS["assignment"], "slot_insulation": "Y"}})) == []
-    ch = I.changes(a, I.block({**PT, "current_A": 12}, GEO, MATS))
-    assert [(c["key"], c["from"], c["to"], c["unit"]) for c in ch] == [("current_A", 10, 12, "A")]
+    ch = I.changes(a, I.block({**PT, "current_A_rms": 12}, GEO, MATS))
+    assert [(c["key"], c["from"], c["to"], c["unit"]) for c in ch] == [("current_A_rms", 10, 12, "A")]
     ch = I.changes(a, I.block(PT, {**GEO, "tooth_width": 4.1}, MATS), GEO, {**GEO, "tooth_width": 4.1})
     assert [(c["key"], c["part"], c["from"], c["to"]) for c in ch] == [("geometry", "tooth_width", 4.0, 4.1)]
     ch = I.changes(a, I.block(PT, GEO, {**MATS, "assignment": {**MATS["assignment"], "magnet": "N"}}))
@@ -127,17 +127,17 @@ def test_an_edited_card_of_the_same_name_outdates_a_run():
 
 
 def test_a_run_of_the_magnets_alone_does_not_depend_on_the_current():
-    a, b = I.block(PT, GEO, MATS), I.block({**PT, "current_A": 99, "rpm": 1}, GEO, MATS)
+    a, b = I.block(PT, GEO, MATS), I.block({**PT, "current_A_rms": 99, "rpm": 1}, GEO, MATS)
     assert I.changes(a, b, solve_type="no_load") == [] and I.changes(a, b, solve_type="static")
     assert [c["key"] for c in I.changes(a, I.block({**PT, "magnet_temp_c": 100}, GEO, MATS), solve_type="no_load")] == ["magnet_temp_c"]
 
 
 def test_what_is_missing_on_the_2d_side_is_named():
-    a = I.block({"current_A": 5, "drive": "voltage"}, GEO, {"assignment": {"stator_core": "S"}, "materials": {}})
+    a = I.block({"current_A_rms": 5, "drive": "voltage"}, GEO, {"assignment": {"stator_core": "S"}, "materials": {}})
     assert {e.field for e in I.ready(a, "static")} == {"gamma_deg", "rpm", "drive", "materials"}
     assert {e.field for e in I.ready(a, "no_load")} == {"materials"}
     with pytest.raises(I.InputError):
-        I.block({"current_A": -1}, GEO, MATS)
+        I.block({"current_A_rms": -1}, GEO, MATS)
 
 
 # ── settings, estimate, limits ──
@@ -162,16 +162,29 @@ def test_a_wrong_setting_is_named_and_not_corrected(field, value):
     assert field in {p["field"] for p in e.value.problems}
 
 
+def test_final_has_the_steps_a_final_ripple_needs_and_fits_the_limits():
+    f = S.validate(S.presets(40.0, 0.25)["final"])
+    assert f["n_angles"] == 96
+    assert S.too_large(S.estimate({**MACHINE, "gap_mm": 0.25, "gap_radius_mm": 11.875}, f, "prisms"), S.limits()) == []
+
+
 def test_the_estimate_says_what_it_stands_on_and_leaves_out_what_nobody_measured():
     s = S.validate(S.presets(40.0, 0.5)["quick"])
     e = S.estimate(MACHINE, s, "prisms")
-    assert e["cells"] > 0 and e["states"] == 12 and e["seconds"] > 0 and e["memory_gb"] > 0 and "s3x-4" in e["basis"]["from"]
+    assert e["cells"] > 0 and e["states"] == 12 and e["seconds"] > 0 and e["memory_gb"] > 0 and "s3x-25" in e["basis"]["from"]
     assert S.estimate(MACHINE, {**s, "h_solid_mm": 0.7}, "prisms")["seconds"] > e["seconds"]
     loaded = S.estimate(MACHINE, {**s, "solve_type": "static", "element_order": 1}, "edges")
     assert loaded["seconds"] > 0 and loaded["memory_gb"] is None and loaded["states"] == 1
     own = [{"engine": "edges", "cells": 10, "unknowns": loaded["unknowns"], "first_s": 11.0, "next_s": 11.0, "gb": 2.0, "threads": 2, "from": "run of today"}]
     mine = S.estimate(MACHINE, {**s, "solve_type": "static", "element_order": 1}, "edges", own)
     assert mine["seconds"] == 11 and mine["memory_gb"] == 2.0 and mine["basis"]["from"] == "run of today"
+
+
+@pytest.mark.parametrize("od,gap,r,slots,poles,sector,hg,hs,box,tri", [(40, .25, 11.875, 12, 14, 180, .6, 1.5, 2, 4147), (40, .25, 11.875, 12, 14, 180, .15, .6, 3, 10587),
+                                                                       (80, .3, 29.25, 24, 28, 90, .3, 1.2, 3, 5418), (200, .65, 72.875, 24, 20, 90, 3, 7.5, 2, 2138)])
+def test_the_estimated_mesh_is_close_to_the_meshes_that_were_made(od, gap, r, slots, poles, sector, hg, hs, box, tri):
+    m = {"od_mm": od, "gap_mm": gap, "gap_radius_mm": r, "slots": slots, "poles": poles, "sector_deg": sector}
+    assert S.triangles(m, {"h_gap_mm": hg, "h_solid_mm": hs, "air_radial": box - 1}) == pytest.approx(tri, rel=0.12)
 
 
 def test_a_run_that_is_too_large_is_refused_before_it_starts():
@@ -227,9 +240,16 @@ def test_the_2d_result_must_be_of_the_same_motor_and_the_same_point(monkeypatch)
     assert C.stored_2d(PT, "aa")["daxis_deg"] == 12.5 and C.stored_2d(PT, "aa")["checked"] is True
     assert C.stored_2d(PT, None)["checked"] is False
     assert C.stored_2d(PT, "bb") == {"missing": "other_motor"}
-    for k, v in (("current_A", 11), ("gamma_deg", 6), ("rpm", 3100), ("magnet_temp_c", 90)):
+    for k, v in (("current_A_rms", 11), ("gamma_deg", 6), ("rpm", 3100), ("magnet_temp_c", 90)):
         assert C.stored_2d({**PT, k: v}, "aa") == {"missing": "other_point"}, k
     assert C.stored_2d({**PT, "duty": "peak"}, "aa") == {"missing": "no_run"} and C.stored_2d({**PT, "die": ""}, "aa") == {"missing": "no_duty"}
+
+
+def test_a_generator_is_solved_half_a_turn_further_as_in_2d():
+    assert E.solved_gamma({"gamma_deg": 20, "mode": "motor"}) == 20 and E.solved_gamma({"gamma_deg": 20}) == 20 and E.solved_gamma({"gamma_deg": 20, "mode": "generator"}) == 200
+    n = {"I_phase_rms_A": 10.0, "rpm": 3000.0}
+    for mode, theirs, same in (("motor", 5, True), ("motor", 185, False), ("generator", 5, True), ("generator", 185, True), ("generator", -175, True), ("generator", 95, False)):
+        assert C.same_point({**PT, "mode": mode}, {**n, "gamma_deg": theirs}) is same, (mode, theirs)
 
 
 # ── the solving process ──
@@ -347,7 +367,7 @@ def solver(fake, monkeypatch):
     return mode
 
 
-BODY = {"point": {"current_A": 10, "gamma_deg": 5, "rpm": 3000, "daxis_deg": 0, "magnet_temp_c": 80}, "preset": "quick",
+BODY = {"point": {"current_A_rms": 10, "gamma_deg": 5, "rpm": 3000, "daxis_deg": 0, "magnet_temp_c": 80}, "preset": "quick",
         "geo": None, "mat": json.dumps({"assignment": {"stator_core": "20SW1200", "rotor_core": "20SW1200", "magnet": "N45SH"}, "materials": {}})}
 
 
@@ -356,7 +376,7 @@ def test_plan_start_progress_list_read_delete(env, folder, solver):             
     p = client.post("/api/static3d/runs/plan", json=BODY, headers=h)
     assert p.status_code == 200, p.text
     p = p.json()
-    assert p["problems"] == [] and p["inputs"]["current_A"] == 10 and set(p["presets"]) == {"quick", "final"} and p["runs"] == []
+    assert p["problems"] == [] and p["inputs"]["current_A_rms"] == 10 and set(p["presets"]) == {"quick", "final"} and p["runs"] == []
     assert p["settings"]["solve_type"] in p["capabilities"]["solve_types"] and p["estimate"]["basis"]["from"]
     r = client.post("/api/static3d/runs", json=BODY, headers=h)
     assert r.status_code == 202, r.text
@@ -364,7 +384,7 @@ def test_plan_start_progress_list_read_delete(env, folder, solver):             
     assert client.post("/api/static3d/runs", json=BODY, headers=h).status_code == 409
     assert wait(run_id, h)["status"] == "done"
     one = client.get(f"/api/static3d/runs/{run_id}", headers=h).json()
-    assert one["states"][0]["fields"] == ["B"] and one["inputs"]["current_A"] == 10 and one["tables"]["total"]["value"] is None
+    assert one["states"][0]["fields"] == ["B"] and one["inputs"]["current_A_rms"] == 10 and one["tables"]["total"]["value"] is None
     m = client.get(f"/api/static3d/runs/{run_id}/mesh.bin", headers=h)
     assert unpack(m.content)["head"]["kind"] == "prism"
     assert client.get(f"/api/static3d/runs/{run_id}/mesh.bin", headers={**h, "If-None-Match": m.headers["etag"]}).status_code == 304
@@ -373,8 +393,8 @@ def test_plan_start_progress_list_read_delete(env, folder, solver):             
     assert client.get(f"/api/static3d/runs/{run_id}/coil.bin", headers=h).status_code == 404
     same = client.post("/api/static3d/runs/plan", json=BODY, headers=h).json()["runs"]
     assert [(x["run_id"], x["changes"]) for x in same] == [(run_id, [])]
-    other = client.post("/api/static3d/runs/plan", json={**BODY, "point": {**BODY["point"], "current_A": 11}}, headers=h).json()["runs"]
-    assert [c["key"] for c in other[0]["changes"]] == ["current_A"]
+    other = client.post("/api/static3d/runs/plan", json={**BODY, "point": {**BODY["point"], "current_A_rms": 11}}, headers=h).json()["runs"]
+    assert [c["key"] for c in other[0]["changes"]] == ["current_A_rms"]
     assert client.delete(f"/api/static3d/runs/{run_id}", headers=h).status_code == 200
     assert client.get(f"/api/static3d/runs/{run_id}", headers=h).status_code == 404
 
@@ -397,7 +417,7 @@ def test_cancel_and_a_failure_reach_the_page(env, folder, solver):              
 def test_problems_stop_a_start(env, folder, solver):                                                                            # noqa: F811
     h = env["admin"]
     r = client.post("/api/static3d/runs", json={**BODY, "point": {"rpm": 100}}, headers=h)
-    assert r.status_code == 422 and {"current_A", "gamma_deg", "daxis_deg"} <= {p["field"] for p in r.json()["detail"]["problems"]}
+    assert r.status_code == 422 and {"current_A_rms", "gamma_deg", "daxis_deg"} <= {p["field"] for p in r.json()["detail"]["problems"]}
     bad = {**client.post("/api/static3d/runs/plan", json=BODY, headers=h).json()["settings"], "h_gap_mm": 0}
     p = client.post("/api/static3d/runs/plan", json={**BODY, "settings": bad}, headers=h).json()
     assert [x["field"] for x in p["problems"]] == ["h_gap_mm"] and p["estimate"] is None

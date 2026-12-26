@@ -12,25 +12,32 @@ SYMMETRIES = ("sector_half", "sector")
 RULES: Dict[str, Tuple[str, float, float]] = {
     "theta_deg": ("float", -360.0, 360.0), "n_angles": ("int", 2, 192),
     "h_gap_mm": ("float", 0.02, 50.0), "h_solid_mm": ("float", 0.05, 100.0), "h_end_mm": ("float", 0.05, 100.0),
+    "h_stack_mm": ("float", 0.05, 200.0), "h_winding_mm": ("float", 0.05, 100.0),
     "layers_stack": ("int", 1, 80), "layers_end": ("int", 1, 80), "layers_air": ("int", 1, 80),
     "air_radial": ("float", 0.3, 8.0), "air_axial": ("float", 0.3, 8.0),
     "tol": ("float", 1e-5, 0.05), "max_iter": ("int", 3, 300),
 }
 CHOICES: Dict[str, Sequence[Any]] = {"solve_type": SOLVE_TYPES, "coil_model": COIL_MODELS, "symmetry": SYMMETRIES, "element_order": (1, 2)}
 _COMMON = {"solve_type": "angles", "theta_deg": 0.0, "coil_model": "strip", "symmetry": "sector_half", "element_order": 2, "max_iter": 60, "nonlinear": True}
+#: 96 rotor angles over the electrical period in Final: a ripple from fewer is not a final value (owner's rule of 17 Nov 2026)
 PRESETS: Dict[str, Dict[str, Any]] = {
-    "quick": {**_COMMON, "n_angles": 12, "h_gap_mm": 0.6, "h_solid_mm": 1.5, "h_end_mm": 1.0, "layers_stack": 5, "layers_end": 6, "layers_air": 5, "air_radial": 1.0, "air_axial": 1.0, "tol": 3e-3},
-    "final": {**_COMMON, "n_angles": 48, "h_gap_mm": 0.3, "h_solid_mm": 1.0, "h_end_mm": 0.6, "layers_stack": 8, "layers_end": 10, "layers_air": 8, "air_radial": 2.0, "air_axial": 2.0, "tol": 1e-3},
+    "quick": {**_COMMON, "n_angles": 12, "h_gap_mm": 0.6, "h_solid_mm": 1.5, "h_end_mm": 0.5, "h_stack_mm": 3.0, "h_winding_mm": 1.5, "layers_stack": 5, "layers_end": 6, "layers_air": 5, "air_radial": 1.0, "air_axial": 1.0, "tol": 3e-3},
+    "final": {**_COMMON, "n_angles": 96, "h_gap_mm": 0.3, "h_solid_mm": 1.0, "h_end_mm": 0.35, "h_stack_mm": 2.0, "h_winding_mm": 1.0, "layers_stack": 8, "layers_end": 10, "layers_air": 8, "air_radial": 2.0, "air_axial": 2.0, "tol": 1e-3},
 }
 #: the mesh sizes of the presets are written for a motor of this outer diameter
 PRESET_OD_MM = 40.0
 MAX_CELLS = 3_000_000          # what the browser is measured to draw fluently
 
 
-class SettingsError(ValueError):
-    """``problems``: ``[{"field", "text"}]``, one per wrong value."""
+def problem(field: str, code: str, text: str, **args: Any) -> Dict[str, Any]:
+    """Why a run cannot start: ``text`` in plain English for a caller, ``code`` and ``args`` for the page, which says it in its own language."""
+    return {"field": field, "code": code, "text": text, "args": args}
 
-    def __init__(self, problems: List[Dict[str, str]]):
+
+class SettingsError(ValueError):
+    """``problems``: one per wrong value, see :func:`problem`."""
+
+    def __init__(self, problems: List[Dict[str, Any]]):
         super().__init__("; ".join(p["text"] for p in problems))
         self.problems = problems
 
@@ -57,7 +64,7 @@ def presets(od_mm: float, gap_mm: float) -> Dict[str, Dict[str, Any]]:
     out = {}
     for name, p in PRESETS.items():
         q = dict(p)
-        for k in ("h_gap_mm", "h_solid_mm", "h_end_mm"):
+        for k in ("h_gap_mm", "h_solid_mm", "h_end_mm", "h_stack_mm", "h_winding_mm"):
             q[k] = _round(p[k] * f)
         if gap_mm > 0:
             q["h_gap_mm"] = min(q["h_gap_mm"], round(max(0.02, gap_mm / (1 if name == "quick" else 2)), 3))
@@ -68,12 +75,12 @@ def presets(od_mm: float, gap_mm: float) -> Dict[str, Dict[str, Any]]:
 def validate(raw: Mapping[str, Any]) -> Dict[str, Any]:
     """Settings with the right types, or :class:`SettingsError` naming every wrong one.  Nothing is corrected in silence."""
     out: Dict[str, Any] = {}
-    bad: List[Dict[str, str]] = []
+    bad: List[Dict[str, Any]] = []
     for k, allowed in CHOICES.items():
         v = raw.get(k)
         v = int(v) if k == "element_order" and isinstance(v, (int, float, str)) and str(v).strip() in ("1", "2") else v
         if v not in allowed:
-            bad.append({"field": k, "text": "%s: %r is not one of %s" % (k, v, ", ".join(map(str, allowed)))})
+            bad.append(problem(k, "choice", "%s: %r is not one of %s" % (k, v, ", ".join(map(str, allowed)))))
         out[k] = v
     for k, (kind, lo, hi) in RULES.items():
         v = raw.get(k)
@@ -82,15 +89,15 @@ def validate(raw: Mapping[str, Any]) -> Dict[str, Any]:
         except (TypeError, ValueError):
             f = float("nan")
         if not math.isfinite(f):
-            bad.append({"field": k, "text": "%s: a number is missing" % k})
+            bad.append(problem(k, "number", "%s: a number is missing" % k))
         elif f < lo or f > hi:
-            bad.append({"field": k, "text": "%s = %g is outside what the solver takes (%g to %g)" % (k, f, lo, hi)})
+            bad.append(problem(k, "outside", "%s = %g is outside what the solver takes (%g to %g)" % (k, f, lo, hi), value=f, low=lo, high=hi))
         elif kind == "int" and f != int(f):
-            bad.append({"field": k, "text": "%s must be a whole number" % k})
+            bad.append(problem(k, "whole", "%s must be a whole number" % k))
         out[k] = int(f) if kind == "int" and math.isfinite(f) else f
     out["nonlinear"] = raw.get("nonlinear") is not False
     if not bad and out["h_gap_mm"] > out["h_solid_mm"]:
-        bad.append({"field": "h_gap_mm", "text": "the mesh in the gap is coarser than in the iron"})
+        bad.append(problem("h_gap_mm", "gap_coarser", "the mesh in the gap is coarser than in the iron"))
     if bad:
         raise SettingsError(bad)
     return out
@@ -106,13 +113,14 @@ def preset_of(s: Mapping[str, Any], of: Mapping[str, Mapping[str, Any]]) -> str:
 
 # ── how large, how long ──
 
-#: Finished runs measured before this page existed, all of a 40 mm motor.  Every figure stands in the record named in ``from``; ``None`` = nobody measured it.
+#: Finished runs measured on 26 Dec 2026 or before, all of a 40 mm motor.  Every figure stands in the record named in ``from``; ``None`` = nobody measured it.
 #: engine, cells, unknowns, seconds for the first angle, seconds for a further one (it starts from the one before), GB, threads
 MEASURED: List[Dict[str, Any]] = [
-    {"engine": "prisms", "cells": 86702, "unknowns": 346276, "first_s": 281.0, "next_s": 150.0, "gb": 7.3, "threads": 2, "from": "job s3x-4, 26 Dec 2026"},
+    {"engine": "prisms", "cells": 90000, "unknowns": 360000, "first_s": 46.0, "next_s": 32.0, "gb": 2.4, "threads": 2, "from": "job s3x-25, 26 Dec 2026"},
     {"engine": "potential", "cells": 77166, "unknowns": 15232, "first_s": 218.1, "next_s": None, "gb": None, "threads": None, "from": "stored solve of 20 Aug 2026"},
     {"engine": "potential", "cells": 107000, "unknowns": 152000, "first_s": 660.0, "next_s": None, "gb": None, "threads": None, "from": "static3d/viewer.py, COST_BASIS medium"},
     {"engine": "potential", "cells": 309750, "unknowns": 430418, "first_s": 3650.0, "next_s": None, "gb": 7.55, "threads": 2, "from": "job s3x-4, 26 Dec 2026"},
+    {"engine": "potential", "cells": 302160, "unknowns": 54145, "first_s": 202.1, "next_s": None, "gb": 3.66, "threads": 2, "from": "job s3ui-api1, 26 Dec 2026"},
     {"engine": "edges", "cells": 164475, "unknowns": 198834, "first_s": 781.9, "next_s": 315.6, "gb": None, "threads": 1, "from": "config/end_effect_3d.json, stage_b"},
 ]
 #: time grows with this power of the unknowns: from the 660 s and the 3 650 s above (two machines, so a guide and not a law)
@@ -121,17 +129,22 @@ TIME_POWER = 1.64
 MEMORY_POWER = 1.1
 
 
-#: weights fitted to 16 meshes of 40, 80 and 200 mm motors (26 Dec 2026): corners of the drawing, iron, air gap, air around; within 30 %
-TRI_FIT = (117.0, 2.1, 11.6, 79.0)
+#: weights fitted to 16 meshes of 40, 80 and 200 mm motors (26 Dec 2026): corners of the drawing, iron, band of the air gap, air around; within 10 % on all of them
+TRI_FIT = (60.2, 2.12, 2.68, 51.5)
 
 
 def triangles(machine: Mapping[str, float], s: Mapping[str, Any]) -> int:
-    """Triangles of the solved sector, from the wished sizes."""
+    """Triangles of the solved sector, from the wished sizes: area over size squared, with the sizes as ``motor_mesh.build_section_mesh_2d`` grades them
+    (the gap size within 0.3 mm of the gap, from there growing evenly to the size of the far air)."""
     f = float(machine["sector_deg"]) / 360.0
     ro, rm = float(machine["od_mm"]) / 2.0, float(machine["gap_radius_mm"])
     a, b, c, d = TRI_FIT
-    near, iron = 2.0 * math.pi * rm * f / float(s["h_gap_mm"]), math.pi * ro * ro * f / float(s["h_solid_mm"]) ** 2
-    return int(a * (machine["slots"] + machine["poles"]) * f + b * iron + c * near + d * math.pi * ((1.0 + float(s["air_radial"])) ** 2 - 1.0) * f)
+    hg, hs, box = float(s["h_gap_mm"]), float(s["h_solid_mm"]), 1.0 + float(s["air_radial"])
+    far, around = max(box * ro / 6.0, hs), 2.0 * math.pi * rm * f
+    growth = max((far - hg) / (max(2.5, 6.0 * hs) - 0.3), 1e-3)
+    band = around * float(machine.get("gap_mm") or 0.0) / hg ** 2 + 2.0 * around * (0.3 / hg ** 2 + max(0.0, 1.0 / hg - 1.0 / max(hs, hg)) / growth)
+    iron, air = math.pi * ro * ro * f / hs ** 2, math.pi * (box ** 2 - 1.0) * ro * ro * f / far ** 2
+    return int(a * (machine["slots"] + machine["poles"]) * f + b * iron + c * band + d * air)
 
 
 def machine_of(geo: Mapping[str, Any]) -> Dict[str, float]:
@@ -147,15 +160,28 @@ def machine_of(geo: Mapping[str, Any]) -> Dict[str, float]:
             "sector_deg": 360.0 / n, "stack_mm": float(geo.get("motor_length") or 0.0)}
 
 
-def layers(s: Mapping[str, Any]) -> int:
-    n = int(s["layers_stack"]) + int(s["layers_end"]) + int(s["layers_air"])
+def _slabs(length: float, first: float, largest: float, growth: float) -> int:
+    n, h, got = 0, first, 0.0
+    while got < length and n < 400:
+        got, h, n = got + h, min(h * growth, largest), n + 1
+    return max(n, 1)
+
+
+def layers(s: Mapping[str, Any], machine: Mapping[str, float], engine: str) -> int:
+    """Levels along the shaft.  The prism solver grades them itself from the sizes (as ``wound_machine.shaft_levels``); the end turns count as 0.15 of the outer diameter high."""
+    if engine == "prisms":
+        he, od = float(s["h_end_mm"]), float(machine["od_mm"])
+        n = (_slabs(float(machine["stack_mm"]) / 2.0, he, float(s["h_stack_mm"]), 1.5) + _slabs(0.15 * od, he, float(s["h_winding_mm"]), 1.5)
+             + _slabs(float(s["air_axial"]) * od / 2.0, 1.7 * float(s["h_winding_mm"]), math.inf, 1.7))
+    else:
+        n = int(s["layers_stack"]) + int(s["layers_end"]) + int(s["layers_air"])
     return n * (2 if s["symmetry"] == "sector" else 1)
 
 
 def estimate(machine: Mapping[str, float], s: Mapping[str, Any], engine: str, own: Iterable[Mapping[str, Any]] = ()) -> Dict[str, Any]:
     """Cells, unknowns, seconds and GB of a run that has not started, scaled from the nearest measured one of the same solver."""
     tri = triangles(machine, s)
-    prisms = tri * layers(s)
+    prisms = tri * layers(s, machine, engine)
     tet = engine != "prisms"
     cells = prisms * (3 if tet else 1)
     per_cell = {"prisms": (0.55, 4.0), "edges": (1.21, 1.21), "potential": (0.20, 1.40)}[engine][int(s["element_order"]) - 1]
@@ -178,13 +204,15 @@ def estimate(machine: Mapping[str, float], s: Mapping[str, Any], engine: str, ow
     return out
 
 
-def too_large(est: Mapping[str, Any], lim: Optional[Mapping[str, float]] = None) -> List[Dict[str, str]]:
+def too_large(est: Mapping[str, Any], lim: Optional[Mapping[str, float]] = None) -> List[Dict[str, Any]]:
     lim = lim or limits()
     bad = []
     if est.get("cells") and est["cells"] > lim["cells"]:
-        bad.append({"field": "cells", "text": "about %.1f million cells; the limit is %.1f million" % (est["cells"] / 1e6, lim["cells"] / 1e6)})
+        bad.append(problem("cells", "cells", "about %.1f million cells; the limit is %.1f million" % (est["cells"] / 1e6, lim["cells"] / 1e6),
+                           value=round(est["cells"] / 1e6, 1), limit=round(lim["cells"] / 1e6, 1)))
     if est.get("memory_gb") and est["memory_gb"] > lim["memory_gb"]:
-        bad.append({"field": "memory", "text": "about %.0f GB of memory; the limit is %.0f GB" % (est["memory_gb"], lim["memory_gb"])})
+        bad.append(problem("memory", "memory", "about %.0f GB of memory; the limit is %.0f GB" % (est["memory_gb"], lim["memory_gb"]),
+                           value=round(est["memory_gb"]), limit=round(lim["memory_gb"])))
     if est.get("seconds") and est["seconds"] > lim["hours"] * 3600:
-        bad.append({"field": "time", "text": "about %.0f hours; the limit is %.0f hours" % (est["seconds"] / 3600, lim["hours"])})
+        bad.append(problem("time", "time", "about %.0f hours; the limit is %.0f hours" % (est["seconds"] / 3600, lim["hours"]), value=round(est["seconds"] / 3600), limit=round(lim["hours"])))
     return bad

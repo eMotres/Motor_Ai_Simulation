@@ -95,14 +95,14 @@ def _plan(req: PlanRequest, authorization: Optional[str]) -> Dict[str, Any]:
     die, config = _motor(req.die, req.config, authorization)
     override = parse_geo_override(req.geo)
     geo, mats = I.geometry(override), I.materials(parse_mat_override(req.mat))
-    problems: List[Dict[str, str]] = []
+    problems: List[Dict[str, Any]] = []
     try:
         machine = S.machine_of(geo)
         inputs = I.block({**req.point, "die": die, "config": config, "duty": req.duty}, geo, mats)
     except I.InputError as e:
-        raise HTTPException(422, detail={"error": str(e), "problems": [{"field": e.field, "text": str(e)}]}) from e
+        raise HTTPException(422, detail={"error": str(e), "problems": [e.problem]}) from e
     except ValueError as e:
-        raise HTTPException(422, detail={"error": str(e), "problems": [{"field": "geometry", "text": str(e)}]}) from e
+        raise HTTPException(422, detail={"error": str(e), "problems": [S.problem("geometry", "geometry", str(e))]}) from e
     fp2 = I.machine_print(override, mats)
     two_d = C.stored_2d(inputs, fp2)
     if inputs.get("daxis_deg") is None and two_d.get("daxis_deg") is not None:
@@ -110,15 +110,15 @@ def _plan(req: PlanRequest, authorization: Optional[str]) -> Dict[str, Any]:
     caps = E.capabilities()
     presets = {n: _deliverable(p, caps) for n, p in S.presets(machine["od_mm"], machine["gap_mm"]).items()}
     if req.settings is None and req.preset not in presets:
-        raise HTTPException(422, detail={"error": "unknown preset", "problems": [{"field": "preset", "text": "unknown preset %r" % req.preset}]})
+        raise HTTPException(422, detail={"error": "unknown preset", "problems": [S.problem("preset", "choice", "unknown preset %r" % req.preset)]})
     raw = dict(presets[req.preset]) if req.settings is None else dict(req.settings)
     est = None
     try:
         settings = S.validate(raw)
         problems += E.not_delivered(settings, caps)
-        problems += [{"field": e.field, "text": str(e)} for e in I.ready(inputs, settings["solve_type"])]
+        problems += [e.problem for e in I.ready(inputs, settings["solve_type"])]
         if settings["solve_type"] != "no_load" and inputs.get("daxis_deg") is None:
-            problems.append({"field": "daxis_deg", "text": "the position of the d axis is not known: run this point in 2-D first"})
+            problems.append(S.problem("daxis_deg", "daxis", "the position of the d axis is not known: run this point in 2-D first"))
         engine = caps["cost"].get(settings["solve_type"])
         if engine:
             est = S.estimate(machine, settings, engine, ST.measured(caps["cost"]))

@@ -45,8 +45,18 @@ def _near(a: Any, b: Any, rel: float, abs_: float) -> bool:
         return False
 
 
+def _same_angle(inputs: Mapping[str, Any], theirs: Any) -> bool:
+    """The page's angle, or for a generator the solved one that is 180 degrees further."""
+    try:
+        d = float(theirs) - float(inputs["gamma_deg"])
+    except (KeyError, TypeError, ValueError):
+        return False
+    turns = (0.0, 180.0) if str(inputs.get("mode") or "motor").lower() == "generator" else (0.0,)
+    return any(abs((d - t + 180.0) % 360.0 - 180.0) <= 0.06 for t in turns)
+
+
 def same_point(inputs: Mapping[str, Any], numbers: Mapping[str, Any]) -> bool:
-    if not (_near(inputs.get("current_A"), numbers.get("I_phase_rms_A"), 5e-3, 5e-3) and _near(inputs.get("gamma_deg"), numbers.get("gamma_deg"), 0, 0.06)
+    if not (_near(inputs.get("current_A_rms"), numbers.get("I_phase_rms_A"), 5e-3, 5e-3) and _same_angle(inputs, numbers.get("gamma_deg"))
             and _near(inputs.get("rpm"), numbers.get("rpm"), 1e-3, 0.5)):
         return False
     for mine, theirs in (("coil_temp_c", "coil_temp_C"), ("magnet_temp_c", "magnet_temp_used_c")):

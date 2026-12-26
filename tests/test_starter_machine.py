@@ -1,0 +1,113 @@
+"""The machine of a new workspace is the made-up demonstration motor; a workspace that still holds the server's own machine moves to it."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+import yaml
+
+from motor_ai_sim import starter_machine as sm
+from motor_ai_sim import workspace as W
+
+DEMO = Path(__file__).resolve().parents[1] / "data" / "open" / "dies" / "Demo 80 · 24s-28p servo"
+WHO = "somebody@example.test"
+
+
+def _read(p) -> dict:
+    return yaml.safe_load(Path(str(p)).read_text(encoding="utf-8"))
+
+
+@pytest.fixture
+def place(tmp_path, monkeypatch):
+    """A server whose own configuration is some machine (its numbers are made up), and an empty folder of workspaces."""
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    server = _read(W.process_workspace().config_file)
+    server["geometry"] = {**server["geometry"], "stator_diameter": 71.5, "motor_length": 17.25, "tooth_width": 5.55}
+    server["simulation"]["rpm"] = 4321.0
+    server["notes"] = "a key nobody listed"
+    (shared / "motor_config.yaml").write_text(yaml.safe_dump(server, sort_keys=False), encoding="utf-8")
+    monkeypatch.setenv("WORKSPACES_ROOT", str(tmp_path / "workspaces"))
+    monkeypatch.setenv("SHARED_ROOT", str(shared))
+    return server
+
+
+def _again():
+    """The next first request after a restart."""
+    W._REG.clear()
+    return W.workspace_for_identity(WHO)
+
+
+def _hold(server, **geometry):
+    ws = W.workspace_for_identity(WHO)
+    doc = {**server, "geometry": {**server["geometry"], **geometry}}
+    Path(str(ws.config_file)).write_text(yaml.safe_dump(doc, sort_keys=False), encoding="utf-8")
+    return ws
+
+
+def test_the_numbers_are_those_of_the_open_demo_die():
+    die, cfg = _read(DEMO / "die.yaml"), _read(DEMO / "L25.yaml")
+    machine = {**die["geometry"], **cfg["geometry_overrides"]}
+    assert "demo" in die["tags"]
+    assert {k: machine[k] for k in sm.GEOMETRY} == sm.GEOMETRY
+    assert {k: sm.MATERIALS[k] for k in cfg["materials"]} == cfg["materials"]
+
+
+def test_a_new_workspace_holds_nothing_of_the_server_machine(place):
+    mine = _read(W.workspace_for_identity(WHO).config_file)
+    assert mine["geometry"] == sm.GEOMETRY and mine["simulation"]["rpm"] == 3000.0
+    assert mine["geometry_schema"] == place["geometry_schema"] and mine["mesh"] == place["mesh"]
+    assert "notes" not in mine and mine["custom_materials"] == {}
+    text = json.dumps({k: v for k, v in mine.items() if k not in sm.FORM_KEYS})
+    assert not [v for v in ("71.5", "17.25", "5.55", "4321") if v in text]
+
+
+def test_a_workspace_with_the_untouched_server_machine_moves(place):
+    # rewritten by a settings save: other bytes, 13 for 13.0, a stale derived copy - the same motor
+    ws = _hold(place, stator_diameter=71.50, stator_outer_radius=999)
+    assert _read(_again().config_file)["geometry"] == sm.GEOMETRY
+    before = Path(str(ws.config_file)).read_bytes()
+    _again()
+    assert Path(str(ws.config_file)).read_bytes() == before
+
+
+@pytest.mark.parametrize("context", [{"die": "Some die", "config": "L1"}, None])
+def test_an_open_motor_is_never_replaced(place, context):
+    ws = _hold(place)
+    (ws.root / ".family_context.json").write_text(json.dumps(context) if context else "{half", encoding="utf-8")
+    before = Path(str(ws.config_file)).read_bytes()
+    _again()
+    assert Path(str(ws.config_file)).read_bytes() == before
+
+
+def test_a_changed_machine_stays(place):
+    ws = _hold(place, tooth_width=5.6)
+    before = Path(str(ws.config_file)).read_bytes()
+    _again()
+    assert Path(str(ws.config_file)).read_bytes() == before
+
+
+def test_a_single_user_install_is_not_touched(tmp_path, monkeypatch):
+    monkeypatch.delenv("WORKSPACES_ROOT", raising=False)
+    cfg = Path(str(W.process_workspace().config_file))
+    before = cfg.read_bytes()
+    assert W.workspace_for_identity(WHO).is_process
+    assert cfg.read_bytes() == before
+
+
+def test_the_machine_is_sound_and_the_routes_serve_it(place):
+    from motor_ai_sim.geometry_validation import validate_geometry
+    from motor_ai_sim.routes.geometry import _resolve_geo_dict, get_geometry
+    from motor_ai_sim.winding import connection_error
+
+    token = W._WS.set(W.workspace_for_identity(WHO))
+    try:
+        got = get_geometry()
+        assert {k: got[k] for k in sm.GEOMETRY} == pytest.approx(sm.GEOMETRY)
+        assert (int(got["num_slots"]), int(got["num_poles"])) == (24, 28)
+        assert connection_error(sm.WINDING["connection"], 24) is None
+        report = validate_geometry(_resolve_geo_dict(None)).to_dict()
+        assert report["ok"] and not report.get("violations"), report
+    finally:
+        W._WS.reset(token)

@@ -217,17 +217,22 @@ def two_workspaces(tmp_path, monkeypatch):
     clear_config_cache()
 
 
-def test_ensure_layout_seeds_a_new_workspace_from_the_process_machine(tmp_path,
-                                                                     monkeypatch):
+def test_ensure_layout_gives_a_new_workspace_a_working_machine(tmp_path, monkeypatch):
     """A brand-new user must open a WORKING machine, not a 404."""
+    import yaml
+
+    from motor_ai_sim import starter_machine
     from motor_ai_sim import workspace as ws
     from motor_ai_sim.config import DEFAULT_CONFIG_PATH
 
     monkeypatch.setenv("WORKSPACES_ROOT", str(tmp_path / "workspaces"))
     fresh = ws.workspace_for_identity("brand-new@example.com")
     assert Path(str(fresh.config_file)).is_file()
-    assert (Path(str(fresh.config_file)).read_bytes()
-            == Path(str(DEFAULT_CONFIG_PATH)).read_bytes())
+    # the demonstration machine in the form of the server's file (tests/test_starter_machine.py)
+    mine = yaml.safe_load(Path(str(fresh.config_file)).read_text(encoding="utf-8"))
+    server = yaml.safe_load(Path(str(DEFAULT_CONFIG_PATH)).read_text(encoding="utf-8"))
+    assert mine["geometry_schema"] == server["geometry_schema"]
+    assert mine["geometry"] == starter_machine.GEOMETRY
 
 
 def _probe() -> dict:

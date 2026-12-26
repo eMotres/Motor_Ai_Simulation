@@ -586,14 +586,16 @@ const MechanicalPanel: React.FC = () => {
         // walls" — µ = 0, the torque crosses as normal pressure, no friction
         // margin to grade.  The second is a yes.
         const formLocked = tp.held === null && tp.verdict.startsWith('poles held by');
-        const colour = formLocked ? '#4ade80' : tp.held === null ? '#fbbf24'
+        // solved without friction: a path graded on friction has no verdict in this answer
+        const noFriction = !!c.contact.friction_note && !formLocked;
+        const colour = formLocked ? '#4ade80' : noFriction || tp.held === null ? '#fbbf24'
           : (tp.held ? '#4ade80' : '#f87171');
-        const head = formLocked ? 'held · walls' : tp.held === null ? 'no verdict'
+        const head = formLocked ? 'held · walls' : noFriction || tp.held === null ? 'no verdict'
           : (tp.held ? `held · ${fmt(tp.margin, 1)}×` : 'NOT held');
         return <Cell value={head} colour={colour}
           sub={react === null || react === undefined ? ''
             : `reaction ${fmt(react, 1)} N·m`}
-          tooltip={`${tp.verdict}. The bore reacted ${fmt(react, 3)} N·m against ${fmt(tp.applied_nm, 1)} applied (balance ${fmt(bal, 6)}); that is a constraint identity, so anything but 1.000000 means a piece of the rotor is held by nothing and the solve ran away — which is why there is no verdict in that state. Largest tangential motion anywhere on a separation joint: ${fmt(tp.slip_max_um, 1)} µm.`} />;
+          tooltip={`${noFriction ? `${tx('scope.noFriction')}. ` : ''}${tp.verdict}. The bore reacted ${fmt(react, 3)} N·m against ${fmt(tp.applied_nm, 1)} applied (balance ${fmt(bal, 6)}); that is a constraint identity, so anything but 1.000000 means a piece of the rotor is held by nothing and the solve ran away — which is why there is no verdict in that state. Largest tangential motion anywhere on a separation joint: ${fmt(tp.slip_max_um, 1)} µm.`} />;
       },
     });
     out.push({
@@ -1227,7 +1229,7 @@ const MechanicalPanel: React.FC = () => {
           const text = tx(`scope.${l.key}`, {
             part: l.part ? tx(`scope.part.${l.part}`) : '',
             modes: (l.modes ?? []).map((m) => tx(`scope.mode.${m}`)).join(', '),
-            mpa: fmt(l.mpa, 1), fit: fmt(l.fitMm, 3), rpm: Math.round(l.rpm ?? 0).toLocaleString(),
+            n: l.n ?? 0, total: l.total ?? 0, mpa: fmt(l.mpa, 1), fit: fmt(l.fitMm, 3), rpm: Math.round(l.rpm ?? 0).toLocaleString(),
             temp: fmt(l.tempC, 0), limit: fmt(l.limitC, 0) });
           return (
             <Tooltip key={`${l.key}-${l.part ?? ''}`} title={tx(`scope.${l.key}Tip`)}>

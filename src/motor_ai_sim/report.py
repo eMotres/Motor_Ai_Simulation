@@ -17776,6 +17776,9 @@ def mech_percentile_text(case: Dict[str, Any]) -> str:
                 % (_rw[0].upper() + _rw[1:],
                    ("" if _sl is None
                     else " — sleeve SF %s carries the retention" % _fmt(_sl, 2))))
+    if solved_without_friction(case):
+        tail += (" The contact did not settle with friction: these stresses and "
+                 "factors are of the same rotor with frictionless joints.")
     return ("Stresses are AVERAGED onto the nodes of each part. SF = strength "
             "over the averaged peak of the 'Criterion' column; the unaveraged "
             "column and p99.5 are singularity gauges, not sizing numbers. "
@@ -19984,11 +19987,19 @@ def short_cell(text: Any, limit: int = 70) -> Optional[str]:
     return t if len(t) <= limit else t[:limit - 1].rstrip() + "…"
 
 
+def solved_without_friction(m: Any) -> bool:
+    """The solve with friction did not settle and the stored answer has frictionless joints (``contact.friction_note``)."""
+    return isinstance(m, dict) and bool((m.get("contact") or {}).get("friction_note"))
+
+
 def torque_path_cell(m: Optional[Dict[str, Any]]) -> Optional[str]:
     """'held' / 'slips' / 'no verdict (friction alone 1,097 N·m vs 722 applied)' (owner 2026-10-26, edit 2)."""
     if not isinstance(m, dict):
         return None
     tp = m.get("torque_path") or {}
+    # a path graded on friction says nothing about an answer without it; the pocket walls hold by pressure and stay
+    if solved_without_friction(m) and tp and not str(tp.get("verdict") or "").startswith("poles held by"):
+        return "no verdict (solved without friction)"
     if tp.get("held") is True:
         return "held"
     if tp.get("held") is False:
@@ -20161,6 +20172,8 @@ def mech_compare_rows(cols: List[Dict[str, Any]],
           lambda c: _p(c, "magnet", "principal_max_p995_mpa"), 1)
     # ONE LINE EACH, no contradiction (owner 2026-10-26, edits 2-3; H01): the pressure contact's opening is a
     # number, not a verdict; the retention cell carries the seated travel (the duplicate row is merged into it)
+    S("Contact friction", lambda c: "none: with friction the contact did not settle"
+      if solved_without_friction(_m(c)) else None)
     S("Contact opening, retention joint", lambda c: contact_open_cell(_m(c)))
     S("Torque path", lambda c: torque_path_cell(_m(c)))
     S("Magnet retention", lambda c: magnet_retention_cell(_m(c)))
@@ -20207,6 +20220,15 @@ def mech_compare_rows(cols: List[Dict[str, Any]],
 
 
 def _limit_speed_words(ls: Optional[Dict[str, Any]]) -> Optional[str]:
+    """The limit speed in words, and whether the search used speeds that were solved without friction."""
+    txt = _limit_speed_found(ls)
+    n = len((ls or {}).get("without_friction_rpm") or []) if isinstance(ls, dict) else 0
+    if txt is None or not n:
+        return txt
+    return "%s; solved without friction at %d of %d speeds" % (txt, n, int(ls.get("n_solves") or 0) + 1)
+
+
+def _limit_speed_found(ls: Optional[Dict[str, Any]]) -> Optional[str]:
     """'25,400 rpm — sleeve', 'not reached (search range)', or None when
     there is no block at all — the caller then prints the mandatory
     "not solved" text, never a blank cell."""

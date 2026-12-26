@@ -191,6 +191,8 @@ export interface CouplingBlock {
     ok?: boolean; error?: string; rpm?: number; torque_nm?: number;
     sf_min?: number | null; sf_min_p05?: number | null; note?: string;
     contact_fallback?: { pair?: string; from?: string; to?: string; reason?: string };
+    /** the contact did not settle with friction: `sf_min` is of the frictionless rotor */
+    friction_note?: string;
     /** The two temperature-free answers the same coupled run leaves
      *  (2026-09-13): the ring modes and the shaft's critical speeds, each
      *  one line's worth — the Mechanical tab holds the full results. */
@@ -829,6 +831,7 @@ export function couplingLine(c: CouplingBlock): string {
   const mechNote = !mb ? null
     : mb.ok === false ? 'mechanics ⚠'
     : mb.contact_fallback ? `${String(mb.contact_fallback.pair ?? 'joint').replace('_', '–')} solved ${mb.contact_fallback.to ?? 'bonded'}`
+    : mb.friction_note ? 'mechanics solved without friction'
     : null;
   // The modes and the critical speeds the same run left (2026-09-13) used to
   // print here too (f₁ …, crit … rpm) — owner, 2026-09-21: *«no need to

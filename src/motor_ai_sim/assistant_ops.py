@@ -261,6 +261,7 @@ CLOSED: tuple[tuple[str, str], ...] = tuple((r.replace("~", PRODUCTION, 1), why)
               /api/static3d/*
               /api/thermal/*
               /api/mechanical/*
+              /api/structural/*
               /api/kernel/*
               /api/pipeline/*
               /api/sweep/*

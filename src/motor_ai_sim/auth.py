@@ -582,6 +582,9 @@ _GATED_PREFIX: list[tuple[str, str, str]] = [
 _GATED_PATTERN: list[tuple[str, "re.Pattern[str]", str]] = [
     # The Tests tab's "Compute it": writes test duties into the catalog and queues their solve (motor_tests/compute.py)
     ("POST", re.compile(r"^/api/motor-tests/[^/]+/[^/]+/compute$"), "solve:open"),
+    # Strength of any part (Simulations > Mechanical > Any part): reading a STEP and the calculation are jobs of the queue; who may do
+    # it in this project is decided by the route (structural/runs.py)
+    ("POST", re.compile(r"^/api/structural/[^/]+/(?:geometry|runs)$"), "solve:user"),
     # The catalog passport: minutes of FEM (and a Stage A subprocess on a miss) inside the request - admin before and after
     ("POST", re.compile(r"^/api/catalog/[^/]+/passport$"), "solve:admin"),
 ]

@@ -290,6 +290,17 @@ REVIEWED_NOT_A_SOLVE = {
     "GET /api/flight/runs/{run_id}": "staff-only (require_staff): one stored flight run of the caller, computes nothing",
     "POST /api/flight/runs/{run_id}/stop": "staff-only (require_staff): stops the caller's own queued run, computes nothing",
     "DELETE /api/flight/runs/{run_id}": "staff-only (require_staff): removes the caller's own finished run, computes nothing",
+    "GET /api/structural/{project_id}/sources": "a list of the project's STEP files the caller may see (require_project), computes nothing",
+    "POST /api/structural/{project_id}/upload": "project engineer only: stores one STEP with the project, computes nothing",
+    "GET /api/structural/{project_id}/geometry/{key}": "a stored reading of a STEP behind the rights of the project, computes nothing",
+    "GET /api/structural/{project_id}/geometry/{key}/surface.bin": "a stored file behind the rights of the project, computes nothing",
+    "GET /api/structural/{project_id}/runs": "the stored strength runs of the project the caller may see, computes nothing",
+    "GET /api/structural/{project_id}/runs/{run_id}": "one stored strength run behind the rights of the project, computes nothing",
+    "GET /api/structural/{project_id}/runs/{run_id}/fields.bin": "a stored file behind the rights of the project, computes nothing",
+    "GET /api/structural/{project_id}/runs/{run_id}/report.pdf": "a stored file behind the rights of the project, computes nothing",
+    "POST /api/structural/{project_id}/runs/{run_id}/stop": "project engineer only: stops a run (own run, or staff), computes nothing",
+    "POST /api/structural/{project_id}/runs/{run_id}/match": "compares stored face descriptions, no mesh and no solve, milliseconds",
+    "PATCH /api/structural/{project_id}/runs/{run_id}": "project engineer only: name, archive, who sees a stored run, computes nothing",
     "GET /api/flight/options": "staff-only (require_staff): picker lists read from the catalogue and the propeller store, computes nothing",
     "GET /api/flight/template": "staff-only (require_staff): a template document, computes nothing",
     "POST /api/gears/evaluate": "staff-only Gears page (require_staff), analytic, no FEM, milliseconds; deliberately NOT in the solve:engineer gate (engineers keep using Gears)",
@@ -332,6 +343,7 @@ COMPUTE_MODULES = frozenset({
     "static3d", "kernel", "pipeline", "freecad", "fusion", "geometry", "system_graph", "design_agent", "compute_nodes", "cogging",
     "construction", "components", "report", "model3d", "catalog", "catalog_cards", "motor_view", "history", "jobs_api", "presets",
     "saved_sims", "sweep_config", "wire_stock",
+    "structural",                       # REVIEWED 2026-12-26: reading a STEP and a run are solve:user, the rest is in REVIEWED_NOT_A_SOLVE
     "flight",                           # REVIEWED 2026-12-01: staff-only analytic flight run, both routes in REVIEWED_NOT_A_SOLVE
     "gears", "gears_drivetrain",        # REVIEWED 2026-11-26: staff-only analytic / saved-point reads, each route in REVIEWED_NOT_A_SOLVE
 })

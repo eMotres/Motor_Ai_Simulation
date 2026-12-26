@@ -414,6 +414,7 @@
   "tabs": {
     "specification": "Specification",
     "schemas": "Schemas",
+    "strength": "Strength",
     "motors": "Motors & results",
     "messages": "Messages",
     "documents": "Documents",

@@ -57,7 +57,7 @@ test('the hint names what is simplified and why, and is silent for the real coil
 
 test('both languages have the words of every reason the server gives', () => {
   const server = readFileSync(new URL('../../../../../src/motor_ai_sim/coil_view.py', import.meta.url), 'utf8');
-  const body = server.slice(server.indexOf('def _reason('), server.indexOf('def _check('));
+  const body = server.slice(server.indexOf('def _reason('), server.indexOf('def _outlines('));
   const codes = new Set([...body.matchAll(/"([a-z]+(?:_[a-z]+)+)"/g)].map((m) => m[1]).concat('round_wire'));
   assert.ok(codes.size >= 7, [...codes].join());
   for (const lang of ['en', 'zh-CN']) {

@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import logging
 import math
-from typing import Any, Dict, List, Mapping, Optional, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -254,6 +254,33 @@ def _reason(exc: Exception) -> str:
     return "touches_rotor" if pair.startswith("coil with end turns") else "touches_itself"
 
 
+def _outlines(mesh: Mapping[str, Any]) -> List[Any]:
+    """The polygons an extruded part was made from, in the order of their vertices: the edges its upper side has only once, closed to areas."""
+    import shapely
+    v, f = np.asarray(mesh["vertices"], float)[:, :2], np.asarray(mesh["faces"], int)
+    n = len(v) // 2                                     # the upper side comes first, the lower one is the same again
+    f = f[(f < n).all(axis=1)]
+    e = np.vstack([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]])
+    _, first, times = np.unique(np.sort(e, axis=1) @ np.array([n, 1]), return_index=True, return_counts=True)
+    parts = shapely.get_parts(shapely.build_area(shapely.multilinestrings(shapely.linestrings(v[e[first[times == 1]]]))))
+    at = {p: i for i, p in reversed(list(enumerate(map(tuple, v[:n].tolist()))))}
+    return sorted(parts, key=lambda q: min(at[c] for c in q.exterior.coords))
+
+
+def _section(data: Mapping[str, Any], coils: List[str], angles_deg: Sequence[float]) -> Dict[str, Any]:
+    """The section in the form of ``CadQueryMotor.get_2d_polygons``, read back from the parts of the picture: building it anew costs up to 0.6 s.
+
+    The copper in the order of that function: coil by coil, the +x side of the tooth and then the -x side (the picture has them turn by turn)."""
+    import shapely
+    out: Dict[str, Any] = {k: shapely.multipolygons(_outlines(data[name])) if name in data else None
+                           for k, name in (("stator", "stator_core"), ("rotor", "rotor_core"), ("shaft", "shaft"))}
+    out["magnets"] = [(q, 0) for k in data if k.startswith("magnet_") for q in _outlines(data[k])]
+    out["coils"] = []
+    for k, a in zip(coils, np.radians(angles_deg)):
+        out["coils"] += sorted(_outlines(data[k]), key=lambda q: q.centroid.x * math.cos(a) + q.centroid.y * math.sin(a) < 0.0)
+    return out
+
+
 def _check(coil: Any, polys: Mapping[str, Any], params: Mapping[str, Any]) -> None:
     """``require_no_intersections``, with the copper in the slots measured against the iron in one go: that row is the slow one (one cut of the
     whole stator per strip), and the straight legs ARE the section's own copper polygons, which the function verifies."""
@@ -261,7 +288,7 @@ def _check(coil: Any, polys: Mapping[str, Any], params: Mapping[str, Any]) -> No
     from motor_ai_sim.simulation.static3d.strip_coil import TOUCH_MM, require_no_intersections
     iron = polys["stator"]
     shapely.prepare(iron)
-    if float(shapely.distance(np.array(polys["coils"], dtype=object), iron).min()) > TOUCH_MM:
+    if iron is not None and float(shapely.distance(np.array(polys["coils"], dtype=object), iron).min()) > TOUCH_MM:
         polys = {**polys, "stator": None}
     require_no_intersections(coil, polys, params)
 
@@ -276,20 +303,20 @@ def _block(polys: Mapping[str, Any], n_coils: int, z_leg: float, r_bend: float, 
     return StripCoil(x_in=x0, strip_w=x1 - x0, strip_h=y1 - y0, layer_top=(y1,), z_leg=z_leg, r_bend=min(r_bend, x0), stack_half=stack / 2.0)
 
 
-def draw(data: Dict[str, Any], motor: Any, params: Mapping[str, Any], how: Mapping[str, Any], stack: float) -> Dict[str, Any]:
+def draw(data: Dict[str, Any], params: Mapping[str, Any], how: Mapping[str, Any], stack: float) -> Dict[str, Any]:
     """The extruded machine ``data`` with its coils drawn as the module says; never fails, never loses a coil.
 
-    ``motor`` = the built :class:`CadQueryMotor` (its section is the one the solver uses), ``how`` = :func:`resolve`."""
+    ``data`` is the section the solver uses, extruded; ``how`` = :func:`resolve`."""
     keys = sorted((k for k in data if k.startswith("coil_")), key=lambda k: int(k[5:]))
     if not keys:
         return data
     from motor_ai_sim.simulation.static3d import strip_coil as sc
     kind, reason, mesh, links = "straight", None, None, False
     try:
-        polys = motor.get_2d_polygons()
         angles = sc.coil_angles_deg(params)
         if keys != ["coil_%d" % i for i in range(len(angles))]:
             raise ValueError("%d coils in the section, %d expected" % (len(keys), len(angles)))
+        polys = _section(data, keys, angles)
         try:
             if how["round_wire"]:
                 reason = "round_wire"

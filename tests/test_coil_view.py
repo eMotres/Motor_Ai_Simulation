@@ -238,3 +238,25 @@ def test_lead_edits_are_read_only_for_who_may_open_the_full_construction(monkeyp
     assert CV.resolve(geo)["coil_lead_total"] == pytest.approx(34.0)
     monkeypatch.setattr(CP, "may_see_full_construction", lambda *a, **k: False)
     assert CV.resolve(geo)["coil_lead_total"] == pytest.approx(CB.coil_rule(geo)["coil_lead_total"], abs=1e-3)
+
+
+def test_a_core_the_customer_supplies_is_no_reason_to_lose_the_coils(monkeypatch):
+    monkeypatch.setattr(G, "_drop_excluded_meshes", lambda data: {k: v for k, v in data.items() if k not in ("stator_core", "shaft")})
+    d = _ask(_card("30"))
+    assert "stator_core" not in d and d["_coils"]["kind"] == "wound"
+
+
+@pytest.mark.parametrize("key", sorted(OPEN))
+def test_the_outlines_read_from_the_picture_are_the_section(key):
+    """Copper, core and shaft are the polygons of the solver, strip by strip in its order; the rotor is drawn at an angle of its own."""
+    import shapely
+    from motor_ai_sim.cadquery_geometry import CadQueryMotor
+    geo, motor = _card(key), CadQueryMotor()
+    motor.set_parameters(geo)
+    data, polys = motor.get_extruded_mesh_data(), motor.get_2d_polygons()
+    got = CV._section(data, _coils(data), SC.coil_angles_deg(geo))
+    assert len(got["coils"]) == len(polys["coils"]) and len(got["magnets"]) == len(polys["magnets"])
+    assert max(shapely.hausdorff_distance(a, b) for a, b in zip(got["coils"], polys["coils"])) < 1e-9
+    for k in ("stator", "shaft"):
+        assert got[k].symmetric_difference(polys[k]).area < 1e-6
+    assert got["rotor"].area == pytest.approx(polys["rotor"].area, rel=1e-6)

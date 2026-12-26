@@ -1480,7 +1480,7 @@ def get_geometry_mesh_extruded(depth: Optional[float] = None, geo: Optional[str]
         data = _drop_excluded_meshes(motor.get_extruded_mesh_data(depth=depth))
         _refuse_bad_outline(motor)
         if how:
-            data = coil_view.draw(data, motor, params_dict, how, float(depth if depth is not None else params_dict.get("motor_length", 30.0)))
+            data = coil_view.draw(data, params_dict, how, float(depth if depth is not None else params_dict.get("motor_length", 30.0)))
         build_time = round(time.perf_counter() - t0, 3)
         # An EMPTY build is a failure, not a payload: the 2-D builder used to
         # return {} on a missing native triangulator and this route cached the

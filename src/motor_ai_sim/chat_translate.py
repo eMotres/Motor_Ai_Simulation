@@ -177,6 +177,55 @@ def digits(text: str) -> Counter:
     return Counter(c for c in text if c in "0123456789")
 
 
+#: the names of the months; "May" and "March" only with a capital, and no "мартенсит"
+_MONTH = [re.compile(p) for p in (
+    r"\b(?:Jan(?:uary)?|[Яя]нв(?:ар[ьяею]|ар[её]м)?)\b|(?<![十\d])一月", r"\b(?:Feb(?:ruary)?|[Фф]ев(?:р(?:ал[ьяею]|ал[её]м)?)?)\b|(?<!十)二月",
+    r"\b(?:Mar(?:ch)?|[Мм]арт(?:[аеу]|ом)?)\b|三月", r"\b(?:Apr(?:il)?|[Аа]пр(?:ел[ьяею]|елем)?)\b|四月", r"\b(?:May|[Мм]а(?:[йяею]|ем))\b|五月",
+    r"\b(?:June?|[Ии]юн(?:[ьяею]|ем)?)\b|六月", r"\b(?:July?|[Ии]юл(?:[ьяею]|ем)?)\b|七月", r"\b(?:Aug(?:ust)?|[Аа]вг(?:уст(?:[аеу]|ом)?)?)\b|八月",
+    r"\b(?:Sep(?:t(?:ember)?)?|[Сс]ен(?:т(?:ябр[ьяею]|ябр[её]м)?)?)\b|九月", r"\b(?:Oct(?:ober)?|[Оо]кт(?:ябр[ьяею]|ябр[её]м)?)\b|(?<![一二])十月",
+    r"\b(?:Nov(?:ember)?|[Нн]оя(?:бр[ьяею]|бр[её]м)?)\b|十一月", r"\b(?:Dec(?:ember)?|[Дд]ек(?:абр[ьяею]|абр[её]м)?)\b|十二月")]
+_MONTH_ZH = re.compile(r"(?<!\d)(1[0-2]|0?[1-9])\s?月")
+_DATE = re.compile(r"(?<![\d.,/-])\d{1,4}(?:[./-]\d{1,4}){1,2}(?![\d/-])")
+
+
+def _months(text: str) -> Tuple[str, Counter]:
+    """The text without its named months, and which these were: "28 December", "28 декабря" and "12月28日" name the same."""
+    named: Counter = Counter()
+
+    def take(n: int) -> str:
+        named[n] += 1
+        return " "
+    text = _MONTH_ZH.sub(lambda m: take(int(m[1])), text)
+    for n, r in enumerate(_MONTH, 1):
+        text = r.sub(lambda m, n=n: take(n), text)
+    return text, named
+
+
+def _in_digits(text: str, month: int) -> Tuple[str, bool]:
+    """The first date in digits with this month ("28.05", "2026-05-28") loses it: only so far as the other text names it."""
+    for m in _DATE.finditer(text):
+        parts = [int(x) for x in re.split(r"[./-]", m[0])]
+        if month in parts:
+            parts.remove(month)
+            if sum(p > 31 for p in parts) <= 1 and any(p <= 31 for p in parts):
+                return text[:m.start()] + " ".join(map(str, parts)) + text[m.end():], True
+    return text, False
+
+
+def same_numbers(a: str, b: str) -> bool:
+    """Are the numbers of the two texts the same, a month being named in one and written as a number in the other?"""
+    plain = digits(a) == digits(b)
+    (a, in_a), (b, in_b) = _months(a), _months(b)
+    for month in (in_a - in_b).elements():
+        b, found = _in_digits(b, month)
+        in_b[month] += found
+    for month in (in_b - in_a).elements():
+        a, found = _in_digits(a, month)
+        in_a[month] += found
+    lost = set((in_a - in_b) + (in_b - in_a))
+    return plain if lost == {5} else not lost and digits(a) == digits(b)    # "May I ...": no month at all
+
+
 def left_over(text: str, to: str) -> bool:
     """Is a tenth or more of it still in the letters of another language?  English words in a Russian or Chinese text do not count: they may be names."""
     text = _AS_IT_IS.sub(" ", text)
@@ -235,7 +284,7 @@ def translate(text: str, to: str, about: str = "", names: Sequence[str] = (),
 
         def right(answer: str) -> bool:
             return language(answer) == to and not left_over(answer, to)
-        if not right(said) or digits(said) != digits(text):
+        if not right(said) or not same_numbers(text, said):
             m2 = model("CHAT_TRANSLATE_SECOND_MODEL", SECOND_MODEL)
             try:
                 second, spent = _asked(post or _post, payload(m2, text, to, about, names), spent)
@@ -246,7 +295,7 @@ def translate(text: str, to: str, about: str = "", names: Sequence[str] = (),
             if language(said) != to and said != text:       # nothing but names and numbers may stay as it was
                 log.warning("chat translate: the answer is not in %s", to)
                 raise Failed("unavailable", spent)
-        same = digits(said) == digits(text)
+        same = same_numbers(text, said)
         log.info("chat translate: to %s, %d characters, %s, %.6f USD%s", to, len(text), m, spent, "" if same else ", other digits")
         return {"text": said, "numbers": same, "model": m, "usd": round(spent, 7)}
     finally:

@@ -307,6 +307,10 @@ install_role_gate(app)
 from motor_ai_sim.regions import guard as _region_guard
 _region_guard.install(app)
 
+# How long a body without a sign-in may be: outside the gate and every reader of the body, inside CORS.
+from motor_ai_sim import body_limit as _body_limit
+_body_limit.install(app)
+
 # Path-traversal guard (audit 2026-09-29 #7): OUTSIDE the gate and the
 # resolver, inside CORS, so a '..' / encoded-slash / absolute-path request is
 # refused before anything resolves a name — and the 400 still carries CORS.

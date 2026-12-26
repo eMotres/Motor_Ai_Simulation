@@ -128,3 +128,22 @@ def test_a_partial_patch_changes_only_what_it_names(editor):
     editor.save({**GEO, "magnet_width": 4.0, "stator_outer_notches": False})
     _autosave({"tooth_width": 5.0})
     assert editor.stored() == {**GEO, "magnet_width": 4.0, "stator_outer_notches": False, "tooth_width": 5.0}
+
+
+# ── a geometry that is no machine is not saved ──────────────────────────────
+
+@pytest.mark.parametrize("broken", [{}, {k: 0 for k in GEO}, {**GEO, "stator_diameter": 0}, {**GEO, "num_seg": 0}],
+                         ids=["empty", "all zero", "no diameter", "no segments"])
+def test_an_emptied_geometry_is_refused_by_every_save(editor, broken):
+    from fastapi import HTTPException
+    editor.save(GEO)
+    for write in (editor.save, _autosave, lambda g: editor.file_applied(geometry=g)):
+        with pytest.raises(HTTPException) as e:
+            write(broken)
+        assert e.value.status_code == 422 and "nothing was saved" in e.value.detail
+        assert editor.stored() == GEO
+
+
+def test_a_save_that_names_no_geometry_still_takes_the_live_machine(editor):
+    editor.save(None)
+    assert editor.stored() == GEO

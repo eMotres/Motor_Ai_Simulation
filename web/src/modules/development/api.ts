@@ -204,6 +204,14 @@ async function saveResponse(r: Response, fallbackName: string): Promise<void> {
 export const downloadProjectDocument = async (id: string, doc: Pick<ProjectDocument, 'id' | 'name'>): Promise<void> =>
   saveResponse(await fetch(`${API}${p(id)}/documents/${enc(doc.id)}/download`), doc.name);
 
+/** The content of a JSON document (the system diagram); at most `maxBytes`, checked before the body is read. */
+export const readProjectJsonDocument = async (id: string, doc: Pick<ProjectDocument, 'id' | 'size'>, maxBytes: number): Promise<unknown> => {
+  if (doc.size > maxBytes) throw new Error(`${doc.size} bytes, at most ${maxBytes}`);
+  const r = await fetch(`${API}${p(id)}/documents/${enc(doc.id)}/download`);
+  if (!r.ok) throw new DevelopmentApiError(r.status, `HTTP ${r.status}`, await r.json().catch(() => null));
+  return r.json();
+};
+
 /** One release (`revision`: its label, '' = the unlabelled documents) or, without it, every group (MOTRES staff only). */
 export const downloadProjectDocumentsZip = async (id: string, revision?: string): Promise<void> =>
   saveResponse(await fetch(`${API}${p(id)}/documents.zip${revision === undefined ? '' : `?revision=${encodeURIComponent(revision)}`}`),

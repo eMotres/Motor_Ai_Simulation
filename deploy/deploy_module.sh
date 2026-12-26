@@ -93,6 +93,17 @@ worker_health() { "$DOCKER" exec deploy-worker-1 curl -s -m 5 http://127.0.0.1:8
 worker_build() { worker_health | "$PYTHON" -c "import json,sys; print(json.load(sys.stdin).get('build',''))" 2>/dev/null; }
 
 have_image() { "$DOCKER" image inspect "deploy-api:$SHA" >/dev/null 2>&1; }
+# The newest build of the images a Dockerfile starts from (python:3.11-slim ...), so the updates of the system under the application
+# come with a release; a local copy would otherwise be used for months.  When one has changed, the build above it runs in full (several
+# minutes, the old containers serve); constraints.txt keeps the Python packages where they are.  A registry that does not answer
+# stops nothing: the copy at hand is used.  REFRESH_BASES=0 leaves it out.
+refresh_bases() {
+  local img; [ "${REFRESH_BASES:-1}" = 1 ] || return 0
+  for img in $(tr -d '\r' < "$1" | sed -nE 's/^FROM +([^ ]+:[^ ]+).*/\1/p' | sort -u); do
+    timeout "${PULL_MAX_S:-300}" "$DOCKER" pull -q "$img" >/dev/null 2>&1 && echo "base image $img is the newest" \
+      || echo "NOTE: base image $img could not be refreshed - building on the copy at hand"
+  done
+}
 
 # 1) unpack next to the running tree and build the new images while the old containers serve.
 #    MODE=worker is only the FOLLOW-UP of a deploy whose API part is already done (the image exists, the tree is deployed).
@@ -105,10 +116,12 @@ if [ $NEED_TREE = 1 ]; then
   sed -i "s/\r$//" $APP.new/deploy/*.sh 2>/dev/null
   if [ $WANT_WEB = 1 ]; then
     "$DOCKER" image inspect deploy-web:latest >/dev/null 2>&1 && "$DOCKER" tag deploy-web:latest deploy-web:prev
+    refresh_bases $APP.new/deploy/Dockerfile.web
     (cd $APP.new/deploy && BUILD_ID=$SHA "$DOCKER" compose build web 2>&1 | tail -3) || { echo "BUILD FAIL (web) - nothing switched"; exit 5; }
   fi
   if [ $WANT_API = 1 ] || [ $WANT_WORKER = 1 ]; then
     if have_image; then echo "image deploy-api:$SHA already built"; else
+      refresh_bases $APP.new/deploy/Dockerfile.api
       (cd $APP.new/deploy && BUILD_SHA=$SHA "$DOCKER" compose build api-image 2>&1 | tail -3) && have_image \
         || { echo "BUILD FAIL (api image) - nothing switched"; exit 5; }
     fi
@@ -141,7 +154,7 @@ fi
 # 3) THE PAGES.  Published, not restarted: the new image's bundle is copied to /srv/motres/web/builds/<sha> (with the
 #    previous builds' hashed assets hard-linked in, so pages already open still load their lazy chunks) and the symlink
 #    /srv/motres/web/current is switched atomically - the web container keeps serving without a pause.  The web container
-#    itself is recreated only when its nginx setup changed (or it does not serve the builds yet).
+#    itself is recreated only when its nginx setup or a package under it changed (or it does not serve the builds yet).
 PREV_WEB=$(readlink $WEB/current 2>/dev/null || true)
 publish_web() {
   mkdir -p $WEB/builds
@@ -154,7 +167,7 @@ publish_web() {
   ln -sfn builds/$SHA $WEB/current.new && mv -T $WEB/current.new $WEB/current
   ls -1dt $WEB/builds/*/ 2>/dev/null | tail -n +11 | xargs -r rm -rf          # keep the last 10 builds
 }
-web_conf_sig() { md5sum /etc/nginx/conf.d/default.conf /docker-entrypoint.d/16-webroot.sh /docker-entrypoint.d/17-upstream.sh 2>/dev/null | cut -c1-32 | tr -d '\n'; }
+web_conf_sig() { { md5sum /etc/nginx/conf.d/default.conf /docker-entrypoint.d/16-webroot.sh /docker-entrypoint.d/17-upstream.sh; nginx -v; apk info -v | sort; } 2>&1 | md5sum | cut -c1-32 | tr -d '\n'; }
 web_rollback() {
   echo "ROLLBACK of the pages to $PREV"
   "$DOCKER" image inspect deploy-web:prev >/dev/null 2>&1 && "$DOCKER" tag deploy-web:prev deploy-web:latest
@@ -176,7 +189,7 @@ if [ $WANT_WEB = 1 ]; then
   new_sig=$("$DOCKER" run --rm --entrypoint sh deploy-web:latest -c "$(declare -f web_conf_sig); web_conf_sig")
   old_sig=$("$DOCKER" exec deploy-web-1 sh -c "$(declare -f web_conf_sig); web_conf_sig" 2>/dev/null || true)
   if [ "$new_sig" != "$old_sig" ] || ! "$DOCKER" exec deploy-web-1 grep -q /srv/web/current /etc/nginx/webroot.conf 2>/dev/null; then
-    echo "web container recreated (nginx setup changed)"; (cd $APP/deploy && "$DOCKER" compose up -d --no-build --no-deps web 2>&1 | tail -2)
+    echo "web container recreated (nginx setup or its packages changed)"; (cd $APP/deploy && "$DOCKER" compose up -d --no-build --no-deps web 2>&1 | tail -2)
   else
     echo "web published without restart: current -> $(readlink $WEB/current)"
   fi

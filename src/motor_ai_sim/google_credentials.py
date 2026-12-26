@@ -1,7 +1,7 @@
 """A Google credential signs a person in once.
 
-Google's ID token is valid for an hour.  The first sign-in made with it is written down (SHA-256 of the token, never the token) until it
-expires, in ``google_credentials_used.json`` beside ``users.json``, so every API worker sees it.
+Google's ID token is valid for an hour.  The first sign-in made with it is written down (SHA-256 of its signed part, never the token)
+until it expires, in ``google_credentials_used.json`` beside ``users.json``, so every API worker sees it.
 """
 from __future__ import annotations
 
@@ -36,7 +36,7 @@ def spend(credential: str, exp: Optional[float], *, now: Optional[float] = None)
     """True for the first use of ``credential``, False for every later one."""
     from motor_ai_sim.private_files import chmod_private, ensure_private_dir, open_private
     now = time.time() if now is None else now
-    key = hashlib.sha256(credential.encode("utf-8")).hexdigest()
+    key = hashlib.sha256(credential.rsplit(".", 1)[0].encode("utf-8")).hexdigest()        # header.payload
     p = used_path()
     try:
         with _LOCK:

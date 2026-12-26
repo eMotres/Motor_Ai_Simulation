@@ -1,0 +1,12 @@
+[Unit]
+Description=New notices about the software that runs here, every night
+
+[Timer]
+# after the nightly clean-up, before the owner's report of 06:00
+OnCalendar=*-*-* 04:20:00 Europe/Ljubljana
+RandomizedDelaySec=900
+Persistent=true
+Unit=motres-library-notes.service
+
+[Install]
+WantedBy=timers.target

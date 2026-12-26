@@ -17,8 +17,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 WORKDIR /app
 
-COPY requirements.txt .
-RUN pip install -r requirements.txt
+COPY requirements.txt constraints.txt ./
+RUN pip install -r requirements.txt -c constraints.txt
 # netgen-mesher (requirements.txt) is the DEFAULT geometry mesher; fail the
 # build, not the first mesh, if its OCC bindings cannot load on this image.
 RUN python -c "import netgen, netgen.occ; print('netgen', netgen.__version__)"

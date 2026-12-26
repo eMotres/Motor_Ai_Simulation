@@ -1707,8 +1707,8 @@ def verify_token(token: str, *, renew: bool = False) -> TokenResult:
         return TokenResult("store_unavailable")
 
     raw = _unverified(token)
-    email_hint = _norm(raw.get("email") or raw.get("sub") or "")
-    sid_hint = str(raw.get("sid") or "")
+    email_hint = _norm(str(raw.get("email") or raw.get("sub") or ""))[:320]      # any JSON value may stand here
+    sid_hint = str(raw.get("sid") or "")[:80]
 
     try:
         claims = jwt.decode(token, secret, algorithms=["HS256"],

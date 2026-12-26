@@ -23,7 +23,7 @@
 #     (chore/image-without-intel-openmp): this image is published to
 #     third-party BYO nodes on ghcr.io, so it must never carry the Intel
 #     EULA'd intel-openmp / intel-cmplr-lib-ur packages even by accident.
-FROM python:3.11-slim
+FROM python:3.11-slim-trixie
 ARG VERSION=0
 ENV MOTRES_PLATFORM_VERSION=${VERSION} PYTHONUNBUFFERED=1
 
@@ -37,7 +37,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /opt/motres-worker/src
-COPY pyproject.toml requirements.txt VERSION ./
+COPY pyproject.toml requirements.txt constraints.txt VERSION ./
 COPY src ./src
 COPY deploy/compute-worker ./deploy/compute-worker
 COPY deploy/node-agent ./deploy/node-agent
@@ -49,7 +49,7 @@ COPY deploy/node-agent ./deploy/node-agent
 # editable link and the `motor-sim` console script (pyproject
 # [project.scripts]) — not re-resolve dependencies and risk drifting off the
 # pinned set installed a moment ago.
-RUN pip install --no-cache-dir -r requirements.txt \
+RUN pip install --no-cache-dir -r requirements.txt -c constraints.txt \
  && pip install --no-cache-dir --no-deps -e .
 
 # netgen-mesher==6.2.2607 (requirements.txt) is the DEFAULT geometry mesher

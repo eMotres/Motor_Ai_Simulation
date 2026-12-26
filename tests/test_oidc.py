@@ -736,6 +736,8 @@ def test_a_google_credential_works_once(web, env, monkeypatch):
     assert GC.used_path().parent == env and "same" not in kept and len(json.loads(kept)) == 2
     assert GC.used_path().stat().st_mode & 0o777 == 0o600
     assert GC.spend("late", time.time() + 10_000, now=time.time() + 5000) and len(json.loads(GC.used_path().read_text())) == 1
+    soon = time.time() + 600
+    assert GC.spend("head.body.sign", soon) and not GC.spend("head.body.sign=", soon) and GC.spend("head.other.sign", soon)     # the signed part counts
     GC.used_path().write_text("{")
     assert _google(web, monkeypatch, WHO, "third").status_code == 503
 

@@ -45,4 +45,5 @@ rem NB: /c: makes the space literal - without it findstr ORs two patterns and
 rem a mere SYN_SENT poll to :8001 read as "already serving".
 netstat -ano | findstr /r /c:":8001 .*LISTENING" >nul && exit /b 0
 
-python -m uvicorn motor_ai_sim.api:app --port 8001 --host 0.0.0.0 >> uvicorn_8001.out 2>> uvicorn_8001.err
+rem 127.0.0.1: the local copy is for this computer; everybody else uses the site.
+python -m uvicorn motor_ai_sim.api:app --port 8001 --host 127.0.0.1 >> uvicorn_8001.out 2>> uvicorn_8001.err

@@ -603,6 +603,24 @@ def test_the_live_pages_survive_the_clean_up_of_old_builds(st):
 
 
 @links
+@pytest.mark.parametrize("registry", [True, False], ids=["registry answers", "registry silent"])
+def test_the_base_images_are_refreshed_before_each_build_and_never_stop_a_release(st, registry):
+    _pages_world(st)
+    for n in ("Dockerfile.web", "Dockerfile.api"):
+        shutil.copy(DEPLOY / n, st.tmp / "tree" / "deploy" / n)
+    subprocess.run(["tar", "-cf", str(st.tmp / "tree.tar"), "-C", str(st.tmp / "tree"), "."], check=True)
+    if not registry:
+        (st.bin / "docker").write_text(DOCKER_SHIM.replace('case "$1" in\n', 'case "$1" in\n  pull)     exit 1;;\n', 1), newline="\n")
+    r = _release(st, "webapi")
+    assert r.returncode == 0 and _served(st) == "bbb222", r.stdout + r.stderr
+    log = st.log().splitlines()
+    at = [next(i for i, ln in enumerate(log) if s in ln)
+          for s in ("docker pull -q nginx:", "docker pull -q node:", "compose build web", "docker pull -q python:", "compose build api-image")]
+    assert at == sorted(at) and sum(ln.startswith("docker pull") for ln in log) == 3        # a stage of the file itself is not an image
+    assert ("could not be refreshed" in r.stdout) is not registry
+
+
+@links
 def test_the_node_agent_is_installed_also_when_the_worker_has_to_wait(st):
     _pages_world(st)
     r = _release(st, "full", live=BUSY)

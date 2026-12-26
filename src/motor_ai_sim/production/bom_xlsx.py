@@ -26,6 +26,7 @@ import zipfile
 from multiprocessing.pool import ThreadPool
 from typing import Any, Callable, Optional
 
+from motor_ai_sim.archive_limits import repacked
 from motor_ai_sim.production import costs_write, models
 
 MAX_FILE_BYTES = 10 * 1024 * 1024
@@ -173,7 +174,7 @@ def parse_workbook(data: bytes) -> dict:
 
     from openpyxl import load_workbook
     try:
-        wb = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+        wb = load_workbook(repacked(data, MAX_UNZIPPED_BYTES), read_only=True, data_only=True)
     except Exception:                                       # noqa: BLE001 - whatever the zip holds, it is not a workbook we can read
         return _empty_parse("not_xlsx")
     if FACTORY_SHEET in wb.sheetnames:                      # the factory's download: no prices, not an editing file

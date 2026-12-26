@@ -36,6 +36,7 @@ _CAMPAIGNS: Dict[str, Tuple[str, str, Optional[str]]] = {
     "optimizer.doe": ("_doe_state", "_doe_lock", None),
 }
 SOLVE_3D = "static3d.solve"
+FLOW = "thermal.flow"
 
 
 def _stop_campaign(kind: str):
@@ -76,9 +77,24 @@ def _not_started_3d(run_id: str, reason: str) -> None:
             state.update(running=False, cancel=False, phase="cancelled", message=reason)
 
 
+def _stop_flow(run_id: str) -> None:
+    from motor_ai_sim.flow_runs import runs
+    try:
+        runs.cancel(run_id)
+    except KeyError:                                         # its folder is gone: nothing left to stop
+        pass
+
+
+def _flow_not_started(run_id: str, reason: str) -> None:
+    from motor_ai_sim.flow_runs import runs
+    runs.not_started(run_id, reason, cancelled=False)
+
+
 for _kind, (_state, _lock, _stop) in _CAMPAIGNS.items():
     if _stop is not None:
         _JOBS.register_cancel_hook(_kind, _stop_campaign(_kind))
     _JOBS.register_not_started_hook(_kind, _campaign_not_started(_kind))
 _JOBS.register_cancel_hook(SOLVE_3D, _stop_3d)
 _JOBS.register_not_started_hook(SOLVE_3D, _not_started_3d)
+_JOBS.register_cancel_hook(FLOW, _stop_flow)
+_JOBS.register_not_started_hook(FLOW, _flow_not_started)

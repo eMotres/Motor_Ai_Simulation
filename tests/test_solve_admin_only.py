@@ -59,6 +59,7 @@ SOLVE_ROUTES = {
     ("POST", "/api/nodes/jobs/submit-shared"): "admin",
     ("POST", "/api/motor-tests/DIE/CFG/compute"): None,
     ("GET", "/api/static3d/mesh"): None,
+    ("POST", "/api/thermal/flow/runs"): "engineer",
     ("POST", "/api/static3d/solve"): "admin",
     # VIEW-ONLY SIMULATIONS (owner 2026-11-04): the preview meshes of the Electromagnetic / Thermal / Mechanical tabs and the Simulation
     # tab's stored-answer lookup (no Configure, 3-D or project view calls them)
@@ -276,6 +277,12 @@ REVIEWED_NOT_A_SOLVE = {
     "POST /api/system/validate": "catalog / library / settings / stored-state read; resolves a stored value, solves nothing",
     "GET /api/thermal/duty_cycle/last": "reads a stored result",
     "GET /api/thermal/em_run": "reads a stored result",
+    "DELETE /api/thermal/flow/results/{result_id}": "administrator only: removes one stored flow result, computes nothing",
+    "GET /api/thermal/flow/results/{result_id}": "staff only: reads a stored flow result behind the gate of the motor's 2-D results",
+    "GET /api/thermal/flow/results/{result_id}/files/{name}": "staff only: one stored picture of a flow result, same gate",
+    "GET /api/thermal/flow/runs/{run_id}": "job list / progress / cancel / history of runs that already exist",
+    "POST /api/thermal/flow/plan": "staff only: what a run would be, from stored results; computes nothing",
+    "POST /api/thermal/flow/runs/{run_id}/cancel": "job list / progress / cancel / history of runs that already exist",
     "GET /api/thermal/heat_paths/last": "reads a stored result",
     "GET /api/thermal/last": "reads a stored result",
     "GET /api/thermal/progress": "job list / progress / cancel / history of runs that already exist",
@@ -344,6 +351,7 @@ COMPUTE_MODULES = frozenset({
     "construction", "components", "report", "model3d", "catalog", "catalog_cards", "motor_view", "history", "jobs_api", "presets",
     "saved_sims", "sweep_config", "wire_stock",
     "structural",                       # REVIEWED 2026-12-26: reading a STEP and a run are solve:user, the rest is in REVIEWED_NOT_A_SOLVE
+    "flow",                             # REVIEWED 2026-12-26: starting a flow run is solve:engineer, the rest is in REVIEWED_NOT_A_SOLVE
     "flight",                           # REVIEWED 2026-12-01: staff-only analytic flight run, both routes in REVIEWED_NOT_A_SOLVE
     "gears", "gears_drivetrain",        # REVIEWED 2026-11-26: staff-only analytic / saved-point reads, each route in REVIEWED_NOT_A_SOLVE
 })

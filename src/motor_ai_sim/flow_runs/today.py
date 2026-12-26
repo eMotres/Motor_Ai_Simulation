@@ -1,0 +1,49 @@
+"""What the application says today about one duty: losses by part with their source, temperatures, cooling.  Read from the stored results, nothing is calculated."""
+from __future__ import annotations
+
+import math
+from typing import Any, Dict, List, Mapping, Optional
+
+#: part -> keys of the stored duty, first hit counts; ``source`` is a word the page translates
+_LOSSES = (("copper", ("p_stranded_w",), "em"), ("sheet", ("p_core_w",), "em"), ("magnets", ("p_mag_w", "p_solid_w"), "em"), ("shaft", ("p_shaft_w",), "em"),
+           ("air_friction", ("p_windage_w",), "formula"), ("bearings", ("p_bearings_w",), "formula"))
+_PARTS = ("winding", "magnet", "housing", "bearing", "stator", "rotor", "shaft")
+
+
+def _num(v: Any) -> Optional[float]:
+    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) else None
+
+
+def of_row(row: Mapping[str, Any]) -> Dict[str, Any]:
+    """From one duty of ``development.motors.motor_view_for`` (the numbers the Motors page shows)."""
+    em, cmp_, th, op = (row.get(k) or {} for k in ("electromagnetic", "comparison", "thermal", "operating_point"))
+    losses: List[Dict[str, Any]] = []
+    for part, keys, source in _LOSSES:
+        w = next((x for x in (_num(em.get(k)) for k in keys) if x is not None), None)
+        if w is not None and not (part == "shaft" and w == 0):
+            losses.append({"part": part, "watts": w, "source": source})
+    mech = _num(em.get("loss_mech_w"))
+    if mech is not None and not any(x["part"] in ("air_friction", "bearings") for x in losses):
+        losses.append({"part": "mechanical", "watts": mech, "source": "formula"})
+    temps = {p: _num((cmp_.get("temperatures_c") or {}).get(p)) for p in _PARTS}
+    dt = th.get("duty_temps") or {}
+    temps["bearing"] = temps["bearing"] if temps["bearing"] is not None else _num(dt.get("bearing_c") or cmp_.get("bearing_temp_c"))
+    temps["housing"] = temps["housing"] if temps["housing"] is not None else _num(dt.get("housing_c"))
+    means = {"winding": _num(dt.get("winding_c")), "magnet": _num(dt.get("magnet_c"))}
+    return {"duty": row.get("duty"), "rpm": _num(em.get("rpm")) or _num(op.get("rpm")), "current_a": _num(em.get("i_phase_rms_a")) or _num(op.get("current_arms")), "torque_nm": _num(cmp_.get("torque_nm")),
+            "losses": losses, "loss_w": round(sum(x["watts"] for x in losses), 3) if losses else None,
+            "temperatures": [{"part": p, "max_c": temps[p], "mean_c": means.get(p)} for p in _PARTS if temps[p] is not None or means.get(p) is not None],
+            "air_speed_ms": _num(th.get("cooling_air_speed_mps")), "air_temp_c": _num(th.get("ambient_c")), "computed_at": (th.get("provenance") or {}).get("computed_at"),
+            "stale": row.get("build_stale")}
+
+
+def of_duty(die: str, config: str, path: Any, cfg: Dict[str, Any], duty: str, authorization: Optional[str]) -> Dict[str, Any]:
+    """``KeyError`` when the configuration has no such duty."""
+    from motor_ai_sim.development import motors
+    view = motors.motor_view_for(die, config, path, cfg, authorization)
+    for row in view.get("duties") or []:
+        if row.get("duty") == duty:
+            return of_row(row)
+    if duty in {str(d.get("name")) for d in cfg.get("duties") or [] if isinstance(d, dict)}:
+        return of_row({"duty": duty})
+    raise KeyError(duty)

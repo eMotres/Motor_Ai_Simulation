@@ -370,6 +370,9 @@ BODY_ROUTES = {          # (method, path) -> body builder(cfg)
     ("POST", "/api/family/history/restore"): lambda c: {"die": DIE, "config": c, "stamp": "20260101-000000"},
     ("POST", "/api/my_motors/duplicate"): lambda c: {"die": DIE, "config": c, "duty": DUTY},
     ("POST", "/api/simulation/cogging/run"): lambda c: {"die": DIE, "config": c},
+    # flow and heat: behind the gate of the motor's 2-D results (routes/flow._motor; tests/test_flow_page.py)
+    ("POST", "/api/thermal/flow/plan"): lambda c: {"die": DIE, "config": c, "duty": DUTY},
+    ("POST", "/api/thermal/flow/runs"): lambda c: {"die": DIE, "config": c, "duty": DUTY},
     ("POST", "/api/family/config"): lambda c: {"die": DIE, "name": c},     # CREATE: nothing hidden to leak, covered by its own test
 }
 SELF_GATED = {           # routes whose natural "missing" answer is not a 404: gated in-route and tested below

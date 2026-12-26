@@ -54,6 +54,7 @@ LABELS: Dict[str, str] = {
     "thermal.coupled": "Thermal run",
     "thermal.field": "Thermal field",
     "thermal.duty_cycle": "Time to the temperature limit",
+    "thermal.flow": "Flow and heat run",
     "cogging": "Cogging torque",
     "static3d.solve": "3-D end-effect run",
 }

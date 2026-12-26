@@ -575,6 +575,10 @@ _GATED_PREFIX: list[tuple[str, str, str]] = [
     ("GET",    "/api/propellers/mission", "solve:engineer"),
     ("POST",   "/api/propellers/mission", "solve:engineer"),
     ("DELETE", "/api/propellers/mission", "solve:engineer"),
+    # Flow and heat (CFD), staff only first (owner 2026-12-26).  Which motor's results: the route's own gate (routes/flow.py).
+    ("GET",    "/api/thermal/flow", "engineer"),
+    ("POST",   "/api/thermal/flow", "engineer"),
+    ("DELETE", "/api/thermal/flow", "admin"),
 ]
 
 # (HTTP method, path REGEX matched from the start) -> minimum tier, for the routes whose path carries a parameter and that
@@ -585,6 +589,8 @@ _GATED_PATTERN: list[tuple[str, "re.Pattern[str]", str]] = [
     # Strength of any part (Simulations > Mechanical > Any part): reading a STEP and the calculation are jobs of the queue; who may do
     # it in this project is decided by the route (structural/runs.py)
     ("POST", re.compile(r"^/api/structural/[^/]+/(?:geometry|runs)$"), "solve:user"),
+    # Flow and heat (CFD): starting a run is a solve; the rest is staff only (the prefix entries below), deleting a result is the owner's
+    ("POST", re.compile(r"^/api/thermal/flow/runs$"), "solve:engineer"),
     # The catalog passport: minutes of FEM (and a Stage A subprocess on a miss) inside the request - admin before and after
     ("POST", re.compile(r"^/api/catalog/[^/]+/passport$"), "solve:admin"),
 ]

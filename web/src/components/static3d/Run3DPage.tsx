@@ -124,8 +124,8 @@ const Run3DPage: React.FC = () => {
   }, [doc, state, name, q, title, shownId, t, i18n.language]);
 
   // ── words for what changed ──
-  const { say, list } = useChangeWords();
-  const changes = row?.changes ?? [], changeText = list(changes);
+  const { say, list: words } = useChangeWords();
+  const changes = row?.changes ?? [], changeText = words(changes);
   const [asked, setAsked] = useState<RunRow | null>(null);
   const remove = (): void => { const r = asked; setAsked(null); if (r) deleteRun(r.run_id).then(reload).catch((e: unknown) => setRunError(words(e))); };
 

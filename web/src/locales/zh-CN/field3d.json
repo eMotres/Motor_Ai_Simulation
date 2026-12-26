@@ -385,6 +385,7 @@
     "leads_and_star_not_in_field": "引出线和星点连接未计入磁场",
     "simplified_end_turns": "端部绕组为简化模型",
     "daxis_2d_elsewhere": "二维工况点的 d 轴与本模型求得的位置不一致；计算采用本模型自身的 d 轴",
-    "magnets_still_losing": "计算结束时磁钢仍在退磁：实际损失不低于所示数值"
+    "magnets_still_losing": "计算结束时磁钢仍在退磁：实际损失不低于所示数值",
+    "delta_current_missing": "三角形接法：闭合三角形内的环流及其铜耗和制动转矩尚未在 3-D 中计算"
   }
 }

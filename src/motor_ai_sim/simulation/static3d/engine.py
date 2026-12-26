@@ -340,6 +340,8 @@ def _turning(spec: Mapping[str, Any], out: Any, go_on: Callable[..., None], hold
             iron = np.fmax(iron, _on_cells(m, g["slabs"], g["tri"], steel[g["name"]]["density"]))
         if rho:
             more["copper_beyond_dc_in_end_turns_W"] = r["strips"]["loss"]
+        if str(given.get("star_delta") or "").lower().startswith("d"):
+            out.warning("delta_current_missing")
     eddy = r.get("magnets")
     if eddy:
         out.number("loss_magnet_W", eddy["loss"])

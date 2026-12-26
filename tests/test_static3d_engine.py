@@ -135,7 +135,7 @@ def runs(tmp_path_factory):
 
 #: public motors at work: folder, configuration, the point, sizes of the mesh
 AT_WORK = {"12 slots": ("CIANO14 30_10", "L10.yaml", {"current_A_rms": 28.0, "rpm": 15000.0, "connection": "2S", "coil_temp_c": 100.0}, {"h_solid_mm": 2.0, "h_winding_mm": 2.0, "n_angles": 24}),
-           "24 slots": ("100 mm \u00b7 24s-28p mid-torque", "L15.yaml", {"current_A_rms": 30.0, "rpm": 3800.0, "connection": "2P", "coil_temp_c": 100.0}, {"h_solid_mm": 6.0, "h_winding_mm": 5.0, "n_angles": 12})}
+           "24 slots": ("100 mm \u00b7 24s-28p mid-torque", "L15.yaml", {"current_A_rms": 30.0, "rpm": 3800.0, "connection": "2P", "star_delta": "delta", "coil_temp_c": 100.0}, {"h_solid_mm": 6.0, "h_winding_mm": 5.0, "n_angles": 12})}
 
 
 @pytest.fixture(scope="module", params=list(AT_WORK))
@@ -210,7 +210,7 @@ def test_values_between_the_solved_ones_follow_the_same_series():
 def test_a_period_gives_every_number_of_the_page_but_two(at_work):
     """Torque, voltage, inductances and losses of one run; the two that are not calculated yet are missing, not zero."""
     from motor_ai_sim.field3d import compare
-    _spec, run, told = at_work
+    spec, run, told = at_work
     n = {k: v["value"] for k, v in run.doc["numbers"].items()}
     assert {"torque_mean_Nm", "torque_ripple_pct", "emf_phase_rms_V", "flux_linkage_pm_Wb", "flux_linkage_Wb", "inductance_d_H", "inductance_q_H", "inductance_end_H", "k_flux", "loss_copper_dc_W",
             "loss_iron_stator_W", "loss_iron_rotor_W", "loss_magnet_W", "demag_margin_min_T", "magnet_lost_pct"} <= set(n) and not {"loss_copper_ac_W", "loss_shaft_W"} & set(n)
@@ -225,6 +225,7 @@ def test_a_period_gives_every_number_of_the_page_but_two(at_work):
     t = compare.tables(run.doc, {"missing": "no_run"})
     assert t["total"]["value"] is None and "not_complete" in t["total"]["notes"]
     assert any(p["stage"] == "solve" and "/" in p["text"] for p in told) and run.doc["solver"]["converged"] is True
+    assert ("delta_current_missing" in run.doc["warnings"]) == (spec["inputs"]["star_delta"] == "delta")                        # what a closed triangle has on top is named
     assert [p["fraction"] for p in told] == sorted(p["fraction"] for p in told)
 
 

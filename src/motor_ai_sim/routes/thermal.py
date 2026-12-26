@@ -1961,11 +1961,18 @@ def _physics_identity(fields) -> tuple:
     """The physics half of a run key / probe (see ``_PHYSICS_ID_FIELDS``).
 
     ``mat_ov`` is compared through ``_em_material_names`` — the EM parts only,
-    in one canonical spelling — not as the raw override string."""
+    in one canonical spelling — not as the raw override string.
+
+    ``coil_placement`` closes it on the slot counts whose coils came onto their
+    own teeth on 2026-12-26 (``geometry_2d.coils_tag``): a loss map from before
+    was solved with other teeth wound.  Appended only where it is set, so the
+    maps of every other machine keep the identity they are filed under."""
     out = []
     for k in _PHYSICS_ID_FIELDS:
         v = fields.get(k)
         out.append(_em_material_names(v) if k == "mat_ov" else _freeze(v))
+    if fields.get("coil_placement"):
+        out.append(("coil_placement", str(fields["coil_placement"])))
     return tuple(out)
 
 
@@ -2030,12 +2037,15 @@ def _snapshot_loss_entry(probe):
     best_fields = None
     best_key = None
     best_stamp = ""
-    n_same_machine = 0
+    n_same_machine = n_older = 0
     for key, entry in items:
         fields = _run_key_fields(key, entry)
         if not fields or str(fields.get("kind", "tfield")) != "tfield":
             continue
         if fields.get("cfg_fingerprint") == probe.get("cfg_fingerprint"):
+            if fields.get("coil_placement") != probe.get("coil_placement"):
+                n_older += 1
+                continue
             n_same_machine += 1
         if not (int(fields.get("eddy") or 0) and int(fields.get("rotor_eddy") or 0)):
             continue
@@ -2049,6 +2059,9 @@ def _snapshot_loss_entry(probe):
             return None, None, ("the Electromagnetic run(s) of this machine were "
                                 "solved at another operating point, coil temperature "
                                 "or frame count")
+        if n_older:
+            from motor_ai_sim.simulation.geometry_2d import OLDER_COILS_NOTE
+            return None, None, "the Electromagnetic run of this machine was " + OLDER_COILS_NOTE
         return None, None, ("no Electromagnetic run of this machine (geometry + "
                             "materials) is stored")
     fld = best.get("field") or {}
@@ -2362,6 +2375,7 @@ def _pass_point(probe) -> Dict[str, Any]:
 
 def _same_machine(a, b) -> bool:
     return (a.get("cfg_fingerprint") == b.get("cfg_fingerprint")
+            and a.get("coil_placement") == b.get("coil_placement")
             and _freeze(a.get("geo_ov")) == _freeze(b.get("geo_ov"))
             and _em_material_names(a.get("mat_ov"))
             == _em_material_names(b.get("mat_ov")))
@@ -2425,7 +2439,7 @@ def register_coupled_pass(*, phase: str, probe, em: Dict[str, Any],
     _COUPLED_PASSES[identity] = {
         "em": _slim_em(em), "phase": str(phase), "point": point,
         "machine": {k: probe.get(k) for k in ("cfg_fingerprint", "geo_ov",
-                                              "mat_ov")},
+                                              "mat_ov", "coil_placement")},
         "run_id": run_id,
         "computed_at": time.strftime("%Y-%m-%dT%H:%M:%S")}
     _COUPLED_PASSES.move_to_end(identity)
@@ -2868,7 +2882,12 @@ def _machine_diff(run_fields: Dict[str, Any], record: Optional[Dict[str, Any]],
     than the inputs, never looser."""
     from motor_ai_sim.geometry.motor_geometry import is_compared_geometry_input
     from motor_ai_sim.routes import simulation as _sim
+    from motor_ai_sim.simulation import geometry_2d as _g2d
     out: Dict[str, List[str]] = {}
+    # The run's OWN slot count says whether it needs the mark; a run without a record is judged as the loaded machine.
+    _slots = _g2d.slots_of((record or {}).get("geometry") or current.get("geometry"))
+    _older = (["the coils: this run was " + _g2d.OLDER_COILS_NOTE]
+              if _g2d.older_coils(_slots, run_fields.get("coil_placement")) else [])
     if not isinstance(record, dict) or not record.get("geometry"):
         fp_now = _sim._config_physics_fingerprint(with_request_materials=False)
         if str(run_fields.get("cfg_fingerprint")) != str(fp_now) \
@@ -2882,6 +2901,8 @@ def _machine_diff(run_fields: Dict[str, Any], record: Optional[Dict[str, Any]],
         if _em_material_names(run_fields.get("mat_ov")) \
                 != _em_material_names(_sim._get_request_materials_safe()):
             out["materials"] = ["the EM materials differ"]
+        if _older:
+            out["winding"] = _older
         return out
 
     rg, cg = dict(record.get("geometry") or {}), dict(current.get("geometry") or {})
@@ -2918,7 +2939,7 @@ def _machine_diff(run_fields: Dict[str, Any], record: Optional[Dict[str, Any]],
     rw, cw = dict(record.get("winding") or {}), dict(current.get("winding") or {})
     win_d = ["%s: run %s, now %s" % (k, rw.get(k, "—"), cw.get(k, "—"))
              for k in sorted(set(rw) | set(cw))
-             if _values_differ(rw.get(k), cw.get(k))]
+             if _values_differ(rw.get(k), cw.get(k))] + _older
     if win_d:
         out["winding"] = win_d
     return out

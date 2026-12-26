@@ -506,7 +506,7 @@ def _cogging_of_card(card: Optional[dict]) -> Optional[dict]:
         c = _fam._load_yaml(_fam._cfg_file(str(die), str(cfg)), "configuration")
         if _cg.block_of(c) is None:
             return None
-        sig = _fam._build_sigs(_fam._die_doc_for_sig(str(die)), c)
+        sig = _cg.block_build_sigs(_fam._die_doc_for_sig(str(die)), c)
         return _cg.view(_cg.block_of(c), current_sig=sig, cfg_doc=c, stored_by_duty=_dr.get(str(die), str(cfg)))
     except Exception:                                           # noqa: BLE001
         return None
@@ -1057,10 +1057,10 @@ def generate_motor_passport(motor_id: str, coarse: bool = False,
     # stack and connection instead of guessing.  Cached per machine, so a
     # regeneration costs one file read; a miss is three quick solves.
     try:
-        from motor_ai_sim.routes.simulation import (_bench_read, _bench_compute,
+        from motor_ai_sim.routes.simulation import (_bench_read, _bench_compute, _coil_placement_tag,
                                                     _geometry_fingerprint as _gfp)
         _bconn = machine.get("connection") or ""
-        _b = _bench_read(_gfp(machine["geometry"]), _bconn)
+        _b = _bench_read(_gfp(machine["geometry"]), _bconn, placement=_coil_placement_tag(machine["geometry"]))
         if _b is None:
             _b = _bench_compute(machine["geometry"], _bconn)
         result["passport"]["ldq0"] = {

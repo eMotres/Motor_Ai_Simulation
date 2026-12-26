@@ -2329,7 +2329,7 @@ def note_controller(out: Dict[str, Any], die: Optional[str] = None,
 
 #: Strings of an EM summary worth keeping beside its numbers.
 _EM_RUN_TEXT_KEYS = ("mode", "mode_requested", "connection", "drive",
-                     "computed_at", "status")
+                     "computed_at", "status", "coil_placement")
 
 
 def compact_em_run(sbres: Dict[str, Any]) -> Dict[str, Any]:

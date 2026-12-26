@@ -7,7 +7,7 @@
  *
  * The host owns everything with a meaning: names, units, which quantity, the sections, the texts.  It fetches; the module does not.
  */
-import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import React, { forwardRef, useCallback, useEffect, useLayoutEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { Box, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import { BoxGeometry, Group, Mesh, MeshBasicMaterial, Object3D, Quaternion, Vector3 } from 'three';
@@ -23,7 +23,7 @@ import { bandColor, N_BANDS } from './fieldColour';
 import { linScale, logScale, fmtAuto, fmtSI, type FieldScale } from './fieldScale';
 import { FieldVolumeScene, type BodyLook } from './fieldVolumeScene';
 import { sectionPlan, type SectionDef } from './fieldSections';
-import type { MeshInfo, PictureAnswer, PictureRequest } from './fieldVolumeJob';
+import { airReach, type MeshInfo, type PictureAnswer, type PictureRequest } from './fieldVolumeJob';
 import type { FlatMap } from './fieldVolumeShapes';
 import type { Quantity, Range } from './fieldVolume';
 
@@ -73,14 +73,13 @@ export interface FieldVolumeViewerProps {
   onError?: (e: string | null) => void;
   toolbarExtras?: React.ReactNode;
 }
-export const sceneNameOf = (part: number): string => `part:${part}`;
 const partOf = (name: string): number => Number(name.slice(5));
 
 const FieldVolumeViewer = forwardRef<FieldVolumeHandle, FieldVolumeViewerProps>((p, ref) => {
   const { t } = useTranslation('model3d');
   const host = useRef<HTMLDivElement>(null);
   const engine = useRef<{ v: ModelViewer; s: FieldVolumeScene; move: TransformControls; turn: TransformControls; grip: Object3D } | null>(null);
-  const cb = useRef(p); cb.current = p;
+  const cb = useRef(p); useLayoutEffect(() => { cb.current = p; });
   const link = useRef<{ w: Worker; next: number; wait: Map<number, (m: { ok: boolean; error?: string; info?: MeshInfo; answer?: PictureAnswer }) => void> } | null>(null);
   const [info, setInfo] = useState<MeshInfo | null>(null);
   const [ready, setReady] = useState(0);                      // fields handed to the thread; a picture is asked for again
@@ -90,9 +89,10 @@ const FieldVolumeViewer = forwardRef<FieldVolumeHandle, FieldVolumeViewerProps>(
   const [projection, setProjection] = useState<'perspective' | 'orthographic'>('orthographic');
   const [edges, setEdges] = useState(true);
   const [hiddenKeys, setHiddenKeys] = useState<ReadonlySet<string>>(new Set());
-  const [hover, setHover] = useState<{ x: number; y: number; hit: FieldVolumePick } | null>(null);
+  const [hover, setHover] = useState<{ x: number; y: number; width: number; hit: FieldVolumePick } | null>(null);
   const maps = useRef<Record<string, FlatMap>>({});
   const framed = useRef('');
+  const want = useRef<PictureRequest | null>(null), busy = useRef(false);
   const fail = useCallback((e: string | null) => cb.current.onError?.(e), []);
 
   const ask = useCallback((m: Record<string, unknown>, transfer: Transferable[] = []) => new Promise<{ ok: boolean; error?: string; info?: MeshInfo; answer?: PictureAnswer }>((done) => {
@@ -122,6 +122,7 @@ const FieldVolumeViewer = forwardRef<FieldVolumeHandle, FieldVolumeViewerProps>(
       });
       v.scene.add(c.getHelper()); c.enabled = false; c.getHelper().visible = false; return c;
     };
+    busy.current = false;
     engine.current = { v, s, move: make('translate'), turn: make('rotate'), grip };
     return () => { const g = engine.current; engine.current = null; g?.move.dispose(); g?.turn.dispose(); g?.s.dispose(); v.onContextLost = () => {}; v.onCameraDirection = () => {}; v.onCameraUp = () => {}; v.dispose(); w.terminate(); link.current = null; };
   }, [fail]);
@@ -135,7 +136,7 @@ const FieldVolumeViewer = forwardRef<FieldVolumeHandle, FieldVolumeViewerProps>(
     ask({ op: 'mesh', mesh: p.mesh, coil: p.coil ?? null }).then((a) => {
       if (!live) return; if (!a.ok || !a.info) { fail(a.error ?? 'mesh'); return; }
       fail(null); setInfo(a.info); cb.current.onInfo?.(a.info);
-      const g = engine.current; if (!g) return; const { r, z0, z1 } = a.info.extent;
+      const g = engine.current; if (!g) return; const { r, z0, z1 } = a.info.extent; g.s.setAir(a.info.airId, airReach(a.info.extent));
       // an invisible box tells the engine what to frame; the pieces come later and change all the time
       const box = new Mesh(new BoxGeometry(2 * r, 2 * r, Math.max(0.1, z1 - z0)), new MeshBasicMaterial({ colorWrite: false, depthWrite: false })); box.position.z = (z0 + z1) / 2; box.userData.ownEdges = true; box.name = 'frame';
       const root = new Group(); root.name = 'Frame'; root.add(box); const pose = framed.current === cb.current.sourceKey ? g.v.getPose() : null;
@@ -159,12 +160,10 @@ const FieldVolumeViewer = forwardRef<FieldVolumeHandle, FieldVolumeViewerProps>(
   const hidden = useMemo(() => [...hiddenSceneNames(p.tree, hiddenKeys)].map(partOf).filter(Number.isFinite).sort((a, b) => a - b), [p.tree, hiddenKeys]);
 
   // ── pictures: one at a time, only the newest wish waits ─────────────────────
-  const want = useRef<PictureRequest | null>(null), busy = useRef(false);
   const pump = useCallback(() => {
-    if (busy.current || !want.current) return;
-    const request = want.current; want.current = null; busy.current = true;
-    void ask({ op: 'picture', request }).then((a) => {
-      busy.current = false; const g = engine.current;
+    if (busy.current) return; busy.current = true;
+    const one = async (request: PictureRequest): Promise<void> => {
+      const a = await ask({ op: 'picture', request }), g = engine.current;
       if (a.ok && a.answer && g) {
         const plan = sectionPlan(request.sections);
         g.s.update(a.answer.pieces, a.answer.slots); g.s.setClip(plan.groups); setRange(a.answer.range);
@@ -173,8 +172,8 @@ const FieldVolumeViewer = forwardRef<FieldVolumeHandle, FieldVolumeViewerProps>(
         if (changed) { maps.current = m; cb.current.onMaps?.(m); }
         cb.current.onTiming?.(a.answer.ms); g.v.invalidate();
       } else if (!a.ok) fail(a.error ?? 'picture');
-      pump();
-    });
+    };
+    void (async () => { while (want.current) { const next = want.current; want.current = null; await one(next); } busy.current = false; })();
   }, [ask, fail]);
   const sectionKey = JSON.stringify(p.sections), hiddenKey = hidden.join(',');
   useEffect(() => {
@@ -210,7 +209,7 @@ const FieldVolumeViewer = forwardRef<FieldVolumeHandle, FieldVolumeViewerProps>(
   const look = useCallback((x: number, y: number) => {
     const g = engine.current, el = host.current; if (!g || !el) return;
     const hit = g.s.pick(g.v.renderer, g.v.scene, g.v.camera, x, y, el.clientWidth, el.clientHeight); g.v.invalidate();
-    setHover(hit ? { x, y, hit } : null);
+    setHover(hit ? { x, y, width: el.clientWidth, hit } : null);
   }, []);
   const onMove = useCallback((e: React.PointerEvent) => {
     if (e.buttons || e.pointerType === 'touch') { setHover(null); return; }
@@ -259,7 +258,7 @@ const FieldVolumeViewer = forwardRef<FieldVolumeHandle, FieldVolumeViewerProps>(
           <Box sx={{ position: 'relative', width: 44, ml: 0.75 }}>{Array.from({ length: N_BANDS + 1 }, (_, i) => <Box key={i} sx={{ position: 'absolute', top: 17 * i - 7, lineHeight: '14px', whiteSpace: 'nowrap' }}>{scale.fmt(scale.edge(N_BANDS - i))}</Box>)}</Box>
         </Box>
       </Box>}
-      {hover && polar && <Box data-testid="field-volume-readout" sx={{ position: 'absolute', left: Math.min(hover.x + 14, Math.max(0, (host.current?.clientWidth ?? 0) - 190)), top: Math.max(4, hover.y - 78), zIndex: 7, pointerEvents: 'none', bgcolor: 'rgba(17,24,39,.93)', color: '#fff', borderRadius: 1, px: 1, py: 0.5, fontSize: 12, lineHeight: 1.4, whiteSpace: 'nowrap' }}>
+      {hover && polar && <Box data-testid="field-volume-readout" sx={{ position: 'absolute', left: Math.min(hover.x + 14, Math.max(0, hover.width - 190)), top: Math.max(4, hover.y - 78), zIndex: 7, pointerEvents: 'none', bgcolor: 'rgba(17,24,39,.93)', color: '#fff', borderRadius: 1, px: 1, py: 0.5, fontSize: 12, lineHeight: 1.4, whiteSpace: 'nowrap' }}>
         <Typography sx={{ fontSize: 12.5, fontWeight: 700 }}>{hover.hit.value === null ? p.noValueText : `${fmtAuto(hover.hit.value)} ${p.unit}`}</Typography>
         {p.partName(hover.hit.part) && <Box>{p.partName(hover.hit.part)}</Box>}
         <Box>x {hover.hit.p[0].toFixed(2)} · y {hover.hit.p[1].toFixed(2)} · z {hover.hit.p[2].toFixed(2)} mm</Box>

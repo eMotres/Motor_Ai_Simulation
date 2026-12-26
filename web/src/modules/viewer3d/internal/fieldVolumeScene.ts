@@ -3,7 +3,7 @@
 // Colours are the field maps' (jet, 11 bands, an iso-line on every band edge: fieldColour.ts), computed per pixel from the value itself, so a change of the scale
 // needs no new triangles.  What a section cuts away is decided per pixel too (fieldSections.ts), with the same test for every kind of piece.
 import {
-  BufferGeometry, Color, DoubleSide, Float32BufferAttribute, FloatType, Group, LineSegments, Mesh, NearestFilter, NoBlending, NormalBlending, RGBAFormat, ShaderMaterial, Vector2, Vector4, WebGLRenderTarget,
+  BufferGeometry, Color, DoubleSide, Float32BufferAttribute, FloatType, Group, LineSegments, Mesh, NearestFilter, NoBlending, NormalBlending, RGBAFormat, ShaderMaterial, Vector2, Vector3, Vector4, WebGLRenderTarget,
   type OrthographicCamera, type PerspectiveCamera, type Scene, type WebGLRenderer,
 } from 'three';
 import { MAX_CONDITIONS, clipUniforms, type ClipGroup } from './fieldSections.ts';
@@ -45,19 +45,21 @@ const CLIP = `
   }`;
 const FRAG = `
   uniform float uMin; uniform float uMax; uniform float uLog; uniform float uBands; uniform float uIso; uniform float uOpacity; uniform float uShade; uniform float uPick;
-  uniform vec3 uColours[${MAX_PARTS}]; uniform vec3 uPlain;
+  uniform vec3 uColours[${MAX_PARTS}]; uniform vec3 uPlain; uniform vec3 uAir;
   varying float vVal; varying float vReg; varying vec3 vE;
   ${CLIP}
   vec3 jet(float x) { return vec3(clamp(1.5 - abs(4.0 * x - 3.0), 0.0, 1.0), clamp(1.5 - abs(4.0 * x - 2.0), 0.0, 1.0), clamp(1.5 - abs(4.0 * x - 1.0), 0.0, 1.0)); }
   void main() {
     if (gone()) discard;
     int part = int(vReg + 0.5);
+    if (abs(vReg - uAir.x) < 0.5 && (length(vP.xy) > uAir.y || abs(vP.z) > uAir.z)) discard;     // the air ends on a clean edge, not on whole triangles
     if (uPick > 1.5) { gl_FragColor = vec4(vReg + 1.0, vVal, 0.0, 1.0); return; }
     if (uPick > 0.5) { gl_FragColor = vec4(vP, 1.0); return; }
     vec3 n = normalize(cross(dFdx(vE), dFdy(vE)));
     float light = abs(n.z) * 0.75 + abs(n.y) * 0.18 + abs(n.x) * 0.30;
     if (vVal < -1e25) {
-      vec3 c = vReg < -0.5 ? uPlain : uColours[clamp(part, 0, ${MAX_PARTS - 1})];
+      // pale, so that copper or a blue magnet without a value is never read as a colour of the scale
+      vec3 c = vReg < -0.5 ? uPlain : mix(uColours[clamp(part, 0, ${MAX_PARTS - 1})], vec3(0.80), 0.62);
       gl_FragColor = vec4(c * mix(1.0, 0.45 + 0.75 * min(light, 1.0), min(1.0, uShade * 3.0)), uOpacity); return;
     }
     float t = uLog > 0.5 ? (vVal <= 0.0 ? 0.0 : (log(vVal) - log(uMin)) / max(log(uMax) - log(uMin), 1e-9)) : (vVal - uMin) / max(uMax - uMin, 1e-30);
@@ -88,7 +90,7 @@ export class FieldVolumeScene {
     this.root.name = 'FieldVolume';
     this.shared = {
       uCount: { value: 0 }, uPlane: { value: vec4s(plane) }, uKind: { value: vec2s(kind) }, uMin: { value: 0 }, uMax: { value: 1 }, uLog: { value: 0 }, uBands: { value: 11 }, uIso: { value: 0.45 }, uPick: { value: 0 },
-      uColours: { value: Array.from({ length: MAX_PARTS }, () => new Color('#64748b')) }, uPlain: { value: new Color('#94a3b8') },
+      uColours: { value: Array.from({ length: MAX_PARTS }, () => new Color('#64748b')) }, uPlain: { value: new Color(0.03, 0.05, 0.10) }, uAir: { value: new Vector3(-9, 0, 0) },
     };
   }
 
@@ -116,7 +118,7 @@ export class FieldVolumeScene {
         const body = k === 'body' || k === 'coil', thin = k === 'arrows' || k === 'lines', section = !body && !thin;
         o = new Mesh(g, this.body(p.group, p.own, { opacity: body && this.look === 'clear' ? 0.18 : 1, shade: section ? 0 : thin ? 0.5 : 0.4, front: k.startsWith('coilface') ? 1 : 0 }));
         o.renderOrder = body && this.look === 'clear' ? 4 : 1;
-        if (!(body && this.look === 'clear')) o.layers.enable(PICK);
+        if (!thin && !(body && this.look === 'clear')) o.layers.enable(PICK);   // the pointer reads the face behind an arrow
       }
       o.name = k; o.frustumCulled = false; this.root.add(o); this.pieces.set(k, o);
     }
@@ -135,6 +137,8 @@ export class FieldVolumeScene {
   setScale(s: ColourScale): void {
     this.shared.uMin.value = s.log ? Math.max(s.min, 1e-30) : s.min; this.shared.uMax.value = s.max; this.shared.uLog.value = s.log ? 1 : 0; this.shared.uBands.value = s.bands;
   }
+  /** The part that is air and how far it is drawn, mm. */
+  setAir(id: number, reach: { r: number; z: number }): void { (this.shared.uAir.value as Vector3).set(id, reach.r, reach.z); }
   setColours(c: Readonly<Record<number, string>>): void {
     const a = this.shared.uColours.value as Color[]; for (const [id, hex] of Object.entries(c)) if (Number(id) >= 0 && Number(id) < MAX_PARTS) a[Number(id)] = displayColour(hex);
   }

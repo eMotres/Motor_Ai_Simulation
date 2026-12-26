@@ -49,6 +49,12 @@ test('the plane between the two halves is cut once', () => {
   near(area(vol.cutPlane([0, 1, 0], 0, null, { use: solid, smooth: true })), 2 * 2 * HALF * 8, 0.2, 'the plane between the sectors');
 });
 
+test('last digits of the corners on the border of the solved sector do not make holes in a cut along it', () => {
+  const N = ringMesh(); for (let v = 0; v < N.V; v++) if (Math.abs(N.p2[N.V + v]) < 1e-9) N.p2[N.V + v] = [3e-6, -3e-6, 0, 1e-6][v % 4];
+  const noisy = volumeFrom(N.buffer()), full = (only) => area(noisy.cutPlane([0, 1, 0], 0, null, { use: all, smooth: true, air: true }), only);
+  near(full(solid), 2 * 2 * HALF * 8, 0.2, 'solid'); near(full((r) => r === 0), 2 * (2 * HALF * 4 + 2 * 4 * 12), 0.3, 'air');
+});
+
 test('a tilted plane lies in its plane', () => {
   const n = normalFrom(35, 20), s = vol.cutPlane(n, 1.5, null, { use: solid, smooth: true });
   assert.ok(s.tet.length > 100);

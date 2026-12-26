@@ -258,7 +258,7 @@ export class FieldVolume {
   }
 
   /** Smallest and largest value over the chosen parts with their places, and the 1 % / 99 % values the automatic scale uses. */
-  range(q: Quantity, smooth: boolean, use: (reg: number) => boolean, whole: boolean): Range {
+  range(q: Quantity, smooth: boolean, shown: (reg: number) => boolean, whole: boolean): Range {
     const R: Range = { min: Infinity, max: -Infinity, lo: 0, hi: 1, minAt: [0, 0, 0], maxAt: [0, 0, 0], minReg: 0, maxReg: 0, count: 0 };
     const signed = this.fields.get(q.field)!.comps === 3 && q.part !== 'mag' && q.part !== 'value';
     const cs = !whole || !signed ? [0] : this.copies.map((_, i) => i);
@@ -268,7 +268,7 @@ export class FieldVolume {
       else for (let j = 0; j < 4; j++) { const v = 3 * this.tet[4 * i + j]; x += this.pos[v] / 4; y += this.pos[v + 1] / 4; z += this.pos[v + 2] / 4; }
       return this.toWorld(ci, x, y, z);
     };
-    const keep = new Uint8Array(65536); for (const r of this.regions) keep[r.id] = use(r.id) ? 1 : 0;
+    const keep = new Uint8Array(65536); for (const r of this.regions) keep[r.id] = shown(r.id) ? 1 : 0;
     const vol = this.volumes();
     for (const ci of cs) {
       const s = this.scalar(q, ci, smooth);
@@ -343,11 +343,14 @@ export class FieldVolume {
     const list = o.copies ?? this.copies.map((_, i) => i);
     const lim = o.airWithin ?? null;
     const vx = new Float64Array(12), vv = new Float64Array(4);
+    // a corner on the surface itself is exactly ON it: the plane of a cut sector often is the border of the solved sector, and there the last digits of the corners
+    // would otherwise decide cell by cell whether its face is drawn
+    const on = 1e-5 * this.extent().r;
     for (const ci of list) {
       const c = this.copies[ci], { level, skip } = make(c);
       const s = q && this.fields.has(q.field) ? this.scalar(q, ci, o.smooth) : null;
       const co = Math.cos(c.rot), si = Math.sin(c.rot), mz = c.mirror ? -1 : 1;
-      const at = (id: number): number => { if (seen[id] !== ci) { seen[id] = ci; L[id] = level(pos[3 * id], pos[3 * id + 1], pos[3 * id + 2]); } return L[id]; };
+      const at = (id: number): number => { if (seen[id] !== ci) { seen[id] = ci; const l = level(pos[3 * id], pos[3 * id + 1], pos[3 * id + 2]); L[id] = Math.abs(l) < on ? 0 : l; } return L[id]; };
       const B = boxes.length / 6, last = o.air ? B : Math.ceil(this.nSolid / BLOCK);
       for (let b = 0; b < last; b++) {
         if (skip(boxes, 6 * b)) continue;
@@ -358,9 +361,9 @@ export class FieldVolume {
           const m = (d0 > 0 ? 1 : 0) | (d1 > 0 ? 2 : 0) | (d2 > 0 ? 4 : 0) | (d3 > 0 ? 8 : 0);
           if (m === 0 || m === 15) continue;
           if (lim && reg[i] === this.airId) {
-            const x = (pos[3 * a0] + pos[3 * a1] + pos[3 * a2] + pos[3 * a3]) / 4, y = (pos[3 * a0 + 1] + pos[3 * a1 + 1] + pos[3 * a2 + 1] + pos[3 * a3 + 1]) / 4;
-            const z = (pos[3 * a0 + 2] + pos[3 * a1 + 2] + pos[3 * a2 + 2] + pos[3 * a3 + 2]) / 4;
-            if (x * x + y * y > lim.r * lim.r || Math.abs(z) > lim.z) continue;
+            // whole cells that reach inside; the drawing cuts them on the limit itself
+            let r2 = Infinity, z = Infinity; for (let k = 0; k < 4; k++) { const v = 3 * tet[4 * i + k]; r2 = Math.min(r2, pos[v] * pos[v] + pos[v + 1] * pos[v + 1]); z = Math.min(z, Math.abs(pos[v + 2])); }
+            if (r2 > lim.r * lim.r || z > lim.z) continue;
           }
           const E = CASES[m], k = E.length / 2;
           for (let j = 0; j < k; j++) {

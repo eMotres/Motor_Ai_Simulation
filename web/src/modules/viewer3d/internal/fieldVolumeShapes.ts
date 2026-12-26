@@ -26,7 +26,7 @@ export function arrowsOn(vol: FieldVolume, soups: Array<{ soup: Soup; face: Sect
   let w = 0, q = 0, shown = 0; const f = [0, 0, 0];
   for (const e of list) {
     vol.vectorOf(field, e.tet, e.ci, f); const m = Math.hypot(f[0], f[1], f[2]); if (!(m > 1e-3 * o.top)) continue;
-    const d: Vec = [f[0] / m, f[1] / m, f[2] / m], len = s * (0.35 + 0.6 * Math.min(1, m / o.top)), r = 0.055 * s, R = 0.15 * s, head = Math.min(0.4 * len, 0.45 * s);
+    const d: Vec = [f[0] / m, f[1] / m, f[2] / m], len = s * (0.35 + 0.75 * Math.min(1, m / o.top)), r = 0.045 * s, R = 0.15 * s, head = Math.min(0.45 * len, 0.42 * s);
     const h: Vec = Math.abs(d[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0];
     let a: Vec = [d[1] * h[2] - d[2] * h[1], d[2] * h[0] - d[0] * h[2], d[0] * h[1] - d[1] * h[0]]; const l = Math.hypot(...a); a = [a[0] / l, a[1] / l, a[2] / l];
     const b: Vec = [d[1] * a[2] - d[2] * a[1], d[2] * a[0] - d[0] * a[2], d[0] * a[1] - d[1] * a[0]];
@@ -71,7 +71,7 @@ export function tubes(lines: { pos: Float32Array; val: Float32Array; start: Uint
 }
 
 /** A section laid flat.  Cylinder: u = angle in degrees 0..360, v = z.  Plane: u, v along the two axes given.  Solid parts are painted over the air. */
-export function flatMap(soup: Soup, surface: { r: number } | { axes: [Vec, Vec] }, o: { width: number; maxHeight?: number; airId: number; box?: [number, number, number, number] }): FlatMap {
+export function flatMap(soup: Soup, surface: { r: number } | { axes: [Vec, Vec] }, o: { width: number; maxHeight?: number; airId: number; box?: [number, number, number, number]; vMax?: number }): FlatMap {
   const n = soup.tet.length, uv = new Float32Array(6 * n), p = soup.pos; let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity;
   for (let i = 0; i < n; i++) {
     const q = 9 * i;
@@ -86,6 +86,7 @@ export function flatMap(soup: Soup, surface: { r: number } | { axes: [Vec, Vec] 
   }
   if ('r' in surface) { u0 = 0; u1 = 360; }
   if (o.box) [u0, u1, v0, v1] = o.box;
+  if (o.vMax) { v0 = Math.max(v0, -o.vMax); v1 = Math.min(v1, o.vMax); }
   if (!(u1 > u0) || !(v1 > v0)) return { w: 0, h: 0, u0: 0, v0: 0, du: 1, dv: 1, data: new Float32Array(0), reg: new Uint16Array(0) };
   const W = o.width, true1 = 'r' in surface ? (2 * Math.PI * surface.r) / 360 : 1, H = Math.max(24, Math.min(o.maxHeight ?? 2000, Math.round((W * (v1 - v0)) / ((u1 - u0) * true1))));
   const du = (u1 - u0) / W, dv = (v1 - v0) / H, data = new Float32Array(W * H).fill(NaN), reg = new Uint16Array(W * H).fill(65535);

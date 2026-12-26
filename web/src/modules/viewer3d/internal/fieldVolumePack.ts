@@ -35,3 +35,6 @@ export function pack(head: Record<string, unknown>, arrays: Record<string, { dat
   for (const [k, a] of Object.entries(arrays)) new Uint8Array(out).set(new Uint8Array(a.data.buffer, a.data.byteOffset, a.data.byteLength), base + table[k].offset);
   return out;
 }
+
+/** The name of a part in the scene and in the part tree. */
+export const sceneNameOf = (part: number): string => `part:${part}`;

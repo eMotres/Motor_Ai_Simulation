@@ -39,7 +39,7 @@ export interface PictureAnswer {
   /** what each kind of piece took, ms */
   ms: Record<string, number>;
 }
-export interface MeshInfo { regions: FieldVolume['regions']; extent: ReturnType<FieldVolume['extent']>; cells: number; tets: number; copies: number; ms: number; coil: boolean }
+export interface MeshInfo { regions: FieldVolume['regions']; airId: number; extent: ReturnType<FieldVolume['extent']>; cells: number; tets: number; copies: number; ms: number; coil: boolean }
 
 /** `NaN` cannot travel through a vertex shader: "no value here" is a number no field has. */
 export const NO_VALUE = -1e30;
@@ -47,6 +47,9 @@ const clean = (a: Float32Array): Float32Array => { for (let i = 0; i < a.length;
 const now = (): number => performance.now();
 /** Fields that live on the strips of the winding, not on the mesh. */
 export const onCoil = (field: string): boolean => field === 'coil_J' || field === 'coil_p';
+
+/** How far beyond the machine the air of a section is drawn. */
+export const airReach = (e: { r: number; z0: number; z1: number }): { r: number; z: number } => ({ r: e.r * 1.12, z: Math.max(Math.abs(e.z0), Math.abs(e.z1)) + 0.35 * e.r });
 
 export class PictureMaker {
   mesh: FieldVolume | null = null;
@@ -62,7 +65,7 @@ export class PictureMaker {
     this.mesh = volumeFrom(mesh); this.coil = coil ? volumeFrom(coil) : null; this.forget();
     const e = this.mesh.extent();
     if (this.coil) { const c = this.coil.extent(); e.r = Math.max(e.r, c.r); e.z0 = Math.min(e.z0, c.z0); e.z1 = Math.max(e.z1, c.z1); }
-    return { regions: [...this.mesh.regions, ...(this.coil?.regions ?? [])], extent: e, cells: this.mesh.nCells, tets: this.mesh.nTet, copies: this.mesh.copies.length, ms: now() - t, coil: !!this.coil };
+    return { regions: [...this.mesh.regions, ...(this.coil?.regions ?? [])], airId: this.mesh.airId, extent: e, cells: this.mesh.nCells, tets: this.mesh.nTet, copies: this.mesh.copies.length, ms: now() - t, coil: !!this.coil };
   }
   forget(): void { this.keys.clear(); this.mapKeys.clear(); this.rangeKey = ''; this.stamp++; }
 
@@ -103,14 +106,16 @@ export class PictureMaker {
 
     // the sections: one soup per face, used for the picture, the arrows and the flat maps
     const { groups, faces } = sectionPlan(r.sections), e = mesh.extent(), soups = new Map<string, Soup>();
-    const withAir = r.air && !!mq, limit = { r: e.r * 1.12, z: Math.max(Math.abs(e.z0), Math.abs(e.z1)) + 0.35 * e.r };
+    const withAir = r.air && !!mq, limit = airReach(e);
     const cut = (f: SectionFace, vol: FieldVolume, qq: Quantity | null, cs: number[], air: boolean): Soup => {
       const slot = `${vol === mesh ? 'm' : 'c'}${f.id}:${f.index}`; const got = soups.get(slot); if (got) return got;
       const o = { use: (id: number) => (vol === mesh && id === mesh.airId ? air : use(id)), smooth: r.smooth, air, airWithin: limit, copies: cs };
       const s = 'n' in f.surface ? vol.cutPlane(f.surface.n, f.surface.d, qq, o) : vol.cutCylinder(f.surface.r, qq, o);
       soups.set(slot, s); return s;
     };
-    if (r.faces) for (const f of faces) {
+    // an unrolled cylinder is a picture of its own; in the machine it would hide what lies inside
+    const flat = new Set(r.sections.filter((s) => s.kind === 'cylinder' && s.flat && !s.cut).map((s) => s.id)), inScene = faces.filter((f) => !flat.has(f.id));
+    if (r.faces) for (const f of inScene) {
       const k = JSON.stringify([base, f, withAir]), slot = `${f.id}:${f.index}`;
       put(`face:${slot}`, k, () => soup(cut(f, mesh, mq, copies, withAir), f.group, f.own), 'sections');
       // copper over the air of the same section would hide the field in the slot: there only its outline is drawn
@@ -122,12 +127,14 @@ export class PictureMaker {
 
     const vector = ['B', 'H', 'J'].includes(r.quantity.field) && this.has(r.quantity.field) ? r.quantity.field : this.has('B') ? 'B' : null;
     if (r.arrows && vector) {
-      const key = JSON.stringify([base, faces, groups, withAir, r.arrowStep]);
+      const key = JSON.stringify([base, inScene, groups, withAir, r.arrowStep, r.bodies || r.faces]);
       put('arrows', key, () => {
-        const src = faces.length ? faces.map((f) => ({ soup: cut(f, mesh, mq, copies, withAir), face: f as SectionFace | null }))
+        const src = inScene.length ? inScene.map((f) => ({ soup: cut(f, mesh, mq, copies, withAir), face: f as SectionFace | null }))
           : [{ soup: mesh.surfaceSoup(null, { use, smooth: true, copies, closed: !r.whole }), face: null }];
         const top = mesh.range({ field: vector, part: 'mag' }, false, (id) => id !== mesh.airId, false).hi || 1;
         const a = arrowsOn(mesh, src, vector, { step: r.arrowStep, top, groups });
+        // over a coloured face an arrow in the same colour cannot be seen: there it is drawn in ink, its length says the size
+        if (r.bodies || (r.faces && inScene.length)) { a.val.fill(NO_VALUE); a.reg.fill(-1); }
         return { kind: 'soup', pos: a.pos, val: a.val, reg: a.reg, group: -2, own: -1 };
       }, 'arrows');
     }
@@ -145,7 +152,7 @@ export class PictureMaker {
       out.mapSlots.push(s.id); const k = JSON.stringify([base, f.surface, r.hidden]); if (this.mapKeys.get(s.id) === k) continue;
       this.mapKeys.set(s.id, k); const t = now();
       const full = mesh.cutCylinder(f.surface.r, mq, { use: (id) => id === mesh.airId || use(id), smooth: r.smooth, air: true, airWithin: limit, copies });
-      out.maps[s.id] = flatMap(full, { r: f.surface.r }, { width: 1440, maxHeight: 360, airId: mesh.airId }); out.ms.maps = (out.ms.maps ?? 0) + now() - t;
+      out.maps[s.id] = flatMap(full, { r: f.surface.r }, { width: 1440, maxHeight: 360, airId: mesh.airId, vMax: limit.z }); out.ms.maps = (out.ms.maps ?? 0) + now() - t;
     }
 
     if (q) {

@@ -4,7 +4,7 @@
 // users/{uid}/workspace/active. Loaded on sign-in (so the user resumes THEIR
 // design instead of whatever is in the shared global backend config) and
 // debounce-saved on every geometry edit. Anonymous users are not persisted
-// (local-only). Reuses the same users/{uid}/** ownership rules as MyDesigns.
+// (local-only). Reuses the same users/{uid}/** ownership rules as the rest of the user's data.
 // See docs/MULTI_USER_PLAN.md.
 import { doc, getDoc, setDoc, serverTimestamp } from 'firebase/firestore';
 import { db } from './firebase';

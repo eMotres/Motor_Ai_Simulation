@@ -177,7 +177,7 @@ const ProjectSchemas: FC<{ projectId: string; projectTitle: string; language: st
       <ProjectDiagramView key={`${id}:${old ?? ''}:${fresh}`} name={`${projectTitle}: ${title(row!)}`} canEdit={canDraw && old === null} load={load} reloadKey={readAgain} save={save} onState={setState}
         self={projectId} parts={id === MAIN ? undefined : parts} stamp={stamp} t={t}
         left={<Box sx={{ display: 'flex', alignItems: 'center', gap: 1, minWidth: 0 }}>
-          {list.schemas.length > 1 ? <Select size="small" value={id} disabled={state.editing} onChange={(e) => open(e.target.value)} inputProps={{ 'aria-label': t('tabs.schemas') }} data-testid="schemas-choose" sx={{ maxWidth: 260, fontWeight: 700, fontSize: 14, '& .MuiSelect-select': { py: 0.5 } }}>
+          {list.schemas.length > 1 ? <Select size="small" value={id} disabled={state.editing} onChange={(e) => open(e.target.value)} inputProps={{ 'aria-label': t('tabs.schemas') }} data-testid="schemas-choose" sx={{ maxWidth: 260, fontWeight: 700 }}>
             {list.schemas.map((s) => <MenuItem key={s.id} value={s.id}>{title(s)}</MenuItem>)}</Select>
             : <Box component="span" sx={{ fontWeight: 700, fontSize: 15 }}>{title(row!)}</Box>}
           {present?.internal && <Tooltip title={t('schemas.internalTip')}><Chip size="small" variant="outlined" data-testid="schemas-internal" label={t('schemas.internal')} /></Tooltip>}

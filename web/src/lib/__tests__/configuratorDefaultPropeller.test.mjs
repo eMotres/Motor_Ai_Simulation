@@ -116,8 +116,7 @@ t('the panel: default on load and on reset, "modified" includes the propeller, s
   assert.match(panel, /effectivePropeller\(coolChoice, allowedProps, propDefaultFor\(baseConfig\)\)/);   // load: the base configuration's default
   assert.match(panel, /defaultPropellerFor\(currentContext\?\.cooling, config, allowedProps\)/); // context must belong to this catalog card
   assert.match(panel, /coolChoiceKey\(identity, m\?\.id \?\? refId, buildPreset\?\.config\)/); // reader and writer use the same prefixed ref ID
-  assert.match(panel, /if \(cooled\) updateCool\(\{ propId: null \}\);/);                                  // applyPreset AND reset
-  assert.equal((panel.match(/if \(cooled\) updateCool\(\{ propId: null \}\);/g) || []).length, 2);
+  assert.equal((panel.match(/if \(cooled\) (?:\{\s*)?updateCool\(\{ propId: null \}\);/g) || []).length, 2);   // applyPreset AND reset
   assert.match(panel, /propModified = cooled && propId !== effectivePropeller\(\{\}, allowedProps, propDefaultFor\(baseConfig\)\)/);
   assert.match(panel, /\|\| propModified/);
   assert.match(panel, /cooled \? \{ current: propId, wanted: propDefaultFor\(pr\.config\) \} : undefined/);

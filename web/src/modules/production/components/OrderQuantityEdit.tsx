@@ -46,7 +46,7 @@ const OrderQuantityEdit: React.FC<{ die: string; config: string; value: number; 
           <Typography sx={{ fontSize: 12, color: 'var(--text-3)' }}>{t('col.orderQty')}</Typography>
         </Tooltip>
         <TextField size="small" autoFocus value={text} onChange={(e) => setText(e.target.value)} disabled={busy}
-          error={qty === null} inputProps={{ inputMode: 'numeric', 'data-testid': 'order-qty-input', style: { width: 70, fontSize: 12, padding: '3px 6px' } }}
+          error={qty === null} inputProps={{ inputMode: 'numeric', 'data-testid': 'order-qty-input' }} sx={{ width: 84 }}
           onKeyDown={(e) => { if (e.key === 'Enter') void save(); if (e.key === 'Escape') setText(null); }} />
         <Button size="small" variant="contained" disabled={busy || qty === null || qty === value} data-testid="order-qty-save"
           sx={{ textTransform: 'none', minWidth: 0 }} onClick={() => { void save(); }}>{t('orderQtyEdit.save')}</Button>

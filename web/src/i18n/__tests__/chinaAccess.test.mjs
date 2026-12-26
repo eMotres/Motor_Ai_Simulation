@@ -89,7 +89,7 @@ test('Inter is self-hosted: @font-face swap, woff2 files and the OFL licence shi
 });
 
 // 2. the GIS loader runs on a click only --------------------------------------
-test('loadGis() is called only from click handlers (never an effect or module init)', () => {
+test('loadGis() is called only from click handlers (never an effect or module init); the one redraw needs a script a click has loaded', () => {
   const files = [];
   const walk = (d) => {
     for (const e of fs.readdirSync(d, { withFileTypes: true })) {
@@ -117,7 +117,16 @@ test('loadGis() is called only from click handlers (never an effect or module in
       const want = allowed[base];
       assert.ok(want, `${base} calls loadGis()`);
       const before = text.slice(0, m.index);
-      const fn = [...before.matchAll(/const (\w+) = \(/g)].pop()[1];
+      const head = [...before.matchAll(/const (\w+) = \(/g)].pop();
+      const fn = head[1];
+      if (base === 'LoginDialog.tsx' && fn === 'setGButtonBox') {
+        // the dialog opened again: Google's button is drawn anew, only after a click has already loaded the script
+        assert.match(before.slice(head.index), /if \([^\n]*gisStateRef\.current !== 'ready'\) return;/);
+        const ready = [...text.matchAll(/setGisState\('ready'\)/g)];
+        assert.ok(ready.length > 0);
+        for (const r of ready) assert.equal([...text.slice(0, r.index).matchAll(/const (\w+) = \(/g)].pop()[1], 'startGoogle', "'ready' comes from the click only");
+        continue;
+      }
       assert.equal(fn, want, `${base}: loadGis() must sit inside ${want}`);
       seen[base] = (seen[base] || 0) + 1;
     }

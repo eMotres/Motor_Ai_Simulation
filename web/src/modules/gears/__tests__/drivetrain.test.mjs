@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 
 const fx = (n) => JSON.parse(readFileSync(fileURLToPath(new URL(`./fixtures/${n}.json`, import.meta.url)), 'utf8'));
 let D = null, A = null, P = null;
-try { D = await import('../drivetrain.ts'); A = await import('../api.ts'); P = await import('../plain.ts'); } catch { /* old Node */ }
+try { D = await import('../drivetrain.ts'); A = await import('../api.ts'); P = await import('../plain.ts'); } catch (e) { if (process.features.typescript) throw e; /* old Node cannot read .ts */ }
 const t = D ? test : test.skip;
 
 t('request: inline gearbox, row names are the modes, a picked duty goes to motor.duties', () => {

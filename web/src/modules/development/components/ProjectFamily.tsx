@@ -27,7 +27,7 @@ const ProjectFamily: React.FC<{
     {staff && <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, ml: 'auto', maxWidth: '100%', minWidth: 0 }}>
       <Typography component="span" sx={{ fontSize: 12, color: 'var(--text-3)', whiteSpace: 'nowrap' }}>{ct('tree.partOf')}</Typography>
       <Select size="small" displayEmpty value={parent} disabled={busy} data-testid="project-parent-select" inputProps={{ 'aria-label': ct('tree.partOf') }}
-        onChange={(e) => { if (e.target.value !== parent) onParent(e.target.value); }} sx={{ fontSize: 12, minWidth: 0, maxWidth: 260 }}>
+        onChange={(e) => { if (e.target.value !== parent) onParent(e.target.value); }} sx={{ minWidth: 0, maxWidth: 260 }}>
         <MenuItem value="">{ct('tree.main')}</MenuItem>
         {choices.map((p) => <MenuItem key={p.id} value={p.id}>{[...ancestorsOf(projects, p), p].map((x) => x.title).join(' › ')}</MenuItem>)}
       </Select><HelpTip title={ct('tree.tip')} />

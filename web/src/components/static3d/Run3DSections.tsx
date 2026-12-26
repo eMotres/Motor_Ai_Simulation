@@ -4,7 +4,7 @@ import { Box, Button, Checkbox, IconButton, Menu, MenuItem, Select, Slider, Text
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import { useTranslation } from 'react-i18next';
 import { anglesOf, fieldRgb, normalFrom, N_BANDS, type FlatMap, type SectionDef } from '../../modules/viewer3d';
-import { fmt, freeId, MAX_SECTIONS, modeOf, modesOf, newSection, NEW_KINDS, smallInput, withMode, type Reach, type SectionMode } from './run3dModel';
+import { fmt, freeId, MAX_SECTIONS, modeOf, modesOf, newSection, NEW_KINDS, withMode, type Reach, type SectionMode } from './run3dModel';
 
 const NumberField: React.FC<{ value: number; label: string; unit: string; min: number; max: number; onChange: (v: number) => void }> = ({ value, label, unit, min, max, onChange }) => {
   const shown = String(Number(value.toFixed(2))), [text, setText] = useState(shown);
@@ -12,7 +12,7 @@ const NumberField: React.FC<{ value: number; label: string; unit: string; min: n
   const n = Number(text.trim().replace(',', '.')), bad = text.trim() === '' || !Number.isFinite(n);
   const commit = (): void => { if (!bad && text !== shown) onChange(Math.min(max, Math.max(min, n))); else if (bad) setText(shown); };
   return <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.25 }}><TextField size="small" value={text} error={bad} onChange={(e) => setText(e.target.value)} onBlur={commit} onKeyDown={(e) => { if (e.key === 'Enter') commit(); }}
-    slotProps={{ htmlInput: { 'aria-label': label, inputMode: 'decimal', style: { textAlign: 'right' } } }} sx={{ width: 62, ...smallInput }} /><Typography sx={{ fontSize: 13 }}>{unit}</Typography></Box>;
+    slotProps={{ htmlInput: { 'aria-label': label, inputMode: 'decimal', style: { textAlign: 'right' } } }} sx={{ width: 62 }} /><Typography sx={{ fontSize: 13 }}>{unit}</Typography></Box>;
 };
 
 export interface SectionsProps { list: SectionDef[]; reach: Reach; gapR: number; handle: string | null; onHandle: (id: string | null) => void; onChange: (list: SectionDef[]) => void }
@@ -47,8 +47,8 @@ const Run3DSections: React.FC<SectionsProps> = ({ list, reach, gapR, handle, onH
     {list.map((s) => <Box key={s.id} data-testid={`run3d-section-${s.kind}`} sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 0.75, borderTop: '1px solid', borderColor: 'divider', py: 0.25 }}>
       <Checkbox size="small" checked={s.on} onChange={(e) => put({ ...s, on: e.target.checked })} slotProps={{ input: { 'aria-label': t(`section.${s.kind}`) } }} sx={{ p: 0.5 }} />
       <Typography sx={{ fontSize: 13, fontWeight: 600, width: 84 }}>{t(`section.${s.kind}`)}</Typography>{where(s)}
-      <Select size="small" value={modeOf(s)} disabled={modesOf(s).length < 2} onChange={(e) => put(withMode(s, e.target.value as SectionMode))} inputProps={{ 'aria-label': `${t(`section.${s.kind}`)}, ${t('section.mode')}` }} sx={{ ...smallInput, fontSize: 13, minWidth: 116 }}>
-        {modesOf(s).map((m) => <MenuItem key={m} value={m} sx={{ fontSize: 13 }}>{t(`mode.${m}`)}</MenuItem>)}</Select>
+      <Select size="small" value={modeOf(s)} disabled={modesOf(s).length < 2} onChange={(e) => put(withMode(s, e.target.value as SectionMode))} inputProps={{ 'aria-label': `${t(`section.${s.kind}`)}, ${t('section.mode')}` }} sx={{ minWidth: 116 }}>
+        {modesOf(s).map((m) => <MenuItem key={m} value={m}>{t(`mode.${m}`)}</MenuItem>)}</Select>
       <IconButton size="small" aria-label={t('section.remove')} onClick={() => { onChange(list.filter((x) => x.id !== s.id)); if (handle === s.id) onHandle(null); }}><DeleteOutlineIcon sx={{ fontSize: 18 }} /></IconButton>
     </Box>)}
   </Box>;

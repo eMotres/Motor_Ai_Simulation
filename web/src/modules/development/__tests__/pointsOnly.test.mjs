@@ -100,7 +100,7 @@ test('wiring: ONE display system - Configure decides points-limited from the loa
   assert.match(hook, /getFamilyTarget\(\)/);                                              // the requested motor, not the late account record
   assert.match(hook, /if \(state\.key !== key\) return \{ selection, status: 'loading', view: null/);   // never the previous motor's view
   const fam = src('../../../lib/familyLoad.ts');
-  assert.match(fam, /target = \{ die, config, duty \};/);                                   // set at the click
+  assert.match(fam, /target = \{ die, config, duty: duty \?\? '' \};/);                                   // set at the click
   assert.match(src('../../../lib/lastMotor.ts'), /status === 'loaded'\) clearFamilyTarget\(\)/);
   assert.doesNotMatch(src('../../../components/compare/PointsConfigure.tsx'), /developmentApi\.motors\(/);   // no heavy project list
   // the second path is gone: no points-only store, no separate open route from a project
@@ -117,7 +117,7 @@ test('wiring: ONE display system - Configure decides points-limited from the loa
   const admin = src('../../../components/admin/sections/ProjectsSection.tsx');
   assert.doesNotMatch(admin, /MotorNoteField|\/motors\/note/);                             // no inline note editor in the admin drawer
   assert.match(admin, /data-testid="linked-motor-row"/);                                 // one grid row per motor
-  assert.match(admin, /gridTemplateColumns: 'minmax\(0,1fr\) 112px 32px 32px 32px'/);
+  assert.match(admin, /gridTemplateColumns: 'minmax\(0,1fr\) 112px 32px 32px'/);
   assert.match(admin, /\/motors\/status', 'PATCH'/);
   const panel = src('../../../components/compare/PointsConfigure.tsx');
   assert.match(panel, /<Slider disabled/);                                       // continuous knobs stay disabled

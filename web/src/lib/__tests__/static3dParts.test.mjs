@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { partColor, sectorCopies, static3dParts, static3dTree } from '../static3dParts.ts';
+import { fileURLToPath } from 'node:url';
+import { build } from 'esbuild';
+
+// Bundled as the page bundles it: the colours come from the viewer folder, which Node alone cannot load.
+const built = await build({ entryPoints: [fileURLToPath(new URL('../static3dParts.ts', import.meta.url))], bundle: true, format: 'esm', write: false, logLevel: 'silent' });
+const { partColor, sectorCopies, static3dParts, static3dTree } = await import(`data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text).toString('base64')}`);
 
 const surface = {
   regions: [

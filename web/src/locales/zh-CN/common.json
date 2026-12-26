@@ -41,9 +41,6 @@
     "dark": "深色主题",
     "light": "浅色主题"
   },
-  "actions": {
-    "resetDefaults": "恢复默认值"
-  },
   "viewer": {
     "showGrid": "显示网格线",
     "hideGrid": "隐藏网格线",

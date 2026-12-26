@@ -15,7 +15,6 @@ import {
   CircularProgress,
 } from '@mui/material';
 import {
-  Refresh as RefreshIcon,
   CloudSync as CloudSyncIcon,
   CloudOff as CloudOffIcon,
   LightMode as LightModeIcon,
@@ -413,7 +412,6 @@ function App() {
     window.addEventListener('mouseup', onUp);
   }, [panelWidth]);
   const {
-    resetToDefaults,
     fetchGeometryFromApi,
     fetchSchemaFromApi,
     connectedToApi,
@@ -809,11 +807,6 @@ function App() {
                 {themeMode === 'light'
                   ? <DarkModeIcon fontSize="small" />
                   : <LightModeIcon fontSize="small" />}
-              </IconButton>
-            </Tooltip>
-            <Tooltip title={tr('actions.resetDefaults')}>
-              <IconButton size="small" onClick={resetToDefaults} sx={{ display: { xs: 'none', sm: 'inline-flex' } }}>
-                <RefreshIcon fontSize="small" />
               </IconButton>
             </Tooltip>
           </Toolbar>

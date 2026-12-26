@@ -31,6 +31,26 @@ export function diffLine(raw: string): string {
   return m ? `${m[1]}: ${m[2]} -> ${m[3]}` : String(raw).trim();
 }
 
+/** A number for a person: at most three decimals, more only when the two values would read the same. */
+function pair(a: string, b: string): [string, string] {
+  if ([a, b].some((v) => v.trim() === '' || !Number.isFinite(Number(v)))) return [a, b];
+  for (let d = 3; d < 12; d += 1) {
+    const s = [a, b].map((v) => String(Number(Number(v).toFixed(d)))) as [string, string];
+    if (s[0] !== s[1]) return s;
+  }
+  return [a, b];
+}
+
+/** A `diffLine` as the dialog shows it: the parameter's own name with its unit, and numbers without the sixteen decimals of the machine.
+ *  `nameOf` gives {label, unit} of a key (the parameter schema of the Geometry page); an unknown key is shown with spaces. */
+export function shownDiff(line: string, nameOf: (key: string) => { label?: string; unit?: string } | undefined = () => undefined): string {
+  const m = /^(\S+?):\s*(.*?)\s*->\s*(.*)$/.exec(line);
+  if (!m) return line;
+  const named = nameOf(m[1]), [a, b] = pair(m[2], m[3]);
+  const unit = named?.unit && Number.isFinite(Number(b)) ? ` ${named.unit}` : '';
+  return `${named?.label || m[1].replace(/_/g, ' ')}: ${a} \u2192 ${b}${unit}`;
+}
+
 export function saveRefusalOf(status: number, detail: unknown, syncNote: string = lastDieSyncNote()): SaveRefusal {
   const d = detail && typeof detail === 'object' ? (detail as Record<string, unknown>) : null;
   const message = typeof detail === 'string' ? detail : String(d?.message ?? `HTTP ${status}`);

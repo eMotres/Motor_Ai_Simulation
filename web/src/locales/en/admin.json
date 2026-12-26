@@ -363,6 +363,7 @@
     }
   },
   "directory": {
+    "role": { "oem_producer": "Manufacturer", "supplier": "Supplier", "customer": "Customer", "partner": "Partner" },
     "title": "Companies & people",
     "subtitle": "Directory of enterprise partners, OEMs, people, and relations",
     "companiesTab": "Companies",

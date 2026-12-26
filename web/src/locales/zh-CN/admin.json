@@ -363,6 +363,7 @@
     }
   },
   "directory": {
+    "role": { "oem_producer": "生产商", "supplier": "供应商", "customer": "客户", "partner": "合作伙伴" },
     "title": "企业与人员",
     "subtitle": "合作企业、代工制造方（OEM）、相关人员及隶属关系目录",
     "companiesTab": "企业目录",

@@ -391,8 +391,17 @@ def test_a_catalogue_motor_brings_its_own_2d_result(card):
     assert C.stored_2d(pt, "aa", None)["checked"] is False
     assert C.stored_2d({**pt, "rpm": 3100}, "aa", CARD_GEO) == {"missing": "other_point"} and C.stored_2d({**pt, "duty": "peak"}, "aa", CARD_GEO) == {"missing": "no_run"}
     for other in ({"connection": "4P"}, {"star_delta": "delta"}, {"materials": {"magnet": "M2"}}, {"own_cards": "x"}):
-        assert C.stored_2d({**pt, **other}, "aa", CARD_GEO) == {"missing": "other_motor"}, other
-    assert C.stored_2d(pt, "aa", {**CARD_GEO, "air_gap": 0.0005}) == {"missing": "other_motor"}
+        want = {"connection": {"key": "connection", "from": "2S", "to": "4P"}, "star_delta": {"key": "star_delta", "from": "star", "to": "delta"},
+                "materials": {"key": "material", "part": "magnet", "from": "M1", "to": "M2"}, "own_cards": {"key": "own_cards", "from": None, "to": None}}[next(iter(other))]
+        got = C.stored_2d({**pt, **other}, "aa", CARD_GEO)
+        assert got == {"missing": "other_motor", "differs": [{**want, "unit": ""}]}, other
+        assert C.tables({"numbers": {}}, got)["two_d"] == got                                           # and the page gets the names
+    assert C.stored_2d(pt, "aa", {**CARD_GEO, "air_gap": 0.0005}) == {
+        "missing": "other_motor", "differs": [{"key": "geometry", "part": "air_gap", "from": 0.0003, "to": 0.0005, "unit": ""}]}
+    both = C.stored_2d(pt, "aa", {**CARD_GEO, "air_gap": 0.0005, "stator_outer_radius": 0.021})["differs"]
+    assert [d["part"] for d in both] == ["air_gap"]                                                      # a radius that follows from others is left out ...
+    only = C.stored_2d(pt, "aa", {**CARD_GEO, "stator_outer_radius": 0.021})["differs"]
+    assert [d["part"] for d in only] == ["stator_outer_radius"]                                          # ... unless it is all there is
     card["stale"] = True
     assert C.stored_2d(pt, "aa", CARD_GEO) == {"missing": "other_motor"}                                # the card was changed after its result
     card["stale"] = None

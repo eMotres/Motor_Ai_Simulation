@@ -86,7 +86,7 @@ def same_point(inputs: Mapping[str, Any], numbers: Mapping[str, Any]) -> bool:
 
 def stored_2d(inputs: Mapping[str, Any], machine: Optional[str] = None, geometry: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
     """``{"numbers", "computed_at", "daxis_deg", "checked", "source"}`` of the 2-D result of this duty point, or ``{"missing": reason}``: ``no_duty``,
-    ``no_run``, ``other_motor`` (its geometry, materials or winding are not those of the 3-D run), ``other_point``.  ``checked`` is False when it cannot be
+    ``no_run``, ``other_motor`` (its geometry, materials or winding are not those of the 3-D run; ``differs`` names what is otherwise than in the catalogue), ``other_point``.  ``checked`` is False when it cannot be
     said which motor it is of.  ``source``: ``run`` = the last 2-D run of the point, ``card`` = the result stored with the catalogue motor.  The position of
     the d axis belongs to the motor, not to the point: a run of the same motor gives it whatever its current was."""
     if not (inputs.get("die") and inputs.get("config") and inputs.get("duty")):
@@ -98,6 +98,9 @@ def stored_2d(inputs: Mapping[str, Any], machine: Optional[str] = None, geometry
     if "missing" not in card:
         card = {**card, "source": "card"} if same_point(inputs, card["numbers"]) else {"missing": "other_point"}
     out = card if "missing" not in card or run["missing"] == "no_run" else {"missing": run["missing"]}
+    if out.get("missing") == "other_motor":
+        named = card2d.differs(inputs, geometry)
+        out = {**out, "differs": named} if named else out
     axis = run.get("daxis_deg") if run.get("daxis_deg") is not None else (out.get("numbers") or {}).get("daxis_deg")
     return out if axis is None else {**out, "daxis_deg": axis}
 
@@ -160,4 +163,4 @@ def tables(doc: Mapping[str, Any], two_d: Mapping[str, Any]) -> Dict[str, Any]:
     v = [r["value"] for r in losses]
     ref = [r["ref"] for r in losses]
     total = _row("loss_total_W", "W", None if None in v else sum(v), None if None in ref else sum(ref), "pct", ["not_complete"] if None in v else [])
-    return {"main": main + extra, "losses": losses, "total": total, "two_d": {k: two_d[k] for k in ("missing", "computed_at", "checked", "source") if two_d.get(k) is not None}}
+    return {"main": main + extra, "losses": losses, "total": total, "two_d": {k: two_d[k] for k in ("missing", "differs", "computed_at", "checked", "source") if two_d.get(k) is not None}}

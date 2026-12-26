@@ -1,4 +1,4 @@
-"""The machine of a new workspace is the made-up demonstration motor; a workspace that still holds the server's own machine moves to it."""
+"""The machine of a new workspace is the made-up demonstration motor; an untouched copy of the server's file moves to it, anything else stays."""
 from __future__ import annotations
 
 import json
@@ -39,10 +39,15 @@ def _again():
     return W.workspace_for_identity(WHO)
 
 
-def _hold(server, **geometry):
+def _hold(server, change=None):
+    """A workspace from before: a byte copy of the server's file, then what the person changed."""
     ws = W.workspace_for_identity(WHO)
-    doc = {**server, "geometry": {**server["geometry"], **geometry}}
-    Path(str(ws.config_file)).write_text(yaml.safe_dump(doc, sort_keys=False), encoding="utf-8")
+    cfg = Path(str(ws.config_file))
+    cfg.write_bytes((ws.shared_root / "motor_config.yaml").read_bytes())
+    if change:
+        doc = _read(cfg)
+        doc[change[0]][change[1]] = change[2]
+        cfg.write_text(yaml.safe_dump(doc, sort_keys=False), encoding="utf-8")
     return ws
 
 
@@ -63,9 +68,8 @@ def test_a_new_workspace_holds_nothing_of_the_server_machine(place):
     assert not [v for v in ("71.5", "17.25", "5.55", "4321") if v in text]
 
 
-def test_a_workspace_with_the_untouched_server_machine_moves(place):
-    # rewritten by a settings save: other bytes, 13 for 13.0, a stale derived copy - the same motor
-    ws = _hold(place, stator_diameter=71.50, stator_outer_radius=999)
+def test_an_untouched_copy_of_the_server_file_moves(place):
+    ws = _hold(place)
     assert _read(_again().config_file)["geometry"] == sm.GEOMETRY
     before = Path(str(ws.config_file)).read_bytes()
     _again()
@@ -81,8 +85,9 @@ def test_an_open_motor_is_never_replaced(place, context):
     assert Path(str(ws.config_file)).read_bytes() == before
 
 
-def test_a_changed_machine_stays(place):
-    ws = _hold(place, tooth_width=5.6)
+@pytest.mark.parametrize("change", [("geometry", "tooth_width", 5.6), ("simulation", "rpm", 4322.0), ("mesh", "gap_layers", 2)])
+def test_a_changed_file_stays(place, change):
+    ws = _hold(place, change)
     before = Path(str(ws.config_file)).read_bytes()
     _again()
     assert Path(str(ws.config_file)).read_bytes() == before

@@ -49,19 +49,3 @@ def document(server: Optional[Mapping[str, Any]]) -> Dict[str, Any]:
                simulation={**{k: sim[k] for k in SETTING_KEYS if k in sim}, **SIMULATION})
     return out
 
-
-def same_machine(a: Any, b: Any) -> bool:
-    """Do two stored ``geometry`` blocks state the same motor?  By their inputs only: a derived copy or a key neither reads says nothing."""
-    from motor_ai_sim.geometry.motor_geometry import is_compared_geometry_input
-
-    if not isinstance(a, Mapping) or not isinstance(b, Mapping) or not a or not b:
-        return False
-    keys = {k for k in (*a, *b) if is_compared_geometry_input(k, dict(a), dict(b))}
-    return bool(keys) and all(_same(a.get(k), b.get(k)) for k in keys)
-
-
-def _same(x: Any, y: Any) -> bool:
-    try:
-        return math.isclose(float(x), float(y), rel_tol=1e-9, abs_tol=1e-9)
-    except (TypeError, ValueError):
-        return x == y

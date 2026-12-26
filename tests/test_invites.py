@@ -217,9 +217,40 @@ def test_the_workspace_is_seeded_at_sign_in_not_at_the_first_solve(env, google):
     assert (ws / "motor_config.yaml").is_file(), (
         "the workspace was not seeded when the token was issued")
     seeded = yaml.safe_load((ws / "motor_config.yaml").read_text(encoding="utf-8"))
-    shared = yaml.safe_load(
-        (env["shared"] / "motor_config.yaml").read_text(encoding="utf-8"))
-    assert seeded["geometry"] == shared["geometry"], "seeded from the wrong machine"
+    from motor_ai_sim import starter_machine
+    assert seeded["geometry"] == starter_machine.GEOMETRY, "seeded from the wrong machine"
+
+
+def _reach(x) -> float:
+    """The largest coordinate of a mesh answer, whatever its nesting."""
+    if isinstance(x, dict):
+        return max([0.0, *(_reach(v) for k, v in x.items() if k not in ("faces", "indices", "triangles"))])
+    if isinstance(x, list):
+        return max([0.0, *(_reach(v) for v in x)])
+    return abs(float(x)) if isinstance(x, (int, float)) and not isinstance(x, bool) else 0.0
+
+
+def test_every_direct_request_of_a_new_account_answers_with_the_demonstration_machine(env, google):
+    from motor_ai_sim import starter_machine as sm
+    server = yaml.safe_load((env["shared"] / "motor_config.yaml").read_text(encoding="utf-8"))["geometry"]
+    assert server["stator_diameter"] > 2 * sm.GEOMETRY["stator_diameter"]        # else the test could not tell the two apart
+    hdr = _sign_in(google, STRANGER)
+
+    def get(url):
+        r = client.get(url, headers=hdr)
+        assert r.status_code == 200, (url, r.text[:300])
+        return r
+
+    for url in ("/api/geometry", "/api/config"):
+        body = get(url).json()
+        got = body.get("geometry", body)
+        assert {k: got[k] for k in sm.GEOMETRY} == pytest.approx(sm.GEOMETRY), url
+    assert get("/api/simulation/config").json()["rpm"] == sm.SIMULATION["rpm"]
+    shapes = get("/api/geometry/mesh2d").json()
+    vertices = [v for part in shapes.values() if isinstance(part, dict) for k, v in part.items() if "vert" in k or "pos" in k]
+    assert vertices and 30 < _reach(vertices) < 41                               # a radius of 40 mm, not the server's
+    sheet = get("/api/geometry/dimension_sheet").text
+    assert "stator_diameter" in sheet and "%g" % server["slot_height"] not in sheet
 
 
 def test_the_first_request_after_sign_in_reads_that_workspace(env, google):

@@ -786,8 +786,8 @@ def ensure_layout(ws: Workspace) -> Workspace:
     """Create the workspace directory and give it a machine to open with.
 
     A brand-new user must open a WORKING machine, not a 404: the made-up demonstration motor (``starter_machine``) in the form of the
-    server's configuration (``shared_root()/motor_config.yaml``, else the process config).  A workspace that still holds the machine of
-    that server file, untouched and with no motor opened, is moved to the demonstration motor too.  A no-op when ``WORKSPACES_ROOT`` is
+    server's configuration (``shared_root()/motor_config.yaml``, else the process config).  A workspace whose file is
+    still byte for byte that server file, with no motor opened, is moved to the demonstration motor too.  A no-op when ``WORKSPACES_ROOT`` is
     unset or for the process workspace itself: this must never create or touch anything on a single-user install.
     """
     if ws is None or ws.is_process or workspaces_root() is None:
@@ -804,14 +804,13 @@ def ensure_layout(ws: Workspace) -> Workspace:
             seed = Path(str(process_workspace().config_file))
         if not seed.is_file():
             return ws
+        raw = seed.read_bytes()
+        if not fresh and cfg.read_bytes() != raw:
+            return ws                           # byte for byte or not at all: anything else is somebody's work
         import yaml
 
         from motor_ai_sim import starter_machine
-        server = yaml.safe_load(seed.read_text(encoding="utf-8")) or {}
-        if not fresh:
-            mine = yaml.safe_load(cfg.read_text(encoding="utf-8"))
-            if not isinstance(mine, dict) or not starter_machine.same_machine(mine.get("geometry"), server.get("geometry")):
-                return ws                       # somebody's own machine
+        server = yaml.safe_load(raw.decode("utf-8")) or {}
         # tmp + replace: two first requests from the same account can race
         # here, and a half-copied machine is worse than none.
         tmp = cfg.with_name(cfg.name + ".seed-%d-%d.tmp" % (os.getpid(), threading.get_ident()))

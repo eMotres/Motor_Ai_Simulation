@@ -191,6 +191,43 @@ def test_a_run_on_a_project_model_is_as_visible_as_the_model(client, tmp_path):
     assert client.get("%s/runs/%s" % (URL, r["id"]), headers=hdr("t-customer")).status_code == 200
 
 
+def test_a_part_out_of_the_cad_model_of_a_linked_motor(client, tmp_path, monkeypatch):
+    """Chosen bodies of the motor's STEP; whoever may not download that STEP sees neither the source nor a run on it, shared or not."""
+    die, config, mid = "TRIAL 100_20", "L20", "TRIAL_100_20_L20"
+    d = tmp_path / "cad" / die / config
+    d.mkdir(parents=True)
+    a = cq.Assembly()
+    a.add(cq.Workplane("XY").box(60, 20, 10, centered=False), name="Housing")
+    a.add(cq.Workplane("XY").box(10, 10, 10, centered=False).translate((0, 0, 40)), name="Shaft")
+    a.save(str(d / (mid + "_active.step")))
+    (d / (mid + "_full.glb")).write_bytes(b"glTF")
+    files = {f.name: {"sha256": M.sha256_bytes(f.read_bytes()), "bytes": f.stat().st_size} for f in d.iterdir()}
+    (d / "manifest.json").write_text(json.dumps({"motor_id": mid, "die": die, "config": config, "built_at": "2026-12-01T00:00:00+00:00", "template": {"version": "A.1"}, "files": files}))
+    monkeypatch.setenv("MOTRES_CAD_ROOT", str(tmp_path / "cad"))
+    monkeypatch.setattr("motor_ai_sim.motor_access.may_see_config", lambda *_: True)         # everybody here may look at the motor; its STEP is another right
+    store.mutate_project("proj1", lambda p: p.update(linked_motors=[{"die": die, "config": config, "status": "current"}]))
+    of = lambda who: [s for s in client.get(URL + "/sources", headers=hdr(who)).json()["sources"] if s["kind"] == "motor"]
+    assert of("t-customer") == [] and of("t-owner") == []
+    src = of("t-staff")[0]
+    assert src["id"] == die + "/" + config and src["sha256"] == files[mid + "_active.step"]["sha256"] and src["revision"] == "A.1"
+    whole = reading(client, src)
+    assert [b["name"] for b in whole["geometry"]["bodies"]] == ["Housing", "Shaft"]
+    r = client.post(URL + "/geometry", headers=hdr("t-staff"), json={"kind": "motor", "id": src["id"], "bodies": [0]})
+    g = wait(client, "%s/geometry/%s" % (URL, r.json()["key"]))
+    assert g["status"] == "done" and [b["name"] for b in g["geometry"]["bodies"]] == ["Housing"] and g["key"] != whole["key"]
+    r = finished(client, g, internal=False)
+    assert r["status"] == "done" and r["source"]["kind"] == "motor" and r["outdated"] is False
+    for who in ("t-owner", "t-customer"):
+        assert client.get(URL + "/runs", headers=hdr(who)).json()["runs"] == []
+        for what in ("runs/" + r["id"], "runs/%s/fields.bin" % r["id"], "runs/%s/report.pdf" % r["id"], "geometry/" + g["key"]):
+            assert client.get(URL + "/" + what, headers=hdr(who)).status_code == 404, what
+        assert client.post(URL + "/geometry", headers=hdr(who), json={"kind": "motor", "id": src["id"]}).status_code in (403, 404)
+    # the motor is built again with other dimensions: the run stays and says so
+    files[mid + "_active.step"]["sha256"] = "0" * 64
+    (d / "manifest.json").write_text(json.dumps({"motor_id": mid, "die": die, "config": config, "files": files}))
+    assert client.get("%s/runs/%s" % (URL, r["id"]), headers=hdr("t-staff")).json()["outdated"] is True
+
+
 def test_only_who_may_solve_starts_a_calculation(client, tmp_path, monkeypatch):
     src = upload(client, bar(tmp_path))
     monkeypatch.setattr(jobs, "require_solve_allowed", lambda: auth.refuse_solve_unless_admin({"id": "engineer@example.test", "is_admin": False}))

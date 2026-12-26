@@ -114,13 +114,14 @@ def preset_of(s: Mapping[str, Any], of: Mapping[str, Mapping[str, Any]]) -> str:
 # ── how large, how long ──
 
 #: Finished runs measured on 26 Dec 2026 or before, of 40 mm motors unless said.  Every figure stands in the record named in ``from``; ``None`` = nobody measured it.
-#: Prisms: seconds of the point with current, the longer one; without current about half of it (``report of the solver`` = its section 7, two threads).
+#: Prisms: seconds of the point with current, the longer one; without current half to all of it.  The ``page`` rows were started from the page's own backend on a busy server.
 #: engine, cells, unknowns, seconds for the first angle, seconds for a further one (it starts from the one before), GB, threads
 MEASURED: List[Dict[str, Any]] = [
-    {"engine": "prisms", "cells": 74160, "unknowns": 296640, "first_s": 71.0, "next_s": None, "gb": 1.9, "threads": 2, "from": "job s3x-36, 26 Dec 2026, 200 mm, twice the 36 s without current"},
+    {"engine": "prisms", "cells": 49704, "unknowns": 198432, "first_s": 98.0, "next_s": None, "gb": 1.2, "threads": 2, "from": "page, 26 Dec 2026, 200 mm, Quick"},
+    {"engine": "prisms", "cells": 88214, "unknowns": 352324, "first_s": 171.0, "next_s": None, "gb": 1.6, "threads": 2, "from": "page, 26 Dec 2026, 40 mm, Quick"},
     {"engine": "prisms", "cells": 90000, "unknowns": 360000, "first_s": 46.0, "next_s": 32.0, "gb": 2.4, "threads": 2, "from": "job s3x-25, 26 Dec 2026"},
-    {"engine": "prisms", "cells": 105527, "unknowns": 422110, "first_s": 114.0, "next_s": None, "gb": 3.7, "threads": 2, "from": "report of the solver, 26 Dec 2026, stack 12 mm"},
-    {"engine": "prisms", "cells": 111735, "unknowns": 446940, "first_s": 74.0, "next_s": None, "gb": 4.6, "threads": 2, "from": "report of the solver, 26 Dec 2026, stack 20 mm"},
+    {"engine": "prisms", "cells": 95670, "unknowns": 382200, "first_s": 134.0, "next_s": None, "gb": 1.7, "threads": 2, "from": "page, 26 Dec 2026, 200 mm, Final"},
+    {"engine": "prisms", "cells": 179911, "unknowns": 718998, "first_s": 404.0, "next_s": None, "gb": 2.8, "threads": 2, "from": "page, 26 Dec 2026, 40 mm, Final"},
     {"engine": "potential", "cells": 77166, "unknowns": 15232, "first_s": 218.1, "next_s": None, "gb": None, "threads": None, "from": "stored solve of 20 Aug 2026"},
     {"engine": "potential", "cells": 107000, "unknowns": 152000, "first_s": 660.0, "next_s": None, "gb": None, "threads": None, "from": "static3d/viewer.py, COST_BASIS medium"},
     {"engine": "potential", "cells": 309750, "unknowns": 430418, "first_s": 3650.0, "next_s": None, "gb": 7.55, "threads": 2, "from": "job s3x-4, 26 Dec 2026"},
@@ -192,7 +193,7 @@ def layers(s: Mapping[str, Any], machine: Mapping[str, float], engine: str) -> i
 
 
 def estimate(machine: Mapping[str, float], s: Mapping[str, Any], engine: str, own: Iterable[Mapping[str, Any]] = ()) -> Dict[str, Any]:
-    """Cells, unknowns, seconds and GB of a run that has not started, scaled from the nearest measured one of the same solver."""
+    """Cells, unknowns, seconds and GB of a run that has not started, scaled from the measured ones of the same solver."""
     tri = triangles(machine, s)
     prisms = tri * layers(s, machine, engine)
     tet = engine != "prisms"

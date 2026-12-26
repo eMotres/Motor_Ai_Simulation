@@ -255,29 +255,30 @@ def _reason(exc: Exception) -> str:
 
 
 def _outlines(mesh: Mapping[str, Any]) -> List[Any]:
-    """The polygons an extruded part was made from, in the order of their vertices: the edges its upper side has only once, closed to areas."""
+    """The polygons an extruded part was made from: the edges its upper side has only once, closed to areas."""
     import shapely
     v, f = np.asarray(mesh["vertices"], float)[:, :2], np.asarray(mesh["faces"], int)
     n = len(v) // 2                                     # the upper side comes first, the lower one is the same again
     f = f[(f < n).all(axis=1)]
     e = np.vstack([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]])
     _, first, times = np.unique(np.sort(e, axis=1) @ np.array([n, 1]), return_index=True, return_counts=True)
-    parts = shapely.get_parts(shapely.build_area(shapely.multilinestrings(shapely.linestrings(v[e[first[times == 1]]]))))
-    at = {p: i for i, p in reversed(list(enumerate(map(tuple, v[:n].tolist()))))}
-    return sorted(parts, key=lambda q: min(at[c] for c in q.exterior.coords))
+    return list(shapely.get_parts(shapely.build_area(shapely.multilinestrings(shapely.linestrings(v[e[first[times == 1]]])))))
 
 
 def _section(data: Mapping[str, Any], coils: List[str], angles_deg: Sequence[float]) -> Dict[str, Any]:
     """The section in the form of ``CadQueryMotor.get_2d_polygons``, read back from the parts of the picture: building it anew costs up to 0.6 s.
 
-    The copper in the order of that function: coil by coil, the +x side of the tooth and then the -x side (the picture has them turn by turn)."""
+    A strip is four vertices in turn. The copper comes in the order of that function: coil by coil, the +x side of the tooth and then the -x
+    side (the picture has it turn by turn)."""
     import shapely
     out: Dict[str, Any] = {k: shapely.multipolygons(_outlines(data[name])) if name in data else None
                            for k, name in (("stator", "stator_core"), ("rotor", "rotor_core"), ("shaft", "shaft"))}
     out["magnets"] = [(q, 0) for k in data if k.startswith("magnet_") for q in _outlines(data[k])]
     out["coils"] = []
     for k, a in zip(coils, np.radians(angles_deg)):
-        out["coils"] += sorted(_outlines(data[k]), key=lambda q: q.centroid.x * math.cos(a) + q.centroid.y * math.sin(a) < 0.0)
+        v = np.asarray(data[k]["vertices"], float)[:, :2]
+        q = v[:len(v) // 2].reshape(-1, 4, 2)
+        out["coils"] += list(shapely.polygons(q[np.argsort(q.mean(axis=1) @ (math.cos(a), math.sin(a)) < 0.0, kind="stable")]))
     return out
 
 

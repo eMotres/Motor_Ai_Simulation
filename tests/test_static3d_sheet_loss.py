@@ -49,11 +49,11 @@ def test_currents_driven_by_a_solved_field_are_the_ones_of_the_coil():
     Bz = np.einsum("g,cq,gqT->cT", GW, _FIT, g["law"].linearise(q.state[0], tangent=False)[1][2, 0])                      # corners
     at = np.einsum("pc,cT->pT", _AT, Bz).reshape(1, -1)
     b = _Plane(s, g["tri"], kf * sigma).drive(np.concatenate([at, 0.0 * at, -at, 0.0 * at]))[1] * h                      # one period in four samples
-    for f in (300.0, 3000.0):
+    for f in (100.0, 3000.0):
         whole = e.at(f, tol=1e-11)["loss"][0, 0] * 0.05 ** 2
         assert e.driven(f, {(1, 0): b}, tol=1e-11)[0] == pytest.approx(whole, rel=2e-3)
         free = _Plane(s, g["tri"], kf * sigma).loss(b[None] / h, np.array([2.0 * math.pi * f]))[0] * h
-        assert free > whole and (f > 1e3 or free == pytest.approx(whole, rel=0.2))
+        assert free > whole and (free > 2.0 * whole if f > 1e3 else free == pytest.approx(whole, rel=0.05))       # the currents hold their field off, more so when it is fast
     m.release()
 
 
@@ -114,6 +114,7 @@ def test_ends_of_a_stack_have_their_own_loss(work):
         a, b = whole["parts"][name], flat["parts"][name]
         assert 0.6 < a["along"] / b["along"] < 1.4 and a["across"] > 0.0 and len(a["across_by_slab"]) == len(a["along_by_slab"])
     s = whole["parts"]["stator"]
-    assert s["across_by_slab"][-1] == max(s["across_by_slab"])                                                    # the last sheets take most
+    each = np.array(s["across_by_slab"]) / np.diff(s["levels_mm"])
+    assert each[-1] == each.max() and each[0] < 0.2 * each[-1]                                                    # the last sheets take most of it, the middle little
     full = work.steel["whole"].loss(700.0, reaction=work.at(0, work.currents(0, 40.0 * math.sqrt(2.0), 0.0))["sol"], harmonics=2)["parts"]["stator"]
     assert 0.0 < full["across_with_reaction"] < full["across"]

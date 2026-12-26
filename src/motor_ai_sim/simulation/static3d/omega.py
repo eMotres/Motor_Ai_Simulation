@@ -800,7 +800,7 @@ class OmegaModel:
         """The best of all mixtures of the new field with the ones before it, whose parts add up to one: every ``H`` of them has the right curl, every ``B`` no
         divergence, so what a pair misses the curve by is a convex function of the parts, for ``H`` and for ``B`` on their own.  ``(field, miss, part of the
         new flux density)``.  Newton's method for iron walks on in the direction it came from; the fields before tell it how far that direction goes."""
-        dot = lambda a, b: sum(float(np.einsum("i...,i...,...->", p, q, w)) for p, q, w in zip(a, b, wt))
+        dot = lambda a, b: sum(float((np.einsum("i...,i...->...", p, q) * w).sum()) for p, q, w in zip(a, b, wt))
         minus = lambda a, b: [p - q for p, q in zip(a, b)]
         m = len(past)
 

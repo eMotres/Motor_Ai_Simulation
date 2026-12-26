@@ -28,18 +28,18 @@ import SineVsInverterTable from './SineVsInverterTable';
 import SaveContinuousPointButton from './SaveContinuousPointButton';
 import EmResultTiles from './EmResultTiles';
 import { apply3dToSummary, isLinkedFlux, isShaftConvention } from '../../lib/apply3d';
-import type { EmMech } from '../../lib/emResultTiles';
+import { brLossTile, tileTooltip, type EmMech, type EmTileSummary } from '../../lib/emResultTiles';
 import { useTranslation } from 'react-i18next';
 import { nsT } from '../../i18n/nsT';
 import SolveGate from '../common/SolveGate';
 import { SIM_BLOCK_SX } from './simLayout';
 import { LossBars, ResultGroups } from './ResultGroups';
 import { stepsGapText } from './PresetSwitch';
-import { rippleNotFinal, runPreset, runTime } from '../../lib/simPage';
+import { brLossInHead, rippleNotFinal, runPreset, runTime } from '../../lib/simPage';
 
 // UI strings: locales/<lng>/results.json (docs/I18N.md).
 const tx = nsT('results');
-const txs = nsT('simulation');
+const txs = nsT('simulation'); const tc = nsT('controller');
 
 /** Bench-probe result riding in the summary (backend measures it once per
  *  machine during the run) — small-signal Ld/Lq at the I≈0 iron state, the
@@ -562,7 +562,7 @@ const Cell: React.FC<{
 };
 
 const SummaryTable: React.FC<Props> = ({ summary, loading, fromSweep, liveOp, readOnly = false, page = false, historyRef, lossRef, off = false }) => {
-  const { i18n } = useTranslation(['results', 'simulation']); // re-render on language change; lazy-loads the namespace
+  const { i18n } = useTranslation(['results', 'simulation', 'controller']); // re-render on language change; lazy-loads the namespace
   // Hook FIRST — the empty-state early-return below must not sit between the
   // component entry and a hook call.
   const geometry = useMotorStore(s => s.geometry);
@@ -1396,6 +1396,7 @@ const SummaryTable: React.FC<Props> = ({ summary, loading, fromSweep, liveOp, re
   if (page) {
     const preset = runPreset(s.n_steps_per_period, s.gap_layers_effective);
     const open = rippleNotFinal(s.n_steps_per_period);
+    const br = brLossTile(s as EmTileSummary), brMark = brLossInHead(br);
     const k3dBasis = apply3d && k3d != null ? ktBasis : null;
     return (
       <>
@@ -1413,6 +1414,11 @@ const SummaryTable: React.FC<Props> = ({ summary, loading, fromSweep, liveOp, re
             {open && (
               <Tooltip title={txs('page.rippleNotFinalTip', { n: s.n_steps_per_period })}>
                 <Chip size="small" color="warning" variant="outlined" data-testid="sim-ripple-open" label={txs('page.rippleNotFinal')} sx={{ fontSize: 12, fontWeight: 600 }} />
+              </Tooltip>
+            )}
+            {brMark && (
+              <Tooltip title={tileTooltip(br, tc) ?? ''}>
+                <Chip size="small" color={brMark} variant={brMark === 'error' ? 'filled' : 'outlined'} data-testid="sim-br-loss" label={`${tc('emTiles.brLoss')} ${(br.value as number).toFixed(br.d ?? 2)} %`} sx={{ fontSize: 12, fontWeight: 600 }} />
               </Tooltip>
             )}
             {k3d != null && threeD}{meshNotes}{rippleMarks}{warnings}

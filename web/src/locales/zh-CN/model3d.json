@@ -153,5 +153,6 @@
   },
   "meshDomains": {"title": "网格区域", "air": "空气", "stator": "定子", "winding": "绕组", "airGap": "气隙", "magnetN": "磁钢 N", "rotor": "转子", "shaft": "轴", "motionBand": "运动带", "outerAir": "外部空气", "magnetS": "磁钢 S", "other": "其他"},
   "static3d": {"title": "部件", "coils": "导体", "endTurns": "端部绕组带", "arrows": "磁化方向", "arrowsReversed": "磁化方向（反向副本）", "vectors": "B 矢量", "grid": "网格", "stator": "定子铁芯", "winding": "绕组", "rotor": "转子铁芯", "magnets": "磁钢", "magnet": "磁钢 {n} {pole}", "shaft": "轴", "air": "空气"},
-  "material": "材料"
+  "material": "材料",
+  "fieldMap": {"menuTip": "要显示的物理量。切换时视图不变。", "fit": "适应", "fitTip": "显示整个模型。滚轮在光标处缩放，拖动平移，双击适应窗口。", "max": "极值", "maxTip": "标出最大值和最小值及其半径、角度和所在零件。取自计算值，而不是颜色。", "mesh": "网格", "meshTip": "显示计算所用的三角形网格。", "rangeTip": "图中的最大值和最小值。色标可能提前截止，以免个别单元使图像失去层次。"}
 }

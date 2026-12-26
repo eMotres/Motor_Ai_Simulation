@@ -1921,12 +1921,9 @@ const SimulationPanel: React.FC<{ active?: boolean }> = ({ active = false }) => 
     const rate = (solveCost && solveCost.frames > 0)
       ? solveCost.wall_s / solveCost.frames : 0;
     const est = rate * framesSolved;
-    const detail = `${steps} reported`
-      + (vSettle ? ` + ${vSettle} voltage settling` : '')
-      + (dmSettle ? ` + ${dmSettle} demag settling` : '')
-      + (eddyWarm ? ` + ${eddyWarm} eddy warm-up (adaptive)` : '')
-      + (refFrames ? ` + ${refFrames} ΔP_harm reference` : '')
-      + (rate > 0 ? ` · at the last run's ${rate.toFixed(1)} s/frame` : '');
+    const detail = [[steps, 'reported'], [vSettle, 'voltage'], [dmSettle, 'demag'], [eddyWarm, 'eddy'], [refFrames, 'reference']]
+      .filter(([n]) => n).map(([n, k]) => tx(`frames.${k}`, { n })).join(' + ')
+      + (rate > 0 ? ` · ${tx('frames.rate', { s: rate.toFixed(1) })}` : '');
     return { est, framesSolved, detail };
   })();
 

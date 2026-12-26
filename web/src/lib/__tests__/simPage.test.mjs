@@ -71,3 +71,13 @@ test('what must stay usable stays usable', () => {
   assert.ok(stored.includes('{extraAction}'), 'the turning rotor opens beside a stored map too');
   assert.match(ff, /diagTip = \[\.\.\.diag\.map\(d => .*d\.tip/);
 });
+
+test('the title of the field names the quantity and its unit, not the tool', () => {
+  const ff = read('components/simulation/FemFieldChart.tsx');
+  assert.ok(!/scikit/i.test(ff) && ff.includes("tx('field.az')"));
+  assert.ok(read('modules/viewer3d/internal/FieldMapViewer.tsx').includes('{out?.unit ? `, ${out.unit}` : \'\'}'));
+  for (const g of ['field', 'compareAdd', 'frames']) {
+    const [en, zh] = ['en', 'zh-CN'].map((l) => JSON.parse(read(`locales/${l}/simulation.json`))[g]);
+    assert.deepEqual(Object.keys(en), Object.keys(zh)); assert.ok(Object.entries(en).every(([k, v]) => v !== zh[k]), g);
+  }
+});

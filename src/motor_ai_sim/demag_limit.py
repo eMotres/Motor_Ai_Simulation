@@ -23,6 +23,8 @@ from __future__ import annotations
 import math
 from typing import Any, Mapping, Optional, Sequence, Tuple
 
+import numpy as np
+
 #: The largest Br loss by volume an operating point may have [%].
 BR_LOSS_LIMIT_PCT = 2.0
 
@@ -43,6 +45,42 @@ CURRENT_MAX_EXTRA = 4
 #: machine's own (NdFeB near its knee: 1.1 % at 169 °C, 4.5 % at 180 °C).
 _SLOPE_PER_K = 0.12
 _TINY = 1e-3
+
+
+def knee_point(bh_curve: Any, lost_pct: float = BR_LOSS_LIMIT_PCT) -> Optional[Tuple[float, float]]:
+    """THE KNEE EVERY READER IS SHOWN: ``(H [A/m], B [T])`` of the point of a card's demagnetisation curve from which
+    ``lost_pct`` of the remanence does not come back, or ``None`` without a usable curve.
+
+    From a point (H, B) of the curve the magnet returns along the recoil line to B - slope * H at H = 0; the knee is where
+    that is (1 - lost) * Br.  The slope is the curve's own over its reversible branch, as in ``simulation.demag``.
+
+    IT IS NOT THE FIELD THE SOLVER READS (``MagnetMaterial.h_knee``, the second point of the curve): on most cards that one
+    is the intrinsic coercivity, where the magnet is gone, so a margin counted from it came out too good.  The solver uses
+    it only to find the reversible branch and works on the whole curve; nothing that is calculated reads this function.
+
+    A curve that never loses that much (two points, a straight line) answers with its last point."""
+    try:
+        pts = [(float(p[0]), float(p[1])) for p in (bh_curve or ())]
+    except (TypeError, ValueError, IndexError):
+        return None
+    if len(pts) < 2 or not all(math.isfinite(v) for p in pts for v in p):
+        return None
+    read = pts[1][0] if pts[0][1] <= 0 else pts[0][0]
+    h, b = np.array(sorted(pts)).T
+    if b[-1] <= 0.0 or h[-1] <= h[0]:
+        return None
+    line = h >= 0.6 * read
+    if int(line.sum()) >= 3:
+        slope = float(np.polyfit(h[line], b[line], 1)[0])
+    else:
+        slope = float((b[-1] - b[-2]) / max(h[-1] - h[-2], 1e-9))
+    back = (b - slope * h) / b[-1]
+    kept = 1.0 - float(lost_pct) / 100.0
+    for i in range(h.size - 2, -1, -1):
+        if back[i] < kept:
+            part = (back[i + 1] - kept) / (back[i + 1] - back[i])
+            return float(h[i + 1] + part * (h[i] - h[i + 1])), float(b[i + 1] + part * (b[i] - b[i + 1]))
+    return float(h[0]), float(b[0])
 
 
 def _num(v: Any) -> Optional[float]:

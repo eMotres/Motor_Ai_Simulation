@@ -38,7 +38,8 @@ export interface EmTileSummary {
   /** the card's coercivity grows with temperature (ferrite): the worst state for the Br loss is the coldest start */
   magnet_weakest_cold?: boolean | null;
   magnet_Br_used_T?: number | null;
-  magnet_knee_used_kA_m?: number | null;
+  /** field from which 2 % of Br does not come back at that temperature (server: demag_limit.knee_point) */
+  magnet_knee_kA_m?: number | null;
   /** the assigned grade's maximum working temperature, and the flag a run solved above it carries
    *  (a coupled loop's computed temperature is never clamped - owner 2026-10-30) */
   magnet_limit_c?: number | null;
@@ -584,7 +585,7 @@ export function emTileRows(s: EmTileSummary, view: EmTileView = {}): EmTileSpec[
           tipVars: { limit: _n(lim.magnet_C), card: s.magnet_card ?? '—',
             cardT: num(s.magnet_card_temp_c) != null ? _n(num(s.magnet_card_temp_c) as number) : '—',
             br: num(s.magnet_Br_used_T) != null ? (num(s.magnet_Br_used_T) as number).toFixed(3) : '—',
-            knee: num(s.magnet_knee_used_kA_m) != null ? _n(num(s.magnet_knee_used_kA_m) as number) : '—' } }),
+            knee: num(s.magnet_knee_kA_m) != null ? _n(num(s.magnet_knee_kA_m) as number) : '—' } }),
     // the magnets' Br loss of the same run beside their temperature (owner 2026-12-23); "—" when the record holds none
     num(s.coupling?.magnet_temp_c) == null && num(s.magnet_temp_used_c) == null && num(s.demag?.loss_pct) == null ? null
       : brLossTile(s),

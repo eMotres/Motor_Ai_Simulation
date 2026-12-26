@@ -355,14 +355,24 @@ class MagnetMaterial:
         """The demagnetisation knee field [A/m] the SOLVER reads off this card.
 
         Exactly ``fem_solver_2d``'s and ``simulation/demag.py``'s rule — one
-        definition, so a report, a test and the solve cannot each pick a
+        definition, so a test and the solve cannot each pick a
         different point of the same curve.  ``None`` when the card has no
         2nd-quadrant curve (the linear-model magnets).
+
+        NOT for showing: on most cards it is the intrinsic coercivity, where the
+        magnet is gone.  What a reader is shown is :attr:`knee`.
         """
         bh = self.bh_curve
         if not bh or len(bh) < 2:
             return None
         return float(bh[1][0] if bh[0][1] <= 0 else bh[0][0])
+
+    @property
+    def knee(self) -> Optional[Tuple[float, float]]:
+        """``(H [A/m], B [T])`` from which 2 % of Br does not come back: THE knee
+        every page and report shows (``demag_limit.knee_point``)."""
+        from motor_ai_sim.demag_limit import knee_point
+        return knee_point(self.bh_curve)
 
     # ------------------------------------------------------------------
     # Temperature
@@ -1118,6 +1128,33 @@ def magnet_temp_limit_error(card: "MagnetMaterial",
         grade = getattr(card, "grade_card", None) or getattr(card, "name", "")
         return f"above the {grade} limit of {float(lim):g} °C"
     return None
+
+
+def with_magnet_knee(summary: object) -> object:
+    """A run summary with ``magnet_knee_kA_m``, the knee a reader is shown (:attr:`MagnetMaterial.knee`), ADDED ON A COPY.
+
+    Runs stored before that field state only ``magnet_knee_used_kA_m``, the curve point the solver reads.  The knee is read
+    off the card the run names, at the run's own magnet temperature, and only when that card still gives the Br and the
+    curve point the run recorded; a card that changed since, or one that is not in the library, adds nothing: the pages
+    then show a dash.  Nothing is written back, nothing is computed again."""
+    if not isinstance(summary, dict) or "magnet_knee_kA_m" in summary:
+        return summary
+    name, temp = summary.get("magnet_card"), summary.get("magnet_temp_used_c")
+    br, read = summary.get("magnet_Br_used_T"), summary.get("magnet_knee_used_kA_m")
+    if not name or temp is None or br is None or read is None:
+        return summary
+    try:
+        card = get_magnet(str(name))
+        if card.temperature_c is None or abs(float(temp) - float(card.temperature_c)) > 1e-9:
+            card = card.at_temperature(float(temp))
+        knee = card.knee
+        # the temperature is recorded to 0.1 K, the Br to 0.1 mT, the field to 1 kA/m
+        if (knee is None or card.h_knee is None or abs(card.Br - float(br)) > 5e-4
+                or abs(card.h_knee / 1e3 - float(read)) > 1.5):
+            return summary
+    except Exception:   # noqa: BLE001 - a line of a tooltip never breaks a load
+        return summary
+    return {**summary, "magnet_knee_kA_m": round(knee[0] / 1e3, 0)}
 
 
 def magnet_over_limit(card: "MagnetMaterial",

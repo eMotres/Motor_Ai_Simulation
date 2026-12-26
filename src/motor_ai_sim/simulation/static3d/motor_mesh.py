@@ -196,7 +196,8 @@ def build_section_mesh_2d(section: MotorSection,
                           h_solid: float = 0.70,
                           h_far: Optional[float] = None,
                           grade_far: float = 1.0,
-                          verbose: bool = False) -> Section2D:
+                          verbose: bool = False,
+                          lines: Sequence[Sequence[Tuple[float, float]]] = ()) -> Section2D:
     """Mesh the sector cross-section out to an air disk of radius ``r_box_mm``.
 
     ``h_gap`` is the element size at the air-gap surfaces, ``h_solid`` inside and
@@ -206,6 +207,10 @@ def build_section_mesh_2d(section: MotorSection,
     discretisation identical — which is what makes the truncation bracket a
     truncation measurement instead of a remesh artefact.
 
+    ``lines``: open polylines [mm] that triangle edges must follow although no
+    material changes there (the outline of a coil side).  They must stay inside
+    the sector and clear of its cuts.
+
     Runs out of process (see ``motor_ai_sim.simulation.gmsh_worker``).
     """
     from motor_ai_sim.simulation import gmsh_worker
@@ -213,7 +218,7 @@ def build_section_mesh_2d(section: MotorSection,
     return gmsh_worker.call(
         "motor_ai_sim.simulation.static3d.motor_mesh:_build_section_mesh_2d_impl",
         args=(section, r_box_mm, box_factor, h_gap, h_solid, h_far,
-              grade_far, verbose),
+              grade_far, verbose, tuple(tuple((float(x), float(y)) for x, y in q) for q in lines)),
     )
 
 
@@ -224,7 +229,8 @@ def _build_section_mesh_2d_impl(section: MotorSection,
                           h_solid: float = 0.70,
                           h_far: Optional[float] = None,
                           grade_far: float = 1.0,
-                          verbose: bool = False) -> Section2D:
+                          verbose: bool = False,
+                          lines: Sequence[Sequence[Tuple[float, float]]] = ()) -> Section2D:
     """Worker-side implementation of ``build_section_mesh_2d``."""
     import gmsh
 
@@ -290,7 +296,8 @@ def _build_section_mesh_2d_impl(section: MotorSection,
 
             box_s = occ.addPlaneSurface([_loop(arc)])
             tool_tags = [_surface(pl) for _nm, pl in solids]
-            occ.fragment([(2, box_s)], [(2, t) for t in tool_tags])
+            seams = [occ.addLine(_pt(*a), _pt(*b)) for q in lines for a, b in zip(q[:-1], q[1:])]
+            occ.fragment([(2, box_s)], [(2, t) for t in tool_tags] + [(1, c) for c in seams])
             occ.synchronize()
 
             # Region membership is decided by the GEOMETRY, not by the fragment's
@@ -470,7 +477,7 @@ def _extract_section(gmsh, section: MotorSection,
     # nowhere else until the field is already wrong.
     for r in section.regions:
         got = _tri_area(xyz[:2], t[:, tri_region == names[r.name]])
-        if abs(got - r.area_mm2) > 1e-5 * max(r.area_mm2, 1.0):
+        if abs(got - r.area_mm2) > 3e-5 * max(r.area_mm2, 1.0):       # 1.2e-5 is what a 500 mm stator with thousands of short edges loses
             raise RuntimeError(
                 f"region {r.name!r} meshed at {got:.6f} mm^2 but its polygon is "
                 f"{r.area_mm2:.6f} mm^2 — the cross-section boolean lost or "

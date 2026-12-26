@@ -1,25 +1,28 @@
 # 3D
 
-What it is for: the static field of the magnets in three dimensions, to see the leakage at the ends of the stack that the 2-D simulation cannot show. Administrators only.
+What it is for: the magnetic field solved in three dimensions, to see what 2-D cannot show: leakage at the ends of the stack, the end turns, the field along the shaft. Administrators only.
 
-It solves one repeating sector and one half of the length, without current. It gives no torque under load.
+Sub-tabs: **Geometry** (the solid parts), **Mesh** (the volume mesh), **Simulation** (runs, fields, numbers, losses).
 
-Sub-tabs:
-- **Geometry**: the solid parts of the sector; switches for conductors, the end-turn band and the magnetisation arrows.
-- **Mesh**: the volume mesh, with edges and air.
-- **Fields**: the flux density or the demagnetisation field on the parts.
+Simulation:
+- **From 2-D**: motor, point, current, angle, speed, temperatures, materials, winding. Read only; the links lead to where they are changed.
+- An orange bar names what changed in 2-D after the run; **Run again** repeats it.
+- **3-D settings**: only what exists in 3-D. **Quick** and **Final** fill every value; each can be changed. A grey field is not used; its tip says why.
+- **Expected**: time, memory and elements, scaled from a measured run that the tip names.
+- **Start**, **Cancel**, stage and time left. One 3-D run at a time; it goes on when the page is closed.
+- **Runs of this motor**: "outdated" means that the 2-D side has changed since.
 
-Controls:
-- The mesh fidelity: coarse for a first look, fine for a number.
-- **Solve** starts the calculation and shows the expected time; **cancel** stops it. A solved machine is kept and opens at once the next time.
-- "nonlinear iron": leave it on for rotors with spoke magnets.
-- "cut z" and "cut θ" cut the picture open; "repeat" and "mirror z" only copy the picture, they compute nothing.
+The picture:
+- The first menu picks the field. One that the run does not hold is grey.
+- **Surfaces**, **Sections**, **Air**, **Arrows**, **Lines** switch what is drawn; the value under the pointer is shown beside it.
+- **Sections**: planes X, Y, Z, a free plane with a handle, a cylinder, a cut sector, a cut box; several at once. "Unrolled" draws the cylinder as a map from 0° to 360°.
+- The scale is automatic, logarithmic or fixed. **Picture** saves the view.
 
-Results: the field pictures and a status line with the mesh, the solving time and the share of flux that leaves the stack.
+Numbers: the 3-D value, the stored 2-D value of the same point, the difference. "not calculated in 3-D yet" is never a zero. A total needs every part.
 
-Warnings:
-- "STALE": the field belongs to another machine than the one that is loaded. Solve again.
-- "passport is for a different geometry": the comparison with the stored 2-D result does not hold.
-- "Picard did not converge": do not use the numbers; try a finer mesh.
+Problems:
+- The first run with current of a motor starts with a short 2-D solve that finds the d axis.
+- "No 2-D numbers": the stored 2-D run is missing or belongs to another geometry or point.
+- "not converged": do not use the numbers; try a finer mesh.
 
-Usual order: load the motor, look at Geometry and Mesh, solve coarse, then solve fine if the number matters.
+Usual order: the point in 2-D, a Quick run, then a Final run if the number matters.

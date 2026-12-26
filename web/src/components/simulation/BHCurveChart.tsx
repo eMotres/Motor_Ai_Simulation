@@ -5,13 +5,14 @@
  * The black line is the measured B-H demag curve of the assigned magnet
  * grade (read from materials_library.yaml).  Coloured dots = each
  * magnet's WORST cell (most-demagnetised, most-negative H projected
- * along +M̂) at the FEM-solved operating point.  Dots that fall BELOW
- * the knee (where B crosses zero on the recoil line) are flagged in red
- * — those magnets have crossed into irreversible demagnetisation.
+ * along +M̂) at the FEM-solved operating point.  Dots BEYOND the knee
+ * (the point from which 2 % of Br does not come back, lib/magnetKnee)
+ * are flagged in red.
  */
 import React, { useMemo } from 'react';
 import { Box, Paper, Typography } from '@mui/material';
 import HelpTip from '../common/HelpTip';
+import { kneePoint } from '../../lib/magnetKnee';
 import {
   ResponsiveContainer, ComposedChart, Line, Scatter, XAxis, YAxis,
   CartesianGrid, ReferenceLine, Tooltip, Cell,
@@ -46,26 +47,10 @@ const BHCurveChart: React.FC<Props> = ({
     return m;
   }, [demag_report]);
 
-  // Knee H = where B first crosses zero in the curve.
+  // the field from which 2 % of Br does not come back [kA/m]
   const H_knee = useMemo(() => {
-    if (!bh_curve_magnet || bh_curve_magnet.length < 2) return null;
-    for (let i = 0; i < bh_curve_magnet.length - 1; i++) {
-      const a = bh_curve_magnet[i], b = bh_curve_magnet[i + 1];
-      if (a.B_T <= 0 && b.B_T > 0) {
-        const f = -a.B_T / (b.B_T - a.B_T);
-        return a.H_kA_per_m + f * (b.H_kA_per_m - a.H_kA_per_m);
-      }
-      if (a.B_T >= 0 && b.B_T < 0) {
-        const f = a.B_T / (a.B_T - b.B_T);
-        return a.H_kA_per_m + f * (b.H_kA_per_m - a.H_kA_per_m);
-      }
-    }
-    // Otherwise just the H at the most-negative B
-    let minB = +Infinity, hKnee = bh_curve_magnet[0].H_kA_per_m;
-    for (const p of bh_curve_magnet) {
-      if (p.B_T < minB) { minB = p.B_T; hKnee = p.H_kA_per_m; }
-    }
-    return hKnee;
+    const k = kneePoint((bh_curve_magnet ?? []).map(p => [p.H_kA_per_m, p.B_T]));
+    return k ? k.H : null;
   }, [bh_curve_magnet]);
 
   // Build merged data array for ComposedChart (curve sampled + op points).
@@ -92,7 +77,7 @@ const BHCurveChart: React.FC<Props> = ({
         </Typography>
         <HelpTip title={"Black line: measured BH curve of the magnet grade assigned in the Materials tab. "
           + "Each dot = one magnet's worst-cell operating point (H projected on +M̂, B along the same axis). "
-          + 'Dots below the knee are in irreversible demag.'} />
+          + 'Beyond the knee more than 2 % of Br does not come back.'} />
       </Box>
       <Box sx={{ height: 320 }}>
         <ResponsiveContainer width="100%" height="100%">

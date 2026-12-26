@@ -68,6 +68,8 @@ interface TransientPayload {
   geo_fingerprint?: string;
   stale_geometry?: boolean | null;
   stale_reason?: 'geometry' | 'inputs' | null;
+  /** why, when it is not another cross-section: a run solved with the coils on other teeth */
+  stale_note?: string | null;
   n_steps: number;
   n_steps_per_period: number;
   // What the caller ASKED for, and whether the solver snapped it onto the
@@ -1532,8 +1534,9 @@ const TransientCharts: React.FC<Props> = ({ gamma_deg = 0, I_phase_rms = 85, onS
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5,
           px: 1.25, py: 0.75, borderRadius: 1, bgcolor: 'rgba(239,68,68,0.10)',
           border: '1px solid #b91c1c', color: '#f87171', fontSize: 12, fontWeight: 700 }}>
-          ⚠ STALE — DIFFERENT MACHINE · Run Simulation
-          <HelpTip title={'These waveforms were solved on a different machine than the one now loaded'
+          {data?.stale_note ? '⚠ STALE — OLDER RESULT · Run Simulation' : '⚠ STALE — DIFFERENT MACHINE · Run Simulation'}
+          <HelpTip title={(data?.stale_note ? `These waveforms were ${data.stale_note}`
+            : 'These waveforms were solved on a different machine than the one now loaded')
             + (data?.computed_at ? ` (run of ${data.computed_at})` : '')
             + '. Nothing below describes the current geometry. Press Run Simulation.'} />
         </Box>

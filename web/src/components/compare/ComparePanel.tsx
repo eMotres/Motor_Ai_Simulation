@@ -51,7 +51,16 @@ interface SavedSim {
   created: string;
   params: Record<string, any>;
   results: Record<string, any>;
+  /** why the row's numbers are not of today's motor (server saved_sims): a mark beside the name */
+  note?: string;
 }
+
+/** The mark of such a row. */
+const RowNote: React.FC<{ note?: string }> = ({ note }) => (note ? (
+  <Tooltip title={`These numbers were ${note}.`}>
+    <Box component="span" role="img" aria-label={note} sx={{ color: '#fbbf24', fontWeight: 700, cursor: 'help' }}>⚠ older</Box>
+  </Tooltip>
+) : null);
 
 /** A saved row with what is computed for display beside its params (a copy; the stored row is not touched): the pocket width, and a
  *  smooth outer diameter, which a row saved before the flag was stored states only in its stamp. */
@@ -922,6 +931,7 @@ const ComparePanel: React.FC = () => {
             </IconButton>
           </Tooltip>
           <Box component="span" sx={{ cursor: 'text' }}>{s.name}</Box>
+          <RowNote note={s.note} />
           <IconButton className="renameBtn" size="small" onClick={() => startRename(s)}
             sx={{ opacity: 0.25, transition: 'opacity .15s', color: 'var(--text-3)', p: 0.15,
               '&:hover': { color: '#60a5fa' } }}>
@@ -1056,7 +1066,7 @@ const ComparePanel: React.FC = () => {
                     </Tooltip>
                     <Typography sx={{ flex: 1, minWidth: 0, fontSize: 12.5, fontWeight: 600, color: 'var(--text-0)',
                       overflowWrap: 'anywhere', pt: 0.25 }} onDoubleClick={() => startRename(s)}>
-                      {s.name}
+                      {s.name} <RowNote note={s.note} />
                     </Typography>
                     <IconButton size="small" onClick={() => startRename(s)} aria-label="Rename"
                       sx={{ color: 'var(--text-3)', p: 0.25 }}><EditIcon sx={{ fontSize: 15 }} /></IconButton>

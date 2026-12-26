@@ -2732,10 +2732,11 @@ const SimulationPanel: React.FC<{ active?: boolean }> = ({ active = false }) => 
                 + ' turning the rotor and taking the peak of the phase-A flux linkage (a 24-frame no-load'
                 + ' solve, ~39 s, cached per geometry).'
                 + (lastDaxis != null ? ` Last run solved at ${lastDaxis.toFixed(4)}°.` : '')
-                + ' Type a number to PIN it: the calibration is then skipped entirely and your value is used'
-                + ' as is — right when the zero of this topology is already known (24s/28p sits on 60.000° across'
-                + ' every cross-section measured here). Clear the box to measure it again. Every result says'
-                + ' which of the two it used.'} /> }}
+                + ' Type a number to PIN it: the calibration is then skipped and your value is used. The angle'
+                + ' counts from slot 1, whose coil stands on a wound tooth (24s/28p: 210°). An angle pinned before'
+                + ' 26 December 2026 (24s/28p: 60°) is recognised and turned to today\u2019s slot numbers; the result'
+                + ' says so. An angle more than 30° away from the axis of this winding is refused. Clear the box to'
+                + ' measure it again. Every result says which of the two it used.'} /> }}
               disabled={isRunning}
             />
 

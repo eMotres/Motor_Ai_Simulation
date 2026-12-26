@@ -394,11 +394,8 @@ def coil_slot_index(cp, n_slot: int) -> Optional[int]:
 
     ONE definition, shared by the material build and by every consumer that has
     to reproduce the same grouping (the imposed-current eddy constraints, the
-    J-view snapshot).  The cadquery layout places the copper of one slot on the
-    +x / −x side of the neighbouring teeth, so slot CENTRES sit at the half-pitch
-    offset; rounding to the slot pitch WITHOUT that offset collapses the two
-    halves of a concentrated coil onto the same slot index and forces them to
-    carry the same sign (that is the go/return pattern gone).
+    J-view snapshot).  Slots ``2c`` and ``2c + 1`` are the +/- sides of coil
+    ``c``, which sits on the tooth the CAD winds: ``geometry_2d.slot_of_angle``.
     """
     if cp is None or n_slot <= 0:
         return None
@@ -408,11 +405,8 @@ def coil_slot_index(cp, n_slot: int) -> Optional[int]:
         cx, cy = cp.centroid.x, cp.centroid.y
     except Exception:
         return None
-    ang = math.degrees(math.atan2(cy, cx))
-    if ang < 0:
-        ang += 360.0
-    pitch = 360.0 / n_slot
-    return int((ang - pitch * 0.5) / pitch + 0.5) % n_slot
+    from motor_ai_sim.simulation.geometry_2d import slot_of_angle
+    return slot_of_angle(math.degrees(math.atan2(cy, cx)), n_slot)
 
 
 def coil_copper_areas(

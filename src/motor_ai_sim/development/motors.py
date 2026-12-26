@@ -1723,8 +1723,9 @@ def _attach_panels(points: list[dict], die: str, config: str, cfg: dict) -> None
     read the same numbers as the information panel (owner 2026-11-01).  A store that cannot be read leaves the point as it is."""
     from motor_ai_sim import duty_results
     from motor_ai_sim.development import motor_view
+    from motor_ai_sim.routes import family
     try:
-        full = duty_results.get(die, config) or {}
+        full, slots = duty_results.get(die, config) or {}, family._slots_of(family._die_doc_for_sig(die), cfg)
     except Exception:
         return
     duties = {str(d.get("name") or ""): d for d in (cfg.get("duties") or []) if isinstance(d, dict)}
@@ -1733,7 +1734,7 @@ def _attach_panels(points: list[dict], die: str, config: str, cfg: dict) -> None
         try:
             panel = motor_view.light_panel(motor_view.panel_for_duty(
                 duties.get(name), full.get(name), motor_view.operating_of({"operating_point": duties.get(name) or {}}),
-                point.get("comparison")))
+                point.get("comparison"), slots))
         except Exception:
             panel = None
         if panel:
@@ -1839,11 +1840,11 @@ def motor_view_for(open_die: str, config: str, cfg_path: Path, cfg: dict, author
         row["can_open_configure"] = row["duty"] in configure
         # the duty's saved EM summary: the results panel (motor_view.build_panel) is drawn from it, whole
         row["em_summary"] = summaries.get(row["duty"])
-    view = motor_view.build_view(open_die, config, rows, stored, fields, configure)
-    # per duty: is its stored result of the configuration's CURRENT build (the Motors row's rule, every spelling of the
-    # build)?  None = unknown.  The Thermal tab shows a point's stored temperatures only when this is not True.
     from motor_ai_sim.routes import family
     die_doc = family._die_doc_for_sig(open_die)
+    view = motor_view.build_view(open_die, config, rows, stored, fields, configure, family._slots_of(die_doc, cfg))
+    # per duty: is its stored result of the configuration's CURRENT build (the Motors row's rule, every spelling of the
+    # build)?  None = unknown.  The Thermal tab shows a point's stored temperatures only when this is not True.
     for d in view.get("duties") or []:
         d["build_stale"] = family.stored_build_stale(die_doc, cfg, str(d.get("duty") or ""))
     return view

@@ -26,9 +26,9 @@ MAX_ROUNDS = 7
 MAX_SPOTS = 1500
 
 
-def build(out_dir: str, geometry: dict, *, size: float, name: str, seats=(), local=None, bond_gap: float = 0.0, threads: int = 1,
+def build_impl(out_dir: str, geometry: dict, *, size: float, name: str, seats=(), local=None, bond_gap: float = 0.0, threads: int = 1,
           max_nodes: int = 300_000, ratio: float | None = None) -> dict:
-    """Mesh ``bodies.brep`` of ``out_dir`` and write ``<name>.npz``: nodes, tets (gmsh order turned into ours), body, tris, tri_face
+    """Runs in the child process only (``structural/child.py``), as every gmsh call.  Mesh ``bodies.brep`` of ``out_dir`` and write ``<name>.npz``: nodes, tets (gmsh order turned into ours), body, tris, tri_face
     (the face of the STEP), tri_seat (the number of the bolt seat, -1 elsewhere).
 
     Small holes and fillets are meshed down to ``size / ratio``.  Without ``ratio`` the finest one of RATIOS is taken that stays inside

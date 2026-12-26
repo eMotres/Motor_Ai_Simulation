@@ -139,7 +139,7 @@ def _mesh(folder: Path, task: dict) -> dict:
     n = int(os.environ.get("STRUCTURAL_THREADS", "1"))
     ratio = None
     for name, h in (("fine", size), ("coarse", size * COARSE)):
-        out[name] = mesher.build(str(folder), geo, size=h, name=name, seats=seats, threads=n, ratio=ratio, max_nodes=task.get("max_nodes") or MAX_NODES)
+        out[name] = mesher.build_impl(str(folder), geo, size=h, name=name, seats=seats, threads=n, ratio=ratio, max_nodes=task.get("max_nodes") or MAX_NODES)
         ratio = out[name]["ratio"]
     return {"meshes": out}
 

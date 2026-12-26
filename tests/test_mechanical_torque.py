@@ -446,7 +446,9 @@ def torque_result(client):
                    params={"rpm": 6000, "mesh_size_mm": 3.0, "order": 1,
                            "cases": "single", "loads": "both",
                            "torque_nm": 40.0, "lift_off_solves": 0,
-                           "field": False,
+                           # one sector: the full ring of this machine does not
+                           # settle with friction and is answered without it
+                           "field": False, "symmetry": "sector",
                            "contacts": '{"magnet_rotor": {"type": "separation",'
                                        ' "mu": 0.2}}'})
     assert r.status_code == 200, r.text[:600]
@@ -466,6 +468,7 @@ def test_route_reports_the_loads_the_torque_and_the_reaction(torque_result):
     assert tl["reaction_at"].endswith("bore") and tl["reaction_rows"] > 0
     assert list(out["cases"]) == ["6,000 rpm"]
     c = out["cases"]["6,000 rpm"]
+    assert c["contact"]["friction_note"] is None, c["contact"]["friction_note"]
     # the identity the whole load path is checked by
     assert c["torque_reaction_nm"] == pytest.approx(40.0, rel=1e-2)
     assert c["torque_balance"] == pytest.approx(1.0, rel=1e-2)
@@ -667,8 +670,7 @@ def _live_polys(overrides):
             float(m.parameters.get("motor_length") or 0.0))
 
 
-@pytest.fixture(scope="module")
-def live_torque_result():
+def _solve_live(mesh_size_mm, order, symmetry):
     polys, mats, stack = _live_polys(LIVE_OVERRIDES)
     if polys.get("sleeve") is None:
         pytest.skip("the live machine builds no sleeve at these parameters")
@@ -680,9 +682,36 @@ def live_torque_result():
     }
     return rs.solve_rotor_stress(
         polys, mats, LIVE_RPM, 1.0, 0.0, stack_length_mm=stack,
-        mesh_size_mm=1.5, order=2, with_field=False, contacts=contacts,
-        lift_off_solves=0, case_mode="single", loads="both",
-        torque_nm=LIVE_TORQUE)
+        mesh_size_mm=mesh_size_mm, order=order, with_field=False,
+        contacts=contacts, lift_off_solves=0, case_mode="single", loads="both",
+        torque_nm=LIVE_TORQUE, symmetry=symmetry)
+
+
+@pytest.fixture(scope="module")
+def live_torque_result():
+    """One periodic sector of the machine at the 1.5 mm, second-order mesh.
+
+    Until 2026-12-26 this was the full ring at the same mesh.  Friction never
+    settled there: the solver tried twice and then answered with the separation
+    joints FRICTIONLESS (``contact.friction_note``), which these tests did not
+    read - an hour of the suite for an answer without the friction it is about.
+    The sector settles WITH friction.  What a sector cannot show (it forces every
+    pole to behave alike) is ``test_the_whole_ring_transmits_its_torque_too``.
+    """
+    return _solve_live(1.5, 2, "sector")
+
+
+def _assert_settled_with_friction(out):
+    """The torque left through joints that carry friction - not through the
+    frictionless rescue, which converges and balances just as well."""
+    case = out["cases"][out["primary_case"]]
+    contact = case["contact"]
+    # first of all: without this line every number below may be frictionless
+    assert contact["friction_note"] is None, contact["friction_note"]
+    assert contact["converged"], "the contact never settled"
+    assert not contact["unretained_parts"], contact["unretained_parts"]
+    assert case["torque_reaction_nm"] == pytest.approx(LIVE_TORQUE, rel=1e-2)
+    return case
 
 
 def test_live_machine_transmits_its_torque_to_the_bore(live_torque_result):
@@ -693,11 +722,49 @@ def test_live_machine_transmits_its_torque_to_the_bore(live_torque_result):
     fractions and the bridge stress below are the answer itself.
     """
     out = live_torque_result
+    assert out["mesh"]["n_sectors"] == 10
+    case = _assert_settled_with_friction(out)
+    # the ordinary active set does not settle on this machine; the force-balance
+    # correction does (alone, on a pocket: test_mechanical_contact_globalization)
+    assert case["contact"]["globalized_steps"] > 0
+    assert case["contact"]["equilibrium_residual_rel"] < 1e-8
+
+
+def test_the_whole_ring_transmits_its_torque_too():
+    """The full ring on a coarse mesh: ten poles free to settle differently, each
+    magnet in balance on its own, and a reaction that is not one sector times ten."""
+    out = _solve_live(3.0, 1, "full")
+    assert out["mesh"]["n_sectors"] == 1
+    case = _assert_settled_with_friction(out)
+    balance = case["contact"]["magnet_equilibrium"]["per_magnet_rel"]
+    assert len(balance) == 10 and max(balance) < 1e-8
+
+
+def test_friction_that_never_settles_is_answered_without_it_and_says_so(monkeypatch):
+    """The step to the frictionless answer.  The two tries with friction get one
+    iteration each, so the solver itself reports them unsettled; the third solve
+    has no friction and its full budget, and the answer carries the note."""
+    real, seen = ctc.solve_contact, []
+
+    def one_iteration_with_friction(K, f, cs, basis, **kw):
+        mu = float(np.max(cs.pair_mu))
+        if mu > 0.0:
+            kw["max_iter"] = 1
+        sol = real(K, f, cs, basis, **kw)
+        seen.append((mu, kw["load_steps"], bool(sol.converged)))
+        return sol
+
+    monkeypatch.setattr(ctc, "solve_contact", one_iteration_with_friction)
+    out = _solve_live(3.0, 1, "sector")
     case = out["cases"][out["primary_case"]]
-    assert case["contact"]["converged"], "the contact never settled"
-    assert not case["contact"]["unretained_parts"], \
-        case["contact"]["unretained_parts"]
+    assert seen == [(LIVE_MU, rs.TORQUE_LOAD_STEPS, False),
+                    (LIVE_MU, rs.SPIN_LOAD_STEPS, False),
+                    (0.0, rs.TORQUE_LOAD_STEPS, True)]
+    assert "FRICTIONLESS" in case["contact"]["friction_note"]
+    assert case["contact"]["converged"]
     assert case["torque_reaction_nm"] == pytest.approx(LIVE_TORQUE, rel=1e-2)
+    for joint in ("magnet_rotor", "sleeve_rotor", "sleeve_magnet"):
+        assert case["interfaces"][joint]["stick_fraction"] == 0.0
 
 
 def test_live_machine_pole_and_magnet_slip_and_the_bridge_stress(

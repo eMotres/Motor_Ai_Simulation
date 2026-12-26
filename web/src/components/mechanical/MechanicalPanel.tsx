@@ -270,6 +270,8 @@ const MECH_RESULT_COLS: ColumnDef[] = [
   { key: 'sleeve_hoop_p995_mpa', label: 'Sleeve σθ', unit: 'MPa', d: 0,
     better: 'lo', kind: 'result' },
   { key: 'sf_iron', label: 'SF iron', d: 2, better: 'hi', kind: 'result' },
+  // only a row whose contact did not settle with friction carries it
+  { key: 'contact_friction', label: 'Friction', kind: 'result' },
   { key: 'iron_vm_p995_mpa', label: 'Iron VM p99.5', unit: 'MPa', d: 0,
     better: 'lo', kind: 'result' },
   { key: 'magnet_s1_p995_mpa', label: 'Magnet σ1', unit: 'MPa', d: 0,
@@ -531,14 +533,16 @@ const MechanicalPanel: React.FC = () => {
         const i = c.interfaces?.[pair];
         if (!i) return <Cell value="—" tooltip="these two parts do not touch in this cross-section" />;
         const open = i.open_fraction * 100;
+        // solved without friction: the joint's µ is the asked one, not the one of this answer
+        const loose = !!c.contact?.friction_note;
         // The tangential half is only meaningful once something is pushing
         // sideways, but it is always TRUE, so it is always in the tooltip.
         const tang = i.slip_fraction === undefined ? '' :
-          ` Tangentially: ${((i.stick_fraction ?? 0) * 100).toFixed(0)} % stuck, ${((i.slip_fraction ?? 0) * 100).toFixed(0)} % sliding, largest tangential motion ${fmt(i.slip_max_um, 2)} µm. It carried ${fmt(i.torque_transmitted_nm, 1)} N·m; Coulomb would let it pass at most ${fmt(i.friction_capacity_nm, 0)} N·m (µ·∫p·r·dA). An OPEN facet and a SLIDING one both transmit nothing the joint was asked for — only the stuck share does.`;
+          ` Tangentially: ${((i.stick_fraction ?? 0) * 100).toFixed(0)} % stuck, ${((i.slip_fraction ?? 0) * 100).toFixed(0)} % sliding, largest tangential motion ${fmt(i.slip_max_um, 2)} µm.${loose ? '' : ` Coulomb would let it pass at most ${fmt(i.friction_capacity_nm, 0)} N·m (µ·∫p·r·dA).`} An OPEN facet and a SLIDING one both transmit nothing the joint was asked for — only the stuck share does.`;
         return <Cell value={`${open.toFixed(0)} %`}
           sub={`p̄ ${fmt(i.pressure_mean_mpa)} MPa`}
           colour={i.lift_off ? '#f87171' : (open > 5 ? '#fbbf24' : '#4ade80')}
-          tooltip={`${i.type}${i.mu ? `, µ ${i.mu}` : ''} · ${open.toFixed(1)} % of the ${fmt(i.length_mm, 1)} mm interface is OPEN, largest gap ${fmt(i.gap_max_um, 2)} µm. Contact pressure ${fmt(i.pressure_min_mpa)} … ${fmt(i.pressure_max_mpa)} MPa (a negative value is tension a bonded tie is holding). Net radial force ${fmt(i.radial_force_kn_per_m, 0)} kN per metre of stack. Recovered σn across the facets: ${fmt(i.normal_min_mpa)} … ${fmt(i.normal_max_mpa)} MPa, p95 ${fmt(i.normal_p95_mpa)}.${tang}`} />;
+          tooltip={`${i.type}${loose ? `, ${tx('scope.noFriction')}` : i.mu ? `, µ ${i.mu}` : ''} · ${open.toFixed(1)} % of the ${fmt(i.length_mm, 1)} mm interface is OPEN, largest gap ${fmt(i.gap_max_um, 2)} µm. Contact pressure ${fmt(i.pressure_min_mpa)} … ${fmt(i.pressure_max_mpa)} MPa (a negative value is tension a bonded tie is holding). Net radial force ${fmt(i.radial_force_kn_per_m, 0)} kN per metre of stack. Recovered σn across the facets: ${fmt(i.normal_min_mpa)} … ${fmt(i.normal_max_mpa)} MPa, p95 ${fmt(i.normal_p95_mpa)}.${tang}`} />;
       },
     });
     out.push(ifaceRow('iface', 'Magnet/iron open', 'magnet_rotor',
@@ -586,14 +590,16 @@ const MechanicalPanel: React.FC = () => {
         // walls" — µ = 0, the torque crosses as normal pressure, no friction
         // margin to grade.  The second is a yes.
         const formLocked = tp.held === null && tp.verdict.startsWith('poles held by');
-        const colour = formLocked ? '#4ade80' : tp.held === null ? '#fbbf24'
+        // solved without friction: a path graded on friction has no verdict in this answer
+        const noFriction = !!c.contact.friction_note && !formLocked;
+        const colour = formLocked ? '#4ade80' : noFriction || tp.held === null ? '#fbbf24'
           : (tp.held ? '#4ade80' : '#f87171');
-        const head = formLocked ? 'held · walls' : tp.held === null ? 'no verdict'
+        const head = formLocked ? 'held · walls' : noFriction || tp.held === null ? 'no verdict'
           : (tp.held ? `held · ${fmt(tp.margin, 1)}×` : 'NOT held');
         return <Cell value={head} colour={colour}
           sub={react === null || react === undefined ? ''
             : `reaction ${fmt(react, 1)} N·m`}
-          tooltip={`${tp.verdict}. The bore reacted ${fmt(react, 3)} N·m against ${fmt(tp.applied_nm, 1)} applied (balance ${fmt(bal, 6)}); that is a constraint identity, so anything but 1.000000 means a piece of the rotor is held by nothing and the solve ran away — which is why there is no verdict in that state. Largest tangential motion anywhere on a separation joint: ${fmt(tp.slip_max_um, 1)} µm.`} />;
+          tooltip={`${noFriction ? `${tx('scope.noFriction')}. ` : ''}${tp.verdict}. The bore reacted ${fmt(react, 3)} N·m against ${fmt(tp.applied_nm, 1)} applied (balance ${fmt(bal, 6)}); that is a constraint identity, so anything but 1.000000 means a piece of the rotor is held by nothing and the solve ran away — which is why there is no verdict in that state. Largest tangential motion anywhere on a separation joint: ${fmt(tp.slip_max_um, 1)} µm.`} />;
       },
     });
     out.push({
@@ -1227,11 +1233,11 @@ const MechanicalPanel: React.FC = () => {
           const text = tx(`scope.${l.key}`, {
             part: l.part ? tx(`scope.part.${l.part}`) : '',
             modes: (l.modes ?? []).map((m) => tx(`scope.mode.${m}`)).join(', '),
-            mpa: fmt(l.mpa, 1), fit: fmt(l.fitMm, 3), rpm: Math.round(l.rpm ?? 0).toLocaleString(),
+            n: l.n ?? 0, total: l.total ?? 0, mpa: fmt(l.mpa, 1), fit: fmt(l.fitMm, 3), rpm: Math.round(l.rpm ?? 0).toLocaleString(),
             temp: fmt(l.tempC, 0), limit: fmt(l.limitC, 0) });
           return (
             <Tooltip key={`${l.key}-${l.part ?? ''}`} title={tx(`scope.${l.key}Tip`)}>
-              <Typography sx={{ ...lbl, mt: 0.75, mr: 2, color: colour, cursor: 'help',
+              <Typography sx={{ ...lbl, whiteSpace: 'normal', mt: 0.75, mr: 2, color: colour, cursor: 'help',
                 borderBottom: `1px dotted ${colour}`, display: 'inline-block' }}>
                 {l.tone === 'note' ? '' : '⚠ '}{text}
               </Typography>

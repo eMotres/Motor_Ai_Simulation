@@ -48,6 +48,8 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 
 from motor_ai_sim.sleeve import has_sleeve
+from motor_ai_sim import friction_note as _FN
+from motor_ai_sim.friction_note import solved_without_friction
 
 
 def _col_sleeved(col: Any) -> bool:
@@ -6184,8 +6186,9 @@ def duty_warnings(ctx: Dict[str, Any]) -> List[Dict[str, Any]]:
             "note": str(ctx["rotor_not_retained"])})
     out.append(_warn(
         "safety_factor", duty,
-        "Mechanical safety factor%s" % (
-            " (%s)" % ctx["sf_min_part"] if ctx.get("sf_min_part") else ""),
+        "Mechanical safety factor%s%s" % (
+            " (%s)" % ctx["sf_min_part"] if ctx.get("sf_min_part") else "",
+            ", " + _FN.SHORT if ctx.get("sf_without_friction") else ""),
         ctx.get("sf_min"), ctx.get("sf_limit", SF_ACCEPT), "",
         "Thicken the sleeve or raise its interference, shorten the magnet "
         "overhang, add material at the bridge root%s.%s"
@@ -9098,6 +9101,7 @@ def _warning_context(col: Dict[str, Any], *, mats: Dict[str, Any],
         parts = ms.get("parts") or {}
         ctx["sf_min"] = _numf(ms.get("sf_min"))
         ctx["sf_min_part"] = ms.get("sf_min_part")
+        ctx["sf_without_friction"] = solved_without_friction(ms)
         # "not retained — fails" (owner rule 2026-10-25, no adhesive): a FAIL
         # has no SF, and the reason is what the warnings row prints instead.
         _ret = ms.get("retention") if isinstance(ms.get("retention"), dict) else {}
@@ -17776,6 +17780,9 @@ def mech_percentile_text(case: Dict[str, Any]) -> str:
                 % (_rw[0].upper() + _rw[1:],
                    ("" if _sl is None
                     else " — sleeve SF %s carries the retention" % _fmt(_sl, 2))))
+    if solved_without_friction(case):
+        tail += (" The contact did not settle with friction: these stresses and "
+                 "factors are of the same rotor with frictionless joints.")
     return ("Stresses are AVERAGED onto the nodes of each part. SF = strength "
             "over the averaged peak of the 'Criterion' column; the unaveraged "
             "column and p99.5 are singularity gauges, not sizing numbers. "
@@ -19989,6 +19996,9 @@ def torque_path_cell(m: Optional[Dict[str, Any]]) -> Optional[str]:
     if not isinstance(m, dict):
         return None
     tp = m.get("torque_path") or {}
+    # a path graded on friction says nothing about an answer without it; the pocket walls hold by pressure and stay
+    if solved_without_friction(m) and tp and not str(tp.get("verdict") or "").startswith("poles held by"):
+        return "no verdict (solved without friction)"
     if tp.get("held") is True:
         return "held"
     if tp.get("held") is False:
@@ -20041,7 +20051,7 @@ def overspeed_case_cell(m: Optional[Dict[str, Any]], overspeed_rpm: Any) -> str:
     rpm = _numf((m or {}).get("rpm")) if isinstance(m, dict) else None
     sf = _numf((m or {}).get("sf_min")) if isinstance(m, dict) else None
     if ov is not None and rpm is not None and sf is not None and rpm >= ov - 0.5:
-        return "SF %s at %s" % (_fmt(sf, 2), _fmt(rpm, 0, "rpm"))
+        return "SF %s at %s%s" % (_fmt(sf, 2), _fmt(rpm, 0, "rpm"), ", " + _FN.SHORT if solved_without_friction(m) else "")
     return "pending" + (" (%s)" % _fmt(ov, 0, "rpm") if ov is not None else "")
 
 
@@ -20089,7 +20099,8 @@ def mech_compare_rows(cols: List[Dict[str, Any]],
     # hold its magnets without adhesive reads as a FAIL, never as an SF.
     S("Lowest safety factor (target ≥ %s)" % _fmt(ROTOR_SF_TARGET, 0),
       lambda c: (ROTOR_NOT_RETAINED if case_not_retained(_m(c))
-                 else rotor_sf_cell((_m(c) or {}).get("sf_min"))))
+                 else rotor_sf_cell((_m(c) or {}).get("sf_min"))
+                 + ("; " + _FN.SHORT if solved_without_friction(_m(c)) else "")))
     S("…on part", lambda c: (_m(c) or {}).get("sf_min_part"))
     S("Worst case solved", lambda c: rotor_worst_case_words(_m(c)))
     S("Magnetic pull in the case", lambda c: (short_cell(((_m(c) or {}).get("pull") or {}).get("label"), 50)
@@ -20161,6 +20172,8 @@ def mech_compare_rows(cols: List[Dict[str, Any]],
           lambda c: _p(c, "magnet", "principal_max_p995_mpa"), 1)
     # ONE LINE EACH, no contradiction (owner 2026-10-26, edits 2-3; H01): the pressure contact's opening is a
     # number, not a verdict; the retention cell carries the seated travel (the duplicate row is merged into it)
+    S("Contact friction", lambda c: "none: with friction the contact did not settle"
+      if solved_without_friction(_m(c)) else None)
     S("Contact opening, retention joint", lambda c: contact_open_cell(_m(c)))
     S("Torque path", lambda c: torque_path_cell(_m(c)))
     S("Magnet retention", lambda c: magnet_retention_cell(_m(c)))
@@ -20207,6 +20220,13 @@ def mech_compare_rows(cols: List[Dict[str, Any]],
 
 
 def _limit_speed_words(ls: Optional[Dict[str, Any]]) -> Optional[str]:
+    """The limit speed in words, and whether the search used speeds that were solved without friction."""
+    txt = _limit_speed_found(ls)
+    loose = _FN.limit_speed_words(ls)
+    return "%s; %s" % (txt, loose) if txt is not None and loose else txt
+
+
+def _limit_speed_found(ls: Optional[Dict[str, Any]]) -> Optional[str]:
     """'25,400 rpm — sleeve', 'not reached (search range)', or None when
     there is no block at all — the caller then prints the mandatory
     "not solved" text, never a blank cell."""

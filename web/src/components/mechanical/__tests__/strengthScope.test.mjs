@@ -22,6 +22,22 @@ test('no result, no line; an old result says only that the load is static', () =
   assert.deepEqual(scopeLines({}).map((l) => l.key), ['static']);
 });
 
+test('an answer solved without friction says so; one with friction says nothing', () => {
+  const cases = (note) => ({ a: { contact: { friction_note: null } }, b: { contact: { friction_note: note } } });
+  assert.deepEqual(scopeLines({ cases: cases('the frictional contact never settled') }).map((l) => [l.key, l.tone]), [['noFriction', 'warn'], ['static', 'note']]);
+  assert.deepEqual(scopeLines({ cases: cases(null) }).map((l) => l.key), ['static']);
+  assert.deepEqual(scopeLines({ cases: { old: {} } }).map((l) => l.key), ['static']);
+  assert.deepEqual(scopeLines({ limit_speed: { n_solves: 5, without_friction_rpm: [9000, 9500] } })[0], { key: 'limitNoFriction', tone: 'warn', n: 2, total: 6 });
+  assert.deepEqual(scopeLines({ limit_speed: { n_solves: 5 } }).map((l) => l.key), ['static']);
+  for (const lng of ['en', 'zh-CN']) {
+    const { scope: words } = JSON.parse(readFileSync(new URL(`../../../locales/${lng}/mechanical.json`, import.meta.url), 'utf8'));
+    assert.ok(words.noFriction && words.noFrictionTip && words.limitNoFriction && words.limitNoFrictionTip);
+  }
+  // the torque path is graded on friction: no "held" beside such an answer
+  const panel = readFileSync(new URL('../MechanicalPanel.tsx', import.meta.url), 'utf8');
+  assert.match(panel, /noFriction \|\| tp\.held === null \? 'no verdict'/);
+});
+
 test('modes without a card value are named per part', () => {
   const l = scopeLines({ strength_scope: scope({ missing: [
     { part: 'sleeve', mode: 'transverse_tension', checked: false },

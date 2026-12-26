@@ -32,12 +32,15 @@ export interface HubJoint {
 }
 
 export interface ScopeLine {
-  key: 'static' | 'missing' | 'overTemp' | 'hubGlued' | 'hubGluedIdle' | 'hubKeyed' | 'hubKeyedNoFit';
+  key: 'noFriction' | 'limitNoFriction' | 'static' | 'missing' | 'overTemp' | 'hubGlued' | 'hubGluedIdle' | 'hubKeyed' | 'hubKeyedNoFit';
   tone: 'note' | 'warn' | 'bad';
   part?: string;
   /** mode names of the `missing` line, translated by the caller */
   modes?: string[];
   mpa?: number;
+  /** speeds of the limit-speed search solved without friction, of all it solved */
+  n?: number;
+  total?: number;
   rpm?: number;
   tempC?: number;
   limitC?: number;
@@ -45,7 +48,9 @@ export interface ScopeLine {
 }
 
 export function scopeLines(
-  res: { strength_scope?: StrengthScope; hub_joint?: HubJoint | null } | null | undefined,
+  res: { strength_scope?: StrengthScope; hub_joint?: HubJoint | null;
+    cases?: Record<string, { contact?: { friction_note?: string | null } }>;
+    limit_speed?: { n_solves: number; without_friction_rpm?: number[] } | null } | null | undefined,
 ): ScopeLine[] {
   if (!res) return [];
   const out: ScopeLine[] = [];
@@ -53,6 +58,9 @@ export function scopeLines(
   for (const o of sc?.over_temperature ?? []) {
     out.push({ key: 'overTemp', tone: 'bad', part: o.part, tempC: o.temp_c, limitC: o.limit_c });
   }
+  if (Object.values(res.cases ?? {}).some((c) => c.contact?.friction_note)) out.push({ key: 'noFriction', tone: 'warn' });
+  const loose = res.limit_speed?.without_friction_rpm?.length;
+  if (res.limit_speed && loose) out.push({ key: 'limitNoFriction', tone: 'warn', n: loose, total: res.limit_speed.n_solves + 1 });
   for (const part of Array.from(new Set((sc?.missing ?? []).map((m) => m.part)))) {
     out.push({ key: 'missing', tone: 'warn', part,
       modes: (sc?.missing ?? []).filter((m) => m.part === part).map((m) => m.mode) });

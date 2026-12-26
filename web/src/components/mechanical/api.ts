@@ -257,6 +257,8 @@ export interface CaseResult {
   contact: {
     converged: boolean; iterations: number; max_penetration_um: number;
     n_frozen_pairs: number; n_bodies: number; unretained_parts: string[];
+    /** set when the solve with friction did not settle and this answer has frictionless joints */
+    friction_note?: string | null;
     /** Parts that came loose at temperature and were TRAVELLED onto the surface
      *  that retains them, instead of being pinned where they floated
      *  (2026-09-09, "the magnet must seat on the tab, like in Fusion"). Empty on
@@ -397,6 +399,8 @@ export interface LimitSpeedResult {
   searched_to_rpm?: number | null;
   sf_at_searched_to?: number | null;
   stopped_by?: 'cap' | 'budget' | null;
+  /** speeds of the search answered without friction; absent when none was */
+  without_friction_rpm?: number[];
 }
 
 export interface RotorStress {

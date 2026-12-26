@@ -23,6 +23,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from motor_ai_sim import workspace as _WSP
 from motor_ai_sim import jobs as _JOBS
 from motor_ai_sim import run_history as _RH
+from motor_ai_sim.friction_note import solved_without_friction
 from motor_ai_sim.progress import poll as _progress_poll
 from motor_ai_sim.progress import route_progress as _route_progress
 
@@ -1698,6 +1699,7 @@ def limit_speed(
                     _hist_hit["entry"], _hist_hit["payload"])
 
         solves_done = 0
+        no_friction: list[float] = []        # speeds answered without friction
 
         def _solve_rpm(cand_rpm: float):
             nonlocal solves_done
@@ -1726,6 +1728,8 @@ def limit_speed(
                 # speed nobody asked to see reported.
                 return 0.0, (exc.pair or None), {}, None
             _case_name, case = next(iter(out["cases"].items()))
+            if solved_without_friction(case):
+                no_friction.append(float(cand_rpm))
             if rsm.case_failed(case):
                 # Not retained without adhesive at this speed (2026-10-25): a
                 # FAIL is below any target factor, exactly like a runaway.
@@ -1803,6 +1807,8 @@ def limit_speed(
         block["sleeve_temp_c"] = float(sleeve_temp_c)
         block["geo_fingerprint"] = fp
         block["analysed_rpm"] = rpm0
+        if no_friction:
+            block["without_friction_rpm"] = sorted(no_friction)
 
         out0["limit_speed"] = block
         out0["solve_time_s"] = round(time.time() - t0, 2)
@@ -2060,6 +2066,8 @@ def _auto_limit_speed(out: Dict[str, Any], geo: Optional[str],
             override_props = _override_props()
 
             solves_done = 0
+            # speeds answered without friction, the analysed one included
+            no_friction = [rpm0] if solved_without_friction(case0) else []
 
             def _solve_rpm(cand_rpm: float):
                 nonlocal solves_done
@@ -2086,6 +2094,8 @@ def _auto_limit_speed(out: Dict[str, Any], geo: Optional[str],
                 except rsm.RotorRanAway as exc:
                     return 0.0, (exc.pair or None), {}
                 _name, sol_case = next(iter(sol["cases"].items()))
+                if solved_without_friction(sol_case):
+                    no_friction.append(float(cand_rpm))
                 if rsm.case_failed(sol_case):
                     # not retained without adhesive — below any target
                     return 0.0, sol_case.get("sf_min_part"), {}
@@ -2113,6 +2123,8 @@ def _auto_limit_speed(out: Dict[str, Any], geo: Optional[str],
         })
         if pull_spec is not None:
             block["pull"] = dict(pull_params)
+        if no_friction:
+            block["without_friction_rpm"] = sorted(no_friction)
         if fp:
             if len(_LIMIT_SPEED_AUTO_CACHE) >= _LIMIT_SPEED_AUTO_MAX:
                 _LIMIT_SPEED_AUTO_CACHE.popitem(last=False)

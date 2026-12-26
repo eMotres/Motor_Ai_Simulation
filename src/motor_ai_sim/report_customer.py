@@ -18,6 +18,8 @@ from __future__ import annotations
 import math
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
+from motor_ai_sim import friction_note
+
 MET, NOT_MET, NOT_COMPUTED = "met", "not met", "not computed"
 CUSTOMER_INPUT_NEEDED = "customer input needed"
 PENDING = "pending"
@@ -545,7 +547,8 @@ def overspeed_cell(cols: Sequence[Mapping[str, Any]], overspeed_rpm: Optional[fl
         if rpm is not None and rpm >= ov - 0.5:
             sf = _num(rs.get("sf_min")) or _num(rs.get("worst_sf"))
             if sf is not None:
-                return "SF %s at %s" % (_fmt(sf, 2), _fmt(rpm, 0, "rpm")), sf
+                loose = ", " + friction_note.SHORT if friction_note.solved_without_friction(rs) else ""
+                return "SF %s at %s%s" % (_fmt(sf, 2), _fmt(rpm, 0, "rpm"), loose), sf
     return "%s (%s)" % (PENDING, _fmt(ov, 0, "rpm")), None
 
 

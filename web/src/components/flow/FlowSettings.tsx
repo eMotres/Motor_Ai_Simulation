@@ -10,8 +10,9 @@ import { RoundsTable, said } from './FlowTables';
 type T = ReturnType<typeof useTranslation>['t'];
 /** A refusal in the language of the page; the server's English text when this page does not know its code. */
 export const problemText = (t: T, p: Problem): string => {
-  const field = t(`set.${p.field}`, { defaultValue: p.field });
-  return t(`problem.${p.code}`, { field, low: p.values?.low as number, high: p.values?.high as number, defaultValue: p.text });
+  const field = t(`set.${p.field}`, { defaultValue: p.field }), parts = (p.values?.parts ?? []) as { key: string; value: number; low: number; high: number }[];
+  return t(`problem.${p.code}`, { field, low: p.values?.low as number, high: p.values?.high as number, defaultValue: p.text,
+    parts: parts.map((x) => t(`area.${x.key}`, { value: fmt(x.value), low: x.low, high: x.high, defaultValue: x.key })).join('; ') });
 };
 export const spanText = (t: T, seconds: number): string => { const s = span(seconds); return t(`time.${s.unit}`, { value: s.value }); };
 

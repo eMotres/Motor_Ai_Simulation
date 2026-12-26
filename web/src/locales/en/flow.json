@@ -17,7 +17,7 @@
     "air_speed_ms": "Speed of the air that reaches the motor. 0 = the ends of the gap are closed.",
     "air_temp_c": "Temperature of the air before it reaches the motor.",
     "rpm": "Speed at which the rotor turns in the calculation.",
-    "fineness": "How finely the air is divided into cells. Coarse is for a first look, medium for a result, fine to prove a result. The run states its uncertainty.",
+    "fineness": "How finely the air is divided into cells. Coarse is for a first look, medium for a result, fine to prove a result. The run says how much the answer moves between its meshes.",
     "coupled": "On: temperatures and losses are calculated in turn until they no longer change, because copper losses rise with temperature and magnets weaken. Off: the flow only, at the temperatures known today."
   },
   "basis": {
@@ -90,8 +90,13 @@
     "range": "{field} must lie between {low} and {high}",
     "not_delivered": "{field}: the connected solver cannot do this yet",
     "own_motor": "Flow runs are kept for motors of the shared catalogue only",
-    "no_current": "The losses follow from the current, and this operating point has no stored current. Order the flow alone, or compute the operating point first.",
-    "closed_gap": "Losses and temperatures together can be calculated for open motors only so far: the heat of a closed motor leaves through its housing and its mount, which an order does not contain yet. Switch this off for a closed gap."
+    "no_current": "The losses follow from the current, and this operating point has none. Order the flow alone, or compute the operating point first.",
+    "closed_gap": "Losses and temperatures together can be calculated for open motors only so far: the heat of a closed motor leaves through its housing and its mount, which an order does not contain yet. Switch this off for a closed gap.",
+    "standing": "The rotor has to turn: the checked cases begin at {low} rpm.",
+    "sleeve": "A rotor with a sleeve cannot be calculated yet: none of the checked cases has one.",
+    "no_gap": "The stored motor does not say how wide its air gap is.",
+    "area": "Not calculated, because it lies outside of what this calculation was checked for: {parts}.",
+    "engine_unnamed": "The connected solver does not say which version it is, so nobody could tell whose results it brings."
   },
   "from2d": {
     "title": "From 2-D",
@@ -207,7 +212,7 @@
     "check": "Check",
     "value": "Value",
     "limit": "Limit",
-    "mesh": "Calculated on {levels} meshes from {from} to {to} cells; the mesh leaves an uncertainty of {pct} %."
+    "mesh": "Calculated on {levels} meshes from {from} to {to} cells. Between the two finest ones the answer moves by {step} %; {pct} % for it are in the plus-minus."
   },
   "verdict": {
     "passed": "Yes, {judged, plural, one {its one check} other {all # checks}} passed",
@@ -222,7 +227,8 @@
   },
   "headline": {
     "title": "Result",
-    "range": "{low} to {high} with the inputs nobody measured"
+    "range": "{low} to {high} from the inputs nobody measured",
+    "rangeLoop": "{low} to {high} from the inputs nobody measured, losses held"
   },
   "temps": {
     "title": "Temperatures, °C",
@@ -237,7 +243,7 @@
     "otherPoint": "No difference is given: the two columns belong to different points.",
     "none": "The application has no temperatures for this operating point yet.",
     "storedAt": "The application calculated its values on {when}.",
-    "rangeTip": "The range that the uncertainty of the calculated flow leaves, in kelvin."
+    "rangeTip": "Kelvin below and above, from the air speed in front of the slots that nobody measured and from the plus-minus of the flow, losses held. End turns, outside and holders follow today's formulas; their error is not in it."
   },
   "losses": {
     "title": "Losses by part",
@@ -517,7 +523,16 @@
     "hottest_place_of_the_winding": "Hottest place of the winding",
     "hottest_place_of_the_magnets": "Hottest place of the magnets",
     "remanence_lost_for_good_by_volume": "Remanence lost for good, by volume",
-    "mesh_number_of_cells": "Mesh, number of cells"
+    "mesh_number_of_cells": "Mesh, number of cells",
+    "watts_heat_of_the_arrows_against_the_records_of_the_solver_whole_stack": "Watts: heat of the arrows against the records of the solver, whole stack",
+    "heat_what_one_side_gives_against_what_the_other_takes_worst_of_all_meshes": "Heat: what one side gives against what the other takes, worst of all meshes",
+    "heat_surfaces_against_stream_worst_of_all_meshes": "Heat: surfaces against stream, worst of all meshes",
+    "air_in_against_out_worst_of_all_meshes": "Air: in against out, worst of all meshes",
+    "mesh_how_much_the_answer_still_hangs_on_it": "Mesh: how much the answer still hangs on it",
+    "longest_time_step_so_many_times_friction_crosses_the_thinnest_cell_in_it": "Longest time step: so many times friction crosses the thinnest cell in it",
+    "part_of_the_averaging_that_the_records_leave_out": "Part of the averaging that the records leave out",
+    "rounds_temperatures_the_last_losses_were_calculated_at_against_those_that_followed_from_them": "Rounds: temperatures the last losses were calculated at against those that followed from them",
+    "rounds_bearing_temperature_its_friction_was_calculated_at_against_the_one_that_followed": "Rounds: bearing temperature its friction was calculated at against the one that followed"
   },
   "need": {
     "reference_case": "a published or measured case that this kind of calculation was held against",
@@ -531,7 +546,21 @@
     "settled_heat": "whether the heat has stopped moving",
     "loop_balance": "losses against the heat that leaves",
     "loop_table": "thermal map against the calculated air",
-    "loop_change": "last change of the temperatures"
+    "loop_change": "last change of the temperatures",
+    "watts": "heat in watts against the records of the solver",
+    "arrows": "heat paths in watts against the answer for the whole stack",
+    "y_plus_sides": "wall distance of the first cell on the sides of slots and recesses",
+    "viscous_number": "length of the time step",
+    "records": "whether the records cover the whole averaging",
+    "settled_cross_flow": "whether the vortices have stopped growing",
+    "meshes": "two different meshes, each with its own checks",
+    "half_head": "the case with half the head in front of the slots",
+    "same_numbers": "the same numbers in the answer and in its meshes",
+    "fingerprint": "the order it was calculated for",
+    "loop_in_out": "temperatures the last losses were calculated at against those that followed",
+    "loop_bearing": "temperature of the bearings against their friction",
+    "loop_starts": "the same answer from a cold and from a hot start",
+    "loop_settled": "rounds of losses and temperatures that have settled"
   },
   "line": {
     "waiting_for_a_free_place_on_the_server": "waiting for a free place on the server",
@@ -571,6 +600,57 @@
     "last_thermal_result_of_the_application_for_this_duty": "Last thermal result of the application for this duty",
     "settings_of_this_run": "Settings of this run",
     "stored_motor": "Stored motor",
-    "electromagnetic_calculation_of_the_application_n_steps_a_period_at_the_temperatures_of_the_last_round": "Electromagnetic calculation of the application, {a} steps a period, at the temperatures of the last round"
+    "electromagnetic_calculation_of_the_application_n_steps_a_period_at_the_temperatures_of_the_last_round": "Electromagnetic calculation of the application, {a} steps a period, at the temperatures of the last round",
+    "range_from_the_unknown_air_speed_in_front_of_the_slots_and_the_plus_minus_of_the_flow_losses_held_clearance_as_drawn_end_turns_outside_holders_and_faces_follow_today_s_formulas_whose_error_is_not_in_it_losses_and_temperatures_in_one_loop_n_rounds": "Range: from the unknown air speed in front of the slots and the plus-minus of the flow, losses held; clearance as drawn. End turns, outside, holders and faces follow today's formulas, whose error is not in it. Losses and temperatures in one loop, {a} rounds.",
+    "range_from_the_unknown_air_speed_in_front_of_the_slots_and_the_plus_minus_of_the_flow_losses_held_clearance_as_drawn_end_turns_outside_holders_and_faces_follow_today_s_formulas_whose_error_is_not_in_it_losses_and_temperatures_in_one_loop_n_rounds_n_steps_a_period_a_quick_look_not_a_final_point": "Range: from the unknown air speed in front of the slots and the plus-minus of the flow, losses held; clearance as drawn. End turns, outside, holders and faces follow today's formulas, whose error is not in it. Losses and temperatures in one loop, {a} rounds, {b} steps a period: a quick look, not a final point.",
+    "largest_courant_number_n_friction_crossed_the_thinnest_cell_n_mm_n_times_in_the_longest_step": "largest Courant number {a}; friction crossed the thinnest cell ({b} mm) {c} times in the longest step",
+    "last_n_of_n_turns_over_time": "last {a} of {b} turns, over time",
+    "as_the_solver_ran_and_as_the_mesh_is_above_about_n_it_drives_a_flow_of_its_own": "as the solver ran and as the mesh is; above about {a} it drives a flow of its own",
+    "winding_and_magnets_the_larger_one": "winding and magnets, the larger one",
+    "n_w_in_the_arrows_n_w_in_the_records": "{a} W in the arrows, {b} W in the records",
+    "not_the_result_of_this_order_it_does_not_say_which_order_it_was_calculated_for": "What came back does not say which order it was calculated for; it was not taken over.",
+    "not_the_result_of_this_order_it_was_calculated_for_another_motor_operating_point_or_setting": "What came back was calculated for another motor, operating point or setting; it was not taken over.",
+    "not_the_result_of_this_order_it_was_calculated_with_another_version_of_the_solver": "What came back was calculated with another version of the solver; it was not taken over. Order it again.",
+    "the_rotor_has_to_turn_n_rpm_is_not_calculated_the_checked_cases_begin_at_n_rpm": "The rotor has to turn: {a} rpm is not calculated, the checked cases begin at {b} rpm.",
+    "a_rotor_with_a_sleeve_is_not_calculated_yet_none_of_the_checked_cases_has_one": "A rotor with a sleeve cannot be calculated yet: none of the checked cases has one.",
+    "the_order_was_changed_on_its_way_here_order_it_again": "The order was changed on its way to the solver: order it again.",
+    "the_solver_was_renewed_after_this_order_was_given_order_it_again": "The solver was renewed after this order was given: order it again.",
+    "the_order_in_this_folder_is_not_the_one_that_was_begun_order_it_again": "The order is not the one that was begun: order it again.",
+    "the_solver_was_renewed_while_this_order_was_calculated_order_it_again": "The solver was renewed while this order was calculated: order it again.",
+    "worst_of_all_meshes": "The worst of all meshes counts.",
+    "up_to_about_n_the_speed_grows_in_a_straight_line_from_the_wall_and_one_cell_is_enough_for_its_slope": "Up to about {a} the speed grows in a straight line from the wall, and one cell is enough for its slope.",
+    "three_times_the_change_between_the_two_meshes": "Three times the change between the two meshes.",
+    "from_three_meshes_observed_order_n": "From three meshes, observed order {a}.",
+    "three_times_the_change_between_the_meshes_no_clean_order": "Three times the change between the meshes; they show no clean order.",
+    "not_looked_at_in_one_of_the_meshes": "Not looked at in one of the meshes.",
+    "not_looked_at": "Not looked at.",
+    "when_the_whole_head_of_n_m_s_stands_in_front_of_the_slots_at_the_surface_temperatures_of_the_thermal_map_both_are_inputs_today_s_formulas_n_w": "When the whole head of {a} m/s stands in front of the slots, at the surface temperatures of the thermal calculation; both are inputs. Today's formulas give {b} W.",
+    "gap_n_slot_mouths_n_g_s": "Through the gap {a} g/s, through the slot mouths {b} g/s.",
+    "whole_stack_the_formula_for_smooth_walls_gives_n_w_k": "For the whole stack. The formula for smooth walls gives {a} W/K.",
+    "the_formula_counts_smooth_walls_the_thermal_map_of_the_application_has_the_slots_as_well_and_comes_to_less_than_the_formula": "The formula counts smooth walls. The thermal calculation of the application has the slots as well and comes to less.",
+    "the_formula_lets_the_wash_through_at_its_full_speed": "The formula lets the wash through at its full speed.",
+    "the_same_losses_and_the_same_map_with_today_s_formulas_for_the_gap_and_the_slot_mouths": "The same losses and the same thermal calculation, with today's formulas for the gap and the slot mouths.",
+    "plus_minus_the_calculation_meshes_time_and_what_the_method_missed_on_published_cases_root_of_the_sum_of_squares_range_the_unknown_inputs_as_well_every_one_of_them_at_its_worst_end_the_answer_n_w": "Plus-minus: the calculation itself, that is meshes, time and what the method missed on published cases (root of the sum of squares). Range: the inputs nobody measured as well, each at its worst end. The answer is {a} W.",
+    "plus_minus_the_calculation_meshes_time_and_what_the_method_missed_on_published_cases_root_of_the_sum_of_squares_range_the_unknown_inputs_as_well_every_one_of_them_at_its_worst_end_the_answer_n_w_k": "Plus-minus: the calculation itself, that is meshes, time and what the method missed on published cases (root of the sum of squares). Range: the inputs nobody measured as well, each at its worst end. The answer is {a} W/K.",
+    "the_most_it_missed_by_gap_with_a_stream_along_the_shaft_n_to_n_slotted_rotor_n": "The most it missed by: a gap with a stream along the shaft {a} to {b} %, a slotted rotor {c} %.",
+    "exact_solutions_within_n": "Exact solutions are met within {a} %.",
+    "nobody_measured_it_calculated_once_more_with_half_the_head_the_heat_goes_with_the_head_to_the_power_n": "Nobody measured it. Calculated once more with half the head: the heat goes with the head to the power {a}.",
+    "no_second_air_speed_was_calculated": "No second air speed was calculated.",
+    "the_watts_go_with_the_difference_to_the_air_that_comes_in_the_w_k_do_not_change": "The watts go with the difference to the air that comes in; the watts per kelvin do not change.",
+    "its_viscosity_and_conductivity_are_taken_at_one_temperature": "Its viscosity and conductivity are taken at one temperature.",
+    "by_the_conduction_formula_not_calculated": "By the conduction formula, not calculated.",
+    "through_the_conductivity_of_the_air": "Through the conductivity of the air.",
+    "gap_and_slot_mouths_with_the_calculated_air_the_other_paths_as_the_application_has_them_today": "Gap and slot mouths with the calculated air; the other paths as the application has them today.",
+    "straight_part_and_end_turns": "Straight part and end turns.",
+    "known_not_part_of_the_heat_balance_of_the_map": "Known, but not part of the heat balance of the thermal calculation.",
+    "not_counted_the_map_has_its_own_value_of_this_friction_in_the_line_above": "Not counted: the thermal calculation has its own value of this friction in the line above."
+  },
+  "area": {
+    "clearance": "clearance {value} mm (checked {low} to {high})",
+    "surface": "rotor surface {value} m/s (checked {low} to {high})",
+    "air": "air {value} m/s (checked {low} to {high})",
+    "reynolds": "Reynolds number of the gap {value} (checked {low} to {high})",
+    "taylor": "Taylor number of the gap {value} (checked {low} to {high})",
+    "mach": "Mach number of the rotor surface {value} (checked {low} to {high})"
   }
 }

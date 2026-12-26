@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from . import result as R
+from . import prints as P, result as R
 
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_\-]{2,79}$")
 RUN_ID = re.compile(r"^flow-[0-9]{8}T[0-9]{6}-[0-9a-f]{6}$")
@@ -157,7 +157,12 @@ def retag(old: Tuple[str, Optional[str]], new: Tuple[str, Optional[str]], *, dry
             if doc is None or b.get("die") != old[0] or (old[1] is not None and b.get("configuration") != old[1]):
                 continue
             done.append((d / name, (d / name).read_bytes()))
+            state = read_json(d / "state.json") if name == "spec.json" else None
+            if state is not None:
+                done.append((d / "state.json", (d / "state.json").read_bytes()))
             if not dry_run:
+                if state is not None:                        # the solver may have the order already, under the old name: its result carries the fingerprint of that one
+                    write_json(d / "state.json", {**state, "renamed": [*R._rows(state.get("renamed")), {"belongs_to": b, "fingerprint": P.of_order(doc)}]})
                 doc["belongs_to"] = {**b, "die": new[0], **({"configuration": new[1]} if new[1] is not None else {})}
-                write_json(d / name, doc)
+                write_json(d / name, {**doc, "fingerprint": P.of_order(doc)} if name == "spec.json" else doc)
     return done

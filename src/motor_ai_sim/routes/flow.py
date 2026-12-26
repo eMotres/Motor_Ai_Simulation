@@ -22,7 +22,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from motor_ai_sim import jobs as _JOBS, workspace as _WSP
-from motor_ai_sim.flow_runs import result as R, runs as RUNS, settings as S, store as ST, today as T
+from motor_ai_sim.flow_runs import area as A, result as R, runs as RUNS, settings as S, store as ST, today as T
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/thermal/flow", tags=["flow"])
@@ -138,9 +138,12 @@ def _plan(req: PlanRequest, authorization: Optional[str]) -> Dict[str, Any]:
     if not _shared(die, config):
         problems.append(S.problem("motor", "own_motor", "flow runs are kept for motors of the shared catalogue"))
     if settings.get("coupled") is True and not next((d for d in doc.get("duties") or [] if isinstance(d, dict) and d.get("name") == duty), {}).get("current_arms"):
-        problems.append(S.problem("coupled", "no_current", "the losses follow from the current, and this operating point has none stored"))
+        problems.append(S.problem("coupled", "no_current", "the losses follow from the current, and this operating point has none"))
     if settings.get("coupled") is True and settings.get("air_speed_ms") == 0:
         problems.append(S.problem("coupled", "closed_gap", "losses and temperatures together can be calculated for open motors only so far: the heat of a closed one leaves through housing and mount"))
+    if not checked["problems"]:                              # numbers, inside of what the fields take
+        from motor_ai_sim.routes import family
+        problems += A.problems(family._die_doc_for_sig(die), doc, settings, today)
     if not problems:
         problems += RUNS.not_delivered(settings, eng)
         measured = eng["measured"] + [m for m in (S.measured_of(d) for _i, d in ST.all_results()) if m]

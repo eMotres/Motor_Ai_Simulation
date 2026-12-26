@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional
 
-from . import host as H, result as R, settings as S, store as ST
+from . import host as H, prints as P, result as R, settings as S, store as ST
 
 log = logging.getLogger(__name__)
 KIND = "thermal.flow"
@@ -31,19 +31,20 @@ def command() -> List[str]:
 
 
 def engine() -> Dict[str, Any]:
-    """``{"connected", "kind", "why", "cases", "fineness", "coupled", "cpus", "memory_gb", "measured"}``.  What the solver does not name it cannot do."""
+    """``{"connected", "kind", "why", "solver", "cases", "fineness", "coupled", "cpus", "memory_gb", "measured"}``.  What the solver does not name it cannot do; ``solver`` = the
+    fingerprint of its code, which every order and every result carries."""
     if command():
         caps, kind = H.read(Path(os.environ.get("MOTRES_FLOW_CAPABILITIES", "") or os.devnull)) or {}, "command"
     else:
         caps, kind = H.read(ST.root() / H.RUNNER), "handover"
         if caps is None:
-            return {"connected": False, "kind": None, "why": "none", "cases": [], "fineness": [], "coupled": False, "measured": []}
+            return {"connected": False, "kind": None, "why": "none", "solver": None, "cases": [], "fineness": [], "coupled": False, "measured": []}
     at = caps.get("at") if isinstance(caps.get("at"), (int, float)) else None
     silent = kind == "handover" and (at is None or time.time() - at > SILENT_S)
 
     def some(key: str, all_: tuple) -> List[str]:
         return [x for x in all_ if x in caps[key]] if isinstance(caps.get(key), list) else []
-    return {"connected": not silent, "kind": kind, "why": "silent" if silent else None, "last_seen": at, "cases": some("cases", S.CASES), "fineness": some("fineness", S.FINENESS), "coupled": caps.get("coupled") is True,
+    return {"connected": not silent, "kind": kind, "why": "silent" if silent else None, "last_seen": at, "solver": str(caps.get("solver") or "")[:80] or None, "cases": some("cases", S.CASES), "fineness": some("fineness", S.FINENESS), "coupled": caps.get("coupled") is True,
             "cpus": S._num(caps.get("cpus")), "memory_gb": S._num(caps.get("memory_gb")), "measured": S.clean_measured(caps.get("measured"))}
 
 
@@ -51,6 +52,8 @@ def not_delivered(settings: Mapping[str, Any], eng: Mapping[str, Any]) -> List[D
     """Settings that are valid but that the connected solver does not have yet."""
     if not eng["connected"]:
         return [S.problem("engine", "engine_" + str(eng["why"]), "no flow solver is connected to this server")]
+    if not eng["solver"]:
+        return [S.problem("engine", "engine_unnamed", "the connected solver does not say which version it is, so nobody could tell whose results it brings")]
     out = [S.problem(k, "not_delivered", "the connected solver does not have %s = %s yet" % (k, settings[k])) for k, have in (("case", eng["cases"]), ("fineness", eng["fineness"])) if settings[k] not in have]
     if settings["coupled"] and not eng["coupled"]:
         out.append(S.problem("coupled", "not_delivered", "the connected solver calculates the flow only, not the coupling yet"))
@@ -73,7 +76,8 @@ def start(spec: Dict[str, Any], owner: str, eng: Mapping[str, Any], expected: Op
         base.mkdir(parents=True, exist_ok=True)
         part = base / (".%s.part" % run_id)
         part.mkdir()
-        H.write(part / H.SPEC, {"format": "flow-run", "version": 1, "id": run_id, **spec})
+        order = {"format": "flow-run", "version": 1, "id": run_id, "solver": eng["solver"], **spec}
+        H.write(part / H.SPEC, {**order, "fingerprint": P.of_order(order)})
         H.write(part / H.STATE, {"engine": eng["kind"], "owner": owner, "created": time.time(), "expected": dict(expected or {}), "cpus": eng.get("cpus")})
         os.replace(part, base / run_id)
         tidy()
@@ -131,7 +135,7 @@ def status(run_id: str) -> Dict[str, Any]:
             return {**out, "status": "cancelled"}
         if not done.get("ok"):
             return {**out, "status": "error", "error": str(done.get("error") or "the solver ended without a result")}
-        filed = _file(d, spec, st, done)
+        filed = _file(d, spec, done)
         return {**out, "status": "error", "error": filed} if filed else {**out, "status": "done", "fraction": 1.0, "result_id": run_id}
     now = time.time()
     try:
@@ -154,9 +158,24 @@ def _left(fraction: float, elapsed: float, minutes: Any) -> Optional[int]:
     return round(max(60.0 * float(minutes) - elapsed, 0.0)) if isinstance(minutes, (int, float)) else None
 
 
-def _file(d: Path, spec: Mapping[str, Any], st: Mapping[str, Any], done: Mapping[str, Any]) -> Optional[str]:
-    """Take the result into the store, once.  The answer is what is wrong with it."""
+def foreign(doc: Mapping[str, Any], spec: Mapping[str, Any], st: Mapping[str, Any]) -> Optional[str]:
+    """Why this is not the result of this order; ``None`` = it is.  Both sides count the fingerprint from what they have: the order as it lies here, the order that was calculated."""
+    mark = R._dict(doc.get("fingerprint"))
+    if not mark.get("order"):
+        return "it does not say which order it was calculated for"
+    # the motor may have got another name while it was calculated: the order as it was before is this order too (store.retag)
+    asked = next((a for a in ({"fingerprint": P.of_order(spec), "belongs_to": spec.get("belongs_to")}, *R._rows(st.get("renamed"))) if a.get("fingerprint") == mark["order"]), None)
+    if asked is None or doc.get("id") != spec.get("id") or doc.get("belongs_to") != asked.get("belongs_to") or doc.get("settings") != spec.get("settings"):
+        return "it was calculated for another motor, operating point or setting"
+    if not spec.get("solver") or mark.get("solver") != spec["solver"]:
+        return "it was calculated with another version of the solver"
+    return None
+
+
+def _file(d: Path, spec: Mapping[str, Any], done: Mapping[str, Any]) -> Optional[str]:
+    """Take the result into the store, once.  The answer is what is wrong with it.  Whose it is comes first: nothing in it is changed before that is known."""
     with _lock:
+        st = _state(d)                                       # as it is now: whoever held the lock before may have filed or refused it
         if st.get("filed"):
             return st.get("refused")
         refused = None
@@ -164,8 +183,10 @@ def _file(d: Path, spec: Mapping[str, Any], st: Mapping[str, Any], done: Mapping
             if not (ST.results_dir() / d.name).exists():
                 src = d / H.RESULT
                 doc = R.read(src)
-                # the order says whose result this is and what was asked, not the file that came back
-                doc["belongs_to"], doc["settings"], doc["build"] = spec["belongs_to"], spec["settings"], spec.get("build")
+                why = foreign(doc, spec, st)
+                if why:
+                    raise R.ResultError("not the result of this order: " + why)
+                doc["belongs_to"], doc["build"] = spec["belongs_to"], spec.get("build")      # its name of today, and the build of the motor that was sent
                 run = R._dict(doc.get("run"))
                 measured = R._dict(run.get("measured"))
                 doc["run"] = {**run, "measured": {"minutes": round(float(done.get("seconds") or 0) / 60, 2), "cpus": st.get("cpus"), **measured}}
@@ -173,7 +194,7 @@ def _file(d: Path, spec: Mapping[str, Any], st: Mapping[str, Any], done: Mapping
                 ST.file_result(src, d.name)
         except (R.ResultError, OSError, KeyError, TypeError, ValueError) as e:
             log.warning("flow run %s: result refused: %s", d.name, e)
-            refused = "the result of the solver cannot be read: %s" % (e if isinstance(e, R.ResultError) else e.__class__.__name__)
+            refused = str(e) if str(e).startswith("not the result") else "the result of the solver cannot be read: %s" % (e if isinstance(e, R.ResultError) else e.__class__.__name__)
         H.write(d / H.STATE, {**st, "filed": True, "refused": refused})
         shutil.rmtree(d / H.RESULT, ignore_errors=True)
         return refused

@@ -17,7 +17,7 @@
     "air_speed_ms": "到达电机的空气速度。0 = 气隙两端封闭。",
     "air_temp_c": "空气到达电机之前的温度。",
     "rpm": "计算中转子的转速。",
-    "fineness": "空气划分网格的细密程度。粗：初步查看；中：正式结果；细：验证结果。计算会给出其不确定度。",
+    "fineness": "空气划分网格的细密程度。粗：初步查看；中：正式结果；细：验证结果。计算会说明结果在各套网格之间相差多少。",
     "coupled": "开启：温度与损耗交替计算，直到不再变化，因为铜耗随温度升高、磁体随温度减弱。关闭：仅计算流动，采用目前已知的温度。"
   },
   "basis": {
@@ -90,8 +90,13 @@
     "range": "{field}必须在 {low} 与 {high} 之间",
     "not_delivered": "{field}：当前连接的求解器暂不支持",
     "own_motor": "流动计算仅适用于共享目录中的电机",
-    "no_current": "损耗由电流决定，而该工况没有存储电流。请只计算流动，或先计算该工况。",
-    "closed_gap": "损耗与温度的耦合计算目前仅适用于开放式电机：封闭式电机的热量通过外壳和安装面散出，订单中尚不包含这部分。计算封闭气隙时请关闭此项。"
+    "no_current": "损耗由电流决定，而该工况没有电流。请只计算流动，或先计算该工况。",
+    "closed_gap": "损耗与温度的耦合计算目前仅适用于开放式电机：封闭式电机的热量通过外壳和安装面散出，订单中尚不包含这部分。计算封闭气隙时请关闭此项。",
+    "standing": "转子必须转动：已核对的算例从 {low} rpm 开始。",
+    "sleeve": "暂不能计算带护套的转子：已核对的算例中没有护套。",
+    "no_gap": "已保存的电机没有给出气隙宽度。",
+    "area": "不予计算，超出了本计算已核对的范围：{parts}。",
+    "engine_unnamed": "当前连接的求解器没有给出版本，无法确认其结果属于哪个订单。"
   },
   "from2d": {
     "title": "来自 2D",
@@ -207,7 +212,7 @@
     "check": "检查",
     "value": "数值",
     "limit": "限值",
-    "mesh": "在 {levels} 套网格（{from} 至 {to} 个单元）上计算；网格带来的不确定度为 {pct} %。"
+    "mesh": "在 {levels} 套网格（{from} 至 {to} 个单元）上计算。最细的两套网格之间结果相差 {step} %；± 值中为此计入 {pct} %。"
   },
   "verdict": {
     "passed": "可用，{judged} 项检查全部通过",
@@ -222,7 +227,8 @@
   },
   "headline": {
     "title": "结果",
-    "range": "计入未经实测的输入后为 {low} 至 {high}"
+    "range": "由未经实测的输入：{low} 至 {high}",
+    "rangeLoop": "由未经实测的输入（损耗保持不变）：{low} 至 {high}"
   },
   "temps": {
     "title": "温度，°C",
@@ -237,7 +243,7 @@
     "otherPoint": "不给出差值：两列属于不同工况。",
     "none": "应用尚无该工况的温度。",
     "storedAt": "应用的数值计算于 {when}。",
-    "rangeTip": "由流动计算的不确定度造成的温度范围，单位 K。"
+    "rangeTip": "向下和向上的温差（K），来自未经实测的槽口前风速和流动计算的 ± 值，损耗保持不变。绕组端部、外表面和支架采用当前公式，其误差不包含在内。"
   },
   "losses": {
     "title": "各部件损耗",
@@ -517,7 +523,16 @@
     "hottest_place_of_the_winding": "绕组最热点",
     "hottest_place_of_the_magnets": "磁体最热点",
     "remanence_lost_for_good_by_volume": "不可逆退磁（按体积平均）",
-    "mesh_number_of_cells": "网格单元数"
+    "mesh_number_of_cells": "网格单元数",
+    "watts_heat_of_the_arrows_against_the_records_of_the_solver_whole_stack": "瓦数：热路热量与求解器记录之差，整个铁心",
+    "heat_what_one_side_gives_against_what_the_other_takes_worst_of_all_meshes": "热量：一侧放出与另一侧吸收之差（各网格中最差者）",
+    "heat_surfaces_against_stream_worst_of_all_meshes": "热量：表面与气流对比（各网格中最差者）",
+    "air_in_against_out_worst_of_all_meshes": "空气：流入与流出对比（各网格中最差者）",
+    "mesh_how_much_the_answer_still_hangs_on_it": "网格：结果仍受其影响的程度",
+    "longest_time_step_so_many_times_friction_crosses_the_thinnest_cell_in_it": "最长时间步：粘性作用穿过最薄单元的次数",
+    "part_of_the_averaging_that_the_records_leave_out": "记录未覆盖的平均时段比例",
+    "rounds_temperatures_the_last_losses_were_calculated_at_against_those_that_followed_from_them": "迭代：最后一轮损耗所用温度与由其得出温度之差",
+    "rounds_bearing_temperature_its_friction_was_calculated_at_against_the_one_that_followed": "迭代：计算轴承摩擦所用温度与由其得出温度之差"
   },
   "need": {
     "reference_case": "用于核对此类计算的已发表或实测案例",
@@ -531,7 +546,21 @@
     "settled_heat": "热量是否已稳定",
     "loop_balance": "损耗与散出热量的平衡",
     "loop_table": "热模型与流动计算结果的一致性",
-    "loop_change": "最后一轮温度变化"
+    "loop_change": "最后一轮温度变化",
+    "watts": "以瓦计的热量与求解器记录的对比",
+    "arrows": "以瓦计的热路与整个铁心结果的对比",
+    "y_plus_sides": "槽口和凹槽侧面的首层网格壁面距离",
+    "viscous_number": "时间步长",
+    "records": "记录是否覆盖整个平均时段",
+    "settled_cross_flow": "涡流是否已不再增强",
+    "meshes": "两套不同的网格，且各有检查结果",
+    "half_head": "槽口前动压减半的算例",
+    "same_numbers": "结果与各网格数值一致",
+    "fingerprint": "所属订单的标识",
+    "loop_in_out": "最后一轮损耗所用温度与由其得出温度的对比",
+    "loop_bearing": "轴承温度与其摩擦的对应",
+    "loop_starts": "冷态与热态起始得到相同结果",
+    "loop_settled": "损耗与温度的迭代已收敛"
   },
   "line": {
     "waiting_for_a_free_place_on_the_server": "等待服务器空闲",
@@ -571,6 +600,57 @@
     "last_thermal_result_of_the_application_for_this_duty": "应用中该工况最近一次的热计算结果",
     "settings_of_this_run": "本次计算的设置",
     "stored_motor": "已保存的电机",
-    "electromagnetic_calculation_of_the_application_n_steps_a_period_at_the_temperatures_of_the_last_round": "应用的电磁计算，每电周期 {a} 步，采用最后一轮的温度"
+    "electromagnetic_calculation_of_the_application_n_steps_a_period_at_the_temperatures_of_the_last_round": "应用的电磁计算，每电周期 {a} 步，采用最后一轮的温度",
+    "range_from_the_unknown_air_speed_in_front_of_the_slots_and_the_plus_minus_of_the_flow_losses_held_clearance_as_drawn_end_turns_outside_holders_and_faces_follow_today_s_formulas_whose_error_is_not_in_it_losses_and_temperatures_in_one_loop_n_rounds": "范围：来自未知的槽口前风速和流动计算的 ± 值，损耗保持不变；气隙按图纸。绕组端部、外表面、支架和端面采用当前公式，其误差不包含在内。损耗与温度迭代 {a} 轮。",
+    "range_from_the_unknown_air_speed_in_front_of_the_slots_and_the_plus_minus_of_the_flow_losses_held_clearance_as_drawn_end_turns_outside_holders_and_faces_follow_today_s_formulas_whose_error_is_not_in_it_losses_and_temperatures_in_one_loop_n_rounds_n_steps_a_period_a_quick_look_not_a_final_point": "范围：来自未知的槽口前风速和流动计算的 ± 值，损耗保持不变；气隙按图纸。绕组端部、外表面、支架和端面采用当前公式，其误差不包含在内。损耗与温度迭代 {a} 轮，每周期 {b} 步：仅供快速查看，并非最终工况点。",
+    "largest_courant_number_n_friction_crossed_the_thinnest_cell_n_mm_n_times_in_the_longest_step": "最大库朗数 {a}；在最长的时间步内，粘性作用穿过最薄单元（{b} mm）{c} 次",
+    "last_n_of_n_turns_over_time": "最后 {a} 转（共 {b} 转），按时间平均",
+    "as_the_solver_ran_and_as_the_mesh_is_above_about_n_it_drives_a_flow_of_its_own": "按实际步长和实际网格；超过约 {a} 时会产生虚假的流动",
+    "winding_and_magnets_the_larger_one": "绕组与磁体中较大者",
+    "n_w_in_the_arrows_n_w_in_the_records": "热路 {a} W，记录 {b} W",
+    "not_the_result_of_this_order_it_does_not_say_which_order_it_was_calculated_for": "返回的结果没有说明所属订单，未予采用。",
+    "not_the_result_of_this_order_it_was_calculated_for_another_motor_operating_point_or_setting": "返回的结果属于其他电机、工况或设置，未予采用。",
+    "not_the_result_of_this_order_it_was_calculated_with_another_version_of_the_solver": "返回的结果由另一版本的求解器计算，未予采用。请重新下单。",
+    "the_rotor_has_to_turn_n_rpm_is_not_calculated_the_checked_cases_begin_at_n_rpm": "转子必须转动：不计算 {a} rpm，已核对的算例从 {b} rpm 开始。",
+    "a_rotor_with_a_sleeve_is_not_calculated_yet_none_of_the_checked_cases_has_one": "暂不能计算带护套的转子：已核对的算例中没有护套。",
+    "the_order_was_changed_on_its_way_here_order_it_again": "订单在传送途中发生了变化：请重新下单。",
+    "the_solver_was_renewed_after_this_order_was_given_order_it_again": "下单后求解器已更新：请重新下单。",
+    "the_order_in_this_folder_is_not_the_one_that_was_begun_order_it_again": "当前订单与已开始的订单不一致：请重新下单。",
+    "the_solver_was_renewed_while_this_order_was_calculated_order_it_again": "计算期间求解器已更新：请重新下单。",
+    "worst_of_all_meshes": "取各网格中最差者。",
+    "up_to_about_n_the_speed_grows_in_a_straight_line_from_the_wall_and_one_cell_is_enough_for_its_slope": "约 {a} 以内速度从壁面起线性增长，一层单元即可得到其斜率。",
+    "three_times_the_change_between_the_two_meshes": "两套网格之间变化量的三倍。",
+    "from_three_meshes_observed_order_n": "由三套网格得出，观察到的收敛阶为 {a}。",
+    "three_times_the_change_between_the_meshes_no_clean_order": "网格之间变化量的三倍；未观察到明确的收敛阶。",
+    "not_looked_at_in_one_of_the_meshes": "其中一套网格未做此项检查。",
+    "not_looked_at": "未做此项检查。",
+    "when_the_whole_head_of_n_m_s_stands_in_front_of_the_slots_at_the_surface_temperatures_of_the_thermal_map_both_are_inputs_today_s_formulas_n_w": "假设槽口前具有 {a} m/s 的全部动压，表面温度取自热计算；两者均为输入。当前公式给出 {b} W。",
+    "gap_n_slot_mouths_n_g_s": "经气隙 {a} g/s，经槽口 {b} g/s。",
+    "whole_stack_the_formula_for_smooth_walls_gives_n_w_k": "整个铁心。光滑壁面公式给出 {a} W/K。",
+    "the_formula_counts_smooth_walls_the_thermal_map_of_the_application_has_the_slots_as_well_and_comes_to_less_than_the_formula": "公式按光滑壁面计算；应用程序的热计算还包括槽，因此数值更小。",
+    "the_formula_lets_the_wash_through_at_its_full_speed": "公式假设来流以全速通过。",
+    "the_same_losses_and_the_same_map_with_today_s_formulas_for_the_gap_and_the_slot_mouths": "损耗与热计算相同，仅气隙和槽口采用当前公式。",
+    "plus_minus_the_calculation_meshes_time_and_what_the_method_missed_on_published_cases_root_of_the_sum_of_squares_range_the_unknown_inputs_as_well_every_one_of_them_at_its_worst_end_the_answer_n_w": "± 值：计算本身，即网格、时间以及该方法在已发表算例上的偏差（平方和开方）。范围：另计未经实测的输入，各取最不利的一端。结果为 {a} W。",
+    "plus_minus_the_calculation_meshes_time_and_what_the_method_missed_on_published_cases_root_of_the_sum_of_squares_range_the_unknown_inputs_as_well_every_one_of_them_at_its_worst_end_the_answer_n_w_k": "± 值：计算本身，即网格、时间以及该方法在已发表算例上的偏差（平方和开方）。范围：另计未经实测的输入，各取最不利的一端。结果为 {a} W/K。",
+    "the_most_it_missed_by_gap_with_a_stream_along_the_shaft_n_to_n_slotted_rotor_n": "最大偏差：有轴向气流的气隙 {a} 至 {b} %，开槽转子 {c} %。",
+    "exact_solutions_within_n": "与精确解相差不超过 {a} %。",
+    "nobody_measured_it_calculated_once_more_with_half_the_head_the_heat_goes_with_the_head_to_the_power_n": "未经实测。以一半动压再算一次：热量与动压的 {a} 次方成正比。",
+    "no_second_air_speed_was_calculated": "未计算第二个风速。",
+    "the_watts_go_with_the_difference_to_the_air_that_comes_in_the_w_k_do_not_change": "瓦数随表面与来流空气的温差变化；每开尔文的瓦数不变。",
+    "its_viscosity_and_conductivity_are_taken_at_one_temperature": "其粘度和导热系数取同一温度下的值。",
+    "by_the_conduction_formula_not_calculated": "按导热公式得出，未做计算。",
+    "through_the_conductivity_of_the_air": "通过空气的导热系数。",
+    "gap_and_slot_mouths_with_the_calculated_air_the_other_paths_as_the_application_has_them_today": "气隙和槽口采用计算所得气流；其他路径采用应用程序当前的计算方法。",
+    "straight_part_and_end_turns": "直线段和绕组端部。",
+    "known_not_part_of_the_heat_balance_of_the_map": "已知，但不计入热计算的热平衡。",
+    "not_counted_the_map_has_its_own_value_of_this_friction_in_the_line_above": "未计入：热计算在上一行已有该摩擦的数值。"
+  },
+  "area": {
+    "clearance": "气隙 {value} mm（已核对 {low} 至 {high}）",
+    "surface": "转子表面速度 {value} m/s（已核对 {low} 至 {high}）",
+    "air": "风速 {value} m/s（已核对 {low} 至 {high}）",
+    "reynolds": "气隙雷诺数 {value}（已核对 {low} 至 {high}）",
+    "taylor": "气隙泰勒数 {value}（已核对 {low} 至 {high}）",
+    "mach": "转子表面马赫数 {value}（已核对 {low} 至 {high}）"
   }
 }

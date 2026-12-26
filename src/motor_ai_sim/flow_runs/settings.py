@@ -7,8 +7,8 @@ from typing import Any, Dict, Iterable, List, Mapping, Optional
 #: what can be ordered.  A case stands here once it was held against a published or measured one, not before
 CASES = ("gap",)
 FINENESS = ("coarse", "medium", "fine")
-#: name -> (lowest, highest); outside = refused with a sentence, never moved into the range
-LIMITS = {"air_speed_ms": (0.0, 150.0), "air_temp_c": (-60.0, 90.0), "rpm": (0.0, 200000.0)}
+#: name -> (lowest, highest) that is a number for this field at all; outside = refused with a sentence, never moved into the range.  Which orders are calculated says ``area``
+LIMITS = {"air_speed_ms": (0.0, 60.0), "air_temp_c": (-60.0, 90.0), "rpm": (0.0, 60000.0)}
 AIR_TEMP_C = 25.0
 
 

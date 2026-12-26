@@ -16,6 +16,11 @@ def _num(v: Any) -> Optional[float]:
     return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) else None
 
 
+def _first(*values: Any) -> Optional[float]:
+    """The first one that is a number: 0 is one."""
+    return next((x for x in map(_num, values) if x is not None), None)
+
+
 def _rest(em: Mapping[str, Any]) -> Optional[float]:
     """Of the stored sum of the solid parts of the rotor what no part of its own accounts for: all of it in an older result, which has the sum alone."""
     whole, parts = _num(em.get("p_solid_w")), [_num(em.get(k)) for k in ("p_mag_w", "p_shaft_w", "p_sleeve_w")]
@@ -43,10 +48,10 @@ def of_row(row: Mapping[str, Any]) -> Dict[str, Any]:
         losses.append({"part": "mechanical", "watts": mech, "source": "formula"})
     temps = {p: _num((cmp_.get("temperatures_c") or {}).get(p)) for p in _PARTS}
     dt = th.get("duty_temps") or {}
-    temps["bearing"] = temps["bearing"] if temps["bearing"] is not None else _num(dt.get("bearing_c") or cmp_.get("bearing_temp_c"))
-    temps["housing"] = temps["housing"] if temps["housing"] is not None else _num(dt.get("housing_c"))
+    temps["bearing"] = _first(temps["bearing"], dt.get("bearing_c"), cmp_.get("bearing_temp_c"))
+    temps["housing"] = _first(temps["housing"], dt.get("housing_c"))
     means = {"winding": _num(dt.get("winding_c")), "magnet": _num(dt.get("magnet_c"))}
-    return {"duty": row.get("duty"), "rpm": _num(em.get("rpm")) or _num(op.get("rpm")), "current_a": _num(em.get("i_phase_rms_a")) or _num(op.get("current_arms")), "torque_nm": _num(cmp_.get("torque_nm")),
+    return {"duty": row.get("duty"), "rpm": _first(em.get("rpm"), op.get("rpm")), "current_a": _first(em.get("i_phase_rms_a"), op.get("current_arms")), "torque_nm": _num(cmp_.get("torque_nm")),
             "losses": losses, "loss_w": round(sum(x["watts"] for x in losses), 3) if losses else None,
             "temperatures": [{"part": p, "max_c": temps[p], "mean_c": means.get(p)} for p in _PARTS if temps[p] is not None or means.get(p) is not None],
             "air_speed_ms": _num(th.get("cooling_air_speed_mps")), "air_temp_c": _num(th.get("ambient_c")), "computed_at": (th.get("provenance") or {}).get("computed_at"),

@@ -39,8 +39,20 @@ t('temperatures: highest beside highest, mean beside mean, never mixed; no diffe
   assert.equal(rows[2].today, null);
   assert.ok(M.temperatureRows(run, today(), false).every((r) => r.diff === null));
   assert.deepEqual(M.temperatureRows([], null, true), []);
-  const [w] = M.temperatureRows([{ part: 'winding', mean_c: 110, max_c: 118, low_c: 106, high_c: 117 }], today(), true);
-  assert.deepEqual([w.flow, w.flowIs, w.less, w.more], [118, 'max', 4, 7]);     // stated for the mean, holds for the highest place too
+});
+
+t('a range belongs to the number it was calculated for: the hottest place does not borrow that of the mean', () => {
+  const run = { part: 'winding', mean_c: 110, max_c: 118, low_c: 106, high_c: 117 }, show = (o, d = today()) => { const [w] = M.temperatureRows([{ ...run, ...o }], d, true); return [w.flow, w.flowIs, w.less, w.more]; };
+  assert.deepEqual(show({}), [118, 'max', null, null]);
+  assert.deepEqual(show({ max_low_c: 115, max_high_c: 127 }), [118, 'max', 3, 9]);
+  assert.deepEqual(show({ max_c: null }), [110, 'mean', 4, 7]);
+  assert.deepEqual(show({ max_low_c: 115, max_high_c: 127 }, today({ temperatures: [{ part: 'winding', max_c: null, mean_c: 120 }] })), [110, 'mean', 4, 7]);
+});
+
+t('between two meshes: what the answer moves by, and nothing more', () => {
+  const study = (...levels) => ({ quantity: '', unit: 'W', unc_pct: 6, levels: levels.map(([cells, value]) => ({ cells, value })) });
+  assert.equal(M.meshStep(study([3000, 12.5], [1000, 12.25])), 2); assert.equal(M.meshStep(study([1000, 10], [3000, 12], [9000, 12.5])), 4);
+  assert.equal(M.meshStep(study([1000, 10])), null); assert.equal(M.meshStep(null), null);
 });
 
 t('losses: a run of the flow alone stands beside the list of the application, a coupled run brings the whole list, none counted twice', () => {
@@ -88,7 +100,9 @@ t('a line of the solver: the words are looked up, the numbers stay', () => {
   for (const lang of ['en', 'zh-CN']) {
     const line = JSON.parse(readFileSync(new URL(`../../../locales/${lang}/flow.json`, import.meta.url), 'utf8')).line;
     for (const [text, n] of [['Waiting for a free place on the server', 0], ['Mesh 1 of 3: building the mesh', 2], ['Mesh 2 of 3: 0.34 of 2.40 turns, longer because the heat still moved', 4], ['Losses and temperatures from the cold motor, round 3: winding 138.1 C', 2],
-      ['8560 / 26032 cells; first cell centre at y+ 0.69 on the faces at the gap, 2.06 on the sides of slots and recesses, 4.8 at most', 4], ['last 0.23 of 0.45 turns', 2], ['Settings of this run', 0]]) {
+      ['8560 / 26032 cells; first cell centre at y+ 0.69 on the faces at the gap, 2.06 on the sides of slots and recesses, 4.8 at most', 4], ['last 0.23 of 0.45 turns', 2], ['last 0.23 of 0.45 turns, over time', 2], ['Settings of this run', 0],
+      ['largest Courant number 8; friction crossed the thinnest cell (0.0141 mm) 0.6 times in the longest step', 3], ['The solver was renewed after this order was given: order it again.', 0],
+      ['not the result of this order: it was calculated with another version of the solver', 0], ['The rotor has to turn: 50 rpm is not calculated, the checked cases begin at 100 rpm.', 2]]) {
       const { key, numbers } = M.spoken(text);
       assert.equal(numbers.length, n); assert.ok(line[key], `${lang}: ${key}`);
       for (const [i, x] of ['{a}', '{b}', '{c}', '{d}'].entries()) assert.equal(line[key].includes(x), i < n, `${lang}: ${key} ${x}`);

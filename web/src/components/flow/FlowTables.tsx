@@ -3,7 +3,7 @@ import React from 'react';
 import { Alert, Box, Chip, Link, Tooltip } from '@mui/material';
 import { getI18n, useTranslation } from 'react-i18next';
 import { CartesianGrid, Legend, Line as Curve, LineChart, ReferenceLine, ResponsiveContainer, Tooltip as ChartTip, XAxis, YAxis } from 'recharts';
-import { fixed, fmt, lossRows, passColumns, slug, spoken, temperatureRows, unitText, when, type Basis, type Num, type Pass, type Plan, type PointChange, type Result, type Series } from './flowModel';
+import { fixed, fmt, lossRows, meshStep, passColumns, slug, spoken, temperatureRows, unitText, when, type Basis, type Num, type Pass, type Plan, type PointChange, type Result, type Series } from './flowModel';
 import { Card, Grid } from './flowUi';
 
 type T = ReturnType<typeof useTranslation>['t'];
@@ -16,8 +16,10 @@ export const said = (t: T, text: string | null | undefined): string => {
   return getI18n()?.exists(full, { ns: 'flow' }) ? t(full, { a, b, c, d }) : text;
 };
 /** What stands between a run and its numbers, in words: checks that failed, checks that nobody made. */
-export const reasons = (t: T, r: Pick<Result, 'verdict'>): { failed: string; missing: string } => ({
-  failed: r.verdict.failed.map((x) => named(t, x)).join('; '), missing: r.verdict.missing.map((x) => t(`need.${x}`, { defaultValue: named(t, x) })).join('; ') });
+export const reasons = (t: T, r: Pick<Result, 'verdict'>): { failed: string; missing: string } => {
+  const words = (l: string[]): string => l.map((x) => t(`need.${x}`, { defaultValue: named(t, x) })).join('; ');
+  return { failed: words(r.verdict.failed), missing: words(r.verdict.missing) };
+};
 const partName = (t: T, part: string): string => t(`part.${slug(part)}`, { defaultValue: part });
 const signed = (v: number, digits = 3): string => `${v > 0 ? '+' : ''}${fmt(v, digits)}`;
 const BasisTag: React.FC<{ basis: Basis }> = ({ basis }) => { const { t } = useTranslation('flow'); return <Tooltip title={t(`basisTip.${basis}`, { defaultValue: '' })} arrow><Chip size="small" variant="outlined" label={t(`basisName.${basis}`, { defaultValue: basis })} color={basis === 'assumed' ? 'warning' : 'default'} sx={{ height: 20, fontSize: 12 }} /></Tooltip>; };
@@ -31,9 +33,9 @@ export const Trust: React.FC<{ r: Result }> = ({ r }) => {
   const { t } = useTranslation('flow'), v = r.verdict, m = r.mesh_study;
   return <Card title={t('trust.title')} tip={t('trust.tip')} testId="flow-trust">
     <Alert severity={v.usable ? 'success' : 'error'} data-testid="flow-verdict" sx={{ py: 0, mb: 0.75, fontSize: 13 }}>{t(`verdict.${v.status}`, { ...reasons(t, r), judged: v.judged })}</Alert>
-    <Grid testId="flow-checks" cols={[{ label: t('trust.check') }, { label: t('trust.value'), right: true }, { label: t('trust.limit'), right: true }, { label: '' }]} tips={r.checks.map((c) => c.note || undefined)}
-      rows={r.checks.map((c) => [named(t, c.name), <Box key="v" component="span" sx={{ whiteSpace: 'nowrap' }}>{fmt(c.value)} {unitText(c.unit)}</Box>, c.limit === null ? '–' : fmt(c.limit), <Box key="ok" component="span" sx={{ fontWeight: 700, color: c.ok === false ? 'error.main' : c.ok ? 'success.dark' : 'text.secondary', whiteSpace: 'nowrap' }}>{t(c.ok === false ? 'check.failed' : c.ok ? 'check.passed' : 'check.info')}</Box>])} />
-    {m && <Box sx={{ fontSize: 13, mt: 0.75 }}>{t('trust.mesh', { levels: m.levels.length, from: Math.min(...m.levels.map((l) => l.cells)).toLocaleString(), to: Math.max(...m.levels.map((l) => l.cells)).toLocaleString(), pct: fmt(m.unc_pct, 2) })}</Box>}
+    <Grid testId="flow-checks" cols={[{ label: t('trust.check') }, { label: t('trust.value'), right: true }, { label: t('trust.limit'), right: true }, { label: '' }]} tips={r.checks.map((c) => said(t, c.note) || undefined)}
+      rows={r.checks.map((c) => [named(t, c.name), <Box key="v" component="span" sx={{ whiteSpace: 'nowrap' }}>{fmt(c.value)} {unitText(c.unit)}</Box>, c.limit === null ? '–' : `${c.at_least ? '≥ ' : ''}${fmt(c.limit)}`, <Box key="ok" component="span" sx={{ fontWeight: 700, color: c.ok === false ? 'error.main' : c.ok ? 'success.dark' : 'text.secondary', whiteSpace: 'nowrap' }}>{t(c.ok === false ? 'check.failed' : c.ok ? 'check.passed' : 'check.info')}</Box>])} />
+    {m && <Box sx={{ fontSize: 13, mt: 0.75 }}>{t('trust.mesh', { levels: m.levels.length, from: Math.min(...m.levels.map((l) => l.cells)).toLocaleString(), to: Math.max(...m.levels.map((l) => l.cells)).toLocaleString(), step: fmt(meshStep(m), 2), pct: fmt(m.unc_pct, 2) })}</Box>}
   </Card>;
 };
 
@@ -41,9 +43,9 @@ export const Headline: React.FC<{ r: Result }> = ({ r }) => {
   const { t } = useTranslation('flow');
   if (!r.headline.length) return null;
   return <Card title={t('headline.title')} testId="flow-headline">
-    <Grid cols={[{ label: '' }, { label: '', right: true }]} tips={r.headline.map((h) => h.note || undefined)}
+    <Grid cols={[{ label: '' }, { label: '', right: true }]} tips={r.headline.map((h) => said(t, h.note) || undefined)}
       rows={r.headline.map((h) => [named(t, h.name), <Box key="v" component="span" sx={{ fontWeight: 700, whiteSpace: 'nowrap' }}>{fmt(h.value)} {unitText(h.unit)}{h.unc ? <Box component="span" sx={{ fontWeight: 400 }}> ± {fmt(h.unc, 2)}</Box> : null}
-        {typeof h.low === 'number' && typeof h.high === 'number' && <Box data-testid="flow-range" sx={{ fontWeight: 400, fontSize: 12 }}>{t('headline.range', { low: fmt(h.low), high: fmt(h.high) })}</Box>}</Box>])} />
+        {typeof h.low === 'number' && typeof h.high === 'number' && <Box data-testid="flow-range" sx={{ fontWeight: 400, fontSize: 12 }}>{t(r.coupling && h.unit === 'C' ? 'headline.rangeLoop' : 'headline.range', { low: fmt(h.low), high: fmt(h.high) })}</Box>}</Box>])} />
   </Card>;
 };
 
@@ -64,7 +66,7 @@ export const Losses: React.FC<{ r: Result | null; plan: Plan | null }> = ({ r, p
   const { t } = useTranslation('flow'), today = r ? r.today : plan?.today ?? null, rows = lossRows(r?.losses ?? [], today), sum = rows.reduce((n, x) => n + (x.counted ? x.watts ?? 0 : 0), 0), beside = rows.filter((x) => !x.counted), line = (x: (typeof rows)[number]): React.ReactNode[] => [x.label ? named(t, x.label) : partName(t, x.part), fmt(x.watts), t(`lossSource.${x.source}`)];
   if (!rows.length) return null;
   return <Card title={t('losses.title')} tip={t('losses.tip')} testId="flow-losses">
-    <Grid cols={[{ label: '' }, { label: 'W', right: true }, { label: t('losses.source') }]} tips={[...rows.filter((x) => x.counted).map((x) => x.note), undefined, ...beside.map((x) => x.note)]}
+    <Grid cols={[{ label: '' }, { label: 'W', right: true }, { label: t('losses.source') }]} tips={[...rows.filter((x) => x.counted).map((x) => said(t, x.note) || undefined), undefined, ...beside.map((x) => said(t, x.note) || undefined)]}
       rows={[...rows.filter((x) => x.counted).map(line), [<b key="s">{t('losses.sum')}</b>, <b key="w">{fmt(sum)}</b>, ''], ...beside.map((x) => { const [name, w, from] = line(x); return [<>{name} <Box component="span" sx={{ color: 'text.secondary' }}>({t('losses.beside')})</Box></>, w, from]; })]} />
   </Card>;
 };
@@ -93,7 +95,7 @@ export const Compare: React.FC<{ r: Result }> = ({ r }) => {
   if (!c?.rows.length) return null;
   const measured = c.rows.some((x) => typeof x.measured === 'number');
   return <Card title={t('compare.title')} tip={t('compare.tip')} testId="flow-compare">
-    <Grid cols={[{ label: '' }, { label: '' }, { label: t('compare.flow'), right: true }, { label: t('compare.today'), right: true }, ...(measured ? [{ label: t('compare.measured'), right: true }] : [])]} tips={c.rows.map((x) => x.note || undefined)}
+    <Grid cols={[{ label: '' }, { label: '' }, { label: t('compare.flow'), right: true }, { label: t('compare.today'), right: true }, ...(measured ? [{ label: t('compare.measured'), right: true }] : [])]} tips={c.rows.map((x) => said(t, x.note) || undefined)}
       rows={c.rows.map((x) => [named(t, x.name), unitText(x.unit), <b key="c">{fmt(x.calculated)}</b>, fmt(x.app_estimate), ...(measured ? [fmt(x.measured)] : [])])} />
   </Card>;
 };
@@ -131,8 +133,8 @@ export const More: React.FC<{ r: Result; narrow: boolean }> = ({ r, narrow }) =>
   if (!r.series.length && !r.tables.length) return null;
   return <>
     {r.series.length > 0 && <Card title={t('more.curves')} testId="flow-curves"><Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: narrow || r.series.length === 1 ? 'minmax(0,1fr)' : 'repeat(2, minmax(0,1fr))' }}>{r.series.map((s) => <Chart key={s.id} s={s} />)}</Box></Card>}
-    {r.tables.map((b) => <Card key={b.id} title={named(t, b.title)} tip={b.note || undefined} testId={`flow-table-${b.id}`}>
-      <Grid cols={b.columns.map((c) => ({ label: `${named(t, c.label)}${c.unit ? `, ${unitText(c.unit)}` : ''}`, right: c.align ? c.align !== 'left' : !b.rows.some((row) => typeof row[c.key] === 'string' && !/^(yes|no)$/.test(row[c.key] as string)) }))} rows={b.rows.map((row) => b.columns.map((c) => { const v = row[c.key]; return typeof v === 'string' ? named(t, v) : fixed(v, c.digits); }))} />
+    {r.tables.map((b) => <Card key={b.id} title={named(t, b.title)} tip={said(t, b.note) || undefined} testId={`flow-table-${b.id}`}>
+      <Grid cols={b.columns.map((c) => ({ label: `${named(t, c.label)}${c.unit ? `, ${unitText(c.unit)}` : ''}`, right: c.align ? c.align !== 'left' : !b.rows.some((row) => typeof row[c.key] === 'string' && !/^(yes|no)$/.test(row[c.key] as string)) }))} rows={b.rows.map((row) => b.columns.map((c) => { const v = row[c.key]; return typeof v === 'string' ? named(t, v) : fixed(v, c.digits); }))} tips={b.rows.map((row) => (typeof row._note === 'string' && said(t, row._note)) || undefined)} />
     </Card>)}
   </>;
 };

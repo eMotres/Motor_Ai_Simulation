@@ -22,7 +22,7 @@ export type Verdict = 'passed' | 'failed' | 'unchecked' | 'unfinished';
 export interface Run { id: string; status: string; stage?: string | null; fraction?: Num; text?: string | null; passes?: Pass[]; elapsed_s?: Num; left_s?: Num; error?: string | null; settings?: Partial<Settings>; created?: Num; can_stop?: boolean; result_id?: string | null; waits_for?: string | null }
 export interface Plan {
   die: string; config: string; duty: string; duties: string[]; today: Today; defaults: Settings; defaults_basis: Record<string, string>; settings: Settings; problems: Problem[];
-  engine: Engine; expected: Expected | null; limits: Record<string, [number, number]>; results: Row[]; runs: Run[]; can_delete: boolean; broken?: { id: string; error: string }[];
+  engine: Engine; expected: Expected | null; limits: Record<string, [number, number]>; results: Row[]; runs: Run[]; can_delete: boolean; broken?: { id: string; why: string }[];
 }
 export type Pass = Record<string, Num>;
 export interface Axis { label: string; unit: string; log?: boolean }
@@ -31,7 +31,7 @@ export interface Table { id: string; title: string; note?: string; columns: { ke
 export interface ViewField { key: string; label: string; unit: string; scale: string; min: number; max: number; mid?: number; digits?: number }
 export interface ViewFile { file: string; bytes: number; layer?: string; on?: boolean; plain?: boolean; repeat?: { count: number; angle_deg: number } }
 export interface View { id: string; title: string; note?: string; default_field?: string; fields: ViewField[]; files: ViewFile[] }
-export interface Check { name: string; value: Num; unit: string; limit: Num; ok: boolean | null; note?: string }
+export interface Check { id?: string; name: string; value: Num; unit: string; limit: Num; at_least?: boolean; ok: boolean | null; note?: string }
 export interface Result {
   id: string; kind: string; title: string; subtitle?: string; created_at: string; state: string; belongs_to: { die: string; configuration: string; duty: string };
   solver?: Record<string, string | Num>; settings?: Partial<Settings> | null; run?: { stage?: string; line?: string } | null;
@@ -45,7 +45,7 @@ export interface Result {
   coupling: null | { held?: string; start?: string; settled?: boolean; limit_k?: Num; passes?: Pass[] };
   compare: null | { title: string; note?: string; rows: { name: string; unit: string; calculated: Num; unc?: Num; app_estimate?: Num; measured?: Num; digits?: number; note?: string }[] };
   mesh_study: null | { quantity: string; unit: string; levels: { cells: number; value: number }[]; extrapolated?: Num; unc_pct: Num };
-  temperatures: { part: string; mean_c: Num; max_c: Num; unc: Num; low_c?: Num; high_c?: Num; from: string }[];
+  temperatures: { part: string; mean_c: Num; max_c: Num; unc: Num; low_c?: Num; high_c?: Num; max_low_c?: Num; max_high_c?: Num; from: string }[];
   verdict: { status: Verdict; usable: boolean; failed: string[]; missing: string[]; judged: number; open: number }; withheld?: string[];
   today: Today | null; outdated: boolean | null; bytes: number;
 }
@@ -113,7 +113,7 @@ export function pointChanges(r: Pick<Result, 'settings' | 'inputs'>, today: Toda
 export interface TempRow { part: string; flow: Num; flowIs: 'max' | 'mean' | null; less: Num; more: Num; today: Num; todayIs: 'max' | 'mean' | null; diff: Num }
 export const PARTS = ['winding', 'magnet', 'stator', 'rotor', 'housing', 'bearing', 'shaft'] as const;
 /** Every part the application or the run gives a temperature for; the difference only between two numbers of the same kind (highest with highest, mean with mean).
- *  `less` and `more`: how many kelvin the uncertainty of the run leaves below and above; it is stated for the mean and holds for the highest as well. */
+ *  `less` and `more`: kelvin below and above the number that is SHOWN.  The range of the mean says nothing about the hottest place: that one has a range only when the run calculated it. */
 export function temperatureRows(run: Result['temperatures'], today: Today | null, comparable: boolean): TempRow[] {
   const names = [...new Set([...run.map((t) => t.part), ...(today?.temperatures ?? []).map((t) => t.part)])], at = (p: string): number => { const i = (PARTS as readonly string[]).indexOf(p); return i < 0 ? 99 : i; };
   return names.sort((a, b) => at(a) - at(b)).map((part) => {
@@ -121,11 +121,17 @@ export function temperatureRows(run: Result['temperatures'], today: Today | null
     const both = (k: 'max_c' | 'mean_c'): boolean => typeof f?.[k] === 'number' && typeof d?.[k] === 'number';
     const kind = both('max_c') ? 'max_c' : both('mean_c') ? 'mean_c' : null;
     const only = (x: { max_c: Num; mean_c: Num } | undefined): 'max_c' | 'mean_c' | null => (typeof x?.max_c === 'number' ? 'max_c' : typeof x?.mean_c === 'number' ? 'mean_c' : null);
-    const off = (v: Num | undefined): Num => (typeof v === 'number' && typeof f?.mean_c === 'number' ? Math.abs(v - f.mean_c) : null);
-    const flowKey = kind ?? only(f), todayKey = kind ?? only(d), word = (k: 'max_c' | 'mean_c' | null): 'max' | 'mean' | null => (k === 'max_c' ? 'max' : k === 'mean_c' ? 'mean' : null);
-    return { part, flow: flowKey ? f![flowKey] : null, flowIs: word(flowKey), less: off(f?.low_c), more: off(f?.high_c), today: todayKey ? d![todayKey] : null, todayIs: word(todayKey),
+    const flowKey = kind ?? only(f), off = (mean: Num | undefined, max: Num | undefined): Num => { const v = flowKey === 'max_c' ? max : mean; return typeof v === 'number' && flowKey ? Math.abs(v - (f![flowKey] as number)) : null; };
+    const todayKey = kind ?? only(d), word = (k: 'max_c' | 'mean_c' | null): 'max' | 'mean' | null => (k === 'max_c' ? 'max' : k === 'mean_c' ? 'mean' : null);
+    return { part, flow: flowKey ? f![flowKey] : null, flowIs: word(flowKey), less: off(f?.low_c, f?.max_low_c), more: off(f?.high_c, f?.max_high_c), today: todayKey ? d![todayKey] : null, todayIs: word(todayKey),
       diff: kind && comparable ? (f![kind] as number) - (d![kind] as number) : null };
   });
+}
+
+/** What the answer moves by between the two finest meshes, in per cent of it; not an uncertainty, only that. */
+export function meshStep(m: Result['mesh_study']): Num {
+  const [a, b] = [...(m?.levels ?? [])].sort((x, y) => x.cells - y.cells).slice(-2);
+  return a && b && b.value !== 0 ? 100 * Math.abs((b.value - a.value) / b.value) : null;
 }
 
 export interface LossRow { part: string; watts: Num; source: 'flow' | 'flow_input' | 'em' | 'formula' | 'assumed' | 'measured'; label?: string; note?: string; counted: boolean }

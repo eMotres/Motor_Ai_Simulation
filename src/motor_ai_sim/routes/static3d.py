@@ -240,9 +240,15 @@ def _get_section(preset: str, mat_mode: str):
         hit = _SECTION_CACHE.get(key)
     if hit is not None:
         return hit, fp, materials, mode, geo
+    from motor_ai_sim.geometry_validation import GeometryInvalid, slot_mouth_infeasibility
     from motor_ai_sim.simulation.static3d.motor_geometry import load_motor_section
-    with _Pinned(materials):
-        section = load_motor_section(geo_override=geo)
+    try:
+        with _Pinned(materials):
+            section = load_motor_section(geo_override=geo)
+    except GeometryInvalid as e:
+        # the motor cannot be built: a refusal the page can put into words, not a server error
+        warn = slot_mouth_infeasibility(geo)
+        raise HTTPException(status_code=422, detail={"error": str(e), "warnings": [warn] if warn else []}) from e
     # ``load_motor_section`` stamps ``materials`` from the LIVE config's
     # assignment table, which is not what the per-request override just solved
     # with — leaving the section reporting F52SH while its Br is F45SH's 1.19 T.

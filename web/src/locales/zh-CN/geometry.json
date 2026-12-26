@@ -30,7 +30,9 @@
   "slotSplitTooWide": "线材分股对该槽过宽：在 {turns} 匝下，按当前线宽最多 {n} 股",
   "pictureWarning": {
     "wire": "绕组放不进槽内：线宽 {value} mm，槽内只能容纳 {max} mm（每槽导线层数：{turns}）。该电机可以绘制，但无法计算或制造。",
-    "split": "绕组放不进槽内：{n} 股并排超宽 {over} mm，最多可放 {max} 股。该电机可以绘制，但无法计算或制造。"
+    "split": "绕组放不进槽内：{n} 股并排超宽 {over} mm，最多可放 {max} 股。该电机可以绘制，但无法计算或制造。",
+    "wireRefused": "绕组放不进槽内：线宽 {value} mm，槽内只能容纳 {max} mm（每槽导线层数：{turns}）。三维模型需要能放进槽内的绕组。",
+    "splitRefused": "绕组放不进槽内：{n} 股并排超宽 {over} mm，最多可放 {max} 股。三维模型需要能放进槽内的绕组。"
   },
   "slotValueClamped": "{field} 已限制为 {value}：更宽的线材放不进槽内",
   "scopeMenu": "构造范围",

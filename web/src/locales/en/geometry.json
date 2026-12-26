@@ -30,7 +30,9 @@
   "slotSplitTooWide": "wire split too wide for this slot: max {n} strips of the current wire width at {turns} turns",
   "pictureWarning": {
     "wire": "The winding does not fit the slot: the wire is {value} mm wide, there is room for {max} mm (wire rows per slot: {turns}). This motor can be drawn, but not calculated or built.",
-    "split": "The winding does not fit the slot: {n} strips side by side are {over} mm too wide, at most {max} fit. This motor can be drawn, but not calculated or built."
+    "split": "The winding does not fit the slot: {n} strips side by side are {over} mm too wide, at most {max} fit. This motor can be drawn, but not calculated or built.",
+    "wireRefused": "The winding does not fit the slot: the wire is {value} mm wide, there is room for {max} mm (wire rows per slot: {turns}). The 3-D model needs a winding that fits.",
+    "splitRefused": "The winding does not fit the slot: {n} strips side by side are {over} mm too wide, at most {max} fit. The 3-D model needs a winding that fits."
   },
   "slotValueClamped": "{field} limited to {value}: a wider wire would not fit across the slot",
   "scopeMenu": "Construction scope",

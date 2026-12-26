@@ -78,6 +78,6 @@ export const UnrolledMap: React.FC<{ map: FlatMap; radius: number; name: string;
       {at && <Box sx={{ position: 'absolute', left: `min(${Math.round(at.x + 12)}px, calc(100% - 170px))`, top: -6, pointerEvents: 'none', bgcolor: 'rgba(17,24,39,.93)', color: '#fff', borderRadius: 1, px: 1, py: 0.5, fontSize: 12, whiteSpace: 'nowrap' }}>
         <b>{v === v ? `${fmt(v)} ${unit}` : t('noValue')}</b><br />{partName(map.reg[at.j * map.w + at.i])}<br />{(map.u0 + (at.i + 0.5) * map.du).toFixed(1)}°, z {(map.v0 + (at.j + 0.5) * map.dv).toFixed(2)} mm</Box>}
     </Box>
-    <Box sx={{ display: 'flex', justifyContent: 'space-between', fontSize: 13 }}><span>0°</span><span>{t('map.label', { name, r: radius.toFixed(2) })}, {t('map.height', { mm: height.toFixed(1) })}</span><span>360°</span></Box>
+    <Box sx={{ display: 'flex', justifyContent: 'space-between', columnGap: 1, fontSize: 13 }}><span>0°</span><span style={{ textAlign: 'center' }}>{t('map.label', { name, r: radius.toFixed(2) })}, {t('map.height', { mm: height.toFixed(1) })}</span><span>360°</span></Box>
   </Box>;
 };

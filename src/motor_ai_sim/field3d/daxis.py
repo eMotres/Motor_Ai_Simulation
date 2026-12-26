@@ -9,6 +9,9 @@ from typing import Any, Callable, Dict, Mapping, Optional, Tuple
 
 log = logging.getLogger(__name__)
 
+#: the no-load period of the 12-slot, 14-pole motor of 40 mm on 2 threads: 18 of its 24 frames in 65 s (job s3ui-api4, 26 Dec 2026)
+SECONDS = 90
+
 
 def _machine(override: Optional[Mapping[str, Any]], connection: Optional[str]) -> Tuple[Any, Dict[str, Any], Dict[str, Any]]:
     """Parameters, geometry and winding exactly as a 2-D run of this motor makes them: they are the name of its place in the cache."""

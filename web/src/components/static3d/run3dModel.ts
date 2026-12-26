@@ -17,7 +17,7 @@ export interface RunDoc {
   series: Record<string, number[]>; tables: Tables; inputs?: Record<string, unknown>; symmetry: { sector_deg: number; half_length: boolean };
 }
 export type Settings = Record<string, string | number | boolean>;
-export interface Estimate { cells: number; unknowns: number; states: number; seconds: number | null; memory_gb: number | null; basis: { from: string; cells: number; seconds: number; gb: number | null; threads: number | null } | null; memory_basis: string | null }
+export interface Estimate { cells: number; unknowns: number; states: number; seconds: number | null; memory_gb: number | null; basis: { from: string; cells: number; seconds: number; gb: number | null; threads: number | null } | null; memory_basis: string | null; daxis_s?: number }
 export interface Capabilities { name: string; solve_types: string[]; coil_models: string[]; element_orders: number[]; symmetries: string[]; unused: Record<string, string[]> }
 export interface Inputs {
   die?: string; config?: string; duty?: string; current_A_rms?: number; gamma_deg?: number; rpm?: number; coil_temp_c?: number; magnet_temp_c?: number; daxis_deg?: number;

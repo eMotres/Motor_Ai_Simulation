@@ -129,6 +129,7 @@
     "noMemory": "memory not measured",
     "cells": "{value} cells",
     "basis": "Time scaled from a measured run: {from}, {cells} cells, {time}.",
+    "daxis": "With about {n} s to find the d axis, once per motor.",
     "memoryBasis": "Memory scaled from {from}.",
     "memoryNone": "Nobody has measured the memory of this kind of solve yet."
   },
@@ -317,8 +318,8 @@
   "missing2d": {
     "no_duty": "No 2-D numbers: no saved duty point is open",
     "no_run": "No 2-D numbers: this point has no stored 2-D run",
-    "other_motor": "No 2-D numbers: the stored 2-D run belongs to another geometry",
-    "other_point": "No 2-D numbers: the stored 2-D run was made at another current, angle or speed"
+    "other_motor": "No 2-D numbers: the stored 2-D result is of another geometry or other materials",
+    "other_point": "No 2-D numbers: the stored 2-D result is at another current, angle, speed or magnet temperature"
   },
   "losses": {
     "title": "Losses by part"

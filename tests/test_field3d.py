@@ -502,6 +502,7 @@ def test_an_unknown_d_axis_is_no_obstacle_and_a_known_one_is_taken_over(env, fol
         monkeypatch.setattr(daxis, "known", lambda override, connection: there)
         p = client.post("/api/static3d/runs/plan", json=body, headers=env["admin"]).json()
         assert p["inputs"].get("daxis_deg") == there and not [x for x in p["problems"] if x["field"] == "daxis_deg"]
+        assert p["estimate"].get("daxis_s") == (daxis.SECONDS if there is None else None)                                        # its time is in the expected time
 
 
 def test_problems_stop_a_start(env, folder, solver):                                                                            # noqa: F811

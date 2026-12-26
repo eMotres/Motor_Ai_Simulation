@@ -297,6 +297,16 @@ def test_the_estimated_mesh_is_close_to_the_meshes_that_were_made(od, gap, r, sl
     assert S.triangles(m, {"h_gap_mm": hg, "h_solid_mm": hs, "air_radial": box - 1}) == pytest.approx(tri, rel=0.12)
 
 
+@pytest.mark.parametrize("od,stack,leg,end", [(40.0, 12.0, 0.5, 4.5), (80.0, 80.0, 0.5, 9.3), (200.0, 50.0, 0.5, 13.2), (400.0, 90.0, 0.0, 31.0), (70.0, 12.0, 2.5, 7.0)])
+def test_the_levels_along_the_shaft_are_counted_as_the_mesh_makes_them(od, stack, leg, end):
+    from motor_ai_sim.simulation.static3d.wound_machine import Sizes, shaft_levels
+    for s in S.presets(od, 0.5).values():
+        half, box = stack / 2.0, (1.0 + s["air_radial"]) * od / 2.0
+        z = shaft_levels(half, half + leg, end, max(box, half + box - od / 2.0, 1.5 * (half + end)),
+                         Sizes(gap=s["h_gap_mm"], solid=s["h_solid_mm"], end=s["h_end_mm"], stack=s["h_stack_mm"], winding=s["h_winding_mm"], box=1.0 + s["air_radial"]))
+        assert S.layers(S.validate(s), {"od_mm": od, "stack_mm": stack, "leg_mm": leg, "end_mm": end}, "turning") == len(z) - 1
+
+
 def test_a_run_that_is_too_large_is_refused_before_it_starts():
     lim = {"cells": 100, "memory_gb": 1.0, "hours": 0.001}
     assert {p["field"] for p in S.too_large({"cells": 101, "memory_gb": 2.0, "seconds": 60}, lim)} == {"cells", "memory", "time"}

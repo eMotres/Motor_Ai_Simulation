@@ -159,6 +159,30 @@ def test_no_load_run_gives_flux_ends_and_inductances(runs):
     assert runs["no_load"][0]["solver"]["name"] == "wound_machine"
 
 
+@pytest.mark.parametrize("folder, config", [("CIANO14 30_10", "L10.yaml"), ("100 mm \u00b7 24s-28p mid-torque", None), ("CIANO20 150_35 new", None)])
+def test_the_end_turn_of_the_expected_mesh_is_that_of_the_coil(folder, config):
+    import pathlib
+    import yaml
+    from motor_ai_sim.field3d import settings
+    from motor_ai_sim.passport_v1.snapshot import resolve_geometry
+    from motor_ai_sim.simulation.static3d.strip_coil import strip_coil_from_geo
+    d = pathlib.Path(__file__).resolve().parents[1] / "config" / "dies" / folder
+    names = [config] if config else sorted(p.name for p in d.glob("*.yaml") if p.name != "die.yaml")
+    assert names
+    for n in names:
+        geo = resolve_geometry(*(yaml.safe_load((d / q).read_text(encoding="utf-8")) for q in ("die.yaml", n)))
+        coil, machine = strip_coil_from_geo(geo), settings.machine_of(geo)
+        assert machine["end_mm"] == pytest.approx(coil.end_height, abs=1e-6) and machine["leg_mm"] == pytest.approx(coil.z_leg - coil.stack_half, abs=1e-6)
+
+
+def test_the_expected_mesh_is_close_to_the_one_that_was_made(runs):
+    from motor_ai_sim.field3d import settings
+    for doc, _ in runs.values():
+        e = settings.estimate(doc["machine"], doc["settings"], "prisms")
+        assert settings.layers(doc["settings"], doc["machine"], "prisms") == len(doc["mesh"]["levels_mm"]) - 1
+        assert e["cells"] == pytest.approx(doc["mesh"]["cells"], rel=0.25) and e["unknowns"] == pytest.approx(doc["mesh"]["unknowns"], rel=0.25)
+
+
 def test_loaded_run_carries_the_current_in_the_wire(runs):
     doc, _ = runs["static"]
     amps = doc["states"][0]["current_A"]

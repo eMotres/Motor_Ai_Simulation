@@ -155,10 +155,10 @@ class SheetLoss:
 
     # ── losses ──
     def loss(self, frequency: float, *, density: bool = False, reaction: Optional[OmegaSolution] = None, harmonics: int = 7) -> Dict[str, Any]:
-        """Watts of the whole machine at the electrical ``frequency`` [Hz].  Per part: ``along`` (law of the application; ``table`` and ``formula`` are its two
-        sums), ``along_by_slab``, ``across`` with its slabs and harmonics.  ``density``: W/m3 of stack per slab and triangle, both together
-        (``across`` without the reaction).  ``reaction``: a solved state of the
-        whole machine; the first ``harmonics`` of the stator are then done again with the field of the currents themselves."""
+        """Watts of the whole machine at the electrical ``frequency`` [Hz].  Per part: ``along``, the flux along the sheets by the law of the application
+        (``table`` and ``formula`` are its two sums), with ``along_by_slab``; ``across``, the currents in the plane of the sheets, with its slabs and harmonics.
+        ``density``: both together as W/m3 of stack per slab and triangle, ``across`` without the reaction.  ``reaction``: a solved state of the whole machine;
+        the first ``harmonics`` of the stator are then done again with the field of the currents themselves."""
         from motor_ai_sim.materials import effective_bertotti, effective_loss_surface
         from motor_ai_sim.simulation.losses import iron_loss_series, periodic_derivative, surface_loss_density
         s, n = self.model.space, len(self.samples)

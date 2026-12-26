@@ -127,14 +127,15 @@ def preset_of(s: Mapping[str, Any], of: Mapping[str, Mapping[str, Any]]) -> str:
 # ── how large, how long ──
 
 #: Finished runs measured on 26 Dec 2026 or before, of 40 mm motors unless said.  Every figure stands in the record named in ``from``; ``None`` = nobody measured it.
-#: Prisms: seconds of the point with current, the longer one; without current half to all of it.  The ``page`` rows were started from the page's own backend on a busy server.
+#: Prisms: seconds of the point with current, from the start of the process to the files, without measuring the d axis; without current about two thirds of it.
+#: Turning: a run over a period with two processes, 48 rotor positions in Quick and 96 in Final; all rounds of the magnets' loss of remanence are inside.
 #: engine, cells, unknowns, seconds for the first angle, seconds for a further one (it starts from the one before), GB, threads
 MEASURED: List[Dict[str, Any]] = [
-    {"engine": "prisms", "cells": 49704, "unknowns": 198432, "first_s": 98.0, "next_s": None, "gb": 1.2, "threads": 2, "from": "page, 26 Dec 2026, 200 mm, Quick"},
-    {"engine": "prisms", "cells": 88214, "unknowns": 352324, "first_s": 171.0, "next_s": None, "gb": 1.6, "threads": 2, "from": "page, 26 Dec 2026, 40 mm, Quick"},
-    {"engine": "prisms", "cells": 90000, "unknowns": 360000, "first_s": 46.0, "next_s": 32.0, "gb": 2.4, "threads": 2, "from": "job s3x-25, 26 Dec 2026"},
-    {"engine": "prisms", "cells": 95670, "unknowns": 382200, "first_s": 134.0, "next_s": None, "gb": 1.7, "threads": 2, "from": "page, 26 Dec 2026, 200 mm, Final"},
-    {"engine": "prisms", "cells": 179911, "unknowns": 718998, "first_s": 404.0, "next_s": None, "gb": 2.8, "threads": 2, "from": "page, 26 Dec 2026, 40 mm, Final"},
+    {"engine": "prisms", "cells": 88214, "unknowns": 352324, "first_s": 32.0, "next_s": None, "gb": 1.4, "threads": 2, "from": "job s3x-273, 26 Dec 2026, 40 mm, Quick"},
+    {"engine": "prisms", "cells": 179911, "unknowns": 718998, "first_s": 104.5, "next_s": None, "gb": 2.4, "threads": 2, "from": "job s3x-273, 26 Dec 2026, 40 mm, Final"},
+    {"engine": "turning", "cells": 89558, "unknowns": 357644, "first_s": 200.4, "next_s": 5.4, "gb": 3.3, "threads": 2, "from": "job s3x-266, 26 Dec 2026, 40 mm, Quick, busy server"},
+    {"engine": "turning", "cells": 89558, "unknowns": 357644, "first_s": 132.8, "next_s": 3.7, "gb": 3.3, "threads": 2, "from": "job s3x-274, 26 Dec 2026, 40 mm, Quick"},
+    {"engine": "turning", "cells": 185249, "unknowns": 740282, "first_s": 490.0, "next_s": 7.5, "gb": 6.9, "threads": 2, "from": "job s3x-272, 26 Dec 2026, 40 mm, Final"},
     {"engine": "potential", "cells": 77166, "unknowns": 15232, "first_s": 218.1, "next_s": None, "gb": None, "threads": None, "from": "stored solve of 20 Aug 2026"},
     {"engine": "potential", "cells": 107000, "unknowns": 152000, "first_s": 660.0, "next_s": None, "gb": None, "threads": None, "from": "static3d/viewer.py, COST_BASIS medium"},
     {"engine": "potential", "cells": 309750, "unknowns": 430418, "first_s": 3650.0, "next_s": None, "gb": 7.55, "threads": 2, "from": "job s3x-4, 26 Dec 2026"},
@@ -186,22 +187,47 @@ def machine_of(geo: Mapping[str, Any]) -> Dict[str, float]:
     ri = float(geo.get("stator_inner_radius") or 0.0)
     n = math.gcd(slots, poles)
     return {"od_mm": 2.0 * ro, "gap_mm": gap, "gap_radius_mm": ri - gap / 2.0 if ri > gap else 0.6 * ro, "slots": slots, "poles": poles, "sectors": n,
-            "sector_deg": 360.0 / n, "stack_mm": float(geo.get("motor_length") or 0.0)}
+            "sector_deg": 360.0 / n, "stack_mm": float(geo.get("motor_length") or 0.0), **_end_turns(geo)}
 
 
-def _slabs(length: float, first: float, largest: float, growth: float) -> int:
-    n, h, got = 0, first, 0.0
-    while got < length and n < 400:
-        got, h, n = got + h, min(h * growth, largest), n + 1
-    return max(n, 1)
+def _end_turns(geo: Mapping[str, Any]) -> Dict[str, float]:
+    """How far the straight legs and the whole end turn stand above the iron, by the rule the coil is drawn with (``strip_coil.strip_coil_from_geo``);
+    empty when the geometry does not say it."""
+    from motor_ai_sim.coil_build import coil_parameters
+    from motor_ai_sim.winding import strip_gap_mm, wire_split_from_geo
+    try:
+        g = dict(geo)
+        coil, wide, side_by_side = coil_parameters(g), float(g["wire_width"]), int(wire_split_from_geo(g))
+        inner = float(g["tooth_width"]) / 2.0 + float(g.get("insulation_thickness") or 0.0) + float(g.get("wire_spacing_x") or 0.0) / 2.0
+        leg = float(coil["coil_straight_extra"]) / 2.0
+        high = leg + min(float(coil["wire_beng_r"]), inner) + side_by_side * wide + (side_by_side - 1) * float(strip_gap_mm(g))
+    except (KeyError, TypeError, ValueError):
+        return {}
+    return {"leg_mm": leg, "end_mm": high} if 0.0 <= leg < high < math.inf else {}
+
+
+def _slabs(length: float, first: float, largest: float, growth: float) -> Tuple[int, float]:
+    """How many slabs fill ``length`` and how thick the last one is: counted as ``wound_machine._grow`` makes them."""
+    steps, h, got = [], first, 0.0
+    while got < length * (1.0 - 1e-9) and len(steps) < 400:
+        steps.append(h)
+        got, h = got + h, min(h * growth, largest)
+    if len(steps) > 1 and length - (got - steps[-1]) < 0.35 * steps[-1]:
+        got -= steps.pop()
+    return (len(steps), steps[-1] * length / got) if steps else (1, first)
 
 
 def layers(s: Mapping[str, Any], machine: Mapping[str, float], engine: str) -> int:
-    """Levels along the shaft.  The prism solver grades them itself from the sizes (as ``wound_machine.shaft_levels``); the end turns count as 0.15 of the outer diameter high."""
+    """Levels along the shaft.  The prism solver grades them itself from the sizes, and they are counted here as ``wound_machine.shaft_levels`` does it."""
     if engine in PRISMS:
-        he, od = float(s["h_end_mm"]), float(machine["od_mm"])
-        n = (_slabs(float(machine["stack_mm"]) / 2.0, he, float(s["h_stack_mm"]), 1.5) + _slabs(0.15 * od, he, float(s["h_winding_mm"]), 1.5)
-             + _slabs(float(s["air_axial"]) * od / 2.0, 1.7 * float(s["h_winding_mm"]), math.inf, 1.7))
+        he, hw, ro, half = float(s["h_end_mm"]), float(s["h_winding_mm"]), float(machine["od_mm"]) / 2.0, float(machine["stack_mm"]) / 2.0
+        high = float(machine.get("end_mm") or 0.2 * ro)                                       # not known: a fifth of the radius, between the small and the large motors
+        leg, box, h = min(float(machine.get("leg_mm") or 0.0), high), (1.0 + float(s["air_radial"])) * ro, he
+        n = _slabs(half, he, float(s["h_stack_mm"]), 1.5)[0]
+        for part in ([leg, high - leg] if leg > 0.3 * he else [high]):
+            k, last = _slabs(part, min(h, part), hw, 1.5)
+            n, h = n + k, min(1.5 * last, hw)
+        n += _slabs(max(box, half + box - ro, 1.5 * (half + high)) - half - high, 1.7 * h, math.inf, 1.7)[0]
     else:
         n = int(s["layers_stack"]) + int(s["layers_end"]) + int(s["layers_air"])
     return n * (2 if s["symmetry"] == "sector" else 1)

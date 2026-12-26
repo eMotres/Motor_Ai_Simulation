@@ -19,6 +19,7 @@
     "schemas": "Schemas",
     "propellers": "Propellers",
     "gears": "Gears",
+    "flight": "Flight",
     "sweep": "Optimization",
     "comparePoints": "Compare",
     "cost": "Cost",

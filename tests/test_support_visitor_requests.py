@@ -697,3 +697,30 @@ def test_the_signed_in_prompt_has_no_report_tab_and_no_visitor_marker():
         assert "[[ACCESS_REQUEST" not in p,             "the marker contract belongs to the visitor note only"
     assert "Report" not in support.VISITOR_NOTE
     assert "[[TICKET_DRAFT" in support.TICKET_PROTOCOL
+
+
+def test_a_reply_is_cleaned_as_before_and_read_once():
+    """The markers go together with the whitespace before them: compared with the plain patterns on generated replies (fixed seed)."""
+    import random
+    import re
+    import time
+    cut = re.compile(r"\s*\[\[\s*ACCESS_REQUEST\s*:[^\]]*\]\][ \t]*", re.I | re.S)
+    tail = re.compile(r"\s*\[\[\s*ACCESS_REQUEST\s*:.*\Z", re.I | re.S)
+    bits = ["Sure.", " ", "  ", "\n", "\n\n", "\t", "[[ACCESS_REQUEST: a=1]]", "[[ access_request : b]]", "[[ACCESS_REQUEST: open", "[[", "]]", "]", "[",
+            "ACCESS_REQUEST:", "\u00a0", "\r\n", "text", "[[TICKET_DRAFT", "[[ACCESS", "_REQUEST: x"]
+    rnd, gone = random.Random(3), 0
+    for _ in range(20000):
+        s = "".join(rnd.choice(bits) for _ in range(rnd.randint(1, 12)))
+        want = tail.sub("", cut.sub("", s))
+        assert support._without_markers(s) == want, repr(s)
+        gone += want != s
+        lines = re.sub(r"\n{3,}", "\n\n", re.sub(r"[ \t]+\n", "\n", s)).strip()
+        if "TICKET_DRAFT" not in s:
+            assert support.parse_ticket_draft(s)[0] == lines, repr(s)
+    assert gone > 3000, "the generated replies do hold markers"
+    for blank in (" ", "\n", "\t", " \n"):
+        s = "a" + blank * (200000 // len(blank)) + "b"
+        t = time.process_time()
+        support.parse_access_request(s)
+        support.parse_ticket_draft(s)
+        assert time.process_time() - t < 2.0, repr(blank)

@@ -616,9 +616,8 @@ def build_winding_layout(num_slots: int, num_pole_pairs: int,
             layout[-1] = _slot_phase_sector((num_slots - 1) * alpha_e)
         return layout
 
-    # double-layer (one phasor per slot; no tooth is "the" wound one, so the pattern stays where it was against the iron)
-    k0 = 1 if slots_renumbered(num_slots) else 0
-    return [_slot_phase_sector(((k + k0) * alpha_e) % 360.0) for k in range(num_slots)]
+    # double-layer (one phasor per slot)
+    return [_slot_phase_sector((k * alpha_e) % 360.0) for k in range(num_slots)]
 
 
 def validate_sector_symmetry(num_slots, num_poles, n_sectors, winding_layout,

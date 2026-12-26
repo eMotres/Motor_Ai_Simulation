@@ -1524,21 +1524,609 @@ const TransientCharts: React.FC<Props> = ({ gamma_deg = 0, I_phase_rms = 85, onS
       by.get(i + 1) ?? ({ order: i + 1, amp: null, pct: null } as unknown as R));
   };
 
-  return (
-    <Paper sx={{ ...SIM_BLOCK_SX, bgcolor: 'var(--panel-2)', border: '1px solid var(--line-soft)', p: 2,
-      display: 'flex', flexDirection: 'column', gap: 1.5 }}>
-      {/* Stale-graph marker.  TWO severities, because they are not the same
-          mistake.  A different OPERATING POINT is a hint: same motor, other
-          conditions — an amber chip is proportionate.  A different GEOMETRY
-          means these curves belong to a motor that is no longer loaded, and a
-          quiet chip is how a 30 mm machine's torque got read as the 40 mm's.
-          That one shouts, in the same red as the summary card's banner
-          (a174253) — one visual language for "these numbers are not yours". */}
-      {geoStale ? (
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5,
-          px: 1.25, py: 0.75, borderRadius: 1, bgcolor: 'rgba(239,68,68,0.10)',
-          border: '1px solid #b91c1c', color: '#f87171', fontSize: 12, fontWeight: 700 }}>
-          {data?.stale_note ? '⚠ STALE — OLDER RESULT · Run Simulation' : '⚠ STALE — DIFFERENT MACHINE · Run Simulation'}
+  const torquePlot = (
+    <ResponsiveContainer width="100%" height="100%">
+      <LineChart data={rows} margin={{ top: 8, right: 10, left: 0, bottom: 16 }}>
+        <CartesianGrid {...GRID}/>
+        <XAxis dataKey="t_ms" tick={AXIS} tickFormatter={fmtMs}
+          label={{ value: 't [ms]', position: 'insideBottom',
+            offset: -4, style: { fontSize: 10, fill: 'var(--text-4)' } }}/>
+        <YAxis tick={AXIS} {...(torqueAxis && { domain: torqueAxis.domain, ticks: torqueAxis.ticks,
+            allowDataOverflow: true, tickFormatter: (v: number) => v.toFixed(torqueAxis.digits) })}
+          label={{ value: 'T [N·m]', angle: -90,
+            position: 'insideLeft', offset: 12,
+            style: { fontSize: 10, fill: 'var(--text-4)' } }}/>
+        <RcTooltip {...TOOLTIP}/>
+        <Line type="monotone" dataKey="T_em" stroke="#34d399"
+          strokeWidth={1.25}
+          dot={(d: any) => <circle key={d.index} cx={d.cx} cy={d.cy}
+            r={1.5} fill={d.stroke} stroke="none"/>}
+          activeDot={{ r: 2 }}
+          isAnimationActive={false}/>
+      </LineChart>
+    </ResponsiveContainer>
+  );
+  const lineVPlot = (
+    <ResponsiveContainer width="100%" height="100%">
+      <LineChart data={rows} margin={{ top: 8, right: 10, left: 0, bottom: 16 }}>
+        <CartesianGrid {...GRID}/>
+        <XAxis dataKey="t_ms" tick={AXIS} tickFormatter={fmtMs}
+          label={{ value: 't [ms]', position: 'insideBottom',
+            offset: -4, style: { fontSize: 10, fill: 'var(--text-4)' } }}/>
+        <YAxis tick={AXIS}
+          label={{ value: 'V [V]', angle: -90,
+            position: 'insideLeft', offset: 12,
+            style: { fontSize: 10, fill: 'var(--text-4)' } }}/>
+        <RcTooltip {...TOOLTIP}/>
+        <Legend verticalAlign="top" height={20} wrapperStyle={{ fontSize: 10 }}/>
+        <Line type="monotone" dataKey="V_AB" stroke="#a78bfa"
+          name="V_AB" strokeWidth={1.25}
+          dot={(d: any) => <circle key={d.index} cx={d.cx} cy={d.cy}
+            r={1.5} fill={d.stroke} stroke="none"/>}
+          activeDot={{ r: 2 }}
+          isAnimationActive={false}/>
+        <Line type="monotone" dataKey="V_BC" stroke="#f472b6"
+          name="V_BC" strokeWidth={1.25}
+          dot={(d: any) => <circle key={d.index} cx={d.cx} cy={d.cy}
+            r={1.5} fill={d.stroke} stroke="none"/>}
+          activeDot={{ r: 2 }}
+          isAnimationActive={false}/>
+        <Line type="monotone" dataKey="V_CA" stroke="#fbbf24"
+          name="V_CA" strokeWidth={1.25}
+          dot={(d: any) => <circle key={d.index} cx={d.cx} cy={d.cy}
+            r={1.5} fill={d.stroke} stroke="none"/>}
+          activeDot={{ r: 2 }}
+          isAnimationActive={false}/>
+      </LineChart>
+    </ResponsiveContainer>
+  );
+  // ── the charts, one piece each: the page places them in its grid, a read-only view stacks them in this order ──
+  const lossPlot = data ? (
+      <ResponsiveContainer width="100%" height="100%">
+        <LineChart data={rows} margin={{ top: 8, right: 10, left: 0, bottom: 16 }}>
+          <CartesianGrid {...GRID}/>
+          <XAxis dataKey="t_ms" tick={AXIS} tickFormatter={fmtMs}
+            label={{ value: 't [ms]', position: 'insideBottom',
+              offset: -4, style: { fontSize: 10, fill: 'var(--text-4)' } }}/>
+          <YAxis tick={AXIS}
+            label={{ value: 'P [W]', angle: -90,
+              position: 'insideLeft', offset: 12,
+              style: { fontSize: 10, fill: 'var(--text-4)' } }}/>
+          <RcTooltip {...TOOLTIP}/>
+          <Legend verticalAlign="top" height={20} wrapperStyle={{ fontSize: 10 }}/>
+          <Line type="monotone" dataKey="P_cu" stroke="#fbbf24"
+            name="P_Cu (DC+AC)" strokeWidth={1.25}
+            dot={(d: any) => <circle key={d.index} cx={d.cx} cy={d.cy}
+              r={1.5} fill={d.stroke} stroke="none"/>}
+            activeDot={{ r: 2 }}
+            isAnimationActive={false}/>
+          {/* Flat DC-only copper reference: the vertical gap to P_Cu (DC+AC)
+              IS the eddy/proximity loss share in the winding. */}
+          <Line type="monotone" dataKey="P_cu_dc" stroke="#b45309"
+            name="P_Cu DC only" strokeWidth={1.25} strokeDasharray="6 3"
+            dot={false} activeDot={{ r: 1.5 }}
+            isAnimationActive={false}/>
+          <Line type="monotone" dataKey="P_fe" stroke="#f87171"
+            name="P_Fe" strokeWidth={1.25}
+            dot={(d: any) => <circle key={d.index} cx={d.cx} cy={d.cy}
+              r={1.5} fill={d.stroke} stroke="none"/>}
+            activeDot={{ r: 2 }}
+            isAnimationActive={false}/>
+          <Line type="monotone" dataKey="P_mag" stroke="#a78bfa"
+            name="P_Mag" strokeWidth={1.25}
+            dot={(d: any) => <circle key={d.index} cx={d.cx} cy={d.cy}
+              r={1.5} fill={d.stroke} stroke="none"/>}
+            activeDot={{ r: 2 }}
+            isAnimationActive={false}/>
+          <Line type="monotone" dataKey="P_shaft" stroke="#4ade80"
+            name="P_shaft (Al)" strokeWidth={1.25} strokeDasharray="4 2"
+            dot={(d: any) => <circle key={d.index} cx={d.cx} cy={d.cy}
+              r={1.5} fill={d.stroke} stroke="none"/>}
+            activeDot={{ r: 2 }}
+            isAnimationActive={false}/>
+          <Line type="monotone" dataKey="P_tot" stroke="var(--text-1)"
+            name="P_total" strokeWidth={1.25}
+            dot={(d: any) => <circle key={d.index} cx={d.cx} cy={d.cy}
+              r={1.5} fill={d.stroke} stroke="none"/>}
+            activeDot={{ r: 2 }}
+            isAnimationActive={false}/>
+        </LineChart>
+      </ResponsiveContainer>
+  ) : null;
+  const charts = data ? {
+    /* ── Torque ── */
+    torque: (<Box sx={{ height: 220 }}>
+      <Typography sx={{ fontSize: 11, fontWeight: 700, color: 'var(--text-2)' }}>
+        Torque T_em(t)
+        <span style={{ color: 'var(--text-4)', fontWeight: 400 }}>  ·  {rows.length} points</span>
+      </Typography>
+      {torquePlot}
+    </Box>),
+    /* ── Torque harmonic spectrum ── */
+    torqueHarm: harmRows.length > 0 && (
+    <Box sx={{ height: 200 }}>
+      <Typography sx={{ fontSize: 11, fontWeight: 700, color: 'var(--text-2)' }}>
+        Torque harmonics (order = ×electrical freq)
+        <Tooltip title="FFT of the entire raw Maxwell torque waveform. Every resolved bin is shown; finite windows can have fractional electrical orders. Orange marks multiples of six; an order alone does not establish whether its amplitude is physical or a numerical artifact." placement="top">
+          <span style={{ color: 'var(--text-4)', marginLeft: 6, fontSize: 11, cursor: 'help' }}>ⓘ</span>
+        </Tooltip>
+      </Typography>
+      <ResponsiveContainer width="100%" height="100%">
+        <BarChart data={onAxis(harmRows)} margin={{ top: 8, right: 10, left: 0, bottom: 16 }}>
+          <CartesianGrid {...GRID}/>
+          <XAxis dataKey="order" tick={AXIS} interval={0}
+            label={{ value: 'harmonic order (n × f_elec)', position: 'insideBottom',
+              offset: -4, style: { fontSize: 10, fill: 'var(--text-4)' } }}/>
+          <YAxis tick={AXIS}
+            label={{ value: 'amp [N·m]', angle: -90,
+              position: 'insideLeft', offset: 12,
+              style: { fontSize: 10, fill: 'var(--text-4)' } }}/>
+          <RcTooltip {...TOOLTIP}
+            labelFormatter={(v: number) => `harmonic n = ${v}`}
+            formatter={(val: number, _n: string, p: any) =>
+              [`${Number(val).toPrecision(4)} N·m  (${p?.payload?.pct?.toPrecision(3)} % of T_avg)`, 'amplitude']}/>
+          <Bar dataKey="amp" isAnimationActive={false}>
+            {onAxis(harmRows).map((r, i) => (
+              <Cell key={i} fill={r.order % 6 === 0 ? SPEC_HI : SPEC_BAR}/>
+            ))}
+          </Bar>
+        </BarChart>
+      </ResponsiveContainer>
+    </Box>
+    ),
+    /* ── Losses ── */
+    losses: (<Box sx={{ height: 220 }}>
+      <Typography sx={{ fontSize: 11, fontWeight: 700, color: 'var(--text-2)' }}>
+        Losses (Cu / Fe / Mag / total)
+        <span style={{ color: 'var(--text-4)', fontWeight: 400 }}>  ·  {rows.length} points</span>
+      </Typography>
+      {lossPlot}
+    </Box>),
+    /* ── Currents ── */
+    currents: (<Box sx={{ height: 220 }}>
+      <Typography sx={{ fontSize: 11, fontWeight: 700, color: 'var(--text-2)' }}>
+        Phase currents I_A / I_B / I_C
+        <span style={{ color: 'var(--text-4)', fontWeight: 400 }}>  ·  {rows.length} points</span>
+      </Typography>
+      <ResponsiveContainer width="100%" height="100%">
+        <LineChart data={rows} margin={{ top: 8, right: 10, left: 0, bottom: 16 }}>
+          <CartesianGrid {...GRID}/>
+          <XAxis dataKey="t_ms" tick={AXIS} tickFormatter={fmtMs}
+            label={{ value: 't [ms]', position: 'insideBottom',
+              offset: -4, style: { fontSize: 10, fill: 'var(--text-4)' } }}/>
+          <YAxis tick={AXIS}
+            label={{ value: 'I [A]', angle: -90,
+              position: 'insideLeft', offset: 12,
+              style: { fontSize: 10, fill: 'var(--text-4)' } }}/>
+          <RcTooltip {...TOOLTIP}/>
+          <Legend verticalAlign="top" height={20} wrapperStyle={{ fontSize: 10 }}/>
+          <Line type="monotone" dataKey="I_A" stroke="#ef4444"
+            name="I_A" strokeWidth={1.25}
+            dot={(d: any) => <circle key={d.index} cx={d.cx} cy={d.cy}
+              r={1.5} fill={d.stroke} stroke="none"/>}
+            activeDot={{ r: 2 }}
+            isAnimationActive={false}/>
+          <Line type="monotone" dataKey="I_B" stroke="#10b981"
+            name="I_B" strokeWidth={1.25}
+            dot={(d: any) => <circle key={d.index} cx={d.cx} cy={d.cy}
+              r={1.5} fill={d.stroke} stroke="none"/>}
+            activeDot={{ r: 2 }}
+            isAnimationActive={false}/>
+          <Line type="monotone" dataKey="I_C" stroke="#60a5fa"
+            name="I_C" strokeWidth={1.25}
+            dot={(d: any) => <circle key={d.index} cx={d.cx} cy={d.cy}
+              r={1.5} fill={d.stroke} stroke="none"/>}
+            activeDot={{ r: 2 }}
+            isAnimationActive={false}/>
+        </LineChart>
+      </ResponsiveContainer>
+    </Box>),
+    /* ── Voltages ── */
+    phaseV: (<Box sx={{ height: 220 }}>
+      <Typography sx={{ fontSize: 11, fontWeight: 700, color: 'var(--text-2)' }}>
+        Phase voltages V_A / V_B / V_C  (V_peak ≈ {data.V_peak.toFixed(1)} V)
+        <span style={{ color: 'var(--text-4)', fontWeight: 400 }}>  ·  {rows.length} points{
+          (data.drive === 'pwm_voltage')
+            ? ' · per-step mean — the real terminal voltage is rectangular pulses swinging the full bus; each point is the exact volt-second average of one solve step (what the winding integrated)'
+            : ''}</span>
+      </Typography>
+      <ResponsiveContainer width="100%" height="100%">
+        <LineChart data={rows} margin={{ top: 8, right: 10, left: 0, bottom: 16 }}>
+          <CartesianGrid {...GRID}/>
+          <XAxis dataKey="t_ms" tick={AXIS} tickFormatter={fmtMs}
+            label={{ value: 't [ms]', position: 'insideBottom',
+              offset: -4, style: { fontSize: 10, fill: 'var(--text-4)' } }}/>
+          <YAxis tick={AXIS}
+            label={{ value: 'V [V]', angle: -90,
+              position: 'insideLeft', offset: 12,
+              style: { fontSize: 10, fill: 'var(--text-4)' } }}/>
+          <RcTooltip {...TOOLTIP}/>
+          <Legend verticalAlign="top" height={20} wrapperStyle={{ fontSize: 10 }}/>
+          <Line type="monotone" dataKey="V_A" stroke="#ef4444"
+            name="V_A" strokeWidth={1.25}
+            dot={(d: any) => <circle key={d.index} cx={d.cx} cy={d.cy}
+              r={1.5} fill={d.stroke} stroke="none"/>}
+            activeDot={{ r: 2 }}
+            isAnimationActive={false}/>
+          <Line type="monotone" dataKey="V_B" stroke="#10b981"
+            name="V_B" strokeWidth={1.25}
+            dot={(d: any) => <circle key={d.index} cx={d.cx} cy={d.cy}
+              r={1.5} fill={d.stroke} stroke="none"/>}
+            activeDot={{ r: 2 }}
+            isAnimationActive={false}/>
+          <Line type="monotone" dataKey="V_C" stroke="#60a5fa"
+            name="V_C" strokeWidth={1.25}
+            dot={(d: any) => <circle key={d.index} cx={d.cx} cy={d.cy}
+              r={1.5} fill={d.stroke} stroke="none"/>}
+            activeDot={{ r: 2 }}
+            isAnimationActive={false}/>
+        </LineChart>
+      </ResponsiveContainer>
+    </Box>),
+    /* ── Voltage harmonic spectrum ── */
+    phaseVHarm: vharm && (
+    <Box sx={{ height: 200 }}>
+      <Typography sx={{ fontSize: 11, fontWeight: 700, color: 'var(--text-2)' }}>
+        Voltage harmonics (order = ×f_elec)
+        <span style={{ color: 'var(--text-4)', fontWeight: 400 }}>
+          {'  ·  '}V₁ ≈ {vharm.v1.toFixed(1)} V · THD ≈ {vharm.thd.toFixed(1)} %
+          {' · '}
+        </span>
+        <span style={{ color: '#22d3ee', fontWeight: 600 }}>
+          THD_LL ≈ {vharm.thdLL.toFixed(1)} %
+        </span>
+        <Tooltip title="DFT of the phase voltage V = R·I + dψ/dt (3-phase magnitude average). With sinusoidal imposed currents everything above order 1 is the machine itself: back-EMF shape + slotting. Orange = fundamental (the useful component). 5/7/11/13… pair into the 6·k torque-ripple orders and load the inverter. Triplens (3/9/15…) are zero-sequence — visible phase-to-neutral but cancel line-to-line in a wye winding and drive no current. THD counts orders 2–25. No PWM here — an inverter adds its own switching harmonics on top." placement="top">
+          <span style={{ color: 'var(--text-4)', marginLeft: 6, fontSize: 11, cursor: 'help' }}>ⓘ</span>
+        </Tooltip>
+      </Typography>
+      <ResponsiveContainer width="100%" height="100%">
+        <BarChart data={onAxis(vharm.rows)} margin={{ top: 8, right: 10, left: 0, bottom: 16 }}>
+          <CartesianGrid {...GRID}/>
+          <XAxis dataKey="order" tick={AXIS} interval={0}
+            label={{ value: 'harmonic order (n × f_elec)', position: 'insideBottom',
+              offset: -4, style: { fontSize: 10, fill: 'var(--text-4)' } }}/>
+          <YAxis tick={AXIS}
+            label={{ value: 'amp [V]', angle: -90,
+              position: 'insideLeft', offset: 12,
+              style: { fontSize: 10, fill: 'var(--text-4)' } }}/>
+          <RcTooltip {...TOOLTIP}
+            labelFormatter={(v: number) => `harmonic n = ${v}`}
+            formatter={(val: number, _n: string, p: any) =>
+              [`${Number(val).toFixed(2)} V  (${p?.payload?.pct?.toFixed(1)} % of V₁)`, 'amplitude']}/>
+          <Bar dataKey="amp" isAnimationActive={false}>
+            {onAxis(vharm.rows).map((r, i) => (
+              <Cell key={i} fill={r.order === 1 ? SPEC_HI : SPEC_BAR}/>
+            ))}
+          </Bar>
+        </BarChart>
+      </ResponsiveContainer>
+    </Box>
+    ),
+    /* ── Line-to-line voltages V_AB / V_BC / V_CA ── */
+    lineV: (<Box sx={{ height: 220 }}>
+      <Typography sx={{ fontSize: 11, fontWeight: 700, color: 'var(--text-2)' }}>
+        Line-to-line voltages V_AB / V_BC / V_CA
+        {vllHarm && <span style={{ color: 'var(--text-4)', fontWeight: 400 }}>
+          {'  ·  '}V₁_LL ≈ {vllHarm.v1.toFixed(1)} V</span>}
+        <Tooltip title="The voltages the inverter actually applies between terminal pairs (star: the difference of two windings; delta: the winding itself). Zero-sequence (triplen) harmonics do not reach the terminals, so these waveforms are cleaner than the phase ones. In a perfectly balanced model the three curves are identical time-shifted copies — visible shape/amplitude differences between them are phase unbalance (e.g. sector-mesh seams)." placement="top">
+          <span style={{ color: 'var(--text-4)', marginLeft: 6, fontSize: 11, cursor: 'help' }}>ⓘ</span>
+        </Tooltip>
+      </Typography>
+      {lineVPlot}
+    </Box>),
+    /* ── Line-to-line harmonic spectrum ── */
+    lineVHarm: vllHarm && (
+    <Box sx={{ height: 200 }}>
+      <Typography sx={{ fontSize: 11, fontWeight: 700, color: 'var(--text-2)' }}>
+        Line-to-line harmonics (order = ×f_elec)
+        <span style={{ color: 'var(--text-4)', fontWeight: 400 }}>
+          {'  ·  '}V₁_LL ≈ {vllHarm.v1.toFixed(1)} V ·{' '}
+        </span>
+        <span style={{ color: '#22d3ee', fontWeight: 600 }}>
+          THD ≈ {vllHarm.thd.toFixed(1)} %
+        </span>
+        <Tooltip title="DFT of the ACTUAL V_AB waveform. Orange = fundamental. Triplen bars (3/9/15…) sit at ≈0 because zero-sequence cancels between two phases of a wye winding — the physical reason THD_LL excludes them. The THD of this curve is what a sinusoidal FOC supply fights (CIANO-S target < 5%); any residual triplen content here indicates phase unbalance." placement="top">
+          <span style={{ color: 'var(--text-4)', marginLeft: 6, fontSize: 11, cursor: 'help' }}>ⓘ</span>
+        </Tooltip>
+      </Typography>
+      <ResponsiveContainer width="100%" height="100%">
+        <BarChart data={onAxis(vllHarm.rows)} margin={{ top: 8, right: 10, left: 0, bottom: 16 }}>
+          <CartesianGrid {...GRID}/>
+          <XAxis dataKey="order" tick={AXIS} interval={0}
+            label={{ value: 'harmonic order (n × f_elec)', position: 'insideBottom',
+              offset: -4, style: { fontSize: 10, fill: 'var(--text-4)' } }}/>
+          <YAxis tick={AXIS}
+            label={{ value: 'amp [V]', angle: -90,
+              position: 'insideLeft', offset: 12,
+              style: { fontSize: 10, fill: 'var(--text-4)' } }}/>
+          <RcTooltip {...TOOLTIP}
+            labelFormatter={(v: number) => `harmonic n = ${v}`}
+            formatter={(val: number, _n: string, p: any) =>
+              [`${Number(val).toFixed(2)} V  (${p?.payload?.pct?.toFixed(1)} % of V₁_LL)`, 'amplitude']}/>
+          <Bar dataKey="amp" isAnimationActive={false}>
+            {onAxis(vllHarm.rows).map((r, i) => (
+              <Cell key={i} fill={r.order === 1 ? SPEC_HI : SPEC_BAR}/>
+            ))}
+          </Bar>
+        </BarChart>
+      </ResponsiveContainer>
+    </Box>
+    ),
+    /* ── EXCITATION: what the source actually applied ──────────────
+      Last, and on the SAME t axis as everything above, so switching
+      edges line up with the ripple they cause in the torque and
+      current charts.  Sampled AT the solve steps — that is what the
+      circuit integrated; the carrier-resolution waveform would be a
+      picture of something this run did not solve.  Only for the
+      sources where it is not already on screen: the two sinusoids need
+      no such chart, and for the imposed-current sources the applied
+      waveform IS the current chart above. */
+    excitation: exc && (
+    <Box sx={{ height: 230 }}>
+      <Typography component="div" sx={{ fontSize: 11, fontWeight: 700, color: 'var(--text-2)',
+        display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 0.5 }}>
+        <span>{exc.title}</span>
+        <span style={{ color: 'var(--text-4)', fontWeight: 400 }}>
+          {'  ·  '}{rows.length} points{exc.sub}
+        </span>
+        <Tooltip title={exc.help + (excOnlyA && exc.stepped
+          ? ' Phase A only: the stepped line is the POLE voltage (bridge output vs the bus mid-point, '
+            + 'a per-step mean of ±V_bus/2); the dashed line is the same phase\'s PHASE voltage vs the '
+            + 'winding neutral. Their difference is the common mode, which the floating neutral absorbs.'
+          : '')} placement="top">
+          <span style={{ color: 'var(--text-4)', marginLeft: 2, fontSize: 11, cursor: 'help' }}>ⓘ</span>
+        </Tooltip>
+        <span style={{ marginLeft: 6, display: 'inline-flex', gap: 2 }}>
+          {([['A', true], ['ABC', false]] as const).map(([lbl, only]) => (
+            <span key={lbl} onClick={() => setExcOnlyA(only)}
+              title={only ? 'Phase A only, with its phase-to-neutral voltage' : 'All three phases'}
+              style={{ cursor: 'pointer', padding: '0 6px', borderRadius: 3, fontSize: 10,
+                border: '1px solid var(--line)',
+                background: excOnlyA === only ? 'var(--panel-3)' : 'transparent',
+                color: excOnlyA === only ? 'var(--text-1)' : 'var(--text-4)' }}>{lbl}</span>
+          ))}
+        </span>
+      </Typography>
+      <ResponsiveContainer width="100%" height="100%">
+        <LineChart data={rows} margin={{ top: 8, right: 10, left: 0, bottom: 16 }}>
+          <CartesianGrid {...GRID}/>
+          <XAxis dataKey="t_ms" tick={AXIS} tickFormatter={fmtMs}
+            label={{ value: 't [ms]', position: 'insideBottom',
+              offset: -4, style: { fontSize: 10, fill: 'var(--text-4)' } }}/>
+          <YAxis tick={AXIS}
+            label={{ value: exc.unit, angle: -90,
+              position: 'insideLeft', offset: 12,
+              style: { fontSize: 10, fill: 'var(--text-4)' } }}/>
+          <RcTooltip {...TOOLTIP}/>
+          <Legend verticalAlign="top" height={20} wrapperStyle={{ fontSize: 10 }}/>
+          {(excOnlyA ? (['A'] as const) : (['A', 'B', 'C'] as const)).map((ph) => (
+            // stepBEFORE, not after: the frame loop integrates
+            // [theta_prev, theta_k] and stores that mean at index k, so
+            // the value belongs to the step ENDING at this timestamp.
+            // (Measured: aligning it forward instead disagrees with the
+            // pulse train by 23 V, the full bus swing — see the wave_A
+            // self-check.)
+            <Line key={ph} type={exc.stepped ? 'stepBefore' : 'monotone'}
+              dataKey={`exc_${ph}`} stroke={{ A: '#ef4444', B: '#10b981', C: '#60a5fa' }[ph]}
+              name={`${exc.prefix}${ph}${excOnlyA && exc.stepped ? ' pole (vs bus mid-point)' : ''}`}
+              strokeWidth={1.25} dot={false}
+              activeDot={{ r: 2 }} isAnimationActive={false}/>
+          ))}
+          {excOnlyA && exc.stepped && (
+            <Line type="stepBefore" dataKey="V_A" stroke="#fbbf24"
+              name="V_A phase (vs winding neutral)" strokeWidth={1.25}
+              strokeDasharray="5 4" dot={false} activeDot={{ r: 2 }}
+              isAnimationActive={false}/>
+          )}
+        </LineChart>
+      </ResponsiveContainer>
+    </Box>
+    ),
+    /* ── LINE VOLTAGE AT CARRIER RESOLUTION — the scope view ─────
+      The excitation chart above plots what the SOLVE integrated (one
+      mean per step).  This one plots what the CONTROLLER put across
+      the motor: V_AB, three-level, the full bus.  Pole voltages are
+      referenced to the DC-link mid-point — a construction, not a
+      terminal — so the phase-to-mid-point view understates the swing
+      by 2x and shows two levels where the machine sees three.
+      Reconstructed analytically from the modulator, and it IS the same
+      pulse train: integrating these edges over each solve step
+      reproduces the line-to-line volt-second means the circuit used to
+      1.4e-12 V (3e-12 worst case over the studied carriers). */
+    carrier: waveA && (
+    <Box sx={{ height: 250 }}>
+      <Typography sx={{ fontSize: 11, fontWeight: 700, color: 'var(--text-2)' }}>
+        Line voltage V_AB — carrier resolution
+        <span style={{ color: 'var(--text-4)', fontWeight: 400 }}>
+          {'  ·  '}±{waveA.w.v_bus_V.toFixed(1)} V bus ·{' '}
+          {waveA.w.carriers_per_period} carriers/period ·{' '}
+          {waveA.w.n_edges} edges · duty A{' '}
+          {(100 * Math.min(...waveA.w.duty_A)).toFixed(0)}–
+          {(100 * Math.max(...waveA.w.duty_A)).toFixed(0)} %, B{' '}
+          {(100 * Math.min(...waveA.w.duty_B)).toFixed(0)}–
+          {(100 * Math.max(...waveA.w.duty_B)).toFixed(0)} %
+        </span>
+        <Tooltip placement="top" title={
+          'The voltage the inverter puts ACROSS two motor terminals: pole_A − pole_B, '
+          + 'three-level (0, ±V_bus), because the two legs switch at different instants '
+          + 'inside the same carrier period. Reconstructed analytically from the modulator '
+          + '— the exact pulse train whose per-step volt-second means the solve integrated '
+          + '(verified to 1.4e-12 V), NOT a solver output sampled coarser. The dashed sine '
+          + 'is the applied LINE fundamental: with v_A = V₁cos(x) and v_B = V₁cos(x−120°), '
+          + 'cosX−cosY = −2·sin((X+Y)/2)·sin((X−Y)/2) gives v_AB = √3·V₁·cos(x+30°) — so '
+          + '√3 in amplitude and +30°el in phase, both measured back off these edges '
+          + '(ratio 1.73205, delta +30.04°). Sent as switching EDGES (~4 per carrier, '
+          + '1–7 kB) and expanded here for drawing.'}>
+          <span style={{ color: 'var(--text-4)', marginLeft: 6, fontSize: 11, cursor: 'help' }}>ⓘ</span>
+        </Tooltip>
+      </Typography>
+      <ResponsiveContainer width="100%" height="100%">
+        <LineChart data={waveA.rows} margin={{ top: 8, right: 10, left: 0, bottom: 16 }}>
+          <CartesianGrid {...GRID}/>
+          <XAxis dataKey="t_ms" tick={AXIS} tickFormatter={fmtMs} type="number"
+            domain={['dataMin', 'dataMax']}
+            label={{ value: 't [ms]', position: 'insideBottom',
+              offset: -4, style: { fontSize: 10, fill: 'var(--text-4)' } }}/>
+          <YAxis tick={AXIS}
+            label={{ value: 'V_AB [V]', angle: -90,
+              position: 'insideLeft', offset: 12,
+              style: { fontSize: 10, fill: 'var(--text-4)' } }}/>
+          <RcTooltip {...TOOLTIP}/>
+          <Legend verticalAlign="top" height={20} wrapperStyle={{ fontSize: 10 }}/>
+          <Line type="stepAfter" dataKey="v_pwm" stroke="#22d3ee"
+            name="V_AB (line)" strokeWidth={1.1} dot={false}
+            activeDot={false} isAnimationActive={false}/>
+          <Line type="monotone" dataKey="v1" stroke="#fbbf24"
+            name="applied line fundamental" strokeWidth={1.4}
+            strokeDasharray="5 4" dot={false} activeDot={false}
+            isAnimationActive={false}/>
+        </LineChart>
+      </ResponsiveContainer>
+    </Box>
+    ),
+    /* ── DC-link current — the boost-mode oscillogram ─────────────
+      Not a second view of the phase currents: it is what the BUS
+      carries, Σ_phase s_phase·i_phase, and its MEAN is the charge
+      current.  Drawn under the carrier chart because the two are the
+      same bridge seen from its two sides. */
+    dcLink: dcRows && (
+    <Box sx={{ height: 230 }}>
+      <Typography sx={{ fontSize: 11, fontWeight: 700, color: 'var(--text-2)' }}>
+        DC-link current i_dc(t) — battery side of the bridge
+        <span style={{ color: 'var(--text-4)', fontWeight: 400 }}>
+          {'  ·  '}mean {dcRows.d.I_dc_mean_A.toFixed(2)} A
+          {'  ·  '}rms {dcRows.d.I_dc_rms_A.toFixed(2)} A
+          {'  ·  '}ripple {dcRows.d.I_dc_ripple_pp_A.toFixed(2)} A p-p
+          {'  ·  '}
+          {dcRows.d.I_dc_mean_A < 0 ? 'INTO the pack' : 'OUT of the pack'}
+        </span>
+        <Tooltip placement="top" title={
+          'i_dc = Σ_phase s_phase(t)·i_phase(t), one mean per solved step, integrated exactly across '
+          + "the modulator's own switching edges inside each step (the phase current taken linear between "
+          + 'solved steps). POSITIVE draws from the pack, NEGATIVE charges it. With pole voltages ±V_bus/2 '
+          + 'and a floating neutral, V_bus·i_dc equals Σ v_pole·i identically, so this is the terminal '
+          + 'power the run already solved, read on the other side of the switches — not a converter model '
+          + 'bolted on afterwards. Ideal bridge: no dead time, no device drops, no bus ripple. '
+          + dcRows.d.note}>
+          <span style={{ color: 'var(--text-4)', marginLeft: 6, fontSize: 11, cursor: 'help' }}>ⓘ</span>
+        </Tooltip>
+      </Typography>
+      <ResponsiveContainer width="100%" height="100%">
+        <LineChart data={dcRows.rows} margin={{ top: 8, right: 10, left: 0, bottom: 16 }}>
+          <CartesianGrid {...GRID}/>
+          <XAxis dataKey="t_ms" tick={AXIS} tickFormatter={fmtMs}
+            label={{ value: 't [ms]', position: 'insideBottom',
+              offset: -4, style: { fontSize: 10, fill: 'var(--text-4)' } }}/>
+          <YAxis tick={AXIS}
+            label={{ value: 'i_dc [A]', angle: -90,
+              position: 'insideLeft', offset: 12,
+              style: { fontSize: 10, fill: 'var(--text-4)' } }}/>
+          <RcTooltip {...TOOLTIP}/>
+          <Legend verticalAlign="top" height={20} wrapperStyle={{ fontSize: 10 }}/>
+          <Line type="monotone" dataKey="i_dc" stroke="#f59e0b"
+            name="i_dc (per step)" strokeWidth={1.25} dot={false}
+            activeDot={{ r: 2 }} isAnimationActive={false}/>
+          <Line type="monotone" dataKey="i_mean" stroke="#38bdf8"
+            name="mean = charge current" strokeWidth={1.4}
+            strokeDasharray="5 4" dot={false} activeDot={false}
+            isAnimationActive={false}/>
+        </LineChart>
+      </ResponsiveContainer>
+    </Box>
+    ),
+    /* ── DC-link voltage — boost mode: the pack terminal under i_dc ── */
+    dcVolt: vdcRows && (
+    <Box sx={{ height: 250 }}>
+      <Typography component="div" sx={{ fontSize: 11, fontWeight: 700, color: 'var(--text-2)',
+        display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 0.5 }}>
+        <span>DC-link voltage v_dc(t) — pack terminal, V_oc − R_pack·i_dc</span>
+        <span style={{ color: 'var(--text-4)', fontWeight: 400 }}>
+          {'  ·  '}V_oc {vdcRows.Voc.toFixed(1)} V
+          {'  ·  '}R_pack {(vdcRows.R * 1e3).toFixed(1)} mΩ
+          {'  ·  '}mean {vdcRows.mean.toFixed(2)} V
+          {'  ·  '}ripple {vdcRows.pp.toFixed(2)} V p-p
+          {vdcRows.ppCap != null
+            ? `  ·  bus with C_dc ${vdcRows.cUF} µF${vdcRows.lUH > 0 ? ` + L ${vdcRows.lUH} µH` : ''}: ${vdcRows.ppCap.toFixed(3)} V p-p`
+              + (vdcRows.ppBat != null ? `  ·  pack current ${vdcRows.ppDc.toFixed(1)} → ${vdcRows.ppBat.toFixed(2)} A p-p` : '')
+              + (vdcRows.f0 != null ? `  ·  f₀ ${(vdcRows.f0 / 1e3).toFixed(1)} kHz` : '')
+            : '  ·  bare pack'}
+          {vdcRows.typical && vdcRows.ppCap != null ? ` (typical for ${vdcRows.Voc.toFixed(0)} V · ${vdcRows.pKW.toFixed(0)} kW)` : ''}
+        </span>
+        <Tooltip placement="top" title={
+          'v_dc = V_oc − R_pack·i_dc(t): the pack terminal seen by the bridge, per solved step, with the '
+          + "run's own V_oc and R_pack (NS·r_cell/NP). Charging current raises the terminal, so the mean of "
+          + 'this curve is the V_bus the charging card reports. No state-of-charge model: V_oc is the pack '
+          + 'nominal. The second curve is the BUS with the inverter capacitor C_dc across it and the pack '
+          + 'behind R_pack and the cable inductance L: L·di/dt = V_oc − R·i − v, C·dv/dt = i − i_dc, closed '
+          + 'exactly to its periodic steady state. With L the switching ripple has to flow through the '
+          + 'capacitor (the cable blocks it from the pack), so the bus ripple is ≈ ΔQ/C_dc — halve it by '
+          + 'doubling C_dc — and the pack current is smoothed; with L = 0 a 25 mΩ pack is stiffer than any '
+          + `capacitor and the ripple only shifts in phase. Resonance f₀ = 1/(2π√LC)${vdcRows.f0 != null ? ` = ${(vdcRows.f0 / 1e3).toFixed(1)} kHz, Q = ${vdcRows.q?.toFixed(1)}` : ''}; `
+          + 'keep it away from 6·f_e and from the carrier. Means do not move with C or L, only ripple. '
+          + 'Empty C_dc = typical film capacitor for this class: ≈4 µF/kW at 800 V (SiC), ≈10 µF/kW at 400 V, '
+          + `≈60 µF/kW electrolytic below 100 V, floor 50 µF, 1-2-5 series → ${vdcRows.typUF} µF here; `
+          + `empty L = ${TYPICAL_L_UH} µH (≈1 µH per metre of twisted DC harness + busbar). Type 0 for the bare pack. `
+          + 'i_dc is a per-step mean: a coarse pass (few steps per carrier) under-resolves the switching ripple. '
+          + 'Ideal bridge: no dead time, no device drops.'}>
+          <span style={{ color: 'var(--text-4)', marginLeft: 2, fontSize: 11, cursor: 'help' }}>ⓘ</span>
+        </Tooltip>
+        <TextField size="small" label="C_dc (µF)" type="number" value={cdcUF}
+          placeholder={String(vdcRows.typUF)}
+          onChange={(e) => setCdcUF(e.target.value)}
+          inputProps={{ min: 0, step: 10, style: { width: 64 }}}
+          InputLabelProps={{ sx: { fontSize: 10 } }}
+          sx={{ ml: 1, '& .MuiOutlinedInput-notchedOutline': { borderColor: 'var(--line)' } }}/>
+        <TextField size="small" label="L cable (µH)" type="number" value={lcUH}
+          placeholder={String(TYPICAL_L_UH)}
+          onChange={(e) => setLcUH(e.target.value)}
+          inputProps={{ min: 0, step: 0.5, style: { width: 56 }}}
+          InputLabelProps={{ sx: { fontSize: 10 } }}
+          sx={{ ml: 0.5, '& .MuiOutlinedInput-notchedOutline': { borderColor: 'var(--line)' } }}/>
+      </Typography>
+      <ResponsiveContainer width="100%" height="100%">
+        <LineChart data={vdcRows.rows} margin={{ top: 8, right: 10, left: 0, bottom: 16 }}>
+          <CartesianGrid {...GRID}/>
+          <XAxis dataKey="t_ms" tick={AXIS} tickFormatter={fmtMs}
+            label={{ value: 't [ms]', position: 'insideBottom',
+              offset: -4, style: { fontSize: 10, fill: 'var(--text-4)' } }}/>
+          <YAxis tick={AXIS} domain={['auto', 'auto']}
+            tickFormatter={(v: number) => v.toFixed(2)}
+            label={{ value: 'v_dc [V]', angle: -90,
+              position: 'insideLeft', offset: 12,
+              style: { fontSize: 10, fill: 'var(--text-4)' } }}/>
+          <RcTooltip {...TOOLTIP} formatter={((v: unknown) => `${Number(v).toFixed(3)} V`) as any}/>
+          <Legend verticalAlign="top" height={20} wrapperStyle={{ fontSize: 10 }}/>
+          <Line type="monotone" dataKey="v_dc" stroke="#a78bfa"
+            name="v_dc (bare pack)" strokeWidth={1.25} dot={false}
+            activeDot={{ r: 2 }} isAnimationActive={false}/>
+          {vdcRows.ppCap != null && (
+            <Line type="monotone" dataKey="v_cap" stroke="#34d399"
+              name={`bus: C_dc ${vdcRows.cUF} µF${vdcRows.lUH > 0 ? ` + L ${vdcRows.lUH} µH` : ''}${vdcRows.typical ? ' (typical)' : ''}`} strokeWidth={1.4} dot={false}
+              activeDot={{ r: 2 }} isAnimationActive={false}/>
+          )}
+          <Line type="monotone" dataKey="v_oc" stroke="#38bdf8"
+            name="V_oc (open circuit)" strokeWidth={1.2}
+            strokeDasharray="5 4" dot={false} activeDot={false}
+            isAnimationActive={false}/>
+        </LineChart>
+      </ResponsiveContainer>
+    </Box>
+    ),
+  } : null;
+
+  const staleMark = (<>
+    {/* Stale-graph marker.  TWO severities, because they are not the same
+        mistake.  A different OPERATING POINT is a hint: same motor, other
+        conditions — an amber chip is proportionate.  A different GEOMETRY
+        means these curves belong to a motor that is no longer loaded, and a
+        quiet chip is how a 30 mm machine's torque got read as the 40 mm's.
+        That one shouts, in the same red as the summary card's banner
+        (a174253) — one visual language for "these numbers are not yours". */}
+    {geoStale ? (
+      <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5,
+        px: 1.25, py: 0.75, borderRadius: 1, bgcolor: 'rgba(239,68,68,0.10)',
+        border: '1px solid #b91c1c', color: '#f87171', fontSize: 12, fontWeight: 700 }}>
+        {data?.stale_note ? '⚠ STALE — OLDER RESULT · Run Simulation' : '⚠ STALE — DIFFERENT MACHINE · Run Simulation'}
           <HelpTip title={(data?.stale_note ? `These waveforms were ${data.stale_note}`
             : 'These waveforms were solved on a different machine than the one now loaded')
             + (data?.computed_at ? ` (run of ${data.computed_at})` : '')
@@ -1552,9 +2140,157 @@ const TransientCharts: React.FC<Props> = ({ gamma_deg = 0, I_phase_rms = 85, onS
             bgcolor: 'rgba(251,191,36,0.12)', border: '1px solid #b45309',
             fontSize: 11, color: '#fbbf24', fontWeight: 700, cursor: 'help' }}>
             ⚠ stale
+        </Box>
+      </Tooltip>
+    )}
+  </>);
+  const runNotes = (<>
+    {/* "Loaded from history — computed …" (2026-09-22): the SAME notice
+        Mechanical/Thermal/Coupled show, not the bespoke "result from
+        HH:MM" line this used to be — one wording across every panel
+        that can answer from a store instead of solving.  The condition
+        is unchanged (a stored run whose parameters are byte-identical
+        to this one was found — user, 2026-09-05), only the words. */}
+    {!readOnly && !geoStale && historyNoticeFor(data) && !busy && (
+      <Typography sx={{ fontSize: 10, color: '#93c5fd', mt: 0.25 }}>
+        {historyNoticeFor(data)!.text}
+        {' · '}
+<SolveGate>
+          <Box component="span" role="button" tabIndex={0}
+            onClick={() => { setStale(false); run(false, true); }}
+            onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { setStale(false); run(false, true); } }}
+            sx={{ color: '#60a5fa', cursor: 'pointer', fontWeight: 700,
+              textDecoration: 'underline' }}>
+            Recompute
           </Box>
-        </Tooltip>
-      )}
+        </SolveGate>
+        <HelpTip title="Nothing was solved: a run with exactly these inputs — geometry, materials, current, γ, rpm, mesh and drive — is already stored, so it was loaded. Recompute solves it again and replaces the stored one." />
+      </Typography>
+    )}
+    {/* The COUPLED half of the same notice (2026-09-22) — a separate
+        line because it answers a separate question ("was the EM/thermal
+        LOOP re-iterated, or handed back") that can disagree with the one
+        above (e.g. a Start-fresh EM solve whose coupled call still hit
+        its own history). Same Recompute: `fresh` already rides the one
+        request both calls share. */}
+    {!readOnly && coupledHistory && !busy && (
+      <Typography sx={{ fontSize: 10, color: '#93c5fd', mt: 0.25 }}>
+        Coupled run — loaded from history — computed{' '}
+        {formatHistoryComputedAt(coupledHistory.computed_at)}
+        {' · '}
+<SolveGate>
+          <Box component="span" role="button" tabIndex={0}
+            onClick={() => { setStale(false); run(false, true); }}
+            onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { setStale(false); run(false, true); } }}
+            sx={{ color: '#60a5fa', cursor: 'pointer', fontWeight: 700,
+              textDecoration: 'underline' }}>
+            Recompute
+          </Box>
+        </SolveGate>
+        <HelpTip title="Nothing was iterated: an EM ↔ thermal coupled loop with exactly these inputs — geometry, materials, operating point, cooling — is already stored, so it was loaded. Recompute runs the loop again and replaces the stored one." />
+      </Typography>
+    )}
+    {/* Voltage-drive result strip: what was applied + what the machine
+        answered with (harmonic currents = the FOC controller's real
+        disturbance) + the watt cost vs a clean sinusoidal current. */}
+    {(data?.drive === 'voltage' || data?.drive === 'pwm_voltage') && (
+      <Typography sx={{ fontSize: 10, color: 'var(--text-2)', mt: 0.25 }}>
+        <span style={{ color: '#a78bfa', fontWeight: 700 }}>
+          {data.drive === 'pwm_voltage' ? 'PWM inverter' : 'voltage drive'}</span>
+        {' '}V = {Number(data.v_phase_peak_V ?? 0).toFixed(1)} V @ δ {Number(data.v_delta_deg ?? 0).toFixed(1)}°
+        {data.pwm && <> · {Number(data.pwm.v_bus_V).toFixed(0)} V bus · f_sw{' '}
+          <b>{(data.pwm.f_switch_eff_Hz / 1000).toFixed(1)} kHz</b>{' '}
+          (m {data.pwm.modulation_index.toFixed(2)},{' '}
+          <b style={{ color: data.pwm.steps_per_switching_period >= 10 ? '#34d399' : '#fbbf24' }}>
+            {data.pwm.steps_per_switching_period.toFixed(1)} steps/switch</b>)
+          <HelpTip title={`${data.pwm.modulator}. The carrier is snapped to `
+            + `${data.pwm.carriers_per_period} whole periods per electrical period `
+            + `(requested ${(data.pwm.f_switch_requested_Hz / 1000).toFixed(2)} kHz), so the `
+            + `reported electrical period repeats. Applied fundamental `
+            + `${data.pwm.v1_applied_V.toFixed(2)} V @ ${data.pwm.v1_applied_delta_deg.toFixed(1)}° `
+            + `from a reference at ${data.pwm.reference_delta_deg.toFixed(1)}° — the `
+            + `modulator's sampled-reference delay and gain, compensated. Below ~10 steps per `
+            + `switching period the ripple is averaged out and the losses read LOW.`} /></>}
+        {data.summary?.THD_I_pct != null &&
+          <> · THD_I = <b style={{ color: (data.summary.THD_I_pct <= 5 ? '#34d399' : data.summary.THD_I_pct <= 15 ? '#fbbf24' : '#f87171') }}>
+            {data.summary.THD_I_pct.toFixed(1)} %</b></>}
+        {data.harm_ref &&
+          <> · I₁ = {data.harm_ref.I1_phase_rms_A.toFixed(1)} A @ γ₁ {data.harm_ref.gamma1_deg.toFixed(1)}°</>}
+        {data.dP_harm_W != null &&
+          <> · ΔP_harm = <b style={{ color: (data.dP_harm_W as number) > 0 ? '#fbbf24' : '#34d399' }}>
+            {(data.dP_harm_W as number) >= 0 ? '+' : ''}{Number(data.dP_harm_W).toFixed(1)} W</b>
+            <HelpTip title={'Extra loss caused by the parasitic harmonic currents: this voltage-drive run minus a current-drive reference at the SAME fundamental current (I₁, γ₁). Positive = the distorted back-EMF costs real watts under a sinusoidal FOC supply.'} /></>}
+        {data.v_dc_residual_A != null &&
+          <> · DC resid <b style={{ color: (data.summary?.pwm_dc_unconverged ? '#f87171' : '#34d399') }}>
+            {Number(data.v_dc_residual_A).toFixed(2)} A</b>
+            <HelpTip title={'Mean phase current over the reported electrical period, worst phase. '
+              + 'Zero on a settled orbit. Above ' + (data.summary?.pwm_dc_tol_A ?? 0.5) + ' A the reported '
+              + 'TORQUE RIPPLE and current ripple ARE this offset, not the machine (the loss terms barely move).'} /></>}
+      </Typography>
+    )}
+    {/* Imposed-current sources that are NOT the sinusoid: say what
+        current actually went in, because "I rms" on the panel is not it. */}
+    {data?.drive === 'bldc_current' && data.bldc && (
+      <Typography sx={{ fontSize: 10, color: 'var(--text-2)', mt: 0.25 }}>
+        <span style={{ color: '#a78bfa', fontWeight: 700 }}>BLDC 120° block</span>
+        {' '}I = {data.bldc.i_block_A.toFixed(1)} A flat top ·{' '}
+        {data.bldc.I_phase_rms_A.toFixed(1)} A rms · I₁ ={' '}
+        {data.bldc.I1_phase_rms_A.toFixed(1)} A rms
+        <HelpTip title={`${data.bldc.note}. The flat top is the controller's current `
+          + `limit; the rms (I·√(2/3)) is what heats the winding and the fundamental `
+          + `(I·2√3/π) is what makes the mean torque — compare against a sinusoidal run `
+          + `at the same rms, not at the same peak.`} />
+      </Typography>
+    )}
+    {data?.drive === 'custom_current' && data.custom_current && (
+      <Typography sx={{ fontSize: 10, color: 'var(--text-2)', mt: 0.25 }}>
+        <span style={{ color: '#a78bfa', fontWeight: 700 }}>imposed waveform</span>
+        {' '}{data.custom_current.n_samples} pts ·{' '}
+        {data.custom_current.I_phase_rms_A.toFixed(1)} A rms · I₁ ={' '}
+        {data.custom_current.I1_phase_rms_A.toFixed(1)} A rms @ γ₁{' '}
+        {data.custom_current.gamma1_deg.toFixed(1)}°
+      </Typography>
+    )}
+  </>);
+  const historyButtons = (<>
+    {/* Steps/period + Run moved to the left panel's "Run Simulation".
+        Just show the live point counter here while solving. */}
+    {solving && (
+      <Typography sx={{ fontSize: 11, color: '#60a5fa', fontWeight: 600,
+        whiteSpace: 'nowrap' }}>
+        {progress && progress.total > 0
+          ? `Point ${progress.step}/${progress.total}`
+          : `Computing ${steps} points…`}
+      </Typography>
+    )}
+    {/* History (2026-09-22): the last 10 stored runs of each kind, a click
+        away from being shown with nothing solved — see HistoryPopover.
+        Two buttons because they are two different stores (the EM ledger
+            predates `run_history`; the coupled kind is `run_history`-backed)
+            and two different questions ("which EM waveform" vs "which
+            EM+thermal loop"). */}
+        {!readOnly && <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.25 }}>
+          <HistoryPopover label="EM transient runs" disabled={busy}
+            list={listLedgerHistory} onLoad={loadLedgerHistory}
+            onDelete={deleteLedgerHistory} />
+          <HistoryPopover label="coupled runs" disabled={busy}
+            list={listCoupledHistory} onLoad={loadCoupledHistory}
+            onDelete={deleteCoupledHistory} />
+        </Box>}
+  </>);
+  const errorLine = (<>
+    {error && (
+      <Typography sx={{ fontSize: 11, color: '#fca5a5', p: 1,
+        border: '1px solid #7f1d1d', borderRadius: 1 }}>
+        {error}
+      </Typography>
+    )}
+  </>);
+
+  return (
+    <Paper sx={{ ...SIM_BLOCK_SX, bgcolor: 'var(--panel-2)', border: '1px solid var(--line-soft)', p: 2,
+      display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+      {staleMark}
       {/* ── header ────────────────────────────────────────────────────── */}
       <Box sx={{ display: 'flex', alignItems: 'center',
         justifyContent: 'space-between', gap: 2 }}>
@@ -1593,137 +2329,9 @@ const TransientCharts: React.FC<Props> = ({ gamma_deg = 0, I_phase_rms = 85, onS
               </Typography>
             );
           })()}
-          {/* "Loaded from history — computed …" (2026-09-22): the SAME notice
-              Mechanical/Thermal/Coupled show, not the bespoke "result from
-              HH:MM" line this used to be — one wording across every panel
-              that can answer from a store instead of solving.  The condition
-              is unchanged (a stored run whose parameters are byte-identical
-              to this one was found — user, 2026-09-05), only the words. */}
-          {!readOnly && !geoStale && historyNoticeFor(data) && !busy && (
-            <Typography sx={{ fontSize: 10, color: '#93c5fd', mt: 0.25 }}>
-              {historyNoticeFor(data)!.text}
-              {' · '}
-<SolveGate>
-                <Box component="span" role="button" tabIndex={0}
-                  onClick={() => { setStale(false); run(false, true); }}
-                  onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { setStale(false); run(false, true); } }}
-                  sx={{ color: '#60a5fa', cursor: 'pointer', fontWeight: 700,
-                    textDecoration: 'underline' }}>
-                  Recompute
-                </Box>
-              </SolveGate>
-              <HelpTip title="Nothing was solved: a run with exactly these inputs — geometry, materials, current, γ, rpm, mesh and drive — is already stored, so it was loaded. Recompute solves it again and replaces the stored one." />
-            </Typography>
-          )}
-          {/* The COUPLED half of the same notice (2026-09-22) — a separate
-              line because it answers a separate question ("was the EM/thermal
-              LOOP re-iterated, or handed back") that can disagree with the one
-              above (e.g. a Start-fresh EM solve whose coupled call still hit
-              its own history). Same Recompute: `fresh` already rides the one
-              request both calls share. */}
-          {!readOnly && coupledHistory && !busy && (
-            <Typography sx={{ fontSize: 10, color: '#93c5fd', mt: 0.25 }}>
-              Coupled run — loaded from history — computed{' '}
-              {formatHistoryComputedAt(coupledHistory.computed_at)}
-              {' · '}
-<SolveGate>
-                <Box component="span" role="button" tabIndex={0}
-                  onClick={() => { setStale(false); run(false, true); }}
-                  onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { setStale(false); run(false, true); } }}
-                  sx={{ color: '#60a5fa', cursor: 'pointer', fontWeight: 700,
-                    textDecoration: 'underline' }}>
-                  Recompute
-                </Box>
-              </SolveGate>
-              <HelpTip title="Nothing was iterated: an EM ↔ thermal coupled loop with exactly these inputs — geometry, materials, operating point, cooling — is already stored, so it was loaded. Recompute runs the loop again and replaces the stored one." />
-            </Typography>
-          )}
-          {/* Voltage-drive result strip: what was applied + what the machine
-              answered with (harmonic currents = the FOC controller's real
-              disturbance) + the watt cost vs a clean sinusoidal current. */}
-          {(data?.drive === 'voltage' || data?.drive === 'pwm_voltage') && (
-            <Typography sx={{ fontSize: 10, color: 'var(--text-2)', mt: 0.25 }}>
-              <span style={{ color: '#a78bfa', fontWeight: 700 }}>
-                {data.drive === 'pwm_voltage' ? 'PWM inverter' : 'voltage drive'}</span>
-              {' '}V = {Number(data.v_phase_peak_V ?? 0).toFixed(1)} V @ δ {Number(data.v_delta_deg ?? 0).toFixed(1)}°
-              {data.pwm && <> · {Number(data.pwm.v_bus_V).toFixed(0)} V bus · f_sw{' '}
-                <b>{(data.pwm.f_switch_eff_Hz / 1000).toFixed(1)} kHz</b>{' '}
-                (m {data.pwm.modulation_index.toFixed(2)},{' '}
-                <b style={{ color: data.pwm.steps_per_switching_period >= 10 ? '#34d399' : '#fbbf24' }}>
-                  {data.pwm.steps_per_switching_period.toFixed(1)} steps/switch</b>)
-                <HelpTip title={`${data.pwm.modulator}. The carrier is snapped to `
-                  + `${data.pwm.carriers_per_period} whole periods per electrical period `
-                  + `(requested ${(data.pwm.f_switch_requested_Hz / 1000).toFixed(2)} kHz), so the `
-                  + `reported electrical period repeats. Applied fundamental `
-                  + `${data.pwm.v1_applied_V.toFixed(2)} V @ ${data.pwm.v1_applied_delta_deg.toFixed(1)}° `
-                  + `from a reference at ${data.pwm.reference_delta_deg.toFixed(1)}° — the `
-                  + `modulator's sampled-reference delay and gain, compensated. Below ~10 steps per `
-                  + `switching period the ripple is averaged out and the losses read LOW.`} /></>}
-              {data.summary?.THD_I_pct != null &&
-                <> · THD_I = <b style={{ color: (data.summary.THD_I_pct <= 5 ? '#34d399' : data.summary.THD_I_pct <= 15 ? '#fbbf24' : '#f87171') }}>
-                  {data.summary.THD_I_pct.toFixed(1)} %</b></>}
-              {data.harm_ref &&
-                <> · I₁ = {data.harm_ref.I1_phase_rms_A.toFixed(1)} A @ γ₁ {data.harm_ref.gamma1_deg.toFixed(1)}°</>}
-              {data.dP_harm_W != null &&
-                <> · ΔP_harm = <b style={{ color: (data.dP_harm_W as number) > 0 ? '#fbbf24' : '#34d399' }}>
-                  {(data.dP_harm_W as number) >= 0 ? '+' : ''}{Number(data.dP_harm_W).toFixed(1)} W</b>
-                  <HelpTip title={'Extra loss caused by the parasitic harmonic currents: this voltage-drive run minus a current-drive reference at the SAME fundamental current (I₁, γ₁). Positive = the distorted back-EMF costs real watts under a sinusoidal FOC supply.'} /></>}
-              {data.v_dc_residual_A != null &&
-                <> · DC resid <b style={{ color: (data.summary?.pwm_dc_unconverged ? '#f87171' : '#34d399') }}>
-                  {Number(data.v_dc_residual_A).toFixed(2)} A</b>
-                  <HelpTip title={'Mean phase current over the reported electrical period, worst phase. '
-                    + 'Zero on a settled orbit. Above ' + (data.summary?.pwm_dc_tol_A ?? 0.5) + ' A the reported '
-                    + 'TORQUE RIPPLE and current ripple ARE this offset, not the machine (the loss terms barely move).'} /></>}
-            </Typography>
-          )}
-          {/* Imposed-current sources that are NOT the sinusoid: say what
-              current actually went in, because "I rms" on the panel is not it. */}
-          {data?.drive === 'bldc_current' && data.bldc && (
-            <Typography sx={{ fontSize: 10, color: 'var(--text-2)', mt: 0.25 }}>
-              <span style={{ color: '#a78bfa', fontWeight: 700 }}>BLDC 120° block</span>
-              {' '}I = {data.bldc.i_block_A.toFixed(1)} A flat top ·{' '}
-              {data.bldc.I_phase_rms_A.toFixed(1)} A rms · I₁ ={' '}
-              {data.bldc.I1_phase_rms_A.toFixed(1)} A rms
-              <HelpTip title={`${data.bldc.note}. The flat top is the controller's current `
-                + `limit; the rms (I·√(2/3)) is what heats the winding and the fundamental `
-                + `(I·2√3/π) is what makes the mean torque — compare against a sinusoidal run `
-                + `at the same rms, not at the same peak.`} />
-            </Typography>
-          )}
-          {data?.drive === 'custom_current' && data.custom_current && (
-            <Typography sx={{ fontSize: 10, color: 'var(--text-2)', mt: 0.25 }}>
-              <span style={{ color: '#a78bfa', fontWeight: 700 }}>imposed waveform</span>
-              {' '}{data.custom_current.n_samples} pts ·{' '}
-              {data.custom_current.I_phase_rms_A.toFixed(1)} A rms · I₁ ={' '}
-              {data.custom_current.I1_phase_rms_A.toFixed(1)} A rms @ γ₁{' '}
-              {data.custom_current.gamma1_deg.toFixed(1)}°
-            </Typography>
-          )}
+          {runNotes}
         </Box>
-        {/* Steps/period + Run moved to the left panel's "Run Simulation".
-            Just show the live point counter here while solving. */}
-        {solving && (
-          <Typography sx={{ fontSize: 11, color: '#60a5fa', fontWeight: 600,
-            whiteSpace: 'nowrap' }}>
-            {progress && progress.total > 0
-              ? `Point ${progress.step}/${progress.total}`
-              : `Computing ${steps} points…`}
-          </Typography>
-        )}
-        {/* History (2026-09-22): the last 10 stored runs of each kind, a click
-            away from being shown with nothing solved — see HistoryPopover.
-            Two buttons because they are two different stores (the EM ledger
-            predates `run_history`; the coupled kind is `run_history`-backed)
-            and two different questions ("which EM waveform" vs "which
-            EM+thermal loop"). */}
-        {!readOnly && <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.25 }}>
-          <HistoryPopover label="EM transient runs" disabled={busy}
-            list={listLedgerHistory} onLoad={loadLedgerHistory}
-            onDelete={deleteLedgerHistory} />
-          <HistoryPopover label="coupled runs" disabled={busy}
-            list={listCoupledHistory} onLoad={loadCoupledHistory}
-            onDelete={deleteCoupledHistory} />
-        </Box>}
+        {historyButtons}
       </Box>
 
       {/* Live progress strip — appears the INSTANT a recompute starts (not
@@ -1734,12 +2342,7 @@ const TransientCharts: React.FC<Props> = ({ gamma_deg = 0, I_phase_rms = 85, onS
           (user request: a running solve must be visible without scrolling).
           The "Point X/N" counter in this panel's header stays. */}
 
-      {error && (
-        <Typography sx={{ fontSize: 11, color: '#fca5a5', p: 1,
-          border: '1px solid #7f1d1d', borderRadius: 1 }}>
-          {error}
-        </Typography>
-      )}
+      {errorLine}
 
       {!data && !busy && !error && (
         <Typography sx={{ fontSize: 11, color: 'var(--text-3)', textAlign: 'center',
@@ -1752,601 +2355,9 @@ const TransientCharts: React.FC<Props> = ({ gamma_deg = 0, I_phase_rms = 85, onS
         </Typography>
       )}
 
-      {data && (
+      {charts && (
         <>
-          {/* ── Torque ── */}
-          <Box sx={{ height: 220 }}>
-            <Typography sx={{ fontSize: 11, fontWeight: 700, color: 'var(--text-2)' }}>
-              Torque T_em(t)
-              <span style={{ color: 'var(--text-4)', fontWeight: 400 }}>  ·  {rows.length} points</span>
-            </Typography>
-            <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={rows} margin={{ top: 8, right: 10, left: 0, bottom: 16 }}>
-                <CartesianGrid {...GRID}/>
-                <XAxis dataKey="t_ms" tick={AXIS} tickFormatter={fmtMs}
-                  label={{ value: 't [ms]', position: 'insideBottom',
-                    offset: -4, style: { fontSize: 10, fill: 'var(--text-4)' } }}/>
-                <YAxis tick={AXIS} {...(torqueAxis && { domain: torqueAxis.domain, ticks: torqueAxis.ticks,
-                    allowDataOverflow: true, tickFormatter: (v: number) => v.toFixed(torqueAxis.digits) })}
-                  label={{ value: 'T [N·m]', angle: -90,
-                    position: 'insideLeft', offset: 12,
-                    style: { fontSize: 10, fill: 'var(--text-4)' } }}/>
-                <RcTooltip {...TOOLTIP}/>
-                <Line type="monotone" dataKey="T_em" stroke="#34d399"
-                  strokeWidth={1.25}
-                  dot={(d: any) => <circle key={d.index} cx={d.cx} cy={d.cy}
-                    r={1.5} fill={d.stroke} stroke="none"/>}
-                  activeDot={{ r: 2 }}
-                  isAnimationActive={false}/>
-              </LineChart>
-            </ResponsiveContainer>
-          </Box>
-
-          {/* ── Torque harmonic spectrum ── */}
-          {harmRows.length > 0 && (
-          <Box sx={{ height: 200 }}>
-            <Typography sx={{ fontSize: 11, fontWeight: 700, color: 'var(--text-2)' }}>
-              Torque harmonics (order = ×electrical freq)
-              <Tooltip title="FFT of the entire raw Maxwell torque waveform. Every resolved bin is shown; finite windows can have fractional electrical orders. Orange marks multiples of six; an order alone does not establish whether its amplitude is physical or a numerical artifact." placement="top">
-                <span style={{ color: 'var(--text-4)', marginLeft: 6, fontSize: 11, cursor: 'help' }}>ⓘ</span>
-              </Tooltip>
-            </Typography>
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={onAxis(harmRows)} margin={{ top: 8, right: 10, left: 0, bottom: 16 }}>
-                <CartesianGrid {...GRID}/>
-                <XAxis dataKey="order" tick={AXIS} interval={0}
-                  label={{ value: 'harmonic order (n × f_elec)', position: 'insideBottom',
-                    offset: -4, style: { fontSize: 10, fill: 'var(--text-4)' } }}/>
-                <YAxis tick={AXIS}
-                  label={{ value: 'amp [N·m]', angle: -90,
-                    position: 'insideLeft', offset: 12,
-                    style: { fontSize: 10, fill: 'var(--text-4)' } }}/>
-                <RcTooltip {...TOOLTIP}
-                  labelFormatter={(v: number) => `harmonic n = ${v}`}
-                  formatter={(val: number, _n: string, p: any) =>
-                    [`${Number(val).toPrecision(4)} N·m  (${p?.payload?.pct?.toPrecision(3)} % of T_avg)`, 'amplitude']}/>
-                <Bar dataKey="amp" isAnimationActive={false}>
-                  {onAxis(harmRows).map((r, i) => (
-                    <Cell key={i} fill={r.order % 6 === 0 ? SPEC_HI : SPEC_BAR}/>
-                  ))}
-                </Bar>
-              </BarChart>
-            </ResponsiveContainer>
-          </Box>
-          )}
-
-          {/* ── Losses ── */}
-          <Box sx={{ height: 220 }}>
-            <Typography sx={{ fontSize: 11, fontWeight: 700, color: 'var(--text-2)' }}>
-              Losses (Cu / Fe / Mag / total)
-              <span style={{ color: 'var(--text-4)', fontWeight: 400 }}>  ·  {rows.length} points</span>
-            </Typography>
-            <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={rows} margin={{ top: 8, right: 10, left: 0, bottom: 16 }}>
-                <CartesianGrid {...GRID}/>
-                <XAxis dataKey="t_ms" tick={AXIS} tickFormatter={fmtMs}
-                  label={{ value: 't [ms]', position: 'insideBottom',
-                    offset: -4, style: { fontSize: 10, fill: 'var(--text-4)' } }}/>
-                <YAxis tick={AXIS}
-                  label={{ value: 'P [W]', angle: -90,
-                    position: 'insideLeft', offset: 12,
-                    style: { fontSize: 10, fill: 'var(--text-4)' } }}/>
-                <RcTooltip {...TOOLTIP}/>
-                <Legend verticalAlign="top" height={20} wrapperStyle={{ fontSize: 10 }}/>
-                <Line type="monotone" dataKey="P_cu" stroke="#fbbf24"
-                  name="P_Cu (DC+AC)" strokeWidth={1.25}
-                  dot={(d: any) => <circle key={d.index} cx={d.cx} cy={d.cy}
-                    r={1.5} fill={d.stroke} stroke="none"/>}
-                  activeDot={{ r: 2 }}
-                  isAnimationActive={false}/>
-                {/* Flat DC-only copper reference: the vertical gap to P_Cu (DC+AC)
-                    IS the eddy/proximity loss share in the winding. */}
-                <Line type="monotone" dataKey="P_cu_dc" stroke="#b45309"
-                  name="P_Cu DC only" strokeWidth={1.25} strokeDasharray="6 3"
-                  dot={false} activeDot={{ r: 1.5 }}
-                  isAnimationActive={false}/>
-                <Line type="monotone" dataKey="P_fe" stroke="#f87171"
-                  name="P_Fe" strokeWidth={1.25}
-                  dot={(d: any) => <circle key={d.index} cx={d.cx} cy={d.cy}
-                    r={1.5} fill={d.stroke} stroke="none"/>}
-                  activeDot={{ r: 2 }}
-                  isAnimationActive={false}/>
-                <Line type="monotone" dataKey="P_mag" stroke="#a78bfa"
-                  name="P_Mag" strokeWidth={1.25}
-                  dot={(d: any) => <circle key={d.index} cx={d.cx} cy={d.cy}
-                    r={1.5} fill={d.stroke} stroke="none"/>}
-                  activeDot={{ r: 2 }}
-                  isAnimationActive={false}/>
-                <Line type="monotone" dataKey="P_shaft" stroke="#4ade80"
-                  name="P_shaft (Al)" strokeWidth={1.25} strokeDasharray="4 2"
-                  dot={(d: any) => <circle key={d.index} cx={d.cx} cy={d.cy}
-                    r={1.5} fill={d.stroke} stroke="none"/>}
-                  activeDot={{ r: 2 }}
-                  isAnimationActive={false}/>
-                <Line type="monotone" dataKey="P_tot" stroke="var(--text-1)"
-                  name="P_total" strokeWidth={1.25}
-                  dot={(d: any) => <circle key={d.index} cx={d.cx} cy={d.cy}
-                    r={1.5} fill={d.stroke} stroke="none"/>}
-                  activeDot={{ r: 2 }}
-                  isAnimationActive={false}/>
-              </LineChart>
-            </ResponsiveContainer>
-          </Box>
-
-          {/* ── Currents ── */}
-          <Box sx={{ height: 220 }}>
-            <Typography sx={{ fontSize: 11, fontWeight: 700, color: 'var(--text-2)' }}>
-              Phase currents I_A / I_B / I_C
-              <span style={{ color: 'var(--text-4)', fontWeight: 400 }}>  ·  {rows.length} points</span>
-            </Typography>
-            <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={rows} margin={{ top: 8, right: 10, left: 0, bottom: 16 }}>
-                <CartesianGrid {...GRID}/>
-                <XAxis dataKey="t_ms" tick={AXIS} tickFormatter={fmtMs}
-                  label={{ value: 't [ms]', position: 'insideBottom',
-                    offset: -4, style: { fontSize: 10, fill: 'var(--text-4)' } }}/>
-                <YAxis tick={AXIS}
-                  label={{ value: 'I [A]', angle: -90,
-                    position: 'insideLeft', offset: 12,
-                    style: { fontSize: 10, fill: 'var(--text-4)' } }}/>
-                <RcTooltip {...TOOLTIP}/>
-                <Legend verticalAlign="top" height={20} wrapperStyle={{ fontSize: 10 }}/>
-                <Line type="monotone" dataKey="I_A" stroke="#ef4444"
-                  name="I_A" strokeWidth={1.25}
-                  dot={(d: any) => <circle key={d.index} cx={d.cx} cy={d.cy}
-                    r={1.5} fill={d.stroke} stroke="none"/>}
-                  activeDot={{ r: 2 }}
-                  isAnimationActive={false}/>
-                <Line type="monotone" dataKey="I_B" stroke="#10b981"
-                  name="I_B" strokeWidth={1.25}
-                  dot={(d: any) => <circle key={d.index} cx={d.cx} cy={d.cy}
-                    r={1.5} fill={d.stroke} stroke="none"/>}
-                  activeDot={{ r: 2 }}
-                  isAnimationActive={false}/>
-                <Line type="monotone" dataKey="I_C" stroke="#60a5fa"
-                  name="I_C" strokeWidth={1.25}
-                  dot={(d: any) => <circle key={d.index} cx={d.cx} cy={d.cy}
-                    r={1.5} fill={d.stroke} stroke="none"/>}
-                  activeDot={{ r: 2 }}
-                  isAnimationActive={false}/>
-              </LineChart>
-            </ResponsiveContainer>
-          </Box>
-
-          {/* ── Voltages ── */}
-          <Box sx={{ height: 220 }}>
-            <Typography sx={{ fontSize: 11, fontWeight: 700, color: 'var(--text-2)' }}>
-              Phase voltages V_A / V_B / V_C  (V_peak ≈ {data.V_peak.toFixed(1)} V)
-              <span style={{ color: 'var(--text-4)', fontWeight: 400 }}>  ·  {rows.length} points{
-                (data.drive === 'pwm_voltage')
-                  ? ' · per-step mean — the real terminal voltage is rectangular pulses swinging the full bus; each point is the exact volt-second average of one solve step (what the winding integrated)'
-                  : ''}</span>
-            </Typography>
-            <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={rows} margin={{ top: 8, right: 10, left: 0, bottom: 16 }}>
-                <CartesianGrid {...GRID}/>
-                <XAxis dataKey="t_ms" tick={AXIS} tickFormatter={fmtMs}
-                  label={{ value: 't [ms]', position: 'insideBottom',
-                    offset: -4, style: { fontSize: 10, fill: 'var(--text-4)' } }}/>
-                <YAxis tick={AXIS}
-                  label={{ value: 'V [V]', angle: -90,
-                    position: 'insideLeft', offset: 12,
-                    style: { fontSize: 10, fill: 'var(--text-4)' } }}/>
-                <RcTooltip {...TOOLTIP}/>
-                <Legend verticalAlign="top" height={20} wrapperStyle={{ fontSize: 10 }}/>
-                <Line type="monotone" dataKey="V_A" stroke="#ef4444"
-                  name="V_A" strokeWidth={1.25}
-                  dot={(d: any) => <circle key={d.index} cx={d.cx} cy={d.cy}
-                    r={1.5} fill={d.stroke} stroke="none"/>}
-                  activeDot={{ r: 2 }}
-                  isAnimationActive={false}/>
-                <Line type="monotone" dataKey="V_B" stroke="#10b981"
-                  name="V_B" strokeWidth={1.25}
-                  dot={(d: any) => <circle key={d.index} cx={d.cx} cy={d.cy}
-                    r={1.5} fill={d.stroke} stroke="none"/>}
-                  activeDot={{ r: 2 }}
-                  isAnimationActive={false}/>
-                <Line type="monotone" dataKey="V_C" stroke="#60a5fa"
-                  name="V_C" strokeWidth={1.25}
-                  dot={(d: any) => <circle key={d.index} cx={d.cx} cy={d.cy}
-                    r={1.5} fill={d.stroke} stroke="none"/>}
-                  activeDot={{ r: 2 }}
-                  isAnimationActive={false}/>
-              </LineChart>
-            </ResponsiveContainer>
-          </Box>
-
-          {/* ── Voltage harmonic spectrum ── */}
-          {vharm && (
-          <Box sx={{ height: 200 }}>
-            <Typography sx={{ fontSize: 11, fontWeight: 700, color: 'var(--text-2)' }}>
-              Voltage harmonics (order = ×f_elec)
-              <span style={{ color: 'var(--text-4)', fontWeight: 400 }}>
-                {'  ·  '}V₁ ≈ {vharm.v1.toFixed(1)} V · THD ≈ {vharm.thd.toFixed(1)} %
-                {' · '}
-              </span>
-              <span style={{ color: '#22d3ee', fontWeight: 600 }}>
-                THD_LL ≈ {vharm.thdLL.toFixed(1)} %
-              </span>
-              <Tooltip title="DFT of the phase voltage V = R·I + dψ/dt (3-phase magnitude average). With sinusoidal imposed currents everything above order 1 is the machine itself: back-EMF shape + slotting. Orange = fundamental (the useful component). 5/7/11/13… pair into the 6·k torque-ripple orders and load the inverter. Triplens (3/9/15…) are zero-sequence — visible phase-to-neutral but cancel line-to-line in a wye winding and drive no current. THD counts orders 2–25. No PWM here — an inverter adds its own switching harmonics on top." placement="top">
-                <span style={{ color: 'var(--text-4)', marginLeft: 6, fontSize: 11, cursor: 'help' }}>ⓘ</span>
-              </Tooltip>
-            </Typography>
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={onAxis(vharm.rows)} margin={{ top: 8, right: 10, left: 0, bottom: 16 }}>
-                <CartesianGrid {...GRID}/>
-                <XAxis dataKey="order" tick={AXIS} interval={0}
-                  label={{ value: 'harmonic order (n × f_elec)', position: 'insideBottom',
-                    offset: -4, style: { fontSize: 10, fill: 'var(--text-4)' } }}/>
-                <YAxis tick={AXIS}
-                  label={{ value: 'amp [V]', angle: -90,
-                    position: 'insideLeft', offset: 12,
-                    style: { fontSize: 10, fill: 'var(--text-4)' } }}/>
-                <RcTooltip {...TOOLTIP}
-                  labelFormatter={(v: number) => `harmonic n = ${v}`}
-                  formatter={(val: number, _n: string, p: any) =>
-                    [`${Number(val).toFixed(2)} V  (${p?.payload?.pct?.toFixed(1)} % of V₁)`, 'amplitude']}/>
-                <Bar dataKey="amp" isAnimationActive={false}>
-                  {onAxis(vharm.rows).map((r, i) => (
-                    <Cell key={i} fill={r.order === 1 ? SPEC_HI : SPEC_BAR}/>
-                  ))}
-                </Bar>
-              </BarChart>
-            </ResponsiveContainer>
-          </Box>
-          )}
-
-          {/* ── Line-to-line voltages V_AB / V_BC / V_CA ── */}
-          <Box sx={{ height: 220 }}>
-            <Typography sx={{ fontSize: 11, fontWeight: 700, color: 'var(--text-2)' }}>
-              Line-to-line voltages V_AB / V_BC / V_CA
-              {vllHarm && <span style={{ color: 'var(--text-4)', fontWeight: 400 }}>
-                {'  ·  '}V₁_LL ≈ {vllHarm.v1.toFixed(1)} V</span>}
-              <Tooltip title="The voltages the inverter actually applies between terminal pairs (star: the difference of two windings; delta: the winding itself). Zero-sequence (triplen) harmonics do not reach the terminals, so these waveforms are cleaner than the phase ones. In a perfectly balanced model the three curves are identical time-shifted copies — visible shape/amplitude differences between them are phase unbalance (e.g. sector-mesh seams)." placement="top">
-                <span style={{ color: 'var(--text-4)', marginLeft: 6, fontSize: 11, cursor: 'help' }}>ⓘ</span>
-              </Tooltip>
-            </Typography>
-            <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={rows} margin={{ top: 8, right: 10, left: 0, bottom: 16 }}>
-                <CartesianGrid {...GRID}/>
-                <XAxis dataKey="t_ms" tick={AXIS} tickFormatter={fmtMs}
-                  label={{ value: 't [ms]', position: 'insideBottom',
-                    offset: -4, style: { fontSize: 10, fill: 'var(--text-4)' } }}/>
-                <YAxis tick={AXIS}
-                  label={{ value: 'V [V]', angle: -90,
-                    position: 'insideLeft', offset: 12,
-                    style: { fontSize: 10, fill: 'var(--text-4)' } }}/>
-                <RcTooltip {...TOOLTIP}/>
-                <Legend verticalAlign="top" height={20} wrapperStyle={{ fontSize: 10 }}/>
-                <Line type="monotone" dataKey="V_AB" stroke="#a78bfa"
-                  name="V_AB" strokeWidth={1.25}
-                  dot={(d: any) => <circle key={d.index} cx={d.cx} cy={d.cy}
-                    r={1.5} fill={d.stroke} stroke="none"/>}
-                  activeDot={{ r: 2 }}
-                  isAnimationActive={false}/>
-                <Line type="monotone" dataKey="V_BC" stroke="#f472b6"
-                  name="V_BC" strokeWidth={1.25}
-                  dot={(d: any) => <circle key={d.index} cx={d.cx} cy={d.cy}
-                    r={1.5} fill={d.stroke} stroke="none"/>}
-                  activeDot={{ r: 2 }}
-                  isAnimationActive={false}/>
-                <Line type="monotone" dataKey="V_CA" stroke="#fbbf24"
-                  name="V_CA" strokeWidth={1.25}
-                  dot={(d: any) => <circle key={d.index} cx={d.cx} cy={d.cy}
-                    r={1.5} fill={d.stroke} stroke="none"/>}
-                  activeDot={{ r: 2 }}
-                  isAnimationActive={false}/>
-              </LineChart>
-            </ResponsiveContainer>
-          </Box>
-
-          {/* ── Line-to-line harmonic spectrum ── */}
-          {vllHarm && (
-          <Box sx={{ height: 200 }}>
-            <Typography sx={{ fontSize: 11, fontWeight: 700, color: 'var(--text-2)' }}>
-              Line-to-line harmonics (order = ×f_elec)
-              <span style={{ color: 'var(--text-4)', fontWeight: 400 }}>
-                {'  ·  '}V₁_LL ≈ {vllHarm.v1.toFixed(1)} V ·{' '}
-              </span>
-              <span style={{ color: '#22d3ee', fontWeight: 600 }}>
-                THD ≈ {vllHarm.thd.toFixed(1)} %
-              </span>
-              <Tooltip title="DFT of the ACTUAL V_AB waveform. Orange = fundamental. Triplen bars (3/9/15…) sit at ≈0 because zero-sequence cancels between two phases of a wye winding — the physical reason THD_LL excludes them. The THD of this curve is what a sinusoidal FOC supply fights (CIANO-S target < 5%); any residual triplen content here indicates phase unbalance." placement="top">
-                <span style={{ color: 'var(--text-4)', marginLeft: 6, fontSize: 11, cursor: 'help' }}>ⓘ</span>
-              </Tooltip>
-            </Typography>
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={onAxis(vllHarm.rows)} margin={{ top: 8, right: 10, left: 0, bottom: 16 }}>
-                <CartesianGrid {...GRID}/>
-                <XAxis dataKey="order" tick={AXIS} interval={0}
-                  label={{ value: 'harmonic order (n × f_elec)', position: 'insideBottom',
-                    offset: -4, style: { fontSize: 10, fill: 'var(--text-4)' } }}/>
-                <YAxis tick={AXIS}
-                  label={{ value: 'amp [V]', angle: -90,
-                    position: 'insideLeft', offset: 12,
-                    style: { fontSize: 10, fill: 'var(--text-4)' } }}/>
-                <RcTooltip {...TOOLTIP}
-                  labelFormatter={(v: number) => `harmonic n = ${v}`}
-                  formatter={(val: number, _n: string, p: any) =>
-                    [`${Number(val).toFixed(2)} V  (${p?.payload?.pct?.toFixed(1)} % of V₁_LL)`, 'amplitude']}/>
-                <Bar dataKey="amp" isAnimationActive={false}>
-                  {onAxis(vllHarm.rows).map((r, i) => (
-                    <Cell key={i} fill={r.order === 1 ? SPEC_HI : SPEC_BAR}/>
-                  ))}
-                </Bar>
-              </BarChart>
-            </ResponsiveContainer>
-          </Box>
-          )}
-
-          {/* ── EXCITATION: what the source actually applied ──────────────
-              Last, and on the SAME t axis as everything above, so switching
-              edges line up with the ripple they cause in the torque and
-              current charts.  Sampled AT the solve steps — that is what the
-              circuit integrated; the carrier-resolution waveform would be a
-              picture of something this run did not solve.  Only for the
-              sources where it is not already on screen: the two sinusoids need
-              no such chart, and for the imposed-current sources the applied
-              waveform IS the current chart above. */}
-          {exc && (
-          <Box sx={{ height: 230 }}>
-            <Typography component="div" sx={{ fontSize: 11, fontWeight: 700, color: 'var(--text-2)',
-              display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 0.5 }}>
-              <span>{exc.title}</span>
-              <span style={{ color: 'var(--text-4)', fontWeight: 400 }}>
-                {'  ·  '}{rows.length} points{exc.sub}
-              </span>
-              <Tooltip title={exc.help + (excOnlyA && exc.stepped
-                ? ' Phase A only: the stepped line is the POLE voltage (bridge output vs the bus mid-point, '
-                  + 'a per-step mean of ±V_bus/2); the dashed line is the same phase\'s PHASE voltage vs the '
-                  + 'winding neutral. Their difference is the common mode, which the floating neutral absorbs.'
-                : '')} placement="top">
-                <span style={{ color: 'var(--text-4)', marginLeft: 2, fontSize: 11, cursor: 'help' }}>ⓘ</span>
-              </Tooltip>
-              <span style={{ marginLeft: 6, display: 'inline-flex', gap: 2 }}>
-                {([['A', true], ['ABC', false]] as const).map(([lbl, only]) => (
-                  <span key={lbl} onClick={() => setExcOnlyA(only)}
-                    title={only ? 'Phase A only, with its phase-to-neutral voltage' : 'All three phases'}
-                    style={{ cursor: 'pointer', padding: '0 6px', borderRadius: 3, fontSize: 10,
-                      border: '1px solid var(--line)',
-                      background: excOnlyA === only ? 'var(--panel-3)' : 'transparent',
-                      color: excOnlyA === only ? 'var(--text-1)' : 'var(--text-4)' }}>{lbl}</span>
-                ))}
-              </span>
-            </Typography>
-            <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={rows} margin={{ top: 8, right: 10, left: 0, bottom: 16 }}>
-                <CartesianGrid {...GRID}/>
-                <XAxis dataKey="t_ms" tick={AXIS} tickFormatter={fmtMs}
-                  label={{ value: 't [ms]', position: 'insideBottom',
-                    offset: -4, style: { fontSize: 10, fill: 'var(--text-4)' } }}/>
-                <YAxis tick={AXIS}
-                  label={{ value: exc.unit, angle: -90,
-                    position: 'insideLeft', offset: 12,
-                    style: { fontSize: 10, fill: 'var(--text-4)' } }}/>
-                <RcTooltip {...TOOLTIP}/>
-                <Legend verticalAlign="top" height={20} wrapperStyle={{ fontSize: 10 }}/>
-                {(excOnlyA ? (['A'] as const) : (['A', 'B', 'C'] as const)).map((ph) => (
-                  // stepBEFORE, not after: the frame loop integrates
-                  // [theta_prev, theta_k] and stores that mean at index k, so
-                  // the value belongs to the step ENDING at this timestamp.
-                  // (Measured: aligning it forward instead disagrees with the
-                  // pulse train by 23 V, the full bus swing — see the wave_A
-                  // self-check.)
-                  <Line key={ph} type={exc.stepped ? 'stepBefore' : 'monotone'}
-                    dataKey={`exc_${ph}`} stroke={{ A: '#ef4444', B: '#10b981', C: '#60a5fa' }[ph]}
-                    name={`${exc.prefix}${ph}${excOnlyA && exc.stepped ? ' pole (vs bus mid-point)' : ''}`}
-                    strokeWidth={1.25} dot={false}
-                    activeDot={{ r: 2 }} isAnimationActive={false}/>
-                ))}
-                {excOnlyA && exc.stepped && (
-                  <Line type="stepBefore" dataKey="V_A" stroke="#fbbf24"
-                    name="V_A phase (vs winding neutral)" strokeWidth={1.25}
-                    strokeDasharray="5 4" dot={false} activeDot={{ r: 2 }}
-                    isAnimationActive={false}/>
-                )}
-              </LineChart>
-            </ResponsiveContainer>
-          </Box>
-          )}
-
-          {/* ── LINE VOLTAGE AT CARRIER RESOLUTION — the scope view ─────
-              The excitation chart above plots what the SOLVE integrated (one
-              mean per step).  This one plots what the CONTROLLER put across
-              the motor: V_AB, three-level, the full bus.  Pole voltages are
-              referenced to the DC-link mid-point — a construction, not a
-              terminal — so the phase-to-mid-point view understates the swing
-              by 2x and shows two levels where the machine sees three.
-              Reconstructed analytically from the modulator, and it IS the same
-              pulse train: integrating these edges over each solve step
-              reproduces the line-to-line volt-second means the circuit used to
-              1.4e-12 V (3e-12 worst case over the studied carriers). */}
-          {waveA && (
-          <Box sx={{ height: 250 }}>
-            <Typography sx={{ fontSize: 11, fontWeight: 700, color: 'var(--text-2)' }}>
-              Line voltage V_AB — carrier resolution
-              <span style={{ color: 'var(--text-4)', fontWeight: 400 }}>
-                {'  ·  '}±{waveA.w.v_bus_V.toFixed(1)} V bus ·{' '}
-                {waveA.w.carriers_per_period} carriers/period ·{' '}
-                {waveA.w.n_edges} edges · duty A{' '}
-                {(100 * Math.min(...waveA.w.duty_A)).toFixed(0)}–
-                {(100 * Math.max(...waveA.w.duty_A)).toFixed(0)} %, B{' '}
-                {(100 * Math.min(...waveA.w.duty_B)).toFixed(0)}–
-                {(100 * Math.max(...waveA.w.duty_B)).toFixed(0)} %
-              </span>
-              <Tooltip placement="top" title={
-                'The voltage the inverter puts ACROSS two motor terminals: pole_A − pole_B, '
-                + 'three-level (0, ±V_bus), because the two legs switch at different instants '
-                + 'inside the same carrier period. Reconstructed analytically from the modulator '
-                + '— the exact pulse train whose per-step volt-second means the solve integrated '
-                + '(verified to 1.4e-12 V), NOT a solver output sampled coarser. The dashed sine '
-                + 'is the applied LINE fundamental: with v_A = V₁cos(x) and v_B = V₁cos(x−120°), '
-                + 'cosX−cosY = −2·sin((X+Y)/2)·sin((X−Y)/2) gives v_AB = √3·V₁·cos(x+30°) — so '
-                + '√3 in amplitude and +30°el in phase, both measured back off these edges '
-                + '(ratio 1.73205, delta +30.04°). Sent as switching EDGES (~4 per carrier, '
-                + '1–7 kB) and expanded here for drawing.'}>
-                <span style={{ color: 'var(--text-4)', marginLeft: 6, fontSize: 11, cursor: 'help' }}>ⓘ</span>
-              </Tooltip>
-            </Typography>
-            <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={waveA.rows} margin={{ top: 8, right: 10, left: 0, bottom: 16 }}>
-                <CartesianGrid {...GRID}/>
-                <XAxis dataKey="t_ms" tick={AXIS} tickFormatter={fmtMs} type="number"
-                  domain={['dataMin', 'dataMax']}
-                  label={{ value: 't [ms]', position: 'insideBottom',
-                    offset: -4, style: { fontSize: 10, fill: 'var(--text-4)' } }}/>
-                <YAxis tick={AXIS}
-                  label={{ value: 'V_AB [V]', angle: -90,
-                    position: 'insideLeft', offset: 12,
-                    style: { fontSize: 10, fill: 'var(--text-4)' } }}/>
-                <RcTooltip {...TOOLTIP}/>
-                <Legend verticalAlign="top" height={20} wrapperStyle={{ fontSize: 10 }}/>
-                <Line type="stepAfter" dataKey="v_pwm" stroke="#22d3ee"
-                  name="V_AB (line)" strokeWidth={1.1} dot={false}
-                  activeDot={false} isAnimationActive={false}/>
-                <Line type="monotone" dataKey="v1" stroke="#fbbf24"
-                  name="applied line fundamental" strokeWidth={1.4}
-                  strokeDasharray="5 4" dot={false} activeDot={false}
-                  isAnimationActive={false}/>
-              </LineChart>
-            </ResponsiveContainer>
-          </Box>
-          )}
-
-          {/* ── DC-link current — the boost-mode oscillogram ─────────────
-              Not a second view of the phase currents: it is what the BUS
-              carries, Σ_phase s_phase·i_phase, and its MEAN is the charge
-              current.  Drawn under the carrier chart because the two are the
-              same bridge seen from its two sides. */}
-          {dcRows && (
-          <Box sx={{ height: 230 }}>
-            <Typography sx={{ fontSize: 11, fontWeight: 700, color: 'var(--text-2)' }}>
-              DC-link current i_dc(t) — battery side of the bridge
-              <span style={{ color: 'var(--text-4)', fontWeight: 400 }}>
-                {'  ·  '}mean {dcRows.d.I_dc_mean_A.toFixed(2)} A
-                {'  ·  '}rms {dcRows.d.I_dc_rms_A.toFixed(2)} A
-                {'  ·  '}ripple {dcRows.d.I_dc_ripple_pp_A.toFixed(2)} A p-p
-                {'  ·  '}
-                {dcRows.d.I_dc_mean_A < 0 ? 'INTO the pack' : 'OUT of the pack'}
-              </span>
-              <Tooltip placement="top" title={
-                'i_dc = Σ_phase s_phase(t)·i_phase(t), one mean per solved step, integrated exactly across '
-                + "the modulator's own switching edges inside each step (the phase current taken linear between "
-                + 'solved steps). POSITIVE draws from the pack, NEGATIVE charges it. With pole voltages ±V_bus/2 '
-                + 'and a floating neutral, V_bus·i_dc equals Σ v_pole·i identically, so this is the terminal '
-                + 'power the run already solved, read on the other side of the switches — not a converter model '
-                + 'bolted on afterwards. Ideal bridge: no dead time, no device drops, no bus ripple. '
-                + dcRows.d.note}>
-                <span style={{ color: 'var(--text-4)', marginLeft: 6, fontSize: 11, cursor: 'help' }}>ⓘ</span>
-              </Tooltip>
-            </Typography>
-            <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={dcRows.rows} margin={{ top: 8, right: 10, left: 0, bottom: 16 }}>
-                <CartesianGrid {...GRID}/>
-                <XAxis dataKey="t_ms" tick={AXIS} tickFormatter={fmtMs}
-                  label={{ value: 't [ms]', position: 'insideBottom',
-                    offset: -4, style: { fontSize: 10, fill: 'var(--text-4)' } }}/>
-                <YAxis tick={AXIS}
-                  label={{ value: 'i_dc [A]', angle: -90,
-                    position: 'insideLeft', offset: 12,
-                    style: { fontSize: 10, fill: 'var(--text-4)' } }}/>
-                <RcTooltip {...TOOLTIP}/>
-                <Legend verticalAlign="top" height={20} wrapperStyle={{ fontSize: 10 }}/>
-                <Line type="monotone" dataKey="i_dc" stroke="#f59e0b"
-                  name="i_dc (per step)" strokeWidth={1.25} dot={false}
-                  activeDot={{ r: 2 }} isAnimationActive={false}/>
-                <Line type="monotone" dataKey="i_mean" stroke="#38bdf8"
-                  name="mean = charge current" strokeWidth={1.4}
-                  strokeDasharray="5 4" dot={false} activeDot={false}
-                  isAnimationActive={false}/>
-              </LineChart>
-            </ResponsiveContainer>
-          </Box>
-          )}
-
-          {/* ── DC-link voltage — boost mode: the pack terminal under i_dc ── */}
-          {vdcRows && (
-          <Box sx={{ height: 250 }}>
-            <Typography component="div" sx={{ fontSize: 11, fontWeight: 700, color: 'var(--text-2)',
-              display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 0.5 }}>
-              <span>DC-link voltage v_dc(t) — pack terminal, V_oc − R_pack·i_dc</span>
-              <span style={{ color: 'var(--text-4)', fontWeight: 400 }}>
-                {'  ·  '}V_oc {vdcRows.Voc.toFixed(1)} V
-                {'  ·  '}R_pack {(vdcRows.R * 1e3).toFixed(1)} mΩ
-                {'  ·  '}mean {vdcRows.mean.toFixed(2)} V
-                {'  ·  '}ripple {vdcRows.pp.toFixed(2)} V p-p
-                {vdcRows.ppCap != null
-                  ? `  ·  bus with C_dc ${vdcRows.cUF} µF${vdcRows.lUH > 0 ? ` + L ${vdcRows.lUH} µH` : ''}: ${vdcRows.ppCap.toFixed(3)} V p-p`
-                    + (vdcRows.ppBat != null ? `  ·  pack current ${vdcRows.ppDc.toFixed(1)} → ${vdcRows.ppBat.toFixed(2)} A p-p` : '')
-                    + (vdcRows.f0 != null ? `  ·  f₀ ${(vdcRows.f0 / 1e3).toFixed(1)} kHz` : '')
-                  : '  ·  bare pack'}
-                {vdcRows.typical && vdcRows.ppCap != null ? ` (typical for ${vdcRows.Voc.toFixed(0)} V · ${vdcRows.pKW.toFixed(0)} kW)` : ''}
-              </span>
-              <Tooltip placement="top" title={
-                'v_dc = V_oc − R_pack·i_dc(t): the pack terminal seen by the bridge, per solved step, with the '
-                + "run's own V_oc and R_pack (NS·r_cell/NP). Charging current raises the terminal, so the mean of "
-                + 'this curve is the V_bus the charging card reports. No state-of-charge model: V_oc is the pack '
-                + 'nominal. The second curve is the BUS with the inverter capacitor C_dc across it and the pack '
-                + 'behind R_pack and the cable inductance L: L·di/dt = V_oc − R·i − v, C·dv/dt = i − i_dc, closed '
-                + 'exactly to its periodic steady state. With L the switching ripple has to flow through the '
-                + 'capacitor (the cable blocks it from the pack), so the bus ripple is ≈ ΔQ/C_dc — halve it by '
-                + 'doubling C_dc — and the pack current is smoothed; with L = 0 a 25 mΩ pack is stiffer than any '
-                + `capacitor and the ripple only shifts in phase. Resonance f₀ = 1/(2π√LC)${vdcRows.f0 != null ? ` = ${(vdcRows.f0 / 1e3).toFixed(1)} kHz, Q = ${vdcRows.q?.toFixed(1)}` : ''}; `
-                + 'keep it away from 6·f_e and from the carrier. Means do not move with C or L, only ripple. '
-                + 'Empty C_dc = typical film capacitor for this class: ≈4 µF/kW at 800 V (SiC), ≈10 µF/kW at 400 V, '
-                + `≈60 µF/kW electrolytic below 100 V, floor 50 µF, 1-2-5 series → ${vdcRows.typUF} µF here; `
-                + `empty L = ${TYPICAL_L_UH} µH (≈1 µH per metre of twisted DC harness + busbar). Type 0 for the bare pack. `
-                + 'i_dc is a per-step mean: a coarse pass (few steps per carrier) under-resolves the switching ripple. '
-                + 'Ideal bridge: no dead time, no device drops.'}>
-                <span style={{ color: 'var(--text-4)', marginLeft: 2, fontSize: 11, cursor: 'help' }}>ⓘ</span>
-              </Tooltip>
-              <TextField size="small" label="C_dc (µF)" type="number" value={cdcUF}
-                placeholder={String(vdcRows.typUF)}
-                onChange={(e) => setCdcUF(e.target.value)}
-                inputProps={{ min: 0, step: 10, style: { width: 64 }}}
-                InputLabelProps={{ sx: { fontSize: 10 } }}
-                sx={{ ml: 1, '& .MuiOutlinedInput-notchedOutline': { borderColor: 'var(--line)' } }}/>
-              <TextField size="small" label="L cable (µH)" type="number" value={lcUH}
-                placeholder={String(TYPICAL_L_UH)}
-                onChange={(e) => setLcUH(e.target.value)}
-                inputProps={{ min: 0, step: 0.5, style: { width: 56 }}}
-                InputLabelProps={{ sx: { fontSize: 10 } }}
-                sx={{ ml: 0.5, '& .MuiOutlinedInput-notchedOutline': { borderColor: 'var(--line)' } }}/>
-            </Typography>
-            <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={vdcRows.rows} margin={{ top: 8, right: 10, left: 0, bottom: 16 }}>
-                <CartesianGrid {...GRID}/>
-                <XAxis dataKey="t_ms" tick={AXIS} tickFormatter={fmtMs}
-                  label={{ value: 't [ms]', position: 'insideBottom',
-                    offset: -4, style: { fontSize: 10, fill: 'var(--text-4)' } }}/>
-                <YAxis tick={AXIS} domain={['auto', 'auto']}
-                  tickFormatter={(v: number) => v.toFixed(2)}
-                  label={{ value: 'v_dc [V]', angle: -90,
-                    position: 'insideLeft', offset: 12,
-                    style: { fontSize: 10, fill: 'var(--text-4)' } }}/>
-                <RcTooltip {...TOOLTIP} formatter={((v: unknown) => `${Number(v).toFixed(3)} V`) as any}/>
-                <Legend verticalAlign="top" height={20} wrapperStyle={{ fontSize: 10 }}/>
-                <Line type="monotone" dataKey="v_dc" stroke="#a78bfa"
-                  name="v_dc (bare pack)" strokeWidth={1.25} dot={false}
-                  activeDot={{ r: 2 }} isAnimationActive={false}/>
-                {vdcRows.ppCap != null && (
-                  <Line type="monotone" dataKey="v_cap" stroke="#34d399"
-                    name={`bus: C_dc ${vdcRows.cUF} µF${vdcRows.lUH > 0 ? ` + L ${vdcRows.lUH} µH` : ''}${vdcRows.typical ? ' (typical)' : ''}`} strokeWidth={1.4} dot={false}
-                    activeDot={{ r: 2 }} isAnimationActive={false}/>
-                )}
-                <Line type="monotone" dataKey="v_oc" stroke="#38bdf8"
-                  name="V_oc (open circuit)" strokeWidth={1.2}
-                  strokeDasharray="5 4" dot={false} activeDot={false}
-                  isAnimationActive={false}/>
-              </LineChart>
-            </ResponsiveContainer>
-          </Box>
-          )}
-
-          {/* The small per-element demag map that used to render here was
-              removed at the user's request (2026-07-29): the Field view's
-              Demag tab shows the same data on the full mesh with the
-              commercial-FEM-style colour map — one honest view instead of two. */}
+          {charts.torque}{charts.torqueHarm}{charts.losses}{charts.currents}{charts.phaseV}{charts.phaseVHarm}{charts.lineV}{charts.lineVHarm}{charts.excitation}{charts.carrier}{charts.dcLink}{charts.dcVolt}
         </>
       )}
     </Paper>

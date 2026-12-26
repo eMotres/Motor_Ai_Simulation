@@ -164,7 +164,13 @@
       "cost": "Cost",
       "admin": "Admin",
       "development": "Projects",
-      "production": "Production"
+      "production": "Production",
+      "schemas": "Schemas",
+      "propellers": "Propellers",
+      "gears": "Gears",
+      "flight": "Flight",
+      "designer": "Designer",
+      "orders": "Orders"
     }
   },
   "verification": {

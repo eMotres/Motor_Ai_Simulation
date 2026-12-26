@@ -166,3 +166,19 @@ def test_review_helical_hand_compatibility_and_auto_shift_preserve():
     assert preserved.gear1.x == pytest.approx(0.35, abs=1e-12)
     assert preserved.gear2.x == pytest.approx(0.15, abs=1e-12)
     assert preserved.gear1.s_t_mm == pytest.approx(ref.gear1.s_t_mm, abs=1e-12)
+
+
+@pytest.mark.parametrize("m, z, b, x", [(0.6, (19, 40, 101), 6.0, (0.65, 0.35, -0.256)), (0.8, (20, 33, 88), 10.0, (0.65, 0.35, -0.2484))])
+def test_ring_tip_below_the_start_of_the_planet_involute(m, z, b, x):
+    """The assembly says it and stays valid, a shorter ring tooth has no flag, the rating records do not change.  The start agrees with the outline that is drawn."""
+    from motor_ai_sim.gears.geometry import rack_form_diameter
+    from motor_ai_sim.gears.outline import build_planetary_assembly, generate_gear_outline
+
+    sun, planet = (GearSpec(z=z[i], m_n_mm=m, b_mm=b, x=x[i], tooth_thickness_allowance_mm=0.01) for i in (0, 1))
+    start = 0.5 * rack_form_diameter(planet)
+    for ha, below in ((1.0, True), (0.9, False)):
+        ring = GearSpec(z=z[2], m_n_mm=m, b_mm=b, x=x[2], is_internal=True, ha_star=ha, rho_fp_star=0.25, tooth_thickness_allowance_mm=0.01)
+        assembly, pair = build_planetary_assembly(sun=sun, planet=planet, ring=ring), analyze_pair(planet, ring)
+        assert ("ring_tip_below_planet_involute" in assembly.flags) == below == (0.5 * pair.d_Nf1_mm < start)
+        assert assembly.state == "valid" and "ring_tip_below_planet_involute" not in pair.flags
+    assert min(abs(math.hypot(px, py) - start) for px, py in generate_gear_outline(planet).outline_mm) < 1e-6

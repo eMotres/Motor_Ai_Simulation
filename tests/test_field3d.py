@@ -362,6 +362,21 @@ def test_the_total_is_given_only_when_every_part_is_there():
     assert C.tables(every, TWO_D)["total"]["value"] == 6.0 and C.tables(every, TWO_D)["total"]["ref"] is None
 
 
+def test_the_winding_has_the_resistivity_of_its_own_conductor():
+    """Copper: to the last digit what the 2-D solver takes.  Another conductor: its card, also one that came with the request."""
+    from motor_ai_sim.field3d.engine import winding_resistivity
+    from motor_ai_sim.material_context import get_request_materials, set_request_materials
+    from motor_ai_sim.simulation.field_ops import ALPHA_CU, RHO_CU_20
+    before = get_request_materials()
+    try:
+        set_request_materials({"assignment": {"slot": "copper"}, "materials": {}})
+        assert [winding_resistivity(t) for t in (20.0, 87.5)] == [RHO_CU_20 * (1.0 + ALPHA_CU * (t - 20.0)) for t in (20.0, 87.5)]
+        set_request_materials({"assignment": {"slot": "Light wire"}, "materials": {"Light wire": {"category": "conductor", "sigma": 35.0e6, "thermal_alpha": 0.004}}})
+        assert winding_resistivity(20.0) == pytest.approx(1.0 / 35.0e6) and winding_resistivity(120.0) == pytest.approx(1.4 / 35.0e6)
+    finally:
+        set_request_materials(before)
+
+
 def test_the_permanent_loss_of_the_magnets_stands_beside_that_of_the_2d_run(card):
     """Per cent of the remanence, mean over the volume: the number the limit of 2 % is read against.  A 2-D run without it has no number, never a zero."""
     from motor_ai_sim import duty_results

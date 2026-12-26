@@ -133,9 +133,12 @@ def preset_of(s: Mapping[str, Any], of: Mapping[str, Mapping[str, Any]]) -> str:
 MEASURED: List[Dict[str, Any]] = [
     {"engine": "prisms", "cells": 88214, "unknowns": 352324, "first_s": 32.0, "next_s": None, "gb": 1.4, "threads": 2, "from": "job s3x-273, 26 Dec 2026, 40 mm, Quick"},
     {"engine": "prisms", "cells": 179911, "unknowns": 718998, "first_s": 104.5, "next_s": None, "gb": 2.4, "threads": 2, "from": "job s3x-273, 26 Dec 2026, 40 mm, Final"},
+    {"engine": "prisms", "cells": 62130, "unknowns": 248040, "first_s": 44.5, "next_s": None, "gb": 1.1, "threads": 2, "from": "job s3x-276, 26 Dec 2026, 200 mm, Quick, busy server"},
+    {"engine": "prisms", "cells": 102048, "unknowns": 407680, "first_s": 92.8, "next_s": None, "gb": 1.5, "threads": 2, "from": "job s3x-276, 26 Dec 2026, 200 mm, Final, busy server"},
     {"engine": "turning", "cells": 89558, "unknowns": 357644, "first_s": 200.4, "next_s": 5.4, "gb": 3.3, "threads": 2, "from": "job s3x-266, 26 Dec 2026, 40 mm, Quick, busy server"},
     {"engine": "turning", "cells": 89558, "unknowns": 357644, "first_s": 132.8, "next_s": 3.7, "gb": 3.3, "threads": 2, "from": "job s3x-274, 26 Dec 2026, 40 mm, Quick"},
     {"engine": "turning", "cells": 185249, "unknowns": 740282, "first_s": 490.0, "next_s": 7.5, "gb": 6.9, "threads": 2, "from": "job s3x-272, 26 Dec 2026, 40 mm, Final"},
+    {"engine": "turning", "cells": 71910, "unknowns": 287100, "first_s": 134.6, "next_s": 5.5, "gb": 2.6, "threads": 2, "from": "job s3x-276, 26 Dec 2026, 200 mm, Quick, busy server"},
     {"engine": "potential", "cells": 77166, "unknowns": 15232, "first_s": 218.1, "next_s": None, "gb": None, "threads": None, "from": "stored solve of 20 Aug 2026"},
     {"engine": "potential", "cells": 107000, "unknowns": 152000, "first_s": 660.0, "next_s": None, "gb": None, "threads": None, "from": "static3d/viewer.py, COST_BASIS medium"},
     {"engine": "potential", "cells": 309750, "unknowns": 430418, "first_s": 3650.0, "next_s": None, "gb": 7.55, "threads": 2, "from": "job s3x-4, 26 Dec 2026"},

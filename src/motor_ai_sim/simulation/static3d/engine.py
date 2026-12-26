@@ -238,10 +238,9 @@ def _between(v: np.ndarray, n: int) -> np.ndarray:
 
 def _turning(spec: Mapping[str, Any], out: Any, go_on: Callable[..., None], hold: List[Any]) -> None:
     """One sixth of an electrical period without current and with the current of the 2-D point: torque, voltage, inductances, magnets, losses."""
-    from motor_ai_sim.field3d.engine import currents, hot_magnet, solved_gamma
+    from motor_ai_sim.field3d.engine import currents, hot_magnet, solved_gamma, winding_resistivity
     from motor_ai_sim.field3d.settings import passes
     from motor_ai_sim.simulation.fem_solver_2d import SIGMA_NDFEB
-    from motor_ai_sim.simulation.field_ops import ALPHA_CU, RHO_CU_20
     from .magnets import MagnetState
     from .operation import Operation
     t0 = time.perf_counter()
@@ -291,7 +290,7 @@ def _turning(spec: Mapping[str, Any], out: Any, go_on: Callable[..., None], hold
 
     where = _magnet_cells(m)
     warm = given.get("coil_temp_c")
-    rho = RHO_CU_20 * (1.0 + ALPHA_CU * (float(warm) - 20.0)) if warm is not None else 0.0
+    rho = winding_resistivity(float(warm)) if warm is not None else 0.0
     sigma = float(getattr(magnet, "sigma", 0.0) or 0.0) or SIGMA_NDFEB
     keep = {"whole": {"magnets": (range(n), _in_magnets, *where), "picture": ((0,), _picture)}}
     under = dict(rpm=rpm, parallel=paths, watch=done, magnet_sigma=sigma, slice_mm=float(section.geo.get("magnet_lamination") or 0.0), sheets=True, density=True,

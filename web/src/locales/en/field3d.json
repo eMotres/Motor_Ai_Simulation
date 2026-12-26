@@ -320,7 +320,7 @@
   },
   "losses": {
     "title": "Losses by part",
-    "open": "Not calculated in 3-D yet: {{parts}}. The 2-D total contains them, so no 3-D total is given."
+    "open": "Not calculated in 3-D yet: {parts}. The 2-D total contains them, so no 3-D total is given."
   },
   "row": {
     "torque_mean_Nm": "Torque, mean",

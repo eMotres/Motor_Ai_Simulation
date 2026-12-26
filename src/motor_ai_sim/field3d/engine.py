@@ -118,6 +118,20 @@ def magnet_card(name: Optional[str]) -> Any:
     return ML.material_from_dict((own or {}).get("category") or "magnet", str(name), own) if own else ML.get_magnet(str(name))
 
 
+def winding_resistivity(temp_c: float) -> float:
+    """Resistivity of the winding's conductor at ``temp_c`` [Ohm m], from its card; copper by the constants of the 2-D solver, so both have the same loss."""
+    from motor_ai_sim import materials as ML
+    from motor_ai_sim.material_context import get_request_materials
+    from motor_ai_sim.simulation.field_ops import ALPHA_CU, RHO_CU_20
+    from motor_ai_sim.simulation.static3d.motor_geometry import effective_material_assignments
+    name = effective_material_assignments().get("slot")
+    own = ((get_request_materials() or {}).get("materials") or {}).get(name)
+    card = ML.material_from_dict((own or {}).get("category") or "conductor", str(name), own) if own else ML.get_material("conductor", str(name)) if name else None
+    if card is None or abs(card.sigma * RHO_CU_20 - 1.0) < 0.01:
+        return RHO_CU_20 * (1.0 + ALPHA_CU * (float(temp_c) - 20.0))
+    return 1.0 / ML.conductivity_at(card, float(temp_c))[0]
+
+
 def _parts(tm: Any, section: Any) -> List[Dict[str, Any]]:
     from motor_ai_sim.simulation.static3d.viewer import _region_materials
     mats = _region_materials(section)

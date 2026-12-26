@@ -122,14 +122,15 @@ export const thousands = (n: number): string => (n >= 1e6 ? `${(n / 1e6).toFixed
 // ── settings ──
 type Say = (key: string, o?: Record<string, unknown>) => string;
 /** A problem in the language of the page; the server's English text when this page does not know its code. */
+/** Fields with a label of their own in the settings; the others are values of the 2-D side. */
+const SETTINGS = ['solve_type', 'n_angles', 'coil_model', 'symmetry', 'element_order', 'h_gap_mm', 'h_solid_mm', 'h_end_mm', 'h_stack_mm', 'h_winding_mm', 'layers_stack', 'layers_end', 'layers_air', 'air_radial', 'air_axial', 'tol', 'max_iter'];
 export function problemText(t: Say, p: Problem): string {
   if (!p.code) return p.text;
   const a = p.args ?? {}, k = p.field === 'tol' ? 100 : 1;   // the page shows the tolerance in percent
   const args = Object.fromEntries(Object.entries(a).map(([n, v]) => [n, typeof v === 'number' ? Number((v * k).toPrecision(6)) : v]));
-  const name = t(`set.${p.field}`, { defaultValue: '' }) || t(`change.${p.field}`, { defaultValue: p.field });
+  const name = t(`${SETTINGS.includes(p.field) ? 'set' : 'change'}.${p.field}`, { defaultValue: p.field });
   return t(`problem.${p.code}`, { ...args, name, part: a.part ? t(`matPart.${a.part}`) : '', defaultValue: p.text });
 }
-export const NUMBER_FIELDS = ['n_angles', 'h_gap_mm', 'h_solid_mm', 'h_end_mm', 'layers_stack', 'layers_end', 'layers_air', 'air_radial', 'air_axial', 'tol', 'max_iter'] as const;
 /** The text of a field as a number (a decimal comma is a decimal point); text that is no number goes to the server as it is and comes back as a named problem. */
 export function typed(text: string): number | string { const s = text.trim().replace(',', '.'); return s !== '' && Number.isFinite(Number(s)) ? Number(s) : text; }
 /** Why a field cannot be changed: the question asked needs no such value, or this version of the solver does not read it. */

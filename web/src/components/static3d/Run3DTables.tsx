@@ -4,19 +4,23 @@ import React, { useMemo, useState } from 'react';
 import { Alert, Box, MenuItem, Select, Table, TableBody, TableCell, TableHead, TableRow as Tr, Tooltip } from '@mui/material';
 import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip as ChartTip, XAxis, YAxis } from 'recharts';
 import { useTranslation } from 'react-i18next';
+import HelpTip from '../common/HelpTip';
 import { Card } from './run3dUi';
 import { fmt, fmtDiff, periodRows, smallInput, span, thousands, type RunDoc, type TableRow } from './run3dModel';
 
 const cell = { fontSize: 13, py: 0.5, px: 0.5, whiteSpace: 'nowrap' } as const;
+/** Notes that change what a number is worth: they are seen, not only found under the pointer. */
+const NOT_FINAL = ['few_angles', 'ref_few_steps'];
 const Rows: React.FC<{ rows: TableRow[]; total?: TableRow }> = ({ rows, total }) => {
   const { t } = useTranslation('field3d');
   const line = (r: TableRow, bold = false): React.ReactNode => {
     const w = bold ? 700 : 400, name = t(`row.${r.key}`, { defaultValue: r.key }), notes = r.notes.map((n) => t(`note.${n}`, { defaultValue: '' })).filter(Boolean).join(' ');
+    const open = r.notes.some((n) => NOT_FINAL.includes(n)), amber = r.notes.includes('few_angles') ? 'warning.dark' : undefined;
     return <Tr key={r.key} data-row={r.key}>
-      <TableCell sx={{ ...cell, fontWeight: w, whiteSpace: 'normal', cursor: notes ? 'help' : undefined }}><Tooltip title={notes} arrow enterTouchDelay={0}><span>{name}</span></Tooltip></TableCell>
+      <TableCell sx={{ ...cell, fontWeight: w, whiteSpace: 'normal', cursor: notes ? 'help' : undefined }}><Tooltip title={open ? '' : notes} arrow enterTouchDelay={0}><span>{name}</span></Tooltip>{open && <Box component="span" data-testid="run3d-not-final" sx={{ color: 'warning.dark', ml: 0.5 }}><HelpTip title={notes} /></Box>}</TableCell>
       {r.value === null
         ? <><TableCell align="right" colSpan={r.ref === null ? 3 : 1} sx={{ ...cell, whiteSpace: r.ref === null ? 'nowrap' : 'normal', fontStyle: 'italic', color: 'text.secondary' }}>{t(bold ? 'notComplete' : 'notCalculated')}</TableCell>{r.ref !== null && <><TableCell align="right" sx={cell}>{fmt(r.ref)} {r.unit}</TableCell><TableCell align="right" sx={cell}>–</TableCell></>}</>
-        : <><TableCell align="right" sx={{ ...cell, fontWeight: w }}>{fmt(r.value)} {r.unit}</TableCell><TableCell align="right" sx={cell}>{r.ref === null ? '–' : fmt(r.ref)}</TableCell><TableCell align="right" sx={cell}>{fmtDiff(r.diff, r.diff_unit)}</TableCell></>}
+        : <><TableCell align="right" sx={{ ...cell, fontWeight: w, color: amber }}>{fmt(r.value)} {r.unit}</TableCell><TableCell align="right" sx={cell}>{r.ref === null ? '–' : fmt(r.ref)}</TableCell><TableCell align="right" sx={cell}>{fmtDiff(r.diff, r.diff_unit)}</TableCell></>}
     </Tr>;
   };
   return <Table size="small" sx={{ '& td:first-of-type, & th:first-of-type': { pl: 0 }, '& td:last-of-type, & th:last-of-type': { pr: 0 } }}>
@@ -28,7 +32,7 @@ const Rows: React.FC<{ rows: TableRow[]; total?: TableRow }> = ({ rows, total })
 const CURVES = ['torque_Nm', 'emf_A_V', 'flux_linkage_A_Wb'] as const;
 const Run3DTables: React.FC<{ run: RunDoc | null }> = ({ run }) => {
   const { t } = useTranslation('field3d');
-  const names = useMemo(() => { if (!run) return []; const all = Object.keys(run.series); return [...CURVES.filter((c) => all.includes(c)), ...all.filter((c) => !(CURVES as readonly string[]).includes(c))].filter((c) => periodRows(run, c).length > 0); }, [run]);
+  const names = useMemo(() => { if (!run) return []; const all = Object.keys(run.series).filter((c) => c !== 'theta_deg' && c !== 'electrical_deg'); return [...CURVES.filter((c) => all.includes(c)), ...all.filter((c) => !(CURVES as readonly string[]).includes(c))].filter((c) => periodRows(run, c).length > 0); }, [run]);
   const [curve, setCurve] = useState<string>('torque_Nm'), name = names.includes(curve) ? curve : names[0];
   if (!run) return <Card title={t('compare.title')} testId="run3d-compare"><Box sx={{ fontSize: 13 }}>{t('noRun')}</Box></Card>;
   const { tables: T } = run, pts = name ? periodRows(run, name) : [], mean2d = name === 'torque_Nm' ? T.main.find((r) => r.key === 'torque_mean_Nm')?.ref ?? null : null, wall = run.solver.wall_s ? span(run.solver.wall_s) : null;

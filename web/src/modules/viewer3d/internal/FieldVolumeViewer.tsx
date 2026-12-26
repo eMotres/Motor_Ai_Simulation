@@ -94,7 +94,7 @@ const FieldVolumeViewer = forwardRef<FieldVolumeHandle, FieldVolumeViewerProps>(
   if (meshOf.mesh !== p.mesh || meshOf.coil !== p.coil) { setMeshOf({ mesh: p.mesh, coil: p.coil }); setInfo(null); setRange(null); setHover(null); }
   if (treeOf !== treeKey) { setTreeOf(treeKey); setHiddenKeys(hiddenKeysByDefault(p.tree)); }
   const maps = useRef<Record<string, FlatMap>>({});
-  const framed = useRef('');
+  const framed = useRef(''), kept = useRef<ReturnType<ModelViewer['getPose']> | null>(null);      // the run whose view stands; the view its user chose, when the engine had to be made anew
   const want = useRef<PictureRequest | null>(null), busy = useRef(false);
   const fail = useCallback((e: string | null) => cb.current.onError?.(e), []);
 
@@ -127,7 +127,7 @@ const FieldVolumeViewer = forwardRef<FieldVolumeHandle, FieldVolumeViewerProps>(
     };
     busy.current = false;
     engine.current = { v, s, move: make('translate'), turn: make('rotate'), grip };
-    return () => { const g = engine.current; engine.current = null; g?.move.dispose(); g?.turn.dispose(); g?.s.dispose(); v.onContextLost = () => {}; v.onCameraDirection = () => {}; v.onCameraUp = () => {}; v.dispose(); w.terminate(); link.current = null; };
+    return () => { const g = engine.current; engine.current = null; if (framed.current && !v.untouched) kept.current = v.getPose(); g?.move.dispose(); g?.turn.dispose(); g?.s.dispose(); v.onContextLost = () => {}; v.onCameraDirection = () => {}; v.onCameraUp = () => {}; v.dispose(); w.terminate(); link.current = null; };
   }, [fail]);
 
   // ── mesh, then fields ───────────────────────────────────────────────────────
@@ -142,7 +142,7 @@ const FieldVolumeViewer = forwardRef<FieldVolumeHandle, FieldVolumeViewerProps>(
       const g = engine.current; if (!g) return; const { r, z0, z1 } = a.info.extent; g.s.setAir(a.info.airId, airReach(a.info.extent));
       // an invisible box tells the engine what to frame; the pieces come later and change all the time
       const box = new Mesh(new BoxGeometry(2 * r, 2 * r, Math.max(0.1, z1 - z0)), new MeshBasicMaterial({ colorWrite: false, depthWrite: false })); box.position.z = (z0 + z1) / 2; box.userData.ownEdges = true; box.name = 'frame';
-      const root = new Group(); root.name = 'Frame'; root.add(box); const pose = framed.current === cb.current.sourceKey ? g.v.getPose() : null;
+      const root = new Group(); root.name = 'Frame'; root.add(box); const pose = framed.current === cb.current.sourceKey ? kept.current ?? (g.v.untouched ? null : g.v.getPose()) : null; kept.current = null;
       g.v.setObject(root, []);
       if (pose) g.v.setPose(pose); else { framed.current = cb.current.sourceKey; const n = new Vector3(0.5, -1, 0.72).normalize(); g.v.camera.up.set(0, 0, 1); g.v.camera.position.copy(g.v.controls.target).addScaledVector(n, 100); g.v.controls.update(); g.v.fit(); }
     });

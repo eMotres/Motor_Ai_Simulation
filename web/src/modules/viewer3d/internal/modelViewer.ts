@@ -464,6 +464,9 @@ export class ModelViewer {
     this.reportCameraDirection();
   }
 
+  /** Nobody has turned, moved or zoomed since the last fit: the view may be made anew instead of kept. */
+  get untouched(): boolean { return this.pristine; }
+
   /** The camera as it is now (kept per model for the session, owner 2026-10-17: re-entering the view shows the same pose). */
   getPose(): CameraPose {
     const ortho = this.camera instanceof OrthographicCamera;

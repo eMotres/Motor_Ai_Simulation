@@ -76,6 +76,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(U, "_USERS_FILE", users_file)
     monkeypatch.setattr(S, "_SESSIONS_FILE", tmp_path / ".sessions.json")
     monkeypatch.setattr(S, "_EVENTS_FILE", tmp_path / "auth_events.jsonl")
+    monkeypatch.setenv("SUPPORT_STORE_DIR", str(tmp_path / "support"))
     # Signing secret from the env, so config/.auth_secret is never read/created.
     monkeypatch.setenv("AUTH_SECRET", "test-secret-not-the-real-one")
     # With ADMIN_EMAILS empty and AUTH_ENFORCE off every caller is the local-dev

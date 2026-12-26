@@ -218,7 +218,8 @@ def _rich(par, text: str, **kw):
     warnings section colours its own runs from the level, not from markup).
     """
     pos, bold = 0, False
-    for m in re.finditer(r"</?b>|<[^>]+>", text or ""):
+    text = text or ""
+    for m in re.finditer(r"</?b>|<[^>]+>", text[:text.rfind(">") + 1]):          # after the last ">" there is no tag to look for
         chunk = text[pos:m.start()]
         if chunk:
             _set_font(par.add_run(chunk), bold=bold or kw.get("bold"), **{
@@ -228,7 +229,7 @@ def _rich(par, text: str, **kw):
         elif m.group(0) == "</b>":
             bold = False
         pos = m.end()
-    tail = (text or "")[pos:]
+    tail = text[pos:]
     if tail:
         _set_font(par.add_run(tail), bold=bold or kw.get("bold"), **{
             k: v for k, v in kw.items() if k != "bold"})
@@ -304,7 +305,7 @@ def _shade(cell, hex_fill: str):
     cell._tc.get_or_add_tcPr().append(shd)
 
 
-_NUM = re.compile(r"^[\s−+-]*[\d][\d\s.,'’]*(?:[eE][+-]?\d+)?\s*[^\s]{0,12}$")
+_NUM = re.compile(r"^[\s−+-]*[\d][\d\s.,'’]*(?:[eE][+-]?\d+\s*)?[^\s]{0,12}$")
 
 
 def _looks_numeric(s: str) -> bool:

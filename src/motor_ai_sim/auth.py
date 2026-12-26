@@ -790,7 +790,7 @@ def _verify_google_token(token: str) -> Optional[dict]:
         key = _google_keys().get(kid) or _google_keys(force=True).get(kid)
         if key is None:
             logger.warning("google verify: unknown kid %r (JWKS has %d keys)",
-                           kid, len(_gjwks))
+                           str(kid)[:80], len(_gjwks))      # a real one has 40 characters
             return None
         return jwt.decode(token, key=key, algorithms=["RS256"],
                           audience=GOOGLE_CLIENT_ID,
@@ -810,7 +810,7 @@ def _verify_google_token(token: str) -> Optional[dict]:
         except Exception:
             _aud = "<unreadable>"
         logger.warning("google verify failed: %s: %s | token aud=%r vs "
-                       "GOOGLE_CLIENT_ID=%r", type(e).__name__, e, _aud,
+                       "GOOGLE_CLIENT_ID=%r", type(e).__name__, str(e)[:200], str(_aud)[:200],
                        GOOGLE_CLIENT_ID[:20] + "...")
         return None
 

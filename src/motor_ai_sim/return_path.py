@@ -32,7 +32,7 @@ _SEG = r"[A-Za-z0-9][A-Za-z0-9 ._\-]{0,79}"
 PRODUCTION_TABS = ("bom", "3d", "tooling", "assembly", "timeline", "documents", "discussion", "proposals", "changes", "tests", "specification",
                    "orders", "quotes", "certification", "checklist")   # the Orders menu opens one order in its production (2026-12-17)
 PROJECT_VIEWS = ("specification", "motors", "messages", "notes", "documents", "configure", "production", "quote", "cost", "model3d",
-                 "contract", "certification")
+                 "contract", "certification", "schemas")
 _PROD = re.compile(r"^/production/(%s)/(%s)(?:/(%s))?$" % (_SEG, _SEG, "|".join(PRODUCTION_TABS)))
 _PROJ = re.compile(r"^/projects/([a-z0-9]+(?:-[a-z0-9]+)*)(?:/(%s))?$" % "|".join(PROJECT_VIEWS))
 _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")

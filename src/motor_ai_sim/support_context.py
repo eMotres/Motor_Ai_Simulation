@@ -25,6 +25,7 @@ import json
 import math
 import os
 import re
+import string
 from pathlib import Path
 from typing import Any
 
@@ -57,7 +58,8 @@ _SECRET_PATTERNS: tuple[tuple[re.Pattern, str], ...] = (
     (re.compile(r"\b[A-Fa-f0-9]{32,}\b"), "[redacted]"),
     (re.compile(r"\b[A-Za-z0-9_\-]{40,}\b"), "[redacted]"),
 )
-_EMAIL = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9](?:[A-Za-z0-9.\-]*[A-Za-z0-9])?\.[A-Za-z]{2,}")
+#: the part before the @ has at most 64 characters (RFC 5321)
+_EMAIL = re.compile(r"[A-Za-z0-9._%+\-]{1,64}@[A-Za-z0-9](?:[A-Za-z0-9.\-]*[A-Za-z0-9])?\.[A-Za-z]{2,}")
 
 
 def redact_secrets(text: str) -> str:
@@ -79,6 +81,23 @@ def _clip(s: str, n: int = MAX_STR) -> str:
     return s if len(s) <= n else s[: n - 1] + "…"
 
 
+#: what a token, a key or an address is made of
+_WORD = string.ascii_letters + string.digits + "._%+-~/=@"
+
+
+def _head(s: str, limit: int) -> str:
+    """The first ``limit`` characters of a client's text, for the patterns to read: the work never grows with what was sent.
+    A word cut in half at the end is left out, half a token would not be recognised as one; of a text that is one long word
+    only the mark of a cut stays."""
+    s = s.strip()
+    return s if len(s) <= limit else s[:limit].rstrip(_WORD) or "…"
+
+
+def _clean(s: str, n: int = MAX_STR) -> str:
+    """At most ``n`` characters of a client's text, scrubbed.  Four times as much is read, so that what stands at the edge is seen whole."""
+    return _clip(redact(_head(s, 4 * n)), n)
+
+
 def _scrub(v: Any, depth: int = 0) -> Any:
     """Recursively reduce an untrusted JSON value to a safe, bounded one."""
     if v is None or isinstance(v, bool):
@@ -88,7 +107,7 @@ def _scrub(v: Any, depth: int = 0) -> Any:
             return None
         return round(v, 6) if isinstance(v, float) else v
     if isinstance(v, str):
-        return _clip(redact(v))
+        return _clean(v)
     if depth >= MAX_DEPTH:
         return None
     if isinstance(v, (list, tuple)):
@@ -113,7 +132,7 @@ def _api_path(raw: Any) -> str:
     p = p.split("?", 1)[0].split("#", 1)[0]
     if not p.startswith("/api/"):
         return ""
-    return _clip(redact(p), 160)
+    return _clean(p, 160)
 
 
 def _failed_calls(raw: Any) -> list[dict]:
@@ -130,7 +149,7 @@ def _failed_calls(raw: Any) -> list[dict]:
             status = 0
         row = {"method": _clip(str(c.get("method") or "GET").upper(), 8),
                "path": path, "status": status,
-               "message": _clip(redact(str(c.get("message") or "")), 160)}
+               "message": _clean(str(c.get("message") or ""), 160)}
         age = c.get("agoS")
         if isinstance(age, (int, float)) and math.isfinite(age) and 0 <= age < 86400 * 7:
             row["agoS"] = int(age)
@@ -203,7 +222,7 @@ def sanitize_conversation(raw: Any, *, max_msgs: int = 30, max_chars: int = 2000
             continue
         role, content = m.get("role"), m.get("content")
         if role in ("user", "assistant") and isinstance(content, str) and content.strip():
-            out.append({"role": role, "content": redact_secrets(content.strip())[:max_chars]})
+            out.append({"role": role, "content": redact_secrets(_head(content, 2 * max_chars))[:max_chars]})
     return out
 
 

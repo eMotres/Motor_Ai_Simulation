@@ -24,6 +24,7 @@ from __future__ import annotations
 import json
 import re
 import shutil
+import time
 from pathlib import Path
 
 import pytest
@@ -644,3 +645,49 @@ def test_the_prompt_gives_the_repository_the_active_mass_and_forbids_made_up_add
         assert part in mass.split("does NOT include")[0], part
     for part in ("housing", "bearings", "screws"):
         assert part in mass.split("does NOT include")[1], part
+
+
+# ── the size of the snapshot ──────────────────────────────────────────
+
+@pytest.mark.parametrize("unit", [".", "a.", "%", "-eyJ", "eyJaaaaaa.", "a@", "0", " ", "password=", "Bearer ", "-sk-", "\u7535"])
+def test_a_long_text_in_the_snapshot_costs_no_more_than_a_short_one(unit):
+    """A text is cut before it is cleaned: the work does not grow with what the page sent."""
+    long = (unit * 200_000)[:200_000]
+    t0 = time.process_time()
+    out = C.sanitize_context({"tabLabel": "x" + long, "configure": {"note": long, "list": [long] * 12},
+                              "failedCalls": [{"path": "/api/" + long, "message": long, "status": 500}] * 10}, "user")
+    talk = C.sanitize_conversation([{"role": "user", "content": "x" + long}] * 30)
+    assert time.process_time() - t0 < 1.0
+    kept = {" ": "x", "Bearer ": "xBearer", "\u7535": "x" + "\u7535" * 238 + "…"}.get(unit, "…")     # one long word: only the mark of a cut
+    assert out["tabLabel"][:len(kept)] == kept and 0 < len(out["tabLabel"]) <= C.MAX_STR and (kept != "…" or out["tabLabel"] == "…")
+    assert len(talk) == 30 and all(0 < len(m["content"]) <= 2000 for m in talk)
+
+
+def test_a_text_of_ordinary_length_is_kept_as_it_was_written():
+    for text in ("Mass is wrong, see g·cm² 12.5", "/api/family/config/die/cfg", "x" * 39, "слово " * 30, "\u7535" * 240):
+        assert C.sanitize_context({"tabLabel": text})["tabLabel"] == text.strip()
+    many = "word " * 100
+    assert C.sanitize_context({"tabLabel": many})["tabLabel"] == many[:C.MAX_STR - 1] + "…"
+    assert C.sanitize_conversation([{"role": "user", "content": "word " * 1000}])[0]["content"] == ("word " * 1000)[:2000]
+
+
+def test_a_visitor_with_a_long_language_field_is_answered_at_once(env):
+    t0 = time.process_time()
+    r = chat(context={"lang": "." * 200_000, "ui_context": {"tab": "." * 500}})
+    assert r.status_code == 200, r.text[:200]
+    assert time.process_time() - t0 < 5.0
+    assert len(env["model"]["calls"][0]["system"]) < 60_000
+
+
+@pytest.mark.parametrize("before", [0, 150, 200, 235, 239, 240, 900, 955])
+def test_a_secret_at_the_edge_of_what_is_kept_is_hidden_whole(before):
+    token = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U"
+    for shift in range(len(token) + 2):                       # the cut falls into every place of a token, and what stands before it shrinks
+        many = "x" * shift + " " + (token + " ") * 60
+        for out in (C.sanitize_context({"tabLabel": many})["tabLabel"], C.sanitize_conversation([{"role": "user", "content": many}])[0]["content"]):
+            assert set(out.replace("[redacted]", "").replace("…", "").split()) <= {"x" * shift, ""}, out[-120:]
+    lead = ("ab " * 400)[:before] + " "
+    for secret in (token, "somebody.else@mail.example.com", "sk-ABCDEFGHIJKLMNOPQRSTUVWX", "password=ABCDEFGH12345"):
+        out = C.sanitize_context({"tabLabel": lead + secret + " end"})["tabLabel"]
+        assert len(out) <= C.MAX_STR
+        assert "eyJ" not in out and "somebody" not in out and "ABCDEFGH" not in out

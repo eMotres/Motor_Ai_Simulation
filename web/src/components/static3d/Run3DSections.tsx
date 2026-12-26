@@ -47,7 +47,7 @@ const Run3DSections: React.FC<SectionsProps> = ({ list, reach, gapR, handle, onH
     {list.map((s) => <Box key={s.id} data-testid={`run3d-section-${s.kind}`} sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 0.75, borderTop: '1px solid', borderColor: 'divider', py: 0.25 }}>
       <Checkbox size="small" checked={s.on} onChange={(e) => put({ ...s, on: e.target.checked })} slotProps={{ input: { 'aria-label': t(`section.${s.kind}`) } }} sx={{ p: 0.5 }} />
       <Typography sx={{ fontSize: 13, fontWeight: 600, width: 84 }}>{t(`section.${s.kind}`)}</Typography>{where(s)}
-      <Select size="small" value={modeOf(s)} disabled={modesOf(s).length < 2} onChange={(e) => put(withMode(s, e.target.value as SectionMode))} inputProps={{ 'aria-label': t('section.mode') }} sx={{ ...smallInput, fontSize: 13, minWidth: 116 }}>
+      <Select size="small" value={modeOf(s)} disabled={modesOf(s).length < 2} onChange={(e) => put(withMode(s, e.target.value as SectionMode))} inputProps={{ 'aria-label': `${t(`section.${s.kind}`)}, ${t('section.mode')}` }} sx={{ ...smallInput, fontSize: 13, minWidth: 116 }}>
         {modesOf(s).map((m) => <MenuItem key={m} value={m} sx={{ fontSize: 13 }}>{t(`mode.${m}`)}</MenuItem>)}</Select>
       <IconButton size="small" aria-label={t('section.remove')} onClick={() => { onChange(list.filter((x) => x.id !== s.id)); if (handle === s.id) onHandle(null); }}><DeleteOutlineIcon sx={{ fontSize: 18 }} /></IconButton>
     </Box>)}

@@ -119,6 +119,6 @@ def measured(engine_cost: Mapping[str, str]) -> List[Dict[str, Any]]:
         d, t, s = r.doc, r.doc.get("timing") or {}, r.doc.get("solver") or {}
         engine = d.get("cost_engine") or engine_cost.get(str(d.get("solve_type")))
         if engine and t.get("first_s") and (d.get("mesh") or {}).get("unknowns"):
-            out.append({"engine": engine, "cells": d["mesh"].get("cells"), "unknowns": d["mesh"]["unknowns"], "first_s": t["first_s"], "next_s": t.get("next_s") or t["first_s"],
+            out.append({"engine": engine, "cells": d["mesh"].get("cells"), "unknowns": d["mesh"]["unknowns"], "first_s": t["first_s"], "next_s": t.get("next_s"),
                         "gb": s.get("peak_gb") or None, "threads": s.get("threads"), "from": "run of %s UTC" % str(d.get("finished_utc") or "")[:16].replace("T", " ")})
     return out

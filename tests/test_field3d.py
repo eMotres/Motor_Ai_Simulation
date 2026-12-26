@@ -200,13 +200,19 @@ def test_final_has_the_steps_a_final_ripple_needs_and_fits_the_limits():
     assert S.too_large(S.estimate({**MACHINE, "gap_mm": 0.25, "gap_radius_mm": 11.875}, f, "prisms"), S.limits()) == []
 
 
-def test_the_estimate_says_what_it_stands_on_and_leaves_out_what_nobody_measured():
+def test_the_estimate_says_what_it_stands_on_and_leaves_out_what_nobody_measured(monkeypatch):
     s = S.validate(S.presets(40.0, 0.5)["quick"])
     e = S.estimate(MACHINE, s, "prisms")
     assert e["cells"] > 0 and e["states"] == 12 and e["seconds"] > 0 and e["memory_gb"] > 0 and "s3x-25" in e["basis"]["from"]
     assert S.estimate(MACHINE, {**s, "h_solid_mm": 0.7}, "prisms")["seconds"] > e["seconds"]
     loaded = S.estimate(MACHINE, {**s, "solve_type": "static", "element_order": 1}, "edges")
-    assert loaded["seconds"] > 0 and loaded["memory_gb"] is None and loaded["states"] == 1
+    assert loaded["seconds"] > 0 and loaded["memory_gb"] > 0 and loaded["states"] == 1 and "s3ui-api4" in loaded["memory_basis"]
+    with monkeypatch.context() as m:
+        m.setattr(S, "MEASURED", [r for r in S.MEASURED if r["engine"] != "edges"])
+        unknown = S.estimate(MACHINE, {**s, "solve_type": "static"}, "edges")
+    assert unknown["seconds"] is None and unknown["memory_gb"] is None and unknown["basis"] is None and unknown["cells"] > 0
+    period = S.estimate(MACHINE, {**s, "solve_type": "angles", "n_angles": 11, "element_order": 1}, "edges")
+    assert loaded["seconds"] < period["seconds"] < 11 * loaded["seconds"]                                                       # the next angle starts from the last one
     own = [{"engine": "edges", "cells": 10, "unknowns": loaded["unknowns"], "first_s": 11.0, "next_s": 11.0, "gb": 2.0, "threads": 2, "from": "run of today"}]
     mine = S.estimate(MACHINE, {**s, "solve_type": "static", "element_order": 1}, "edges", own)
     assert mine["seconds"] == 11 and mine["memory_gb"] == 2.0 and mine["basis"]["from"] == "run of today"

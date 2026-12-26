@@ -122,6 +122,7 @@ MEASURED: List[Dict[str, Any]] = [
     {"engine": "potential", "cells": 309750, "unknowns": 430418, "first_s": 3650.0, "next_s": None, "gb": 7.55, "threads": 2, "from": "job s3x-4, 26 Dec 2026"},
     {"engine": "potential", "cells": 302160, "unknowns": 54145, "first_s": 202.1, "next_s": None, "gb": 3.66, "threads": 2, "from": "job s3ui-api1, 26 Dec 2026"},
     {"engine": "edges", "cells": 164475, "unknowns": 198834, "first_s": 781.9, "next_s": 315.6, "gb": None, "threads": 1, "from": "config/end_effect_3d.json, stage_b"},
+    {"engine": "edges", "cells": 132930, "unknowns": 162718, "first_s": 831.4, "next_s": None, "gb": 1.87, "threads": 2, "from": "job s3ui-api4, 26 Dec 2026"},
 ]
 #: time grows with this power of the unknowns: from the 660 s and the 3 650 s above (two machines, so a guide and not a law)
 TIME_POWER = 1.64
@@ -192,7 +193,10 @@ def estimate(machine: Mapping[str, float], s: Mapping[str, Any], engine: str, ow
     if rows:
         near = min(rows, key=lambda r: abs(math.log(max(unknowns, 1) / float(r["unknowns"]))))
         q = max(unknowns, 1) / float(near["unknowns"])
-        nxt = float(near.get("next_s") or near["first_s"])
+        # a run at one angle says nothing about the next one: the ratio of the nearest run over several angles, else as long as the first
+        pair = [r for r in rows + MEASURED if r["engine"] == engine and r.get("next_s")]
+        ratio = float(pair[0]["next_s"]) / float(pair[0]["first_s"]) if pair else 1.0
+        nxt = float(near.get("next_s") or float(near["first_s"]) * ratio)
         out["seconds"] = round((float(near["first_s"]) + nxt * (states - 1)) * q ** TIME_POWER)
         out["basis"] = {"from": near.get("from"), "cells": near.get("cells"), "seconds": near.get("first_s"), "gb": near.get("gb"), "threads": near.get("threads")}
         # the nearest run may have no measured memory while another one of the same solver has

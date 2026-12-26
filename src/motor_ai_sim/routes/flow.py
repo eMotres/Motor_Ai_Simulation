@@ -157,8 +157,9 @@ def plan(req: PlanRequest, response: Response, authorization: str = Header(defau
     response.headers["Cache-Control"] = "no-store"
     p = _plan(req, authorization)
     die, config, seen = p["die"], p["config"], _shared(p["die"], p["config"])
+    runs = [_show(s) for s in RUNS.recent(die, config)] if seen else []          # first: it takes finished runs into the store, and their results belong into this answer
     results = [{**ST.row(i, d), "outdated": _outdated(d, die, p["_doc"])} for i, d in ST.of_motor(die, config)] if seen else []
-    out = {k: v for k, v in p.items() if not k.startswith("_")} | {"results": results, "runs": [_show(s) for s in RUNS.recent(die, config)] if seen else [], "can_delete": _is_admin()}
+    out = {k: v for k, v in p.items() if not k.startswith("_")} | {"results": results, "runs": runs, "can_delete": _is_admin()}
     if _is_admin():
         out["broken"] = ST.broken()
     return out

@@ -662,6 +662,13 @@ def test_order_goes_to_the_outside_runner_and_the_result_comes_back(flow, tmp_pa
         s, _ = until(flow, rid, ended)
         assert s["status"] == "done", s
         assert client.get("%s/results/%s" % (P, rid), headers=flow["eng"]).json()["coupling"] is None
+        rid = begin(flow, coupled=False, fineness="coarse")                      # nobody looks while it runs; the first one who comes finds its result
+        for _ in range(600):
+            if (ST.runs_dir() / rid / H.FINISHED).exists():
+                break
+            time.sleep(0.05)
+        first = plan(flow).json()
+        assert rid in [x["id"] for x in first["results"]] and first["runs"] == []
         rid = begin(flow, coupled=False, fineness="coarse", air_temp_c=14)
         until(flow, rid, lambda s: s["status"] == "running" and s["fraction"] == 0.5)
         client.post("%s/runs/%s/cancel" % (P, rid), headers=flow["eng"])

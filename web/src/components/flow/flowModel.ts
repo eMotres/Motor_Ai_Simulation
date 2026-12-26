@@ -34,7 +34,7 @@ export interface View { id: string; title: string; note?: string; default_field?
 export interface Check { id?: string; name: string; value: Num; unit: string; limit: Num; at_least?: boolean; ok: boolean | null; note?: string }
 export interface Result {
   id: string; kind: string; title: string; subtitle?: string; created_at: string; state: string; belongs_to: { die: string; configuration: string; duty: string };
-  solver?: Record<string, string | Num>; settings?: Partial<Settings> | null; run?: { stage?: string; line?: string } | null;
+  solver?: Record<string, string | Num>; settings?: Partial<Settings> | null; run?: { stage?: string; line?: string; history?: { x: Axis; lines: { label: string; unit: string; x: number[]; y: Num[] }[] } | null } | null;
   inputs: { name: string; value: Num | string; unit: string; basis: Basis; source?: string; unc?: Num }[];
   method: { equations?: string; turbulence?: string; mesh?: string; time_step?: string; averaging?: string; left_out?: string[] } | null;
   checks: Check[]; views: View[]; sources: { id: string; text: string; url?: string | null }[];
@@ -49,6 +49,12 @@ export interface Result {
   verdict: { status: Verdict; usable: boolean; failed: string[]; missing: string[]; judged: number; open: number }; withheld?: string[];
   today: Today | null; outdated: boolean | null; bytes: number;
 }
+
+/** What the solver watched while it ran (heat of the surfaces and of the stream over the turns) as a curve like the others: the eye sees whether it has settled. */
+export const settling = (r: Pick<Result, 'run'>): Series | null => {
+  const h = r.run?.history, unit = h?.lines?.[0]?.unit;
+  return h && unit ? { id: 'settling', title: 'Did it settle', x: h.x, y: { label: 'Heat per kelvin', unit }, lines: h.lines.filter((l) => l.unit === unit).map((l) => ({ ...l, basis: 'calculated', mark: 'line' })) } : null;
+};
 
 // ── numbers and words ──
 

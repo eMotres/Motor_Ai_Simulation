@@ -331,7 +331,7 @@
     "equations": "Equations",
     "solver": "Solver",
     "time": "Time",
-    "took": "{hours} h on {cpus, plural, =0 {an unknown number of processors} one {# processor} other {# processors}}"
+    "took": "{hours} processor hours on {cpus, plural, =0 {an unknown number of processors} one {# processor} other {# processors}}"
   },
   "part": {
     "winding": "Winding",
@@ -532,7 +532,12 @@
     "longest_time_step_so_many_times_friction_crosses_the_thinnest_cell_in_it": "Longest time step: so many times friction crosses the thinnest cell in it",
     "part_of_the_averaging_that_the_records_leave_out": "Part of the averaging that the records leave out",
     "rounds_temperatures_the_last_losses_were_calculated_at_against_those_that_followed_from_them": "Rounds: temperatures the last losses were calculated at against those that followed from them",
-    "rounds_bearing_temperature_its_friction_was_calculated_at_against_the_one_that_followed": "Rounds: bearing temperature its friction was calculated at against the one that followed"
+    "rounds_bearing_temperature_its_friction_was_calculated_at_against_the_one_that_followed": "Rounds: bearing temperature its friction was calculated at against the one that followed",
+    "did_it_settle": "Did it settle: heat over the turns",
+    "heat_per_kelvin": "Heat per kelvin",
+    "turns_of_the_rotor": "Turns of the rotor",
+    "heat_from_the_surfaces": "heat from the surfaces",
+    "heat_carried_out_by_the_stream": "heat carried out by the stream"
   },
   "need": {
     "reference_case": "a published or measured case that this kind of calculation was held against",

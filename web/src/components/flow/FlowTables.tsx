@@ -3,7 +3,7 @@ import React from 'react';
 import { Alert, Box, Chip, Link, Tooltip } from '@mui/material';
 import { getI18n, useTranslation } from 'react-i18next';
 import { CartesianGrid, Legend, Line as Curve, LineChart, ReferenceLine, ResponsiveContainer, Tooltip as ChartTip, XAxis, YAxis } from 'recharts';
-import { fixed, fmt, lossRows, meshStep, passColumns, slug, spoken, temperatureRows, unitText, when, type Basis, type Num, type Pass, type Plan, type PointChange, type Result, type Series } from './flowModel';
+import { fixed, fmt, lossRows, meshStep, passColumns, settling, slug, spoken, temperatureRows, unitText, when, type Basis, type Num, type Pass, type Plan, type PointChange, type Result, type Series } from './flowModel';
 import { Card, Grid } from './flowUi';
 
 type T = ReturnType<typeof useTranslation>['t'];
@@ -34,7 +34,7 @@ export const Trust: React.FC<{ r: Result }> = ({ r }) => {
   return <Card title={t('trust.title')} tip={t('trust.tip')} testId="flow-trust">
     <Alert severity={v.usable ? 'success' : 'error'} data-testid="flow-verdict" sx={{ py: 0, mb: 0.75, fontSize: 13 }}>{t(`verdict.${v.status}`, { ...reasons(t, r), judged: v.judged })}</Alert>
     <Grid testId="flow-checks" cols={[{ label: t('trust.check') }, { label: t('trust.value'), right: true }, { label: t('trust.limit'), right: true }, { label: '' }]} tips={r.checks.map((c) => said(t, c.note) || undefined)}
-      rows={r.checks.map((c) => [named(t, c.name), <Box key="v" component="span" sx={{ whiteSpace: 'nowrap' }}>{fmt(c.value)} {unitText(c.unit)}</Box>, c.limit === null ? '–' : `${c.at_least ? '≥ ' : ''}${fmt(c.limit)}`, <Box key="ok" component="span" sx={{ fontWeight: 700, color: c.ok === false ? 'error.main' : c.ok ? 'success.dark' : 'text.secondary', whiteSpace: 'nowrap' }}>{t(c.ok === false ? 'check.failed' : c.ok ? 'check.passed' : 'check.info')}</Box>])} />
+      rows={r.checks.map((c) => [named(t, c.name), <Box key="v" component="span" sx={{ whiteSpace: 'nowrap' }}>{fmt(c.value)} {unitText(c.unit)}</Box>, c.limit === null ? '–' : `${c.at_least ? '≥\u00a0' : ''}${fmt(c.limit)}`, <Box key="ok" component="span" sx={{ fontWeight: 700, color: c.ok === false ? 'error.main' : c.ok ? 'success.dark' : 'text.secondary', whiteSpace: 'nowrap' }}>{t(c.ok === false ? 'check.failed' : c.ok ? 'check.passed' : 'check.info')}</Box>])} />
     {m && <Box sx={{ fontSize: 13, mt: 0.75 }}>{t('trust.mesh', { levels: m.levels.length, from: Math.min(...m.levels.map((l) => l.cells)).toLocaleString(), to: Math.max(...m.levels.map((l) => l.cells)).toLocaleString(), step: fmt(meshStep(m), 2), pct: fmt(m.unc_pct, 2) })}</Box>}
   </Card>;
 };
@@ -129,10 +129,10 @@ const Chart: React.FC<{ s: Series }> = ({ s }) => {
 };
 /** Everything else the solver wrote: curves and tables, under the picture. */
 export const More: React.FC<{ r: Result; narrow: boolean }> = ({ r, narrow }) => {
-  const { t } = useTranslation('flow');
-  if (!r.series.length && !r.tables.length) return null;
+  const { t } = useTranslation('flow'), own = settling(r), curves = own ? [...r.series, own] : r.series;
+  if (!curves.length && !r.tables.length) return null;
   return <>
-    {r.series.length > 0 && <Card title={t('more.curves')} testId="flow-curves"><Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: narrow || r.series.length === 1 ? 'minmax(0,1fr)' : 'repeat(2, minmax(0,1fr))' }}>{r.series.map((s) => <Chart key={s.id} s={s} />)}</Box></Card>}
+    {curves.length > 0 && <Card title={t('more.curves')} testId="flow-curves"><Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: narrow || curves.length === 1 ? 'minmax(0,1fr)' : 'repeat(2, minmax(0,1fr))' }}>{curves.map((s) => <Chart key={s.id} s={s} />)}</Box></Card>}
     {r.tables.map((b) => <Card key={b.id} title={named(t, b.title)} tip={said(t, b.note) || undefined} testId={`flow-table-${b.id}`}>
       <Grid cols={b.columns.map((c) => ({ label: `${named(t, c.label)}${c.unit ? `, ${unitText(c.unit)}` : ''}`, right: c.align ? c.align !== 'left' : !b.rows.some((row) => typeof row[c.key] === 'string' && !/^(yes|no)$/.test(row[c.key] as string)) }))} rows={b.rows.map((row) => b.columns.map((c) => { const v = row[c.key]; return typeof v === 'string' ? named(t, v) : fixed(v, c.digits); }))} tips={b.rows.map((row) => (typeof row._note === 'string' && said(t, row._note)) || undefined)} />
     </Card>)}

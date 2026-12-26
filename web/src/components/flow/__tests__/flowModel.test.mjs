@@ -17,6 +17,13 @@ t('opened: the one asked for, else the newest that passed at this duty, else the
   assert.equal(M.pick([rows[0]], null, 'peak'), 'a'); assert.equal(M.pick([], 'a', 'peak'), null);
 });
 
+t('the curve of the run itself: lines of one unit, nothing when the solver wrote none or the server withheld it', () => {
+  const line = (label, unit = 'W/K') => ({ label, unit, x: [0, 1], y: [2, 3] }), x = { label: 'Turns of the rotor', unit: '' };
+  const s = M.settling({ run: { history: { x, lines: [line('heat from the surfaces'), line('torque', 'N m')] } } });
+  assert.deepEqual([s.y.unit, s.x, s.lines.map((l) => l.label)], ['W/K', x, ['heat from the surfaces']]);
+  for (const run of [null, undefined, {}, { history: null }, { history: { x, lines: [] } }]) assert.equal(M.settling({ run }), null);
+});
+
 t('only settings that differ from the duty travel to the server', () => {
   const base = { case: 'gap', air_speed_ms: 10, air_temp_c: 25, rpm: 3000, fineness: 'medium', coupled: true };
   assert.deepEqual(M.changed({ ...base }, base), {});

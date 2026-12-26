@@ -139,15 +139,17 @@
   "tile": {
     "hz": "First mode",
     "hzRigid": "First mode, rigid support",
-    "boundTip": "Upper bound: taken as rigid are {list}. The real part vibrates lower.",
+    "boundTip": "Upper bound: taken as rigid or as one piece are {list}. The real part vibrates lower.",
     "safety": "Safety factor on yield",
     "safetyTip": "Yield strength over the averaged stress; lowest in {body}.",
     "noYield": "The material card has no yield strength.",
     "stress": "Stress, averaged",
-    "stressTip": "The von Mises stress that only the hottest {volume} mm³ exceed, at least {clear} mm away from rigid supports.",
+    "stressTip": "The highest von Mises stress, averaged round a point, at least {clear} mm away from rigid supports.",
     "peak": "Stress, peak at an edge",
     "peakTip": "The highest single value. At a sharp edge it grows with every finer mesh, so it is no strength number by itself.",
-    "u": "Largest movement"
+    "u": "Largest movement",
+    "stressEdge": "Stress at a sharp edge",
+    "edgeTip": "The highest place is a sharp inner edge at {at} mm. The stress has no end value there and grows with every finer mesh; shown is what only the hottest {volume} mm³ exceed. Model the real radius to get a strength number."
   },
   "twoMeshes": "Two meshes",
   "twoMeshesTip": "The same set-up is computed on a coarse and a fine mesh. A number that hardly changes can be trusted; a marked one still depends on the mesh.",
@@ -170,7 +172,7 @@
   "moves_tilts": "tilts about {axis}",
   "moves_local": "bends in itself",
   "reactions": "What the supports carry",
-  "reactionsTip": "Force of every support on the part, and the moment about its middle. For bolts: the most one bolt carries.",
+  "reactionsTip": "Force of every support on the part, and the moment about its middle. For bolts: the most one bolt carries from outside, without its preload.",
   "momentColumn": "Moment, N·m",
   "largestBolt": "Most on one bolt",
   "check": {
@@ -208,5 +210,16 @@
   },
   "stateColumn": "State",
   "openInSimulations": "Open in Simulations",
-  "noRuns": "No strength runs yet."
+  "noRuns": "No strength runs yet.",
+  "partSizeTip": "Length, width and height of the part. The unit written in the STEP file is converted to mm; a file with a wrong unit cannot be recognised, so compare with the drawing.",
+  "sharpEdge": "sharp edge, no end value",
+  "note": {
+    "old": "This run is from before 26 December 2026. Its stress left out the zone beside rollers and the hottest place of small radii, so the safety factor may be too high. Copy the run and compute it again.",
+    "pulls": "{a} / {b}: the joined face is pulled apart with {force} N, on average {mpa} MPa over {share} % of its area, more at the rim. Without glue, a weld or bolts a real joint opens there and the result does not hold.",
+    "pullsMore": "{n} more joined faces are pulled apart.",
+    "apart": "These bodies do not touch, so no force goes from one to the other: {list}.",
+    "noYield": "No yield strength on the material card of {list}: the safety factor leaves them out.",
+    "sameMesh": "The two meshes are nearly the same, so their comparison says nothing. Choose a smaller element.",
+    "linear": "Linear calculation: bodies that touch are one piece unless a joint is given. Not included: bolt preload, sliding and opening of joints, fatigue. The stress within {clear} mm of a rigid support is not in the safety factor."
+  }
 }

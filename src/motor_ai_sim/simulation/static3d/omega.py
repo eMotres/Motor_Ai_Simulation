@@ -213,6 +213,21 @@ class SheetIron:
         x = self.steel_H(ab)
         return self.kf * (ab * x - self.steel(x)[2] + self.steel(ah)[2] - np.einsum("i...,i...->...", h, b))
 
+    def miss(self, H: np.ndarray, B: np.ndarray, w: np.ndarray) -> Tuple[float, np.ndarray, np.ndarray]:
+        """:meth:`mismatch` of the stack's ``(H, B)`` summed with the weights ``w``, and the two fields that belong to it on the curve: ``B`` at this ``H`` and
+        ``H`` at this ``B``.  Its slopes are ``w (B_curve - B)`` over ``H`` and ``w (H_curve - H)`` over ``B``."""
+        h, b = self.steel_pair(H, B)
+        ah, ab = np.sqrt(np.einsum("i...,i...->...", h, h)), np.sqrt(np.einsum("i...,i...->...", b, b))
+        x = self.steel_H(ab)
+        bh, _d, wh = self.steel(ah)
+        out = float(((ab * x - self.steel(x)[2] + wh - np.einsum("i...,i...->...", h, b)) * w).sum()) * self.kf
+        Bc, Hc = h * (bh / np.maximum(ah, 1e-9)), b * (x / np.maximum(ab, 1e-12))
+        if self.kf < 1.0:                                                       # the insulation takes over what the steel misses
+            c, db, dh = 1.0 - self.kf, Bc - b, Hc - h
+            Bc[:2], Bc[2] = B[:2] + self.kf * db[:2] - c * MU0 * dh[:2], B[2] + db[2]
+            Hc[:2], Hc[2] = H[:2] + dh[:2], H[2] + self.kf * dh[2] - c / MU0 * db[2]
+        return out, Bc, Hc
+
     def linearise(self, h: np.ndarray, secant: bool = False, tangent: bool = True) -> Tuple[np.ndarray, np.ndarray, Optional[np.ndarray]]:
         """``(H, B, D)`` of the stack where the steel holds ``h``: ``D = dB/dH``, or with ``secant`` the tensor with ``B = D H``; ``None`` without ``tangent``."""
         m = np.maximum(np.sqrt(np.einsum("i...,i...->...", h, h)), 1e-9)
@@ -330,6 +345,34 @@ def _smallest(f, f0: float, f1: float, tries: int = 5) -> Tuple[float, float]:
     return best if best[0] is not None else (x1, y1)
 
 
+def _lowest(look, f: float, g: np.ndarray, S: np.ndarray, small: float = 0.03, tries: int = 4) -> np.ndarray:
+    """Where a convex function of a few variables is smallest, from its value and slope at 0 and a guess ``S`` of its curvature: quasi-Newton steps, each evaluation
+    ``look(u) -> (value, slope)``; it ends when a step promises less than ``small`` of the value."""
+    n = f * 1e-12
+    v, V = np.linalg.eigh(0.5 * (S + S.T))
+    C = (V / np.maximum(v, max(1e-6 * v[-1], n))) @ V.T
+    u = np.zeros(g.size)
+    for _ in range(tries):
+        q = -C @ g
+        fall = -float(g @ q)
+        if fall < 2.0 * small * f:
+            break
+        a = 1.0
+        f1, g1 = look(u + q)
+        if f1 > f:                                                              # too far: the parabola through both values and the slope
+            a = min(max(0.5 * fall / (f1 - f + fall), 0.1), 0.5)
+            f1, g1 = look(u + a * q)
+            if f1 > f:
+                break
+        d, y = a * q, g1 - g
+        dy = float(d @ y)
+        u, f, g = u + d, f1, g1
+        if dy > 0.0:
+            T = np.eye(u.size) - np.outer(d, y) / dy
+            C = T @ C @ T.T + np.outer(d, d) / dy
+    return u
+
+
 # ── the model ────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 def section_model(space: PrismSpace, materials: Sequence[Any], material: np.ndarray, source: Optional[EdgeField], length: Optional[float] = None,
@@ -345,6 +388,23 @@ def section_model(space: PrismSpace, materials: Sequence[Any], material: np.ndar
     if strength is not None:
         model.weaken(strength[[k]])
     return model
+
+
+@dataclass
+class _Field:
+    """One step of the iteration: a potential with its ``H`` in the points of the iron, a flux density without sources there and the potential ``xb`` it has
+    elsewhere, ``rest`` = what the linear solver left of its sources (energy norm), ``Bc`` and ``Hc`` = the curve at ``H`` and at ``B``."""
+
+    x: np.ndarray
+    Ax: np.ndarray
+    xb: np.ndarray
+    Axb: np.ndarray
+    H: List[np.ndarray]
+    B: List[np.ndarray]
+    rest: float
+    miss: float = 0.0
+    Bc: Any = None
+    Hc: Any = None
 
 
 @dataclass
@@ -374,7 +434,8 @@ class OmegaModel:
         if self.material.shape != (space.n_slab, space.T):
             raise ValueError("one material per slab and triangle, please: %s" % ((space.n_slab, space.T),))
         self.source, self.copies = source, float(copies)
-        self.forcing = 0.03                                      # how far the first linear system of Newton's method is solved
+        self.forcing = 0.003                                     # how far the first linear systems of Newton's method are solved (0.03 costs twice the steps)
+        self.inner = 0.1                                         # and the others: this part of the last misfit
         self.first_guess = 0.01                                  # how far the section without ends is solved, when it only gives the start
         self.cold = (2, 2, 10.0)                                 # from unsaturated iron: steps with the secant, steps with a load line, the load line [mu0]
         self.line = 0.0                                          # the same load line for every other step
@@ -382,6 +443,7 @@ class OmegaModel:
         self.from_section = True                                 # start a machine with ends from its section without ends
         self.search = 0.6                                        # look for a shorter step when the misfit (energy) is not down to this part; 0 = always the whole step
         self.average_H = False                                   # (study) shorten the way of the potential with that of the flux density
+        self.memory = 0                                          # look for the best mixture of the new field with this many before it
         self.trace = False                                       # keep the linkages of every step, for studies
         self.watch: Optional[Callable[[int, float], None]] = None   # called after every step with its number and its misfit; it may raise to stop
         self._flat: Optional["OmegaModel"] = None
@@ -617,6 +679,7 @@ class OmegaModel:
         Ax, Hx = Alin @ x, [self._iron_H(g, s.full(x), I) for g in self._iron]
         err, size, old, xb, Axb = None, 0.0, None, x, Ax                                    # xb: the potential whose flux density goes with that of the iron
         seen: List[Any] = [None] * len(self._iron)
+        past: List[_Field] = []
         for it in range(max_newton):
             t = time.perf_counter()
             first, secant, line = cold and it == 0, cold and 1 <= it <= self.cold[0], self.cold[2] if cold and it < self.cold[1] else self.line
@@ -644,7 +707,7 @@ class OmegaModel:
             prec.update(K, dK, tangent=not (first or secant))
             clock["factorise"] += time.perf_counter() - t
             t = time.perf_counter()
-            d, inf = self._cg(K, res, prec, tol=self.forcing, floor=0.0 if err is None else prec.quality * max(0.1 * err, 0.3 * tol) * size)
+            d, inf = self._cg(K, res, prec, tol=self.forcing, floor=0.0 if err is None else prec.quality * max(self.inner * err, 0.3 * tol) * size)
             clock["linear"] += time.perf_counter() - t
             t = time.perf_counter()
             Ad, du, rest = Alin @ d, s.full(d), (inf["residual"] / prec.quality) ** 2
@@ -653,6 +716,22 @@ class OmegaModel:
                 H, B, D = lin[i]
                 Hn = Hx[i] - s.gradient(du, g["slabs"], g["tri"])
                 new.append((Hn, B + np.einsum("ij...,j...->i...", D, Hn - H)))
+            if self.memory:
+                one = _Field(x + d, Ax + Ad, x + d, Ax + Ad, [q[0] for q in new], [q[1] for q in new], math.sqrt(rest))
+                one, miss, a = self._mixture(one, past, wt)
+                past = [one] + past[:self.memory - 1]
+                x, Ax, xb, Axb, rest, new, old = one.x, one.Ax, one.xb, one.Axb, one.rest ** 2, list(zip(one.H, one.B)), None
+                state, flux, size, err = self._settled(x, Ax, new, on, wt, I, TT, f, line, miss, seen)
+                Hx = [q[0] for q in new]
+                clock["material"] += time.perf_counter() - t
+                history.append({"error": err, "cg": inf["iterations"], "step": a, "linear": math.sqrt(rest) / size, "energy": size * size * self.copies})
+                if self.trace:
+                    history[-1]["linkage"] = (self._linkage(xb, I, TT, f, flux) * self.copies).tolist()
+                if self.watch is not None:
+                    self.watch(it, err)
+                if err <= tol:
+                    return x, state, flux, xb
+                continue
             both = self.average_H
             far = 0.0 if both else 0.5 * float((x + d - xb) @ (Ax + Ad - Axb))
 
@@ -704,6 +783,73 @@ class OmegaModel:
             if err <= tol:
                 return x, state, flux, xb
         raise RuntimeError("Newton did not converge: the field misses the magnetisation curve by %.1e" % err)
+
+    def _settled(self, x, Ax, new, on, wt, I, TT, f, line, miss, seen):
+        """After a step: the steel on its curve, its flux density, the size of the field and how much of it the pair misses."""
+        size2 = float(x @ Ax) + (float(I @ TT @ I) - 2.0 * float(I @ (f @ x)) if len(I) else 0.0)
+        state, flux = [], []
+        for i, g in enumerate(self._iron):
+            H, B = new[i]
+            size2 += float((H * B * wt[i]).sum())
+            state.append(g["law"].settle(*g["law"].steel_pair(H, B), line))
+            flux.append(B if on[i] is None else B * on[i])
+        size = math.sqrt(max(size2, 1e-300))
+        return state, flux, size, math.sqrt(max(miss, 0.0)) / size
+
+    def _mixture(self, new: "_Field", past: List["_Field"], wt: List[np.ndarray]) -> Tuple["_Field", float, float]:
+        """The best of all mixtures of the new field with the ones before it, whose parts add up to one: every ``H`` of them has the right curl, every ``B`` no
+        divergence, so what a pair misses the curve by is a convex function of the parts, for ``H`` and for ``B`` on their own.  ``(field, miss, part of the
+        new flux density)``.  Newton's method for iron walks on in the direction it came from; the fields before tell it how far that direction goes."""
+        dot = lambda a, b: sum(float(np.einsum("i...,i...,...->", p, q, w)) for p, q, w in zip(a, b, wt))
+        minus = lambda a, b: [p - q for p, q in zip(a, b)]
+        m = len(past)
+
+        def curve(q: "_Field") -> float:
+            at = [g["law"].miss(H, B, w) for g, H, B, w in zip(self._iron, q.H, q.B, wt)]
+            q.Bc, q.Hc = [v[1] for v in at], [v[2] for v in at]
+            return sum(v[0] for v in at)
+
+        f0 = curve(new)
+        if not m or f0 + new.rest ** 2 <= self.search * past[0].miss:
+            new.miss = f0 + new.rest ** 2
+            return new, new.miss, 1.0
+        dH, dB = [minus(q.H, new.H) for q in past], [minus(q.B, new.B) for q in past]
+        y = [q.x - new.x for q in past] + [new.xb - q.xb for q in past]
+        Ay = [q.Ax - new.Ax for q in past] + [new.Axb - q.Axb for q in past]
+        G = np.array([[float(a @ b) for b in Ay] for a in y])                                    # the parts where B = mu H: half the square of the difference
+        G = 0.5 * (G + G.T)
+
+        def slope(q: "_Field", u: np.ndarray) -> np.ndarray:
+            b, h = minus(q.Bc, q.B), minus(q.Hc, q.H)
+            return np.r_[[dot(b, d) for d in dH], [dot(h, d) for d in dB]] + G @ u
+
+        def at(u: np.ndarray) -> "_Field":
+            mix = lambda name, c: getattr(new, name) + sum(e * (getattr(q, name) - getattr(new, name)) for e, q in zip(c, past))
+            mixed = lambda base, d, c: [b + sum(e * v[i] for e, v in zip(c, d)) for i, b in enumerate(base)]
+            e, c = u[:m], u[m:]
+            return _Field(mix("x", e), mix("Ax", e), mix("xb", c), mix("Axb", c), mixed(new.H, dH, e), mixed(new.B, dB, c),
+                          abs(1.0 - float(c.sum())) * new.rest + sum(abs(e) * q.rest for e, q in zip(c, past)))
+
+        best: List[Any] = [f0 + new.rest ** 2, new, np.zeros(2 * m)]
+
+        def look(u: np.ndarray) -> Tuple[float, np.ndarray]:
+            q = at(u)
+            f = curve(q) + 0.5 * float(u @ G @ u)
+            if f + q.rest ** 2 < best[0]:
+                best[:] = [f + q.rest ** 2, q, u]
+            return f, slope(q, u)
+
+        S = G.copy()
+        for i, q in enumerate(past):
+            b, h = minus(q.Bc, new.Bc), minus(q.Hc, new.Hc)
+            for j in range(m):
+                S[i, j] += dot(b, dH[j])
+                S[m + i, m + j] += dot(h, dB[j])
+                S[i, m + j] -= dot(dH[i], dB[j])
+                S[m + j, i] = S[i, m + j]
+        _lowest(look, f0, slope(new, np.zeros(2 * m)), S)
+        best[1].miss = best[0]
+        return best[1], best[0], 1.0 - float(best[2][m:].sum())
 
     def _linkage(self, x: np.ndarray, I: np.ndarray, TT: np.ndarray, f: np.ndarray, flux: Optional[List[np.ndarray]]) -> np.ndarray:
         """``integral(T0_j . B)`` of the meshed part; ``flux`` = B in the points of the saturating iron."""

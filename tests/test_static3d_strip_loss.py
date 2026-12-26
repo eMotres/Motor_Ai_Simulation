@@ -97,3 +97,5 @@ def test_end_turns_of_a_machine(work):
     lo, hi = q.loss(200.0), q.loss(400.0)
     assert 0.0 < lo["loss"] <= lo["without_reaction"] * 1.001 and 3.0 < hi["loss"] / lo["loss"] < 4.001
     assert q.length.sum() == pytest.approx(1e-3 * (0.5 * m.coil.turn_length() - 2.0 * m.coil.stack_half), rel=0.01)
+    r = work.period(60.0 / math.sqrt(2.0), 0.0, rpm=400.0 * 60.0 / m.section.pole_pairs, strip_resistivity=RHO)["strips"]
+    assert r["loss"] == pytest.approx(hi["loss"], rel=0.02) and r["plain"] > 0.0

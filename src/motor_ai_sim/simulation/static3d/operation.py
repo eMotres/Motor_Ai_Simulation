@@ -30,6 +30,7 @@ from .magnets import MagnetLoss, MagnetState
 from .omega import OmegaModel, OmegaSolution
 from .rotation import torque, turning_field
 from .sheet_loss import SheetLoss
+from .strip_loss import StripLoss
 from .wound_machine import WoundMachine
 
 __all__ = ["Operation", "whole_period", "derivative"]
@@ -265,12 +266,14 @@ class Operation:
 
     # ── a period ──
     def period(self, current_rms: float, gamma_deg: float = 0.0, *, rpm: float = 0.0, parallel: int = 1, ends: bool = True, resistance: float = 0.0,
-               watch: Optional[Callable[..., None]] = None, magnet_sigma: float = 0.0, slice_mm: float = 0.0, sheets: bool = False) -> Dict[str, Any]:
+               watch: Optional[Callable[..., None]] = None, magnet_sigma: float = 0.0, slice_mm: float = 0.0, sheets: bool = False,
+               strip_resistivity: float = 0.0) -> Dict[str, Any]:
         """The machine over a period.  ``current_rms`` of one COIL [A]; ``parallel`` paths of the winding, ``resistance`` of a phase between terminal and star
         [Ohm].  Torque [N m], linkages of a phase at its terminals [Wb], voltages [V]; ``flat_*`` are the same without ends.
 
         ``sheets``: the loss in the sheets (:class:`sheet_loss.SheetLoss`).  ``magnet_sigma`` [S/m]: the loss in the magnets, whole or in slices of
-        ``slice_mm`` along the shaft (:class:`magnets.MagnetLoss`); one position more is solved for it."""
+        ``slice_mm`` along the shaft (:class:`magnets.MagnetLoss`); one position more is solved for it.  ``strip_resistivity`` [Ohm m]: what the end turns lose
+        beyond their plain resistance (:class:`strip_loss.StripLoss`), beside it ``plain``, the loss of an even current in them."""
         n, p = self.steps // 6, self.machine.section.pole_pairs
         amp = math.sqrt(2.0) * float(current_rms)
         cur = [self.currents(j, amp, gamma_deg) for j in range(self.steps)]
@@ -283,12 +286,17 @@ class Operation:
             wanted[k]["sheets"] = (SheetLoss.sample, m.index)
         if eddy is not None:
             wanted["whole"]["magnets"] = (MagnetLoss.sample, eddy.tri, eddy.z)
+        strips = StripLoss(self.machine, strip_resistivity) if strip_resistivity > 0.0 and rpm and ends else None
+        if strips is not None:
+            wanted["whole"]["strips"] = (StripLoss.sample, *strips.points)
         got = self._ask([("_through", js, amp, gamma_deg, ends, wanted) for js in self._shares(n + (eddy is not None))], watch)
         points = [e for part in got for e in part]
         for e in points:
             f = e.pop("fields")
             if eddy is not None:
                 eddy.fields.append(f["whole"]["magnets"])
+            if strips is not None and len(strips.samples) < n:
+                strips.samples.append(f["whole"]["strips"])
             for k, m in steel.items():
                 if len(m.samples) < n:
                     m.samples.append(f[k]["sheets"])
@@ -303,6 +311,10 @@ class Operation:
             out["magnets"] = eddy.loss(60.0 / (rpm * p * self.steps))
         for k, m in steel.items():
             out["sheets" if k == "whole" else "flat_sheets"] = m.loss(rpm / 60.0 * p)
+        if strips is not None:
+            coil = self.machine.coil
+            out["strips"] = dict(strips.loss(rpm / 60.0 * p), plain=strip_resistivity * float(current_rms) ** 2 * 2.0 * float(strips.length.sum()) * coil.turns * strips.coils
+                                 / (coil.strip_w * coil.strip_h * 1e-6))
         self.steel = steel
         return out
 

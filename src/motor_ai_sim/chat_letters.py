@@ -1,6 +1,6 @@
 """The one letter the chat asks for: somebody was added to a project of the chat (owner 2026-12-23).  Contract: docs/CHAT_LETTERS.md.
 
-The text is fixed here and in English; the chat fills in three names and nothing else, and the only link is the address of the chat.
+The text is fixed here, in English and then in Chinese; the chat fills in three names and nothing else, and the only link is the address of the chat.
 Every ``letter_id`` is one letter: the store beside ``users.json`` remembers it for ``KEEP_S`` with hashes only (the request, the address),
 and the daily limits are counted from the same rows, so a restart forgets neither.  A letter to an address that gets no mail from us (an
 agent account, ``mail_do_not_write.txt``) is counted and answered like any other: the answer says nothing about the address.
@@ -20,15 +20,28 @@ from typing import Any, Dict, Optional
 log = logging.getLogger(__name__)
 
 CHAT_URL = "https://chat.aerostator.com"
-SUBJECT = 'Invitation to the project "{project}" in AeroStator Chat'
+SUBJECT = 'Invitation to the project "{project}" in AeroStator Chat / 邀请您加入 AeroStator Chat 项目“{project}”'
+#: One letter for everybody (coordinator and owner, 2026-12-26): the chat lets in by an AeroStator account or by Google with the same address, and
+#: who has neither registers through the chat's own sign-in page.  English, then the same in Chinese; the buttons are named as on the pages.
 TEXT = """Hello,
 
 {invited_by} invites you to the project "{project}" in AeroStator Chat.
 
 Open the chat: """ + CHAT_URL + """
-Sign in with Google using this e-mail address: {email}
+Sign in with your AeroStator account or with Google, using this e-mail address: {email}
+No AeroStator account yet? Press "Sign in with AeroStator", then "Create account", and register with the same address.
 
 If you did not expect this letter, you can ignore it.
+
+您好，
+
+{invited_by} 邀请您加入 AeroStator Chat 中的项目“{project}”。
+
+打开聊天： """ + CHAT_URL + """
+请使用此邮箱地址，通过您的 AeroStator 账户或 Google 登录：{email}
+还没有 AeroStator 账户？请点击“使用 AeroStator 登录”，然后点击“创建账户”，并使用同一邮箱地址注册。
+
+如果您没有预料到这封邮件，可以忽略它。
 
 AeroStator Chat
 """

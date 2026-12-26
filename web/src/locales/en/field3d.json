@@ -69,6 +69,9 @@
     "layers_stack": "Layers in half of the stack",
     "layers_end": "Layers over the end turns",
     "layers_air": "Layers in the air beyond",
+    "slabs": "Slabs: stack / end turns",
+    "h_stack_mm": "Thickest slab in the stack",
+    "h_winding_mm": "Thickest slab over the end turns",
     "air": "Air beside / above the ends",
     "air_radial": "Air beside the stator",
     "air_axial": "Air above the ends",
@@ -85,6 +88,7 @@
     "h_solid_mm": "Size of an element in the solid parts",
     "h_end_mm": "Size of an element around the end turns",
     "layers": "Layers of elements along the shaft: half of the stack, the end turns, the air beyond them",
+    "slabs": "Thickest slab of elements along the shaft: in the middle of the stack, over the end turns. At the end face the slabs are as fine as the end-turn mesh.",
     "air": "How far the air reaches beyond the stator, in outer radii",
     "tol": "Change of the field from one step of the iron saturation to the next at which the solve ends"
   },
@@ -180,7 +184,7 @@
   "change": {
     "none": "none",
     "more": "and {n} more",
-    "current_A": "current",
+    "current_A_rms": "current",
     "gamma_deg": "angle γ",
     "rpm": "speed",
     "coil_temp_c": "copper temperature",
@@ -362,6 +366,7 @@
     "time": "Time",
     "memory": "Memory",
     "converged": "Converged",
+    "bound": "yes, energy error at most {value} %",
     "coil": "Shape of the winding",
     "noCoil": "not in this run"
   },

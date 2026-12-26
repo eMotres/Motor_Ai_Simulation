@@ -35,7 +35,7 @@ const Run3DTables: React.FC<{ run: RunDoc | null }> = ({ run }) => {
   const facts: Array<[string, string]> = [
     [t('fact.mesh'), run.mesh.cells ? t(`fact.${run.mesh.kind}`, { n: thousands(run.mesh.cells) }) : t('notMeasured')], [t('fact.unknowns'), run.mesh.unknowns ? thousands(run.mesh.unknowns) : t('notMeasured')],
     [t('fact.time'), wall ? t(`time.${wall.unit}`, { value: wall.value }) : t('notMeasured')], [t('fact.memory'), run.solver.peak_gb ? `${run.solver.peak_gb} GB` : t('notMeasured')],
-    [t('fact.converged'), run.solver.converged === true ? t('yes') : run.solver.converged === false ? t('no') : t('notMeasured')], [t('fact.coil'), run.has_coil ? t('yes') : t('fact.noCoil')]];
+    [t('fact.converged'), run.solver.converged === true ? (typeof run.solver.error_bound === 'number' ? t('fact.bound', { value: fmt(100 * run.solver.error_bound, 2) }) : t('yes')) : run.solver.converged === false ? t('no') : t('notMeasured')], [t('fact.coil'), run.has_coil ? t('yes') : t('fact.noCoil')]];
   return <>
     <Card title={t('compare.title')} tip={t('compare.tip')} testId="run3d-compare">
       {T.two_d.missing && <Alert severity="info" sx={{ py: 0, mb: 0.5, fontSize: 13 }}>{t(`missing2d.${T.two_d.missing}`)}</Alert>}

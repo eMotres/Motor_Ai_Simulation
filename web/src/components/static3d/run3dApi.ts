@@ -22,7 +22,7 @@ export function from2d(): Record<string, unknown> {
   const p = buildEmRunPayload(emRunInputsFromSettings()), d = activeDuty();
   return {
     die: d?.die ?? '', config: d?.config ?? '', duty: d?.duty ?? '', geo: p.geo ?? null, mat: p.mat ?? null,
-    point: { current_A: p.I_phase_rms, gamma_deg: p.gamma_deg, rpm: p.rpm ?? null, coil_temp_c: p.coil_temp_c, magnet_temp_c: p.magnet_temp_c ?? null, daxis_deg: p.daxis_deg ?? null,
+    point: { current_A_rms: p.I_phase_rms, gamma_deg: p.gamma_deg, rpm: p.rpm ?? null, coil_temp_c: p.coil_temp_c, magnet_temp_c: p.magnet_temp_c ?? null, daxis_deg: p.daxis_deg ?? null,
       connection: p.connection ?? '', star_delta: p.star_delta, mode: p.mode, drive: p.drive },
   };
 }

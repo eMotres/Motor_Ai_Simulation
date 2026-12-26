@@ -140,7 +140,7 @@ const Run3DPage: React.FC = () => {
     <Tooltip title={t('from2d.tip')} arrow><Typography sx={{ fontSize: 13, fontWeight: 700, color: 'text.secondary', mr: 1.5 }}>{t('from2d.title')}</Typography></Tooltip>
     {I && <>
       {fact(t('from2d.motor'), title || t('from2d.unnamed'), link('geometry'))}{fact(t('from2d.point'), I.duty || '–')}
-      {fact(t('from2d.current'), given(I.current_A, ' A'))}{fact(t('from2d.gamma'), given(I.gamma_deg, '°'))}{fact(t('from2d.speed'), I.rpm === undefined ? t('notSet') : `${Math.round(I.rpm)} rpm`, link('simulation'))}
+      {fact(t('from2d.current'), given(I.current_A_rms, ' A'))}{fact(t('from2d.gamma'), given(I.gamma_deg, '°'))}{fact(t('from2d.speed'), I.rpm === undefined ? t('notSet') : `${Math.round(I.rpm)} rpm`, link('simulation'))}
       {fact(t('from2d.mode'), t(`motorMode.${I.mode === 'generator' ? 'generator' : 'motor'}`))}
       {fact(t('from2d.temps'), `${I.coil_temp_c ?? '–'} / ${I.magnet_temp_c ?? t('from2d.cardTemp')}${I.magnet_temp_c === undefined ? '' : ' °C'}`)}
       {fact(t('from2d.iron'), M.stator_core === M.rotor_core ? M.stator_core ?? t('notSet') : `${M.stator_core ?? t('notSet')} / ${M.rotor_core ?? t('notSet')}`)}{fact(t('from2d.magnet'), M.magnet ?? t('notSet'))}{fact(t('from2d.shaft'), M.shaft ?? t('notSet'), link('materials'))}

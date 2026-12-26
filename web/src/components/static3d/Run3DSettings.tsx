@@ -4,7 +4,7 @@ import { Alert, Box, Button, LinearProgress, MenuItem, Select, TextField, Toggle
 import { useTranslation } from 'react-i18next';
 import HelpTip from '../common/HelpTip';
 import { Card, Row } from './run3dUi';
-import { idle, problemText, smallInput, span, thousands, typed, type Plan, type Progress, type Settings } from './run3dModel';
+import { idle, problemText, shown, smallInput, span, thousands, typed, type Plan, type Progress, type Settings } from './run3dModel';
 
 const NumberBox: React.FC<{ value: string | number; error?: string; disabled?: boolean; label: string; width?: number; onCommit: (v: number | string) => void }> = ({ value, error, disabled, label, width = 78, onCommit }) => {
   const [text, setText] = useState(String(value));
@@ -44,10 +44,10 @@ const Run3DSettings: React.FC<SettingsProps> = ({ plan, preset, busy, foreign, s
     </Row>);
   const box = (k: string, unit = ''): React.ReactNode => (
     <Row label={t(`set.${k}`)} tip={why(k) ?? t(`tip.${k}`)} muted={!!why(k)}><NumberBox label={t(`set.${k}`)} value={s[k] as number} disabled={!!why(k)} error={say(k)} onCommit={(v) => set(k, v)} /><Typography sx={{ fontSize: 13, width: 24 }}>{unit}</Typography></Row>);
-  const several = (label: string, keys: string[], unit = ''): React.ReactNode => (
+  const several = (label: string, all: string[], unit = ''): React.ReactNode => { const keys = all.filter((k) => shown(k, caps)); return keys.length > 0 && (
     <Row label={t(`set.${label}`)} tip={`${t(`tip.${label}`)}${keys.some(why) ? ` ${t('idle.some', { fields: keys.filter(why).map((k) => t(`set.${k}`)).join(', ') })}` : ''}`}>
       {keys.map((k) => <NumberBox key={k} width={keys.length > 2 ? 46 : 56} label={t(`set.${k}`)} value={s[k] as number} disabled={!!why(k)} error={say(k)} onCommit={(v) => set(k, v)} />)}<Typography sx={{ fontSize: 13, width: 24 }}>{unit}</Typography>
-    </Row>);
+    </Row>); };
   const e = plan.estimate, time = e?.seconds != null ? span(e.seconds) : null, mine = !!busy && !foreign;
   const left = busy?.left_s != null ? span(busy.left_s) : null;
   return <Card title={t('settings.title')} tip={t('settings.tip')} testId="run3d-settings" right={
@@ -58,8 +58,9 @@ const Run3DSettings: React.FC<SettingsProps> = ({ plan, preset, busy, foreign, s
     {box('n_angles')}
     {choice('coil_model', ['strip', 'simplified'], caps.coil_models)}
     {choice('symmetry', ['sector_half', 'sector'], caps.symmetries)}
-    {choice('element_order', [1, 2], caps.element_orders)}
+    {shown('element_order', caps) && choice('element_order', [1, 2], caps.element_orders)}
     {box('h_gap_mm', 'mm')}{box('h_solid_mm', 'mm')}{box('h_end_mm', 'mm')}
+    {several('slabs', ['h_stack_mm', 'h_winding_mm'], 'mm')}
     {several('layers', ['layers_stack', 'layers_end', 'layers_air'])}
     {several('air', ['air_radial', 'air_axial'], '× R')}
     <Row label={t('set.tol')} tip={t('tip.tol')}><NumberBox label={t('set.tol')} value={typeof s.tol === 'number' ? Number((s.tol * 100).toPrecision(6)) : String(s.tol)} error={say('tol')} onCommit={(v) => set('tol', typeof v === 'number' ? v / 100 : v)} /><Typography sx={{ fontSize: 13, width: 24 }}>%</Typography></Row>

@@ -4,8 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import {
-  fieldsNeeded, fmt, fmtDiff, freeId, idle, modeOf, modesOf, newSection, NEW_KINDS, partGroups, periodRows, pickRun, problemText, QUANTITIES, quantityOf, readSections, span, startSections, typed, withMode,
-} from '../run3dModel.ts';
+  fieldsNeeded, fmt, fmtDiff, freeId, idle, modeOf, modesOf, newSection, NEW_KINDS, partGroups, periodRows, pickRun, problemText, QUANTITIES, quantityOf, readSections, span, startSections, typed, withMode, shown } from '../run3dModel.ts';
 
 const REACH = { r: 20, z0: -6, z1: 6 };
 const read = (p) => fs.readFileSync(new URL(p, import.meta.url), 'utf8');
@@ -40,6 +39,11 @@ test('a field the solver does not read is off, and says which of the two reasons
   const caps = { unused: { static: ['element_order'] } };
   assert.deepEqual([idle('n_angles', 'static', caps), idle('n_angles', 'angles', caps), idle('element_order', 'static', caps), idle('coil_model', 'no_load', caps), idle('h_gap_mm', 'static', caps)], ['question', null, 'solver', 'question', null]);
 });
+test('a setting only another solver has is not on the page, one this solver reads for some question is', () => {
+  const caps = { solve_types: ['no_load', 'static'], unused: { no_load: ['h_stack_mm', 'h_end_mm'], static: ['h_stack_mm', 'element_order', 'h_end_mm'] } };
+  assert.deepEqual([shown('h_stack_mm', caps), shown('element_order', caps), shown('h_end_mm', caps), shown('layers_end', caps)], [false, true, true, true]);
+  assert.equal(shown('layers_end', { solve_types: ['static'], unused: {} }), true);
+});
 test('the run on the screen: the wanted one, else the newest that still stands, else the newest', () => {
   const r = (run_id, changes = [], older = false) => ({ run_id, changes, older });
   assert.equal(pickRun([], 'a'), null);
@@ -66,7 +70,7 @@ test('a problem is said in the language of the page, the tolerance in percent; a
   const t = inst.t.bind(inst);
   assert.equal(problemText(t, { field: 'h_gap_mm', code: 'outside', text: 'x', args: { value: 9, low: 0.01, high: 5 } }), 'Mesh, air gap: 9 is outside what the solver takes (0.01 to 5)');
   assert.equal(problemText(t, { field: 'tol', code: 'outside', text: 'x', args: { value: 0.5, low: 1e-6, high: 0.05 } }), 'Tolerance: 50 is outside what the solver takes (0.0001 to 5)');
-  assert.equal(problemText(t, { field: 'current_A', code: 'point_missing', text: 'x', args: {} }), 'current: the 2-D point has no value');
+  assert.equal(problemText(t, { field: 'current_A_rms', code: 'point_missing', text: 'x', args: {} }), 'current: the 2-D point has no value');
   assert.equal(problemText(t, { field: 'materials', code: 'no_material', text: 'x', args: { part: 'magnet' } }), 'No material is chosen for the magnets');
   assert.equal(problemText(t, { field: 'q', code: 'new_code', text: 'plain words', args: {} }), 'plain words');
   assert.equal(problemText(t, { field: 'q', text: 'plain words' }), 'plain words');

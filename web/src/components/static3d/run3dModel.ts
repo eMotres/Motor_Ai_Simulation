@@ -13,14 +13,14 @@ export interface Tables { main: TableRow[]; losses: TableRow[]; total: TableRow;
 export interface RunState { theta_deg: number; electrical_deg: number | null; current_A: Record<string, number>; fields: string[] }
 export interface RunDoc {
   run_id: string; preset: string; solve_type: string; older?: boolean; created_utc?: string; finished_utc?: string; regions: Region[]; states: RunState[]; has_coil: boolean; warnings: string[];
-  mesh: { kind: string; cells: number | null; unknowns: number | null }; solver: { wall_s?: number | null; peak_gb?: number | null; converged?: boolean | null; formulation?: string };
+  mesh: { kind: string; cells: number | null; unknowns: number | null }; solver: { wall_s?: number | null; peak_gb?: number | null; converged?: boolean | null; formulation?: string; error_bound?: number | null; error_meaning?: string };
   series: Record<string, number[]>; tables: Tables; inputs?: Record<string, unknown>; symmetry: { sector_deg: number; half_length: boolean };
 }
 export type Settings = Record<string, string | number | boolean>;
 export interface Estimate { cells: number; unknowns: number; states: number; seconds: number | null; memory_gb: number | null; basis: { from: string; cells: number; seconds: number; gb: number | null; threads: number | null } | null; memory_basis: string | null }
 export interface Capabilities { name: string; solve_types: string[]; coil_models: string[]; element_orders: number[]; symmetries: string[]; unused: Record<string, string[]> }
 export interface Inputs {
-  die?: string; config?: string; duty?: string; current_A?: number; gamma_deg?: number; rpm?: number; coil_temp_c?: number; magnet_temp_c?: number; daxis_deg?: number;
+  die?: string; config?: string; duty?: string; current_A_rms?: number; gamma_deg?: number; rpm?: number; coil_temp_c?: number; magnet_temp_c?: number; daxis_deg?: number;
   connection?: string; star_delta?: string; mode?: string; drive?: string; materials: Record<string, string>; stack_mm?: number;
 }
 export interface Plan {
@@ -137,6 +137,11 @@ export function idle(field: string, solveType: string, caps: Capabilities): 'que
   if (field === 'n_angles' && (solveType === 'no_load' || solveType === 'static')) return 'question';
   if (field === 'coil_model' && solveType === 'no_load') return 'question';
   return (caps.unused[solveType] ?? []).includes(field) ? 'solver' : null;
+}
+/** Settings that only one kind of solver has (it counts layers, or it grades the slabs itself): a solver that never reads them does not show them at all. */
+const OWN_OF_A_SOLVER = ['element_order', 'layers_stack', 'layers_end', 'layers_air', 'h_stack_mm', 'h_winding_mm'];
+export function shown(field: string, caps: Capabilities): boolean {
+  return !OWN_OF_A_SOLVER.includes(field) || !caps.solve_types.length || !caps.solve_types.every((s) => (caps.unused[s] ?? []).includes(field));
 }
 /** The run to show: the one asked for, else the newest that still stands, else the newest. */
 export function pickRun(runs: readonly RunRow[], wanted: string | null): string | null {

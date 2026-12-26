@@ -1,0 +1,22 @@
+# Once a night: are there new notices about the software that runs here?  (motor_ai_sim.library_notes)
+#
+# The host writes down the names and versions of what runs; the application asks two public lists (osv.dev, CISA) and mails the OWNER only when
+# something new and serious is there, or when nobody could ask for three days.  Names and versions of public packages are all that leaves the
+# server.  Nothing is upgraded or restarted by it.  It belongs on the server whose application can send mail.
+#
+# Setup (on the server; the first line only looks):
+#   bash /opt/motres/app/deploy/library_notes.sh | bash /opt/motres/app/deploy/bluegreen.sh exec api python -m motor_ai_sim.library_notes
+#   sudo cp /opt/motres/app/deploy/systemd/motres-library-notes.{service,timer} /etc/systemd/system/ && sudo systemctl daemon-reload
+#   sudo systemctl enable --now motres-library-notes.timer && sudo systemctl start motres-library-notes.service      # takes stock, one mail
+
+[Unit]
+Description=AeroStator: new notices about the software that runs here
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+Nice=15
+WorkingDirectory=/opt/motres/app/deploy
+ExecStart=/bin/bash -o pipefail -c 'bash library_notes.sh | bash bluegreen.sh exec api python -m motor_ai_sim.library_notes --mail'
+TimeoutStartSec=900

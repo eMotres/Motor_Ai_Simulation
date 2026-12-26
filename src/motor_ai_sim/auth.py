@@ -887,6 +887,27 @@ _REJECT_QUIET_ANON_S = 900.0
 _SIDLESS_QUIET_S = 3600.0
 
 
+#: Refusals that name no account for certain: one address gets this many rows for them in ``_REJECT_QUIET_ANON_S``, so a
+#: broken client that changes its token or its path every time does not fill the list either.
+_UNPROVEN = frozenset({"malformed", "bad_signature", "service_token_invalid"})
+_UNPROVEN_ROWS = 30
+_unproven_rows: dict[str, list] = {}                        # address -> [start of its quarter of an hour, rows written]
+
+
+def _unproven_room(ip: str, *, take: bool = False) -> bool:
+    """May one more row of this kind be written for the address?  ``take`` counts it."""
+    now = time.time()
+    with _lock:
+        for k in [k for k, (t, _n) in _unproven_rows.items() if now - t >= _REJECT_QUIET_ANON_S]:
+            del _unproven_rows[k]
+        row = _unproven_rows.get(ip)
+        if row is not None and row[1] >= _UNPROVEN_ROWS:
+            return False
+        if take:
+            _unproven_rows.setdefault(ip, [now, 0])[1] += 1
+        return True
+
+
 def _should_report(key: tuple, quiet_s: float = _REJECT_QUIET_S) -> bool:
     now = time.time()
     with _lock:
@@ -972,8 +993,9 @@ def resolve_user_detail(authorization: Optional[str], *, renew: bool = False,
         logger.error("auth: token verification crashed (%s: %s) — reporting "
                      "store_unavailable, NOT signing the session out",
                      type(e).__name__, e)
-        _sessions.record_event("store_unavailable", reason=type(e).__name__,
-                               ip=ip, user_agent=user_agent, path=path)
+        if _should_report(("store_unavailable", type(e).__name__, ip)):
+            _sessions.record_event("store_unavailable", reason=type(e).__name__,
+                                   ip=ip, user_agent=user_agent, path=path)
         return _out(None, "store_unavailable")
 
     if res.reason == "store_unavailable":
@@ -1116,6 +1138,8 @@ def _report_reject(reason: str, email: str, sid: str, ip: str,
             return
     except Exception:
         pass
+    if reason in _UNPROVEN and not _unproven_room(ip):
+        return
     if reason in ("malformed", "service_token_invalid") and not (sid or email):
         # keyed by origin (ip + path), not by the empty identity, so two
         # different sources are both visible; each is recorded once per 15 min
@@ -1123,6 +1147,8 @@ def _report_reject(reason: str, email: str, sid: str, ip: str,
             return
     elif not _should_report((reason, sid or email)):
         return
+    if reason in _UNPROVEN:
+        _unproven_room(ip, take=True)
     logger.warning("auth: token REJECTED (%s) email=%r sid=%r ip=%s ua=%r path=%s",
                    reason, email or "?", sid or "-", ip or "?",
                    (user_agent or "")[:80], path or "-")

@@ -16,6 +16,8 @@ import zlib
 from pathlib import Path
 from xml.etree import ElementTree
 
+from motor_ai_sim.archive_limits import part
+
 _MARKUP = (b"<", b"\xef\xbb\xbf<")
 _PNG_SIG = b"\x89PNG\r\n\x1a\n"
 _JPEG_SIG = b"\xff\xd8\xff"
@@ -90,8 +92,8 @@ def valid_docx(path: Path) -> bool:
             for member in ("[Content_Types].xml", "_rels/.rels", "word/document.xml"):
                 if member not in names or names[member].file_size > _XML_MAX:
                     return False
-            types = z.read("[Content_Types].xml")
-            doc = z.read("word/document.xml")
+            types = part(z, "[Content_Types].xml", _XML_MAX)
+            doc = part(z, "word/document.xml", _XML_MAX)
     except (zipfile.BadZipFile, OSError, RuntimeError, ValueError, NotImplementedError, EOFError, zlib.error):   # a corrupt DEFLATE stream is invalid content
         return False
     if _WORD_MAIN not in types:

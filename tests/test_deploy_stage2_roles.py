@@ -107,6 +107,15 @@ def test_nginx_has_no_direct_api_proxy_left():
     assert "error_page 502 = @worker_down;" in CONF and "location @worker_down" in CONF
 
 
+def test_one_request_one_connection_to_the_api():
+    """nginx 1.29.7 and newer keep idle connections by default, uvicorn closes them after 5 s: a POST in between was answered 502."""
+    block = CONF.split("upstream motres_api {", 1)[1].split("\n}", 1)[0]
+    assert re.search(r"^\s*keepalive 0;", block, re.M)
+    image = (ROOT / "deploy" / "Dockerfile.web").read_text(encoding="utf-8")
+    major, minor = re.search(r"^FROM nginx:(\d+)\.(\d+)-alpine", image, re.M).groups()
+    assert (int(major), int(minor)) >= (1, 30), "an older nginx refuses `keepalive 0`"
+
+
 def test_mcp_has_its_own_exact_location_with_short_timeouts():
     """The regex gives a worker path the FEM solves' hour-long timeouts and 20 MB bodies; `/mcp` is a short JSON-RPC exchange."""
     assert roles.is_worker_path("/mcp") and re.search(roles.nginx_regex(), "/mcp")

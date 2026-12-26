@@ -24,7 +24,7 @@ import numpy as np
 
 from . import coil_source as cs
 from .motor_geometry import MM, MotorSection, load_motor_section
-from .motor_mesh import Section2D, build_section_mesh_2d
+from .motor_mesh import Section2D, build_repeated_mesh_2d, build_section_mesh_2d, one_piece
 from .omega import MU0, Linear, OmegaModel, OmegaSolution, SheetIron, section_model
 from .prism import PrismSpace
 from .rotation import SlipRing, ring_cells, tear, torque, turning_field
@@ -167,9 +167,10 @@ class WoundMachine:
         t = time.perf_counter()
         s = sizes or Sizes.of(section, body, scale, **size_over)
         if sect is None:
-            sect = build_section_mesh_2d(section, box_factor=s.box, h_gap=s.gap, h_solid=s.solid, h_far=s.box * section.r_stator_out_mm / 6.0,
-                                         lines=coil_outline(section, body, 0.3 * min(s.solid, body.strip_w)) if outline else (),
-                                         ring=ring_cells(section, steps, 1.25 * s.gap)[0] if steps else 0)
+            size = {"box_factor": s.box, "h_gap": s.gap, "h_solid": s.solid, "h_far": s.box * section.r_stator_out_mm / 6.0}
+            q = one_piece(section, "stator") if steps else section
+            size["lines"] = coil_outline(q, body, 0.3 * min(s.solid, body.strip_w)) if outline else ()
+            sect = build_repeated_mesh_2d(section, ring_cells(section, steps, 1.25 * s.gap)[0], **size) if steps else build_section_mesh_2d(section, **size)
         ring = None
         if steps:
             sect, ring = tear(sect, section)

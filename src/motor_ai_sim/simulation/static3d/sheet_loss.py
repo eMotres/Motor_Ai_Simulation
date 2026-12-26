@@ -166,8 +166,8 @@ class SheetLoss:
         c = self.model.copies
         out: Dict[str, Any] = {"parts": {}, "frequency": float(frequency), "steps": 6 * n}
         for i, q in enumerate(self.parts):
-            frames, periods = q["sixths"] * n, q["sixths"] / 6.0
-            dt = 1.0 / (frequency * 6 * n)
+            frames, periods = len(q["images"]) * n, q["sixths"] / 6.0
+            dt = periods / (frequency * frames)
             steel, kf = q["steel"], q["law"].kf
             rows, dens, b = [], np.zeros((len(q["slabs"]), q["tri"].size)), []
             plane = _Plane(s, q["tri"], kf / self.resistivity)

@@ -5,7 +5,9 @@
 **Loss of remanence.**  :class:`MagnetState` holds, for every prism of every magnet, the part of its remanence it still has.  The rule is that of the 2-D
 solver, the same code (:class:`motor_ai_sim.simulation.demag.MagnetDemag`): the working point is where the load line of the piece crosses the intrinsic curve,
 what is lost is read from the recoil line through that point, and it never comes back.  One thing is added: a rotor that turns on brings every magnet to
-every place, so pieces at the same place of the poles share the worst of what any of them has seen (``alike``).
+every place, so pieces at the same place of the poles share the worst of what any of them has seen (``alike``).  That needs poles with the same triangles
+(:func:`motor_mesh.build_repeated_mesh_2d`).  Between poles meshed one by one the pieces would pass their losses on to their neighbours, a triangle further with
+every field, and the whole magnet would fade.
 
 **Currents.**  :class:`BlockCurrents` solves ``curl(J / sigma) = -dB/dt`` with ``J = curl T`` in blocks of finite length, whole or sliced along the shaft:
 no current leaves a block.  ``dB/dt`` comes from two neighbouring positions of the rotor, in the rotor's own frame, where the magnets do not move.  Left
@@ -61,21 +63,22 @@ class MagnetState:
         self.same = self._same_places(sect, sec) if alike else None
 
     def _same_places(self, sect, sec) -> np.ndarray:
-        """``(triangles, poles)``: the magnet triangles at the place of each one in every pole of the sector."""
-        from scipy.spatial import cKDTree
+        """``(triangles, poles)``: the magnet triangle at the place of each one in every pole of the sector; every one is the image of exactly one other."""
         c = sect.p[:, sect.t[:, self.tri]].mean(1)
         r, a = np.hypot(c[0], c[1]), np.arctan2(c[1], c[0])
         whole, pitch = 2.0 * math.pi / sec.n_sectors, 2.0 * math.pi / sec.num_poles
-        tree, find = cKDTree(c.T), self.space.finder()
-        at = np.full(self.space.T, -1)
+        find = self.space.finder()
+        at = np.full(self.space.T + 1, -1)                                                    # the last one for a point outside
         at[self.tri] = np.arange(self.tri.size)
         out = []
         for k in range(int(round(whole / pitch))):
             b = np.mod(a + k * pitch, whole)
             q = np.stack([r * np.cos(b), r * np.sin(b)])
-            t = find(q[0] * 1e-3, q[1] * 1e-3)[0]
-            hit = np.where(t >= 0, at[np.maximum(t, 0)], -1)
-            out.append(np.where(hit >= 0, hit, tree.query(q.T)[1]))
+            hit = at[find(q[0] * 1e-3, q[1] * 1e-3)[0]]
+            if hit.min() < 0 or np.unique(hit).size != hit.size or np.hypot(*(q - c[:, hit])).max() > 1e-6 * sec.r_rotor_out_mm:
+                raise ValueError("the poles of this mesh are not copies of one another, their magnets cannot share what they have lost: use the mesh of a "
+                                 "machine built with steps, or alike=False")
+            out.append(hit)
         return np.stack(out, 1)
 
     def left(self, part: Optional[np.ndarray] = None, power: int = 1) -> float:
@@ -89,9 +92,13 @@ class MagnetState:
         u, w = sol.model.space.full(sol.x), GW[:, None] * TRI_W[None, :]
         B = np.stack([np.einsum("gq,dgqT->dT", w, sol.model.slab_points(sol, int(k), u)[0][:2][..., self.tri]) for k in self.slabs], 1)     # (2, slabs, T)
         self.rule.update(B[0].ravel(), B[1].ravel())
+        self.share()
+        return bool((before - self.part).max() > 1e-6)
+
+    def share(self) -> None:
+        """Every piece takes the worst of its images in the other poles."""
         if self.same is not None:
             self.part[:] = self.part[:, self.same].min(2)
-        return bool((before - self.part).max() > 1e-6)
 
     @property
     def strength(self) -> np.ndarray:

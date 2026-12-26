@@ -82,7 +82,7 @@ def test_every_point_finds_its_history_in_a_sixth(work):
         at = np.einsum("pc,dcT->dpT", _AT, direct[i][:, 0]).reshape(3, -1)
         w = e["area"] / e["area"].sum()
         off = math.sqrt(float((((B[:2, n + 1] - at[:2]) ** 2).sum(0) * w).sum()) / float(((at[:2] ** 2).sum(0) * w).sum()))
-        assert off < 0.06, (e["name"], off)                                                                       # two different meshes of the same steel, coarse
+        assert off < 2e-3, (e["name"], off)                                                                       # poles and coils are copies: only the solver's tolerance is left
         assert np.abs(B[2]).max() < 1e-9
     r = q.loss(500.0, density=True)
     for e in r["parts"].values():
@@ -103,7 +103,7 @@ def test_every_point_finds_its_history_in_a_sixth(work):
         if not e["rotor"]:
             a, b = q.history(i, 0), full.history(i, 0)
             sw = e["area"] / e["area"].sum()
-            assert a.shape == b.shape and math.sqrt(float((((a - b) ** 2).sum((0, 1)) * sw).sum() / ((b ** 2).sum((0, 1)) * sw).sum())) < 0.06
+            assert a.shape == b.shape and math.sqrt(float((((a - b) ** 2).sum((0, 1)) * sw).sum() / ((b ** 2).sum((0, 1)) * sw).sum())) < 2e-3
 
 
 def test_ends_of_a_stack_have_their_own_loss(work):

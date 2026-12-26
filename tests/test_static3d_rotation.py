@@ -16,15 +16,18 @@ from motor_ai_sim.simulation.static3d.operation import Operation, derivative, wh
 STEPS = 24
 
 
+def geometry(die, config):
+    import yaml
+    from motor_ai_sim.passport_v1.snapshot import resolve_geometry
+    d = pathlib.Path(__file__).resolve().parents[1] / "config" / "dies" / die
+    return resolve_geometry(*(yaml.safe_load((d / n).read_text(encoding="utf-8")) for n in ("die.yaml", config)))
+
+
 @pytest.fixture(scope="module")
 def card():
-    import yaml
     from motor_ai_sim.material_context import set_request_materials
-    from motor_ai_sim.passport_v1.snapshot import resolve_geometry
-    d = pathlib.Path(__file__).resolve().parents[1] / "config" / "dies" / "CIANO14 30_10"
-    die, cfg = (yaml.safe_load((d / n).read_text(encoding="utf-8")) for n in ("die.yaml", "L10.yaml"))
     set_request_materials({"assignment": {"stator_core": "B15AHV950M", "rotor_core": "B15AHV950M", "magnet": "F52SH_120C", "shaft": "Aluminium_6061"}, "materials": {}})
-    yield resolve_geometry(die, cfg)
+    yield geometry("CIANO14 30_10", "L10.yaml")
     set_request_materials(None)
 
 
@@ -86,6 +89,54 @@ def test_the_torn_mesh_tied_together_is_the_mesh(card):
     assert W[1] == pytest.approx(W[0], rel=1e-9) and W[2] == pytest.approx(W[0], rel=1e-9)
 
 
+def test_every_pole_and_every_coil_has_the_same_triangles(machine):
+    """The mesh of a machine that turns is one pole and one coil pitch, repeated: the same corners in the same order, only turned."""
+    m, p = machine, machine.sect.p[:, machine.sect.t]
+    pieces = m.sect.meta["pieces"]
+    assert pieces["rotor"][2] == m.section.num_poles // m.section.n_sectors and pieces["stator"][2] == m.section.num_slots // 2 // m.section.n_sectors
+    assert sum(T * n for _first, T, n in pieces.values()) == m.sect.n_tri
+    from motor_ai_sim.simulation.static3d.motor_mesh import _classify_triangles
+    named, names = _classify_triangles(m.sect.p, m.sect.t, m.section)                                    # by place: the same but for slivers beside a circle
+    assert names == m.sect.names and (named != m.sect.tri_region).mean() < 2e-3
+    for side, pitch in (("rotor", 2.0 * math.pi / m.section.num_poles), ("stator", 4.0 * math.pi / m.section.num_slots)):
+        first, T, n = pieces[side]
+        for k in range(1, n):
+            c, s = math.cos(k * pitch), math.sin(k * pitch)
+            assert np.abs(np.einsum("ab,bcT->acT", np.array([[c, -s], [s, c]]), p[..., first:first + T]) - p[..., first + k * T:first + (k + 1) * T]).max() < 1e-9 * m.sect.r_box_mm
+
+
+@pytest.mark.parametrize("die,config", [("CIANO14 30_10", "L10.yaml"), ("100 mm \u00b7 24s-28p mid-torque", "L15.yaml"), ("CIANO20 150_35 new", "L35.yaml")])
+def test_poles_and_coils_are_taken_for_alike_when_only_the_corners_of_the_circles_differ(card, die, config):     # noqa: ARG001
+    """A hole of 0.4 mm in one place of the stator or the shaft makes the pieces of that side different: it is meshed whole."""
+    from dataclasses import replace
+    from motor_ai_sim.simulation.static3d.motor_geometry import load_motor_section
+    from motor_ai_sim.simulation.static3d.motor_mesh import equal_pieces, one_piece
+    sec = load_motor_section(geometry(die, config))
+    poles, coils = equal_pieces(sec)
+    assert (poles, coils) == (sec.num_poles // sec.n_sectors, sec.num_slots // 2 // sec.n_sectors) and min(poles, coils) > 1
+    for side, n, part in (("rotor", poles, "shaft"), ("stator", coils, "stator")):
+        assert one_piece(sec, side).n_sectors == n * sec.n_sectors
+        cut = replace(sec, regions=[replace(q, polygon=q.polygon.difference(q.polygon.representative_point().buffer(0.2))) if q.name == part else q for q in sec.regions])
+        assert one_piece(cut, side).n_sectors == sec.n_sectors
+
+
+def test_what_a_magnet_has_lost_stays_where_it_is(card, work):
+    """Damage is shared by the images of a piece in the other poles and by nobody else, however often.  Between poles meshed one by one it is refused."""
+    from motor_ai_sim.simulation.static3d.magnets import MagnetState
+    from motor_ai_sim.simulation.static3d.wound_machine import WoundMachine
+    s = MagnetState(work.machine, work.flat0)
+    poles = work.machine.section.num_poles // work.machine.section.n_sectors
+    assert s.same.shape == (s.tri.size, poles) and all(np.array_equal(np.sort(q), np.arange(s.tri.size)) for q in s.same.T)
+    s.part[0, [3, 40]] = 0.4, 0.7
+    for _ in range(20):
+        s.share()
+    assert (s.part[0] == 0.4).sum() == (s.part[0] == 0.7).sum() == poles and (s.part < 1.0).sum() == 2 * poles
+    fixed = WoundMachine.build(card, scale=2.0, box=3.0, check_only=True)
+    with pytest.raises(ValueError, match="not copies"):
+        MagnetState(fixed, fixed.plane())
+    assert MagnetState(fixed, fixed.plane(), alike=False).same is None
+
+
 def test_torque_is_the_change_of_the_co_energy(work):
     """At constant currents, position by position: the integral of the torque is what the co-energy gained."""
     I = work.currents(0, 60.0, 0.0)
@@ -101,7 +152,7 @@ def test_torque_is_the_change_of_the_co_energy(work):
 
 
 def test_a_period(work):
-    assert work.symmetry(60.0, 20.0) < 5e-3
+    assert work.symmetry(60.0, 20.0) < 2e-4                                                              # poles and coils are copies: what is left is the solver's tolerance
     r = work.period(60.0 / math.sqrt(2.0), 20.0, rpm=6000.0, ends=False, resistance=0.05)
     assert r["flat_torque"] == pytest.approx(r["flat_torque_from_linkages"], rel=0.01) and r["flat_torque"] > 0.0
     v = np.array(r["flat_voltage_phase"])
@@ -111,6 +162,31 @@ def test_a_period(work):
     assert two["flat_voltage_line_peak"] == pytest.approx(0.5 * one["flat_voltage_line_peak"], rel=1e-3)
     back = work.period(60.0 / math.sqrt(2.0), 200.0, rpm=6000.0, ends=False)                             # the current turned round: the machine brakes
     assert back["flat_torque"] < 0.0
+
+
+@pytest.mark.parametrize("die,config", [("CIANO14 30_10", "L10.yaml"), ("100 mm \u00b7 24s-28p mid-torque", "L15.yaml"), ("CIANO20 150_35 new", "L35.yaml")])
+def test_the_current_stands_where_gamma_says_against_the_magnets_own_flux(card, die, config):                # noqa: ARG001 (the materials of the fixture)
+    """The standing check of every quantity of a loaded machine, on 12 and on 24 slots (28 and 20 poles): in one and the same model the current is ahead of the
+    magnets' own flux by 90 degrees and gamma at every position, and the torque is the one of this flux and this current.  A winding turned by a slot against
+    the axis it is fed from (2026-12-26) cannot pass."""
+    from motor_ai_sim.simulation.static3d.wound_machine import WoundMachine
+    w = Operation(WoundMachine.build(geometry(die, config), scale=2.0, box=3.0, steps=STEPS), STEPS, flat_tol=1e-4)
+    p, turn, start, psi = w.machine.section.pole_pairs, np.exp(2j * np.pi / 3.0 * np.arange(3)), None, []
+    try:
+        sense = w.axis[1]
+        for j in range(STEPS // 6):
+            start = w._flat(j, {}, start)
+            psi.append(three(start))
+            for gamma in (0.0, 20.0):
+                i = w.currents(j, 10.0, gamma)
+                ahead = np.degrees(np.angle(np.array([i[q] for q in "ABC"]) @ turn / (psi[-1] @ turn))) * sense
+                assert ahead == pytest.approx(90.0 + gamma, abs=3.0), (j, gamma)
+        first = np.abs(np.fft.fft(whole_period(np.array(psi), sense), axis=0)[1]).mean() * 2.0 / STEPS
+        amp = 0.05 * first / (np.abs(three(w._flat(0, {"A": 1.0}, start)) - psi[0])[0])                      # a twentieth of the magnets' own flux: no saturation by it
+        T = w.period(amp / math.sqrt(2.0), 0.0, ends=False)["flat_torque"]
+        assert T == pytest.approx(1.5 * p * first * amp, rel=0.02)
+    finally:
+        w.release()
 
 
 def test_ends_take_torque_and_the_magnets_lose_and_are_new_again(work):
@@ -124,7 +200,7 @@ def test_ends_take_torque_and_the_magnets_lose_and_are_new_again(work):
     lost = work.demagnetise(300.0, 60.0, ends=False)
     assert 0.0 < lost["flux_lost_pct"] < lost["energy_lost_pct"] < 100.0 and 0.0 <= lost["worst_part"] < 1.0
     part = work.magnets.part
-    assert part.max() <= 1.0 and np.allclose(part, part[:, work.magnets.same].min(2), atol=1e-3)         # every pole has seen everything
+    assert part.max() <= 1.0 and np.array_equal(part, part[:, work.magnets.same].min(2))                 # every pole has seen everything
     weak = three(work._flat(0, {}))
     assert np.linalg.norm(weak) < np.linalg.norm(new)
     alone = work.demagnetise(300.0, 60.0, ends=False, alike=False)
@@ -144,7 +220,7 @@ def test_loss_in_the_magnets_falls_with_the_square_of_the_slice(work):
     P = [q.loss(1e-4)["loss"] for q in all4]
     assert P[0] > P[1] > P[2] > P[3] > 0.0
     assert whole.loss(2e-4)["loss"] == pytest.approx(0.25 * P[0], rel=1e-9)
-    # the field across the shaft drives currents that a cut stops, the field along it others that no cut stops
+    # the field across the shaft drives currents that a cut stops; what is left in ever thinner slices are those of the field along it, which no cut stops
     seen, part = [q.fields for q in all4], []
     for keep in ([1.0, 1.0, 0.0], [0.0, 0.0, 1.0]):
         for q, f in zip(all4, seen):
@@ -155,7 +231,8 @@ def test_loss_in_the_magnets_falls_with_the_square_of_the_slice(work):
     # a slice d of a magnet of the width w loses d^2 (1 - 0.63 d / w): the square is reached where the slice is thin against the magnet
     thick, thin = part[0][1] / part[0][2], part[0][2] / part[0][3]
     assert 3.0 < thick < thin < 4.0 and thin > 3.5
-    assert part[1][0] == pytest.approx(part[1][3], rel=0.05)
+    assert part[1][3] == pytest.approx(part[1][2], rel=0.05) and P[3] == pytest.approx(part[0][3] + part[1][3], rel=1e-6)
+    assert part[1][0] < 1e-9 * part[1][3]                                                              # over a whole magnet it has no mean: its currents come with div B = 0
     # the flux density it works with is the one of the solution
     z = np.full(1, 0.5 * (m.space.z[0] + m.space.z[1]))
     B = s.model.linear_B(s, whole.tri, z)[:, 0]

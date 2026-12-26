@@ -20,7 +20,7 @@ from typing import Optional, Tuple
 import numpy as np
 
 from .motor_geometry import MM, MotorSection
-from .motor_mesh import Section2D, ring_points
+from .motor_mesh import Section2D, equal_pieces, ring_points
 
 __all__ = ["SlipRing", "tear", "ring_cells", "turning_field", "torque"]
 
@@ -56,13 +56,17 @@ class SlipRing:
 
 
 def ring_cells(section: MotorSection, steps: int, longest_mm: float) -> Tuple[int, int]:
-    """``(edges of the ring in the sector, edges per step)`` for ``steps`` positions in an electrical period and edges not longer than ``longest_mm``."""
+    """``(edges of the ring in the sector, edges per step)`` for ``steps`` positions in an electrical period and edges not longer than ``longest_mm``; every
+    pole and every coil of the sector gets the same number of them."""
     per_sector = steps * section.pole_pairs / section.n_sectors
     if abs(per_sector - round(per_sector)) > 1e-9:
         raise ValueError("%d steps per period do not fit a sector with %g pole pairs" % (steps, section.pole_pairs / section.n_sectors))
     arc = 2.0 * math.pi * section.mid_r_mm / (steps * section.pole_pairs)
-    k = max(int(math.ceil(arc / longest_mm - 1e-9)), 1)
-    return int(round(per_sector)) * k, k
+    k, n = max(int(math.ceil(arc / longest_mm - 1e-9)), 1), int(round(per_sector))
+    whole = math.lcm(*equal_pieces(section))
+    while (n * k) % whole:
+        k += 1
+    return n * k, k
 
 
 def tear(sect: Section2D, section: MotorSection) -> Tuple[Section2D, SlipRing]:

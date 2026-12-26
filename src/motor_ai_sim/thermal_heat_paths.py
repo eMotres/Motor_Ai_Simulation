@@ -480,15 +480,20 @@ def heat_path_model(result: Optional[Mapping[str, Any]],
     hp = _d(cooling.get("heat_path"))
     brg = _d(hp.get("bearings"))
     b_w = _f0(brg.get("heat_W"), _f0(budget.get("bearings_W")))
+    # …or the solved bearing network, where the machine asked for it by level
+    # (2026-12-26): its watts are drawn and its own sentence says what they are.
+    bn = _d(cooling.get("bearing_node"))
+    bn_on = bool(bn.get("level")) and bn.get("mode") == "solved"
+    b_to = hp.get("body") or ("bearing holders" if bn_on else "structure")
     sinks.append(_sink(
-        "bearings", group="rotor", mode=("conduction" if brg else "off"),
-        label="Bearings — shaft into the %s" % (hp.get("body") or "structure"),
-        short="bearings", w=b_w, active=bool(brg) and abs(b_w) > 1e-9,
+        "bearings", group="rotor", mode=("conduction" if brg or bn_on else "off"),
+        label="Bearings — shaft into the %s" % b_to,
+        short="bearings", w=b_w, active=bool(brg or bn_on) and abs(b_w) > 1e-9,
         g_wk=_f(brg.get("G_W_per_K")), t_sink=_f(hp.get("t_body_c")),
         placement={"kind": "annulus", "r_in_mm": env.get("bore_r_mm"),
                    "r_out_mm": env.get("shaft_r_out_mm"), "sides": [-1, 1],
                    "z_mm": _r(half, 3)},
-        note=str(hp.get("note") or ""),
+        note=str((bn.get("path") if bn_on else hp.get("note")) or ""),
     ))
 
     # ── shares, and the balance ─────────────────────────────────────────────

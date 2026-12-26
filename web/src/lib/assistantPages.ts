@@ -45,6 +45,7 @@ export const ASSISTANT_PAGES: Record<string, string[]> = {
   project_certification: ['certification:tab'],
   quote: ['development:tabs.quote'],
   project_model3d: ['common:tabs.model3d'],
+  project_schemas: ['development:tabs.schemas'],
   cost_share: ['development:tabs.cost', 'development:costEstimate.share.share'],
   companies: ['common:tabs.admin', 'admin:nav.directory'],
   digests: ['common:tabs.admin', 'admin:nav.digests'],

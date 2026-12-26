@@ -545,6 +545,8 @@ from motor_ai_sim.routes.chat_integration import router as chat_integration_rout
 from motor_ai_sim.development.project_model3d import router as development_model3d_router
 app.include_router(chat_integration_router)   # /api/integrations/chat/*: signed calls of the chat server (routes/chat_integration.py)
 app.include_router(development_model3d_router)   # /api/projects/{id}/model3d: the uploaded STEP of the project, tab "3D model" (owner 2026-11-22)
+from motor_ai_sim.development.project_schema_routes import router as development_schema_router
+app.include_router(development_schema_router)   # /api/projects/{id}/schemas: the interactive diagrams, tab "Schemas" (owner 2026-12-26)
 from motor_ai_sim.development.project_contract import router as development_contract_router
 app.include_router(development_contract_router)   # /api/projects/{id}/contract: section "Contract", owner + staff + sees_prices (owner 2026-11-22)
 from motor_ai_sim.development.certification import router as development_certification_router, standards_router as certification_standards_router

@@ -299,6 +299,16 @@ def compute_gear_dimensions(
     )
 
 
+def rack_form_diameter(gear: GearSpec) -> float:
+    """Start of the involute of an external gear without undercut [mm]: the end of the straight flank of its basic rack, above the tip radius.
+    A tooth-thickness allowance moves the rack along the pitch line only and leaves it where it is."""
+    alpha_n = math.radians(gear.alpha_n_deg)
+    alpha_t = math.atan(math.tan(alpha_n) / math.cos(math.radians(gear.beta_deg)))
+    r_b = 0.5 * gear.z * gear.m_n_mm / math.cos(math.radians(gear.beta_deg)) * math.cos(alpha_t)
+    depth = gear.m_n_mm * (gear.hf_star - gear.x - gear.rho_fp_star * (1.0 - math.sin(alpha_n)))
+    return 2.0 * math.hypot(r_b, max(r_b * math.tan(alpha_t) - depth / math.sin(alpha_t), 0.0))
+
+
 def analyze_pair(
     gear1: GearSpec,
     gear2: GearSpec,

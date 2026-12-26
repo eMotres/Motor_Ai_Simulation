@@ -22,6 +22,7 @@ import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import AddIcon from '@mui/icons-material/Add';
 import RestartAltIcon from '@mui/icons-material/RestartAlt';
 import { useMotorStore } from '../../stores/motorStore';
+import { useUIStore } from '../../stores/uiStore';
 import { TextPromptDialog, type TextPromptState } from '../common/PromptDialogs';
 import { HeaderRight } from '../common/PanelHeader';
 import { fmt, pctDelta, PANEL, LABEL, MetricTile, LeadCableTile, Tip } from '../common/ResultTiles';
@@ -2302,8 +2303,7 @@ ${s1Text.text}` : '';
         </Alert>
       )}
       {/* This account's OWN drafts (MCP Stage 3), moved here from the Motors
-          catalog page 2026-09-30 — cross-account drafts + runs live in
-          Admin -> Agent activity instead.  Renders nothing while empty. */}
+          catalog page 2026-09-30.  Renders nothing while empty. */}
       <MyAgentDraftsBlock />
       {/* Header — NO reference picker (user 2026-08-25 "drop this menu"):
           the Configurator always mirrors ONE machine — the opened draft when
@@ -2322,7 +2322,7 @@ ${s1Text.text}` : '';
             ? (draftTarget
                 ? tx('configure.headerDraft', { name: draft.name, die: draft.starting_point.die, config: draft.starting_point.config })
                 : tx('configure.headerDraftNoModel', { name: draft.name }))
-            : (loadingModel ? '' : liveMatched ? ref.name : tx('configure.headerNoModel', { label: blockedLabel }))}
+            : (loadingModel ? '' : restoreUnavailable ? '' : liveMatched ? ref.name : tx('configure.headerNoModel', { label: blockedLabel }))}
         </Typography>
         {/* One clear way back to the reference design (user 2026-08-26) —
             replaces the per-tile "% vs ref" captions.  Meaningless with no
@@ -2346,10 +2346,12 @@ ${s1Text.text}` : '';
       )}
       {blocked && (
         <Box sx={{ px: 2, pb: 2 }}>
-          <Alert severity="warning" sx={{ fontSize: 12 }}
-            title={tx('configure.noModelBody') + (draftOpen ? tx('configure.noModelDraft') : tx('configure.noModelLoaded'))}>
+          {/* no motor at all is not "no model for this motor": it is said by itself, with the way to a motor */}
+          <Alert severity={restoreUnavailable ? 'info' : 'warning'} sx={{ fontSize: 12 }} data-testid="configure-blocked"
+            action={restoreUnavailable ? <Button size="small" onClick={() => useUIStore.getState().setActiveTab('motors')} sx={{ textTransform: 'none' }}>{tx('configure.openMotors')}</Button> : undefined}
+            title={restoreUnavailable ? undefined : tx('configure.noModelBody') + (draftOpen ? tx('configure.noModelDraft') : tx('configure.noModelLoaded'))}>
             <Typography sx={{ fontSize: 13, fontWeight: 700 }}>
-              {tx('configure.noModelTitle', { label: blockedLabel })}
+              {restoreUnavailable ? blockedLabel : tx('configure.noModelTitle', { label: blockedLabel })}
             </Typography>
           </Alert>
         </Box>

@@ -5361,6 +5361,9 @@ def _mechanical_step(body: Dict[str, Any], field: Dict[str, Any], *,
         # says it too.  Since 2026-10-25 that bonded solve is INFO only and the
         # answer is a retention FAIL (below).
         out["contact_fallback"] = r["contact_fallback"]
+    if (case.get("contact") or {}).get("friction_note"):
+        # solved without friction: `sf_min` above is of the frictionless rotor
+        out["friction_note"] = case["contact"]["friction_note"]
     if isinstance(r.get("retention"), dict):
         # "not retained — fails" (owner rule 2026-10-25, no adhesive): the
         # verdict rides with the line, and `sf_min` above is then None.

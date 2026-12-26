@@ -24,6 +24,7 @@ import { assignmentSignature } from '../../lib/dutyMaterials';
 import { activeDuty, dutyKey } from '../../lib/dutySettings';
 import { lastTransientOf, markLastTransientOf, restoreActiveStoredRun } from '../../lib/dutyRuns';
 import { isDelta, lineVoltages } from '../../lib/lineVoltages';
+import { nearAxis } from '../../lib/nearAxis';
 import { refinedFitsRun, type RippleRefined } from '../../lib/rippleAccuracy';
 // THE REQUEST BODY of an Electromagnetic run — shared with the Thermal tab,
 // which builds the same one when it has to make the run its own solve was
@@ -1097,6 +1098,9 @@ const TransientCharts: React.FC<Props> = ({ gamma_deg = 0, I_phase_rms = 85, onS
     return tSign === 1 ? raw : raw.map(v => -v);
   }, [data, tSign]);
 
+  // near the values, not from 0: from 0 a few per cent of ripple is a straight line
+  const torqueAxis = React.useMemo(() => nearAxis(Tshown), [Tshown]);
+
   const rows = React.useMemo(() => {
     if (!data) return [];
     const ms = data.time_s.map(t => t * 1e3);
@@ -1762,7 +1766,8 @@ const TransientCharts: React.FC<Props> = ({ gamma_deg = 0, I_phase_rms = 85, onS
                 <XAxis dataKey="t_ms" tick={AXIS} tickFormatter={fmtMs}
                   label={{ value: 't [ms]', position: 'insideBottom',
                     offset: -4, style: { fontSize: 10, fill: 'var(--text-4)' } }}/>
-                <YAxis tick={AXIS}
+                <YAxis tick={AXIS} {...(torqueAxis && { domain: torqueAxis.domain, ticks: torqueAxis.ticks,
+                    allowDataOverflow: true, tickFormatter: (v: number) => v.toFixed(torqueAxis.digits) })}
                   label={{ value: 'T [N·m]', angle: -90,
                     position: 'insideLeft', offset: 12,
                     style: { fontSize: 10, fill: 'var(--text-4)' } }}/>
@@ -1827,7 +1832,7 @@ const TransientCharts: React.FC<Props> = ({ gamma_deg = 0, I_phase_rms = 85, onS
                     position: 'insideLeft', offset: 12,
                     style: { fontSize: 10, fill: 'var(--text-4)' } }}/>
                 <RcTooltip {...TOOLTIP}/>
-                <Legend wrapperStyle={{ fontSize: 10 }}/>
+                <Legend verticalAlign="top" height={20} wrapperStyle={{ fontSize: 10 }}/>
                 <Line type="monotone" dataKey="P_cu" stroke="#fbbf24"
                   name="P_Cu (DC+AC)" strokeWidth={1.25}
                   dot={(d: any) => <circle key={d.index} cx={d.cx} cy={d.cy}
@@ -1885,7 +1890,7 @@ const TransientCharts: React.FC<Props> = ({ gamma_deg = 0, I_phase_rms = 85, onS
                     position: 'insideLeft', offset: 12,
                     style: { fontSize: 10, fill: 'var(--text-4)' } }}/>
                 <RcTooltip {...TOOLTIP}/>
-                <Legend wrapperStyle={{ fontSize: 10 }}/>
+                <Legend verticalAlign="top" height={20} wrapperStyle={{ fontSize: 10 }}/>
                 <Line type="monotone" dataKey="I_A" stroke="#ef4444"
                   name="I_A" strokeWidth={1.25}
                   dot={(d: any) => <circle key={d.index} cx={d.cx} cy={d.cy}
@@ -1928,7 +1933,7 @@ const TransientCharts: React.FC<Props> = ({ gamma_deg = 0, I_phase_rms = 85, onS
                     position: 'insideLeft', offset: 12,
                     style: { fontSize: 10, fill: 'var(--text-4)' } }}/>
                 <RcTooltip {...TOOLTIP}/>
-                <Legend wrapperStyle={{ fontSize: 10 }}/>
+                <Legend verticalAlign="top" height={20} wrapperStyle={{ fontSize: 10 }}/>
                 <Line type="monotone" dataKey="V_A" stroke="#ef4444"
                   name="V_A" strokeWidth={1.25}
                   dot={(d: any) => <circle key={d.index} cx={d.cx} cy={d.cy}
@@ -2012,7 +2017,7 @@ const TransientCharts: React.FC<Props> = ({ gamma_deg = 0, I_phase_rms = 85, onS
                     position: 'insideLeft', offset: 12,
                     style: { fontSize: 10, fill: 'var(--text-4)' } }}/>
                 <RcTooltip {...TOOLTIP}/>
-                <Legend wrapperStyle={{ fontSize: 10 }}/>
+                <Legend verticalAlign="top" height={20} wrapperStyle={{ fontSize: 10 }}/>
                 <Line type="monotone" dataKey="V_AB" stroke="#a78bfa"
                   name="V_AB" strokeWidth={1.25}
                   dot={(d: any) => <circle key={d.index} cx={d.cx} cy={d.cy}
@@ -2120,7 +2125,7 @@ const TransientCharts: React.FC<Props> = ({ gamma_deg = 0, I_phase_rms = 85, onS
                     position: 'insideLeft', offset: 12,
                     style: { fontSize: 10, fill: 'var(--text-4)' } }}/>
                 <RcTooltip {...TOOLTIP}/>
-                <Legend wrapperStyle={{ fontSize: 10 }}/>
+                <Legend verticalAlign="top" height={20} wrapperStyle={{ fontSize: 10 }}/>
                 {(excOnlyA ? (['A'] as const) : (['A', 'B', 'C'] as const)).map((ph) => (
                   // stepBEFORE, not after: the frame loop integrates
                   // [theta_prev, theta_k] and stores that mean at index k, so
@@ -2195,7 +2200,7 @@ const TransientCharts: React.FC<Props> = ({ gamma_deg = 0, I_phase_rms = 85, onS
                     position: 'insideLeft', offset: 12,
                     style: { fontSize: 10, fill: 'var(--text-4)' } }}/>
                 <RcTooltip {...TOOLTIP}/>
-                <Legend wrapperStyle={{ fontSize: 10 }}/>
+                <Legend verticalAlign="top" height={20} wrapperStyle={{ fontSize: 10 }}/>
                 <Line type="stepAfter" dataKey="v_pwm" stroke="#22d3ee"
                   name="V_AB (line)" strokeWidth={1.1} dot={false}
                   activeDot={false} isAnimationActive={false}/>
@@ -2246,7 +2251,7 @@ const TransientCharts: React.FC<Props> = ({ gamma_deg = 0, I_phase_rms = 85, onS
                     position: 'insideLeft', offset: 12,
                     style: { fontSize: 10, fill: 'var(--text-4)' } }}/>
                 <RcTooltip {...TOOLTIP}/>
-                <Legend wrapperStyle={{ fontSize: 10 }}/>
+                <Legend verticalAlign="top" height={20} wrapperStyle={{ fontSize: 10 }}/>
                 <Line type="monotone" dataKey="i_dc" stroke="#f59e0b"
                   name="i_dc (per step)" strokeWidth={1.25} dot={false}
                   activeDot={{ r: 2 }} isAnimationActive={false}/>
@@ -2320,7 +2325,7 @@ const TransientCharts: React.FC<Props> = ({ gamma_deg = 0, I_phase_rms = 85, onS
                     position: 'insideLeft', offset: 12,
                     style: { fontSize: 10, fill: 'var(--text-4)' } }}/>
                 <RcTooltip {...TOOLTIP} formatter={((v: unknown) => `${Number(v).toFixed(3)} V`) as any}/>
-                <Legend wrapperStyle={{ fontSize: 10 }}/>
+                <Legend verticalAlign="top" height={20} wrapperStyle={{ fontSize: 10 }}/>
                 <Line type="monotone" dataKey="v_dc" stroke="#a78bfa"
                   name="v_dc (bare pack)" strokeWidth={1.25} dot={false}
                   activeDot={{ r: 2 }} isAnimationActive={false}/>

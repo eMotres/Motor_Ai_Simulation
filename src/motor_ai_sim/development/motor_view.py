@@ -22,6 +22,8 @@ from __future__ import annotations
 import math
 from typing import Any, Dict, List, Optional, Tuple
 
+from motor_ai_sim import friction_note
+
 #: Field kinds the viewer can draw (``duty_fields.KINDS`` minus ``modes``, which has its own gallery elsewhere).
 FIELD_KINDS = ("em", "thermal", "rotor_stress")
 
@@ -537,6 +539,10 @@ def _rotor_stress_block(rs: Dict[str, Any]) -> Dict[str, Any]:
         "magnet_retention": _pick(rs.get("magnet_retention"), ("verdict", "share", "seated")),
         "air_gap": _pick(rs.get("air_gap"), ("clearance_um", "remaining_um", "closed_pct")),
         "limit_speed_rpm": _num((rs.get("limit_speed") or {}).get("rpm_sf1")),
+        # solved without friction: the factors above, and [speeds, of all] of the limit-speed search; absent otherwise
+        **({"without_friction": True} if friction_note.solved_without_friction(rs) else {}),
+        **({"limit_speed_without_friction": list(share)}
+           if (share := friction_note.limit_speed_share(rs.get("limit_speed"))) else {}),
         "parts": parts,
         "provenance": provenance(rs),
     }

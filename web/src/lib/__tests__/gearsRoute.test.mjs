@@ -19,8 +19,7 @@ t('Gears is a Simulations member: the direct link selects it, the bar shows Simu
   assert.equal(M.isSimulationTab('gears'), true);
   assert.equal(M.barValue('gears'), 'simulations');
   const ids = [...M.SIMULATION_TAB_IDS];
-  assert.equal(ids[ids.length - 1], 'schemas');
-  assert.equal(ids.indexOf('gears'), ids.indexOf('schemas') - 1);
+  assert.deepEqual(ids.slice(-3), ['gears', 'flight', 'schemas']);
   const tabs = [{ id: 'simulation', label: 'Electromagnetic', order: 50 }, { id: 'gears', label: 'Gears', order: 62 }, { id: 'schemas', label: 'Schemas', order: 61 }, { id: 'compare', label: 'Configure', order: 75 }];
   const bar = M.barEntries(tabs);
   assert.deepEqual(bar.map((e) => e.id), ['simulations', 'compare']);

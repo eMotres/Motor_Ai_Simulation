@@ -10,6 +10,8 @@ const API = import.meta.env.VITE_API_URL ?? 'http://localhost:8001';
 
 import { geoSigsDiffer, geoSignature, liveGeoSig } from './geoSig';
 import { currentGeoJson } from '../../lib/apiAuth';
+import { canWriteServer } from '../../lib/localAuth';
+import { nsT } from '../../i18n/nsT';
 import { activeDuty } from '../../lib/dutySettings';
 import { geoOverrideBody } from '../../lib/geometryFlag';
 
@@ -148,6 +150,7 @@ export function leaveSavedMotor(): { back: () => void; done: () => void } {
  *  machine there, and that one was saved.  null = could not be read. */
 async function geometryOnScreen(): Promise<Record<string, number | boolean> | null> {
   const geo = currentGeoJson();
+  if (!geo && !canWriteServer()) return null;   // no motor is open: the server would answer with its own machine, which is not this one
   try {
     const r = await fetch(`${API}/api/config${geo ? `?geo=${encodeURIComponent(geo)}` : ''}`);
     return r.ok ? geoOverrideBody((await r.json())?.geometry) : null;
@@ -156,7 +159,11 @@ async function geometryOnScreen(): Promise<Record<string, number | boolean> | nu
 
 /** What a save as a WHOLE preset sends: nothing for the account whose machine is the server's (it takes its own), else the copy. */
 async function geometryToSave(): Promise<{ geometry?: Record<string, number | boolean> }> {
-  if (!currentGeoJson()) return {};
+  if (!currentGeoJson()) {
+    // without a geometry the server files the machine of ITS OWN configuration: right for the account that owns it, another motor for all others
+    if (!canWriteServer()) throw new Error(nsT('geometry')('saveNoMotor'));
+    return {};
+  }
   const geometry = await geometryOnScreen();
   if (!geometry) throw new Error('the geometry on screen could not be read, nothing was saved');
   return { geometry };

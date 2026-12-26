@@ -5,7 +5,7 @@ materials in the magnetic parts, the same winding.  Nothing is computed or writt
 from __future__ import annotations
 
 import math
-from typing import Any, Dict, Mapping, Optional
+from typing import Any, Dict, List, Mapping, Optional
 
 from .inputs import MAGNETIC_PARTS, NOT_FIELD
 
@@ -25,17 +25,32 @@ def geometry_of(die_doc: Mapping[str, Any], cfg_doc: Mapping[str, Any]) -> Dict[
     return refresh_derived_geometry({**geo, **{k: v for k, v in ABSENT_MEANS.items() if geo.get(k) is None}})
 
 
-def same_motor(inputs: Mapping[str, Any], geometry: Mapping[str, Any], die_doc: Mapping[str, Any], cfg_doc: Mapping[str, Any], duty: Mapping[str, Any]) -> bool:
-    if inputs.get("own_cards") or inputs.get("parts"):
-        return False                                         # a material or a part of the page's own: the stored result does not know it
-    if any(k in geometry and not _equal(geometry[k], v) for k, v in geometry_of(die_doc, cfg_doc).items() if v is not None and k not in NOT_FIELD):
-        return False
+def differences(inputs: Mapping[str, Any], geometry: Mapping[str, Any], die_doc: Mapping[str, Any], cfg_doc: Mapping[str, Any], duty: Mapping[str, Any]) -> List[Dict[str, Any]]:
+    """What the motor of the run has otherwise than the stored one: the rows of ``inputs.changes`` (``from`` = stored, ``to`` = of the run), empty = the
+    same motor.  A length that only follows from others is named when none of those differs."""
+    from motor_ai_sim.geometry.motor_geometry import ALL_DERIVED_GEOMETRY_NAMES, UNUSED_GEOMETRY_KEYS
+    out = [{"key": "geometry", "part": k, "from": v, "to": geometry[k], "unit": ""} for k, v in geometry_of(die_doc, cfg_doc).items()
+           if v is not None and k in geometry and k not in NOT_FIELD and k not in UNUSED_GEOMETRY_KEYS and not _equal(geometry[k], v)]
+    out = [d for d in out if d["part"] not in ALL_DERIVED_GEOMETRY_NAMES] or out
     theirs = {**dict(duty.get("materials") or {}), **{k: v for k, v in (cfg_doc.get("materials") or {}).items() if v}}
     mine = inputs.get("materials") or {}
-    if any(mine.get(p) and theirs.get(p) and mine[p] != theirs[p] for p in MAGNETIC_PARTS):
-        return False
+    out += [{"key": "material", "part": p, "from": theirs[p], "to": mine[p], "unit": ""} for p in MAGNETIC_PARTS if mine.get(p) and theirs.get(p) and mine[p] != theirs[p]]
+    out += [{"key": k, "from": None, "to": None, "unit": ""} for k in ("own_cards", "parts") if inputs.get(k)]     # a card or a part of the page's own
     summary = duty.get("summary") or {}
-    return all(not inputs.get(k) or not v or str(inputs[k]) == str(v) for k, v in (("connection", summary.get("connection")), ("star_delta", duty.get("star_delta"))))
+    out += [{"key": k, "from": v, "to": inputs[k], "unit": ""} for k, v in (("connection", summary.get("connection")), ("star_delta", duty.get("star_delta")))
+            if inputs.get(k) and v and str(inputs[k]) != str(v)]
+    return out
+
+
+def differs(inputs: Mapping[str, Any], geometry: Optional[Mapping[str, Any]]) -> List[Dict[str, Any]]:
+    """:func:`differences` to the catalogue motor the page names; empty when there is none or nothing differs."""
+    from motor_ai_sim.routes import family
+    if geometry is None:
+        return []
+    die = str(inputs.get("die"))
+    doc = family.config_doc(die, str(inputs.get("config"))) or {}
+    duty = next((d for d in doc.get("duties") or [] if isinstance(d, dict) and str(d.get("name") or "") == str(inputs.get("duty"))), {})
+    return differences(inputs, geometry, family._die_doc_for_sig(die) or {}, doc, duty) if doc else []
 
 
 def stored(inputs: Mapping[str, Any], geometry: Optional[Mapping[str, Any]]) -> Dict[str, Any]:
@@ -52,6 +67,6 @@ def stored(inputs: Mapping[str, Any], geometry: Optional[Mapping[str, Any]]) -> 
     if older_coils(family._slots_of(die_doc, doc), (duty.get("summary") or {}).get("coil_placement")):
         return {"missing": "older_coils"}
     moved = family.stored_build_stale(die_doc, doc, name)
-    if moved or (geometry is not None and not same_motor(inputs, geometry, die_doc, doc, duty)):
+    if moved or (geometry is not None and differences(inputs, geometry, die_doc, doc, duty)):
         return {"missing": "other_motor"}
     return {"numbers": numbers, "computed_at": (duty.get("result") or {}).get("recorded_at") or duty.get("saved_at"), "checked": moved is False and geometry is not None}

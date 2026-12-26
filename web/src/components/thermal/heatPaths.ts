@@ -488,16 +488,19 @@ export function buildHeatPathModel(
   const brg = d(hp.bearings);
   const hasBrg = Object.keys(brg).length > 0;
   const bW = f0(brg.heat_W, f0(budget.bearings_W));
+  // ...or the solved bearing network, where the machine asked for it by level
+  const bn = d(cooling.bearing_node);
+  const bnOn = !!bn.level && bn.mode === 'solved';
   sinks.push(mkSink({
-    id: 'bearings', group: 'rotor', mode: hasBrg ? 'conduction' : 'off',
-    label: `Bearings — shaft into the ${String(hp.body ?? 'structure')}`,
-    short: 'bearings', W: bW, active: hasBrg && Math.abs(bW) > 1e-9,
+    id: 'bearings', group: 'rotor', mode: hasBrg || bnOn ? 'conduction' : 'off',
+    label: `Bearings — shaft into the ${String(hp.body || (bnOn ? 'bearing holders' : 'structure'))}`,
+    short: 'bearings', W: bW, active: (hasBrg || bnOn) && Math.abs(bW) > 1e-9,
     G: f(brg.G_W_per_K), tSink: f(hp.t_body_c),
     placement: {
       kind: 'annulus', r_in_mm: env.bore_r_mm ?? null,
       r_out_mm: env.shaft_r_out_mm ?? null, sides: [-1, 1], z_mm: r3(half),
     },
-    note: String(hp.note ?? ''),
+    note: String((bnOn ? bn.path : hp.note) ?? ''),
   }));
 
   /* shares, and the balance */

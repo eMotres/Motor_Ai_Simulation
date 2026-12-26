@@ -41,9 +41,6 @@
     "dark": "Dark theme",
     "light": "Light theme"
   },
-  "actions": {
-    "resetDefaults": "Reset to Defaults"
-  },
   "viewer": {
     "showGrid": "Show Grid",
     "hideGrid": "Hide Grid",

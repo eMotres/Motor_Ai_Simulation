@@ -4,9 +4,8 @@
  *
  * Used to live on the Motors catalog page (AgentWorkPanel); moved out
  * 2026-09-30 (owner: that page is not the right place for every AI agent's
- * draft designs and job queue — move it into Admin). Cross-account drafts +
- * runs now live in
- * Admin -> Agent activity; a regular user cannot see Admin, so this
+ * draft designs and job queue — move it into Admin). The
+ * administrator's page of all accounts is gone (owner 2026-12-26); this
  * collapsible block keeps their OWN drafts reachable, next to the
  * single-draft banner this same tab already shows for a
  * ?tab=configure&design=… link. Renders nothing while the account has none.

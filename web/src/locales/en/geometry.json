@@ -28,6 +28,12 @@
   "catalogMotorTip": "A catalog motor is loaded. This button saves into your own motors, never into the catalog: Save as new… keeps a private copy of what is on screen. The catalog point itself is saved only from the header (Save to the point).",
   "slotWireTooWide": "wire too wide for this slot: max wire width {max} mm at {turns} turns",
   "slotSplitTooWide": "wire split too wide for this slot: max {n} strips of the current wire width at {turns} turns",
+  "pictureWarning": {
+    "wire": "The winding does not fit the slot: the wire is {value} mm wide, there is room for {max} mm (wire rows per slot: {turns}). This motor can be drawn, but not calculated or built.",
+    "split": "The winding does not fit the slot: {n} strips side by side are {over} mm too wide, at most {max} fit. This motor can be drawn, but not calculated or built.",
+    "wireRefused": "The winding does not fit the slot: the wire is {value} mm wide, there is room for {max} mm (wire rows per slot: {turns}). The 3-D model needs a winding that fits.",
+    "splitRefused": "The winding does not fit the slot: {n} strips side by side are {over} mm too wide, at most {max} fit. The 3-D model needs a winding that fits."
+  },
   "slotValueClamped": "{field} limited to {value}: a wider wire would not fit across the slot",
   "scopeMenu": "Construction scope",
   "scopeActive": "Active",
@@ -207,5 +213,15 @@
   "optimizableOffTip": "Fixed: Sweep and Optimize leave this parameter alone. Switch on to let them vary it.",
   "optimizableLast": "At least one parameter must stay optimizable.",
   "optimizableReadOnly": "Which parameters can be varied is set by an admin on this server.",
-  "optimizableAria": "{name}: optimizable"
+  "optimizableAria": "{name}: optimizable",
+  "saveNoMotor": "No motor is open, nothing was saved.",
+  "noMotor": "No motor is open.",
+  "openMotors": "Open Motors",
+  "reset": "Reset",
+  "resetTip": "Load {name} again as stored in the catalogue",
+  "resetTitle": "Load the stored motor again?",
+  "resetBody": "{name} is loaded again as stored in the catalogue: geometry, winding, materials and operating point. Changes and runs that are not saved are lost.",
+  "resetYes": "Load again",
+  "resetNo": "Cancel",
+  "resetFailed": "Not loaded: {why}"
 }

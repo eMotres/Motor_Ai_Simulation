@@ -826,6 +826,12 @@
         "geometry": "Other geometry",
         "geometryTip": "The machine print differs from the newest electromagnetic / thermal result of this motor; not the current answer."
       },
+      "friction": {
+        "factors": "solved without friction",
+        "factorsTip": "With friction the contact between the rotor parts did not settle: these stresses and safety factors are of the same rotor with frictionless joints.",
+        "limit": "limit speed: {n} of {total} speeds without friction",
+        "limitTip": "At these speeds of the search the contact did not settle with friction, and the safety factor used is of the rotor with frictionless joints."
+      },
       "retentionTip": "Magnet retention without adhesive: held by the rotor iron alone.",
       "retention": {
         "pass": "Retained",

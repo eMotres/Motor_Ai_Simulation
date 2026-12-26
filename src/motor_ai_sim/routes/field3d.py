@@ -132,7 +132,8 @@ def _plan(req: PlanRequest, authorization: Optional[str]) -> Dict[str, Any]:
         if engine:
             est = S.estimate(machine, settings, engine, ST.measured(caps["cost"]))
             if inputs.get("daxis_deg") is None and settings["solve_type"] != "no_load":
-                est = {**est, "daxis_s": DX.SECONDS, **({"seconds": est["seconds"] + DX.SECONDS} if est.get("seconds") is not None else {})}
+                axis_s = round(ST.axis_seconds() or DX.SECONDS)
+                est = {**est, "daxis_s": axis_s, **({"seconds": est["seconds"] + axis_s} if est.get("seconds") is not None else {})}
             problems += S.too_large(est)
     except S.SettingsError as e:
         settings, problems = raw, problems + e.problems

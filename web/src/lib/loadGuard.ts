@@ -24,7 +24,7 @@
  */
 import { useMotorStore } from '../stores/motorStore';
 import {
-  buildDrift, busyJobs, markRunsSaved, noteFreshRun, stakeIsEmpty,
+  busyJobs, editedBuild, markRunsSaved, noteFreshRun, noteOpenedBuild, stakeIsEmpty,
   type BuildDrift, type SavedBuild, type Stake,
 } from './unsavedWork';
 
@@ -97,7 +97,7 @@ export async function assess(live: Record<string, unknown> | null | undefined,
   try { jobs = busyJobs(((await getJson('/api/jobs?limit=40')) as { jobs?: unknown })?.jobs); } catch { jobs = []; }
   const loaded = !!(ctx?.active && ctx.die && ctx.config);
   // A RELEASED context ("discard and reload" was confirmed by the person) keeps only the job question.
-  const edits: BuildDrift | null = loaded && !opts.released ? buildDrift(ctx?.build, live) : null;
+  const edits: BuildDrift | null = loaded && !opts.released ? editedBuild(String(ctx?.die), String(ctx?.config), ctx?.build, live) : null;
   const unsavedRun = loaded && !opts.released && !!ctx?.duty && hasFreshRun();
   return { stake: { jobs, unsavedRun, edits }, ctx };
 }
@@ -171,7 +171,10 @@ export function guardLoad(target: LoadTarget,
 }
 
 /** The apply is done: whatever is on screen is now what the loaded machine stores. */
-export function loadFinished(): void { markRunsSaved(); }
+export function loadFinished(die: string, config: string): void {
+  markRunsSaved();
+  noteOpenedBuild(die, config, useMotorStore.getState().geometry as unknown as Record<string, unknown> | null);
+}
 
 /** Called once from the dialog host: a finished solve in this browser is unsaved until it is saved or the machine is loaded. */
 export function watchRuns(): () => void {

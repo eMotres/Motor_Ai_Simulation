@@ -78,11 +78,11 @@ export default function StrengthView(p: Props) {
         <SubTabs value={view} items={items} onChange={p.onView} ariaLabel={t('view.label')} testId="strength-views" sx={{ flex: '1 1 260px' }} />
         {mode >= 0 && view !== 'setup' && <Tooltip title={playing ? t('pause') : t('play')}><IconButton size="small" aria-label={playing ? t('pause') : t('play')} onClick={() => setPlaying(!playing)}>{playing ? <PauseIcon /> : <PlayIcon />}</IconButton></Tooltip>}
         {mode < 0 && view !== 'setup' && c && <Tooltip title={t('shapeTip')}>
-          <TextField select size="small" value={enlarged ? 'x' : '1'} onChange={(e) => setEnlarged(e.target.value === 'x')} inputProps={{ 'aria-label': t('shape') }} sx={{ '& .MuiSelect-select': { fontSize: 12.5, py: 0.5 } }}>
+          <TextField select size="small" value={enlarged ? 'x' : '1'} onChange={(e) => setEnlarged(e.target.value === 'x')} inputProps={{ 'aria-label': t('shape') }}>
             <MenuItem value="1" dense>{t('shapeTrue')}</MenuItem><MenuItem value="x" dense>{t('shapeTimes', { n: fmt(drawnTimes(c.u, g?.diagonal ?? 1), 1) })}</MenuItem>
           </TextField></Tooltip>}
         {mode < 0 && view !== 'setup' && cases.length > 1 && (
-          <TextField select size="small" value={String(ci)} onChange={(e) => p.onCase(Number(e.target.value))} inputProps={{ 'aria-label': t('case') }} sx={{ '& .MuiSelect-select': { fontSize: 12.5, py: 0.5 } }}>
+          <TextField select size="small" value={String(ci)} onChange={(e) => p.onCase(Number(e.target.value))} inputProps={{ 'aria-label': t('case') }}>
             {cases.map((x, i) => <MenuItem key={x.case} value={String(i)} dense>{x.case}</MenuItem>)}
           </TextField>
         )}

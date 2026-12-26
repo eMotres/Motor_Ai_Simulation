@@ -1747,6 +1747,9 @@ def compact_mechanical(kind: str, result: Dict[str, Any],
                 "converged": bool(contact.get("converged")) if contact else None,
                 "iterations": contact.get("iterations"),
                 "residual_um": _f(contact.get("residual_um")),
+                # the answer had to give the friction up (absent otherwise)
+                **({"friction_note": str(contact["friction_note"])}
+                   if contact.get("friction_note") else {}),
                 "unretained_parts": list(contact.get("unretained_parts") or []),
                 # WHAT WAS SEATED, not the whole travel record: a magnet that had
                 # to travel to find its pocket wall is a different machine from
@@ -1829,6 +1832,9 @@ def compact_mechanical(kind: str, result: Dict[str, Any],
                 "stopped_by": _ls.get("stopped_by"),
                 # the pull held across the search (2026-10-26), when one was
                 "pull": _ls.get("pull"),
+                # speeds answered without friction (absent when none was)
+                **({"without_friction_rpm": [_f(x) for x in _ls["without_friction_rpm"]]}
+                   if _ls.get("without_friction_rpm") else {}),
             }
     elif kind == "critical_speeds":
         base.update({
@@ -2129,6 +2135,7 @@ def compact_coupled(out: Dict[str, Any]) -> Dict[str, Any]:
         # `critical_speeds` rides along for the same reason and carries the
         # Campbell sweep the diagram is drawn from (A4, same day).
         "mechanical": _pick(mech, ("verdict", "sf_min", "sf_min_part",
+                                   "friction_note",
                                    "rpm", "refused", "reason", "modes",
                                    "critical_speeds")),
         "elapsed_s": _f(o.get("elapsed_s")),

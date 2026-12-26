@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import importlib
 import math
-from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -68,6 +68,33 @@ def solve(spec: Mapping[str, Any], out: RunWriter, progress: Callable[..., None]
 
 # ── the solvers of today ──
 
+def hot_magnet(spec: Mapping[str, Any]) -> Any:
+    """The magnet's card at the temperature of the 2-D point."""
+    from motor_ai_sim.simulation.static3d.motor_geometry import effective_material_assignments
+    card, t = magnet_card(effective_material_assignments().get("magnet")), spec["inputs"].get("magnet_temp_c")
+    return card if t is None else card.at_temperature(float(t))
+
+
+def remanence_left(B: np.ndarray, magnets: Sequence[Tuple[np.ndarray, Any]], card: Any) -> Dict[str, np.ndarray]:
+    """``br_left_pct``: what every magnet cell keeps of its remanence after this field, per cent; NaN outside the magnets, absent without a curve.
+
+    The rule and the code are those of the 2-D map (``simulation.demag.MagnetDemag``).  ``magnets``: (cells, region) of each.  One field, one rotor
+    position: the worst of a period needs a run that turns."""
+    from types import SimpleNamespace
+    from motor_ai_sim.simulation.demag import MagnetDemag
+    B = np.asarray(B, float)
+    left, out = np.ones(B.shape[1]), np.full(B.shape[1], np.nan)
+    curve = getattr(card, "bh_curve", None)
+    rule = MagnetDemag({i: el for i, (el, _) in enumerate(magnets)},
+                       {i: SimpleNamespace(Mx=float(r.M[0]), My=float(r.M[1]), mu_r=float(r.mu_r), bh_curve=curve) for i, (_, r) in enumerate(magnets)}, None, left)
+    if not rule.active:
+        return {}
+    rule.update(B[0], B[1])
+    for d in rule.mags:
+        out[d["idx"]] = 100.0 * left[d["idx"]]
+    return {"br_left_pct": out}
+
+
 def hot_section(spec: Mapping[str, Any]) -> Tuple[Any, Optional[float]]:
     """``(section, B at the knee)``: the cross-section with the materials in work, the magnets at the temperature of the 2-D point (same rule as the 2-D solver: the card rescaled)."""
     from dataclasses import replace
@@ -116,11 +143,16 @@ def solved_gamma(inputs: Mapping[str, Any]) -> float:
     return float(inputs["gamma_deg"]) + (180.0 if str(inputs.get("mode") or "motor").lower() == "generator" else 0.0)
 
 
-def currents(spec: Mapping[str, Any], section: Any, theta_deg: float) -> Dict[str, float]:
-    """Phase currents of one coil at this rotor angle, from the 2-D solver's own excitation."""
+def currents(spec: Mapping[str, Any], section: Any, theta_deg: float, axis_turned_deg: float = 0.0) -> Dict[str, float]:
+    """Phase currents of one coil at this rotor angle, from the 2-D solver's own excitation.
+
+    ``axis_turned_deg`` is added to the d axis of the 2-D side [electrical deg] when the phases of the 3-D model stand elsewhere than those it was measured
+    with (``WoundMachine.axis_turned_deg``).  The real coils sit on the teeth they are wound on; with 24 or 48 slots the 2-D numbers of the slots put them one
+    slot further, 210 degrees with 28 or 56 poles."""
     from motor_ai_sim.simulation.static3d.winding3d import phase_currents
     i = spec["inputs"]
-    amps, _ = phase_currents(section, float(i["current_A_rms"]), solved_gamma(i), theta_deg, connection=i.get("connection"), daxis_deg=float(i["daxis_deg"]))
+    amps, _ = phase_currents(section, float(i["current_A_rms"]), solved_gamma(i), theta_deg, connection=i.get("connection"),
+                             daxis_deg=(float(i["daxis_deg"]) + axis_turned_deg) % 360.0)
     return {k: float(v) for k, v in amps.items()}
 
 
@@ -153,6 +185,7 @@ def solve_today(spec: Mapping[str, Any], out: RunWriter, progress: Callable[...,
                  {"sector_deg": section.sector_deg, "antiperiodic": section.antiperiodic, "half_length": True,
                   "copies": sector_copies(section.n_sectors, section.sector_deg, section.antiperiodic, True)}, unknowns=int(run.sol.ndofs))
     mag = _magnets(tm, section, B, H, knee)
+    mag.update(remanence_left(B, [(tm.elements(r.name), r) for r in section.magnet_regions()], hot_magnet(spec)))
     out.state(0.0, electrical_deg=0.0, currents=amps, B=B, H=H, **mag)
     pic = dict(run.sol.picard or {})
     out.solver("static3d", formulation="edge elements, tetrahedra" if loaded else "scalar potential, tetrahedra, order %d" % s["element_order"],

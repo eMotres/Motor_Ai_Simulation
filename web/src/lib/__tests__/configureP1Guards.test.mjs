@@ -102,8 +102,9 @@ test('the panel imports the pure gate for heat, loss tiles, compact state, snaps
   assert.match(source, /T_Nm: pointGate\.accepted \? result\.T_Nm : null/);
   assert.match(source, /torque_Nm: pointGate\.accepted \? result\.T_Nm : null/);
   assert.match(source, /disabled=\{!pointGate\.accepted\}/);
-  assert.match(source, /if \(!pointGate\.showBatteryDerived \|\| !propellerCoolingActive \|\| !propId\) return/);
-  assert.match(source, /\{pointGate\.showBatteryDerived && cooled && propLoad && \(/);
+  assert.match(source, /const seriesKey = pointGate\.showBatteryDerived && propellerCoolingActive && propId\s*\?[^;]*: '';/);
+  assert.match(source, /if \(!seriesKey \|\| !propId \|\|[^\n]*\) return;/);                       // no key = no propeller data is asked for
+  assert.match(source, /\{pointGate\.showBatteryDerived && propellerCoolingActive && propLoad && /);   // the load chart
   assert.match(source, /presetDiff\(pr, knobs, batteryNumbers,/);
 });
 

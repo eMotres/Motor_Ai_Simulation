@@ -43,7 +43,7 @@ import { magnetTempError, magnetTempOverLimit, magnetTempShown, parseMagnetTempC
 import { kneePoint } from '../../lib/magnetKnee';
 import {
   EDDY_DEFAULT_STEPS, RIPPLE_SAMPLES_PER_COGGING_CYCLE, coggingCyclesPerPeriod,
-  rippleGradeSteps, adoptSteps, isStepsSource, snapStepsToRing, stepsNote,
+  rippleGradeSteps, adoptSteps, isStepsSource, snapStepsToRing, stepsChoices, stepsNote,
   type StepsSource,
 } from '../../lib/eddySteps';
 import { fetchCoupledLast, setCoupledControllerRef } from './coupledApi';
@@ -1278,7 +1278,7 @@ const SimulationPanel: React.FC<{ active?: boolean }> = ({ active = false }) => 
   // persisted or the backend cache key missed.)
   useEffect(() => { void active; void simBusy; }, [active]);
   // Steps per electrical period (transient time resolution).  Persisted.
-  // A Select over the divisors of stepsMax — the set is fixed, so free typing
+  // A Select over a fixed set (stepsChoices), so free typing
   // only produced snap surprises (user, 2026-08-01: "if fixed values —
   // let's have a choice of only those from a list").
   // Defaults follow the user's standing practice (2026-09-03): 40 steps per
@@ -1434,34 +1434,21 @@ const SimulationPanel: React.FC<{ active?: boolean }> = ({ active = false }) => 
     syncActiveMotor();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [current, frequency, rpm, phaseOffset, steps, coilTemp, endWinding, demag, eddyCoupled, torqueFilter, connection, starDelta, daxisDeg]);
-  // HARD upper bound: the sliding-band rotor can only sit on slip-ring nodes,
-  // so steps/period must DIVIDE the nodes-per-electrical-period count.  The
-  // backend (fem_solver_2d.fem_transient_sliding_band) makes that count adaptive:
+  // The slip ring's own node count per electrical period, by the solver's formula (fem_solver_2d.fem_transient_sliding_band):
   //   _slip_base       = round(1008·(gap_layers+2)/3)        // scales with air-gap layers
   //   _slip_per_period = 24·max(5, ceil(_slip_base/(24·pp))) // multiple of 24, pole-pair-divisible
-  // Mirror the SAME formula (incl. the gap_layers term — previously this used a
-  // fixed 1008 ≙ gap_layers=1, so it predicted 120 while the solver used 144 at
-  // gap_layers=2: the field kept 60 but the solver snapped it to 72).
+  // It bounds nothing any more: a count that is not a divisor of the ring RAISES the ring (solver, 2026-11-01), so EVERY count is solved
+  // exactly as asked.  Used to mark the counts that need a denser ring, and by the PWM suggestions.
   // Display-only ring prediction: the Mesh tab's gap layers (the tab mirrors
   // the machine's saved setting into mesh.gapLayers); 1/side only when unset.
   const gapLayers = storedGapLayers() ?? 1;
   const _slipBase = Math.round(1008 * (Math.max(1, gapLayers) + 2) / 3);
   const SLIP_PER_PERIOD = 24 * Math.max(5, Math.ceil(_slipBase / (24 * Math.max(polePairs, 1))));
   const stepsMax = SLIP_PER_PERIOD;         // nodes per electrical period
-  // valid step counts shown in the helper (divisors of stepsMax, ≥12)
+  // counts that fit the ring as it is (divisors of stepsMax, ≥12)
   const validSteps = Array.from({ length: stepsMax }, (_, i) => i + 1)
     .filter(d => stepsMax % d === 0 && d >= 12);
-  // ABOVE the ring is legal now: the solver RAISES the slip density to the
-  // requested count (fine PWM steps must be honoured, not capped), so a count
-  // past stepsMax is run exactly as asked and must not be pulled back.
-  const snapSteps = (v: number) => snapStepsToRing(v, stepsMax);
-  // The stored count is NOT rewritten onto the ring any more (it used to be,
-  // on mount, before the geometry had loaded — against the placeholder pole
-  // count).  It is the REQUEST; the solver snaps it and reports the snap
-  // (n_steps_per_period_requested / steps_snapped), and the line under the
-  // picker says so before the run.
-  const stepsRan  = snapSteps(steps);
-  const stepsLine = stepsNote(steps, stepsRan, stepsMax, stepsMigratedFrom);
+  const stepsLine = stepsNote(steps, stepsMigratedFrom);
   // ── V₁ SEED from the last CURRENT-drive run of THIS machine ────────────
   // The two-pass workflow the user works in: fix the point on the current
   // drive, where the torque is what you dial in; then run the inverter at the
@@ -1562,15 +1549,9 @@ const SimulationPanel: React.FC<{ active?: boolean }> = ({ active = false }) => 
     for (let d = want; d <= stepsMax; d++) if (stepsMax % d === 0) return d;
     return stepsMax;
   })();
-  // The picker's options: the divisor grid, plus whatever is currently set and
-  // whatever the PWM rule suggests when those sit above the ring (legal now —
-  // the solver raises the slip density instead of capping the request).  An
-  // option that is not in the list renders as an empty Select.
-  const stepsOptions = Array.from(new Set([
-    ...validSteps,
-    ...(steps > stepsMax ? [steps] : []),
-    ...(suggestSteps > stepsMax ? [suggestSteps] : []),
-  ])).sort((a, b) => a - b);
+  // The picker's options: the counts of the ring as it is, plus the ones that raise it: the current count, the machine's default, the
+  // two presets' counts (48 to optimise, 96 for a final point) and the PWM suggestion.  The count that is set is always in the list.
+  const stepsOptions = stepsChoices(validSteps, steps, defaultSteps, suggestSteps);
   // ── rotor angle / PINN training settings removed ──────────────────────
   // FEM auto-run now sweeps the rotor through the full electrical period,
   // and the PINN run button is gone (no Modulus dependency).  Kept as
@@ -2401,8 +2382,8 @@ const SimulationPanel: React.FC<{ active?: boolean }> = ({ active = false }) => 
                                             active?: boolean }> };
               const rows: Row[] = [];
               if (drive === 'pwm_voltage' && pwmCarriers > 0) {
-                const fastN = snapSteps(4 * pwmCarriers) >= 4 * pwmCarriers
-                  ? snapSteps(4 * pwmCarriers) : stepsMax;
+                const fastRing = snapStepsToRing(4 * pwmCarriers, stepsMax);
+                const fastN = fastRing >= 4 * pwmCarriers ? fastRing : stepsMax;
                 rows.push({
                   key: 'res', label: 'Resolution',
                   ok: stepsPerSwitch >= 16, warn: stepsPerSwitch >= 4,
@@ -2767,21 +2748,21 @@ const SimulationPanel: React.FC<{ active?: boolean }> = ({ active = false }) => 
             <Select
               labelId="steps-pp-label"
               label={tx('stepsPerElectricalPeriod')}
-              value={stepsOptions.includes(steps) ? steps : snapSteps(steps)}
+              value={steps}
               onChange={e => {
                 const v = Number(e.target.value);
-                pickSteps(v, v === snapSteps(defaultSteps));
+                pickSteps(v, v === defaultSteps);
               }}
               endAdornment={
                 <InputAdornment position="end" sx={{ mr: 2.5 }}>
-                  <HelpTip title={`Transient time resolution. Eddy-current runs default to ${defaultSteps} steps per period: ${RIPPLE_SAMPLES_PER_COGGING_CYCLE} samples per cogging cycle (${coggingCycles} per electrical period) so the reported ripple/cogging is resolved, never below ${EDDY_DEFAULT_STEPS} (BDF2 reads the magnet loss about −4 % at 36 steps, −1 % at 72); any count in the list is solved exactly as picked. Up to ${stepsMax} the count must be a DIVISOR of ${stepsMax} — the slip-ring nodes per electrical period for this machine — so the rotor lands on whole mesh nodes. ABOVE ${stepsMax} the solver raises the slip-ring density to match the request exactly (needed to resolve a PWM carrier); the band mesh is then denser and the run slower.`} />
+                  <HelpTip title={tx('stepsTip', { def: defaultSteps, samples: RIPPLE_SAMPLES_PER_COGGING_CYCLE, cycles: coggingCycles, min: EDDY_DEFAULT_STEPS, ring: stepsMax })} />
                 </InputAdornment>
               }
             >
               {stepsOptions.map(v => (
                 <MenuItem key={v} value={v}>
-                  {v}{v > stepsMax ? '  · raises the slip ring' : ''}
-                  {v === snapSteps(defaultSteps) ? '  · default' : ''}
+                  {v}{stepsMax % v ? `  · ${tx('stepsFinerRing')}` : ''}
+                  {v === defaultSteps ? `  · ${tx('stepsDefault')}` : ''}
                 </MenuItem>
               ))}
             </Select>
@@ -2789,7 +2770,7 @@ const SimulationPanel: React.FC<{ active?: boolean }> = ({ active = false }) => 
           {stepsLine && (
             <Box sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.375, mt: -0.75, mb: 1 }}>
               <Typography sx={{ fontSize: 10.5, color: 'text.secondary' }}>
-                {`${stepsMigratedFrom ?? steps} → ${stepsRan} (auto)`}
+                {`${stepsMigratedFrom} → ${steps}`}
               </Typography>
               <HelpTip title={stepsLine} />
             </Box>

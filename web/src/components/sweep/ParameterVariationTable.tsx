@@ -33,6 +33,9 @@ import { flagValue } from '../../lib/geometryFlag';
 import { canWriteServer } from '../../lib/localAuth';
 import { recalculateOutcome } from '../../lib/recalculateOutcome';
 import type { GeometryApplyOutcome } from '../../lib/geometryApplyOutcome';
+import ResetToStored from '../geometry/ResetToStored';
+import { useLastMotorState } from '../../lib/lastMotor';
+import { useUIStore } from '../../stores/uiStore';
 import { useWireStock } from '../materials/useWireStock';
 import { stockHint } from '../../lib/wireStock';
 import { useTranslation } from 'react-i18next';
@@ -149,7 +152,22 @@ const optSwitchSx = {
 const FAMILY_API = import.meta.env.VITE_API_URL ?? 'http://localhost:8001';
 
 
+/** What the store holds before a motor is there: `null` = an account with no motor open, `{}` = the geometry has not been read yet.  The table
+ *  below is drawn for a real geometry only: a missing value there would read as 0, and 48 zeros are not a motor. */
 const ParameterVariationTable: React.FC = () => {
+  useTranslation('geometry');
+  const geometry = useMotorStore((s) => s.geometry) as Record<string, unknown> | null;
+  const restoring = useLastMotorState().status === 'loading';
+  const setActiveTab = useUIStore((s) => s.setActiveTab);
+  if (geometry && Object.keys(geometry).length) return <ParameterTable />;
+  if (geometry || restoring) return <Box sx={{ display: 'flex', justifyContent: 'center', py: 3 }}><CircularProgress size={20} /></Box>;
+  return <Box data-testid="geometry-no-motor" sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 1.5, py: 3 }}>
+    <Typography sx={{ fontSize: 13, color: 'var(--text-1)' }}>{tx('noMotor')}</Typography>
+    <Button size="small" variant="contained" onClick={() => setActiveTab('motors')} sx={{ textTransform: 'none' }}>{tx('openMotors')}</Button>
+  </Box>;
+};
+
+const ParameterTable: React.FC = () => {
   useTranslation('geometry'); // re-render on language change; lazy-loads the namespace
   const [dialogOpen, setDialogOpen] = useState(false);
 
@@ -382,6 +400,7 @@ const ParameterVariationTable: React.FC = () => {
           </IconButton>
         </Tooltip>
         <Box sx={{ flex: 1 }} />
+        <ResetToStored />
         <Button
           size="small"
           startIcon={<AddIcon sx={{ fontSize: 14 }} />}

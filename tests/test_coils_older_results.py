@@ -646,6 +646,9 @@ def test_a_3d_run_is_not_compared_with_a_2d_result_of_before(monkeypatch):
     monkeypatch.setattr(F, "config_doc", lambda *_a: cfg)
     monkeypatch.setattr(F, "_die_doc_for_sig", lambda *_a: die)
     assert C.stored_2d(POINT, "aa", GEO_24) == {"missing": "older_coils", "daxis_deg": 60.0}, "the caller turns the axis, it is not measured again"
+    assert C.stored_2d(POINT, "bb", GEO_24) == {"missing": "older_coils"}, "said before anything else that differs; the axis of another motor is not taken"
+    filed["rated"] = run(coil_placement=TAG)
+    assert C.stored_2d(POINT, "bb", GEO_24)["missing"] == "other_motor", "a run of today is judged by its motor"
     filed.clear()
     assert C.stored_2d(POINT, "aa", GEO_24) == {"missing": "older_coils"}, "nor with the result the catalogue motor carries"
     filed["rated"] = run(coil_placement=TAG, daxis_deg=210.0)

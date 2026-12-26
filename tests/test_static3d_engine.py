@@ -44,6 +44,58 @@ def test_knee_of_a_hot_magnet_of_the_library():
     assert knees[0] < 0.0 < knees[1] < knees[2] < 0.6 * cold.at_temperature(150.0).Br                          # the hotter, the earlier
 
 
+#: public motors: folder of the card (``None`` = the motor of the default configuration), configuration, changes.  The last one is the 100 mm sheet with twice the
+#: segments, on the diameter that keeps its slot pitch.
+MOTORS = {"12 slots, 14 poles, 30 mm": ("CIANO14 30_10", "L10.yaml", {}), "24 slots, 28 poles, 100 mm": ("100 mm \u00b7 24s-28p mid-torque", "L15.yaml", {}),
+          "24 slots, 20 poles, 150 mm": ("CIANO20 150_35 new", "L35.yaml", {}), "24 slots, 28 poles, 200 mm": (None, None, {}),
+          "48 slots, 56 poles, 175 mm": ("100 mm \u00b7 24s-28p mid-torque", "L15.yaml", {"stator_diameter": 175.0, "num_seg": 8, "num_slots": 48, "num_poles": 56})}
+
+
+def current_from_magnets_deg(section, m, daxis_deg, gammas):
+    """Angle between the space vectors of the current and of the magnets' own flux in one and the same 3-D model (its section), for each gamma [electrical deg]."""
+    from motor_ai_sim.field3d.engine import currents
+    turn, flat = np.exp(2j * np.pi / 3.0 * np.arange(3)), m.plane()
+    try:
+        linkage = flat.solve({}, tol=1e-2, max_newton=60).linkage
+    finally:
+        flat.release()
+    amps = [currents({"inputs": {"current_A_rms": 10.0, "gamma_deg": g, "connection": "1S", "daxis_deg": daxis_deg}}, section, 0.0, m.axis_turned_deg) for g in gammas]
+    vector = lambda q: complex(np.array([q[p] for p in "ABC"]) @ turn)                                                             # noqa: E731
+    return [float(np.degrees(np.angle(vector(i) / vector(linkage)))) for i in amps]
+
+
+@pytest.mark.parametrize("name", list(MOTORS))
+def test_the_current_stands_a_quarter_turn_from_the_magnets_of_the_same_model(name):
+    """gamma = 0 is current on the q axis: 90 degrees ahead of the magnets' flux, on every slot count.  The d axis is the one the 2-D solver MEASURES for this
+    motor.  With 24 and 48 slots its slot numbers put every coil one slot further than the tooth it is wound on, where the coil of the 3-D model stands."""
+    pytest.importorskip("motor_ai_sim.field3d.engine")
+    import pathlib
+    import yaml
+    from motor_ai_sim.config import get_config
+    from motor_ai_sim.field3d import daxis
+    from motor_ai_sim.material_context import set_request_materials
+    from motor_ai_sim.passport_v1.snapshot import resolve_geometry
+    from motor_ai_sim.simulation.geometry_2d import merge_geo_override
+    from motor_ai_sim.simulation.static3d.motor_geometry import load_motor_section
+    from motor_ai_sim.simulation.static3d.wound_machine import WoundMachine
+    folder, config, change = MOTORS[name]
+    if folder is None:
+        geo = dict(get_config()["geometry"])
+    else:
+        die, cfg = (yaml.safe_load((pathlib.Path(__file__).resolve().parents[1] / "config" / "dies" / folder / n).read_text(encoding="utf-8")) for n in ("die.yaml", config))
+        geo = resolve_geometry(die, cfg)
+    geo = merge_geo_override(geo, change) if change else geo
+    set_request_materials({"assignment": {"stator_core": "B15AHV950M", "rotor_core": "B15AHV950M", "magnet": "F52SH_120C", "shaft": "Aluminium_6061"}, "materials": {}})
+    try:
+        section = load_motor_section(geo_override=geo)
+        assert "%d slots, %d poles" % (section.num_slots, 2 * section.pole_pairs) in name
+        m = WoundMachine.build(section.geo, section=section, scale=1.6, check_only=True)
+        axis = daxis.measure(geo, "1S", lambda *a: None)
+        assert current_from_magnets_deg(section, m, axis, (0.0, 15.0)) == pytest.approx([90.0, 105.0], abs=2.0), "d axis %.2f, winding turned by %d" % (axis, m.turned_slots)
+    finally:
+        set_request_materials(None)
+
+
 @pytest.fixture(scope="module")
 def runs(tmp_path_factory):
     pytest.importorskip("motor_ai_sim.field3d.run_format")          # the page's own package
@@ -81,4 +133,5 @@ def test_loaded_run_carries_the_current_in_the_wire(runs):
     assert abs(sum(amps.values())) < 1e-9 * max(map(abs, amps.values())) and max(map(abs, amps.values())) > 20.0
     assert {c["phase"] for c in doc["coils"]} <= {"A", "B", "C"} and all(c["sense"] in (-1, 1) for c in doc["coils"])
     assert doc["numbers"]["flux_linkage_Wb"]["value"] > runs["no_load"][0]["numbers"]["flux_linkage_pm_Wb"]["value"]
+    assert "br_left_pct" in doc["states"][0]["names"]
     assert doc["numbers"]["demag_margin_min_T"]["value"] < runs["no_load"][0]["numbers"]["demag_margin_min_T"]["value"] < 2.1          # cold: knee near -0.6 T, B in a magnet below 1.44 T

@@ -81,6 +81,41 @@ def test_the_share_of_the_magnet_beyond_the_knee_counts_volume_and_every_angle(t
     assert "demag_volume_pct" not in write_run(tmp_path / "c").doc["numbers"]                    # no magnet field, no number
 
 
+def test_the_loss_map_holds_every_solid_part_and_is_absent_without_losses(tmp_path):
+    parts = [{"id": 0, "name": "air", "kind": "air"}, {"id": 1, "name": "stator_core", "kind": "stator"}, {"id": 2, "name": "magnet_0", "kind": "magnet"}]
+    w = RunWriter(tmp_path / "a", {})
+    w.mesh_prism([[0, 1, 0], [0, 0, 1]], [[0], [1], [2]], [0, 1, 2, 3], [[1], [2], [0]], parts, {})
+    w.state(0.0, B=np.zeros((3, 3)))
+    w.mean(p_iron=[7.0, np.nan, np.nan], p_magnet=[np.nan, 3.0, np.nan])
+    w.finish()
+    r = Run.open(tmp_path / "a")
+    assert "loss" in r.fields(0) and "loss" not in (r.doc["mean"]["names"])
+    np.testing.assert_array_equal(unpack(field_block(r, 0, "loss"))["arrays"]["data"], [7.0, 3.0, np.nan])
+    none = write_run(tmp_path / "b")
+    assert "loss" not in none.fields(0)
+    with pytest.raises(KeyError):
+        none.field(0, "loss")
+
+
+def test_the_demagnetisation_map_is_the_rule_of_the_2d_page():
+    """A magnet above its knee keeps everything; beyond it the loss is what the 2-D class says for the same field."""
+    from types import SimpleNamespace
+    from motor_ai_sim.field3d.engine import remanence_left
+    from motor_ai_sim.simulation.demag import MagnetDemag
+    mu0, mu, br = 4e-7 * np.pi, 1.05, 1.2
+    top = [(-1e5 * k, br - mu * mu0 * 1e5 * k) for k in range(6)]                              # reversible to -500 kA/m, then the fall
+    card = SimpleNamespace(bh_curve=[(-6e5, -0.6), *top[::-1]])
+    M = br / mu0
+    B = np.array([[0.9, 0.2, -0.9, 5.0], [0.0, 0.0, 0.0, 0.0], [0.3, 0.3, 0.3, 0.3]])          # two cells along +x, one of a magnet along -x, one outside
+    east, west = SimpleNamespace(M=(M, 0.0, 0.0), mu_r=mu), SimpleNamespace(M=(-M, 0.0, 0.0), mu_r=mu)
+    left = remanence_left(B, [(np.array([0, 1]), east), (np.array([2]), west)], card)["br_left_pct"]
+    assert left[0] == pytest.approx(100.0, abs=0.1) and left[2] == pytest.approx(left[0]) and np.isnan(left[3])
+    own = np.ones(1)
+    MagnetDemag({0: np.array([0])}, {0: SimpleNamespace(Mx=M, My=0.0, mu_r=mu, bh_curve=card.bh_curve)}, None, own).update(np.array([0.2]), np.array([0.0]))
+    assert left[1] == pytest.approx(100.0 * own[0]) and left[1] < 98.0
+    assert remanence_left(B, [(np.array([0]), east)], SimpleNamespace(bh_curve=None)) == {}
+
+
 def test_a_run_without_a_winding_body_has_none(tmp_path):
     assert coil_block(write_run(tmp_path / "a")) is None
 
@@ -348,8 +383,17 @@ def test_a_catalogue_motor_brings_its_own_2d_result(card):
     assert C.stored_2d(pt, "aa", None)["checked"] is False
     assert C.stored_2d({**pt, "rpm": 3100}, "aa", CARD_GEO) == {"missing": "other_point"} and C.stored_2d({**pt, "duty": "peak"}, "aa", CARD_GEO) == {"missing": "no_run"}
     for other in ({"connection": "4P"}, {"star_delta": "delta"}, {"materials": {"magnet": "M2"}}, {"own_cards": "x"}):
-        assert C.stored_2d({**pt, **other}, "aa", CARD_GEO) == {"missing": "other_motor"}, other
-    assert C.stored_2d(pt, "aa", {**CARD_GEO, "air_gap": 0.0005}) == {"missing": "other_motor"}
+        want = {"connection": {"key": "connection", "from": "2S", "to": "4P"}, "star_delta": {"key": "star_delta", "from": "star", "to": "delta"},
+                "materials": {"key": "material", "part": "magnet", "from": "M1", "to": "M2"}, "own_cards": {"key": "own_cards", "from": None, "to": None}}[next(iter(other))]
+        got = C.stored_2d({**pt, **other}, "aa", CARD_GEO)
+        assert got == {"missing": "other_motor", "differs": [{**want, "unit": ""}]}, other
+        assert C.tables({"numbers": {}}, got)["two_d"] == got                                           # and the page gets the names
+    assert C.stored_2d(pt, "aa", {**CARD_GEO, "air_gap": 0.0005}) == {
+        "missing": "other_motor", "differs": [{"key": "geometry", "part": "air_gap", "from": 0.0003, "to": 0.0005, "unit": ""}]}
+    both = C.stored_2d(pt, "aa", {**CARD_GEO, "air_gap": 0.0005, "stator_outer_radius": 0.021})["differs"]
+    assert [d["part"] for d in both] == ["air_gap"]                                                      # a radius that follows from others is left out ...
+    only = C.stored_2d(pt, "aa", {**CARD_GEO, "stator_outer_radius": 0.021})["differs"]
+    assert [d["part"] for d in only] == ["stator_outer_radius"]                                          # ... unless it is all there is
     card["stale"] = True
     assert C.stored_2d(pt, "aa", CARD_GEO) == {"missing": "other_motor"}                                # the card was changed after its result
     card["stale"] = None
@@ -485,6 +529,23 @@ def test_the_next_run_is_expected_to_take_as_long_as_the_whole_last_one(folder):
         assert (row["engine"], row["first_s"], row["gb"]) == ("prisms", seconds, 1.5)
 
 
+def axis_runs(folder, *seconds):
+    """Finished runs of 50 s each that measured their d axis first, in so many seconds."""
+    for n, took in enumerate(seconds):
+        p = folder / "runs" / rid(n) / "run.json"
+        write_run(p.parent)
+        doc = json.loads(p.read_text(encoding="utf-8"))
+        doc["timing"], doc["solver"], doc["daxis_s"] = {"first_s": 40.0, "next_s": None, "states": 1}, {**doc["solver"], "wall_s": 50.0 + took, "peak_gb": 1.5}, took
+        p.write_text(json.dumps(doc), encoding="utf-8")
+
+
+def test_measuring_the_d_axis_is_learnt_apart_from_the_run_itself(folder):
+    """A motor needs it once: it is no part of what its next run takes, and a new motor is told what the others needed."""
+    assert ST.axis_seconds() is None
+    axis_runs(folder, 20.0, 90.0, 30.0)
+    assert ST.axis_seconds() == 30.0 and [r["first_s"] for r in ST.measured({"static": "prisms"})] == [50.0] * 3
+
+
 # ── routes ──
 
 def wait(run_id, headers, until=("done", "error", "cancelled")):
@@ -506,6 +567,17 @@ def solver(fake, monkeypatch):
 
 BODY = {"point": {"current_A_rms": 10, "gamma_deg": 5, "rpm": 3000, "daxis_deg": 210, "magnet_temp_c": 80}, "preset": "quick",
         "geo": None, "mat": json.dumps({"assignment": {"stator_core": "20SW1200", "rotor_core": "20SW1200", "magnet": "N45SH"}, "materials": {}})}
+
+
+def test_the_plan_of_a_motor_without_a_d_axis_counts_the_time_to_measure_it(env, folder, solver, monkeypatch):                  # noqa: F811
+    from motor_ai_sim.field3d import daxis
+    monkeypatch.setattr(daxis, "known", lambda *a: None)
+    ask = lambda axis: client.post("/api/static3d/runs/plan", json={**BODY, "point": {**BODY["point"], "daxis_deg": axis}}, headers=env["admin"]).json()["estimate"]  # noqa: E731
+    first, typed = ask(None), ask(0)
+    assert first["daxis_s"] == daxis.SECONDS and first["seconds"] == typed["seconds"] + daxis.SECONDS and "daxis_s" not in typed
+    axis_runs(folder, 20.0, 90.0, 30.0)
+    first, typed = ask(None), ask(0)
+    assert first["daxis_s"] == 30 and first["seconds"] == typed["seconds"] + 30
 
 
 def test_plan_start_progress_list_read_delete(env, folder, solver):                                                             # noqa: F811

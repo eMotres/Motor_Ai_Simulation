@@ -2,7 +2,7 @@
 // Routes: POST template | evaluate | assembly | pose | step (a zip), GET catalogues.  Every POST answers the core's schema-v1 record;
 // a refused body answers 422 {"detail":{"error":"validation","errors":[{path,code,message}]}}, path being an RFC 6901 pointer.
 import type { DrivetrainRequest, DrivetrainResponse } from './drivetrain';
-import { filenameFromDisposition } from '../../lib/model3d';
+import { filenameFromDisposition } from '../../lib/model3d.ts';
 import type { GearboxTreeData } from '../../lib/partTree';
 import type { BoxIndex, BoxList, BoxRecord, CataloguesAnswer, FieldError, GearboxResponse, PlainBody, RequestRecord } from './types';
 

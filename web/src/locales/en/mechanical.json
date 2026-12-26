@@ -57,8 +57,12 @@
     "fitTip": "Cold radial fit of the hub in the rotor bore: plus is interference, minus is clearance, 0 is line to line. A hub that is hotter or grows more than the ring adds to it. Left empty, the joint is line to line and heat does not change it."
   },
   "scope": {
+    "noFriction": "Solved without friction: with friction the contact between the parts did not settle",
+    "noFrictionTip": "The solver tried twice with the friction set under Contacts and neither try settled. The stresses, safety factors and magnet retention here are of the same rotor with frictionless joints. Whether friction could carry the torque is not answered.",
     "static": "Static strength: fatigue and repeated start-stop loading are not computed",
     "staticTip": "Every safety factor here is strength over stress under one steady load. Cracks that grow over many start-stop cycles or under the torque ripple need a fatigue strength, a mean-stress rule and a cycle count; friction under a repeated load needs its history. None of these is in the model.",
+    "limitNoFriction": "Limit speed: {n} of the {total} speeds were solved without friction",
+    "limitNoFrictionTip": "At these speeds the contact between the parts did not settle with friction, and the safety factor the search used is of the same rotor with frictionless joints.",
     "missing": "{part}: not checked for {modes} — the material card has no value",
     "missingTip": "The factor is the smallest one over the failure modes that were evaluated. These modes were not, because the material card carries no strength for them.",
     "overTemp": "{part} at {temp} °C is above the {limit} °C limit of its material — its strength is not valid",

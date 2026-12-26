@@ -269,7 +269,7 @@ export async function applyDutyEverywhere(die: string, cfg: string, duty: string
     // the L90's Al2O3 was lost this way, 2026-10-30) is said once, on the same
     // line, never silently filled.
     if (p.material_note) result.message += ` — ${p.material_note}`;
-    loadFinished();
+    loadFinished(die, cfg);
     return result;
   } finally {
     endDutyApply();

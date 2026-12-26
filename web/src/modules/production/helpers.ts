@@ -468,7 +468,7 @@ export function computeClientProcurementStatus(line: {
     expectedArrival = line.confirmed_on;
   } else if (line.requested_on) {
     expectedArrival = line.requested_on;
-  } else if (line.ordered_on && leadTime >= 0) {
+  } else if (line.ordered_on && leadTime > 0) {   // 0 = no delivery time was given: the order date is not the arrival
     const d = new Date(line.ordered_on);
     if (!isNaN(d.getTime())) {
       d.setDate(d.getDate() + leadTime);

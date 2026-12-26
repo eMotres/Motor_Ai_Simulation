@@ -213,6 +213,9 @@ CLOSED: tuple[tuple[str, str], ...] = tuple((r.replace("~", PRODUCTION, 1), why)
               /api/presets/{preset_id}
               /api/presets/{preset_id}/apply
               /api/presets/{preset_id}/lock
+              /api/notices/admin
+              /api/notices/admin/{nid}/withdraw
+              /api/admin/agent_designs/{design_id}
               /api/admin/owner-report/send
               /api/admin/notice"""),
     (SUPPLIER, """~/offers/mine/{part_id}

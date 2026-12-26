@@ -9,8 +9,9 @@ from typing import Any, Callable, Dict, Mapping, Optional, Tuple
 
 log = logging.getLogger(__name__)
 
-#: the no-load period of the 12-slot, 14-pole motor of 40 mm on 2 threads: 18 of its 24 frames in 65 s (job s3ui-api4, 26 Dec 2026)
-SECONDS = 90
+#: what measuring it takes until a run of this workspace says it better (``store.axis_seconds``): 41, 36 and 58 s inside the runs of three public motors of 30, 100
+#: and 200 mm with 12 and 24 slots, 2 threads of a busy server (job s3x-189, 26 Dec 2026)
+SECONDS = 40
 
 
 def _machine(override: Optional[Mapping[str, Any]], connection: Optional[str]) -> Tuple[Any, Dict[str, Any], Dict[str, Any]]:

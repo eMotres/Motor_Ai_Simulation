@@ -10,7 +10,7 @@ import SubTabs from '../common/SubTabs';
 import { HeaderTabs } from '../common/PanelHeader';
 
 export type AdminSectionId =
-  | 'overview' | 'users' | 'directory' | 'signups' | 'servers' | 'usage' | 'agents' | 'agentActivity' | 'takes' | 'catalogs' | 'motorsAccess' | 'productionAccess' | 'motorOverview' | 'projects' | 'digests' | 'mailing' | 'logs' | 'downloads3d' | 'verification' | 'analytics' | 'activity';
+  | 'overview' | 'users' | 'directory' | 'signups' | 'servers' | 'usage' | 'takes' | 'catalogs' | 'motorsAccess' | 'productionAccess' | 'motorOverview' | 'projects' | 'digests' | 'logs' | 'downloads3d' | 'verification' | 'analytics' | 'activity';
 
 export interface AdminSectionDef { id: AdminSectionId; label: string; badge?: number }
 
@@ -21,8 +21,6 @@ export const ADMIN_SECTIONS: { id: AdminSectionId; label: string }[] = [
   { id: 'signups', label: 'Sign-ups' },
   { id: 'servers', label: 'Servers' },
   { id: 'usage', label: 'Usage & pricing' },
-  { id: 'agents', label: 'Agents' },
-  { id: 'agentActivity', label: 'Agent activity' },
   { id: 'takes', label: 'Motor takes' },
   { id: 'catalogs', label: 'Catalogs' },
   { id: 'motorsAccess', label: 'Motors access' },
@@ -31,7 +29,6 @@ export const ADMIN_SECTIONS: { id: AdminSectionId; label: string }[] = [
   { id: 'motorOverview', label: 'Overview' },
   { id: 'projects', label: 'Projects' },
   { id: 'digests', label: 'Digests' },
-  { id: 'mailing', label: 'Mailing & notices' },
   { id: 'logs', label: 'Logs / Events' },
   { id: 'downloads3d', label: '3D downloads' },
   { id: 'verification', label: 'Verification' },

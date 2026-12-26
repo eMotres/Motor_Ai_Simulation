@@ -189,8 +189,7 @@ const MotorsCatalog: React.FC = () => {
       <MyMotorsPanel />
       {/* MCP Stage 3 drafts + the agent job queue used to show here too
           (owner 2026-09-30: not a catalog concern) — drafts are now in
-          Configure ("My agent drafts"), and every account's drafts + runs are
-          in Admin -> Agent activity. */}
+          Configure ("My agent drafts"). */}
 
       {diams.length === 0 && appFilter !== 'all' && allDies.length > 0 && loaded && !failed ? (
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap', color: 'var(--text-4)' }}>

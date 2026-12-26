@@ -10,7 +10,9 @@ adds nothing. The chat keeps no copy and no cached preview: a right that was tak
 
 1. `MOTRES_CHAT_CALLS_SECRET` (32 characters or more) on both servers. Not set: every route is a 404.
 2. Admin > Projects > the project > "Files in the chat" (`PUT /api/admin/projects/{id}/chat` with `{"linked": true}`). Default off.
-   Off, a closed project and an archived project answer like a project that does not exist.
+   Off, a closed project and an archived project answer like a project that does not exist. A project that was archived because its
+   customer had not opened it for 30 days (`motor_ai_sim.project_auto_archive`) is Active again with the first call for that owner in
+   person, before the answer; a call of an agent or for another member does not wake it.
 
 ## The call
 
@@ -57,6 +59,14 @@ Files with prices and archived files are not in the list, for anybody.
 The bytes as an attachment, `Cache-Control: no-store`. A model: the STEP; with `view=glb` its 3-D view (`model/gltf-binary`), which needs
 no NDA. Every answer with bytes is a row in the traced download log (person, file, SHA-256, `via: chat`, the agent's name); when the row
 cannot be written the file is not served.
+
+### `POST /api/integrations/chat/projects/activity`
+
+When the last message was written in the room of a project: `{"n": "<random>", "projects": {"<project id>": "<ISO time>" | null}}`, null
+for a room without a message, 200 projects at most, signed over the body like every call. Answer `{"ok": true}`. Send it once a day for
+every linked project, to the EU server (the other one answers 503 `unavailable`). Only these times are kept, only of linked projects; an
+unknown id is dropped without a word. A project with a message in the last 30 days is not archived; a linked project the chat has not
+reported for 3 days is not archived either.
 
 ## Refusals
 

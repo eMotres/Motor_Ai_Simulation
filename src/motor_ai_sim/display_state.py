@@ -2,7 +2,8 @@
 
 Owner: "an interface to archive a project or mark it not current for now; better to hide it, so that it can be resumed
 at any moment", corrected the same day: a parked object never wakes by itself - it stays parked until
-an admin or engineer sets it back to Active.
+an admin or engineer sets it back to Active.  One exception (owner 2026-12-26): a customer project that
+``project_auto_archive`` archived (``by: auto``) is Active again when the customer opens it.
 
 A PRESENTATION state for staff (admins and engineers) only.  It is not a security boundary and it changes nothing else:
 nothing is deleted, moved or renamed, no access changes, the customer and the factory see their project / production exactly
@@ -33,7 +34,7 @@ from __future__ import annotations
 import os
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Callable, Dict, Optional
 
 from motor_ai_sim import json_store
 
@@ -108,17 +109,19 @@ def _now() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
-def set_state(key: str, state: Optional[str], *, by: str, reason: str = "") -> Optional[Dict[str, Any]]:
+def set_state(key: str, state: Optional[str], *, by: str, reason: str = "", at: str = "",
+              when: Optional[Callable[[Optional[Dict[str, Any]]], bool]] = None) -> Optional[Dict[str, Any]]:
     """Set (``state`` in STATES) or clear (``state`` None) the explicit state of ``key``; returns the new record or None.
 
-    Read-latest, merge, atomic write under the store's lock: a parallel change of another object is never lost."""
+    Read-latest, merge, atomic write under the store's lock: a parallel change of another object is never lost.  ``when`` is asked
+    under that lock with the present record; False changes nothing (None is returned).  ``at``: the time of the change, now by default."""
     if state is not None and state not in STATES:
         raise ValueError(f"state must be one of {STATES}")
     kind = key.split(":", 1)[0]
     if kind not in KINDS:
         raise ValueError("invalid object key")
     reason = " ".join(str(reason or "").split())[:REASON_MAX]
-    at = _now()
+    at = at or _now()
     out: Dict[str, Any] = {}
 
     def mutate(data: Any) -> Any:
@@ -126,6 +129,8 @@ def set_state(key: str, state: Optional[str], *, by: str, reason: str = "") -> O
             data = _empty()
         states = data.setdefault("states", {})
         history = data.setdefault("history", [])
+        if when is not None and not when(states.get(key)):
+            return data
         before = (states.get(key) or {}).get("state")
         if state is None:
             states.pop(key, None)

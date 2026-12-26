@@ -12,6 +12,8 @@ signature is ``chat_calls``.
     GET /api/integrations/chat/letters/template                 its text (``chat_letters``; docs/CHAT_LETTERS.md)
     POST /api/integrations/chat/translate                       one message in the language somebody reads in (``chat_translate``;
                                                                 docs/CHAT_TRANSLATE.md)
+    POST /api/integrations/chat/projects/activity               when the last message was written in the rooms of these projects: one of
+                                                                them in use is not archived (``project_auto_archive``)
 
 AeroStator decides per call, per person and per file, by the rules of the project page; the chat's own roles add nothing.  Closed here
 in addition: price-restricted and archived files, for everybody.  A project answers only while an admin has linked it to the chat
@@ -27,7 +29,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, Response
 
-from motor_ai_sim import chat_calls as CC
+from motor_ai_sim import chat_calls as CC, json_store
 from motor_ai_sim.development import access, documents, project_model3d as PM, store
 
 log = logging.getLogger(__name__)
@@ -62,15 +64,18 @@ def _call(request: Request, allowed: Tuple[str, ...] = ()) -> Tuple[Dict[str, An
 
 def _project(user: Dict[str, Any], project_id: str) -> Dict[str, Any]:
     """The project when it is linked to the chat, not archived, and this person may open it; otherwise one and the same answer, after the
-    same reads whatever the reason: neither the body nor the time tells a stranger that the project exists."""
-    from motor_ai_sim import display_state as DS
+    same reads whatever the reason: neither the body nor the time tells a stranger that the project exists.  A visit of the customer
+    counts before the state is read: a project archived because nobody opened it opens at the first press."""
+    from motor_ai_sim import display_state as DS, project_auto_archive
     stored = store.get_project(project_id) or {}
     status = stored.get("status")
-    shown = DS.effective("project", DS.object_key("project", project_id=project_id), status)["state"]
     try:
         project = access.project_for(user, project_id)[1]
     except HTTPException:
         project = None
+    if project is not None and stored.get("chat_linked") is True:
+        project_auto_archive.visit(user, project)
+    shown = DS.effective("project", DS.object_key("project", project_id=project_id), status)["state"]
     if project is None or stored.get("chat_linked") is not True or status == "closed" or shown == "archived":
         raise CC.Refused(404, "no_project")
     return project
@@ -213,6 +218,30 @@ def _status(subs: list) -> Dict[str, Dict[str, Any]]:
         return sign_on_people.status("chat", subs)
     except (oauth.OAuthError, users.StoreUnavailable) as e:
         raise CC.Refused(503, "unavailable") from e
+
+
+@router.post("/projects/activity")
+async def projects_activity(request: Request):
+    from motor_ai_sim import project_auto_archive as PAA
+    try:
+        raw = await CC.read_body(request, _MAX_BODY)
+        d = _body(raw)
+        n, rooms = d.get("n"), d.get("projects")
+        CC.verify("POST", CC.target_of(request), request.headers, n if isinstance(n, str) else "", raw)
+        if set(d) != {"n", "projects"} or not isinstance(rooms, dict) or len(rooms) > _MAX_PEOPLE:
+            raise CC.Refused(422, "bad_request")
+        times = {pid: PAA.parse_time(t) if isinstance(t, str) else None for pid, t in rooms.items()}
+        if any(t is not None and times[pid] is None for pid, t in rooms.items()):
+            raise CC.Refused(422, "bad_request")
+        if not PAA.here():
+            raise CC.Refused(503, "unavailable")
+        await run_in_threadpool(PAA.chat_report, times)
+        return JSONResponse({"ok": True}, headers=_NO_STORE)
+    except CC.Refused as e:
+        return _refusal(e)
+    except (OSError, json_store.StoreUnreadable) as e:
+        log.warning("activity of the chat rooms not kept (%s: %s)", type(e).__name__, e)
+        return _refusal(CC.Refused(503, "unavailable"))
 
 
 @router.post("/people/search")

@@ -8,6 +8,7 @@ export const ASSISTANT_PAGES: Record<string, string[]> = {
   part_delete: ['production:tabs.bom'],
   bom_excel: ['production:tabs.bom', 'production:bomExcel.upload'],
   invoice: ['production:tabs.bom', 'production:invoice.open'],
+  shop_orders: ['production:tabs.orders', 'production:shopOrders.title'],
   order_suppliers: ['production:tabs.bom', 'production:order.addSupplier'],
   order_quotations: ['production:tabs.orders', 'production:orders.quotations.title'],
   quotes: ['production:tabs.quotes'],

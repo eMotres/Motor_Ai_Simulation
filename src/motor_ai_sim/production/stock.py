@@ -121,9 +121,9 @@ def project(it: dict, money: bool, readable: Optional[set] = None) -> dict:
     return out
 
 
-def correct(who: str, body: Any) -> dict:
+def correct(who: str, body: Any, via: str = "") -> dict:
     """A correction {item, qty_delta (a whole number, not 0), reason, location?} or a location note alone {item, location}.  The stock of an
-    item never goes below 0."""
+    item never goes below 0.  ``via``: who wrote it for the person (the assistant)."""
     if not isinstance(body, dict):
         raise StockError("bad_body", "A correction is a JSON object.")
     key = item_key(body.get("item"))
@@ -140,7 +140,8 @@ def correct(who: str, body: Any) -> dict:
         raise StockError("reason_required", "A quantity correction needs a reason.")
     entry = {"id": models._new_id("stk"), "at": models._now(), "by": who, "kind": "correction" if delta_raw else "location",
              "item": key, "qty_delta": delta_raw, "reason": reason,
-             **({"location": " ".join(str(loc or "").split())[:200]} if loc is not None else {})}
+             **({"location": " ".join(str(loc or "").split())[:200]} if loc is not None else {}),
+             **({"via": via} if via else {})}
     p = _ledger_path()
     p.parent.mkdir(parents=True, exist_ok=True)
     with json_store.lock_for(p):                           # read, check and append under ONE lock: two corrections never take it below 0

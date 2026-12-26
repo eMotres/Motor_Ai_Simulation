@@ -1,7 +1,6 @@
 """The assistant fills in fields of a production (owner 2026-12-25): schedule, checklist, a part and its purchasing line, the number of motors.  Generic fixtures."""
 from __future__ import annotations
 
-import datetime
 import json
 from concurrent.futures import ThreadPoolExecutor
 
@@ -14,16 +13,12 @@ from tests.test_assistant_orders import chat, prepare  # noqa: F401
 from tests.test_production_access import ADMIN, CONFIG, DIE, ENGINEER, prod_env  # noqa: F401
 from tests.test_production_checklist import _seed
 from tests.test_production_order import URL, env  # noqa: F401
+from tests.utc_day import day, one_day  # noqa: F401
 
-TODAY = datetime.datetime.now(datetime.timezone.utc).date()
 #: one valid request of each operation
 VALID = {"schedule.fill": {"phase": "design", "start": "2027-03-01"}, "checklist.set": {"items": "1", "status": "done"}, "part.fill": {"part": "Label", "material": "PET"},
          "part.purchase": {"part": "Label", "lead": "7"}, "production.motors": {"motors": "12"}}
 FILES = ("schedule.json", "checklist_status.json", "parts.json", "bom.json", "procurement.json", "production.json")
-
-
-def day(n):
-    return (TODAY + datetime.timedelta(days=n)).isoformat()
 
 
 def fill(env, op, who="engineer", **given):  # noqa: F811

@@ -44,8 +44,8 @@ export interface OperationFileOut { file_id?: string; name: string; role?: strin
 /** What a card has written: an order (made, changed or numbered), or the file set of a board. */
 export type OperationField = { of: TwoNames | null; field: TwoNames; was: TwoNames; now: TwoNames };
 export type AssistantMade = { order_id: string; number: string } | { part_id: string; revision: string } | { tab: OperationTab; item: string };
-/** The tab a card of fields belongs to: of a production, or of a project ('' = the project itself). */
-export type OperationTab = 'timeline' | 'checklist' | 'bom' | 'documents' | 'motors' | '';
+/** The tab a card of fields belongs to: of a production, or of a project ('' = the project itself); the stock is one for all productions. */
+export type OperationTab = 'timeline' | 'checklist' | 'bom' | 'documents' | 'motors' | 'orders' | 'stock' | '';
 /** A position of a goods receipt: ordered, received before, coming in now. */
 export interface OperationCame { part_id: string; name: TwoNames; qty: number; came: number; now: number }
 export interface OperationShopOrder { number: string; on: string }

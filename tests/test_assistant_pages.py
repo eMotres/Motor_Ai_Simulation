@@ -162,3 +162,10 @@ def test_the_model_reads_fixed_words_only(projects, chat):  # noqa: F811
     offered(chat, "engineer", HERE)
     for name in ("Alpha drive", "Beta pump", "Generic Org", "report v1.pdf", "secret plan", ENGINEER):
         assert name not in chat.sent[-1], name
+
+
+def test_a_page_without_the_right_to_change_is_said_to_be_only_to_look_at():
+    assert pages.words({"project_production"}).endswith("(only to look at: this account cannot link or unlink one here)")
+    both = pages.words({"project_production", "production_link", "bom"})
+    assert "only to look at" not in both and len(both.splitlines()) == 3
+    assert all(a in pages.BY_ID and b in pages.BY_ID for a, (b, _) in pages._LOOK.items())

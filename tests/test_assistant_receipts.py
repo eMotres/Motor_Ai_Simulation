@@ -11,9 +11,10 @@ from motor_ai_sim.production import assistant_store, store
 from tests.test_assistant_boards import audit, dismiss, press
 from tests.test_assistant_edit import rename
 from tests.test_assistant_orders import SECRETS, chat, prepare  # noqa: F401
-from tests.test_assistant_reads_2 import day, place, receive, shop
+from tests.test_assistant_reads_2 import place, receive, shop
 from tests.test_production_access import ADMIN, CONFIG, DIE, ENGINEER, prod_env  # noqa: F401
 from tests.test_production_order import URL, env, order  # noqa: F401
+from tests.utc_day import day, one_day  # noqa: F401
 
 
 def came(env, given=None, **more):  # noqa: F811

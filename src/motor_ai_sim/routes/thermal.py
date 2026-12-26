@@ -1777,7 +1777,7 @@ T_CU_REF_C = 20.0          # the temperature ρ₂₀ is quoted at, not a coil t
 _DOM_COIL_VIS = 2
 
 
-def _cu_rho_ratio(t_c: float, t_ref_c: float) -> float:
+def _cu_rho_ratio(t_c: float, t_ref_c: float, winding_material=None) -> float:
     """ρ_Cu(T) / ρ_Cu(T_ref) — the factor copper loss scales by.
 
     NOT ``1 + α(T − T_ref)``: both temperatures are referred to the 20 °C
@@ -1787,6 +1787,18 @@ def _cu_rho_ratio(t_c: float, t_ref_c: float) -> float:
     1.169, i.e. a 5.7 % error on the copper loss, which is most of what the
     coupled loop is trying to resolve.
     """
+    if winding_material is not None:
+        from motor_ai_sim.materials import get_material, is_copper_conductor, conductor_resistivity_coefficients, winding_resistivity
+        if isinstance(winding_material, str):
+            winding_material = get_material("conductor", winding_material)
+        if is_copper_conductor(winding_material):
+            alpha = conductor_resistivity_coefficients(winding_material)[1]
+            num = 1.0 + alpha * (float(t_c) - T_CU_REF_C)
+            den = 1.0 + alpha * (float(t_ref_c) - T_CU_REF_C)
+            return float(num) / float(den if abs(den) > 1e-12 else 1e-12)
+        num = winding_resistivity(winding_material, float(t_c))
+        den = winding_resistivity(winding_material, float(t_ref_c))
+        return float(num) / float(den if abs(den) > 1e-12 else 1e-12)
     num = 1.0 + float(ALPHA_CU_PER_K) * (float(t_c) - T_CU_REF_C)
     den = 1.0 + float(ALPHA_CU_PER_K) * (float(t_ref_c) - T_CU_REF_C)
     return float(num) / float(den if abs(den) > 1e-12 else 1e-12)
@@ -1973,6 +1985,8 @@ def _physics_identity(fields) -> tuple:
         out.append(_em_material_names(v) if k == "mat_ov" else _freeze(v))
     if fields.get("coil_placement"):
         out.append(("coil_placement", str(fields["coil_placement"])))
+    if fields.get("winding_resistivity"):
+        out.append(("winding_resistivity", str(fields["winding_resistivity"])))
     return tuple(out)
 
 
@@ -2376,6 +2390,7 @@ def _pass_point(probe) -> Dict[str, Any]:
 def _same_machine(a, b) -> bool:
     return (a.get("cfg_fingerprint") == b.get("cfg_fingerprint")
             and a.get("coil_placement") == b.get("coil_placement")
+            and a.get("winding_resistivity") == b.get("winding_resistivity")
             and _freeze(a.get("geo_ov")) == _freeze(b.get("geo_ov"))
             and _em_material_names(a.get("mat_ov"))
             == _em_material_names(b.get("mat_ov")))
@@ -2439,7 +2454,9 @@ def register_coupled_pass(*, phase: str, probe, em: Dict[str, Any],
     _COUPLED_PASSES[identity] = {
         "em": _slim_em(em), "phase": str(phase), "point": point,
         "machine": {k: probe.get(k) for k in ("cfg_fingerprint", "geo_ov",
-                                              "mat_ov", "coil_placement")},
+                                              "mat_ov", "coil_placement")}
+                   | ({"winding_resistivity": probe["winding_resistivity"]}
+                      if probe.get("winding_resistivity") else {}),
         "run_id": run_id,
         "computed_at": time.strftime("%Y-%m-%dT%H:%M:%S")}
     _COUPLED_PASSES.move_to_end(identity)
@@ -3167,6 +3184,10 @@ def _em_map_from_run(run: Dict[str, Any], *, geo, phase_cb=None):
     log.info("thermal: loss map taken from the LATEST Electromagnetic run %s "
              "— no EM solve", run_id)
     s = run["summary"]
+    em.update({k: s[k] for k in ("winding_material", "winding_resistivity_model",
+                                "winding_resistivity_fingerprint", "winding_sigma_s_per_m",
+                                "winding_rho20_ohm_m",
+                                "winding_alpha_per_k") if s.get(k) is not None})
     return em, {
         "kind": "simulation_run",
         "run_id": run_id,
@@ -3222,7 +3243,11 @@ def _scaled_copper_map(em: Dict[str, Any], *, t_ref_c: float, t_c: float):
     """
     import numpy as _np
 
-    r = _cu_rho_ratio(t_c, t_ref_c)
+    from motor_ai_sim.materials import resolve_winding_conductor, winding_conductor_from_summary
+    winding_material = (winding_conductor_from_summary(em, em.get("winding_material"))
+                        or resolve_winding_conductor()
+                        or (em.get("materials_used") or {}).get("winding"))
+    r = _cu_rho_ratio(t_c, t_ref_c, winding_material)
     p_cu = float(em.get("P_cu_exact_W", em.get("P_cu_W")) or 0.0)
     p_ac = float(em.get("P_cu_ac_exact_W", em.get("P_cu_ac_solve_W")) or 0.0)
     # A stored AC share larger than the total is a payload we do not understand;
@@ -7815,6 +7840,10 @@ def solve_coupled(
     # The starting guess: whatever coil temperature was asked for, else ambient.
     T = float(field_kwargs.get("coil_temp_c",
                                field_kwargs.get("ambient_temp", 25.0)) or 25.0)
+    from motor_ai_sim.materials import resolve_winding_conductor, conductor_resistivity_coefficients
+    _winding_card = resolve_winding_conductor()
+    _winding_alpha = (conductor_resistivity_coefficients(_winding_card)[1]
+                      if _winding_card is not None else float(ALPHA_CU_PER_K))
 
     # Two steps per pass, the same budget the single-pass function reports; the
     # callback still carries the pass's own total, so a change there needs no
@@ -7865,7 +7894,7 @@ def solve_coupled(
                 _em_loss_source={
                     **src0,
                     "scaled_copper": {
-                        "alpha_per_k": float(ALPHA_CU_PER_K),
+                        "alpha_per_k": _winding_alpha,
                         "t_ref_c": round(float(t_ref_c), 1),
                         "t_coil_c": round(float(T), 1),
                         **{k: round(float(v), 5) for k, v in scale.items()}},
@@ -7939,7 +7968,7 @@ def solve_coupled(
         "loss_source": th.get("loss_source"),
         "em_run": th.get("em_run"),
         "copper_scaling": {
-            "alpha_per_k": float(ALPHA_CU_PER_K),
+            "alpha_per_k": _winding_alpha,
             "t_ref_c": round(float(t_ref_c), 1),
             "t_ref_material_c": float(T_CU_REF_C),
             "formula": ("r = (1 + alpha*(T - 20 C)) / (1 + alpha*(T_ref - 20 C));"

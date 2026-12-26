@@ -28,11 +28,10 @@ from typing import Dict, List, Mapping, Optional, Tuple
 import numpy as np
 
 from motor_ai_sim.simulation.sb_domains import DOM_COIL_BASE, DOM_MAG_BASE
+from motor_ai_sim.materials import RHO_CU_20, ALPHA_CU
 
 # Vacuum permeability and the copper constants the winding helpers need.
 MU0 = 4e-7 * math.pi
-RHO_CU_20 = 1.724e-8          # copper resistivity at 20 C [ohm*m]
-ALPHA_CU = 0.00393            # copper temperature coefficient [1/K]
 
 def _snap_steps_to_nodes(n_steps: int, nodes_per_period: int) -> int:
     """Snap the requested steps/period to the nearest DIVISOR of the slip-ring
@@ -508,7 +507,7 @@ def coil_copper_area_total_m2(polys: dict) -> float:
 
 def copper_loss_W(p, geo_cfg, I_phase_rms, n_parallel,
                   coil_temp_c=120.0, end_winding_factor=0.0,
-                  copper_area_m2: Optional[float] = None):
+                  copper_area_m2: Optional[float] = None, conductor_card=None):
     """Physical 3-phase copper (stranded) loss = ρ_Cu(T)·J²·V_cu·k_end.
 
     ρ_Cu(T) rises with coil temperature; J is the conductor current density
@@ -573,7 +572,8 @@ def copper_loss_W(p, geo_cfg, I_phase_rms, n_parallel,
     V_cu_slot = p.num_slots * wire_area * n_wires * float(p.stack_length)
     k_end = (float(end_winding_factor) if end_winding_factor and end_winding_factor > 0
              else end_winding_factor_geom(p, geo_cfg))
-    rho = RHO_CU_20 * (1.0 + ALPHA_CU * (float(coil_temp_c) - 20.0))
+    from motor_ai_sim.materials import winding_resistivity
+    rho = winding_resistivity(conductor_card, coil_temp_c)
     I_coil = _probe / n_par                             # branch current
     J = I_coil / wire_area                              # conductor current density
     P = rho * J * J * V_cu_slot * k_end

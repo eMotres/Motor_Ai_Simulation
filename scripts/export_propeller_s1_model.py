@@ -452,6 +452,20 @@ def _floors(args, rpm: List[float], labels: List[str]) -> Dict[str, Any]:
 
 def from_full(args) -> Dict[str, Any]:
     d = _load(args.source)
+    winding_material = ((d.get("inputs") or {}).get("materials") or {}).get("slot")
+    if isinstance(winding_material, dict):
+        winding_material = winding_material.get("name")
+    winding_stamp = {}
+    if winding_material:
+        from motor_ai_sim.materials import is_copper_conductor, material_from_dict, winding_resistivity_stamp
+        from types import SimpleNamespace
+        if is_copper_conductor(SimpleNamespace(name=str(winding_material))):
+            winding_material = None
+        else:
+            raw = (((d.get("inputs") or {}).get("material_cards") or {}).get(winding_material) or {}).get("card")
+            if not raw:
+                raise SystemExit("full passport lacks the assigned winding card snapshot")
+            winding_stamp = winding_resistivity_stamp(material_from_dict("conductor", str(winding_material), raw))
     store = _load(args.store) if args.store else None
     v = _variant(store, args.variant)
     temps = d["inputs"]["temperatures"]
@@ -530,6 +544,7 @@ def from_full(args) -> Dict[str, Any]:
                    **({"extra_points": [Path(f).name for f in args.extra_points]} if extra else {}),
                    **({"floors": Path(args.floors).name} if getattr(args, "floors", None) else {})},
         "R_phase_ohm": r_hot, "R_temp_C": t_coil,
+        **(winding_stamp or ({"winding_material": winding_material} if winding_material else {})),
         "R_phase_winding_ohm": r_hot,
         "R_phase_terminal_hot_ohm": _val(ch.get("R_phase_terminal_hot_ohm")) or r_hot,
         "R_phase_terminal_20_ohm": _val(cc.get("R_phase_terminal_20_ohm")) or _val(cc.get("R_phase_ohm")),
@@ -600,7 +615,18 @@ def from_store(args) -> Dict[str, Any]:
         raise SystemExit("store record has no usable drive variant")
     t = _variant_tables(v)
     r_ref, t_ref, t_coil = float(args.r_ref), float(args.r_temp), float(args.coil_c)
-    r_coil = r_ref * (1 + ALPHA_CU * (t_coil - 20)) / (1 + ALPHA_CU * (t_ref - 20))
+    winding_material = getattr(args, "winding_material", None)
+    if winding_material:
+        from motor_ai_sim.materials import (get_material, winding_resistivity,
+                                            is_copper_conductor, winding_resistivity_stamp)
+        winding_material = get_material("conductor", winding_material)
+        if is_copper_conductor(winding_material):
+            r_coil = r_ref * (1 + ALPHA_CU * (t_coil - 20)) / (1 + ALPHA_CU * (t_ref - 20))
+            winding_material = None
+        else:
+            r_coil = r_ref * winding_resistivity(winding_material, t_coil) / winding_resistivity(winding_material, t_ref)
+    else:
+        r_coil = r_ref * (1 + ALPHA_CU * (t_coil - 20)) / (1 + ALPHA_CU * (t_ref - 20))
 
     def rest(p):
         I = float(p["I_A"])
@@ -623,6 +649,7 @@ def from_store(args) -> Dict[str, Any]:
         "source": {"kind": "passport store record (drive variant points)", "file": args.source_name or Path(args.source).name,
                    "store_variant": v.get("id"), "record_source": s.get("source")},
         "R_phase_ohm": r_ref, "R_temp_C": t_ref,
+        **(winding_resistivity_stamp(winding_material) if winding_material is not None else {}),
         "magnet_ref_temp_C": float(args.magnet_c),
         "flux_temp_coeff_per_K": float(args.flux_coeff),
         "flux_coeff_basis": args.flux_basis,
@@ -831,6 +858,7 @@ def main(argv=None) -> int:
     ap.add_argument("--magnet-limit", type=float)
     ap.add_argument("--magnet-basis", default="magnet card max_working_temp_c (F52SH_120C, SH class 150 C)")
     ap.add_argument("--r-ref", type=float)
+    ap.add_argument("--winding-material", help="store kind: assigned slot conductor card")
     ap.add_argument("--r-temp", type=float)
     ap.add_argument("--coil-c", type=float)
     ap.add_argument("--magnet-c", type=float)

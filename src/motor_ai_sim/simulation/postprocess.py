@@ -171,6 +171,7 @@ def compute_copper_losses(
     rho_cu: float = 1.72e-8,  # Cu resistivity at 20°C [Ω·m]
     temp_coeff: float = 0.0039,  # Cu temperature coefficient [1/°C]
     temperature_c: float = 120.0,  # Operating temperature [°C]
+    conductor_card=None,
 ) -> Dict[str, float]:
     """Joule losses in the 3-phase winding.
 
@@ -179,7 +180,13 @@ def compute_copper_losses(
     End winding estimated as 1.4 × slot_pitch at mid-slot radius.
     """
     # Temperature-corrected resistivity
-    rho = rho_cu * (1 + temp_coeff * (temperature_c - 20))
+    if conductor_card is None:
+        rho = rho_cu * (1 + temp_coeff * (temperature_c - 20))
+    else:
+        from motor_ai_sim.materials import is_copper_conductor, winding_resistivity
+        rho = (rho_cu * (1 + temp_coeff * (temperature_c - 20))
+               if is_copper_conductor(conductor_card)
+               else winding_resistivity(conductor_card, temperature_c))
 
     # Wire cross-section [m²]
     A_wire = wire_width_m * wire_height_m

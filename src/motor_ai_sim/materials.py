@@ -712,6 +712,105 @@ class ConductorMaterial:
         return 1.0 / self.sigma if self.sigma > 0 else float("inf")
 
 
+RHO_CU_20 = 1.724e-8
+ALPHA_CU = 0.00393
+
+
+def is_copper_conductor(card: Any) -> bool:
+    """Copper identity by leading material token, never incidental prose.  Copper-clad aluminium is not copper."""
+    name = str(getattr(card, "name", "")).strip().lower()
+    if "clad" in name or "alumin" in name:
+        return False
+    return name == "cu" or name == "copper" or name.startswith((
+        "copper_", "copper-", "copper ", "copper("))
+
+
+def conductor_resistivity_coefficients(card: Any) -> Tuple[float, float]:
+    """Return (rho20, alpha) for a winding conductor card."""
+    if card is None:
+        return RHO_CU_20, ALPHA_CU
+    if (getattr(card, "sigma", None) is None
+            or not math.isfinite(float(card.sigma)) or float(card.sigma) <= 0.0):
+        raise ValueError("winding conductor card must define a positive sigma")
+    if is_copper_conductor(card):
+        # Preserve the historical copper constants exactly.
+        return RHO_CU_20, ALPHA_CU
+    alpha = getattr(card, "thermal_alpha", None)
+    if alpha is None:
+        raise ValueError("winding conductor card must define thermal_alpha")
+    if not math.isfinite(float(alpha)):
+        raise ValueError("winding conductor card must define finite thermal_alpha")
+    return 1.0 / float(card.sigma), float(alpha)
+
+
+def resolve_winding_conductor():
+    """Resolve the assigned slot card, including a request's material override."""
+    from motor_ai_sim.config import get_material_assignments
+    assignment = dict(get_material_assignments() or {})
+    try:
+        from motor_ai_sim.material_context import get_request_materials
+        context = get_request_materials() or {}
+    except ImportError:
+        context = {}
+    assignment.update({k: v for k, v in (context.get("assignment") or {}).items() if v})
+    name = assignment.get("slot")
+    if not name:
+        return None
+    props = (context.get("materials") or {}).get(name)
+    card = (material_from_dict("conductor", name, props) if props is not None
+            else get_material("conductor", name))
+    conductor_resistivity_coefficients(card)
+    return card
+
+
+def winding_resistivity_stamp(card: Any) -> dict:
+    """Versioned identity for non-copper stored results and cache keys."""
+    if card is None or is_copper_conductor(card):
+        return {}
+    import hashlib
+    import json
+    rho20, alpha = conductor_resistivity_coefficients(card)
+    fields = (str(card.name), float(card.sigma), rho20, alpha)
+    digest = hashlib.sha256(json.dumps(fields, separators=(",", ":")).encode()).hexdigest()[:16]
+    return {"winding_material": str(card.name),
+            "winding_resistivity_model": "winding-resistivity-card-v1",
+            "winding_resistivity_fingerprint": digest,
+            "winding_sigma_s_per_m": float(card.sigma),
+            "winding_rho20_ohm_m": rho20,
+            "winding_alpha_per_k": alpha}
+
+
+def winding_conductor_from_summary(summary: Any, fallback_name: Any = None):
+    """Use a saved non-copper card snapshot before consulting today's library."""
+    saved = summary if isinstance(summary, dict) else {}
+    name = saved.get("winding_material") or fallback_name
+    rho20 = saved.get("winding_rho20_ohm_m")
+    alpha = saved.get("winding_alpha_per_k")
+    sigma = saved.get("winding_sigma_s_per_m")
+    if rho20 is not None or alpha is not None or sigma is not None:
+        if not name or rho20 is None or alpha is None or sigma is None:
+            raise ValueError("incomplete winding conductor snapshot")
+        rho20 = float(rho20)
+        if not math.isfinite(rho20) or rho20 <= 0.0:
+            raise ValueError("winding conductor snapshot must have positive rho20")
+        card = ConductorMaterial(name=str(name), sigma=float(sigma),
+                                 thermal_alpha=float(alpha))
+        actual_rho20, _ = conductor_resistivity_coefficients(card)
+        if actual_rho20 != rho20:
+            raise ValueError("inconsistent winding conductor snapshot")
+        return card
+    return get_conductor(str(name)) if name else None
+
+
+def winding_resistivity(card: Any, temp_c: float) -> float:
+    """Resistivity of the winding conductor at ``temp_c`` [ohm m]."""
+    rho20, alpha = conductor_resistivity_coefficients(card)
+    factor = 1.0 + alpha * (float(temp_c) - 20.0)
+    if not math.isfinite(factor) or factor <= 0.0:
+        raise ValueError("winding resistivity must be positive and finite")
+    return rho20 * factor
+
+
 def conductivity_at(card: Any, temp_c: Optional[float]) -> Tuple[float, str]:
     """``(sigma [S/m], basis)`` of a material card at ``temp_c`` °C.
 
@@ -911,10 +1010,12 @@ def _parse_magnet(name: str, raw: dict) -> MagnetMaterial:
 
 
 def _parse_conductor(name: str, raw: dict) -> ConductorMaterial:
+    if "sigma" not in raw or raw["sigma"] is None:
+        raise ValueError("conductor material %s must define sigma" % name)
     return ConductorMaterial(
         name=name,
         description=raw.get("description", ""),
-        sigma=float(raw.get("sigma") or 58e6),
+        sigma=float(raw["sigma"]),
         density=float(raw.get("density") or 8960),
         thermal_conductivity=raw.get("thermal_conductivity"),
         specific_heat=raw.get("specific_heat"),
@@ -1029,6 +1130,8 @@ def material_from_dict(category: Category, name: str, d: dict):
     operating point versus the fit, with nothing in the output saying which set
     was used. Same record, two answers, depending on which layer served it."""
     cls = _DATACLASS_BY_CAT[category]
+    if category == "conductor" and ("sigma" not in (d or {}) or not d.get("sigma")):
+        raise ValueError("conductor material %s must define a positive sigma" % name)
     names = {f.name for f in dataclass_fields(cls)}
     kwargs: dict = {}
     for k, v in (d or {}).items():

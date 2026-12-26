@@ -1246,7 +1246,10 @@ _EM_FACE_KEYS = ("T_em_avg_Nm", "T_ripple_pct", "P_stranded_W", "P_core_W",
                  "P_solid_W", "P_mag_W", "P_shaft_W", "P_sleeve_W",
                  "P_loss_total_W", "efficiency", "I1_phase_rms_A",
                  "THD_I_pct", "THD_LL_pct", "V_line_peak_V",
-                 "n_steps_per_period", "coil_placement")
+                 "n_steps_per_period", "coil_placement",
+                 "winding_material", "winding_resistivity_model",
+                 "winding_resistivity_fingerprint", "winding_sigma_s_per_m",
+                 "winding_rho20_ohm_m", "winding_alpha_per_k")
 
 #: The shaft-power convention of the last run (motor_ai_sim.shaft_convention), copied
 #: whole into the record's ``em`` block with the shaft power and the mode it belongs to.

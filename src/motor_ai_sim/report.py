@@ -7804,7 +7804,7 @@ def _alpha_cu() -> float:
         return _ALPHA_CU_FALLBACK
 
 
-def _r_phase_at(r_ohm: Any, t_from_c: Any, t_to_c: Any) -> Optional[float]:
+def _r_phase_at(r_ohm: Any, t_from_c: Any, t_to_c: Any, winding_card: Any = None) -> Optional[float]:
     """A phase resistance moved from one winding temperature to another.
 
     Exact, not an approximation: the L13 duties' own stored resistances are
@@ -7815,6 +7815,10 @@ def _r_phase_at(r_ohm: Any, t_from_c: Any, t_to_c: Any) -> Optional[float]:
     if r is None or t0 is None or t1 is None:
         return None
     a = _alpha_cu()
+    if winding_card is not None:
+        from motor_ai_sim.materials import get_conductor, conductor_resistivity_coefficients
+        card = winding_card if hasattr(winding_card, "sigma") else get_conductor(str(winding_card))
+        _rho20, a = conductor_resistivity_coefficients(card)
     den = 1.0 + a * (t0 - 20.0)
     if den <= 0:
         return None
@@ -7881,7 +7885,8 @@ def _em_recompute_derived(out: Dict[str, Any]) -> None:
 
 
 def _em_from_coupled(sine: Dict[str, Any], rec: Dict[str, Any],
-                     demag: Optional[Dict[str, Any]] = None
+                     demag: Optional[Dict[str, Any]] = None,
+                     winding_card: Any = None
                      ) -> Dict[str, Any]:
     """The duty's electromagnetic view AS THE COUPLED LOOP SOLVED IT.
 
@@ -7907,7 +7912,8 @@ def _em_from_coupled(sine: Dict[str, Any], rec: Dict[str, Any],
     _t_old = _numf((sine or {}).get("coil_temp_C"))
     if _t_new is not None and _t_old is not None and abs(_t_new - _t_old) > 0.05:
         for _k in ("R_phase_ohm", "R_phase_eq_star_ohm", "R_line_line_ohm"):
-            _r = _r_phase_at((sine or {}).get(_k), _t_old, _t_new)
+            _r = _r_phase_at((sine or {}).get(_k), _t_old, _t_new,
+                             winding_card)
             if _r is not None:
                 out[_k] = _r
     # THE WHOLE VOLTAGE FAMILY FOLLOWS THE PEAK THE RUN RECORDED.  The coupled
@@ -8227,7 +8233,15 @@ def duty_em_source(die: str, cfg: str, duty: Optional[str],
         out["wf_drive"] = PWM_RUN_DRIVE if side.get("payload_file") else None
         out["em"], out["kind"] = em, "pwm"
     elif has_coupled_em and not (basis == REPORT_EM_BASIS and sine):
-        out["em"], out["kind"] = _em_from_coupled(sine, rec, demag), "coupled"
+        from motor_ai_sim.materials import winding_conductor_from_summary
+        _slot_name = ((rec.get("em") or {}).get("winding_material") or (sine or {}).get("winding_material")
+                      or (d.get("materials") or {}).get("slot")
+                      or ((cfg_doc or {}).get("materials") or {}).get("slot"))
+        _card_snapshot = rec.get("em") or {}
+        if not _card_snapshot.get("winding_rho20_ohm_m"):
+            _card_snapshot = sine or {}
+        _slot = winding_conductor_from_summary(_card_snapshot, _slot_name)
+        out["em"], out["kind"] = _em_from_coupled(sine, rec, demag, _slot), "coupled"
     elif sine:
         em = dict(sine)
         # THE RUN'S OWN demagnetisation on the report's EM basis (H02): a stored field map may be another solve's

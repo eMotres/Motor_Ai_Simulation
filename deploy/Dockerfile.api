@@ -49,8 +49,10 @@ RUN groupadd --gid 10001 motres \
  && useradd --uid 10001 --gid 10001 --create-home --shell /usr/sbin/nologin motres
 
 WORKDIR /app
-COPY requirements.txt requirements-pardiso.txt ./
-RUN pip install --no-cache-dir -r requirements.txt
+COPY requirements.txt constraints.txt requirements-pardiso.txt ./
+# constraints.txt: a rebuild of this layer installs the same versions again, also of what requirements.txt only bounds
+# (sympy, scikit-learn, meshio, pillow, anthropic ...) and of what those pull in.
+RUN pip install --no-cache-dir -r requirements.txt -c constraints.txt
 # netgen-mesher==6.2.2607 (requirements.txt) is the DEFAULT geometry mesher
 # (owner 2026-10-01, fail-closed: no fallback).  Prove at build time that its
 # OCC bindings load on this base image, so a missing shared library fails the

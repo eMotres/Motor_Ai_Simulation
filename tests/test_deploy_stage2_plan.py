@@ -63,7 +63,7 @@ def test_an_api_only_file_next_to_a_worker_file_narrows_nothing_wrongly():
 def test_the_environment_of_every_container_changes_all_three():
     for f in ("deploy/docker-compose.yml", "VERSION"):
         assert P.plan([f]) == ("full", "all"), f
-    assert P.plan(["requirements.txt"]) == ("back", "all")
+    assert P.plan(["requirements.txt"]) == P.plan(["constraints.txt"]) == ("back", "all")
     assert P.plan(["deploy/Dockerfile.api"]) == ("back", "all")
 
 

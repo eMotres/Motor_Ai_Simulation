@@ -85,6 +85,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(A, "AUTH_ENFORCE", False)
     # Per-process caches that would otherwise leak between tests.
     monkeypatch.setattr(A, "_reject_seen", {})
+    monkeypatch.setattr(A, "_unproven_rows", {})
     monkeypatch.setattr(S, "_last_touch", {})
 
     U.create_user(ADMIN, "password-admin", role="admin", name="Admin")
@@ -412,6 +413,34 @@ def test_malformed_rejects_are_origin_keyed_and_recorded_rarely(env):
     rej = [e for e in _events(env) if e.get("event") == "reject"]
     assert len(rej) == 2
     assert all(e.get("path") == "/api/x" and e.get("ip") for e in rej)
+
+
+def _strange(**claims) -> str:
+    import jwt
+    return jwt.encode({"exp": int(time.time()) + 600, **claims}, "a key of another server, 32 characters or more", algorithm="HS256")
+
+
+@pytest.mark.parametrize("name", [{"a": 1}, ["x"], 7, True, "x" * 5000])
+def test_a_token_of_another_server_is_a_wrong_signature_whatever_it_names(env, name):
+    A = env["A"]
+    for claims in ({"email": name, "sid": name}, {"sub": name}):
+        res = env["U"].verify_token(_strange(**claims))
+        assert res.reason == "bad_signature" and len(res.email) <= 320 and len(res.sid) <= 80
+    out = A.resolve_user_detail("Bearer " + _strange(email=name), ip="198.51.100.7", path="/api/x")
+    assert out["user"] is None and out["reason"] == "bad_signature"
+    assert [e["event"] for e in _events(env)] == ["reject"]
+
+
+def test_one_address_does_not_fill_the_event_list(env):
+    A, U = env["A"], env["U"]
+    for i in range(2 * A._UNPROVEN_ROWS):
+        A.resolve_user_detail("Bearer " + _strange(email="n%d@example.com" % i, sid="s%d" % i), ip="198.51.100.7", path="/api/a")
+        A.resolve_user_detail("Bearer not-a-token", ip="198.51.100.7", path="/api/b%d" % i)
+    assert len(_events(env)) == A._UNPROVEN_ROWS
+    # another address and the refusal of a real session are written as before
+    A.resolve_user_detail("Bearer " + _strange(email="m@example.com"), ip="198.51.100.8", path="/api/a")
+    A.resolve_user_detail("Bearer " + U.issue_token(CLIENT, sid="gone", ttl_s=-600), ip="198.51.100.7", path="/api/a")
+    assert [e["reason"] for e in _events(env)[A._UNPROVEN_ROWS:]] == ["bad_signature", "expired"]
 
 
 def test_erp_service_token_is_quiet_and_wrong_token_is_logged_once_with_request_context(env, monkeypatch):

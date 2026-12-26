@@ -48,6 +48,7 @@ MAIN: Tuple[Tuple[str, str, float, Partner, str], ...] = (
     ("inductance_q_H", "µH", 1e6, _henry("Lq_mH"), "pct"),
     ("inductance_end_H", "µH", 1e6, None, "pct"),
     ("axial_leakage_pct", "%", 1.0, None, "abs"),
+    ("magnet_lost_pct", "%", 1.0, "magnet_lost_pct", "abs"),
     ("demag_margin_min_T", "T", 1.0, None, "abs"),
     ("demag_volume_pct", "%", 1.0, None, "abs"),
 )
@@ -149,7 +150,7 @@ def tables(doc: Mapping[str, Any], two_d: Mapping[str, Any]) -> Dict[str, Any]:
     main = []
     for key, unit, k, partner, diff in MAIN:
         v2 = _partner(partner, n2)
-        notes: List[str] = ["knee"] if key.startswith("demag_") else [] if partner else ["no_partner"]
+        notes: List[str] = ["knee"] if key.startswith("demag_") else ["lost"] if key == "magnet_lost_pct" else [] if partner else ["no_partner"]
         if v2 is not None and doc.get("solve_type") == "no_load" and key in ("inductance_d_H", "inductance_q_H"):
             v2, notes = None, notes + ["ref_at_current"]     # the 2-D ones are those of the point under load, where the iron is more saturated
         if key == "torque_ripple_pct":

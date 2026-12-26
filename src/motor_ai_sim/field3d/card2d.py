@@ -62,6 +62,9 @@ def stored(inputs: Mapping[str, Any], geometry: Optional[Mapping[str, Any]]) -> 
     numbers = {k: v for k, v in (duty.get("summary") or {}).items() if isinstance(v, (int, float)) and not isinstance(v, bool)}
     if not numbers:
         return {"missing": "no_run"}
+    lost = ((duty.get("summary") or {}).get("demag") or {}).get("loss_pct")                  # remanence, mean over the volume of the magnets
+    if isinstance(lost, (int, float)) and not isinstance(lost, bool):
+        numbers["magnet_lost_pct"] = float(lost)
     die_doc = family._die_doc_for_sig(die)
     from motor_ai_sim.simulation.geometry_2d import older_coils
     if older_coils(family._slots_of(die_doc, doc), (duty.get("summary") or {}).get("coil_placement")):

@@ -362,6 +362,22 @@ def test_the_total_is_given_only_when_every_part_is_there():
     assert C.tables(every, TWO_D)["total"]["value"] == 6.0 and C.tables(every, TWO_D)["total"]["ref"] is None
 
 
+def test_the_permanent_loss_of_the_magnets_stands_beside_that_of_the_2d_run(card):
+    """Per cent of the remanence, mean over the volume: the number the limit of 2 % is read against.  A 2-D run without it has no number, never a zero."""
+    from motor_ai_sim import duty_results
+    from motor_ai_sim.routes import family
+    pt = {**PT, "connection": "2S", "star_delta": "star", "materials": {"magnet": "M1"}}
+    summary = family.config_doc("D", "C")["duties"][0]["summary"]
+    summary["demag"] = {"loss_pct": 0.91, "bh_loss_pct": 1.11, "br_corner": {"br_pct": 0.0}}
+    run = {"numbers": {"magnet_lost_pct": {"value": 1.05}}, "states": [{}]}
+    row = {r["key"]: r for r in C.tables(run, C.stored_2d(pt, "aa", CARD_GEO))["main"]}["magnet_lost_pct"]
+    assert (row["value"], row["ref"], row["diff"], row["diff_unit"], row["notes"]) == (1.05, 0.91, pytest.approx(0.14), "%", ["lost"])
+    assert duty_results.compact_em_run({"summary": summary})["numbers"]["magnet_lost_pct"] == 0.91
+    assert "magnet_lost_pct" not in duty_results.compact_em_run({"summary": {"T_em_avg_Nm": 1.0, "demag": None}})["numbers"]
+    none = {r["key"]: r for r in C.tables({"numbers": {}, "states": [{}]}, {"missing": "no_run"})["main"]}["magnet_lost_pct"]
+    assert none["value"] is None and none["ref"] is None
+
+
 def test_the_2d_result_must_be_of_the_same_motor_and_the_same_point(monkeypatch):
     from motor_ai_sim import duty_results
     numbers = {"I_phase_rms_A": 10.0, "gamma_deg": 5.0, "rpm": 3000.0, "magnet_temp_used_c": 80.0, "daxis_deg": 12.5}
@@ -398,7 +414,7 @@ def test_a_catalogue_motor_brings_its_own_2d_result(card):
     pt = {**PT, "connection": "2S", "star_delta": "star", "materials": {"magnet": "M1"}}
     got = C.stored_2d(pt, "aa", CARD_GEO)
     assert (got["source"], got["checked"], got["computed_at"]) == ("card", True, "2026-11-25T03:44:18") and "ok" not in got["numbers"] and "connection" not in got["numbers"]
-    assert C.stored_2d(pt, "aa", None)["checked"] is False
+    assert C.stored_2d(pt, "aa", None)["checked"] is False and "magnet_lost_pct" not in got["numbers"]
     assert C.stored_2d({**pt, "rpm": 3100}, "aa", CARD_GEO) == {"missing": "other_point"} and C.stored_2d({**pt, "duty": "peak"}, "aa", CARD_GEO) == {"missing": "no_run"}
     for other in ({"connection": "4P"}, {"star_delta": "delta"}, {"materials": {"magnet": "M2"}}, {"own_cards": "x"}):
         want = {"connection": {"key": "connection", "from": "2S", "to": "4P"}, "star_delta": {"key": "star_delta", "from": "star", "to": "delta"},

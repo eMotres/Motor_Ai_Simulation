@@ -344,6 +344,11 @@ def _turning(spec: Mapping[str, Any], out: Any, go_on: Callable[..., None], hold
     eddy = r.get("magnets")
     if eddy:
         out.number("loss_magnet_W", eddy["loss"])
+    if "lost" in r:
+        out.number("magnet_lost_pct", r["lost"]["flux_lost_pct"])
+        more["magnet_lost_by_slab_mm_pct"], more["magnets_settled"] = r["lost"]["flux_lost_pct_by_slab"], bool(r["lost"]["settled"])
+        if not r["lost"]["settled"]:
+            out.warning("magnets_still_losing")
 
     # pictures: the first position with its fields, the magnets as the whole turn left them
     kept = [e["kept"]["whole"] for e in r["points"]]

@@ -213,9 +213,15 @@ def test_a_period_gives_every_number_of_the_page_but_two(at_work):
     _spec, run, told = at_work
     n = {k: v["value"] for k, v in run.doc["numbers"].items()}
     assert {"torque_mean_Nm", "torque_ripple_pct", "emf_phase_rms_V", "flux_linkage_pm_Wb", "flux_linkage_Wb", "inductance_d_H", "inductance_q_H", "inductance_end_H", "k_flux", "loss_copper_dc_W",
-            "loss_iron_stator_W", "loss_iron_rotor_W", "loss_magnet_W", "demag_margin_min_T"} <= set(n) and not {"loss_copper_ac_W", "loss_shaft_W"} & set(n)
+            "loss_iron_stator_W", "loss_iron_rotor_W", "loss_magnet_W", "demag_margin_min_T", "magnet_lost_pct"} <= set(n) and not {"loss_copper_ac_W", "loss_shaft_W"} & set(n)
     assert all(n[k] > 0.0 for k in n if k.startswith(("loss_", "inductance_", "flux_", "torque_", "emf_"))) and 0.8 < n["k_flux"] < 1.0
     assert run.doc["numbers"]["torque_mean_Nm"]["method"] == "energy" and n["inductance_end_H"] < 0.5 * n["inductance_q_H"]
+    g, left = run.mesh(), run.field(0, "br_left_pct")                                          # the number of the magnets is the mean of their map
+    x, y = g["p2"][:, g["t2"]]
+    volume = np.outer(np.diff(g["z"]), 0.5 * np.abs((x[1] - x[0]) * (y[2] - y[0]) - (x[2] - x[0]) * (y[1] - y[0]))).ravel()
+    of = np.isfinite(left)
+    assert n["magnet_lost_pct"] == pytest.approx(100.0 - (volume[of] @ left[of]) / volume[of].sum(), abs=1e-4) and 0.0 <= n["magnet_lost_pct"] < 2.0
+    assert run.doc["solver"]["magnets_settled"] is True
     t = compare.tables(run.doc, {"missing": "no_run"})
     assert t["total"]["value"] is None and "not_complete" in t["total"]["notes"]
     assert any(p["stage"] == "solve" and "/" in p["text"] for p in told) and run.doc["solver"]["converged"] is True

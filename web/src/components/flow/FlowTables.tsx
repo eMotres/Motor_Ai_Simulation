@@ -121,7 +121,7 @@ export const More: React.FC<{ r: Result; narrow: boolean }> = ({ r, narrow }) =>
   return <>
     {r.series.length > 0 && <Card title={t('more.curves')} testId="flow-curves"><Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: narrow || r.series.length === 1 ? 'minmax(0,1fr)' : 'repeat(2, minmax(0,1fr))' }}>{r.series.map((s) => <Chart key={s.id} s={s} />)}</Box></Card>}
     {r.tables.map((b) => <Card key={b.id} title={named(t, b.title)} tip={b.note || undefined} testId={`flow-table-${b.id}`}>
-      <Grid cols={b.columns.map((c) => ({ label: `${named(t, c.label)}${c.unit ? `, ${unitText(c.unit)}` : ''}`, right: c.align !== 'left' }))} rows={b.rows.map((row) => b.columns.map((c) => { const v = row[c.key]; return typeof v === 'string' ? named(t, v) : fixed(v, c.digits); }))} />
+      <Grid cols={b.columns.map((c) => ({ label: `${named(t, c.label)}${c.unit ? `, ${unitText(c.unit)}` : ''}`, right: c.align ? c.align !== 'left' : !b.rows.some((row) => typeof row[c.key] === 'string' && !/^(yes|no)$/.test(row[c.key] as string)) }))} rows={b.rows.map((row) => b.columns.map((c) => { const v = row[c.key]; return typeof v === 'string' ? named(t, v) : fixed(v, c.digits); }))} />
     </Card>)}
   </>;
 };
@@ -129,7 +129,7 @@ export const Sources: React.FC<{ r: Result }> = ({ r }) => {
   const { t } = useTranslation('flow'), m = r.method ?? {}, s = r.solver ?? {};
   const rows: [string, React.ReactNode][] = (['mesh', 'turbulence', 'time_step', 'averaging', 'equations'] as const).filter((k) => m[k]).map((k) => [t(`method.${k}`), m[k]]);
   if (s.name) rows.push([t('method.solver'), [s.name, s.version].filter(Boolean).join(' ')]);
-  if (typeof s.hours === 'number') rows.push([t('method.time'), t('method.took', { hours: fmt(s.hours, 2), cpus: String(s.cpus ?? '–') })]);
+  if (typeof s.hours === 'number') rows.push([t('method.time'), t('method.took', { hours: fmt(s.hours, 2), cpus: s.cpus ?? 0 })]);
   return <Card title={t('method.title')} testId="flow-method">
     <Grid cols={[{ label: '' }, { label: '' }]} rows={rows} />
     {r.sources.length > 0 && <Box component="ol" sx={{ fontSize: 13, pl: 2.25, mb: 0 }}>{r.sources.map((x) => <li key={x.id}>{x.url && /^https?:\/\//.test(x.url) ? <Link href={x.url} target="_blank" rel="noreferrer">{x.text}</Link> : x.text}</li>)}</Box>}

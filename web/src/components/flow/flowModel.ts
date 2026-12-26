@@ -28,7 +28,7 @@ export type Pass = Record<string, Num>;
 export interface Axis { label: string; unit: string; log?: boolean }
 export interface Series { id: string; title: string; note?: string; x: Axis; y: Axis; refs?: { axis: 'x' | 'y'; value: number; label: string }[]; lines: { label: string; basis: Basis; x: number[]; y: Num[]; mark: string }[] }
 export interface Table { id: string; title: string; note?: string; columns: { key: string; label: string; unit?: string; digits?: number; align?: string }[]; rows: Record<string, Num | string>[] }
-export interface ViewField { key: string; label: string; unit: string; scale: string; min: number; max: number; digits?: number }
+export interface ViewField { key: string; label: string; unit: string; scale: string; min: number; max: number; mid?: number; digits?: number }
 export interface ViewFile { file: string; bytes: number; layer?: string; on?: boolean; plain?: boolean; repeat?: { count: number; angle_deg: number } }
 export interface View { id: string; title: string; note?: string; default_field?: string; fields: ViewField[]; files: ViewFile[] }
 export interface Check { name: string; value: Num; unit: string; limit: Num; ok: boolean | null; note?: string }
@@ -160,6 +160,13 @@ export function readSections(raw: unknown): SectionDef[] | null {
 /** Every quantity of the pictures once, with the range of the view that shows it. */
 export function fieldsOf(views: readonly View[]): ViewField[] {
   const out = new Map<string, ViewField>();
-  for (const v of views) for (const f of v.fields) { const had = out.get(f.key); out.set(f.key, had ? { ...had, min: Math.min(had.min, f.min), max: Math.max(had.max, f.max) } : f); }
+  // one name in two pictures with two meanings (air and part temperature): both names
+  for (const v of views) for (const f of v.fields) { const had = out.get(f.key); out.set(f.key, had ? { ...had, label: had.label.split(' / ').includes(f.label) ? had.label : `${had.label} / ${f.label}`, min: Math.min(had.min, f.min), max: Math.max(had.max, f.max) } : f); }
   return [...out.values()];
+}
+/** The range of the colours; a quantity with a sign keeps its middle (0 or what the result names) in the middle of the colours. */
+export function colourRange(range: [number, number], f: Pick<ViewField, 'scale' | 'mid'>): [number, number] {
+  if (f.scale !== 'diverging') return range;
+  const m = f.mid ?? 0, d = Math.max(Math.abs(range[0] - m), Math.abs(range[1] - m)) || 1;
+  return [m - d, m + d];
 }

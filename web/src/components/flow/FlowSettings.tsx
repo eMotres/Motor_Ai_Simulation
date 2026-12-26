@@ -53,7 +53,7 @@ const FlowSettings: React.FC<FlowSettingsProps> = ({ plan, run, starting, error,
     <Box sx={{ borderTop: '1px solid', borderColor: 'divider', mt: 0.5, pt: 0.5 }}>
       <Line label={t('expected.label')}>
         <Box data-testid="flow-expected" sx={{ fontSize: 13, fontWeight: 700, textAlign: 'right' }}>{x ? [spanText(t, 60 * x.minutes), x.memory_gb != null ? `${fmt(x.memory_gb)} GB` : t('expected.noMemory')].join(', ') : t('expected.none')}</Box>
-        <HelpTip title={x ? t(`expected.${x.basis}`, { runs: x.runs, cpus: x.cpus ?? '–' }) : t('expected.noneTip')} />
+        <HelpTip title={x ? t(`expected.${x.basis}`, { runs: x.runs, cpus: x.cpus ?? 0 }) : t('expected.noneTip')} />
       </Line>
     </Box>
     {no && <Alert severity="info" data-testid="flow-no-solver" sx={{ py: 0, my: 0.5, fontSize: 13 }}>{no.code === 'engine_silent' ? t('engine.silent', { when: when(e.last_seen, i18n.language) }) : t('engine.none')}</Alert>}

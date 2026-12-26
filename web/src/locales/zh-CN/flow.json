@@ -416,6 +416,7 @@
     "rotor_core": "转子铁心",
     "sleeve": "护套",
     "heat_into_the_air_against_speed": "进入空气的热量随转速变化",
+    "calculated_retaining_rings_in_front": "计算，前方有保持环",
     "heat_into_the_air_against_the_air_in_front_of_the_slots": "进入空气的热量随槽前风速变化",
     "heat_into_the_air_per_kelvin": "每开尔文进入空气的热量",
     "as_built": "实际形状",

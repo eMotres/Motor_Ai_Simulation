@@ -74,7 +74,7 @@ const FlowPage: React.FC = () => {
     return () => ask.abort();
   }, [shownId]);
   const changes = useMemo(() => (r ? pointChanges(r, r.today) : []), [r]);
-  const [asked, setAsked] = useState<Row | null>(null);
+  const [asked, setAsked] = useState<Row | null>(null), [pictureOf, setPictureOf] = useState<string | null>(null);
   const remove = (): void => { const x = asked; setAsked(null); if (x) deleteResult(x.id).then(reload).catch((e: unknown) => setRunError(words(e))); };
 
   if (!motor) return <Box data-testid="flow-page" sx={{ p: 2 }}><Alert severity="info">{t('noMotor')} <Link component="button" type="button" onClick={() => openTab('motors')}>{t('link.motors')}</Link></Alert></Box>;
@@ -106,7 +106,7 @@ const FlowPage: React.FC = () => {
 
   const centre = <Box data-testid="flow-centre" sx={{ bgcolor: 'background.paper', border: '1px solid', borderColor: 'divider', borderRadius: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
     {resultError && <Alert severity="error" sx={{ m: 0.75 }}>{resultError}</Alert>}
-    {r ? <FlowPicture r={r} height={narrow ? '62vh' : 'clamp(420px, 62vh, 820px)'} /> : <Box sx={{ display: 'grid', placeItems: 'center', minHeight: narrow ? 160 : 420, p: 2, fontSize: 14, textAlign: 'center' }}>{plan && !shownId ? t('noResult') : shownId && !resultError ? <LinearProgress aria-label={t('loading')} sx={{ width: '40%' }} /> : ''}</Box>}
+    {r ? <FlowPicture r={r} asked={pictureOf === r.id} onAsk={() => setPictureOf(r.id)} height={narrow ? '62vh' : 'clamp(420px, 62vh, 820px)'} /> : <Box sx={{ display: 'grid', placeItems: 'center', minHeight: narrow ? 160 : 420, p: 2, fontSize: 14, textAlign: 'center' }}>{plan && !shownId ? t('noResult') : shownId && !resultError ? <LinearProgress aria-label={t('loading')} sx={{ width: '40%' }} /> : ''}</Box>}
   </Box>;
   const column = { display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0 } as const, value = (k: string, v: number): string => (k === 'rpm' ? `${Math.round(v)} rpm` : k === 'air_temp_c' ? `${fmt(v)} °C` : `${fmt(v)} m/s`);
   return <Box data-testid="flow-page" sx={{ ...column, p: { xs: 0.75, sm: 1 }, overflow: 'auto', flex: 1, minHeight: 0 }}>

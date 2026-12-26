@@ -45,6 +45,22 @@ export function parseFlowGlb(buffer: ArrayBuffer): FlowPart[] {
   }));
 }
 
+/** All triangles in one plane, at any angle = a stored cut and not the surface of a part. */
+export function isFlat(p: FlowPart): boolean {
+  if (p.mode !== 'triangles' || p.positions.length < 9) return false;
+  const q = p.positions, at = (i: number): number => 3 * (p.index ? p.index[i] : i), count = p.index ? p.index.length : q.length / 3;
+  let best = 0, n = [0, 0, 0], o = 0, reach = 0;
+  for (let i = 0; i + 2 < count; i += 3) {                   // the plane of the largest triangle
+    const a = at(i), b = at(i + 1), c = at(i + 2), u = [q[b] - q[a], q[b + 1] - q[a + 1], q[b + 2] - q[a + 2]], v = [q[c] - q[a], q[c + 1] - q[a + 1], q[c + 2] - q[a + 2]];
+    const m = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]], l = Math.hypot(m[0], m[1], m[2]);
+    if (l > best) { best = l; n = [m[0] / l, m[1] / l, m[2] / l]; o = a; }
+  }
+  if (!best) return false;
+  for (let i = 0; i < q.length; i += 1) reach = Math.max(reach, Math.abs(q[i] - q[o + (i % 3)]));
+  for (let i = 0; i < q.length; i += 3) if (Math.abs(n[0] * (q[i] - q[o]) + n[1] * (q[i + 1] - q[o + 1]) + n[2] * (q[i + 2] - q[o + 2])) > 1e-4 * reach) return false;
+  return true;
+}
+
 /** The cuts among `parts` that stand on one common mesh of the cross-section, sorted along the shaft; null when there are not two of them. */
 export function stackOf(parts: readonly FlowPart[]): FlowStack | null {
   const flat = parts.filter((p) => p.mode === 'triangles' && p.index && p.positions.length >= 9).map((p) => {

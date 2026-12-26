@@ -50,8 +50,8 @@
     "none": "not measured yet",
     "noneTip": "No run with these settings has been finished yet, so neither time nor memory is known.",
     "noMemory": "memory not measured",
-    "same_motor": "Measured: the last run of this motor with the same settings, on {cpus} processors.",
-    "other_motor": "Measured on other motors with the same settings, the longest of {runs}, on {cpus} processors. A larger motor can take longer."
+    "same_motor": "Measured: the last run of this motor with the same settings, on {cpus, plural, =0 {an unknown number of processors} one {# processor} other {# processors}}.",
+    "other_motor": "Measured on other motors with the same settings, the longest of {runs}, on {cpus, plural, =0 {an unknown number of processors} one {# processor} other {# processors}}. A larger motor can take longer."
   },
   "time": {
     "s": "{value} s",
@@ -319,7 +319,7 @@
     "equations": "Equations",
     "solver": "Solver",
     "time": "Time",
-    "took": "{hours} h on {cpus} processors"
+    "took": "{hours} h on {cpus, plural, =0 {an unknown number of processors} one {# processor} other {# processors}}"
   },
   "part": {
     "winding": "Winding",
@@ -416,6 +416,7 @@
     "rotor_core": "Rotor core",
     "sleeve": "Sleeve",
     "heat_into_the_air_against_speed": "Heat into the air against speed",
+    "calculated_retaining_rings_in_front": "calculated, retaining rings in front",
     "heat_into_the_air_against_the_air_in_front_of_the_slots": "Heat into the air against the air in front of the slots",
     "heat_into_the_air_per_kelvin": "Heat into the air per kelvin",
     "as_built": "as built",

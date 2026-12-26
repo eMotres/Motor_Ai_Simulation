@@ -92,3 +92,12 @@ t('the range of most of the area leaves out a small hot corner, and falls back t
 });
 
 t('range of a value over several parts', () => { assert.deepEqual(F.rangeOf([{ fields: { a: Float32Array.of(3, -1) } }, { fields: {} }, { fields: { a: Float32Array.of(7) } }], 'a'), [-1, 7]); assert.equal(F.rangeOf([], 'a'), null); });
+
+t('a stored cut is known at any angle, the surface of a part is not one', () => {
+  const at = (deg, bend = 0) => { const a = deg * Math.PI / 180, out = []; for (const [r, z] of [[10, 0], [50, 0], [50, 80], [10, 80]]) out.push(r * Math.cos(a), r * Math.sin(a) + (r === 50 && z === 80 ? bend : 0), z); return { name: 'cut', mode: 'triangles', positions: Float32Array.from(out), index: Uint32Array.from([0, 1, 2, 0, 2, 3]), fields: {} }; };
+  for (const deg of [0, 17, 90, 133]) assert.equal(F.isFlat(at(deg)), true, `${deg} degrees`);
+  assert.equal(F.isFlat(at(17, 0.5)), false);
+  assert.equal(F.isFlat({ ...at(0), index: null }), true);
+  assert.equal(F.isFlat({ ...at(0), mode: 'lines' }), false);
+  assert.equal(F.isFlat({ name: 'nothing', mode: 'triangles', positions: Float32Array.from([1, 1, 1, 1, 1, 1, 1, 1, 1]), index: null, fields: {} }), false);
+});

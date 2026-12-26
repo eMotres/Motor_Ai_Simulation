@@ -63,3 +63,12 @@ t('numbers for people', () => {
   assert.deepEqual([M.span(40), M.span(600), M.span(7200)], [{ unit: 's', value: '40' }, { unit: 'min', value: '10' }, { unit: 'h', value: '2.0' }]);
   assert.equal(M.typed(' 12,5 '), 12.5); assert.equal(M.typed('fast'), 'fast');
 });
+
+t('colours: a quantity with a sign keeps its middle, one name with two meanings carries both', () => {
+  assert.deepEqual(M.colourRange([2, 19], { scale: 'sequential' }), [2, 19]);
+  assert.deepEqual(M.colourRange([-3, 12], { scale: 'diverging' }), [-12, 12]);
+  assert.deepEqual(M.colourRange([20, 90], { scale: 'diverging', mid: 40 }), [-10, 90]);
+  assert.deepEqual(M.colourRange([0, 0], { scale: 'diverging' }), [-1, 1]);
+  const f = (key, label, min, max) => ({ key, label, unit: 'C', scale: 'sequential', min, max }), v = (...fields) => ({ id: 'x', title: '', fields, files: [] });
+  assert.deepEqual(M.fieldsOf([v(f('temperature', 'Air', 20, 90)), v(f('temperature', 'Part', 25, 120)), v(f('temperature', 'Air', 10, 50))]).map((x) => [x.label, x.min, x.max]), [['Air / Part', 10, 120]]);
+});

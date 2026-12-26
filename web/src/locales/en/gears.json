@@ -505,7 +505,11 @@
       "integral_with_carrier": "integral with the carrier",
       "integral_with_next_sun": "integral with the next sun",
       "spline_drawn_as_ring": "spline drawn as a ring",
-      "key_drawn_as_round_post": "key drawn as a round post"
+      "key_drawn_as_round_post": "key drawn as a round post",
+      "ring_tip_below_planet_involute": "tip reaches the planet's root fillet"
+    },
+    "flagTip": {
+      "ring_tip_below_planet_involute": "The tip of the ring tooth reaches below the start of the planet's involute, into the root fillet. The rating does not take this into account. Change the profile shifts, or use a ring with a shorter tooth."
     },
     "edit": {
       "title": "Construction",

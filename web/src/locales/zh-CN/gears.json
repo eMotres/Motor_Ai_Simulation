@@ -505,7 +505,11 @@
       "integral_with_carrier": "与行星架一体",
       "integral_with_next_sun": "与下一级太阳轮一体",
       "spline_drawn_as_ring": "花键以环表示",
-      "key_drawn_as_round_post": "键以圆柱表示"
+      "key_drawn_as_round_post": "键以圆柱表示",
+      "ring_tip_below_planet_involute": "齿顶触及行星轮齿根圆角"
+    },
+    "flagTip": {
+      "ring_tip_below_planet_involute": "齿圈齿顶低于行星轮渐开线的起点,进入齿根圆角。强度计算未考虑这一点。请调整变位系数,或采用齿高较短的齿圈。"
     },
     "edit": {
       "title": "结构",

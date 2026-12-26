@@ -183,3 +183,9 @@ t('three eyes pressed in one tick leave three rows hidden (the update is functio
   assert.ok(/setHiddenRows\(\(h\) => toggleRow\(h, r\.id\)\)/.test(a), 'the eye uses the functional update');
   assert.ok(!/setHiddenRows\(toggleRow\(hiddenRows/.test(a));
 });
+
+t('a flag of a ring stands in the row of its own stage', () => {
+  const ring = (stage, flags) => ({ ...gear, name: `r${stage}`, member_id: `r${stage}`, role: 'ring', stage_index: stage, flags });
+  const rows = C.tableRows({ ...asm([]), members: [ring(0, undefined), ring(1, ['ring_tip_below_planet_involute'])] }, C.DEFAULT_VIEW);
+  assert.deepEqual(rows.map((r) => [r.stage, r.flags]), [[0, []], [1, ['ring_tip_below_planet_involute']]]);
+});

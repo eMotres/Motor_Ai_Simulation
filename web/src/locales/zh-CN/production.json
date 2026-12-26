@@ -184,7 +184,6 @@
     "orderPrice": "价格 / 每订单",
     "servicesHeader": "服务与工作（非零部件）",
     "servicePriceTip": "每个订单支付一次：订单列中的价格是整个订单的总价，每台价格为该总价除以电机台数。",
-    "perMotor": "每台",
     "lineTotal": "单项合计（{count} 台）",
     "currency": "币种",
     "note": "备注",

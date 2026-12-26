@@ -162,5 +162,3 @@ export function when(iso: string | null | undefined, lang: string, day = false):
   const d = iso ? new Date(iso) : null; if (!d || Number.isNaN(d.getTime())) return '–';
   return d.toLocaleString(lang, day ? { day: 'numeric', month: 'short', year: 'numeric' } : { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 }
-/** Fields and menus of the page in one height. */
-export const smallInput = { '& .MuiInputBase-input': { fontSize: 13, py: 0.5, px: 1 }, '& .MuiSelect-select': { py: 0.5 } } as const;

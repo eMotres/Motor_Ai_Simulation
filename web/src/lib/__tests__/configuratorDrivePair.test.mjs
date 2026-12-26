@@ -3,12 +3,13 @@
 // carriers computed for the chosen device; changing the device keeps the frequency if that pair exists,
 // else the nearest computed one.  Persistence, presets and "modified from preset" speak the PAIR.
 //
-// Data: the REAL pilot record of L12 (config/passports/CIANO14 40 new/L12.json), not a mock.
+// Data: an invented motor (fixtures/madeUpPwmMotor.mjs) with three transistors, one of them computed at a single frequency.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { PWM_VARIANTS } from './fixtures/madeUpPwmMotor.mjs';
 
 let D = null, R = null;
 try {
@@ -18,11 +19,10 @@ try {
 const t = D ? test : test.skip;
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..');
-const L12 = JSON.parse(readFileSync(join(ROOT, 'config', 'passports', 'CIANO14 40 new', 'L12.json'), 'utf8'));
-const VS = D ? D.usableVariants(L12.pwm_variants) : [];
+const VS = D ? D.usableVariants([...PWM_VARIANTS, { id: 'empty', device: 'FET-D', carrier_hz: 48000, points: {} }]) : [];
 
-t('the real L12 record: five variants, four transistors-or-fewer, each pair once', () => {
-  assert.ok(VS.length >= 4);
+t('the variants of a record: each pair once, one without a computed point is left out', () => {
+  assert.equal(VS.length, 5);
   const pairs = VS.map((v) => D.pairKey(v));
   assert.equal(new Set(pairs).size, pairs.length, 'a (device, frequency) pair is one variant');
   const devs = D.variantDevices(VS);
@@ -38,7 +38,7 @@ t('the frequency menu lists only the carriers computed for the chosen transistor
   }
   // a device computed at one carrier only offers that one
   const single = D.variantDevices(VS).find((d) => D.variantCarriers(VS, d.device).length === 1);
-  assert.ok(single, 'the real record has a transistor computed at one frequency');
+  assert.ok(single, 'the record has a transistor computed at one frequency');
   assert.equal(D.variantCarriers(VS, 'no such device').length, 0);
   assert.equal(D.carrierLabel(48000), '48 kHz');
   assert.equal(D.carrierLabel(100000), '100 kHz');
@@ -46,7 +46,7 @@ t('the frequency menu lists only the carriers computed for the chosen transistor
 
 t('the pair selects exactly one variant', () => {
   for (const v of VS) assert.equal(D.variantFor(VS, v.device, Number(v.carrier_hz)), v);
-  assert.equal(D.variantFor(VS, 'IQE018N06NM6SC', 1234), undefined);
+  assert.equal(D.variantFor(VS, 'FET-A', 1234), undefined);
   assert.equal(D.variantFor(VS, 'nobody', 48000), undefined);
 });
 
@@ -108,7 +108,7 @@ t('persistence stores BOTH the id and the pair; a renumbered id is still found b
 // ── presets ──────────────────────────────────────────────────────────────────────────────────
 const knobsOf = { N: 7, L_mm: 12, wireH_mm: 0.6, nP: 1, I_A: 45, rpm: 13000, split: 1 };
 const preset = (v) => ({
-  config: 'L12', die: 'CIANO14 40 new', duty: 'rated', battery: null, device: null,
+  config: 'C1', die: 'Sample', duty: 'rated', battery: null, device: null,
   knobs: { L_mm: 12, N: 7, wireH_mm: 0.6, split: 1, nP: 1, I_A: 45, rpm: 13000 },
   pwm_variants: VS.map((x) => ({ id: x.id, device: x.device, carrier_hz: Number(x.carrier_hz) })),
   drive_variant: v ? v.id : null,

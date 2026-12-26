@@ -17,7 +17,7 @@ import { useNarrow } from '../common/useNarrow';
 import { fetchDesignation } from '../common/MotorDesignation';
 import { FieldVolumeViewer, sceneNameOf, type FieldVolumeHandle, type FieldVolumeViewerProps, type FlatMap, type MeshInfo, type SectionDef } from '../../modules/viewer3d';
 import { cancelRun, deleteRun, fetchCoil, fetchFieldBlock, fetchPlan, fetchProgress, fetchRun, fetchVolume, mark2d, RequestError, startRun } from './run3dApi';
-import { fieldsNeeded, fmt, partGroups, pickRun, problemText, QUANTITIES, quantityOf, readSections, smallInput, startSections, when, type Change, type Plan, type Progress, type RunDoc, type RunRow, type Settings } from './run3dModel';
+import { fieldsNeeded, fmt, partGroups, pickRun, problemText, QUANTITIES, quantityOf, readSections, startSections, when, type Change, type Plan, type Progress, type RunDoc, type RunRow, type Settings } from './run3dModel';
 import Run3DSettings from './Run3DSettings';
 import Run3DSections, { UnrolledMap } from './Run3DSections';
 import Run3DTables from './Run3DTables';
@@ -161,25 +161,25 @@ const Run3DPage: React.FC = () => {
 
   const toggles = (['surfaces', 'sections', 'air', 'arrows', 'lines'] as const);
   const [lo, hi] = [scale ? fmt(scale.min) : '', scale ? fmt(scale.max) : ''];
-  const bound = (k: 'min' | 'max', shown: string): React.ReactNode => <TextField key={`${k}${shown}`} size="small" defaultValue={shown} disabled={!scale || !fixed} slotProps={{ htmlInput: { 'aria-label': t(`toolbar.${k}`), inputMode: 'decimal', style: { textAlign: 'right' } } }} sx={{ width: 70, ...smallInput }}
+  const bound = (k: 'min' | 'max', shown: string): React.ReactNode => <TextField key={`${k}${shown}`} size="small" defaultValue={shown} disabled={!scale || !fixed} slotProps={{ htmlInput: { 'aria-label': t(`toolbar.${k}`), inputMode: 'decimal', style: { textAlign: 'right' } } }} sx={{ width: 70 }}
     onBlur={(e) => { const v = Number(e.target.value.trim().replace(',', '.')); if (fixed && Number.isFinite(v) && (k === 'min' ? v < fixed.max : v > fixed.min)) setFixed({ ...fixed, [k]: v }); else e.target.value = shown; }} onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} />;
   const flats = list.filter((s) => s.kind === 'cylinder' && s.on && s.flat && !s.cut && maps[s.id]?.w > 0);
   const centre = <Box sx={{ bgcolor: 'background.paper', border: '1px solid', borderColor: 'divider', borderRadius: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
     <Box data-testid="run3d-toolbar" sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 0.75, p: 0.75, borderBottom: '1px solid', borderColor: 'divider' }}>
-      <Select size="small" value={q.id} onChange={(e) => setQuantity(e.target.value)} inputProps={{ 'aria-label': t('toolbar.quantity') }} sx={{ ...smallInput, fontSize: 13, minWidth: 170 }} MenuProps={{ slotProps: { paper: { sx: { maxHeight: 460 } } } }}>
+      <Select size="small" value={q.id} onChange={(e) => setQuantity(e.target.value)} inputProps={{ 'aria-label': t('toolbar.quantity') }} sx={{ minWidth: 170 }} MenuProps={{ slotProps: { paper: { sx: { maxHeight: 460 } } } }}>
         {(['B', 'H', 'other'] as const).flatMap((g) => [<ListSubheader key={g} sx={{ lineHeight: '28px' }}>{t(`quantityGroup.${g}`)}</ListSubheader>,
-          ...QUANTITIES.filter((x) => x.group === g).map((x) => { const got = have.includes(x.q.field); return <MenuItem key={x.id} value={x.id} disabled={!got} sx={{ fontSize: 13 }}>{t(`quantity.${x.id}`)}{got || !doc ? '' : ` (${t('notCalculated')})`}</MenuItem>; })])}
+          ...QUANTITIES.filter((x) => x.group === g).map((x) => { const got = have.includes(x.q.field); return <MenuItem key={x.id} value={x.id} disabled={!got}>{t(`quantity.${x.id}`)}{got || !doc ? '' : ` (${t('notCalculated')})`}</MenuItem>; })])}
       </Select>
       <ToggleButtonGroup size="small" value={toggles.filter((k) => look[k])} onChange={(_, v: string[]) => setLook({ ...look, ...Object.fromEntries(toggles.map((k) => [k, v.includes(k)])) })} aria-label={t('toolbar.show')}>
         {toggles.map((k) => <ToggleButton key={k} value={k} sx={{ px: 1, py: 0.25, fontSize: 13, textTransform: 'none' }}>{t(`toolbar.${k}`)}</ToggleButton>)}
       </ToggleButtonGroup>
-      <Select size="small" value={fixed ? 'fixed' : look.log && !q.signed ? 'log' : 'auto'} onChange={(e) => { const v = e.target.value; setFixed(v === 'fixed' && auto ? { ...auto } : null); setLook({ ...look, log: v === 'log' }); }} inputProps={{ 'aria-label': t('toolbar.scale') }} sx={{ ...smallInput, fontSize: 13 }}>
-        <MenuItem value="auto" sx={{ fontSize: 13 }}>{t('toolbar.auto')}</MenuItem><MenuItem value="log" disabled={q.signed} sx={{ fontSize: 13 }}>{t('toolbar.log')}</MenuItem><MenuItem value="fixed" disabled={!auto} sx={{ fontSize: 13 }}>{t('toolbar.fixed')}</MenuItem>
+      <Select size="small" value={fixed ? 'fixed' : look.log && !q.signed ? 'log' : 'auto'} onChange={(e) => { const v = e.target.value; setFixed(v === 'fixed' && auto ? { ...auto } : null); setLook({ ...look, log: v === 'log' }); }} inputProps={{ 'aria-label': t('toolbar.scale') }}>
+        <MenuItem value="auto">{t('toolbar.auto')}</MenuItem><MenuItem value="log" disabled={q.signed}>{t('toolbar.log')}</MenuItem><MenuItem value="fixed" disabled={!auto}>{t('toolbar.fixed')}</MenuItem>
       </Select>
       {fixed && <>{bound('min', lo)}<span>…</span>{bound('max', hi)}<Typography sx={{ fontSize: 13 }}>{q.unit}</Typography></>}
-      {doc && doc.states.length > 1 && <Select size="small" value={String(state)} onChange={(e) => setState(Number(e.target.value))} inputProps={{ 'aria-label': t('toolbar.angle') }} sx={{ ...smallInput, fontSize: 13 }}>{doc.states.map((s, i) => <MenuItem key={i} value={String(i)} disabled={!s.fields.length} sx={{ fontSize: 13 }}>{t('toolbar.angle')} {fmt(s.theta_deg)}°</MenuItem>)}</Select>}
-      <Select size="small" value={look.whole ? 'whole' : 'solved'} onChange={(e) => setLook({ ...look, whole: e.target.value === 'whole' })} inputProps={{ 'aria-label': t('toolbar.extent') }} sx={{ ...smallInput, fontSize: 13 }}><MenuItem value="whole" sx={{ fontSize: 13 }}>{t('toolbar.whole')}</MenuItem><MenuItem value="solved" sx={{ fontSize: 13 }}>{t('toolbar.solved')}</MenuItem></Select>
-      <Select size="small" value={look.smooth ? 'smooth' : 'cells'} onChange={(e) => setLook({ ...look, smooth: e.target.value === 'smooth' })} inputProps={{ 'aria-label': t('toolbar.values') }} sx={{ ...smallInput, fontSize: 13 }}><MenuItem value="smooth" sx={{ fontSize: 13 }}>{t('toolbar.smooth')}</MenuItem><MenuItem value="cells" sx={{ fontSize: 13 }}>{t('toolbar.cells')}</MenuItem></Select>
+      {doc && doc.states.length > 1 && <Select size="small" value={String(state)} onChange={(e) => setState(Number(e.target.value))} inputProps={{ 'aria-label': t('toolbar.angle') }}>{doc.states.map((s, i) => <MenuItem key={i} value={String(i)} disabled={!s.fields.length}>{t('toolbar.angle')} {fmt(s.theta_deg)}°</MenuItem>)}</Select>}
+      <Select size="small" value={look.whole ? 'whole' : 'solved'} onChange={(e) => setLook({ ...look, whole: e.target.value === 'whole' })} inputProps={{ 'aria-label': t('toolbar.extent') }}><MenuItem value="whole">{t('toolbar.whole')}</MenuItem><MenuItem value="solved">{t('toolbar.solved')}</MenuItem></Select>
+      <Select size="small" value={look.smooth ? 'smooth' : 'cells'} onChange={(e) => setLook({ ...look, smooth: e.target.value === 'smooth' })} inputProps={{ 'aria-label': t('toolbar.values') }}><MenuItem value="smooth">{t('toolbar.smooth')}</MenuItem><MenuItem value="cells">{t('toolbar.cells')}</MenuItem></Select>
       <Button size="small" variant="outlined" disabled={!mesh} onClick={() => void save()} sx={{ textTransform: 'none' }}>{t('toolbar.picture')}</Button>
     </Box>
     {viewError && <Alert severity="error" sx={{ m: 0.75 }}>{viewError}</Alert>}

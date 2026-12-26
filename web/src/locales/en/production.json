@@ -209,7 +209,6 @@
     "servicesHeader": "Services and work (not components)",
     "servicePriceTip": "Paid once per order: the price in the order column is the total for the whole order, the price per motor is that total divided by the motors.",
     "orderPrice": "Price / order",
-    "perMotor": "per motor",
     "perOrder": "per order",
     "perOrderTip": "Ordered per order, not per motor (raw material: one sheet covers the batch). The number is the quantity of the whole order; the price of this line is the price of that quantity."
   },

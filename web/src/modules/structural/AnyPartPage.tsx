@@ -99,7 +99,7 @@ export default function AnyPartPage() {
         {run && !busy && s.canEdit && <Button size="small" variant="outlined" onClick={() => void s.copyRun()} data-testid="copy-run" sx={{ textTransform: 'none', height: 36 }}>{t('copyAsNew')}</Button>}
         {busy && s.canEdit && <Button size="small" color="error" variant="outlined" disabled={run?.status === 'stopping'} onClick={() => void s.stop()} sx={{ textTransform: 'none', height: 36 }}>{t('stop')}</Button>}
         {!run && s.canEdit && <>
-          <TextField size="small" label={t('runName')} value={s.draft?.name ?? ''} disabled={!s.draft} onChange={(e) => s.draft && s.setDraft({ ...s.draft, name: e.target.value })} InputLabelProps={{ shrink: true }} sx={{ width: { xs: '100%', sm: 190 }, '& input': { fontSize: 13, py: 0.75 } }} />
+          <TextField size="small" label={t('runName')} value={s.draft?.name ?? ''} disabled={!s.draft} onChange={(e) => s.draft && s.setDraft({ ...s.draft, name: e.target.value })} InputLabelProps={{ shrink: true }} sx={{ width: { xs: '100%', sm: 190 } }} />
           <Button size="small" variant="contained" disabled={!s.draft || s.starting} onClick={start} data-testid="start-run" sx={{ textTransform: 'none', height: 36 }}>{t('start')}</Button></>}
       </Box>
 

@@ -134,12 +134,12 @@ const MaterialPick: React.FC<{ value: Material | null; options: Material[]; labe
   <Autocomplete<Material> size="small" options={options} value={value} onChange={(_e, m) => onChange(m)} getOptionLabel={(m) => m.name} isOptionEqualToValue={(a, b) => a.name === b.name}
     sx={{ width: '58%', flexShrink: 0 }} slotProps={{ popper: { style: { width: 280 } } }}
     renderOption={(props, m) => { const { key, ...rest } = props as { key: string } & React.HTMLAttributes<HTMLLIElement>; return <li key={key} {...rest}><Box sx={{ display: 'flex', width: '100%', gap: 1, fontSize: 13 }}><span style={{ flex: 1 }}>{m.name}</span><span style={{ color: 'var(--text-3)' }}>{fmt(m.E / 1000)} GPa</span></Box></li>; }}
-    renderInput={(params) => <TextField {...params} placeholder={label} error={!value} inputProps={{ ...params.inputProps, 'aria-label': label }} sx={{ '& .MuiInputBase-root': { fontSize: 12.5, py: '1px !important' } }} />} />
+    renderInput={(params) => <TextField {...params} placeholder={label} error={!value} inputProps={{ ...params.inputProps, 'aria-label': label }} />} />
 );
 
 export const Field: React.FC<{ label: string; unit?: string; value: string; onChange: (v: string) => void; bad?: boolean; tip?: string; disabled?: boolean; testId?: string }> = ({ label, unit, value, onChange, bad, tip, disabled, testId }) => (
   <TextField size="small" label={unit ? `${label}, ${unit}` : label} value={value} onChange={(e) => onChange(e.target.value)} error={bad} disabled={disabled} InputLabelProps={{ shrink: true }}
-    InputProps={{ endAdornment: tip ? <HelpTip title={tip} /> : undefined, sx: { fontSize: 13 } }} inputProps={{ 'aria-label': label, 'aria-invalid': bad || undefined, 'data-testid': testId, inputMode: 'text' }} sx={{ minWidth: 0 }} />
+    InputProps={{ endAdornment: tip ? <HelpTip title={tip} /> : undefined }} inputProps={{ 'aria-label': label, 'aria-invalid': bad || undefined, 'data-testid': testId, inputMode: 'text' }} sx={{ minWidth: 0 }} />
 );
 
 /** One support, load, mass or joint being written; the faces are picked in the view meanwhile. */
@@ -150,7 +150,7 @@ const AddForm: React.FC<{ form: Form; onForm: (f: Form | null) => void; picked: 
   const set = (k: string, x: string) => { setBad([]); onForm({ ...form, v: { ...v, [k]: x } }); };
   const f = (k: string, label: string, unit?: string, tip?: string) => <Field key={k} label={label} unit={unit} tip={tip} value={v[k] ?? ''} bad={bad.includes(k)} onChange={(x) => set(k, x)} testId={`form-${k}`} />;
   const pick = (k: string, label: string, options: Array<[string, string]>) => (
-    <TextField key={k} select size="small" label={label} value={v[k] ?? ''} error={bad.includes(k)} onChange={(e) => set(k, e.target.value)} InputLabelProps={{ shrink: true }} sx={{ minWidth: 0, '& .MuiSelect-select': { fontSize: 13 } }}>
+    <TextField key={k} select size="small" label={label} value={v[k] ?? ''} error={bad.includes(k)} onChange={(e) => set(k, e.target.value)} InputLabelProps={{ shrink: true }} sx={{ minWidth: 0 }}>
       {options.map(([id, name]) => <MenuItem key={id} value={id} dense>{name}</MenuItem>)}
     </TextField>
   );

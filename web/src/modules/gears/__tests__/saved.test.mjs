@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 const fx = (n) => JSON.parse(readFileSync(fileURLToPath(new URL(`./fixtures/${n}.json`, import.meta.url)), 'utf8'));
 let S = null, A = null, P = null;
-try { S = await import('../saved.ts'); A = await import('../api.ts'); P = await import('../plain.ts'); } catch { /* old Node */ }
+try { S = await import('../saved.ts'); A = await import('../api.ts'); P = await import('../plain.ts'); } catch (e) { if (process.features.typescript) throw e; /* old Node cannot read .ts */ }
 const t = S ? test : test.skip;
 
 const withFetch = async (impl, fn) => {

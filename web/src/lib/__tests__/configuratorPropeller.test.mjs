@@ -299,14 +299,15 @@ t('one identical template: the propeller is the LOAD whenever its cooling is ACT
   // owner 2026-10-12: "one identical Configure template for every motor; differences only from
   // data" — a mixed Robotics/propeller machine (D85) in propeller mode behaves exactly like the
   // propeller-only one (L12): LOAD toggle (default Propeller), current from the propeller, the
-  // PropellerCurves chart with its S1 marker.  Robotics / still air: manual load, chart hidden.
+  // load chart with its S1 marker.  Robotics / still air: manual load, chart hidden.
   const panel = readFileSync(join(HERE, '..', '..', 'components', 'compare', 'ConfiguratorPanel.tsx'), 'utf8');
   assert.match(panel, /const propLoad = propellerCoolingActive && \(coolChoice\.load \?\? 'prop'\) === 'prop'/);
   assert.match(panel, /\{propellerCoolingActive && <ToggleButtonGroup exclusive size="small" value=\{propLoad \? 'prop' : 'manual'\}/);
   assert.match(panel, /disabled=\{!propLoad\}/);                                                    // the picker follows the load state
   assert.doesNotMatch(panel, /propellerOnly &&/);                                                   // no render branch keys on the die shape
-  assert.match(panel, /\{(?:[\w.]+ && )?cooled && propLoad && \(\s*<Box sx=\{\{ px: 2, pb: 1\.5 \}\}>\s*<PropellerCurves/);
-  assert.match(panel, /s1Rpm=\{s1Info\?\.kind === 'limit' \? s1Info\.rpm : null\}/);
+  assert.match(panel, /\{pointGate\.showBatteryDerived && propellerCoolingActive && propLoad && s1Die && s1Config && allowedProps\.length > 0 && \([\s\S]{0,200}<PropellerLoadChart/);
+  assert.match(panel, /const s1MotorRpm = s1Motor \? s1Motor\.rpm : \(s1Info\?\.kind === 'limit' && [^;]*\? s1Info\.rpm : null\);/);
+  assert.match(panel, /s1Rpm=\{s1MotorRpm\}/);
   assert.match(panel, /const s1Key = pointGate\.showBatteryDerived && propellerCoolingActive && propId && s1Die && s1Config/);   // S1 only while the propeller cools
   assert.match(panel, /if \(!propellerCoolingActive \|\| !propLoad \|\| !ctxDone/);                // the prop-rpm seed uses the same rule
   assert.match(panel, /tx\(propLoad \? 'configurePropeller\.pickerTip' : 'configurePropeller\.coolingPickerTip'\)/);

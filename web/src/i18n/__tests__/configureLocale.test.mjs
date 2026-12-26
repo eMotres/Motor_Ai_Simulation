@@ -44,12 +44,12 @@ const ALLOWED = new Set([
   // a bearing maker's model, a loss-model author, a drawing format (named in the Electromagnetic tiles' tooltips)
   'SKF', 'Bertotti', 'CAD',
   // units
-  'mm', 'cm', 'km', 'A', 'V', 'W', 'kW', 'rpm', 'kHz', 'Hz', 'ns', 'rms', 'K', 'N', 'm', 'k', 'kg', 'Ah', 'Wb', 'mWb', 'mH', 'L', 'min', 's',
+  'mm', 'cm', 'km', 'A', 'V', 'W', 'kW', 'kA', 'rpm', 'kHz', 'Hz', 'ns', 'rms', 'K', 'N', 'm', 'k', 'kg', 'Ah', 'Wb', 'mWb', 'mH', 'L', 'min', 's',
   // an insulation class letter (class F)
   'F',
   // quantity symbols (docs/I18N.md: never translated); Kv is the KV symbol in the casing the
   // Limits copy uses (the tiles say KV)
-  'T_j', 'Ld', 'Lq', 'KV', 'Kv', 'Kt', 'Km', 'PM', 'P', 'I', 'J', 'R', 'h', 'C', 'dq', 'ICU',
+  'T_j', 'Ld', 'Lq', 'KV', 'Kv', 'Kt', 'Km', 'Br', 'T', 'PM', 'P', 'I', 'J', 'R', 'h', 'C', 'dq', 'ICU',
 ]);
 const PART = /^[A-Z]{2,5}\d{2,}[A-Z0-9]*$/;                 // IQE018N06NM6SC, IGC016K10S2
 const SYMBOL = /^[A-Za-z]{1,2}(_[A-Za-z0-9]+)+$/;            // V_oc, R_pack, P_charge, k_T, k_flux
@@ -150,7 +150,8 @@ const JS_WORDS = new Set(['else', 'return', 'const', 'let', 'if', 'for', 'try', 
 /** Hard-coded English in the SOURCE of one file (empty = clean). */
 export function hardCoded(code0) {
   // grid area / track names are CSS identifiers, not user-facing text
-  const code = stripComments(code0).replace(/gridTemplate\w*\s*:\s*('[^']*'|"[^"]*"|`[^`]*`)/g, ' ');
+  const code = stripComments(code0).replace(/gridTemplate\w*\s*:\s*('[^']*'|"[^"]*"|`[^`]*`)/g, ' ')
+    .replace(/\bconsole\.\w+\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)/g, ' ');       // a console line is for developers, not on the page
   const found = [];
   const bad = (t) => stray(t.replace(/[⚠·×=—–●○→←∶:,.;()%+\-–]/g, ' ')).filter((w) => !JS_WORDS.has(w));
   // 1. JSX text: between '>' and '<' / '{' (or '}' and '<' / '{'), free of code punctuation
@@ -170,7 +171,7 @@ export function hardCoded(code0) {
   }
   for (const m of code.matchAll(/\b(?:title|label|text|tip|hint|note|name)\s*:\s*(?:'([^']*)'|"([^"]*)"|`([^`]*)`)/g)) {
     const t = m[1] ?? m[2] ?? m[3] ?? '';
-    if (bad(t.replace(/\$\{[^}]*\}/g, ' ')).length) found.push(`prop: ${t}`);
+    if (bad(t.replace(/\$\{[^}]*(?:\}|$)/g, ' ')).length) found.push(`prop: ${t}`);       // a nested `...` ends the match inside its ${
   }
   // 3. canvas text
   for (const m of code.matchAll(/fillText\(\s*(?:'([^']*)'|"([^"]*)"|`([^`]*)`)/g)) {
@@ -194,6 +195,9 @@ test('the source scanner flags hard-coded English and leaves translated code alo
   assert.ok(hardCoded(`<Box title="Rename" />`).length);
   assert.ok(hardCoded("const a = { label: 'Torque', unit: 'N·m' };").length);
   assert.ok(hardCoded("ctx.fillText('Speed (rpm)', 1, 2);").length);
+  assert.deepEqual(hardCoded("console.warn(`the pack (old) is above ${f(a)} its maximum`);"), []);
+  assert.ok(hardCoded("console.warn('x'); const n = { text: `Hello ${tx(`a.${k}`)}` };").length);
+  assert.deepEqual(hardCoded("const n = { text: `${n.text} · ${tx(`a.${k}`)}` };"), []);
   assert.ok(hardCoded("const m = 'the pack would be pushed above its maximum';").length);
   assert.deepEqual(hardCoded(`<Typography>{tx('configure.perfTitle')}</Typography>
     <Box title={tx('configure.x')} sx={{ border: '1px solid var(--line)', fontFamily: 'monospace' }} />

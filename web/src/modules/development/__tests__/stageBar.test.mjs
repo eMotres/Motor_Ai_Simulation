@@ -176,9 +176,9 @@ test('the bar is accessible and quiet: progressbar roles with values, brand fill
   assert.doesNotMatch(src, /<Chip/);                                                         // no chip walls
 });
 
-test('the page shows the project line under the tabs on both views and one bar under each variant header', () => {
+test('the page shows the project line under the tabs of the specification view and one bar under each variant header', () => {
   const page = read('../components/DevelopmentPage.tsx');
-  assert.match(page, /\(view === 'specification' \|\| view === 'motors'\) && selected && <ProjectStatusBar data=\{activity\} t=\{tr\} \/>/);
+  assert.match(page, /\{view === 'specification' && selected && isMotorProject && <ProjectStatusBar data=\{activity\} t=\{tr\} \/>/);
   assert.match(page, /\{live && <VariantStageBar data=\{activity\} motor=\{live\} t=\{tr\} \/>\}/);
   assert.equal((page.match(/useProjectActivity\(/g) ?? []).length, 1);
   const hook = read('../useProjectActivity.ts');

@@ -1,0 +1,164 @@
+// What the page "Flow and heat (CFD)" knows without drawing it: the shapes of the answers of routes/flow.py and the rules that turn them into rows.  Pure: node tests it.
+
+export type Num = number | null;
+export type Basis = 'given' | 'measured' | 'published' | 'calculated' | 'app_estimate' | 'assumed';
+export const BASES: readonly Basis[] = ['given', 'measured', 'published', 'calculated', 'app_estimate', 'assumed'];
+export const CASES = ['gap', 'housing_inside', 'housing_outside', 'propeller'] as const;
+export const FINENESS = ['coarse', 'medium', 'fine'] as const;
+export type FlowCase = (typeof CASES)[number];
+export type Fineness = (typeof FINENESS)[number];
+
+export interface Settings { case: FlowCase; air_speed_ms: number; air_temp_c: number; rpm: number; fineness: Fineness; coupled: boolean }
+export interface Problem { field: string; code: string; text: string; values?: Record<string, unknown> }
+export interface Today {
+  duty?: string | null; rpm: Num; current_a: Num; torque_nm: Num; loss_w: Num; air_speed_ms: Num; air_temp_c: Num; computed_at?: string | null; stale?: boolean | null;
+  losses: { part: string; watts: number; source: 'em' | 'formula' }[];
+  temperatures: { part: string; max_c: Num; mean_c: Num }[];
+}
+export interface Engine { connected: boolean; kind?: string | null; why?: string | null; last_seen?: string | null; cases: string[]; fineness: string[]; coupled: boolean; cpus?: Num; memory_gb?: Num }
+export interface Expected { minutes: number; memory_gb: Num; cpus: Num; cells: Num; basis: 'same_motor' | 'other_motor'; runs: number }
+export interface Row { id: string; kind: string; title: string; subtitle?: string; created_at: string; duty: string | null; fineness?: string | null; coupled: boolean; verdict: Verdict; views: number; outdated: boolean | null }
+export type Verdict = 'passed' | 'failed' | 'unchecked' | 'unfinished';
+export interface Run { id: string; status: string; stage?: string | null; fraction?: Num; text?: string | null; passes?: Pass[]; elapsed_s?: Num; left_s?: Num; error?: string | null; settings?: Partial<Settings>; can_stop?: boolean; result_id?: string | null; waits_for?: string | null }
+export interface Plan {
+  die: string; config: string; duty: string; duties: string[]; today: Today; defaults: Settings; defaults_basis: Record<string, string>; settings: Settings; problems: Problem[];
+  engine: Engine; expected: Expected | null; limits: Record<string, [number, number]>; results: Row[]; runs: Run[]; can_delete: boolean; broken?: { id: string; error: string }[];
+}
+export type Pass = Record<string, Num>;
+export interface Axis { label: string; unit: string; log?: boolean }
+export interface Series { id: string; title: string; note?: string; x: Axis; y: Axis; refs?: { axis: 'x' | 'y'; value: number; label: string }[]; lines: { label: string; basis: Basis; x: number[]; y: Num[]; mark: string }[] }
+export interface Table { id: string; title: string; note?: string; columns: { key: string; label: string; unit?: string; digits?: number; align?: string }[]; rows: Record<string, Num | string>[] }
+export interface ViewField { key: string; label: string; unit: string; scale: string; min: number; max: number; digits?: number }
+export interface ViewFile { file: string; bytes: number; layer?: string; on?: boolean; plain?: boolean; repeat?: { count: number; angle_deg: number } }
+export interface View { id: string; title: string; note?: string; default_field?: string; fields: ViewField[]; files: ViewFile[] }
+export interface Check { name: string; value: Num; unit: string; limit: Num; ok: boolean | null; note?: string }
+export interface Result {
+  id: string; kind: string; title: string; subtitle?: string; created_at: string; state: string; belongs_to: { die: string; configuration: string; duty: string };
+  solver?: Record<string, string | Num>; settings?: Partial<Settings> | null; run?: { stage?: string; line?: string } | null;
+  inputs: { name: string; value: Num | string; unit: string; basis: Basis; source?: string; unc?: Num }[];
+  method: { equations?: string; turbulence?: string; mesh?: string; time_step?: string; averaging?: string; left_out?: string[] } | null;
+  checks: Check[]; views: View[]; sources: { id: string; text: string; url?: string | null }[];
+  headline: { name: string; value: Num; unit: string; unc?: Num; note?: string }[]; statements: string[]; tables: Table[]; series: Series[];
+  heat_paths: null | { nodes: { id: string; label: string; temperature_c?: { mean: Num; max: Num } }[]; links: { from: string; to: string; watts: Num; how: string; basis: Basis; app_watts?: Num }[]; balance: { in_w: Num; out_w: Num; open_pct: Num }; note?: string };
+  losses: { id: string; label: string; part: string; watts: Num; basis: Basis; source?: string; where: string; counted: boolean; note?: string }[];
+  limits: { part: string; what: string; value: Num; limit: Num; unit: string; ok: boolean | null; note?: string }[];
+  coupling: null | { held?: string; start?: string; settled?: boolean; limit_k?: Num; passes?: Pass[] };
+  compare: null | { title: string; note?: string; rows: { name: string; unit: string; calculated: Num; unc?: Num; app_estimate?: Num; measured?: Num; digits?: number; note?: string }[] };
+  mesh_study: null | { quantity: string; unit: string; levels: { cells: number; value: number }[]; extrapolated?: Num; unc_pct: Num };
+  temperatures: { part: string; mean_c: Num; max_c: Num; unc: Num; from: string }[];
+  verdict: { status: Verdict; usable: boolean; failed: string[]; judged: number; open: number }; withheld?: string[];
+  today: Today | null; outdated: boolean | null; bytes: number;
+}
+
+// ── numbers and words ──
+
+/** A number with `digits` significant digits, never in the 1e-7 form in the range people read. */
+export function fmt(v: unknown, digits = 3): string {
+  if (typeof v !== 'number' || !Number.isFinite(v)) return '–';
+  const a = Math.abs(v);
+  if (a === 0) return '0';
+  if (a >= 10 ** digits) return String(Math.round(v));
+  if (a < 1e-4) return v.toExponential(1);
+  return String(Number(v.toPrecision(digits)));
+}
+/** Fixed digits after the point where the result asks for them. */
+export const fixed = (v: unknown, digits?: number): string => (typeof v === 'number' && Number.isFinite(v) ? (digits === undefined ? fmt(v) : v.toFixed(Math.max(0, Math.min(6, digits)))) : typeof v === 'string' ? v : '–');
+export const unitText = (u?: string): string => (u ?? '').replace('W/m2', 'W/m²').replace('m2', 'm²').replace('/(m² K)', '/(m²·K)').replace(/^C$/, '°C');
+export const slug = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
+export function span(seconds: number): { unit: 's' | 'min' | 'h'; value: string } {
+  if (seconds < 90) return { unit: 's', value: String(Math.max(1, Math.round(seconds))) };
+  if (seconds < 5400) return { unit: 'min', value: String(Math.round(seconds / 60)) };
+  return { unit: 'h', value: (seconds / 3600).toFixed(1) };
+}
+export function when(iso: string | null | undefined, lang: string): string {
+  const d = iso ? new Date(iso) : null;
+  return !d || Number.isNaN(d.getTime()) ? '–' : d.toLocaleString(lang, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+}
+/** What was typed in a number field: a number, or the text itself, so that the server can say what is wrong with it. */
+export function typed(text: string): number | string { const s = text.trim().replace(',', '.'); return s !== '' && Number.isFinite(Number(s)) ? Number(s) : text; }
+
+// ── what is shown ──
+
+export const LIVE = ['queued', 'running', 'stopping'];
+export const live = (r: Run | null | undefined): boolean => !!r && LIVE.includes(r.status);
+
+/** The result to open: the one asked for, else the newest that passed its checks at this duty, else the newest that passed, else the newest. */
+export function pick(rows: readonly Row[], wanted: string | null, duty: string): string | null {
+  if (wanted && rows.some((r) => r.id === wanted)) return wanted;
+  const good = rows.filter((r) => r.verdict === 'passed');
+  return (good.find((r) => r.duty === duty) ?? good[0] ?? rows[0])?.id ?? null;
+}
+
+/** What only the changed settings are: the rest stays with the duty, so a changed duty is followed. */
+export function changed(settings: Settings, base: Settings): Partial<Settings> {
+  return Object.fromEntries(Object.entries(settings).filter(([k, v]) => v !== base[k as keyof Settings])) as Partial<Settings>;
+}
+
+export interface PointChange { key: 'rpm' | 'air_temp_c' | 'air_speed_ms'; then: number; now: number }
+/** Speed and air of the result against those of the point today: a result made for another point must not stand beside today's numbers as if it were the same. */
+export function pointChanges(r: Pick<Result, 'settings' | 'inputs'>, today: Today | null): PointChange[] {
+  if (!today) return [];
+  const input = (name: string): number | undefined => { const v = r.inputs.find((i) => i.name === name && (i.basis === 'given' || i.basis === 'app_estimate'))?.value; return typeof v === 'number' ? v : undefined; };
+  const then: Record<PointChange['key'], number | undefined | null> = { rpm: r.settings?.rpm ?? input('Speed'), air_temp_c: r.settings?.air_temp_c ?? input('Air coming in'), air_speed_ms: r.settings?.air_speed_ms };
+  const allowed = { rpm: (n: number): number => 0.005 * Math.abs(n), air_temp_c: (): number => 0.5, air_speed_ms: (n: number): number => 0.02 * Math.abs(n) };
+  return (['rpm', 'air_temp_c', 'air_speed_ms'] as const).flatMap((key) => {
+    const a = then[key], b = today[key];
+    return typeof a === 'number' && typeof b === 'number' && Math.abs(a - b) > allowed[key](b) ? [{ key, then: a, now: b }] : [];
+  });
+}
+
+export interface TempRow { part: string; flow: Num; flowIs: 'max' | 'mean' | null; today: Num; diff: Num }
+export const PARTS = ['winding', 'magnet', 'stator', 'rotor', 'housing', 'bearing', 'shaft'] as const;
+/** Every part the application or the run gives a temperature for; the difference only between two numbers of the same kind (highest with highest, mean with mean). */
+export function temperatureRows(run: Result['temperatures'], today: Today | null, comparable: boolean): TempRow[] {
+  const names = [...new Set([...run.map((t) => t.part), ...(today?.temperatures ?? []).map((t) => t.part)])], at = (p: string): number => { const i = (PARTS as readonly string[]).indexOf(p); return i < 0 ? 99 : i; };
+  return names.sort((a, b) => at(a) - at(b)).map((part) => {
+    const f = run.find((t) => t.part === part), d = today?.temperatures.find((t) => t.part === part);
+    const both = (k: 'max_c' | 'mean_c'): boolean => typeof f?.[k] === 'number' && typeof d?.[k] === 'number';
+    const kind = both('max_c') ? 'max_c' : both('mean_c') ? 'mean_c' : null;
+    const flowKey = kind ?? (typeof f?.max_c === 'number' ? 'max_c' : typeof f?.mean_c === 'number' ? 'mean_c' : null);
+    return { part, flow: flowKey ? f![flowKey] : null, flowIs: flowKey === 'max_c' ? 'max' : flowKey === 'mean_c' ? 'mean' : null, today: kind ? d![kind] : d?.max_c ?? d?.mean_c ?? null,
+      diff: kind && comparable ? (f![kind] as number) - (d![kind] as number) : null };
+  });
+}
+
+export interface LossRow { part: string; watts: Num; source: 'flow' | 'flow_input' | 'em' | 'formula' | 'assumed'; label?: string; note?: string }
+/** Every loss by part: those of the run first, the application's for the parts the run says nothing about. */
+export function lossRows(run: Result['losses'], today: Today | null): LossRow[] {
+  const own = run.map((l): LossRow => ({ part: l.part, watts: l.watts, label: l.label, note: l.note || undefined, source: l.basis === 'calculated' ? (l.source === 'em' ? 'em' : 'flow') : l.basis === 'app_estimate' ? 'formula' : l.basis === 'assumed' ? 'assumed' : 'flow_input' }));
+  const covered = new Set(run.map((l) => (l.part === 'air' ? 'air_friction' : l.part)));
+  return [...own, ...(today?.losses ?? []).filter((l) => !covered.has(l.part)).map((l): LossRow => ({ part: l.part, watts: l.watts, source: l.source }))];
+}
+/** The columns of the table of rounds: the known ones in their order, then whatever else the solver sent. */
+export function passColumns(passes: readonly Pass[]): string[] {
+  const known = ['n', 'loss_w', 'copper_w', 'sheet_w', 'magnet_w', 'air_w', 'bearing_w', 'winding_c', 'magnet_c', 'housing_c', 'bearing_c', 'torque_nm', 'current_a', 'change_k'], have = new Set(passes.flatMap((p) => Object.keys(p).filter((k) => p[k] !== null)));
+  return [...known.filter((k) => have.has(k)), ...[...have].filter((k) => !known.includes(k))];
+}
+
+// ── cuts ──
+
+export type SectionKind = 'x' | 'y' | 'z' | 'free';
+export interface SectionDef { id: string; kind: SectionKind; pos: number; turn: number; tilt: number; on: boolean; away: boolean }
+export interface Reach { r: number; z0: number; z1: number }
+export const startSections = (reach: Reach): SectionDef[] => [{ id: 's1', kind: 'z', pos: (reach.z0 + reach.z1) / 2, turn: 0, tilt: 0, on: true, away: false }];
+export function planeOf(s: SectionDef): { n: [number, number, number]; d: number } {
+  if (s.kind === 'x') return { n: [1, 0, 0], d: s.pos };
+  if (s.kind === 'y') return { n: [0, 1, 0], d: s.pos };
+  if (s.kind === 'z') return { n: [0, 0, 1], d: s.pos };
+  const a = s.turn * Math.PI / 180, b = s.tilt * Math.PI / 180;
+  return { n: [Math.cos(b) * Math.cos(a), Math.cos(b) * Math.sin(a), Math.sin(b)], d: s.pos };
+}
+export const travel = (kind: SectionKind, reach: Reach): [number, number] => (kind === 'z' ? [reach.z0, reach.z1] : [-reach.r, reach.r]);
+export function readSections(raw: unknown): SectionDef[] | null {
+  if (!Array.isArray(raw) || raw.length > 6) return null;
+  const n = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+  const ok = raw.filter((s): s is SectionDef => !!s && typeof s.id === 'string' && ['x', 'y', 'z', 'free'].includes(s.kind) && n(s.pos) && n(s.turn) && n(s.tilt) && typeof s.on === 'boolean' && typeof s.away === 'boolean');
+  return ok.length === raw.length ? ok : null;
+}
+
+/** Every quantity of the pictures once, with the range of the view that shows it. */
+export function fieldsOf(views: readonly View[]): ViewField[] {
+  const out = new Map<string, ViewField>();
+  for (const v of views) for (const f of v.fields) { const had = out.get(f.key); out.set(f.key, had ? { ...had, min: Math.min(had.min, f.min), max: Math.max(had.max, f.max) } : f); }
+  return [...out.values()];
+}

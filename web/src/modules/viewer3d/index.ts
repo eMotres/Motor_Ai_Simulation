@@ -14,3 +14,8 @@ export type { FieldMapViewerProps } from './internal/FieldMapViewer';
 export * from './internal/fieldOutput';
 export * from './internal/fieldScale';
 export { guardCanvas } from './internal/webglGuard';
+// Flow and heat (CFD): surfaces, stream lines and movable cuts of a flow result round the real motor.
+export { default as FlowSceneViewer } from './internal/FlowSceneViewer';
+export type { FlowSceneViewerProps, FlowLayer, FlowSection, FlowProbe } from './internal/FlowSceneViewer';
+export { parseFlowGlb, stackOf, normalOf, rangeMost, rangeOf } from './internal/flowCut';
+export type { FlowPart, FlowRepeat, FlowStack } from './internal/flowCut';

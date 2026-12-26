@@ -1,0 +1,65 @@
+// Rules of the page "Flow and heat (CFD)" (flowModel.ts): what is opened, what is compared, which rows a table has.  All numbers are made up.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+let M = null;
+try { M = await import('../flowModel.ts'); } catch { /* old Node */ }
+const t = M ? test : test.skip;
+const today = (o = {}) => ({ rpm: 3000, current_a: 20, torque_nm: 1, loss_w: 60, air_speed_ms: 10, air_temp_c: 25,
+  losses: [{ part: 'copper', watts: 40, source: 'em' }, { part: 'sheet', watts: 15, source: 'em' }, { part: 'magnets', watts: 3, source: 'em' }, { part: 'air_friction', watts: 1, source: 'formula' }, { part: 'bearings', watts: 1, source: 'formula' }],
+  temperatures: [{ part: 'magnet', max_c: 90, mean_c: null }, { part: 'winding', max_c: 130, mean_c: 120 }], ...o });
+const row = (id, verdict, duty) => ({ id, verdict, duty });
+
+t('opened: the one asked for, else the newest that passed at this duty, else the newest that passed, else the newest', () => {
+  const rows = [row('a', 'failed', 'peak'), row('b', 'passed', 'cruise'), row('c', 'passed', 'peak')];
+  assert.equal(M.pick(rows, 'a', 'peak'), 'a'); assert.equal(M.pick(rows, 'gone', 'peak'), 'c'); assert.equal(M.pick(rows, null, 'other'), 'b');
+  assert.equal(M.pick([rows[0]], null, 'peak'), 'a'); assert.equal(M.pick([], 'a', 'peak'), null);
+});
+
+t('only settings that differ from the duty travel to the server', () => {
+  const base = { case: 'gap', air_speed_ms: 10, air_temp_c: 25, rpm: 3000, fineness: 'medium', coupled: true };
+  assert.deepEqual(M.changed({ ...base }, base), {});
+  assert.deepEqual(M.changed({ ...base, rpm: 3500, coupled: false }, base), { rpm: 3500, coupled: false });
+});
+
+t('a result of an earlier point is recognised by its settings, or by its inputs when it does not carry them', () => {
+  assert.deepEqual(M.pointChanges({ settings: { rpm: 3000, air_temp_c: 25, air_speed_ms: 10 }, inputs: [] }, today()), []);
+  assert.deepEqual(M.pointChanges({ settings: null, inputs: [{ name: 'Speed', value: 2800, basis: 'given' }, { name: 'Air coming in', value: 25.2, basis: 'given' }] }, today()), [{ key: 'rpm', then: 2800, now: 3000 }]);
+  assert.deepEqual(M.pointChanges({ settings: { air_speed_ms: 18 }, inputs: [] }, today()).map((c) => c.key), ['air_speed_ms']);
+  assert.deepEqual(M.pointChanges({ settings: { rpm: 1 }, inputs: [] }, null), []);
+});
+
+t('temperatures: highest beside highest, mean beside mean, never mixed; no difference across two points', () => {
+  const run = [{ part: 'winding', mean_c: 110, max_c: null }, { part: 'magnet', mean_c: 70, max_c: null }, { part: 'housing', mean_c: null, max_c: 55 }];
+  const rows = M.temperatureRows(run, today(), true);
+  assert.deepEqual(rows.map((r) => r.part), ['winding', 'magnet', 'housing']);
+  assert.deepEqual(rows[0], { part: 'winding', flow: 110, flowIs: 'mean', today: 120, diff: -10 });
+  assert.equal(rows[1].diff, null);        // the run has a mean, the application only the highest
+  assert.equal(rows[2].today, null);
+  assert.ok(M.temperatureRows(run, today(), false).every((r) => r.diff === null));
+  assert.deepEqual(M.temperatureRows([], null, true), []);
+});
+
+t('losses: those of the run first, the application fills in the parts the run is silent about, none twice', () => {
+  const rows = M.lossRows([{ id: 'gap_air', label: 'Air friction', part: 'air', watts: 2, basis: 'calculated', source: '', where: 'air', counted: false }], today());
+  assert.deepEqual(rows.map((r) => [r.part, r.watts, r.source]), [['air', 2, 'flow'], ['copper', 40, 'em'], ['sheet', 15, 'em'], ['magnets', 3, 'em'], ['bearings', 1, 'formula']]);
+  assert.equal(M.lossRows([{ id: 'x', label: 'x', part: 'sheet', watts: null, basis: 'assumed' }], null)[0].source, 'assumed');
+});
+
+t('rounds: known columns in their order, unknown ones behind, empty ones left out', () => {
+  assert.deepEqual(M.passColumns([{ n: 1, winding_c: 100, extra: 3, loss_w: 50, magnet_c: null }, { n: 2, winding_c: 104, loss_w: 52, change_k: 4 }]), ['n', 'loss_w', 'winding_c', 'change_k', 'extra']);
+});
+
+t('cuts: planes, travel and what the memory may hold', () => {
+  const s = { id: 's1', kind: 'free', pos: 3, turn: 90, tilt: 0, on: true, away: false }, p = M.planeOf(s);
+  assert.ok(Math.abs(p.n[0]) < 1e-12 && Math.abs(p.n[1] - 1) < 1e-12); assert.equal(p.d, 3);
+  assert.deepEqual(M.travel('z', { r: 20, z0: 0, z1: 12 }), [0, 12]); assert.deepEqual(M.travel('x', { r: 20, z0: 0, z1: 12 }), [-20, 20]);
+  assert.deepEqual(M.readSections([s]), [s]); assert.equal(M.readSections([{ ...s, pos: 'x' }]), null); assert.equal(M.readSections('x'), null);
+});
+
+t('numbers for people', () => {
+  assert.deepEqual([M.fmt(15.8005), M.fmt(13196), M.fmt(0), M.fmt(null), M.fmt(0.02977), M.fmt(-4.55)], ['15.8', '13196', '0', '–', '0.0298', '-4.55']);
+  assert.deepEqual([M.unitText('W/m2'), M.unitText('W/(m2 K)'), M.unitText('C')], ['W/m²', 'W/(m²·K)', '°C']);
+  assert.deepEqual([M.span(40), M.span(600), M.span(7200)], [{ unit: 's', value: '40' }, { unit: 'min', value: '10' }, { unit: 'h', value: '2.0' }]);
+  assert.equal(M.typed(' 12,5 '), 12.5); assert.equal(M.typed('fast'), 'fast');
+});

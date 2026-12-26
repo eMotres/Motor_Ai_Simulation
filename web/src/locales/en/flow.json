@@ -1,0 +1,429 @@
+{
+  "settings": {
+    "title": "Settings of the run",
+    "tip": "Everything else comes from the motor and its operating point: geometry, speed, losses, materials, cooling.",
+    "reset": "Reset"
+  },
+  "set": {
+    "case": "What is calculated",
+    "air_speed_ms": "Air speed",
+    "air_temp_c": "Air temperature",
+    "rpm": "Speed of the rotor",
+    "fineness": "Fineness",
+    "coupled": "Coupled with the losses",
+    "motor": "Motor"
+  },
+  "tip": {
+    "air_speed_ms": "Speed of the air that reaches the motor.",
+    "air_temp_c": "Temperature of the air before it reaches the motor.",
+    "rpm": "Speed at which the rotor turns in the calculation.",
+    "fineness": "How finely the air is divided into cells. Coarse is for a first look, medium for a result, fine to prove a result. The run states its uncertainty.",
+    "coupled": "On: temperatures and losses are calculated in turn until they no longer change, because copper losses rise with temperature and magnets weaken. Off: the flow only, at the temperatures known today."
+  },
+  "basis": {
+    "duty": "Taken from the operating point.",
+    "assumed": "Not in the operating point: this value is assumed.",
+    "typed": "Changed here, for this run only."
+  },
+  "case": {
+    "gap": "Air gap and slot openings",
+    "housing_inside": "Closed housing, inside",
+    "housing_outside": "Housing in the wind",
+    "propeller": "Motor behind its propeller"
+  },
+  "caseTip": {
+    "gap": "Air between rotor and stator and in the slot openings, both ends open.",
+    "housing_inside": "Air that circulates inside a closed housing and carries heat from winding and rotor to the wall.",
+    "housing_outside": "Air that flows round the housing from outside.",
+    "propeller": "The motor in the air stream of its own propeller."
+  },
+  "notYet": "not available yet",
+  "notSet": "not set",
+  "fineness": {
+    "coarse": "Coarse",
+    "medium": "Medium",
+    "fine": "Fine"
+  },
+  "expected": {
+    "label": "Expected",
+    "none": "not measured yet",
+    "noneTip": "No run with these settings has been finished yet, so neither time nor memory is known.",
+    "noMemory": "memory not measured",
+    "same_motor": "Measured: the last run of this motor with the same settings, on {cpus} processors.",
+    "other_motor": "Measured on other motors with the same settings, the longest of {runs}, on {cpus} processors. A larger motor can take longer."
+  },
+  "time": {
+    "s": "{value} s",
+    "min": "{value} min",
+    "h": "{value} h"
+  },
+  "engine": {
+    "none": "This server cannot calculate the flow: no flow solver is connected to it. Stored results are shown as usual.",
+    "silent": "The flow solver does not answer since {when}. Stored results are shown as usual."
+  },
+  "start": "Start",
+  "stop": "Stop",
+  "elapsed": "running for {time}",
+  "left": "about {time} left",
+  "runFailed": "The run ended without a result: {why}",
+  "status": {
+    "queued": "Waiting for its turn",
+    "running": "Running",
+    "stopping": "Stopping",
+    "cancelled": "Stopped",
+    "error": "Ended without a result",
+    "done": "Finished"
+  },
+  "stage": {
+    "mesh": "Mesh",
+    "flow": "Flow",
+    "heat": "Heat",
+    "coupling": "Coupling",
+    "write": "Writing the result"
+  },
+  "problem": {
+    "unknown": "{field}: unknown setting",
+    "choice": "{field}: unknown choice",
+    "missing": "{field} is missing",
+    "number": "{field}: not a number",
+    "range": "{field} must lie between {low} and {high}",
+    "needs_air": "This case needs an air speed above 0",
+    "not_delivered": "{field}: the connected solver cannot do this yet",
+    "own_motor": "Flow runs are kept for motors of the shared catalogue only"
+  },
+  "from2d": {
+    "title": "From 2-D",
+    "tip": "Values of the active motor and its operating point. They are changed on their own tabs, not here.",
+    "motor": "Motor",
+    "duty": "Operating point",
+    "speed": "Speed",
+    "current": "Current",
+    "losses": "Losses",
+    "cooling": "Cooling air"
+  },
+  "link": {
+    "geometry": "Geometry",
+    "simulation": "Electromagnetic",
+    "thermal": "Thermal",
+    "motors": "Open Motors"
+  },
+  "noMotor": "Choose a motor and its operating point first.",
+  "noResult": "No flow result of this motor is stored yet.",
+  "outdated": "The motor was changed after this run. The result belongs to the earlier build.",
+  "otherPoint": "The operating point has changed since this run: {changes}. The numbers below belong to the earlier point.",
+  "otherDuty": "This result belongs to the operating point {result}; {now} is chosen in the header.",
+  "change": {
+    "rpm": "speed {then}, now {now}",
+    "air_temp_c": "air temperature {then}, now {now}",
+    "air_speed_ms": "air speed {then}, now {now}"
+  },
+  "runs": {
+    "title": "Results",
+    "tip": "Flow results of this motor, newest first. They are stored beside the motor and change nothing in it.",
+    "none": "None yet",
+    "passed": "Checks passed",
+    "failed": "Check failed",
+    "unchecked": "Not checked",
+    "unfinished": "Not finished",
+    "outdated": "Motor changed",
+    "coupled": "coupled",
+    "flowOnly": "flow only",
+    "broken": "Result {id} cannot be read: {why}",
+    "delete": "Delete",
+    "keep": "Keep",
+    "deleteTitle": "Delete this result?",
+    "deleteText": "The result of {when} is removed from the server and cannot be brought back."
+  },
+  "kind": {
+    "gap": "Air gap and slot openings",
+    "housing_inside": "Closed housing, inside",
+    "housing_outside": "Housing in the wind",
+    "open_motor": "Open motor",
+    "whole_motor": "Whole motor",
+    "propeller": "Motor behind its propeller",
+    "check": "Comparison with measurements"
+  },
+  "toolbar": {
+    "quantity": "Quantity",
+    "show": "Show",
+    "motor": "Motor",
+    "cuts": "Sections",
+    "surfaces": "Surfaces",
+    "lines": "Stream lines"
+  },
+  "picture": {
+    "none": "This result has no pictures.",
+    "failed": "The picture could not be loaded: {why}",
+    "context": "The browser has taken back the graphics memory. Reload the page to see the picture again.",
+    "onSurfaces": "This quantity exists on the surfaces. Switch Surfaces on."
+  },
+  "scale": {
+    "label": "Range of the colours",
+    "most": "Colours: most of it",
+    "all": "Colours: everything",
+    "typed": "Colours: typed",
+    "mostTip": "The colours cover 96 % of the area; the few values below and above have the end colours.",
+    "allTip": "The colours go from the smallest to the largest value.",
+    "typedTip": "The colours go between the two values typed here.",
+    "lo": "Lowest",
+    "hi": "Highest"
+  },
+  "probe": {
+    "air": "Air"
+  },
+  "cut": {
+    "on": "Show this section",
+    "kind": "Direction of the section",
+    "z": "Across the shaft",
+    "x": "Along the shaft, x",
+    "y": "Along the shaft, y",
+    "free": "Any direction",
+    "turn": "Turn",
+    "turnTip": "Direction of the section round the shaft",
+    "tilt": "Tilt",
+    "tiltTip": "0° holds the shaft in the plane, 90° stands across it",
+    "pos": "Position",
+    "posZTip": "Place along the shaft",
+    "posTip": "Distance from the shaft",
+    "away": "Cut open",
+    "awayTip": "Take away what stands in front of this section",
+    "remove": "Remove this section",
+    "add": "Add a section",
+    "note": "The run stored the air at {at} mm along the shaft. Between these places the values are interpolated.",
+    "stored": "This result holds fixed sections only; they cannot be moved."
+  },
+  "withheld": {
+    "failed": "This run did not pass its checks: {failed}. Its numbers are not shown because they are not a result.",
+    "unchecked": "This run carries no checks. Its numbers are not shown because nothing proves them.",
+    "unfinished": "This run did not finish. It has no result.",
+    "show": "Show the picture without numbers",
+    "stamp": "Not a result: checks not passed"
+  },
+  "trust": {
+    "title": "Can this be used?",
+    "tip": "The run is judged by its own checks. One failed check and none of its numbers is shown.",
+    "check": "Check",
+    "value": "Value",
+    "limit": "Limit",
+    "mesh": "Calculated on {levels} meshes from {from} to {to} cells; the mesh leaves an uncertainty of {pct} %."
+  },
+  "verdict": {
+    "passed": "Yes, all {judged} checks passed",
+    "failed": "No, check not passed: {failed}",
+    "unchecked": "No, nothing was checked",
+    "unfinished": "No, the run did not finish"
+  },
+  "check": {
+    "passed": "passed",
+    "failed": "not passed",
+    "info": "for information"
+  },
+  "headline": {
+    "title": "Result"
+  },
+  "temps": {
+    "title": "Temperatures, °C",
+    "tip": "Left the flow calculation, right what the application says today at this operating point. The difference is in kelvin.",
+    "flow": "Flow run",
+    "today": "Application today",
+    "diff": "Difference, K",
+    "max": "Highest",
+    "mean": "Mean",
+    "notCalculated": "This run did not calculate temperatures of the parts: it took them from the application and calculated the heat that goes into the air.",
+    "withheld": "No temperatures: the run did not pass its checks.",
+    "otherPoint": "No difference is given: the two columns belong to different points.",
+    "none": "The application has no temperatures for this operating point yet."
+  },
+  "losses": {
+    "title": "Losses by part",
+    "tip": "All losses that heat the motor at this point, each with where its number comes from.",
+    "source": "Source",
+    "sum": "Sum"
+  },
+  "lossSource": {
+    "flow": "flow run",
+    "flow_input": "given to the run",
+    "em": "electromagnetic run",
+    "formula": "formula",
+    "assumed": "assumed"
+  },
+  "rounds": {
+    "title": "Coupling, round by round",
+    "tip": "Losses in, temperatures out, again until the change is small enough.",
+    "none": "This run calculated the flow only: the losses were not calculated again at the new temperatures.",
+    "withheld": "Not shown: the run did not pass its checks.",
+    "settled": "Settled: the last round changed {change} K, allowed {limit} K",
+    "open": "Not settled: the last round changed {change} K, allowed {limit} K"
+  },
+  "round": {
+    "n": "Round",
+    "loss_w": "Losses, W",
+    "copper_w": "Copper, W",
+    "sheet_w": "Sheet, W",
+    "magnet_w": "Magnets, W",
+    "air_w": "Air friction, W",
+    "bearing_w": "Bearings, W",
+    "winding_c": "Winding, °C",
+    "magnet_c": "Magnets, °C",
+    "housing_c": "Housing, °C",
+    "bearing_c": "Bearings, °C",
+    "torque_nm": "Torque, N·m",
+    "current_a": "Current, A",
+    "change_k": "Change, K"
+  },
+  "paths": {
+    "title": "Where the heat goes",
+    "tip": "Heat flow in watts. Temperatures in brackets were given to the run unless it was coupled.",
+    "from": "From",
+    "to": "To",
+    "balance": "In {in} W, out {out} W, difference {open} %"
+  },
+  "compare": {
+    "title": "Beside today's estimate",
+    "tip": "Same point and same surface temperatures for both, as the run was made.",
+    "flow": "Flow run",
+    "today": "Estimate",
+    "measured": "Measured"
+  },
+  "inputs": {
+    "title": "What went into the run",
+    "tip": "Each value with where it comes from. An assumed value is marked.",
+    "leftOut": "Left out:"
+  },
+  "basisName": {
+    "given": "given",
+    "measured": "measured",
+    "published": "published",
+    "calculated": "calculated",
+    "app_estimate": "estimate",
+    "assumed": "assumed"
+  },
+  "basisTip": {
+    "given": "Stored data of the motor or its operating point",
+    "measured": "Measured on our own bench",
+    "published": "A published measurement",
+    "calculated": "Calculated by a solver",
+    "app_estimate": "Today's formula of the application",
+    "assumed": "Nobody has measured or calculated this value"
+  },
+  "more": {
+    "curves": "Curves"
+  },
+  "method": {
+    "title": "How it was calculated",
+    "mesh": "Mesh",
+    "turbulence": "Turbulence",
+    "time_step": "Time step",
+    "averaging": "Averaged over",
+    "equations": "Equations",
+    "solver": "Solver",
+    "time": "Time",
+    "took": "{hours} h on {cpus} processors"
+  },
+  "part": {
+    "winding": "Winding",
+    "magnet": "Magnets",
+    "magnets": "Magnets",
+    "stator": "Stator",
+    "rotor": "Rotor",
+    "housing": "Housing",
+    "bearing": "Bearings",
+    "bearings": "Bearings",
+    "shaft": "Shaft",
+    "copper": "Copper",
+    "sheet": "Sheet",
+    "air_friction": "Air friction",
+    "air": "Air",
+    "mechanical": "Air friction and bearings"
+  },
+  "name": {
+    "winding_in_the_thermal_map": "Winding, change in the thermal map",
+    "magnets_in_the_thermal_map": "Magnets, change in the thermal map",
+    "air_properties_at": "Air properties taken at",
+    "heat_taken_by_the_air_in_gap_and_slot_mouths": "Heat taken by the air in gap and slot mouths",
+    "air_through_the_motor": "Air through the motor",
+    "heat_surfaces_against_stream": "Heat: surfaces against stream",
+    "air_in_against_out": "Air: in against out",
+    "torque_rotor_against_stator_and_swirl_carried_out": "Torque: rotor against stator and swirl carried out",
+    "wall_distance_y_of_the_first_cell_mean": "Wall distance y+ of the first cell, mean",
+    "wall_distance_y_of_the_first_cell_largest": "Wall distance y+ of the first cell, largest",
+    "mesh_uncertainty_from_the_levels": "Mesh: uncertainty from the levels",
+    "speed": "Speed",
+    "clearance": "Clearance",
+    "stack": "Stack",
+    "slot_opening": "Slot opening",
+    "recess_over_the_magnets": "Recess over the magnets",
+    "air_speed_whose_head_stands_in_front_of_the_motor": "Air speed whose head stands in front of the motor",
+    "air_coming_in": "Air coming in",
+    "surface_rotor_iron": "Surface: Rotor iron",
+    "surface_magnets": "Surface: Magnets",
+    "surface_stator_teeth": "Surface: Stator teeth",
+    "surface_winding": "Surface: Winding",
+    "rotor_iron": "Rotor iron",
+    "magnets": "Magnets",
+    "stator_teeth": "Stator teeth",
+    "winding": "Winding",
+    "air_in_the_gap_and_slot_mouths": "Air in the gap and slot mouths",
+    "air_leaving_behind_the_motor": "Air leaving behind the motor",
+    "air_friction_on_the_rotor_surface": "Air friction on the rotor surface",
+    "air_friction_on_the_rotor": "Air friction on the rotor",
+    "air_friction_on_the_rotor_today_s_estimate": "Air friction on the rotor, today's estimate",
+    "roundings_of_tooth_pole_and_magnet_corners": "roundings of tooth, pole and magnet corners",
+    "the_slit_of_the_magnet_pocket_clearance": "the slit of the magnet pocket clearance",
+    "the_wire_surface_of_the_winding_taken_as_a_plane": "the wire surface of the winding (taken as a plane)",
+    "end_turns_and_holders_in_front_of_and_behind_the_stack": "end turns and holders in front of and behind the stack",
+    "change_of_the_air_density_with_temperature_mass_flow_up_to_about_6_lower_where_inertia_rules": "change of the air density with temperature (mass flow up to about 6 % lower where inertia rules)",
+    "rotor_pattern_fitted_to_the_sector_checked_against_the_true_pattern_in_the_plane": "rotor pattern fitted to the sector (checked against the true pattern in the plane)",
+    "what_it_is_worth_in_the_thermal_map": "What it is worth in the thermal map",
+    "against_speed_full_head_of_the_wash": "Against speed, full head of the wash",
+    "against_the_air_speed_in_front_of_the_slots": "Against the air speed in front of the slots",
+    "what_the_shape_is_worth": "What the shape is worth",
+    "turbulence_model": "Turbulence model",
+    "with_the_retaining_rings_in_front_of_both_ends": "With the retaining rings in front of both ends",
+    "share_of_the_full_head": "Share of the full head",
+    "retaining_rings_in_front": "Retaining rings in front",
+    "winding_mean": "Winding, mean",
+    "change": "Change",
+    "magnets_mean": "Magnets, mean",
+    "air_through_the_gap": "Air through the gap",
+    "air_through_the_gap_today_s_estimate": "Air through the gap, today's estimate",
+    "air_through_the_slot_mouths": "Air through the slot mouths",
+    "air_through_the_slot_mouths_today_s_estimate": "Air through the slot mouths, today's estimate",
+    "heat_into_the_air_per_kelvin_all_surfaces_equally_hot": "Heat into the air per kelvin, all surfaces equally hot",
+    "the_same_today_s_estimate": "The same, today's estimate",
+    "shape": "Shape",
+    "model": "Model",
+    "yes": "yes",
+    "no": "no",
+    "heat_from_the_rotor_surface": "Heat from the rotor surface",
+    "heat_from_the_tooth_faces": "Heat from the tooth faces",
+    "heat_from_the_slot_mouths": "Heat from the slot mouths",
+    "speed_of_the_air": "Speed of the air",
+    "speed_along_the_shaft": "Speed along the shaft",
+    "air_temperature": "Air temperature",
+    "surface_temperature": "Surface temperature",
+    "heat_into_the_air": "Heat into the air",
+    "heat_transfer": "Heat transfer",
+    "front_end": "Front end",
+    "middle": "Middle",
+    "back_end": "Back end",
+    "recess_sides": "Recess sides",
+    "tooth_faces": "Tooth faces",
+    "slot_mouth_sides": "Slot mouth sides",
+    "stream_lines": "Stream lines",
+    "stator_core": "Stator core",
+    "rotor_core": "Rotor core",
+    "sleeve": "Sleeve",
+    "heat_into_the_air_against_speed": "Heat into the air against speed",
+    "heat_into_the_air_against_the_air_in_front_of_the_slots": "Heat into the air against the air in front of the slots",
+    "heat_into_the_air_per_kelvin": "Heat into the air per kelvin",
+    "as_built": "as built",
+    "slots_smooth_rotor": "slots, smooth rotor",
+    "recesses_smooth_bore": "recesses, smooth bore",
+    "both_smooth": "both smooth",
+    "none_all_that_the_mesh_carries": "none (all that the mesh carries)",
+    "none_all_that_the_mesh_carries_a_quarter_of_the_momentum_upwind": "none (all that the mesh carries), a quarter of the momentum upwind",
+    "calculated": "calculated",
+    "today_s_estimate": "today's estimate"
+  }
+}

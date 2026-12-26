@@ -1,0 +1,429 @@
+{
+  "settings": {
+    "title": "计算设置",
+    "tip": "其余数据均取自电机及其工况：几何、转速、损耗、材料和冷却。",
+    "reset": "恢复"
+  },
+  "set": {
+    "case": "计算内容",
+    "air_speed_ms": "风速",
+    "air_temp_c": "空气温度",
+    "rpm": "转子转速",
+    "fineness": "精细度",
+    "coupled": "与损耗耦合",
+    "motor": "电机"
+  },
+  "tip": {
+    "air_speed_ms": "到达电机的空气速度。",
+    "air_temp_c": "空气到达电机之前的温度。",
+    "rpm": "计算中转子的转速。",
+    "fineness": "空气划分网格的细密程度。粗：初步查看；中：正式结果；细：验证结果。计算会给出其不确定度。",
+    "coupled": "开启：温度与损耗交替计算，直到不再变化，因为铜耗随温度升高、磁体随温度减弱。关闭：仅计算流动，采用目前已知的温度。"
+  },
+  "basis": {
+    "duty": "取自工况。",
+    "assumed": "工况中没有：此值为假定值。",
+    "typed": "在此处修改，仅用于本次计算。"
+  },
+  "case": {
+    "gap": "气隙和槽口",
+    "housing_inside": "封闭机壳内部",
+    "housing_outside": "气流中的机壳",
+    "propeller": "螺旋桨后的电机"
+  },
+  "caseTip": {
+    "gap": "转子与定子之间以及槽口内的空气，两端敞开。",
+    "housing_inside": "封闭机壳内循环的空气，将绕组和转子的热量带到壁面。",
+    "housing_outside": "从外部流过机壳的空气。",
+    "propeller": "电机处于自身螺旋桨的气流中。"
+  },
+  "notYet": "暂不可用",
+  "notSet": "未设置",
+  "fineness": {
+    "coarse": "粗",
+    "medium": "中",
+    "fine": "细"
+  },
+  "expected": {
+    "label": "预计",
+    "none": "尚无实测数据",
+    "noneTip": "尚无采用这些设置完成的计算，因此时间和内存均未知。",
+    "noMemory": "内存未实测",
+    "same_motor": "实测：该电机上次采用相同设置的计算，使用 {cpus} 个处理器。",
+    "other_motor": "在其他电机上以相同设置实测，取 {runs} 次中最长的一次，使用 {cpus} 个处理器。较大的电机可能需要更长时间。"
+  },
+  "time": {
+    "s": "{value} 秒",
+    "min": "{value} 分钟",
+    "h": "{value} 小时"
+  },
+  "engine": {
+    "none": "此服务器无法计算流动：未连接流动求解器。已保存的结果照常显示。",
+    "silent": "流动求解器自 {when} 起没有响应。已保存的结果照常显示。"
+  },
+  "start": "开始计算",
+  "stop": "停止",
+  "elapsed": "已运行 {time}",
+  "left": "约剩 {time}",
+  "runFailed": "计算结束但没有结果：{why}",
+  "status": {
+    "queued": "排队等待",
+    "running": "计算中",
+    "stopping": "正在停止",
+    "cancelled": "已停止",
+    "error": "结束但没有结果",
+    "done": "已完成"
+  },
+  "stage": {
+    "mesh": "网格",
+    "flow": "流动",
+    "heat": "传热",
+    "coupling": "耦合",
+    "write": "写入结果"
+  },
+  "problem": {
+    "unknown": "{field}：未知设置",
+    "choice": "{field}：未知选项",
+    "missing": "缺少{field}",
+    "number": "{field}：不是数字",
+    "range": "{field}必须在 {low} 与 {high} 之间",
+    "needs_air": "此项计算需要大于 0 的风速",
+    "not_delivered": "{field}：当前连接的求解器暂不支持",
+    "own_motor": "流动计算仅适用于共享目录中的电机"
+  },
+  "from2d": {
+    "title": "来自 2D",
+    "tip": "当前电机及其工况的数值，请在各自的标签页中修改。",
+    "motor": "电机",
+    "duty": "工况",
+    "speed": "转速",
+    "current": "电流",
+    "losses": "损耗",
+    "cooling": "冷却空气"
+  },
+  "link": {
+    "geometry": "几何",
+    "simulation": "电磁",
+    "thermal": "热",
+    "motors": "打开电机"
+  },
+  "noMotor": "请先选择电机及其工况。",
+  "noResult": "该电机尚无已保存的流动结果。",
+  "outdated": "该电机在此次计算之后已修改。结果属于先前的版本。",
+  "otherPoint": "此次计算之后工况已改变：{changes}。下列数值属于先前的工况。",
+  "otherDuty": "此结果属于工况 {result}；页眉中选择的是 {now}。",
+  "change": {
+    "rpm": "转速 {then}，现为 {now}",
+    "air_temp_c": "空气温度 {then}，现为 {now}",
+    "air_speed_ms": "风速 {then}，现为 {now}"
+  },
+  "runs": {
+    "title": "结果",
+    "tip": "该电机的流动结果，最新的在前。结果单独保存，不会更改电机。",
+    "none": "暂无",
+    "passed": "检查通过",
+    "failed": "检查未通过",
+    "unchecked": "未检查",
+    "unfinished": "未完成",
+    "outdated": "电机已修改",
+    "coupled": "耦合",
+    "flowOnly": "仅流动",
+    "broken": "无法读取结果 {id}：{why}",
+    "delete": "删除",
+    "keep": "保留",
+    "deleteTitle": "删除此结果？",
+    "deleteText": "{when} 的结果将从服务器删除，且无法恢复。"
+  },
+  "kind": {
+    "gap": "气隙和槽口",
+    "housing_inside": "封闭机壳内部",
+    "housing_outside": "气流中的机壳",
+    "open_motor": "敞开式电机",
+    "whole_motor": "整机",
+    "propeller": "螺旋桨后的电机",
+    "check": "与实测对比"
+  },
+  "toolbar": {
+    "quantity": "物理量",
+    "show": "显示",
+    "motor": "电机",
+    "cuts": "剖面",
+    "surfaces": "表面",
+    "lines": "流线"
+  },
+  "picture": {
+    "none": "此结果没有图像。",
+    "failed": "无法加载图像：{why}",
+    "context": "浏览器已收回图形内存。请重新加载页面。",
+    "onSurfaces": "该物理量仅存在于表面，请打开“表面”。"
+  },
+  "scale": {
+    "label": "颜色范围",
+    "most": "颜色：主要范围",
+    "all": "颜色：全部范围",
+    "typed": "颜色：手动输入",
+    "mostTip": "颜色覆盖 96 % 的面积；其余过低和过高的值采用两端颜色。",
+    "allTip": "颜色从最小值到最大值。",
+    "typedTip": "颜色范围为此处输入的两个数值之间。",
+    "lo": "最小",
+    "hi": "最大"
+  },
+  "probe": {
+    "air": "空气"
+  },
+  "cut": {
+    "on": "显示此剖面",
+    "kind": "剖面方向",
+    "z": "垂直于轴",
+    "x": "沿轴，x",
+    "y": "沿轴，y",
+    "free": "任意方向",
+    "turn": "转角",
+    "turnTip": "剖面绕轴的方向",
+    "tilt": "倾角",
+    "tiltTip": "0° 时平面包含轴向，90° 时垂直于轴",
+    "pos": "位置",
+    "posZTip": "沿轴的位置",
+    "posTip": "与轴的距离",
+    "away": "剖开",
+    "awayTip": "移除此剖面前方的部分",
+    "remove": "移除此剖面",
+    "add": "添加剖面",
+    "note": "计算保存了沿轴 {at} mm 处的空气数据，其间的数值为插值。",
+    "stored": "此结果仅包含固定剖面，无法移动。"
+  },
+  "withheld": {
+    "failed": "此次计算未通过检查：{failed}。其数值不构成结果，因此不予显示。",
+    "unchecked": "此次计算没有任何检查。其数值没有依据，因此不予显示。",
+    "unfinished": "此次计算未完成，没有结果。",
+    "show": "显示不带数值的图像",
+    "stamp": "非正式结果：未通过检查"
+  },
+  "trust": {
+    "title": "结果是否可用？",
+    "tip": "计算以自身的检查来判定。只要一项未通过，就不显示任何数值。",
+    "check": "检查",
+    "value": "数值",
+    "limit": "限值",
+    "mesh": "在 {levels} 套网格（{from} 至 {to} 个单元）上计算；网格带来的不确定度为 {pct} %。"
+  },
+  "verdict": {
+    "passed": "可用，{judged} 项检查全部通过",
+    "failed": "不可用，检查未通过：{failed}",
+    "unchecked": "不可用，未做任何检查",
+    "unfinished": "不可用，计算未完成"
+  },
+  "check": {
+    "passed": "通过",
+    "failed": "未通过",
+    "info": "仅供参考"
+  },
+  "headline": {
+    "title": "结果"
+  },
+  "temps": {
+    "title": "温度，°C",
+    "tip": "左侧为流动计算，右侧为应用目前在该工况下给出的值。差值以开尔文表示。",
+    "flow": "流动计算",
+    "today": "应用当前值",
+    "diff": "差值，K",
+    "max": "最高",
+    "mean": "平均",
+    "notCalculated": "此次计算未计算各部件温度：温度取自应用，计算的是进入空气的热量。",
+    "withheld": "无温度：计算未通过检查。",
+    "otherPoint": "不给出差值：两列属于不同工况。",
+    "none": "应用尚无该工况的温度。"
+  },
+  "losses": {
+    "title": "各部件损耗",
+    "tip": "该工况下使电机发热的全部损耗，以及各数值的来源。",
+    "source": "来源",
+    "sum": "合计"
+  },
+  "lossSource": {
+    "flow": "流动计算",
+    "flow_input": "计算输入",
+    "em": "电磁计算",
+    "formula": "公式",
+    "assumed": "假定"
+  },
+  "rounds": {
+    "title": "逐轮耦合",
+    "tip": "输入损耗、输出温度，反复计算直到变化足够小。",
+    "none": "此次仅计算了流动：未在新温度下重新计算损耗。",
+    "withheld": "不显示：计算未通过检查。",
+    "settled": "已收敛：最后一轮变化 {change} K，允许 {limit} K",
+    "open": "未收敛：最后一轮变化 {change} K，允许 {limit} K"
+  },
+  "round": {
+    "n": "轮次",
+    "loss_w": "损耗，W",
+    "copper_w": "铜，W",
+    "sheet_w": "硅钢片，W",
+    "magnet_w": "磁体，W",
+    "air_w": "风摩，W",
+    "bearing_w": "轴承，W",
+    "winding_c": "绕组，°C",
+    "magnet_c": "磁体，°C",
+    "housing_c": "机壳，°C",
+    "bearing_c": "轴承，°C",
+    "torque_nm": "转矩，N·m",
+    "current_a": "电流，A",
+    "change_k": "变化，K"
+  },
+  "paths": {
+    "title": "热量去向",
+    "tip": "热流，单位瓦。括号内温度为计算输入（耦合计算除外）。",
+    "from": "从",
+    "to": "到",
+    "balance": "流入 {in} W，流出 {out} W，差值 {open} %"
+  },
+  "compare": {
+    "title": "与当前估算对比",
+    "tip": "两者采用计算时相同的工况和表面温度。",
+    "flow": "流动计算",
+    "today": "估算",
+    "measured": "实测"
+  },
+  "inputs": {
+    "title": "计算输入",
+    "tip": "各数值及其来源。假定值已标出。",
+    "leftOut": "未考虑："
+  },
+  "basisName": {
+    "given": "给定",
+    "measured": "实测",
+    "published": "文献",
+    "calculated": "计算",
+    "app_estimate": "估算",
+    "assumed": "假定"
+  },
+  "basisTip": {
+    "given": "电机或其工况的存储数据",
+    "measured": "自有试验台实测",
+    "published": "已发表的实测数据",
+    "calculated": "由求解器计算",
+    "app_estimate": "应用当前公式",
+    "assumed": "此值既未实测也未计算"
+  },
+  "more": {
+    "curves": "曲线"
+  },
+  "method": {
+    "title": "计算方法",
+    "mesh": "网格",
+    "turbulence": "湍流",
+    "time_step": "时间步",
+    "averaging": "平均范围",
+    "equations": "方程",
+    "solver": "求解器",
+    "time": "耗时",
+    "took": "{hours} 小时，{cpus} 个处理器"
+  },
+  "part": {
+    "winding": "绕组",
+    "magnet": "磁体",
+    "magnets": "磁体",
+    "stator": "定子",
+    "rotor": "转子",
+    "housing": "机壳",
+    "bearing": "轴承",
+    "bearings": "轴承",
+    "shaft": "轴",
+    "copper": "铜",
+    "sheet": "硅钢片",
+    "air_friction": "风摩",
+    "air": "空气",
+    "mechanical": "风摩和轴承"
+  },
+  "name": {
+    "winding_in_the_thermal_map": "热图中绕组温度的变化",
+    "magnets_in_the_thermal_map": "热图中磁体温度的变化",
+    "air_properties_at": "空气物性取值温度",
+    "heat_taken_by_the_air_in_gap_and_slot_mouths": "气隙和槽口空气带走的热量",
+    "air_through_the_motor": "流过电机的空气",
+    "heat_surfaces_against_stream": "热量：表面与气流对比",
+    "air_in_against_out": "空气：流入与流出对比",
+    "torque_rotor_against_stator_and_swirl_carried_out": "转矩：转子与定子及带出旋流对比",
+    "wall_distance_y_of_the_first_cell_mean": "首层网格壁面距离 y+，平均",
+    "wall_distance_y_of_the_first_cell_largest": "首层网格壁面距离 y+，最大",
+    "mesh_uncertainty_from_the_levels": "网格：由多级网格得到的不确定度",
+    "speed": "转速",
+    "clearance": "气隙",
+    "stack": "叠厚",
+    "slot_opening": "槽口宽",
+    "recess_over_the_magnets": "磁体上方凹深",
+    "air_speed_whose_head_stands_in_front_of_the_motor": "电机前方动压对应的风速",
+    "air_coming_in": "进气",
+    "surface_rotor_iron": "表面：转子铁心",
+    "surface_magnets": "表面：磁体",
+    "surface_stator_teeth": "表面：定子齿",
+    "surface_winding": "表面：绕组",
+    "rotor_iron": "转子铁心",
+    "magnets": "磁体",
+    "stator_teeth": "定子齿",
+    "winding": "绕组",
+    "air_in_the_gap_and_slot_mouths": "气隙和槽口中的空气",
+    "air_leaving_behind_the_motor": "电机后方流出的空气",
+    "air_friction_on_the_rotor_surface": "转子表面风摩",
+    "air_friction_on_the_rotor": "转子风摩",
+    "air_friction_on_the_rotor_today_s_estimate": "转子风摩，当前估算",
+    "roundings_of_tooth_pole_and_magnet_corners": "齿、极和磁体的圆角",
+    "the_slit_of_the_magnet_pocket_clearance": "磁体槽间隙的缝",
+    "the_wire_surface_of_the_winding_taken_as_a_plane": "绕组导线表面（按平面处理）",
+    "end_turns_and_holders_in_front_of_and_behind_the_stack": "叠片前后的端部绕组和支架",
+    "change_of_the_air_density_with_temperature_mass_flow_up_to_about_6_lower_where_inertia_rules": "空气密度随温度的变化（惯性主导处质量流量最多约低 6 %）",
+    "rotor_pattern_fitted_to_the_sector_checked_against_the_true_pattern_in_the_plane": "转子图案按扇区调整（已在平面内与真实图案核对）",
+    "what_it_is_worth_in_the_thermal_map": "对热图的影响",
+    "against_speed_full_head_of_the_wash": "随转速变化，全动压",
+    "against_the_air_speed_in_front_of_the_slots": "随槽前风速变化",
+    "what_the_shape_is_worth": "形状的影响",
+    "turbulence_model": "湍流模型",
+    "with_the_retaining_rings_in_front_of_both_ends": "两端装有保持环",
+    "share_of_the_full_head": "占全动压的比例",
+    "retaining_rings_in_front": "前方有保持环",
+    "winding_mean": "绕组，平均",
+    "change": "变化",
+    "magnets_mean": "磁体，平均",
+    "air_through_the_gap": "流过气隙的空气",
+    "air_through_the_gap_today_s_estimate": "流过气隙的空气，当前估算",
+    "air_through_the_slot_mouths": "流过槽口的空气",
+    "air_through_the_slot_mouths_today_s_estimate": "流过槽口的空气，当前估算",
+    "heat_into_the_air_per_kelvin_all_surfaces_equally_hot": "每开尔文进入空气的热量，各表面等温",
+    "the_same_today_s_estimate": "同上，当前估算",
+    "shape": "形状",
+    "model": "模型",
+    "yes": "是",
+    "no": "否",
+    "heat_from_the_rotor_surface": "来自转子表面的热量",
+    "heat_from_the_tooth_faces": "来自齿面的热量",
+    "heat_from_the_slot_mouths": "来自槽口的热量",
+    "speed_of_the_air": "空气速度",
+    "speed_along_the_shaft": "沿轴速度",
+    "air_temperature": "空气温度",
+    "surface_temperature": "表面温度",
+    "heat_into_the_air": "进入空气的热流",
+    "heat_transfer": "换热系数",
+    "front_end": "前端",
+    "middle": "中部",
+    "back_end": "后端",
+    "recess_sides": "凹槽侧面",
+    "tooth_faces": "齿面",
+    "slot_mouth_sides": "槽口侧面",
+    "stream_lines": "流线",
+    "stator_core": "定子铁心",
+    "rotor_core": "转子铁心",
+    "sleeve": "护套",
+    "heat_into_the_air_against_speed": "进入空气的热量随转速变化",
+    "heat_into_the_air_against_the_air_in_front_of_the_slots": "进入空气的热量随槽前风速变化",
+    "heat_into_the_air_per_kelvin": "每开尔文进入空气的热量",
+    "as_built": "实际形状",
+    "slots_smooth_rotor": "有槽口，光滑转子",
+    "recesses_smooth_bore": "有凹槽，光滑内孔",
+    "both_smooth": "两者均光滑",
+    "none_all_that_the_mesh_carries": "无（仅网格所能分辨的）",
+    "none_all_that_the_mesh_carries_a_quarter_of_the_momentum_upwind": "无（仅网格所能分辨的），动量四分之一采用迎风格式",
+    "calculated": "计算",
+    "today_s_estimate": "当前估算"
+  }
+}

@@ -183,6 +183,23 @@ export class ModelViewer {
     this.home();
   }
 
+  private owned = false;
+
+  /** Show a group its caller builds, keeps and disposes (the flow picture, which changes with every move of a cut): nothing is copied, outlined or clipped
+   *  here, and the camera stays where it is unless `frame`. */
+  setOwned(root: Object3D, frame: boolean): void {
+    this.loadToken++;
+    this.clear();
+    this.root = root; this.owned = true;
+    this.scene.add(root);
+    if (frame) {
+      const b = new Box3().setFromObject(root);
+      if (!b.isEmpty()) { this.box = { min: [b.min.x, b.min.y, b.min.z], max: [b.max.x, b.max.y, b.max.z] }; this.motorLength = Math.max(1, b.max.z - b.min.z); }
+      this.home();
+    }
+    this.invalidate();
+  }
+
   /** The #rrggbb colour of the first mesh of a node (its tree swatch), or undefined. */
   private colourOf(node: Object3D): string | undefined {
     let hex: string | undefined;
@@ -197,6 +214,7 @@ export class ModelViewer {
 
   private clear(): void {
     this.cap?.reset();
+    if (this.root && this.owned) { this.scene.remove(this.root); this.root = null; this.owned = false; }
     if (this.root) {
       this.scene.remove(this.root);
       this.root.traverse((o) => {

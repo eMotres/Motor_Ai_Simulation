@@ -186,11 +186,10 @@ class Problem:
             raise SolveError("Something can still move: check that the supports hold every body in every direction")
         self.time["factor"] = self.F.seconds
         edge = [h[0] for h in held] + [l.nodes for l in links] + [n for i, n, _h in self.support_of if i in self.springs]
-        self.centroid = X[mesh.tets[:, :4]].mean(axis=1)
-        self.far = np.ones(len(mesh.tets), bool)
+        self.far = np.ones(mesh.n, bool)
         if edge and clear > 0:
             from scipy.spatial import cKDTree
-            d, _ = cKDTree(X[np.unique(np.concatenate(edge))]).query(self.centroid, distance_upper_bound=clear)
+            d, _ = cKDTree(X[np.unique(np.concatenate(edge))]).query(X, distance_upper_bound=clear)
             self.far = ~np.isfinite(d)
 
     def on(self, faces):
@@ -344,22 +343,23 @@ class Problem:
 
     # -- stress ---------------------------------------------------------------------------------------------------------------
     def stresses(self, u, dT, hot_volume):
-        """Per body: the stress that only the hottest ``hot_volume`` mm³ exceed, away from supports and rigid joints (nodal means), the
-        highest nodal mean and the highest single value anywhere."""
+        """Per body: the averaged stress (mean of the elements around a point) that only the hottest ``hot_volume`` mm³ exceed, away from
+        supports and rigid joints; the highest averaged value and the highest single value anywhere.  The value at the points is used,
+        not the mean of an element: a coarse element across a bent wall would hide the stress at its surface."""
         m = self.mesh
         s = fem.stress(m, self.mats, u, dT if np.any(dT) else None)
         val, node, body, inv = fem.nodal_average(m, s, self.vol)
         vm_node, vm_corner = fem.von_mises(val), fem.von_mises(s)
-        el = fem.von_mises(val[inv].mean(axis=1))
+        share = np.bincount(inv.ravel(), weights=np.repeat(self.vol / 4, 4))
         rows = []
         for b in range(len(self.mats)):
             i = np.where(m.body == b)[0]
-            e = i[self.far[i]]
+            e = np.where((body == b) & self.far[node])[0]
             row = {"body": b, "stress": None, "at": None}
             if len(e):
-                o = e[np.argsort(-el[e])]
-                k = min(int(np.searchsorted(np.cumsum(self.vol[o]), min(hot_volume, 0.01 * self.vol[i].sum()))), len(o) - 1)
-                row["stress"], row["at"] = float(el[o[k]]), _round(self.centroid[o[0]], 3)
+                o = e[np.argsort(-vm_node[e])]
+                k = min(int(np.searchsorted(np.cumsum(share[o]), min(hot_volume, 0.01 * self.vol[i].sum()))), len(o) - 1)
+                row["stress"], row["at"] = float(vm_node[o[k]]), _round(m.nodes[node[o[0]]], 3)
             row["nodal"] = float(vm_node[body == b].max())
             c = np.unravel_index(int(np.argmax(vm_corner[i])), (len(i), 4))
             row["peak"], row["peak_at"] = float(vm_corner[i][c]), _round(m.nodes[m.tets[i[c[0]], c[1]]], 3)

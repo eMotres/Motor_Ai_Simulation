@@ -11746,7 +11746,7 @@ def bearing_note_text(brg: Dict[str, Any]) -> str:
         # …its LEAD CLAUSE only: the note spells the feedback path out in a
         # sentence and a half, and the coupled table already names the source.
         _tsrc = " (%s)" % re.split(
-            r"\s+[—–]\s+", str(brg["bearing_temp_note"]), maxsplit=1)[0].strip()
+            r"(?<!\s)\s+[—–]\s+", str(brg["bearing_temp_note"]), maxsplit=1)[0].strip()
     lube = bearing_lubricant(brg)
     _lube_txt = ""
     if lube:
@@ -13092,7 +13092,7 @@ def em_map_figures(maps: Dict[str, Any],
     # method note, not a caption.  Only its lead clause is printed; the models
     # are named once, in §9.
     lbl = str(maps.get("label") or "").strip()
-    lbl = re.split(r"\s+[—–-]\s+", lbl, maxsplit=1)[0].strip()
+    lbl = re.split(r"(?<!\s)\s+[—–-]\s+", lbl, maxsplit=1)[0].strip()
     loss_cap = (lbl or "The run's cycle-averaged loss density")
     loss_cap = loss_cap[0].upper() + loss_cap[1:]
     if not loss_cap.endswith("."):
@@ -14526,9 +14526,9 @@ def pwm_study_point(rec: Dict[str, Any]) -> Dict[str, float]:
         return {k: v for k, v in out.items() if v is not None}
     s = str(p if isinstance(p, str) and p else ((rec or {}).get("source") or ""))
     out = {
-        "I_line_A": _pwm_grab(s, r"I_line\s+([\d.,\s  ]*\d)\s*A"),
-        "winding_C": _pwm_grab(s, r"winding\s+([\d.,]+)\s*°?\s*C"),
-        "magnets_C": _pwm_grab(s, r"magnets?\s+([\d.,]+)\s*°?\s*C"),
+        "I_line_A": _pwm_grab(s, r"I_line\s+(?!\s)([\d.,\s  ]*\d)\s*A"),
+        "winding_C": _pwm_grab(s, r"winding\s+([\d.,]+)\s*(?:°\s*)?C"),
+        "magnets_C": _pwm_grab(s, r"magnets?\s+([\d.,]+)\s*(?:°\s*)?C"),
     }
     return {k: v for k, v in out.items() if v is not None}
 
@@ -14846,8 +14846,10 @@ def _pwm_sleeve_shaft(case: Dict[str, Any]) -> Optional[float]:
 #: current, speed, angle, temperatures, mesh, k_end, flags — is kept verbatim.
 PWM_SOURCE_HEAD = ("MOTRES PWM study on this duty, resolution-matched FEM runs")
 
-_PWM_SOURCE_PATH = re.compile(r"\s*\([^()]*[\\/][^()]*\)")
-_PWM_SOURCE_CLOCK = re.compile(r"\s*\b\d{1,2}:\d{2}(?::\d{2})?\b")
+#: A run of blanks is read from its beginning only (``(?<!\s)``), here and in the other patterns for stored sentences: started
+#: again at every blank, the time of a long text grows with the square of its length.
+_PWM_SOURCE_PATH = re.compile(r"(?<!\s)\s*\([^()\\/]*[\\/][^()]*\)")
+_PWM_SOURCE_CLOCK = re.compile(r"(?<!\s)\s*\b\d{1,2}:\d{2}(?::\d{2})?\b")
 
 
 def pwm_source_text(source: Any) -> str:
@@ -19978,7 +19980,7 @@ def short_cell(text: Any, limit: int = 70) -> Optional[str]:
     if not t:
         return None
     import re as _re
-    t = _re.split(r"\s+[—–-]\s+|;\s+|\.\s+", t, maxsplit=1)[0].strip().rstrip(".")
+    t = _re.split(r"(?<!\s)\s+[—–-]\s+|;\s+|\.\s+", t, maxsplit=1)[0].strip().rstrip(".")
     return t if len(t) <= limit else t[:limit - 1].rstrip() + "…"
 
 
@@ -19995,7 +19997,8 @@ def torque_path_cell(m: Optional[Dict[str, Any]]) -> Optional[str]:
     if not v:
         return None
     import re as _re
-    mm = _re.search(r"capacity[^0-9]*([\d,.]+)\s*N[·*]?m[^0-9]*([\d,.]+)\s*N[·*]?m\s*applied", v)
+    # the solver's sentence has some 300 characters; in a text of another kind no numbers are looked for
+    mm = _re.search(r"capacity[^0-9]*(\d[\d,.]*)\s*N[·*]?m[^0-9]*(\d[\d,.]*)\s*N[·*]?m\s*applied", v) if len(v) <= 1000 else None
     if mm:
         return "no verdict (friction alone %s N·m vs %s applied)" % (mm.group(1).rstrip("."), mm.group(2).rstrip("."))
     return "no verdict" if v.lower().startswith("no verdict") else short_cell(v)

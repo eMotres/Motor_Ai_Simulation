@@ -550,7 +550,7 @@ def _winding_of(die: str, cfg: str, duty: str) -> Optional[Dict[str, Any]]:
     c = _cpp(slots) if slots else (int(w.get("n_coils_per_phase") or 0) or 1)
     p0 = int(w.get("n_parallel") or 0)
     if not p0:
-        mm = re.search(r"(\d+)\s*P", str(w.get("connection") or pay["sim"].get("connection") or ""))
+        mm = re.search(r"(?<!\d)(\d+)\s*P", str(w.get("connection") or pay["sim"].get("connection") or ""))
         p0 = int(mm.group(1)) if mm else 1
     n0 = int(geo.get("num_wires_per_slot") or 0)
     wp = max(1, int(geo.get("wire_parallel") or 1))

@@ -780,5 +780,8 @@
     "staleMachineTip": "These curves were computed on another motor than the one now open. Nothing below describes the present geometry.",
     "noBattery": "no battery",
     "resolve": "Re-solve"
-  }
+  },
+  "field": {"az": "Magnetic potential A_z", "b": "Flux density |B|", "j": "Source current density J", "jeddy": "Current density J⟳ with proximity effect", "lossRun": "Loss density over the period", "lossFrame": "Loss density, single frame", "perMaterial": "a scale for each material", "oneScale": "one scale for all materials", "demagRun": "Demagnetisation, Br remaining, worst over the period", "demagFrame": "Demagnetisation, Br remaining, single frame", "menuLoss": "Loss", "menuDemag": "Demag", "fromRun": "from the last simulation run", "notPanel": "other point than set", "onDemand": "computed on request", "solvingOwn": "No matching simulation run, computing this view…", "looking": "Looking for the last simulation run…", "solving": "Computing…", "notSolved": "The field of this machine is not computed", "copperLoss": "Copper loss", "ironLoss": "Iron loss", "magnetLoss": "Magnet loss", "efficiency": "Efficiency", "vertices": "Mesh vertices", "triangles": "Mesh triangles", "azRange": "Range of A_z"},
+  "compareAdd": {"button": "+ Add to Compare", "tip": "Save this design with its geometry, mesh, operating point and results as a comparison point. Rename or delete it on Compare.", "noRun": "There are no results yet. Run a simulation first.", "done": "added to Compare"},
+  "frames": {"reported": "{n} shown", "voltage": "{n} until the voltage settles", "demag": "{n} for demagnetisation", "eddy": "{n} until the eddy currents settle", "reference": "{n} for the reference without harmonics", "rate": "{s} s per frame in the last run"}
 }

@@ -780,5 +780,8 @@
     "staleMachineTip": "这些曲线是在另一台电机上计算的，与当前打开的电机不同。下方内容均不对应当前几何。",
     "noBattery": "无电池",
     "resolve": "重新求解"
-  }
+  },
+  "field": {"az": "磁矢位 A_z", "b": "磁通密度 |B|", "j": "源电流密度 J", "jeddy": "电流密度 J⟳（含邻近效应）", "lossRun": "周期平均损耗密度", "lossFrame": "损耗密度，单帧", "perMaterial": "每种材料单独色标", "oneScale": "所有材料同一色标", "demagRun": "退磁，剩余 Br，周期内最差值", "demagFrame": "退磁，剩余 Br，单帧", "menuLoss": "损耗", "menuDemag": "退磁", "fromRun": "来自最近一次仿真", "notPanel": "与当前设定的工况点不同", "onDemand": "按需计算", "solvingOwn": "没有匹配的仿真，正在计算此视图…", "looking": "正在查找最近一次仿真…", "solving": "正在计算…", "notSolved": "尚未计算此电机的磁场", "copperLoss": "铜损", "ironLoss": "铁损", "magnetLoss": "磁钢损耗", "efficiency": "效率", "vertices": "网格节点", "triangles": "网格三角形", "azRange": "A_z 范围"},
+  "compareAdd": {"button": "+ 加入对比", "tip": "将此设计连同几何、网格、工况点和结果保存为对比点。可在“对比”页重命名或删除。", "noRun": "尚无结果。请先运行仿真。", "done": "已加入对比"},
+  "frames": {"reported": "{n} 帧用于结果", "voltage": "{n} 帧用于电压稳定", "demag": "{n} 帧用于退磁", "eddy": "{n} 帧用于涡流稳定", "reference": "{n} 帧用于无谐波参考", "rate": "上次运行每帧 {s} 秒"}
 }

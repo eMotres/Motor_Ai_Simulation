@@ -53,6 +53,7 @@
  * tooltips, per the project's no-walls-of-text UI rule.
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   Box, Button, CircularProgress, ListSubheader, MenuItem, Select, Tooltip,
   Typography,
@@ -639,6 +640,7 @@ const FieldMapViewer: React.FC<FieldMapViewerProps> = ({
   contextLabel, contextTip, contextColor, busy, busyNote, error, placeholder,
   fitKey,
 }) => {
+  const { t } = useTranslation('model3d');
   const full = useMemo(
     () => outputs.find(o => o.id === selected) ?? outputs[0],
     [outputs, selected]);
@@ -778,7 +780,7 @@ const FieldMapViewer: React.FC<FieldMapViewerProps> = ({
     <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5, minWidth: 0 }}>
       {/* ── toolbar: the output menu, the output's own extras, Fit ───────── */}
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
-        <Tooltip title="Which quantity to draw. One picture, one camera — switching does not move the view." placement="top">
+        <Tooltip title={t('fieldMap.menuTip')} placement="top">
           <Select size="small" value={out?.id ?? ''} onChange={(e) => onSelect(String(e.target.value))}
             sx={{ minWidth: 140 }}>
             {grouped.flatMap(([g, list]) => [
@@ -796,31 +798,31 @@ const FieldMapViewer: React.FC<FieldMapViewerProps> = ({
           </Select>
         </Tooltip>
         {controls}
-        <Tooltip title="Frame the whole model again. Scroll to zoom at the cursor, drag to pan, double-click the picture to fit.">
+        <Tooltip title={t('fieldMap.fitTip')}>
           <Button size="small" onClick={requestFit}
             sx={{ color: '#93c5fd', fontSize: 10, textTransform: 'none',
               minWidth: 0, px: 1, border: '1px solid var(--line-soft)' }}>
-            Fit
+            {t('fieldMap.fit')}
           </Button>
         </Tooltip>
         {/* Both toggles belong to the VIEWER, so every output in every tab has
             them without a host lifting a finger (user 2026-09-06). */}
-        <Tooltip title="Ring the maximum and the minimum of the displayed quantity — value, radius and angle, and the part they sit in. Read off the solved values, not the colours, so a percentile-clipped scale cannot move them.">
+        <Tooltip title={t('fieldMap.maxTip')}>
           <Button size="small"
             onClick={() => setShowMax(v => { writeFlag('fieldview.max', !v); return !v; })}
             sx={{ color: showMax ? 'var(--text-0)' : '#93c5fd', fontSize: 10,
               textTransform: 'none', minWidth: 0, px: 1,
               border: `1px solid ${showMax ? '#93c5fd' : 'var(--line-soft)'}` }}>
-            Max
+            {t('fieldMap.max')}
           </Button>
         </Tooltip>
-        <Tooltip title="Draw the solver's triangle edges over the field — the mesh the numbers were actually computed on.">
+        <Tooltip title={t('fieldMap.meshTip')}>
           <Button size="small"
             onClick={() => setShowMesh(v => { writeFlag('fieldview.mesh', !v); return !v; })}
             sx={{ color: showMesh ? 'var(--text-0)' : '#93c5fd', fontSize: 10,
               textTransform: 'none', minWidth: 0, px: 1,
               border: `1px solid ${showMesh ? '#93c5fd' : 'var(--line-soft)'}` }}>
-            Mesh
+            {t('fieldMap.mesh')}
           </Button>
         </Tooltip>
         <Box sx={{ flex: 1 }} />
@@ -830,7 +832,7 @@ const FieldMapViewer: React.FC<FieldMapViewerProps> = ({
       {/* ── header: name, range, the value under the cursor ──────────────── */}
       <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 0.75, flexWrap: 'wrap' }}>
         <Typography sx={{ fontSize: 13, color: 'var(--text-1)', fontWeight: 700 }}>
-          {out?.label ?? '—'}{out?.unit ? ` — ${out.unit}` : ''}
+          {out?.label ?? '—'}{out?.unit ? `, ${out.unit}` : ''}
         </Typography>
         {out?.tip && (
           <Tooltip title={out.tip} placement="top">
@@ -838,7 +840,7 @@ const FieldMapViewer: React.FC<FieldMapViewerProps> = ({
           </Tooltip>
         )}
         {out?.geometry && (
-          <Tooltip title="Extremes of what is actually drawn. The colour bar may stop short of them on purpose — a percentile clip keeps one singular element from flattening the picture." placement="top">
+          <Tooltip title={t('fieldMap.rangeTip')} placement="top">
             {/* With Max on the header says WHERE too, in the same words the
                 marker does ("max 5408 MPa @ r 61.0 mm, 17.3°").  Gated on the
                 toggle so the default line stays one short line — the project's

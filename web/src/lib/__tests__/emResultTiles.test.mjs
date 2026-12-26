@@ -640,3 +640,10 @@ test('the ends of a magnet piece are named for a solid and for a sliced magnet',
     assert.equal(t.tipVars.piece, seg.slice_mm || 20);
   }
 });
+
+test('a Br loss above 1 % stands in the head of the page, above the limit it is red', async () => {
+  const { brLossTile } = await import('../emResultTiles.ts'), { brLossInHead } = await import('../simPage.ts');
+  const at = (loss_pct, limit_pct) => brLossInHead(brLossTile({ demag: { loss_pct }, coupling: { br_loss: { limit_pct } } }));
+  assert.deepEqual([0, 1, 1.01, 2, 2.01, null].map((v) => at(v)), [null, null, 'warning', 'warning', 'error', null]);
+  assert.equal(at(0.9, 0.5), 'error', 'a record with its own limit is judged by that one');
+});

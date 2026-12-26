@@ -53,6 +53,11 @@ export function roughTime(seconds: number): { n: number; unit: 's' | 'min' | 'h'
   return { n: Math.round(seconds / 360) / 10, unit: 'h' };
 }
 
+/** A Br loss worth a look at once stands in the head of the result (owner's limit: 2 %; shown from above half of it, or when the limit itself is broken). */
+export const BR_LOSS_SHOWN_PCT = 1;
+export const brLossInHead = (t: Pick<EmTileSpec, 'value' | 'level'>): 'warning' | 'error' | null =>
+  t.level === 'bad' ? 'error' : typeof t.value === 'number' && t.value > BR_LOSS_SHOWN_PCT ? 'warning' : null;
+
 const LOSS_IDS = { copperLoss: 'copper', ironLoss: 'iron', magnetLoss: 'magnets', shaftLoss: 'shaft', sleeveLoss: 'sleeve', bearings: 'bearings', windage: 'windage' } as const;
 type LossKey = (typeof LOSS_IDS)[keyof typeof LOSS_IDS];
 

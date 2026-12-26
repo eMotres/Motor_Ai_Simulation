@@ -167,6 +167,8 @@ def foreign(doc: Mapping[str, Any], spec: Mapping[str, Any], st: Mapping[str, An
     asked = next((a for a in ({"fingerprint": P.of_order(spec), "belongs_to": spec.get("belongs_to")}, *R._rows(st.get("renamed"))) if a.get("fingerprint") == mark["order"]), None)
     if asked is None or doc.get("id") != spec.get("id") or doc.get("belongs_to") != asked.get("belongs_to") or doc.get("settings") != spec.get("settings"):
         return "it was calculated for another motor, operating point or setting"
+    if doc.get("kind") == "gap" and (doc.get("variant") == "open") != ((R._num(R._dict(spec.get("settings")).get("air_speed_ms")) or 0.0) > 0.0):
+        return "it was calculated with %s ends of the gap, and the order asks for the other" % doc.get("variant")
     if not spec.get("solver") or mark.get("solver") != spec["solver"]:
         return "it was calculated with another version of the solver"
     return None

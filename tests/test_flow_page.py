@@ -242,7 +242,7 @@ def test_every_reason_has_its_words_in_both_languages():
         asked = {*R.LIMITS, "reference_case", "meshes", "half_head", "same_numbers", "arrows", "fingerprint", "loop_settled"}
         assert not asked - set(words["need"]), lang
         assert set(A.FIELD) == set(words["area"]) == set(A.AREA["open"]) and all("{value}" in w and "{low}" in w and "{high}" in w for w in words["area"].values())
-        assert {"area", "standing", "sleeve", "no_gap", "no_current", "closed_gap", "engine_unnamed", "range"} <= set(words["problem"])
+        assert {"area", "standing", "sleeve", "no_gap", "no_current", "closed_gap", "housed", "engine_unnamed", "range"} <= set(words["problem"])
 
 
 # ── who may see what ──
@@ -344,8 +344,14 @@ def test_a_housed_motor_starts_with_closed_ends_and_without_the_losses(flow, mon
     kept = {"point": {"cooling_mode": "air"}, "cooling": {"outer": {"mode": "air", "air_speed_mps": 15.0}, "end_windings": {"mode": "housed"}}}
     monkeypatch.setattr(duty_results, "get", lambda die, config: {"rated": {"thermal": kept}})
     assert T._open("D", "C", {**cfg, "thermal_defaults": {"frame": "open"}}, "rated") is False                                    # the stored map wins over the settings
+    monkeypatch.setattr(duty_results, "get", lambda die, config: {DUTY: {"thermal": kept}})
+    assert [(x["field"], x["code"]) for x in plan(flow, coupled=False, air_speed_ms=10).json()["problems"]] == [("air_speed_ms", "housed")]      # no stream through ends that are closed
+    assert "housed" not in [x["code"] for x in plan(flow, coupled=False, air_speed_ms=0).json()["problems"]]
     kept["cooling"]["end_windings"] = {"mode": "air", "air_speed_mps": 15.0}
+    monkeypatch.setattr(duty_results, "get", lambda die, config: {"rated": {"thermal": kept}})
     assert T._open("D", "C", cfg, "rated") is True
+    for said in ({"thermal_defaults": {"frame": "housed"}}, {"thermal_defaults": {"coolMode": "housing"}}, {"duties": [{"name": "rated", "thermal": {"coolMode": "water"}}]}):
+        assert T._open("D", "C", {**cfg, **said}, "rated") is False              # the solver reads the settings and closes the ends: the page says it before the order
 
 
 def test_still_air_is_a_question_for_the_gap():
@@ -541,6 +547,10 @@ def test_whose_result_it_is():
         assert RUNS.foreign({**doc, "fingerprint": {**doc["fingerprint"], "order": FAKE.print_of({**spec, **other})}}, spec, {}), other
     for wrong in ({"id": "flow-2"}, {"settings": {"rpm": 1.0}}, {"belongs_to": {**OWN, "duty": "peak"}}, {"fingerprint": None}, {"fingerprint": {**doc["fingerprint"], "solver": "v2"}}, {"fingerprint": {**doc["fingerprint"], "solver": None}}):
         assert RUNS.foreign({**doc, **wrong}, spec, {}), wrong
+    for speed, variant in ((0.0, "open"), (10.0, "closed")):                     # the ends that were ordered, not the other ones
+        s = {**spec, "settings": {**spec["settings"], "air_speed_ms": speed}}
+        d = {**doc, "kind": "gap", "settings": s["settings"], "fingerprint": {**doc["fingerprint"], "order": PR.of_order(s)}}
+        assert "ends" in RUNS.foreign({**d, "variant": variant}, s, {}) and RUNS.foreign({**d, "variant": "closed" if speed == 0.0 else "open"}, s, {}) is None
     old = {k: v for k, v in spec.items() if k != "solver"}                       # an order from before the versions
     assert RUNS.foreign({**doc, "fingerprint": {"order": PR.of_order(old), "solver": None}}, old, {})
 
@@ -594,6 +604,8 @@ def test_the_numbers_of_the_area():
     n = A.numbers(geo, {"rpm": 13196.0, "air_speed_ms": 18.3, "air_temp_c": 30.0}, {"temperatures": []})
     assert n["clearance"] == pytest.approx(0.25) and n["surface"] == pytest.approx(16.24, abs=0.01) and 190 < n["reynolds"] < 230 and 800 < n["taylor"] < 1100 and n["mach"] == pytest.approx(0.067, abs=0.003)
     assert A.outside(n, True) == [] and [p["key"] for p in A.outside({**n, "mach": 0.4}, True)] == ["mach"]
+    just = (("surface", 7.68, "7.7"), ("surface", 54.04, "54.04"), ("surface", 86.4, "86"), ("clearance", 0.652, "0.652"), ("reynolds", 99.6, "99.6"), ("taylor", 22301.2, "22301"))
+    assert all(A.outside({**n, k: v}, True)[0]["shown"] == text for k, v, text in just)      # never "8 (checked 8 to 54)"
     for r, bore, is_open in ((11.75, 12.0, True), (29.1, 29.4, False), (72.55, 73.2, True)):      # the widths at the ends of the table are inside, however the subtraction rounds
         assert "clearance" not in [p["key"] for p in A.outside(A.numbers({"rotor_outer_radius": r, "stator_inner_radius": bore}, {"rpm": 3000.0, "air_speed_ms": 10.0, "air_temp_c": 20.0}, {}), is_open)]
     for bad in ({}, {**geo, "stator_inner_radius": None}, {**geo, "stator_inner_radius": 11.0}):

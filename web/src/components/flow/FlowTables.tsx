@@ -26,7 +26,7 @@ const BasisTag: React.FC<{ basis: Basis }> = ({ basis }) => { const { t } = useT
 
 export const RoundsTable: React.FC<{ passes: Pass[]; testId?: string }> = ({ passes, testId }) => {
   const { t } = useTranslation('flow'), keys = passColumns(passes);
-  return <Grid testId={testId} cols={keys.map((k) => ({ label: t(`round.${k}`, { defaultValue: k }), right: k !== 'n' }))} rows={passes.map((p) => keys.map((k) => (k === 'n' ? fmt(p[k]) : k === 'change_k' && typeof p[k] === 'number' ? signed(p[k]!, 2) : fmt(p[k]))))} />;
+  return <Grid testId={testId} cols={keys.map((k) => ({ label: t(`round.${k}`, { defaultValue: k }), right: k !== 'n' }))} rows={passes.map((p) => keys.map((k) => (k === 'change_k' && typeof p[k] === 'number' ? signed(p[k]!, 2) : typeof p[k] === 'number' && (k === 'loss_w' || k.endsWith('_c')) ? fixed(p[k]!, 1) : fmt(p[k]))))} />;
 };
 
 export const Trust: React.FC<{ r: Result }> = ({ r }) => {
@@ -43,9 +43,16 @@ export const Headline: React.FC<{ r: Result }> = ({ r }) => {
   const { t } = useTranslation('flow');
   if (!r.headline.length) return null;
   return <Card title={t('headline.title')} testId="flow-headline">
-    <Grid cols={[{ label: '' }, { label: '', right: true }]} tips={r.headline.map((h) => said(t, h.note) || undefined)}
-      rows={r.headline.map((h) => [named(t, h.name), <Box key="v" component="span" sx={{ fontWeight: 700, whiteSpace: 'nowrap' }}>{fmt(h.value)} {unitText(h.unit)}{h.unc ? <Box component="span" sx={{ fontWeight: 400 }}> ± {fmt(h.unc, 2)}</Box> : null}
-        {typeof h.low === 'number' && typeof h.high === 'number' && <Box data-testid="flow-range" sx={{ fontWeight: 400, fontSize: 12 }}>{t(r.coupling && h.unit === 'C' ? 'headline.rangeLoop' : 'headline.range', { low: fmt(h.low), high: fmt(h.high) })}</Box>}</Box>])} />
+    {r.headline.map((h) => {
+      const note = said(t, h.note);
+      return <Box key={h.name} sx={{ py: 0.5, fontSize: 13, fontVariantNumeric: 'tabular-nums', '& + &': { borderTop: '1px solid', borderColor: 'divider' } }}>
+        <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 1 }}>
+          <Box sx={{ flex: 1, minWidth: 0 }}>{note ? <Tooltip title={note} arrow placement="top" enterTouchDelay={0}><Box component="span" sx={{ cursor: 'help', textDecoration: 'underline dotted', textUnderlineOffset: 3 }}>{named(t, h.name)}</Box></Tooltip> : named(t, h.name)}</Box>
+          <Box data-testid="flow-answer" sx={{ fontWeight: 700, whiteSpace: 'nowrap' }}>{fmt(h.value)} {unitText(h.unit)}{h.unc ? <Box component="span" sx={{ fontWeight: 400 }}> ± {fmt(h.unc, 2)}</Box> : null}</Box>
+        </Box>
+        {typeof h.low === 'number' && typeof h.high === 'number' && <Box data-testid="flow-range" sx={{ fontSize: 12, textAlign: 'right' }}>{t(r.coupling && h.unit === 'C' ? 'headline.rangeLoop' : 'headline.range', { low: fmt(h.low), high: fmt(h.high) })}</Box>}
+      </Box>;
+    })}
   </Card>;
 };
 

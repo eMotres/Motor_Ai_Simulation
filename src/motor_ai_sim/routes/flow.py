@@ -141,7 +141,9 @@ def _plan(req: PlanRequest, authorization: Optional[str]) -> Dict[str, Any]:
         problems.append(S.problem("coupled", "no_current", "the losses follow from the current, and this operating point has none"))
     if settings.get("coupled") is True and settings.get("air_speed_ms") == 0:
         problems.append(S.problem("coupled", "closed_gap", "losses and temperatures together can be calculated for open motors only so far: the heat of a closed one leaves through housing and mount"))
-    if not checked["problems"]:                              # numbers, inside of what the fields take
+    if today.get("open") is False and isinstance(settings.get("air_speed_ms"), (int, float)) and settings["air_speed_ms"] > 0:
+        problems.append(S.problem("air_speed_ms", "housed", "the motor is housed and the ends of its gap are closed: set the air speed to 0"))
+    elif not checked["problems"]:                            # numbers, inside of what the fields take
         from motor_ai_sim.routes import family
         problems += A.problems(family._die_doc_for_sig(die), doc, settings, today)
     if not problems:

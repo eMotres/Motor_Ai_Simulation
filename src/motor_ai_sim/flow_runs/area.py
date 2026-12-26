@@ -15,8 +15,9 @@ AREA = {"open": {"clearance": (0.25, 0.65), "surface": (8.0, 54.0), "air": (5.0,
 #: the slowest turning case; one that stands still is another calculation
 SLOWEST_RPM = 100.0
 FIELD = {"clearance": "motor", "surface": "rpm", "air": "air_speed_ms", "reynolds": "rpm", "taylor": "rpm", "mach": "rpm"}
-_WORDS = {"clearance": "clearance %.2f mm (checked %g to %g)", "surface": "rotor surface %.0f m/s (checked %g to %g)", "air": "air speed %.0f m/s (checked %g to %g)", "reynolds": "Reynolds number of the gap %.0f (checked %g to %g)",
-          "taylor": "Taylor number of the gap %.0f (checked %g to %g)", "mach": "Mach number of the rotor surface %.2f (checked %g to %g)"}
+_WORDS = {"clearance": "clearance %s mm (checked %g to %g)", "surface": "rotor surface %s m/s (checked %g to %g)", "air": "air speed %s m/s (checked %g to %g)", "reynolds": "Reynolds number of the gap %s (checked %g to %g)",
+          "taylor": "Taylor number of the gap %s (checked %g to %g)", "mach": "Mach number of the rotor surface %s (checked %g to %g)"}
+_DIGITS = {"clearance": 2, "mach": 2}
 
 
 def geometry(die: Mapping[str, Any], cfg: Mapping[str, Any]) -> Dict[str, Any]:
@@ -54,9 +55,19 @@ def numbers(geo: Mapping[str, Any], settings: Mapping[str, Any], today: Mapping[
     return {"clearance": 1e3 * gap, "surface": tip, "air": wash, "reynolds": tip * gap / nu, "taylor": omega ** 2 * 0.5 * (r + bore) * gap ** 3 / nu ** 2, "mach": math.hypot(tip, wash) / math.sqrt(1.4 * 287.05 * (at + 273.15))}
 
 
+def _shown(key: str, value: float, low: float, high: float) -> str:
+    """With as few digits as still lie outside of the table: 7.7 beside "8 to 54", not 8."""
+    text = ""
+    for n in range(_DIGITS.get(key, 0), 7):
+        text = "%.*f" % (n, value)
+        if not low <= float(text) <= high:
+            break
+    return text
+
+
 def outside(have: Mapping[str, float], is_open: bool) -> List[Dict[str, Any]]:
-    """``[{"key", "value", "low", "high"}]`` of what lies outside; empty = the order is inside."""
-    return [{"key": k, "value": have[k], "low": lo, "high": hi} for k, (lo, hi) in AREA["open" if is_open else "closed"].items() if not lo - 1e-6 <= have[k] <= hi + 1e-6]      # 12.0 - 11.75 mm is 0.2499999
+    """``[{"key", "value", "low", "high", "shown"}]`` of what lies outside, ``shown`` = the value as text; empty = the order is inside."""
+    return [{"key": k, "value": have[k], "low": lo, "high": hi, "shown": _shown(k, have[k], lo, hi)} for k, (lo, hi) in AREA["open" if is_open else "closed"].items() if not lo - 1e-6 <= have[k] <= hi + 1e-6]      # 12.0 - 11.75 mm is 0.2499999
 
 
 def problems(die: Mapping[str, Any], cfg: Mapping[str, Any], settings: Mapping[str, Any], today: Mapping[str, Any]) -> List[Dict[str, Any]]:
@@ -71,4 +82,4 @@ def problems(die: Mapping[str, Any], cfg: Mapping[str, Any], settings: Mapping[s
     if have is None:
         return [problem("motor", "no_gap", "the stored motor does not say how wide its air gap is")]
     out = outside(have, is_open)
-    return [problem(FIELD[out[0]["key"]], "area", "not calculated, outside of the checked cases: " + "; ".join(_WORDS[p["key"]] % (p["value"], p["low"], p["high"]) for p in out), parts=out)] if out else []
+    return [problem(FIELD[out[0]["key"]], "area", "not calculated, outside of the checked cases: " + "; ".join(_WORDS[p["key"]] % (p["shown"], p["low"], p["high"]) for p in out), parts=out)] if out else []

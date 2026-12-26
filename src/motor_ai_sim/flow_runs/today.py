@@ -58,18 +58,26 @@ def of_row(row: Mapping[str, Any]) -> Dict[str, Any]:
             "stale": row.get("build_stale")}
 
 
+#: ways of cooling whose motor has a housing, in the words of the thermal settings
+_HOUSED = ("robotics", "housing", "water", "liquid")
+
+
 def _open(die: str, config: str, cfg: Mapping[str, Any], duty: str) -> Optional[bool]:
-    """Whether air is blown through the motor: as its stored temperatures were calculated, without them as its thermal settings say; ``None`` = nobody has said it."""
+    """Whether air is blown through the motor: not when its thermal settings say that it has a housing (the solver reads them and calculates closed ends then), else as its stored
+    temperatures were calculated, without them as the settings say; ``None`` = nobody has said it."""
     from motor_ai_sim import duty_results
     from motor_ai_sim.coupled_continuous_rating import cooling_from_duty_thermal
+    d = next((d for d in cfg.get("duties") or [] if isinstance(d, dict) and d.get("name") == duty), {})
+    card = {k: v for x in (cfg.get("thermal_defaults"), d.get("thermal")) if isinstance(x, dict) for k, v in x.items()}
+    frame = str(card.get("frame") or ("housed" if card.get("coolMode") in _HOUSED else ""))
+    if frame not in ("", "open"):
+        return False
     kept = (duty_results.get(die, config) or {}).get(duty) or {}
     for kind in ("thermal", "coupled"):
         th = kept.get(kind)
         if isinstance(th, dict) and isinstance(th.get("cooling"), dict):
             return cooling_from_duty_thermal(th).get("frame") == "open"
-    d = next((d for d in cfg.get("duties") or [] if isinstance(d, dict) and d.get("name") == duty), {})
-    frame = [x.get("frame") for x in (d.get("thermal"), cfg.get("thermal_defaults")) if isinstance(x, dict) and x.get("frame")]
-    return str(frame[0]).strip().lower() == "open" if frame else None
+    return True if frame else None
 
 
 def of_duty(die: str, config: str, path: Any, cfg: Dict[str, Any], duty: str, authorization: Optional[str]) -> Dict[str, Any]:

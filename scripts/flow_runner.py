@@ -3,9 +3,10 @@
 
     flow_runner.py --root <shared root>/.flow --capabilities caps.json -- <command> [arguments]
 
-The run folder is added as the last argument of the command.  ``caps.json`` says what the solver delivers and what measured runs took::
+The run folder is added as the last argument of the command.  ``caps.json`` says which version of the solver this is (every order names it, and a result of another version is refused),
+what it delivers and what measured runs took; the solver writes it itself (``flow_solver.py --can``)::
 
-    {"cases": ["gap"], "fineness": ["coarse", "medium", "fine"], "coupled": false, "cpus": 3, "memory_gb": 6,
+    {"solver": "0123456789abcdef", "cases": ["gap"], "fineness": ["coarse", "medium", "fine"], "coupled": false, "cpus": 3, "memory_gb": 6,
      "measured": [{"case": "gap", "fineness": "coarse", "coupled": false, "minutes": 3, "cpus": 1, "memory_gb": 0.6}]}
 
 Nothing is installed or started by the application itself.  Standard library only.

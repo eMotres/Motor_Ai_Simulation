@@ -92,6 +92,7 @@
     "own_motor": "Flow runs are kept for motors of the shared catalogue only",
     "no_current": "The losses follow from the current, and this operating point has none. Order the flow alone, or compute the operating point first.",
     "closed_gap": "Losses and temperatures together can be calculated for open motors only so far: the heat of a closed motor leaves through its housing and its mount, which an order does not contain yet. Switch this off for a closed gap.",
+    "housed": "The motor is housed: the ends of its gap are closed. Set the air speed to 0.",
     "standing": "The rotor has to turn: the checked cases begin at {low} rpm.",
     "sleeve": "A rotor with a sleeve cannot be calculated yet: none of the checked cases has one.",
     "no_gap": "The stored motor does not say how wide its air gap is.",

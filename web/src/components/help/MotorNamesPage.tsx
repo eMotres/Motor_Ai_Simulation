@@ -6,12 +6,12 @@ import { useTranslation } from 'react-i18next';
 import { LETTER_TABLE, parseDesignation, SEGMENTS } from '../../lib/motorDesignation';
 import { DesignationDecoder } from '../common/MotorDesignation';
 
-// the 400 mm two-set motor: no letter D (owner 2026-11-17), both sets' turns counted together, the connection inside one set
-const EXAMPLES = ['CILN28 200_40 24F4SY', 'CIANO28 80_12 60R4SY', 'CIANO56 400_90 30F4SY'];
+// an open motor; the page is public, so a closed one is never named here
+const EXAMPLE = 'CIANO20 200_50 15F2S2PY';
 
 const MotorNamesPage: React.FC = () => {
   const { t } = useTranslation('common');
-  const [text, setText] = useState(EXAMPLES[0]);
+  const [text, setText] = useState(EXAMPLE);
   const fields = parseDesignation(text);
   const segments = fields ? Object.fromEntries(SEGMENTS.filter((s) => s !== 'rev' || fields.rev).map((s) => [s, { value: fields[s], source: 'name' }])) : null;
   return (
@@ -38,7 +38,7 @@ const MotorNamesPage: React.FC = () => {
             </TableBody>
           </Table>
           <Typography sx={{ mt: 1.5, fontSize: 13 }}>{t('designation.help.double')}</Typography>
-          <Typography sx={{ mt: 1.5, fontSize: 13 }}>{EXAMPLES.join(' · ')}</Typography>
+          <Typography sx={{ mt: 1.5, fontSize: 13 }}>{EXAMPLE}</Typography>
         </Paper>
       </Box>
     </Box>

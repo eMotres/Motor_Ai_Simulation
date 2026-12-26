@@ -1489,6 +1489,44 @@
       "toMissing": "Type the supplier's e-mail address",
       "saveAddress": "Save this address to the supplier record"
     },
+    "files": {
+      "title": "Valid files",
+      "tip": "The files the order is made from now. When a revision is published, the file it replaces moves into the history by itself; a draft revision changes nothing. Lines received in full, cancelled orders and circuit boards keep the files they were ordered with.",
+      "history": "History ({count})",
+      "behind": "A published revision replaced files of this order.",
+      "renew": "Take the valid files",
+      "withdrawn": "no valid file",
+      "replacedBy": "Replaced by {name}",
+      "until": "Valid until {date}",
+      "set": "Package {dates}",
+      "setTip": "The package with exactly the files of that time.",
+      "issued": "Issued",
+      "notIssued": "Not issued",
+      "confirmed": "Confirmed",
+      "notConfirmed": "Not confirmed",
+      "refused": "Not agreed",
+      "how": {
+        "mail": "Sent with a mail of this order",
+        "opened": "Opened by the manufacturer in the application",
+        "announced": "The revision was announced to the manufacturer",
+        "noted": "Noted by",
+        "acknowledged": "The manufacturer acknowledged the revision",
+        "agreed": "The manufacturer agreed to the file",
+        "disagreed": "The manufacturer does not agree",
+        "handed": "How it was handed over",
+        "answered": "How it was confirmed"
+      },
+      "noteTip": {
+        "issued": "Note that the manufacturer got this file in another way",
+        "confirmed": "Note that the manufacturer confirmed this file in another way"
+      },
+      "noteTitle": {
+        "issued": "File handed over",
+        "confirmed": "File confirmed"
+      },
+      "on": "Day",
+      "takeBack": "Take the note back"
+    },
     "lineZip": "Download this position",
     "lineQty": "{per} per motor × {motors} motors + {spares} spares = {total}",
     "lineNoFiles": "This part has no current drawing or STEP."

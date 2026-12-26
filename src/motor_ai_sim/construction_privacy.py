@@ -51,6 +51,7 @@ CAD_KEYS = frozenset({"thermal_path", "shaft_segments_mm", "segments_mm",
                       "holder_open_fraction", "rotor_face_clearance_mm",
                       "rotor_hub", "face_mm2", "mouth_mm2"})
 
+NDA_ONLY = "shown with the signed NDA"
 WITHHELD = ("withheld: measured on the CAD assembly — the full construction "
             "needs the signed NDA and a verified account")
 
@@ -109,6 +110,14 @@ def _without_end_face_notes(s: str) -> str:
         at = last + len(_END_FACE_LAST) if last >= 0 else len(s) - s.endswith("\n")
     return "".join(out) + s[at:]
 
+
+#: The record of the coil k_end is billed at (``coil_build.coil_rule``): with the lead edits of a configuration in it (its ``source`` says
+#: ``cad_overrides``) the lead, and the length of a turn that gives the lead back, are construction data.  Every other coil has the leads
+#: of the general rule and stays as it is.
+_COIL_LEAD_KEYS = frozenset({"coil_lead_total", "coil_lead_total_mm", "mean_turn_length_mm"})
+_COIL_EDIT = "; cad_overrides coil_lead_"
+_COIL_LEADS = re.compile(r"leads = half a slot pitch [-+0-9.eE]+ \+ stub [-+0-9.eE]+ mm; cad_overrides \w+(?:, \w+)*")
+_COIL_LEADS_SUB = "leads of this configuration (%s)" % NDA_ONLY
 
 #: The phrases that say THIS cooling block's rotor face ran on the CAD fraction.
 _FACE_CAD_TEXT = ("CAD (bearings.thermal_path.rotor_face_open_fraction)",
@@ -772,8 +781,9 @@ def _redact(obj: Any, ctx: "_Ctx") -> Any:
             ctx = ctx.at(m, obj)
         d: Dict[str, Any] = {}
         _doc = _is_catalog_doc(obj)
+        _leads = _COIL_EDIT in str(obj.get("source") or "")
         for k, v in obj.items():
-            if k in PROTECTED_KEYS:
+            if k in PROTECTED_KEYS or (_leads and k in _COIL_LEAD_KEYS):
                 continue
             if (_doc and str(k).startswith("cad_")
                     and k not in DOC_PUBLIC_CAD_KEYS):
@@ -819,6 +829,8 @@ def _redact(obj: Any, ctx: "_Ctx") -> Any:
             obj = _without_end_face_notes(obj)
         if "open axial channels; the air reaches the rotor face at" in obj:
             obj = _CHANNEL_NOTE.sub(_CHANNEL_NEUTRAL, obj)
+        if _COIL_EDIT in obj:
+            obj = _COIL_LEADS.sub(_COIL_LEADS_SUB, obj)
         return obj
     return obj
 

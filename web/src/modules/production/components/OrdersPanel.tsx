@@ -20,6 +20,7 @@ import OrderSendDialog from './OrderSendDialog';
 import { useParamsText } from './BoardSet';
 import BoardOrderDialog from './BoardOrderDialog';
 import OrderPlaceDialog from './OrderPlaceDialog';
+import OrderFiles from './OrderFiles';
 import OrderQuotations from './OrderQuotations';
 import { PartDetailPanel, ExtraDetailPanel } from './PartCard';
 import { useRememberedView } from '../../../lib/useRememberedView';
@@ -485,6 +486,7 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
           <Button size="small" variant="outlined" sx={btn} disabled={busy} data-testid="order-attach" onClick={() => file.current?.click()}>{t('orders.attach')}</Button>
         </Box>
       )}
+      {order.status !== 'draft' && <OrderFiles key={id} ctx={ctx} orderId={id} lang={lang} onChanged={() => void run(async () => undefined)} />}
       {(order.status === 'ordered' || order.status === 'paid') && <OrderQuotations ctx={ctx} orderId={id} lines={order.lines} onChanged={() => void run(async () => undefined)} />}
       <Box sx={{ fontSize: 11.5, color: 'var(--text-3)' }} data-testid="order-history">
         {order.history.map((h, i) => <span key={i}>{i ? ' → ' : ''}{t(`orders.status.${h.status}`, h.status)} ({h.at.slice(0, 10)}, {h.by}{h.reason ? `: ${h.reason}` : ''}{h.quantities ? `: ${h.quantities.map((q) => `${order.lines.filter((l) => l.part_id === q.part_id).map(nameOf)[0] ?? q.part_id} ${q.old} → ${q.new}`).join(', ')}` : ''})</span>)}

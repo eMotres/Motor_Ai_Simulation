@@ -557,6 +557,8 @@ def public(die: str, config: str, order: dict, with_prices: bool) -> dict:
     out.pop("placed_side", None)                         # for the feed of the ERP
     out.pop("edit_cards", None)                          # which cards of the assistant changed it
     out.pop("sending", None)                             # the mark of a mail that is on its way (order_send)
+    out.pop("file_sets", None)                           # the earlier files: GET .../file-history (order_files)
+    out.pop("file_marks", None)
     out["version"] = O.version_of(order)                 # an edit sends it back (update_order)
     from motor_ai_sim.production import order_nesting
     out["nesting"] = order_nesting.status(die, config, order["id"])

@@ -240,15 +240,16 @@ def _links_dir(die: str, config: str) -> Path:
     return d
 
 
-def create_link(die: str, config: str, order_id: str, zip_path: Path, sha256: str, who: str, name: str) -> Dict[str, Any]:
-    """Keep a copy of the zip under an unguessable token for ``LINK_DAYS`` days.  The link serves exactly the bytes that were sent (the sha256 is recorded)."""
+def create_link(die: str, config: str, order_id: str, zip_path: Path, sha256: str, who: str, name: str, file_set: Optional[int] = None, draft: bool = False) -> Dict[str, Any]:
+    """Keep a copy of the zip under an unguessable token for ``LINK_DAYS`` days.  The link serves exactly the bytes that were sent (the sha256 is recorded).
+    ``file_set``: the file set of the order it was made from; the link says so when the order has a later one (``order_files.newer_than_link``)."""
     token = secrets.token_urlsafe(32)
     d = _links_dir(die, config)
     tmp = d / (token + ".zip.new")
     tmp.write_bytes(zip_path.read_bytes())
     os.replace(tmp, d / (token + ".zip"))
     expires = time.time() + LINK_DAYS * 86400
-    meta = {"die": die, "config": config, "order_id": order_id, "sha256": sha256, "created_at": models._now(), "created_by": who, "expires": expires, "name": name, "downloads": []}
+    meta = {"die": die, "config": config, "order_id": order_id, "sha256": sha256, "created_at": models._now(), "created_by": who, "expires": expires, "name": name, "downloads": [], **({"file_set": file_set, "draft": draft} if file_set else {})}
     (d / (token + ".json")).write_text(json.dumps(meta), encoding="utf-8")
     return {"token": token, "expires": expires}
 
@@ -257,8 +258,9 @@ def link_url(die: str, config: str, token: str) -> str:
     return "%s/api/order-links/%s" % (auth_email.app_url(), token)
 
 
-def open_link(die: str, config: str, token: str, ip: str = "") -> Optional[Dict[str, Any]]:
-    """The file and the name of a live link, or None (unknown token, expired, file gone).  The download is logged on the link; an expired link is removed."""
+def open_link(die: str, config: str, token: str, ip: str = "", count: bool = True) -> Optional[Dict[str, Any]]:
+    """The file and the name of a live link, or None (unknown token, expired, file gone).  The download is logged on the link; an expired link is removed.
+    ``count`` False: only looked at, nothing is logged."""
     if not re.fullmatch(r"[A-Za-z0-9_\-]{20,80}", token or ""):
         return None
     d = _links_dir(die, config)
@@ -273,6 +275,8 @@ def open_link(die: str, config: str, token: str, ip: str = "") -> Optional[Dict[
     path = d / (token + ".zip")
     if not path.is_file():
         return None
+    if not count:
+        return {"path": path, "name": meta.get("name") or "package.zip", "meta": meta}
     meta.setdefault("downloads", []).append({"at": models._now(), "ip": ip[:64]})
     try:
         (d / (token + ".json")).write_text(json.dumps(meta), encoding="utf-8")
@@ -375,7 +379,8 @@ def _send_claimed(die: str, config: str, order: dict, production: dict, p: Dict[
     try:
         link = None
         if mode == "link":
-            made = create_link(die, config, order["id"], built["zip_path"], built["zip_sha256"], sender, "%s_package.zip" % number)
+            from motor_ai_sim.production import order_files
+            made = create_link(die, config, order["id"], built["zip_path"], built["zip_sha256"], sender, "%s_package.zip" % number, order_files.current_set(order), order.get("status") == "draft")
             link = link_url(die, config, made["token"])
             expires = time.strftime("%Y-%m-%d", time.gmtime(made["expires"]))
             if "<token>" in body:                                    # the preview's placeholder: the real link replaces it

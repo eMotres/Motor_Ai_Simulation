@@ -309,6 +309,60 @@ def test_http_client_blocks_a_private_target_before_connecting():
     assert r.status == 0 and r.error == "blocked:not_public"
 
 
+def _client_of(monkeypatch, handler):
+    import httpx
+    monkeypatch.setattr(NET.Http, "_client", lambda self, timeout: httpx.Client(transport=httpx.MockTransport(handler), timeout=timeout))
+
+
+def test_the_page_comes_from_the_address_that_was_looked_at(monkeypatch):
+    import httpx
+    asked = []
+
+    def server(request):
+        asked.append((str(request.url), request.headers["host"], request.extensions.get("sni_hostname")))
+        if request.url.path == "/":
+            return httpx.Response(302, headers={"location": "https://www.example.com/start?a=1"})
+        return httpx.Response(200, text="<html>hello</html>")
+    _client_of(monkeypatch, server)
+    addresses = {"example.com": ["2606:2800:220:1::1", "93.184.216.34"], "www.example.com": ["93.184.216.35"]}        # IPv4 first
+    r = NET.Http(resolver=addresses.get).get("https://example.com/", public_only=True)
+    assert r.ok and r.url == "https://www.example.com/start?a=1" and r.redirect_chain == ["https://example.com/", "https://www.example.com/start?a=1"]
+    assert asked == [("https://93.184.216.34/", "example.com", "example.com"),
+                     ("https://93.184.216.35/start?a=1", "www.example.com", "www.example.com")]
+
+
+def test_a_source_of_ours_is_asked_by_its_name(monkeypatch):
+    import httpx
+    asked = []
+    _client_of(monkeypatch, lambda q: asked.append(str(q.url)) or httpx.Response(200, json={"a": 1}))
+    assert NET.Http().get("https://api.example.org/x").json() == {"a": 1} and asked == ["https://api.example.org/x"]
+
+
+def test_a_page_has_one_time_in_all(monkeypatch):
+    import httpx
+    import time as _time
+
+    class Slow(httpx.SyncByteStream):
+        def __iter__(self):
+            for _ in range(200):
+                _time.sleep(0.02)
+                yield b"."
+    _client_of(monkeypatch, lambda q: httpx.Response(200, stream=Slow()))
+    monkeypatch.setattr(C, "FETCH_TOTAL_S", 0.1)
+    began = _time.monotonic()
+    r = NET.Http(resolver=lambda h: ["93.184.216.34"]).get("https://example.com/", public_only=True, timeout=0.1)
+    assert r.status == 0 and r.error.startswith("timeout") and _time.monotonic() - began < 2.0
+
+
+def test_a_name_is_found_in_a_long_page_quickly():
+    import time as _time
+    from motor_ai_sim.verification import textutil as T
+    began = _time.monotonic()
+    assert not T.name_in_text("Erika Mustermann", " ".join(["erika"] * 20_000 + ["x"] * 20 + ["mustermann"] * 20_000))
+    assert T.name_in_text("Erika Mustermann", "x " * 1000 + "mustermann dr. erika") and _time.monotonic() - began < 2.0
+    assert not T.name_in_text("Erika Erika", "erika") and T.name_in_text("Erika Erika", "erika erika")
+
+
 # -- the registry: a new source plugs in without touching the core ---------------------------------------------------------------------
 
 def test_a_new_registry_plugs_in_and_a_crashing_source_becomes_an_error_row():

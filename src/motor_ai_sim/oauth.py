@@ -265,6 +265,11 @@ def get_client(cid: str) -> Optional[Dict[str, Any]]:
     return (_load().get("clients") or {}).get(cid or "")
 
 
+def approved_before(cid: str) -> bool:
+    """Has a person let this program in, now or earlier?  Anybody may register one, with any https address."""
+    return any(g.get("client_id") == cid for g in (_load().get("grants") or {}).values())
+
+
 def _authenticate_client(cid: str, secret: Optional[str]) -> Dict[str, Any]:
     c = get_client(cid)
     if not c:

@@ -109,7 +109,8 @@ Registrable domain (eTLD+1) uses a small vendored suffix subset plus a conservat
 
 **Every user-typed URL** goes through the SSRF guard (`net.check_public_url`): http(s) only, port 80 / 443, no credentials, and every address
 the host resolves to (also after each redirect) must be global - no loopback, private, link-local or reserved range.  Fetched text is never
-shown to anybody, only turned into yes / no findings.  Residual risk: DNS rebinding between the check and the connection.
+shown to anybody, only turned into yes / no findings.  The connection goes to the address that was looked at; one page has
+`FETCH_TOTAL_S` (20 s) in all, and one case has one run at a time.
 
 ### How to add a registry or API
 

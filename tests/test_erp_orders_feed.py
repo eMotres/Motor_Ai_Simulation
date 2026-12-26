@@ -107,6 +107,16 @@ def _write(env, o, d, name):  # noqa: F811
         step(env, oid, "/cancel", {"reason": "SPOKEN-REASON"})
 
 
+def test_a_long_text_of_a_part_is_cut_to_what_the_erp_takes(env, feed):  # noqa: F811
+    r = env["client"].patch(f"{URL}/parts/pt_shaft", headers=env["engineer"], json={"name": {"en": "Shaft " * 100, "zh": "轴" * 400}, "revision": "B" * 80})
+    assert r.status_code == 200, r.text
+    placed(env, ["pt_shaft", "pt_cover"])
+    lines = {ln["part_id"]: ln for ln in feed()["orders"][0]["lines"]}
+    long, short = lines["pt_shaft"], lines["pt_cover"]
+    assert {k: len(long["name"][k]) for k in ("en", "zh")} == {"en": 300, "zh": 300} and long["name"]["en"].startswith("Shaft Shaft") and long["name"]["en"].endswith("…")
+    assert len(long["revision"] or "") <= 60 and not short["name"]["en"].endswith("…")
+
+
 def test_every_write_of_a_placed_order_moves_its_time_and_only_its(env, feed):  # noqa: F811
     o, other = placed(env, ["pt_shaft", "pt_cover"]), placed(env, ["pt_lam"])
     d = feed()

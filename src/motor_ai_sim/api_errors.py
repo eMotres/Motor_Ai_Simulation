@@ -84,9 +84,21 @@ def error_body(status_code: int, detail: Any, code: Optional[str] = None,
     return {"detail": detail, "code": code, "params": params or {}}
 
 
+#: How many problems of one refused body are listed.
+MAX_LISTED = 50
+
+
 def install(app) -> None:
-    """Register the handler that adds ``code``/``params`` to HTTPExceptions."""
+    """Register the handler that adds ``code``/``params`` to HTTPExceptions, and the short 422."""
+    from fastapi.encoders import jsonable_encoder
+    from fastapi.exceptions import RequestValidationError
     from starlette.exceptions import HTTPException as StarletteHTTPException
+
+    @app.exception_handler(RequestValidationError)
+    async def _invalid_request(request, exc: RequestValidationError):
+        """FastAPI's own list of what is wrong and where, without a copy of what was sent (``input``)."""
+        listed = [{k: e[k] for k in ("type", "loc", "msg") if k in e} for e in exc.errors()[:MAX_LISTED]]
+        return JSONResponse(status_code=422, content={"detail": jsonable_encoder(listed)})
 
     @app.exception_handler(StarletteHTTPException)
     async def _coded_http_exception(request, exc: StarletteHTTPException):

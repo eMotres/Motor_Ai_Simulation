@@ -27,6 +27,7 @@ from fastapi.responses import Response, StreamingResponse
 from motor_ai_sim import auth, file_retention, json_store, model3d, users
 from motor_ai_sim.production import bom_xlsx, categories, costs_write, store, models, access, unread, project_link, revision_alert, remarks, superseded_links, spec_config
 from motor_ai_sim.production import scope
+from motor_ai_sim.waiting import in_waiting_thread
 from motor_ai_sim.production.access import (
     require_member, require_member_with_full_view,
     require_editor, require_editor_with_full_view,
@@ -579,7 +580,7 @@ def list_parts(request: Request, die: str, config: str):
 @router.post("/{die}/{config}/parts")
 async def create_part(request: Request, die: str, config: str):
     user, _production = require_editor_with_full_view(request, die, config)
-    return add_part(user, _production, die, config, _list_name(request), await _json_or_form(request))
+    return await in_waiting_thread(add_part, user, _production, die, config, _list_name(request), await _json_or_form(request))
 
 
 def add_part(user: dict, _production: dict, die: str, config: str, list_name: str, body: dict, via: str = "") -> dict:
@@ -615,12 +616,18 @@ async def update_part(request: Request, die: str, config: str, part_id: str):
     """The fields of a part.  Its quantity per motor is the one of its line in the list: a change here changes the line, with its order total
     and the piece price kept, exactly like the same change in the table (``save_bom``)."""
     user, production = require_editor_with_full_view(request, die, config)
-    return write_part(user, production, die, config, part_id, await _json_or_form(request))
+    return await in_waiting_thread(write_part, user, production, die, config, part_id, await _json_or_form(request))
 
 
 def write_part(user: dict, _production: dict, die: str, config: str, part_id: str, body: dict, via: str = "") -> dict:
     """The save of ``update_part``.  ``via``: who wrote it for the person (the assistant), for the audit."""
     record_qty, line_change = _quantity_sent(die, config, part_id, body["qty_per_motor"]) if "qty_per_motor" in body else (None, None)
+    in_both = {}                                                 # the translator answers in seconds: it is asked before the file is locked
+    for k in ("material", "spec"):
+        if k in body or k + "_i18n" in body:
+            in_both[k] = models.ensure_i18n_translated(models.normalize_i18n_dict(body.get(k + "_i18n", body.get(k)), default_zh=str(body.get(k) or "")))
+    if "description" in body:
+        in_both["description"] = models.ensure_translated(models.normalize_bilingual(body["description"]))
 
     def mut(d):
         parts = d.setdefault("parts", [])
@@ -675,20 +682,13 @@ def write_part(user: dict, _production: dict, die: str, config: str, part_id: st
                         updated["magnetisation"] = text
                     else:
                         updated.pop("magnetisation", None)
-                if "material" in body or "material_i18n" in body:
-                    mat_raw = body.get("material_i18n", body.get("material"))
-                    mat_i18n = models.normalize_i18n_dict(mat_raw, default_zh=str(body.get("material") or ""))
-                    updated["material_i18n"] = models.ensure_i18n_translated(mat_i18n)
-                    updated["material"] = updated["material_i18n"]["zh"]
-                if "spec" in body or "spec_i18n" in body:
-                    spec_raw = body.get("spec_i18n", body.get("spec"))
-                    spec_i18n = models.normalize_i18n_dict(spec_raw, default_zh=str(body.get("spec") or ""))
-                    updated["spec_i18n"] = models.ensure_i18n_translated(spec_i18n)
-                    updated["spec"] = updated["spec_i18n"]["zh"]
+                for k in ("material", "spec"):
+                    if k in in_both:
+                        updated[k + "_i18n"], updated[k] = in_both[k], in_both[k]["zh"]
                 if "name" in body:
                     updated["name"] = models.normalize_bilingual(body["name"])
-                if "description" in body:
-                    updated["description"] = models.ensure_translated(models.normalize_bilingual(body["description"]))
+                if "description" in in_both:
+                    updated["description"] = in_both["description"]
                 if "drawing_files" in body:
                     links = models.normalize_part({"drawing_files": body["drawing_files"]}).get("drawing_files", [])
                     # ONE current file per slot (owner 2026-12-04): the newest link of a kind replaces the earlier one
@@ -1170,11 +1170,12 @@ async def import_bom_xlsx(request: Request, die: str, config: str):
     if not access.can_edit_costs(user, production):
         raise HTTPException(status_code=403, detail="Editor access required")
     list_name = _list_name(request)
+    _check_upload_length(request, user, bom_xlsx.MAX_FILE_BYTES)
     form = await request.form()
     uploaded = form.get("file")
     if uploaded is None or not hasattr(uploaded, "read"):
         raise HTTPException(status_code=400, detail="No file uploaded")
-    data = await uploaded.read()
+    data = await uploaded.read(bom_xlsx.MAX_FILE_BYTES + 1)
     if not data:
         raise HTTPException(status_code=400, detail="Empty file")
     # the file is parsed and translated off the event loop: a long BOM must not stall the other requests
@@ -1313,7 +1314,7 @@ async def save_costs(request: Request, die: str, config: str):
     except ValueError as exc:                    # an unknown currency or a piece price that cannot be converted is refused loudly, never stored or summed
         raise HTTPException(status_code=422, detail=str(exc))
     for extra in costs["extras"]:
-        extra["name"] = models.ensure_translated(extra["name"])
+        extra["name"] = await in_waiting_thread(models.ensure_translated, extra["name"])
     stored_before = store.load_file(die, config, _costs_file(list_name)) or {}
     if list_name or not isinstance(body, dict) or "assembly_cost" not in body:
         costs["assembly_cost"] = None if list_name else models.normalize_assembly_cost(stored_before.get("assembly_cost"))   # an older client / the tooling list never wipes it
@@ -1793,8 +1794,8 @@ async def save_process(request: Request, die: str, config: str):
         sections = []
     cleaned = [models.normalize_process_section(s) for s in sections]
     for sec in cleaned:
-        sec["title"] = models.ensure_translated(sec["title"])
-        sec["body"] = models.ensure_translated(sec["body"])
+        sec["title"] = await in_waiting_thread(models.ensure_translated, sec["title"])
+        sec["body"] = await in_waiting_thread(models.ensure_translated, sec["body"])
     store.save_file(die, config, "process.json", {"sections": cleaned})
     _touch(die, config)
     _audit(_email(user), die, config, "update", "process", "process", {"sections": cleaned})
@@ -2240,13 +2241,13 @@ def _member_upload_bytes(die: str, config: str) -> int:
     return total
 
 
-def _check_upload_length(request: Request, user: dict) -> None:
-    """Refuse a body that is too large by its own account, before it is parsed into a temporary file."""
+def _check_upload_length(request: Request, user: dict, limit: int = 0) -> None:
+    """Refuse a body that is too large by its own account, before it is parsed into a temporary file (``limit``: the route's own)."""
     try:
         declared = int(request.headers.get("content-length") or 0)
     except ValueError:
         declared = 0
-    limit = UPLOAD_STAFF_FILE_MAX_BYTES if _is_upload_staff(user) else UPLOAD_MEMBER_FILE_MAX_BYTES
+    limit = limit or (UPLOAD_STAFF_FILE_MAX_BYTES if _is_upload_staff(user) else UPLOAD_MEMBER_FILE_MAX_BYTES)
     if declared > limit + 2 * _UPLOAD_CHUNK:
         raise HTTPException(status_code=413, detail="The file is larger than %d MB" % (limit // (1024 * 1024)))
 
@@ -2883,6 +2884,15 @@ def download_documents_zip(request: Request, die: str, config: str, lang: str = 
 
 # ── threads / messages ───────────────────────────────────────────────────────
 
+#: one message or proposal, in each of the two languages; the discussion of a project has the same
+MAX_MESSAGE = 10_000
+
+
+def _check_message(text: dict) -> None:
+    if any(len(str(text.get(lang) or "")) > MAX_MESSAGE for lang in models.LANGS):
+        raise HTTPException(status_code=422, detail="text: at most %d characters" % MAX_MESSAGE)
+
+
 def _thread_out(user: dict, production: dict, die: str, config: str, thread: Any) -> Any:
     """A thread as a category-scoped supplier reads it: attachments through the file rule, then other people as role labels."""
     sc = scope.for_request(user, production, die, config)
@@ -3086,6 +3096,7 @@ async def post_message(request: Request, die: str, config: str, thread_id: str):
 
     if not isinstance(text, dict):
         raise HTTPException(status_code=400, detail="Message text required")
+    _check_message(text)
     if new_state is not None:
         if new_state not in remarks.STATES:
             raise HTTPException(status_code=422, detail="state: one of %s" % ", ".join(remarks.STATES))
@@ -3102,7 +3113,7 @@ async def post_message(request: Request, die: str, config: str, thread_id: str):
         "attachments": attachments,
         "reply_to": reply_to,
     })
-    message["text"] = models.ensure_translated(message["text"])
+    message["text"] = await in_waiting_thread(models.ensure_translated, message["text"])      # the translator answers in seconds: never in the loop that serves everybody
 
     def mut(d):
         for t in d.setdefault("threads", []):
@@ -3230,12 +3241,13 @@ async def create_proposal(request: Request, die: str, config: str):
     text = body.get("text") if isinstance(body, dict) else {}
     if not isinstance(text, dict):
         raise HTTPException(status_code=400, detail="Proposal text required")
+    _check_message(text)
     proposal = models.normalize_proposal({
         "part_id": part_id,
         "author_email": _email(user),
         "text": text,
     })
-    proposal["text"] = models.ensure_translated(proposal["text"])
+    proposal["text"] = await in_waiting_thread(models.ensure_translated, proposal["text"])
     store.mutate_file(die, config, "proposals.json", lambda d: d.setdefault("proposals", []).append(proposal))
     _touch(die, config)
     _audit(_email(user), die, config, "create", "proposal", proposal["id"], {"proposal": proposal})
@@ -3248,6 +3260,7 @@ async def _decide_proposal(request: Request, die: str, config: str, proposal_id:
     note = body.get("note") if isinstance(body, dict) else None
     if note is not None and not isinstance(note, dict):
         note = None
+    noted = await in_waiting_thread(models.ensure_translated, models.normalize_bilingual(note)) if note else None
 
     def mut(d):
         for p in d.setdefault("proposals", []):
@@ -3256,10 +3269,7 @@ async def _decide_proposal(request: Request, die: str, config: str, proposal_id:
                     raise HTTPException(status_code=409, detail="This proposal is implemented already (revision %s)." % (p.get("linked_revision") or "-"))
                 p["status"] = action
                 p["resolved_at"] = _now()
-                if note:
-                    p["decision_note"] = models.ensure_translated(models.normalize_bilingual(note))
-                else:
-                    p["decision_note"] = None
+                p["decision_note"] = noted
                 if action == "implemented":
                     p["linked_revision"] = _publish_revision_from_proposal(die, config, user, p)
                 return
@@ -3396,7 +3406,7 @@ async def preview_revision(request: Request, die: str, config: str):
     recipients first; publishing is sending)."""
     user, production = require_editor_with_full_view(request, die, config)
     body = await _json_or_form(request)
-    summary, changes, supersedes = _revision_inputs(body)
+    summary, changes, supersedes = await in_waiting_thread(_revision_inputs, body)
     existing = store.load_file(die, config, "revisions.json").get("revisions", [])
     number = models.next_revision_number(existing)
     try:
@@ -3412,7 +3422,7 @@ async def preview_revision(request: Request, die: str, config: str):
 async def publish_revision(request: Request, die: str, config: str):
     user, _production = require_editor_with_full_view(request, die, config)
     body = await _json_or_form(request)
-    summary_norm, changes_norm, supersedes = _revision_inputs(body)
+    summary_norm, changes_norm, supersedes = await in_waiting_thread(_revision_inputs, body)
     try:
         return await run_in_threadpool(_publish_revision, die, config, user, summary_norm, changes_norm, supersedes=supersedes,
                                        urgent=_urgent_flag(body))
@@ -3584,7 +3594,16 @@ async def retry_translation(request: Request, die: str, config: str):
         raise HTTPException(status_code=400, detail="Translation reference required")
     if str(ref.get("entity") or "") == "thread":
         _scoped_thread(user, _production, die, config, str(ref.get("entity_id") or ""))     # nobody touches a thread he may not read
-    _apply_translation(die, config, ref, retry=True)
+    made: dict = {}
+
+    def ask(*what: Any) -> None:
+        from motor_ai_sim.production import translate as T
+        try:
+            made[what] = T.translate_text(*what)
+        except Exception:                               # noqa: BLE001 - the text stays pending
+            pass
+    await in_waiting_thread(_apply_translation, die, config, ref, translated=ask, write=_on_a_copy)     # the translator answers in seconds: it is asked first, while the file is free
+    await run_in_threadpool(_apply_translation, die, config, ref, translated=lambda *what: made.get(what))
     _audit(_email(user), die, config, "translate_retry", ref.get("entity", ""), ref.get("entity_id", ""), {"ref": ref})
     return {}
 
@@ -3614,19 +3633,21 @@ async def confirm_translation(request: Request, die: str, config: str):
 _DESIGN_ENTITIES = frozenset({"production", "part", "process", "revision"})
 
 
-def _do_translate_or_confirm(bi: dict, retry: bool, lang: str, text: Optional[str]):
+def _on_a_copy(die: str, config: str, name: str, mut: Any) -> None:
+    mut(copy.deepcopy(store.load_file(die, config, name)))
+
+
+def _do_translate_or_confirm(bi: dict, translated: Any, lang: str, text: Optional[str]):
+    """``translated``: on a retry, ``(text, its language, the other language) -> the translation``, None while there is none."""
     if not isinstance(bi, dict) or "src_lang" not in bi:
         raise HTTPException(status_code=400, detail="Field is not bilingual")
-    if retry:
+    if translated is not None:
         src_lang = bi.get("src_lang") or "en"
         other = "zh" if src_lang == "en" else "en"
-        from motor_ai_sim.production import translate as T
-        try:
-            translated = T.translate_text(bi[src_lang], src_lang, other)
-            bi[other] = translated
+        done = translated(bi[src_lang], src_lang, other) if src_lang in bi else None
+        if done is not None:
+            bi[other] = done
             bi.setdefault("status", {})[other] = "machine"
-        except Exception:                               # noqa: BLE001
-            pass
     else:
         if text is not None:
             bi[lang] = str(text)
@@ -3635,7 +3656,8 @@ def _do_translate_or_confirm(bi: dict, retry: bool, lang: str, text: Optional[st
             bi.setdefault("status", {})[lang] = "confirmed"
 
 
-def _apply_translation(die: str, config: str, ref: dict, *, retry: bool = False, lang: str = "en", text: Optional[str] = None):
+def _apply_translation(die: str, config: str, ref: dict, *, translated: Any = None, lang: str = "en", text: Optional[str] = None, write: Any = None):
+    write = write or store.mutate_file
     entity = str(ref.get("entity") or "")
     entity_id = str(ref.get("entity_id") or "")
     field = str(ref.get("field") or "")
@@ -3644,26 +3666,26 @@ def _apply_translation(die: str, config: str, ref: dict, *, retry: bool = False,
     if entity == "production":
         def mut(prod):
             bi = prod.get(field)
-            _do_translate_or_confirm(bi, retry, lang, text)
-        store.mutate_file(die, config, "production.json", mut)
+            _do_translate_or_confirm(bi, translated, lang, text)
+        write(die, config, "production.json", mut)
     elif entity == "part":
         def mut(d):
             for p in d.setdefault("parts", []):
                 if p.get("id") == entity_id:
                     bi = p.get(field)
-                    _do_translate_or_confirm(bi, retry, lang, text)
+                    _do_translate_or_confirm(bi, translated, lang, text)
                     return
             raise HTTPException(status_code=404, detail="Part not found")
-        store.mutate_file(die, config, "parts.json", mut)
+        write(die, config, "parts.json", mut)
     elif entity == "process":
         def mut(d):
             for s in d.setdefault("sections", []):
                 if s.get("id") == entity_id:
                     bi = s.get(field)
-                    _do_translate_or_confirm(bi, retry, lang, text)
+                    _do_translate_or_confirm(bi, translated, lang, text)
                     return
             raise HTTPException(status_code=404, detail="Process section not found")
-        store.mutate_file(die, config, "process.json", mut)
+        write(die, config, "process.json", mut)
     elif entity == "thread":
         def mut(d):
             for th in d.setdefault("threads", []):
@@ -3671,20 +3693,20 @@ def _apply_translation(die: str, config: str, ref: dict, *, retry: bool = False,
                     for msg in th.get("messages", []):
                         if msg.get("id") == message_id:
                             bi = msg.get(field)
-                            _do_translate_or_confirm(bi, retry, lang, text)
+                            _do_translate_or_confirm(bi, translated, lang, text)
                             return
                     raise HTTPException(status_code=404, detail="Message not found")
             raise HTTPException(status_code=404, detail="Thread not found")
-        store.mutate_file(die, config, "threads.json", mut)
+        write(die, config, "threads.json", mut)
     elif entity == "proposal":
         def mut(d):
             for p in d.setdefault("proposals", []):
                 if p.get("id") == entity_id:
                     bi = p.get(field)
-                    _do_translate_or_confirm(bi, retry, lang, text)
+                    _do_translate_or_confirm(bi, translated, lang, text)
                     return
             raise HTTPException(status_code=404, detail="Proposal not found")
-        store.mutate_file(die, config, "proposals.json", mut)
+        write(die, config, "proposals.json", mut)
     elif entity == "revision":
         def mut(d):
             for r in d.setdefault("revisions", []):
@@ -3697,10 +3719,10 @@ def _apply_translation(die: str, config: str, ref: dict, *, retry: bool = False,
                         bi = items[int(idx)]
                     else:
                         bi = r.get(field)
-                    _do_translate_or_confirm(bi, retry, lang, text)
+                    _do_translate_or_confirm(bi, translated, lang, text)
                     return
             raise HTTPException(status_code=404, detail="Revision not found")
-        store.mutate_file(die, config, "revisions.json", mut)
+        write(die, config, "revisions.json", mut)
     else:
         raise HTTPException(status_code=400, detail="Unknown entity")
 

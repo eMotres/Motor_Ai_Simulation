@@ -157,7 +157,8 @@ def model(env: str = "CHAT_TRANSLATE_MODEL", default: str = DEFAULT_MODEL) -> st
 
 _LETTERS = {"zh": re.compile(r"[\u3400-\u9fff]"), "ru": re.compile(r"[А-Яа-яЁё]"), "en": re.compile(r"[A-Za-z]")}
 _WORDS = {"zh": _LETTERS["zh"], "ru": re.compile(r"(?<!\w)[а-яё]+(?!\w)"), "en": re.compile(r"(?<!\w)[a-z]{2,}(?!\w)")}
-_AS_IT_IS = re.compile(r"\S*https?://\S+|`[^`]*`|[@#]\S+|\S+\.\w{2,5}\b")
+#: Links, code, @ and # words, file names.  A link and a file name are looked for from the beginning of a word only: once per word, however long it is.
+_AS_IT_IS = re.compile(r"(?<!\S)\S*https?://\S+|`[^`]*`|[@#]\S+|(?<!\S)\S+\.\w{2,5}\b")
 
 
 def language(text: str) -> str:

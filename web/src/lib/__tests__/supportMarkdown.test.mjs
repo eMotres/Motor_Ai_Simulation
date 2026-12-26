@@ -87,6 +87,18 @@ t('a markdown link to an unsafe target is shown as text, never as a link', () =>
   assert.deepEqual(links.map((n) => n.href), ['https://example.com/x', 'mailto:vadim@motresres.com', 'https://example.com/y']);
 });
 
+t('where a link goes stands beside a text that does not say it', () => {
+  const places = (src) => M.parseMarkdown(src)[0].c.filter((n) => n.t === 'link').map((n) => M.linkPlace(n.href, M.inlineText(n.c)));
+  assert.deepEqual(places('see https://example.com/x and mail to a@example.com'), ['', '']);
+  assert.deepEqual(places('[example.com](https://www.example.com/a) [https://example.com/a](https://example.com/b?c=1) [a@example.com](mailto:a@example.com)'), ['', '', '']);
+  assert.deepEqual(places('[the drawing](https://example.com/d?x=1)'), ['example.com']);
+  assert.deepEqual(places('[https://example.com/a](https://example.org/a)'), ['example.org']);
+  assert.deepEqual(places('[example.com](https://example.com@example.org/) [example.com](https://example.com.example.org/) [example.com](https://example.com:8443/)'),
+    ['example.org', 'example.com.example.org', 'example.com:8443']);
+  assert.deepEqual(places('[example.com.example.org](https://example.com/)'), ['example.com']);
+  assert.deepEqual(places('[write to us](mailto:a@example.com) [b@example.com](mailto:a@example.com)'), ['a@example.com', 'a@example.com']);
+});
+
 t('every link in any output passes safeHref (a fuzz of hostile strings)', () => {
   const pieces = ['[a](', 'javascript:', 'https://x.io', ')', '](', '<a href="', '">', '**', '*', '`', '\n', ' ', 'mailto:a@b.co', 'onerror=', '<img>'];
   let seed = 7;

@@ -281,10 +281,26 @@ def _columns() -> dict[str, dict]:
     return {p["id"]: p for p in _field(POINTS)["items"]["properties"] if not p.get("ui_hidden")}
 
 
+#: the beginning of one value of a point: "speed="
+_VALUE_OF = re.compile(r"(?<![A-Za-z_])([A-Za-z_]+) ?=")
+
+
+def _pairs(said: str) -> list[tuple[str, str]]:
+    """``"torque=1,5 N·m, speed=300"`` -> ``[("torque", "1,5 N·m"), ("speed", "300")]``.  A value ends at the comma in front of the next one; what has no
+    such end is not taken.  Cut at the marks, not searched for: the time grows with the length of the text and no faster."""
+    said = " ".join(said.split())
+    marks, out = list(_VALUE_OF.finditer(said)), []
+    for m, after in zip(marks, [*marks[1:], None]):
+        value = said[m.end():after.start() if after else len(said)].strip()
+        if "=" not in value and (after is None or value.endswith(",")):
+            out.append((m[1], value.removesuffix(",").strip()))
+    return out
+
+
 def _point_values(name: str, said: str) -> tuple[dict[str, Any], list[dict]]:
     given, left, columns = {}, [], _columns()
-    for m in re.finditer(r"([A-Za-z_]+)\s*=\s*([^=]*?)\s*(?=,\s*[A-Za-z_]+\s*=|,?\s*$)", said):
-        key, word = _POINT.get(m[1].lower().split("_")[0]), m[2].strip()
+    for called, word in _pairs(said):
+        key = _POINT.get(called.lower().split("_")[0])
         try:
             if key is None:
                 raise Left("spec_unknown")
@@ -293,7 +309,7 @@ def _point_values(name: str, said: str) -> tuple[dict[str, Any], list[dict]]:
             else:
                 given[key] = number(word, "W" if key == "power" else columns[key].get("unit") or "")
         except Left as exc:
-            left.append({"word": f"{name}: {m[1]} {word}"[:80], "reason": exc.reason})
+            left.append({"word": f"{name}: {called} {word}"[:80], "reason": exc.reason})
     return given, left
 
 

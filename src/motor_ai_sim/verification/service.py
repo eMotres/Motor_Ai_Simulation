@@ -248,12 +248,36 @@ def _transition(case_id: str, decision: ENG.Decision, trigger: str, notify: bool
     return case
 
 
+#: A case whose checks run now -> the run that follows it (None: nothing new has come meanwhile).
+_following: dict[str, Optional[dict]] = {}
+_following_lock = threading.Lock()
+
+
 def schedule_checks(case_id: str, *, trigger: str = "system", actor: str = "system", notify: bool = True) -> None:
+    """Run the checks of a case in the background.  What comes while they run is looked at by ONE more run after them."""
     if not BACKGROUND:
         run_checks(case_id, trigger=trigger, actor=actor, notify=notify)
         return
-    threading.Thread(target=run_checks, kwargs=dict(case_id=case_id, trigger=trigger, actor=actor, notify=notify), daemon=True,
-                     name="verification-" + case_id).start()
+    run = dict(case_id=case_id, trigger=trigger, actor=actor, notify=notify)
+    with _following_lock:
+        if case_id in _following:
+            _following[case_id] = run
+            return
+        _following[case_id] = None
+    threading.Thread(target=_run_in_turn, args=(run,), daemon=True, name="verification-" + case_id).start()
+
+
+def _run_in_turn(run: Optional[dict]) -> None:
+    case_id = run["case_id"]
+    while run is not None:
+        try:
+            run_checks(**run)
+        except Exception:                                            # noqa: BLE001 - the case keeps its status; the next run may work
+            log.exception("verification: run of %s ended early", case_id)
+        with _following_lock:
+            run = _following.pop(case_id, None)
+            if run is not None:
+                _following[case_id] = None
 
 
 # -- opening a case ----------------------------------------------------------------------------------------------------

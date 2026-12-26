@@ -122,3 +122,47 @@ def test_from_scope_joins_repeated_headers():
     scope = {"client": (WEB, 1), "headers": [
         (b"x-forwarded-for", b"9.9.9.9"), (b"x-forwarded-for", REAL.encode())]}
     assert C.from_scope(scope) == REAL
+
+
+# -- what a per-address limit counts --------------------------------------------------------------------------------------------------
+
+V6 = ["2001:db8:a:b::%x" % i for i in range(1, 60)]          # one connection: a whole /64
+
+
+def test_the_limits_of_the_sign_in_count_one_connection_as_one_address():
+    from motor_ai_sim import auth_email as E
+    lim = E.Limiter(5, 60.0, 60.0)
+    for ip in V6[:5]:
+        assert not lim.blocked(ip)
+        lim.hit(ip)
+    assert lim.blocked(V6[5]) and not lim.blocked("2001:db8:a:c::1") and not lim.blocked("203.0.113.7")
+    for account in ("a@example.com", "b@example.com", "203.0.113.7 cid"):       # not an address: counted as it is
+        lim.hit(account)
+        assert not lim.blocked(account)
+
+
+def test_the_visitors_of_the_help_chat_and_of_the_public_pages():
+    from motor_ai_sim.routes import public_motors as PMR
+    from motor_ai_sim.routes import support as S
+    S.reset_limits(), PMR._hits.clear()
+    try:
+        answered = [ip for ip in V6 if S._charge_anonymous(ip) is None]
+        assert len(answered) == S._cap("burst") < len(V6)
+        for ip in V6:
+            PMR._charge(ip)
+        assert len(PMR._hits) == 1
+    finally:
+        S.reset_limits(), PMR._hits.clear()
+
+
+def test_the_counters_of_the_agent_door_forget_an_earlier_day(monkeypatch):
+    from motor_ai_sim import agent_keys as K
+    monkeypatch.setattr(K, "_MAX_COUNTED", 10)
+    K._minute.clear(), K._day.clear()
+    t0 = 1_800_000_000.0
+    for i in range(11):
+        assert K.take_quota("anon:%d" % i, t0)[0]
+    assert len(K._day) == 11
+    assert K.take_quota("anon:next", t0 + 2 * 86400)[0]
+    assert set(K._day) == {"anon:next"} and set(K._minute) == {"anon:next"}
+    K._minute.clear(), K._day.clear()

@@ -11,6 +11,7 @@ from fastapi.concurrency import run_in_threadpool
 from motor_ai_sim.development import access, assistant_projects as AP
 from motor_ai_sim.production import assistant_orders as AO, order as O, order_routes as OR
 from motor_ai_sim.production.confirm_routes import _not_agent
+from motor_ai_sim.waiting import in_waiting_thread
 
 router = APIRouter(tags=["development-assistant"])        # included by routes.router (prefix /api/projects)
 
@@ -22,7 +23,7 @@ async def prepare(request: Request, project_id: str):
     body = await request.json()
     if not isinstance(body, dict):
         raise HTTPException(status_code=422, detail="JSON object body required")
-    return {"operation": await run_in_threadpool(AO.answer, request, None, body.get("name"), body.get("input"), str(body.get("sid") or ""), {"project_id": project_id})}
+    return {"operation": await in_waiting_thread(AO.answer, request, None, body.get("name"), body.get("input"), str(body.get("sid") or ""), {"project_id": project_id})}
 
 
 @router.post("/{project_id}/assistant/cards/{card_id}/confirm")

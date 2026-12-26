@@ -308,6 +308,8 @@ def spec_form(lang: Any = "en") -> dict:
 
 _NUMBER = re.compile(r"\s*([-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?)\s*(.*?)\s*")
 _RANGE = re.compile(r"\s*([-+]?\d+(?:\.\d+)?)\s*(?:-|–|\.\.|to)\s*([-+]?\d+(?:\.\d+)?)\s*(.*?)\s*")
+#: a number or a range with its unit; a longer text is neither
+MAX_NUMBER_TEXT = 200
 _UNIT_ALIASES = {
     "nm": {"nm", "n-m", "newtonmetre", "newtonmeter", "newtonmetres", "newtonmeters"},
     "rpm": {"rpm", "r/min", "1/min", "/min", "min-1", "min^-1"},
@@ -343,6 +345,9 @@ def _unit_ok(given: str, field_unit: str) -> bool:
 
 def _parse_number(text: str, spec: dict, path: str) -> Any:
     unit = str(spec.get("unit") or "")
+    text = " ".join(text.split())
+    if len(text) > MAX_NUMBER_TEXT:
+        raise OrderError(f"{path}: '{text[:80]}...' is not a number; send a bare number{' in ' + unit if unit else ''}")
     m = _NUMBER.fullmatch(text)
     if m and _unit_ok(m.group(2), unit):
         value = float(m.group(1))

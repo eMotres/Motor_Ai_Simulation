@@ -98,9 +98,12 @@ def test_the_pending_cap_refuses_a_new_request_and_keeps_the_pending_ones(client
     assert first.status_code == 302 and _authorize(client, cid, ip="198.51.100.2").status_code == 302
     before = dict(_store()["requests"])
     refused = _authorize(client, cid, ip="198.51.100.3")
-    assert refused.status_code == 302
-    assert refused.headers["location"].startswith(REDIRECT) and "error=temporarily_unavailable" in refused.headers["location"]
-    assert "state=xyz" in refused.headers["location"]
+    assert refused.status_code in (400, 503) and refused.json()["error"] == "temporarily_unavailable"
+    assert _store()["requests"] == before
+    monkeypatch.setattr(O, "approved_before", lambda c: c == cid)        # a program somebody has let in hears it at its own address
+    told = _authorize(client, cid, ip="198.51.100.3")
+    assert told.status_code == 302 and told.headers["location"].startswith(REDIRECT)
+    assert "error=temporarily_unavailable" in told.headers["location"] and "state=xyz" in told.headers["location"]
     assert _store()["requests"] == before
 
 
@@ -150,7 +153,8 @@ def test_the_per_address_limits_of_the_edge_are_on():
     """Proposed in #614, switched on by the owner on 2026-11-08: each sign-in address has its own rate, the answer is 429."""
     import re
     conf = (ROOT / "deploy" / "nginx.conf").read_text(encoding="utf-8")
-    zones = set(re.findall(r"limit_req_zone \$binary_remote_addr zone=(\w+):", conf))
+    zones = set(re.findall(r"limit_req_zone \$motres_counted_addr zone=(\w+):", conf))
+    assert "map $binary_remote_addr $motres_counted_addr {" in conf and "limit_req_zone $binary_remote_addr" not in conf
     used = {}
     for path, body in re.findall(r"\n    location ([^{\n]+)\{(.*?)\n    \}", conf, re.S):
         m = re.search(r"\n\s*limit_req zone=(\w+)", body)

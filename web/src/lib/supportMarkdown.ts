@@ -40,6 +40,18 @@ export function safeHref(raw: string): string | null {
   return null;
 }
 
+/** Where a link goes, when its own text does not begin with it: the host, or the address of a letter.  Shown beside the text. */
+export function linkPlace(href: string, text: string): string {
+  let place = '';
+  try {
+    const u = new URL(href);
+    place = u.protocol === 'mailto:' ? decodeURIComponent(u.pathname) : u.host;
+  } catch { return href; }
+  const bare = (s: string) => s.trim().toLowerCase().replace(/^(?:https?:\/\/|mailto:)/, '').replace(/^www\./, '');
+  const said = bare(text), goes = bare(place);
+  return said === goes || (said.startsWith(goes) && /^[/?#]/.test(said.slice(goes.length))) ? '' : place;
+}
+
 const MAX_DEPTH = 4;
 // order matters: the earliest match in the text wins; at one position the first alternative wins
 const INLINE_RE = new RegExp([

@@ -8,6 +8,7 @@ from fastapi.concurrency import run_in_threadpool
 
 from motor_ai_sim.production import access, invoice, invoice_assist, models, store
 from motor_ai_sim.production import routes as R
+from motor_ai_sim.waiting import in_waiting_thread
 
 router = APIRouter(prefix="/api/production", tags=["production"])
 
@@ -46,7 +47,7 @@ async def read_invoice(request: Request, die: str, config: str, doc_id: str):
         raise HTTPException(status_code=404, detail="Invoice document not found")
     list_name = R._list_name(request)
     try:
-        record = await run_in_threadpool(invoice.create_proposal, die, config, doc, R._email(user), list_name,
+        record = await in_waiting_thread(invoice.create_proposal, die, config, doc, R._email(user), list_name,
                                          R._bom_file(list_name), R._list_order_qty(production, list_name))
     except invoice.InvoiceError as exc:
         raise HTTPException(status_code=_STATUS.get(exc.code, 422), detail={"code": exc.code, "message": str(exc)})
@@ -99,7 +100,7 @@ async def assist_invoice(request: Request, die: str, config: str, doc_id: str):
         raise HTTPException(status_code=404, detail="Invoice document not found")
     list_name = R._list_name(request)
     try:
-        rep = await run_in_threadpool(invoice_assist.run, die, config, doc, R._email(user), list_name, R._bom_file(list_name),
+        rep = await in_waiting_thread(invoice_assist.run, die, config, doc, R._email(user), list_name, R._bom_file(list_name),
                                       R._list_order_qty(production, list_name))
     except invoice.InvoiceError as exc:
         raise HTTPException(status_code=_STATUS.get(exc.code, 422), detail={"code": exc.code, "message": str(exc)})

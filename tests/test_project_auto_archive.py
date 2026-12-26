@@ -502,6 +502,18 @@ def test_an_old_report_of_the_chat_holds_it(env, pages, files):
     assert run(env, 40) == []
 
 
+def test_a_room_the_chat_no_longer_reports_is_gone(env, pages):
+    """One old row beside fresh ones holds nothing, whatever its last message was; when all rows are old, the chat is silent: all stay."""
+    for pid in ("p1", "quiet", "used"):
+        project(env, pid)
+    project(env, "files", chat_linked=True)
+    env.day(35)
+    report(pages, {"projects": {"p1": iso(env.now), "files": iso(env.now), "quiet": None, "used": iso(env.now)}})
+    assert run(env, 39) == []                                  # 4 days of silence about everything
+    report(pages, {"projects": {"quiet": None, "used": iso(env.now)}})
+    assert sorted(run(env)) == ["p1", "quiet"]
+
+
 def test_without_a_report_only_open_files_hold_it(env):
     project(env, chat_linked=True)
     project(env, "plain")

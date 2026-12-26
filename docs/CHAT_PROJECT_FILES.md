@@ -66,8 +66,9 @@ When the last message was written in the room of a project: `{"n": "<random>", "
 for a room without a message, 200 projects at most, signed over the body like every call. Answer `{"ok": true}`. Send it once a day for
 every project that has a room, to the EU server (the other one answers 503 `unavailable`). "Files in the chat" does not matter for this
 call. Only these times are kept; an unknown id is dropped, and when nothing of a report could be kept the server log says so. A project
-with a message in the last 30 days is not archived, nor is one whose last report is older than 3 days, nor one with "Files in the chat"
-on that was never reported.
+with a message in the last 30 days is not archived. When the newest report of all is older than 3 days, the chat is silent and every
+reported project stays. A project missing for 3 days from reports that still come has no room any more: like a project that was never
+reported, it stays only with "Files in the chat" on.
 
 ## Refusals
 

@@ -279,14 +279,21 @@ def _message(look: Look, project: Dict[str, Any]) -> bool:
 
 
 def _chat_room(look: Look, project: Dict[str, Any]) -> bool:
-    """A message in its room in the last ``DAYS``, as the chat reported it; an old report counts as yes.  A project the chat never reported
-    has no room, unless its files are open in the chat (``chat_linked``)."""
-    row = look.doc["chat"].get(project["id"])
+    """A message in its room in the last ``DAYS``, as the chat reported it.  While the chat is silent about ALL projects, the old reports
+    count as yes; an old report beside fresh ones is a room that is gone.  A project without a room is held only when its files are open
+    in the chat (``chat_linked``)."""
+    def fresh(row: Any) -> bool:
+        at = parse_time(row.get("at")) if isinstance(row, dict) else None
+        return at is not None and look.now - at <= CHAT_REPORT_HOLDS
+
+    rows = look.doc["chat"]
+    row = rows.get(project["id"])
+    if row is not None and not fresh(row):
+        if not any(fresh(r) for r in rows.values()):
+            return True
+        row = None
     if row is None:
         return project.get("chat_linked") is True
-    at = parse_time(row.get("at")) if isinstance(row, dict) else None
-    if at is None or look.now - at > CHAT_REPORT_HOLDS:
-        return True
     message = parse_time(row.get("message"))
     return message is not None and look.now - message < timedelta(days=DAYS)
 

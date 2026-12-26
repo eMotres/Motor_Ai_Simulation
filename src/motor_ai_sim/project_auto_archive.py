@@ -113,8 +113,8 @@ def is_customer(email: str) -> bool:
 
 
 def customer_owners(project: Dict[str, Any]) -> List[str]:
-    return [e for e in dict.fromkeys(str(m.get("email") or "").strip().lower() for m in project.get("members") or []
-                                     if isinstance(m, dict) and m.get("role") == "owner") if e and is_customer(e)]
+    from motor_ai_sim.development import members
+    return [e for e in dict.fromkeys(members.address(m) for m in members.own(project) if m.get("role") == "owner") if e and is_customer(e)]
 
 
 # ── a visit ──────────────────────────────────────────────────────────────────
@@ -210,7 +210,7 @@ def _jsonl(project_id: str, name: str) -> List[Dict[str, Any]]:
 
 def _from_customer(project: Dict[str, Any], email: Any) -> bool:
     from motor_ai_sim.development import access
-    return access.membership(str(email or ""), project) is not None and is_customer(str(email or ""))
+    return access.takes_part(str(email or ""), project) and is_customer(str(email or ""))
 
 
 def _answer_after(project: Dict[str, Any], rows: List[Dict[str, Any]], at: datetime) -> bool:

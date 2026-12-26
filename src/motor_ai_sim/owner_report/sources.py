@@ -224,10 +224,10 @@ def new_users(start: float, end: float) -> list:
             country = str(rec.get("country") or app.get("country") or "").upper()
         projects = []
         try:
-            from motor_ai_sim.development import store as PS
+            from motor_ai_sim.development import members as PM, store as PS
             for pid in PS.membership_projects(email):
                 proj = PS.get_project(pid) or {}
-                role = next((m.get("role") for m in proj.get("members") or [] if _who(m.get("email")) == email), "")
+                role = (PM.entry(proj, email) or {}).get("role")
                 projects.append(f"{proj.get('title') or pid} ({role or 'member'})")
         except Exception:                                    # noqa: BLE001
             pass

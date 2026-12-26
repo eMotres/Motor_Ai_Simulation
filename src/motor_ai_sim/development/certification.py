@@ -119,7 +119,7 @@ def may_edit(user: dict, project: dict) -> bool:
         return False
     if str(user.get("role") or "").lower() == "admin":
         return True
-    return access.membership(_email(user), project) in ("owner", "engineer", "customer")
+    return access.takes_part(_email(user), project)
 
 
 def _context(request: Request, project_id: str, *, edit: bool = False) -> tuple[dict, dict]:

@@ -10,6 +10,7 @@ import math
 
 import numpy as np
 import pytest
+import scipy.sparse as sp
 
 from motor_ai_sim.simulation.static3d import coil_source as cs
 from motor_ai_sim.simulation.static3d import filaments as fil
@@ -87,9 +88,9 @@ def test_both_ways_to_assemble_agree_and_the_coarse_operator_is_the_projected_on
     assert np.abs(s.reduce(s.load(F, np.arange(s.n_slab), tri)) - A @ x).max() < 1e-12 * np.abs(A @ x).max()
 
 
-def test_a_wrong_guess_of_the_largest_eigenvalue_is_put_right(box):
-    """Iron that is soft along one direction, another one in every prism: what saturation makes of it.  A guess that is too low is noticed, and the solve goes on
-    with the proved bound."""
+def test_the_cycle_of_the_solver_step_by_step(box):
+    """Iron that is soft along one direction, another one in every prism: what saturation makes of it.  The cycle against the same steps written out with full
+    matrices; it is symmetric and positive, and a solve with it ends at the right place."""
     s, rng = box, np.random.default_rng(2)
     a = rng.uniform(0.0, math.pi, (s.n_slab, s.T))
     e = np.stack([np.cos(a), np.sin(a), 0.0 * a])
@@ -100,15 +101,35 @@ def test_a_wrong_guess_of_the_largest_eigenvalue_is_put_right(box):
         s.add_blocks(data, k, tri, G, np.broadcast_to(D[:, :, None, None], (3, 3, 3, 6, s.T)))
     A = s.fine.matrix(data[0])
     M = Multilevel(s)
-    M.update(A, data, tangent=True)
-    top = M._lanczos(rng.standard_normal(s.n), 40)
-    assert 2.0 < top < 6.0 < 7.0 / 6.0 * M.lmax
+    M.update(A, data)
+    full, one = A.toarray(), np.eye(s.n)
+    lines, wrong = M.lines, one.copy()                                                        # what a cycle makes of an error
+    assert np.array_equal(np.sort(lines.order), np.arange(s.n)) and np.array_equal(lines.order[lines.back], np.arange(s.n))
+
+    def solve_lines(k, e):
+        """The lines of colour ``k`` solved: no two of them see each other."""
+        out, own = e.copy(), lines.order[lines.span[k]]
+        node = own % s.n2
+        assert np.all(full[np.ix_(own, own)][node[:, None] != node] == 0.0)
+        out[own] -= np.linalg.solve(full[np.ix_(own, own)], full[own] @ e)
+        return out
+    for k in range(lines.colours):
+        wrong = solve_lines(k, wrong)
+    P, L = sp.kron(sp.identity(s.fine.nl), s.in_plane()).toarray(), sp.kron(s.along(), sp.identity(s.n1)).toarray()
+    rest = P.T @ full @ wrong
+    planes, linear = s.coarse.planes(data[2]).toarray(), s.coarse.matrix(data[1]).toarray()
+    wrong = wrong - P @ (np.linalg.solve(planes, rest) / M.PLANES + L @ np.linalg.solve(linear, L.T @ rest))
+    for k in reversed(range(lines.colours)):
+        wrong = solve_lines(k, wrong)
+    want = np.linalg.solve(full, (one - wrong).T).T                                           # M = (1 - error matrix) A^-1
+    got = np.stack([M(e) for e in one], 1)
+    assert np.abs(got - want).max() < 2e-5 * np.abs(want).max()
+    assert np.abs(want - want.T).max() < 1e-10 * np.abs(want).max() and np.linalg.eigvalsh(0.5 * (want + want.T)).min() > 0.0
     x = rng.standard_normal(s.n)
-    M._range(0.5 * top)
+    y, info = pcg(A, A @ x, M, tol=1e-9)
+    assert (y - x) @ (A @ (y - x)) < 1e-12 * (x @ (A @ x)) and info["iterations"] < 60
     with pytest.raises(NotPositive):
-        pcg(A, A @ x, M)
-    y, _ = OmegaModel._cg(A, A @ x, M, tol=1e-9)
-    assert M.lmax == M.SAFE and (y - x) @ (A @ (y - x)) < 1e-12 * (x @ (A @ x))
+        pcg(A, A @ x, lambda r: -M(r))
     M.release()
 
 
@@ -488,6 +509,23 @@ def card():
     set_request_materials({"assignment": {"stator_core": "B15AHV950M", "rotor_core": "B15AHV950M", "magnet": "F52SH_120C", "shaft": "Aluminium_6061"}, "materials": {}})
     yield resolve_geometry(die, cfg)
     set_request_materials(None)
+
+
+def test_a_typed_winding_is_the_one_that_is_wound(card, monkeypatch):
+    """The text in the winding block of the configuration wins over the automatic layout, as in the 2-D solver; a text for another number of slots does not."""
+    from motor_ai_sim import config
+    from motor_ai_sim.simulation.static3d.motor_geometry import load_motor_section
+    from motor_ai_sim.simulation.static3d.strip_coil import strip_coil_from_geo
+    from motor_ai_sim.simulation.static3d.winding3d import winding_layout
+    sec, now = load_motor_section(card), config.get_config()
+    coil, lay = strip_coil_from_geo(sec.geo, None, stack_mm=sec.stack_mm), winding_layout(sec)
+    auto, other = cs.strip_currents(sec, coil)[0], {"A": "A", "B": "C", "C": "B"}
+    text = "|".join(other[p] if d > 0 else other[p].lower() for p, d in lay)
+    for typed, swapped in ((text, True), (text + "|A|a", False)):
+        monkeypatch.setattr(config, "get_config", lambda *_a, _t=typed, **_k: {**now, "winding": {**(now.get("winding") or {}), "layers": 1, "layout": _t}})
+        got = cs.strip_currents(sec, coil)[0]
+        assert all(np.array_equal(got[p], auto[other[p] if swapped else p]) for p in "ABC")
+    assert not np.array_equal(auto["B"], auto["C"])
 
 
 @pytest.fixture(scope="module")

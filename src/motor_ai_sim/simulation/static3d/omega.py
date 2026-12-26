@@ -28,7 +28,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
-from .prism import GW, GZ, PHI, TRI_L, TRI_W, Direct, Multilevel, NotPositive, PrismSpace, _line_p2, _tri_p2, pcg
+from .prism import GW, GZ, PHI, TRI_L, TRI_W, Direct, Multilevel, PrismSpace, _line_p2, _tri_p2, pcg
 
 MU0 = 4e-7 * math.pi
 
@@ -594,7 +594,7 @@ class OmegaModel:
             prec.update(A, data)
             clock["factorise"] += time.perf_counter() - t
             t = time.perf_counter()
-            x, inf = self._cg(A, rhs, prec, tol=min(tol * 1e-3, 1e-6), x0=None if start is None else start.x)
+            x, inf = pcg(A, rhs, prec, tol=min(tol * 1e-3, 1e-6), x0=None if start is None else start.x)
             clock["linear"] += time.perf_counter() - t
             history.append({"cg": inf["iterations"]})
             state, flux, xb = None, None, x
@@ -605,16 +605,6 @@ class OmegaModel:
         sol.info = {"seconds": time.perf_counter() - t_all, "clock": clock, "newton": sum("error" in h for h in history), "cg": sum(h["cg"] for h in history),
                     "history": history, "unknowns": s.n, "coarse_unknowns": s.coarse.n, "nonzeros": s.fine.nnz, "factorisation": prec.name}
         return sol
-
-    @staticmethod
-    def _cg(A, b, prec, *, tol, floor=0.0, x0=None):
-        """Conjugate gradients, once more with a safer preconditioner when the first one was not positive."""
-        try:
-            return pcg(A, b, prec, tol=tol, floor=floor, x0=x0)
-        except NotPositive:
-            if not prec.renew():
-                raise
-            return pcg(A, b, prec, tol=tol, floor=floor, x0=x0)
 
     def _section(self) -> "OmegaModel":
         """The machine without ends: one slab of the plane that holds the most iron, the field may not leave it along the shaft.  A 2-D problem."""
@@ -704,10 +694,10 @@ class OmegaModel:
             K = s.fine.matrix(dK[0])
             clock["assemble"] += time.perf_counter() - t
             t = time.perf_counter()
-            prec.update(K, dK, tangent=not (first or secant))
+            prec.update(K, dK)
             clock["factorise"] += time.perf_counter() - t
             t = time.perf_counter()
-            d, inf = self._cg(K, res, prec, tol=self.forcing, floor=0.0 if err is None else prec.quality * max(self.inner * err, 0.3 * tol) * size)
+            d, inf = pcg(K, res, prec, tol=self.forcing, floor=0.0 if err is None else prec.quality * max(self.inner * err, 0.3 * tol) * size)
             clock["linear"] += time.perf_counter() - t
             t = time.perf_counter()
             Ad, du, rest = Alin @ d, s.full(d), (inf["residual"] / prec.quality) ** 2
@@ -864,7 +854,7 @@ class OmegaModel:
         """``d linkage_i / d current_j`` [H] of the whole machine around a solved state: every iron point follows the slope of its curve.  One linear solve
         per coil group.  The entries are the mutual energies of the three fields, so the matrix is symmetric and its error is the square of ``tol``."""
         K, F, out, _D = self.tangent(sol)
-        x = np.array([self._cg(K, b, self._prec, tol=tol)[0] for b in F]).reshape(F.shape)
+        x = np.array([pcg(K, b, self._prec, tol=tol)[0] for b in F]).reshape(F.shape)
         half = x @ F.T
         return (out - half - half.T + x @ (K @ x.T)) * self.copies
 
@@ -889,7 +879,7 @@ class OmegaModel:
                     out += np.einsum("Idkgqt,Jdkgqt,kgqt->IJ", g["T0"], q, g["weights"], optimize=True)
         self._prec = self._prec or (Direct if s.n_slab == 1 else Multilevel)(s)
         K = s.fine.matrix(dK[0])
-        self._prec.update(K, dK, tangent=bool(tens))
+        self._prec.update(K, dK)
         return K, F, out, tens
 
     # ── results ──

@@ -20,6 +20,11 @@ ARG VITE_GOOGLE_CLIENT_ID=""
 ENV VITE_API_URL=$VITE_API_URL \
     VITE_GOOGLE_CLIENT_ID=$VITE_GOOGLE_CLIENT_ID
 RUN npm run build && node scripts/module-fingerprints.mjs > /app/dist/.modules.json
+# The build id (after the build, so a new id alone does not repeat it), in /build.json and in the page itself
+# (components/common/UpdateBanner.tsx compares the two): a new id = "new version, reload".
+# + the module fingerprints: a production-only deploy asks only the Production tab to reload
+ARG BUILD_ID=dev
+RUN node scripts/stamp-build.mjs dist "${BUILD_ID}"
 
 FROM nginx:1.30-alpine
 COPY deploy/nginx.conf /etc/nginx/conf.d/default.conf
@@ -37,8 +42,4 @@ RUN chmod 0755 /docker-entrypoint.d/15-realip-gateway.sh /docker-entrypoint.d/16
  && mkdir -p /etc/nginx/realip \
  && echo 'set_real_ip_from 127.0.0.1;' > /etc/nginx/realip/trusted.conf
 COPY --from=build /app/dist /usr/share/nginx/html
-# The build id the running pages compare against (components/common/UpdateBanner.tsx): a new id = "new version, reload".
-ARG BUILD_ID=dev
-# + the module fingerprints: a production-only deploy asks only the Production tab to reload
-RUN echo "{\"build\": \"${BUILD_ID}\", \"modules\": $(cat /usr/share/nginx/html/.modules.json)}" > /usr/share/nginx/html/build.json  && rm -f /usr/share/nginx/html/.modules.json
 EXPOSE 80

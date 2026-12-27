@@ -208,6 +208,7 @@ def test_what_speaks_against_a_period():
     assert real._doubts({**good, "torque": 0.01, "torque_from_linkages": -0.01}, 11.0) == ([], {"torque_from_linkages_Nm": -0.01, "work_apart_pct": pytest.approx(100.0 * 0.02 / 2.2)})
     assert real._doubts({**good, "torque_from_linkages": math.nan, "lost": {"settled": False}}, 11.0)[0] == ["work_apart", "magnets_still_losing"]
     assert real._doubts({"torque": 0.0, "torque_from_linkages": 0.0}, 0.0) == ([], {})                                             # no current: nothing to check
+    assert real._doubts({"torque": -10.0, "torque_from_linkages": -10.05}, 11.0, -1.0) == ([], {"torque_from_linkages_Nm": 10.05, "work_apart_pct": pytest.approx(0.5)})      # a generator: quoted positive
 
 
 @pytest.mark.parametrize("n, want", [(1, [0]), (3, [0, 1, 2]), (4, [0, 1, 2, 3]), (6, [0, 1, 2, 3, 4, 5]), (8, [0, 2, 4, 6]), (16, [0, 4, 8, 12]), (32, [0, 8, 16, 24])])

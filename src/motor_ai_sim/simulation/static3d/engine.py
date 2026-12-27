@@ -268,14 +268,14 @@ def _repeats(w: Any, amplitude: float, gamma: float) -> List[float]:
     return apart
 
 
-def _doubts(r: Mapping[str, Any], apparent: float) -> Tuple[List[str], Dict[str, float]]:
+def _doubts(r: Mapping[str, Any], apparent: float, sign: float = 1.0) -> Tuple[List[str], Dict[str, float]]:
     """What speaks against the numbers of a period, as warnings of the page, and the check of its torque: the mean from the co-energy of the positions against
     the work of the currents between them, per cent of the torque, or of a fifth of the ``apparent`` one (flux linkage times current) where the current hardly
-    makes any."""
+    makes any.  ``sign``: with which the torque is quoted."""
     bad: List[str] = []
     more: Dict[str, float] = {}
     if apparent > 0.0:
-        more = {"torque_from_linkages_Nm": r["torque_from_linkages"],
+        more = {"torque_from_linkages_Nm": sign * r["torque_from_linkages"],
                 "work_apart_pct": 100.0 * abs(r["torque"] - r["torque_from_linkages"]) / max(abs(r["torque"]), 0.2 * apparent)}
         if not more["work_apart_pct"] <= WORK_APART:
             bad.append("work_apart")
@@ -371,7 +371,7 @@ def _turning(spec: Mapping[str, Any], out: Any, go_on: Callable[..., None], hold
     out.number("inductance_q_H", np.mean([v[1] for v in L]))
     out.number("inductance_end_H", np.mean(ends))
     more: Dict[str, Any] = {"inductance_positions": len(L), "sixth_apart_pct": apart}
-    bad, check = _doubts(r, 1.5 * section.pole_pairs * float(np.mean(r["linkage_first"])) * paths * math.sqrt(2.0) * coil_rms)
+    bad, check = _doubts(r, 1.5 * section.pole_pairs * float(np.mean(r["linkage_first"])) * paths * math.sqrt(2.0) * coil_rms, sign)
     more.update(check)
     for q in bad:
         out.warning(q)

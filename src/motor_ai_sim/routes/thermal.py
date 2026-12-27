@@ -5545,7 +5545,8 @@ def solve_thermal_field(
                 "the bearings are SOLVED nodes: shaft stub → inner ring → balls "
                 "→ outer ring → holder → %s, holder → %s; friction injected at "
                 "the bearing (Hoffmann et al. 2020)" % (
-                    ("the wash at %.1f m/s" % _bn_air_v) if _bn_air_mode == "wash"
+                    ("the wash at %.1f m/s with natural convection and "
+                     "radiation" % _bn_air_v) if _bn_air_mode == "wash"
                     else "still air + radiation",
                     "the stator core" if _bn_holder_to == "stator"
                     else "the housing body"))
@@ -6083,10 +6084,10 @@ def solve_thermal_field(
     # film is gone (the housing covers it) and "outer" is a fixed contact.
     if _hp_body is not None:
         _wall_iterating = _wall_iterating + ["heat_path"]
-    # The bearing network's still-air holders and the rotor channels' wall
-    # (2026-10-19) iterate the same way; a network in the wash is linear and
-    # needs no extra pass of its own.
-    if _bn_on and _bn_air_mode == "still":
+    # The bearing network's holders and the rotor channels' wall (2026-10-19)
+    # iterate the same way, in still and in moving air: radiation and natural
+    # convection of the holder move with its wall.
+    if _bn_on:
         _wall_iterating = _wall_iterating + ["bearing_node"]
     if _rch_on:
         _wall_iterating = _wall_iterating + ["rotor_channels"]
@@ -6130,6 +6131,13 @@ def solve_thermal_field(
         _t_wall[_s["name"]] = _t_wall_seed
     if _hp_body is not None:
         _t_wall["heat_path"] = _t_wall_seed
+    if _bn_on:
+        # Without a seed the first pass had nothing to compare with, and a housed
+        # machine in air stopped there, its holder film still at the seed wall.
+        for _e in _bn_ends:
+            _t_wall["brg%s_holder" % _e["end"]] = _t_wall_seed
+    if _rch_on:
+        _t_wall["rotor_channels"] = _t_wall_seed
     _hp_film: Dict[str, Any] = {}
     # The two gap streams (2026-09-21) iterate on the AIR's own mean
     # temperature, not on a wall: that is the temperature their density and
@@ -6300,8 +6308,8 @@ def solve_thermal_field(
                         "t_sink_c": float(ambient_temp),
                         "symmetry_mult": sym})
         # THE BEARING NETWORK (2026-10-19), rebuilt every pass: the holder's
-        # still-air film moves with its wall, and the bearing's air properties
-        # with the bearing.  In the wash it is the same network every pass.
+        # film moves with its wall, and the bearing's air properties with the
+        # bearing.
         _bn_sinks: List[Dict[str, Any]] = []
         _bn_links: List[Dict[str, Any]] = []
         if _bn_on:
@@ -6571,8 +6579,7 @@ def solve_thermal_field(
                     for _suf in ("balls", "holder"):
                         _k = "brg%s_%s" % (_e["end"], _suf)
                         _mv = _wall_move(_k, (_nd_by.get(_k) or {}).get("t_c"))
-                        # only a still-air holder film moves with its wall
-                        if _suf == "holder" and _bn_air_mode == "still":
+                        if _suf == "holder":
                             _d = max(_d, _mv)
             if _rch_on:
                 _tr = [(_sk_by_name.get(_n) or {}).get("t_mean_c")

@@ -191,3 +191,23 @@ def test_a_joint_in_still_air_alone_settles_on_one_wall_temperature(em_run):
     f = _solve(cooling_mode="robotics", end_faces="none")
     assert 540.0 < f["components"]["stator"]["avg"] < 610.0
     assert f["components"]["winding"]["avg"] > f["components"]["stator"]["avg"]
+
+
+@pytest.mark.parametrize("speed", [0.0, 2.0])
+def test_the_bearing_holders_film_belongs_to_the_holders_own_temperature(em_run, monkeypatch, speed):
+    """Nothing else moves from pass to pass on a housed machine in air: the solve stopped after the first one, with the holder's film
+    still at the guessed wall (up to 200 K over the air)."""
+    from motor_ai_sim.routes import thermal as th
+    from motor_ai_sim.simulation import bearing_holder as bh
+
+    mech = th._resolve_mech_losses
+    monkeypatch.setattr(th, "_resolve_mech_losses", lambda *a, **k: {
+        **mech(*a, **k), "has_bearings": True, "assignment": {"A": {"card": "618/8-2Z"}, "B": {"card": "618/8-2Z"}}})
+    c = _solve(air_speed_mps=speed)["cooling"]
+    ends = c["bearing_node"]["ends"]
+    assert len(ends) == 2 and c["passes"] > 1
+    for e in ends:
+        f = e["film"]
+        own = bh.holder_film(mode="wash" if speed else "still", air_speed_mps=speed, t_wall_c=e["holder_c"], t_ambient_c=AMB,
+                             area_m2=f["area_m2"], char_len_m=f["char_len_m"])
+        assert f["h"] == pytest.approx(own["h"], rel=0.01)

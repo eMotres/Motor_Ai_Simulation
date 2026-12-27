@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Box, Button, Chip, CircularProgress, Tooltip, Typography } from '@mui/material';
 import BackToListButton from '../../../components/common/BackToListButton';
 import SubTabs from '../../../components/common/SubTabs';
+import { useNarrow } from '../../../components/common/useNarrow';
 import { HeaderTabs } from '../../../components/common/PanelHeader';
 import { useTranslation } from 'react-i18next';
 import HelpTip from '../../../components/common/HelpTip';
@@ -21,6 +22,8 @@ import ChecklistPanel from './ChecklistPanel';
 import SpecificationTab from './SpecificationTab';
 import { OurQuotesPanel, SupplierQuotes } from './QuotesPanel';
 import FactoryAckBanner from './FactoryAckBanner';
+import FactoryTabs, { PhoneBack } from './FactoryTabs';
+import FactoryDownloads from './FactoryDownloads';
 import { factoryAckRole } from '../factoryAck';
 import DocumentsPanel from './DocumentsPanel';
 import Model3DTab, { type Model3DSelection } from './Model3DTab';
@@ -245,6 +248,10 @@ const ProductionPage: React.FC<{ die: string; config: string; onBack?: () => voi
   // only the FACTORY has anything to acknowledge here (owner 2026-12-08): the owner, the engineers and the admins publish the revisions themselves
   const ackPending = prod && factoryAckRole(ctx.role) ? unackedRevisions(data.revisions, email) : [];
   const toAck = ackPending.length;
+  const narrow = useNarrow();
+  const factory = role === 'oem';                              // the factory's own layout of the head, the tabs and the parts
+  const discussionLabel = `${t('tabs.discussion')} (${[unreadDiscussion > 0 ? String(unreadDiscussion) : '', openRemarks > 0 ? t('discussion.openShort', { count: openRemarks }) : ''].filter(Boolean).join(' · ')})`;
+  const openTab = (v: TabId) => { if (v !== 'orders' && ordersDirty.current && !window.confirm(t('orders.unsavedLeave'))) return; if (v === 'orders') setOrderSel(null); setTab(v); };
 
   return (
     <Box>
@@ -256,12 +263,14 @@ const ProductionPage: React.FC<{ die: string; config: string; onBack?: () => voi
               <Chip size="small" color="info" variant="outlined" label={t('spec.chip', { spec: prod.spec_config })} sx={{ height: 18, fontSize: 10.5, fontWeight: 700 }} />
             </Tooltip>}
             <Chip size="small" label={t('parts.revision', { rev: prod.current_revision })} sx={{ height: 18, fontSize: 10.5, fontWeight: 700, bgcolor: 'var(--panel)', color: 'var(--text-2)' }} />
-            <Chip size="small" label={t(`status.${prod.status}`)} sx={{ height: 18, fontSize: 10.5, fontWeight: 700, bgcolor: 'var(--panel)', color: 'var(--text-2)' }} />
+            {factory && <Tooltip title={t('col.orderQty')}><Chip size="small" data-testid="order-qty-value" label={t('factory.motors', { count: prod.order_quantity })} sx={{ height: 18, fontSize: 10.5, fontWeight: 700, bgcolor: 'var(--panel)', color: 'var(--text-2)' }} /></Tooltip>}
+            {(!factory || prod.status !== 'active') && <Chip size="small" label={t(`status.${prod.status}`)} sx={{ height: 18, fontSize: 10.5, fontWeight: 700, bgcolor: 'var(--panel)', color: 'var(--text-2)' }} />}
             {displayStates && <DisplayStateMenu rec={displayStates.productions[productionStateKey(die, config)]}
               onChange={async (next, reason) => { try { await displayStateApi.set({ kind: 'production', die, config }, next, reason); } finally { reloadDisplayStates(); } }} />}
-            {role && <Chip size="small" label={t(`role.${role}`)} sx={{ height: 18, fontSize: 10.5, fontWeight: 700, bgcolor: 'var(--panel)', color: 'var(--text-3)' }} />}
+            {role && !factory && <Chip size="small" label={t(`role.${role}`)} sx={{ height: 18, fontSize: 10.5, fontWeight: 700, bgcolor: 'var(--panel)', color: 'var(--text-3)' }} />}
             <Box sx={{ minWidth: 0 }}><BilingualText value={prod.title} size={13} canConfirm={ctx.canEdit} die={die} config={config}
               tref={{ entity: 'production', entity_id: `${die}/${config}`, field: 'title' }} onChanged={ctx.reload} /></Box>
+            {factory && <FactoryDownloads ctx={ctx} />}
           </>
         )}
       </Box>
@@ -271,10 +280,13 @@ const ProductionPage: React.FC<{ die: string; config: string; onBack?: () => voi
         <HeaderTabs tab="production">
           {/* the way out stays in the fixed menu (owner 2026-11-06): on a phone the link above scrolls away with the page */}
           <Box sx={{ display: 'flex', alignItems: 'center', minWidth: 0 }}>
-            {onBack && <BackToListButton testId="production-back" label={backLabel ?? t('back')} onClick={onBack} />}
+            {onBack && (factory && narrow ? <PhoneBack label={backLabel ?? t('back')} onClick={onBack} /> : <BackToListButton testId="production-back" label={backLabel ?? t('back')} onClick={onBack} />)}
             <Box sx={{ minWidth: 0, flex: 1 }}>
-              <SubTabs value={tab} onChange={(v) => { if (v !== 'orders' && ordersDirty.current && !window.confirm(t('orders.unsavedLeave'))) return; if (v === 'orders') setOrderSel(null); setTab(v); }} onReselect={(v) => { if (v === 'orders') setOrderSel(null); }} ariaLabel={t('title')}
-                items={visibleTabs.map((id) => ({ id, label: id === 'changes' && toAck > 0 ? `${t('tabs.changes')} (${toAck})` : id === 'discussion' && (unreadDiscussion > 0 || openRemarks > 0) ? `${t('tabs.discussion')} (${[unreadDiscussion > 0 ? String(unreadDiscussion) : '', openRemarks > 0 ? t('discussion.openShort', { count: openRemarks }) : ''].filter(Boolean).join(' · ')})` : id === 'orders' && ordersOpen > 0 ? `${t('tabs.orders')} (${ordersOpen})` : t(`tabs.${id}`) }))} />
+              {factory ? <FactoryTabs value={tab} tabs={visibleTabs} onChange={(v) => openTab(v as TabId)} onReselect={(v) => { if (v === 'orders') setOrderSel(null); }}
+                counts={{ changes: toAck > 0 ? { n: toAck, urgent: true, tip: `${t('tabs.changes')} (${toAck})` } : undefined,
+                  discussion: unreadDiscussion > 0 || openRemarks > 0 ? { n: unreadDiscussion || openRemarks, urgent: unreadDiscussion > 0, tip: discussionLabel } : undefined }} />
+              : <SubTabs value={tab} onChange={openTab} onReselect={(v) => { if (v === 'orders') setOrderSel(null); }} ariaLabel={t('title')}
+                items={visibleTabs.map((id) => ({ id, label: id === 'changes' && toAck > 0 ? `${t('tabs.changes')} (${toAck})` : id === 'discussion' && (unreadDiscussion > 0 || openRemarks > 0) ? discussionLabel : id === 'orders' && ordersOpen > 0 ? `${t('tabs.orders')} (${ordersOpen})` : t(`tabs.${id}`) }))} />}
             </Box>
           </Box>
         </HeaderTabs>
@@ -296,10 +308,10 @@ const ProductionPage: React.FC<{ die: string; config: string; onBack?: () => voi
 
           {tab === 'bom' && (
             <>
-              <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, mb: 1 }}>
+              {!factory && <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, mb: 1 }}>
                 <OrderQuantityEdit die={die} config={config} value={prod.order_quantity} canEdit={ctx.canEdit} onSaved={reload} />
                 <HelpTip title={t('bom.tip')} />
-              </Box>
+              </Box>}
               <BomTable
                 rows={data.bom}
                 parts={data.parts}
@@ -309,7 +321,7 @@ const ProductionPage: React.FC<{ die: string; config: string; onBack?: () => voi
                 documents={data.documents}
                 threads={data.threads}
                 onPartChanged={reload}
-                onShowIn3D={showPartIn3D}
+                onShowIn3D={visibleTabs.includes('3d') ? showPartIn3D : undefined}
                 onOpenOrder={(id) => { setOrderSel(id); setTab('orders'); }}
               />
             </>

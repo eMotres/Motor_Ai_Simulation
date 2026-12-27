@@ -1781,5 +1781,23 @@
       "open": "检查",
       "waiting": "下单前需要检查：{names}"
     }
+  },
+  "factory": {
+    "motors": "{count} 台",
+    "pieces": "{count} 件",
+    "more": "更多",
+    "bom": "BOM（Excel）",
+    "allDrawings": "全部图纸",
+    "allDrawingsTip": "此生产项目的全部现行图纸、STEP 文件和其他文件，打包为一个 ZIP。",
+    "drawing": "图纸",
+    "total": "合计",
+    "all": "全部 {count}",
+    "search": "查找零件",
+    "nothing": "没有匹配的零件。",
+    "tickShown": "勾选当前显示的全部零件，用于订单",
+    "material": "材料",
+    "quantity": "数量",
+    "quantityOf": "{total}（每台 {each}）",
+    "ask": "提问"
   }
 }

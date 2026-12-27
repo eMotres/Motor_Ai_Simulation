@@ -43,6 +43,8 @@ import { CategoryBar, CoatingCell, categoryById, categoryOf, toggleCategory } fr
 import { useContentLang } from './BilingualText';
 import { ExtraDetailPanel, PartDetailPanel } from './PartCard';
 import { AssemblyGraph } from './AssemblyGraph';
+import FactoryParts from './FactoryParts';
+import FactoryCosts from './FactoryCosts';
 import { downloadBomXlsx, productionApi } from '../api';
 import { applyRescaled, withoutHeld } from '../costRescale';
 import OrderPriceLink from './OrderPriceLink';
@@ -184,6 +186,8 @@ const BomTable: React.FC<BomTableProps> = ({
 
   // the tooling / fixtures list (owner 2026-10-19): same table, quantities are totals, the price is per piece and the line costs price x quantity
   const tooling = ctx.list === 'tooling';
+  // the factory's own list (FactoryParts): files in the row, the open part beside it; every other reader keeps the table below
+  const factory = view === 'table' && ctx.role === 'oem';
   const hasCostAccess = (ctx.costView ? ctx.costView !== 'none' : canViewCosts(ctx.role, shareCostsWithOem, ctx.canOrder)) || rows.some((r) => r.unit_price !== undefined);   // the server's money view first: an engineer without the right still READS the purchase side
   const canEdit = ctx.canEdit && canEditCosts(ctx.role) && ctx.canOrder;          // costs, categories, ordering: the orders and prices right
   const canPrice = canEditPrices(ctx.role, ctx.canEdit, ctx.canOrder);   // the cost cells and their save: also the factory's named member with the orders and prices right (the server checks only that right)
@@ -273,6 +277,7 @@ const BomTable: React.FC<BomTableProps> = ({
   useEffect(() => {
     const was = shownCard.current;
     shownCard.current = cardPartId;
+    if (factory) return undefined;                                                          // the card stands beside the list: nothing to scroll to
     if (cardPartId && cardPartId !== was) {
       const id = window.requestAnimationFrame(() => scrollInto(cardRef.current, 56));         // after the card has mounted
       return () => window.cancelAnimationFrame(id);
@@ -296,7 +301,7 @@ const BomTable: React.FC<BomTableProps> = ({
       } else {
         url.searchParams.delete('part');
       }
-      window.history.replaceState({}, '', url.toString());
+      window.history.replaceState(window.history.state, '', url.toString());
     } catch {}
   };
 
@@ -307,7 +312,7 @@ const BomTable: React.FC<BomTableProps> = ({
     try {
       const url = new URL(window.location.href);
       url.searchParams.delete('part');
-      window.history.replaceState({}, '', url.toString());
+      window.history.replaceState(window.history.state, '', url.toString());
     } catch {}
   };
 
@@ -318,7 +323,7 @@ const BomTable: React.FC<BomTableProps> = ({
       try {
         const url = new URL(window.location.href);
         url.searchParams.delete('part');
-        window.history.replaceState({}, '', url.toString());
+        window.history.replaceState(window.history.state, '', url.toString());
       } catch {}
       return;
     }
@@ -332,7 +337,7 @@ const BomTable: React.FC<BomTableProps> = ({
       } else {
         url.searchParams.delete('part');
       }
-      window.history.replaceState({}, '', url.toString());
+      window.history.replaceState(window.history.state, '', url.toString());
     } catch {}
   };
 
@@ -621,6 +626,40 @@ const BomTable: React.FC<BomTableProps> = ({
   };
 
   const selectedPart = selectedPartId ? byId.get(selectedPartId) : null;
+  const partPanel = selectedPart ? (
+    <PartDetailPanel
+      key={factory ? selectedPart.id : undefined}
+      side={factory ? rowNumbers[draftRows.findIndex((r) => r.part_id === selectedPart.id)] ?? '' : undefined}
+      part={selectedPart}
+      ctx={ctx}
+      orderQuantity={orderQuantity}
+      allParts={parts}
+      costRow={costMap.get(selectedPart.id)}
+      onOpenOrder={onOpenOrder}
+      perOrder={serviceIds.has(selectedPart.id) || !!draftRows.find((r) => r.part_id === selectedPart.id)?.per_order}
+      procurementLine={procMap.get(selectedPart.id)}
+      categories={cats}
+      onCategoryChanged={loadCats}
+      documents={documents}
+      threads={threads}
+      onCostChange={(partId, price, cur, nt) => {
+        handleUnitPriceChange(partId, price !== null ? String(price) : '');
+        if (cur) handleCurrencyChange(partId, cur);
+        if (nt !== undefined) handleNoteChange(partId, nt || '');
+      }}
+      onProcurementSaved={() => {
+        loadProcurement();
+        ctx.reload();
+      }}
+      onChanged={() => {
+        onPartChanged?.();
+        loadProcurement();
+        ctx.reload();
+      }}
+      onClose={() => handleRowClick(selectedPart.id)}
+      onShowIn3D={tooling ? undefined : onShowIn3D}
+    />
+  ) : null;
   const selectedExtra = selectedExtraId ? extras.find((x) => x.id === selectedExtraId) : null;
 
   return (
@@ -655,7 +694,7 @@ const BomTable: React.FC<BomTableProps> = ({
       {view === 'table' && (
         <>
       {/* The factory's download: the rows it sees here, with the drawing and STEP file names, no prices (owner 2026-12-02) */}
-      {!ctx.canEdit && (
+      {!ctx.canEdit && (!factory || tooling) && (
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
           <Button size="small" data-testid="bom-download-factory" sx={{ textTransform: 'none' }}
             onClick={() => { void downloadBomXlsx(ctx.die, ctx.config, ctx.list).catch((e) => setMsg(e instanceof Error ? e.message : String(e))); }}>
@@ -684,7 +723,7 @@ const BomTable: React.FC<BomTableProps> = ({
 
       {canPick && cats && (
         <>
-          <CategoryBar ctx={ctx} data={cats} partIds={draftRows.map((r) => r.part_id)} picked={picked} onToggleCategory={(id) => update((o) => withPicked(o, toggleCategory(o.picked, cats, draftRows.map((r) => r.part_id), id)))} names={Object.fromEntries(parts.map((x) => [x.id, x.name[catLang] || x.name.en || x.name.zh || x.id]))} lang={catLang} onChanged={() => { loadCats(); onPartChanged?.(); }}/>
+          {!factory && <CategoryBar ctx={ctx} data={cats} partIds={draftRows.map((r) => r.part_id)} picked={picked} onToggleCategory={(id) => update((o) => withPicked(o, toggleCategory(o.picked, cats, draftRows.map((r) => r.part_id), id)))} names={Object.fromEntries(parts.map((x) => [x.id, x.name[catLang] || x.name.en || x.name.zh || x.id]))} lang={catLang} onChanged={() => { loadCats(); onPartChanged?.(); }}/>}
           <Dialog open={confirmClear !== null} onClose={() => setConfirmClear(null)} maxWidth="xs" data-testid="order-clear-confirm">
             <DialogTitle sx={{ fontSize: 15 }}>{t('order.clearConfirm', { count: confirmClear ?? 0 })}</DialogTitle>
             <DialogActions>
@@ -699,12 +738,33 @@ const BomTable: React.FC<BomTableProps> = ({
         </>
       )}
 
+      {factory && (
+        <FactoryParts ctx={ctx} groups={[...componentGroups, ...serviceGroups]} byId={byId} numbers={rowNumbers} documents={documents} lang={catLang} tooling={tooling} orderQuantity={orderQuantity}
+          money={hasCostAccess} canPrice={canPrice} costMap={costMap} procMap={procMap} onUnitPrice={handleUnitPriceChange} onOpenOrder={onOpenOrder}
+          cats={canPick ? cats : null} picked={picked} onPick={(ids, on) => setPicked((s0) => { const n = new Set(s0); for (const id of ids) if (on) n.add(id); else n.delete(id); return n; })}
+          selected={selectedPart ? selectedPart.id : null} onSelect={handleRowClick} panel={partPanel} />
+      )}
+      {factory && hasCostAccess && (
+        <FactoryCosts orderQuantity={orderQuantity} canPrice={canPrice} lang={catLang}
+          assembly={showAssembly ? { amount: asmAmount, currency: asmCurrency, note: asmNote, busy: asmBusy, canEdit: canAssembly, save: () => { if (asmDirty) void saveAssembly(); },
+            set: (v) => { if (v.amount !== undefined) setAsmAmount(v.amount); if (v.currency !== undefined) setAsmCurrency(v.currency); if (v.note !== undefined) setAsmNote(v.note); } } : null}
+          assemblySums={[totalsText((c) => c.assembly_subtotal ?? 0), totalsText((c) => c.order_assembly_total ?? 0)]}
+          extras={extras} onExtra={handleExtraFieldChange} onExtraName={handleExtraNameChange} onRemove={handleDeleteExtra} onAdd={() => setAddExtraOpen(true)}
+          presets={PRESET_EXTRAS.filter((p) => !extras.some((x) => x.name.en === p.en)).map((p) => ({ label: `${ui === 'zh' ? p.zh : p.en} (${formatMoney(p.defaultAmount, DEFAULT_CURRENCY)})`, add: () => handleAddPresetExtra(p) }))}
+          sums={[
+            { id: 'parts', label: `${t('costs.partsSubtotal')}${summary.missing_prices_count > 0 ? ` ${t('costs.incomplete')}` : ''}`, perMotor: withEur((c) => c.parts_subtotal), order: withEur((c) => c.order_parts_total) },
+            ...(serviceIds.size > 0 ? [{ id: 'tooling', testId: 'tooling-subtotal', label: t('costs.toolingSubtotal'), perMotor: withEur((c) => c.tooling_subtotal ?? 0), order: withEur((c) => c.order_tooling_total ?? 0) }] : []),
+            ...(extras.length > 0 || showAssembly ? [{ id: 'work', testId: 'work-subtotal', label: t('costs.extraSubtotal'), perMotor: withEur((c) => c.extra_subtotal + (c.assembly_subtotal ?? 0)), order: withEur((c) => c.order_extra_total + (c.order_assembly_total ?? 0)) }] : []),
+            { id: 'all', strong: true, label: t('costs.costPerMotor'), tip: eur ? rateText(eur) : undefined, perMotor: withEur((c) => c.cost_per_motor), order: withEur((c) => c.order_cost_total) },
+          ]} />
+      )}
+
       {/* Main BOM Table */}
       {/* overflow 'clip' (not 'hidden'): keeps the rounded corners without becoming a scroll box, so the header can stick */}
       {/* Phone: the table keeps readable columns and the Paper scrolls sideways (the sticky header gives way there). */}
       {/* Desktop (audit 2026-11): with prices shown the table is wider than a 1440 px screen, and 'clip' cut its last columns off;
           sideways it now overflows into the page's own scroller (the header still sticks), up and down it is still clipped */}
-      <Paper sx={{ bgcolor: 'var(--panel-2)', border: '1px solid var(--line-soft)', borderRadius: 1.5, overflowY: 'clip', overflowX: 'visible', [NARROW]: { overflowX: 'auto' } }}>
+      {!factory && <Paper sx={{ bgcolor: 'var(--panel-2)', border: '1px solid var(--line-soft)', borderRadius: 1.5, overflowY: 'clip', overflowX: 'visible', [NARROW]: { overflowX: 'auto' } }}>
         <Table size="small" sx={{ '& td, & th': { borderColor: 'var(--line-soft)', fontSize: 12.5, py: 0.6 },
           // the column header stays visible at the top while the page scrolls (owner 2026-10-17); the tab menu scrolls away
           '& thead th': { position: 'sticky', top: 0, zIndex: 15, bgcolor: 'var(--panel)' },
@@ -1253,7 +1313,7 @@ const BomTable: React.FC<BomTableProps> = ({
             )}
           </TableBody>
         </Table>
-      </Paper>
+      </Paper>}
 
       {/* Editor Save Controls */}
       {canPrice && (
@@ -1284,38 +1344,9 @@ const BomTable: React.FC<BomTableProps> = ({
       )}
 
       {/* Part Detail Panel (rendered below BOM table when a part row/node is clicked) */}
-      {selectedPart && (
+      {selectedPart && !factory && (
         <Box ref={cardRef} data-testid="part-card" sx={{ mt: 1.5 }}>
-          <PartDetailPanel
-            part={selectedPart}
-            ctx={ctx}
-            orderQuantity={orderQuantity}
-            allParts={parts}
-            costRow={costMap.get(selectedPart.id)}
-            onOpenOrder={onOpenOrder}
-            perOrder={serviceIds.has(selectedPart.id) || !!draftRows.find((r) => r.part_id === selectedPart.id)?.per_order}
-            procurementLine={procMap.get(selectedPart.id)}
-            categories={cats}
-            onCategoryChanged={loadCats}
-            documents={documents}
-            threads={threads}
-            onCostChange={(partId, price, cur, nt) => {
-              handleUnitPriceChange(partId, price !== null ? String(price) : '');
-              if (cur) handleCurrencyChange(partId, cur);
-              if (nt !== undefined) handleNoteChange(partId, nt || '');
-            }}
-            onProcurementSaved={() => {
-              loadProcurement();
-              ctx.reload();
-            }}
-            onChanged={() => {
-              onPartChanged?.();
-              loadProcurement();
-              ctx.reload();
-            }}
-            onClose={() => handleRowClick(selectedPart.id)}
-            onShowIn3D={tooling ? undefined : onShowIn3D}
-          />
+          {partPanel}
         </Box>
       )}
 

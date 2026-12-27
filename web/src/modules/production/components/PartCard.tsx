@@ -28,7 +28,8 @@ import { DocPreview } from './FilePreview';
 import BoardSet from './BoardSet';
 import PartStepView from './PartStepView';
 import { CategoryField } from './BomCategories';
-import { canEditPrices, canEditProcurement, currentPartStepId, fileKindLabelKey, currentPdfDrawings, partFileWarnings, partOrderQty, quantityPatch, viewFileTitle, DEFAULT_CURRENCY, displayText, formatMoney, formatReceiptTime, getStatusColor, isServicePart, kindLabelKey, makeBilingual, partFamilies } from '../helpers';
+import FactoryPartHead, { FactoryPartTalk } from './FactoryPartHead';
+import { canEditPrices, canEditProcurement, currentPartStepId, fileKindLabelKey, currentPdfDrawings, partFileWarnings, partOrderQty, quantityPatch, viewFileTitle, DEFAULT_CURRENCY, displayText, formatMoney, formatReceiptTime, formatShortDate, getStatusColor, isServicePart, kindLabelKey, makeBilingual, partFamilies } from '../helpers';
 import { shopOrderText } from '../shopOrders';
 import type {
   CategoriesData,
@@ -127,6 +128,8 @@ export interface PartDetailPanelProps {
   onCategoryChanged?: () => void;
   /** the order that holds this part's price */
   onOpenOrder?: (orderId: string) => void;
+  /** the factory's panel beside the list: the part's number there; the drawing, its files and the facts come first (FactoryPartHead) */
+  side?: string;
 }
 
 /** A collapsed section of the part panel: one line with the title and a short state, opened on click. */
@@ -163,6 +166,7 @@ export const PartDetailPanel: React.FC<PartDetailPanelProps> = ({
   categories = null,
   onCategoryChanged,
   onOpenOrder,
+  side,
 }) => {
   const { t } = useTranslation('production');
   const ui = useContentLang();
@@ -339,7 +343,9 @@ export const PartDetailPanel: React.FC<PartDetailPanelProps> = ({
   const spc = part.spec_i18n ? (part.spec_i18n[ui] || part.spec_i18n.zh) : part.spec;
 
   // Filter linked documents and the part's thread
-  const linkedDocs = documents.filter((d) => d.part_id === part.id);
+  // the factory's panel has the part's drawings and its STEP as buttons already: only the other papers are listed there
+  const ownFiles = new Set(side === undefined ? [] : [...part.drawing_files.map((d) => d.file_id), part.optional_step?.file_id ?? '']);
+  const linkedDocs = documents.filter((d) => d.part_id === part.id && !ownFiles.has(d.file_id) && (side === undefined || d.status !== 'superseded'));
   const partThread = threads.find((th) => th.part_id === part.id);
 
   const unitPrice = costRow?.unit_price ?? null;
@@ -355,7 +361,9 @@ export const PartDetailPanel: React.FC<PartDetailPanelProps> = ({
       {/* Header bar */}
       <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1.5 }}>
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+          {side && <Typography component="span" sx={{ fontSize: 15, fontWeight: 700, color: 'var(--text-0)' }}>{side} ·</Typography>}
           <PartName name={part.name} bold size={15} />
+          {side === undefined && <>
           <Chip size="small" label={t(kindLabelKey(part.kind))} sx={CHIP} />
           {parentPart && (
             <Chip
@@ -366,6 +374,7 @@ export const PartDetailPanel: React.FC<PartDetailPanelProps> = ({
           )}
           <Chip size="small" label={perOrder ? t('bom.perOrder') : `× ${part.qty_per_motor} (${t('parts.qty')})`} sx={CHIP} />
           {(!perOrder || part.per_order) && <Chip size="small" label={`${t('col.orderQty')}: ${orderTotalParts}`} sx={CHIP} />}
+          </>}
           <Chip size="small" label={t('parts.revision', { rev: part.revision })} sx={CHIP} />
           {ctx.canEdit && !editing && (
             <>
@@ -379,7 +388,7 @@ export const PartDetailPanel: React.FC<PartDetailPanelProps> = ({
           )}
         </Box>
         {onClose && (
-          <IconButton size="small" onClick={onClose} sx={{ color: 'var(--text-3)' }}>
+          <IconButton size="small" onClick={onClose} aria-label={t('shopOrders.close')} sx={{ color: 'var(--text-3)' }}>
             <CloseIcon fontSize="small" />
           </IconButton>
         )}
@@ -425,6 +434,11 @@ export const PartDetailPanel: React.FC<PartDetailPanelProps> = ({
             </Button>
           </Box>
         </Box>
+      ) : side !== undefined ? (
+        <FactoryPartHead ctx={ctx} part={part} documents={documents} lang={ui === 'zh' ? 'zh' : 'en'} spec={spc || ''} kind={t(kindLabelKey(part.kind))} parent={parentPart ? displayText(parentPart.name, ui).text : ''}
+          quantity={perOrder ? `${orderTotalParts} (${t('bom.perOrder')})` : t('factory.quantityOf', { total: orderTotalParts, each: part.qty_per_motor })}
+          state={[t(`procurement.statusValue.${procurementLine?.status || 'not_ordered'}`, procurementLine?.status || 'not_ordered'), procurementLine?.need_by || procurementLine?.due_on ? `${t('procurement.colDue')} ${formatShortDate(procurementLine?.need_by || procurementLine?.due_on)}` : ''].filter(Boolean).join(', ')}
+          onShowIn3D={onShowIn3D && !isServicePart(part) && (ctx.productType ?? 'motor') === 'motor' && partFamilies(part.name.en || '').length > 0 ? () => onShowIn3D(part.id) : undefined} onError={setPdfError} />
       ) : (
         <>
           {/* Material & Spec */}
@@ -445,7 +459,9 @@ export const PartDetailPanel: React.FC<PartDetailPanelProps> = ({
 
       {categories && ctx.canEdit && <CategoryField ctx={ctx} part={part} data={categories} lang={ui === 'zh' ? 'zh' : 'en'} onChanged={() => { onCategoryChanged?.(); onChanged(); }} onError={setPdfError} />}
 
+      {side !== undefined && pdfError && <Typography role="alert" sx={{ fontSize: 12.5, color: '#dc2626', mt: 0.75 }}>{t('failed', { reason: pdfError })}</Typography>}
       {/* Drawings & 3D Downloads */}
+      {side === undefined && <>
       <Divider sx={{ my: 1.5 }} />
       <Typography sx={{ fontSize: 12, fontWeight: 700, color: 'var(--text-2)', mb: 0.75 }}>
         {t('tabs.documents')} & {t('parts.drawings')}
@@ -504,6 +520,8 @@ export const PartDetailPanel: React.FC<PartDetailPanelProps> = ({
         </Box>
       )}
 
+      </>}
+
       {/* the cutting files (DXF), each labelled by its kind: one current file per kind (owner 2026-12-04) */}
       {part.drawing_files.some((d) => d.kind === 'dxf' && !d.stale) && (
         <Box data-testid="part-dxf-files" sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', mb: 1.5 }}>
@@ -517,6 +535,7 @@ export const PartDetailPanel: React.FC<PartDetailPanelProps> = ({
       )}
 
       {/* the drawings; the part's 3-D view lives in the 3D tab (owner 2026-11-25) */}
+      {side === undefined && <>
       <Box sx={{ display: 'flex', gap: 2, alignItems: 'flex-start', flexWrap: 'wrap' }}>
         <Box sx={{ flex: '1 1 480px', minWidth: 0 }}>
           {part.drawing_files.filter((d) => d.kind === 'png' && !d.stale).map((d) => {
@@ -555,6 +574,8 @@ export const PartDetailPanel: React.FC<PartDetailPanelProps> = ({
         )}
       </Box>
 
+      </>}
+
       {ctx.canEdit && (part.category === 'board' || categories?.parts[part.id]?.effective === 'board') && (
         <PartSection title={t('boards.title')} summary="" testId="part-board"><BoardSet ctx={ctx} partId={part.id} /></PartSection>
       )}
@@ -583,6 +604,7 @@ export const PartDetailPanel: React.FC<PartDetailPanelProps> = ({
       )}
 
       {/* Part Discussion */}
+      {side !== undefined ? <FactoryPartTalk ctx={ctx} partId={part.id} thread={partThread} lang={ui === 'zh' ? 'zh' : 'en'} onSent={onChanged} /> : <>
       <Divider sx={{ my: 1.5 }} />
       <Typography sx={{ fontSize: 12, fontWeight: 700, color: 'var(--text-2)', mb: 0.5 }}>
         {t('tabs.discussion')}
@@ -605,6 +627,7 @@ export const PartDetailPanel: React.FC<PartDetailPanelProps> = ({
           {t('parts.noThreads', 'No discussions for this part.')}
         </Typography>
       )}
+      </>}
 
       {/* Cost, procurement and receipts come after the drawings and files, each collapsed to one line (owner 2026-12-03) */}
       {canEditPrices(ctx.role, ctx.canEdit, ctx.canOrder) && onCostChange && (

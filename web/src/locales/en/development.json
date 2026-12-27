@@ -597,6 +597,81 @@
   },
   "linkMotor": "Link motor",
   "unlinkConfirm": "Results stay in the catalog; you can restore it from the list.",
+  "nearest": {
+    "tab": "Nearest to the specification",
+    "tabShort": "Nearest",
+    "fitsActive": "fits, active part",
+    "fitsNone": "None fits every value",
+    "lastsUnknown": "heating not computed",
+    "tabCatalog": "Catalog {count}",
+    "tabProject": "This project {count}",
+    "close": "Close",
+    "showAll": "Show all {count}",
+    "fits": "Fits {count}, lightest first",
+    "nearly": "Nearly {count}",
+    "fitsAll": "fits all",
+    "fitsTip": "Every asked value is met by a saved result. The diameter and the length are those of the active part, without the housing.",
+    "needNumber": "A positive number is needed here.",
+    "activeOnly": "Mass of the active part only; the complete motor is heavier.",
+    "unknown": "{what} not computed",
+    "onlyFor": "holds only {time}",
+    "minutes": "{n} min",
+    "seconds": "{n} s",
+    "ask": {
+      "torque_nm": "Torque at least",
+      "speed_rpm": "Speed at least",
+      "voltage_v": "Line voltage up to",
+      "diameter_mm": "Diameter up to",
+      "length_mm": "Length up to",
+      "mass_kg": "Mass up to",
+      "cooling": "Cooling"
+    },
+    "askTip": {
+      "torque_nm": "Filled from the continuous point of the specification.",
+      "speed_rpm": "The speed at which the torque is needed.",
+      "voltage_v": "The lowest battery voltage of the specification: the peak line voltage has to stay below it.",
+      "diameter_mm": "Compared with the stator diameter, without the housing.",
+      "length_mm": "Compared with the active length, without the end turns and the housing.",
+      "mass_kg": "Compared with the complete motor where its mass is known, else with the active part."
+    },
+    "col": {
+      "torque": "Torque N·m",
+      "rpm": "rpm",
+      "kw": "kW",
+      "kwkg": "kW/kg",
+      "eff": "Effic. %",
+      "ripple": "Ripple %",
+      "voltage": "Voltage V",
+      "diameter": "Ø mm",
+      "length": "Length",
+      "mass": "Mass kg",
+      "result": "Result"
+    },
+    "tip": {
+      "kwkg": "Power of this duty per mass of the motor.",
+      "voltage": "Peak line voltage of this duty.",
+      "diameter": "Stator diameter, without the housing.",
+      "length": "Active length in mm, without the end turns and the housing.",
+      "mass": "The complete motor; a star marks a mass of the active part only."
+    },
+    "what": {
+      "torque_nm": "torque",
+      "speed_rpm": "speed",
+      "voltage_v": "voltage",
+      "diameter_mm": "diameter",
+      "length_mm": "length",
+      "mass_kg": "mass",
+      "cooling": "cooling",
+      "short_time": "time"
+    },
+    "cooling": {
+      "any": "Any",
+      "air": "Air",
+      "liquid": "Liquid",
+      "robotics": "Still air, through the frame",
+      "other": "other"
+    }
+  },
   "picker": {
     "thisProject": "This project",
     "catalog": "Catalog",

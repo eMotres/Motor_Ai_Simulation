@@ -1,6 +1,7 @@
 import { xhrPost, type XhrUploadOptions } from '../../lib/uploadXhr';
 import { serverErrorText } from '../../lib/uploadQueue';
 import { personDay } from '../../lib/personDay';
+import type { Nearest } from './nearestMotors';
 import type { AssistantMade, OperationInput } from '../../lib/supportFlow';
 import type { CatalogController } from './controllerCatalog';
 import { parseActivity } from './stageBarModel';
@@ -160,6 +161,8 @@ export const developmentApi = {
   createOrderRequest: (id: string, body: { die: string; config: string; quantity: number; note?: string }) => call<{ order_request: OrderRequest; created: boolean }>('POST', `${p(id)}/order-requests`, body),
   setMotorNote:(id: string, die: string, config: string, note: string) => call<{ die: string; config: string; note: string }>('PATCH', `${p(id)}/motors/note`, { die, config, note }),
   setMotorStatus: (id: string, die: string, config: string, status: 'current' | 'trial') => call<unknown>('PATCH', `${p(id)}/motors/status`, { die, config, status }),
+  /** the catalog motors nearest to the specification (staff); `query` = the asked values when they were changed, null = the specification's */
+  nearestMotors: (id: string, query: string | null) => call<Nearest>('GET', `${p(id)}/motors/nearest${query ? `?${query}` : ''}`),
   motorPicker: (id: string) => call<{ this_project: ProjectMotorPickerItem[]; catalog: ProjectMotorPickerItem[] }>('GET', `${p(id)}/motors/picker`),
   linkMotor: (id: string, die: string, config: string) => call<unknown>('POST', `${p(id)}/motors`, { die, config }),
   unlinkMotor: (id: string, die: string, config: string) => call<unknown>('DELETE', `${p(id)}/motors?die=${enc(die)}&config=${enc(config)}`),

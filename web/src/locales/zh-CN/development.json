@@ -597,6 +597,81 @@
   },
   "linkMotor": "关联电机",
   "unlinkConfirm": "结果仍保留在目录中；可从列表恢复此电机。",
+  "nearest": {
+    "tab": "最接近规格",
+    "tabShort": "最接近",
+    "fitsActive": "符合（有效部分）",
+    "fitsNone": "没有全部符合的电机",
+    "lastsUnknown": "温升未计算",
+    "tabCatalog": "目录 {count}",
+    "tabProject": "此项目 {count}",
+    "close": "关闭",
+    "showAll": "显示全部 {count} 个",
+    "fits": "符合 {count} 个，最轻的在前",
+    "nearly": "接近 {count} 个",
+    "fitsAll": "全部符合",
+    "fitsTip": "所有要求的数值都由已保存的结果满足。直径和长度为有效部分的尺寸，不含机壳。",
+    "needNumber": "此处需要正数。",
+    "activeOnly": "仅为有效部分的质量；整机更重。",
+    "unknown": "{what}未计算",
+    "onlyFor": "只能保持 {time}",
+    "minutes": "{n} 分钟",
+    "seconds": "{n} 秒",
+    "ask": {
+      "torque_nm": "转矩不低于",
+      "speed_rpm": "转速不低于",
+      "voltage_v": "线电压不高于",
+      "diameter_mm": "直径不大于",
+      "length_mm": "长度不大于",
+      "mass_kg": "质量不大于",
+      "cooling": "冷却"
+    },
+    "askTip": {
+      "torque_nm": "取自规格的连续工作点。",
+      "speed_rpm": "需要该转矩时的转速。",
+      "voltage_v": "规格中的最低电池电压：线电压峰值必须低于该值。",
+      "diameter_mm": "与定子直径比较，不含机壳。",
+      "length_mm": "与有效长度比较，不含绕组端部和机壳。",
+      "mass_kg": "已知整机质量时与整机比较，否则与有效部分比较。"
+    },
+    "col": {
+      "torque": "转矩 N·m",
+      "rpm": "rpm",
+      "kw": "kW",
+      "kwkg": "kW/kg",
+      "eff": "效率 %",
+      "ripple": "脉动 %",
+      "voltage": "电压 V",
+      "diameter": "Ø mm",
+      "length": "长度",
+      "mass": "质量 kg",
+      "result": "结果"
+    },
+    "tip": {
+      "kwkg": "该工况的功率除以电机质量。",
+      "voltage": "该工况的线电压峰值。",
+      "diameter": "定子直径，不含机壳。",
+      "length": "有效长度 (mm)，不含绕组端部和机壳。",
+      "mass": "整机质量；星号表示仅为有效部分的质量。"
+    },
+    "what": {
+      "torque_nm": "转矩",
+      "speed_rpm": "转速",
+      "voltage_v": "电压",
+      "diameter_mm": "直径",
+      "length_mm": "长度",
+      "mass_kg": "质量",
+      "cooling": "冷却",
+      "short_time": "时间"
+    },
+    "cooling": {
+      "any": "不限",
+      "air": "风冷",
+      "liquid": "液冷",
+      "robotics": "静止空气，经机架散热",
+      "other": "其他"
+    }
+  },
   "picker": {
     "thisProject": "此项目",
     "catalog": "目录",

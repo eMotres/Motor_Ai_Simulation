@@ -132,21 +132,21 @@ def preset_of(s: Mapping[str, Any], of: Mapping[str, Mapping[str, Any]]) -> str:
 
 # ── how large, how long ──
 
-#: Finished runs measured on 26 Dec 2026 or before, of 40 mm motors unless said.  Every figure stands in the record named in ``from``; ``None`` = nobody measured it.
+#: Finished runs measured on 27 Dec 2026 or before, of 40 mm motors unless said.  Every figure stands in the record named in ``from``; ``None`` = nobody measured it.
 #: Prisms: seconds of the point with current, from the start of the process to the files, without measuring the d axis; without current about two thirds of it.
 #: Turning: a run over a period with two processes, 48 rotor positions in Quick and 96 in Final; all rounds of the magnets' loss of remanence are inside.
 #: engine, cells, unknowns, seconds for the first angle, seconds for a further one (it starts from the one before), GB, threads
 MEASURED: List[Dict[str, Any]] = [
-    {"engine": "prisms", "cells": 88214, "unknowns": 352324, "first_s": 32.0, "next_s": None, "gb": 1.4, "threads": 2, "from": "job s3x-273, 26 Dec 2026, 40 mm, Quick"},
-    {"engine": "prisms", "cells": 179911, "unknowns": 718998, "first_s": 104.5, "next_s": None, "gb": 2.4, "threads": 2, "from": "job s3x-273, 26 Dec 2026, 40 mm, Final"},
-    {"engine": "prisms", "cells": 62130, "unknowns": 248040, "first_s": 44.5, "next_s": None, "gb": 1.1, "threads": 2, "from": "job s3x-276, 26 Dec 2026, 200 mm, Quick, busy server"},
-    {"engine": "prisms", "cells": 102048, "unknowns": 407680, "first_s": 92.8, "next_s": None, "gb": 1.5, "threads": 2, "from": "job s3x-276, 26 Dec 2026, 200 mm, Final, busy server"},
-    {"engine": "turning", "cells": 89558, "unknowns": 357644, "first_s": 200.4, "next_s": 5.4, "gb": 3.3, "threads": 2, "from": "job s3x-266, 26 Dec 2026, 40 mm, Quick, busy server"},
-    {"engine": "turning", "cells": 89558, "unknowns": 357644, "first_s": 132.8, "next_s": 3.7, "gb": 3.3, "threads": 2, "from": "job s3x-274, 26 Dec 2026, 40 mm, Quick"},
-    {"engine": "turning", "cells": 89558, "unknowns": 357644, "first_s": 170.2, "next_s": 4.9, "gb": 3.2, "threads": 2, "from": "job s3x-312, 27 Dec 2026, 40 mm, Quick, busy server"},
-    {"engine": "turning", "cells": 185249, "unknowns": 740282, "first_s": 490.0, "next_s": 7.5, "gb": 6.9, "threads": 2, "from": "job s3x-272, 26 Dec 2026, 40 mm, Final"},
-    {"engine": "turning", "cells": 185249, "unknowns": 740282, "first_s": 867.6, "next_s": 14.7, "gb": 6.6, "threads": 2, "from": "job s3x-318, 27 Dec 2026, 40 mm, Final, busy server"},
-    {"engine": "turning", "cells": 71910, "unknowns": 287100, "first_s": 134.6, "next_s": 5.5, "gb": 2.6, "threads": 2, "from": "job s3x-276, 26 Dec 2026, 200 mm, Quick, busy server"},
+    {"engine": "prisms", "cells": 97426, "unknowns": 389172, "first_s": 13.0, "next_s": None, "gb": 1.5, "threads": 2, "from": "job s3x-494, 27 Dec 2026, 40 mm, Quick"},
+    {"engine": "prisms", "cells": 208539, "unknowns": 833510, "first_s": 25.9, "next_s": None, "gb": 2.7, "threads": 2, "from": "job s3x-494, 27 Dec 2026, 40 mm, Final"},
+    {"engine": "prisms", "cells": 91420, "unknowns": 365232, "first_s": 16.7, "next_s": None, "gb": 1.4, "threads": 2, "from": "job s3x-494, 27 Dec 2026, 200 mm, Quick"},
+    {"engine": "prisms", "cells": 140930, "unknowns": 563176, "first_s": 28.9, "next_s": None, "gb": 1.9, "threads": 2, "from": "job s3x-494, 27 Dec 2026, 200 mm, Final"},
+    {"engine": "turning", "cells": 98182, "unknowns": 392140, "first_s": 44.3, "next_s": 1.4, "gb": 3.9, "threads": 2, "from": "job s3x-490, 27 Dec 2026, 40 mm, Quick"},
+    {"engine": "turning", "cells": 98182, "unknowns": 392140, "first_s": 95.4, "next_s": 2.9, "gb": 3.6, "threads": 2, "from": "job s3x-421, 27 Dec 2026, 40 mm, Quick, busy server"},
+    {"engine": "turning", "cells": 213571, "unknowns": 853570, "first_s": 206.2, "next_s": 4.1, "gb": 8.5, "threads": 2, "from": "job s3x-491, 27 Dec 2026, 40 mm, Final"},
+    {"engine": "turning", "cells": 213571, "unknowns": 853570, "first_s": 269.8, "next_s": 5.9, "gb": 7.9, "threads": 2, "from": "job s3x-422, 27 Dec 2026, 40 mm, Final, busy server"},
+    {"engine": "turning", "cells": 92148, "unknowns": 368088, "first_s": 57.5, "next_s": 1.6, "gb": 3.8, "threads": 2, "from": "job s3x-492, 27 Dec 2026, 200 mm, Quick"},
+    {"engine": "turning", "cells": 144092, "unknowns": 575756, "first_s": 172.4, "next_s": 3.3, "gb": 6.3, "threads": 2, "from": "job s3x-493, 27 Dec 2026, 200 mm, Final"},
     {"engine": "potential", "cells": 77166, "unknowns": 15232, "first_s": 218.1, "next_s": None, "gb": None, "threads": None, "from": "stored solve of 20 Aug 2026"},
     {"engine": "potential", "cells": 107000, "unknowns": 152000, "first_s": 660.0, "next_s": None, "gb": None, "threads": None, "from": "static3d/viewer.py, COST_BASIS medium"},
     {"engine": "potential", "cells": 309750, "unknowns": 430418, "first_s": 3650.0, "next_s": None, "gb": 7.55, "threads": 2, "from": "job s3x-4, 26 Dec 2026"},

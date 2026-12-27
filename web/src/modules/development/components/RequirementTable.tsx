@@ -29,7 +29,7 @@ function Cell({ cell, row, due, narrow, t }: { cell: RequirementCell | undefined
     <Box sx={{ display: 'flex' }}>{icon}</Box>
     {cell && shown !== null
       ? <><Box sx={{ textAlign: narrow ? 'left' : 'right', whiteSpace: 'nowrap', fontWeight: state === 'open' ? 400 : 600, color: state === 'open' ? 'var(--text-2)' : 'var(--text-0)' }}>{shown}</Box>
-        <Box sx={{ pl: narrow ? 0 : 1, gridColumn: narrow ? 2 : undefined, fontSize: 12, whiteSpace: 'nowrap', color: bad ? BAD : 'var(--text-3)', fontWeight: bad ? 600 : 400 }}>{cell.note === 'active_part_only' ? t('requirements.activeOnly') : deltaText(cell)}</Box></>
+        <Box sx={{ pl: narrow ? 0 : 1, gridColumn: narrow ? 2 : undefined, fontSize: 12, whiteSpace: 'nowrap', color: bad ? BAD : 'var(--text-3)', fontWeight: bad ? 600 : 400 }}>{cell.note === 'active_part_only' || cell.note === 'active_part' ? t('requirements.activeOnly') : deltaText(cell)}</Box></>
       : <Box sx={{ gridColumn: narrow ? 2 : '2 / 4', fontSize: 12, color: 'var(--text-3)' }}>{waiting ? (due ? t('requirements.ready', { time: due }) : t('requirements.computing')) : t('requirements.notComputed')}</Box>}
   </Box>;
   return <Box component="td" data-state={state} sx={{ px: 1.25, py: 0.6, borderLeft: LINE, borderBottom: LINE, bgcolor: bad ? 'rgba(220,38,38,0.05)' : undefined }}>

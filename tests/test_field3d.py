@@ -5,6 +5,7 @@ No field is solved here.  The solving process is replaced by small scripts, so C
 from __future__ import annotations
 
 import json
+import math
 import sys
 import time
 
@@ -459,6 +460,35 @@ def test_the_total_is_given_only_when_every_part_is_there():
     assert C.tables(some, TWO_D)["total"]["value"] is None and "not_complete" in C.tables(some, TWO_D)["total"]["notes"]
     every = {"numbers": {k: {"value": 1.0} for k, _ in C.LOSSES}, "states": [{}]}
     assert C.tables(every, TWO_D)["total"]["value"] == 6.0 and C.tables(every, TWO_D)["total"]["ref"] is None
+
+
+def test_a_sleeve_that_conducts_leaves_the_total_open():
+    """Its currents are not calculated: a row without a number, named, and no total that would be too small."""
+    every = {"numbers": {k: {"value": 1.0} for k, _ in C.LOSSES}, "states": [{}], "warnings": ["sleeve_currents_missing"]}
+    t = C.tables(every, {"numbers": {"P_sleeve_W": 7.0}})
+    assert t["losses"][-1]["key"] == "loss_sleeve_W" and t["losses"][-1]["value"] is None and t["losses"][-1]["ref"] == 7.0 and t["total"]["value"] is None and t["shaft"] == []
+
+
+def test_power_at_the_shaft_and_efficiency_by_the_rule_of_the_application():
+    """What brakes the rotor is taken off the torque, the copper is paid at the terminals; a generator turns the signs."""
+    lost = {"loss_copper_dc_W": 30.0, "loss_copper_ac_W": 10.0, "loss_iron_stator_W": 20.0, "loss_iron_rotor_W": 5.0, "loss_magnet_W": 4.0, "loss_shaft_W": 1.0}
+    doc = lambda torque, **more: {"numbers": {k: {"value": v} for k, v in {**lost, "torque_mean_Nm": torque, **more}.items()}, "states": [{}],                    # noqa: E731
+                                  "inputs": {"rpm": 3000.0, "coil_temp_c": 100.0}}
+    marked = {"P_mech_W": 610.0, "efficiency": 0.9, "P_shaft_drag_W": 28.0, "shaft_k3d": 0.98, "coil_temp_C": 100.0}
+    w = 2.0 * math.pi * 50.0
+    t = C.tables(doc(2.0), {"numbers": marked})
+    power, eff = t["shaft"]
+    assert (power["key"], eff["key"]) == ("power_shaft_W", "efficiency_pct") and t["two_d"]["end_factor"] == 0.98
+    assert power["value"] == pytest.approx(2.0 * w - 30.0) and power["ref"] == 610.0 and power["diff"] == pytest.approx(100.0 * ((2.0 * w - 30.0) / 610.0 - 1.0))
+    assert eff["value"] == pytest.approx(100.0 * (2.0 * w - 30.0) / (2.0 * w + 40.0)) and eff["ref"] == 90.0 and eff["diff"] == pytest.approx(eff["value"] - 90.0)
+    assert power["notes"] == ["shaft_side", "ref_end_factor"]
+    power, eff = C.tables(doc(-2.0), {"numbers": marked})["shaft"]                                                            # a generator: what goes in at the shaft, what comes out
+    assert power["value"] == pytest.approx(2.0 * w + 30.0) and eff["value"] == pytest.approx(100.0 * (2.0 * w - 40.0) / (2.0 * w + 30.0))
+    power, eff = C.tables(doc(2.0), {"numbers": {**marked, "coil_temp_C": 20.0}})["shaft"]                                    # copper of another temperature: no efficiency beside it
+    assert power["ref"] == 610.0 and eff["ref"] is None and eff["notes"] == ["shaft_side", "ref_other_temp"]
+    power, eff = C.tables(doc(2.0), {"numbers": {k: v for k, v in marked.items() if k != "P_shaft_drag_W"}})["shaft"]         # a result of the older rule counts the losses elsewhere
+    assert power["ref"] is None and eff["ref"] is None and power["value"] is not None
+    assert C.tables(doc(2.0, loss_shaft_W=None), {"numbers": marked})["shaft"] == []                                          # a loss missing: neither of them
 
 
 def test_a_closed_delta_has_a_loss_more():

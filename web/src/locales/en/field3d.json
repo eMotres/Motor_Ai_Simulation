@@ -328,7 +328,8 @@
   "openPart": {
     "loss_copper_ac_W": "extra copper loss in the slot (AC)",
     "loss_copper_circulating_W": "copper loss of the current round the closed delta",
-    "loss_shaft_W": "loss in the shaft"
+    "loss_shaft_W": "loss in the shaft",
+    "loss_sleeve_W": "loss in the sleeve around the magnets, which conducts"
   },
   "losses": {
     "title": "Losses by part",
@@ -357,7 +358,10 @@
     "loss_iron_rotor_W": "Rotor iron",
     "loss_magnet_W": "Magnets",
     "loss_shaft_W": "Shaft",
-    "loss_total_W": "Total"
+    "loss_sleeve_W": "Sleeve",
+    "loss_total_W": "Total",
+    "power_shaft_W": "Power at the shaft",
+    "efficiency_pct": "Efficiency"
   },
   "note": {
     "no_partner": "Exists in 3-D only.",
@@ -373,7 +377,9 @@
     "other": "A further number of the solver.",
     "knee": "The knee is the point of the magnet's curve, at the temperature of the magnet, from which 2 % of the remanence is lost for good. The least margin is that of the worst single cell; the volume counts every cell beyond the knee. The magnet starts undamaged.",
     "lost": "Remanence lost for good under this load, mean over the volume of all magnets. The magnets start undamaged, and the rotor turns until they lose no more. The limit is 2 %. This holds for the current of this point and the rotor positions that were solved.",
-    "not_complete": "A total is shown when every part has been calculated."
+    "not_complete": "A total is shown when every part has been calculated.",
+    "shaft_side": "As in 2-D: the losses in iron, magnets and shaft brake the rotor, the copper losses are paid at the terminals. Friction of bearings and air is not in it.",
+    "ref_end_factor": "The 2-D value holds the factor {factor} for the ends of the stack."
   },
   "source2d": {
     "run": "2-D: the last 2-D run of this point, {date}.",
@@ -408,7 +414,7 @@
     "daxis_2d_elsewhere": "The d axis of the 2-D point is not where this model finds it; the run used its own",
     "magnets_still_losing": "The magnets were still losing remanence when the run stopped: the loss is at least the one shown",
     "work_apart": "The mean torque and the work of the currents over the period are more than 1 % apart: do not use the numbers",
-    "sleeve_currents_missing": "The sleeve around the magnets conducts: the loss of its eddy currents is not calculated and not in the total",
+    "sleeve_currents_missing": "The sleeve around the magnets conducts: the loss of its eddy currents is not calculated yet",
     "magnet_conductivity_assumed": "The card of the magnet does not say how well it conducts: a rare-earth magnet is taken as a sintered one, a ferrite as an insulator",
     "delta_current_missing": "Delta winding: the current that circulates in the closed triangle, its copper loss and its braking torque are not calculated in 3-D yet",
     "delta_current_unsettled": "Delta winding: the current that circulates in the closed triangle did not settle: do not use the numbers"

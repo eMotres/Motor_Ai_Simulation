@@ -9,7 +9,8 @@ export interface RunRow {
   cells: number | null; states: number; wall_s: number | null; converged: boolean | null; bytes: number; changes?: Change[];
 }
 export interface TableRow { key: string; unit: string; value: number | null; ref: number | null; diff: number | null; diff_unit: string; notes: string[] }
-export interface Tables { main: TableRow[]; losses: TableRow[]; total: TableRow; two_d: { missing?: string; differs?: Change[]; computed_at?: string; checked?: boolean; source?: 'run' | 'card' } }
+/** `shaft`: power and efficiency, empty while a loss is missing. */
+export interface Tables { main: TableRow[]; losses: TableRow[]; total: TableRow; shaft?: TableRow[]; two_d: { missing?: string; differs?: Change[]; computed_at?: string; checked?: boolean; source?: 'run' | 'card'; end_factor?: number } }
 export interface RunState { theta_deg: number; electrical_deg: number | null; current_A: Record<string, number>; fields: string[] }
 export interface RunDoc {
   run_id: string; preset: string; solve_type: string; older?: boolean; created_utc?: string; finished_utc?: string; regions: Region[]; states: RunState[]; has_coil: boolean; warnings: string[];

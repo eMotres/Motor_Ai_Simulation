@@ -27,6 +27,11 @@ def _of_the_terminals(key: str) -> Callable[[Mapping[str, float]], Optional[floa
     return lambda n: n.get(key + "_solved_V", n.get(key + "_V"))
 
 
+def _at_the_shaft(key: str, k: float = 1.0) -> Callable[[Mapping[str, float]], Optional[float]]:
+    """Only of a result that keeps to the rule of :mod:`motor_ai_sim.shaft_convention`: an older one counts the losses elsewhere."""
+    return lambda n: k * n[key] if n.get(key) is not None and n.get("P_shaft_drag_W") is not None else None
+
+
 def _copper_dc(n: Mapping[str, float]) -> Optional[float]:
     if n.get("P_cu_dc_W") is not None:
         return n["P_cu_dc_W"]
@@ -63,6 +68,15 @@ LOSSES: Tuple[Tuple[str, Partner], ...] = (("loss_copper_dc_W", _copper_dc), ("l
                                        ("loss_iron_rotor_W", "P_core_rotor_W"), ("loss_magnet_W", "P_mag_W"), ("loss_shaft_W", "P_shaft_W"))
 #: only a closed delta has it: the row behind the copper losses of the others
 ROUND_THE_DELTA: Tuple[str, Partner] = ("loss_copper_circulating_W", "P_cu_circulating_W")
+#: a sleeve that conducts has currents nobody calculates in 3-D yet: its row stays empty and with it the total
+SLEEVE: Tuple[str, Partner] = ("loss_sleeve_W", "P_sleeve_W")
+#: what comes out at the shaft, once every loss is known: name, unit, 2-D partner, difference in percent or plain
+SHAFT: Tuple[Tuple[str, str, Partner, str], ...] = (
+    ("power_shaft_W", "W", _at_the_shaft("P_mech_W"), "pct"),
+    ("efficiency_pct", "%", _at_the_shaft("efficiency", 100.0), "abs"),
+)
+#: these brake the rotor, the others are paid at the terminals
+BRAKES = ("loss_iron_stator_W", "loss_iron_rotor_W", "loss_magnet_W", "loss_shaft_W")
 #: loss of a sheet steel -> the part it is in
 STEEL = {"loss_iron_stator_W": "stator", "loss_iron_rotor_W": "rotor"}
 #: below this number of rotor positions per period a ripple is not a final value (the rule of the whole application)
@@ -151,6 +165,24 @@ def _partner(p: Partner, n2: Mapping[str, float]) -> Optional[float]:
     return p(n2) if callable(p) else n2.get(p) if p else None
 
 
+def _shaft_side(n3: Mapping[str, float], total: Optional[float], rpm: Any, n2: Mapping[str, float], warm: bool) -> List[Dict[str, Any]]:
+    """Power at the shaft and efficiency by the rule of the whole application, empty while a loss is missing.  The solved torque holds none of the losses: the
+    currents that make them are not in the field it is taken from."""
+    if total is None or n3.get("torque_mean_Nm") is None or not rpm:
+        return []
+    from motor_ai_sim.shaft_convention import balance
+    b = balance(t_field_nm=n3["torque_mean_Nm"], rpm=float(rpm), k=None, d_w=sum(n3[k] for k in BRAKES), p_loss_w=total)
+    mine, out = {"power_shaft_W": b["P_mech_W"], "efficiency_pct": 100.0 * b["efficiency"]}, []
+    for key, unit, partner, diff in SHAFT:
+        ref, notes = _partner(partner, n2), ["shaft_side"]
+        if ref is not None and warm and key == "efficiency_pct":
+            ref, notes = None, notes + ["ref_other_temp"]
+        if ref is not None and n2.get("shaft_k3d"):
+            notes.append("ref_end_factor")
+        out.append(_row(key, unit, mine[key], ref, diff, notes))
+    return out
+
+
 def tables(doc: Mapping[str, Any], two_d: Mapping[str, Any]) -> Dict[str, Any]:
     n3 = {k: float(v["value"]) for k, v in (doc.get("numbers") or {}).items() if isinstance(v, Mapping) and isinstance(v.get("value"), (int, float))}
     n2: Mapping[str, float] = two_d.get("numbers") or {}
@@ -172,7 +204,7 @@ def tables(doc: Mapping[str, Any], two_d: Mapping[str, Any]) -> Dict[str, Any]:
         v3 = n3.get(key)
         main.append(_row(key, unit, None if v3 is None else v3 * k, None if v2 is None else v2 * k, diff, notes))
     delta = str((doc.get("inputs") or {}).get("star_delta") or "").lower().startswith("d")
-    of = LOSSES[:2] + ((ROUND_THE_DELTA,) if delta else ()) + LOSSES[2:]
+    of = LOSSES[:2] + ((ROUND_THE_DELTA,) if delta else ()) + LOSSES[2:] + ((SLEEVE,) if "sleeve_currents_missing" in (doc.get("warnings") or ()) else ())
     shown = {k for k, *_ in MAIN} | {k for k, _ in of} | {"gap_spill", "k_flux", "loss_total_W"}
     extra = [{"key": k, "unit": "", "value": v, "ref": None, "diff": None, "diff_unit": "", "notes": ["other"]} for k, v in sorted(n3.items()) if k not in shown]
     mine, theirs = (doc.get("inputs") or {}).get("coil_temp_c"), n2.get("coil_temp_C")
@@ -193,4 +225,7 @@ def tables(doc: Mapping[str, Any], two_d: Mapping[str, Any]) -> Dict[str, Any]:
     v = [r["value"] for r in losses]
     ref = [r["ref"] for r in losses]
     total = _row("loss_total_W", "W", None if None in v else sum(v), None if None in ref else sum(ref), "pct", ["not_complete"] if None in v else [])
-    return {"main": main + extra, "losses": losses, "total": total, "two_d": {k: two_d[k] for k in ("missing", "differs", "computed_at", "checked", "source") if two_d.get(k) is not None}}
+    said = {k: two_d[k] for k in ("missing", "differs", "computed_at", "checked", "source") if two_d.get(k) is not None}
+    if n2.get("shaft_k3d"):
+        said["end_factor"] = n2["shaft_k3d"]
+    return {"main": main + extra, "losses": losses, "total": total, "shaft": _shaft_side(n3, total["value"], (doc.get("inputs") or {}).get("rpm"), n2, warm), "two_d": said}

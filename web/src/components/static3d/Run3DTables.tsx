@@ -13,8 +13,10 @@ const cell = { fontSize: 13, py: 0.5, px: 0.5, whiteSpace: 'nowrap' } as const;
 const SEEN = ['few_angles', 'sampled', 'ref_few_steps', 'ref_other_temp', 'ref_at_current', 'knee'];
 /** Up to here the row stays plain: the limit is 2 % of the remanence lost for good, and a few cells at an edge are always beyond the knee. */
 const MAGNET_LIMIT_PCT = 2, OF_THE_MAGNET = ['magnet_lost_pct', 'demag_volume_pct'];
-/** `said`: numbers of the run that its notes name. */
-const Rows: React.FC<{ rows: TableRow[]; total?: TableRow; said: Record<string, unknown> }> = ({ rows, total, said }) => {
+/** Two motors differ by tenths of a percent in efficiency. */
+const digits = (r: TableRow): number => (r.key === 'efficiency_pct' ? 4 : 3);
+/** `said`: numbers of the run that its notes name.  `behind`: rows below the total. */
+const Rows: React.FC<{ rows: TableRow[]; total?: TableRow; behind?: TableRow[]; said: Record<string, unknown> }> = ({ rows, total, behind, said }) => {
   const { t } = useTranslation('field3d');
   const line = (r: TableRow, bold = false): React.ReactNode => {
     const w = bold ? 700 : 400, name = t(r.notes.includes('sampled') ? 'row.torque_ripple_sampled' : `row.${r.key}`, { ...said, defaultValue: r.key }), notes = r.notes.map((n) => t(`note.${n}`, { ...said, defaultValue: '' })).filter(Boolean).join(' ');
@@ -23,12 +25,12 @@ const Rows: React.FC<{ rows: TableRow[]; total?: TableRow; said: Record<string, 
       <TableCell sx={{ ...cell, fontWeight: w, whiteSpace: 'normal', cursor: notes ? 'help' : undefined }}><Tooltip title={open ? '' : notes} arrow enterTouchDelay={0}><span>{name}</span></Tooltip>{open && <Box component="span" data-testid="run3d-note" sx={{ color: amber, ml: 0.5 }}><HelpTip title={notes} /></Box>}</TableCell>
       {r.value === null
         ? <><TableCell align="right" colSpan={r.ref === null ? 3 : 1} sx={{ ...cell, whiteSpace: r.ref === null ? 'nowrap' : 'normal', fontStyle: 'italic', color: 'text.secondary' }}>{t(bold ? 'notComplete' : 'notCalculated')}</TableCell>{r.ref !== null && <><TableCell align="right" sx={cell}>{fmt(r.ref)} {r.unit}</TableCell><TableCell align="right" sx={cell}>–</TableCell></>}</>
-        : <><TableCell align="right" sx={{ ...cell, fontWeight: w, color: amber }}>{fmt(r.value)} {r.unit}</TableCell><TableCell align="right" sx={cell}>{r.ref === null ? '–' : fmt(r.ref)}</TableCell><TableCell align="right" sx={cell}>{fmtDiff(r.diff, r.diff_unit)}</TableCell></>}
+        : <><TableCell align="right" sx={{ ...cell, fontWeight: w, color: amber }}>{fmt(r.value, digits(r))} {r.unit}</TableCell><TableCell align="right" sx={cell}>{r.ref === null ? '–' : fmt(r.ref, digits(r))}</TableCell><TableCell align="right" sx={cell}>{fmtDiff(r.diff, r.diff_unit)}</TableCell></>}
     </Tr>;
   };
   return <Table size="small" sx={{ tableLayout: 'fixed', '& td:first-of-type, & th:first-of-type': { pl: 0 }, '& td:last-of-type, & th:last-of-type': { pr: 0 } }}>
     <TableHead><Tr><TableCell sx={cell} /><TableCell align="right" sx={{ ...cell, width: '28%' }}>{t('col.3d')}</TableCell><TableCell align="right" sx={{ ...cell, width: '22%' }}>{t('col.2d')}</TableCell><TableCell align="right" sx={{ ...cell, width: '20%' }}>{t('col.diff')}</TableCell></Tr></TableHead>
-    <TableBody>{rows.map((r) => line(r))}{total && line(total, true)}</TableBody>
+    <TableBody>{rows.map((r) => line(r))}{total && line(total, true)}{behind?.map((r) => line(r))}</TableBody>
   </Table>;
 };
 
@@ -41,7 +43,7 @@ const Run3DTables: React.FC<{ run: RunDoc | null; empty: string }> = ({ run, emp
   if (!run) return <Card title={t('compare.title')} testId="run3d-compare"><Box sx={{ fontSize: 13 }}>{empty}</Box></Card>;
   const { tables: T } = run, pts = name ? periodRows(run, name) : [], mean2d = name === 'torque_Nm' ? T.main.find((r) => r.key === 'torque_mean_Nm')?.ref ?? null : null, wall = run.solver.wall_s ? span(run.solver.wall_s) : null;
   const open = T.losses.filter((r) => r.value === null), partly = open.length > 0 && open.length < T.losses.length;
-  const said = { positions: run.states.length, slices: run.solver.magnet_slices ?? 0, slice: fmt(run.solver.magnet_slice_mm ?? 0), slots: fmt(run.solver.copper_beyond_dc_in_slots_W ?? 0), turns: fmt(run.solver.copper_beyond_dc_in_end_turns_W ?? 0), sigma: fmt(1e-6 * (run.solver.shaft_conductivity_S_m ?? 0)), stated: String(run.solver.shaft_conductivity_of_the_card ?? true) };
+  const said = { positions: run.states.length, slices: run.solver.magnet_slices ?? 0, slice: fmt(run.solver.magnet_slice_mm ?? 0), slots: fmt(run.solver.copper_beyond_dc_in_slots_W ?? 0), turns: fmt(run.solver.copper_beyond_dc_in_end_turns_W ?? 0), sigma: fmt(1e-6 * (run.solver.shaft_conductivity_S_m ?? 0)), stated: String(run.solver.shaft_conductivity_of_the_card ?? true), factor: fmt(T.two_d.end_factor ?? null, 4) };
   const source = T.two_d.source ? t(`source2d.${T.two_d.source}`, { date: when(T.two_d.computed_at, i18n.language, true) }) : '';
   const facts: Array<[string, string]> = [
     [t('fact.mesh'), run.mesh.cells ? t(`fact.${run.mesh.kind}`, { n: thousands(run.mesh.cells) }) : t('notMeasured')], [t('fact.unknowns'), run.mesh.unknowns ? thousands(run.mesh.unknowns) : t('notMeasured')],
@@ -54,7 +56,7 @@ const Run3DTables: React.FC<{ run: RunDoc | null; empty: string }> = ({ run, emp
       <Rows rows={T.main} said={said} />
       {T.main.some((r) => r.value !== null && r.ref !== null) && <Box data-testid="run3d-scope" sx={{ mt: 0.5, fontSize: 12, color: 'text.secondary' }}>{t('compare.scope')}</Box>}
     </Card>
-    <Card title={t('losses.title')} testId="run3d-losses"><Rows rows={T.losses} total={T.total} said={said} />
+    <Card title={t('losses.title')} testId="run3d-losses"><Rows rows={T.losses} total={T.total} behind={T.shaft} said={said} />
       {partly && <Box data-testid="run3d-open-losses" sx={{ mt: 0.5, fontSize: 12, color: 'text.secondary' }}>{t('losses.open', { parts: open.map((r) => t(`openPart.${r.key}`, { defaultValue: t(`row.${r.key}`, { defaultValue: r.key }) })).join(', ') })}</Box>}
     </Card>
     <Card title={t('period.title')} testId="run3d-period" right={names.length > 1 ? <Select size="small" value={name} onChange={(e) => setCurve(e.target.value)} inputProps={{ 'aria-label': t('period.title') }}>{names.map((c) => <MenuItem key={c} value={c}>{t(`curve.${c}`, { defaultValue: c })}</MenuItem>)}</Select> : undefined}>

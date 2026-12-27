@@ -328,7 +328,8 @@
   "openPart": {
     "loss_copper_ac_W": "槽内附加铜耗（交流）",
     "loss_copper_circulating_W": "闭合三角形内环流的铜耗",
-    "loss_shaft_W": "转轴损耗"
+    "loss_shaft_W": "转轴损耗",
+    "loss_sleeve_W": "磁钢外导电护套的损耗"
   },
   "losses": {
     "title": "各零件损耗",
@@ -357,7 +358,10 @@
     "loss_iron_rotor_W": "转子铁心",
     "loss_magnet_W": "磁钢",
     "loss_shaft_W": "轴",
-    "loss_total_W": "合计"
+    "loss_sleeve_W": "护套",
+    "loss_total_W": "合计",
+    "power_shaft_W": "轴端功率",
+    "efficiency_pct": "效率"
   },
   "note": {
     "no_partner": "仅三维有此项。",
@@ -373,7 +377,9 @@
     "other": "求解器给出的其他数值。",
     "knee": "拐点指磁钢在其温度下的退磁曲线上使剩磁永久损失 2 % 的点。最小裕量取最差的单个单元；体积统计所有超过拐点的单元。磁钢初始未受损。",
     "lost": "此负载下永久损失的剩磁，按全部磁钢体积平均。磁钢初始未受损，转子持续旋转直至不再损失。限值为 2 %。仅对应该工况点的电流和所求解的转子位置。",
-    "not_complete": "所有零件都计算后才显示合计。"
+    "not_complete": "所有零件都计算后才显示合计。",
+    "shaft_side": "与二维相同：铁心、磁钢和转轴中的损耗使转子制动，铜耗由端子侧承担。不含轴承摩擦和风摩损耗。",
+    "ref_end_factor": "二维值已计入铁心端部系数 {factor}。"
   },
   "source2d": {
     "run": "二维：该工况点最近一次二维计算，{date}。",
@@ -408,7 +414,7 @@
     "daxis_2d_elsewhere": "二维工况点的 d 轴与本模型求得的位置不一致；计算采用本模型自身的 d 轴",
     "magnets_still_losing": "计算结束时磁钢仍在退磁：实际损失不低于所示数值",
     "work_apart": "平均转矩与一个周期内电流所做的功相差超过 1 %：请勿使用这些数值",
-    "sleeve_currents_missing": "磁钢外的护套导电：其涡流损耗未计算，也未计入合计",
+    "sleeve_currents_missing": "磁钢外的护套导电：其涡流损耗尚未计算",
     "magnet_conductivity_assumed": "磁钢材料卡未给出电导率：稀土磁钢按烧结磁钢计算，铁氧体按绝缘体计算",
     "delta_current_missing": "三角形接法：闭合三角形内的环流及其铜耗和制动转矩尚未在 3-D 中计算",
     "delta_current_unsettled": "三角形接法：闭合三角形内的环流未稳定，请勿使用这些数值"

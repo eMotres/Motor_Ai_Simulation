@@ -810,6 +810,25 @@ def test_the_result_of_a_card_with_two_unequal_winding_sets_is_not_the_same_poin
         assert C.stored_2d(pt, "aa", CARD_GEO).get("missing") == want
 
 
+def test_a_2d_result_with_another_curve_of_the_current_is_not_the_same_point(card, monkeypatch):
+    """A generator on a rectifier is stored with the recorded curve of its current.  Its rms value, angle and speed are those of the 3-D run and its torque is not:
+    no comparison, and the page says why.  The run with a sine that is kept beside it is of the same point."""
+    from motor_ai_sim import duty_results
+    from motor_ai_sim.routes import family
+    pt = {**PT, "connection": "2S", "star_delta": "star", "materials": {"magnet": "M1"}}
+    row = {"numbers": {"I_phase_rms_A": 10.0, "gamma_deg": 5.0, "rpm": 3000.0, "magnet_temp_used_c": 80.0, "daxis_deg": 12.5}, "computed_at": "x", "geometry_fingerprint_v2": "aa"}
+    monkeypatch.setattr(duty_results, "get", lambda d, c: {"rated": {"em_run": row}} if row else {})
+    duty = family.config_doc("D", "C")["duties"][0]
+    for drive in ("custom_current", "inverter"):
+        row["text"], duty["summary"]["drive"] = {"drive": drive}, drive
+        assert C.stored_2d(pt, "aa", CARD_GEO) == {"missing": "other_drive", "daxis_deg": 12.5}, drive
+    duty["runs"] = {"current": {"summary": {**CARD["num"], "T_em_avg_Nm": 0.6}, "result": {"recorded_at": "2026-12-01T00:00:00"}}}
+    got = C.stored_2d(pt, "aa", CARD_GEO)
+    assert (got["source"], got["numbers"]["T_em_avg_Nm"], got["computed_at"]) == ("card", 0.6, "2026-12-01T00:00:00")
+    row["text"] = {"drive": "current"}
+    assert C.stored_2d(pt, "aa", CARD_GEO)["source"] == "run"
+
+
 CARD_GEO = {"stator_outer_radius": 0.02, "air_gap": 0.0003, "num_poles": 14}
 CARD = {"num": {"I_phase_rms_A": 10.0, "gamma_deg": 5.0, "rpm": 3000.0, "magnet_temp_used_c": 80.0, "coil_temp_C": 150.0, "R_phase_ohm": 0.01, "P_stranded_W": 3.5, "T_em_avg_Nm": 0.5, "connection": "2S", "ok": True}}
 
@@ -861,6 +880,14 @@ def test_copper_losses_of_two_temperatures_are_not_compared(card):
         assert rows["loss_magnet_W"]["notes"] == []
 
 
+def test_the_copper_loss_of_a_stored_delta_is_that_of_its_windings():
+    """The stored result has the current of the leads, that of a winding and the resistance of a winding."""
+    n = {"I_phase_rms_A": 30.0, "I_winding_rms_A": 17.32, "R_phase_ohm": 0.01, "P_stranded_W": 11.0, "P_cu_circulating_W": 0.5}
+    dc, ac = (dict(C.LOSSES)[k](n) for k in ("loss_copper_dc_W", "loss_copper_ac_W"))
+    assert dc == pytest.approx(9.0, abs=0.01) and ac == pytest.approx(1.5, abs=0.01)
+    assert dict(C.LOSSES)["loss_copper_dc_W"]({"I_phase_rms_A": 10.0, "R_phase_ohm": 0.01}) == pytest.approx(3.0)                 # an older result names one current
+
+
 def test_a_magnet_without_a_typed_temperature_stands_at_the_one_of_its_card():
     n = {"I_phase_rms_A": 10.0, "gamma_deg": 5.0, "rpm": 3000.0, "magnet_card_temp_c": 150.0}
     untyped = {k: v for k, v in PT.items() if k != "magnet_temp_c"}
@@ -880,14 +907,6 @@ FAKE = """
 import json, sys, time
 from pathlib import Path
 import numpy as np
-def test_the_copper_loss_of_a_stored_delta_is_that_of_its_windings():
-    """The stored result has the current of the leads, that of a winding and the resistance of a winding."""
-    n = {"I_phase_rms_A": 30.0, "I_winding_rms_A": 17.32, "R_phase_ohm": 0.01, "P_stranded_W": 11.0, "P_cu_circulating_W": 0.5}
-    dc, ac = (dict(C.LOSSES)[k](n) for k in ("loss_copper_dc_W", "loss_copper_ac_W"))
-    assert dc == pytest.approx(9.0, abs=0.01) and ac == pytest.approx(1.5, abs=0.01)
-    assert dict(C.LOSSES)["loss_copper_dc_W"]({"I_phase_rms_A": 10.0, "R_phase_ohm": 0.01}) == pytest.approx(3.0)                 # an older result names one current
-
-
 from motor_ai_sim.field3d.run_format import RunWriter, write_json
 folder, mode = Path(sys.argv[2]), sys.argv[1]
 spec = json.loads((folder / "spec.json").read_text(encoding="utf-8"))

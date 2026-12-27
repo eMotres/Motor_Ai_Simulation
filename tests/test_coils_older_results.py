@@ -632,6 +632,21 @@ def test_a_loaded_3d_run_of_before_is_outdated_and_one_of_the_magnets_alone_is_n
     assert "coil_placement" not in I.block(POINT, GEO_12, mats)
 
 
+def test_a_3d_run_of_split_strips_of_before_is_outdated_with_and_without_current():
+    """Until 27 Dec 2026 each strip of a split row carried only its share of the ampere of the coil, so the linkage of the magnets alone was wrong as well."""
+    from motor_ai_sim.field3d import inputs as I
+    mats = {"assignment": {"magnet": "M", "stator_core": "S", "rotor_core": "S"}, "materials": {}}
+    split = dict(GEO_12, num_wires_per_slot=10, wire_split=2)
+    now = I.block(POINT, split, mats)
+    then = {k: v for k, v in now.items() if k != "strips"}
+    assert now["strips"] == 20 and "strips" not in I.block(POINT, dict(split, wire_split=1), mats)
+    assert I.block(POINT, dict(split, wire_omit=1), mats)["strips"] == 19
+    for kind in ("no_load", "static"):
+        assert [c["key"] for c in I.changes(then, now, solve_type=kind)] == ["strips"] and I.changes(now, dict(now), solve_type=kind) == []
+    with pytest.raises(ValueError, match="empties the whole wire row"):
+        I.block(POINT, dict(split, wire_omit=3), mats)
+
+
 def test_a_3d_run_is_not_compared_with_a_2d_result_of_before(monkeypatch):
     from motor_ai_sim import duty_results as DR
     from motor_ai_sim.field3d import compare as C

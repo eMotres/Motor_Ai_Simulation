@@ -43,6 +43,8 @@ from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 
+from motor_ai_sim.winding import conductors_per_slot
+
 from .motor_geometry import MotorSection
 
 
@@ -202,7 +204,7 @@ def _ring_problem(section_full: MotorSection, sect_sector):
                                   section_full.num_poles // 2)
     mats = build_materials({"A": 0.0, "B": 0.0, "C": 0.0}, layout,
                            section_full.polys_full, 0.0, 1e-5,
-                           int(round(section_full.geo["num_wires_per_slot"])))
+                           conductors_per_slot(section_full.geo))
     return mesh, tags, mats, full
 
 
@@ -396,7 +398,7 @@ def solve_2d_reference(section: MotorSection,
         geo_cfg=geo, outer_air_factor=oaf, gap_layers=gap_layers, n_sectors=1)
     layout = build_winding_layout(section.num_slots, section.num_poles // 2)
     mats = build_materials({"A": 0.0, "B": 0.0, "C": 0.0}, layout, polys,
-                           0.0, 1e-5, int(round(geo["num_wires_per_slot"])))
+                           0.0, 1e-5, conductors_per_slot(geo))
     # Collapse every COIL / insulation tag onto plain air before solving.
     #
     # Two reasons, and neither is a shortcut.  Physically, at I = 0 copper and

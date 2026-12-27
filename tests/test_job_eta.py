@@ -169,6 +169,18 @@ def test_fairness_round_robin_among_accounts_not_arrival_order(st):
     assert out["y1"]["expected_start"] == NOW + 500 + 600          # busy ends in 500 s, x1 runs 600 s, then y1
 
 
+def test_a_kind_that_runs_alone_waits_for_its_own_and_lets_the_others_pass(st):
+    """The page must not promise a 3-D run the free slot it will not get."""
+    feed(st, "static3d.run", [1000.0] * 6)
+    feed(st, "transient", [60.0] * 6)
+    runs = [run("r", "running", kind="static3d.run", started=NOW - 400), run("q", "queued", seq=1, kind="static3d.run", ws="b"),
+            run("t", "queued", seq=2, kind="transient", ws="c")]
+    out = E.simulate(runs, {**env(workers=2), "one_at_a_time": ["static3d.run"]}, NOW, st)
+    assert out["t"]["expected_start"] == NOW and out["q"]["expected_start"] == NOW + 600
+    assert (out["t"]["position"], out["q"]["position"], out["q"]["ahead"]) == (1, 2, 1)
+    assert E.simulate(runs, env(workers=2), NOW, st)["q"]["expected_start"] == NOW                    # any other kind takes the free slot
+
+
 def test_the_accounts_that_already_started_more_wait_behind(st):
     feed(st, "coupled.run", [600.0] * 6)
     runs = [run("busy", "running", ws="z", started=NOW - 100),

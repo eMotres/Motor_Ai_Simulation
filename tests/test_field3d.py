@@ -6,7 +6,9 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import sys
+import threading
 import time
 
 import numpy as np
@@ -430,6 +432,37 @@ def test_a_run_that_is_too_large_is_refused_before_it_starts():
     assert S.too_large({"cells": 99, "memory_gb": None, "seconds": 1}, lim) == []
 
 
+@pytest.mark.parametrize("threads", [1, 2, 4])
+def test_the_shares_of_the_processes_add_up_to_the_memory_of_a_run(monkeypatch, threads):
+    """Those that compute side by side and the one that started them; a run that needs no others shares with its mesher.  A share can be made smaller, never larger."""
+    monkeypatch.setenv("MOTRES_FIELD3D_THREADS", str(threads))
+    monkeypatch.setenv("MOTRES_FIELD3D_MAX_GB", "24")
+    monkeypatch.delenv("MOTRES_FIELD3D_MAX_PROCESS_GB", raising=False)
+    for kind in S.CHOICES["solve_type"]:
+        others = S.side_by_side(kind)
+        assert others == (threads if kind == "period" and hasattr(os, "fork") else 1)
+        whole, share = S.limits(kind)["memory_gb"], S.limits(kind)["process_gb"]
+        assert whole == 24.0 and whole - 0.1 < (others + 1) * share <= whole
+        with monkeypatch.context() as m:
+            for typed, gives in (("1.5", 1.5), ("23", share)):
+                m.setenv("MOTRES_FIELD3D_MAX_PROCESS_GB", typed)
+                assert S.limits(kind)["process_gb"] == gives
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="a run is one process there")
+def test_a_mesh_that_does_not_fit_the_share_of_a_process_is_refused_with_the_reason(monkeypatch):
+    """Four processes have less each than two, and what one of them needs stays: the mesh that two can solve is refused to four, although the sum would be allowed."""
+    monkeypatch.setenv("MOTRES_FIELD3D_MAX_GB", "24")
+    monkeypatch.delenv("MOTRES_FIELD3D_MAX_PROCESS_GB", raising=False)
+    s, said = {**S.validate(S.presets(40.0, 0.5)["final"]), "h_solid_mm": 0.35}, {}
+    for threads in ("2", "4"):
+        monkeypatch.setenv("MOTRES_FIELD3D_THREADS", threads)
+        e = S.estimate(MACHINE, s, "turning")
+        assert e["memory_gb"] < 24.0 and 4.8 < e["process_gb"] < 8.0
+        said[threads] = S.too_large(e, S.limits("period"))
+    assert said["2"] == [] and [(p["code"], p["args"]["limit"], p["args"]["memory"]) for p in said["4"]] == [("process", 4.8, 24)]
+
+
 def test_what_the_solver_does_not_do_yet_is_said():
     assert E.capabilities()["solve_types"] == ["no_load", "static", "period"]
     asked = {"solve_type": "period", "coil_model": "strip", "element_order": 1, "symmetry": "sector_half"}
@@ -542,6 +575,22 @@ def test_a_sleeve_that_conducts_leaves_the_total_open(why):
     every = {"numbers": {k: {"value": 1.0} for k, _ in C.LOSSES}, "states": [{}], "warnings": [why], "solver": SOUND}
     t = C.tables(every, {"numbers": {"P_sleeve_W": 7.0}})
     assert t["losses"][-1]["key"] == "loss_sleeve_W" and t["losses"][-1]["value"] is None and t["losses"][-1]["ref"] == 7.0 and t["total"]["value"] is None and t["shaft"] == []
+
+
+def test_a_run_that_never_asked_about_its_sleeve_has_no_total():
+    """A version from before the question filed a sum that may lack a loss, and knows nothing of it.  Its parts stay on the page; the total, the power at the shaft and the
+    efficiency do not, and the page says why."""
+    every = {"solve_type": "period", "geometry": {"sleeve_thickness": 0.5}, "inputs": {"rpm": 3000.0, "mode": "motor"}, "states": [{}], "solver": SOUND,
+             "numbers": {**{k: {"value": 1.0} for k, _ in C.LOSSES}, "torque_mean_Nm": {"value": 2.0}}}
+    t = C.tables(every, TWO_D)
+    row = t["losses"][-1]
+    assert row["key"] == "loss_sleeve_W" and row["value"] is None and "sleeve_not_asked" in row["notes"] and [r["value"] for r in t["losses"][:-1]] == [1.0] * 6
+    assert t["total"]["value"] is None and t["total"]["notes"] == ["not_complete", "sleeve_not_asked"] and t["shaft"] == [] and t["left_out"] == []
+    for known in ({"solver": {**SOUND, "sleeve_conductivity_S_m": 0.0}}, {"geometry": {"sleeve_thickness": 0.0}}, {"geometry": {}}):          # it asked, or there is none
+        good = C.tables({**every, **known}, TWO_D)
+        assert good["total"]["value"] == 6.0 and [r["key"] for r in good["shaft"]] == ["power_shaft_W", "efficiency_pct"], known
+    asked = C.tables({**every, "warnings": ["sleeve_conductivity_unknown"]}, TWO_D)                                                            # it asked and nobody knew
+    assert asked["total"]["value"] is None and "sleeve_not_asked" not in asked["total"]["notes"]
 
 
 class Said:
@@ -864,26 +913,21 @@ def test_the_limits_end_a_process(tmp_path, fake, lim, text):
         go(tmp_path / "r", fake("hang"), **lim)
 
 
-def test_one_process_of_several_has_a_limit_of_its_own():
-    """Both limits are on the page: the sum is looked at from outside, one process is refused by the system itself."""
-    lim = S.limits()
-    assert 0 < lim["process_gb"] <= lim["memory_gb"]
-
-
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="only the Linux kernel limits a process from inside")
-@pytest.mark.parametrize("kind, threads, limit", [("static", "4", "1"), ("period", "1", "1"), ("period", "4", "0.5")])
+@pytest.mark.parametrize("kind, threads, limit", [("static", "4", "1.25"), ("period", "1", "1.25"), ("period", "4", "0.5")])
 def test_a_process_that_asks_for_too_much_is_refused_before_the_watcher_looks(tmp_path, monkeypatch, kind, threads, limit):
-    """The real solving process with a field that asks for 1.5 GB in one go: the kernel refuses it, the run says so in words and leaves nothing behind.  A process
-    that works alone may have all the memory of the run, one of several its part."""
+    """The real solving process with a field that asks for 1.5 GB in one go: the kernel refuses it, the run says so in words and leaves nothing behind.  Every process
+    has its share of the 2.5 GB of the run: a half with the mesher beside it, a fifth with four side by side."""
     (tmp_path / "greedy").mkdir()
     (tmp_path / "greedy" / "sitecustomize.py").write_text(
         "import motor_ai_sim.field3d.engine as e\ndef solve(spec, out, progress, cancelled):\n    bytearray(int(1.5e9))\ne.solve = solve\n", encoding="utf-8")
-    import os
     monkeypatch.setenv("PYTHONPATH", os.pathsep.join([str(tmp_path / "greedy"), os.environ.get("PYTHONPATH", "")]))
     monkeypatch.setenv("MOTRES_FIELD3D_THREADS", threads)
+    monkeypatch.setenv("MOTRES_FIELD3D_MAX_GB", "2.5")
+    monkeypatch.delenv("MOTRES_FIELD3D_MAX_PROCESS_GB", raising=False)
     spec = {**SPEC, "head": {**SPEC["head"], "solve_type": kind}, "settings": {"solve_type": kind}, "inputs": {"daxis_deg": 0.0}, "materials": {}}
     with pytest.raises(R.RunFailed, match="asked for more memory than the %s GB" % limit):
-        R.run(tmp_path / "r", spec, lambda p: None, lambda: False, limits={"memory_gb": 1.0, "process_gb": 0.5}, poll_s=0.05)
+        R.run(tmp_path / "r", spec, lambda p: None, lambda: False, poll_s=0.05)
     assert not (tmp_path / "r").exists() and not (tmp_path / "r.part").exists()
 
 
@@ -996,6 +1040,41 @@ def test_the_plan_of_a_motor_without_a_d_axis_counts_the_time_to_measure_it(env,
     axis_runs(folder, 20.0, 90.0, 30.0)
     first, typed = ask(None), ask(0)
     assert first["daxis_s"] == 30 and first["seconds"] == typed["seconds"] + 30
+
+
+def test_the_plan_names_the_limits_of_the_run_it_is_for(env, folder, solver, monkeypatch):                                      # noqa: F811
+    monkeypatch.setenv("MOTRES_FIELD3D_THREADS", "4")
+    for body, kind in ((BODY, "period"), (STILL, "static")):
+        p = client.post("/api/static3d/runs/plan", json=body, headers=env["admin"]).json()
+        assert p["settings"]["solve_type"] == kind and p["limits"] == S.limits(kind)
+
+
+def test_a_run_waits_for_the_3d_run_in_work_and_the_page_says_so(env, folder, solver):                                          # noqa: F811
+    """One at a time on the server, whoever started it.  The page learns that it waits for another one, and nothing of whose it is."""
+    from motor_ai_sim import jobs as J, workspace as WS
+    inside, leave = threading.Event(), threading.Event()
+
+    def another():
+        with WS.use_workspace(WS.workspace_for_identity("other@x.com")), WS.use_caller({"id": "other@x.com", "is_admin": False}):
+            with J.admit("static3d.run", run_id="theirs"):
+                inside.set()
+                leave.wait(30)
+
+    t = threading.Thread(target=another, daemon=True)
+    t.start()
+    try:
+        assert inside.wait(10)
+        run_id = client.post("/api/static3d/runs", json=BODY, headers=env["admin"]).json()["run_id"]
+        ask = lambda: client.get("/api/static3d/runs/progress", params={"run_id": run_id}, headers=env["admin"]).json()                 # noqa: E731
+        end = time.monotonic() + 10
+        while not (p := ask()).get("after_another") and time.monotonic() < end:
+            time.sleep(0.02)
+        assert p["status"] == "queued" and p["after_another"] is True and "theirs" not in json.dumps(p) and "other@" not in json.dumps(p)
+    finally:
+        leave.set()
+        t.join(10)
+    p = wait(run_id, env["admin"])
+    assert p["status"] == "done" and not p.get("after_another")
 
 
 def test_plan_start_progress_list_read_delete(env, folder, solver):                                                             # noqa: F811

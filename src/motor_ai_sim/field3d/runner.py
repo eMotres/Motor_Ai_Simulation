@@ -28,10 +28,6 @@ class RunCancelled(RuntimeError):
     pass
 
 
-def threads() -> int:
-    return max(1, int(S._env("MOTRES_FIELD3D_THREADS", 2)))
-
-
 def _motor_file(text: Optional[str], work: Path) -> Path:
     """The motor the run was asked for, as a file of its own.  The solver reads the winding, the materials and the mesh settings from the motor file, minutes or
     hours after the request when others wait before it; the live file may be another motor by then."""
@@ -48,15 +44,13 @@ def _motor_file(text: Optional[str], work: Path) -> Path:
 
 def _env(motor: Path, solve_type: str, lim: Mapping[str, float]) -> Dict[str, str]:
     """The child reads the machine from ``motor``; what belongs to the workspace and not to the motor (the shared library of materials, the d axes measured
-    before) it finds where the server has it.  A run over a period puts the threads it may use into processes that take the rotor positions side by side, one
-    thread each; that needs a fork, which Windows has not.  A process that is alone may use all the memory of the run, one of several ``process_gb``."""
+    before) it finds where the server has it.  Every process of the run gets the same share of its memory (:func:`settings.limits`)."""
     from motor_ai_sim import workspace as ws
     here = ws.workspace()
     env = {**os.environ, "MOTOR_AI_SIM_CONFIG": str(motor.resolve()), ws.ENV_SHARED_ROOT: str(here.shared_root), LIVE_ROOT: str(here.root)}
-    n = threads()
-    side_by_side = n if solve_type == "period" and hasattr(os, "fork") else 1
-    env.update({STARTER: str(os.getpid()), PROCESS_GB: "%g" % min(lim["memory_gb"], lim["process_gb"] if side_by_side > 1 else lim["memory_gb"])})
-    env.update({k: str(n // side_by_side) for k in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS")}, MOTRES_FIELD3D_WORKERS=str(side_by_side))
+    side_by_side = S.side_by_side(solve_type)
+    env.update({STARTER: str(os.getpid()), PROCESS_GB: "%g" % min(lim["memory_gb"], lim["process_gb"]), "MOTRES_FIELD3D_WORKERS": str(side_by_side)})
+    env.update({k: str(S.threads() // side_by_side) for k in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS")})
     src = str(Path(__file__).resolve().parents[2])
     env["PYTHONPATH"] = os.pathsep.join([src] + [p for p in env.get("PYTHONPATH", "").split(os.pathsep) if p and p != src])
     from motor_ai_sim.simulation.pardiso_runtime import pardiso_subprocess_env
@@ -132,12 +126,13 @@ def _watch(proc: subprocess.Popen, work: Path, on_progress: Callable[[Dict[str, 
 def run(folder: Path, spec: Mapping[str, Any], on_progress: Callable[[Dict[str, Any]], None], cancelled: Callable[[], bool],
         limits: Optional[Mapping[str, float]] = None, poll_s: float = 0.5, command: Optional[List[str]] = None) -> Path:
     """Solve ``spec`` into ``folder``.  The folder appears only when the run is complete; a run that failed or was cancelled leaves nothing."""
-    lim = {**S.limits(), **(limits or {})}
+    kind = str((spec.get("settings") or {}).get("solve_type") or "")
+    lim = {**S.limits(kind), **(limits or {})}
     work = folder.with_name(folder.name + PART)
     work.mkdir(parents=True, exist_ok=False)
     t0 = time.monotonic()
     try:
-        env = _env(_motor_file(spec.get("motor_file"), work), str((spec.get("settings") or {}).get("solve_type") or ""), lim)
+        env = _env(_motor_file(spec.get("motor_file"), work), kind, lim)
         write_json(work / SPEC, {k: v for k, v in spec.items() if k != "motor_file"})
         with open(work / "log.txt", "wb") as log:
             proc = subprocess.Popen((command or [sys.executable, "-m", "motor_ai_sim.field3d.child"]) + [str(work)], env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log)
@@ -155,7 +150,7 @@ def run(folder: Path, spec: Mapping[str, Any], on_progress: Callable[[Dict[str, 
                 raise RunFailed("the system ended the solver, most likely because the memory of the server ran out; it had used %.1f GB" % peak)
             tail = (work / "log.txt").read_text(encoding="utf-8", errors="replace")[-600:].strip()
             raise RunFailed(str(why.get("text") or "the solver ended without a result (code %s): %s" % (proc.returncode, tail)))
-        doc["solver"] = {**(doc.get("solver") or {}), "wall_s": round(time.monotonic() - t0, 1), "peak_gb": round(peak, 2), "threads": threads()}
+        doc["solver"] = {**(doc.get("solver") or {}), "wall_s": round(time.monotonic() - t0, 1), "peak_gb": round(peak, 2), "threads": S.threads()}
         for name in (SPEC, PROGRESS, MOTOR, "log.txt"):
             (work / name).unlink(missing_ok=True)
         write_json(work / RUN, doc)

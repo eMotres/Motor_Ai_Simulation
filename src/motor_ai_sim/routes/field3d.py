@@ -120,7 +120,7 @@ def _plan(req: PlanRequest, authorization: Optional[str]) -> Dict[str, Any]:
     if req.settings is None and req.preset not in presets:
         raise HTTPException(422, detail={"error": "unknown preset", "problems": [S.problem("preset", "choice", "unknown preset %r" % req.preset)]})
     raw = dict(presets[req.preset]) if req.settings is None else dict(req.settings)
-    est = None
+    est, lim = None, S.limits(str(raw.get("solve_type")))
     try:
         settings = S.validate(raw)
         problems += E.not_delivered(settings, caps)
@@ -134,11 +134,11 @@ def _plan(req: PlanRequest, authorization: Optional[str]) -> Dict[str, Any]:
             if inputs.get("daxis_deg") is None and settings["solve_type"] in S.AXIS_OF_2D:
                 axis_s = round(ST.axis_seconds() or DX.SECONDS)
                 est = {**est, "daxis_s": axis_s, **({"seconds": est["seconds"] + axis_s} if est.get("seconds") is not None else {})}
-            problems += S.too_large(est)
+            problems += S.too_large(est, lim)
     except S.SettingsError as e:
         settings, problems = raw, problems + e.problems
     return {"inputs": inputs, "override": override, "geometry": geo, "materials": mats, "machine": machine, "machine_print": fp2, "settings": settings,
-            "preset": S.preset_of(settings, presets), "presets": presets, "capabilities": caps, "limits": S.limits(), "estimate": est, "problems": problems, "two_d": two_d}
+            "preset": S.preset_of(settings, presets), "presets": presets, "capabilities": caps, "limits": lim, "estimate": est, "problems": problems, "two_d": two_d}
 
 
 def _deliverable(preset: Dict[str, Any], caps: Dict[str, Any]) -> Dict[str, Any]:
@@ -276,8 +276,10 @@ def run_progress(response: Response, run_id: str = ""):
         st["elapsed_s"] = round(now - float(st.get("solving") or now), 1)
         st["left_s"] = _left(st)
         if st["status"] == "queued":
-            rec = _JOBS.queue().status(st["run_id"])
+            q = _JOBS.queue()
+            rec = q.status(st["run_id"])
             st["queue"] = rec.public() if rec is not None else None
+            st["after_another"] = rec is not None and q.held_back(rec)              # one 3-D run at a time on the server; whose it is is not said
     return {k: v for k, v in st.items() if k not in ("cancel", "solving")}
 
 

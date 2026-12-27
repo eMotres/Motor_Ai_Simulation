@@ -19,34 +19,47 @@ ROOT = Path(__file__).resolve().parents[1]
 ENV = {**os.environ, "PYTHONPATH": os.pathsep.join([str(ROOT / "src"), str(ROOT), *filter(None, [os.environ.get("PYTHONPATH")])])}
 
 
+def stat(pid):
+    """What the kernel says of a process after its name, from its state on; empty when there is none."""
+    try:
+        return Path("/proc/%d/stat" % pid).read_text().rsplit(")", 1)[1].split()
+    except (FileNotFoundError, ProcessLookupError):
+        return []
+
+
+def began(pid):
+    """When it was started, in ticks since the system did (field 22 of its line): with the number it names one process, the number alone is given out again."""
+    return int(stat(pid)[19]) if stat(pid) else None
+
+
 @pytest.fixture
 def start():
-    """Starts a Python program and gives it with the numbers of its first line; whatever is left of it ends with the test."""
-    mine = []
+    """Starts a Python program and gives it with the numbers of its first line; whatever is left of it ends with the test, and nobody else who has its number by then."""
+    mine, theirs = [], {}
 
     def go(code, *args):
         p = subprocess.Popen([sys.executable, "-c", textwrap.dedent(code), *map(str, args)], stdout=subprocess.PIPE, text=True, env=ENV)
         mine.append(p)
         said = [int(q) for q in p.stdout.readline().split()]
-        mine.extend(said)
+        theirs.update({q: began(q) for q in said})
         return p, said
 
     yield go
-    for p in mine:
-        try:
-            os.kill(p if isinstance(p, int) else p.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-        if not isinstance(p, int):
-            p.wait(20)
-            p.stdout.close()
+    for p in mine:                                                              # our own children: their numbers stay theirs until we have waited for them
+        p.kill()
+        p.wait(20)
+        p.stdout.close()
+    end_only(theirs)
+
+
+def end_only(those):
+    for pid, when in those.items():
+        if when is not None and began(pid) == when:
+            os.kill(pid, signal.SIGKILL)
 
 
 def alive(pid):
-    try:
-        return Path("/proc/%d/stat" % pid).read_text().rsplit(")", 1)[1].split()[0] not in "ZX"
-    except (FileNotFoundError, ProcessLookupError):
-        return False
+    return bool(stat(pid)) and stat(pid)[0] not in "ZX"
 
 
 def gone(pid, within_s=5.0):
@@ -54,6 +67,21 @@ def gone(pid, within_s=5.0):
     while alive(pid) and time.monotonic() < end:
         time.sleep(0.05)
     return not alive(pid)
+
+
+def test_a_number_that_was_given_out_again_is_left_alone():
+    p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
+    try:
+        assert began(p.pid) > 0 and began(os.getpid()) <= began(p.pid)
+        for when in (began(p.pid) - 1, began(p.pid) + 1, None):
+            end_only({p.pid: when, 2 ** 22 + 1: 5})                                # the second number is beyond all that are given out
+        time.sleep(0.3)
+        assert alive(p.pid)
+        end_only({p.pid: began(p.pid)})
+        assert gone(p.pid)
+    finally:
+        p.kill()
+        p.wait(20)
 
 
 #: a helper that sits in native code and keeps the interpreter to itself: no other thread of it runs any more, so nothing written in Python could end it

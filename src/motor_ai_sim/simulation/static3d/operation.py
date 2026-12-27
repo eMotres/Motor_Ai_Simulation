@@ -235,6 +235,8 @@ class Operation:
             self._watch_steps(self.on_step)
             return [getattr(self, q[0])(*q[1:]) for q in jobs]
         if not self._crew:
+            from motor_ai_sim.simulation import gmsh_worker
+            gmsh_worker.stop()                               # the meshes are made: its memory is one of the shares given out now (field3d.settings.limits)
             ctx = multiprocessing.get_context("fork")
             for _ in range(self.workers):
                 here, there = ctx.Pipe()

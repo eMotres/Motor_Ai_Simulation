@@ -488,33 +488,37 @@ def _co_energy(sol, times):
 
 
 def test_a_listener_may_end_a_period(card):
-    """What the page does on Cancel: the exception comes through at once and nothing goes on, one process or several (in a process of its own, as below)."""
+    """What the page does on Cancel: the exception comes through at once and nothing goes on, one process or several (in a process of its own, as below).
+    With several of them the mesher is gone before they begin: its memory is a part of theirs."""
     import json
     import subprocess
     import sys
     code = """
 import json, multiprocessing, sys
 from motor_ai_sim.material_context import set_request_materials
+from motor_ai_sim.simulation import gmsh_worker as W
 from motor_ai_sim.simulation.static3d.operation import Operation
 from motor_ai_sim.simulation.static3d.wound_machine import WoundMachine
 set_request_materials({"assignment": {"stator_core": "B15AHV950M", "rotor_core": "B15AHV950M", "magnet": "F52SH_120C", "shaft": "Aluminium_6061"}, "materials": {}})
 class Enough(Exception): pass
+mesher = lambda: W._persistent._proc is not None and W._persistent._proc.poll() is None
 out = []
 for k in (2, 1):
     m, seen = WoundMachine.build(json.loads(sys.argv[1]), scale=2.5, box=2.0, steps=12), []
+    out.append(mesher())
     w = Operation(m, 12, tol=3e-2, workers=k)
     def step(number, misfit):
-        seen.append(misfit)
+        seen.append(mesher())
         if len(seen) > 2: raise Enough
     w.on_step = step
     try: w.period(10.0); out.append("went on")
-    except Enough: out.append(len(seen))
+    except Enough: out.append(seen)
     w.release(); m.release(); out.append(len(multiprocessing.active_children()))
 print("RESULT" + json.dumps(out))
 """
     q = subprocess.run([sys.executable, "-c", code, json.dumps(card, default=float)], capture_output=True, text=True, timeout=600)
     line = [v for v in q.stdout.splitlines() if v.startswith("RESULT")]
-    assert line and json.loads(line[0][6:]) == [3, 0, 3, 0], (line, q.stderr[-1500:])
+    assert line and json.loads(line[0][6:]) == [True, [False] * 3, 0, True, [True] * 3, 0], (line, q.stderr[-1500:])
 
 
 def test_workers_give_the_same_period(card):

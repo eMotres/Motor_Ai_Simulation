@@ -140,7 +140,7 @@
     "daxis": "With about {n} s to find the d axis, once per motor.",
     "memoryBasis": "Memory scaled from {from}.",
     "memoryNone": "Nobody has measured the memory of this kind of solve yet.",
-    "limits": "The server ends a run whose processes together hold more than {memory} GB; it looks once a second, so for a moment they may hold more. One process of several never gets more than {process} GB: the system refuses it at once."
+    "limits": "A run may hold {memory} GB. Each of its processes has an equal share, {process} GB here, and the system refuses more at once, so together they never hold more than the whole. The server makes one 3-D run at a time."
   },
   "time": {
     "s": "{value} s",
@@ -149,6 +149,7 @@
   },
   "progress": {
     "queued": "Waiting",
+    "afterAnother": "Waiting: another 3-D run is in work, and the server makes one at a time",
     "foreign": "A 3-D run of another motor is in work",
     "left": "about {time} left",
     "lost": "The server no longer knows this run: it was restarted. Start it again."
@@ -174,6 +175,7 @@
     "not_delivered": "{name}: this choice is not available yet",
     "cells": "About {value} million elements; the limit is {limit} million",
     "memory": "About {value} GB of memory; the limit is {limit} GB",
+    "process": "About {value} GB for the largest process of this run; each of them may have {limit} GB, its share of the {memory} GB for all. Coarser elements need less",
     "time": "About {value} hours; the limit is {limit} hours",
     "negative": "The current of the 2-D point is negative",
     "point_missing": "{name}: the 2-D point has no value",
@@ -386,11 +388,12 @@
     "few_angles": "Fewer than 96 rotor angles: not a final value.",
     "sampled": "The highest and the lowest torque at the rotor positions that were solved, {positions} in a period. A peak between two of them is not seen.",
     "magnet_slices": "Eddy currents in the magnets, {slices, plural, =1 {each in one piece} other {cut into # insulated slices along the shaft, each {slice} mm long (the length used: the stack holds a whole number of them)}}. The field of these currents themselves is left out.",
-    "sheet_currents": "With the currents in the plane of the sheets near the end faces and the field they make themselves: an approximation, checked on a single sheet. In strongly saturated iron its error is not known.",
+    "sheet_currents": "With the currents in the plane of the sheets near the end faces and the field they make themselves. An approximation, checked on a single sheet: the permeability of the sheets is frozen at that of one solved rotor position. In strongly saturated iron its error is not known.",
     "sheet_resistivity": "The card of this steel does not state its resistivity: 0.55 µΩm was taken, typical for silicon steel.",
-    "copper_ac_parts": "Beyond the plain resistance: {slots} W in the slots, {turns} W in the end turns. Near the end of the slot it is an approximation. The 2-D number holds the slots only.",
+    "copper_ac_parts": "Beyond the plain resistance: {slots} W in the slots, {turns} W in the end turns. Near the end of the slot it is an approximation, and in the end turns the harmonics above number {upTo} are cut off. The 2-D number holds the slots only.",
     "voltage_model": "From the flux linkages of a field without eddy currents and the resistance for direct current. What the additional losses in copper, iron and magnets add to the voltage is not in it.",
-    "shaft_currents": "Eddy currents in the shaft, as long as the stack, with the field they make themselves: an approximation, checked on a round cylinder. Conductivity {sigma} MS/m{stated, select, false {, assumed: the card of this material does not state it} other {}}.",
+    "shaft_currents": "Eddy currents in the shaft, as long as the stack, with the field they make themselves: an approximation, checked on a round cylinder. The permeability of a steel shaft is averaged over the whole shaft. Conductivity {sigma} MS/m{stated, select, false {, assumed: the card of this material does not state it} other {}}.",
+    "sleeve_not_asked": "This run is from a version that did not ask how well the sleeve around the magnets conducts. Its loss is not known, so there is no total and no efficiency. Run the point again.",
     "ref_other_temp": "The stored 2-D copper loss is at another copper temperature.",
     "ref_at_current": "Calculated without current. The 2-D inductances are those under load, where the iron is more saturated, so they are not set beside it.",
     "other": "A further number of the solver.",
@@ -398,7 +401,7 @@
     "lost": "Remanence lost for good under this load, mean over the volume of all magnets. The magnets start undamaged, and the rotor turns until they lose no more. The limit is 2 %. This holds for the current of this point and the rotor positions that were solved.",
     "not_complete": "A total is shown when every part has been calculated.",
     "not_settled": "A run that did not settle has no total and no efficiency. What did not settle is said under the numbers of the run.",
-    "shaft_side": "As in 2-D: the losses in iron, magnets and shaft brake the rotor, the copper losses are paid at the terminals. What the total leaves out is left out here too.",
+    "shaft_side": "The losses in iron, magnets and shaft brake the rotor and are taken off; the copper losses are counted at the terminals. The part of the loss in the strips that the turning magnets cause brakes the rotor too and is not taken off: the power is too high for a motor, too low for a generator, by {strips} W at most. In the 2-D torque it is contained. What the total leaves out is left out here too.",
     "ref_end_factor": "The 2-D value holds the factor {factor} for the ends of the stack.",
     "ends_torque": "The whole motor against its section alone: same mesh, same currents. Under load, where the iron is saturated, the ends take more torque than flux.",
     "ref_end_share": "The 2-D value is the share that the application takes off the torque for the ends."

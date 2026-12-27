@@ -55,11 +55,30 @@ def _env(name: str, default: float) -> float:
         return default
 
 
-def limits() -> Dict[str, float]:
-    """``memory_gb``: all processes of a run together, looked at from outside once a second.  ``process_gb``: one of several processes; the system itself refuses
-    more, at any moment.  Nothing here holds the sum at every moment: that takes a control group of its own, which a program in a container cannot make."""
+def threads() -> int:
+    """How many processors a run may use."""
+    return max(1, int(_env("MOTRES_FIELD3D_THREADS", 2)))
+
+
+def side_by_side(solve_type: str) -> int:
+    """How many processes of a run compute at the same time.  Over a period the rotor positions are shared out among them, one thread each; that needs a fork, which
+    Windows has not.  Any other run is one process with all the threads."""
+    return threads() if solve_type == "period" and hasattr(os, "fork") else 1
+
+
+def limits(solve_type: str = "period") -> Dict[str, float]:
+    """``memory_gb``: what a run may hold.  ``process_gb``: what each of its processes may ask for; the kernel refuses more there and then.
+
+    How the sum comes about.  A control group for a whole run is not to be had inside a container, so every process is limited by itself and the limits are made to
+    add up: ``process_gb`` = ``memory_gb`` / (processes side by side + 1), the one more being the process that started the others and waits with the mesh in its memory:
+    3 x 8 GB of 24 with two processes.  The mesher is a process too, but there is none any more when the others begin (``Operation._ask``); before that there are the
+    two of them, and in a run that needs no others for all its time: 2 x 12 GB.  So the processes of a run never hold more than ``memory_gb`` together, whatever happens in
+    them.  And there is one run at a time on the server (``jobs.ONE_AT_A_TIME``), so this is what all 3-D runs take.
+
+    ``MOTRES_FIELD3D_MAX_PROCESS_GB`` can lower the share of a process and never raise it."""
     gb = _env("MOTRES_FIELD3D_MAX_GB", 24.0)
-    return {"cells": MAX_CELLS, "memory_gb": gb, "process_gb": min(gb, _env("MOTRES_FIELD3D_MAX_PROCESS_GB", gb / 2)), "hours": _env("MOTRES_FIELD3D_MAX_HOURS", 24.0)}
+    share = math.floor(100.0 * gb / (side_by_side(solve_type) + 1)) / 100.0
+    return {"cells": MAX_CELLS, "memory_gb": gb, "process_gb": min(share, _env("MOTRES_FIELD3D_MAX_PROCESS_GB", share)), "hours": _env("MOTRES_FIELD3D_MAX_HOURS", 24.0)}
 
 
 def _round(v: float) -> float:
@@ -163,6 +182,9 @@ PRISMS = ("prisms", "turning")
 TIME_POWER = 1.64
 #: assumed, not measured: slightly more than proportional, as the factors of a sparse matrix grow
 MEMORY_POWER = 1.1
+#: what the largest process of a run asks for, against the mean of what its processes hold.  Measured with four side by side (80 mm, Final, 27 Dec 2026): the largest
+#: held 1.2 times the mean, and had asked for 1.2 times what it held; the limit of a process counts what was asked for
+LARGEST = 1.5
 
 
 #: weights fitted to 16 meshes of 40, 80 and 200 mm motors (26 Dec 2026): corners of the drawing, iron, band of the air gap, air around; within 10 % on all of them
@@ -274,7 +296,10 @@ def estimate(machine: Mapping[str, float], s: Mapping[str, Any], engine: str, ow
         # the nearest run may have no measured memory while another one of the same solver has
         heavy = [r for r in rows if r.get("gb")] or [r for r in MEASURED if r["engine"] == engine and r.get("gb")]
         if heavy:
-            out["memory_gb"] = round(max(0.7, _scaled(heavy, "gb", unknowns, MEMORY_POWER)), 1)
+            # each process side by side holds factors of its own, and the one that started them the mesh: a run with more of them needs as much more
+            many = lambda n: int(n or 1) + 1 if engine == "turning" and int(n or 1) > 1 else 1                                                                  # noqa: E731
+            one, n = _scaled([{**r, "one": float(r["gb"]) / many(r.get("threads"))} for r in heavy], "one", unknowns, MEMORY_POWER), many(side_by_side(s["solve_type"]))
+            out["memory_gb"], out["process_gb"] = round(max(0.7, n * one), 1), round(max(0.7 / n, LARGEST * one), 1)
             out["memory_basis"] = min(heavy, key=lambda r: abs(math.log(max(unknowns, 1) / float(r["unknowns"])))).get("from")
     return out
 
@@ -288,6 +313,9 @@ def too_large(est: Mapping[str, Any], lim: Optional[Mapping[str, float]] = None)
     if est.get("memory_gb") and est["memory_gb"] > lim["memory_gb"]:
         bad.append(problem("memory", "memory", "about %.0f GB of memory; the limit is %.0f GB" % (est["memory_gb"], lim["memory_gb"]),
                            value=round(est["memory_gb"]), limit=round(lim["memory_gb"])))
+    elif est.get("process_gb") and est["process_gb"] > lim.get("process_gb", math.inf):
+        bad.append(problem("memory", "process", "about %.1f GB for the largest process of the run; each of them may have %.1f GB, its share of %.0f GB for all"
+                           % (est["process_gb"], lim["process_gb"], lim["memory_gb"]), value=est["process_gb"], limit=round(lim["process_gb"], 1), memory=round(lim["memory_gb"])))
     if est.get("seconds") and est["seconds"] > lim["hours"] * 3600:
         bad.append(problem("time", "time", "about %.0f hours; the limit is %.0f hours" % (est["seconds"] / 3600, lim["hours"]), value=round(est["seconds"] / 3600), limit=round(lim["hours"])))
     return bad

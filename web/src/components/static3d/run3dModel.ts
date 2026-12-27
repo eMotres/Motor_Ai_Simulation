@@ -14,7 +14,7 @@ export interface Tables { main: TableRow[]; losses: TableRow[]; total: TableRow;
 export interface RunState { theta_deg: number; electrical_deg: number | null; current_A: Record<string, number>; fields: string[] }
 export interface RunDoc {
   run_id: string; preset: string; solve_type: string; older?: boolean; created_utc?: string; finished_utc?: string; regions: Region[]; states: RunState[]; has_coil: boolean; warnings: string[];
-  mesh: { kind: string; cells: number | null; unknowns: number | null }; solver: { wall_s?: number | null; peak_gb?: number | null; converged?: boolean | null; formulation?: string; error_bound?: number | null; error_meaning?: string; magnet_slices?: number | null; magnet_slice_mm?: number | null; copper_beyond_dc_in_slots_W?: number | null; copper_beyond_dc_in_end_turns_W?: number | null; shaft_conductivity_S_m?: number | null; shaft_conductivity_of_the_card?: boolean | null; sleeve_conductivity_S_m?: number | null; thin_iron?: { asked: number; across?: number; at_mm?: number; few?: number } | null };
+  mesh: { kind: string; cells: number | null; unknowns: number | null }; solver: { wall_s?: number | null; peak_gb?: number | null; converged?: boolean | null; formulation?: string; error_bound?: number | null; error_meaning?: string; magnet_slices?: number | null; magnet_slice_mm?: number | null; copper_beyond_dc_in_slots_W?: number | null; copper_beyond_dc_in_end_turns_W?: number | null; end_turns_up_to_harmonic?: number | null; shaft_conductivity_S_m?: number | null; shaft_conductivity_of_the_card?: boolean | null; sleeve_conductivity_S_m?: number | null; thin_iron?: { asked: number; across?: number; at_mm?: number; few?: number } | null };
   series: Record<string, number[]>; tables: Tables; inputs?: Record<string, unknown>; symmetry: { sector_deg: number; half_length: boolean };
 }
 export type Settings = Record<string, string | number | boolean>;
@@ -30,7 +30,9 @@ export interface Plan {
   inputs: Inputs; settings: Settings; preset: string; presets: Record<'quick' | 'final', Settings>; capabilities: Capabilities; limits: { cells: number; memory_gb: number; process_gb?: number; hours: number };
   estimate: Estimate | null; problems: Problem[]; machine: { od_mm: number; gap_mm: number; gap_radius_mm: number; sector_deg: number; stack_mm: number }; runs: RunRow[]; two_d: { missing?: string; computed_at?: string };
 }
-export interface Progress { status: 'idle' | 'queued' | 'running' | 'done' | 'error' | 'cancelled' | 'unknown'; run_id: string; stage: string; fraction: number; text: string; elapsed_s: number; left_s?: number | null; error: string | null; die: string | null; config: string | null; memory_gb: number | null }
+export interface Progress { status: 'idle' | 'queued' | 'running' | 'done' | 'error' | 'cancelled' | 'unknown'; run_id: string; stage: string; fraction: number; text: string; elapsed_s: number; left_s?: number | null; error: string | null; die: string | null; config: string | null; memory_gb: number | null; after_another?: boolean }
+/** What a queued run says: it waits for its turn, or for the 3-D run in work on the server, somebody else's perhaps: there is one at a time. */
+export const waitsFor = (p: Progress): string => (p.after_another ? 'progress.afterAnother' : 'progress.queued');
 
 // ── quantities ──
 export interface QuantityDef { id: string; q: VolumeQuantity; unit: string; signed: boolean; autoScale?: (r: VolumeRange) => { min: number; max: number } }

@@ -197,6 +197,16 @@ def _shaft_side(n3: Mapping[str, float], total: Optional[float], inputs: Mapping
     return out
 
 
+def _sleeve(doc: Mapping[str, Any]) -> Tuple[bool, bool]:
+    """``(is its loss open, because the run never asked)``.  A run says itself what it found out about its sleeve.  One of a version from before that question has a
+    sleeve and not a word about it: the total it was filed with may lack a loss, and today's card says nothing about the material of that day."""
+    if set(OPEN_SLEEVE) & set(doc.get("warnings") or ()):
+        return True, False
+    silent = "sleeve_conductivity_S_m" not in (doc.get("solver") or {})
+    never = doc.get("solve_type") == "period" and silent and float((doc.get("geometry") or {}).get("sleeve_thickness") or 0.0) > 0.0
+    return never, never
+
+
 def tables(doc: Mapping[str, Any], two_d: Mapping[str, Any]) -> Dict[str, Any]:
     n3 = {k: float(v["value"]) for k, v in (doc.get("numbers") or {}).items() if isinstance(v, Mapping) and isinstance(v.get("value"), (int, float))}
     n2: Mapping[str, float] = two_d.get("numbers") or {}
@@ -225,7 +235,8 @@ def tables(doc: Mapping[str, Any], two_d: Mapping[str, Any]) -> Dict[str, Any]:
             notes.append("voltage_model")
         main.append(_row(key, unit, None if v3 is None else v3 * k, None if v2 is None else v2 * k, diff, notes))
     delta = str((doc.get("inputs") or {}).get("star_delta") or "").lower().startswith("d")
-    of = LOSSES[:2] + ((ROUND_THE_DELTA,) if delta else ()) + LOSSES[2:] + ((SLEEVE,) if set(OPEN_SLEEVE) & set(doc.get("warnings") or ()) else ())
+    open_sleeve, never_asked = _sleeve(doc)
+    of = LOSSES[:2] + ((ROUND_THE_DELTA,) if delta else ()) + LOSSES[2:] + ((SLEEVE,) if open_sleeve else ())
     shown = {k for k, *_ in MAIN} | {k for k, _ in of} | {"gap_spill", "k_flux", "loss_total_W"}
     extra = [{"key": k, "unit": "", "value": v, "ref": None, "diff": None, "diff_unit": "", "notes": ["other"]} for k, v in sorted(n3.items()) if k not in shown]
     mine, theirs = (doc.get("inputs") or {}).get("coil_temp_c"), n2.get("coil_temp_C")
@@ -244,10 +255,14 @@ def tables(doc: Mapping[str, Any], two_d: Mapping[str, Any]) -> Dict[str, Any]:
             notes.append("sheet_resistivity")
         if k == "loss_shaft_W" and n3.get(k) and how.get("shaft_conductivity_S_m"):
             notes.append("shaft_currents")
+        if k == SLEEVE[0] and never_asked:
+            notes.append("sleeve_not_asked")
         losses.append(_row(k, "W", n3.get(k), None if other else _partner(p, n2), "pct", notes))
     v = [r["value"] for r in losses]
     ref = [r["ref"] for r in losses]
     open_ = ["not_complete"] if None in v else [] if how.get("converged") is True else ["not_settled"]         # a run that does not vouch for itself has no total
+    if never_asked:
+        open_.append("sleeve_not_asked")
     total = _row("loss_total_W", "W", None if open_ else sum(v), None if None in ref else sum(ref), "pct", open_)
     said = {k: two_d[k] for k in ("missing", "differs", "computed_at", "checked", "source") if two_d.get(k) is not None}
     if n2.get("shaft_k3d"):

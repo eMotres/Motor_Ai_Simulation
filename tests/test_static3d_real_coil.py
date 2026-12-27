@@ -749,4 +749,7 @@ def test_a_lost_face_is_refused_at_500_mm():
         with pytest.raises(RuntimeError, match="lost or duplicated"):
             check_region_area("stator", stator - lost, stator)
     with pytest.raises(RuntimeError, match="lost or duplicated"):
-        check_region_area("magnet", 8.0 - 0.01, 8.0)
+        check_region_area("magnet", 8.0 - 0.01, 8.0, edge_mm=4.0)
+    check_region_area("rotor", 146.5 + 0.0048, 146.5, edge_mm=20.0)         # the end of a long edge, moved to the point beside it
+    with pytest.raises(RuntimeError, match="lost or duplicated"):
+        check_region_area("rotor", 146.5 + 0.0048, 146.5, edge_mm=2.0)

@@ -323,7 +323,7 @@ def _build_section_mesh_2d_impl(section: MotorSection,
         try:
             gmsh.option.setNumber("General.Terminal", 1 if verbose else 0)
             gmsh.option.setNumber("Geometry.Tolerance", 1e-6)
-            gmsh.option.setNumber("Geometry.ToleranceBoolean", 1e-3)
+            gmsh.option.setNumber("Geometry.ToleranceBoolean", JOINED_MM)
             gmsh.model.add("static3d_section")
             occ = gmsh.model.occ
 
@@ -670,21 +670,29 @@ def _curves_on_solid_boundaries(gmsh, section: MotorSection, r_box: float,
     return sorted(set(out))
 
 
+#: Points closer together than this [mm] are one point for the boolean.
+JOINED_MM = 1e-3
+
 #: What a region's meshed area may differ from its polygon's, as a part of that polygon.  Measured: 1e-15 on the public
 #: 24-slot example at 30, 100 and 500 mm; 3e-10 with every corner of the 500 mm stator rounded in steps of 0.002 mm; at most
-#: 1.2e-5 over 325 machines of 12 to 500 mm, on a 500 mm stator whose border has points closer together than the 1e-3 mm at
-#: which the boolean joins them (Geometry.ToleranceBoolean below).  A face that is really lost or counted twice is a hundred
-#: times more: one rounded corner of a magnet is 1e-3 of the magnet and 2e-4 of a stator of the same machine.
+#: 1.2e-5 over 324 machines of 12 to 500 mm, on a 500 mm stator whose border has points closer together than JOINED_MM.  A
+#: face that is really lost or counted twice is a hundred times more: one rounded corner of a magnet is 1e-3 of the magnet
+#: and 2e-4 of a stator of the same machine.  The narrow rim of a large rotor is small beside the length of its border: there
+#: 3.2e-5 was the end of one long edge moved to the point beside it, so that much of its longest edge is let pass as well.
 REGION_AREA_TOL = 3e-5
 
 
-def check_region_area(name: str, meshed_mm2: float, polygon_mm2: float, tol: float = REGION_AREA_TOL) -> None:
-    """Refuse a cross-section whose meshed region is not the polygon it was made from."""
-    if abs(meshed_mm2 - polygon_mm2) > tol * max(polygon_mm2, 1.0):
+def check_region_area(name: str, meshed_mm2: float, polygon_mm2: float, tol: float = REGION_AREA_TOL, edge_mm: float = 0.0) -> None:
+    """Refuse a cross-section whose meshed region is not the polygon it was made from; ``edge_mm``: the longest edge of the polygon."""
+    if abs(meshed_mm2 - polygon_mm2) > max(tol * max(polygon_mm2, 1.0), 0.5 * JOINED_MM * edge_mm):
         raise RuntimeError(
             f"region {name!r} meshed at {meshed_mm2:.6f} mm^2 but its polygon is "
             f"{polygon_mm2:.6f} mm^2 — the cross-section boolean lost or "
             "duplicated geometry")
+
+
+def _longest_edge(poly) -> float:
+    return max(float(np.hypot(*(np.roll(q, -1, axis=0) - q).T).max()) for part in _poly_parts(poly) for q in map(np.array, _shapely_rings(part)))
 
 
 def _extract_section(gmsh, section: MotorSection,
@@ -714,7 +722,7 @@ def _extract_section(gmsh, section: MotorSection,
     # A boolean that quietly duplicated or dropped a face shows up here and
     # nowhere else until the field is already wrong.
     for r in section.regions:
-        check_region_area(r.name, _tri_area(xyz[:2], t[:, tri_region == names[r.name]]), r.area_mm2)
+        check_region_area(r.name, _tri_area(xyz[:2], t[:, tri_region == names[r.name]]), r.area_mm2, edge_mm=_longest_edge(r.polygon))
 
     used = np.unique(t)
     remap = -np.ones(xyz.shape[1], dtype=np.int64)

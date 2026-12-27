@@ -193,11 +193,22 @@ def test_loaded_run_carries_the_current_in_the_wire(runs):
     assert 0.0 < doc["numbers"]["demag_margin_min_T"]["value"] < 2.1                                                               # cold: knee near -0.6 T, B in a magnet below 1.44 T
 
 
+def in_the_magnets(run, name):
+    """``(volumes, values)`` of one map in every element of the magnets."""
+    g, v = run.mesh(), np.asarray(run.field(0, name), float).ravel()
+    x, y = g["p2"][:, g["t2"]]
+    volume = np.outer(np.diff(g["z"]), 0.5 * np.abs((x[1] - x[0]) * (y[2] - y[0]) - (x[2] - x[0]) * (y[1] - y[0]))).ravel()
+    return volume[np.isfinite(v)], v[np.isfinite(v)]
+
+
 def test_current_against_the_magnets_weakens_them(runs):
-    """gamma = 90 degrees is current on the negative d axis: less flux in the phases, less flux density in the magnets.  A current turned by one slot does not do this."""
+    """gamma = 90 degrees is current on the negative d axis: less flux in the phases, less flux density in the magnets.  A current turned by one slot does not do this.
+    Asked of the magnets as a whole (0.0075 T less on three meshes): their worst point lies in a corner beside a rib of a tenth of a millimetre, and there the rib
+    decides, not the current."""
     idle, against = (runs[k][0]["numbers"] for k in ("no_load", "against"))
     assert against["flux_linkage_Wb"]["value"] < 0.98 * idle["flux_linkage_pm_Wb"]["value"]
-    assert against["demag_margin_min_T"]["value"] < idle["demag_margin_min_T"]["value"] - 0.01
+    (volume, weak), (_v, strong) = (in_the_magnets(runs[k][1], "demag_margin") for k in ("against", "no_load"))
+    assert 0.005 < volume @ (strong - weak) / volume.sum() < 0.01
 
 
 def test_what_speaks_against_a_period():
@@ -267,11 +278,8 @@ def test_a_period_gives_every_number_of_the_page(at_work):
             "loss_copper_ac_W", "loss_iron_stator_W", "loss_iron_rotor_W", "loss_magnet_W", "loss_shaft_W", "demag_margin_min_T", "magnet_lost_pct"} <= set(n)
     assert all(n[k] > 0.0 for k in n if k.startswith(("loss_", "inductance_", "flux_", "torque_", "emf_"))) and 0.8 < n["k_flux"] < 1.0
     assert run.doc["numbers"]["torque_mean_Nm"]["method"] == "energy" and n["inductance_end_H"] < 0.5 * n["inductance_q_H"]
-    g, left = run.mesh(), run.field(0, "br_left_pct")                                          # the number of the magnets is the mean of their map
-    x, y = g["p2"][:, g["t2"]]
-    volume = np.outer(np.diff(g["z"]), 0.5 * np.abs((x[1] - x[0]) * (y[2] - y[0]) - (x[2] - x[0]) * (y[1] - y[0]))).ravel()
-    of = np.isfinite(left)
-    assert n["magnet_lost_pct"] == pytest.approx(100.0 - (volume[of] @ left[of]) / volume[of].sum(), abs=1e-4) and 0.0 <= n["magnet_lost_pct"] < 2.0
+    volume, left = in_the_magnets(run, "br_left_pct")                                          # the number of the magnets is the mean of their map
+    assert n["magnet_lost_pct"] == pytest.approx(100.0 - (volume @ left) / volume.sum(), abs=1e-4) and 0.0 <= n["magnet_lost_pct"] < 2.0
     assert run.doc["solver"]["magnets_settled"] is True
     t = compare.tables(run.doc, {"missing": "no_run"})
     assert t["total"]["value"] == pytest.approx(sum(v for k, v in n.items() if k.startswith("loss_"))) and "not_complete" not in t["total"]["notes"]

@@ -40,7 +40,7 @@ def _taken_off(n: Mapping[str, float]) -> Optional[float]:
 def _copper_dc(n: Mapping[str, float]) -> Optional[float]:
     if n.get("P_cu_dc_W") is not None:
         return n["P_cu_dc_W"]
-    i, ohm = n.get("I_phase_rms_A"), n.get("R_phase_ohm")
+    i, ohm = n.get("I_winding_rms_A", n.get("I_phase_rms_A")), n.get("R_phase_ohm")          # the resistance of a winding goes with its current, not with that of the lead
     return 3.0 * i * i * ohm if i is not None and ohm is not None else None
 
 
@@ -125,7 +125,7 @@ def stored_2d(inputs: Mapping[str, Any], machine: Optional[str] = None, geometry
     """``{"numbers", "computed_at", "daxis_deg", "checked", "source"}`` of the 2-D result of this duty point, or ``{"missing": reason}``: ``no_duty``,
     ``no_run``, ``older_coils`` (solved before 26 Dec 2026 with the coils on the teeth between the wound ones: said first, whatever else differs),
     ``other_motor`` (its geometry, materials or winding are not those of the 3-D run; ``differs`` names what is otherwise than in the catalogue),
-    ``unequal_sets`` (the two sets of its winding carry unequal currents), ``other_point``.  ``checked`` is False when it cannot be said which motor it is of.  ``source``: ``run`` = the last 2-D run of the point, ``card`` = the
+    ``unequal_sets`` (the two sets of its winding carry unequal currents), ``other_drive`` (its current is no sine), ``other_point``.  ``checked`` is False when it cannot be said which motor it is of.  ``source``: ``run`` = the last 2-D run of the point, ``card`` = the
     result stored with the catalogue motor.  The position of the d axis belongs to the motor, not to the point: a run of the same motor gives it whatever its
     current was."""
     if not (inputs.get("die") and inputs.get("config") and inputs.get("duty")):
@@ -162,6 +162,8 @@ def _filed(inputs: Mapping[str, Any], machine: Optional[str], geometry: Optional
         return {"missing": "other_motor"}
     if card2d.unequal_sets({**numbers, **(row.get("text") or {})}):
         return {"missing": "unequal_sets", **axis}
+    if not card2d.a_sine((row.get("text") or {}).get("drive")):
+        return {"missing": "other_drive", **axis}
     if not same_point(inputs, numbers):
         return {"missing": "other_point", **axis}
     return {"numbers": numbers, "computed_at": row.get("computed_at"), "daxis_deg": numbers.get("daxis_deg"), "checked": checked, "source": "run"}

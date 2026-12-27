@@ -140,6 +140,10 @@ def block(point: Mapping[str, Any], geo: Mapping[str, Any], mats: Mapping[str, A
         out["unknown"] = odd                                 # what this run cannot read it cannot feed
     if not out.get("connection") and _winding_block().get("connection"):
         out["connection"] = str(_winding_block()["connection"])   # as the 2-D run does when its request names none
+    if not out.get("star_delta") and in_delta({"star_delta": _connection_in_work()}):
+        out["star_delta"] = "delta"                          # the same for the way the phases are joined; without a word it is a star
+    if in_delta(out) and "current_A_rms" in out:
+        out[OF_A_WINDING] = round(winding_current(out), 6)   # shown beside the current of the leads; a run without it is from before 27 Dec 2026, see there
     out.update(winding_in_work())
     out["materials"] = {k: mats["assignment"][k] for k in MAGNETIC_PARTS if mats["assignment"].get(k)}
     own = {v: mats["materials"][v] for v in out["materials"].values() if v in mats["materials"]}
@@ -156,6 +160,29 @@ def block(point: Mapping[str, Any], geo: Mapping[str, Any], mats: Mapping[str, A
         out["strips"] = conductors_per_slot(geo)             # split rows: a run from before 27 Dec 2026 gave each strip only its share of the coil's current
     out["stack_mm"] = geo.get("motor_length")
     return out
+
+
+#: the current in each winding of a delta, in the block of its runs only
+OF_A_WINDING = "winding_A_rms"
+
+
+def in_delta(inputs: Mapping[str, Any]) -> bool:
+    return str(inputs.get("star_delta") or "").strip().lower().startswith("d")
+
+
+def winding_current(inputs: Mapping[str, Any]) -> float:
+    """What flows in the winding of a phase [A rms]: the one place where the current of a duty becomes that of a winding, for every 3-D solver.
+
+    The current of a duty is that of the three leads between motor and inverter, in a star and in a delta, as the 2-D run takes it (``routes/simulation.py``).
+    A winding of a star carries the current of its lead, a winding of a delta 1/sqrt(3) of it.  Until 27 Dec 2026 a 3-D run gave it all: such a run of a delta
+    machine is outdated."""
+    lead = float(inputs["current_A_rms"])
+    return lead / math.sqrt(3.0) if in_delta(inputs) else lead
+
+
+def _connection_in_work() -> str:
+    from motor_ai_sim.routes.simulation import _effective_star_delta
+    return _effective_star_delta()
 
 
 def _shares(scale: Any) -> str:
@@ -177,7 +204,7 @@ _NAMES = ("die", "config", "duty")
 def checksum(inputs: Mapping[str, Any], solve_type: str = "static") -> str:
     """A magnets-only run does not depend on the current, so a new current does not outdate it; its flux linkage and inductances are those of a phase, so the
     connection does.  The d axis is no input of its own, it follows from the motor: :func:`axis_moved` looks at it."""
-    skip = set(_NAMES) | {"drive", "daxis_deg"} | ({"current_A_rms", "gamma_deg", "rpm", "coil_temp_c", "star_delta", "mode", "open_set", "set_shares", "unknown", "coil_placement"} if solve_type == "no_load" else set())
+    skip = set(_NAMES) | {"drive", "daxis_deg"} | ({"current_A_rms", "gamma_deg", "rpm", "coil_temp_c", "star_delta", "mode", "open_set", "set_shares", "unknown", "coil_placement", OF_A_WINDING} if solve_type == "no_load" else set())
     return fingerprint({k: v for k, v in inputs.items() if k not in skip})
 
 
@@ -213,6 +240,8 @@ def changes(then: Mapping[str, Any], now: Mapping[str, Any], geo_then: Optional[
     if solve_type != "no_load" and then.get("coil_placement") != now.get("coil_placement") and then.get("geometry_fp") == now.get("geometry_fp"):
         out.append({"key": "coils", "from": None, "to": None, "unit": ""})
     out += [{"key": k, "from": then.get(k), "to": now.get(k), "unit": ""} for k in WINDING if then.get(k) != now.get(k)]
+    if solve_type != "no_load" and in_delta(then) and in_delta(now) and then.get(OF_A_WINDING) is None and now.get(OF_A_WINDING) is not None:
+        out.append({"key": OF_A_WINDING, "from": None, "to": None, "unit": ""})
     if then.get("strips") != now.get("strips") and then.get("geometry_fp") == now.get("geometry_fp"):
         out.append({"key": "strips", "from": None, "to": None, "unit": ""})
     if then.get("parts") != now.get("parts"):

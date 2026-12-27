@@ -24,6 +24,8 @@
     "unnamed": "not saved",
     "point": "Point",
     "current": "Current per phase, rms",
+    "currentOfLead": "Current per lead, rms",
+    "inEachWinding": "{value} in each winding",
     "gamma": "Current angle γ",
     "speed": "Speed",
     "mode": "Mode",
@@ -224,6 +226,7 @@
     "geometryKey": "geometry, {key}",
     "coils": "teeth the coils stand on (corrected on 26 December 2026)",
     "strips": "current in strips laid side by side (corrected on 27 December 2026)",
+    "winding_A_rms": "current in the windings of a delta (corrected on 27 December 2026: it was √3 times too high)",
     "layout": "winding layout",
     "layers": "layers of the winding",
     "other": "inputs"
@@ -332,7 +335,8 @@
     "other_motor_named": "No 2-D numbers yet: the motor on this page is not the one of the stored 2-D run. Otherwise than in the catalogue: {changes}. Run this point again on the Electromagnetic page, then the 2-D numbers appear here.",
     "older_coils": "No 2-D numbers yet: the stored 2-D run is older than 26 December 2026 and has the coils on the teeth between the wound ones. Run this point again on the Electromagnetic page, then they appear here.",
     "other_point": "No 2-D numbers yet: the stored 2-D run is at another current, angle, speed or magnet temperature. Run this point again on the Electromagnetic page, then they appear here.",
-    "unequal_sets": "No 2-D numbers: in the stored 2-D run the two winding sets carry unequal currents; a 3-D run feeds both alike."
+    "unequal_sets": "No 2-D numbers: in the stored 2-D run the two winding sets carry unequal currents; a 3-D run feeds both alike.",
+    "other_drive": "No 2-D numbers: this 3-D run feeds a sine. The stored 2-D result of this duty was calculated with another curve of the current, so its torque and losses differ even at the same rms value."
   },
   "openPart": {
     "loss_copper_ac_W": "extra copper loss in the slot (AC)",
@@ -402,7 +406,7 @@
     "not_complete": "A total is shown when every part has been calculated.",
     "not_settled": "A run that did not settle has no total and no efficiency. What did not settle is said under the numbers of the run.",
     "shaft_side": "Taken off are the losses in iron, magnets and shaft; the copper losses are counted at the terminals. How much of the loss by eddy currents in strips, magnets and shaft the turning rotor really pays, this older run does not say, so no difference from 2-D is given. What the total leaves out is left out here too.",
-    "shaft_side_eddies": "The iron loss brakes the rotor and is taken off. The eddy currents in strips, magnets and shaft are driven partly by the turning rotor, partly by the changing phase currents: only the rotor's part is taken off, {drag} of {eddies} W; the rest is drawn at the terminals, like the other copper losses. What the total leaves out is left out here too.",
+    "shaft_side_eddies": "The iron loss brakes the rotor and is taken off. The eddy currents in strips, magnets and shaft are driven partly by the turning rotor, partly by the changing phase currents: the rotor pays {drag} of their {eddies} W, the rest is drawn at the terminals, like the other copper losses. The currents in magnets and shaft can also push the rotor forward: its part is then small or negative, and the torque can be higher than in an older result that takes the whole loss off. What the total leaves out is left out here too.",
     "ref_end_factor": "The 2-D value holds the factor {factor} for the ends of the stack.",
     "ends_torque": "The whole motor against its section alone: same mesh, same currents. Under load, where the iron is saturated, the ends take more torque than flux.",
     "ref_end_share": "The 2-D value is the share that the application takes off the torque for the ends."

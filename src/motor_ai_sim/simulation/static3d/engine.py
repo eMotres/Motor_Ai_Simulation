@@ -325,6 +325,7 @@ def _sleeve(geo: Mapping[str, Any], temp_c: Optional[float], out: Any, more: Dic
 def _turning(spec: Mapping[str, Any], out: Any, go_on: Callable[..., None], hold: List[Any]) -> None:
     """One sixth of an electrical period without current and with the current of the 2-D point: torque, voltage, inductances, magnets, losses."""
     from motor_ai_sim.field3d.engine import currents, hot_magnet, magnet_conductivity, shaft_conductivity, solved_gamma, winding_resistivity
+    from motor_ai_sim.field3d.inputs import winding_current
     from motor_ai_sim.field3d.settings import passes
     from .magnets import MagnetState
     from .operation import Operation
@@ -334,7 +335,7 @@ def _turning(spec: Mapping[str, Any], out: Any, go_on: Callable[..., None], hold
     m = _machine(spec, steps)
     hold.append(m)
     section, magnet, paths = m.section, hot_magnet(spec), _paths(given, m.section)
-    rpm, gamma, coil_rms = float(given["rpm"]), solved_gamma(given), float(given["current_A_rms"]) / paths
+    rpm, gamma, coil_rms = float(given["rpm"]), solved_gamma(given), winding_current(given) / paths
     knee, turns = knee_flux_density(magnet), rpm / 60.0 * section.pole_pairs
     _describe(m, out)
     more: Dict[str, Any] = {"thin_iron": _thin_iron(m, spec, out), "left_out": list(LEFT_OUT)}

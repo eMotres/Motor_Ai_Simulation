@@ -426,7 +426,9 @@ class Operation:
         for k, m in steel.items():
             wanted[k]["sheets"] = (js, SheetLoss.sample, m.index)
         if eddy is not None:
-            wanted["flat"]["magnets"], wanted["whole"]["magnets"] = (js, MagnetLoss.plane, eddy.tri), (None, MagnetLoss.sample, eddy.tri, eddy.z)
+            wanted["flat"]["magnets"] = (js, MagnetLoss.plane, eddy.tri)
+            if ends:
+                wanted["whole"]["magnets"] = (None, MagnetLoss.sample, eddy.tri, eddy.z)
         shafts = {k: ShaftLoss(self.machine, shaft_sigma, m) for k, m in (("flat", self.flat0), ("whole", None)) if k == "flat" or ends} if shaft_sigma > 0.0 and rpm else {}
         for k, m in shafts.items():
             wanted[k]["shaft"] = (js, ShaftLoss.sample, *m.place)

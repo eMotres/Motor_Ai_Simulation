@@ -14,6 +14,7 @@ import numpy as np
 
 from motor_ai_sim.simulation.static3d.engine import knee_flux_density      # the one limit of the magnet, for both solvers
 
+from .inputs import winding_current
 from .run_format import RunWriter, kind_of, sector_copies
 from .settings import problem
 
@@ -226,7 +227,7 @@ def currents(spec: Mapping[str, Any], section: Any, theta_deg: float, axis_turne
     slot further, 210 degrees with 28 or 56 poles."""
     from motor_ai_sim.simulation.static3d.winding3d import phase_currents
     i = spec["inputs"]
-    amps, _ = phase_currents(section, float(i["current_A_rms"]), solved_gamma(i), theta_deg, connection=i.get("connection"),
+    amps, _ = phase_currents(section, winding_current(i), solved_gamma(i), theta_deg, connection=i.get("connection"),
                              daxis_deg=(float(i["daxis_deg"]) + axis_turned_deg) % 360.0)
     return {k: float(v) for k, v in amps.items()}
 

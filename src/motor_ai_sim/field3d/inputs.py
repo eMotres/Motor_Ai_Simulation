@@ -17,6 +17,8 @@ from .settings import AXIS_OF_2D, problem
 POINT = {"current_A_rms": ("A", True), "gamma_deg": ("deg", True), "rpm": ("rpm", True), "coil_temp_c": ("°C", False), "magnet_temp_c": ("°C", False),
          "daxis_deg": ("deg", False)}
 TEXTS = ("die", "config", "duty", "connection", "star_delta", "mode", "drive")
+#: what drives a point of the 2-D side with a voltage; any other drive but "current" is a current that is no sine
+VOLTAGE_DRIVES = ("voltage", "pwm_voltage")
 #: parts whose material changes the magnetic field
 MAGNETIC_PARTS = ("stator_core", "rotor_core", "magnet", "shaft", "sleeve")
 #: geometry keys that no solve reads: they describe the drawing or the bookkeeping
@@ -98,6 +100,13 @@ def block(point: Mapping[str, Any], geo: Mapping[str, Any], mats: Mapping[str, A
             out[k] = _plain(v)
     if out.get("current_A_rms", 0) < 0:
         raise InputError("current_A_rms", "negative", "the current of the 2-D point is negative")
+    if point.get("six_phase_open_set") not in (None, "", 0, "0", "none"):
+        out["open_set"] = str(point["six_phase_open_set"])   # one of two winding sets without current: kept, so that it is refused and not forgotten
+    if not out.get("connection"):
+        from motor_ai_sim.config import get_config
+        stored = ((get_config() or {}).get("winding") or {}).get("connection")
+        if stored:
+            out["connection"] = str(stored)                  # as the 2-D run does when its request names none
     out["materials"] = {k: mats["assignment"][k] for k in MAGNETIC_PARTS if mats["assignment"].get(k)}
     own = {v: mats["materials"][v] for v in out["materials"].values() if v in mats["materials"]}
     if own:
@@ -120,9 +129,9 @@ _NAMES = ("die", "config", "duty")
 
 
 def checksum(inputs: Mapping[str, Any], solve_type: str = "static") -> str:
-    """A magnets-only run does not depend on the current, so a new current does not outdate it.  The d axis is no input of its own, it follows from the motor:
-    :func:`axis_moved` looks at it."""
-    skip = set(_NAMES) | {"drive", "daxis_deg"} | ({"current_A_rms", "gamma_deg", "rpm", "coil_temp_c", "connection", "star_delta", "mode", "coil_placement"} if solve_type == "no_load" else set())
+    """A magnets-only run does not depend on the current, so a new current does not outdate it; its flux linkage and inductances are those of a phase, so the
+    connection does.  The d axis is no input of its own, it follows from the motor: :func:`axis_moved` looks at it."""
+    skip = set(_NAMES) | {"drive", "daxis_deg"} | ({"current_A_rms", "gamma_deg", "rpm", "coil_temp_c", "star_delta", "mode", "open_set", "coil_placement"} if solve_type == "no_load" else set())
     return fingerprint({k: v for k, v in inputs.items() if k not in skip})
 
 
@@ -145,7 +154,7 @@ def changes(then: Mapping[str, Any], now: Mapping[str, Any], geo_then: Optional[
         return []
     out: List[Dict[str, Any]] = []
     for k in (*POINT, "connection", "star_delta", "mode"):
-        if solve_type == "no_load" and k != "magnet_temp_c":
+        if solve_type == "no_load" and k not in ("magnet_temp_c", "connection"):
             continue
         if moved if k == "daxis_deg" else not _same(then.get(k), now.get(k)):
             out.append({"key": k, "from": then.get(k), "to": now.get(k), "unit": POINT.get(k, ("",))[0]})
@@ -168,16 +177,53 @@ def changes(then: Mapping[str, Any], now: Mapping[str, Any], geo_then: Optional[
     return out or [{"key": "other", "from": None, "to": None, "unit": ""}]
 
 
-def ready(inputs: Mapping[str, Any], solve_type: str) -> List[InputError]:
-    """What is missing on the 2-D side before this kind of run can start."""
+def ready(inputs: Mapping[str, Any], solve_type: str, geo: Optional[Mapping[str, Any]] = None) -> List[InputError]:
+    """What is missing on the 2-D side before this kind of run can start, and what a 3-D run cannot do: it feeds a balanced sine, the same in every parallel
+    path.  Any other point is refused here, never turned into one.  ``geo``: the geometry of the run, for the questions to its winding."""
     bad: List[InputError] = []
     if solve_type != "no_load":
         for k, (_u, needed) in POINT.items():
             if needed and inputs.get(k) is None:
                 bad.append(InputError(k, "point_missing", "the 2-D point has no value for %s" % k))
-        if str(inputs.get("drive") or "current") != "current":
+        drive = str(inputs.get("drive") or "current")
+        if drive in VOLTAGE_DRIVES:
             bad.append(InputError("drive", "voltage", "the 2-D point is driven by a voltage; a 3-D run needs a point with a given current"))
+        elif drive != "current":
+            bad.append(InputError("drive", "waveform", "the current of the 2-D point is no sine (%s); a 3-D run feeds a sine" % drive))
+        if inputs.get("open_set"):
+            bad.append(InputError("open_set", "open_set", "set %s of the winding is switched off in this point; a 3-D run feeds both sets alike" % inputs["open_set"]))
     for part in ("stator_core", "rotor_core", "magnet"):
         if not (inputs.get("materials") or {}).get(part):
             bad.append(InputError("materials", "no_material", "no material is chosen for %s" % part, part=part))
-    return bad
+    return bad + (_winding(inputs, geo, solve_type) if geo else [])
+
+
+def _winding(inputs: Mapping[str, Any], geo: Mapping[str, Any], solve_type: str) -> List[InputError]:
+    """The first thing about the winding that a 3-D run cannot do."""
+    from motor_ai_sim.config import get_config
+    from motor_ai_sim.simulation.geometry_2d import build_winding_layout, parse_winding_layout
+    from motor_ai_sim.simulation.static3d.phases import coils_of, equal_paths, every_sixth
+    from motor_ai_sim.winding import coils_per_phase, connection_error, parse_connection
+    wind = dict((get_config() or {}).get("winding") or {})
+    slots, pairs = int(float(geo.get("num_slots") or 0)), int(float(geo.get("num_poles") or 0)) // 2
+    text = str(wind.get("layout") or "").strip()
+    typed = len(parse_winding_layout(text)) if text else slots
+    if typed != slots:                                       # an empty slot, or the layout of another stator: 2-D goes over to the automatic one in silence
+        return [InputError("layout", "layout_gaps", "the typed winding layout has %d entries, the stator %d slots" % (typed, slots), have=typed, slots=slots)]
+    try:
+        coils = coils_of(build_winding_layout(slots, pairs, single_layer=int(float(wind.get("layers") or 1)) == 1, layout_str=text or None))
+    except ValueError as e:
+        return [InputError("layout", "layout_coils", "the winding layout does not fit this stator: %s" % e)]
+    conn = inputs.get("connection")
+    if conn:
+        wrong = connection_error(str(conn), slots)
+        if wrong:
+            return [InputError("connection", "connection", wrong, value=str(conn), coils=coils_per_phase(slots))]
+        paths = int(parse_connection(str(conn))[0])
+        if not equal_paths(coils, pairs, paths):
+            return [InputError("connection", "paths", "the %d parallel paths of a phase cannot be given coils with the same voltages: their currents are not equal, "
+                               "and a 3-D run takes equal ones" % paths, paths=paths)]
+    if solve_type == "period" and not every_sixth(coils, pairs):
+        return [InputError("solve_type", "sixth", "this winding is not in the same state again after 60 electrical degrees: a run over a period is not possible, one "
+                           "at a single angle is")]
+    return []

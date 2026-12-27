@@ -124,7 +124,7 @@ def _plan(req: PlanRequest, authorization: Optional[str]) -> Dict[str, Any]:
     try:
         settings = S.validate(raw)
         problems += E.not_delivered(settings, caps)
-        problems += [e.problem for e in I.ready(inputs, settings["solve_type"])]
+        problems += [e.problem for e in I.ready(inputs, settings["solve_type"], geo)]
         if foreign is not None and settings["solve_type"] in S.AXIS_OF_2D:
             problems.append(S.problem("daxis_deg", "foreign_axis", "the d axis of the 2-D side, %.4g deg, is another motor's: this one has it at %.4g deg; clear the field"
                                       % (inputs["daxis_deg"], foreign), value=inputs["daxis_deg"], own=foreign))

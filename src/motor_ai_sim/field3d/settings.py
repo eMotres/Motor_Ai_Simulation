@@ -109,11 +109,15 @@ def validate(raw: Mapping[str, Any]) -> Dict[str, Any]:
     return out
 
 
+#: rotor angles a period without current needs at least: with 24 the 13th harmonic of the voltage looks like the 11th
+IDLE_ANGLES = 48
+
+
 def passes(n_angles: int) -> Tuple[int, int]:
-    """Rotor positions really solved for ``n_angles`` in a period: without current every second one of a sixth (only the voltage is asked for), with the current
-    every one and the first of the next sixth (what changes from one to the next drives the currents in the magnets)."""
+    """Rotor positions really solved for ``n_angles`` in a period, without current and with it: those of one sixth.  Without current only the voltage is asked
+    for, and every second one is enough as long as ``IDLE_ANGLES`` of a period stay."""
     n = int(n_angles) // SIXTH
-    return n // 2 if n % 2 == 0 else n, n + 1
+    return n // 2 if n % 2 == 0 and int(n_angles) >= 2 * IDLE_ANGLES else n, n
 
 
 def preset_of(s: Mapping[str, Any], of: Mapping[str, Mapping[str, Any]]) -> str:

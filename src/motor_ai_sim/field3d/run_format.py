@@ -111,6 +111,29 @@ def check_number(name: str, value: Any, method: Optional[str]) -> Dict[str, Any]
     return {"value": v, **({"method": str(method)} if method else {})}
 
 
+def check_period(doc: Mapping[str, Any]) -> None:
+    """A run over a period has all the rotor angles it was asked for, and every curve a value at each of them."""
+    n = int((doc.get("settings") or {}).get("n_angles") or 0)
+    if doc.get("solve_type") != "period" or not n:
+        return
+    have, curves = len(doc.get("states") or []), {k: len(v) for k, v in (doc.get("series") or {}).items()}
+    if have != n or any(v != n for v in curves.values()):
+        raise FormatError("a period of %d rotor angles is not complete: %d of them%s" % (n, have, "".join(", %s %d" % q for q in sorted(curves.items()))))
+
+
+def check_whole(folder: Path, doc: Mapping[str, Any]) -> None:
+    """Only a run that came to its end is a result: every file it names is there, as long as it was written, and no rotor angle is missing."""
+    if doc.get("status") != "done":
+        raise FormatError("%s did not come to its end" % folder.name)
+    files = doc.get("files") or {}
+    named = [MESH, *(s.get("file") for s in doc.get("states") or [] if s.get("fields")), *([(doc.get("mean") or {}).get("file")] if doc.get("mean") else []),
+             *([COIL] if doc.get("coils") else [])]
+    lost = sorted({str(f) for f in named if f not in files} | {f for f, v in files.items() if not (folder / f).is_file() or (folder / f).stat().st_size != v.get("bytes")})
+    if lost:
+        raise FormatError("%s: missing or cut off: %s" % (folder.name, ", ".join(lost)))
+    check_period(doc)
+
+
 # ── writer ──
 
 class RunWriter:
@@ -222,6 +245,7 @@ class RunWriter:
     def finish(self, **more: Any) -> Dict[str, Any]:
         if not self.cells or not self.doc["states"]:
             raise FormatError("a run has a mesh and at least one rotor angle")
+        check_period(self.doc)
         known = np.isfinite(self.margin) if self.margin is not None else np.zeros(1, bool)
         if known.any():
             self.number("demag_margin_min_T", self.margin[known].min())
@@ -252,6 +276,7 @@ class Run:
         doc = json.loads((folder / RUN).read_text(encoding="utf-8"))
         if doc.get("format") != FORMAT or int(doc.get("format_version") or 0) > VERSION:
             raise FormatError("%s is not a 3-D run this version can read" % folder.name)
+        check_whole(folder, doc)
         return cls(folder, doc)
 
     def _npz(self, name: str):

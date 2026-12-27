@@ -116,6 +116,43 @@ def test_the_demagnetisation_map_is_the_rule_of_the_2d_page():
     assert remanence_left(B, [(np.array([0]), east)], SimpleNamespace(bh_curve=None)) == {}
 
 
+def test_a_run_that_is_not_whole_is_not_opened(tmp_path):
+    """A result is all of its files, as long as they were written, and all of its rotor angles; what broke off is never shown as one."""
+    import shutil
+
+    def broken(name, change):
+        d = tmp_path / name
+        shutil.copytree(tmp_path / "good", d)
+        doc = json.loads((d / "run.json").read_text(encoding="utf-8"))
+        change(d, doc)
+        (d / "run.json").write_text(json.dumps(doc), encoding="utf-8")
+        with pytest.raises(FormatError) as e:
+            Run.open(d)
+        return str(e.value)
+
+    def cut(d, doc):                                                                             # noqa: ARG001 (the document stays as it is)
+        (d / "mesh.npz").write_bytes((d / "mesh.npz").read_bytes()[:-1])
+
+    write_run(tmp_path / "good", coil=True)
+    assert "end" in broken("a", lambda d, doc: doc.update(status="running"))
+    assert "state_000.npz" in broken("b", lambda d, doc: (d / "state_000.npz").rename(d / "gone"))
+    assert "mesh.npz" in broken("c", cut)
+    assert "coil.npz" in broken("d", lambda d, doc: doc["files"].pop("coil.npz"))
+    w = RunWriter(tmp_path / "period", {"solve_type": "period", "settings": {"n_angles": 6}})
+    w.mesh_prism([[0, 1, 0], [0, 0, 1]], [[0], [1], [2]], [0, 1], [[1]], REGIONS, {})
+    for j in range(5):
+        w.state(10.0 * j)
+    with pytest.raises(FormatError, match="6 rotor angles is not complete: 5"):
+        w.finish()
+    w.state(50.0)
+    w.series("torque_Nm", [1.0] * 5, "energy")
+    with pytest.raises(FormatError, match="torque_Nm 5"):
+        w.finish()
+    w.series("torque_Nm", [1.0] * 6, "energy")
+    w.finish()
+    assert len(Run.open(tmp_path / "period").doc["states"]) == 6
+
+
 def test_a_run_without_a_winding_body_has_none(tmp_path):
     assert coil_block(write_run(tmp_path / "a")) is None
 
@@ -216,6 +253,8 @@ def test_a_run_of_the_magnets_alone_does_not_depend_on_the_current():
     a, b = I.block(PT, GEO, MATS), I.block({**PT, "current_A_rms": 99, "rpm": 1}, GEO, MATS)
     assert I.changes(a, b, solve_type="no_load") == [] and I.changes(a, b, solve_type="static")
     assert [c["key"] for c in I.changes(a, I.block({**PT, "magnet_temp_c": 100}, GEO, MATS), solve_type="no_load")] == ["magnet_temp_c"]
+    one, two = (I.block({**PT, "connection": c}, GEO, MATS) for c in ("2S", "2P"))
+    assert [c["key"] for c in I.changes(one, two, solve_type="no_load")] == ["connection"]                                        # half the turns in series: half the flux linkage of a phase
 
 
 def test_what_is_missing_on_the_2d_side_is_named():
@@ -224,6 +263,45 @@ def test_what_is_missing_on_the_2d_side_is_named():
     assert {e.field for e in I.ready(a, "no_load")} == {"materials"}
     with pytest.raises(I.InputError):
         I.block({"current_A_rms": -1}, GEO, MATS)
+
+
+def test_a_point_that_a_3d_run_cannot_feed_is_refused_and_never_changed(monkeypatch):
+    """The run gives all phases a balanced sine, the same in every parallel path.  Everything else is named before anything is solved."""
+    from motor_ai_sim import config
+    ask = lambda point, solve_type="period", geo=GEO: [e.problem for e in I.ready(I.block({**PT, "connection": "2S", **point}, geo, MATS), solve_type, geo)]  # noqa: E731
+    code = lambda *a, **k: [p["code"] for p in ask(*a, **k)]                                                                                                 # noqa: E731
+    assert ask({}) == [] and ask({"drive": "current", "six_phase_open_set": 0}) == []
+    assert code({"drive": "pwm_voltage"}) == ["voltage"] and code({"drive": "custom_current"}) == code({"drive": "bldc_current"}) == ["waveform"]
+    assert code({"six_phase_open_set": 2}) == ["open_set"] and code({"drive": "voltage", "six_phase_open_set": 2}, "no_load") == []                          # without current there is nothing to feed
+    wrong, = ask({"connection": "4P"})
+    assert (wrong["code"], wrong["field"], wrong["value"], wrong["coils"]) == ("connection", "connection", "4P", 2)
+    big = {**GEO, "num_slots": 24, "num_poles": 22}
+    paths, = ask({"connection": "4P"}, geo=big)                                                                                 # 4 coils of a phase, but only in pairs with the same voltage
+    assert (paths["code"], paths["paths"]) == ("paths", 4) and ask({"connection": "2S-2P"}, geo=big) == []
+    typed = lambda text: monkeypatch.setattr(config, "get_config", lambda: {"winding": {"layers": 1, "layout": text, "connection": "2S"}})                    # noqa: E731
+    typed("A|a|c|C|B|b|a|A|C|c|b|B")
+    assert ask({}) == [] and ask({"connection": None}) == []
+    typed("A|a|c|C|B|b|a|A|C|c||")                                                                                              # two slots left empty: 2-D takes the automatic winding in silence
+    gaps, = ask({})
+    assert (gaps["code"], gaps["have"], gaps["slots"]) == ("layout_gaps", 10, 12)
+    typed("A|b|c|C|B|a|a|A|C|c|b|B")
+    assert code({}) == code({}, "static") == ["layout_coils"]
+    typed("A|a|B|b|c|C|a|A|C|c|b|B")                                                                                            # as many coils in every phase, two of them changed over
+    assert code({}) == ["sixth"] and code({}, "static") == []
+
+
+def test_every_refusal_has_its_words_in_both_languages():
+    import pathlib
+    import re
+    root = pathlib.Path(__file__).resolve().parents[1]
+    codes = set(re.findall(r'InputError\("\w+", "(\w+)"', (root / "src/motor_ai_sim/field3d/inputs.py").read_text(encoding="utf-8")))
+    assert {"voltage", "waveform", "open_set", "layout_gaps", "layout_coils", "connection", "paths", "sixth"} <= codes
+    warned = set(re.findall(r'(?:out\.warning|bad\.append)\("(\w+)"\)', (root / "src/motor_ai_sim/simulation/static3d/engine.py").read_text(encoding="utf-8")))
+    assert {"work_apart", "magnets_still_losing", "magnet_conductivity_assumed"} <= warned
+    for lang in ("en", "zh-CN"):
+        said = json.loads((root / "web/src/locales" / lang / "field3d.json").read_text(encoding="utf-8"))
+        assert codes <= set(said["problem"]) and warned <= set(said["warning"]), lang
+        assert set(re.findall(r'"(sampled|magnet_slices|sheet_resistivity|few_angles)"', (root / "src/motor_ai_sim/field3d/compare.py").read_text(encoding="utf-8"))) <= set(said["note"]), lang
 
 
 #: read by web/src/modules/viewer3d/tests/fieldPicture.test.mjs too: both ends of the wire against the same bytes
@@ -265,9 +343,9 @@ def test_final_has_the_steps_a_final_ripple_needs_and_fits_the_limits():
     assert e["seconds"] > 0 and e["memory_gb"] > 0 and S.too_large(e, S.limits()) == []
 
 
-@pytest.mark.parametrize("n, idle, busy", [(48, 4, 9), (96, 8, 17), (24, 2, 5), (6, 1, 2), (18, 3, 4)])
+@pytest.mark.parametrize("n, idle, busy", [(48, 8, 8), (96, 8, 16), (192, 16, 32), (24, 4, 4), (6, 1, 1), (90, 15, 15), (102, 17, 17)])
 def test_a_period_is_solved_as_one_sixth_and_once_more_without_current(n, idle, busy):
-    assert S.passes(n) == (idle, busy)
+    assert S.passes(n) == (idle, busy) and busy % idle == 0 and 6 * idle >= min(n, S.IDLE_ANGLES)
     assert S.estimate(MACHINE, S.validate({**S.presets(40.0, 0.5)["quick"], "n_angles": n}), "turning")["states"] == idle + busy
 
 
@@ -352,7 +430,17 @@ def test_inductances_without_current_are_not_compared_with_those_under_load():
 
 def test_a_ripple_of_few_steps_is_no_reference_and_no_result():
     rows = {r["key"]: r for r in C.tables({"numbers": {"torque_ripple_pct": {"value": 5.0}}, "states": [{}] * 12}, TWO_D)["main"]}
-    assert rows["torque_ripple_pct"]["ref"] is None and set(rows["torque_ripple_pct"]["notes"]) == {"ref_few_steps", "few_angles"}
+    assert rows["torque_ripple_pct"]["ref"] is None and set(rows["torque_ripple_pct"]["notes"]) == {"ref_few_steps", "few_angles", "sampled"}
+    many = {r["key"]: r for r in C.tables({"numbers": {"torque_ripple_pct": {"value": 5.0}}, "states": [{}] * 96}, TWO_D)["main"]}
+    assert set(many["torque_ripple_pct"]["notes"]) == {"ref_few_steps", "sampled"}                                                # read at 96 places: said as well, a peak between them is not seen
+
+
+def test_a_loss_says_what_it_was_taken_from():
+    doc = {"numbers": {"loss_magnet_W": {"value": 2.0}, "loss_iron_stator_W": {"value": 3.0}, "loss_iron_rotor_W": {"value": 1.0}}, "states": [{}],
+           "solver": {"magnet_slices": 2, "magnet_slice_mm": 6.0, "sheet_resistivity_assumed": ["stator"]}}
+    notes = lambda d: {r["key"]: r["notes"] for r in C.tables(d, TWO_D)["losses"] if r["value"] is not None}                      # noqa: E731
+    assert notes(doc) == {"loss_magnet_W": ["magnet_slices"], "loss_iron_stator_W": ["sheet_resistivity"], "loss_iron_rotor_W": []}
+    assert notes({**doc, "solver": {}}) == {"loss_magnet_W": [], "loss_iron_stator_W": [], "loss_iron_rotor_W": []}
 
 
 def test_the_total_is_given_only_when_every_part_is_there():
@@ -506,7 +594,8 @@ if mode == "hang":
 if mode == "slow": time.sleep(1.2)
 w = RunWriter(folder, {**spec["head"], "inputs": spec["inputs"], "geometry": spec["geometry"], "settings": spec["settings"]})
 w.mesh_prism([[0, 1e-3, 0], [0, 0, 1e-3]], [[0], [1], [2]], [0, 1e-3], [[1]], [{"id": 1, "name": "stator_core", "kind": "stator"}], {}, unknowns=9)
-w.state(0.0, B=np.ones((3, 1)))
+for j in range(spec["settings"]["n_angles"] if spec["head"].get("solve_type") == "period" else 1):
+    w.state(1.0 * j, **({"B": np.ones((3, 1))} if j == 0 else {}))
 w.finish()
 """
 SPEC = {"head": {"solve_type": "static", "preset": "quick"}, "inputs": {}, "geometry": {}, "settings": {}}

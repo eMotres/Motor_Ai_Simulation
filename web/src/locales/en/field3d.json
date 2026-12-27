@@ -80,7 +80,7 @@
   },
   "tip": {
     "solve_type": "Magnets only: no current. One angle: with current, rotor standing still. Full period: the rotor turns; torque, back-EMF, inductances, demagnetisation and losses.",
-    "n_angles": "Rotor angles spread over one electrical period, a multiple of 6. One sixth of them is solved, the rest follows from the symmetry. A torque ripple is final from 96 on.",
+    "n_angles": "Rotor angles spread over one electrical period, a multiple of 6. One sixth of them is solved, the rest follows from the symmetry. The torque ripple is read at these angles only; with fewer than 96 it is not a final value.",
     "coil_model": "Real coil: the wound strip with its bends. Simplified: straight sides joined by arcs.",
     "symmetry": "The part of the machine that is solved. The rest is drawn by symmetry.",
     "element_order": "Second order gives a smoother and more exact field on the same mesh and takes longer.",
@@ -173,6 +173,13 @@
     "negative": "The current of the 2-D point is negative",
     "point_missing": "{name}: the 2-D point has no value",
     "voltage": "The 2-D point is driven by a voltage; a 3-D run needs a given current",
+    "waveform": "The current of the 2-D point is not a sine; a 3-D run feeds a sine",
+    "open_set": "One of the two winding sets is switched off in this point; a 3-D run feeds both alike",
+    "layout_gaps": "The winding layout typed on the 2-D side has {have} entries, the stator has {slots} slots",
+    "layout_coils": "The winding layout typed on the 2-D side does not fit this stator: both sides of a coil, around every second tooth, must be of one phase, and every phase needs as many coils",
+    "connection": "Connection {value} does not fit: a phase of this winding has {coils} coils",
+    "paths": "The {paths} parallel paths of a phase cannot be given coils with the same voltages, so their currents differ; a 3-D run feeds them alike",
+    "sixth": "This winding is not in the same state again after 60 electrical degrees, so a full period cannot be run; one angle can",
     "foreign_axis": "The d axis typed on the 2-D side ({value}°) belongs to another motor; this one has it at {own}°. Clear the field",
     "no_material": "No material is chosen for the {part}",
     "geometry": "The geometry in work has no slots or no poles"
@@ -326,6 +333,7 @@
   "row": {
     "torque_mean_Nm": "Torque, mean",
     "torque_ripple_pct": "Torque ripple",
+    "torque_ripple_sampled": "Torque ripple, sampled at {positions} positions",
     "flux_linkage_pm_Wb": "Flux linkage, magnets",
     "flux_linkage_Wb": "Flux linkage, loaded",
     "emf_phase_rms_V": "Back-EMF, phase",
@@ -348,11 +356,14 @@
     "no_partner": "Exists in 3-D only.",
     "ref_few_steps": "The stored 2-D ripple was taken with fewer than 96 steps per period and is not a final value.",
     "few_angles": "Fewer than 96 rotor angles: not a final value.",
+    "sampled": "The highest and the lowest torque at the rotor positions that were solved, {positions} in a period. A peak between two of them is not seen.",
+    "magnet_slices": "Eddy currents in the magnets, {slices, plural, =1 {each in one piece} other {cut into # insulated slices of {slice} mm along the shaft}}. The field of these currents themselves is left out.",
+    "sheet_resistivity": "With the currents in the plane of the sheets at the end faces. The card of this steel does not state its resistivity: 0.55 µΩm was taken, typical for silicon steel.",
     "ref_other_temp": "The stored 2-D copper loss is at another copper temperature.",
     "ref_at_current": "Calculated without current. The 2-D inductances are those under load, where the iron is more saturated, so they are not set beside it.",
     "other": "A further number of the solver.",
     "knee": "The knee is the point of the magnet's curve, at the temperature of the magnet, from which 2 % of the remanence is lost for good. The least margin is that of the worst single cell; the volume counts every cell beyond the knee. The magnet starts undamaged.",
-    "lost": "Remanence lost for good under this load, mean over the volume of all magnets. The magnets start undamaged, and the rotor turns until they lose no more. The limit is 2 %.",
+    "lost": "Remanence lost for good under this load, mean over the volume of all magnets. The magnets start undamaged, and the rotor turns until they lose no more. The limit is 2 %. This holds for the current of this point and the rotor positions that were solved.",
     "not_complete": "A total is shown when every part has been calculated."
   },
   "source2d": {
@@ -387,6 +398,7 @@
     "simplified_end_turns": "Simplified end turns",
     "daxis_2d_elsewhere": "The d axis of the 2-D point is not where this model finds it; the run used its own",
     "magnets_still_losing": "The magnets were still losing remanence when the run stopped: the loss is at least the one shown",
+    "work_apart": "The mean torque and the work of the currents over the period are more than 1 % apart: do not use the numbers",
     "magnet_conductivity_assumed": "The card of the magnet does not say how well it conducts: a rare-earth magnet is taken as a sintered one, a ferrite as an insulator",
     "delta_current_missing": "Delta winding: the current that circulates in the closed triangle, its copper loss and its braking torque are not calculated in 3-D yet"
   }

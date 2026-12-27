@@ -10,13 +10,14 @@ import { fmt, fmtDiff, periodRows, span, thousands, when, type RunDoc, type Tabl
 
 const cell = { fontSize: 13, py: 0.5, px: 0.5, whiteSpace: 'nowrap' } as const;
 /** Notes that change what a number is worth: they are seen, not only found under the pointer. */
-const SEEN = ['few_angles', 'ref_few_steps', 'ref_other_temp', 'ref_at_current', 'knee'];
+const SEEN = ['few_angles', 'sampled', 'ref_few_steps', 'ref_other_temp', 'ref_at_current', 'knee'];
 /** Up to here the row stays plain: the limit is 2 % of the remanence lost for good, and a few cells at an edge are always beyond the knee. */
 const MAGNET_LIMIT_PCT = 2, OF_THE_MAGNET = ['magnet_lost_pct', 'demag_volume_pct'];
-const Rows: React.FC<{ rows: TableRow[]; total?: TableRow }> = ({ rows, total }) => {
+/** `said`: numbers of the run that its notes name. */
+const Rows: React.FC<{ rows: TableRow[]; total?: TableRow; said: Record<string, unknown> }> = ({ rows, total, said }) => {
   const { t } = useTranslation('field3d');
   const line = (r: TableRow, bold = false): React.ReactNode => {
-    const w = bold ? 700 : 400, name = t(`row.${r.key}`, { defaultValue: r.key }), notes = r.notes.map((n) => t(`note.${n}`, { defaultValue: '' })).filter(Boolean).join(' ');
+    const w = bold ? 700 : 400, name = t(r.notes.includes('sampled') ? 'row.torque_ripple_sampled' : `row.${r.key}`, { ...said, defaultValue: r.key }), notes = r.notes.map((n) => t(`note.${n}`, { ...said, defaultValue: '' })).filter(Boolean).join(' ');
     const open = r.notes.some((n) => SEEN.includes(n)), amber = r.notes.includes('few_angles') || (OF_THE_MAGNET.includes(r.key) && (r.value ?? 0) > MAGNET_LIMIT_PCT) ? 'warning.dark' : undefined;
     return <Tr key={r.key} data-row={r.key}>
       <TableCell sx={{ ...cell, fontWeight: w, whiteSpace: 'normal', cursor: notes ? 'help' : undefined }}><Tooltip title={open ? '' : notes} arrow enterTouchDelay={0}><span>{name}</span></Tooltip>{open && <Box component="span" data-testid="run3d-note" sx={{ color: amber, ml: 0.5 }}><HelpTip title={notes} /></Box>}</TableCell>
@@ -40,6 +41,7 @@ const Run3DTables: React.FC<{ run: RunDoc | null; empty: string }> = ({ run, emp
   if (!run) return <Card title={t('compare.title')} testId="run3d-compare"><Box sx={{ fontSize: 13 }}>{empty}</Box></Card>;
   const { tables: T } = run, pts = name ? periodRows(run, name) : [], mean2d = name === 'torque_Nm' ? T.main.find((r) => r.key === 'torque_mean_Nm')?.ref ?? null : null, wall = run.solver.wall_s ? span(run.solver.wall_s) : null;
   const open = T.losses.filter((r) => r.value === null), partly = open.length > 0 && open.length < T.losses.length;
+  const said = { positions: run.states.length, slices: run.solver.magnet_slices ?? 0, slice: fmt(run.solver.magnet_slice_mm ?? 0) };
   const source = T.two_d.source ? t(`source2d.${T.two_d.source}`, { date: when(T.two_d.computed_at, i18n.language, true) }) : '';
   const facts: Array<[string, string]> = [
     [t('fact.mesh'), run.mesh.cells ? t(`fact.${run.mesh.kind}`, { n: thousands(run.mesh.cells) }) : t('notMeasured')], [t('fact.unknowns'), run.mesh.unknowns ? thousands(run.mesh.unknowns) : t('notMeasured')],
@@ -49,10 +51,10 @@ const Run3DTables: React.FC<{ run: RunDoc | null; empty: string }> = ({ run, emp
     <Card title={t('compare.title')} tip={[t('compare.tip'), source].filter(Boolean).join(' ')} testId="run3d-compare">
       {T.two_d.missing && <Alert severity="info" sx={{ py: 0, mb: 0.5, fontSize: 13 }}>{T.two_d.differs?.length ? t('missing2d.other_motor_named', { changes: list(T.two_d.differs) }) : t(`missing2d.${T.two_d.missing}`)}</Alert>}
       {T.two_d.checked === false && <Alert severity="warning" sx={{ py: 0, mb: 0.5, fontSize: 13 }}>{t('unchecked2d')}</Alert>}
-      <Rows rows={T.main} />
+      <Rows rows={T.main} said={said} />
       {T.main.some((r) => r.value !== null && r.ref !== null) && <Box data-testid="run3d-scope" sx={{ mt: 0.5, fontSize: 12, color: 'text.secondary' }}>{t('compare.scope')}</Box>}
     </Card>
-    <Card title={t('losses.title')} testId="run3d-losses"><Rows rows={T.losses} total={T.total} />
+    <Card title={t('losses.title')} testId="run3d-losses"><Rows rows={T.losses} total={T.total} said={said} />
       {partly && <Box data-testid="run3d-open-losses" sx={{ mt: 0.5, fontSize: 12, color: 'text.secondary' }}>{t('losses.open', { parts: open.map((r) => t(`openPart.${r.key}`, { defaultValue: t(`row.${r.key}`, { defaultValue: r.key }) })).join(', ') })}</Box>}
     </Card>
     <Card title={t('period.title')} testId="run3d-period" right={names.length > 1 ? <Select size="small" value={name} onChange={(e) => setCurve(e.target.value)} inputProps={{ 'aria-label': t('period.title') }}>{names.map((c) => <MenuItem key={c} value={c}>{t(`curve.${c}`, { defaultValue: c })}</MenuItem>)}</Select> : undefined}>

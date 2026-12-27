@@ -54,6 +54,8 @@ MAIN: Tuple[Tuple[str, str, float, Partner, str], ...] = (
 )
 LOSSES: Tuple[Tuple[str, Partner], ...] = (("loss_copper_dc_W", _copper_dc), ("loss_copper_ac_W", _copper_ac), ("loss_iron_stator_W", "P_core_stator_W"),
                                        ("loss_iron_rotor_W", "P_core_rotor_W"), ("loss_magnet_W", "P_mag_W"), ("loss_shaft_W", "P_shaft_W"))
+#: loss of a sheet steel -> the part it is in
+STEEL = {"loss_iron_stator_W": "stator", "loss_iron_rotor_W": "rotor"}
 #: below this number of rotor positions per period a ripple is not a final value (the rule of the whole application)
 RIPPLE_STEPS = 96
 
@@ -156,18 +158,23 @@ def tables(doc: Mapping[str, Any], two_d: Mapping[str, Any]) -> Dict[str, Any]:
         if key == "torque_ripple_pct":
             if v2 is not None and float(n2.get("n_steps_per_period") or 0) < RIPPLE_STEPS:
                 v2, notes = None, notes + ["ref_few_steps"]
-            if key in n3 and angles < RIPPLE_STEPS:
-                notes.append("few_angles")
+            if key in n3:
+                notes += ["sampled"] + (["few_angles"] if angles < RIPPLE_STEPS else [])
         v3 = n3.get(key)
         main.append(_row(key, unit, None if v3 is None else v3 * k, None if v2 is None else v2 * k, diff, notes))
     shown = {k for k, *_ in MAIN} | {k for k, _ in LOSSES} | {"gap_spill", "k_flux", "loss_total_W"}
     extra = [{"key": k, "unit": "", "value": v, "ref": None, "diff": None, "diff_unit": "", "notes": ["other"]} for k, v in sorted(n3.items()) if k not in shown]
     mine, theirs = (doc.get("inputs") or {}).get("coil_temp_c"), n2.get("coil_temp_C")
     warm = mine is not None and theirs is not None and not _near(mine, theirs, 0, 0.6)      # copper losses of two temperatures are not compared
-    losses = []
+    losses, how = [], doc.get("solver") or {}
     for k, p in LOSSES:
         other = warm and k.startswith("loss_copper")
-        losses.append(_row(k, "W", n3.get(k), None if other else _partner(p, n2), "pct", ["ref_other_temp"] if other else []))
+        notes = ["ref_other_temp"] if other else []
+        if k == "loss_magnet_W" and n3.get(k) and how.get("magnet_slices"):
+            notes.append("magnet_slices")
+        if k in n3 and STEEL.get(k) in (how.get("sheet_resistivity_assumed") or []):
+            notes.append("sheet_resistivity")
+        losses.append(_row(k, "W", n3.get(k), None if other else _partner(p, n2), "pct", notes))
     v = [r["value"] for r in losses]
     ref = [r["ref"] for r in losses]
     total = _row("loss_total_W", "W", None if None in v else sum(v), None if None in ref else sum(ref), "pct", ["not_complete"] if None in v else [])

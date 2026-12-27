@@ -41,8 +41,8 @@ SETTING_KEYS = ("steps_per_period", "demag", "coil_temp_c", "eddy", "rotor_eddy"
 
 #: sha256 of the files a new workspace used to get.  The server's own file has changed since, so an untouched copy no longer equals it.
 FORMER_FILES = frozenset({
-    "c7bff3d4d5f597c0a0c4017a78f19b82ed365331dabd8e1c9805e9881dd36724",
-    "17d6989c80e669a169140519a3327a02002ef115b38ca71aab697e9f7d781b7f",
+    "c7bff3d4d5f597c0a0c4017a78f19b82ed365331dabd8e1c9805e9881dd36724",  # private-data-ok: digest of a former starter file
+    "17d6989c80e669a169140519a3327a02002ef115b38ca71aab697e9f7d781b7f",  # private-data-ok: digest of a former starter file
 })
 
 

@@ -470,10 +470,10 @@ def test_a_sleeve_that_conducts_leaves_the_total_open():
 
 
 def test_power_at_the_shaft_and_efficiency_by_the_rule_of_the_application():
-    """What brakes the rotor is taken off the torque, the copper is paid at the terminals; a generator turns the signs."""
+    """What brakes the rotor is taken off the torque, the copper is paid at the terminals; a generator, whose torque is quoted positive, turns the signs."""
     lost = {"loss_copper_dc_W": 30.0, "loss_copper_ac_W": 10.0, "loss_iron_stator_W": 20.0, "loss_iron_rotor_W": 5.0, "loss_magnet_W": 4.0, "loss_shaft_W": 1.0}
-    doc = lambda torque, **more: {"numbers": {k: {"value": v} for k, v in {**lost, "torque_mean_Nm": torque, **more}.items()}, "states": [{}],                    # noqa: E731
-                                  "inputs": {"rpm": 3000.0, "coil_temp_c": 100.0}}
+    doc = lambda torque, mode="motor", **more: {"numbers": {k: {"value": v} for k, v in {**lost, "torque_mean_Nm": torque, **more}.items()}, "states": [{}],      # noqa: E731
+                                                "inputs": {"rpm": 3000.0, "coil_temp_c": 100.0, "mode": mode}}
     marked = {"P_mech_W": 610.0, "efficiency": 0.9, "P_shaft_drag_W": 28.0, "shaft_k3d": 0.98, "coil_temp_C": 100.0}
     w = 2.0 * math.pi * 50.0
     t = C.tables(doc(2.0), {"numbers": marked})
@@ -482,7 +482,7 @@ def test_power_at_the_shaft_and_efficiency_by_the_rule_of_the_application():
     assert power["value"] == pytest.approx(2.0 * w - 30.0) and power["ref"] == 610.0 and power["diff"] == pytest.approx(100.0 * ((2.0 * w - 30.0) / 610.0 - 1.0))
     assert eff["value"] == pytest.approx(100.0 * (2.0 * w - 30.0) / (2.0 * w + 40.0)) and eff["ref"] == 90.0 and eff["diff"] == pytest.approx(eff["value"] - 90.0)
     assert power["notes"] == ["shaft_side", "ref_end_factor"]
-    power, eff = C.tables(doc(-2.0), {"numbers": marked})["shaft"]                                                            # a generator: what goes in at the shaft, what comes out
+    power, eff = C.tables(doc(2.0, "generator"), {"numbers": marked})["shaft"]                                                # what goes in at the shaft, what comes out
     assert power["value"] == pytest.approx(2.0 * w + 30.0) and eff["value"] == pytest.approx(100.0 * (2.0 * w - 40.0) / (2.0 * w + 30.0))
     power, eff = C.tables(doc(2.0), {"numbers": {**marked, "coil_temp_C": 20.0}})["shaft"]                                    # copper of another temperature: no efficiency beside it
     assert power["ref"] == 610.0 and eff["ref"] is None and eff["notes"] == ["shaft_side", "ref_other_temp"]

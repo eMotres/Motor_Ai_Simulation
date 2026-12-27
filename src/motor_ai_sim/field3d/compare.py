@@ -165,13 +165,14 @@ def _partner(p: Partner, n2: Mapping[str, float]) -> Optional[float]:
     return p(n2) if callable(p) else n2.get(p) if p else None
 
 
-def _shaft_side(n3: Mapping[str, float], total: Optional[float], rpm: Any, n2: Mapping[str, float], warm: bool) -> List[Dict[str, Any]]:
+def _shaft_side(n3: Mapping[str, float], total: Optional[float], inputs: Mapping[str, Any], n2: Mapping[str, float], warm: bool) -> List[Dict[str, Any]]:
     """Power at the shaft and efficiency by the rule of the whole application, empty while a loss is missing.  The solved torque holds none of the losses: the
-    currents that make them are not in the field it is taken from."""
+    currents that make them are not in the field it is taken from.  A generator's torque is quoted positive, here and in 2-D."""
+    rpm, sign = inputs.get("rpm"), -1.0 if str(inputs.get("mode") or "motor").lower() == "generator" else 1.0
     if total is None or n3.get("torque_mean_Nm") is None or not rpm:
         return []
     from motor_ai_sim.shaft_convention import balance
-    b = balance(t_field_nm=n3["torque_mean_Nm"], rpm=float(rpm), k=None, d_w=sum(n3[k] for k in BRAKES), p_loss_w=total)
+    b = balance(t_field_nm=sign * n3["torque_mean_Nm"], rpm=float(rpm), k=None, d_w=sum(n3[k] for k in BRAKES), p_loss_w=total)
     mine, out = {"power_shaft_W": b["P_mech_W"], "efficiency_pct": 100.0 * b["efficiency"]}, []
     for key, unit, partner, diff in SHAFT:
         ref, notes = _partner(partner, n2), ["shaft_side"]
@@ -228,4 +229,4 @@ def tables(doc: Mapping[str, Any], two_d: Mapping[str, Any]) -> Dict[str, Any]:
     said = {k: two_d[k] for k in ("missing", "differs", "computed_at", "checked", "source") if two_d.get(k) is not None}
     if n2.get("shaft_k3d"):
         said["end_factor"] = n2["shaft_k3d"]
-    return {"main": main + extra, "losses": losses, "total": total, "shaft": _shaft_side(n3, total["value"], (doc.get("inputs") or {}).get("rpm"), n2, warm), "two_d": said}
+    return {"main": main + extra, "losses": losses, "total": total, "shaft": _shaft_side(n3, total["value"], doc.get("inputs") or {}, n2, warm), "two_d": said}

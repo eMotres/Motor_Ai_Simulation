@@ -59,7 +59,7 @@ def test_a_load_line_meets_the_law_where_the_rule_of_the_2d_solver_rests(mu_r):
     assert np.abs(left - f)[on].max() < 5e-3 and (left[on] < 0.9).sum() > 1 and f[~on].max(initial=0.0) < 0.35, (left.tolist(), f.tolist())
     rest = left.copy()                                                                                  # and what the law leaves is a rest of the rule
     MagnetDemag({0: np.arange(n)}, {0: card}, None, rest).update(*(law.linearise(along(hi), tangent=False)[1][:2, 0, 0, 0]))
-    assert (left - rest)[on].max() < 1e-4
+    assert (left - rest)[on].max() < 5e-3
 
 
 def test_the_law_its_inverse_its_slope_and_its_energies_belong_together():

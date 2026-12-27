@@ -274,16 +274,16 @@ def test_a_point_that_a_3d_run_cannot_feed_is_refused_and_never_changed(monkeypa
     assert code({"drive": "pwm_voltage"}) == ["voltage"] and code({"drive": "custom_current"}) == code({"drive": "bldc_current"}) == ["waveform"]
     assert code({"six_phase_open_set": 2}) == ["open_set"] and code({"drive": "voltage", "six_phase_open_set": 2}, "no_load") == []                          # without current there is nothing to feed
     wrong, = ask({"connection": "4P"})
-    assert (wrong["code"], wrong["field"], wrong["value"], wrong["coils"]) == ("connection", "connection", "4P", 2)
+    assert (wrong["code"], wrong["field"], wrong["args"]) == ("connection", "connection", {"value": "4P", "coils": 2})
     big = {**GEO, "num_slots": 24, "num_poles": 22}
     paths, = ask({"connection": "4P"}, geo=big)                                                                                 # 4 coils of a phase, but only in pairs with the same voltage
-    assert (paths["code"], paths["paths"]) == ("paths", 4) and ask({"connection": "2S-2P"}, geo=big) == []
+    assert (paths["code"], paths["args"]) == ("paths", {"paths": 4}) and ask({"connection": "2S-2P"}, geo=big) == []
     typed = lambda text: monkeypatch.setattr(config, "get_config", lambda: {"winding": {"layers": 1, "layout": text, "connection": "2S"}})                    # noqa: E731
     typed("A|a|c|C|B|b|a|A|C|c|b|B")
     assert ask({}) == [] and ask({"connection": None}) == []
     typed("A|a|c|C|B|b|a|A|C|c||")                                                                                              # two slots left empty: 2-D takes the automatic winding in silence
     gaps, = ask({})
-    assert (gaps["code"], gaps["have"], gaps["slots"]) == ("layout_gaps", 10, 12)
+    assert (gaps["code"], gaps["args"]) == ("layout_gaps", {"have": 10, "slots": 12})
     typed("A|b|c|C|B|a|a|A|C|c|b|B")
     assert code({}) == code({}, "static") == ["layout_coils"]
     typed("A|a|B|b|c|C|a|A|C|c|b|B")                                                                                            # as many coils in every phase, two of them changed over
@@ -362,7 +362,7 @@ def test_the_estimate_says_what_it_stands_on_and_leaves_out_what_nobody_measured
         unknown = S.estimate(MACHINE, {**s, "solve_type": "static"}, "edges")
     assert unknown["seconds"] is None and unknown["memory_gb"] is None and unknown["basis"] is None and unknown["cells"] > 0
     period = S.estimate(MACHINE, {**s, "solve_type": "period", "n_angles": 24, "element_order": 1}, "edges")
-    assert period["states"] == 7 and loaded["seconds"] < period["seconds"] < 7 * loaded["seconds"]                              # the next angle starts from the last one
+    assert period["states"] == 8 and loaded["seconds"] < period["seconds"] < 8 * loaded["seconds"]                              # the next angle starts from the last one
     own = [{"engine": "edges", "cells": 10, "unknowns": loaded["unknowns"], "first_s": 11.0, "next_s": 11.0, "gb": 2.0, "threads": 2, "from": "run of today"}]
     mine = S.estimate(MACHINE, {**s, "solve_type": "static", "element_order": 1}, "edges", own)
     assert mine["seconds"] == 11 and mine["memory_gb"] == 2.0 and mine["basis"]["from"] == "run of today"

@@ -4,7 +4,7 @@ import { Alert, Box, Paper, Table, TableBody, TableCell, TableHead, TableRow, To
 import { useTranslation } from 'react-i18next';
 import { bondNames, computedBefore, fmt, modeMoves, opened, pct } from './plain';
 import OrdersDiagram, { useStateColour } from './OrdersDiagram';
-import { inside, orderText, outside, rpmText, speedText, type PlotSize } from './orders';
+import { orderText, outside, rpmText, speedText, type PlotSize } from './orders';
 import { Card } from './SetupColumn';
 import type { Result, Setup, SpeedState } from './types';
 
@@ -164,11 +164,11 @@ export function OrdersCard({ result: r, setup, size }: { result: Result; setup: 
   const stateWord = (s: SpeedState) => <Box component="span" data-state={s} sx={{ color: colour[s], fontWeight: 700 }}>{word(s)}</Box>;
   const seen = new Set(o.by_order.flatMap((q) => [...q.blocked, ...q.support, ...q.close].map((x) => x.mode)));
   const meshes = o.margins.filter((m) => (m.mesh_pct ?? 0) > o.margin_pct + 1e-9 && seen.has(m.mode)).slice(0, 8);
-  const free = o.clear.map((c) => inside(c.from, c.to)).filter((c): c is [string, string] => c !== null);
+  const free = o.clear.flatMap((c) => (c.rpm ? [c.rpm] : []));
   const added = setup.masses.reduce((sum, m) => sum + (m.kg || 0), 0);
   const lacks = o.missing.map((q) => (q.what === 'modes'
     ? [t('orders.missModes', { known: fmt(q.known_hz, 4), needed: fmt(q.needed_hz, 4) }), o.verified_rpm > 0 && o.verified_rpm < o.rpm_max ? t('orders.missAbove', { rpm: Math.floor(o.verified_rpm) }) : '', q.limit ? t('orders.missLimit') : ''].filter(Boolean).join(' ')
-    : t(q.what === 'support' ? 'orders.missSupport' : q.what === 'mesh' ? 'orders.missMesh' : 'orders.missSame')));
+    : q.what === 'apart' ? t('orders.missApart', { pct: fmt(q.mesh_pct, 3) }) : t(q.what === 'support' ? 'orders.missSupport' : q.what === 'mesh' ? 'orders.missMesh' : 'orders.missSame')));
   const rows = (['blocked', 'support', 'close'] as const);
   return (
     <Card title={t('orders.title')} testId="strength-orders">

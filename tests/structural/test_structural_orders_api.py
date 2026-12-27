@@ -129,3 +129,19 @@ def test_a_pdf_of_other_orders_is_never_handed_out(client, tmp_path, monkeypatch
     assert patch(margin_pct=30).status_code == 200 and get().content[:5] == b"%PDF-"
     assert client.get(one, headers=hdr("t-staff")).json()["pdf"] is True
     assert not list((tmp_path).rglob("report.pdf.tmp-*"))
+
+
+def test_a_stored_table_of_older_rules_is_worked_out_anew_and_its_pdf_kept_back(client, tmp_path):
+    r = run_with(client, tmp_path, support={"k": [2e5] * 3, "k_soft": [5e4] * 3}, excitation=EXC)
+    one = "%s/runs/%s" % (URL, r["id"])
+    get = lambda: client.get(one + "/report.pdf", headers=hdr("t-staff"))
+    assert r["pdf"] is True and get().status_code == 200
+    (path,) = [p for p in tmp_path.rglob("result.json") if p.parent.name == r["id"]]
+    stored = json.loads(path.read_text(encoding="utf-8"))
+    for key in ("missing", "verified_rpm", "not_entered"):               # the first version of the table had none of these
+        stored["orders"].pop(key)
+    path.write_text(json.dumps(stored), encoding="utf-8")
+    now = client.get(one, headers=hdr("t-staff")).json()
+    assert now["result"]["orders"] == r["result"]["orders"] and now["pdf"] is False and get().status_code == 404
+    assert client.patch(one, headers=hdr("t-staff"), json={"excitation": EXC}).status_code == 200                     # Apply once more
+    assert client.get(one, headers=hdr("t-staff")).json()["pdf"] is True and get().content[:5] == b"%PDF-"

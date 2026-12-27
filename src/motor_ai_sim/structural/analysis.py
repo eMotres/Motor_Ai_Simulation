@@ -91,7 +91,6 @@ def soft_modes(folder: Path, setup: dict, geometry: dict, exc: dict) -> tuple[li
     Returns (fine modes, coarse modes, the count that was used)."""
     soft, seats = soft_setup(setup), _setup.seats(setup, geometry)
     meshes = {name: _load(folder / (name + ".npz")) for name in ("coarse", "fine")}
-    plain = lambda modes: [{k: m[k] for k in ("hz", "share", "error")} for m in modes]
     p = Problem(*meshes["coarse"], soft, geometry, seats, clear=0.0)
     try:
         coarse, used = grow(p, setup["modes"], orders.needed_hz(exc))
@@ -101,22 +100,31 @@ def soft_modes(folder: Path, setup: dict, geometry: dict, exc: dict) -> tuple[li
     try:
         fine, used = grow(p, used, orders.needed_hz(exc))
         # half as much again: the stiff support may differ more between the meshes than the soft one
-        worst = max((abs(a["hz"] / b["hz"] - 1) for a, b in zip(coarse, fine) if b["hz"] > 0), default=0.0)
-        fine, used = grow(p, used, orders.needed_hz(exc, 1.5 * worst))
+        need = orders.needed_hz(exc, 1.5 * _differ(coarse, fine))
+        fine, used = grow(p, used, need if math.isfinite(need) else None)
     finally:
         p.free()
     if len(coarse) != len(fine):
         coarse = modes_only(*meshes["coarse"], soft, geometry, used)
-    return plain(fine), plain(coarse), used
+    return _numbers(fine), _numbers(coarse), used
 
 
 def modes_only(mesh, tri_seat, setup: dict, geometry: dict, count: int) -> list:
-    """Just ``count`` modes of a set-up on a mesh (the coarse mesh, when the fine one needed more than it had)."""
+    """Just ``count`` modes of a set-up on a mesh, with their shapes."""
     p = Problem(mesh, tri_seat, setup, geometry, _setup.seats(setup, geometry), clear=0.0)
     try:
-        return [{k: m[k] for k in ("hz", "share", "error")} for m in p.modes(count)]
+        return p.modes(count)
     finally:
         p.free()
+
+
+def _numbers(modes: list) -> list:
+    return [{k: m[k] for k in ("hz", "share", "error")} for m in modes]
+
+
+def _differ(coarse: list, fine: list) -> float:
+    """The largest difference of a mode between the two meshes, as a fraction of the fine value."""
+    return max((abs(a["hz"] / b["hz"] - 1) for a, b in zip(coarse, fine) if b["hz"] > 0), default=0.0)
 
 
 def compare(coarse: dict, fine: dict) -> list:
@@ -172,7 +180,19 @@ def run(folder: Path, geometry: dict, setup: dict) -> dict:
     if exc:
         used = fine.pop("_count")
         if coarse.pop("_count") != used:
-            coarse["modes"] = modes_only(*_load(folder / "coarse.npz"), setup, geometry, used)
+            coarse["modes"] = _numbers(modes_only(*_load(folder / "coarse.npz"), setup, geometry, used))
+        # the need is known only now, with the largest difference of both supports: more modes until it is covered, all modes are there or the limit
+        while True:
+            pairs = [(coarse["modes"], fine["modes"])] + ([(soft_coarse, soft)] if soft is not None else [])
+            need = orders.needed_hz(exc, max(_differ(a, b) for a, b in pairs))
+            if used >= MAX_MODES or not math.isfinite(need) or any(len(b) < used for _a, b in pairs) or min(b[-1]["hz"] for _a, b in pairs) >= need:
+                break
+            used = min(2 * used, MAX_MODES)
+            meshes = {name: _load(folder / (name + ".npz")) for name in ("coarse", "fine")}
+            shapes = modes_only(*meshes["fine"], setup, geometry, used)
+            kept, fine["modes"], coarse["modes"] = (*kept[:2], shapes), _numbers(shapes), _numbers(modes_only(*meshes["coarse"], setup, geometry, used))
+            if soft is not None:
+                soft, soft_coarse = (_numbers(modes_only(*meshes[name], soft_setup(setup), geometry, used)) for name in ("fine", "coarse"))
     write_fields(folder / "fields.bin", *kept)
     _modes_checked(coarse, fine)
     apart, bonded = fine.pop("apart"), fine.pop("bonded")

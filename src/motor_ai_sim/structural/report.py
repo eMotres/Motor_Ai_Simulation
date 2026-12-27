@@ -200,12 +200,6 @@ def _rpm(v) -> str:
     return "%d" % round(v) if v is not None else "–"
 
 
-def _inside(c) -> str | None:
-    """A clear range in whole rpm, rounded inward: 2173.5 ends at 2173, never at 2174.  None when no whole number is left."""
-    a, b = math.ceil(c["from"]), math.floor(c["to"])
-    return "%d to %d rpm" % (a, b) if a <= b else None
-
-
 def _outside(q) -> str:
     """A range to keep away from in whole rpm, rounded outward."""
     return "%d - %d" % (math.floor(q["from"]), math.ceil(q["to"]))
@@ -240,6 +234,8 @@ def _missing(q: dict, o: dict) -> str:
         return "The two meshes are nearly the same, so they prove nothing; another mesh size is needed."
     if q["what"] == "mesh":
         return "The natural modes were not compared on two meshes."
+    if q["what"] == "apart":
+        return "The two meshes differ by %s %%, so they prove nothing; a finer mesh is needed." % _n(q["mesh_pct"], 3)
     return "The modes are known up to %s Hz, %s Hz are needed%s%s." % (_n(q["known_hz"], 4), _n(q["needed_hz"], 4), ": no speed above %d rpm can be called clear" % math.floor(o["verified_rpm"])
                                                                        if 0 < o["verified_rpm"] < o["rpm_max"] else "", " (the limit of 40 modes is reached)" if q["limit"] else "")
 
@@ -271,14 +267,14 @@ def _orders_story(r, setup, p, head, small, table, b, few, names) -> list:
     rows = [[b("Order"), b(colour("blocked", "Blocked") + ", rpm"), b(colour("support", "Depends on the support") + ", rpm"), b(colour("close", "Close to a crossing") + ", rpm")]]
     rows += few(o["by_order"], 10, lambda q: ["order %s" % _num(q["order"]), spans(q["blocked"]), spans(q["support"]), spans(q.get("close") or [])], 2)
     out.append(table(rows, (18, 55, 55, 55)))
-    free = [x for x in map(_inside, o["clear"]) if x]
+    free = ["%d to %d rpm" % tuple(c["rpm"]) for c in o["clear"] if c["rpm"]]
     out.append(p(colour("clear", "Clear speeds: " + ", ".join(free)) if free else "No speed in this range can be called clear.", small))
     if o["missing"]:
         out.append(p(colour("unknown", "Not enough computed. ") + " ".join(_missing(q, o) for q in o["missing"]), small))
     note = [SCREEN]
     if o.get("not_entered"):
         note.append("Not entered and not checked: orders %s (cylinders that do not work alike, unbalance)." % ", ".join(_num(n) for n in o["not_entered"]))
-    note.append("Blocked within %s %% of a crossing." % _num(o["margin_pct"]))
+    note.append("Blocked: from %s %% below the lower to %s %% above the higher of the two mesh values of a crossing." % ((_num(o["margin_pct"]),) * 2))
     seen = {q["mode"] for row in o["by_order"] for k in ("blocked", "support", "close") for q in row[k]}
     wide = [m for m in o["margins"] if (m["mesh_pct"] or 0.0) > o["margin_pct"] + 1e-9 and m["mode"] in seen]
     note += ["Mode %d, %s support: %s %%, the difference between the two meshes." % (m["mode"], m["support"], _num(m["margin_pct"])) for m in wide[:8]]

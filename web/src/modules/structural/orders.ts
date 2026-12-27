@@ -26,11 +26,6 @@ const ENGLISH: PlotText = { ray: (n, off) => `order ${orderText(n)}${off ? ' (of
 
 /** A speed in rpm as the tables show it: whole numbers, no thousands sign. */
 export const rpmText = (v: number | null | undefined): string => (v === null || v === undefined || !Number.isFinite(v) ? '–' : String(Math.round(v)));
-/** A clear range in whole rpm, rounded inward: 2173.5 ends at 2173, never at 2174.  null when no whole number is left. */
-export function inside(from: number, to: number): [string, string] | null {
-  const a = Math.ceil(from), b = Math.floor(to);
-  return a <= b ? [String(a), String(b)] : null;
-}
 /** A range to keep away from in whole rpm, rounded outward. */
 export const outside = (from: number, to: number): string => `${Math.floor(from)} – ${Math.ceil(to)}`;
 /** A working speed as it was typed. */

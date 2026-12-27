@@ -124,3 +124,39 @@ def test_the_soft_support_has_its_own_difference_between_the_meshes(tmp_path):
     assert by[("soft", 1)] == pytest.approx(abs(r["soft"]["coarse"][0]["hz"] / r["soft"]["modes"][0]["hz"] - 1) * 100, rel=1e-3)
     assert by[("stiff", 1)] == pytest.approx(abs(r["coarse"]["modes"][0]["hz"] / r["fine"]["modes"][0]["hz"] - 1) * 100, rel=1e-3) and by[("stiff", 1)] != by[("soft", 1)]
     assert r["same_mesh"] is False and t["missing"] == [] and t["enough"] is True
+
+
+def test_the_modes_grow_again_when_the_stiff_support_differs_more_between_the_meshes(tmp_path, monkeypatch):
+    """The soft support alone (no difference) asks for 111 Hz and stops at 2 modes; the stiff one differs by half, so 222 Hz are needed: a second
+    round answers what would else be "not enough computed"."""
+    s = grid.setup(bodies=[{"material": grid.STEEL}], modes=2, mesh={"size": 5.0}, supports=[{"kind": "fixed", "name": "S", "faces": [0], "k": [1e6] * 3, "k_soft": [1e5] * 3}],
+                   loads=[{"kind": "force", "faces": [1], "vector": [10.0, 0, 0]}])
+    s["excitation"] = {"name": "E", "orders": [1], "off": [], "rpm_min": 500, "rpm_max": 6000, "working": [1500], "margin_pct": 10}
+    size = {}
+    for name, n in (("coarse", (4, 1, 1)), ("fine", (10, 2, 2))):
+        m = grid.box(200, 10, 12, *n)
+        size[len(m.nodes)] = name
+        np.savez(tmp_path / (name + ".npz"), nodes=m.nodes, tets=m.tets, body=m.body, tris=m.tris, tri_face=m.tri_face, tri_seat=np.full(len(m.tris), -1))
+    hz = {("fine", 1e5): [50, 120, 300, 400], ("coarse", 1e5): [50, 120, 300, 400], ("fine", 1e6): [60, 130, 310, 410], ("coarse", 1e6): [90, 140, 310, 410]}
+    asked = []
+
+    class Given(Problem):
+        def __init__(self, mesh, tri_seat, setup, *a, **kw):
+            super().__init__(mesh, tri_seat, setup, *a, **kw)
+            self.given = hz[size[len(mesh.nodes)], setup["supports"][0]["k"][0]]
+
+        def modes(self, count, *a, **kw):
+            asked.append(count)
+            return [{**m, "hz": float(f)} for m, f in zip(super().modes(count, *a, **kw), self.given)]
+    monkeypatch.setattr(analysis, "Problem", Given)
+    r = analysis.run(tmp_path, grid.geometry(m), s)
+    t = r["orders"]
+    assert t["needed_hz"] == pytest.approx(100 / (0.5 * 0.9), rel=1e-6) and t["enough"] is True and t["missing"] == []
+    lists = [r["fine"]["modes"], r["coarse"]["modes"], r["soft"]["modes"], r["soft"]["coarse"]]
+    assert [len(v) for v in lists] == [4] * 4 and max(asked) == 4
+    assert r["fine"]["modes"][0]["change"] == pytest.approx(60 / 90 - 1, rel=1e-6)
+    # meshes that prove nothing do not make the run compute up to the limit
+    hz["coarse", 1e6][0] = 150
+    asked.clear()
+    t = analysis.run(tmp_path, grid.geometry(m), s)["orders"]
+    assert max(asked) == 2 and t["missing"][0]["what"] == "apart" and t["clear"] == []

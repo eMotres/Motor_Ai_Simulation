@@ -450,7 +450,9 @@ def get_run(c: Caller, run_id: str) -> dict:
     p = folder(c.id) / "runs" / run_id / "result.json"
     if out["status"] == "done" and p.is_file():
         out["result"] = json.loads(p.read_text(encoding="utf-8"))
-        out["pdf"] = _pdf_is_current(row) and p.with_name("report.pdf").is_file()
+        out["pdf"] = _pdf_is_current(row, out["result"]) and p.with_name("report.pdf").is_file()
+        if fresh := _table(row, out["result"]):
+            out["result"]["orders"] = fresh
     return out
 
 
@@ -459,15 +461,25 @@ def _stamp(excitation: dict | None) -> str:
     return hashlib.sha256(json.dumps(excitation, sort_keys=True).encode()).hexdigest()[:16]
 
 
-def _pdf_is_current(row: dict) -> bool:
-    """False while the PDF of changed orders is not made (``pdf_of`` is written with every change; a run that was never changed has none)."""
-    return "pdf_of" not in row or row["pdf_of"] == _stamp((row.get("setup") or {}).get("excitation"))
+def _table(row: dict, result: dict) -> dict | None:
+    """The table of the engine orders worked out from the stored modes by the rules of today, whatever rules the stored one was made by."""
+    excitation = (row.get("setup") or {}).get("excitation")
+    return orders.from_result(result, excitation) if excitation and result["fine"]["modes"] else None
+
+
+def _pdf_is_current(row: dict, result: dict) -> bool:
+    """False while the PDF of changed orders is not made (``pdf_of`` is written with every change; a run that was never changed has none), and
+    when the stored table, which the PDF shows, is not the one the page shows."""
+    if "pdf_of" in row and row["pdf_of"] != _stamp((row.get("setup") or {}).get("excitation")):
+        return False
+    fresh = _table(row, result)
+    return fresh is None or result.get("orders") == fresh
 
 
 def run_file(c: Caller, run_id: str, name: str) -> tuple[Path, dict]:
     row = _run(c, run_id)
     p = folder(c.id) / "runs" / run_id / name
-    if name == "report.pdf" and not _pdf_is_current(row):
+    if name == "report.pdf" and p.is_file() and not _pdf_is_current(row, json.loads(p.with_name("result.json").read_text(encoding="utf-8"))):
         raise HTTPException(404, "There is no PDF for the present engine orders. Press Apply once more to make it")
     if not p.is_file():
         raise HTTPException(404, "File not found")

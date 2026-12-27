@@ -51,7 +51,7 @@ def test_engine_a_depends_on_the_support_at_the_working_speed():
     # margin 0: nothing is blocked as a range, the whole span 1492.5 ... end depends on the support (orders 8, 6, 4 overlap)
     assert ranges(t, "blocked") == []
     assert len(ranges(t, "support")) == 1 and ranges(t, "support")[0] == pytest.approx((1492.5, 3683.0))
-    assert t["clear"] == [{"from": 800.0, "to": pytest.approx(1343.25)}]                 # 1492.5 x 0.9: below that it is "close"
+    assert t["clear"] == [{"from": 800.0, "to": pytest.approx(1343.25), "rpm": [800, 1343]}]                 # 1492.5 x 0.9: below that it is "close"
     assert ranges(t, "close")[0] == pytest.approx((1343.25, 1492.5))
     w = t["working"][0]
     assert w["state"] == "support" and w["made_by"] == [{"mode": 1, "order": 4}]
@@ -71,7 +71,7 @@ def test_engine_a_with_a_margin_of_ten_percent_worked_out_by_hand():
     b = ranges(t, "blocked")
     assert [tuple(round(x, 2) for x in r) for r in b] == [(1343.25, 1641.75), (1791.0, 2615.25), (2686.5, 3487.0)]
     assert [tuple(round(x, 2) for x in r) for r in ranges(t, "support")] == [(1641.75, 1791.0), (2615.25, 2686.5), (3487.0, 3683.0)]
-    assert t["clear"] == [{"from": 800.0, "to": 1343.25}] and ranges(t, "close") == []      # the margin is 10: no "close" state
+    assert t["clear"] == [{"from": 800.0, "to": 1343.25, "rpm": [800, 1343]}] and ranges(t, "close") == []      # the margin is 10: no "close" state
     w = t["working"][0]
     assert w["state"] == "support" and {"mode": 1, "order": 4} in w["made_by"]                  # 3683 lies above 3283.5 and above 3487
 
@@ -84,7 +84,7 @@ def test_engine_b_is_close_at_margin_zero_blocked_with_a_mesh_change_and_at_ten_
     assert len(ranges(t, "support")) == 1 and ranges(t, "support")[0] == pytest.approx((2467.5, 2865.0))
     w = t["working"][0]
     assert w["state"] == "close" and {"mode": 1, "order": 8} in w["made_by"]
-    assert t["clear"] == [{"from": 800.0, "to": pytest.approx(2220.75)}]                       # nothing above: order 6 crosses at 3290 (soft), above the range, and counts
+    assert t["clear"] == [{"from": 800.0, "to": pytest.approx(2220.75), "rpm": [800, 2220]}]                       # nothing above: order 6 crosses at 3290 (soft), above the range, and counts
     assert t["close_pct"] == 10.0 and all(m["margin_pct"] == m["mesh_pct"] == 0.0 for m in t["margins"])
     n = w["nearest"]
     assert (n["mode"], n["order"], n["support"], n["between"]) == (1, 8, "stiff", False)
@@ -111,7 +111,7 @@ def test_orders_can_be_switched_off():
     assert t["orders"] == [2.0, 4.0, 6.0] and t["off"] == [8.0]
     assert not any(p["order"] == 8 for p in t["pairs"]) and [r["order"] for r in t["by_order"]] == [2.0, 4.0, 6.0]
     assert [(r["state"], round(r["from"], 2), r["to"]) for r in t["bands"]] == [("close", 2961.0, 3200.0)]     # order 6 soft crossing 3290 x 0.9
-    assert t["clear"] == [{"from": 800.0, "to": pytest.approx(2961.0)}]
+    assert t["clear"] == [{"from": 800.0, "to": pytest.approx(2961.0), "rpm": [800, 2960]}]
     assert t["working"][0]["state"] == "close" and t["working"][0]["nearest"]["order"] == 6
     # the modes needed follow the orders that are on: 6 x 3200 / 60 = 320 Hz, not 8 x 3200 / 60 = 426.7; with the band of 10 % "close" below a mode
     assert t["needed_hz"] == pytest.approx(320.0 / 0.9) and t["enough"] is True
@@ -197,7 +197,7 @@ def test_only_the_modes_that_were_computed_are_known():
     assert orders.needed_hz(e) == pytest.approx(600.0)
     assert orders.table(full([590.0], high=False), e)["enough"] is False and orders.table(full([600.0], high=False), e)["enough"] is True
     # the difference between the meshes widens the band of the modes nobody computed
-    assert orders.needed_hz(e, 0.25) == pytest.approx(640.0)
+    assert orders.needed_hz(e, 0.25) == pytest.approx(480 / (0.75 * 0.8))
     assert orders.table(full([600.0], change=0.25, high=False), e)["enough"] is False
 
 
@@ -253,10 +253,56 @@ def test_the_margin_holds_the_result_of_both_meshes_on_each_support():
     t = orders.table(s, exc(orders=[1], rpm_max=9000, working=[6000], margin_pct=5))
     m = {q["support"]: q for q in t["margins"] if q["mode"] == 1}
     assert m["soft"]["mesh_pct"] == pytest.approx(25.0) and m["stiff"]["margin_pct"] == 5.0        # each support has its own
-    assert ranges(t, "blocked") == [(pytest.approx(3600.0), pytest.approx(6000.0))] and t["working"][0]["state"] == "blocked"
+    assert ranges(t, "blocked") == [(pytest.approx(3600.0), pytest.approx(6300.0))] and t["working"][0]["state"] == "blocked"
     s = full([80.0])
     s["soft_coarse"] = [64.0, HIGH]                                                                  # the coarse mesh may also lie lower
-    assert ranges(orders.table(s, exc(orders=[1], rpm_max=9000, margin_pct=5)), "blocked")[0] == pytest.approx((3840.0, 5760.0))
+    assert ranges(orders.table(s, exc(orders=[1], rpm_max=9000, margin_pct=5)), "blocked")[0] == pytest.approx((3648.0, 5760.0))
+
+
+@pytest.mark.parametrize("coarse", [25.0, 20.0, 1.0])
+def test_meshes_a_hundred_per_cent_apart_prove_nothing(coarse):
+    """Both supports fine 10, coarse 25 Hz: a mode nobody computed may lie anywhere, so nothing outside the known crossings is clear."""
+    hz = {"stiff": [10.0, 10000.0], "soft": [10.0, 10000.0], "stiff_coarse": [coarse, 10000.0], "soft_coarse": [coarse, 10000.0]}
+    t = orders.table(hz, exc(orders=[1], rpm_min=100, rpm_max=12000, working=[600, 6000], margin_pct=10))
+    if coarse < 10:                                                # 90 % apart is still a number: the need is ten times as high, and 10000 Hz cover it
+        assert t["enough"] is True and t["needed_hz"] == pytest.approx(200 / (0.1 * 0.9))
+        return
+    assert t["enough"] is False and t["clear"] == [] and t["verified_rpm"] == 0 and t["needed_hz"] is None
+    assert [w["state"] for w in t["working"]] == ["blocked", "unknown"]
+    assert t["missing"] == [{"what": "apart", "mesh_pct": pytest.approx(100 * (coarse / 10 - 1))}]
+    assert json.loads(json.dumps(t, allow_nan=False)) == t
+
+
+def test_a_clear_range_never_holds_the_end_of_a_band():
+    """100 Hz, order 2, 10 %: the band begins exactly at 2700, the end of the range.  2700 is blocked, so clear ends at 2699."""
+    e = dict(orders=[2], rpm_min=1000, margin_pct=10)
+    t = orders.table(full([100.0]), exc(rpm_max=2700, working=[2699, 2700], **e))
+    assert [w["state"] for w in t["working"]] == ["clear", "blocked"] and [c["rpm"] for c in t["clear"]] == [[1000, 2699]]
+    t = orders.table(full([100.0]), exc(rpm_max=6000, working=[3300, 3301], **e))
+    assert [w["state"] for w in t["working"]] == ["blocked", "clear"] and [c["rpm"] for c in t["clear"]] == [[1000, 2699], [3301, 6000]]
+    # a band that ends where the range begins; an end that is no whole number; no whole number left
+    assert orders.table(full([100.0]), exc(rpm_max=6000, working=[4000], **{**e, "rpm_min": 3300}))["clear"][0]["rpm"] == [3301, 6000]
+    assert orders.table(full([80.5]), exc(rpm_max=2300, working=[2000], **e))["clear"][0]["rpm"] == [1000, 2173]
+    assert orders.table(full([100.0]), exc(rpm_max=2700, working=[2699.5], **{**e, "rpm_min": 2699.2}))["clear"][0]["rpm"] is None
+    # every whole speed of a clear range has the state "clear", its neighbours have not
+    for hz in ([317.0], [100.0], [90.0, 111.1]):
+        t = orders.table(full(hz, [f * 0.8 for f in hz], change=0.03), exc(margin_pct=7))
+        for a, b in (c["rpm"] for c in t["clear"] if c["rpm"]):
+            look = [r for r in (a - 1, a, b, b + 1) if 800 <= r <= 3683]
+            state = {w["rpm"]: w["state"] for w in orders.table(full(hz, [f * 0.8 for f in hz], change=0.03), exc(margin_pct=7, working=look))["working"]}
+            assert state[a] == state[b] == "clear" and all(state[r] != "clear" for r in look if r in (a - 1, b + 1))
+
+
+def test_the_band_keeps_the_typed_margin_round_both_mesh_values():
+    """Fine 80, coarse 100 Hz: 105 Hz lies 5 % above the coarse value, so it is not clear.  The band goes from 60 (80 less the difference) to 110."""
+    s = {"stiff": [80.0, HIGH], "soft": [80.0, HIGH], "stiff_coarse": [100.0, HIGH], "soft_coarse": [100.0, HIGH]}
+    t = orders.table(s, exc(orders=[1], rpm_max=9000, working=[6300, 6601], margin_pct=10))
+    assert ranges(t, "blocked") == [(pytest.approx(3600.0), pytest.approx(6600.0))] and [w["state"] for w in t["working"]] == ["blocked", "clear"]
+    s = {"stiff": [100.0, HIGH], "soft": [100.0, HIGH], "stiff_coarse": [80.0, HIGH], "soft_coarse": [80.0, HIGH]}      # the coarse one lower
+    t = orders.table(s, exc(orders=[1], rpm_max=9000, margin_pct=10))
+    assert ranges(t, "blocked") == [(pytest.approx(4320.0), pytest.approx(7200.0))]
+    t = orders.table(s, exc(orders=[1], rpm_max=9000, margin_pct=2))                                                   # "close" is measured the same way
+    assert ranges(t, "blocked") == [(pytest.approx(4704.0), pytest.approx(7200.0))] and ranges(t, "close")[0] == pytest.approx((4320.0, 4704.0))
 
 
 def test_the_shown_distance_and_the_margin_are_of_the_same_number():
@@ -434,7 +480,6 @@ def test_both_meshes_are_taken_from_the_stored_modes():
     assert [q["what"] for q in orders.from_result(result, exc())["missing"]] == ["support", "same_mesh"]
 
 
-def test_the_report_rounds_clear_speeds_inward_and_the_others_outward():
+def test_the_report_rounds_a_range_to_keep_away_from_outward():
     report = pytest.importorskip("motor_ai_sim.structural.report")
-    assert report._inside({"from": 799.2, "to": 2173.5}) == "800 to 2173 rpm" and report._inside({"from": 2173.2, "to": 2173.8}) is None
     assert report._outside({"from": 2173.5, "to": 3000.1}) == "2173 - 3001"

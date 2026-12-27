@@ -41,16 +41,17 @@ export interface Crossing { mode: number; order: number; rpm: number; distance_p
 export type SpeedState = 'blocked' | 'support' | 'close' | 'unknown' | 'clear';
 export interface WorkingSpeed { rpm: number; state: SpeedState; nearest: Crossing | null; made_by: Array<{ mode: number; order: number }> }
 export interface Band { state: Exclude<SpeedState, 'clear'>; from: number; to: number }
-/** The margin of a mode on one support, % of the crossing; `mesh_pct` = the difference between the two meshes, null = not compared. */
+/** The least margin of a mode on one support, % of the crossing; `mesh_pct` = the difference between the two meshes, null = not compared. */
 export interface ModeMargin { mode: number; support: 'stiff' | 'soft'; margin_pct: number; mesh_pct: number | null }
 /** What "clear" still lacks. */
-export type MissingEvidence = { what: 'support' | 'mesh' | 'same_mesh' } | { what: 'modes'; known_hz: number; needed_hz: number; limit: boolean };
+export type MissingEvidence = { what: 'support' | 'mesh' | 'same_mesh' } | { what: 'apart'; mesh_pct: number } | { what: 'modes'; known_hz: number; needed_hz: number; limit: boolean };
 export interface OrderRow { order: number; blocked: Array<{ mode: number; from: number; to: number }>; support: Array<{ mode: number; from: number; to: number }>; close: Array<{ mode: number; from: number; to: number }> }
 export interface OrdersTable {
-  two_supports: boolean; margin_pct: number; close_pct: number; margins: ModeMargin[]; rpm_min: number; rpm_max: number; orders: number[]; off: number[]; modes: number; known_to_hz: number; needed_hz: number; enough: boolean;
+  two_supports: boolean; margin_pct: number; close_pct: number; margins: ModeMargin[]; rpm_min: number; rpm_max: number; orders: number[]; off: number[]; modes: number; known_to_hz: number; needed_hz: number | null; enough: boolean;
   /** no speed above this is clear; 0 = none at all */
   verified_rpm: number; missing: MissingEvidence[]; not_entered: number[];
-  pairs: OrderPair[]; bands: Band[]; clear: Array<{ from: number; to: number }>; by_order: OrderRow[]; working: WorkingSpeed[];
+  /** `rpm` = the first and last whole speed of a clear range that no band holds; null when there is none. */
+  pairs: OrderPair[]; bands: Band[]; clear: Array<{ from: number; to: number; rpm: [number, number] | null }>; by_order: OrderRow[]; working: WorkingSpeed[];
 }
 export interface MeshNote { nodes: number; elements: number; size: number; overlap_mm3?: number }
 export interface MeshRow { what: 'hz' | 'u' | 'stress' | 'peak'; coarse: number; fine: number; change: number; mark: boolean; case?: string; edge?: boolean }

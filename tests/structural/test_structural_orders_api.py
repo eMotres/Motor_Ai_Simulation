@@ -76,7 +76,7 @@ def test_who_may_change_the_excitation_and_when(client, tmp_path, monkeypatch):
     assert client.patch(one, headers=hdr("t-staff"), json={"excitation": None}).status_code == 422
     assert client.patch(one, headers=hdr("t-staff"), json={"excitation": {**EXC, "working": [10]}}).status_code == 422
     assert client.patch(one, headers=hdr("t-staff"), json={"colour": 1}).status_code == 422
-    monkeypatch.setattr(runs, "_status", lambda row: "running")
+    monkeypatch.setattr(runs, "_current", lambda project_id, row: (row, "running"))
     busy = client.patch(one, headers=hdr("t-staff"), json={"excitation": EXC})
     assert busy.status_code == 409 and "not finished" in busy.json()["detail"]
 

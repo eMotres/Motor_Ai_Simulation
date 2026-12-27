@@ -25,3 +25,10 @@ test('"+ Link motor", "Latest / All versions" and the activity chip sit in the S
   assert.match(page, /<VariantStageBar data=\{activity\} motor=\{live\} t=\{tr\} \/>/);
   assert.doesNotMatch(page, /<Stack direction="row" alignItems="center" spacing=\{1\} sx=\{\{ mb: 0\.7 \}\}><ActivityChip/);
 });
+
+test('the buttons of a point stay in view while the wide table is scrolled, and the chat button does not cover the last row', () => {
+  assert.match(page, /const STAYS_RIGHT = \{ position: \{ md: 'sticky' \}, right: 0, zIndex: 1, bgcolor: 'var\(--panel\)'/);
+  assert.match(page, /renderHeadEnd=\{\(\) => <Box component="th" sx=\{\{[^}]*\.\.\.STAYS_RIGHT[^}]*\}\}>\{tr\('comparison\.actions'\)\}/);
+  assert.match(page, /renderRowEnd=\{\(r\) => <Box component="td"[^>]*> e\.stopPropagation\(\)\} sx=\{\{[^}]*\.\.\.STAYS_RIGHT \}\}>/);
+  assert.match(page, /<Box ref=\{motorsViewRef\} sx=\{\{ minWidth: 0, pb: 8 /);
+});

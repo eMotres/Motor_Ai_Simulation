@@ -49,6 +49,9 @@ RUN_ID = re.compile(r"^str-[0-9a-f]{12}$")
 KEY = re.compile(r"^[0-9a-f]{24}$")
 SOURCES = ("model3d", "document", "upload", "motor")
 STEP_EXT = (".step", ".stp")
+LIVE = ("queued", "running")
+#: a run is written down a moment before it enters the queue: that long the queue may not know it yet
+START_S = 30.0
 #: change when a STEP would be read differently: every stored reading is then made again
 READER = "1"
 KEEP_READINGS = 12
@@ -346,16 +349,16 @@ def _reading(c: Caller, key: str) -> Path:
 
 def reading(c: Caller, key: str) -> dict:
     d = _reading(c, key)
-    if (d / "geometry.json").is_file():
-        return {"key": key, "status": "done", "geometry": json.loads((d / "geometry.json").read_text(encoding="utf-8"))}
-    st = json.loads((d / "state.json").read_text(encoding="utf-8"))
-    status = st.get("status")
-    if status in ("queued", "running"):
-        rec = _J.queue().status(str(st.get("run_id")))
-        if rec is None or str(rec.state) not in ("queued", "running"):
-            status = "failed"                               # the worker was restarted in between
-            st["error"] = "The reading was interrupted. Open the file again"
-    return {"key": key, "status": status, "error": st.get("error"), "list": st.get("list")}
+    st: dict = {}
+    for _ in range(2):                                      # it may end between these looks: what is not waiting or running is looked at twice
+        if (d / "geometry.json").is_file():
+            return {"key": key, "status": "done", "geometry": json.loads((d / "geometry.json").read_text(encoding="utf-8"))}
+        st = json.loads((d / "state.json").read_text(encoding="utf-8"))
+        if st.get("status") in LIVE and _queue_state(str(st.get("run_id")), st["status"], float(st.get("at") or 0)) in LIVE:
+            return {"key": key, "status": st["status"], "error": None, "list": None}
+    if st.get("status") in LIVE:                            # the worker was restarted in between
+        st.update(status="failed", error="The reading was interrupted. Open the file again")
+    return {"key": key, "status": st.get("status"), "error": st.get("error"), "list": st.get("list")}
 
 
 def surface_path(c: Caller, key: str) -> tuple[Path, dict]:
@@ -398,14 +401,33 @@ def _run(c: Caller, run_id: str) -> dict:
     return row
 
 
-def _status(row: dict) -> str:
-    s = str(row.get("status") or "")
-    if s in ("queued", "running"):
-        rec = _J.queue().status(row["id"])
-        if rec is None:
-            return "interrupted"
-        return {"queued": "queued", "running": "running", "cancelled": "stopped", "failed": "failed"}.get(str(rec.state), "interrupted")
-    return s
+def _queue_state(run_id: str, status: str, written: float) -> str | None:
+    """What the queue says of a run that was written down as ``status`` at the time ``written``; None = it knows no such run."""
+    rec = _J.queue().status(run_id)
+    if rec is None:
+        return "queued" if status == "queued" and 0 <= time.time() - written < START_S else None
+    return str(rec.state)
+
+
+def _written(row: dict) -> float:
+    try:
+        return datetime.datetime.fromisoformat(str(row.get("created_at"))).timestamp()
+    except ValueError:
+        return 0.0
+
+
+def _current(project_id: str, row: dict) -> tuple[dict, str]:
+    """The row and the state a reader is shown.  A run writes its end into the row first and leaves the queue after that, so a row that still says
+    "running" beside a queue that does not was read too early: it is read once more.  "interrupted" is a run that left the queue without an end."""
+    if row.get("status") not in LIVE:
+        return row, str(row.get("status") or "")
+    state = _queue_state(row["id"], row["status"], _written(row))
+    if state in LIVE:
+        return row, str(state)
+    row = next((r for r in _doc(project_id)["runs"] if r.get("id") == row["id"]), row)
+    if row.get("status") not in LIVE:
+        return row, str(row.get("status") or "")
+    return row, {"cancelled": "stopped", "failed": "failed"}.get(str(state), "interrupted")
 
 
 def state_of(row: dict, now: list[dict]) -> dict:
@@ -426,8 +448,9 @@ def state_of(row: dict, now: list[dict]) -> dict:
 
 
 def public(c: Caller, row: dict, now: list[dict]) -> dict:
+    row, status = _current(c.id, row)
     out = {k: row.get(k) for k in ("id", "name", "source", "geometry", "created_at", "finished_at", "summary", "error", "phase", "archived")}
-    out["status"] = _status(row)
+    out["status"] = status
     if out["status"] == "interrupted":
         out["error"] = "The calculation was interrupted by an update of the server. Start it again"
     rec = _J.queue().status(row["id"]) if out["status"] == "queued" else None
@@ -585,13 +608,15 @@ def summary(result: dict) -> dict:
 def stop_run(c: Caller, run_id: str) -> dict:
     row = _run(c, run_id)
     c.require_edit()
-    if _status(row) not in ("queued", "running"):
-        return {"id": run_id, "status": _status(row)}
+    row, status = _current(c.id, row)
+    if status not in LIVE:
+        return {"id": run_id, "status": status}
     try:
         _J.cancel_run(run_id, is_admin=True if c.staff else None)
     except _J.NotOwner:
         raise HTTPException(403, "Only the person who started the run may stop it")
-    if _status(row) == "stopped":
+    row, status = _current(c.id, row)
+    if status == "stopped" and row.get("status") in LIVE:
         _patch(c.id, run_id, status="stopped", phase=None, finished_at=_now())
     return {"id": run_id, "status": "stopping"}
 
@@ -634,7 +659,8 @@ def patch_run(c: Caller, run_id: str, body: dict) -> dict:
 
 def _new_excitation(c: Caller, row: dict, raw) -> tuple[dict, dict]:
     """The excitation checked, and the result of the run with the table made anew from its stored modes.  409 when there is nothing to make it from."""
-    if _status(row) != "done":
+    row, status = _current(c.id, row)
+    if status != "done":
         raise HTTPException(409, "The run is not finished: change the engine or drive when it is done")
     p = folder(c.id) / "runs" / row["id"] / "result.json"
     try:

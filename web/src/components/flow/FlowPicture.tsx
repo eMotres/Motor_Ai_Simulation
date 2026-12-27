@@ -10,7 +10,6 @@ import { fetchPicture } from './flowApi';
 import { colourRange, fieldsOf, fmt, planeOf, typed, readSections, startSections, unitText, type Reach, type Result, type SectionDef } from './flowModel';
 import FlowSections from './FlowSections';
 import { named, reasons } from './FlowTables';
-import { smallInput } from './flowUi';
 
 interface Look { motor: boolean; surfaces: boolean; lines: boolean; cuts: boolean }
 const LOOK: Look = { motor: true, surfaces: false, lines: false, cuts: true };
@@ -99,15 +98,15 @@ const FlowPicture: React.FC<{ r: Result; height: string; asked: boolean; onAsk: 
   };
   return <>
     <Box data-testid="flow-toolbar" sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 0.75, p: 0.75, borderBottom: '1px solid', borderColor: 'divider' }}>
-      {field && <Select size="small" value={field.key} onChange={(e) => choose(e.target.value)} inputProps={{ 'aria-label': t('toolbar.quantity') }} sx={{ ...smallInput, minWidth: 190 }}>
-        {fields.map((f) => <MenuItem key={f.key} value={f.key} sx={{ fontSize: 13 }}>{named(t, f.label)}{f.unit ? `, ${unitText(f.unit)}` : ''}</MenuItem>)}</Select>}
+      {field && <Select size="small" value={field.key} onChange={(e) => choose(e.target.value)} inputProps={{ 'aria-label': t('toolbar.quantity') }} sx={{ minWidth: 190 }}>
+        {fields.map((f) => <MenuItem key={f.key} value={f.key}>{named(t, f.label)}{f.unit ? `, ${unitText(f.unit)}` : ''}</MenuItem>)}</Select>}
       <ToggleButtonGroup size="small" value={LAYERS.filter((k) => look[k])} onChange={(_, v: string[]) => setLook(Object.fromEntries(LAYERS.map((k) => [k, v.includes(k)])) as unknown as Look)} aria-label={t('toolbar.show')}>
         {LAYERS.map((k) => <ToggleButton key={k} value={k} disabled={k === 'motor' && !sameMotor} sx={{ px: 1, py: 0.25, fontSize: 13, textTransform: 'none' }}>{t(`toolbar.${k}`)}</ToggleButton>)}
       </ToggleButtonGroup>
       {usable && field && <>
-        <Tooltip title={t(typedRange ? 'scale.typedTip' : `scale.${mode}Tip`)} arrow placement="top"><Select size="small" value={typedRange ? 'typed' : mode} onChange={(e) => { const v = e.target.value; if (v === 'typed') setOwn({ key: field.key, lo, hi }); else { setOwn(null); setMode(v as 'most' | 'all'); } }} inputProps={{ 'aria-label': t('scale.label') }} sx={smallInput}>
-          {(['most', 'all', 'typed'] as const).map((k) => <MenuItem key={k} value={k} sx={{ fontSize: 13 }}>{t(`scale.${k}`)}</MenuItem>)}</Select></Tooltip>
-        {typedRange && (['lo', 'hi'] as const).map((k) => <TextField key={`${k}${typedRange[k]}`} size="small" defaultValue={fmt(typedRange[k])} slotProps={{ htmlInput: { 'aria-label': t(`scale.${k}`), inputMode: 'decimal', style: { textAlign: 'right' } } }} sx={{ width: 76, ...smallInput }}
+        <Tooltip title={t(typedRange ? 'scale.typedTip' : `scale.${mode}Tip`)} arrow placement="top"><Select size="small" value={typedRange ? 'typed' : mode} onChange={(e) => { const v = e.target.value; if (v === 'typed') setOwn({ key: field.key, lo, hi }); else { setOwn(null); setMode(v as 'most' | 'all'); } }} inputProps={{ 'aria-label': t('scale.label') }}>
+          {(['most', 'all', 'typed'] as const).map((k) => <MenuItem key={k} value={k}>{t(`scale.${k}`)}</MenuItem>)}</Select></Tooltip>
+        {typedRange && (['lo', 'hi'] as const).map((k) => <TextField key={`${k}${typedRange[k]}`} size="small" defaultValue={fmt(typedRange[k])} slotProps={{ htmlInput: { 'aria-label': t(`scale.${k}`), inputMode: 'decimal', style: { textAlign: 'right' } } }} sx={{ width: 76 }}
           onBlur={(e) => { const v = typed(e.target.value); if (typeof v === 'number' && (k === 'lo' ? v < typedRange.hi : v > typedRange.lo)) setOwn({ ...typedRange, [k]: v }); else e.target.value = fmt(typedRange[k]); }} onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} />)}
       </>}
     </Box>

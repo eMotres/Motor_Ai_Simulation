@@ -475,8 +475,12 @@ t('ONE panel: the old card of small cells is gone from SummaryTable, the chargin
   assert.equal(st.match(/<EmResultTiles /g).length, 1);
   assert.match(st, /mech=\{mechView\}/);
   // (the three coupled-run status lines above the panel are their own thing; nothing BELOW it but charging)
-  const below = st.slice(st.indexOf('<EmResultTiles '));
-  assert.ok(below.indexOf('<Cell ') > below.indexOf('CHARGING: generator'), 'a Cell outside the charging card');
+  const cells = [...st.matchAll(/<Cell /g)].map((m) => m.index);
+  const [rows, charging, end] = ['const coupledRows = ', 'const charging = ', 'if (page) {'].map((s) => st.indexOf(s));
+  assert.ok(rows > 0 && rows < charging && charging < end);
+  assert.ok(cells.length > 0 && cells.every((i) => i > rows && i < end), 'a Cell outside the coupled-run lines and the charging card');
+  // both layouts show the same pieces: the stored view one under the other, the page around its eight figures
+  for (const piece of ['coupledRows', 'charging']) assert.equal(st.match(new RegExp(`\\{${piece}\\}`, 'g')).length, 2, piece);
   // and the panel renders the mass row through the same tile component
   assert.match(read('components/simulation/EmResultTiles.tsx'), /width=\{t\.width\}/);
 });
@@ -635,4 +639,11 @@ test('the ends of a magnet piece are named for a solid and for a sliced magnet',
     assert.deepEqual(t.tipExtraKeys, ['emTiles.magnetEnds']);
     assert.equal(t.tipVars.piece, seg.slice_mm || 20);
   }
+});
+
+test('a Br loss above 1 % stands in the head of the page, above the limit it is red', async () => {
+  const { brLossTile } = await import('../emResultTiles.ts'), { brLossInHead } = await import('../simPage.ts');
+  const at = (loss_pct, limit_pct) => brLossInHead(brLossTile({ demag: { loss_pct }, coupling: { br_loss: { limit_pct } } }));
+  assert.deepEqual([0, 1, 1.01, 2, 2.01, null].map((v) => at(v)), [null, null, 'warning', 'warning', 'error', null]);
+  assert.equal(at(0.9, 0.5), 'error', 'a record with its own limit is judged by that one');
 });

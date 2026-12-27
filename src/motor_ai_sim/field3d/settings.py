@@ -56,7 +56,10 @@ def _env(name: str, default: float) -> float:
 
 
 def limits() -> Dict[str, float]:
-    return {"cells": MAX_CELLS, "memory_gb": _env("MOTRES_FIELD3D_MAX_GB", 24.0), "hours": _env("MOTRES_FIELD3D_MAX_HOURS", 24.0)}
+    """``memory_gb``: all processes of a run together, looked at from outside once a second.  ``process_gb``: one of several processes; the system itself refuses
+    more, at any moment.  Nothing here holds the sum at every moment: that takes a control group of its own, which a program in a container cannot make."""
+    gb = _env("MOTRES_FIELD3D_MAX_GB", 24.0)
+    return {"cells": MAX_CELLS, "memory_gb": gb, "process_gb": min(gb, _env("MOTRES_FIELD3D_MAX_PROCESS_GB", gb / 2)), "hours": _env("MOTRES_FIELD3D_MAX_HOURS", 24.0)}
 
 
 def _round(v: float) -> float:
@@ -164,9 +167,9 @@ MEMORY_POWER = 1.1
 
 #: weights fitted to 16 meshes of 40, 80 and 200 mm motors (26 Dec 2026): corners of the drawing, iron, band of the air gap, air around; within 10 % on all of them
 TRI_FIT = (60.2, 2.12, 2.68, 51.5)
-#: what the care for thin iron adds per slot and pole, times ``n_thin`` and the root of (size in the iron / size in the gap): 186 meshes of 95 sheets (27 Dec 2026), four
-#: of five within 20 %; how many thin places a sheet has is not known before it is meshed
-THIN_FIT = 25.0
+#: what the care for thin iron adds per slot and pole, times ``n_thin`` and the root of (size in the iron / size in the gap): 186 meshes of 95 sheets (job s3x-534, 27 Dec
+#: 2026); four of five estimates lie between 0.74 and 1.35 of what was made, for how many thin places a sheet has is not known before it is meshed
+THIN_FIT = 45.0
 
 
 def _scaled(rows: Sequence[Mapping[str, Any]], key: str, unknowns: int, power: float) -> float:

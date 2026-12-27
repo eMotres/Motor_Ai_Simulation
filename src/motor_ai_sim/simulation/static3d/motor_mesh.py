@@ -49,7 +49,7 @@ import math
 import threading
 import time
 from dataclasses import dataclass, field, replace
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -189,20 +189,25 @@ def physical_mesh_sizes(section: MotorSection,
                 n_magnet=int(n_magnet))
 
 
-#: iron is thin below this many triangles of the solid parts; the smallest triangle it asks for, in sizes of the air gap's
-THIN_BELOW, THIN_LEAST = 0.5, 2.0
+#: iron is thin below this many triangles of the solid parts; the smallest triangle it asks for [mm]: iron thinner than ``across`` of them is the end of a wedge,
+#: not a neck, for no sheet is punched thinner than it is thick
+THIN_BELOW, THIN_LEAST_MM = 0.5, 0.05
+#: so often is a section meshed again, finer where fewer triangles than asked for lie across thin iron
+THIN_AGAIN = 3
+#: so many mm away from thin iron the triangles are one mm larger
+THIN_GROWS = 2.5
 
 
-def thin_places(section: MotorSection, h: float, across: float, least: float, side: str = "") -> List[Tuple[float, float, float, float]]:
-    """``(x, y, size, thickness)`` [mm] along the walls of the iron, wherever the iron between two walls that face each other is thinner than half a triangle of
-    the size ``h``: ``size`` = thickness / ``across``, never below ``least``.
+def thin_places(section: MotorSection, h: float, across: float, side: str = "") -> List[Tuple[float, float, float, float, float, float]]:
+    """``(x, y, size, thickness, ux, uy)`` [mm] along the walls of the iron, wherever the iron between two walls that face each other is thinner than half a
+    triangle of the size ``h``: ``size`` = thickness / ``across``, ``(ux, uy)`` the direction straight through the iron.
 
     A neck at the shaft, a rib over a magnet, the tip of a tooth: thin iron saturates, and the field in it changes from one millimetre to the next.  On a spoke
     rotor whose necks of 1.8 mm got triangles as coarse as its poles the linkage of the magnets came out 3 % too small; with two across, 0.1 %.
     A place is thin where the wall opposite, straight through the iron, turns its back to this one: a sharp corner is not.  From the whole machine, where the
     section has it: a cut through the middle of a neck is no wall."""
     whole = section.polys_full or {r.name: r.polygon for r in section.regions}
-    out: List[Tuple[float, float, float, float]] = []
+    out: List[Tuple[float, float, float, float, float, float]] = []
     for name in (side,) if side else ("rotor", "stator"):
         if whole.get(name) is None:
             continue
@@ -236,9 +241,58 @@ def thin_places(section: MotorSection, h: float, across: float, least: float, si
             k = t.argmin(1)
             back = (u * n[k]).sum(1) < -0.8
             thick[j] = np.where(back, t[np.arange(k.size), k], np.inf)
-        on = thick < THIN_BELOW * h
-        out += [(float(p[0]), float(p[1]), max(float(q) / across, least), float(q)) for p, q in zip(x[on], thick[on])]
+        on = (thick < THIN_BELOW * h) & (thick >= THIN_LEAST_MM * across)
+        out += [(float(p[0]), float(p[1]), float(q) / across, float(q), float(w[0]), float(w[1])) for p, q, w in zip(x[on], thick[on], n[i[on]])]
     return out
+
+
+def layers_across(sect: Section2D, places: Sequence[Tuple[float, ...]], samples: int = 12) -> np.ndarray:
+    """How many triangles the mesh ``sect`` really has across every one of :func:`thin_places`: one over the part of the thickness that the tallest triangle on
+    the way through the iron takes; 1 = a triangle from wall to wall.  A way that leaves the sector goes on in its copy."""
+    import shapely
+    if not len(places):
+        return np.empty(0)
+    q, a = np.array(places, float), math.radians(float(sect.meta["sector_deg"]))
+    s = (np.arange(samples) + 0.5) / samples
+    way = q[:, None, :2] + (s[None, :] * q[:, 3:4])[..., None] * q[:, None, 4:6]
+    k = np.floor(np.mod(np.arctan2(way[..., 1], way[..., 0]), 2.0 * math.pi) / a) if a < 2.0 * math.pi - 1e-9 else np.zeros(way.shape[:2])
+    back = np.exp(-1j * a * k)
+    here = (way[..., 0] + 1j * way[..., 1]) * back
+    iron = np.isin(sect.tri_region, [v for n, v in sect.names.items() if n in ("rotor", "stator")])
+    corner = (sect.p[0] + 1j * sect.p[1])[sect.t[:, iron]]                          # (3, triangles)
+    tree = shapely.STRtree(shapely.polygons(np.stack([corner.real, corner.imag], -1).transpose(1, 0, 2)))
+    at, tri = tree.query(shapely.points(here.real.ravel(), here.imag.ravel()), predicate="intersects")
+    place = at // samples
+    v = corner[:, tri] * np.conj(back.ravel()[at]) - (q[place, 0] + 1j * q[place, 1])
+    along = np.clip((v.real * q[place, 4] + v.imag * q[place, 5]) / q[place, 3], 0.0, 1.0)
+    tall = np.zeros(len(q))
+    np.maximum.at(tall, place, along.max(0) - along.min(0))
+    return np.divide(1.0, tall, out=np.zeros(len(q)), where=tall > 0.0)
+
+
+def _mesh_with_thin(places: List[Tuple[float, ...]], across: float, build: Any) -> Tuple[Section2D, List[Tuple[float, float]]]:
+    """``(mesh, [(thickness, triangles across it)])`` of the thin places in the first sector of ``build(places)``, meshed again with smaller triangles where they
+    are fewer than ``across``, to the nearest whole number."""
+    for _ in range(THIN_AGAIN):
+        sect = build(tuple(places))
+        a = math.radians(float(sect.meta["sector_deg"]))
+        mine = [i for i, q in enumerate(places) if math.atan2(q[1], q[0]) % (2.0 * math.pi) < a]
+        got = layers_across(sect, [places[i] for i in mine])
+        few = {i for i, g in zip(mine, got) if g < across - 0.5}
+        if not few:
+            break
+        turn = lambda q, j: (q[0] * math.cos(j * a) - q[1] * math.sin(j * a), q[0] * math.sin(j * a) + q[1] * math.cos(j * a))            # noqa: E731
+        spots = np.array([turn(places[i], j) for i in few for j in (-1, 0, 1)])
+        near = lambda q: float(np.hypot(spots[:, 0] - q[0], spots[:, 1] - q[1]).min()) <= q[3]                                            # noqa: E731
+        places = [(q[0], q[1], 0.7 * q[2], *q[3:]) if near(q) else q for q in places]
+    return sect, [(places[i][3], float(g)) for i, g in zip(mine, got)]
+
+
+def _thin_report(across: float, found: List[Tuple[float, float]]) -> Dict[str, Any]:
+    """What a mesh says about its thin iron: how many triangles were asked for, how many the worst place has and how thick the iron is there."""
+    worst = min(found, key=lambda q: q[1]) if found else None
+    return {"asked": float(across), "places": len(found), **({"across": worst[1], "at_mm": worst[0], "thinnest_mm": min(q[0] for q in found),
+                                                              "few": sum(q[1] < across - 0.5 for q in found)} if worst else {})}
 
 
 def ring_points(section: MotorSection, n: int) -> np.ndarray:
@@ -275,18 +329,24 @@ def build_section_mesh_2d(section: MotorSection,
     equal triangle edges from cut to cut, so that the rotor can be turned by whole
     edges against the stator (:mod:`rotation`).
 
-    ``thin`` > 0: at least that many triangles across thin iron (:func:`thin_places`).
+    ``thin`` > 0: that many triangles across thin iron (:func:`thin_places`).  ``meta["thin"]`` says what came out.
 
     Runs out of process (see ``motor_ai_sim.simulation.gmsh_worker``).
     """
     from motor_ai_sim.simulation import gmsh_worker
 
-    return gmsh_worker.call(
-        "motor_ai_sim.simulation.static3d.motor_mesh:_build_section_mesh_2d_impl",
-        args=(section, r_box_mm, box_factor, h_gap, h_solid, h_far,
-              grade_far, verbose, tuple(tuple((float(x), float(y)) for x, y in q) for q in lines), int(ring)),
-        kwargs=dict(thin=tuple(thin_places(section, h_solid, thin, THIN_LEAST * h_gap)) if thin > 0 else ()),
-    )
+    def build(places: Sequence[Tuple[float, ...]]) -> Section2D:
+        return gmsh_worker.call(
+            "motor_ai_sim.simulation.static3d.motor_mesh:_build_section_mesh_2d_impl",
+            args=(section, r_box_mm, box_factor, h_gap, h_solid, h_far,
+                  grade_far, verbose, tuple(tuple((float(x), float(y)) for x, y in q) for q in lines), int(ring)),
+            kwargs=dict(thin=places))
+
+    if not thin > 0:
+        return build(())
+    sect, found = _mesh_with_thin(thin_places(section, h_solid, thin), thin, build)
+    sect.meta["thin"] = _thin_report(thin, found)
+    return sect
 
 
 def _build_section_mesh_2d_impl(section: MotorSection,
@@ -298,7 +358,7 @@ def _build_section_mesh_2d_impl(section: MotorSection,
                           grade_far: float = 1.0,
                           verbose: bool = False,
                           lines: Sequence[Sequence[Tuple[float, float]]] = (),
-                          ring: int = 0, side: str = "", arcs: int = 16, thin: Sequence[Tuple[float, float, float, float]] = ()) -> Section2D:
+                          ring: int = 0, side: str = "", arcs: int = 16, thin: Sequence[Tuple[float, ...]] = ()) -> Section2D:
     """Worker-side implementation of ``build_section_mesh_2d``.  ``side`` = "rotor" / "stator": only what lies inside / outside the ring; ``arcs``: the
     fewest pieces of the outer circle; ``thin``: :func:`thin_places`."""
     import gmsh
@@ -442,7 +502,7 @@ def _build_section_mesh_2d_impl(section: MotorSection,
                 f.setNumber(k + 1, "SizeMin", size)
                 f.setNumber(k + 1, "SizeMax", h_far)
                 f.setNumber(k + 1, "DistMin", reach)
-                f.setNumber(k + 1, "DistMax", reach + 2.5 * (h_far - size))
+                f.setNumber(k + 1, "DistMax", reach + THIN_GROWS * (h_far - size))
                 use.append(float(k + 1))
             f.add("Min", 5)
             f.setNumbers(5, "FieldsList", use)
@@ -561,15 +621,19 @@ def build_repeated_mesh_2d(section: MotorSection, ring: int, *, box_factor: floa
     t0 = time.perf_counter()
     r_box = float(box_factor * section.r_stator_out_mm)
     a_sec = math.radians(section.sector_deg)
-    p, t, tri_region, meta = [], [], [], {}
+    p, t, tri_region, meta, found = [], [], [], {}, []
     for side, own in (("rotor", ()), ("stator", tuple(tuple((float(x), float(y)) for x, y in q) for q in lines))):
         piece = one_piece(section, side)
         n = piece.n_sectors // section.n_sectors
         if ring % n:
             raise ValueError("a ring of %d edges cannot be shared by %d pieces of the %s" % (ring, n, side))
-        cell = gmsh_worker.call("motor_ai_sim.simulation.static3d.motor_mesh:_build_section_mesh_2d_impl",
-                                args=(piece, r_box, box_factor, h_gap, h_solid, h_far, grade_far, False, own, ring // n, side, -(-16 // n)),
-                                kwargs=dict(thin=tuple(thin_places(section, h_solid, thin, THIN_LEAST * h_gap, side)) if thin > 0 else ()))
+
+        def build(places: Sequence[Tuple[float, ...]]) -> Section2D:
+            return gmsh_worker.call("motor_ai_sim.simulation.static3d.motor_mesh:_build_section_mesh_2d_impl",
+                                    args=(piece, r_box, box_factor, h_gap, h_solid, h_far, grade_far, False, own, ring // n, side, -(-16 // n)), kwargs=dict(thin=places))
+
+        cell, seen = _mesh_with_thin(thin_places(section, h_solid, thin, side), thin, build) if thin > 0 else (build(()), [])
+        found += seen
         x, y = _go_round(cell, n, section.n_sectors == 1)
         meta[side] = (sum(q.shape[1] for q in t), cell.n_tri, n)
         named, names = _regions_round(section, piece, cell, n)
@@ -596,7 +660,7 @@ def build_repeated_mesh_2d(section: MotorSection, ring: int, *, box_factor: floa
     masters, slaves = (np.empty(0, dtype=np.int64),) * 2 if section.n_sectors == 1 else _pair_cut_nodes(p, a_sec)
     return Section2D(p=p, t=t, tri_region=tri_region, names=names, masters=masters, slaves=slaves, r_box_mm=r_box,
                      meta=dict(h_gap=h_gap, h_solid=h_solid, h_far=h_far, r_box_mm=r_box, n_sectors=int(section.n_sectors), sector_deg=float(section.sector_deg),
-                               ring=int(ring), pieces=meta, mesh_time_s=time.perf_counter() - t0))
+                               ring=int(ring), pieces=meta, mesh_time_s=time.perf_counter() - t0, **({"thin": _thin_report(thin, found)} if thin > 0 else {})))
 
 
 def _set_curve_periodicity(gmsh, a_sec: float, r_box: float) -> int:

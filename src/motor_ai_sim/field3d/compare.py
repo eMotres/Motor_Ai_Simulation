@@ -74,8 +74,13 @@ LOSSES: Tuple[Tuple[str, Partner], ...] = (("loss_copper_dc_W", _copper_dc), ("l
                                        ("loss_iron_rotor_W", "P_core_rotor_W"), ("loss_magnet_W", "P_mag_W"), ("loss_shaft_W", "P_shaft_W"))
 #: only a closed delta has it: the row behind the copper losses of the others
 ROUND_THE_DELTA: Tuple[str, Partner] = ("loss_copper_circulating_W", "P_cu_circulating_W")
-#: a sleeve that conducts has currents nobody calculates in 3-D yet: its row stays empty and with it the total
+#: a sleeve that conducts has currents nobody calculates in 3-D yet: its row stays empty and with it the total; so it is when nobody knows whether it conducts
 SLEEVE: Tuple[str, Partner] = ("loss_sleeve_W", "P_sleeve_W")
+OPEN_SLEEVE = ("sleeve_currents_missing", "sleeve_conductivity_unknown")
+#: what a run names as left out of its losses when it does not say so itself
+LEFT_OUT = ("bearings", "air", "housing", "leads", "inverter")
+#: read off linkages of a field without eddy currents, with the resistance for direct current on top
+VOLTAGES = ("voltage_line_peak_V", "voltage_line_rms_V")
 #: what comes out at the shaft, once every loss is known: name, unit, 2-D partner, difference in percent or plain
 SHAFT: Tuple[Tuple[str, str, Partner, str], ...] = (
     ("power_shaft_W", "W", _at_the_shaft("P_mech_W"), "pct"),
@@ -120,7 +125,7 @@ def stored_2d(inputs: Mapping[str, Any], machine: Optional[str] = None, geometry
     """``{"numbers", "computed_at", "daxis_deg", "checked", "source"}`` of the 2-D result of this duty point, or ``{"missing": reason}``: ``no_duty``,
     ``no_run``, ``older_coils`` (solved before 26 Dec 2026 with the coils on the teeth between the wound ones: said first, whatever else differs),
     ``other_motor`` (its geometry, materials or winding are not those of the 3-D run; ``differs`` names what is otherwise than in the catalogue),
-    ``other_point``.  ``checked`` is False when it cannot be said which motor it is of.  ``source``: ``run`` = the last 2-D run of the point, ``card`` = the
+    ``unequal_sets`` (the two sets of its winding carry unequal currents), ``other_point``.  ``checked`` is False when it cannot be said which motor it is of.  ``source``: ``run`` = the last 2-D run of the point, ``card`` = the
     result stored with the catalogue motor.  The position of the d axis belongs to the motor, not to the point: a run of the same motor gives it whatever its
     current was."""
     if not (inputs.get("die") and inputs.get("config") and inputs.get("duty")):
@@ -155,6 +160,8 @@ def _filed(inputs: Mapping[str, Any], machine: Optional[str], geometry: Optional
         return {"missing": "older_coils", **axis}            # its d axis still says where the axis is: the caller turns it into today's slots
     if other:
         return {"missing": "other_motor"}
+    if card2d.unequal_sets({**numbers, **(row.get("text") or {})}):
+        return {"missing": "unequal_sets", **axis}
     if not same_point(inputs, numbers):
         return {"missing": "other_point", **axis}
     return {"numbers": numbers, "computed_at": row.get("computed_at"), "daxis_deg": numbers.get("daxis_deg"), "checked": checked, "source": "run"}
@@ -214,9 +221,11 @@ def tables(doc: Mapping[str, Any], two_d: Mapping[str, Any]) -> Dict[str, Any]:
         v3 = n3.get(key)
         if key == "torque_leakage_pct" and v2 is not None:
             notes.append("ref_end_share")
+        if key in VOLTAGES and v3 is not None:
+            notes.append("voltage_model")
         main.append(_row(key, unit, None if v3 is None else v3 * k, None if v2 is None else v2 * k, diff, notes))
     delta = str((doc.get("inputs") or {}).get("star_delta") or "").lower().startswith("d")
-    of = LOSSES[:2] + ((ROUND_THE_DELTA,) if delta else ()) + LOSSES[2:] + ((SLEEVE,) if "sleeve_currents_missing" in (doc.get("warnings") or ()) else ())
+    of = LOSSES[:2] + ((ROUND_THE_DELTA,) if delta else ()) + LOSSES[2:] + ((SLEEVE,) if set(OPEN_SLEEVE) & set(doc.get("warnings") or ()) else ())
     shown = {k for k, *_ in MAIN} | {k for k, _ in of} | {"gap_spill", "k_flux", "loss_total_W"}
     extra = [{"key": k, "unit": "", "value": v, "ref": None, "diff": None, "diff_unit": "", "notes": ["other"]} for k, v in sorted(n3.items()) if k not in shown]
     mine, theirs = (doc.get("inputs") or {}).get("coil_temp_c"), n2.get("coil_temp_C")
@@ -229,6 +238,8 @@ def tables(doc: Mapping[str, Any], two_d: Mapping[str, Any]) -> Dict[str, Any]:
             notes.append("copper_ac_parts")
         if k == "loss_magnet_W" and n3.get(k) and how.get("magnet_slices"):
             notes.append("magnet_slices")
+        if k in n3 and k in STEEL and how.get("sheets_across_W") is not None:
+            notes.append("sheet_currents")
         if k in n3 and STEEL.get(k) in (how.get("sheet_resistivity_assumed") or []):
             notes.append("sheet_resistivity")
         if k == "loss_shaft_W" and n3.get(k) and how.get("shaft_conductivity_S_m"):
@@ -236,8 +247,10 @@ def tables(doc: Mapping[str, Any], two_d: Mapping[str, Any]) -> Dict[str, Any]:
         losses.append(_row(k, "W", n3.get(k), None if other else _partner(p, n2), "pct", notes))
     v = [r["value"] for r in losses]
     ref = [r["ref"] for r in losses]
-    total = _row("loss_total_W", "W", None if None in v else sum(v), None if None in ref else sum(ref), "pct", ["not_complete"] if None in v else [])
+    open_ = ["not_complete"] if None in v else [] if how.get("converged") is True else ["not_settled"]         # a run that does not vouch for itself has no total
+    total = _row("loss_total_W", "W", None if open_ else sum(v), None if None in ref else sum(ref), "pct", open_)
     said = {k: two_d[k] for k in ("missing", "differs", "computed_at", "checked", "source") if two_d.get(k) is not None}
     if n2.get("shaft_k3d"):
         said["end_factor"] = n2["shaft_k3d"]
-    return {"main": main + extra, "losses": losses, "total": total, "shaft": _shaft_side(n3, total["value"], doc.get("inputs") or {}, n2, warm), "two_d": said}
+    return {"main": main + extra, "losses": losses, "total": total, "shaft": _shaft_side(n3, total["value"], doc.get("inputs") or {}, n2, warm), "two_d": said,
+            "left_out": [] if total["value"] is None else list(how.get("left_out") or LEFT_OUT)}

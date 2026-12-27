@@ -39,8 +39,14 @@ AXIS_APART = 2.0
 REPEATS = (5e-3, 2e-2)
 #: per cent: mean torque from the co-energy against the work of the currents over the period
 WORK_APART = 1.0
-#: S/m: a sleeve around the magnets that conducts better has currents to speak of; one of carbon fibre is far below
-SLEEVE_CONDUCTS = 1e4
+#: S/m: a sleeve around the magnets that conducts better has losses to speak of, and without them there is no total; carbon fibre wound round a rotor has 50 to
+#: 160 across its fibres and is only named as left out
+SLEEVE_CONDUCTS = 1e3
+#: what the losses of a period do not hold: friction of the bearings and of the air, currents in the housing, the end covers and other metal round the motor, the
+#: leads with the star connection, the ripple an inverter adds to the current
+LEFT_OUT = ("bearings", "air", "housing", "leads", "inverter")
+#: what the voltages of a period are made of
+VOLTAGE = "flux linkages of the magnetostatic field and the direct-current resistance; the reaction of the eddy-current losses is not in it"
 
 
 class _Cancelled(Exception):
@@ -140,6 +146,18 @@ def _describe(m: WoundMachine, out: Any) -> None:
                    {"sector_deg": section.sector_deg, "antiperiodic": section.antiperiodic, "half_length": True, "copies": copies}, unknowns=m.space.n)
 
 
+def _thin_iron(m: WoundMachine, spec: Mapping[str, Any], out: Any) -> Dict[str, Any]:
+    """What the finished mesh has across thin iron (:func:`motor_mesh.layers_across`), for the file and the page.  Fewer triangles than asked for: a Final run is
+    refused, any other one says so."""
+    seen = dict(m.sect.meta.get("thin") or {"asked": 0.0, "places": 0})
+    if seen.get("few"):
+        if (spec.get("head") or {}).get("preset") == "final":
+            raise ValueError("the mesh has %.1f elements across iron of %.2f mm, and %g were asked for; %d of %d thin places have fewer.  A Final run is not solved on such "
+                             "a mesh: choose a smaller element size in the iron" % (seen["across"], seen["at_mm"], seen["asked"], seen["few"], seen["places"]))
+        out.warning("thin_iron_coarse")
+    return seen
+
+
 def _paths(given: Mapping[str, Any], section: Any) -> int:
     """Parallel paths of a phase, which must get the same voltages: the run gives each of them the same current."""
     from motor_ai_sim.winding import parse_connection
@@ -189,6 +207,7 @@ def _standing(spec: Mapping[str, Any], out: Any, go_on: Callable[..., None], hol
     knee = knee_flux_density(magnet)
     t1 = time.perf_counter()
     _describe(m, out)
+    thin = _thin_iron(m, spec, out)
     amps = currents(spec, section, 0.0, m.axis_turned_deg) if loaded else {}
     tol, last = float(s["tol"]), [1.0]
 
@@ -225,7 +244,7 @@ def _standing(spec: Mapping[str, Any], out: Any, go_on: Callable[..., None], hol
         finally:
             flat.release()
     t3 = time.perf_counter()
-    _signed(out, sol.info["newton"], tol, last[0], t3 - t0, {"mesh": t1 - t0, "solve": t2 - t1, "results": t3 - t2})
+    _signed(out, sol.info["newton"], tol, last[0], t3 - t0, {"mesh": t1 - t0, "solve": t2 - t1, "results": t3 - t2}, thin_iron=thin)
 
 
 def _signed(out: Any, newton: int, tol: float, misfit: float, seconds: float, stages: Mapping[str, float], converged: bool = True, **more: Any) -> None:
@@ -288,9 +307,24 @@ def _doubts(r: Mapping[str, Any], apparent: float, sign: float = 1.0) -> Tuple[L
     return bad, more
 
 
+def _sleeve(geo: Mapping[str, Any], temp_c: Optional[float], out: Any, more: Dict[str, Any]) -> None:
+    """The currents in a sleeve round the magnets are not calculated yet.  One that conducts leaves the losses without a total, and so does one of which nobody
+    knows whether it conducts; one that hardly does is named among what the total leaves out."""
+    from motor_ai_sim.field3d.engine import sleeve_conductivity
+    if not float(geo.get("sleeve_thickness") or 0.0) > 0.0:
+        return
+    band = more["sleeve_conductivity_S_m"] = sleeve_conductivity(temp_c)
+    if band is None:
+        out.warning("sleeve_conductivity_unknown")
+    elif band > SLEEVE_CONDUCTS:
+        out.warning("sleeve_currents_missing")
+    elif band > 0.0:
+        more["left_out"].append("sleeve")
+
+
 def _turning(spec: Mapping[str, Any], out: Any, go_on: Callable[..., None], hold: List[Any]) -> None:
     """One sixth of an electrical period without current and with the current of the 2-D point: torque, voltage, inductances, magnets, losses."""
-    from motor_ai_sim.field3d.engine import conductivity_of, currents, hot_magnet, magnet_conductivity, shaft_conductivity, solved_gamma, winding_resistivity
+    from motor_ai_sim.field3d.engine import currents, hot_magnet, magnet_conductivity, shaft_conductivity, solved_gamma, winding_resistivity
     from motor_ai_sim.field3d.settings import passes
     from .magnets import MagnetState
     from .operation import Operation
@@ -303,6 +337,7 @@ def _turning(spec: Mapping[str, Any], out: Any, go_on: Callable[..., None], hold
     rpm, gamma, coil_rms = float(given["rpm"]), solved_gamma(given), float(given["current_A_rms"]) / paths
     knee, turns = knee_flux_density(magnet), rpm / 60.0 * section.pole_pairs
     _describe(m, out)
+    more: Dict[str, Any] = {"thin_iron": _thin_iron(m, spec, out), "left_out": list(LEFT_OUT)}
     w = Operation(m, steps, tol=tol, workers=int(os.environ.get("MOTRES_FIELD3D_WORKERS") or 1))
     hold.append(w)
     t1 = time.perf_counter()
@@ -371,6 +406,7 @@ def _turning(spec: Mapping[str, Any], out: Any, go_on: Callable[..., None], hold
         if rho:                                                                              # a winding of no known temperature has no known resistance
             out.number("voltage_line_peak_V", r["voltage_line_peak"])
             out.number("voltage_line_rms_V", r["voltage_line_rms"])
+            more["voltage_from"] = VOLTAGE
     a0, sense = w.axis
     L, ends = [], []
     for j in under["slopes"]:
@@ -380,7 +416,7 @@ def _turning(spec: Mapping[str, Any], out: Any, go_on: Callable[..., None], hold
     out.number("inductance_d_H", np.mean([v[0] for v in L]))
     out.number("inductance_q_H", np.mean([v[1] for v in L]))
     out.number("inductance_end_H", np.mean(ends))
-    more: Dict[str, Any] = {"inductance_positions": len(L), "sixth_apart_pct": apart, "section_torque_Nm": sign * r["flat_torque"], "section_ripple_pct": r["flat_ripple_pct"]}
+    more.update({"inductance_positions": len(L), "sixth_apart_pct": apart, "section_torque_Nm": sign * r["flat_torque"], "section_ripple_pct": r["flat_ripple_pct"]})
     bad, check = _doubts(r, 1.5 * section.pole_pairs * float(np.mean(r["linkage_first"])) * paths * math.sqrt(2.0) * coil_rms, sign)
     more.update(check)
     for q in bad:
@@ -422,8 +458,7 @@ def _turning(spec: Mapping[str, Any], out: Any, go_on: Callable[..., None], hold
     more["shaft_conductivity_S_m"], more["shaft_conductivity_of_the_card"], hub = shaft, shaft_said, r.get("shaft")
     if turns:
         out.number("loss_shaft_W", hub["loss"] if hub else 0.0)
-        if float(section.geo.get("sleeve_thickness") or 0.0) > 0.0 and conductivity_of("sleeve", given.get("magnet_temp_c"), 0.0)[0] > SLEEVE_CONDUCTS:
-            out.warning("sleeve_currents_missing")
+        _sleeve(section.geo, given.get("magnet_temp_c"), out, more)
     if hub:
         more["loss_shaft_of_the_section_W"], more["loss_shaft_unhindered_W"] = r["flat_shaft"]["loss"], hub["unhindered"]
         more["loss_shaft_by_frequency"] = [[f, p] for f, p, _free, solved in hub["by_frequency"] if solved]

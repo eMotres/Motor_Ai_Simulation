@@ -140,7 +140,7 @@ const Run3DPage: React.FC = () => {
       {fact(t('from2d.mode'), t(`motorMode.${I.mode === 'generator' ? 'generator' : 'motor'}`))}
       {fact(t('from2d.temps'), `${I.coil_temp_c ?? '–'} / ${I.magnet_temp_c ?? t('from2d.cardTemp')}${I.magnet_temp_c === undefined ? '' : ' °C'}`)}
       {fact(t('from2d.iron'), M.stator_core === M.rotor_core ? M.stator_core ?? t('notSet') : `${M.stator_core ?? t('notSet')} / ${M.rotor_core ?? t('notSet')}`)}{fact(t('from2d.magnet'), M.magnet ?? t('notSet'))}{fact(t('from2d.shaft'), M.shaft ?? t('notSet'), link('materials'))}
-      {fact(t('from2d.winding'), `${I.connection ?? '–'}, ${t(`star.${I.star_delta === 'delta' ? 'delta' : 'star'}`)}`, link('simulation'))}
+      {fact(t('from2d.winding'), `${I.connection ?? '–'}, ${t(`star.${I.star_delta === 'delta' ? 'delta' : 'star'}`)}${I.layout ? `, ${t('from2d.typedLayout')}` : ''}`, link('simulation'))}
     </>}
   </Box>;
   const runsCard = <Card title={t('runs.title')} testId="run3d-runs">

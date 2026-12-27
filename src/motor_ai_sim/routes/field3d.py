@@ -185,15 +185,27 @@ def _live() -> Optional[Dict[str, Any]]:
     return _state.for_run(rid) if rid else None
 
 
+def _asked(req: PlanRequest, authorization: Optional[str]) -> Tuple[Dict[str, Any], str]:
+    """The plan of a run and the motor file it was made from.  A file that is saved while the plan is made would leave a run whose checks are of one motor and
+    whose winding is of another; the solver gets this very text, however long the run waits for its turn."""
+    for _ in range(4):
+        text = I.motor_file()
+        p = _plan(req, authorization)
+        if I.motor_file() == text:
+            return p, text
+    raise HTTPException(409, detail="the motor was changed while the run was being prepared; start it again")
+
+
 @router.post("", status_code=202)
 def start(req: PlanRequest, authorization: str = Header(default=None)):
-    p = _plan(req, authorization)
+    p, motor = _asked(req, authorization)
     if p["problems"]:
         raise HTTPException(422, detail={"error": p["problems"][0]["text"], "problems": p["problems"]})
     run_id, i = ST.new_id(), p["inputs"]
     head = {"run_id": run_id, "created_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "preset": p["preset"], "solve_type": p["settings"]["solve_type"],
             "machine": p["machine"], "machine_print": p["machine_print"], "cost_engine": p["capabilities"]["cost"].get(p["settings"]["solve_type"])}
-    spec = {"head": head, "inputs": i, "settings": p["settings"], "override": p["override"], "geometry": p["geometry"], "materials": p["materials"]}
+    spec = {"head": head, "inputs": i, "settings": p["settings"], "override": p["override"], "geometry": p["geometry"], "materials": p["materials"],
+            "motor_file": motor}
     with _lock:
         live = _live()
         if live is not None and live.get("status") in BUSY:

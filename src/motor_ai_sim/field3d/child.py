@@ -8,22 +8,51 @@ from __future__ import annotations
 import json
 import os
 import sys
-import threading
 import time
 import traceback
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, Iterator
 
 SPEC, PROGRESS, CANCEL, ERROR = "spec.json", "progress.json", "cancel", "error.json"
+#: the folder of the workspace a run belongs to.  This process reads its motor from a copy beside the request, so the folder of its motor file is not that one
+LIVE_ROOT = "MOTRES_FIELD3D_WORKSPACE"
 STAGES = ("daxis", "mesh", "coil", "solve", "demag", "torque", "losses", "write")
 
 
-def _end_with_parent(pid: int) -> None:
-    """The process that watches memory, time and Cancel is gone (a restart of the server): nobody would ever stop this one."""
-    import psutil
-    while psutil.pid_exists(pid) and os.getppid() == pid:
-        time.sleep(3.0)
-    os._exit(4)
+#: the process that started this one and watches its memory, its time and Cancel
+STARTER = "MOTRES_FIELD3D_STARTER"
+#: the most a single process of a run may ask for, GB
+PROCESS_GB = "MOTRES_FIELD3D_PROCESS_GB"
+
+
+def _guard() -> None:
+    """Before the first library is loaded: without its watcher (a restart of the server) nobody would ever stop this process, and between two looks of the watcher
+    it could ask for any amount.  What it starts itself, the mesher and the processes side by side, gets the same limit and ends with it in the same way."""
+    from motor_ai_sim.process_guard import die_with, follow, limit_memory
+    limit_memory(float(os.environ.get(PROCESS_GB) or 0.0))
+    starter = int(os.environ.get(STARTER) or os.getppid())
+    die_with(starter)                                        # started by the thread that watches it, which waits until it ends
+    follow(starter)
+
+
+def _why(e: BaseException) -> str:
+    """The reason in words.  A request beyond the limit of a process comes back from the libraries as a MemoryError, from a process side by side as its name."""
+    text = str(e) or type(e).__name__
+    if isinstance(e, MemoryError) or "MemoryError" in text:
+        limit = os.environ.get(PROCESS_GB)
+        return "stopped: one process of the run asked for more memory than %s (%s)" % ("the %s GB it may have" % limit if limit else "the server has", text)
+    return text
+
+
+@contextmanager
+def _in_the_workspace() -> Iterator[None]:
+    """The motor is still the copy, the folder is the workspace's own: a d axis measured here is kept where the page and the 2-D side look for it."""
+    from motor_ai_sim import workspace as ws
+    here, live = ws.process_workspace(), os.environ.get(LIVE_ROOT, "").strip()
+    own = ws.Workspace(id=here.id, email="", root=Path(live), shared_root=here.shared_root, config_file=here.config_file, is_process=True) if live else None
+    with ws.use_workspace(own):
+        yield
 
 
 def main(folder: Path) -> int:
@@ -47,12 +76,17 @@ def main(folder: Path) -> int:
     try:
         from motor_ai_sim.material_context import set_request_materials
         from .engine import solve
+        from .inputs import WINDING, winding_in_work
+        mine, asked = winding_in_work(), {k: spec["inputs"][k] for k in WINDING if spec["inputs"].get(k) is not None}
+        if mine != asked:                                    # nothing may be solved with another winding than the one that was checked and is written down
+            raise RuntimeError("the winding in the motor file (%s) is not the one this run was asked for (%s)" % (mine or "automatic", asked or "automatic"))
         set_request_materials(spec["materials"])
         if spec["inputs"].get("daxis_deg") is None and spec["head"].get("solve_type") in AXIS_OF_2D:
             from . import daxis
             progress("daxis", 0.0)
             begun = time.time()
-            spec["inputs"]["daxis_deg"] = round(daxis.measure(spec.get("override"), spec["inputs"].get("connection"), progress), 4)
+            with _in_the_workspace():
+                spec["inputs"]["daxis_deg"] = round(daxis.measure(spec.get("override"), spec["inputs"].get("connection"), progress), 4)
             spec["head"]["daxis_s"] = round(time.time() - begun, 1)
             if cancelled():
                 return 3
@@ -66,10 +100,10 @@ def main(folder: Path) -> int:
         return 0
     except BaseException as e:                               # noqa: BLE001 - the page shows the reason, whatever it is
         traceback.print_exc()
-        write_json(folder / ERROR, {"type": type(e).__name__, "text": (str(e) or type(e).__name__)[:1500]})
+        write_json(folder / ERROR, {"type": type(e).__name__, "text": _why(e)[:1500]})
         return 1
 
 
 if __name__ == "__main__":
-    threading.Thread(target=_end_with_parent, args=(os.getppid(),), daemon=True).start()
+    _guard()
     raise SystemExit(main(Path(sys.argv[1])))

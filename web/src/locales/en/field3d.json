@@ -323,7 +323,7 @@
   "compare": {
     "title": "3-D against 2-D",
     "tip": "2-D is the stored result of the same motor at the same point. The torque comes from the energy, not from the stress in the air gap.",
-    "scope": "The 3-D number contains the ends of the motor: the field that leaves at both end faces, and the end turns. The 2-D number is one cross-section times the stack length; its torque also holds the drag of the turning magnets on the strips, which the 3-D torque does not."
+    "scope": "The 3-D number contains the ends of the motor: the field that leaves at both end faces, and the end turns. The 2-D number is one cross-section times the stack length; its torque also holds the drag of the eddy currents in magnets, shaft and strips, which the 3-D torque does not."
   },
   "missing2d": {
     "no_duty": "No 2-D numbers: no saved duty point is open",

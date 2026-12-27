@@ -6,7 +6,10 @@ The machine is the public example card on a coarse mesh.  The section alone is u
 from __future__ import annotations
 
 import math
+import multiprocessing
+import os
 import pathlib
+import time
 
 import numpy as np
 import pytest
@@ -50,6 +53,47 @@ def work(machine):
 
 def three(sol):
     return np.array([sol.linkage[p] for p in "ABC"])
+
+
+class _Asked(Operation):
+    """No machine: only what a worker needs to be asked something."""
+
+    def __init__(self):
+        self.workers, self._crew, self.on_step = 3, [], None
+
+    def _watch_steps(self, told):
+        pass
+
+    def pid(self):
+        return os.getpid()
+
+
+def _killed_at_work(answer):
+    answer.send(_Asked()._ask([("pid",)] * 3))
+    os.kill(os.getpid(), 9)
+
+
+@pytest.mark.skipif("fork" not in multiprocessing.get_all_start_methods(), reason="no workers without a fork")
+def test_workers_do_not_outlive_the_process_that_asked_them():
+    """Killed for its memory it cannot tell them, and each of them holds some GB."""
+    import psutil
+    ctx = multiprocessing.get_context("fork")
+    here, there = ctx.Pipe()
+    p = ctx.Process(target=_killed_at_work, args=(there,))
+    p.start()
+    pids = here.recv()
+    p.join(20.0)
+    assert p.exitcode == -9 and len(set(pids)) == 3
+
+    def alive(pid):
+        try:
+            return psutil.Process(pid).status() != psutil.STATUS_ZOMBIE
+        except psutil.NoSuchProcess:
+            return False
+    end = time.monotonic() + 10.0
+    while any(map(alive, pids)) and time.monotonic() < end:
+        time.sleep(0.05)
+    assert not any(map(alive, pids))
 
 
 def test_a_third_of_half_a_period_makes_the_whole():

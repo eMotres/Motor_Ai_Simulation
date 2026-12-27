@@ -137,6 +137,8 @@ def run(folder: Path, spec: Mapping[str, Any], on_progress: Callable[[Dict[str, 
         doc = _read(work / RUN)
         if proc.returncode != 0 or doc is None:
             why = _read(work / ERROR) or {}
+            if proc.returncode == -9 and not why:
+                raise RunFailed("the system ended the solver, most likely because the memory of the server ran out; it had used %.1f GB" % peak)
             tail = (work / "log.txt").read_text(encoding="utf-8", errors="replace")[-600:].strip()
             raise RunFailed(str(why.get("text") or "the solver ended without a result (code %s): %s" % (proc.returncode, tail)))
         doc["solver"] = {**(doc.get("solver") or {}), "wall_s": round(time.monotonic() - t0, 1), "peak_gb": round(peak, 2), "threads": threads()}

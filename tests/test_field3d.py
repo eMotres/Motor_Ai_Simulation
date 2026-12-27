@@ -687,6 +687,7 @@ folder, mode = Path(sys.argv[2]), sys.argv[1]
 spec = json.loads((folder / "spec.json").read_text(encoding="utf-8"))
 write_json(folder / "progress.json", {"stage": "solve", "fraction": 0.4, "text": "x", "elapsed_s": 1})
 if mode == "crash": raise SystemExit("native library died")
+if mode == "killed": import os; os.kill(os.getpid(), 9)
 if mode == "refuse": write_json(folder / "error.json", {"type": "ValueError", "text": "the slot is empty"}); raise SystemExit(1)
 if mode == "hang":
     while True: time.sleep(0.1)
@@ -723,6 +724,13 @@ def test_a_finished_process_leaves_a_run_with_its_time_and_memory(tmp_path, fake
 def test_a_process_that_dies_says_why_and_leaves_nothing(tmp_path, fake, mode, text):
     with pytest.raises(R.RunFailed, match=text):
         go(tmp_path / "r", fake(mode))
+    assert not (tmp_path / "r").exists() and not (tmp_path / "r.part").exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="no signals there")
+def test_a_process_the_system_ended_for_its_memory_says_so(tmp_path, fake):
+    with pytest.raises(R.RunFailed, match="memory of the server ran out"):
+        go(tmp_path / "r", fake("killed"))
     assert not (tmp_path / "r").exists() and not (tmp_path / "r.part").exists()
 
 

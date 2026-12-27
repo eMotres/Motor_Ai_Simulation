@@ -20,6 +20,8 @@ from __future__ import annotations
 
 import math
 import multiprocessing
+import os
+import threading
 import time
 from multiprocessing.connection import wait
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
@@ -75,8 +77,15 @@ def round_the_delta(zero: np.ndarray, was: np.ndarray, L0: float, R: float, w: f
     return np.fft.irfft(out, 2 * n)[:n]
 
 
+def _end_with_parent() -> None:
+    """The process that asked for the work is gone, killed for its memory, say: nobody would ever end its workers, and they hold some GB each."""
+    multiprocessing.parent_process().join()
+    os._exit(4)
+
+
 def _serve(pipe, op: "Operation") -> None:
     """A worker: does what it is asked on its own copy of the machine until it is sent ``None``."""
+    threading.Thread(target=_end_with_parent, daemon=True).start()
     op.workers, op._crew = 1, []
     op._tell = lambda *a: pipe.send(("tell", a))
     op._watch_steps(lambda *a: pipe.send(("step", a)))

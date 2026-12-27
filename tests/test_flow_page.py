@@ -105,11 +105,14 @@ def test_temperatures_come_only_from_what_was_calculated():
     assert R.temperatures({"coupling": {"passes": passes, "settled": False}}) == []
     assert [(t["part"], t["mean_c"]) for t in R.temperatures({"coupling": {"passes": passes, "settled": True}})] == [("winding", 116.0), ("magnet", 77.0)]
     assert R.temperatures({"temperatures": [{"part": "housing", "max": 60.0, "basis": "calculated"}, {"part": "winding", "max": 99.0, "basis": "assumed"}]}) == [
-        {"part": "housing", "mean_c": None, "max_c": 60.0, "unc": None, "low_c": None, "high_c": None, "max_low_c": None, "max_high_c": None, "from": "result"}]
+        {"part": "housing", "mean_c": None, "max_c": 60.0, "unc": None, "low_c": None, "high_c": None, "max_low_c": None, "max_high_c": None, "formulas_mean_c": None, "formulas_max_c": None, "from": "result"}]
     row = {"part": "winding", "mean": 100.0, "low": 97.0, "high": 104.0, "max": 105.0, "basis": "calculated"}
     got = R.temperatures({"temperatures": [row]})[0]
     assert (got["low_c"], got["high_c"], got["max_low_c"], got["max_high_c"]) == (97.0, 104.0, None, None)      # the range of the mean is not that of the hottest place
     assert R.temperatures({"temperatures": [{**row, "max_low": 102.0, "max_high": 109.5}]})[0]["max_high_c"] == 109.5
+    beside = R.temperatures({"temperatures": [{**row, "formulas_mean": 112.0, "formulas_max": 118.5}]})[0]
+    assert (beside["formulas_mean_c"], beside["formulas_max_c"]) == (112.0, 118.5)      # the same losses by today's formulas stand beside the answer, never in its place
+    assert R.temperatures({"temperatures": [{"part": "stator", "formulas_mean": 112.0, "basis": "calculated"}]}) == []      # and are no answer alone
 
 
 # ── a failed check ──
@@ -902,7 +905,69 @@ def test_a_run_nobody_works_on_any_more_is_said_so(solver):
     assert s["status"] == "error" and "stopped answering" in s["error"]
 
 
+def test_the_time_left_comes_from_the_measured_runs_first_and_from_the_run_itself_later():
+    """The first whole order on the live page: 589 s, expected 9.4 min; after 14 % of the work, counted wrongly, the page said 21 min."""
+    left = RUNS._left
+    assert left(0.05, 30.0, 9.4) == 534 and left(0.0, 0.0, 9.4) == 564
+    assert left(0.14, 205.0, 9.4) == 449 and left(0.24, 240.0, 9.4) == 477
+    assert left(0.5, 280.0, 9.4) == 280 and left(0.9, 900.0, 9.4) == 100         # from half way on what the measured runs say does not count any more
+    assert left(0.25, 200.0, None) == 600 and left(0.05, 30.0, None) is None
+    assert left(0.0, 900.0, 9.4) == 0
+
+
+def test_waiting_for_a_place_is_not_time_of_the_calculation(solver):
+    """The first order on the live page stood in the queue of the server, and the page said "running for 6 min, about 197 s left"."""
+    d, now = ST.runs_dir() / "flow-20260101T000000-abcdef", time.time()
+    d.mkdir(parents=True)
+    H.write(d / H.SPEC, {"belongs_to": OWN, "settings": {}})
+    H.write(d / H.STATE, {"engine": "command", "owner": "x", "created": now - 400, "expected": {"minutes": 10.0}})
+    H.write(d / H.CLAIM, {"by": "host", "at": now - 390})
+
+    def said(**p):
+        if p:
+            H.write(d / H.PROGRESS, p)
+        s = RUNS.status(d.name)
+        return s["status"], s["waiting"], s["elapsed_s"] and round(s["elapsed_s"], -1), s["left_s"] and round(s["left_s"], -1)
+    assert said() == ("running", None, None, None)                               # taken a moment ago, the solver has not said anything yet
+    place = {"since": now - 380, "before": 2}
+    assert said(stage="prepare", text=RUNS.WAITS, fraction=0.0, waiting=place, ran_s=0.0) == ("queued", place, 0, None)
+    assert said(stage="prepare", text="Reading the motor", fraction=0.02, ran_s=0.0, since=now - 20) == ("running", None, 20, 580)      # it counts from the first step
+    assert said(stage="solve", text=RUNS.WAITS, fraction=0.02, waiting={**place, "before": 0}, ran_s=30.0) == ("queued", {**place, "before": 0}, 30, None)
+    assert said(stage="solve", text="Mesh 1 of 2", fraction=0.5, ran_s=30.0, since=now - 270) == ("running", None, 300, 300)
+    assert said(stage="solve", text="x", fraction=0.5, waiting={"since": "soon", "before": -3}, ran_s="x")[:2] == ("queued", {"since": None, "before": None})
+    # a solver of before, which has only the words: nothing about a time that nobody knows
+    assert said(stage="prepare", text=RUNS.WAITS, fraction=0.0) == ("queued", {"since": now - 390, "before": None}, None, None)
+    assert said(stage="solve", text=RUNS.WAITS, fraction=0.02) == ("queued", {"since": None, "before": None}, None, None)
+    assert said(stage="solve", text="Mesh 1 of 2", fraction=0.5) == ("running", None, 390, 390)
+    (d / H.CANCEL).touch()
+    assert said(stage="solve", text=RUNS.WAITS, fraction=0.02, waiting=place, ran_s=30.0) == ("stopping", place, 30, None)
+
+
 # ── the outside runner ──
+
+def test_an_order_says_how_many_are_before_it(flow, monkeypatch):
+    somebody_is_there()
+    assert plan(flow).json()["ahead"] == 0
+    one = begin(flow, coupled=False)
+    order = H.read(ST.runs_dir() / one / H.SPEC)
+    two = RUNS.start({k: v for k, v in order.items() if k not in ("format", "version", "id", "solver", "fingerprint")}, "somebody else", RUNS.engine(), None)
+    waits = lambda rid: RUNS.status(rid)["waiting"]  # noqa: E731
+    assert waits(one)["before"] == 0 and waits(two)["before"] == 1 and plan(flow).json()["ahead"] == 2
+    assert waits(two)["since"] == H.read(ST.runs_dir() / two / H.STATE)["created"]
+    a = ST.runs_dir() / one
+    assert H.claim(a, "host") and waits(two)["before"] == 1                      # it is being calculated
+    os.utime(a / H.CLAIM, (1, 1))
+    assert waits(two)["before"] == 0 and plan(flow).json()["ahead"] == 1         # nobody works on it any more
+    os.utime(a / H.CLAIM)
+    H.finish(a, False, "x")
+    assert waits(two)["before"] == 0 and plan(flow).json()["ahead"] == 1
+    H.write(ST.root() / H.RUNNER, {**H.read(ST.root() / H.RUNNER), "at_once": 2})
+    assert plan(flow).json()["ahead"] == 0                                       # there is room for a second one
+    H.write(ST.root() / H.RUNNER, {"solver": FAKE.VERSION, "at": 1})
+    assert waits(two) is None and RUNS.status(two)["waits_for"] == "solver"      # nobody is there to take it
+    monkeypatch.setenv("MOTRES_FLOW_COMMAND", "x")
+    assert RUNS.ahead() is None                                                  # the application calculates by itself, its own queue decides
+
 
 def somebody_is_there():
     """An outside runner that says so and takes nothing."""

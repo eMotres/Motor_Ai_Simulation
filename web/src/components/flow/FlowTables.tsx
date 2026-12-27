@@ -3,7 +3,7 @@ import React from 'react';
 import { Alert, Box, Chip, Link, Tooltip } from '@mui/material';
 import { getI18n, useTranslation } from 'react-i18next';
 import { CartesianGrid, Legend, Line as Curve, LineChart, ReferenceLine, ResponsiveContainer, Tooltip as ChartTip, XAxis, YAxis } from 'recharts';
-import { fixed, fmt, lossRows, meshStep, passColumns, settling, slug, spoken, temperatureRows, unitText, when, type Basis, type NotCompared, type Pass, type Plan, type PointChange, type Result, type Series } from './flowModel';
+import { byFormulas, day, fixed, fmt, lossRows, meshStep, passColumns, settling, slug, spoken, temperatureRows, unitText, type Basis, type NotCompared, type Pass, type Plan, type PointChange, type Result, type Series } from './flowModel';
 import { Card, Grid } from './flowUi';
 
 type T = ReturnType<typeof useTranslation>['t'];
@@ -86,14 +86,16 @@ const Conditions: React.FC<{ r: Result }> = ({ r }) => {
 };
 
 export const Temperatures: React.FC<{ r: Result | null; plan: Plan | null; changes: PointChange[] }> = ({ r, plan, changes }) => {
-  const { t, i18n } = useTranslation('flow'), today = r ? r.today : plan?.today ?? null, same = changes.length === 0 && r?.outdated !== true, rows = temperatureRows(r?.temperatures ?? [], today, same), any = !!r?.temperatures.length;
+  const { t, i18n } = useTranslation('flow'), today = r ? r.today : plan?.today ?? null, same = changes.length === 0 && r?.outdated !== true, rows = temperatureRows(r?.temperatures ?? [], byFormulas(r?.compare ?? null).at, today), any = !!r?.temperatures.length;
+  const beside = rows.some((x) => x.formulas !== null), stored = rows.some((x) => x.stored !== null), on = day(today?.computed_at, i18n.language);      // a column stands there when it has a number
   return <Card title={t('temps.title')} tip={t('temps.tip')} testId="flow-temperatures">
     {r && any && <Worth r={r} />}
-    {rows.length > 0 && <Grid cols={[{ label: '' }, { label: t('temps.flow'), right: true }, { label: t('temps.today'), right: true }, { label: t('temps.diff'), right: true }]}
-      rows={rows.map((x) => [t('temps.row', { part: partName(t, x.part), is: t(`temps.${x.is}`) }), x.less !== null && x.more !== null ? <Tooltip key="v" title={t('temps.rangeTip')} arrow><span>{fmt(x.flow)}<Box component="span" sx={{ display: 'block', color: 'text.secondary', whiteSpace: 'nowrap' }}>{`−${fmt(x.less, 2)} +${fmt(x.more, 2)}`}</Box></span></Tooltip> : fmt(x.flow), fmt(x.today), x.diff === null ? '–' : signed(x.diff)])} />}
+    {rows.length > 0 && <Grid cols={[{ label: '' }, ...(any ? [{ label: t('temps.flow'), right: true }] : []), ...(beside ? [{ label: t('temps.formulas'), right: true }, { label: t('temps.diff'), right: true }] : []), ...(stored ? [{ label: on ? t('temps.storedOn', { when: on }) : t('temps.stored'), right: true }] : [])]}
+      rows={rows.map((x) => [t('temps.row', { part: partName(t, x.part), is: t(`temps.${x.is}`) }),
+        ...(any ? [x.less !== null && x.more !== null ? <Tooltip key="v" title={t('temps.rangeTip')} arrow><span>{fmt(x.flow)}<Box component="span" sx={{ display: 'block', color: 'text.secondary', whiteSpace: 'nowrap' }}>{`−${fmt(x.less, 2)} +${fmt(x.more, 2)}`}</Box></span></Tooltip> : fmt(x.flow)] : []),
+        ...(beside ? [fmt(x.formulas), x.diff === null ? '–' : signed(x.diff)] : []), ...(stored ? [fmt(x.stored)] : [])])} />}
     {r && !any && <Box data-testid="flow-no-temperatures" sx={{ fontSize: 13, mt: rows.length ? 0.75 : 0 }}>{t(r.verdict.usable ? 'temps.notCalculated' : 'temps.withheld')}</Box>}
-    {r && any && !same && <Box sx={{ fontSize: 13, mt: 0.75 }}>{t('temps.otherPoint')}</Box>}
-    {!!today?.temperatures?.length && !!today.computed_at && <Box data-testid="flow-stored-at" sx={{ fontSize: 13, mt: 0.75 }}>{t('temps.storedAt', { when: when(today.computed_at, i18n.language) })}</Box>}
+    {r && any && !same && stored && <Box sx={{ fontSize: 13, mt: 0.75 }}>{t('temps.otherPoint')}</Box>}
     {!rows.length && !r && plan && <Box sx={{ fontSize: 13 }}>{t('temps.none')}</Box>}
     {r && any && <Conditions r={r} />}
   </Card>;
@@ -131,12 +133,12 @@ export const HeatPaths: React.FC<{ r: Result }> = ({ r }) => {
 };
 
 export const Compare: React.FC<{ r: Result }> = ({ r }) => {
-  const { t } = useTranslation('flow'), c = r.compare;
-  if (!c?.rows.length) return null;
-  const measured = c.rows.some((x) => typeof x.measured === 'number');
+  const { t } = useTranslation('flow'), rows = byFormulas(r.compare).rest;
+  if (!rows.length) return null;
+  const measured = rows.some((x) => typeof x.measured === 'number');
   return <Card title={t('compare.title')} tip={t('compare.tip')} testId="flow-compare">
-    <Grid cols={[{ label: '' }, { label: '' }, { label: t('compare.flow'), right: true }, { label: t('compare.today'), right: true }, ...(measured ? [{ label: t('compare.measured'), right: true }] : [])]} tips={c.rows.map((x) => said(t, x.note) || undefined)}
-      rows={c.rows.map((x) => [named(t, x.name), unitText(x.unit), <b key="c">{fmt(x.calculated)}</b>, fmt(x.app_estimate), ...(measured ? [fmt(x.measured)] : [])])} />
+    <Grid cols={[{ label: '' }, { label: '' }, { label: t('compare.flow'), right: true }, { label: t('compare.today'), right: true }, ...(measured ? [{ label: t('compare.measured'), right: true }] : [])]} tips={rows.map((x) => said(t, x.note) || undefined)}
+      rows={rows.map((x) => [named(t, x.name), unitText(x.unit), <b key="c">{fmt(x.calculated)}</b>, fmt(x.app_estimate), ...(measured ? [fmt(x.measured)] : [])])} />
   </Card>;
 };
 

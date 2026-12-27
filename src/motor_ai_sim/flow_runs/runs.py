@@ -18,6 +18,7 @@ from . import area as A, host as H, prints as P, result as R, settings as S, sto
 
 log = logging.getLogger(__name__)
 KIND = "thermal.flow"
+WAITS = "Waiting for a free place on the server"             # so says a solver that does not tell since when and behind whom
 SILENT_S = 90.0                                              # a runner that has not said anything for this long is not there
 LIVE = ("queued", "running", "stopping")
 KEEP_RUNS = 60
@@ -50,6 +51,11 @@ def engine() -> Dict[str, Any]:
         return [x for x in all_ if x in caps[key]] if isinstance(caps.get(key), list) else []
     return {"connected": not silent, "kind": kind, "why": "silent" if silent else None, "last_seen": at, "solver": str(caps.get("solver") or "")[:80] or None, "cases": some("cases", S.CASES), "fineness": some("fineness", S.FINENESS), "coupled": caps.get("coupled") is True,
             "cpus": S._num(caps.get("cpus")), "memory_gb": S._num(caps.get("memory_gb")), "measured": S.clean_measured(caps.get("measured"))}
+
+
+def _count(v: Any) -> Optional[int]:
+    n = R._num(v)
+    return int(n) if n is not None and n >= 0 else None
 
 
 def not_delivered(settings: Mapping[str, Any], eng: Mapping[str, Any]) -> List[Dict[str, Any]]:
@@ -135,13 +141,42 @@ def _live() -> List[Path]:
     return [d for d in sorted(base.iterdir()) if ST.RUN_ID.match(d.name) and status(d.name)["status"] in LIVE] if base.is_dir() else []
 
 
-def _progress(d: Path) -> Dict[str, Any]:
+def _progress(p: Mapping[str, Any]) -> Dict[str, Any]:
     """What the solver wrote, reduced to what the page shows."""
-    p = H.read(d / H.PROGRESS) or {}
     f = p.get("fraction")
     keys = ("n", "loss_w", "winding_c", "magnet_c", "housing_c", "bearing_c", "change_k")
     return {"stage": str(p.get("stage") or "")[:40], "text": str(p.get("text") or "")[:200], "fraction": min(1.0, max(0.0, float(f))) if isinstance(f, (int, float)) and math.isfinite(f) else 0.0,
             "passes": [{k: R._num(x.get(k)) for k in keys} for x in R._rows(p.get("passes"))[:60]]}
+
+
+def _clock(p: Mapping[str, Any], began: float, now: float) -> Tuple[Optional[Dict[str, Any]], Optional[float]]:
+    """(waiting for a place on the server {"since", "before"}, seconds of calculation so far).  Waiting is not calculation; a solver that does not keep the two apart gives the time since it
+    took the order, and one that has not said anything yet gives none."""
+    w = p.get("waiting")
+    if isinstance(w, dict):
+        wait = {"since": R._num(w.get("since")), "before": _count(w.get("before"))}
+    else:
+        wait = {"since": began if p.get("stage") == "prepare" else None, "before": None} if p.get("text") == WAITS else None
+    ran, since = R._num(p.get("ran_s")), R._num(p.get("since"))
+    if ran is None:
+        return wait, now - began if p and wait is None else None
+    return wait, ran + (max(0.0, now - since) if since is not None and wait is None else 0.0)
+
+
+def ahead(of: Optional[str] = None) -> Optional[int]:
+    """How many orders have to end before the outside runner takes this one; without a name: one that is given now.  ``None``: another queue decides."""
+    if command():
+        return None
+    base, n, now = ST.runs_dir(), 0, time.time()
+    created = R._num(_state(base / of).get("created")) or 0.0 if of else now
+    for o in base.iterdir() if base.is_dir() else ():
+        if o.name == of or not ST.RUN_ID.match(o.name) or not (o / H.SPEC).is_file() or (o / H.FINISHED).exists() or (R._num(_state(o).get("created")) or 0.0) > created:
+            continue
+        try:
+            n += now - (o / H.CLAIM).stat().st_mtime < SILENT_S
+        except OSError:
+            n += 1
+    return max(0, n + 1 - (_count((H.read(ST.root() / H.RUNNER) or {}).get("at_once")) or 1))
 
 
 def status(run_id: str) -> Dict[str, Any]:
@@ -150,7 +185,8 @@ def status(run_id: str) -> Dict[str, Any]:
         return {"id": run_id, "status": "unknown"}
     st, (spec, lost) = _state(d), _order(d)
     who, asked = (spec.get(k) or st.get(k) or {} for k in ("belongs_to", "settings"))
-    out = {"id": run_id, "belongs_to": who, "settings": asked, "created": st.get("created"), "owner": st.get("owner"), "error": lost, "result_id": None, **_progress(d)}
+    p = H.read(d / H.PROGRESS) or {}
+    out = {"id": run_id, "belongs_to": who, "settings": asked, "created": st.get("created"), "owner": st.get("owner"), "error": lost, "result_id": None, **_progress(p)}
     done = H.read(d / H.FINISHED)
     if done is not None:
         if done.get("cancelled"):
@@ -164,20 +200,26 @@ def status(run_id: str) -> Dict[str, Any]:
         beat = (d / H.CLAIM).stat().st_mtime
     except OSError:
         waits = st.get("engine") == "handover" and not engine()["connected"]
-        return {**out, "status": "queued", "waits_for": "solver" if waits else "queue"}
+        return {**out, "status": "queued", "waits_for": "solver" if waits else "queue", "waiting": None if waits else {"since": R._num(st.get("created")), "before": ahead(run_id)}}
     if now - beat > SILENT_S:
         return {**out, "status": "error", "error": "the solver stopped answering"}
     began = float((H.read(d / H.CLAIM) or {}).get("at") or beat)
-    out["elapsed_s"] = round(max(0.0, now - began))
-    out["left_s"] = _left(out["fraction"], out["elapsed_s"], (st.get("expected") or {}).get("minutes"))
-    return {**out, "status": "stopping" if (d / H.CANCEL).exists() else "running"}
+    wait, ran = _clock(p, began, now)
+    out["elapsed_s"] = None if ran is None else round(max(0.0, ran))
+    out["left_s"] = None if ran is None or wait else _left(out["fraction"], out["elapsed_s"], (st.get("expected") or {}).get("minutes"))
+    return {**out, "waiting": wait, "status": "stopping" if (d / H.CANCEL).exists() else "queued" if wait else "running"}
 
 
 def _left(fraction: float, elapsed: float, minutes: Any) -> Optional[int]:
-    """From the part that is done once that says something, before that from the measured runs; neither = not known."""
-    if fraction > 0.1 and elapsed > 20:
-        return round(elapsed * (1 - fraction) / fraction)
-    return round(max(60.0 * float(minutes) - elapsed, 0.0)) if isinstance(minutes, (int, float)) else None
+    """At the beginning from the measured runs, from half way on from the pace of this run, between them from both; neither = not known."""
+    own = elapsed / fraction if fraction > 0.1 and elapsed > 20 else None
+    told = 60.0 * float(minutes) if isinstance(minutes, (int, float)) else None
+    if own is None or told is None:
+        whole = told if own is None else own
+    else:
+        w = min(1.0, (fraction - 0.1) / 0.4)
+        whole = (1.0 - w) * told + w * own
+    return None if whole is None else round(max(whole - elapsed, 0.0))
 
 
 def foreign(doc: Mapping[str, Any], spec: Mapping[str, Any], st: Mapping[str, Any]) -> Optional[str]:

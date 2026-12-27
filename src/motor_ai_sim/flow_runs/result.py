@@ -450,13 +450,13 @@ def checks(doc: Mapping[str, Any]) -> List[Dict[str, Any]]:
 
 
 def temperatures(doc: Mapping[str, Any]) -> List[Dict[str, Any]]:
-    """Temperatures this run CALCULATED: ``[{part, mean_c, max_c, unc, low_c, high_c, max_low_c, max_high_c, from}]``; ``low_c`` / ``high_c`` are the range of the mean, ``max_low_c`` /
-    ``max_high_c`` that of the hottest place, and only when the run calculated it.
+    """Temperatures this run CALCULATED: ``[{part, mean_c, max_c, unc, low_c, high_c, max_low_c, max_high_c, formulas_mean_c, formulas_max_c, from}]``; ``low_c`` / ``high_c`` are the range of
+    the mean, ``max_low_c`` / ``max_high_c`` that of the hottest place, and only when the run calculated it; ``formulas_*`` = the same losses in the same map with today's formulas.
 
     The nodes of ``heat_paths`` are not read here: in a run without coupling they are the surface temperatures it was given, not an answer.
     """
     out = [{"part": str(t.get("part")), "mean_c": _num(t.get("mean")), "max_c": _num(t.get("max")), "unc": _num(t.get("unc")), "low_c": _num(t.get("low")), "high_c": _num(t.get("high")),
-            "max_low_c": _num(t.get("max_low")), "max_high_c": _num(t.get("max_high")), "from": "result"} for t in _rows(doc.get("temperatures")) if t.get("basis") == "calculated"]
+            "max_low_c": _num(t.get("max_low")), "max_high_c": _num(t.get("max_high")), "formulas_mean_c": _num(t.get("formulas_mean")), "formulas_max_c": _num(t.get("formulas_max")), "from": "result"} for t in _rows(doc.get("temperatures")) if t.get("basis") == "calculated"]
     if out:
         return [t for t in out if t["mean_c"] is not None or t["max_c"] is not None]
     c = _dict(doc.get("coupling"))
@@ -464,7 +464,7 @@ def temperatures(doc: Mapping[str, Any]) -> List[Dict[str, Any]]:
     if not passes or c.get("settled") is not True:
         return []
     last = passes[-1]
-    return [{"part": part, "mean_c": _num(last.get(key)), "max_c": None, "unc": None, "low_c": None, "high_c": None, "max_low_c": None, "max_high_c": None, "from": "coupling"}
+    return [{"part": part, "mean_c": _num(last.get(key)), "max_c": None, "unc": None, "low_c": None, "high_c": None, "max_low_c": None, "max_high_c": None, "formulas_mean_c": None, "formulas_max_c": None, "from": "coupling"}
             for part, key in (("winding", "winding_c"), ("magnet", "magnet_c"), ("housing", "housing_c"), ("bearing", "bearing_c")) if _num(last.get(key)) is not None]
 
 

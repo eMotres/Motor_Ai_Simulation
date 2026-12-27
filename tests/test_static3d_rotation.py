@@ -14,6 +14,7 @@ import pytest
 from motor_ai_sim.simulation.static3d.operation import LOOP_SETTLED, Operation, derivative, round_the_delta, whole_period
 
 STEPS = 24
+MATERIALS = {"assignment": {"stator_core": "B15AHV950M", "rotor_core": "B15AHV950M", "magnet": "F52SH_120C", "shaft": "Aluminium_6061"}, "materials": {}}
 
 
 def geometry(die, config):
@@ -26,7 +27,7 @@ def geometry(die, config):
 @pytest.fixture(scope="module")
 def card():
     from motor_ai_sim.material_context import set_request_materials
-    set_request_materials({"assignment": {"stator_core": "B15AHV950M", "rotor_core": "B15AHV950M", "magnet": "F52SH_120C", "shaft": "Aluminium_6061"}, "materials": {}})
+    set_request_materials(MATERIALS)
     yield geometry("CIANO14 30_10", "L10.yaml")
     set_request_materials(None)
 
@@ -283,6 +284,32 @@ def test_ends_take_torque_and_the_magnets_lose_and_are_new_again(work):
     assert alone["flux_lost_pct"] < lost["flux_lost_pct"]
     work.renew()
     assert three(work._flat(0, {})) == pytest.approx(new, rel=1e-6)
+
+
+@pytest.mark.parametrize("straight", [True, False])
+def test_the_ends_take_more_from_the_torque_than_from_the_flux_only_because_the_sheets_saturate(card, straight):
+    """The whole machine against its section.  With a straight B-H line fields add: the torque of any current loses at the ends the share the magnets' own flux
+    loses there.  With the real sheets a large current takes more: the ends of the teeth carry its flux round the ends as well."""
+    import yaml
+    from motor_ai_sim.material_context import set_request_materials
+    from motor_ai_sim.simulation.static3d.wound_machine import WoundMachine
+    library = yaml.safe_load((pathlib.Path(__file__).resolve().parents[1] / "config" / "materials_library.yaml").read_text(encoding="utf-8"))["steel"]
+    own = {**library["B15AHV950M"], "category": "steel", "bh_curve": [[0.0, 0.0], [1e4 / (100.0 * 4e-7 * math.pi), 1e4]]}       # past the last point the slope is that of air: far above what the bridges carry
+    if straight:
+        set_request_materials({"assignment": {**MATERIALS["assignment"], "stator_core": "straight", "rotor_core": "straight"}, "materials": {"straight": own}})
+    try:
+        w = Operation(WoundMachine.build(card, scale=2.0, box=3.0, steps=STEPS), STEPS, tol=1e-3, flat_tol=2e-5)
+        idle, busy = (w.period(amp, 0.0) for amp in (0.0, 60.0))
+        w.release()
+    finally:
+        set_request_materials(MATERIALS)
+    flux = np.mean(idle["linkage_first"]) / np.mean(idle["flat_linkage_first"])
+    torque = (busy["torque"] - idle["torque"]) / (busy["flat_torque"] - idle["flat_torque"])              # without the little of the cogging these few positions leave
+    assert 0.9 < flux < 1.0
+    if straight:
+        assert torque == pytest.approx(flux, abs=0.001)
+    else:
+        assert 0.9 < torque < flux - 0.02
 
 
 def test_a_magnet_finds_its_whole_history_in_the_other_poles(work):

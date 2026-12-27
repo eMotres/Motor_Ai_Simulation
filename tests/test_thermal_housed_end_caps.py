@@ -187,7 +187,11 @@ def test_other_modes_keep_the_end_caps_off(em_run):
 
 def test_a_joint_in_still_air_alone_settles_on_one_wall_temperature(em_run):
     """Its wall jumped 1369, 139, 1792, 89 C from pass to pass and the fourth pass was the answer: a winding of 112 C where 30 W leave
-    through still air only.  The balance is near 600 C."""
+    through still air only.  Settled = the wall is as hot as the wall its film was worked out for (how hot that is depends on the winding
+    of the default file: a coil that carries 60 A and not 30 A makes four times the heat)."""
     f = _solve(cooling_mode="robotics", end_faces="none")
-    assert 540.0 < f["components"]["stator"]["avg"] < 610.0
+    wall, film = f["components"]["stator"]["avg"], f["cooling"]["outer"]
+    assert wall > 500.0 and film["t_wall_c"] == pytest.approx(wall, abs=25.0)
+    k, amb = wall + 273.15, AMB + 273.15
+    assert film["h_rad"] == pytest.approx(film["emissivity"] * 5.670374e-8 * (k * k + amb * amb) * (k + amb), rel=0.05)
     assert f["components"]["winding"]["avg"] > f["components"]["stator"]["avg"]

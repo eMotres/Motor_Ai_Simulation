@@ -112,7 +112,7 @@ test('the page: one group header per variant, left column in one style, no blue 
   // the "Show all versions" checkbox became a one-line two-state switch with a tooltip
   assert.doesNotMatch(page, /tr\('showAllVersions'\)/);
   assert.match(page, /<ToggleButtonGroup exclusive size="small" value=\{showAllVersions \? 'all' : 'latest'\}/);
-  assert.match(page, /<Tooltip title=\{tr\('versionView\.tip'\)\}>/);
+  assert.match(page, /<Tooltip title=\{requirements \? tr\('requirements\.versionsTip'\) : tr\('versionView\.tip'\)\}>/);
   // note and status controls are in the group header (once), not repeated on every duty row
   const rowEnd = page.slice(page.indexOf('renderRowEnd={(r) =>'), page.indexOf('renderRowEnd={(r) =>') + 700);
   assert.doesNotMatch(rowEnd, /MotorNoteField|changeMotorStatus|setUnlinkTarget/);

@@ -43,6 +43,8 @@ test('Development row model includes every linked variant and stored duty with a
   const noMassPlaceholder = { ...rows[3], values: { ...rows[3].values, mass: undefined, torqueMass: undefined, massPartial: false } };
   assert.deepEqual(byKey.mass.rankValues([activeMass, noMassPlaceholder]), [1]);
   assert.deepEqual(byKey.torqueMass.rankValues([activeMass, noMassPlaceholder]), [4]);
+  assert.equal(byKey.powerMass.format(1.534, activeMass), '1.53*');                      // the same mass, the same star
+  assert.equal(byKey.powerMass.format(1.534, { ...activeMass, values: { ...activeMass.values, massPartial: false } }), '1.53');
   assert.equal(byKey.mass.noColor(activeMass, [activeMass, noMassPlaceholder]), false);
   assert.equal(byKey.torqueMass.noColor(activeMass, [activeMass, noMassPlaceholder]), false);
 });

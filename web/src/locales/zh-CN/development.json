@@ -546,6 +546,7 @@
       "solidLoss": "固体/转子损耗",
       "mechanicalLoss": "机械损耗",
       "mass": "质量",
+      "powerMass": "功率/质量",
       "torqueMass": "转矩/质量",
       "ripple": "转矩脉动",
       "cogging": "齿槽转矩（峰峰值）",
@@ -596,6 +597,81 @@
   },
   "linkMotor": "关联电机",
   "unlinkConfirm": "结果仍保留在目录中；可从列表恢复此电机。",
+  "nearest": {
+    "tab": "最接近规格",
+    "tabShort": "最接近",
+    "fitsActive": "符合（有效部分）",
+    "fitsNone": "没有全部符合的电机",
+    "lastsUnknown": "温升未计算",
+    "tabCatalog": "目录 {count}",
+    "tabProject": "此项目 {count}",
+    "close": "关闭",
+    "showAll": "显示全部 {count} 个",
+    "fits": "符合 {count} 个，最轻的在前",
+    "nearly": "接近 {count} 个",
+    "fitsAll": "全部符合",
+    "fitsTip": "所有要求的数值都由已保存的结果满足。直径和长度为有效部分的尺寸，不含机壳。",
+    "needNumber": "此处需要正数。",
+    "activeOnly": "仅为有效部分的质量；整机更重。",
+    "unknown": "{what}未计算",
+    "onlyFor": "只能保持 {time}",
+    "minutes": "{n} 分钟",
+    "seconds": "{n} 秒",
+    "ask": {
+      "torque_nm": "转矩不低于",
+      "speed_rpm": "转速不低于",
+      "voltage_v": "线电压不高于",
+      "diameter_mm": "直径不大于",
+      "length_mm": "长度不大于",
+      "mass_kg": "质量不大于",
+      "cooling": "冷却"
+    },
+    "askTip": {
+      "torque_nm": "取自规格的连续工作点。",
+      "speed_rpm": "需要该转矩时的转速。",
+      "voltage_v": "规格中的最低电池电压：线电压峰值必须低于该值。",
+      "diameter_mm": "与定子直径比较，不含机壳。",
+      "length_mm": "与有效长度比较，不含绕组端部和机壳。",
+      "mass_kg": "已知整机质量时与整机比较，否则与有效部分比较。"
+    },
+    "col": {
+      "torque": "转矩 N·m",
+      "rpm": "rpm",
+      "kw": "kW",
+      "kwkg": "kW/kg",
+      "eff": "效率 %",
+      "ripple": "脉动 %",
+      "voltage": "电压 V",
+      "diameter": "Ø mm",
+      "length": "长度",
+      "mass": "质量 kg",
+      "result": "结果"
+    },
+    "tip": {
+      "kwkg": "该工况的功率除以电机质量。",
+      "voltage": "该工况的线电压峰值。",
+      "diameter": "定子直径，不含机壳。",
+      "length": "有效长度 (mm)，不含绕组端部和机壳。",
+      "mass": "整机质量；星号表示仅为有效部分的质量。"
+    },
+    "what": {
+      "torque_nm": "转矩",
+      "speed_rpm": "转速",
+      "voltage_v": "电压",
+      "diameter_mm": "直径",
+      "length_mm": "长度",
+      "mass_kg": "质量",
+      "cooling": "冷却",
+      "short_time": "时间"
+    },
+    "cooling": {
+      "any": "不限",
+      "air": "风冷",
+      "liquid": "液冷",
+      "robotics": "静止空气，经机架散热",
+      "other": "其他"
+    }
+  },
   "picker": {
     "thisProject": "此项目",
     "catalog": "目录",
@@ -1544,6 +1620,70 @@
     "reject": "拒绝",
     "kind": {
       "spec_submit": "向 MOTRES 提交规格书（草稿版本 {revision}）"
+    }
+  },
+  "requirements": {
+    "requirement": "要求",
+    "required": "要求值",
+    "computed": "计算值",
+    "tip": "各行为本项目的规格（{source}），按报告的规则判定。最合适的电机排在最前：满足的要求最多，其次未满足的最少，再次质量最轻。此对比仅我们的员工可见。",
+    "notGiven": "未给出",
+    "notComputed": "未计算",
+    "computing": "计算中",
+    "ready": "预计 {time} 完成",
+    "met": "满足",
+    "notMetOne": "不满足",
+    "motor": "电机",
+    "openMotor": "打开",
+    "points": "工作点",
+    "long": "长 {mm} mm",
+    "allMet": "{total} 项全部满足",
+    "metOf": "{total} 项中满足 {met} 项",
+    "notMet": "{count} 项不满足",
+    "missing": "{count} 项未计算",
+    "running": "{count} 项计算中",
+    "activeOnly": "仅有效部分",
+    "versionsTip": "最新：本项目的电机。全部版本：同时显示试验变体，以及所选电机的历史快照。",
+    "notChecked": "未核对",
+    "duty": "计算工况：{duty}。",
+    "limit": "绕组温度限值 {limit} °C。",
+    "note": {
+      "active_part": "仅为有效部分；机壳、轴伸和电缆另计。",
+      "active_part_only": "按有效部分的质量计算：整机质量尚未得出。",
+      "ripple_not_final": "每周期少于 96 步的计算：不是最终值。",
+      "preliminary": "热模型的初步估计。",
+      "no_friction": "计算时未考虑零件之间的摩擦。"
+    },
+    "reason": {
+      "coolant_not_stated": "已保存的结果未注明冷却液温度。",
+      "speed_not_computed": "没有达到该转速的计算工作点。",
+      "other_limit": "计算所用的绕组温度限值与该电机的不同。"
+    },
+    "group": {
+      "points": "工作点",
+      "supply": "供电",
+      "thermal": "温度、强度、尺寸和质量"
+    },
+    "kind": {
+      "torque": "{point}：转矩，{rpm} rpm",
+      "max_speed": "最高转速",
+      "efficiency": "效率，各工作点最低值",
+      "ripple": "转矩脉动，连续",
+      "cogging": "齿槽转矩，峰峰值",
+      "line_voltage": "线电压，最高值",
+      "current_cont": "相电流，连续",
+      "current_peak": "相电流，峰值",
+      "held_cont": "{point}：可持续转矩，{rpm} rpm",
+      "held_time": "{point}：可保持时间",
+      "ambient_air": "计算所用空气温度",
+      "ambient_liquid": "计算所用冷却液温度",
+      "ambient_submerged": "计算所用水温",
+      "overspeed": "转子安全系数，{rpm} rpm",
+      "diameter": "外径",
+      "length": "长度",
+      "mass_active": "有效部分质量",
+      "power_mass": "单位质量功率，连续 / 峰值",
+      "mass_complete": "整机质量"
     }
   }
 }

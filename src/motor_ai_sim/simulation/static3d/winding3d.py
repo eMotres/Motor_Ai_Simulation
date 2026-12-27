@@ -79,6 +79,8 @@ from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
+from motor_ai_sim.winding import conductors_per_slot
+
 from .motor_geometry import MM, MotorSection
 
 MU0 = 4.0e-7 * math.pi
@@ -151,7 +153,7 @@ def slot_current_densities(section: MotorSection, I_ph: Dict[str, float]
             "the cross-section carries no coil polygons — there is no winding "
             "to close, and a torque computed without one would be cogging")
     layout = build_winding_layout(section.num_slots, section.num_poles // 2)
-    n_wires = int(round(section.geo["num_wires_per_slot"]))
+    n_wires = conductors_per_slot(section.geo)       # every strip that is drawn, as in the 2-D solver: the strips of a split row are turns in series
     mats = build_materials(dict(I_ph), layout, polys, 0.0, 1e-5, n_wires)
 
     Jz = np.zeros(len(coils))
@@ -363,7 +365,7 @@ def build_winding_T(section: MotorSection,
     # (2) the ampere-turns actually delivered, per slot, against the intent
     n_slot = int(section.num_slots)
     want: Dict[int, float] = {}
-    n_wires = int(round(section.geo["num_wires_per_slot"]))
+    n_wires = conductors_per_slot(section.geo)
     from motor_ai_sim.simulation.geometry_2d import build_winding_layout
     layout = build_winding_layout(n_slot, section.num_poles // 2)
     for k in range(n_slot):

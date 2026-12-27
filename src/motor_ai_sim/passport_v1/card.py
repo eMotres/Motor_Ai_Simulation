@@ -189,6 +189,14 @@ def loss_point_block(recs, jid, mech: Mapping[str, Any]) -> Dict[str, Any]:
 
 
 def _cu_alpha(snap) -> float:
+    slot = ((snap.get("materials") or {}).get("slot") or {}).get("name")
+    from motor_ai_sim.materials import is_copper_conductor
+    from types import SimpleNamespace
+    if slot and not is_copper_conductor(SimpleNamespace(name=str(slot))):
+        raw = ((snap.get("material_cards") or {}).get(slot) or {}).get("card") or {}
+        from motor_ai_sim.materials import material_from_dict, conductor_resistivity_coefficients
+        card = material_from_dict("conductor", slot, raw)
+        return conductor_resistivity_coefficients(card)[1]
     c = ((snap.get("material_cards") or {}).get("copper") or {}).get("card") or {}
     return float(c.get("thermal_alpha") or 0.0043)
 
@@ -686,6 +694,11 @@ def build_record(od: Path, snap: Mapping[str, Any], st: Mapping[str, Any], *,
     demag["probes"] = probes
     failed = recs.pop("__failed__")["list"]
     total_wall = sum(float(v.get("wall_s") or 0.0) for v in recs.values())
+    _slot_name = ((snap.get("materials") or {}).get("slot") or {}).get("name")
+    from motor_ai_sim.materials import is_copper_conductor
+    from types import SimpleNamespace
+    _slot_snapshot = ({"material_cards": {_slot_name: snap["material_cards"][_slot_name]}}
+                      if _slot_name and not is_copper_conductor(SimpleNamespace(name=_slot_name)) else {})
     rec = {
         "schema": SCHEMA_VERSION, "convention_rev": CONVENTION_REV,
         "machine": {"die": snap["die"], "configuration": snap["configuration"],
@@ -705,9 +718,9 @@ def build_record(od: Path, snap: Mapping[str, Any], st: Mapping[str, Any], *,
             "fem_wall_s_sum": total_wall,
             "stage_wall_s": st.get("stage_wall_s"),
         },
-        "inputs": {k: snap[k] for k in ("temperatures", "materials", "winding", "mesh",
+        "inputs": {**{k: snap[k] for k in ("temperatures", "materials", "winding", "mesh",
                                          "rated_duty", "peak_duty", "battery", "bearings",
-                                         "part_states", "owner_inputs")},
+                                         "part_states", "owner_inputs")}, **_slot_snapshot},
         "card": card,
         "hot_map": {
             "fixed_retention_state": "virgin magnets at the HOT temperature (reversible Br(T) "

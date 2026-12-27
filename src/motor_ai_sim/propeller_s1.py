@@ -571,6 +571,15 @@ def _mech_W(m: Mapping[str, Any], rpm: float) -> float:
 
 def resistance(m: Mapping[str, Any], t_winding_c: float) -> float:
     r_ref, t_ref = float(m["R_phase_ohm"]), float(m["R_temp_C"])
+    card = m.get("winding_material")
+    if card is not None:
+        from motor_ai_sim.materials import (winding_conductor_from_summary, is_copper_conductor,
+                                            conductor_resistivity_coefficients, winding_resistivity)
+        card = winding_conductor_from_summary(m, card)
+        if is_copper_conductor(card):
+            alpha = conductor_resistivity_coefficients(card)[1]
+            return r_ref * (1.0 + alpha * (float(t_winding_c) - T_CU_REF_C)) / (1.0 + alpha * (t_ref - T_CU_REF_C))
+        return r_ref * winding_resistivity(card, float(t_winding_c)) / winding_resistivity(card, t_ref)
     return r_ref * (1.0 + ALPHA_CU * (t_winding_c - T_CU_REF_C)) / (1.0 + ALPHA_CU * (t_ref - T_CU_REF_C))
 
 

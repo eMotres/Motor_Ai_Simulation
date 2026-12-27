@@ -113,14 +113,21 @@ def line_line_factor(connection: str) -> float:
 
 
 def resistance_compare(pairs_ohm: Sequence[Any], temp_c: float, *, r_phase_ohm: float, coil_temp_c: float,
-                       connection: str = "star", leads: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+                       connection: str = "star", leads: Optional[Dict[str, Any]] = None,
+                       winding_material: Any = None) -> Dict[str, Any]:
     """Measured line-to-line resistance (mean of the pairs) against the model at the measured temperature.
 
     model = k_LL * R_phase(coil_temp) * (234.5 + T) / (234.5 + coil_temp) + 2 * R_lead(T)
     (k_LL = 2 in star, 2/3 in delta; a line-to-line reading runs through two of the leads).
     """
     measured = mean(pairs_ohm)
-    winding = line_line_factor(connection) * float(r_phase_ohm) * cu_temp_factor(temp_c, coil_temp_c)
+    factor = cu_temp_factor(temp_c, coil_temp_c)
+    if winding_material is not None:
+        from motor_ai_sim.materials import get_conductor, is_copper_conductor, winding_resistivity
+        card = winding_material if hasattr(winding_material, "sigma") else get_conductor(str(winding_material))
+        if not is_copper_conductor(card):
+            factor = winding_resistivity(card, float(temp_c)) / winding_resistivity(card, float(coil_temp_c))
+    winding = line_line_factor(connection) * float(r_phase_ohm) * factor
     lead = None
     if leads:
         one = lead_resistance_ohm(num(leads.get("length_mm")) or 0.0, awg=num(leads.get("awg")),

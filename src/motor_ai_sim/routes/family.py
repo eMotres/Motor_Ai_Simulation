@@ -2137,7 +2137,7 @@ def _first_num(*vals: Any) -> Any:
     return vals[-1] if vals else None
 
 
-def _run_rows(build_sig: Any, entry: dict, stored: Any = None, slots: int = 0) -> list[dict]:
+def _run_rows(build_sig: Any, entry: dict, stored: Any = None, slots: int = 0, winding_card: Any = None) -> list[dict]:
     """What the TREE says about a duty's stored runs — never a payload.
     ``stored`` is the duty's ledger node: a coupled result newer than the run marks it (``run_currency``); ``slots`` the
     configuration's slot count, which says whether a run from before 2026-12-26 had its coils on other teeth."""
@@ -2151,7 +2151,7 @@ def _run_rows(build_sig: Any, entry: dict, stored: Any = None, slots: int = 0) -
         st = r.get("settings") if isinstance(r.get("settings"), dict) else {}
         summ = r.get("summary") if isinstance(r.get("summary"), dict) else {}
         res = r.get("result") if isinstance(r.get("result"), dict) else {}
-        cur = _rc.view(entry, drive, stored, slots)
+        cur = _rc.view(entry, drive, stored, slots, winding_card)
         rows.append({
             "drive": drive,
             "primary": drive == prim,
@@ -2971,7 +2971,9 @@ def _build_config_row(die: dict, c: dict, name: str, _dr_cfg: dict) -> dict:
              # on every catalog render).  Empty list = a duty that has
              # only ever been saved the way duties always were.
              "primary_drive": _primary_drive(d),
-             "runs": _run_rows(_bsigs, d, _dr_cfg.get(str(d.get("name") or "")), _slots),
+             "runs": _run_rows(_bsigs, d, _dr_cfg.get(str(d.get("name") or "")), _slots,
+                               (d.get("materials") or {}).get("slot") or (c.get("materials") or {}).get("slot")
+                               or (die.get("materials") or {}).get("slot")),
              # HOW LONG MAY IT RUN (2026-09-17).  Absent — never null —
              # on a duty with no coupled record, on a record older than
              # the feature, and on a point inside every limit it has.
@@ -5243,7 +5245,9 @@ def get_duty_runs(die: str, cfg: str, duty: str,
             log.exception("family: stored run %s/%s/%s/%s is unreadable",
                           die, cfg, duty, drive)
             payload = None
-        cur = _rc.view(entry, drive, stored, _slots_of(d, c))
+        cur = _rc.view(entry, drive, stored, _slots_of(d, c),
+                       (entry.get("materials") or {}).get("slot") or (c.get("materials") or {}).get("slot")
+                       or (d.get("materials") or {}).get("slot"))
         out.append({
             "drive": drive, "primary": drive == prim,
             "recorded_at": r.get("recorded_at"),
@@ -5283,7 +5287,9 @@ def get_duty_run(die: str, cfg: str, duty: str, drive: str,
     rel = r.get("payload_file")
     payload = _read_run_payload(die, str(rel)) if rel else None
     from motor_ai_sim import duty_results as _dr, run_currency as _rc
-    cur = _rc.view(entry, drive, _dr.get(die, cfg).get(duty), _slots_of(d, c))
+    cur = _rc.view(entry, drive, _dr.get(die, cfg).get(duty), _slots_of(d, c),
+                   (entry.get("materials") or {}).get("slot") or (c.get("materials") or {}).get("slot")
+                   or (d.get("materials") or {}).get("slot"))
     return {
         "die": die, "config": cfg, "duty": duty, "drive": drive,
         "recorded_at": r.get("recorded_at"),

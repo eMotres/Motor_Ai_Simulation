@@ -407,7 +407,14 @@ def _config_fingerprint(exclude_geo_keys=()) -> str:
                 "mesh": cfg.get("mesh"),
                 **({"parts": _parts} if _parts else {}),
                 **({"own_materials": _own} if _own else {})}
+        from motor_ai_sim.materials import (resolve_winding_conductor,
+                                            winding_resistivity_stamp)
+        _winding_stamp = winding_resistivity_stamp(resolve_winding_conductor())
+        if _winding_stamp:
+            phys["winding_resistivity"] = _winding_stamp["winding_resistivity_fingerprint"]
         return hashlib.md5(json.dumps(phys, sort_keys=True, default=str).encode()).hexdigest()[:16]
+    except ValueError:
+        raise  # An invalid winding card must not collapse to a shared cache key.
     except Exception:  # noqa: BLE001
         return "nofp"
 

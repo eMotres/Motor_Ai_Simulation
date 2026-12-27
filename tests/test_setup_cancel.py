@@ -14,6 +14,7 @@ stages; the stage name is read off the checkpoint's own DEBUG line.
 from __future__ import annotations
 
 import logging
+import sys
 import time
 
 import pytest
@@ -21,6 +22,7 @@ import pytest
 from motor_ai_sim.material_context import set_request_materials
 from motor_ai_sim.simulation.fem_solver_2d import fem_transient_sliding_band
 
+from tests.test_physics_cache_refresh import RUN, clean, sim, solver  # noqa: F401 (fixtures)
 from tests.test_physics_regression import (COMMON, CONNECTION, GEO_30MM,
                                            OVERRIDE, RPM)
 
@@ -151,3 +153,36 @@ def test_without_a_stop_the_checkpoints_change_nothing():
     assert not raised
     assert "first time step" in stages
     assert frames and all(isinstance(f[0], int) for f in frames)
+
+
+# ── the page's calculation route: whose id is asked ─────────────────────────
+
+@pytest.mark.parametrize("sent, stopped, ends", [("", "of-the-queue", True), ("own", "own", True), ("own", "of-the-queue", False)])
+def test_a_run_sent_without_an_id_is_stopped_by_the_one_the_queue_gave_it(sim, solver, monkeypatch, sent, stopped, ends):  # noqa: F811
+    """The solve asked only for the id it was sent with: without one a Stop was heard after the last frame.  A run with an id of its own keeps asking for that
+    one: inside a coupled run it is the id the page shows."""
+    from fastapi import HTTPException
+    from motor_ai_sim import jobs
+    pressed, frames = set(), []
+    monkeypatch.setattr(jobs, "is_cancelled", lambda run_id: run_id in pressed)
+    done = sys.modules["motor_ai_sim.simulation.fem_solver_2d"].em_transient_eval                                       # the stand-in of the fixture
+
+    def solve(progress_cb=None, **kw):
+        for k in range(4):
+            if k == 2:
+                pressed.add(stopped)
+            progress_cb(k, 4)
+            frames.append(k)
+        return done(**kw)
+    monkeypatch.setattr("motor_ai_sim.simulation.fem_solver_2d.em_transient_eval", solve)
+    token = jobs._IN_JOB.set("of-the-queue")
+    try:
+        if ends:
+            with pytest.raises(HTTPException) as stop:
+                sim.get_fem_transient(**RUN, run_id=sent)
+            assert stop.value.status_code == 499 and frames == [0, 1]
+        else:
+            sim.get_fem_transient(**RUN, run_id=sent)
+            assert frames == [0, 1, 2, 3]
+    finally:
+        jobs._IN_JOB.reset(token)

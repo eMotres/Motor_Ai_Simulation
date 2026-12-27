@@ -6439,17 +6439,20 @@ def get_fem_transient(
                 planned_prepass=(0 if _plan_tdm_expected(bool(eddy)) else int(n_steps_per_period) * (
                     (2 if eddy else 0) + (2 if demag else 0)))),
         }
+        # a run sent without an id of its own is stopped by the id the queue gave it; read here, for a callback may come from another thread
+        _stop_id = run_id or _JOBS.current_run_id() or ""
+
         def _sb_cancel_only(*_a, **_k):
-            if run_id and _JOBS.is_cancelled(run_id):
-                raise _RunCancelled(run_id)
+            if _stop_id and _JOBS.is_cancelled(_stop_id):
+                raise _RunCancelled(_stop_id)
 
         def _sb_progress(_done, _total, _phase=None, _composition=None,
                          _warm=None):
             # Cooperative cancel: this callback is the one hook that fires at
             # the top of EVERY frame (settling, warm-up and demag pre-pass
             # included), so it is where the Stop button takes effect.
-            if run_id and _JOBS.is_cancelled(run_id):
-                raise _RunCancelled(run_id)
+            if _stop_id and _JOBS.is_cancelled(_stop_id):
+                raise _RunCancelled(_stop_id)
             _cur = _fem_transient_progress["current"]
             # The warm-start record (fifth argument, solver's `_progress_warm`):
             # seed source and the warm-up / pre-pass counts so far.  Only that —
@@ -6817,7 +6820,7 @@ def get_fem_transient(
             _fem_transient_progress["current"] = {
                 "running": False, "step": 0, "total": 0, "elapsed_s": 0.0,
                 "eta_s": 0.0, "ts_start": 0.0, "phase": "cancelled"}
-            log.info("fem_transient run %s cancelled by the Stop button", run_id)
+            log.info("fem_transient run %s cancelled by the Stop button", _stop_id)
             raise HTTPException(status_code=499, detail="simulation stopped")
         except _ExcErr as _ee:
             # An excitation the caller described but that cannot be built — a

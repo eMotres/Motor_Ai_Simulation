@@ -32,6 +32,11 @@ def _at_the_shaft(key: str, k: float = 1.0) -> Callable[[Mapping[str, float]], O
     return lambda n: k * n[key] if n.get(key) is not None and n.get("P_shaft_drag_W") is not None else None
 
 
+def _taken_off(n: Mapping[str, float]) -> Optional[float]:
+    """The share of the torque that the application takes off for the ends, in percent."""
+    return 100.0 * (1.0 - n["shaft_k3d"]) if n.get("shaft_k3d") else None
+
+
 def _copper_dc(n: Mapping[str, float]) -> Optional[float]:
     if n.get("P_cu_dc_W") is not None:
         return n["P_cu_dc_W"]
@@ -60,6 +65,7 @@ MAIN: Tuple[Tuple[str, str, float, Partner, str], ...] = (
     ("inductance_q_H", "µH", 1e6, _henry("Lq_mH"), "pct"),
     ("inductance_end_H", "µH", 1e6, None, "pct"),
     ("axial_leakage_pct", "%", 1.0, None, "abs"),
+    ("torque_leakage_pct", "%", 1.0, _taken_off, "abs"),
     ("magnet_lost_pct", "%", 1.0, "magnet_lost_pct", "abs"),
     ("demag_margin_min_T", "T", 1.0, None, "abs"),
     ("demag_volume_pct", "%", 1.0, None, "abs"),
@@ -190,11 +196,14 @@ def tables(doc: Mapping[str, Any], two_d: Mapping[str, Any]) -> Dict[str, Any]:
     kept = n3.get("k_flux", n3.get("gap_spill"))             # flux linkage of the magnets with the ends / of the same section without ends
     if "axial_leakage_pct" not in n3 and kept is not None:
         n3["axial_leakage_pct"] = 100.0 * (1.0 - kept)
+    section = (doc.get("solver") or {}).get("section_torque_Nm")                             # the same mesh and the same currents without ends
+    if section and "torque_mean_Nm" in n3 and (doc.get("inputs") or {}).get("current_A_rms"):
+        n3["torque_leakage_pct"] = 100.0 * (1.0 - n3["torque_mean_Nm"] / float(section))
     angles = len(doc.get("states") or [])
     main = []
     for key, unit, k, partner, diff in MAIN:
         v2 = _partner(partner, n2)
-        notes: List[str] = ["knee"] if key.startswith("demag_") else ["lost"] if key == "magnet_lost_pct" else [] if partner else ["no_partner"]
+        notes: List[str] = ["knee"] if key.startswith("demag_") else ["lost"] if key == "magnet_lost_pct" else ["ends_torque"] if key == "torque_leakage_pct" else [] if partner else ["no_partner"]
         if v2 is not None and doc.get("solve_type") == "no_load" and key in ("inductance_d_H", "inductance_q_H"):
             v2, notes = None, notes + ["ref_at_current"]     # the 2-D ones are those of the point under load, where the iron is more saturated
         if key == "torque_ripple_pct":
@@ -203,6 +212,8 @@ def tables(doc: Mapping[str, Any], two_d: Mapping[str, Any]) -> Dict[str, Any]:
             if key in n3:
                 notes += ["sampled"] + (["few_angles"] if angles < RIPPLE_STEPS else [])
         v3 = n3.get(key)
+        if key == "torque_leakage_pct" and v2 is not None:
+            notes.append("ref_end_share")
         main.append(_row(key, unit, None if v3 is None else v3 * k, None if v2 is None else v2 * k, diff, notes))
     delta = str((doc.get("inputs") or {}).get("star_delta") or "").lower().startswith("d")
     of = LOSSES[:2] + ((ROUND_THE_DELTA,) if delta else ()) + LOSSES[2:] + ((SLEEVE,) if "sleeve_currents_missing" in (doc.get("warnings") or ()) else ())

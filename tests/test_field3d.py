@@ -440,6 +440,19 @@ def test_inductances_without_current_are_not_compared_with_those_under_load():
     assert rows["axial_leakage_pct"]["value"] == pytest.approx(2.0) and "k_flux" not in rows
 
 
+def test_torque_lost_at_the_ends_stands_beside_the_share_the_application_takes_off():
+    doc = {"inputs": {"current_A_rms": 10.0}, "numbers": {"torque_mean_Nm": {"value": 9.6}, "k_flux": {"value": 0.985}}, "solver": {"section_torque_Nm": 10.0}, "states": [{}]}
+    both = lambda q, n: {r["key"]: r for r in C.tables(q, {"numbers": {**TWO_D["numbers"], **n}})["main"]}["torque_leakage_pct"]                                       # noqa: E731
+    row = both(doc, {"shaft_k3d": 0.99})
+    assert (row["value"], row["ref"], row["diff"]) == (pytest.approx(4.0), pytest.approx(1.0), pytest.approx(3.0)) and row["notes"] == ["ends_torque", "ref_end_share"]
+    alone = both(doc, {})
+    assert alone["value"] == pytest.approx(4.0) and alone["ref"] is None and alone["notes"] == ["ends_torque"]
+    generator = {**doc, "inputs": {"current_A_rms": 10.0, "mode": "generator"}, "numbers": {"torque_mean_Nm": {"value": 9.6}}}
+    assert both(generator, {})["value"] == pytest.approx(4.0)                              # both torques are quoted positive
+    for without in ({**doc, "inputs": {"current_A_rms": 0.0}}, {**doc, "solver": {}}, {**doc, "numbers": {}}):
+        assert both(without, {"shaft_k3d": 0.99})["value"] is None
+
+
 def test_a_ripple_of_few_steps_is_no_reference_and_no_result():
     rows = {r["key"]: r for r in C.tables({"numbers": {"torque_ripple_pct": {"value": 5.0}}, "states": [{}] * 12}, TWO_D)["main"]}
     assert rows["torque_ripple_pct"]["ref"] is None and set(rows["torque_ripple_pct"]["notes"]) == {"ref_few_steps", "few_angles", "sampled"}

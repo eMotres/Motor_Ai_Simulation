@@ -348,6 +348,7 @@
     "inductance_q_H": "电感 Lq",
     "inductance_end_H": "端部绕组电感",
     "axial_leakage_pct": "端部漏磁",
+    "torque_leakage_pct": "端部损失的转矩",
     "magnet_lost_pct": "磁钢永久退磁",
     "demag_volume_pct": "超过拐点的磁钢",
     "demag_margin_min_T": "至拐点最小裕量",
@@ -379,7 +380,9 @@
     "lost": "此负载下永久损失的剩磁，按全部磁钢体积平均。磁钢初始未受损，转子持续旋转直至不再损失。限值为 2 %。仅对应该工况点的电流和所求解的转子位置。",
     "not_complete": "所有零件都计算后才显示合计。",
     "shaft_side": "与二维相同：铁心、磁钢和转轴中的损耗使转子制动，铜耗由端子侧承担。不含轴承摩擦和风摩损耗。",
-    "ref_end_factor": "二维值已计入铁心端部系数 {factor}。"
+    "ref_end_factor": "二维值已计入铁心端部系数 {factor}。",
+    "ends_torque": "整机与其单独截面相比：网格相同，电流相同。带载时铁心饱和，端部损失的转矩比例大于磁通比例。",
+    "ref_end_share": "二维值是程序因端部从转矩中扣除的比例。"
   },
   "source2d": {
     "run": "二维：该工况点最近一次二维计算，{date}。",

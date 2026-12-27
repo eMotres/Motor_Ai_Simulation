@@ -71,6 +71,7 @@ import { useRememberedView } from './lib/useRememberedView';
 import { resolveSchemasRoute } from './lib/schemasRoute';
 import { isGearsRoute } from './lib/gearsRoute';
 import { isFlightRoute } from './lib/flightRoute';
+import { tabRoute, withoutTab } from './lib/tabRoute';
 import { strengthRoute } from './modules/structural/route';
 import RefusedNotice from './components/common/RefusedNotice';
 import ContextFollowNotice from './components/common/ContextFollowNotice';
@@ -349,6 +350,16 @@ function App() {
     setActiveTab(m as never);
     try { window.history.replaceState(window.history.state, '', '/'); } catch { /* no history */ }       // used up, like a deep link: a later reload restores as usual
   }, [authResolved, signedIn, producer, developmentAllowed, setActiveTab]);
+  // /?tab=flow and its like name one calculation page (lib/tabRoute); the link is used up like a bare module address
+  const tabLink = useRef(framed ? null : tabRoute(window.location.pathname, window.location.search));
+  useEffect(() => {
+    const to = tabLink.current;
+    if (!to || !authResolved || !signedIn) return;
+    tabLink.current = null;
+    deepLinkApplied.current = true;
+    setActiveTab(to as never);
+    try { window.history.replaceState(window.history.state, '', withoutTab(window.location.search)); } catch { /* no history */ }
+  }, [authResolved, signedIn, setActiveTab]);
   const adminLink = useRef(parseAdminLink(window.location.search));
   useEffect(() => {
     if (!adminLink.current || !authResolved || !signedIn || !isAdmin) return;

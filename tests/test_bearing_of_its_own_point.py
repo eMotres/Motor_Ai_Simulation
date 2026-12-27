@@ -195,6 +195,35 @@ def test_the_summary_names_the_current_of_the_leads(monkeypatch):
     assert all((p["rpm"], p["gamma_deg"], p["coil_temp_c"]) == (15000.0, 7.0, 120.0) for p in seen)
 
 
+@pytest.mark.parametrize("joined, filed_with, temp, source", [
+    ("star", 32.0, 168.0, "thermal"),
+    ("delta", 32.0 * 3 ** 0.5, 168.0, "thermal"),        # the map of this very point: filed with the current of the leads
+    ("delta", 32.0, 70.0, "default"),                    # a map whose LEADS carry what this machine's winding carries: another point
+])
+def test_a_delta_finds_the_map_of_its_leads_and_not_of_its_winding(last_map, monkeypatch, joined, filed_with, temp, source):
+    """The whole way of a run, from the solver's result to the friction on its summary.  The solver behind it speaks of the winding, 32 A here in both connections."""
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import test_physics_regression as T
+    from motor_ai_sim import mech_losses as ml
+    from motor_ai_sim.material_context import set_request_materials
+    from motor_ai_sim.routes import simulation as S
+    from tests.test_shaft_convention import _sb
+
+    monkeypatch.setattr(ml, "machine_bearings", lambda die=None, cfg=None: (dict(MACHINE), "TESTDIE", "L35"))
+    monkeypatch.setattr(S, "_geometry_fingerprint", lambda geo=None: "MINE")         # the machine of the request is the one on screen
+    last_map(_solved(168.0), rpm=15000.0, I_phase_rms=filed_with, gamma_deg=7.0)
+    set_request_materials(T.OVERRIDE)
+    try:
+        s = S._build_transient_summary({**_sb(0.3), "star_delta": joined, "geo_fingerprint": "MINE"}, I_phase_rms=32.0, gamma_deg=7.0, coil_temp_c=150.0,
+                                       geo_override=dict(T.GEO_30MM), skip_psi_pm_probe=True)
+    finally:
+        set_request_materials(None)
+    assert s["I_phase_rms_A"] == pytest.approx(32.0 * (3 ** 0.5 if joined == "delta" else 1.0), abs=0.01)
+    assert (s["bearing_temp_c"], s["bearing_temp_source"]) == (temp, source)
+
+
 def test_a_thermal_solve_asks_for_its_own_point(monkeypatch):
     """And names no winding temperature: it solves the steady state itself."""
     from motor_ai_sim.routes import thermal as th

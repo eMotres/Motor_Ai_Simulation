@@ -63,6 +63,8 @@ def call(step: str, folder: Path, task: dict, *, should_stop=None, threads: int 
 def _one(step: str, folder: Path, task: dict, *, should_stop=None, threads: int = 1) -> dict:
     """The step in its own process.  The child gets no secret of the server: an environment of its own, nothing inherited."""
     seconds, mem = LIMITS[step]
+    if step == "mesh":
+        threads = 1                                             # gmsh and the libraries beside it: one thread, whatever the caller has
     folder = Path(folder)
     (folder / "task.json").write_text(json.dumps(task), encoding="utf-8")
     answer = folder / (step + ".json")

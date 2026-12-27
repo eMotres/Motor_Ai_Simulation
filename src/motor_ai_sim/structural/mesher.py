@@ -29,6 +29,9 @@ BUDGET = 0.85
 EXTEND = -2
 MAX_ROUNDS = 7
 MAX_SPOTS = 1500
+#: mm between the end of a hole and the flat face its bolt ring is cut into; ``geometry._hole_ends`` finds the face with the same distance
+SEAT_GAP = 0.01
+_HOLD_THE_WALL = "Repair the STEP there, or set 'Held at' of these bolts to 'Wall of the hole'"
 
 
 def neighbours(size: float) -> tuple:
@@ -316,22 +319,39 @@ def _map_read_faces(gmsh, vols, geometry):
     return out
 
 
+def _plane(gmsh, t):
+    """A point and the unit normal of a flat face, ``None`` when it is not flat.  Asked at nine places of the exact surface: a flat face can
+    be stored as something else than a plane."""
+    lo, hi = gmsh.model.getParametrizationBounds(2, t)
+    uv = [lo[0] + a * (hi[0] - lo[0]) if k == 0 else lo[1] + b * (hi[1] - lo[1]) for a in (0, .5, 1) for b in (0, .5, 1) for k in (0, 1)]
+    P = np.array(gmsh.model.getValue(2, t, uv), float).reshape(-1, 3)
+    n = np.array(gmsh.model.getNormal(t, uv[8:10]), float)
+    if not np.linalg.norm(n) > 0:
+        return None
+    n /= np.linalg.norm(n)
+    return (P[4], n) if np.abs((P - P[4]) @ n).max() <= 1e-6 * (1 + np.abs(P).max()) else None
+
+
 def _on_their_planes(gmsh, seats, read_face) -> list:
     """The bolt seats with their centre and axis exactly on the flat face of the file.  The ones that come in are read off the display
     triangles (single precision) and rounded: a ring 0.00001 mm beside its plane cuts a layer of that thickness into the part, which is
-    filled with tetrahedra of no volume ("folded elements" at most sizes, and memory errors in gmsh)."""
+    filled with tetrahedra of no volume ("folded elements" at most sizes, and memory errors in gmsh).
+
+    A seat is moved by rounding only.  One that is further from its face than SEAT_GAP, or whose face is not flat, is refused."""
     tag = {i: t for t, i in read_face.items()}
     out = []
     for s in seats:
-        t = tag.get(s["face"])
-        if t is None or gmsh.model.getType(2, t) != "Plane":
-            out.append(s)
-            continue
-        lo, _hi = gmsh.model.getParametrizationBounds(2, t)
-        p, n = np.array(gmsh.model.getValue(2, t, list(lo))), np.array(gmsh.model.getNormal(t, list(lo)))
-        n /= np.linalg.norm(n)
         c = np.array(s["centre"], float)
-        out.append({**s, "centre": (c - np.dot(c - p, n) * n).tolist(), "axis": (n if np.dot(n, s["axis"]) >= 0 else -n).tolist()})
+        where = "The ring under the bolt at %s mm" % ", ".join("%.4g" % v for v in c + 0.0)
+        t = tag.get(s["face"])
+        flat = None if t is None else _plane(gmsh, t)
+        if flat is None:
+            raise MeshingError("%s does not stand on a flat face. %s" % (where, _HOLD_THE_WALL))
+        p, n = flat
+        gap = float(np.dot(c - p, n))
+        if abs(gap) > SEAT_GAP + 1e-6 * np.abs(c).max():                 # the second part: single precision far from the origin
+            raise MeshingError("%s is %.2g mm away from the flat face it belongs to. %s" % (where, abs(gap), _HOLD_THE_WALL))
+        out.append({**s, "centre": (c - gap * n).tolist(), "axis": (n if np.dot(n, s["axis"]) >= 0 else -n).tolist()})
     return out
 
 

@@ -43,27 +43,63 @@ def test_a_bolt_seat_lies_on_its_plane_and_cuts_no_layer_into_the_part(tmp_path,
     assert r["fine"]["modes"][0]["hz"] > 100
 
 
-class _Flat:
-    """The two faces of a model gmsh would be asked about: 1 is flat at ``Z``, 2 is not flat."""
-    def getType(self, _dim, tag):
-        return "Plane" if tag == 1 else "Cylinder"
-
+class _Faces:
+    """The faces of a model gmsh would be asked about: 1 is flat at ``Z``, 2 is a tube."""
     def getParametrizationBounds(self, _dim, _tag):
         return [0.0, 0.0], [1.0, 1.0]
 
-    def getValue(self, _dim, _tag, _uv):
-        return [5.0, 7.0, Z]
+    def getValue(self, _dim, tag, uv):
+        uv = np.reshape(uv, (-1, 2))
+        z = np.full(len(uv), Z) if tag == 1 else Z + np.sin(uv[:, 0])
+        return np.column_stack([5 + 90 * uv[:, 0], 7 + 90 * uv[:, 1], z]).ravel()
 
     def getNormal(self, _tag, _uv):
         return [0.0, 0.0, 2.0]
 
 
-def test_the_mesher_itself_puts_a_seat_on_the_plane_of_its_face():
-    gmsh = type("G", (), {"model": _Flat()})
-    off = {"centre": [48.0, 0.0, Z + 1.2e-5], "axis": [0.0, 1e-7, -1.0], "radius": 8.0}
-    flat, round_, unknown = mesher._on_their_planes(gmsh, [{**off, "face": 11}, {**off, "face": 12}, {**off, "face": 13}], {1: 11, 2: 12})
-    assert flat["centre"] == [48.0, 0.0, Z] and flat["axis"] == [0.0, 0.0, -1.0] and flat["radius"] == 8.0      # the side the seat looks to is kept
-    assert round_ == {**off, "face": 12} and unknown == {**off, "face": 13}
+GMSH = type("G", (), {"model": _Faces()})
+
+
+def seat(gap, face=11, at=48.0):
+    return {"centre": [at, 0.0, Z + gap], "axis": [0.0, 1e-7, -1.0], "radius": 8.0, "face": face}
+
+
+@pytest.mark.parametrize("gap", [1.2e-5, -0.0099])
+def test_the_mesher_itself_puts_a_seat_on_the_plane_of_its_face(gap):
+    [flat] = mesher._on_their_planes(GMSH, [seat(gap)], {1: 11, 2: 12})
+    assert flat["centre"] == pytest.approx([48.0, 0.0, Z], abs=1e-9) and flat["axis"] == [0.0, 0.0, -1.0] and flat["radius"] == 8.0   # the side is kept
+
+
+@pytest.mark.parametrize("wrong,text", [(seat(0.35), "0.35 mm away from the flat face"), (seat(-0.02), "0.02 mm away from the flat face"),
+                                        (seat(0.0, face=12), "does not stand on a flat face"), (seat(0.0, face=13), "does not stand on a flat face")])
+def test_a_seat_that_is_not_at_its_flat_face_is_refused_and_not_moved(wrong, text):
+    with pytest.raises(mesher.MeshingError, match=r"^The ring under the bolt at 48, 0, 390\.\d mm .*%s.*Wall of the hole" % text) as e:
+        mesher._on_their_planes(GMSH, [wrong], {1: 11, 2: 12})
+    assert e.value.sizes == ()                                                    # another mesh size does not help and is not tried
+
+
+def test_a_seat_beside_its_face_stops_the_run_with_words(tmp_path):
+    geo = read(tmp_path, step(tmp_path, flange()))
+    st = bolted(geo, 14.0)
+    for i in st["supports"][0]["faces"]:
+        for e in geo["faces"][i]["ends"]:
+            e["centre"][2] += 0.5
+    with pytest.raises(child.ChildError, match=r"^The ring under the bolt at .* is 0\.5 mm away from the flat face it belongs to"):
+        child.call("mesh", tmp_path, {"geometry": geo, "setup": st})
+
+
+def test_meshing_has_one_thread_and_the_other_steps_what_they_are_given(monkeypatch, tmp_path):
+    seen = {}
+    real = child.subprocess.Popen
+
+    def look(cmd, **kw):
+        seen[cmd[3]] = {k: v for k, v in kw["env"].items() if "THREADS" in k}
+        return real([sys.executable, "-c", "pass"], **kw)
+    monkeypatch.setattr(child.subprocess, "Popen", look)
+    for what in ("mesh", "solve"):
+        with pytest.raises(child.ChildError):
+            child._one(what, tmp_path, _task(), threads=4)
+    assert len(seen["mesh"]) == 4 and set(seen["mesh"].values()) == {"1"} and set(seen["solve"].values()) == {"4"}
 
 
 def _task(size=23.0):

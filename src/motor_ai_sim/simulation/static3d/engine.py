@@ -348,6 +348,7 @@ def _turning(spec: Mapping[str, Any], out: Any, go_on: Callable[..., None], hold
         under["wear"] = True
     except ValueError:                                                                       # a card without a curve: nothing can be said, and nothing is
         pass
+    w.on_results = lambda part: go_on("losses", 0.85 + 0.07 * part)
     r = w.period(coil_rms, gamma, **under)
     state = w.magnets
     t2 = time.perf_counter()
@@ -372,7 +373,7 @@ def _turning(spec: Mapping[str, Any], out: Any, go_on: Callable[..., None], hold
     out.number("inductance_d_H", np.mean([v[0] for v in L]))
     out.number("inductance_q_H", np.mean([v[1] for v in L]))
     out.number("inductance_end_H", np.mean(ends))
-    more: Dict[str, Any] = {"inductance_positions": len(L), "sixth_apart_pct": apart}
+    more: Dict[str, Any] = {"inductance_positions": len(L), "sixth_apart_pct": apart, "section_torque_Nm": sign * r["flat_torque"], "section_ripple_pct": r["flat_ripple_pct"]}
     bad, check = _doubts(r, 1.5 * section.pole_pairs * float(np.mean(r["linkage_first"])) * paths * math.sqrt(2.0) * coil_rms, sign)
     more.update(check)
     for q in bad:

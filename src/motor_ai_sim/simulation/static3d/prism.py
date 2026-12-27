@@ -819,9 +819,10 @@ class NotPositive(RuntimeError):
     """The preconditioner is not positive definite: conjugate gradients cannot use it."""
 
 
-def pcg(A, b: np.ndarray, M, *, tol: float = 1e-8, floor: float = 0.0, maxiter: int = 400, x0: Optional[np.ndarray] = None) -> Tuple[np.ndarray, Dict[str, float]]:
+def pcg(A, b: np.ndarray, M, *, tol: float = 1e-8, floor: float = 0.0, below: float = math.inf, maxiter: int = 400,
+        x0: Optional[np.ndarray] = None) -> Tuple[np.ndarray, Dict[str, float]]:
     """Conjugate gradients; stops on the preconditioned residual norm ``sqrt(r . M r)``, which for a good ``M`` is close to the energy norm of the
-    error: at ``tol`` times its start, or at ``floor`` (absolute).  ``residual`` = that norm at the end."""
+    error: at ``tol`` times its start, or at ``floor`` (absolute), and never before it is ``below`` (absolute).  ``residual`` = that norm at the end."""
     x = np.zeros_like(b) if x0 is None else x0.copy()
     size = None if x0 is None else float(b @ M(b))
     r = b.copy() if x0 is None else b - A @ x
@@ -832,8 +833,8 @@ def pcg(A, b: np.ndarray, M, *, tol: float = 1e-8, floor: float = 0.0, maxiter: 
     ref = math.sqrt(max(rz if size is None else size, 0.0))
     if ref == 0.0:
         return x, {"iterations": 0, "residual": 0.0}
-    p, it = z.copy(), 0
-    while math.sqrt(max(rz, 0.0)) > max(tol * ref, floor):
+    p, it, goal = z.copy(), 0, min(max(tol * ref, floor), below)
+    while math.sqrt(max(rz, 0.0)) > goal:
         if it >= maxiter:
             raise RuntimeError("the linear solver did not converge in %d steps (residual %.1e)" % (maxiter, math.sqrt(max(rz, 0.0)) / ref))
         q = A @ p

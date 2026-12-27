@@ -479,6 +479,7 @@ class OmegaModel:
         self.inner = 0.1                                         # and the others: this part of the last misfit
         self.first_guess = 0.01                                  # how far the section without ends is solved, when it only gives the start
         self.cold = (2, 2, 10.0)                                 # from unsaturated iron: steps with the secant, steps with a load line, the load line [mu0]
+        self.landing = 0.005                                     # the first linear system is solved until this part of the energy norm is left, where the start knows that norm
         self.search = 0.6                                        # look for a shorter step when the misfit (energy) is not down to this part; 0 = always the whole step
         self.watch: Optional[Callable[[int, float], None]] = None   # called after every step with its number and its misfit; it may raise to stop
         self._flat: Optional["OmegaModel"] = None
@@ -686,6 +687,10 @@ class OmegaModel:
             out.append(np.broadcast_to(h[:, None, None], (3, len(g["slabs"]), 3, 6, len(g["tri"]))))
         return out
 
+    def above(self, flat: OmegaSolution) -> OmegaSolution:
+        """A start for :meth:`solve` from nothing but the section without ends at the same currents."""
+        return OmegaSolution(self, np.zeros(self.space.n), flat.currents, flat.magnets, False, state=self._extruded(flat), info={"energy": flat.info["history"][-1]["energy"]})
+
     def beginning(self, near: OmegaSolution, before: Optional[OmegaSolution] = None, now: Optional[OmegaSolution] = None) -> OmegaSolution:
         """A start for :meth:`solve` from a solution of the same elements tied another way: the machine at a neighbouring position of its rotor.  With the
         sections without ends at both positions (``before``, ``now``) every point of the steel takes over what the flux density changes there: the ends of a
@@ -704,7 +709,8 @@ class OmegaModel:
             add(1.0, state)
             add(-1.0, self._extruded(before))
             state = [g["law"].settle(h, q) for g, h, q in zip(self._iron, state, b)]
-        return OmegaSolution(self, x, near.currents, near.magnets, near.linear_iron, state=state)
+        like = (near if now is None else now).info.get("history") or [{}]
+        return OmegaSolution(self, x, near.currents, near.magnets, near.linear_iron, state=state, info={k: v for k, v in like[-1].items() if k == "energy"})
 
     def _newton(self, I, rhs, data, TT, f, prec, currents, magnets, start, tol, max_newton, clock, history, verbose, fading=()):
         """Newton's method with the iron linearised at the last FLUX DENSITY.
@@ -722,13 +728,14 @@ class OmegaModel:
         Alin, parts = s.fine.matrix(data[0]), [*self._iron, *fading]
         on = [None if g["on"] is None else g["on"][:, None, None, :] for g in parts]
         wt = [g["weights"] if o is None else g["weights"] * o for g, o in zip(parts, on)]
-        x, state, cold = np.zeros(s.n), None, False
+        x, state, cold, like = np.zeros(s.n), None, False, 0.0                              # like: the energy norm of a field like the one that is looked for
         if start is not None:
-            x, state = start.x.copy(), start.state
+            x, state, like = start.x.copy(), start.state, float(start.info.get("energy", 0.0)) / self.copies
         elif s.n_slab > 1:
             t = time.perf_counter()
             q = self._section().solve(currents, magnets=magnets, tol=max(self.first_guess, tol), max_newton=max_newton)
             state = self._extruded(q)
+            like = q.info["history"][-1]["energy"] * float(s.h[np.isin(self.material, [g["number"] for g in self._iron]).any(1)].sum() / q.model.space.h[0])
             history.append({"section": [dict(e) for e in q.info["history"]], "cg": 0})
             clock["section"] = time.perf_counter() - t
         else:
@@ -771,7 +778,8 @@ class OmegaModel:
             prec.update(K, dK, reach)
             clock["factorise"] += time.perf_counter() - t
             t = time.perf_counter()
-            d, inf = pcg(K, res, prec, tol=self.forcing, floor=0.0 if err is None else prec.quality * max(self.inner * err, 0.3 * tol) * size)
+            goal = {"floor": prec.quality * max(self.inner * err, 0.3 * tol) * size} if err is not None else {"below": prec.quality * self.landing * math.sqrt(like)} if like > 0.0 else {}
+            d, inf = pcg(K, res, prec, tol=self.forcing, **goal)
             clock["linear"] += time.perf_counter() - t
             t = time.perf_counter()
             Ad, du, rest = Alin @ d, s.full(d), (inf["residual"] / prec.quality) ** 2

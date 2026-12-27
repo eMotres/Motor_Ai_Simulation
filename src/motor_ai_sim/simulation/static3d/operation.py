@@ -114,6 +114,7 @@ class Operation:
         self._crew: List[Tuple[Any, Any]] = []
         self._tell: Callable[..., None] = lambda *a: None
         self.on_step: Optional[Callable[[int, float], None]] = None                           #: told the number and the misfit of every Newton step with ends; it may raise
+        self.on_results: Optional[Callable[[float], None]] = None                             #: told how much of the work behind the last field of a period is done, 0 to 1; it may raise
         self.steel: Dict[str, SheetLoss] = {}                                                 #: the fields in the sheets of the last period, for pictures
 
     # ── positions ──
@@ -183,27 +184,25 @@ class Operation:
 
     def at(self, j: int, currents: Dict[str, float], *, ends: bool = True, slope: bool = False, load: Any = None, wear: Optional[MagnetState] = None) -> Dict[str, Any]:
         """The machine at position ``j``: ``flat`` (the section over the length of the stack) and, with ``ends``, the whole one.  The start is the solution at
-        the nearest position there is, of those with the same ``load`` (any name for it) before all others.  ``slope``: ``info["slope"]`` of both holds
-        ``d linkage / d current`` around the solved state.  ``wear``: the magnets may lose remanence in the field of the whole one (without ends: of the section)."""
+        the nearest position there is with the same ``load`` (any name for it); the first one with a load starts from its section without ends.  ``slope``:
+        ``info["slope"]`` of both holds ``d linkage / d current`` around the solved state.  ``wear``: the magnets may lose remanence in the field of the whole one
+        (without ends: of the section)."""
         t = time.perf_counter()
         order = sorted(self._kept, key=lambda k: (self._kept[k][2] != load, abs(k - j), k))
         flat = self._flat(j, currents, self._kept[order[0]][1] if order else None, slope, None if ends else wear)
         out: Dict[str, Any] = {"position": j, "currents": dict(currents), "flat": flat, "seconds_flat": time.perf_counter() - t}
-        sol, before = next((self._kept[k][:2] for k in order if self._kept[k][0] is not None), (None, None))
+        near = next((self._kept[k] for k in order if self._kept[k][0] is not None), None)
         if ends:
             t = time.perf_counter()
             mod = self._model(self.machine.model, j)
-            if sol is None:
-                x = OmegaSolution(mod, np.zeros(mod.space.n), np.zeros(len(self.names)), True, False, state=mod._extruded(flat))
-            else:
-                x = mod.beginning(sol, before, flat)
+            x = mod.above(flat) if near is None or near[2] != load else mod.beginning(*near[:2], flat)
             sol = mod.solve(currents, tol=self.tol, max_newton=self.max_newton, start=x, wear=wear)
             if slope:
                 sol.info["slope"] = mod.incremental(sol, tol=1e-3)                          # the error of the inductance is the square of this
             mod.release()
             self._kept[j] = (sol, flat, load)
             out.update(sol=sol, seconds=time.perf_counter() - t)
-        elif sol is None:
+        elif near is None:
             self._kept[j] = (None, flat, load)
         return out
 
@@ -418,6 +417,8 @@ class Operation:
                 self._rounds(js, amp, gamma_deg, False, None, loop=loop)
                 loop.pop("before")
         points, lost = self._rounds(js, amp, gamma_deg, ends, watch, wanted, keep, slopes, (20, 2e-5, True) if wear else None, loop)
+        told = self.on_results or (lambda part: None)
+        told(0.0)
         cur = [self.currents(j, amp, gamma_deg) for j in range(0, self.steps, every)]
         for e in points:
             f = e.pop("fields")
@@ -435,6 +436,7 @@ class Operation:
             for got in self._ask([("_inductances", [j for j in q if j in slopes]) for q in self._shares(js)]):
                 for j, k, M in got:
                     points[js.index(j)][k]["slope"] = M
+            told(0.3)
         amps = np.array([[c[q] for q in PHASES] for c in cur])
         out = {"steps": self.steps // every, "current_coil_rms": float(current_rms), "gamma_deg": float(gamma_deg), "rpm": float(rpm), "parallel": int(parallel), "points": points,
                "axis_deg": math.degrees(self.axis[0]), "sense": self.axis[1], **({"lost": lost} if wear else {})}
@@ -457,6 +459,7 @@ class Operation:
                 out["magnets"] = eddy.loss(seconds)
         for k, m in steel.items():
             out["sheets" if k == "whole" else "flat_sheets"] = m.loss(rpm / 60.0 * p, **({"density": density, "own": lambda *a: self._own_field(js, *a)} if k == "whole" else {}))
+        told(0.9)
         for k, m in slots.items():
             out["slots" if k == "whole" else "flat_slots"] = m.loss(rpm / 60.0 * p, answer[k])
         if strips is not None:

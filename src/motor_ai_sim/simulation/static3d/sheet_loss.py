@@ -80,7 +80,7 @@ def own_field(sol: OmegaSolution, number: int, sigma: float, tasks: Sequence[Tup
     machine.  ``tasks``: frequency [Hz] and for every slab what drives them (:meth:`_Plane.drive`); for each the watts of the mesh and the current functions,
     slab by slab."""
     e, h = SheetEddies(sol, {number: sigma}), sol.model.space.h
-    out = [e.driven(f, {(number, int(k)): v * float(h[k]) for k, v in b.items()}, currents=True) for f, b in tasks]
+    out = [e.driven(f, {(number, int(k)): v * float(h[k]) for k, v in b.items()}, tol=1e-3, currents=True) for f, b in tasks]             # 1e-4 of the loss
     return [(P, np.array(t)) for P, t in out]
 
 
@@ -191,7 +191,7 @@ class SheetLoss:
         return worst
 
     # ── losses ──
-    def loss(self, frequency: float, *, density: bool = False, own: Any = None, harmonics: int = 7) -> Dict[str, Any]:
+    def loss(self, frequency: float, *, density: bool = False, own: Any = None, harmonics: int = 4) -> Dict[str, Any]:
         """Watts of the whole machine at the electrical ``frequency`` [Hz].  Per part: ``along``, the flux along the sheets by the law of the application
         (``table`` and ``formula`` are its two sums), with ``along_by_slab``; ``across``, the currents in the plane of the sheets, with its slabs and harmonics.
         ``density``: both together as W/m3 of stack per slab and triangle.

@@ -6,7 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { useMaterialsLibrary } from '../../components/materials/useMaterialsLibrary';
 import { useRememberedView } from '../../lib/useRememberedView';
 import { strengthApi } from './api';
-import { draftOf, excitationOf, fmt, toSetup, usableMaterials, validView, worstCase, type ExcitationDraft, type Form, type RememberedView } from './plain';
+import { damagedRun, draftOf, excitationOf, fmt, toSetup, usableMaterials, usableResult, validView, worstCase, type ExcitationDraft, type Form, type RememberedView } from './plain';
 import { OrdersCard, ResultNotes, ResultTiles, Modes, Reactions, RunChecks, TwoMeshes } from './ResultCards';
 import { strengthRoute, withoutStrength } from './route';
 import SetupColumn, { BodiesDialog } from './SetupColumn';
@@ -48,12 +48,12 @@ export default function AnyPartPage() {
   // another part or another run: nothing of the last one stays selected
   const shown = `${s.geometryKey ?? ''}|${s.run?.id ?? ''}`;
   useEffect(() => { setPicked([]); setForm(null); setMissing(null); setHidden(new Set()); }, [shown]);
-  const cases = s.run?.result?.fine.cases;
+  const cases = usableResult(s.run?.result)?.fine.cases;
   useEffect(() => setCase(worstCase(cases ?? [])), [cases]);
   const hasFields = !!s.fields;
-  useEffect(() => { setView(hasFields ? (useStrengthStore.getState().run?.result?.fine.cases.length ? 'stress' : 'mode0') : 'setup'); }, [hasFields, s.run?.id]);
+  useEffect(() => { setView(hasFields ? (usableResult(useStrengthStore.getState().run?.result)?.fine.cases.length ? 'stress' : 'mode0') : 'setup'); }, [hasFields, s.run?.id]);
 
-  const run = s.run, g = s.geometry, result = run?.result ?? null;
+  const run = s.run, g = s.geometry, result = usableResult(run?.result), damaged = damagedRun(run);
   // beside a finished run only the engine or drive can be changed: what is typed there is kept here until Apply
   const [runExc, setRunExc] = useState<ExcitationDraft | null | undefined>(undefined);
   const stored = run?.setup.excitation;
@@ -107,8 +107,8 @@ export default function AnyPartPage() {
         {run && <StateChip run={run} />}
         {run && s.staff && <Tooltip title={t('internalTip')}><Chip size="small" variant="outlined" label={run.internal ? t('internal') : t('shared')} onClick={() => void strengthApi.change(s.project, run.id, { internal: !run.internal }).then((r) => useStrengthStore.setState({ run: { ...run, internal: r.internal }, runs: s.runs.map((x) => (x.id === r.id ? { ...x, internal: r.internal } : x)) }))} data-testid="run-internal" /></Tooltip>}
         <Box sx={{ flex: 1 }} />
-        {run?.status === 'done' && run.pdf === false && <Typography sx={{ fontSize: 12.5, color: 'var(--text-2)' }} data-testid="strength-no-pdf">{t(run.setup.excitation ? 'orders.noPdf' : 'noPdf')}</Typography>}
-        {run?.status === 'done' && run.pdf !== false && <Button size="small" variant="outlined" onClick={() => void strengthApi.report(s.project, run.id, run.name).catch((e: unknown) => useStrengthStore.setState({ error: e instanceof Error ? e.message : String(e) }))} sx={{ textTransform: 'none', height: 36 }}>PDF</Button>}
+        {run?.status === 'done' && !damaged && run.pdf === false && <Typography sx={{ fontSize: 12.5, color: 'var(--text-2)' }} data-testid="strength-no-pdf">{t(run.setup.excitation ? 'orders.noPdf' : 'noPdf')}</Typography>}
+        {run?.status === 'done' && !damaged && run.pdf !== false && <Button size="small" variant="outlined" onClick={() => void strengthApi.report(s.project, run.id, run.name).catch((e: unknown) => useStrengthStore.setState({ error: e instanceof Error ? e.message : String(e) }))} sx={{ textTransform: 'none', height: 36 }}>PDF</Button>}
         {run && !busy && s.canEdit && <Button size="small" variant="outlined" onClick={() => void s.copyRun()} data-testid="copy-run" sx={{ textTransform: 'none', height: 36 }}>{t('copyAsNew')}</Button>}
         {busy && s.canEdit && <Button size="small" color="error" variant="outlined" disabled={run?.status === 'stopping'} onClick={() => void s.stop()} sx={{ textTransform: 'none', height: 36 }}>{t('stop')}</Button>}
         {!run && s.canEdit && <>
@@ -120,6 +120,7 @@ export default function AnyPartPage() {
       {s.error && <Alert severity="error" onClose={s.clearError}>{s.error}{!g && (s.fileBodies?.length ?? 0) > 1 && <Button size="small" onClick={() => setChoosing(true)} sx={{ ml: 1, textTransform: 'none' }}>{t('chooseBodies')}</Button>}</Alert>}
       {missing && <Alert severity="error" onClose={() => setMissing(null)} data-testid="strength-missing">{missing}</Alert>}
       {run?.error && <Alert severity="error">{run.error}</Alert>}
+      {damaged && <Alert severity="error" data-testid="strength-damaged">{t('damaged')}</Alert>}
       {!!s.rebased?.changed.length && <Alert severity="warning" data-testid="strength-rebased">{t('rebasedChanged', { names: s.rebased.changed.join(', ') })}</Alert>}
       {!!s.rebased?.lost.length && <Alert severity="error" data-testid="strength-lost">{t('rebasedLost', { names: s.rebased.lost.join(', ') })}</Alert>}
       {overlap > 1 && <Alert severity="warning" data-testid="strength-overlap">{t('overlap', { volume: fmt(overlap) })}</Alert>}

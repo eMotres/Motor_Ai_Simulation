@@ -1,5 +1,5 @@
 /** The strength page without React: the draft of a set-up, the forms, picking helpers, numbers.  Pure, imported by node --test. */
-import type { CaseResult, Excitation, Face, Geometry, Joint, Load, LoadKind, Mass, Matched, Material, Pull, Result, Setup, Source, Support, SupportKind, Vec } from './types';
+import type { CaseResult, Excitation, Face, Geometry, Joint, Load, LoadKind, Mass, Matched, Material, Pull, Result, Run, Setup, Source, Support, SupportKind, Vec } from './types';
 
 export interface Draft {
   name: string; bodies: Array<Material | null>; supports: Support[]; joints: Joint[]; loads: Load[]; masses: Mass[]; size: string; modes: string; power: string;
@@ -334,6 +334,11 @@ export function bondNames(r: Pick<Result, 'bonded'>, names: readonly string[]): 
   return all.length > 3 ? [...all.slice(0, 3), `+${all.length - 3}`] : all;
 }
 
+/** The result of a run that can be shown; null for none, and for a damaged one without the lists of its fine mesh. */
+export const usableResult = <R extends Pick<Result, 'fine'>>(r: R | null | undefined): R | null =>
+  (r && Array.isArray((r.fine as Result['fine'] | null | undefined)?.cases) && Array.isArray(r.fine.modes) ? r : null);
+/** A finished run whose stored result cannot be shown: the page says so and offers nothing to read from it. */
+export const damagedRun = (run: Pick<Run, 'status' | 'result'> | null | undefined): boolean => run?.status === 'done' && run.result !== undefined && !usableResult(run.result);
 /** A run from before 26 December 2026: its stress left out the zone beside rollers and the hottest place of small radii, so its safety factor may be too high. */
 export const computedBefore = (r: Pick<Result, 'schema'>): boolean => r.schema !== 'structural-result-2';
 

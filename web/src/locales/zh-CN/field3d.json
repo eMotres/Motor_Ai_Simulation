@@ -387,6 +387,7 @@
     "simplified_end_turns": "端部绕组为简化模型",
     "daxis_2d_elsewhere": "二维工况点的 d 轴与本模型求得的位置不一致；计算采用本模型自身的 d 轴",
     "magnets_still_losing": "计算结束时磁钢仍在退磁：实际损失不低于所示数值",
+    "magnet_conductivity_assumed": "磁钢材料卡未给出电导率：稀土磁钢按烧结磁钢计算，铁氧体按绝缘体计算",
     "delta_current_missing": "三角形接法：闭合三角形内的环流及其铜耗和制动转矩尚未在 3-D 中计算"
   }
 }

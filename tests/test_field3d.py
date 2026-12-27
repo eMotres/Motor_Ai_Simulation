@@ -377,6 +377,24 @@ def test_the_winding_has_the_resistivity_of_its_own_conductor():
         set_request_materials(before)
 
 
+def test_a_magnet_that_does_not_conduct_is_left_so():
+    """A zero on the card is a zero.  Only a card without the value is helped out: a ferrite with nothing, a rare-earth magnet with what the 2-D solver takes."""
+    from motor_ai_sim.field3d.engine import magnet_conductivity
+    from motor_ai_sim.material_context import get_request_materials, set_request_materials
+    from motor_ai_sim.simulation.fem_solver_2d import SIGMA_NDFEB
+    mine = {"sintered": {"Br": 1.3, "sigma": 6.25e5}, "coated grains": {"Br": 1.3, "sigma": 0.0}, "no word": {"Br": 1.3}, "ceramic": {"Br": 0.38, "sigma": 1e-4}, "ceramic, no word": {"Br": 0.38}}
+    want = {"sintered": (6.25e5, True), "coated grains": (0.0, True), "no word": (SIGMA_NDFEB, False), "ceramic": (1e-4, True), "ceramic, no word": (0.0, False), "Ferrite_F45": (100.0, True)}
+    before = get_request_materials()
+    try:
+        got = {}
+        for name in want:
+            set_request_materials({"assignment": {"magnet": name}, "materials": {k: {"category": "magnet", "mu_rec": 1.05, **v} for k, v in mine.items()}})
+            got[name] = magnet_conductivity()
+        assert got == want
+    finally:
+        set_request_materials(before)
+
+
 def test_the_permanent_loss_of_the_magnets_stands_beside_that_of_the_2d_run(card):
     """Per cent of the remanence, mean over the volume: the number the limit of 2 % is read against.  A 2-D run without it has no number, never a zero."""
     from motor_ai_sim import duty_results

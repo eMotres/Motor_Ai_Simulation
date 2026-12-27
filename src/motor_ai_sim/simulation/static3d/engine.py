@@ -238,9 +238,8 @@ def _between(v: np.ndarray, n: int) -> np.ndarray:
 
 def _turning(spec: Mapping[str, Any], out: Any, go_on: Callable[..., None], hold: List[Any]) -> None:
     """One sixth of an electrical period without current and with the current of the 2-D point: torque, voltage, inductances, magnets, losses."""
-    from motor_ai_sim.field3d.engine import currents, hot_magnet, solved_gamma, winding_resistivity
+    from motor_ai_sim.field3d.engine import currents, hot_magnet, magnet_conductivity, solved_gamma, winding_resistivity
     from motor_ai_sim.field3d.settings import passes
-    from motor_ai_sim.simulation.fem_solver_2d import SIGMA_NDFEB
     from .magnets import MagnetState
     from .operation import Operation
     t0 = time.perf_counter()
@@ -291,7 +290,7 @@ def _turning(spec: Mapping[str, Any], out: Any, go_on: Callable[..., None], hold
     where = _magnet_cells(m)
     warm = given.get("coil_temp_c")
     rho = winding_resistivity(float(warm)) if warm is not None else 0.0
-    sigma = float(getattr(magnet, "sigma", 0.0) or 0.0) or SIGMA_NDFEB
+    sigma, said_so = magnet_conductivity()
     keep = {"whole": {"magnets": (range(n), _in_magnets, *where), "picture": ((0,), _picture)}}
     under = dict(rpm=rpm, parallel=paths, watch=done, magnet_sigma=sigma, slice_mm=float(section.geo.get("magnet_lamination") or 0.0), sheets=True, density=True,
                  strip_resistivity=rho, slopes=(0, n // 2), keep=keep)
@@ -343,8 +342,11 @@ def _turning(spec: Mapping[str, Any], out: Any, go_on: Callable[..., None], hold
         if str(given.get("star_delta") or "").lower().startswith("d"):
             out.warning("delta_current_missing")
     eddy = r.get("magnets")
-    if eddy:
-        out.number("loss_magnet_W", eddy["loss"])
+    more["magnet_conductivity_S_m"], more["magnet_conductivity_of_the_card"] = sigma, said_so
+    if eddy or (turns and not sigma):
+        out.number("loss_magnet_W", eddy["loss"] if eddy else 0.0)                           # nothing flows in a magnet that does not conduct
+    if not said_so:
+        out.warning("magnet_conductivity_assumed")
     if "lost" in r:
         out.number("magnet_lost_pct", r["lost"]["flux_lost_pct"])
         more["magnet_lost_by_slab_mm_pct"], more["magnets_settled"] = r["lost"]["flux_lost_pct_by_slab"], bool(r["lost"]["settled"])

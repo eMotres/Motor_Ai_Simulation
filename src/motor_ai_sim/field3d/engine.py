@@ -24,6 +24,10 @@ TODAY: Dict[str, Any] = {"name": "today", "solve_types": ["no_load", "static"], 
                          "unused": {"no_load": ["h_end_mm", "h_stack_mm", "h_winding_mm", "air_axial", "n_angles", "theta_deg", "coil_model"], "static": ["h_end_mm", "h_stack_mm", "h_winding_mm", "air_axial", "n_angles", "theta_deg", "element_order"]}, "cost": {"no_load": "potential", "static": "edges"}}
 
 
+#: remanence [T] that no ferrite reaches: a magnet card below it that does not say how well it conducts is taken for a ceramic
+CERAMIC_BR_T = 0.6
+
+
 class NotDelivered(ValueError):
     """The solver of this version does not do what was asked."""
 
@@ -116,6 +120,25 @@ def magnet_card(name: Optional[str]) -> Any:
     from motor_ai_sim.material_context import get_request_materials
     own = ((get_request_materials() or {}).get("materials") or {}).get(name)
     return ML.material_from_dict((own or {}).get("category") or "magnet", str(name), own) if own else ML.get_magnet(str(name))
+
+
+def magnet_conductivity() -> Tuple[float, bool]:
+    """Conductivity of the magnets [S/m], and whether their card gives it.
+
+    A card that gives zero is believed: such a magnet carries no current and loses nothing.  Only a card without the value is helped out, a rare-earth magnet
+    with what the 2-D solver takes for a sintered one, a ferrite with nothing: it is a ceramic and practically an insulator."""
+    from motor_ai_sim import materials as ML
+    from motor_ai_sim.material_context import get_request_materials
+    from motor_ai_sim.simulation.fem_solver_2d import SIGMA_NDFEB
+    from motor_ai_sim.simulation.static3d.motor_geometry import effective_material_assignments
+    name = str(effective_material_assignments().get("magnet"))
+    card = magnet_card(name)
+    if float(card.sigma or 0.0) > 0.0:
+        return float(card.sigma), True
+    row = ((get_request_materials() or {}).get("materials") or {}).get(name) or (ML._load().get("magnet") or {}).get(ML.canonical_material_name(name)) or {}
+    if row.get("sigma") is not None:
+        return 0.0, True
+    return (SIGMA_NDFEB if float(card.Br) > CERAMIC_BR_T else 0.0), False
 
 
 def winding_resistivity(temp_c: float) -> float:

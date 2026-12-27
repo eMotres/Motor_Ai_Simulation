@@ -164,6 +164,76 @@ def _canonical_entry_name(entry: dict) -> str:
     return published_label(str(entry.get("die") or alias), str(entry.get("owner") or ""))
 
 
+@router.get("/nearest")
+def nearest_motors(project_id: str, request: Request, torque_nm: float | None = None, speed_rpm: float | None = None,
+                   voltage_v: float | None = None, diameter_mm: float | None = None, length_mm: float | None = None,
+                   mass_kg: float | None = None, cooling: str | None = None, own: bool = False):
+    """The catalog motors nearest to the specification (``nearest_motors``): MOTRES staff only.  Without ``own`` the values come from the
+    specification; with ``own=1`` they are the ones in the query, a missing one is not asked."""
+    user, project, _ = access.require_project(request, project_id, edit=True)
+    if not access.is_staff(user):
+        raise HTTPException(403, detail="Staff access required")
+    from motor_ai_sim import die_archive, duty_results, motor_access
+    from motor_ai_sim.development import models, nearest_motors as near
+    from motor_ai_sim.routes import family
+    spec = _requirements_for_staff(user, project_id) or {"source": "", "rows": []}
+    given = near.asked_from(spec, _spec_cooling(project_id, models) if spec["rows"] else None)
+    asked = given
+    if own:
+        asked = {"torque_nm": torque_nm, "speed_rpm": speed_rpm, "voltage_v": voltage_v, "diameter_mm": diameter_mm, "length_mm": length_mm,
+                 "mass_kg": mass_kg, "cooling": cooling if cooling in near.COOLING else None, "continuous": given["continuous"]}
+        if any(v is not None and not (math.isfinite(v) and v > 0) for k, v in asked.items() if k in near.LIMITS):
+            raise HTTPException(422, detail="The values must be positive numbers")
+    if not asked["torque_nm"] or not asked["speed_rpm"]:
+        return {"source": spec["source"], "asked": asked, "fits": [], "nearly": []}
+    linked = {_key(x.get("die", ""), x.get("config", "")) for x in project.get("linked_motors", []) if isinstance(x, dict)}
+    index, ident, stored_of, hidden = _index().get("motors") or {}, _identity(request), {}, die_archive.archived_keys()
+    motors = []
+    for record in _picker_records(family, motor_access.catalog_access(request.headers.get("authorization"))):
+        if die_archive.is_archived(record["entry"], hidden) or not _record_share_allowed(request, record, ident=ident):
+            continue
+        if _key(record["canonical"], record["config"]) in linked:
+            continue
+        held = _indexed_motor(index, record, record["canonical"], record["config"])
+        try:
+            if record["alias"] not in stored_of:                      # read-only, through the parsed-store memo: the whole catalog is asked
+                stored_of[record["alias"]] = duty_results.index(record["alias"], shared=True)
+            stored = stored_of[record["alias"]].get(record["config"]) or {}
+            motors.append({"die": record["alias"], "canonical_die": record["canonical"], "config": record["config"],
+                           **_motor_dimensions_docs(record["die_doc"], record["config_doc"]),
+                           "disabled": isinstance(held, dict) and held.get("project_id") != project_id,
+                           "points": _nearest_points(family, record, stored)})
+        except Exception:  # noqa: BLE001 - one unreadable motor never empties the list
+            log.warning("nearest motors: %s unreadable", record["alias"], exc_info=True)
+    return {"source": spec["source"], "asked": asked, **near.nearest(asked, motors)}
+
+
+def _spec_cooling(project_id: str, models) -> str | None:
+    from motor_ai_sim import report_customer
+    draft, _words = report_customer._latest_spec_draft(project_id)
+    return models.cooling_medium(models._active_cooling(dict(draft or {})))[0]
+
+
+def _nearest_points(family, record: dict, stored: dict) -> list[dict]:
+    """The computed duties of one catalog motor with what the comparison needs beside the page's own figures."""
+    from motor_ai_sim.duty_class import CONTINUOUS, SHORT_TIME
+    from motor_ai_sim.mcp_tools import _find_cooling
+    cfg = record["config_doc"]
+    duties = {str(d.get("name") or ""): d for d in cfg.get("duties") or [] if isinstance(d, dict)}
+    classes = family.config_classes({**cfg, "die": record["alias"], "name": record["config"]}, stored)
+    rated = family.config_rated_duty(cfg, classes)
+    out = []
+    for row in _results(record["alias"], record["config"], cfg, stored):
+        if not row.get("has_result"):
+            continue
+        cls, summary = classes.get(row["duty"]) or {}, (duties.get(row["duty"]) or {}).get("summary")
+        out.append({**row, "steps": summary.get("n_steps_per_period") if isinstance(summary, dict) else None,
+                    "cooling": _find_cooling(stored.get(row["duty"]) or {}),
+                    "lasts": cls.get("duty_class") == CONTINUOUS, "rated": row["duty"] == rated,
+                    "short_time_s": cls.get("time_to_limit_s") if cls.get("duty_class") == SHORT_TIME else None})
+    return out
+
+
 def _picker_records(family, catalog_access: dict) -> list[dict]:
     """Parse each ordinary visible catalog document once.
 

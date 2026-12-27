@@ -11,7 +11,7 @@ import re
 import time
 import uuid
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from motor_ai_sim import jobs as _J
 from motor_ai_sim import workspace
@@ -127,21 +127,34 @@ def _effective(run_id: str, file_status: str) -> str:
     return {"queued": "queued", "running": "running", "cancelled": "stopped", "interrupted": "interrupted", "failed": "failed", "done": "interrupted"}.get(str(rec.state), str(rec.state))
 
 
+def _read_run(folder: Path, run_id: str) -> Optional[Dict[str, Any]]:
+    """The run with the state a reader is shown, or None.  A run that ends writes its finished file, removes the progress file and leaves the
+    queue; it may do so between the looks here, so any other answer than "queued" / "running" looks a second time."""
+    for second in (False, True):
+        try:
+            return json.loads((folder / (run_id + ".run.json")).read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            pass
+        try:
+            j = json.loads((folder / (run_id + ".progress.json")).read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            continue
+        j["status"] = _effective(run_id, str(j.get("status")))
+        if second or j["status"] in ("queued", "running"):
+            return j
+    return None
+
+
 def get_run(run_id: str) -> Dict[str, Any]:
     _check(run_id)
-    folder = _dir()
-    done = folder / (run_id + ".run.json")
-    if done.is_file():
-        return json.loads(done.read_text(encoding="utf-8"))
-    prog = folder / (run_id + ".progress.json")
-    if prog.is_file():
-        j = json.loads(prog.read_text(encoding="utf-8"))
-        j["status"] = _effective(run_id, str(j.get("status")))
+    j = _read_run(_dir(), run_id)
+    if j is None:
+        raise RunProblem(404, "no stored flight run %s" % run_id)
+    if j.get("status") == "queued":
         rec = _J.queue().status(run_id)
         if rec is not None and rec.state == "queued":
             j["position"] = rec.position
-        return j
-    raise RunProblem(404, "no stored flight run %s" % run_id)
+    return j
 
 
 def stop_run(run_id: str) -> Dict[str, Any]:
@@ -166,17 +179,14 @@ def delete_run(run_id: str) -> Dict[str, Any]:
 def list_runs() -> Dict[str, Any]:
     folder = _dir()
     out: List[Dict[str, Any]] = []
-    stored = {f.name[: -len(".run.json")] for f in folder.glob("flt-*.run.json")} if folder.is_dir() else set()
-    for f in sorted(folder.glob("flt-*.json")) if folder.is_dir() else []:
-        rid = f.name.split(".", 1)[0]
-        if f.name.endswith(".progress.json") and rid in stored:
-            continue
+    for rid in sorted({f.name.split(".", 1)[0] for f in folder.glob("flt-*.json")}) if folder.is_dir() else []:
         try:
-            j = json.loads(f.read_text(encoding="utf-8"))
+            j = _read_run(folder, rid)
         except (OSError, ValueError):
             continue
-        st = _effective(rid, str(j.get("status"))) if f.name.endswith(".progress.json") else str(j.get("status"))
-        out.append({"run_id": rid, "status": st, "created_utc": j.get("created_utc"), "steps": j.get("steps"), "done": j.get("done"),
+        if j is None:
+            continue
+        out.append({"run_id": rid, "status": str(j.get("status")), "created_utc": j.get("created_utc"), "steps": j.get("steps"), "done": j.get("done"),
                     "elapsed_s": j.get("elapsed_s")})
     out.sort(key=lambda r: str(r.get("created_utc")), reverse=True)
     return {"runs": out}

@@ -146,6 +146,10 @@ JOBS_FILE = ".jobs.json"
 KEEP_RECORDS = 60
 #: How many records this process keeps in memory.  Only a run that is OVER is ever dropped.
 KEEP_IN_MEMORY = 512
+#: Of the jobs of these kinds, all together, ONE runs at a time in this process, whoever started it: each may take as much memory
+#: as the server has for such a run (``field3d.settings.limits``), and two of them would be the end of the worker.  The next one
+#: waits like any other job and holds nothing while it does: no slot, and nobody behind it.
+ONE_AT_A_TIME = frozenset({"static3d.run", "static3d.solve"})
 #: A Stop also holds for a run of the same account and id that arrives after it: the request it overtook, or the next step of
 #: the run that was stopped.  After this many seconds such an arrival is a new run (another browser at the same number).
 STOP_HOLDS_S = 600.0
@@ -573,6 +577,10 @@ class JobQueue(ABC):
         """
         raise NotImplementedError("this queue does not hand out admission")
 
+    def held_back(self, record: JobRecord) -> bool:
+        """Does this job wait for another one of the kinds in :data:`ONE_AT_A_TIME`?  Not whose that one is: it may be another account's."""
+        return False
+
 
 # ─────────────────────────────────────────────────────────────────────────────
 #  Re-entrancy + the run id of the call in flight
@@ -635,12 +643,14 @@ class InProcessQueue(JobQueue):
          counts against ``QUEUE_WORKERS``;
       2. a job whose WORKSPACE already has ``per_user`` jobs running is not a
          candidate (fairness; off for a single-user install);
-      3. among what is left: lowest :class:`Priority` first; then the workspace
+      3. a job of a kind in :data:`ONE_AT_A_TIME` is not a candidate while
+         another one of these runs, whoever started it;
+      4. among what is left: lowest :class:`Priority` first; then the workspace
          that has STARTED the fewest jobs (round robin among waiting users, so
          one account cannot hold the queue by submitting fastest); then arrival
          order, which is what makes it FIFO within a priority for one user.
 
-    Rule 3's middle term is the difference between this and ``_FifoGate``: pure
+    Rule 4's middle term is the difference between this and ``_FifoGate``: pure
     FIFO gives the whole machine to whoever queued a hundred evals first.
     """
 
@@ -707,6 +717,13 @@ class InProcessQueue(JobQueue):
         return (w.record.priority, self._served.get(w.record.ws_id, 0),
                 w.record.seq)
 
+    def _one_of_them_runs(self) -> bool:
+        return any(r.kind in ONE_AT_A_TIME for r in self._running.values())
+
+    def held_back(self, record: JobRecord) -> bool:
+        with self._cv:
+            return record.state == JobState.QUEUED and record.kind in ONE_AT_A_TIME and self._one_of_them_runs()
+
     def _candidates(self) -> "List[_Waiter]":
         """Every waiter that COULD start right now, best first.
 
@@ -718,9 +735,10 @@ class InProcessQueue(JobQueue):
         per_user = self.per_user
         workers = self.workers
         field_limit = self.field_limit
+        alone = self._one_of_them_runs()
         out: List[_Waiter] = []
         for w in sorted(self._waiting, key=self._order_key):
-            if w.claimed:
+            if w.claimed or (alone and w.record.kind in ONE_AT_A_TIME):
                 continue
             is_field = w.record.priority == int(Priority.FIELD)
             if is_field:
@@ -732,6 +750,7 @@ class InProcessQueue(JobQueue):
                 if per_user and per_ws.get(w.record.ws_id, 0) >= per_user:
                     continue
             out.append(w)
+            alone = alone or w.record.kind in ONE_AT_A_TIME
             if is_field:
                 n_field += 1
             else:
@@ -1140,7 +1159,7 @@ class InProcessQueue(JobQueue):
 
         ``runs`` are the RUNNING and QUEUED records of every workspace (``ws`` is the workspace id, used only to count the
         accounts; ``owner`` finds the run's own progress bar); ``env`` is the scheduler's own knobs and the per-workspace START
-        counters of rule 3.
+        counters of rule 4.
         """
         with self._cv:
             runs = [{"run_id": r.run_id, "owner": r.owner, "state": "running", "priority": int(r.priority), "ws": r.ws_id, "seq": r.seq,
@@ -1150,7 +1169,7 @@ class InProcessQueue(JobQueue):
                       "seq": w.record.seq, "kind": w.record.kind, "started_at": 0.0, "queued_at": w.record.queued_at}
                      for w in sorted(self._waiting, key=self._order_key)]
             env = {"workers": self.workers, "field_limit": self.field_limit, "per_user": self.per_user,
-                   "field_priority": int(Priority.FIELD), "served": dict(self._served)}
+                   "field_priority": int(Priority.FIELD), "one_at_a_time": sorted(ONE_AT_A_TIME), "served": dict(self._served)}
         return {"runs": runs, "env": env}
 
     def snapshot(self) -> Dict[str, Any]:

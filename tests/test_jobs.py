@@ -465,6 +465,87 @@ def test_one_workspaces_records_never_appear_in_anothers_file():
 
 
 # ---------------------------------------------------------------------------
+# 5b. One 3-D run at a time
+# ---------------------------------------------------------------------------
+
+def _until(true, seconds: float = 5.0) -> None:
+    end = time.monotonic() + seconds
+    while not true() and time.monotonic() < end:
+        time.sleep(0.01)
+    assert true()
+
+
+def _page(email: str, kind: str, run_id: str, rec: Recorder, gate=None):
+    """A run as a page starts it: a thread of its own that waits in ``admit``."""
+    def _run():
+        with WS.use_workspace(_ws(email)), WS.use_caller({"id": email, "is_admin": False}):
+            try:
+                with J.admit(kind, run_id=run_id):
+                    rec.work(run_id, 0.01, gate=gate)()
+            except J.JobCancelled:
+                rec.finished.append("cancelled " + run_id)
+    return _thread(_run)
+
+
+@pytest.mark.parametrize("first, second", [("static3d.run", "static3d.run"), ("static3d.run", "static3d.solve"), ("static3d.solve", "static3d.run")])
+def test_two_3d_runs_never_run_side_by_side_whoever_started_them(first, second):
+    """Each may take all the memory the server has for such a run.  A free slot does not help the second one, nor does another account."""
+    q = J.reset_queue(J.InProcessQueue(workers=4, field_limit=2))
+    rec, a, b = Recorder(), threading.Event(), threading.Event()
+    ts = [_page("a@x.com", first, "one", rec, gate=a)]
+    _until(lambda: rec.started == ["one"])
+    assert not q.held_back(q.status("one"))
+    ts.append(_page("b@x.com", second, "two", rec, gate=b))
+    _until(lambda: q.status("two") is not None and q.held_back(q.status("two")))
+    time.sleep(0.2)
+    assert rec.started == ["one"]
+    a.set()
+    _until(lambda: rec.started == ["one", "two"])
+    assert not q.held_back(q.status("two"))
+    b.set()
+    for t in ts:
+        t.join(5)
+    assert rec.finished == ["one", "two"]
+
+
+def test_the_waiting_3d_run_holds_nobody_back():
+    """What was asked for after it and is of another kind starts at once, on the slot the waiting run cannot use."""
+    q = J.reset_queue(J.InProcessQueue(workers=2, field_limit=2))
+    rec, a = Recorder(), threading.Event()
+    ts = [_page("a@x.com", "static3d.run", "one", rec, gate=a)]
+    _until(lambda: rec.started == ["one"])
+    ts.append(_page("b@x.com", "static3d.run", "two", rec))
+    _until(lambda: q.status("two") is not None)
+    for n, email in enumerate(("b@x.com", "c@x.com")):
+        ts.append(_page(email, "transient", "other %d" % n, rec))
+        _until(lambda: "other %d" % n in rec.finished)
+    assert "two" not in rec.started and q.status("two").state == J.JobState.QUEUED
+    a.set()
+    for t in ts:
+        t.join(5)
+    assert rec.finished[-2:] == ["one", "two"]
+
+
+def test_cancelling_the_waiting_3d_run_frees_its_place():
+    q = J.reset_queue(J.InProcessQueue(workers=4, field_limit=2))
+    rec, a, c = Recorder(), threading.Event(), threading.Event()
+    ts = [_page("a@x.com", "static3d.run", "one", rec, gate=a)]
+    _until(lambda: rec.started == ["one"])
+    for email, run_id in (("b@x.com", "two"), ("c@x.com", "three")):
+        ts.append(_page(email, "static3d.run", run_id, rec, gate=c))
+        _until(lambda: q.status(run_id) is not None)
+    with WS.use_workspace(_ws("b@x.com")), WS.use_caller({"id": "b@x.com", "is_admin": False}):
+        assert J.cancel_run("two")["cancelled"] is True
+    _until(lambda: "cancelled two" in rec.finished)
+    a.set()
+    _until(lambda: rec.started == ["one", "three"])
+    c.set()
+    for t in ts:
+        t.join(5)
+    assert rec.started == ["one", "three"] and rec.finished == ["cancelled two", "one", "three"]
+
+
+# ---------------------------------------------------------------------------
 # 6. The 202 mode
 # ---------------------------------------------------------------------------
 

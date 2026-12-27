@@ -299,6 +299,11 @@ _persistent = _PersistentWorker()
 atexit.register(lambda: _persistent.shutdown())
 
 
+def stop() -> None:
+    """End the helper of this process and give its memory back; the next call starts a new one."""
+    _persistent.shutdown()
+
+
 def _call_fresh(request: Dict[str, Any], timeout: float) -> Dict[str, Any]:
     proc = _spawn()
     try:

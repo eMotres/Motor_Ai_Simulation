@@ -4,7 +4,7 @@ On Linux both are the kernel's work, so they hold while a native library compute
 at the starter every second and the look at the memory from outside are all there is.
 
 Nothing here can end or limit a GROUP of processes as one: that takes a control group of its own, which a program inside a container may not make.  So every process
-of a run follows its own starter, and the memory limit is one for each process, not one for their sum."""
+of a run follows its own starter, and the memory limit is one for each process; whoever hands these limits out makes them add up (``field3d.settings.limits``)."""
 from __future__ import annotations
 
 import os

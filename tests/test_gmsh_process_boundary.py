@@ -178,6 +178,19 @@ def test_worker_handshake_reports_provenance(monkeypatch):
     assert "gmsh" not in sys.modules
 
 
+def test_the_worker_can_be_ended_and_the_next_call_has_a_new_one(monkeypatch):
+    """A 3-D run ends it before it shares its memory out among its processes."""
+    from motor_ai_sim.simulation import gmsh_worker
+    monkeypatch.setenv("MOTOR_AI_SIM_GMSH_WORKER_MODE", "persistent")
+    first = gmsh_worker.handshake()["pid"]
+    helper = gmsh_worker._persistent._proc
+    assert helper.poll() is None
+    for _ in range(2):                                     # a second time there is nothing to end
+        gmsh_worker.stop()
+        assert helper.poll() is not None and gmsh_worker._persistent._proc is None
+    assert gmsh_worker.handshake()["pid"] != first
+
+
 def test_worker_reports_a_clear_error_on_a_python_exception(monkeypatch):
     monkeypatch.setenv("MOTOR_AI_SIM_GMSH_WORKER_MODE", "fresh")
     sys.path.insert(0, str(_ROOT / "src"))

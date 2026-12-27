@@ -74,9 +74,9 @@ def test_bars_over_the_whole_width_of_a_deep_slot(xi):
     """Two bars one over the other between walls of ideal iron: ``R / R0 = phi(xi) + m (m - 1) psi(xi)`` for the m-th from the bottom, ``xi`` = height over skin depth."""
     b, h, gap, I = 8e-3, 5e-3, 1e-3, 100.0
     w = 2.0 * RHO * xi ** 2 / (MU0 * h ** 2)
-    s = _space(np.linspace(0.0, b, 5), np.linspace(0.0, 2.0 * h + 3.0 * gap, 53))                                   # the slot alone: its sides, bottom and mouth are the edge of the mesh
+    s = _space(np.linspace(0.0, b, 5), np.linspace(0.0, 2.0 * h + 3.0 * gap, 27))                                   # the slot alone: its sides, bottom and mouth are the edge of the mesh
     foot = (gap, 2.0 * gap + h)
-    q = [_strip(b, h, (0.5 * b, y + 0.5 * h), (3, 28)) for y in foot]
+    q = [_strip(b, h, (0.5 * b, y + 0.5 * h), (12, 14)) for y in foot]                                              # several points in every triangle: fewer make the current uneven across the slot
     xy, area, bar = np.hstack([v[0] for v in q]), np.concatenate([v[1] for v in q]), np.repeat([0, 1], q[0][1].size)
     # the field of the even currents goes straight across: dA/dy = -mu0 I(below y) / b
     y = xy[1] - np.array(foot)[bar]

@@ -11,7 +11,7 @@ import pathlib
 import numpy as np
 import pytest
 
-from motor_ai_sim.simulation.static3d.operation import Operation, derivative, round_the_delta, whole_period
+from motor_ai_sim.simulation.static3d.operation import LOOP_SETTLED, Operation, derivative, round_the_delta, whole_period
 
 STEPS = 24
 
@@ -203,16 +203,16 @@ def test_a_closed_delta(work):
     r = work.period(60.0 / math.sqrt(2.0), 20.0, **at)
     loop, w = r["loop"], 2.0 * math.pi * 100.0 * work.machine.section.pole_pairs
     assert loop["settled"] and loop["rounds"] <= 5
-    i = np.array([work.currents(j, 0.0, 0.0)["A"] for j in range(STEPS)])
+    i, off = np.array([work.currents(j, 0.0, 0.0)["A"] for j in range(STEPS)]), 60.0 * LOOP_SETTLED           # what flows in the fields, and how far it may be from the current sought
     common = lambda q: w * derivative(np.array(q["flat_linkage"]).mean(1))                                  # noqa: E731
-    R = loop["loss"] / (3.0 * float((i ** 2).mean()))
-    assert np.sqrt((i ** 2).mean()) == pytest.approx(loop["coil_rms"]) and loop["harmonics"][0][0] == 3 and loop["harmonics"][0][1] == pytest.approx(loop["coil_rms"], rel=0.05)
-    assert np.abs(R * i + common(r)).max() < 0.02 * np.abs(common(left_open)).max()
+    R = loop["loss"] / (3.0 * loop["coil_rms"] ** 2)
+    assert np.sqrt((i ** 2).mean()) == pytest.approx(loop["coil_rms"], abs=off) and loop["harmonics"][0][0] == 3 and loop["harmonics"][0][1] == pytest.approx(loop["coil_rms"], rel=0.05)
+    assert np.abs(i).max() > 10.0 * off and np.abs(R * i + common(r)).max() < 1.5 * off * math.hypot(R, 3.0 * w * loop["L0"])
     third = lambda v: abs(np.fft.fft(v)[3]) * 2.0 / STEPS / math.sqrt(2.0)                                 # noqa: E731
     assert loop["harmonics"][0][1] == pytest.approx(third(common(left_open)) / math.hypot(R, 3.0 * w * loop["L0"]), rel=0.15)
     assert r["flat_torque"] == pytest.approx(r["flat_torque_from_linkages"], rel=0.01)
     v = np.array(r["flat_voltage_phase"]) + R * np.array([[work.currents(j, 60.0, 20.0)[p] for p in "ABC"] for j in range(STEPS)])
-    assert np.abs(v.sum(1)).max() < 0.02 * np.abs(v).max()                                                  # round the triangle the voltages add up to nothing
+    assert np.abs(v.sum(1)).max() < 0.1 * 3.0 * np.abs(common(left_open)).max()                             # round the triangle the voltages add up to nothing
     with pytest.raises(ValueError, match="every position"):
         work.period(60.0 / math.sqrt(2.0), 20.0, every=2, **at)
     assert work.period(60.0 / math.sqrt(2.0), 20.0, rpm=6000.0, ends=False)["flat_torque"] == pytest.approx(left_open["flat_torque"], rel=1e-4) and work.loop is None

@@ -277,8 +277,10 @@ class Operation:
         """The positions ``js`` once, or with ``wear`` = (most rounds, ``tol``, ``alike``), as in :meth:`demagnetise`, until the magnets are settled, and with ``loop``
         = the ``w``, ``R`` and ``L0`` of :func:`round_the_delta` until the current round the delta is: what comes back is of the last round, whose fields are those of
         the settled state.  Beside it what the magnets have lost; ``loop`` takes up what became of the current."""
+        at = tuple(slopes) or (tuple(js[:1]) if loop is not None and ends else ())
+
         def go(*worn: Any) -> List[Any]:
-            return self._ask([("_through", q, amp, gamma_deg, ends, wanted or {}, keep or {}, tuple(slopes), *worn) for q in self._shares(js)], watch)
+            return self._ask([("_through", q, amp, gamma_deg, ends, wanted or {}, keep or {}, at, *worn) for q in self._shares(js)], watch)
 
         if wear is None and loop is None:
             return [e for q in go() for e in q[0]], None
@@ -298,6 +300,9 @@ class Operation:
                     np.minimum(state.part, part, out=state.part)
                 fell = before - state.left()
             if loop is not None:
+                if ends and used == 1:                                                        # the end turns have a part in it: asked at one position, around what was just solved there
+                    around = self._ask([("_inductances", [j for j in q if j == at[0]]) for q in self._shares(js)])
+                    loop["L0"] = next(float(L[:3, :3].sum()) / 3.0 for q in around for _j, k, L in q if k == "whole")
                 moved = self._close_loop(points, "whole" if ends else "flat", loop, amp)
             if fell <= tol and moved <= LOOP_SETTLED:
                 break
@@ -316,15 +321,16 @@ class Operation:
 
     def _close_loop(self, points: Sequence[Dict[str, Any]], which: str, loop: Dict[str, float], amp: float) -> float:
         """The next current round the delta from the linkages of a round, and by how much it differs from the last one, as a part of the coil's current.  One that
-        hardly differs is left as it was: the fields are those of the old one."""
+        hardly differs is not solved again: the fields are those of the old one, ``loop["i"]`` is the new one."""
         zero = np.array([np.mean(e[which]["linkage"][:3]) for e in points])
         was = np.zeros(len(zero)) if self.loop is None else self.loop
         before = loop.get("before")
         if before is not None and np.abs(was - before[0]).max() > 0.0:                        # what the last change of the current really did to the linkage
             d = was - before[0]
-            loop["L0"] = max(loop["L0"], float(d @ (zero - before[1]) / (d @ d)))
+            seen = float(d @ (zero - before[1]) / (d @ d))
+            loop["L0"] = seen if 0.5 < seen / loop["L0"] < 2.0 else loop["L0"]
         loop["before"] = (was.copy(), zero)
-        new = round_the_delta(zero, was, loop["L0"], loop["R"], loop["w"])
+        loop["i"] = new = round_the_delta(zero, was, loop["L0"], loop["R"], loop["w"])
         moved = float(np.abs(new - was).max() / max(amp, np.abs(new).max(), 1e-30))
         if moved > LOOP_SETTLED:
             self._everybody("_take_loop", new)
@@ -432,7 +438,7 @@ class Operation:
         out = {"steps": self.steps // every, "current_coil_rms": float(current_rms), "gamma_deg": float(gamma_deg), "rpm": float(rpm), "parallel": int(parallel), "points": points,
                "axis_deg": math.degrees(self.axis[0]), "sense": self.axis[1], **({"lost": lost} if wear else {})}
         if loop is not None:
-            i = np.zeros(n) if self.loop is None else self.loop
+            i = loop["i"]
             each = np.abs(np.fft.rfft(np.r_[i, -i]))[1::2] / n / math.sqrt(2.0)
             out["loop"] = {"coil_rms": float(np.sqrt((i ** 2).mean())), "harmonics": [(3 * (2 * k + 1), float(v)) for k, v in enumerate(each)], "L0": loop["L0"],
                            "loss": 3.0 * loop["R"] * float((i ** 2).mean()), **{k: loop[k] for k in ("rounds", "settled", "last_round_pct")}}

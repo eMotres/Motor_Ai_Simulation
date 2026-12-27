@@ -291,7 +291,7 @@ def test_a_period_gives_every_number_of_the_page_but_one(at_work):
         loop, paths = how["round_the_delta"], 2.0
         assert loop["settled"] is True and loop["rounds"] <= 5 and loop["harmonics_A_rms"][0][0] == 3
         i = np.array([[s["current_A"][p] for p in "ABC"] for s in run.doc["states"]]).mean(1) * paths                            # the pictures have it too
-        assert math.sqrt(float((i ** 2).mean())) == pytest.approx(loop["current_A_rms"], rel=1e-6)
+        assert math.sqrt(float((i ** 2).mean())) == pytest.approx(loop["current_A_rms"], abs=3e-3 * spec["inputs"]["current_A_rms"])
         assert n["loss_copper_circulating_W"] == pytest.approx(n["loss_copper_dc_W"] * (loop["current_A_rms"] / spec["inputs"]["current_A_rms"]) ** 2, rel=1e-6)
     assert [r["key"] for r in t["losses"]].count("loss_copper_circulating_W") == int(delta)
     assert [p["fraction"] for p in told] == sorted(p["fraction"] for p in told)

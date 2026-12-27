@@ -43,6 +43,8 @@ __all__ = ["Operation", "whole_period", "derivative", "round_the_delta"]
 
 _E3 = np.exp(2j * np.pi / 3.0 * np.arange(3))
 PHASES = ("A", "B", "C")
+#: eddy currents that take their power partly from the terminals and partly from the rotor, by the names their fields are brought under
+EDDIES = ("slots", "magnets", "shaft")
 #: a current round a closed delta that changes by less than this part of the coil's current is settled, and how many rounds it may take
 LOOP_SETTLED, LOOP_ROUNDS = 2e-3, 8
 
@@ -127,6 +129,7 @@ class Operation:
         self.names = list(machine.drive)
         self._kept: Dict[int, Tuple[Optional[OmegaSolution], OmegaSolution, Any]] = {}        #: position -> the last solution there, whole and section, and its load
         self._around: Dict[int, Tuple[OmegaSolution, Optional[OmegaSolution]]] = {}         #: position -> what was solved last there, for the inductances
+        self._flats: Dict[int, OmegaSolution] = {}                                             #: position -> the section solved last there, for what the changing currents do to it
         self._slopes: Dict[int, Tuple[OmegaSolution, Dict[Any, Any]]] = {}                    #: the machine linearised, for the harmonics of currents in sheets and shaft
         self._axis: Optional[Tuple[float, int]] = None
         self.loop: Optional[np.ndarray] = None                                                #: what flows round a closed delta, in every coil alike, at the positions of a sixth [A]
@@ -180,15 +183,18 @@ class Operation:
     def _take_loop(self, loop: Optional[np.ndarray]) -> None:
         self.loop = loop
 
-    def currents(self, j: int, amplitude: float, gamma_deg: float) -> Dict[str, float]:
-        """Current of one coil of every phase [A] at position ``j``: ``amplitude`` at ``gamma`` from the q axis, and what flows round a closed delta (:attr:`loop`)."""
+    def _driven(self, j: int, amplitude: float, gamma_deg: float) -> Dict[str, float]:
         a0, sense = self.axis
         te = a0 + sense * (0.5 * math.pi + math.radians(gamma_deg) + 2.0 * math.pi * j / self.steps)
+        return {n: float(amplitude * math.cos(te - 2.0 * math.pi * k / 3.0)) for k, n in enumerate(PHASES)}
+
+    def currents(self, j: int, amplitude: float, gamma_deg: float) -> Dict[str, float]:
+        """Current of one coil of every phase [A] at position ``j``: ``amplitude`` at ``gamma`` from the q axis, and what flows round a closed delta (:attr:`loop`)."""
         more = 0.0
         if self.loop is not None:
             sixth, at = divmod(j, self.steps // 6)
             more = float(self.loop[at]) * (-1.0) ** sixth
-        return {n: float(amplitude * math.cos(te - 2.0 * math.pi * k / 3.0)) + more for k, n in enumerate(PHASES)}
+        return {n: i + more for n, i in self._driven(j, amplitude, gamma_deg).items()}
 
     def symmetry(self, amplitude: float = 0.0, gamma_deg: float = 0.0) -> Tuple[float, float]:
         """By how much the section 60 degrees later differs from what the symmetry says, at this current: its linkages, as a part of the largest one, and the
@@ -397,6 +403,9 @@ class Operation:
         (:class:`shaft_loss.ShaftLoss`).  ``strip_resistivity`` [Ohm m]: what the strips lose beyond their plain resistance, ``slots`` in
         the stack (:class:`slot_loss.SlotLoss`) and ``strips`` in the end turns (:class:`strip_loss.StripLoss`; beside it ``plain``, the loss of an even current there).
 
+        In ``slots``, ``magnets`` and ``shaft`` the entry ``rotor_share`` is the part of the loss that brakes the rotor; the torque knows nothing of it
+        (:mod:`slot_loss`).
+
         ``every``: only every so many-th position.  ``slopes``: positions at which the incremental inductances are made, once, around what was solved last there:
         ``points[..]["whole"]["slope"]``.
         ``keep`` = ``{"flat" | "whole": {name: (positions or None for all, function, arguments after the solution ...)}}``: more to bring from the fields, in
@@ -408,7 +417,7 @@ class Operation:
         if n % every:
             raise ValueError("every %d-th of the %d positions of a sixth is not a whole number of them" % (every, n))
         amp = math.sqrt(2.0) * float(current_rms)
-        eddy = MagnetLoss(self.machine, magnet_sigma, slice_mm) if magnet_sigma > 0.0 and rpm and ends else None
+        eddy = MagnetLoss(self.machine, magnet_sigma, slice_mm) if magnet_sigma > 0.0 and rpm else None
         steel = {"flat": SheetLoss(self.machine, self.flat0)} if sheets and rpm else {}
         if steel and ends:
             steel["whole"] = SheetLoss(self.machine)
@@ -417,7 +426,9 @@ class Operation:
         for k, m in steel.items():
             wanted[k]["sheets"] = (js, SheetLoss.sample, m.index)
         if eddy is not None:
-            wanted["whole"]["magnets"] = (None, MagnetLoss.sample, eddy.tri, eddy.z)
+            wanted["flat"]["magnets"] = (js, MagnetLoss.plane, eddy.tri)
+            if ends:
+                wanted["whole"]["magnets"] = (None, MagnetLoss.sample, eddy.tri, eddy.z)
         shafts = {k: ShaftLoss(self.machine, shaft_sigma, m) for k, m in (("flat", self.flat0), ("whole", None)) if k == "flat" or ends} if shaft_sigma > 0.0 and rpm else {}
         for k, m in shafts.items():
             wanted[k]["shaft"] = (js, ShaftLoss.sample, *m.place)
@@ -444,6 +455,12 @@ class Operation:
                 self._rounds(js, amp, gamma_deg, False, None, loop=loop)
                 loop.pop("before")
         points, lost = self._rounds(js, amp, gamma_deg, ends, watch, wanted, keep, slopes, (20, 2e-5, True) if wear else None, loop)
+        asked = {k: wanted["flat"][k][1:] for k in EDDIES if k in wanted["flat"]}
+        if amp and asked:                                                                     # who pays for the eddy currents: asked of the section
+            push = [e for got in self._ask([("_pushed", q, amp, gamma_deg, asked) for q in self._shares(js)]) for e in got]
+            for k, m in (("slots", slots.get("flat")), ("magnets", eddy), ("shaft", shafts.get("flat"))):
+                if m is not None:
+                    m.pushed = [e[k] for e in push]
         told = self.on_results or (lambda part: None)
         told(0.0)
         cur = [self.currents(j, amp, gamma_deg) for j in range(0, self.steps, every)]
@@ -453,7 +470,9 @@ class Operation:
                 m.samples.append(f[k]["slots"])
                 answer[k] = f[k].get("answer", answer.get(k))
             if eddy is not None:
-                eddy.fields.append(f["whole"]["magnets"])
+                eddy.flat.append(f["flat"]["magnets"])
+                if ends:
+                    eddy.fields.append(f["whole"]["magnets"])
             if strips is not None and "strips" in f["whole"]:
                 strips.samples.append(f["whole"]["strips"])
             for k, m in steel.items():
@@ -479,6 +498,8 @@ class Operation:
             out.update(self._results([e["whole"] for e in points], amps, rpm, parallel, resistance, delta))
         if eddy is not None:
             seconds = 60.0 * every / (rpm * p * self.steps)
+            out["flat_magnets"] = eddy.section(seconds)
+        if eddy is not None and ends:
             if density:
                 s, sect, sec = self.machine.space, self.machine.sect, self.machine.section
                 levels = s.z[s.z < 0.5e-3 * sec.stack_mm * (1.0 + 1e-9)]
@@ -486,6 +507,7 @@ class Operation:
                 out["magnets"].update(density=P, currents=J, triangles=eddy.tri)
             else:
                 out["magnets"] = eddy.loss(seconds)
+            out["magnets"]["rotor_share"] = out["flat_magnets"]["rotor_share"]
         for k, m in steel.items():
             out["sheets" if k == "whole" else "flat_sheets"] = m.loss(rpm / 60.0 * p, **({"density": density, "own": lambda tasks: self._own_field(js, "sheets", tasks)}
                                                                                          if k == "whole" else {}))
@@ -493,11 +515,18 @@ class Operation:
         for k, m in shafts.items():
             own = (lambda q, power, tasks, k=k: self._own_field(js, k, tasks, q, power))
             out["shaft" if k == "whole" else "flat_shaft"] = m.loss(rpm / 60.0 * p, own, **({"like": out["flat_shaft"], "density": density} if k == "whole" else {"harmonics": 8}))
+        if "shaft" in out:
+            out["shaft"]["rotor_share"] = out["flat_shaft"]["rotor_share"]
         if steel or shafts:
             self._everybody("_drop_slopes")
         told(0.95)
         for k, m in slots.items():
             out["slots" if k == "whole" else "flat_slots"] = m.loss(rpm / 60.0 * p, answer[k])
+        if slots:                                                                             # without current the rotor pays for all of it
+            q = out["flat_slots"]
+            q["rotor_share"] = q["from_the_rotor"] / q["loss"] if amp else 1.0
+        if "slots" in out:
+            out["slots"]["rotor_share"] = out["flat_slots"]["rotor_share"]
         if strips is not None:
             coil = self.machine.coil
             out["strips"] = dict(strips.loss(rpm / 60.0 * p), plain=strip_resistivity * float(current_rms) ** 2 * 2.0 * float(strips.length.sum()) * coil.turns * strips.coils
@@ -518,6 +547,8 @@ class Operation:
             q = self.at(j, self.currents(j, amp, gamma_deg), ends=ends, load=(amp, gamma_deg), wear=state)
             if j in slopes:
                 self._around[j] = (q["flat"], q.get("sol"))
+            if amp and any(k in wanted.get("flat", {}) for k in EDDIES):
+                self._flats[j] = q["flat"]
             e = {"position": j, "currents": q["currents"], "flat": self._read(q["flat"]), "seconds_flat": q["seconds_flat"]}
             if ends:
                 e.update(whole=self._read(q["sol"]), seconds=q["seconds"], newton=q["sol"].info["newton"], cg=q["sol"].info["cg"],
@@ -531,6 +562,18 @@ class Operation:
             self._tell(j, e)
             out.append({**e, **brought})
         return out, None if state is None else state.points
+
+    def _pushed(self, js: Sequence[int], amp: float, gamma_deg: float, asked: Dict[str, Tuple[Any, ...]]) -> List[Dict[str, np.ndarray]]:
+        """What the changing currents alone do to the field of the section, per electrical radian [T], around what was solved last at the positions ``js``: the rotor
+        stands still.  ``asked`` = ``{name: (function, arguments after the solution ...)}``.  Of the currents only what the terminals drive: what flows round a
+        closed delta takes nothing from them."""
+        out = []
+        for j in js:
+            flat = self._flats.pop(j)
+            change = flat.model.answer(flat, self._driven(j, amp, gamma_deg + 90.0))            # a quarter of a period on = the rate
+            out.append({k: f[0](change, *f[1:]) for k, f in asked.items()})
+            flat.model.release()
+        return out
 
     def _own_field(self, js: Sequence[int], where: str, tasks: Sequence[Any], *body: Any) -> List[Any]:
         """The harmonics ``tasks`` of the currents in the sheets (:func:`sheet_loss.own_field`) or in the shaft ``body`` (:func:`shaft_loss.own_field`; ``where``: of the
@@ -599,5 +642,6 @@ class Operation:
         self._crew = []
         self._kept.clear()
         self._around.clear()
+        self._flats.clear()
         self.flat0.release()
         self.machine.release()

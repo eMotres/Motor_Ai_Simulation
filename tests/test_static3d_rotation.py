@@ -462,6 +462,8 @@ def test_loss_in_the_magnets_falls_with_the_square_of_the_slice(work):
 def test_half_the_positions_and_what_is_brought_along(work):
     """Every second position is the same machine; inductances and whatever a caller wants of the fields come with the positions they were asked for."""
     full = work.period(30.0, 10.0, rpm=6000.0, magnet_sigma=6e5)
+    alone = work.period(30.0, 10.0, rpm=6000.0, magnet_sigma=6e5, ends=False)                         # the section may be asked for them by itself
+    assert "magnets" not in alone and alone["flat_magnets"]["loss"] == pytest.approx(full["flat_magnets"]["loss"], rel=2e-3)
     half = work.period(30.0, 10.0, rpm=6000.0, magnet_sigma=6e5, every=2, density=True, slopes=(0,), keep={"flat": {"energy": ((2,), _co_energy, 2.0)}, "whole": {"energy": (None, _co_energy, 1.0)}})
     assert half["steps"] == STEPS // 2 and half["torque_points"] == pytest.approx(full["torque_points"][::2], rel=2e-3)
     assert [sorted(e["kept"]["flat"]) for e in half["points"]] == [[], ["energy"]] and half["points"][1]["kept"]["flat"]["energy"] == pytest.approx(2.0 * half["points"][1]["flat"]["co_energy"])

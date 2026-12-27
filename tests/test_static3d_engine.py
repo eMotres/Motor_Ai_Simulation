@@ -135,7 +135,7 @@ def runs(tmp_path_factory):
 
 #: public motors at work: folder, configuration, the point, sizes of the mesh
 AT_WORK = {"12 slots": ("CIANO14 30_10", "L10.yaml", {"current_A_rms": 28.0, "rpm": 15000.0, "connection": "2S", "coil_temp_c": 100.0}, {"h_solid_mm": 2.0, "h_winding_mm": 2.0, "n_angles": 24}),
-           "24 slots": ("100 mm \u00b7 24s-28p mid-torque", "L15.yaml", {"current_A_rms": 30.0, "rpm": 3800.0, "connection": "2S-2P", "star_delta": "delta", "coil_temp_c": 100.0}, {"h_solid_mm": 6.0, "h_winding_mm": 5.0, "n_angles": 12})}
+           "24 slots": ("100 mm \u00b7 24s-28p mid-torque", "L15.yaml", {"current_A_rms": 52.0, "rpm": 3800.0, "connection": "2S-2P", "star_delta": "delta", "coil_temp_c": 100.0}, {"h_solid_mm": 6.0, "h_winding_mm": 5.0, "n_angles": 12})}
 
 
 @pytest.fixture(scope="module", params=list(AT_WORK))
@@ -150,6 +150,50 @@ def at_work(request, tmp_path_factory):
         m.setenv("MOTRES_FIELD3D_THREADS", "2")
         runner.run(where, spec, told.append, lambda: False, poll_s=0.2)
     return spec, Run.open(where), told
+
+
+def winding(given):
+    """The current of a duty is that of the leads; written out here once more, so that a mistake in the one function of the page shows."""
+    return given["current_A_rms"] / (math.sqrt(3.0) if given["star_delta"] == "delta" else 1.0)
+
+
+def test_the_2d_run_of_the_same_request_says_the_same(at_work):
+    """A star and a delta, the very numbers of the request given to the 2-D route of the application and to the 3-D page: the section of the 3-D run has the torque
+    of the 2-D run, the terminals see its voltage and the copper has its loss.  The last two hold the ends of the motor, which the 2-D run only estimates."""
+    import json
+    from motor_ai_sim.field3d.compare import LOSSES
+    from motor_ai_sim.material_context import set_request_materials
+    from motor_ai_sim.routes import simulation as route
+    spec, run, _told = at_work
+    given, od = spec["inputs"], spec["head"]["machine"]["od_mm"]
+    same = {k: given[k] for k in ("gamma_deg", "rpm", "connection", "star_delta", "mode", "coil_temp_c", "magnet_temp_c")}
+    route.clear_simulation_caches(reason="a 2-D run beside the 3-D one")
+    set_request_materials(MATERIALS)
+    try:
+        two_d = route.get_fem_transient(I_phase_rms=given["current_A_rms"], **same, n_steps_per_period=24, mesh_size_mm=od / 25.0, min_size_mm=od / 100.0, gap_layers=1.0,
+                                        n_sectors=spec["geometry"]["num_slots"] // 6, structured_gap=True, rotor_eddy=False, ledger=False, geo=json.dumps(spec["geometry"]))["summary"]
+    finally:
+        set_request_materials(None)
+        route.clear_simulation_caches(reason="the 2-D run beside the 3-D one is done")
+    n, copper = {k: v["value"] for k, v in run.doc["numbers"].items()}, dict(LOSSES)["loss_copper_dc_W"](two_d)                 # as the table of the page takes it
+    print("%s: torque %.4f / %.4f N m, line voltage %.2f / %.2f V rms, copper %.2f / %.2f W" % (
+        given["star_delta"], run.doc["solver"]["section_torque_Nm"], two_d["T_em_avg_Nm"], n["voltage_line_rms_V"], two_d["V_line_rms_V"], n["loss_copper_dc_W"], copper))
+    assert two_d["I_winding_rms_A"] == pytest.approx(winding(given), abs=0.01)
+    assert run.doc["solver"]["section_torque_Nm"] == pytest.approx(two_d["T_em_avg_Nm"], rel=0.02)
+    assert n["voltage_line_rms_V"] == pytest.approx(two_d["V_line_rms_V"], rel=0.15)
+    assert n["loss_copper_dc_W"] == pytest.approx(copper, rel=0.3)
+
+
+def test_the_rotor_at_rest_gets_the_current_of_the_winding():
+    """One rotor angle of the same motor, once in a star and once in a delta with sqrt(3) times the current in its leads: the same coils carry the same."""
+    pytest.importorskip("motor_ai_sim.field3d.run_format")
+    from motor_ai_sim.field3d.engine import currents
+    from motor_ai_sim.simulation.static3d.motor_geometry import load_motor_section
+    spec = spec_of("CIANO14 30_10", "L10.yaml", "static", {"current_A_rms": 28.0, "rpm": 6000.0, "connection": "2S"})
+    section = load_motor_section(geo_override=spec["geometry"])
+    delta = {**spec, "inputs": {**spec["inputs"], "star_delta": "delta", "current_A_rms": 28.0 * math.sqrt(3.0)}}
+    one, other = currents(spec, section, 0.0), currents(delta, section, 0.0)
+    assert max(abs(v) for v in one.values()) > 20.0 and other == pytest.approx(one)
 
 
 def test_no_load_run_gives_flux_ends_and_inductances(runs):
@@ -293,6 +337,10 @@ def test_a_period_gives_every_number_of_the_page(at_work):
     assert how["sheet_resistivity_assumed"] == ["stator", "rotor"] and set(how["sheet_resistivity_Ohm_m"].values()) == {5.5e-7}            # the card of this steel says nothing
     assert n["loss_copper_ac_W"] == pytest.approx(how["copper_beyond_dc_in_slots_W"] + how["copper_beyond_dc_in_end_turns_W"]) and min(how["slots_up_to_harmonic"], how["end_turns_up_to_harmonic"]) >= 5
     assert 0.5 < how["copper_beyond_dc_in_slots_W"] / how["copper_beyond_dc_in_slots_of_the_section_W"] < 0.95                   # towards the ends of a stack the field across the slots falls: 0.8 and 0.7 here
+    taken = how["taken_from_the_rotor_W"]                                                                                        # what of the eddy currents' loss is taken off at the shaft
+    assert set(taken) == {"loss_copper_ac_W", "loss_magnet_W", "loss_shaft_W"} and 0.0 < taken["loss_copper_ac_W"] < n["loss_copper_ac_W"] and 0.0 < taken["loss_magnet_W"] < n["loss_magnet_W"]
+    assert [r["notes"][0] for r in t["shaft"]] == ["shaft_side_eddies"] * 2
+    assert t["shaft"][0]["value"] == pytest.approx(n["torque_mean_Nm"] * spec["inputs"]["rpm"] * math.pi / 30.0 - sum(taken.values()) - n["loss_iron_stator_W"] - n["loss_iron_rotor_W"])
     assert how["shaft_conductivity_S_m"] > 1e6 and 0.0 < n["loss_shaft_W"] < min(how["loss_shaft_unhindered_W"], how["loss_shaft_of_the_section_W"])   # held off by their own field and by the way round
     delta = spec["inputs"]["star_delta"] == "delta"                                                                              # what a closed triangle has on top
     assert ("round_the_delta" in how) == ("loss_copper_circulating_W" in n) == delta and not {"delta_current_missing", "delta_current_unsettled"} & set(run.doc["warnings"])
@@ -300,8 +348,8 @@ def test_a_period_gives_every_number_of_the_page(at_work):
         loop, paths = how["round_the_delta"], 2.0
         assert loop["settled"] is True and loop["rounds"] <= 5 and loop["harmonics_A_rms"][0][0] == 3
         i = np.array([[s["current_A"][p] for p in "ABC"] for s in run.doc["states"]]).mean(1) * paths                            # the pictures have it too
-        assert math.sqrt(float((i ** 2).mean())) == pytest.approx(loop["current_A_rms"], abs=3e-3 * spec["inputs"]["current_A_rms"])
-        assert n["loss_copper_circulating_W"] == pytest.approx(n["loss_copper_dc_W"] * (loop["current_A_rms"] / spec["inputs"]["current_A_rms"]) ** 2, rel=1e-6)
+        assert math.sqrt(float((i ** 2).mean())) == pytest.approx(loop["current_A_rms"], abs=3e-3 * winding(spec["inputs"]))
+        assert n["loss_copper_circulating_W"] == pytest.approx(n["loss_copper_dc_W"] * (loop["current_A_rms"] / winding(spec["inputs"])) ** 2, rel=1e-6)
     assert [r["key"] for r in t["losses"]].count("loss_copper_circulating_W") == int(delta)
     assert [p["fraction"] for p in told] == sorted(p["fraction"] for p in told)
 
@@ -326,9 +374,9 @@ def test_the_current_works_against_the_voltage_of_the_magnets(at_work):
     assert (phase(e) - phase(i) + 180.0) % 360.0 - 180.0 == pytest.approx(0.0, abs=2.0)
     paths = 2.0 if given["connection"].endswith("P") else 1.0
     first = lambda v: float(np.abs(np.fft.fft(v)[1]) * 2.0 / len(v) / math.sqrt(2.0))                                               # noqa: E731
-    assert first(i) * paths == pytest.approx(given["current_A_rms"], rel=1e-6)
+    assert first(i) * paths == pytest.approx(winding(given), rel=1e-6)
     power = d["numbers"]["torque_mean_Nm"]["value"] * 2.0 * math.pi * given["rpm"] / 60.0
-    assert power == pytest.approx(3.0 * first(e) * given["current_A_rms"], rel=0.1)
+    assert power == pytest.approx(3.0 * first(e) * winding(given), rel=0.1)
     assert d["numbers"]["emf_phase_rms_V"]["value"] == pytest.approx(math.sqrt(float((e ** 2).mean())), rel=1e-3)
     assert ("daxis_2d_elsewhere" in d["warnings"]) == (abs(d["solver"]["daxis_2d_off_deg"]) > 2.0)
 
@@ -341,7 +389,7 @@ def test_the_voltage_at_the_terminals(at_work):
     psi, i = np.array(d["series"]["flux_linkage_A_Wb"]), np.array([s["current_A"]["A"] for s in d["states"]]) * paths
     N, w = len(psi), 2.0 * math.pi * given["rpm"] / 60.0 * spec["geometry"]["num_poles"] / 2.0
     k = np.fft.fftfreq(N, 1.0 / N) * (np.arange(N) != N // 2)
-    v = w * np.fft.ifft(1j * k * np.fft.fft(psi)).real + n["loss_copper_dc_W"] / (3.0 * given["current_A_rms"] ** 2) * i
+    v = w * np.fft.ifft(1j * k * np.fft.fft(psi)).real + n["loss_copper_dc_W"] / (3.0 * winding(given) ** 2) * i
     b, c = np.roll(v, N // 3), np.roll(v, 2 * N // 3)
     line = v - (v + b + c) / 3.0 if given["star_delta"] == "delta" else v - b
     assert n["voltage_line_rms_V"] == pytest.approx(math.sqrt(float((line ** 2).mean())), rel=2e-3)

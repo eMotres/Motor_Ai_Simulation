@@ -270,6 +270,25 @@ def test_which_phase_lies_in_which_slot_belongs_to_the_run(monkeypatch):
     assert [e.problem["code"] for e in I.ready(block(), "period", GEO)] == ["layout_coils"]                                     # ... and never the file behind its back
 
 
+def test_the_current_of_a_duty_is_that_of_the_leads(monkeypatch):
+    """In a star each winding carries it, in a delta 1/sqrt(3) of it.  A run from before 27 Dec 2026 gave a winding of a delta all of it: it is outdated and says why;
+    a run of a star, or of the magnets alone, still stands."""
+    star, delta = ({**PT, "connection": "2S", "star_delta": k} for k in ("star", "delta"))
+    one, now = I.block(star, GEO, MATS), I.block(delta, GEO, MATS)
+    assert (one["current_A_rms"], I.winding_current(one), I.OF_A_WINDING in one) == (10, 10.0, False)
+    assert (now["current_A_rms"], I.winding_current(now), now[I.OF_A_WINDING]) == (10, pytest.approx(10.0 / math.sqrt(3.0)), pytest.approx(10.0 / math.sqrt(3.0), abs=1e-6))
+    then = {k: v for k, v in now.items() if k != I.OF_A_WINDING}
+    for kind, want in (("static", [I.OF_A_WINDING]), ("period", [I.OF_A_WINDING]), ("no_load", [])):
+        assert [c["key"] for c in I.changes(then, now, solve_type=kind)] == want, kind
+        assert I.changes(one, I.block(star, GEO, MATS), solve_type=kind) == []
+    assert [c["key"] for c in I.changes(now, I.block({**delta, "current_A_rms": 12}, GEO, MATS))] == ["current_A_rms"]              # one change is named once
+    assert [c["key"] for c in I.changes(one, now)] == ["star_delta"]
+    from motor_ai_sim import config
+    for k, want in (("delta", "delta"), ("star", None)):                                                                          # a request without the word: the motor file has it, as for the 2-D run
+        monkeypatch.setattr(config, "get_config", lambda: {"winding": {"connection": "2S", "star_delta": k}})
+        assert I.block(PT, GEO, MATS).get("star_delta") == want
+
+
 def test_an_edited_card_of_the_same_name_outdates_a_run():
     own = lambda br: {**MATS, "materials": {"M": {"category": "magnet", "Br": br}}}                                            # noqa: E731
     assert [c["key"] for c in I.changes(I.block(PT, GEO, own(1.2)), I.block(PT, GEO, own(1.3)))] == ["own_cards"]
@@ -647,6 +666,23 @@ def test_power_at_the_shaft_and_efficiency_by_the_rule_of_the_application():
     assert C.tables(doc(2.0, loss_shaft_W=None), {"numbers": marked})["shaft"] == []                                          # a loss missing: neither of them
 
 
+def test_what_eddy_currents_take_from_the_rotor_goes_off_the_shaft():
+    """A run that knows it takes off that, not all of their loss, in the motor and in the generator, and may then be compared with 2-D, whose torque holds the same drag.  Nothing and less
+    than nothing are answers, too."""
+    lost = {"loss_copper_dc_W": 30.0, "loss_copper_ac_W": 10.0, "loss_iron_stator_W": 20.0, "loss_iron_rotor_W": 5.0, "loss_magnet_W": 4.0, "loss_shaft_W": 1.0}
+    marked, w = {"P_mech_W": 610.0, "efficiency": 0.9, "P_shaft_drag_W": 28.0, "coil_temp_C": 100.0}, 2.0 * math.pi * 50.0
+    for mode, sign in (("motor", 1.0), ("generator", -1.0)):
+        for taken in ({"loss_copper_ac_W": 6.0, "loss_magnet_W": 1.5, "loss_shaft_W": -0.5}, {"loss_copper_ac_W": 0.0}):
+            brakes = 25.0 + (7.0 if len(taken) > 1 else 5.0)                                                              # W, with that of the iron
+            t = C.tables({"numbers": {k: {"value": v} for k, v in {**lost, "torque_mean_Nm": 2.0}.items()}, "states": [{}], "inputs": {"rpm": 3000.0, "coil_temp_c": 100.0, "mode": mode},
+                          "solver": {**SOUND, "taken_from_the_rotor_W": taken}}, {"numbers": marked})
+            power, eff = t["shaft"]
+            assert power["value"] == pytest.approx(2.0 * w - sign * brakes) and power["notes"] == eff["notes"] == ["shaft_side_eddies"]
+            into, out = (power["value"] + 70.0, power["value"]) if sign > 0 else (power["value"], power["value"] - 70.0)
+            assert eff["value"] == pytest.approx(100.0 * out / into) and eff["diff"] == pytest.approx(eff["value"] - 90.0)
+            assert power["diff"] == pytest.approx(100.0 * (power["value"] / 610.0 - 1.0)) and t["total"]["value"] == 70.0
+
+
 def test_a_closed_delta_has_a_loss_more():
     """The current round the triangle: a row of its own behind the copper losses, and without it no total."""
     every = {k: {"value": 1.0} for k, _ in C.LOSSES}
@@ -774,6 +810,25 @@ def test_the_result_of_a_card_with_two_unequal_winding_sets_is_not_the_same_poin
         assert C.stored_2d(pt, "aa", CARD_GEO).get("missing") == want
 
 
+def test_a_2d_result_with_another_curve_of_the_current_is_not_the_same_point(card, monkeypatch):
+    """A generator on a rectifier is stored with the recorded curve of its current.  Its rms value, angle and speed are those of the 3-D run and its torque is not:
+    no comparison, and the page says why.  The run with a sine that is kept beside it is of the same point."""
+    from motor_ai_sim import duty_results
+    from motor_ai_sim.routes import family
+    pt = {**PT, "connection": "2S", "star_delta": "star", "materials": {"magnet": "M1"}}
+    row = {"numbers": {"I_phase_rms_A": 10.0, "gamma_deg": 5.0, "rpm": 3000.0, "magnet_temp_used_c": 80.0, "daxis_deg": 12.5}, "computed_at": "x", "geometry_fingerprint_v2": "aa"}
+    monkeypatch.setattr(duty_results, "get", lambda d, c: {"rated": {"em_run": row}} if row else {})
+    duty = family.config_doc("D", "C")["duties"][0]
+    for drive in ("custom_current", "inverter"):
+        row["text"], duty["summary"]["drive"] = {"drive": drive}, drive
+        assert C.stored_2d(pt, "aa", CARD_GEO) == {"missing": "other_drive", "daxis_deg": 12.5}, drive
+    duty["runs"] = {"current": {"summary": {**CARD["num"], "T_em_avg_Nm": 0.6}, "result": {"recorded_at": "2026-12-01T00:00:00"}}}
+    got = C.stored_2d(pt, "aa", CARD_GEO)
+    assert (got["source"], got["numbers"]["T_em_avg_Nm"], got["computed_at"]) == ("card", 0.6, "2026-12-01T00:00:00")
+    row["text"] = {"drive": "current"}
+    assert C.stored_2d(pt, "aa", CARD_GEO)["source"] == "run"
+
+
 CARD_GEO = {"stator_outer_radius": 0.02, "air_gap": 0.0003, "num_poles": 14}
 CARD = {"num": {"I_phase_rms_A": 10.0, "gamma_deg": 5.0, "rpm": 3000.0, "magnet_temp_used_c": 80.0, "coil_temp_C": 150.0, "R_phase_ohm": 0.01, "P_stranded_W": 3.5, "T_em_avg_Nm": 0.5, "connection": "2S", "ok": True}}
 
@@ -823,6 +878,14 @@ def test_copper_losses_of_two_temperatures_are_not_compared(card):
         rows = {r["key"]: r for r in C.tables({"numbers": every, "states": [{}], "inputs": {**PT, "coil_temp_c": temp}}, two_d)["losses"]}
         assert (rows["loss_copper_dc_W"]["ref"], rows["loss_copper_ac_W"]["ref"], rows["loss_copper_dc_W"]["notes"]) == (dc if dc is None else pytest.approx(dc), ac if ac is None else pytest.approx(ac), notes), temp
         assert rows["loss_magnet_W"]["notes"] == []
+
+
+def test_the_copper_loss_of_a_stored_delta_is_that_of_its_windings():
+    """The stored result has the current of the leads, that of a winding and the resistance of a winding."""
+    n = {"I_phase_rms_A": 30.0, "I_winding_rms_A": 17.32, "R_phase_ohm": 0.01, "P_stranded_W": 11.0, "P_cu_circulating_W": 0.5}
+    dc, ac = (dict(C.LOSSES)[k](n) for k in ("loss_copper_dc_W", "loss_copper_ac_W"))
+    assert dc == pytest.approx(9.0, abs=0.01) and ac == pytest.approx(1.5, abs=0.01)
+    assert dict(C.LOSSES)["loss_copper_dc_W"]({"I_phase_rms_A": 10.0, "R_phase_ohm": 0.01}) == pytest.approx(3.0)                 # an older result names one current
 
 
 def test_a_magnet_without_a_typed_temperature_stands_at_the_one_of_its_card():

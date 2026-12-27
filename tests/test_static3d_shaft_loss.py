@@ -3,12 +3,14 @@
 """Currents in the shaft: a round bar against Bessel functions, a short one against the solver of the magnets, and what every point of a shaft meets over the
 whole time from one sixth of a period."""
 import math
+from dataclasses import replace
 
 import numpy as np
 import pytest
 
-from motor_ai_sim.simulation.static3d.magnets import BlockCurrents
+from motor_ai_sim.simulation.static3d.magnets import BlockCurrents, MagnetLoss
 from motor_ai_sim.simulation.static3d.omega import MU0, Linear, OmegaModel
+from motor_ai_sim.simulation.static3d.operation import Operation
 from motor_ai_sim.simulation.static3d.prism import PlaneSpace, PrismSpace
 from motor_ai_sim.simulation.static3d.shaft_loss import Shaft, ShaftCurrents, ShaftLoss
 from motor_ai_sim.simulation.static3d.sheet_loss import sixth_turn
@@ -137,3 +139,54 @@ def test_loss_in_the_shaft_of_a_machine(work):
     for k in ("shaft", "flat_shaft"):
         assert poor[k]["loss"] == pytest.approx(poor[k]["unhindered"], rel=2e-3)
         assert poor[k]["unhindered"] / 1e2 == pytest.approx(r[k]["unhindered"] / SIGMA, rel=2e-2)
+
+
+def test_who_pays_for_the_currents_in_magnets_and_shaft(work):
+    """What the changing currents do at a standing rotor is drawn at the terminals, what the turning rotor does with standing currents brakes it, and the two ways of
+    asking agree.  With nothing but air around it the shaft meets only the wave of the winding with one pair of poles.  It outruns this rotor of seven sevenfold: of
+    the loss that it makes it gives the rotor a sixth, too.  (The field in the shaft is a thousandth of the one in the teeth: hence the small tolerance.  Both parts
+    together make 1.016 of the loss of the shaft with 24 positions, 1.009 with 48, 1.005 with 96: that is the coarse time.)"""
+    amp, f, p, js = 40.0 * math.sqrt(2.0), 700.0, work.machine.section.pole_pairs, range(2, STEPS // 6 + 2)
+    work.flat_tol = 1e-7
+    m, q = MagnetLoss(work.machine, 6.7e5), ShaftLoss(work.machine, SIGMA, work.flat0)
+    held = [(j, work.currents(j, amp, 10.0)) for j in js]
+
+    def look(op, j, currents, rate=None):
+        sol = op._flat(j, currents)
+        sol = sol if rate is None else sol.model.answer(sol, rate)
+        return MagnetLoss.plane(sol, m.tri), ShaftLoss.sample(sol, *q.place)
+
+    def shares(op, pushed):
+        m.flat, q.fields = zip(*[look(op, j, c) for j, c in held])
+        m.pushed, q.pushed = ([e[k] for e in pushed] for k in (0, 1))
+        r = q.loss(f, op._flat(*held[0]), harmonics=1)
+        return m.section(1.0 / (STEPS * f))["rotor_share"], r["rotor_share"], next(e[0] for e in r["by_frequency"] if e[3])
+
+    def by_the_terminals(op):
+        return shares(op, [look(op, j, c, op._driven(j, amp, 100.0)) for j, c in held])
+
+    def turned(op, j, currents):                                                          # per electrical radian, from four positions of the rotor
+        far = [look(op, j + k, currents) for k in (-2, -1, 1, 2)]
+        return [(a - 8.0 * b + 8.0 * c - d) * STEPS / (24.0 * math.pi) for a, b, c, d in zip(*far)]
+
+    for magnets in (True, False):
+        if not magnets:
+            work.flat0.weaken(np.zeros(work.flat0.material.shape))
+        a, b = by_the_terminals(work), shares(work, [turned(work, j, c) for j, c in held])
+        print("magnets", magnets, "paid by the rotor: magnets %.4f / %.4f, shaft %.4f / %.4f, at %.1f Hz" % (a[0], 1.0 - b[0], a[1], 1.0 - b[1], a[2]))
+        assert 1.0 - b[0] == pytest.approx(a[0], abs=0.02) and 1.0 - b[1] == pytest.approx(a[1], abs=0.02)
+        assert a[2] == pytest.approx(f * (p - 1) / p)
+
+    law, material, coils = work.machine.parts
+    s = work.machine.sect
+    material = np.array(material)
+    material[:, (np.hypot(*s.p[:, s.t].mean(1)) < work.machine.section.r_rotor_out_mm) & (s.tri_region != work.machine.names["shaft"])] = len(law)
+    law = list(law) + [Linear()]
+    even = replace(work.machine, model=OmegaModel(work.machine.space, law, material, coils, copies=2.0 * work.machine.section.n_sectors), parts=(law, material, coils))
+    op = Operation(even, STEPS, flat_tol=1e-7)
+    op._take_axis(work.axis)                                                               # without magnets it has none of its own
+    a = by_the_terminals(op)
+    print("a shaft in air: %.5f at %.1f Hz" % (a[1], a[2]))
+    op.flat0.release()
+    even.model.release()
+    assert a[2] == pytest.approx(f * (p - 1) / p) and a[1] == pytest.approx(-1.0 / (p - 1), abs=2e-3)

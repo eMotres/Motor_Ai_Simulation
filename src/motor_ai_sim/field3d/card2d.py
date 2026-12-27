@@ -24,6 +24,12 @@ def unequal_sets(result: Mapping[str, Any]) -> bool:
     return bool(isinstance(six, Mapping) and six.get("degraded")) or result.get("copper_heat_uniform_factor") is not None
 
 
+def a_sine(drive: Any) -> bool:
+    """A 2-D result says what drove it.  A recorded curve, an inverter or a rectifier of the same rms value has another fundamental, another torque and other
+    losses than the sine of a 3-D run, so the two are not of one point.  A result without the word is from before there was a choice: a sine."""
+    return str(drive or "current") == "current"
+
+
 def geometry_of(die_doc: Mapping[str, Any], cfg_doc: Mapping[str, Any]) -> Dict[str, Any]:
     """The lengths of the stored configuration, as the load of the catalogue states them."""
     from motor_ai_sim.geo_fingerprint import ABSENT_MEANS
@@ -66,6 +72,11 @@ def stored(inputs: Mapping[str, Any], geometry: Optional[Mapping[str, Any]]) -> 
     die, cfg, name = str(inputs.get("die")), str(inputs.get("config")), str(inputs.get("duty"))
     doc = family.config_doc(die, cfg) or {}
     duty = next((d for d in doc.get("duties") or [] if isinstance(d, dict) and str(d.get("name") or "") == name), {})
+    if not (a_sine(family._primary_drive(duty)) and a_sine((duty.get("summary") or {}).get("drive"))):   # the main result has another curve of the current: the run with a sine, if one is kept beside it
+        beside = (duty.get("runs") or {}).get("current") or {}
+        if not beside.get("summary"):
+            return {"missing": "other_drive"}
+        duty = {**duty, "summary": beside["summary"], "result": beside.get("result") or {}}
     numbers = {k: v for k, v in (duty.get("summary") or {}).items() if isinstance(v, (int, float)) and not isinstance(v, bool)}
     if not numbers:
         return {"missing": "no_run"}

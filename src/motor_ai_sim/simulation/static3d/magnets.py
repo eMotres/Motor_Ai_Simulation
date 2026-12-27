@@ -330,23 +330,31 @@ class BlockCurrents:
         K = e.matrix(np.einsum("q,qdaT,qdbT->abT", TRI_W, e.dphi, e.dphi, optimize=True) * e.area, e.loc0, e.sg0, e.n0)
         self._lu2 = spl.splu(K.tocsc()) if self._n2 else None
 
+    def _drive(self, dB: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+        """``integral(dB/dt . function)``: ``(modes, unknowns)`` in the plane, and along the shaft."""
+        f = np.einsum("zk,dzqT->dkqT", self._modes, dB[:2], optimize=True)
+        f = np.einsum("q,qadT,dkqT->kaT", TRI_W, self._w, f, optimize=True) * self._area * self._sg
+        on = self._loc >= 0
+        r = np.array([np.bincount(self._loc[on], q[on], self.n) for q in f]).reshape(len(self._lu), self.n)
+        if self._lu2 is None:
+            return r, np.zeros(self._n2)
+        g = np.einsum("z,zqT,q,qa->aT", self._wz, dB[2], TRI_W, PHI, optimize=True) * self._area * self._sg2
+        on = self._loc2 >= 0
+        return r, np.bincount(self._loc2[on], g[on], self._n2)
+
     def solve(self, dB: np.ndarray) -> Tuple[float, np.ndarray, np.ndarray]:
         """``(power [W], T in the plane (modes, unknowns), T along the shaft)`` of one block (all bodies of the mesh) for ``dB/dt`` [T/s] at the points:
         ``(3, z-points, 6 points, T)``."""
-        f = np.einsum("zk,dzqT->dkqT", self._modes, dB[:2], optimize=True)
-        f = np.einsum("q,qadT,dkqT->kaT", TRI_W, self._w, f, optimize=True) * self._area * self._sg
-        on, P, x, y = self._loc >= 0, 0.0, np.zeros((len(self._lu), self.n)), np.zeros(self._n2)
-        for k, lu in enumerate(self._lu):
-            r = np.bincount(self._loc[on], f[k][on], self.n)
-            x[k] = lu.solve(r)
-            P += float(r @ x[k])
+        r, g = self._drive(dB)
+        x, y = -self.sigma * np.array([lu.solve(v) for lu, v in zip(self._lu, r)]).reshape(r.shape), np.zeros(self._n2)
         if self._lu2 is not None:
-            g = np.einsum("z,zqT,q,qa->aT", self._wz, dB[2], TRI_W, PHI, optimize=True) * self._area * self._sg2
-            on = self._loc2 >= 0
-            r = np.bincount(self._loc2[on], g[on], self._n2)
-            y = self._lu2.solve(r) / self.length
-            P += float(r @ y)
-        return self.sigma * P, -self.sigma * x, -self.sigma * y
+            y = -self.sigma / self.length * self._lu2.solve(g)
+        return self.given(dB, x, y, (r, g)), x, y
+
+    def given(self, dB: np.ndarray, x: np.ndarray, y: np.ndarray, drive: Optional[Tuple[np.ndarray, np.ndarray]] = None) -> float:
+        """Power [W] that the part ``dB/dt`` of all that changes gives to the currents ``x``, ``y`` of a solution; all of it together gives what is lost."""
+        r, g = drive or self._drive(dB)
+        return -float((r * x).sum() + g @ y)
 
     def loss(self, dB: np.ndarray) -> float:
         """Power [W] in one block, see :meth:`solve`."""
@@ -426,6 +434,8 @@ class MagnetLoss:
         self.slices = [(m, 1.0 if abs(m) < 0.25 * long else 2.0) for m in mid if m > -0.25 * long]              # the lower half is the image of the upper one
         self.z = np.concatenate([1e-3 * m + self.block.z for m, _w in self.slices])                         #: heights [m] at which the field is wanted
         self.copies, self.fields = float(sec.n_sectors), []
+        self.flat: List[np.ndarray] = []                                                     #: the same positions in the section without ends, by :meth:`plane`
+        self.pushed: List[np.ndarray] = []                                                   #: beside ``flat``: what the changing currents alone do to that field, per electrical radian
         self.slice_mm, self.count = long, n
         self.later = later_sixths(s, sec, self.tri)
 
@@ -436,21 +446,27 @@ class MagnetLoss:
         B[2] *= np.sign(z)[:, None, None]
         return B.astype(np.float32)
 
+    @staticmethod
+    def plane(sol: OmegaSolution, tri: np.ndarray) -> np.ndarray:
+        """The flux density in the magnets of a section without ends, one height for all."""
+        return sol.model.linear_B(sol, tri, 0.5 * sol.model.space.h[:1]).astype(np.float32)
+
     def see(self, sol: OmegaSolution) -> None:
         self.fields.append(self.sample(sol, self.tri, self.z))
 
-    def rates(self, seconds: float) -> np.ndarray:
+    def rates(self, seconds: float, fields: Optional[Sequence[np.ndarray]] = None) -> np.ndarray:
         """``dB/dt`` [T/s] in the magnets at the positions seen, ``(positions, 3, heights, 6, triangles)``: of the whole history of every point, exact for every
         harmonic that these positions can hold (the derivative of the losses in 2-D, :func:`losses.periodic_derivative`)."""
         from motor_ai_sim.simulation.losses import periodic_derivative
-        n, sixths = len(self.fields), len(self.later)
+        fields = self.fields if fields is None else fields
+        n, sixths = len(fields), len(self.later)
         if n * sixths < 3:
             raise ValueError("fewer than three positions of a history: no rate of change can be read from them")
         D = periodic_derivative(seconds)(np.eye(n * sixths))[:n].reshape(n, sixths, n)
-        shape = self.fields[0].shape
+        shape = fields[0].shape
         out = np.zeros((n, *shape), np.float32)
         for i in range(shape[1]):                                                             # height by height: the whole history at once would be large
-            B = np.stack([f[:, i] for f in self.fields]).astype(float).reshape(n, -1)
+            B = np.stack([f[:, i] for f in fields]).astype(float).reshape(n, -1)
             got = np.zeros((n, 3, shape[2] * shape[3]))
             for k, (at, c, z, sign) in enumerate(self.later):
                 v = (D[:, k] @ B).reshape(n, 3, -1)[:, :, at] * sign
@@ -464,6 +480,16 @@ class MagnetLoss:
         """Mean power [W] of the whole machine over the period, and the power at every position."""
         out = [self.copies * sum(w * p for (p, _x, _y), (_m, w) in zip(got, self.slices)) for got in self._steps(seconds)]
         return {"loss": float(np.mean(out)), "steps": out, "slices": self.count, "slice_mm": self.slice_mm}
+
+    def section(self, seconds: float) -> Dict[str, float]:
+        """The loss with the field of the section without ends (:attr:`flat`) all along the stack.  ``rotor_share``: the part of it that brakes the rotor (see
+        :mod:`slot_loss`: the rest is drawn at the terminals); all of it without :attr:`pushed`, which is without current."""
+        w0, loss, drawn = math.pi / (3.0 * len(self.flat) * seconds), 0.0, 0.0
+        for i, d in enumerate(self.rates(seconds, self.flat)):
+            d, *push = (np.broadcast_to(v.astype(float), (3, self.block.z.size, *v.shape[2:])) for v in (d, *self.pushed[i:i + 1]))
+            P, x, y = self.block.solve(d)
+            loss, drawn = loss + P, drawn + sum(w0 * self.block.given(e, x, y) for e in push)
+        return {"loss": self.copies * self.count * loss / len(self.flat), "rotor_share": 1.0 - drawn / loss if loss > 0.0 else 1.0}
 
     def _steps(self, seconds: float):
         n = self.block.z.size

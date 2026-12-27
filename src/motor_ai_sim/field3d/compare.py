@@ -40,7 +40,7 @@ def _taken_off(n: Mapping[str, float]) -> Optional[float]:
 def _copper_dc(n: Mapping[str, float]) -> Optional[float]:
     if n.get("P_cu_dc_W") is not None:
         return n["P_cu_dc_W"]
-    i, ohm = n.get("I_phase_rms_A"), n.get("R_phase_ohm")
+    i, ohm = n.get("I_winding_rms_A", n.get("I_phase_rms_A")), n.get("R_phase_ohm")          # the resistance of a winding goes with its current, not with that of the lead
     return 3.0 * i * i * ohm if i is not None and ohm is not None else None
 
 
@@ -86,7 +86,7 @@ SHAFT: Tuple[Tuple[str, str, Partner, str], ...] = (
     ("power_shaft_W", "W", _at_the_shaft("P_mech_W"), "pct"),
     ("efficiency_pct", "%", _at_the_shaft("efficiency", 100.0), "abs"),
 )
-#: these brake the rotor, the others are paid at the terminals
+#: these brake the rotor, the others are paid at the terminals; of the eddy currents, in the strips too, a run may know better (``taken_from_the_rotor_W``)
 BRAKES = ("loss_iron_stator_W", "loss_iron_rotor_W", "loss_magnet_W", "loss_shaft_W")
 #: loss of a sheet steel -> the part it is in
 STEEL = {"loss_iron_stator_W": "stator", "loss_iron_rotor_W": "rotor"}
@@ -125,7 +125,7 @@ def stored_2d(inputs: Mapping[str, Any], machine: Optional[str] = None, geometry
     """``{"numbers", "computed_at", "daxis_deg", "checked", "source"}`` of the 2-D result of this duty point, or ``{"missing": reason}``: ``no_duty``,
     ``no_run``, ``older_coils`` (solved before 26 Dec 2026 with the coils on the teeth between the wound ones: said first, whatever else differs),
     ``other_motor`` (its geometry, materials or winding are not those of the 3-D run; ``differs`` names what is otherwise than in the catalogue),
-    ``unequal_sets`` (the two sets of its winding carry unequal currents), ``other_point``.  ``checked`` is False when it cannot be said which motor it is of.  ``source``: ``run`` = the last 2-D run of the point, ``card`` = the
+    ``unequal_sets`` (the two sets of its winding carry unequal currents), ``other_drive`` (its current is no sine), ``other_point``.  ``checked`` is False when it cannot be said which motor it is of.  ``source``: ``run`` = the last 2-D run of the point, ``card`` = the
     result stored with the catalogue motor.  The position of the d axis belongs to the motor, not to the point: a run of the same motor gives it whatever its
     current was."""
     if not (inputs.get("die") and inputs.get("config") and inputs.get("duty")):
@@ -162,6 +162,8 @@ def _filed(inputs: Mapping[str, Any], machine: Optional[str], geometry: Optional
         return {"missing": "other_motor"}
     if card2d.unequal_sets({**numbers, **(row.get("text") or {})}):
         return {"missing": "unequal_sets", **axis}
+    if not card2d.a_sine((row.get("text") or {}).get("drive")):
+        return {"missing": "other_drive", **axis}
     if not same_point(inputs, numbers):
         return {"missing": "other_point", **axis}
     return {"numbers": numbers, "computed_at": row.get("computed_at"), "daxis_deg": numbers.get("daxis_deg"), "checked": checked, "source": "run"}
@@ -178,23 +180,25 @@ def _partner(p: Partner, n2: Mapping[str, float]) -> Optional[float]:
     return p(n2) if callable(p) else n2.get(p) if p else None
 
 
-def _shaft_side(n3: Mapping[str, float], total: Optional[float], inputs: Mapping[str, Any], n2: Mapping[str, float], warm: bool) -> List[Dict[str, Any]]:
+def _shaft_side(n3: Mapping[str, float], total: Optional[float], inputs: Mapping[str, Any], n2: Mapping[str, float], warm: bool,
+                taken: Optional[Mapping[str, float]]) -> List[Dict[str, Any]]:
     """Power at the shaft and efficiency by the rule of the whole application, empty while a loss is missing.  The solved torque holds none of the losses: the
-    currents that make them are not in the field it is taken from.  A generator's torque is quoted positive, here and in 2-D.  No difference from 2-D: the 2-D
-    torque holds the drag of the turning magnets on the strips, this one does not, and what of the strips' loss the rotor pays is not known here."""
+    currents that make them are not in the field it is taken from.  A generator's torque is quoted positive, here and in 2-D.  ``taken``: what of the losses by
+    eddy currents brakes the rotor.  A run from before that question gets no difference from 2-D, whose torque holds that drag."""
     rpm, sign = inputs.get("rpm"), -1.0 if str(inputs.get("mode") or "motor").lower() == "generator" else 1.0
     if total is None or n3.get("torque_mean_Nm") is None or not rpm:
         return []
     from motor_ai_sim.shaft_convention import balance
-    b = balance(t_field_nm=sign * n3["torque_mean_Nm"], rpm=float(rpm), k=None, d_w=sum(n3[k] for k in BRAKES), p_loss_w=total)
+    b = balance(t_field_nm=sign * n3["torque_mean_Nm"], rpm=float(rpm), k=None, d_w=sum({**n3, **(taken or {})}[k] for k in BRAKES) + (taken or {}).get("loss_copper_ac_W", 0.0), p_loss_w=total)
     mine, out = {"power_shaft_W": b["P_mech_W"], "efficiency_pct": 100.0 * b["efficiency"]}, []
     for key, unit, partner, diff in SHAFT:
-        ref, notes = _partner(partner, n2), ["shaft_side"]
+        ref, notes = _partner(partner, n2), ["shaft_side" if taken is None else "shaft_side_eddies"]
         if ref is not None and warm and key == "efficiency_pct":
             ref, notes = None, notes + ["ref_other_temp"]
         if ref is not None and n2.get("shaft_k3d"):
             notes.append("ref_end_factor")
-        out.append({**_row(key, unit, mine[key], ref, diff, notes), "diff": None})
+        row = _row(key, unit, mine[key], ref, diff, notes)
+        out.append(row if taken is not None else {**row, "diff": None})
     return out
 
 
@@ -268,5 +272,6 @@ def tables(doc: Mapping[str, Any], two_d: Mapping[str, Any]) -> Dict[str, Any]:
     said = {k: two_d[k] for k in ("missing", "differs", "computed_at", "checked", "source") if two_d.get(k) is not None}
     if n2.get("shaft_k3d"):
         said["end_factor"] = n2["shaft_k3d"]
-    return {"main": main + extra, "losses": losses, "total": total, "shaft": _shaft_side(n3, total["value"], doc.get("inputs") or {}, n2, warm), "two_d": said,
+    return {"main": main + extra, "losses": losses, "total": total, "two_d": said,
+            "shaft": _shaft_side(n3, total["value"], doc.get("inputs") or {}, n2, warm, how.get("taken_from_the_rotor_W")),
             "left_out": [] if total["value"] is None else list(how.get("left_out") or LEFT_OUT)}

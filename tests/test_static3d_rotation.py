@@ -127,14 +127,36 @@ def test_what_a_magnet_has_lost_stays_where_it_is(card, work):
     s = MagnetState(work.machine, work.flat0)
     poles = work.machine.section.num_poles // work.machine.section.n_sectors
     assert s.same.shape == (s.tri.size, poles) and all(np.array_equal(np.sort(q), np.arange(s.tri.size)) for q in s.same.T)
-    s.part[0, [3, 40]] = 0.4, 0.7
+    s.points[0][:, 2, [3, 40]] = 0.4, 0.7                                                                # one corner of the triangle: it stays that corner in every pole
     for _ in range(20):
         s.share()
-    assert (s.part[0] == 0.4).sum() == (s.part[0] == 0.7).sum() == poles and (s.part < 1.0).sum() == 2 * poles
+    assert (s.points[0, :, 2] == 0.4).sum() == (s.points[0, :, 2] == 0.7).sum() == 3 * poles and (s.points < 1.0).sum() == 6 * poles
     fixed = WoundMachine.build(card, scale=2.0, box=3.0, check_only=True)
     with pytest.raises(ValueError, match="not copies"):
         MagnetState(fixed, fixed.plane())
     assert MagnetState(fixed, fixed.plane(), alike=False).same is None
+
+
+def test_a_field_that_takes_from_the_magnets_is_in_balance_with_what_it_leaves(work):
+    """Solved once with magnets that may lose, and once more with what they have left: the same field, and the rule of the 2-D solver takes nothing more from it."""
+    from motor_ai_sim.simulation.demag import MagnetDemag
+    from motor_ai_sim.simulation.static3d.magnets import MagnetState
+    from types import SimpleNamespace
+    s, I, m = MagnetState(work.machine, work.flat0), work.currents(0, 420.0, 60.0), work.machine
+    new, sol = work._flat(0, I), work._flat(0, I, wear=s)
+    assert s.points.min() == 1.0 and work.flat0.strength is None                                          # nobody has taken it yet
+    left = sol.info["left"]
+    assert s.take(left) and not s.take(left) and 0.0 < s.summary()["flux_lost_pct"] < 60.0
+    assert np.linalg.norm(three(sol) - three(new)) > 1e-3 * np.linalg.norm(three(new))
+    work.flat0.weaken(left)
+    again = work._flat(0, I)
+    assert three(again) == pytest.approx(three(sol), rel=1e-4) and work.torque(again) == pytest.approx(work.torque(sol), rel=1e-4)
+    assert again.co_energy == pytest.approx(sol.co_energy, abs=1e-6 * abs(again.co_energy) + 1e-7)
+    mats = {m.names[r.name]: SimpleNamespace(Mx=r.M[0], My=r.M[1], mu_r=r.mu_r, bh_curve=r.demag_curve) for r in m.section.regions if r.kind == "magnet"}
+    B, own, tag = sol.model.slab_points(sol, 0)[0][:2][..., s.tri].reshape(2, -1), left[0].ravel().copy(), np.tile(m.sect.tri_region[s.tri], 18)
+    MagnetDemag({k: np.flatnonzero(tag == k) for k in mats}, mats, None, own).update(*B)
+    more = left[0].ravel() - own
+    assert more.sum() < 1e-3 * (1.0 - left).sum() and more.max() < 5e-3
 
 
 def test_torque_is_the_change_of_the_co_energy(work):

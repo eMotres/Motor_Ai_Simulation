@@ -32,7 +32,7 @@ from .prism import GW, GZ, PHI, TRI_L, TRI_W, Direct, Multilevel, Patch, PlaneSp
 
 MU0 = 4e-7 * math.pi
 
-__all__ = ["Linear", "SheetIron", "EdgeField", "OmegaModel", "OmegaSolution"]
+__all__ = ["Linear", "SheetIron", "FadingMagnet", "EdgeField", "OmegaModel", "OmegaSolution"]
 
 
 def _straight_fit() -> np.ndarray:
@@ -260,6 +260,101 @@ class SheetIron:
         return np.diag([MU0 * mur, MU0 * mur, MU0 / (self.kf / ms + (1.0 - self.kf))])
 
 
+class FadingMagnet:
+    """A magnet that may lose remanence in the very field that is being solved.
+
+    Along its direction ``B = mu H + Br min(left, F(H))``, across it ``mu H``.  ``left`` = the part of the remanence every point still has; ``F(H)`` = the most
+    that is left of it after a field ``H``: 1 down to the knee, then falling to where nothing is left.  A point slides down the curve as far as the field drives
+    it and comes back on its recoil line of slope ``mu``.  The curve rises everywhere, so the energies are convex and Newton's method treats a magnet as it
+    treats iron (:class:`SheetIron`, the same names).  Nothing is taken for good on the way: :meth:`taken` says what the solved field leaves.
+
+    ``table`` = ``(H, F)``, both rising, ``H`` [A/m] from below zero to zero; ``axis (2, T)`` = direction in every triangle; ``left (slabs, 3, 6, T)``."""
+
+    def __init__(self, mu: float, Br: float, table: Tuple[Sequence[float], Sequence[float]], axis: np.ndarray, left: np.ndarray):
+        H, F = (np.array(q, float) for q in table)
+        if H.size < 2 or np.any(np.diff(H) <= 0.0) or np.any(np.diff(F) < 0.0):
+            raise ValueError("the curve of the magnet must rise")
+        self.mu, self.Br, self.axis, self.H, self.F = float(mu), float(Br), np.asarray(axis, float), H, F
+        self.b = self.mu * H + self.Br * F
+        self.slope = np.r_[0.0, np.diff(F) / np.diff(H), 0.0]                                 # below the table, its pieces, above it
+        self.sum = np.r_[0.0, np.cumsum(0.5 * (F[1:] + F[:-1]) * np.diff(H))]
+        self.first = np.r_[True, np.diff(F) > 0.0]
+        self.start(left)
+
+    def start(self, left: np.ndarray) -> None:
+        """What every point has left before the next solve; never more than the curve has at its end."""
+        self.left = left = np.minimum(left, self.F[-1])
+        self.knee = np.interp(left, self.F[self.first], self.H[self.first])                   # where its recoil line leaves the curve
+        self.under = self._sum(self.knee)
+
+    def _sum(self, a: np.ndarray) -> np.ndarray:
+        """Integral of ``F`` from the end of the table to ``a``."""
+        i = np.maximum(np.searchsorted(self.H, a, side="right") - 1, 0)
+        d = a - self.H[i]
+        return self.sum[i] + (self.F[i] + 0.5 * np.where(d < 0.0, 0.0, self.slope[i + 1]) * d) * d
+
+    def _work(self, a: np.ndarray) -> np.ndarray:
+        """Integral of ``min(left, F)`` from the knee of every point to ``a``."""
+        return np.where(a >= self.knee, self.left * (a - self.knee), self._sum(a) - self.under)
+
+    def along(self, v: np.ndarray) -> np.ndarray:
+        return v[0] * self.axis[0] + v[1] * self.axis[1]
+
+    def taken(self, h: np.ndarray) -> np.ndarray:
+        """What every point has left after the field ``h``."""
+        return np.clip(np.minimum(self.left, np.interp(self.along(h), self.H, self.F)), 0.0, 1.0)
+
+    def steel_pair(self, H: np.ndarray, B: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+        return H, B
+
+    def recoil(self, h: np.ndarray) -> np.ndarray:
+        """``B`` on the recoil line of every point."""
+        B = self.mu * h
+        B[0] += self.Br * self.left * self.axis[0]
+        B[1] += self.Br * self.left * self.axis[1]
+        return B
+
+    def settle(self, h: np.ndarray, b: np.ndarray, line: float = 0.0) -> np.ndarray:           # noqa: ARG002  a load line is for iron that starts from nothing
+        """The point of the curve with the flux density ``b``."""
+        p = self.along(b)
+        a = (p - self.Br * self.left) / self.mu
+        low = np.interp(a, self.H, self.F) < self.left
+        if low.any():
+            q = p[low]
+            a[low] = np.where(q < self.b[0], (q - self.Br * self.F[0]) / self.mu, np.interp(q, self.b, self.H))
+        out, d = b / self.mu, a - p / self.mu
+        out[0] += d * self.axis[0]
+        out[1] += d * self.axis[1]
+        return out
+
+    def mismatch(self, h: np.ndarray, b: np.ndarray) -> np.ndarray:
+        """Energy density [J/m3] by which ``(h, b)`` misses the curve (:meth:`SheetIron.mismatch`)."""
+        x = self.settle(h, b)
+        p, q, d = self.along(h), self.along(x), h - x
+        return 0.5 * self.mu * np.einsum("i...,i...->...", d, d) + self.Br * (self._work(p) - self._work(q) - (p - q) * np.minimum(self.left, np.interp(q, self.H, self.F)))
+
+    def linearise(self, h: np.ndarray, secant: bool = False, tangent: bool = True) -> Tuple[np.ndarray, np.ndarray, Optional[np.ndarray]]:     # noqa: ARG002
+        """``(H, B, dB/dH)`` where the magnet holds ``h``."""
+        a = self.along(h)
+        F = np.interp(a, self.H, self.F)
+        low = F < self.left
+        J, (x, y) = self.Br * np.where(low, F, self.left), self.axis
+        B = self.mu * h
+        B[0] += J * x
+        B[1] += J * y
+        if not tangent:
+            return h, B, None
+        k = np.where(low, self.Br * self.slope[np.searchsorted(self.H, a, side="right")], 0.0)
+        D = np.zeros((3, 3) + a.shape)
+        D[0, 0], D[1, 1], D[2, 2], D[0, 1] = self.mu + k * x * x, self.mu + k * y * y, self.mu, k * x * y
+        D[1, 0] = D[0, 1]
+        return h, B, D
+
+    def co_energy(self, H: np.ndarray, left: np.ndarray) -> np.ndarray:
+        """Of magnets that have ``left`` and stay on their recoil lines [J/m3]."""
+        return 0.5 * self.mu * np.einsum("i...,i...->...", H, H) + self.Br * left * self.along(H)
+
+
 # ── the source field ─────────────────────────────────────────────────────────────────────────────────────────────────
 
 @dataclass
@@ -343,8 +438,14 @@ def section_model(space: PrismSpace, materials: Sequence[Any], material: np.ndar
     src = None if source is None else EdgeField(source.names, np.repeat(source.flat[:, [k]], 2, axis=1))
     model = OmegaModel(one, materials, np.asarray(material)[[k]], src, copies=copies * (1.0 if length is None else length / h))
     if strength is not None:
-        model.weaken(strength[[k]])
+        model.weaken(in_the_plane(strength, k))
     return model
+
+
+def in_the_plane(strength: np.ndarray, slab: int) -> np.ndarray:
+    """What the magnets have left in one slab (:meth:`OmegaModel.weaken`), the same at every height: for a section."""
+    own = strength[[slab]]
+    return own if own.ndim == 2 else np.broadcast_to(np.einsum("g,kgqT->kqT", GW, own)[:, None], own.shape)
 
 
 @dataclass
@@ -440,6 +541,7 @@ class OmegaModel:
             if isinstance(m, Linear):
                 Br[:, i] = m.Br
         self._Br, self.strength = Br, None
+        self.magnet_tri = np.flatnonzero(np.any(Br[:, self.material] != 0.0, axis=(0, 1)))      # the triangles of the magnets
         self._load_of_magnets()
         for g in self._iron:
             g["G"] = s.blocks(g["tri"])
@@ -449,17 +551,23 @@ class OmegaModel:
         self.timing["sources"] = time.perf_counter() - t0
 
     def _load_of_magnets(self) -> None:
-        s = self.space
+        s, on = self.space, self.magnet_tri
         self._magnet_load = np.zeros((2 * s.n_slab + 1, s.N2))
-        on = np.flatnonzero(np.any(self._Br[:, self.material] != 0.0, axis=(0, 1)))
         if on.size:
-            b = self._Br[:, self.material[:, on]] * (1.0 if self.strength is None else self.strength[:, on])
-            self._magnet_load = s.load(np.broadcast_to(b[:, :, None, None, :], (3, s.n_slab, 3, 6, on.size)), np.arange(s.n_slab), on)
+            self._magnet_load = s.load(np.broadcast_to(self._remanence(np.arange(s.n_slab)), (3, s.n_slab, 3, 6, on.size)), np.arange(s.n_slab), on)
+
+    def _remanence(self, slabs: np.ndarray) -> np.ndarray:
+        """``Br (3, slabs, 3 or 1 z-points, 6 or 1 points, magnet triangles)`` with what is left of it."""
+        on, v = self.magnet_tri, self.strength
+        Br = self._Br[:, self.material[slabs][:, on]][:, :, None, None, :]
+        return Br if v is None else Br * (v[slabs] if v.ndim == 4 else v[slabs][:, on][:, None, None, :])
 
     def weaken(self, strength: Optional[np.ndarray]) -> None:
-        """The part of its remanence every prism still has, ``(slabs, triangles)``; ``None`` = magnets as new.  The recoil line keeps its slope."""
-        if strength is not None and np.shape(strength) != self.material.shape:
-            raise ValueError("one number per slab and triangle, please: %s" % (self.material.shape,))
+        """The part of its remanence every prism still has, ``(slabs, triangles)``, or every point of the magnets, ``(slabs, 3, 6, len(magnet_tri))``; ``None``
+        = magnets as new.  The recoil line keeps its slope."""
+        points = (self.space.n_slab, 3, 6, self.magnet_tri.size)
+        if strength is not None and np.shape(strength) not in (self.material.shape, points):
+            raise ValueError("one number per slab and triangle, please: %s, or per point of the magnets: %s" % (self.material.shape, points))
         self.strength = None if strength is None else np.asarray(strength, float)
         self._load_of_magnets()
         self._fmag = self.space.reduce(self._magnet_load)
@@ -473,17 +581,21 @@ class OmegaModel:
         self._fmag = self.space.reduce(self._magnet_load)
         self.timing["setup"] = time.perf_counter() - t0
 
-    def _part(self, linear_iron: bool) -> Tuple[Any, np.ndarray, np.ndarray]:
-        """Matrix of everything linear, load of every coil and their products, on the unknowns; ``linear_iron``: the iron unsaturated and in the matrix."""
-        if linear_iron not in self._made:
+    def _part(self, linear_iron: bool, without: bool = False) -> Tuple[Any, np.ndarray, np.ndarray]:
+        """Matrix of everything linear, load of every coil and their products, on the unknowns; ``linear_iron``: the iron unsaturated and in the matrix;
+        ``without`` the magnets."""
+        if (linear_iron, without) not in self._made:
             s = self.space
             mt, mz = self._mu(linear_iron)
+            if without:
+                there = np.any(self._Br[:, self.material] != 0.0, axis=0)
+                mt, mz = np.where(there, 0.0, mt), np.where(there, 0.0, mz)
             data = s.new()
             for k in range(s.n_slab):
                 s.add_linear(data, k, mt[k], mz[k])
             f, TT = self._coil_loads[linear_iron]
-            self._made[linear_iron] = (data, np.array([s.reduce(q) for q in f]).reshape(len(f), s.n), TT)
-        return self._made[linear_iron]
+            self._made[linear_iron, without] = (data, np.array([s.reduce(q) for q in f]).reshape(len(f), s.n), TT)
+        return self._made[linear_iron, without]
 
     def release(self) -> None:
         """Give back the memory of the matrices and factors.  Solutions stay readable, and a new solve makes what it needs again."""
@@ -511,10 +623,13 @@ class OmegaModel:
         return H
 
     def solve(self, currents: Optional[Dict[str, float]] = None, *, magnets: bool = True, linear_iron: bool = False, start: Optional[OmegaSolution] = None,
-              tol: float = 3e-3, max_newton: int = 40, verbose: bool = False) -> OmegaSolution:
+              tol: float = 3e-3, max_newton: int = 40, verbose: bool = False, wear: Any = None) -> OmegaSolution:
         """The field at the given coil currents [A].  ``tol`` = distance of the solution from the exact one of this mesh in the energy norm: its
         square bounds the relative error of the co-energy.  The flux linkages of short machines are off by about 1e-4 at the default (measured); a tall
-        loaded stack wants more, 8e-4 were left at ``tol`` = 3e-4 and 90 mm.  ``start`` = a solved field nearby (another current, not another mesh)."""
+        loaded stack wants more, 8e-4 were left at ``tol`` = 3e-4 and 90 mm.  ``start`` = a solved field nearby (another current, not another mesh).
+
+        ``wear`` = :class:`magnets.MagnetState`: the magnets may lose remanence in this very field, starting from what the state says they have.  They have less
+        in this model afterwards, and ``info["left"]`` is for :meth:`magnets.MagnetState.take`."""
         t_all = time.perf_counter()
         s = self.space
         names = [] if self.source is None else self.source.names
@@ -525,11 +640,12 @@ class OmegaModel:
         clock = {"assemble": 0.0, "factorise": 0.0, "linear": 0.0, "material": 0.0}
         prec = self._prec or (Direct if s.n_slab == 1 else Multilevel)(s)
         self._prec = prec
-        data, f, TT = self._part(linear_iron or not self._iron)
-        rhs = (I @ f if len(I) else 0.0) + (self._fmag if magnets else 0.0)
+        fading = wear.parts() if wear is not None and magnets and not linear_iron else []
+        data, f, TT = self._part(linear_iron or not self._iron, bool(fading))
+        rhs = (I @ f if len(I) else 0.0) + (self._fmag if magnets and not fading else 0.0)
         rhs = np.broadcast_to(rhs, (s.n,)).astype(float)
         history: List[Dict[str, float]] = []
-        nonlinear = bool(self._iron) and not linear_iron
+        nonlinear = bool(self._iron or fading) and not linear_iron
         if not nonlinear:
             t = time.perf_counter()
             A = s.fine.matrix(data[0])
@@ -541,11 +657,16 @@ class OmegaModel:
             history.append({"cg": inf["iterations"]})
             state, flux, xb = None, None, x
         else:
-            x, state, flux, xb = self._newton(I, rhs, data, TT, f, prec, currents, magnets, start, tol, max_newton, clock, history, verbose)
-        sol = OmegaSolution(self, x, I, magnets, not nonlinear, state=state)
-        self._evaluate(sol, TT, f, data, flux, xb)
+            x, state, flux, xb = self._newton(I, rhs, data, TT, f, prec, currents, magnets, start, tol, max_newton, clock, history, verbose, fading)
+        n = len(self._iron)
+        left = [g["law"].taken(h) for g, h in zip(fading, state[n:])] if fading else []
+        sol = OmegaSolution(self, x, I, magnets, not nonlinear, state=state if state is None else state[:n])
+        self._evaluate(sol, TT, f, data, flux, xb, list(zip(fading, left)))
         sol.info = {"seconds": time.perf_counter() - t_all, "clock": clock, "newton": sum("error" in h for h in history), "cg": sum(h["cg"] for h in history),
                     "history": history, "unknowns": s.n, "coarse_unknowns": s.coarse.n, "nonzeros": s.fine.nnz, "factorisation": prec.name}
+        if fading:
+            sol.info["left"] = wear.gathered(left)
+            self.weaken(wear.on_model(sol.info["left"]))
         return sol
 
     def _section(self) -> "OmegaModel":
@@ -585,7 +706,7 @@ class OmegaModel:
             state = [g["law"].settle(h, q) for g, h, q in zip(self._iron, state, b)]
         return OmegaSolution(self, x, near.currents, near.magnets, near.linear_iron, state=state)
 
-    def _newton(self, I, rhs, data, TT, f, prec, currents, magnets, start, tol, max_newton, clock, history, verbose):
+    def _newton(self, I, rhs, data, TT, f, prec, currents, magnets, start, tol, max_newton, clock, history, verbose, fading=()):
         """Newton's method with the iron linearised at the last FLUX DENSITY.
 
         Every point of the iron keeps the steel's ``h`` on the curve.  A step solves ``div(B(h) + D (H - H(h))) = 0`` for the potential,
@@ -593,14 +714,14 @@ class OmegaModel:
         ``g = w(B) + w'(H) - H.B`` in every point.  The integral of ``g`` is an upper bound of the error of the energy and of the co-energy
         together, and it is what the iteration is stopped by.  The next ``h`` is the point of the curve with the same ``B``: iron in a magnetic
         circuit is given its flux, not its field; a Newton step for ``B(H)`` instead throws unsaturated iron from one side of the curve to the
-        other.
+        other.  ``fading``: magnets that may lose remanence stand among the parts of iron, behind them (:class:`FadingMagnet`).
 
         The start is the solution of the same section without ends (:meth:`_section`), a few seconds; that one starts from unsaturated iron and takes
         two steps with the secant, which cannot create a field of its own."""
         s = self.space
-        Alin = s.fine.matrix(data[0])
-        on = [None if g["on"] is None else g["on"][:, None, None, :] for g in self._iron]
-        wt = [g["weights"] if o is None else g["weights"] * o for g, o in zip(self._iron, on)]
+        Alin, parts = s.fine.matrix(data[0]), [*self._iron, *fading]
+        on = [None if g["on"] is None else g["on"][:, None, None, :] for g in parts]
+        wt = [g["weights"] if o is None else g["weights"] * o for g, o in zip(parts, on)]
         x, state, cold = np.zeros(s.n), None, False
         if start is not None:
             x, state = start.x.copy(), start.state
@@ -612,15 +733,22 @@ class OmegaModel:
             clock["section"] = time.perf_counter() - t
         else:
             cold = True
-        Ax, Hx = Alin @ x, [self._iron_H(g, s.full(x), I) for g in self._iron]
+        Ax, Hx = Alin @ x, [self._iron_H(g, s.full(x), I) for g in parts]
+        begin = [g["law"].settle(h, g["law"].recoil(h)) for g, h in zip(fading, Hx[len(self._iron):])]
+        state = begin if state is None and not self._iron else state if state is None else [*state, *begin]
         err, size, old, xb, Axb = None, 0.0, None, x, Ax                                    # xb: the potential whose flux density goes with that of the iron
         (patches, reach), dK = self._steel(), tuple(d.copy() for d in data)
+        if fading:
+            patches = [*patches, *(Patch(s, g["slabs"], g["tri"], g["G"]) for g in fading)]
+            reach = [q.reach[0] for q in patches]
         for it in range(max_newton):
             t = time.perf_counter()
             first, secant, line = cold and it == 0, cold and 1 <= it <= self.cold[0], self.cold[2] if cold and it < self.cold[1] else 0.0
             lin = []
-            for i, g in enumerate(self._iron):
-                if first:
+            for i, g in enumerate(parts):
+                if first and i >= len(self._iron):
+                    lin.append(g["law"].linearise(begin[i - len(self._iron)]))
+                elif first:
                     D = np.empty((3, 3) + Hx[i].shape[1:])
                     D[...] = g["law"].start_tensor()[:, :, None, None, None, None]
                     lin.append((np.zeros_like(Hx[i]), np.zeros_like(Hx[i]), D))
@@ -632,7 +760,7 @@ class OmegaModel:
             for p in patches:
                 for new_, old_, at_ in zip(dK, data, p.reach):
                     new_.reshape(-1)[at_] = old_.reshape(-1)[at_]
-            for p, g, o, h, (H, B, D) in zip(patches, self._iron, on, Hx, lin):
+            for p, g, o, h, (H, B, D) in zip(patches, parts, on, Hx, lin):
                 b = B + np.einsum("ij...,j...->i...", D, h - H)
                 r += s.load(b if o is None else b * o, g["slabs"], g["tri"])
                 p.add(dK, D if o is None else D * o)
@@ -648,7 +776,7 @@ class OmegaModel:
             t = time.perf_counter()
             Ad, du, rest = Alin @ d, s.full(d), (inf["residual"] / prec.quality) ** 2
             new = []
-            for i, g in enumerate(self._iron):
+            for i, g in enumerate(parts):
                 H, B, D = lin[i]
                 Hn = Hx[i] - s.gradient(du, g["slabs"], g["tri"])
                 new.append((Hn, B + np.einsum("ij...,j...->i...", D, Hn - H)))
@@ -658,7 +786,7 @@ class OmegaModel:
                 """What the new field ``H`` and the flux density at ``a`` of the way from the last one to the new one miss the curve by, everywhere: a convex
                 function of ``a``, and up to a constant the energy of that flux density."""
                 out = rest if a == 1.0 else (1.0 - a) * old[1] + a * rest + (1.0 - a) ** 2 * far
-                for g, w, (Hn, Bn), q in zip(self._iron, wt, new, old[0] if old else new):
+                for g, w, (Hn, Bn), q in zip(parts, wt, new, old[0] if old else new):
                     if a != 1.0:
                         Bn = q[1] + a * (Bn - q[1])
                     out += float((g["law"].mismatch(*g["law"].steel_pair(Hn, Bn)) * w).sum())
@@ -675,9 +803,9 @@ class OmegaModel:
             old = (new, rest, miss)
             size2 = float(x @ Ax) + (float(I @ TT @ I) - 2.0 * float(I @ (f @ x)) if len(I) else 0.0)
             state, flux = [], []
-            for i, g in enumerate(self._iron):
+            for i, g in enumerate(parts):
                 Hx[i], Bl = new[i]
-                size2 += float((Hx[i] * Bl * wt[i]).sum())
+                size2 += float((Hx[i] * (Bl if i < len(self._iron) else g["law"].mu * Hx[i]) * wt[i]).sum())        # of a magnet as of air
                 state.append(g["law"].settle(*g["law"].steel_pair(Hx[i], Bl), line))
                 flux.append(Bl if on[i] is None else Bl * on[i])
             size = math.sqrt(max(size2, 1e-300))
@@ -734,16 +862,19 @@ class OmegaModel:
         return K, F, out, tens
 
     # ── results ──
-    def _evaluate(self, sol: OmegaSolution, TT: np.ndarray, f: np.ndarray, data, flux, xb: np.ndarray) -> None:
-        """Co-energy from ``H`` (it can only be too large), linkages from the divergence-free ``B``."""
+    def _evaluate(self, sol: OmegaSolution, TT: np.ndarray, f: np.ndarray, data, flux, xb: np.ndarray, fading: Sequence[Tuple[Dict[str, Any], np.ndarray]] = ()) -> None:
+        """Co-energy from ``H`` (it can only be too large), linkages from the divergence-free ``B``.  ``fading``: magnets that are not in ``data``, and what they
+        have left."""
         s, I, x = self.space, sol.currents, sol.x
         W = 0.5 * float(x @ (s.fine.matrix(data[0]) @ x))
         if len(I):
             W += 0.5 * float(I @ TT @ I) - float(I @ (f @ x))
-        if sol.magnets:
+        if sol.magnets and not fading:
             W -= float(self._fmag @ x)
         if not sol.linear_iron:
             u = s.full(x)
+            for g, left in fading:
+                W += float((g["law"].co_energy(self._iron_H(g, u, I), left) * g["weights"]).sum())
             for g in self._iron:
                 w = g["law"].evaluate(self._iron_H(g, u, I), False)[2]
                 W += float((w * g["weights"] * (1.0 if g["on"] is None else g["on"][:, None, None, :])).sum())
@@ -761,8 +892,8 @@ class OmegaModel:
             H[..., self._src_tri] += np.tensordot(sol.currents, self.source.at_points(s, [k], self._src_tri)[:, :, 0], axes=(0, 0))
         mt, mz = self._mu(sol.linear_iron)
         B = H * np.stack([mt[k], mt[k], mz[k]])[:, None, None]
-        if sol.magnets:
-            B += (self._Br[:, self.material[k]] * (1.0 if self.strength is None else self.strength[k]))[:, None, None]
+        if sol.magnets and self.magnet_tri.size:
+            B[..., self.magnet_tri] += self._remanence(np.array([k]))[:, 0]
         if not sol.linear_iron:
             for g, h in zip(self._iron, sol.state):
                 i = np.flatnonzero(g["slabs"] == k)
@@ -786,8 +917,12 @@ class OmegaModel:
         out[2] = -np.einsum("qa,zc,czaT->zqT", PHI, dchi / s.h[k][:, None], ue, optimize=True)
         mt, mz = self._mu(sol.linear_iron)
         out *= np.stack([mt[k][:, tri], mt[k][:, tri], mz[k][:, tri]])[:, :, None]
-        if sol.magnets:
-            out += (self._Br[:, self.material[k][:, tri]] * (1.0 if self.strength is None else self.strength[k][:, tri]))[:, :, None]
+        at, v = np.flatnonzero(np.isin(tri, self.magnet_tri)), self.strength
+        if sol.magnets and at.size:
+            m = np.asarray(tri)[at]
+            if v is not None:                                                                       # the points of a prism stand at three heights: their mean
+                v = v[k][:, m][:, None] if v.ndim == 2 else np.einsum("g,zgqT->zqT", GW, v[k][..., np.searchsorted(self.magnet_tri, m)])
+            out[..., at] += self._Br[:, self.material[k][:, m]][:, :, None] * (1.0 if v is None else v)
         return out
 
     def cells(self, sol: OmegaSolution, corners: bool = True) -> Dict[str, np.ndarray]:
@@ -853,7 +988,12 @@ class OmegaModel:
             else:
                 q = i[on]
                 a, c = mt[k[q], tri[q]], mz[k[q], tri[q]]
-                B[:, on] = H[:, on] * np.stack([a, a, c]) + (self._Br[:, [j]] * (1.0 if self.strength is None else self.strength[k[q], tri[q]]) if sol.magnets else 0.0)
+                B[:, on] = H[:, on] * np.stack([a, a, c])
+                if sol.magnets and np.any(self._Br[:, j]):
+                    v = 1.0 if self.strength is None else self.strength
+                    if self.strength is not None:                                               # what the prism has left, in the mean
+                        v = v[k[q], tri[q]] if v.ndim == 2 else np.einsum("g,q,ngq->n", GW, TRI_W, v[k[q], :, :, np.searchsorted(self.magnet_tri, tri[q])])
+                    B[:, on] += self._Br[:, [j]] * v
         Bo, Ho, mo = np.full((3, x.size), np.nan), np.full((3, x.size), np.nan), np.full(x.size, -1)
         Bo[:, i], Ho[:, i], mo[i] = B, H, m
         return Bo.reshape((3,) + shape), Ho.reshape((3,) + shape), mo.reshape(shape)

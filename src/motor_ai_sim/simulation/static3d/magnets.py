@@ -2,12 +2,13 @@
 # Copyright (C) MOTRES d.o.o. and contributors
 """The magnets of a machine at work: what they lose for good, and the currents in them.
 
-**Loss of remanence.**  :class:`MagnetState` holds, for every prism of every magnet, the part of its remanence it still has.  The rule is that of the 2-D
-solver, the same code (:class:`motor_ai_sim.simulation.demag.MagnetDemag`): the working point is where the load line of the piece crosses the intrinsic curve,
-what is lost is read from the recoil line through that point, and it never comes back.  One thing is added: a rotor that turns on brings every magnet to
-every place, so pieces at the same place of the poles share the worst of what any of them has seen (``alike``).  That needs poles with the same triangles
-(:func:`motor_mesh.build_repeated_mesh_2d`).  Between poles meshed one by one the pieces would pass their losses on to their neighbours, a triangle further with
-every field, and the whole magnet would fade.
+**Loss of remanence.**  :class:`MagnetState` holds, for every point of every magnet, the part of its remanence it still has.  The rule is that of the 2-D
+solver (:class:`motor_ai_sim.simulation.demag.MagnetDemag`): the working point lies on the intrinsic curve, what is lost is read from the recoil line through
+that point, and it never comes back.  The 2-D solver applies it to a field solved with stronger magnets, piece by piece, and solves again until nothing
+changes; here the curve is a law of the material like that of iron (:class:`omega.FadingMagnet`), and every solved field is in balance with what it takes.  One
+thing is added: a rotor that turns on brings every magnet to every place, so points at the same place of the poles share the worst of what any of them has seen
+(``alike``).  That needs poles with the same triangles (:func:`motor_mesh.build_repeated_mesh_2d`).  Between poles meshed one by one the pieces would pass their
+losses on to their neighbours, a triangle further with every field, and the whole magnet would fade.
 
 **Currents.**  :class:`BlockCurrents` solves ``curl(J / sigma) = -dB/dt`` with ``J = curl T`` in blocks of finite length, whole or sliced along the shaft:
 no current leaves a block.  ``dB/dt`` is that of the whole history of every point, in the rotor's own frame, where the magnets do not move: one sixth of a
@@ -31,19 +32,21 @@ import scipy.linalg as sla
 import scipy.sparse as sp
 import scipy.sparse.linalg as spl
 
-from .omega import OmegaModel, OmegaSolution
+from .omega import MU0, FadingMagnet, OmegaModel, OmegaSolution
 from .prism import GW, GZ, PHI, TRI_L, TRI_W, _DPHI_L, _line_p2
 
-__all__ = ["MagnetState", "BlockCurrents", "MagnetLoss", "same_places"]
+__all__ = ["MagnetState", "BlockCurrents", "MagnetLoss", "same_places", "curve_of"]
 
 _EDGE = ((0, 1), (1, 2), (2, 0))
 
 
 def same_places(space, sect, sec, tri: np.ndarray) -> np.ndarray:
     """``(triangles, poles)``: the one of the magnet triangles ``tri`` that lies at the place of each one in every pole of the sector; every one is the image of
-    exactly one other."""
-    c = sect.p[:, sect.t[:, tri]].mean(1)
+    exactly one other, corner by corner."""
+    v = sect.p[:, sect.t[:, tri]]
+    c = v.mean(1)
     r, a = np.hypot(c[0], c[1]), np.arctan2(c[1], c[0])
+    own = np.einsum("abT,bkT->akT", np.array([[np.cos(a), np.sin(a)], [-np.sin(a), np.cos(a)]]), v)          # the corners along the radius and across it
     whole, pitch = 2.0 * math.pi / sec.n_sectors, 2.0 * math.pi / sec.num_poles
     find = space.finder()
     at = np.full(space.T + 1, -1)                                                             # the last one for a point outside
@@ -53,78 +56,134 @@ def same_places(space, sect, sec, tri: np.ndarray) -> np.ndarray:
         b = np.mod(a + k * pitch, whole)
         q = np.stack([r * np.cos(b), r * np.sin(b)])
         hit = at[find(q[0] * 1e-3, q[1] * 1e-3)[0]]
-        if hit.min() < 0 or np.unique(hit).size != hit.size or np.hypot(*(q - c[:, hit])).max() > 1e-6 * sec.r_rotor_out_mm:
+        if hit.min() < 0 or np.unique(hit).size != hit.size or max(np.abs(q - c[:, hit]).max(), np.abs(own - own[..., hit]).max()) > 1e-6 * sec.r_rotor_out_mm:
             raise ValueError("the poles of this mesh are not copies of one another, their magnets cannot share what they have lost: use the mesh of a "
                              "machine built with steps, or alike=False")
         out.append(hit)
     return np.stack(out, 1)
 
 
+def curve_of(d: Dict[str, Any]) -> Tuple[np.ndarray, np.ndarray]:
+    """``(H, F)`` of one magnet as :class:`MagnetDemag` describes it: the most that is left of the remanence after a field ``H``, both rising.
+
+    That rule draws the load line through the solved point and the origin, takes the point where it crosses the intrinsic curve, and goes back to ``H`` = 0 with
+    the slope of the curve's own upper branch.  The field is solved with the slope the card declares.  Where the two slopes differ, the solved ``H`` that belongs
+    to a point of the curve lies a little further out or in on the same load line."""
+    H, J, Br, more = np.asarray(d["hs"], float), np.asarray(d["Js"], float), float(d["Br0"]), MU0 * (float(d["mu_r"]) - float(d["mu_rec_c"]))
+    F = np.clip((J - (float(d["mu_rec_c"]) - 1.0) * MU0 * H) / Br, 0.0, 1.0)
+    F = np.minimum.accumulate(F[::-1])[::-1]
+    n = np.maximum(np.ceil(np.abs(np.diff(F)) / 0.02).astype(int), 1)                         # between two points of the card that distance is not even
+    at = np.r_[np.concatenate([i + np.arange(k) / k for i, k in enumerate(n)]), F.size - 1.0]
+    H, F = (np.interp(at, np.arange(F.size), q) for q in (H, F))
+    out = H / (1.0 - more / Br * H / np.maximum(F, 0.25))
+    for i in range(F.size - 2, -1, -1):
+        if F[i] >= F[i + 1] < 1.0:                                                            # it rises: only the whole magnet knows a range of fields
+            F[i] = F[i + 1] - 1e-9
+        out[i] = min(out[i], out[i + 1] - 0.5 * (H[i + 1] - H[i]))                            # and at most twice as steep as the card: down there the rule only runs away
+    keep = np.r_[np.diff(out) > 0.0, True]
+    return out[keep], F[keep]
+
+
 class MagnetState:
-    """The part of its remanence every prism of the magnets still has: 1 when new, it only falls.  ``state.strength`` is what :meth:`OmegaModel.weaken`
-    takes."""
+    """The part of its remanence every point of the magnets still has: 1 when new, it only falls.  ``points`` ``(slabs, 3, 6, triangles)`` are those of
+    :meth:`PrismSpace.gradient`; ``state.strength`` is what :meth:`OmegaModel.weaken` takes, and ``OmegaModel.solve(.., wear=state)`` lets a field take from
+    them."""
 
     def __init__(self, machine, model: OmegaModel, *, alike: bool = True):
         from motor_ai_sim.simulation.demag import MagnetDemag
         self.space, sect, sec = model.space, machine.sect, machine.section
-        self.shape = model.material.shape
         mags = [r for r in sec.regions if r.kind == "magnet"]
         if any(not r.demag_curve for r in mags):
             raise ValueError("the magnet's card has no demagnetisation curve")
         number = np.array([machine.names[r.name] for r in mags])
         self.tri = np.flatnonzero(np.isin(sect.tri_region, number))
         self.slabs = np.flatnonzero(np.isin(model.material[:, self.tri], number).any(1))
-        tag = np.searchsorted(np.sort(number), sect.tri_region[self.tri])
-        order = np.argsort(number)
-        self.part = np.ones((self.slabs.size, self.tri.size))
-        flat = np.tile(tag, self.slabs.size)
-        mats = {i: SimpleNamespace(Mx=mags[k].M[0], My=mags[k].M[1], mu_r=mags[k].mu_r, bh_curve=mags[k].demag_curve) for i, k in enumerate(order)}
-        self.rule = MagnetDemag({i: np.flatnonzero(flat == i) for i in mats}, mats, None, self.part.reshape(-1))
-        if not self.rule.active:
-            raise ValueError("no magnet of this machine has a usable demagnetisation curve")
+        if not (np.array_equal(self.tri, model.magnet_tri) and np.isin(model.material[np.ix_(self.slabs, self.tri)], number).all()):
+            raise ValueError("the magnets of the model are not those of the section")
+        if np.isin(self.tri, model._src_tri).any():
+            raise ValueError("a current of the coils in a magnet")
+        mats = {int(i): SimpleNamespace(Mx=r.M[0], My=r.M[1], mu_r=r.mu_r, bh_curve=r.demag_curve) for i, r in zip(number, mags)}
+        found = MagnetDemag({i: np.flatnonzero(sect.tri_region[self.tri] == i) for i in mats}, mats, None, np.ones(self.tri.size)).mags
+        if len(found) != len(mags):
+            raise ValueError("a magnet of this machine has no usable demagnetisation curve")
+        self.points = np.ones((self.slabs.size, 3, 6, self.tri.size))
         self.same = same_places(self.space, sect, sec, self.tri) if alike else None
+        self._parts: List[Dict[str, Any]] = []
+        cards: Dict[Any, List[Dict[str, Any]]] = {}
+        for d in found:                                                                       # magnets of one card make one part of the matrix
+            cards.setdefault((round(d["Br0"], 9), d["mu_r"], d["hs"].tobytes(), d["bs"].tobytes()), []).append(d)
+        for q in cards.values():
+            at = np.sort(np.concatenate([d["idx"] for d in q]))
+            axis = np.zeros((2, self.tri.size))
+            for d in q:
+                axis[:, d["idx"]] = np.array([[d["Mx"]], [d["My"]]]) / d["Mm"]
+            law = FadingMagnet(MU0 * q[0]["mu_r"], q[0]["Br0"], curve_of(q[0]), axis[:, at], self.points[..., at])
+            self._parts.append({"law": law, "at": at, "slabs": self.slabs, "tri": self.tri[at], "on": None, "T0": None, "weights": self.space.weights(self.slabs, self.tri[at]),
+                                "G": self.space.blocks(self.tri[at])})
 
-    def left(self, part: Optional[np.ndarray] = None, power: int = 1) -> float:
-        """Volume mean of the remanence the magnets still have (``power`` 2: of its square)."""
-        a, h = self.space.area[self.tri], self.space.h[self.slabs]
-        return float(h @ ((self.part if part is None else part) ** power) @ a) / float(h.sum() * a.sum())
+    # ── for OmegaModel.solve ──
+    def parts(self) -> List[Dict[str, Any]]:
+        """The magnets as parts of a matrix, each with its law and what it has left now."""
+        for g in self._parts:
+            g["law"].start(self.points[..., g["at"]])
+        return self._parts
 
-    def update(self, sol: OmegaSolution) -> bool:
-        """A solved field; ``True`` when any piece became weaker."""
-        u, w = sol.model.space.full(sol.x), GW[:, None] * TRI_W[None, :]
-        return self.take(np.stack([np.einsum("gq,dgqT->dT", w, sol.model.slab_points(sol, int(k), u)[0][:2][..., self.tri]) for k in self.slabs], 1))
+    def gathered(self, left: Sequence[np.ndarray]) -> np.ndarray:
+        """What the parts have left -> the points of all magnets."""
+        out = np.empty_like(self.points)
+        for g, v in zip(self._parts, left):
+            out[..., g["at"]] = v
+        return out
 
-    def take(self, B: np.ndarray) -> bool:
-        """The same from the mean flux density of every prism of the magnets, ``(2, slabs, triangles)``."""
-        before = self.part.copy()
-        self.rule.update(np.asarray(B[0], float).ravel(), np.asarray(B[1], float).ravel())
-        self.share()
-        return bool((before - self.part).max() > 1e-6)
-
-    def share(self) -> None:
-        """Every piece takes the worst of its images in the other poles."""
-        if self.same is not None:
-            self.part[:] = self.part[:, self.same].min(2)
+    def on_model(self, points: np.ndarray) -> np.ndarray:
+        """Points of the magnets -> what :meth:`OmegaModel.weaken` takes."""
+        out = np.ones((self.space.n_slab,) + points.shape[1:])
+        out[self.slabs] = points
+        return out
 
     @property
     def strength(self) -> np.ndarray:
-        out = np.ones(self.shape)
-        out[np.ix_(self.slabs, self.tri)] = self.part
-        return out
+        return self.on_model(self.points)
+
+    # ── what became of them ──
+    def take(self, points: np.ndarray) -> bool:
+        """What a field has left, ``info["left"]`` of its solution; ``True`` when any point became weaker."""
+        before = self.points.copy()
+        np.minimum(self.points, points, out=self.points)
+        self.share()
+        return bool((before - self.points).max() > 1e-6)
+
+    def share(self) -> None:
+        """Every point takes the worst of its images in the other poles."""
+        if self.same is not None:
+            self.points[:] = self.points[..., self.same].min(-1)
+
+    @property
+    def part(self) -> np.ndarray:
+        """Mean of every prism ``(slabs, triangles)``."""
+        return np.einsum("g,q,kgqT->kT", GW, TRI_W, self.points)
+
+    def _mean(self, v: np.ndarray) -> float:
+        """Volume mean of a value per point."""
+        a, h = self.space.area[self.tri], self.space.h[self.slabs]
+        return float(np.einsum("k,g,q,T,kgqT->", h, GW, TRI_W, a, v, optimize=True)) / float(h.sum() * a.sum())
+
+    def left(self, power: int = 1) -> float:
+        """Volume mean of the remanence the magnets still have (``power`` 2: of its square)."""
+        return self._mean(self.points ** power)
 
     def summary(self) -> Dict[str, Any]:
         """Per cent of the volume mean: ``flux_lost_pct`` (remanence), ``energy_lost_pct`` (its square), volume that lost anything, the worst piece and where it
         sits [mm], and the loss of flux slab by slab from the middle of the stack to its end."""
-        s = self.space
-        a, h = s.area[self.tri], s.h[self.slabs]
-        w = np.outer(h, a) / (h.sum() * a.sum())
-        i, j = np.unravel_index(int(np.argmin(self.part)), self.part.shape)
+        s, part = self.space, self.part
+        a = s.area[self.tri]
+        i, j = np.unravel_index(int(np.argmin(part)), part.shape)
         c = 1e3 * s.p[:, s.t[:, self.tri[j]]].mean(1)
         z = 1e3 * s.z
         return {"flux_lost_pct": 100.0 * (1.0 - self.left()), "energy_lost_pct": 100.0 * (1.0 - self.left(power=2)),
-                "weakened_volume_pct": 100.0 * float(w[self.part < 0.999].sum()), "worst_part": float(self.part[i, j]),
+                "weakened_volume_pct": 100.0 * self._mean((self.points < 0.999).astype(float)), "worst_part": float(part[i, j]),
                 "worst_at_mm": (float(c[0]), float(c[1]), float(0.5 * (z[self.slabs[i]] + z[self.slabs[i] + 1]))),
-                "flux_lost_pct_by_slab": [(float(z[k]), float(z[k + 1]), 100.0 * (1.0 - float((a * p).sum() / a.sum()))) for k, p in zip(self.slabs, self.part)]}
+                "flux_lost_pct_by_slab": [(float(z[k]), float(z[k + 1]), 100.0 * (1.0 - float((a * p).sum() / a.sum()))) for k, p in zip(self.slabs, part)]}
 
 
 class BlockCurrents:

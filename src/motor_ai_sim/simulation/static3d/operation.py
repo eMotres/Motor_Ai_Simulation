@@ -27,7 +27,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 import numpy as np
 
 from .magnets import MagnetLoss, MagnetState, same_places
-from .omega import OmegaModel, OmegaSolution
+from .omega import OmegaModel, OmegaSolution, in_the_plane
 from .rotation import torque, turning_field
 from .sheet_loss import SheetLoss
 from .slot_loss import SlotLoss
@@ -122,9 +122,9 @@ class Operation:
             raise ValueError("position %r lies between two positions of this mesh: only whole steps can be solved" % (j,))
         return base.turned(base.space.with_slip(self.machine.ring.ties(self.edges * int(j))))
 
-    def _flat(self, j: int, currents: Dict[str, float], start: Optional[OmegaSolution] = None, slope: bool = False) -> OmegaSolution:
+    def _flat(self, j: int, currents: Dict[str, float], start: Optional[OmegaSolution] = None, slope: bool = False, wear: Optional[MagnetState] = None) -> OmegaSolution:
         mod = self._model(self.flat0, j)
-        sol = mod.solve(currents, tol=self.flat_tol, max_newton=self.max_newton, start=None if start is None else mod.beginning(start))
+        sol = mod.solve(currents, tol=self.flat_tol, max_newton=self.max_newton, start=None if start is None else mod.beginning(start), wear=wear)
         if slope:
             sol.info["slope"] = mod.incremental(sol)
         mod.release()                                                                       # matrices and factors; the solution keeps the elements
@@ -181,13 +181,13 @@ class Operation:
         want = whole_period(self.linkage(a)[None, :3], self.axis[1])[1]
         return (float(np.abs(self.linkage(b)[:3] - want).max() / np.abs(want).max()), sheets.apart(*(SheetLoss.sample(q, sheets.index) for q in (a, b))))
 
-    def at(self, j: int, currents: Dict[str, float], *, ends: bool = True, slope: bool = False, load: Any = None) -> Dict[str, Any]:
+    def at(self, j: int, currents: Dict[str, float], *, ends: bool = True, slope: bool = False, load: Any = None, wear: Optional[MagnetState] = None) -> Dict[str, Any]:
         """The machine at position ``j``: ``flat`` (the section over the length of the stack) and, with ``ends``, the whole one.  The start is the solution at
         the nearest position there is, of those with the same ``load`` (any name for it) before all others.  ``slope``: ``info["slope"]`` of both holds
-        ``d linkage / d current`` around the solved state."""
+        ``d linkage / d current`` around the solved state.  ``wear``: the magnets may lose remanence in the field of the whole one (without ends: of the section)."""
         t = time.perf_counter()
         order = sorted(self._kept, key=lambda k: (self._kept[k][2] != load, abs(k - j), k))
-        flat = self._flat(j, currents, self._kept[order[0]][1] if order else None, slope)
+        flat = self._flat(j, currents, self._kept[order[0]][1] if order else None, slope, None if ends else wear)
         out: Dict[str, Any] = {"position": j, "currents": dict(currents), "flat": flat, "seconds_flat": time.perf_counter() - t}
         sol, before = next((self._kept[k][:2] for k in order if self._kept[k][0] is not None), (None, None))
         if ends:
@@ -197,7 +197,7 @@ class Operation:
                 x = OmegaSolution(mod, np.zeros(mod.space.n), np.zeros(len(self.names)), True, False, state=mod._extruded(flat))
             else:
                 x = mod.beginning(sol, before, flat)
-            sol = mod.solve(currents, tol=self.tol, max_newton=self.max_newton, start=x)
+            sol = mod.solve(currents, tol=self.tol, max_newton=self.max_newton, start=x, wear=wear)
             if slope:
                 sol.info["slope"] = mod.incremental(sol, tol=1e-3)                          # the error of the inductance is the square of this
             mod.release()
@@ -262,8 +262,8 @@ class Operation:
     # ── the magnets ──
     def demagnetise(self, current_rms: float, gamma_deg: float = 0.0, *, ends: bool = True, passes: int = 20, tol: float = 2e-5, alike: bool = True,
                     watch: Optional[Callable[..., None]] = None) -> Dict[str, Any]:
-        """The magnets, as new, under this load until they stop losing: the rotor goes through the positions again and again, and every converged field may weaken
-        them (:class:`magnets.MagnetState`).  They stay as they are afterwards; :meth:`renew` takes it back.
+        """The magnets, as new, under this load until they stop losing: the rotor goes through the positions again and again, and every field may take from them
+        (:class:`magnets.MagnetState`).  They stay as they are afterwards; :meth:`renew` takes it back.
 
         A round that takes less than ``tol`` of all remanence is the last one.  ``settled`` = ``False``: they were still losing after ``passes`` rounds (magnets
         far beyond the end of their curve); ``last_round_pct`` says how much."""
@@ -278,6 +278,7 @@ class Operation:
         = the ``w``, ``R`` and ``L0`` of :func:`round_the_delta` until the current round the delta is: what comes back is of the last round, whose fields are those of
         the settled state.  Beside it what the magnets have lost; ``loop`` takes up what became of the current."""
         at = tuple(slopes) or (tuple(js[:1]) if loop is not None and ends else ())
+        self.axis                                                                             # where it points is asked here, while the magnets are new: a worker that asks itself no longer tells
 
         def go(*worn: Any) -> List[Any]:
             return self._ask([("_through", q, amp, gamma_deg, ends, wanted or {}, keep or {}, at, *worn) for q in self._shares(js)], watch)
@@ -286,18 +287,17 @@ class Operation:
             return [e for q in go() for e in q[0]], None
         passes, tol, alike = wear or (0, 0.0, True)
         state = None
-        self.axis                                                                             # where it points is asked while the magnets are new
         if wear is not None:
             self.renew()
             state = MagnetState(self.machine, self.machine.model if ends else self.flat0, alike=alike)
         fell, moved = 0.0, 0.0
         for used in range(1, max(passes, LOOP_ROUNDS if loop is not None else 1) + 1):
             before = 1.0 if state is None else state.left()
-            got = go() if state is None else go(state.part, alike)
+            got = go() if state is None else go(state.points, alike)
             points = [e for q in got for e in q[0]]
             if state is not None:
-                for _points, part in got:
-                    np.minimum(state.part, part, out=state.part)
+                for _points, left in got:
+                    state.take(left)
                 fell = before - state.left()
             if loop is not None:
                 if ends and used == 1:                                                        # the end turns have a part in it: asked at one position, around what was just solved there
@@ -343,7 +343,7 @@ class Operation:
     def _weaken(self, strength: Optional[np.ndarray], ends: bool) -> None:
         if ends:
             self.machine.model.weaken(strength)
-            self.flat0.weaken(None if strength is None else strength[[0]])                    # the lowest slab is the middle of the stack
+            self.flat0.weaken(None if strength is None else in_the_plane(strength, 0))        # the lowest slab is the middle of the stack
         else:
             self.flat0.weaken(strength)
 
@@ -466,16 +466,16 @@ class Operation:
         return out
 
     def _through(self, js: Sequence[int], amp: float, gamma_deg: float, ends: bool, wanted: Dict[str, Dict[str, Tuple[Any, ...]]],
-                 keep: Dict[str, Dict[str, Tuple[Any, ...]]], slopes: Sequence[int], part: Optional[np.ndarray] = None, alike: bool = True) -> Tuple[List[Dict[str, Any]], Any]:
-        """The positions ``js`` one after the other; ``wanted``, ``keep``: what to bring of the fields, see :meth:`period`.  With ``part``, what the magnets still
-        have, every solved field may take more of it: it comes back beside the points."""
+                 keep: Dict[str, Dict[str, Tuple[Any, ...]]], slopes: Sequence[int], left: Optional[np.ndarray] = None, alike: bool = True) -> Tuple[List[Dict[str, Any]], Any]:
+        """The positions ``js`` one after the other; ``wanted``, ``keep``: what to bring of the fields, see :meth:`period`.  With ``left``, what the magnets still
+        have in every point, every field may take more of it: it comes back beside the points."""
         out, state = [], None
-        if part is not None:
+        if left is not None:
             state = MagnetState(self.machine, self.machine.model if ends else self.flat0, alike=alike)
-            state.part[:] = part
+            state.points[:] = left
             self._weaken(state.strength, ends)
         for j in js:
-            q = self.at(j, self.currents(j, amp, gamma_deg), ends=ends, load=(amp, gamma_deg))
+            q = self.at(j, self.currents(j, amp, gamma_deg), ends=ends, load=(amp, gamma_deg), wear=state)
             if j in slopes:
                 self._around[j] = (q["flat"], q.get("sol"))
             e = {"position": j, "currents": q["currents"], "flat": self._read(q["flat"]), "seconds_flat": q["seconds_flat"]}
@@ -484,13 +484,13 @@ class Operation:
                          misfit=next(h["error"] for h in reversed(q["sol"].info["history"]) if "error" in h))
             brought = {to: {k: {name: f[1](q["flat" if k == "flat" else "sol"], *f[2:]) for name, f in w.items() if f[0] is None or j in f[0]} for k, w in what.items()}
                        for to, what in (("fields", wanted), ("kept", keep))}
-            if state is not None:                                                            # after everything that is read with the magnets this field was solved with
-                if state.update(q["sol"] if ends else q["flat"]):
+            if state is not None:
+                if state.take(q["sol" if ends else "flat"].info["left"]):
                     self._weaken(state.strength, ends)
                 e["lost_pct"] = 100.0 * (1.0 - state.left())
             self._tell(j, e)
             out.append({**e, **brought})
-        return out, None if state is None else state.part.copy()
+        return out, None if state is None else state.points
 
     def _inductances(self, js: Sequence[int]) -> List[Tuple[int, str, np.ndarray]]:
         """``d linkage / d current`` around what was solved last at the positions ``js``, of the section and of the whole machine."""

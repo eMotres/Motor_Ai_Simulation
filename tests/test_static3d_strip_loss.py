@@ -2,6 +2,7 @@
 # Copyright (C) MOTRES d.o.o. and contributors
 """Alternating current in piles of bars against closed forms, and the end turns of a machine."""
 import math
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -78,6 +79,27 @@ def test_a_thin_strip_and_a_pile():
     together = q.loss(A(pile), fast)[0]
     assert alone < law(fast) and together < 8.0 * alone
     assert q.loss(A(pile), slow)[0] == pytest.approx(8.0 * law(slow), rel=5e-3)
+
+
+@pytest.mark.parametrize("wires", [None, (6, 10, 0.42), (2, 3, 0.42)])
+def test_an_even_field_across_the_end_turns_costs_what_the_closed_form_says(machine, wires, monkeypatch):
+    """``sigma w^2 / 24 (B1^2 b^3 h + B2^2 b h^3)`` a metre of strip while the currents are weak, with flat strips and with many round wires alike; and the full
+    matrix of a coil of many wires stays one that can be solved."""
+    from types import SimpleNamespace
+    from motor_ai_sim.simulation.static3d.strip_loss import MOST
+    c = machine.coil
+    if wires:
+        across, layers, d = wires
+        c = replace(c, strip_w=d, strip_h=d, columns=across, column_pitch=1.1 * d, omit=frozenset(), layer_top=tuple(c.layer_top[0] - 1.1 * d * k for k in range(layers)))
+    q = StripLoss(SimpleNamespace(coil=c, section=machine.section), RHO)
+    assert c.turns * 4 <= q.pile.n <= MOST
+    n, B1, B2, f = 48, 0.03, 0.02, 1.0
+    wave = np.cos(2.0 * math.pi * np.arange(n) / n)[:, None, None, None] * np.ones(q._shape)
+    thick = q._v.size > 1                                                                   # one row of cells: thin against its width, the second part is not looked at
+    monkeypatch.setattr(q, "history", lambda: (B1 * wave, B2 * wave))
+    b, h, w = 1e-3 * c.strip_w, 1e-3 * c.strip_h, 2.0 * math.pi * f
+    metre = w * w / (24.0 * RHO) * (B1 ** 2 * b ** 3 * h + (B2 ** 2 * b * h ** 3 if thick else 0.0))
+    assert q.loss(f)["loss"] == pytest.approx(metre * c.turns * 2 * q.coils * q.length.sum(), rel=1e-4)
 
 
 def test_end_turns_of_a_machine(work):

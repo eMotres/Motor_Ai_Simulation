@@ -27,6 +27,9 @@ from .strip_coil import coil_angles_deg
 
 __all__ = ["Pile", "StripLoss"]
 
+#: so many cells may a pile have: its matrix is a full one and is solved harmonic by harmonic
+MOST = 2400
+
 
 class Pile:
     """Long parallel bars cut into cells: centres ``xy`` (2, n) [m], areas ``area`` [m2], number of the bar ``bar`` of every cell, resistivity ``rho`` [Ohm m];
@@ -77,13 +80,19 @@ class StripLoss:
         at, phi = np.array([p[0] for p in places]), np.array([p[1] for p in places])
         self.length = MM * np.array([p[2] for p in places])
         self.along = np.cumsum(self.length) - 0.5 * self.length
+        pos = coil.positions
+        rows = lambda n: across or max(int(round(coil.strip_h / (coil.strip_w / n))), 1)
+        while cells > 2 and len(pos) * cells * rows(cells) > MOST:                                          # many round wires: fewer cells in each of them
+            cells -= 1
+        nh = rows(cells)
         # across a strip: finer towards both edges, where the current goes
         g = 0.5 * coil.strip_w * (1.0 - np.cos(np.linspace(0.0, math.pi, cells + 1)))
         q = 0.6 * g + 0.4 * np.linspace(0.0, coil.strip_w, cells + 1)
         dq, qm = np.diff(q), 0.5 * (q[1:] + q[:-1])
-        nh = across or max(int(round(coil.strip_h / (coil.strip_w / cells))), 1)
         v = ((np.arange(nh) + 0.5) / nh - 0.5) * coil.strip_h
-        pos = coil.positions
+        # the middles of the cells see less of the strip than there is; a little further out the loss in an even field is exact, however few there are
+        qm = 0.5 * coil.strip_w + (qm - 0.5 * coil.strip_w) / math.sqrt(1.0 - float(((dq / coil.strip_w) ** 3).sum()))
+        v = v / math.sqrt(1.0 - nh ** -2.0) if nh > 1 else v
         d = np.concatenate([c * coil.column_pitch + qm for _k, c in pos])                                   # (strips * cells): outward from the inner contour
         y = np.repeat([coil.layer_top[k] - 0.5 * coil.strip_h for k, _c in pos], cells)
         self._shape = (len(places), len(pos), cells)

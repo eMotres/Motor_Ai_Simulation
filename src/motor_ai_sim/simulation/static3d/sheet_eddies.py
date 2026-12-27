@@ -15,8 +15,8 @@ their currents), zero on the outline of the iron.  With ``exp(i w t)`` and the s
 
     div(D H) = 0,        -div(grad(t) / (kf sigma)) + i w (D H)_z = 0.
 
-``t`` lives slab by slab and is eliminated there; what remains for ``omega`` is the static matrix minus a symmetric complex part, solved by conjugate
-gradients with the preconditioner of the static problem.
+``t`` lives slab by slab and is eliminated there; what remains for ``omega`` is the static matrix minus a symmetric complex part, solved step by step for the
+least residual with the preconditioner of the static problem.
 
 Not here: currents in magnets, shaft, housing and copper, and the classical loss inside the thickness of one sheet.
 
@@ -24,27 +24,85 @@ Units: SI."""
 from __future__ import annotations
 
 import math
+from types import MappingProxyType
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 import numpy as np
 import scipy.sparse as sp
 import scipy.sparse.linalg as spl
 
-from .omega import OmegaModel, OmegaSolution
-from .prism import GW, PHI, TRI_W
+from .omega import OmegaSolution
+from .prism import GW, PHI, TRI_W, PrismSpace
 
-__all__ = ["SheetEddies"]
+__all__ = ["SheetEddies", "sheet_currents", "least_residual", "linearised", "in_both"]
+
+
+def sheet_currents(s: PrismSpace, tri: np.ndarray) -> Tuple[np.ndarray, np.ndarray, int]:
+    """Numbers ``(6, T)`` of the current function ``t`` on the sheets ``tri``, -1 on their outline, which no current crosses; signs; how many there are."""
+    rest = np.setdiff1d(np.arange(s.T), tri)
+    red, sign = s.red2[s.conn[:, tri]], s.sgn2[s.conn[:, tri]]
+    free = np.zeros(s.n2, bool)
+    free[red[red >= 0]] = True
+    edge = s.red2[s.conn[:, rest]]
+    free[edge[edge >= 0]] = False
+    number = np.full(s.n2 + 1, -1)
+    number[:-1][free] = np.arange(int(free.sum()))
+    return number[red], sign, int(free.sum())                               # red = -1 reads the last entry, also -1
+
+
+def linearised(sol: OmegaSolution, made: Optional[Dict[Any, Any]] = None, even: Mapping[int, float] = MappingProxyType({})):
+    """``sol.model.tangent(sol, even)``, from the store ``made`` where it was the last one asked for: matrix and preconditioner serve many frequencies."""
+    if made is None:
+        return sol.model.tangent(sol, even)
+    key = tuple(sorted(even.items()))
+    if key not in made:
+        made.clear()                                                                          # the preconditioner is that of the last one, and two matrices are too many
+        made[key] = sol.model.tangent(sol, even)
+    return made[key]
+
+
+def in_both(op, v: np.ndarray) -> np.ndarray:
+    """A real operator on a complex vector."""
+    return op(v.real) + 1j * op(v.imag)
+
+
+def least_residual(A, b: np.ndarray, prec, tol: float, maxiter: int = 300, keep: int = 3) -> Tuple[np.ndarray, np.ndarray, int]:
+    """``A(x) = b`` for a complex matrix with a real, positive preconditioner ``prec``: in every step the smallest residual, measured in the energy norm of
+    ``prec``, along the new direction and the last ``keep`` ones.  ``(x, residual, steps)``.
+
+    Not the conjugate gradients without conjugation that a symmetric complex matrix would allow: their products ``r . r`` are nothing for a field that travels
+    round the machine, whose square is as often negative as positive.  Here the products are lengths."""
+    from scipy.linalg.blas import zaxpy, zdotc
+    b = np.ascontiguousarray(b, complex)
+    x, r, it, old = np.zeros_like(b), b.copy(), 0, []
+    z = in_both(prec, r)
+    ref = math.sqrt(max(zdotc(z, r).real, 0.0))
+    while ref > 0.0 and math.sqrt(max(zdotc(z, r).real, 0.0)) > tol * ref:
+        if it >= maxiter:
+            raise RuntimeError("the linear solver did not converge in %d steps" % maxiter)
+        p, q = z.copy(), A(z)
+        s = in_both(prec, q)
+        for u in old:
+            h = -zdotc(u[2], q) / u[3]
+            p, q, s = (zaxpy(v, w, a=h) for v, w in zip(u, (p, q, s)))
+        size = zdotc(s, q).real
+        a = zdotc(s, r) / size
+        x, r, z = zaxpy(p, x, a=a), zaxpy(q, r, a=-a), zaxpy(s, z, a=-a)
+        old = (old + [(p, q, s, size)])[-keep:]
+        it += 1
+    return x, r, it
 
 
 class SheetEddies:
     """``SheetEddies(solution, {material number: conductivity of the steel [S/m]}).at(1000.0)`` -> inductances and resistances of the coil groups."""
 
-    def __init__(self, sol: OmegaSolution, conductivity: Mapping[int, float]):
+    def __init__(self, sol: OmegaSolution, conductivity: Mapping[int, float], slope: Any = None):
+        """``slope``: what :meth:`OmegaModel.tangent` gave for this solution, where it is at hand."""
         m = sol.model
         if sol.linear_iron or not m._iron:
             raise ValueError("a solution with the magnetisation curve is needed: solve() without linear_iron")
         self.model, self.sol = m, sol
-        self.K, self.F, self.A, tens = m.tangent(sol)
+        self.K, self.F, self.A, tens = m.tangent(sol) if slope is None else slope
         s = m.space
         self._parts: List[Dict[str, Any]] = []
         for g, D in zip(m._iron, tens):
@@ -55,17 +113,9 @@ class SheetEddies:
             if g["on"] is not None:
                 raise ValueError("a sheet material must fill the same triangles in every slab")
             tri = g["tri"]
-            rest = np.setdiff1d(np.arange(s.T), tri)
-            red, sign = s.red2[s.conn[:, tri]], s.sgn2[s.conn[:, tri]]
-            free = np.zeros(s.n2, bool)
-            free[red[red >= 0]] = True
-            edge = s.red2[s.conn[:, rest]]
-            free[edge[edge >= 0]] = False                                   # the current does not leave the outline of the iron
-            number2 = np.full(s.n2 + 1, -1)
-            number2[:-1][free] = np.arange(int(free.sum()))
-            loc = number2[red]                                              # (6, T), red = -1 reads the last entry, also -1
+            red = s.red2[s.conn[:, tri]]
+            loc, sign, nt = sheet_currents(s, tri)
             on = loc >= 0
-            nt = int(free.sum())
             ia, ib = np.repeat(loc, 6, 0), np.tile(loc, (6, 1))
             keep = (ia >= 0) & (ib >= 0)
             ss = np.repeat(sign, 6, 0) * np.tile(sign, (6, 1))
@@ -103,52 +153,55 @@ class SheetEddies:
                         Ft[:, j] = np.bincount(glob[on], v[j][on], nt)
                 self._parts.append({"R": R * h, "M": M, "C": C, "CT": C.T.tocsr(), "Ft": Ft, "slab": int(k), "material": number})
 
-    def at(self, frequency: float, tol: float = 1e-5, maxiter: int = 300) -> Dict[str, Any]:
-        """``{"L": (J, J) [H], "R": (J, J) [Ohm], "loss": [W] in the sheets of each part at 1 A peak in one group, ...}`` of the whole machine."""
-        m, w = self.model, 2.0 * math.pi * float(frequency)
-        K, prec = self.K, m._prec
+    def _operator(self, w: float):
+        """Factors of the current functions at ``w`` and the matrix of the potential that is left when they are eliminated."""
         lu = [spl.splu((q["R"] + 1j * w * q["M"]).tocsc()) for q in self._parts] if w > 0.0 else []
 
-        def both(op, v):
-            return op(v.real) + 1j * op(v.imag)
-
         def A(v):
-            out = both(lambda u: K @ u, v)
+            out = in_both(lambda u: self.K @ u, v)
             for q, f in zip(self._parts, lu):
                 out -= q["C"] @ (1j * w * f.solve(q["CT"] @ v))
             return out
 
+        return lu, A
+
+
+    def at(self, frequency: float, tol: float = 1e-5, maxiter: int = 300) -> Dict[str, Any]:
+        """``{"L": (J, J) [H], "R": (J, J) [Ohm], "loss": [W] in the sheets of each part at 1 A peak in one group, ...}`` of the whole machine."""
+        m, w = self.model, 2.0 * math.pi * float(frequency)
+        lu, A = self._operator(w)
         n = len(self.F)
         lam, loss, its = np.array(self.A, complex), np.zeros((n, len(self._parts))), []
         ts: List[List[np.ndarray]] = []
+        xs: List[np.ndarray] = []
+        left: List[np.ndarray] = []
         for j in range(n):
             b = self.F[j].astype(complex)
             for q, f in zip(self._parts, lu):
                 b -= q["C"] @ (1j * w * f.solve(q["Ft"][:, j].astype(complex)))
-            x = np.zeros_like(b)
-            r = b.copy()
-            z = both(prec, r)
-            p, rho = z.copy(), r @ z                                                     # without conjugation: the matrix is symmetric, not hermitian
-            ref = math.sqrt(abs(np.vdot(r, z)))
-            it = 0
-            while ref > 0.0 and math.sqrt(abs(np.vdot(r, z))) > tol * ref:
-                if it >= maxiter:
-                    raise RuntimeError("the linear solver did not converge in %d steps" % maxiter)
-                q_ = A(p)
-                a = rho / (p @ q_)
-                x += a * p
-                r -= a * q_
-                z = both(prec, r)
-                new = r @ z
-                p = z + (new / rho) * p
-                rho = new
-                it += 1
+            x, r, it = least_residual(A, b, m._prec, tol, maxiter)
             its.append(it)
+            xs.append(x)
+            left.append(r)
             t = [1j * w * f.solve(q["CT"] @ x - q["Ft"][:, j]) for q, f in zip(self._parts, lu)]
             lam[:, j] -= self.F @ x
             for i, (q, v) in enumerate(zip(self._parts, t)):
                 lam[:, j] += q["Ft"].T @ v
                 loss[j, i] = 0.5 * float(np.vdot(v, q["R"] @ v).real)
             ts.append(t)
+        lam -= np.array(xs) @ np.array(left).T                                                # what a residual does to a linkage, whose error is then its square
         k = m.copies
         return {"frequency": float(frequency), "L": lam.real * k, "R": -w * lam.imag * k, "loss": loss * k, "iterations": its, "t": ts}
+
+    def driven(self, frequency: float, flux: Mapping[Tuple[int, int], np.ndarray], tol: float = 1e-4, maxiter: int = 300, currents: bool = False) -> Any:
+        """Loss [W] in the sheets of each part of the mesh when a field from outside alternates across them, with the field of the currents themselves:
+        ``flux[(material number, slab)] = integral(phi_a B_z)`` over the slab, peak values, one per number of :func:`sheet_currents`.  ``currents``: the functions
+        ``t`` of the parts [A/m] beside it."""
+        w = 2.0 * math.pi * float(frequency)
+        lu, A = self._operator(w)
+        g = [np.asarray(flux.get((q["material"], q["slab"]), np.zeros(q["R"].shape[0])), complex) for q in self._parts]
+        b = -sum(q["C"] @ (1j * w * f.solve(v)) for q, f, v in zip(self._parts, lu, g))
+        x, _r, self.steps = least_residual(A, b, self.model._prec, tol, maxiter)
+        t = [1j * w * f.solve(q["CT"] @ x - v) for q, f, v in zip(self._parts, lu, g)]
+        loss = np.array([0.5 * float(np.vdot(v, q["R"] @ v).real) for q, v in zip(self._parts, t)])
+        return (loss, t) if currents else loss

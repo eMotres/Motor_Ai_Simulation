@@ -65,6 +65,7 @@ class RegionSpec:
     bh_curve: Optional[List[Tuple[float, float]]] = None
     kind: str = "air"            # "iron" | "magnet" | "shaft" | "air"
     stack_kf: float = 1.0        # lamination fill factor along z (1 = solid)
+    demag_curve: Optional[List[Tuple[float, float]]] = None      # magnet: its second quadrant (H [A/m], B [T]) at the temperature of the section
 
     @property
     def area_mm2(self) -> float:
@@ -454,12 +455,15 @@ def _clip_to_sector(polys: dict, n_sectors: int) -> dict:
 
 def load_motor_section(geo_override: Optional[dict] = None,
                        n_sectors: Optional[int] = None,
-                       stack_mm: Optional[float] = None) -> MotorSection:
+                       stack_mm: Optional[float] = None,
+                       magnet_temp_c: Optional[float] = None) -> MotorSection:
     """Build the :class:`MotorSection` for the ACTIVE config (or an override).
 
     Read-only: no file is written, no cache is touched, the global config is
     never mutated.  ``stack_mm`` overrides ``motor_length`` for the L-sweep
     WITHOUT touching the cross-section (the cross-section does not depend on it).
+    ``magnet_temp_c``: the magnets at this temperature, by their card's own
+    coefficients; ``None`` = as the card quotes them.
     """
     from motor_ai_sim.cadquery_geometry import CadQueryMotor
     from motor_ai_sim.simulation.fem_solver_2d import (
@@ -496,7 +500,7 @@ def load_motor_section(geo_override: Optional[dict] = None,
     # Materials + per-magnet magnetisation from the 2D solver's own builder.
     layout = build_winding_layout(num_slots, num_poles // 2)
     mats = build_materials({"A": 0.0, "B": 0.0, "C": 0.0}, layout, polys,
-                           0.0, 1e-5, conductors_per_slot(p))
+                           0.0, 1e-5, conductors_per_slot(p), magnet_temp_c=magnet_temp_c)
     m_stator, m_rotor, m_shaft = mats[DOM_STATOR], mats[DOM_ROTOR], mats[DOM_SHAFT]
 
     # Magnet directions come from the FULL-ring polygons: clipping can move a
@@ -547,7 +551,8 @@ def load_motor_section(geo_override: Optional[dict] = None,
         k = int(np.argmin([(cx - a) ** 2 + (cy - b) ** 2
                            for a, b, _, _ in mag_dirs]))
         _, _, Mx, My = mag_dirs[k]
-        _add(f"magnet_{j}", mp, mu_r=mu_rec, M=(Mx, My, 0.0), kind="magnet")
+        _add(f"magnet_{j}", mp, mu_r=mu_rec, M=(Mx, My, 0.0), kind="magnet",
+             demag_curve=list(mats[DOM_MAG_BASE].bh_curve or []) or None)
 
     # Slots / copper / insulation are NON-MAGNETIC and carry no current at
     # I = 0, so they are air and are not meshed as separate regions at all.

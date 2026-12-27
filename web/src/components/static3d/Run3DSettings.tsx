@@ -54,12 +54,12 @@ const Run3DSettings: React.FC<SettingsProps> = ({ plan, preset, busy, foreign, s
     <ToggleButtonGroup exclusive size="small" value={preset} onChange={(_, v) => { if (v) onPreset(v as 'quick' | 'final'); }} aria-label={t('settings.presets')}>
       {(['quick', 'final'] as const).map((p) => <ToggleButton key={p} value={p} sx={{ px: 1.25, py: 0.25, textTransform: 'none', fontSize: 13 }}>{t(`preset.${p}`)}</ToggleButton>)}
     </ToggleButtonGroup>}>
-    {choice('solve_type', ['no_load', 'static', 'angles', 'losses'], caps.solve_types)}
+    {choice('solve_type', ['no_load', 'static', 'period'], caps.solve_types)}
     {box('n_angles')}
     {choice('coil_model', ['strip', 'simplified'], caps.coil_models)}
     {choice('symmetry', ['sector_half', 'sector'], caps.symmetries)}
     {shown('element_order', caps) && choice('element_order', [1, 2], caps.element_orders)}
-    {box('h_gap_mm', 'mm')}{box('h_solid_mm', 'mm')}{box('h_end_mm', 'mm')}
+    {box('h_gap_mm', 'mm')}{box('h_solid_mm', 'mm')}{shown('n_thin', caps) && box('n_thin')}{box('h_end_mm', 'mm')}
     {several('slabs', ['h_stack_mm', 'h_winding_mm'], 'mm')}
     {several('layers', ['layers_stack', 'layers_end', 'layers_air'])}
     {several('air', ['air_radial', 'air_axial'], '× R')}
@@ -69,7 +69,7 @@ const Run3DSettings: React.FC<SettingsProps> = ({ plan, preset, busy, foreign, s
         <Box data-testid="run3d-expected" sx={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', columnGap: 1.25, ml: 1, fontSize: 13, fontWeight: 700 }}>
           {e ? <><span>{time ? t(`time.${time.unit}`, { value: time.value }) : t('expected.noTime')}</span><span>{e.memory_gb != null ? `${e.memory_gb} GB` : t('expected.noMemory')}</span><span>{t('expected.cells', { value: thousands(e.cells) })}</span></> : <span>–</span>}
         </Box>
-        {e?.basis && <HelpTip title={`${t('expected.basis', { from: e.basis.from, cells: thousands(e.basis.cells), time: t(`time.${span(e.basis.seconds).unit}`, { value: span(e.basis.seconds).value }) })} ${e.memory_basis ? t('expected.memoryBasis', { from: e.memory_basis }) : t('expected.memoryNone')}${e.daxis_s ? ` ${t('expected.daxis', { n: e.daxis_s })}` : ''}`} />}
+        {e?.basis && <HelpTip title={`${t('expected.basis', { from: e.basis.from, cells: thousands(e.basis.cells), time: t(`time.${span(e.basis.seconds).unit}`, { value: span(e.basis.seconds).value }) })} ${e.memory_basis ? t('expected.memoryBasis', { from: e.memory_basis }) : t('expected.memoryNone')}${e.daxis_s ? ` ${t('expected.daxis', { n: e.daxis_s })}` : ''} ${t('expected.limits', { memory: plan.limits.memory_gb, process: plan.limits.process_gb ?? plan.limits.memory_gb })}`} />}
       </Row>
     </Box>
     {plan.problems.map((p) => <Alert key={`${p.field}${p.text}`} severity="error" sx={{ py: 0, my: 0.5, fontSize: 13 }}>{problemText(t, p)}</Alert>)}

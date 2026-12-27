@@ -68,6 +68,9 @@ _WORKER_MODULE = "motor_ai_sim.simulation.gmsh_worker_main"
 _MODE_ENV = "MOTOR_AI_SIM_GMSH_WORKER_MODE"
 _TIMEOUT_ENV = "MOTOR_AI_SIM_GMSH_WORKER_TIMEOUT_S"
 _PYTHON_ENV = "MOTOR_AI_SIM_GMSH_WORKER_PYTHON"
+#: read by ``gmsh_worker_main``: who starts the worker, so that it ends with it
+#: even while gmsh is busy
+_STARTER_ENV = "MOTOR_AI_SIM_GMSH_WORKER_STARTER"
 
 #: A static 3-D or a fine 2-D OCC mesh can legitimately take minutes; the
 #: timeout is a hang guard, not a performance budget.
@@ -130,6 +133,8 @@ def _worker_env() -> Dict[str, str]:
     for var in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS",
                 "GMSH_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
         env[var] = "1"
+    main = threading.current_thread() is threading.main_thread()
+    env[_STARTER_ENV] = "%d%s" % (os.getpid(), ":main" if main else "")
     # The worker must import the SAME motor_ai_sim the caller runs (a test
     # session or script may have put src/ on sys.path without PYTHONPATH),
     # and resolve "tests.*" helpers from the caller's working directory.

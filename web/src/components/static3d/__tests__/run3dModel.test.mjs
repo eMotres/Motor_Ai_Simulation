@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import {
-  canShow, countOf, fieldsNeeded, keptScale, fmt, fmtDiff, freeId, idle, modeOf, modesOf, newSection, NEW_KINDS, partGroups, periodRows, pickRun, problemText, QUANTITIES, quantityOf, readSections, span, startSections, typed, withMode, shown } from '../run3dModel.ts';
+  canShow, countOf, fieldsNeeded, keptScale, fmt, fmtDiff, freeId, idle, modeOf, modesOf, newSection, NEW_KINDS, partGroups, periodRows, pickRun, pointOf2d, problemText, QUANTITIES, quantityOf, readSections, span, startSections, typed, withMode, shown } from '../run3dModel.ts';
 
 const REACH = { r: 20, z0: -6, z1: 6 };
 const read = (p) => fs.readFileSync(new URL(p, import.meta.url), 'utf8');
@@ -49,7 +49,7 @@ test('numbers: three digits, a true minus for a difference, a dash for nothing',
 });
 test('a field the solver does not read is off, and says which of the two reasons it is', () => {
   const caps = { unused: { static: ['element_order'] } };
-  assert.deepEqual([idle('n_angles', 'static', caps), idle('n_angles', 'angles', caps), idle('element_order', 'static', caps), idle('coil_model', 'no_load', caps), idle('h_gap_mm', 'static', caps)], ['question', null, 'solver', 'question', null]);
+  assert.deepEqual([idle('n_angles', 'static', caps), idle('n_angles', 'period', caps), idle('element_order', 'static', caps), idle('coil_model', 'no_load', caps), idle('h_gap_mm', 'static', caps)], ['question', null, 'solver', 'question', null]);
 });
 test('a setting only another solver has is not on the page, one this solver reads for some question is', () => {
   const caps = { solve_types: ['no_load', 'static'], unused: { no_load: ['h_stack_mm', 'h_end_mm'], static: ['h_stack_mm', 'element_order', 'h_end_mm'] } };
@@ -75,6 +75,12 @@ test('parts of the mesh and of the winding fall into the groups of the tree, the
   assert.deepEqual(g.map((x) => [x.kind, x.parts.length]), [['stator', 1], ['coil', 1], ['magnet', 2], ['other', 1]]);
 });
 
+test('a point of a six-phase winding keeps what it says about its two sets', () => {
+  const body = { I_phase_rms: 10, gamma_deg: 5, rpm: 3000, coil_temp_c: 120, connection: '2S', star_delta: 'star', mode: 'motor', drive: 'current' };
+  const p = pointOf2d({ ...body, six_phase_open_set: 2, set_current_scale: { 1: 1, 2: 0.5 } });
+  assert.deepEqual([p.current_A_rms, p.six_phase_open_set, p.set_current_scale], [10, 2, { 1: 1, 2: 0.5 }]);
+  assert.deepEqual(['six_phase_open_set', 'set_current_scale'].filter((k) => k in pointOf2d({ ...body, set_current_scale: null })), []);
+});
 test('a problem is said in the language of the page, the tolerance in percent; an unknown one in the words of the server', () => {
   const require = createRequire(import.meta.url), { default: i18next } = { default: require('i18next') }, ICU = require('i18next-icu');
   const inst = (i18next.default ?? i18next).createInstance(); inst.use(ICU.default ?? ICU);
@@ -94,9 +100,10 @@ test('both languages have a word for every quantity, row, stage, problem and war
   const need = QUANTITIES.map((q) => `quantity.${q.id}`), compare = py('field3d/compare.py'), all = ['engine', 'settings', 'inputs', 'compare', 'run_format'].map((f) => py(`field3d/${f}.py`)).join('\n') + py('routes/field3d.py');
   need.push(...[...compare.matchAll(/^\s+\("([a-z][A-Za-z_]+)", "[^"]*", /gm)].map((m) => `row.${m[1]}`), ...[...compare.matchAll(/^\s*\(?"(loss_[a-z_]+W)"/gm)].map((m) => `row.${m[1]}`));
   need.push(...[...all.matchAll(/(?:problem|InputError)\([^,\n]+, "([a-z_]+)"/g)].map((m) => `problem.${m[1]}`), ...[...all.matchAll(/\.warning\("([a-z_]+)"\)/g)].map((m) => `warning.${m[1]}`));
-  need.push(...[...compare.matchAll(/"missing": "([a-z_]+)"/g)].map((m) => `missing2d.${m[1]}`));
-  need.push(...['daxis', 'mesh', 'coil', 'solve', 'torque', 'losses', 'write', 'done'].map((s) => `stage.${s}`));
-  for (const kind of ['row.torque', 'row.loss', 'problem.', 'warning.', 'missing2d.']) assert.ok(need.some((k) => k.startsWith(kind)), `nothing found for ${kind}`);
+  need.push(...[...(compare + py('field3d/card2d.py')).matchAll(/"missing": "([a-z_]+)"/g)].map((m) => `missing2d.${m[1]}`));
+  need.push(...[...compare.matchAll(/notes\.append\("([a-z_]+)"\)/g)].map((m) => `note.${m[1]}`), ...[...compare.match(/^LEFT_OUT = \((.*)\)$/m)[1].matchAll(/"([a-z]+)"/g), [0, 'sleeve'], [0, 'title']].map((m) => `leftOut.${m[1]}`));
+  need.push(...['daxis', 'mesh', 'coil', 'solve', 'demag', 'torque', 'losses', 'write', 'done'].map((s) => `stage.${s}`));
+  for (const kind of ['row.torque', 'row.loss', 'problem.', 'warning.', 'missing2d.', 'note.', 'leftOut.housing']) assert.ok(need.some((k) => k.startsWith(kind)), `nothing found for ${kind}`);
   for (const k of new Set(need)) for (const [l, o] of [['en', EN], ['zh-CN', ZH]]) assert.equal(typeof at(o, k), 'string', `${l} ${k}`);
 });
 

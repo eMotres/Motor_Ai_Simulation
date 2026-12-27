@@ -2360,6 +2360,10 @@ def compact_em_run(sbres: Dict[str, Any]) -> Dict[str, Any]:
             f = _f(v) if isinstance(v, (int, float)) else None
             if f is not None:
                 nums[k] = f
+    # the per cent of remanence the magnets lost for good (volume mean): it lies one level deeper in the summary
+    lost = _f((summary.get("demag") or {}).get("loss_pct")) if isinstance(summary.get("demag"), dict) else None
+    if lost is not None:
+        nums["magnet_lost_pct"] = lost
     # the shaft-power convention of these numbers rides with them (1 = core loss on the shaft; shaft_convention)
     # ... with the FULL context its shaft numbers cannot be read without (marker, factor, torque side, the rotor-in-field
     # bool, mode and speed keep their own types); a summary on the earlier convention files exactly what it did before

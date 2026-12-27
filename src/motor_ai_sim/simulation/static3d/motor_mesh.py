@@ -48,13 +48,13 @@ import logging
 import math
 import threading
 import time
-from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Sequence, Tuple
+from dataclasses import dataclass, field, replace
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
 from .meshes import TaggedTetMesh, _GMSH_LOCK
-from .motor_geometry import MM, MotorSection
+from .motor_geometry import MM, MotorSection, RegionSpec, _clip_to_sector
 
 log = logging.getLogger(__name__)
 
@@ -189,6 +189,119 @@ def physical_mesh_sizes(section: MotorSection,
                 n_magnet=int(n_magnet))
 
 
+#: iron is thin below this many triangles of the solid parts; the smallest triangle it asks for [mm]: iron thinner than ``across`` of them is the end of a wedge,
+#: not a neck, for no sheet is punched thinner than it is thick
+THIN_BELOW, THIN_LEAST_MM = 0.5, 0.05
+#: so often is a section meshed again, finer where fewer triangles than asked for lie across thin iron
+THIN_AGAIN = 3
+#: so many mm away from thin iron the triangles are one mm larger
+THIN_GROWS = 2.5
+
+
+def thin_places(section: MotorSection, h: float, across: float, side: str = "") -> List[Tuple[float, float, float, float, float, float]]:
+    """``(x, y, size, thickness, ux, uy)`` [mm] along the walls of the iron, wherever the iron between two walls that face each other is thinner than half a
+    triangle of the size ``h``: ``size`` = thickness / ``across``, ``(ux, uy)`` the direction straight through the iron.
+
+    A neck at the shaft, a rib over a magnet, the tip of a tooth: thin iron saturates, and the field in it changes from one millimetre to the next.  On a spoke
+    rotor whose necks of 1.8 mm got triangles as coarse as its poles the linkage of the magnets came out 3 % too small; with two across, 0.1 %.
+    A place is thin where the wall opposite, straight through the iron, turns its back to this one: a sharp corner is not.  From the whole machine, where the
+    section has it: a cut through the middle of a neck is no wall."""
+    whole = section.polys_full or {r.name: r.polygon for r in section.regions}
+    out: List[Tuple[float, float, float, float, float, float]] = []
+    for name in (side,) if side else ("rotor", "stator"):
+        if whole.get(name) is None:
+            continue
+        walls = []
+        for part in _poly_parts(whole[name]):
+            for k, ring in enumerate(_shapely_rings(part)):
+                q = np.array(ring)
+                x, y = q[:, 0], q[:, 1]
+                ccw = float((x * np.roll(y, -1) - np.roll(x, -1) * y).sum()) > 0.0
+                q = q if ccw == (k == 0) else q[::-1]                                   # the iron lies on the left
+                walls.append(np.stack([q, np.roll(q, -1, axis=0)]))
+        a, b = np.concatenate(walls, axis=1)
+        d = b - a
+        long = np.hypot(d[:, 0], d[:, 1])
+        a, d, long = a[long > 1e-6], d[long > 1e-6], long[long > 1e-6]
+        n = np.stack([-d[:, 1], d[:, 0]], 1) / long[:, None]
+        m = np.maximum(np.ceil(long / (0.5 * h)).astype(int), 1)
+        i = np.repeat(np.arange(len(a)), m)
+        s = (np.arange(i.size) - np.repeat(np.cumsum(m) - m, m) + 0.5) / m[i]
+        x = a[i] + s[:, None] * d[i]
+        thick = np.full(i.size, np.inf)
+        for lo in range(0, i.size, 256):                                                # rays against walls
+            j = slice(lo, lo + 256)
+            o, u = x[j], n[i[j]]
+            det = u[:, None, 0] * d[None, :, 1] - u[:, None, 1] * d[None, :, 0]
+            w = a[None] - o[:, None]
+            with np.errstate(divide="ignore", invalid="ignore"):
+                t = (w[..., 0] * d[None, :, 1] - w[..., 1] * d[None, :, 0]) / det
+                v = (w[..., 0] * u[:, None, 1] - w[..., 1] * u[:, None, 0]) / det
+            t = np.where((np.abs(det) > 1e-12) & (v >= -1e-9) & (v <= 1.0 + 1e-9) & (t > 1e-6), t, np.inf)
+            k = t.argmin(1)
+            back = (u * n[k]).sum(1) < -0.8
+            thick[j] = np.where(back, t[np.arange(k.size), k], np.inf)
+        on = (thick < THIN_BELOW * h) & (thick >= THIN_LEAST_MM * across)
+        out += [(float(p[0]), float(p[1]), float(q) / across, float(q), float(w[0]), float(w[1])) for p, q, w in zip(x[on], thick[on], n[i[on]])]
+    return out
+
+
+def layers_across(sect: Section2D, places: Sequence[Tuple[float, ...]], samples: int = 12) -> np.ndarray:
+    """How many triangles the mesh ``sect`` really has across every one of :func:`thin_places`: one over the part of the thickness that the tallest triangle on
+    the way through the iron takes; 1 = a triangle from wall to wall.  A way that leaves the sector goes on in its copy."""
+    import shapely
+    if not len(places):
+        return np.empty(0)
+    q, a = np.array(places, float), math.radians(float(sect.meta["sector_deg"]))
+    s = (np.arange(samples) + 0.5) / samples
+    way = q[:, None, :2] + (s[None, :] * q[:, 3:4])[..., None] * q[:, None, 4:6]
+    k = np.floor(np.mod(np.arctan2(way[..., 1], way[..., 0]), 2.0 * math.pi) / a) if a < 2.0 * math.pi - 1e-9 else np.zeros(way.shape[:2])
+    back = np.exp(-1j * a * k)
+    here = (way[..., 0] + 1j * way[..., 1]) * back
+    iron = np.isin(sect.tri_region, [v for n, v in sect.names.items() if n in ("rotor", "stator")])
+    corner = (sect.p[0] + 1j * sect.p[1])[sect.t[:, iron]]                          # (3, triangles)
+    tree = shapely.STRtree(shapely.polygons(np.stack([corner.real, corner.imag], -1).transpose(1, 0, 2)))
+    at, tri = tree.query(shapely.points(here.real.ravel(), here.imag.ravel()), predicate="intersects")
+    place = at // samples
+    v = corner[:, tri] * np.conj(back.ravel()[at]) - (q[place, 0] + 1j * q[place, 1])
+    along = np.clip((v.real * q[place, 4] + v.imag * q[place, 5]) / q[place, 3], 0.0, 1.0)
+    tall = np.zeros(len(q))
+    np.maximum.at(tall, place, along.max(0) - along.min(0))
+    return np.divide(1.0, tall, out=np.zeros(len(q)), where=tall > 0.0)
+
+
+def _mesh_with_thin(places: List[Tuple[float, ...]], across: float, build: Any) -> Tuple[Section2D, List[Tuple[float, float]]]:
+    """``(mesh, [(thickness, triangles across it)])`` of the thin places in the first sector of ``build(places)``, meshed again with smaller triangles where they
+    are fewer than ``across``, to the nearest whole number."""
+    for _ in range(THIN_AGAIN):
+        sect = build(tuple(places))
+        a = math.radians(float(sect.meta["sector_deg"]))
+        mine = [i for i, q in enumerate(places) if math.atan2(q[1], q[0]) % (2.0 * math.pi) < a]
+        got = layers_across(sect, [places[i] for i in mine])
+        few = {i for i, g in zip(mine, got) if g < across - 0.5}
+        if not few:
+            break
+        turn = lambda q, j: (q[0] * math.cos(j * a) - q[1] * math.sin(j * a), q[0] * math.sin(j * a) + q[1] * math.cos(j * a))            # noqa: E731
+        spots = np.array([turn(places[i], j) for i in few for j in (-1, 0, 1)])
+        near = lambda q: float(np.hypot(spots[:, 0] - q[0], spots[:, 1] - q[1]).min()) <= q[3]                                            # noqa: E731
+        places = [(q[0], q[1], 0.7 * q[2], *q[3:]) if near(q) else q for q in places]
+    return sect, [(places[i][3], float(g)) for i, g in zip(mine, got)]
+
+
+def _thin_report(across: float, found: List[Tuple[float, float]]) -> Dict[str, Any]:
+    """What a mesh says about its thin iron: how many triangles were asked for, how many the worst place has and how thick the iron is there."""
+    worst = min(found, key=lambda q: q[1]) if found else None
+    return {"asked": float(across), "places": len(found), **({"across": worst[1], "at_mm": worst[0], "thinnest_mm": min(q[0] for q in found),
+                                                              "few": sum(q[1] < across - 0.5 for q in found)} if worst else {})}
+
+
+def ring_points(section: MotorSection, n: int) -> np.ndarray:
+    """``(2, ...)`` [mm]: the corners of the ring of ``n`` equal chords in the middle of the air gap of one sector; both cuts for a sector, no corner twice for a
+    whole machine."""
+    a = math.radians(section.sector_deg) * np.arange(n + (1 if section.n_sectors > 1 else 0)) / n
+    return section.mid_r_mm * np.stack([np.cos(a), np.sin(a)])
+
+
 def build_section_mesh_2d(section: MotorSection,
                           r_box_mm: Optional[float] = None,
                           box_factor: float = 4.0,
@@ -197,7 +310,8 @@ def build_section_mesh_2d(section: MotorSection,
                           h_far: Optional[float] = None,
                           grade_far: float = 1.0,
                           verbose: bool = False,
-                          lines: Sequence[Sequence[Tuple[float, float]]] = ()) -> Section2D:
+                          lines: Sequence[Sequence[Tuple[float, float]]] = (),
+                          ring: int = 0, thin: float = 0.0) -> Section2D:
     """Mesh the sector cross-section out to an air disk of radius ``r_box_mm``.
 
     ``h_gap`` is the element size at the air-gap surfaces, ``h_solid`` inside and
@@ -211,15 +325,28 @@ def build_section_mesh_2d(section: MotorSection,
     material changes there (the outline of a coil side).  They must stay inside
     the sector and clear of its cuts.
 
+    ``ring`` = N: the circle in the middle of the air gap is a line of the mesh, N
+    equal triangle edges from cut to cut, so that the rotor can be turned by whole
+    edges against the stator (:mod:`rotation`).
+
+    ``thin`` > 0: that many triangles across thin iron (:func:`thin_places`).  ``meta["thin"]`` says what came out.
+
     Runs out of process (see ``motor_ai_sim.simulation.gmsh_worker``).
     """
     from motor_ai_sim.simulation import gmsh_worker
 
-    return gmsh_worker.call(
-        "motor_ai_sim.simulation.static3d.motor_mesh:_build_section_mesh_2d_impl",
-        args=(section, r_box_mm, box_factor, h_gap, h_solid, h_far,
-              grade_far, verbose, tuple(tuple((float(x), float(y)) for x, y in q) for q in lines)),
-    )
+    def build(places: Sequence[Tuple[float, ...]]) -> Section2D:
+        return gmsh_worker.call(
+            "motor_ai_sim.simulation.static3d.motor_mesh:_build_section_mesh_2d_impl",
+            args=(section, r_box_mm, box_factor, h_gap, h_solid, h_far,
+                  grade_far, verbose, tuple(tuple((float(x), float(y)) for x, y in q) for q in lines), int(ring)),
+            kwargs=dict(thin=places))
+
+    if not thin > 0:
+        return build(())
+    sect, found = _mesh_with_thin(thin_places(section, h_solid, thin), thin, build)
+    sect.meta["thin"] = _thin_report(thin, found)
+    return sect
 
 
 def _build_section_mesh_2d_impl(section: MotorSection,
@@ -230,8 +357,10 @@ def _build_section_mesh_2d_impl(section: MotorSection,
                           h_far: Optional[float] = None,
                           grade_far: float = 1.0,
                           verbose: bool = False,
-                          lines: Sequence[Sequence[Tuple[float, float]]] = ()) -> Section2D:
-    """Worker-side implementation of ``build_section_mesh_2d``."""
+                          lines: Sequence[Sequence[Tuple[float, float]]] = (),
+                          ring: int = 0, side: str = "", arcs: int = 16, thin: Sequence[Tuple[float, ...]] = ()) -> Section2D:
+    """Worker-side implementation of ``build_section_mesh_2d``.  ``side`` = "rotor" / "stator": only what lies inside / outside the ring; ``arcs``: the
+    fewest pieces of the outer circle; ``thin``: :func:`thin_places`."""
     import gmsh
 
     r_box = float(r_box_mm if r_box_mm else box_factor * section.r_stator_out_mm)
@@ -254,7 +383,7 @@ def _build_section_mesh_2d_impl(section: MotorSection,
         try:
             gmsh.option.setNumber("General.Terminal", 1 if verbose else 0)
             gmsh.option.setNumber("Geometry.Tolerance", 1e-6)
-            gmsh.option.setNumber("Geometry.ToleranceBoolean", 1e-3)
+            gmsh.option.setNumber("Geometry.ToleranceBoolean", JOINED_MM)
             gmsh.model.add("static3d_section")
             occ = gmsh.model.occ
 
@@ -286,9 +415,12 @@ def _build_section_mesh_2d_impl(section: MotorSection,
             # The arc is discretised to the FAR element size, not finely: every
             # polygon segment forces at least one element, so a 1 deg arc would
             # pin ~360 elements onto a boundary where nothing happens.
-            n_arc = max(16, int(math.ceil(a_sec * r_box / h_far)))
+            n_arc = max(arcs, int(math.ceil(a_sec * r_box / h_far)))
             arc = [(0.0, 0.0)] if section.n_sectors > 1 else []
-            for i in range(n_arc + 1):
+            if side:
+                circle = [(float(x), float(y)) for x, y in ring_points(section, ring).T]
+                arc = arc + circle if side == "rotor" else circle[::-1]
+            for i in range(n_arc + 1 if side != "rotor" else 0):
                 th = a_sec * i / n_arc
                 arc.append((r_box * math.cos(th), r_box * math.sin(th)))
             if section.n_sectors > 1:
@@ -297,6 +429,9 @@ def _build_section_mesh_2d_impl(section: MotorSection,
             box_s = occ.addPlaneSurface([_loop(arc)])
             tool_tags = [_surface(pl) for _nm, pl in solids]
             seams = [occ.addLine(_pt(*a), _pt(*b)) for q in lines for a, b in zip(q[:-1], q[1:])]
+            if ring and not side:
+                circle = [_pt(*q) for q in ring_points(section, ring).T]
+                seams += [occ.addLine(a, b) for a, b in zip(circle, circle[1:] + ([] if section.n_sectors > 1 else circle[:1]))]
             occ.fragment([(2, box_s)], [(2, t) for t in tool_tags] + [(1, c) for c in seams])
             occ.synchronize()
 
@@ -307,6 +442,10 @@ def _build_section_mesh_2d_impl(section: MotorSection,
             # sector build is clean, and the integrity checks below make sure a
             # future one that is not fails loudly instead of quietly.
             solid_curves = _curves_on_solid_boundaries(gmsh, section, r_box)
+            if side:                                          # where one piece ends and the next begins there is nothing to resolve
+                ends = [(0.0, 1.0), (math.sin(a_sec), math.cos(a_sec))]
+                mid = {c: gmsh.model.occ.getCenterOfMass(1, c)[:2] for c in solid_curves}
+                solid_curves = [c for c in solid_curves if min(abs(mid[c][0] * u - mid[c][1] * v) for u, v in ends) > 1e-6]
             # gap curves: everything whose centre of mass sits within the gap band
             r_lo = section.r_rotor_out_mm - 0.05
             r_hi = section.r_stator_in_mm + 0.05
@@ -347,8 +486,26 @@ def _build_section_mesh_2d_impl(section: MotorSection,
             f.setNumber(4, "DistMin", 0.30)
             f.setNumber(4, "DistMax", max(2.5, 6.0 * h_solid))
 
+            use = [2.0, 4.0]
+            # both sides of a cut see the same thin places; one pair of fields for every size, in steps of a quarter
+            near = [q for q in thin if a_sec > math.pi / 2 or -0.5 * a_sec < math.atan2(q[1], q[0]) < 1.5 * a_sec]
+            kind = [math.floor(math.log(q[2]) / math.log(1.25)) for q in near]
+            for j in sorted(set(kind)):
+                on = [q for q, w in zip(near, kind) if w == j]
+                own = [float(occ.addPoint(q[0], q[1], 0.0)) for q in on]
+                occ.synchronize()
+                k, size, reach = 2 * len(use) + 6, 1.25 ** j, 0.6 * max(q[3] for q in on)
+                f.add("Distance", k)
+                f.setNumbers(k, "PointsList", own)
+                f.add("Threshold", k + 1)
+                f.setNumber(k + 1, "InField", k)
+                f.setNumber(k + 1, "SizeMin", size)
+                f.setNumber(k + 1, "SizeMax", h_far)
+                f.setNumber(k + 1, "DistMin", reach)
+                f.setNumber(k + 1, "DistMax", reach + THIN_GROWS * (h_far - size))
+                use.append(float(k + 1))
             f.add("Min", 5)
-            f.setNumbers(5, "FieldsList", [2.0, 4.0])
+            f.setNumbers(5, "FieldsList", use)
             f.setAsBackgroundMesh(5)
             gmsh.option.setNumber("Mesh.MeshSizeExtendFromBoundary", 0)
             gmsh.option.setNumber("Mesh.MeshSizeFromPoints", 0)
@@ -356,6 +513,13 @@ def _build_section_mesh_2d_impl(section: MotorSection,
             gmsh.option.setNumber("Mesh.MeshSizeMin", 0.25 * h_gap)
             gmsh.option.setNumber("Mesh.MeshSizeMax", h_far)
             gmsh.option.setNumber("Mesh.Algorithm", 6)
+
+            if ring:                                          # one element per piece of the ring, whatever the size field wants there
+                r_ring = section.mid_r_mm * math.cos(a_sec / (2.0 * ring))
+                for (_d, c) in gmsh.model.getEntities(1):
+                    cm = gmsh.model.occ.getCenterOfMass(1, c)
+                    if abs(math.hypot(cm[0], cm[1]) - r_ring) < 1e-5 and abs(gmsh.model.occ.getMass(1, c) - 2.0 * section.mid_r_mm * math.sin(a_sec / (2.0 * ring))) < 1e-5:
+                        gmsh.model.mesh.setTransfiniteCurve(c, 2)
 
             # ---- rotational periodicity on the two radial cuts ------------
             n_per = 0
@@ -368,7 +532,7 @@ def _build_section_mesh_2d_impl(section: MotorSection,
             sect.meta = dict(h_gap=h_gap, h_solid=h_solid, h_far=h_far,
                              r_box_mm=r_box, n_periodic_curves=n_per,
                              n_sectors=int(section.n_sectors),
-                             sector_deg=float(section.sector_deg),
+                             sector_deg=float(section.sector_deg), ring=int(ring),
                              mesh_time_s=time.perf_counter() - t0)
         finally:
             try:
@@ -376,6 +540,127 @@ def _build_section_mesh_2d_impl(section: MotorSection,
             except Exception:
                 pass
     return sect
+
+
+#: The thickness of what the copies of one piece and the machine they stand for may not share, as a part of the outer radius.  The circles are polygons whose
+#: corners do not repeat with the coils and the poles: 0.2e-4 ... 2.4e-4 on the machines of the catalogue, measured.
+PIECE_TOL = 4e-4
+
+
+def equal_pieces(section: MotorSection) -> Tuple[int, int]:
+    """How many equal pieces the rotor and the stator of the sector can be made of: poles, and coils (every second tooth is wound, so two slots are one piece).
+    A stator whose sector does not hold a whole number of coils is one piece."""
+    coils, odd = divmod(section.num_slots, 2)
+    return section.num_poles // section.n_sectors, 1 if odd or coils % section.n_sectors else coils // section.n_sectors
+
+
+def one_piece(section: MotorSection, side: str) -> MotorSection:
+    """One pole of the rotor or one coil pitch of the stator, from the cut at 0 on, as a section of its own (geometry only).  The whole side of the sector
+    where its poles or its coils are not alike."""
+    kinds = {"stator": "iron", "rotor": "iron", "shaft": "shaft"}
+    for n in (equal_pieces(section)[side == "stator"], 1):
+        cut = _clip_to_sector(section.polys_full, section.n_sectors * n)
+        parts = [(k, cut.get(k)) for k in (("stator",) if side == "stator" else ("rotor", "shaft"))]
+        parts += [] if side == "stator" else [(f"magnet_{j}", mp) for j, (mp, _pol) in enumerate(cut.get("magnets", []))]
+        piece = replace(section, n_sectors=section.n_sectors * n, sector_deg=section.sector_deg / n, polys_full=None,
+                        regions=[RegionSpec(name=k, polygon=q, kind=kinds.get(k, "magnet")) for k, q in parts if q is not None and not q.is_empty and q.area > 1e-9])
+        if n == 1 or _makes_up(section, piece, n):
+            break
+    return piece
+
+
+def _makes_up(section: MotorSection, piece: MotorSection, n: int) -> bool:
+    """Whether ``n`` copies of ``piece`` are the machine."""
+    from shapely.affinity import rotate
+    from shapely.ops import unary_union
+    part = lambda q: q.name.split("_")[0]                                               # all magnets together: a cut may go through one
+    for name in {part(r) for r in piece.regions}:
+        own = unary_union([rotate(r.polygon, k * piece.sector_deg, origin=(0.0, 0.0)) for r in piece.regions if part(r) == name for k in range(n)])
+        there = unary_union([r.polygon for r in section.regions if part(r) == name])
+        if not own.symmetric_difference(there).buffer(-0.5 * PIECE_TOL * section.r_stator_out_mm).is_empty:
+            return False
+    return True
+
+
+def _go_round(cell: Section2D, n: int, closed: bool) -> Tuple[np.ndarray, np.ndarray]:
+    """``(points, triangles)`` of ``cell`` repeated ``n`` times: triangle ``i`` of copy ``k`` is number ``k * n_tri + i``, its corners in the same order."""
+    a = math.radians(cell.meta["sector_deg"])
+    N = cell.p.shape[1]
+    own = np.arange(n * N).reshape(n, N)
+    for k in range(n if closed else n - 1):
+        own[k, cell.slaves] = own[(k + 1) % n, cell.masters]                      # the far cut of a copy is the near cut of the next one
+    own[:, np.hypot(cell.p[0], cell.p[1]) < 1e-6] = own[0, np.hypot(cell.p[0], cell.p[1]) < 1e-6]
+    c, s = np.cos(a * np.arange(n)), np.sin(a * np.arange(n))
+    x = np.stack([c[:, None] * cell.p[0] - s[:, None] * cell.p[1], s[:, None] * cell.p[0] + c[:, None] * cell.p[1]]).reshape(2, -1)
+    ids, t = np.unique(own[:, cell.t].transpose(1, 0, 2).reshape(3, -1), return_inverse=True)
+    return x[:, ids], t.reshape(3, -1)
+
+
+def _regions_round(section: MotorSection, piece: MotorSection, cell: Section2D, n: int) -> Tuple[np.ndarray, Dict[str, int]]:
+    """The region of every triangle of the copies, in the numbers :func:`_classify_triangles` gives the section: that of its original, a magnet by the place
+    it has turned to.  Not from the triangle's own place: the circles of a copy run beside those of the section by less than a thin triangle."""
+    from shapely.affinity import rotate
+    names = {"air": 0, **{r.name: k for k, r in enumerate(section.regions, 1)}}
+    out = np.zeros((n, len(cell.names)), np.int64)
+    for r in piece.regions:
+        for k in range(n):
+            spot = rotate(r.polygon, k * piece.sector_deg, origin=(0.0, 0.0)).representative_point()
+            out[k, cell.names[r.name]] = names[r.name] if r.kind != "magnet" else next(names[q.name] for q in section.regions if q.polygon.contains(spot))
+    return out[:, cell.tri_region].ravel(), names
+
+
+def build_repeated_mesh_2d(section: MotorSection, ring: int, *, box_factor: float, h_gap: float, h_solid: float, h_far: float, grade_far: float = 1.0,
+                           lines: Sequence[Sequence[Tuple[float, float]]] = (), thin: float = 0.0) -> Section2D:
+    """The cross-section out of equal pieces: one pole of the rotor and one coil pitch of the stator are meshed, each up to the ring of ``ring`` equal edges in
+    the middle of the air gap, and repeated round the sector.
+
+    Every pole then has the same triangles at the same places, and so has every coil.  What the solver carries from one pole to the next (the state of the
+    magnets, the history of the steel from one sixth of a period) goes from a triangle to its own image, nothing is looked up nearby; and no pole differs from
+    another because of its mesh.  ``lines`` as in :func:`build_section_mesh_2d`, for the piece of the stator alone (:func:`one_piece`), and ``thin``."""
+    from motor_ai_sim.simulation import gmsh_worker
+    t0 = time.perf_counter()
+    r_box = float(box_factor * section.r_stator_out_mm)
+    a_sec = math.radians(section.sector_deg)
+    p, t, tri_region, meta, found = [], [], [], {}, []
+    for side, own in (("rotor", ()), ("stator", tuple(tuple((float(x), float(y)) for x, y in q) for q in lines))):
+        piece = one_piece(section, side)
+        n = piece.n_sectors // section.n_sectors
+        if ring % n:
+            raise ValueError("a ring of %d edges cannot be shared by %d pieces of the %s" % (ring, n, side))
+
+        def build(places: Sequence[Tuple[float, ...]]) -> Section2D:
+            return gmsh_worker.call("motor_ai_sim.simulation.static3d.motor_mesh:_build_section_mesh_2d_impl",
+                                    args=(piece, r_box, box_factor, h_gap, h_solid, h_far, grade_far, False, own, ring // n, side, -(-16 // n)), kwargs=dict(thin=places))
+
+        cell, seen = _mesh_with_thin(thin_places(section, h_solid, thin, side), thin, build) if thin > 0 else (build(()), [])
+        found += seen
+        x, y = _go_round(cell, n, section.n_sectors == 1)
+        meta[side] = (sum(q.shape[1] for q in t), cell.n_tri, n)
+        named, names = _regions_round(section, piece, cell, n)
+        tri_region.append(named)
+        t.append(y + sum(q.shape[1] for q in p))
+        p.append(x)
+    n_rotor = p[0].shape[1]
+    p, t = np.hstack(p), np.hstack(t)
+    # the two sides meet on the ring
+    want = ring_points(section, ring)
+    on = np.flatnonzero(np.abs(np.hypot(p[0], p[1]) - section.mid_r_mm) < 1e-6 * section.mid_r_mm)
+    d = np.hypot(p[0, on][:, None] - want[0], p[1, on][:, None] - want[1])
+    at = np.argmin(d, axis=1)
+    inner, outer = on < n_rotor, on >= n_rotor
+    if d.min(1).max() > 1e-6 * section.mid_r_mm or any(np.unique(at[m]).size != want.shape[1] or m.sum() != want.shape[1] for m in (inner, outer)):
+        raise RuntimeError("the two sides of the ring in the air gap do not meet: %d and %d points for %d" % (inner.sum(), outer.sum(), want.shape[1]))
+    twin = np.arange(p.shape[1])
+    twin[on[outer][np.argsort(at[outer])]] = on[inner][np.argsort(at[inner])]
+    ids, t = np.unique(twin[t], return_inverse=True)
+    p, t = np.ascontiguousarray(p[:, ids]), np.ascontiguousarray(t.reshape(3, -1))
+    tri_region = np.concatenate(tri_region)
+    for r in section.regions:                                                    # every piece was held against its own polygon already, closely
+        check_region_area(r.name, _tri_area(p, t[:, tri_region == names[r.name]]), r.area_mm2, 0.01)
+    masters, slaves = (np.empty(0, dtype=np.int64),) * 2 if section.n_sectors == 1 else _pair_cut_nodes(p, a_sec)
+    return Section2D(p=p, t=t, tri_region=tri_region, names=names, masters=masters, slaves=slaves, r_box_mm=r_box,
+                     meta=dict(h_gap=h_gap, h_solid=h_solid, h_far=h_far, r_box_mm=r_box, n_sectors=int(section.n_sectors), sector_deg=float(section.sector_deg),
+                               ring=int(ring), pieces=meta, mesh_time_s=time.perf_counter() - t0, **({"thin": _thin_report(thin, found)} if thin > 0 else {})))
 
 
 def _set_curve_periodicity(gmsh, a_sec: float, r_box: float) -> int:
@@ -449,6 +734,31 @@ def _curves_on_solid_boundaries(gmsh, section: MotorSection, r_box: float,
     return sorted(set(out))
 
 
+#: Points closer together than this [mm] are one point for the boolean.
+JOINED_MM = 1e-3
+
+#: What a region's meshed area may differ from its polygon's, as a part of that polygon.  Measured: 1e-15 on the public
+#: 24-slot example at 30, 100 and 500 mm; 3e-10 with every corner of the 500 mm stator rounded in steps of 0.002 mm; at most
+#: 1.2e-5 over 324 machines of 12 to 500 mm, on a 500 mm stator whose border has points closer together than JOINED_MM.  A
+#: face that is really lost or counted twice is a hundred times more: one rounded corner of a magnet is 1e-3 of the magnet
+#: and 2e-4 of a stator of the same machine.  The narrow rim of a large rotor is small beside the length of its border: there
+#: 3.2e-5 was the end of one long edge moved to the point beside it, so that much of its longest edge is let pass as well.
+REGION_AREA_TOL = 3e-5
+
+
+def check_region_area(name: str, meshed_mm2: float, polygon_mm2: float, tol: float = REGION_AREA_TOL, edge_mm: float = 0.0) -> None:
+    """Refuse a cross-section whose meshed region is not the polygon it was made from; ``edge_mm``: the longest edge of the polygon."""
+    if abs(meshed_mm2 - polygon_mm2) > max(tol * max(polygon_mm2, 1.0), 0.5 * JOINED_MM * edge_mm):
+        raise RuntimeError(
+            f"region {name!r} meshed at {meshed_mm2:.6f} mm^2 but its polygon is "
+            f"{polygon_mm2:.6f} mm^2 — the cross-section boolean lost or "
+            "duplicated geometry")
+
+
+def _longest_edge(poly) -> float:
+    return max(float(np.hypot(*(np.roll(q, -1, axis=0) - q).T).max()) for part in _poly_parts(poly) for q in map(np.array, _shapely_rings(part)))
+
+
 def _extract_section(gmsh, section: MotorSection,
                      a_sec: float, r_box: float) -> Section2D:
     node_tags, node_coords, _ = gmsh.model.mesh.getNodes()
@@ -476,12 +786,7 @@ def _extract_section(gmsh, section: MotorSection,
     # A boolean that quietly duplicated or dropped a face shows up here and
     # nowhere else until the field is already wrong.
     for r in section.regions:
-        got = _tri_area(xyz[:2], t[:, tri_region == names[r.name]])
-        if abs(got - r.area_mm2) > 3e-5 * max(r.area_mm2, 1.0):       # 1.2e-5 is what a 500 mm stator with thousands of short edges loses
-            raise RuntimeError(
-                f"region {r.name!r} meshed at {got:.6f} mm^2 but its polygon is "
-                f"{r.area_mm2:.6f} mm^2 — the cross-section boolean lost or "
-                "duplicated geometry")
+        check_region_area(r.name, _tri_area(xyz[:2], t[:, tri_region == names[r.name]]), r.area_mm2, edge_mm=_longest_edge(r.polygon))
 
     used = np.unique(t)
     remap = -np.ones(xyz.shape[1], dtype=np.int64)

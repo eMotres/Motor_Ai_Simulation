@@ -5,6 +5,7 @@ No field is solved here.  The solving process is replaced by small scripts, so C
 from __future__ import annotations
 
 import json
+import math
 import sys
 import time
 
@@ -116,6 +117,43 @@ def test_the_demagnetisation_map_is_the_rule_of_the_2d_page():
     assert remanence_left(B, [(np.array([0]), east)], SimpleNamespace(bh_curve=None)) == {}
 
 
+def test_a_run_that_is_not_whole_is_not_opened(tmp_path):
+    """A result is all of its files, as long as they were written, and all of its rotor angles; what broke off is never shown as one."""
+    import shutil
+
+    def broken(name, change):
+        d = tmp_path / name
+        shutil.copytree(tmp_path / "good", d)
+        doc = json.loads((d / "run.json").read_text(encoding="utf-8"))
+        change(d, doc)
+        (d / "run.json").write_text(json.dumps(doc), encoding="utf-8")
+        with pytest.raises(FormatError) as e:
+            Run.open(d)
+        return str(e.value)
+
+    def cut(d, doc):                                                                             # noqa: ARG001 (the document stays as it is)
+        (d / "mesh.npz").write_bytes((d / "mesh.npz").read_bytes()[:-1])
+
+    write_run(tmp_path / "good", coil=True)
+    assert "end" in broken("a", lambda d, doc: doc.update(status="running"))
+    assert "state_000.npz" in broken("b", lambda d, doc: (d / "state_000.npz").rename(d / "gone"))
+    assert "mesh.npz" in broken("c", cut)
+    assert "coil.npz" in broken("d", lambda d, doc: doc["files"].pop("coil.npz"))
+    w = RunWriter(tmp_path / "period", {"solve_type": "period", "settings": {"n_angles": 6}})
+    w.mesh_prism([[0, 1, 0], [0, 0, 1]], [[0], [1], [2]], [0, 1], [[1]], REGIONS, {})
+    for j in range(5):
+        w.state(10.0 * j)
+    with pytest.raises(FormatError, match="6 rotor angles is not complete: 5"):
+        w.finish()
+    w.state(50.0)
+    w.series("torque_Nm", [1.0] * 5, "energy")
+    with pytest.raises(FormatError, match="torque_Nm 5"):
+        w.finish()
+    w.series("torque_Nm", [1.0] * 6, "energy")
+    w.finish()
+    assert len(Run.open(tmp_path / "period").doc["states"]) == 6
+
+
 def test_a_run_without_a_winding_body_has_none(tmp_path):
     assert coil_block(write_run(tmp_path / "a")) is None
 
@@ -125,20 +163,23 @@ def test_the_d_axis_outdates_a_run_only_when_it_really_moved():
     for now, moved in ((60.02, False), (None, False), (-299.9, False), (47.5, True)):
         got = I.changes(a, I.block({**PT, **({} if now is None else {"daxis_deg": now})}, GEO, MATS))
         assert [c["key"] for c in got] == (["daxis_deg"] if moved else []), now
-    assert I.changes(a, I.block({**PT, "daxis_deg": 47.5}, GEO, MATS), solve_type="no_load") == []
+    for finds_its_own in ("no_load", "period"):
+        assert I.changes(a, I.block({**PT, "daxis_deg": 47.5}, GEO, MATS), solve_type=finds_its_own) == []
 
 
-@pytest.mark.parametrize("given, solve_type, measured", [(None, "static", True), (12.5, "static", False), (None, "no_load", False)])
+@pytest.mark.parametrize("given, solve_type, measured", [(None, "static", True), (12.5, "static", False), (None, "no_load", False), (None, "period", False)])
 def test_the_process_measures_the_d_axis_when_nobody_has(tmp_path, monkeypatch, given, solve_type, measured):
+    from motor_ai_sim import workspace
     from motor_ai_sim.field3d import child, daxis, engine
-    seen = []
-    monkeypatch.setattr(daxis, "measure", lambda override, connection, progress: seen.append((override, connection)) or 60.00004)
+    seen, motor = [], workspace.config_file()
+    monkeypatch.setattr(daxis, "measure", lambda override, connection, progress: seen.append((override, connection, workspace.root())) or 60.00004)
+    monkeypatch.setenv(child.LIVE_ROOT, str(tmp_path / "account"))                                     # the motor is a copy beside the request, its d axis belongs to the account
     monkeypatch.setattr(engine, "solve", lambda spec, out, progress, cancelled: (out.mesh_prism([[0, 1, 0], [0, 0, 1]], [[0], [1], [2]], [0, 1], [[1]], REGIONS, {}), out.state(0.0, B=np.zeros((3, 1)))))
     inputs = {"connection": "2S", **({} if given is None else {"daxis_deg": given})}
     spec = {"head": {"solve_type": solve_type}, "inputs": inputs, "override": {"air_gap": 1}, "geometry": {}, "materials": {}, "settings": {}}
     (tmp_path / "spec.json").write_text(json.dumps(spec), encoding="utf-8")
     assert child.main(tmp_path) == 0
-    assert seen == ([({"air_gap": 1}, "2S")] if measured else [])
+    assert seen == ([({"air_gap": 1}, "2S", tmp_path / "account")] if measured else []) and workspace.root() == motor.parent
     assert json.loads((tmp_path / "run.json").read_text(encoding="utf-8"))["inputs"].get("daxis_deg") == (60.0 if measured else given)
 
 
@@ -206,6 +247,27 @@ def test_the_checksum_moves_with_the_field_and_with_nothing_else():
     assert [(c["key"], c["part"]) for c in ch] == [("material", "magnet")]
 
 
+def test_which_phase_lies_in_which_slot_belongs_to_the_run(monkeypatch):
+    """The typed layout and the number of layers stand in the motor file, not in the request of the page: they are taken over when the run is asked for, so that they
+    are checked, shown, and outdate the run when somebody changes them."""
+    from motor_ai_sim import config
+    typed = lambda **w: monkeypatch.setattr(config, "get_config", lambda: {"winding": {"connection": "2S", **w}})                # noqa: E731
+    block = lambda: I.block({**PT, "connection": "2S"}, GEO, MATS)                                                               # noqa: E731
+    text = "A|a|c|C|B|b|a|A|C|c|b|B"
+    typed(layers=1)
+    plain = block()
+    typed(layers=1, layout=" %s " % text)
+    own = block()
+    typed(layers=2)
+    two = block()
+    assert not {"layout", "layers"} & set(plain) and own["layout"] == text and "layers" not in own and two["layers"] == 2
+    assert [(c["key"], c["from"], c["to"]) for c in I.changes(own, plain)] == [("layout", text, None)] and I.changes(own, dict(own)) == []
+    assert [(c["key"], c["from"], c["to"]) for c in I.changes(plain, two, solve_type="no_load")] == [("layers", None, 2)]        # the magnets' flux goes through the same coils
+    typed(layout="A|b|c|C|B|a|a|A|C|c|b|B")                                                                                      # another winding in the file by now
+    assert I.ready(own, "period", GEO) == []                                                                                    # what is checked is the winding of the run ...
+    assert [e.problem["code"] for e in I.ready(block(), "period", GEO)] == ["layout_coils"]                                     # ... and never the file behind its back
+
+
 def test_an_edited_card_of_the_same_name_outdates_a_run():
     own = lambda br: {**MATS, "materials": {"M": {"category": "magnet", "Br": br}}}                                            # noqa: E731
     assert [c["key"] for c in I.changes(I.block(PT, GEO, own(1.2)), I.block(PT, GEO, own(1.3)))] == ["own_cards"]
@@ -215,6 +277,8 @@ def test_a_run_of_the_magnets_alone_does_not_depend_on_the_current():
     a, b = I.block(PT, GEO, MATS), I.block({**PT, "current_A_rms": 99, "rpm": 1}, GEO, MATS)
     assert I.changes(a, b, solve_type="no_load") == [] and I.changes(a, b, solve_type="static")
     assert [c["key"] for c in I.changes(a, I.block({**PT, "magnet_temp_c": 100}, GEO, MATS), solve_type="no_load")] == ["magnet_temp_c"]
+    one, two = (I.block({**PT, "connection": c}, GEO, MATS) for c in ("2S", "2P"))
+    assert [c["key"] for c in I.changes(one, two, solve_type="no_load")] == ["connection"]                                        # half the turns in series: half the flux linkage of a phase
 
 
 def test_what_is_missing_on_the_2d_side_is_named():
@@ -223,6 +287,51 @@ def test_what_is_missing_on_the_2d_side_is_named():
     assert {e.field for e in I.ready(a, "no_load")} == {"materials"}
     with pytest.raises(I.InputError):
         I.block({"current_A_rms": -1}, GEO, MATS)
+
+
+def test_a_point_that_a_3d_run_cannot_feed_is_refused_and_never_changed(monkeypatch):
+    """The run gives all phases a balanced sine, the same in every parallel path.  Everything else is named before anything is solved."""
+    from motor_ai_sim import config
+    ask = lambda point, solve_type="period", geo=GEO: [e.problem for e in I.ready(I.block({**PT, "connection": "2S", **point}, geo, MATS), solve_type, geo)]  # noqa: E731
+    code = lambda *a, **k: [p["code"] for p in ask(*a, **k)]                                                                                                 # noqa: E731
+    assert ask({}) == [] and ask({"drive": "current", "six_phase_open_set": 0}) == []
+    assert code({"drive": "pwm_voltage"}) == ["voltage"] and code({"drive": "custom_current"}) == code({"drive": "bldc_current"}) == ["waveform"]
+    assert [p["args"] for p in ask({"some_new_key": 1})] == [{"value": "some_new_key"}] and code({"some_new_key": 1}, "no_load") == []
+    unequal = {"set_current_scale": {"1": 1.0, "2": 0.5}}                                                                       # two winding sets, one of them with half the current
+    assert [(p["code"], p["args"]) for p in ask(unequal)] == [("set_shares", {"value": "1 / 0.5"})] == [(p["code"], p["args"]) for p in ask({"set_current_scale": json.dumps(unequal["set_current_scale"])})]
+    assert code(unequal, "no_load") == [] and code({"set_current_scale": {"1": 1.0, "2": 1.0}}) == [] and code({"set_current_scale": "??"}) == ["set_shares"]
+    assert code({"six_phase_open_set": 2}) == ["open_set"] and code({"drive": "voltage", "six_phase_open_set": 2}, "no_load") == []                          # without current there is nothing to feed
+    wrong, = ask({"connection": "4P"})
+    assert (wrong["code"], wrong["field"], wrong["args"]) == ("connection", "connection", {"value": "4P", "coils": 2})
+    big = {**GEO, "num_slots": 24, "num_poles": 22}
+    paths, = ask({"connection": "4P"}, geo=big)                                                                                 # 4 coils of a phase, but only in pairs with the same voltage
+    assert (paths["code"], paths["args"]) == ("paths", {"paths": 4}) and ask({"connection": "2S-2P"}, geo=big) == []
+    typed = lambda text: monkeypatch.setattr(config, "get_config", lambda: {"winding": {"layers": 1, "layout": text, "connection": "2S"}})                    # noqa: E731
+    typed("A|a|c|C|B|b|a|A|C|c|b|B")
+    assert ask({}) == [] and ask({"connection": None}) == []
+    typed("A|a|c|C|B|b|a|A|C|c||")                                                                                              # two slots left empty: 2-D takes the automatic winding in silence
+    gaps, = ask({})
+    assert (gaps["code"], gaps["args"]) == ("layout_gaps", {"have": 10, "slots": 12})
+    typed("A|b|c|C|B|a|a|A|C|c|b|B")
+    assert code({}) == code({}, "static") == ["layout_coils"]
+    typed("A|a|B|b|c|C|a|A|C|c|b|B")                                                                                            # as many coils in every phase, two of them changed over
+    assert code({}) == ["sixth"] and code({}, "static") == []
+
+
+def test_every_refusal_has_its_words_in_both_languages():
+    import pathlib
+    import re
+    root = pathlib.Path(__file__).resolve().parents[1]
+    codes = set(re.findall(r'InputError\("\w+", "(\w+)"', (root / "src/motor_ai_sim/field3d/inputs.py").read_text(encoding="utf-8")))
+    assert {"voltage", "waveform", "open_set", "set_shares", "layout_gaps", "layout_coils", "connection", "paths", "sixth"} <= codes
+    codes.add("unknown")                                                                                                         # its field is the value itself
+    warned = set(re.findall(r'(?:out\.warning|bad\.append)\("(\w+)"\)', (root / "src/motor_ai_sim/simulation/static3d/engine.py").read_text(encoding="utf-8")))
+    assert {"work_apart", "magnets_still_losing", "magnet_conductivity_assumed", "sleeve_currents_missing", "sleeve_conductivity_unknown", "thin_iron_coarse"} <= warned
+    for lang in ("en", "zh-CN"):
+        said = json.loads((root / "web/src/locales" / lang / "field3d.json").read_text(encoding="utf-8"))
+        assert codes <= set(said["problem"]) and warned <= set(said["warning"]), lang
+        assert {"sampled", "magnet_slices", "sheet_resistivity", "sheet_currents", "shaft_currents", "few_angles", "voltage_model", "not_settled", "not_complete"} <= set(said["note"]), lang
+        assert {*C.LEFT_OUT, "sleeve"} <= set(said["leftOut"]), lang
 
 
 #: read by web/src/modules/viewer3d/tests/fieldPicture.test.mjs too: both ends of the wire against the same bytes
@@ -249,7 +358,7 @@ def test_both_presets_are_valid_and_final_is_the_finer_one():
     assert big["h_solid_mm"] == pytest.approx(5.0) and S.validate(big)
 
 
-@pytest.mark.parametrize("field,value", [("h_gap_mm", 0), ("h_gap_mm", "x"), ("h_gap_mm", None), ("layers_stack", 2.5), ("tol", float("nan")), ("n_angles", 1),
+@pytest.mark.parametrize("field,value", [("h_gap_mm", 0), ("h_gap_mm", "x"), ("h_gap_mm", None), ("layers_stack", 2.5), ("tol", float("nan")), ("n_angles", 1), ("n_angles", 50),
                                          ("solve_type", "all"), ("element_order", 3), ("max_iter", True)])
 def test_a_wrong_setting_is_named_and_not_corrected(field, value):
     with pytest.raises(S.SettingsError) as e:
@@ -259,14 +368,21 @@ def test_a_wrong_setting_is_named_and_not_corrected(field, value):
 
 def test_final_has_the_steps_a_final_ripple_needs_and_fits_the_limits():
     f = S.validate(S.presets(40.0, 0.25)["final"])
-    assert f["n_angles"] == 96
-    assert S.too_large(S.estimate({**MACHINE, "gap_mm": 0.25, "gap_radius_mm": 11.875}, f, "prisms"), S.limits()) == []
+    assert f["n_angles"] == 96 and f["solve_type"] == "period"
+    e = S.estimate({**MACHINE, "gap_mm": 0.25, "gap_radius_mm": 11.875}, f, "turning")
+    assert e["seconds"] > 0 and e["memory_gb"] > 0 and S.too_large(e, S.limits()) == []
+
+
+@pytest.mark.parametrize("n, idle, busy", [(48, 8, 8), (96, 8, 16), (192, 16, 32), (24, 4, 4), (6, 1, 1), (90, 15, 15), (102, 17, 17)])
+def test_a_period_is_solved_as_one_sixth_and_once_more_without_current(n, idle, busy):
+    assert S.passes(n) == (idle, busy) and busy % idle == 0 and 6 * idle >= min(n, S.IDLE_ANGLES)
+    assert S.estimate(MACHINE, S.validate({**S.presets(40.0, 0.5)["quick"], "n_angles": n}), "turning")["states"] == idle + busy
 
 
 def test_the_estimate_says_what_it_stands_on_and_leaves_out_what_nobody_measured(monkeypatch):
-    s = S.validate(S.presets(40.0, 0.5)["quick"])
+    s = S.validate({**S.presets(40.0, 0.5)["quick"], "solve_type": "static"})
     e = S.estimate(MACHINE, s, "prisms")
-    assert e["cells"] > 0 and e["states"] == 12 and e["seconds"] > 0 and e["memory_gb"] > 0
+    assert e["cells"] > 0 and e["states"] == 1 and e["seconds"] > 0 and e["memory_gb"] > 0
     assert e["basis"]["from"] in {r["from"] for r in S.MEASURED if r["engine"] == "prisms"}
     assert S.estimate(MACHINE, {**s, "h_solid_mm": 0.7}, "prisms")["seconds"] > e["seconds"]
     loaded = S.estimate(MACHINE, {**s, "solve_type": "static", "element_order": 1}, "edges")
@@ -275,8 +391,8 @@ def test_the_estimate_says_what_it_stands_on_and_leaves_out_what_nobody_measured
         m.setattr(S, "MEASURED", [r for r in S.MEASURED if r["engine"] != "edges"])
         unknown = S.estimate(MACHINE, {**s, "solve_type": "static"}, "edges")
     assert unknown["seconds"] is None and unknown["memory_gb"] is None and unknown["basis"] is None and unknown["cells"] > 0
-    period = S.estimate(MACHINE, {**s, "solve_type": "angles", "n_angles": 11, "element_order": 1}, "edges")
-    assert loaded["seconds"] < period["seconds"] < 11 * loaded["seconds"]                                                       # the next angle starts from the last one
+    period = S.estimate(MACHINE, {**s, "solve_type": "period", "n_angles": 24, "element_order": 1}, "edges")
+    assert period["states"] == 8 and loaded["seconds"] < period["seconds"] < 8 * loaded["seconds"]                              # the next angle starts from the last one
     own = [{"engine": "edges", "cells": 10, "unknowns": loaded["unknowns"], "first_s": 11.0, "next_s": 11.0, "gb": 2.0, "threads": 2, "from": "run of today"}]
     mine = S.estimate(MACHINE, {**s, "solve_type": "static", "element_order": 1}, "edges", own)
     assert mine["seconds"] == 11 and mine["memory_gb"] == 2.0 and mine["basis"]["from"] == "run of today"
@@ -289,6 +405,25 @@ def test_the_estimated_mesh_is_close_to_the_meshes_that_were_made(od, gap, r, sl
     assert S.triangles(m, {"h_gap_mm": hg, "h_solid_mm": hs, "air_radial": box - 1}) == pytest.approx(tri, rel=0.12)
 
 
+@pytest.mark.parametrize("od,gap,r,slots,poles,sector,tri", [(100, .5, 37.45, 24, 28, 90, 8084), (150, .5, 55.55, 24, 20, 90, 7606)])
+def test_care_for_thin_iron_is_in_the_estimate_and_can_be_left_out(od, gap, r, slots, poles, sector, tri):
+    m, s = {"od_mm": od, "gap_mm": gap, "gap_radius_mm": r, "slots": slots, "poles": poles, "sector_deg": sector}, S.presets(od, gap)["quick"]
+    assert s["n_thin"] == 2 and S.triangles(m, s) == pytest.approx(tri, rel=0.15)                                              # a guide: how many thin places there are is not known yet
+    assert 1.1 * S.triangles(m, {**s, "n_thin": 0}) < S.triangles(m, s)
+    old = {k: v for k, v in s.items() if k != "n_thin"}                                                                        # a page or a script from before this setting
+    assert S.validate(old) == S.validate(s) and S.validate({**s, "n_thin": 0})["n_thin"] == 0
+
+
+@pytest.mark.parametrize("od,stack,leg,end", [(40.0, 12.0, 0.5, 4.5), (80.0, 80.0, 0.5, 9.3), (200.0, 50.0, 0.5, 13.2), (400.0, 90.0, 0.0, 31.0), (70.0, 12.0, 2.5, 7.0)])
+def test_the_levels_along_the_shaft_are_counted_as_the_mesh_makes_them(od, stack, leg, end):
+    from motor_ai_sim.simulation.static3d.wound_machine import Sizes, shaft_levels
+    for s in S.presets(od, 0.5).values():
+        half, box = stack / 2.0, (1.0 + s["air_radial"]) * od / 2.0
+        z = shaft_levels(half, half + leg, end, max(box, half + box - od / 2.0, 1.5 * (half + end)),
+                         Sizes(gap=s["h_gap_mm"], solid=s["h_solid_mm"], end=s["h_end_mm"], stack=s["h_stack_mm"], winding=s["h_winding_mm"], box=1.0 + s["air_radial"]))
+        assert S.layers(S.validate(s), {"od_mm": od, "stack_mm": stack, "leg_mm": leg, "end_mm": end}, "turning") == len(z) - 1
+
+
 def test_a_run_that_is_too_large_is_refused_before_it_starts():
     lim = {"cells": 100, "memory_gb": 1.0, "hours": 0.001}
     assert {p["field"] for p in S.too_large({"cells": 101, "memory_gb": 2.0, "seconds": 60}, lim)} == {"cells", "memory", "time"}
@@ -296,9 +431,9 @@ def test_a_run_that_is_too_large_is_refused_before_it_starts():
 
 
 def test_what_the_solver_does_not_do_yet_is_said():
-    assert E.capabilities()["solve_types"] == ["no_load", "static"]
-    asked = {"solve_type": "losses", "coil_model": "strip", "element_order": 1, "symmetry": "sector_half"}
-    assert {b["field"] for b in E.not_delivered(asked)} == {"solve_type", "element_order"}                                     # the solver of the real coils
+    assert E.capabilities()["solve_types"] == ["no_load", "static", "period"]
+    asked = {"solve_type": "period", "coil_model": "strip", "element_order": 1, "symmetry": "sector_half"}
+    assert {b["field"] for b in E.not_delivered(asked)} == {"element_order"}                                                   # the solver of the real coils
     assert {b["field"] for b in E.not_delivered(asked, E.TODAY)} == {"solve_type", "coil_model"}                               # the ones before it
 
 
@@ -332,16 +467,228 @@ def test_inductances_without_current_are_not_compared_with_those_under_load():
     assert rows["axial_leakage_pct"]["value"] == pytest.approx(2.0) and "k_flux" not in rows
 
 
+def test_torque_lost_at_the_ends_stands_beside_the_share_the_application_takes_off():
+    doc = {"inputs": {"current_A_rms": 10.0}, "numbers": {"torque_mean_Nm": {"value": 9.6}, "k_flux": {"value": 0.985}}, "solver": {"section_torque_Nm": 10.0}, "states": [{}]}
+    both = lambda q, n: {r["key"]: r for r in C.tables(q, {"numbers": {**TWO_D["numbers"], **n}})["main"]}["torque_leakage_pct"]                                       # noqa: E731
+    row = both(doc, {"shaft_k3d": 0.99})
+    assert (row["value"], row["ref"], row["diff"]) == (pytest.approx(4.0), pytest.approx(1.0), pytest.approx(3.0)) and row["notes"] == ["ends_torque", "ref_end_share"]
+    alone = both(doc, {})
+    assert alone["value"] == pytest.approx(4.0) and alone["ref"] is None and alone["notes"] == ["ends_torque"]
+    generator = {**doc, "inputs": {"current_A_rms": 10.0, "mode": "generator"}, "numbers": {"torque_mean_Nm": {"value": 9.6}}}
+    assert both(generator, {})["value"] == pytest.approx(4.0)                              # both torques are quoted positive
+    for without in ({**doc, "inputs": {"current_A_rms": 0.0}}, {**doc, "solver": {}}, {**doc, "numbers": {}}):
+        assert both(without, {"shaft_k3d": 0.99})["value"] is None
+
+
 def test_a_ripple_of_few_steps_is_no_reference_and_no_result():
     rows = {r["key"]: r for r in C.tables({"numbers": {"torque_ripple_pct": {"value": 5.0}}, "states": [{}] * 12}, TWO_D)["main"]}
-    assert rows["torque_ripple_pct"]["ref"] is None and set(rows["torque_ripple_pct"]["notes"]) == {"ref_few_steps", "few_angles"}
+    assert rows["torque_ripple_pct"]["ref"] is None and set(rows["torque_ripple_pct"]["notes"]) == {"ref_few_steps", "few_angles", "sampled"}
+    many = {r["key"]: r for r in C.tables({"numbers": {"torque_ripple_pct": {"value": 5.0}}, "states": [{}] * 96}, TWO_D)["main"]}
+    assert set(many["torque_ripple_pct"]["notes"]) == {"ref_few_steps", "sampled"}                                                # read at 96 places: said as well, a peak between them is not seen
+
+
+def test_a_loss_says_what_it_was_taken_from():
+    doc = {"numbers": {"loss_magnet_W": {"value": 2.0}, "loss_iron_stator_W": {"value": 3.0}, "loss_iron_rotor_W": {"value": 1.0}}, "states": [{}],
+           "solver": {"magnet_slices": 2, "magnet_slice_mm": 6.0, "sheet_resistivity_assumed": ["stator"]}}
+    notes = lambda d: {r["key"]: r["notes"] for r in C.tables(d, TWO_D)["losses"] if r["value"] is not None}                      # noqa: E731
+    assert notes(doc) == {"loss_magnet_W": ["magnet_slices"], "loss_iron_stator_W": ["sheet_resistivity"], "loss_iron_rotor_W": []}
+    assert notes({**doc, "solver": {}}) == {"loss_magnet_W": [], "loss_iron_stator_W": [], "loss_iron_rotor_W": []}
+    assert notes({**doc, "solver": {"sheets_across_W": 0.2}})["loss_iron_rotor_W"] == ["sheet_currents"]                          # currents in the plane of the sheets: how far their model was checked
+
+
+def test_the_voltage_says_that_it_is_that_of_a_field_without_eddy_currents():
+    """Linkages of the magnetostatic field and the direct-current resistance: the reaction of the eddy currents is not in it, and a reader has to see that beside the number."""
+    doc = {"numbers": {"voltage_line_peak_V": {"value": 21.0}, "voltage_line_rms_V": {"value": 14.0}, "emf_phase_rms_V": {"value": 8.0}}, "states": [{}]}
+    rows = {r["key"]: r["notes"] for r in C.tables(doc, TWO_D)["main"]}
+    assert "voltage_model" in rows["voltage_line_peak_V"] and "voltage_model" in rows["voltage_line_rms_V"] and "voltage_model" not in rows["emf_phase_rms_V"]
+    assert "voltage_model" not in {r["key"]: r["notes"] for r in C.tables({"numbers": {}, "states": [{}]}, TWO_D)["main"]}["voltage_line_peak_V"]
+
+
+#: a run that vouches for itself: field, magnets and the current of a closed delta settled, and the work of the currents is that of the torque
+SOUND = {"converged": True}
 
 
 def test_the_total_is_given_only_when_every_part_is_there():
     some = {"numbers": {"loss_copper_dc_W": {"value": 11.0}}, "states": [{}]}
     assert C.tables(some, TWO_D)["total"]["value"] is None and "not_complete" in C.tables(some, TWO_D)["total"]["notes"]
-    every = {"numbers": {k: {"value": 1.0} for k, _ in C.LOSSES}, "states": [{}]}
+    every = {"numbers": {k: {"value": 1.0} for k, _ in C.LOSSES}, "states": [{}], "solver": SOUND}
     assert C.tables(every, TWO_D)["total"]["value"] == 6.0 and C.tables(every, TWO_D)["total"]["ref"] is None
+
+
+@pytest.mark.parametrize("solver", [{"converged": False}, {}, {"converged": None}])
+def test_a_run_that_did_not_settle_has_no_total_and_no_efficiency(solver):
+    """The magnets still losing, the current round a delta still moving, a torque that is not the work of the currents: the engine then does not say ``converged``.
+    The parts stay on the page, the sum and what follows from it do not; a file that says nothing vouches for nothing."""
+    numbers = {**{k: {"value": 1.0} for k, _ in C.LOSSES}, "torque_mean_Nm": {"value": 2.0}}
+    doc = {"numbers": numbers, "states": [{}], "inputs": {"rpm": 3000.0, "mode": "motor"}, "solver": solver}
+    t = C.tables(doc, TWO_D)
+    assert t["total"]["value"] is None and t["total"]["notes"] == ["not_settled"] and t["shaft"] == [] and t["left_out"] == []
+    assert [r["value"] for r in t["losses"]] == [1.0] * 6
+    good = C.tables({**doc, "solver": SOUND}, TWO_D)
+    assert good["total"]["value"] == 6.0 and [r["key"] for r in good["shaft"]] == ["power_shaft_W", "efficiency_pct"]
+
+
+def test_beside_the_total_stands_everything_that_is_not_in_it():
+    every = {"numbers": {k: {"value": 1.0} for k, _ in C.LOSSES}, "states": [{}], "solver": SOUND}
+    assert C.tables(every, TWO_D)["left_out"] == list(C.LEFT_OUT) and {"bearings", "air", "housing"} <= set(C.LEFT_OUT)
+    own = [*C.LEFT_OUT, "sleeve"]                                                              # the run itself knows best
+    assert C.tables({**every, "solver": {**SOUND, "left_out": own}}, TWO_D)["left_out"] == own
+    assert C.tables({**every, "numbers": {}}, TWO_D)["left_out"] == []                         # nothing to stand beside
+
+
+@pytest.mark.parametrize("why", ["sleeve_currents_missing", "sleeve_conductivity_unknown"])
+def test_a_sleeve_that_conducts_leaves_the_total_open(why):
+    """Its currents are not calculated: a row without a number, named, and no total that would be too small.  So it is when nobody knows whether it conducts."""
+    every = {"numbers": {k: {"value": 1.0} for k, _ in C.LOSSES}, "states": [{}], "warnings": [why], "solver": SOUND}
+    t = C.tables(every, {"numbers": {"P_sleeve_W": 7.0}})
+    assert t["losses"][-1]["key"] == "loss_sleeve_W" and t["losses"][-1]["value"] is None and t["losses"][-1]["ref"] == 7.0 and t["total"]["value"] is None and t["shaft"] == []
+
+
+class Said:
+    """Where the engine writes, as far as a warning goes."""
+    def __init__(self):
+        self.warnings = []
+        self.warning = self.warnings.append
+
+
+def test_what_is_not_known_of_a_sleeve_is_never_a_zero():
+    """The card's own word, a zero as well; a card without one and a material of no library give nothing, whatever the kind of the card."""
+    from motor_ai_sim.field3d.engine import sleeve_conductivity
+    from motor_ai_sim.material_context import get_request_materials, set_request_materials
+    from motor_ai_sim.simulation.static3d.engine import LEFT_OUT, SLEEVE_CONDUCTS, _sleeve
+    cards = {"steel band": {"category": "steel", "sigma": 1.4e6}, "wound fibre": {"category": "insulator", "sigma": 90.0}, "says zero": {"category": "insulator", "sigma": 0.0},
+             "fibre, no word": {"category": "insulator"}, "metal, no word": {"category": "steel"}}
+    unknown = (None, ["sleeve_conductivity_unknown"], [])
+    want = {"steel band": (1.4e6, ["sleeve_currents_missing"], []), "wound fibre": (90.0, [], ["sleeve"]), "says zero": (0.0, [], []),
+            "fibre, no word": unknown, "metal, no word": unknown, "of no library": unknown}
+    assert SLEEVE_CONDUCTS <= 1e4
+    before = get_request_materials()
+    try:
+        for name, (sigma, warned, named) in want.items():
+            set_request_materials({"assignment": {"sleeve": name}, "materials": cards})
+            assert sleeve_conductivity(20.0) == (sigma if sigma is None else pytest.approx(sigma)), name
+            for thick, says, adds in ((0.5, warned, named), (0.0, [], [])):                  # without a sleeve nothing is said about one
+                out, more = Said(), {"left_out": list(LEFT_OUT)}
+                _sleeve({"sleeve_thickness": thick}, 20.0, out, more)
+                assert out.warnings == says and more["left_out"] == [*LEFT_OUT, *adds], (name, thick)
+    finally:
+        set_request_materials(before)
+
+
+def test_power_at_the_shaft_and_efficiency_by_the_rule_of_the_application():
+    """What brakes the rotor is taken off the torque, the copper is paid at the terminals; a generator, whose torque is quoted positive, turns the signs."""
+    lost = {"loss_copper_dc_W": 30.0, "loss_copper_ac_W": 10.0, "loss_iron_stator_W": 20.0, "loss_iron_rotor_W": 5.0, "loss_magnet_W": 4.0, "loss_shaft_W": 1.0}
+    doc = lambda torque, mode="motor", **more: {"numbers": {k: {"value": v} for k, v in {**lost, "torque_mean_Nm": torque, **more}.items()}, "states": [{}],      # noqa: E731
+                                                "inputs": {"rpm": 3000.0, "coil_temp_c": 100.0, "mode": mode}, "solver": SOUND}
+    marked = {"P_mech_W": 610.0, "efficiency": 0.9, "P_shaft_drag_W": 28.0, "shaft_k3d": 0.98, "coil_temp_C": 100.0}
+    w = 2.0 * math.pi * 50.0
+    t = C.tables(doc(2.0), {"numbers": marked})
+    power, eff = t["shaft"]
+    assert (power["key"], eff["key"]) == ("power_shaft_W", "efficiency_pct") and t["two_d"]["end_factor"] == 0.98
+    assert power["value"] == pytest.approx(2.0 * w - 30.0) and power["ref"] == 610.0 and power["diff"] == pytest.approx(100.0 * ((2.0 * w - 30.0) / 610.0 - 1.0))
+    assert eff["value"] == pytest.approx(100.0 * (2.0 * w - 30.0) / (2.0 * w + 40.0)) and eff["ref"] == 90.0 and eff["diff"] == pytest.approx(eff["value"] - 90.0)
+    assert power["notes"] == ["shaft_side", "ref_end_factor"]
+    power, eff = C.tables(doc(2.0, "generator"), {"numbers": marked})["shaft"]                                                # what goes in at the shaft, what comes out
+    assert power["value"] == pytest.approx(2.0 * w + 30.0) and eff["value"] == pytest.approx(100.0 * (2.0 * w - 40.0) / (2.0 * w + 30.0))
+    power, eff = C.tables(doc(2.0), {"numbers": {**marked, "coil_temp_C": 20.0}})["shaft"]                                    # copper of another temperature: no efficiency beside it
+    assert power["ref"] == 610.0 and eff["ref"] is None and eff["notes"] == ["shaft_side", "ref_other_temp"]
+    power, eff = C.tables(doc(2.0), {"numbers": {k: v for k, v in marked.items() if k != "P_shaft_drag_W"}})["shaft"]         # a result of the older rule counts the losses elsewhere
+    assert power["ref"] is None and eff["ref"] is None and power["value"] is not None
+    assert C.tables(doc(2.0, loss_shaft_W=None), {"numbers": marked})["shaft"] == []                                          # a loss missing: neither of them
+
+
+def test_a_closed_delta_has_a_loss_more():
+    """The current round the triangle: a row of its own behind the copper losses, and without it no total."""
+    every = {k: {"value": 1.0} for k, _ in C.LOSSES}
+    two_d = {"numbers": {"P_cu_circulating_W": 0.5, "P_cu_dc_W": 4.0, "P_stranded_W": 6.0}}
+    t = C.tables({"numbers": every, "states": [{}], "inputs": {"star_delta": "delta"}, "solver": SOUND}, two_d)
+    assert [r["key"] for r in t["losses"]][:3] == ["loss_copper_dc_W", "loss_copper_ac_W", "loss_copper_circulating_W"] and len(t["losses"]) == 7
+    assert t["total"]["value"] is None and t["losses"][2]["value"] is None and [t["losses"][k]["ref"] for k in (0, 1, 2)] == [4.0, 1.5, 0.5]        # 2-D: the sum of all three, less the two that are known
+    t = C.tables({"numbers": {**every, "loss_copper_circulating_W": {"value": 2.0}}, "states": [{}], "inputs": {"star_delta": "delta"}, "solver": SOUND}, two_d)
+    assert t["total"]["value"] == 8.0
+    t = C.tables({"numbers": every, "states": [{}], "inputs": {"star_delta": "star"}, "solver": {**SOUND, "copper_beyond_dc_in_end_turns_W": 0.4}}, TWO_D)
+    assert len(t["losses"]) == 6 and t["total"]["value"] == 6.0 and t["losses"][1]["notes"] == ["copper_ac_parts"]
+
+
+def test_the_winding_has_the_resistivity_of_its_own_conductor():
+    """Copper: to the last digit what the 2-D solver takes.  Another conductor: its card, also one that came with the request."""
+    from motor_ai_sim.field3d.engine import winding_resistivity
+    from motor_ai_sim.material_context import get_request_materials, set_request_materials
+    from motor_ai_sim.simulation.field_ops import ALPHA_CU, RHO_CU_20
+    before = get_request_materials()
+    try:
+        set_request_materials({"assignment": {"slot": "copper"}, "materials": {}})
+        assert [winding_resistivity(t) for t in (20.0, 87.5)] == [RHO_CU_20 * (1.0 + ALPHA_CU * (t - 20.0)) for t in (20.0, 87.5)]
+        set_request_materials({"assignment": {"slot": "Light wire"}, "materials": {"Light wire": {"category": "conductor", "sigma": 35.0e6, "thermal_alpha": 0.004}}})
+        assert winding_resistivity(20.0) == pytest.approx(1.0 / 35.0e6) and winding_resistivity(120.0) == pytest.approx(1.4 / 35.0e6)
+    finally:
+        set_request_materials(before)
+
+
+def test_a_magnet_that_does_not_conduct_is_left_so():
+    """A zero on the card is a zero.  Only a card without the value is helped out: a ferrite with nothing, a rare-earth magnet with what the 2-D solver takes."""
+    from motor_ai_sim.field3d.engine import magnet_conductivity
+    from motor_ai_sim.material_context import get_request_materials, set_request_materials
+    from motor_ai_sim.simulation.fem_solver_2d import SIGMA_NDFEB
+    mine = {"sintered": {"Br": 1.3, "sigma": 6.25e5}, "coated grains": {"Br": 1.3, "sigma": 0.0}, "no word": {"Br": 1.3}, "ceramic": {"Br": 0.38, "sigma": 1e-4}, "ceramic, no word": {"Br": 0.38}}
+    want = {"sintered": (6.25e5, True), "coated grains": (0.0, True), "no word": (SIGMA_NDFEB, False), "ceramic": (1e-4, True), "ceramic, no word": (0.0, False), "Ferrite_F45": (100.0, True)}
+    before = get_request_materials()
+    try:
+        got = {}
+        for name in want:
+            set_request_materials({"assignment": {"magnet": name}, "materials": {k: {"category": "magnet", "mu_rec": 1.05, **v} for k, v in mine.items()}})
+            got[name] = magnet_conductivity()
+        assert got == want
+    finally:
+        set_request_materials(before)
+
+
+def test_the_conductivity_of_a_shaft_comes_from_its_card_at_its_temperature():
+    """The rule of the 2-D solver; only an insulator, and a card that says zero, carry nothing here."""
+    from motor_ai_sim.field3d.engine import conductivity_of, shaft_conductivity
+    from motor_ai_sim.material_context import get_request_materials, set_request_materials
+    from motor_ai_sim.simulation.fem_solver_2d import SIGMA_SHAFT
+    mine = {"hub": {"category": "conductor", "sigma": 3.0e7, "thermal_alpha": 0.004}, "tube": {"category": "steel", "sigma": 0.0}, "no word": {"category": "steel"}, "fibre": {"category": "insulator"}}
+    want = {"hub": (3.0e7 / 1.4, True), "tube": (0.0, True), "no word": (SIGMA_SHAFT, False), "fibre": (0.0, True), "of no library": (SIGMA_SHAFT, False)}
+    before = get_request_materials()
+    try:
+        for name, (sigma, said) in want.items():
+            set_request_materials({"assignment": {"shaft": name, "sleeve": "no word"}, "materials": mine})
+            got = shaft_conductivity(120.0)
+            assert got == (pytest.approx(sigma), said), name
+        assert conductivity_of("sleeve", 120.0, 0.0) == (0.0, False)
+        set_request_materials({"assignment": {"shaft": "Aluminium_6061"}, "materials": {}})
+        cold, hot = shaft_conductivity(20.0), shaft_conductivity(120.0)
+        assert cold[1] and hot[1] and 0.6 < hot[0] / cold[0] < 0.8 and 2.0e7 < cold[0] < 3.0e7
+    finally:
+        set_request_materials(before)
+
+
+def test_the_loss_of_the_shaft_says_what_it_was_calculated_with(card):
+    """With every part there is a total; the shaft's row names the conductivity it stands on, and a loss of nothing needs no words."""
+    from motor_ai_sim.field3d.compare import LOSSES
+    run = {"numbers": {k: {"value": 2.0} for k, _p in LOSSES}, "states": [{}], "solver": {**SOUND, "shaft_conductivity_S_m": 1.8e7, "shaft_conductivity_of_the_card": True}}
+    t = C.tables(run, {"missing": "no_run"})
+    assert t["total"]["value"] == pytest.approx(2.0 * len(LOSSES)) and "not_complete" not in t["total"]["notes"]
+    assert [r["key"] for r in t["losses"] if "shaft_currents" in r["notes"]] == ["loss_shaft_W"]
+    run["numbers"]["loss_shaft_W"] = {"value": 0.0}
+    assert not any("shaft_currents" in r["notes"] for r in C.tables(run, {"missing": "no_run"})["losses"])
+
+
+def test_the_permanent_loss_of_the_magnets_stands_beside_that_of_the_2d_run(card):
+    """Per cent of the remanence, mean over the volume: the number the limit of 2 % is read against.  A 2-D run without it has no number, never a zero."""
+    from motor_ai_sim import duty_results
+    from motor_ai_sim.routes import family
+    pt = {**PT, "connection": "2S", "star_delta": "star", "materials": {"magnet": "M1"}}
+    summary = family.config_doc("D", "C")["duties"][0]["summary"]
+    summary["demag"] = {"loss_pct": 0.91, "bh_loss_pct": 1.11, "br_corner": {"br_pct": 0.0}}
+    run = {"numbers": {"magnet_lost_pct": {"value": 1.05}}, "states": [{}]}
+    row = {r["key"]: r for r in C.tables(run, C.stored_2d(pt, "aa", CARD_GEO))["main"]}["magnet_lost_pct"]
+    assert (row["value"], row["ref"], row["diff"], row["diff_unit"], row["notes"]) == (1.05, 0.91, pytest.approx(0.14), "%", ["lost"])
+    assert duty_results.compact_em_run({"summary": summary})["numbers"]["magnet_lost_pct"] == 0.91
+    assert "magnet_lost_pct" not in duty_results.compact_em_run({"summary": {"T_em_avg_Nm": 1.0, "demag": None}})["numbers"]
+    none = {r["key"]: r for r in C.tables({"numbers": {}, "states": [{}]}, {"missing": "no_run"})["main"]}["magnet_lost_pct"]
+    assert none["value"] is None and none["ref"] is None
 
 
 def test_the_2d_result_must_be_of_the_same_motor_and_the_same_point(monkeypatch):
@@ -356,6 +703,25 @@ def test_the_2d_result_must_be_of_the_same_motor_and_the_same_point(monkeypatch)
         assert C.stored_2d({**PT, k: v}, "aa") == {"missing": "other_point", "daxis_deg": 12.5}, k      # the d axis belongs to the motor
         assert C.stored_2d({**PT, k: v}, None) == {"missing": "other_point"}, k
     assert C.stored_2d({**PT, "duty": "peak"}, "aa") == {"missing": "no_run"} and C.stored_2d({**PT, "die": ""}, "aa") == {"missing": "no_duty"}
+
+
+def test_a_2d_run_with_two_unequal_winding_sets_is_not_the_same_point(monkeypatch):
+    """Current, angle and speed are the same, and still one set carried less than the other or was switched off: a 3-D run feeds both alike."""
+    from motor_ai_sim import duty_results
+    row = {"numbers": {"I_phase_rms_A": 10.0, "gamma_deg": 5.0, "rpm": 3000.0, "magnet_temp_used_c": 80.0, "daxis_deg": 12.5}, "computed_at": "x", "geometry_fingerprint_v2": "aa"}
+    monkeypatch.setattr(duty_results, "get", lambda d, c: {"rated": {"em_run": row}})
+    assert "missing" not in C.stored_2d(PT, "aa")
+    row["numbers"]["copper_heat_uniform_factor"] = 1.2
+    assert C.stored_2d(PT, "aa") == {"missing": "unequal_sets", "daxis_deg": 12.5}               # the axis is that of the motor
+
+
+def test_the_result_of_a_card_with_two_unequal_winding_sets_is_not_the_same_point(card):
+    from motor_ai_sim.routes import family
+    pt = {**PT, "connection": "2S", "star_delta": "star", "materials": {"magnet": "M1"}}
+    summary = family.config_doc("D", "C")["duties"][0]["summary"]
+    for six, want in (({"degraded": False}, None), ({"degraded": True, "open_set": 2}, "unequal_sets")):
+        summary["six_phase"] = six
+        assert C.stored_2d(pt, "aa", CARD_GEO).get("missing") == want
 
 
 CARD_GEO = {"stator_outer_radius": 0.02, "air_gap": 0.0003, "num_poles": 14}
@@ -380,7 +746,7 @@ def test_a_catalogue_motor_brings_its_own_2d_result(card):
     pt = {**PT, "connection": "2S", "star_delta": "star", "materials": {"magnet": "M1"}}
     got = C.stored_2d(pt, "aa", CARD_GEO)
     assert (got["source"], got["checked"], got["computed_at"]) == ("card", True, "2026-11-25T03:44:18") and "ok" not in got["numbers"] and "connection" not in got["numbers"]
-    assert C.stored_2d(pt, "aa", None)["checked"] is False
+    assert C.stored_2d(pt, "aa", None)["checked"] is False and "magnet_lost_pct" not in got["numbers"]
     assert C.stored_2d({**pt, "rpm": 3100}, "aa", CARD_GEO) == {"missing": "other_point"} and C.stored_2d({**pt, "duty": "peak"}, "aa", CARD_GEO) == {"missing": "no_run"}
     for other in ({"connection": "4P"}, {"star_delta": "delta"}, {"materials": {"magnet": "M2"}}, {"own_cards": "x"}):
         want = {"connection": {"key": "connection", "from": "2S", "to": "4P"}, "star_delta": {"key": "star_delta", "from": "star", "to": "delta"},
@@ -433,13 +799,19 @@ folder, mode = Path(sys.argv[2]), sys.argv[1]
 spec = json.loads((folder / "spec.json").read_text(encoding="utf-8"))
 write_json(folder / "progress.json", {"stage": "solve", "fraction": 0.4, "text": "x", "elapsed_s": 1})
 if mode == "crash": raise SystemExit("native library died")
+if mode == "killed": import os; os.kill(os.getpid(), 9)
 if mode == "refuse": write_json(folder / "error.json", {"type": "ValueError", "text": "the slot is empty"}); raise SystemExit(1)
 if mode == "hang":
     while True: time.sleep(0.1)
 if mode == "slow": time.sleep(1.2)
+if mode == "winding":
+    time.sleep(1.0)
+    from motor_ai_sim.config import get_config
+    spec["settings"]["seen"] = str(dict((get_config() or {}).get("winding") or {}).get("layout") or "")
 w = RunWriter(folder, {**spec["head"], "inputs": spec["inputs"], "geometry": spec["geometry"], "settings": spec["settings"]})
 w.mesh_prism([[0, 1e-3, 0], [0, 0, 1e-3]], [[0], [1], [2]], [0, 1e-3], [[1]], [{"id": 1, "name": "stator_core", "kind": "stator"}], {}, unknowns=9)
-w.state(0.0, B=np.ones((3, 1)))
+for j in range(spec["settings"]["n_angles"] if spec["head"].get("solve_type") == "period" else 1):
+    w.state(1.0 * j, **({"B": np.ones((3, 1))} if j == 0 else {}))
 w.finish()
 """
 SPEC = {"head": {"solve_type": "static", "preset": "quick"}, "inputs": {}, "geometry": {}, "settings": {}}
@@ -471,6 +843,13 @@ def test_a_process_that_dies_says_why_and_leaves_nothing(tmp_path, fake, mode, t
     assert not (tmp_path / "r").exists() and not (tmp_path / "r.part").exists()
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="no signals there")
+def test_a_process_the_system_ended_for_its_memory_says_so(tmp_path, fake):
+    with pytest.raises(R.RunFailed, match="memory of the server ran out"):
+        go(tmp_path / "r", fake("killed"))
+    assert not (tmp_path / "r").exists() and not (tmp_path / "r.part").exists()
+
+
 def test_cancel_ends_a_process_that_does_not_listen(tmp_path, fake, monkeypatch):
     monkeypatch.setattr(R, "GRACE_S", 0.3)
     t0 = time.monotonic()
@@ -483,6 +862,29 @@ def test_cancel_ends_a_process_that_does_not_listen(tmp_path, fake, monkeypatch)
 def test_the_limits_end_a_process(tmp_path, fake, lim, text):
     with pytest.raises(R.RunFailed, match=text):
         go(tmp_path / "r", fake("hang"), **lim)
+
+
+def test_one_process_of_several_has_a_limit_of_its_own():
+    """Both limits are on the page: the sum is looked at from outside, one process is refused by the system itself."""
+    lim = S.limits()
+    assert 0 < lim["process_gb"] <= lim["memory_gb"]
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="only the Linux kernel limits a process from inside")
+@pytest.mark.parametrize("kind, threads, limit", [("static", "4", "1"), ("period", "1", "1"), ("period", "4", "0.5")])
+def test_a_process_that_asks_for_too_much_is_refused_before_the_watcher_looks(tmp_path, monkeypatch, kind, threads, limit):
+    """The real solving process with a field that asks for 1.5 GB in one go: the kernel refuses it, the run says so in words and leaves nothing behind.  A process
+    that works alone may have all the memory of the run, one of several its part."""
+    (tmp_path / "greedy").mkdir()
+    (tmp_path / "greedy" / "sitecustomize.py").write_text(
+        "import motor_ai_sim.field3d.engine as e\ndef solve(spec, out, progress, cancelled):\n    bytearray(int(1.5e9))\ne.solve = solve\n", encoding="utf-8")
+    import os
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join([str(tmp_path / "greedy"), os.environ.get("PYTHONPATH", "")]))
+    monkeypatch.setenv("MOTRES_FIELD3D_THREADS", threads)
+    spec = {**SPEC, "head": {**SPEC["head"], "solve_type": kind}, "settings": {"solve_type": kind}, "inputs": {"daxis_deg": 0.0}, "materials": {}}
+    with pytest.raises(R.RunFailed, match="asked for more memory than the %s GB" % limit):
+        R.run(tmp_path / "r", spec, lambda p: None, lambda: False, limits={"memory_gb": 1.0, "process_gb": 0.5}, poll_s=0.05)
+    assert not (tmp_path / "r").exists() and not (tmp_path / "r.part").exists()
 
 
 # ── the store ──
@@ -529,6 +931,18 @@ def test_the_next_run_is_expected_to_take_as_long_as_the_whole_last_one(folder):
         assert (row["engine"], row["first_s"], row["gb"]) == ("prisms", seconds, 1.5)
 
 
+def test_the_runs_of_another_version_of_the_solver_say_nothing_about_its_time(folder):
+    """The page expects as long as the last runs took: those of a slower solver are not among them."""
+    for n, version in enumerate(("1", "2")):
+        p = folder / "runs" / rid(n) / "run.json"
+        write_run(p.parent)
+        doc = json.loads(p.read_text(encoding="utf-8"))
+        doc["timing"], doc["solver"] = {"first_s": 40.0, "next_s": None, "states": 1}, {**doc["solver"], "version": version, "wall_s": 100.0 * (n + 1), "peak_gb": 1.5}
+        p.write_text(json.dumps(doc), encoding="utf-8")
+    assert sorted(r["first_s"] for r in ST.measured({"static": "prisms"})) == [100.0, 200.0]
+    assert [r["first_s"] for r in ST.measured({"static": "prisms"}, "2")] == [200.0]
+
+
 def axis_runs(folder, *seconds):
     """Finished runs of 50 s each that measured their d axis first, in so many seconds."""
     for n, took in enumerate(seconds):
@@ -569,10 +983,14 @@ BODY = {"point": {"current_A_rms": 10, "gamma_deg": 5, "rpm": 3000, "daxis_deg":
         "geo": None, "mat": json.dumps({"assignment": {"stator_core": "20SW1200", "rotor_core": "20SW1200", "magnet": "N45SH"}, "materials": {}})}
 
 
+#: the same with the rotor standing still: the one question that needs the d axis of the 2-D side
+STILL = {**BODY, "settings": {**S.presets(40.0, 0.5)["quick"], "solve_type": "static"}}
+
+
 def test_the_plan_of_a_motor_without_a_d_axis_counts_the_time_to_measure_it(env, folder, solver, monkeypatch):                  # noqa: F811
     from motor_ai_sim.field3d import daxis
     monkeypatch.setattr(daxis, "known", lambda *a: None)
-    ask = lambda axis: client.post("/api/static3d/runs/plan", json={**BODY, "point": {**BODY["point"], "daxis_deg": axis}}, headers=env["admin"]).json()["estimate"]  # noqa: E731
+    ask = lambda axis: client.post("/api/static3d/runs/plan", json={**STILL, "point": {**BODY["point"], "daxis_deg": axis}}, headers=env["admin"]).json()["estimate"]  # noqa: E731
     first, typed = ask(None), ask(0)
     assert first["daxis_s"] == daxis.SECONDS and first["seconds"] == typed["seconds"] + daxis.SECONDS and "daxis_s" not in typed
     axis_runs(folder, 20.0, 90.0, 30.0)
@@ -608,6 +1026,73 @@ def test_plan_start_progress_list_read_delete(env, folder, solver):             
     assert client.get(f"/api/static3d/runs/{run_id}", headers=h).status_code == 404
 
 
+def test_a_run_solves_the_motor_it_was_asked_for(env, folder, solver, monkeypatch):                                             # noqa: F811
+    """Somebody types another winding while the run waits for its turn: the solver still gets the motor file of the moment of the request, and leaves no copy behind."""
+    import os
+    import shutil
+    from pathlib import Path
+
+    import yaml
+    from motor_ai_sim import config
+    from motor_ai_sim.simulation.geometry_2d import build_winding_layout
+    h, seen, real = env["admin"], [], I.motor_file
+    if not os.environ.get("WORKSPACES_ROOT"):                                                   # one account: its file is a throwaway copy of the test
+        shutil.copy(config.config_path(), tmp := Path(folder).parent / "motor_config.yaml")
+        monkeypatch.setattr(config, "DEFAULT_CONFIG_PATH", tmp)
+    monkeypatch.setattr(I, "motor_file", lambda: (seen.append(Path(str(config.config_path()))), real())[1])
+    solver["mode"] = "winding"
+    first = client.post("/api/static3d/runs", json=BODY, headers=h)
+    assert first.status_code == 202, first.text
+    assert wait(first.json()["run_id"], h)["status"] == "done" and ST.open_run(first.json()["run_id"]).doc["settings"]["seen"] == ""
+    live = seen[-1]
+    doc = yaml.safe_load(live.read_text(encoding="utf-8"))
+
+    def typed(text):
+        doc["winding"]["layout"] = text
+        live.write_text(yaml.safe_dump(doc, sort_keys=False, allow_unicode=True), encoding="utf-8")
+
+    g = doc["geometry"]
+    text = "|".join(p if s > 0 else p.lower() for p, s in build_winding_layout(int(g["num_slots"]), int(g["num_poles"]) // 2))
+    typed(text)
+    r = client.post("/api/static3d/runs", json=BODY, headers=h)
+    assert r.status_code == 202, r.text
+    typed(text.swapcase())                                                                      # the solver has not read its motor yet
+    run_id = r.json()["run_id"]
+    assert wait(run_id, h)["status"] == "done"
+    run = ST.open_run(run_id)
+    assert run.doc["settings"]["seen"] == text == run.doc["inputs"]["layout"]
+    assert sorted(p.name for p in run.folder.iterdir()) == ["mesh.npz", "run.json", "state_000.npz"]
+    listed = client.post("/api/static3d/runs/plan", json=BODY, headers=h).json()["runs"]
+    assert {x["run_id"]: [c["key"] for c in x["changes"]] for x in listed}[run_id] == ["layout"]   # and the page says that the motor is another one by now
+
+
+def test_a_motor_that_changes_while_its_run_is_prepared_is_asked_again(monkeypatch):
+    """What was checked and what is solved must be of one and the same file."""
+    from fastapi import HTTPException
+    from motor_ai_sim.routes import field3d as route
+    texts, plans = iter(["a", "b", "b", "b"]), []
+    monkeypatch.setattr(route, "_plan", lambda req, authorization: plans.append(1) or {"n": len(plans)})
+    monkeypatch.setattr(I, "motor_file", lambda: next(texts))
+    assert route._asked(route.PlanRequest(), None) == ({"n": 2}, "b")
+    n = iter(range(100))
+    monkeypatch.setattr(I, "motor_file", lambda: str(next(n)))
+    with pytest.raises(HTTPException) as e:
+        route._asked(route.PlanRequest(), None)
+    assert e.value.status_code == 409 and "changed" in e.value.detail
+
+
+def test_the_solving_process_refuses_another_winding_than_the_one_asked_for(tmp_path, monkeypatch):
+    from motor_ai_sim import config
+    from motor_ai_sim.field3d import child, engine
+    solves = []
+    monkeypatch.setattr(engine, "solve", lambda spec, out, progress, cancelled: solves.append(1))
+    monkeypatch.setattr(config, "get_config", lambda: {"winding": {"layout": "A|a|c|C|B|b|a|A|C|c|b|B"}})
+    spec = {"head": {"solve_type": "period"}, "inputs": {}, "override": None, "geometry": {}, "materials": {}, "settings": {}}
+    (tmp_path / "spec.json").write_text(json.dumps(spec), encoding="utf-8")
+    assert child.main(tmp_path) == 1 and solves == []
+    assert "not the one this run was asked for" in json.loads((tmp_path / "error.json").read_text(encoding="utf-8"))["text"]
+
+
 def test_cancel_and_a_failure_reach_the_page(env, folder, solver):                                                              # noqa: F811
     h = env["admin"]
     solver["mode"] = "hang"
@@ -625,12 +1110,13 @@ def test_cancel_and_a_failure_reach_the_page(env, folder, solver):              
 
 def test_an_unknown_d_axis_is_no_obstacle_and_a_known_one_is_taken_over(env, folder, monkeypatch):                             # noqa: F811
     from motor_ai_sim.field3d import daxis
-    body = {**BODY, "point": {k: v for k, v in BODY["point"].items() if k != "daxis_deg"}}
-    for there in (None, 210.0):
-        monkeypatch.setattr(daxis, "known", lambda override, connection: there)
-        p = client.post("/api/static3d/runs/plan", json=body, headers=env["admin"]).json()
-        assert p["inputs"].get("daxis_deg") == there and not [x for x in p["problems"] if x["field"] == "daxis_deg"]
-        assert p["estimate"].get("daxis_s") == (daxis.SECONDS if there is None else None)                                        # its time is in the expected time
+    for ask, needed in ((STILL, True), (BODY, False)):
+        body = {**ask, "point": {k: v for k, v in BODY["point"].items() if k != "daxis_deg"}}
+        for there in (None, 210.0):
+            monkeypatch.setattr(daxis, "known", lambda override, connection: there)
+            p = client.post("/api/static3d/runs/plan", json=body, headers=env["admin"]).json()
+            assert p["inputs"].get("daxis_deg") == there and not [x for x in p["problems"] if x["field"] == "daxis_deg"]
+            assert p["estimate"].get("daxis_s") == (daxis.SECONDS if needed and there is None else None)                         # its time is in the expected time
 
 
 def test_problems_stop_a_start(env, folder, solver):                                                                            # noqa: F811

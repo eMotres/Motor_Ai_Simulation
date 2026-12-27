@@ -9,6 +9,7 @@ import math
 import multiprocessing
 import os
 import pathlib
+import sys
 import time
 
 import numpy as np
@@ -68,18 +69,30 @@ class _Asked(Operation):
         return os.getpid()
 
 
-def _killed_at_work(answer):
-    answer.send(_Asked()._ask([("pid",)] * 3))
+    def stuck(self):
+        """In native code, and the interpreter with it: no other thread of this process runs any more."""
+        import ctypes
+        ctypes.PyDLL(None).pause()
+
+
+def _killed_at_work(answer, busy):
+    op = _Asked()
+    answer.send(op._ask([("pid",)] * 3))
+    if busy:
+        for pipe, _p in op._crew:
+            pipe.send(("stuck",))
+        time.sleep(1.0)
     os.kill(os.getpid(), 9)
 
 
 @pytest.mark.skipif("fork" not in multiprocessing.get_all_start_methods(), reason="no workers without a fork")
-def test_workers_do_not_outlive_the_process_that_asked_them():
-    """Killed for its memory it cannot tell them, and each of them holds some GB."""
+@pytest.mark.parametrize("busy", [False, pytest.param(True, marks=pytest.mark.skipif(not sys.platform.startswith("linux"), reason="needs the kernel's signal"))])
+def test_workers_do_not_outlive_the_process_that_asked_them(busy):
+    """Killed for its memory it cannot tell them, and each of them holds some GB; a long solve inside a library is no excuse."""
     import psutil
     ctx = multiprocessing.get_context("fork")
     here, there = ctx.Pipe()
-    p = ctx.Process(target=_killed_at_work, args=(there,))
+    p = ctx.Process(target=_killed_at_work, args=(there, busy))
     p.start()
     pids = here.recv()
     p.join(20.0)
@@ -104,6 +117,38 @@ def test_a_third_of_half_a_period_makes_the_whole():
         assert np.abs(whole_period(full[:n], sense) - full).max() < 1e-12
         d = np.stack([-np.sin(te - sense * k * 2.0 * np.pi / 3.0) - np.sin(5.0 * (te - sense * k * 2.0 * np.pi / 3.0)) for k in range(3)], 1)
         assert np.abs(derivative(full) - d).max() < 1e-12
+
+
+def test_with_straight_iron_torque_and_flux_lose_the_same_at_the_ends(machine):
+    """The standing control of what the ends of the stack cost.  Where every law is a straight line, the part of the co-energy that turns its sign with the current
+    is the current times the linkages of the magnets, (W(+i) - W(-i)) / 2 = i psi, at every position; so between two positions the currents do exactly the work
+    i dpsi.  The whole machine and its section have to keep to it both, and then torque and flux lose the same share at the ends.  Whoever finds two shares on a
+    machine with real sheets has found what the sheets do, and no fault of the comparison.  Found here: the same to 1e-6; allowed: 1e-5."""
+    from dataclasses import replace
+    from motor_ai_sim.simulation.static3d.omega import Linear, OmegaModel, SheetIron
+    materials, material, coils = machine.parts
+    mu = 100.0                                                                             # sheets of this permeability with the air that is between them; the rest as it is
+    law = [Linear(1.0 + a.kf * (mu - 1.0), mu_rz=1.0 / (a.kf / mu + 1.0 - a.kf)) if isinstance(a, SheetIron) else a for a in materials]
+    assert sum(a is not b for a, b in zip(law, materials)) >= 2
+    m = replace(machine, model=OmegaModel(machine.space, law, material, coils, copies=2.0 * machine.section.n_sectors), parts=(law, material, coils))
+    op = Operation(m, STEPS, flat_tol=1e-8)
+    i = op.currents(1, 40.0, 0.0)                                                          # in phase with the voltage of the magnets: the same at both positions
+    work, flux = {}, {}
+    for name, base in (("section", op.flat0), ("whole", m.model)):
+        odd, psi = [], []
+        for j in (1, 2):
+            mod = op._model(base, j)
+            W = {s: mod.solve({n: s * v for n, v in i.items()}, tol=1e-8) for s in (1.0, -1.0, 0.0)}
+            odd.append(0.5 * (W[1.0].co_energy - W[-1.0].co_energy))
+            psi.append(float(op.linkage(W[0.0]) @ np.array([i[n] for n in op.names])))
+            assert odd[-1] == pytest.approx(psi[-1], rel=1e-5), (name, j)
+            mod.release()
+        work[name], flux[name] = odd[1] - odd[0], psi[1] - psi[0]
+    op.flat0.release()
+    m.model.release()
+    share = {k: q["whole"] / q["section"] for k, q in (("torque", work), ("flux", flux))}
+    print("left at the ends:", share)
+    assert share["torque"] == pytest.approx(share["flux"], rel=1e-5) and 0.95 < share["flux"] < 0.99       # 0.971: the ends do take something, so there is something to compare
 
 
 def test_the_torn_mesh_tied_together_is_the_mesh(card):
@@ -389,6 +434,10 @@ def test_loss_in_the_magnets_falls_with_the_square_of_the_slice(work):
             q.see(s)
     P = [q.loss(1e-4)["loss"] for q in all4]
     assert P[0] > P[1] > P[2] > P[3] > 0.0
+    L = m.section.stack_mm                                                                             # a stack holds a whole number of slices: what is told is the length used, not the one asked
+    for asked, count in ((0.0, 1), (L / 2.4, 2), (L / 2.6, 3), (5.0 * L, 1)):
+        q = MagnetLoss(m, 7.7e5, asked)
+        assert (q.count, q.slice_mm) == (count, pytest.approx(L / count))
     assert whole.loss(2e-4)["loss"] == pytest.approx(0.25 * P[0], rel=1e-9)
     # the field across the shaft drives currents that a cut stops; what is left in ever thinner slices are those of the field along it, which no cut stops
     seen, part = [q.fields for q in all4], []

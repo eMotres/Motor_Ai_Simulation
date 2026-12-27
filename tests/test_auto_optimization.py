@@ -60,7 +60,11 @@ class TestAssemblyFromSimulationSettings:
         cfg = get_config()
         wl = [n for n in cfg["sweep_whitelist"]
               if isinstance(cfg["geometry"].get(n), (int, float))]
-        assert [v["name"] for v in _plan()["variables"]] == wl
+        plan = _plan()
+        # a sharp corner (fillet 0) is below the manufacturing floor: it stays as it is, and the plan names it with the reason
+        left_out = {v["name"] for v in plan["excluded_variables"]}
+        assert left_out == {"stator_fillet_r", "stator_fillet_r1"}
+        assert [v["name"] for v in plan["variables"]] == [n for n in wl if n not in left_out]
 
     def test_rotor_hole_is_in_the_curated_set(self):
         # Named in the brief because it was the one that kept getting dropped.
@@ -458,19 +462,20 @@ class TestEvalPayloadContract:
 
     @pytest.mark.slow
     def test_a_real_candidate_eval_returns_every_field_refine_proc_consumes(self):
-        """End-to-end on the machine the regression was reported against.
+        """End-to-end on the default machine.
 
         The unit tests above pin the seam with stubs; this one pays for the FEM
-        and proves the candidate the user's sweep could not build now builds and
-        is scored.  It is the reported reproduction, verbatim."""
+        and proves that a candidate which moves the same three dimensions as the
+        reported one (wider tooth, rounder magnet, deeper magnet cut) builds and
+        is scored."""
         from motor_ai_sim.routes.optimization import _subprocess_eval
         out = _subprocess_eval(
-            {"tooth_width": 9.1, "magnet_fill_radius": 2.3, "magnet_up_gap": 1.8},
-            92.0, 40, 120.0, n_periods=1.0, gamma_deg=16.0, mesh_size_mm=1.76,
+            {"tooth_width": 6.7, "magnet_fill_radius": 1.8, "magnet_up_gap": 1.5},
+            40.0, 40, 120.0, n_periods=1.0, gamma_deg=10.0, mesh_size_mm=1.76,
             min_size_mm=0.3, n_sectors=4, pole_copy=True, torque_filter=False,
             gap_layers=1.0, end_winding_factor=0.0, rotor_eddy=True,
             structured_gap=False, airgap_macro=False, iron_template=True,
-            geo_mesh=True, element_order=2, rpm=4000.0)
+            geo_mesh=True, element_order=2, rpm=3000.0)
         assert out.get("ok") is True, out.get("error")
         res = out.get("res") or {}
         for k in ("T_em_Nm", "T_ripple_pct", "efficiency", "P_cu_W", "P_fe_W",

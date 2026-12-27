@@ -9,7 +9,8 @@ A run folder::
     spec.json       the order (written by the application)
     state.json      status, owner, time (written by the application)
     claimed.json    taken by exactly one runner; its time stamp is the sign of life while the command runs
-    progress.json   {"stage", "fraction", "text", "passes"} (written by the solver, whole file each time)
+    progress.json   {"stage", "fraction", "text", "passes"} (written by the solver, whole file each time); one whose steps wait for a place on the server adds
+                    "waiting": {"since", "before"} while nothing runs, "ran_s": seconds of the finished steps, "since": start of the step that runs
     cancel          exists = stop (written by the application)
     result/         result.json and the pictures (written by the solver)
     finished.json   {"ok", "cancelled", "error", "seconds"} (written by the runner, last)

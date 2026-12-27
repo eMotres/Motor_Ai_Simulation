@@ -3,7 +3,6 @@ import React from 'react';
 import { Box, Table, TableBody, TableCell, TableHead, TableRow, Tooltip, Typography } from '@mui/material';
 import HelpTip from '../common/HelpTip';
 
-export const smallInput = { '& .MuiInputBase-input': { fontSize: 13, py: 0.5, px: 1 }, '& .MuiSelect-select': { py: 0.5 } } as const;
 export const Card: React.FC<{ title: string; tip?: string; right?: React.ReactNode; testId?: string; children: React.ReactNode }> = ({ title, tip, right, testId, children }) => (
   <Box data-testid={testId} sx={{ bgcolor: 'background.paper', border: '1px solid', borderColor: 'divider', borderRadius: 1, p: 1.25, minWidth: 0 }}>
     <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, mb: 0.5, minHeight: 28 }}>

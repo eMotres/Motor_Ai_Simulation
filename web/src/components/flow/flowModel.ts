@@ -24,10 +24,10 @@ export interface NotCompared { key: string; value?: number; low?: number; high?:
 export interface Hint { code: string; parts?: NotCompared[]; poles?: number; flow?: number }
 export interface Condition { id: string; text: string; value: Num; unit: string }
 export interface MeshRow { name: string; role: string; cells: number; layers: number; value: number; unit: string; heat_balance_pct: Num; mass_balance_pct: Num; heat_halves_pct: Num; torque_pct: Num; viscous_number: Num; y_plus: Num; y_plus_sides: Num }
-export interface Run { id: string; status: string; stage?: string | null; fraction?: Num; text?: string | null; passes?: Pass[]; elapsed_s?: Num; left_s?: Num; error?: string | null; settings?: Partial<Settings>; created?: Num; can_stop?: boolean; result_id?: string | null; waits_for?: string | null }
+export interface Run { id: string; status: string; stage?: string | null; fraction?: Num; text?: string | null; passes?: Pass[]; elapsed_s?: Num; left_s?: Num; error?: string | null; settings?: Partial<Settings>; created?: Num; can_stop?: boolean; result_id?: string | null; waits_for?: string | null; waiting?: { since: Num; before: Num } | null }
 export interface Plan {
   die: string; config: string; duty: string; duties: string[]; today: Today; defaults: Settings; defaults_basis: Record<string, string>; settings: Settings; problems: Problem[]; hints?: Hint[];
-  engine: Engine; expected: Expected | null; limits: Record<string, [number, number]>; results: Row[]; runs: Run[]; can_delete: boolean; broken?: { id: string; why: string }[];
+  engine: Engine; expected: Expected | null; limits: Record<string, [number, number]>; results: Row[]; runs: Run[]; can_delete: boolean; broken?: { id: string; why: string }[]; ahead?: Num;
 }
 export type Pass = Record<string, Num>;
 /** One start of the rounds of losses and temperatures, with its own proof. */
@@ -53,7 +53,7 @@ export interface Result {
   compare: null | { title: string; note?: string; rows: { name: string; unit: string; calculated: Num; unc?: Num; app_estimate?: Num; measured?: Num; digits?: number; note?: string }[] };
   mesh_study: null | { quantity: string; unit: string; levels: { cells: number; value: number }[]; extrapolated?: Num; unc_pct: Num };
   meshes: MeshRow[] | null; conditions: Condition[]; scope?: { poles?: Num; poles_in_flow?: Num } | null;
-  temperatures: { part: string; mean_c: Num; max_c: Num; unc: Num; low_c?: Num; high_c?: Num; max_low_c?: Num; max_high_c?: Num; from: string }[];
+  temperatures: { part: string; mean_c: Num; max_c: Num; unc: Num; low_c?: Num; high_c?: Num; max_low_c?: Num; max_high_c?: Num; formulas_mean_c?: Num; formulas_max_c?: Num; from: string }[];
   verdict: { status: Verdict; usable: boolean; failed: string[]; missing: string[]; judged: number; open: number; preview: Num; not_compared: NotCompared[] }; withheld?: string[];
   today: Today | null; outdated: boolean | null; bytes: number;
 }
@@ -91,6 +91,16 @@ export function when(at: string | number | null | undefined, lang: string): stri
   const d = at ? new Date(typeof at === 'number' ? 1000 * at : at) : null;
   return !d || Number.isNaN(d.getTime()) ? '–' : d.toLocaleString(lang, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 }
+/** The hour of a moment of today; of another day with its date. */
+export function hour(at: number | null | undefined, lang: string, now = new Date()): string {
+  const d = new Date(1000 * (at ?? NaN));
+  return d.toDateString() === now.toDateString() ? d.toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }) : when(at, lang);
+}
+/** The day of a stored value, for the head of its column; the year only when it is another one. */
+export function day(at: string | number | null | undefined, lang: string, now = new Date()): string | null {
+  const d = at ? new Date(typeof at === 'number' ? 1000 * at : at) : null;
+  return !d || Number.isNaN(d.getTime()) ? null : d.toLocaleDateString(lang, { day: 'numeric', month: 'short', ...(d.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }) });
+}
 /** What was typed in a number field: a number, or the text itself, so that the server can say what is wrong with it. */
 export function typed(text: string): number | string { const s = text.trim().replace(',', '.'); return s !== '' && Number.isFinite(Number(s)) ? Number(s) : text; }
 
@@ -126,17 +136,25 @@ export function pointChanges(r: Pick<Result, 'settings' | 'inputs'>, today: Toda
   });
 }
 
-export interface TempRow { part: string; is: 'max' | 'mean'; flow: Num; less: Num; more: Num; today: Num; diff: Num }
+export interface TempRow { part: string; is: 'max' | 'mean'; flow: Num; less: Num; more: Num; formulas: Num; diff: Num; stored: Num }
+/** Lines of the comparison that are temperatures: what the same losses give in the same map with today's formulas.  They stand in the table of temperatures, everything else (`rest`) in its own card. */
+const SAME_LOSSES: Record<string, string> = { 'Winding, mean': 'winding', 'Magnets, mean': 'magnet' };
+export function byFormulas(c: Result['compare']): { at: Record<string, number>; rest: NonNullable<Result['compare']>['rows'] } {
+  const rows = c?.rows ?? [], mine = (x: (typeof rows)[number]): boolean => x.unit === 'C' && x.name in SAME_LOSSES && typeof x.app_estimate === 'number';
+  return { at: Object.fromEntries(rows.filter(mine).map((x) => [SAME_LOSSES[x.name], x.app_estimate as number])), rest: rows.filter((x) => !mine(x)) };
+}
 export const PARTS = ['winding', 'magnet', 'stator', 'rotor', 'housing', 'bearing', 'shaft'] as const;
-/** One row for the highest and one for the mean temperature of a part, so that nobody takes the one for the other: what the run gives, what the application gives, and their difference.  Of a
- *  part that the run says nothing about the highest is enough.  `less` and `more`: kelvin below and above the number that is SHOWN; the range of the mean is not that of the hottest place. */
-export function temperatureRows(run: Result['temperatures'], today: Today | null, comparable: boolean): TempRow[] {
+/** One row for the highest and one for the mean temperature of a part, so that nobody takes the one for the other: what the run gives, what today's formulas give for the SAME losses, the
+ *  difference of these two, and what the application has stored (another day, other losses: beside it, without a difference).  Of a part that the run says nothing about the highest is
+ *  enough.  Older results have the formulas for two means only, in their comparison (`formulas`).  `less` and `more`: kelvin below and above the number that is SHOWN; the range of the mean is not that of the hottest place. */
+export function temperatureRows(run: Result['temperatures'], formulas: Record<string, number>, today: Today | null): TempRow[] {
   const names = [...new Set([...run.map((t) => t.part), ...(today?.temperatures ?? []).map((t) => t.part)])], at = (p: string): number => { const i = (PARTS as readonly string[]).indexOf(p); return i < 0 ? 99 : i; };
   const num = (v: Num | undefined): Num => (typeof v === 'number' ? v : null);
   return names.sort((a, b) => at(a) - at(b)).flatMap((part) => {
     const f = run.find((t) => t.part === part), d = today?.temperatures.find((t) => t.part === part);
-    const row = (is: 'max' | 'mean', v: Num, low: Num, high: Num, w: Num): TempRow => ({ part, is, flow: v, less: v !== null && low !== null ? Math.abs(v - low) : null, more: v !== null && high !== null ? Math.abs(high - v) : null, today: w, diff: comparable && v !== null && w !== null ? v - w : null });
-    const rows = [row('max', num(f?.max_c), num(f?.max_low_c), num(f?.max_high_c), num(d?.max_c)), row('mean', num(f?.mean_c), num(f?.low_c), num(f?.high_c), num(d?.mean_c))].filter((x) => x.flow !== null || x.today !== null);
+    const row = (is: 'max' | 'mean', v: Num, low: Num, high: Num, same: Num, stored: Num): TempRow => ({ part, is, flow: v, less: v !== null && low !== null ? Math.abs(v - low) : null, more: v !== null && high !== null ? Math.abs(high - v) : null,
+      formulas: v === null ? null : same, diff: v !== null && same !== null ? v - same : null, stored });
+    const rows = [row('max', num(f?.max_c), num(f?.max_low_c), num(f?.max_high_c), num(f?.formulas_max_c), num(d?.max_c)), row('mean', num(f?.mean_c), num(f?.low_c), num(f?.high_c), num(f?.formulas_mean_c) ?? num(formulas[part]), num(d?.mean_c))].filter((x) => x.flow !== null || x.stored !== null);
     return rows.some((x) => x.flow !== null) ? rows : rows.slice(0, 1);
   });
 }

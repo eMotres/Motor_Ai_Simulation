@@ -43,19 +43,37 @@ t('a result of an earlier point is recognised by its settings, or by its inputs 
   assert.deepEqual(M.pointChanges({ settings: { rpm: 1 }, inputs: [] }, null), []);
 });
 
-t('temperatures: the highest and the mean of a part are two rows, each beside its own kind; no difference across two points', () => {
-  const run = [{ part: 'winding', mean_c: 110, max_c: 118 }, { part: 'magnet', mean_c: 70, max_c: null }, { part: 'housing', mean_c: null, max_c: 55 }], bare = { less: null, more: null };
-  assert.deepEqual(M.temperatureRows(run, today(), true), [
-    { part: 'winding', is: 'max', flow: 118, ...bare, today: 130, diff: -12 }, { part: 'winding', is: 'mean', flow: 110, ...bare, today: 120, diff: -10 },
-    { part: 'magnet', is: 'max', flow: null, ...bare, today: 90, diff: null }, { part: 'magnet', is: 'mean', flow: 70, ...bare, today: null, diff: null },      // the run has a mean, the application only the highest
-    { part: 'housing', is: 'max', flow: 55, ...bare, today: null, diff: null }]);
-  assert.ok(M.temperatureRows(run, today(), false).every((r) => r.diff === null));
-  assert.deepEqual(M.temperatureRows([], today(), true).map((r) => [r.part, r.is, r.today]), [['winding', 'max', 130], ['magnet', 'max', 90]]);      // nothing calculated: one row a part
-  assert.deepEqual(M.temperatureRows([], null, true), []);
+t('temperatures: the highest and the mean of a part are two rows; the difference is against the formulas at the same losses, never against what the application stored another day', () => {
+  const run = [{ part: 'winding', mean_c: 110, max_c: 118 }, { part: 'magnet', mean_c: 70, max_c: null }, { part: 'housing', mean_c: null, max_c: 55 }], bare = { less: null, more: null }, none = { formulas: null, diff: null };
+  assert.deepEqual(M.temperatureRows(run, { winding: 126, magnet: 95 }, today()), [
+    { part: 'winding', is: 'max', flow: 118, ...bare, ...none, stored: 130 }, { part: 'winding', is: 'mean', flow: 110, ...bare, formulas: 126, diff: -16, stored: 120 },      // the formulas give a mean: the hottest place gets no difference
+    { part: 'magnet', is: 'max', flow: null, ...bare, ...none, stored: 90 }, { part: 'magnet', is: 'mean', flow: 70, ...bare, formulas: 95, diff: -25, stored: null },      // the run has a mean, the application only the highest
+    { part: 'housing', is: 'max', flow: 55, ...bare, ...none, stored: null }]);
+  assert.ok(M.temperatureRows(run, {}, today()).every((r) => r.diff === null && r.formulas === null));      // the stored values alone give no difference
+  const own = M.temperatureRows([{ part: 'winding', mean_c: 110, max_c: 118, formulas_mean_c: 127, formulas_max_c: 133 }], { winding: 126 }, today()).filter((r) => r.part === 'winding');
+  assert.deepEqual(own.map((r) => [r.is, r.formulas, r.diff]), [['max', 133, -15], ['mean', 127, -17]]);      // a result that names them for every part: its own numbers count, highest beside highest
+  assert.deepEqual(M.temperatureRows([], { winding: 126 }, today()).map((r) => [r.part, r.is, r.formulas, r.stored]), [['winding', 'max', null, 130], ['magnet', 'max', null, 90]]);      // nothing calculated: one row a part
+  assert.deepEqual(M.temperatureRows([], {}, null), []);
+});
+
+t('the comparison is told once: its temperatures in their table, the rest in its own card', () => {
+  const line = (name, unit, calculated, app_estimate) => ({ name, unit, calculated, app_estimate }), c = { title: '', rows: [line('Winding, mean', 'C', 110, 126), line('Magnets, mean', 'C', 70, 95), line('Heat taken by the air', 'W', 20, 8)] };
+  assert.deepEqual(M.byFormulas(c).at, { winding: 126, magnet: 95 });
+  assert.deepEqual(M.byFormulas(c).rest.map((x) => x.name), ['Heat taken by the air']);
+  assert.deepEqual(M.byFormulas({ title: '', rows: [line('Winding, mean', 'C', 110, null)] }), { at: {}, rest: [line('Winding, mean', 'C', 110, null)] });      // without a number of the formulas the line stays where it was
+  assert.deepEqual(M.byFormulas(null), { at: {}, rest: [] });
+});
+
+t('the day of a stored value stands in the head of its column, with the year only when it is another one', () => {
+  const now = new Date('2026-12-27T10:00:00');
+  assert.equal(M.day('2026-11-24T22:44:00', 'en', now), 'Nov 24');
+  assert.equal(M.day('2025-11-24T22:44:00', 'en', now), 'Nov 24, 2025');
+  assert.equal(M.day('2026-11-24T22:44:00', 'zh-CN', now), '11月24日');
+  for (const bad of [null, undefined, '', 'some day']) assert.equal(M.day(bad, 'en', now), null);
 });
 
 t('a range belongs to the number it was calculated for: the hottest place does not borrow that of the mean', () => {
-  const run = { part: 'winding', mean_c: 110, max_c: 118, low_c: 106, high_c: 117 }, show = (o) => M.temperatureRows([{ ...run, ...o }], today(), true).filter((w) => w.flow !== null).map((w) => [w.flow, w.is, w.less, w.more]);
+  const run = { part: 'winding', mean_c: 110, max_c: 118, low_c: 106, high_c: 117 }, show = (o) => M.temperatureRows([{ ...run, ...o }], {}, today()).filter((w) => w.flow !== null).map((w) => [w.flow, w.is, w.less, w.more]);
   assert.deepEqual(show({}), [[118, 'max', null, null], [110, 'mean', 4, 7]]);
   assert.deepEqual(show({ max_low_c: 115, max_high_c: 127 }), [[118, 'max', 3, 9], [110, 'mean', 4, 7]]);
   assert.deepEqual(show({ max_c: null }), [[110, 'mean', 4, 7]]);
@@ -124,6 +142,14 @@ t('a line of the solver: the words are looked up, the numbers stay', () => {
       for (const [i, x] of ['{a}', '{b}', '{c}', '{d}'].entries()) assert.equal(line[key].includes(x), i < n, `${lang}: ${key} ${x}`);
     }
   }
+});
+
+t('since when an order waits: the hour of today, the date of another day', () => {
+  const now = new Date(2026, 11, 27, 12, 0), at = (...x) => new Date(2026, 11, ...x).getTime() / 1000;
+  assert.equal(M.hour(at(27, 9, 5), 'en', now), '09:05');
+  assert.equal(M.hour(at(27, 21, 5), 'zh-CN', new Date(2026, 11, 27, 22, 0)), '21:05');
+  assert.match(M.hour(at(26, 23, 5), 'en', now), /Dec 26/);
+  assert.equal(M.hour(null, 'en', now), '\u2013');
 });
 
 t('a moment is read from a text and from the clock of the server in seconds', () => {

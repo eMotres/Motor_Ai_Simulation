@@ -634,8 +634,9 @@ def test_power_at_the_shaft_and_efficiency_by_the_rule_of_the_application():
     t = C.tables(doc(2.0), {"numbers": marked})
     power, eff = t["shaft"]
     assert (power["key"], eff["key"]) == ("power_shaft_W", "efficiency_pct") and t["two_d"]["end_factor"] == 0.98
-    assert power["value"] == pytest.approx(2.0 * w - 30.0) and power["ref"] == 610.0 and power["diff"] == pytest.approx(100.0 * ((2.0 * w - 30.0) / 610.0 - 1.0))
-    assert eff["value"] == pytest.approx(100.0 * (2.0 * w - 30.0) / (2.0 * w + 40.0)) and eff["ref"] == 90.0 and eff["diff"] == pytest.approx(eff["value"] - 90.0)
+    assert power["value"] == pytest.approx(2.0 * w - 30.0) and power["ref"] == 610.0
+    assert eff["value"] == pytest.approx(100.0 * (2.0 * w - 30.0) / (2.0 * w + 40.0)) and eff["ref"] == 90.0
+    assert power["diff"] is None and eff["diff"] is None                                                                     # the 2-D torque holds the drag on the strips, this one does not
     assert power["notes"] == ["shaft_side", "ref_end_factor"]
     power, eff = C.tables(doc(2.0, "generator"), {"numbers": marked})["shaft"]                                                # what goes in at the shaft, what comes out
     assert power["value"] == pytest.approx(2.0 * w + 30.0) and eff["value"] == pytest.approx(100.0 * (2.0 * w - 40.0) / (2.0 * w + 30.0))

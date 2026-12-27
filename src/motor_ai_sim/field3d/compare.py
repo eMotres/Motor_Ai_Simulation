@@ -180,7 +180,8 @@ def _partner(p: Partner, n2: Mapping[str, float]) -> Optional[float]:
 
 def _shaft_side(n3: Mapping[str, float], total: Optional[float], inputs: Mapping[str, Any], n2: Mapping[str, float], warm: bool) -> List[Dict[str, Any]]:
     """Power at the shaft and efficiency by the rule of the whole application, empty while a loss is missing.  The solved torque holds none of the losses: the
-    currents that make them are not in the field it is taken from.  A generator's torque is quoted positive, here and in 2-D."""
+    currents that make them are not in the field it is taken from.  A generator's torque is quoted positive, here and in 2-D.  No difference from 2-D: the 2-D
+    torque holds the drag of the turning magnets on the strips, this one does not, and what of the strips' loss the rotor pays is not known here."""
     rpm, sign = inputs.get("rpm"), -1.0 if str(inputs.get("mode") or "motor").lower() == "generator" else 1.0
     if total is None or n3.get("torque_mean_Nm") is None or not rpm:
         return []
@@ -193,7 +194,7 @@ def _shaft_side(n3: Mapping[str, float], total: Optional[float], inputs: Mapping
             ref, notes = None, notes + ["ref_other_temp"]
         if ref is not None and n2.get("shaft_k3d"):
             notes.append("ref_end_factor")
-        out.append(_row(key, unit, mine[key], ref, diff, notes))
+        out.append({**_row(key, unit, mine[key], ref, diff, notes), "diff": None})
     return out
 
 

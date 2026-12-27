@@ -186,8 +186,8 @@ export class ModelViewer {
   private owned = false;
 
   /** Show a group its caller builds, keeps and disposes (the flow picture, which changes with every move of a cut): nothing is copied, outlined or clipped
-   *  here, and the camera stays where it is unless `frame`. */
-  setOwned(root: Object3D, frame: boolean): void {
+   *  here, and the camera stays where it is unless `frame`; then it looks from above, or from the direction `from`. */
+  setOwned(root: Object3D, frame: boolean, from?: readonly [number, number, number] | null): void {
     this.loadToken++;
     this.clear();
     this.root = root; this.owned = true;
@@ -195,7 +195,8 @@ export class ModelViewer {
     if (frame) {
       const b = new Box3().setFromObject(root);
       if (!b.isEmpty()) { this.box = { min: [b.min.x, b.min.y, b.min.z], max: [b.max.x, b.max.y, b.max.z] }; this.motorLength = Math.max(1, b.max.z - b.min.z); }
-      this.home();
+      if (from) this.look(from); else this.view('top');
+      this.fit();
     }
     this.invalidate();
   }
@@ -546,8 +547,11 @@ export class ModelViewer {
   }
 
   /** Animate to a standard face or edge direction around the current target. */
-  view(view: StandardView): void {
-    const direction = new Vector3(...standardViewDirection(view));
+  view(view: StandardView): void { this.look(standardViewDirection(view)); }
+
+  /** The same from any direction (of any length). */
+  look(from: readonly [number, number, number]): void {
+    const direction = new Vector3(...from).normalize();
     // Top / bottom look along the motor axis: screen up = +Y and +X to the right on TOP (owner 2026-10-18 - with the
     // Z-up rule the view up was degenerate and TOP came out turned); every other view keeps Z up.
     const axial = Math.abs(direction.z) > 0.98;

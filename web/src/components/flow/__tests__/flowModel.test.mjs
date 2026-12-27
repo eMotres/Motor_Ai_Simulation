@@ -144,6 +144,38 @@ t('a line of the solver: the words are looked up, the numbers stay', () => {
   }
 });
 
+t('a note of several pieces and names of parts: put together, never half a translation', () => {
+  const words = (lang) => {
+    const { line, name } = JSON.parse(readFileSync(new URL(`../../../locales/${lang}/flow.json`, import.meta.url), 'utf8'));
+    return { line: (key, numbers) => line[key]?.replace(/\{([a-f])\}/g, (_, x) => numbers['abcdef'.indexOf(x)]), name: (text) => name[M.slug(text)] };
+  };
+  const en = words('en'), zh = words('zh-CN');
+  assert.equal(M.sentence('at the temperatures of the parts; with one group of parts warm alone the largest difference is -25.9 % (Rotor); worst of 2 meshes', en),
+    'At the temperatures of the parts. With one group of parts warm alone the largest difference is \u221225.9 % (Rotor). The worst of 2 meshes counts.');
+  assert.equal(M.sentence('Front holder: 2.1 % of its heat is missing in the balance; Rotor: the heat swung by 9 % in the averaging of the flow', en),
+    'Front holder: 2.1 % of its heat is missing in the balance. Rotor: the heat swung by 9 % in the averaging of the flow.');
+  assert.equal(M.sentence('Rotor: something that nobody has words for; worst of 2 meshes', en), undefined);
+  assert.equal(M.sentence('worst of 2 meshes; something that nobody has words for', zh), undefined);
+  assert.equal(M.sentence('Nobody: 2.1 % of its heat is missing in the balance', en), undefined);
+  assert.equal(M.sentence('Across, back end turns (z -37.5 mm)', en), 'Across, back end turns (z \u221237.5 mm)');
+  const parts = ['Winding', 'Stator iron', 'Front holder', 'Back holder', 'Circuit board', 'Rotor', 'Ring in the air gap'];
+  for (const [lang, w] of [['en', en], ['zh-CN', zh]]) {
+    for (const text of ['only 62 % of the planned steps were calculated', 'the temperatures were not solved to the end on the finished flow', 'the heat still moves by 0.5 % a round', ...parts.map((p) => `${p}: 2.1 % of its heat is missing in the balance`),
+      ...parts.map((p) => `${p}: the heat swung by 9 % in the averaging of the flow`), ...parts.map((p) => `with one group of parts warm alone the largest difference is -25.9 % (${p})`),
+      'at least 90 %; the rest is calculated with the wall law, mean y+ there 7; worst of 2 meshes', 'inside 159 mm radius; the whole disc: +3.4 %; worst of 2 meshes', 'worst of its meshes; the heat goes with the stream to the power 0.6',
+      'one mesh only: nobody can say what it is worth', 'three times the change between the two meshes; 15 % of the heat goes this way', 'from three meshes, observed order 1.8; they take 15 % of the heat',
+      'three times the change between the meshes (no clean order); 15 % of the heat goes this way', 'whole motor, at these temperatures of its parts, which are inputs', 'losses and temperatures in one loop, 4 rounds; range: from the plus-minus of the flow, losses held',
+      'losses and temperatures in one loop, 4 rounds; a quick look with 48 time steps a period, not a final point; range: from the plus-minus of the flow, losses held',
+      'as much as a head of 89 Pa (13.8 m/s) pushes through; it enters 40 K warmer than it came to the motor']) {
+      const s = M.sentence(text, w);
+      assert.ok(s, `${lang}: ${text}`);
+      assert.ok(!/undefined|\{/.test(s), `${lang}: ${s}`);
+      if (lang === 'zh-CN') assert.match(s, /[\u4e00-\u9fff]/);
+      for (const n of text.match(/\d+(?:\.\d+)?/g) ?? []) assert.ok(s.includes(n), `${lang}: ${n} is lost in ${s}`);
+    }
+  }
+});
+
 t('since when an order waits: the hour of today, the date of another day', () => {
   const now = new Date(2026, 11, 27, 12, 0), at = (...x) => new Date(2026, 11, ...x).getTime() / 1000;
   assert.equal(M.hour(at(27, 9, 5), 'en', now), '09:05');
@@ -156,4 +188,15 @@ t('a moment is read from a text and from the clock of the server in seconds', ()
   assert.equal(M.when(Date.UTC(2026, 11, 26, 17, 8) / 1000, 'en'), M.when('2026-12-26T17:08:00Z', 'en'));
   assert.match(M.when(Date.UTC(2026, 11, 26, 12, 0) / 1000, 'en'), /Dec 26/);
   assert.equal(M.when(null, 'en'), '\u2013');
+});
+
+t("what turns in the application's motor stays out of the picture of a gap: the calculated rotor stands there", () => {
+  const keys = ['stator_core', 'rotor_core', 'magnet_0', 'magnet_13', 'coil_0', 'shaft', 'sleeve', 'slot_insulation'];
+  assert.deepEqual(keys.filter((k) => !M.turning(k)), ['stator_core', 'coil_0', 'slot_insulation']);
+});
+
+t('radii and heights of points, stored flat or one by one', () => {
+  assert.deepEqual(M.extentOf([[[3, 4, 1], [0, 10, 7]]]), { r0: 5, r1: 10, z0: 1, z1: 7 });
+  assert.deepEqual(M.extentOf([Float32Array.from([3, 4, 1, 0, 10, 7]), [6, 8, -2]]), { r0: 5, r1: 10, z0: -2, z1: 7 });
+  assert.equal(M.extentOf([]), null);
 });

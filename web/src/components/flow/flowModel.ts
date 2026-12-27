@@ -23,7 +23,11 @@ export type Verdict = 'passed' | 'unproved' | 'preview' | 'failed' | 'unchecked'
 export interface NotCompared { key: string; value?: number; low?: number; high?: number; shown?: string; slots?: number; poles?: number; flow?: number; checked?: [number, number][]; text?: string }
 export interface Hint { code: string; parts?: NotCompared[]; poles?: number; flow?: number }
 export interface Condition { id: string; text: string; value: Num; unit: string }
-export interface MeshRow { name: string; role: string; cells: number; layers: number; value: number; unit: string; heat_balance_pct: Num; mass_balance_pct: Num; heat_halves_pct: Num; torque_pct: Num; viscous_number: Num; y_plus: Num; y_plus_sides: Num }
+export interface MeshRow { name: string; role: string; cells: number; layers: number; value: number; unit: string; heat_balance_pct: Num; mass_balance_pct: Num; heat_halves_pct: Num; torque_pct: Num; viscous_number: Num; y_plus: Num; y_plus_sides: Num;
+  /** of the air around a whole motor; the rows of its gap have ``stream_pct`` instead of the first ones */
+  layers_pct?: Num; part_balance_pct?: Num; swing_pct?: Num; thrust_pct?: Num; slots_g_s?: Num; stream_pct?: Num }
+/** The meshes in the tables they belong to: the air around a whole motor (known by its wall layers), and gap and slot mouths. */
+export const meshTables = (rows: readonly MeshRow[]): { around: MeshRow[]; inside: MeshRow[] } => { const out = (m: MeshRow): boolean => m.layers_pct !== undefined; return { around: rows.filter(out), inside: rows.filter((m) => !out(m)) }; };
 export interface Run { id: string; status: string; stage?: string | null; fraction?: Num; text?: string | null; passes?: Pass[]; elapsed_s?: Num; left_s?: Num; error?: string | null; settings?: Partial<Settings>; created?: Num; can_stop?: boolean; result_id?: string | null; waits_for?: string | null; waiting?: { since: Num; before: Num } | null }
 export interface Plan {
   die: string; config: string; duty: string; duties: string[]; today: Today; defaults: Settings; defaults_basis: Record<string, string>; settings: Settings; problems: Problem[]; hints?: Hint[];
@@ -79,8 +83,29 @@ export function fmt(v: unknown, digits = 3): string {
 export const fixed = (v: unknown, digits?: number): string => (typeof v === 'number' && Number.isFinite(v) ? (digits === undefined ? fmt(v) : v.toFixed(Math.max(0, Math.min(6, digits)))) : typeof v === 'string' ? v : '–');
 export const unitText = (u?: string): string => (u ?? '').replace('W/m2', 'W/m²').replace('m2', 'm²').replace('/(m² K)', '/(m²·K)').replace(/^C$/, '°C');
 export const slug = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
-/** A line of the solver taken apart: its words (key of the translation, every number is an `n`, so is a row like 8560 / 26032) and its numbers in their order. */
-export const spoken = (s: string): { key: string; numbers: string[] } => { const numbers: string[] = []; return { key: slug(s.replace(/\d+(?:\.\d+)?(?: \/ \d+(?:\.\d+)?)*/g, (x) => { numbers.push(x); return ' n '; })), numbers }; };
+/** A line of the solver taken apart: its words (key of the translation, every number is an `n`, so is a row like 8560 / 26032) and its numbers in their order; a minus counts where a number begins, not in 1-2. */
+export const spoken = (s: string): { key: string; numbers: string[] } => {
+  const numbers: string[] = [];
+  return { key: slug(s.replace(/-?\d+(?:\.\d+)?(?: \/ \d+(?:\.\d+)?)*/g, (x, at: number) => { numbers.push(x.replace(/^-/, at === 0 || ' ('.includes(s[at - 1]) ? '\u2212' : '')); return ' n '; })), numbers };
+};
+/** Where the words are: of a line by its key, of a name; undefined = there are none. */
+export interface Words { line: (key: string, numbers: string[]) => string | undefined; name: (text: string) => string | undefined }
+/** A text of the solver in the words of the page.  A note of several pieces ("..; ..; ..") and a piece with the name of a part in front of it ("Rotor: ..") or in brackets behind it ("... (Rotor)") are put
+ *  together, but only when there are words for all of it: never half a translation. */
+export const sentence = (text: string, w: Words): string | undefined => {
+  const plain = (s: string): string | undefined => { const { key, numbers } = spoken(s); return w.line(key, numbers); };
+  const piece = (s: string): string | undefined => {
+    const all = plain(s), front = /^([A-Z][^:;()]*): (.+)$/.exec(s), behind = /^(.+) \(([A-Z][^()]*)\)$/.exec(s);
+    if (all !== undefined || !(front || behind)) return all;
+    const name = w.name(front ? front[1] : behind![2]), rest = plain(front ? front[2] : behind![1]);
+    return name === undefined || rest === undefined ? undefined : front ? `${name}: ${rest}` : `${rest} (${name})`;
+  };
+  const one = piece(text);
+  if (one !== undefined || !text.includes('; ')) return one;
+  const all = text.split('; ').map(piece);
+  if (all.some((p) => p === undefined)) return undefined;
+  return (all as string[]).map((p) => (/[.\u3002]$/.test(p) ? p : `${p}${/[\u4e00-\u9fff]/.test(p) ? '\u3002' : '.'}`)).join(' ').replace(/\u3002 /g, '\u3002');
+};
 export function span(seconds: number): { unit: 's' | 'min' | 'h'; value: string } {
   if (seconds < 90) return { unit: 's', value: String(Math.max(1, Math.round(seconds))) };
   if (seconds < 5400) return { unit: 'min', value: String(Math.round(seconds / 60)) };
@@ -144,6 +169,15 @@ export function byFormulas(c: Result['compare']): { at: Record<string, number>; 
   return { at: Object.fromEntries(rows.filter(mine).map((x) => [SAME_LOSSES[x.name], x.app_estimate as number])), rest: rows.filter((x) => !mine(x)) };
 }
 export const PARTS = ['winding', 'magnet', 'stator', 'rotor', 'housing', 'bearing', 'shaft'] as const;
+/** The parts of the application's motor that turn, by their keys. */
+export const turning = (key: string): boolean => /^(rotor|magnet|shaft|sleeve)/.test(key);
+/** Radii and heights between which points lie, given flat (x, y, z, x, …) or one by one; null without any. */
+export function extentOf(sets: readonly (ArrayLike<number> | readonly (readonly number[])[])[]): { r0: number; r1: number; z0: number; z1: number } | null {
+  let r0 = Infinity, r1 = 0, z0 = Infinity, z1 = -Infinity;
+  const see = (x: number, y: number, z: number): void => { const r = Math.hypot(x, y); r0 = Math.min(r0, r); r1 = Math.max(r1, r); z0 = Math.min(z0, z); z1 = Math.max(z1, z); };
+  for (const v of sets) if (Array.isArray(v[0])) for (const q of v as number[][]) see(q[0], q[1], q[2]); else for (let i = 0, f = v as ArrayLike<number>; i + 2 < f.length; i += 3) see(f[i], f[i + 1], f[i + 2]);
+  return z0 <= z1 ? { r0, r1, z0, z1 } : null;
+}
 /** One row for the highest and one for the mean temperature of a part, so that nobody takes the one for the other: what the run gives, what today's formulas give for the SAME losses, the
  *  difference of these two, and what the application has stored (another day, other losses: beside it, without a difference).  Of a part that the run says nothing about the highest is
  *  enough.  Older results have the formulas for two means only, in their comparison (`formulas`).  `less` and `more`: kelvin below and above the number that is SHOWN; the range of the mean is not that of the hottest place. */

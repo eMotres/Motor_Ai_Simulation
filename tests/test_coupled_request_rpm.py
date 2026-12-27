@@ -80,7 +80,7 @@ def test_solve_thermal_field_uses_one_rpm_for_air_and_loss_map(monkeypatch):
     monkeypatch.setattr(th, "_validate_field_params", lambda **kw: (kw["cooling_mode"], kw["bore_mode"]))
     monkeypatch.setattr(th, "_auto_coil_mesh", lambda c, m, g: c)
     monkeypatch.setattr(th, "_assignments", lambda: {})
-    monkeypatch.setattr(th, "_resolve_mech_losses", lambda g, rpm=None, bearing_temp_c=None: {"has_any": False})
+    monkeypatch.setattr(th, "_resolve_mech_losses", lambda g, rpm=None, bearing_temp_c=None, point=None: {"has_any": False})
     monkeypatch.setattr(th, "_em_loss_map", loss_map)
     with pytest.raises(_Stop):
         th.solve_thermal_field(rpm=REQ_RPM, loss_map_rpm=REQ_RPM, cooling_mode="air",

@@ -255,13 +255,17 @@ def _spread(n: int, least: int = 4) -> range:
     return range(0, n, max(d for d in range(1, n + 1) if n % d == 0 and n // d >= min(least, n)))
 
 
-def _repeats(w: Any, amplitude: float, gamma: float) -> None:
-    """``ValueError`` when the machine is not in the same state again after 60 electrical degrees, without current and with it."""
+def _repeats(w: Any, amplitude: float, gamma: float) -> List[float]:
+    """``ValueError`` when the machine is not in the same state again after 60 electrical degrees, without current and with it.  Per cent it is apart: linkages
+    and sheets without current, then with it."""
+    apart: List[float] = []
     for what, load in (("without current", ()), ("with the current of this point", (amplitude, gamma))):
         got = w.symmetry(*load)
-        if any(g > most for g, most in zip(got, REPEATS)):
+        apart += [100.0 * g for g in got]
+        if not all(g <= most for g, most in zip(got, REPEATS)):
             raise ValueError("60 electrical degrees later this machine is not in the same state again, %s: its linkages are %.2g %% apart, the flux density in its "
                              "sheets %.2g %%. A run over a period is not possible, one at a single angle is" % (what, 100.0 * got[0], 100.0 * got[1]))
+    return apart
 
 
 def _doubts(r: Mapping[str, Any], apparent: float) -> Tuple[List[str], Dict[str, float]]:
@@ -299,7 +303,7 @@ def _turning(spec: Mapping[str, Any], out: Any, go_on: Callable[..., None], hold
     hold.append(w)
     t1 = time.perf_counter()
     go_on("solve", 0.03)
-    _repeats(w, math.sqrt(2.0) * coil_rms, gamma)
+    apart = _repeats(w, math.sqrt(2.0) * coil_rms, gamma)
 
     n = steps // 6
     idle, busy = passes(steps)
@@ -366,7 +370,7 @@ def _turning(spec: Mapping[str, Any], out: Any, go_on: Callable[..., None], hold
     out.number("inductance_d_H", np.mean([v[0] for v in L]))
     out.number("inductance_q_H", np.mean([v[1] for v in L]))
     out.number("inductance_end_H", np.mean(ends))
-    more: Dict[str, Any] = {"inductance_positions": len(L)}
+    more: Dict[str, Any] = {"inductance_positions": len(L), "sixth_apart_pct": apart}
     bad, check = _doubts(r, 1.5 * section.pole_pairs * float(np.mean(r["linkage_first"])) * paths * math.sqrt(2.0) * coil_rms)
     more.update(check)
     for q in bad:

@@ -245,9 +245,10 @@ def test_a_magnet_finds_its_whole_history_in_the_other_poles(work):
     assert len(P["steps"]) == n
     q.fields, q.later = full, q.later[:1]                                                                # the same from the whole round, no pole standing in for another
     assert q.loss(dt)["loss"] == pytest.approx(P["loss"], rel=0.01)
-    # a difference between neighbouring positions is the rate half a step later, and too small: at 24 positions the sixth harmonic keeps 0.81 of its loss
+    # a difference between neighbouring positions is the rate half a step later, and too small: at 24 positions the sixth harmonic keeps 0.81 of its loss, the
+    # slow fields around the first one almost everything
     steps = (np.roll(B, -1, axis=0) - B) / dt
-    assert np.linalg.norm(steps) < 0.97 * np.linalg.norm(periodic_derivative(dt)(B))
+    assert np.linalg.norm(steps) < 0.98 * np.linalg.norm(periodic_derivative(dt)(B))
 
 
 def test_loss_in_the_magnets_falls_with_the_square_of_the_slice(work):

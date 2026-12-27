@@ -175,6 +175,7 @@
     "voltage": "The 2-D point is driven by a voltage; a 3-D run needs a given current",
     "waveform": "The current of the 2-D point is not a sine; a 3-D run feeds a sine",
     "open_set": "One of the two winding sets is switched off in this point; a 3-D run feeds both alike",
+    "unknown": "The 2-D point has a value that a 3-D run does not know: {value}",
     "layout_gaps": "The winding layout typed on the 2-D side has {have} entries, the stator has {slots} slots",
     "layout_coils": "The winding layout typed on the 2-D side does not fit this stator: both sides of a coil, around every second tooth, must be of one phase, and every phase needs as many coils",
     "connection": "Connection {value} does not fit: a phase of this winding has {coils} coils",

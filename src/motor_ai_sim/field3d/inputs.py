@@ -17,6 +17,8 @@ from .settings import AXIS_OF_2D, problem
 POINT = {"current_A_rms": ("A", True), "gamma_deg": ("deg", True), "rpm": ("rpm", True), "coil_temp_c": ("°C", False), "magnet_temp_c": ("°C", False),
          "daxis_deg": ("deg", False)}
 TEXTS = ("die", "config", "duty", "connection", "star_delta", "mode", "drive")
+#: everything a point may bring; another value is refused, not passed over
+KNOWN = frozenset((*POINT, *TEXTS, "six_phase_open_set"))
 #: what drives a point of the 2-D side with a voltage; any other drive but "current" is a current that is no sine
 VOLTAGE_DRIVES = ("voltage", "pwm_voltage")
 #: parts whose material changes the magnetic field
@@ -102,6 +104,9 @@ def block(point: Mapping[str, Any], geo: Mapping[str, Any], mats: Mapping[str, A
         raise InputError("current_A_rms", "negative", "the current of the 2-D point is negative")
     if point.get("six_phase_open_set") not in (None, "", 0, "0", "none"):
         out["open_set"] = str(point["six_phase_open_set"])   # one of two winding sets without current: kept, so that it is refused and not forgotten
+    odd = sorted(str(k) for k, v in point.items() if k not in KNOWN and v not in (None, ""))
+    if odd:
+        out["unknown"] = odd                                 # currents of the winding sets, for one: what this run cannot read it cannot feed
     if not out.get("connection"):
         from motor_ai_sim.config import get_config
         stored = ((get_config() or {}).get("winding") or {}).get("connection")
@@ -131,7 +136,7 @@ _NAMES = ("die", "config", "duty")
 def checksum(inputs: Mapping[str, Any], solve_type: str = "static") -> str:
     """A magnets-only run does not depend on the current, so a new current does not outdate it; its flux linkage and inductances are those of a phase, so the
     connection does.  The d axis is no input of its own, it follows from the motor: :func:`axis_moved` looks at it."""
-    skip = set(_NAMES) | {"drive", "daxis_deg"} | ({"current_A_rms", "gamma_deg", "rpm", "coil_temp_c", "star_delta", "mode", "open_set", "coil_placement"} if solve_type == "no_load" else set())
+    skip = set(_NAMES) | {"drive", "daxis_deg"} | ({"current_A_rms", "gamma_deg", "rpm", "coil_temp_c", "star_delta", "mode", "open_set", "unknown", "coil_placement"} if solve_type == "no_load" else set())
     return fingerprint({k: v for k, v in inputs.items() if k not in skip})
 
 
@@ -192,6 +197,7 @@ def ready(inputs: Mapping[str, Any], solve_type: str, geo: Optional[Mapping[str,
             bad.append(InputError("drive", "waveform", "the current of the 2-D point is no sine (%s); a 3-D run feeds a sine" % drive))
         if inputs.get("open_set"):
             bad.append(InputError("open_set", "open_set", "set %s of the winding is switched off in this point; a 3-D run feeds both sets alike" % inputs["open_set"]))
+        bad += [InputError(k, "unknown", "the 2-D point has a value %s, which a 3-D run does not know" % k, value=k) for k in inputs.get("unknown") or []]
     for part in ("stator_core", "rotor_core", "magnet"):
         if not (inputs.get("materials") or {}).get(part):
             bad.append(InputError("materials", "no_material", "no material is chosen for %s" % part, part=part))

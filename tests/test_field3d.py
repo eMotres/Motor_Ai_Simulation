@@ -272,6 +272,7 @@ def test_a_point_that_a_3d_run_cannot_feed_is_refused_and_never_changed(monkeypa
     code = lambda *a, **k: [p["code"] for p in ask(*a, **k)]                                                                                                 # noqa: E731
     assert ask({}) == [] and ask({"drive": "current", "six_phase_open_set": 0}) == []
     assert code({"drive": "pwm_voltage"}) == ["voltage"] and code({"drive": "custom_current"}) == code({"drive": "bldc_current"}) == ["waveform"]
+    assert [p["args"] for p in ask({"set_current_scale": {"1": 1.0, "2": 0.5}})] == [{"value": "set_current_scale"}] and code({"set_current_scale": {"1": 1.0}}, "no_load") == []
     assert code({"six_phase_open_set": 2}) == ["open_set"] and code({"drive": "voltage", "six_phase_open_set": 2}, "no_load") == []                          # without current there is nothing to feed
     wrong, = ask({"connection": "4P"})
     assert (wrong["code"], wrong["field"], wrong["args"]) == ("connection", "connection", {"value": "4P", "coils": 2})
@@ -296,6 +297,7 @@ def test_every_refusal_has_its_words_in_both_languages():
     root = pathlib.Path(__file__).resolve().parents[1]
     codes = set(re.findall(r'InputError\("\w+", "(\w+)"', (root / "src/motor_ai_sim/field3d/inputs.py").read_text(encoding="utf-8")))
     assert {"voltage", "waveform", "open_set", "layout_gaps", "layout_coils", "connection", "paths", "sixth"} <= codes
+    codes.add("unknown")                                                                                                         # its field is the value itself
     warned = set(re.findall(r'(?:out\.warning|bad\.append)\("(\w+)"\)', (root / "src/motor_ai_sim/simulation/static3d/engine.py").read_text(encoding="utf-8")))
     assert {"work_apart", "magnets_still_losing", "magnet_conductivity_assumed"} <= warned
     for lang in ("en", "zh-CN"):

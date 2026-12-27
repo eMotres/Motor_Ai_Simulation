@@ -229,12 +229,13 @@ def test_a_machine_that_is_another_one_after_a_sixth_is_refused():
             return self.got.pop(0)
 
     fine = Machine((1e-4, 1e-3), (2e-4, 5e-3))
-    real._repeats(fine, 12.0, 30.0)
-    assert fine.asked == [(0.0, 0.0), (12.0, 30.0)]
+    assert real._repeats(fine, 12.0, 30.0) == pytest.approx([0.01, 0.1, 0.02, 0.5]) and fine.asked == [(0.0, 0.0), (12.0, 30.0)]
     with pytest.raises(ValueError, match="without current: its linkages are 3 % apart"):
         real._repeats(Machine((0.03, 1e-3)), 12.0, 30.0)
     with pytest.raises(ValueError, match="with the current of this point.*sheets 9 %"):                                             # the linkages of the magnets alone would not have shown it
         real._repeats(Machine((1e-4, 1e-3), (1e-3, 0.09)), 12.0, 30.0)
+    with pytest.raises(ValueError, match="nan"):                                                                                    # what cannot be compared has not passed
+        real._repeats(Machine((1e-4, math.nan)), 12.0, 30.0)
 
 
 def test_paths_that_do_not_share_the_current_evenly_are_refused(monkeypatch):
@@ -275,7 +276,9 @@ def test_a_period_gives_every_number_of_the_page_but_two(at_work):
     assert any(p["stage"] == "solve" and "/" in p["text"] for p in told) and run.doc["solver"]["converged"] is True
     how = run.doc["solver"]
     assert how["work_apart_pct"] < 1.0 and "work_apart" not in run.doc["warnings"] and how["torque_from_linkages_Nm"] == pytest.approx(n["torque_mean_Nm"], rel=0.01)
-    assert how["positions"] == 2 * (spec["settings"]["n_angles"] // 6) and how["inductance_positions"] == 4
+    sixth = spec["settings"]["n_angles"] // 6
+    assert how["positions"] == 2 * sixth and how["inductance_positions"] == min(4, sixth)
+    assert len(how["sixth_apart_pct"]) == 4 and max(how["sixth_apart_pct"][::2]) < 0.1 and max(how["sixth_apart_pct"][1::2]) < 0.5
     assert how["magnet_slices"] >= 1 and how["magnet_slice_mm"] * how["magnet_slices"] == pytest.approx(spec["geometry"]["motor_length"])
     assert how["sheet_resistivity_assumed"] == ["stator", "rotor"] and set(how["sheet_resistivity_Ohm_m"].values()) == {5.5e-7}            # the card of this steel says nothing
     assert ("delta_current_missing" in run.doc["warnings"]) == (spec["inputs"]["star_delta"] == "delta")                        # what a closed triangle has on top is named

@@ -29,7 +29,7 @@ import numpy as np
 from .magnets import MagnetLoss, MagnetState, same_places
 from .omega import OmegaModel, OmegaSolution, in_the_plane
 from .rotation import torque, turning_field
-from .sheet_loss import SheetLoss
+from .sheet_loss import SheetLoss, own_field
 from .slot_loss import SlotLoss
 from .strip_coil import coil_angles_deg
 from .strip_loss import StripLoss
@@ -369,7 +369,8 @@ class Operation:
         ``delta``: the phases stand between two terminals each and not between a terminal and the star.  Their common voltage drives a current round the closed
         triangle: it is found, flows with the others and is told in ``loop``; ``closed`` = False leaves it out.
 
-        ``sheets``: the loss in the sheets (:class:`sheet_loss.SheetLoss`).  ``magnet_sigma`` [S/m]: the loss in the magnets, whole or in slices of
+        ``sheets``: the loss in the sheets (:class:`sheet_loss.SheetLoss`), with ends also that of the currents in their plane, held off by their own field.
+        ``magnet_sigma`` [S/m]: the loss in the magnets, whole or in slices of
         ``slice_mm`` along the shaft (:class:`magnets.MagnetLoss`).  ``strip_resistivity`` [Ohm m]: what the strips lose beyond their plain resistance, ``slots`` in
         the stack (:class:`slot_loss.SlotLoss`) and ``strips`` in the end turns (:class:`strip_loss.StripLoss`; beside it ``plain``, the loss of an even current there).
 
@@ -455,7 +456,7 @@ class Operation:
             else:
                 out["magnets"] = eddy.loss(seconds)
         for k, m in steel.items():
-            out["sheets" if k == "whole" else "flat_sheets"] = m.loss(rpm / 60.0 * p, density=density and k == "whole")
+            out["sheets" if k == "whole" else "flat_sheets"] = m.loss(rpm / 60.0 * p, **({"density": density, "own": lambda *a: self._own_field(js, *a)} if k == "whole" else {}))
         for k, m in slots.items():
             out["slots" if k == "whole" else "flat_slots"] = m.loss(rpm / 60.0 * p, answer[k])
         if strips is not None:
@@ -491,6 +492,23 @@ class Operation:
             self._tell(j, e)
             out.append({**e, **brought})
         return out, None if state is None else state.points
+
+    def _own_field(self, js: Sequence[int], number: int, sigma: float, tasks: Sequence[Tuple[float, Any]]) -> List[Any]:
+        """:func:`sheet_loss.own_field` with every harmonic around another one of the positions ``js`` as they were solved last, by whoever has it."""
+        asked = [(i, js[i % len(js)], q) for i, q in enumerate(tasks)]
+        out: List[Any] = [None] * len(asked)
+        for got in self._ask([("_currents_in_sheets", number, sigma, [q for q in asked if q[1] in share]) for share in self._shares(js)]):
+            for i, what in got:
+                out[i] = what
+        return out
+
+    def _currents_in_sheets(self, number: int, sigma: float, asked: Sequence[Tuple[int, int, Tuple[float, Any]]]) -> List[Tuple[int, Any]]:
+        out = []
+        for j in dict.fromkeys(q[1] for q in asked):
+            sol, mine = self._kept[j][0], [q for q in asked if q[1] == j]
+            out += zip([q[0] for q in mine], own_field(sol, number, sigma, [q[2] for q in mine]))
+            sol.model.release()
+        return out
 
     def _inductances(self, js: Sequence[int]) -> List[Tuple[int, str, np.ndarray]]:
         """``d linkage / d current`` around what was solved last at the positions ``js``, of the section and of the whole machine."""

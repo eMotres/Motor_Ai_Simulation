@@ -7,8 +7,9 @@ harmonic or the three coefficients, whichever is more), with the flux density of
 
 **Across the sheets.**  Field that enters a stack through its end faces drives currents round and round in the plane of the sheet; the insulation between
 sheets does not stop them, and no 2-D model knows them.  Slab by slab ``J = curl(t e_z)`` and ``-div(grad(t) / (kf sigma)) = -dB_z/dt``, the harmonics of the
-solved ``B_z`` one by one, ``t = 0`` on the outline.  That is the loss when the currents do not weaken the field that drives them, an upper bound; with
-``reaction`` they do, in the machine linearised at one position (:class:`sheet_eddies.SheetEddies`).
+solved ``B_z`` one by one, ``t = 0`` on the outline.  That is the loss when the currents do not weaken the field that drives them, an upper bound: a fifth too
+much in teeth of 4 mm at 1.6 kHz, ten times too much in teeth of 24 mm at 1.2 kHz, where the currents only reach some millimetres into the sheet.  So the
+largest harmonics are done again with the field the currents make themselves, in the machine linearised at a solved state (:func:`own_field`).
 
 **One sixth is enough.**  60 electrical degrees later the stator holds the field it holds now, turned by a whole number of coils and with a sign; the rotor
 holds the one of a pole some poles further on (:func:`sixth_turn`).  So every point of the steel finds its whole history in the positions solved, at the places
@@ -30,7 +31,7 @@ from .prism import GW, TRI_L, TRI_W, _tri_p2
 from .sheet_eddies import SheetEddies, sheet_currents
 from .strip_coil import coil_angles_deg
 
-__all__ = ["SheetLoss", "sixth_turn", "steel_records", "sheet_resistivity"]
+__all__ = ["SheetLoss", "own_field", "sixth_turn", "steel_records", "sheet_resistivity"]
 
 #: that of a steel with three per cent of silicon [Ohm m], for a card without a conductivity
 TYPICAL_RESISTIVITY = 5.5e-7
@@ -72,6 +73,15 @@ def sheet_resistivity(card: Any) -> Tuple[float, bool]:
     """Resistivity of a sheet steel [Ohm m], and whether its card says it (a card without one gives 0 S/m: then it is that of a common silicon steel)."""
     sigma = float(getattr(card, "sigma", 0.0) or 0.0)
     return (1.0 / sigma, True) if sigma > 0.0 else (TYPICAL_RESISTIVITY, False)
+
+
+def own_field(sol: OmegaSolution, number: int, sigma: float, tasks: Sequence[Tuple[float, Mapping[int, np.ndarray]]]) -> List[Tuple[np.ndarray, np.ndarray]]:
+    """Currents in the plane of the sheets of material ``number`` (``sigma`` [S/m]) with the field they make themselves, around a solved state of the whole
+    machine.  ``tasks``: frequency [Hz] and for every slab what drives them (:meth:`_Plane.drive`); for each the watts of the mesh and the current functions,
+    slab by slab."""
+    e, h = SheetEddies(sol, {number: sigma}), sol.model.space.h
+    out = [e.driven(f, {(number, int(k)): v * float(h[k]) for k, v in b.items()}, currents=True) for f, b in tasks]
+    return [(P, np.array(t)) for P, t in out]
 
 
 def _spin(v: np.ndarray, angle: np.ndarray) -> np.ndarray:
@@ -181,11 +191,13 @@ class SheetLoss:
         return worst
 
     # ── losses ──
-    def loss(self, frequency: float, *, density: bool = False, reaction: Optional[OmegaSolution] = None, harmonics: int = 7) -> Dict[str, Any]:
+    def loss(self, frequency: float, *, density: bool = False, own: Any = None, harmonics: int = 7) -> Dict[str, Any]:
         """Watts of the whole machine at the electrical ``frequency`` [Hz].  Per part: ``along``, the flux along the sheets by the law of the application
         (``table`` and ``formula`` are its two sums), with ``along_by_slab``; ``across``, the currents in the plane of the sheets, with its slabs and harmonics.
-        ``density``: both together as W/m3 of stack per slab and triangle, ``across`` without the reaction.  ``reaction``: a solved state of the whole machine;
-        the first ``harmonics`` of the stator are then done again with the field of the currents themselves."""
+        ``density``: both together as W/m3 of stack per slab and triangle.
+
+        ``own``: a solved state of the whole machine, or whoever does :func:`own_field` for ``(number, sigma, tasks)``: the currents then hold off the field that
+        drives them.  The first ``harmonics`` are done so, the others get weaker as the nearest of these; ``across_unhindered`` = without that."""
         from motor_ai_sim.materials import effective_bertotti, effective_loss_surface
         from motor_ai_sim.simulation.losses import iron_loss_series, periodic_derivative, surface_loss_density
         s, n = self.model.space, len(self.samples)
@@ -219,35 +231,33 @@ class SheetLoss:
             by = np.array([r[2] for r in rows]) * c
             freq = frequency * np.arange(1, frames // 2) / periods
             w = 2.0 * math.pi * freq
-            each = np.array([plane.loss(v[1:frames // 2], w) * float(s.h[k]) for v, k in zip(b, q["slabs"])]) * c              # (slabs, harmonics)
+            free = np.array([plane.loss(v[1:frames // 2], w) * float(s.h[k]) for v, k in zip(b, q["slabs"])]) * c              # (slabs, harmonics)
+            each, part = free.copy(), np.ones(len(freq))                                       # with their own field, and what that leaves of a harmonic
+            if own is not None and free.sum() > 0.0:
+                ask = own if callable(own) else (lambda *a: own_field(own, *a))
+                order = np.argsort(-free.sum(0) / freq)[:harmonics]                            # the slow ones keep most
+                order = np.sort(order[free[:, order].sum(0) > 0.0])
+                got = ask(self.model._iron[q["index"]]["number"], 1.0 / q["resistivity"], [(float(freq[j]), {int(k): v[j + 1] for v, k in zip(b, q["slabs"])}) for j in order])
+                part = np.array([got[a][0].sum() * c / free[:, order[a]].sum() for a in np.abs(np.log(freq[:, None] / freq[order])).argmin(1)])
+                each = free * part
+                each[:, order] = np.stack([P for P, _t in got], 1) * c
+                if density:
+                    dens += np.array([plane.heat(np.array([t[k] for _P, t in got])) for k in range(len(b))])
+                    part[order] = 0.0
             if density:
-                dens += np.array([plane.density(v[1:frames // 2], w) for v in b])
+                dens += np.array([plane.density(v[1:frames // 2] * np.sqrt(part)[:, None], w) for v in b])
             top = np.argsort(-each.sum(0))[:8]
             e: Dict[str, Any] = {"along": max(table, formula) if table else formula, "table": table, "formula": formula, "along_by_slab": by.tolist(),
-                                 "across": float(each.sum()), "across_by_slab": each.sum(1).tolist(), "across_by_frequency": [(float(freq[j]), float(each[:, j].sum())) for j in sorted(top)],
+                                 "across": float(each.sum()), "across_by_slab": each.sum(1).tolist(), "across_unhindered": float(free.sum()),
+                                 "across_by_frequency": [(float(freq[j]), float(each[:, j].sum()), float(free[:, j].sum())) for j in sorted(top)],
                                  "levels_mm": (1e3 * s.z[np.r_[q["slabs"], q["slabs"][-1] + 1]]).tolist(), "rotor": q["rotor"],
                                  "resistivity": q["resistivity"], "resistivity_of_the_card": q["said"]}
             if density:
                 e["density"] = dens.astype(np.float32)
-            if reaction is not None and not q["rotor"]:
-                e.update(self._weakened(reaction, i, b, each, freq, harmonics))
             out["parts"][q["name"]] = e
-        out["along"] = sum(e["along"] for e in out["parts"].values())
-        out["across"] = sum(e.get("across_with_reaction", e["across"]) for e in out["parts"].values())
+        for k in ("along", "across", "across_unhindered"):
+            out[k] = sum(e[k] for e in out["parts"].values())
         return out
-
-    def _weakened(self, sol: OmegaSolution, part: int, b: List[np.ndarray], each: np.ndarray, freq: np.ndarray, harmonics: int) -> Dict[str, Any]:
-        q = self.parts[part]
-        number = self.model._iron[q["index"]]["number"]
-        e = SheetEddies(sol, {number: 1.0 / q["resistivity"]})
-        order = np.argsort(-each.sum(0))[:harmonics]
-        done = {}
-        for j in sorted(order):
-            got = e.driven(float(freq[j]), {(number, int(k)): b[i][j + 1] * float(self.model.space.h[k]) for i, k in enumerate(q["slabs"])})
-            done[float(freq[j])] = (float(each[:, j].sum()), float(got.sum()) * self.model.copies)
-        before, after = (sum(v[i] for v in done.values()) for i in (0, 1))
-        rest = float(each.sum()) - before
-        return {"across_with_reaction": after + rest * (after / before if before else 1.0), "reaction_by_frequency": [(f, *v) for f, v in sorted(done.items())]}
 
 
 class _Plane:
@@ -285,10 +295,14 @@ class _Plane:
 
     def density(self, b: np.ndarray, w: np.ndarray) -> np.ndarray:
         """The same, all harmonics together, as W/m3 of stack in every triangle."""
+        on = np.abs(b).any(1) if self.n else np.zeros(len(b), bool)
+        x = [f * (self.lu.solve(np.ascontiguousarray(v.real)) + 1j * self.lu.solve(np.ascontiguousarray(v.imag))) for f, v in zip(w[on], b[on])]
+        return self.heat(np.array(x).reshape(len(x), self.n))
+
+    def heat(self, t: np.ndarray) -> np.ndarray:
+        """W/m3 of stack in every triangle from current functions, one row per harmonic, peak values."""
         out = np.zeros(self._numbers.shape[1])
-        if self.n:
-            for f, v in zip(w, b):
-                for part in (v.real, v.imag):
-                    t = np.where(self._numbers >= 0, self.lu.solve(np.ascontiguousarray(part))[np.maximum(self._numbers, 0)], 0.0) * self._signs
-                    out += 0.5 * f * f * np.einsum("iT,ijT,jT->T", t, self._of_triangle, t, optimize=True)
+        for v in np.concatenate([t.real, t.imag]):
+            q = np.r_[v, 0.0][self._numbers] * self._signs                                    # -1, the outline, reads the nought at the end
+            out += 0.5 * np.einsum("iT,ijT,jT->T", q, self._of_triangle, q, optimize=True)
         return out

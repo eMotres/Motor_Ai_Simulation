@@ -387,7 +387,7 @@ def _turning(spec: Mapping[str, Any], out: Any, go_on: Callable[..., None], hold
             of = [q for q in steel.values() if q["rotor"] == rotor]
             if of:
                 out.number(name, sum(q["along"] + q["across"] for q in of))
-        more["sheets_across_W"] = r["sheets"]["across"]
+        more["sheets_across_W"], more["sheets_across_unhindered_W"] = r["sheets"]["across"], r["sheets"]["across_unhindered"]
         more["sheet_resistivity_Ohm_m"] = {k: q["resistivity"] for k, q in steel.items()}
         more["sheet_resistivity_assumed"] = [k for k, q in steel.items() if not q["resistivity_of_the_card"]]
         for g in w.steel["whole"].parts:

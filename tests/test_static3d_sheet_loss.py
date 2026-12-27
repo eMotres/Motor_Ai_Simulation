@@ -118,13 +118,18 @@ def test_ends_of_a_stack_have_their_own_loss(work):
     s = whole["parts"]["stator"]
     each = np.array(s["across_by_slab"]) / np.diff(s["levels_mm"])
     assert each[-1] == each.max() and each[0] < 0.2 * each[-1]                                                    # the last sheets take most of it, the middle little
-    drawn = work.steel["whole"].loss(100.0 * work.machine.section.pole_pairs, density=True)["parts"]
+    sol, f = work.at(0, work.currents(0, 40.0 * math.sqrt(2.0), 0.0))["sol"], 100.0 * work.machine.section.pole_pairs
+    free, held, few = (work.steel["whole"].loss(f, density=True, **how)["parts"] for how in ({}, {"own": sol, "harmonics": 4}, {"own": sol, "harmonics": 2}))
     for g in work.steel["whole"].parts:
-        of, copies = drawn[g["name"]], 2.0 * work.machine.section.n_sectors
-        assert of["density"].shape == (g["slabs"].size, g["tri"].size)
-        assert copies * float(np.diff(work.machine.space.z)[g["slabs"]] @ of["density"] @ work.machine.space.area[g["tri"]]) == pytest.approx(of["along"] + of["across"], rel=1e-6)
-    full = work.steel["whole"].loss(700.0, reaction=work.at(0, work.currents(0, 40.0 * math.sqrt(2.0), 0.0))["sol"], harmonics=2)["parts"]["stator"]
-    assert 0.0 < full["across_with_reaction"] < full["across"]
+        copies, name = 2.0 * work.machine.section.n_sectors, g["name"]
+        for of in (free[name], held[name], few[name]):
+            assert of["density"].shape == (g["slabs"].size, g["tri"].size) and sum(of["across_by_slab"]) == pytest.approx(of["across"], rel=1e-9)
+            assert copies * float(np.diff(work.machine.space.z)[g["slabs"]] @ of["density"] @ work.machine.space.area[g["tri"]]) == pytest.approx(of["along"] + of["across"], rel=1e-6)
+        assert 0.0 < held[name]["across"] < held[name]["across_unhindered"] == pytest.approx(free[name]["across"], rel=1e-9)      # the currents hold their field off
+        assert few[name]["across"] == pytest.approx(held[name]["across"], rel=0.1)
+        assert whole["parts"][name]["across"] == pytest.approx(held[name]["across"], rel=0.1)                                      # the period: every harmonic around another position
+    slow = work.steel["whole"].loss(1e-3 * f, own=sol, harmonics=1)
+    assert slow["across"] == pytest.approx(slow["across_unhindered"], rel=1e-3)
     # half the resistivity on the card of the stator's steel: twice the watts of the currents in its sheets, nothing else
     from dataclasses import replace
     cards = steel_records(work.machine.section)

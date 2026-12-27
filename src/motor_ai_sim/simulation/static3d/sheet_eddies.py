@@ -167,13 +167,15 @@ class SheetEddies:
         k = m.copies
         return {"frequency": float(frequency), "L": lam.real * k, "R": -w * lam.imag * k, "loss": loss * k, "iterations": its, "t": ts}
 
-    def driven(self, frequency: float, flux: Mapping[Tuple[int, int], np.ndarray], tol: float = 1e-4, maxiter: int = 300) -> np.ndarray:
+    def driven(self, frequency: float, flux: Mapping[Tuple[int, int], np.ndarray], tol: float = 1e-4, maxiter: int = 300, currents: bool = False) -> Any:
         """Loss [W] in the sheets of each part of the mesh when a field from outside alternates across them, with the field of the currents themselves:
-        ``flux[(material number, slab)] = integral(phi_a B_z)`` over the slab, peak values, one per number of :func:`sheet_currents`."""
+        ``flux[(material number, slab)] = integral(phi_a B_z)`` over the slab, peak values, one per number of :func:`sheet_currents`.  ``currents``: the functions
+        ``t`` of the parts [A/m] beside it."""
         w = 2.0 * math.pi * float(frequency)
         lu, A = self._operator(w)
         g = [np.asarray(flux.get((q["material"], q["slab"]), np.zeros(q["R"].shape[0])), complex) for q in self._parts]
         b = -sum(q["C"] @ (1j * w * f.solve(v)) for q, f, v in zip(self._parts, lu, g))
         x, _it = self._solve(A, b, tol, maxiter)
         t = [1j * w * f.solve(q["CT"] @ x - v) for q, f, v in zip(self._parts, lu, g)]
-        return np.array([0.5 * float(np.vdot(v, q["R"] @ v).real) for q, v in zip(self._parts, t)])
+        loss = np.array([0.5 * float(np.vdot(v, q["R"] @ v).real) for q, v in zip(self._parts, t)])
+        return (loss, t) if currents else loss

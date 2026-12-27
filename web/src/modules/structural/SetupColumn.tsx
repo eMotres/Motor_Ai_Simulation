@@ -1,13 +1,14 @@
 /** The left column of the strength page: bodies and materials, what holds the part, what acts on it, the mesh.  While a run is open it shows the
  *  set-up of that run and nothing can be changed. */
 import { useMemo, useState } from 'react';
-import { Autocomplete, Box, Button, Checkbox, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Menu, MenuItem, Paper, TextField, Tooltip, Typography } from '@mui/material';
+import { Autocomplete, Box, Button, Checkbox, Chip, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, IconButton, Menu, MenuItem, Paper, Switch, TextField, Tooltip, Typography } from '@mui/material';
 import CloseIcon from '@mui/icons-material/Close';
 import VisibilityIcon from '@mui/icons-material/VisibilityOutlined';
 import VisibilityOffIcon from '@mui/icons-material/VisibilityOffOutlined';
 import { useTranslation } from 'react-i18next';
 import HelpTip from '../../components/common/HelpTip';
-import { COLOUR, LOAD_KINDS, SUPPORT_KINDS, countHoles, equalFaces, fmt, holeSides, isSupport, needsFaces, newForm, num, toRow, typed, type Draft, type Form, type FormKind } from './plain';
+import { COLOUR, LOAD_KINDS, SUPPORT_KINDS, countHoles, equalFaces, excitationOf, fmt, holeSides, isSupport, needsFaces, newExcitation, newForm, num, orderChips, toRow, toggleOrder, typed, type Draft, type Form, type FormKind } from './plain';
+import { orderText } from './orders';
 import { bodyColour } from './scene';
 import type { Geometry, Load, Mass, Material, Support } from './types';
 
@@ -16,6 +17,8 @@ interface Props {
   picked: number[]; onPicked: (ids: number[]) => void; form: Form | null; onForm: (f: Form | null) => void;
   hidden: ReadonlySet<string>; onHidden: (body: number) => void; massOf?: number[];
   fileBodies: Array<{ id: number; name: string }> | null; onBodies: (ids: number[]) => void;
+  /** the engine or drive may be changed although a run is open (a finished run with modes): `onApply` then makes its table again, with no new calculation */
+  excitationEditable?: boolean; onApply?: () => void; applying?: boolean;
 }
 
 export const Card: React.FC<{ title: string; right?: React.ReactNode; tip?: string; children?: React.ReactNode; testId?: string }> = ({ title, right, tip, children, testId }) => (
@@ -96,6 +99,8 @@ export default function SetupColumn(p: Props) {
         </Card>
       )}
 
+      <EngineCard draft={d} editable={!readOnly || !!p.excitationEditable} onChange={p.onChange} onApply={readOnly ? p.onApply : undefined} applying={p.applying} />
+
       <Card title={t('meshAndModes')}>
         <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 1, mt: 1 }}>
           <Field label={t('meshSize')} unit="mm" value={d.size} disabled={readOnly} bad={num(d.size) === null} tip={t('meshSizeTip', { size: fmt(g.size) })} onChange={(size) => change({ size })} />
@@ -113,12 +118,47 @@ type T = (key: string, o?: Record<string, unknown>) => string;
 const supportText = (s: Support, g: Geometry, t: T): string => [
   s.kind === 'bolts' ? t('boltsCount', { n: countHoles(g, s.faces) }) + (s.seat_d ? `, Ø${typed(s.seat_d)}` : '') : `${t(`short.${s.kind}`)}, ${t('facesCount', { n: s.faces.length })}`,
   s.k ? `${s.k.map((k) => typed(k / 1000)).join(' / ')} kN/mm` : '',
+  s.k_soft ? `${t('orders.soft')} ${s.k_soft.map((k) => typed(k / 1000)).join(' / ')} kN/mm` : '',
 ].filter(Boolean).join(' · ');
 const massText = (m: Mass, t: T): string => `${typed(m.kg)} kg, ${t(`link.${m.link}`)}`;
 const UNIT = { force: 'N', torque: 'N·m', g: 'g' } as const;
 const loadText = (l: Load): string => {
   const v = l.kind === 'pressure' ? `${typed(l.mpa)} MPa` : l.kind === 'temperature' ? `${(l.dT ?? 0) > 0 ? '+' : ''}${typed(l.dT)} K` : `${(l.vector ?? []).map(typed).join(' / ')} ${UNIT[l.kind]}`;
   return l.case ? `${v} · ${l.case}` : v;
+};
+
+/** The engine or drive: orders, speeds and margin.  Off = nothing of it goes into the set-up.  Beside a finished run it changes the table only (`onApply`). */
+export const EngineCard: React.FC<{ draft: Draft; editable: boolean; onChange: (d: Draft) => void; onApply?: () => void; applying?: boolean }> = ({ draft: d, editable, onChange, onApply, applying }) => {
+  const { t } = useTranslation('structural');
+  const e = d.excitation;
+  if (!e && !editable) return null;
+  const set = (part: Partial<NonNullable<Draft['excitation']>>) => onChange({ ...d, excitation: { ...(e ?? newExcitation()), ...part } });
+  const wrong = e ? excitationOf(e) : null, bad = wrong && 'missing' in wrong ? wrong.missing : null;
+  return (
+    <Card title={t('orders.card')} tip={t('orders.cardTip')} testId="strength-engine" right={
+      <FormControlLabel sx={{ mr: 0 }} label={<Typography sx={{ fontSize: 12.5 }}>{t('orders.on')}</Typography>} disabled={!editable}
+        control={<Switch size="small" checked={!!e} disabled={!editable || (!!onApply && !!e)} onChange={(_ev, on) => onChange({ ...d, excitation: on ? newExcitation() : null })} inputProps={{ 'aria-label': t('orders.on') }} data-testid="engine-switch" />} />}>
+      {e && <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', sm: 'repeat(2, minmax(0, 1fr))' }, gap: 1, mt: 1 }}>
+        <Field label={t('orders.name')} value={e.name} disabled={!editable} onChange={(name) => set({ name })} testId="engine-name" />
+        <Field label={t('orders.orders')} value={e.orders} disabled={!editable} bad={bad === 'excOrders' || bad === 'excOff'} tip={t('orders.ordersTip')} onChange={(orders) => set({ orders })} testId="engine-orders" />
+        <Box sx={{ gridColumn: { sm: '1 / -1' }, display: 'flex', flexWrap: 'wrap', gap: 0.5 }} data-testid="engine-chips">
+          {orderChips(e).map((c) => (
+            <Tooltip key={c.order} title={t(c.on ? 'orders.chipOn' : 'orders.chipOff', { n: orderText(c.order) })}>
+              <span><Chip size="small" label={orderText(c.order)} clickable={editable} disabled={!editable} variant={c.on ? 'filled' : 'outlined'} color={c.on ? 'primary' : 'default'} aria-pressed={c.on}
+                onClick={() => set(toggleOrder(e, c.order))} data-testid={`engine-chip-${orderText(c.order)}`} sx={c.on ? undefined : { borderStyle: 'dashed', textDecoration: 'line-through' }} /></span>
+            </Tooltip>
+          ))}
+        </Box>
+        <Field label={t('orders.rpmMin')} unit="rpm" value={e.rpmMin} disabled={!editable} bad={bad === 'excRange'} onChange={(rpmMin) => set({ rpmMin })} testId="engine-rpm-min" />
+        <Field label={t('orders.rpmMax')} unit="rpm" value={e.rpmMax} disabled={!editable} bad={bad === 'excRange'} onChange={(rpmMax) => set({ rpmMax })} testId="engine-rpm-max" />
+        <Field label={t('orders.working')} unit="rpm" value={e.working} disabled={!editable} bad={bad === 'excWorking'} tip={t('orders.workingTip')} onChange={(working) => set({ working })} testId="engine-working" />
+        <Field label={t('orders.margin')} unit="%" value={e.margin} disabled={!editable} bad={bad === 'excMargin'} tip={t('orders.marginTip')} onChange={(margin) => set({ margin })} testId="engine-margin" />
+      </Box>}
+      {e && onApply && editable && <Box sx={{ display: 'flex', justifyContent: 'flex-end', mt: 1 }}>
+        <Tooltip title={t('orders.applyTip')}><span><Button size="small" variant="contained" disabled={!!bad || applying} onClick={onApply} data-testid="engine-apply" sx={{ textTransform: 'none' }}>{t('orders.apply')}</Button></span></Tooltip>
+      </Box>}
+    </Card>
+  );
 };
 
 const AddMenu: React.FC<{ label: string; items: readonly FormKind[]; name: (k: FormKind) => string; onPick: (k: FormKind) => void; testId: string }> = ({ label, items, name, onPick, testId }) => {
@@ -175,6 +215,7 @@ const AddForm: React.FC<{ form: Form; onForm: (f: Form | null) => void; picked: 
         {v.hold !== 'wall' && f('seat', t('seatDiameter'), 'mm', t('seatTip'))}
         {v.hold !== 'wall' && pick('end', t('sideLabel'), [['both', t('bothSides')], ['0', sides?.[0] ?? t('sideA')], ['1', sides?.[1] ?? t('sideB')]])}</Box>}
       {v.stiff === 'spring' && <Box sx={three}>{f('kx', 'X', 'kN/mm')}{f('ky', 'Y', 'kN/mm')}{f('kz', 'Z', 'kN/mm')}</Box>}
+      {draft.excitation && (kind === 'fixed' || kind === 'bolts') && <Box sx={three}>{f('sx', `${t('orders.soft')} X`, 'kN/mm', t('orders.softTip'))}{f('sy', `${t('orders.soft')} Y`, 'kN/mm')}{f('sz', `${t('orders.soft')} Z`, 'kN/mm')}</Box>}
       {kind === 'joint' && <><Box sx={two}>{body('a', t('bodyA'))}{body('b', t('bodyB'))}</Box><Box sx={three}>{f('kx', 'X', 'kN/mm')}{f('ky', 'Y', 'kN/mm')}{f('kz', 'Z', 'kN/mm', t('jointZeroTip'))}</Box></>}
       {kind === 'slide' && <Box sx={three}>{f('x', t('freeAlong', { axis: 'X' }))}{f('y', t('freeAlong', { axis: 'Y' }))}{f('z', t('freeAlong', { axis: 'Z' }))}</Box>}
       {(kind === 'force' || kind === 'torque' || kind === 'g') && <Box sx={three}>{f('x', 'X', UNIT[kind])}{f('y', 'Y', UNIT[kind])}{f('z', 'Z', UNIT[kind], kind === 'g' ? t('gTip') : undefined)}</Box>}

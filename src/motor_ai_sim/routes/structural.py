@@ -12,7 +12,8 @@
     GET    /api/structural/{project}/runs/{run}/fields.bin, /report.pdf
     POST   /api/structural/{project}/runs/{run}/stop
     POST   /api/structural/{project}/runs/{run}/match      {geometry} -> the picked faces on another revision
-    PATCH  /api/structural/{project}/runs/{run}            {name, archived, internal}
+    PATCH  /api/structural/{project}/runs/{run}            {name, archived, internal, excitation}: a new excitation of a finished run (409 otherwise) is
+                                                           computed again from the stored modes, with no new FEM
 """
 from __future__ import annotations
 

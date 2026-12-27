@@ -4,7 +4,7 @@ import { strengthApi, StrengthApiError, type ProjectRow } from './api';
 import { emptyDraft, fromRun, type Draft, type RememberedView } from './plain';
 import { bodyMeshes, fieldMesh, type BodyMesh, type FieldMesh } from './scene';
 import { readFields, type FieldArray } from './strf';
-import type { Geometry, Run, RunRow, Source } from './types';
+import type { Excitation, Geometry, Run, RunRow, Source } from './types';
 
 type SourceRef = Pick<Source, 'kind' | 'id'>;
 export interface Fields { mesh: FieldMesh; arrays: Record<string, FieldArray> }
@@ -20,7 +20,7 @@ interface State {
   run: Run | null; fields: Fields | null; draft: Draft | null; rebased: Rebased | null;
   /** a set-up that was being written when a run was opened: "New run" brings it back */
   kept: Pick<State, 'source' | 'geometryKey' | 'geometry' | 'meshes' | 'fileBodies' | 'draft' | 'rebased'> | null;
-  reading: boolean; loading: boolean; starting: boolean; upload: number | null; error: string | null;
+  reading: boolean; loading: boolean; starting: boolean; applying: boolean; upload: number | null; error: string | null;
   loadProjects: () => Promise<void>;
   openProject: (project: string, want?: { source?: SourceRef | null; run?: string | null }) => Promise<void>;
   openSource: (s: SourceRef, bodies?: number[]) => Promise<void>;
@@ -30,6 +30,8 @@ interface State {
   addFile: (f: File) => Promise<void>;
   start: (setup: Parameters<typeof strengthApi.start>[2], name: string) => Promise<void>;
   stop: () => Promise<void>;
+  /** a new engine or drive for the open, finished run: its table of speeds is made again from the stored modes, nothing is computed */
+  applyExcitation: (e: Excitation) => Promise<void>;
   setDraft: (d: Draft) => void;
   clearError: () => void;
 }
@@ -94,7 +96,7 @@ export const useStrengthStore = create<State>((set, get) => {
   };
 
   return {
-    projects: null, project: '', sources: [], runs: [], canEdit: false, staff: false, source: null, starting: false, upload: null, kept: null, ...CLEAN,
+    projects: null, project: '', sources: [], runs: [], canEdit: false, staff: false, source: null, starting: false, applying: false, upload: null, kept: null, ...CLEAN,
     loadProjects: async () => { try { set({ projects: await strengthApi.projects() }); } catch (e) { set({ error: text(e) }); } },
     openProject: async (project, want) => {
       const mine = ++turn;
@@ -185,6 +187,16 @@ export const useStrengthStore = create<State>((set, get) => {
     stop: async () => {
       const { run, project } = get();
       if (run) try { await strengthApi.stop(project, run.id); } catch (e) { set({ error: text(e) }); }
+    },
+    applyExcitation: async (e) => {
+      const { project, run } = get();
+      if (!run) return;
+      set({ applying: true, error: null });
+      try {
+        await strengthApi.change(project, run.id, { excitation: e });
+        const fresh = await strengthApi.run(project, run.id);
+        if (get().run?.id === run.id) set({ run: fresh });
+      } catch (err) { set({ error: text(err) }); } finally { set({ applying: false }); }
     },
     setDraft: (draft) => set({ draft }),
     clearError: () => set({ error: null }),

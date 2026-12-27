@@ -6,8 +6,8 @@ import { useTranslation } from 'react-i18next';
 import { useMaterialsLibrary } from '../../components/materials/useMaterialsLibrary';
 import { useRememberedView } from '../../lib/useRememberedView';
 import { strengthApi } from './api';
-import { draftOf, fmt, toSetup, usableMaterials, validView, worstCase, type Form, type RememberedView } from './plain';
-import { ResultNotes, ResultTiles, Modes, Reactions, RunChecks, TwoMeshes } from './ResultCards';
+import { draftOf, excitationOf, fmt, toSetup, usableMaterials, validView, worstCase, type ExcitationDraft, type Form, type RememberedView } from './plain';
+import { OrdersCard, ResultNotes, ResultTiles, Modes, Reactions, RunChecks, TwoMeshes } from './ResultCards';
 import { strengthRoute, withoutStrength } from './route';
 import SetupColumn, { BodiesDialog } from './SetupColumn';
 import { isBusy, rememberedOf, useStrengthStore } from './store';
@@ -54,7 +54,19 @@ export default function AnyPartPage() {
   useEffect(() => { setView(hasFields ? (useStrengthStore.getState().run?.result?.fine.cases.length ? 'stress' : 'mode0') : 'setup'); }, [hasFields, s.run?.id]);
 
   const run = s.run, g = s.geometry, result = run?.result ?? null;
-  const draft = useMemo(() => (run ? draftOf(run.name, run.setup) : s.draft), [run, s.draft]);
+  // beside a finished run only the engine or drive can be changed: what is typed there is kept here until Apply
+  const [runExc, setRunExc] = useState<ExcitationDraft | null | undefined>(undefined);
+  const stored = run?.setup.excitation;
+  useEffect(() => setRunExc(undefined), [run?.id, stored]);
+  const draft = useMemo(() => (run ? { ...draftOf(run.name, run.setup), ...(runExc !== undefined ? { excitation: runExc } : {}) } : s.draft), [run, s.draft, runExc]);
+  const retable = run?.status === 'done' && (result?.fine.modes.length ?? 0) > 0 && s.canEdit;
+  const apply = () => {
+    const e = draft?.excitation ? excitationOf(draft.excitation) : null;
+    if (!e) return;
+    if ('missing' in e) { setMissing(t(`missing.${e.missing}`)); return; }
+    setMissing(null);
+    void s.applyExcitation(e.excitation);
+  };
   const materials = useMemo(() => usableMaterials(library), [library]);
   const yields = useMemo(() => draft?.bodies.map((b) => b?.yield_mpa ?? null) ?? [], [draft]);
   const onHidden = useCallback((b: number) => setHidden((h) => { const n = new Set(h); const k = `body_${b}`; if (n.has(k)) n.delete(k); else n.add(k); return n; }), []);
@@ -116,9 +128,10 @@ export default function AnyPartPage() {
       {g && draft && (
         <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', lg: '372px minmax(0, 1fr)' }, gap: 1.25, alignItems: 'start' }}>
           <Box sx={{ order: { xs: 2, lg: 1 }, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 1.25 }}>
-            <SetupColumn geometry={g} draft={draft} readOnly={!!run || !s.canEdit} onChange={(d) => { setMissing(null); s.setDraft(d); }} materials={materials} picked={picked} onPicked={setPicked} form={run ? null : form}
+            <SetupColumn geometry={g} draft={draft} readOnly={!!run || !s.canEdit} onChange={(d) => { setMissing(null); if (run) setRunExc(d.excitation); else s.setDraft(d); }} materials={materials} picked={picked} onPicked={setPicked} form={run ? null : form}
               onForm={(f) => { setForm(f); if (f) setView('setup'); }} hidden={hidden} onHidden={onHidden} massOf={result?.mass.bodies_kg} fileBodies={s.fileBodies}
-              onBodies={(ids) => s.source && void s.openSource(s.source, ids)} />
+              onBodies={(ids) => s.source && void s.openSource(s.source, ids)}
+              excitationEditable={!!retable} onApply={apply} applying={s.applying} />
             {result && run && <RunChecks result={result} setup={run.setup} />}
           </Box>
           <Box sx={{ order: { xs: 1, lg: 2 }, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 1.25 }}>
@@ -126,6 +139,7 @@ export default function AnyPartPage() {
             {result && <ResultNotes result={result} caseIndex={caseIndex} names={g.bodies.map((b) => b.name)} />}
             <StrengthView sourceKey={`structural|${s.project}|${s.geometryKey}`} geometry={g} meshes={s.meshes} draft={draft} picking={!run && s.canEdit} picked={picked} onPicked={setPicked} hidden={hidden}
               result={result} fields={s.fields} yields={yields} view={view} onView={setView} caseIndex={caseIndex} onCase={setCase} />
+            {result && run && <OrdersCard result={result} setup={run.setup} />}
             {result && <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: 'repeat(2, minmax(0, 1fr))' }, gap: 1.25, alignItems: 'start' }}><TwoMeshes result={result} /><Modes result={result} names={g.bodies.map((b) => b.name)} /><Reactions result={result} caseIndex={caseIndex} /></Box>}
           </Box>
         </Box>

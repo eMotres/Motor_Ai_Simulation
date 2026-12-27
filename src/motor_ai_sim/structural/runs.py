@@ -37,7 +37,7 @@ from motor_ai_sim import jobs as _J
 from motor_ai_sim import run_target
 from motor_ai_sim.development import access, documents, project_model3d, store
 from motor_ai_sim.development.project_uploads import flush_events, queue_event
-from motor_ai_sim.structural import child, faces
+from motor_ai_sim.structural import child, faces, orders
 from motor_ai_sim.structural import setup as _setup
 
 log = logging.getLogger(__name__)
@@ -571,16 +571,18 @@ def stop_run(c: Caller, run_id: str) -> dict:
 
 
 def patch_run(c: Caller, run_id: str, body: dict) -> dict:
-    """``name``, ``archived``; staff also ``internal``.  Nothing is deleted."""
-    _run(c, run_id)
+    """``name``, ``archived``, ``excitation`` (a finished run with modes: the table of speeds is made anew from the stored modes, no new
+    calculation); staff also ``internal``.  Nothing is deleted."""
+    row = _run(c, run_id)
     c.require_edit()
-    unknown = set(body) - {"name", "archived", "internal"}
+    unknown = set(body) - {"name", "archived", "internal", "excitation"}
     if unknown or not body:
-        raise HTTPException(422, "Send name, archived or internal")
+        raise HTTPException(422, "Send name, archived, internal or excitation")
     if "internal" in body and not c.staff:
         raise HTTPException(403, "Only MOTRES staff change who sees a run")
     if any(k in body and not isinstance(body[k], bool) for k in ("archived", "internal")):
         raise HTTPException(422, "archived and internal are true or false")
+    excitation = _new_excitation(c, row, body["excitation"]) if "excitation" in body else None
 
     def put(doc):
         for r in doc["runs"]:
@@ -590,9 +592,54 @@ def patch_run(c: Caller, run_id: str, body: dict) -> dict:
                 for k in ("archived", "internal"):
                     if k in body:
                         r[k] = body[k]
+                if excitation is not None:
+                    r["setup"] = {**r["setup"], "excitation": excitation}
                 _audit(doc, _email(c.user), "change", r, {k: body[k] for k in body})
     _change(c.id, put)
+    if excitation is not None:
+        _remake_pdf(c, run_id)
     return public(c, _run(c, run_id), sources(c)) if c.staff or not body.get("archived") else {"id": run_id, "archived": True}
+
+
+def _new_excitation(c: Caller, row: dict, raw) -> dict:
+    """The excitation checked, and ``result.json`` of the run with the table made anew from its stored modes.  409 when there is nothing to make it from."""
+    if _status(row) != "done":
+        raise HTTPException(409, "The run is not finished: change the engine or drive when it is done")
+    p = folder(c.id) / "runs" / row["id"] / "result.json"
+    try:
+        result = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise HTTPException(409, "The run has no result")
+    if not result["fine"]["modes"]:
+        raise HTTPException(409, "The run has no natural modes: compute it again with at least one mode")
+    try:
+        excitation = orders.clean(raw)
+    except _setup.SetupError as ex:
+        raise HTTPException(422, str(ex))
+    if excitation is None:
+        raise HTTPException(422, "Send the engine or drive: orders, speeds and margin")
+    result["orders"] = orders.from_result(result, excitation)
+    _write(p, result)
+    return excitation
+
+
+def _remake_pdf(c: Caller, run_id: str) -> None:
+    """The one-page report made anew with the new table.  It needs the reading of the STEP; when that is gone or anything fails the old report
+    stays as it is (without the new table) and the page still shows the table."""
+    row = _run(c, run_id)
+    dest = folder(c.id) / "runs" / run_id
+    try:
+        geo = json.loads((folder(c.id) / "geometry" / row["geometry"] / "geometry.json").read_text(encoding="utf-8"))
+        result = json.loads((dest / "result.json").read_text(encoding="utf-8"))
+        project = store.get_project(c.id) or {}
+        with tempfile.TemporaryDirectory(prefix="structural-") as tmp:
+            w = Path(tmp)
+            shutil.copyfile(dest / "fields.bin", w / "fields.bin")
+            child.call("report", w, {"result": result, "setup": row["setup"], "geometry": geo, "name": row["name"], "source": geo["source"],
+                                     "created_at": row["created_at"], "run": run_id, "project": str(project.get("title") or project.get("name") or c.id)})
+            shutil.move(str(w / "report.pdf"), str(dest / "report.pdf"))
+    except Exception as ex:                                 # noqa: BLE001 - the numbers are stored: a report is not worth a failed change
+        log.error("structural: %s keeps the old PDF: %s", run_id, ex)
 
 
 def match(c: Caller, run_id: str, key: str) -> dict:

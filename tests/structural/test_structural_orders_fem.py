@@ -1,0 +1,107 @@
+"""Engine orders on a small box without a mesher: the soft support gives lower modes, and a run without an excitation carries nothing new."""
+import numpy as np
+import pytest
+
+from motor_ai_sim.structural import analysis, orders
+from motor_ai_sim.structural.solve import Problem
+
+from . import grid
+
+K = 2000.0                      # N/mm behind the support
+EXC = {"orders": [2, 4, 6, 8], "rpm_min": 500, "rpm_max": 1500, "working": [1200, 1400], "margin_pct": 10}      # 8 x 1500 / 60 x 1.1 = 220 Hz: three modes are enough
+
+
+def stiff_block():
+    m = grid.box(40, 20, 20, 6, 3, 3)
+    stiff = {**grid.STEEL, "E": 2e6}                                # the block is far stiffer than its springs: the modes are those of springs
+    return m, grid.setup(bodies=[{"material": stiff}], modes=3, mesh={"size": 5.0}, supports=[{"kind": "fixed", "name": "S", "faces": [0], "k": [K, K, K]}],
+                         loads=[{"kind": "force", "faces": [1], "vector": [10.0, 0, 0]}])
+
+
+def save(folder, m):
+    for name in ("coarse", "fine"):
+        np.savez(folder / (name + ".npz"), nodes=m.nodes, tets=m.tets, body=m.body, tris=m.tris, tri_face=m.tri_face, tri_seat=np.full(len(m.tris), -1))
+
+
+def test_the_soft_set_up_replaces_k_and_nothing_else():
+    m, s = stiff_block()
+    assert analysis.soft_setup(s) is None
+    s["supports"][0]["k_soft"] = [K / 4] * 3
+    soft = analysis.soft_setup(s)
+    assert soft["supports"][0]["k"] == [K / 4] * 3 and "k_soft" not in soft["supports"][0]
+    assert s["supports"][0]["k"] == [K] * 3 and soft["modes"] == s["modes"]
+
+
+def test_a_softer_support_gives_lower_modes(tmp_path):
+    m, s = stiff_block()
+    s["supports"][0]["k_soft"] = [K / 4] * 3
+    s["excitation"] = dict(EXC, name="Engine A")
+    save(tmp_path, m)
+    r = analysis.run(tmp_path, grid.geometry(m), s)
+    stiff, soft = [q["hz"] for q in r["fine"]["modes"]], [q["hz"] for q in r["soft"]["modes"]]
+    assert len(soft) == len(stiff) == 3 and all(a < b for a, b in zip(soft, stiff))
+    # springs in a row: a quarter of the stiffness, half of the frequency
+    assert [a / b for a, b in zip(soft, stiff)] == pytest.approx([0.5] * 3, rel=0.03)
+    assert set(r["soft"]["modes"][0]) == {"hz", "share", "error"}
+    t = r["orders"]
+    assert t["two_supports"] is True and t["modes"] == 3
+    # the table is the one of the stored modes, so a later change of the excitation gives the same numbers
+    assert t == orders.from_result(r, s["excitation"])
+    assert (tmp_path / "fields.bin").is_file()
+
+
+def test_a_run_without_an_excitation_has_no_new_key(tmp_path):
+    m, s = stiff_block()
+    save(tmp_path, m)
+    r = analysis.run(tmp_path, grid.geometry(m), s)
+    assert "orders" not in r and "soft" not in r
+    s["excitation"] = dict(EXC)                                     # an excitation without a soft stiffness: a table of one set, no second computation
+    r2 = analysis.run(tmp_path, grid.geometry(m), s)
+    assert "soft" not in r2 and r2["orders"]["two_supports"] is False
+    assert set(r2) - {"orders"} == set(r)
+    assert r2["fine"]["modes"] == r["fine"]["modes"]                  # the modes themselves are the same run of numbers
+
+
+def test_a_run_without_an_excitation_asks_for_exactly_the_modes_of_the_set_up(tmp_path, monkeypatch):
+    m, s = stiff_block()
+    save(tmp_path, m)
+    asked = []
+    real = Problem.modes
+
+    def spy(self, count, *a, **kw):
+        asked.append(count)
+        return real(self, count, *a, **kw)
+    monkeypatch.setattr(Problem, "modes", spy)
+    r = analysis.run(tmp_path, grid.geometry(m), s)
+    assert asked == [3, 3] and len(r["fine"]["modes"]) == len(r["coarse"]["modes"]) == 3
+
+
+def test_the_modes_grow_until_the_highest_order_is_reached(tmp_path, monkeypatch):
+    """One mode asked for, order 8 at 9000 rpm needs 8 x 9000 / 60 = 1200 Hz: the count doubles on the same factorisation, both meshes end with the same number."""
+    m, s = stiff_block()
+    s["modes"] = 1
+    s["excitation"] = {"orders": [8], "off": [], "rpm_min": 1000, "rpm_max": 9000, "working": [3000], "margin_pct": 0}
+    save(tmp_path, m)
+    asked = []
+    real = Problem.modes
+
+    def spy(self, count, *a, **kw):
+        asked.append(count)
+        return real(self, count, *a, **kw)
+    monkeypatch.setattr(Problem, "modes", spy)
+    r = analysis.run(tmp_path, grid.geometry(m), s)
+    n = len(r["fine"]["modes"])
+    assert n > 1 and n <= analysis.MAX_MODES and len(r["coarse"]["modes"]) == n
+    assert r["fine"]["modes"][-1]["hz"] >= 1200 or n == analysis.MAX_MODES
+    assert asked[0] == 1 and max(asked) > 1
+    assert r["orders"]["modes"] == n and r["orders"]["needed_hz"] == pytest.approx(1200.0)
+    # the orders that are switched off are not needed: order 2 only (300 Hz) is met by the first modes
+    s["excitation"]["orders"], s["excitation"]["off"] = [2, 8], [8]
+    r2 = analysis.run(tmp_path, grid.geometry(m), s)
+    assert len(r2["fine"]["modes"]) < n and r2["orders"]["needed_hz"] == pytest.approx(300.0)
+    # a soft stiffness: the soft modes are computed first and their count is the count of both meshes
+    s["excitation"]["orders"], s["excitation"]["off"] = [8], []
+    s["supports"][0]["k_soft"] = [K / 4] * 3
+    r3 = analysis.run(tmp_path, grid.geometry(m), s)
+    k = len(r3["fine"]["modes"])
+    assert len(r3["soft"]["modes"]) == k == len(r3["coarse"]["modes"]) and r3["soft"]["modes"][-1]["hz"] >= 1200 or k == analysis.MAX_MODES

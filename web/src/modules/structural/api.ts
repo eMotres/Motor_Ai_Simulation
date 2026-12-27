@@ -1,5 +1,5 @@
 // /api/structural calls (auth headers come from the global fetch wrapper; an upload goes through lib/uploadXhr, which reports the bytes sent).
-import type { Matched, Reading, Run, RunRow, Setup, Source } from './types';
+import type { Excitation, Matched, Reading, Run, RunRow, Setup, Source } from './types';
 
 const API = String(import.meta.env?.VITE_API_URL ?? 'http://localhost:8001').replace(/\/$/, '');
 const enc = encodeURIComponent;
@@ -50,7 +50,7 @@ export const strengthApi = {
   start: (p: string, geometry: string, setup: Setup, name: string) => call<{ id: string; status: string }>('POST', `${base(p)}/runs`, { geometry, setup, name }),
   stop: (p: string, id: string) => call<{ status: string }>('POST', `${base(p)}/runs/${enc(id)}/stop`, {}),
   match: (p: string, id: string, geometry: string) => call<Matched>('POST', `${base(p)}/runs/${enc(id)}/match`, { geometry }),
-  change: (p: string, id: string, body: { name?: string; archived?: boolean; internal?: boolean }) => call<RunRow>('PATCH', `${base(p)}/runs/${enc(id)}`, body),
+  change: (p: string, id: string, body: { name?: string; archived?: boolean; internal?: boolean; excitation?: Excitation }) => call<RunRow>('PATCH', `${base(p)}/runs/${enc(id)}`, body),
   /** The one-page report, saved under the name of the run (a plain link would carry no sign-in). */
   report: async (p: string, id: string, name: string): Promise<void> => {
     const url = URL.createObjectURL(new Blob([await bytes(`${base(p)}/runs/${enc(id)}/report.pdf`)], { type: 'application/pdf' }));

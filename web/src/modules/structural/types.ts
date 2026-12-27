@@ -15,12 +15,14 @@ export interface Reading { key: string; status: Status; geometry?: Geometry; err
 
 export interface Material { name: string; E: number; nu: number; rho: number; yield_mpa: number | null; alpha: number | null }
 export type SupportKind = 'fixed' | 'bolts' | 'roller' | 'slide';
-export interface Support { kind: SupportKind; name: string; faces: number[]; k?: Vec; free?: Vec; hold?: 'seat' | 'wall' | 'both'; end?: 0 | 1 | 'both'; seat_d?: number }
+export interface Support { kind: SupportKind; name: string; faces: number[]; k?: Vec; k_soft?: Vec; free?: Vec; hold?: 'seat' | 'wall' | 'both'; end?: 0 | 1 | 'both'; seat_d?: number }
 export type LoadKind = 'force' | 'torque' | 'pressure' | 'g' | 'temperature';
 export interface Load { kind: LoadKind; name: string; case: string; faces?: number[]; vector?: Vec; mpa?: number; dT?: number; bodies?: number[] }
 export interface Mass { name: string; faces: number[]; kg: number; centre: Vec; inertia: Vec; link: 'rigid' | 'spread' }
 export interface Joint { name: string; a: number; b: number; k: Vec }
-export interface Setup { bodies: Array<{ material: Material | null }>; supports: Support[]; joints: Joint[]; loads: Load[]; masses: Mass[]; modes: number; mesh: { size: number }; power_w: number | null; cases?: string[] }
+/** What shakes the assembly: vibrations per revolution (half orders too), the speed range, the speeds it works at, the margin round every crossing (structural/orders.py). */
+export interface Excitation { name: string; orders: number[]; off: number[]; rpm_min: number; rpm_max: number; working: number[]; margin_pct: number }
+export interface Setup { excitation?: Excitation; bodies: Array<{ material: Material | null }>; supports: Support[]; joints: Joint[]; loads: Load[]; masses: Mass[]; modes: number; mesh: { size: number }; power_w: number | null; cases?: string[] }
 
 export interface Resultant { force: Vec; moment: Vec; point: Vec }
 /** What the common face of two bonded bodies carries across it; `opens` = a real contact without glue or bolts would open there. */
@@ -32,6 +34,19 @@ export interface CaseResult {
   edge?: boolean; at?: Vec | null; pulls?: Pull[];
 }
 export interface Mode { hz: number; share: number[]; error?: number; change?: number | null; mark?: boolean }
+/** One mode against one order of the orders that are on: where they meet (rpm) with the soft and the stiff support. */
+export interface OrderPair { mode: number; order: number; stiff_rpm: number; soft_rpm: number | null }
+export interface Crossing { mode: number; order: number; rpm: number; distance_pct: number; support: 'stiff' | 'soft'; between: boolean }
+/** blocked = within the margin of a crossing; support = between the soft and the stiff crossing (depends on the real support); close = outside both but within `close_pct` of a crossing; clear = none. */
+export type SpeedState = 'blocked' | 'support' | 'close' | 'clear';
+export interface WorkingSpeed { rpm: number; state: SpeedState; nearest: Crossing | null; made_by: Array<{ mode: number; order: number }> }
+export interface Band { state: 'blocked' | 'support' | 'close'; from: number; to: number }
+export interface ModeMargin { mode: number; margin_pct: number; mesh_pct: number }
+export interface OrderRow { order: number; blocked: Array<{ mode: number; from: number; to: number }>; support: Array<{ mode: number; from: number; to: number }>; close: Array<{ mode: number; from: number; to: number }> }
+export interface OrdersTable {
+  two_supports: boolean; margin_pct: number; close_pct: number; margins: ModeMargin[]; rpm_min: number; rpm_max: number; orders: number[]; off: number[]; modes: number; known_to_hz: number; needed_hz: number; enough: boolean;
+  pairs: OrderPair[]; bands: Band[]; clear: Array<{ from: number; to: number }>; by_order: OrderRow[]; working: WorkingSpeed[];
+}
 export interface MeshNote { nodes: number; elements: number; size: number; overlap_mm3?: number }
 export interface MeshRow { what: 'hz' | 'u' | 'stress' | 'peak'; coarse: number; fine: number; change: number; mark: boolean; case?: string; edge?: boolean }
 /** `schema` structural-result-1 = computed before the stress beside rollers and in small radii was repaired (26 December 2026). */
@@ -40,6 +55,7 @@ export interface Result {
   fine: { cases: CaseResult[]; modes: Mode[]; nodes: number; elements: number; unknowns: number; clear_mm: number; hot_mm3: number };
   coarse: { cases: CaseResult[]; modes: Mode[]; nodes: number; elements: number; unknowns: number };
   two_meshes: MeshRow[]; upper_bound: string[]; mass: { kg: number; centre: Vec; inertia_kgm2: number[][]; bodies_kg: number[] };
+  orders?: OrdersTable; soft?: { modes: Mode[] };
   balance: number; power_per_mass: number | null; meshes?: { fine?: MeshNote; coarse?: MeshNote }; seconds?: number;
 }
 export interface Summary { hz: number | null; upper_bound: boolean; safety: number | null; stress: number | null; peak: number | null; u: number | null; kg: number; marks: number; edge?: boolean; rules?: number }

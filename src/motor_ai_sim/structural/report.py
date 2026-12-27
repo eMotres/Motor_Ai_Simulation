@@ -7,7 +7,7 @@ from pathlib import Path
 
 import numpy as np
 
-from motor_ai_sim.structural import arrays, picture
+from motor_ai_sim.structural import arrays, orders, picture
 from motor_ai_sim.structural.setup import holes
 
 _GREY = (0.35, 0.38, 0.42)
@@ -155,6 +155,8 @@ def build(folder: Path, task: dict) -> None:
         loose = [str(i + 1) for i, m in enumerate(fine["modes"]) if m.get("mark")]
         if loose:
             story.append(p("Still depends on the mesh: mode %s." % ", ".join(loose), text))
+    if r.get("orders"):
+        story += _orders_story(r, setup, p, head, small, table, b, few, names)
     rows = [[b("Two meshes"), b("Coarse"), b("Fine"), b("Change")]]
     label = {"hz": "First frequency, Hz", "u": "Movement, mm", "stress": "Averaged stress, MPa", "peak": "Peak, MPa"}
     rows += few(r["two_meshes"], 16, lambda q: [label[q["what"]] + (", " + _safe(q["case"]) if q.get("case") else ""), _n(q["coarse"]), _n(q["fine"]),
@@ -187,6 +189,152 @@ def build(folder: Path, task: dict) -> None:
     doc = SimpleDocTemplate(str(Path(folder) / "report.pdf"), pagesize=A4, leftMargin=14 * mm, rightMargin=14 * mm, topMargin=12 * mm, bottomMargin=10 * mm,
                             title="Strength of %s" % task["name"], author="AeroStator", creator="AeroStator")
     doc.build([KeepInFrame(182 * mm, 274 * mm, story, mode="shrink")])
+
+
+def _rpm(v) -> str:
+    return "%d" % round(v) if v is not None else "–"
+
+
+def _num(v) -> str:
+    """An order or a margin as it was typed: 8, 1.5, not 8.00."""
+    return "%g" % float("%.4g" % v)
+
+
+_STATE_WORD = {"blocked": "blocked", "support": "depends on the support", "close": "close to a crossing", "clear": "clear"}
+_STATE_RGB = {"blocked": (.80, .15, .15), "support": (.85, .47, .02), "close": (.52, .30, .05), "clear": (.02, .59, .35)}
+_MOVES = {"along": "along %s", "turns": "turns about %s", "tilts": "tilts about %s", "local": "bends in itself"}
+
+
+def _moves(r: dict, mode: int) -> str:
+    modes = r["fine"]["modes"]
+    key, axis = orders.mode_moves(modes[mode - 1].get("share") if 0 < mode <= len(modes) else None)
+    return _MOVES[key] % axis if "%s" in _MOVES[key] else _MOVES[key]
+
+
+def _orders_story(r, setup, p, head, small, table, b, few, names) -> list:
+    """The section of the engine orders: the diagram, the working speeds with their state, the ranges of every order and the clear speeds."""
+    from reportlab.lib.units import mm
+    o, e = r["orders"], setup.get("excitation") or {}
+    out = [p("Engine orders and blocked speeds%s" % (": " + _safe(e["name"]) if e.get("name") else ""), head), _OrdersDrawing(o, r, 182 * mm, 60 * mm)]
+    on = ", ".join(_num(n) for n in o["orders"])
+    out.append(p("Counted orders: %s.%s" % (on, " Switched off: %s." % ", ".join(_num(n) for n in o["off"]) if o["off"] else ""), small))
+
+    def colour(state, text):
+        return '<font color="#%02x%02x%02x"><b>%s</b></font>' % (*[round(255 * c) for c in _STATE_RGB[state]], text)
+
+    def work(w):
+        n = w["nearest"]
+        row = [_rpm(w["rpm"]), colour(w["state"], _STATE_WORD[w["state"]])]
+        if n is None:
+            return row + ["–", "–", "–"]
+        return row + ["mode %d x order %s at %s rpm" % (n["mode"], _num(n["order"]), _rpm(n["rpm"])),
+                      "between soft and stiff" if n["between"] else "%s %%" % _n(n["distance_pct"], 3), "soft" if n["support"] == "soft" else "stiff"]
+    rows = [[b("Working speed, rpm"), b("State"), b("Nearest crossing"), b("Distance"), b("Support")]]
+    rows += few(o["working"], 12, work, 4)
+    out.append(table(rows, (28, 36, 56, 36, 26)))
+
+    def spans(v):
+        return "<br/>".join("%s - %s (mode %d, %s)" % (_rpm(q["from"]), _rpm(q["to"]), q["mode"], _moves(r, q["mode"])) for q in v[:6]) + (" ..." if len(v) > 6 else "") if v else "–"
+    rows = [[b("Order"), b(colour("blocked", "Blocked") + ", rpm"), b(colour("support", "Depends on the support") + ", rpm"), b(colour("close", "Close to a crossing") + ", rpm")]]
+    rows += few(o["by_order"], 10, lambda q: ["order %s" % _num(q["order"]), spans(q["blocked"]), spans(q["support"]), spans(q.get("close") or [])], 2)
+    out.append(table(rows, (18, 55, 55, 55)))
+    out.append(p(colour("clear", "Clear speeds: " + ", ".join("%s to %s rpm" % (_rpm(c["from"]), _rpm(c["to"])) for c in o["clear"])) if o["clear"]
+                 else "No clear speed in this range.", small))
+    note = ["Blocked within %s %% of a crossing." % _num(o["margin_pct"])]
+    note += ["Mode %d: %s %%, the change between the two meshes." % (m["mode"], _num(m["margin_pct"])) for m in o.get("margins", []) if m["mesh_pct"] > o["margin_pct"] + 1e-9]
+    if any(m["margin_pct"] < o.get("close_pct", 10.0) for m in o.get("margins", [])):
+        note.append("Closer than %s %%: close to a crossing." % _num(o.get("close_pct", 10.0)))
+    note.append("The soft and the stiff support bound every mode, a speed between the two crossings of one mode depends on the real support."
+                if o["two_supports"] else "One support stiffness only, the real one may lie lower or higher.")
+    if not o["enough"]:
+        note.append("Only modes up to %s Hz were computed; crossings of higher modes are missing (%s Hz is needed)." % (_n(o["known_to_hz"], 4), _n(o["needed_hz"], 4)))
+    note.append("The support stiffness is an assumption. A knock test on the mounted set gives the real first frequency."
+                if any("k" in s or "k_soft" in s for s in setup["supports"]) else
+                "The supports are taken as rigid, so the frequencies are upper bounds. A knock test on the mounted set gives the real first frequency.")
+    out.append(p(" ".join(note), small))
+    return out
+
+
+def _OrdersDrawing(o: dict, r: dict, width: float, height: float):
+    """The speed diagram as a vector drawing: speed across, Hz up; orders as rays ("order n", a switched-off one thin and dashed), modes as lines or
+    bands, blocked speeds shaded red, speeds that depend on the support hatched amber, working speeds as vertical lines in the colour of their state."""
+    from reportlab.graphics.shapes import Drawing, Line, Rect, String
+    from reportlab.lib.colors import Color
+    d = Drawing(width, height)
+    left, right, top, bottom, fs = 34.0, 52.0, 8.0, 18.0, 6.5
+    x0, x1, lo, hi = left, width - right, o["rpm_min"], o["rpm_max"]
+    y0, y1 = bottom, height - top
+    modes = [m["hz"] for m in r["fine"]["modes"][:o.get("modes") or None]]
+    soft = [m["hz"] for m in (r.get("soft") or {}).get("modes", [])]
+    every = sorted([(n, False) for n in o["orders"]] + [(n, True) for n in o.get("off", [])])
+    ymax = 1.15 * max([modes[0] if modes else 0.0, soft[0] if soft else 0.0, max(n for n, _ in every) * hi / 60.0])
+    X = lambda v: x0 + (v - lo) / (hi - lo) * (x1 - x0)
+    Y = lambda f: y0 + f / ymax * (y1 - y0)
+    grey, blue = Color(.35, .38, .42), Color(.15, .35, .75)
+    d.add(Rect(x0, y0, x1 - x0, y1 - y0, strokeColor=Color(.8, .82, .85), fillColor=None, strokeWidth=0.4))
+    for q in o["bands"]:
+        a, w = X(q["from"]), max(X(q["to"]) - X(q["from"]), 0.6)
+        if q["state"] == "blocked":
+            d.add(Rect(a, y0, w, y1 - y0, fillColor=Color(.97, .78, .78), strokeColor=None))
+        elif q["state"] == "close":
+            d.add(Rect(a, y0, w, y1 - y0, fillColor=Color(1.0, .96, .72), strokeColor=None))     # plain light yellow, no hatching
+        else:
+            d.add(Rect(a, y0, w, y1 - y0, fillColor=Color(.99, .94, .84), strokeColor=None))
+            h = y1 - y0
+            t = -h
+            while t < w:                                    # diagonal hatching, cut to the rectangle
+                xa, xb = max(t, 0.0), min(w, t + h)
+                if xb > xa:
+                    d.add(Line(a + xa, y0 + xa - t, a + xb, y0 + xb - t, strokeColor=Color(.85, .47, .02), strokeWidth=0.4))
+                t += 4.0
+    taken, names_of = [], []
+    for k, f in enumerate(modes):
+        g = soft[k] if k < len(soft) else f
+        lo_f, hi_f = min(f, g), max(f, g)
+        if lo_f > ymax:
+            continue
+        if hi_f > lo_f:
+            d.add(Rect(x0, Y(lo_f), x1 - x0, Y(min(hi_f, ymax)) - Y(lo_f), fillColor=Color(.82, .88, .97), strokeColor=None))
+        d.add(Line(x0, Y(min(hi_f, ymax)), x1, Y(min(hi_f, ymax)), strokeColor=blue, strokeWidth=0.7))
+        if hi_f > lo_f:
+            d.add(Line(x0, Y(lo_f), x1, Y(lo_f), strokeColor=blue, strokeWidth=0.7, strokeDashArray=(2, 2)))
+        label = "%d %s" % (k + 1, _moves(r, k + 1))
+        w, base = len(label) * fs * 0.52, Y(min(hi_f, ymax)) + 3.0                 # above the line with a gap
+        spot = None
+        for x in range(int(x0) + 4, int(x1 - w - 4), 8):
+            ray_hit = any(min(Y(n * (lo + (x - x0) / (x1 - x0) * (hi - lo)) / 60.0), Y(n * (lo + (x + w - x0) / (x1 - x0) * (hi - lo)) / 60.0)) < base + fs + 1.5
+                          and max(Y(n * (lo + (x - x0) / (x1 - x0) * (hi - lo)) / 60.0), Y(n * (lo + (x + w - x0) / (x1 - x0) * (hi - lo)) / 60.0)) > base - 1.5 for n, _off in every)
+            if not ray_hit and not any(x < c + cw + 2 and c < x + w + 2 and base < cb + fs and cb < base + fs for c, cw, cb in taken):
+                spot = x
+                break
+        spot = x0 + 4 if spot is None else spot
+        taken.append((spot, w, base))
+        names_of.append((spot, w, base, label))
+    for spot, w, base, label in names_of:                   # above every line, on white: modes close to each other leave no free place
+        d.add(Rect(spot - 1, base - 1.2, w + 2, fs + 0.6, fillColor=Color(1, 1, 1), strokeColor=None))
+        d.add(String(spot, base, label, fontName="Helvetica-Bold", fontSize=fs, fillColor=blue))
+    ends = []
+    for n, off in every:                                    # the labels at the ends, pushed apart by one line
+        ends.append([Y(n * hi / 60.0) - 2.0, n, off])
+        d.add(Line(X(lo), Y(n * lo / 60.0), X(hi), Y(n * hi / 60.0), strokeColor=Color(.6, .62, .66) if off else grey, strokeWidth=0.35 if off else 0.6,
+                   strokeDashArray=(2, 2) if off else None))
+    last = None
+    for row in sorted(ends, key=lambda q: -q[0]):
+        if last is not None and last - row[0] < fs + 1:
+            row[0] = last - fs - 1
+        last = row[0]
+        d.add(String(x1 + 3, row[0], "order %s%s" % (_num(row[1]), " (off)" if row[2] else ""), fontName="Helvetica", fontSize=fs, fillColor=grey))
+    for w in o["working"]:
+        c = _STATE_RGB[w["state"]]
+        d.add(Line(X(w["rpm"]), y0, X(w["rpm"]), y1, strokeColor=Color(*c), strokeWidth=1.2))
+    for i in range(5):
+        v = lo + (hi - lo) * i / 4
+        d.add(String(X(v), 6, _rpm(v), fontName="Helvetica", fontSize=fs, fillColor=grey, textAnchor="middle"))
+        f = ymax * i / 4
+        d.add(String(x0 - 3, Y(f) - 2, _rpm(f), fontName="Helvetica", fontSize=fs, fillColor=grey, textAnchor="end"))
+    d.add(String(x1, 0, "rpm", fontName="Helvetica", fontSize=fs, fillColor=grey, textAnchor="end"))
+    d.add(String(2, y1 - 6, "Hz", fontName="Helvetica", fontSize=fs, fillColor=grey))
+    return d
 
 
 def notes(r: dict, names: list) -> list:

@@ -6,6 +6,8 @@
                   slide   free along "free" [x,y,z], held in the other directions
                   bolts   "faces" = holes; "hold" = "seat" | "wall" | "both"; "seat_d" mm; "end" = 0 | 1 | "both" (which end of the hole)
                   fixed and bolts take "k" [kx,ky,kz] N/mm: the stiffness of what stands behind the whole support; absent = rigid
+                and "k_soft" [kx,ky,kz] N/mm, the lowest it may be (no component above "k"): only with an excitation, the modes are then
+                computed a second time with it (``orders.py``)
     joints    [{"a": body, "b": body, "k": [kx,ky,kz] N/mm for the whole joint}]     absent = touching bodies are one piece; k 0,0,0 = open
     loads     [{"kind": "force" | "torque" | "pressure" | "g" | "temperature", "case": "" (= every case) or a name, ...}]
                   force   "faces", "vector" N;   torque "faces", "vector" N·m;   pressure "faces", "mpa";   g "vector" in g (the direction
@@ -14,6 +16,7 @@
     mesh      {"size": mm of the fine mesh}
     modes     number of natural modes, 0-20
     power_w   optional: the power the assembly gives, for the power per mass
+    excitation  optional: {name, orders, rpm_min, rpm_max, working, margin_pct}, see ``orders.py``; absent = nothing of it is in the set-up
 """
 from __future__ import annotations
 
@@ -101,6 +104,8 @@ def clean(raw: dict, geometry: dict) -> dict:
     if not isinstance(raw, dict):
         raise SetupError("The set-up is empty")
     names = [b["name"] for b in geometry["bodies"]]
+    from motor_ai_sim.structural import orders as _orders
+    excitation = _orders.clean(raw.get("excitation"))
     rows = raw.get("bodies")
     if not isinstance(rows, list) or len(rows) != len(names):
         raise SetupError("Every body needs a material")
@@ -127,6 +132,15 @@ def clean(raw: dict, geometry: dict) -> dict:
                 if not any(k):
                     raise SetupError("%s: a support without stiffness holds nothing" % what)
                 out["k"] = k
+            soft = _stiffness(s.get("k_soft"), what + ", soft")
+            if soft is not None:
+                if excitation is None:
+                    raise SetupError("%s: the soft stiffness is used with an engine or drive, add one first" % what)
+                if not any(soft):
+                    raise SetupError("%s: a support without stiffness holds nothing" % what)
+                if k is not None and any(a > b for a, b in zip(soft, k)):
+                    raise SetupError("%s: the soft stiffness must not be above the stiffness" % what)
+                out["k_soft"] = soft
         if kind == "bolts":
             out["hold"] = s.get("hold") if s.get("hold") in ("seat", "wall", "both") else "seat"
             out["end"] = s.get("end") if s.get("end") in (0, 1, "both") and not isinstance(s.get("end"), bool) else "both"
@@ -196,8 +210,13 @@ def clean(raw: dict, geometry: dict) -> dict:
     d = float(geometry["diagonal"])
     size = _num((raw.get("mesh") or {}).get("size", geometry["size"]), "Mesh size", d / 2000, d / 2)
     power = raw.get("power_w")
-    return {"schema": "structural-setup-1", "bodies": bodies, "supports": supports, "joints": joints, "loads": loads, "masses": masses,
-            "cases": cases, "modes": modes, "mesh": {"size": size}, "power_w": None if power in (None, "") else _num(power, "Power", 0, 1e12)}
+    out = {"schema": "structural-setup-1", "bodies": bodies, "supports": supports, "joints": joints, "loads": loads, "masses": masses,
+           "cases": cases, "modes": modes, "mesh": {"size": size}, "power_w": None if power in (None, "") else _num(power, "Power", 0, 1e12)}
+    if excitation is not None:
+        if not modes:
+            raise SetupError("Engine orders need natural modes: ask for at least one mode")
+        out["excitation"] = excitation
+    return out
 
 
 def holes(support: dict, geometry: dict) -> list[list[int]]:
@@ -239,8 +258,20 @@ def seats(setup: dict, geometry: dict) -> list:
             for k, e in enumerate(geometry["faces"][group[0]].get("ends") or []):
                 e = e if e["plane"] is not None else next((q for q in found if math.dist(q["centre"], e["centre"]) < 1e-2), e)
                 if e["plane"] is not None and s["end"] in (k, "both"):
-                    out.append({"support": n, "hole": group[0], "face": e["plane"], "centre": e["centre"], "axis": e["normal"], "radius": s["seat_d"] / 2})
+                    out.append({"support": n, "hole": group[0], "face": e["plane"], "centre": _on_plane(e["centre"], geometry["faces"][e["plane"]]), "axis": e["normal"],
+                                "radius": s["seat_d"] / 2})
     return out
+
+
+def _on_plane(centre, plane: dict):
+    """The middle of a hole's edge moved into the flat face it ends in.  Some programs write the edge a hundred-thousandth of a millimetre off the
+    face; a ring drawn there does not cut the face, and the seat is lost.  Nearer than 1e-6 mm it stays exactly as it was read, and an edge
+    more than 1e-3 mm away does not lie in the face at all: it stays where it is and the run says that the seat was not found."""
+    c, n = plane.get("centre"), plane.get("normal")
+    if not c or not n:
+        return centre
+    off = sum((a - b) * q for a, b, q in zip(centre, c, n)) / (sum(q * q for q in n) or 1.0)
+    return centre if not 1e-6 <= abs(off) <= 1e-3 else [a - off * q for a, q in zip(centre, n)]
 
 
 def upper_bound(setup: dict) -> list[str]:

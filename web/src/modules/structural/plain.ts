@@ -337,8 +337,8 @@ export function bondNames(r: Pick<Result, 'bonded'>, names: readonly string[]): 
 /** The result of a run that can be shown; null for none, and for a damaged one without the lists of its fine mesh. */
 export const usableResult = <R extends Pick<Result, 'fine'>>(r: R | null | undefined): R | null =>
   (r && Array.isArray((r.fine as Result['fine'] | null | undefined)?.cases) && Array.isArray(r.fine.modes) ? r : null);
-/** A finished run whose stored result cannot be shown: the page says so and offers nothing to read from it. */
-export const damagedRun = (run: Pick<Run, 'status' | 'result'> | null | undefined): boolean => run?.status === 'done' && run.result !== undefined && !usableResult(run.result);
+/** A finished run whose stored result cannot be shown or is missing (the server then sends no `result`): the page says so and offers nothing to read from it. */
+export const damagedRun = (run: Pick<Run, 'status' | 'result'> | null | undefined): boolean => run?.status === 'done' && !usableResult(run.result);
 /** A run from before 26 December 2026: its stress left out the zone beside rollers and the hottest place of small radii, so its safety factor may be too high. */
 export const computedBefore = (r: Pick<Result, 'schema'>): boolean => r.schema !== 'structural-result-2';
 

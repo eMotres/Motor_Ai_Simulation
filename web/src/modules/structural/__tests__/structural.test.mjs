@@ -193,6 +193,6 @@ test('a finished run without the lists of its fine mesh is damaged and shows no 
   assert.equal(P.damagedRun({ status: 'done', result: good }), false);
   assert.equal(P.damagedRun({ status: 'done', result: { fine: null } }), true);
   assert.equal(P.damagedRun({ status: 'done', result: null }), true);
-  assert.equal(P.damagedRun({ status: 'done' }), false, 'not read yet');
+  assert.equal(P.damagedRun({ status: 'done' }), true, 'the result file is missing');
   assert.equal(P.damagedRun({ status: 'running', result: null }), false); assert.equal(P.damagedRun(null), false);
 });

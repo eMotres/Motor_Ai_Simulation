@@ -232,8 +232,9 @@ def _reach(x) -> float:
 
 def test_every_direct_request_of_a_new_account_answers_with_the_demonstration_machine(env, google):
     from motor_ai_sim import starter_machine as sm
-    server = yaml.safe_load((env["shared"] / "motor_config.yaml").read_text(encoding="utf-8"))["geometry"]
-    assert server["stator_diameter"] > 2 * sm.GEOMETRY["stator_diameter"]        # else the test could not tell the two apart
+    server = yaml.safe_load((env["shared"] / "motor_config.yaml").read_text(encoding="utf-8"))
+    server["geometry"]["stator_diameter"], server["simulation"]["rpm"] = 200, 1234.0          # a server on another machine, to tell the two apart
+    (env["shared"] / "motor_config.yaml").write_text(yaml.safe_dump(server, sort_keys=False), encoding="utf-8")
     hdr = _sign_in(google, STRANGER)
 
     def get(url):

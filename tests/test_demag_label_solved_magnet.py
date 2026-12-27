@@ -12,7 +12,7 @@ import math
 
 import pytest
 
-SOLVED = "N52UH_150C"
+SOLVED = "F52SH_120C"
 
 
 @pytest.fixture()

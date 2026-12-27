@@ -28,7 +28,11 @@ MAX_OUTPUT_BYTES = 2 * GB
 
 
 class ChildError(Exception):
-    """The step did not end well; the text may be shown."""
+    """The step did not end well; the text may be shown.  ``sizes``: mesh sizes that may work instead."""
+
+    def __init__(self, text: str, sizes=()):
+        super().__init__(text)
+        self.sizes = tuple(sizes)
 
 
 class Stopped(Exception):
@@ -38,12 +42,34 @@ class Stopped(Exception):
 # ── the process that asks ────────────────────────────────────────────────────────────────────────────────────────
 
 def call(step: str, folder: Path, task: dict, *, should_stop=None, threads: int = 1) -> dict:
-    """Run one step and return its answer.  The child gets no secret of the server: an environment of its own, nothing inherited."""
+    """Run one step and return its answer.  When a part cannot be meshed with the size asked for, the neighbouring sizes are tried, and the
+    first one that works stands in the message.  The run itself never goes on with another size than the one asked for."""
+    try:
+        return _one(step, folder, task, should_stop=should_stop, threads=threads)
+    except ChildError as ex:
+        if step != "mesh" or not ex.sizes:
+            raise
+        first = ex
+    for size in first.sizes:
+        try:
+            _one(step, folder, {**task, "setup": {**task["setup"], "mesh": {**task["setup"]["mesh"], "size": size}}}, should_stop=should_stop, threads=threads)
+        except ChildError:
+            continue
+        raise ChildError("%s. %g mm works for this part (tried): set it as the mesh size and run again" % (first, size))
+    raise ChildError("%s. %s mm were tried as well and do not work either. Set another mesh size, leave out small bodies, or repair the STEP" %
+                     (first, " and ".join("%g" % s for s in first.sizes)))
+
+
+def _one(step: str, folder: Path, task: dict, *, should_stop=None, threads: int = 1) -> dict:
+    """The step in its own process.  The child gets no secret of the server: an environment of its own, nothing inherited."""
     seconds, mem = LIMITS[step]
+    if step == "mesh":
+        threads = 1                                             # gmsh and the libraries beside it: one thread, whatever the caller has
     folder = Path(folder)
     (folder / "task.json").write_text(json.dumps(task), encoding="utf-8")
     answer = folder / (step + ".json")
     answer.unlink(missing_ok=True)
+    (folder / "mesh.at").unlink(missing_ok=True)
     src = str(Path(__file__).resolve().parents[2])
     env = {"PATH": os.environ.get("PATH", ""), "PYTHONPATH": src, "HOME": str(folder), "TMPDIR": str(folder), "PYTHONDONTWRITEBYTECODE": "1",
            "OMP_NUM_THREADS": str(threads), "MKL_NUM_THREADS": str(threads), "OPENBLAS_NUM_THREADS": str(threads), "MALLOC_ARENA_MAX": "2",
@@ -71,10 +97,14 @@ def call(step: str, folder: Path, task: dict, *, should_stop=None, threads: int 
         out = json.loads(answer.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         _tell(folder, step, code)
+        if step == "mesh":                                      # gmsh crashed: another size often works
+            from motor_ai_sim.structural.mesher import _where, neighbours
+            size = task["setup"]["mesh"]["size"]
+            raise ChildError("%s could not be meshed with a size of %g mm: the mesher stopped (%s)" % (_where(folder), size, code), neighbours(size))
         raise ChildError("%s stopped without an answer (%s). The part may be too large or damaged" % (_WHAT[step], code))
     if not out.get("ok"):
         _tell(folder, step, code)
-        raise ChildError(str(out.get("error") or "%s failed" % _WHAT[step]))
+        raise ChildError(str(out.get("error") or "%s failed" % _WHAT[step]), out.get("sizes") or ())
     return out
 
 
@@ -136,11 +166,10 @@ def _mesh(folder: Path, task: dict) -> dict:
     from motor_ai_sim.structural import mesher, setup
     geo, st = task["geometry"], task["setup"]
     seats, size, out = setup.seats(st, geo), st["mesh"]["size"], {}
-    n = int(os.environ.get("STRUCTURAL_THREADS", "1"))
     ratio = None
 
     def build(name, h):
-        return mesher.build_impl(str(folder), geo, size=h, name=name, seats=seats, threads=n, ratio=ratio, max_nodes=task.get("max_nodes") or MAX_NODES)
+        return mesher.build_impl(str(folder), geo, size=h, name=name, seats=seats, ratio=ratio, max_nodes=task.get("max_nodes") or MAX_NODES)
     for name, h in (("fine", size), ("coarse", size * COARSE)):
         out[name] = build(name, h)
         ratio = out[name]["ratio"]
@@ -186,7 +215,7 @@ def main(argv) -> int:
     except Exception as ex:                                     # noqa: BLE001 - the parent shows only texts that are ours
         traceback.print_exc()
         ours = isinstance(ex, ValueError) and type(ex).__module__.startswith("motor_ai_sim.structural")
-        out = {"ok": False, "error": str(ex) if ours else "%s failed. The part may be damaged" % _WHAT[step]}
+        out = {"ok": False, "error": str(ex) if ours else "%s failed. The part may be damaged" % _WHAT[step], "sizes": getattr(ex, "sizes", ())}
     tmp = folder / (step + ".json.tmp")
     tmp.write_text(json.dumps(out), encoding="utf-8")
     os.replace(tmp, folder / (step + ".json"))

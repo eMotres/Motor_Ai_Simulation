@@ -5439,7 +5439,7 @@ def _msum(m: Dict[str, Any]) -> Dict[str, Any]:
         **({k: m.get(k) for k in ("cogging_pp_Nm", "cogging_steps_per_period", "cogging_error")
             if k in m} if "cogging_pp_Nm" in m else {}),
         # The rotor safety factor of an opt-in mechanics-limit run (absent otherwise).
-        **({k: m.get(k) for k in ("rotor_sf", "rotor_sf_rpm", "rotor_sf_error") if k in m} if "rotor_sf" in m else {}),
+        **({k: m.get(k) for k in ("rotor_sf", "rotor_sf_rpm", "rotor_sf_error", "rotor_sf_note") if k in m} if "rotor_sf" in m else {}),
         # The demag share of the magnet area (Br factor < 0.99) of a demag-limit run (absent otherwise).
         **({"demag_share_pct": m.get("demag_share_pct")} if "demag_share_pct" in m else {}),
     }
@@ -5489,7 +5489,7 @@ def _pt(out: Dict[str, Any], kind: str):
             "sampling_quality": "standard" if _final_sampling(r)[0] else "preliminary",
             # Only in a run that measures cogging (absent otherwise: the point is unchanged).
             **({"cogging_pp": r.get("cogging_pp_Nm")} if "cogging_pp_Nm" in r else {}),
-            **({"rotor_sf": r.get("rotor_sf")} if "rotor_sf" in r else {}),
+            **({k: r[k] for k in ("rotor_sf", "rotor_sf_note") if k in r} if "rotor_sf" in r else {}),
             **({"demag_share_pct": r.get("demag_share_pct")} if "demag_share_pct" in r else {})}
 
 
@@ -5708,10 +5708,13 @@ def _rotor_sf_on() -> bool:
 def _rotor_sf_of(dd: Dict[str, float], rpm: float, mesh_mm: float, timeout_s: float = 0.0) -> Dict[str, Any]:
     """The averaged rotor safety factor of geometry ``dd`` at ``rpm`` by the app's own rotor_stress route (one case,
     centrifugal, 20 C, no sleeve fit).  ``{"sf": float | None, "error": str | None}``: a rotor that cannot be meshed, is not
-    retained, or any failure gives ``sf`` None (or 0 for not retained) and an error, never a pass."""
+    retained, or any failure gives ``sf`` None (or 0 for not retained) and an error, never a pass.  A factor whose contact did not
+    settle with the friction the machine asks for carries ``note``: it is of the same rotor with frictionless joints, so it is shown
+    but does not meet the limit (``_limit_breaches``)."""
     import json as _json
     from motor_ai_sim import jobs as _jobs
     try:
+        from motor_ai_sim import friction_note as _fn
         from motor_ai_sim.routes import mechanical as _mech
         from motor_ai_sim.simulation.mechanical import rotor_stress as _rsm
         with _jobs.time_limit(timeout_s):                     # 0 = no cap: the same call as before
@@ -5727,7 +5730,7 @@ def _rotor_sf_of(dd: Dict[str, float], rpm: float, mesh_mm: float, timeout_s: fl
         sf = float(sf) if sf is not None else None
         if sf is None or not math.isfinite(sf):
             return {"sf": None, "error": "rotor stress gave no finite safety factor"}
-        return {"sf": sf, "error": None}
+        return {"sf": sf, "error": None, **({"note": _fn.SHORT} if _fn.solved_without_friction(case) else {})}
     except _jobs.JobTimedOut:                     # over the opt-in cap: failed like a rotor that is not retained, never feasible
         return {"sf": 0.0, "error": "rotor stress timeout after %d s" % int(timeout_s)}
     except Exception as exc:                      # noqa: BLE001 - an unmeshable rotor is a failed candidate
@@ -5754,13 +5757,16 @@ def _attach_rotor_sf(o: Dict[str, Any], dd: Dict[str, float], memo: Dict[tuple, 
     o["res"]["rotor_sf_rpm"] = float(_MECH_LIMIT["rpm"])
     if rec["error"]:
         o["res"]["rotor_sf_error"] = rec["error"]
+    if rec.get("note"):
+        o["res"]["rotor_sf_note"] = rec["note"]
     return o
 
 
 def _limit_breaches(m: Dict[str, Any]) -> List[Dict[str, Any]]:
     """The hard limits of the run that ``m`` breaks: ``{"key", "limit", "below", "value", "over"}`` per limit, ``over`` = the
     relative overshoot.  A limit that is on and whose metric is missing or not finite counts as broken (value None, over 1.0):
-    it is never assumed met.  Empty = feasible."""
+    it is never assumed met.  A rotor safety factor with a note (solved without the friction that was asked for) is not proven:
+    broken as well, with its value and the ``note``.  Empty = feasible."""
     out: List[Dict[str, Any]] = []
     for key, limit, below in (("efficiency", _RUN_LIMITS["eff_min"], True),
                               ("J_coil_A_per_mm2", _RUN_LIMITS["j_max"], False),
@@ -5776,6 +5782,9 @@ def _limit_breaches(m: Dict[str, Any]) -> List[Dict[str, Any]]:
             v = float("nan")
         if not math.isfinite(v):
             out.append({"key": key, "limit": float(limit), "below": below, "value": None, "over": 1.0})
+            continue
+        if key == "rotor_sf" and m.get("rotor_sf_note"):
+            out.append({"key": key, "limit": float(limit), "below": below, "value": v, "over": 1.0, "note": str(m["rotor_sf_note"])})
             continue
         over = (limit - v) / limit if below else (v - limit) / limit
         if over > 0.0:
@@ -5954,8 +5963,9 @@ def _final_feasibility(res: Dict[str, Any]) -> tuple[bool, str]:
     broken = _limit_breaches(res)
     if broken:
         return False, "hard limit violated: " + "; ".join(
-            "%s %s (%s %.6g)" % (b["key"], "missing" if b["value"] is None else "%.6g" % b["value"],
-                                 "min" if b["below"] else "max", b["limit"]) for b in broken)
+            "%s %s (%s %.6g%s)" % (b["key"], "missing" if b["value"] is None else "%.6g" % b["value"],
+                                   "min" if b["below"] else "max", b["limit"],
+                                   "; not proven, " + b["note"] if b.get("note") else "") for b in broken)
     return True, ""
 
 
@@ -5968,7 +5978,7 @@ def _point_as_metrics(pt: Dict[str, Any]) -> Dict[str, Any]:
             # shortlist could not tell a feasible design from a broken one.
             "J_coil_A_per_mm2": pt.get("j_coil"), "V_line_peak_V": pt.get("v_line_peak"),
             **({"cogging_pp_Nm": pt.get("cogging_pp")} if "cogging_pp" in pt else {}),
-            **({"rotor_sf": pt.get("rotor_sf")} if "rotor_sf" in pt else {}),
+            **({k: pt[k] for k in ("rotor_sf", "rotor_sf_note") if k in pt} if "rotor_sf" in pt else {}),
             **({"demag_share_pct": pt.get("demag_share_pct")} if "demag_share_pct" in pt else {})}
 
 

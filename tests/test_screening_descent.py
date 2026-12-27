@@ -543,9 +543,25 @@ class TestPolishPhaseDoesRealWork:
     #: knobs a real cross-section is full of.
     WEAK = {"cut_width": 0.4, "core_thickness": -0.4,
             "slot_height": 0.4, "tooth2_width": -0.4}
-    STIFF = ("stator_fillet_r", "stator_fillet_r1", "wire_width", "wire_height",
-             "magnet_height", "magnet_fill_radius", "magnet_up_gap",
-             "magnet_down_height", "rotor_fill_r")
+    STIFF = ("wire_width", "wire_height", "magnet_height", "magnet_fill_radius",
+             "magnet_up_gap", "magnet_down_height", "rotor_fill_r",
+             "stator_fillet_r", "stator_fillet_r1")
+
+    #: The machine of this class: an invented larger one, every value on a search
+    #: step.  The screening steps follow the size of a dimension, so what stays
+    #: under the floor depends on it; the default motor is too small for that,
+    #: and its sharp slot corners (fillet 0) are no search variables at all.
+    MACHINE = dict(slot_height=20.0, core_thickness=5.5, tooth_width=11.0,
+                   tooth2_width=6.0, cut_width=4.5, wire_height=0.9,
+                   magnet_height=18.0, magnet_fill_radius=4.0, magnet_up_gap=1.5,
+                   magnet_down_height=3.5, rotor_fill_r=1.5,
+                   stator_fillet_r=4.0, stator_fillet_r1=0.4)
+
+    @pytest.fixture(autouse=True)
+    def _own_machine(self, monkeypatch):
+        from motor_ai_sim.config import get_config
+        monkeypatch.setitem(get_config(), "geometry",
+                            dict(get_config().get("geometry", {}), **self.MACHINE))
 
     def _bowl(self):
         movers = {"tooth_width": (1.0, 1.2)}

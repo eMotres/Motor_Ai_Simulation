@@ -68,7 +68,7 @@ export function developmentComparisonRows(motors: ProjectMotor[], specPoints: Sp
       vPhase: finite(solved.v_phase_peak_v), k3d: finite(solved.k_3d),
       losses: finite(solved.p_loss_total_w), lossPartial: solved.loss_total_partial === true,
       pCu: finite(solved.p_cu_w), pFe: finite(solved.p_fe_w), pSolid: finite(solved.p_solid_w), pMag: finite(solved.p_mag_w), pMech: finite(solved.p_mech_total_w),
-      mass: finite(solved.mass_kg), torqueMass: finite(solved.torque_to_mass_nm_kg), massPartial: solved.mass_partial === true, ripple: finite(solved.ripple_pct), cogging: finite(solved.cogging_pkpk_nm), coggingStale: solved.cogging_stale === true,
+      mass: finite(solved.mass_kg), torqueMass: finite(solved.torque_to_mass_nm_kg), powerMass: solvedPower !== undefined && (finite(solved.mass_kg) ?? 0) > 0 ? solvedPower / finite(solved.mass_kg)! / 1000 : undefined, massPartial: solved.mass_partial === true, ripple: finite(solved.ripple_pct), cogging: finite(solved.cogging_pkpk_nm), coggingStale: solved.cogging_stale === true,
       vLine: linePeakUnavailableReason ? null : finite(solved.v_line_peak_v), linePeakUnavailableReason,
       vDc: finite(solved.v_dc_required_v), currentDensity: finite(solved.current_density_a_mm2),
       coilTemp: finite(solved.coil_temp_c) ?? mappedTemperature(temperatures, ['winding', 'windings', 'coil', 'coils']),
@@ -125,6 +125,17 @@ export function developmentComparisonColumns(t: (key: string, args?: Record<stri
     && comparisonRows.some((row) => row.values.massPartial !== true && finite(row.values.torqueMass) !== undefined);
   torqueMass.format = (v, r) => formatValue(v, r.values.massPartial === true, t, 'N·m/kg');
   torqueMass.title = mass.title;
+  // power per mass on the same mass as the torque per mass, with the same star (owner 2026-12-26: every table shows it)
+  const powerMass = result('powerMass', 'powerMass', 'kW/kg', 'hi');
+  powerMass.rankValues = (comparisonRows) => {
+    const measured = comparisonRows.filter((r) => finite(r.values.powerMass) !== undefined);
+    const full = measured.filter((r) => r.values.massPartial !== true);
+    return (full.length ? full : measured).map((r) => r.values.powerMass);
+  };
+  powerMass.noColor = (r, comparisonRows) => r.values.massPartial === true
+    && comparisonRows.some((row) => row.values.massPartial !== true && finite(row.values.powerMass) !== undefined);
+  powerMass.format = (v, r) => { const n = finite(v); return n === undefined ? '-' : `${n.toFixed(2)}${r.values.massPartial === true ? '*' : ''}`; };
+  powerMass.title = mass.title;
   const losses = result('losses', 'totalLosses', 'W', 'lo');
   losses.rankValues = (comparisonRows) => {
     const measured = comparisonRows.filter((r) => finite(r.values.losses) !== undefined);
@@ -173,7 +184,7 @@ export function developmentComparisonColumns(t: (key: string, args?: Record<stri
     keyPoint('vPhase', 'phasePeak', 'V', undefined, 1), neutral(input('gamma', 'gamma', '°')),
     conventionAware(result('efficiency', 'efficiency', '%', 'hi')),
     losses, result('pCu', 'copperLoss', 'W', 'lo'), result('pFe', 'ironLoss', 'W', 'lo'), result('pMag', 'magnetLoss', 'W', 'lo'), result('pSolid', 'solidLoss', 'W', 'lo'), result('pMech', 'mechanicalLoss', 'W', 'lo'),
-    mass, conventionAware(torqueMass), result('ripple', 'ripple', '%', 'lo'),
+    mass, conventionAware(torqueMass), conventionAware(powerMass), result('ripple', 'ripple', '%', 'lo'),
     (() => {
       // no-load cogging torque of the configuration, pk-pk (owner 2026-10-26); the digits follow its size
       const cogging = result('cogging', 'cogging', 'N·m', 'lo');

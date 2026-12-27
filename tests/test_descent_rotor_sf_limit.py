@@ -215,3 +215,27 @@ def test_a_cap_is_not_an_ordinary_exception():
     """The ``except Exception`` guards around a solve must not turn the cap into a plain failure."""
     from motor_ai_sim import jobs
     assert not issubclass(jobs.JobTimedOut, Exception) and issubclass(jobs.JobTimedOut, BaseException)
+
+
+def test_a_factor_solved_without_the_asked_friction_is_shown_and_does_not_meet_the_limit(monkeypatch):
+    from motor_ai_sim.routes import mechanical as M
+    from motor_ai_sim.simulation.mechanical import rotor_stress as rsm
+    case = {"sf_min": 2.6, "contact": {"friction_note": "the contact did not settle with friction"}}
+    monkeypatch.setattr(rsm, "case_failed", lambda c: False)
+    monkeypatch.setattr(M, "run_rotor_stress_at", lambda *_a, **_k: {"cases": {"14000": case}})
+    assert O._rotor_sf_of({}, 14000.0, 1.0) == {"sf": 2.6, "error": None, "note": "solved without friction"}
+
+    O._MECH_LIMIT.update(sf_min=2.0, rpm=14000.0)
+    res = O._attach_rotor_sf({"ok": True, "res": _m()}, {"tooth_width": 11.3}, {}, threading.Lock())["res"]
+    assert res["rotor_sf"] == 2.6 and res["rotor_sf_note"] == "solved without friction"
+    [b] = O._limit_breaches(res)
+    assert (b["key"], b["value"], b["over"], b["note"]) == ("rotor_sf", 2.6, 1.0, "solved without friction")
+    ok, why = O._final_feasibility(res)
+    assert not ok and "rotor_sf 2.6 (min 2; not proven, solved without friction)" in why
+    # the mark stays on what a run keeps of a candidate and on a point read back from the chart
+    assert O._limit_violation(O._point_as_metrics({"rotor_sf": 2.6, "rotor_sf_note": "solved without friction"})) >= 1.0
+
+    # the same factor with friction settled is proven, and nothing new is written
+    del case["contact"]["friction_note"]
+    res = O._attach_rotor_sf({"ok": True, "res": _m()}, {"tooth_width": 11.3}, {}, threading.Lock())["res"]
+    assert "rotor_sf_note" not in res and O._limit_breaches(res) == [] and O._final_feasibility(res) == (True, "")

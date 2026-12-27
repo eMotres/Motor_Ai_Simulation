@@ -4,7 +4,8 @@
  *  changed), "approve" (the digest is drafted and waits in Admin -> Digests until the owner sends or discards it) and "off".
  *  Nothing is sent from here: this block only stores the setting. */
 import React, { useCallback, useEffect, useState } from 'react';
-import { Alert, Box, Button, Checkbox, Chip, FormControlLabel, MenuItem, Paper, Select, Typography } from '@mui/material';
+import { Alert, Box, Button, Checkbox, Chip, FormControlLabel, MenuItem, Paper, Popover, Select, Tooltip, Typography } from '@mui/material';
+import MailOutlineIcon from '@mui/icons-material/MailOutline';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '../../contexts/AuthContext';
 import HelpTip from '../common/HelpTip';
@@ -13,13 +14,15 @@ import { isListed, settingsChange, toggleChosen, type DigestSettingsView, type D
 
 const PANEL = { bgcolor: 'var(--panel-2)', border: '1px solid var(--line-soft)', borderRadius: 1.5, p: 1.25, mb: 1.5 } as const;
 
-const DigestSettings: React.FC<{ target: DigestTarget; actions?: React.ReactNode }> = ({ target, actions = null }) => {
+/** `compact`: one button in the header row of the project page ("Updates: daily"); the same settings open under it. */
+const DigestSettings: React.FC<{ target: DigestTarget; actions?: React.ReactNode; compact?: boolean }> = ({ target, actions = null, compact = false }) => {
   const { t } = useTranslation('common');
   const { isAdmin, role } = useAuth();
   const staff = isAdmin || role === 'engineer';           // "Approve first" waits for the owner in Admin: not an option a customer is offered
   const key = target.kind === 'project' ? target.id : `${target.die}|${target.config}`;
   const [view, setView] = useState<DigestSettingsView | null>(null);
   const [open, setOpen] = useState(false);
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
 
@@ -42,11 +45,12 @@ const DigestSettings: React.FC<{ target: DigestTarget; actions?: React.ReactNode
 
   // the page's own buttons (the Motors & results row) are never lost while the settings load or fail
   const actionsRow = actions ? <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 1.5, flexWrap: 'wrap', mb: 1 }} data-testid="digest-actions">{actions}</Box> : null;
+  if (!view && compact) return err ? <Tooltip title={t('digest.loadFailed', { reason: err })}><Chip size="small" color="warning" label={t('digest.short')} /></Tooltip> : null;
   if (!view) return err ? <><Alert severity="warning" sx={{ mb: 1.5, py: 0 }}>{t('digest.loadFailed', { reason: err })}</Alert>{actionsRow}</> : actionsRow;
   const roleLabel = (r: string) => t(`digest.role.${r}`, { defaultValue: r });
 
-  return (
-    <Paper variant="outlined" sx={PANEL} data-testid="digest-settings">
+  const panel = (
+    <Paper variant="outlined" sx={compact ? { ...PANEL, mb: 0, maxWidth: 560 } : PANEL} data-testid="digest-settings">
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
         <Typography sx={{ fontSize: 12.5, fontWeight: 700, color: 'var(--text-1)' }}>{t('digest.title')}</Typography>
         <HelpTip title={t(staff ? 'digest.tip' : 'digest.tipCustomer')} />
@@ -56,12 +60,12 @@ const DigestSettings: React.FC<{ target: DigestTarget; actions?: React.ReactNode
         {view.pending && <Chip size="small" color="warning" label={t('digest.pendingChip')} sx={{ height: 18, fontSize: 10.5 }} />}
         <Box sx={{ flex: 1 }} />
         {actions}
-        <Button size="small" sx={{ textTransform: 'none', fontSize: 12 }} onClick={() => setOpen((o) => !o)} aria-expanded={open}>
+        {!compact && <Button size="small" sx={{ textTransform: 'none', fontSize: 12 }} onClick={() => setOpen((o) => !o)} aria-expanded={open}>
           {open ? t('digest.hide') : t('digest.change')}
-        </Button>
+        </Button>}
       </Box>
       {err && <Alert severity="error" sx={{ mt: 1, py: 0 }}>{err}</Alert>}
-      {open && (
+      {(open || compact) && (
         <Box sx={{ mt: 1.25, display: 'grid', gap: 1.25 }}>
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, flexWrap: 'wrap' }}>
             <Select size="small" value={view.mode} disabled={busy} onChange={(e) => void save({ mode: String(e.target.value) })} inputProps={{ 'aria-label': t('digest.modeLabel') }}>
@@ -102,6 +106,15 @@ const DigestSettings: React.FC<{ target: DigestTarget; actions?: React.ReactNode
         </Box>
       )}
     </Paper>
+  );
+  if (!compact) return panel;
+  return (
+    <>
+      <Button size="small" startIcon={<MailOutlineIcon />} data-testid="digest-button" aria-haspopup="dialog" onClick={(e) => setAnchor(e.currentTarget)} color={view.pending ? 'warning' : 'primary'}>
+        {t('digest.button', { how: t(view.mode === 'off' ? 'digest.mode.off' : `digest.frequency.${view.frequency}`) })}
+      </Button>
+      <Popover open={!!anchor} anchorEl={anchor} onClose={() => setAnchor(null)} anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }} transformOrigin={{ vertical: 'top', horizontal: 'right' }}>{panel}</Popover>
+    </>
   );
 };
 

@@ -1,7 +1,7 @@
 # Production: BOM
 
 <!-- scope:parts -->
-Open **BOM** to review the parts available to your account. A row opens its part card below the table with the part details, current drawings and model, linked documents and discussion. The columns visible to you mean:
+Open **BOM** to review the parts available to your account. A row opens its part card below the table with the part details, current drawings and model, linked documents and discussion. A factory account has its own list: **PDF** and **STEP** open from the row, the category buttons and **Find a part** filter it, and the part opens beside the list, on a phone over the page. The columns visible to you mean:
 
 - **#**: row number.
 - **Title**: part name; select it to open the part card.

@@ -2735,7 +2735,8 @@ def _sine_cmp_final(sine_em: Dict[str, Any], em_first: Dict[str, Any],
                     sine_temps: Tuple[float, Optional[float]],
                     last_temps: Tuple[float, Optional[float]],
                     ctl: Optional["_ControllerLoop"],
-                    body: Dict[str, Any]) -> Dict[str, Any]:
+                    body: Dict[str, Any],
+                    settled: bool = True) -> Dict[str, Any]:
     """``sine_comparison`` for the final-pass algorithm — no extra solve: the
     sine column is the sine-converged state, ``inverter`` the first PWM pass
     (SAME temperatures), ``inverter_corrected`` the final PWM state when a
@@ -2775,10 +2776,14 @@ def _sine_cmp_final(sine_em: Dict[str, Any], em_first: Dict[str, Any],
         },
         "rows": rows,
         "has_corrected": bool(corrected),
-        "caption": ("Ideal sine current (the converged loop) vs the "
+        "caption": ("Ideal sine current (%s) vs the "
                     "controller's PWM at the same current setpoint and "
-                    "temperatures%s." % (", then with its own losses fed back"
-                                         if corrected else "")),
+                    "temperatures%s." % (
+                        "at the moment the limit is reached"
+                        if state_phase == "limit" else "the converged loop"
+                        if settled else "the loop did NOT converge",
+                        ", then with its own losses fed back"
+                        if corrected else "")),
     }
     if ctl is not None and ctl.solve:
         L = ctl.solve.get("losses") or {}
@@ -8238,6 +8243,7 @@ def _run(body: Dict[str, Any],
             _state_phase = ("s1_verify" if _cr_s1
                             else "limit" if (limited and limited.get("em_run"))
                             else "loop")
+            _sine_settled = bool(converged)     # before the PWM passes have their say
             sine_em, sine_temps, sine_brg = em, (
                 float(em_at[0]),
                 None if em_at[1] is None else float(em_at[1])), t_brg
@@ -8409,7 +8415,8 @@ def _run(body: Dict[str, Any],
                     sine_cmp = _sine_cmp_final(
                         sine_em, _em_eq, fin["em"],
                         state_phase=_state_phase, sine_temps=sine_temps,
-                        last_temps=(t_coil, t_mag), ctl=ctl, body=body)
+                        last_temps=(t_coil, t_mag), ctl=ctl, body=body,
+                        settled=_sine_settled)
                 log.info("coupled: controller PWM on the %s sine state — %d "
                          "pass(es), %.0f s; ΔT vs sine %s",
                          _state_phase, len(fin["passes"]),

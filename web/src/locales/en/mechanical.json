@@ -47,6 +47,14 @@
     "badge": "pull {mpa} MPa",
     "summary": "Magnetic pull, {source}: {peak} MPa peak, {mean} MPa mean on the gap faces, {perPole} kN per pole; surface against field check {ratio}."
   },
+  "magBelow": {
+    "label": "Magnet area below the limit",
+    "tip": "How much of the magnets lies below the required safety factor, and below 1, where the strength itself is reached. Counted on the elements of the whole rotor. A few hundredths of a square millimetre at one corner is a contact point; an area across the magnet is a cross-section that fails. The verdict stays on the lowest safety factor.",
+    "none": "none",
+    "old": "Not counted in this stored result. Solve again to see it.",
+    "sub": "SF < {limit} · {n} elements",
+    "line": "SF below {limit}: {n} elements, {area} mm², {share} % of the magnets."
+  },
   "liftOff": {
     "fromZero": "from 0 rpm",
     "notKnown": "not known"

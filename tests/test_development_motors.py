@@ -196,7 +196,7 @@ def test_comparison_projection_uses_stored_duty_metrics_and_omits_missing_values
         "current_density_a_mm2": 2.7, "coil_temp_c": 77, "magnet_temp_c": 82,
         "stator_temp_c": 73, "rotor_temp_c": 79, "bearing_temp_c": 68,
         "temperatures_c": {"winding": 77, "magnet": 82, "stator": 73, "rotor": 79},
-        "demag": False,
+        "demag": False, "demag_loss_pct": 0,
     }
     missing = motors._results("SYNTHETIC-DIE", "A", {"duties": [{"name": "new"}]}, {})[0]
     assert missing["comparison"] == {}
@@ -255,6 +255,15 @@ def test_comparison_projection_converts_only_named_efficiency_ratios(monkeypatch
     assert percent["efficiency_pct"] == 0.8
     assert ratio["efficiency_pct"] == 80
     assert motors._comparison_projection({"result": {"demag": False}}, {})["demag"] is False
+
+
+def test_the_lost_magnet_strength_is_the_stored_number_and_nothing_is_made_up(monkeypatch):
+    from motor_ai_sim.development import routes
+    solved = motors._comparison_projection({"summary": {"demag": {"loss_pct": 0.429, "bh_loss_pct": 0.8}}}, {})
+    assert solved["demag_loss_pct"] == 0.429 and routes._safe_comparison(solved)["demag_loss_pct"] == 0.429
+    assert motors._comparison_projection({}, {"coupled": {"em": {"demag": {"loss_pct": 0.02}}}})["demag_loss_pct"] == 0.02
+    for without in ({"result": {"demag": True}}, {"summary": {"demag": True}}, {"summary": {"demag": {"loss_pct": None}}}, {}):
+        assert "demag_loss_pct" not in motors._comparison_projection(without, {})
 
 
 def test_comparison_projection_does_not_join_mass_and_basis_from_different_sources(monkeypatch):

@@ -1,12 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { developmentComparisonColumns, developmentComparisonRows } from '../comparisonRows.ts';
+import { readFileSync } from 'node:fs';
+import { BR_LOSS_LIMIT_PCT, developmentComparisonColumns, developmentComparisonRows } from '../comparisonRows.ts';
 import { buildComparisonModel } from '../../../components/compare/comparisonModel.ts';
 
 test('Development row model includes every linked variant and stored duty with absent metrics left missing', () => {
   const motors = [
     { die: 'Synthetic-A', config: 'cfg-1', duties: ['cruise'], results: [
-      { duty: 'cruise', has_result: true, operating_point: { current_arms: 12, rpm: 800, gamma_deg: 20 }, comparison: { torque_nm: 4, p_loss_total_w: 9, loss_total_partial: true, demag: false, temperatures_c: { winding: 77, sleeve: 66 } } },
+      { duty: 'cruise', has_result: true, operating_point: { current_arms: 12, rpm: 800, gamma_deg: 20 }, comparison: { torque_nm: 4, p_loss_total_w: 9, loss_total_partial: true, demag: true, demag_loss_pct: 0.0214, temperatures_c: { winding: 77, sleeve: 66 } } },
       { duty: 'climb', has_result: true, operating_point: { current_arms: 15, rpm: 700 }, comparison: { torque_nm: 5, efficiency_pct: 0, p_loss_total_w: 12 } },
     ] },
     { die: 'Synthetic-B', config: 'cfg-2', results: [{ duty: 'cruise', has_result: true, comparison: { torque_nm: 6, mass_kg: 0.4 } }] },
@@ -17,7 +18,7 @@ test('Development row model includes every linked variant and stored duty with a
   assert.deepEqual(rows.map((r) => r.inputs.duty), ['cruise', 'climb', 'cruise', 'pending']);
   assert.equal(rows.filter((r) => r.hasResult).length, 3);
   assert.equal(rows[0].inputs.current, 12);
-  assert.equal(rows[0].values.demag, false);
+  assert.equal(rows[0].values.demagLoss, 0.0214);
   assert.equal(rows[0].values.mass, undefined);
   assert.equal(rows[1].values.efficiency, 0);
   assert.equal(rows[0].values.coilTemp, 77);
@@ -31,7 +32,7 @@ test('Development row model includes every linked variant and stored duty with a
   assert.ok(byKey['temperature:sleeve']);
   assert.equal(byKey['temperature:sleeve'].label, 'comparison.componentTemp:comparison.temperaturePart.sleeve');
   assert.equal(columns.some((column) => column.key === 'temperature:winding'), false, 'fixed winding temperature is not duplicated');
-  assert.equal(byKey.demag.format(rows[0].values.demag, rows[0]), 'No');
+  assert.equal(byKey.demagLoss.format(rows[0].values.demagLoss, rows[0]), '0.021');
   assert.equal(byKey.mass.format(rows[0].values.mass, rows[0]), '-');
   assert.equal(byKey.efficiency.format(rows[1].values.efficiency, rows[1]), '0');
   assert.equal(byKey.losses.format(rows[0].values.losses, rows[0]), '9*');
@@ -162,4 +163,18 @@ test('every row shows power, torque, speed, current and phase peak; targets unti
   assert.equal(byKey.keyPowerKw.format(rows[1].values.keyPowerKw, rows[1]), '50.6');
   assert.equal(byKey.vPhase.format(rows[1].values.vPhase, rows[1]), '301.2');
   assert.equal(rows[0].values.torque, undefined, 'targets never leak into the solved result columns');
+});
+
+test('the magnet column shows the computed loss, never "Yes" for a run that only calculated it', () => {
+  const row = (demag_loss_pct) => ({ duty: 'peak', has_result: true, comparison: { torque_nm: 4, demag: true, demag_loss_pct } });
+  const rows = developmentComparisonRows([{ die: 'D', config: 'c', results: [row(undefined), row(0), row(0.429), row(2), row(2.31), row(0.0004)] }]);
+  const column = developmentComparisonColumns((key, args) => `${key} ${args?.limit ?? ''}`.trim(), rows).find((c) => c.key === 'demagLoss');
+  assert.deepEqual(rows.map((r) => column.format(column.value(r), r)), ['-', '0', '0.43', '2', '2.31', '<0.001']);
+  assert.deepEqual(rows.map((r) => !!column.cellColor(r)), [false, false, false, false, true, false]);
+  assert.equal(column.title(2.31, rows[4]), 'comparison.demagLossOver 2');
+});
+
+test('the limit is the one of the solver', () => {
+  const py = readFileSync(new URL('../../../../../src/motor_ai_sim/demag_limit.py', import.meta.url), 'utf8');
+  assert.equal(Number(/^BR_LOSS_LIMIT_PCT = ([0-9.]+)/m.exec(py)[1]), BR_LOSS_LIMIT_PCT);
 });

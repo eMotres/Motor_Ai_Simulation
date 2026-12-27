@@ -40,7 +40,7 @@ def _taken_off(n: Mapping[str, float]) -> Optional[float]:
 def _copper_dc(n: Mapping[str, float]) -> Optional[float]:
     if n.get("P_cu_dc_W") is not None:
         return n["P_cu_dc_W"]
-    i, ohm = n.get("I_phase_rms_A"), n.get("R_phase_ohm")
+    i, ohm = n.get("I_winding_rms_A", n.get("I_phase_rms_A")), n.get("R_phase_ohm")          # the resistance of a winding goes with its current, not with that of the lead
     return 3.0 * i * i * ohm if i is not None and ohm is not None else None
 
 

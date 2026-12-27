@@ -24,6 +24,8 @@
     "unnamed": "未保存",
     "point": "工况点",
     "current": "相电流有效值",
+    "currentOfLead": "线电流有效值",
+    "inEachWinding": "每相绕组 {value}",
     "gamma": "电流角 γ",
     "speed": "转速",
     "mode": "模式",
@@ -224,6 +226,7 @@
     "geometryKey": "几何，{key}",
     "coils": "线圈所在的齿（2026 年 12 月 26 日已更正）",
     "strips": "并排扁线中的电流（2026 年 12 月 27 日已更正）",
+    "winding_A_rms": "三角形接法绕组中的电流（2026 年 12 月 27 日已更正：原先为正确值的 √3 倍）",
     "layout": "绕组排布",
     "layers": "绕组层数",
     "other": "输入"

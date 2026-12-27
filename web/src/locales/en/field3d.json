@@ -24,6 +24,8 @@
     "unnamed": "not saved",
     "point": "Point",
     "current": "Current per phase, rms",
+    "currentOfLead": "Current per lead, rms",
+    "inEachWinding": "{value} in each winding",
     "gamma": "Current angle γ",
     "speed": "Speed",
     "mode": "Mode",
@@ -224,6 +226,7 @@
     "geometryKey": "geometry, {key}",
     "coils": "teeth the coils stand on (corrected on 26 December 2026)",
     "strips": "current in strips laid side by side (corrected on 27 December 2026)",
+    "winding_A_rms": "current in the windings of a delta (corrected on 27 December 2026: it was √3 times too high)",
     "layout": "winding layout",
     "layers": "layers of the winding",
     "other": "inputs"

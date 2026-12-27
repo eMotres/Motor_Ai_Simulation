@@ -270,6 +270,25 @@ def test_which_phase_lies_in_which_slot_belongs_to_the_run(monkeypatch):
     assert [e.problem["code"] for e in I.ready(block(), "period", GEO)] == ["layout_coils"]                                     # ... and never the file behind its back
 
 
+def test_the_current_of_a_duty_is_that_of_the_leads(monkeypatch):
+    """In a star each winding carries it, in a delta 1/sqrt(3) of it.  A run from before 27 Dec 2026 gave a winding of a delta all of it: it is outdated and says why;
+    a run of a star, or of the magnets alone, still stands."""
+    star, delta = ({**PT, "connection": "2S", "star_delta": k} for k in ("star", "delta"))
+    one, now = I.block(star, GEO, MATS), I.block(delta, GEO, MATS)
+    assert (one["current_A_rms"], I.winding_current(one), I.OF_A_WINDING in one) == (10, 10.0, False)
+    assert (now["current_A_rms"], I.winding_current(now), now[I.OF_A_WINDING]) == (10, pytest.approx(10.0 / math.sqrt(3.0)), pytest.approx(10.0 / math.sqrt(3.0), abs=1e-6))
+    then = {k: v for k, v in now.items() if k != I.OF_A_WINDING}
+    for kind, want in (("static", [I.OF_A_WINDING]), ("period", [I.OF_A_WINDING]), ("no_load", [])):
+        assert [c["key"] for c in I.changes(then, now, solve_type=kind)] == want, kind
+        assert I.changes(one, I.block(star, GEO, MATS), solve_type=kind) == []
+    assert [c["key"] for c in I.changes(now, I.block({**delta, "current_A_rms": 12}, GEO, MATS))] == ["current_A_rms"]              # one change is named once
+    assert [c["key"] for c in I.changes(one, now)] == ["star_delta"]
+    from motor_ai_sim import config
+    for k, want in (("delta", "delta"), ("star", None)):                                                                          # a request without the word: the motor file has it, as for the 2-D run
+        monkeypatch.setattr(config, "get_config", lambda: {"winding": {"connection": "2S", "star_delta": k}})
+        assert I.block(PT, GEO, MATS).get("star_delta") == want
+
+
 def test_an_edited_card_of_the_same_name_outdates_a_run():
     own = lambda br: {**MATS, "materials": {"M": {"category": "magnet", "Br": br}}}                                            # noqa: E731
     assert [c["key"] for c in I.changes(I.block(PT, GEO, own(1.2)), I.block(PT, GEO, own(1.3)))] == ["own_cards"]
@@ -861,6 +880,14 @@ FAKE = """
 import json, sys, time
 from pathlib import Path
 import numpy as np
+def test_the_copper_loss_of_a_stored_delta_is_that_of_its_windings():
+    """The stored result has the current of the leads, that of a winding and the resistance of a winding."""
+    n = {"I_phase_rms_A": 30.0, "I_winding_rms_A": 17.32, "R_phase_ohm": 0.01, "P_stranded_W": 11.0, "P_cu_circulating_W": 0.5}
+    dc, ac = (dict(C.LOSSES)[k](n) for k in ("loss_copper_dc_W", "loss_copper_ac_W"))
+    assert dc == pytest.approx(9.0, abs=0.01) and ac == pytest.approx(1.5, abs=0.01)
+    assert dict(C.LOSSES)["loss_copper_dc_W"]({"I_phase_rms_A": 10.0, "R_phase_ohm": 0.01}) == pytest.approx(3.0)                 # an older result names one current
+
+
 from motor_ai_sim.field3d.run_format import RunWriter, write_json
 folder, mode = Path(sys.argv[2]), sys.argv[1]
 spec = json.loads((folder / "spec.json").read_text(encoding="utf-8"))

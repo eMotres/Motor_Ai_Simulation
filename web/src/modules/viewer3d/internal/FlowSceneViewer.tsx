@@ -10,11 +10,14 @@ import { buildActiveScene, type ActiveMeshPart } from './activeScene';
 import { BAND_FRAG, bandColor, N_BANDS } from './fieldColour';
 import { normaliser, type FieldScale } from './fieldScale';
 import { cutStack, type CutPlane, type FlowPart, type FlowRepeat, type FlowStack } from './flowCut';
+import { BODY, type RotorBody } from './flowRotor';
 import { ModelViewer } from './modelViewer';
 import NavigationCube from './NavigationCube';
 
 export interface FlowLayer { key: string; parts: readonly FlowPart[]; repeat?: FlowRepeat | null }
 export interface FlowSection extends CutPlane { key: string; /** also take away what stands in front of the plane */ away?: boolean; /** mm in front of the plane where that begins: a stored cut lies in its plane only nearly */ slack?: number }
+/** A body in one plain colour: its surface is as transparent as the motor round it, and where a plane of `faces` meets it stands its full cut. */
+export interface FlowSolid extends RotorBody { key: string; name: string; colour: string; opacity: number }
 /** From where the camera looks when a picture opens. */
 export const FLOW_VIEW = [1, -1, 1] as const;
 export interface FlowProbe { value: number | null; name: string; x: number; y: number; z: number }
@@ -30,6 +33,9 @@ export interface FlowSceneViewerProps {
   stackRepeat?: FlowRepeat | null;
   sections: readonly FlowSection[];
   motor?: readonly ActiveMeshPart[] | null;
+  /** bodies of the calculation itself, and the planes in which they are shown cut */
+  solids?: readonly FlowSolid[] | null;
+  faces?: readonly FlowSection[] | null;
   /** from where the camera looks when the picture opens and at its home; null = from above */
   from?: readonly [number, number, number] | null;
   probeText: (p: FlowProbe) => string[];
@@ -52,16 +58,19 @@ const VERT = `
     #include <clipping_planes_vertex>
   }
 `;
-const FRAG = `#include <clipping_planes_pars_fragment>\nvarying vec3 vPos; uniform float uShade; uniform float uPlain; uniform vec3 uColour;\n${BAND_FRAG
+const FRAG = `#include <clipping_planes_pars_fragment>\nvarying vec3 vPos; uniform float uShade; uniform float uPlain; uniform vec3 uColour; uniform float uAlpha;\n${BAND_FRAG
   .replace('void main() {', 'void main() {\n    #include <clipping_planes_fragment>')
   .replace('gl_FragColor = vec4(col, 1.0);', `if (uPlain > 0.5) col = uColour;
     if (uShade > 0.0) { vec3 nrm = normalize(cross(dFdx(vPos), dFdy(vPos))); col *= 1.0 - uShade * (1.0 - abs(nrm.z)); }
-    gl_FragColor = vec4(col, 1.0);`)}`;
+    gl_FragColor = vec4(col, uAlpha);`)}`;
 const PLAIN = '#aab4c0';
 
-function materialOf(coloured: boolean, shade: number, planes: Plane[]): ShaderMaterial {
-  return new ShaderMaterial({ vertexShader: VERT, fragmentShader: FRAG, side: DoubleSide, clipping: true, clippingPlanes: planes,
-    uniforms: { uBands: { value: N_BANDS }, uIso: { value: coloured && shade === 0 ? 0.35 : 0 }, uShade: { value: shade }, uPlain: { value: coloured ? 0 : 1 }, uColour: { value: new Color(PLAIN) } } });
+/** `body` = a plain colour, shown as it is written, and how much it covers; it lies a little behind everything else, so a coloured surface at the same place is the one that is seen. */
+function materialOf(coloured: boolean, shade: number, planes: Plane[], body?: { colour: string; opacity: number }): ShaderMaterial {
+  const clear = !!body && body.opacity < 1;
+  return new ShaderMaterial({ vertexShader: VERT, fragmentShader: FRAG, side: DoubleSide, clipping: true, clippingPlanes: planes, transparent: clear, depthWrite: !clear,
+    ...(body ? { polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 } : {}),
+    uniforms: { uBands: { value: N_BANDS }, uIso: { value: coloured && shade === 0 ? 0.35 : 0 }, uShade: { value: shade }, uPlain: { value: coloured ? 0 : 1 }, uColour: { value: body ? new Color(body.colour).convertLinearToSRGB() : new Color(PLAIN) }, uAlpha: { value: body?.opacity ?? 1 } } });
 }
 function geometryOf(positions: Float32Array, values: Float32Array | null, index: Uint32Array | null, to01: (v: number) => number): BufferGeometry {
   const g = new BufferGeometry(), n = positions.length / 3, t = new Float32Array(n);
@@ -82,7 +91,7 @@ function dispose(root: Object3D): void {
 }
 
 /** Everything of one picture as a group; the values lie beside each object (`userData.values`) for the reading under the pointer. */
-export function buildFlowScene(p: Pick<FlowSceneViewerProps, 'field' | 'scale' | 'layers' | 'stack' | 'stackRepeat' | 'sections' | 'motor'>): Group {
+export function buildFlowScene(p: Pick<FlowSceneViewerProps, 'field' | 'scale' | 'layers' | 'stack' | 'stackRepeat' | 'sections' | 'motor' | 'solids' | 'faces'>): Group {
   const root = new Group(), to01 = normaliser(p.scale);
   root.name = 'Flow';
   const away = p.sections.filter((s) => s.away).map((s) => new Plane(new Vector3(-s.n[0], -s.n[1], -s.n[2]), s.d + (s.slack ?? 1e-4)));
@@ -103,6 +112,14 @@ export function buildFlowScene(p: Pick<FlowSceneViewerProps, 'field' | 'scale' |
       const o = new Mesh(geometryOf(cut.positions, cut.values, null, to01), m);
       o.name = s.key; o.userData.values = cut.values; o.userData.section = true;
       root.add(o);
+    }
+  }
+  for (const s of p.solids ?? []) {
+    const add = (positions: Float32Array, m: ShaderMaterial): void => { const o = new Mesh(geometryOf(positions, null, null, to01), m); o.name = s.name; o.userData.values = null; root.add(o); };
+    add(s.skin.positions, materialOf(false, 0.28, away, s));
+    for (const f of p.faces ?? []) {
+      const others = away.filter((_, i) => p.sections.filter((x) => x.away)[i].key !== f.key), cut = cutStack(s.stack, BODY, f);
+      if (cut.values.length) add(cut.positions, materialOf(false, 0, others, { colour: s.colour, opacity: 1 }));
     }
   }
   if (p.motor?.length) {
@@ -138,7 +155,7 @@ function valueAt(hit: { object: Object3D; point: Vector3; face?: { a: number; b:
 }
 
 const FlowSceneViewer: React.FC<FlowSceneViewerProps> = (props) => {
-  const { sceneKey, field, scale, layers, stack, stackRepeat, sections, motor, from = null, legendTitle, stamp, contextLostText } = props;
+  const { sceneKey, field, scale, layers, stack, stackRepeat, sections, motor, solids, faces, from = null, legendTitle, stamp, contextLostText } = props;
   const { t } = useTranslation('model3d');
   const host = useRef<HTMLDivElement>(null), viewer = useRef<ModelViewer | null>(null), shown = useRef<Group | null>(null), framed = useRef('');
   const say = useRef(props.probeText); say.current = props.probeText;
@@ -165,10 +182,11 @@ const FlowSceneViewer: React.FC<FlowSceneViewerProps> = (props) => {
       const r = canvas.getBoundingClientRect();
       ray.setFromCamera(new Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), v.camera);
       ray.params.Line = { threshold: 0.004 * (v.camera.position.distanceTo(v.controls.target) / Math.max(v.camera.zoom, 1e-6)) };
-      const hit = ray.intersectObjects(root.children, true).find((h) => {
+      const seen = ray.intersectObjects(root.children, true).filter((h) => {
         const mt = (h.object as Mesh).material as Material | undefined;
         return h.object.visible && !(mt?.clippingPlanes ?? []).some((c) => (c as Plane).distanceToPoint(h.point) < 0);
       });
+      const hit = seen.find((h) => ((h.object as Mesh).material as Material | undefined)?.transparent !== true) ?? seen[0];      // what is seen through a transparent part is what the pointer means
       if (!hit) { setProbe(null); return; }
       const lines = say.current({ value: valueAt(hit), name: hit.object.name, x: hit.point.x, y: hit.point.y, z: hit.point.z });
       const left = e.clientX - r.left, top = e.clientY - r.top;
@@ -191,13 +209,13 @@ const FlowSceneViewer: React.FC<FlowSceneViewerProps> = (props) => {
   useEffect(() => {
     const v = viewer.current;
     if (!v) return;
-    const next = buildFlowScene({ field, scale, layers, stack, stackRepeat, sections, motor }), before = shown.current, first = framed.current !== sceneKey && next.children.length > 0;
+    const next = buildFlowScene({ field, scale, layers, stack, stackRepeat, sections, motor, solids, faces }), before = shown.current, first = framed.current !== sceneKey && next.children.length > 0;
     shown.current = next;
     v.setOwned(next, first, from);
     if (first) framed.current = sceneKey;
     if (before) dispose(before);
     setProbe(null);
-  }, [sceneKey, field, scale, layers, stack, stackRepeat, sections, motor, from]);
+  }, [sceneKey, field, scale, layers, stack, stackRepeat, sections, motor, solids, faces, from]);
 
   const bands = useMemo(() => Array.from({ length: N_BANDS }, (_, i) => N_BANDS - 1 - i), []);
   return <Box ref={host} data-testid="flow-view" sx={{ position: 'relative', width: '100%', height: '100%', overflow: 'hidden', bgcolor: 'var(--panel-2)', touchAction: 'none' }}>

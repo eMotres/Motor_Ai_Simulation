@@ -189,3 +189,14 @@ t('a moment is read from a text and from the clock of the server in seconds', ()
   assert.match(M.when(Date.UTC(2026, 11, 26, 12, 0) / 1000, 'en'), /Dec 26/);
   assert.equal(M.when(null, 'en'), '\u2013');
 });
+
+t("what turns in the application's motor stays out of the picture of a gap: the calculated rotor stands there", () => {
+  const keys = ['stator_core', 'rotor_core', 'magnet_0', 'magnet_13', 'coil_0', 'shaft', 'sleeve', 'slot_insulation'];
+  assert.deepEqual(keys.filter((k) => !M.turning(k)), ['stator_core', 'coil_0', 'slot_insulation']);
+});
+
+t('radii and heights of points, stored flat or one by one', () => {
+  assert.deepEqual(M.extentOf([[[3, 4, 1], [0, 10, 7]]]), { r0: 5, r1: 10, z0: 1, z1: 7 });
+  assert.deepEqual(M.extentOf([Float32Array.from([3, 4, 1, 0, 10, 7]), [6, 8, -2]]), { r0: 5, r1: 10, z0: -2, z1: 7 });
+  assert.equal(M.extentOf([]), null);
+});

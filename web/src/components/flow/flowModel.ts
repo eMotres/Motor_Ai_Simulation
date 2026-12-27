@@ -169,6 +169,15 @@ export function byFormulas(c: Result['compare']): { at: Record<string, number>; 
   return { at: Object.fromEntries(rows.filter(mine).map((x) => [SAME_LOSSES[x.name], x.app_estimate as number])), rest: rows.filter((x) => !mine(x)) };
 }
 export const PARTS = ['winding', 'magnet', 'stator', 'rotor', 'housing', 'bearing', 'shaft'] as const;
+/** The parts of the application's motor that turn, by their keys. */
+export const turning = (key: string): boolean => /^(rotor|magnet|shaft|sleeve)/.test(key);
+/** Radii and heights between which points lie, given flat (x, y, z, x, …) or one by one; null without any. */
+export function extentOf(sets: readonly (ArrayLike<number> | readonly (readonly number[])[])[]): { r0: number; r1: number; z0: number; z1: number } | null {
+  let r0 = Infinity, r1 = 0, z0 = Infinity, z1 = -Infinity;
+  const see = (x: number, y: number, z: number): void => { const r = Math.hypot(x, y); r0 = Math.min(r0, r); r1 = Math.max(r1, r); z0 = Math.min(z0, z); z1 = Math.max(z1, z); };
+  for (const v of sets) if (Array.isArray(v[0])) for (const q of v as number[][]) see(q[0], q[1], q[2]); else for (let i = 0, f = v as ArrayLike<number>; i + 2 < f.length; i += 3) see(f[i], f[i + 1], f[i + 2]);
+  return z0 <= z1 ? { r0, r1, z0, z1 } : null;
+}
 /** One row for the highest and one for the mean temperature of a part, so that nobody takes the one for the other: what the run gives, what today's formulas give for the SAME losses, the
  *  difference of these two, and what the application has stored (another day, other losses: beside it, without a difference).  Of a part that the run says nothing about the highest is
  *  enough.  Older results have the formulas for two means only, in their comparison (`formulas`).  `less` and `more`: kelvin below and above the number that is SHOWN; the range of the mean is not that of the hottest place. */

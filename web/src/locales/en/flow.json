@@ -172,7 +172,9 @@
     "none": "This result has no pictures.",
     "failed": "The picture could not be loaded: {why}",
     "context": "The browser has taken back the graphics memory. Reload the page to see the picture again.",
-    "onSurfaces": "This quantity exists on the surfaces. Switch Surfaces on."
+    "onSurfaces": "This quantity exists on the surfaces. Switch Surfaces on.",
+    "rotor": "The rotor is shown as it was calculated, at its last position.",
+    "rotorPoles": "The rotor is shown as it was calculated: at its last position and with {flow} poles instead of the {poles} of the motor."
   },
   "scale": {
     "label": "Range of the colours",
@@ -186,7 +188,9 @@
     "hi": "Highest"
   },
   "probe": {
-    "air": "Air"
+    "air": "Air",
+    "rotor": "Rotor as calculated",
+    "magnet": "Magnet as calculated"
   },
   "cut": {
     "on": "Show this section",

@@ -168,7 +168,7 @@ export function OrdersCard({ result: r, setup, size }: { result: Result; setup: 
   const added = setup.masses.reduce((sum, m) => sum + (m.kg || 0), 0);
   const lacks = o.missing.map((q) => (q.what === 'modes'
     ? [t('orders.missModes', { known: fmt(q.known_hz, 4), needed: fmt(q.needed_hz, 4) }), o.verified_rpm > 0 && o.verified_rpm < o.rpm_max ? t('orders.missAbove', { rpm: Math.floor(o.verified_rpm) }) : '', q.limit ? t('orders.missLimit') : ''].filter(Boolean).join(' ')
-    : q.what === 'apart' ? t('orders.missApart', { pct: fmt(q.mesh_pct, 3) }) : t(q.what === 'support' ? 'orders.missSupport' : q.what === 'mesh' ? 'orders.missMesh' : 'orders.missSame')));
+    : q.what === 'apart' ? t('orders.missApart', { pct: fmt(q.mesh_pct, 3) }) : t(q.what === 'no_modes' ? 'orders.missNone' : q.what === 'support' ? 'orders.missSupport' : q.what === 'mesh' ? 'orders.missMesh' : 'orders.missSame')));
   const rows = (['blocked', 'support', 'close'] as const);
   return (
     <Card title={t('orders.title')} testId="strength-orders">

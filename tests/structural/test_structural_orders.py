@@ -1,5 +1,6 @@
 """Engine orders and blocked speeds: the pure part (no FEM, no numpy).  The reference cases are called engine A and engine B."""
 import json
+import random
 
 import pytest
 
@@ -189,7 +190,7 @@ def test_only_the_modes_that_were_computed_are_known():
     t = orders.table(full([300.0, 540.0], [250.0, 450.0], high=False), e)
     assert t["known_to_hz"] == 450.0 and t["needed_hz"] == pytest.approx(480 / 0.9) and t["enough"] is False
     assert t["missing"] == [{"what": "modes", "known_hz": 450.0, "needed_hz": pytest.approx(480 / 0.9), "limit": False}]
-    assert t["verified_rpm"] == pytest.approx(60 * 450 / 8 * 0.9)
+    assert t["verified_rpm"] == 3037                                                              # 60 x 450 / 8 x 0.9 = 3037.5: the last whole speed
     t = orders.table(full([300.0, 540.0], [250.0, 534.0], high=False), e)
     assert t["enough"] is True and t["missing"] == [] and t["verified_rpm"] == 3600
     # F / (1 - m), not F (1 + m): with 20 % a mode at 480 x 1.2 = 576 Hz is not enough, 600 Hz is
@@ -291,6 +292,55 @@ def test_a_clear_range_never_holds_the_end_of_a_band():
             look = [r for r in (a - 1, a, b, b + 1) if 800 <= r <= 3683]
             state = {w["rpm"]: w["state"] for w in orders.table(full(hz, [f * 0.8 for f in hz], change=0.03), exc(margin_pct=7, working=look))["working"]}
             assert state[a] == state[b] == "clear" and all(state[r] != "clear" for r in look if r in (a - 1, b + 1))
+
+
+def test_a_limit_that_was_computed_is_never_rounded_up():
+    """The modes cover 400009.99999 rpm: 400010 is not known, so it is neither printed as clear nor clear as a working speed."""
+    f = 400009.99999 / (0.75 * 0.9) / 60                                # the first mode differs by 25 % between the meshes, the margin is 10 %
+    e = exc(orders=[1], rpm_min=1000, rpm_max=900000, working=[400009, 400010], margin_pct=10)
+    t = orders._stored(orders.table({**full([1.0, f], high=False), "stiff_coarse": [1.25, f]}, e))
+    assert t["verified_rpm"] == 400009 and t["clear"][-1]["rpm"][1] == 400009 and [w["state"] for w in t["working"]] == ["clear", "unknown"]
+
+
+def test_every_printed_end_of_a_clear_range_is_clear_as_a_working_speed():
+    """Random tables: any frequencies, mesh differences, margins, orders, ranges with broken ends and numbers of modes."""
+    rnd, seen = random.Random(1377), {"clear": 0, "short": 0}
+    for _ in range(1500):
+        n, top = rnd.randint(1, 5), 10 ** rnd.uniform(1.5, 5)
+        stiff = sorted(rnd.uniform(0.02, 1.5) * top for _k in range(n))
+        soft = [f * rnd.uniform(0.6, 1.0) for f in stiff]
+        near = lambda v: [f * (1 + rnd.choice([0, 0.03, 0.2]) * rnd.uniform(-1, 1)) for f in v]
+        s = {"stiff": stiff, "soft": soft, "stiff_coarse": near(stiff), "soft_coarse": near(soft)}
+        lo = rnd.choice([round(top * 0.5), round(top * rnd.uniform(0.1, 2), 3)]) or 1
+        hi = rnd.choice([round(lo * 20), round(lo * rnd.uniform(1.0001, 40), 3)])
+        if hi <= lo or hi > 1e6:
+            continue
+        kw = dict(orders=rnd.sample([0.5, 1, 1.5, 2, 3, 4, 8], rnd.randint(1, 3)), rpm_min=lo, rpm_max=hi, margin_pct=rnd.choice([0, 3, 10, 25]))
+        t = orders._stored(orders.table(s, orders.clean({**kw, "working": [hi]})))
+        ends = sorted({r for c in t["clear"] if c["rpm"] for r in c["rpm"]})
+        assert all(isinstance(r, int) and lo <= r <= hi for r in ends)
+        for k in range(0, len(ends), orders.MAX_WORKING):
+            again = orders.table(s, orders.clean({**kw, "working": ends[k:k + orders.MAX_WORKING]}))
+            assert [w["state"] for w in again["working"]] == ["clear"] * len(again["working"]), (s, kw, ends)
+        seen["clear"] += len(ends)
+        seen["short"] += bool(t["missing"])
+    assert seen["clear"] > 500 and seen["short"] > 200
+
+
+HZ = lambda *v: [{"hz": f} for f in v]
+
+
+@pytest.mark.parametrize("result", [
+    {"fine": {"modes": []}}, {}, {"fine": None}, {"fine": {}}, None, [], {"fine": {"modes": [{"share": []}]}}, {"fine": {"modes": [None]}},
+    {"fine": {"modes": HZ(None)}}, {"fine": {"modes": HZ(float("nan"))}}, {"fine": {"modes": HZ(100.0)}, "soft": {"modes": [{}]}}, {"fine": {"modes": HZ(100.0)}, "coarse": []},
+])
+def test_a_stored_result_without_modes_or_a_damaged_one_says_so(result):
+    if result == {"fine": {"modes": HZ(100.0)}, "coarse": []}:             # an empty part is a part that is missing, not a damaged one
+        assert orders.has_modes(result)
+        return
+    t = orders.from_result(result, exc())
+    assert orders.has_modes(result) is False and t["missing"] == [{"what": "no_modes"}] and t["clear"] == [] and t["enough"] is False
+    assert [w["state"] for w in t["working"]] == ["unknown"] and t["working"][0]["nearest"] is None and json.loads(json.dumps(t, allow_nan=False)) == t
 
 
 def test_the_band_keeps_the_typed_margin_round_both_mesh_values():

@@ -145,3 +145,12 @@ def test_a_stored_table_of_older_rules_is_worked_out_anew_and_its_pdf_kept_back(
     assert now["result"]["orders"] == r["result"]["orders"] and now["pdf"] is False and get().status_code == 404
     assert client.patch(one, headers=hdr("t-staff"), json={"excitation": EXC}).status_code == 200                     # Apply once more
     assert client.get(one, headers=hdr("t-staff")).json()["pdf"] is True and get().content[:5] == b"%PDF-"
+
+    # no modes stored, or a damaged result: the page gets a table that says so, and no PDF
+    for spoil in (lambda d: d["fine"].update(modes=[]), lambda d: d.update(fine=None), lambda d: d.pop("fine"), lambda d: d["fine"]["modes"][0].pop("hz")):
+        bad = json.loads(json.dumps(r["result"]))
+        spoil(bad)
+        path.write_text(json.dumps(bad), encoding="utf-8")
+        now = client.get(one, headers=hdr("t-staff"))
+        assert now.status_code == 200 and now.json()["result"]["orders"]["missing"] == [{"what": "no_modes"}] and now.json()["pdf"] is False
+        assert get().status_code == 404 and client.patch(one, headers=hdr("t-staff"), json={"excitation": EXC}).status_code == 409

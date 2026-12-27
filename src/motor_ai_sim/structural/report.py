@@ -234,6 +234,8 @@ def _missing(q: dict, o: dict) -> str:
         return "The two meshes are nearly the same, so they prove nothing; another mesh size is needed."
     if q["what"] == "mesh":
         return "The natural modes were not compared on two meshes."
+    if q["what"] == "no_modes":
+        return "The run has no natural modes stored; compute it again."
     if q["what"] == "apart":
         return "The two meshes differ by %s %%, so they prove nothing; a finer mesh is needed." % _n(q["mesh_pct"], 3)
     return "The modes are known up to %s Hz, %s Hz are needed%s%s." % (_n(q["known_hz"], 4), _n(q["needed_hz"], 4), ": no speed above %d rpm can be called clear" % math.floor(o["verified_rpm"])

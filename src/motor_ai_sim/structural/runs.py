@@ -462,18 +462,19 @@ def _stamp(excitation: dict | None) -> str:
 
 
 def _table(row: dict, result: dict) -> dict | None:
-    """The table of the engine orders worked out from the stored modes by the rules of today, whatever rules the stored one was made by."""
+    """The table of the engine orders worked out from the stored modes by the rules of today, whatever rules the stored one was made by; without
+    modes, or from a damaged result, a table that says so.  None = a run without an engine or drive."""
     excitation = (row.get("setup") or {}).get("excitation")
-    return orders.from_result(result, excitation) if excitation and result["fine"]["modes"] else None
+    return orders.from_result(result, excitation) if excitation else None
 
 
 def _pdf_is_current(row: dict, result: dict) -> bool:
     """False while the PDF of changed orders is not made (``pdf_of`` is written with every change; a run that was never changed has none), and
-    when the stored table, which the PDF shows, is not the one the page shows."""
+    when the stored table, which the PDF shows, is not the one the page shows or has no modes behind it."""
     if "pdf_of" in row and row["pdf_of"] != _stamp((row.get("setup") or {}).get("excitation")):
         return False
     fresh = _table(row, result)
-    return fresh is None or result.get("orders") == fresh
+    return fresh is None or (orders.has_modes(result) and result.get("orders") == fresh)
 
 
 def run_file(c: Caller, run_id: str, name: str) -> tuple[Path, dict]:
@@ -640,7 +641,7 @@ def _new_excitation(c: Caller, row: dict, raw) -> tuple[dict, dict]:
         result = json.loads(p.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         raise HTTPException(409, "The run has no result")
-    if not result["fine"]["modes"]:
+    if not orders.has_modes(result):
         raise HTTPException(409, "The run has no natural modes: compute it again with at least one mode")
     try:
         excitation = orders.clean(raw)

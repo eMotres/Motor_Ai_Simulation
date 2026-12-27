@@ -172,11 +172,22 @@ def _in(rpm: float, a: float, b: float) -> bool:
     return a * (1 - TOUCH) <= rpm <= b * (1 + TOUCH)
 
 
-def _whole(a: float, b: float, held: list) -> list | None:
-    """The first and the last whole speed of a clear range: rounded inward, and never one that a band of ``held`` holds.  None when there is none."""
-    first, last = math.ceil(a * (1 - TOUCH)), math.floor(b * (1 + TOUCH))
-    first += any(_in(first, *q) for q in held)
-    last -= any(_in(last, *q) for q in held)
+def _state(rpm: float, spans: list, upto: float) -> tuple[str, list]:
+    """The state of one speed and the pairs that make it: the one test for a working speed and for the end of a clear range."""
+    for kind, pick in (("blocked", 0), ("support", 1), ("close", 2)):
+        made = [p for p, *iv in spans if any(_in(rpm, *q) for q in iv[pick])]
+        if made:
+            return kind, made
+    return ("clear" if rpm <= upto else "unknown"), []
+
+
+def _whole(a: float, b: float, spans: list, upto: float) -> list | None:
+    """The first and the last whole speed of a clear range, both "clear" by ``_state``; None when there is none."""
+    first, last = math.ceil(a), math.floor(b)
+    while first <= last and _state(first, spans, upto)[0] != "clear":
+        first += 1
+    while first <= last and _state(last, spans, upto)[0] != "clear":
+        last -= 1
     return [first, last] if first <= last else None
 
 
@@ -196,13 +207,16 @@ def _spans(pair: dict, sides: dict) -> tuple[list, list, list]:
 
 
 def _evidence(sides: dict, sets: dict, excitation: dict) -> dict:
-    """What is known: ``missing`` = what "clear" still lacks, ``verified_rpm`` = up to where a speed can be clear (0 = nowhere)."""
+    """What is known: ``missing`` = what "clear" still lacks, ``verified_rpm`` = up to where a speed can be clear (0 = nowhere; the end of the
+    range, or the last whole speed that the modes cover)."""
     missing = []
+    if not sides:
+        return {"known_to_hz": 0.0, "needed_hz": needed_hz(excitation), "verified_rpm": 0.0, "missing": [{"what": "no_modes"}], "enough": False}
     if len(sides) < 2:
         missing.append({"what": "support"})
     if sets.get("same_mesh"):
         missing.append({"what": "same_mesh"})
-    elif not sides or any(s["sure"] == 0 for s in sides.values()):
+    elif any(s["sure"] == 0 for s in sides.values()):
         missing.append({"what": "mesh"})
     known = min((s["hz"][s["sure"] - 1] if s["sure"] else 0.0 for s in sides.values()), default=0.0)
     worst = max((x for s in sides.values() for x in s["mesh"] if x is not None), default=0.0)
@@ -212,7 +226,7 @@ def _evidence(sides: dict, sets: dict, excitation: dict) -> dict:
         return {"known_to_hz": known, "needed_hz": None, "verified_rpm": 0.0, "missing": missing, "enough": False}
     upto = 0.0 if missing else hi
     if known < need * (1 - 1e-9) and not missing:
-        upto = min(hi, crossing(known, top) * (1 - m))
+        upto = min(hi, float(math.floor(crossing(known, top) * (1 - m))))
     if known < need * (1 - 1e-9) and not any(r["what"] in ("mesh", "same_mesh") for r in missing):
         missing.append({"what": "modes", "known_hz": known, "needed_hz": need, "limit": any(len(s["hz"]) >= MAX_MODES for s in sides.values())})
     return {"known_to_hz": known, "needed_hz": need, "verified_rpm": upto, "missing": missing, "enough": not missing}
@@ -233,8 +247,7 @@ def table(sets: dict, excitation: dict) -> dict:
     rest = _minus([[lo, hi]], _merge([iv for _s, iv in found]))
     found += [("unknown", iv) for iv in _clipped(rest, max(lo, upto), hi)]
     bands = sorted([{"state": s, "from": a, "to": b} for s, (a, b) in found], key=lambda r: r["from"])
-    held = _merge([iv for _p, *kinds in spans for kind in kinds for iv in kind])
-    clear = [{"from": a, "to": b, "rpm": _whole(a, b, held)} for a, b in _clipped(rest, lo, min(hi, upto))]
+    clear = [{"from": a, "to": b, "rpm": _whole(a, b, spans, upto)} for a, b in _clipped(rest, lo, min(hi, upto))]
     by_order = []
     for n in on_orders(excitation):
         row = {"order": n, "blocked": [], "support": [], "close": []}
@@ -251,12 +264,7 @@ def table(sets: dict, excitation: dict) -> dict:
         by_order.append(row)
     working = []
     for w in excitation["working"]:
-        state, made = "clear" if w <= upto else "unknown", []
-        for kind, pick in (("blocked", 0), ("support", 1), ("close", 2)):
-            made = [p for p, *iv in spans if any(_in(w, *q) for q in iv[pick])]
-            if made:
-                state = kind
-                break
+        state, made = _state(w, spans, upto)
         # the crossing that is named is one of those that made the state
         working.append({"rpm": w, "state": state, "made_by": [{"mode": p["mode"], "order": p["order"]} for p in made], "nearest": _nearest(w, made or pairs)})
     margins = [{"mode": k + 1, "support": name, "margin_pct": s["own"][k] * 100.0, "mesh_pct": None if s["mesh"][k] is None else s["mesh"][k] * 100.0}
@@ -285,12 +293,31 @@ def _nearest(rpm: float, pairs: list[dict]) -> dict | None:
 
 
 def from_result(result: dict, excitation: dict) -> dict:
-    """The table of a stored result: the modes of both meshes, stiff and (when the run has them) soft; no new FEM."""
-    hz = lambda rows: [m["hz"] for m in rows or []]
-    soft = result.get("soft") or {}
-    sets = {"stiff": hz(result["fine"]["modes"]), "stiff_coarse": hz((result.get("coarse") or {}).get("modes")),
-            "soft": hz(soft.get("modes")), "soft_coarse": hz(soft.get("coarse")), "same_mesh": bool(result.get("same_mesh"))}
-    return _stored(table(sets, excitation))
+    """The table of a stored result: the modes of both meshes, stiff and (when the run has them) soft; no new FEM.  A result without modes, or a
+    damaged one, gives a table that says so."""
+    return _stored(table(_sets(result) or {}, excitation))
+
+
+def _sets(result) -> dict | None:
+    """The lists of modes for ``table``; None when the fine mesh has no modes or any list is damaged."""
+    def hz(part, key):
+        rows = (part or {}).get(key) or []
+        out = [float(m["hz"]) for m in rows]
+        if not all(math.isfinite(f) and f >= 0 for f in out):
+            raise ValueError("a frequency is no number")
+        return out
+    try:
+        soft = result.get("soft")
+        sets = {"stiff": hz(result.get("fine"), "modes"), "stiff_coarse": hz(result.get("coarse"), "modes"),
+                "soft": hz(soft, "modes"), "soft_coarse": hz(soft, "coarse"), "same_mesh": bool(result.get("same_mesh"))}
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return None
+    return sets if sets["stiff"] else None
+
+
+def has_modes(result) -> bool:
+    """Whether a stored result has natural modes that a table can be worked out from."""
+    return _sets(result) is not None
 
 
 def _stored(v):

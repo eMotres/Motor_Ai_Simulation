@@ -44,7 +44,7 @@ export interface Band { state: Exclude<SpeedState, 'clear'>; from: number; to: n
 /** The least margin of a mode on one support, % of the crossing; `mesh_pct` = the difference between the two meshes, null = not compared. */
 export interface ModeMargin { mode: number; support: 'stiff' | 'soft'; margin_pct: number; mesh_pct: number | null }
 /** What "clear" still lacks. */
-export type MissingEvidence = { what: 'support' | 'mesh' | 'same_mesh' } | { what: 'apart'; mesh_pct: number } | { what: 'modes'; known_hz: number; needed_hz: number; limit: boolean };
+export type MissingEvidence = { what: 'no_modes' | 'support' | 'mesh' | 'same_mesh' } | { what: 'apart'; mesh_pct: number } | { what: 'modes'; known_hz: number; needed_hz: number; limit: boolean };
 export interface OrderRow { order: number; blocked: Array<{ mode: number; from: number; to: number }>; support: Array<{ mode: number; from: number; to: number }>; close: Array<{ mode: number; from: number; to: number }> }
 export interface OrdersTable {
   two_supports: boolean; margin_pct: number; close_pct: number; margins: ModeMargin[]; rpm_min: number; rpm_max: number; orders: number[]; off: number[]; modes: number; known_to_hz: number; needed_hz: number | null; enough: boolean;

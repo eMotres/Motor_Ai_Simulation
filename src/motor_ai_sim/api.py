@@ -102,6 +102,7 @@ from motor_ai_sim.routes.field3d import router as field3d_router
 from motor_ai_sim.routes.mechanical import router as mechanical_router
 from motor_ai_sim.routes.panel_settings import router as panel_settings_router
 from motor_ai_sim.routes.thermal import router as thermal_router
+from motor_ai_sim.routes.flow import router as flow_router
 from motor_ai_sim.routes.coupled import router as coupled_router
 from motor_ai_sim.routes.controller import router as controller_router
 from motor_ai_sim.routes.controller_catalog import router as controller_catalog_router
@@ -395,6 +396,7 @@ app.include_router(panel_settings_router)
 # tab has the same contract the Mechanical one has (last result, mesh preview,
 # timings).  Registered next to it deliberately: they are siblings.
 app.include_router(thermal_router)
+app.include_router(flow_router)      # /api/thermal/flow/*: flow and heat (CFD) of a catalogue motor
 # /api/coupled — the EM<->thermal ORCHESTRATOR (2026-09-08, user: "don't mix
 # everything together, we need an orchestrator").  A THIRD router above the two solvers, not a
 # route inside either: it calls get_fem_transient and solve_thermal_field through

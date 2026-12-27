@@ -943,6 +943,16 @@ def step_object_registry(ctx: Ctx) -> None:
                       "registry locators follow the die name")
 
 
+def step_flow(ctx: Ctx) -> None:
+    """The flow and heat results (``<shared>/.flow``): each names the motor it belongs to, and that name is its access rule."""
+    from motor_ai_sim.flow_runs import store as FS
+    files = FS.retag((ctx.old, None), (ctx.new, None), dry_run=ctx.dry_run)
+    if files:
+        ctx.add("flow_results", FS.root(), f"{len(files)} flow result(s) follow the die name")
+    if not ctx.dry_run:
+        ctx.undo += [lambda p=p, b=b: _restore_bytes(p, b) for p, b in files]
+
+
 def step_public_documents(ctx: Ctx) -> None:
     """The documents of the public site (``<shared>/public_documents/registry.json``): the public ids stay, their source follows."""
     from motor_ai_sim.production import public_documents as PD
@@ -1081,7 +1091,7 @@ def step_manual(ctx: Ctx) -> None:
 #: workspace-level steps, then the shared-catalog ones (``glob_scope``)
 LOCAL_STEPS = (step_folder, step_derived_from, step_fields, step_duty_results,
                step_context, step_workspace_memory, step_catalog_cards, step_die_archive)
-GLOBAL_STEPS = (step_grants, step_die_access, step_projects, step_project_files, step_production, step_shop_allocations, step_digest, step_motor_revisions, step_display_state, step_production_lifecycle, step_tombstone, step_object_registry, step_public_documents, step_motor_tests, step_cad,
+GLOBAL_STEPS = (step_grants, step_die_access, step_projects, step_project_files, step_production, step_shop_allocations, step_digest, step_motor_revisions, step_display_state, step_production_lifecycle, step_tombstone, step_object_registry, step_public_documents, step_motor_tests, step_flow, step_cad,
                 step_manual)
 #: configuration archive (coordinator 2026-11-22; round 3 of #820): the new name archived first, the old name dropped last
 ARCHIVE_STEPS = (step_config_archive_publish, step_config_archive)
@@ -1089,7 +1099,7 @@ ARCHIVE_STEPS = (step_config_archive_publish, step_config_archive)
 
 #: the shared-catalog stores that name a die: a WORKSPACE rename does not rewrite them, so it is refused while any names the die
 LINK_STEPS = ("step_grants", "step_die_access", "step_projects", "step_project_files", "step_production", "step_motor_revisions",
-              "step_display_state", "step_production_lifecycle", "step_motor_tests", "step_cad")
+              "step_display_state", "step_production_lifecycle", "step_motor_tests", "step_flow", "step_cad")
 
 
 def linked_stores(fam: Any, die: str, src_dir: Path) -> List[str]:

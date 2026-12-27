@@ -370,6 +370,9 @@ BODY_ROUTES = {          # (method, path) -> body builder(cfg)
     ("POST", "/api/family/history/restore"): lambda c: {"die": DIE, "config": c, "stamp": "20260101-000000"},
     ("POST", "/api/my_motors/duplicate"): lambda c: {"die": DIE, "config": c, "duty": DUTY},
     ("POST", "/api/simulation/cogging/run"): lambda c: {"die": DIE, "config": c},
+    # flow and heat: behind the gate of the motor's 2-D results (routes/flow._motor; tests/test_flow_page.py)
+    ("POST", "/api/thermal/flow/plan"): lambda c: {"die": DIE, "config": c, "duty": DUTY},
+    ("POST", "/api/thermal/flow/runs"): lambda c: {"die": DIE, "config": c, "duty": DUTY},
     # the 3-D field runs: behind the gate of the motor's 2-D results (routes/field3d._motor)
     ("POST", "/api/static3d/runs/plan"): lambda c: {"die": DIE, "config": c, "duty": DUTY, "point": {"current_A_rms": 1.0, "gamma_deg": 0.0, "rpm": 100.0}},
     ("POST", "/api/static3d/runs"): lambda c: {"die": DIE, "config": c, "duty": DUTY, "point": {"current_A_rms": 1.0, "gamma_deg": 0.0, "rpm": 100.0}},

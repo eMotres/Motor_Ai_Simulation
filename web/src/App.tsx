@@ -104,6 +104,7 @@ const SimulationPanel = lazy(watchChunkImport(() => import('./components/simulat
 const Static3DPanel = lazy(watchChunkImport(() => import('./components/static3d/Static3DPanel')));
 const MechanicalTab = lazy(watchChunkImport(() => import('./modules/structural/MechanicalTab')));   // the motor's page and "Any part" (owner 2026-12-26)
 const ThermalPanel = lazy(watchChunkImport(() => import('./components/thermal/ThermalPanel')));
+const FlowPage = lazy(watchChunkImport(() => import('./components/flow/FlowPage')));
 const ControllerPanel = lazy(watchChunkImport(() => import('./components/controller/ControllerPanel')));
 const SystemPanel = lazy(watchChunkImport(() => import('./components/system/SystemPanel')));
 const PropellersPanel = lazy(watchChunkImport(() => import('./components/propellers/PropellersPanel')));
@@ -678,6 +679,10 @@ function App() {
     // controls drive MotorScene.
     { id: 'thermal', label: 'Thermal', order: 58, gate: TAB_GATES.thermal, showViewer: false,
       render: () => <ThermalPanel /> },
+    // The air itself (owner 2026-12-26): what flows through gap and slots or round the housing, the heat it takes, and the temperatures beside those of the
+    // Thermal tab.  Staff only first; it starts jobs of an outside solver and writes nothing into the motor.
+    { id: 'flow', label: 'Flow and heat (CFD)', order: 58.5, gate: TAB_GATES.flow, showViewer: false,
+      render: () => <FlowPage /> },
     // The INVERTER (2026-09-22): the device, the coil->bridge map, the losses
     // with the MOSFET coldplate and the waveform the motor will be fed with.
     // It draws its own schematic, so like Mechanical and Thermal it does not

@@ -13,7 +13,12 @@ import numpy as np
 
 
 class MeshingError(ValueError):
-    """The part cannot be meshed with this size; the text is ours and may be shown."""
+    """The part cannot be meshed with this size; the text is ours and may be shown.  ``sizes``: another size may help, these first
+    (``child.call`` tries them before one is proposed to the person)."""
+
+    def __init__(self, text: str, sizes=()):
+        super().__init__(text)
+        self.sizes = tuple(sizes)
 
 
 #: (the smallest size at holes and fillets as a part of the mesh size, elements around a full circle); thin places are refined below it by ``_untangle``
@@ -26,7 +31,12 @@ MAX_ROUNDS = 7
 MAX_SPOTS = 1500
 
 
-def build_impl(out_dir: str, geometry: dict, *, size: float, name: str, seats=(), local=None, bond_gap: float = 0.0, threads: int = 1,
+def neighbours(size: float) -> tuple:
+    """The sizes to try when one fails for a reason that depends on the size: the next coarser one, the next finer one, and one more."""
+    return tuple(float("%.3g" % (size * k)) for k in (1.2, 1 / 1.2, 1.45))
+
+
+def build_impl(out_dir: str, geometry: dict, *, size: float, name: str, seats=(), local=None, bond_gap: float = 0.0,
           max_nodes: int = 300_000, ratio: float | None = None) -> dict:
     """Runs in the child process only (``structural/child.py``), as every gmsh call.  Mesh ``bodies.brep`` of ``out_dir`` and write ``<name>.npz``: nodes, tets (gmsh order turned into ours), body, tris, tri_face
     (the face of the STEP), tri_seat (the number of the bolt seat, -1 elsewhere).
@@ -34,15 +44,18 @@ def build_impl(out_dir: str, geometry: dict, *, size: float, name: str, seats=()
     Small holes and fillets are meshed down to ``size / ratio``.  Without ``ratio`` the finest one of RATIOS is taken that stays inside
     ``max_nodes``; the second mesh of a run gets the ratio of the first, so that both differ by their size only.
 
+    Always on one thread: gmsh's parallel tetrahedra (HXT) end in a memory error on assemblies, at every third size, and are slower.
+
     ``seats`` = ``[{"face": id of the plane, "centre": [x,y,z], "axis": [..], "radius": r}, ...]``; ``local`` = ``{face id: size}``."""
     import gmsh
     from motor_ai_sim.structural.fem import FROM_GMSH
     out = Path(out_dir)
     faces, bodies = geometry["faces"], geometry["bodies"]
+    (out / "mesh.at").unlink(missing_ok=True)
     gmsh.initialize(interruptible=False)
     try:
         opt = gmsh.option.setNumber
-        opt("General.Terminal", 0); opt("General.NumThreads", max(1, threads))
+        opt("General.Terminal", 0); opt("General.NumThreads", 1)
         gmsh.model.add("as_read")
         occ = gmsh.model.occ
         vols = [e for e in occ.importShapes(str(out / "bodies.brep")) if e[0] == 3]
@@ -50,6 +63,7 @@ def build_impl(out_dir: str, geometry: dict, *, size: float, name: str, seats=()
         if len(vols) != len(bodies):
             raise MeshingError("The bodies could not be read back (%d of %d)" % (len(vols), len(bodies)))
         read_face = _map_read_faces(gmsh, vols, geometry)                # gmsh face of "as_read" -> face id
+        seats = _on_their_planes(gmsh, seats, read_face)
         work = "as_read"
         disks = []
         if len(vols) > 1 or seats:
@@ -81,7 +95,7 @@ def build_impl(out_dir: str, geometry: dict, *, size: float, name: str, seats=()
             overlap, volumes = 0.0, [v[1] for v in vols]
         opt("Mesh.MeshSizeMax", size)
         opt("Mesh.MeshSizeExtendFromBoundary", EXTEND)
-        opt("Mesh.Algorithm", 6); opt("Mesh.Algorithm3D", 10 if threads > 1 or len(volumes) == 1 else 1)
+        opt("Mesh.Algorithm", 6); opt("Mesh.Algorithm3D", 10 if len(volumes) == 1 else 1)
         opt("Mesh.ElementOrder", 1); opt("Mesh.Optimize", 1)
         if local:
             _local_sizes(gmsh, local, read_face if work == "as_read" else None, faces, size)
@@ -100,13 +114,13 @@ def build_impl(out_dir: str, geometry: dict, *, size: float, name: str, seats=()
             refined = _untangle(gmsh, volumes, size, q)
             face_of, seat_of = _map_mesh_faces(gmsh, work, volumes, body_of, read_face, geometry, seats, size)
             gmsh.model.setCurrent(work)
-            _fill(gmsh, volumes)
+            _fill(gmsh, volumes, lambda v: _say(out, bodies[body_of[v]]["name"]))
         except MeshingError:
             raise
         except Exception as ex:                                          # noqa: BLE001 - gmsh's own text names tags nobody knows
-            raise MeshingError("The part could not be meshed with a size of %g mm. Try another size, or repair the STEP" % size) from ex
+            raise MeshingError("%s could not be meshed with a size of %g mm" % (_where(out), size), neighbours(size)) from ex
         gmsh.model.mesh.setOrder(2)
-        straightened = _straighten(gmsh, volumes)
+        straightened = _straighten(gmsh, volumes, size, lambda v: bodies[body_of[v]]["name"])
         nt, xyz, _ = gmsh.model.mesh.getNodes()
         xyz = xyz.reshape(-1, 3)
         place = np.full(int(nt.max()) + 1, -1)
@@ -114,7 +128,7 @@ def build_impl(out_dir: str, geometry: dict, *, size: float, name: str, seats=()
         for v in volumes:
             tets = gmsh.model.mesh.getElementsByType(11, v)[1].reshape(-1, 10)
             if not len(tets):
-                raise MeshingError("The body %s got no elements with a size of %g mm" % (bodies[body_of[v]]["name"], size))
+                raise MeshingError("The body %s got no elements with a size of %g mm" % (bodies[body_of[v]]["name"], size), neighbours(size))
             T.append(tets[:, FROM_GMSH]); B.append(np.full(len(tets), body_of[v]))
         T, B = np.concatenate(T).astype(np.int64), np.concatenate(B)
         used = np.unique(T)
@@ -241,15 +255,29 @@ def _untangle(gmsh, volumes, size: float, ratio: float) -> int:
                        ", ".join("%.1f" % v for v in hit[0, :3]))
 
 
-def _fill(gmsh, volumes) -> None:
+def _say(out: Path, body: str) -> None:
+    """The body that is being filled, for the message of a process that dies on it."""
+    (out / "mesh.at").write_text(body, encoding="utf-8")
+
+
+def _where(out: Path) -> str:
+    try:
+        return "The body " + (out / "mesh.at").read_text(encoding="utf-8")
+    except OSError:
+        return "The part"
+
+
+def _fill(gmsh, volumes, begin=lambda v: None) -> None:
     """Tetrahedra body by body, on the common surface mesh."""
     if len(volumes) == 1:
+        begin(volumes[0])
         gmsh.model.mesh.generate(3)
         return
     every = gmsh.model.getEntities()
     gmsh.option.setNumber("Mesh.MeshOnlyVisible", 1)
     try:
         for v in volumes:
+            begin(v)
             gmsh.model.setVisibility(every, 0)
             gmsh.model.setVisibility([(3, v)], 1, recursive=True)
             gmsh.model.mesh.generate(3)
@@ -266,8 +294,8 @@ def _estimate(gmsh) -> int:
 def _too_many(points: int, limit: int, size: float) -> MeshingError:
     step = size * math.sqrt(points / limit) * 1.1
     step = round(step, 1 if step < 10 else 0)
-    return MeshingError("A size of %g mm gives about %d thousand points; the limit is %d thousand. Try %g mm, or leave out small bodies and holes" %
-                        (size, points // 1000, limit // 1000, step))
+    return MeshingError("A size of %g mm gives about %d thousand points; the limit is %d thousand" % (size, points // 1000, limit // 1000),
+                        (step, float("%.3g" % (1.3 * step))))
 
 
 def _map_read_faces(gmsh, vols, geometry):
@@ -285,6 +313,25 @@ def _map_read_faces(gmsh, vols, geometry):
             if s[k] > 1e-2 * (1 + math.sqrt(a)):
                 raise MeshingError("The faces of %s could not be found again" % geometry["bodies"][b]["name"])
             out[t] = first + k
+    return out
+
+
+def _on_their_planes(gmsh, seats, read_face) -> list:
+    """The bolt seats with their centre and axis exactly on the flat face of the file.  The ones that come in are read off the display
+    triangles (single precision) and rounded: a ring 0.00001 mm beside its plane cuts a layer of that thickness into the part, which is
+    filled with tetrahedra of no volume ("folded elements" at most sizes, and memory errors in gmsh)."""
+    tag = {i: t for t, i in read_face.items()}
+    out = []
+    for s in seats:
+        t = tag.get(s["face"])
+        if t is None or gmsh.model.getType(2, t) != "Plane":
+            out.append(s)
+            continue
+        lo, _hi = gmsh.model.getParametrizationBounds(2, t)
+        p, n = np.array(gmsh.model.getValue(2, t, list(lo))), np.array(gmsh.model.getNormal(t, list(lo)))
+        n /= np.linalg.norm(n)
+        c = np.array(s["centre"], float)
+        out.append({**s, "centre": (c - np.dot(c - p, n) * n).tolist(), "axis": (n if np.dot(n, s["axis"]) >= 0 else -n).tolist()})
     return out
 
 
@@ -371,7 +418,7 @@ def _local_sizes(gmsh, local, read_face, faces, size):
 _MID = ((4, 0, 1), (5, 1, 2), (6, 2, 0), (7, 3, 0), (8, 3, 2), (9, 3, 1))
 
 
-def _straighten(gmsh, volumes) -> int:
+def _straighten(gmsh, volumes, size: float = 0.0, name=str) -> int:
     """A curved edge can fold a small element: the edges of such elements are made straight, nothing else."""
     n = 0
     for _ in range(8):
@@ -391,7 +438,8 @@ def _straighten(gmsh, volumes) -> int:
                 p = 0.5 * (np.array(gmsh.model.mesh.getNode(int(w[a]))[0]) + np.array(gmsh.model.mesh.getNode(int(w[b]))[0]))
                 gmsh.model.mesh.setNode(int(w[m]), p.tolist(), [])
         n += len(bad)
-    raise MeshingError("The mesh has folded elements. Try another size")
+    last = next(v for v in volumes if np.isin(gmsh.model.mesh.getElementsByType(11, v)[0], et[bad]).any())
+    raise MeshingError("The body %s gets folded elements with a size of %g mm" % (name(last), size), neighbours(size))
 
 
 def _outward(X, T, S):

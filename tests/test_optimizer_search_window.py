@@ -89,7 +89,8 @@ def run_search(monkeypatch):
 
 
 @pytest.mark.parametrize("algorithm", ["cmaes", "gradient"])
-def test_a_walking_window_stops_at_the_smallest_radius_that_can_be_made(run_search, algorithm):
+def test_a_walking_window_stops_at_the_smallest_radius_that_can_be_made(run_search, loaded, algorithm):
+    loaded(stator_fillet_r1=0.4)                                                         # a sharp corner (0) would stay as it is, unsearched
     m = Machine(lambda ov: 10.0 - ov["stator_fillet_r1"])                                # sharper corners look better
     state = run_search(m, [{"name": "stator_fillet_r1", "min": 0.0, "max": 1.0, "step": 0.1}], algorithm=algorithm,
                        auto_expand=True, max_rounds=6)

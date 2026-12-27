@@ -155,6 +155,31 @@ def winding_resistivity(temp_c: float) -> float:
     return 1.0 / ML.conductivity_at(card, float(temp_c))[0]
 
 
+def conductivity_of(part: str, temp_c: Optional[float], otherwise: float) -> Tuple[float, bool]:
+    """Conductivity of the material of a part [S/m] at ``temp_c``, and whether its card gives it.  An insulator, or a card that says zero, carries no current; a metal
+    whose card says nothing gets ``otherwise``."""
+    from motor_ai_sim import materials as ML
+    from motor_ai_sim.material_context import get_request_materials
+    from motor_ai_sim.simulation.static3d.motor_geometry import effective_material_assignments
+    name = str(effective_material_assignments().get(part) or "")
+    own = ((get_request_materials() or {}).get("materials") or {}).get(name)
+    kinds = [own.get("category") or "steel"] if own else [k for k in ("conductor", "steel", "magnet", "insulator") if ML.canonical_material_name(name) in (ML._load().get(k) or {})]
+    if not kinds:
+        return float(otherwise), False
+    card = ML.material_from_dict(kinds[0], name, own) if own else ML.get_material(kinds[0], name)
+    sigma = ML.conductivity_at(card, temp_c)[0]
+    row = own or ML._load()[kinds[0]][ML.canonical_material_name(name)]
+    if sigma > 0.0 or kinds[0] == "insulator" or row.get("sigma") is not None:
+        return float(sigma), True
+    return float(otherwise), False
+
+
+def shaft_conductivity(temp_c: Optional[float]) -> Tuple[float, bool]:
+    """:func:`conductivity_of` the shaft; a metal whose card says nothing is taken as the 2-D solver takes it."""
+    from motor_ai_sim.simulation.fem_solver_2d import SIGMA_SHAFT
+    return conductivity_of("shaft", temp_c, SIGMA_SHAFT)
+
+
 def _parts(tm: Any, section: Any) -> List[Dict[str, Any]]:
     from motor_ai_sim.simulation.static3d.viewer import _region_materials
     mats = _region_materials(section)

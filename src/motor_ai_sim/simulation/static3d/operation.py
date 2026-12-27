@@ -28,8 +28,10 @@ import numpy as np
 
 from .magnets import MagnetLoss, MagnetState, same_places
 from .omega import OmegaModel, OmegaSolution, in_the_plane
+from . import shaft_loss, sheet_loss
 from .rotation import torque, turning_field
-from .sheet_loss import SheetLoss, own_field
+from .shaft_loss import ShaftLoss
+from .sheet_loss import SheetLoss
 from .slot_loss import SlotLoss
 from .strip_coil import coil_angles_deg
 from .strip_loss import StripLoss
@@ -107,6 +109,7 @@ class Operation:
         self.names = list(machine.drive)
         self._kept: Dict[int, Tuple[Optional[OmegaSolution], OmegaSolution, Any]] = {}        #: position -> the last solution there, whole and section, and its load
         self._around: Dict[int, Tuple[OmegaSolution, Optional[OmegaSolution]]] = {}         #: position -> what was solved last there, for the inductances
+        self._slopes: Dict[int, Tuple[OmegaSolution, Dict[Any, Any]]] = {}                    #: the machine linearised, for the harmonics of currents in sheets and shaft
         self._axis: Optional[Tuple[float, int]] = None
         self.loop: Optional[np.ndarray] = None                                                #: what flows round a closed delta, in every coil alike, at the positions of a sixth [A]
         self.magnets: Optional[MagnetState] = None                                            #: what the magnets have lost; None = as new
@@ -360,7 +363,7 @@ class Operation:
     # ── a period ──
     def period(self, current_rms: float, gamma_deg: float = 0.0, *, rpm: float = 0.0, parallel: int = 1, ends: bool = True, resistance: float = 0.0,
                watch: Optional[Callable[..., None]] = None, magnet_sigma: float = 0.0, slice_mm: float = 0.0, sheets: bool = False,
-               strip_resistivity: float = 0.0, every: int = 1, slopes: Sequence[int] = (), keep: Optional[Dict[str, Dict[str, Tuple[Any, ...]]]] = None,
+               shaft_sigma: float = 0.0, strip_resistivity: float = 0.0, every: int = 1, slopes: Sequence[int] = (), keep: Optional[Dict[str, Dict[str, Tuple[Any, ...]]]] = None,
                density: bool = False, wear: bool = False, delta: bool = False, closed: bool = True) -> Dict[str, Any]:
         """The machine over a period.  ``current_rms`` of one COIL [A]; ``parallel`` paths of the winding, ``resistance`` of a phase between terminal and star
         [Ohm].  Torque [N m], linkages of a phase at its terminals [Wb], voltages [V]; ``flat_*`` are the same without ends.
@@ -370,7 +373,8 @@ class Operation:
 
         ``sheets``: the loss in the sheets (:class:`sheet_loss.SheetLoss`), with ends also that of the currents in their plane, held off by their own field.
         ``magnet_sigma`` [S/m]: the loss in the magnets, whole or in slices of
-        ``slice_mm`` along the shaft (:class:`magnets.MagnetLoss`).  ``strip_resistivity`` [Ohm m]: what the strips lose beyond their plain resistance, ``slots`` in
+        ``slice_mm`` along the shaft (:class:`magnets.MagnetLoss`).  ``shaft_sigma`` [S/m]: the loss in the shaft, whose currents hold off the field that drives them
+        (:class:`shaft_loss.ShaftLoss`).  ``strip_resistivity`` [Ohm m]: what the strips lose beyond their plain resistance, ``slots`` in
         the stack (:class:`slot_loss.SlotLoss`) and ``strips`` in the end turns (:class:`strip_loss.StripLoss`; beside it ``plain``, the loss of an even current there).
 
         ``every``: only every so many-th position.  ``slopes``: positions at which the incremental inductances are made, once, around what was solved last there:
@@ -394,6 +398,9 @@ class Operation:
             wanted[k]["sheets"] = (js, SheetLoss.sample, m.index)
         if eddy is not None:
             wanted["whole"]["magnets"] = (None, MagnetLoss.sample, eddy.tri, eddy.z)
+        shafts = {k: ShaftLoss(self.machine, shaft_sigma, m) for k, m in (("flat", self.flat0), ("whole", None)) if k == "flat" or ends} if shaft_sigma > 0.0 and rpm else {}
+        for k, m in shafts.items():
+            wanted[k]["shaft"] = (js, ShaftLoss.sample, *m.place)
         strips = StripLoss(self.machine, strip_resistivity) if strip_resistivity > 0.0 and rpm and ends else None
         if strips is not None:
             wanted["whole"]["strips"] = (js, StripLoss.sample, *strips.points)
@@ -432,6 +439,8 @@ class Operation:
             for k, m in steel.items():
                 if "sheets" in f[k]:
                     m.samples.append(f[k]["sheets"])
+            for k, m in shafts.items():
+                m.fields.append(f[k]["shaft"])
         if slopes:
             for got in self._ask([("_inductances", [j for j in q if j in slopes]) for q in self._shares(js)]):
                 for j, k, M in got:
@@ -458,8 +467,15 @@ class Operation:
             else:
                 out["magnets"] = eddy.loss(seconds)
         for k, m in steel.items():
-            out["sheets" if k == "whole" else "flat_sheets"] = m.loss(rpm / 60.0 * p, **({"density": density, "own": lambda *a: self._own_field(js, *a)} if k == "whole" else {}))
-        told(0.9)
+            out["sheets" if k == "whole" else "flat_sheets"] = m.loss(rpm / 60.0 * p, **({"density": density, "own": lambda tasks: self._own_field(js, "sheets", tasks)}
+                                                                                         if k == "whole" else {}))
+        told(0.7)
+        for k, m in shafts.items():
+            own = (lambda q, power, tasks, k=k: self._own_field(js, k, tasks, q, power))
+            out["shaft" if k == "whole" else "flat_shaft"] = m.loss(rpm / 60.0 * p, own, **({"like": out["flat_shaft"], "density": density} if k == "whole" else {"harmonics": 8}))
+        if steel or shafts:
+            self._everybody("_drop_slopes")
+        told(0.95)
         for k, m in slots.items():
             out["slots" if k == "whole" else "flat_slots"] = m.loss(rpm / 60.0 * p, answer[k])
         if strips is not None:
@@ -496,22 +512,31 @@ class Operation:
             out.append({**e, **brought})
         return out, None if state is None else state.points
 
-    def _own_field(self, js: Sequence[int], number: int, sigma: float, tasks: Sequence[Tuple[float, Any]]) -> List[Any]:
-        """:func:`sheet_loss.own_field` with every harmonic around another one of the positions ``js`` as they were solved last, by whoever has it."""
-        asked = [(i, js[i % len(js)], q) for i, q in enumerate(tasks)]
-        out: List[Any] = [None] * len(asked)
-        for got in self._ask([("_currents_in_sheets", number, sigma, [q for q in asked if q[1] in share]) for share in self._shares(js)]):
+    def _own_field(self, js: Sequence[int], where: str, tasks: Sequence[Any], *body: Any) -> List[Any]:
+        """The harmonics ``tasks`` of the currents in the sheets (:func:`sheet_loss.own_field`) or in the shaft ``body`` (:func:`shaft_loss.own_field`; ``where``: of the
+        ``flat`` or the ``whole`` machine), shared out among the workers.  Each solves its own around one of the positions it solved last."""
+        shares = self._shares(js)
+        asked = [[(i, tasks[i]) for i in range(k, len(tasks), len(shares))] for k in range(len(shares))]
+        out: List[Any] = [None] * len(tasks)
+        for got in self._ask([("_alternating", share[len(share) // 2], where, mine, *body) for share, mine in zip(shares, asked)]):
             for i, what in got:
                 out[i] = what
         return out
 
-    def _currents_in_sheets(self, number: int, sigma: float, asked: Sequence[Tuple[int, int, Tuple[float, Any]]]) -> List[Tuple[int, Any]]:
-        out = []
-        for j in dict.fromkeys(q[1] for q in asked):
-            sol, mine = self._kept[j][0], [q for q in asked if q[1] == j]
-            out += zip([q[0] for q in mine], own_field(sol, number, sigma, [q[2] for q in mine]))
+    def _alternating(self, j: int, where: str, asked: Sequence[Tuple[int, Any]], *body: Any) -> List[Tuple[int, Any]]:
+        if not asked:
+            return []
+        k, tasks = int(where == "flat"), [q[1] for q in asked]
+        sol = self._kept[j][k]
+        if k not in self._slopes or self._slopes[k][0] is not sol:
+            self._slopes[k] = (sol, {})
+        made = self._slopes[k][1]
+        return list(zip([q[0] for q in asked], shaft_loss.own_field(sol, *body, tasks, made) if body else sheet_loss.own_field(sol, tasks, made)))
+
+    def _drop_slopes(self) -> None:
+        for sol, _made in self._slopes.values():
             sol.model.release()
-        return out
+        self._slopes = {}
 
     def _inductances(self, js: Sequence[int]) -> List[Tuple[int, str, np.ndarray]]:
         """``d linkage / d current`` around what was solved last at the positions ``js``, of the section and of the whole machine."""

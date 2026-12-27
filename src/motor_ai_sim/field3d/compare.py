@@ -22,6 +22,11 @@ def _henry(key: str) -> Callable[[Mapping[str, float]], Optional[float]]:
     return lambda n: None if n.get(key) is None else n[key] * 1e-3
 
 
+def _of_the_terminals(key: str) -> Callable[[Mapping[str, float]], Optional[float]]:
+    """Read off the solved waveform, where the result has it."""
+    return lambda n: n.get(key + "_solved_V", n.get(key + "_V"))
+
+
 def _copper_dc(n: Mapping[str, float]) -> Optional[float]:
     if n.get("P_cu_dc_W") is not None:
         return n["P_cu_dc_W"]
@@ -44,6 +49,8 @@ MAIN: Tuple[Tuple[str, str, float, Partner, str], ...] = (
     ("flux_linkage_pm_Wb", "mWb", 1e3, "psi_pm_Wb", "pct"),
     ("flux_linkage_Wb", "mWb", 1e3, _load_flux, "pct"),
     ("emf_phase_rms_V", "V", 1.0, None, "pct"),
+    ("voltage_line_peak_V", "V", 1.0, _of_the_terminals("V_line_peak"), "pct"),
+    ("voltage_line_rms_V", "V", 1.0, _of_the_terminals("V_line_rms"), "pct"),
     ("inductance_d_H", "µH", 1e6, _henry("Ld_mH"), "pct"),
     ("inductance_q_H", "µH", 1e6, _henry("Lq_mH"), "pct"),
     ("inductance_end_H", "µH", 1e6, None, "pct"),
@@ -180,6 +187,8 @@ def tables(doc: Mapping[str, Any], two_d: Mapping[str, Any]) -> Dict[str, Any]:
             notes.append("magnet_slices")
         if k in n3 and STEEL.get(k) in (how.get("sheet_resistivity_assumed") or []):
             notes.append("sheet_resistivity")
+        if k == "loss_shaft_W" and n3.get(k) and how.get("shaft_conductivity_S_m"):
+            notes.append("shaft_currents")
         losses.append(_row(k, "W", n3.get(k), None if other else _partner(p, n2), "pct", notes))
     v = [r["value"] for r in losses]
     ref = [r["ref"] for r in losses]

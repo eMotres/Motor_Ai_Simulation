@@ -24,7 +24,8 @@ import copy
 import math
 import time
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+from types import MappingProxyType
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -846,9 +847,10 @@ class OmegaModel:
         half = x @ F.T
         return (out - half - half.T + x @ (K @ x.T)) * self.copies
 
-    def tangent(self, sol: OmegaSolution):
+    def tangent(self, sol: OmegaSolution, even: Mapping[int, float] = MappingProxyType({})):
         """The problem linearised at a solved state: matrix of the potential (the preconditioner is made ready for it), one right side per coil group,
-        ``integral(T0_i . D . T0_j)``, and the slope ``D`` in every point of each saturating part."""
+        ``integral(T0_i . D . T0_j)``, and the slope ``D`` in every point of each saturating part.  ``even``: numbers of materials that are taken with this one
+        slope [H/m] everywhere instead."""
         s, names = self.space, [] if self.source is None else self.source.names
         data, f, TT = self._part(sol.linear_iron or not self._iron)
         out, F = TT.copy(), f.copy()
@@ -856,7 +858,10 @@ class OmegaModel:
         tens = []
         if self._iron and not sol.linear_iron:
             for p, g, h in zip(self._steel()[0], self._iron, sol.state):
-                D = g["law"].linearise(h)[2] * (1.0 if g["on"] is None else g["on"][:, None, None, :])
+                D = g["law"].linearise(h)[2]
+                if g["number"] in even:
+                    D = np.multiply.outer(even[g["number"]] * np.eye(3), np.ones(D.shape[2:]))
+                D = D * (1.0 if g["on"] is None else g["on"][:, None, None, :])
                 p.add(dK, D)
                 tens.append(D)
                 if g["T0"] is not None:

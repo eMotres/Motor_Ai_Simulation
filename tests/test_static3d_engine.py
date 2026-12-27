@@ -258,13 +258,13 @@ def test_values_between_the_solved_ones_follow_the_same_series():
     assert real._between([1.0, -1.0], 4) == pytest.approx([1.0, 0.0, -1.0, 0.0], abs=1e-12)
 
 
-def test_a_period_gives_every_number_of_the_page_but_one(at_work):
-    """Torque, voltage, inductances and losses of one run; the one that is not calculated yet is missing, not zero."""
+def test_a_period_gives_every_number_of_the_page(at_work):
+    """Torque, voltage, inductances and all losses of one run."""
     from motor_ai_sim.field3d import compare
     spec, run, told = at_work
     n = {k: v["value"] for k, v in run.doc["numbers"].items()}
-    assert {"torque_mean_Nm", "torque_ripple_pct", "emf_phase_rms_V", "flux_linkage_pm_Wb", "flux_linkage_Wb", "inductance_d_H", "inductance_q_H", "inductance_end_H", "k_flux", "loss_copper_dc_W",
-            "loss_copper_ac_W", "loss_iron_stator_W", "loss_iron_rotor_W", "loss_magnet_W", "demag_margin_min_T", "magnet_lost_pct"} <= set(n) and "loss_shaft_W" not in n
+    assert {"torque_mean_Nm", "torque_ripple_pct", "emf_phase_rms_V", "voltage_line_peak_V", "voltage_line_rms_V", "flux_linkage_pm_Wb", "flux_linkage_Wb", "inductance_d_H", "inductance_q_H", "inductance_end_H", "k_flux", "loss_copper_dc_W",
+            "loss_copper_ac_W", "loss_iron_stator_W", "loss_iron_rotor_W", "loss_magnet_W", "loss_shaft_W", "demag_margin_min_T", "magnet_lost_pct"} <= set(n)
     assert all(n[k] > 0.0 for k in n if k.startswith(("loss_", "inductance_", "flux_", "torque_", "emf_"))) and 0.8 < n["k_flux"] < 1.0
     assert run.doc["numbers"]["torque_mean_Nm"]["method"] == "energy" and n["inductance_end_H"] < 0.5 * n["inductance_q_H"]
     g, left = run.mesh(), run.field(0, "br_left_pct")                                          # the number of the magnets is the mean of their map
@@ -274,7 +274,7 @@ def test_a_period_gives_every_number_of_the_page_but_one(at_work):
     assert n["magnet_lost_pct"] == pytest.approx(100.0 - (volume[of] @ left[of]) / volume[of].sum(), abs=1e-4) and 0.0 <= n["magnet_lost_pct"] < 2.0
     assert run.doc["solver"]["magnets_settled"] is True
     t = compare.tables(run.doc, {"missing": "no_run"})
-    assert t["total"]["value"] is None and "not_complete" in t["total"]["notes"]
+    assert t["total"]["value"] == pytest.approx(sum(v for k, v in n.items() if k.startswith("loss_"))) and "not_complete" not in t["total"]["notes"]
     assert any(p["stage"] == "solve" and "/" in p["text"] for p in told) and run.doc["solver"]["converged"] is True
     how = run.doc["solver"]
     assert how["work_apart_pct"] < 1.0 and "work_apart" not in run.doc["warnings"] and how["torque_from_linkages_Nm"] == pytest.approx(n["torque_mean_Nm"], rel=0.01)
@@ -285,6 +285,7 @@ def test_a_period_gives_every_number_of_the_page_but_one(at_work):
     assert how["sheet_resistivity_assumed"] == ["stator", "rotor"] and set(how["sheet_resistivity_Ohm_m"].values()) == {5.5e-7}            # the card of this steel says nothing
     assert n["loss_copper_ac_W"] == pytest.approx(how["copper_beyond_dc_in_slots_W"] + how["copper_beyond_dc_in_end_turns_W"]) and min(how["slots_up_to_harmonic"], how["end_turns_up_to_harmonic"]) >= 5
     assert 0.5 < how["copper_beyond_dc_in_slots_W"] / how["copper_beyond_dc_in_slots_of_the_section_W"] < 0.95                   # towards the ends of a stack the field across the slots falls: 0.8 and 0.7 here
+    assert how["shaft_conductivity_S_m"] > 1e6 and 0.0 < n["loss_shaft_W"] < min(how["loss_shaft_unhindered_W"], how["loss_shaft_of_the_section_W"])   # held off by their own field and by the way round
     delta = spec["inputs"]["star_delta"] == "delta"                                                                              # what a closed triangle has on top
     assert ("round_the_delta" in how) == ("loss_copper_circulating_W" in n) == delta and not {"delta_current_missing", "delta_current_unsettled"} & set(run.doc["warnings"])
     if delta:
@@ -304,7 +305,7 @@ def test_the_period_is_there_with_one_picture(at_work):
     assert [s["electrical_deg"] for s in d["states"]] == pytest.approx([360.0 * j / n for j in range(n)])
     assert all(len(d["series"][k]) == n for k in ("torque_Nm", "flux_linkage_A_Wb", "emf_A_V"))
     assert np.mean(d["series"]["torque_Nm"]) == pytest.approx(d["numbers"]["torque_mean_Nm"]["value"])
-    assert {"B", "coil_J", "J", "demag_margin", "br_left_pct", "p_iron", "p_magnet"} <= set(run.fields(0)) and run.fields(1) == []
+    assert {"B", "coil_J", "J", "demag_margin", "br_left_pct", "p_iron", "p_magnet", "p_solid"} <= set(run.fields(0)) and run.fields(1) == []
 
 
 def test_the_current_works_against_the_voltage_of_the_magnets(at_work):
@@ -324,6 +325,22 @@ def test_the_current_works_against_the_voltage_of_the_magnets(at_work):
     assert ("daxis_2d_elsewhere" in d["warnings"]) == (abs(d["solver"]["daxis_2d_off_deg"]) > 2.0)
 
 
+def test_the_voltage_at_the_terminals(at_work):
+    """Resistance and change of the linkage of the run's own curves, two phases against each other in a star, without what they have in common in a delta."""
+    spec, run, _told = at_work
+    d, given, n = run.doc, spec["inputs"], {k: v["value"] for k, v in run.doc["numbers"].items()}
+    paths = 2.0 if given["connection"].endswith("P") else 1.0
+    psi, i = np.array(d["series"]["flux_linkage_A_Wb"]), np.array([s["current_A"]["A"] for s in d["states"]]) * paths
+    N, w = len(psi), 2.0 * math.pi * given["rpm"] / 60.0 * spec["geometry"]["num_poles"] / 2.0
+    k = np.fft.fftfreq(N, 1.0 / N) * (np.arange(N) != N // 2)
+    v = w * np.fft.ifft(1j * k * np.fft.fft(psi)).real + n["loss_copper_dc_W"] / (3.0 * given["current_A_rms"] ** 2) * i
+    b, c = np.roll(v, N // 3), np.roll(v, 2 * N // 3)
+    line = v - (v + b + c) / 3.0 if given["star_delta"] == "delta" else v - b
+    assert n["voltage_line_rms_V"] == pytest.approx(math.sqrt(float((line ** 2).mean())), rel=2e-3)
+    assert n["voltage_line_peak_V"] == pytest.approx(np.abs(line).max(), rel=1e-2)
+    assert n["voltage_line_peak_V"] > n["voltage_line_rms_V"] * math.sqrt(2.0) * 0.95
+
+
 def test_the_pictures_hold_the_losses_of_the_table(at_work):
     """Summed over the mesh, a loss map gives the watts of its part."""
     _spec, run, _told = at_work
@@ -333,7 +350,7 @@ def test_the_pictures_hold_the_losses_of_the_table(at_work):
     volume = 0.5 * np.abs(a[0] * b[1] - a[1] * b[0])[None] * np.diff(np.asarray(m["z"], float))[:, None]
     copies = len(run.doc["symmetry"]["copies"])
     n = {k: v["value"] for k, v in run.doc["numbers"].items()}
-    for name, watts in (("p_iron", n["loss_iron_stator_W"] + n["loss_iron_rotor_W"]), ("p_magnet", n["loss_magnet_W"])):
+    for name, watts in (("p_iron", n["loss_iron_stator_W"] + n["loss_iron_rotor_W"]), ("p_magnet", n["loss_magnet_W"]), ("p_solid", n["loss_shaft_W"])):
         q = np.asarray(run.field(0, name), float).reshape(volume.shape)
         assert copies * float(np.nansum(q * volume)) == pytest.approx(watts, rel=1e-2), name
 

@@ -39,6 +39,8 @@ AXIS_APART = 2.0
 REPEATS = (5e-3, 2e-2)
 #: per cent: mean torque from the co-energy against the work of the currents over the period
 WORK_APART = 1.0
+#: S/m: a sleeve around the magnets that conducts better has currents to speak of; one of carbon fibre is far below
+SLEEVE_CONDUCTS = 1e4
 
 
 class _Cancelled(Exception):
@@ -288,7 +290,7 @@ def _doubts(r: Mapping[str, Any], apparent: float, sign: float = 1.0) -> Tuple[L
 
 def _turning(spec: Mapping[str, Any], out: Any, go_on: Callable[..., None], hold: List[Any]) -> None:
     """One sixth of an electrical period without current and with the current of the 2-D point: torque, voltage, inductances, magnets, losses."""
-    from motor_ai_sim.field3d.engine import currents, hot_magnet, magnet_conductivity, solved_gamma, winding_resistivity
+    from motor_ai_sim.field3d.engine import conductivity_of, currents, hot_magnet, magnet_conductivity, shaft_conductivity, solved_gamma, winding_resistivity
     from motor_ai_sim.field3d.settings import passes
     from .magnets import MagnetState
     from .operation import Operation
@@ -339,10 +341,12 @@ def _turning(spec: Mapping[str, Any], out: Any, go_on: Callable[..., None], hold
     warm = given.get("coil_temp_c")
     rho = winding_resistivity(float(warm)) if warm is not None else 0.0
     sigma, said_so = magnet_conductivity()
+    shaft, shaft_said = shaft_conductivity(given.get("magnet_temp_c")) if "shaft" in m.names else (0.0, True)            # as warm as the magnets, like in the 2-D solver
+    copper = rho * (coil_rms / (m.coil.strip_w * m.coil.strip_h)) ** 2 * 1e3 * m.coil.copper_volume() * len(coil_angles_deg(section.geo))                # W; A2/mm4, mm3
     keep = {"whole": {"magnets": (range(n), _in_magnets, *where), "picture": ((0,), _picture)}}
     delta = str(given.get("star_delta") or "").lower().startswith("d")
     under = dict(rpm=rpm, parallel=paths, watch=done, magnet_sigma=sigma, slice_mm=float(section.geo.get("magnet_lamination") or 0.0), sheets=True, density=True,
-                 strip_resistivity=rho, slopes=tuple(_spread(n)), keep=keep, delta=delta)
+                 shaft_sigma=shaft, strip_resistivity=rho, resistance=copper / (3.0 * (coil_rms * paths) ** 2) if coil_rms else 0.0, slopes=tuple(_spread(n)), keep=keep, delta=delta)
     try:
         MagnetState(m, m.model)
         under["wear"] = True
@@ -364,6 +368,9 @@ def _turning(spec: Mapping[str, Any], out: Any, go_on: Callable[..., None], hold
     out.number("k_flux", pm / pm_flat)
     if e0 is not None:
         out.number("emf_phase_rms_V", math.sqrt(float((e0 ** 2).mean())))
+        if rho:                                                                              # a winding of no known temperature has no known resistance
+            out.number("voltage_line_peak_V", r["voltage_line_peak"])
+            out.number("voltage_line_rms_V", r["voltage_line_rms"])
     a0, sense = w.axis
     L, ends = [], []
     for j in under["slopes"]:
@@ -379,8 +386,7 @@ def _turning(spec: Mapping[str, Any], out: Any, go_on: Callable[..., None], hold
     for q in bad:
         out.warning(q)
     if rho:
-        area = m.coil.strip_w * m.coil.strip_h
-        out.number("loss_copper_dc_W", rho * (coil_rms / area) ** 2 * 1e3 * m.coil.copper_volume() * len(coil_angles_deg(section.geo)))       # A2/mm4, mm3
+        out.number("loss_copper_dc_W", copper)
     iron = np.full(m.model.material.size, np.nan)
     if turns:
         steel = r["sheets"]["parts"]
@@ -413,6 +419,14 @@ def _turning(spec: Mapping[str, Any], out: Any, go_on: Callable[..., None], hold
         more["magnet_slices"], more["magnet_slice_mm"] = eddy["slices"], eddy["slice_mm"]
     if not said_so:
         out.warning("magnet_conductivity_assumed")
+    more["shaft_conductivity_S_m"], more["shaft_conductivity_of_the_card"], hub = shaft, shaft_said, r.get("shaft")
+    if turns:
+        out.number("loss_shaft_W", hub["loss"] if hub else 0.0)
+        if float(section.geo.get("sleeve_thickness") or 0.0) > 0.0 and conductivity_of("sleeve", given.get("magnet_temp_c"), 0.0)[0] > SLEEVE_CONDUCTS:
+            out.warning("sleeve_currents_missing")
+    if hub:
+        more["loss_shaft_of_the_section_W"], more["loss_shaft_unhindered_W"] = r["flat_shaft"]["loss"], hub["unhindered"]
+        more["loss_shaft_by_frequency"] = [[f, p] for f, p, _free, solved in hub["by_frequency"] if solved]
     if "lost" in r:
         out.number("magnet_lost_pct", r["lost"]["flux_lost_pct"])
         more["magnet_lost_by_slab_mm_pct"], more["magnets_settled"] = r["lost"]["flux_lost_pct_by_slab"], bool(r["lost"]["settled"])
@@ -433,7 +447,8 @@ def _turning(spec: Mapping[str, Any], out: Any, go_on: Callable[..., None], hold
     for j in range(steps):                                                                   # the period is there in full, its pictures only once
         more_fields = {**cells, **magnets, **({"coil_J": coil_J} if coil_J is not None else {})} if j == 0 else {}
         out.state(j * step_deg / section.pole_pairs, electrical_deg=j * step_deg, currents=w.currents(j, math.sqrt(2.0) * coil_rms, gamma), fields=j == 0, **more_fields)
-    out.mean(p_iron=iron if turns else None, p_magnet=_on_cells(m, *where[:2], eddy["density"]) if eddy else None)
+    out.mean(p_iron=iron if turns else None, p_magnet=_on_cells(m, *where[:2], eddy["density"]) if eddy else None,
+             p_solid=_on_cells(m, hub["slabs"], hub["triangles"], hub["density"]) if hub else None)
     out.series("torque_Nm", np.tile(r["torque_points"], 6), "energy")
     out.series("flux_linkage_A_Wb", np.array(r["linkage"])[:, 0])
     if e0 is not None:

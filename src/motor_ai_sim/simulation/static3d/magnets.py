@@ -35,7 +35,7 @@ import scipy.sparse.linalg as spl
 from .omega import MU0, FadingMagnet, OmegaModel, OmegaSolution
 from .prism import GW, GZ, PHI, TRI_L, TRI_W, _DPHI_L, _line_p2
 
-__all__ = ["MagnetState", "BlockCurrents", "MagnetLoss", "same_places", "curve_of"]
+__all__ = ["MagnetState", "EdgeFunctions", "BlockCurrents", "MagnetLoss", "along_the_shaft", "later_sixths", "same_places", "curve_of"]
 
 _EDGE = ((0, 1), (1, 2), (2, 0))
 
@@ -186,21 +186,26 @@ class MagnetState:
                 "flux_lost_pct_by_slab": [(float(z[k]), float(z[k + 1]), 100.0 * (1.0 - float((a * p).sum() / a.sum()))) for k, p in zip(self.slabs, part)]}
 
 
-class BlockCurrents:
-    """Loss of the eddy currents in straight blocks: triangles ``p`` (2, V) [m], ``t`` (3, T), over the ``levels`` [m] of one block along the shaft.  Triangles
-    that share an edge are one body; ``ties`` = ``(slaves, masters, sign)``: vertices on the cuts of a sector where a body goes on in the next sector."""
+class EdgeFunctions:
+    """Second-order edge functions on the triangles ``p`` (2, V) [m], ``t`` (3, T): vectors of the plane, continuous along every edge and zero along the outline of the
+    bodies the triangles make.  Triangles that share an edge are one body; ``ties`` = ``(slaves, masters, sign)``: vertices on the cuts of a sector where a body
+    goes on in the next sector.
 
-    def __init__(self, p: np.ndarray, t: np.ndarray, levels: Sequence[float], conductivity: float, ties: Optional[Tuple[np.ndarray, np.ndarray, float]] = None):
-        self.sigma, z = float(conductivity), np.asarray(levels, float)
-        T, V, h = t.shape[1], p.shape[1], np.diff(z)
+    ``n`` unknowns; ``loc`` (8, T) their numbers and ``sg`` the signs of the eight functions of a triangle; ``w`` (6 points, 8, 2, T) and ``c`` (6 points, 8, T) the
+    functions and their curl; ``C`` and ``W`` the integrals of the products of either.
+
+    ``n0``, ``loc0`` (6, T), ``sg0``: the quadratic functions of place that vanish on the outline; ``dphi`` (6 points, 2, 6, T) the slopes of the six of a triangle."""
+
+    def __init__(self, p: np.ndarray, t: np.ndarray, ties: Optional[Tuple[np.ndarray, np.ndarray, float]] = None):
+        T, V = t.shape[1], p.shape[1]
         q = p[:, t]
         e1, e2 = q[:, 1] - q[:, 0], q[:, 2] - q[:, 0]
         det = e1[0] * e2[1] - e1[1] * e2[0]
-        if np.any(det <= 0.0) or np.any(h <= 0.0):
-            raise ValueError("triangles must be positively oriented and levels must rise")
+        if np.any(det <= 0.0):
+            raise ValueError("triangles must be positively oriented")
         area, k = 0.5 * det, 1.0 / det
         g1, g2 = np.stack([e2[1], -e2[0]]) * k, np.stack([-e1[1], e1[0]]) * k
-        dl = np.stack([-(g1 + g2), g1, g2])                                                                                                                 # (3, 2, T)
+        dl = np.stack([-(g1 + g2), g1, g2])                                                    # (3, 2, T)
         # edges, held at zero on the surface, tied across the cuts
         ev = np.stack([np.stack([t[i], t[j]]) for i, j in _EDGE], 1)
         orient = np.where(ev[0] < ev[1], 1.0, -1.0)
@@ -228,8 +233,9 @@ class BlockCurrents:
         nE = own.size
         self.n = 2 * nE + 2 * T
         ed = num[inv]
-        self._loc = np.concatenate([ed, np.where(ed >= 0, ed + nE, -1), 2 * nE + np.arange(2 * T).reshape(2, T)])
-        self._sg = np.concatenate([orient * odd[inv], even[inv], np.ones((2, T))])
+
+        self.loc = np.concatenate([ed, np.where(ed >= 0, ed + nE, -1), 2 * nE + np.arange(2 * T).reshape(2, T)])
+        self.sg = np.concatenate([orient * odd[inv], even[inv], np.ones((2, T))])
         # the eight functions and their curl at the points
         L = TRI_L
         w, c = np.empty((6, 8, 2, T)), np.empty((6, 8, T))
@@ -240,54 +246,89 @@ class BlockCurrents:
         for m, (i, j, l) in enumerate(((0, 1, 2), (1, 2, 0))):
             w[:, 6 + m] = L[:, l][:, None, None] * (L[:, i][:, None, None] * dl[j][None] - L[:, j][:, None, None] * dl[i][None])
             c[:, 6 + m] = (3.0 * L[:, l] - 1.0)[:, None] * k
-        self._w, self._c, self._area = w, c, area
-        C = self._matrix(np.einsum("q,qaT,qbT->abT", TRI_W, c, c, optimize=True) * area)
-        W = self._matrix(np.einsum("q,qadT,qbdT->abT", TRI_W, w, w, optimize=True) * area)
-        # along the shaft: quadratics that vanish at both faces, in the modes of (stiffness, mass)
-        nz = h.size
-        M, S = np.zeros((2 * nz + 1,) * 2), np.zeros((2 * nz + 1,) * 2)
-        m1 = np.array([[4.0, 2.0, -1.0], [2.0, 16.0, 2.0], [-1.0, 2.0, 4.0]]) / 30.0
-        s1 = np.array([[7.0, -8.0, 1.0], [-8.0, 16.0, -8.0], [1.0, -8.0, 7.0]]) / 3.0
-        for i in range(nz):
-            at = slice(2 * i, 2 * i + 3)
-            M[at, at] += h[i] * m1
-            S[at, at] += s1 / h[i]
-        self.z = (z[:-1, None] + h[:, None] * GZ[None]).ravel()                                 #: where dB/dt is wanted along the block
-        self._wz = (h[:, None] * GW[None]).ravel()
-        mu, vec = sla.eigh(S[1:-1, 1:-1], M[1:-1, 1:-1])
-        chi = np.zeros((3 * nz, 2 * nz + 1))
-        for i in range(nz):
-            chi[3 * i:3 * i + 3, 2 * i:2 * i + 3] = _line_p2(GZ)[0]
-        self._modes = (chi[:, 1:-1] @ vec) * self._wz[:, None]                                  # (points, modes)
-        self._levels, self._vec = z, vec
-        self._lu = [spl.splu((C + m * W).tocsc()) for m in mu]
-        # T along the shaft: quadratic in the plane, zero on the surface
-        self.length = float(z[-1] - z[0])
+        self.w, self.c, self.area = w, c, area
+        self.C = self.matrix(np.einsum("q,qaT,qbT->abT", TRI_W, c, c, optimize=True) * area)
+        self.W = self.matrix(np.einsum("q,qadT,qbdT->abT", TRI_W, w, w, optimize=True) * area)
+        # functions of place: vertices, then middles of the edges
         outer = np.zeros(V, bool)
         shut = np.flatnonzero(~free)
         outer[a[shut]] = outer[b[shut]] = True
-        shutv = np.zeros(V, bool)
-        np.logical_or.at(shutv, node, outer)
-        shutv = shutv[node]
+        if ties is not None and len(ties[0]) and float(ties[2]) < 0.0:                          # the axis of an antiperiodic sector is tied to its own negative
+            outer[np.asarray(ties[0])[np.asarray(ties[0]) == np.asarray(ties[1])]] = True
+        off = np.zeros(V, bool)
+        np.logical_or.at(off, node, outer)
+        off = off[node]
         used = np.unique(t)
-        vfree = used[(~shutv[used]) & (node[used] == used)]
-        vnum = np.full(V, -1)
-        vnum[vfree] = np.arange(vfree.size)
-        vnum = vnum[node]
-        eloc = np.where(ed >= 0, ed + vfree.size, -1)
-        self._loc2, self._sg2 = np.concatenate([vnum[t], eloc]), np.concatenate([nsign[t], even[inv]])
-        self._n2 = vfree.size + nE
-        dphi = self._dphi = np.einsum("qak,kdT->qdaT", _DPHI_L, dl)
-        K = self._matrix(np.einsum("q,qdaT,qdbT->abT", TRI_W, dphi, dphi, optimize=True) * area, self._loc2, self._sg2, self._n2)
-        self._lu2 = spl.splu(K.tocsc()) if self._n2 else None
+        inside = used[(~off[used]) & (node[used] == used)]
+        number = np.full(V, -1)
+        number[inside] = np.arange(inside.size)
+        self.n0 = inside.size + nE
+        self.loc0 = np.concatenate([number[node][t], np.where(ed >= 0, ed + inside.size, -1)])
+        self.sg0 = np.concatenate([nsign[t], even[inv]])
+        self.dphi = np.einsum("qak,kdT->qdaT", _DPHI_L, dl)
 
-    def _matrix(self, m: np.ndarray, loc: Optional[np.ndarray] = None, sg: Optional[np.ndarray] = None, n: Optional[int] = None) -> sp.csr_matrix:
-        loc, sg, n = (self._loc, self._sg, self.n) if loc is None else (loc, sg, n)
+    def gradient(self) -> sp.csr_matrix:
+        """The gradient of every function of place as a sum of edge functions, ``(n, n0)``: exact, both are quadratic."""
+        g = np.zeros((8, 6))
+        for e, (i, j) in enumerate(_EDGE):
+            g[e, i], g[e, j] = -1.0, 1.0
+            g[3 + e, i], g[3 + e, j], g[3 + e, 3 + e] = -2.0, -2.0, 4.0
+        r, c = np.repeat(self.loc, 6, 0), np.tile(self.loc0, (8, 1))
+        v = g.reshape(48, 1) * np.repeat(self.sg, 6, 0) * np.tile(self.sg0, (8, 1))
+        ok = (r >= 0) & (c >= 0) & (v != 0.0)
+        make = lambda x: sp.csr_matrix((x, (r[ok], c[ok])), (self.n, self.n0))                  # noqa: E731
+        out, times = make(v[ok]), make(np.ones(int(ok.sum())))                                  # every triangle at an edge says the same
+        out.data /= times.data
+        return out
+
+    def matrix(self, m: np.ndarray, loc: Optional[np.ndarray] = None, sg: Optional[np.ndarray] = None, n: Optional[int] = None) -> sp.csr_matrix:
+        """``(functions, functions, T)`` of the triangles, put together."""
+        loc, sg, n = (self.loc, self.sg, self.n) if loc is None else (loc, sg, n)
         k = len(loc)
         r, c = np.repeat(loc, k, 0), np.tile(loc, (k, 1))
         ok = (r >= 0) & (c >= 0)
         v = (m.reshape(k * k, -1) * np.repeat(sg, k, 0) * np.tile(sg, (k, 1)))[ok]
         return sp.csr_matrix((v, (r[ok], c[ok])), (n, n))
+
+
+def along_the_shaft(z: np.ndarray) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Quadratics between the levels ``z`` [m]: ``(mass, stiffness, their values at the three heights of every slab (heights, functions), their slopes there)``."""
+    h = np.diff(z)
+    nz = h.size
+    M, S, chi, slope = np.zeros((2 * nz + 1,) * 2), np.zeros((2 * nz + 1,) * 2), np.zeros((3 * nz, 2 * nz + 1)), np.zeros((3 * nz, 2 * nz + 1))
+    m1 = np.array([[4.0, 2.0, -1.0], [2.0, 16.0, 2.0], [-1.0, 2.0, 4.0]]) / 30.0
+    s1 = np.array([[7.0, -8.0, 1.0], [-8.0, 16.0, -8.0], [1.0, -8.0, 7.0]]) / 3.0
+    for i in range(nz):
+        at = slice(2 * i, 2 * i + 3)
+        M[at, at] += h[i] * m1
+        S[at, at] += s1 / h[i]
+        chi[3 * i:3 * i + 3, at], slope[3 * i:3 * i + 3, at] = _line_p2(GZ)[0], _line_p2(GZ)[1] / h[i]
+    return M, S, chi, slope
+
+
+class BlockCurrents:
+    """Loss of the eddy currents in straight blocks: triangles ``p`` (2, V) [m], ``t`` (3, T), over the ``levels`` [m] of one block along the shaft.  Triangles
+    that share an edge are one body; ``ties`` = ``(slaves, masters, sign)``: vertices on the cuts of a sector where a body goes on in the next sector."""
+
+    def __init__(self, p: np.ndarray, t: np.ndarray, levels: Sequence[float], conductivity: float, ties: Optional[Tuple[np.ndarray, np.ndarray, float]] = None):
+        self.sigma, z = float(conductivity), np.asarray(levels, float)
+        h = np.diff(z)
+        if np.any(h <= 0.0):
+            raise ValueError("levels must rise")
+        e = EdgeFunctions(p, t, ties)
+        self.n, self._loc, self._sg, self._w, self._c, self._area = e.n, e.loc, e.sg, e.w, e.c, e.area
+        # along the shaft: quadratics that vanish at both faces, in the modes of (stiffness, mass)
+        M, S, chi, _slope = along_the_shaft(z)
+        self.z = (z[:-1, None] + h[:, None] * GZ[None]).ravel()                                 #: where dB/dt is wanted along the block
+        self._wz = (h[:, None] * GW[None]).ravel()
+        mu, vec = sla.eigh(S[1:-1, 1:-1], M[1:-1, 1:-1])
+        self._modes = (chi[:, 1:-1] @ vec) * self._wz[:, None]                                  # (points, modes)
+        self._levels, self._vec = z, vec
+        self._lu = [spl.splu((e.C + m * e.W).tocsc()) for m in mu]
+        # T along the shaft: quadratic in the plane, zero on the surface
+        self.length, self._loc2, self._sg2, self._n2, self._dphi = float(z[-1] - z[0]), e.loc0, e.sg0, e.n0, e.dphi
+        K = e.matrix(np.einsum("q,qdaT,qdbT->abT", TRI_W, e.dphi, e.dphi, optimize=True) * e.area, e.loc0, e.sg0, e.n0)
+        self._lu2 = spl.splu(K.tocsc()) if self._n2 else None
 
     def solve(self, dB: np.ndarray) -> Tuple[float, np.ndarray, np.ndarray]:
         """``(power [W], T in the plane (modes, unknowns), T along the shaft)`` of one block (all bodies of the mesh) for ``dB/dt`` [T/s] at the points:
@@ -333,6 +374,32 @@ class BlockCurrents:
         return out
 
 
+def later_sixths(s, sec, tri: np.ndarray) -> List[Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]]:
+    """What the triangles ``tri`` of the rotor will meet later.  For every sixth of a period until a pole meets its own field again: ``(point, cos, sin, sign)``, for
+    the six points of all triangles in a row the point that holds now what this one will hold then, and how the vector is turned back.  The poles must be copies
+    of one another, as those of a machine built with ``steps`` are."""
+    from .sheet_loss import sixth_turn
+    _angle, poles, sign = sixth_turn(sec)
+    xy = np.einsum("dcT,qc->dqT", s.p[:, s.t[:, tri]], TRI_L).reshape(2, -1)
+    r, a = np.hypot(xy[0], xy[1]), np.arctan2(xy[1], xy[0])
+    whole, find = 2.0 * math.pi / sec.n_sectors, s.finder()
+    number = np.full(s.T + 1, -1)                                                             # the last one for a point outside
+    number[tri] = np.arange(tri.size)
+    out = []
+    for k in range(2 * sec.pole_pairs // math.gcd(abs(poles), 2 * sec.pole_pairs)):
+        turn = k * math.radians(poles * 360.0 / sec.num_poles)
+        n = np.floor((a + turn) / whole + 1e-12)
+        b = a + turn - n * whole
+        t, lam = find(r * np.cos(b), r * np.sin(b))
+        far = np.abs(lam.T[:, None] - TRI_L[None]).max(2)                                      # (points, 6): which of the six points of that triangle it is
+        q = far.argmin(1)
+        if number[t].min() < 0 or far[np.arange(q.size), q].max() > 1e-5:
+            raise ValueError("the poles of this mesh are not copies of one another, their fields cannot stand for each other: build the machine with steps")
+        back = n * whole - turn
+        out.append((q * tri.size + number[t], np.cos(back), np.sin(back), sign ** k * np.where(n.astype(int) % 2 == 0, 1.0, -1.0 if sec.antiperiodic else 1.0)))
+    return out
+
+
 class MagnetLoss:
     """Eddy-current loss of all magnets of a machine from its fields at the positions of one sixth of an electrical period.
 
@@ -360,7 +427,7 @@ class MagnetLoss:
         self.z = np.concatenate([1e-3 * m + self.block.z for m, _w in self.slices])                         #: heights [m] at which the field is wanted
         self.copies, self.fields = float(sec.n_sectors), []
         self.slice_mm, self.count = long, n
-        self.later = self._later(s, sec)
+        self.later = later_sixths(s, sec, self.tri)
 
     @staticmethod
     def sample(sol: OmegaSolution, tri: np.ndarray, z: np.ndarray) -> np.ndarray:
@@ -371,30 +438,6 @@ class MagnetLoss:
 
     def see(self, sol: OmegaSolution) -> None:
         self.fields.append(self.sample(sol, self.tri, self.z))
-
-    def _later(self, s, sec) -> List[Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]]:
-        """For every sixth of a period until a pole meets its own field again: ``(point, cos, sin, sign)``, for the six points of all triangles in a row the
-        point that holds now what this one will hold then, and how the vector is turned back."""
-        from .sheet_loss import sixth_turn
-        _angle, poles, sign = sixth_turn(sec)
-        xy = np.einsum("dcT,qc->dqT", s.p[:, s.t[:, self.tri]], TRI_L).reshape(2, -1)
-        r, a = np.hypot(xy[0], xy[1]), np.arctan2(xy[1], xy[0])
-        whole, find = 2.0 * math.pi / sec.n_sectors, s.finder()
-        number = np.full(s.T + 1, -1)                                                         # the last one for a point outside
-        number[self.tri] = np.arange(self.tri.size)
-        out = []
-        for k in range(2 * sec.pole_pairs // math.gcd(abs(poles), 2 * sec.pole_pairs)):
-            turn = k * math.radians(poles * 360.0 / sec.num_poles)
-            n = np.floor((a + turn) / whole + 1e-12)
-            b = a + turn - n * whole
-            t, lam = find(r * np.cos(b), r * np.sin(b))
-            far = np.abs(lam.T[:, None] - TRI_L[None]).max(2)                                  # (points, 6): which of the six points of that triangle it is
-            q = far.argmin(1)
-            if number[t].min() < 0 or far[np.arange(q.size), q].max() > 1e-5:
-                raise ValueError("the poles of this mesh are not copies of one another, their fields cannot stand for each other: build the machine with steps")
-            back = n * whole - turn
-            out.append((q * self.tri.size + number[t], np.cos(back), np.sin(back), sign ** k * np.where(n.astype(int) % 2 == 0, 1.0, -1.0 if sec.antiperiodic else 1.0)))
-        return out
 
     def rates(self, seconds: float) -> np.ndarray:
         """``dB/dt`` [T/s] in the magnets at the positions seen, ``(positions, 3, heights, 6, triangles)``: of the whole history of every point, exact for every

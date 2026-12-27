@@ -41,7 +41,7 @@ const Run3DTables: React.FC<{ run: RunDoc | null; empty: string }> = ({ run, emp
   if (!run) return <Card title={t('compare.title')} testId="run3d-compare"><Box sx={{ fontSize: 13 }}>{empty}</Box></Card>;
   const { tables: T } = run, pts = name ? periodRows(run, name) : [], mean2d = name === 'torque_Nm' ? T.main.find((r) => r.key === 'torque_mean_Nm')?.ref ?? null : null, wall = run.solver.wall_s ? span(run.solver.wall_s) : null;
   const open = T.losses.filter((r) => r.value === null), partly = open.length > 0 && open.length < T.losses.length;
-  const said = { positions: run.states.length, slices: run.solver.magnet_slices ?? 0, slice: fmt(run.solver.magnet_slice_mm ?? 0), slots: fmt(run.solver.copper_beyond_dc_in_slots_W ?? 0), turns: fmt(run.solver.copper_beyond_dc_in_end_turns_W ?? 0) };
+  const said = { positions: run.states.length, slices: run.solver.magnet_slices ?? 0, slice: fmt(run.solver.magnet_slice_mm ?? 0), slots: fmt(run.solver.copper_beyond_dc_in_slots_W ?? 0), turns: fmt(run.solver.copper_beyond_dc_in_end_turns_W ?? 0), sigma: fmt(1e-6 * (run.solver.shaft_conductivity_S_m ?? 0)), stated: String(run.solver.shaft_conductivity_of_the_card ?? true) };
   const source = T.two_d.source ? t(`source2d.${T.two_d.source}`, { date: when(T.two_d.computed_at, i18n.language, true) }) : '';
   const facts: Array<[string, string]> = [
     [t('fact.mesh'), run.mesh.cells ? t(`fact.${run.mesh.kind}`, { n: thousands(run.mesh.cells) }) : t('notMeasured')], [t('fact.unknowns'), run.mesh.unknowns ? thousands(run.mesh.unknowns) : t('notMeasured')],

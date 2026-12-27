@@ -28,7 +28,7 @@ import scipy.sparse.linalg as spl
 from .omega import OmegaModel, OmegaSolution
 from .phases import sixth_shift
 from .prism import GW, TRI_L, TRI_W, _tri_p2
-from .sheet_eddies import SheetEddies, sheet_currents
+from .sheet_eddies import SheetEddies, linearised, sheet_currents
 from .strip_coil import coil_angles_deg
 
 __all__ = ["SheetLoss", "own_field", "sixth_turn", "steel_records", "sheet_resistivity"]
@@ -75,12 +75,13 @@ def sheet_resistivity(card: Any) -> Tuple[float, bool]:
     return (1.0 / sigma, True) if sigma > 0.0 else (TYPICAL_RESISTIVITY, False)
 
 
-def own_field(sol: OmegaSolution, number: int, sigma: float, tasks: Sequence[Tuple[float, Mapping[int, np.ndarray]]]) -> List[Tuple[np.ndarray, np.ndarray]]:
-    """Currents in the plane of the sheets of material ``number`` (``sigma`` [S/m]) with the field they make themselves, around a solved state of the whole
-    machine.  ``tasks``: frequency [Hz] and for every slab what drives them (:meth:`_Plane.drive`); for each the watts of the mesh and the current functions,
-    slab by slab."""
-    e, h = SheetEddies(sol, {number: sigma}), sol.model.space.h
-    out = [e.driven(f, {(number, int(k)): v * float(h[k]) for k, v in b.items()}, tol=1e-3, currents=True) for f, b in tasks]             # 1e-4 of the loss
+def own_field(sol: OmegaSolution, tasks: Sequence[Tuple[int, float, float, Mapping[int, np.ndarray]]], made: Optional[Dict[Any, Any]] = None) -> List[Tuple[np.ndarray, np.ndarray]]:
+    """Currents in the plane of the sheets with the field they make themselves, around a solved state of the whole machine.  ``tasks``: number of the material,
+    its conductivity [S/m], the frequency [Hz] and for every slab what drives them (:meth:`_Plane.drive`); for each the watts of the mesh and the current
+    functions, slab by slab.  ``made``: see :func:`sheet_eddies.linearised`."""
+    slope, h = linearised(sol, made), sol.model.space.h
+    of = {number: SheetEddies(sol, {number: sigma}, slope) for number, sigma, _f, _b in tasks}
+    out = [of[number].driven(f, {(number, int(k)): v * float(h[k]) for k, v in b.items()}, tol=3e-3, currents=True) for number, _s, f, b in tasks]      # 5e-4 of the loss
     return [(P, np.array(t)) for P, t in out]
 
 
@@ -196,8 +197,8 @@ class SheetLoss:
         (``table`` and ``formula`` are its two sums), with ``along_by_slab``; ``across``, the currents in the plane of the sheets, with its slabs and harmonics.
         ``density``: both together as W/m3 of stack per slab and triangle.
 
-        ``own``: a solved state of the whole machine, or whoever does :func:`own_field` for ``(number, sigma, tasks)``: the currents then hold off the field that
-        drives them.  The first ``harmonics`` are done so, the others get weaker as the nearest of these; ``across_unhindered`` = without that."""
+        ``own``: a solved state of the whole machine, or whoever does the ``tasks`` of :func:`own_field`: the currents then hold off the field that drives them.
+        The first ``harmonics`` of every part are done so, the others get weaker as the nearest of these; ``across_unhindered`` = without that."""
         from motor_ai_sim.materials import effective_bertotti, effective_loss_surface
         from motor_ai_sim.simulation.losses import iron_loss_series, periodic_derivative, surface_loss_density
         s, n = self.model.space, len(self.samples)
@@ -205,6 +206,7 @@ class SheetLoss:
             raise ValueError("no fields seen yet")
         c = self.model.copies
         out: Dict[str, Any] = {"parts": {}, "frequency": float(frequency), "steps": 6 * n}
+        seen, tasks = [], []
         for i, q in enumerate(self.parts):
             frames, periods = len(q["images"]) * n, q["sixths"] / 6.0
             dt = periods / (frequency * frames)
@@ -227,17 +229,22 @@ class SheetLoss:
                     d = d.reshape(3, -1).mean(0)
                     dens[k] = d * (whole / max(float((d * s.area[q["tri"]]).sum()) * h, 1e-300))
                 b.append(plane.drive(B[2]))
-            table, formula, _w = np.array(rows).sum(0) * c
-            by = np.array([r[2] for r in rows]) * c
             freq = frequency * np.arange(1, frames // 2) / periods
             w = 2.0 * math.pi * freq
             free = np.array([plane.loss(v[1:frames // 2], w) * float(s.h[k]) for v, k in zip(b, q["slabs"])]) * c              # (slabs, harmonics)
-            each, part = free.copy(), np.ones(len(freq))                                       # with their own field, and what that leaves of a harmonic
-            if own is not None and free.sum() > 0.0:
-                ask = own if callable(own) else (lambda *a: own_field(own, *a))
+            order = np.zeros(0, int)
+            if own is not None:
                 order = np.argsort(-free.sum(0) / freq)[:harmonics]                            # the slow ones keep most
                 order = np.sort(order[free[:, order].sum(0) > 0.0])
-                got = ask(self.model._iron[q["index"]]["number"], 1.0 / q["resistivity"], [(float(freq[j]), {int(k): v[j + 1] for v, k in zip(b, q["slabs"])}) for j in order])
+                tasks += [(self.model._iron[q["index"]]["number"], 1.0 / q["resistivity"], float(freq[j]), {int(k): v[j + 1] for v, k in zip(b, q["slabs"])}) for j in order]
+            seen.append((rows, dens, b, plane, freq, w, free, order))
+        answers = iter((own if callable(own) else lambda what: own_field(own, what))(tasks) if tasks else ())
+        for q, (rows, dens, b, plane, freq, w, free, order) in zip(self.parts, seen):
+            table, formula, _w = np.array(rows).sum(0) * c
+            by = np.array([r[2] for r in rows]) * c
+            each, part = free.copy(), np.ones(len(freq))                                       # with their own field, and what that leaves of a harmonic
+            if order.size:
+                got = [next(answers) for _j in order]
                 part = np.array([got[a][0].sum() * c / free[:, order[a]].sum() for a in np.abs(np.log(freq[:, None] / freq[order])).argmin(1)])
                 each = free * part
                 each[:, order] = np.stack([P for P, _t in got], 1) * c
@@ -245,7 +252,7 @@ class SheetLoss:
                     dens += np.array([plane.heat(np.array([t[k] for _P, t in got])) for k in range(len(b))])
                     part[order] = 0.0
             if density:
-                dens += np.array([plane.density(v[1:frames // 2] * np.sqrt(part)[:, None], w) for v in b])
+                dens += np.array([plane.density(v[1:len(freq) + 1] * np.sqrt(part)[:, None], w) for v in b])
             top = np.argsort(-each.sum(0))[:8]
             e: Dict[str, Any] = {"along": max(table, formula) if table else formula, "table": table, "formula": formula, "along_by_slab": by.tolist(),
                                  "across": float(each.sum()), "across_by_slab": each.sum(1).tolist(), "across_unhindered": float(free.sum()),

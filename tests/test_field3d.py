@@ -299,11 +299,11 @@ def test_every_refusal_has_its_words_in_both_languages():
     assert {"voltage", "waveform", "open_set", "layout_gaps", "layout_coils", "connection", "paths", "sixth"} <= codes
     codes.add("unknown")                                                                                                         # its field is the value itself
     warned = set(re.findall(r'(?:out\.warning|bad\.append)\("(\w+)"\)', (root / "src/motor_ai_sim/simulation/static3d/engine.py").read_text(encoding="utf-8")))
-    assert {"work_apart", "magnets_still_losing", "magnet_conductivity_assumed"} <= warned
+    assert {"work_apart", "magnets_still_losing", "magnet_conductivity_assumed", "sleeve_currents_missing"} <= warned
     for lang in ("en", "zh-CN"):
         said = json.loads((root / "web/src/locales" / lang / "field3d.json").read_text(encoding="utf-8"))
         assert codes <= set(said["problem"]) and warned <= set(said["warning"]), lang
-        assert set(re.findall(r'"(sampled|magnet_slices|sheet_resistivity|few_angles)"', (root / "src/motor_ai_sim/field3d/compare.py").read_text(encoding="utf-8"))) <= set(said["note"]), lang
+        assert set(re.findall(r'"(sampled|magnet_slices|sheet_resistivity|shaft_currents|few_angles)"', (root / "src/motor_ai_sim/field3d/compare.py").read_text(encoding="utf-8"))) <= set(said["note"]), lang
 
 
 #: read by web/src/modules/viewer3d/tests/fieldPicture.test.mjs too: both ends of the wire against the same bytes
@@ -505,6 +505,38 @@ def test_a_magnet_that_does_not_conduct_is_left_so():
         assert got == want
     finally:
         set_request_materials(before)
+
+
+def test_the_conductivity_of_a_shaft_comes_from_its_card_at_its_temperature():
+    """The rule of the 2-D solver; only an insulator, and a card that says zero, carry nothing here."""
+    from motor_ai_sim.field3d.engine import conductivity_of, shaft_conductivity
+    from motor_ai_sim.material_context import get_request_materials, set_request_materials
+    from motor_ai_sim.simulation.fem_solver_2d import SIGMA_SHAFT
+    mine = {"hub": {"category": "conductor", "sigma": 3.0e7, "thermal_alpha": 0.004}, "tube": {"category": "steel", "sigma": 0.0}, "no word": {"category": "steel"}, "fibre": {"category": "insulator"}}
+    want = {"hub": (3.0e7 / 1.4, True), "tube": (0.0, True), "no word": (SIGMA_SHAFT, False), "fibre": (0.0, True), "of no library": (SIGMA_SHAFT, False)}
+    before = get_request_materials()
+    try:
+        for name, (sigma, said) in want.items():
+            set_request_materials({"assignment": {"shaft": name, "sleeve": "no word"}, "materials": mine})
+            got = shaft_conductivity(120.0)
+            assert got == (pytest.approx(sigma), said), name
+        assert conductivity_of("sleeve", 120.0, 0.0) == (0.0, False)
+        set_request_materials({"assignment": {"shaft": "Aluminium_6061"}, "materials": {}})
+        cold, hot = shaft_conductivity(20.0), shaft_conductivity(120.0)
+        assert cold[1] and hot[1] and 0.6 < hot[0] / cold[0] < 0.8 and 2.0e7 < cold[0] < 3.0e7
+    finally:
+        set_request_materials(before)
+
+
+def test_the_loss_of_the_shaft_says_what_it_was_calculated_with(card):
+    """With every part there is a total; the shaft's row names the conductivity it stands on, and a loss of nothing needs no words."""
+    from motor_ai_sim.field3d.compare import LOSSES
+    run = {"numbers": {k: {"value": 2.0} for k, _p in LOSSES}, "states": [{}], "solver": {"shaft_conductivity_S_m": 1.8e7, "shaft_conductivity_of_the_card": True}}
+    t = C.tables(run, {"missing": "no_run"})
+    assert t["total"]["value"] == pytest.approx(2.0 * len(LOSSES)) and "not_complete" not in t["total"]["notes"]
+    assert [r["key"] for r in t["losses"] if "shaft_currents" in r["notes"]] == ["loss_shaft_W"]
+    run["numbers"]["loss_shaft_W"] = {"value": 0.0}
+    assert not any("shaft_currents" in r["notes"] for r in C.tables(run, {"missing": "no_run"})["losses"])
 
 
 def test_the_permanent_loss_of_the_magnets_stands_beside_that_of_the_2d_run(card):

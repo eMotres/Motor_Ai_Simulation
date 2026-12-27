@@ -7,7 +7,7 @@ Sub-tabs: **Geometry** (the solid parts), **Mesh** (the volume mesh), **Simulati
 Simulation:
 - **From 2-D**: motor, point, temperatures, materials, winding. Read only; links lead to where they are changed.
 - An orange bar names what changed in 2-D since; **Run again** repeats the run.
-- **Solve**: magnets only, one rotor angle, or a full period, which gives torque, ripple, back-EMF, inductances, demagnetisation and losses.
+- **Solve**: magnets only, one rotor angle, or a full period, which gives torque, ripple, voltages, inductances, demagnetisation and losses.
 - **3-D settings**: **Quick** and **Final** fill every value; each can be changed. A grey field is not used (see its tip).
 - **Expected**: time, memory and elements, scaled from a measured run.
 - **Start**, **Cancel**, time left. One 3-D run at a time; it goes on when the page is closed.

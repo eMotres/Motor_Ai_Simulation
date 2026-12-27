@@ -19,11 +19,12 @@ The picture:
 - **Sections**: planes X, Y, Z, a free plane with a handle, a cylinder, a cut sector, a cut box; several at once. "Unrolled" draws the cylinder as a map from 0° to 360°.
 - The scale is automatic, logarithmic or fixed. **Picture** saves the view.
 
-Numbers: the 3-D value, the stored 2-D value of the same point, the difference. "not calculated in 3-D yet" is never a zero. A total needs every part.
+Numbers: the 3-D value, the stored 2-D value of the same point, the difference. "not calculated in 3-D yet" is never a zero. A total needs every part. The torque ripple is read at the rotor angles of the run; fewer than 96 give no final value.
 
 Problems:
 - The first run at one rotor angle of a motor starts with a short 2-D solve that finds the d axis; a full period finds it by itself.
 - "No 2-D numbers": the stored 2-D run is missing or belongs to another geometry or point.
-- "not converged": do not use the numbers; try a finer mesh.
+- "not converged": do not use the numbers; a note says what did not settle: the field, the magnets, or the torque against the work of the currents. Try a finer mesh.
+- A run is refused, with the reason, when it could not feed the point: a current that is no sine, a winding set switched off, parallel paths with different voltages, a layout that does not fit the slots.
 
 Usual order: the point in 2-D, a Quick run, then a Final run if the number matters.

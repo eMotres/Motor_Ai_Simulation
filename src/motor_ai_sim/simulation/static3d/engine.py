@@ -281,6 +281,8 @@ def _doubts(r: Mapping[str, Any], apparent: float, sign: float = 1.0) -> Tuple[L
             bad.append("work_apart")
     if "lost" in r and not r["lost"]["settled"]:
         bad.append("magnets_still_losing")
+    if "loop" in r and not r["loop"]["settled"]:
+        bad.append("delta_current_unsettled")
     return bad, more
 
 
@@ -391,9 +393,17 @@ def _turning(spec: Mapping[str, Any], out: Any, go_on: Callable[..., None], hold
         for g in w.steel["whole"].parts:
             iron = np.fmax(iron, _on_cells(m, g["slabs"], g["tri"], steel[g["name"]]["density"]))
         if rho:
-            more["copper_beyond_dc_in_end_turns_W"], more["end_turns_up_to_harmonic"] = r["strips"]["loss"], r["strips"]["up_to_harmonic"]
-        if delta:
-            out.warning("delta_current_missing")
+            inside, outside = r["slots"], r["strips"]
+            out.number("loss_copper_ac_W", inside["loss"] + outside["loss"])
+            more["copper_beyond_dc_in_slots_W"], more["slots_up_to_harmonic"] = inside["loss"], inside["up_to_harmonic"]
+            more["copper_beyond_dc_in_end_turns_W"], more["end_turns_up_to_harmonic"] = outside["loss"], outside["up_to_harmonic"]
+            more["copper_beyond_dc_in_slots_of_the_section_W"] = r["flat_slots"]["loss"]
+        if "loop" in r:
+            loop = r["loop"]
+            if rho:
+                out.number("loss_copper_circulating_W", loop["loss"])
+            more["round_the_delta"] = {"current_A_rms": loop["coil_rms"] * paths, "harmonics_A_rms": [[h, i * paths] for h, i in loop["harmonics"]],
+                                       "rounds": loop["rounds"], "settled": bool(loop["settled"])}
     eddy = r.get("magnets")
     more["magnet_conductivity_S_m"], more["magnet_conductivity_of_the_card"] = sigma, said_so
     if eddy or (turns and not sigma):

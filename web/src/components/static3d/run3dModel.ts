@@ -13,7 +13,7 @@ export interface Tables { main: TableRow[]; losses: TableRow[]; total: TableRow;
 export interface RunState { theta_deg: number; electrical_deg: number | null; current_A: Record<string, number>; fields: string[] }
 export interface RunDoc {
   run_id: string; preset: string; solve_type: string; older?: boolean; created_utc?: string; finished_utc?: string; regions: Region[]; states: RunState[]; has_coil: boolean; warnings: string[];
-  mesh: { kind: string; cells: number | null; unknowns: number | null }; solver: { wall_s?: number | null; peak_gb?: number | null; converged?: boolean | null; formulation?: string; error_bound?: number | null; error_meaning?: string; magnet_slices?: number | null; magnet_slice_mm?: number | null };
+  mesh: { kind: string; cells: number | null; unknowns: number | null }; solver: { wall_s?: number | null; peak_gb?: number | null; converged?: boolean | null; formulation?: string; error_bound?: number | null; error_meaning?: string; magnet_slices?: number | null; magnet_slice_mm?: number | null; copper_beyond_dc_in_slots_W?: number | null; copper_beyond_dc_in_end_turns_W?: number | null };
   series: Record<string, number[]>; tables: Tables; inputs?: Record<string, unknown>; symmetry: { sector_deg: number; half_length: boolean };
 }
 export type Settings = Record<string, string | number | boolean>;

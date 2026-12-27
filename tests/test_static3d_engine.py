@@ -207,6 +207,7 @@ def test_what_speaks_against_a_period():
     assert real._doubts({**good, "torque_from_linkages": 10.2}, 11.0)[0] == ["work_apart"]
     assert real._doubts({**good, "torque": 0.01, "torque_from_linkages": -0.01}, 11.0) == ([], {"torque_from_linkages_Nm": -0.01, "work_apart_pct": pytest.approx(100.0 * 0.02 / 2.2)})
     assert real._doubts({**good, "torque_from_linkages": math.nan, "lost": {"settled": False}}, 11.0)[0] == ["work_apart", "magnets_still_losing"]
+    assert real._doubts({**good, "loop": {"settled": False}}, 11.0)[0] == ["delta_current_unsettled"] and real._doubts({**good, "loop": {"settled": True}}, 11.0)[0] == []
     assert real._doubts({"torque": 0.0, "torque_from_linkages": 0.0}, 0.0) == ([], {})                                             # no current: nothing to check
     assert real._doubts({"torque": -10.0, "torque_from_linkages": -10.05}, 11.0, -1.0) == ([], {"torque_from_linkages_Nm": 10.05, "work_apart_pct": pytest.approx(0.5)})      # a generator: quoted positive
 
@@ -257,13 +258,13 @@ def test_values_between_the_solved_ones_follow_the_same_series():
     assert real._between([1.0, -1.0], 4) == pytest.approx([1.0, 0.0, -1.0, 0.0], abs=1e-12)
 
 
-def test_a_period_gives_every_number_of_the_page_but_two(at_work):
-    """Torque, voltage, inductances and losses of one run; the two that are not calculated yet are missing, not zero."""
+def test_a_period_gives_every_number_of_the_page_but_one(at_work):
+    """Torque, voltage, inductances and losses of one run; the one that is not calculated yet is missing, not zero."""
     from motor_ai_sim.field3d import compare
     spec, run, told = at_work
     n = {k: v["value"] for k, v in run.doc["numbers"].items()}
     assert {"torque_mean_Nm", "torque_ripple_pct", "emf_phase_rms_V", "flux_linkage_pm_Wb", "flux_linkage_Wb", "inductance_d_H", "inductance_q_H", "inductance_end_H", "k_flux", "loss_copper_dc_W",
-            "loss_iron_stator_W", "loss_iron_rotor_W", "loss_magnet_W", "demag_margin_min_T", "magnet_lost_pct"} <= set(n) and not {"loss_copper_ac_W", "loss_shaft_W"} & set(n)
+            "loss_copper_ac_W", "loss_iron_stator_W", "loss_iron_rotor_W", "loss_magnet_W", "demag_margin_min_T", "magnet_lost_pct"} <= set(n) and "loss_shaft_W" not in n
     assert all(n[k] > 0.0 for k in n if k.startswith(("loss_", "inductance_", "flux_", "torque_", "emf_"))) and 0.8 < n["k_flux"] < 1.0
     assert run.doc["numbers"]["torque_mean_Nm"]["method"] == "energy" and n["inductance_end_H"] < 0.5 * n["inductance_q_H"]
     g, left = run.mesh(), run.field(0, "br_left_pct")                                          # the number of the magnets is the mean of their map
@@ -282,7 +283,17 @@ def test_a_period_gives_every_number_of_the_page_but_two(at_work):
     assert len(how["sixth_apart_pct"]) == 4 and max(how["sixth_apart_pct"][::2]) < 0.1 and max(how["sixth_apart_pct"][1::2]) < 0.5
     assert how["magnet_slices"] >= 1 and how["magnet_slice_mm"] * how["magnet_slices"] == pytest.approx(spec["geometry"]["motor_length"])
     assert how["sheet_resistivity_assumed"] == ["stator", "rotor"] and set(how["sheet_resistivity_Ohm_m"].values()) == {5.5e-7}            # the card of this steel says nothing
-    assert ("delta_current_missing" in run.doc["warnings"]) == (spec["inputs"]["star_delta"] == "delta")                        # what a closed triangle has on top is named
+    assert n["loss_copper_ac_W"] == pytest.approx(how["copper_beyond_dc_in_slots_W"] + how["copper_beyond_dc_in_end_turns_W"]) and min(how["slots_up_to_harmonic"], how["end_turns_up_to_harmonic"]) >= 5
+    assert how["copper_beyond_dc_in_slots_W"] == pytest.approx(how["copper_beyond_dc_in_slots_of_the_section_W"], rel=0.3)      # the ends weaken the field of the slots, not more
+    delta = spec["inputs"]["star_delta"] == "delta"                                                                              # what a closed triangle has on top
+    assert ("round_the_delta" in how) == ("loss_copper_circulating_W" in n) == delta and not {"delta_current_missing", "delta_current_unsettled"} & set(run.doc["warnings"])
+    if delta:
+        loop, paths = how["round_the_delta"], 2.0
+        assert loop["settled"] is True and loop["rounds"] <= 5 and loop["harmonics_A_rms"][0][0] == 3
+        i = np.array([[s["current_A"][p] for p in "ABC"] for s in run.doc["states"]]).mean(1) * paths                            # the pictures have it too
+        assert math.sqrt(float((i ** 2).mean())) == pytest.approx(loop["current_A_rms"], rel=1e-6)
+        assert n["loss_copper_circulating_W"] == pytest.approx(n["loss_copper_dc_W"] * (loop["current_A_rms"] / spec["inputs"]["current_A_rms"]) ** 2, rel=1e-6)
+    assert [r["key"] for r in t["losses"]].count("loss_copper_circulating_W") == int(delta)
     assert [p["fraction"] for p in told] == sorted(p["fraction"] for p in told)
 
 

@@ -30,13 +30,17 @@ from .magnets import MagnetLoss, MagnetState, same_places
 from .omega import OmegaModel, OmegaSolution
 from .rotation import torque, turning_field
 from .sheet_loss import SheetLoss
+from .slot_loss import SlotLoss
+from .strip_coil import coil_angles_deg
 from .strip_loss import StripLoss
 from .wound_machine import WoundMachine
 
-__all__ = ["Operation", "whole_period", "derivative"]
+__all__ = ["Operation", "whole_period", "derivative", "round_the_delta"]
 
 _E3 = np.exp(2j * np.pi / 3.0 * np.arange(3))
 PHASES = ("A", "B", "C")
+#: a current round a closed delta that changes by less than this part of the coil's current is settled, and how many rounds it may take
+LOOP_SETTLED, LOOP_ROUNDS = 2e-3, 8
 
 
 def whole_period(sixth: np.ndarray, sense: int = 1) -> np.ndarray:
@@ -55,6 +59,18 @@ def derivative(v: np.ndarray) -> np.ndarray:
     if n % 2 == 0:
         k[n // 2] = 0.0
     return np.fft.ifft(1j * k.reshape((-1,) + (1,) * (np.ndim(v) - 1)) * np.fft.fft(v, axis=0), axis=0).real
+
+
+def round_the_delta(zero: np.ndarray, was: np.ndarray, L0: float, R: float, w: float) -> np.ndarray:
+    """The current that closes the loop of the three phases of a delta, in every coil alike, at the positions of a sixth: ``R i + d psi0 / dt = 0``.  ``zero`` = the
+    linkage all phases have in common [Wb] while ``was`` flowed [A], ``L0`` its inductance [H], ``R`` the resistance of the coils of a phase in series [Ohm], ``w``
+    the electrical angular frequency [1/s].  The common part turns its sign every 60 degrees: it holds the harmonics 3, 9, 15 ... and no others."""
+    n = len(zero)
+    p, i = (np.fft.rfft(np.r_[v, -np.asarray(v)]) for v in (zero, was))
+    jw = 3j * w * np.arange(n + 1)
+    out = np.zeros(n + 1, complex)
+    out[1:n] = -jw[1:n] * (p[1:n] - L0 * i[1:n]) / (R + jw[1:n] * L0)
+    return np.fft.irfft(out, 2 * n)[:n]
 
 
 def _serve(pipe, op: "Operation") -> None:
@@ -92,6 +108,7 @@ class Operation:
         self._kept: Dict[int, Tuple[Optional[OmegaSolution], OmegaSolution, Any]] = {}        #: position -> the last solution there, whole and section, and its load
         self._around: Dict[int, Tuple[OmegaSolution, Optional[OmegaSolution]]] = {}         #: position -> what was solved last there, for the inductances
         self._axis: Optional[Tuple[float, int]] = None
+        self.loop: Optional[np.ndarray] = None                                                #: what flows round a closed delta, in every coil alike, at the positions of a sixth [A]
         self.magnets: Optional[MagnetState] = None                                            #: what the magnets have lost; None = as new
         self.workers = min(int(workers), self.steps // 6) if "fork" in multiprocessing.get_all_start_methods() else 1
         self._crew: List[Tuple[Any, Any]] = []
@@ -138,11 +155,18 @@ class Operation:
     def _take_axis(self, axis: Tuple[float, int]) -> None:
         self._axis = axis
 
+    def _take_loop(self, loop: Optional[np.ndarray]) -> None:
+        self.loop = loop
+
     def currents(self, j: int, amplitude: float, gamma_deg: float) -> Dict[str, float]:
-        """Current of one coil of every phase [A] at position ``j``: ``amplitude`` at ``gamma`` from the q axis."""
+        """Current of one coil of every phase [A] at position ``j``: ``amplitude`` at ``gamma`` from the q axis, and what flows round a closed delta (:attr:`loop`)."""
         a0, sense = self.axis
         te = a0 + sense * (0.5 * math.pi + math.radians(gamma_deg) + 2.0 * math.pi * j / self.steps)
-        return {n: float(amplitude * math.cos(te - 2.0 * math.pi * k / 3.0)) for k, n in enumerate(PHASES)}
+        more = 0.0
+        if self.loop is not None:
+            sixth, at = divmod(j, self.steps // 6)
+            more = float(self.loop[at]) * (-1.0) ** sixth
+        return {n: float(amplitude * math.cos(te - 2.0 * math.pi * k / 3.0)) + more for k, n in enumerate(PHASES)}
 
     def symmetry(self, amplitude: float = 0.0, gamma_deg: float = 0.0) -> Tuple[float, float]:
         """By how much the section 60 degrees later differs from what the symmetry says, at this current: its linkages, as a part of the largest one, and the
@@ -244,31 +268,71 @@ class Operation:
         A round that takes less than ``tol`` of all remanence is the last one.  ``settled`` = ``False``: they were still losing after ``passes`` rounds (magnets
         far beyond the end of their curve); ``last_round_pct`` says how much."""
         told = None if watch is None else (lambda j, e: watch(j, e["lost_pct"], e.get("seconds", e["seconds_flat"])))
+        self._open_loop()
         return self._rounds(range(self.steps // 6), math.sqrt(2.0) * float(current_rms), gamma_deg, ends, told, wear=(passes, tol, alike))[1]
 
     def _rounds(self, js: Sequence[int], amp: float, gamma_deg: float, ends: bool, watch: Optional[Callable[..., None]], wanted: Any = None, keep: Any = None,
-                slopes: Sequence[int] = (), wear: Optional[Tuple[int, float, bool]] = None) -> Tuple[List[Dict[str, Any]], Optional[Dict[str, Any]]]:
-        """The positions ``js`` once, or with ``wear`` = (most rounds, ``tol``, ``alike``), as in :meth:`demagnetise`, until the magnets are settled: what comes back
-        is of the last round, whose fields are those of the settled magnets.  Beside it what they have lost."""
+                slopes: Sequence[int] = (), wear: Optional[Tuple[int, float, bool]] = None,
+                loop: Optional[Dict[str, float]] = None) -> Tuple[List[Dict[str, Any]], Optional[Dict[str, Any]]]:
+        """The positions ``js`` once, or with ``wear`` = (most rounds, ``tol``, ``alike``), as in :meth:`demagnetise`, until the magnets are settled, and with ``loop``
+        = the ``w``, ``R`` and ``L0`` of :func:`round_the_delta` until the current round the delta is: what comes back is of the last round, whose fields are those of
+        the settled state.  Beside it what the magnets have lost; ``loop`` takes up what became of the current."""
         def go(*worn: Any) -> List[Any]:
             return self._ask([("_through", q, amp, gamma_deg, ends, wanted or {}, keep or {}, tuple(slopes), *worn) for q in self._shares(js)], watch)
 
-        if wear is None:
+        if wear is None and loop is None:
             return [e for q in go() for e in q[0]], None
-        passes, tol, alike = wear
-        self.renew()
+        passes, tol, alike = wear or (0, 0.0, True)
+        state = None
         self.axis                                                                             # where it points is asked while the magnets are new
-        state = MagnetState(self.machine, self.machine.model if ends else self.flat0, alike=alike)
-        for used in range(1, passes + 1):
-            before, got = state.left(), go(state.part, alike)
-            for _points, part in got:
-                np.minimum(state.part, part, out=state.part)
-            fell = before - state.left()
-            if fell <= tol:
+        if wear is not None:
+            self.renew()
+            state = MagnetState(self.machine, self.machine.model if ends else self.flat0, alike=alike)
+        fell, moved = 0.0, 0.0
+        for used in range(1, max(passes, LOOP_ROUNDS if loop is not None else 1) + 1):
+            before = 1.0 if state is None else state.left()
+            got = go() if state is None else go(state.part, alike)
+            points = [e for q in got for e in q[0]]
+            if state is not None:
+                for _points, part in got:
+                    np.minimum(state.part, part, out=state.part)
+                fell = before - state.left()
+            if loop is not None:
+                moved = self._close_loop(points, "whole" if ends else "flat", loop, amp)
+            if fell <= tol and moved <= LOOP_SETTLED:
                 break
+        if loop is not None:
+            loop.update(rounds=used, settled=moved <= LOOP_SETTLED, last_round_pct=100.0 * moved)
+        if state is None:
+            return points, None
         self.magnets = state
         self._everybody("_weaken", state.strength, ends)
-        return [e for q in got for e in q[0]], dict(state.summary(), passes=used, settled=fell <= tol, last_round_pct=100.0 * fell)
+        return points, dict(state.summary(), passes=used, settled=fell <= tol, last_round_pct=100.0 * fell)
+
+    # ── a closed delta ──
+    def _open_loop(self) -> None:
+        if self.loop is not None:
+            self._everybody("_take_loop", None)
+
+    def _close_loop(self, points: Sequence[Dict[str, Any]], which: str, loop: Dict[str, float], amp: float) -> float:
+        """The next current round the delta from the linkages of a round, and by how much it differs from the last one, as a part of the coil's current.  One that
+        hardly differs is left as it was: the fields are those of the old one."""
+        zero = np.array([np.mean(e[which]["linkage"][:3]) for e in points])
+        was = np.zeros(len(zero)) if self.loop is None else self.loop
+        before = loop.get("before")
+        if before is not None and np.abs(was - before[0]).max() > 0.0:                        # what the last change of the current really did to the linkage
+            d = was - before[0]
+            loop["L0"] = max(loop["L0"], float(d @ (zero - before[1]) / (d @ d)))
+        loop["before"] = (was.copy(), zero)
+        new = round_the_delta(zero, was, loop["L0"], loop["R"], loop["w"])
+        moved = float(np.abs(new - was).max() / max(amp, np.abs(new).max(), 1e-30))
+        if moved > LOOP_SETTLED:
+            self._everybody("_take_loop", new)
+        return moved
+
+    def _common_inductance(self, js: Sequence[int], amp: float, gamma_deg: float) -> float:
+        """Of the section, all coils of a phase in series: the linkage every phase gets of one ampere more in all of them [H]."""
+        return float(np.mean([self._flat(j, self.currents(j, amp, gamma_deg), slope=True).info["slope"][:3, :3].sum() / 3.0 for j in js]))
 
     def _weaken(self, strength: Optional[np.ndarray], ends: bool) -> None:
         if ends:
@@ -292,15 +356,16 @@ class Operation:
     def period(self, current_rms: float, gamma_deg: float = 0.0, *, rpm: float = 0.0, parallel: int = 1, ends: bool = True, resistance: float = 0.0,
                watch: Optional[Callable[..., None]] = None, magnet_sigma: float = 0.0, slice_mm: float = 0.0, sheets: bool = False,
                strip_resistivity: float = 0.0, every: int = 1, slopes: Sequence[int] = (), keep: Optional[Dict[str, Dict[str, Tuple[Any, ...]]]] = None,
-               density: bool = False, wear: bool = False, delta: bool = False) -> Dict[str, Any]:
+               density: bool = False, wear: bool = False, delta: bool = False, closed: bool = True) -> Dict[str, Any]:
         """The machine over a period.  ``current_rms`` of one COIL [A]; ``parallel`` paths of the winding, ``resistance`` of a phase between terminal and star
         [Ohm].  Torque [N m], linkages of a phase at its terminals [Wb], voltages [V]; ``flat_*`` are the same without ends.
 
-        ``delta``: the phases stand between two terminals each and not between a terminal and the star.
+        ``delta``: the phases stand between two terminals each and not between a terminal and the star.  Their common voltage drives a current round the closed
+        triangle: it is found, flows with the others and is told in ``loop``; ``closed`` = False leaves it out.
 
         ``sheets``: the loss in the sheets (:class:`sheet_loss.SheetLoss`).  ``magnet_sigma`` [S/m]: the loss in the magnets, whole or in slices of
-        ``slice_mm`` along the shaft (:class:`magnets.MagnetLoss`).  ``strip_resistivity`` [Ohm m]: what the end turns lose beyond their plain resistance
-        (:class:`strip_loss.StripLoss`), beside it ``plain``, the loss of an even current in them.
+        ``slice_mm`` along the shaft (:class:`magnets.MagnetLoss`).  ``strip_resistivity`` [Ohm m]: what the strips lose beyond their plain resistance, ``slots`` in
+        the stack (:class:`slot_loss.SlotLoss`) and ``strips`` in the end turns (:class:`strip_loss.StripLoss`; beside it ``plain``, the loss of an even current there).
 
         ``every``: only every so many-th position.  ``slopes``: positions at which the incremental inductances are made, once, around what was solved last there:
         ``points[..]["whole"]["slope"]``.
@@ -313,7 +378,6 @@ class Operation:
         if n % every:
             raise ValueError("every %d-th of the %d positions of a sixth is not a whole number of them" % (every, n))
         amp = math.sqrt(2.0) * float(current_rms)
-        cur = [self.currents(j, amp, gamma_deg) for j in range(0, self.steps, every)]
         eddy = MagnetLoss(self.machine, magnet_sigma, slice_mm) if magnet_sigma > 0.0 and rpm and ends else None
         steel = {"flat": SheetLoss(self.machine, self.flat0)} if sheets and rpm else {}
         if steel and ends:
@@ -327,11 +391,32 @@ class Operation:
         strips = StripLoss(self.machine, strip_resistivity) if strip_resistivity > 0.0 and rpm and ends else None
         if strips is not None:
             wanted["whole"]["strips"] = (js, StripLoss.sample, *strips.points)
+        slots, answer = {}, {}
+        if strip_resistivity > 0.0 and rpm:
+            slots = {k: SlotLoss(self.machine, strip_resistivity, m) for k, m in (("flat", self.flat0), ("whole", None)) if k == "flat" or ends}
+        for k, m in slots.items():
+            wanted[k]["slots"], wanted[k]["answer"] = (js, SlotLoss.sample, *m.points), (js[:1], SlotLoss.iron)
         if not set(slopes) <= set(js):
             raise ValueError("inductances at positions %s, which are not among those solved" % sorted(set(slopes) - set(js)))
-        points, lost = self._rounds(js, amp, gamma_deg, ends, watch, wanted, keep, slopes, (20, 2e-5, True) if wear else None)
+        self._open_loop()
+        loop = None
+        if delta and closed and rpm:
+            if every > 1:
+                raise ValueError("the current round a closed delta needs every position")
+            coil = self.machine.coil
+            loop = {"w": 2.0 * math.pi * rpm / 60.0 * p, "R": strip_resistivity * coil.copper_volume() * len(coil_angles_deg(self.machine.section.geo)) / 3.0 * 1e3
+                    / (coil.strip_w * coil.strip_h) ** 2}                                       # of all coils of a phase in series, mm3 and mm4
+            loop["L0"] = self._ask([("_common_inductance", sorted({0, n // 3, 2 * n // 3}), amp, gamma_deg)])[0]
+            if ends:                                                                        # the section finds most of it, for little
+                self._rounds(js, amp, gamma_deg, False, None, loop=loop)
+                loop.pop("before")
+        points, lost = self._rounds(js, amp, gamma_deg, ends, watch, wanted, keep, slopes, (20, 2e-5, True) if wear else None, loop)
+        cur = [self.currents(j, amp, gamma_deg) for j in range(0, self.steps, every)]
         for e in points:
             f = e.pop("fields")
+            for k, m in slots.items():
+                m.samples.append(f[k]["slots"])
+                answer[k] = f[k].get("answer", answer.get(k))
             if eddy is not None:
                 eddy.fields.append(f["whole"]["magnets"])
             if strips is not None and "strips" in f["whole"]:
@@ -346,6 +431,11 @@ class Operation:
         amps = np.array([[c[q] for q in PHASES] for c in cur])
         out = {"steps": self.steps // every, "current_coil_rms": float(current_rms), "gamma_deg": float(gamma_deg), "rpm": float(rpm), "parallel": int(parallel), "points": points,
                "axis_deg": math.degrees(self.axis[0]), "sense": self.axis[1], **({"lost": lost} if wear else {})}
+        if loop is not None:
+            i = np.zeros(n) if self.loop is None else self.loop
+            each = np.abs(np.fft.rfft(np.r_[i, -i]))[1::2] / n / math.sqrt(2.0)
+            out["loop"] = {"coil_rms": float(np.sqrt((i ** 2).mean())), "harmonics": [(3 * (2 * k + 1), float(v)) for k, v in enumerate(each)], "L0": loop["L0"],
+                           "loss": 3.0 * loop["R"] * float((i ** 2).mean()), **{k: loop[k] for k in ("rounds", "settled", "last_round_pct")}}
         out.update({"flat_" + k: v for k, v in self._results([e["flat"] for e in points], amps, rpm, parallel, resistance, delta).items()})
         if ends:
             out.update(self._results([e["whole"] for e in points], amps, rpm, parallel, resistance, delta))
@@ -360,6 +450,8 @@ class Operation:
                 out["magnets"] = eddy.loss(seconds)
         for k, m in steel.items():
             out["sheets" if k == "whole" else "flat_sheets"] = m.loss(rpm / 60.0 * p, density=density and k == "whole")
+        for k, m in slots.items():
+            out["slots" if k == "whole" else "flat_slots"] = m.loss(rpm / 60.0 * p, answer[k])
         if strips is not None:
             coil = self.machine.coil
             out["strips"] = dict(strips.loss(rpm / 60.0 * p), plain=strip_resistivity * float(current_rms) ** 2 * 2.0 * float(strips.length.sum()) * coil.turns * strips.coils

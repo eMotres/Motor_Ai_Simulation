@@ -30,11 +30,11 @@ def _copper_dc(n: Mapping[str, float]) -> Optional[float]:
 
 
 def _copper_ac(n: Mapping[str, float]) -> Optional[float]:
-    """What the 2-D run solved on top of the resistance; a catalogue result keeps only the sum of both."""
+    """What the 2-D run solved on top of the resistance; a catalogue result keeps only the sum of both, with the current round a closed delta in it."""
     if n.get("P_cu_ac_solve_W") is not None:
         return n["P_cu_ac_solve_W"]
-    dc, both = _copper_dc(n), n.get("P_stranded_W")
-    return max(0.0, both - dc) if dc is not None and both is not None else None
+    dc, all_of_it = _copper_dc(n), n.get("P_stranded_W")
+    return max(0.0, all_of_it - dc - (n.get("P_cu_circulating_W") or 0.0)) if dc is not None and all_of_it is not None else None
 
 
 #: name in the 3-D run, unit on the page, factor to it, 2-D partner, difference in percent or plain
@@ -54,6 +54,8 @@ MAIN: Tuple[Tuple[str, str, float, Partner, str], ...] = (
 )
 LOSSES: Tuple[Tuple[str, Partner], ...] = (("loss_copper_dc_W", _copper_dc), ("loss_copper_ac_W", _copper_ac), ("loss_iron_stator_W", "P_core_stator_W"),
                                        ("loss_iron_rotor_W", "P_core_rotor_W"), ("loss_magnet_W", "P_mag_W"), ("loss_shaft_W", "P_shaft_W"))
+#: only a closed delta has it: the row behind the copper losses of the others
+ROUND_THE_DELTA: Tuple[str, Partner] = ("loss_copper_circulating_W", "P_cu_circulating_W")
 #: loss of a sheet steel -> the part it is in
 STEEL = {"loss_iron_stator_W": "stator", "loss_iron_rotor_W": "rotor"}
 #: below this number of rotor positions per period a ripple is not a final value (the rule of the whole application)
@@ -162,14 +164,18 @@ def tables(doc: Mapping[str, Any], two_d: Mapping[str, Any]) -> Dict[str, Any]:
                 notes += ["sampled"] + (["few_angles"] if angles < RIPPLE_STEPS else [])
         v3 = n3.get(key)
         main.append(_row(key, unit, None if v3 is None else v3 * k, None if v2 is None else v2 * k, diff, notes))
-    shown = {k for k, *_ in MAIN} | {k for k, _ in LOSSES} | {"gap_spill", "k_flux", "loss_total_W"}
+    delta = str((doc.get("inputs") or {}).get("star_delta") or "").lower().startswith("d")
+    of = LOSSES[:2] + ((ROUND_THE_DELTA,) if delta else ()) + LOSSES[2:]
+    shown = {k for k, *_ in MAIN} | {k for k, _ in of} | {"gap_spill", "k_flux", "loss_total_W"}
     extra = [{"key": k, "unit": "", "value": v, "ref": None, "diff": None, "diff_unit": "", "notes": ["other"]} for k, v in sorted(n3.items()) if k not in shown]
     mine, theirs = (doc.get("inputs") or {}).get("coil_temp_c"), n2.get("coil_temp_C")
     warm = mine is not None and theirs is not None and not _near(mine, theirs, 0, 0.6)      # copper losses of two temperatures are not compared
     losses, how = [], doc.get("solver") or {}
-    for k, p in LOSSES:
+    for k, p in of:
         other = warm and k.startswith("loss_copper")
         notes = ["ref_other_temp"] if other else []
+        if k == "loss_copper_ac_W" and k in n3 and how.get("copper_beyond_dc_in_end_turns_W") is not None:
+            notes.append("copper_ac_parts")
         if k == "loss_magnet_W" and n3.get(k) and how.get("magnet_slices"):
             notes.append("magnet_slices")
         if k in n3 and STEEL.get(k) in (how.get("sheet_resistivity_assumed") or []):

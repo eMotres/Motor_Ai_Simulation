@@ -11,7 +11,7 @@ import pathlib
 import numpy as np
 import pytest
 
-from motor_ai_sim.simulation.static3d.operation import Operation, derivative, whole_period
+from motor_ai_sim.simulation.static3d.operation import Operation, derivative, round_the_delta, whole_period
 
 STEPS = 24
 
@@ -175,12 +175,47 @@ def test_a_period(work):
     two = work.period(60.0 / math.sqrt(2.0), 20.0, rpm=6000.0, ends=False, parallel=2)
     one = work.period(60.0 / math.sqrt(2.0), 20.0, rpm=6000.0, ends=False)
     assert two["flat_voltage_line_peak"] == pytest.approx(0.5 * one["flat_voltage_line_peak"], rel=1e-3)
-    closed = work.period(60.0 / math.sqrt(2.0), 20.0, rpm=6000.0, ends=False, delta=True)                # a delta: a phase between two terminals, without what all three share
-    v = np.array(closed["flat_voltage_phase"])
-    assert v == pytest.approx(np.array(one["flat_voltage_phase"]), abs=1e-3 * np.abs(v).max())
-    assert closed["flat_voltage_line_peak"] == pytest.approx(np.abs(v - v.mean(1, keepdims=True)).max()) and closed["flat_voltage_line_peak"] < 0.7 * one["flat_voltage_line_peak"]
+    delta = work.period(60.0 / math.sqrt(2.0), 20.0, rpm=6000.0, ends=False, delta=True, closed=False)     # a delta: a phase between two terminals, without what all three share
+    v = np.array(delta["flat_voltage_phase"])
+    assert "loop" not in delta and v == pytest.approx(np.array(one["flat_voltage_phase"]), abs=1e-3 * np.abs(v).max())
+    assert delta["flat_voltage_line_peak"] == pytest.approx(np.abs(v - v.mean(1, keepdims=True)).max()) and delta["flat_voltage_line_peak"] < 0.7 * one["flat_voltage_line_peak"]
     back = work.period(60.0 / math.sqrt(2.0), 200.0, rpm=6000.0, ends=False)                             # the current turned round: the machine brakes
     assert back["flat_torque"] < 0.0
+
+
+def test_the_loop_of_a_delta_against_its_own_formula():
+    """``R i + d(psi + L i) / dt = 0`` for a linkage of the harmonics 3, 9 and 15: found at once from any current, and as large as the impedance lets it be."""
+    n, w, L, R = 8, 2.0 * math.pi * 400.0, 3e-4, 0.4
+    t = np.arange(n) * math.pi / 3.0 / n
+    psi = 2e-3 * np.cos(3.0 * t - 0.3) + 4e-4 * np.cos(9.0 * t + 1.0) + 1e-4 * np.cos(15.0 * t)
+    i = round_the_delta(psi, np.zeros(n), L, R, w)
+    assert round_the_delta(psi + L * i, i, L, R, w) == pytest.approx(i, abs=1e-12 * np.abs(i).max())
+    whole = np.tile(np.r_[i, -i], 3)
+    assert np.abs(R * whole + w * derivative(np.tile(np.r_[psi + L * i, -(psi + L * i)], 3))).max() < 1e-9 * w * 2e-3
+    size = np.abs(np.fft.rfft(whole)) / (3 * n)
+    assert size[3] == pytest.approx(3.0 * w * 2e-3 / math.hypot(R, 3.0 * w * L)) and size[9] == pytest.approx(9.0 * w * 4e-4 / math.hypot(R, 9.0 * w * L)) and size[1] < 1e-12
+
+
+def test_a_closed_delta(work):
+    """What the three phases have in common drives a current round the triangle until resistance and inductance take it up; it burns copper and the shaft pays."""
+    at = dict(rpm=6000.0, ends=False, delta=True, strip_resistivity=2.4e-8)
+    left_open = work.period(60.0 / math.sqrt(2.0), 20.0, closed=False, **at)
+    r = work.period(60.0 / math.sqrt(2.0), 20.0, **at)
+    loop, w = r["loop"], 2.0 * math.pi * 100.0 * work.machine.section.pole_pairs
+    assert loop["settled"] and loop["rounds"] <= 5
+    i = np.array([work.currents(j, 0.0, 0.0)["A"] for j in range(STEPS)])
+    common = lambda q: w * derivative(np.array(q["flat_linkage"]).mean(1))                                  # noqa: E731
+    R = loop["loss"] / (3.0 * float((i ** 2).mean()))
+    assert np.sqrt((i ** 2).mean()) == pytest.approx(loop["coil_rms"]) and loop["harmonics"][0][0] == 3 and loop["harmonics"][0][1] == pytest.approx(loop["coil_rms"], rel=0.05)
+    assert np.abs(R * i + common(r)).max() < 0.02 * np.abs(common(left_open)).max()
+    third = lambda v: abs(np.fft.fft(v)[3]) * 2.0 / STEPS / math.sqrt(2.0)                                 # noqa: E731
+    assert loop["harmonics"][0][1] == pytest.approx(third(common(left_open)) / math.hypot(R, 3.0 * w * loop["L0"]), rel=0.15)
+    assert r["flat_torque"] == pytest.approx(r["flat_torque_from_linkages"], rel=0.01)
+    v = np.array(r["flat_voltage_phase"]) + R * np.array([[work.currents(j, 60.0, 20.0)[p] for p in "ABC"] for j in range(STEPS)])
+    assert np.abs(v.sum(1)).max() < 0.02 * np.abs(v).max()                                                  # round the triangle the voltages add up to nothing
+    with pytest.raises(ValueError, match="every position"):
+        work.period(60.0 / math.sqrt(2.0), 20.0, every=2, **at)
+    assert work.period(60.0 / math.sqrt(2.0), 20.0, rpm=6000.0, ends=False)["flat_torque"] == pytest.approx(left_open["flat_torque"], rel=1e-4) and work.loop is None
 
 
 @pytest.mark.parametrize("die,config", [("CIANO14 30_10", "L10.yaml"), ("100 mm \u00b7 24s-28p mid-torque", "L15.yaml"), ("CIANO20 150_35 new", "L35.yaml")])

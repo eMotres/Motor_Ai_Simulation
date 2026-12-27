@@ -325,6 +325,7 @@
   },
   "openPart": {
     "loss_copper_ac_W": "槽内附加铜耗（交流）",
+    "loss_copper_circulating_W": "闭合三角形内环流的铜耗",
     "loss_shaft_W": "转轴损耗"
   },
   "losses": {
@@ -347,6 +348,7 @@
     "demag_margin_min_T": "至拐点最小裕量",
     "loss_copper_dc_W": "铜，直流",
     "loss_copper_ac_W": "铜，交流",
+    "loss_copper_circulating_W": "铜，三角形内环流",
     "loss_iron_stator_W": "定子铁心",
     "loss_iron_rotor_W": "转子铁心",
     "loss_magnet_W": "磁钢",
@@ -360,6 +362,7 @@
     "sampled": "取所求解转子位置（每周期 {positions} 个）中的最高与最低转矩。两个位置之间的峰值无法看到。",
     "magnet_slices": "磁钢中的涡流，{slices, plural, =1 {磁钢按整块计算} other {沿轴向分为 # 片相互绝缘的磁钢，每片 {slice} mm}}。未计入涡流自身的磁场。",
     "sheet_resistivity": "包含端面处叠片平面内的涡流。该钢的材料卡未给出电阻率：按硅钢典型值 0.55 µΩm 计算。",
+    "copper_ac_parts": "超出直流电阻损耗的部分：槽内 {slots} W，端部绕组 {turns} W。2-D 数值仅包含槽内部分。",
     "ref_other_temp": "已存的二维铜耗对应其他铜温。",
     "ref_at_current": "此处为空载计算。二维电感为负载下的数值，铁心更饱和，因此不作对比。",
     "other": "求解器给出的其他数值。",
@@ -401,6 +404,7 @@
     "magnets_still_losing": "计算结束时磁钢仍在退磁：实际损失不低于所示数值",
     "work_apart": "平均转矩与一个周期内电流所做的功相差超过 1 %：请勿使用这些数值",
     "magnet_conductivity_assumed": "磁钢材料卡未给出电导率：稀土磁钢按烧结磁钢计算，铁氧体按绝缘体计算",
-    "delta_current_missing": "三角形接法：闭合三角形内的环流及其铜耗和制动转矩尚未在 3-D 中计算"
+    "delta_current_missing": "三角形接法：闭合三角形内的环流及其铜耗和制动转矩尚未在 3-D 中计算",
+    "delta_current_unsettled": "三角形接法：闭合三角形内的环流未稳定，请勿使用这些数值"
   }
 }

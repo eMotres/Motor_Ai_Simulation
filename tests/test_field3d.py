@@ -452,6 +452,19 @@ def test_the_total_is_given_only_when_every_part_is_there():
     assert C.tables(every, TWO_D)["total"]["value"] == 6.0 and C.tables(every, TWO_D)["total"]["ref"] is None
 
 
+def test_a_closed_delta_has_a_loss_more():
+    """The current round the triangle: a row of its own behind the copper losses, and without it no total."""
+    every = {k: {"value": 1.0} for k, _ in C.LOSSES}
+    two_d = {"numbers": {"P_cu_circulating_W": 0.5, "P_cu_dc_W": 4.0, "P_stranded_W": 6.0}}
+    t = C.tables({"numbers": every, "states": [{}], "inputs": {"star_delta": "delta"}}, two_d)
+    assert [r["key"] for r in t["losses"]][:3] == ["loss_copper_dc_W", "loss_copper_ac_W", "loss_copper_circulating_W"] and len(t["losses"]) == 7
+    assert t["total"]["value"] is None and t["losses"][2]["value"] is None and [t["losses"][k]["ref"] for k in (0, 1, 2)] == [4.0, 1.5, 0.5]        # 2-D: the sum of all three, less the two that are known
+    t = C.tables({"numbers": {**every, "loss_copper_circulating_W": {"value": 2.0}}, "states": [{}], "inputs": {"star_delta": "delta"}}, two_d)
+    assert t["total"]["value"] == 8.0
+    t = C.tables({"numbers": every, "states": [{}], "inputs": {"star_delta": "star"}, "solver": {"copper_beyond_dc_in_end_turns_W": 0.4}}, TWO_D)
+    assert len(t["losses"]) == 6 and t["total"]["value"] == 6.0 and t["losses"][1]["notes"] == ["copper_ac_parts"]
+
+
 def test_the_winding_has_the_resistivity_of_its_own_conductor():
     """Copper: to the last digit what the 2-D solver takes.  Another conductor: its card, also one that came with the request."""
     from motor_ai_sim.field3d.engine import winding_resistivity

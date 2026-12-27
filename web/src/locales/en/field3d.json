@@ -325,6 +325,7 @@
   },
   "openPart": {
     "loss_copper_ac_W": "extra copper loss in the slot (AC)",
+    "loss_copper_circulating_W": "copper loss of the current round the closed delta",
     "loss_shaft_W": "loss in the shaft"
   },
   "losses": {
@@ -347,6 +348,7 @@
     "demag_margin_min_T": "Least margin to the knee",
     "loss_copper_dc_W": "Copper, DC",
     "loss_copper_ac_W": "Copper, AC",
+    "loss_copper_circulating_W": "Copper, current round the delta",
     "loss_iron_stator_W": "Stator iron",
     "loss_iron_rotor_W": "Rotor iron",
     "loss_magnet_W": "Magnets",
@@ -360,6 +362,7 @@
     "sampled": "The highest and the lowest torque at the rotor positions that were solved, {positions} in a period. A peak between two of them is not seen.",
     "magnet_slices": "Eddy currents in the magnets, {slices, plural, =1 {each in one piece} other {cut into # insulated slices of {slice} mm along the shaft}}. The field of these currents themselves is left out.",
     "sheet_resistivity": "With the currents in the plane of the sheets at the end faces. The card of this steel does not state its resistivity: 0.55 µΩm was taken, typical for silicon steel.",
+    "copper_ac_parts": "Beyond the plain resistance: {slots} W in the slots, {turns} W in the end turns. The 2-D number holds the slots only.",
     "ref_other_temp": "The stored 2-D copper loss is at another copper temperature.",
     "ref_at_current": "Calculated without current. The 2-D inductances are those under load, where the iron is more saturated, so they are not set beside it.",
     "other": "A further number of the solver.",
@@ -401,6 +404,7 @@
     "magnets_still_losing": "The magnets were still losing remanence when the run stopped: the loss is at least the one shown",
     "work_apart": "The mean torque and the work of the currents over the period are more than 1 % apart: do not use the numbers",
     "magnet_conductivity_assumed": "The card of the magnet does not say how well it conducts: a rare-earth magnet is taken as a sintered one, a ferrite as an insulator",
-    "delta_current_missing": "Delta winding: the current that circulates in the closed triangle, its copper loss and its braking torque are not calculated in 3-D yet"
+    "delta_current_missing": "Delta winding: the current that circulates in the closed triangle, its copper loss and its braking torque are not calculated in 3-D yet",
+    "delta_current_unsettled": "Delta winding: the current that circulates in the closed triangle did not settle: do not use the numbers"
   }
 }

@@ -13,8 +13,16 @@ export const factoryAckLines = (count: number): { zh: string; en: string } => ({
   en: `${count} published ${count === 1 ? 'revision is' : 'revisions are'} not acknowledged by you: read what changed and acknowledge it before you build.`,
 });
 
+/** The banner is one line: which versions wait, and what the newest of them says.  All of them are named, because one press confirms all. */
+export function factoryAckLine(pending: ReadonlyArray<{ number: string; summary?: { en?: string; zh?: string } | null }>): { zh: string; en: string; what: { zh: string; en: string } } {
+  const numbers = pending.map((r) => r.number);
+  const newest = pending.length ? factoryRevisionLine(pending[pending.length - 1]) : { zh: '', en: '' };
+  return { zh: `版本 ${numbers.join('、')} 待确认`, en: `Version ${numbers.join(', ')} to confirm`, what: { zh: newest.zh, en: newest.en } };
+}
+
 export const FACTORY_ACK_LABELS = {
   acknowledge: { zh: '已阅读并确认', en: 'Read and acknowledge' },
+  confirm: { zh: '确认', en: 'Confirm' },
   seeChanges: { zh: '查看变更', en: 'See changes' },
 } as const;
 

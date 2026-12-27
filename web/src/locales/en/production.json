@@ -1781,5 +1781,23 @@
       "open": "Check",
       "waiting": "To be checked before the order is placed: {names}"
     }
+  },
+  "factory": {
+    "motors": "{count} motors",
+    "pieces": "{count} pcs",
+    "more": "More",
+    "bom": "BOM (Excel)",
+    "allDrawings": "All drawings",
+    "allDrawingsTip": "Every current drawing, STEP file and document of this production in one ZIP file.",
+    "drawing": "Drawing",
+    "total": "Total",
+    "all": "All {count}",
+    "search": "Find a part",
+    "nothing": "No part matches.",
+    "tickShown": "Tick every part shown, for an order",
+    "material": "Material",
+    "quantity": "Quantity",
+    "quantityOf": "{total} ({each} per motor)",
+    "ask": "Ask"
   }
 }

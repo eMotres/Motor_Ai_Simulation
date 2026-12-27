@@ -63,6 +63,8 @@ import { useApiReady } from './contexts/AuthContext';
 import { parseAdminLink } from './lib/adminLink';
 import { bareModule, parseAppLink } from './lib/appLink';
 import { computeHintApplies, developmentVisible, gateOpen, hasSimulationUI, isStandardUser, landingTabForUser, productionVisible, tabAllowed, TAB_GATES } from './lib/accessUi';
+import { factoryLandingTab, factoryTabShown, isFactoryAccount } from './lib/factoryHome';
+import { useFactoryContent } from './lib/useFactoryContent';
 import { barEntries, isSimulationTab, barValue, simulationsTarget, SIMULATIONS_BAR_ID, SIMULATION_TAB_IDS } from './lib/simulationsMenu';
 import { oneOf } from './lib/viewMemory';
 import { useRememberedView } from './lib/useRememberedView';
@@ -589,6 +591,18 @@ function App() {
     setActiveTab(landingTabForUser(hasOwnConfigureChoice(user?.email) || !!defaultMotor || fromLanding));
   }, [authResolved, signedIn, standardUser, defaultMotor, setActiveTab, framed]);
 
+  // A factory account's first screen is Production, once per page load; a link to a page wins (lib/factoryHome).
+  const factoryAccount = authResolved && signedIn && !framed && isFactoryAccount(enforced, isAdmin, role);
+  const factoryContent = useFactoryContent(factoryAccount);
+  const factoryLandedRef = useRef(false);
+  useEffect(() => {
+    if (!factoryAccount || factoryLandedRef.current) return;
+    factoryLandedRef.current = true;
+    if (deepLinkApplied.current || deepLink.current) return;
+    const to = factoryLandingTab(String(activeTab));
+    if (to) setActiveTab(to as never);
+  }, [factoryAccount, activeTab, setActiveTab]);
+
   // ── Tab registry — the bar AND the content are GENERATED from this list.
   // Module-backed tabs take their title + order from the /api/modules manifests
   // (web-as-module); the static values here are the fallback when manifests are
@@ -741,13 +755,15 @@ function App() {
     }))
     .filter((t) => gateOpen(t.gate, { signedIn, fullUI, isAdmin, canSolve, producer, designer: designerAllowed, development: developmentAllowed }))
     .filter((t) => !framed || framedTabAllowed(t.id))
+    .filter((t) => !factoryAccount || factoryTabShown(t.id, factoryContent))
     .sort((a, b) => a.order - b.order);
   // A tab this account no longer has (a remembered "3D model" tab of an engineer: the model lives in Geometry > Full for the simulation
   // UI, owner 2026-10-15) lands on the first tab it has - never on an empty body.
   useEffect(() => {
     if (!authResolved || !signedIn || framed || tabs.length === 0) return;
-    if (!tabs.some((x) => x.id === activeTab)) setActiveTab((fullUI ? 'geometry' : 'motors') as never);
-  }, [authResolved, signedIn, fullUI, activeTab, tabs.length, framed]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (factoryAccount && !factoryContent.settled) return;                       // a page with content may still appear
+    if (!tabs.some((x) => x.id === activeTab)) setActiveTab((factoryAccount ? 'production' : fullUI ? 'geometry' : 'motors') as never);
+  }, [authResolved, signedIn, fullUI, activeTab, tabs.length, framed, factoryAccount, factoryContent.settled]); // eslint-disable-line react-hooks/exhaustive-deps
   // The bar: Electromagnetic / Thermal / Mechanical collapse into ONE "Simulations"
   // dropdown (owner 2026-10-13).  Every panel keeps its own tab id, gate and mount
   // rule above; only the bar is drawn differently (lib/simulationsMenu).

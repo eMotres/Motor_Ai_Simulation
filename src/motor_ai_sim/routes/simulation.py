@@ -8622,7 +8622,8 @@ def _mech_loss_fields(sbres: dict, *, geo_override: Optional[dict],
                       rpm: float, p_mech_w: float, p_loss_w: float,
                       efficiency: float, op_mode: str,
                       mass_components: Optional[list] = None,
-                      signed: bool = False) -> dict:
+                      signed: bool = False,
+                      point: Optional[dict] = None) -> dict:
     """The MECHANICAL half of this run's loss picture, or ``{}``.
 
     User, 2026-09-08: *"all losses should be passed into the electromagnetic
@@ -8663,6 +8664,10 @@ def _mech_loss_fields(sbres: dict, *, geo_override: Optional[dict],
     which is ``P_shaft_net / (P_shaft_net + every loss)`` in both directions —
     the mechanical losses sit BETWEEN the rotor and the coupling, so motoring
     they come off the output and generating they go onto the input.
+
+    ``point`` — this run's speed, current of the leads, panel angle and winding
+    temperature: the bearing is as warm as the thermal map of THIS point says,
+    never as another duty's (``mech_losses.bearing_temp_from_thermal``).
     """
     try:
         if _BACKGROUND_RUN.get():
@@ -8689,7 +8694,7 @@ def _mech_loss_fields(sbres: dict, *, geo_override: Optional[dict],
         mech = _ml.machine_mech_losses(
             rpm=float(rpm), assignment=assignment, die=_die, config=_cfg,
             geo_override=geo_override, rotor_mass_kg_=mass,
-            geometry_fingerprint=sbres.get("geo_fingerprint"),
+            geometry_fingerprint=sbres.get("geo_fingerprint"), point=point,
             resolve_machine=False)
     except Exception as exc:  # noqa: BLE001 — a bearing card must not sink a run
         log.warning("summary: the mechanical loss block could not be built (%s)",
@@ -9875,7 +9880,10 @@ def _build_transient_summary(
             sbres, geo_override=geo_override, rpm=_rpm,
             p_mech_w=(_Pmech if _sc_on else _Pmech_out),
             p_loss_w=_ploss, efficiency=_eff, op_mode=_op_mode,
-            mass_components=_masses.get("components"), signed=_sc_on),
+            mass_components=_masses.get("components"), signed=_sc_on,
+            # in the words of the request, as a thermal map is filed: the current of the leads, not of a delta's winding
+            point={"rpm": _rpm, "I_phase_rms": float(I_phase_rms) * (_sq3 if _is_delta else 1.0),
+                   "gamma_deg": gamma_deg, "coil_temp_c": coil_temp_c}),
     }
     # NET FORCE ON THE ROTOR (the bearing load of an unbalanced field): the
     # means on the summary, the per-frame Fx/Fy beside them.  Full ring only.

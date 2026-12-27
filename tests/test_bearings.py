@@ -731,20 +731,22 @@ def test_the_thermal_map_is_read_the_same_way_wherever_it_comes_from():
 
 def test_thermal_source_uses_the_map_only_when_it_is_this_machine(monkeypatch):
     """A temperature borrowed from another motor is WORSE than the assignment's
-    own number, because it looks computed."""
+    own number, because it looks computed.  (Of this machine's maps only the one
+    of the run's own operating point counts: test_bearing_of_its_own_point.py.)"""
     from motor_ai_sim import mech_losses as ml
     from motor_ai_sim.routes import thermal as th
 
     a = dict(_ASSIGN_150, temp_source="thermal")
-    entry = {"geometry_fingerprint": "MINE",
+    point = {"rpm": 2000.0, "I_phase_rms": 40.0, "gamma_deg": 5.0}
+    entry = {"geometry_fingerprint": "MINE", "params": dict(point),
              "result": {"components": {"shaft": {"avg": 104.0}}}}
     monkeypatch.setattr(th, "_load_last", lambda: None, raising=True)
     monkeypatch.setattr(th, "_LAST", {"field": entry}, raising=True)
 
-    t, src, _ = ml.resolve_bearing_temp(a, geometry_fingerprint="MINE")
+    t, src, _ = ml.resolve_bearing_temp(a, geometry_fingerprint="MINE", point=point)
     assert (round(t, 1), src) == (104.0, "thermal")
     # another machine's map: the assignment wins back
-    t, src, _ = ml.resolve_bearing_temp(a, geometry_fingerprint="SOMEBODY-ELSE")
+    t, src, _ = ml.resolve_bearing_temp(a, geometry_fingerprint="SOMEBODY-ELSE", point=point)
     assert (t, src) == (59.0, "assigned")
 
 

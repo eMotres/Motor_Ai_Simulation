@@ -3029,13 +3029,12 @@ def _limited_block(time_to_limit: Optional[Dict[str, Any]],
     }
     # The bearing seat rides the rotor node whether or not it is JUDGED — the
     # summary of the final pass is billed at it, so it is resolved here from the
-    # same map the offsets come from.
-    _seat = _bearing_temp(field)
-    _rotor = _bulk_temp(_component(field, "rotor"))
-    _r_lim = lim["temperatures_at_limit"].get("rotor")
-    if _seat is not None and _rotor is not None and _r_lim is not None:
-        out["bearing_seat_at_limit_c"] = round(
-            float(_r_lim) + (float(_seat[0]) - float(_rotor)), 2)
+    # same map the offsets come from, and by the rule a later run of this point
+    # reads the snapshot with.
+    from motor_ai_sim import mech_losses as _ml
+    _seat = _ml.bearing_at_rotor(field, lim["temperatures_at_limit"].get("rotor"))
+    if _seat is not None:
+        out["bearing_seat_at_limit_c"] = round(_seat, 2)
     out["line"] = _ttl.limited_line(time_to_limit)
     _ep = out["em_pass_at"]
     out["note"] = (

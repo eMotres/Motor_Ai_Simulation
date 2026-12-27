@@ -21316,7 +21316,8 @@ def coupled_compare_rows(cols: List[Dict[str, Any]]
         resid = _numf((_c(c) or {}).get("residual_bearing_K"))
         tol = _numf((_c(c) or {}).get("tol_bearing_K"))
         if runs < 2:
-            how = "read off the one thermal map"
+            # a first pass takes the seat off a map only when the last map is one of this very point (mech_losses, 2026-12-27)
+            how = {"default": "assumed", "assigned": "the one saved on the machine"}.get(src, "read off the one thermal map")
         elif resid is not None and tol is not None and tol > 0 \
                 and abs(resid) > tol:
             how = ("fed back but still %s K out of its ± %s K tolerance"

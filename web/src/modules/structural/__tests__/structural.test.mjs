@@ -185,3 +185,14 @@ test('the page has no caption or helper lines, and every text key exists in Engl
   }
   for (const kind of [...P.SUPPORT_KINDS, ...P.LOAD_KINDS, 'mass', 'joint']) assert.ok(en.has(`kind.${kind}`), kind);
 });
+
+test('a finished run without the lists of its fine mesh is damaged and shows no numbers', () => {
+  const good = { fine: { cases: [], modes: [{ hz: 310 }] } };
+  assert.equal(P.usableResult(good), good);
+  for (const bad of [null, undefined, {}, { fine: null }, { fine: {} }, { fine: { cases: [] } }, { fine: { cases: null, modes: [] } }]) assert.equal(P.usableResult(bad), null);
+  assert.equal(P.damagedRun({ status: 'done', result: good }), false);
+  assert.equal(P.damagedRun({ status: 'done', result: { fine: null } }), true);
+  assert.equal(P.damagedRun({ status: 'done', result: null }), true);
+  assert.equal(P.damagedRun({ status: 'done' }), false, 'not read yet');
+  assert.equal(P.damagedRun({ status: 'running', result: null }), false); assert.equal(P.damagedRun(null), false);
+});

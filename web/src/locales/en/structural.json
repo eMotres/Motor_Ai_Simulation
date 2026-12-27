@@ -18,6 +18,7 @@
   "start": "Run",
   "stop": "Stop",
   "copyAsNew": "Copy as new",
+  "damaged": "This run is damaged: its results cannot be shown. Press Copy as new and compute it again.",
   "internal": "Internal",
   "shared": "Project sees it",
   "internalTip": "Internal: only MOTRES staff see this run. Click to change it. The other members of the project see a run only when they may see its STEP file.",

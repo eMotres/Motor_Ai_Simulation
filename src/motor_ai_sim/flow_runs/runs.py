@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional
 
-from . import host as H, prints as P, result as R, settings as S, store as ST
+from . import area as A, host as H, prints as P, result as R, settings as S, store as ST
 
 log = logging.getLogger(__name__)
 KIND = "thermal.flow"
@@ -171,7 +171,20 @@ def foreign(doc: Mapping[str, Any], spec: Mapping[str, Any], st: Mapping[str, An
         return "it was calculated with %s ends of the gap, and the order asks for the other" % doc.get("variant")
     if not spec.get("solver") or mark.get("solver") != spec["solver"]:
         return "it was calculated with another version of the solver"
+    if doc.get("kind") == "gap" and _other_motor(R._dict(doc.get("scope")), R._dict(spec.get("machine")), doc.get("variant") == "open"):
+        return "its slots, poles or length are not those of the motor"
     return None
+
+
+def _other_motor(scope: Mapping[str, Any], machine: Mapping[str, Any], is_open: bool) -> bool:
+    """Does the result name other slots, poles or another length than the motor that was sent?  Whether a motor of this shape was ever compared is decided by these numbers.  What the
+    result leaves out is not judged here (``result.not_compared`` misses it)."""
+    try:
+        want = A.stored_shape(A.geometry(R._dict(machine.get("die")), R._dict(machine.get("configuration"))), is_open)
+    except (KeyError, TypeError, ValueError, ZeroDivisionError):
+        return False
+    have = {k: R._num(scope.get(k)) for k in want}
+    return any(have[k] is not None and abs(have[k] - v) > 0.01 * abs(v) for k, v in want.items())
 
 
 def _file(d: Path, spec: Mapping[str, Any], done: Mapping[str, Any]) -> Optional[str]:

@@ -135,6 +135,7 @@ def _plan(req: PlanRequest, authorization: Optional[str]) -> Dict[str, Any]:
     checked = S.validate(req.settings, base["values"])
     settings, problems, eng = checked["settings"], list(checked["problems"]), RUNS.engine()
     expected = None
+    hints: List[Dict[str, Any]] = []
     if not _shared(die, config):
         problems.append(S.problem("motor", "own_motor", "flow runs are kept for motors of the shared catalogue"))
     if settings.get("coupled") is True and not next((d for d in doc.get("duties") or [] if isinstance(d, dict) and d.get("name") == duty), {}).get("current_arms"):
@@ -146,11 +147,12 @@ def _plan(req: PlanRequest, authorization: Optional[str]) -> Dict[str, Any]:
     elif not checked["problems"]:                            # numbers, inside of what the fields take
         from motor_ai_sim.routes import family
         problems += A.problems(family._die_doc_for_sig(die), doc, settings, today)
+        hints = A.hints(family._die_doc_for_sig(die), doc, settings)      # what is not forbidden, but should be known before it is ordered
     if not problems:
         problems += RUNS.not_delivered(settings, eng)
         measured = eng["measured"] + [m for m in (S.measured_of(d) for _i, d in ST.all_results()) if m]
         expected = S.estimate(settings, measured, (die, config))
-    return {"die": die, "config": config, "duty": duty, "duties": duties, "today": today, "defaults": base["values"], "defaults_basis": base["basis"], "settings": settings, "problems": problems,
+    return {"die": die, "config": config, "duty": duty, "duties": duties, "today": today, "defaults": base["values"], "defaults_basis": base["basis"], "settings": settings, "problems": problems, "hints": hints,
             "engine": {k: v for k, v in eng.items() if k != "measured"}, "expected": expected, "limits": {k: list(v) for k, v in S.LIMITS.items()}, "_doc": doc}
 
 

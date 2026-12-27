@@ -18,13 +18,20 @@ export interface Today {
 export interface Engine { connected: boolean; kind?: string | null; why?: string | null; last_seen?: Num; cases: string[]; fineness: string[]; coupled: boolean; cpus?: Num; memory_gb?: Num }
 export interface Expected { minutes: number; memory_gb: Num; cpus: Num; cells: Num; basis: 'same_motor' | 'other_motor'; runs: number }
 export interface Row { id: string; kind: string; title: string; subtitle?: string; created_at: string; duty: string | null; fineness?: string | null; coupled: boolean; verdict: Verdict; views: number; outdated: boolean | null }
-export type Verdict = 'passed' | 'failed' | 'unchecked' | 'unfinished';
+export type Verdict = 'passed' | 'unproved' | 'preview' | 'failed' | 'unchecked' | 'unfinished';
+/** What of a motor nobody has compared before: a length in clearances outside of the compared ones, slots and poles, or words of the solver. */
+export interface NotCompared { key: string; value?: number; low?: number; high?: number; shown?: string; slots?: number; poles?: number; flow?: number; checked?: [number, number][]; text?: string }
+export interface Hint { code: string; parts?: NotCompared[]; poles?: number; flow?: number }
+export interface Condition { id: string; text: string; value: Num; unit: string }
+export interface MeshRow { name: string; role: string; cells: number; layers: number; value: number; unit: string; heat_balance_pct: Num; mass_balance_pct: Num; heat_halves_pct: Num; torque_pct: Num; viscous_number: Num; y_plus: Num; y_plus_sides: Num }
 export interface Run { id: string; status: string; stage?: string | null; fraction?: Num; text?: string | null; passes?: Pass[]; elapsed_s?: Num; left_s?: Num; error?: string | null; settings?: Partial<Settings>; created?: Num; can_stop?: boolean; result_id?: string | null; waits_for?: string | null }
 export interface Plan {
-  die: string; config: string; duty: string; duties: string[]; today: Today; defaults: Settings; defaults_basis: Record<string, string>; settings: Settings; problems: Problem[];
+  die: string; config: string; duty: string; duties: string[]; today: Today; defaults: Settings; defaults_basis: Record<string, string>; settings: Settings; problems: Problem[]; hints?: Hint[];
   engine: Engine; expected: Expected | null; limits: Record<string, [number, number]>; results: Row[]; runs: Run[]; can_delete: boolean; broken?: { id: string; why: string }[];
 }
 export type Pass = Record<string, Num>;
+/** One start of the rounds of losses and temperatures, with its own proof. */
+export interface Start { start: string; settled: boolean; rounds: Num; steps: Num; winding_c: Num; magnet_c: Num; bearing_c: Num; in_w: Num; out_w: Num; balance_pct: Num; change_k: Num }
 export interface Axis { label: string; unit: string; log?: boolean }
 export interface Series { id: string; title: string; note?: string; x: Axis; y: Axis; refs?: { axis: 'x' | 'y'; value: number; label: string }[]; lines: { label: string; basis: Basis; x: number[]; y: Num[]; mark: string }[] }
 export interface Table { id: string; title: string; note?: string; columns: { key: string; label: string; unit?: string; digits?: number; align?: string }[]; rows: Record<string, Num | string>[] }
@@ -34,7 +41,7 @@ export interface View { id: string; title: string; note?: string; default_field?
 export interface Check { id?: string; name: string; value: Num; unit: string; limit: Num; at_least?: boolean; ok: boolean | null; note?: string }
 export interface Result {
   id: string; kind: string; title: string; subtitle?: string; created_at: string; state: string; belongs_to: { die: string; configuration: string; duty: string };
-  solver?: Record<string, string | Num>; settings?: Partial<Settings> | null; run?: { stage?: string; line?: string; history?: { x: Axis; lines: { label: string; unit: string; x: number[]; y: Num[] }[] } | null } | null;
+  solver?: { name?: string; version?: string; cpus?: Num; hours?: Num; programs?: Record<string, string | string[]> } | null; settings?: Partial<Settings> | null; run?: { stage?: string; line?: string; history?: { x: Axis; lines: { label: string; unit: string; x: number[]; y: Num[] }[] } | null } | null;
   inputs: { name: string; value: Num | string; unit: string; basis: Basis; source?: string; unc?: Num }[];
   method: { equations?: string; turbulence?: string; mesh?: string; time_step?: string; averaging?: string; left_out?: string[] } | null;
   checks: Check[]; views: View[]; sources: { id: string; text: string; url?: string | null }[];
@@ -42,11 +49,12 @@ export interface Result {
   heat_paths: null | { nodes: { id: string; label: string; temperature_c?: { mean: Num; max: Num } }[]; links: { from: string; to: string; watts: Num; how: string; basis: Basis; app_watts?: Num }[]; balance: { in_w: Num; out_w: Num; open_pct: Num }; note?: string };
   losses: { id: string; label: string; part: string; watts: Num; basis: Basis; source?: string; where: string; counted: boolean; note?: string }[];
   limits: { part: string; what: string; value: Num; limit: Num; unit: string; ok: boolean | null; note?: string }[];
-  coupling: null | { held?: string; start?: string; settled?: boolean; limit_k?: Num; passes?: Pass[] };
+  coupling: null | { held?: string; start?: string; settled?: boolean; limit_k?: Num; passes?: Pass[]; starts?: Start[] };
   compare: null | { title: string; note?: string; rows: { name: string; unit: string; calculated: Num; unc?: Num; app_estimate?: Num; measured?: Num; digits?: number; note?: string }[] };
   mesh_study: null | { quantity: string; unit: string; levels: { cells: number; value: number }[]; extrapolated?: Num; unc_pct: Num };
+  meshes: MeshRow[] | null; conditions: Condition[]; scope?: { poles?: Num; poles_in_flow?: Num } | null;
   temperatures: { part: string; mean_c: Num; max_c: Num; unc: Num; low_c?: Num; high_c?: Num; max_low_c?: Num; max_high_c?: Num; from: string }[];
-  verdict: { status: Verdict; usable: boolean; failed: string[]; missing: string[]; judged: number; open: number }; withheld?: string[];
+  verdict: { status: Verdict; usable: boolean; failed: string[]; missing: string[]; judged: number; open: number; preview: Num; not_compared: NotCompared[] }; withheld?: string[];
   today: Today | null; outdated: boolean | null; bytes: number;
 }
 
@@ -91,11 +99,13 @@ export function typed(text: string): number | string { const s = text.trim().rep
 export const LIVE = ['queued', 'running', 'stopping'];
 export const live = (r: Run | null | undefined): boolean => !!r && LIVE.includes(r.status);
 
-/** The result to open: the one asked for, else the newest that passed its checks at this duty, else the newest that passed, else the newest. */
+/** From a result down to what is only a look: the order in which they are opened. */
+const WORTH: readonly Verdict[] = ['passed', 'unproved', 'preview'];
+/** The result to open: the one asked for, else the best at this duty (a result before a motor nobody compared, that before a preview; the newest of each), else the best, else the newest. */
 export function pick(rows: readonly Row[], wanted: string | null, duty: string): string | null {
   if (wanted && rows.some((r) => r.id === wanted)) return wanted;
-  const good = rows.filter((r) => r.verdict === 'passed');
-  return (good.find((r) => r.duty === duty) ?? good[0] ?? rows[0])?.id ?? null;
+  const best = (of: readonly Row[]): Row | undefined => WORTH.map((w) => of.find((r) => r.verdict === w)).find((r) => r);
+  return (best(rows.filter((r) => r.duty === duty)) ?? best(rows) ?? rows[0])?.id ?? null;
 }
 
 /** What only the changed settings are: the rest stays with the duty, so a changed duty is followed. */
@@ -116,21 +126,18 @@ export function pointChanges(r: Pick<Result, 'settings' | 'inputs'>, today: Toda
   });
 }
 
-export interface TempRow { part: string; flow: Num; flowIs: 'max' | 'mean' | null; less: Num; more: Num; today: Num; todayIs: 'max' | 'mean' | null; diff: Num }
+export interface TempRow { part: string; is: 'max' | 'mean'; flow: Num; less: Num; more: Num; today: Num; diff: Num }
 export const PARTS = ['winding', 'magnet', 'stator', 'rotor', 'housing', 'bearing', 'shaft'] as const;
-/** Every part the application or the run gives a temperature for; the difference only between two numbers of the same kind (highest with highest, mean with mean).
- *  `less` and `more`: kelvin below and above the number that is SHOWN.  The range of the mean says nothing about the hottest place: that one has a range only when the run calculated it. */
+/** One row for the highest and one for the mean temperature of a part, so that nobody takes the one for the other: what the run gives, what the application gives, and their difference.  Of a
+ *  part that the run says nothing about the highest is enough.  `less` and `more`: kelvin below and above the number that is SHOWN; the range of the mean is not that of the hottest place. */
 export function temperatureRows(run: Result['temperatures'], today: Today | null, comparable: boolean): TempRow[] {
   const names = [...new Set([...run.map((t) => t.part), ...(today?.temperatures ?? []).map((t) => t.part)])], at = (p: string): number => { const i = (PARTS as readonly string[]).indexOf(p); return i < 0 ? 99 : i; };
-  return names.sort((a, b) => at(a) - at(b)).map((part) => {
+  const num = (v: Num | undefined): Num => (typeof v === 'number' ? v : null);
+  return names.sort((a, b) => at(a) - at(b)).flatMap((part) => {
     const f = run.find((t) => t.part === part), d = today?.temperatures.find((t) => t.part === part);
-    const both = (k: 'max_c' | 'mean_c'): boolean => typeof f?.[k] === 'number' && typeof d?.[k] === 'number';
-    const kind = both('max_c') ? 'max_c' : both('mean_c') ? 'mean_c' : null;
-    const only = (x: { max_c: Num; mean_c: Num } | undefined): 'max_c' | 'mean_c' | null => (typeof x?.max_c === 'number' ? 'max_c' : typeof x?.mean_c === 'number' ? 'mean_c' : null);
-    const flowKey = kind ?? only(f), off = (mean: Num | undefined, max: Num | undefined): Num => { const v = flowKey === 'max_c' ? max : mean; return typeof v === 'number' && flowKey ? Math.abs(v - (f![flowKey] as number)) : null; };
-    const todayKey = kind ?? only(d), word = (k: 'max_c' | 'mean_c' | null): 'max' | 'mean' | null => (k === 'max_c' ? 'max' : k === 'mean_c' ? 'mean' : null);
-    return { part, flow: flowKey ? f![flowKey] : null, flowIs: word(flowKey), less: off(f?.low_c, f?.max_low_c), more: off(f?.high_c, f?.max_high_c), today: todayKey ? d![todayKey] : null, todayIs: word(todayKey),
-      diff: kind && comparable ? (f![kind] as number) - (d![kind] as number) : null };
+    const row = (is: 'max' | 'mean', v: Num, low: Num, high: Num, w: Num): TempRow => ({ part, is, flow: v, less: v !== null && low !== null ? Math.abs(v - low) : null, more: v !== null && high !== null ? Math.abs(high - v) : null, today: w, diff: comparable && v !== null && w !== null ? v - w : null });
+    const rows = [row('max', num(f?.max_c), num(f?.max_low_c), num(f?.max_high_c), num(d?.max_c)), row('mean', num(f?.mean_c), num(f?.low_c), num(f?.high_c), num(d?.mean_c))].filter((x) => x.flow !== null || x.today !== null);
+    return rows.some((x) => x.flow !== null) ? rows : rows.slice(0, 1);
   });
 }
 

@@ -2,6 +2,8 @@
 
 Everything here is made up (``flow_standin_solver``): no flow is calculated and no real motor is named.
 """
+import ast
+import io
 import json
 import os
 import shutil
@@ -23,15 +25,15 @@ from test_config_visibility import DIE, DUTY, ENG, NOSUCH, PRIV, PUB, _same_as_m
 P = "/api/thermal/flow"
 STANDIN = Path(FAKE.__file__)
 OWN = {"die": DIE, "configuration": PUB, "duty": DUTY}
-#: a made-up gap inside of what the calculation was checked for: rotor radius 13.75 mm, 0.25 mm wide
-GAP = {"core_thickness": 2.0, "slot_height": 4.0, "air_gap": 0.25, "stator_inner_radius": 14.0, "rotor_outer_radius": 13.75}
+#: a made-up gap inside of what the calculation was checked for: rotor radius 13.75 mm, 0.25 mm wide, and a stack 60 clearances long
+GAP, STACK = {"core_thickness": 2.0, "slot_height": 4.0, "air_gap": 0.25, "stator_inner_radius": 14.0, "rotor_outer_radius": 13.75}, 15.0
 
 
-def reshape(env, **change):                                  # noqa: F811
-    f = env["dies_dir"] / DIE / "die.yaml"
-    doc = yaml.safe_load(f.read_text(encoding="utf-8"))
-    doc["geometry"].update(change)
-    f.write_text(yaml.safe_dump(doc, sort_keys=False), encoding="utf-8")
+def reshape(env, stack=None, **change):                      # noqa: F811
+    for f, part, new in ((env["dies_dir"] / DIE / "die.yaml", "geometry", change), (env["dies_dir"] / DIE / (PUB + ".yaml"), "geometry_overrides", {"motor_length": stack} if stack else {})):
+        doc = yaml.safe_load(f.read_text(encoding="utf-8"))
+        doc[part].update(new)
+        f.write_text(yaml.safe_dump(doc, sort_keys=False), encoding="utf-8")
 
 
 @pytest.fixture()
@@ -40,7 +42,7 @@ def flow(env, tmp_path, monkeypatch):                        # noqa: F811
     monkeypatch.setenv("MOTRES_SOLVE_ADMIN_ONLY", "0")
     monkeypatch.delenv("MOTRES_FLOW_COMMAND", raising=False)
     ST._cache.clear()
-    reshape(env, **GAP)
+    reshape(env, STACK, **GAP)
     return env
 
 
@@ -63,9 +65,10 @@ def plan(env, who="eng", config=PUB, **settings):            # noqa: F811
 def test_reader_takes_a_whole_result_and_names_what_is_wrong(tmp_path):
     FAKE.document(tmp_path / "a", OWN)
     doc = R.read(tmp_path / "a")
-    assert R.verdict(doc) == {"status": "passed", "usable": True, "failed": [], "missing": [], "judged": 14, "open": 1}
+    good = {"status": "passed", "usable": True, "failed": [], "missing": [], "open": 1, "preview": None, "not_compared": []}
+    assert R.verdict(doc) == {**good, "judged": 16}
     FAKE.document(tmp_path / "b", OWN, closed=True, coupled=False)
-    assert R.verdict(R.read(tmp_path / "b")) == {"status": "passed", "usable": True, "failed": [], "missing": [], "judged": 11, "open": 1}
+    assert R.verdict(R.read(tmp_path / "b")) == {**good, "judged": 13}
     raw = json.loads((tmp_path / "a" / "result.json").read_text())
 
     def wrong(**change):
@@ -143,8 +146,8 @@ def test_which_checks_a_result_needs(tmp_path):
     loop = set(R.REQUIRED_COUPLED)
     assert judged(loop, coupling=None)["status"] == "passed"                     # a run of the flow alone needs none of the coupling
     assert judged(loop, coupling=None, settings={"coupled": True})["missing"] == [*R.REQUIRED_COUPLED, "loop_settled"]      # unless it was ordered
-    assert judged(losses=[{"id": "bearings", "watts": 1.0}])["missing"] == ["loop_bearing"]                                  # friction that hangs on the temperature of the bearing
-    assert judged(settings={"fineness": "fine"})["missing"] == judged(coupling={**good["coupling"], "other_start": {"winding_c": 115.8}})["missing"] == ["loop_starts"]
+    assert judged(losses=[*good["losses"], {"id": "bearings", "watts": 0.0, "counted": True}])["missing"] == ["loop_bearing"]              # friction that hangs on the temperature of the bearing
+    assert judged(settings={"fineness": "fine"})["missing"] == judged(coupling={**good["coupling"], "other_start": {"winding_c": 115.8}})["missing"] == ["loop_starts", "starts"]
     assert set(judged(variant="closed")["missing"]) == {"torque_balance", "top_speed"}
     for other in ({"variant": None}, {"kind": "open_motor"}, {"kind": "propeller"}):                           # nothing it could have been held against
         assert judged(**other)["missing"][0] == "reference_case"
@@ -156,7 +159,7 @@ def test_which_checks_a_result_needs(tmp_path):
     assert judged(checks=more)["status"] == "passed" and judged(checks=[{**c, "value": None} for c in good["checks"]])["status"] == "unchecked"
 
 
-BEYOND = {"complete": 60.0, "heat_balance": 2.1, "mass_balance": -0.6, "watts": 0.2, "y_plus": 1.1, "y_plus_sides": 4.2, "mesh": 11.0, "settled_heat": -3.5, "viscous_number": 1176.0, "records": 5.0, "torque_balance": 4.0, "top_speed": 1.3,
+BEYOND = {"complete": 60.0, "heat_balance": 2.1, "mass_balance": -0.6, "watts": 0.2, "y_plus": 1.1, "y_plus_sides": 4.2, "mesh": 11.0, "settled_heat": -3.5, "viscous_number": 1176.0, "records": 5.0, "both_sides": 1, "one_shape": -0.8, "torque_balance": 4.0, "top_speed": 1.3,
           "loop_balance": 2.5, "loop_table": 1.2, "loop_change": 0.4, "loop_in_out": -0.4}
 
 
@@ -194,8 +197,9 @@ def test_every_mesh_answers_for_itself(tmp_path, closed):
 
     def judged(meshes, **change):
         return R.verdict({**good, "meshes": meshes, **change})
-    for key, bad, check in (("reached_pct", 80.0, "complete"), ("heat_balance_pct", 6.0, "heat_balance"), ("heat_halves_pct", 9.0, "settled_heat"), ("viscous_number", 1176.0, "viscous_number"), ("unrecorded_pct", 30.0, "records"),
-                            *((("torque_pct", 8.0, "torque_balance"), ("top_speed", 1.4, "top_speed")) if closed else (("mass_balance_pct", 2.0, "mass_balance"),))):
+    for key, bad, check in (("reached_pct", 80.0, "complete"), ("heat_balance_pct", 6.0, "heat_balance"), ("heat_out_w", 0.9 * rows[0]["heat_out_w"], "heat_balance"), ("heat_halves_pct", 9.0, "settled_heat"), ("viscous_number", 1176.0, "viscous_number"),
+                            ("unrecorded_pct", 30.0, "records"), ("recorded_turns", [0.01, 1.4], "both_sides"), ("recorded_turns", [0.6, 1.52], "both_sides"), ("y_plus", 1.2, "y_plus"), ("y_plus_sides", 4.4, "y_plus_sides"), ("air_mm2", 50.6, "one_shape"),
+                            ("shape", "other lines", "one_shape"), ("poles", 10, "one_shape"), *((("torque_pct", 8.0, "torque_balance"), ("top_speed", 1.4, "top_speed")) if closed else (("mass_balance_pct", 2.0, "mass_balance"),))):
         for k in range(len(rows)):                                               # the coarse one, the finest one and, with open ends, the case with half the head
             assert judged([{**m, key: bad} if i == k else m for i, m in enumerate(rows)])["failed"] == [check], (key, k)
             assert judged([{**m, key: None} if i == k else m for i, m in enumerate(rows)])["missing"] == [check], (key, k)
@@ -220,12 +224,138 @@ def test_arrows_of_a_slice_beside_the_answer_of_the_stack_do_not_pass(tmp_path, 
     small = {**good["heat_paths"], "links": [{**k, "watts": k["watts"] / times} for k in good["heat_paths"]["links"]]}
     own = [{**c, "value": c["value"] / times} if c["id"] == "watts" else c for c in good["checks"]]      # and the check of the solver counted the same slice
     assert R.verdict({**good, "heat_paths": small, "checks": own})["failed"] == ["arrows"]
-    assert R.verdict({**good, "heat_paths": None})["missing"] == ["watts"] and R.verdict({**good, "heat_paths": None})["failed"] == ["arrows"]
+    assert R.verdict({**good, "heat_paths": None})["missing"] == ["watts", "heat_balance"] and R.verdict({**good, "heat_paths": None})["failed"] == ["arrows"]
+
+
+def test_the_air_that_leaves_is_weighed_against_the_heat_that_went_into_it(tmp_path):
+    """The per cent that the file writes beside its arrows says 0 in all of these."""
+    good = FAKE.document(tmp_path, OWN, coupled=False)
+    assert R.public(good)["heat_paths"]["balance"] == {"in_w": 12.5, "out_w": 12.45, "open_pct": pytest.approx(0.4)}
+
+    def judged(change):
+        return R.verdict({**good, "heat_paths": {**good["heat_paths"], "links": [x for x in (change(k) for k in good["heat_paths"]["links"]) if x]}})
+    assert judged(lambda k: {**k, "watts": 11.9} if k["to"] == "out" else k)["failed"] == ["heat_balance"]                      # 0.6 W are nowhere
+    lost = judged(lambda k: None if k["to"] == "out" else k)
+    assert not lost["usable"] and "heat_balance" in lost["missing"]                                                             # nobody says what leaves
+    closed = FAKE.document(tmp_path / "c", OWN, closed=True, coupled=False)
+    links = [{**k, "watts": -0.7} if k["from"] == "winding" else k for k in closed["heat_paths"]["links"]]                       # the cold side takes less than the warm one gives
+    assert R.verdict({**closed, "heat_paths": {**closed["heat_paths"], "links": links}})["failed"] == ["heat_balance"]
+
+
+# ── every start of losses and temperatures ──
+
+def _two(good, **second):
+    """The good document with a second start of the rounds, changed by ``second``, and the checks as the solver writes them when it looks at the first one only."""
+    a = {**good["coupling"]["starts"][0], "start": "cold", "bearings": True, "bearing_k": 0.4, "bearing_c": 60.0, "bearing_limit_k": 5.0}
+    b = {**a, "start": "hot", "winding_c": 116.0, "change_k": 0.1, **second}
+    more = [FAKE.check("loop_starts", "Starts", 0.2, "K", 0.6), FAKE.check("loop_starts_bearing", "Starts, bearings", 0.0, "K", 5.0), FAKE.check("loop_bearing", "Bearings", 0.4, "K", 5.0)]
+    return {**good, "settings": {"fineness": "fine", "coupled": True}, "checks": [*good["checks"], *more], "coupling": {**good["coupling"], "starts": [a, b], "other_start": {"winding_c": b["winding_c"], "magnet_c": b["magnet_c"]}}}
+
+
+@pytest.mark.parametrize("second,failed", [({"settled": False}, "loop_settled"), ({"change_k": 0.9}, "loop_change"), ({"in_out_k": -0.8}, "loop_in_out"), ({"table_pct": 3.0}, "loop_table"), ({"bearing_k": 12.0}, "loop_bearing"),
+                                           ({"paths_w": {"End turns to the air": 50.0, "Stream in the gap": 37.7}, "out_w": 87.7}, "loop_balance"), ({"winding_c": 116.5}, "loop_starts"), ({"bearing_c": 70.0}, "loop_starts_bearing")])
+def test_a_second_start_that_proves_nothing_does_not_pass(tmp_path, second, failed):
+    """The checks of the file are those of the first start, and all of them are fine."""
+    good = FAKE.document(tmp_path, OWN)
+    assert R.verdict(_two(good))["status"] == "passed"
+    v = R.verdict(_two(good, **second))
+    assert v["status"] == "failed" and v["failed"] == [failed] and not v["usable"]
+
+
+def test_every_start_brings_its_parts(tmp_path):
+    good = FAKE.document(tmp_path, OWN)
+
+    def judged(start=None, **change):
+        """The good document with one start, changed like this; ``change`` = of the document."""
+        return R.verdict({**good, "coupling": {**good["coupling"], "starts": [{**good["coupling"]["starts"][0], **(start or {})}]}, **change})
+    assert judged()["status"] == "passed"
+    assert R.verdict({**good, "coupling": {k: v for k, v in good["coupling"].items() if k != "starts"}})["missing"] == ["starts"]
+    assert R.verdict(_two(good, start="cold"))["missing"] == ["starts"]                                                          # the same start twice
+    for key, check in (("losses_w", "loop_balance"), ("paths_w", "loop_balance"), ("change_k", "loop_change"), ("in_out_k", "loop_in_out"), ("table_pct", "loop_table")):
+        assert check in judged({key: None})["missing"], key
+    assert "conditions" not in judged({"steps": None})["failed"] and "conditions" in judged({"steps": None})["missing"]
+    assert judged({"in_w": 120.0})["missing"] == ["same_numbers"]                                                                # its own sum is not that of its parts
+    assert judged({"bearings": True})["missing"] == ["loop_bearing"]
+    assert judged({"winding_c": 101.0})["missing"] == ["same_numbers"]                                                           # the temperatures shown are not those of this start
+    assert judged(losses=[{**good["losses"][0], "watts": 60.0}, good["losses"][1]])["missing"] == ["same_numbers"]               # nor are the losses
+    table = {"id": "budget", "title": "Where the heat leaves the motor", "columns": [], "rows": [{"path": "End turns to the air", "watts": 60.0}, {"path": "Stream in the gap", "watts": 37.7}]}
+    assert judged(tables=[table])["status"] == "passed" and judged(tables=[{**table, "rows": table["rows"][:1]}])["missing"] == ["same_numbers"]
+    shown = [{"part": "winding", "mean": 115.8, "max": 120.0, "basis": "calculated"}, {"part": "magnet", "mean": 76.9, "max": 77.4, "basis": "calculated"}]
+    assert judged(temperatures=shown)["status"] == "passed" and judged(temperatures=[{**shown[0], "mean": 109.0}, shown[1]])["missing"] == ["same_numbers"]
+
+
+# ── what the numbers are worth ──
+
+def test_few_time_steps_are_a_preview_and_say_so(flow):
+    """48 steps an electrical period are for a first look; 96 make a point that may be shown as a result."""
+    put("quick", steps=48)
+    put("whole")
+    put("alone", coupled=False)
+    d = client.get(P + "/results/quick", headers=flow["eng"]).json()
+    assert (d["verdict"]["status"], d["verdict"]["usable"], d["verdict"]["preview"]) == ("preview", True, 48) and d["temperatures"][0]["mean_c"] == 115.8
+    assert next(c for c in d["conditions"] if c["id"] == "preview")["value"] == 48 and "steps" not in [c["id"] for c in d["conditions"]]
+    assert {r["id"]: r["verdict"] for r in plan(flow).json()["results"]} == {"quick": "preview", "whole": "passed", "alone": "passed"}
+    assert client.get(P + "/results/whole", headers=flow["eng"]).json()["verdict"]["preview"] is None
+    put("one", change=lambda x: x["coupling"]["starts"][0].update(steps=48))     # the fewest count, whatever stands above
+    assert client.get(P + "/results/one", headers=flow["eng"]).json()["verdict"]["status"] == "preview"
+
+
+def test_what_the_numbers_hold_for_stands_beside_them(tmp_path):
+    words, more = {"not_measured", "air_at", "no_radiation", "no_transition"}, {"wash", "fresh_air", "pole_pattern"}
+    for closed, coupled, want in ((False, True, words | more | {"steps", "losses_held", "other_paths"}), (False, False, words | more | {"given_surfaces"}), (True, False, words | {"given_surfaces"})):
+        good = FAKE.document(tmp_path, OWN, closed=closed, coupled=coupled)
+        got = {c["id"]: c["value"] for c in R.public(good)["conditions"]}
+        assert set(got) == want and got["air_at"] == 50.0 and got["no_radiation"] == 0.7
+        bare = {c["id"] for c in R.conditions({**good, "conditions": []})}       # a file that says nothing about them does not make them go away
+        assert bare == want and R.verdict({**good, "conditions": []})["missing"] == ["conditions"]
+        for i in ("air_at", "no_radiation", *(() if closed else ("wash",))):
+            assert R.verdict({**good, "conditions": [c for c in good["conditions"] if c["id"] != i]})["missing"] == ["conditions"], i
+        assert R.conditions({**good, "conditions": [*good["conditions"], {"id": "of_its_own", "text": "Something new", "value": 3.0, "unit": "K"}]})[-1] == {"id": "of_its_own", "text": "Something new", "value": 3.0, "unit": "K"}
+    assert next(c["value"] for c in R.conditions(FAKE.document(tmp_path, OWN)) if c["id"] == "pole_pattern") == 12
+
+
+def test_a_motor_that_nobody_compared_is_called_so(tmp_path):
+    def judged(closed=False, **change):
+        return R.verdict(FAKE.document(tmp_path, OWN, closed=closed, coupled=False, made_for=FAKE.scope(closed, **change)))
+    assert judged()["status"] == judged(True)["status"] == "passed"
+    for change, key in (({"stack": 160.0}, "stack"), ({"opening": 7.5}, "opening"), ({"mouth": [2.3, 8.0]}, "mouth"), ({"recess": 4.8}, "recess"), ({"poles": 10}, "pattern"), ({"slots": 24, "poles": 20, "poles_in_flow": 24}, "pattern")):
+        v = R.verdict({**(doc := FAKE.document(tmp_path, OWN, coupled=False, made_for=FAKE.scope(**change))), "meshes": [{**m, "poles": doc["scope"]["poles_in_flow"]} for m in doc["meshes"]]})
+        assert (v["status"], v["usable"], [p["key"] for p in v["not_compared"]]) == ("unproved", True, [key]), change
+    assert judged(True, stack=160.0)["status"] == "passed"                       # a closed gap has no ends: how long it is changes nothing
+    assert judged(outside=["made-up reason"])["not_compared"] == [{"key": "words", "text": "made-up reason"}]      # the solver sees more than this server
+    for gone in ("slots", "poles_in_flow", "stack", "mouth"):
+        assert judged(**{gone: None})["missing"][:1] == ["scope"] or "scope" in judged(**{gone: None})["missing"], gone
+    both = R.verdict(FAKE.document(tmp_path, OWN, steps=48, made_for=FAKE.scope(stack=160.0)))
+    assert both["status"] == "preview" and both["preview"] == 48 and both["not_compared"][0]["key"] == "stack"      # both are told
+
+
+def test_the_tables_are_those_of_the_solver():
+    """One file that stands twice, beside the page and beside the solver: data only, and not part of the number of the solver."""
+    text = (Path(A.__file__).parent / "compared.py").read_text(encoding="utf-8")
+    made = {x.targets[0].id: ast.literal_eval(x.value) for x in ast.parse(text).body[1:]}
+    assert made == {"AREA": A.AREA, "SLOWEST": A.SLOWEST_RPM, "SHAPES": A.SHAPES, "ROUNDING": A.ROUNDING, "PATTERNS": A.PATTERNS}
+    run = pytest.importorskip("motor_ai_sim.simulation.flow.run")
+    assert (Path(run.__file__).parent / "compared.py").read_text(encoding="utf-8") == text and run.FINAL_STEPS == R.FINAL_STEPS
+
+
+def test_a_length_of_the_table_may_be_rounded():
+    """12 mm over 0.3 mm are 40 clearances, in the numbers of a computer a little less."""
+    lo, hi = A.SHAPES["open"]["stack"]
+    said = lambda v: [p["key"] for p in A.not_compared({**FAKE.scope(False), "stack": v}, True)]  # noqa: E731
+    assert said(lo * (1 - 1e-9)) == said(0.996 * lo) == said(1.004 * hi) == [] and said(0.99 * lo) == said(1.01 * hi) == ["stack"]
+
+
+def test_one_program_for_the_whole_answer(tmp_path):
+    good = FAKE.document(tmp_path, OWN)
+    mark = good["fingerprint"]
+    for by in (None, {"app": "app-1"}, {"cfd": "flow-1"}, {"app": "app-1", "cfd": "flow-2"}):
+        assert R.verdict({**good, "fingerprint": {**mark, "programs": by}})["missing"] == ["programs"], by
+    assert R.verdict({**good, "meshes": [{**good["meshes"][0], "programs": "flow-0"}, *good["meshes"][1:]]})["missing"] == ["programs"]      # the image was renewed between two meshes
 
 
 def test_a_result_without_the_fingerprint_of_its_order_is_none(tmp_path):
     good = FAKE.document(tmp_path, OWN)
-    assert R.verdict({**good, "fingerprint": None})["missing"] == ["fingerprint"]
+    assert R.verdict({**good, "fingerprint": None})["missing"] == ["fingerprint", "programs"]
     for k in ("order", "solver", "cases"):
         assert R.verdict({**good, "fingerprint": {**good["fingerprint"], k: None}})["missing"] == ["fingerprint"], k
     cases = good["fingerprint"]["cases"]
@@ -239,9 +369,13 @@ def test_every_reason_has_its_words_in_both_languages():
         pytest.skip("no web side here")
     for lang in ("en", "zh-CN"):
         words = json.loads((web / lang / "flow.json").read_text(encoding="utf-8"))
-        asked = {*R.LIMITS, "reference_case", "meshes", "half_head", "same_numbers", "arrows", "fingerprint", "loop_settled"}
+        asked = {*R.LIMITS, "reference_case", "meshes", "half_head", "same_numbers", "arrows", "fingerprint", "loop_settled", "starts", "scope", "conditions", "programs"}
         assert not asked - set(words["need"]), lang
         assert set(A.FIELD) == set(words["area"]) == set(A.AREA["open"]) and all("{value}" in w and "{low}" in w and "{high}" in w for w in words["area"].values())
+        assert set(words["shape"]) == {*A.SHAPES["open"], "pattern", "patternAs"} and all("{value}" in words["shape"][k] and "{low}" in words["shape"][k] and "{high}" in words["shape"][k] for k in A.SHAPES["open"])
+        assert set(R.WITH_NUMBER) <= {k for k, w in words["condition"].items() if "{value}" in w} and {"not_measured", "losses_held", "other_paths", "given_surfaces", "no_transition", "fresh_air"} <= set(words["condition"])
+        assert set(R.USABLE) | {"failed", "unchecked", "unfinished"} <= set(words["verdict"]) and set(R.USABLE) | {"failed", "unchecked", "unfinished", "outdated"} <= set(words["runs"])
+        assert {"not_compared", "poles", "preview"} <= set(words["hint"])
         assert {"area", "standing", "sleeve", "no_gap", "no_current", "closed_gap", "housed", "engine_unnamed", "range"} <= set(words["problem"])
 
 
@@ -352,6 +486,21 @@ def test_a_housed_motor_starts_with_closed_ends_and_without_the_losses(flow, mon
     assert T._open("D", "C", cfg, "rated") is True
     for said in ({"thermal_defaults": {"frame": "housed"}}, {"thermal_defaults": {"coolMode": "housing"}}, {"duties": [{"name": "rated", "thermal": {"coolMode": "water"}}]}):
         assert T._open("D", "C", {**cfg, **said}, "rated") is False              # the solver reads the settings and closes the ends: the page says it before the order
+
+
+def test_the_person_who_orders_knows_beforehand_what_the_answer_will_be_worth(flow):
+    def said(**settings):
+        p = plan(flow, **settings).json()
+        assert not [x for x in p["problems"] if not x["code"].startswith("engine")]                                              # none of it forbids the order
+        return {h["code"]: h for h in p["hints"]}
+    assert set(said()) == {"poles"} and (said()["poles"]["poles"], said()["poles"]["flow"]) == (14, 12)                          # open ends are calculated on two slots
+    assert set(said(fineness="coarse")) == {"poles", "preview"} and set(said(fineness="coarse", coupled=False)) == {"poles"} and said(air_speed_ms=0, coupled=False) == {}
+    reshape(flow, 40.0)
+    parts = said()["not_compared"]["parts"]
+    assert [(p["key"], p["shown"], p["low"], p["high"]) for p in parts] == [("stack", "160", *A.SHAPES["open"]["stack"])]
+    reshape(flow, STACK, num_poles=10)
+    assert said()["not_compared"]["parts"] == [{"key": "pattern", "slots": 12, "poles": 10, "flow": 12, "checked": [[12, 14]]}]
+    assert plan(flow, rpm="fast").json()["hints"] == []
 
 
 def test_still_air_is_a_question_for_the_gap():
@@ -527,7 +676,7 @@ def test_a_run_that_leaves_a_check_out_is_kept_without_numbers(solver):
     assert d["verdict"]["status"] == "unchecked" and d["verdict"]["missing"] == ["mesh"] and not d["headline"] and not d["temperatures"]
 
 
-@pytest.mark.parametrize("temp,says", [(15, "another motor, operating point or setting"), (17, "another motor, operating point or setting"), (18, "another version of the solver")])
+@pytest.mark.parametrize("temp,says", [(15, "another motor, operating point or setting"), (17, "another motor, operating point or setting"), (18, "another version of the solver"), (19, "slots, poles or length are not those of the motor")])
 def test_a_result_of_another_order_is_refused_and_not_relabelled(solver, temp, says):
     rid = begin(solver, air_temp_c=temp)
     s, _ = until(solver, rid, ended)
@@ -637,6 +786,39 @@ def test_the_solver_does_not_get_the_secrets_of_the_worker(tmp_path, monkeypatch
     code = "import os,sys,json,pathlib; p=pathlib.Path(sys.argv[1])/'result'; p.mkdir(); (p/'result.json').write_text(json.dumps(dict(os.environ)))"
     assert H.execute(d, [sys.executable, "-c", code], poll_s=0.02) is True
     assert not {"AUTH_SECRET", "SOME_API_KEY"} & set(json.loads((d / "result" / "result.json").read_text()))
+
+
+def test_a_log_is_read_from_its_end_and_not_without_a_limit(tmp_path, monkeypatch):
+    """A solver may print for a day: the reason of its end stands in the last lines."""
+    big = tmp_path / "log.txt"
+    with open(big, "wb") as f:                               # 3 GB on paper, a few bytes on the disk
+        f.seek(3 * 2 ** 30)
+        f.write(b"\nthe reason\n")
+    asked = []
+
+    class Counting(io.BufferedReader):
+        def read(self, n=-1):
+            asked.append(n)
+            return super().read(n)
+    monkeypatch.setattr(H, "open", lambda path, mode="r", **k: Counting(io.FileIO(path)), raising=False)
+    monkeypatch.setattr(Path, "read_bytes", lambda s: pytest.fail("the whole file was read"))
+    assert H._tail(big).endswith("the reason") and asked == [400]
+    monkeypatch.undo()
+    (tmp_path / "short.txt").write_bytes(b"no\n")
+    assert H._tail(tmp_path / "short.txt") == "no" and H._tail(tmp_path / "gone.txt") == ""
+    monkeypatch.setattr(H, "MAX_DOC", 200)
+    H.write(tmp_path / "a.json", {"text": "x" * 100})
+    H.write(tmp_path / "b.json", {"text": "x" * 300})
+    assert H.read(tmp_path / "a.json") == {"text": "x" * 100} and H.read(tmp_path / "b.json") is None
+
+
+def test_a_command_that_never_stops_printing_is_stopped(tmp_path, monkeypatch):
+    monkeypatch.setattr(H, "MAX_LOG", 100000)
+    d = tmp_path / "flow-20260101T000000-abcdef"
+    d.mkdir()
+    assert H.execute(d, [sys.executable, "-c", "import sys, time\nwhile True: sys.stdout.write('x' * 9999); sys.stdout.flush(); time.sleep(0.01)"], poll_s=0.02, grace_s=1.0) is False
+    end = H.read(d / H.FINISHED)
+    assert end["ok"] is False and end["cancelled"] is False and "output grew beyond" in end["error"]
 
 
 def test_a_run_nobody_works_on_any_more_is_said_so(solver):

@@ -2,8 +2,10 @@
 
 The file comes from another program, so nothing in it is taken on trust: the structure is checked here again (not with the solver's own ``validate``), only
 the files the views name can be opened, and ``verdict`` decides on the server whether the numbers are a result.  The limits are those of this server; what the
-file says about limits and success can only refuse a result, never let it pass.  A run that failed one of its checks, or that lacks one of the checks a result
-of its kind needs, leaves this module without its numbers.
+file says about limits and success can only refuse a result, never let it pass, and sums and differences are counted here again from their parts: every mesh, every
+start of the coupled rounds and the heat that comes out answer for themselves.  A run that failed one of its checks, or that lacks one of the checks a result of
+its kind needs, leaves this module without its numbers.  One that passed is still a calculation: ``conditions`` go with its numbers, a point with few time steps is
+a preview, and a motor whose shape nobody has compared before is called "not checked" (``unproved``).
 """
 from __future__ import annotations
 
@@ -14,32 +16,40 @@ import struct
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional
 
+from . import area as A
+
 FORMAT, VERSION = "flow-result", 1
 RESULT = "result.json"
 KINDS = ("gap", "housing_inside", "housing_outside", "open_motor", "whole_motor", "propeller", "check")
 BASIS = ("given", "measured", "calculated", "assumed", "app_estimate", "published")
 MAX_JSON, MAX_GLB = 8 * 2 ** 20, 200 * 2 ** 20
 #: everything that is a number of the run; a run with a failed check is answered without these
-NUMBERS = ("headline", "statements", "tables", "series", "heat_paths", "losses", "limits", "compare", "coupling", "temperatures", "mesh_study", "meshes")
+NUMBERS = ("headline", "statements", "tables", "series", "heat_paths", "losses", "limits", "compare", "coupling", "temperatures", "mesh_study", "meshes", "conditions")
+#: words of a verdict that let the numbers out: a result, a result for a shape nobody has compared before, a look with too few time steps
+USABLE = ("passed", "unproved", "preview")
+#: time steps an electrical period from which a coupled point is a final one (the rule of the company); less = a preview
+FINAL_STEPS = 96
 #: the limits of this server by the id of the check: at most (of the amount) or at least.  %, %, %, W (1 % of the heat, see ``limits_of``), -, -, %, %, %, times the speed of the rotor,
-#: %, times that friction crosses a cell in a step, %; and for losses and temperatures together %, %, K, K, K, K
+#: %, times that friction crosses a cell in a step, %, number of records, %; and for losses and temperatures together %, %, K, K, K, K, K
 MOST, LEAST = "<=", ">="
 LIMITS = {"complete": (LEAST, 99.9), "heat_balance": (MOST, 2.0), "mass_balance": (MOST, 0.5), "watts": (MOST, None), "y_plus": (MOST, 1.0), "y_plus_sides": (MOST, 4.0), "mesh": (MOST, 10.0),
-          "settled_heat": (MOST, 3.0), "torque_balance": (MOST, 3.0), "top_speed": (MOST, 1.15), "settled_cross_flow": (MOST, 20.0), "viscous_number": (MOST, 2.0), "records": (MOST, 2.0),
-          "loop_balance": (MOST, 2.0), "loop_table": (MOST, 1.0), "loop_change": (MOST, 0.3), "loop_in_out": (MOST, 0.3), "loop_bearing": (MOST, 5.0), "loop_starts": (MOST, 0.6)}
-#: share of the heat that two ways of counting the same watts may differ by
-SAME_WATTS = 0.01
+          "settled_heat": (MOST, 3.0), "torque_balance": (MOST, 3.0), "top_speed": (MOST, 1.15), "settled_cross_flow": (MOST, 20.0), "viscous_number": (MOST, 2.0), "records": (MOST, 2.0), "both_sides": (MOST, 0.0), "one_shape": (MOST, 0.5),
+          "loop_balance": (MOST, 2.0), "loop_table": (MOST, 1.0), "loop_change": (MOST, 0.3), "loop_in_out": (MOST, 0.3), "loop_bearing": (MOST, 5.0), "loop_starts": (MOST, 0.6), "loop_starts_bearing": (MOST, 5.0)}
+#: share of the heat that two ways of counting the same watts may differ by, and kelvin for the same temperature written twice
+SAME_WATTS, SAME_K = 0.01, 0.06
 #: what a result has to prove before its numbers are shown: every one of these checks is there and passed.  A kind without a list has no reference case
 #: behind it yet, so nothing can prove it; it gets its list together with that case.
-_GAP = ("complete", "heat_balance", "watts", "y_plus", "y_plus_sides", "mesh", "settled_heat", "viscous_number", "records")
+_GAP = ("complete", "heat_balance", "watts", "y_plus", "y_plus_sides", "mesh", "settled_heat", "viscous_number", "records", "both_sides", "one_shape")
 REQUIRED = {("gap", "open"): (*_GAP, "mass_balance"), ("gap", "closed"): (*_GAP, "torque_balance", "top_speed")}
 #: on top of those of its kind when losses and temperatures were ordered or delivered
 REQUIRED_COUPLED = ("loop_balance", "loop_table", "loop_change", "loop_in_out")
 #: numbers of ONE mesh (a row of ``meshes``) -> the check whose limit it has to keep by itself: a mesh that is out of balance is not made good by a finer one
-ROW = {"reached_pct": "complete", "heat_balance_pct": "heat_balance", "heat_halves_pct": "settled_heat", "viscous_number": "viscous_number", "unrecorded_pct": "records"}
+ROW = {"reached_pct": "complete", "heat_balance_pct": "heat_balance", "heat_halves_pct": "settled_heat", "viscous_number": "viscous_number", "unrecorded_pct": "records", "y_plus": "y_plus", "y_plus_sides": "y_plus_sides"}
 ROW_OPEN, ROW_CLOSED, ROW_DEEP = {"mass_balance_pct": "mass_balance"}, {"torque_pct": "torque_balance", "top_speed": "top_speed"}, {"cross_flow_pct": "settled_cross_flow"}
 #: two meshes are two when the finer one has so many times the cells of the coarser one
 FINER = 1.3
+#: the conditions whose number has to be known; the others are words
+WITH_NUMBER = ("steps", "preview", "air_at", "no_radiation", "wash", "pole_pattern")
 _FILE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_\-]{0,79}\.glb$")
 _LISTS = ("inputs", "checks", "tables", "series", "views", "losses", "limits", "statements", "sources")
 
@@ -177,22 +187,58 @@ def required(doc: Mapping[str, Any]) -> Optional[tuple]:
         need += ("settled_cross_flow",)
     if loop or settings.get("coupled"):
         need += REQUIRED_COUPLED
-        if any(x.get("id") == "bearings" for x in _rows(doc.get("losses"))):
+        turning = any(x.get("id") == "bearings" for x in _rows(doc.get("losses"))) or any(x.get("bearings") is True for x in _rows(loop.get("starts")))
+        if turning:
             need += ("loop_bearing",)
-        if settings.get("fineness") == "fine" or loop.get("other_start"):
-            need += ("loop_starts",)
+        if settings.get("fineness") == "fine" or loop.get("other_start") or len(_rows(loop.get("starts"))) > 1:
+            need += ("loop_starts", "loop_starts_bearing") if turning else ("loop_starts",)
     return need
+
+
+def _apart(a: Optional[float], b: Optional[float]) -> Optional[float]:
+    """Per cent between two amounts of heat that should be one."""
+    return None if a is None or b is None else 100.0 * (a - b) / max(abs(a), abs(b), 1e-30)
+
+
+def _sum(parts: Any) -> Optional[float]:
+    """Of ``{name: watts}``; ``None`` when there are none or one of them is not a number."""
+    have = [_num(v) for v in _dict(parts).values()]
+    return None if not have or None in have else sum(have)
+
+
+def _near(a: Optional[float], b: Optional[float], share: float) -> bool:
+    return a is not None and b is not None and abs(a - b) <= share * max(abs(b), 1e-30)
+
+
+def _whole_window(m: Mapping[str, Any]) -> Optional[bool]:
+    """Do the records of this case begin before the planned time of averaging and end behind it?"""
+    a, b = (([_num(x) for x in m[k]] if isinstance(m.get(k), list) and len(m[k]) == 2 else [None, None]) for k in ("window_turns", "recorded_turns"))
+    return None if None in (*a, *b) or not a[1] > a[0] else b[0] <= a[0] * (1 + 1e-9) + 1e-12 and b[1] >= a[1] * (1 - 1e-9)
+
+
+def _one_motor(rows: List[Dict[str, Any]], scope: Mapping[str, Any]) -> Optional[bool]:
+    """Every case stands for the same motor: built from the same lines, with the poles that the scope names and the same cross-section of the air."""
+    prints, areas, poles = [m.get("shape") for m in rows], [_num(m.get("air_mm2")) for m in rows], [_num(m.get("poles")) for m in rows]
+    if not all(prints) or None in areas or None in poles or _num(scope.get("poles_in_flow")) is None:
+        return None
+    return len(set(prints)) == 1 and max(areas) - min(areas) <= 0.01 * LIMITS["one_shape"][1] * max(areas) and set(poles) == {_num(scope["poles_in_flow"])}
 
 
 def _cases(doc: Mapping[str, Any], own: Mapping[str, tuple]) -> tuple:
     """Every case behind the answer against the limits by itself -> (failed, missing).  Two different meshes at least, and what they differ by is counted here again."""
     rows, is_open = _rows(doc.get("meshes")), doc.get("variant") == "open"
     failed, missing = [], []
+
+    def hold(good: Optional[bool], check: str) -> None:
+        if not good:
+            (missing if good is None else failed).append(check)
     for m in rows:
         for key, check in {**ROW, **(ROW_OPEN if is_open else ROW_CLOSED), **(ROW_DEEP if not is_open and (_num(m.get("layers")) or 0) > 1 else {})}.items():
-            good = _keeps(_num(m.get(key)), *own[check])
-            if not good:
-                (missing if good is None else failed).append(check)
+            hold(_keeps(_num(m.get(key)), *own[check]), check)
+        hold(_keeps(_apart(_num(m.get("heat_in_w")), _num(m.get("heat_out_w"))), *own["heat_balance"]), "heat_balance")      # from the watts, whatever per cent stands beside them
+        hold(_whole_window(m), "both_sides")
+    if rows:
+        hold(_one_motor(rows, _dict(doc.get("scope"))), "one_shape")
     levels = sorted((m for m in rows if m.get("role") == "mesh"), key=lambda m: _num(m.get("cells")) or 0.0)
     cells, values = [_num(m.get("cells")) for m in levels], [_num(m.get("value")) for m in levels]
     if len(levels) < 2 or None in cells or None in values or any(b < FINER * a for a, b in zip(cells, cells[1:])):
@@ -203,12 +249,25 @@ def _cases(doc: Mapping[str, Any], own: Mapping[str, tuple]) -> tuple:
         failed.append("mesh")
     study = [(_num(x.get("cells")), _num(x.get("value"))) for x in _rows(_dict(doc.get("mesh_study")).get("levels"))]
     answer = [_num(h.get("value")) for h in _rows(doc.get("headline")) if h.get("unit") == levels[-1].get("unit")]
-    near = lambda a, b: a is not None and b is not None and abs(a - b) <= 1e-3 * abs(b)  # noqa: E731
-    if len(study) != len(levels) or not all(near(a, c) and near(b, v) for (a, b), c, v in zip(sorted(study, key=lambda x: x[0] or 0.0), cells, values)) or not any(near(v, values[-1]) for v in answer):
+    if len(study) != len(levels) or not all(_near(a, c, 1e-3) and _near(b, v, 1e-3) for (a, b), c, v in zip(sorted(study, key=lambda x: x[0] or 0.0), cells, values)) or not any(_near(v, values[-1], 1e-3) for v in answer):
         missing.append("same_numbers")
     elif not _arrows(doc, levels[-1]):
         failed.append("arrows")
+    into, out = heat_through(doc)
+    hold(_keeps(_apart(into, out), *own["heat_balance"]), "heat_balance")                                 # the arrows as they are shown, the air that leaves with them
     return failed, missing
+
+
+def heat_through(doc: Mapping[str, Any]) -> tuple:
+    """(watts into the air, watts out of it) from the arrows of the picture.  Open ends: what the surfaces give, and what the air carries out.  Closed: what the warm surfaces give, and what
+    the others take."""
+    links = _rows(_dict(doc.get("heat_paths")).get("links"))
+    to, off = [_num(k.get("watts")) for k in links if k.get("to") == "air"], [_num(k.get("watts")) for k in links if k.get("from") == "air"]
+    if not to or None in to:
+        return None, None
+    if doc.get("variant") == "open":
+        return sum(to), None if not off or None in off else sum(off)
+    return sum(w for w in to if w > 0), -sum(w for w in to if w < 0)
 
 
 def _arrows(doc: Mapping[str, Any], finest: Mapping[str, Any]) -> bool:
@@ -229,12 +288,80 @@ def _arrows(doc: Mapping[str, Any], finest: Mapping[str, Any]) -> bool:
     return value * min(drops) - room <= sum(watts[a] for a in side) <= value * max(drops) + room
 
 
-def verdict(doc: Mapping[str, Any]) -> Dict[str, Any]:
-    """``status``: passed | failed | unchecked | unfinished.  Only ``passed`` lets the numbers out.
+def _starts(doc: Mapping[str, Any], own: Mapping[str, tuple], twice: bool) -> tuple:
+    """Every start of the rounds of losses and temperatures against the limits by itself -> (failed, missing): settled, its losses against the heat that leaves, both added up here, and its
+    last changes.  A second one that has not settled proves nothing, however near its temperatures lie.  The numbers that are shown have to be those of the first one."""
+    loop = _dict(doc.get("coupling"))
+    starts, failed, missing = _rows(loop.get("starts")), [], []
 
-    ``failed`` and ``missing``: ids of the checks of this server, and names of others: one that failed, one that has a limit and no answer.
+    def hold(value: Optional[float], check: str) -> None:
+        good = _keeps(value, *own[check])
+        if not good:
+            (missing if good is None else failed).append(check)
+    if not starts or (twice and len({str(s.get("start")) for s in starts}) < 2):
+        missing.append("starts")
+    for s in starts:
+        given, gone = _sum(s.get("losses_w")), _sum(s.get("paths_w"))
+        if s.get("settled") is not True:
+            failed.append("loop_settled")
+        hold(_apart(given, gone), "loop_balance")
+        if not (_near(_num(s.get("in_w")), given, SAME_WATTS) and _near(_num(s.get("out_w")), gone, SAME_WATTS)):
+            missing.append("same_numbers")
+        for key, check in (("table_pct", "loop_table"), ("change_k", "loop_change"), ("in_out_k", "loop_in_out"), *((("bearing_k", "loop_bearing"),) if s.get("bearings") is not False else ())):
+            hold(_num(s.get(key)), check)
+        if _num(s.get("steps")) is None:
+            missing.append("conditions")
+    if len(starts) > 1:
+        for keys, check in ((("winding_c", "magnet_c"), "loop_starts"), *(((("bearing_c",), "loop_starts_bearing"),) if any(s.get("bearings") is not False for s in starts) else ())):
+            have = [[_num(s.get(k)) for s in starts] for k in keys]
+            hold(None if any(None in row for row in have) else max(max(row) - min(row) for row in have), check)
+    if starts:
+        shown = {str(t.get("part")): _num(t.get("mean")) for t in _rows(doc.get("temperatures")) if t.get("basis") == "calculated"}
+        last = (_rows(loop.get("passes")) or [{}])[-1]
+        same_k = all(a is not None and b is not None and abs(a - b) <= SAME_K for part, key in (("winding", "winding_c"), ("magnet", "magnet_c")) for b in [_num(starts[0].get(key))] for a in (_num(last.get(key)), *([shown[part]] if part in shown else [])))
+        losses = {str(i): x.get("watts") for i, x in enumerate(_rows(doc.get("losses"))) if x.get("counted") is True}
+        table = next((t for t in _rows(doc.get("tables")) if t.get("id") == "budget"), None)
+        if not same_k or not _near(_sum(losses), _sum(starts[0].get("losses_w")), SAME_WATTS) or (table and not _near(_sum({str(i): x.get("watts") for i, x in enumerate(_rows(table.get("rows")))}), _sum(starts[0].get("paths_w")), SAME_WATTS)):
+            missing.append("same_numbers")
+    return failed, missing
+
+
+def steps_of(doc: Mapping[str, Any]) -> Optional[float]:
+    """Time steps an electrical period of a coupled result, the fewest of its starts; ``None`` = the flow alone, or not said."""
+    loop = _dict(doc.get("coupling"))
+    have = [x for x in (_num(loop.get("steps")), *(_num(s.get("steps")) for s in _rows(loop.get("starts")))) if x is not None]
+    return min(have) if have else None
+
+
+def not_compared(doc: Mapping[str, Any]) -> Optional[List[Dict[str, Any]]]:
+    """What of this motor nobody has calculated and looked at before (``area.not_compared``), and what the solver says about it in its own words when this server sees nothing.  ``None`` = the
+    result does not say enough about the motor."""
+    s, kind = _dict(doc.get("scope")), str(doc.get("variant"))
+    if kind not in A.SHAPES or any(_num(s.get(k)) is None for k in ("slots", "poles", "poles_in_flow")) or any(_num(x) is None for k in A.SHAPES[kind] for x in (s[k] if isinstance(s.get(k), list) and s[k] else [s.get(k)])):
+        return None
+    return A.not_compared(s, kind == "open") or [{"key": "words", "text": str(x)[:300]} for x in (s.get("outside") if isinstance(s.get("outside"), list) else [])[:6]]
+
+
+def conditions(doc: Mapping[str, Any]) -> List[Dict[str, Any]]:
+    """Under which conditions the numbers hold, to be said beside them: ``[{"id", "text", "value", "unit"}]``.  Which of them belong to a result is decided here; the file gives the numbers
+    and may add conditions of its own."""
+    said, scope = {str(c.get("id")): c for c in _rows(doc.get("conditions"))}, _dict(doc.get("scope"))
+    steps, is_open = steps_of(doc), doc.get("variant") == "open"
+    quick = steps is not None and steps < FINAL_STEPS
+    need = ["not_measured", *(["preview" if quick else "steps", "losses_held", "other_paths"] if _dict(doc.get("coupling")) else ["given_surfaces"]), "air_at", "no_radiation", "no_transition", *(["wash", "fresh_air"] if is_open else []),
+            *(["pole_pattern"] if _num(scope.get("poles_in_flow")) != _num(scope.get("poles")) else [])]
+    own = {"steps": steps, "preview": steps, "pole_pattern": _num(scope.get("poles_in_flow"))}
+    line = lambda i, c: {"id": i, "text": str(c.get("text") or "")[:300], "value": own[i] if i in own else _num(c.get("value")), "unit": str(c.get("unit") or "")[:20]}  # noqa: E731
+    return [line(i, said.get(i, {})) for i in need] + [line(i, c) for i, c in said.items() if i not in need and i not in own and c.get("text")]
+
+
+def verdict(doc: Mapping[str, Any]) -> Dict[str, Any]:
+    """``status``: unfinished | failed | unchecked, and those that let the numbers out: preview (too few time steps), unproved (nobody has compared a motor of this shape before), passed.
+
+    ``failed`` and ``missing``: ids of the checks of this server, and names of others: one that failed, one that has a limit and no answer.  ``preview`` = the time steps when there are too
+    few of them, ``not_compared`` = what of the motor is new: both are told, whichever of the two gives the status.
     """
-    own = limits_of(doc)
+    own, new = limits_of(doc), None
     rows = [(c, _judge(c, own)) for c in _rows(doc.get("checks"))]
     word = lambda c: str(c["id"]) if c.get("id") in own else str(c.get("name"))  # noqa: E731
     failed, need = [word(c) for c, ok in rows if ok is False], required(doc)
@@ -246,18 +373,30 @@ def verdict(doc: Mapping[str, Any]) -> Dict[str, Any]:
         more, gaps = _cases(doc, own)
         failed, missing = failed + more, missing + gaps
         mark = _dict(doc.get("fingerprint"))
-        prints = _dict(mark.get("cases"))
+        prints, by = _dict(mark.get("cases")), _dict(mark.get("programs"))
         if not mark.get("order") or not mark.get("solver") or not prints or len({str(p) for p in prints.values()}) < len(prints) or any(m.get("name") not in prints for m in _rows(doc.get("meshes"))):
             missing.append("fingerprint")                    # of the order, and one of its own for every case behind the answer
+        if not by.get("app") or not by.get("cfd") or any(m.get("programs") != by["cfd"] for m in _rows(doc.get("meshes"))):
+            missing.append("programs")                       # half of an answer from one version of the flow program and half from another
         loop = _dict(doc.get("coupling"))
         if "loop_change" in need and loop.get("settled") is not True:
             (failed if loop else missing).append("loop_settled")
+        if loop:
+            more, gaps = _starts(doc, own, "loop_starts" in need)
+            failed, missing = failed + more, missing + gaps
+        new = not_compared(doc)
+        if new is None:
+            missing.append("scope")
+        if any(c["value"] is None for c in conditions(doc) if c["id"] in WITH_NUMBER):
+            missing.append("conditions")
     missing += [word(c) for c, ok in rows if ok is None and c.get("limit") is not None]
     failed = list(dict.fromkeys(failed))
     missing = [m for m in dict.fromkeys(missing) if m not in failed]
-    status = "unfinished" if doc.get("state") != "finished" else "failed" if failed else "unchecked" if missing else "passed"
+    steps = steps_of(doc)
+    quick = steps if steps is not None and steps < FINAL_STEPS else None
+    status = "unfinished" if doc.get("state") != "finished" else "failed" if failed else "unchecked" if missing else "preview" if quick is not None else "unproved" if new else "passed"
     judged = sum(ok is not None for _c, ok in rows)
-    return {"status": status, "usable": status == "passed", "failed": failed, "missing": missing, "judged": judged, "open": len(rows) - judged}
+    return {"status": status, "usable": status in USABLE, "failed": failed, "missing": missing, "judged": judged, "open": len(rows) - judged, "preview": quick, "not_compared": new or []}
 
 
 def checks(doc: Mapping[str, Any]) -> List[Dict[str, Any]]:
@@ -288,12 +427,15 @@ def temperatures(doc: Mapping[str, Any]) -> List[Dict[str, Any]]:
 def public(doc: Mapping[str, Any]) -> Dict[str, Any]:
     """The document for the browser.  Without a passed verdict every number of the run is taken out here, on the server, and named under ``withheld``."""
     v = verdict(doc)
-    out = {k: doc.get(k) for k in ("id", "kind", "variant", "title", "subtitle", "belongs_to", "created_at", "state", "solver", "run", "settings", "inputs", "method", "checks", "views", "sources", *NUMBERS)}
-    out["temperatures"], out["checks"] = temperatures(doc), checks(doc)
+    out = {k: doc.get(k) for k in ("id", "kind", "variant", "title", "subtitle", "belongs_to", "created_at", "state", "solver", "run", "settings", "inputs", "method", "checks", "views", "sources", "scope", *NUMBERS)}
+    out["temperatures"], out["checks"], out["conditions"] = temperatures(doc), checks(doc), conditions(doc)
+    if _dict(doc.get("heat_paths")):                         # its balance is counted from the arrows that stand beside it
+        into, gone = heat_through(doc)
+        out["heat_paths"] = {**doc["heat_paths"], "balance": {"in_w": into, "out_w": gone, "open_pct": _apart(into, gone)}}
     if not v["usable"]:
         out["withheld"] = [k for k in NUMBERS if out.get(k)]
         for k in NUMBERS:
-            out[k] = [] if isinstance(doc.get(k), list) or k in ("temperatures", "headline") else None
+            out[k] = [] if isinstance(out.get(k), list) or k in ("temperatures", "headline") else None
         out["run"] = {k: x for k, x in _dict(doc.get("run")).items() if k != "history"}
     out["verdict"] = v
     return out

@@ -15,7 +15,7 @@ import { deleteResult, fetchPlan, fetchResult, fetchRun, FlowError, startRun, st
 import { changed, fmt, live, pick, pointChanges, when, type Plan, type Result, type Row, type Run, type Settings } from './flowModel';
 import FlowPicture from './FlowPicture';
 import FlowSettings, { problemText } from './FlowSettings';
-import { Compare, Headline, HeatPaths, Inputs, Losses, More, Rounds, Sources, Temperatures, Trust, said } from './FlowTables';
+import { Checks, Compare, Headline, HeatPaths, Inputs, Losses, More, Rounds, Sources, Temperatures, Trust, said } from './FlowTables';
 import { Card } from './flowUi';
 
 const readMotor = (): Motor | null => { const d = activeDuty(); return d ? { die: d.die, config: d.config, duty: d.duty } : null; };
@@ -89,8 +89,8 @@ const FlowPage: React.FC = () => {
       {fact(t('from2d.cooling'), [today.air_speed_ms === null ? '' : num(today.air_speed_ms, 'm/s', 3), today.air_temp_c === null ? '' : num(today.air_temp_c, '°C', 3)].filter(Boolean).join(', ') || t('notSet'), link('thermal'))}</>}
   </Box>;
 
-  const chip = (x: Row): React.ReactNode => (x.verdict !== 'passed' ? <Chip size="small" color="error" label={t(`runs.${x.verdict}`)} sx={{ height: 20 }} />
-    : <Box component="span" sx={{ fontWeight: 700, whiteSpace: 'nowrap', color: x.outdated ? 'warning.dark' : 'success.dark' }}>{t(x.outdated ? 'runs.outdated' : 'runs.passed')}</Box>);
+  const chip = (x: Row): React.ReactNode => (x.verdict !== 'passed' ? <Chip size="small" color={x.verdict === 'preview' || x.verdict === 'unproved' ? 'warning' : 'error'} label={t(`runs.${x.verdict}`)} sx={{ height: 20 }} />
+    : <Box component="span" sx={{ fontWeight: 700, whiteSpace: 'nowrap', color: x.outdated ? 'warning.dark' : 'text.primary' }}>{t(x.outdated ? 'runs.outdated' : 'runs.passed')}</Box>);
   const ended = (plan?.runs ?? []).filter((x) => x.status === 'error' || x.status === 'cancelled').slice(0, 3);
   const list = <Card title={t('runs.title')} tip={t('runs.tip')} testId="flow-runs">
     {plan && !rows.length && <Box sx={{ fontSize: 13 }}>{t('runs.none')}</Box>}
@@ -119,9 +119,9 @@ const FlowPage: React.FC = () => {
       <Box sx={{ ...column, order: narrow && shownId ? 3 : 0 }}>
         <FlowSettings plan={plan} run={live(run) ? run : null} starting={starting} error={runError ?? planError} own={Object.keys(settings).length > 0} onChange={change} onReset={() => setSettings({})} onStart={start} onStop={stop} />{list}
       </Box>
-      <Box sx={{ ...column, order: 1 }}>{centre}{r && !narrow && <>{r.coupling && <Rounds r={r} />}<More r={r} narrow={false} /><Sources r={r} /></>}</Box>
+      <Box sx={{ ...column, order: 1 }}>{centre}{r && !narrow && <>{r.coupling && <Rounds r={r} />}<Checks r={r} /><More r={r} narrow={false} /><Sources r={r} /></>}</Box>
       <Box sx={{ ...column, order: 2 }}>
-        {r && <Trust r={r} />}{r && <Headline r={r} />}<Temperatures r={r} plan={plan} changes={changes} />{r && (narrow || !r.coupling) && <Rounds r={r} />}<Losses r={r} plan={plan} />{r && <><Compare r={r} /><HeatPaths r={r} /><Inputs r={r} /></>}{r && narrow && <><More r={r} narrow /><Sources r={r} /></>}
+        {r && <Trust r={r} />}{r && <Headline r={r} />}<Temperatures r={r} plan={plan} changes={changes} />{r && (narrow || !r.coupling) && <Rounds r={r} />}{r && narrow && <Checks r={r} />}<Losses r={r} plan={plan} />{r && <><Compare r={r} /><HeatPaths r={r} /><Inputs r={r} /></>}{r && narrow && <><More r={r} narrow /><Sources r={r} /></>}
       </Box>
     </Box>
     <Dialog open={!!asked} onClose={() => setAsked(null)}><DialogTitle>{t('runs.deleteTitle')}</DialogTitle><DialogContent>{asked && t('runs.deleteText', { when: when(asked.created_at, i18n.language) })}</DialogContent><DialogActions><Button onClick={() => setAsked(null)}>{t('runs.keep')}</Button><Button color="error" onClick={remove}>{t('runs.delete')}</Button></DialogActions></Dialog>

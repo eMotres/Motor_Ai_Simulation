@@ -36,6 +36,8 @@ RUN_ID = re.compile(r"^flow-[0-9]{8}T[0-9]{6}-[0-9a-f]{6}$")
 _ENV = ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "TZ", "PYTHONPATH", "SYSTEMROOT", "LD_LIBRARY_PATH")
 GRACE_S = 15.0
 BEAT_S = 10.0
+#: bytes: a file of a run that is larger is not read, and a command whose output grows beyond this is stopped
+MAX_DOC, MAX_LOG = 16 * 2 ** 20, 64 * 2 ** 20
 
 
 def write(path: Path, doc: Mapping[str, Any]) -> None:
@@ -46,7 +48,9 @@ def write(path: Path, doc: Mapping[str, Any]) -> None:
 
 def read(path: Path) -> Optional[Dict[str, Any]]:
     try:
-        d = json.loads(path.read_text(encoding="utf-8"))
+        with open(path, "rb") as f:
+            raw = f.read(MAX_DOC + 1)
+        d = json.loads(raw.decode("utf-8")) if len(raw) <= MAX_DOC else None
     except (OSError, ValueError):
         return None
     return d if isinstance(d, dict) else None
@@ -81,8 +85,11 @@ def _signal(proc: "subprocess.Popen[bytes]", hard: bool) -> None:
 
 
 def _tail(path: Path, n: int = 400) -> str:
+    """The last ``n`` bytes of a file as text; what stands before them is not read, however long it has grown."""
     try:
-        return path.read_bytes()[-n:].decode("utf-8", "replace").strip()
+        with open(path, "rb") as f:
+            f.seek(max(0, f.seek(0, os.SEEK_END) - n))
+            return f.read(n).decode("utf-8", "replace").strip()
     except OSError:
         return ""
 
@@ -108,9 +115,10 @@ def execute(folder: Path, command: Sequence[str], by: str = "worker", hours: flo
                     if now - beat > BEAT_S:
                         beat = now
                         os.utime(folder / CLAIM)
-                    if not asked and ((folder / CANCEL).exists() or now - t0 > hours * 3600):
+                    too_much = os.fstat(log.fileno()).st_size > MAX_LOG
+                    if not asked and ((folder / CANCEL).exists() or too_much or now - t0 > hours * 3600):
                         asked = now
-                        why = None if (folder / CANCEL).exists() else "stopped: it ran longer than %g hours" % hours
+                        why = None if (folder / CANCEL).exists() else "stopped: its output grew beyond %d MB" % (MAX_LOG // 2 ** 20) if too_much else "stopped: it ran longer than %g hours" % hours
                         _signal(proc, hard=False)
                     elif asked and now - asked > grace_s:
                         _signal(proc, hard=True)

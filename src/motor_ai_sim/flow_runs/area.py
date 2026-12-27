@@ -1,6 +1,10 @@
 """What the flow calculation was held against, and whether an order lies inside of it.
 
-The solver has the same table and refuses by its own, one per cent later, because it takes the viscosity of the air from another formula; here it is decided before anything is ordered, so
+Two tables.  ``AREA`` is the kind of flow: how fast, how narrow, how much of a vortex.  Outside of it the flow itself may be another one, so such an order is refused.  ``SHAPES`` and ``PATTERNS``
+are the motors that were really calculated and looked at: another length, slot or number of poles is the same kind of flow, so it is calculated, but nobody has compared it before, and it is
+called "not checked" before the order and beside every number of the result.
+
+The solver has the same tables.  It refuses by its own, one per cent later, because it takes the viscosity of the air from another formula; here it is decided before anything is ordered, so
 that the reason stands beside the settings.
 """
 from __future__ import annotations
@@ -8,16 +12,13 @@ from __future__ import annotations
 import math
 from typing import Any, Dict, List, Mapping, Optional
 
-#: lowest and highest value among the cases that passed every check: real sheets of motors with an open and with a closed gap, on two and three meshes.  A case that widens the table
-#: comes first, then the table (here and in the solver, ``simulation/flow/run.py``).  Units: mm, m/s, m/s, -, -, -
-AREA = {"open": {"clearance": (0.25, 0.65), "surface": (8.0, 54.0), "air": (5.0, 19.0), "reynolds": (100.0, 1575.0), "taylor": (225.0, 22300.0), "mach": (0.0, 0.3)},
-        "closed": {"clearance": (0.25, 0.30), "surface": (0.0, 16.5), "reynolds": (0.0, 205.0), "taylor": (0.0, 905.0), "mach": (0.0, 0.3)}}
-#: the slowest turning case; one that stands still is another calculation
-SLOWEST_RPM = 100.0
+from .compared import AREA, PATTERNS, ROUNDING, SHAPES
+from .compared import SLOWEST as SLOWEST_RPM
+
 FIELD = {"clearance": "motor", "surface": "rpm", "air": "air_speed_ms", "reynolds": "rpm", "taylor": "rpm", "mach": "rpm"}
 _WORDS = {"clearance": "clearance %s mm (checked %g to %g)", "surface": "rotor surface %s m/s (checked %g to %g)", "air": "air speed %s m/s (checked %g to %g)", "reynolds": "Reynolds number of the gap %s (checked %g to %g)",
           "taylor": "Taylor number of the gap %s (checked %g to %g)", "mach": "Mach number of the rotor surface %s (checked %g to %g)"}
-_DIGITS = {"clearance": 2, "mach": 2}
+_DIGITS = {"clearance": 2, "mach": 2, "opening": 1, "mouth": 1, "recess": 2}
 
 
 def geometry(die: Mapping[str, Any], cfg: Mapping[str, Any]) -> Dict[str, Any]:
@@ -68,6 +69,57 @@ def _shown(key: str, value: float, low: float, high: float) -> str:
 def outside(have: Mapping[str, float], is_open: bool) -> List[Dict[str, Any]]:
     """``[{"key", "value", "low", "high", "shown"}]`` of what lies outside, ``shown`` = the value as text; empty = the order is inside."""
     return [{"key": k, "value": have[k], "low": lo, "high": hi, "shown": _shown(k, have[k], lo, hi)} for k, (lo, hi) in AREA["open" if is_open else "closed"].items() if not lo - 1e-6 <= have[k] <= hi + 1e-6]      # 12.0 - 11.75 mm is 0.2499999
+
+
+def _count(v: Any) -> Optional[float]:
+    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) else None
+
+
+def poles_in_flow(slots: int, poles: int, is_open: bool) -> int:
+    """The rule of the solver: two slots (all, with an odd number of them) and as many whole poles as come nearest; a closed gap keeps the true ones."""
+    if not is_open:
+        return poles
+    parts = slots // 2 if slots % 2 == 0 else slots
+    return parts * max(1, round(poles / parts))
+
+
+def not_compared(shape: Mapping[str, Any], is_open: bool) -> List[Dict[str, Any]]:
+    """What of this motor nobody has calculated and looked at before; empty = nothing.  ``shape``: lengths in clearances (``mouth`` may be two of them) and ``slots``, ``poles``,
+    ``poles_in_flow``; what it does not say is not judged here.  ``[{"key", "value", "low", "high", "shown"}]`` and ``[{"key": "pattern", "slots", "poles", "flow", "checked"}]``."""
+    kind, out = "open" if is_open else "closed", []
+    for k, (lo, hi) in SHAPES[kind].items():
+        have = [v for v in (_count(x) for x in (shape.get(k) if isinstance(shape.get(k), (list, tuple)) else [shape.get(k)])) if v is not None]
+        bad = [v for v in have if not (1.0 - ROUNDING) * lo <= v <= (1.0 + ROUNDING) * hi]
+        if bad:
+            v = max(bad, key=lambda x: max(lo - x, x - hi))
+            out.append({"key": k, "value": v, "low": lo, "high": hi, "shown": _shown(k, v, lo, hi)})
+    slots, poles, flow = (_count(shape.get(k)) for k in ("slots", "poles", "poles_in_flow"))
+    if None not in (slots, poles, flow) and PATTERNS[kind].get((int(slots), int(poles))) != flow:
+        out.append({"key": "pattern", "slots": int(slots), "poles": int(poles), "flow": int(flow), "checked": sorted([a, b] for a, b in PATTERNS[kind])})
+    return out
+
+
+def stored_shape(geo: Mapping[str, Any], is_open: bool) -> Dict[str, Any]:
+    """As much of ``not_compared`` as the stored numbers of a motor say; its slot openings and recesses are measured on the drawing, by the solver."""
+    try:
+        gap, slots, poles = float(geo["stator_inner_radius"]) - float(geo["rotor_outer_radius"]), int(geo["num_slots"]), int(geo["num_poles"])
+        return {"stack": float(geo["motor_length"]) / gap, "slots": slots, "poles": poles, "poles_in_flow": poles_in_flow(slots, poles, is_open)}
+    except (KeyError, TypeError, ValueError, ZeroDivisionError):
+        return {}
+
+
+def hints(die: Mapping[str, Any], cfg: Mapping[str, Any], settings: Mapping[str, Any]) -> List[Dict[str, Any]]:
+    """What the person who orders should know beforehand: ``[{"code", ...}]``.  None of it forbids the order."""
+    is_open = settings["air_speed_ms"] > 0
+    shape = stored_shape(geometry(die, cfg), is_open)
+    out, new = [], not_compared(shape, is_open)
+    if new:
+        out.append({"code": "not_compared", "parts": new})
+    if shape and shape["poles_in_flow"] != shape["poles"] and not any(p["key"] == "pattern" for p in new):
+        out.append({"code": "poles", "poles": shape["poles"], "flow": shape["poles_in_flow"]})
+    if settings.get("coupled") and settings.get("fineness") == "coarse":
+        out.append({"code": "preview"})
+    return out
 
 
 def problems(die: Mapping[str, Any], cfg: Mapping[str, Any], settings: Mapping[str, Any], today: Mapping[str, Any]) -> List[Dict[str, Any]]:

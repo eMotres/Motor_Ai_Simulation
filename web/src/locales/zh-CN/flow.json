@@ -129,9 +129,9 @@
     "title": "结果",
     "tip": "该电机的流动结果，最新的在前。结果单独保存，不会更改电机。",
     "none": "暂无",
-    "passed": "检查通过",
+    "passed": "已计算",
     "failed": "检查未通过",
-    "unchecked": "检查不完整",
+    "unchecked": "检查不全",
     "unfinished": "未完成",
     "outdated": "电机已修改",
     "coupled": "耦合",
@@ -140,7 +140,9 @@
     "delete": "删除",
     "keep": "保留",
     "deleteTitle": "删除此结果？",
-    "deleteText": "{when} 的结果将从服务器删除，且无法恢复。"
+    "deleteText": "{when} 的结果将从服务器删除，且无法恢复。",
+    "preview": "预览",
+    "unproved": "未核对"
   },
   "kind": {
     "gap": "气隙和槽口",
@@ -208,18 +210,22 @@
     "stamp": "非正式结果：未通过检查"
   },
   "trust": {
-    "title": "结果是否可用？",
-    "tip": "计算结果由其自身的检查项判定。若有一项未通过，或缺少此类结果必需的检查项，则不显示任何数值。",
+    "title": "结果可信度",
+    "tip": "每次计算按其自身的检查来判断：有一项未通过，或缺少该类结果必需的检查，则不显示任何数值。检查通过说明计算过程正确，但不能代替实测。",
     "check": "检查",
     "value": "数值",
     "limit": "限值",
-    "mesh": "在 {levels} 套网格（{from} 至 {to} 个单元）上计算。最细的两套网格之间结果相差 {step} %；± 值中为此计入 {pct} %。"
+    "mesh": "在 {levels} 套网格（{from} 至 {to} 个单元）上计算。最细的两套网格之间结果相差 {step} %；± 值中为此计入 {pct} %。",
+    "checks": "计算自身的检查"
   },
   "verdict": {
-    "passed": "可用，{judged} 项检查全部通过",
+    "passed": "这是计算结果，不是实测。计算的 {judged} 项检查全部通过；尚无人实测该电机气隙中的热量。",
     "failed": "不可用，检查未通过：{failed}",
     "unchecked": "否，检查不完整。缺少：{missing}",
-    "unfinished": "不可用，计算未完成"
+    "unfinished": "不可用，计算未完成",
+    "preview": "这是预览，不是结果：每电周期 {steps} 个时间步，至少需要 96 步。计算的 {judged} 项检查已通过。",
+    "unproved": "尚未针对该形状的电机进行核对：{parts}。本次计算的 {judged} 项检查已通过，但此前没有人对比过这样的电机。",
+    "alsoShape": "同时，尚未针对该形状的电机进行核对：{parts}。"
   },
   "check": {
     "passed": "通过",
@@ -229,7 +235,8 @@
   "headline": {
     "title": "结果",
     "range": "由未经实测的输入：{low} 至 {high}",
-    "rangeLoop": "由未经实测的输入（损耗保持不变）：{low} 至 {high}"
+    "rangeLoop": "由未经实测的输入（损耗保持不变）：{low} 至 {high}",
+    "preview": "预览"
   },
   "temps": {
     "title": "温度，°C",
@@ -244,7 +251,8 @@
     "otherPoint": "不给出差值：两列属于不同工况。",
     "none": "应用尚无该工况的温度。",
     "storedAt": "应用的数值计算于 {when}。",
-    "rangeTip": "向下和向上的温差（K），来自未经实测的槽口前风速和流动计算的 ± 值，损耗保持不变。绕组端部、外表面和支架采用当前公式，其误差不包含在内。"
+    "rangeTip": "向下和向上的温差（K），来自未经实测的槽口前风速和流动计算的 ± 值，损耗保持不变。绕组端部、外表面和支架采用当前公式，其误差不包含在内。",
+    "row": "{part}，{is}"
   },
   "losses": {
     "title": "各部件损耗",
@@ -332,7 +340,8 @@
     "equations": "方程",
     "solver": "求解器",
     "time": "耗时",
-    "took": "{hours} 处理器小时，{cpus} 个处理器"
+    "took": "{hours} 处理器小时，{cpus} 个处理器",
+    "programs": "程序"
   },
   "part": {
     "winding": "绕组",
@@ -538,7 +547,15 @@
     "heat_per_kelvin": "每开尔文的热量",
     "turns_of_the_rotor": "转子转数",
     "heat_from_the_surfaces": "表面放出的热量",
-    "heat_carried_out_by_the_stream": "气流带走的热量"
+    "heat_carried_out_by_the_stream": "气流带走的热量",
+    "records_that_do_not_reach_over_both_ends_of_the_averaging": "未覆盖平均时段两端的记录数",
+    "air_space_of_the_meshes_against_that_of_the_finest_one_cross_section": "各网格空气截面与最细网格之差",
+    "rounds_temperatures_of_the_starts_against_each_other_winding_and_magnets": "迭代：两种起始的温度之差，绕组和磁体",
+    "rounds_temperatures_of_the_starts_against_each_other_bearings": "迭代：两种起始的温度之差，轴承",
+    "slots": "槽数",
+    "poles_of_the_motor": "电机极数",
+    "poles_in_the_calculated_flow": "流动计算中的极数",
+    "radiation_across_the_gap": "气隙两侧之间的辐射"
   },
   "need": {
     "reference_case": "用于核对此类计算的已发表或实测案例",
@@ -547,7 +564,7 @@
     "mass_balance": "空气流量平衡",
     "torque_balance": "转子与定子转矩对比",
     "top_speed": "最大空气速度与转子表面速度对比",
-    "y_plus": "首层网格壁面距离",
+    "y_plus": "首层网格壁面距离（每套网格）",
     "mesh": "至少两套网格的对比",
     "settled_heat": "热量是否已稳定",
     "loop_balance": "损耗与散出热量的平衡",
@@ -561,12 +578,19 @@
     "settled_cross_flow": "涡流是否已不再增强",
     "meshes": "两套不同的网格，且各有检查结果",
     "half_head": "槽口前动压减半的算例",
-    "same_numbers": "结果与各网格数值一致",
+    "same_numbers": "重复出现的数值一致",
     "fingerprint": "所属订单的标识",
     "loop_in_out": "最后一轮损耗所用温度与由其得出温度的对比",
     "loop_bearing": "轴承温度与其摩擦的对应",
     "loop_starts": "冷态与热态起始得到相同结果",
-    "loop_settled": "损耗与温度的迭代已收敛"
+    "loop_settled": "损耗与温度的迭代已收敛",
+    "both_sides": "平均时段两端均有记录",
+    "one_shape": "各网格为同一电机",
+    "loop_starts_bearing": "两种起始得到相同的轴承温度",
+    "starts": "每种起始各自的数值",
+    "scope": "所计算电机的形状",
+    "conditions": "其数值成立的条件",
+    "programs": "各步骤使用相同的程序"
   },
   "line": {
     "waiting_for_a_free_place_on_the_server": "等待服务器空闲",
@@ -649,7 +673,17 @@
     "gap_and_slot_mouths_with_the_calculated_air_the_other_paths_as_the_application_has_them_today": "气隙和槽口采用计算所得气流；其他路径采用应用程序当前的计算方法。",
     "straight_part_and_end_turns": "直线段和绕组端部。",
     "known_not_part_of_the_heat_balance_of_the_map": "已知，但不计入热计算的热平衡。",
-    "not_counted_the_map_has_its_own_value_of_this_friction_in_the_line_above": "未计入：热计算在上一行已有该摩擦的数值。"
+    "not_counted_the_map_has_its_own_value_of_this_friction_in_the_line_above": "未计入：热计算在上一行已有该摩擦的数值。",
+    "left_out_so_much_if_every_surface_were_black": "未计入；若各表面均为黑体则为此值。",
+    "worst_of_all_starts": "以各种起始中最差者为准。",
+    "winding_and_magnets_the_larger_one_worst_of_all_starts": "绕组与磁体中较大者；以各种起始中最差者为准。",
+    "the_same_lines_poles_and_recesses_in_all": "各网格的轮廓、极数和凹槽相同。",
+    "a_mesh_was_built_from_other_lines": "其中一套网格由其他轮廓生成。",
+    "the_averaging_is_the_one_that_was_planned_what_is_missing_at_its_ends_counts_as_well": "平均时段按计划确定；两端缺少的部分也计入。",
+    "not_the_result_of_this_order_its_slots_poles_or_length_are_not_those_of_the_motor": "返回的结果属于槽数、极数或长度不同的电机，未予采用。",
+    "the_programs_on_the_server_were_renewed_while_this_order_was_calculated_order_it_again": "计算过程中服务器上的程序已更新：请重新下单。",
+    "the_flow_became_unstable_and_gave_no_numbers": "流动计算失稳，没有得到数值。",
+    "the_flow_became_unstable_and_gave_no_numbers_a_motor_of_this_shape_cannot_be_calculated_yet": "流动计算失稳，没有得到数值：目前还不能计算这种形状的电机。"
   },
   "area": {
     "clearance": "气隙 {value} mm（已核对 {low} 至 {high}）",
@@ -658,5 +692,68 @@
     "reynolds": "气隙雷诺数 {value}（已核对 {low} 至 {high}）",
     "taylor": "气隙泰勒数 {value}（已核对 {low} 至 {high}）",
     "mach": "转子表面马赫数 {value}（已核对 {low} 至 {high}）"
+  },
+  "preview": {
+    "title": "预览：每电周期 {steps} 个时间步",
+    "text": "正式结果至少需要 96 步。请用“中等”或“精细”重新计算。"
+  },
+  "shapeNew": {
+    "title": "尚未针对该形状的电机进行核对"
+  },
+  "shape": {
+    "stack": "铁心长度为气隙的 {value} 倍（已核对 {low} 至 {high}）",
+    "opening": "槽口宽度为气隙的 {value} 倍（已核对 {low} 至 {high}）",
+    "mouth": "槽口深度为气隙的 {value} 倍（已核对 {low} 至 {high}）",
+    "recess": "磁体上方凹槽深度为气隙的 {value} 倍（已核对 {low} 至 {high}）",
+    "pattern": "{slots} 槽 {poles} 极（已核对 {checked}）",
+    "patternAs": "{slots} 槽 {poles} 极，按 {flow} 极计算（已核对 {checked}）"
+  },
+  "hint": {
+    "not_compared": "尚未针对该形状的电机进行核对：{parts}。可以计算，结果会标为“未核对”。",
+    "poles": "流动按 {flow} 极而不是 {poles} 极计算：端部敞开时只计算两个槽，其上必须是整数个极。",
+    "preview": "“粗略”只给出温度预览：每电周期 48 个时间步。正式结果至少需要 96 步，请选“中等”或“精细”。"
+  },
+  "condition": {
+    "title": "这些数值成立的条件",
+    "not_measured": "计算值：尚无人实测该电机气隙中的热量。",
+    "preview": "每电周期 {value} 个时间步：仅为预览，正式结果至少需要 96 步。",
+    "steps": "每电周期 {value} 个时间步。",
+    "losses_held": "范围按损耗不变给出。绕组越热损耗越大，这一点不包含在范围内。",
+    "other_paths": "绕组端部、定子外表面、支架、轴承和转子端面按当前公式计算，其误差不包含在范围内。",
+    "given_surfaces": "表面温度是给定的输入，不是本次计算的结果。",
+    "air_at": "空气的粘度和导热系数只取 {value} °C 时的一个值。",
+    "no_radiation": "未计入气隙两侧之间的辐射，其最多为 {value} W。",
+    "no_transition": "没有湍流模型：既不模拟小于网格的涡，也不模拟由平稳到湍流的转变。",
+    "wash": "假定 {value} m/s 的全部动压作用在槽口前；范围的下限对应其十分之三。",
+    "fresh_air": "每条散热路径都按新鲜空气计算；前一处加热的空气不会传给下一处。",
+    "pole_pattern": "流动按 {value} 极计算，而电机为 {poles} 极。"
+  },
+  "meshes": {
+    "title": "各网格分别检查",
+    "tip": "结果所依据的每个算例都单独按同样的限值检查：粗网格的不平衡不会因细网格而抵消。y+ 是首层网格到壁面的距离，以粘性层厚度为单位。",
+    "cells": "单元数",
+    "half": "{cells}，一半动压",
+    "gap": "y+，气隙表面",
+    "sides": "y+，槽口和凹槽侧面",
+    "heat": "热平衡，%",
+    "air": "空气平衡，%",
+    "torque": "转矩平衡，%",
+    "halves": "两半平均之差，%",
+    "step": "最长时间步"
+  },
+  "starts": {
+    "title": "每次起算各自的结果",
+    "begun": "起始状态",
+    "cold": "冷态",
+    "hot": "热态",
+    "today": "应用当前的温度",
+    "rounds": "轮数",
+    "winding_c": "绕组，°C",
+    "magnet_c": "磁体，°C",
+    "bearing_c": "轴承，°C",
+    "loss_w": "损耗，W",
+    "out_w": "离开电机的热量，W",
+    "balance_pct": "平衡，%",
+    "change_k": "最后一轮变化，K"
   }
 }

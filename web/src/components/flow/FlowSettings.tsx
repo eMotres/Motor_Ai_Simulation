@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next';
 import HelpTip from '../common/HelpTip';
 import { CASES, FINENESS, fmt, live, span, typed, when, type Plan, type Problem, type Run, type Settings } from './flowModel';
 import { Card, Line, smallInput } from './flowUi';
-import { RoundsTable, said } from './FlowTables';
+import { RoundsTable, said, shapeText } from './FlowTables';
 
 type T = ReturnType<typeof useTranslation>['t'];
 /** A refusal in the language of the page; the server's English text when this page does not know its code. */
@@ -57,6 +57,7 @@ const FlowSettings: React.FC<FlowSettingsProps> = ({ plan, run, starting, error,
         <HelpTip title={x ? t(`expected.${x.basis}`, { runs: x.runs, cpus: x.cpus ?? 0 }) : t('expected.noneTip')} />
       </Line>
     </Box>
+    {(plan.hints ?? []).map((h) => <Alert key={h.code} severity={h.code === 'poles' ? 'info' : 'warning'} data-testid={`flow-hint-${h.code}`} sx={{ py: 0, my: 0.5, fontSize: 13 }}>{t(`hint.${h.code}`, { parts: shapeText(t, h.parts ?? []), poles: h.poles, flow: h.flow })}</Alert>)}
     {no && <Alert severity="info" data-testid="flow-no-solver" sx={{ py: 0, my: 0.5, fontSize: 13 }}>{no.code === 'engine_silent' ? t('engine.silent', { when: when(e.last_seen, i18n.language) }) : t('engine.none')}</Alert>}
     {shownProblems.map((p) => <Alert key={`${p.field}${p.code}`} severity="error" sx={{ py: 0, my: 0.5, fontSize: 13 }}>{problemText(t, p)}</Alert>)}
     {error && <Alert severity="error" data-testid="flow-error" sx={{ py: 0, my: 0.5, fontSize: 13 }}>{error}</Alert>}

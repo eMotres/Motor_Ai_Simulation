@@ -17,6 +17,12 @@ t('opened: the one asked for, else the newest that passed at this duty, else the
   assert.equal(M.pick([rows[0]], null, 'peak'), 'a'); assert.equal(M.pick([], 'a', 'peak'), null);
 });
 
+t('opened: a preview and a motor nobody compared stand behind a result, and before a run without one', () => {
+  const rows = [row('p', 'preview', 'peak'), row('u', 'unproved', 'peak'), row('g', 'passed', 'peak'), row('x', 'failed', 'cruise'), row('q', 'preview', 'cruise'), row('h', 'passed', 'other')];
+  assert.equal(M.pick(rows, null, 'peak'), 'g'); assert.equal(M.pick(rows.slice(0, 2), null, 'peak'), 'u'); assert.equal(M.pick(rows, null, 'cruise'), 'q');
+  assert.equal(M.pick(rows, null, 'none'), 'g'); assert.equal(M.pick([rows[3], rows[0]], null, 'none'), 'p');
+});
+
 t('the curve of the run itself: lines of one unit, nothing when the solver wrote none or the server withheld it', () => {
   const line = (label, unit = 'W/K') => ({ label, unit, x: [0, 1], y: [2, 3] }), x = { label: 'Turns of the rotor', unit: '' };
   const s = M.settling({ run: { history: { x, lines: [line('heat from the surfaces'), line('torque', 'N m')] } } });
@@ -37,23 +43,22 @@ t('a result of an earlier point is recognised by its settings, or by its inputs 
   assert.deepEqual(M.pointChanges({ settings: { rpm: 1 }, inputs: [] }, null), []);
 });
 
-t('temperatures: highest beside highest, mean beside mean, never mixed; no difference across two points', () => {
-  const run = [{ part: 'winding', mean_c: 110, max_c: null }, { part: 'magnet', mean_c: 70, max_c: null }, { part: 'housing', mean_c: null, max_c: 55 }];
-  const rows = M.temperatureRows(run, today(), true);
-  assert.deepEqual(rows.map((r) => r.part), ['winding', 'magnet', 'housing']);
-  assert.deepEqual(rows[0], { part: 'winding', flow: 110, flowIs: 'mean', less: null, more: null, today: 120, todayIs: 'mean', diff: -10 });
-  assert.equal(rows[1].diff, null);        // the run has a mean, the application only the highest
-  assert.equal(rows[2].today, null);
+t('temperatures: the highest and the mean of a part are two rows, each beside its own kind; no difference across two points', () => {
+  const run = [{ part: 'winding', mean_c: 110, max_c: 118 }, { part: 'magnet', mean_c: 70, max_c: null }, { part: 'housing', mean_c: null, max_c: 55 }], bare = { less: null, more: null };
+  assert.deepEqual(M.temperatureRows(run, today(), true), [
+    { part: 'winding', is: 'max', flow: 118, ...bare, today: 130, diff: -12 }, { part: 'winding', is: 'mean', flow: 110, ...bare, today: 120, diff: -10 },
+    { part: 'magnet', is: 'max', flow: null, ...bare, today: 90, diff: null }, { part: 'magnet', is: 'mean', flow: 70, ...bare, today: null, diff: null },      // the run has a mean, the application only the highest
+    { part: 'housing', is: 'max', flow: 55, ...bare, today: null, diff: null }]);
   assert.ok(M.temperatureRows(run, today(), false).every((r) => r.diff === null));
+  assert.deepEqual(M.temperatureRows([], today(), true).map((r) => [r.part, r.is, r.today]), [['winding', 'max', 130], ['magnet', 'max', 90]]);      // nothing calculated: one row a part
   assert.deepEqual(M.temperatureRows([], null, true), []);
 });
 
 t('a range belongs to the number it was calculated for: the hottest place does not borrow that of the mean', () => {
-  const run = { part: 'winding', mean_c: 110, max_c: 118, low_c: 106, high_c: 117 }, show = (o, d = today()) => { const [w] = M.temperatureRows([{ ...run, ...o }], d, true); return [w.flow, w.flowIs, w.less, w.more]; };
-  assert.deepEqual(show({}), [118, 'max', null, null]);
-  assert.deepEqual(show({ max_low_c: 115, max_high_c: 127 }), [118, 'max', 3, 9]);
-  assert.deepEqual(show({ max_c: null }), [110, 'mean', 4, 7]);
-  assert.deepEqual(show({ max_low_c: 115, max_high_c: 127 }, today({ temperatures: [{ part: 'winding', max_c: null, mean_c: 120 }] })), [110, 'mean', 4, 7]);
+  const run = { part: 'winding', mean_c: 110, max_c: 118, low_c: 106, high_c: 117 }, show = (o) => M.temperatureRows([{ ...run, ...o }], today(), true).filter((w) => w.flow !== null).map((w) => [w.flow, w.is, w.less, w.more]);
+  assert.deepEqual(show({}), [[118, 'max', null, null], [110, 'mean', 4, 7]]);
+  assert.deepEqual(show({ max_low_c: 115, max_high_c: 127 }), [[118, 'max', 3, 9], [110, 'mean', 4, 7]]);
+  assert.deepEqual(show({ max_c: null }), [[110, 'mean', 4, 7]]);
 });
 
 t('between two meshes: what the answer moves by, and nothing more', () => {
@@ -109,7 +114,9 @@ t('a line of the solver: the words are looked up, the numbers stay', () => {
     for (const [text, n] of [['Waiting for a free place on the server', 0], ['Mesh 1 of 3: building the mesh', 2], ['Mesh 2 of 3: 0.34 of 2.40 turns, longer because the heat still moved', 4], ['Losses and temperatures from the cold motor, round 3: winding 138.1 C', 2],
       ['8560 / 26032 cells; first cell centre at y+ 0.69 on the faces at the gap, 2.06 on the sides of slots and recesses, 4.8 at most', 4], ['last 0.23 of 0.45 turns', 2], ['last 0.23 of 0.45 turns, over time', 2], ['Settings of this run', 0],
       ['largest Courant number 8; friction crossed the thinnest cell (0.0141 mm) 0.6 times in the longest step', 3], ['The solver was renewed after this order was given: order it again.', 0],
-      ['not the result of this order: it was calculated with another version of the solver', 0], ['The rotor has to turn: 50 rpm is not calculated, the checked cases begin at 100 rpm.', 2]]) {
+      ['not the result of this order: it was calculated with another version of the solver', 0], ['not the result of this order: its slots, poles or length are not those of the motor', 0],
+      ['The programs on the server were renewed while this order was calculated: order it again.', 0], ['The flow became unstable and gave no numbers.', 0],
+      ['The flow became unstable and gave no numbers: a motor of this shape cannot be calculated yet.', 0], ['winding and magnets, the larger one; worst of all starts', 0], ['a mesh was built from other lines', 0], ['left out; so much if every surface were black', 0], ['The rotor has to turn: 50 rpm is not calculated, the checked cases begin at 100 rpm.', 2]]) {
       const { key, numbers } = M.spoken(text);
       assert.equal(numbers.length, n); assert.ok(line[key], `${lang}: ${key}`);
       for (const [i, x] of ['{a}', '{b}', '{c}', '{d}'].entries()) assert.equal(line[key].includes(x), i < n, `${lang}: ${key} ${x}`);

@@ -61,6 +61,7 @@ import logging
 import os
 import shutil
 import threading
+import time
 from collections import OrderedDict
 from collections.abc import MutableMapping, MutableSequence
 from contextlib import contextmanager
@@ -793,7 +794,8 @@ def ensure_layout(ws: Workspace) -> Workspace:
 
     A brand-new user must open a WORKING machine, not a 404: the made-up demonstration motor (``starter_machine``) in the form of the
     server's configuration (``shared_root()/motor_config.yaml``, else the process config).  A workspace whose file is
-    still byte for byte that server file, with no motor opened, is moved to the demonstration motor too.  A no-op when ``WORKSPACES_ROOT`` is
+    still byte for byte that server file, or one a new workspace used to get (``starter_machine.FORMER_FILES``), with no
+    motor opened and none taken, is moved to the demonstration motor too; its old file stays in ``.config_backups``.  A no-op when ``WORKSPACES_ROOT`` is
     unset or for the process workspace itself: this must never create or touch anything on a single-user install.
     """
     if ws is None or ws.is_process or workspaces_root() is None:
@@ -805,17 +807,20 @@ def ensure_layout(ws: Workspace) -> Workspace:
         fresh = not cfg.exists()
         if not fresh and _has_open_motor(ws):
             return ws                           # the common case costs one small read
+        held = None if fresh else cfg.read_bytes()
         seed = ws.shared_root / "motor_config.yaml"
         if not seed.is_file():
             seed = Path(str(process_workspace().config_file))
         if not seed.is_file():
             return ws
         raw = seed.read_bytes()
-        if not fresh and cfg.read_bytes() != raw:
+        from motor_ai_sim import starter_machine
+        if not fresh and held != raw and not starter_machine.is_former(held):
             return ws                           # byte for byte or not at all: anything else is somebody's work
+        if not fresh and _has_open_take(ws):
+            return ws
         import yaml
 
-        from motor_ai_sim import starter_machine
         server = yaml.safe_load(raw.decode("utf-8")) or {}
         # tmp + replace: two first requests from the same account can race
         # here, and a half-copied machine is worse than none.
@@ -830,8 +835,12 @@ def ensure_layout(ws: Workspace) -> Workspace:
                     return ws
             else:
                 shutil.copymode(str(cfg), str(tmp))
-                if _has_open_motor(ws) or cfg.read_bytes() != raw:
-                    return ws                           # opened or changed while the file was written
+                from motor_ai_sim.optimizable_set import BACKUP_DIR
+                kept = ensure_private_dir(ws.root / BACKUP_DIR) / ("motor_config_%s.yaml" % time.strftime("%Y%m%d_%H%M%S"))
+                kept.write_bytes(held)                  # not written: nothing is replaced
+                shutil.copymode(str(cfg), str(kept))
+                if _has_open_motor(ws) or _has_open_take(ws) or cfg.read_bytes() != held:
+                    return ws                           # opened, taken or changed while the file was written
                 os.replace(str(tmp), str(cfg))
         finally:
             tmp.unlink(missing_ok=True)
@@ -851,6 +860,15 @@ def _has_open_motor(ws: Workspace) -> bool:
     except (OSError, ValueError):
         return True
     return isinstance(ctx, dict) and bool(ctx.get("die"))
+
+
+def _has_open_take(ws: Workspace) -> bool:
+    """Does this account hold a motor?  A list that cannot be read counts as yes."""
+    try:
+        from motor_ai_sim import takes
+        return bool(takes.of_holder(ws.email or ""))
+    except Exception:                   # noqa: BLE001
+        return True
 
 
 def provision(email: Optional[str]) -> Optional[Workspace]:

@@ -1,6 +1,7 @@
 """The machine of a new workspace is the made-up demonstration motor; an untouched copy of the server's file moves to it, anything else stays."""
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 
@@ -83,6 +84,58 @@ def test_an_open_motor_is_never_replaced(place, context):
     before = Path(str(ws.config_file)).read_bytes()
     _again()
     assert Path(str(ws.config_file)).read_bytes() == before
+
+
+OLD = b"geometry: {stator_diameter: 63.5}\nsimulation: {rpm: 1234.0}\n"        # a made-up file from before; the server's own is another
+
+
+@pytest.fixture
+def old_file(place, monkeypatch):
+    monkeypatch.setattr(sm, "FORMER_FILES", frozenset({hashlib.sha256(OLD).hexdigest()}))
+    cfg = Path(str(W.workspace_for_identity(WHO).config_file))
+    cfg.write_bytes(OLD)
+    return cfg
+
+
+def _kept(cfg):
+    return [p.read_bytes() for p in (cfg.parent / ".config_backups").glob("motor_config_*.yaml")]
+
+
+def test_an_untouched_file_from_before_moves_and_is_kept(old_file):
+    _again()
+    assert _read(old_file)["geometry"] == sm.document({})["geometry"] and _kept(old_file) == [OLD]
+    _again()
+    assert _kept(old_file) == [OLD]
+
+
+def test_a_file_from_before_with_one_value_changed_stays(old_file):
+    old_file.write_bytes(OLD.replace(b"1234.0", b"1235.0"))
+    _again()
+    assert old_file.read_bytes() == OLD.replace(b"1234.0", b"1235.0") and _kept(old_file) == []
+
+
+@pytest.mark.parametrize("rows", [[{"id": "t1", "holder": WHO}], None])
+def test_an_account_that_holds_a_motor_keeps_its_file(old_file, monkeypatch, rows):
+    from motor_ai_sim import takes
+
+    def active():
+        if rows is None:
+            raise OSError("unreadable")
+        return rows
+    monkeypatch.setattr(takes, "active", active)
+    _again()
+    assert old_file.read_bytes() == OLD and _kept(old_file) == []
+
+
+def test_without_a_backup_nothing_is_replaced(old_file):
+    (old_file.parent / ".config_backups").write_text("a file where the folder should be", encoding="utf-8")
+    _again()
+    assert old_file.read_bytes() == OLD and not list(old_file.parent.glob("*.tmp"))
+
+
+def test_the_list_of_former_files_holds_checksums():
+    assert sm.FORMER_FILES and all(len(h) == 64 and int(h, 16) for h in sm.FORMER_FILES)
+    assert not sm.is_former(OLD)
 
 
 @pytest.mark.parametrize("change", [("geometry", "tooth_width", 5.6), ("simulation", "rpm", 4322.0), ("mesh", "gap_layers", 2)])

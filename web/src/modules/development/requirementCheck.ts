@@ -6,7 +6,7 @@ import type { ProjectMotor } from './types';
 
 export type CellState = 'met' | 'not_met' | 'not_computed' | 'open';
 export interface RequirementRow { id: string; group: 'points' | 'supply' | 'thermal'; kind: string; op: 'ge' | 'le' | 'lt'; required: number | null; unit: string; vars: { point?: string; rpm?: number } }
-export interface RequirementCell { state: CellState; value?: number; delta?: number; delta_unit?: '%' | 'abs'; duty?: string; note?: string; reason?: string; limit_c?: number }
+export interface RequirementCell { state: CellState; value?: number | null; /** the second figure of a row that shows two (continuous / peak) */ value2?: number | null; delta?: number; delta_unit?: '%' | 'abs'; duty?: string; note?: string; reason?: string; limit_c?: number }
 export interface MotorCheck { cells: Record<string, RequirementCell>; met: number; not_met: number; not_computed: number; mass_kg: number | null; diameter_mm?: number | null; stack_mm?: number | null }
 export interface ProjectRequirements { source: string; rows: RequirementRow[] }
 type T = (key: string, o?: Record<string, unknown>) => string;
@@ -19,6 +19,12 @@ export function figure(v: number): string {
   const digits = a >= 1000 ? 0 : a >= 100 ? 1 : a >= 10 ? 1 : 2;
   const s = v.toFixed(digits);
   return digits ? s.replace(/\.?0+$/, '') : s;
+}
+/** The figure(s) of a cell: "3.4 N·m", or "1.53 / 1.92 kW/kg" with a dash for the one nobody computed. */
+export function cellFigure(cell: RequirementCell, unit: string): string | null {
+  const one = (v: number | null | undefined) => (typeof v === 'number' ? v.toFixed(2) : '–');
+  if ('value2' in cell) return `${one(cell.value)} / ${one(cell.value2)} ${unit}`;
+  return typeof cell.value === 'number' ? withUnit(cell.value, unit) : null;
 }
 export const withUnit = (v: number, unit: string): string => (unit ? `${figure(v)} ${unit}` : figure(v));
 
@@ -57,23 +63,38 @@ export function bestFirst(motors: ProjectMotor[]): ProjectMotor[] {
 export const checkedMotors = (motors: ProjectMotor[]): ProjectMotor[] => bestFirst(motors.filter((m) => m.kind !== 'history'));
 
 export interface MotorVerdict { tone: 'good' | 'bad' | 'open'; text: string }
-/** The chip beside a motor's name.  "Met" is said only when nothing is missing. */
-export function verdict(check: MotorCheck | null | undefined, running: boolean, t: T): MotorVerdict {
+/** The chip beside a motor's name.  "Met" is said only when nothing is missing; `running` of the missing ones are being computed. */
+export function verdict(check: MotorCheck | null | undefined, running: number, t: T): MotorVerdict {
   if (!check) return { tone: 'open', text: t('requirements.notChecked') };
   const total = check.met + check.not_met + check.not_computed;
-  const rest = check.not_computed ? t(running ? 'requirements.running' : 'requirements.missing', { count: check.not_computed }) : '';
+  const idle = check.not_computed - running;
+  const rest = [running ? t('requirements.running', { count: running }) : '', idle > 0 ? t('requirements.missing', { count: idle }) : ''].filter(Boolean).join(', ');
   if (check.not_met) return { tone: 'bad', text: [t('requirements.notMet', { count: check.not_met }), rest].filter(Boolean).join(', ') };
   if (!check.not_computed) return { tone: 'good', text: t('requirements.allMet', { total }) };
   return { tone: 'open', text: [t('requirements.metOf', { met: check.met, total }), rest].join(', ') };
 }
 
-/** A value that is being computed now: when it is expected ("~19:00"), "" without an estimate, null when nothing runs for this motor. */
-export function awaited(rows: ActivityRow[], motor: ProjectMotor, nowMs: number, clock: ActivityClock = defaultClock): string | null {
-  const mine = activityForMotor(rows, motor);
+/** Which runs bring the figure of a row (the run kinds of the server's activity; "coupled." = the whole family).  An electromagnetic run
+ *  never brings a rotor safety factor, so a row waits only for a run that can fill it. */
+const FILLED_BY: Record<string, string[]> = {
+  cogging: ['cogging'], held_cont: ['coupled.continuous_rating'], held_time: ['thermal.duty_cycle'], overspeed: ['mechanical.rotor_stress'],
+  ambient: ['thermal.coupled', 'thermal.field', 'coupled.run'], em: ['transient', 'coupled.run'],
+};
+const NEVER = new Set(['diameter', 'length', 'mass_active', 'mass_complete']);        // the drawing gives these, no run does
+const comesFrom = (kind: string, run: string): boolean => !NEVER.has(kind)
+  && (FILLED_BY[kind.startsWith('ambient_') ? 'ambient' : kind] ?? FILLED_BY.em).some((k) => run === k || run.startsWith(`${k}.`));
+
+/** A value that is being computed now: when it is expected ("~19:00"), "" without an estimate, null when no run for this motor brings it. */
+export function awaited(rows: ActivityRow[], motor: ProjectMotor, row: Pick<RequirementRow, 'kind'>, nowMs: number, clock: ActivityClock = defaultClock): string | null {
+  const mine = activityForMotor(rows, motor).filter((r) => comesFrom(row.kind, String(r.kind ?? '').toLowerCase()));
   if (!mine.length) return null;
   const last = mine.map((r) => r.eta?.expected_finish ?? '').filter(Boolean).sort().pop();
   return etaClock(last, nowMs, clock) ?? '';
 }
+
+/** How many of the motor's missing requirements a run is bringing now. */
+export const awaitedCount = (rows: ActivityRow[], motor: ProjectMotor, table: RequirementRow[]): number =>
+  table.filter((r) => r.required !== null && motor.requirements?.cells[r.id]?.state === 'not_computed' && awaited(rows, motor, r, 0) !== null).length;
 
 /** "80 mm · 15 mm long · 0.58 kg" */
 export function motorSize(m: ProjectMotor, t: T): string {

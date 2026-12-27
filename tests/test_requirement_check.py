@@ -23,7 +23,7 @@ def _draft(**fields):
 def _point(duty, rpm, torque, amps, *, eff=91.0, ripple=4.0, v=36.0, mass=0.58, stored=None, steps=96, mode="motor"):
     return {"duty": duty, "has_result": True, "steps": steps, "stored": stored or {},
             "operating_point": {"rpm": rpm, "current_arms": amps, "mode": mode},
-            "comparison": {"torque_nm": torque, "efficiency_pct": eff, "ripple_pct": ripple, "v_line_peak_v": v, "mass_kg": mass, "mass_partial": True}}
+            "comparison": {"torque_nm": torque, "power_w": torque * rpm * 3.141592653589793 / 30, "efficiency_pct": eff, "ripple_pct": ripple, "v_line_peak_v": v, "mass_kg": mass, "mass_partial": True}}
 
 
 def _motor(*points, **more):
@@ -41,7 +41,7 @@ def _check(draft=None, motor=None):
 def test_every_stated_requirement_has_a_row_in_the_groups_of_the_page():
     spec, res = _check()
     assert [r["id"] for r in spec["rows"]] == ["torque:a", "torque:b", "max_speed", "efficiency", "ripple", "line_voltage", "current_cont", "current_peak",
-                                               "held:a", "held:b", "overspeed", "diameter", "mass_active"]
+                                               "held:a", "held:b", "overspeed", "diameter", "mass_active", "power_mass"]
     assert set(res["cells"]) == {r["id"] for r in spec["rows"]} and {r["group"] for r in spec["rows"]} == set(Q.GROUPS)
     assert not any(k.startswith("_") for r in Q.public(spec)["rows"] for k in r) and Q.public(spec)["source"] == "v3"
 
@@ -66,6 +66,24 @@ def test_nothing_is_guessed():
     left_open = _check(_draft(**{"1_8": None, "1_7": None}))[1]["cells"]
     assert left_open["ripple"] == {"state": "open", "value": 4.0, "duty": "cruise"} and left_open["efficiency"]["state"] == "open"
     assert Q.requirements({"fields": {}})["rows"] == [] and Q.requirements(None)["rows"] == []
+
+
+def test_power_per_mass_is_a_figure_on_one_mass_and_says_which():
+    c = _check()[1]["cells"]["power_mass"]
+    assert c["state"] == "open" and c["note"] == "active_part_only"
+    assert c["value"] == pytest.approx(3.4 * 2500 * 3.14159265 / 30 / 0.58 / 1000) and c["value2"] == pytest.approx(7.1 * 1500 * 3.14159265 / 30 / 0.58 / 1000)
+    whole = [_point("cruise", 2500, 3.4, 26.5, mass=0.9), _point("peak", 1500, 7.1, 61)]
+    whole[0]["comparison"]["mass_partial"] = False
+    both = _check(motor=_motor(*whole))[1]["cells"]["power_mass"]                       # one mass for both, never one of each
+    assert "note" not in both and both["value2"] == pytest.approx(7.1 * 1500 * 3.14159265 / 30 / 0.9 / 1000)
+    assert _check(motor=_motor(GOOD[0]))[1]["cells"]["power_mass"]["value2"] is None
+    assert _check(motor=_motor())[1]["cells"]["power_mass"] == {"state": "not_computed"}
+
+
+def test_a_row_without_a_requirement_is_not_counted_as_open():
+    spec, res = _check(_draft(**{"1_7": None, "1_8": None}), _motor())
+    missing = {k for k, c in res["cells"].items() if c["state"] == "not_computed"}
+    assert {"efficiency", "ripple", "power_mass"} < missing and res["not_computed"] == len(missing) - 3
 
 
 def test_a_coolant_temperature_is_not_judged_by_the_air_of_the_map():
@@ -165,7 +183,7 @@ def test_only_staff_get_it(monkeypatch, staff):
     monkeypatch.setattr(motors.access, "is_staff", lambda user: staff)
     monkeypatch.setattr(RC, "_latest_spec_draft", lambda pid: (_draft(), "v3"))
     got = motors._requirements_for_staff({"email": "a@example.test"}, "p")
-    assert (got is not None and len(got["rows"]) == 13) if staff else got is None
+    assert (got is not None and len(got["rows"]) == 14) if staff else got is None
 
 
 def test_a_broken_specification_never_fails_the_list(monkeypatch):

@@ -88,6 +88,8 @@ def requirements(draft: Optional[Mapping[str, Any]], source: str = "") -> Dict[s
         want = _part(draft, field, key)
         if want is not None:
             rows.append(_row(kind, "thermal", kind, "le", want, unit))
+    if points:                                       # the specification has no field for it: the figure is shown, not judged (owner 2026-12-26)
+        rows.append(_row("power_mass", "thermal", "power_mass", "ge", None, "kW/kg"))
     # the torque and speed a row belongs to travel with it: the judge looks the duty up by them
     by_id = {p["id"]: p for p in points}
     for r in rows:
@@ -157,7 +159,8 @@ def judge(spec: Mapping[str, Any], motor: Mapping[str, Any]) -> Dict[str, Any]:
     cells: Dict[str, Dict[str, Any]] = {}
     for row in spec.get("rows") or []:
         cells[row["id"]] = _one(row, pts, wanted, motor)
-    count = {s: sum(1 for c in cells.values() if c["state"] == s) for s in (MET, NOT_MET, NOT_COMPUTED)}
+    asked = {r["id"] for r in spec.get("rows") or [] if r.get("required") is not None}       # a row without a requirement is no open question
+    count = {s: sum(1 for k, c in cells.items() if k in asked and c["state"] == s) for s in (MET, NOT_MET, NOT_COMPUTED)}
     return {"cells": cells, **count, "mass_kg": _mass(pts, True) or _mass(pts, False), "diameter_mm": _num(motor.get("diameter_mm")), "stack_mm": _num(motor.get("stack_mm"))}
 
 
@@ -190,12 +193,14 @@ def _one(row: Mapping[str, Any], pts: Sequence[Mapping[str, Any]], wanted: Seque
         low = min(found, default=(None, None))
         return _judge(row, low[0], absolute=True, duty=low[1])
     if kind == "ripple":
-        cont = max((w for w in wanted if w["continuous"]), key=lambda w: w["torque"], default=None) or _longest(wanted)
+        cont = _continuous(wanted)
         p = _at(pts, cont) if cont else None
         got = _num((p.get("comparison") or {}).get("ripple_pct")) if p else None
         steps = _num(p.get("steps")) if p else None
         return _judge(row, got, absolute=True, duty=str(p.get("duty")) if p else None,
                       note="ripple_not_final" if got is not None and steps is not None and steps < 96 else None)
+    if kind == "power_mass":
+        return _power_mass(pts, wanted)
     if kind == "cogging":
         vals = [_num((p.get("comparison") or {}).get("cogging_pkpk_nm")) for p in pts if not (p.get("comparison") or {}).get("cogging_stale")]
         return _judge(row, next((v for v in vals if v is not None), None))
@@ -244,6 +249,29 @@ def _one(row: Mapping[str, Any], pts: Sequence[Mapping[str, Any]], wanted: Seque
         full = _mass(pts, True)
         return _judge(row, full) if full is not None else _active_part(row, _mass(pts, False))
     return _cell(NOT_COMPUTED)
+
+
+def _power_mass(pts: Sequence[Mapping[str, Any]], wanted: Sequence[Mapping[str, Any]]) -> Dict[str, Any]:
+    """Power per mass at the continuous point and at the highest of the others, on ONE mass: the complete motor's when it is known, else
+    the active part's, and then the cell says so.  The figures are those of the duty table (power and mass of the duty)."""
+    cont = _continuous(wanted)
+    peak = max((w for w in wanted if w is not cont and not w["continuous"]), key=lambda w: w["torque"], default=None)
+    got = [_at(pts, w) if w else None for w in (cont, peak)]
+    comp = [(p.get("comparison") or {}) if p else {} for p in got]
+    full = _mass(pts, True)
+    out = []
+    for c in comp:
+        w, kg = _num(c.get("power_w")), full or _num(c.get("mass_kg"))
+        out.append(abs(w) / kg / 1000.0 if w is not None and kg else None)
+    if out == [None, None]:
+        return _cell(NOT_COMPUTED)
+    cell = _cell(OPEN, note=None if full else "active_part_only")
+    cell["value"], cell["value2"] = out
+    return cell
+
+
+def _continuous(wanted: Sequence[Mapping[str, Any]]) -> Optional[Mapping[str, Any]]:
+    return max((w for w in wanted if w["continuous"]), key=lambda w: w["torque"], default=None) or _longest(wanted)
 
 
 def _longest(wanted: Sequence[Mapping[str, Any]]) -> Optional[Mapping[str, Any]]:

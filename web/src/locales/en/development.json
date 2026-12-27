@@ -546,6 +546,7 @@
       "solidLoss": "Solid / rotor loss",
       "mechanicalLoss": "Mechanical loss",
       "mass": "Mass",
+      "powerMass": "Power / mass",
       "torqueMass": "Torque / mass",
       "ripple": "Ripple",
       "cogging": "Cogging torque (pk-pk)",
@@ -1566,12 +1567,14 @@
     "notMet": "{count} not met",
     "missing": "{count} not computed",
     "running": "{count} running",
+    "activeOnly": "active part only",
     "versionsTip": "Latest: the motors of this project. All versions: trial variants as well, and the history snapshots of the chosen motor.",
     "notChecked": "not checked",
     "duty": "Computed duty: {duty}.",
     "limit": "Winding limit {limit} °C.",
     "note": {
       "active_part": "This is the active part alone; housing, shaft ends and cables come on top.",
+      "active_part_only": "Power and mass of the active part: the complete motor has not been weighed yet.",
       "ripple_not_final": "Computed with fewer than 96 steps per period: not a final value.",
       "preliminary": "A preliminary estimate of the thermal model.",
       "no_friction": "Solved without friction between the parts."
@@ -1604,6 +1607,7 @@
       "diameter": "Outer diameter",
       "length": "Length",
       "mass_active": "Active mass",
+      "power_mass": "Power per mass, continuous / peak",
       "mass_complete": "Complete mass"
     }
   }

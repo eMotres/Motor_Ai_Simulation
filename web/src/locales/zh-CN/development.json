@@ -546,6 +546,7 @@
       "solidLoss": "固体/转子损耗",
       "mechanicalLoss": "机械损耗",
       "mass": "质量",
+      "powerMass": "功率/质量",
       "torqueMass": "转矩/质量",
       "ripple": "转矩脉动",
       "cogging": "齿槽转矩（峰峰值）",
@@ -1566,12 +1567,14 @@
     "notMet": "{count} 项不满足",
     "missing": "{count} 项未计算",
     "running": "{count} 项计算中",
+    "activeOnly": "仅有效部分",
     "versionsTip": "最新：本项目的电机。全部版本：同时显示试验变体，以及所选电机的历史快照。",
     "notChecked": "未核对",
     "duty": "计算工况：{duty}。",
     "limit": "绕组温度限值 {limit} °C。",
     "note": {
       "active_part": "仅为有效部分；机壳、轴伸和电缆另计。",
+      "active_part_only": "按有效部分的质量计算：整机质量尚未得出。",
       "ripple_not_final": "每周期少于 96 步的计算：不是最终值。",
       "preliminary": "热模型的初步估计。",
       "no_friction": "计算时未考虑零件之间的摩擦。"
@@ -1604,6 +1607,7 @@
       "diameter": "外径",
       "length": "长度",
       "mass_active": "有效部分质量",
+      "power_mass": "单位质量功率，连续 / 峰值",
       "mass_complete": "整机质量"
     }
   }

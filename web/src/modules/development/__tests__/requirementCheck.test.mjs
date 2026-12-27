@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { awaited, bestFirst, cellTip, checkedMotors, deltaText, figure, motorSize, requiredText, verdict } from '../requirementCheck.ts';
+import { awaited, awaitedCount, bestFirst, cellFigure, cellTip, checkedMotors, deltaText, figure, motorSize, requiredText, verdict } from '../requirementCheck.ts';
 
 const src = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 const t = (key, o) => (o ? `${key} ${JSON.stringify(o)}` : key);
@@ -15,11 +15,12 @@ test('the best motor first: most met, then fewest not met, then the lightest; a 
 });
 
 test('"all met" is said only when nothing is missing', () => {
-  assert.equal(verdict(motor('a', 9, 0, 0).requirements, false, t).tone, 'good');
-  assert.deepEqual(verdict(motor('a', 8, 0, 1).requirements, false, t), { tone: 'open', text: 'requirements.metOf {"met":8,"total":9}, requirements.missing {"count":1}' });
-  assert.match(verdict(motor('a', 8, 0, 1).requirements, true, t).text, /requirements\.running/);
-  assert.deepEqual(verdict(motor('a', 5, 4, 0).requirements, false, t), { tone: 'bad', text: 'requirements.notMet {"count":4}' });
-  assert.equal(verdict(null, false, t).text, 'requirements.notChecked');
+  assert.equal(verdict(motor('a', 9, 0, 0).requirements, 0, t).tone, 'good');
+  assert.deepEqual(verdict(motor('a', 8, 0, 1).requirements, 0, t), { tone: 'open', text: 'requirements.metOf {"met":8,"total":9}, requirements.missing {"count":1}' });
+  assert.match(verdict(motor('a', 8, 0, 1).requirements, 1, t).text, /requirements\.running/);
+  assert.equal(verdict(motor('a', 6, 0, 3).requirements, 1, t).text, 'requirements.metOf {"met":6,"total":9}, requirements.running {"count":1}, requirements.missing {"count":2}');
+  assert.deepEqual(verdict(motor('a', 5, 4, 0).requirements, 0, t), { tone: 'bad', text: 'requirements.notMet {"count":4}' });
+  assert.equal(verdict(null, 0, t).text, 'requirements.notChecked');
 });
 
 test('figures and differences', () => {
@@ -35,12 +36,25 @@ test('figures and differences', () => {
   assert.match(cellTip({ state: 'met', duty: 'rated', note: 'active_part' }, t), /rated.*note\.active_part/);
 });
 
-test('a value being computed says when; nothing running says nothing', () => {
+test('two figures in one row, on one mass', () => {
+  assert.equal(cellFigure({ state: 'open', value: 1.534, value2: 1.8 }, 'kW/kg'), '1.53 / 1.80 kW/kg');
+  assert.equal(cellFigure({ state: 'open', value: 1.534, value2: null }, 'kW/kg'), '1.53 / – kW/kg');
+  assert.equal(cellFigure({ state: 'not_computed' }, 'V'), null);
+});
+
+test('a value being computed says when; only the run that brings it counts', () => {
   const m = { die: 'D', config: 'A' };
   const clock = { time: () => '19:00', day: () => 'd', dayTime: () => 'x' };
-  assert.equal(awaited([], m, 0, clock), null);
-  assert.equal(awaited([{ die: 'd', config: 'a', state: 'running', eta: null }], m, 0, clock), '');
-  assert.equal(awaited([{ die: 'd', config: 'a', state: 'running', eta: { expected_finish: '2026-12-26T19:00:00Z' } }], m, 0, clock), '~19:00');
+  const run = (kind, eta = null) => [{ die: 'd', config: 'a', state: 'running', kind, eta }];
+  assert.equal(awaited([], m, { kind: 'torque' }, 0, clock), null);
+  assert.equal(awaited(run('transient'), m, { kind: 'torque' }, 0, clock), '');
+  assert.equal(awaited(run('transient', { expected_finish: '2026-12-26T19:00:00Z' }), m, { kind: 'line_voltage' }, 0, clock), '~19:00');
+  for (const kind of ['overspeed', 'held_cont', 'held_time', 'ambient_air', 'cogging', 'length']) assert.equal(awaited(run('transient'), m, { kind }, 0, clock), null, kind);
+  const brings = { overspeed: 'mechanical.rotor_stress', held_cont: 'coupled.continuous_rating', held_time: 'thermal.duty_cycle', ambient_liquid: 'coupled.run', cogging: 'cogging' };
+  for (const [kind, by] of Object.entries(brings)) assert.equal(awaited(run(by), m, { kind }, 0, clock), '', kind);
+  const cells = { a: { state: 'not_computed' }, b: { state: 'not_computed' }, c: { state: 'not_computed' } };
+  const rows = [{ id: 'a', kind: 'torque', required: 3 }, { id: 'b', kind: 'overspeed', required: 3 }, { id: 'c', kind: 'ripple', required: null }];
+  assert.equal(awaitedCount(run('transient'), { ...m, requirements: { cells } }, rows), 1);
 });
 
 test('every word of the table is present in both languages, and every key is used', () => {

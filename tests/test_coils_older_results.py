@@ -604,11 +604,13 @@ def test_a_3d_run_takes_its_axis_in_todays_slots(typed, taken, foreign, monkeypa
     from motor_ai_sim.field3d import store as ST
     from motor_ai_sim.routes import field3d as P
     monkeypatch.setattr(ST, "all_runs", lambda: [])
-    asked = P.PlanRequest(point={**POINT, "die": "", "config": "", "daxis_deg": typed}, geo=json.dumps(GEO_24))
-    plan = P._plan(asked, None)
-    assert plan["inputs"]["daxis_deg"] == taken
-    said = [p for p in plan["problems"] if p["field"] == "daxis_deg"]
-    assert [p["code"] for p in said] == (["foreign_axis"] if foreign else []) and all(p["args"]["own"] == 210.0 for p in said)
+    from motor_ai_sim.field3d import settings as S
+    for solve_type, needs_it in (("static", True), ("period", False)):
+        asked = P.PlanRequest(point={**POINT, "die": "", "config": "", "daxis_deg": typed}, geo=json.dumps(GEO_24), settings={**S.presets(150.0, 0.7)["quick"], "solve_type": solve_type})
+        plan = P._plan(asked, None)
+        assert plan["inputs"]["daxis_deg"] == taken
+        said = [p for p in plan["problems"] if p["field"] == "daxis_deg"]
+        assert [p["code"] for p in said] == (["foreign_axis"] if foreign and needs_it else []) and all(p["args"]["own"] == 210.0 for p in said)          # a turning rotor finds its axis itself
 
 
 def test_the_3d_model_and_the_2d_layout_have_every_coil_on_the_same_tooth():

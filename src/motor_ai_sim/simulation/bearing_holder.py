@@ -500,29 +500,39 @@ def holder_film(*, mode: str, air_speed_mps: float, t_wall_c: float,
                 emissivity: float = cm.EMISSIVITY_DEFAULT) -> Dict[str, Any]:
     """The holder's own film to the cooling air [W/K].
 
-    ``mode`` ``"wash"``: forced convection on the holder's wetted area at the
-    air speed, flat-plate average (Blasius / mixed) on the holder's ENVELOPE —
-    the longest run the flow can have over it, so the lowest coefficient the
-    shape allows (its arms are a few mm wide and really run hotter films);
-    no radiation (the holder sees the propeller and the machine, not the room).
-    ``"still"``: natural convection + radiation on a vertical face
-    (``cooling_models.end_face_still``).  Never below
-    ``NATURAL_CONVECTION_H``.
+    ``mode`` ``"still"``: natural convection + radiation on a vertical face
+    (``cooling_models.end_face_still``).
+    ``"wash"``: the same face with the air moving over it.  Forced convection
+    at the air speed is the flat-plate average (Blasius / mixed) on the
+    holder's ENVELOPE — the longest run the flow can have over it, so the
+    lowest coefficient the shape allows (its arms are a few mm wide and really
+    run hotter films).  It is combined with the natural convection of the
+    still face by Churchill's cube rule, and the radiation stays: moving air
+    does not switch either off.  At a speed that goes to zero this is exactly
+    the still answer, and more air never cools less (2026-12-27: the forced
+    film alone made a motor in 2 m/s hotter than the same motor in still air).
     """
     a = max(float(area_m2), 0.0)
     lc = max(float(char_len_m), 1e-4)
     if mode == "wash" and float(air_speed_mps) > 0.0:
         p = cm.air_properties(0.5 * (float(t_wall_c) + float(t_ambient_c)))
         re = float(air_speed_mps) * lc / p.nu
-        nu, regime = cm.flat_plate_forced_nu(re, p.pr)
-        h = max(nu * p.k / lc, cm.NATURAL_CONVECTION_H)
-        return {"mode": "wash", "h": h, "re": re, "nu": nu, "regime": regime,
+        nu_forced, regime = cm.flat_plate_forced_nu(re, p.pr)
+        f = cm.end_face_still(t_wall_c=float(t_wall_c), t_ambient_c=float(t_ambient_c),
+                              area_m2=a, char_len_m=lc, emissivity=emissivity,
+                              n_faces=1, name="bearing holder", props=p)
+        nu = cm._mixed_nusselt(nu_forced, float(f["nu"]))
+        h_conv, h_rad = nu * p.k / lc, float(f["h_rad"])
+        h = h_conv + h_rad
+        return {"mode": "wash", "h": h, "h_conv": h_conv, "h_rad": h_rad,
+                "re": re, "nu": nu, "regime": regime,
                 "G_W_per_K": h * a, "area_m2": a, "char_len_m": lc,
                 "air_speed_mps": float(air_speed_mps),
                 "source": ("flat plate in the wash at %.1f m/s on the %.0f mm "
-                           "envelope (Re %.0f, %s) → h %.0f W/m²K × %.1f cm²"
-                           % (float(air_speed_mps), lc * 1e3, re, regime, h,
-                              a * 1e4))}
+                           "envelope (Re %.0f, %s) with natural convection → "
+                           "h_conv %.1f + radiation %.1f = %.1f W/m²K × %.1f cm²"
+                           % (float(air_speed_mps), lc * 1e3, re, regime, h_conv,
+                              h_rad, h, a * 1e4))}
     f = cm.end_face_still(t_wall_c=float(t_wall_c), t_ambient_c=float(t_ambient_c),
                           area_m2=a, char_len_m=lc, emissivity=emissivity,
                           n_faces=1, name="bearing holder")

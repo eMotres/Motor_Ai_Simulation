@@ -1135,6 +1135,18 @@ def step_object_registry(ctx: Ctx) -> None:
                   "registry locators follow the configuration")
 
 
+def step_flow(ctx: Ctx) -> None:
+    """The flow and heat results (``<shared>/.flow``) follow a move or a rename; a copy is a new motor without results of its own."""
+    if ctx.copy:
+        return
+    from motor_ai_sim.flow_runs import store as FS
+    files = FS.retag((ctx.die, ctx.cfg), (ctx.dst, ctx.new_cfg), dry_run=ctx.dry_run)
+    if files:
+        ctx.add("flow_results", FS.root(), f"{len(files)} flow result(s) follow the configuration")
+    if not ctx.dry_run:
+        ctx.undo += [lambda p=p, b=b: _restore_bytes(p, b) for p, b in files]
+
+
 def step_public_documents(ctx: Ctx) -> None:
     """The documents of the public site: the public ids stay, their source follows; a copied production copies no mark."""
     if ctx.copy:
@@ -1171,7 +1183,7 @@ def step_config_archive(ctx: Ctx) -> None:
 LOCAL_STEPS = (step_files, step_optimization_runs, step_fields, step_duty_results, step_context, step_workspace_memory,
                step_catalog_cards)
 GLOBAL_STEPS = (step_grants, step_projects, step_project_files, step_production_spec_config, step_production,
-                step_shop_allocations, step_digest, step_motor_tests, step_motor_revisions, step_display_state, step_production_lifecycle, step_object_registry, step_public_documents, step_cad,
+                step_shop_allocations, step_digest, step_motor_tests, step_motor_revisions, step_display_state, step_production_lifecycle, step_object_registry, step_public_documents, step_flow, step_cad,
                 step_manual)
 #: configuration archive (coordinator 2026-11-22; round 3 of #820): the new name archived first, the old name dropped LAST,
 #: after the source file is gone - a reader never sees either name active while the files move

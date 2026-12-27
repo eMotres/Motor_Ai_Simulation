@@ -9,7 +9,7 @@
 // Pure, no imports: web/src/lib/__tests__/simulationsMenu.test.mjs imports this file.
 
 /** The panels the dropdown lists, in menu order. */
-export const SIMULATION_TAB_IDS: readonly string[] = ['simulation', 'thermal', 'mechanical', 'propellers', 'gears', 'flight', 'schemas'];
+export const SIMULATION_TAB_IDS: readonly string[] = ['simulation', 'thermal', 'flow', 'mechanical', 'propellers', 'gears', 'flight', 'schemas'];
 
 /** The bar's value while one of them is open. */
 export const SIMULATIONS_BAR_ID = 'simulations';

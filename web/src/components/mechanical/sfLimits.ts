@@ -13,3 +13,14 @@ export function sfAccent(sf: number | null | undefined): string {
   if (sf < SF_ACCEPT) return '#fbbf24';
   return '#4ade80';
 }
+
+/** Below which limit the lowest factor lies, and how much of the part does: the
+ *  strength itself when it is reached anywhere, else the required factor.
+ *  Null when nothing is below, or on an answer stored before it was counted. */
+export function belowLimit<T extends { limit: number; elements: number }>(rows?: T[] | null): T | null {
+  const hit = (rows ?? []).filter((r) => r.elements > 0);
+  return hit.length ? hit.reduce((a, b) => (b.limit < a.limit ? b : a)) : null;
+}
+
+/** An area in mm2 with enough digits for a contact point and no more. */
+export const areaText = (mm2: number) => (mm2 >= 100 ? mm2.toFixed(0) : mm2 >= 0.001 ? String(Number(mm2.toPrecision(2))) : '<0.001');

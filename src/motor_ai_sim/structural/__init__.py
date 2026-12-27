@@ -10,6 +10,7 @@
     picture, report
                the pictures and the one-page PDF
     setup      what a run may contain, checked before anything starts
+    orders     engine orders and blocked speeds: the table of speeds from the modes (pure, no FEM)
     runs       the runs of a project on disk
     child      the one entry of the child processes, with their limits
 

@@ -1,9 +1,61 @@
 /** The strength page without React: the draft of a set-up, the forms, picking helpers, numbers.  Pure, imported by node --test. */
-import type { CaseResult, Face, Geometry, Joint, Load, LoadKind, Mass, Matched, Material, Pull, Result, Setup, Source, Support, SupportKind, Vec } from './types';
+import type { CaseResult, Excitation, Face, Geometry, Joint, Load, LoadKind, Mass, Matched, Material, Pull, Result, Setup, Source, Support, SupportKind, Vec } from './types';
 
 export interface Draft {
   name: string; bodies: Array<Material | null>; supports: Support[]; joints: Joint[]; loads: Load[]; masses: Mass[]; size: string; modes: string; power: string;
+  /** the engine or drive as typed; null = the card is off and nothing of it goes into the set-up */
+  excitation: ExcitationDraft | null;
 }
+/** The engine or drive as typed: lists are numbers separated by commas or spaces (a point for decimals). */
+export interface ExcitationDraft { name: string; orders: string; off: number[]; rpmMin: string; rpmMax: string; working: string; margin: string }
+export const DEFAULT_ORDERS = '2, 4, 6, 8';
+export const DEFAULT_MARGIN = '10';
+export const newExcitation = (): ExcitationDraft => ({ name: '', orders: DEFAULT_ORDERS, off: [], rpmMin: '', rpmMax: '', working: '', margin: DEFAULT_MARGIN });
+
+/** A typed list of numbers, "2, 4 6;8" -> [2, 4, 6, 8]; null when one of them is not a number. */
+export function numberList(s: string | undefined): number[] | null {
+  const parts = String(s ?? '').split(/[\s,;]+/).filter(Boolean);
+  const out = parts.map((x) => Number(x));
+  return out.every((x) => Number.isFinite(x)) ? out : null;
+}
+export const listText = (v: readonly number[]): string => v.map((x) => String(Number(x.toPrecision(6)))).join(', ');
+
+/** The engine or drive as the set-up carries it, or the key of the first thing that is wrong (a key of `missing` in the locale). */
+export function excitationOf(e: ExcitationDraft): { excitation: Excitation } | { missing: 'excOrders' | 'excOff' | 'excRange' | 'excWorking' | 'excMargin' } {
+  const orders = numberList(e.orders), working = numberList(e.working), lo = num(e.rpmMin), hi = num(e.rpmMax), margin = e.margin.trim() ? num(e.margin) : Number(DEFAULT_MARGIN);
+  const uniq = (v: number[]) => [...new Set(v)].sort((a, b) => a - b);
+  if (!orders || !orders.length || orders.some((x) => x <= 0) || uniq(orders).length > 24) return { missing: 'excOrders' };
+  const sorted = uniq(orders), off = e.off.filter((n) => sorted.includes(n));                   // a switch of an order that is no longer typed is dropped
+  if (off.length >= sorted.length) return { missing: 'excOff' };
+  if (lo === null || hi === null || lo <= 0 || lo >= hi) return { missing: 'excRange' };
+  if (!working || !working.length || uniq(working).length > 12 || working.some((x) => x < lo || x > hi)) return { missing: 'excWorking' };
+  if (margin === null || margin < 0 || margin > 50) return { missing: 'excMargin' };
+  return { excitation: { name: e.name.trim() || 'Engine', orders: sorted, off, rpm_min: lo, rpm_max: hi, working: uniq(working), margin_pct: margin } };
+}
+/** The orders as chips: the typed ones in order, each on or off.  Words that are not numbers give no chip. */
+export function orderChips(e: Pick<ExcitationDraft, 'orders' | 'off'>): Array<{ order: number; on: boolean }> {
+  const list = numberList(e.orders) ?? [];
+  return [...new Set(list.filter((x) => x > 0))].sort((a, b) => a - b).map((order) => ({ order, on: !e.off.includes(order) }));
+}
+/** Orders of cylinders that do not work alike (half orders) and of unbalance (1): not in the default list, put in or taken out with one tick. */
+export const EXTRA_ORDERS: readonly number[] = [0.5, 1, 1.5, 2.5];
+export function hasExtraOrders(e: Pick<ExcitationDraft, 'orders'>): boolean {
+  const list = numberList(e.orders) ?? [];
+  return EXTRA_ORDERS.every((n) => list.includes(n));
+}
+export function toggleExtraOrders(e: ExcitationDraft): ExcitationDraft {
+  const list = numberList(e.orders);
+  if (!list) return e;
+  const left = hasExtraOrders(e) ? list.filter((n) => !EXTRA_ORDERS.includes(n)) : [...list, ...EXTRA_ORDERS];
+  const orders = [...new Set(left)].sort((a, b) => a - b);
+  return { ...e, orders: listText(orders), off: hasExtraOrders(e) ? e.off.filter((n) => orders.includes(n)) : e.off.filter((n) => !EXTRA_ORDERS.includes(n)) };
+}
+/** One chip pressed: the order goes off, or on again; the last order that is on cannot be switched off. */
+export function toggleOrder(e: ExcitationDraft, order: number): ExcitationDraft {
+  if (e.off.includes(order)) return { ...e, off: e.off.filter((x) => x !== order) };
+  return orderChips(e).filter((c) => c.on).length <= 1 ? e : { ...e, off: [...e.off, order].sort((a, b) => a - b) };
+}
+export const excitationDraft = (e: Excitation): ExcitationDraft => ({ name: e.name, orders: listText(e.orders), off: [...(e.off ?? [])], rpmMin: listText([e.rpm_min]), rpmMax: listText([e.rpm_max]), working: listText(e.working), margin: listText([e.margin_pct]) });
 
 export type FormKind = SupportKind | LoadKind | 'mass' | 'joint';
 /** What is being added: the kind and its fields as typed. */
@@ -31,13 +83,13 @@ export function num(s: string | undefined): number | null {
 }
 
 export function emptyDraft(g: Geometry): Draft {
-  return { name: '', bodies: g.bodies.map(() => null), supports: [], joints: [], loads: [], masses: [], size: String(g.size), modes: '6', power: '' };
+  return { name: '', bodies: g.bodies.map(() => null), supports: [], joints: [], loads: [], masses: [], size: String(g.size), modes: '6', power: '', excitation: null };
 }
 
 export function newForm(kind: FormKind, g: Geometry, picked: readonly number[]): Form {
   const v: Record<string, string> = { name: '' };
   if (isSupport(kind)) {
-    v.stiff = 'rigid'; v.kx = ''; v.ky = ''; v.kz = '';
+    v.stiff = 'rigid'; v.kx = ''; v.ky = ''; v.kz = ''; v.sx = ''; v.sy = ''; v.sz = '';
     if (kind === 'bolts') { v.seat = ''; v.hold = 'seat'; v.end = 'both'; }
     if (kind === 'slide') { v.x = '0'; v.y = '0'; v.z = '1'; }
   } else if (kind === 'joint') {
@@ -87,6 +139,14 @@ export function toRow(form: Form, picked: readonly number[], g: Geometry, fallba
       if (!bad.length && k.every((q) => q === 0)) bad.push('kx', 'ky', 'kz');
       row.k = [k[0] * 1000, k[1] * 1000, k[2] * 1000];                       // kN/mm on the page, N/mm in the set-up
     }
+    if ((kind === 'fixed' || kind === 'bolts') && ['sx', 'sy', 'sz'].some((q) => form.v[q]?.trim())) {          // the soft stiffness of an engine or drive
+      const soft: Vec = [need('sx', pos), need('sy', pos), need('sz', pos)];
+      if (!bad.some((q) => ['sx', 'sy', 'sz'].includes(q))) {
+        if (soft.every((q) => q === 0)) bad.push('sx', 'sy', 'sz');
+        else if (row.k && (soft.some((q, i) => q * 1000 > row.k![i]) || soft.every((q, i) => q * 1000 === row.k![i]))) bad.push('sx', 'sy', 'sz');   // never above the stiffness, and not the same
+        else row.k_soft = [soft[0] * 1000, soft[1] * 1000, soft[2] * 1000];
+      }
+    }
     if (kind === 'slide') row.free = vec(['x', 'y', 'z']);
     if (kind === 'bolts') {
       if (faces.some((i) => g.faces[i]?.type !== 'cylinder')) bad.push('faces');
@@ -123,11 +183,17 @@ export function toSetup(d: Draft, g: Geometry): { setup: Setup } | { missing: st
   if (modes === null || !Number.isInteger(modes) || modes < 0 || modes > 20) return { missing: 'modes' };
   if (power === null || power < 0) return { missing: 'power' };
   if (!d.loads.length && !modes) return { missing: 'load' };
-  return { setup: { bodies: d.bodies.map((material) => ({ material })), supports: d.supports, joints: d.joints, loads: d.loads, masses: d.masses, modes, mesh: { size }, power_w: power > 0 ? power * 1000 : null } };
+  const exc = d.excitation ? excitationOf(d.excitation) : null;
+  if (exc && 'missing' in exc) return { missing: exc.missing };
+  if (exc && !modes) return { missing: 'excModes' };
+  const supports = exc ? d.supports : d.supports.map(({ k_soft: _soft, ...rest }) => rest);                    // a soft stiffness belongs to an engine or drive
+  return { setup: { bodies: d.bodies.map((material) => ({ material })), supports, joints: d.joints, loads: d.loads, masses: d.masses, modes, mesh: { size }, power_w: power > 0 ? power * 1000 : null,
+    ...(exc ? { excitation: exc.excitation } : {}) } };
 }
 
 /** The set-up of a stored run as the left column shows it. */
-export const draftOf = (name: string, s: Setup): Draft => ({ name, bodies: s.bodies.map((b) => b.material), supports: s.supports, joints: s.joints, loads: s.loads, masses: s.masses, size: String(s.mesh.size), modes: String(s.modes), power: s.power_w ? String(s.power_w / 1000) : '' });
+export const draftOf = (name: string, s: Setup): Draft => ({ name, bodies: s.bodies.map((b) => b.material), supports: s.supports, joints: s.joints, loads: s.loads, masses: s.masses, size: String(s.mesh.size), modes: String(s.modes), power: s.power_w ? String(s.power_w / 1000) : '',
+  excitation: s.excitation ? excitationDraft(s.excitation) : null });
 
 /** A stored run as a draft on `g`.  With `m` (the faces found again on another revision) a lost face is left out; `changed` and `lost` name the
  *  entries somebody has to look at.  An entry that lost every face is dropped and named as lost. */
@@ -149,7 +215,7 @@ export function fromRun(name: string, s: Setup, g: Geometry, m: Matched | null):
       loads: s.loads.map((l) => ({ ...l, ...(l.faces ? { faces: l.faces.flatMap(one(l.name)) } : {}), ...(l.bodies ? { bodies: l.bodies.map(body).filter((b): b is number => b !== null) } : {}) }))
         .filter((l, i) => (!needsFaces(l.kind) || (l.faces?.length ?? 0) > 0) && !(s.loads[i].bodies?.length && !l.bodies?.length)),
       joints: s.joints.flatMap((j) => { const a = body(j.a), b = body(j.b); return a !== null && b !== null ? [{ ...j, a, b }] : []; }),
-      size: String(s.mesh.size), modes: String(s.modes), power: s.power_w ? String(s.power_w / 1000) : '',
+      size: String(s.mesh.size), modes: String(s.modes), power: s.power_w ? String(s.power_w / 1000) : '', excitation: s.excitation ? excitationDraft(s.excitation) : null,
     }, changed: [...changed].filter((n) => !lost.has(n)), lost: [...lost],
   };
 }

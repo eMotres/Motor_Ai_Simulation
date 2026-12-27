@@ -44,13 +44,17 @@ def test_a_bolt_seat_lies_on_its_plane_and_cuts_no_layer_into_the_part(tmp_path,
 
 
 class _Faces:
-    """The faces of a model gmsh would be asked about: 1 is flat at ``Z``, 2 is a tube."""
+    """The faces of a model gmsh would be asked about: 1 is a plane at ``Z``, 2 a tube, 3 a free surface that bows between any points one asks."""
+    def getType(self, dim, tag):
+        assert dim == 2
+        return {1: "Plane", 2: "Cylinder", 3: "BSpline surface"}[tag]
+
     def getParametrizationBounds(self, _dim, _tag):
         return [0.0, 0.0], [1.0, 1.0]
 
     def getValue(self, _dim, tag, uv):
         uv = np.reshape(uv, (-1, 2))
-        z = np.full(len(uv), Z) if tag == 1 else Z + np.sin(uv[:, 0])
+        z = np.full(len(uv), Z) if tag != 2 else Z + np.sin(uv[:, 0])
         return np.column_stack([5 + 90 * uv[:, 0], 7 + 90 * uv[:, 1], z]).ravel()
 
     def getNormal(self, _tag, _uv):
@@ -71,11 +75,30 @@ def test_the_mesher_itself_puts_a_seat_on_the_plane_of_its_face(gap):
 
 
 @pytest.mark.parametrize("wrong,text", [(seat(0.35), "0.35 mm away from the flat face"), (seat(-0.02), "0.02 mm away from the flat face"),
-                                        (seat(0.0, face=12), "does not stand on a flat face"), (seat(0.0, face=13), "does not stand on a flat face")])
+                                        (seat(0.0, face=12), "does not stand on a flat face"), (seat(0.0, face=13), "does not stand on a flat face"),
+                                        (seat(0.0, face=14), "does not stand on a flat face")])
 def test_a_seat_that_is_not_at_its_flat_face_is_refused_and_not_moved(wrong, text):
     with pytest.raises(mesher.MeshingError, match=r"^The ring under the bolt at 48, 0, 390\.\d mm .*%s.*Wall of the hole" % text) as e:
-        mesher._on_their_planes(GMSH, [wrong], {1: 11, 2: 12})
+        mesher._on_their_planes(GMSH, [wrong], {1: 11, 2: 12, 3: 14})
     assert e.value.sizes == ()                                                    # another mesh size does not help and is not tried
+
+
+def test_the_place_along_the_plane_does_not_widen_the_tolerance():
+    """40 m away sideways: single precision there says nothing about the height above the plane."""
+    with pytest.raises(mesher.MeshingError, match="away from the flat face"):
+        mesher._on_their_planes(GMSH, [seat(0.0115, at=40000.0)], {1: 11})
+
+
+@pytest.mark.parametrize("gap,held", [(0.0195, True), (0.0205, False)])
+def test_far_along_the_normal_the_tolerance_ends_at_0_02_mm(monkeypatch, gap, held):
+    far = 30000.0                                                                  # 0.01 + 0.03 mm of rounding, cut at 0.02
+    monkeypatch.setattr(_Faces, "getValue", lambda *_a: [50.0, 52.0, far])
+    s = {**seat(0.0), "centre": [48.0, 0.0, far + gap]}
+    if held:
+        assert mesher._on_their_planes(GMSH, [s], {1: 11})[0]["centre"][2] == pytest.approx(far, abs=1e-9)
+    else:
+        with pytest.raises(mesher.MeshingError, match="away from the flat face"):
+            mesher._on_their_planes(GMSH, [s], {1: 11})
 
 
 def test_a_seat_beside_its_face_stops_the_run_with_words(tmp_path):

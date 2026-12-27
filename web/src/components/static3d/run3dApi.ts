@@ -1,6 +1,7 @@
 /** Requests of the 3-D Simulation page (routes/field3d.py).  The 2-D values are taken from the very body the 2-D run button would send, so the two can never disagree. */
 import { buildEmRunPayload, emRunInputsFromSettings } from '../../lib/emRunPayload';
 import { activeDuty } from '../../lib/dutySettings';
+import { pointOf2d } from './run3dModel';
 import type { Plan, Problem, Progress, RunDoc, Settings } from './run3dModel';
 
 const BASE = `${((import.meta.env.VITE_API_URL ?? 'http://localhost:8001') as string).replace(/\/$/, '')}/api/static3d/runs`;
@@ -21,9 +22,7 @@ const post = <T>(url: string, body?: unknown): Promise<T> => json<T>(url, { meth
 export function from2d(): Record<string, unknown> {
   const p = buildEmRunPayload(emRunInputsFromSettings()), d = activeDuty();
   return {
-    die: d?.die ?? '', config: d?.config ?? '', duty: d?.duty ?? '', geo: p.geo ?? null, mat: p.mat ?? null,
-    point: { current_A_rms: p.I_phase_rms, gamma_deg: p.gamma_deg, rpm: p.rpm ?? null, coil_temp_c: p.coil_temp_c, magnet_temp_c: p.magnet_temp_c ?? null, daxis_deg: p.daxis_deg ?? null,
-      connection: p.connection ?? '', star_delta: p.star_delta, mode: p.mode, drive: p.drive },
+    die: d?.die ?? '', config: d?.config ?? '', duty: d?.duty ?? '', geo: p.geo ?? null, mat: p.mat ?? null, point: pointOf2d(p),
   };
 }
 /** The 2-D side as one text: another one means the page shows an old point or motor and has to ask again. */

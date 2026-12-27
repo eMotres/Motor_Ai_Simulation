@@ -17,6 +17,13 @@ def _equal(a: Any, b: Any) -> bool:
         return a == b
 
 
+def unequal_sets(result: Mapping[str, Any]) -> bool:
+    """A 2-D result in which one of the two sets of a six-phase winding is switched off or carries less than the other: a 3-D run feeds both alike, so the two
+    are not of one point although current, angle and speed are the same.  Such a result has a block about it and a factor on the heat of its copper."""
+    six = result.get("six_phase")
+    return bool(isinstance(six, Mapping) and six.get("degraded")) or result.get("copper_heat_uniform_factor") is not None
+
+
 def geometry_of(die_doc: Mapping[str, Any], cfg_doc: Mapping[str, Any]) -> Dict[str, Any]:
     """The lengths of the stored configuration, as the load of the catalogue states them."""
     from motor_ai_sim.geo_fingerprint import ABSENT_MEANS
@@ -62,6 +69,11 @@ def stored(inputs: Mapping[str, Any], geometry: Optional[Mapping[str, Any]]) -> 
     numbers = {k: v for k, v in (duty.get("summary") or {}).items() if isinstance(v, (int, float)) and not isinstance(v, bool)}
     if not numbers:
         return {"missing": "no_run"}
+    if unequal_sets(duty["summary"]):
+        return {"missing": "unequal_sets"}
+    lost = ((duty.get("summary") or {}).get("demag") or {}).get("loss_pct")                  # remanence, mean over the volume of the magnets
+    if isinstance(lost, (int, float)) and not isinstance(lost, bool):
+        numbers["magnet_lost_pct"] = float(lost)
     die_doc = family._die_doc_for_sig(die)
     from motor_ai_sim.simulation.geometry_2d import older_coils
     if older_coils(family._slots_of(die_doc, doc), (duty.get("summary") or {}).get("coil_placement")):

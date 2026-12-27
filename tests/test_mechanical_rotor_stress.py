@@ -648,6 +648,9 @@ def test_single_mode_keeps_the_safety_factors_and_the_verdict(single_case_result
     for name, s in per.items():
         assert 0.0 < s["min"] <= s["p05"] + 1e-9, name
         assert s["criterion"], name
+        assert ("below" in s) == (name == "magnet")
+        for b in s.get("below", ()):
+            assert (b["elements"] > 0) == (b["area_mm2"] > 0) == (s["min"] < b["limit"]) and 0.0 <= b["share_pct"] <= 100.0
     assert c["magnet_retention"]["verdict"]
     # The lift-off search still answers for every interface — `None` where the
     # joint has not opened up to this speed, never a made-up higher number.
@@ -731,3 +734,17 @@ def test_the_new_carbon_sleeves_are_offered_as_sleeve_materials():
         assert lib[n].sigma > 0, n
     assert (lib["M55J_UD_60"].sigma > lib["HM63_UD_60"].sigma
             > lib["M40X_UD_60"].sigma > lib["T800_UD_60"].sigma)
+
+
+def test_the_area_below_a_limit_is_of_the_whole_rotor():
+    """Four small elements at a contact point, on one of 14 sectors: the lowest factor alone looks like a failed cross-section."""
+    from motor_ai_sim import report
+    from motor_ai_sim.simulation.mechanical import rotor_stress as rs
+    sf = np.array([0.43, 0.8, 0.9, 0.95, 2.0, 32.0, 40.0])
+    area = np.array([0.01, 0.01, 0.01, 0.01, 0.1, 50.0, 50.0]) * 1e-6
+    need, broken = rs.below_limits(sf, area, 14)
+    assert need["limit"] == report.SF_ACCEPT and broken["limit"] == 1.0
+    assert (need["elements"], broken["elements"]) == (70, 56)
+    assert need["area_mm2"] == pytest.approx(1.96) and broken["area_mm2"] == pytest.approx(0.56)
+    assert broken["share_pct"] == pytest.approx(100 * 0.04 / 100.14)
+    assert rs.below_limits(sf + 10, area, 1)[0] == {"limit": 3.0, "elements": 0, "area_mm2": 0.0, "share_pct": 0.0}

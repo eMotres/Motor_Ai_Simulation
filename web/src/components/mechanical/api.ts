@@ -224,7 +224,11 @@ export interface PartSafety {
   min: number;
   p05: number;
   criterion: string;
+  /** magnets only: how much of the whole rotor's magnets lies below each limit
+   *  (the required factor, and 1 = the strength itself) */
+  below?: BelowLimit[];
 }
+export interface BelowLimit { limit: number; elements: number; area_mm2: number; share_pct: number }
 
 /** "not retained — fails" (owner rule 2026-10-25): the magnets are retained by
  *  the rotor iron ALONE, no adhesive.  A separation answer that did not
@@ -891,7 +895,7 @@ export const fmt = (v: number | null | undefined, d = 1): string =>
   (v === null || v === undefined || !Number.isFinite(v)) ? '—' : v.toFixed(d);
 
 /** Colour for a safety factor: this is the whole point of the tab. */
-export { sfAccent } from './sfLimits';
+export { SF_ACCEPT, areaText, belowLimit, sfAccent } from './sfLimits';
 
 /* ═══════════════════════════════════════════════════════════════════════════
  * Modal — 2-D in-plane modes, and the shaft's critical speeds

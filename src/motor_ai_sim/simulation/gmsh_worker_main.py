@@ -38,6 +38,11 @@ BLOCKED = ("pypardiso", "mkl", "mkl_fft", "mkl_random", "pydiso",
            "intel_openmp")
 
 
+#: set by the process that starts this program: its id, with ``:main`` when its
+#: main thread did it
+STARTER_ENV = "MOTOR_AI_SIM_GMSH_WORKER_STARTER"
+
+
 class _BlockProprietary(importlib.abc.MetaPathFinder):
     def find_spec(self, fullname, path=None, target=None):  # noqa: D401
         if fullname.split(".", 1)[0] in BLOCKED:
@@ -178,7 +183,24 @@ def _handle(request: Dict[str, Any]) -> Dict[str, Any]:
         return out
 
 
+def _end_with_the_starter(said: str) -> None:
+    """While gmsh meshes, this program does not read its pipe: it would not
+    notice that nobody waits for the mesh any more, and would go on for
+    minutes with its memory.  So it ends with its starter.  The kernel sees to
+    it when the starting thread is the main one, which lives as long as its
+    process (``"<pid>:main"``); the thread of a server's pool may end long
+    before, so for any starter it is also looked at every second."""
+    from motor_ai_sim.process_guard import die_with, follow
+    pid, _, thread = said.partition(":")
+    if not pid.isdigit():
+        return
+    if thread == "main":
+        die_with(int(pid))
+    follow(int(pid))
+
+
 def main() -> None:
+    _end_with_the_starter(os.environ.pop(STARTER_ENV, ""))
     sys.meta_path.insert(0, _BlockProprietary())
     # Frames go out on a PRIVATE duplicate of fd 1; fd 1 itself (where gmsh's
     # C++ terminal output and any print() land) is pointed at stderr, so

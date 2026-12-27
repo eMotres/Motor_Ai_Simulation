@@ -14,7 +14,7 @@ import math
 import os
 import time
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence
 
 import numpy as np
 
@@ -111,6 +111,29 @@ def check_number(name: str, value: Any, method: Optional[str]) -> Dict[str, Any]
     return {"value": v, **({"method": str(method)} if method else {})}
 
 
+def check_period(doc: Mapping[str, Any]) -> None:
+    """A run over a period has all the rotor angles it was asked for, and every curve a value at each of them."""
+    n = int((doc.get("settings") or {}).get("n_angles") or 0)
+    if doc.get("solve_type") != "period" or not n:
+        return
+    have, curves = len(doc.get("states") or []), {k: len(v) for k, v in (doc.get("series") or {}).items()}
+    if have != n or any(v != n for v in curves.values()):
+        raise FormatError("a period of %d rotor angles is not complete: %d of them%s" % (n, have, "".join(", %s %d" % q for q in sorted(curves.items()))))
+
+
+def check_whole(folder: Path, doc: Mapping[str, Any]) -> None:
+    """Only a run that came to its end is a result: every file it names is there, as long as it was written, and no rotor angle is missing."""
+    if doc.get("status") != "done":
+        raise FormatError("%s did not come to its end" % folder.name)
+    files = doc.get("files") or {}
+    named = [MESH, *(s.get("file") for s in doc.get("states") or [] if s.get("fields")), *([(doc.get("mean") or {}).get("file")] if doc.get("mean") else []),
+             *([COIL] if doc.get("coils") else [])]
+    lost = sorted({str(f) for f in named if f not in files} | {f for f, v in files.items() if not (folder / f).is_file() or (folder / f).stat().st_size != v.get("bytes")})
+    if lost:
+        raise FormatError("%s: missing or cut off: %s" % (folder.name, ", ".join(lost)))
+    check_period(doc)
+
+
 # ── writer ──
 
 class RunWriter:
@@ -126,6 +149,7 @@ class RunWriter:
         self.volume: Optional[np.ndarray] = None
         self.margin: Optional[np.ndarray] = None                 # the smallest one of every cell over the rotor angles
         self.clock = [time.perf_counter()]                       # the start, then the end of every rotor angle: the next estimate stands on it
+        self.took: Optional[Dict[str, Any]] = None               # the same from a solver that writes its angles all at once
 
     def _mesh(self, kind: str, arrays: Dict[str, np.ndarray], part: np.ndarray, regions: Any, symmetry: Any, extra: Dict[str, Any]) -> None:
         self.doc["regions"] = check_regions(regions, np.unique(part))
@@ -210,18 +234,24 @@ class RunWriter:
     def solver(self, name: str, version: str = "", formulation: str = "", **more: Any) -> None:
         self.doc["solver"].update({"name": name, "version": version, "formulation": formulation, **more})
 
+    def timing(self, first_s: float, next_s: Optional[float], states: int) -> None:
+        """For a solver whose rotor angles are not written one after the other as they are solved: seconds of the first angle with everything that is done once,
+        seconds of every further one, how many were solved."""
+        self.took = {"first_s": round(float(first_s), 1), "next_s": None if next_s is None else round(float(next_s), 1), "states": int(states)}
+
     def warning(self, text: str) -> None:
         self.doc["warnings"].append(str(text))
 
     def finish(self, **more: Any) -> Dict[str, Any]:
         if not self.cells or not self.doc["states"]:
             raise FormatError("a run has a mesh and at least one rotor angle")
+        check_period(self.doc)
         known = np.isfinite(self.margin) if self.margin is not None else np.zeros(1, bool)
         if known.any():
             self.number("demag_margin_min_T", self.margin[known].min())
             self.number("demag_volume_pct", 100.0 * self.volume[known & (self.margin < 0.0)].sum() / self.volume[known].sum())
         t = np.diff(self.clock)
-        self.doc["timing"] = {"first_s": round(float(t[0]), 1), "next_s": round(float(t[1:].mean()), 1) if t.size > 1 else None, "states": int(t.size)}
+        self.doc["timing"] = self.took or {"first_s": round(float(t[0]), 1), "next_s": round(float(t[1:].mean()), 1) if t.size > 1 else None, "states": int(t.size)}
         self.doc.update(more, status="done", finished_utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                         files={p.name: {"bytes": p.stat().st_size} for p in sorted(self.folder.glob("*.npz")) if ".tmp" not in p.name})
         write_json(self.folder / RUN, self.doc)
@@ -246,6 +276,7 @@ class Run:
         doc = json.loads((folder / RUN).read_text(encoding="utf-8"))
         if doc.get("format") != FORMAT or int(doc.get("format_version") or 0) > VERSION:
             raise FormatError("%s is not a 3-D run this version can read" % folder.name)
+        check_whole(folder, doc)
         return cls(folder, doc)
 
     def _npz(self, name: str):
@@ -263,9 +294,12 @@ class Run:
             return {k: d[k] for k in d.files}
 
     def fields(self, state: int) -> List[str]:
-        """Everything that can be drawn at this rotor angle; the loss densities belong to the period and are there at every angle."""
+        """Everything that can be drawn at this rotor angle: its fields, and with them the loss densities, which belong to the period.  Nothing at an angle
+        that is there for its numbers alone."""
         rows = self.doc.get("states") or []
-        got = list(rows[state].get("names") or []) if 0 <= state < len(rows) and rows[state].get("fields") else []
+        if not (0 <= state < len(rows) and rows[state].get("fields")):
+            return []
+        got = list(rows[state].get("names") or [])
         mean = set((self.doc.get("mean") or {}).get("names") or [])
         return sorted(set(got) | mean | ({LOSS} if mean & set(MEAN_SCALARS) else set()))
 

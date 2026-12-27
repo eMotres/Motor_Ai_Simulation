@@ -106,6 +106,14 @@
       }
     }
   },
+  "flow": {
+    "min_role": "engineer",
+    "subs": [],
+    "docs": [
+      "flow"
+    ],
+    "keys": {}
+  },
   "thermal": {
     "min_role": "engineer",
     "subs": [],

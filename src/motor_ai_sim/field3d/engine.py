@@ -21,7 +21,11 @@ MU0 = 4.0e-7 * math.pi
 NEW = "motor_ai_sim.simulation.static3d.engine"
 #: what the solvers of today take; ``unused`` = settings they do not read, per solve type (the edge elements exist in one order only)
 TODAY: Dict[str, Any] = {"name": "today", "solve_types": ["no_load", "static"], "coil_models": ["simplified"], "element_orders": [1, 2], "symmetries": ["sector_half"],
-                         "unused": {"no_load": ["h_end_mm", "h_stack_mm", "h_winding_mm", "air_axial", "n_angles", "theta_deg", "coil_model"], "static": ["h_end_mm", "h_stack_mm", "h_winding_mm", "air_axial", "n_angles", "theta_deg", "element_order"]}, "cost": {"no_load": "potential", "static": "edges"}}
+                         "unused": {"no_load": ["n_thin", "h_end_mm", "h_stack_mm", "h_winding_mm", "air_axial", "n_angles", "theta_deg", "coil_model"], "static": ["n_thin", "h_end_mm", "h_stack_mm", "h_winding_mm", "air_axial", "n_angles", "theta_deg", "element_order"]}, "cost": {"no_load": "potential", "static": "edges"}}
+
+
+#: remanence [T] that no ferrite reaches: a magnet card below it that does not say how well it conducts is taken for a ceramic
+CERAMIC_BR_T = 0.6
 
 
 class NotDelivered(ValueError):
@@ -104,7 +108,8 @@ def hot_section(spec: Mapping[str, Any]) -> Tuple[Any, Optional[float]]:
     card = magnet_card(effective_material_assignments().get("magnet"))
     hot = card.at_temperature(float(t)) if t is not None else card
     k = float(hot.Br) / float(card.Br)
-    section.regions = [replace(r, M=tuple(k * float(v) for v in r.M), mu_r=float(hot.mu_rec)) if r.kind == "magnet" else r for r in section.regions]
+    section.regions = [replace(r, M=tuple(k * float(v) for v in r.M), mu_r=float(hot.mu_rec), demag_curve=list(hot.bh_curve or []) or None) if r.kind == "magnet" else r
+                       for r in section.regions]
     section.Br_T, section.mu_rec = float(hot.Br), float(hot.mu_rec)
     return section, knee_flux_density(hot)
 
@@ -115,6 +120,76 @@ def magnet_card(name: Optional[str]) -> Any:
     from motor_ai_sim.material_context import get_request_materials
     own = ((get_request_materials() or {}).get("materials") or {}).get(name)
     return ML.material_from_dict((own or {}).get("category") or "magnet", str(name), own) if own else ML.get_magnet(str(name))
+
+
+def magnet_conductivity() -> Tuple[float, bool]:
+    """Conductivity of the magnets [S/m], and whether their card gives it.
+
+    A card that gives zero is believed: such a magnet carries no current and loses nothing.  Only a card without the value is helped out, a rare-earth magnet
+    with what the 2-D solver takes for a sintered one, a ferrite with nothing: it is a ceramic and practically an insulator."""
+    from motor_ai_sim import materials as ML
+    from motor_ai_sim.material_context import get_request_materials
+    from motor_ai_sim.simulation.fem_solver_2d import SIGMA_NDFEB
+    from motor_ai_sim.simulation.static3d.motor_geometry import effective_material_assignments
+    name = str(effective_material_assignments().get("magnet"))
+    card = magnet_card(name)
+    if float(card.sigma or 0.0) > 0.0:
+        return float(card.sigma), True
+    row = ((get_request_materials() or {}).get("materials") or {}).get(name) or (ML._load().get("magnet") or {}).get(ML.canonical_material_name(name)) or {}
+    if row.get("sigma") is not None:
+        return 0.0, True
+    return (SIGMA_NDFEB if float(card.Br) > CERAMIC_BR_T else 0.0), False
+
+
+def winding_resistivity(temp_c: float) -> float:
+    """Resistivity of the winding's conductor at ``temp_c`` [Ohm m], from its card; copper by the constants of the 2-D solver, so both have the same loss."""
+    from motor_ai_sim import materials as ML
+    from motor_ai_sim.material_context import get_request_materials
+    from motor_ai_sim.simulation.field_ops import ALPHA_CU, RHO_CU_20
+    from motor_ai_sim.simulation.static3d.motor_geometry import effective_material_assignments
+    name = effective_material_assignments().get("slot")
+    own = ((get_request_materials() or {}).get("materials") or {}).get(name)
+    card = ML.material_from_dict((own or {}).get("category") or "conductor", str(name), own) if own else ML.get_material("conductor", str(name)) if name else None
+    if card is None or abs(card.sigma * RHO_CU_20 - 1.0) < 0.01:
+        return RHO_CU_20 * (1.0 + ALPHA_CU * (float(temp_c) - 20.0))
+    return 1.0 / ML.conductivity_at(card, float(temp_c))[0]
+
+
+def _said_by_the_card(part: str, temp_c: Optional[float]) -> Tuple[Optional[float], str]:
+    """Conductivity [S/m] the card of a part's material states at ``temp_c``, ``None`` when it states none, and the kind of the card ("" = in no library)."""
+    from motor_ai_sim import materials as ML
+    from motor_ai_sim.material_context import get_request_materials
+    from motor_ai_sim.simulation.static3d.motor_geometry import effective_material_assignments
+    name = str(effective_material_assignments().get(part) or "")
+    own = ((get_request_materials() or {}).get("materials") or {}).get(name)
+    kinds = [own.get("category") or "steel"] if own else [k for k in ("conductor", "steel", "magnet", "insulator") if ML.canonical_material_name(name) in (ML._load().get(k) or {})]
+    if not kinds:
+        return None, ""
+    card = ML.material_from_dict(kinds[0], name, own) if own else ML.get_material(kinds[0], name)
+    sigma = ML.conductivity_at(card, temp_c)[0]
+    row = own or ML._load()[kinds[0]][ML.canonical_material_name(name)]
+    return (float(sigma) if sigma > 0.0 or row.get("sigma") is not None else None), kinds[0]
+
+
+def conductivity_of(part: str, temp_c: Optional[float], otherwise: float) -> Tuple[float, bool]:
+    """Conductivity of the material of a part [S/m] at ``temp_c``, and whether its card gives it.  An insulator, or a card that says zero, carries no current; a metal
+    whose card says nothing gets ``otherwise``."""
+    sigma, kind = _said_by_the_card(part, temp_c)
+    if sigma is None:
+        return (0.0, True) if kind == "insulator" else (float(otherwise), False)
+    return sigma, True
+
+
+def shaft_conductivity(temp_c: Optional[float]) -> Tuple[float, bool]:
+    """:func:`conductivity_of` the shaft; a metal whose card says nothing is taken as the 2-D solver takes it."""
+    from motor_ai_sim.simulation.fem_solver_2d import SIGMA_SHAFT
+    return conductivity_of("shaft", temp_c, SIGMA_SHAFT)
+
+
+def sleeve_conductivity(temp_c: Optional[float]) -> Optional[float]:
+    """Conductivity [S/m] of the sleeve round the magnets as its card states it, ``None`` when nobody knows: a material of no library, or a card that says nothing,
+    whatever its kind (the fibre composites stand among the insulators, and they do conduct a little).  What is not known is never made a zero."""
+    return _said_by_the_card("sleeve", temp_c)[0]
 
 
 def _parts(tm: Any, section: Any) -> List[Dict[str, Any]]:

@@ -11,11 +11,11 @@ Three small, pure pieces (nothing here touches HTTP or a live queue, so every ru
    the registry records).  Persisted as one compact JSON file (``MOTRES_JOB_STATS``, default
    ``<shared>/compute/job_duration_stats.json``); an unwritable file only means the statistics restart empty.
 2. :func:`simulate` - replays the scheduler (``jobs.InProcessQueue``: slots per class, priority, then the account that has
-   STARTED the fewest runs, then arrival order, at most ``per_user`` runs of one account at once) on the expected remaining
-   times of the running runs.  The result is, for every live run, its place in the order the scheduler will START the
-   waiting runs (``position``/``ahead``) and an expected start and finish.  A queued run starts when a slot is freed, so
-   its start is NOT "now + sum of the runs ahead": it is the moment the replayed scheduler gives it a slot, which respects
-   workers, priorities and the fairness rule together.
+   STARTED the fewest runs, then arrival order, at most ``per_user`` runs of one account at once, one run at a time of the
+   kinds that allow no other beside them) on the expected remaining times of the running runs.  The result is, for every
+   live run, its place in the order the scheduler will START the waiting runs (``position``/``ahead``) and an expected
+   start and finish.  A queued run starts when a slot is freed, so its start is NOT "now + sum of the runs ahead": it is
+   the moment the replayed scheduler gives it a slot, which respects workers, priorities and the fairness rule together.
 3. Honest numbers: no history for a kind = no time at all (``basis: "no_history"``, the page says "estimate after the first
    runs"); times are rounded to 5 minutes under an hour away and to 15 minutes beyond; confidence is ``low|medium|high``
    from the sample count and spread (or from the run's own progress).
@@ -244,7 +244,7 @@ def simulate(runs: List[Dict[str, Any]], env: Dict[str, Any], now: float, st: Du
     """Replay :class:`jobs.InProcessQueue` on expected durations.  ``{run_id: schedule}`` for every live run.
 
     ``runs``: ``{run_id, state running|queued, priority, ws, seq, kind, started_at, frac, total}``.
-    ``env``: ``{workers, field_limit, per_user, field_priority, served: {ws: n}}``.
+    ``env``: ``{workers, field_limit, per_user, field_priority, one_at_a_time: [kind], served: {ws: n}}``.
 
     A running run's entry has ``expected_finish``; a queued run's has ``position`` (1 = the next to start), ``ahead``
     (queued runs that start before it), ``expected_start`` and ``expected_finish``.  Times are unrounded epoch seconds or
@@ -254,6 +254,7 @@ def simulate(runs: List[Dict[str, Any]], env: Dict[str, Any], now: float, st: Du
     field_limit = max(1, int(env.get("field_limit") or 1))
     per_user = int(env.get("per_user") or 0)
     field_prio = int(env.get("field_priority", 1))
+    single = {str(k) for k in env.get("one_at_a_time") or ()}
     served = {str(k): int(v) for k, v in (env.get("served") or {}).items()}
     out: Dict[str, Dict[str, Any]] = {}
 
@@ -285,7 +286,10 @@ def simulate(runs: List[Dict[str, Any]], env: Dict[str, Any], now: float, st: Du
         for a in active:
             if not is_field(a[3]):
                 per_ws[str(a[3].get("ws"))] = per_ws.get(str(a[3].get("ws")), 0) + 1
+        alone = any(str(a[3].get("kind")) in single for a in active)
         for w in sorted(waiting, key=lambda r: (int(r.get("priority", 2)), served.get(str(r.get("ws")), 0), int(r.get("seq", 0)))):
+            if alone and str(w.get("kind")) in single:
+                continue
             if is_field(w):
                 if n_field >= field_limit:
                     continue

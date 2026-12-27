@@ -31,6 +31,8 @@ MAX_ROUNDS = 7
 MAX_SPOTS = 1500
 #: mm between the end of a hole and the flat face its bolt ring is cut into; ``geometry._hole_ends`` finds the face with the same distance
 SEAT_GAP = 0.01
+#: mm, with the rounding of a part far from the origin
+SEAT_GAP_MOST = 0.02
 _HOLD_THE_WALL = "Repair the STEP there, or set 'Held at' of these bolts to 'Wall of the hole'"
 
 
@@ -320,16 +322,13 @@ def _map_read_faces(gmsh, vols, geometry):
 
 
 def _plane(gmsh, t):
-    """A point and the unit normal of a flat face, ``None`` when it is not flat.  Asked at nine places of the exact surface: a flat face can
-    be stored as something else than a plane."""
-    lo, hi = gmsh.model.getParametrizationBounds(2, t)
-    uv = [lo[0] + a * (hi[0] - lo[0]) if k == 0 else lo[1] + b * (hi[1] - lo[1]) for a in (0, .5, 1) for b in (0, .5, 1) for k in (0, 1)]
-    P = np.array(gmsh.model.getValue(2, t, uv), float).reshape(-1, 3)
-    n = np.array(gmsh.model.getNormal(t, uv[8:10]), float)
-    if not np.linalg.norm(n) > 0:
+    """A point and the unit normal of a flat face, ``None`` when the CAD kernel does not call it a plane."""
+    if gmsh.model.getType(2, t) != "Plane":
         return None
-    n /= np.linalg.norm(n)
-    return (P[4], n) if np.abs((P - P[4]) @ n).max() <= 1e-6 * (1 + np.abs(P).max()) else None
+    lo, hi = gmsh.model.getParametrizationBounds(2, t)
+    uv = [0.5 * (lo[0] + hi[0]), 0.5 * (lo[1] + hi[1])]
+    n = np.array(gmsh.model.getNormal(t, uv), float)
+    return np.array(gmsh.model.getValue(2, t, uv), float), n / np.linalg.norm(n)
 
 
 def _on_their_planes(gmsh, seats, read_face) -> list:
@@ -349,7 +348,8 @@ def _on_their_planes(gmsh, seats, read_face) -> list:
             raise MeshingError("%s does not stand on a flat face. %s" % (where, _HOLD_THE_WALL))
         p, n = flat
         gap = float(np.dot(c - p, n))
-        if abs(gap) > SEAT_GAP + 1e-6 * np.abs(c).max():                 # the second part: single precision far from the origin
+        rounding = 1e-6 * float(np.abs(c) @ np.abs(n))                   # single precision, of what lies along the normal
+        if abs(gap) > min(SEAT_GAP + rounding, SEAT_GAP_MOST):
             raise MeshingError("%s is %.2g mm away from the flat face it belongs to. %s" % (where, abs(gap), _HOLD_THE_WALL))
         out.append({**s, "centre": (c - gap * n).tolist(), "axis": (n if np.dot(n, s["axis"]) >= 0 else -n).tolist()})
     return out

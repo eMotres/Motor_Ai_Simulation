@@ -10,6 +10,7 @@ The numbers are ``data/open/dies/Demo 80 · 24s-28p servo`` (die + L25).  They a
 from __future__ import annotations
 
 import copy
+import hashlib
 import math
 from typing import Any, Dict, Mapping, Optional
 
@@ -36,6 +37,17 @@ SIMULATION: Dict[str, Any] = {
 FORM_KEYS = ("derived_params", "geometry_schema", "parameter_groups", "sweep_whitelist", "mesh")
 #: Solver settings a person may keep; every other simulation key belongs to a machine or its operating point.
 SETTING_KEYS = ("steps_per_period", "demag", "coil_temp_c", "eddy", "rotor_eddy", "torque_filter")
+
+
+#: sha256 of the files a new workspace used to get.  The server's own file has changed since, so an untouched copy no longer equals it.
+FORMER_FILES = frozenset({
+    "c7bff3d4d5f597c0a0c4017a78f19b82ed365331dabd8e1c9805e9881dd36724",  # private-data-ok: digest of a former starter file
+    "17d6989c80e669a169140519a3327a02002ef115b38ca71aab697e9f7d781b7f",  # private-data-ok: digest of a former starter file
+})
+
+
+def is_former(raw: bytes) -> bool:
+    return hashlib.sha256(raw).hexdigest() in FORMER_FILES
 
 
 def document(server: Optional[Mapping[str, Any]]) -> Dict[str, Any]:

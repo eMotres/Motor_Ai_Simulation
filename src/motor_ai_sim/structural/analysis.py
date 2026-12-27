@@ -6,7 +6,7 @@ from pathlib import Path
 
 import numpy as np
 
-from motor_ai_sim.structural import arrays, fem
+from motor_ai_sim.structural import arrays, fem, orders
 from motor_ai_sim.structural import setup as _setup
 from motor_ai_sim.structural.solve import Problem, tri_body
 
@@ -22,8 +22,22 @@ def _load(path: Path):
     return fem.TetMesh(d["nodes"], d["tets"], d["body"], d["tris"], d["tri_face"]), d["tri_seat"]
 
 
-def one(mesh, tri_seat, setup, geometry, *, keep=False):
-    """All numbers of one mesh; with ``keep`` also the shapes and stress fields."""
+MAX_MODES = orders.MAX_MODES
+
+
+def grow(p, count: int, need: float | None):
+    """The first ``count`` modes of a ``Problem``, and more of them (double the count, the same factorisation) while the highest is below ``need`` Hz.
+    Returns (modes, the count that was used)."""
+    while True:
+        modes = p.modes(count)
+        if not need or not modes or modes[-1]["hz"] >= need or count >= MAX_MODES or len(modes) < count:
+            return modes, count
+        count = min(2 * count, MAX_MODES)
+
+
+def one(mesh, tri_seat, setup, geometry, *, keep=False, count=None, need=None):
+    """All numbers of one mesh; with ``keep`` also the shapes and stress fields.  ``count`` (an engine or drive) = how many modes to start with,
+    grown until the highest reaches ``need`` Hz; the count that was used is then in ``_count``.  Without it exactly ``setup["modes"]`` modes."""
     ref = float(setup["mesh"]["size"])
     clear, hot = 0.5 * ref, (ref / 4) ** 3
     p = Problem(mesh, tri_seat, setup, geometry, _setup.seats(setup, geometry), clear=clear)
@@ -46,16 +60,71 @@ def one(mesh, tri_seat, setup, geometry, *, keep=False):
                           "residual": r["residual"]})
             if keep:
                 fields.append((r, s))
-        modes = p.modes(setup["modes"])
+        if count is None:
+            modes = p.modes(setup["modes"])
+        else:
+            modes, used = grow(p, count, need)
         total, centre, J, _ = p.mass()
         out = {"cases": cases, "apart": p.apart(), "bonded": sorted(p.bonds), "modes": [{k: m[k] for k in ("hz", "share", "error")} for m in modes], "nodes": p.mesh.n, "elements": len(p.mesh.tets),
                "unknowns": p.red.nq, "worst_ratio": p.check["worst_ratio"], "solver": p.F.kind, "factor_gb": round(p.F.memory_gb, 2),
                "seconds": {k: round(v, 1) for k, v in p.time.items()}, "clear_mm": clear, "hot_mm3": hot,
                "mass": {"kg": total * 1000, "centre": [round(float(v), 4) for v in centre], "inertia_kgm2": (J * 1e-3).tolist(),
                         "bodies_kg": [float(v) * m.rho * 1e-9 for v, m in zip(p.check["volume"], p.mats)]}}
+        if count is not None:
+            out["_count"] = used
         return out, (p.mesh, fields, modes) if keep else None
     finally:
         p.free()
+
+
+def soft_setup(setup: dict) -> dict | None:
+    """The same set-up with the soft stiffness in place of the stiffness of every support that has one; None when no support has it."""
+    if not any("k_soft" in s for s in setup["supports"]):
+        return None
+    rows = [{**{k: v for k, v in s.items() if k != "k_soft"}, "k": s["k_soft"]} if "k_soft" in s else s for s in setup["supports"]]
+    return {**setup, "supports": rows, "loads": [], "cases": []}
+
+
+def soft_modes(folder: Path, setup: dict, geometry: dict, exc: dict) -> tuple[list, list, int]:
+    """The natural modes with the soft stiffness of the supports, on the fine and on the coarse mesh (the difference is the margin of the soft
+    crossings), grown until the highest reaches what the orders need with that difference; no static case, no fields.
+    Returns (fine modes, coarse modes, the count that was used)."""
+    soft, seats = soft_setup(setup), _setup.seats(setup, geometry)
+    meshes = {name: _load(folder / (name + ".npz")) for name in ("coarse", "fine")}
+    p = Problem(*meshes["coarse"], soft, geometry, seats, clear=0.0)
+    try:
+        coarse, used = grow(p, setup["modes"], orders.needed_hz(exc))
+    finally:
+        p.free()
+    p = Problem(*meshes["fine"], soft, geometry, seats, clear=0.0)
+    try:
+        fine, used = grow(p, used, orders.needed_hz(exc))
+        # half as much again: the stiff support may differ more between the meshes than the soft one
+        need = orders.needed_hz(exc, 1.5 * _differ(coarse, fine))
+        fine, used = grow(p, used, need if math.isfinite(need) else None)
+    finally:
+        p.free()
+    if len(coarse) != len(fine):
+        coarse = modes_only(*meshes["coarse"], soft, geometry, used)
+    return _numbers(fine), _numbers(coarse), used
+
+
+def modes_only(mesh, tri_seat, setup: dict, geometry: dict, count: int) -> list:
+    """Just ``count`` modes of a set-up on a mesh, with their shapes."""
+    p = Problem(mesh, tri_seat, setup, geometry, _setup.seats(setup, geometry), clear=0.0)
+    try:
+        return p.modes(count)
+    finally:
+        p.free()
+
+
+def _numbers(modes: list) -> list:
+    return [{k: m[k] for k in ("hz", "share", "error")} for m in modes]
+
+
+def _differ(coarse: list, fine: list) -> float:
+    """The largest difference of a mode between the two meshes, as a fraction of the fine value."""
+    return max((abs(a["hz"] / b["hz"] - 1) for a, b in zip(coarse, fine) if b["hz"] > 0), default=0.0)
 
 
 def compare(coarse: dict, fine: dict) -> list:
@@ -92,10 +161,38 @@ def _modes_checked(coarse: dict, fine: dict) -> None:
 
 def run(folder: Path, geometry: dict, setup: dict) -> dict:
     folder = Path(folder)
+    exc = setup.get("excitation")
+    need = orders.needed_hz(exc) if exc else None
+    soft = soft_coarse = count = None
+    if exc:
+        # the modes the orders need: with a soft stiffness the soft ones are the lowest, so their count is enough for both meshes; without it the
+        # coarse mesh finds the count (10 % on top) and the fine mesh grows it when it is still short
+        if soft_setup(setup):
+            soft, soft_coarse, count = soft_modes(folder, setup, geometry, exc)
+        else:
+            count = setup["modes"]
     m, s = _load(folder / "coarse.npz")
-    coarse, _ = one(m, s, setup, geometry)
+    coarse, _ = one(m, s, setup, geometry, count=count, need=need * 1.1 if exc and soft is None else None)
+    if exc and soft is None:
+        count = coarse["_count"]
     m, s = _load(folder / "fine.npz")
-    fine, kept = one(m, s, setup, geometry, keep=True)
+    fine, kept = one(m, s, setup, geometry, keep=True, count=count, need=need)
+    if exc:
+        used = fine.pop("_count")
+        if coarse.pop("_count") != used:
+            coarse["modes"] = _numbers(modes_only(*_load(folder / "coarse.npz"), setup, geometry, used))
+        # the need is known only now, with the largest difference of both supports: more modes until it is covered, all modes are there or the limit
+        while True:
+            pairs = [(coarse["modes"], fine["modes"])] + ([(soft_coarse, soft)] if soft is not None else [])
+            need = orders.needed_hz(exc, max(_differ(a, b) for a, b in pairs))
+            if used >= MAX_MODES or not math.isfinite(need) or any(len(b) < used for _a, b in pairs) or min(b[-1]["hz"] for _a, b in pairs) >= need:
+                break
+            used = min(2 * used, MAX_MODES)
+            meshes = {name: _load(folder / (name + ".npz")) for name in ("coarse", "fine")}
+            shapes = modes_only(*meshes["fine"], setup, geometry, used)
+            kept, fine["modes"], coarse["modes"] = (*kept[:2], shapes), _numbers(shapes), _numbers(modes_only(*meshes["coarse"], setup, geometry, used))
+            if soft is not None:
+                soft, soft_coarse = (_numbers(modes_only(*meshes[name], soft_setup(setup), geometry, used)) for name in ("fine", "coarse"))
     write_fields(folder / "fields.bin", *kept)
     _modes_checked(coarse, fine)
     apart, bonded = fine.pop("apart"), fine.pop("bonded")
@@ -105,6 +202,12 @@ def run(folder: Path, geometry: dict, setup: dict) -> dict:
            "two_meshes": compare(coarse, fine), "same_mesh": alike(coarse, fine), "upper_bound": _setup.upper_bound(setup), "bonded": bonded,
            "apart": apart if len(apart) > 1 else [], "no_yield": [i for i, b in enumerate(setup["bodies"]) if not b["material"]["yield_mpa"]], "mass": mass, "balance": worst,
            "power_per_mass": setup["power_w"] / mass["kg"] if setup.get("power_w") and mass["kg"] > 0 else None}
+    if setup.get("excitation"):                             # only a run with an engine or drive carries these keys
+        if soft is not None:
+            out["soft"] = {"modes": soft, "coarse": soft_coarse}
+        out = _plain(out)
+        out["orders"] = _plain(orders.from_result(out, setup["excitation"]))     # from the stored (rounded) modes, as a later change of the excitation
+        return out
     return _plain(out)
 
 

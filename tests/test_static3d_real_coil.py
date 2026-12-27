@@ -10,11 +10,12 @@ import math
 
 import numpy as np
 import pytest
+import scipy.sparse as sp
 
 from motor_ai_sim.simulation.static3d import coil_source as cs
 from motor_ai_sim.simulation.static3d import filaments as fil
 from motor_ai_sim.simulation.static3d.omega import MU0, EdgeField, Linear, OmegaModel, SheetIron
-from motor_ai_sim.simulation.static3d.prism import GZ, TRI_L, Multilevel, NotPositive, PrismSpace, pcg
+from motor_ai_sim.simulation.static3d.prism import GZ, TRI_L, Direct, Multilevel, NotPositive, Patch, PlaneSpace, PrismSpace, pcg
 from motor_ai_sim.simulation.static3d.strip_coil import CoilIntersection, StripCoil
 
 
@@ -87,28 +88,109 @@ def test_both_ways_to_assemble_agree_and_the_coarse_operator_is_the_projected_on
     assert np.abs(s.reduce(s.load(F, np.arange(s.n_slab), tri)) - A @ x).max() < 1e-12 * np.abs(A @ x).max()
 
 
-def test_a_wrong_guess_of_the_largest_eigenvalue_is_put_right(box):
-    """Iron that is soft along one direction, another one in every prism: what saturation makes of it.  A guess that is too low is noticed, and the solve goes on
-    with the proved bound."""
-    s, rng = box, np.random.default_rng(2)
-    a = rng.uniform(0.0, math.pi, (s.n_slab, s.T))
+def _soft(rng, *shape):
+    """Tensors of a material that is soft across one direction in the plane and 1000 times harder along it, another direction at every place."""
+    a = rng.uniform(0.0, math.pi, shape)
     e = np.stack([np.cos(a), np.sin(a), 0.0 * a])
-    data, tri = s.new(), np.arange(s.T)
-    G = s.blocks(tri)
+    return 1000.0 * np.eye(3).reshape((3, 3) + (1,) * len(shape)) - 999.0 * e[:, None] * e[None]
+
+
+def test_a_patch_of_iron_is_added_where_it_belongs_and_nothing_else_moves(box):
+    """Some prisms of some slabs, added as one patch, against the same prisms one slab after the other; only the entries it names change, and the solver that
+    takes over nothing but those is the one that is made anew."""
+    s, rng = box, np.random.default_rng(3)
+    base, slabs, tri = s.new(), [1, 2, 3], np.array([0, 3, 4, 7, 11, 20])
     for k in range(s.n_slab):
-        D = 1000.0 * np.eye(3)[:, :, None] - 999.0 * e[:, None, k] * e[None, :, k]
-        s.add_blocks(data, k, tri, G, np.broadcast_to(D[:, :, None, None], (3, 3, 3, 6, s.T)))
+        s.add_linear(base, k, np.ones(s.T), np.full(s.T, 0.4))
+    patch, reach = Patch(s, slabs, tri), None
+    M = Multilevel(s)
+    for turn in range(3):
+        D, data, want = _soft(rng, len(slabs), 3, 6, tri.size), *(tuple(d.copy() for d in base) for _ in range(2))
+        patch.add(data, D)
+        for i, k in enumerate(slabs):
+            s.add_blocks(want, k, tri, s.blocks(tri), D[:, :, i])
+        for i in range(3):
+            assert np.abs(data[i] - want[i]).max() < 1e-13 * np.abs(want[i]).max()
+            assert np.unique(patch.reach[i]).size == patch.reach[i].size
+            still = np.ones(data[i].size, bool)
+            still[patch.reach[i]] = False
+            assert np.array_equal(data[i].ravel()[still], base[i].ravel()[still]) and still.any()
+        reach = reach or [patch.reach[0]]
+        M.update(s.fine.matrix(data[0]), data, reach)
+        fresh, r = Multilevel(s), rng.standard_normal(s.n)
+        fresh.update(s.fine.matrix(data[0]), data)
+        for (A, _), (B, _) in zip(M.lines.before + M.lines.after, fresh.lines.before + fresh.lines.after):
+            assert np.array_equal(A.data, B.data)
+        assert np.abs(M(r) - fresh(r)).max() < 1e-5 * np.abs(fresh(r)).max()
+        fresh.release()
+    M.release()
+
+
+def test_the_plane_alone_is_one_slab_whose_field_is_the_same_at_every_height():
+    """Unknowns, loads and matrix of the plane against those of a slab with free faces, held to functions that do not change along ``z``."""
+    p, t = grid(np.linspace(0.0, 1.0, 5), np.linspace(0.0, 1.3, 4))
+    left, right = np.flatnonzero(p[0] < 1e-9), np.flatnonzero(p[0] > 1.0 - 1e-9)
+    how = dict(ties=(right, left, np.full(left.size, -1)), zero=p[1] < 1e-9)
+    slab, plane, rng = PrismSpace(p, t, [0.0, 0.3], zero_top=False, **how), PlaneSpace(p, t, 0.3, **how), np.random.default_rng(4)
+    tri, mu = np.arange(slab.T), np.exp(rng.standard_normal(slab.T))
+    D = _soft(rng, 6, slab.T)[:, :, None].repeat(3, 2)                                        # the same in the three heights
+    a, b = slab.new(), plane.new()
+    for s, data in ((slab, a), (plane, b)):
+        s.add_linear(data, 0, mu, mu)
+        s.add_blocks(data, 0, tri, s.blocks(tri), D)
+    Z = np.kron(np.ones((3, 1)), np.eye(plane.n))                                             # values of the plane -> the same on the three levels
+    A, B = slab.fine.matrix(a[0]).toarray(), plane.fine.matrix(b[0]).toarray()
+    assert np.abs(Z.T @ A @ Z - B).max() < 1e-13 * np.abs(B).max()
+    x = rng.standard_normal(plane.n)
+    assert np.array_equal(plane.full(x), slab.full(Z @ x))
+    H = slab.gradient(slab.full(Z @ x), [0], tri)
+    assert np.abs(plane.gradient(plane.full(x), [0], tri) - H).max() < 1e-12 * np.abs(H).max()
+    F = rng.standard_normal((3, 1, 3, 6, slab.T))
+    want = Z.T @ slab.reduce(slab.load(F, [0], tri))
+    assert np.abs(plane.reduce(plane.load(F, [0], tri)) - want).max() < 1e-12 * np.abs(want).max()
+    M, r = Direct(plane), rng.standard_normal(plane.n)
+    M.update(plane.fine.matrix(b[0]))
+    assert np.abs(M(r) - np.linalg.solve(B, r)).max() < 1e-10 * np.abs(M(r)).max()
+    M.release()
+
+
+def test_the_cycle_of_the_solver_step_by_step(box):
+    """Iron that is soft along one direction, another one in every prism: what saturation makes of it.  The cycle against the same steps written out with full
+    matrices; it is symmetric and positive, and a solve with it ends at the right place."""
+    s, rng = box, np.random.default_rng(2)
+    data, tri = s.new(), np.arange(s.T)
+    Patch(s, np.arange(s.n_slab), tri).add(data, np.broadcast_to(_soft(rng, s.n_slab, 1, 1, s.T), (3, 3, s.n_slab, 3, 6, s.T)))
     A = s.fine.matrix(data[0])
     M = Multilevel(s)
-    M.update(A, data, tangent=True)
-    top = M._lanczos(rng.standard_normal(s.n), 40)
-    assert 2.0 < top < 6.0 < 7.0 / 6.0 * M.lmax
+    M.update(A, data)
+    full, one = A.toarray(), np.eye(s.n)
+    lines, wrong = M.lines, one.copy()                                                        # what a cycle makes of an error
+    assert np.array_equal(np.sort(lines.order), np.arange(s.n)) and np.array_equal(lines.order[lines.back], np.arange(s.n))
+
+    def solve_lines(k, e):
+        """The lines of colour ``k`` solved: no two of them see each other."""
+        out, own = e.copy(), lines.order[lines.span[k]]
+        node = own % s.n2
+        assert np.all(full[np.ix_(own, own)][node[:, None] != node] == 0.0)
+        out[own] -= np.linalg.solve(full[np.ix_(own, own)], full[own] @ e)
+        return out
+    for k in range(lines.colours):
+        wrong = solve_lines(k, wrong)
+    P, L = sp.kron(sp.identity(s.fine.nl), s.in_plane()).toarray(), sp.kron(s.along(), sp.identity(s.n1)).toarray()
+    rest = P.T @ full @ wrong
+    planes, linear = s.coarse.planes(data[2]).toarray(), s.coarse.matrix(data[1]).toarray()
+    wrong = wrong - P @ (np.linalg.solve(planes, rest) / M.PLANES + L @ np.linalg.solve(linear, L.T @ rest))
+    for k in reversed(range(lines.colours)):
+        wrong = solve_lines(k, wrong)
+    want = np.linalg.solve(full, (one - wrong).T).T                                           # M = (1 - error matrix) A^-1
+    got = np.stack([M(e) for e in one], 1)
+    assert np.abs(got - want).max() < 2e-5 * np.abs(want).max()
+    assert np.abs(want - want.T).max() < 1e-10 * np.abs(want).max() and np.linalg.eigvalsh(0.5 * (want + want.T)).min() > 0.0
     x = rng.standard_normal(s.n)
-    M._range(0.5 * top)
+    y, info = pcg(A, A @ x, M, tol=1e-9)
+    assert (y - x) @ (A @ (y - x)) < 1e-12 * (x @ (A @ x)) and info["iterations"] < 60
     with pytest.raises(NotPositive):
-        pcg(A, A @ x, M)
-    y, _ = OmegaModel._cg(A, A @ x, M, tol=1e-9)
-    assert M.lmax == M.SAFE and (y - x) @ (A @ (y - x)) < 1e-12 * (x @ (A @ x))
+        pcg(A, A @ x, lambda r: -M(r))
     M.release()
 
 
@@ -496,6 +578,23 @@ def card():
     set_request_materials(None)
 
 
+def test_a_typed_winding_is_the_one_that_is_wound(card, monkeypatch):
+    """The text in the winding block of the configuration wins over the automatic layout, as in the 2-D solver; a text for another number of slots does not."""
+    from motor_ai_sim import config
+    from motor_ai_sim.simulation.static3d.motor_geometry import load_motor_section
+    from motor_ai_sim.simulation.static3d.strip_coil import strip_coil_from_geo
+    from motor_ai_sim.simulation.static3d.winding3d import winding_layout
+    sec, now = load_motor_section(card), config.get_config()
+    coil, lay = strip_coil_from_geo(sec.geo, None, stack_mm=sec.stack_mm), winding_layout(sec)
+    auto, other = cs.strip_currents(sec, coil)[0], {"A": "A", "B": "C", "C": "B"}
+    text = "|".join(other[p] if d > 0 else other[p].lower() for p, d in lay)
+    for typed, swapped in ((text, True), (text + "|A|a", False)):
+        monkeypatch.setattr(config, "get_config", lambda *_a, _t=typed, **_k: {**now, "winding": {**(now.get("winding") or {}), "layers": 1, "layout": _t}})
+        got = cs.strip_currents(sec, coil)[0]
+        assert all(np.array_equal(got[p], auto[other[p] if swapped else p]) for p in "ABC")
+    assert not np.array_equal(auto["B"], auto["C"])
+
+
 @pytest.fixture(scope="module")
 def motor(card):
     from motor_ai_sim.simulation.static3d.wound_machine import WoundMachine
@@ -608,3 +707,49 @@ def test_wound_stator_alone(card, motor):
     assert np.all(np.diag(z["L"]) < d) and np.all(np.diag(z["L"]) > 0.9 * d)
     assert np.abs(z["loss"].sum(1) / (0.5 * np.diag(z["R"])) - 1.0).max() < 0.01
     m.release()
+
+
+# ── the area gate of the cross-section, up to 500 mm ─────────────────────────────────────────────────────────────────
+
+#: the public 24-slot / 28-pole example (config/dies/100 mm . 24s-28p mid-torque), all lengths in mm
+G100 = {"stator_diameter": 100.0, "slot_height": 9.0, "core_thickness": 3.3, "air_gap": 0.5, "tooth_width": 6.5,
+        "tooth2_width": 2.4, "cut_width": 4.0, "insulation_thickness": 0.2, "wire_width": 3.2, "wire_height": 0.65,
+        "wire_spacing_x": 0.1, "wire_spacing_y": 0.13, "slot_hs": 0.13, "magnet_height": 11.5, "rotor_house_height": 1.0,
+        "shaft_height": 4.0, "magnet_fill_radius": 1.5, "magnet_up_gap": 1.3, "rotor_hole": 0.6, "magnet_down_height": 1.3,
+        "rotor_fill_r": 0.3, "motor_length": 15.0}
+C100 = {"num_seg": 4, "num_slots_per_segment": 6, "num_poles_per_segment": 7, "num_slots": 24, "num_poles": 28,
+        "num_wires_per_slot": 10, "wire_split": 1, "wire_parallel": 1, "magnet_fill_down": 0.9, "magnet_fill_up": 0.5,
+        "magnet_lamination": 0, "stator_fillet_r": 0.0, "stator_fillet_r1": 0.0}
+
+
+@pytest.mark.parametrize("diameter,round_mm", [(30.0, 0.0), (500.0, 0.0), (500.0, 0.4)])
+def test_every_region_keeps_its_area_up_to_500_mm(diameter, round_mm):
+    """The last case: every corner of the 500 mm stator rounded with edges of a few thousandths of a millimetre, about the
+    distance at which the boolean joins two points."""
+    from dataclasses import replace
+    from motor_ai_sim.simulation.static3d import motor_mesh as MM
+    from motor_ai_sim.simulation.static3d.motor_geometry import load_motor_section
+    f = diameter / 100.0
+    section = load_motor_section({**{k: v * f for k, v in G100.items()}, **C100})
+    if round_mm:
+        section = replace(section, regions=[replace(r, polygon=r.polygon.buffer(-round_mm).buffer(round_mm, quad_segs=300))
+                                            if r.name == "stator" else r for r in section.regions])
+    sect = MM.build_section_mesh_2d(section, h_gap=0.8 * f, h_solid=2.5 * f)        # refuses a region that lost or gained area
+    off = {r.name: abs(sect.region_area_mm2(r.name) - r.area_mm2) / r.area_mm2 for r in section.regions}
+    worst = max(off, key=off.get)
+    print("%.0f mm, corners %.1f: worst region %s %.2e of its area, %d triangles" % (diameter, round_mm, worst, off[worst], sect.n_tri))
+    assert off[worst] < MM.REGION_AREA_TOL
+
+
+def test_a_lost_face_is_refused_at_500_mm():
+    from motor_ai_sim.simulation.static3d.motor_mesh import check_region_area
+    stator, corner = 60000.0, 0.25 * (4.0 - math.pi) * 1.5 ** 2 * 25.0      # a 500 mm stator; one rounded corner of a 500 mm magnet
+    check_region_area("stator", stator * (1.0 - 1.2e-5), stator)
+    for lost in (corner, 2.5):
+        with pytest.raises(RuntimeError, match="lost or duplicated"):
+            check_region_area("stator", stator - lost, stator)
+    with pytest.raises(RuntimeError, match="lost or duplicated"):
+        check_region_area("magnet", 8.0 - 0.01, 8.0, edge_mm=4.0)
+    check_region_area("rotor", 146.5 + 0.0048, 146.5, edge_mm=20.0)         # the end of a long edge, moved to the point beside it
+    with pytest.raises(RuntimeError, match="lost or duplicated"):
+        check_region_area("rotor", 146.5 + 0.0048, 146.5, edge_mm=2.0)

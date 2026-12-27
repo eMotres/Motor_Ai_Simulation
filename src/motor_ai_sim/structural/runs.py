@@ -37,7 +37,7 @@ from motor_ai_sim import jobs as _J
 from motor_ai_sim import run_target
 from motor_ai_sim.development import access, documents, project_model3d, store
 from motor_ai_sim.development.project_uploads import flush_events, queue_event
-from motor_ai_sim.structural import child, faces
+from motor_ai_sim.structural import child, faces, orders
 from motor_ai_sim.structural import setup as _setup
 
 log = logging.getLogger(__name__)
@@ -450,12 +450,38 @@ def get_run(c: Caller, run_id: str) -> dict:
     p = folder(c.id) / "runs" / run_id / "result.json"
     if out["status"] == "done" and p.is_file():
         out["result"] = json.loads(p.read_text(encoding="utf-8"))
+        out["pdf"] = _pdf_is_current(row, out["result"]) and p.with_name("report.pdf").is_file()
+        if fresh := _table(row, out["result"]):
+            out["result"]["orders"] = fresh
     return out
+
+
+def _stamp(excitation: dict | None) -> str:
+    """The orders and speeds a PDF was made for, in one short word."""
+    return hashlib.sha256(json.dumps(excitation, sort_keys=True).encode()).hexdigest()[:16]
+
+
+def _table(row: dict, result: dict) -> dict | None:
+    """The table of the engine orders worked out from the stored modes by the rules of today, whatever rules the stored one was made by; without
+    modes, or from a damaged result, a table that says so.  None = a run without an engine or drive."""
+    excitation = (row.get("setup") or {}).get("excitation")
+    return orders.from_result(result, excitation) if excitation else None
+
+
+def _pdf_is_current(row: dict, result: dict) -> bool:
+    """False while the PDF of changed orders is not made (``pdf_of`` is written with every change; a run that was never changed has none), and
+    when the stored table, which the PDF shows, is not the one the page shows or has no modes behind it."""
+    if "pdf_of" in row and row["pdf_of"] != _stamp((row.get("setup") or {}).get("excitation")):
+        return False
+    fresh = _table(row, result)
+    return fresh is None or (orders.has_modes(result) and result.get("orders") == fresh)
 
 
 def run_file(c: Caller, run_id: str, name: str) -> tuple[Path, dict]:
     row = _run(c, run_id)
     p = folder(c.id) / "runs" / run_id / name
+    if name == "report.pdf" and p.is_file() and not _pdf_is_current(row, json.loads(p.with_name("result.json").read_text(encoding="utf-8"))):
+        raise HTTPException(404, "There is no PDF for the present engine orders. Press Apply once more to make it")
     if not p.is_file():
         raise HTTPException(404, "File not found")
     return p, row
@@ -571,16 +597,19 @@ def stop_run(c: Caller, run_id: str) -> dict:
 
 
 def patch_run(c: Caller, run_id: str, body: dict) -> dict:
-    """``name``, ``archived``; staff also ``internal``.  Nothing is deleted."""
-    _run(c, run_id)
+    """``name``, ``archived``, ``excitation`` (a finished run with modes: the table of speeds is made anew from the stored modes, no new
+    calculation); staff also ``internal``.  Nothing is deleted."""
+    row = _run(c, run_id)
     c.require_edit()
-    unknown = set(body) - {"name", "archived", "internal"}
+    unknown = set(body) - {"name", "archived", "internal", "excitation"}
     if unknown or not body:
-        raise HTTPException(422, "Send name, archived or internal")
+        raise HTTPException(422, "Send name, archived, internal or excitation")
     if "internal" in body and not c.staff:
         raise HTTPException(403, "Only MOTRES staff change who sees a run")
     if any(k in body and not isinstance(body[k], bool) for k in ("archived", "internal")):
         raise HTTPException(422, "archived and internal are true or false")
+    excitation, result = _new_excitation(c, row, body["excitation"]) if "excitation" in body else (None, None)
+    dest = folder(c.id) / "runs" / run_id
 
     def put(doc):
         for r in doc["runs"]:
@@ -590,9 +619,68 @@ def patch_run(c: Caller, run_id: str, body: dict) -> dict:
                 for k in ("archived", "internal"):
                     if k in body:
                         r[k] = body[k]
+                if excitation is not None:
+                    # the PDF of the old orders goes first; the table and the orders change together, so two changes at once cannot mix
+                    r["pdf_of"] = None
+                    (dest / "report.pdf").unlink(missing_ok=True)
+                    _write(dest / "result.json", result)
+                    r["setup"] = {**r["setup"], "excitation": excitation}
                 _audit(doc, _email(c.user), "change", r, {k: body[k] for k in body})
     _change(c.id, put)
+    if excitation is not None:
+        _remake_pdf(c, run_id)
     return public(c, _run(c, run_id), sources(c)) if c.staff or not body.get("archived") else {"id": run_id, "archived": True}
+
+
+def _new_excitation(c: Caller, row: dict, raw) -> tuple[dict, dict]:
+    """The excitation checked, and the result of the run with the table made anew from its stored modes.  409 when there is nothing to make it from."""
+    if _status(row) != "done":
+        raise HTTPException(409, "The run is not finished: change the engine or drive when it is done")
+    p = folder(c.id) / "runs" / row["id"] / "result.json"
+    try:
+        result = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise HTTPException(409, "The run has no result")
+    if not orders.has_modes(result):
+        raise HTTPException(409, "The run has no natural modes: compute it again with at least one mode")
+    try:
+        excitation = orders.clean(raw)
+    except _setup.SetupError as ex:
+        raise HTTPException(422, str(ex))
+    if excitation is None:
+        raise HTTPException(422, "Send the engine or drive: orders, speeds and margin")
+    result["orders"] = orders.from_result(result, excitation)
+    return excitation, result
+
+
+def _remake_pdf(c: Caller, run_id: str) -> None:
+    """The one-page report made anew with the new table.  It needs the reading of the STEP.  When that is gone or anything fails the run has no
+    PDF (the old one is gone already) and the page says so; a report that is overtaken by a newer change is thrown away."""
+    row = _run(c, run_id)
+    dest = folder(c.id) / "runs" / run_id
+    made, ready = _stamp(row["setup"].get("excitation")), dest / ("report.pdf.tmp-" + secrets.token_hex(4))
+    try:
+        geo = json.loads((folder(c.id) / "geometry" / row["geometry"] / "geometry.json").read_text(encoding="utf-8"))
+        result = json.loads((dest / "result.json").read_text(encoding="utf-8"))
+        result["orders"] = orders.from_result(result, row["setup"]["excitation"])       # of these orders, whatever was written since
+        project = store.get_project(c.id) or {}
+        with tempfile.TemporaryDirectory(prefix="structural-") as tmp:
+            w = Path(tmp)
+            shutil.copyfile(dest / "fields.bin", w / "fields.bin")
+            child.call("report", w, {"result": result, "setup": row["setup"], "geometry": geo, "name": row["name"], "source": geo["source"],
+                                     "created_at": row["created_at"], "run": run_id, "project": str(project.get("title") or project.get("name") or c.id)})
+            shutil.move(str(w / "report.pdf"), str(ready))
+
+        def put(doc):
+            for r in doc["runs"]:
+                if r["id"] == run_id and _stamp(r["setup"].get("excitation")) == made and ready.is_file():
+                    os.replace(ready, dest / "report.pdf")
+                    r["pdf_of"] = made
+        store.mutate_json(c.id, STORE, put, default={"files": [], "runs": []})
+    except Exception as ex:                                 # noqa: BLE001 - the numbers are stored: a report is not worth a failed change
+        log.error("structural: %s has no PDF for its present orders: %s", run_id, ex)
+    finally:
+        ready.unlink(missing_ok=True)
 
 
 def match(c: Caller, run_id: str, key: str) -> dict:

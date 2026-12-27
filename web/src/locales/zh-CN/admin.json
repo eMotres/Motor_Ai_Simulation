@@ -154,6 +154,7 @@
       "static3d": "3D",
       "mechanical": "机械",
       "thermal": "热",
+      "flow": "流动与传热 (CFD)",
       "controller": "控制器",
       "system": "系统",
       "sweep": "优化",

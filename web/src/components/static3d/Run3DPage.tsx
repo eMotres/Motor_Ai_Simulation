@@ -140,7 +140,7 @@ const Run3DPage: React.FC = () => {
       {fact(t('from2d.mode'), t(`motorMode.${I.mode === 'generator' ? 'generator' : 'motor'}`))}
       {fact(t('from2d.temps'), `${I.coil_temp_c ?? '–'} / ${I.magnet_temp_c ?? t('from2d.cardTemp')}${I.magnet_temp_c === undefined ? '' : ' °C'}`)}
       {fact(t('from2d.iron'), M.stator_core === M.rotor_core ? M.stator_core ?? t('notSet') : `${M.stator_core ?? t('notSet')} / ${M.rotor_core ?? t('notSet')}`)}{fact(t('from2d.magnet'), M.magnet ?? t('notSet'))}{fact(t('from2d.shaft'), M.shaft ?? t('notSet'), link('materials'))}
-      {fact(t('from2d.winding'), `${I.connection ?? '–'}, ${t(`star.${I.star_delta === 'delta' ? 'delta' : 'star'}`)}`, link('simulation'))}
+      {fact(t('from2d.winding'), `${I.connection ?? '–'}, ${t(`star.${I.star_delta === 'delta' ? 'delta' : 'star'}`)}${I.layout ? `, ${t('from2d.typedLayout')}` : ''}`, link('simulation'))}
     </>}
   </Box>;
   const runsCard = <Card title={t('runs.title')} testId="run3d-runs">
@@ -172,7 +172,7 @@ const Run3DPage: React.FC = () => {
         <MenuItem value="auto">{t('toolbar.auto')}</MenuItem><MenuItem value="log" disabled={q.signed || !!q.autoScale}>{t('toolbar.log')}</MenuItem><MenuItem value="fixed" disabled={!auto}>{t('toolbar.fixed')}</MenuItem>
       </Select>
       {fixed && <>{bound('min', lo)}<span>…</span>{bound('max', hi)}<Typography sx={{ fontSize: 13 }}>{q.unit}</Typography></>}
-      {doc && doc.states.length > 1 && <Select size="small" value={String(state)} onChange={(e) => setState(Number(e.target.value))} inputProps={{ 'aria-label': t('toolbar.angle') }}>{doc.states.map((s, i) => <MenuItem key={i} value={String(i)} disabled={!s.fields.length}>{t('toolbar.angle')} {fmt(s.theta_deg)}°</MenuItem>)}</Select>}
+      {doc && doc.states.filter((s) => s.fields.length > 0).length > 1 && <Select size="small" value={String(state)} onChange={(e) => setState(Number(e.target.value))} inputProps={{ 'aria-label': t('toolbar.angle') }}>{doc.states.map((s, i) => <MenuItem key={i} value={String(i)} disabled={!s.fields.length}>{t('toolbar.angle')} {fmt(s.theta_deg)}°</MenuItem>)}</Select>}
       <Select size="small" value={look.whole ? 'whole' : 'solved'} onChange={(e) => setLook({ ...look, whole: e.target.value === 'whole' })} inputProps={{ 'aria-label': t('toolbar.extent') }}><MenuItem value="whole">{t('toolbar.whole')}</MenuItem><MenuItem value="solved">{t('toolbar.solved')}</MenuItem></Select>
       <Select size="small" value={look.smooth ? 'smooth' : 'cells'} onChange={(e) => setLook({ ...look, smooth: e.target.value === 'smooth' })} inputProps={{ 'aria-label': t('toolbar.values') }}><MenuItem value="smooth">{t('toolbar.smooth')}</MenuItem><MenuItem value="cells">{t('toolbar.cells')}</MenuItem></Select>
       <Button size="small" variant="outlined" disabled={!mesh} onClick={() => void save()} sx={{ textTransform: 'none' }}>{t('toolbar.picture')}</Button>

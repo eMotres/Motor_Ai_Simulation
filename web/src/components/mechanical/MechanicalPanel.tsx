@@ -45,7 +45,7 @@ import StressMap, { GeometryMap } from './StressMap';
 import StoredPointMap from '../common/StoredPointMap';
 import {
   CONTACT_LABEL, CONTACT_PAIRS, LOADS_LABEL, PART_LABEL, REF_TEMP_C, SEAT_SURFACE,
-  caseKeys, coupledPoint, fmt, fmtSecs, pickCase, readSimSetting, sfAccent,
+  caseKeys, coupledPoint, fmt, fmtSecs, pickCase, readSimSetting, areaText, belowLimit, SF_ACCEPT, sfAccent,
 } from './api';
 import type {
   CaseResult, CaseName, ContactType, LoadsMode, PartResult, PullMode, RotorStress,
@@ -501,6 +501,19 @@ const MechanicalPanel: React.FC = () => {
           sub={sfSub(c, 'magnet', p)}
           colour={sfAccent(sfOf(c, 'magnet', p))}
           tooltip={`${unavgTip(p, p.principal_max_unaveraged_mpa)} p99.5 of the averaged field = ${fmt(p.principal_max_p995_mpa)} MPa.`} />;
+      },
+    });
+    out.push({
+      key: 'mag_below', label: tx('magBelow.label'), tip: tx('magBelow.tip'),
+      cell: (c) => {
+        const rows = c.sf_min_per_part?.magnet?.below;
+        if (!rows) return <Cell value="—" tooltip={tx('magBelow.old')} />;
+        const b = belowLimit(rows);
+        if (!b) return <Cell value={tx('magBelow.none')} colour={sfAccent(SF_ACCEPT)} />;
+        return <Cell value={areaText(b.area_mm2)} unit="mm²" colour={sfAccent(b.limit - 0.01)}
+          sub={tx('magBelow.sub', { limit: b.limit, n: b.elements })}
+          tooltip={rows.map((r) => tx('magBelow.line', { limit: r.limit, n: r.elements, area: areaText(r.area_mm2),
+            share: r.share_pct > 0 && r.share_pct < 0.01 ? '<0.01' : r.share_pct.toFixed(2) })).join(' ')} />;
       },
     });
     out.push({

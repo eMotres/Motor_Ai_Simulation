@@ -558,9 +558,11 @@
       "magnetTemp": "磁体温度",
       "statorTemp": "定子温度",
       "rotorTemp": "转子温度",
-      "demag": "退磁",
+      "demagLoss": "磁钢永久退磁量",
       "bearingTemp": "轴承温度"
     },
+    "demagLossTip": "该工况使磁钢剩磁（Br）永久损失的体积百分比，允许不超过 {limit} %。空白表示该次计算未考虑退磁。",
+    "demagLossOver": "不满足：永久损失超过 {limit} %。",
     "columns": "列",
     "chooseColumns": "选择显示的列",
     "actions": "打开",

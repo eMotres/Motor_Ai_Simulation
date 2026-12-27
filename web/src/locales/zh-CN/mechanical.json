@@ -47,6 +47,14 @@
     "badge": "磁拉力 {mpa} MPa",
     "summary": "磁拉力，{source}：气隙面峰值 {peak} MPa，平均 {mean} MPa，每极 {perPole} kN；面积分与磁场校核比 {ratio}。"
   },
+  "magBelow": {
+    "label": "磁钢低于限值的面积",
+    "tip": "磁钢中安全系数低于要求值的面积，以及低于 1（达到材料强度）的面积，按整个转子的单元统计。某个角上百分之几平方毫米只是接触点；贯穿磁钢的一片面积则说明截面强度不足。判定仍以最低安全系数为准。",
+    "none": "无",
+    "old": "该已存结果未统计此项，重新求解后显示。",
+    "sub": "SF < {limit} · {n} 个单元",
+    "line": "SF 低于 {limit}：{n} 个单元，{area} mm²，占磁钢的 {share} %。"
+  },
   "liftOff": {
     "fromZero": "从 0 rpm 起",
     "notKnown": "未知"

@@ -558,9 +558,11 @@
       "magnetTemp": "Magnet temp",
       "statorTemp": "Stator temp",
       "rotorTemp": "Rotor temp",
-      "demag": "Demag",
+      "demagLoss": "Magnet strength lost",
       "bearingTemp": "Bearing temp"
     },
+    "demagLossTip": "How much of the magnets' remanence (Br) this operating point takes for good, by volume. Up to {limit} % is allowed. Empty: the run was made without demagnetisation.",
+    "demagLossOver": "Not met: more than {limit} % is lost for good.",
     "columns": "Columns",
     "chooseColumns": "Choose visible columns",
     "actions": "Open",

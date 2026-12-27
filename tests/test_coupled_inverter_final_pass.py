@@ -51,6 +51,21 @@ def test_final_pass_is_the_default_loop_on_sine_then_pwm(client, rig):
     assert "inverter_corrected" in row and row["delta"] is not None
 
 
+@pytest.mark.parametrize("phase,settled,words", [("loop", True, "(the converged loop)"), ("loop", False, "(the loop did NOT converge)"),
+                                                 ("s1_verify", False, "(the loop did NOT converge)"),
+                                                 ("limit", False, "(at the moment the limit is reached)")])
+def test_the_caption_says_whether_the_loop_converged(phase, settled, words):
+    from motor_ai_sim.routes import coupled as cp
+    em = {"summary": {}}
+    b = cp._sine_cmp_final(em, em, em, state_phase=phase, sine_temps=(100.0, None), last_temps=(100.0, None), ctl=None, body={}, settled=settled)
+    assert b["caption"].startswith("Ideal sine current %s vs the controller's PWM" % words)
+
+
+def test_the_caption_follows_the_sine_loop_of_the_run(client, rig):
+    assert "(the converged loop)" in _post(client, drive="inverter", fresh=True)["sine_comparison"]["caption"]
+    assert "(the loop did NOT converge)" in _post(client, drive="inverter", fresh=True, max_iter=1)["sine_comparison"]["caption"]
+
+
 def test_unknown_inverter_coupling_is_refused(client, rig):
     r = client.post("/api/coupled/run",
                     json={**LOOP_BODY, "drive": "inverter",

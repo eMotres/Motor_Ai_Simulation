@@ -76,7 +76,7 @@ export function developmentComparisonRows(motors: ProjectMotor[], specPoints: Sp
       statorTemp: finite(solved.stator_temp_c) ?? mappedTemperature(temperatures, ['stator']),
       rotorTemp: finite(solved.rotor_temp_c) ?? mappedTemperature(temperatures, ['rotor']),
       bearingTemp: finite(solved.bearing_temp_c) ?? mappedTemperature(temperatures, ['bearing', 'bearings']),
-      demag: first(solved.demag, solved.demagnetization),
+      demagLoss: finite(solved.demag_loss_pct),
       // the shaft-power convention of these numbers (1 = core loss on the shaft, src/motor_ai_sim/shaft_convention.py)
       shaftConv: Number(solved.shaft_conv) === 1 || solved.shaft_convention === 'fe_on_shaft_k3d_v1' ? 1 : 0,
     };
@@ -97,6 +97,8 @@ export function developmentComparisonRows(motors: ProjectMotor[], specPoints: Sp
     });
   });
 }
+/** The largest irreversible loss of Br an operating point may have, % by volume (``demag_limit.BR_LOSS_LIMIT_PCT``). */
+export const BR_LOSS_LIMIT_PCT = 2;
 /** What may be ranked against what: the same duty of the project's motors.  A no-load point beside a peak says nothing about either. */
 export const comparisonRankGroup = (row: DevelopmentComparisonRow): string => {
   const torque = finite(row.values.keyTorque);
@@ -200,6 +202,15 @@ export function developmentComparisonColumns(t: (key: string, args?: Record<stri
       return linePeak;
     })(), result('vDc', 'dcBus', 'V', 'lo'), result('currentDensity', 'currentDensity', 'A/mm²', 'lo'),
     result('coilTemp', 'coilTemp', '°C', 'lo'), result('magnetTemp', 'magnetTemp', '°C', 'lo'), result('statorTemp', 'statorTemp', '°C', 'lo'), result('rotorTemp', 'rotorTemp', '°C', 'lo'), result('bearingTemp', 'bearingTemp', '°C', 'lo'), ...dynamicTemperatures,
-    result('demag', 'demag', undefined),
+    (() => {
+      // the computed loss and not "calculated with demagnetisation", which everybody read as "the magnet is demagnetised" (2026-12-27)
+      const lost = result('demagLoss', 'demagLoss', '%');
+      const over = (r: DevelopmentComparisonRow) => (finite(r.values.demagLoss) ?? 0) > BR_LOSS_LIMIT_PCT;
+      lost.headerTitle = t('comparison.demagLossTip', { limit: BR_LOSS_LIMIT_PCT });
+      lost.format = (v) => { const n = finite(v); return n === undefined ? '-' : n > 0 && n < 0.001 ? '<0.001' : String(Number(n.toFixed(n < 0.1 ? 3 : 2))); };
+      lost.cellColor = (r) => (over(r) ? '#f87171' : undefined);
+      lost.title = (_v, r) => (over(r) ? t('comparison.demagLossOver', { limit: BR_LOSS_LIMIT_PCT }) : undefined);
+      return lost;
+    })(),
   ];
 }

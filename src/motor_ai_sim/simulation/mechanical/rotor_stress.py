@@ -2070,6 +2070,26 @@ MPA = 1e-6
 SF_CLAMP = 1e3
 
 
+#: The limits the area behind a magnet's safety factor is counted at: the required
+#: factor (``report.SF_ACCEPT``) and the strength itself.
+SF_LIMITS = (3.0, 1.0)
+
+
+def below_limits(sf: np.ndarray, area_m2: np.ndarray, n_sym: int) -> List[Dict[str, Any]]:
+    """How much of a part lies below each limit: elements and mm2 of the whole rotor,
+    and the share of the part.  The lowest factor alone does not tell a contact point
+    of 0.15 mm2 from a cross-section that fails."""
+    total = float(area_m2.sum())
+    out = []
+    for lim in SF_LIMITS:
+        low = sf < lim
+        a = float(area_m2[low].sum())
+        out.append({"limit": lim, "elements": int(low.sum()) * int(n_sym),
+                    "area_mm2": a * 1e6 * n_sym,
+                    "share_pct": 100.0 * a / total if total > 0.0 else 0.0})
+    return out
+
+
 def _sf_term(strength: float, stress: np.ndarray) -> np.ndarray:
     """strength / stress where the stress is damaging, +inf where it is not.
 
@@ -3846,6 +3866,8 @@ def solve_rotor_stress(polys: dict,
                 "min": float(sf_m.min()),
                 "p05": _pct(sf_m, 5.0),
                 "criterion": sf_criterion_text(pm, name),
+                **({"below": below_limits(sf_m, area[m], n_sym)}
+                   if name == "magnet" else {}),
             }
             parts_out[name] = {
                 "material": pm.material,

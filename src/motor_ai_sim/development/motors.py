@@ -42,7 +42,7 @@ _METRIC_KEYS = {
     "i_phase_rms_a", "i1_phase_rms_a",
     "t_ripple_pct",
     "demag", "demag_flag", "demag_occurred", "demagnetized",
-    "demagnetisation", "demagnetization",
+    "demagnetisation", "demagnetization", "demag_loss_pct",
 }
 
 class MotorRef(BaseModel):
@@ -1092,6 +1092,11 @@ def _comparison_projection(duty: dict, stored: dict, k_now: float | None = None)
     demag = _demag_flag(result_raw, summary_raw, coupled_em_raw)
     if demag is not None:
         comparison["demag"] = demag
+    # …and HOW MUCH of the magnets is lost for good: the flag is also true where demagnetisation was only calculated
+    from motor_ai_sim.demag_limit import loss_pct
+    lost = next((v for v in map(loss_pct, (result_raw, summary_raw, coupled_em_raw)) if v is not None), None)
+    if lost is not None:
+        comparison["demag_loss_pct"] = lost
     # THE SHAFT-POWER CONVENTION (owner 2026-11-25, motor_ai_sim.shaft_convention): the headline torque, power,
     # efficiency and torque density of a row come from ONE source and carry that source's convention.  A marked summary
     # (or, without a summary, a marked coupled run) gives them at the coupling, its 3-D factor already inside: they are

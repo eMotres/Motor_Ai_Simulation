@@ -10,9 +10,10 @@ every place, so pieces at the same place of the poles share the worst of what an
 every field, and the whole magnet would fade.
 
 **Currents.**  :class:`BlockCurrents` solves ``curl(J / sigma) = -dB/dt`` with ``J = curl T`` in blocks of finite length, whole or sliced along the shaft:
-no current leaves a block.  ``dB/dt`` comes from two neighbouring positions of the rotor, in the rotor's own frame, where the magnets do not move.  Left
-out: the field of these currents themselves.  At the frequencies of the slots the skin depth of sintered magnets is 10 mm and more; the 2-D solver, which
-has it, says what that costs.
+no current leaves a block.  ``dB/dt`` is that of the whole history of every point, in the rotor's own frame, where the magnets do not move: one sixth of a
+period is solved, and what a pole will hold in the next ones other poles hold now (:func:`sheet_loss.sixth_turn`).  A difference between neighbouring positions
+would lose 5 % of what the sixth harmonic makes and 19 % of the twelfth at 48 positions in a period.  Left out: the field of these currents themselves.  At the
+frequencies of the slots the skin depth of sintered magnets is 10 mm and more; the 2-D solver, which has it, says what that costs.
 
 Elements: second-order edge functions in the plane times quadratics along the shaft for ``T`` in the plane, quadratics times a constant for ``T`` along it.
 More is not needed: any other ``T`` along the shaft can be moved into the plane without changing ``J``.  The two parts do not see each other, and along the
@@ -274,11 +275,12 @@ class BlockCurrents:
 
 
 class MagnetLoss:
-    """Eddy-current loss of all magnets of a machine from its fields at consecutive positions of the rotor.
+    """Eddy-current loss of all magnets of a machine from its fields at the positions of one sixth of an electrical period.
 
         m = MagnetLoss(machine, conductivity, slice_mm=0.0);  m.see(solution) ... ;  m.loss(seconds between two positions)
 
-    ``slice_mm`` > 0: the magnets are cut along the shaft into insulated slices of about this length."""
+    ``slice_mm`` > 0: the magnets are cut along the shaft into insulated slices of about this length.  The poles must be copies of one another, as those of a
+    machine built with ``steps`` are."""
 
     def __init__(self, machine, conductivity: float, slice_mm: float = 0.0, *, refine: float = 1.0):
         from .wound_machine import _grow
@@ -299,6 +301,7 @@ class MagnetLoss:
         self.z = np.concatenate([1e-3 * m + self.block.z for m, _w in self.slices])                         #: heights [m] at which the field is wanted
         self.copies, self.fields = float(sec.n_sectors), []
         self.slice_mm, self.count = long, n
+        self.later = self._later(s, sec)
 
     @staticmethod
     def sample(sol: OmegaSolution, tri: np.ndarray, z: np.ndarray) -> np.ndarray:
@@ -310,20 +313,64 @@ class MagnetLoss:
     def see(self, sol: OmegaSolution) -> None:
         self.fields.append(self.sample(sol, self.tri, self.z))
 
+    def _later(self, s, sec) -> List[Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]]:
+        """For every sixth of a period until a pole meets its own field again: ``(point, cos, sin, sign)``, for the six points of all triangles in a row the
+        point that holds now what this one will hold then, and how the vector is turned back."""
+        from .sheet_loss import sixth_turn
+        _angle, poles, sign = sixth_turn(sec)
+        xy = np.einsum("dcT,qc->dqT", s.p[:, s.t[:, self.tri]], TRI_L).reshape(2, -1)
+        r, a = np.hypot(xy[0], xy[1]), np.arctan2(xy[1], xy[0])
+        whole, find = 2.0 * math.pi / sec.n_sectors, s.finder()
+        number = np.full(s.T + 1, -1)                                                         # the last one for a point outside
+        number[self.tri] = np.arange(self.tri.size)
+        out = []
+        for k in range(2 * sec.pole_pairs // math.gcd(abs(poles), 2 * sec.pole_pairs)):
+            turn = k * math.radians(poles * 360.0 / sec.num_poles)
+            n = np.floor((a + turn) / whole + 1e-12)
+            b = a + turn - n * whole
+            t, lam = find(r * np.cos(b), r * np.sin(b))
+            far = np.abs(lam.T[:, None] - TRI_L[None]).max(2)                                  # (points, 6): which of the six points of that triangle it is
+            q = far.argmin(1)
+            if number[t].min() < 0 or far[np.arange(q.size), q].max() > 1e-5:
+                raise ValueError("the poles of this mesh are not copies of one another, their fields cannot stand for each other: build the machine with steps")
+            back = n * whole - turn
+            out.append((q * self.tri.size + number[t], np.cos(back), np.sin(back), sign ** k * np.where(n.astype(int) % 2 == 0, 1.0, -1.0 if sec.antiperiodic else 1.0)))
+        return out
+
+    def rates(self, seconds: float) -> np.ndarray:
+        """``dB/dt`` [T/s] in the magnets at the positions seen, ``(positions, 3, heights, 6, triangles)``: of the whole history of every point, exact for every
+        harmonic that these positions can hold (the derivative of the losses in 2-D, :func:`losses.periodic_derivative`)."""
+        from motor_ai_sim.simulation.losses import periodic_derivative
+        n, sixths = len(self.fields), len(self.later)
+        if n * sixths < 3:
+            raise ValueError("fewer than three positions of a history: no rate of change can be read from them")
+        D = periodic_derivative(seconds)(np.eye(n * sixths))[:n].reshape(n, sixths, n)
+        shape = self.fields[0].shape
+        out = np.zeros((n, *shape), np.float32)
+        for i in range(shape[1]):                                                             # height by height: the whole history at once would be large
+            B = np.stack([f[:, i] for f in self.fields]).astype(float).reshape(n, -1)
+            got = np.zeros((n, 3, shape[2] * shape[3]))
+            for k, (at, c, z, sign) in enumerate(self.later):
+                v = (D[:, k] @ B).reshape(n, 3, -1)[:, :, at] * sign
+                got[:, 0] += c * v[:, 0] - z * v[:, 1]
+                got[:, 1] += z * v[:, 0] + c * v[:, 1]
+                got[:, 2] += v[:, 2]
+            out[:, :, i] = got.reshape(n, 3, *shape[2:])
+        return out
+
     def loss(self, seconds: float) -> Dict[str, Any]:
-        """Mean power [W] of the whole machine between the first position seen and the last, and the power of every step."""
+        """Mean power [W] of the whole machine over the period, and the power at every position."""
         out = [self.copies * sum(w * p for (p, _x, _y), (_m, w) in zip(got, self.slices)) for got in self._steps(seconds)]
         return {"loss": float(np.mean(out)), "steps": out, "slices": self.count, "slice_mm": self.slice_mm}
 
     def _steps(self, seconds: float):
         n = self.block.z.size
-        for a, b in zip(self.fields[:-1], self.fields[1:]):
-            d = (b.astype(float) - a) / seconds
-            yield [self.block.solve(d[:, i * n:(i + 1) * n]) for i in range(len(self.slices))]
+        for d in self.rates(seconds):
+            yield [self.block.solve(d[:, i * n:(i + 1) * n].astype(float)) for i in range(len(self.slices))]
 
     def maps(self, seconds: float, levels: np.ndarray, same: Optional[np.ndarray] = None) -> Tuple[np.ndarray, np.ndarray, Dict[str, Any]]:
         """``(p, J, loss)`` for a picture on the slabs of the machine between the ``levels`` [m] from the middle of the stack to its end: the mean power density
-        ``(slabs, triangles)`` [W/m3], the current density ``(3, slabs, triangles)`` [A/m2] between the first two positions, the mean of every prism, and what
+        ``(slabs, triangles)`` [W/m3], the current density ``(3, slabs, triangles)`` [A/m2] at the first position, the mean of every prism, and what
         :meth:`loss` says.  ``same`` (:func:`same_places`): every magnet meets what the others meet now, so its mean over a period is the mean over the poles.
         The map is scaled to give the loss when it is summed up (its slabs are not those the currents were solved on)."""
         lev, h = np.asarray(levels, float), np.diff(np.asarray(levels, float))

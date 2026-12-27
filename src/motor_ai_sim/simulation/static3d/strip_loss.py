@@ -133,7 +133,8 @@ class StripLoss:
 
     def loss(self, frequency: float, harmonics: int = 9) -> Dict[str, Any]:
         """Watts beyond the plain resistance in all end turns of the machine at the electrical ``frequency`` [Hz], how they lie along the turn [W/m of one turn's
-        length, all strips of a coil] and over the harmonics; ``without_reaction``: the same if the currents did not weaken the field."""
+        length, all strips of a coil] and over the harmonics; ``without_reaction``: the same if the currents did not weaken the field.  What lies above
+        ``up_to_harmonic`` is left out."""
         By, Bd = self.history()
         n = len(By)
         w0, S = 2.0 * math.pi * frequency, self._shape
@@ -155,5 +156,5 @@ class StripLoss:
             total += p
             by.append((h * frequency, float((p * self.length).sum()) * 2 * self.coils))
         k = 2.0 * self.coils
-        return {"loss": float((total * self.length).sum()) * k, "without_reaction": float((plain * self.length).sum()) * k, "by_frequency": by,
+        return {"loss": float((total * self.length).sum()) * k, "without_reaction": float((plain * self.length).sum()) * k, "by_frequency": by, "up_to_harmonic": len(by),
                 "along_mm": (self.along / MM).tolist(), "per_metre": total.tolist(), "length_mm": float(self.length.sum() / MM), "width_over_skin_depth": w / math.sqrt(2.0 * self.rho / (w0 * MU0))}

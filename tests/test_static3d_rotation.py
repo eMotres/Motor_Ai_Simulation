@@ -151,8 +151,23 @@ def test_torque_is_the_change_of_the_co_energy(work):
     assert T[0] > 0.0                                                                                # gamma 0 drives the rotor the way it is counted
 
 
+def test_a_sixth_later_the_machine_is_in_the_same_state(work):
+    """Linkages and the field in the sheets, without current and with it: poles and coils are copies, what is left is the solver's tolerance.  One position
+    further the field is another one, and that is seen."""
+    from motor_ai_sim.simulation.static3d.sheet_loss import SheetLoss
+    for load in ((), (60.0, 20.0)):
+        linkages, field = work.symmetry(*load)
+        assert linkages < 2e-4 and field < 2e-3, (load, linkages, field)
+    q, n, start, seen = SheetLoss(work.machine, work.flat0), STEPS // 6, None, {}
+    for j in (0, n, n + 1):
+        start = work._flat(j, work.currents(j, 60.0, 20.0), start)
+        seen[j] = SheetLoss.sample(start, q.index)
+    assert q.apart(seen[0], seen[n]) < 2e-3 and q.apart(seen[0], seen[n + 1]) > 0.05 and q.samples == []
+    with pytest.raises(ValueError, match="between two positions"):
+        work._model(work.flat0, 0.5)
+
+
 def test_a_period(work):
-    assert work.symmetry(60.0, 20.0) < 2e-4                                                              # poles and coils are copies: what is left is the solver's tolerance
     r = work.period(60.0 / math.sqrt(2.0), 20.0, rpm=6000.0, ends=False, resistance=0.05)
     assert r["flat_torque"] == pytest.approx(r["flat_torque_from_linkages"], rel=0.01) and r["flat_torque"] > 0.0
     v = np.array(r["flat_voltage_phase"])
@@ -160,6 +175,10 @@ def test_a_period(work):
     two = work.period(60.0 / math.sqrt(2.0), 20.0, rpm=6000.0, ends=False, parallel=2)
     one = work.period(60.0 / math.sqrt(2.0), 20.0, rpm=6000.0, ends=False)
     assert two["flat_voltage_line_peak"] == pytest.approx(0.5 * one["flat_voltage_line_peak"], rel=1e-3)
+    closed = work.period(60.0 / math.sqrt(2.0), 20.0, rpm=6000.0, ends=False, delta=True)                # a delta: a phase between two terminals, without what all three share
+    v = np.array(closed["flat_voltage_phase"])
+    assert v == pytest.approx(np.array(one["flat_voltage_phase"]), abs=1e-3 * np.abs(v).max())
+    assert closed["flat_voltage_line_peak"] == pytest.approx(np.abs(v - v.mean(1, keepdims=True)).max()) and closed["flat_voltage_line_peak"] < 0.7 * one["flat_voltage_line_peak"]
     back = work.period(60.0 / math.sqrt(2.0), 200.0, rpm=6000.0, ends=False)                             # the current turned round: the machine brakes
     assert back["flat_torque"] < 0.0
 
@@ -209,11 +228,33 @@ def test_ends_take_torque_and_the_magnets_lose_and_are_new_again(work):
     assert three(work._flat(0, {})) == pytest.approx(new, rel=1e-6)
 
 
+def test_a_magnet_finds_its_whole_history_in_the_other_poles(work):
+    """Positions of one sixth give the rate of change of every point as a rotor solved all the way round does, until the poles meet the same field again."""
+    from motor_ai_sim.simulation.losses import periodic_derivative
+    from motor_ai_sim.simulation.static3d.magnets import MagnetLoss
+    q, n, start, full = MagnetLoss(work.machine, 6e5), STEPS // 6, None, []
+    assert len(q.later) == 7                                                                             # 14 poles: every other pole in a sixth, seven sixths to be back
+    for j in range(n * len(q.later)):
+        start = work._flat(j, work.currents(j, 60.0, 15.0), start)
+        full.append(MagnetLoss.sample(start, q.tri, q.z))
+    q.fields = full[:n]
+    B, dt = np.stack(full).astype(float), 1e-4
+    want, got = periodic_derivative(dt)(B)[:n], q.rates(dt)
+    assert np.linalg.norm(got - want) < 0.02 * np.linalg.norm(want)
+    P = q.loss(dt)
+    assert len(P["steps"]) == n
+    q.fields, q.later = full, q.later[:1]                                                                # the same from the whole round, no pole standing in for another
+    assert q.loss(dt)["loss"] == pytest.approx(P["loss"], rel=0.01)
+    # a difference between neighbouring positions is the rate half a step later, and too small: at 24 positions the sixth harmonic keeps 0.81 of its loss
+    steps = (np.roll(B, -1, axis=0) - B) / dt
+    assert np.linalg.norm(steps) < 0.97 * np.linalg.norm(periodic_derivative(dt)(B))
+
+
 def test_loss_in_the_magnets_falls_with_the_square_of_the_slice(work):
     from motor_ai_sim.simulation.static3d.magnets import MagnetLoss
     m = work.machine
     all4 = whole, *_rest = [MagnetLoss(m, 7.7e5, d) for d in (0.0, 1.0, 0.5, 0.25)]
-    for j in range(2):
+    for j in range(STEPS // 6):
         s = work.at(j, work.currents(j, 40.0, 0.0))["sol"]
         for q in all4:
             q.see(s)
@@ -260,6 +301,8 @@ def test_half_the_positions_and_what_is_brought_along(work):
     assert min(each) == pytest.approx(max(each), rel=1e-6)
     with pytest.raises(ValueError, match="whole number"):
         work.period(30.0, every=3)
+    with pytest.raises(ValueError, match="not among those solved"):
+        work.period(30.0, every=2, slopes=(1,), ends=False)
 
 
 def _co_energy(sol, times):

@@ -10,7 +10,7 @@ import pytest
 from motor_ai_sim.simulation.static3d.omega import MU0, EdgeField, Linear, OmegaModel, SheetIron
 from motor_ai_sim.simulation.static3d.prism import GW, PrismSpace
 from motor_ai_sim.simulation.static3d.sheet_eddies import SheetEddies
-from motor_ai_sim.simulation.static3d.sheet_loss import _AT, _FIT, SheetLoss, _Plane, sixth_turn
+from motor_ai_sim.simulation.static3d.sheet_loss import _AT, _FIT, SheetLoss, _Plane, sheet_resistivity, sixth_turn, steel_records
 
 from test_static3d_magnets import _torsion
 from test_static3d_real_coil import grid
@@ -125,3 +125,13 @@ def test_ends_of_a_stack_have_their_own_loss(work):
         assert copies * float(np.diff(work.machine.space.z)[g["slabs"]] @ of["density"] @ work.machine.space.area[g["tri"]]) == pytest.approx(of["along"] + of["across"], rel=1e-6)
     full = work.steel["whole"].loss(700.0, reaction=work.at(0, work.currents(0, 40.0 * math.sqrt(2.0), 0.0))["sol"], harmonics=2)["parts"]["stator"]
     assert 0.0 < full["across_with_reaction"] < full["across"]
+    # half the resistivity on the card of the stator's steel: twice the watts of the currents in its sheets, nothing else
+    from dataclasses import replace
+    cards = steel_records(work.machine.section)
+    assert sheet_resistivity(cards["stator"]) == (5.5e-7, False) and sheet_resistivity(SimpleNamespace(sigma=2.5e6)) == (pytest.approx(4e-7), True)
+    other = SheetLoss(work.machine, steels={**cards, "stator": replace(cards["stator"], sigma=1.0 / 2.75e-7)})
+    other.samples = work.steel["whole"].samples
+    new, old = (q.loss(100.0 * work.machine.section.pole_pairs)["parts"] for q in (other, work.steel["whole"]))
+    assert new["stator"]["across"] == pytest.approx(2.0 * old["stator"]["across"], rel=1e-9) and new["rotor"]["across"] == pytest.approx(old["rotor"]["across"], rel=1e-9)
+    assert (new["stator"]["resistivity"], new["stator"]["resistivity_of_the_card"], old["stator"]["resistivity_of_the_card"]) == (pytest.approx(2.75e-7), True, False)
+    assert new["stator"]["along"] == pytest.approx(old["stator"]["along"], rel=1e-9)

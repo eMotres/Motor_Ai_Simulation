@@ -18,18 +18,22 @@ Not here: the solid shaft and housing.  Units: SI, for the whole machine."""
 from __future__ import annotations
 
 import math
-from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
 import scipy.sparse as sp
 import scipy.sparse.linalg as spl
 
 from .omega import OmegaModel, OmegaSolution
+from .phases import sixth_shift
 from .prism import GW, TRI_L, TRI_W, _tri_p2
 from .sheet_eddies import SheetEddies, sheet_currents
 from .strip_coil import coil_angles_deg
 
-__all__ = ["SheetLoss", "sixth_turn", "steel_records"]
+__all__ = ["SheetLoss", "sixth_turn", "steel_records", "sheet_resistivity"]
+
+#: that of a steel with three per cent of silicon [Ohm m], for a card without a conductivity
+TYPICAL_RESISTIVITY = 5.5e-7
 
 #: three points of a triangle, exact for the square of a straight line
 _AT = np.array([[4.0, 1.0, 1.0], [1.0, 4.0, 1.0], [1.0, 1.0, 4.0]]) / 6.0
@@ -41,11 +45,10 @@ def sixth_turn(section) -> Tuple[float, int, int]:
     """``(angle, poles, sign)``: when the rotor has gone on by 60 electrical degrees, the stator holds its field of before, turned counter-clockwise by
     ``angle`` [deg]; every pole of the rotor holds what the one ``poles`` further on (counter-clockwise) held; both times ``sign``."""
     p, n = section.pole_pairs, len(coil_angles_deg(section.geo))
-    for i in sorted(range(-(n // 2), n // 2 + 1), key=lambda k: (abs(k), k < 0)):
-        m = 1.0 / 3.0 - 2.0 * p * i / n
-        if abs(m - round(m)) < 1e-9:
-            return 360.0 * i / n, int(round(m)), 1 if round(m) % 2 == 0 else -1
-    raise ValueError("%d coils and %d poles: this winding does not repeat itself every 60 electrical degrees" % (n, 2 * p))
+    turn = sixth_shift(n, p)
+    if turn is None:
+        raise ValueError("%d coils and %d poles: this winding does not repeat itself every 60 electrical degrees" % (n, 2 * p))
+    return 360.0 * turn[0] / n, turn[1], 1 if turn[1] % 2 == 0 else -1
 
 
 def steel_records(section) -> Dict[str, Any]:
@@ -65,6 +68,12 @@ def steel_records(section) -> Dict[str, Any]:
     return out
 
 
+def sheet_resistivity(card: Any) -> Tuple[float, bool]:
+    """Resistivity of a sheet steel [Ohm m], and whether its card says it (a card without one gives 0 S/m: then it is that of a common silicon steel)."""
+    sigma = float(getattr(card, "sigma", 0.0) or 0.0)
+    return (1.0 / sigma, True) if sigma > 0.0 else (TYPICAL_RESISTIVITY, False)
+
+
 def _spin(v: np.ndarray, angle: np.ndarray) -> np.ndarray:
     c, s = np.cos(angle), np.sin(angle)
     return np.stack([c * v[0] - s * v[1], s * v[0] + c * v[1]])
@@ -73,11 +82,12 @@ def _spin(v: np.ndarray, angle: np.ndarray) -> np.ndarray:
 class SheetLoss:
     """``m = SheetLoss(machine); m.see(solution) ...  (the positions of one sixth of a period, in order); m.loss(electrical frequency)``.
 
-    ``model``: the machine without ends (``machine.plane()``) instead of the whole one."""
+    ``model``: the machine without ends (``machine.plane()``) instead of the whole one.  ``resistivity`` [Ohm m]: of all sheets, instead of what the card of
+    every steel says (:func:`sheet_resistivity`)."""
 
-    def __init__(self, machine, model: Optional[OmegaModel] = None, *, steels: Optional[Mapping[str, Any]] = None, resistivity: float = 5.5e-7):
+    def __init__(self, machine, model: Optional[OmegaModel] = None, *, steels: Optional[Mapping[str, Any]] = None, resistivity: Optional[float] = None):
         self.model = machine.model if model is None else model
-        self.section, self.resistivity = machine.section, float(resistivity)
+        self.section = machine.section
         sec, s = self.section, self.model.space
         steels = steel_records(sec) if steels is None else steels
         name_of = {v: k for k, v in machine.names.items()}
@@ -97,8 +107,9 @@ class SheetLoss:
                 sixths, back = 2 * sec.pole_pairs // math.gcd(abs(self.poles), 2 * sec.pole_pairs), math.radians(self.poles * 360.0 / sec.num_poles)
             else:
                 sixths, back = 6, -math.radians(self.angle)
+            rho, said = (float(resistivity), True) if resistivity else sheet_resistivity(steels[name])
             q = {"index": i, "name": name, "steel": steels[name], "law": g["law"], "tri": tri, "slabs": g["slabs"], "rotor": rotor, "sixths": sixths,
-                 "area": np.tile(s.area[tri] / 3.0, 3)}
+                 "area": np.tile(s.area[tri] / 3.0, 3), "resistivity": rho, "said": said}
             q["images"] = [self._image(tri, xy, k * back, self.sign ** k) for k in range(sixths)]
             self.parts.append(q)
         if not self.parts:
@@ -153,6 +164,22 @@ class SheetLoss:
                 out.append(np.concatenate([_spin(v[:2], turn), v[2:]]) * sign)
         return np.stack(out, 1)
 
+    def apart(self, before: List[np.ndarray], after: List[np.ndarray]) -> float:
+        """By how much a field (what :meth:`sample` brings) differs from what the symmetry makes of the one 60 electrical degrees earlier: root mean square of
+        the difference over that of the field, in the worst slab of the worst part."""
+        mine, worst = self.samples, 0.0
+        try:
+            for i, q in enumerate(self.parts):
+                for k in range(len(q["slabs"])):
+                    self.samples = [before]
+                    want = self.history(i, k)[:, 1 % q["sixths"]]
+                    self.samples = [after]
+                    off = self.history(i, k)[:, 0] - want
+                    worst = max(worst, math.sqrt(float((off ** 2).sum(0) @ q["area"]) / float((want ** 2).sum(0) @ q["area"])))
+        finally:
+            self.samples = mine
+        return worst
+
     # ── losses ──
     def loss(self, frequency: float, *, density: bool = False, reaction: Optional[OmegaSolution] = None, harmonics: int = 7) -> Dict[str, Any]:
         """Watts of the whole machine at the electrical ``frequency`` [Hz].  Per part: ``along``, the flux along the sheets by the law of the application
@@ -171,7 +198,7 @@ class SheetLoss:
             dt = periods / (frequency * frames)
             steel, kf = q["steel"], q["law"].kf
             rows, dens, b = [], np.zeros((len(q["slabs"]), q["tri"].size)), []
-            plane = _Plane(s, q["tri"], kf / self.resistivity)
+            plane = _Plane(s, q["tri"], kf / q["resistivity"])
             surface = effective_loss_surface(steel) if density else None
             for k, slab in enumerate(q["slabs"]):
                 B, h, terms = self.history(i, k), float(s.h[slab]), {}
@@ -198,7 +225,8 @@ class SheetLoss:
             top = np.argsort(-each.sum(0))[:8]
             e: Dict[str, Any] = {"along": max(table, formula) if table else formula, "table": table, "formula": formula, "along_by_slab": by.tolist(),
                                  "across": float(each.sum()), "across_by_slab": each.sum(1).tolist(), "across_by_frequency": [(float(freq[j]), float(each[:, j].sum())) for j in sorted(top)],
-                                 "levels_mm": (1e3 * s.z[np.r_[q["slabs"], q["slabs"][-1] + 1]]).tolist(), "rotor": q["rotor"]}
+                                 "levels_mm": (1e3 * s.z[np.r_[q["slabs"], q["slabs"][-1] + 1]]).tolist(), "rotor": q["rotor"],
+                                 "resistivity": q["resistivity"], "resistivity_of_the_card": q["said"]}
             if density:
                 e["density"] = dens.astype(np.float32)
             if reaction is not None and not q["rotor"]:
@@ -211,7 +239,7 @@ class SheetLoss:
     def _weakened(self, sol: OmegaSolution, part: int, b: List[np.ndarray], each: np.ndarray, freq: np.ndarray, harmonics: int) -> Dict[str, Any]:
         q = self.parts[part]
         number = self.model._iron[q["index"]]["number"]
-        e = SheetEddies(sol, {number: 1.0 / self.resistivity})
+        e = SheetEddies(sol, {number: 1.0 / q["resistivity"]})
         order = np.argsort(-each.sum(0))[:harmonics]
         done = {}
         for j in sorted(order):

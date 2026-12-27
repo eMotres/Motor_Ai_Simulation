@@ -250,12 +250,14 @@ class WoundMachine:
             out[:, j] = [q.linkage[k] for k in names]
         return names, out
 
-    def impedances(self, frequencies: Sequence[float], at: OmegaSolution, *, sheet_resistivity: float = 5.5e-7) -> Dict[float, Dict[str, Any]]:
+    def impedances(self, frequencies: Sequence[float], at: OmegaSolution, *, sheet_resistivity: Optional[float] = None) -> Dict[float, Dict[str, Any]]:
         """What a meter with a small alternating current sees around a solved state: per frequency [Hz] the matrices ``"L"`` [H] and ``"R"`` [Ohm] between the
-        phases (all coils in series), with the currents in the plane of the sheets (:mod:`sheet_eddies`; ``sheet_resistivity`` of the steel, Ohm m).  ``"R"`` is
-        the loss in the sheets alone: the resistance of the copper is not in it."""
+        phases (all coils in series), with the currents in the plane of the sheets (:mod:`sheet_eddies`; ``sheet_resistivity`` [Ohm m] instead of what the cards
+        of the steels say).  ``"R"`` is the loss in the sheets alone: the resistance of the copper is not in it."""
+        from . import sheet_loss
         from .sheet_eddies import SheetEddies
-        e = SheetEddies(at, {self.names[r.name]: 1.0 / sheet_resistivity for r in self.section.regions if r.kind == "iron"})
+        cards = sheet_loss.steel_records(self.section)
+        e = SheetEddies(at, {self.names[n]: 1.0 / (sheet_resistivity or sheet_loss.sheet_resistivity(card)[0]) for n, card in cards.items()})
         return {float(f): e.at(float(f)) for f in frequencies}
 
     def plane(self) -> OmegaModel:

@@ -135,7 +135,7 @@ def runs(tmp_path_factory):
 
 #: public motors at work: folder, configuration, the point, sizes of the mesh
 AT_WORK = {"12 slots": ("CIANO14 30_10", "L10.yaml", {"current_A_rms": 28.0, "rpm": 15000.0, "connection": "2S", "coil_temp_c": 100.0}, {"h_solid_mm": 2.0, "h_winding_mm": 2.0, "n_angles": 24}),
-           "24 slots": ("100 mm \u00b7 24s-28p mid-torque", "L15.yaml", {"current_A_rms": 30.0, "rpm": 3800.0, "connection": "2P", "star_delta": "delta", "coil_temp_c": 100.0}, {"h_solid_mm": 6.0, "h_winding_mm": 5.0, "n_angles": 12})}
+           "24 slots": ("100 mm \u00b7 24s-28p mid-torque", "L15.yaml", {"current_A_rms": 30.0, "rpm": 3800.0, "connection": "2S-2P", "star_delta": "delta", "coil_temp_c": 100.0}, {"h_solid_mm": 6.0, "h_winding_mm": 5.0, "n_angles": 12})}
 
 
 @pytest.fixture(scope="module", params=list(AT_WORK))
@@ -200,6 +200,54 @@ def test_current_against_the_magnets_weakens_them(runs):
     assert against["demag_margin_min_T"]["value"] < idle["demag_margin_min_T"]["value"] - 0.01
 
 
+def test_what_speaks_against_a_period():
+    """The mean torque must be the work of the currents, the magnets must have come to rest; what cannot be judged is not called right."""
+    good = {"torque": 10.0, "torque_from_linkages": 10.05, "lost": {"settled": True}}
+    assert real._doubts(good, 11.0) == ([], {"torque_from_linkages_Nm": 10.05, "work_apart_pct": pytest.approx(0.5)})
+    assert real._doubts({**good, "torque_from_linkages": 10.2}, 11.0)[0] == ["work_apart"]
+    assert real._doubts({**good, "torque": 0.01, "torque_from_linkages": -0.01}, 11.0) == ([], {"torque_from_linkages_Nm": -0.01, "work_apart_pct": pytest.approx(100.0 * 0.02 / 2.2)})
+    assert real._doubts({**good, "torque_from_linkages": math.nan, "lost": {"settled": False}}, 11.0)[0] == ["work_apart", "magnets_still_losing"]
+    assert real._doubts({"torque": 0.0, "torque_from_linkages": 0.0}, 0.0) == ([], {})                                             # no current: nothing to check
+
+
+@pytest.mark.parametrize("n, want", [(1, [0]), (3, [0, 1, 2]), (4, [0, 1, 2, 3]), (6, [0, 1, 2, 3, 4, 5]), (8, [0, 2, 4, 6]), (16, [0, 4, 8, 12]), (32, [0, 8, 16, 24])])
+def test_an_inductance_is_read_at_places_that_cancel_its_ripple(n, want):
+    """It repeats itself every 60 degrees.  Four places within them leave nothing of the harmonics 6, 12 and 18; two of them would keep the twelfth."""
+    assert list(real._spread(n)) == want
+    if len(want) == 4:
+        x = 2.0 * np.pi * np.array(want) / (6 * n)
+        assert [abs(np.cos(h * x + 0.3).mean()) < 1e-12 for h in (6, 12, 18, 24)] == [True, True, True, False]
+
+
+def test_a_machine_that_is_another_one_after_a_sixth_is_refused():
+    class Machine:
+        def __init__(self, *got):
+            self.got, self.asked = list(got), []
+
+        def symmetry(self, amplitude=0.0, gamma=0.0):
+            self.asked.append((amplitude, gamma))
+            return self.got.pop(0)
+
+    fine = Machine((1e-4, 1e-3), (2e-4, 5e-3))
+    real._repeats(fine, 12.0, 30.0)
+    assert fine.asked == [(0.0, 0.0), (12.0, 30.0)]
+    with pytest.raises(ValueError, match="without current: its linkages are 3 % apart"):
+        real._repeats(Machine((0.03, 1e-3)), 12.0, 30.0)
+    with pytest.raises(ValueError, match="with the current of this point.*sheets 9 %"):                                             # the linkages of the magnets alone would not have shown it
+        real._repeats(Machine((1e-4, 1e-3), (1e-3, 0.09)), 12.0, 30.0)
+
+
+def test_paths_that_do_not_share_the_current_evenly_are_refused(monkeypatch):
+    from types import SimpleNamespace
+    from motor_ai_sim.simulation.geometry_2d import build_winding_layout
+    from motor_ai_sim.simulation.static3d import winding3d
+    monkeypatch.setattr(winding3d, "winding_layout", lambda s: build_winding_layout(s.slots, s.pole_pairs))
+    odd = SimpleNamespace(slots=24, pole_pairs=11)
+    assert real._paths({"connection": "2S-2P"}, odd) == 2 and real._paths({}, odd) == 1
+    with pytest.raises(ValueError, match="4 parallel paths"):
+        real._paths({"connection": "4P"}, odd)
+
+
 def test_values_between_the_solved_ones_follow_the_same_series():
     x = 2.0 * np.pi * np.arange(24) / 24
     wave = lambda t: np.cos(t - 0.4) + 0.2 * np.sin(5.0 * t)                                                                       # noqa: E731
@@ -225,6 +273,11 @@ def test_a_period_gives_every_number_of_the_page_but_two(at_work):
     t = compare.tables(run.doc, {"missing": "no_run"})
     assert t["total"]["value"] is None and "not_complete" in t["total"]["notes"]
     assert any(p["stage"] == "solve" and "/" in p["text"] for p in told) and run.doc["solver"]["converged"] is True
+    how = run.doc["solver"]
+    assert how["work_apart_pct"] < 1.0 and "work_apart" not in run.doc["warnings"] and how["torque_from_linkages_Nm"] == pytest.approx(n["torque_mean_Nm"], rel=0.01)
+    assert how["positions"] == 2 * (spec["settings"]["n_angles"] // 6) and how["inductance_positions"] == 4
+    assert how["magnet_slices"] >= 1 and how["magnet_slice_mm"] * how["magnet_slices"] == pytest.approx(spec["geometry"]["motor_length"])
+    assert how["sheet_resistivity_assumed"] == ["stator", "rotor"] and set(how["sheet_resistivity_Ohm_m"].values()) == {5.5e-7}            # the card of this steel says nothing
     assert ("delta_current_missing" in run.doc["warnings"]) == (spec["inputs"]["star_delta"] == "delta")                        # what a closed triangle has on top is named
     assert [p["fraction"] for p in told] == sorted(p["fraction"] for p in told)
 

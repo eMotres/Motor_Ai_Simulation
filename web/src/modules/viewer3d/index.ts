@@ -15,9 +15,9 @@ export * from './internal/fieldOutput';
 export * from './internal/fieldScale';
 export { guardCanvas } from './internal/webglGuard';
 // Flow and heat (CFD): surfaces, stream lines and movable cuts of a flow result round the real motor.
-export { default as FlowSceneViewer } from './internal/FlowSceneViewer';
+export { default as FlowSceneViewer, FLOW_VIEW } from './internal/FlowSceneViewer';
 export type { FlowSceneViewerProps, FlowLayer, FlowSection, FlowProbe } from './internal/FlowSceneViewer';
-export { isFlat, parseFlowGlb, stackOf, normalOf, rangeMost, rangeOf } from './internal/flowCut';
+export { facing, isFlat, parseFlowGlb, planeOfPart, stackOf, normalOf, rangeMost, rangeOf } from './internal/flowCut';
 export type { FlowPart, FlowRepeat, FlowStack } from './internal/flowCut';
 // The 3-D field view: a solved volume with sections, arrows and field lines; the arithmetic runs in a background thread (fieldVolume.worker.ts).
 export { default as FieldVolumeViewer } from './internal/FieldVolumeViewer';

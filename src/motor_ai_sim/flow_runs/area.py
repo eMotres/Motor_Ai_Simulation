@@ -12,7 +12,7 @@ from __future__ import annotations
 import math
 from typing import Any, Dict, List, Mapping, Optional
 
-from .compared import AREA, PATTERNS, ROUNDING, SHAPES
+from .compared import AREA, OUTSIDE, PATTERNS, ROUNDING, SHAPES
 from .compared import SLOWEST as SLOWEST_RPM
 
 FIELD = {"clearance": "motor", "surface": "rpm", "air": "air_speed_ms", "reynolds": "rpm", "taylor": "rpm", "mach": "rpm"}
@@ -85,9 +85,9 @@ def poles_in_flow(slots: int, poles: int, is_open: bool) -> int:
 
 def not_compared(shape: Mapping[str, Any], is_open: bool) -> List[Dict[str, Any]]:
     """What of this motor nobody has calculated and looked at before; empty = nothing.  ``shape``: lengths in clearances (``mouth`` may be two of them) and ``slots``, ``poles``,
-    ``poles_in_flow``; what it does not say is not judged here.  ``[{"key", "value", "low", "high", "shown"}]`` and ``[{"key": "pattern", "slots", "poles", "flow", "checked"}]``."""
+    ``poles_in_flow``, of a whole motor also ``around``; what it does not say is not judged here.  ``[{"key", "value", "low", "high", "shown"}]`` and ``[{"key": "pattern", "slots", "poles", "flow", "checked"}]``."""
     kind, out = "open" if is_open else "closed", []
-    for k, (lo, hi) in SHAPES[kind].items():
+    for k, (lo, hi) in {**SHAPES[kind], **{k: v for k, v in OUTSIDE.items() if k in shape}}.items():
         have = [v for v in (_count(x) for x in (shape.get(k) if isinstance(shape.get(k), (list, tuple)) else [shape.get(k)])) if v is not None]
         bad = [v for v in have if not (1.0 - ROUNDING) * lo <= v <= (1.0 + ROUNDING) * hi]
         if bad:

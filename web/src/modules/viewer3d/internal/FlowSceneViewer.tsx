@@ -14,7 +14,9 @@ import { ModelViewer } from './modelViewer';
 import NavigationCube from './NavigationCube';
 
 export interface FlowLayer { key: string; parts: readonly FlowPart[]; repeat?: FlowRepeat | null }
-export interface FlowSection extends CutPlane { key: string; /** also take away what stands in front of the plane */ away?: boolean }
+export interface FlowSection extends CutPlane { key: string; /** also take away what stands in front of the plane */ away?: boolean; /** mm in front of the plane where that begins: a stored cut lies in its plane only nearly */ slack?: number }
+/** From where the camera looks when a picture opens. */
+export const FLOW_VIEW = [1, -1, 1] as const;
 export interface FlowProbe { value: number | null; name: string; x: number; y: number; z: number }
 export interface FlowSceneViewerProps {
   /** another result: the camera frames it anew */
@@ -28,6 +30,8 @@ export interface FlowSceneViewerProps {
   stackRepeat?: FlowRepeat | null;
   sections: readonly FlowSection[];
   motor?: readonly ActiveMeshPart[] | null;
+  /** from where the camera looks when the picture opens and at its home; null = from above */
+  from?: readonly [number, number, number] | null;
   probeText: (p: FlowProbe) => string[];
   legendTitle: string;
   /** written over the picture, e.g. that it is not a result */
@@ -81,7 +85,7 @@ function dispose(root: Object3D): void {
 export function buildFlowScene(p: Pick<FlowSceneViewerProps, 'field' | 'scale' | 'layers' | 'stack' | 'stackRepeat' | 'sections' | 'motor'>): Group {
   const root = new Group(), to01 = normaliser(p.scale);
   root.name = 'Flow';
-  const away = p.sections.filter((s) => s.away).map((s) => new Plane(new Vector3(-s.n[0], -s.n[1], -s.n[2]), s.d + 1e-4));
+  const away = p.sections.filter((s) => s.away).map((s) => new Plane(new Vector3(-s.n[0], -s.n[1], -s.n[2]), s.d + (s.slack ?? 1e-4)));
   for (const layer of p.layers) for (const part of layer.parts) {
     const values = part.fields[p.field] ?? null, g = geometryOf(part.positions, values, part.index, to01), lines = part.mode !== 'triangles';
     const m = materialOf(!!values, lines ? 0 : 0.28, away);
@@ -134,11 +138,11 @@ function valueAt(hit: { object: Object3D; point: Vector3; face?: { a: number; b:
 }
 
 const FlowSceneViewer: React.FC<FlowSceneViewerProps> = (props) => {
-  const { sceneKey, field, scale, layers, stack, stackRepeat, sections, motor, legendTitle, stamp, contextLostText } = props;
+  const { sceneKey, field, scale, layers, stack, stackRepeat, sections, motor, from = null, legendTitle, stamp, contextLostText } = props;
   const { t } = useTranslation('model3d');
   const host = useRef<HTMLDivElement>(null), viewer = useRef<ModelViewer | null>(null), shown = useRef<Group | null>(null), framed = useRef('');
   const say = useRef(props.probeText); say.current = props.probeText;
-  const [direction, setDirection] = useState<readonly [number, number, number]>([1, -1, 1]);
+  const [direction, setDirection] = useState<readonly [number, number, number]>(FLOW_VIEW);
   const [up, setUp] = useState<readonly [number, number, number]>([0, 0, 1]);
   const [probe, setProbe] = useState<{ left: number; top: number; lines: string[]; flip: boolean } | null>(null);
   const [failed, setFailed] = useState(false);
@@ -189,11 +193,11 @@ const FlowSceneViewer: React.FC<FlowSceneViewerProps> = (props) => {
     if (!v) return;
     const next = buildFlowScene({ field, scale, layers, stack, stackRepeat, sections, motor }), before = shown.current, first = framed.current !== sceneKey && next.children.length > 0;
     shown.current = next;
-    v.setOwned(next, first);
+    v.setOwned(next, first, from);
     if (first) framed.current = sceneKey;
     if (before) dispose(before);
     setProbe(null);
-  }, [sceneKey, field, scale, layers, stack, stackRepeat, sections, motor]);
+  }, [sceneKey, field, scale, layers, stack, stackRepeat, sections, motor, from]);
 
   const bands = useMemo(() => Array.from({ length: N_BANDS }, (_, i) => N_BANDS - 1 - i), []);
   return <Box ref={host} data-testid="flow-view" sx={{ position: 'relative', width: '100%', height: '100%', overflow: 'hidden', bgcolor: 'var(--panel-2)', touchAction: 'none' }}>
@@ -209,7 +213,7 @@ const FlowSceneViewer: React.FC<FlowSceneViewerProps> = (props) => {
     {stamp && <Box data-testid="flow-stamp" sx={{ position: 'absolute', left: 0, right: 0, bottom: 14, zIndex: 3, textAlign: 'center', pointerEvents: 'none' }}>
       <Box component="span" sx={{ display: 'inline-block', px: 2, py: 0.75, borderRadius: 1, bgcolor: 'error.main', color: '#fff', fontWeight: 700, fontSize: 14 }}>{stamp}</Box></Box>}
     <Box sx={{ position: 'absolute', right: 8, top: 8, zIndex: 3 }}>
-      <NavigationCube cameraDirection={direction} cameraUp={up} onView={(x) => viewer.current?.view(x)} onHome={() => viewer.current?.home()} label={(x) => t(`cube.${x}`)} title={t('cube.title')} homeLabel={t('home')} />
+      <NavigationCube cameraDirection={direction} cameraUp={up} onView={(x) => viewer.current?.view(x)} onHome={() => { const v = viewer.current; if (v && from) { v.look(from); v.fit(); } else v?.home(); }} label={(x) => t(`cube.${x}`)} title={t('cube.title')} homeLabel={t('home')} />
     </Box>
     {probe && <Box data-testid="flow-probe" sx={{ position: 'absolute', zIndex: 4, left: probe.left, top: probe.top, transform: `translate(${probe.flip ? 'calc(-100% - 12px)' : '14px'}, 10px)`, px: 1, py: 0.5, borderRadius: 1, bgcolor: 'rgba(17,24,39,.93)', color: '#fff', fontSize: 12, lineHeight: 1.45, whiteSpace: 'nowrap', pointerEvents: 'none' }}>
       {probe.lines.map((l, i) => <Box key={l} sx={{ fontWeight: i === 0 ? 700 : 400 }}>{l}</Box>)}</Box>}

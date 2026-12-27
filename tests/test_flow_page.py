@@ -154,7 +154,7 @@ def test_which_checks_a_result_needs(tmp_path):
     assert judged(losses=[*good["losses"], {"id": "bearings", "watts": 0.0, "counted": True}])["missing"] == ["loop_bearing"]              # friction that hangs on the temperature of the bearing
     assert judged(settings={"fineness": "fine"})["missing"] == judged(coupling={**good["coupling"], "other_start": {"winding_c": 115.8}})["missing"] == ["loop_starts", "starts"]
     assert set(judged(variant="closed")["missing"]) == {"torque_balance", "top_speed"}
-    for other in ({"variant": None}, {"kind": "open_motor"}, {"kind": "propeller"}):                           # nothing it could have been held against
+    for other in ({"variant": None}, {"kind": "whole_motor"}, {"kind": "propeller"}):                           # nothing it could have been held against
         assert judged(**other)["missing"][0] == "reference_case"
     more = [*good["checks"], FAKE.check("of_its_own", "Something new", None, limit=20.0, ok=None)]
     assert judged(checks=more)["missing"] == ["Something new"]                   # a check of its own that nobody answered
@@ -394,11 +394,71 @@ def test_a_motor_that_nobody_compared_is_called_so(tmp_path):
     assert both["status"] == "preview" and both["preview"] == 48 and both["not_compared"][0]["key"] == "stack"      # both are told
 
 
+# ── a whole motor in the wash of its propeller ──
+
+def test_a_whole_motor_is_judged_by_checks_of_its_own(tmp_path):
+    good = FAKE.whole(tmp_path, OWN)
+    v, ids = R.verdict(good), R.required(good)
+    assert (v["status"], v["failed"], v["missing"], v["judged"]) == ("passed", [], [], len(ids)) and R.verdict(FAKE.whole(tmp_path, OWN, coupled=False))["status"] == "passed"
+    assert {"thrust", "stream", "wall_layers", "gap_mesh", "gap_one_shape", "loop_balance"} <= set(ids) and "watts" not in ids
+
+    def judged(**change):
+        return R.verdict({**good, **change})
+    for i in ids:
+        assert judged(checks=[c for c in good["checks"] if c["id"] != i])["missing"] == [i], i
+        bad = {"wall_layers": 80.0, "speed_limit": 0.1, "settled": 2, "swing": 9.0, "thrust": -3.0, "stream": 8.0, **{"gap_" + k: x for k, x in BEYOND.items()}}.get(i, BEYOND.get(i))
+        assert judged(checks=[{**c, "value": bad, "limit": 1e9, "ok": True} if c["id"] == i else c for c in good["checks"]])["failed"] == [i], i
+    wind = FAKE.whole(tmp_path, OWN, propeller=None)                             # without a propeller nobody asks for its thrust or its distance
+    assert R.verdict(wind)["status"] == "passed" and "thrust" not in R.required(wind) and "distance" not in [c["id"] for c in R.conditions(wind)]
+    assert R.verdict({**wind, "scope": {k: x for k, x in wind["scope"].items() if k != "propeller"}})["missing"] == ["scope"]      # but the file has to say so
+    failed = R.verdict(FAKE.whole(tmp_path, OWN, ok=False))
+    assert (failed["status"], failed["failed"], failed["usable"]) == ("failed", ["heat_balance"], False)
+
+
+def test_every_mesh_of_a_whole_motor_answers_for_itself(tmp_path):
+    good = FAKE.whole(tmp_path, OWN, coupled=False)
+    rows, paths = good["meshes"], good["heat_paths"]
+
+    def judged(k, key, value):
+        return R.verdict({**good, "meshes": [{**m, key: value} if i == k else m for i, m in enumerate(rows)]})
+    around = (("heat_balance_pct", 6.0, "heat_balance"), ("heat_out_w", 100.0, "heat_balance"), ("y_plus", 1.3, "y_plus"), ("layers_pct", 70.0, "wall_layers"), ("at_limit_pct", 0.4, "speed_limit"), ("open", 1, "settled"), ("swing_pct", 8.0, "swing"), ("thrust_pct", -4.0, "thrust"))
+    inside = (("reached_pct", 80.0, "gap_complete"), ("heat_out_w", 10.0, "gap_heat_balance"), ("mass_balance_pct", 2.0, "gap_mass_balance"), ("heat_halves_pct", 9.0, "gap_settled_heat"), ("viscous_number", 5.0, "gap_viscous_number"), ("unrecorded_pct", 30.0, "gap_records"),
+              ("recorded_turns", [0.6, 1.52], "gap_both_sides"), ("y_plus", 1.2, "gap_y_plus"), ("y_plus_sides", 4.4, "gap_y_plus_sides"), ("shape", "other lines", "gap_one_shape"), ("poles", 10, "gap_one_shape"), ("slots_g_s", 0.4, "stream"))
+    for these, which in ((around, (0, 1)), (inside, (2, 3))):
+        for key, bad, check in these:
+            for k in which:
+                assert judged(k, key, bad)["failed"] == [check], (key, k)
+                assert check in judged(k, key, None)["missing"], (key, k)
+    assert judged(0, "shape", "another skin")["failed"] == ["one_shape"] and judged(1, "slots_g_s", 0.4)["failed"] == ["stream"]
+    for gone in (rows[1:], rows[:3]):                                            # one mesh is no comparison: neither around the motor nor in its gap
+        assert R.verdict({**good, "meshes": gone})["missing"] == ["meshes"]
+    far = [{**rows[0], "value": 100.0}, *rows[1:]]
+    assert R.verdict({**good, "meshes": far, "mesh_study": {**good["mesh_study"], "levels": [{"cells": m["cells"], "value": m["value"]} for m in far[:2]]}})["failed"] == ["mesh"]
+    assert R.verdict({**good, "meshes": far})["missing"] == ["same_numbers"]
+    assert judged(2, "value", 9.0)["failed"] == ["gap_mesh"]                      # 6 of 15 W, three times: 15 % of the whole answer
+    moved = [{**k, "watts": k["watts"] + {"stator": -5.0, "outside": 5.0}.get(k["from"], 0.0)} for k in paths["links"]]      # the sum is right, but the gap has not calculated it like this
+    assert R.verdict({**good, "heat_paths": {**paths, "links": moved}})["failed"] == ["arrows"]
+    assert R.verdict({**good, "heat_paths": {**paths, "links": [{**k, "watts": 100.0} if k["to"] == "out" else k for k in paths["links"]]}})["failed"] == ["heat_balance"]
+    assert R.verdict({**good, "headline": [{**good["headline"][0], "value": 150.0}]})["missing"] == ["same_numbers"]
+
+
+def test_what_the_numbers_of_a_whole_motor_hold_for(tmp_path):
+    words = {"not_measured_motor", "one_motor", "conduction_app", "air_at", "no_transition_outside", "touching_parts", "no_radiation_out", "distance", "pole_pattern"}
+    for coupled, more in ((True, {"steps", "losses_held"}), (False, {"given_surfaces"})):
+        good = FAKE.whole(tmp_path, OWN, coupled=coupled)
+        assert {c["id"] for c in R.conditions(good)} == words | more | {"fans_metal"} and {c["id"] for c in R.conditions({**good, "conditions": []})} == words | more
+        for i in ("air_at", "no_radiation_out", "distance", "one_motor"):
+            assert R.verdict({**good, "conditions": [c for c in good["conditions"] if c["id"] != i]})["missing"] == ["conditions"], i
+    v = R.verdict({**good, "scope": {**good["scope"], "around": 28600}})         # slower air around a smaller motor than any that was compared
+    assert (v["status"], v["usable"]) == ("unproved", True) and [(x["key"], x["value"]) for x in v["not_compared"]] == [("around", 28600.0)]
+    assert R.verdict({**good, "scope": {k: x for k, x in good["scope"].items() if k != "around"}})["missing"] == ["scope"]
+
+
 def test_the_tables_are_those_of_the_solver():
     """One file that stands twice, beside the page and beside the solver: data only, and not part of the number of the solver."""
     text = (Path(A.__file__).parent / "compared.py").read_text(encoding="utf-8")
     made = {x.targets[0].id: ast.literal_eval(x.value) for x in ast.parse(text).body[1:]}
-    assert made == {"AREA": A.AREA, "SLOWEST": A.SLOWEST_RPM, "SHAPES": A.SHAPES, "ROUNDING": A.ROUNDING, "PATTERNS": A.PATTERNS}
+    assert made == {"AREA": A.AREA, "SLOWEST": A.SLOWEST_RPM, "SHAPES": A.SHAPES, "ROUNDING": A.ROUNDING, "PATTERNS": A.PATTERNS, "OUTSIDE": A.OUTSIDE}
     run = pytest.importorskip("motor_ai_sim.simulation.flow.run")
     assert (Path(run.__file__).parent / "compared.py").read_text(encoding="utf-8") == text and run.FINAL_STEPS == R.FINAL_STEPS
 
@@ -437,7 +497,7 @@ def test_every_reason_has_its_words_in_both_languages():
         asked = {*R.LIMITS, "reference_case", "meshes", "half_head", "same_numbers", "arrows", "fingerprint", "loop_settled", "starts", "scope", "conditions", "programs"}
         assert not asked - set(words["need"]), lang
         assert set(A.FIELD) == set(words["area"]) == set(A.AREA["open"]) and all("{value}" in w and "{low}" in w and "{high}" in w for w in words["area"].values())
-        assert set(words["shape"]) == {*A.SHAPES["open"], "pattern", "patternAs"} and all("{value}" in words["shape"][k] and "{low}" in words["shape"][k] and "{high}" in words["shape"][k] for k in A.SHAPES["open"])
+        assert set(words["shape"]) == {*A.SHAPES["open"], *A.OUTSIDE, "pattern", "patternAs"} and all("{%s}" % x in words["shape"][k] for k in (*A.SHAPES["open"], *A.OUTSIDE) for x in ("value", "low", "high"))
         assert set(R.WITH_NUMBER) <= {k for k, w in words["condition"].items() if "{value}" in w} and {"not_measured", "losses_held", "other_paths", "given_surfaces", "no_transition", "fresh_air"} <= set(words["condition"])
         assert set(R.USABLE) | {"failed", "unchecked", "unfinished"} <= set(words["verdict"]) and set(R.USABLE) | {"failed", "unchecked", "unfinished", "outdated"} <= set(words["runs"])
         assert {"not_compared", "poles", "preview", "shape_later"} <= set(words["hint"])

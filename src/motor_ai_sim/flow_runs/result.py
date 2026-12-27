@@ -35,21 +35,30 @@ MOST, LEAST = "<=", ">="
 LIMITS = {"complete": (LEAST, 99.9), "heat_balance": (MOST, 2.0), "mass_balance": (MOST, 0.5), "watts": (MOST, None), "y_plus": (MOST, 1.0), "y_plus_sides": (MOST, 4.0), "mesh": (MOST, 10.0),
           "settled_heat": (MOST, 3.0), "torque_balance": (MOST, 3.0), "top_speed": (MOST, 1.15), "settled_cross_flow": (MOST, 20.0), "viscous_number": (MOST, 2.0), "records": (MOST, 2.0), "both_sides": (MOST, 0.0), "one_shape": (MOST, 0.5),
           "loop_balance": (MOST, 2.0), "loop_table": (MOST, 1.0), "loop_change": (MOST, 0.3), "loop_in_out": (MOST, 0.3), "loop_bearing": (MOST, 5.0), "loop_starts": (MOST, 0.6), "loop_starts_bearing": (MOST, 5.0)}
+#: of the air around a whole motor: % of its walls under wall layers, % of the cells, reasons why it has not come to rest, % of the heat, % of the thrust, % of the air through the slot
+#: mouths.  Its gap is a calculation of its own, with the limits from above under names that begin with "gap_"
+_INSIDE = ("complete", "heat_balance", "mass_balance", "y_plus", "y_plus_sides", "mesh", "settled_heat", "viscous_number", "records", "both_sides", "one_shape")
+LIMITS.update({"wall_layers": (LEAST, 90.0), "speed_limit": (MOST, 0.001), "settled": (MOST, 0.0), "swing": (MOST, 5.0), "thrust": (MOST, 2.0), "stream": (MOST, 6.0)}, **{"gap_" + i: LIMITS[i] for i in _INSIDE})
 #: share of the heat that two ways of counting the same watts may differ by, and kelvin for the same temperature written twice
 SAME_WATTS, SAME_K = 0.01, 0.06
 #: what a result has to prove before its numbers are shown: every one of these checks is there and passed.  A kind without a list has no reference case
 #: behind it yet, so nothing can prove it; it gets its list together with that case.
 _GAP = ("complete", "heat_balance", "watts", "y_plus", "y_plus_sides", "mesh", "settled_heat", "viscous_number", "records", "both_sides", "one_shape")
-REQUIRED = {("gap", "open"): (*_GAP, "mass_balance"), ("gap", "closed"): (*_GAP, "torque_balance", "top_speed")}
+#: Behind the whole motor stand a cylinder with measured heat and one motor on a test stand; what the method missed there comes with every result (condition ``one_motor``).
+REQUIRED = {("gap", "open"): (*_GAP, "mass_balance"), ("gap", "closed"): (*_GAP, "torque_balance", "top_speed"),
+            ("open_motor", "open"): ("heat_balance", "y_plus", "wall_layers", "speed_limit", "settled", "mesh", "swing", "stream", *("gap_" + i for i in _INSIDE))}
 #: on top of those of its kind when losses and temperatures were ordered or delivered
 REQUIRED_COUPLED = ("loop_balance", "loop_table", "loop_change", "loop_in_out")
 #: numbers of ONE mesh (a row of ``meshes``) -> the check whose limit it has to keep by itself: a mesh that is out of balance is not made good by a finer one
 ROW = {"reached_pct": "complete", "heat_balance_pct": "heat_balance", "heat_halves_pct": "settled_heat", "viscous_number": "viscous_number", "unrecorded_pct": "records", "y_plus": "y_plus", "y_plus_sides": "y_plus_sides"}
 ROW_OPEN, ROW_CLOSED, ROW_DEEP = {"mass_balance_pct": "mass_balance"}, {"torque_pct": "torque_balance", "top_speed": "top_speed"}, {"cross_flow_pct": "settled_cross_flow"}
+ROW_AROUND, ROW_BLADES = {"heat_balance_pct": "heat_balance", "y_plus": "y_plus", "layers_pct": "wall_layers", "at_limit_pct": "speed_limit", "open": "settled", "swing_pct": "swing"}, {"thrust_pct": "thrust"}
+#: the arrows of a whole motor that its gap calculation answers for
+AT_GAP = ("rotor", "magnet", "stator", "winding")
 #: two meshes are two when the finer one has so many times the cells of the coarser one
 FINER = 1.3
 #: the conditions whose number has to be known; the others are words
-WITH_NUMBER = ("steps", "preview", "air_at", "no_radiation", "wash", "pole_pattern")
+WITH_NUMBER = ("steps", "preview", "air_at", "no_radiation", "wash", "pole_pattern", "no_radiation_out", "distance", "one_motor")
 _FILE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_\-]{0,79}\.glb$")
 _LISTS = ("inputs", "checks", "tables", "series", "views", "losses", "limits", "statements", "sources")
 
@@ -183,6 +192,8 @@ def required(doc: Mapping[str, Any]) -> Optional[tuple]:
     if need is None:
         return None
     settings, loop = _dict(doc.get("settings")), _dict(doc.get("coupling"))
+    if doc.get("kind") == "open_motor" and _dict(doc.get("scope")).get("propeller"):
+        need += ("thrust",)                                  # the blades are not in the mesh: they are there as forces on the air
     if doc.get("variant") == "closed" and any((_num(m.get("layers")) or 0) > 1 for m in _rows(doc.get("meshes"))):
         need += ("settled_cross_flow",)
     if loop or settings.get("coupled"):
@@ -255,14 +266,36 @@ class _Count:
             self.failed.setdefault(check, None)
 
 
-def _one_motor(rows: List[Dict[str, Any]], scope: Mapping[str, Any], c: _Count) -> None:
+def _levels(rows: List[Dict[str, Any]]) -> Optional[List[tuple]]:
+    """These meshes from coarse to fine as (cells, value); ``None`` = they are no comparison of two."""
+    out = sorted(((_num(m.get("cells")), _num(m.get("value"))) for m in rows), key=lambda x: x[0] or 0.0)
+    good = len(out) > 1 and all(v is not None and (n or 0.0) > 0.0 for n, v in out) and all(b >= FINER * a for (a, _), (b, _) in zip(out, out[1:]))
+    return out if good else None
+
+
+def _finest(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
+    return max(rows, key=lambda m: _num(m.get("cells")) or 0.0, default={})
+
+
+def _dims(m: Mapping[str, Any]) -> int:
+    return 3 if (_num(m.get("layers")) or 0) > 1 else 2
+
+
+def _told(doc: Mapping[str, Any], levels: List[tuple], unit: Any) -> bool:
+    """Is the study made of these meshes, and does the headline say what the finest of them says?"""
+    study = sorted(((_num(x.get("cells")), _num(x.get("value"))) for x in _rows(_dict(doc.get("mesh_study")).get("levels"))), key=lambda x: x[0] or 0.0)
+    answer = [_num(h.get("value")) for h in _rows(doc.get("headline")) if h.get("unit") == unit]
+    return len(study) == len(levels) and all(_near(a, n, 1e-3) and _near(b, v, 1e-3) for (a, b), (n, v) in zip(study, levels)) and any(_near(v, levels[-1][1], 1e-3) for v in answer)
+
+
+def _one_motor(rows: List[Dict[str, Any]], scope: Mapping[str, Any], c: _Count, check: str = "one_shape", role: str = "mesh") -> None:
     """Every case stands for the same motor: built from the same lines, with the poles that the scope names and the cross-section of the air of the finest mesh."""
     prints, areas, poles = [m.get("shape") for m in rows], [_num(m.get("air_mm2")) for m in rows], [_num(m.get("poles")) for m in rows]
-    finest = _num(max((m for m in rows if m.get("role") == "mesh"), key=lambda m: _num(m.get("cells")) or 0.0, default={}).get("air_mm2"))
+    finest = _num(_finest([m for m in rows if m.get("role") == role]).get("air_mm2"))
     if not all(prints) or None in areas or None in poles or not finest or _num(scope.get("poles_in_flow")) is None:
-        return c.yes("one_shape", None)
-    c.yes("one_shape", len(set(prints)) == 1 and set(poles) == {_num(scope["poles_in_flow"])})
-    c.number("one_shape", max((100.0 * (a / finest - 1.0) for a in areas), key=abs))
+        return c.yes(check, None)
+    c.yes(check, len(set(prints)) == 1 and set(poles) == {_num(scope["poles_in_flow"])})
+    c.number(check, max((100.0 * (a / finest - 1.0) for a in areas), key=abs))
 
 
 def _cases(doc: Mapping[str, Any], c: _Count) -> None:
@@ -276,20 +309,57 @@ def _cases(doc: Mapping[str, Any], c: _Count) -> None:
         c.yes("both_sides", _whole_window(m))
     if rows:
         _one_motor(rows, _dict(doc.get("scope")), c)
-    levels = sorted((m for m in rows if m.get("role") == "mesh"), key=lambda m: _num(m.get("cells")) or 0.0)
-    cells, values = [_num(m.get("cells")) for m in levels], [_num(m.get("value")) for m in levels]
-    if len(levels) < 2 or None in values or not all((x or 0.0) > 0.0 for x in cells) or any(b < FINER * a for a, b in zip(cells, cells[1:])):
+    meshes = [m for m in rows if m.get("role") == "mesh"]
+    levels, finest = _levels(meshes), _finest(meshes)
+    if levels is None:
         return c.missing.append("meshes")
     if is_open and not any(m.get("role") == "half_head" for m in rows):          # the lower end of the range comes from it
         c.missing.append("half_head")
-    c.number("mesh", mesh_pct(list(zip(cells, values)), 3 if (_num(levels[-1].get("layers")) or 0) > 1 else 2))
-    study = [(_num(x.get("cells")), _num(x.get("value"))) for x in _rows(_dict(doc.get("mesh_study")).get("levels"))]
-    answer = [_num(h.get("value")) for h in _rows(doc.get("headline")) if h.get("unit") == levels[-1].get("unit")]
-    if len(study) != len(levels) or not all(_near(a, c, 1e-3) and _near(b, v, 1e-3) for (a, b), c, v in zip(sorted(study, key=lambda x: x[0] or 0.0), cells, values)) or not any(_near(v, values[-1], 1e-3) for v in answer):
-        c.missing.append("same_numbers")
+    c.number("mesh", mesh_pct(levels, _dims(finest)))
+    if _told(doc, levels, finest.get("unit")):
+        c.yes("arrows", _arrows(doc, finest))
     else:
-        c.yes("arrows", _arrows(doc, levels[-1]))
+        c.missing.append("same_numbers")
     c.number("heat_balance", heat_open_pct(into, out, back))                     # the arrows as they are shown, the air that leaves with them
+
+
+def _whole_motor(doc: Mapping[str, Any], c: _Count) -> None:
+    """A motor in the wash, the same for it: every mesh of the air around it by itself; every mesh of its gap and slot mouths, which were calculated by themselves; what the answer hangs on
+    either of them; and that one stream goes through both."""
+    rows, scope = _rows(doc.get("meshes")), _dict(doc.get("scope"))
+    around, inside = ([m for m in rows if m.get("role") == x] for x in ("mesh", "gap"))
+    into, out, back = heat_through(doc)
+    mouths = [w for i, w in _given(doc).items() if i in AT_GAP]
+    taken = min(sum(w for w in mouths if w > 0), -sum(w for w in mouths if w < 0)) if mouths and None not in mouths else None
+    for m in around:
+        for key, check in {**ROW_AROUND, **(ROW_BLADES if scope.get("propeller") else {})}.items():
+            c.number(check, _num(m.get(key)))
+        c.number("heat_balance", heat_open_pct(_num(m.get("heat_in_w")), _num(m.get("heat_out_w"))))
+    for m in inside:
+        for key, check in {**ROW, **ROW_OPEN}.items():
+            c.number("gap_" + check, _num(m.get(key)))
+        c.number("gap_heat_balance", heat_open_pct(_num(m.get("heat_in_w")), _num(m.get("heat_out_w")), taken))
+        c.yes("gap_both_sides", _whole_window(m))
+    a, b, finest = _levels(around), _levels(inside), _finest(around)
+    if a is None or b is None or not a[-1][1]:
+        return c.missing.append("meshes")
+    prints, stream = [m.get("shape") for m in around], _num(finest.get("slots_g_s"))
+    c.yes("one_shape", len(set(prints)) == 1 if all(prints) else None)
+    _one_motor(inside, scope, c, "gap_one_shape", "gap")
+    c.number("mesh", mesh_pct(a, 3))
+    c.number("gap_mesh", mesh_pct(b, _dims(_finest(inside))) * abs(b[-1][1] / a[-1][1]))      # of the whole answer
+    for m in inside:
+        c.number("stream", 100.0 * (_num(m.get("slots_g_s")) / stream - 1.0) if stream and _num(m.get("slots_g_s")) is not None else None)
+    if _told(doc, a, finest.get("unit")):
+        c.yes("arrows", _arrows(doc, finest) and taken is not None and abs(sum(mouths) - b[-1][1]) <= SAME_WATTS * abs(a[-1][1]))
+    else:
+        c.missing.append("same_numbers")
+    c.number("heat_balance", heat_open_pct(into, out, back))
+
+
+def _given(doc: Mapping[str, Any]) -> Dict[str, Optional[float]]:
+    """What each surface gives to the air, W, by the arrows of the picture."""
+    return {str(k.get("from")): _num(k.get("watts")) for k in _rows(_dict(doc.get("heat_paths")).get("links")) if k.get("to") == "air"}
 
 
 def heat_through(doc: Mapping[str, Any]) -> tuple:
@@ -307,7 +377,7 @@ def _arrows(doc: Mapping[str, Any], finest: Mapping[str, Any]) -> bool:
     """Do the heat arrows speak of the same motor as the answer?  Open ends: together they are its watts.  Closed: what the rotor side gives lies between the smallest and the largest
     difference of temperature times its W/K.  A per cent cannot see that one of them is counted for a slice and the other one for the stack."""
     paths = _dict(doc.get("heat_paths"))
-    watts = {str(k.get("from")): _num(k.get("watts")) for k in _rows(paths.get("links")) if k.get("to") == "air"}
+    watts = _given(doc)
     at = {str(n.get("id")): _num(_dict(n.get("temperature_c")).get("mean")) for n in _rows(paths.get("nodes"))}
     value, side = _num(finest.get("value")), [w for w in ("rotor", "magnet") if w in watts]
     if value is None or not watts or None in watts.values():
@@ -356,7 +426,7 @@ def _again(doc: Mapping[str, Any], own: Mapping[str, tuple], need: Optional[tupl
     """The meshes and the starts of the rounds, each held against the limits by itself; nothing for a kind that has no reference case."""
     c = _Count(own)
     if need is not None:
-        _cases(doc, c)
+        (_whole_motor if doc.get("kind") == "open_motor" else _cases)(doc, c)
         if _dict(doc.get("coupling")):
             _starts(doc, c, "loop_starts" in need)
     return c
@@ -373,6 +443,8 @@ def not_compared(doc: Mapping[str, Any]) -> Optional[List[Dict[str, Any]]]:
     """What of this motor nobody has calculated and looked at before (``area.not_compared``), and what the solver says about it in its own words when this server sees nothing.  ``None`` = the
     result does not say enough about the motor."""
     s, kind = _dict(doc.get("scope")), str(doc.get("variant"))
+    if doc.get("kind") == "open_motor" and (_num(s.get("around")) is None or "propeller" not in s):
+        return None
     if kind not in A.SHAPES or any(_num(s.get(k)) is None for k in ("slots", "poles", "poles_in_flow")) or any(_num(x) is None for k in A.SHAPES[kind] for x in (s[k] if isinstance(s.get(k), list) and s[k] else [s.get(k)])):
         return None
     return A.not_compared(s, kind == "open") or [{"key": "words", "text": str(x)[:300]} for x in (s.get("outside") if isinstance(s.get("outside"), list) else [])[:6]]
@@ -384,8 +456,11 @@ def conditions(doc: Mapping[str, Any]) -> List[Dict[str, Any]]:
     said, scope = {str(c.get("id")): c for c in _rows(doc.get("conditions"))}, _dict(doc.get("scope"))
     steps, is_open = steps_of(doc), doc.get("variant") == "open"
     quick = steps is not None and steps < FINAL_STEPS
-    need = ["not_measured", *(["preview" if quick else "steps", "losses_held", "other_paths"] if _dict(doc.get("coupling")) else ["given_surfaces"]), "air_at", "no_radiation", "no_transition", *(["wash", "fresh_air"] if is_open else []),
-            *(["pole_pattern"] if _num(scope.get("poles_in_flow")) != _num(scope.get("poles")) else [])]
+    loop, poles = ["preview" if quick else "steps", "losses_held"] if _dict(doc.get("coupling")) else ["given_surfaces"], ["pole_pattern"] if _num(scope.get("poles_in_flow")) != _num(scope.get("poles")) else []
+    if doc.get("kind") == "open_motor":
+        need = ["not_measured_motor", *loop, "one_motor", "conduction_app", "air_at", "no_transition_outside", "touching_parts", "no_radiation_out", *(["distance"] if scope.get("propeller") else []), *poles]
+    else:
+        need = ["not_measured", *loop, *(["other_paths"] if len(loop) > 1 else []), "air_at", "no_radiation", "no_transition", *(["wash", "fresh_air"] if is_open else []), *poles]
     own = {"steps": steps, "preview": steps, "pole_pattern": _num(scope.get("poles_in_flow"))}
     line = lambda i, c: {"id": i, "text": str(c.get("text") or "")[:300], "value": own[i] if i in own else _num(c.get("value")), "unit": str(c.get("unit") or "")[:20]}  # noqa: E731
     return [line(i, said.get(i, {})) for i in need] + [line(i, c) for i, c in said.items() if i not in need and i not in own and c.get("text")]

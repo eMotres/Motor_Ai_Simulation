@@ -1,8 +1,8 @@
 // The picture of a result: which layers, which quantity, the cuts.  The files of the result are loaded together; what is a cut, a surface or a line is read from their shape.
 import React, { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, Box, Button, LinearProgress, MenuItem, Select, TextField, ToggleButton, ToggleButtonGroup, Tooltip } from '@mui/material';
+import { Alert, Box, Button, Checkbox, FormControlLabel, LinearProgress, MenuItem, Select, TextField, ToggleButton, ToggleButtonGroup, Tooltip } from '@mui/material';
 import { useTranslation } from 'react-i18next';
-import { FlowSceneViewer, isFlat, linScale, parseFlowGlb, rangeMost, rangeOf, stackOf, type FlowLayer, type FlowPart, type FlowProbe, type FlowRepeat, type FlowSection } from '../../modules/viewer3d';
+import { facing, FLOW_VIEW, FlowSceneViewer, isFlat, linScale, parseFlowGlb, planeOfPart, rangeMost, rangeOf, stackOf, type FlowLayer, type FlowPart, type FlowProbe, type FlowRepeat, type FlowSection } from '../../modules/viewer3d';
 import { useRememberedView } from '../../lib/useRememberedView';
 import { bool, oneOf, shape } from '../../lib/viewMemory';
 import { useActiveViewerAdapter } from '../model3d/ActiveModelAdapter';
@@ -12,7 +12,7 @@ import FlowSections from './FlowSections';
 import { named, reasons } from './FlowTables';
 
 interface Look { motor: boolean; surfaces: boolean; lines: boolean; cuts: boolean }
-const LOOK: Look = { motor: true, surfaces: false, lines: false, cuts: true };
+const LOOK: Look = { motor: true, surfaces: false, lines: false, cuts: true }, WHOLE: Look = { motor: false, surfaces: true, lines: false, cuts: true };      // the surfaces of a whole motor are the motor
 const readLook = shape<Look>({ motor: bool, surfaces: bool, lines: bool, cuts: bool });
 const LAYERS = ['motor', 'cuts', 'surfaces', 'lines'] as const;
 interface CutFile { file: string; label: string; on: boolean; parts: FlowPart[]; repeat: FlowRepeat | null }
@@ -20,7 +20,7 @@ interface Loaded { id: string; cuts: FlowPart[]; cutFiles: CutFile[]; surfaces: 
 
 /** `asked` = the picture of a result that failed a check is wanted all the same; the page keeps it, because the result can be fetched again while the picture opens. */
 const FlowPicture: React.FC<{ r: Result; height: string; asked: boolean; onAsk: () => void }> = ({ r, height, asked, onAsk }) => {
-  const { t } = useTranslation('flow'), usable = r.verdict.usable;
+  const { t } = useTranslation('flow'), usable = r.verdict.usable, whole = r.kind === 'open_motor', start = whole ? WHOLE : LOOK;
   const [data, setData] = useState<Loaded | null>(null), [error, setError] = useState<string | null>(null);
   const wanted = usable || asked, files = useMemo(() => r.views.flatMap((v) => v.files), [r]);
   useEffect(() => {
@@ -34,7 +34,8 @@ const FlowPicture: React.FC<{ r: Result; height: string; asked: boolean; onAsk: 
     return () => stop.abort();
   }, [r.id, files, wanted]);
 
-  const [look, setLook] = useRememberedView<Look>('flow.look', LOOK, (raw) => ({ ...LOOK, ...(readLook(raw) ?? {}) }));
+  const [look, setLook] = useRememberedView<Look>(whole ? 'flow.lookWhole' : 'flow.look', start, (raw) => ({ ...start, ...(readLook(raw) ?? {}) }));
+  const [cutOpen, setCutOpen] = useRememberedView<boolean>(whole ? 'flow.openWhole' : 'flow.open', whole, (raw) => (typeof raw === 'boolean' ? raw : null));       // the motor cut open at the stored cuts
   const [quantity, setQuantity] = useRememberedView<string>('flow.quantity', 'speed', (raw) => (typeof raw === 'string' && raw.length < 60 ? raw : null));
   const [cutsBy, setCutsBy] = useRememberedView<Record<string, SectionDef[]>>('flow.cuts', {}, (raw) => (raw && typeof raw === 'object' && !Array.isArray(raw) && Object.keys(raw).length < 40 ? Object.fromEntries(Object.entries(raw).flatMap(([k, v]) => { const s = readSections(v); return s ? [[k, s]] : []; })) : null));
   const fields = useMemo(() => fieldsOf(r.views), [r]), field = fields.find((f) => f.key === quantity) ?? fields[0];
@@ -47,10 +48,17 @@ const FlowPicture: React.FC<{ r: Result; height: string; asked: boolean; onAsk: 
     for (const p of [...(loaded?.cuts ?? []), ...(loaded?.surfaces ?? []).flatMap((s) => s.parts)]) for (let i = 0; i < p.positions.length; i += 3) { rr = Math.max(rr, Math.hypot(p.positions[i], p.positions[i + 1])); z0 = Math.min(z0, p.positions[i + 2]); z1 = Math.max(z1, p.positions[i + 2]); }
     return z0 <= z1 ? { r: rr, z0: stack ? stack.z[0] : z0, z1: stack ? stack.z[stack.z.length - 1] : z1 } : { r: 1, z0: 0, z1: 1 };
   }, [loaded, stack]);
+  // a whole motor opens with a look at its first cut along the shaft, a little from the side and from above; everything else from above
+  const from = useMemo<readonly [number, number, number] | null>(() => {
+    const c = whole ? loaded?.cutFiles.find((x) => x.on) : undefined, p = c ? planeOfPart(c.parts[0]) : null;
+    if (!p || Math.abs(p.n[2]) > 0.5) return null;
+    const [x, y] = facing(p, FLOW_VIEW).n;
+    return [x - 0.3 * y, y + 0.3 * x, 0.35];
+  }, [whole, loaded]);
   const motorKey = `${r.belongs_to.die}/${r.belongs_to.configuration}`, list = useMemo(() => cutsBy[motorKey] ?? startSections(reach), [cutsBy, motorKey, reach]);
 
   // the motor as the application builds it, turned and moved to nothing: the solver works in the same frame, only the stack may start at another height
-  const adapter = useActiveViewerAdapter(), sameMotor = r.outdated !== true;
+  const adapter = useActiveViewerAdapter(), sameMotor = r.outdated !== true && !whole;
   const motor = useMemo(() => {
     const parts = (adapter.parts ?? []).filter((p) => !['in_band', 'out_band', 'wire_insulation', 'slot_insulation'].includes(p.key));
     if (!parts.length || !loaded || !sameMotor) return null;
@@ -63,15 +71,18 @@ const FlowPicture: React.FC<{ r: Result; height: string; asked: boolean; onAsk: 
     return parts.map((p) => ({ ...p, opacity: p.key.startsWith('coil') ? 0.05 : p.key.startsWith('magnet') ? 0.3 : 0.16, vertices: nested || Array.isArray((p.vertices as number[][])[0]) ? (p.vertices as number[][]).map((q) => [q[0], q[1], q[2] + dz]) : (p.vertices as number[]).map((x, i) => (i % 3 === 2 ? x + dz : x)) }));
   }, [adapter.parts, loaded, sameMotor]);
 
+  // stored cuts that are switched on and hold the quantity; one without it would only stand in the way of the surfaces
+  const shownCuts = useMemo(() => (loaded && look.cuts && !stack ? loaded.cutFiles.filter((c) => storedKey.split('|').includes(c.file) && (!whole || !field || c.parts.some((p) => p.fields[field.key]))) : []), [loaded, look.cuts, stack, storedKey, whole, field]);
   const layers = useMemo<FlowLayer[]>(() => {
     if (!loaded) return [];
     const out: FlowLayer[] = [];
     if (look.surfaces) out.push(...loaded.surfaces.map((s, i) => ({ key: `surface${i}`, parts: s.parts, repeat: s.repeat })));
     if (look.lines) out.push(...loaded.lines.map((s, i) => ({ key: `lines${i}`, parts: s.parts, repeat: s.repeat })));
-    if (look.cuts && !stack) out.push(...loaded.cutFiles.filter((c) => storedKey.split('|').includes(c.file)).map((c) => ({ key: `cut ${c.file}`, parts: c.parts, repeat: c.repeat })));
+    out.push(...shownCuts.map((c) => ({ key: `cut ${c.file}`, parts: c.parts, repeat: c.repeat })));
     return out;
-  }, [loaded, look, stack, storedKey]);
-  const sections = useMemo<FlowSection[]>(() => (look.cuts && stack ? list.filter((s) => s.on).map((s) => ({ key: s.id, ...planeOf(s), away: s.away })) : []), [look.cuts, stack, list]);
+  }, [loaded, look, shownCuts]);
+  const sections = useMemo<FlowSection[]>(() => (look.cuts && stack ? list.filter((s) => s.on).map((s) => ({ key: s.id, ...planeOf(s), away: s.away }))
+    : cutOpen ? shownCuts.flatMap((c) => { const p = planeOfPart(c.parts[0]); return p ? [{ key: c.file, ...facing(p, FLOW_VIEW), away: true, slack: 1e-3 * reach.r }] : []; }) : []), [look.cuts, stack, list, cutOpen, shownCuts, reach]);
   // the range of the colours: most of the area, everything, or what was typed; the values themselves are never touched
   const [mode, setMode] = useRememberedView<'most' | 'all'>('flow.scale', 'most', oneOf(['most', 'all'] as const)), [own, setOwn] = useState<{ key: string; lo: number; hi: number } | null>(null);
   const range = useMemo<[number, number]>(() => {
@@ -94,14 +105,14 @@ const FlowPicture: React.FC<{ r: Result; height: string; asked: boolean; onAsk: 
     setQuantity(key);
     if (!loaded) return;
     const s = loaded.surfaces.some((x) => x.parts.some((p) => p.fields[key])), c = loaded.cuts.some((p) => p.fields[key]);
-    if (s && !c) setLook({ ...look, surfaces: true }); else if (c && !s) setLook({ ...look, cuts: true, surfaces: false });
+    if (s && !c) setLook({ ...look, surfaces: true }); else if (c && !s) setLook({ ...look, cuts: true, surfaces: whole && look.surfaces });
   };
   return <>
     <Box data-testid="flow-toolbar" sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 0.75, p: 0.75, borderBottom: '1px solid', borderColor: 'divider' }}>
       {field && <Select size="small" value={field.key} onChange={(e) => choose(e.target.value)} inputProps={{ 'aria-label': t('toolbar.quantity') }} sx={{ minWidth: 190 }}>
         {fields.map((f) => <MenuItem key={f.key} value={f.key}>{named(t, f.label)}{f.unit ? `, ${unitText(f.unit)}` : ''}</MenuItem>)}</Select>}
       <ToggleButtonGroup size="small" value={LAYERS.filter((k) => look[k])} onChange={(_, v: string[]) => setLook(Object.fromEntries(LAYERS.map((k) => [k, v.includes(k)])) as unknown as Look)} aria-label={t('toolbar.show')}>
-        {LAYERS.map((k) => <ToggleButton key={k} value={k} disabled={k === 'motor' && !sameMotor} sx={{ px: 1, py: 0.25, fontSize: 13, textTransform: 'none' }}>{t(`toolbar.${k}`)}</ToggleButton>)}
+        {LAYERS.filter((k) => !whole || k !== 'motor').map((k) => <ToggleButton key={k} value={k} disabled={k === 'motor' && !sameMotor} sx={{ px: 1, py: 0.25, fontSize: 13, textTransform: 'none' }}>{t(`toolbar.${k}`)}</ToggleButton>)}
       </ToggleButtonGroup>
       {usable && field && <>
         <Tooltip title={t(typedRange ? 'scale.typedTip' : `scale.${mode}Tip`)} arrow placement="top"><Select size="small" value={typedRange ? 'typed' : mode} onChange={(e) => { const v = e.target.value; if (v === 'typed') setOwn({ key: field.key, lo, hi }); else { setOwn(null); setMode(v as 'most' | 'all'); } }} inputProps={{ 'aria-label': t('scale.label') }}>
@@ -113,7 +124,7 @@ const FlowPicture: React.FC<{ r: Result; height: string; asked: boolean; onAsk: 
     {error && <Alert severity="error" sx={{ m: 0.75 }}>{t('picture.failed', { why: error })}</Alert>}
     <Box sx={{ position: 'relative', height }}>
       {/* the words of the cube of directions come from another file of words: only the picture waits for them, not the page */}
-      <Suspense fallback={<LinearProgress />}>{loaded && field ? <FlowSceneViewer sceneKey={r.id} field={field.key} scale={scale} layers={layers} stack={stack} stackRepeat={loaded.cutRepeat} sections={sections} motor={look.motor ? motor : null} probeText={probeText} stamp={usable ? undefined : t('withheld.stamp')}
+      <Suspense fallback={<LinearProgress />}>{loaded && field ? <FlowSceneViewer sceneKey={r.id} field={field.key} scale={scale} layers={layers} stack={stack} stackRepeat={loaded.cutRepeat} sections={sections} motor={look.motor ? motor : null} from={from} probeText={probeText} stamp={usable ? undefined : t('withheld.stamp')}
         legendTitle={`${named(t, field.label)}${field.unit && usable ? `, ${unitText(field.unit)}` : ''}`} contextLostText={t('picture.context')} /> : !error && <LinearProgress />}</Suspense>
       {loaded && look.cuts && !inCuts && inSurfaces && !look.surfaces && <Box sx={{ position: 'absolute', left: 0, right: 0, bottom: 10, textAlign: 'center', fontSize: 13, pointerEvents: 'none' }}>{t('picture.onSurfaces')}</Box>}
     </Box>
@@ -121,6 +132,7 @@ const FlowPicture: React.FC<{ r: Result; height: string; asked: boolean; onAsk: 
       : loaded.cuts.length > 0 && <Box data-testid="flow-stored-cuts" sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 0.75, p: 1, fontSize: 13, borderTop: '1px solid', borderColor: 'divider' }}>
         {loaded.cutFiles.length > 1 && <ToggleButtonGroup size="small" value={storedCuts} onChange={(_, v: string[]) => setChosen({ id: r.id, files: v })} aria-label={t('toolbar.cuts')} sx={{ flexWrap: 'wrap' }}>
           {loaded.cutFiles.map((c) => <ToggleButton key={c.file} value={c.file} sx={{ px: 1, py: 0.25, fontSize: 13, textTransform: 'none' }}>{named(t, c.label)}</ToggleButton>)}</ToggleButtonGroup>}
+        <Tooltip title={t('cut.awayTip')} arrow><FormControlLabel control={<Checkbox size="small" checked={cutOpen} onChange={(e) => setCutOpen(e.target.checked)} sx={{ p: 0.25 }} />} label={t('cut.away')} slotProps={{ typography: { fontSize: 13 } }} sx={{ mx: 0 }} /></Tooltip>
         <span>{t('cut.stored')}</span></Box>)}
   </>;
 };

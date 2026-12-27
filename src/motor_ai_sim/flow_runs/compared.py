@@ -23,3 +23,7 @@ SHAPES = {"open": {"stack": (40.0, 96.0), "opening": (10.7, 11.4), "mouth": (3.1
 ROUNDING = 0.005                                   # of the lengths above
 # slots, poles -> poles of the calculated flow that were held against the true ones.  Open ends are calculated on two slots, and only a whole number of poles fits over them.
 PATTERNS = {"open": {(12, 14): 12}, "closed": {(12, 14): 14, (24, 28): 28}}
+# The whole motor in the wash: the flow along its outside is one more, told by the Reynolds number of the stator's diameter at the air speed that today's formulas count with.
+#     lower end    a blunt cylinder along the stream: measured heat of front, side and rear (Wiberg and Lior 2005)
+#     upper end    an open motor behind its propeller, against its recorded warm-up on a test stand
+OUTSIDE = {"around": (1.0e5, 1.6e5)}

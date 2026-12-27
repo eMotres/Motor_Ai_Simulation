@@ -98,6 +98,12 @@ t('a stored cut is known at any angle, the surface of a part is not one', () => 
   for (const deg of [0, 17, 90, 133]) assert.equal(F.isFlat(at(deg)), true, `${deg} degrees`);
   assert.equal(F.isFlat(at(17, 0.5)), false);
   assert.equal(F.isFlat({ ...at(0), index: null }), true);
+  for (const deg of [0, 17, 133]) for (const from of [[1, -1, 1], [-1, 1, 1]]) {       // the plane itself, seen from the camera's side
+    const p = at(deg), { n, d } = F.facing(F.planeOfPart(p), from), q = p.positions;
+    assert.ok(Math.abs(Math.hypot(...n) - 1) < 1e-6 && n[0] * from[0] + n[1] * from[1] + n[2] * from[2] >= 0);
+    for (let i = 0; i < q.length; i += 3) assert.ok(Math.abs(n[0] * q[i] + n[1] * q[i + 1] + n[2] * q[i + 2] - d) < 1e-4);
+  }
+  assert.equal(F.planeOfPart(at(17, 0.5)), null);
   assert.equal(F.isFlat({ ...at(0), mode: 'lines' }), false);
   assert.equal(F.isFlat({ name: 'nothing', mode: 'triangles', positions: Float32Array.from([1, 1, 1, 1, 1, 1, 1, 1, 1]), index: null, fields: {} }), false);
 });

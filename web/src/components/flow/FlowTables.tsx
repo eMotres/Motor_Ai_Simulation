@@ -3,17 +3,22 @@ import React from 'react';
 import { Alert, Box, Chip, Link, Tooltip } from '@mui/material';
 import { getI18n, useTranslation } from 'react-i18next';
 import { CartesianGrid, Legend, Line as Curve, LineChart, ReferenceLine, ResponsiveContainer, Tooltip as ChartTip, XAxis, YAxis } from 'recharts';
-import { byFormulas, day, fixed, fmt, lossRows, meshStep, passColumns, settling, slug, spoken, temperatureRows, unitText, type Basis, type NotCompared, type Pass, type Plan, type PointChange, type Result, type Series } from './flowModel';
+import { byFormulas, day, fixed, fmt, lossRows, meshStep, meshTables, passColumns, sentence, settling, slug, temperatureRows, unitText, type Basis, type MeshRow, type NotCompared, type Num, type Pass, type Plan, type PointChange, type Result, type Series } from './flowModel';
 import { Card, Grid } from './flowUi';
 
 type T = ReturnType<typeof useTranslation>['t'];
-/** A name the solver writes in English, in the language of the page when it is a known one. */
-export const named = (t: T, text: string): string => { const key = `name.${slug(text)}`; return getI18n()?.exists(key, { ns: 'flow' }) ? t(key) : text; };
-/** A line of progress in the language of the page: the words are looked up, the numbers stay as the solver wrote them. */
+/** A name the solver writes in English, in the language of the page when it is a known one; one with numbers in it is looked up as a line, two names in one (`fieldsOf`) one by one. */
+export const named = (t: T, text: string): string => {
+  const has = (x: string): boolean => !!getI18n()?.exists(`name.${slug(x)}`, { ns: 'flow' }), both = text.split(' / ');
+  return both.length > 1 && !has(text) && both.every(has) ? both.map((x) => t(`name.${slug(x)}`)).join(' / ') : has(text) ? t(`name.${slug(text)}`) : said(t, text);
+};
+/** A line of the solver in the language of the page: the words are looked up, the numbers stay as the solver wrote them. */
 export const said = (t: T, text: string | null | undefined): string => {
-  if (!text) return '';
-  const { key, numbers: [a, b, c, d] } = spoken(text), full = `line.${key}`;
-  return getI18n()?.exists(full, { ns: 'flow' }) ? t(full, { a, b, c, d }) : text;
+  const has = (key: string): boolean => !!getI18n()?.exists(key, { ns: 'flow' });
+  return !text ? '' : sentence(text, {
+    line: (key, [a, b, c, d, e, f]) => (has(`line.${key}`) ? t(`line.${key}`, { a, b, c, d, e, f }) : undefined),
+    name: (part) => (has(`name.${slug(part)}`) ? t(`name.${slug(part)}`) : undefined),
+  }) ?? text;
 };
 /** What stands between a run and its numbers, in words: checks that failed, checks that nobody made. */
 export const reasons = (t: T, r: Pick<Result, 'verdict'>): { failed: string; missing: string } => {
@@ -37,7 +42,7 @@ export const RoundsTable: React.FC<{ passes: Pass[]; testId?: string }> = ({ pas
 export const Trust: React.FC<{ r: Result }> = ({ r }) => {
   const { t } = useTranslation('flow'), v = r.verdict;
   return <Card title={t('trust.title')} tip={t('trust.tip')} testId="flow-trust">
-    <Alert severity={v.status === 'passed' ? 'info' : v.usable ? 'warning' : 'error'} data-testid="flow-verdict" sx={{ py: 0, fontSize: 13 }}>{t(`verdict.${v.status}`, { ...reasons(t, r), judged: v.judged, steps: v.preview, parts: shapeText(t, v.not_compared) })}
+    <Alert severity={v.status === 'passed' ? 'info' : v.usable ? 'warning' : 'error'} data-testid="flow-verdict" sx={{ py: 0, fontSize: 13 }}>{t(v.status === 'passed' && r.kind === 'open_motor' ? 'verdict.passedMotor' : `verdict.${v.status}`, { ...reasons(t, r), judged: v.judged, steps: v.preview, parts: shapeText(t, v.not_compared) })}
       {v.status === 'preview' && v.not_compared.length > 0 && <Box sx={{ mt: 0.5 }}>{t('verdict.alsoShape', { parts: shapeText(t, v.not_compared) })}</Box>}</Alert>
   </Card>;
 };
@@ -126,8 +131,9 @@ export const HeatPaths: React.FC<{ r: Result }> = ({ r }) => {
   const { t } = useTranslation('flow'), h = r.heat_paths;
   if (!h) return null;
   const node = (id: string): string => named(t, h.nodes.find((n) => n.id === id)?.label ?? id), at = (id: string): string => { const v = h.nodes.find((n) => n.id === id)?.temperature_c?.mean; return typeof v === 'number' ? ` (${fmt(v)} °C)` : ''; };
+  const beside = h.links.some((l) => typeof l.app_watts === 'number');           // what today's formulas give at the same temperatures, where they have such a path
   return <Card title={t('paths.title')} tip={t('paths.tip')} testId="flow-paths">
-    <Grid cols={[{ label: t('paths.from') }, { label: t('paths.to') }, { label: 'W', right: true }]} rows={h.links.map((l) => [node(l.from) + at(l.from), node(l.to), <b key="w">{fmt(l.watts)}</b>])} />
+    <Grid cols={[{ label: t('paths.from') }, { label: t('paths.to') }, { label: 'W', right: true }, ...(beside ? [{ label: t('paths.today'), right: true }] : [])]} rows={h.links.map((l) => [node(l.from) + at(l.from), node(l.to), <b key="w">{fmt(l.watts)}</b>, ...(beside ? [fmt(l.app_watts)] : [])])} />
     <Box sx={{ fontSize: 13, mt: 0.75 }}>{t('paths.balance', { in: fmt(h.balance.in_w), out: fmt(h.balance.out_w), open: fmt(h.balance.open_pct, 2) })}</Box>
   </Card>;
 };
@@ -145,7 +151,7 @@ export const Compare: React.FC<{ r: Result }> = ({ r }) => {
 export const Inputs: React.FC<{ r: Result }> = ({ r }) => {
   const { t } = useTranslation('flow'), out = r.method?.left_out ?? [];
   return <Card title={t('inputs.title')} tip={t('inputs.tip')} testId="flow-inputs">
-    <Grid cols={[{ label: '' }, { label: '', right: true }, { label: '', right: true }]} rows={r.inputs.map((i) => [named(t, i.name), <Box key="v" component="span" sx={{ whiteSpace: 'nowrap' }}>{fmt(i.value, 4) === '–' ? String(i.value ?? '–') : fmt(i.value, 4)} {unitText(i.unit)}</Box>, <BasisTag key="b" basis={i.basis} />])} />
+    <Grid cols={[{ label: '' }, { label: '', right: true }, { label: '', right: true }]} rows={r.inputs.map((i) => [named(t, i.name), <Box key="v" component="span" sx={{ whiteSpace: 'nowrap' }}>{typeof i.value === 'string' ? named(t, i.value) : fmt(i.value, 4)} {unitText(i.unit)}</Box>, <BasisTag key="b" basis={i.basis} />])} />
     {out.length > 0 && <Box data-testid="flow-left-out" sx={{ fontSize: 13, mt: 1 }}><b>{t('inputs.leftOut')}</b><Box component="ul" sx={{ m: 0, pl: 2.25 }}>{out.map((x) => <li key={x}>{named(t, x)}</li>)}</Box></Box>}
   </Card>;
 };
@@ -169,14 +175,21 @@ const Chart: React.FC<{ s: Series }> = ({ s }) => {
     </ResponsiveContainer>
   </Box>;
 };
-/** The cases behind the answer, each with its own wall distance and balances. */
+type MeshCol = [string, (m: MeshRow) => Num | undefined];
+/** The cases behind the answer, each with its own wall distance and balances; those of a whole motor in two tables, because its gap is calculated apart. */
 const Meshes: React.FC<{ r: Result }> = ({ r }) => {
-  const { t } = useTranslation('flow'), rows = r.meshes ?? [], unit = rows[0]?.unit, open = rows.some((m) => m.mass_balance_pct !== null);
-  if (!rows.length) return null;
-  const right = (label: string): { label: string; right: boolean } => ({ label, right: true });
+  const { t } = useTranslation('flow'), { around, inside } = meshTables(r.meshes ?? []), open = inside.some((m) => m.mass_balance_pct !== null);
+  if (!around.length && !inside.length) return null;
+  const table = (rows: MeshRow[], cols: MeshCol[], testId: string): React.ReactNode => <Grid testId={testId} cols={[{ label: t('meshes.cells') }, { label: unitText(rows[0].unit), right: true }, ...cols.map(([label]) => ({ label, right: true }))]}
+    rows={rows.map((m) => [m.role === 'half_head' ? t('meshes.half', { cells: m.cells.toLocaleString() }) : m.cells.toLocaleString(), fmt(m.value), ...cols.map(([, of]) => fmt(of(m) ?? null, 2))])} />;
+  const head = (id: 'around' | 'inside'): React.ReactNode => around.length > 0 && <Box sx={{ fontSize: 13, fontWeight: 700, mt: id === 'inside' ? 1 : 0 }}>{t(`meshes.${id}`)}</Box>;
+  const blades: MeshCol[] = around.some((m) => typeof m.thrust_pct === 'number') ? [[t('meshes.thrust'), (m) => m.thrust_pct]] : [], stream: MeshCol[] = around.length ? [[t('meshes.stream'), (m) => m.stream_pct]] : [];
   return <Card title={t('meshes.title')} tip={t('meshes.tip')} testId="flow-meshes">
-    <Grid cols={[{ label: t('meshes.cells') }, right(unitText(unit)), right(t('meshes.gap')), right(t('meshes.sides')), right(t('meshes.heat')), right(t(open ? 'meshes.air' : 'meshes.torque')), right(t('meshes.halves')), right(t('meshes.step'))]}
-      rows={rows.map((m) => [m.role === 'half_head' ? t('meshes.half', { cells: m.cells.toLocaleString() }) : m.cells.toLocaleString(), fmt(m.value), fmt(m.y_plus, 2), fmt(m.y_plus_sides, 2), fmt(m.heat_balance_pct, 2), fmt(open ? m.mass_balance_pct : m.torque_pct, 2), fmt(m.heat_halves_pct, 2), fmt(m.viscous_number, 2)])} />
+    {head('around')}
+    {around.length > 0 && table(around, [[t('meshes.slots'), (m) => m.slots_g_s], [t('meshes.heat'), (m) => m.heat_balance_pct], [t('meshes.part'), (m) => m.part_balance_pct], [t('meshes.walls'), (m) => m.y_plus], [t('meshes.layers'), (m) => m.layers_pct], [t('meshes.swing'), (m) => m.swing_pct], ...blades], 'flow-meshes-around')}
+    {inside.length > 0 && head('inside')}
+    {inside.length > 0 && table(inside, [...stream, [t('meshes.gap'), (m) => m.y_plus], [t('meshes.sides'), (m) => m.y_plus_sides], [t('meshes.heat'), (m) => m.heat_balance_pct],
+      [t(open ? 'meshes.air' : 'meshes.torque'), (m) => (open ? m.mass_balance_pct : m.torque_pct)], [t('meshes.halves'), (m) => m.heat_halves_pct], [t('meshes.step'), (m) => m.viscous_number]], 'flow-meshes-inside')}
   </Card>;
 };
 /** Everything else the solver wrote: every mesh for itself, curves and tables, under the picture. */

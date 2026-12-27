@@ -140,6 +140,34 @@ def document(folder, belongs, coupled=True, ok=True, rid="made-up", closed=False
     return doc
 
 
+def around(name, cells, value, **change):
+    """The numbers of one mesh of the air around a made-up motor in the wash."""
+    return {"name": name, "role": "mesh", "cells": cells, "value": value, "unit": "W", "steps": 2000, "heat_in_w": value, "heat_out_w": 1.005 * value, "heat_balance_pct": -0.5, "part_balance_pct": -1.2, "layers_pct": 97.0, "y_plus": 0.7, "at_limit_pct": 0.0, "open": 0,
+            "thrust_pct": 0.4, "swing_pct": 1.5, "why": "", "slots_g_s": 0.6, "shape": "skin-1", "programs": "flow-1", **change}
+
+
+def whole(folder, belongs, coupled=True, propeller="made-up 10 x 5", ok=True, **kw):
+    """A made-up result for a whole open motor in the wash of its propeller: 120 W go into the air, 15 W of them in the gap and the slot mouths."""
+    doc = document(folder, belongs, coupled=coupled, **kw)
+    meshes = [around("o0", 400000, 118.0, slots_g_s=0.59), around("o1", 1200000, 120.0)] + [mesh(n, w, "gap", name=g, slots_g_s=q, stream_pct=100.0 * (q / 0.6 - 1.0)) for g, n, w, q in (("g_cc", 1000, 15.2, 0.6), ("g_co", 3000, 15.0, 0.585))]
+    gives = {"end_turns": 50.0, "outside": 30.0, "front": 12.0, "back": 8.0, "faces": 5.0, "rotor": 1.0, "magnet": 2.0, "stator": 8.0, "winding": 4.0}
+    node = lambda i, kind="solid": {"id": i, "label": i, "kind": kind, "temperature_c": {"mean": 100.0 if kind == "solid" else None, "max": None}, "loss_w": None}  # noqa: E731
+    link = lambda a, b, w, app=None: {"from": a, "to": b, "watts": w, "how": "film", "basis": "calculated", "app_watts": app}  # noqa: E731
+    words = lambda i, value=None, unit="": {"id": i, "text": "made-up: " + i, "value": value, "unit": unit}  # noqa: E731
+    inside = [{**c, "id": "gap_" + c["id"], "name": "Gap: " + c["name"].lower()} for c in checks(False) if c["id"] and c["id"] != "watts"]
+    outside = [check("heat_balance", "Heat balance", 0.4 if ok else 7.5, limit=2.0, ok=ok), check("y_plus", "Wall distance", 0.7, "", 1.0), check("wall_layers", "Wall layers", 97.0), check("speed_limit", "At the speed limit", 0.0, limit=0.001),
+               check("settled", "Reasons", 0, "", 0), check("mesh", "Mesh", 5.0, limit=10.0), check("swing", "Swing", 1.5, limit=5.0), check("stream", "Stream", -2.5, limit=6.0)] + ([check("thrust", "Thrust", 0.4, limit=2.0)] if propeller else [])
+    rounds = [c for c in doc["conditions"] if c["id"] in ("steps", "preview", "losses_held", "given_surfaces", "pole_pattern")]
+    doc.update(kind="open_motor", title="Made-up motor in the wash", meshes=meshes, checks=outside + inside + [c for c in checks(coupled) if c["id"].startswith("loop")],
+               headline=[{"name": "Heat taken by the air", "value": 120.0, "unit": "W", "unc": 24.0, "low": 96.0, "high": 144.0, "note": ""}], scope={**doc["scope"], "around": 150000, "propeller": propeller},
+               mesh_study={"quantity": "Heat", "unit": "W", "levels": [{"cells": 400000, "value": 118.0}, {"cells": 1200000, "value": 120.0}], "order": None, "extrapolated": None, "unc_pct": 5.0},
+               fingerprint={**doc["fingerprint"], "cases": {m["name"]: hashlib.sha256(m["name"].encode()).hexdigest() for m in meshes}},
+               heat_paths={"nodes": [*(node(i) for i in gives), node("air", "air"), node("out", "outside")], "links": [link(i, "air", w, 40.0 if i == "end_turns" else None) for i, w in gives.items()] + [link("air", "out", 119.5)], "balance": {"in_w": 120.0, "out_w": 119.5, "open_pct": 0.4}},
+               conditions=[words("not_measured_motor"), *rounds, words("one_motor", 5.0, "%"), words("conduction_app"), words("air_at", 60.0, "C"), words("no_transition_outside"), words("touching_parts"), words("no_radiation_out", 3.0, "W"), *([words("distance", 24.0, "mm"), words("fans_metal")] if propeller else [])])
+    (Path(folder) / "result.json").write_text(json.dumps(doc), encoding="utf-8")
+    return doc
+
+
 def main(run):
     run = Path(run)
     spec = json.loads((run / "spec.json").read_text(encoding="utf-8"))

@@ -31,7 +31,7 @@ def bolted(geo, size):
 def test_a_bolt_seat_lies_on_its_plane_and_cuts_no_layer_into_the_part(tmp_path, size):
     geo = read(tmp_path, step(tmp_path, flange()))
     st = bolted(geo, size)
-    off = [abs(s["centre"][2] - Z) for s in setup.seats(st, geo)]
+    off = [min(abs(e["centre"][2] - Z) for e in geo["faces"][i]["ends"]) for i in st["supports"][0]["faces"]]
     assert len(off) == 6 and 1e-6 < max(off) < 1e-3                               # the reason for the repair: the centre that comes in is beside the plane
     child.call("mesh", tmp_path, {"geometry": geo, "setup": st})
     d = np.load(tmp_path / "fine.npz")
@@ -41,6 +41,29 @@ def test_a_bolt_seat_lies_on_its_plane_and_cuts_no_layer_into_the_part(tmp_path,
     assert set(d["tri_seat"].tolist()) == {-1, 0, 1, 2, 3, 4, 5}
     r = child.call("solve", tmp_path, {"geometry": geo, "setup": st})["result"]
     assert r["fine"]["modes"][0]["hz"] > 100
+
+
+class _Flat:
+    """The two faces of a model gmsh would be asked about: 1 is flat at ``Z``, 2 is not flat."""
+    def getType(self, _dim, tag):
+        return "Plane" if tag == 1 else "Cylinder"
+
+    def getParametrizationBounds(self, _dim, _tag):
+        return [0.0, 0.0], [1.0, 1.0]
+
+    def getValue(self, _dim, _tag, _uv):
+        return [5.0, 7.0, Z]
+
+    def getNormal(self, _tag, _uv):
+        return [0.0, 0.0, 2.0]
+
+
+def test_the_mesher_itself_puts_a_seat_on_the_plane_of_its_face():
+    gmsh = type("G", (), {"model": _Flat()})
+    off = {"centre": [48.0, 0.0, Z + 1.2e-5], "axis": [0.0, 1e-7, -1.0], "radius": 8.0}
+    flat, round_, unknown = mesher._on_their_planes(gmsh, [{**off, "face": 11}, {**off, "face": 12}, {**off, "face": 13}], {1: 11, 2: 12})
+    assert flat["centre"] == [48.0, 0.0, Z] and flat["axis"] == [0.0, 0.0, -1.0] and flat["radius"] == 8.0      # the side the seat looks to is kept
+    assert round_ == {**off, "face": 12} and unknown == {**off, "face": 13}
 
 
 def _task(size=23.0):

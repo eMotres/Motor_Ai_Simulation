@@ -6917,6 +6917,9 @@ class TestAuditV7:
         # a one-pass loop keeps its own words
         assert "read off the one thermal map" in _cell(
             em_runs=1, residual_bearing_K=12.9)
+        # ... and does not speak of a map when it had none of this point
+        assert _cell(bearing_temp_source="default", em_runs=1) == "default — 1 run(s), so the seat temperature was assumed"
+        assert _cell(bearing_temp_source="assigned", em_runs=1).endswith("was the one saved on the machine")
 
     def test_the_point_error_clause_describes_the_regulator(self):
         from motor_ai_sim import report as R

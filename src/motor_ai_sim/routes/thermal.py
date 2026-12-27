@@ -4095,7 +4095,8 @@ def _retag_thermal_domains(verts, tris, tags, polys, *, r_housing_m,
 # ---------------------------------------------------------------------------
 
 def _resolve_mech_losses(geo_ov: Optional[dict], *, rpm: float,
-                         bearing_temp_c: Optional[float] = None
+                         bearing_temp_c: Optional[float] = None,
+                         point: Optional[Dict[str, Any]] = None
                          ) -> Dict[str, Any]:
     """What the bearings and the air cost this machine at this speed, in watts.
 
@@ -4138,7 +4139,7 @@ def _resolve_mech_losses(geo_ov: Optional[dict], *, rpm: float,
         mech = ml.machine_mech_losses(
             rpm=float(rpm), geo_override=geo_ov, geometry=geo,
             geometry_fingerprint=_live_fingerprint(geo_ov),
-            temp_c=bearing_temp_c)
+            point=point, temp_c=bearing_temp_c)
         if mech:
             out["mech"] = mech
             out["has_bearings"] = True
@@ -4320,8 +4321,9 @@ def solve_thermal_field(
     the shaft off the previous pass's map and drives the next pass with it, so
     the friction heat this solve carries is the friction of a bearing at the
     temperature this machine actually reaches.  ``None`` = the machine's own
-    ``bearings.temp_c`` (or its last thermal map when the assignment says
-    ``temp_source: thermal``) — see ``mech_losses.resolve_bearing_temp``.
+    ``bearings.temp_c`` (or the last thermal map, when it is one of this very
+    operating point and the assignment says ``temp_source: thermal``) — see
+    ``mech_losses.resolve_bearing_temp``.
 
     THE MECHANICAL LOSSES ARE A HEAT SOURCE (user, 2026-09-08: *"all losses
     should be passed"*).  Two of them, and they enter in the two different
@@ -4670,7 +4672,8 @@ def solve_thermal_field(
     # changed in the Mechanical tab would be served the map solved with the old
     # one.  Resolving them here costs a die read and a cached CAD mass; the solve
     # they key costs seconds to minutes.
-    _mech = _resolve_mech_losses(_geo_ov, rpm=rpm, bearing_temp_c=bearing_temp_c)
+    _mech = _resolve_mech_losses(_geo_ov, rpm=rpm, bearing_temp_c=bearing_temp_c,
+                                 point={"rpm": rpm, "I_phase_rms": I_phase_rms, "gamma_deg": gamma_deg})
     if _mech.get("has_any"):
         key = key + ("mech", round(float(_mech["P_bearings_W"]), 3),
                      round(float(_mech["P_windage_gap_W"]), 4))
@@ -8356,7 +8359,8 @@ def field(
     # is a heat source and several heat paths of this map, and the fingerprint
     # above holds none of it: without it a map solved with the old pair was
     # served back after the pair was changed.
-    _mech_k = _resolve_mech_losses(_parse_geo_override(geo), rpm=rpm)
+    _mech_k = _resolve_mech_losses(_parse_geo_override(geo), rpm=rpm,
+                                   point={"rpm": rpm, "I_phase_rms": I_phase_rms, "gamma_deg": gamma_deg})
     _history_key = _RH.make_key("thermal.field", {
         "cfg": _config_physics_fingerprint(with_request_materials=True),
         "geo": geo,

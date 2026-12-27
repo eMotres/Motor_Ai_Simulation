@@ -43,7 +43,7 @@ log = logging.getLogger(__name__)
 
 __all__ = [
     "machine_bearings", "live_geometry", "rotor_mass_kg", "beam_settings",
-    "bearing_temp_from_map", "bearing_temp_from_thermal",
+    "bearing_temp_from_map", "bearing_at_rotor", "bearing_temp_from_thermal",
     "resolve_bearing_temp", "machine_mech_losses", "summary_block",
     "from_summary", "BEARING_TEMP_C",
 ]
@@ -201,9 +201,61 @@ def beam_settings(authorization: Optional[str] = None) -> Optional[Dict[str, Any
 _SHAFT_TO_BEARING_DROP_K = 0.0
 
 
+def _num(v: Any) -> Optional[float]:
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return None
+    return f if f == f else None
+
+
+def _snapshot_of(result: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """The block of a map that is the machine at the moment it reached a limit, not a solved steady state
+    (``routes.thermal.rescale_map_to_nodes``); ``None`` for every solved map."""
+    snap = (result or {}).get("transient_snapshot") if isinstance(result, dict) else None
+    return snap if isinstance(snap, dict) else None
+
+
+def bearing_at_rotor(solved: Optional[Dict[str, Any]], rotor_c: Any) -> Optional[float]:
+    """The bearing [°C] at a moment ``solved`` does not describe, a limit reached on the way to its steady state: the rotor of that
+    moment plus what the solved map has the bearing above its rotor.
+
+    One rule for the two that need it: the coupled loop bills its last pass at this temperature (``routes.coupled._limited_block``),
+    and a later run of the same point reads it off the map that loop left behind.  ``None`` when the map cannot say one of the two.
+    """
+    rotor_c = _num(rotor_c)
+    part = ((solved or {}).get("components") or {}).get("rotor") or {}
+    rotor = _num(part.get("avg", part.get("max")))
+    seat = _seat_of_solved(solved)
+    if rotor_c is None or rotor is None or seat is None:
+        return None
+    return rotor_c + seat[0] - rotor
+
+
 def bearing_temp_from_map(result: Optional[Dict[str, Any]]
                           ) -> Optional[Tuple[float, str]]:
     """``(temp_c, where)`` off ONE thermal result dict, or ``None``.
+
+    A SOLVED map answers with its own bearing (:func:`_seat_of_solved`).  The map of a MOMENT, the machine as it reached a limit,
+    answers with the bearing of that moment: its parts are those of the moment, but its cooling block, and the bearing node in it,
+    is by its own label still that of the steady state it was made from (``cooling.from_state``), which the machine never reached.
+    A short pull stopped at the winding limit has a bearing hardly warmer than the shaft it started with, and that block has it
+    hundreds of kelvin hotter: read off the block, the grease costs a quarter of its friction (2026-12-27).
+    """
+    res = result if isinstance(result, dict) else None
+    snap = _snapshot_of(res)
+    if snap is None:
+        return _seat_of_solved(res)
+    t = bearing_at_rotor({**res, "components": snap.get("calibration_components_c") or {}},
+                         (snap.get("node_temps_c") or {}).get("rotor"))
+    if t is None or not (BEARING_SEAT_MIN_C <= t <= BEARING_SEAT_MAX_C):
+        return None
+    return t, "the rotor at that moment plus what the solved map has the bearing above its rotor"
+
+
+def _seat_of_solved(result: Optional[Dict[str, Any]]
+                    ) -> Optional[Tuple[float, str]]:
+    """``(temp_c, where)`` off one SOLVED map, or ``None``.
 
     WHICH temperature, in the order a bearing engineer would ask for it:
 
@@ -275,52 +327,107 @@ BEARING_SEAT_MIN_C = -60.0
 BEARING_SEAT_MAX_C = 350.0
 
 
-def bearing_temp_from_thermal(geometry_fingerprint: Optional[str] = None
-                              ) -> Optional[Tuple[float, str]]:
-    """``(temp_c, where)`` off the last thermal map OF THIS MACHINE, or ``None``.
+#: A run whose winding is colder than the map's by more than this [K] has not reached the state of the map: a short peak is solved
+#: at its winding limit, a moment on the way to a steady state beyond it.  A winding above the map's (a cautious typed value) says
+#: nothing of the kind.
+NOT_REACHED_K = 5.0
 
-    The map is only usable when it describes the same machine, so the geometry
-    fingerprint has to match: a temperature borrowed from another motor is worse
-    than the assignment's own number, because it looks computed.
 
-    ``bearing_temp_from_map`` decides WHICH temperature; this function decides
-    WHICH MAP.  Reads ``routes.thermal``'s remembered result and NOTHING else: no
-    solve is started, no store is written.  That is the rule this whole coupling
-    is built on — the Electromagnetic side may not run a thermal solve.
+#: Why a map does not count: the clause a report prints, and the detail a reader of the run gets after it.
+_Why = Tuple[str, str]
+
+
+def _of_another_point(params: Any, point: Any) -> Optional[_Why]:
+    """Why a map filed with ``params`` is not a map of the run at ``point``; ``None`` when it is.  "The same point" is what it is for
+    a duty and its saved run (``run_currency``)."""
+    from motor_ai_sim.run_currency import POINT_TOL_A, POINT_TOL_DEG, POINT_TOL_REL, POINT_TOL_RPM
+
+    p, q = (x if isinstance(x, dict) else {} for x in (params, point))
+    have, want = ([_num(x.get(k)) for k in ("rpm", "I_phase_rms", "gamma_deg")] for x in (p, q))
+    if None in want:
+        return "this calculation names no operating point", ""
+    if None in have:
+        return "the last thermal map does not say its operating point", ""
+    (n0, i0, g0), (n1, i1, g1) = have, want
+    if (abs(n0 - n1) > POINT_TOL_RPM + 0.05 or abs(i0 - i1) > max(POINT_TOL_A, POINT_TOL_REL * abs(i1)) + 5e-4
+            or abs((g0 - g1 + 180.0) % 360.0 - 180.0) > POINT_TOL_DEG + 5e-4):
+        return "no thermal map of this operating point", "the last one is of %.6g rpm, %.4g A, %.4g°" % (n0, i0, g0)
+    return None
+
+
+def _of_another_state(result: Dict[str, Any], coil_temp_c: Any) -> Optional[_Why]:
+    """Why ``result``, a map of the run's operating point, is not of the state the run is in; ``None`` when nothing says so.  A
+    calculation without a winding temperature is a thermal solve, and what it is after is the steady state."""
+    coil = _num(coil_temp_c)
+    if coil is None:
+        return None if _snapshot_of(result) is None else (
+            "the last thermal map of this operating point is of the moment it reached a limit", "the steady state is solved here")
+    there = _num(((result.get("components") or {}).get("winding") or {}).get("avg"))
+    if there is None or there - coil <= NOT_REACHED_K:
+        return None
+    return ("the thermal map of this operating point is of a state not reached here",
+            "its winding is at %.4g °C, this one at %.4g °C" % (there, coil))
+
+
+def bearing_temp_from_thermal(geometry_fingerprint: Optional[str] = None,
+                              point: Optional[Dict[str, Any]] = None
+                              ) -> Tuple[Optional[Tuple[float, str, str]], _Why]:
+    """``((temp_c, source, where), why)`` off the last thermal map: the first is ``None`` unless it is a map OF THIS RUN, and ``why``
+    then says what is the matter with it.
+
+    The workspace remembers ONE map, the last, and a bearing temperature counts only for the state it was solved for:
+
+      * the same MACHINE, by the geometry fingerprint: a temperature borrowed from another motor is worse than the assignment's own
+        number, because it looks computed;
+      * the same OPERATING POINT, speed, current of the leads and load angle (``point``, in the words of a run's request).  Until
+        27 December 2026 the machine was enough, and a run was billed at the bearing of whichever duty happened to be solved before
+        it: every point of a motor at the bearing of its short peak;
+      * the same STATE: a winding at ``point["coil_temp_c"]`` that is not on the way to the map's (:data:`NOT_REACHED_K`), and for
+        a thermal solve, which gives none, a steady state and not the moment of a limit.
+
+    ``bearing_temp_from_map`` decides WHICH temperature; this function decides WHICH MAP.  Reads ``routes.thermal``'s remembered
+    result and NOTHING else: no solve is started, no store is written.  That is the rule this whole coupling is built on — the
+    Electromagnetic side may not run a thermal solve.
     """
+    none = ("no thermal map of this machine", "")
     try:
         from motor_ai_sim.routes import thermal as th
         th._load_last()
         entry = th._LAST.get("field")
-        if not isinstance(entry, dict):
-            return None
-        res = entry.get("result")
+        res = entry.get("result") if isinstance(entry, dict) else None
         if not isinstance(res, dict):
-            return None
+            return None, none
         fp = entry.get("geometry_fingerprint") or res.get("geometry_fingerprint")
         from motor_ai_sim.geo_fingerprint import same as _gfp_same
-        if geometry_fingerprint and fp and not _gfp_same(str(fp), str(geometry_fingerprint)):
-            return None
-        if geometry_fingerprint and not fp:
-            return None          # UNKNOWN machine is not "this machine"
-        return bearing_temp_from_map(res)
+        if geometry_fingerprint and not (fp and _gfp_same(str(fp), str(geometry_fingerprint))):
+            return None, none    # an UNKNOWN machine is not "this machine" either
+        why = _of_another_point(entry.get("params"), point) or _of_another_state(res, (point or {}).get("coil_temp_c"))
+        if why:
+            return None, why
+        hit = bearing_temp_from_map(res)
+        if hit is None:
+            return None, ("the thermal map of this operating point says nothing usable about the bearing", "")
+        return (hit[0], "thermal" if _snapshot_of(res) is None else "limit", hit[1]), ("", "")
     except Exception as exc:  # noqa: BLE001 — a memory is not worth a 500
         log.debug("mech_losses: no thermal bearing temperature (%s)", exc)
-        return None
+        return None, none
 
 
 def resolve_bearing_temp(assignment: Optional[Dict[str, Any]],
                          *, geometry_fingerprint: Optional[str] = None,
+                         point: Optional[Dict[str, Any]] = None,
                          override_c: Optional[float] = None
                          ) -> Tuple[float, str, str]:
     """``(temp_c, source, note)`` — the temperature the grease is interpolated at.
 
-    Three sources, in the order a reader would expect:
+    The sources, in the order a reader would expect:
 
       * ``override_c`` — the coupled loop's own number for THIS iteration, taken
         off the previous pass's thermal map.  ``source = "coupled"``;
-      * the last thermal map of this machine, when the assignment says
-        ``temp_source: "thermal"``.  ``source = "thermal"``;
+      * the thermal map of this very operating point, when the assignment says
+        ``temp_source: "thermal"`` and the last map is one
+        (``bearing_temp_from_thermal``).  ``source = "thermal"``, or ``"limit"``
+        when that map is the machine at the moment it reached a limit;
       * the assignment's own ``temp_c``.  ``source = "assigned"``.
 
     Never a silent default: the fallback when NOTHING says is 70 °C with
@@ -336,17 +443,21 @@ def resolve_bearing_temp(assignment: Optional[Dict[str, Any]],
     if override_c is not None:
         return (float(override_c), "coupled",
                 "from the previous coupled iteration's thermal map")
+    why = ""
+    lead, detail = "no bearing temperature on this machine and no thermal map to take one from", ""
     if str(res.get("temp_source") or "") == "thermal":
-        hit = bearing_temp_from_thermal(geometry_fingerprint)
+        hit, (lead, detail) = bearing_temp_from_thermal(geometry_fingerprint, point)
         if hit is not None:
-            return hit[0], "thermal", "from the last thermal map — " + hit[1]
+            return hit[0], hit[1], ("from the thermal map of this operating point — " if hit[1] == "thermal"
+                                    else "at the moment this operating point reached its limit — ") + hit[2]
+        why = " — " + lead + (detail and ", " + detail)
     t = res.get("temp_c")
     if t is not None:
         return (float(t), "assigned",
-                "the bearing temperature saved on this machine")
+                "the bearing temperature saved on this machine" + why)
     return (70.0, "default",
-            "no bearing temperature on this machine and no thermal map to take "
-            "one from — 70 °C assumed, and the rolling term goes as ν^0.6")
+            lead + " — " + (detail and detail + "; ")
+            + "70 °C assumed, and the rolling term goes as ν^0.6")
 
 
 # ---------------------------------------------------------------------------
@@ -360,6 +471,7 @@ def machine_mech_losses(*, rpm: float,
                         geo_override: Optional[dict] = None,
                         geometry: Optional[Dict[str, Any]] = None,
                         geometry_fingerprint: Optional[str] = None,
+                        point: Optional[Dict[str, Any]] = None,
                         rotor_mass_kg_: Optional[float] = None,
                         temp_c: Optional[float] = None,
                         preload_n: Optional[float] = None,
@@ -379,6 +491,12 @@ def machine_mech_losses(*, rpm: float,
     came from, the rotating mass and how it was measured, the cards, the SKF
     intermediates.  A friction number whose viscosity is hidden cannot be argued
     with.
+
+    ``point`` — ``{"rpm", "I_phase_rms", "gamma_deg"}`` of the run in the words
+    of its request (the current of the leads, the panel's angle), and
+    ``coil_temp_c`` when the run is made at one: the only point whose thermal map
+    may say how warm the bearing is.  A caller that names none is not given a
+    temperature off a map.
     """
     from motor_ai_sim import bearings as brg
 
@@ -396,7 +514,7 @@ def machine_mech_losses(*, rpm: float,
         block["lubrication"] = lubrication
 
     t_c, t_src, t_note = resolve_bearing_temp(
-        a, geometry_fingerprint=geometry_fingerprint, override_c=temp_c)
+        a, geometry_fingerprint=geometry_fingerprint, point=point, override_c=temp_c)
 
     geo = geometry if geometry is not None else live_geometry(geo_override)
     mass = rotor_mass_kg_

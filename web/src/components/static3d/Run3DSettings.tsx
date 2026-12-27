@@ -59,7 +59,7 @@ const Run3DSettings: React.FC<SettingsProps> = ({ plan, preset, busy, foreign, s
     {choice('coil_model', ['strip', 'simplified'], caps.coil_models)}
     {choice('symmetry', ['sector_half', 'sector'], caps.symmetries)}
     {shown('element_order', caps) && choice('element_order', [1, 2], caps.element_orders)}
-    {box('h_gap_mm', 'mm')}{box('h_solid_mm', 'mm')}{box('h_end_mm', 'mm')}
+    {box('h_gap_mm', 'mm')}{box('h_solid_mm', 'mm')}{shown('n_thin', caps) && box('n_thin')}{box('h_end_mm', 'mm')}
     {several('slabs', ['h_stack_mm', 'h_winding_mm'], 'mm')}
     {several('layers', ['layers_stack', 'layers_end', 'layers_air'])}
     {several('air', ['air_radial', 'air_axial'], '× R')}

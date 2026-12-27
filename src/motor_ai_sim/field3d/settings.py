@@ -14,17 +14,19 @@ SYMMETRIES = ("sector_half", "sector")
 RULES: Dict[str, Tuple[str, float, float]] = {
     "theta_deg": ("float", -360.0, 360.0), "n_angles": ("int", 2, 192),
     "h_gap_mm": ("float", 0.02, 50.0), "h_solid_mm": ("float", 0.05, 100.0), "h_end_mm": ("float", 0.05, 100.0),
-    "h_stack_mm": ("float", 0.05, 200.0), "h_winding_mm": ("float", 0.05, 100.0),
+    "h_stack_mm": ("float", 0.05, 200.0), "h_winding_mm": ("float", 0.05, 100.0), "n_thin": ("int", 0, 8),
     "layers_stack": ("int", 1, 80), "layers_end": ("int", 1, 80), "layers_air": ("int", 1, 80),
     "air_radial": ("float", 0.3, 8.0), "air_axial": ("float", 0.3, 8.0),
     "tol": ("float", 1e-5, 0.05), "max_iter": ("int", 3, 300),
 }
+#: values for settings a page or a script from before them does not send
+LATER = {"n_thin": 2}
 CHOICES: Dict[str, Sequence[Any]] = {"solve_type": SOLVE_TYPES, "coil_model": COIL_MODELS, "symmetry": SYMMETRIES, "element_order": (1, 2)}
 _COMMON = {"solve_type": "period", "theta_deg": 0.0, "coil_model": "strip", "symmetry": "sector_half", "element_order": 2, "max_iter": 60, "nonlinear": True}
 #: 96 rotor angles over the electrical period in Final: a ripple from fewer is not a final value (owner's rule of 17 Nov 2026)
 PRESETS: Dict[str, Dict[str, Any]] = {
-    "quick": {**_COMMON, "n_angles": 48, "h_gap_mm": 0.6, "h_solid_mm": 1.5, "h_end_mm": 0.5, "h_stack_mm": 3.0, "h_winding_mm": 1.5, "layers_stack": 5, "layers_end": 6, "layers_air": 5, "air_radial": 1.0, "air_axial": 1.0, "tol": 3e-3},
-    "final": {**_COMMON, "n_angles": 96, "h_gap_mm": 0.3, "h_solid_mm": 1.0, "h_end_mm": 0.35, "h_stack_mm": 2.0, "h_winding_mm": 1.0, "layers_stack": 8, "layers_end": 10, "layers_air": 8, "air_radial": 2.0, "air_axial": 2.0, "tol": 1e-3},
+    "quick": {**_COMMON, "n_angles": 48, "h_gap_mm": 0.6, "h_solid_mm": 1.5, "h_end_mm": 0.5, "h_stack_mm": 3.0, "h_winding_mm": 1.5, "n_thin": 2, "layers_stack": 5, "layers_end": 6, "layers_air": 5, "air_radial": 1.0, "air_axial": 1.0, "tol": 3e-3},
+    "final": {**_COMMON, "n_angles": 96, "h_gap_mm": 0.3, "h_solid_mm": 1.0, "h_end_mm": 0.35, "h_stack_mm": 2.0, "h_winding_mm": 1.0, "n_thin": 2, "layers_stack": 8, "layers_end": 10, "layers_air": 8, "air_radial": 2.0, "air_axial": 2.0, "tol": 1e-3},
 }
 #: a run over a period solves one sixth of it, the rest follows from the symmetry: the rotor angles come in whole sixths
 SIXTH = 6
@@ -87,7 +89,7 @@ def validate(raw: Mapping[str, Any]) -> Dict[str, Any]:
             bad.append(problem(k, "choice", "%s: %r is not one of %s" % (k, v, ", ".join(map(str, allowed)))))
         out[k] = v
     for k, (kind, lo, hi) in RULES.items():
-        v = raw.get(k)
+        v = raw.get(k, LATER.get(k))
         try:
             f = float(v) if not isinstance(v, bool) and v not in (None, "") else float("nan")
         except (TypeError, ValueError):
@@ -162,6 +164,9 @@ MEMORY_POWER = 1.1
 
 #: weights fitted to 16 meshes of 40, 80 and 200 mm motors (26 Dec 2026): corners of the drawing, iron, band of the air gap, air around; within 10 % on all of them
 TRI_FIT = (60.2, 2.12, 2.68, 51.5)
+#: what the care for thin iron adds per slot and pole, times ``n_thin`` and the root of (size in the iron / size in the gap): 186 meshes of 95 sheets (27 Dec 2026), four
+#: of five within 20 %; how many thin places a sheet has is not known before it is meshed
+THIN_FIT = 25.0
 
 
 def _scaled(rows: Sequence[Mapping[str, Any]], key: str, unknowns: int, power: float) -> float:
@@ -183,7 +188,8 @@ def triangles(machine: Mapping[str, float], s: Mapping[str, Any]) -> int:
     growth = max((far - hg) / (max(2.5, 6.0 * hs) - 0.3), 1e-3)
     band = around * float(machine.get("gap_mm") or 0.0) / hg ** 2 + 2.0 * around * (0.3 / hg ** 2 + max(0.0, 1.0 / hg - 1.0 / max(hs, hg)) / growth)
     iron, air = math.pi * ro * ro * f / hs ** 2, math.pi * (box ** 2 - 1.0) * ro * ro * f / far ** 2
-    return int(a * (machine["slots"] + machine["poles"]) * f + b * iron + c * band + d * air)
+    spots = (machine["slots"] + machine["poles"]) * f
+    return int(a * spots + b * iron + c * band + d * air + THIN_FIT * float(s.get("n_thin") or 0) * spots * math.sqrt(hs / hg))
 
 
 def machine_of(geo: Mapping[str, Any]) -> Dict[str, float]:

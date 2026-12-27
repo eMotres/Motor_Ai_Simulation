@@ -377,6 +377,15 @@ def test_the_estimated_mesh_is_close_to_the_meshes_that_were_made(od, gap, r, sl
     assert S.triangles(m, {"h_gap_mm": hg, "h_solid_mm": hs, "air_radial": box - 1}) == pytest.approx(tri, rel=0.12)
 
 
+@pytest.mark.parametrize("od,gap,r,slots,poles,sector,tri", [(100, .5, 37.45, 24, 28, 90, 5200), (150, .5, 55.55, 24, 20, 90, 6046)])
+def test_care_for_thin_iron_is_in_the_estimate_and_can_be_left_out(od, gap, r, slots, poles, sector, tri):
+    m, s = {"od_mm": od, "gap_mm": gap, "gap_radius_mm": r, "slots": slots, "poles": poles, "sector_deg": sector}, S.presets(od, gap)["quick"]
+    assert s["n_thin"] == 2 and S.triangles(m, s) == pytest.approx(tri, rel=0.15)                                              # a guide: how many thin places there are is not known yet
+    assert 1.1 * S.triangles(m, {**s, "n_thin": 0}) < S.triangles(m, s)
+    old = {k: v for k, v in s.items() if k != "n_thin"}                                                                        # a page or a script from before this setting
+    assert S.validate(old) == S.validate(s) and S.validate({**s, "n_thin": 0})["n_thin"] == 0
+
+
 @pytest.mark.parametrize("od,stack,leg,end", [(40.0, 12.0, 0.5, 4.5), (80.0, 80.0, 0.5, 9.3), (200.0, 50.0, 0.5, 13.2), (400.0, 90.0, 0.0, 31.0), (70.0, 12.0, 2.5, 7.0)])
 def test_the_levels_along_the_shaft_are_counted_as_the_mesh_makes_them(od, stack, leg, end):
     from motor_ai_sim.simulation.static3d.wound_machine import Sizes, shaft_levels

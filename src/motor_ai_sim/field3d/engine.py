@@ -21,7 +21,7 @@ MU0 = 4.0e-7 * math.pi
 NEW = "motor_ai_sim.simulation.static3d.engine"
 #: what the solvers of today take; ``unused`` = settings they do not read, per solve type (the edge elements exist in one order only)
 TODAY: Dict[str, Any] = {"name": "today", "solve_types": ["no_load", "static"], "coil_models": ["simplified"], "element_orders": [1, 2], "symmetries": ["sector_half"],
-                         "unused": {"no_load": ["h_end_mm", "h_stack_mm", "h_winding_mm", "air_axial", "n_angles", "theta_deg", "coil_model"], "static": ["h_end_mm", "h_stack_mm", "h_winding_mm", "air_axial", "n_angles", "theta_deg", "element_order"]}, "cost": {"no_load": "potential", "static": "edges"}}
+                         "unused": {"no_load": ["n_thin", "h_end_mm", "h_stack_mm", "h_winding_mm", "air_axial", "n_angles", "theta_deg", "coil_model"], "static": ["n_thin", "h_end_mm", "h_stack_mm", "h_winding_mm", "air_axial", "n_angles", "theta_deg", "element_order"]}, "cost": {"no_load": "potential", "static": "edges"}}
 
 
 #: remanence [T] that no ferrite reaches: a magnet card below it that does not say how well it conducts is taken for a ceramic

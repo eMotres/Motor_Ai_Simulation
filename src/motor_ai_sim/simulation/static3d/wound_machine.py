@@ -45,6 +45,7 @@ class Sizes:
     growth: float = 1.5           #: from one slab to the next
     air_growth: float = 1.7       #: the same beyond the winding
     box: float = 4.0              #: radius and height of the air around, in stator radii
+    thin: float = 0.0             #: triangles across thin iron (:func:`motor_mesh.thin_places`), 0 = no care taken
 
     @classmethod
     def of(cls, section: MotorSection, coil: StripCoil, scale: float = 1.0, **over: float) -> "Sizes":
@@ -60,7 +61,7 @@ class Sizes:
 
     def scaled(self, f: float) -> "Sizes":
         return Sizes(self.gap * f, self.solid * f, self.end * f, self.stack * f, self.winding * f, 1.0 + (self.growth - 1.0) * f,
-                     1.0 + (self.air_growth - 1.0) * f, self.box)
+                     1.0 + (self.air_growth - 1.0) * f, self.box, self.thin / f)
 
 
 def _grow(length: float, h0: float, hmax: float, growth: float) -> np.ndarray:
@@ -167,7 +168,7 @@ class WoundMachine:
         t = time.perf_counter()
         s = sizes or Sizes.of(section, body, scale, **size_over)
         if sect is None:
-            size = {"box_factor": s.box, "h_gap": s.gap, "h_solid": s.solid, "h_far": s.box * section.r_stator_out_mm / 6.0}
+            size = {"box_factor": s.box, "h_gap": s.gap, "h_solid": s.solid, "h_far": s.box * section.r_stator_out_mm / 6.0, "thin": s.thin}
             q = one_piece(section, "stator") if steps else section
             size["lines"] = coil_outline(q, body, 0.3 * min(s.solid, body.strip_w)) if outline else ()
             sect = build_repeated_mesh_2d(section, ring_cells(section, steps, 1.25 * s.gap)[0], **size) if steps else build_section_mesh_2d(section, **size)

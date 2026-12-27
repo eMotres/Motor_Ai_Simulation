@@ -127,7 +127,7 @@ type Say = (key: string, o?: Record<string, unknown>) => string;
 /** A problem in the language of the page; the server's English text when this page does not know its code. */
 /** Fields with a label of their own in the settings, and values of the 2-D side; a problem of the run as a whole (memory, time) names neither. */
 const POINT = ['current_A_rms', 'gamma_deg', 'rpm', 'coil_temp_c', 'magnet_temp_c', 'connection', 'star_delta', 'mode'];
-const SETTINGS = ['solve_type', 'n_angles', 'coil_model', 'symmetry', 'element_order', 'h_gap_mm', 'h_solid_mm', 'h_end_mm', 'h_stack_mm', 'h_winding_mm', 'layers_stack', 'layers_end', 'layers_air', 'air_radial', 'air_axial', 'tol', 'max_iter'];
+const SETTINGS = ['solve_type', 'n_angles', 'coil_model', 'symmetry', 'element_order', 'h_gap_mm', 'h_solid_mm', 'n_thin', 'h_end_mm', 'h_stack_mm', 'h_winding_mm', 'layers_stack', 'layers_end', 'layers_air', 'air_radial', 'air_axial', 'tol', 'max_iter'];
 export function problemText(t: Say, p: Problem): string {
   if (!p.code) return p.text;
   const a = p.args ?? {}, k = p.field === 'tol' ? 100 : 1;   // the page shows the tolerance in percent
@@ -146,7 +146,7 @@ export function idle(field: string, solveType: string, caps: Capabilities): 'que
   return (caps.unused[solveType] ?? []).includes(field) ? 'solver' : null;
 }
 /** Settings that only one kind of solver has (it counts layers, or it grades the slabs itself): a solver that never reads them does not show them at all. */
-const OWN_OF_A_SOLVER = ['element_order', 'layers_stack', 'layers_end', 'layers_air', 'h_stack_mm', 'h_winding_mm'];
+const OWN_OF_A_SOLVER = ['element_order', 'n_thin', 'layers_stack', 'layers_end', 'layers_air', 'h_stack_mm', 'h_winding_mm'];
 export function shown(field: string, caps: Capabilities): boolean {
   return !OWN_OF_A_SOLVER.includes(field) || !caps.solve_types.length || !caps.solve_types.every((s) => (caps.unused[s] ?? []).includes(field));
 }

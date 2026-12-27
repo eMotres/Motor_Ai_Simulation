@@ -118,7 +118,7 @@ def _on_cells(m: WoundMachine, slabs: np.ndarray, tri: np.ndarray, v: np.ndarray
 def _machine(spec: Mapping[str, Any], steps: int = 0) -> WoundMachine:
     from motor_ai_sim.field3d.engine import hot_section
     s, section = spec["settings"], hot_section(spec)[0]
-    sizes = Sizes(gap=s["h_gap_mm"], solid=s["h_solid_mm"], end=s["h_end_mm"], stack=s["h_stack_mm"], winding=s["h_winding_mm"], box=1.0 + s["air_radial"])
+    sizes = Sizes(gap=s["h_gap_mm"], solid=s["h_solid_mm"], end=s["h_end_mm"], stack=s["h_stack_mm"], winding=s["h_winding_mm"], box=1.0 + s["air_radial"], thin=float(s.get("n_thin") or 0))
     return WoundMachine.build(section.geo, section=section, sizes=sizes, steps=steps)
 
 

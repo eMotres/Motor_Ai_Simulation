@@ -7,9 +7,11 @@ import numpy as np
 import pytest
 
 from motor_ai_sim.simulation.static3d.omega import MU0
+from motor_ai_sim.simulation.static3d.operation import Operation
 from motor_ai_sim.simulation.static3d.prism import PlaneSpace
 from motor_ai_sim.simulation.static3d.slot_loss import Bars, SlotLoss, potential_space
 from motor_ai_sim.simulation.static3d.strip_loss import Pile
+from motor_ai_sim.simulation.static3d.wound_machine import WoundMachine
 
 from test_static3d_rotation import STEPS, card, machine, work                                                   # noqa: F401 (fixtures)
 
@@ -105,6 +107,16 @@ def test_a_wall_of_iron_doubles_the_pile():
     alone = Pile(cells[:, :40], np.full(40, b * h / 40), np.zeros(40, int), RHO, size=0.5 * (math.sqrt(b * h / 40) + 0.5 * (b / 40 + h))).loss((-B * cells[0, :40])[:, None].astype(complex), w)[0]
     got = m.loss((-B * xy[0])[:, None].astype(complex), w)[0]
     assert got == pytest.approx(0.5 * both, rel=0.03) and 0.5 * both < 0.85 * alone                                # the image is felt
+
+
+def test_a_long_stack_is_the_section_in_its_middle_and_loses_less_at_its_ends(card):                          # noqa: ARG001,F811 (the materials of the fixture)
+    """Every slab for itself: the first ones of a stack of 90 mm, a slot being 4 mm wide, know nothing of the ends; at the face little more than half is left."""
+    from test_static3d_rotation import geometry
+    m = WoundMachine.build({**geometry("100 mm \u00b7 24s-28p mid-torque", "L15.yaml"), "motor_length": 90.0}, scale=2.0, box=3.0, steps=12)
+    r = Operation(m, 12, flat_tol=2e-5).period(15.0, 10.0, rpm=3800.0, strip_resistivity=RHO)
+    along = np.array(r["slots"]["per_metre"]) / r["flat_slots"]["per_metre"][0]
+    assert along[:2] == pytest.approx(1.0, abs=5e-3) and np.all(np.diff(along) < 1e-3) and 0.45 < along[-1] < 0.7
+    assert r["slots"]["loss"] == pytest.approx(1e-3 * 2.0 * np.dot(r["slots"]["per_metre"], r["slots"]["height_mm"])) and 0.9 < r["slots"]["loss"] / r["flat_slots"]["loss"] < 0.98
 
 
 def test_strips_in_the_slots_of_a_machine(work):                                                              # noqa: F811

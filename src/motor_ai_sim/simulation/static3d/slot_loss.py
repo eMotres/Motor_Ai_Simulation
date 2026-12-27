@@ -13,6 +13,9 @@ with ``A`` the potential of the static field along the strips, integrated from i
 of the iron answers to a small change.  The strips need no triangles of their own: they are points with weights (:class:`Bars`), the field is that of the
 machine's mesh.  Harmonics with an even current have no part in common with the extra ones, so the loss simply comes on top.
 
+Towards the ends of the stack the field across the slots falls to three quarters of what it is in the middle, over a depth of a slot or two, and the loss to little
+more than half: a stack of 10 to 15 mm loses 20 to 30 % less in its slots than its section promises, one of 90 mm 5 %.
+
 Approximations: the iron answers in one position of the rotor for all of them (:meth:`SlotLoss.iron`); along the shaft the field changes slowly against the width
 of a strip.  The end turns are in :mod:`strip_loss`.  Units: SI, for the whole machine."""
 from __future__ import annotations

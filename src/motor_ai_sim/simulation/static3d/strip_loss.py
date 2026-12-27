@@ -15,7 +15,7 @@ is said about the part in the slot, where the iron does: that is the 2-D solver'
 from __future__ import annotations
 
 import math
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 import scipy.linalg as sla

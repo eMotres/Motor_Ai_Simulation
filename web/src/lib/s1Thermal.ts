@@ -111,7 +111,8 @@ function mechW(m: S1ThermalModel, rpm: number): number {
 }
 
 export function resistance(m: S1ThermalModel, tW: number): number {
-  return (m.R_phase_ohm * (1 + ALPHA_CU * (tW - T_CU_REF_C))) / (1 + ALPHA_CU * (m.R_temp_C - T_CU_REF_C));
+  const alpha = Number((m as { winding_alpha_per_k?: number | null }).winding_alpha_per_k) || ALPHA_CU; // a winding that is not copper states its own
+  return (m.R_phase_ohm * (1 + alpha * (tW - T_CU_REF_C))) / (1 + alpha * (m.R_temp_C - T_CU_REF_C));
 }
 
 /** propeller_s1.losses: null when a group the grid has gives no value here */

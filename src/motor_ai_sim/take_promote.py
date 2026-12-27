@@ -322,7 +322,9 @@ def superseded_run_rows(take: dict, results: list) -> list:
             continue
         entry = next((d for d in doc.get("duties") or [] if isinstance(d, dict) and str(d.get("name")) == duty), None)
         kinds = ((((led.get("results") or {}).get(die)) or {}).get(cfg) or {}).get(duty)
-        out += [{"config": cfg, "duty": duty, **r} for r in _rc.rows(entry, kinds, slots)]
+        card = (((entry or {}).get("materials") or {}).get("slot") or (doc.get("materials") or {}).get("slot")
+                or (read("die.yaml").get("materials") or {}).get("slot"))
+        out += [{"config": cfg, "duty": duty, **r} for r in _rc.rows(entry, kinds, slots, card)]
     return out
 
 

@@ -205,8 +205,11 @@ def _resistance(rec: Dict[str, Any], model: Dict[str, Any]) -> Optional[Dict[str
     leads = rec.get("leads")
     meas_ohm = [float(p["value_mohm"]) / 1000.0 for p in pairs]
     if ref and t is not None:
+        from motor_ai_sim.materials import winding_conductor_from_summary
+        winding_card = winding_conductor_from_summary(ref, ref.get("winding_material") or model.get("winding_material"))
         res = C.resistance_compare(meas_ohm, t, r_phase_ohm=ref["r_phase_ohm"], coil_temp_c=ref["coil_temp_c"],
-                                   connection=ref.get("connection") or model.get("connection") or "star", leads=leads)
+                                   connection=ref.get("connection") or model.get("connection") or "star", leads=leads,
+                                   winding_material=winding_card)
         detail = (f"duty '{ref['duty']}': R_phase {ref['r_phase_ohm'] * 1000:.3f} mOhm at {ref['coil_temp_c']:g} C -> "
                   f"{t:g} C")
         rows.append(_row("r_ll_mean", "R line-line, mean of %d" % len(pairs), "mOhm", res["measured_ohm"] * 1000,

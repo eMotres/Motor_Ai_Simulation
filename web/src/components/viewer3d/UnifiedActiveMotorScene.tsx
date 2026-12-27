@@ -2,13 +2,22 @@ import React, { useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { UnifiedViewer } from '../../modules/viewer3d';
 import { useActiveViewerAdapter } from '../model3d/ActiveModelAdapter';
-import { useUIStore } from '../../stores/motorStore';
+import { useMotorStore, useUIStore } from '../../stores/motorStore';
+import { useLastMotorState } from '../../lib/lastMotor';
 import MaterialBar from './MaterialBar';
 import GeometryWarningBanner from './GeometryWarningBanner';
 import { useGeometryWarningStore } from '../../stores/geometryWarningStore';
 
 const familyKey = (key:string|null):string|null => key?.startsWith('coil_')?'coils':key?.startsWith('magnet_')?'magnets':key;
-const UnifiedActiveMotorScene: React.FC<{ force3d?: boolean }> = ({ force3d = false }) => {
+/** An account with no motor open (`geometry` null, see ParameterVariationTable) gets no picture: the shape the server would answer with is
+ *  the machine its workspace started on, not a motor somebody opened. */
+const UnifiedActiveMotorScene: React.FC<{ force3d?: boolean }> = (props) => {
+  const noMotor = useMotorStore((s) => s.geometry === null);
+  const restoring = useLastMotorState().status === 'loading';
+  return noMotor && !restoring ? null : <Scene {...props} />;
+};
+
+const Scene: React.FC<{ force3d?: boolean }> = ({ force3d = false }) => {
   const { t } = useTranslation('geometry');
   const renderMode = useUIStore((s) => s.renderMode);
   const toggleRenderMode = useUIStore((s) => s.toggleRenderMode);

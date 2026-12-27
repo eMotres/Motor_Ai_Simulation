@@ -5,10 +5,12 @@
  */
 import React, { useState } from 'react';
 import { Button, Typography, Tooltip, CircularProgress } from '@mui/material';
+import { useTranslation } from 'react-i18next';
 import AddchartIcon from '@mui/icons-material/Addchart';
 import { addCurrentPointToCompare, defaultPointName, hasSummaryToSave } from './addToCompare';
 
 const AddToCompareButton: React.FC = () => {
+  const { t } = useTranslation('simulation');
   const [busy, setBusy] = useState(false);
   const [msg,  setMsg]  = useState<string | null>(null);
   const ready = hasSummaryToSave();
@@ -17,7 +19,7 @@ const AddToCompareButton: React.FC = () => {
     setBusy(true); setMsg(null);
     try {
       await addCurrentPointToCompare(await defaultPointName());
-      setMsg('✓ added to Compare');
+      setMsg(`✓ ${t('compareAdd.done')}`);
     } catch (e: any) {
       setMsg('✗ ' + String(e?.message ?? e));
     } finally { setBusy(false); }
@@ -26,9 +28,7 @@ const AddToCompareButton: React.FC = () => {
   return (
     <>
       <Tooltip placement="top" title={ready
-        ? 'Save this design (geometry + mesh + operating point + these results) as a comparison point. '
-          + 'Stored on the server, so it survives reloads and other browsers. Rename or delete it in the Compare tab.'
-        : 'Run a simulation first — there are no results to snapshot yet.'}>
+        ? t('compareAdd.tip') : t('compareAdd.noRun')}>
         <span>
           {/* Filled, not outlined: as a muted outline button in a dense header it
               read as decoration and users could not find it. */}
@@ -39,7 +39,7 @@ const AddToCompareButton: React.FC = () => {
             sx={{ py: 0.3, px: 1.25, fontSize: 11.5, fontWeight: 700, textTransform: 'none',
               bgcolor: '#1d4ed8', color: '#fff', whiteSpace: 'nowrap',
               '&:hover': { bgcolor: '#2563eb' } }}>
-            + Add to Compare
+            {t('compareAdd.button')}
           </Button>
         </span>
       </Tooltip>

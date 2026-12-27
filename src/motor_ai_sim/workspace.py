@@ -440,6 +440,8 @@ class Workspace:
     state: WorkspaceState = field(default_factory=WorkspaceState)
     #: True only for the fallback workspace — see :func:`process_workspace`.
     is_process: bool = False
+    #: True once :func:`ensure_layout` has run for this entry of the registry.
+    laid_out: bool = False
 
     def __post_init__(self) -> None:
         self.root = Path(self.root)
@@ -676,6 +678,8 @@ def workspace_id(email: str) -> str:
 #: MEMORY only (:meth:`WorkspaceState.evict`) — see there.
 _REG: "OrderedDict[tuple, Workspace]" = OrderedDict()
 _REG_LOCK = threading.Lock()
+#: One folder is prepared at a time.  Taken after ``_REG_LOCK`` is released, never inside it.
+_LAYOUT_LOCK = threading.Lock()
 
 
 def _reg_touch_locked(key: tuple) -> list:
@@ -770,25 +774,27 @@ def workspace_for_identity(email: Optional[str]) -> Workspace:
             _REG[key] = ws
             # Once per new workspace, never per request.
             log.info("workspace %s -> %s", wsid, ws.root)
-            _new = True
-        else:
-            _new = False
+        # The entry is in the registry before its folder is ready: a second first request must wait for the machine too.
+        _new = not ws.laid_out
         # Stage 3: LRU order + the registry cap.  Cheap (an OrderedDict move)
         # and done on EVERY resolution, so "recently used" means what it says.
         dead = _reg_touch_locked(key)
     _evict_dropped(dead)
     if _new:
-        ensure_layout(ws)
+        with _LAYOUT_LOCK:
+            if not ws.laid_out:
+                ensure_layout(ws)
+                ws.laid_out = True
     return ws
 
 
 def ensure_layout(ws: Workspace) -> Workspace:
-    """Create the workspace directory and seed its machine.
+    """Create the workspace directory and give it a machine to open with.
 
-    Seed order: ``shared_root()/motor_config.yaml``, else the process config —
-    a brand-new user must open a WORKING machine, not a 404.  A no-op when
-    ``WORKSPACES_ROOT`` is unset or for the process workspace itself: this must
-    never create or touch anything on a single-user install.
+    A brand-new user must open a WORKING machine, not a 404: the made-up demonstration motor (``starter_machine``) in the form of the
+    server's configuration (``shared_root()/motor_config.yaml``, else the process config).  A workspace whose file is
+    still byte for byte that server file, with no motor opened, is moved to the demonstration motor too.  A no-op when ``WORKSPACES_ROOT`` is
+    unset or for the process workspace itself: this must never create or touch anything on a single-user install.
     """
     if ws is None or ws.is_process or workspaces_root() is None:
         return ws
@@ -796,21 +802,55 @@ def ensure_layout(ws: Workspace) -> Workspace:
         from motor_ai_sim.private_files import ensure_private_dir
         ensure_private_dir(ws.root)             # 0700 (audit 2026-09-29 #9)
         cfg = Path(str(ws.config_file))
-        if cfg.exists():
-            return ws
+        fresh = not cfg.exists()
+        if not fresh and _has_open_motor(ws):
+            return ws                           # the common case costs one small read
         seed = ws.shared_root / "motor_config.yaml"
         if not seed.is_file():
             seed = Path(str(process_workspace().config_file))
-        if seed.is_file():
-            # tmp + replace: two first requests from the same account can race
-            # here, and a half-copied machine is worse than none.
-            tmp = cfg.with_name(cfg.name + ".seed-%d.tmp" % os.getpid())
-            shutil.copyfile(str(seed), str(tmp))
-            os.replace(str(tmp), str(cfg))
-            log.info("workspace %s seeded from %s", ws.id, seed)
-    except OSError as exc:              # noqa: BLE001 — never fail a request here
+        if not seed.is_file():
+            return ws
+        raw = seed.read_bytes()
+        if not fresh and cfg.read_bytes() != raw:
+            return ws                           # byte for byte or not at all: anything else is somebody's work
+        import yaml
+
+        from motor_ai_sim import starter_machine
+        server = yaml.safe_load(raw.decode("utf-8")) or {}
+        # tmp + replace: two first requests from the same account can race
+        # here, and a half-copied machine is worse than none.
+        tmp = cfg.with_name(cfg.name + ".seed-%d-%d.tmp" % (os.getpid(), threading.get_ident()))
+        tmp.write_text(yaml.dump(starter_machine.document(server), allow_unicode=True, default_flow_style=False, sort_keys=False),
+                       encoding="utf-8")
+        try:
+            if fresh:
+                try:
+                    os.link(str(tmp), str(cfg))         # never over a file that came in meanwhile
+                except FileExistsError:
+                    return ws
+            else:
+                shutil.copymode(str(cfg), str(tmp))
+                if _has_open_motor(ws) or cfg.read_bytes() != raw:
+                    return ws                           # opened or changed while the file was written
+                os.replace(str(tmp), str(cfg))
+        finally:
+            tmp.unlink(missing_ok=True)
+        log.info("workspace %s %s the demonstration machine", ws.id, "seeded with" if fresh else "moved to")
+    except Exception as exc:            # noqa: BLE001 — never fail a request here
         log.warning("workspace %s layout unavailable: %s", ws.id, exc)
     return ws
+
+
+def _has_open_motor(ws: Workspace) -> bool:
+    """Is a catalogue motor open in this workspace?  A record that cannot be read counts as one: then nothing is replaced."""
+    import json
+    try:
+        ctx = json.loads((ws.root / ".family_context.json").read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return False
+    except (OSError, ValueError):
+        return True
+    return isinstance(ctx, dict) and bool(ctx.get("die"))
 
 
 def provision(email: Optional[str]) -> Optional[Workspace]:

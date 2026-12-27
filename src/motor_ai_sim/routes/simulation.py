@@ -2197,6 +2197,10 @@ def _field_snap_key_fields(*, gamma_deg, I_phase_rms, mesh_size_mm, min_size_mm,
     _placed = _coil_placement_tag(geo_ov)
     if _placed:
         _kf["coil_placement"] = _placed
+    from motor_ai_sim.materials import resolve_winding_conductor, winding_resistivity_stamp
+    _winding_stamp = winding_resistivity_stamp(resolve_winding_conductor())
+    if _winding_stamp:
+        _kf["winding_resistivity"] = _winding_stamp["winding_resistivity_fingerprint"]
     # MAGNET TEMPERATURE.  The card's Br and its whole demagnetisation curve
     # move with it, so a snapshot solved with a 163 °C magnet is a different
     # field — and a different loss map — from the same request at 150 °C.
@@ -3305,7 +3309,9 @@ def _fem_field2d_impl(
                     _loss_dens[_mmsk] = _sig * (_dtan * _wel * _b) ** 2 / 24.0
         _cmsk = (tags >= DOM_COIL_BASE)
         if _cmsk.any():
-            _rho_cu = 1.724e-8 * (1.0 + 0.00393 * (_ctemp - 20.0))
+            from motor_ai_sim.materials import resolve_winding_conductor, winding_resistivity
+            _card = resolve_winding_conductor()
+            _rho_cu = winding_resistivity(_card, _ctemp)
             _loss_dens[_cmsk] = _rho_cu * (Jtri[_cmsk] ** 2)
     except _HaveSolverLossMap:
         pass                       # the transient's own map is already in place
@@ -6092,6 +6098,10 @@ def get_fem_transient(
     _placed = _coil_placement_tag(_geo_ov)     # results of before 2026-12-26 had the coils on other teeth
     if _placed:
         _sb_key_fields["coil_placement"] = _placed
+    from motor_ai_sim.materials import resolve_winding_conductor, winding_resistivity_stamp
+    _winding_stamp = winding_resistivity_stamp(resolve_winding_conductor())
+    if _winding_stamp:
+        _sb_key_fields["winding_resistivity"] = _winding_stamp["winding_resistivity_fingerprint"]
     # THE COIL an AUTO end-winding factor is billed at (review of #1149): a named configuration's coil / lead edits change k_end, so two configurations
     # of one geometry must never share an entry.  Only when a configuration's edit applies - every other machine keeps the key it always had.
     if float(end_winding_factor) <= 0.0:
@@ -9341,6 +9351,10 @@ def _build_transient_summary(
         "n_parallel": _npar,
         # on the slot counts whose coils came onto their own teeth on 2026-12-26: a stored point without it is older
         **({"coil_placement": sbres["coil_placement"]} if sbres.get("coil_placement") else {}),
+        **{k: sbres[k] for k in ("winding_material", "winding_resistivity_model",
+                                "winding_resistivity_fingerprint", "winding_sigma_s_per_m",
+                                "winding_rho20_ohm_m",
+                                "winding_alpha_per_k") if sbres.get(k) is not None},
         # STRANDS IN HAND, STRIPS PER ROW, and what they make the coil.  The
         # slot holds num_wires_per_slot wire ROWS of wire_split strips each, a
         # row's strips being consecutive SERIES turns; turns_per_coil =

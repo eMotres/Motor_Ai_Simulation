@@ -192,20 +192,34 @@ class DutyCycleError(ValueError):
 # ρ_Cu(T) — the same law the loss solver and the coupled loop use
 # ---------------------------------------------------------------------------
 
-def cu_rho_ratio(t_c: float, t_ref_c: float = T_CU_REF_C) -> float:
+def cu_rho_ratio(t_c: float, t_ref_c: float = T_CU_REF_C,
+                 winding_material: Any = None) -> float:
     """ρ_Cu(T)/ρ_Cu(T_ref), both referred to the card's 20 °C resistivity.
 
     Identical to ``routes.thermal._cu_rho_ratio`` (re-spelled rather than
     imported so this module stays free of FastAPI); the note there explains why
     the linearised ``1 + α(T − T_ref)`` is wrong by ~6 % over a 60 K step.
     """
+    if winding_material is not None:
+        from motor_ai_sim.materials import get_material, is_copper_conductor, conductor_resistivity_coefficients, winding_resistivity
+        if isinstance(winding_material, str):
+            winding_material = get_material("conductor", winding_material)
+        if is_copper_conductor(winding_material):
+            alpha = conductor_resistivity_coefficients(winding_material)[1]
+            num = 1.0 + alpha * (float(t_c) - T_CU_REF_C)
+            den = 1.0 + alpha * (float(t_ref_c) - T_CU_REF_C)
+            return float(num) / float(den if abs(den) > 1e-12 else 1e-12)
+        num = winding_resistivity(winding_material, float(t_c))
+        den = winding_resistivity(winding_material, float(t_ref_c))
+        return float(num) / float(den if abs(den) > 1e-12 else 1e-12)
     num = 1.0 + float(ALPHA_CU_PER_K) * (float(t_c) - T_CU_REF_C)
     den = 1.0 + float(ALPHA_CU_PER_K) * (float(t_ref_c) - T_CU_REF_C)
     return float(num) / float(den if abs(den) > 1e-12 else 1e-12)
 
 
 def cu_loss_ratio(t_c: float, t_ref_c: float,
-                  ac_fraction: Optional[float] = 0.0) -> float:
+                  ac_fraction: Optional[float] = 0.0,
+                  winding_material: Any = None) -> float:
     """P_Cu(T)/P_Cu(T_ref) at a fixed current, by the law of the loss map.
 
     The ohmic part follows ρ_Cu; the eddy loss solved inside the conductors is
@@ -215,7 +229,8 @@ def cu_loss_ratio(t_c: float, t_ref_c: float,
     of eddy loss at 180 °C makes 0.61 of its hot loss at 20 °C by ρ alone and
     0.82 of it by the two laws, which is what a pull from cold starts on.
     """
-    q = cu_rho_ratio(t_c) / cu_rho_ratio(t_ref_c)
+    q = cu_rho_ratio(t_c, winding_material=winding_material) / cu_rho_ratio(
+        t_ref_c, winding_material=winding_material)
     x = min(max(float(ac_fraction or 0.0), 0.0), 1.0)
     return (1.0 - x) * q + x / q if x > 0.0 else q
 
@@ -346,6 +361,7 @@ class Segment:
     #: at ``coil_ref_c``: it falls as 1/ρ_Cu while the ohmic share rises as
     #: ρ_Cu (:func:`cu_loss_ratio`).  0 = a map that does not state it.
     cu_ac_fraction: float = 0.0
+    winding_material: Any = None
 
     @property
     def total_W(self) -> float:
@@ -441,6 +457,15 @@ def losses_by_node(summary: Mapping[str, Any],
     s = dict(summary or {})
     th = dict(thermal or {})
     notes: List[str] = []
+    from motor_ai_sim.materials import winding_conductor_from_summary
+    _snapshot = th if th.get("winding_rho20_ohm_m") is not None else s
+    winding_material = winding_conductor_from_summary(
+        _snapshot, th.get("winding_material") or s.get("winding_material"))
+    if winding_material is None:
+        from motor_ai_sim.materials import resolve_winding_conductor
+        winding_material = resolve_winding_conductor()
+    from motor_ai_sim.materials import winding_resistivity_stamp
+    _winding_stamp = winding_resistivity_stamp(winding_material)
 
     p_w = th.get("P_cu_exact_W")
     if p_w is None:
@@ -592,6 +617,11 @@ def losses_by_node(summary: Mapping[str, Any],
         "coil_ref_c": float(s.get("coil_temp_C") or th.get("coil_temp_c") or 20.0),
         # the eddy share of ``winding`` at ``coil_ref_c`` (``cu_loss_ratio``)
         "cu_ac_fraction": round(p_w_ac / p_w, 6),
+        "winding_material": (getattr(winding_material, "name", winding_material)
+                              if winding_material is not None else None),
+        **{k: (_snapshot[k] if _snapshot.get(k) is not None else _winding_stamp[k])
+           for k in ("winding_rho20_ohm_m", "winding_alpha_per_k", "winding_sigma_s_per_m")
+           if _snapshot.get(k) is not None or k in _winding_stamp},
         "rpm": float(s.get("rpm") or th.get("rpm") or 0.0),
         "notes": notes,
         "basis": {"P_cu_source": ("thermal map (P_cu_exact_W)"
@@ -662,6 +692,7 @@ def normalise_spec(block: Mapping[str, Any], duties: Any, *,
             "Use one of: %s." % ", ".join(_KINDS))
 
     calib = blk.get("calibration_duty") or default_duty
+    from motor_ai_sim.materials import winding_conductor_from_summary
 
     def _segment(name: Optional[str], t_s: float) -> Segment:
         t = float(t_s)
@@ -707,7 +738,9 @@ def normalise_spec(block: Mapping[str, Any], duties: Any, *,
         return Segment(nm, t, node_watts(loss),
                        coil_ref_c=float(loss["coil_ref_c"]), rpm=rpm,
                        note="; ".join(loss["notes"]),
-                       cu_ac_fraction=float(loss.get("cu_ac_fraction") or 0.0))
+                       cu_ac_fraction=float(loss.get("cu_ac_fraction") or 0.0),
+                       winding_material=winding_conductor_from_summary(
+                           loss, loss.get("winding_material")))
 
     if kind == "S1":
         nm = blk.get("duty") or calib
@@ -1938,7 +1971,8 @@ def _seg_powers(seg: Segment, T: Mapping[str, float],
     out = {n: float(seg.losses.get(n, 0.0)) for n in NODES}
     if out["winding"] and seg.copper_feedback:
         tw = float(T[network.rep("winding")])
-        out["winding"] *= cu_loss_ratio(tw, seg.coil_ref_c, seg.cu_ac_fraction)
+        out["winding"] *= cu_loss_ratio(tw, seg.coil_ref_c, seg.cu_ac_fraction,
+                                         seg.winding_material)
     return out
 
 

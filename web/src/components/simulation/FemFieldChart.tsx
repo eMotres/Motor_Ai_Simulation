@@ -35,6 +35,7 @@ import { loadedPointKey, watchLoadedPoint } from '../../lib/loadedPoint';
 import { fetchLastThermalLight } from '../thermal/api';
 import { matOverrideReady } from '../../lib/apiAuth';
 import { EDDY_DEFAULT_STEPS } from '../../lib/eddySteps';
+import { useTranslation } from 'react-i18next';
 import { nsT } from '../../i18n/nsT';
 export type { FemPayload } from './fem-types';
 const tx = nsT('simulation');
@@ -130,12 +131,17 @@ interface Props {
   /** Hide the "Re-solve" button — useful when an external playback widget
    *  is in charge of (re)fetching frames. */
   hideRefresh?: boolean;
+  /** the Electromagnetic page: the numbers of the mesh and the field go into one tooltip */
+  compact?: boolean;
+  /** a button of the page beside Re-solve */
+  extraAction?: React.ReactNode;
 }
 
 const FemFieldChart: React.FC<Props> = ({ gamma_deg = 0, rotor_angle_deg = 0,
                                           I_phase_rms, onPayload,
                                           payloadOverride, subHeader,
-                                          hideRefresh }) => {
+                                          hideRefresh, compact = false, extraAction }) => {
+  const { i18n } = useTranslation('simulation');
   const [fetchedPayload, setPayload] = useState<FemPayload | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
   const [error,   setError]   = useState<string | null>(null);
@@ -656,18 +662,12 @@ const FemFieldChart: React.FC<Props> = ({ gamma_deg = 0, rotor_angle_deg = 0,
   // map on screen is the run's own cycle-averaged one or the single-frame
   // analytic fallback, and saying which is not optional.
   const headerLabel = mode === 'Loss'
-    ? ((lossSnap ? 'Loss density (simulation run, cycle-averaged)'
-                 : 'Loss density (single frame, analytic)')
-       + (perMat ? ' · per-material scale' : ' · one scale for all materials'))
+    ? `${tx(lossSnap ? 'field.lossRun' : 'field.lossFrame')} · ${tx(perMat ? 'field.perMaterial' : 'field.oneScale')}`
     : mode === 'Demag'
       ? ((lossSnap || runDemag)
-           ? 'Demagnetisation, % of Br remaining (simulation run, worst over period)'
-           : 'Demagnetisation, % of Br remaining (single frame, full-Br check)')
+           ? tx('field.demagRun') : tx('field.demagFrame'))
       : mode === 'Jeddy'
-        ? 'Current density J⟳ — coupled eddy solve (proximity)'
-        : mode === 'Az'
-          ? 'Magnetic potential A_z — real scikit-fem solve'
-          : (EM_MENU.find(m => m.id === mode)?.label ?? mode);
+        ? tx('field.jeddy') : mode === 'Az' ? tx('field.az') : mode === 'Bmag' ? tx('field.b') : mode === 'J' ? tx('field.j') : mode;
 
   const headerTip = (isEddy || isLoss)
     ? "Time-coupled eddy-current solve over a full electrical period. J⟳ shows the real current density σ(−∂A/∂t+U) crowding toward the slot mouth (proximity effect); Loss is the cycle-averaged dissipation density [W/m³] — iron Bertotti + copper DC+AC + magnet eddy, normalised so the map integrates to the reported component losses. When the last Simulation run solved this same operating point (with the coupled eddy solve on), these views replay THAT run's final frame — no second solve. Otherwise they compute here, and the line below says so."
@@ -676,6 +676,7 @@ const FemFieldChart: React.FC<Props> = ({ gamma_deg = 0, rotor_angle_deg = 0,
   // The menu: only the outputs THIS host can have data for.  Demag exists only
   // with demag modelling on; the animation viewer feeds one frame at a time, and
   // J⟳ / Loss each need their own multi-frame solve.
+  const menuWord = (id: string, label: string) => (id === 'Loss' ? tx('field.menuLoss') : id === 'Demag' ? tx('field.menuDemag') : label);
   const outputs = useMemo<FieldOutput[]>(() => {
     const avail = EM_MENU.filter(m => {
       if (m.id === 'Demag') return demagOn;
@@ -683,9 +684,9 @@ const FemFieldChart: React.FC<Props> = ({ gamma_deg = 0, rotor_angle_deg = 0,
       return true;
     });
     return avail.map(m => (m.id === mode
-      ? { ...emOut, label: headerLabel, tip: headerTip }
-      : outputStub(m.id, m.menuLabel, m.label, m.group, { unit: m.unit, tip: m.tip })));
-  }, [emOut, mode, demagOn, payloadOverride, headerLabel, headerTip]);
+      ? { ...emOut, menuLabel: menuWord(m.id, m.menuLabel), label: headerLabel, tip: headerTip }
+      : outputStub(m.id, menuWord(m.id, m.menuLabel), m.label, m.group, { unit: m.unit, tip: m.tip })));
+  }, [emOut, mode, demagOn, payloadOverride, headerLabel, headerTip, i18n.language]);
 
   // One SHORT visible line (user rule: no walls of text in the web — details
   // live in the tooltip).  Visible: where the picture came from + the operating
@@ -694,21 +695,21 @@ const FemFieldChart: React.FC<Props> = ({ gamma_deg = 0, rotor_angle_deg = 0,
     ? (subHeader
          ? subHeader
          : `${payload.from_transient
-                ? ('from last simulation run'
+                ? (tx('field.fromRun')
                    // A relaxed match is the user's MOTOR but not the panel's
                    // numbers.  That has to be visible, not hover-only.
-                   + ((payload as any).from_transient_relaxed ? ' (≠ panel)' : ''))
-                : 'computed on demand'}`
+                   + ((payload as any).from_transient_relaxed ? ` (${tx('field.notPanel')})` : ''))
+                : tx('field.onDemand')}`
            + `${(isEddy || isLoss || isDemagV) ? ` · @ ${eddyCurrent.toFixed(0)} A` : ''}`
            + ' · ⓘ')
     : busy
       ? (isEddy
            ? (eddySolving
-                ? 'No matching simulation run — solving this view on demand…'
-                : 'Looking for the last simulation run\'s field…')
-           : isLoss ? 'Checking the last simulation run\'s loss map…'
-           : 'Solving…')
-      : 'field not solved for this machine — Re-solve';
+                ? tx('field.solvingOwn')
+                : tx('field.looking'))
+           : isLoss ? tx('field.looking')
+           : tx('field.solving'))
+      : tx('field.notSolved');
 
   const contextTip = payload
     ? (`${payload.n_triangles.toLocaleString()} triangles · ×${payload.symmetry_mult} symmetry`
@@ -727,6 +728,24 @@ const FemFieldChart: React.FC<Props> = ({ gamma_deg = 0, rotor_angle_deg = 0,
   const showStored = !payload && !busy && !azProbing && !payloadOverride
     && stored.status !== 'idle' && stored.status !== 'none' && stored.status !== 'loading';
 
+  const diag: { label: string; value: string; tip?: string }[] = !payload ? [] : isEddy
+  ? [
+      { label: tx('field.copperLoss'), value: payload.P_cu_W == null ? '—' : `${payload.P_cu_W.toFixed(0)} W`, tip: payload.P_cu_W == null ? tx('lossNotComputed') : undefined },
+      { label: tx('field.ironLoss'), value: payload.P_fe_W == null ? '—' : `${payload.P_fe_W.toFixed(0)} W`, tip: payload.P_fe_W == null ? tx('lossNotComputed') : undefined },
+      { label: tx('field.magnetLoss'), value: payload.P_mag_eddy_W == null ? '—' : `${payload.P_mag_eddy_W.toFixed(1)} W`, tip: payload.P_mag_eddy_W == null ? tx('lossNotComputed') : undefined },
+      { label: tx('field.efficiency'), value: payload.efficiency == null ? '—' : `${(payload.efficiency * 100).toFixed(1)} %`, tip: payload.efficiency == null ? tx('lossNotComputed')
+        // a marked run names its basis; an earlier run keeps its earlier (tip-less) tile
+        : payload.shaft_convention === 'fe_on_shaft_k3d_v1' ? tx('shaftBasisCurrent') : undefined },
+    ]
+  : [
+      { label: tx('field.vertices'), value: payload.n_vertices.toLocaleString() },
+      { label: tx('field.triangles'), value: payload.n_triangles.toLocaleString() },
+      { label: '|B|_max',        value: `${(payload.B_mag_max ?? 0).toFixed(2)} T` },
+      { label: tx('field.azRange'), value: `[${((payload.A_z_min ?? 0)*1000).toFixed(2)}, ${((payload.A_z_max ?? 0)*1000).toFixed(2)}] mWb/m` },
+    ];
+  const diagTip = [...diag.map(d => `${d.label}: ${d.value}${d.tip ? ` (${d.tip})` : ''}`),
+    ...(payload && isEddy && eddyNoLoad ? [tx('page.eddyNoLoadNote')] : [])].join('\n');
+
   return (
     <Paper sx={{ bgcolor: 'var(--panel-2)', border: '1px solid var(--line-soft)', p: 2,
       display: 'flex', flexDirection: 'column', gap: 1 }}>
@@ -734,19 +753,21 @@ const FemFieldChart: React.FC<Props> = ({ gamma_deg = 0, rotor_angle_deg = 0,
       {showStored ? (
         <StoredPointMap stored={stored} what="electromagnetic">
           <Typography sx={{ fontSize: 11, color: 'var(--text-3)' }}>
-            field not solved for this machine — press <b>Re-solve</b>
+            {tx('field.notSolved')}: <b>{tx('page.resolve')}</b>
           </Typography>
         </StoredPointMap>
       ) : null}
       {showStored && !hideRefresh ? (
         <Box>
+          {extraAction}
           <Button size="small" startIcon={<RefreshIcon fontSize="small"/>} onClick={resolve}
             sx={{ color: '#93c5fd', fontSize: 11, textTransform: 'none' }}>
-            Re-solve
+            {tx('page.resolve')}
           </Button>
         </Box>
       ) : null}
       {!showStored && <FieldViewer
+        {...(compact ? { height: 330, treeCollapsed: true } : {})}
         outputs={outputs}
         selected={mode}
         onSelect={(id) => setMode(id as FieldMode)}
@@ -787,7 +808,7 @@ const FemFieldChart: React.FC<Props> = ({ gamma_deg = 0, rotor_angle_deg = 0,
             + `Stored map of the loaded point: ${storedPointLine(stored, 'electromagnetic') ?? 'none'} (${storedPointWhere(stored)}).`}>
             <Typography sx={{ fontSize: 11, color: 'var(--text-3)',
               cursor: 'help', textAlign: 'center' }}>
-              field not solved for this machine — press <b>Re-solve</b> ⓘ
+              {tx('field.notSolved')}: <b>{tx('page.resolve')}</b> ⓘ
             </Typography>
           </Tooltip>
         ) : null}
@@ -825,47 +846,34 @@ const FemFieldChart: React.FC<Props> = ({ gamma_deg = 0, rotor_angle_deg = 0,
             )}
           </>
         }
-        actions={!hideRefresh ? (
+        actions={!hideRefresh ? (<>
+          {extraAction}
           <Button size="small" startIcon={<RefreshIcon fontSize="small"/>}
             onClick={resolve}
             disabled={busy}
             sx={{ color: '#93c5fd', fontSize: 11, textTransform: 'none' }}>
-            Re-solve
+            {tx('page.resolve')}
           </Button>
-        ) : undefined}
+          {compact && diagTip && <HelpTip title={diagTip} />}
+        </>) : undefined}
       />}
 
 
       {/* Solver diagnostics strip — only the mesh/field numerics that are
           NOT already in the top summary table.  Sits BELOW the full-width
           field chart as a compact horizontal row. */}
-      {payload && (
+      {payload && !compact && (
         <Box sx={{ display: 'grid',
           gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 1, mt: 1,
           [NARROW]: { gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' } }}>
-          {(isEddy
-            ? [
-                { label: 'Copper loss', value: payload.P_cu_W == null ? '—' : `${payload.P_cu_W.toFixed(0)} W`, tip: payload.P_cu_W == null ? tx('lossNotComputed') : undefined },
-                { label: 'Iron loss', value: payload.P_fe_W == null ? '—' : `${payload.P_fe_W.toFixed(0)} W`, tip: payload.P_fe_W == null ? tx('lossNotComputed') : undefined },
-                { label: 'Magnet eddy', value: payload.P_mag_eddy_W == null ? '—' : `${payload.P_mag_eddy_W.toFixed(1)} W`, tip: payload.P_mag_eddy_W == null ? tx('lossNotComputed') : undefined },
-                { label: 'Efficiency', value: payload.efficiency == null ? '—' : `${(payload.efficiency * 100).toFixed(1)} %`, tip: payload.efficiency == null ? tx('lossNotComputed')
-                  // a marked run names its basis; an earlier run keeps its earlier (tip-less) tile
-                  : payload.shaft_convention === 'fe_on_shaft_k3d_v1' ? tx('shaftBasisCurrent') : undefined },
-              ]
-            : [
-                { label: 'Mesh vertices',  value: payload.n_vertices.toLocaleString() },
-                { label: 'Mesh triangles', value: payload.n_triangles.toLocaleString() },
-                { label: '|B|_max',        value: `${(payload.B_mag_max ?? 0).toFixed(2)} T` },
-                { label: 'A_z range',      value: `[${((payload.A_z_min ?? 0)*1000).toFixed(2)}, ${((payload.A_z_max ?? 0)*1000).toFixed(2)}] mWb/m` },
-              ]
-          ).map(s => (
+          {diag.map(s => (
             <Box key={s.label} sx={{ p: 1, bgcolor: 'var(--panel-2)',
               border: '1px solid var(--app-bg)', borderRadius: 1 }}>
               <Typography sx={{ fontSize: 9, color: 'var(--text-4)',
                 textTransform: 'uppercase', letterSpacing: '0.06em' }}>
                 {s.label}
               </Typography>
-              <Typography title={'tip' in s ? s.tip : undefined} sx={{ fontSize: 13, fontWeight: 700, color: 'var(--text-1)' }}>
+              <Typography title={s.tip} sx={{ fontSize: 13, fontWeight: 700, color: 'var(--text-1)' }}>
                 {s.value}
               </Typography>
             </Box>
@@ -876,7 +884,7 @@ const FemFieldChart: React.FC<Props> = ({ gamma_deg = 0, rotor_angle_deg = 0,
       {/* Footer prose folded into a single ⓘ chip (UI rule: no always-visible
           explanation paragraphs — the line carries the label, the tooltip the
           reasoning). */}
-      <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, mt: 0.5 }}>
+      {!compact && <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, mt: 0.5 }}>
         <Typography sx={{ fontSize: 9, color: isEddy ? 'var(--text-3)' : 'var(--line)' }}>
           {isEddy
             ? (eddyNoLoad ? 'σ(−∂A/∂t+U) · no winding current (I = 0)' : 'σ(−∂A/∂t+U) · proximity crowding')
@@ -893,7 +901,7 @@ const FemFieldChart: React.FC<Props> = ({ gamma_deg = 0, rotor_angle_deg = 0,
           : ('Same mesh + Solver-Domain settings as the Mesh tab (read from localStorage). Sector mode uses '
             + 'anti-periodic Dirichlet BC on the radial cuts so torque, |B| and flux linkages are physically '
             + 'correct and multiplied by n_sectors to represent the full motor.')} />
-      </Box>
+      </Box>}
       {/* Demag warning banner removed — the per-magnet knee report over-flagged
           (the demag model over-derates sharp corners); the demag % map above is
           the honest per-element view. */}

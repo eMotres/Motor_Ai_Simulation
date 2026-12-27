@@ -100,6 +100,39 @@ def _older_coils(slots: Any, holder: Any) -> bool:
     return bool(s) and older_coils(slots, s.get("coil_placement"))
 
 
+def _winding_card(card: Any) -> Any:
+    """The slot conductor's card when it is not copper, else ``None``.  A catalogue render asks this for every duty, so copper is
+    known by its name alone, and a card that the library lacks says nothing about the run (the solver refuses it by itself)."""
+    if card is None or hasattr(card, "sigma"):
+        return card
+    from types import SimpleNamespace
+    from motor_ai_sim.materials import get_conductor, is_copper_conductor
+    if is_copper_conductor(SimpleNamespace(name=str(card))):
+        return None
+    try:
+        return get_conductor(str(card))
+    except (KeyError, ValueError, TypeError):
+        return None
+
+
+#: What a run must say about its winding: the card's name, the law and the fingerprint of the card's numbers.
+_WINDING_MARK = ("winding_material", "winding_resistivity_model", "winding_resistivity_fingerprint")
+
+
+def _material_changed(run: Dict[str, Any], card: Any) -> bool:
+    """Old non-copper runs need a visible currency mark after material-aware losses."""
+    card = _winding_card(card)
+    if card is None:
+        return False
+    from motor_ai_sim.materials import winding_resistivity_stamp
+    try:
+        expected = winding_resistivity_stamp(card)
+    except ValueError:
+        return False
+    summary = _dict(run.get("summary"))
+    return any(summary.get(k) != expected[k] for k in _WINDING_MARK if k in expected)
+
+
 def bench_ldq(duties: Any, slots: int = 0) -> Optional[Dict[str, Any]]:
     """The configuration's stored Ld/Lq probe without current (``summary.bench_ldq`` of its duties): ``{"duty", "block",
     "older_coils"}`` of the first duty solved with the coils where they stand today, else of the first that has a probe."""
@@ -115,7 +148,7 @@ def bench_ldq(duties: Any, slots: int = 0) -> Optional[Dict[str, Any]]:
     return found
 
 
-def superseded(duty: Any, drive: str, kinds: Any, slots: int = 0) -> Optional[Dict[str, Any]]:
+def superseded(duty: Any, drive: str, kinds: Any, slots: int = 0, winding_card: Any = None) -> Optional[Dict[str, Any]]:
     """Why the saved run of ``duty`` for ``drive`` is not its latest answer, or ``None``.
 
     ``kinds`` is the duty's ledger node (``duty_results.get(die, cfg).get(duty)``).  ``{"reason": "newer_coupled",
@@ -128,11 +161,15 @@ def superseded(duty: Any, drive: str, kinds: Any, slots: int = 0) -> Optional[Di
     run = _dict(duty.get("runs")).get(drive)
     if not isinstance(run, dict):
         return None
+    if _material_changed(run, winding_card):
+        return {"reason": "before_winding_material"}
     mine = when(run.get("computed_at")) or when(run.get("recorded_at"))
     row = _coupled_row(kinds, drive)
     if row is not None and mine is not None:
         at = when(row.get("computed_at"))
-        if at is not None and at > mine and _same_point(duty, run, row) and not _older_coils(slots, row.get("em")):
+        if (at is not None and at > mine and _same_point(duty, run, row)
+                and not _older_coils(slots, row.get("em"))
+                and not _material_changed({"summary": row.get("em")}, winding_card)):
             return {"reason": "newer_coupled", "coupled_at": row.get("computed_at")}
     if _older_coils(slots, run.get("summary")):
         return {"reason": "before_coil_placement"}
@@ -145,11 +182,11 @@ def superseded(duty: Any, drive: str, kinds: Any, slots: int = 0) -> Optional[Di
     return None
 
 
-def view(duty: Any, drive: str, kinds: Any, slots: int = 0) -> Dict[str, Any]:
+def view(duty: Any, drive: str, kinds: Any, slots: int = 0, winding_card: Any = None) -> Dict[str, Any]:
     """The keys a served run row adds: ``superseded`` when it is, ``solver`` when the run's solver version is known (a run saved
     before the stamp existed has none: unknown, and it stays so)."""
     run = _dict(_dict(_dict(duty).get("runs")).get(drive))
-    sup = superseded(duty, drive, kinds, slots)
+    sup = superseded(duty, drive, kinds, slots, winding_card)
     return {**({"superseded": sup} if sup else {}),
             **({"solver": dict(run["solver"])} if isinstance(run.get("solver"), dict) and run["solver"] else {})}
 
@@ -185,16 +222,18 @@ def of_duty(die: str, cfg: str, duty: str) -> List[Dict[str, Any]]:
         from motor_ai_sim.routes import family as _fam
         doc = _fam._load_yaml(_fam._cfg_file(die, cfg), "configuration")
         entry = next((d for d in (doc.get("duties") or []) if isinstance(d, dict) and str(d.get("name")) == str(duty)), None)
-        return rows(entry, _dr.get(die, cfg).get(str(duty)), _fam._slots_of(_fam._die_doc_for_sig(die), doc))
+        card = (((entry or {}).get("materials") or {}).get("slot") or (doc.get("materials") or {}).get("slot")
+                or (_fam._die_doc_for_sig(die).get("materials") or {}).get("slot"))
+        return rows(entry, _dr.get(die, cfg).get(str(duty)), _fam._slots_of(_fam._die_doc_for_sig(die), doc), card)
     except Exception:                                       # noqa: BLE001
         return []
 
 
-def rows(entry: Any, kinds: Any, slots: int = 0) -> List[Dict[str, Any]]:
+def rows(entry: Any, kinds: Any, slots: int = 0, winding_card: Any = None) -> List[Dict[str, Any]]:
     """:func:`of_duty` over a duty entry and a ledger node already in hand."""
     out = []
     for drive, run in _dict(_dict(entry).get("runs")).items():
-        sup = superseded(entry, drive, kinds, slots)
+        sup = superseded(entry, drive, kinds, slots, winding_card)
         if sup:
             out.append({"drive": drive, "recorded_at": run.get("recorded_at"), **sup})
     return out

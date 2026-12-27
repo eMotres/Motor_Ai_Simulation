@@ -149,16 +149,16 @@ test('the COUPLED half gets its own notice, fed from the top-level '
     'the coupled notice must render from state, hidden while a solve is running');
 });
 
-test('BOTH History popovers are wired: EM ledger (its own dedicated store) '
+test('BOTH history lists are wired, under one button: EM ledger (its own dedicated store) '
    + 'and coupled (the generic run_history-backed /api/history)', () => {
   assert.ok(transientSrc.includes('<HistoryPopover') , 'HistoryPopover must be used');
-  assert.ok(transientSrc.includes('list={listLedgerHistory}')
-    && transientSrc.includes('onLoad={loadLedgerHistory}')
-    && transientSrc.includes('onDelete={deleteLedgerHistory}'),
+  assert.ok(transientSrc.includes('list: listLedgerHistory')
+    && transientSrc.includes('onLoad: loadLedgerHistory')
+    && transientSrc.includes('onDelete: deleteLedgerHistory'),
     'the EM popover must be wired to the ledger endpoints');
-  assert.ok(transientSrc.includes('list={listCoupledHistory}')
-    && transientSrc.includes('onLoad={loadCoupledHistory}')
-    && transientSrc.includes('onDelete={deleteCoupledHistory}'),
+  assert.ok(transientSrc.includes('list: listCoupledHistory')
+    && transientSrc.includes('onLoad: loadCoupledHistory')
+    && transientSrc.includes('onDelete: deleteCoupledHistory'),
     'the coupled popover must be wired to the generic history endpoints');
   assert.ok(transientSrc.includes('/api/simulation/ledger/recent')
     && transientSrc.includes('/api/simulation/ledger/${encodeURIComponent(key)}/load')

@@ -872,7 +872,8 @@ def magnet_segmentation(geo: dict, points_by_body: Sequence[np.ndarray],
 
 
 def copper_ac_dims(geo: dict, coil_temp_c: float, f_elec_hz: float,
-                   rho_cu_20: float, alpha_cu: float, mu0: float
+                   rho_cu_20: float, alpha_cu: float, mu0: float,
+                   conductor_card=None
                    ) -> Tuple[float, float, float]:
     """Conductor dimensions the proximity loss sees, and the conductivity.
 
@@ -899,7 +900,11 @@ def copper_ac_dims(geo: dict, coil_temp_c: float, f_elec_hz: float,
     ``cu_ac_solved_ignores_wire_split`` over-read (the solve was handed the
     whole bar while this function modelled strips) is gone.
     """
-    rho = rho_cu_20 * (1.0 + alpha_cu * (float(coil_temp_c) - 20.0))
+    if conductor_card is None:
+        rho = rho_cu_20 * (1.0 + alpha_cu * (float(coil_temp_c) - 20.0))
+    else:
+        from motor_ai_sim.materials import winding_resistivity
+        rho = winding_resistivity(conductor_card, coil_temp_c)
     omega = 2.0 * math.pi * max(1e-6, float(f_elec_hz))
     delta = math.sqrt(2.0 * rho / (omega * mu0))
     d_r = min(float(geo.get("wire_width", 5.0)) * 1e-3, 2.0 * delta)

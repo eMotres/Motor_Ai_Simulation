@@ -2220,6 +2220,20 @@ def build_materials(
                 pass
         return _ml.get_material(category, name)
 
+    # The slot assignment is the winding conductor card.  Keep its conductivity
+    # on every coil domain so the coupled AC solve uses the selected conductor.
+    _winding_card = None
+    _winding_name = assignments.get("slot")
+    from motor_ai_sim.materials import (is_copper_conductor,
+                                        conductor_resistivity_coefficients)
+    if _winding_name:
+        if _winding_name in _ov_mats:
+            _winding_card = mat_lib.material_from_dict(
+                "conductor", _winding_name, _ov_mats[_winding_name])
+        else:
+            _winding_card = mat_lib.get_material("conductor", _winding_name)
+        conductor_resistivity_coefficients(_winding_card)
+
     def _bh_for(part_key: str, category: str = "steel"):
         name = assignments.get(part_key)
         if not name:
@@ -2397,7 +2411,10 @@ def build_materials(
         DOM_SHAFT:  FEMMaterial("shaft",  mu_r=shaft_mu_r, bh_curve=bh_shaft,
                                 sigma=SIGMA_SHAFT),
         DOM_SLEEVE: FEMMaterial("sleeve", mu_r=1.0, sigma=sleeve_sigma),
-        DOM_COIL:   FEMMaterial("coil",   mu_r=1.0, sigma=SIGMA_CU_20),
+        DOM_COIL:   FEMMaterial("coil",   mu_r=1.0,
+                                sigma=(float(_winding_card.sigma) if _winding_card is not None
+                                       and not is_copper_conductor(_winding_card)
+                                       else SIGMA_CU_20)),
         DOM_MAG_N:  FEMMaterial("mag_N",  mu_r=mu_rec, sigma=SIGMA_NDFEB),
         DOM_MAG_S:  FEMMaterial("mag_S",  mu_r=mu_rec, sigma=SIGMA_NDFEB),
     }
@@ -3028,7 +3045,7 @@ def _step_voltage_series(psi, cur, R, dts, prev=None):
 
 
 def _vdrive_copper_loss(p, geo, IA, IB, IC, n_parallel, coil_temp_c,
-                        end_winding_factor, copper_area_m2=None):
+                        end_winding_factor, copper_area_m2=None, conductor_card=None):
     """DC copper loss from the SOLVED phase currents (voltage drive only).
 
     Under voltage drive the current is the ANSWER, not the input: the
@@ -3051,7 +3068,7 @@ def _vdrive_copper_loss(p, geo, IA, IB, IC, n_parallel, coil_temp_c,
     _P, _k_end, _R = copper_loss_W(
         p, geo, _I_ph, n_parallel,
         coil_temp_c=coil_temp_c, end_winding_factor=end_winding_factor,
-        copper_area_m2=copper_area_m2)
+        copper_area_m2=copper_area_m2, conductor_card=conductor_card)
     return float(_P), float(_k_end), float(_R), float(_I_ph)
 
 
@@ -5919,6 +5936,9 @@ def _fem_transient_sliding_band_once(
     # docs/SOLVER_TRIALS_2026-07-30.md).  R_phase stays derived from P_cu so the
     # R·I voltage drop is temperature-consistent — no hard-coded resistance.
     _cu_area_m2 = coil_copper_area_total_m2(polys)
+    from motor_ai_sim.materials import (resolve_winding_conductor, winding_resistivity,
+                                        is_copper_conductor, winding_resistivity_stamp)
+    _winding_card = resolve_winding_conductor()
     # An AUTO end-winding factor is resolved ONCE (coil_build.solve_snapshot): the number billed below, the one the voltage-drive loss bills and
     # the coil named in the summary are the same resolution (review of #1149: a note read later could disagree with the billed k).
     from motor_ai_sim.coil_build import solve_snapshot as _coil_snapshot
@@ -5927,7 +5947,7 @@ def _fem_transient_sliding_band_once(
     P_cu, _k_end_used, R_phase = copper_loss_W(
         p, geo, float(I_phase_rms), n_parallel,
         coil_temp_c=coil_temp_c, end_winding_factor=_ewf_billed,
-        copper_area_m2=_cu_area_m2)
+        copper_area_m2=_cu_area_m2, conductor_card=_winding_card)
     # UNEQUAL SETS.  Set s (half the paths: resistance 2·R_phase) carries
     # a_s·I/2, so the winding's I²R is 3·I²·R_phase·(a1² + a2²)/2.  R_phase
     # takes the same factor so that R·I in the terminal voltage stays the
@@ -6156,7 +6176,9 @@ def _fem_transient_sliding_band_once(
     # unit-current stator sources (per phase), magnet source is in rotor half
     # σ per domain tag for the eddy-current mass matrix (temperature-corrected
     # copper).  Solid conductors only — air / laminated iron stay σ=0.
-    _sig_cu_T = SIGMA_CU_20 / (1.0 + ALPHA_CU * (float(coil_temp_c) - 20.0))
+    _sig_cu_T = (SIGMA_CU_20 / (1.0 + ALPHA_CU * (float(coil_temp_c) - 20.0))
+                 if _winding_card is None or is_copper_conductor(_winding_card)
+                 else 1.0 / winding_resistivity(_winding_card, coil_temp_c))
 
     # ── Assigned materials (library) — REAL σ / BH / loss curves ──────────
     # Fetched BEFORE the σ-mass assembly so the eddy solve uses the σ of the
@@ -6820,6 +6842,9 @@ def _fem_transient_sliding_band_once(
               "conn": "np%d" % int(n_parallel),
               "temp": round(float(coil_temp_c), 1),
               "mscale": float(magnet_scale), "wind": _wind_fp}
+    _winding_stamp = winding_resistivity_stamp(_winding_card)
+    if _winding_stamp:
+        _wmeta["winding_resistivity"] = _winding_stamp["winding_resistivity_fingerprint"]
     # A SLICED machine's field state is solved with sigma x seg_k in the
     # magnets (2026-11-25): its seeds (legacy slot, warm library and catalog
     # states, and with them a carried Br map) must never match a state solved
@@ -13993,7 +14018,7 @@ def _fem_transient_sliding_band_once(
         _P_cu_old = float(P_cu)
         P_cu, _k_end_used, _R_solved, _I_ph_solved = _vdrive_copper_loss(
             p, geo, _IA, _IB, _IC, n_parallel, coil_temp_c,
-            _ewf_billed, copper_area_m2=_cu_area_m2)
+            _ewf_billed, copper_area_m2=_cu_area_m2, conductor_card=_winding_card)
         P_cu = float(P_cu) * _six_k_cu       # unequal sets: see copper_loss_W above
         # The rms TERMINAL phase current this run actually carried.  Under an
         # imposed voltage the current is the answer, so `I_phase_rms` in the
@@ -14042,8 +14067,15 @@ def _fem_transient_sliding_band_once(
     #    dB/dt harmonic by harmonic (losses.periodic_derivative).
     _ddt_closed = _window_derivative(
         dt, abs(float(n_periods) - round(float(n_periods))) < 1e-9 and round(float(n_periods)) >= 1)
+    if _winding_card is None:
+        _ac_rho20, _ac_alpha = RHO_CU_20, ALPHA_CU
+    else:
+        from motor_ai_sim.materials import conductor_resistivity_coefficients
+        _ac_rho20, _ac_alpha = conductor_resistivity_coefficients(_winding_card)
     _sig_cu2, _w_cu2, _h_cu2 = _copper_ac_dims(
-        geo, coil_temp_c, f_elec, RHO_CU_20, ALPHA_CU, MU0)
+        geo, coil_temp_c, f_elec, _ac_rho20, _ac_alpha, MU0,
+        conductor_card=(None if _winding_card is None or is_copper_conductor(_winding_card)
+                        else _winding_card))
     if _coil_idx.size and _hcx2:
         _smp = half["s"]["mesh"]
         _cc = (_smp.p[:, _smp.t].mean(axis=1))[:, _coil_idx]
@@ -15692,6 +15724,7 @@ def _fem_transient_sliding_band_once(
         # Only on the slot counts whose coils came onto their own teeth on 2026-12-26 (8, 16, 18, 24, 30, 40, 42, 48 ...):
         # a result of such a machine WITHOUT this line was solved with them on the narrow teeth between the wound ones.
         **({"coil_placement": _coils_tag2} if _coils_tag2 else {}),
+        **winding_resistivity_stamp(_winding_card),
         # Optimizer candidates only (fix B): baseline reuse or own calibration,
         # and why.  Absent on every other solve.
         **({"daxis_policy": dict(_daxis_policy)} if _daxis_policy else {}),

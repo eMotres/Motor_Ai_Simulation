@@ -16,16 +16,18 @@
  * caller, so the Simulation tab's EM ledger (its own pre-`run_history` store,
  * `routes/simulation.py`'s `/ledger/recent|/ledger/{key}/load|delete`) and
  * the Coupled result (the generic `motor_ai_sim.run_history`-backed
- * `/api/history` — kind `coupled.run`) share ONE popover instead of growing
- * two copies of the same list/load/delete/error-handling dance — the same
+ * `/api/history` — kind `coupled.run`) share ONE button and one menu, a list each,
+ * instead of growing two copies of the same list/load/delete/error-handling dance — the same
  * split `historyNotice.ts` keeps between formatting and fetching.
  */
 import React from 'react';
 import {
-  Box, IconButton, Menu, MenuItem, Tooltip, CircularProgress, Divider,
+  Box, Button, IconButton, Menu, MenuItem, Tooltip, CircularProgress,
 } from '@mui/material';
 import HistoryIcon from '@mui/icons-material/History';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
+import { useTranslation } from 'react-i18next';
+import { nsT } from '../../i18n/nsT';
 import { historyRowLabel } from '../../lib/historyNotice';
 
 export interface HistoryRow {
@@ -34,7 +36,7 @@ export interface HistoryRow {
   computed_at?: string | null;
 }
 
-interface Props {
+export interface HistorySection {
   /** The last-10 rows, newest first — whatever shape the backend for this
    *  kind returns, already reduced to `{key, summary, computed_at}`. */
   list: () => Promise<HistoryRow[]>;
@@ -43,28 +45,36 @@ interface Props {
    *  makes the panel show the loaded run. */
   onLoad: (key: string) => Promise<void>;
   onDelete: (key: string) => Promise<void>;
-  /** Disabled while a run/solve of the SAME kind is already in flight — a
-   *  load mid-solve would race the solve's own state update. */
-  disabled?: boolean;
-  /** What the button's tooltip and the empty-list line call these rows —
-   *  "EM transient runs", "coupled runs". */
+  /** What the menu calls these rows: "Electromagnetic runs", "Coupled runs". */
   label: string;
 }
 
-const HistoryPopover: React.FC<Props> = ({ list, onLoad, onDelete, disabled, label }) => {
-  const [anchor, setAnchor] = React.useState<HTMLElement | null>(null);
-  const [rows, setRows] = React.useState<HistoryRow[] | null>(null);
-  const [busyKey, setBusyKey] = React.useState<string | null>(null);
-  const [err, setErr] = React.useState<string | null>(null);
+interface Props {
+  /** One list per store, under one button. */
+  sections: HistorySection[];
+  /** Disabled while a run/solve is already in flight — a
+   *  load mid-solve would race the solve's own state update. */
+  disabled?: boolean;
+}
 
-  const reload = React.useCallback(() => {
-    setRows(null);
-    setErr(null);
-    list().then(setRows).catch((e: unknown) => {
-      setErr(String((e as Error)?.message ?? e));
-      setRows([]);
+const tx = nsT('simulation');
+
+const HistoryPopover: React.FC<Props> = ({ sections, disabled }) => {
+  useTranslation('simulation');
+  const [anchor, setAnchor] = React.useState<HTMLElement | null>(null);
+  // one entry per section: null = still loading
+  const [lists, setLists] = React.useState<Array<{ rows: HistoryRow[] | null; err: string | null }>>([]);
+  const [busyKey, setBusyKey] = React.useState<string | null>(null);
+
+  const put = (i: number, next: { rows?: HistoryRow[]; err: string | null }) =>
+    setLists((all) => all.map((l, k) => (k === i ? { rows: next.rows ?? l.rows, err: next.err } : l)));
+  const reload = () => {
+    setLists(sections.map(() => ({ rows: null, err: null })));
+    sections.forEach((s, i) => {
+      s.list().then((rows) => put(i, { rows, err: null }))
+        .catch((e: unknown) => put(i, { rows: [], err: String((e as Error)?.message ?? e) }));
     });
-  }, [list]);
+  };
 
   const open = (e: React.MouseEvent<HTMLElement>) => {
     setAnchor(e.currentTarget);
@@ -72,81 +82,73 @@ const HistoryPopover: React.FC<Props> = ({ list, onLoad, onDelete, disabled, lab
   };
   const close = () => { if (!busyKey) setAnchor(null); };
 
-  const doLoad = async (key: string) => {
+  const doLoad = async (i: number, key: string) => {
     if (busyKey) return;
-    setBusyKey(key); setErr(null);
+    setBusyKey(`${i}:${key}`); put(i, { err: null });
     try {
-      await onLoad(key);
+      await sections[i].onLoad(key);
       setBusyKey(null);
       setAnchor(null);
     } catch (e: unknown) {
       setBusyKey(null);
-      setErr(String((e as Error)?.message ?? e));
+      put(i, { err: String((e as Error)?.message ?? e) });
     }
   };
 
-  const doDelete = async (key: string, ev: React.MouseEvent) => {
+  const doDelete = async (i: number, key: string, ev: React.MouseEvent) => {
     ev.stopPropagation();
     if (busyKey) return;
-    setBusyKey(key); setErr(null);
+    setBusyKey(`${i}:${key}`); put(i, { err: null });
     try {
-      await onDelete(key);
-      setRows(r => (r ?? []).filter(x => x.key !== key));
+      await sections[i].onDelete(key);
+      put(i, { rows: (lists[i]?.rows ?? []).filter(x => x.key !== key), err: null });
     } catch (e: unknown) {
-      setErr(String((e as Error)?.message ?? e));
+      put(i, { err: String((e as Error)?.message ?? e) });
     }
     setBusyKey(null);
   };
 
   return (
     <>
-      <Tooltip title={`History — the last 10 stored ${label}, load one instead of solving again`}>
+      <Tooltip title={tx('page.historyTip')}>
         <span>
-          <IconButton size="small" onClick={open} disabled={disabled}
-            sx={{ color: 'var(--text-3)', p: 0.5 }}>
-            <HistoryIcon sx={{ fontSize: 16 }} />
-          </IconButton>
+          <Button size="small" data-testid="sim-history" onClick={open} disabled={disabled} startIcon={<HistoryIcon sx={{ fontSize: 16 }} />}
+            sx={{ color: 'var(--text-2)', fontSize: 12, textTransform: 'none', whiteSpace: 'nowrap' }}>
+            {tx('page.history')}
+          </Button>
         </span>
       </Tooltip>
       <Menu anchorEl={anchor} open={!!anchor} onClose={close}
         anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
         transformOrigin={{ vertical: 'top', horizontal: 'right' }}
         slotProps={{ paper: { sx: { minWidth: 260, maxWidth: 420 } } }}>
-        <Box sx={{ px: 1.5, py: 0.5, fontSize: 10, color: 'var(--text-4)',
-          textTransform: 'uppercase', letterSpacing: 0.4 }}>
-          {label} — last {rows?.length ?? 10}
-        </Box>
-        <Divider />
-        {rows === null && (
-          <MenuItem disabled sx={{ fontSize: 12, gap: 1 }}>
-            <CircularProgress size={13} />loading…
-          </MenuItem>
-        )}
-        {rows !== null && rows.length === 0 && !err && (
-          <MenuItem disabled sx={{ fontSize: 12 }}>no stored runs yet</MenuItem>
-        )}
-        {err && (
-          <MenuItem disabled sx={{ fontSize: 11, color: '#f87171', whiteSpace: 'normal' }}>
-            {err}
-          </MenuItem>
-        )}
-        {(rows ?? []).map(r => (
-          <MenuItem key={r.key} onClick={() => void doLoad(r.key)}
-            disabled={!!busyKey}
-            sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-                 gap: 1, fontSize: 12 }}>
-            <Box component="span" sx={{ display: 'flex', alignItems: 'center', gap: 0.6,
-              overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              {busyKey === r.key && <CircularProgress size={12} />}
-              {historyRowLabel(r)}
-            </Box>
-            <IconButton size="small" onClick={(e) => void doDelete(r.key, e)}
-              disabled={!!busyKey}
-              sx={{ p: 0.25, color: 'var(--text-4)', '&:hover': { color: '#f87171' } }}>
-              <DeleteOutlineIcon sx={{ fontSize: 14 }} />
-            </IconButton>
-          </MenuItem>
-        ))}
+        {sections.flatMap((s, i) => {
+          const { rows, err } = lists[i] ?? { rows: null, err: null };
+          return [
+            <Box key={`${i}-head`} component="li" role="presentation" sx={{ px: 1.5, py: 0.5, fontSize: 12, fontWeight: 700, color: 'var(--text-2)',
+              ...(i ? { borderTop: '1px solid var(--line-soft)', mt: 0.5, pt: 1 } : {}) }}>{s.label}</Box>,
+            ...(rows === null ? [<MenuItem key={`${i}-wait`} disabled sx={{ fontSize: 12 }}><CircularProgress size={13} /></MenuItem>] : []),
+            ...(rows !== null && rows.length === 0 && !err ? [<MenuItem key={`${i}-none`} disabled sx={{ fontSize: 12 }}>{tx('page.historyNone')}</MenuItem>] : []),
+            ...(err ? [<MenuItem key={`${i}-err`} disabled sx={{ fontSize: 12, color: 'error.main', whiteSpace: 'normal' }}>{err}</MenuItem>] : []),
+            ...(rows ?? []).map(r => (
+              <MenuItem key={`${i}:${r.key}`} onClick={() => void doLoad(i, r.key)}
+                disabled={!!busyKey}
+                sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+                     gap: 1, fontSize: 12 }}>
+                <Box component="span" sx={{ display: 'flex', alignItems: 'center', gap: 0.6,
+                  whiteSpace: 'normal' }}>
+                  {busyKey === `${i}:${r.key}` && <CircularProgress size={12} />}
+                  {historyRowLabel(r)}
+                </Box>
+                <IconButton size="small" aria-label={tx('page.historyDelete')} onClick={(e) => void doDelete(i, r.key, e)}
+                  disabled={!!busyKey}
+                  sx={{ p: 0.25, color: 'var(--text-4)', '&:hover': { color: '#f87171' } }}>
+                  <DeleteOutlineIcon sx={{ fontSize: 14 }} />
+                </IconButton>
+              </MenuItem>
+            )),
+          ];
+        })}
       </Menu>
     </>
   );

@@ -1,7 +1,7 @@
 /** Simulations > Mechanical > Any part: stress, movement and natural modes of any part or small assembly given as STEP.  The page computes nothing:
  *  it writes the set-up, starts the job and draws what comes back (/api/structural).  A run belongs to its project. */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Box, Button, Chip, CircularProgress, LinearProgress, ListSubheader, MenuItem, TextField, Tooltip } from '@mui/material';
+import { Alert, Box, Button, Chip, CircularProgress, LinearProgress, ListSubheader, MenuItem, TextField, Tooltip, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import { useMaterialsLibrary } from '../../components/materials/useMaterialsLibrary';
 import { useRememberedView } from '../../lib/useRememberedView';
@@ -107,7 +107,8 @@ export default function AnyPartPage() {
         {run && <StateChip run={run} />}
         {run && s.staff && <Tooltip title={t('internalTip')}><Chip size="small" variant="outlined" label={run.internal ? t('internal') : t('shared')} onClick={() => void strengthApi.change(s.project, run.id, { internal: !run.internal }).then((r) => useStrengthStore.setState({ run: { ...run, internal: r.internal }, runs: s.runs.map((x) => (x.id === r.id ? { ...x, internal: r.internal } : x)) }))} data-testid="run-internal" /></Tooltip>}
         <Box sx={{ flex: 1 }} />
-        {run?.status === 'done' && <Button size="small" variant="outlined" onClick={() => void strengthApi.report(s.project, run.id, run.name).catch((e: unknown) => useStrengthStore.setState({ error: e instanceof Error ? e.message : String(e) }))} sx={{ textTransform: 'none', height: 36 }}>PDF</Button>}
+        {run?.status === 'done' && run.pdf === false && <Typography sx={{ fontSize: 12.5, color: 'var(--text-2)' }} data-testid="strength-no-pdf">{t(run.setup.excitation ? 'orders.noPdf' : 'noPdf')}</Typography>}
+        {run?.status === 'done' && run.pdf !== false && <Button size="small" variant="outlined" onClick={() => void strengthApi.report(s.project, run.id, run.name).catch((e: unknown) => useStrengthStore.setState({ error: e instanceof Error ? e.message : String(e) }))} sx={{ textTransform: 'none', height: 36 }}>PDF</Button>}
         {run && !busy && s.canEdit && <Button size="small" variant="outlined" onClick={() => void s.copyRun()} data-testid="copy-run" sx={{ textTransform: 'none', height: 36 }}>{t('copyAsNew')}</Button>}
         {busy && s.canEdit && <Button size="small" color="error" variant="outlined" disabled={run?.status === 'stopping'} onClick={() => void s.stop()} sx={{ textTransform: 'none', height: 36 }}>{t('stop')}</Button>}
         {!run && s.canEdit && <>
@@ -140,7 +141,7 @@ export default function AnyPartPage() {
             <StrengthView sourceKey={`structural|${s.project}|${s.geometryKey}`} geometry={g} meshes={s.meshes} draft={draft} picking={!run && s.canEdit} picked={picked} onPicked={setPicked} hidden={hidden}
               result={result} fields={s.fields} yields={yields} view={view} onView={setView} caseIndex={caseIndex} onCase={setCase} />
             {result && run && <OrdersCard result={result} setup={run.setup} />}
-            {result && <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: 'repeat(2, minmax(0, 1fr))' }, gap: 1.25, alignItems: 'start' }}><TwoMeshes result={result} /><Modes result={result} names={g.bodies.map((b) => b.name)} /><Reactions result={result} caseIndex={caseIndex} /></Box>}
+            {result && <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: 'repeat(2, minmax(0, 1fr))' }, gap: 1.25, alignItems: 'start' }}><TwoMeshes result={result} setup={run!.setup} /><Modes result={result} names={g.bodies.map((b) => b.name)} /><Reactions result={result} caseIndex={caseIndex} /></Box>}
           </Box>
         </Box>
       )}

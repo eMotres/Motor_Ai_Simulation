@@ -22,8 +22,7 @@ def _load(path: Path):
     return fem.TetMesh(d["nodes"], d["tets"], d["body"], d["tris"], d["tri_face"]), d["tri_seat"]
 
 
-#: with an engine or drive the run computes as many modes as the orders need, at most this many
-MAX_MODES = 40
+MAX_MODES = orders.MAX_MODES
 
 
 def grow(p, count: int, need: float | None):
@@ -86,15 +85,29 @@ def soft_setup(setup: dict) -> dict | None:
     return {**setup, "supports": rows, "loads": [], "cases": []}
 
 
-def soft_modes(mesh, tri_seat, setup: dict, geometry: dict, count: int, need: float | None = None):
-    """The natural modes (Hz, shares, error) on the fine mesh with the soft stiffness of the supports, grown until the highest reaches ``need`` Hz;
-    no static case, no fields.  Returns (modes, the count that was used)."""
-    p = Problem(mesh, tri_seat, soft_setup(setup), geometry, _setup.seats(setup, geometry), clear=0.0)
+def soft_modes(folder: Path, setup: dict, geometry: dict, exc: dict) -> tuple[list, list, int]:
+    """The natural modes with the soft stiffness of the supports, on the fine and on the coarse mesh (the difference is the margin of the soft
+    crossings), grown until the highest reaches what the orders need with that difference; no static case, no fields.
+    Returns (fine modes, coarse modes, the count that was used)."""
+    soft, seats = soft_setup(setup), _setup.seats(setup, geometry)
+    meshes = {name: _load(folder / (name + ".npz")) for name in ("coarse", "fine")}
+    plain = lambda modes: [{k: m[k] for k in ("hz", "share", "error")} for m in modes]
+    p = Problem(*meshes["coarse"], soft, geometry, seats, clear=0.0)
     try:
-        modes, used = grow(p, count, need)
-        return [{k: m[k] for k in ("hz", "share", "error")} for m in modes], used
+        coarse, used = grow(p, setup["modes"], orders.needed_hz(exc))
     finally:
         p.free()
+    p = Problem(*meshes["fine"], soft, geometry, seats, clear=0.0)
+    try:
+        fine, used = grow(p, used, orders.needed_hz(exc))
+        # half as much again: the stiff support may differ more between the meshes than the soft one
+        worst = max((abs(a["hz"] / b["hz"] - 1) for a, b in zip(coarse, fine) if b["hz"] > 0), default=0.0)
+        fine, used = grow(p, used, orders.needed_hz(exc, 1.5 * worst))
+    finally:
+        p.free()
+    if len(coarse) != len(fine):
+        coarse = modes_only(*meshes["coarse"], soft, geometry, used)
+    return plain(fine), plain(coarse), used
 
 
 def modes_only(mesh, tri_seat, setup: dict, geometry: dict, count: int) -> list:
@@ -142,12 +155,12 @@ def run(folder: Path, geometry: dict, setup: dict) -> dict:
     folder = Path(folder)
     exc = setup.get("excitation")
     need = orders.needed_hz(exc) if exc else None
-    soft = count = None
+    soft = soft_coarse = count = None
     if exc:
         # the modes the orders need: with a soft stiffness the soft ones are the lowest, so their count is enough for both meshes; without it the
         # coarse mesh finds the count (10 % on top) and the fine mesh grows it when it is still short
         if soft_setup(setup):
-            soft, count = soft_modes(*_load(folder / "fine.npz"), setup, geometry, setup["modes"], need)
+            soft, soft_coarse, count = soft_modes(folder, setup, geometry, exc)
         else:
             count = setup["modes"]
     m, s = _load(folder / "coarse.npz")
@@ -171,7 +184,7 @@ def run(folder: Path, geometry: dict, setup: dict) -> dict:
            "power_per_mass": setup["power_w"] / mass["kg"] if setup.get("power_w") and mass["kg"] > 0 else None}
     if setup.get("excitation"):                             # only a run with an engine or drive carries these keys
         if soft is not None:
-            out["soft"] = {"modes": soft}
+            out["soft"] = {"modes": soft, "coarse": soft_coarse}
         out = _plain(out)
         out["orders"] = _plain(orders.from_result(out, setup["excitation"]))     # from the stored (rounded) modes, as a later change of the excitation
         return out

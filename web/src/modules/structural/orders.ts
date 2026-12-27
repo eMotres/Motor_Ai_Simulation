@@ -13,7 +13,7 @@ export const PLOT = PLOTS.wide;
 
 export interface Ray { order: number; off: boolean; x1: number; y1: number; x2: number; y2: number; label: string; lx: number; ly: number }
 export interface ModeLine { mode: number; y: number; ySoft: number | null; hz: number; hzSoft: number | null; label: string; lx: number; ly: number }
-export interface Shade { state: 'blocked' | 'support' | 'close'; x: number; width: number; from: number; to: number }
+export interface Shade { state: Exclude<SpeedState, 'clear'>; x: number; width: number; from: number; to: number }
 export interface Vertical { x: number; rpm: number; state: SpeedState }
 export interface Tick { at: number; label: string }
 export interface Box { x: number; y: number; width: number; height: number }
@@ -26,6 +26,15 @@ const ENGLISH: PlotText = { ray: (n, off) => `order ${orderText(n)}${off ? ' (of
 
 /** A speed in rpm as the tables show it: whole numbers, no thousands sign. */
 export const rpmText = (v: number | null | undefined): string => (v === null || v === undefined || !Number.isFinite(v) ? '–' : String(Math.round(v)));
+/** A clear range in whole rpm, rounded inward: 2173.5 ends at 2173, never at 2174.  null when no whole number is left. */
+export function inside(from: number, to: number): [string, string] | null {
+  const a = Math.ceil(from), b = Math.floor(to);
+  return a <= b ? [String(a), String(b)] : null;
+}
+/** A range to keep away from in whole rpm, rounded outward. */
+export const outside = (from: number, to: number): string => `${Math.floor(from)} – ${Math.ceil(to)}`;
+/** A working speed as it was typed. */
+export const speedText = (v: number): string => String(Number(v.toPrecision(7)));
 /** An order as typed: 2, 4, 1.5. */
 export const orderText = (n: number): string => String(Number(n.toPrecision(4)));
 
@@ -79,8 +88,9 @@ export function plotModel(table: OrdersTable, hz: readonly number[], soft: reado
   const rayY = (r: Ray, x: number) => r.y1 + (r.y2 - r.y1) * (x - r.x1) / (r.x2 - r.x1);
   const placed: Box[] = [];
   const modes: ModeLine[] = [];
-  hz.forEach((f, k) => {
-    const g = soft[k], high = g === undefined ? f : Math.max(f, g), low = g === undefined ? f : Math.min(f, g);
+  // a mode that only the soft support has is one line
+  [...hz, ...soft.slice(hz.length)].forEach((f, k) => {
+    const g = k < hz.length ? soft[k] : undefined, high = g === undefined ? f : Math.max(f, g), low = g === undefined ? f : Math.min(f, g);
     if (low > yMax) return;
     const y = Y(Math.min(high, yMax)), ySoft = g === undefined || g === f ? null : Y(Math.min(low, yMax));
     const label = text.mode(k + 1), w = width(label, font), h = font;

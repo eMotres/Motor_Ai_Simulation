@@ -8,10 +8,10 @@ import { PLOTS, plotModel, type PlotSize, type PlotText } from './orders';
 import type { OrdersTable, SpeedState } from './types';
 
 const BLUE = '#3b82f6';
-/** Text and line colours of the four states; "close" is a dark yellow that reads on both the light and the dark page, unlike the orange of "support". */
+/** Text and line colours of the five states; "close" is a dark yellow that reads on both the light and the dark page, unlike the orange of "support". */
 export const STATE_COLOUR: Readonly<Record<'light' | 'dark', Record<SpeedState, string>>> = {
-  light: { blocked: '#dc2626', support: '#d97706', close: '#854d0e', clear: '#059669' },
-  dark: { blocked: '#f87171', support: '#f59e0b', close: '#facc15', clear: '#34d399' },
+  light: { blocked: '#dc2626', support: '#d97706', close: '#854d0e', unknown: '#475569', clear: '#059669' },
+  dark: { blocked: '#f87171', support: '#f59e0b', close: '#facc15', unknown: '#cbd5e1', clear: '#34d399' },
 };
 export const useStateColour = (): Record<SpeedState, string> => STATE_COLOUR[useTheme().palette.mode === 'dark' ? 'dark' : 'light'];
 
@@ -50,6 +50,8 @@ export default function OrdersDiagram({ table, hz, soft, labels, size }: { table
             ? <rect key={`b${b.from}`} data-testid="orders-blocked" x={b.x} y={f.y} width={b.width} height={f.height} fill={C.blocked} fillOpacity={0.22} />
             : b.state === 'close'
               ? <rect key={`c${b.from}`} data-testid="orders-close" x={b.x} y={f.y} width={b.width} height={f.height} fill="#facc15" fillOpacity={0.3} />
+              : b.state === 'unknown'
+                ? <rect key={`u${b.from}`} data-testid="orders-unknown" x={b.x} y={f.y} width={b.width} height={f.height} fill={C.unknown} fillOpacity={0.16} />
               : <rect key={`s${b.from}`} data-testid="orders-support" x={b.x} y={f.y} width={b.width} height={f.height} fill={`url(#orders-hatch-${own})`} />)}
           {m.modes.map((q) => (
             <g key={`m${q.mode}`} data-testid="orders-mode">

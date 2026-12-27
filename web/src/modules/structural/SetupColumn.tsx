@@ -7,7 +7,7 @@ import VisibilityIcon from '@mui/icons-material/VisibilityOutlined';
 import VisibilityOffIcon from '@mui/icons-material/VisibilityOffOutlined';
 import { useTranslation } from 'react-i18next';
 import HelpTip from '../../components/common/HelpTip';
-import { COLOUR, LOAD_KINDS, SUPPORT_KINDS, countHoles, equalFaces, excitationOf, fmt, holeSides, isSupport, needsFaces, newExcitation, newForm, num, orderChips, toRow, toggleOrder, typed, type Draft, type Form, type FormKind } from './plain';
+import { COLOUR, LOAD_KINDS, SUPPORT_KINDS, countHoles, equalFaces, excitationOf, fmt, holeSides, isSupport, needsFaces, hasExtraOrders, newExcitation, newForm, num, orderChips, toggleExtraOrders, toRow, toggleOrder, typed, type Draft, type Form, type FormKind } from './plain';
 import { orderText } from './orders';
 import { bodyColour } from './scene';
 import type { Geometry, Load, Mass, Material, Support } from './types';
@@ -149,6 +149,8 @@ export const EngineCard: React.FC<{ draft: Draft; editable: boolean; onChange: (
             </Tooltip>
           ))}
         </Box>
+        <FormControlLabel sx={{ gridColumn: { sm: '1 / -1' }, mr: 0 }} label={<Typography sx={{ fontSize: 13 }}>{t('orders.extra')}</Typography>} disabled={!editable || bad === 'excOrders'}
+          control={<Checkbox size="small" checked={hasExtraOrders(e)} onChange={() => set(toggleExtraOrders(e))} data-testid="engine-extra" />} />
         <Field label={t('orders.rpmMin')} unit="rpm" value={e.rpmMin} disabled={!editable} bad={bad === 'excRange'} onChange={(rpmMin) => set({ rpmMin })} testId="engine-rpm-min" />
         <Field label={t('orders.rpmMax')} unit="rpm" value={e.rpmMax} disabled={!editable} bad={bad === 'excRange'} onChange={(rpmMax) => set({ rpmMax })} testId="engine-rpm-max" />
         <Field label={t('orders.working')} unit="rpm" value={e.working} disabled={!editable} bad={bad === 'excWorking'} tip={t('orders.workingTip')} onChange={(working) => set({ working })} testId="engine-working" />

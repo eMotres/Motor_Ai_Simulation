@@ -8,9 +8,13 @@ Pure functions, no FEM and no numpy: the modes come in as lists of Hz.
                 frequencies in order can only rise when a support gets stiffer)
     states      "blocked" = within the margin of a crossing (round the soft and round the stiff one); "support" = between the soft and the
                 stiff crossing of one pair, outside the margins: it depends on the real support; "close" = outside both but within CLOSE per
-                cent of a crossing (nothing when the margin of that mode is CLOSE or more); "clear" = none of these.
-                Priority blocked > support > close > clear.  The margin of mode k is the typed margin or, when larger, the change of that
-                mode between the coarse and the fine mesh, in per cent.
+                cent of a crossing (nothing when the margin of that mode is CLOSE or more); "unknown" = no crossing found, but not enough was
+                computed to say that there is none; "clear" = none of these.  Priority blocked > support > close > unknown > clear.
+    margin      of mode k on one support: the typed margin or, when larger, the difference of that mode between the coarse and the fine mesh in
+                per cent of the fine one, so the band holds the result of both meshes.  Per cent are always per cent of the crossing.
+    evidence    "clear" needs a soft and a stiff support, both on two meshes that differ, and modes up to ``needed_hz``.  What is not there
+                stands in ``missing``; above ``verified_rpm`` no speed is clear.
+    not in it   torsion of the shaft line, amplitude, damping, and every order that was not entered.
 """
 from __future__ import annotations
 
@@ -20,6 +24,8 @@ MAX_ORDERS = 24
 MAX_WORKING = 12
 MAX_MARGIN = 50.0
 DEFAULT_MARGIN = 10.0
+EXTRA_ORDERS = (0.5, 1.0, 1.5, 2.5)      # cylinders that do not work alike, and unbalance: offered with one tick, named when they are not entered
+MAX_MODES = 40        # a run with an engine or drive computes as many modes as the orders need, at most this many
 CLOSE = 10.0          # per cent: a speed this near a crossing is "close" when it is not blocked
 
 
@@ -71,17 +77,30 @@ def crossing(hz: float, order: float) -> float:
     return 60.0 * hz / order
 
 
-def _pairs(sets: dict, excitation: dict) -> list[dict]:
-    """Every (mode, order) of the orders that are on, with its two crossings (rpm): ``stiff_rpm`` and, with a second set, ``soft_rpm``."""
-    stiff = [float(f) for f in sets.get("stiff") or []]
-    soft = sets.get("soft")
-    soft = [float(f) for f in soft] if soft else None
-    count = min(len(stiff), len(soft)) if soft is not None else len(stiff)
-    out = []
-    for k in range(count):
-        for n in on_orders(excitation):
-            out.append({"mode": k + 1, "order": n, "stiff_rpm": crossing(stiff[k], n), "soft_rpm": crossing(soft[k], n) if soft is not None else None})
+def _hz(v) -> list:
+    return [None if f is None else float(f) for f in v or []]
+
+
+def _sides(sets: dict, typed: float) -> dict:
+    """Per support that was computed: ``hz`` of the fine mesh, ``mesh`` = the difference to the coarse one per mode (a fraction of the fine
+    value; None = not compared), ``own`` = the margin of every mode (a fraction) and ``sure`` = how many of the lowest modes were compared."""
+    out = {}
+    for name in ("stiff", "soft"):
+        hz, coarse = _hz(sets.get(name)), _hz(sets.get(name + "_coarse"))
+        if not hz:
+            continue
+        mesh = [abs(coarse[k] / f - 1) if k < len(coarse) and coarse[k] is not None and f > 0 else None for k, f in enumerate(hz)]
+        sure = 0 if sets.get("same_mesh") else next((k for k, m in enumerate(mesh) if m is None), len(mesh))
+        out[name] = {"hz": hz, "mesh": mesh, "own": [max(typed, m or 0.0) for m in mesh], "sure": sure}
     return out
+
+
+def _pairs(sides: dict, excitation: dict) -> list[dict]:
+    """Every (mode, order) of the orders that are on, with its crossings (rpm): ``stiff_rpm`` and ``soft_rpm``.  A mode that only one of the
+    two supports has is kept with the one crossing it has; the other is None."""
+    count = max((len(s["hz"]) for s in sides.values()), default=0)
+    at = lambda name, k, n: crossing(sides[name]["hz"][k], n) if name in sides and k < len(sides[name]["hz"]) else None
+    return [{"mode": k + 1, "order": n, "stiff_rpm": at("stiff", k, n), "soft_rpm": at("soft", k, n)} for k in range(count) for n in on_orders(excitation)]
 
 
 def on_orders(excitation: dict) -> list:
@@ -90,9 +109,16 @@ def on_orders(excitation: dict) -> list:
     return [n for n in excitation["orders"] if n not in off]
 
 
-def needed_hz(excitation: dict) -> float:
-    """The highest frequency a mode must reach so that no counted order crosses a higher one inside the speed range (with the margin)."""
-    return max(on_orders(excitation)) * excitation["rpm_max"] / 60.0 * (1 + excitation["margin_pct"] / 100.0)
+def _reach(excitation: dict, mesh: float) -> float:
+    """The widest band (a fraction) that a mode nobody computed may have below its crossing."""
+    return min(max(excitation["margin_pct"] / 100.0, CLOSE / 100.0, mesh), 0.95)
+
+
+def needed_hz(excitation: dict, mesh: float = 0.0) -> float:
+    """The modes must be known up to here: a higher one stays outside the speed range with its whole band.  A mode at f blocks from
+    f (1 - m) down, so with F = the highest counted order at the highest speed it is F / (1 - m), not F (1 + m).  ``mesh`` = the largest
+    difference between the two meshes (a fraction)."""
+    return max(on_orders(excitation)) * excitation["rpm_max"] / 60.0 / (1 - _reach(excitation, mesh))
 
 
 # -- intervals ----------------------------------------------------------------------------------------------------------
@@ -127,46 +153,59 @@ def _clipped(items: list, lo: float, hi: float) -> list:
     return [[max(a, lo), min(b, hi)] for a, b in items if min(b, hi) > max(a, lo)]
 
 
-def _margins(sets: dict, excitation: dict, count: int) -> list[dict]:
-    """The margin of every mode: the typed one, or the change between the two meshes when that is larger (per cent)."""
-    change = list(sets.get("change") or [])
-    out = []
-    for k in range(count):
-        c = change[k] if k < len(change) else None
-        mesh = abs(float(c)) * 100.0 if c is not None else 0.0
-        out.append({"mode": k + 1, "margin_pct": max(excitation["margin_pct"], mesh), "mesh_pct": mesh})
-    return out
-
-
-def _spans(pair: dict, margin: float) -> tuple[list, list, list]:
-    """Of one pair: the blocked intervals (margin round each crossing), the interval that depends on the support (between the two crossings) and
-    the close intervals (CLOSE round each crossing; none when the margin is already that large).  Fractions, not per cent."""
-    xs = [pair["stiff_rpm"]] + ([pair["soft_rpm"]] if pair["soft_rpm"] is not None else [])
-    blocked = [[x * (1 - margin), x * (1 + margin)] for x in xs]
-    near = CLOSE / 100.0
-    close = [[x * (1 - near), x * (1 + near)] for x in xs] if margin < near - 1e-12 else []
+def _spans(pair: dict, sides: dict) -> tuple[list, list, list]:
+    """Of one pair: the blocked intervals (the margin round each crossing), the interval that depends on the support (between the two
+    crossings) and the close intervals (CLOSE round each crossing; none when the margin is already that large)."""
+    near, blocked, close, xs = CLOSE / 100.0, [], [], []
+    for name in ("stiff", "soft"):
+        x = pair[name + "_rpm"]
+        if x is None:
+            continue
+        m = sides[name]["own"][pair["mode"] - 1]
+        xs.append(x)
+        blocked.append([x * (1 - m), x * (1 + m)])
+        if m < near - 1e-12:
+            close.append([x * (1 - near), x * (1 + near)])
     return blocked, ([[min(xs), max(xs)]] if len(xs) == 2 else []), close
 
 
-def table(sets: dict, excitation: dict) -> dict:
-    """The speed table of one run.  ``sets`` = {"stiff": [Hz, ...], "soft": [Hz, ...] (optional), "change": [fraction per mode, ...] (optional)},
-    ``excitation`` as ``clean`` gives it.
+def _evidence(sides: dict, sets: dict, excitation: dict) -> dict:
+    """What is known: ``missing`` = what "clear" still lacks, ``verified_rpm`` = up to where a speed can be clear (0 = nowhere)."""
+    missing = []
+    if len(sides) < 2:
+        missing.append({"what": "support"})
+    if sets.get("same_mesh"):
+        missing.append({"what": "same_mesh"})
+    elif not sides or any(s["sure"] == 0 for s in sides.values()):
+        missing.append({"what": "mesh"})
+    known = min((s["hz"][s["sure"] - 1] if s["sure"] else 0.0 for s in sides.values()), default=0.0)
+    m = _reach(excitation, max((x for s in sides.values() for x in s["mesh"] if x is not None), default=0.0))
+    top, hi = max(on_orders(excitation)), excitation["rpm_max"]
+    need = top * hi / 60.0 / (1 - m)
+    upto = 0.0 if missing else hi
+    if known < need * (1 - 1e-9) and not missing:
+        upto = min(hi, crossing(known, top) * (1 - m))
+    if known < need * (1 - 1e-9) and not any(r["what"] in ("mesh", "same_mesh") for r in missing):
+        missing.append({"what": "modes", "known_hz": known, "needed_hz": need, "limit": any(len(s["hz"]) >= MAX_MODES for s in sides.values())})
+    return {"known_to_hz": known, "needed_hz": need, "verified_rpm": upto, "missing": missing, "enough": not missing}
 
-    Four states of a speed: ``blocked`` = within the margin of a crossing, ``support`` = between the soft and the stiff crossing of one pair but
-    outside the margins (it depends on the real support), ``close`` = within CLOSE per cent of a crossing, ``clear`` = none; in that priority."""
-    pairs = _pairs(sets, excitation)
-    lo, hi = excitation["rpm_min"], excitation["rpm_max"]
-    count = max([p["mode"] for p in pairs], default=0)
-    margins = _margins(sets, excitation, count)
-    own = {m["mode"]: m["margin_pct"] / 100.0 for m in margins}
-    spans = [(p, *_spans(p, own[p["mode"]])) for p in pairs]
+
+def table(sets: dict, excitation: dict) -> dict:
+    """The speed table of one run.  ``sets`` = {"stiff": [Hz, ...], "soft": [...], "stiff_coarse": [...], "soft_coarse": [...], "same_mesh": bool},
+    all but the first optional; ``excitation`` as ``clean`` gives it.  The states are described at the top of this file."""
+    sides = _sides(sets, excitation["margin_pct"] / 100.0)
+    pairs = _pairs(sides, excitation)
+    known = _evidence(sides, sets, excitation)
+    lo, hi, upto = excitation["rpm_min"], excitation["rpm_max"], known["verified_rpm"]
+    spans = [(p, *_spans(p, sides)) for p in pairs]
     blocked = [iv for iv in _merge([iv for _p, b, _s, _c in spans for iv in b]) if iv[1] > iv[0]]       # a crossing with no margin is no range
     depends = _minus(_merge([iv for _p, _b, s, _c in spans for iv in s]), blocked)
     nearby = _minus(_merge([iv for _p, _b, _s, c in spans for iv in c]), _merge(blocked + depends))
-    bands = sorted([{"state": "blocked", "from": a, "to": b} for a, b in _clipped(blocked, lo, hi)] +
-                   [{"state": "support", "from": a, "to": b} for a, b in _clipped(depends, lo, hi)] +
-                   [{"state": "close", "from": a, "to": b} for a, b in _clipped(nearby, lo, hi)], key=lambda r: r["from"])
-    clear = [{"from": a, "to": b} for a, b in _minus([[lo, hi]], _merge([[r["from"], r["to"]] for r in bands]))]
+    found = [("blocked", iv) for iv in _clipped(blocked, lo, hi)] + [("support", iv) for iv in _clipped(depends, lo, hi)] + [("close", iv) for iv in _clipped(nearby, lo, hi)]
+    rest = _minus([[lo, hi]], _merge([iv for _s, iv in found]))
+    found += [("unknown", iv) for iv in _clipped(rest, max(lo, upto), hi)]
+    bands = sorted([{"state": s, "from": a, "to": b} for s, (a, b) in found], key=lambda r: r["from"])
+    clear = [{"from": a, "to": b} for a, b in _clipped(rest, lo, min(hi, upto))]
     by_order = []
     for n in on_orders(excitation):
         row = {"order": n, "blocked": [], "support": [], "close": []}
@@ -181,34 +220,35 @@ def table(sets: dict, excitation: dict) -> dict:
         for key in ("blocked", "support", "close"):
             row[key].sort(key=lambda r: (r["from"], r["mode"]))
         by_order.append(row)
-    stiff, soft = list(sets.get("stiff") or []), sets.get("soft")
-    tops = [max(s) for s in (stiff, soft) if s]
-    known = min(tops) if tops and len(tops) == (2 if soft else 1) else 0.0
-    need = needed_hz(excitation)
     working = []
     for w in excitation["working"]:
-        state, made = "clear", []
+        state, made = "clear" if w <= upto else "unknown", []
         for kind, pick in (("blocked", 0), ("support", 1), ("close", 2)):
-            made = [{"mode": p["mode"], "order": p["order"]} for p, *iv in spans if any(a <= w <= b for a, b in iv[pick])]
+            made = [p for p, *iv in spans if any(a <= w <= b for a, b in iv[pick])]
             if made:
                 state = kind
                 break
-        working.append({"rpm": w, "state": state, "made_by": made, "nearest": _nearest(w, pairs)})
-    return {"two_supports": bool(soft), "margin_pct": excitation["margin_pct"], "close_pct": CLOSE, "margins": margins, "rpm_min": lo, "rpm_max": hi,
-            "orders": on_orders(excitation), "off": list(excitation.get("off") or []), "modes": len(stiff) if not soft else min(len(stiff), len(soft)),
-            "known_to_hz": known, "needed_hz": need, "enough": known >= need, "pairs": pairs, "bands": bands, "clear": clear, "by_order": by_order, "working": working}
+        # the crossing that is named is one of those that made the state
+        working.append({"rpm": w, "state": state, "made_by": [{"mode": p["mode"], "order": p["order"]} for p in made], "nearest": _nearest(w, made or pairs)})
+    margins = [{"mode": k + 1, "support": name, "margin_pct": s["own"][k] * 100.0, "mesh_pct": None if s["mesh"][k] is None else s["mesh"][k] * 100.0}
+               for name, s in sides.items() for k in range(len(s["hz"]))]
+    return {"two_supports": len(sides) == 2, "margin_pct": excitation["margin_pct"], "close_pct": CLOSE, "margins": margins, "rpm_min": lo, "rpm_max": hi,
+            "orders": on_orders(excitation), "off": list(excitation.get("off") or []), "not_entered": [n for n in EXTRA_ORDERS if n not in excitation["orders"]],
+            "modes": max((len(s["hz"]) for s in sides.values()), default=0), **known, "pairs": pairs, "bands": bands, "clear": clear, "by_order": by_order, "working": working}
 
 
 def _nearest(rpm: float, pairs: list[dict]) -> dict | None:
-    """The crossing nearest to a speed: mode, order, its speed, the distance in % of the speed and which support it belongs to.
-    A speed between the soft and the stiff crossing of one pair has distance 0 and ``between`` true."""
+    """The crossing nearest to a speed: mode, order, its speed, the distance in % of the crossing (as the margin) and which support it belongs
+    to.  A speed between the soft and the stiff crossing of one pair has distance 0 and ``between`` true."""
     best = None
     for p in pairs:
-        cands = [("stiff", p["stiff_rpm"])] + ([("soft", p["soft_rpm"])] if p["soft_rpm"] is not None else [])
+        cands = [(s, p[s + "_rpm"]) for s in ("stiff", "soft") if p[s + "_rpm"]]
+        if not cands:
+            continue
         low, high = min(c[1] for c in cands), max(c[1] for c in cands)
         between = len(cands) == 2 and low <= rpm <= high
         for support, x in cands:
-            d = 0.0 if between else abs(x - rpm) / rpm * 100.0
+            d = 0.0 if between else abs(rpm - x) / x * 100.0
             key = (d, not between, abs(x - rpm), p["mode"], p["order"])
             if best is None or key < best[0]:
                 best = (key, {"mode": p["mode"], "order": p["order"], "rpm": x, "distance_pct": d, "support": support, "between": between})
@@ -216,12 +256,11 @@ def _nearest(rpm: float, pairs: list[dict]) -> dict | None:
 
 
 def from_result(result: dict, excitation: dict) -> dict:
-    """The table of a stored result: the modes of the fine mesh, and the soft ones when the run has them (no new FEM)."""
-    sets = {"stiff": [m["hz"] for m in result["fine"]["modes"]]}
-    soft = (result.get("soft") or {}).get("modes")
-    if soft:
-        sets["soft"] = [m["hz"] for m in soft]
-    sets["change"] = [m.get("change") for m in result["fine"]["modes"]]
+    """The table of a stored result: the modes of both meshes, stiff and (when the run has them) soft; no new FEM."""
+    hz = lambda rows: [m["hz"] for m in rows or []]
+    soft = result.get("soft") or {}
+    sets = {"stiff": hz(result["fine"]["modes"]), "stiff_coarse": hz((result.get("coarse") or {}).get("modes")),
+            "soft": hz(soft.get("modes")), "soft_coarse": hz(soft.get("coarse")), "same_mesh": bool(result.get("same_mesh"))}
     return _stored(table(sets, excitation))
 
 

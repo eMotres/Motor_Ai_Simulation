@@ -450,12 +450,25 @@ def get_run(c: Caller, run_id: str) -> dict:
     p = folder(c.id) / "runs" / run_id / "result.json"
     if out["status"] == "done" and p.is_file():
         out["result"] = json.loads(p.read_text(encoding="utf-8"))
+        out["pdf"] = _pdf_is_current(row) and p.with_name("report.pdf").is_file()
     return out
+
+
+def _stamp(excitation: dict | None) -> str:
+    """The orders and speeds a PDF was made for, in one short word."""
+    return hashlib.sha256(json.dumps(excitation, sort_keys=True).encode()).hexdigest()[:16]
+
+
+def _pdf_is_current(row: dict) -> bool:
+    """False while the PDF of changed orders is not made (``pdf_of`` is written with every change; a run that was never changed has none)."""
+    return "pdf_of" not in row or row["pdf_of"] == _stamp((row.get("setup") or {}).get("excitation"))
 
 
 def run_file(c: Caller, run_id: str, name: str) -> tuple[Path, dict]:
     row = _run(c, run_id)
     p = folder(c.id) / "runs" / run_id / name
+    if name == "report.pdf" and not _pdf_is_current(row):
+        raise HTTPException(404, "There is no PDF for the present engine orders. Press Apply once more to make it")
     if not p.is_file():
         raise HTTPException(404, "File not found")
     return p, row
@@ -582,7 +595,8 @@ def patch_run(c: Caller, run_id: str, body: dict) -> dict:
         raise HTTPException(403, "Only MOTRES staff change who sees a run")
     if any(k in body and not isinstance(body[k], bool) for k in ("archived", "internal")):
         raise HTTPException(422, "archived and internal are true or false")
-    excitation = _new_excitation(c, row, body["excitation"]) if "excitation" in body else None
+    excitation, result = _new_excitation(c, row, body["excitation"]) if "excitation" in body else (None, None)
+    dest = folder(c.id) / "runs" / run_id
 
     def put(doc):
         for r in doc["runs"]:
@@ -593,6 +607,10 @@ def patch_run(c: Caller, run_id: str, body: dict) -> dict:
                     if k in body:
                         r[k] = body[k]
                 if excitation is not None:
+                    # the PDF of the old orders goes first; the table and the orders change together, so two changes at once cannot mix
+                    r["pdf_of"] = None
+                    (dest / "report.pdf").unlink(missing_ok=True)
+                    _write(dest / "result.json", result)
                     r["setup"] = {**r["setup"], "excitation": excitation}
                 _audit(doc, _email(c.user), "change", r, {k: body[k] for k in body})
     _change(c.id, put)
@@ -601,8 +619,8 @@ def patch_run(c: Caller, run_id: str, body: dict) -> dict:
     return public(c, _run(c, run_id), sources(c)) if c.staff or not body.get("archived") else {"id": run_id, "archived": True}
 
 
-def _new_excitation(c: Caller, row: dict, raw) -> dict:
-    """The excitation checked, and ``result.json`` of the run with the table made anew from its stored modes.  409 when there is nothing to make it from."""
+def _new_excitation(c: Caller, row: dict, raw) -> tuple[dict, dict]:
+    """The excitation checked, and the result of the run with the table made anew from its stored modes.  409 when there is nothing to make it from."""
     if _status(row) != "done":
         raise HTTPException(409, "The run is not finished: change the engine or drive when it is done")
     p = folder(c.id) / "runs" / row["id"] / "result.json"
@@ -619,27 +637,37 @@ def _new_excitation(c: Caller, row: dict, raw) -> dict:
     if excitation is None:
         raise HTTPException(422, "Send the engine or drive: orders, speeds and margin")
     result["orders"] = orders.from_result(result, excitation)
-    _write(p, result)
-    return excitation
+    return excitation, result
 
 
 def _remake_pdf(c: Caller, run_id: str) -> None:
-    """The one-page report made anew with the new table.  It needs the reading of the STEP; when that is gone or anything fails the old report
-    stays as it is (without the new table) and the page still shows the table."""
+    """The one-page report made anew with the new table.  It needs the reading of the STEP.  When that is gone or anything fails the run has no
+    PDF (the old one is gone already) and the page says so; a report that is overtaken by a newer change is thrown away."""
     row = _run(c, run_id)
     dest = folder(c.id) / "runs" / run_id
+    made, ready = _stamp(row["setup"].get("excitation")), dest / ("report.pdf.tmp-" + secrets.token_hex(4))
     try:
         geo = json.loads((folder(c.id) / "geometry" / row["geometry"] / "geometry.json").read_text(encoding="utf-8"))
         result = json.loads((dest / "result.json").read_text(encoding="utf-8"))
+        result["orders"] = orders.from_result(result, row["setup"]["excitation"])       # of these orders, whatever was written since
         project = store.get_project(c.id) or {}
         with tempfile.TemporaryDirectory(prefix="structural-") as tmp:
             w = Path(tmp)
             shutil.copyfile(dest / "fields.bin", w / "fields.bin")
             child.call("report", w, {"result": result, "setup": row["setup"], "geometry": geo, "name": row["name"], "source": geo["source"],
                                      "created_at": row["created_at"], "run": run_id, "project": str(project.get("title") or project.get("name") or c.id)})
-            shutil.move(str(w / "report.pdf"), str(dest / "report.pdf"))
+            shutil.move(str(w / "report.pdf"), str(ready))
+
+        def put(doc):
+            for r in doc["runs"]:
+                if r["id"] == run_id and _stamp(r["setup"].get("excitation")) == made and ready.is_file():
+                    os.replace(ready, dest / "report.pdf")
+                    r["pdf_of"] = made
+        store.mutate_json(c.id, STORE, put, default={"files": [], "runs": []})
     except Exception as ex:                                 # noqa: BLE001 - the numbers are stored: a report is not worth a failed change
-        log.error("structural: %s keeps the old PDF: %s", run_id, ex)
+        log.error("structural: %s has no PDF for its present orders: %s", run_id, ex)
+    finally:
+        ready.unlink(missing_ok=True)
 
 
 def match(c: Caller, run_id: str, key: str) -> dict:

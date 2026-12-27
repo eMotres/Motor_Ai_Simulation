@@ -140,6 +140,8 @@ def clean(raw: dict, geometry: dict) -> dict:
                     raise SetupError("%s: a support without stiffness holds nothing" % what)
                 if k is not None and any(a > b for a, b in zip(soft, k)):
                     raise SetupError("%s: the soft stiffness must not be above the stiffness" % what)
+                if k is not None and all(a == b for a, b in zip(soft, k)):
+                    raise SetupError("%s: the soft stiffness is the same as the stiffness, it must be lower in at least one direction" % what)
                 out["k_soft"] = soft
         if kind == "bolts":
             out["hold"] = s.get("hold") if s.get("hold") in ("seat", "wall", "both") else "seat"

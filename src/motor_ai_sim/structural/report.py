@@ -159,6 +159,11 @@ def build(folder: Path, task: dict) -> None:
         story += _orders_story(r, setup, p, head, small, table, b, few, names)
     rows = [[b("Two meshes"), b("Coarse"), b("Fine"), b("Change")]]
     label = {"hz": "First frequency, Hz", "u": "Movement, mm", "stress": "Averaged stress, MPa", "peak": "Peak, MPa"}
+    used = r.get("meshes") or {}
+    if (used.get("fine") or {}).get("size") and (used.get("coarse") or {}).get("size"):
+        size, asked = used["fine"]["size"], setup["mesh"]["size"]
+        rows.append(["Mesh size, mm", _n(used["coarse"]["size"]), _n(size),
+                     "" if abs(size / asked - 1) < 1e-6 else "asked: %s; that gave two nearly equal meshes" % _n(asked)])
     rows += few(r["two_meshes"], 16, lambda q: [label[q["what"]] + (", " + _safe(q["case"]) if q.get("case") else ""), _n(q["coarse"]), _n(q["fine"]),
                                                 "%+.1f %%%s" % (100 * q["change"], " sharp edge, no end value" if q.get("edge") else " still depends on the mesh" if q["mark"] else "")], 3)
     story += [p("Mesh check: %s and %s points" % ("{:,}".format(r["coarse"]["nodes"]), "{:,}".format(fine["nodes"])), head), table(rows, (70, 28, 28, 56))]
@@ -195,20 +200,48 @@ def _rpm(v) -> str:
     return "%d" % round(v) if v is not None else "–"
 
 
+def _inside(c) -> str | None:
+    """A clear range in whole rpm, rounded inward: 2173.5 ends at 2173, never at 2174.  None when no whole number is left."""
+    a, b = math.ceil(c["from"]), math.floor(c["to"])
+    return "%d to %d rpm" % (a, b) if a <= b else None
+
+
+def _outside(q) -> str:
+    """A range to keep away from in whole rpm, rounded outward."""
+    return "%d - %d" % (math.floor(q["from"]), math.ceil(q["to"]))
+
+
 def _num(v) -> str:
     """An order or a margin as it was typed: 8, 1.5, not 8.00."""
     return "%g" % float("%.4g" % v)
 
 
-_STATE_WORD = {"blocked": "blocked", "support": "depends on the support", "close": "close to a crossing", "clear": "clear"}
-_STATE_RGB = {"blocked": (.80, .15, .15), "support": (.85, .47, .02), "close": (.52, .30, .05), "clear": (.02, .59, .35)}
+_STATE_WORD = {"blocked": "blocked", "support": "depends on the support", "close": "close to a crossing", "unknown": "not enough computed", "clear": "clear"}
+_STATE_RGB = {"blocked": (.80, .15, .15), "support": (.85, .47, .02), "close": (.52, .30, .05), "unknown": (.28, .33, .41), "clear": (.02, .59, .35)}
 _MOVES = {"along": "along %s", "turns": "turns about %s", "tilts": "tilts about %s", "local": "bends in itself"}
 
 
 def _moves(r: dict, mode: int) -> str:
     modes = r["fine"]["modes"]
+    if mode > len(modes):                                   # a mode that only the soft support has
+        modes = (r.get("soft") or {}).get("modes") or []
     key, axis = orders.mode_moves(modes[mode - 1].get("share") if 0 < mode <= len(modes) else None)
     return _MOVES[key] % axis if "%s" in _MOVES[key] else _MOVES[key]
+
+
+SCREEN = ("This is a check of frequencies for the orders entered above. Not covered: torsion of the shaft line, how strong a vibration is, and damping.")
+
+
+def _missing(q: dict, o: dict) -> str:
+    """What has to be computed before a speed can be called clear."""
+    if q["what"] == "support":
+        return "Only one support stiffness was computed; a soft and a stiff one are needed."
+    if q["what"] == "same_mesh":
+        return "The two meshes are nearly the same, so they prove nothing; another mesh size is needed."
+    if q["what"] == "mesh":
+        return "The natural modes were not compared on two meshes."
+    return "The modes are known up to %s Hz, %s Hz are needed%s%s." % (_n(q["known_hz"], 4), _n(q["needed_hz"], 4), ": no speed above %d rpm can be called clear" % math.floor(o["verified_rpm"])
+                                                                       if 0 < o["verified_rpm"] < o["rpm_max"] else "", " (the limit of 40 modes is reached)" if q["limit"] else "")
 
 
 def _orders_story(r, setup, p, head, small, table, b, few, names) -> list:
@@ -224,7 +257,7 @@ def _orders_story(r, setup, p, head, small, table, b, few, names) -> list:
 
     def work(w):
         n = w["nearest"]
-        row = [_rpm(w["rpm"]), colour(w["state"], _STATE_WORD[w["state"]])]
+        row = ["%g" % float("%.7g" % w["rpm"]), colour(w["state"], _STATE_WORD[w["state"]])]
         if n is None:
             return row + ["–", "–", "–"]
         return row + ["mode %d x order %s at %s rpm" % (n["mode"], _num(n["order"]), _rpm(n["rpm"])),
@@ -234,20 +267,28 @@ def _orders_story(r, setup, p, head, small, table, b, few, names) -> list:
     out.append(table(rows, (28, 36, 56, 36, 26)))
 
     def spans(v):
-        return "<br/>".join("%s - %s (mode %d, %s)" % (_rpm(q["from"]), _rpm(q["to"]), q["mode"], _moves(r, q["mode"])) for q in v[:6]) + (" ..." if len(v) > 6 else "") if v else "–"
+        return "<br/>".join("%s (mode %d, %s)" % (_outside(q), q["mode"], _moves(r, q["mode"])) for q in v[:6]) + (" ..." if len(v) > 6 else "") if v else "–"
     rows = [[b("Order"), b(colour("blocked", "Blocked") + ", rpm"), b(colour("support", "Depends on the support") + ", rpm"), b(colour("close", "Close to a crossing") + ", rpm")]]
     rows += few(o["by_order"], 10, lambda q: ["order %s" % _num(q["order"]), spans(q["blocked"]), spans(q["support"]), spans(q.get("close") or [])], 2)
     out.append(table(rows, (18, 55, 55, 55)))
-    out.append(p(colour("clear", "Clear speeds: " + ", ".join("%s to %s rpm" % (_rpm(c["from"]), _rpm(c["to"])) for c in o["clear"])) if o["clear"]
-                 else "No clear speed in this range.", small))
-    note = ["Blocked within %s %% of a crossing." % _num(o["margin_pct"])]
-    note += ["Mode %d: %s %%, the change between the two meshes." % (m["mode"], _num(m["margin_pct"])) for m in o.get("margins", []) if m["mesh_pct"] > o["margin_pct"] + 1e-9]
-    if any(m["margin_pct"] < o.get("close_pct", 10.0) for m in o.get("margins", [])):
-        note.append("Closer than %s %%: close to a crossing." % _num(o.get("close_pct", 10.0)))
-    note.append("The soft and the stiff support bound every mode, a speed between the two crossings of one mode depends on the real support."
-                if o["two_supports"] else "One support stiffness only, the real one may lie lower or higher.")
-    if not o["enough"]:
-        note.append("Only modes up to %s Hz were computed; crossings of higher modes are missing (%s Hz is needed)." % (_n(o["known_to_hz"], 4), _n(o["needed_hz"], 4)))
+    free = [x for x in map(_inside, o["clear"]) if x]
+    out.append(p(colour("clear", "Clear speeds: " + ", ".join(free)) if free else "No speed in this range can be called clear.", small))
+    if o["missing"]:
+        out.append(p(colour("unknown", "Not enough computed. ") + " ".join(_missing(q, o) for q in o["missing"]), small))
+    note = [SCREEN]
+    if o.get("not_entered"):
+        note.append("Not entered and not checked: orders %s (cylinders that do not work alike, unbalance)." % ", ".join(_num(n) for n in o["not_entered"]))
+    note.append("Blocked within %s %% of a crossing." % _num(o["margin_pct"]))
+    seen = {q["mode"] for row in o["by_order"] for k in ("blocked", "support", "close") for q in row[k]}
+    wide = [m for m in o["margins"] if (m["mesh_pct"] or 0.0) > o["margin_pct"] + 1e-9 and m["mode"] in seen]
+    note += ["Mode %d, %s support: %s %%, the difference between the two meshes." % (m["mode"], m["support"], _num(m["margin_pct"])) for m in wide[:8]]
+    if any(m["margin_pct"] < o["close_pct"] for m in o["margins"]):
+        note.append("Closer than %s %%: close to a crossing." % _num(o["close_pct"]))
+    if o["two_supports"]:
+        note.append("The soft and the stiff support bound every mode, a speed between the two crossings of one mode depends on the real support.")
+    kg, extra = r["mass"]["kg"], sum(float(m.get("kg") or 0.0) for m in setup.get("masses") or [])
+    note.append("Mass in this model: %s kg%s. Compare it with the real assembly (rotor, winding, housing, water): if the real one is 25 %% heavier, its frequencies are about 10.6 %% lower."
+                % (_n(kg, 4), ", of it %s kg as added masses" % _n(extra, 3) if extra else ""))
     note.append("The support stiffness is an assumption. A knock test on the mounted set gives the real first frequency."
                 if any("k" in s or "k_soft" in s for s in setup["supports"]) else
                 "The supports are taken as rigid, so the frequencies are upper bounds. A knock test on the mounted set gives the real first frequency.")
@@ -264,8 +305,9 @@ def _OrdersDrawing(o: dict, r: dict, width: float, height: float):
     left, right, top, bottom, fs = 34.0, 52.0, 8.0, 18.0, 6.5
     x0, x1, lo, hi = left, width - right, o["rpm_min"], o["rpm_max"]
     y0, y1 = bottom, height - top
-    modes = [m["hz"] for m in r["fine"]["modes"][:o.get("modes") or None]]
+    modes = [m["hz"] for m in r["fine"]["modes"]]
     soft = [m["hz"] for m in (r.get("soft") or {}).get("modes", [])]
+    modes += soft[len(modes):]                              # a mode that only the soft support has is one line
     every = sorted([(n, False) for n in o["orders"]] + [(n, True) for n in o.get("off", [])])
     ymax = 1.15 * max([modes[0] if modes else 0.0, soft[0] if soft else 0.0, max(n for n, _ in every) * hi / 60.0])
     X = lambda v: x0 + (v - lo) / (hi - lo) * (x1 - x0)
@@ -276,6 +318,8 @@ def _OrdersDrawing(o: dict, r: dict, width: float, height: float):
         a, w = X(q["from"]), max(X(q["to"]) - X(q["from"]), 0.6)
         if q["state"] == "blocked":
             d.add(Rect(a, y0, w, y1 - y0, fillColor=Color(.97, .78, .78), strokeColor=None))
+        elif q["state"] == "unknown":
+            d.add(Rect(a, y0, w, y1 - y0, fillColor=Color(.90, .91, .93), strokeColor=None))
         elif q["state"] == "close":
             d.add(Rect(a, y0, w, y1 - y0, fillColor=Color(1.0, .96, .72), strokeColor=None))     # plain light yellow, no hatching
         else:

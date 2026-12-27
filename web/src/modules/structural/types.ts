@@ -35,16 +35,21 @@ export interface CaseResult {
 }
 export interface Mode { hz: number; share: number[]; error?: number; change?: number | null; mark?: boolean }
 /** One mode against one order of the orders that are on: where they meet (rpm) with the soft and the stiff support. */
-export interface OrderPair { mode: number; order: number; stiff_rpm: number; soft_rpm: number | null }
+export interface OrderPair { mode: number; order: number; stiff_rpm: number | null; soft_rpm: number | null }
 export interface Crossing { mode: number; order: number; rpm: number; distance_pct: number; support: 'stiff' | 'soft'; between: boolean }
-/** blocked = within the margin of a crossing; support = between the soft and the stiff crossing (depends on the real support); close = outside both but within `close_pct` of a crossing; clear = none. */
-export type SpeedState = 'blocked' | 'support' | 'close' | 'clear';
+/** blocked = within the margin of a crossing; support = between the soft and the stiff crossing (depends on the real support); close = outside both but within `close_pct` of a crossing; unknown = no crossing found, but not enough computed to say there is none; clear = none. */
+export type SpeedState = 'blocked' | 'support' | 'close' | 'unknown' | 'clear';
 export interface WorkingSpeed { rpm: number; state: SpeedState; nearest: Crossing | null; made_by: Array<{ mode: number; order: number }> }
-export interface Band { state: 'blocked' | 'support' | 'close'; from: number; to: number }
-export interface ModeMargin { mode: number; margin_pct: number; mesh_pct: number }
+export interface Band { state: Exclude<SpeedState, 'clear'>; from: number; to: number }
+/** The margin of a mode on one support, % of the crossing; `mesh_pct` = the difference between the two meshes, null = not compared. */
+export interface ModeMargin { mode: number; support: 'stiff' | 'soft'; margin_pct: number; mesh_pct: number | null }
+/** What "clear" still lacks. */
+export type MissingEvidence = { what: 'support' | 'mesh' | 'same_mesh' } | { what: 'modes'; known_hz: number; needed_hz: number; limit: boolean };
 export interface OrderRow { order: number; blocked: Array<{ mode: number; from: number; to: number }>; support: Array<{ mode: number; from: number; to: number }>; close: Array<{ mode: number; from: number; to: number }> }
 export interface OrdersTable {
   two_supports: boolean; margin_pct: number; close_pct: number; margins: ModeMargin[]; rpm_min: number; rpm_max: number; orders: number[]; off: number[]; modes: number; known_to_hz: number; needed_hz: number; enough: boolean;
+  /** no speed above this is clear; 0 = none at all */
+  verified_rpm: number; missing: MissingEvidence[]; not_entered: number[];
   pairs: OrderPair[]; bands: Band[]; clear: Array<{ from: number; to: number }>; by_order: OrderRow[]; working: WorkingSpeed[];
 }
 export interface MeshNote { nodes: number; elements: number; size: number; overlap_mm3?: number }
@@ -55,7 +60,7 @@ export interface Result {
   fine: { cases: CaseResult[]; modes: Mode[]; nodes: number; elements: number; unknowns: number; clear_mm: number; hot_mm3: number };
   coarse: { cases: CaseResult[]; modes: Mode[]; nodes: number; elements: number; unknowns: number };
   two_meshes: MeshRow[]; upper_bound: string[]; mass: { kg: number; centre: Vec; inertia_kgm2: number[][]; bodies_kg: number[] };
-  orders?: OrdersTable; soft?: { modes: Mode[] };
+  orders?: OrdersTable; soft?: { modes: Mode[]; coarse?: Mode[] };
   balance: number; power_per_mass: number | null; meshes?: { fine?: MeshNote; coarse?: MeshNote }; seconds?: number;
 }
 export interface Summary { hz: number | null; upper_bound: boolean; safety: number | null; stress: number | null; peak: number | null; u: number | null; kg: number; marks: number; edge?: boolean; rules?: number }
@@ -64,6 +69,6 @@ export interface RunRow {
   phase?: 'mesh' | 'solve' | 'report' | null; status: Status; position?: number | null; outdated: boolean; why: 'gone' | 'changed' | 'newer' | null; revision: string | null; current?: Pick<Source, 'kind' | 'id' | 'name' | 'revision'> | null;
   archived?: boolean; internal?: boolean; author?: string;
 }
-export interface Run extends RunRow { setup: Setup; signatures?: Record<string, unknown>; result?: Result }
+export interface Run extends RunRow { setup: Setup; signatures?: Record<string, unknown>; result?: Result; pdf?: boolean }
 export interface FaceMatch { state: 'same' | 'changed' | 'lost'; face: number | null; moved_mm?: number; area_change?: number }
 export interface Matched { faces: Record<string, FaceMatch>; bodies: Array<number | null> }

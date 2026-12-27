@@ -37,6 +37,19 @@ export function orderChips(e: Pick<ExcitationDraft, 'orders' | 'off'>): Array<{ 
   const list = numberList(e.orders) ?? [];
   return [...new Set(list.filter((x) => x > 0))].sort((a, b) => a - b).map((order) => ({ order, on: !e.off.includes(order) }));
 }
+/** Orders of cylinders that do not work alike (half orders) and of unbalance (1): not in the default list, put in or taken out with one tick. */
+export const EXTRA_ORDERS: readonly number[] = [0.5, 1, 1.5, 2.5];
+export function hasExtraOrders(e: Pick<ExcitationDraft, 'orders'>): boolean {
+  const list = numberList(e.orders) ?? [];
+  return EXTRA_ORDERS.every((n) => list.includes(n));
+}
+export function toggleExtraOrders(e: ExcitationDraft): ExcitationDraft {
+  const list = numberList(e.orders);
+  if (!list) return e;
+  const left = hasExtraOrders(e) ? list.filter((n) => !EXTRA_ORDERS.includes(n)) : [...list, ...EXTRA_ORDERS];
+  const orders = [...new Set(left)].sort((a, b) => a - b);
+  return { ...e, orders: listText(orders), off: hasExtraOrders(e) ? e.off.filter((n) => orders.includes(n)) : e.off.filter((n) => !EXTRA_ORDERS.includes(n)) };
+}
 /** One chip pressed: the order goes off, or on again; the last order that is on cannot be switched off. */
 export function toggleOrder(e: ExcitationDraft, order: number): ExcitationDraft {
   if (e.off.includes(order)) return { ...e, off: e.off.filter((x) => x !== order) };
@@ -130,7 +143,7 @@ export function toRow(form: Form, picked: readonly number[], g: Geometry, fallba
       const soft: Vec = [need('sx', pos), need('sy', pos), need('sz', pos)];
       if (!bad.some((q) => ['sx', 'sy', 'sz'].includes(q))) {
         if (soft.every((q) => q === 0)) bad.push('sx', 'sy', 'sz');
-        else if (row.k && soft.some((q, i) => q * 1000 > row.k![i])) bad.push('sx', 'sy', 'sz');                // never above the stiffness
+        else if (row.k && (soft.some((q, i) => q * 1000 > row.k![i]) || soft.every((q, i) => q * 1000 === row.k![i]))) bad.push('sx', 'sy', 'sz');   // never above the stiffness, and not the same
         else row.k_soft = [soft[0] * 1000, soft[1] * 1000, soft[2] * 1000];
       }
     }

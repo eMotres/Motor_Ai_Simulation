@@ -15,9 +15,9 @@ const geo = { bodies: [{ id: 0, name: 'Block', volume: 1000, area: 600, faces: [
 
 /** Engine B of the reference case as the server makes it: first mode 382 Hz on the stiff support, 329 Hz on the soft one, 800-3200 rpm, working 3060, margin 0. */
 const table = (over = {}) => ({
-  two_supports: true, margin_pct: 0, close_pct: 10, margins: [{ mode: 1, margin_pct: 0, mesh_pct: 0 }], rpm_min: 800, rpm_max: 3200, orders: [2, 4, 6, 8], off: [], modes: 1, known_to_hz: 329, needed_hz: 426.6667, enough: false,
+  two_supports: true, margin_pct: 0, close_pct: 10, margins: [{ mode: 1, support: 'stiff', margin_pct: 0, mesh_pct: 0 }], rpm_min: 800, rpm_max: 3200, orders: [2, 4, 6, 8], off: [], modes: 1, known_to_hz: 329, needed_hz: 474.0741, enough: false, verified_rpm: 2220.75, missing: [{ what: 'modes', known_hz: 329, needed_hz: 474.0741, limit: false }], not_entered: [0.5, 1, 1.5, 2.5],
   pairs: [], bands: [{ state: 'close', from: 2220.75, to: 2467.5 }, { state: 'support', from: 2467.5, to: 2865 }, { state: 'close', from: 2865, to: 3200 }], clear: [{ from: 800, to: 2220.75 }], by_order: [],
-  working: [{ rpm: 3060, state: 'close', nearest: { mode: 1, order: 8, rpm: 2865, distance_pct: 6.37, support: 'stiff', between: false }, made_by: [] }], ...over,
+  working: [{ rpm: 3060, state: 'close', nearest: { mode: 1, order: 8, rpm: 2865, distance_pct: 6.806, support: 'stiff', between: false }, made_by: [] }], ...over,
 });
 
 test('the typed engine becomes an excitation, and the first wrong field is named', () => {
@@ -152,9 +152,38 @@ test('orders as chips: pressed to switch off, never the last one, and a chip of 
 test('the texts of the three states, the counted line and the chips exist in both languages', () => {
   const load = (l) => JSON.parse(readFileSync(path.join(here, '..', '..', '..', 'locales', l, 'structural.json'), 'utf8'));
   const en = load('en').orders, zh = load('zh-CN').orders;
-  for (const k of ['stateBlocked', 'stateSupport', 'stateClose', 'stateClear', 'blockedLine', 'meshLine', 'closeLine', 'ray', 'rayOff', 'modeLabel', 'modeShort', 'counted', 'countedAll', 'clearSpeeds', 'noClear', 'fromTo', 'chipOn', 'chipOff', 'order']) assert.ok(en[k] && zh[k], k);
+  for (const k of ['stateBlocked', 'stateSupport', 'stateClose', 'stateUnknown', 'stateClear', 'missTitle', 'missSupport', 'missMesh', 'missSame', 'missModes', 'missAbove', 'missLimit', 'screen', 'notEntered', 'mass', 'massAdded', 'massLess', 'extra', 'noPdf', 'blockedLine', 'meshLine', 'closeLine', 'ray', 'rayOff', 'modeLabel', 'modeShort', 'counted', 'countedAll', 'clearSpeeds', 'noClear', 'fromTo', 'chipOn', 'chipOff', 'order']) assert.ok(en[k] && zh[k], k);
   assert.equal(en.stateBlocked, 'blocked'); assert.equal(en.stateSupport, 'depends on the support'); assert.equal(en.stateClear, 'clear'); assert.equal(en.stateClose, 'close to a crossing'); assert.ok(en.marginTip.split(/[.]\s/).length <= 3);
   assert.doesNotMatch(zh.stateSupport + zh.stateBlocked + zh.stateClose, /撑/);                          // the usual term is 支承
   assert.match(en.ordersTip, /four-cylinder four-stroke/); assert.match(en.ordersTip, /2, 4 and 6/); assert.doesNotMatch(en.cardTip, /usually the strong/);
   assert.ok(en.ordersTip.split(/\s+/).length <= 350);
+});
+
+test('a clear range is rounded inward, the others outward, a working speed stays as typed', () => {
+  assert.deepEqual(O.inside(799.2, 2173.5), ['800', '2173']); assert.deepEqual(O.inside(800, 3200), ['800', '3200']); assert.equal(O.inside(2173.2, 2173.8), null);
+  assert.equal(O.outside(2173.5, 3000.1), '2173 – 3001'); assert.equal(O.speedText(3060.5), '3060.5'); assert.equal(O.speedText(3060), '3060');
+});
+
+test('a mode that only one support has is drawn as one line, and speeds nobody checked are a shade of their own', () => {
+  const m = O.plotModel(table({ bands: [{ state: 'unknown', from: 2220.75, to: 3200 }] }), [382], [329, 360]);
+  assert.deepEqual(m.modes.map((q) => [q.mode, q.hz, q.hzSoft]), [[1, 382, 329], [2, 360, null]]);
+  assert.equal(m.shades[0].state, 'unknown');
+});
+
+test('one tick puts in the orders of unequal cylinders and unbalance, and takes them out again', () => {
+  const e = P.newExcitation();
+  assert.equal(P.hasExtraOrders(e), false);
+  const on = P.toggleExtraOrders({ ...e, off: [1, 8] });
+  assert.equal(on.orders, '0.5, 1, 1.5, 2, 2.5, 4, 6, 8'); assert.equal(P.hasExtraOrders(on), true); assert.deepEqual(on.off, [8]);     // ticked = counted
+  assert.equal(P.toggleExtraOrders(on).orders, '2, 4, 6, 8');
+  assert.equal(P.toggleExtraOrders({ ...e, orders: '2, x' }).orders, '2, x');
+});
+
+test('the words say what the check leaves out, and no order is called harmless', () => {
+  const load = (l) => JSON.parse(readFileSync(path.join(here, '..', '..', '..', 'locales', l, 'structural.json'), 'utf8'));
+  const en = load('en'), zh = load('zh-CN');
+  assert.match(en.orders.screen, /orders entered.*torsion.*damping/); assert.match(zh.orders.screen, /扭振.*阻尼/);
+  assert.match(en.orders.massLess, /10\.6 %/); assert.match(zh.orders.massLess, /10\.6 %/);
+  assert.doesNotMatch(JSON.stringify(en.orders), /harmless|weaker|no danger|\bsafe\b/i); assert.doesNotMatch(JSON.stringify(zh.orders), /无害|较弱|安全/);
+  for (const d of [en, zh]) assert.ok(d.row.size && d.meshAsked.includes('{size}') && d.meshAskedTip && d.noPdf);
 });

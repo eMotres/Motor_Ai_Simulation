@@ -32,7 +32,7 @@ def test_a_run_with_an_engine_and_a_soft_support(client, tmp_path):
     assert res["orders"]["two_supports"] is True and len(res["soft"]["modes"]) == len(res["fine"]["modes"]) >= 3     # the run grows the count to what the orders need
     assert res["soft"]["modes"][0]["hz"] < res["fine"]["modes"][0]["hz"]
     assert len(res["orders"]["working"]) == 2 and res["orders"]["pairs"] and res["orders"]["off"] == []
-    assert {w["state"] for w in res["orders"]["working"]} <= {"blocked", "support", "close", "clear"}
+    assert {w["state"] for w in res["orders"]["working"]} <= {"blocked", "support", "close", "unknown", "clear"}
     pdf = client.get("%s/runs/%s/report.pdf" % (URL, r["id"]), headers=hdr("t-staff")).content
     assert pdf[:5] == b"%PDF-" and pdf.count(b"/Type /Page\n") == 1
 
@@ -42,10 +42,12 @@ def test_a_run_without_an_engine_is_as_before_and_takes_one_later(client, tmp_pa
     one = "%s/runs/%s" % (URL, r["id"])
     assert "orders" not in r["result"] and "soft" not in r["result"] and "excitation" not in r["setup"]
     before = r["result"]["fine"]
+    assert r["pdf"] is True
     p = client.patch(one, headers=hdr("t-staff"), json={"excitation": EXC})
     assert p.status_code == 200, p.text
     now = client.get(one, headers=hdr("t-staff")).json()
     assert now["setup"]["excitation"]["name"] == "Engine A" and now["result"]["orders"]["two_supports"] is False
+    assert now["pdf"] is True and now["result"]["orders"]["clear"] == [] and now["result"]["orders"]["missing"][0]["what"] == "support"     # one support proves nothing
     assert now["result"]["fine"] == before and "soft" not in now["result"]                       # no new FEM
     # a second change: the table follows the margin
     c = client.patch(one, headers=hdr("t-staff"), json={"excitation": {**EXC, "margin_pct": 30}})
@@ -92,3 +94,38 @@ def test_a_soft_stiffness_without_an_engine_is_refused(client, tmp_path):
     s["supports"][0].update({"k": [2e5] * 3, "k_soft": [5e4] * 3})
     r = client.post(URL + "/runs", headers=hdr("t-staff"), json={"geometry": g["key"], "setup": s, "name": "x"})
     assert r.status_code == 422 and "engine or drive" in r.json()["detail"]
+
+
+def test_a_pdf_of_other_orders_is_never_handed_out(client, tmp_path, monkeypatch):
+    r = run_with(client, tmp_path, excitation=EXC)
+    one, real = "%s/runs/%s" % (URL, r["id"]), runs.child.call
+    get = lambda: client.get(one + "/report.pdf", headers=hdr("t-staff"))
+    patch = lambda **kw: client.patch(one, headers=hdr("t-staff"), json={"excitation": {**EXC, **kw}})
+    first = get().content
+    assert first[:5] == b"%PDF-" and client.get(one, headers=hdr("t-staff")).json()["pdf"] is True
+
+    def fails(step, *a, **kw):
+        if step == "report":
+            raise runs.child.ChildError("no paper")
+        return real(step, *a, **kw)
+    monkeypatch.setattr(runs.child, "call", fails)
+    assert patch(margin_pct=20).status_code == 200                      # the numbers are changed, the old PDF is gone
+    now = client.get(one, headers=hdr("t-staff")).json()
+    assert now["pdf"] is False and now["result"]["orders"]["margin_pct"] == 20 and get().status_code == 404
+
+    # a change that comes while the PDF of the change before is still being made: that PDF is thrown away
+    def overtaken(step, folder, task, **kw):
+        out = real(step, folder, task, **kw)
+        if step == "report" and task["setup"]["excitation"]["margin_pct"] == 25:
+            monkeypatch.setattr(runs.child, "call", fails)
+            assert patch(margin_pct=30).status_code == 200
+        return out
+    monkeypatch.setattr(runs.child, "call", overtaken)
+    assert patch(margin_pct=25).status_code == 200
+    now = client.get(one, headers=hdr("t-staff")).json()
+    assert now["setup"]["excitation"]["margin_pct"] == now["result"]["orders"]["margin_pct"] == 30 and now["pdf"] is False and get().status_code == 404
+
+    monkeypatch.setattr(runs.child, "call", real)                        # Apply once more
+    assert patch(margin_pct=30).status_code == 200 and get().content[:5] == b"%PDF-"
+    assert client.get(one, headers=hdr("t-staff")).json()["pdf"] is True
+    assert not list((tmp_path).rglob("report.pdf.tmp-*"))

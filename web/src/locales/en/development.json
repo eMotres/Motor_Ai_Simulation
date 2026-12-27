@@ -546,6 +546,7 @@
       "solidLoss": "Solid / rotor loss",
       "mechanicalLoss": "Mechanical loss",
       "mass": "Mass",
+      "powerMass": "Power / mass",
       "torqueMass": "Torque / mass",
       "ripple": "Ripple",
       "cogging": "Cogging torque (pk-pk)",
@@ -1544,6 +1545,70 @@
     "reject": "Reject",
     "kind": {
       "spec_submit": "submit the specification (draft revision {revision}) to MOTRES"
+    }
+  },
+  "requirements": {
+    "requirement": "Requirement",
+    "required": "Required",
+    "computed": "Computed",
+    "tip": "The rows are the specification of this project ({source}), judged by the rules of the report. The best motor comes first: the most requirements met, then the fewest not met, then the lightest. Only our staff see this comparison.",
+    "notGiven": "not given",
+    "notComputed": "not computed",
+    "computing": "being computed",
+    "ready": "ready {time}",
+    "met": "Met",
+    "notMetOne": "Not met",
+    "motor": "Motor",
+    "openMotor": "Open",
+    "points": "Operating points",
+    "long": "{mm} mm long",
+    "allMet": "all {total} met",
+    "metOf": "{met} of {total} met",
+    "notMet": "{count} not met",
+    "missing": "{count} not computed",
+    "running": "{count} running",
+    "activeOnly": "active part only",
+    "versionsTip": "Latest: the motors of this project. All versions: trial variants as well, and the history snapshots of the chosen motor.",
+    "notChecked": "not checked",
+    "duty": "Computed duty: {duty}.",
+    "limit": "Winding limit {limit} °C.",
+    "note": {
+      "active_part": "This is the active part alone; housing, shaft ends and cables come on top.",
+      "active_part_only": "Power and mass of the active part: the complete motor has not been weighed yet.",
+      "ripple_not_final": "Computed with fewer than 96 steps per period: not a final value.",
+      "preliminary": "A preliminary estimate of the thermal model.",
+      "no_friction": "Solved without friction between the parts."
+    },
+    "reason": {
+      "coolant_not_stated": "The stored results do not state the coolant temperature.",
+      "speed_not_computed": "No computed point reaches this speed.",
+      "other_limit": "Computed for another winding limit than the one of this motor."
+    },
+    "group": {
+      "points": "Operating points",
+      "supply": "Supply",
+      "thermal": "Temperature, strength, size and mass"
+    },
+    "kind": {
+      "torque": "{point}: torque, {rpm} rpm",
+      "max_speed": "Speed, maximum",
+      "efficiency": "Efficiency, lowest of the points",
+      "ripple": "Torque ripple, continuous",
+      "cogging": "Cogging torque, peak to peak",
+      "line_voltage": "Line voltage, highest",
+      "current_cont": "Phase current, continuous",
+      "current_peak": "Phase current, peak",
+      "held_cont": "{point}: torque held, {rpm} rpm",
+      "held_time": "{point}: time held",
+      "ambient_air": "Air temperature of the calculation",
+      "ambient_liquid": "Coolant temperature of the calculation",
+      "ambient_submerged": "Water temperature of the calculation",
+      "overspeed": "Rotor safety factor, {rpm} rpm",
+      "diameter": "Outer diameter",
+      "length": "Length",
+      "mass_active": "Active mass",
+      "power_mass": "Power per mass, continuous / peak",
+      "mass_complete": "Complete mass"
     }
   }
 }

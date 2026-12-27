@@ -14,9 +14,13 @@ test('no project-stage status block on the motors view (it stays on the specific
 test('"+ Link motor", "Latest / All versions" and the activity chip sit in the SAME row as "Updates by e-mail"; a row of their own only without it', () => {
   assert.match(page, /tr\('linkMotor'\)[\s\S]*const motorsActions = view === 'motors' && !isController \? <>[\s\S]*\{linkMotorButton\}[\s\S]*versionView\.tip[\s\S]*<\/> : /);
   assert.match(page, /<DigestSettings target=\{\{ kind: 'project', id: selected\.id \}\} actions=\{motorsActions\} \/>/);
-  assert.match(page, /\{!canEditSpec && <Box [^\n]*data-testid="motors-header-row">\{motorsActions\}<\/Box>\}/);
+  assert.match(page, /\{!canEditSpec && !canManageGlobally && <Box [^\n]*data-testid="motors-header-row">\{motorsActions\}<\/Box>\}/);
+  // staff (owner 2026-12-26): name, state, mail and invitation in the header row on every tab; a customer keeps the block
+  assert.match(page, /\{canEditSpec && !canManageGlobally && <DigestSettings /);
+  assert.match(page, /\{canManageGlobally && motorsActions && <Box [^\n]*data-testid="staff-actions">\{motorsActions\}<\/Box>\}/);
+  assert.match(page, /\{canManageGlobally && canEditSpec && <DigestSettings compact target=/);
   const digest = readFileSync(new URL('../../../components/digest/DigestSettings.tsx', import.meta.url), 'utf8');
-  assert.match(digest, /\{actions\}\n\s+<Button size="small"[^\n]*aria-expanded/);           // before the Settings button, in the title row
+  assert.match(digest, /\{actions\}\n\s+\{!compact && <Button size="small"[^\n]*aria-expanded/);           // before the Settings button, in the title row
   assert.match(digest, /data-testid="digest-actions"/);                                         // never lost while the settings load or fail
   assert.match(page, /<VariantStageBar data=\{activity\} motor=\{live\} t=\{tr\} \/>/);
   assert.doesNotMatch(page, /<Stack direction="row" alignItems="center" spacing=\{1\} sx=\{\{ mb: 0\.7 \}\}><ActivityChip/);

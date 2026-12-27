@@ -97,7 +97,8 @@
     "sleeve": "A rotor with a sleeve cannot be calculated yet: none of the checked cases has one.",
     "no_gap": "The stored motor does not say how wide its air gap is.",
     "area": "Not calculated, because it lies outside of what this calculation was checked for: {parts}.",
-    "engine_unnamed": "The connected solver does not say which version it is, so nobody could tell whose results it brings."
+    "engine_unnamed": "The connected solver does not say which version it is, so nobody could tell whose results it brings.",
+    "too_large": "Nothing was ordered: with everything that is stored in this motor the order has {size} MB, and at most {high} MB are taken."
   },
   "from2d": {
     "title": "From 2-D",
@@ -683,7 +684,12 @@
     "not_the_result_of_this_order_its_slots_poles_or_length_are_not_those_of_the_motor": "What came back was calculated for a motor with other slots, poles or length; it was not taken over.",
     "the_programs_on_the_server_were_renewed_while_this_order_was_calculated_order_it_again": "The programs on the server were renewed while this order was calculated: order it again.",
     "the_flow_became_unstable_and_gave_no_numbers": "The flow became unstable and gave no numbers.",
-    "the_flow_became_unstable_and_gave_no_numbers_a_motor_of_this_shape_cannot_be_calculated_yet": "The flow became unstable and gave no numbers: a motor of this shape cannot be calculated yet."
+    "the_flow_became_unstable_and_gave_no_numbers_a_motor_of_this_shape_cannot_be_calculated_yet": "The flow became unstable and gave no numbers: a motor of this shape cannot be calculated yet.",
+    "the_order_of_this_run_cannot_be_read_it_has_n_mb_and_at_most_n_are_read": "The order of this run cannot be read: it has {a} MB, and at most {b} are read.",
+    "the_order_of_this_run_cannot_be_read_its_file_is_damaged_or_gone": "The order of this run cannot be read: its file is damaged or gone.",
+    "the_order_of_this_run_cannot_be_read_it_has_n_mb_and_at_most_n_are_read_the_result_that_came_back_is_kept_and_not_taken_over": "The order of this run cannot be read: it has {a} MB, and at most {b} are read. The result that came back is kept, but not taken over.",
+    "the_order_of_this_run_cannot_be_read_its_file_is_damaged_or_gone_the_result_that_came_back_is_kept_and_not_taken_over": "The order of this run cannot be read: its file is damaged or gone. The result that came back is kept, but not taken over.",
+    "counted_again_from_its_parts_the_file_says_otherwise": "Counted again from its parts on this server; the file says otherwise."
   },
   "area": {
     "clearance": "clearance {value} mm (checked {low} to {high})",
@@ -711,7 +717,8 @@
   "hint": {
     "not_compared": "Not checked for a motor of this shape: {parts}. It can be calculated; the result will be marked \"not checked\".",
     "poles": "The flow is calculated with {flow} poles instead of {poles}: with open ends only two slots are calculated, and a whole number of poles has to fit over them.",
-    "preview": "Coarse gives a preview of the temperatures: 48 time steps per electrical period. A result needs 96 or more, take Medium or Fine."
+    "preview": "Coarse gives a preview of the temperatures: 48 time steps per electrical period. A result needs 96 or more, take Medium or Fine.",
+    "shape_later": "Slot opening, slot mouth and recess are compared with the checked motors only while this motor is being prepared: if they are new, the result says \"not checked\"."
   },
   "condition": {
     "title": "These numbers hold under these conditions",

@@ -36,13 +36,24 @@ RUN_ID = re.compile(r"^flow-[0-9]{8}T[0-9]{6}-[0-9a-f]{6}$")
 _ENV = ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "TZ", "PYTHONPATH", "SYSTEMROOT", "LD_LIBRARY_PATH")
 GRACE_S = 15.0
 BEAT_S = 10.0
-#: bytes: a file of a run that is larger is not read, and a command whose output grows beyond this is stopped
+#: bytes: a file of a run that is larger is not read, so it is not written either, and a command whose output grows beyond this is stopped
 MAX_DOC, MAX_LOG = 16 * 2 ** 20, 64 * 2 ** 20
 
 
+class TooLarge(ValueError):
+    """More than ``read`` takes; the argument is the size in bytes."""
+
+
+def packed(doc: Mapping[str, Any]) -> bytes:
+    return json.dumps(doc, ensure_ascii=False).encode("utf-8")
+
+
 def write(path: Path, doc: Mapping[str, Any]) -> None:
+    raw = packed(doc)
+    if len(raw) > MAX_DOC:
+        raise TooLarge(len(raw))
     tmp = path.with_name(".%s.%d.%d.tmp" % (path.name, os.getpid(), threading.get_ident()))
-    tmp.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+    tmp.write_bytes(raw)
     os.replace(tmp, path)
 
 

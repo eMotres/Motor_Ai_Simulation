@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from . import prints as P, result as R
+from . import host as H, prints as P, result as R
 
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_\-]{2,79}$")
 RUN_ID = re.compile(r"^flow-[0-9]{8}T[0-9]{6}-[0-9a-f]{6}$")
@@ -152,17 +152,20 @@ def retag(old: Tuple[str, Optional[str]], new: Tuple[str, Optional[str]], *, dry
     done = []
     for base, name in ((results_dir(), R.RESULT), (runs_dir(), "spec.json")):
         for d in sorted(base.iterdir()) if base.is_dir() else []:
-            doc = read_json(d / name) if _ID.match(d.name) else None
-            b = R._dict((doc or {}).get("belongs_to"))
-            if doc is None or b.get("die") != old[0] or (old[1] is not None and b.get("configuration") != old[1]):
+            doc = (H.read if name == "spec.json" else read_json)(d / name) if _ID.match(d.name) else None
+            state = read_json(d / "state.json") if name == "spec.json" and _ID.match(d.name) else None
+            b = R._dict((doc or state or {}).get("belongs_to"))      # an order that cannot be read any more: its motor stands in the state too
+            if b.get("die") != old[0] or (old[1] is not None and b.get("configuration") != old[1]):
                 continue
-            done.append((d / name, (d / name).read_bytes()))
-            state = read_json(d / "state.json") if name == "spec.json" else None
-            if state is not None:
-                done.append((d / "state.json", (d / "state.json").read_bytes()))
-            if not dry_run:
-                if state is not None:                        # the solver may have the order already, under the old name: its result carries the fingerprint of that one
-                    write_json(d / "state.json", {**state, "renamed": [*R._rows(state.get("renamed")), {"belongs_to": b, "fingerprint": P.of_order(doc)}]})
-                doc["belongs_to"] = {**b, "die": new[0], **({"configuration": new[1]} if new[1] is not None else {})}
-                write_json(d / name, {**doc, "fingerprint": P.of_order(doc)} if name == "spec.json" else doc)
+            done += [(f, f.read_bytes()) for f, has in ((d / name, doc), (d / "state.json", state)) if has is not None]
+            if dry_run:
+                continue
+            now = {**b, "die": new[0], **({"configuration": new[1]} if new[1] is not None else {})}
+            if state is not None:                            # the solver may have the order already, under the old name: its result carries the fingerprint of that one
+                write_json(d / "state.json", {**state, "belongs_to": now, **({"renamed": [*R._rows(state.get("renamed")), {"belongs_to": b, "fingerprint": P.of_order(doc)}]} if doc is not None else {})})
+            if doc is not None and name == "spec.json":
+                doc["belongs_to"] = now
+                H.write(d / name, {**doc, "fingerprint": P.of_order(doc)})
+            elif doc is not None:
+                write_json(d / name, {**doc, "belongs_to": now})
     return done

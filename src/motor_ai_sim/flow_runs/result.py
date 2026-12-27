@@ -195,9 +195,27 @@ def required(doc: Mapping[str, Any]) -> Optional[tuple]:
     return need
 
 
-def _apart(a: Optional[float], b: Optional[float]) -> Optional[float]:
-    """Per cent between two amounts of heat that should be one."""
-    return None if a is None or b is None else 100.0 * (a - b) / max(abs(a), abs(b), 1e-30)
+# The solver writes these numbers into its checks, and here they are counted once more from their parts.  Both sides count them by one rule, so that a sound run is not refused for a
+# second definition (``test_both_sides_count_the_same``).
+
+def heat_open_pct(into: Optional[float], out: Optional[float], back: Optional[float] = 0.0) -> Optional[float]:
+    """Per cent of the heat passing through the air that one side misses (``gap_result.heat_paths``).  What passes is the larger side, or half of all that surfaces and stream carry: where one
+    surface takes ``back`` what another one gives, both sides are small and what passes is not."""
+    return None if into is None or out is None else 100.0 * (into - out) / max(abs(into), abs(out), 0.5 * (abs(into) + abs(out)) + (back or 0.0), 1e-30)
+
+
+def mesh_pct(levels: List[tuple], dims: int) -> float:
+    """How much the answer hangs on the mesh, per cent (``gap_result.mesh_study``).  ``levels`` = two or more (cells, value) from coarse to fine, ``dims`` = directions that were refined
+    together.  Three meshes that come nearer in order: 1.25 times what is left to a mesh without size (Celik et al.); otherwise three times the last step, or the largest one when they grow."""
+    (c2, f2), (c3, f3) = levels[-2:]
+    b, size = f3 - f2, max(abs(f3), 1e-30)
+    a = f2 - levels[-3][1] if len(levels) > 2 else 0.0
+    if len(levels) < 3 or a * b <= 0.0 or abs(b) >= abs(a):
+        return 300.0 * (abs(b) if len(levels) < 3 or abs(b) < abs(a) else max(abs(a), abs(b))) / size
+    r21, r32, p = (c2 / levels[-3][0]) ** (1.0 / dims), (c3 / c2) ** (1.0 / dims), 1.0
+    for _ in range(200):
+        p = min(max(abs(math.log(abs(a / b)) + math.log((r32 ** p - 1.0) / (r21 ** p - 1.0))) / math.log(r32), 0.2), 6.0)
+    return 125.0 * abs(b) / (r32 ** p - 1.0) / size
 
 
 def _sum(parts: Any) -> Optional[float]:
@@ -216,58 +234,73 @@ def _whole_window(m: Mapping[str, Any]) -> Optional[bool]:
     return None if None in (*a, *b) or not a[1] > a[0] else b[0] <= a[0] * (1 + 1e-9) + 1e-12 and b[1] >= a[1] * (1 - 1e-9)
 
 
-def _one_motor(rows: List[Dict[str, Any]], scope: Mapping[str, Any]) -> Optional[bool]:
-    """Every case stands for the same motor: built from the same lines, with the poles that the scope names and the same cross-section of the air."""
+class _Count:
+    """What this server counted again: ``failed`` = id of the check -> the worst number that broke its limit (``None`` = there is no number for it), ``missing`` = what has no answer."""
+
+    def __init__(self, own: Mapping[str, tuple]):
+        self.own, self.failed, self.missing = own, {}, []
+
+    def number(self, check: str, value: Optional[float]) -> None:
+        good = _keeps(value, *self.own[check])
+        if good is None:
+            self.missing.append(check)
+        elif not good:
+            have, least = self.failed.get(check), self.own[check][0] == LEAST
+            self.failed[check] = value if have is None or (value < have if least else abs(value) > abs(have)) else have
+
+    def yes(self, check: str, good: Optional[bool]) -> None:
+        if good is None:
+            self.missing.append(check)
+        elif not good:
+            self.failed.setdefault(check, None)
+
+
+def _one_motor(rows: List[Dict[str, Any]], scope: Mapping[str, Any], c: _Count) -> None:
+    """Every case stands for the same motor: built from the same lines, with the poles that the scope names and the cross-section of the air of the finest mesh."""
     prints, areas, poles = [m.get("shape") for m in rows], [_num(m.get("air_mm2")) for m in rows], [_num(m.get("poles")) for m in rows]
-    if not all(prints) or None in areas or None in poles or _num(scope.get("poles_in_flow")) is None:
-        return None
-    return len(set(prints)) == 1 and max(areas) - min(areas) <= 0.01 * LIMITS["one_shape"][1] * max(areas) and set(poles) == {_num(scope["poles_in_flow"])}
+    finest = _num(max((m for m in rows if m.get("role") == "mesh"), key=lambda m: _num(m.get("cells")) or 0.0, default={}).get("air_mm2"))
+    if not all(prints) or None in areas or None in poles or not finest or _num(scope.get("poles_in_flow")) is None:
+        return c.yes("one_shape", None)
+    c.yes("one_shape", len(set(prints)) == 1 and set(poles) == {_num(scope["poles_in_flow"])})
+    c.number("one_shape", max((100.0 * (a / finest - 1.0) for a in areas), key=abs))
 
 
-def _cases(doc: Mapping[str, Any], own: Mapping[str, tuple]) -> tuple:
-    """Every case behind the answer against the limits by itself -> (failed, missing).  Two different meshes at least, and what they differ by is counted here again."""
+def _cases(doc: Mapping[str, Any], c: _Count) -> None:
+    """Every case behind the answer against the limits by itself.  Two different meshes at least, and what they differ by is counted here again."""
     rows, is_open = _rows(doc.get("meshes")), doc.get("variant") == "open"
-    failed, missing = [], []
-
-    def hold(good: Optional[bool], check: str) -> None:
-        if not good:
-            (missing if good is None else failed).append(check)
+    into, out, back = heat_through(doc)
     for m in rows:
         for key, check in {**ROW, **(ROW_OPEN if is_open else ROW_CLOSED), **(ROW_DEEP if not is_open and (_num(m.get("layers")) or 0) > 1 else {})}.items():
-            hold(_keeps(_num(m.get(key)), *own[check]), check)
-        hold(_keeps(_apart(_num(m.get("heat_in_w")), _num(m.get("heat_out_w"))), *own["heat_balance"]), "heat_balance")      # from the watts, whatever per cent stands beside them
-        hold(_whole_window(m), "both_sides")
+            c.number(check, _num(m.get(key)))
+        c.number("heat_balance", heat_open_pct(_num(m.get("heat_in_w")), _num(m.get("heat_out_w")), back))      # from the watts, whatever per cent stands beside them; ``back`` is that of the finest mesh
+        c.yes("both_sides", _whole_window(m))
     if rows:
-        hold(_one_motor(rows, _dict(doc.get("scope"))), "one_shape")
+        _one_motor(rows, _dict(doc.get("scope")), c)
     levels = sorted((m for m in rows if m.get("role") == "mesh"), key=lambda m: _num(m.get("cells")) or 0.0)
     cells, values = [_num(m.get("cells")) for m in levels], [_num(m.get("value")) for m in levels]
-    if len(levels) < 2 or None in cells or None in values or any(b < FINER * a for a, b in zip(cells, cells[1:])):
-        return failed, [*missing, "meshes"]
+    if len(levels) < 2 or None in values or not all((x or 0.0) > 0.0 for x in cells) or any(b < FINER * a for a, b in zip(cells, cells[1:])):
+        return c.missing.append("meshes")
     if is_open and not any(m.get("role") == "half_head" for m in rows):          # the lower end of the range comes from it
-        missing.append("half_head")
-    if not _keeps(300.0 * abs(values[-1] - values[-2]) / max(abs(values[-1]), 1e-30), *own["mesh"]):      # three times the change between the two finest ones
-        failed.append("mesh")
+        c.missing.append("half_head")
+    c.number("mesh", mesh_pct(list(zip(cells, values)), 3 if (_num(levels[-1].get("layers")) or 0) > 1 else 2))
     study = [(_num(x.get("cells")), _num(x.get("value"))) for x in _rows(_dict(doc.get("mesh_study")).get("levels"))]
     answer = [_num(h.get("value")) for h in _rows(doc.get("headline")) if h.get("unit") == levels[-1].get("unit")]
     if len(study) != len(levels) or not all(_near(a, c, 1e-3) and _near(b, v, 1e-3) for (a, b), c, v in zip(sorted(study, key=lambda x: x[0] or 0.0), cells, values)) or not any(_near(v, values[-1], 1e-3) for v in answer):
-        missing.append("same_numbers")
-    elif not _arrows(doc, levels[-1]):
-        failed.append("arrows")
-    into, out = heat_through(doc)
-    hold(_keeps(_apart(into, out), *own["heat_balance"]), "heat_balance")                                 # the arrows as they are shown, the air that leaves with them
-    return failed, missing
+        c.missing.append("same_numbers")
+    else:
+        c.yes("arrows", _arrows(doc, levels[-1]))
+    c.number("heat_balance", heat_open_pct(into, out, back))                     # the arrows as they are shown, the air that leaves with them
 
 
 def heat_through(doc: Mapping[str, Any]) -> tuple:
-    """(watts into the air, watts out of it) from the arrows of the picture.  Open ends: what the surfaces give, and what the air carries out.  Closed: what the warm surfaces give, and what
-    the others take."""
+    """(watts into the air, watts out of it, watts that one surface takes back from another one) from the arrows of the picture.  Open ends: what the surfaces give together, and what the
+    air carries out.  Closed: what the warm surfaces give, and what the others take."""
     links = _rows(_dict(doc.get("heat_paths")).get("links"))
     to, off = [_num(k.get("watts")) for k in links if k.get("to") == "air"], [_num(k.get("watts")) for k in links if k.get("from") == "air"]
     if not to or None in to:
-        return None, None
-    if doc.get("variant") == "open":
-        return sum(to), None if not off or None in off else sum(off)
-    return sum(w for w in to if w > 0), -sum(w for w in to if w < 0)
+        return None, None, None
+    given, taken = sum(w for w in to if w > 0), -sum(w for w in to if w < 0)
+    return (sum(to), None if not off or None in off else sum(off), min(given, taken)) if doc.get("variant") == "open" else (given, taken, 0.0)
 
 
 def _arrows(doc: Mapping[str, Any], finest: Mapping[str, Any]) -> bool:
@@ -288,33 +321,27 @@ def _arrows(doc: Mapping[str, Any], finest: Mapping[str, Any]) -> bool:
     return value * min(drops) - room <= sum(watts[a] for a in side) <= value * max(drops) + room
 
 
-def _starts(doc: Mapping[str, Any], own: Mapping[str, tuple], twice: bool) -> tuple:
-    """Every start of the rounds of losses and temperatures against the limits by itself -> (failed, missing): settled, its losses against the heat that leaves, both added up here, and its
-    last changes.  A second one that has not settled proves nothing, however near its temperatures lie.  The numbers that are shown have to be those of the first one."""
+def _starts(doc: Mapping[str, Any], c: _Count, twice: bool) -> None:
+    """Every start of the rounds of losses and temperatures against the limits by itself: settled, its losses against the heat that leaves, both added up here, and its last changes.  A
+    second one that has not settled proves nothing, however near its temperatures lie.  The numbers that are shown have to be those of the first one."""
     loop = _dict(doc.get("coupling"))
-    starts, failed, missing = _rows(loop.get("starts")), [], []
-
-    def hold(value: Optional[float], check: str) -> None:
-        good = _keeps(value, *own[check])
-        if not good:
-            (missing if good is None else failed).append(check)
+    starts = _rows(loop.get("starts"))
     if not starts or (twice and len({str(s.get("start")) for s in starts}) < 2):
-        missing.append("starts")
+        c.missing.append("starts")
     for s in starts:
         given, gone = _sum(s.get("losses_w")), _sum(s.get("paths_w"))
-        if s.get("settled") is not True:
-            failed.append("loop_settled")
-        hold(_apart(given, gone), "loop_balance")
+        c.yes("loop_settled", s.get("settled") is True)
+        c.number("loop_balance", 100.0 * (given - gone) / given if given and gone is not None else None)      # of the losses, as ``run.start_row`` counts it
         if not (_near(_num(s.get("in_w")), given, SAME_WATTS) and _near(_num(s.get("out_w")), gone, SAME_WATTS)):
-            missing.append("same_numbers")
+            c.missing.append("same_numbers")
         for key, check in (("table_pct", "loop_table"), ("change_k", "loop_change"), ("in_out_k", "loop_in_out"), *((("bearing_k", "loop_bearing"),) if s.get("bearings") is not False else ())):
-            hold(_num(s.get(key)), check)
+            c.number(check, _num(s.get(key)))
         if _num(s.get("steps")) is None:
-            missing.append("conditions")
+            c.missing.append("conditions")
     if len(starts) > 1:
         for keys, check in ((("winding_c", "magnet_c"), "loop_starts"), *(((("bearing_c",), "loop_starts_bearing"),) if any(s.get("bearings") is not False for s in starts) else ())):
             have = [[_num(s.get(k)) for s in starts] for k in keys]
-            hold(None if any(None in row for row in have) else max(max(row) - min(row) for row in have), check)
+            c.number(check, None if any(None in row for row in have) else max(max(row) - min(row) for row in have))
     if starts:
         shown = {str(t.get("part")): _num(t.get("mean")) for t in _rows(doc.get("temperatures")) if t.get("basis") == "calculated"}
         last = (_rows(loop.get("passes")) or [{}])[-1]
@@ -322,8 +349,17 @@ def _starts(doc: Mapping[str, Any], own: Mapping[str, tuple], twice: bool) -> tu
         losses = {str(i): x.get("watts") for i, x in enumerate(_rows(doc.get("losses"))) if x.get("counted") is True}
         table = next((t for t in _rows(doc.get("tables")) if t.get("id") == "budget"), None)
         if not same_k or not _near(_sum(losses), _sum(starts[0].get("losses_w")), SAME_WATTS) or (table and not _near(_sum({str(i): x.get("watts") for i, x in enumerate(_rows(table.get("rows")))}), _sum(starts[0].get("paths_w")), SAME_WATTS)):
-            missing.append("same_numbers")
-    return failed, missing
+            c.missing.append("same_numbers")
+
+
+def _again(doc: Mapping[str, Any], own: Mapping[str, tuple], need: Optional[tuple]) -> _Count:
+    """The meshes and the starts of the rounds, each held against the limits by itself; nothing for a kind that has no reference case."""
+    c = _Count(own)
+    if need is not None:
+        _cases(doc, c)
+        if _dict(doc.get("coupling")):
+            _starts(doc, c, "loop_starts" in need)
+    return c
 
 
 def steps_of(doc: Mapping[str, Any]) -> Optional[float]:
@@ -369,9 +405,8 @@ def verdict(doc: Mapping[str, Any]) -> Dict[str, Any]:
     if need is None:
         missing = ["reference_case"]
     else:
-        missing = [i for i in need if i not in passed]
-        more, gaps = _cases(doc, own)
-        failed, missing = failed + more, missing + gaps
+        again = _again(doc, own, need)
+        failed, missing = failed + list(again.failed), [i for i in need if i not in passed] + again.missing
         mark = _dict(doc.get("fingerprint"))
         prints, by = _dict(mark.get("cases")), _dict(mark.get("programs"))
         if not mark.get("order") or not mark.get("solver") or not prints or len({str(p) for p in prints.values()}) < len(prints) or any(m.get("name") not in prints for m in _rows(doc.get("meshes"))):
@@ -381,9 +416,6 @@ def verdict(doc: Mapping[str, Any]) -> Dict[str, Any]:
         loop = _dict(doc.get("coupling"))
         if "loop_change" in need and loop.get("settled") is not True:
             (failed if loop else missing).append("loop_settled")
-        if loop:
-            more, gaps = _starts(doc, own, "loop_starts" in need)
-            failed, missing = failed + more, missing + gaps
         new = not_compared(doc)
         if new is None:
             missing.append("scope")
@@ -399,10 +431,22 @@ def verdict(doc: Mapping[str, Any]) -> Dict[str, Any]:
     return {"status": status, "usable": status in USABLE, "failed": failed, "missing": missing, "judged": judged, "open": len(rows) - judged, "preview": quick, "not_compared": new or []}
 
 
+#: said beside a check that the file calls passed and that failed when it was counted here again
+RECOUNTED = "counted again from its parts, the file says otherwise"
+
+
 def checks(doc: Mapping[str, Any]) -> List[Dict[str, Any]]:
-    """The checks for the page: with the limit and the answer of this server, ``at_least`` = the limit is the least."""
+    """The checks for the page: with the limit and the answer of this server, ``at_least`` = the limit is the least.  Where one failed that was counted here again, the number that failed
+    stands there and not the one of the file."""
     own = limits_of(doc)
-    return [{**c, "ok": _judge(c, own), **({"limit": own[c["id"]][1], "at_least": own[c["id"]][0] == LEAST} if c.get("id") in own else {})} for c in _rows(doc.get("checks"))]
+    failed, out = _again(doc, own, required(doc)).failed, []
+    for c in _rows(doc.get("checks")):
+        i = str(c.get("id") or "")
+        row = {**c, "ok": _judge(c, own), **({"limit": own[i][1], "at_least": own[i][0] == LEAST} if i in own else {})}
+        if i in failed and row["ok"] is not False:
+            row.update(ok=False, note=RECOUNTED, **({"value": failed[i]} if failed[i] is not None else {}))
+        out.append(row)
+    return out
 
 
 def temperatures(doc: Mapping[str, Any]) -> List[Dict[str, Any]]:
@@ -430,8 +474,8 @@ def public(doc: Mapping[str, Any]) -> Dict[str, Any]:
     out = {k: doc.get(k) for k in ("id", "kind", "variant", "title", "subtitle", "belongs_to", "created_at", "state", "solver", "run", "settings", "inputs", "method", "checks", "views", "sources", "scope", *NUMBERS)}
     out["temperatures"], out["checks"], out["conditions"] = temperatures(doc), checks(doc), conditions(doc)
     if _dict(doc.get("heat_paths")):                         # its balance is counted from the arrows that stand beside it
-        into, gone = heat_through(doc)
-        out["heat_paths"] = {**doc["heat_paths"], "balance": {"in_w": into, "out_w": gone, "open_pct": _apart(into, gone)}}
+        into, gone, back = heat_through(doc)
+        out["heat_paths"] = {**doc["heat_paths"], "balance": {"in_w": into, "out_w": gone, "open_pct": heat_open_pct(into, gone, back)}}
     if not v["usable"]:
         out["withheld"] = [k for k in NUMBERS if out.get(k)]
         for k in NUMBERS:

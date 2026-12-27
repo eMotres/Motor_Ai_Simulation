@@ -119,7 +119,7 @@ def hints(die: Mapping[str, Any], cfg: Mapping[str, Any], settings: Mapping[str,
         out.append({"code": "poles", "poles": shape["poles"], "flow": shape["poles_in_flow"]})
     if settings.get("coupled") and settings.get("fineness") == "coarse":
         out.append({"code": "preview"})
-    return out
+    return [*out, {"code": "shape_later"}]                   # what is measured on the drawing (see ``stored_shape``) nobody knows yet
 
 
 def problems(die: Mapping[str, Any], cfg: Mapping[str, Any], settings: Mapping[str, Any], today: Mapping[str, Any]) -> List[Dict[str, Any]]:

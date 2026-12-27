@@ -22,7 +22,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from motor_ai_sim import jobs as _JOBS, workspace as _WSP
-from motor_ai_sim.flow_runs import area as A, result as R, runs as RUNS, settings as S, store as ST, today as T
+from motor_ai_sim.flow_runs import area as A, host as H, result as R, runs as RUNS, settings as S, store as ST, today as T
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/thermal/flow", tags=["flow"])
@@ -187,6 +187,10 @@ def start(req: PlanRequest, authorization: str = Header(default=None)):
         run_id = RUNS.start(_plain(spec), _JOBS.current_owner(), p["engine"], p["expected"])
     except RUNS.Busy as e:
         raise HTTPException(409, detail=str(e)) from None
+    except H.TooLarge as e:
+        size, high = round(e.args[0] / 2 ** 20, 1), RUNS.MAX_ORDER / 2 ** 20
+        why = S.problem("motor", "too_large", "nothing was ordered: with everything that is stored in this motor the order has %g MB, and at most %g MB are taken" % (size, high), size=size, high=high)
+        raise HTTPException(422, detail={"error": why["text"], "problems": [why]}) from None
     if p["engine"]["kind"] == "command":
         def work() -> None:
             try:

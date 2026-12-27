@@ -97,7 +97,8 @@
     "sleeve": "暂不能计算带护套的转子：已核对的算例中没有护套。",
     "no_gap": "已保存的电机没有给出气隙宽度。",
     "area": "不予计算，超出了本计算已核对的范围：{parts}。",
-    "engine_unnamed": "当前连接的求解器没有给出版本，无法确认其结果属于哪个订单。"
+    "engine_unnamed": "当前连接的求解器没有给出版本，无法确认其结果属于哪个订单。",
+    "too_large": "未下单：连同该电机存储的全部内容，订单共 {size} MB，最多接受 {high} MB。"
   },
   "from2d": {
     "title": "来自 2D",
@@ -683,7 +684,12 @@
     "not_the_result_of_this_order_its_slots_poles_or_length_are_not_those_of_the_motor": "返回的结果属于槽数、极数或长度不同的电机，未予采用。",
     "the_programs_on_the_server_were_renewed_while_this_order_was_calculated_order_it_again": "计算过程中服务器上的程序已更新：请重新下单。",
     "the_flow_became_unstable_and_gave_no_numbers": "流动计算失稳，没有得到数值。",
-    "the_flow_became_unstable_and_gave_no_numbers_a_motor_of_this_shape_cannot_be_calculated_yet": "流动计算失稳，没有得到数值：目前还不能计算这种形状的电机。"
+    "the_flow_became_unstable_and_gave_no_numbers_a_motor_of_this_shape_cannot_be_calculated_yet": "流动计算失稳，没有得到数值：目前还不能计算这种形状的电机。",
+    "the_order_of_this_run_cannot_be_read_it_has_n_mb_and_at_most_n_are_read": "无法读取该计算的订单：文件为 {a} MB，最多读取 {b} MB。",
+    "the_order_of_this_run_cannot_be_read_its_file_is_damaged_or_gone": "无法读取该计算的订单：文件已损坏或丢失。",
+    "the_order_of_this_run_cannot_be_read_it_has_n_mb_and_at_most_n_are_read_the_result_that_came_back_is_kept_and_not_taken_over": "无法读取该计算的订单：文件为 {a} MB，最多读取 {b} MB。返回的结果已保留，但未予采用。",
+    "the_order_of_this_run_cannot_be_read_its_file_is_damaged_or_gone_the_result_that_came_back_is_kept_and_not_taken_over": "无法读取该计算的订单：文件已损坏或丢失。返回的结果已保留，但未予采用。",
+    "counted_again_from_its_parts_the_file_says_otherwise": "由本服务器根据各组成部分重新计算；与文件中的数值不符。"
   },
   "area": {
     "clearance": "气隙 {value} mm（已核对 {low} 至 {high}）",
@@ -711,7 +717,8 @@
   "hint": {
     "not_compared": "尚未针对该形状的电机进行核对：{parts}。可以计算，结果会标为“未核对”。",
     "poles": "流动按 {flow} 极而不是 {poles} 极计算：端部敞开时只计算两个槽，其上必须是整数个极。",
-    "preview": "“粗略”只给出温度预览：每电周期 48 个时间步。正式结果至少需要 96 步，请选“中等”或“精细”。"
+    "preview": "“粗略”只给出温度预览：每电周期 48 个时间步。正式结果至少需要 96 步，请选“中等”或“精细”。",
+    "shape_later": "槽口宽度、槽口深度和磁体上方凹槽深度要到准备计算时才与已核对的电机比较：如有不同，结果会标为“未核对”。"
   },
   "condition": {
     "title": "这些数值成立的条件",

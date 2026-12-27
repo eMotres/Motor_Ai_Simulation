@@ -116,7 +116,9 @@ t('a line of the solver: the words are looked up, the numbers stay', () => {
       ['largest Courant number 8; friction crossed the thinnest cell (0.0141 mm) 0.6 times in the longest step', 3], ['The solver was renewed after this order was given: order it again.', 0],
       ['not the result of this order: it was calculated with another version of the solver', 0], ['not the result of this order: its slots, poles or length are not those of the motor', 0],
       ['The programs on the server were renewed while this order was calculated: order it again.', 0], ['The flow became unstable and gave no numbers.', 0],
-      ['The flow became unstable and gave no numbers: a motor of this shape cannot be calculated yet.', 0], ['winding and magnets, the larger one; worst of all starts', 0], ['a mesh was built from other lines', 0], ['left out; so much if every surface were black', 0], ['The rotor has to turn: 50 rpm is not calculated, the checked cases begin at 100 rpm.', 2]]) {
+      ['The flow became unstable and gave no numbers: a motor of this shape cannot be calculated yet.', 0], ['winding and magnets, the larger one; worst of all starts', 0], ['a mesh was built from other lines', 0], ['the order of this run cannot be read, it has 17 MB and at most 16 are read', 2], ['the order of this run cannot be read, its file is damaged or gone', 0],
+      ['the order of this run cannot be read, it has 17 MB and at most 16 are read; the result that came back is kept and not taken over', 2], ['the order of this run cannot be read, its file is damaged or gone; the result that came back is kept and not taken over', 0],
+      ['counted again from its parts, the file says otherwise', 0], ['left out; so much if every surface were black', 0], ['The rotor has to turn: 50 rpm is not calculated, the checked cases begin at 100 rpm.', 2]]) {
       const { key, numbers } = M.spoken(text);
       assert.equal(numbers.length, n); assert.ok(line[key], `${lang}: ${key}`);
       for (const [i, x] of ['{a}', '{b}', '{c}', '{d}'].entries()) assert.equal(line[key].includes(x), i < n, `${lang}: ${key} ${x}`);

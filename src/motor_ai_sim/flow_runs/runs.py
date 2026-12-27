@@ -12,7 +12,7 @@ import shutil
 import threading
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional
+from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 from . import area as A, host as H, prints as P, result as R, settings as S, store as ST
 
@@ -21,6 +21,10 @@ KIND = "thermal.flow"
 SILENT_S = 90.0                                              # a runner that has not said anything for this long is not there
 LIVE = ("queued", "running", "stopping")
 KEEP_RUNS = 60
+#: bytes of the largest order that is taken: half of what is read, so that it can still be read when its motor gets another name.  The largest motor stored so far has 0.14 MB
+MAX_ORDER = H.MAX_DOC // 2
+#: said behind the reason why an order cannot be read when its result has come back
+KEPT = "; the result that came back is kept and not taken over"
 _lock = threading.RLock()
 
 
@@ -67,18 +71,23 @@ class Busy(RuntimeError):
 
 
 def start(spec: Dict[str, Any], owner: str, eng: Mapping[str, Any], expected: Optional[Mapping[str, Any]]) -> str:
-    """Write the order.  A run for the worker is started by the caller (``carry_out``); one for the outside runner is complete with its folder."""
+    """Write the order.  A run for the worker is started by the caller (``carry_out``); one for the outside runner is complete with its folder.  ``H.TooLarge``: nothing was written."""
     with _lock:
         if any(s.get("owner") == owner for s in (_state(d) for d in _live())):
             raise Busy("a flow run of yours is already in work")
         run_id = ST.new_run_id()
+        order = {"format": "flow-run", "version": 1, "id": run_id, "solver": eng["solver"], **spec}
+        order["fingerprint"] = P.of_order(order)
+        size = len(H.packed(order))
+        if size > MAX_ORDER:
+            raise H.TooLarge(size)
         base = ST.runs_dir()
         base.mkdir(parents=True, exist_ok=True)
         part = base / (".%s.part" % run_id)
         part.mkdir()
-        order = {"format": "flow-run", "version": 1, "id": run_id, "solver": eng["solver"], **spec}
-        H.write(part / H.SPEC, {**order, "fingerprint": P.of_order(order)})
-        H.write(part / H.STATE, {"engine": eng["kind"], "owner": owner, "created": time.time(), "expected": dict(expected or {}), "cpus": eng.get("cpus")})
+        H.write(part / H.SPEC, order)
+        # motor and settings a second time: a run keeps its place in the list when its order can no longer be read
+        H.write(part / H.STATE, {"engine": eng["kind"], "owner": owner, "created": time.time(), "expected": dict(expected or {}), "cpus": eng.get("cpus"), "belongs_to": spec["belongs_to"], "settings": spec["settings"]})
         os.replace(part, base / run_id)
         tidy()
         return run_id
@@ -109,6 +118,18 @@ def _state(d: Path) -> Dict[str, Any]:
     return H.read(d / H.STATE) or {}
 
 
+def _order(d: Path) -> Tuple[Dict[str, Any], Optional[str]]:
+    """The order of a run, and why it cannot be read."""
+    spec = H.read(d / H.SPEC)
+    if spec is not None:
+        return spec, None
+    try:
+        size = (d / H.SPEC).stat().st_size
+    except OSError:
+        size = 0
+    return {}, "the order of this run cannot be read, " + ("it has %d MB and at most %d are read" % (math.ceil(size / 2 ** 20), H.MAX_DOC // 2 ** 20) if size > H.MAX_DOC else "its file is damaged or gone")
+
+
 def _live() -> List[Path]:
     base = ST.runs_dir()
     return [d for d in sorted(base.iterdir()) if ST.RUN_ID.match(d.name) and status(d.name)["status"] in LIVE] if base.is_dir() else []
@@ -127,16 +148,17 @@ def status(run_id: str) -> Dict[str, Any]:
     d = _folder(run_id)
     if d is None:
         return {"id": run_id, "status": "unknown"}
-    st, spec = _state(d), H.read(d / H.SPEC) or {}
-    out = {"id": run_id, "belongs_to": spec.get("belongs_to") or {}, "settings": spec.get("settings") or {}, "created": st.get("created"), "owner": st.get("owner"), "error": None, "result_id": None, **_progress(d)}
+    st, (spec, lost) = _state(d), _order(d)
+    who, asked = (spec.get(k) or st.get(k) or {} for k in ("belongs_to", "settings"))
+    out = {"id": run_id, "belongs_to": who, "settings": asked, "created": st.get("created"), "owner": st.get("owner"), "error": lost, "result_id": None, **_progress(d)}
     done = H.read(d / H.FINISHED)
     if done is not None:
         if done.get("cancelled"):
             return {**out, "status": "cancelled"}
         if not done.get("ok"):
             return {**out, "status": "error", "error": str(done.get("error") or "the solver ended without a result")}
-        filed = _file(d, spec, done)
-        return {**out, "status": "error", "error": filed} if filed else {**out, "status": "done", "fraction": 1.0, "result_id": run_id}
+        why = lost + KEPT if lost and not st.get("filed") else _file(d, spec, done)      # without the order nobody can say whose result it is: it waits until somebody has looked
+        return {**out, "status": "error", "error": why} if why else {**out, "status": "done", "error": None, "fraction": 1.0, "result_id": run_id}
     now = time.time()
     try:
         beat = (d / H.CLAIM).stat().st_mtime
@@ -211,7 +233,8 @@ def _file(d: Path, spec: Mapping[str, Any], done: Mapping[str, Any]) -> Optional
             log.warning("flow run %s: result refused: %s", d.name, e)
             refused = str(e) if str(e).startswith("not the result") else "the result of the solver cannot be read: %s" % (e if isinstance(e, R.ResultError) else e.__class__.__name__)
         H.write(d / H.STATE, {**st, "filed": True, "refused": refused})
-        shutil.rmtree(d / H.RESULT, ignore_errors=True)
+        if refused is None:                                  # one copy, in the store; what was refused stays beside its order as long as the run is kept
+            shutil.rmtree(d / H.RESULT, ignore_errors=True)
         return refused
 
 
@@ -237,6 +260,8 @@ def recent(die: str, config: str) -> List[Dict[str, Any]]:
 
 
 def tidy(keep: int = KEEP_RUNS) -> None:
+    """The oldest ended runs go, but none that delivered a result nobody has looked at yet (``_file``)."""
     ended = [d for d in sorted(ST.runs_dir().iterdir(), reverse=True) if ST.RUN_ID.match(d.name) and (d / H.FINISHED).exists()]
     for d in ended[keep:]:
-        shutil.rmtree(d, ignore_errors=True)
+        if not (H.read(d / H.FINISHED) or {}).get("ok") or _state(d).get("filed"):
+            shutil.rmtree(d, ignore_errors=True)

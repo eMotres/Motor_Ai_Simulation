@@ -6,6 +6,7 @@ import ast
 import io
 import json
 import os
+import random
 import shutil
 import struct
 import subprocess
@@ -30,7 +31,8 @@ GAP, STACK = {"core_thickness": 2.0, "slot_height": 4.0, "air_gap": 0.25, "stato
 
 
 def reshape(env, stack=None, **change):                      # noqa: F811
-    for f, part, new in ((env["dies_dir"] / DIE / "die.yaml", "geometry", change), (env["dies_dir"] / DIE / (PUB + ".yaml"), "geometry_overrides", {"motor_length": stack} if stack else {})):
+    for f, part, new in (("die", "geometry", change), *((c, "geometry_overrides", {"motor_length": stack} if stack else {}) for c in (PUB, PRIV))):
+        f = env["dies_dir"] / DIE / (f + ".yaml")
         doc = yaml.safe_load(f.read_text(encoding="utf-8"))
         doc[part].update(new)
         f.write_text(yaml.safe_dump(doc, sort_keys=False), encoding="utf-8")
@@ -217,6 +219,66 @@ def test_every_mesh_answers_for_itself(tmp_path, closed):
         assert judged(deep)["missing"] == ["settled_cross_flow"]                 # vortices: whether they are still growing
 
 
+def test_a_sound_run_is_not_refused_for_a_second_definition(tmp_path):
+    """The solver has counted the same numbers before and called them good; what is really out of its limit still fails, and the number that failed is shown."""
+    good = FAKE.document(tmp_path, OWN, coupled=False)
+
+    def judged(**change):
+        doc = {**good, **change}
+        return R.verdict(doc)["failed"], {c["id"]: (c["value"], c["ok"], c["note"]) for c in R.public(doc)["checks"]}
+    areas = lambda *mm2: [{**m, "air_mm2": x} for m, x in zip(good["meshes"], mm2)]  # noqa: E731 - coarse, finest, half the head
+    assert judged(meshes=areas(99.6, 100.0, 100.4))[0] == []                     # each 0.4 % from the finest one, 0.8 % from each other
+    failed, shown = judged(meshes=areas(99.6, 100.0, 99.4))
+    assert failed == ["one_shape"] and shown["one_shape"] == (pytest.approx(-0.6), False, R.RECOUNTED)
+
+    def cold_rotor(out):
+        """The stator gives 100 W, the rotor takes 90 W of them, the air carries ``out`` away: 0.3 W missing are 0.3 % of what passes and 3 % of what is left over."""
+        rows = [{**m, "value": v, "heat_in_w": v, "heat_out_w": v - 10.0 + out} for m, v in zip(good["meshes"], (10.05, 10.0, 7.7))]
+        links = [{"from": g, "to": "air", "watts": w} for g, w in (("rotor", -90.0), ("magnet", 0.0), ("stator", 60.0), ("winding", 40.0))] + [{"from": "air", "to": "out", "watts": out}]
+        return {"meshes": rows, "headline": [{**good["headline"][0], "value": 10.0}], "mesh_study": {**good["mesh_study"], "levels": [{"cells": m["cells"], "value": m["value"]} for m in rows[:2]]}, "heat_paths": {**good["heat_paths"], "links": links}}
+    assert judged(**cold_rotor(9.7))[0] == [] and R.public({**good, **cold_rotor(9.7)})["heat_paths"]["balance"]["open_pct"] == pytest.approx(0.3, abs=0.001)
+    failed, shown = judged(**cold_rotor(6.5))
+    assert failed == ["heat_balance"] and shown["heat_balance"][0] == pytest.approx(3.65, abs=0.01) and shown["heat_balance"][1] is False       # the worst of the three meshes
+
+    def fine(*values):
+        rows = [{**good["meshes"][1], "name": "m%d" % c, "cells": c, "layers": 8, "value": v, "heat_in_w": v, "heat_out_w": v} for c, v in zip((1000, 3000, 9000), values)] + [good["meshes"][2]]
+        links = [{"from": "stator", "to": "air", "watts": values[-1]}, {"from": "air", "to": "out", "watts": values[-1]}]
+        return {"meshes": rows, "headline": [{**good["headline"][0], "value": values[-1]}], "mesh_study": {**good["mesh_study"], "levels": [{"cells": m["cells"], "value": m["value"]} for m in rows[:3]]}, "heat_paths": {**good["heat_paths"], "links": links},
+                "fingerprint": {**good["fingerprint"], "cases": {m["name"]: m["name"] for m in rows}}}
+    assert judged(**fine(100.0, 110.0, 114.5))[0] == []                          # steps of 10 and 4.5 W: 4 W are left to a mesh without size
+    failed, shown = judged(**fine(100.0, 110.0, 119.0))                          # steps of 10 and 9 W: nobody knows where this ends
+    assert failed == ["mesh"] and shown["mesh"][0] > 50.0
+
+
+def test_both_sides_count_the_same():
+    """Numbers that the solver writes into its checks and this server counts again: one rule, whatever the numbers are."""
+    gr, run = (pytest.importorskip("motor_ai_sim.simulation.flow." + m) for m in ("gap_result", "run"))
+    r, close = random.Random(27), lambda v: pytest.approx(v, rel=1e-9, abs=1e-9)  # noqa: E731
+    for k in range(400):
+        is_open = k % 2 == 0
+        q = {g: r.uniform(-90.0, 100.0) for g in gr.WHO}
+        if is_open:
+            q["ends"] = -sum(q.values()) * r.uniform(0.9, 1.1)
+        paths = gr.heat_paths({"ends": "open" if is_open else "closed", "machine": {"heat_W_per_K": {"Trotor": q}, "drag_W": 0.0}}, {"wall_c": {g: float(g == "rotor") for g in gr.WHO}, "inlet_c": 0.0})
+        assert R.heat_open_pct(*R.heat_through({"variant": "open" if is_open else "closed", "heat_paths": paths})) == close(paths["balance"]["open_pct"])
+        cells, values = [1000.0], [100.0]
+        for _ in range(r.choice((1, 2, 2, 3))):
+            cells.append(cells[-1] * r.uniform(1.5, 4.0))
+            values.append(values[-1] + r.uniform(-6.0, 9.0))
+        levels, dims = list(zip(cells, values)), r.choice((2, 3))
+        assert R.mesh_pct(levels, dims) == close(gr.mesh_study(levels, "", "", dims)["unc_pct"])
+        rows = [{"role": role, "cells": c, "shape": "a", "poles": 12, "air_mm2": 100.0 * r.uniform(0.994, 1.006)} for role, c in (("mesh", 1.0), ("mesh", 3.0), ("half_head", 1.0))]
+        theirs, ours = gr.one_shape(rows), R._Count({"one_shape": (R.MOST, 0.0)})
+        R._one_motor(rows, {"poles_in_flow": 12}, ours)
+        assert ours.failed["one_shape"] == close(theirs["value"]) and theirs["limit"] == R.LIMITS["one_shape"][1]
+        given, gone = r.uniform(50.0, 100.0), r.uniform(50.0, 100.0)
+        theirs = run.start_row({"start": "cold", "settled": True, "steps": 96, "in_w": given, "out_w": gone, "losses": [{"id": "copper_dc", "watts": given}], "budget": [{"path": "End turns", "watts": gone}],
+                                "passes": [{"winding_c": 100.0, "magnet_c": 80.0, "loss_w": given, "change_k": 0.1}]})
+        ours = R._Count({**R.LIMITS, "loop_balance": (R.MOST, 0.0)})
+        R._starts({"coupling": {"starts": [theirs]}}, ours, False)
+        assert ours.failed["loop_balance"] == close(theirs["balance_pct"])
+
+
 @pytest.mark.parametrize("closed,times", [(False, 100.0), (True, 40.0)])
 def test_arrows_of_a_slice_beside_the_answer_of_the_stack_do_not_pass(tmp_path, closed, times):
     """The balance in per cent is as good as before: only watts show it."""
@@ -375,8 +437,8 @@ def test_every_reason_has_its_words_in_both_languages():
         assert set(words["shape"]) == {*A.SHAPES["open"], "pattern", "patternAs"} and all("{value}" in words["shape"][k] and "{low}" in words["shape"][k] and "{high}" in words["shape"][k] for k in A.SHAPES["open"])
         assert set(R.WITH_NUMBER) <= {k for k, w in words["condition"].items() if "{value}" in w} and {"not_measured", "losses_held", "other_paths", "given_surfaces", "no_transition", "fresh_air"} <= set(words["condition"])
         assert set(R.USABLE) | {"failed", "unchecked", "unfinished"} <= set(words["verdict"]) and set(R.USABLE) | {"failed", "unchecked", "unfinished", "outdated"} <= set(words["runs"])
-        assert {"not_compared", "poles", "preview"} <= set(words["hint"])
-        assert {"area", "standing", "sleeve", "no_gap", "no_current", "closed_gap", "housed", "engine_unnamed", "range"} <= set(words["problem"])
+        assert {"not_compared", "poles", "preview", "shape_later"} <= set(words["hint"])
+        assert {"area", "standing", "sleeve", "no_gap", "no_current", "closed_gap", "housed", "engine_unnamed", "range", "too_large"} <= set(words["problem"]) and "{size}" in words["problem"]["too_large"]
 
 
 # ── who may see what ──
@@ -492,7 +554,8 @@ def test_the_person_who_orders_knows_beforehand_what_the_answer_will_be_worth(fl
     def said(**settings):
         p = plan(flow, **settings).json()
         assert not [x for x in p["problems"] if not x["code"].startswith("engine")]                                              # none of it forbids the order
-        return {h["code"]: h for h in p["hints"]}
+        assert p["hints"][-1] == {"code": "shape_later"}                         # slot opening, mouth and recess are measured on the drawing, while the motor is being prepared
+        return {h["code"]: h for h in p["hints"][:-1]}
     assert set(said()) == {"poles"} and (said()["poles"]["poles"], said()["poles"]["flow"]) == (14, 12)                          # open ends are calculated on two slots
     assert set(said(fineness="coarse")) == {"poles", "preview"} and set(said(fineness="coarse", coupled=False)) == {"poles"} and said(air_speed_ms=0, coupled=False) == {}
     reshape(flow, 40.0)
@@ -573,8 +636,8 @@ def solver(flow, tmp_path, monkeypatch):
     return flow
 
 
-def begin(env, who="eng", **settings):                       # noqa: F811
-    r = client.post(P + "/runs", json={"die": DIE, "config": PUB, "duty": DUTY, "settings": settings}, headers=env[who])
+def begin(env, who="eng", config=PUB, **settings):           # noqa: F811
+    r = client.post(P + "/runs", json={"die": DIE, "config": config, "duty": DUTY, "settings": settings}, headers=env[who])
     assert r.status_code == 202, r.text
     return r.json()["id"]
 
@@ -683,6 +746,9 @@ def test_a_result_of_another_order_is_refused_and_not_relabelled(solver, temp, s
     assert s["status"] == "error" and says in s["error"] and s["error"].startswith("not the result of this order"), s
     assert plan(solver).json()["results"] == [] and not (ST.results_dir() / rid).exists() and not ST.all_results()
     assert RUNS._file(ST.runs_dir() / rid, {}, {}) == s["error"]                 # two people who look at the same moment: the second one gets the same answer, not one about a file that is gone
+    assert (ST.runs_dir() / rid / "result" / "result.json").is_file()            # refused, not thrown away: it goes with its run
+    RUNS.tidy(keep=0)
+    assert not (ST.runs_dir() / rid).exists()
 
 
 def test_whose_result_it_is():
@@ -808,8 +874,11 @@ def test_a_log_is_read_from_its_end_and_not_without_a_limit(tmp_path, monkeypatc
     assert H._tail(tmp_path / "short.txt") == "no" and H._tail(tmp_path / "gone.txt") == ""
     monkeypatch.setattr(H, "MAX_DOC", 200)
     H.write(tmp_path / "a.json", {"text": "x" * 100})
-    H.write(tmp_path / "b.json", {"text": "x" * 300})
+    (tmp_path / "b.json").write_text(json.dumps({"text": "x" * 300}), encoding="utf-8")
     assert H.read(tmp_path / "a.json") == {"text": "x" * 100} and H.read(tmp_path / "b.json") is None
+    with pytest.raises(H.TooLarge):                          # and nobody writes what nobody would read
+        H.write(tmp_path / "a.json", {"text": "x" * 300})
+    assert H.read(tmp_path / "a.json") == {"text": "x" * 100} and sorted(p.name for p in tmp_path.glob("*.json")) == ["a.json", "b.json"]
 
 
 def test_a_command_that_never_stops_printing_is_stopped(tmp_path, monkeypatch):
@@ -834,6 +903,80 @@ def test_a_run_nobody_works_on_any_more_is_said_so(solver):
 
 
 # ── the outside runner ──
+
+def somebody_is_there():
+    """An outside runner that says so and takes nothing."""
+    ST.root().mkdir(parents=True, exist_ok=True)
+    H.write(ST.root() / H.RUNNER, {"solver": FAKE.VERSION, "cases": ["gap"], "fineness": ["coarse", "medium"], "coupled": True, "at": time.time()})
+
+
+def test_an_order_that_is_too_large_is_refused_in_words(flow, monkeypatch):
+    """The whole stored motor goes into the order.  One that nobody could read again is not written: it would vanish from the list, and its result with it."""
+    somebody_is_there()
+    assert 2 * RUNS.MAX_ORDER <= H.MAX_DOC
+    first = begin(flow)
+    client.post("%s/runs/%s/cancel" % (P, first), headers=flow["eng"])
+    f = flow["dies_dir"] / DIE / (PUB + ".yaml")
+    before = f.read_text(encoding="utf-8")
+    monkeypatch.setattr(RUNS, "MAX_ORDER", (ST.runs_dir() / first / "spec.json").stat().st_size + 2000)
+    f.write_text(before + "\nnotes: %s\n" % ("x" * 3000), encoding="utf-8")
+    r = client.post(P + "/runs", json={"die": DIE, "config": PUB, "duty": DUTY, "settings": {}}, headers=flow["eng"])
+    said = r.json()["detail"]
+    assert r.status_code == 422 and [(p["field"], p["code"]) for p in said["problems"]] == [("motor", "too_large")] and said["error"].startswith("nothing was ordered") and said["problems"][0]["values"]["size"] >= 0
+    assert [d.name for d in ST.runs_dir().iterdir()] == [first]                  # nothing half written, nothing that waits
+    f.write_text(before + "\nnotes: %s\n" % ("x" * 1000), encoding="utf-8")
+    rid = begin(flow)                                                            # one that is just small enough goes, whole and readable, under a longer name as well
+    assert H.read(ST.runs_dir() / rid / H.SPEC)["machine"]["configuration"]["notes"] == "x" * 1000
+    ST.retag((DIE, PUB), (DIE, "L" + "5" * 60))
+    assert RUNS.status(rid)["status"] == "queued" and RUNS.status(rid)["belongs_to"]["configuration"] == "L" + "5" * 60 and not RUNS.status(rid)["error"]
+
+
+@pytest.mark.parametrize("how,why", [("large", "it has 17 MB and at most 16 are read"), ("damaged", "its file is damaged or gone"), ("gone", "its file is damaged or gone")])
+def test_an_order_that_can_no_longer_be_read_keeps_its_place(flow, how, why):
+    """Through list, progress, stop and filing, and closed to everybody who may not see its motor.  Nobody can say any more whose result comes back, so it is not taken over, but it is not
+    thrown away either."""
+    somebody_is_there()
+    own = {**OWN, "configuration": PRIV}
+
+    def spoil(rid):
+        f = ST.runs_dir() / rid / "spec.json"
+        raw = f.read_bytes()
+        if how == "gone":
+            f.unlink()
+        else:
+            f.write_bytes(raw[:-9] if how == "damaged" else raw[:-1] + b', "notes": "' + b"x" * H.MAX_DOC + b'"}')
+        return f, raw
+
+    def look(rid, who="granted"):
+        r = client.get("%s/runs/%s" % (P, rid), headers=flow[who])
+        return r.json() if r.status_code == 200 else r.status_code
+
+    def listed():
+        return plan(flow, "granted", PRIV).json()["runs"]
+    rid = begin(flow, "granted", PRIV, coupled=False)
+    spoil(rid)
+    row = listed()
+    assert [(s["id"], s["status"], s["belongs_to"], s["settings"]["fineness"], s["can_stop"]) for s in row] == [(rid, "queued", own, "medium", True)] and why in row[0]["error"]
+    assert look(rid)["error"] == row[0]["error"] and look(rid, "eng") == look(rid, "anon") == 404
+    assert client.post("%s/runs/%s/cancel" % (P, rid), headers=flow["granted"]).json()["status"] == "cancelled" and listed()[0]["status"] == "cancelled"
+    stopped, rid = rid, begin(flow, "granted", PRIV, coupled=False)              # it holds nobody up
+    d = ST.runs_dir() / rid
+    order, (f, raw) = H.read(d / H.SPEC), spoil(rid)
+    assert H.claim(d, "host") and look(rid)["status"] == "running" and why in look(rid)["error"]
+    FAKE.document(d / H.RESULT, own, coupled=False, rid=rid, settings=order["settings"], order=order["fingerprint"])
+    H.finish(d, True, seconds=60.0)
+    for _ in range(2):
+        assert look(rid)["status"] == "error" and why in look(rid)["error"] and look(rid)["error"].endswith("is kept and not taken over")
+    assert {s["id"] for s in listed()} == {rid, stopped} and not ST.all_results()
+    RUNS.tidy(keep=0)
+    assert [x.name for x in ST.runs_dir().iterdir()] == [rid] and (d / H.RESULT / "result.json").is_file()      # the stopped one goes, this one waits for somebody who looks
+    ST.retag((DIE, None), ("NEWDIE", None))
+    assert [s["id"] for s in RUNS.recent("NEWDIE", PRIV)] == [rid] and not RUNS.recent(DIE, PRIV)               # its motor got another name: it goes with it
+    ST.retag(("NEWDIE", None), (DIE, None))
+    f.write_bytes(raw)                                                           # the order is back: so is the result
+    s = look(rid)
+    assert (s["status"], s["error"], s["result_id"]) == ("done", None, rid) and ST.open_result(rid)["belongs_to"] == own and not (d / H.RESULT).exists()
+
 
 def test_order_goes_to_the_outside_runner_and_the_result_comes_back(flow, tmp_path):
     root = ST.root()

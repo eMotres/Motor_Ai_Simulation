@@ -11,7 +11,7 @@ type T = ReturnType<typeof useTranslation>['t'];
 /** A refusal in the language of the page; the server's English text when this page does not know its code. */
 export const problemText = (t: T, p: Problem): string => {
   const field = t(`set.${p.field}`, { defaultValue: p.field }), parts = (p.values?.parts ?? []) as { key: string; value: number; low: number; high: number; shown?: string }[];
-  return t(`problem.${p.code}`, { field, low: p.values?.low as number, high: p.values?.high as number, defaultValue: p.text,
+  return t(`problem.${p.code}`, { field, low: p.values?.low as number, high: p.values?.high as number, size: p.values?.size as number, defaultValue: p.text,
     parts: parts.map((x) => t(`area.${x.key}`, { value: x.shown ?? fmt(x.value), low: x.low, high: x.high, defaultValue: x.key })).join('; ') });
 };
 export const spanText = (t: T, seconds: number): string => { const s = span(seconds); return t(`time.${s.unit}`, { value: s.value }); };
@@ -57,10 +57,11 @@ const FlowSettings: React.FC<FlowSettingsProps> = ({ plan, run, starting, error,
         <HelpTip title={x ? t(`expected.${x.basis}`, { runs: x.runs, cpus: x.cpus ?? 0 }) : t('expected.noneTip')} />
       </Line>
     </Box>
-    {(plan.hints ?? []).map((h) => <Alert key={h.code} severity={h.code === 'poles' ? 'info' : 'warning'} data-testid={`flow-hint-${h.code}`} sx={{ py: 0, my: 0.5, fontSize: 13 }}>{t(`hint.${h.code}`, { parts: shapeText(t, h.parts ?? []), poles: h.poles, flow: h.flow })}</Alert>)}
+    {(plan.hints ?? []).filter((h) => h.code !== 'shape_later').map((h) => <Alert key={h.code} severity={h.code === 'poles' ? 'info' : 'warning'} data-testid={`flow-hint-${h.code}`} sx={{ py: 0, my: 0.5, fontSize: 13 }}>{t(`hint.${h.code}`, { parts: shapeText(t, h.parts ?? []), poles: h.poles, flow: h.flow })}</Alert>)}
     {no && <Alert severity="info" data-testid="flow-no-solver" sx={{ py: 0, my: 0.5, fontSize: 13 }}>{no.code === 'engine_silent' ? t('engine.silent', { when: when(e.last_seen, i18n.language) }) : t('engine.none')}</Alert>}
     {shownProblems.map((p) => <Alert key={`${p.field}${p.code}`} severity="error" sx={{ py: 0, my: 0.5, fontSize: 13 }}>{problemText(t, p)}</Alert>)}
     {error && <Alert severity="error" data-testid="flow-error" sx={{ py: 0, my: 0.5, fontSize: 13 }}>{error}</Alert>}
+    {!busy && plan.hints?.some((h) => h.code === 'shape_later') && <Box data-testid="flow-hint-shape_later" sx={{ fontSize: 13, color: 'text.secondary', mt: 0.75 }}>{t('hint.shape_later')}</Box>}
     {!busy && <Button fullWidth variant="contained" disabled={starting || plan.problems.length > 0} onClick={onStart} data-testid="flow-start" sx={{ textTransform: 'none', mt: 0.5 }}>{t('start')}</Button>}
     {run && busy && <Box data-testid="flow-progress" sx={{ mt: 0.5 }}>
       <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 1, fontSize: 13 }}><b>{t(`status.${run.status}`, { defaultValue: run.status })}</b><Box sx={{ flex: 1 }} />{typeof run.fraction === 'number' && run.status === 'running' && <span>{Math.round(100 * run.fraction)} %</span>}</Box>
@@ -68,6 +69,7 @@ const FlowSettings: React.FC<FlowSettingsProps> = ({ plan, run, starting, error,
       <Box sx={{ fontSize: 13 }}>{[run.stage && t(`stage.${run.stage}`, { defaultValue: run.stage }), said(t, run.text)].filter(Boolean).join(': ')}</Box>
       <Box sx={{ fontSize: 13 }}>{[typeof run.elapsed_s === 'number' ? t('elapsed', { time: spanText(t, run.elapsed_s) }) : '', typeof run.left_s === 'number' ? t('left', { time: spanText(t, run.left_s) }) : ''].filter(Boolean).join(', ')}</Box>
       {!!run.passes?.length && <RoundsTable passes={run.passes} testId="flow-progress-rounds" />}
+      {run.error && <Alert severity="warning" data-testid="flow-run-problem" sx={{ py: 0, my: 0.5, fontSize: 13 }}>{said(t, run.error)}</Alert>}
       {run.can_stop && <Button fullWidth variant="outlined" color="error" disabled={run.status === 'stopping'} onClick={onStop} data-testid="flow-stop" sx={{ textTransform: 'none', mt: 0.75 }}>{t('stop')}</Button>}
     </Box>}
   </Card>;

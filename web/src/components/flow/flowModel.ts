@@ -62,7 +62,7 @@ export const settling = (r: Pick<Result, 'run'>): Series | null => {
 export function fmt(v: unknown, digits = 3): string {
   if (typeof v !== 'number' || !Number.isFinite(v)) return '–';
   const a = Math.abs(v);
-  if (a === 0) return '0';
+  if (a < 1e-9) return '0';                                  // a balance that closes to the last bit, no quantity of this page is that small
   if (a >= 10 ** digits) return String(Math.round(v));
   if (a < 1e-4) return v.toExponential(1);
   return String(Number(v.toPrecision(digits)));

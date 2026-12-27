@@ -86,7 +86,7 @@ t('cuts: planes, travel and what the memory may hold', () => {
 });
 
 t('numbers for people', () => {
-  assert.deepEqual([M.fmt(15.8005), M.fmt(13196), M.fmt(0), M.fmt(null), M.fmt(0.02977), M.fmt(-4.55)], ['15.8', '13196', '0', '–', '0.0298', '-4.55']);
+  assert.deepEqual([M.fmt(15.8005), M.fmt(13196), M.fmt(0), M.fmt(null), M.fmt(0.02977), M.fmt(-4.55), M.fmt(1.4e-14), M.fmt(1.9e-5)], ['15.8', '13196', '0', '–', '0.0298', '-4.55', '0', '1.9e-5']);
   assert.deepEqual([M.unitText('W/m2'), M.unitText('W/(m2 K)'), M.unitText('C')], ['W/m²', 'W/(m²·K)', '°C']);
   assert.deepEqual([M.span(40), M.span(600), M.span(7200)], [{ unit: 's', value: '40' }, { unit: 'min', value: '10' }, { unit: 'h', value: '2.0' }]);
   assert.equal(M.typed(' 12,5 '), 12.5); assert.equal(M.typed('fast'), 'fast');

@@ -847,6 +847,17 @@ class OmegaModel:
         half = x @ F.T
         return (out - half - half.T + x @ (K @ x.T)) * self.copies
 
+    def answer(self, sol: OmegaSolution, change: Mapping[str, float], tol: float = 1e-6) -> OmegaSolution:
+        """The small field that a small change of the currents [A] adds to a solved state, every iron point on the slope of its curve.  Outside the saturating iron
+        it is read like any other solution, inside by :meth:`answer_in_iron`.  (``tol``: the field in a shaft is a thousandth of the one in the teeth.)"""
+        K, F, _out, D = self.tangent(sol)
+        I = np.array([float(change.get(n, 0.0)) for n in self.source.names])
+        return OmegaSolution(self, pcg(K, I @ F, self._prec, tol=tol)[0], I, False, True, info={"slope": D})
+
+    def answer_in_iron(self, sol: OmegaSolution, part: int) -> np.ndarray:
+        """The change of the flux density [T] in the points of one part of the saturating iron, for a solution that is an :meth:`answer`."""
+        return np.einsum("ij...,j...->i...", sol.info["slope"][part], self._iron_H(self._iron[part], self.space.full(sol.x), sol.currents))
+
     def tangent(self, sol: OmegaSolution, even: Mapping[int, float] = MappingProxyType({})):
         """The problem linearised at a solved state: matrix of the potential (the preconditioner is made ready for it), one right side per coil group,
         ``integral(T0_i . D . T0_j)``, and the slope ``D`` in every point of each saturating part.  ``even``: numbers of materials that are taken with this one

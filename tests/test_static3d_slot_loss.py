@@ -139,3 +139,32 @@ def test_strips_in_the_slots_of_a_machine(work):                                
     assert 0.0 < a["loss"] <= a["without_reaction"] and a["loss"] == pytest.approx(sum(p for _f, p in a["by_frequency"])) == pytest.approx(sum(a["by_strip"]))
     assert q.loss(0.1 * f, iron[0])["loss"] == pytest.approx(0.01 * a["without_reaction"], rel=0.02)                 # slowly: with the square of the frequency, no field of their own
     assert max(h for h, _A in q.potentials(15)) <= STEPS // 2 and all(h % 2 == 1 for h, _A in q.potentials(15))
+
+
+def test_who_pays_for_the_extra_currents(work):                                                               # noqa: F811
+    """The changing currents draw their part at the terminals, the rest brakes the rotor.  Both are found a second way: what the currents do to the field from a little more
+    and a little less of them, what the rotor does from its neighbouring positions with the currents held.  With hardly any current the rotor pays for everything, without
+    magnets only for what its shape and its saturation do."""
+    q, amp, j, part = SlotLoss(work.machine, RHO, work.flat0), 20.0 * math.sqrt(2.0), 1, 0.05
+    look = lambda j, currents: SlotLoss.sample(work._flat(j % STEPS, currents), *q.points)
+    here, rate = work.currents(j, amp, 10.0), work._driven(j, amp, 100.0)
+    a, b = work.currents(j + 1, amp, 10.0), work.currents(j - 1, amp, 10.0)                                     # the rate per electrical radian
+    assert [rate[k] * math.sin(2.0 * math.pi / STEPS) for k in rate] == pytest.approx([0.5 * (a[k] - b[k]) for k in rate], abs=1e-9)
+    more, less = (look(j, {k: here[k] + s * part * rate[k] for k in here}) for s in (1.0, -1.0))
+    sol, want = work._flat(j, here), (more - less) / (2.0 * part)
+    assert np.abs(SlotLoss.sample(sol.model.answer(sol, rate), *q.points) - want).max() < 0.02 * np.abs(want).max()
+
+    f = 2000.0
+    run = dict(rpm=60.0 * f / work.machine.section.pole_pairs, ends=False, strip_resistivity=RHO)
+    both = work.period(20.0, 10.0, **run)["flat_slots"]
+    assert both["from_the_rotor"] == pytest.approx(both["rotor_share"] * both["loss"]) and not work._flats
+    held = [work.currents(j, amp, 10.0) for j in range(STEPS // 6)]
+    q.samples = [look(j, c) for j, c in enumerate(held)]
+    q.pushed = [(look(j + 1, c) - look(j - 1, c)) * STEPS / (4.0 * math.pi) for j, c in enumerate(held)]
+    turned = q.loss(f, SlotLoss.iron(work._flat(0, held[0])))
+    assert turned["loss"] == pytest.approx(both["loss"], rel=1e-3)
+    assert turned["loss"] - turned["from_the_rotor"] == pytest.approx(both["from_the_rotor"], rel=0.03)          # 1.6 % is the step of the rotor: 0.4 % with half of it
+    assert work.period(0.2, 10.0, **run)["flat_slots"]["rotor_share"] == pytest.approx(1.0, abs=1e-3)
+    assert work.period(0.0, **run)["flat_slots"]["rotor_share"] == 1.0
+    work.flat0.weaken(np.zeros(work.flat0.material.shape))
+    assert 0.0 < work.period(20.0, 10.0, **run)["flat_slots"]["rotor_share"] < 0.1 < 0.9 < both["rotor_share"] < 1.0

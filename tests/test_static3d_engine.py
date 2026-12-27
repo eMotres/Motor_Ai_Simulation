@@ -293,6 +293,10 @@ def test_a_period_gives_every_number_of_the_page(at_work):
     assert how["sheet_resistivity_assumed"] == ["stator", "rotor"] and set(how["sheet_resistivity_Ohm_m"].values()) == {5.5e-7}            # the card of this steel says nothing
     assert n["loss_copper_ac_W"] == pytest.approx(how["copper_beyond_dc_in_slots_W"] + how["copper_beyond_dc_in_end_turns_W"]) and min(how["slots_up_to_harmonic"], how["end_turns_up_to_harmonic"]) >= 5
     assert 0.5 < how["copper_beyond_dc_in_slots_W"] / how["copper_beyond_dc_in_slots_of_the_section_W"] < 0.95                   # towards the ends of a stack the field across the slots falls: 0.8 and 0.7 here
+    taken = how["taken_from_the_rotor_W"]                                                                                        # what of the eddy currents' loss is taken off at the shaft
+    assert set(taken) == {"loss_copper_ac_W", "loss_magnet_W", "loss_shaft_W"} and 0.0 < taken["loss_copper_ac_W"] < n["loss_copper_ac_W"] and 0.0 < taken["loss_magnet_W"] < n["loss_magnet_W"]
+    assert [r["notes"][0] for r in t["shaft"]] == ["shaft_side_eddies"] * 2
+    assert t["shaft"][0]["value"] == pytest.approx(n["torque_mean_Nm"] * spec["inputs"]["rpm"] * math.pi / 30.0 - sum(taken.values()) - n["loss_iron_stator_W"] - n["loss_iron_rotor_W"])
     assert how["shaft_conductivity_S_m"] > 1e6 and 0.0 < n["loss_shaft_W"] < min(how["loss_shaft_unhindered_W"], how["loss_shaft_of_the_section_W"])   # held off by their own field and by the way round
     delta = spec["inputs"]["star_delta"] == "delta"                                                                              # what a closed triangle has on top
     assert ("round_the_delta" in how) == ("loss_copper_circulating_W" in n) == delta and not {"delta_current_missing", "delta_current_unsettled"} & set(run.doc["warnings"])

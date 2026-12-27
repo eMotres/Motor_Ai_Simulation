@@ -441,6 +441,8 @@ def _turning(spec: Mapping[str, Any], out: Any, go_on: Callable[..., None], hold
             more["copper_beyond_dc_in_slots_W"], more["slots_up_to_harmonic"] = inside["loss"], inside["up_to_harmonic"]
             more["copper_beyond_dc_in_end_turns_W"], more["end_turns_up_to_harmonic"] = outside["loss"], outside["up_to_harmonic"]
             more["copper_beyond_dc_in_slots_of_the_section_W"] = r["flat_slots"]["loss"]
+            # what of it brakes the rotor: in the slots by the section, in the end turns, where the field is the winding's own, only without current
+            more["taken_from_the_rotor_W"] = {"loss_copper_ac_W": inside["rotor_share"] * inside["loss"] + (0.0 if coil_rms else outside["loss"])}
         if "loop" in r:
             loop = r["loop"]
             if rho:
@@ -452,13 +454,16 @@ def _turning(spec: Mapping[str, Any], out: Any, go_on: Callable[..., None], hold
     if eddy or (turns and not sigma):
         out.number("loss_magnet_W", eddy["loss"] if eddy else 0.0)                           # nothing flows in a magnet that does not conduct
     if eddy:
-        more["magnet_slices"], more["magnet_slice_mm"] = eddy["slices"], eddy["slice_mm"]
+        more["magnet_slices"], more["magnet_slice_mm"], more["loss_magnet_of_the_section_W"] = eddy["slices"], eddy["slice_mm"], r["flat_magnets"]["loss"]
     if not said_so:
         out.warning("magnet_conductivity_assumed")
     more["shaft_conductivity_S_m"], more["shaft_conductivity_of_the_card"], hub = shaft, shaft_said, r.get("shaft")
     if turns:
         out.number("loss_shaft_W", hub["loss"] if hub else 0.0)
         _sleeve(section.geo, given.get("magnet_temp_c"), out, more)
+        for name, q in (("loss_magnet_W", eddy), ("loss_shaft_W", hub)):
+            if q and "taken_from_the_rotor_W" in more:
+                more["taken_from_the_rotor_W"][name] = q["rotor_share"] * q["loss"]
     if hub:
         more["loss_shaft_of_the_section_W"], more["loss_shaft_unhindered_W"] = r["flat_shaft"]["loss"], hub["unhindered"]
         more["loss_shaft_by_frequency"] = [[f, p] for f, p, _free, solved in hub["by_frequency"] if solved]

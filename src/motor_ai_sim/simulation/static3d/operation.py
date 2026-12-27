@@ -77,15 +77,24 @@ def round_the_delta(zero: np.ndarray, was: np.ndarray, L0: float, R: float, w: f
     return np.fft.irfft(out, 2 * n)[:n]
 
 
-def _end_with_parent() -> None:
-    """The process that asked for the work is gone, killed for its memory, say: nobody would ever end its workers, and they hold some GB each."""
-    multiprocessing.parent_process().join()
-    os._exit(4)
+def _end_with_parent(for_good: bool) -> None:
+    """The process that asked for the work is gone, killed for its memory, say: nobody would ever end its workers, and they hold some GB each.  The kernel sees
+    to it even inside a long solve, when the thread that forked is the main one (``for_good``); another thread may end long before its process does."""
+    from motor_ai_sim.process_guard import die_with
+    parent = multiprocessing.parent_process()
+    if for_good:
+        die_with(parent.pid)
+
+    def wait_for_it() -> None:
+        parent.join()
+        os._exit(4)
+
+    threading.Thread(target=wait_for_it, daemon=True).start()
 
 
-def _serve(pipe, op: "Operation") -> None:
+def _serve(pipe, op: "Operation", for_good: bool = False) -> None:
     """A worker: does what it is asked on its own copy of the machine until it is sent ``None``."""
-    threading.Thread(target=_end_with_parent, daemon=True).start()
+    _end_with_parent(for_good)
     op.workers, op._crew = 1, []
     op._tell = lambda *a: pipe.send(("tell", a))
     op._watch_steps(lambda *a: pipe.send(("step", a)))
@@ -229,7 +238,7 @@ class Operation:
             ctx = multiprocessing.get_context("fork")
             for _ in range(self.workers):
                 here, there = ctx.Pipe()
-                p = ctx.Process(target=_serve, args=(there, self), daemon=True)
+                p = ctx.Process(target=_serve, args=(there, self, threading.current_thread() is threading.main_thread()), daemon=True)
                 p.start()
                 there.close()
                 self._crew.append((here, p))

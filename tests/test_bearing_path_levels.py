@@ -68,8 +68,10 @@ def _rr(card, level, *, rpm, f_r=0.0, f_a=0.0, t=80.0):
 # ---------------------------------------------------------------------------
 
 def test_a_machine_that_chose_no_level_keeps_its_numbers():
-    """Recorded from the module before the levels existed.  (1e-12: another
-    machine's exp and pow may differ in the last bit.)"""
+    """Recorded from the module before the levels existed; the holder's film
+    (the last node, ``delta``) again on 2026-12-27, when it kept its radiation
+    and natural convection in moving air.  (1e-12: another machine's exp and
+    pow may differ in the last bit.)"""
     net = _net([_end(end="A"), _end(end="B")], rpm=13000, air_mode="wash", air_speed_mps=12.0)
     assert [s["G_W_per_K"] for s in net["sinks"]] == pytest.approx(GOLDEN["sinks"], rel=1e-12)
     assert [v["G_W_per_K"] for v in net["links"]] == pytest.approx(GOLDEN["links"], rel=1e-12)
@@ -84,10 +86,10 @@ GOLDEN = {
     "sinks": [0.09120258015272438, 0.0718261328445749] * 2,
     "links": [0.13972177900105137, 0.14945479860028194, 0.7311342902899882,
               0.011349423280210717] * 2,
-    "nodes": [0.0, 0.0, 0.0, 0.0438478344279449] * 2,
-    "delta": {"G_rotor_air_W_per_K": 0.023012, "G_rotor_stator_W_per_K": 0.037696,
-              "G_stator_air_W_per_K": 0.040164, "P_to_rotor_W": 0.04825,
-              "P_to_stator_W": 0.032134, "P_to_air_W": 0.019617}}
+    "nodes": [0.0, 0.0, 0.0, 0.04699879319067054] * 2,
+    "delta": {"G_rotor_air_W_per_K": 0.02418, "G_rotor_stator_W_per_K": 0.036953,
+              "G_stator_air_W_per_K": 0.042203, "P_to_rotor_W": 0.047887,
+              "P_to_stator_W": 0.031501, "P_to_air_W": 0.020612}}
 
 
 # ---------------------------------------------------------------------------

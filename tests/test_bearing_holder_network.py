@@ -337,7 +337,7 @@ def test_the_real_network_on_a_mesh_closes_and_reports_signed_flows():
     for e in s["ends"]:
         # what reaches the holder (shaft side + stator side + friction) leaves by its film
         assert (e["shaft_to_bearing_W"] + e["stator_to_holder_W"] + e["friction_W"]
-                == pytest.approx(e["holder_to_air_W"], rel=1e-6, abs=1e-9))
+                == pytest.approx(e["holder_to_air_W"], abs=2.1e-4))       # four numbers rounded to 0.1 mW
         # the stator here is the hotter side: heat LEAVES it into the holder
         assert e["stator_to_holder_W"] > 0.0
     # the reported bearing temperature is the hottest ring / ball node

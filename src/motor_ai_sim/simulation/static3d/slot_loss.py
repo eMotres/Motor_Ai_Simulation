@@ -16,6 +16,15 @@ machine's mesh.  Harmonics with an even current have no part in common with the 
 Towards the ends of the stack the field across the slots falls to three quarters of what it is in the middle, over a depth of a slot or two, and the loss to little
 more than half: a stack of 10 to 15 mm loses 20 to 30 % less in its slots than its section promises, one of 90 mm 5 %.
 
+**Who pays.**  The extra currents take their power from the voltage that drives them, and that has two sources: the currents of the phases change, and the magnets
+go by.  The part of the first is drawn at the terminals, that of the second brakes the rotor.  With ``A'`` the change of the potential that the changing currents alone
+would make (rotor held, the iron on the slope of its curve: :meth:`omega.OmegaModel.answer`)::
+
+    at the terminals = - mean over a period of integral(J . A')        the rest of the loss = power taken from the rotor = drag x speed
+
+The torque of the static solution knows nothing of this drag.  Without current all of the loss is the rotor's.  The same holds for the currents in the magnets
+(:mod:`magnets`) and in the shaft (:mod:`shaft_loss`), where it can be less than nothing: a wide wave of the winding that outruns the rotor pulls it along.
+
 Approximations: the iron answers in one position of the rotor for all of them (:meth:`SlotLoss.iron`); along the shaft the field changes slowly against the width
 of a strip.  The end turns are in :mod:`strip_loss`.  Units: SI, for the whole machine."""
 from __future__ import annotations
@@ -136,6 +145,7 @@ class SlotLoss:
         self._area = np.full(self._xy.shape[1], coil.strip_w * coil.strip_h * MM * MM / (u.size * v.size))
         self._bar = np.repeat(np.arange(len(own) * 2 * len(pos)), u.size * v.size)
         self.samples: List[np.ndarray] = []
+        self.pushed: List[np.ndarray] = []                                                   #: beside ``samples``: what the changing currents alone do to that field, per electrical radian
 
     def _fold(self, x: np.ndarray, y: np.ndarray, turn: Any) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         """A place in the frame of a coil that stands at ``turn``, brought back into the sector: ``x``, ``y`` [m], the sign of the field there and by how much the
@@ -162,21 +172,21 @@ class SlotLoss:
                 D[..., g["tri"][on]] = g["law"].linearise(h[:, i[0], 0][..., on])[2][:2, :2]
         return D
 
-    def history(self) -> Tuple[np.ndarray, np.ndarray]:
+    def history(self, samples: Optional[List[np.ndarray]] = None) -> Tuple[np.ndarray, np.ndarray]:
         """Flux density across the strips over the period, ``(times, kinds of coil, slabs, sides, strips, points)``: along the tooth, and across it to the coil's +x."""
         up, out = [], []
         for k, (_x, _y, sign, _w) in enumerate(self._images):
             c, s, sg = (q[:, None] for q in (np.cos(self._turn[k]), np.sin(self._turn[k]), sign * self.sign ** k))
-            for B in self.samples:
+            for B in self.samples if samples is None else samples:
                 b = B[:, k].astype(float) * sg
                 out.append(c * b[0] - s * b[1])
                 up.append(s * b[0] + c * b[1])
         return np.stack(up), np.stack(out)
 
-    def potentials(self, harmonics: int) -> List[Tuple[int, np.ndarray]]:
+    def potentials(self, harmonics: int, samples: Optional[List[np.ndarray]] = None) -> List[Tuple[int, np.ndarray]]:
         """Per harmonic the static potential at the points of all strips of the sector, ``(points, slabs)``, peak values, complex; without the harmonics that are not
         there (the even ones)."""
-        By, Bx = self.history()
+        By, Bx = self.history(samples)
         n = len(By)
         fy, fx = (np.fft.rfft(v, axis=0)[:n // 2] * (2.0 / n) for v in (By, Bx))
         # dA/dx = -By, dA/dy = Bx; outward is -x on the second side
@@ -192,20 +202,24 @@ class SlotLoss:
     def loss(self, frequency: float, iron: np.ndarray, *, slip: Any = None, harmonics: int = 15) -> Dict[str, Any]:
         """Watts beyond the plain resistance in the slots of the whole machine at the electrical ``frequency`` [Hz], over the harmonics, the slabs [W/m of machine] and
         the strips of a coil; ``without_reaction``: the same if the extra currents had no field.  What lies above ``up_to_harmonic`` is left out.  ``slip``: the ties of
-        the rotor position ``iron`` belongs to, if it is not the first one."""
+        the rotor position ``iron`` belongs to, if it is not the first one.  ``from_the_rotor``: the part of the watts that brakes it, if :attr:`pushed` is there."""
         plane = self._plane if slip is None else self._plane.with_slip(slip)
         bars = Bars(potential_space(plane, self.section.antiperiodic), iron, self._xy, self._area, self._bar, self.rho, self._turned)
         w0, k, h = 2.0 * math.pi * frequency, 2.0 * self.section.n_sectors, 0
         per_slab, plain, by = np.zeros(self.z.size), 0.0, []
         strips = np.zeros((len(self.coils) * 2 * self.shape[1], self.z.size))
+        push, drawn = dict(self.potentials(harmonics, self.pushed)) if self.pushed else {}, 0.0
         for h, A in self.potentials(harmonics):
             J = bars.currents(A, h * w0)
+            if h in push:
+                drawn -= 0.5 * k * w0 * float((self._area[:, None] * (J * np.conj(push[h])).real).sum(0) @ self.height)
             p = 0.5 * self.rho * np.asarray(bars._sum @ np.abs(J) ** 2)                      # (strips of the sector, slabs) [W/m]
             strips += p
             per_slab += p.sum(0)
             by.append((h * frequency, k * float(p.sum(0) @ self.height)))
             plain += k * float(0.5 * (h * w0) ** 2 / self.rho * (self._area[:, None] * np.abs(bars.uneven(A)) ** 2).sum(0) @ self.height)
         each = strips.reshape(len(self.coils), 2, self.shape[1], self.z.size)
-        return {"loss": k * float(per_slab @ self.height), "without_reaction": plain, "by_frequency": by, "up_to_harmonic": h, "per_metre": (k / 2.0 * per_slab).tolist(),
+        loss = k * float(per_slab @ self.height)
+        return {"loss": loss, **({"from_the_rotor": loss - drawn} if self.pushed else {}), "without_reaction": plain, "by_frequency": by, "up_to_harmonic": h, "per_metre": (k / 2.0 * per_slab).tolist(),
                 "height_mm": (self.height / MM).tolist(), "by_strip": (k * each.sum((0, 1)) @ self.height).tolist(), "strips_W_m": each,
                 "width_over_skin_depth": self.coil.strip_w * MM / math.sqrt(2.0 * self.rho / (w0 * MU0))}

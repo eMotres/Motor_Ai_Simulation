@@ -647,6 +647,23 @@ def test_power_at_the_shaft_and_efficiency_by_the_rule_of_the_application():
     assert C.tables(doc(2.0, loss_shaft_W=None), {"numbers": marked})["shaft"] == []                                          # a loss missing: neither of them
 
 
+def test_what_eddy_currents_take_from_the_rotor_goes_off_the_shaft():
+    """A run that knows it takes off that, not all of their loss, in the motor and in the generator, and may then be compared with 2-D, whose torque holds the same drag.  Nothing and less
+    than nothing are answers, too."""
+    lost = {"loss_copper_dc_W": 30.0, "loss_copper_ac_W": 10.0, "loss_iron_stator_W": 20.0, "loss_iron_rotor_W": 5.0, "loss_magnet_W": 4.0, "loss_shaft_W": 1.0}
+    marked, w = {"P_mech_W": 610.0, "efficiency": 0.9, "P_shaft_drag_W": 28.0, "coil_temp_C": 100.0}, 2.0 * math.pi * 50.0
+    for mode, sign in (("motor", 1.0), ("generator", -1.0)):
+        for taken in ({"loss_copper_ac_W": 6.0, "loss_magnet_W": 1.5, "loss_shaft_W": -0.5}, {"loss_copper_ac_W": 0.0}):
+            brakes = 25.0 + (7.0 if len(taken) > 1 else 5.0)                                                              # W, with that of the iron
+            t = C.tables({"numbers": {k: {"value": v} for k, v in {**lost, "torque_mean_Nm": 2.0}.items()}, "states": [{}], "inputs": {"rpm": 3000.0, "coil_temp_c": 100.0, "mode": mode},
+                          "solver": {**SOUND, "taken_from_the_rotor_W": taken}}, {"numbers": marked})
+            power, eff = t["shaft"]
+            assert power["value"] == pytest.approx(2.0 * w - sign * brakes) and power["notes"] == eff["notes"] == ["shaft_side_eddies"]
+            into, out = (power["value"] + 70.0, power["value"]) if sign > 0 else (power["value"], power["value"] - 70.0)
+            assert eff["value"] == pytest.approx(100.0 * out / into) and eff["diff"] == pytest.approx(eff["value"] - 90.0)
+            assert power["diff"] == pytest.approx(100.0 * (power["value"] / 610.0 - 1.0)) and t["total"]["value"] == 70.0
+
+
 def test_a_closed_delta_has_a_loss_more():
     """The current round the triangle: a row of its own behind the copper losses, and without it no total."""
     every = {k: {"value": 1.0} for k, _ in C.LOSSES}

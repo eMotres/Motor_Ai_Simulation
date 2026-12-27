@@ -117,6 +117,7 @@ class ShaftLoss:
         self.shaft = Shaft(self.model, machine.names["shaft"], conductivity, ties)
         self.later = later_sixths(self.model.space, sec, self.shaft.tri)
         self.fields: List[np.ndarray] = []
+        self.pushed: List[np.ndarray] = []                                                   #: beside ``fields``: what the changing currents alone do to them, per electrical radian
 
     # ── fields ──
     @staticmethod
@@ -125,7 +126,7 @@ class ShaftLoss:
         m, s = sol.model, sol.model.space
         for i, g in enumerate(m._iron):
             if g["number"] == number:
-                B = g["law"].linearise(sol.state[i], tangent=False)[1][:2]
+                B = (m.answer_in_iron(sol, i) if sol.state is None else g["law"].linearise(sol.state[i], tangent=False)[1])[:2]
                 break
         else:
             B = m.linear_B(sol, tri, (s.z[slabs][:, None] + s.h[slabs][:, None] * GZ[None]).ravel())[:2]
@@ -139,10 +140,10 @@ class ShaftLoss:
     def see(self, sol: OmegaSolution) -> None:
         self.fields.append(self.sample(sol, *self.place))
 
-    def harmonics(self) -> Tuple[np.ndarray, np.ndarray]:
+    def harmonics(self, fields: Optional[Sequence[np.ndarray]] = None) -> Tuple[np.ndarray, np.ndarray]:
         """The field over the whole time until a pole meets it again, harmonic by harmonic (peak values): :meth:`Shaft.drive` as ``(harmonics from the first,
         modes, functions)``, and how much the field alternates in every point (mean square)."""
-        B, q = np.stack(self.fields), self.shaft
+        B, q = np.stack(self.fields if fields is None else fields), self.shaft
         n, points = len(B), B.shape[-1]
         N, modes = n * len(self.later), q.modes.shape[1]
         g, square, mean = np.empty((N, modes, q.edges.n), np.float32), np.zeros((B.shape[2], points)), np.zeros((B.shape[2], 2 * points))
@@ -159,7 +160,9 @@ class ShaftLoss:
     def loss(self, frequency: float, own: Any, *, harmonics: int = 4, like: Optional[Dict[str, Any]] = None, density: bool = False) -> Dict[str, Any]:
         """Watts of the whole machine at the electrical ``frequency`` [Hz].  ``own``: a solved state, or whoever does ``(shaft, power, tasks)`` of
         :func:`own_field`.  The ``harmonics`` that count most are solved with the field of their currents, those that count for nothing left out; what holds the
-        others off is read between these.  ``like``: the result of the machine without ends, which costs next to nothing and tells what to expect."""
+        others off is read between these.  ``like``: the result of the machine without ends, which costs next to nothing and tells what to expect.
+
+        ``rotor_share``: the part of the loss that brakes the rotor (see :mod:`slot_loss`: the rest is drawn at the terminals); all of it without :attr:`pushed`."""
         if len(self.fields) * len(self.later) < 4:
             raise ValueError("fewer than four positions of a history")
         g, power = self.harmonics()
@@ -184,7 +187,12 @@ class ShaftLoss:
             each = size * np.exp(np.interp(np.log(freq), np.log(freq[order]), np.log(part)))
         top = np.argsort(-each)[:8]
         out = {"loss": float(each.sum()), "solved": float(each[order].sum()), "unhindered": float(free.sum()), "conductivity": q.sigma, "frequency": float(frequency),
-               "by_frequency": [(float(freq[j]), float(each[j]), float(free[j]), bool(j in order)) for j in sorted(top)], "held": each / np.maximum(free, 1e-300)}
+               "by_frequency": [(float(freq[j]), float(each[j]), float(free[j]), bool(j in order)) for j in sorted(top)], "held": each / np.maximum(free, 1e-300), "rotor_share": 1.0}
+        if self.pushed and answers:                                                          # the currents of a harmonic against what drives them: its own field takes no power
+            push = self.harmonics(self.pushed)[0]
+            drawn = sum(-math.pi * frequency * float(np.vdot(v, push[j]).real) for j, (_P, v) in zip(order, answers))
+            given = sum(-0.5 * w[j] * float(np.vdot(v, 1j * g[j]).real) for j, (_P, v) in zip(order, answers))      # the loss, but for what the solver left over
+            out["rotor_share"] = 1.0 - drawn / given
         if density:
             p = np.zeros((q.slabs.size, q.tri.size))
             for _P, v in answers:

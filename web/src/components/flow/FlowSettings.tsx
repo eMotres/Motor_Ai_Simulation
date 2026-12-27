@@ -40,7 +40,7 @@ const FlowSettings: React.FC<FlowSettingsProps> = ({ plan, run, starting, error,
   const x = plan.expected, shownProblems = plan.problems.filter((p) => p !== no);
   return <Card title={t('settings.title')} tip={t('settings.tip')} testId="flow-settings" right={own ? <Button size="small" onClick={onReset} sx={{ textTransform: 'none', fontSize: 13, py: 0 }}>{t('settings.reset')}</Button> : undefined}>
     <Line label={t('set.case')} tip={t(`caseTip.${s.case}`)}>
-      {cases.length > 1 ? <Select size="small" value={s.case} onChange={(ev) => onChange({ case: ev.target.value as Settings['case'] })} inputProps={{ 'aria-label': t('set.case') }} sx={{ ...smallInput, fontSize: 13, maxWidth: 200 }}>
+      {cases.length > 1 ? <Select size="small" value={s.case} onChange={(ev) => onChange({ case: ev.target.value as Settings['case'] })} inputProps={{ 'aria-label': t('set.case') }} sx={{ ...smallInput, maxWidth: 200 }}>
         {cases.map((c) => <MenuItem key={c} value={c} sx={{ fontSize: 13 }}>{t(`case.${c}`)}</MenuItem>)}
       </Select> : <Box data-testid="flow-case" sx={{ fontSize: 13, fontWeight: 700, textAlign: 'right' }}>{t(`case.${s.case}`)}</Box>}
     </Line>

@@ -154,6 +154,7 @@
       "static3d": "3D",
       "mechanical": "Mechanical",
       "thermal": "Thermal",
+      "flow": "Flow and heat (CFD)",
       "controller": "Controller",
       "system": "System",
       "sweep": "Optimization",

@@ -21,7 +21,7 @@ const FlowSections: React.FC<{ list: SectionDef[]; reach: Reach; note: string; o
   return <Box data-testid="flow-sections" sx={{ display: 'flex', flexDirection: 'column', gap: 0.5 }}>
     {list.map((s) => { const [lo, hi] = travel(s.kind, reach), pos = Math.min(hi, Math.max(lo, s.pos)); return <Box key={s.id} data-section={s.id} sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 1.25, rowGap: 0.5 }}>
       <Checkbox size="small" checked={s.on} onChange={(e) => set(s.id, { on: e.target.checked })} slotProps={{ input: { 'aria-label': t('cut.on') } }} sx={{ p: 0.25 }} />
-      <Tooltip title={note} arrow placement="top"><Select size="small" value={s.kind} onChange={(e) => { const kind = e.target.value as SectionKind, [a, b] = travel(kind, reach); set(s.id, { kind, pos: (a + b) / 2 }); }} inputProps={{ 'aria-label': t('cut.kind') }} sx={{ ...smallInput, fontSize: 13, minWidth: 150 }}>
+      <Tooltip title={note} arrow placement="top"><Select size="small" value={s.kind} onChange={(e) => { const kind = e.target.value as SectionKind, [a, b] = travel(kind, reach); set(s.id, { kind, pos: (a + b) / 2 }); }} inputProps={{ 'aria-label': t('cut.kind') }} sx={{ ...smallInput, minWidth: 150 }}>
         {(['z', 'x', 'y', 'free'] as const).map((k) => <MenuItem key={k} value={k} sx={{ fontSize: 13 }}>{t(`cut.${k}`)}</MenuItem>)}
       </Select></Tooltip>
       {s.kind === 'free' && <><Tooltip title={t('cut.turnTip')} arrow><Box><Num label={t('cut.turn')} unit="°" value={s.turn} lo={-180} hi={180} onCommit={(turn) => set(s.id, { turn })} /></Box></Tooltip><Tooltip title={t('cut.tiltTip')} arrow><Box><Num label={t('cut.tilt')} unit="°" value={s.tilt} lo={-90} hi={90} onCommit={(tilt) => set(s.id, { tilt })} /></Box></Tooltip></>}

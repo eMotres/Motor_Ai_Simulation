@@ -21,10 +21,10 @@ export interface SettingRows {
   say: (field: string) => string | undefined;
   set: (k: string, v: string | number) => void;
 }
-export function useSettingRows(plan: Plan | null, onChange: (s: Settings) => void): SettingRows | null {
+export function useSettingRows(plan: Plan | null, onChange: (s: Settings) => void, effectiveSolve?: string): SettingRows | null {
   const { t } = useTranslation('field3d');
   if (!plan) return null;
-  const s = plan.settings, caps = plan.capabilities, solve = String(s.solve_type), of = (f: string) => plan.problems.find((p) => p.field === f);
+  const s = plan.settings, caps = plan.capabilities, solve = effectiveSolve ?? String(s.solve_type), of = (f: string) => plan.problems.find((p) => p.field === f);
   const say = (f: string): string | undefined => { const p = of(f); return p && problemText(t, p); };
   const why = (f: string): string | undefined => { const w = idle(f, solve, caps); return w ? t(`idle.${w}`) : undefined; };
   const set = (k: string, v: string | number): void => onChange({ ...s, [k]: v });

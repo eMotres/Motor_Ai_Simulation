@@ -66,6 +66,7 @@
     "custom": "自定义"
   },
   "set": {
+    "heating": "考虑发热",
     "solve_type": "求解",
     "n_angles": "转子角度数",
     "coil_model": "端部绕组",
@@ -88,6 +89,31 @@
     "tol": "收敛容差",
     "max_iter": "最大迭代步数"
   },
+  "choice": {
+    "solve_type": {
+      "no_load": "仅磁钢",
+      "static": "单个转子角度",
+      "period": "整周期",
+      "coupled": "含温升"
+    },
+    "coil_model": {
+      "strip": "真实线圈",
+      "simplified": "简化"
+    },
+    "symmetry": {
+      "sector_half": "{deg, number}° 扇区，半长",
+      "sector": "{deg, number}° 扇区，全长"
+    },
+    "element_order": {
+      "1": "一阶",
+      "2": "二阶"
+    },
+    "heating": {
+      "off": "关闭",
+      "steady": "当前电流",
+      "continuous": "连续电流"
+    }
+  },
   "tip": {
     "solve_type": "仅磁钢：无电流。单角度：有电流，转子静止。整周期：转子转动，给出转矩、反电动势、电感、退磁与损耗。",
     "n_angles": "在一个电周期内均布的转子角度数，须为 6 的倍数。只求解其中六分之一，其余由对称性得出。转矩脉动仅在这些角度上读取；少于 96 个时不是最终值。",
@@ -101,31 +127,15 @@
     "layers": "沿轴向的单元层数：半个铁心、端部绕组、其外的空气",
     "slabs": "沿轴向单元层的最大厚度：铁心中部、端部绕组范围。端面处的层厚与端部绕组网格一致。",
     "air": "空气域在定子径向以外和端部绕组以上的高度，以外半径为单位",
-    "tol": "铁心饱和迭代中相邻两步的场变化小于该值时停止求解"
-  },
-  "choice": {
-    "solve_type": {
-      "no_load": "仅磁钢",
-      "static": "单个转子角度",
-      "period": "整周期"
-    },
-    "coil_model": {
-      "strip": "真实线圈",
-      "simplified": "简化"
-    },
-    "symmetry": {
-      "sector_half": "{deg, number}° 扇区，半长",
-      "sector": "{deg, number}° 扇区，全长"
-    },
-    "element_order": {
-      "1": "一阶",
-      "2": "二阶"
-    }
+    "tol": "铁心饱和迭代中相邻两步的场变化小于该值时停止求解",
+    "heating": "关闭时按普通三维计算。当前电流求稳定温度。连续电流求不超过温度上限的最大电流。",
+    "coupledAngles": "耦合计算用 48 个角度，最终计算用 96 个。关闭加热后恢复原角度设置。"
   },
   "short": {
     "no_load": "仅磁钢",
     "static": "单角度",
-    "period": "整周期"
+    "period": "整周期",
+    "coupled": "含温升"
   },
   "tab": {
     "label": "显示内容",
@@ -169,7 +179,9 @@
     "torque": "转矩",
     "losses": "损耗",
     "write": "写入结果",
-    "done": "完成"
+    "done": "完成",
+    "thermal": "温度",
+    "pass": "耦合迭代"
   },
   "problem": {
     "mesh": "无法生成网格：{why}",
@@ -198,7 +210,12 @@
     "sixth": "本绕组每转过 60° 电角度后不重复同一状态，无法计算整周期；可计算单角度",
     "foreign_axis": "二维侧输入的 d 轴位置（{value}°）属于另一台电机；本电机为 {own}°。请清空该字段",
     "no_material": "尚未为{part}选择材料",
-    "geometry": "当前几何没有槽或没有极"
+    "geometry": "当前几何没有槽或没有极",
+    "coupled_angles": "耦合计算使用 48 个角度，最终计算使用 96 个角度",
+    "object": "{name}：请查看服务器原因",
+    "invalid": "{name}：请查看服务器原因",
+    "unavailable": "{name}：请查看服务器原因",
+    "missing": "{name}：请查看服务器原因"
   },
   "runs": {
     "title": "该电机的计算",
@@ -298,7 +315,8 @@
   "winding": {
     "oneCoil": "端部绕组只对一个线圈计算，再按各线圈电流的相位转用到其他线圈。引出线只计均匀分布的电流。",
     "old": "本次计算未保存绕组内的该场量。请重新计算此工况。",
-    "never": "此类计算不提供绕组内的该数值。"
+    "never": "此类计算不提供绕组内的该数值。",
+    "oneCoilLabel": "单个线圈"
   },
   "section": {
     "button": "剖面",
@@ -546,5 +564,73 @@
     "settings": "网格设置",
     "standard": "标准",
     "standardTip": "恢复该电机的常用尺寸"
+  },
+  "coupled": {
+    "requested": "请求值",
+    "result": "结果",
+    "current": "电流",
+    "winding": "绕组",
+    "magnet": "磁钢",
+    "bearing": "轴承",
+    "passes": "计算轮次",
+    "pass": "第",
+    "passUnit": "轮",
+    "angles": "96 个位置",
+    "cooling": "冷却",
+    "airSpeed": "风速",
+    "ambient": "环境温度",
+    "frame": "机壳",
+    "windingLimit": "绕组连续温度限值",
+    "magnetLimit": "磁钢温度上限",
+    "losses": "热损耗明细",
+    "unknown": "未知",
+    "excluded": "{name} 未进入热模型",
+    "temperature": {
+      "winding": "绕组",
+      "magnet": "磁钢",
+      "bearing": "轴承",
+      "coil": "绕组",
+      "stator": "定子",
+      "rotor": "转子",
+      "shaft": "轴",
+      "housing": "机壳",
+      "sleeve": "护套",
+      "magnets": "磁体",
+      "end_winding": "端部绕组"
+    },
+    "loss": {
+      "copper_dc_slot": "槽内铜直流",
+      "copper_ac_slot": "槽内铜交流",
+      "copper_dc_end": "端部铜直流",
+      "copper_ac_end": "端部铜交流",
+      "stator_iron": "定子铁心",
+      "rotor_iron": "转子铁心",
+      "magnets": "磁钢",
+      "shaft": "轴",
+      "sleeve": "套筒",
+      "bolts": "螺栓",
+      "covers": "端盖",
+      "bearing": "轴承",
+      "air": "空气",
+      "external_added_heat": "外加热量"
+    },
+    "coolMode": {
+      "air": "空气",
+      "liquid": "液冷",
+      "manual": "手动",
+      "none": "无",
+      "robotics": "机器人"
+    },
+    "frameMode": {
+      "housed": "封闭",
+      "open": "开放"
+    },
+    "quantity": "项目",
+    "unavailable": "不可用",
+    "windingPeakLimit": "绕组峰值温度限值",
+    "airSource": {
+      "propeller": "螺旋桨"
+    },
+    "lossScope": "求解工作点下分配给热模型的热量。模型未包含的轴承及空气热量单独列出。外部附加热量是独立输入，并非电机损耗。上方的电磁损耗总计不含机械损耗。"
   }
 }

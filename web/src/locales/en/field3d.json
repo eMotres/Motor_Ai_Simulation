@@ -66,6 +66,7 @@
     "custom": "Own"
   },
   "set": {
+    "heating": "With heating",
     "solve_type": "Solve",
     "n_angles": "Rotor angles",
     "coil_model": "End turns",
@@ -88,6 +89,31 @@
     "tol": "Tolerance",
     "max_iter": "Largest number of steps"
   },
+  "choice": {
+    "solve_type": {
+      "no_load": "Magnets only",
+      "static": "One rotor angle",
+      "period": "Full period",
+      "coupled": "With heating"
+    },
+    "coil_model": {
+      "strip": "real coil",
+      "simplified": "simplified"
+    },
+    "symmetry": {
+      "sector_half": "{deg, number}° sector, half length",
+      "sector": "{deg, number}° sector, full length"
+    },
+    "element_order": {
+      "1": "1st",
+      "2": "2nd"
+    },
+    "heating": {
+      "off": "Off",
+      "steady": "At this current",
+      "continuous": "Continuous current"
+    }
+  },
   "tip": {
     "solve_type": "Magnets only: no current. One angle: with current, rotor standing still. Full period: the rotor turns; torque, back-EMF, inductances, demagnetisation and losses.",
     "n_angles": "Rotor angles spread over one electrical period, a multiple of 6. One sixth of them is solved, the rest follows from the symmetry. The torque ripple is read at these angles only; with fewer than 96 it is not a final value.",
@@ -101,31 +127,15 @@
     "layers": "Layers of elements along the shaft: half of the stack, the end turns, the air beyond them",
     "slabs": "Thickest slab of elements along the shaft: in the middle of the stack, over the end turns. At the end face the slabs are as fine as the end-turn mesh.",
     "air": "How far the air reaches beside the stator and above the end turns, in outer radii",
-    "tol": "Change of the field from one step of the iron saturation to the next at which the solve ends"
-  },
-  "choice": {
-    "solve_type": {
-      "no_load": "Magnets only",
-      "static": "One rotor angle",
-      "period": "Full period"
-    },
-    "coil_model": {
-      "strip": "real coil",
-      "simplified": "simplified"
-    },
-    "symmetry": {
-      "sector_half": "{deg, number}° sector, half length",
-      "sector": "{deg, number}° sector, full length"
-    },
-    "element_order": {
-      "1": "1st",
-      "2": "2nd"
-    }
+    "tol": "Change of the field from one step of the iron saturation to the next at which the solve ends",
+    "heating": "Off keeps the ordinary 3-D run. At this current finds settled temperatures. Continuous current finds the largest current within thermal limits.",
+    "coupledAngles": "Coupled passes use 48 angles and the final pass uses 96. Your ordinary rotor-angle choice is kept for Off."
   },
   "short": {
     "no_load": "magnets only",
     "static": "one angle",
-    "period": "full period"
+    "period": "full period",
+    "coupled": "with heating"
   },
   "tab": {
     "label": "What is shown",
@@ -169,7 +179,9 @@
     "torque": "Torque",
     "losses": "Losses",
     "write": "Writing the result",
-    "done": "Done"
+    "done": "Done",
+    "thermal": "Temperatures",
+    "pass": "Coupled pass"
   },
   "problem": {
     "mesh": "The mesh could not be built: {why}",
@@ -198,7 +210,12 @@
     "sixth": "This winding is not in the same state again after 60 electrical degrees, so a full period cannot be run; one angle can",
     "foreign_axis": "The d axis typed on the 2-D side ({value}°) belongs to another motor; this one has it at {own}°. Clear the field",
     "no_material": "No material is chosen for the {part}",
-    "geometry": "The geometry in work has no slots or no poles"
+    "geometry": "The geometry in work has no slots or no poles",
+    "coupled_angles": "Coupled passes use 48 angles, followed by a 96-angle final pass",
+    "object": "{name}: see server reason",
+    "invalid": "{name}: see server reason",
+    "unavailable": "{name}: see server reason",
+    "missing": "{name}: see server reason"
   },
   "runs": {
     "title": "Runs of this motor",
@@ -298,7 +315,8 @@
   "winding": {
     "oneCoil": "The end turns are calculated for one coil and carried over to the others with the phase of their current. The leads carry the evenly spread current only.",
     "old": "The winding has no values of this field in this run. Run the point again to get them.",
-    "never": "This kind of run gives no such values in the winding."
+    "never": "This kind of run gives no such values in the winding.",
+    "oneCoilLabel": "One coil"
   },
   "section": {
     "button": "Section",
@@ -546,5 +564,73 @@
     "settings": "Mesh settings",
     "standard": "Standard",
     "standardTip": "Back to the usual sizes for this motor"
+  },
+  "coupled": {
+    "requested": "Requested",
+    "result": "Result",
+    "current": "Current",
+    "winding": "Winding",
+    "magnet": "Magnet",
+    "bearing": "Bearing",
+    "passes": "Passes",
+    "pass": "Pass",
+    "passUnit": "passes",
+    "angles": "96 positions",
+    "cooling": "Cooling",
+    "airSpeed": "Air speed",
+    "ambient": "Ambient",
+    "frame": "Frame",
+    "windingLimit": "Winding continuous limit",
+    "magnetLimit": "Magnet limit",
+    "losses": "Heat ledger",
+    "unknown": "unknown",
+    "excluded": "{name} outside thermal model",
+    "temperature": {
+      "winding": "Winding",
+      "magnet": "Magnet",
+      "bearing": "Bearing",
+      "coil": "Winding",
+      "stator": "Stator",
+      "rotor": "Rotor",
+      "shaft": "Shaft",
+      "housing": "Housing",
+      "sleeve": "Sleeve",
+      "magnets": "Magnets",
+      "end_winding": "End turns"
+    },
+    "loss": {
+      "copper_dc_slot": "Slot copper DC",
+      "copper_ac_slot": "Slot copper AC",
+      "copper_dc_end": "End turn copper DC",
+      "copper_ac_end": "End turn copper AC",
+      "stator_iron": "Stator iron",
+      "rotor_iron": "Rotor iron",
+      "magnets": "Magnets",
+      "shaft": "Shaft",
+      "sleeve": "Sleeve",
+      "bolts": "Bolts",
+      "covers": "Covers",
+      "bearing": "Bearing",
+      "air": "Air",
+      "external_added_heat": "External added heat"
+    },
+    "coolMode": {
+      "air": "Air",
+      "liquid": "Liquid",
+      "manual": "Manual",
+      "none": "None",
+      "robotics": "Robotics"
+    },
+    "frameMode": {
+      "housed": "Housed",
+      "open": "Open"
+    },
+    "quantity": "Quantity",
+    "unavailable": "Not available",
+    "windingPeakLimit": "Winding peak limit",
+    "airSource": {
+      "propeller": "Propeller"
+    },
+    "lossScope": "Heat assigned to the thermal model at the solved point. Bearing and air heat outside the model is listed separately. External added heat is a separate input, not a motor loss. The electromagnetic loss total above excludes mechanical losses."
   }
 }

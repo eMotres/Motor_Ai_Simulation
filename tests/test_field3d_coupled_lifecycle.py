@@ -77,6 +77,108 @@ def test_balance_and_final_angles_are_required(tmp_path):
         run_format.check_whole(tmp_path, {**_result(tmp_path), "status": "done", "files": {}})
 
 
+def test_route_bearing_is_final_map_reading_only(monkeypatch):
+    from motor_ai_sim import mech_losses
+    from motor_ai_sim.routes import field3d
+
+    seen = []
+    def read(field):
+        seen.append(field)
+        return (0.0, "shaft ends")
+    monkeypatch.setattr(mech_losses, "bearing_temp_from_map", read)
+    doc = {"solver": {"converged": True}, "inputs": {"bearing_temp_c": 82.0}}
+    final = {"components": {"shaft_ends": {"avg": 0.0}}}
+    thermal = {"field": final}
+    answer = field3d._answer_with_settled_bearing(doc, thermal)
+    assert answer["solver"]["settled"]["bearing_temp_c"] == 0.0
+    assert seen == [final]
+    assert doc == {"solver": {"converged": True}, "inputs": {"bearing_temp_c": 82.0}}
+    assert thermal == {"field": final}
+    assert field3d._answer_with_settled_bearing(doc, None) is doc
+
+
+def test_route_bearing_preserves_existing_settled_values(monkeypatch):
+    from motor_ai_sim import mech_losses
+    from motor_ai_sim.routes import field3d
+
+    monkeypatch.setattr(mech_losses, "bearing_temp_from_map", lambda field: (43.25, "shaft ends"))
+    settled = {"coil_temp_c": 81.0, "magnet_temp_c": 72.0}
+    solver = {"settled": settled}
+    doc = {"solver": solver}
+    answer = field3d._answer_with_settled_bearing(doc, {"field": {"components": {}}})
+    assert answer["solver"]["settled"] == {**settled, "bearing_temp_c": 43.25}
+    assert answer["solver"] is not solver
+    assert answer["solver"]["settled"] is not settled
+    assert doc == {"solver": {"settled": {"coil_temp_c": 81.0, "magnet_temp_c": 72.0}}}
+
+
+def test_route_bearing_without_final_field_is_unavailable():
+    from motor_ai_sim.routes import field3d
+
+    assert field3d._settled_bearing_c({}) is None
+    assert field3d._answer_with_settled_bearing({"inputs": {"bearing_temp_c": 82.0}},
+                                                  {})["solver"]["settled"]["bearing_temp_c"] is None
+
+
+def test_one_exposes_final_bearing_without_mutating_saved_doc(monkeypatch, tmp_path):
+    from fastapi import Response
+    from motor_ai_sim.routes import field3d
+
+    doc = {"solve_type": "coupled", "inputs": {"bearing_temp_c": 82.0},
+           "solver": {"settled": {"coil_temp_c": 80.0}}, "states": []}
+    thermal = {"field": {"components": {"shaft_ends": {"avg": 49.0}}}}
+    class Run:
+        id = "test-run"
+        folder = tmp_path
+        def __init__(self):
+            self.doc = doc
+        def has_coil(self):
+            return False
+    monkeypatch.setattr(field3d, "_run", lambda run_id: Run())
+    monkeypatch.setattr(field3d.ST, "validate_coupled", lambda folder, saved: thermal)
+    monkeypatch.setattr(field3d.ST, "link", lambda run: "test-link")
+    monkeypatch.setattr(field3d.ST, "size", lambda run: 0)
+    monkeypatch.setattr(field3d.C, "stored_2d", lambda *args: {})
+    monkeypatch.setattr(field3d.C, "tables", lambda *args: {})
+    monkeypatch.setattr(field3d, "_settled_bearing_c", lambda value: 49.0)
+    response = Response()
+    answer = field3d.one("test-run", response)
+    assert answer["solver"]["settled"] == {"coil_temp_c": 80.0, "bearing_temp_c": 49.0}
+    assert answer["thermal"] is thermal
+    assert doc["solver"]["settled"] == {"coil_temp_c": 80.0}
+    assert response.headers["Cache-Control"] == "no-store"
+
+
+@pytest.mark.parametrize("reading", [None, (None, ""), (True, "shaft"),
+                                      (float("nan"), "shaft"), (float("inf"), "shaft")])
+def test_route_bearing_missing_or_invalid_is_unavailable(monkeypatch, reading):
+    from motor_ai_sim import mech_losses
+    from motor_ai_sim.routes import field3d
+
+    monkeypatch.setattr(mech_losses, "bearing_temp_from_map", lambda field: reading)
+    answer = field3d._answer_with_settled_bearing(
+        {"solver": {"settled": {"coil_temp_c": 80.0}}}, {"field": {}})
+    assert answer["solver"]["settled"] == {"coil_temp_c": 80.0,
+                                               "bearing_temp_c": None}
+
+
+@pytest.mark.parametrize("error, expected", [
+    (ValueError("thermal residual 3.2 K exceeds 2.0 K"),
+     "thermal residual 3.2 K exceeds 2.0 K"),
+    ("temperature 173 C exceeds limit 150 C",
+     "temperature 173 C exceeds limit 150 C"),
+    ({"error": "temperature 173 C exceeds limit 150 C",
+      "error_code": "temperature_limit", "invalid_parameters": {"limit_c": 150}},
+     "temperature 173 C exceeds limit 150 C"),
+])
+def test_child_error_reason_preserves_human_numbers(error, expected):
+    from fastapi import HTTPException
+    from motor_ai_sim.field3d import child
+
+    exception = error if isinstance(error, BaseException) else HTTPException(422, detail=error)
+    assert child._why(exception) == expected
+
+
 @pytest.mark.parametrize("mode", ["steady", "continuous"])
 def test_runner_promotes_only_complete_run(tmp_path, monkeypatch, mode):
     class Child:

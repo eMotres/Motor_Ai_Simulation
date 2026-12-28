@@ -438,6 +438,35 @@ def cancel(run_id: str):
 
 # ── the stored runs ──
 
+def _settled_bearing_c(thermal: Dict[str, Any]) -> Optional[float]:
+    """Read the final bearing seat with the same rule as the coupled loop."""
+    field = thermal.get("field")
+    if not isinstance(field, dict):
+        return None
+    from motor_ai_sim import mech_losses
+
+    found = mech_losses.bearing_temp_from_map(field)
+    if not isinstance(found, (tuple, list)) or not found:
+        return None
+    value = found[0]
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value) if math.isfinite(value) else None
+
+
+def _answer_with_settled_bearing(doc: Dict[str, Any], thermal: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """Add presentation metadata without changing the saved run or sidecar."""
+    if thermal is None:
+        return doc
+    solver = doc.get("solver")
+    solver = dict(solver) if isinstance(solver, dict) else {}
+    settled = solver.get("settled")
+    settled = dict(settled) if isinstance(settled, dict) else {}
+    settled["bearing_temp_c"] = _settled_bearing_c(thermal)
+    solver["settled"] = settled
+    return {**doc, "solver": solver}
+
+
 @router.get("")
 def runs(response: Response, die: str = "", config: str = "", authorization: str = Header(default=None)):
     response.headers["Cache-Control"] = "no-store"
@@ -454,9 +483,10 @@ def one(run_id: str, response: Response):
     d = r.doc
     thermal = ST.validate_coupled(r.folder, d) if d.get("solve_type") == "coupled" else None
     two_d = C.stored_2d(d.get("inputs") or {}, d.get("machine_print"), d.get("geometry")) if not d.get("older") else {"missing": "no_duty"}
-    return {**{k: v for k, v in d.items() if k not in ("files", "machine_print")}, **({"thermal": thermal} if thermal is not None else {}), "run_id": r.id, "link": ST.link(r), "has_coil": r.has_coil(),
+    answer = {**{k: v for k, v in d.items() if k not in ("files", "machine_print")}, **({"thermal": thermal} if thermal is not None else {}), "run_id": r.id, "link": ST.link(r), "has_coil": r.has_coil(),
             "states": [{**{k: v for k, v in s.items() if k not in ("file", "names")}, "fields": r.fields(n)} for n, s in enumerate(d.get("states") or [])],
             "tables": C.tables(d, two_d), "bytes": ST.size(r)}
+    return _answer_with_settled_bearing(answer, thermal)
 
 
 @router.delete("/{run_id}")

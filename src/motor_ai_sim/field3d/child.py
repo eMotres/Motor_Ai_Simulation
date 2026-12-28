@@ -38,7 +38,9 @@ def _guard() -> None:
 
 def _why(e: BaseException) -> str:
     """The reason in words.  A request beyond the limit of a process comes back from the libraries as a MemoryError, from a process side by side as its name."""
-    text = str(e) or type(e).__name__
+    detail = getattr(e, "detail", None)
+    reason = detail.get("error") if isinstance(detail, dict) else detail
+    text = reason if isinstance(reason, str) and reason else (str(e) or type(e).__name__)
     if isinstance(e, MemoryError) or "MemoryError" in text:
         limit = os.environ.get(PROCESS_GB)
         return "stopped: one process of the run asked for more memory than %s (%s)" % ("the %s GB it may have" % limit if limit else "the server has", text)

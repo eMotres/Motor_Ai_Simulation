@@ -1,10 +1,12 @@
 // Small shared pieces of the 3-D Simulation page.
-import React, { useCallback } from 'react';
+import React, { useCallback, useMemo } from 'react';
 import { Box, Tooltip, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import HelpTip from '../common/HelpTip';
 import { useMotorStore } from '../../stores/motorStore';
-import { fmt, type Change } from './run3dModel';
+import { PART_COLORS } from '../../lib/partColors';
+import { sceneNameOf, type FieldVolumeViewerProps } from '../../modules/viewer3d';
+import { fmt, partGroups, type Change, type Region } from './run3dModel';
 
 /** The words for values that differ; a length has the name and the unit it has in Geometry. */
 export function useChangeWords(): { say: (c: Change) => string; list: (cs: Change[]) => string } {
@@ -18,6 +20,17 @@ export function useChangeWords(): { say: (c: Change) => string; list: (cs: Chang
   }, [t, schema]);
   const list = useCallback((cs: Change[]): string => cs.slice(0, 3).map(say).join(', ') + (cs.length > 3 ? ` ${t('change.more', { n: cs.length - 3 })}` : ''), [t, say]);
   return { say, list };
+}
+
+const COLOURS: Record<string, string> = { stator: PART_COLORS.statorIron, rotor: PART_COLORS.rotorIron, magnet: PART_COLORS.magnetS, shaft: PART_COLORS.shaft, sleeve: PART_COLORS.sleeve, coil: PART_COLORS.copper, housing: '#94a3b8', air: '#e5e7eb', other: '#94a3b8' };
+/** The parts of a mesh: their names, their colours and the tree beside the picture. */
+export function useParts(regions: readonly Region[]): Pick<FieldVolumeViewerProps, 'partName' | 'colours' | 'tree'> {
+  const { t } = useTranslation('field3d');
+  const partName = useCallback((id: number): string => { const r = regions.find((x) => x.id === id); if (!r) return ''; const n = /_(\d+)$/.exec(r.name)?.[1]; return `${t(`part.${r.kind}`, { defaultValue: r.name })}${r.phase ? ` ${r.phase}` : n !== undefined ? ` ${Number(n) + 1}` : ''}`; }, [regions, t]);
+  const colours = useMemo(() => Object.fromEntries(regions.map((r) => [r.id, r.kind === 'coil' && r.phase ? PART_COLORS.copperPhases['ABC'.indexOf(r.phase)] ?? PART_COLORS.copper : COLOURS[r.kind] ?? COLOURS.other])), [regions]);
+  const tree = useMemo<FieldVolumeViewerProps['tree']>(() => partGroups(regions).map((g) => ({ key: g.kind, label: t(`group.${g.kind}`), colour: COLOURS[g.kind], sceneNames: g.parts.length === 1 ? [sceneNameOf(g.parts[0].id)] : undefined,
+    children: g.parts.length > 1 ? g.parts.map((p) => ({ key: `${g.kind}:${p.id}`, label: partName(p.id), colour: colours[p.id], sceneNames: [sceneNameOf(p.id)] })) : undefined })), [regions, colours, partName, t]);
+  return { partName, colours, tree };
 }
 
 export const Card: React.FC<{ title: string; tip?: string; right?: React.ReactNode; testId?: string; /** its place on the page; the body fills the card */ place?: { gridArea: string; order: number }; children: React.ReactNode }> = ({ title, tip, right, testId, place, children }) => (

@@ -130,7 +130,8 @@ export class PictureMaker {
 
     // the sections: one soup per face, used for the picture, the arrows and the flat maps
     const { groups, faces } = sectionPlan(r.sections), e = mesh.extent(), soups = new Map<string, Soup>();
-    const withAir = r.air && !!mq, limit = airReach(e);
+    // a mesh without any field (quantity '') is looked at for its own sake: its air is drawn like a part, the winding over it
+    const bare = !r.quantity.field, withAir = r.air && (!!mq || bare), limit = airReach(e);
     const cut = (f: SectionFace, vol: FieldVolume, qq: Quantity | null, cs: number[], air: boolean): Soup => {
       const slot = `${vol === mesh ? 'm' : 'c'}${air ? 'a' : ''}${f.id}:${f.index}`; const got = soups.get(slot); if (got) return got;
       const o = { use: (id: number) => (vol === mesh && id === mesh.airId ? air : use(id)), smooth: r.smooth, air, airWithin: limit, copies: cs, mesh: !!r.mesh && vol === mesh };
@@ -144,7 +145,7 @@ export class PictureMaker {
       put(`face:${slot}`, k, () => soup(cut(f, mesh, mq, copies, withAir), f.group, f.own), 'sections');
       if (r.mesh) put(`facemesh:${slot}`, JSON.stringify([this.stamp, r.whole, r.hidden, f, withAir]), () => ({ kind: 'lines', pos: cut(f, mesh, mq, copies, withAir).mesh ?? new Float32Array(0), group: f.group, own: f.own }), 'mesh');
       // copper over the air of the same section would hide the field in the slot: there only its outline is drawn
-      if (this.coil && !(withAir && !cq)) put(`coilface:${slot}`, k, () => ({ ...soup(cut(f, this.coil!, cq, coilCopies, false), f.group, f.own), hatch }), 'sections');
+      if (this.coil && !(withAir && !cq && !bare)) put(`coilface:${slot}`, k, () => ({ ...soup(cut(f, this.coil!, cq, coilCopies, false), f.group, f.own), hatch }), 'sections');
       const line = 'n' in f.surface ? { n: f.surface.n, d: f.surface.d } : { r: f.surface.r }, lk = JSON.stringify([this.stamp, r.whole, r.hidden, f]);
       put(`faceedge:${slot}`, lk, () => ({ kind: 'lines', pos: mesh.sectionOutline({ use, copies }, line), group: f.group, own: f.own }), 'sections');
       if (this.coil) put(`coiledge:${slot}`, lk, () => ({ kind: 'lines', pos: this.coil!.sectionOutline({ use, copies: coilCopies }, line), group: f.group, own: f.own }), 'sections');

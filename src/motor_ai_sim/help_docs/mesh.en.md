@@ -15,12 +15,12 @@ Sub-tabs: **2D**, the cross-section with its settings, and **3D** (administrator
 - **Wire cell**: the element size inside a wire, as a part of its height.
 - **Symmetry**: the full machine or the smallest repeating sector. A sector gives the same result faster.
 
-There is no build button: every change rebuilds the mesh and is saved by itself.
+Every change rebuilds the mesh and is saved.
 
 2D, results: the mesh picture with one colour per region, the count of elements per region and **Mesh stats**. Drag turns, Shift and drag moves, the wheel zooms.
 
-3D: the **Parts** or the **Mesh** of the sector the 3-D solver takes, built without a calculation. The **mesh** menu picks how fine it is, **cut z** and **cut θ** open it. Elements and nodes stand below. A 3-D run has its own mesh settings, on Electromagnetic 3D.
+3D: the mesh Electromagnetic 3D uses for this motor, built without a calculation. One for Quick and Final; a typed size builds it again, **Standard** undoes that. It opens cut across the shaft, with the air of the gap and the slots; **Air gap** goes there. Under **Mesh**: elements, elements across the air gap and across thin iron, memory of a run.
 
-Warnings: "waiting for the API" keeps the settings locked until the server has answered. A finer mesh makes a run much longer; compare two motors only with the same preset.
+Warnings: "waiting for the API" keeps the settings locked until the server has answered. Compare two motors only with the same preset.
 
 Usual order: load the motor, choose the preset, look at the gap and the tooth tips, then run Electromagnetic 2D.

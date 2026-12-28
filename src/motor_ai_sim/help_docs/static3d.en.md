@@ -5,7 +5,7 @@ What it is for: the magnetic field in 3-D: leakage at the stack ends, the end tu
 The page:
 - **From 2-D**: motor, point, temperatures, materials, winding. Read only.
 - **Solve**: magnets only, one rotor angle, or a full period, which gives torque, ripple, voltages, inductances, demagnetisation and losses.
-- **3-D settings**: **Quick** and **Final** fill every value; each can be changed. Grey: not used.
+- **3-D settings**: grey is not used. **Quick**: 48 angles, **Final**: 96. Sizes: **Mesh 3D**.
 - **Start**, **Cancel**, time left. It goes on when the page is closed.
 - **Runs of this motor**: "outdated": 2-D has changed since; a point name: a run of that point. **Copy link** names motor and run.
 

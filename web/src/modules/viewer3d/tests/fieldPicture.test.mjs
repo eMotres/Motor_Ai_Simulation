@@ -45,6 +45,12 @@ test('the losses of the mesh and of the strips are one picture on one scale', ()
   assert.ok(Math.abs(both.range.min - 2) < 1e-4 && Math.abs(both.range.max - 50) < 1e-3); assert.ok(both.pieces.body.val.every((v) => Math.abs(v - 2) < 1e-4) && both.pieces.coil.val.every((v) => Math.abs(v - 50) < 1e-3));
   const q = new PictureMaker(); q.load(M.buffer(), M.buffer()); q.field('coil_p', one(50)); assert.ok(Math.abs(q.picture(ask).range.max - 50) < 1e-3, 'copper alone');
 });
+test('a mesh without a field shows its air on a section like a part, and beside a field that is not there yet it does not', () => {
+  const p = new PictureMaker(); p.load(M.buffer(), null); const none = { ...ASK, quantity: { field: '', part: 'mag' }, sections: [{ ...Z, pos: 2.5 }], mesh: true };
+  const size = (r) => { const a = p.picture(r); return [a.pieces['face:z:0'].reg.length, a.pieces['facemesh:z:0'].pos.length, a.range]; };
+  const [f0, l0] = size(none), [f1, l1, range] = size({ ...none, air: true }); assert.ok(f1 > f0 && l1 > l0, 'faces and lines of the air'); assert.equal(range, null);
+  assert.equal(size({ ...none, quantity: ASK.quantity, air: true })[0], f0);
+});
 test('an unrolled cylinder is a map and not a ring in the machine; its values are those of the field', () => {
   const a = make().picture({ ...ASK, quantity: { field: 'B', part: 'r' }, sections: [CYL] }), m = a.maps.c;
   assert.deepEqual(a.mapSlots, ['c']); assert.ok(!a.slots.some((s) => s.startsWith('face:c')));

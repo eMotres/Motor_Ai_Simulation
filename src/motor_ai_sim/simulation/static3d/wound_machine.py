@@ -27,7 +27,7 @@ from .motor_geometry import MM, MotorSection, load_motor_section
 from .motor_mesh import Section2D, build_repeated_mesh_2d, build_section_mesh_2d, one_piece
 from .omega import MU0, Linear, OmegaModel, OmegaSolution, SheetIron, section_model
 from .prism import PrismSpace
-from .rotation import SlipRing, ring_cells, tear, torque, turning_field
+from .rotation import SlipRing, ring_cells, ring_steps, tear, torque, turning_field
 from .strip_coil import StripCoil, coil_angles_deg, require_no_intersections, strip_coil_from_geo
 
 __all__ = ["Sizes", "WoundMachine", "shaft_levels"]
@@ -46,6 +46,7 @@ class Sizes:
     air_growth: float = 1.7       #: the same beyond the winding
     box: float = 4.0              #: radius and height of the air around, in stator radii
     thin: float = 0.0             #: triangles across thin iron (:func:`motor_mesh.thin_places`), 0 = no care taken
+    above: float = 0.0            #: air above the end turns, in stator radii, 0 = as high as the box is wide
 
     @classmethod
     def of(cls, section: MotorSection, coil: StripCoil, scale: float = 1.0, **over: float) -> "Sizes":
@@ -61,7 +62,7 @@ class Sizes:
 
     def scaled(self, f: float) -> "Sizes":
         return Sizes(self.gap * f, self.solid * f, self.end * f, self.stack * f, self.winding * f, 1.0 + (self.growth - 1.0) * f,
-                     1.0 + (self.air_growth - 1.0) * f, self.box, self.thin / f)
+                     1.0 + (self.air_growth - 1.0) * f, self.box, self.thin / f, self.above)
 
 
 def _grow(length: float, h0: float, hmax: float, growth: float) -> np.ndarray:
@@ -171,7 +172,7 @@ class WoundMachine:
             size = {"box_factor": s.box, "h_gap": s.gap, "h_solid": s.solid, "h_far": s.box * section.r_stator_out_mm / 6.0, "thin": s.thin}
             q = one_piece(section, "stator") if steps else section
             size["lines"] = coil_outline(q, body, 0.3 * min(s.solid, body.strip_w)) if outline else ()
-            sect = build_repeated_mesh_2d(section, ring_cells(section, steps, 1.25 * s.gap)[0], **size) if steps else build_section_mesh_2d(section, **size)
+            sect = build_repeated_mesh_2d(section, ring_cells(section, ring_steps(steps), 1.25 * s.gap)[0], **size) if steps else build_section_mesh_2d(section, **size)
         ring = None
         if steps:
             sect, ring = tear(sect, section)
@@ -179,7 +180,8 @@ class WoundMachine:
         t = time.perf_counter()
         half = section.stack_mm / 2.0
         r_box = float(sect.r_box_mm)
-        z = shaft_levels(half, body.z_leg, body.end_height, max(r_box, half + r_box - section.r_stator_out_mm, 1.5 * (half + body.end_height)), s)
+        top = half + body.end_height + s.above * section.r_stator_out_mm if s.above > 0.0 else max(r_box, half + r_box - section.r_stator_out_mm, 1.5 * (half + body.end_height))
+        z = shaft_levels(half, body.z_leg, body.end_height, top, s)
         p = sect.p
         rad = np.hypot(p[0], p[1])
         ties, sg = None, (-1 if section.antiperiodic else 1)

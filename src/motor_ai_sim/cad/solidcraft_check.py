@@ -36,7 +36,9 @@ ROUND_WIRE = {"wire_spacing_y": "round wires lie turn against turn; the spacing 
 #: counts whose change must add or remove bodies, and sizes whose change names the bodies that stay where they are
 COUNTS, PLACES = ("num_wires_per_slot", "wire_split"), ("motor_length", "stator_diameter")
 #: keys that draw nothing while they are zero
-NOTHING_WHEN_ZERO = ("sleeve_thickness", "magnet_lamination")
+NOTHING_WHEN_ZERO = ("sleeve_thickness", "magnet_lamination", "rotor_fill_r")
+#: read by no calculation and drawn by nothing: another value than the catalogue is worth a look, it is not another motor
+READ_NOWHERE = ("slot_hs",)
 #: geometry of the application outside the key map: what value means "not used"; anything else must have a parameter of that name in the model
 OUTSIDE_KEYS = {"wire_omit": 0, "magnet_flat": 0, "magnet_width": 0, "magnet_pocket_clearance": 0, "rotor_rib_root_fillet_r": 0,
                 "stator_outer_notches": 1}
@@ -105,7 +107,7 @@ def _parameters(facts, geometry, names, out) -> int:
         elif _same(got, want):
             equal += 1
         else:
-            out.append(_finding("error", "values", key, "model %g, catalogue %g" % (got, want), model=got, catalogue=want))
+            out.append(_finding("warning" if key in READ_NOWHERE else "error", "values", key, "model %g, catalogue %g" % (got, want), model=got, catalogue=want))
         if key in ELECTRICAL_ONLY or (key in NOTHING_WHEN_ZERO and got == 0):
             continue
         if not any(u.startswith("Feature:") for u in closure(name, users)):
@@ -212,6 +214,8 @@ def _probes(probes, names, round_wire, out) -> None:
         if near and near["changed"] and not near["failed"] and not near.get("refused"):
             out.append(_finding("warning", "follows", key, "holds with %s, not with %s: %s" % (
                 near["expression"], p["expression"], p.get("refused") or ", ".join(p["failed"]))))
+        elif p.get("refused") and key in COUNTS and p["expression"] == "2":
+            out.append(_finding("warning", "follows", key, "a second one does not fit into this motor: %s" % p["refused"]))
         elif p.get("refused"):
             out.append(_finding("error", "follows", key, "%s is not taken: %s" % (p["expression"], p["refused"])))
         elif p["failed"]:

@@ -13,7 +13,8 @@ data and are never stored in this repository.
    holds only 1 % gets a warning that names the steps: the bigger change may be a motor that cannot be built). Exceptions: `wire_parallel` (electrical only); `slot_hs` (the calculation does not read it);
    `wire_spacing_y` in a model with round wire (`wire_od` = the diameter with the copper area of `wire_width` x `wire_height`, plus enamel; turns touch);
    `shaft_height` (wall of the stand-in shaft of the calculation, the model draws the real shaft; reported as a note);
-   `sleeve_thickness` and `magnet_lamination` while they are 0. With another `motor_length` or `stator_diameter` the check names the bodies that stay in
+   `sleeve_thickness`, `magnet_lamination` and `rotor_fill_r` while they are 0. A `slot_hs` other than the catalogue is a warning only; so is a second strand
+   (`wire_split`) or a second wire that does not fit into the slot. With another `motor_length` or `stator_diameter` the check names the bodies that stay in
    place: only bought parts and what sits on them may be there. Counts that come from slots, poles or coils are formulas, not typed numbers.
 4. **Geometry outside the key map** [`keys`]. If the calculation draws something else (`wire_omit`, `magnet_flat`, `magnet_width`,
    `magnet_pocket_clearance`, `rotor_rib_root_fillet_r`, outer notches off), the model has a parameter of the same name.

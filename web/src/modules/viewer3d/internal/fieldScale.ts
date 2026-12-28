@@ -58,6 +58,8 @@ export const fmtAuto = (v: number): string => {
   const a = Math.abs(v);
   return a >= 100 ? v.toFixed(0) : a >= 10 ? v.toFixed(1) : v.toFixed(2);
 };
+/** Numbers for a scale up to `top`: enough digits that its steps differ (0.08 T needs three, not two). */
+export const fmtFor = (top: number) => (v: number): string => (Math.abs(top) >= 1 || !top ? fmtAuto(v) : v.toFixed(Math.min(6, 2 - Math.floor(Math.log10(Math.abs(top)) + 1e-9))));
 export const fmtSI = (v: number) => {
   const a = Math.abs(v);
   return a >= 1e9 ? `${(v / 1e9).toFixed(1)}G`
@@ -88,12 +90,12 @@ export function linScale(vmin: number, vmax: number, unit: string, note: string,
   return { vmin, vmax, unit, bands, mapping: 'linear', fmt, note,
            edge: (k) => vmin + span * (k / bands) };
 }
-/** Two digits that count: on a logarithmic scale 0.07, 0.10 and 0.14 are three steps, not three times 0.1. */
 /** Does the winding need a scale of its own?  When its largest value and that of the rest lie more than five times apart, one of the two would be a single colour. */
 export function ownScale(r: { rest: { lo: number; hi: number }; coil: { lo: number; hi: number } } | null): boolean {
   if (!r) return false; const a = Math.max(Math.abs(r.rest.lo), Math.abs(r.rest.hi)), b = Math.max(Math.abs(r.coil.lo), Math.abs(r.coil.hi));
   return a > 0 && b > 0 && Math.max(a / b, b / a) > 5;
 }
+/** Two digits that count: on a logarithmic scale 0.07, 0.10 and 0.14 are three steps, not three times 0.1. */
 export const fmtLog = (v: number): string => (Math.abs(v) >= 1000 ? fmtSI(v) : String(Number(v.toPrecision(2))));
 export function logScale(vmin: number, vmax: number, unit: string, note: string,
                          fmt = fmtSI, bands = N_BANDS): FieldScale {

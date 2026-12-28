@@ -29,6 +29,8 @@ interface Look { surfaces: boolean; sections: boolean; arrows: boolean; lines: b
 const LOOK: Look = { surfaces: true, sections: true, arrows: false, lines: false, mesh: false, air: false, whole: true, smooth: true, log: false };
 const readLook = shape<Look>({ surfaces: bool, sections: bool, arrows: bool, lines: bool, mesh: bool, air: bool, whole: bool, smooth: bool, log: bool });
 const COLOURS: Record<string, string> = { stator: PART_COLORS.statorIron, rotor: PART_COLORS.rotorIron, magnet: PART_COLORS.magnetS, shaft: PART_COLORS.shaft, sleeve: PART_COLORS.sleeve, coil: PART_COLORS.copper, housing: '#94a3b8', air: '#e5e7eb', other: '#94a3b8' };
+/** the fields of the winding whose end turns are calculated for one coil only */
+const ONE_COIL = ['coil_J', 'coil_J_eddy', 'coil_p'];
 const NO_FIELDS: Record<string, ArrayBuffer> = {};            // one object: a new one in every drawing would ask for the picture again and again
 const words = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 const refusal = (t: Parameters<typeof problemText>[0], e: unknown): string => (e instanceof RequestError && e.problems.length ? e.problems.map((p) => problemText(t, p)).join('; ') : words(e));
@@ -184,6 +186,8 @@ const Run3DPage: React.FC = () => {
   const bound = (k: 'min' | 'max', shown: string): React.ReactNode => <TextField key={`${k}${shown}`} size="small" defaultValue={shown} disabled={!scale || !fixed} slotProps={{ htmlInput: { 'aria-label': t(`toolbar.${k}`), inputMode: 'decimal', style: { textAlign: 'right' } } }} sx={{ width: 70 }}
     onBlur={(e) => { const v = Number(e.target.value.trim().replace(',', '.')); if (fixed && Number.isFinite(v) && (k === 'min' ? v < fixed.max : v > fixed.min)) setFixed({ ...fixed, [k]: v }); else e.target.value = shown; }} onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} />;
   const flats = list.filter((s) => s.kind === 'cylinder' && s.on && s.flat && !s.cut && maps[s.id]?.w > 0);
+  // over the picture; on a phone under it, where it does not cover the scale
+  const picSection = inHand && mesh && <PictureSection under={narrow} s={inHand} reach={reach} gapR={gapR} onChange={(n) => setSections(list.map((s) => (s.id === n.id ? n : s)))} onKind={(k) => { const n = turnedInto(inHand, k, reach, gapR); setSections(list.map((s) => (s.id === n.id ? n : s))); setHandle(k === 'free' ? n.id : null); }} onClose={takeSection} />;
   const centre = <Box sx={{ bgcolor: 'background.paper', border: '1px solid', borderColor: 'divider', borderRadius: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
     <Box data-testid="run3d-toolbar" sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 0.75, p: 0.75, borderBottom: '1px solid', borderColor: 'divider' }}>
       <Select size="small" value={q.id} onChange={(e) => setQuantity(e.target.value)} inputProps={{ 'aria-label': t('toolbar.quantity') }} sx={{ minWidth: 170 }}>
@@ -205,14 +209,16 @@ const Run3DPage: React.FC = () => {
     </Box>
     {viewError && <Alert severity="error" sx={{ m: 0.75 }}>{viewError}</Alert>}
     {missing && <Alert severity="info" data-testid="run3d-winding-missing" sx={{ m: 0.75, py: 0, alignItems: 'center' }} action={missing === 'old' ? <Button size="small" variant="outlined" disabled={!!busy || starting || !plan || plan.problems.length > 0} onClick={start}>{t('again')}</Button> : undefined}>{t(`winding.${missing}`)}</Alert>}
+    {!missing && have.includes('coil_J_eddy') && ONE_COIL.includes(q.q.coil ?? q.q.field) && <Typography data-testid="run3d-one-coil" sx={{ fontSize: 13, color: 'text.secondary', px: 1, pb: 0.5 }}>{t('winding.oneCoil')}</Typography>}
     <Box sx={{ position: 'relative', height: narrow ? '68vh' : 'clamp(420px, 62vh, 820px)' }}>
       {shownId ? <FieldVolumeViewer ref={viewer} sourceKey={shownId} mesh={mesh} coil={coil} fields={blocks.key === key ? blocks.got : NO_FIELDS} fieldsKey={key} quantity={q.q} smooth={look.smooth} whole={look.whole} bodies={look.surfaces} look="solid" faces={look.sections} air={look.air}
         arrows={look.arrows} lines={look.lines} meshLines={look.mesh} sections={look.sections ? list : []} arrowStep={reach.r / ARROWS_PER_RADIUS[density]} lineRadius={gapR} scale={fixed} autoScale={q.autoScale} log={look.log && !q.signed && !q.autoScale} unit={q.unit} title={[title, plan?.inputs.duty].filter(Boolean).join(', ')} colours={colours} tree={tree} treeTitle={t('parts')} partName={partName}
         noValueText={t('noValue')} restText={t('scale.rest')} coilText={t('scale.coil')} contextLostText={t('contextLost')} handle={handle} onHandle={(id, normal, pos) => setSections(list.map((s) => (s.id === id && s.kind === 'free' ? { ...s, normal, pos } : s)))} onInfo={setInfo} onRange={(_, s) => { if (!fixed) setAuto(s); }} onMaps={setMaps} onError={(e) => setViewError(e)} />
         : <Box sx={{ display: 'grid', placeItems: 'center', height: '100%', p: 2 }}><Typography sx={{ fontSize: 14, textAlign: 'center' }}>{plan ? t('noRun') : ''}</Typography></Box>}
-      {inHand && mesh && <PictureSection s={inHand} reach={reach} gapR={gapR} onChange={(n) => setSections(list.map((s) => (s.id === n.id ? n : s)))} onKind={(k) => { const n = turnedInto(inHand, k, reach, gapR); setSections(list.map((s) => (s.id === n.id ? n : s))); setHandle(k === 'free' ? n.id : null); }} onClose={takeSection} />}
+      {!narrow && picSection}
       {loading && <Box sx={{ position: 'absolute', left: 0, right: 0, bottom: 10, textAlign: 'center', pointerEvents: 'none' }}><Chip size="small" label={t('loading')} /></Box>}
     </Box>
+    {narrow && picSection}
     {shownId && <Box sx={{ p: 1.25, borderTop: '1px solid', borderColor: 'divider' }}>
       <Run3DSections list={list} reach={reach} gapR={gapR} handle={handle} onHandle={setHandle} onChange={(l) => setSections(l)}
         onEndFace={(side) => { setHandle(null); setSections(endFace(list, side, info?.stack ?? [reach.z0, reach.z1], reach.r)); setLook({ ...look, sections: true, arrows: true, whole: true, log: true }); setFixed(null); viewer.current?.view(side === 'front' ? 'top' : 'bottom'); }} />

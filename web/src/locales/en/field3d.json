@@ -282,6 +282,7 @@
     "coil": "Winding"
   },
   "winding": {
+    "oneCoil": "The end turns are calculated for one coil and carried over to the others with the phase of their current. The leads carry the evenly spread current only.",
     "old": "The winding has no values of this field in this run. Run the point again to get them.",
     "never": "This kind of run gives no such values in the winding."
   },

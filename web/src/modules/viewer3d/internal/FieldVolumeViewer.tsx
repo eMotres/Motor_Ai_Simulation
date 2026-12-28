@@ -20,7 +20,7 @@ import { controlsFor, treeStartsCollapsed } from './toolbarSpec';
 import { hiddenKeysByDefault, hiddenSceneNames } from './treeState';
 import type { StandardView, Vec3 } from './model3d';
 import { bandColor, N_BANDS } from './fieldColour';
-import { linScale, logScale, fmtAuto, fmtLog, ownScale, fmtSI, type FieldScale } from './fieldScale';
+import { linScale, logScale, fmtFor, fmtLog, ownScale, fmtSI, type FieldScale } from './fieldScale';
 import { FieldVolumeScene, type BodyLook } from './fieldVolumeScene';
 import { sectionPlan, type SectionDef } from './fieldSections';
 import { airReach, type MeshInfo, type PictureAnswer, type PictureRequest } from './fieldVolumeJob';
@@ -232,7 +232,7 @@ const FieldVolumeViewer = forwardRef<FieldVolumeHandle, FieldVolumeViewerProps>(
   }, [look]);
   useEffect(() => () => window.clearTimeout(timer.current), []);
 
-  const linear = (s: { min: number; max: number }): FieldScale => linScale(s.min, s.max, p.unit, '', Math.max(Math.abs(s.min), Math.abs(s.max)) >= 10000 ? fmtSI : fmtAuto);
+  const linear = (s: { min: number; max: number }): FieldScale => linScale(s.min, s.max, p.unit, '', Math.max(Math.abs(s.min), Math.abs(s.max)) >= 10000 ? fmtSI : fmtFor(Math.max(Math.abs(s.min), Math.abs(s.max))));
   const scale: FieldScale | null = shown ? (p.log ? logScale(shown.min, shown.max, p.unit, '', fmtLog) : linear(shown)) : null, coilScale = coilShown ? linear(coilShown) : null;
   const hasRange = !!range && Number.isFinite(range.max);
   useImperativeHandle(ref, () => ({
@@ -278,7 +278,7 @@ const FieldVolumeViewer = forwardRef<FieldVolumeHandle, FieldVolumeViewerProps>(
         </Box>
       </Box>}
       {hover && polar && <Box data-testid="field-volume-readout" sx={{ position: 'absolute', left: Math.min(hover.x + 14, Math.max(0, hover.width - 190)), top: Math.max(4, hover.y - 78), zIndex: 7, pointerEvents: 'none', bgcolor: 'rgba(17,24,39,.93)', color: '#fff', borderRadius: 1, px: 1, py: 0.5, fontSize: 12, lineHeight: 1.4, whiteSpace: 'nowrap' }}>
-        <Typography sx={{ fontSize: 12.5, fontWeight: 700 }}>{hover.hit.value === null ? p.noValueText : `${fmtAuto(hover.hit.value)} ${p.unit}`}</Typography>
+        <Typography sx={{ fontSize: 12.5, fontWeight: 700 }}>{hover.hit.value === null ? p.noValueText : `${(Math.abs(hover.hit.value) >= 10000 ? fmtSI : fmtFor(hover.hit.value))(hover.hit.value)} ${p.unit}`}</Typography>
         {p.partName(hover.hit.part) && <Box>{p.partName(hover.hit.part)}</Box>}
         <Box>x {hover.hit.p[0].toFixed(2)} · y {hover.hit.p[1].toFixed(2)} · z {hover.hit.p[2].toFixed(2)} mm</Box>
         <Box>r {polar.r.toFixed(2)} mm · {polar.a.toFixed(1)}°</Box>

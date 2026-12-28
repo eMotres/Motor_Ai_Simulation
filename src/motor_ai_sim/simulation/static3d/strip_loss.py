@@ -25,10 +25,16 @@ from .omega import MU0, OmegaSolution
 from .sheet_loss import sixth_turn
 from .strip_coil import coil_angles_deg
 
-__all__ = ["Pile", "StripLoss"]
+__all__ = ["Pile", "StripLoss", "places_along"]
 
 #: so many cells may a pile have: its matrix is a full one and is solved harmonic by harmonic
 MOST = 2400
+
+
+def places_along(coil, arc: int = 7) -> Tuple[int, int, int]:
+    """Into how many pieces half an end turn is cut: the leg outside the iron, the bend; and the bridge over the tooth."""
+    over, b, w = coil.z_leg - coil.stack_half, coil.x_in - coil.r_bend, coil.columns_width
+    return (max(int(math.ceil(over / (0.25 * w))), 1) if over > 1e-9 else 0), arc, (max(int(math.ceil(2.0 * b / (0.5 * w))), 1) if b > 1e-9 else 0)
 
 
 class Pile:
@@ -44,8 +50,8 @@ class Pile:
         self._one = (self.bar[:, None] == np.arange(k)[None]).astype(float)                                 # (cells, bars)
         self.n = n
 
-    def loss(self, A: np.ndarray, omega: float) -> np.ndarray:
-        """Watts per metre [W/m] beyond an even current, one number per column of ``A`` (cells, cases): the static vector potential along the bars, peak values,
+    def currents(self, A: np.ndarray, omega: float) -> np.ndarray:
+        """Current density beyond the even one [A/m2], ``(cells, cases)``, for the static vector potential ``A`` along the bars (cells, cases) [Vs/m]; peak values,
         complex; a constant in every bar plays no part."""
         n, k = self.n, self._one.shape[1]
         K = np.zeros((n + k, n + k), complex)
@@ -53,8 +59,15 @@ class Pile:
         K[np.arange(n), np.arange(n)] += self.rho
         K[:n, n:] = -self._one
         K[n:, :n] = self._one.T * self.area[None]
-        J = sla.solve(K, np.vstack([-1j * omega * A, np.zeros((k, A.shape[1]))]), overwrite_a=True, overwrite_b=True)[:n]
+        return sla.solve(K, np.vstack([-1j * omega * A, np.zeros((k, A.shape[1]))]), overwrite_a=True, overwrite_b=True)[:n]
+
+    def watts(self, J: np.ndarray) -> np.ndarray:
+        """Watts per metre [W/m] of the currents ``J``, one number per case."""
         return 0.5 * self.rho * (self.area[:, None] * np.abs(J) ** 2).sum(0)
+
+    def loss(self, A: np.ndarray, omega: float) -> np.ndarray:
+        """Watts per metre [W/m] beyond an even current, one number per column of ``A``."""
+        return self.watts(self.currents(A, omega))
 
 
 class StripLoss:
@@ -70,11 +83,10 @@ class StripLoss:
         r, b, w = coil.r_bend, coil.x_in - coil.r_bend, coil.columns_width
         mid, places = r + 0.5 * w, []
         over = coil.z_leg - coil.stack_half
-        n = max(int(math.ceil(over / (0.25 * w))), 1)
-        leg = [((coil.x_in, coil.stack_half + over * (i + 0.5) / n), 0.0, over / n) for i in range(n)] if over > 1e-9 else []
+        n, arc, tops = places_along(coil, arc)
+        leg = [((coil.x_in, coil.stack_half + over * (i + 0.5) / n), 0.0, over / n) for i in range(n)]
         bend = [((b + r * math.cos(a), coil.z_leg + r * math.sin(a)), a, mid * 0.5 * math.pi / arc) for a in (np.arange(arc) + 0.5) * 0.5 * math.pi / arc]
-        n = max(int(math.ceil(2.0 * b / (0.5 * w))), 1) if b > 1e-9 else 0
-        top = [((b - 2.0 * b * (i + 0.5) / n, coil.z_leg + r), 0.5 * math.pi, 2.0 * b / n) for i in range(n)]
+        top = [((b - 2.0 * b * (i + 0.5) / tops, coil.z_leg + r), 0.5 * math.pi, 2.0 * b / tops) for i in range(tops)]
         back = [((-p[0], p[1]), math.pi - a, ds) for p, a, ds in (leg + bend)[::-1]]
         places = leg + bend + top + back
         at, phi = np.array([p[0] for p in places]), np.array([p[1] for p in places])
@@ -96,6 +108,7 @@ class StripLoss:
         d = np.concatenate([c * coil.column_pitch + qm for _k, c in pos])                                   # (strips * cells): outward from the inner contour
         y = np.repeat([coil.layer_top[k] - 0.5 * coil.strip_h for k, _c in pos], cells)
         self._shape = (len(places), len(pos), cells)
+        self.edges = q                                                                                       #: of the cells over the width of a strip, from the tooth outward [mm]
         normal = np.stack([np.cos(phi), np.sin(phi)])                                                       # (x, z)
         x = at[:, 0][:, None] + normal[0][:, None] * d[None]
         z = at[:, 1][:, None] + normal[1][:, None] * d[None]
@@ -140,10 +153,11 @@ class StripLoss:
                 out.append((bx * self._normal[0][:, None] + b[2] * self._normal[1][:, None]).reshape(self._shape))
         return np.stack(up), np.stack(out)
 
-    def loss(self, frequency: float, harmonics: int = 9) -> Dict[str, Any]:
+    def loss(self, frequency: float, harmonics: int = 9, *, currents: bool = False) -> Dict[str, Any]:
         """Watts beyond the plain resistance in all end turns of the machine at the electrical ``frequency`` [Hz], how they lie along the turn [W/m of one turn's
         length, all strips of a coil] and over the harmonics; ``without_reaction``: the same if the currents did not weaken the field.  What lies above
-        ``up_to_harmonic`` is left out."""
+        ``up_to_harmonic`` is left out.  ``currents``: also the current density beyond the even one, per harmonic ``(harmonic, (places, strips, cells across, rows
+        over the thickness from the gap side))``, peak values, complex, up the leg at +x and down the one at -x, in the coil at the first angle."""
         By, Bd = self.history()
         n = len(By)
         w0, S = 2.0 * math.pi * frequency, self._shape
@@ -153,9 +167,12 @@ class StripLoss:
         A = -np.concatenate([np.zeros(fy.shape[:3] + (1,)), np.cumsum(0.5 * (fy[..., 1:] + fy[..., :-1]) * np.diff(d), axis=-1)], axis=-1)
         A = (A[..., None] + fd[..., None] * (self._v * MM)).reshape(len(fy), S[0], -1)                        # (harmonics, places, cells of the pile)
         w = self.coil.strip_w * MM
-        total, plain, by = np.zeros(S[0]), np.zeros(S[0]), []
+        total, plain, by, flows = np.zeros(S[0]), np.zeros(S[0]), [], []
         for h in range(1, min(harmonics + 1, n // 2)):
-            p = self.pile.loss(A[h].T.copy(), h * w0)
+            J = self.pile.currents(A[h].T.copy(), h * w0)
+            p = self.pile.watts(J)
+            if currents:
+                flows.append((h, np.moveaxis(J, -1, 0).reshape(S + (-1,))))
             mean = np.zeros_like(A[h])
             ar, bar = self.pile.area, self.pile.bar
             for k in range(S[1]):
@@ -166,4 +183,4 @@ class StripLoss:
             by.append((h * frequency, float((p * self.length).sum()) * 2 * self.coils))
         k = 2.0 * self.coils
         return {"loss": float((total * self.length).sum()) * k, "without_reaction": float((plain * self.length).sum()) * k, "by_frequency": by, "up_to_harmonic": len(by),
-                "along_mm": (self.along / MM).tolist(), "per_metre": total.tolist(), "length_mm": float(self.length.sum() / MM), "width_over_skin_depth": w / math.sqrt(2.0 * self.rho / (w0 * MU0))}
+                **({"currents": flows} if currents else {}), "along_mm": (self.along / MM).tolist(), "per_metre": total.tolist(), "length_mm": float(self.length.sum() / MM), "width_over_skin_depth": w / math.sqrt(2.0 * self.rho / (w0 * MU0))}

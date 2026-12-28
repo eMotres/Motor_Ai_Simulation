@@ -102,21 +102,29 @@ def test_a_cell_has_the_mean_of_the_loss_model(geo, cut):
     slab = np.array([2.0 * np.ptp(c.x[2, :, np.flatnonzero(c.slab == k)[0]]) for k in range(c.slabs)])                                # both halves of the stack
     want = plain * c.volume[inside].sum() + sum(0.5 * RHO * area / 32.0 * float((np.abs(J) ** 2 @ slab).sum()) for _h, J in slots)
     assert (got["p"] * c.volume)[inside].sum() == pytest.approx(want, rel=1e-9)
-    # in the end turns piece by piece: the mean over a cross-section, and in the crossings of the two strips it joins
+    # in the end turns piece by piece: the watts of a cross-section, and in the crossings of the two strips it joins.  In a bend every cell keeps the watts of a straight
+    # strip as long as its middle, on the volume that it has: the inner side shows more, the outer one less
+    W, V = got["p"] * c.volume, c.volume
     up = (c.place >= 0) & (c.x[2].mean(0) > 0.0)
     J2 = sum(0.5 * RHO * (np.abs(J + even.get(h, 0.0)) ** 2 * share).sum((2, 3)) for h, J in ends) + 0.5 * RHO * sum(abs(v) ** 2 for h, v in even.items() if h not in (1, 5))
     number = {p: i for i, p in enumerate(coil.positions)}
     for k in np.unique(c.piece[up])[::7]:
         q = c.piece == k
         i = np.flatnonzero(q)[0]
-        assert got["p"][q].mean() == pytest.approx(J2[c.place[i], number[c.layer[i], c.strip[i]]])
+        assert W[q].sum() / V[q].sum() == pytest.approx(J2[c.place[i], number[c.layer[i], c.strip[i]]])
     down = (c.place >= 0) & (c.next_layer != c.layer)
     if down.any():
         assert c.down[down].min() < 0.05 and c.down[down].max() > 0.95
         f, i = c.down[down], np.array([[number[a, s], number[b, s]] for a, b, s in zip(c.layer[down], c.next_layer[down], c.strip[down])])
-        mean = np.bincount(np.unique(c.piece[down], return_inverse=True)[1], got["p"][down]) / (c.cut[0] * c.cut[1])
+        piece = np.unique(c.piece[down], return_inverse=True)[1]
+        mean = np.bincount(piece, W[down]) / np.bincount(piece, V[down])
         both = ((1.0 - f) * J2[c.place[down], i[:, 0]] + f * J2[c.place[down], i[:, 1]])[::c.cut[0] * c.cut[1]]
         assert mean == pytest.approx(both)
+    alone = c.carry(RHO, now, even)["p"]                                                       # the even current by itself, which has the same watts in every thread of a bend
+    bend = c.piece == c.piece[np.flatnonzero(c.place == c.places[0])[0]]
+    assert alone[c.place < 0] == pytest.approx(plain) and (alone * V)[bend] == pytest.approx(plain * V[bend].mean())
+    if c.cut[0] > 1:
+        assert alone[bend][c.across[bend] == 0].min() > plain > alone[bend][c.across[bend] == c.cut[0] - 1].max()
 
 
 def test_a_field_of_the_machine_is_found_at_every_coil(machine):                                              # noqa: F811

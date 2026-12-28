@@ -455,6 +455,11 @@ def is_agent(email: str) -> bool:
     return (_load().get(_norm(email)) or {}).get("kind") == "agent"
 
 
+def agent_accounts() -> dict:
+    """``{address: name}`` of every agent account, disabled ones too: what they calculated stays theirs."""
+    return {e: str(r.get("name") or "").strip() or e.split("@")[0] for e, r in _load().items() if isinstance(r, dict) and r.get("kind") == "agent"}
+
+
 def contains_agent_recipient(message) -> bool:
     """Fail closed before delivery when any visible or resent recipient is an agent."""
     from email.utils import getaddresses

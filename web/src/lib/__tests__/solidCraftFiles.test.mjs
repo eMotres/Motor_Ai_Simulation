@@ -17,6 +17,14 @@ test('only the model of the open motor', () => {
   assert.equal(solidCraftModelOf(null, 'D', 'C'), null);
 });
 
+test('one model of several configurations stands for each of them and no other', () => {
+  const both = { ...model, configs: { C: { motor_length: '12 mm' }, X: { motor_length: '20 mm' } } };
+  assert.equal(solidCraftModelOf([both], 'D', 'X'), both);
+  assert.equal(solidCraftModelOf([both], 'D', 'C'), both);
+  assert.equal(solidCraftModelOf([both], 'D', 'Y'), null);
+  assert.equal(solidCraftModelOf([both], 'E', 'X'), null);
+});
+
 test('a failed or finished build is not asked for again', () => {
   for (const state of ['waiting', 'building', 'lost']) assert.equal(waitsForFiles({ state, message: '' }), true);
   for (const state of ['failed', 'done']) assert.equal(waitsForFiles({ state, message: '' }), false);

@@ -1,9 +1,9 @@
 """The files of one stored SolidCraft model: STEP and light 3-D view.
 
-  python -m motor_ai_sim.cad.solidcraft_build model.json out/ [--cli solidcraft-cli]
+  python -m motor_ai_sim.cad.solidcraft_build model.json out/ [--param "motor_length=20 mm"] [--cli solidcraft-cli]
 
-Writes ``model.step``, ``view.glb`` and ``manifest.json`` (sha256 of the model and of the files, program version, counts).  The model
-is only read.  Nothing is written when an export fails.  The comparison with another assembly: ``production.solidcraft_compare``.
+Writes ``model.step``, ``view.glb`` and ``manifest.json`` (sha256 of the model and of the files, program version, counts, the values given
+with ``--param``: the same model at other sizes).  The model is only read.  Nothing is written when an export fails.  The comparison with another assembly: ``production.solidcraft_compare``.
 """
 from __future__ import annotations
 
@@ -41,20 +41,21 @@ def export(model: str, outs: List[str], extra: List[str], cli: Optional[str]) ->
         raise SC.SolidCraftError("solidcraft-cli stopped with code %s: %s" % (done.returncode, (done.stderr or "").strip()[-600:]))
 
 
-def build(model: str, out: str, cli: Optional[str] = None) -> Dict[str, Any]:
+def build(model: str, out: str, cli: Optional[str] = None, parameters: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
     raw = Path(model).read_bytes()
+    sizes = [x for name, value in (parameters or {}).items() for x in ("--param", "%s=%s" % (name, value))]
     with tempfile.TemporaryDirectory(prefix="scb_") as tmp:
         f = {n: os.path.join(tmp, n) for n in ("model.step", "model.glb", "fine.obj", "coarse.obj", "view.glb")}
         source = os.path.join(tmp, "source.json" if raw.lstrip()[:1] == b"{" else "source.sc")      # the store names both forms .sc
         Path(source).write_bytes(raw)
-        export(source, [f["model.step"], f["model.glb"]], [], cli)
-        flat = ["--flat-faces", "compact", "--curved-faces", "chord", "--chord"]
+        export(source, [f["model.step"], f["model.glb"]], sizes, cli)
+        flat = sizes + ["--flat-faces", "compact", "--curved-faces", "chord", "--chord"]
         export(source, [f["fine.obj"]], flat + [str(FINE_MM)], cli)
         export(source, [f["coarse.obj"]], flat + [str(COARSE_MM)], cli)
         view, info = V.light_view(*(Path(f[n]).read_bytes() for n in ("model.glb", "fine.obj", "coarse.obj")))
         Path(f["view.glb"]).write_bytes(view)
         names = ["model.step", "view.glb"]
-        man = dict(schema=SCHEMA, model_sha256=hashlib.sha256(raw).hexdigest(), program=SC.version(cli), **info,
+        man = dict(schema=SCHEMA, model_sha256=hashlib.sha256(raw).hexdigest(), program=SC.version(cli), parameters=dict(parameters or {}), **info,
                    built_at=datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
                    files={n: dict(bytes=os.path.getsize(f[n]), sha256=hashlib.sha256(Path(f[n]).read_bytes()).hexdigest()) for n in names})
         os.makedirs(out, exist_ok=True)
@@ -68,10 +69,13 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("model")
     ap.add_argument("out")
+    ap.add_argument("--param", action="append", default=[], metavar="NAME=VALUE")
     ap.add_argument("--cli")
     a = ap.parse_args(argv)
+    if not all("=" in x for x in a.param):
+        ap.error("--param needs NAME=VALUE")
     try:
-        man = build(a.model, a.out, a.cli)
+        man = build(a.model, a.out, a.cli, dict(x.split("=", 1) for x in a.param))
     except (SC.SolidCraftError, V.ViewError) as e:
         print("refused: %s" % e, file=sys.stderr)
         return 1

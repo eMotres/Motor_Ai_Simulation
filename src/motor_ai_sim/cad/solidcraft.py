@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -20,6 +21,7 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence
 #: the version the models are checked with; another one is reported by the checker, never used silently
 PINNED_VERSION = "0.75.0"
 DEFAULT_TIMEOUT_S = 600
+JOINTS = {"command": "joint.list", "params": {}}
 
 
 class SolidCraftError(RuntimeError):
@@ -74,33 +76,57 @@ def run(model: str, commands: Sequence[Mapping[str, Any]], params: Optional[Mapp
 
 
 def read_model(model: str, params: Optional[Mapping[str, str]] = None, cli: Optional[str] = None) -> Dict[str, Any]:
-    """``{parameters, edges, components, bodies, timeline, sketches, patterns}`` of a model file."""
-    graph, comps, doc = run(model, [{"command": "parameters.graph", "params": {}}, {"command": "component.list", "params": {}},
-                                    {"command": "document.inspect", "params": {"measure": True}}], params, cli)
+    """``{parameters, edges, components, bodies, timeline, sketches, patterns, joints}`` of a model file."""
+    graph, comps, doc, joints = run(model, [{"command": "parameters.graph", "params": {}}, {"command": "component.list", "params": {}},
+                                    {"command": "document.inspect", "params": {"measure": True}},
+                                    JOINTS], params, cli)
     wanted = [t["id"] for t in doc["timeline"] if "Pattern" in str(t.get("type"))]
     patterns = run(model, [{"command": "timeline.inspect", "params": {"feature": i}} for i in wanted], params, cli) if wanted else []
     return {"parameters": doc["params"], "edges": graph["edges"], "components": comps["components"], "bodies": doc["bodies"],
-            "timeline": doc["timeline"], "sketches": doc["sketches"], "patterns": patterns}
+            "timeline": doc["timeline"], "sketches": doc["sketches"], "patterns": patterns, "joints": _broken_joints(joints)}
+
+
+REFUSED = re.compile(r"step (\d+) \(parameters\.change\): (.+)", re.S)
 
 
 def probe(model: str, changes: Mapping[str, str], cli: Optional[str] = None, timeout: float = DEFAULT_TIMEOUT_S) -> List[Dict[str, Any]]:
-    """What each changed parameter does to the model, every change made alone and taken back: ``[{name, expression, failed, changed}]``.
+    """What each changed parameter does to the model, every change made alone and taken back: ``[{name, expression, failed, changed, added, still}]``.
 
-    ``failed`` = the steps that no longer build, ``changed`` = how many bodies have another volume or box than in the unchanged model."""
+    ``failed`` = the steps that no longer build, ``changed`` = how many bodies have another volume or box than in the unchanged model,
+    ``added`` = how many bodies more there are, ``still`` = the bodies that neither moved nor changed.  A joint that lost its place counts as failed.
+    A value the program does not take at all has its words in ``refused``; the other changes are then asked again without it."""
     look = {"command": "document.inspect", "params": {"measure": True}}
-    commands: List[Dict[str, Any]] = [look]
+    commands: List[Dict[str, Any]] = [look, JOINTS]
     for name, expression in changes.items():
-        commands += [{"command": "parameters.change", "params": {"name": name, "expression": expression}}, look, {"command": "edit.undo", "params": {}}]
-    rows = run(model, commands, cli=cli, timeout=timeout, allow_failed_steps=True)
+        commands += [{"command": "parameters.change", "params": {"name": name, "expression": expression}}, look, JOINTS, {"command": "edit.undo", "params": {}}]
+    try:
+        rows = run(model, commands, cli=cli, timeout=timeout, allow_failed_steps=True)
+    except SolidCraftError as e:
+        said = REFUSED.search(str(e))
+        at = int(said.group(1)) - 3 if said else -1
+        if at < 0 or at % 4 or at // 4 >= len(changes):
+            raise
+        name = list(changes)[at // 4]
+        rest = {k: v for k, v in changes.items() if k != name}
+        return [{"name": name, "expression": changes[name], "failed": [], "changed": 0, "added": 0, "still": [], "refused": said.group(2).strip()}] + (
+            probe(model, rest, cli=cli, timeout=timeout) if rest else [])
     base, out = _shape(rows[0]), []
-    failed_before = {t["name"] for t in rows[0]["timeline"] if t.get("error")}
+    failed_before = {t["name"] for t in rows[0]["timeline"] if t.get("error")} | set(_broken_joints(rows[1]))
     for i, (name, expression) in enumerate(changes.items()):
-        doc = rows[2 + 3 * i]
+        doc, joints = rows[3 + 4 * i], _broken_joints(rows[4 + 4 * i])
         now = _shape(doc)
         out.append({"name": name, "expression": expression,
-                    "failed": [t["name"] for t in doc["timeline"] if t.get("error") and t["name"] not in failed_before],
-                    "changed": sum(1 for k in set(base) | set(now) if base.get(k) != now.get(k))})
+                    "failed": [n for n in [t["name"] for t in doc["timeline"] if t.get("error")] + list(joints) if n not in failed_before],
+                    "changed": sum(1 for k in set(base) | set(now) if base.get(k) != now.get(k)),
+                    "added": len(now) - len(base), "still": sorted(k for k in base if base[k] == now.get(k))})
     return out
+
+
+def _broken_joints(answer: Mapping[str, Any]) -> Dict[str, str]:
+    """``{joint: why}`` of the joints that do not hold their parts."""
+    rows = list(answer.get("errors") or ()) + list(answer.get("conflicts") or ())
+    return {str(r.get("name") or r.get("joint")): str(r.get("why") or "the joints contradict each other") for r in
+            (r if isinstance(r, dict) else {"name": str(r)} for r in rows)}
 
 
 def _shape(doc: Mapping[str, Any]) -> Dict[str, tuple]:

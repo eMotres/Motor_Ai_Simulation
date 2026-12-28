@@ -1,0 +1,4 @@
+# only what Dockerfile.solidcraft copies; the program comes from the `solidcraft` build context
+*
+!src/motor_ai_sim/cad/__init__.py
+!src/motor_ai_sim/cad/solidcraft*.py

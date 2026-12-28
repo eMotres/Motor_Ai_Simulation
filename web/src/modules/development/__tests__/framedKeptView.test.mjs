@@ -14,5 +14,18 @@ test('the page keeps the view only inside a frame, and reads it after the addres
   const write = page.indexOf('writeView(FRAMED_VIEW_KEY, view)'), read = page.indexOf('readView(FRAMED_VIEW_KEY, framedKeptView)');
   assert.ok(write > 0 && read > write, 'the write stands before the link effect, or it would overwrite what that effect reads');
   assert.match(page.slice(write - 90, write), /isFramed\(\) && selected && spec && !linkTarget\.current/);
-  assert.match(page.slice(read - 260, read), /link\.view\) \?\? \(link\.die \? 'motors' : \(isFramed\(\)/);
+  assert.match(page.slice(read - 260, read), /const kept = isFramed\(\) \? $/);
+});
+
+test('a room without a kept view shows the model of its project, when it has one', () => {
+  const page = readFileSync(new URL('../components/DevelopmentPage.tsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  assert.match(page, /if \(isFramed\(\) && !link\.view && !link\.die && !kept\) \{\n\s+void cadApi\.list\(link\.id\)/);
+  assert.match(page, /list\.models\.length > 0 && currentProjectRef\.current === link\.id && viewRef\.current === 'specification'\) void openTab\('model3d'\)/);
+});
+
+test('beside the chat editing starts only when the pointer comes to the model', () => {
+  const page = readFileSync(new URL('../../../components/model3d/ProjectCadModels.tsx', import.meta.url), 'utf8');
+  assert.match(page, /useState\(\(\) => !isFramed\(\)\)/);
+  assert.match(page, /if \(!near \|\| !model \|\| !list\.can_edit/);
+  assert.match(page, /onPointerEnter=\{near \? undefined : \(\) => setNear\(true\)\}/);
 });

@@ -1,7 +1,7 @@
 /** What the application draws around itself inside the chat's frame (lib/framed): one small link to AeroStator instead of the header and the
  *  menu, the notice for an action that opens in a tab of its own, and the page shown instead of a view the frame does not have. */
 import React, { useEffect, useMemo, useState } from 'react';
-import { Alert, Box, Button, CircularProgress, CssBaseline, Snackbar, ThemeProvider, Typography } from '@mui/material';
+import { Alert, Box, Button, CircularProgress, CssBaseline, IconButton, Snackbar, ThemeProvider, Tooltip, Typography } from '@mui/material';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import { useTranslation } from 'react-i18next';
 import BackToListButton from './BackToListButton';
@@ -19,6 +19,20 @@ export const OwnTabButton: React.FC<{ label: string; variant?: 'text' | 'contain
       onPointerEnter={refresh} onPointerDown={refresh} onFocus={refresh}
       onClick={(e: React.MouseEvent<HTMLAnchorElement>) => { e.currentTarget.href = ownTabHref(); }}
       sx={{ textTransform: 'none', whiteSpace: 'nowrap' }}>{label}</Button>
+  );
+};
+
+/** The same link as a sign at the end of a page's own row; the line of FramedBar goes while it is shown (App: `:has`). */
+export const OwnTabIcon: React.FC = () => {
+  const { t } = useTranslation('common');
+  const [href, setHref] = useState(ownTabHref);
+  const refresh = () => setHref(ownTabHref());
+  return (
+    <Tooltip title={t('framed.openApp')}>
+      <IconButton data-framed-open data-testid="framed-open-icon" component="a" href={href} target="_blank" rel="noopener" aria-label={t('framed.openApp')} color="primary"
+        onPointerEnter={refresh} onPointerDown={refresh} onFocus={refresh}
+        onClick={(e: React.MouseEvent<HTMLAnchorElement>) => { e.currentTarget.href = ownTabHref(); }} sx={{ flexShrink: 0 }}><OpenInNewIcon sx={{ fontSize: 18 }} /></IconButton>
+    </Tooltip>
   );
 };
 

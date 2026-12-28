@@ -26,7 +26,8 @@ def _locations(conf: str):
 
 
 LOCATIONS = _locations(CONF)
-FRAMED = {name: body for name, body in LOCATIONS if "frame-ancestors" in body}
+EDITOR = re.search(r"    location \^~ /cad-editor/ \{\n.*?\n    \}\n", CONF, re.S).group(0)
+FRAMED = {name: body for name, body in LOCATIONS if "frame-ancestors" in body and "cad-editor" not in name}
 PATTERNS = [re.compile(n.split(None, 1)[1]) for n in FRAMED if n.startswith("~")]
 
 
@@ -36,7 +37,7 @@ def _may_be_framed(path: str) -> bool:
 
 def test_three_places_and_only_the_chat():
     assert len(FRAMED) == 3 and "^~ /embed/project/" in FRAMED and len(PATTERNS) == 2, list(FRAMED)
-    assert CONF.count("frame-ancestors") == 3
+    assert CONF.replace(EDITOR, "").count("frame-ancestors") == 3
     for name, body in FRAMED.items():
         assert CHAT in body, name
         assert "X-Frame-Options" not in body, name
@@ -44,10 +45,10 @@ def test_three_places_and_only_the_chat():
 
 
 def test_no_other_location_may_be_framed():
-    # the CAD editor's own files are framed by our own pages (same origin) and by nobody else
-    own = re.search(r"    location \^~ /cad-editor/ \{\n.*?\n    \}\n", CONF, re.S)
-    assert own and set(re.findall(r"add_header X-Frame-Options (\S+)", own.group(0))) == {"SAMEORIGIN"}
-    options = re.findall(r"add_header X-Frame-Options (\S+)", CONF.replace(own.group(0), ""))
+    # the CAD editor's own files stand in our own page, and that page may stand in the chat's frame: these two addresses and nobody else
+    assert set(re.findall(r"frame-ancestors ([^;\"]+)", EDITOR)) == {"'self' " + CHAT} and "X-Frame-Options" not in EDITOR
+    assert EDITOR.count("nosniff") == EDITOR.count("frame-ancestors") == 4
+    options = re.findall(r"add_header X-Frame-Options (\S+)", CONF.replace(EDITOR, ""))
     assert options and set(options) == {"DENY"}
     # nginx drops inherited headers in a location that has its own add_header: a page location must repeat DENY
     for name, body in LOCATIONS:

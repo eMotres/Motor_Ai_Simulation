@@ -20,7 +20,7 @@ def test_nginx_cad_editor_static_contract():
     block = re.search(r"location \^~ /cad-editor/ \{(?P<body>.*?)(?=\n    \})", text, re.S).group("body")
     assert "root /srv/web;" in block
     assert "gzip_static on;" in block
-    assert "X-Frame-Options SAMEORIGIN always;" in block
+    assert "X-Frame-Options" not in block
     assert "X-Content-Type-Options nosniff always;" in block
     assert "try_files $uri =404;" in block
     assert "application/wasm wasm" in block

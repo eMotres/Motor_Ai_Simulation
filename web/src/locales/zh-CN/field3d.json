@@ -17,6 +17,8 @@
   "loading": "加载中",
   "contextLost": "三维视图丢失了显卡上下文；请刷新页面",
   "outdated": "本次计算之后二维侧有改动：{changes}。该三维计算已过期。",
+  "otherPoint": "这是工作点 {run} 的三维计算。二维侧当前选择的是 {now}。",
+  "runPoint": "计算 {point}",
   "parts": "零件",
   "unchecked2d": "已存的二维计算未记录其对应的几何",
   "from2d": {
@@ -277,7 +279,20 @@
     "cells": "逐单元",
     "picture": "保存图片"
   },
+  "scale": {
+    "rest": "部件",
+    "coil": "绕组"
+  },
+  "winding": {
+    "oneCoil": "端部绕组只对一个线圈计算，再按各线圈电流的相位转用到其他线圈。引出线只计均匀分布的电流。",
+    "old": "本次计算未保存绕组内的该场量。请重新计算此工况。",
+    "never": "此类计算不提供绕组内的该数值。"
+  },
   "section": {
+    "button": "剖面",
+    "move": "移动剖面",
+    "other": "从另一侧观察",
+    "close": "关闭剖面",
     "endFace": "端面",
     "endFaceTip": "铁心前方的磁场：紧贴端面外侧的平面，带箭头，沿轴向观察",
     "front": "前端",
@@ -480,6 +495,7 @@
     "simplified_end_turns": "端部绕组为简化模型",
     "daxis_2d_elsewhere": "二维工况点的 d 轴与本模型求得的位置不一致；计算采用本模型自身的 d 轴",
     "magnets_still_losing": "计算结束时磁钢仍在退磁：实际损失不低于所示数值",
+    "copper_picture_apart": "线圈上显示的损耗密度之和与表中铜损相差超过 1 %：请以表中数值为准，不要使用该图",
     "work_apart": "平均转矩与一个周期内电流所做的功相差超过 1 %：请勿使用这些数值",
     "sleeve_currents_missing": "磁钢外的护套导电：其涡流损耗尚未计算",
     "sleeve_conductivity_unknown": "磁钢外护套的材料卡未给出电导率：其损耗未知，因此不给出合计",

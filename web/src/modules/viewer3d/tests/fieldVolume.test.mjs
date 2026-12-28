@@ -194,3 +194,25 @@ test('the winding: strips of their own, a value per strip', () => {
   assert.deepEqual([...new Set(s.val)].sort(), [7, 9]);
   near(area(v.surfaceSoup(null, { use: all, smooth: true, copies: [0], closed: true })), 2 * (4 * 5 + 2), 1e-4);
 });
+
+/** Two pieces of one strip along z, as the solver writes them: no node shared, and which sides lie on the surface. */
+function strip(copies = [{}]) {
+  const piece = (z0, z1) => [z0, z1].flatMap((z) => [[2, 1, z], [3, 1, z], [3, 0, z], [2, 0, z]]), K = 2, x = new Float32Array(24 * K);
+  [piece(0, 1), piece(1, 2)].forEach((b, i) => b.forEach((p, c) => p.forEach((v, d) => { x[d * 8 * K + c * K + i] = v; })));
+  return volumeFrom(pack({ kind: 'hex', regions: [{ id: 64, name: 'coil_A', kind: 'coil', phase: 'A' }], symmetry: { sector_deg: 360 / copies.length, copies } },
+    { x: { data: x, shape: [3, 8, K] }, cell_region: { data: Int16Array.of(64, 64), shape: [K] }, faces: { data: Uint8Array.of(0b111101, 0b111110), shape: [K] } }));
+}
+test('the pieces of a strip: only its outside is drawn, values run on from piece to piece, the cut is painted', () => {
+  const v = strip(), o = { use: all, smooth: false, copies: [0], closed: true };
+  near(area(v.surfaceSoup(null, o)), 4 * 2 + 2, 1e-5); assert.equal(v.nNodes, 12);
+  v.setField('coil_J', { comps: 1, location: 'cell', data: Float32Array.of(2, 4) });
+  const s = v.cutPlane([0, 0, 1], 0.5, { field: 'coil_J', part: 'value' }, { use: all, smooth: false }); near(area(s), 1, 1e-5); assert.deepEqual([...new Set(s.val)], [2]);
+  const mid = v.cutPlane([0, 0, 1], 1 - 1e-4, { field: 'coil_J', part: 'value' }, { use: all, smooth: true }); for (const x of mid.val) assert.ok(x > 2.3 && x < 3.7, `${x}`);
+});
+test('a current along the wire turns round in every other sector, its size does not', () => {
+  const v = strip([{ rot_deg: 0, sign: 1 }, { rot_deg: 180, sign: -1 }]); for (const f of ['coil_J', 'coil_J_eddy']) v.setField(f, { comps: 1, location: 'cell', data: Float32Array.of(-5, 7) });
+  assert.deepEqual([...v.scalar({ field: 'coil_J', part: 'value' }, 1, false)].filter((_, i, a) => a.indexOf(a[i]) === i).sort(), [-7, 5]);
+  for (const c of [0, 1]) assert.deepEqual([...new Set(v.scalar({ field: 'coil_J_eddy', part: 'mag' }, c, false))].sort(), [5, 7]);
+  const r = v.range({ field: 'coil_J', part: 'value' }, false, all, true); assert.equal(r.min, -7); assert.equal(r.max, 7);
+  v.setField('coil_p', { comps: 1, location: 'cell', data: Float32Array.of(1, 2) }); assert.deepEqual([...new Set(v.scalar({ field: 'coil_p', part: 'value' }, 1, false))].sort(), [1, 2]);
+});

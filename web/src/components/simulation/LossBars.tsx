@@ -20,7 +20,7 @@ const LossBars: React.FC<Props> = ({ summary, mech, k3dBasis, rf, dim, off, plot
   if (!bars.length) return null;
   return (
     <PlotCard area="loss" title={tx('page.lossesW')} note="W" height={null} dim={dim} off={off}>
-      <LossBarList bars={bars.map((b) => ({ key: b.key, label: tx(`page.loss.${b.key}`), tip: tileTooltip(b.tile, tc) ?? '', w: b.w, warn: b.tile.level === 'warn' }))} />
+      <LossBarList bars={bars.map((b) => ({ key: b.key, label: tx(`page.loss.${b.key}`), tip: tileTooltip(b.tile, tc), w: b.w, warn: b.tile.level === 'warn' }))} />
       {/* the losses over the period, drawn by the charts of the run */}
       <Box ref={plotRef} data-testid="sim-loss-curve" sx={{ height: 190, mt: 1.5, '&:empty': { display: 'none' } }} />
     </PlotCard>

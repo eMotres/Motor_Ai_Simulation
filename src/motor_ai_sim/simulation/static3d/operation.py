@@ -140,6 +140,7 @@ class Operation:
         self.on_step: Optional[Callable[[int, float], None]] = None                           #: told the number and the misfit of every Newton step with ends; it may raise
         self.on_results: Optional[Callable[[float], None]] = None                             #: told how much of the work behind the last field of a period is done, 0 to 1; it may raise
         self.steel: Dict[str, SheetLoss] = {}                                                 #: the fields in the sheets of the last period, for pictures
+        self.copper: Tuple[Optional[SlotLoss], Optional[StripLoss]] = (None, None)            #: the same of the strips, in the stack and in the end turns
 
     # ── positions ──
     def _model(self, base: OmegaModel, j: int) -> OmegaModel:
@@ -409,7 +410,8 @@ class Operation:
         ``every``: only every so many-th position.  ``slopes``: positions at which the incremental inductances are made, once, around what was solved last there:
         ``points[..]["whole"]["slope"]``.
         ``keep`` = ``{"flat" | "whole": {name: (positions or None for all, function, arguments after the solution ...)}}``: more to bring from the fields, in
-        ``points[..]["kept"]``.  ``density``: the losses of the sheets also per volume, and in ``magnets`` the maps of :meth:`magnets.MagnetLoss.maps`.
+        ``points[..]["kept"]``.  ``density``: the losses of the sheets also per volume, in ``magnets`` the maps of :meth:`magnets.MagnetLoss.maps`, and in ``slots``
+        and ``strips`` the ``currents`` of every harmonic, whose places are those of :attr:`copper`.
 
         ``wear``: the magnets start as new and may lose remanence under this very load.  The rotor goes round until they are settled, and everything is of the last
         round; ``lost`` says what they have lost (as :meth:`demagnetise`), and they stay so."""
@@ -521,7 +523,7 @@ class Operation:
             self._everybody("_drop_slopes")
         told(0.95)
         for k, m in slots.items():
-            out["slots" if k == "whole" else "flat_slots"] = m.loss(rpm / 60.0 * p, answer[k])
+            out["slots" if k == "whole" else "flat_slots"] = m.loss(rpm / 60.0 * p, answer[k], currents=density and k == "whole")
         if slots:                                                                             # without current the rotor pays for all of it
             q = out["flat_slots"]
             q["rotor_share"] = q["from_the_rotor"] / q["loss"] if amp else 1.0
@@ -529,9 +531,9 @@ class Operation:
             out["slots"]["rotor_share"] = out["flat_slots"]["rotor_share"]
         if strips is not None:
             coil = self.machine.coil
-            out["strips"] = dict(strips.loss(rpm / 60.0 * p), plain=strip_resistivity * float(current_rms) ** 2 * 2.0 * float(strips.length.sum()) * coil.turns * strips.coils
+            out["strips"] = dict(strips.loss(rpm / 60.0 * p, currents=density), plain=strip_resistivity * float(current_rms) ** 2 * 2.0 * float(strips.length.sum()) * coil.turns * strips.coils
                                  / (coil.strip_w * coil.strip_h * 1e-6))
-        self.steel = steel
+        self.steel, self.copper = steel, (slots.get("whole"), strips)
         return out
 
     def _through(self, js: Sequence[int], amp: float, gamma_deg: float, ends: bool, wanted: Dict[str, Dict[str, Tuple[Any, ...]]],

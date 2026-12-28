@@ -77,3 +77,9 @@ t('the page begins with the model of the motor in work, unless another one was c
   assert.equal(at('D2', 'L10', { id: 'a', motor: P.motorKey({ die: 'D2', config: 'L10' }) }), 'a', 'his own choice stays'); assert.equal(at('D2', 'L10', { id: 'a', motor: 'other' }), 'b');
   assert.equal(P.firstModel([], { die: 'D1', config: 'L10' }, null), undefined);
 });
+
+t('the editor takes the colours of the page', () => {
+  assert.deepEqual(P.editorLook('light', '#f7f6f3'), { theme: 'light', viewport_background: [247, 246, 243] });
+  assert.deepEqual(P.editorLook('dark', '#0F172A'), { theme: 'dark', viewport_background: [15, 23, 42] });
+  assert.equal(P.editorLook('light', 'rgb(1,2,3)').viewport_background, null);
+});

@@ -199,18 +199,22 @@ class SlotLoss:
                 out.append((h, np.concatenate([q.reshape(self.z.size, -1) for q in later], 1).T))
         return out
 
-    def loss(self, frequency: float, iron: np.ndarray, *, slip: Any = None, harmonics: int = 15) -> Dict[str, Any]:
+    def loss(self, frequency: float, iron: np.ndarray, *, slip: Any = None, harmonics: int = 15, currents: bool = False) -> Dict[str, Any]:
         """Watts beyond the plain resistance in the slots of the whole machine at the electrical ``frequency`` [Hz], over the harmonics, the slabs [W/m of machine] and
         the strips of a coil; ``without_reaction``: the same if the extra currents had no field.  What lies above ``up_to_harmonic`` is left out.  ``slip``: the ties of
-        the rotor position ``iron`` belongs to, if it is not the first one.  ``from_the_rotor``: the part of the watts that brakes it, if :attr:`pushed` is there."""
+        the rotor position ``iron`` belongs to, if it is not the first one.  ``from_the_rotor``: the part of the watts that brakes it, if :attr:`pushed` is there.
+        ``currents``: also the current density beyond the even one along the shaft, per harmonic ``(harmonic, (coils of the sector, sides +x and -x, strips, points
+        across from the tooth outward, points over the thickness from the gap side, slabs))``, peak values, complex."""
         plane = self._plane if slip is None else self._plane.with_slip(slip)
         bars = Bars(potential_space(plane, self.section.antiperiodic), iron, self._xy, self._area, self._bar, self.rho, self._turned)
         w0, k, h = 2.0 * math.pi * frequency, 2.0 * self.section.n_sectors, 0
         per_slab, plain, by = np.zeros(self.z.size), 0.0, []
         strips = np.zeros((len(self.coils) * 2 * self.shape[1], self.z.size))
-        push, drawn = dict(self.potentials(harmonics, self.pushed)) if self.pushed else {}, 0.0
+        push, drawn, flows = dict(self.potentials(harmonics, self.pushed)) if self.pushed else {}, 0.0, []
         for h, A in self.potentials(harmonics):
             J = bars.currents(A, h * w0)
+            if currents:
+                flows.append((h, J.reshape(len(self.coils), 2, self.shape[1], self.shape[2], -1, self.z.size)))
             if h in push:
                 drawn -= 0.5 * k * w0 * float((self._area[:, None] * (J * np.conj(push[h])).real).sum(0) @ self.height)
             p = 0.5 * self.rho * np.asarray(bars._sum @ np.abs(J) ** 2)                      # (strips of the sector, slabs) [W/m]
@@ -220,6 +224,6 @@ class SlotLoss:
             plain += k * float(0.5 * (h * w0) ** 2 / self.rho * (self._area[:, None] * np.abs(bars.uneven(A)) ** 2).sum(0) @ self.height)
         each = strips.reshape(len(self.coils), 2, self.shape[1], self.z.size)
         loss = k * float(per_slab @ self.height)
-        return {"loss": loss, **({"from_the_rotor": loss - drawn} if self.pushed else {}), "without_reaction": plain, "by_frequency": by, "up_to_harmonic": h, "per_metre": (k / 2.0 * per_slab).tolist(),
+        return {"loss": loss, **({"from_the_rotor": loss - drawn} if self.pushed else {}), **({"currents": flows} if currents else {}), "without_reaction": plain, "by_frequency": by, "up_to_harmonic": h, "per_metre": (k / 2.0 * per_slab).tolist(),
                 "height_mm": (self.height / MM).tolist(), "by_strip": (k * each.sum((0, 1)) @ self.height).tolist(), "strips_W_m": each,
                 "width_over_skin_depth": self.coil.strip_w * MM / math.sqrt(2.0 * self.rho / (w0 * MU0))}

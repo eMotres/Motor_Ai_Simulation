@@ -17,6 +17,8 @@
   "loading": "Loading",
   "contextLost": "The 3-D view lost the graphics card; reload the page",
   "outdated": "Changed in 2-D after this run: {changes}. This 3-D run is outdated.",
+  "otherPoint": "This is the 3-D run of the point {run}. In 2-D the point {now} is chosen.",
+  "runPoint": "Calculate {point}",
   "parts": "Parts",
   "unchecked2d": "The stored 2-D run does not say which geometry it was computed for",
   "from2d": {
@@ -277,7 +279,20 @@
     "cells": "Per element",
     "picture": "Picture"
   },
+  "scale": {
+    "rest": "Parts",
+    "coil": "Winding"
+  },
+  "winding": {
+    "oneCoil": "The end turns are calculated for one coil and carried over to the others with the phase of their current. The leads carry the evenly spread current only.",
+    "old": "The winding has no values of this field in this run. Run the point again to get them.",
+    "never": "This kind of run gives no such values in the winding."
+  },
   "section": {
+    "button": "Section",
+    "move": "Move the section",
+    "other": "Look from the other side",
+    "close": "Close the section",
     "endFace": "End face",
     "endFaceTip": "The field in front of the stack: a plane just outside the end face with arrows, seen along the shaft",
     "front": "Front",
@@ -480,6 +495,7 @@
     "simplified_end_turns": "Simplified end turns",
     "daxis_2d_elsewhere": "The d axis of the 2-D point is not where this model finds it; the run used its own",
     "magnets_still_losing": "The magnets were still losing remanence when the run stopped: the loss is at least the one shown",
+    "copper_picture_apart": "The loss density drawn on the coils adds up to more than 1 % off the copper loss of the table: trust the table, not the picture",
     "work_apart": "The mean torque and the work of the currents over the period are more than 1 % apart: do not use the numbers",
     "sleeve_currents_missing": "The sleeve around the magnets conducts: the loss of its eddy currents is not calculated yet",
     "sleeve_conductivity_unknown": "The card of the sleeve around the magnets does not say how well it conducts: its loss is not known, so there is no total",

@@ -143,6 +143,80 @@ def test_no_other_folder(store, model, version):
         Q.folder(store[1], model, version)
 
 
+def test_all_versions_keeps_every_project_pin(store):
+    models, out, _cli = store
+    (models / "m1" / "v0002.sc").write_text("synthetic second draft")
+    assert [j.version for j in Q.wanted(models)] == ["v0002.sc"]
+    assert [j.version for j in Q.wanted(models, all_versions=True)] == ["v0001.sc", "v0002.sc"]
+
+
+def test_project_pass_retains_more_than_keep_versions_and_catalogue_pass_prunes(store, monkeypatch):
+    models, out, _cli = store
+    for number in range(2, Q.KEEP + 3):
+        (models / "m1" / f"v{number:04d}.sc").write_text("{}")
+
+    def stub_build(_models, output, model, version, config="", parameters=None, **_kw):
+        Q.folder(output, model, version, config).mkdir(parents=True, exist_ok=True)
+        return Q._write_state(output, model, version, config, state="done", message="")
+
+    monkeypatch.setattr(Q, "build_one", stub_build)
+    assert Q.one_pass(models, out, all_versions=True) == Q.KEEP + 2
+    expected = [f"v{number:04d}" for number in range(1, Q.KEEP + 3)]
+    assert sorted(p.name for p in (out / "m1").iterdir()) == expected
+    assert Q.one_pass(models, out, all_versions=True) == 0
+
+    # The catalogue default still processes only its newest draft and prunes old outputs.
+    (models / "m1" / f"v{Q.KEEP + 3:04d}.sc").write_text("{}")
+    assert Q.one_pass(models, out) == 1
+    assert sorted(p.name for p in (out / "m1").iterdir()) == expected[-(Q.KEEP - 1):] + [f"v{Q.KEEP + 3:04d}"]
+
+
+def test_poll_interval_is_per_invocation_and_catalogue_default_stays_30(store, monkeypatch):
+    models, out, _cli = store
+    seen = []
+
+    class StopLoop(Exception):
+        pass
+
+    monkeypatch.setattr(Q, "one_pass", lambda *_args, **_kw: 0)
+    monkeypatch.setattr(Q, "_only_worker", lambda _out: object())
+    monkeypatch.setattr(Q.signal, "signal", lambda *_args: None)
+
+    def stop_after_sleep(seconds):
+        seen.append(seconds)
+        raise StopLoop
+
+    monkeypatch.setattr(Q.time, "sleep", stop_after_sleep)
+    for option in ([], ["--poll-seconds", "3"]):
+        with pytest.raises(StopLoop):
+            Q.main(["run", "--models", str(models), "--out", str(out), "--loop", *option])
+    assert seen == [30, 3] and Q.POLL_S == 30
+    for invalid in ("0", "-1", "301", "nan", "1.5"):
+        with pytest.raises(SystemExit):
+            Q.main(["run", "--poll-seconds", invalid])
+    unit = (ROOT / "deploy" / "systemd" / "motres-solidcraft-project.service").read_text(encoding="utf-8")
+    assert "--all-versions --poll-seconds 3" in unit and "[Install]" not in unit
+
+
+def test_worker_rejects_symlinked_source_and_output(store, tmp_path):
+    models, out, _cli = store
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    try:
+        (out / "m1").symlink_to(outside, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks unavailable")
+    with pytest.raises(ValueError):
+        Q.folder(out, "m1", "v0001.sc")
+    (out / "m1").unlink()
+    source = models / "m1" / "v0001.sc"
+    source.rename(models / "m1" / "saved.sc")
+    source.symlink_to(models / "m1" / "saved.sc")
+    assert list(Q.newest(models)) == []
+    with pytest.raises(ValueError):
+        Q.build_one(models, out, "m1", "v0001.sc")
+
+
 def test_the_image_has_every_module_the_worker_needs(tmp_path):
     text = (ROOT / "deploy" / "Dockerfile.solidcraft").read_text(encoding="utf-8")
     for line in text.splitlines():

@@ -15,6 +15,8 @@ export interface UnifiedViewerProps {
   sourceKey: string;
   resetKey: string;
   glbUrl?: string | null;
+  /** A caller-owned scene, such as a project assembly. ModelCanvas clones and owns its displayed copy. */
+  objectScene?: ObjectSceneAdapter | null;
   activeParts?: ActiveMeshPart[] | null;
   toolbarSpec: ViewerToolbarSpec;
   tree?: PartTreeProps['nodes'] | null;
@@ -83,7 +85,7 @@ const UnifiedViewer: React.FC<UnifiedViewerProps> = (p) => {
   const selectedKey = p.selectedKey === undefined ? localSelected : p.selectedKey;
   const tree = p.tree ?? [];
   const activeScene = useMemo(() => p.activeParts ? buildActiveScene(p.activeParts, p.sourceKey) : null, [p.activeParts, p.sourceKey]);
-  const objectScene: ObjectSceneAdapter | null = activeScene;
+  const objectScene: ObjectSceneAdapter | null = p.objectScene ?? activeScene;
   useEffect(() => {
     if (initialized.current !== resetKey) {
       initialized.current = resetKey; initializedWithRows.current = false;

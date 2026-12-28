@@ -428,3 +428,17 @@ def test_http_geometry_reads_named_yaml_without_mutation(bridge, tmp_path, monke
                        json={"based_on": "v0001.sc", "text": _design()})
     assert saved.status_code == 200
     assert {p: p.read_bytes() for p in before} == before
+
+
+def test_a_model_that_is_no_motor_opens_without_application_values(bridge):
+    client, model, original = bridge
+    note = model / "model.json"
+    note.write_text(json.dumps({"id": "synthetic", "title": "Vehicle", "config": "tracks"}), encoding="utf-8")
+    listed = client.get("/api/cad-editor/models", headers=_admin()).json()["models"]
+    assert [(m["title"], m.get("die")) for m in listed] == [("Vehicle", None)]
+    assert client.get("/api/cad-editor/models/synthetic/parameters", headers=_admin()).json() == {"parameters": []}
+    minted = client.post("/api/cad-editor/models/synthetic/ticket", headers=_admin(), json={}).json()
+    assert client.get(minted["path"]).content == original
+    for wrong in ({"die": ""}, {"die": None}, {"die": "../x"}):
+        note.write_text(json.dumps({"id": "synthetic", "title": "Vehicle", "config": "tracks", **wrong}), encoding="utf-8")
+        assert client.get("/api/cad-editor/models/synthetic/parameters", headers=_admin()).status_code == 404, wrong

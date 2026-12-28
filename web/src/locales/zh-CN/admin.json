@@ -522,6 +522,7 @@
     "constant": "参数映射将此项设为常量",
     "invalidTarget": "无法应用应用中的数值",
     "invalidModel": "模型参数没有数值",
+    "noRight": "您目前没有保存此模型的权限。",
     "exportFailed": "编辑器未导出 JSON 设计。"
   }
 }

@@ -127,7 +127,8 @@ const AdminPanel: React.FC = () => {
             ...(directoryWaitingCount > 0 ? { directory: directoryWaitingCount } : {}),
           }}
         />
-        <Box sx={{ flex: 1, minWidth: 0, overflowY: 'auto', pr: 0.5 }}>
+        {/* the model editor fills the page to its edges: no gap under the menu, one scroll bar less */}
+        <Box sx={section === 'cadEditor' ? { flex: 1, minHeight: 0, minWidth: 0, overflow: 'hidden', m: -2 } : { flex: 1, minWidth: 0, overflowY: 'auto', pr: 0.5 }}>
           {renderSection()}
         </Box>
       </Box>

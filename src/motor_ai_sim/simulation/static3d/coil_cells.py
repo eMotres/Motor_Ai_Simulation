@@ -12,6 +12,9 @@ What the picture stands on:
 * the two models meet at the end face of the stack.  Nothing is smoothed there, :meth:`CoilCells.step` says how far they are apart;
 * the 3-D model has the bend at both ends.  The crossings show what the bend shows at the mirrored place, and halfway down to the next layer half of each;
 * the end turns are calculated for one coil; the others carry the same, as much later as their current is;
+* the loss model takes every thread of a bend as long as the middle of its strip, here the inner ones are shorter and the outer ones longer.  Every cell keeps its
+  watts, so its loss density is that of the loss model times (length of the middle / its own length): more at the inner side of a bend, less at the outer one, and the
+  sum is that of the table;
 * of the leads only the even current is known;
 * the flux density is that of the solved field, in which every strip has its current spread evenly.
 
@@ -83,6 +86,8 @@ class CoilCells:
         for k, v in flat.items():
             setattr(self, k, v[..., there])
         self.size = int(self.volume.size)
+        section = np.unique(self.piece, return_inverse=True)[1].reshape(-1)
+        self._stretch = (np.bincount(section, self.volume) / np.bincount(section))[section] / self.volume      # of the middle of the strip against the cell's own length
 
     # ── the body ──
 
@@ -210,7 +215,7 @@ class CoilCells:
         plain = 0.5 * resistivity * sum(abs(v) ** 2 for v in even.values())
         out["J_eddy"] = self._of(slot[0], end[0], math.nan)
         out["J"] = now + np.where(np.isfinite(out["J_eddy"]), out["J_eddy"], 0.0)
-        out["p"] = self._of(slot[1], end[1], plain)
+        out["p"] = self._of(slot[1], end[1], plain) * self._stretch
         return out
 
     # ── checks ──

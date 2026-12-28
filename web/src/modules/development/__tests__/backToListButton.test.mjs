@@ -99,8 +99,8 @@ test('Projects tab: exactly ONE return to the project list, for every role and e
   assert.equal((page.match(/<BackToListButton\b/g) || []).length, 1);
   assert.ok(!page.includes('ArrowBackIcon'), 'no other arrow in the page');
   assert.ok(!page.includes("{tr('back')}</Button>"), 'the body text button is gone');
-  // the title row now starts with the title itself: no empty slot left before it
-  assert.ok(page.includes("<Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1.5, flexWrap: 'wrap' }}><Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, flex: 1"));
+  // the name follows the button in the header row (owner 2026-12-28), before the sub-tabs
+  assert.ok(page.indexOf('<BackToListButton') < page.indexOf('data-header-title') && page.indexOf('data-header-title') < page.indexOf('<SubTabs value={view}'));
   // the header button is not behind a role or a tab: it sits in <HeaderTabs> outside every view / role condition
   // (the one exception: the chat's frame shows a single project and has no list to return to)
   const block = page.slice(page.indexOf('<HeaderTabs tab="development">'), page.indexOf('<SubTabs')).replace('{!isFramed() && <BackToListButton', '<BackToListButton');

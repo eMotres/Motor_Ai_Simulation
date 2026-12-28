@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import json
 import stat
 import sys
 
@@ -217,3 +218,16 @@ def test_a_surface_without_a_volume_is_compared_by_its_box():
     def doc(z):
         return {"bodies": [{"name": "mask", "volume_mm3": None, "bbox": {"min": [0, 0, z], "max": [1, 1, z]}}]}
     assert SC._shape(doc(0)) == SC._shape(doc(0)) != SC._shape(doc(1))
+
+
+def test_a_size_the_table_of_the_model_holds_switches_its_row_on(tmp_path):
+    """The row sets the length and what belongs to it; a value that no row has stays a plain parameter."""
+    m = tmp_path / "m.json"
+    m.write_text(json.dumps({"configs": {"columns": [{"suppress_occurrence": 7}, {"param": "motor_length"}],
+                                         "rows": [{"name": "L12", "cells": ["false", "12 mm"]}, {"name": "L20", "cells": ["true", "20 mm"]}]}}))
+    first, more = S.sizes(str(m), {"motor_length": "20mm", "air_gap": "0.3 mm"})
+    assert [c["params"]["row"] for c in first] == ["L20"] and more == ["--param", "air_gap=0.3 mm"]
+    assert S.sizes(str(m), {"motor_length": "15 mm"}) == ([], ["--param", "motor_length=15 mm"])
+    assert S.sizes(str(m), None) == ([], [])
+    m.write_text("{}")
+    assert S.sizes(str(m), {"motor_length": "20 mm"}) == ([], ["--param", "motor_length=20 mm"])

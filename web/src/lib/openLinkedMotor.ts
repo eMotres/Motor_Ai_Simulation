@@ -4,7 +4,8 @@ import { applyCatalogDuty } from './catalogDutyApply';
 import { defaultDutyOf, type RowCfg } from './catalogRows';
 import { fetchFamilyTree } from './familyTree';
 import { getLastMotorState } from './lastMotor';
-import { setLinkedMotor, setLinkedRun } from './linkedMotor';
+import { activeDuty } from './dutySettings';
+import { alreadyInWork, setLinkedMotor, setLinkedRun } from './linkedMotor';
 import { canWriteServer } from './localAuth';
 import { useMotorStore } from '../stores/motorStore';
 import type { LinkedMotor } from './tabRoute';
@@ -16,8 +17,7 @@ async function inWork(m: LinkedMotor, canWrite: boolean): Promise<boolean> {
   if (!canWrite) { const s = getLastMotorState() as { status: string; selection?: { die?: string; config?: string } | null }; return s.status === 'loaded' && s.selection?.die === m.die && s.selection?.config === m.config; }
   if (!useMotorStore.getState().geometry) return false;
   const r = await fetch(`${API}/api/family/context`, { cache: 'no-store' }).catch(() => null); if (!r?.ok) return false;
-  const c = await r.json() as { active?: boolean; die?: string; config?: string; duty?: string | null };
-  return !!c.active && c.die === m.die && c.config === m.config && (m.duty === null || c.duty === m.duty);
+  return alreadyInWork(m, await r.json(), activeDuty());
 }
 
 /** `open` shows the page the link names; `leave` a page that belongs to no motor, when nothing could be opened. */

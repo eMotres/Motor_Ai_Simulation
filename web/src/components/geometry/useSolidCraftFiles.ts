@@ -29,9 +29,10 @@ export function useSolidCraftFiles(die: string | null, config: string | null): S
         const model = solidCraftModelOf((await get('/models')).models as SolidCraftModel[], die, config);
         if (!model) { if (live) setView(null); return; }
         const base = `/models/${encodeURIComponent(model.id)}/versions/${encodeURIComponent(model.version)}`;
-        const files = await get(`${base}/files`) as SolidCraftFiles;
+        const only = model.configs && config ? `?config=${encodeURIComponent(config)}` : '';
+        const files = await get(`${base}/files${only}`) as SolidCraftFiles;
         if (!live) return;
-        setView({ ...files, version: model.version, viewUrl: viewShown(files) ? `${API}/api/cad-editor${base}/view.glb` : null, stepUrl: `${API}/api/cad-editor${base}/model.step` });
+        setView({ ...files, version: model.version, viewUrl: viewShown(files) ? `${API}/api/cad-editor${base}/view.glb${only}` : null, stepUrl: `${API}/api/cad-editor${base}/model.step${only}` });
         again = waitsForFiles(files);
       } catch { /* the present model stays on screen */ }
       if (live && again) timer = setTimeout(() => void load(), POLL_MS);

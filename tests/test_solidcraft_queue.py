@@ -43,7 +43,7 @@ def test_a_new_version_is_built_once_and_the_model_is_not_touched(store):
     assert {f.name: (f.stat().st_mtime_ns, f.read_bytes()) for f in (models / "m1").iterdir()} == before
     assert not (out / ".work").exists()
     (models / "m1" / "v0002.sc").write_text("{}")
-    assert Q.todo(models, out) == [("m1", "v0002.sc")]
+    assert Q.todo(models, out) == [Q.Job("m1", "v0002.sc")]
 
 
 def test_a_failed_build_says_why_is_not_repeated_and_does_not_stop_the_others(store):
@@ -57,7 +57,43 @@ def test_a_failed_build_says_why_is_not_repeated_and_does_not_stop_the_others(st
     assert Q.read_state(out, "m2", "v0001.sc")["state"] == "done"
     assert Q.todo(models, out) == []
     assert Q.main(["retry", "m1", "v0002.sc", "--models", str(models), "--out", str(out)]) == 0
-    assert Q.todo(models, out) == [("m1", "v0002.sc")]
+    assert Q.todo(models, out) == [Q.Job("m1", "v0002.sc")]
+
+
+SIZES = {"L12": {"motor_length": "12 mm"}, "L20 b": {"motor_length": "20 mm"}}
+
+
+def entry(models, **more):
+    (models / "m1" / "model.json").write_text(json.dumps(dict(dict(id="m1", title="M", die="d", config="L12", configs=SIZES), **more)))
+
+
+def test_one_model_gives_every_configuration_its_own_files(store):
+    models, out, cli = store
+    entry(models)
+    assert Q.one_pass(models, out, cli) == 2 and Q.one_pass(models, out, cli) == 0
+    for name, values in SIZES.items():
+        d = out / "m1" / "v0001" / "configs" / name
+        assert sorted(f.name for f in d.iterdir()) == ["manifest.json", "model.step", "state.json", "view.glb"]
+        assert json.loads((d / "manifest.json").read_text())["parameters"] == values
+        asked = (d / "model.step").read_text().splitlines()[-1]
+        assert asked == "--param motor_length=%s" % values["motor_length"]
+    assert not (out / "m1" / "v0001" / "state.json").exists()
+    entry(models, configs={**SIZES, "L20 b": {"motor_length": "21 mm"}})            # another value: only this one is made again
+    assert [j.config for j in Q.todo(models, out)] == ["L20 b"]
+    assert Q.read_state(out, "m1", "v0001.sc", "L20 b", {"motor_length": "21 mm"}) is None
+    assert Q.main(["retry", "m1", "v0001.sc", "--models", str(models), "--out", str(out)]) == 0
+    assert [j.config for j in Q.todo(models, out)] == ["L12", "L20 b"]
+
+
+@pytest.mark.parametrize("configs", [[], {}, {"L20": {"a": "1"}}, {"L12": {}}, {"L12": {"a": 1}}, {"L12": {"a": "1 mm --out x"}}, {"L12": {"--out": "1"}},
+                                     {"L12": {"a": "1"}, "../x": {"a": "1"}}, {"L12": {"a": "1"}, "L20": {"b": "1"}}])
+def test_a_wrong_entry_makes_no_files_and_does_not_stop_the_others(store, configs, capsys):
+    models, out, cli = store
+    shutil.copytree(models / "m1", models / "m2")
+    entry(models, configs=configs)
+    assert Q.todo(models, out) == [Q.Job("m2", "v0001.sc")] and "m1: model.json" in capsys.readouterr().out
+    entry(models, config=["L12"])
+    assert Q.todo(models, out) == [Q.Job("m2", "v0001.sc")]
 
 
 def test_the_time_limit_stops_the_program_too(store, tmp_path):
@@ -125,13 +161,14 @@ def test_the_image_has_every_module_the_worker_needs(tmp_path):
         assert word in unit
 
 
-def test_routes_for_administrators_only(store, monkeypatch):
+@pytest.fixture
+def page(store, monkeypatch):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
     from motor_ai_sim import auth, model3d
     from motor_ai_sim.routes import cad_editor
-    models, out, cli = store
+    models = store[0]
     monkeypatch.setattr(cad_editor, "_models", lambda: models)
     monkeypatch.setattr(auth, "_is_admin_caller", lambda a: ((True, {"uid": "admin", "role": "admin"}) if a == "Bearer admin" else
                                                               (False, {"uid": "u", "role": "engineer"}) if a else (False, None)))
@@ -140,7 +177,33 @@ def test_routes_for_administrators_only(store, monkeypatch):
     monkeypatch.setattr(model3d, "log_download", lambda rec: logged.append(rec) or rec)
     app = FastAPI()
     app.include_router(cad_editor.router)
-    c, base, ok = TestClient(app), "/api/cad-editor/models/m1/versions/v0001.sc", {"Authorization": "Bearer admin"}
+    return TestClient(app), "/api/cad-editor/models/m1/versions/v0001.sc", {"Authorization": "Bearer admin"}, logged
+
+
+def test_routes_show_the_files_of_the_asked_configuration(store, page):
+    models, out, cli = store
+    c, base, ok, logged = page
+    entry(models)
+    Q.one_pass(models, out, cli)
+    assert c.get("/api/cad-editor/models", headers=ok).json()["models"][0]["configs"] == SIZES
+    for query, size in (("", "12 mm"), ("?config=L12", "12 mm"), ("?config=L20%20b", "20 mm")):
+        assert c.get(base + "/files" + query, headers=ok).json()["state"] == "done"
+        assert c.get(base + "/view.glb" + query, headers=ok).status_code == 200
+        assert ("--param motor_length=" + size).encode() in c.get(base + "/model.step" + query, headers=ok).content
+    assert [(r["config"], r["motor_id"]) for r in logged] == [("L12", "m1-L12"), ("L12", "m1-L12"), ("L20 b", "m1-L20 b")]
+    for f in ("files", "view.glb", "model.step"):
+        assert c.get("%s/%s?config=L30" % (base, f), headers=ok).status_code == 404
+        assert c.get("%s/%s?config=..%%2F..%%2Fm2" % (base, f), headers=ok).status_code == 404
+    entry(models, configs={**SIZES, "L20 b": {"motor_length": "21 mm"}})             # the files of the old value are not shown
+    assert c.get(base + "/files?config=L20%20b", headers=ok).json()["state"] == "waiting"
+    assert c.get(base + "/model.step?config=L20%20b", headers=ok).status_code == 404
+    entry(models, configs={"L20": {}})
+    assert c.get(base + "/files", headers=ok).status_code == 404
+
+
+def test_routes_for_administrators_only(store, page):
+    models, out, cli = store
+    c, base, ok, logged = page
     for f in ("files", "view.glb", "model.step"):
         assert c.get("%s/%s" % (base, f)).status_code == 401
         assert c.get("%s/%s" % (base, f), headers={"Authorization": "Bearer other"}).status_code == 403
@@ -154,5 +217,6 @@ def test_routes_for_administrators_only(store, monkeypatch):
     assert c.get(base + "/view.glb", headers={**ok, "If-None-Match": view.headers["etag"]}).status_code == 304
     step = c.get(base + "/model.step", headers=ok)
     assert step.status_code == 200 and b"Download ID" in step.content and b"SolidCraft 0.75.0" in step.content and b"FreeCAD" not in step.content
-    assert len(logged) == 1 and logged[0]["source_file"] == "m1/v0001.sc"
+    assert len(logged) == 1 and logged[0]["source_file"] == "m1/v0001.sc" and logged[0]["motor_id"] == "m1"
+    assert c.get(base + "/files?config=c", headers=ok).status_code == 200 and c.get(base + "/files?config=x", headers=ok).status_code == 404
     assert c.get(base.replace("v0001", "v0009") + "/files", headers=ok).status_code == 404

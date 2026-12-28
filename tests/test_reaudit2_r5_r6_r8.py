@@ -310,7 +310,8 @@ def test_the_route_budget_counts_the_bearing_node_friction():
     from motor_ai_sim.simulation import bearing_holder as bh
     v = {"_p_brg_in": 2.0, "_brg_modelled": False, "_brg_at_nodes": True,
          "_p_wind_gap": 0.0, "_wind_modelled": False, "_p_wind_faces": 0.0,
-         "_gen_w": 10.0, "_p_brg_dropped": 0.0, "_p_wind_dropped": 0.0}
+         "_gen_w": 10.0, "_p_brg_dropped": 0.0, "_p_wind_dropped": 0.0, "_added_w": {"shaft": 0.0}}
+    v["_motor_map_w"] = _eval(_assigned("_motor_map_w"), v)
     v["_p_mech_in"] = _eval(_dict_value("mech_losses", "P_mech_into_map_W"), v)
     v["_p_node_gen_w"] = _eval(_assigned("_p_node_gen_w"), v)
     assert _eval(_dict_value("mech_losses", "P_mech_at_nodes_W"), v) == 2.0
@@ -328,6 +329,7 @@ def test_the_route_budget_counts_the_bearing_node_friction():
     assert got["losses_W"] + sum(sources.values()) == pytest.approx(got["losses_total_W"])
     # open shaft ends: unchanged, the friction is an element source
     v2 = dict(v, _brg_modelled=True, _brg_at_nodes=False, _gen_w=12.0)
+    v2["_motor_map_w"] = _eval(_assigned("_motor_map_w"), v2)
     v2["_p_node_gen_w"] = _eval(_assigned("_p_node_gen_w"), v2)
     v2["_p_mech_in"] = _eval(_dict_value("mech_losses", "P_mech_into_map_W"), v2)
     v2["_bn_sources"] = None

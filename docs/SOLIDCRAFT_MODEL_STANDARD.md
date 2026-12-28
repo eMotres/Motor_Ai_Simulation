@@ -13,12 +13,13 @@ data and are never stored in this repository.
    holds only 1 % gets a warning that names the steps: the bigger change may be a motor that cannot be built). Exceptions: `wire_parallel` (electrical only); `slot_hs` (the calculation does not read it);
    `wire_spacing_y` in a model with round wire (`wire_od` = the diameter with the copper area of `wire_width` x `wire_height`, plus enamel; turns touch);
    `shaft_height` (wall of the stand-in shaft of the calculation, the model draws the real shaft; reported as a note);
-   `sleeve_thickness` and `magnet_lamination` while they are 0. Counts that come from slots, poles or coils are formulas, not typed numbers.
+   `sleeve_thickness` and `magnet_lamination` while they are 0. With another `motor_length` or `stator_diameter` the check names the bodies that stay in
+   place: only bought parts and what sits on them may be there. Counts that come from slots, poles or coils are formulas, not typed numbers.
 4. **Geometry outside the key map** [`keys`]. If the calculation draws something else (`wire_omit`, `magnet_flat`, `magnet_width`,
    `magnet_pocket_clearance`, `rotor_rib_root_fillet_r`, outer notches off), the model has a parameter of the same name.
 5. **Components** [`components`, `counts`, `size`]. One `Stator` with one body, one `Rotor`, one `Magnet` (placed once per pole), one `Coil` (placed once per coil).
    There is no `Core`: the sheet pack is the Stator.
-6. **History** [`history`, `sketches`]. Sketches and steps are kept and solve without errors. Only bought parts are finished bodies.
+6. **History** [`history`, `sketches`]. Sketches and steps are kept and solve without errors, every joint holds its parts. Only bought parts are finished bodies.
 7. **Speed** [`speed`]. A full rebuild takes at most 30 s on the server. A pattern never repeats a face offset: offset and chamfer one small body, pattern
    the bodies, then join them.
 8. **Clearances** are parameters of their own (`offset_rotor`, `offset_core`, ...). They belong to the 3-D model only; with 0 the section is the calculated one.

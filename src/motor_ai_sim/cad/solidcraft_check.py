@@ -33,6 +33,8 @@ ELECTRICAL_ONLY = {"wire_parallel": "parallel wires are electrical only", "slot_
 STAND_IN = {"shaft_height": "wall of the stand-in shaft of the calculation; the model draws the real shaft"}
 #: keys a model with round wire (it has the parameter ``wire_od``) need not draw: the turns touch, the calculation spaces their equal-area rectangles
 ROUND_WIRE = {"wire_spacing_y": "round wires lie turn against turn; the spacing is that of the equal-area rectangle in the calculation"}
+#: counts whose change must add or remove bodies, and sizes whose change names the bodies that stay where they are
+COUNTS, PLACES = ("num_wires_per_slot", "wire_split"), ("motor_length", "stator_diameter")
 #: keys that draw nothing while they are zero
 NOTHING_WHEN_ZERO = ("sleeve_thickness", "magnet_lamination")
 #: geometry of the application outside the key map: what value means "not used"; anything else must have a parameter of that name in the model
@@ -168,6 +170,8 @@ def _history(facts, motor_counts, out) -> None:
             out.append(_finding("warning", "history", t["name"], "the step is switched off"))
         if t.get("type") in FINISHED and owner.get(t["name"]) in ACTIVE:
             out.append(_finding("error", "history", t["name"], "%s holds a finished body without sketches" % owner[t["name"]]))
+    for name, why in (facts.get("joints") or {}).items():
+        out.append(_finding("error", "history", name, "the joint does not hold: %s" % why))
     for p in facts["patterns"]:
         slow = [kind[i]["name"] for i in p["definition"].get("features") or () if kind.get(i, {}).get("type") in SLOW_IN_PATTERN]
         if slow:
@@ -193,7 +197,7 @@ def probe_changes(geometry: Mapping[str, Any], names: Mapping[str, str], units: 
         value = _number(geometry.get(key))
         if not value or key in ELECTRICAL_ONLY or key in STAND_IN or key.startswith("num_seg") or key.endswith("_per_segment") or key not in names:
             continue
-        if key in ("num_wires_per_slot", "wire_split"):
+        if key in COUNTS:
             out[names[key]] = "%d" % (round(value) - 1 if value > 1 else 2)
         else:
             out[names[key]] = ("%.6g %s" % (value * (1 - step), units.get(names[key]) or "")).strip()
@@ -216,6 +220,10 @@ def _probes(probes, names, round_wire, out) -> None:
             out.append(_finding("info", "follows", key, ROUND_WIRE[key]))
         elif not p["changed"]:
             out.append(_finding("error", "follows", key, "with %s no body changes" % p["expression"]))
+        elif key in COUNTS and not p.get("added", 1):
+            out.append(_finding("warning", "follows", key, "with %s the number of bodies stays: the wires must be drawn again by hand" % p["expression"]))
+        if key in PLACES and p.get("still"):
+            out.append(_finding("info", "follows", key, "bodies that stay with %s: %s" % (p["expression"], ", ".join(p["still"]))))
 
 
 def check(facts: Mapping[str, Any], geometry: Mapping[str, Any], names: Mapping[str, str], winding: Optional[Mapping[str, Any]] = None,

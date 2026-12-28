@@ -44,11 +44,14 @@ def test_three_places_and_only_the_chat():
 
 
 def test_no_other_location_may_be_framed():
-    options = re.findall(r"add_header X-Frame-Options (\S+)", CONF)
+    # the CAD editor's own files are framed by our own pages (same origin) and by nobody else
+    own = re.search(r"    location \^~ /cad-editor/ \{\n.*?\n    \}\n", CONF, re.S)
+    assert own and set(re.findall(r"add_header X-Frame-Options (\S+)", own.group(0))) == {"SAMEORIGIN"}
+    options = re.findall(r"add_header X-Frame-Options (\S+)", CONF.replace(own.group(0), ""))
     assert options and set(options) == {"DENY"}
     # nginx drops inherited headers in a location that has its own add_header: a page location must repeat DENY
     for name, body in LOCATIONS:
-        if "/index.html" in body and "add_header" in body and name not in FRAMED:
+        if "/index.html" in body and "add_header" in body and name not in FRAMED and "cad-editor" not in name:
             assert "X-Frame-Options DENY" in body, name
 
 

@@ -1,0 +1,49 @@
+export type AppParameter = { key: string; name: string; value: number | null; unit: string; scale: number; reason: string | null };
+export type ModelParameter = { name: string; value: number | null; read_only?: boolean; error?: string | null };
+export type ParameterGraph = { edges?: Array<[string, string]> };
+export type ParameterRow = AppParameter & { model: number | null; target: number | null; differs: boolean; disabledReason: string | null };
+
+export function drivesGeometry(name: string, graph: ParameterGraph): boolean {
+  const users = new Map<string, string[]>();
+  for (const edge of graph.edges ?? []) {
+    if (!Array.isArray(edge) || edge.length !== 2) continue;
+    const [user, used] = edge;
+    if (typeof user !== 'string' || typeof used !== 'string') continue;
+    users.set(used, [...(users.get(used) ?? []), user]);
+  }
+  const seen = new Set<string>();
+  const todo = [name];
+  while (todo.length) {
+    const current = todo.pop()!;
+    if (seen.has(current)) continue;
+    seen.add(current);
+    for (const user of users.get(current) ?? []) {
+      if (user.startsWith('Feature:')) return true;
+      todo.push(user);
+    }
+  }
+  return false;
+}
+
+export function parameterRows(app: AppParameter[], model: ModelParameter[], graph: ParameterGraph): ParameterRow[] {
+  const found = new Map(model.map((p) => [p.name, p]));
+  return app.map((p) => {
+    const current = found.get(p.name);
+    const modelValue = typeof current?.value === 'number' && Number.isFinite(current.value) ? current.value : null;
+    const scale = typeof p.scale === 'number' && Number.isFinite(p.scale) && p.scale !== 0 ? p.scale : NaN;
+    const target = p.value !== null && Number.isFinite(p.value) && Number.isFinite(scale) ? p.value / scale : null;
+    const sourceReason = p.reason === 'unavailable in application geometry' ? 'unavailable'
+      : p.reason === 'excluded by parameter mapping' ? 'excluded'
+      : p.reason === 'constant parameter mapping' ? 'constant' : p.reason ? 'unavailable' : null;
+    const disabledReason = sourceReason ?? (target === null ? 'invalidTarget'
+      : current ? (modelValue === null ? 'invalidModel' : current.read_only ? 'readOnly'
+        : current.error ? 'modelError' : !drivesGeometry(p.name, graph) ? 'noGeometry' : null) : 'missing');
+    const differs = target !== null && modelValue !== null && Math.abs(target - modelValue) > 1e-8 * Math.max(1, Math.abs(target), Math.abs(modelValue));
+    return { ...p, model: modelValue, target, differs, disabledReason };
+  });
+}
+
+export function expression(value: number, unit: string): string {
+  if (!Number.isFinite(value)) throw new Error('Value must be finite');
+  return `${value}${unit === 'mm' ? ' mm' : ''}`;
+}

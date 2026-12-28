@@ -54,6 +54,13 @@ def test_an_ordinary_address_stays_as_it_is(path):
     assert redact(f"GET {path} HTTP/1.1") == f"GET {path} HTTP/1.1"
 
 
+def test_cad_editor_ticket_never_appears_in_an_access_line():
+    ticket = "a" * 43
+    line = redact(f"GET /api/cad-editor/open/{ticket}/v0001.sc HTTP/1.1")
+    assert ticket not in line
+    assert "/api/cad-editor/open/[REDACTED]" in line
+
+
 def test_the_access_line_keeps_its_five_fields():
     rec = logging.LogRecord("uvicorn.access", logging.INFO, __file__, 1, '%s - "%s %s HTTP/%s" %d',
                             ("127.0.0.1:1", "GET", f"/api/auth/link/r/{FAKE}", "1.1", 200), None)
@@ -106,7 +113,8 @@ def test_the_web_server_writes_the_same_links_without_their_secret():
         return "-"
 
     for path in (f"/api/auth/link/r/{FAKE}", f"/api/auth/link/v/{FAKE}?lang=en", f"/api/order-links/{FAKE}", f"/api/comm-prefs/{TOKEN}/unsubscribe",
-                 f"/api/digest/unsubscribe/p-abc123/{TOKEN}", f"/api/verification/reply/{TOKEN}/document", f"/api/support/handoff/{FAKE}/create"):
+                 f"/api/digest/unsubscribe/p-abc123/{TOKEN}", f"/api/verification/reply/{TOKEN}/document", f"/api/support/handoff/{FAKE}/create",
+                 f"/api/cad-editor/open/{FAKE}/v0001.sc"):
         assert logged(path).endswith("/[redacted]") and FAKE not in logged(path) and TOKEN not in logged(path), path
     assert logged(f"/?reset={FAKE}") == "/" and logged(f"/api/auth/link/reset?t={FAKE}") == "/api/auth/link/reset"
     assert logged("/production/a%20b/c/documents?since=1") == "/production/a%20b/c/documents"

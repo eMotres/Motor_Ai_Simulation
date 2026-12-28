@@ -191,6 +191,7 @@ _ORDER_LINK_PATH = re.compile(r"^/api/order-links/[A-Za-z0-9_-]{20,80}$")
 
 #: The documents of the public site (routes/public_documents.py): the list of one shop SKU and the file behind a random id.  GET / HEAD only.
 _PUBLIC_DOCUMENT_PATH = re.compile(r"^/api/public/documents(/[0-9a-f]{32}/file)?$")
+_CAD_EDITOR_OPEN_PATH = re.compile(r"^/api/cad-editor/open/[A-Za-z0-9_-]{43}/v\d{4}\.sc$")
 
 
 def anonymous_allowed(path: str, method: str = "GET") -> bool:
@@ -213,6 +214,8 @@ def anonymous_allowed(path: str, method: str = "GET") -> bool:
         return True
     # a sent order's package link: the token is the credential, and only a read (GET / HEAD) is let through
     if _ORDER_LINK_PATH.fullmatch(p) or _PUBLIC_DOCUMENT_PATH.fullmatch(p):
+        return str(method or "").upper() in ("GET", "HEAD")
+    if _CAD_EDITOR_OPEN_PATH.fullmatch(p):
         return str(method or "").upper() in ("GET", "HEAD")
     return any(p == pfx or p.startswith(pfx + "/") for pfx in _ANON_OK_PREFIXES)
 
@@ -510,6 +513,9 @@ _GATED: dict[tuple[str, str], str] = {
 # family.py / presets.py / admin.py / auth_local.py protect themselves with
 # require_admin already — entries here are the belt for the rest.
 _GATED_PREFIX: list[tuple[str, str, str]] = [
+    ("GET",    "/api/cad-editor/models", "admin"),
+    ("POST",   "/api/cad-editor/models", "admin"),
+    ("PUT",    "/api/cad-editor/models", "admin"),
     ("GET",    "/api/components/", "engineer"),
     # a tab's remembered input fields — per signed-in user, the same tier as
     # the solves whose inputs they are

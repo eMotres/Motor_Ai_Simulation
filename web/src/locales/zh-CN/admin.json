@@ -7,6 +7,7 @@
     "createAgentKey": "创建智能体密钥"
   },
   "nav": {
+    "cadEditor": "模型编辑器",
     "overview": "负载",
     "users": "用户",
     "signups": "注册申请",
@@ -483,5 +484,33 @@
     "limit": "同时领用数量",
     "defaultLimit": "默认",
     "releaseConfirm": "释放 {holder} 的领用?其对 {motor} 的工作副本将被丢弃;目录不会改变。"
+  },
+  "cadEditor": {
+    "title": "模型编辑器 (SolidCraft 0.75.0)",
+    "parameters": "参数",
+    "fetchOnce": "首次加载约需下载 107 MB，之后会缓存。",
+    "computerNeeded": "模型编辑器需要电脑。",
+    "notReady": "模型编辑器尚未就绪。",
+    "noModels": "没有已存储的模型。",
+    "openFailed": "模型未能打开。",
+    "open": "打开模型",
+    "reopen": "重新打开已存版本",
+    "applyAll": "使用应用中的数值",
+    "save": "保存版本",
+    "rebuilding": "正在重建…",
+    "unsaved": "放弃未保存的模型更改吗？",
+    "name": "名称",
+    "application": "应用中的值",
+    "model": "模型中的值",
+    "readOnly": "模型参数为只读",
+    "modelError": "模型参数有错误",
+    "noGeometry": "不驱动几何形状",
+    "missing": "模型中不存在该参数",
+    "unavailable": "应用几何数据中没有此参数",
+    "excluded": "参数映射已排除此项",
+    "constant": "参数映射将此项设为常量",
+    "invalidTarget": "无法应用应用中的数值",
+    "invalidModel": "模型参数没有数值",
+    "exportFailed": "编辑器未导出 JSON 设计。"
   }
 }

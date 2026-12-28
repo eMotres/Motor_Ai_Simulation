@@ -10,7 +10,7 @@ import SubTabs from '../common/SubTabs';
 import { HeaderTabs } from '../common/PanelHeader';
 
 export type AdminSectionId =
-  | 'overview' | 'users' | 'directory' | 'signups' | 'servers' | 'usage' | 'takes' | 'catalogs' | 'motorsAccess' | 'productionAccess' | 'motorOverview' | 'projects' | 'digests' | 'logs' | 'downloads3d' | 'verification' | 'analytics' | 'activity';
+  | 'overview' | 'users' | 'directory' | 'signups' | 'servers' | 'usage' | 'takes' | 'catalogs' | 'motorsAccess' | 'productionAccess' | 'motorOverview' | 'projects' | 'digests' | 'logs' | 'downloads3d' | 'verification' | 'analytics' | 'activity' | 'cadEditor';
 
 export interface AdminSectionDef { id: AdminSectionId; label: string; badge?: number }
 
@@ -34,6 +34,7 @@ export const ADMIN_SECTIONS: { id: AdminSectionId; label: string }[] = [
   { id: 'verification', label: 'Verification' },
   { id: 'analytics', label: 'Analytics' },
   { id: 'activity', label: 'Activity' },
+  { id: 'cadEditor', label: 'Model editor' },
 ];
 
 /** The section the admin looked at last is remembered across reloads (lib/viewMemory.ts, scope `admin.section`). */

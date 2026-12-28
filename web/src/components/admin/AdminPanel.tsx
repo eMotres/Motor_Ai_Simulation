@@ -5,7 +5,7 @@
  * this file only owns the section choice (remembered in localStorage) and
  * the Invite dialog, which two sections (Users, Sign-ups) both trigger.
  */
-import React, { useState } from 'react';
+import React, { lazy, Suspense, useState } from 'react';
 import { Box } from '@mui/material';
 import AdminNav, { ADMIN_SECTIONS, useAdminSection } from './AdminNav';
 import type { AdminSectionId } from './AdminNav';
@@ -30,6 +30,10 @@ import AnalyticsSection from './sections/AnalyticsSection';
 import ActivitySection from './sections/ActivitySection';
 import DirectorySection from './sections/DirectorySection';
 import { useTranslation } from 'react-i18next';
+import { mayLeave } from '../../lib/unsavedPage';
+import { withoutTab } from '../../lib/tabRoute';
+
+const CadEditorPage = lazy(() => import('../../modules/cadEditor/CadEditorPage'));
 
 // UI strings: locales/<lng>/admin.json (docs/I18N.md).
 const API = (import.meta.env.VITE_API_URL ?? 'http://localhost:8001') as string;
@@ -41,6 +45,10 @@ const AdminPanel: React.FC = () => {
   React.useEffect(() => {
     const link = parseAdminLink(window.location.search);
     if (link && ADMIN_SECTIONS.some((s) => s.id === link.section)) setSection(link.section as AdminSectionId);
+    else if ((new URLSearchParams(window.location.search).get('tab') ?? '').toLowerCase() === 'cad_editor') {
+      setSection('cadEditor');
+      try { window.history.replaceState(window.history.state, '', withoutTab(window.location.search)); } catch { /* no history */ }
+    }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const [inviteOpen, setInviteOpen] = useState(false);
@@ -103,6 +111,7 @@ const AdminPanel: React.FC = () => {
       case 'verification': return <VerificationSection />;
       case 'analytics': return <AnalyticsSection />;
       case 'activity': return <ActivitySection />;
+      case 'cadEditor': return <Suspense fallback={null}><CadEditorPage /></Suspense>;
       default: return null;
     }
   };
@@ -112,7 +121,7 @@ const AdminPanel: React.FC = () => {
       <Box sx={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', p: 2, gap: 2, overflow: 'hidden' }}>
         <AdminNav
           section={section}
-          onSelect={setSection}
+          onSelect={(next) => { if (next === section || mayLeave()) setSection(next); }}
           badges={{
             ...(waitingCount > 0 ? { verification: waitingCount } : {}),
             ...(directoryWaitingCount > 0 ? { directory: directoryWaitingCount } : {}),

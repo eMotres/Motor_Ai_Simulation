@@ -52,7 +52,7 @@ _JWT_RE = re.compile(r"(?<![A-Za-z0-9_-])((?:(?!\beyJ[A-Za-z0-9_-]{5})[A-Za-z0-9
 _OWN_TOKEN_RE = re.compile(r"\b(em[kor]_|(?:eo[ar]_|mc?node_|oq_)(?=[A-Za-z0-9_-]{16}))[A-Za-z0-9_-]{6,}")
 # A path segment or a query value that everybody who reads it can use.
 _LINK_PATH_RE = re.compile(
-    r"(/link/[rv]/|/api/(?:order-links|comm-prefs|verification/reply|support/handoff)/|/api/digest/unsubscribe/[^/\s?'\"]+/)"
+    r"(/link/[rv]/|/api/(?:order-links|comm-prefs|verification/reply|support/handoff|cad-editor/open)/|/api/digest/unsubscribe/[^/\s?'\"]+/)"
     r"[^/\s?&'\"]{6,}")
 _LINK_QUERY_RE = re.compile(r"([?&](?:t|verify|reset|unsubscribe|handoff|key)=)(?!\d+(?![^&\s'\"]))[^&\s'\"]{6,}")
 _SECRET_KEYS = (r"password|passwd|pwd|new_password|old_password|secret|client_secret|"

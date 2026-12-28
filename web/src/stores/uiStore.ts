@@ -5,6 +5,7 @@
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 import { framedStartTab, framedTabAllowed, isFramed, offerOwnTab } from '../lib/framed';
+import { mayLeave } from '../lib/unsavedPage';
 
 // In the chat's frame (lib/framed): the app starts on the project, and its page is not remembered for the ordinary tabs of this browser.
 const framed = isFramed();
@@ -41,7 +42,7 @@ interface UIState {
   magnetVisibility: Record<number, boolean>;
 
   toggleSidebar: () => void;
-  setActiveTab: (tab: 'motors' | 'geometry' | 'materials' | 'mesh' | 'simulation' | 'static3d' | 'cost' | 'sweep' | 'compare' | 'admin' | 'schemas' | 'gears' | 'flight') => void;
+  setActiveTab: (tab: 'motors' | 'geometry' | 'materials' | 'mesh' | 'simulation' | 'static3d' | 'cost' | 'sweep' | 'compare' | 'admin' | 'schemas' | 'gears' | 'flight', force?: boolean) => void;
   toggleWireframe: () => void;
   toggleAxes: () => void;
   toggleGrid: () => void;
@@ -69,7 +70,7 @@ interface UIState {
 
 export const useUIStore = create<UIState>()(
   persist(
-    (set) => ({
+    (set, get) => ({
       sidebarOpen: true,
       activeTab: (framed ? framedStartTab(window.location.pathname) : 'motors') as UIState['activeTab'],
       showWireframe: false,
@@ -99,7 +100,10 @@ export const useUIStore = create<UIState>()(
       setSelectedPart: (key) => set({ selectedPart: key }),
 
       toggleSidebar: () => set((state) => ({ sidebarOpen: !state.sidebarOpen })),
-      setActiveTab: (tab) => { if (framed && !framedTabAllowed(tab)) offerOwnTab(); else set({ activeTab: tab }); },
+      setActiveTab: (tab, force = false) => {
+        if (framed && !framedTabAllowed(tab)) offerOwnTab();
+        else if (force || tab === get().activeTab || mayLeave()) set({ activeTab: tab });
+      },
       toggleWireframe: () => set((state) => ({ showWireframe: !state.showWireframe })),
       toggleAxes: () => set((state) => ({ showAxes: !state.showAxes })),
       toggleGrid: () => set((state) => ({ showGrid: !state.showGrid })),

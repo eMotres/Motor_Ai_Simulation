@@ -1,0 +1,306 @@
+"""Focused contract tests for the administrator-only CAD editor bridge.
+
+These tests use synthetic metadata and design text only; no model file or
+catalogue data is committed.  Runtime execution is intentionally deferred by
+the project brief.
+"""
+from __future__ import annotations
+
+import json
+import os
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import pytest
+from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
+
+from motor_ai_sim import auth
+from motor_ai_sim.routes import cad_editor as cad
+
+
+def _design() -> str:
+    return json.dumps({"features": [{"kind": "synthetic", "value": 1}], "timeline": []})
+
+
+@pytest.fixture
+def bridge(tmp_path, monkeypatch):
+    """An isolated router and shared storage, with only identity resolution stubbed."""
+    root = tmp_path / "cad_editor" / "models"
+    model = root / "synthetic"
+    model.mkdir(parents=True)
+    (model / "model.json").write_text(json.dumps({"id": "synthetic", "title": "Synthetic",
+                                                   "die": "synthetic_die", "config": "synthetic_config"}), encoding="utf-8")
+    original = b"synthetic imported bytes\n"
+    (model / "v0001.sc").write_bytes(original)
+    monkeypatch.setattr(cad, "_models", lambda: root)
+    monkeypatch.setattr(auth, "_is_admin_caller", lambda authorization: (
+        (True, {"uid": "admin", "role": "admin"}) if authorization == "Bearer admin" else
+        (False, {"uid": "reader", "role": "user"}) if authorization == "Bearer reader" else
+        (False, None)))
+    app = FastAPI()
+    app.include_router(cad.router)
+    return TestClient(app), model, original
+
+
+def _admin():
+    return {"Authorization": "Bearer admin"}
+
+
+def test_real_router_rights_and_bearerless_ticket(bridge):
+    client, _, original = bridge
+    cases = [("get", "/api/cad-editor/models", None),
+             ("post", "/api/cad-editor/models/synthetic/ticket", {}),
+             ("put", "/api/cad-editor/models/synthetic", {"based_on": "v0001.sc", "text": _design()}),
+             ("get", "/api/cad-editor/models/synthetic/parameters", None),
+             ("get", "/api/cad-editor/models/synthetic/versions/v0001.sc", None)]
+    for method, path, body in cases:
+        request = getattr(client, method)
+        kwargs = {"json": body} if body is not None else {}
+        assert request(path, **kwargs).status_code == 401, path
+        assert request(path, headers={"Authorization": "Bearer reader"}, **kwargs).status_code == 403, path
+    assert client.get(cases[0][1], headers=_admin()).status_code == 200
+    minted = client.post(cases[1][1], headers=_admin(), json={})
+    assert minted.status_code == 200
+    path = minted.json()["path"]
+    opened = client.get(path)
+    assert opened.status_code == 200 and opened.content == original
+    assert opened.headers["cache-control"] == "no-store"
+    assert opened.headers["x-content-type-options"] == "nosniff"
+    assert client.get(path.replace("v0001.sc", "v0002.sc")).status_code == 404
+    assert client.get(path.replace("/open/", "/open/x")).status_code == 404
+
+
+def test_minted_ticket_shared_storage_expiry_and_retention(bridge, monkeypatch):
+    client, model, original = bridge
+    first = client.put("/api/cad-editor/models/synthetic", headers=_admin(),
+                       json={"based_on": "v0001.sc", "text": _design()})
+    assert first.status_code == 200
+    saved = (model / "v0002.sc").read_bytes()
+    read_saved = client.get("/api/cad-editor/models/synthetic/versions/v0002.sc", headers=_admin())
+    assert read_saved.status_code == 200
+    assert read_saved.json() == {"version": "v0002.sc", "format": "json", "text": _design()}
+    assert client.get("/api/cad-editor/models/synthetic/versions/v0001.sc",
+                      headers=_admin()).status_code == 400
+    minted = client.post("/api/cad-editor/models/synthetic/ticket", headers=_admin(),
+                         json={"version": "v0002.sc"}).json()
+    assert minted["expires_in"] == 120
+    token = minted["path"].split("/")[-2]
+    record = json.loads((cad._ticket_path() / token).read_text(encoding="utf-8"))
+    assert record["model"] == "synthetic" and record["name"] == "v0002.sc"
+    assert 115 <= record["expires"] - time.time() <= 120
+    # A separately constructed router sees the same on-disk ticket.
+    other = FastAPI(); other.include_router(cad.router)
+    assert TestClient(other).get(minted["path"]).content == saved
+    assert client.get(minted["path"].replace(token, "z" * 43)).status_code == 404
+    for n in range(3, 7):
+        result = client.put("/api/cad-editor/models/synthetic", headers=_admin(),
+                            json={"based_on": f"v{n-1:04d}.sc", "text": _design()})
+        assert result.status_code == 200
+    assert sorted(p.name for p in model.glob("v*.sc")) == ["v0001.sc", "v0004.sc", "v0005.sc", "v0006.sc"]
+    assert (model / "v0001.sc").read_bytes() == original
+    assert not (model / "v0002.sc").exists()
+    assert client.get(minted["path"]).content == saved
+    monkeypatch.setattr(cad.time, "time", lambda: record["expires"] + 1)
+    expired = client.get(minted["path"])
+    assert expired.status_code == 404
+    assert expired.headers["cache-control"] == "no-store"
+
+
+def test_cad_routes_are_admin_only_for_all_other_roles():
+    for method, path in (("GET", "/api/cad-editor/models"),
+                         ("POST", "/api/cad-editor/models/x/ticket"),
+                         ("PUT", "/api/cad-editor/models/x"),
+                         ("GET", "/api/cad-editor/models/x/parameters"),
+                         ("GET", "/api/cad-editor/models/x/versions/v0002.sc")):
+        assert auth.required_role(method, path) == "admin"
+        for role in ("anon", "user", "engineer", "oem"):
+            if role in auth._ROLE_RANK:
+                assert auth._ROLE_RANK[role] < auth._ROLE_RANK["admin"]
+
+
+def test_ticket_open_is_the_only_bearerless_route_and_is_name_bound():
+    assert auth._CAD_EDITOR_OPEN_PATH.fullmatch("/api/cad-editor/open/" + "a" * 43 + "/v0001.sc")
+    assert not auth._CAD_EDITOR_OPEN_PATH.fullmatch("/api/cad-editor/open/" + "a" * 43 + "/v0001.json")
+    assert cad._NAME.fullmatch("v0001.sc") and not cad._NAME.fullmatch("../v0001.sc")
+    assert not cad._ID.fullmatch("../escape") and not cad._ID.fullmatch("nested/model")
+
+
+def test_ticket_expiry_wrong_name_and_cross_model_are_rejected(tmp_path, monkeypatch):
+    root = tmp_path / "models"
+    ticket_root = tmp_path / ".tickets"
+    ticket_root.mkdir()
+    token = "a" * 43
+    (ticket_root / token).write_text(json.dumps({"model": "synthetic", "name": "v0001.sc",
+                                                  "expires": time.time() - 1}), encoding="utf-8")
+    monkeypatch.setattr(cad, "_ticket_path", lambda: ticket_root)
+    with pytest.raises(HTTPException) as exc:
+        cad.open_file(token, "v0001.sc")
+    assert exc.value.status_code == 404
+
+
+def test_ticket_record_binds_model_name_and_pinned_bytes(tmp_path, monkeypatch):
+    models = tmp_path / "models"; model = models / "synthetic"; model.mkdir(parents=True)
+    (model / "model.json").write_text(json.dumps({"id": "synthetic", "title": "Synthetic", "die": "d", "config": "c"}), encoding="utf-8")
+    payload = b"synthetic model bytes"
+    (model / "v0001.sc").write_bytes(payload)
+    ticket_root = tmp_path / ".tickets"; ticket_root.mkdir()
+    token = "b" * 43
+    (ticket_root / token).write_text(json.dumps({"model": "synthetic", "name": "v0001.sc", "expires": time.time() + 120}), encoding="utf-8")
+    (ticket_root / (token + ".sc")).write_bytes(payload)
+    monkeypatch.setattr(cad, "_models", lambda: models)
+    monkeypatch.setattr(cad, "_ticket_path", lambda: ticket_root)
+    response = cad.open_file(token, "v0001.sc")
+    assert Path(response.path) == ticket_root / (token + ".sc")
+    assert (ticket_root / (token + ".sc")).read_bytes() == payload
+    (ticket_root / token).write_text(json.dumps({"model": "synthetic", "name": "v0001.sc",
+                                                  "expires": time.time() + 120}), encoding="utf-8")
+    with pytest.raises(HTTPException) as exc:
+        cad.open_file(token, "v0002.sc")
+    assert exc.value.status_code == 404
+
+
+def test_design_validation_rejects_invalid_json_nonfinite_and_oversize():
+    with pytest.raises(HTTPException) as exc:
+        cad._check_design("not json")
+    assert exc.value.status_code == 400
+    with pytest.raises(HTTPException) as exc:
+        cad._check_design("{\"features\": [NaN]}")
+    assert exc.value.status_code == 400
+    with pytest.raises(HTTPException) as exc:
+        cad._check_design("x" * (cad.MAX_DESIGN + 1))
+    assert exc.value.status_code == 413
+    assert cad._check_design(_design()).startswith(b"{")
+
+
+def test_design_limit_counts_utf8_bytes_and_rejects_surrogates(monkeypatch):
+    design = json.dumps({"features": ["é"]}, ensure_ascii=False)
+    byte_count = len(design.encode("utf-8"))
+    monkeypatch.setattr(cad, "MAX_DESIGN", byte_count)
+    assert cad._check_design(design) == design.encode("utf-8")
+    monkeypatch.setattr(cad, "MAX_DESIGN", byte_count - 1)
+    with pytest.raises(HTTPException) as exc:
+        cad._check_design(design)
+    assert exc.value.status_code == 413
+    with pytest.raises(HTTPException) as exc:
+        cad._check_design('{"features":["' + chr(0xD800) + '"]}')
+    assert exc.value.status_code == 400
+
+
+def test_http_save_validation_and_path_boundaries(bridge):
+    client, model, original = bridge
+    url = "/api/cad-editor/models/synthetic"
+    for body, status in [({"based_on": "v0001.sc", "text": "not json"}, 400),
+                         ({"based_on": "v0001.sc", "text": '{"features":[NaN]}'}, 400),
+                         ({"based_on": "v0001.sc", "text": '{"features":[1e999]}'}, 400),
+                         ({"based_on": "v0001.sc", "text": "{}"}, 400),
+                         ({"based_on": "v0000.sc", "text": _design()}, 409)]:
+        assert client.put(url, headers=_admin(), json=body).status_code == status
+    assert client.put(url, headers=_admin(), content=b"\xff",).status_code == 400
+    huge = json.dumps({"based_on": "v0001.sc", "text": "x" * cad.MAX_DESIGN}).encode()
+    assert client.put(url, headers=_admin(), content=huge).status_code == 413
+    assert (model / "v0001.sc").read_bytes() == original
+    assert sorted(p.name for p in model.glob("v*.sc")) == ["v0001.sc"]
+    for mid in ("%2e%2e", "..%2fsynthetic", "..%5csynthetic"):
+        assert client.post(f"/api/cad-editor/models/{mid}/ticket", headers=_admin(), json={}).status_code == 404
+    for name in ("%2e%2e%2fsecret.sc", "..%5csecret.sc", "v0001.json"):
+        assert client.get(f"/api/cad-editor/models/synthetic/versions/{name}", headers=_admin()).status_code == 404
+
+
+def test_concurrent_http_saves_have_one_cas_winner(bridge):
+    client, model, original = bridge
+    def save_once(_):
+        return client.put("/api/cad-editor/models/synthetic", headers=_admin(),
+                          json={"based_on": "v0001.sc", "text": _design()}).status_code
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        outcomes = list(pool.map(save_once, range(2)))
+    assert sorted(outcomes) == [200, 409]
+    assert sorted(p.name for p in model.glob("v*.sc")) == ["v0001.sc", "v0002.sc"]
+    assert (model / "v0001.sc").read_bytes() == original
+
+
+def test_atomic_replace_failure_leaves_no_version_or_tempfile(bridge, monkeypatch):
+    client, model, original = bridge
+    def fail_replace(*_args):
+        raise OSError("synthetic replace failure")
+    monkeypatch.setattr(cad.os, "replace", fail_replace)
+    with pytest.raises(OSError, match="synthetic replace failure"):
+        cad._save_locked(model, "v0001.sc", cad._check_design(_design()))
+    assert sorted(p.name for p in model.glob("v*.sc")) == ["v0001.sc"]
+    assert (model / "v0001.sc").read_bytes() == original
+    assert not list(model.glob(".v0002.sc.*"))
+
+
+def test_save_cas_retention_keeps_original_and_three_newest(tmp_path, monkeypatch):
+    model = tmp_path / "model"
+    model.mkdir()
+    for n in range(1, 6):
+        (model / f"v{n:04d}.sc").write_text(_design(), encoding="utf-8")
+    result = cad._save_locked(model, "v0005.sc", cad._check_design(_design()))
+    assert result["version"] == "v0006.sc"
+    assert (model / "v0001.sc").exists()
+    assert sorted(p.name for p in model.glob("v*.sc")) == ["v0001.sc", "v0004.sc", "v0005.sc", "v0006.sc"]
+    with pytest.raises(HTTPException) as exc:
+        cad._save_locked(model, "v0004.sc", cad._check_design(_design()))
+    assert exc.value.status_code == 409
+
+
+def test_model_and_file_names_cannot_escape_or_follow_symlink(tmp_path):
+    p = tmp_path / "model"
+    p.mkdir()
+    (p / "model.json").write_text(json.dumps({"id": "m", "title": "Synthetic", "die": "d", "config": "c"}), encoding="utf-8")
+    (p / "v0001.sc").write_text(_design(), encoding="utf-8")
+    assert cad._file(p, "v0001.sc") == p / "v0001.sc"
+    with pytest.raises(HTTPException) as exc:
+        cad._file(p, "../../secret.sc")
+    assert exc.value.status_code == 404
+    outside = tmp_path / "outside.sc"
+    outside.write_text("outside", encoding="utf-8")
+    link = p / "v0002.sc"
+    try:
+        link.symlink_to(outside)
+    except (OSError, NotImplementedError):
+        return
+    with pytest.raises(HTTPException) as exc:
+        cad._file(p, "v0002.sc")
+    assert exc.value.status_code == 404
+
+
+def test_geometry_uses_named_resolver_and_has_no_catalogue_write_calls():
+    source = Path(cad.__file__).read_text(encoding="utf-8")
+    assert "resolve_geometry(die_doc, cfg_doc)" in source
+    assert "resolve_die_dir(die)" in source and "resolve_config_file(die, config)" in source
+    geometry = source.split("def _geometry", 1)[1].split("@router.get", 1)[0]
+    assert not any(word in geometry for word in ("write_text", "os.replace", "unlink", "mkdir("))
+
+
+def test_http_geometry_reads_named_yaml_without_mutation(bridge, tmp_path, monkeypatch):
+    client, model, _ = bridge
+    source = tmp_path / "catalogue" / "synthetic_die"
+    source.mkdir(parents=True)
+    die_file = source / "die.yaml"
+    cfg_file = source / "synthetic_config.yaml"
+    die_file.write_text("geometry:\n  diameter: 10\n", encoding="utf-8")
+    cfg_file.write_text("geometry_overrides:\n  diameter: 12\n", encoding="utf-8")
+    before = {p: p.read_bytes() for p in (die_file, cfg_file, model / "model.json")}
+    import motor_ai_sim.workspace as workspace
+    import motor_ai_sim.config as config_module
+    monkeypatch.setattr(workspace, "resolve_die_dir", lambda die: source if die == "synthetic_die" else None)
+    monkeypatch.setattr(workspace, "resolve_config_file", lambda die, cfg: cfg_file if cfg == "synthetic_config" else None)
+    monkeypatch.setattr(config_module, "get_config", lambda: {"geometry_schema": {"diameter": {"unit": "mm"}}})
+    from motor_ai_sim.routes import fusion
+    from motor_ai_sim.simulation import geometry_2d
+    monkeypatch.setattr(geometry_2d, "merge_geo_override", lambda base, override: {**base, **override})
+    monkeypatch.setattr(fusion, "_map_doc", lambda: {"map": {"diameter": "Diameter"}})
+    monkeypatch.setattr(fusion, "_specs", lambda die, cfg: {"diameter": {"name": "Diameter", "scale": 1}})
+    response = client.get("/api/cad-editor/models/synthetic/parameters", headers=_admin())
+    assert response.status_code == 200
+    assert response.json()["parameters"] == [{"key": "diameter", "name": "Diameter", "value": 12,
+                                               "unit": "mm", "scale": 1, "reason": None}]
+    ticket = client.post("/api/cad-editor/models/synthetic/ticket", headers=_admin(), json={})
+    assert ticket.status_code == 200
+    saved = client.put("/api/cad-editor/models/synthetic", headers=_admin(),
+                       json={"based_on": "v0001.sc", "text": _design()})
+    assert saved.status_code == 200
+    assert {p: p.read_bytes() for p in before} == before

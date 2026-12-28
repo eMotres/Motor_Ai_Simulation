@@ -2,9 +2,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Box, Button, Checkbox, IconButton, Menu, MenuItem, Select, Slider, TextField, Tooltip, Typography } from '@mui/material';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
+import CloseIcon from '@mui/icons-material/Close';
+import SwapHorizIcon from '@mui/icons-material/SwapHoriz';
 import { useTranslation } from 'react-i18next';
 import { anglesOf, fieldRgb, normalFrom, N_BANDS, type FlatMap, type SectionDef } from '../../modules/viewer3d';
-import { fmt, freeId, MAX_SECTIONS, modeOf, modesOf, newSection, NEW_KINDS, withMode, type Reach, type SectionMode } from './run3dModel';
+import { fmt, freeId, MAX_SECTIONS, modeOf, modesOf, newSection, NEW_KINDS, PICTURE_KINDS, withMode, type Reach, type SectionMode } from './run3dModel';
 
 const NumberField: React.FC<{ value: number; label: string; unit: string; min: number; max: number; onChange: (v: number) => void }> = ({ value, label, unit, min, max, onChange }) => {
   const shown = String(Number(value.toFixed(2))), [text, setText] = useState(shown);
@@ -13,6 +15,18 @@ const NumberField: React.FC<{ value: number; label: string; unit: string; min: n
   const commit = (): void => { if (!bad && text !== shown) onChange(Math.min(max, Math.max(min, n))); else if (bad) setText(shown); };
   return <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.25 }}><TextField size="small" value={text} error={bad} onChange={(e) => setText(e.target.value)} onBlur={commit} onKeyDown={(e) => { if (e.key === 'Enter') commit(); }}
     slotProps={{ htmlInput: { 'aria-label': label, inputMode: 'decimal', style: { textAlign: 'right' } } }} sx={{ width: 62 }} /><Typography sx={{ fontSize: 13 }}>{unit}</Typography></Box>;
+};
+
+/** The section one moves in the picture itself: which way it cuts, where, and away with it. */
+export const PictureSection: React.FC<{ s: SectionDef; reach: Reach; gapR: number; onChange: (s: SectionDef) => void; onKind: (k: typeof PICTURE_KINDS[number]) => void; onClose: () => void }> = ({ s, reach, gapR, onChange, onKind, onClose }) => {
+  const { t } = useTranslation('field3d'), R = reach.r, axial = s.kind === 'z', top = Math.max(reach.z1, -reach.z0), lo = s.kind === 'cylinder' ? 0.1 : axial ? -top : -R, hi = axial ? top : R, pos = 'pos' in s ? s.pos : gapR;
+  return <Box data-testid="run3d-picture-section" sx={{ position: 'absolute', left: 8, right: { xs: 8, sm: 200 }, bottom: 8, zIndex: 6, maxWidth: 520, display: 'flex', alignItems: 'center', gap: 0.5, bgcolor: 'var(--overlay)', border: '1px solid', borderColor: 'divider', borderRadius: 1, px: 0.75, py: 0.25 }}>
+    <Select size="small" value={s.kind} onChange={(e) => onKind(e.target.value as typeof PICTURE_KINDS[number])} inputProps={{ 'aria-label': t('section.title') }} sx={{ minWidth: 104, fontSize: 13 }}>{PICTURE_KINDS.map((k) => <MenuItem key={k} value={k} sx={{ fontSize: 13 }}>{t(`section.${k}`)}</MenuItem>)}</Select>
+    <Slider size="small" min={lo} max={hi} step={0.05} value={pos} getAriaLabel={() => t('section.move')} onChange={(_, v) => onChange({ ...s, pos: v } as SectionDef)} sx={{ flex: 1, minWidth: 70, mx: 1 }} />
+    <NumberField label={t('section.move')} unit="mm" min={lo} max={hi} value={pos} onChange={(v) => onChange({ ...s, pos: v } as SectionDef)} />
+    <Tooltip title={t('section.other')} arrow><IconButton size="small" aria-label={t('section.other')} onClick={() => onChange(withMode(s, modeOf(s) === 'cutBack' ? 'cut' : 'cutBack'))}><SwapHorizIcon sx={{ fontSize: 18 }} /></IconButton></Tooltip>
+    <IconButton size="small" aria-label={t('section.close')} onClick={onClose}><CloseIcon sx={{ fontSize: 18 }} /></IconButton>
+  </Box>;
 };
 
 export interface SectionsProps { list: SectionDef[]; reach: Reach; gapR: number; handle: string | null; onHandle: (id: string | null) => void; onChange: (list: SectionDef[]) => void; onEndFace: (side: 'front' | 'rear') => void }

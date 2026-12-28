@@ -275,7 +275,19 @@
     "cells": "Per element",
     "picture": "Picture"
   },
+  "scale": {
+    "rest": "Parts",
+    "coil": "Winding"
+  },
+  "winding": {
+    "old": "The winding has no values of this field in this run. Run the point again to get them.",
+    "never": "This kind of run gives no such values in the winding."
+  },
   "section": {
+    "button": "Section",
+    "move": "Move the section",
+    "other": "Look from the other side",
+    "close": "Close the section",
     "endFace": "End face",
     "endFaceTip": "The field in front of the stack: a plane just outside the end face with arrows, seen along the shaft",
     "front": "Front",

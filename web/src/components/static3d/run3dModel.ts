@@ -46,9 +46,9 @@ export const keptScale = (r: { min: number }): { min: number; max: number } => (
 /** The maps of the 2-D page (`EM_MENU` in simulation/fieldView.ts), in its order and no others (owner 2026-12-26: «нужно точно то что у нас есть в 2d»).  A_z has no
  *  counterpart in 3-D, the field lines are the switch "Lines".  One a run does not hold stays in the menu and says that it was not calculated. */
 export const QUANTITIES: readonly QuantityDef[] = [
-  { id: 'Bmag', q: { field: 'B', part: 'mag' }, unit: 'T', signed: false },
+  { id: 'Bmag', q: { field: 'B', part: 'mag', coil: 'coil_B' }, unit: 'T', signed: false },
   { id: 'J', q: { field: 'coil_J', part: 'value' }, unit: 'A/m²', signed: true },
-  { id: 'Jeddy', q: { field: 'J', part: 'mag' }, unit: 'A/m²', signed: false },
+  { id: 'Jeddy', q: { field: 'J', part: 'mag', coil: 'coil_J_eddy' }, unit: 'A/m²', signed: false },
   { id: 'Loss', q: { field: 'loss', part: 'value', coil: 'coil_p' }, unit: 'W/m³', signed: false },
   { id: 'Demag', q: { field: 'br_left_pct', part: 'value' }, unit: '% Br', signed: false, autoScale: keptScale },
 ];
@@ -56,6 +56,11 @@ export const quantityOf = (id: string): QuantityDef => QUANTITIES.find((x) => x.
 const fieldsOf = (d: QuantityDef): string[] => (d.q.coil ? [d.q.field, d.q.coil] : [d.q.field]);
 /** Can this run show it?  The losses of the iron without those of the copper (or the other way round) are shown as they are. */
 export const canShow = (d: QuantityDef, have: readonly string[]): boolean => fieldsOf(d).some((f) => have.includes(f));
+/** The winding of this run has no values for the picture: `old` = the run was made before they were stored, `never` = this kind of run does not give them. */
+export function windingMissing(d: QuantityDef, have: readonly string[], hasCoil: boolean): 'old' | 'never' | null {
+  const f = d.q.coil ?? (d.q.field.startsWith('coil_') ? d.q.field : null); if (!hasCoil || !f || !have.length || have.includes(f)) return null;
+  return have.includes('coil_B') ? 'never' : 'old';
+}
 /** The fields to fetch for a picture: what is painted, and a vector field for arrows and lines. */
 export function fieldsNeeded(id: string, have: readonly string[], arrows: boolean, lines: boolean): string[] {
   const d = quantityOf(id), out = fieldsOf(d).filter((f) => have.includes(f));
@@ -92,6 +97,14 @@ export function endFace(list: readonly SectionDef[], side: 'front' | 'rear', sta
   const gap = Math.max(0.2, 0.02 * r), front = side === 'front', plane: SectionDef = { id: 'face', kind: 'z', on: true, cut: true, flip: !front, pos: Number((front ? stack[1] + gap : stack[0] - gap).toFixed(2)) };
   return [plane, ...list.filter((s) => s.id !== 'face').slice(0, MAX_SECTIONS - 1).map((s) => ({ ...s, on: false }))];
 }
+/** The one section that is moved in the picture itself: a plane across the shaft that takes away what stands before it.  A plane of that kind that is already in the list is taken. */
+export function pictureSection(list: readonly SectionDef[], reach: Reach, gapR: number): { list: SectionDef[]; id: string } | null {
+  const old = list.find((s) => s.kind === 'z' && s.id !== 'face'); if (old) return { list: list.map((s) => (s === old ? { ...s, on: true, cut: true } as SectionDef : s)), id: old.id };
+  if (list.length >= MAX_SECTIONS) return null; const s = { ...newSection('z', freeId(list), reach, gapR), cut: true } as SectionDef; return { list: [...list, s], id: s.id };
+}
+/** Another direction for it, in the same place of the list. */
+export const PICTURE_KINDS = ['z', 'x', 'y', 'free', 'cylinder'] as const;
+export const turnedInto = (s: SectionDef, kind: NewKind, reach: Reach, gapR: number): SectionDef => withMode(newSection(kind, s.id, reach, gapR), 'cut');
 export const freeId = (list: readonly SectionDef[]): string => { let n = 1; while (list.some((s) => s.id === `s${n}`)) n++; return `s${n}`; };
 export function startSections(reach: Reach, gapR: number): SectionDef[] {
   return [newSection('sector', 's1', reach, gapR), { ...newSection('z', 's2', reach, gapR), on: false }, { ...newSection('free', 's3', reach, gapR), on: false }, newSection('cylinder', 's4', reach, gapR)];

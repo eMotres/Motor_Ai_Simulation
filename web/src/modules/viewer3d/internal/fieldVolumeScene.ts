@@ -44,7 +44,7 @@ const CLIP = `
     return false;
   }`;
 const FRAG = `
-  uniform float uMin; uniform float uMax; uniform float uLog; uniform float uBands; uniform float uIso; uniform float uOpacity; uniform float uShade; uniform float uPick;
+  uniform float uMin; uniform float uMax; uniform float uLog; uniform float uBands; uniform float uIso; uniform float uOpacity; uniform float uShade; uniform float uPick; uniform float uHatch;
   uniform vec3 uColours[${MAX_PARTS}]; uniform vec3 uPlain; uniform vec3 uAir;
   varying float vVal; varying float vReg; varying vec3 vE;
   ${CLIP}
@@ -60,6 +60,7 @@ const FRAG = `
     if (vVal < -1e25) {
       // pale, so that copper or a blue magnet without a value is never read as a colour of the scale
       vec3 c = vReg < -0.5 ? uPlain : mix(uColours[clamp(part, 0, ${MAX_PARTS - 1})], vec3(0.80), 0.62);
+      if (uHatch > 0.5 && vReg > -0.5) c = mod(gl_FragCoord.x + gl_FragCoord.y, 9.0) < 2.5 ? vec3(0.42) : vec3(0.86);        // not calculated here: grey hatching, never plain copper
       gl_FragColor = vec4(c * mix(1.0, 0.45 + 0.75 * min(light, 1.0), min(1.0, uShade * 3.0)), uOpacity); return;
     }
     float t = uLog > 0.5 ? (vVal <= 0.0 ? 0.0 : (log(vVal) - log(uMin)) / max(log(uMax) - log(uMin), 1e-9)) : (vVal - uMin) / max(uMax - uMin, 1e-30);
@@ -81,6 +82,8 @@ export class FieldVolumeScene {
   readonly root = new Group();
   private pieces = new Map<string, Mesh | LineSegments>();
   private readonly shared: Record<string, Uniform>;
+  /** the scale of the winding: the shared one, or its own */
+  private readonly coil: Record<string, Uniform> = { uMin: { value: 0 }, uMax: { value: 1 } };
   private target: WebGLRenderTarget | null = null;
   private look: BodyLook = 'solid';
   private readonly px = new Float32Array(4);
@@ -94,9 +97,9 @@ export class FieldVolumeScene {
     };
   }
 
-  private body(group: number, own: number, o: { opacity: number; shade: number; front?: number }): ShaderMaterial {
+  private body(group: number, own: number, o: { opacity: number; shade: number; front?: number; coil?: boolean; hatch?: boolean }): ShaderMaterial {
     const m = new ShaderMaterial({ vertexShader: VERT, fragmentShader: FRAG, side: DoubleSide, transparent: o.opacity < 1, depthWrite: o.opacity >= 1,
-      uniforms: { ...this.shared, uGroup: { value: group }, uOwn: { value: own }, uOpacity: { value: o.opacity }, uShade: { value: o.shade } } });
+      uniforms: { ...this.shared, ...(o.coil ? this.coil : {}), uHatch: { value: o.hatch ? 1 : 0 }, uGroup: { value: group }, uOwn: { value: own }, uOpacity: { value: o.opacity }, uShade: { value: o.shade } } });
     m.polygonOffset = true; m.polygonOffsetFactor = o.front ? 0 : 1; m.polygonOffsetUnits = o.front ? 0 : 1;
     return m;
   }
@@ -116,7 +119,7 @@ export class FieldVolumeScene {
       } else {
         g.setAttribute('aVal', new Float32BufferAttribute(p.val!, 1)); g.setAttribute('aReg', new Float32BufferAttribute(p.reg!, 1));
         const body = k === 'body' || k === 'coil', thin = k === 'arrows' || k === 'lines', section = !body && !thin;
-        o = new Mesh(g, this.body(p.group, p.own, { opacity: body && this.look === 'clear' ? 0.18 : 1, shade: section ? 0 : thin ? 0.5 : 0.4, front: k.startsWith('coilface') ? 1 : 0 }));
+        o = new Mesh(g, this.body(p.group, p.own, { opacity: body && this.look === 'clear' ? 0.18 : 1, shade: section ? 0 : thin ? 0.5 : 0.4, front: k.startsWith('coilface') ? 1 : 0, coil: k.startsWith('coil'), hatch: p.hatch }));
         o.renderOrder = body && this.look === 'clear' ? 4 : 1;
         if (!thin && !(body && this.look === 'clear')) o.layers.enable(PICK);   // the pointer reads the face behind an arrow
       }
@@ -134,8 +137,10 @@ export class FieldVolumeScene {
   setClip(groups: readonly ClipGroup[]): void {
     const u = clipUniforms(groups); this.shared.uCount.value = u.count; this.shared.uPlane.value = vec4s(u.plane); this.shared.uKind.value = vec2s(u.kind);
   }
-  setScale(s: ColourScale): void {
-    this.shared.uMin.value = s.log ? Math.max(s.min, 1e-30) : s.min; this.shared.uMax.value = s.max; this.shared.uLog.value = s.log ? 1 : 0; this.shared.uBands.value = s.bands;
+  /** `coil`: the winding's own ends, else it takes those of the rest */
+  setScale(s: ColourScale, coil: { min: number; max: number } | null = null): void {
+    const low = (x: number): number => (s.log ? Math.max(x, 1e-30) : x), c = coil ?? s; this.coil.uMin.value = low(c.min); this.coil.uMax.value = c.max;
+    this.shared.uMin.value = low(s.min); this.shared.uMax.value = s.max; this.shared.uLog.value = s.log ? 1 : 0; this.shared.uBands.value = s.bands;
   }
   /** The part that is air and how far it is drawn, mm. */
   setAir(id: number, reach: { r: number; z: number }): void { (this.shared.uAir.value as Vector3).set(id, reach.r, reach.z); }

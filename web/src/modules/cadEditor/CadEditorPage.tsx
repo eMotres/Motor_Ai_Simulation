@@ -1,23 +1,16 @@
 import React from 'react';
-import { Alert, Box, Button, LinearProgress, MenuItem, Select, TextField, Typography } from '@mui/material';
+import { Alert, Box, Button, MenuItem, Select, TextField, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
-import { holdUnsaved } from '../../lib/unsavedPage';
 import { readView, writeView } from '../../lib/viewMemory';
-import { expression, isOlder, loadPercent, parameterRows } from './parameterLogic';
+import { expression, isOlder, parameterRows } from './parameterLogic';
 import type { AppParameter, ModelParameter, ParameterGraph, Version } from './parameterLogic';
+import SolidCraftEditor, { editorSupported } from './SolidCraftEditor';
+import type { EditorState, LoadedDesign, OpenWish, SolidCraftEditorHandle } from './SolidCraftEditor';
 
 const API = (import.meta.env.VITE_API_URL ?? 'http://localhost:8001') as string;
-const EDITOR = '/cad-editor/0.75.0/';
 const COLUMNS = 'minmax(0, 1fr) 92px 85px';
 type Model = { id: string; title: string; version: string; format: 'sc' | 'json' };
-type SolidCraft = { request(method: string, params?: Record<string, unknown>): Promise<any>; execute(command: string, params?: Record<string, unknown>): Promise<any> };
-type EditorWindow = Window & typeof globalThis & { solidcraft?: SolidCraft };
-/** What the page is doing while it covers the editor; each is shown with its own time. */
-type Stage = 'downloading' | 'starting' | 'opening' | 'rebuilding' | 'saving';
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
-const revisionKey = (reply: any) => `${reply?.document_id ?? ''}:${reply?.revision ?? ''}`;
-const wait = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms));
-const hasErrors = (raw: unknown) => typeof raw === 'number' ? raw > 0 : Array.isArray(raw) ? raw.length > 0 : !!raw && typeof raw === 'object' && Object.keys(raw).length > 0;
 
 async function json<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${API}${path}`, { cache: 'no-store', ...init });
@@ -29,24 +22,13 @@ async function json<T>(path: string, init?: RequestInit): Promise<T> {
   return response.json() as Promise<T>;
 }
 
-function supported(): boolean {
-  if (/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || window.matchMedia('(pointer: coarse)').matches) return false;
-  if ('gpu' in navigator) return true;
-  try { return !!document.createElement('canvas').getContext('webgl2'); } catch { return false; }
-}
-
 export default function CadEditorPage() {
   const { t } = useTranslation('admin');
   const tr = (key: string) => t(`cadEditor.${key}`);
-  const frame = React.useRef<HTMLIFrameElement>(null);
-  const busyRef = React.useRef(false);
-  const generation = React.useRef(0);
-  const lastObservedRevision = React.useRef('');
-  const stageStarted = React.useRef(Date.now());
-  const ticketUrl = React.useRef('');
-  const guardRelease = React.useRef<null | (() => void)>(null);
-  const unbindFrame = React.useRef<null | (() => void)>(null);
-  const [capable] = React.useState(supported);
+  const editor = React.useRef<SolidCraftEditorHandle>(null);
+  const alive = React.useRef(true);
+  const selectedRef = React.useRef('');
+  const [capable] = React.useState(editorSupported);
   const [models, setModels] = React.useState<Model[]>([]);
   const [selected, setSelected] = React.useState('');
   const [stored, setStored] = React.useState<Model | null>(null);
@@ -56,293 +38,130 @@ export default function CadEditorPage() {
   const [model, setModel] = React.useState<ModelParameter[]>([]);
   const [graph, setGraph] = React.useState<ParameterGraph>({});
   const [drafts, setDrafts] = React.useState<Record<string, string>>({});
-  const [frameSrc, setFrameSrc] = React.useState('');
-  const [frameKey, setFrameKey] = React.useState(0);
-  const [phase, setPhase] = React.useState<'idle' | 'opening' | 'ready'>('idle');
-  const [stage, setStage] = React.useState<Stage>('rebuilding');
-  const [percent, setPercent] = React.useState<number | null>(null);
-  const [busy, setBusy] = React.useState(false);
-  const [seconds, setSeconds] = React.useState(0);
+  const [wish, setWish] = React.useState<OpenWish>(null);
+  const [{ phase, busy, pending }, setState] = React.useState<EditorState>({ phase: 'idle', busy: false, pending: false });
   const [error, setError] = React.useState('');
   const [dirty, setDirty] = React.useState(false);
-  const [interactionPending, setInteractionPending] = React.useState(false);
-  const savedRevision = React.useRef('');
-  const enter = (next: Stage) => { stageStarted.current = Date.now(); setStage(next); setSeconds(0); setPercent(null); };
-  const ensureGuard = () => { if (!guardRelease.current) guardRelease.current = holdUnsaved(tr('unsaved')); };
-  const releaseGuard = () => { guardRelease.current?.(); guardRelease.current = null; };
-  const bindFrame = () => {
-    unbindFrame.current?.();
-    const doc = frame.current?.contentDocument;
-    if (!doc) return;
-    const mark = () => { ensureGuard(); setInteractionPending(true); };
-    doc.addEventListener('pointerdown', mark, true);
-    doc.addEventListener('keydown', mark, true);
-    unbindFrame.current = () => { doc.removeEventListener('pointerdown', mark, true); doc.removeEventListener('keydown', mark, true); };
-  };
+  selectedRef.current = selected;
 
-  const client = () => {
-    const app = (frame.current?.contentWindow as EditorWindow | null)?.solidcraft;
-    if (!app) throw new Error(tr('notReady'));
-    return app;
-  };
-  const waitClient = async (still: number): Promise<SolidCraft> => {
-    // The download may take minutes on a slow line: only one that stands still for two minutes has failed.
-    let deadline = Date.now() + 120_000;
-    let last: number | null = null;
-    while (generation.current === still && Date.now() < deadline) {
-      try { return client(); } catch { /* still loading */ }
-      const bar = frame.current?.contentDocument?.getElementById('solidcraft_progress');
-      const now = loadPercent(bar?.getAttribute('aria-valuenow'));
-      if (now !== last) {
-        last = now; deadline = Date.now() + 120_000;
-        if (now === 100) enter('starting'); else setPercent(now);
-      }
-      await wait(250);
-    }
-    throw new Error(tr('notReady'));
-  };
-  const engineError = async (sdk: SolidCraft) => {
-    const [inspect, messages] = await Promise.all([sdk.request('ui.inspect'), sdk.request('ui.messages')]);
-    const last = [...(messages?.messages ?? [])].reverse().find((item: any) => item?.error && item?.text);
-    return String(last?.text ?? (inspect?.status?.error ? inspect.status.text : '') ?? '');
-  };
   const history = async (id: string) => (await json<{ versions: Version[] }>(`/api/cad-editor/models/${encodeURIComponent(id)}/history`)).versions ?? [];
-  const refresh = async (sdk: SolidCraft, still: number) => {
-    const [listed, used] = await Promise.all([sdk.execute('parameters.list'), sdk.execute('parameters.graph')]);
-    if (generation.current !== still) return;
-    setModel(Array.isArray(listed?.parameters) ? listed.parameters : []);
-    setGraph(used ?? {});
-    setDrafts({});
-  };
-  const guarded = async (job: (still: number) => Promise<void>, doing: Stage = 'rebuilding') => {
-    if (busyRef.current) return;
-    busyRef.current = true;
-    ensureGuard();
-    enter(doing); setBusy(true); setError('');
-    const still = generation.current;
-    try {
-      await new Promise<void>((resolve) => window.requestAnimationFrame(() => window.requestAnimationFrame(() => resolve())));
-      await job(still);
-    } catch (e) {
-      if (generation.current === still) {
-        setError(message(e)); setDrafts({});
-        if (phase === 'opening') { setPhase('idle'); setFrameSrc(''); }
-      }
-    }
-    finally { busyRef.current = false; setBusy(false); }
+  const run = async (job: () => Promise<void> | undefined) => {
+    setError('');
+    try { await job(); } catch (e) { if (alive.current) { setError(message(e)); setDrafts({}); } }
   };
 
   React.useEffect(() => {
     if (!capable) return;
-    let alive = true;
+    alive.current = true;
     void json<{ models: Model[] }>('/api/cad-editor/models').then((reply) => {
-      if (!alive) return;
+      if (!alive.current) return;
       const choices = reply.models ?? [];
       setModels(choices);
       const remembered = readView('cadEditor.model', (raw) => typeof raw === 'string' ? raw : null);
       const first = choices.find((item) => item.id === remembered) ?? choices[0];
       if (first) { setSelected(first.id); setStored(first); }
-    }).catch((e) => { if (alive) setError(message(e)); });
-    return () => { alive = false; generation.current += 1; unbindFrame.current?.(); releaseGuard(); };
+    }).catch((e) => { if (alive.current) setError(message(e)); });
+    return () => { alive.current = false; };
   }, [capable]);
 
   React.useEffect(() => {
     if (!selected) return;
     writeView('cadEditor.model', selected);
-    let alive = true;
+    let live = true;
     void json<{ parameters: AppParameter[] }>(`/api/cad-editor/models/${encodeURIComponent(selected)}/parameters`)
-      .then((reply) => { if (alive) setApp(reply.parameters ?? []); })
-      .catch((e) => { if (alive) setError(message(e)); });
-    void history(selected).then((all) => { if (alive) setVersions(all); }).catch((e) => { if (alive) setError(message(e)); });
-    return () => { alive = false; };
+      .then((reply) => { if (live) setApp(reply.parameters ?? []); })
+      .catch((e) => { if (live) setError(message(e)); });
+    void history(selected).then((all) => { if (live) setVersions(all); }).catch((e) => { if (live) setError(message(e)); });
+    return () => { live = false; };
   }, [selected]);
 
   const rows = parameterRows(app, model, graph);
   const older = isOlder(versions, stored?.version);
   const draftDirty = rows.some((row) => drafts[row.name] !== undefined && drafts[row.name] !== String(row.model ?? ''));
-  React.useEffect(() => {
-    if (dirty || draftDirty || busy || interactionPending || phase === 'opening') ensureGuard();
-    else releaseGuard();
-  }, [dirty, draftDirty, busy, interactionPending, phase, t]);
-  React.useEffect(() => {
-    if (phase !== 'ready') return;
-    const poll = window.setInterval(() => {
-      if (busyRef.current || document.hidden) return;
-      const still = generation.current;
-      busyRef.current = true;
-      try {
-        const sdk = client();
-        void sdk.request('document.revision').then(async (reply) => {
-          if (still !== generation.current) return;
-          const key = revisionKey(reply);
-          if (key !== lastObservedRevision.current) {
-            lastObservedRevision.current = key;
-            setDirty(key !== savedRevision.current);
-            await refresh(sdk, still);
-          }
-          if (key === savedRevision.current) setInteractionPending(false);
-        }).catch((e) => { if (still === generation.current) setError(message(e)); })
-          .finally(() => { busyRef.current = false; });
-      } catch { busyRef.current = false; }
-    }, 5000);
-    return () => window.clearInterval(poll);
-  }, [phase]);
-  React.useEffect(() => {
-    if (!busy && phase !== 'opening') return;
-    const timer = window.setInterval(() => setSeconds(Math.floor((Date.now() - stageStarted.current) / 1000)), 250);
-    return () => window.clearInterval(timer);
-  }, [busy, phase]);
-
-  const ticket = async (item: Model) => {
-    const made = await json<{ path: string }>(`/api/cad-editor/models/${encodeURIComponent(item.id)}/ticket`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ version: item.version }),
-    });
-    return new URL(made.path, window.location.origin).href;
-  };
-  const opened = async (sdk: SolidCraft, still: number) => {
-    await sdk.request('ui.prefs', { nav: 'solidworks' });
-    savedRevision.current = revisionKey(await sdk.request('document.revision'));
-    lastObservedRevision.current = savedRevision.current;
-    await refresh(sdk, still);
-    if (generation.current === still) { setPhase('ready'); setDirty(false); setInteractionPending(false); bindFrame(); }
-  };
-  const importText = async (sdk: SolidCraft, item: Model, still: number) => {
-    const saved = await json<{ text: string }>(`/api/cad-editor/models/${encodeURIComponent(item.id)}/versions/${encodeURIComponent(item.version)}`);
-    if (still !== generation.current) return;
-    const imported = await sdk.request('document.import', { text: saved.text, name: item.title });
-    if (hasErrors(imported?.errors)) throw new Error((await engineError(sdk)) || tr('openFailed'));
-    if (still === generation.current) await opened(sdk, still);
-  };
-
-  // The editor is started once.  An imported file (.sc) is named in its address, a text version is handed to it when it runs.
-  const onFrameLoad = () => {
-    const item = stored;
-    const win = frame.current?.contentWindow as EditorWindow | null;
-    if (phase !== 'opening' || !item || !win) return;
-    if (item.format === 'sc') {
-      // The link in the address lives two minutes, the first download may take longer: the editor gets a fresh one when it asks.
-      const link = ticketUrl.current;
-      const fetchOwn = win.fetch.bind(win);
-      win.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
-        const url = input instanceof win.Request ? input.url : String(input);
-        return fetchOwn(url === link ? await ticket(item) : input, init);
-      };
-    }
-    void guarded(async (still) => {
-      const sdk = await waitClient(still);
-      if (still !== generation.current) return;
-      enter('opening');
-      if (item.format !== 'sc') { await importText(sdk, item, still); return; }
-      const stem = item.version.replace(/\.sc$/, '');
-      const deadline = Date.now() + 120_000;
-      while (generation.current === still) {
-        if (Date.now() >= deadline) throw new Error(tr('openFailed'));
-        const ui = await sdk.request('ui.inspect');
-        const docs = await sdk.execute('document.list');
-        const active = docs?.documents?.find((entry: any) => entry.active);
-        if (!ui?.file_picker_busy && !docs?.start_page && active &&
-            (String(active.path ?? '').endsWith(`/${item.version}`) || active.name === stem)) break;
-        const failure = await engineError(sdk);
-        if (failure) throw new Error(failure);
-        await wait(250);
-      }
-      if (generation.current === still) await opened(sdk, still);
-    }, win.navigator.serviceWorker?.controller ? 'starting' : 'downloading');
-  };
+  const mayDiscard = () => !(dirty || draftDirty || pending) || window.confirm(tr('unsaved'));
 
   // Without a version the newest one is opened; an older one is opened for viewing and cannot be saved over the newest.
-  const load = (chosen?: Version) => {
-    if (!stored || busyRef.current || phase === 'opening' || ((dirty || draftDirty || interactionPending) && !window.confirm(tr('unsaved')))) return;
-    releaseGuard();
-    void guarded(async () => {
-      const listed = await json<{ models: Model[] }>('/api/cad-editor/models');
-      const newest = listed.models.find((item) => item.id === stored.id);
-      if (!newest) throw new Error(tr('noModels'));
-      const latest: Model = chosen ? { ...newest, version: chosen.version, format: chosen.format } : newest;
-      const all = await history(latest.id);
-      const current = await json<{ parameters: AppParameter[] }>(`/api/cad-editor/models/${encodeURIComponent(latest.id)}/parameters`);
-      generation.current += 1;
-      unbindFrame.current?.(); unbindFrame.current = null;
-      savedRevision.current = ''; lastObservedRevision.current = '';
-      setModels(listed.models); setStored(latest); setVersions(all); setApp(current.parameters ?? []);
-      setDirty(false); setInteractionPending(false); setModel([]); setGraph({}); setDrafts({}); setError('');
-      if (phase === 'ready' && latest.format === 'json') {
-        // The editor runs already: the version is opened in it, without a new start.
-        try { await importText(client(), latest, generation.current); }
-        catch (e) { setPhase('idle'); setFrameSrc(''); setError(message(e)); }
-        return;
-      }
-      const open = new URL(EDITOR, window.location.origin);
-      open.searchParams.set('embed', 'editor');
-      if (latest.format === 'sc') { ticketUrl.current = await ticket(latest); open.searchParams.set('open', ticketUrl.current); }
-      setPhase('opening'); setFrameKey((old) => old + 1); setFrameSrc(open.href);
-    }, 'opening');
+  const load = async (version?: string): Promise<LoadedDesign> => {
+    const id = selected;
+    const listed = await json<{ models: Model[] }>('/api/cad-editor/models');
+    const newest = listed.models.find((item) => item.id === id);
+    if (!newest) throw new Error(tr('noModels'));
+    const all = await history(id);
+    const chosen = version === undefined ? undefined : all.find((item) => item.version === version);
+    const latest: Model = chosen ? { ...newest, version: chosen.version, format: chosen.format } : newest;
+    const current = await json<{ parameters: AppParameter[] }>(`/api/cad-editor/models/${encodeURIComponent(id)}/parameters`);
+    const path = `/api/cad-editor/models/${encodeURIComponent(id)}`;
+    const text = latest.format === 'json' ? (await json<{ text: string }>(`${path}/versions/${encodeURIComponent(latest.version)}`)).text : null;
+    if (selectedRef.current === id) { setModels(listed.models); setStored(latest); setVersions(all); setApp(current.parameters ?? []); setError(''); }
+    if (text !== null) return { title: latest.title, version: latest.version, text };
+    return { title: latest.title, version: latest.version, link: async () => {
+      const made = await json<{ path: string }>(`${path}/ticket`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ version: latest.version }),
+      });
+      return new URL(made.path, window.location.origin).href;
+    } };
+  };
+  const open = (chosen?: Version) => {
+    if (!stored || busy || phase === 'opening' || !mayDiscard()) return;
+    setError('');
+    setWish({ version: chosen?.version });
   };
   const select = (id: string) => {
-    if (id === selected || busyRef.current || phase === 'opening' || ((dirty || draftDirty || interactionPending) && !window.confirm(tr('unsaved')))) return;
-    releaseGuard(); unbindFrame.current?.(); unbindFrame.current = null;
-    generation.current += 1;
+    if (id === selected || busy || phase === 'opening' || !mayDiscard()) return;
+    setWish(null); setState({ phase: 'idle', busy: false, pending: false }); setDirty(false);
     setSelected(id); setStored(models.find((item) => item.id === id) ?? null);
-    setDirty(false); setInteractionPending(false); setVersions([]); setNote(''); setApp([]); setModel([]); setGraph({}); setDrafts({}); setError('');
-    setPhase('idle'); setFrameSrc('');
+    setVersions([]); setNote(''); setApp([]); setModel([]); setGraph({}); setDrafts({}); setError('');
   };
   const change = (name: string, raw: string) => {
     const row = rows.find((item) => item.name === name);
     const entered = Number(raw);
     if (!row || row.disabledReason || raw.trim() === '' || !Number.isFinite(entered)) { setDrafts((old) => ({ ...old, [name]: String(row?.model ?? '') })); return; }
     if (row.model !== null && Math.abs(entered - row.model) <= 1e-8) return;
-    void guarded(async (still) => {
-      const sdk = client();
-      await sdk.execute('parameters.change', { name, expression: expression(entered, row.unit) });
-      if (still !== generation.current) return;
-      setDirty(true);
-      await refresh(sdk, still);
-    });
+    void run(() => editor.current?.change({ name, expression: expression(entered, row.unit) }));
   };
-  const applyAll = () => void guarded(async (still) => {
+  const applyAll = () => {
     const changes: Record<string, string> = {};
     for (const row of rows) if (!row.disabledReason && row.differs && row.target !== null) changes[row.name] = expression(row.target, row.unit);
-    if (!Object.keys(changes).length) return;
-    const sdk = client();
-    await sdk.execute('parameters.change', { changes });
-    if (still !== generation.current) return;
-    setDirty(true);
-    await refresh(sdk, still);
-  });
-  const save = () => void guarded(async (still) => {
-    if (!stored || older) return;
-    const sdk = client();
-    const exported = await sdk.request('document.export');
-    if (exported?.format !== 'json' || typeof exported.text !== 'string') throw new Error(tr('exportFailed'));
+    if (Object.keys(changes).length) void run(() => editor.current?.change({ changes }));
+  };
+  // The base is what this page shows as opened: after a return to an older version that is the new version, which holds the same content.
+  const store = async (text: string) => {
+    if (!stored || older) throw new Error(tr('noModels'));
     const result = await json<{ version: string }>(`/api/cad-editor/models/${encodeURIComponent(stored.id)}`, {
-      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ based_on: stored.version, text: exported.text, note }),
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ based_on: stored.version, text, note }),
     });
-    if (still !== generation.current) return;
     const updated: Model = { ...stored, version: result.version, format: 'json' };
-    setStored(updated); setModels((all) => all.map((item) => item.id === updated.id ? updated : item));
-    await sdk.request('document.saved', { revision: exported.revision });
-    savedRevision.current = revisionKey(exported);
-    lastObservedRevision.current = savedRevision.current;
-    setDirty(false); setInteractionPending(false); setNote('');
-    const all = await history(updated.id);
-    if (still === generation.current) setVersions(all);
-  }, 'saving');
+    if (selectedRef.current === updated.id) {
+      setStored(updated); setNote('');
+      setModels((all) => all.map((item) => item.id === updated.id ? updated : item));
+    }
+    return result;
+  };
+  const save = () => void run(async () => {
+    const id = selected;
+    await editor.current?.save(note);
+    const all = await history(id);
+    if (selectedRef.current === id) setVersions(all);
+  });
   const returnTo = () => {
-    if (!stored || !older || busyRef.current || ((dirty || draftDirty || interactionPending) && !window.confirm(tr('unsaved')))) return;
-    let done = false;
-    void guarded(async (still) => {
-      await json(`/api/cad-editor/models/${encodeURIComponent(stored.id)}/return`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ version: stored.version, based_on: versions[0].version }),
+    if (!stored || !older || busy || !mayDiscard()) return;
+    const id = stored.id;
+    void run(async () => {
+      let done = false;
+      await editor.current?.during('saving', async () => {
+        await json(`/api/cad-editor/models/${encodeURIComponent(id)}/return`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ version: stored.version, based_on: versions[0].version }),
+        });
+        const [listed, all] = await Promise.all([json<{ models: Model[] }>('/api/cad-editor/models'), history(id)]);
+        if (selectedRef.current !== id) return;
+        const newest = listed.models.find((item) => item.id === id);
+        if (!newest) throw new Error(tr('noModels'));
+        // The new version holds what is open already: nothing to load again unless it was changed while being viewed.
+        setModels(listed.models); setStored(newest); setVersions(all);
+        done = dirty || draftDirty;
       });
-      if (still !== generation.current) return;
-      const [listed, all] = await Promise.all([json<{ models: Model[] }>('/api/cad-editor/models'), history(stored.id)]);
-      if (still !== generation.current) return;
-      const newest = listed.models.find((item) => item.id === stored.id);
-      if (!newest) throw new Error(tr('noModels'));
-      // The new version holds what is open already: nothing to load again unless it was changed while being viewed.
-      setModels(listed.models); setStored(newest); setVersions(all);
-      done = dirty || draftDirty;
-    }, 'saving').then(() => { if (done) { setDirty(false); setInteractionPending(false); setPhase('idle'); setFrameSrc(''); } });
+      if (done) setWish(null);
+    });
   };
 
   if (!capable) return <Typography>{tr('computerNeeded')}</Typography>;
@@ -352,12 +171,9 @@ export default function CadEditorPage() {
     {phase === 'idle' && <Typography>{tr('fetchOnce')}</Typography>}
     {error && <Alert severity="error">{error}</Alert>}
     <Box sx={{ display: 'flex', flex: 1, minHeight: 0, gap: 1 }}>
-      <Box sx={{ flex: 1, minWidth: 0, position: 'relative' }}>
-        {frameSrc && <iframe key={frameKey} ref={frame} src={frameSrc} title={tr('title')} onLoad={onFrameLoad} style={{ width: '100%', height: '100%', border: 0 }} />}
-        {(busy || loading) && <Box sx={{ position: 'absolute', inset: 0, bgcolor: 'rgba(0,0,0,.7)', color: 'white', p: 2, zIndex: 2 }}>
-          <Typography>{tr(`stage.${stage}`)}{percent === null ? '' : ` ${percent}%`} {seconds}s</Typography>
-          <LinearProgress variant={percent === null ? 'indeterminate' : 'determinate'} value={percent ?? 0} />
-        </Box>}
+      <Box sx={{ flex: 1, minWidth: 0 }}>
+        <SolidCraftEditor key={selected} ref={editor} open={wish} load={load} save={store} canEdit canSave={!older} unsaved={draftDirty}
+          onChanged={setDirty} onState={setState} onParameters={(next, used) => { setModel(next); setGraph(used); setDrafts({}); }} onError={(text) => { setError(text); setDrafts({}); }} />
       </Box>
       <Box sx={{ width: 360, overflowY: 'auto', p: 1, borderLeft: '1px solid', borderColor: 'divider' }}>
         <Typography variant="h6">{tr('parameters')}</Typography>
@@ -365,7 +181,7 @@ export default function CadEditorPage() {
           {models.map((item) => <MenuItem key={item.id} value={item.id}>{item.title}</MenuItem>)}
         </Select>
         <Box sx={{ display: 'flex', flexWrap: 'wrap', my: 1, gap: 0.5 }}>
-          <Button disabled={!stored || busy || loading} onClick={() => load()}>{phase === 'idle' ? tr('open') : tr('reopen')}</Button>
+          <Button disabled={!stored || busy || loading} onClick={() => open()}>{phase === 'idle' ? tr('open') : tr('reopen')}</Button>
           <Button disabled={phase !== 'ready' || busy} onClick={applyAll}>{tr('applyAll')}</Button>
           <Button disabled={phase !== 'ready' || busy || !dirty || draftDirty || older} onClick={save}>{tr('save')}</Button>
           {older && <Button disabled={busy || loading} onClick={returnTo}>{tr('returnTo')}</Button>}
@@ -374,7 +190,7 @@ export default function CadEditorPage() {
           slotProps={{ htmlInput: { maxLength: 200 } }} />
         <Typography variant="h6" sx={{ mt: 1 }}>{tr('versions')}</Typography>
         <Box sx={{ maxHeight: 200, overflowY: 'auto', mb: 1 }}>
-          {versions.map((item) => <Box key={item.version} component="button" type="button" disabled={busy || loading} onClick={() => load(item)}
+          {versions.map((item) => <Box key={item.version} component="button" type="button" disabled={busy || loading} onClick={() => open(item)}
             aria-current={item.version === stored?.version} title={tr('view')}
             sx={{ display: 'grid', gridTemplateColumns: '28px 1fr', gap: 0.5, width: '100%', textAlign: 'left', font: 'inherit', color: 'inherit', cursor: 'pointer',
               border: 0, borderBottom: '1px solid', borderColor: 'divider', py: 0.5, bgcolor: item.version === stored?.version ? 'action.selected' : 'transparent' }}>

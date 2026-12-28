@@ -61,10 +61,12 @@ def build(model: str, out: str, against: Optional[str] = None, cli: Optional[str
     raw = Path(model).read_bytes()
     with tempfile.TemporaryDirectory(prefix="scb_") as tmp:
         f = {n: os.path.join(tmp, n) for n in ("model.step", "model.glb", "fine.obj", "coarse.obj", "view.glb", "compare.json")}
-        export(model, [f["model.step"], f["model.glb"]], [], cli)
+        source = os.path.join(tmp, "source.json" if raw.lstrip()[:1] == b"{" else "source.sc")      # the store names both forms .sc
+        Path(source).write_bytes(raw)
+        export(source, [f["model.step"], f["model.glb"]], [], cli)
         flat = ["--flat-faces", "compact", "--curved-faces", "chord", "--chord"]
-        export(model, [f["fine.obj"]], flat + [str(FINE_MM)], cli)
-        export(model, [f["coarse.obj"]], flat + [str(COARSE_MM)], cli)
+        export(source, [f["fine.obj"]], flat + [str(FINE_MM)], cli)
+        export(source, [f["coarse.obj"]], flat + [str(COARSE_MM)], cli)
         view, info = V.light_view(*(Path(f[n]).read_bytes() for n in ("model.glb", "fine.obj", "coarse.obj")))
         Path(f["view.glb"]).write_bytes(view)
         names = ["model.step", "view.glb"]

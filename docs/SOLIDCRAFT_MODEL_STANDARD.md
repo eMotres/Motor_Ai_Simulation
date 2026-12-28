@@ -40,4 +40,18 @@ The model and the catalogue are only read. Exit code: 0 no errors, 1 errors, 2 t
 ## Files of a model
 `python -m motor_ai_sim.cad.solidcraft_build model.json out/ --against present.step` writes `model.step`, `view.glb` and `compare.json`
 (counts, and the bodies that differ from the present assembly). Bodies below 20 mm3 (wires) get a coarser mesh and no outlines in the
-view; the STEP is exact. The program is not in the application image: the command runs where `solidcraft-cli` is installed.
+view; the STEP is exact.
+
+On the servers a worker makes these files (without the comparison) for the newest version of every stored model: `cad/solidcraft_queue.py`
+in its own image `deploy/Dockerfile.solidcraft`, started by `deploy/systemd/motres-solidcraft.service`. A stored version without files is
+the request; there is no other one. Result: `shared/cad_editor/files/<model>/<version>/`; `shared/cad_editor/models` is mounted read-only.
+
+- One build at a time per server (file lock). It has nothing in common with the FreeCAD queue: neither waits for the other.
+- Limits: 1 cpu, 3 GB, no network, not root, read-only except the output folder, 15 minutes per build. Measured with 937 bodies:
+  54 s, peak 0.94 GB.
+- A build that breaks is `failed` with the reason in words and is not repeated by itself; other models go on. A build cut off three
+  times (out of memory) is `failed` too. Again: store a better version, or `solidcraft_queue retry MODEL VERSION`.
+- The files of the five newest versions with files stay per model. They can be deleted at any time and are made again for the newest.
+
+Geometry > Full shows administrators the switch "Present / SolidCraft" and the STEP of the shown version (stamped and logged like every
+STEP). Everybody else sees the present model only, and the server refuses the files to them.

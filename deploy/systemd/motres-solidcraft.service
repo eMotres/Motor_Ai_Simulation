@@ -1,0 +1,25 @@
+# Makes the STEP and the 3-D view of every newly stored SolidCraft model (deploy/Dockerfile.solidcraft).  One container, one build at
+# a time.  It is not connected to motres-cad-rebuild: neither waits for the other.
+# Before the first start:
+#   install -d -o 10001 -g 10001 /srv/motres/shared/cad_editor/files
+#   echo motres-solidcraft:0.75.0-<tag> > /etc/motres/solidcraft-image
+# Limits: measured peak of the largest model (937 bodies) is in docs/SOLIDCRAFT_MODEL_STANDARD.md; the time limit of a build (15 min)
+# is in the worker.  A build that needs more memory is stopped and shown as failed after the third try.
+[Unit]
+Description=AeroStator SolidCraft files (STEP and 3-D view)
+After=docker.service
+Requires=docker.service
+ConditionPathExists=/etc/motres/solidcraft-image
+
+[Service]
+Restart=always
+RestartSec=30
+ExecStartPre=-/usr/bin/docker rm -f motres-solidcraft
+ExecStart=/bin/sh -c 'exec /usr/bin/docker run --rm --name motres-solidcraft --network none --read-only --tmpfs /tmp:size=64m,mode=1777 \
+  --user 10001:10001 --cap-drop ALL --security-opt no-new-privileges --cpus 1 --cpu-shares 128 --memory 3g --memory-swap 3g --pids-limit 256 \
+  -v /srv/motres/shared/cad_editor/models:/models:ro -v /srv/motres/shared/cad_editor/files:/out \
+  "$(cat /etc/motres/solidcraft-image)"'
+ExecStop=/usr/bin/docker stop -t 20 motres-solidcraft
+
+[Install]
+WantedBy=multi-user.target

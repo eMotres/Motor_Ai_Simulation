@@ -170,6 +170,7 @@ IN_CHAT = "a button of the chat window itself: the person presses it there"
 NO_BUTTON = "no page has a button for it"
 PAGE_KEEPS = "kept by the page itself while the person works there: nothing to ask for"
 DRAWN = "a diagram is drawn by the person on the page, or sent by an agent account"
+IN_EDITOR = "a 3-D model is changed by the person in the editor"
 SUPPLIER = "only a supplier with a category limit does this on the page, and the assistant does nothing for that account"
 
 #: ``(route or prefix with * at the end, why)``: the first line that fits counts.
@@ -199,6 +200,7 @@ CLOSED: tuple[tuple[str, str], ...] = tuple((r.replace("~", PRODUCTION, 1), why)
               /api/presets/{preset_id}/open
               /api/presets/{preset_id}/settings"""),
     (DRAWN, "/api/projects/{project_id}/schemas/*"),
+    (IN_EDITOR, "/api/projects/{project_id}/cad/*"),
     (NO_BUTTON, """~/proposals
               /api/admin/directory/affiliations
               ~/proposals/{proposal_id}/accept

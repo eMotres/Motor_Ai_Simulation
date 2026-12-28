@@ -1,5 +1,5 @@
 {
-  "embed": {"documents": "文件", "model": "3D 模型", "schemas": "系统图", "openApp": "在 AeroStator 中打开", "signIn": "登录", "signedOut": "请登录 AeroStator 以查看此项目。", "closed": "您的账户无法查看此项目。", "retry": "重试"},
+  "embed": {"documents": "文件", "model": "模型编辑器", "schemas": "系统图", "openApp": "在 AeroStator 中打开", "signIn": "登录", "signedOut": "请登录 AeroStator 以查看此项目。", "closed": "您的账户无法查看此项目。", "retry": "重试"},
   "orgTree": {"count": "{count} 个项目"},
   "openComments": "待解决的评论",
   "openComment": "打开评论",
@@ -64,6 +64,7 @@
   "back": "全部项目",
   "backTip": "返回项目列表",
   "cancel": "取消",
+  "discardChanges": "放弃更改",
   "save": "保存",
   "statusLabel": "项目状态",
   "status": {

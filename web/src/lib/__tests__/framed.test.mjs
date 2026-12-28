@@ -32,6 +32,7 @@ const P = '/api/projects/p-1';
 const M = '/api/production/CIANO14%2040%20new/L12';
 
 const ALLOWED = [
+  ['POST', `${P}/cad/models`], ['PUT', `${P}/cad/models/prj-1`], ['POST', `${P}/cad/models/prj-1/right`], ['POST', `${P}/cad/models/prj-1/right/release`],
   ['PUT', `${P}/schemas/main`], ['PUT', `${P}/spec`], ['PUT', `${P}/type-spec`], ['PUT', `${P}/controller-spec`], ['PUT', `${P}/controller-sim`], ['POST', `${P}/spec/assistant`],
   ['POST', `${P}/spec/proposals/x1/apply`], ['POST', `${P}/spec/proposals/x1/undo`], ['POST', `${P}/spec/proposals/x1/dismiss`],
   ['POST', `${P}/thread`], ['POST', `${P}/thread/read`], ['POST', `${P}/thread/m1/resolve`], ['PATCH', `${P}/motors/note`], ['POST', `${P}/documents`],
@@ -53,7 +54,7 @@ const OWN_TAB = [
   ['POST', `${P}/members`], ['DELETE', `${P}/members`], ['PATCH', `${P}/members/sees_prices`], ['POST', `${P}/motors`], ['DELETE', `${P}/motors`],
   ['PATCH', `${P}/motors/status`], ['PATCH', `${P}/motors/recommended`], ['PATCH', `${P}/motors/report_reviewed`], ['PUT', `${P}/documents/release`],
   ['PATCH', `${P}/documents/release`], ['PATCH', `${P}/documents/d1`], ['DELETE', `${P}/documents/d1`], ['PUT', `${P}/cover`], ['PUT', `${P}/cost_estimate`],
-  ['DELETE', `${P}/spec/assistant/history`], ['POST', `${P}/productions/link`],
+  ['DELETE', `${P}/spec/assistant/history`], ['POST', `${P}/productions/link`], ['POST', `${P}/cad/models/prj-1/publish`], ['POST', `${P}/cad/models/prj-1/projects`],
   // a production: orders, release, approvals, people, prices, deletion
   ['POST', `${M}/revisions`], ['POST', `${M}/revisions/3/ack`], ['PATCH', `${M}/documents/d1`], ['POST', `${M}/documents/d1/archive`],
   ['DELETE', `${M}/documents/d1`], ['DELETE', `${M}/parts/p1`], ['POST', `${M}/bom/remove-missing`], ['PATCH', `${M}/order-quantity`], ['PUT', `${M}/costs`],

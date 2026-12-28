@@ -26,3 +26,19 @@ test('a controller project is always Uploaded; switched to a motor project it fo
   assert.equal(openingSource({ controller: false, remembered: null, liveUploads: 1 }), 'uploaded');
   assert.equal(sourceScope('p-1'), 'project.model3d.source.p-1');
 });
+
+test('the parametric models open only while the server shows them', () => {
+  const at = (o) => openingSource({ controller: false, remembered: null, liveUploads: 1, ...o });
+  assert.equal(at({ remembered: 'parametric', parametric: true }), 'parametric');
+  assert.equal(at({ remembered: 'parametric' }), 'uploaded');
+  assert.equal(at({ remembered: 'parametric', liveUploads: 0 }), 'generated');
+  assert.equal(at({ pickedNow: 'uploaded', remembered: 'parametric', parametric: true }), 'uploaded');
+  assert.equal(at({ controller: true, pickedNow: 'parametric', parametric: true }), 'parametric');
+  assert.equal(at({ controller: true, remembered: 'parametric' }), 'uploaded');
+  assert.equal(at({ parametric: true }), 'parametric');
+});
+
+test('an available parametric model wins on a fresh visit, while a deliberate switch wins during the visit', () => {
+  assert.equal(openingSource({ controller: false, remembered: 'uploaded', liveUploads: 1, parametric: true }), 'parametric');
+  assert.equal(openingSource({ controller: false, pickedNow: 'uploaded', remembered: 'uploaded', liveUploads: 1, parametric: true }), 'uploaded');
+});

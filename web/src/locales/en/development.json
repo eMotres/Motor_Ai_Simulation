@@ -1,5 +1,5 @@
 {
-  "embed": {"documents": "Documents", "model": "3-D model", "schemas": "Schemas", "openApp": "Open in AeroStator", "signIn": "Sign in", "signedOut": "Sign in to AeroStator to see this project.", "closed": "This project is not available for your account.", "retry": "Try again"},
+  "embed": {"documents": "Documents", "model": "Model editor", "schemas": "Schemas", "openApp": "Open in AeroStator", "signIn": "Sign in", "signedOut": "Sign in to AeroStator to see this project.", "closed": "This project is not available for your account.", "retry": "Try again"},
   "orgTree": {"count": "{count} projects"},
   "openComments": "Open comments",
   "openComment": "Open comment",
@@ -64,6 +64,7 @@
   "back": "All projects",
   "backTip": "Back to the project list",
   "cancel": "Cancel",
+  "discardChanges": "Discard changes",
   "save": "Save",
   "statusLabel": "Project status",
   "status": {

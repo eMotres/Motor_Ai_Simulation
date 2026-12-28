@@ -49,6 +49,10 @@ export const FRAMED_WRITES: ReadonlyArray<readonly [method: string, path: RegExp
   ['PATCH', at(`${PROJECT}/motors/note`)],
   ['POST', at(`${PROJECT}/documents`)],
   ['PUT', at(`${PROJECT}/schemas/[^/]+`)],
+  // the editor stands beside the chat (owner 2026-12-28): the turn to write and a draft; publishing and showing a model elsewhere are not here
+  ['POST', at(`${PROJECT}/cad/models`)],
+  ['PUT', at(`${PROJECT}/cad/models/[^/]+`)],
+  ['POST', at(`${PROJECT}/cad/models/[^/]+/right(?:/release)?`)],
   // one production
   ['POST', at(`/api/model3d/[^/]+/[^/]+/model\\.step/subset`)],
   ['POST', at(`${PRODUCTION}/revisions/preview`)],

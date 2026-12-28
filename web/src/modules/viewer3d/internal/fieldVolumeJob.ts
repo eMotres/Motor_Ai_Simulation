@@ -50,7 +50,7 @@ export interface MeshInfo { regions: FieldVolume['regions']; airId: number; exte
 export const NO_VALUE = -1e30;
 const clean = (a: Float32Array): Float32Array => { for (let i = 0; i < a.length; i++) if (a[i] !== a[i]) a[i] = NO_VALUE; return a; };
 const now = (): number => performance.now();
-/** Arrows in the open air stand this much wider than those on the bodies: closer ones would hide the machine. */
+/** Arrows in the open air stand this much wider than those on the bodies: closer ones would hide the machine.  Never more than eight of them over the radius. */
 const AIR_STEP = 1.7;
 const both = (a: Float32Array, b: Float32Array): Float32Array => { const c = new Float32Array(a.length + b.length); c.set(a); c.set(b, a.length); return c; };
 const joined = (a: Mesh3, b: Mesh3): Mesh3 => ({ pos: both(a.pos, b.pos), val: both(a.val, b.val), reg: both(a.reg, b.reg) });
@@ -158,7 +158,7 @@ export class PictureMaker {
         const top = mesh.range({ field: vector, part: 'mag' }, false, (id) => id !== mesh.airId, false).hi || 1;
         const at = arrowsOn(mesh, src, vector, { step: r.arrowStep, top, groups, gapR: r.lineRadius, within: limit });
         // no section to stand on: with the air switched on they stand in it, round and in front of the machine, in layers across the shaft (owner 2026-12-28)
-        const wide = AIR_STEP * r.arrowStep, layers = r.air && !inScene.length ? Math.floor(limit.z / wide) : -1;
+        const wide = Math.max(AIR_STEP * r.arrowStep, limit.r / 8), layers = r.air && !inScene.length ? Math.floor(limit.z / wide) : -1;
         const cloud = Array.from({ length: 2 * layers + 1 }, (_, i): { soup: Soup; face: SectionFace } => { const surface = { n: [0, 0, 1] as Vec, d: (i - layers + 0.01) * wide };
           return { soup: mesh.cutPlane(surface.n, surface.d, null, { use: (id: number) => id === mesh.airId, smooth: true, air: true, airWithin: limit, copies }), face: { id: 'air', index: i, surface, group: -1, own: -1 } as SectionFace }; });
         const a = cloud.length ? joined(at, arrowsOn(mesh, cloud, vector, { step: wide, top, groups, max: 8000, within: limit })) : at;

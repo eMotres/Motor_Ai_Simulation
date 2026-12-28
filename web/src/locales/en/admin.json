@@ -522,6 +522,7 @@
     "constant": "Fixed by the parameter mapping",
     "invalidTarget": "Application value cannot be applied",
     "invalidModel": "Model parameter has no numeric value",
+    "noRight": "You have no right to save this model now.",
     "exportFailed": "The editor did not export a JSON design."
   }
 }

@@ -211,6 +211,7 @@
     "foreign_axis": "二维侧输入的 d 轴位置（{value}°）属于另一台电机；本电机为 {own}°。请清空该字段",
     "no_material": "尚未为{part}选择材料",
     "geometry": "当前几何没有槽或没有极",
+    "no_cooling": "该电机没有保存冷却条件：请在“二维热”页面选择冷却方式并保存电机",
     "coupled_angles": "耦合计算使用 48 个角度，最终计算使用 96 个角度",
     "object": "{name}：请查看服务器原因",
     "invalid": "{name}：请查看服务器原因",

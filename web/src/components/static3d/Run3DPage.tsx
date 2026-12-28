@@ -154,7 +154,7 @@ const Run3DPage: React.FC = () => {
       {I.winding_A_rms === undefined ? fact(t('from2d.current'), given(I.current_A_rms, ' A')) : fact(t('from2d.currentOfLead'), `${given(I.current_A_rms, ' A')}, ${t('from2d.inEachWinding', { value: given(I.winding_A_rms, ' A') })}`)}{fact(t('from2d.gamma'), given(I.gamma_deg, '°'))}{fact(t('from2d.speed'), I.rpm === undefined ? t('notSet') : `${Math.round(I.rpm)} rpm`, link('simulation'))}
       {fact(t('from2d.mode'), t(`motorMode.${I.mode === 'generator' ? 'generator' : 'motor'}`))}
       {fact(t('from2d.temps'), `${given(I.coil_temp_c, ' °C')} / ${given(I.magnet_temp_c, ' °C')}`)}
-      {heating !== 'off' && plan && inheritedThermalFacts(plan).map(({ key, value, unit, enumKey }) => fact(t(`coupled.${key}`), value === null ? t('coupled.unavailable') : enumKey ? t(`coupled.${enumKey}.${value}`, { defaultValue: String(value) }) : `${fmt(Number(value))} ${unit}`))}
+      {heating !== 'off' && plan && inheritedThermalFacts(plan).filter((f) => f.value !== null).map(({ key, value, unit, enumKey }) => fact(t(`coupled.${key}`), enumKey ? t(`coupled.${enumKey}.${value}`, { defaultValue: String(value) }) : `${fmt(Number(value))} ${unit}`))}
       {fact(t('from2d.iron'), M.stator_core === M.rotor_core ? M.stator_core ?? t('notSet') : `${M.stator_core ?? t('notSet')} / ${M.rotor_core ?? t('notSet')}`)}{fact(t('from2d.magnet'), M.magnet ?? t('notSet'))}{fact(t('from2d.shaft'), M.shaft ?? t('notSet'), link('materials'))}
       {fact(t('from2d.winding'), `${I.connection ?? '–'}, ${t(`star.${I.star_delta === 'delta' ? 'delta' : 'star'}`)}${I.layout ? `, ${t('from2d.typedLayout')}` : ''}`, link('simulation'))}
     </>}

@@ -211,6 +211,7 @@
     "foreign_axis": "The d axis typed on the 2-D side ({value}°) belongs to another motor; this one has it at {own}°. Clear the field",
     "no_material": "No material is chosen for the {part}",
     "geometry": "The geometry in work has no slots or no poles",
+    "no_cooling": "No cooling is stored for this motor: choose it on the page Thermal 2D and save the motor",
     "coupled_angles": "Coupled passes use 48 angles, followed by a 96-angle final pass",
     "object": "{name}: see server reason",
     "invalid": "{name}: see server reason",

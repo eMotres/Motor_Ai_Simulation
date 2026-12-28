@@ -143,6 +143,8 @@ def _plan(req: PlanRequest, authorization: Optional[str]) -> Dict[str, Any]:
                     settings["coupled"]["thermal_settings"] = _coupled_cooling(inputs, authorization)
                 except (ValueError, KeyError) as exc:
                     problems.append(S.problem("coupled.thermal_settings", "unavailable", str(exc)))
+            if not settings["coupled"].get("thermal_settings") and not any(p["field"] == "coupled.thermal_settings" for p in problems):
+                problems.append(S.problem("coupled.thermal_settings", "no_cooling", "no cooling is stored for this motor: choose it on the page Thermal 2D and save the motor"))
             snapshot, limit_problems = _coupled_limits(settings["coupled"].get("limits"), inputs, mats, authorization,
                                                        settings["coupled"]["solve_to"])
             settings["coupled"]["limits"] = snapshot

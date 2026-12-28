@@ -222,7 +222,7 @@ const POINT = ['current_A_rms', 'gamma_deg', 'rpm', 'coil_temp_c', 'magnet_temp_
 const SETTINGS = ['solve_type', 'n_angles', 'coil_model', 'symmetry', 'element_order', 'h_gap_mm', 'h_solid_mm', 'n_thin', 'h_end_mm', 'h_stack_mm', 'h_winding_mm', 'layers_stack', 'layers_end', 'layers_air', 'air_radial', 'air_axial', 'tol', 'max_iter'];
 export function problemText(t: Say, p: Problem): string {
   if (!p.code) return p.text;
-  if (p.field.startsWith('coupled') || (p.code === 'not_delivered' && p.text.includes('coupled'))) return p.text;
+  if (p.code !== 'no_cooling' && p.field.startsWith('coupled') || (p.code === 'not_delivered' && p.text.includes('coupled'))) return p.text;
   if (['outside', 'choice', 'object', 'invalid', 'unavailable', 'missing', 'coupled_angles'].includes(p.code) && (!p.args || !Object.keys(p.args).length)) return p.text;
   const a = p.args ?? {}, k = p.field === 'tol' ? 100 : 1;   // the page shows the tolerance in percent
   const args = Object.fromEntries(Object.entries(a).map(([n, v]) => [n, typeof v === 'number' ? Number((v * k).toPrecision(6)) : v]));

@@ -199,6 +199,7 @@
     "title": "Runs of this motor",
     "none": "None yet",
     "older": "3-D tab before this page",
+    "ranBy": "Run by this agent account",
     "current": "current",
     "outdated": "outdated",
     "notConverged": "not converged",

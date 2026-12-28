@@ -7,6 +7,8 @@ export interface Change { key: string; part?: string | null; from: unknown; to: 
 export interface RunRow {
   run_id: string; created_utc: string | null; finished_utc: string | null; preset: string; solve_type: string; duty: string | null; older: boolean;
   cells: number | null; states: number; wall_s: number | null; converged: boolean | null; bytes: number; changes?: Change[];
+  /** the agent account that ran it; absent on a run of one's own, the only ones that can be deleted */
+  ran_by?: string;
 }
 export interface TableRow { key: string; unit: string; value: number | null; ref: number | null; diff: number | null; diff_unit: string; notes: string[] }
 /** `shaft`: power and efficiency, empty while there is no total; `left_out`: what the total does not hold (keys of `leftOut`). */

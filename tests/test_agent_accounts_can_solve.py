@@ -17,13 +17,18 @@ from motor_ai_sim import users as U
 AGENT, ENG = "agent1@example.test", "eng@example.test"
 ROUTES = [("GET", "/api/propellers/mission"), ("POST", "/api/coupled/run"), ("POST", "/api/simulation/run"),
           ("GET", "/api/simulation/physics/fem_transient"), ("POST", "/api/controller/solve"),
-          ("POST", "/api/optimization/scan"), ("POST", "/api/optimization/descent/start"), ("POST", "/api/optimization/auto")]
+          ("POST", "/api/optimization/scan"), ("POST", "/api/optimization/descent/start"), ("POST", "/api/optimization/auto"),
+          ("POST", "/api/static3d/runs")]
 #: optimisation routes that are not solves but belong to running one (owner 2026-11-29: «да, открой агентам и оптимизацию»)
 OPT_ADMIN = [("POST", "/api/optimization/scan/cancel"), ("POST", "/api/optimization/scan/apply_point"),
              ("POST", "/api/optimization/saved"), ("POST", "/api/optimization/saved/last"),
-             ("POST", "/api/optimization/run-settings/resolve"), ("POST", "/api/optimization/auto/plan")]
+             ("POST", "/api/optimization/run-settings/resolve"), ("POST", "/api/optimization/auto/plan"),
+             # beside the start of a 3-D run (owner 2026-12-28): the plan the page asks for first, and the cancel
+             ("POST", "/api/static3d/runs/plan"), ("POST", "/api/static3d/runs/r3d-20261228T151600-ab12/cancel")]
 OPT_KEPT_ADMIN = [("POST", "/api/optimization/scan/clear_cache"), ("POST", "/api/optimization/saved/rebuild"),
-                  ("DELETE", "/api/optimization/saved/s1"), ("PUT", "/api/sweep/config")]
+                  ("DELETE", "/api/optimization/saved/s1"), ("PUT", "/api/sweep/config"),
+                  ("DELETE", "/api/static3d/runs/r3d-20261228T151600-ab12"), ("POST", "/api/static3d/runs/r3d-20261228T151600-ab12/plan"),
+                  ("POST", "/api/static3d/passport/adopt")]
 
 
 @pytest.fixture()

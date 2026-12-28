@@ -10,6 +10,7 @@
 ``DELETE /api/static3d/runs/{id}``
 
 Rights: those of the motor's 2-D results.  A run of a motor the caller may not see is answered like a run that does not exist.
+The runs are those of the caller's own workspace; an administrator also reads the finished ones of the agent accounts (``ran_by``), and only reads them.
 """
 from __future__ import annotations
 
@@ -60,10 +61,15 @@ def _is_admin() -> bool:
     return bool(catalog_access(None).get("is_admin"))
 
 
+def _of_motor(die: Optional[str], config: Optional[str]) -> List[Run]:
+    own = ST.of_motor(die, config)
+    return ST.newest_first([*own, *ST.agents_of_motor(die, config)]) if _WSP.is_verified_admin_request() else own
+
+
 def _run(run_id: str) -> Run:
     from motor_ai_sim.motor_access import hidden_for_request
     try:
-        run = ST.open_run(run_id)
+        run = ST.open_of_agent(run_id) if ST.is_of_agent(run_id) and _WSP.is_verified_admin_request() else ST.open_run(run_id)
     except KeyError:
         raise HTTPException(404, detail=NOT_FOUND) from None
     i = run.doc.get("inputs") or {}
@@ -161,7 +167,7 @@ def _outdated(run: Run, plan: Dict[str, Any]) -> List[Dict[str, Any]]:
 def plan(req: PlanRequest, response: Response, authorization: str = Header(default=None)):
     response.headers["Cache-Control"] = "no-store"
     p = _plan(req, authorization)
-    runs = ST.of_motor(p["inputs"].get("die"), p["inputs"].get("config"))
+    runs = _of_motor(p["inputs"].get("die"), p["inputs"].get("config"))
     rows = [{**ST.row(r), "changes": _outdated(r, p)} for r in runs]
     if _WSP.layering() or _is_admin():
         rows += [{**ST.row(r), "changes": []} for r in ST.older([_print_2d(req)])]
@@ -309,7 +315,7 @@ def runs(response: Response, die: str = "", config: str = "", authorization: str
     d, c = _motor(die, config, authorization)
     if not d and not _WSP.layering() and not _is_admin():
         return {"runs": []}
-    return {"runs": [ST.row(r) for r in ST.of_motor(d or None, c or None)]}
+    return {"runs": [ST.row(r) for r in _of_motor(d or None, c or None)]}
 
 
 @router.get("/{run_id}")

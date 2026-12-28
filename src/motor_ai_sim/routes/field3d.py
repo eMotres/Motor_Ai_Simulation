@@ -2,6 +2,7 @@
 
 ``POST   /api/static3d/runs/plan``            what a run would be: inputs from 2-D, presets, expected time and memory, problems, which stored runs are outdated
 ``POST   /api/static3d/runs``                 start one (a process of its own, through the job queue)
+``POST   /api/static3d/runs/mesh``            the mesh a run with these settings would have, built without solving; its id reads like that of a run (mesh.bin, coil.bin)
 ``GET    /api/static3d/runs?die=&config=``    the runs of a motor
 ``GET    /api/static3d/runs/progress``        the run in work
 ``POST   /api/static3d/runs/{id}/cancel``     stop it
@@ -15,6 +16,7 @@ The runs are those of the caller's own workspace; an administrator also reads th
 from __future__ import annotations
 
 import logging
+import shutil
 import threading
 import time
 from typing import Any, Dict, List, Optional, Tuple
@@ -23,7 +25,7 @@ from fastapi import APIRouter, Header, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
 from motor_ai_sim import jobs as _JOBS, progress as _PROG, workspace as _WSP
-from motor_ai_sim.field3d import compare as C, daxis as DX, engine as E, inputs as I, runner as R, settings as S, store as ST
+from motor_ai_sim.field3d import compare as C, daxis as DX, engine as E, inputs as I, mesh_only as M, runner as R, settings as S, store as ST
 from motor_ai_sim.field3d.pack import coil_block, field_block, mesh_block
 from motor_ai_sim.field3d.run_format import Run
 from motor_ai_sim.routes._validation import parse_geo_override, parse_mat_override
@@ -31,6 +33,7 @@ from motor_ai_sim.routes._validation import parse_geo_override, parse_mat_overri
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/static3d/runs", tags=["static3d"])
 KIND = "static3d.run"
+MESH_KIND = "static3d.mesh"
 NOT_FOUND = "3-D run not found"
 
 
@@ -232,6 +235,46 @@ def start(req: PlanRequest, authorization: str = Header(default=None)):
 
     _WSP.bind_thread(work, daemon=True, name="static3d-run").start()
     return {"run_id": run_id, "estimate": p["estimate"]}
+
+
+#: one mesh at a time in a workspace: a second request waits for it, and mostly finds its own mesh ready
+_meshing = _WSP.ws_map("static3d.mesh_lock", 4)
+
+
+def _mesh_lock() -> Any:
+    with _lock:
+        return _meshing.setdefault("lock", threading.Lock())
+
+
+@router.post("/mesh")
+def mesh_alone(req: PlanRequest, authorization: str = Header(default=None)):
+    """Built in a process of its own like a run, within seconds; a mesh that was built before is read."""
+    p, motor = _asked(req, authorization)
+    s, i = p["settings"], p["inputs"]
+    # what is missing for a solution (current, speed, d axis) does not matter here; wrong settings and too many elements do
+    bad = [q for q in p["problems"] if q["field"] in s or q["field"] in ("cells", "geometry")]
+    if bad:
+        raise HTTPException(422, detail={"error": bad[0]["text"], "problems": bad})
+    name = M.name_of(p, motor)
+    spec = {"head": {"run_id": name, "created_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "preset": p["preset"], "solve_type": M.KIND, "machine": p["machine"],
+                     "machine_print": p["machine_print"]},
+            "inputs": i, "settings": s, "override": p["override"], "geometry": p["geometry"], "materials": p["materials"], "motor_file": motor}
+    with _mesh_lock():
+        try:
+            run = ST.open_run(name)
+        except KeyError:
+            shutil.rmtree(ST.meshes_dir() / name, ignore_errors=True)
+            shutil.rmtree(ST.meshes_dir() / (name + R.PART), ignore_errors=True)
+            try:
+                with _JOBS.admit(MESH_KIND, priority=_JOBS.Priority.FIELD, target={"die": i.get("die"), "config": i.get("config")}):
+                    R.run(ST.meshes_dir() / name, spec, lambda q: None, lambda: False, limits={"hours": 0.1}, poll_s=0.2)
+            except R.RunFailed as e:
+                raise HTTPException(422, detail={"error": str(e), "problems": []}) from e
+            run = ST.open_run(name)
+            ST.tidy_meshes()
+    d = run.doc
+    return {"run_id": run.id, "mesh": d["mesh"], "regions": d["regions"], "symmetry": d["symmetry"], "has_coil": run.has_coil(), "warnings": d.get("warnings") or [],
+            "seconds": (d.get("timing") or {}).get("mesh_s"), "machine": d.get("machine")}
 
 
 def _set(run_id: str, **values: Any) -> None:

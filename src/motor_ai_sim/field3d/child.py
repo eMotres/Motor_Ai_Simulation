@@ -17,6 +17,8 @@ from typing import Any, Dict, Iterator
 SPEC, PROGRESS, CANCEL, ERROR = "spec.json", "progress.json", "cancel", "error.json"
 #: the folder of the workspace a run belongs to.  This process reads its motor from a copy beside the request, so the folder of its motor file is not that one
 LIVE_ROOT = "MOTRES_FIELD3D_WORKSPACE"
+#: the kind of a request that wants the mesh and no solution (``mesh_only.KIND``, not imported: it needs numpy)
+MESH_ONLY = "mesh"
 STAGES = ("daxis", "mesh", "coil", "solve", "demag", "torque", "losses", "write")
 
 
@@ -81,6 +83,11 @@ def main(folder: Path) -> int:
         if mine != asked:                                    # nothing may be solved with another winding than the one that was checked and is written down
             raise RuntimeError("the winding in the motor file (%s) is not the one this run was asked for (%s)" % (mine or "automatic", asked or "automatic"))
         set_request_materials(spec["materials"])
+        if spec["head"].get("solve_type") == MESH_ONLY:
+            from . import mesh_only
+            progress("mesh", 0.01)
+            mesh_only.build(spec, folder)
+            return 3 if cancelled() else 0
         if spec["inputs"].get("daxis_deg") is None and spec["head"].get("solve_type") in AXIS_OF_2D:
             from . import daxis
             progress("daxis", 0.0)

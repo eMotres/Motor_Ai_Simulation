@@ -62,6 +62,7 @@ SOLVE_ROUTES = {
     ("POST", "/api/thermal/flow/runs"): "engineer",
     ("POST", "/api/static3d/solve"): "admin",
     ("POST", "/api/static3d/runs"): "admin",
+    ("POST", "/api/static3d/runs/mesh"): "admin",
     # VIEW-ONLY SIMULATIONS (owner 2026-11-04): the preview meshes of the Electromagnetic / Thermal / Mechanical tabs and the Simulation
     # tab's stored-answer lookup (no Configure, 3-D or project view calls them)
     ("GET", "/api/simulation/mesh/build2d"): "user",

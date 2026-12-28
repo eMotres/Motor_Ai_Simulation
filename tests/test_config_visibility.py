@@ -376,6 +376,7 @@ BODY_ROUTES = {          # (method, path) -> body builder(cfg)
     # the 3-D field runs: behind the gate of the motor's 2-D results (routes/field3d._motor)
     ("POST", "/api/static3d/runs/plan"): lambda c: {"die": DIE, "config": c, "duty": DUTY, "point": {"current_A_rms": 1.0, "gamma_deg": 0.0, "rpm": 100.0}},
     ("POST", "/api/static3d/runs"): lambda c: {"die": DIE, "config": c, "duty": DUTY, "point": {"current_A_rms": 1.0, "gamma_deg": 0.0, "rpm": 100.0}},
+    ("POST", "/api/static3d/runs/mesh"): lambda c: {"die": DIE, "config": c, "duty": DUTY, "point": {"current_A_rms": 1.0, "gamma_deg": 0.0, "rpm": 100.0}},
     ("POST", "/api/family/config"): lambda c: {"die": DIE, "name": c},     # CREATE: nothing hidden to leak, covered by its own test
 }
 SELF_GATED = {           # routes whose natural "missing" answer is not a 404: gated in-route and tested below

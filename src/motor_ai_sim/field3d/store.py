@@ -19,7 +19,8 @@ from .settings import PRISMS
 KEEP_PER_MOTOR = 20
 KEEP_BYTES = 10 * 10 ** 9
 _NEW = r"r3d-[0-9]{8}T[0-9]{6}-[0-9a-f]{4}"
-_ID = re.compile(r"^(%s|%s[0-9A-Za-z_.\-]{5,160})$" % (_NEW, OLD))
+_MESH = r"m3d-[0-9a-f]{20}"
+_ID = re.compile(r"^(%s|%s|%s[0-9A-Za-z_.\-]{5,160})$" % (_NEW, _MESH, OLD))
 _OF_AGENT = re.compile(r"^(%s)@([0-9a-f]{16})$" % _NEW)
 
 
@@ -30,6 +31,17 @@ def cache_dir() -> Path:
 
 def runs_dir() -> Path:
     return cache_dir() / "runs"
+
+
+def meshes_dir() -> Path:
+    """Meshes that were built to be looked at.  Beside the runs and not among them: they are no results, and any of them can be built again."""
+    return cache_dir() / "meshes"
+
+
+def tidy_meshes(keep: int = 8) -> None:
+    root = meshes_dir()
+    for d in sorted((q for q in root.iterdir() if q.is_dir() and not q.name.endswith(PART)), key=lambda q: q.stat().st_mtime, reverse=True)[keep:] if root.is_dir() else []:
+        shutil.rmtree(d, ignore_errors=True)
 
 
 def new_id() -> str:
@@ -43,7 +55,7 @@ def open_run(run_id: str) -> Run:
     try:
         if run_id.startswith(OLD):
             return OldRun.read(cache_dir() / (run_id[len(OLD):] + ".npz"))
-        return Run.open(runs_dir() / run_id)
+        return Run.open((meshes_dir() if run_id.startswith("m3d-") else runs_dir()) / run_id)
     except (OSError, ValueError) as e:
         raise KeyError(run_id) from e
 

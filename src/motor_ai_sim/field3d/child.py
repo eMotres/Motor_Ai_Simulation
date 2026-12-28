@@ -17,7 +17,7 @@ from typing import Any, Dict, Iterator
 SPEC, PROGRESS, CANCEL, ERROR = "spec.json", "progress.json", "cancel", "error.json"
 #: the folder of the workspace a run belongs to.  This process reads its motor from a copy beside the request, so the folder of its motor file is not that one
 LIVE_ROOT = "MOTRES_FIELD3D_WORKSPACE"
-STAGES = ("daxis", "mesh", "coil", "solve", "demag", "torque", "losses", "write")
+STAGES = ("daxis", "mesh", "coil", "solve", "demag", "torque", "losses", "thermal", "pass", "write")
 
 
 #: the process that started this one and watches its memory, its time and Cancel
@@ -61,21 +61,25 @@ def main(folder: Path) -> int:
     spec: Dict[str, Any] = json.loads((folder / SPEC).read_text(encoding="utf-8"))
     t0, last = time.time(), [0.0, ""]
 
-    def progress(stage: str, fraction: float = 0.0, text: str = "") -> None:
+    def progress(stage: str, fraction: float = 0.0, text: str = "", **extra: Any) -> None:
         """At most four times a second on disk; a new stage always."""
         now = time.time()
         if stage == last[1] and now - last[0] < 0.25:
             return
         last[:] = [now, stage]
+        extra = {**extra, **({"pass": extra["pass_number"]} if "pass_number" in extra else {})}
         write_json(folder / PROGRESS, {"stage": stage if stage in STAGES else "solve", "fraction": min(max(float(fraction), 0.0), 1.0), "text": str(text)[:200],
-                                       "elapsed_s": round(now - t0, 1)})
+                                       "elapsed_s": round(now - t0, 1), **{k: v for k, v in extra.items() if k in ("pass", "passes", "temperatures_C")}})
 
     def cancelled() -> bool:
         return (folder / CANCEL).exists()
 
     try:
         from motor_ai_sim.material_context import set_request_materials
-        from .engine import solve
+        if spec["settings"].get("solve_type") == "coupled":
+            from .coupled import solve
+        else:
+            from .engine import solve
         from .inputs import WINDING, winding_in_work
         mine, asked = winding_in_work(), {k: spec["inputs"][k] for k in WINDING if spec["inputs"].get(k) is not None}
         if mine != asked:                                    # nothing may be solved with another winding than the one that was checked and is written down

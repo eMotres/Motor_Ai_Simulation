@@ -5,7 +5,7 @@ import math
 import os
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
-SOLVE_TYPES = ("no_load", "static", "period")
+SOLVE_TYPES = ("no_load", "static", "period", "coupled")
 #: the solve types that stand on the d axis measured on the 2-D side; a run over a period finds its own
 AXIS_OF_2D = ("static",)
 COIL_MODELS = ("strip", "simplified")
@@ -63,7 +63,7 @@ def threads() -> int:
 def side_by_side(solve_type: str) -> int:
     """How many processes of a run compute at the same time.  Over a period the rotor positions are shared out among them, one thread each; that needs a fork, which
     Windows has not.  Any other run is one process with all the threads."""
-    return threads() if solve_type == "period" and hasattr(os, "fork") else 1
+    return threads() if solve_type in ("period", "coupled") and hasattr(os, "fork") else 1
 
 
 def limits(solve_type: str = "period") -> Dict[str, float]:
@@ -76,9 +76,13 @@ def limits(solve_type: str = "period") -> Dict[str, float]:
     them.  And there is one run at a time on the server (``jobs.ONE_AT_A_TIME``), so this is what all 3-D runs take.
 
     ``MOTRES_FIELD3D_MAX_PROCESS_GB`` can lower the share of a process and never raise it."""
-    gb = _env("MOTRES_FIELD3D_MAX_GB", 24.0)
+    asked = _env("MOTRES_FIELD3D_MAX_GB", 24.0)
+    gb = min(20.0, asked) if solve_type == "coupled" and math.isfinite(asked) and asked > 0 else (20.0 if solve_type == "coupled" else asked)
     share = math.floor(100.0 * gb / (side_by_side(solve_type) + 1)) / 100.0
-    return {"cells": MAX_CELLS, "memory_gb": gb, "process_gb": min(share, _env("MOTRES_FIELD3D_MAX_PROCESS_GB", share)), "hours": _env("MOTRES_FIELD3D_MAX_HOURS", 24.0)}
+    process = _env("MOTRES_FIELD3D_MAX_PROCESS_GB", share)
+    if solve_type == "coupled" and (not math.isfinite(process) or process <= 0):
+        process = share
+    return {"cells": MAX_CELLS, "memory_gb": gb, "process_gb": min(share, process), "hours": _env("MOTRES_FIELD3D_MAX_HOURS", 24.0)}
 
 
 def _round(v: float) -> float:
@@ -124,6 +128,42 @@ def validate(raw: Mapping[str, Any]) -> Dict[str, Any]:
             bad.append(problem(k, "whole", "%s must be a whole number" % k))
         out[k] = int(f) if kind == "int" and math.isfinite(f) else f
     out["nonlinear"] = raw.get("nonlinear") is not False
+    if out.get("solve_type") == "coupled":
+        if out.get("n_angles") != 48:
+            bad.append(problem("n_angles", "coupled_angles", "coupled passes use 48 angles before the 96-angle final pass"))
+        nested = raw.get("coupled", {})
+        if not isinstance(nested, Mapping):
+            bad.append(problem("coupled", "object", "coupled settings must be an object"))
+            nested = {}
+        for key in nested.keys() - {"solve_to", "max_passes", "tol_k", "damping", "thermal_settings", "limits"}:
+            bad.append(problem("coupled." + str(key), "unknown", "unknown coupled setting %s" % key))
+        solve_to = nested.get("solve_to", "steady")
+        if solve_to not in ("steady", "continuous"):
+            bad.append(problem("coupled.solve_to", "choice", "solve_to must be steady or continuous"))
+        values = {}
+        for key, default, low, high in (("max_passes", 8, 1, 30), ("tol_k", 2.0, 0.01, 20.0), ("damping", 0.5, 0.01, 1.0)):
+            try:
+                supplied = nested.get(key, default)
+                value = float(supplied) if not isinstance(supplied, bool) else float("nan")
+            except (TypeError, ValueError):
+                value = float("nan")
+            if not math.isfinite(value) or not low <= value <= high or (key == "max_passes" and value != int(value)):
+                bad.append(problem("coupled." + key, "outside", "%s must be between %s and %s" % (key, low, high)))
+            values[key] = int(value) if key == "max_passes" and math.isfinite(value) else value
+        thermal = nested.get("thermal_settings")
+        if "thermal_settings" in nested and not isinstance(thermal, Mapping):
+            bad.append(problem("coupled.thermal_settings", "object", "thermal_settings must be an object"))
+        out["coupled"] = {"solve_to": solve_to, **values}
+        if isinstance(thermal, Mapping):
+            out["coupled"]["thermal_settings"] = dict(thermal)
+        if "limits" in nested:
+            limits = nested["limits"]
+            if not isinstance(limits, Mapping):
+                bad.append(problem("coupled.limits", "object", "limits must be an object"))
+            else:
+                for key in limits.keys() - {"winding_continuous_c", "winding_peak_c", "magnet_c", "application", "origin"}:
+                    bad.append(problem("coupled.limits." + str(key), "unknown", "unknown limit %s" % key))
+                out["coupled"]["limits"] = dict(limits)
     if not bad and out["solve_type"] == "period" and out["n_angles"] % SIXTH:
         bad.append(problem("n_angles", "multiple", "%d rotor angles: a multiple of %d is needed" % (out["n_angles"], SIXTH), value=out["n_angles"], of=SIXTH))
     if not bad and out["h_gap_mm"] > out["h_solid_mm"]:
@@ -283,6 +323,9 @@ def estimate(machine: Mapping[str, float], s: Mapping[str, Any], engine: str, ow
     unknowns = int(cells * per_cell)
     rows = [r for r in own if r.get("engine") == engine and r.get("unknowns") and r.get("first_s")] or [r for r in MEASURED if r["engine"] == engine]
     states = sum(passes(s["n_angles"])) if s["solve_type"] == "period" else 1
+    if s["solve_type"] == "coupled":
+        states = (sum(passes(48)) * int((s.get("coupled") or {}).get("max_passes", 8))
+                  + sum(passes(96)))
     out: Dict[str, Any] = {"cells": cells, "unknowns": unknowns, "states": states, "seconds": None, "memory_gb": None, "basis": None, "memory_basis": None}
     if rows:
         near = min(rows, key=lambda r: abs(math.log(max(unknowns, 1) / float(r["unknowns"]))))

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -12,7 +13,7 @@ from typing import Any, Callable, Dict, List, Mapping, Optional
 
 from . import settings as S
 from .child import CANCEL, ERROR, LIVE_ROOT, PROCESS_GB, PROGRESS, SPEC, STARTER
-from .run_format import RUN, write_json
+from .run_format import RUN, Run, write_json
 
 PART = ".part"
 GRACE_S = 4.0
@@ -128,6 +129,15 @@ def run(folder: Path, spec: Mapping[str, Any], on_progress: Callable[[Dict[str, 
     """Solve ``spec`` into ``folder``.  The folder appears only when the run is complete; a run that failed or was cancelled leaves nothing."""
     kind = str((spec.get("settings") or {}).get("solve_type") or "")
     lim = {**S.limits(kind), **(limits or {})}
+    if kind == "coupled":
+        safe = S.limits(kind)
+        asked_memory = float(lim.get("memory_gb", safe["memory_gb"]))
+        asked_process = float(lim.get("process_gb", safe["process_gb"]))
+        if not math.isfinite(asked_memory) or asked_memory <= 0 or not math.isfinite(asked_process) or asked_process <= 0:
+            raise RunFailed("coupled memory limits must be positive finite GB")
+        lim["memory_gb"] = min(asked_memory, safe["memory_gb"])
+        lim["process_gb"] = min(asked_process,
+                                lim["memory_gb"] / (S.side_by_side(kind) + 1), safe["process_gb"])
     work = folder.with_name(folder.name + PART)
     work.mkdir(parents=True, exist_ok=False)
     t0 = time.monotonic()
@@ -150,10 +160,21 @@ def run(folder: Path, spec: Mapping[str, Any], on_progress: Callable[[Dict[str, 
                 raise RunFailed("the system ended the solver, most likely because the memory of the server ran out; it had used %.1f GB" % peak)
             tail = (work / "log.txt").read_text(encoding="utf-8", errors="replace")[-600:].strip()
             raise RunFailed(str(why.get("text") or "the solver ended without a result (code %s): %s" % (proc.returncode, tail)))
+        if kind == "coupled":
+            from .coupled_result import validate
+            try:
+                if doc.get("solve_type") != kind:
+                    raise ValueError("coupled worker returned another solve type")
+                Run.open(work)
+                validate(work, doc)
+            except ValueError as exc:
+                raise RunFailed(str(exc)) from exc
         doc["solver"] = {**(doc.get("solver") or {}), "wall_s": round(time.monotonic() - t0, 1), "peak_gb": round(peak, 2), "threads": S.threads()}
         for name in (SPEC, PROGRESS, MOTOR, "log.txt"):
             (work / name).unlink(missing_ok=True)
         write_json(work / RUN, doc)
+        if cancelled():
+            raise RunCancelled("cancelled")
         os.replace(work, folder)
         return folder
     finally:

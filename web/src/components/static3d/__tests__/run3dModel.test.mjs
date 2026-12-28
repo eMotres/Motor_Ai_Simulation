@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import {
-  canShow, countOf, DENSITIES, endFace, fieldsNeeded, keptScale, fmt, fmtDiff, freeId, idle, linkedRow, modeOf, modesOf, newSection, NEW_KINDS, partGroups, periodRows, pickRun, pointOf2d, problemText, QUANTITIES, quantityOf, readSections, span, startSections, typed, waitsFor, withMode, shown } from '../run3dModel.ts';
+  canShow, lossParts, countOf, DENSITIES, endFace, fieldsNeeded, keptScale, fmt, fmtDiff, freeId, idle, linkedRow, modeOf, modesOf, newSection, NEW_KINDS, partGroups, periodRows, pickRun, pointOf2d, problemText, QUANTITIES, quantityOf, readSections, span, startSections, typed, waitsFor, withMode, shown } from '../run3dModel.ts';
 
 const REACH = { r: 20, z0: -6, z1: 6 };
 const read = (p) => fs.readFileSync(new URL(p, import.meta.url), 'utf8');
@@ -128,4 +128,13 @@ test('a run that waits says whether it waits for its turn or for the 3-D run in 
     assert.equal(waitsFor({ status: 'queued', after_another: after }), `progress.${key}`);
     for (const words of [EN, ZH]) assert.ok(words.progress[key]);
   }
+});
+
+test('losses as bars: the parts of the 2-D card, the largest first, nothing missing is a zero', () => {
+  const r = (key, value, ref = null) => ({ key, unit: 'W', value, ref, diff: null, diff_unit: '%', notes: [] });
+  const p = lossParts([r('loss_copper_dc_W', 80, 82), r('loss_copper_ac_W', 20, 10), r('loss_iron_stator_W', 90, 88), r('loss_iron_rotor_W', 30, 29), r('loss_magnet_W', 3), r('loss_shaft_W', null, 5)]);
+  assert.deepEqual(p.map((x) => [x.key, x.w, x.beside]), [['iron', 120, 117], ['copper', 100, 92], ['magnets', 3, null], ['shaft', null, 5], ['bearings', null, null], ['windage', null, null]]);
+  assert.equal(p[1].more, 20); assert.equal(p[0].more, undefined);
+  const half = lossParts([r('loss_copper_dc_W', 80, 82), r('loss_copper_ac_W', null, 10)]); assert.deepEqual(half[0].open, ['loss_copper_ac_W']); assert.equal(half[0].w, 80);
+  assert.deepEqual(lossParts([r('loss_copper_dc_W', null, 82)]), []);
 });

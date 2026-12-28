@@ -361,6 +361,12 @@
     "loss_shaft_W": "loss in the shaft",
     "loss_sleeve_W": "loss in the sleeve around the magnets"
   },
+  "bars": {
+    "none": "not calculated in 3-D",
+    "ac": "Copper, AC",
+    "bearings": "The friction of the bearings does not come from a field calculation. The 2-D page estimates it with a formula; it is not in the 3-D total.",
+    "windage": "The friction of the air does not come from a field calculation. The 2-D page estimates it with a formula; it is not in the 3-D total."
+  },
   "losses": {
     "title": "Losses by part",
     "open": "Not calculated in 3-D yet: {parts}. The 2-D total contains them, so no 3-D total is given."

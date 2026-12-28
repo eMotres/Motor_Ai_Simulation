@@ -93,7 +93,7 @@ import { mayLeave } from '../../../lib/unsavedPage';
   import { clearView, readView, text, writeView } from '../../../lib/viewMemory';
   import { audienceBlockedReason, choiceFor, fixedAudience, isInternal, reconcileChoice, replyPayload, type AudienceChoice } from '../internalMessage';
   import { MessageAudience } from './MessageAudience';
-  import { developmentViewScope, parseDevelopmentView, restorableView, type DevelopmentView } from '../viewState';
+  import { FRAMED_VIEW_KEY, developmentViewScope, framedKeptView, parseDevelopmentView, restorableView, type DevelopmentView } from '../viewState';
   import { appLinkPath, newProjectIntent, parseAppLink, takeBareAtLoad, type AppLink } from '../../../lib/appLink';
   import DigestSettings from '../../../components/digest/DigestSettings';
   import { PROJECT_TYPES, projectTypeOf, setProjectType, type ProjectType } from '../projectType';
@@ -698,13 +698,15 @@ export default function DevelopmentPage() {
       if (tab === 'motors' || tab === 'model3d') await loadProjectMotors(id, token);   // 3D model: the linked configurations (owner 2026-11-22)
     } catch (e) { if (projectToken.current === token && currentProjectRef.current === id) setError(e instanceof Error ? e.message : String(e)); }
   };
+  // beside the chat the next room's project opens on the view that was open here; this stands BEFORE the link below, which reads it
+  useEffect(() => { if (isFramed() && selected && spec && !linkTarget.current) writeView(FRAMED_VIEW_KEY, view); }, [view, selected?.id, spec]);
   // ...and once that project is loaded, show the view the link named (a motor step opens the Motors view)
   useEffect(() => {
     const link = linkTarget.current;
     if (!link || !selected || !spec || selected.id !== link.id) return;
     linkTarget.current = null;
     linkSchema.current = link.view === 'schemas' ? link.item ?? '' : '';
-    const wanted: ViewTab = (link.view === 'notes' ? 'messages' : link.view === 'configure' ? 'motors' : link.view) ?? (link.die ? 'motors' : 'specification');   // an old link to the Internal notes tab opens Messages
+    const wanted: ViewTab = (link.view === 'notes' ? 'messages' : link.view === 'configure' ? 'motors' : link.view) ?? (link.die ? 'motors' : (isFramed() && readView(FRAMED_VIEW_KEY, framedKeptView)) || 'specification');   // an old link to the Internal notes tab opens Messages
     const next: ViewTab = wanted;
     if (next === 'specification') setView('specification'); else void openTab(next);
     // .../configure?die=&config=: that motor of the project in Configure, over the project's Motors view

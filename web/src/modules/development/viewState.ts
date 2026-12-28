@@ -40,3 +40,10 @@ export function restorableView(saved: DevelopmentView, steps: number | readonly 
   const index = wanted ? steps.indexOf(wanted) : -1;
   return { view, step: index >= 0 ? index : 0 };
 }
+
+/** Beside the chat every room opens its own project in a NEW frame, whose address names no view.  The view this frame's visitor had open last
+ *  stays then (owner 2026-12-28: in the model editor, the next room shows ITS model there).  Only the views one looks at: a specification step
+ *  belongs to its project, and opening Messages marks them as read. */
+export const FRAMED_VIEW_KEY = 'development.framed.view';
+const FRAMED_KEPT = ['model3d', 'schemas', 'documents', 'motors'] as const;
+export const framedKeptView = (raw: unknown): (typeof FRAMED_KEPT)[number] | null => oneOf(FRAMED_KEPT)(raw) ?? null;

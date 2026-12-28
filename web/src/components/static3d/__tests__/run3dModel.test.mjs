@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import {
-  canShow, countOf, fieldsNeeded, keptScale, fmt, fmtDiff, freeId, idle, modeOf, modesOf, newSection, NEW_KINDS, partGroups, periodRows, pickRun, pointOf2d, problemText, QUANTITIES, quantityOf, readSections, span, startSections, typed, waitsFor, withMode, shown } from '../run3dModel.ts';
+  canShow, countOf, fieldsNeeded, keptScale, fmt, fmtDiff, freeId, idle, linkedRow, modeOf, modesOf, newSection, NEW_KINDS, partGroups, periodRows, pickRun, pointOf2d, problemText, QUANTITIES, quantityOf, readSections, span, startSections, typed, waitsFor, withMode, shown } from '../run3dModel.ts';
 
 const REACH = { r: 20, z0: -6, z1: 6 };
 const read = (p) => fs.readFileSync(new URL(p, import.meta.url), 'utf8');
@@ -62,6 +62,11 @@ test('the run on the screen: the wanted one, else the newest that still stands, 
   assert.equal(pickRun([r('a', [1]), r('b')], null), 'b');
   assert.equal(pickRun([r('a', [1]), r('b', [1])], 'gone'), 'a');
   assert.equal(pickRun([r('a', [1]), r('b')], 'a'), 'a');
+});
+test('a link made by an agent opens the same run for an administrator, and the other way round', () => {
+  const rows = [{ run_id: 'r1@aa' }, { run_id: 'r2' }, { run_id: 'r3@aa' }, { run_id: 'r3@bb' }];
+  assert.equal(linkedRow(rows, 'r1').run_id, 'r1@aa'); assert.equal(linkedRow(rows, 'r2@cc').run_id, 'r2'); assert.equal(linkedRow(rows, 'r3@bb').run_id, 'r3@bb');
+  assert.equal(linkedRow(rows, 'r3'), null); assert.equal(linkedRow(rows, 'gone'), null);
 });
 test('a curve needs one value for every rotor angle', () => {
   const states = [{ theta_deg: 5, electrical_deg: 35 }, { theta_deg: 0, electrical_deg: 0 }];

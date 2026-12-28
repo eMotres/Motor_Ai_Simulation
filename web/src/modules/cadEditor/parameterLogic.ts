@@ -74,3 +74,9 @@ export function loadPercent(raw: string | null | undefined): number | null {
   const value = Number(raw);
   return Number.isFinite(value) && value >= 0 && value <= 100 ? Math.floor(value) : null;
 }
+
+/** SolidCraft's settings for the colours of the page around it; `page` is the page's background, "#rrggbb". */
+export const editorLook = (mode: 'light' | 'dark', page: string): { theme: 'light' | 'dark'; viewport_background: number[] | null } => ({
+  theme: mode,
+  viewport_background: /^#[0-9a-f]{6}$/i.test(page) ? [1, 3, 5].map((at) => parseInt(page.slice(at, at + 2), 16)) : null,
+});

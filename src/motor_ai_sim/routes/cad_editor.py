@@ -74,9 +74,10 @@ def _model(mid: str) -> tuple[Path, dict[str, Any]]:
     except (OSError, ValueError):
         raise HTTPException(404, "model not found")
     if (not isinstance(data, dict) or data.get("id") != mid
-            or not all(isinstance(data.get(k), str) and data[k] for k in ("title", "die", "config"))):
+            or not all(isinstance(data.get(k), str) and data[k] for k in ("title", "config", *(("die",) if "die" in data else ())))):
         raise HTTPException(404, "model not found")
-    if any("/" in data[k] or "\\" in data[k] or data[k] in (".", "..") for k in ("die", "config")):
+    # Without "die" the model is no motor of the catalogue (a vehicle, a robot arm): it has no application values.
+    if any("/" in data[k] or "\\" in data[k] or data[k] in (".", "..") for k in ("die", "config") if k in data):
         raise HTTPException(404, "model not found")
     try:
         solidcraft_queue.configs_of(data)
@@ -360,7 +361,8 @@ def made_step(mid: str, name: str, request: Request, config: str = "", _admin: d
     who = auth.caller_identity(request.headers.get("authorization"))
     rec = users.get_user(who["id"]) or {}
     now = datetime.datetime.now(datetime.timezone.utc)
-    motor = (M.find(meta["die"], meta["config"]) or {}).get("motor_id") or ("%s-%s" % (mid, meta["config"]) if solidcraft_queue.configs_of(meta) else mid)
+    die = meta.get("die", "")
+    motor = (die and M.find(die, meta["config"]) or {}).get("motor_id") or ("%s-%s" % (mid, meta["config"]) if solidcraft_queue.configs_of(meta) else mid)
     customer, basis = M.customer_name(who, rec), M.nda_basis(who, rec)
     recipient, download_id = M.recipient_of(who, rec, basis), M.new_download_id(now)
     version = "SolidCraft model %s, built %s" % (name[:5], row["built_at"])
@@ -370,7 +372,7 @@ def made_step(mid: str, name: str, request: Request, config: str = "", _admin: d
                         made_by=("SolidCraft", "SolidCraft %s" % row["program"]))
     try:
         M.log_download(dict(download_id=download_id, user=who["id"], email=recipient["email"], name=customer, role=who.get("role"),
-                            company=recipient["company"], nda=basis["type"] != "internal", nda_basis=basis, die=meta["die"],
+                            company=recipient["company"], nda=basis["type"] != "internal", nda_basis=basis, die=die,
                             config=meta["config"], motor_id=motor, kind="step", file=file, source_file="%s/%s" % (mid, name),
                             source_sha256=row["sha256"], sha256=M.sha256_bytes(data), bytes=len(data), built_at=row["built_at"],
                             ip=from_request(request), user_agent=request.headers.get("user-agent", "")[:300]))
@@ -425,7 +427,7 @@ def _geometry(meta: dict[str, Any]) -> list[dict[str, Any]]:
 @router.get("/models/{mid}/parameters")
 def parameters(mid: str, _admin: dict = Depends(require_admin)):
     _, meta = _model(mid)
-    return JSONResponse({"parameters": _geometry(meta)}, headers=_HEADERS)
+    return JSONResponse({"parameters": _geometry(meta) if "die" in meta else []}, headers=_HEADERS)
 
 
 def _check_design(text: Any) -> bytes:

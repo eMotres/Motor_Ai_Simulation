@@ -113,7 +113,8 @@ def test_the_queue_hands_over_the_last_draft(client, monkeypatch):
     assert save(client, mid, 1, plate(9.0), "staff", second).json()["detail"]["code"] == "write_right"
     seen = call(client, "reader", "GET", f"/{mid}/right").json()
     assert (seen["editor"], seen["waiting"], seen["version"]) == (ADMIN, 1, 1) and "ticket" not in seen
-    assert save(client, mid, 1, plate(7.0), tick=first).status_code == 200
+    saved = save(client, mid, 1, plate(7.0), tick=first)
+    assert saved.status_code == 200 and saved.json()["right"]["editor"] == STAFF           # the first one is told whose turn it is now
     turn = call(client, "staff", "POST", f"/{mid}/right", json={"ticket": second}).json()
     assert turn["state"] == "editing" and turn["version"] == 2
     late = save(client, mid, 1, plate(9.0), "staff", second)                       # made from version 1, which is not the newest any more

@@ -144,7 +144,7 @@ def status(model_id: str) -> dict:
 
 @contextmanager
 def writing(model_id: str, user: str, ticket: Optional[str]) -> Iterator[None]:
-    """Around one save.  Raises :class:`RightLost` before anything is written; an error inside leaves the right where it is."""
+    """Around one save, OUTSIDE the lock of the model folder; the check of ``based_on`` belongs inside.  Raises :class:`RightLost` before anything is written; an error inside leaves the right where it is."""
     path = _path(model_id)
     path.parent.mkdir(parents=True, exist_ok=True)
     with json_store.lock_for(path):

@@ -1,0 +1,111 @@
+// The parametric models of a project (/api/projects/{id}/cad/models): the calls of the page, and what one window knows about its write right.
+// The server decides everything: who may open the source, whose turn it is, whether a save still counts.  This file only asks and remembers.
+
+const API = ((import.meta.env?.VITE_API_URL ?? 'http://localhost:8001') as string).replace(/\/$/, '');
+const enc = encodeURIComponent;
+
+export interface CadRight { editor: string | null; since: number | null; waiting: number; mine: boolean }
+export interface CadModel { id: string; title: string; version: number; published: number | null; projects: number; right: CadRight }
+export interface CadModelList { models: CadModel[]; can_edit: boolean; can_publish: boolean }
+export interface CadVersion { number: number; at: string; author: string; note: string; size: number; based_on: number | null; state: 'published' | 'draft' }
+export interface CadSource extends CadVersion { title: string; format: 'json'; text: string }
+export interface CadTurn { state: 'editing' | 'waiting'; place: number; renew_s: number; version: number; ticket?: string }
+
+/** ``code``: "write_right" (the right is gone or somebody else's), "version" (somebody saved meanwhile; ``version`` is the newest). */
+export class CadError extends Error {
+  status: number; code: string; version: number | null;
+  constructor(message: string, status: number, code = '', version: number | null = null) { super(message); this.status = status; this.code = code; this.version = version; }
+}
+
+async function call<T>(projectId: string, path: string, method = 'GET', body?: unknown): Promise<T> {
+  const r = await fetch(`${API}/api/projects/${enc(projectId)}/cad/models${path}`, body === undefined ? { method }
+    : { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const answer = await r.json().catch(() => null);
+  if (r.ok) return answer as T;
+  const d = answer?.detail;
+  throw new CadError(typeof d === 'string' ? d : d?.message ?? `HTTP ${r.status}`, r.status, d?.code ?? '', d?.version ?? null);
+}
+
+export const cadApi = {
+  list: (p: string) => call<CadModelList>(p, ''),
+  create: (p: string, title: string, text: string, note: string) => call<CadModel>(p, '', 'POST', { title, text, note }),
+  versions: (p: string, m: string) => call<{ versions: CadVersion[] }>(p, `/${enc(m)}/versions`).then((r) => r.versions),
+  open: (p: string, m: string, version: number) => call<CadSource>(p, `/${enc(m)}/versions/${version}`),
+  status: (p: string, m: string) => call<CadRight & { version: number; published: number | null }>(p, `/${enc(m)}/right`),
+  take: (p: string, m: string) => call<CadTurn>(p, `/${enc(m)}/right`, 'POST', {}),
+  renew: (p: string, m: string, ticket: string, changed: boolean) => call<CadTurn>(p, `/${enc(m)}/right`, 'POST', { ticket, changed }),
+  release: (p: string, m: string, ticket: string) => call<{ ok: boolean }>(p, `/${enc(m)}/right/release`, 'POST', { ticket }),
+  save: (p: string, m: string, ticket: string, basedOn: number, text: string, note: string) =>
+    call<CadVersion & { right: Omit<CadRight, 'mine'> }>(p, `/${enc(m)}`, 'PUT', { ticket, based_on: basedOn, text, note }),
+  publish: (p: string, m: string, version: number) => call<CadModel>(p, `/${enc(m)}/publish`, 'POST', { version }),
+};
+
+/** ``lost``: the window had the right or a place and the server does not know it any more.  The design stays in the editor. */
+export type RightState = 'none' | 'waiting' | 'editing' | 'lost';
+export interface MyRight { state: RightState; place: number; version: number }
+export const NO_RIGHT: MyRight = { state: 'none', place: 0, version: 0 };
+type Calls = Pick<typeof cadApi, 'take' | 'renew' | 'release'>;
+
+/** Keeps one window's place alive.  A failed network call changes nothing here: the server lets the place go after its own time, and the next
+ *  answer says so.  ``changed()`` is asked at every sign of life: was the design changed since the last one? */
+export class WriteRight {
+  private ticket = '';
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  private turn = 0;
+  private project: string;
+  private model: string;
+  private onChange: (now: MyRight) => void;
+  private changed: () => boolean;
+  private calls: Calls;
+  now: MyRight = NO_RIGHT;
+  constructor(project: string, model: string, onChange: (now: MyRight) => void, changed: () => boolean = () => false, calls: Calls = cadApi) {
+    this.project = project; this.model = model; this.onChange = onChange; this.changed = changed; this.calls = calls;
+  }
+
+  private set(now: MyRight) { this.now = now; this.onChange(now); }
+  private stop() { this.turn += 1; if (this.timer) clearTimeout(this.timer); this.timer = null; }
+  private next(seconds: number) { if (this.timer) clearTimeout(this.timer); const turn = this.turn; this.timer = setTimeout(() => { if (turn === this.turn) void this.beat(); }, seconds * 1000); }
+
+  async take(): Promise<MyRight> {
+    this.stop();
+    const turn = this.turn;
+    const got = await this.calls.take(this.project, this.model);
+    if (turn !== this.turn) { void this.calls.release(this.project, this.model, got.ticket ?? '').catch(() => undefined); return this.now; }   // left meanwhile
+    this.ticket = got.ticket ?? '';
+    this.set({ state: got.state, place: got.place, version: got.version });
+    this.next(got.renew_s);
+    return this.now;
+  }
+
+  async beat(): Promise<void> {
+    if (!this.ticket) return;
+    const turn = this.turn;
+    let wait = 10;
+    try {
+      const got = await this.calls.renew(this.project, this.model, this.ticket, this.changed());
+      if (turn !== this.turn) return;
+      wait = got.renew_s;
+      if (got.state !== this.now.state || got.place !== this.now.place || got.version !== this.now.version) this.set({ state: got.state, place: got.place, version: got.version });
+    } catch (e) {
+      if (turn !== this.turn) return;
+      if (e instanceof CadError && e.status >= 400 && e.status < 500 && e.status !== 429) { this.lose(); return; }
+    }
+    this.next(wait);
+  }
+
+  /** What a save needs.  Throws when this window has no right, so nothing is sent. */
+  key(): string {
+    if (this.now.state !== 'editing') throw new CadError('no right to write', 409, 'write_right');
+    return this.ticket;
+  }
+
+  lose() { this.stop(); this.ticket = ''; this.set({ ...this.now, state: 'lost', place: 0 }); }
+  /** A stored save gave the right back on the server already. */
+  saved() { this.stop(); this.ticket = ''; this.set(NO_RIGHT); }
+
+  async leave(): Promise<void> {
+    const ticket = this.ticket;
+    this.stop(); this.ticket = ''; this.set(NO_RIGHT);
+    if (ticket) await this.calls.release(this.project, this.model, ticket).catch(() => undefined);   // the server's own time does the rest
+  }
+}

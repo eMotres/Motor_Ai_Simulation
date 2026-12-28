@@ -317,7 +317,8 @@ async def right_release(request: Request, project_id: str, model_id: str):
 
 @router.put("/{project_id}/cad/models/{model_id}")
 async def save_draft(request: Request, project_id: str, model_id: str):
-    """``ticket``, ``based_on`` (the newest version), ``text``, ``note``: a new draft, and the write right is free for the next one."""
+    """``ticket``, ``based_on`` (the newest version), ``text``, ``note``: a new draft, and the write right is free for the next one.
+    ``right`` says who has it now: whoever goes on working learns at once that somebody else's turn has come."""
     user, _project = _open(request, project_id, edit=True)
     p, row = _model(project_id, model_id)
     body = await _body(request)
@@ -334,7 +335,7 @@ async def save_draft(request: Request, project_id: str, model_id: str):
             out = CE._store(p, versions, versions[-1].name, content, _meta(user, note, content))
         saved = _version_row(p, row, p / out["version"])
         _audit(project_id, user, "cad.save", model_id, {"version": saved["number"], "based_on": based_on, "note": note})
-        return saved
+        return {**saved, "right": write_right.status(model_id)}
 
     try:
         return JSONResponse(await run_in_threadpool(run), headers=_HEADERS)

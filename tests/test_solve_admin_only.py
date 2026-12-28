@@ -336,6 +336,7 @@ DATA_MODULES = frozenset({
     "motor_revisions", "my_motors", "nda", "newsletter", "oauth", "panel_settings", "platform_agreement", "public_motors", "support",
     "verification", "worker_state", "modules",
     "regions",                          # two regions: region info, the signed peer channel, admin region views - computes nothing
+    "cad_editor",                       # model editor of the administrators: stored design files and tickets - computes nothing
     "chat_integration",                 # signed calls of the chat: which of its people are still there - computes nothing
     "display_state",                    # Active / Parked / Archived of projects and productions (staff lists) - computes nothing
     "overview",                         # the owner's Overview: projects, productions, registry links (admins) - computes nothing

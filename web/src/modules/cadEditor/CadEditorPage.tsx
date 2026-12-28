@@ -209,7 +209,7 @@ export default function CadEditorPage() {
         while (generation.current === still) {
           if (Date.now() >= deadline) throw new Error(tr('openFailed'));
           const ui = await sdk.request('ui.inspect');
-          const docs = await sdk.request('document.list');
+          const docs = await sdk.execute('document.list');
           const active = docs?.documents?.find((item: any) => item.active);
           if (!ui?.file_picker_busy && !docs?.start_page && active &&
               (String(active.path ?? '').endsWith(`/${stored?.version}`) || active.name === stem)) break;

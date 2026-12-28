@@ -184,7 +184,7 @@ def test_design_limit_counts_utf8_bytes_and_rejects_surrogates(monkeypatch):
         cad._check_design(design)
     assert exc.value.status_code == 413
     with pytest.raises(HTTPException) as exc:
-        cad._check_design('{"features":["\ud800"]}')
+        cad._check_design('{"features":["' + chr(0xD800) + '"]}')
     assert exc.value.status_code == 400
 
 

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -83,15 +84,29 @@ def read_model(model: str, params: Optional[Mapping[str, str]] = None, cli: Opti
             "timeline": doc["timeline"], "sketches": doc["sketches"], "patterns": patterns}
 
 
+REFUSED = re.compile(r"step (\d+) \(parameters\.change\): (.+)", re.S)
+
+
 def probe(model: str, changes: Mapping[str, str], cli: Optional[str] = None, timeout: float = DEFAULT_TIMEOUT_S) -> List[Dict[str, Any]]:
     """What each changed parameter does to the model, every change made alone and taken back: ``[{name, expression, failed, changed}]``.
 
-    ``failed`` = the steps that no longer build, ``changed`` = how many bodies have another volume or box than in the unchanged model."""
+    ``failed`` = the steps that no longer build, ``changed`` = how many bodies have another volume or box than in the unchanged model.
+    A value the program does not take at all has its words in ``refused``; the other changes are then asked again without it."""
     look = {"command": "document.inspect", "params": {"measure": True}}
     commands: List[Dict[str, Any]] = [look]
     for name, expression in changes.items():
         commands += [{"command": "parameters.change", "params": {"name": name, "expression": expression}}, look, {"command": "edit.undo", "params": {}}]
-    rows = run(model, commands, cli=cli, timeout=timeout, allow_failed_steps=True)
+    try:
+        rows = run(model, commands, cli=cli, timeout=timeout, allow_failed_steps=True)
+    except SolidCraftError as e:
+        said = REFUSED.search(str(e))
+        at = int(said.group(1)) - 2 if said else -1
+        if at < 0 or at % 3 or at // 3 >= len(changes):
+            raise
+        name = list(changes)[at // 3]
+        rest = {k: v for k, v in changes.items() if k != name}
+        return [{"name": name, "expression": changes[name], "failed": [], "changed": 0, "refused": said.group(2).strip()}] + (
+            probe(model, rest, cli=cli, timeout=timeout) if rest else [])
     base, out = _shape(rows[0]), []
     failed_before = {t["name"] for t in rows[0]["timeline"] if t.get("error")}
     for i, (name, expression) in enumerate(changes.items()):

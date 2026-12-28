@@ -139,3 +139,45 @@ json.dump([inspects.pop(0) if c["command"] == "document.inspect" else {"result":
 def test_an_unreadable_motor_is_code_2(tmp_path, capsys):
     assert K.main(["--model", "m.sc", "--die", "none", "--config", "L1", "--dies-dir", str(tmp_path), "--cli", "false"]) == 2
     assert "could not check" in capsys.readouterr().err
+
+
+def test_the_stand_in_shaft_wall_is_a_note_and_is_not_probed(facts):
+    names, geo = {**NAMES, "shaft_height": "shaft_height"}, {**GEO, "shaft_height": 1.9}
+    facts["parameters"].append({"name": "shaft_height", "value": 1.9, "error": None, "model": False})
+    found = [f for f in K.check(facts, geo, names, WINDING)["findings"] if f["subject"] == "shaft_height"]
+    assert [(f["level"], f["rule"]) for f in found] == [("info", "drives")]
+    assert "shaft_height" not in K.probe_changes(geo, names, {}, ["shaft_height", "stator_diameter"])
+
+
+def test_a_value_the_model_does_not_take_is_a_finding_and_the_rest_is_still_probed(tmp_path, facts):
+    cli = _program(tmp_path, """
+script = json.load(open(a[2]))["commands"]
+for i, c in enumerate(script):
+    if c["command"] == "parameters.change" and c["params"]["name"] == "stator_diameter":
+        sys.exit("error: step %d (parameters.change): sketch S1: the new values would flip the sketch over" % (i + 1))
+v, out = 1.0, []
+for c in script:
+    v += c["command"] == "parameters.change"
+    out.append({"result": {"bodies": [{"name": "B1", "volume_mm3": v, "bbox": {"min": [0], "max": [1]}}], "timeline": []}})
+json.dump(out, open(a[a.index("--json-out") + 1], "w"))
+""")
+    rows = S.probe("m.sc", {"motor_length": "9.7 mm", "stator_diameter": "48.5 mm"}, cli=cli)
+    assert [(r["name"], r["changed"], r.get("refused", "")[:9]) for r in rows] == [("stator_diameter", 0, "sketch S1"), ("motor_length", 1, "")]
+    assert found(facts, probes=rows) == [("error", "follows", "stator_diameter")]
+
+
+def test_the_radial_spacing_of_round_wire_is_a_note(facts):
+    row = [{"name": "wire_spacing_y", "expression": "0.06 mm", "failed": [], "changed": 0}]
+    assert found(facts, probes=row) == [("error", "follows", "wire_spacing_y")]
+    facts["parameters"].append({"name": "wire_od", "value": 0.547, "error": None, "model": False})
+    assert found(facts, probes=row) == [("info", "follows", "wire_spacing_y")]
+
+
+def test_a_size_that_holds_the_small_step_only_is_a_warning(facts):
+    row = {"name": "stator_diameter", "expression": "48.5 mm", "failed": ["Chamfer4"], "changed": 9}
+    near = {"name": "stator_diameter", "expression": "49.5 mm", "failed": [], "changed": 9}
+    assert found(facts, probes=[row]) == [("error", "follows", "stator_diameter")]
+    assert found(facts, probes=[{**row, "near": near}]) == [("warning", "follows", "stator_diameter")]
+    for bad in ({"failed": ["Chamfer4"]}, {"changed": 0}, {"refused": "no"}):
+        assert found(facts, probes=[{**row, "near": {**near, **bad}}]) == [("error", "follows", "stator_diameter")]
+    assert K.probe_changes(GEO, NAMES, {}, ["stator_diameter"], K.SMALL_STEP) == {"stator_diameter": "49.5"}

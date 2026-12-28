@@ -9,7 +9,10 @@ data and are never stored in this repository.
 1. **Names** [`keys`, `old names`]. User parameters carry the application's geometry keys, the left side of `config/fusion_param_map.yaml`. An old Fusion name may stay
    only as a formula of the key (`stator_up_r = stator_diameter / 2`), never with a value of its own.
 2. **Values** [`values`]. They equal the die with the overrides of the configuration.
-3. **Every key drives the model** [`drives`, `follows`]. A changed key changes bodies and breaks no step. Exceptions: `wire_parallel` (electrical only);
+3. **Every key drives the model** [`drives`, `follows`]. A changed key changes bodies and breaks no step (tried with 3 % of a size; a model that
+   holds only 1 % gets a warning that names the steps: the bigger change may be a motor that cannot be built). Exceptions: `wire_parallel` (electrical only); `slot_hs` (the calculation does not read it);
+   `wire_spacing_y` in a model with round wire (`wire_od` = the diameter with the copper area of `wire_width` x `wire_height`, plus enamel; turns touch);
+   `shaft_height` (wall of the stand-in shaft of the calculation, the model draws the real shaft; reported as a note);
    `sleeve_thickness` and `magnet_lamination` while they are 0. Counts that come from slots, poles or coils are formulas, not typed numbers.
 4. **Geometry outside the key map** [`keys`]. If the calculation draws something else (`wire_omit`, `magnet_flat`, `magnet_width`,
    `magnet_pocket_clearance`, `rotor_rib_root_fillet_r`, outer notches off), the model has a parameter of the same name.

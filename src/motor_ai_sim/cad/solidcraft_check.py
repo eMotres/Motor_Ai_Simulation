@@ -24,8 +24,15 @@ from motor_ai_sim.cad import solidcraft, store
 
 #: full rebuild on the server, without a window
 REBUILD_LIMIT_S = 30.0
+#: how far a size is moved to see whether the model follows; one that fails is asked again with the small step, because a big one may be a
+#: motor that cannot be built (a screw hole that meets the slot, a bearing larger than the rotor's bore)
+STEP, SMALL_STEP = 0.03, 0.01
 #: keys that draw nothing whatever their value is
-ELECTRICAL_ONLY = {"wire_parallel": "parallel wires are electrical only"}
+ELECTRICAL_ONLY = {"wire_parallel": "parallel wires are electrical only", "slot_hs": "not read by the calculation"}
+#: keys of the calculation's own stand-in parts: the model draws the real part instead, so the key may drive nothing there
+STAND_IN = {"shaft_height": "wall of the stand-in shaft of the calculation; the model draws the real shaft"}
+#: keys a model with round wire (it has the parameter ``wire_od``) need not draw: the turns touch, the calculation spaces their equal-area rectangles
+ROUND_WIRE = {"wire_spacing_y": "round wires lie turn against turn; the spacing is that of the equal-area rectangle in the calculation"}
 #: keys that draw nothing while they are zero
 NOTHING_WHEN_ZERO = ("sleeve_thickness", "magnet_lamination")
 #: geometry of the application outside the key map: what value means "not used"; anything else must have a parameter of that name in the model
@@ -100,7 +107,10 @@ def _parameters(facts, geometry, names, out) -> int:
         if key in ELECTRICAL_ONLY or (key in NOTHING_WHEN_ZERO and got == 0):
             continue
         if not any(u.startswith("Feature:") for u in closure(name, users)):
-            out.append(_finding("error", "drives", key, "the parameter changes nothing in the model", model=got))
+            if key in STAND_IN:
+                out.append(_finding("info", "drives", key, STAND_IN[key], model=got))
+            else:
+                out.append(_finding("error", "drives", key, "the parameter changes nothing in the model", model=got))
     for old, key in OLD_NAMES.items():
         if old in have and old not in names.values() and names.get(key) not in closure(old, uses):
             out.append(_finding("error", "old names", old, "an old name with its own value beside %s" % key, model=have[old].get("value")))
@@ -174,27 +184,36 @@ def _history(facts, motor_counts, out) -> None:
         out.append(_finding("info", "sketches", "%d of %d" % (len(loose), len(facts["sketches"])), "sketches with free dimensions: %s" % ", ".join(loose)))
 
 
-def probe_changes(geometry: Mapping[str, Any], names: Mapping[str, str], units: Mapping[str, str], keys: Iterable[str]) -> Dict[str, str]:
-    """``{parameter: expression}``: each asked key moved a little, one step of a count, 3 % of a size.  The counts of slots, poles and segments
+def probe_changes(geometry: Mapping[str, Any], names: Mapping[str, str], units: Mapping[str, str], keys: Iterable[str],
+                  step: float = STEP) -> Dict[str, str]:
+    """``{parameter: expression}``: each asked key moved a little, one step of a count, ``step`` of a size.  The counts of slots, poles and segments
     are another motor, and what draws nothing has nothing to show: both are left out."""
     out: Dict[str, str] = {}
     for key in keys:
         value = _number(geometry.get(key))
-        if not value or key in ELECTRICAL_ONLY or key.startswith("num_seg") or key.endswith("_per_segment") or key not in names:
+        if not value or key in ELECTRICAL_ONLY or key in STAND_IN or key.startswith("num_seg") or key.endswith("_per_segment") or key not in names:
             continue
         if key in ("num_wires_per_slot", "wire_split"):
             out[names[key]] = "%d" % (round(value) - 1 if value > 1 else 2)
         else:
-            out[names[key]] = ("%.6g %s" % (value * 0.97, units.get(names[key]) or "")).strip()
+            out[names[key]] = ("%.6g %s" % (value * (1 - step), units.get(names[key]) or "")).strip()
     return out
 
 
-def _probes(probes, names, out) -> None:
+def _probes(probes, names, round_wire, out) -> None:
     key_of = {name: key for key, name in names.items()}
     for p in probes:
         key = key_of.get(p["name"], p["name"])
-        if p["failed"]:
+        near = p.get("near")
+        if near and near["changed"] and not near["failed"] and not near.get("refused"):
+            out.append(_finding("warning", "follows", key, "holds with %s, not with %s: %s" % (
+                near["expression"], p["expression"], p.get("refused") or ", ".join(p["failed"]))))
+        elif p.get("refused"):
+            out.append(_finding("error", "follows", key, "%s is not taken: %s" % (p["expression"], p["refused"])))
+        elif p["failed"]:
             out.append(_finding("error", "follows", key, "with %s these steps fail: %s" % (p["expression"], ", ".join(p["failed"]))))
+        elif not p["changed"] and round_wire and key in ROUND_WIRE:
+            out.append(_finding("info", "follows", key, ROUND_WIRE[key]))
         elif not p["changed"]:
             out.append(_finding("error", "follows", key, "with %s no body changes" % p["expression"]))
 
@@ -206,7 +225,7 @@ def check(facts: Mapping[str, Any], geometry: Mapping[str, Any], names: Mapping[
     equal = _parameters(facts, geometry, names, out)
     _components(facts, geometry, winding, out)
     probes = list(probes)
-    _probes(probes, names, out)
+    _probes(probes, names, any(p["name"] == "wire_od" for p in facts["parameters"]), out)
     if rebuild_s is not None and rebuild_s > REBUILD_LIMIT_S:
         out.append(_finding("warning", "speed", "full rebuild", "%.0f s, the limit is %.0f s" % (rebuild_s, REBUILD_LIMIT_S), model=rebuild_s))
     order = {"error": 0, "warning": 1, "info": 2}
@@ -242,6 +261,11 @@ def main(argv: Optional[List[str]] = None) -> int:
             units = {p["name"]: p.get("unit") or "" for p in facts["parameters"]}
             asked = list(names) if a.probe == "all" else [k.strip() for k in a.probe.split(",")]
             probes = solidcraft.probe(a.model, probe_changes(eff["geometry"], names, units, asked), cli=a.cli)
+            broken = {p["name"]: p for p in probes if p["failed"] or p.get("refused")}
+            small = {n: e for n, e in probe_changes(eff["geometry"], names, units, asked, SMALL_STEP).items()
+                     if n in broken and e != broken[n]["expression"]}
+            for row in solidcraft.probe(a.model, small, cli=a.cli) if small else []:
+                broken[row["name"]]["near"] = row
         if a.rebuild:
             began = time.monotonic()
             solidcraft.run(a.model, [{"command": "timeline.compute_all", "params": {}}], cli=a.cli)

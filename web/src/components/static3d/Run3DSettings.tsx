@@ -37,7 +37,7 @@ const Run3DSettings: React.FC<SettingsProps> = ({ plan, preset, heating, onHeati
     {heating === 'off' ? box('n_angles') : <Row label={t('set.n_angles')} tip={t('tip.coupledAngles')}><Typography sx={{ fontSize: 13 }}>{t('coupled.angles')}</Typography></Row>}
     {choice('coil_model', ['strip', 'simplified'], caps.coil_models)}
     <Row label={t('set.heating')} tip={t('tip.heating')}>
-      <Select size="small" value={heating} onChange={(e) => onHeating(e.target.value as HeatingMode)} inputProps={{ 'aria-label': t('set.heating') }} sx={{ maxWidth: 178, fontSize: 13 }}>
+      <Select size="small" value={heating} onChange={(e) => onHeating(e.target.value as HeatingMode)} inputProps={{ 'aria-label': t('set.heating') }} sx={{ maxWidth: 178 }}>
         {HEATING_MODES.map((v) => <MenuItem key={v} value={v}>{t(`choice.heating.${v}`)}</MenuItem>)}
       </Select>
     </Row>

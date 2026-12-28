@@ -249,7 +249,8 @@ def list_models(_user: dict = Depends(admin_or_agent)):
             p, row = _project_model(row["id"])
             versions = PC._versions(p)
             if versions:
-                out.append({"id": row["id"], "title": row["title"], "projects": row["projects"],
+                motor = {k: row[k] for k in ("die", "config", "configs") if k in row}      # a motor of the catalogue: Geometry shows its files
+                out.append({**motor, "id": row["id"], "title": row["title"], "projects": row["projects"],
                             "project": True, "version": versions[-1].name, "format": "json"})
         except (HTTPException, KeyError):
             continue
@@ -358,15 +359,20 @@ def version_file(mid: str, name: str, _user: dict = Depends(admin_or_agent)):
 
 def _made(mid: str, name: str, config: str) -> tuple[dict[str, Any], dict[str, Any], Path]:
     """``(model, state, folder)`` of the files made from one stored version for one configuration (empty: the main one)."""
-    p, meta = _model(mid)
+    project = mid.startswith("prj-")
+    p, meta = _project_model(mid) if project else _model(mid)
     _file(p, name)
-    configs = solidcraft_queue.configs_of(meta)
+    try:
+        configs = solidcraft_queue.configs_of(meta)
+    except ValueError:
+        raise HTTPException(404, "model not found")
+    meta = {"config": "", **meta}
     config = config or meta["config"]
     if config not in (configs or (meta["config"],)):
         raise HTTPException(404, "this model has no such configuration")
     meta = {**meta, "config": config}
     job = (mid, name, config, configs[config]) if configs else (mid, name)
-    out = _models().parent / "files"
+    out = _models().parent / ("project_files" if project else "files")
     folder = solidcraft_queue.folder(out, *job[:3])
     if not folder.resolve().is_relative_to(out.resolve()):
         raise HTTPException(404, "version not found")

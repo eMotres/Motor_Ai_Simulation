@@ -653,3 +653,30 @@ def test_symlinked_model_and_view_are_refused(client, tmp_path):
         pytest.skip("symlinks unavailable")
     assert call(client, "owner", "GET", f"/{mid}/versions").status_code == 404
     assert call(client, "admin", "GET", f"/{mid}/versions/1", headers={"X-CAD-Ticket": current}).status_code == 404
+
+
+def test_a_motor_with_two_lengths_shows_its_main_one_and_gives_both(client, monkeypatch):
+    from motor_ai_sim.cad import solidcraft_queue as Q
+    sizes = {"L12": {"motor_length": "12 mm"}, "L20": {"motor_length": "20 mm"}}
+    mid = new(client)
+    p = client.models.parent / "project_models" / mid / "model.json"
+    row = json.loads(p.read_text())
+    p.write_text(json.dumps({**row, "die": "D", "config": "L12", "configs": sizes}))
+    out = client.models.parent / "project_files"
+    source = p.with_name("v0001.sc").read_bytes()
+    assert call(client, "owner", "GET", f"/{mid}/versions/1/files").json()["state"] == "waiting"
+    for name, values in sizes.items():
+        d = Q.folder(out, mid, "v0001.sc", name)
+        d.mkdir(parents=True)
+        view = ("glTF " + name).encode()
+        (d / "view.glb").write_bytes(view)
+        (d / "manifest.json").write_text(json.dumps({"model_sha256": hashlib.sha256(source).hexdigest(), "bodies": 3, "built_at": "now", "files": {
+            "view.glb": {"sha256": hashlib.sha256(view).hexdigest(), "bytes": len(view)}, "model.step": {"sha256": "0", "bytes": 1}}}))
+        (d / "state.json").write_text(json.dumps({"state": "done", "parameters": values}))
+    assert call(client, "owner", "GET", f"/{mid}/versions/1/files").json()["state"] == "done"
+    assert call(client, "owner", "GET", f"/{mid}/versions/1/view.glb").content == b"glTF L12"
+    listed = [m for m in json.loads(CE.list_models({}).body)["models"] if m["id"] == mid][0]
+    assert (listed["die"], listed["config"], listed["configs"]) == ("D", "L12", sizes)
+    assert CE._made(mid, "v0001.sc", "L20")[1]["state"] == "done" and CE._made(mid, "v0001.sc", "")[0]["config"] == "L12"
+    p.write_text(json.dumps({**row, "configs": {"L12": {}}}))                  # written wrongly: no files, no crash
+    assert call(client, "owner", "GET", f"/{mid}/versions/1/files").json()["state"] == "failed"

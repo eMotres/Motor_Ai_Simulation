@@ -1,5 +1,5 @@
-/** The place of an open project in the tree (owner 2026-12-24): the path to the main project, its subprojects, and for staff the choice of
- *  the project it is a part of. */
+/** The place of an open project in the tree (owner 2026-12-24): its subprojects, and for staff the choice of the project it is a part of.
+ *  The path to the main project stands before the project's name in the header row (ProjectPath). */
 import React from 'react';
 import { Box, Chip, Link, MenuItem, Select, Typography } from '@mui/material';
 import HelpTip from '../../../components/common/HelpTip';
@@ -8,21 +8,24 @@ import { ancestorsOf, parentIdOf, possibleParents } from '../projectTree';
 import { projectTypeOf } from '../projectType';
 import ProjectTypeIcon from './ProjectTypeIcon';
 
+/** "Main project › " before the name of the open project. */
+export const ProjectPath: React.FC<{ project: ProjectSummary; projects: ProjectSummary[]; onOpen: (p: ProjectSummary) => void }> = ({ project, projects, onOpen }) => <>
+  {ancestorsOf(projects, project).map((p) => <React.Fragment key={p.id}>
+    <Link component="button" type="button" underline="hover" onClick={() => onOpen(p)} sx={{ fontSize: 13, fontWeight: 600, whiteSpace: 'nowrap' }}>{p.title}</Link>
+    <Box component="span" aria-hidden sx={{ color: 'var(--text-3)' }}>›</Box>
+  </React.Fragment>)}
+</>;
+
 const ProjectFamily: React.FC<{
   project: ProjectSummary; projects: ProjectSummary[]; staff: boolean; busy: boolean;
   onOpen: (p: ProjectSummary) => void; onParent: (id: string) => void; ct: (key: string) => string;
 }> = ({ project, projects, staff, busy, onOpen, onParent, ct }) => {
-  const path = ancestorsOf(projects, project);
   const parts = projects.filter((p) => p.id !== project.id && parentIdOf(p) === project.id);
-  if (!staff && !path.length && !parts.length) return null;
+  if (!staff && !parts.length) return null;
   const choices = staff ? possibleParents(projects, project.id) : [];
   const parent = choices.some((p) => p.id === parentIdOf(project)) ? parentIdOf(project) : '';
-  return <Box data-testid="project-family" sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', columnGap: 1, rowGap: 0.75, mb: 1.5, fontSize: 12.5, color: 'var(--text-2)' }}>
-    {path.map((p) => <React.Fragment key={p.id}>
-      <Link component="button" type="button" underline="hover" onClick={() => onOpen(p)} sx={{ fontSize: 12.5, fontWeight: 600 }}>{p.title}</Link><span aria-hidden>›</span>
-    </React.Fragment>)}
-    {path.length > 0 && <Typography component="span" sx={{ fontSize: 12.5, fontWeight: 700, color: 'var(--text-0)' }}>{project.title}</Typography>}
-    {parts.length > 0 && <><Typography component="span" sx={{ fontSize: 12, color: 'var(--text-3)', ml: path.length ? 1.5 : 0 }}>{ct('tree.parts')}</Typography>
+  return <Box data-testid="project-family" sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', columnGap: 1, rowGap: 0.5, fontSize: 12.5, color: 'var(--text-2)' }}>
+    {parts.length > 0 && <><Typography component="span" sx={{ fontSize: 12, color: 'var(--text-3)' }}>{ct('tree.parts')}</Typography>
       {parts.map((p) => <Chip key={p.id} size="small" variant="outlined" clickable icon={<ProjectTypeIcon type={projectTypeOf(p)} size={14} />} label={p.title} onClick={() => onOpen(p)} />)}</>}
     {staff && <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, ml: 'auto', maxWidth: '100%', minWidth: 0 }}>
       <Typography component="span" sx={{ fontSize: 12, color: 'var(--text-3)', whiteSpace: 'nowrap' }}>{ct('tree.partOf')}</Typography>

@@ -7,6 +7,7 @@ import {
   Alert, Box, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, Select, Table, TableBody, TableCell,
   TableHead, TableRow, TextField, Tooltip, Typography,
 } from '@mui/material';
+import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { watchChunkImport } from '../../lib/chunkReload';
 import { holdUnsaved } from '../../lib/unsavedPage';
@@ -78,7 +79,8 @@ const AskDialog: React.FC<{ question: Question | null; onDone: () => void }> = (
   </Dialog>;
 };
 
-const ProjectCadModels: React.FC<{ projectId: string; first: CadModelList; language?: string }> = ({ projectId, first, language }) => {
+const ProjectCadModels: React.FC<{ projectId: string; first: CadModelList; language?: string;
+  /** the row of the page that takes the controls; without it they are a row of their own */ row?: HTMLElement | null }> = ({ projectId, first, language, row = null }) => {
   const { t } = useTranslation('model3d');
   const pickKey = `project.cad.pick.${projectId}`;
   const [capable] = useState(editorSupported);
@@ -377,9 +379,8 @@ const ProjectCadModels: React.FC<{ projectId: string; first: CadModelList; langu
     return m.right.editor ? { label: t('cad.edits', { who: m.right.editor }), color: 'warning' as const } : { label: t('cad.free'), color: 'default' as const };
   };
 
-  return <Box data-testid="project-cad" sx={{ display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0 }}>
-    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
-      {list.models.length > 0 && <Select size="small" value={picked} disabled={working} onChange={(e) => void pick(String(e.target.value))} inputProps={{ 'aria-label': t('cad.model') }} sx={{ minWidth: 200 }}>
+  const controls = <>
+      {list.models.length > 0 && <Select size="small" value={picked} disabled={working} onChange={(e) => void pick(String(e.target.value))} inputProps={{ 'aria-label': t('cad.model') }} sx={{ minWidth: 150 }}>
         {list.models.map((m) => <MenuItem key={m.id} value={m.id} sx={{ fontSize: 13 }}>{m.title}</MenuItem>)}
       </Select>}
       {model && <><Tooltip title={t('cad.statusTip', { waiting: model.right.waiting })}><Chip size="small" data-testid="cad-status" {...status(model)} /></Tooltip>
@@ -394,7 +395,10 @@ const ProjectCadModels: React.FC<{ projectId: string; first: CadModelList; langu
       <Box sx={{ flex: 1 }} />
       {list.can_edit && <Button size="small" variant="outlined" sx={btn} disabled={working} onClick={() => setAdding(true)} data-testid="cad-add">{t('cad.add')}</Button>}
       {pinnedVersion !== null && <Button size="small" variant="outlined" sx={btn} disabled={working} onClick={() => void showLatest()} data-testid="cad-latest">{t('cad.latest')}</Button>}
-    </Box>
+    </>;
+
+  return <Box data-testid="project-cad" sx={{ display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0 }}>
+    {row ? createPortal(controls, row) : <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>{controls}</Box>}
     {offline && !error && <Alert severity="error" sx={{ fontSize: 12.5 }}>{t('cad.offline', { why: offline })}</Alert>}
     {error && <Alert severity="error" onClose={() => setError('')} sx={{ fontSize: 12.5 }}>{error}</Alert>}
     {told && now !== 'rescue' && <Alert severity="success" onClose={() => setTold('')} sx={{ fontSize: 12.5 }} data-testid="cad-told">{told}</Alert>}
@@ -407,7 +411,7 @@ const ProjectCadModels: React.FC<{ projectId: string; first: CadModelList; langu
     </Alert>}
     {!model && <Typography sx={{ fontSize: 13, color: 'var(--text-3)' }}>{t('cad.none')}</Typography>}
     {basedOn > 0 && model && !capable && <Alert severity="info" sx={{ fontSize: 12.5 }}>{t('cad.computer')}</Alert>}
-    {basedOn > 0 && model && capable && <Box sx={{ display: 'flex', flexDirection: { xs: 'column', sm: 'row' }, height: 'min(74vh, 820px)', minHeight: 420, border: '1px solid var(--line-soft)', borderRadius: 1.5, overflow: 'hidden' }}>
+    {basedOn > 0 && model && capable && <Box sx={{ display: 'flex', flexDirection: { xs: 'column', sm: 'row' }, height: 'calc(100vh - 172px)', '@supports (height: 100dvh)': { height: 'calc(100dvh - 172px)' }, minHeight: 420, border: '1px solid var(--line-soft)', borderRadius: 1.5, overflow: 'hidden' }}>
       <Box sx={{ flex: 1, minWidth: 0, minHeight: { xs: 240, sm: 0 } }}>
         <Suspense fallback={<CircularProgress size={18} />}>
           <SolidCraftEditor key={picked} ref={editorRef} open={wish} load={load} save={store} canEdit={list.can_edit && right.state === 'editing' && !assemblyDirty} canSave={canSave && !assemblyDirty} unsaved={typedUnsaved || assemblyDirty}

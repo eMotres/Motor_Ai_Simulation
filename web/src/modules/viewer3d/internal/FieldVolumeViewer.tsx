@@ -27,7 +27,7 @@ import { airReach, type MeshInfo, type PictureAnswer, type PictureRequest } from
 import type { FlatMap } from './fieldVolumeShapes';
 import type { Quantity, Range } from './fieldVolume';
 
-export interface FieldVolumeHandle { fit(): void; picture(lines?: string[]): Promise<Blob | null> }
+export interface FieldVolumeHandle { fit(): void; view(v: StandardView): void; picture(lines?: string[]): Promise<Blob | null> }
 export interface FieldVolumePick { p: Vec3; part: number; value: number | null }
 export interface FieldVolumeViewerProps {
   /** the run and the mesh; another one starts afresh, the same one keeps the camera */
@@ -229,6 +229,7 @@ const FieldVolumeViewer = forwardRef<FieldVolumeHandle, FieldVolumeViewerProps>(
   const hasRange = !!range && Number.isFinite(range.max);
   useImperativeHandle(ref, () => ({
     fit: () => engine.current?.v.fit(),
+    view: (v) => engine.current?.v.view(v),
     picture: (lines = []) => new Promise((done) => {
       const g = engine.current; if (!g) { done(null); return; }
       g.v.renderer.render(g.v.scene, g.v.camera); const src = g.v.renderer.domElement, W = src.width, H = src.height, k = W / Math.max(1, host.current!.clientWidth), c = document.createElement('canvas');

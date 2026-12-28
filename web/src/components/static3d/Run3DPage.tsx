@@ -19,7 +19,7 @@ import { useNarrow } from '../common/useNarrow';
 import { fetchDesignation } from '../common/MotorDesignation';
 import { FieldVolumeViewer, sceneNameOf, type FieldVolumeHandle, type FieldVolumeViewerProps, type FlatMap, type MeshInfo, type SectionDef } from '../../modules/viewer3d';
 import { cancelRun, deleteRun, fetchCoil, fetchFieldBlock, fetchPlan, fetchProgress, fetchRun, fetchVolume, mark2d, RequestError, startRun } from './run3dApi';
-import { canShow, fieldsNeeded, fmt, linkedRow, partGroups, pickRun, problemText, QUANTITIES, quantityOf, readSections, startSections, when, type Plan, type Progress, type RunDoc, type RunRow, type Settings } from './run3dModel';
+import { ARROWS_PER_RADIUS, canShow, DENSITIES, endFace, fieldsNeeded, fmt, linkedRow, partGroups, pickRun, problemText, QUANTITIES, quantityOf, readSections, startSections, when, type Density, type Plan, type Progress, type RunDoc, type RunRow, type Settings } from './run3dModel';
 import Run3DSettings from './Run3DSettings';
 import Run3DSections, { UnrolledMap } from './Run3DSections';
 import Run3DTables from './Run3DTables';
@@ -104,6 +104,7 @@ const Run3DPage: React.FC = () => {
 
   // ── the picture ──
   const [look, setLook] = useRememberedView<Look>('static3d.run.look', LOOK, (raw) => ({ ...LOOK, ...(readLook(raw) ?? {}) }));
+  const [density, setDensity] = useRememberedView<Density>('static3d.run.arrows', 'medium', oneOf(DENSITIES));
   const [quantity, setQuantity] = useRememberedView<string>('static3d.run.quantity', 'Bmag', oneOf(QUANTITIES.map((q) => q.id)));
   const [sections, setSections] = useRememberedView<SectionDef[] | null>('static3d.run.sections', null, readSections);
   const [fixed, setFixed] = useState<{ min: number; max: number } | null>(null), [auto, setAuto] = useState<{ min: number; max: number } | null>(null);
@@ -181,6 +182,7 @@ const Run3DPage: React.FC = () => {
       <ToggleButtonGroup size="small" value={toggles.filter((k) => look[k])} onChange={(_, v: string[]) => setLook({ ...look, ...Object.fromEntries(toggles.map((k) => [k, v.includes(k)])) })} aria-label={t('toolbar.show')}>
         {toggles.map((k) => <ToggleButton key={k} value={k} sx={{ px: 1, py: 0.25, fontSize: 13, textTransform: 'none' }}>{t(`toolbar.${k}`)}</ToggleButton>)}
       </ToggleButtonGroup>
+      {look.arrows && <Tooltip title={t('toolbar.arrowsTip')} arrow><Select size="small" value={density} onChange={(e) => setDensity(e.target.value as Density)} inputProps={{ 'aria-label': t('toolbar.density') }} data-testid="run3d-density">{DENSITIES.map((d) => <MenuItem key={d} value={d}>{t(`toolbar.arrowsStep.${d}`)}</MenuItem>)}</Select></Tooltip>}
       <Select size="small" value={fixed ? 'fixed' : look.log && !q.signed && !q.autoScale ? 'log' : 'auto'} onChange={(e) => { const v = e.target.value; setFixed(v === 'fixed' && auto ? { ...auto } : null); setLook({ ...look, log: v === 'log' }); }} inputProps={{ 'aria-label': t('toolbar.scale') }}>
         <MenuItem value="auto">{t('toolbar.auto')}</MenuItem><MenuItem value="log" disabled={q.signed || !!q.autoScale}>{t('toolbar.log')}</MenuItem><MenuItem value="fixed" disabled={!auto}>{t('toolbar.fixed')}</MenuItem>
       </Select>
@@ -193,13 +195,14 @@ const Run3DPage: React.FC = () => {
     {viewError && <Alert severity="error" sx={{ m: 0.75 }}>{viewError}</Alert>}
     <Box sx={{ position: 'relative', height: narrow ? '68vh' : 'clamp(420px, 62vh, 820px)' }}>
       {shownId ? <FieldVolumeViewer ref={viewer} sourceKey={shownId} mesh={mesh} coil={coil} fields={blocks.key === key ? blocks.got : NO_FIELDS} fieldsKey={key} quantity={q.q} smooth={look.smooth} whole={look.whole} bodies={look.surfaces} look="solid" faces={look.sections} air={look.air}
-        arrows={look.arrows} lines={look.lines} meshLines={look.mesh} sections={look.sections ? list : []} arrowStep={reach.r / 10} lineRadius={gapR} scale={fixed} autoScale={q.autoScale} log={look.log && !q.signed && !q.autoScale} unit={q.unit} title={[title, plan?.inputs.duty].filter(Boolean).join(', ')} colours={colours} tree={tree} treeTitle={t('parts')} partName={partName}
+        arrows={look.arrows} lines={look.lines} meshLines={look.mesh} sections={look.sections ? list : []} arrowStep={reach.r / ARROWS_PER_RADIUS[density]} lineRadius={gapR} scale={fixed} autoScale={q.autoScale} log={look.log && !q.signed && !q.autoScale} unit={q.unit} title={[title, plan?.inputs.duty].filter(Boolean).join(', ')} colours={colours} tree={tree} treeTitle={t('parts')} partName={partName}
         noValueText={t('noValue')} contextLostText={t('contextLost')} handle={handle} onHandle={(id, normal, pos) => setSections(list.map((s) => (s.id === id && s.kind === 'free' ? { ...s, normal, pos } : s)))} onInfo={setInfo} onRange={(_, s) => { if (!fixed) setAuto(s); }} onMaps={setMaps} onError={(e) => setViewError(e)} />
         : <Box sx={{ display: 'grid', placeItems: 'center', height: '100%', p: 2 }}><Typography sx={{ fontSize: 14, textAlign: 'center' }}>{plan ? t('noRun') : ''}</Typography></Box>}
       {loading && <Box sx={{ position: 'absolute', left: 0, right: 0, bottom: 10, textAlign: 'center', pointerEvents: 'none' }}><Chip size="small" label={t('loading')} /></Box>}
     </Box>
     {shownId && <Box sx={{ p: 1.25, borderTop: '1px solid', borderColor: 'divider' }}>
-      <Run3DSections list={list} reach={reach} gapR={gapR} handle={handle} onHandle={setHandle} onChange={(l) => setSections(l)} />
+      <Run3DSections list={list} reach={reach} gapR={gapR} handle={handle} onHandle={setHandle} onChange={(l) => setSections(l)}
+        onEndFace={(side) => { setHandle(null); setSections(endFace(list, side, info?.stack ?? [reach.z0, reach.z1], reach.r)); setLook({ ...look, sections: true, arrows: true, whole: true }); viewer.current?.view(side === 'front' ? 'top' : 'bottom'); }} />
       {look.sections && flats.map((s) => <UnrolledMap key={s.id} map={maps[s.id]} radius={s.kind === 'cylinder' ? s.pos : 0} name={name} unit={q.unit} scale={scale} log={look.log && !q.signed && !q.autoScale} partName={partName} />)}
     </Box>}
   </Box>;

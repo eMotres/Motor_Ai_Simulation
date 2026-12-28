@@ -1,32 +1,76 @@
 // What a field view draws besides the cut faces: arrows, tubes along field lines, and a section laid flat as a map.  Pure arithmetic.
 import type { FieldVolume, Soup } from './fieldVolume.ts';
-import { visibleAt, type ClipGroup, type SectionFace, type Vec } from './fieldSections.ts';
+import { planeAxes, visibleAt, type ClipGroup, type SectionFace, type Vec } from './fieldSections.ts';
 
 export interface Mesh3 { pos: Float32Array; val: Float32Array; reg: Float32Array }
 /** A map: row 0 at the bottom, NaN where nothing was cut.  `u`, `v` = value at the left / bottom edge and per pixel. */
 export interface FlatMap { w: number; h: number; u0: number; v0: number; du: number; dv: number; data: Float32Array; reg: Uint16Array }
 
-/** Arrows of a vector field on the triangles of a section: about one per `step` mm (the triangle whose middle is nearest to a grid point), pointing along the
- *  field of its cell, length after the magnitude.  Returned as triangles; the value of every corner is the magnitude. */
-export function arrowsOn(vol: FieldVolume, soups: Array<{ soup: Soup; face: SectionFace | null }>, field: string, o: { step: number; top: number; groups: ClipGroup[]; max?: number }): Mesh3 & { shown: number } {
-  const best = new Map<string, { d: number; p: Vec; tet: number; ci: number; off: Vec }>(), s = o.step;
+export interface ArrowSite { p: Vec; tet: number; ci: number }
+/** Where the arrows of a section stand: an even grid of `step` mm laid on it, whatever the size of the cells (in the air they are large, in the gap thin), and a row
+ *  along the air gap (`gapR`), which a grid would hit only by chance.  `within`: nothing farther out. */
+export function arrowSites(soup: Soup, surface: SectionFace['surface'], o: { step: number; airId: number; gapR?: number; within?: { r: number; z: number } | null }): ArrowSite[] {
+  const n = soup.tet.length, a = soup.pos, s = o.step, uv = new Float32Array(6 * n), round = 'r' in surface; if (!n) return [];
+  const [A, B]: [Vec, Vec] = round ? [[1, 0, 0], [0, 0, 1]] : planeAxes(surface.n), R = round ? surface.r : 0, turn = 2 * Math.PI * R, steps = round ? Math.max(3, Math.round(turn / s)) : 0, su = round ? turn / steps : s;
+  let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity;
+  for (let i = 0; i < n; i++) {
+    const q = 9 * i, mid = round ? Math.atan2(a[q + 1] + a[q + 4] + a[q + 7], a[q] + a[q + 3] + a[q + 6]) : 0;
+    for (let k = 0; k < 3; k++) {
+      const x = a[q + 3 * k], y = a[q + 3 * k + 1], z = a[q + 3 * k + 2]; let u = x * A[0] + y * A[1] + z * A[2], v = x * B[0] + y * B[1] + z * B[2];
+      if (round) { let g = Math.atan2(y, x); g += 2 * Math.PI * Math.round((mid - g) / (2 * Math.PI)); u = g * R; v = z; }
+      uv[6 * i + 2 * k] = u; uv[6 * i + 2 * k + 1] = v; if (u < u0) u0 = u; if (u > u1) u1 = u; if (v < v0) v0 = v; if (v > v1) v1 = v;
+    }
+  }
+  const world = (u: number, v: number): Vec => { if (round) return [R * Math.cos(u / R), R * Math.sin(u / R), v]; const { n: N, d } = surface as { n: Vec; d: number }; return [N[0] * d + A[0] * u + B[0] * v, N[1] * d + A[1] * u + B[1] * v, N[2] * d + A[2] * u + B[2] * v]; };
+  // the row in the gap: a circle on a plane across the shaft, two straight rows on a plane along it
+  const row: Array<[number, number]> = [], G = o.gapR ?? 0, across = !round && Math.abs(surface.n[2]) > 0.9999, along = !round && Math.abs(surface.n[2]) < 1e-4 && Math.abs(surface.d) < 0.98 * G;
+  if (G > 0 && across) { const m = Math.max(6, Math.round((2 * Math.PI * G) / s)); for (let k = 0; k < m; k++) { const c = G * Math.cos((2 * Math.PI * k) / m), g = G * Math.sin((2 * Math.PI * k) / m); row.push([c * A[0] + g * A[1], c * B[0] + g * B[1]]); } }
+  if (G > 0 && along) { const h = Math.sqrt(G * G - (surface as { d: number }).d ** 2); for (const u of [-h, h]) for (let k = Math.ceil(v0 / s); k * s <= v1; k++) row.push([u, k * s]); }
+  const near = (u: number, v: number): boolean => (across ? Math.abs(Math.hypot(u, v) - G) < 0.5 * s && G > 0 : along && row.length > 0 && Math.abs(Math.abs(u) - Math.abs(row[0][0])) < 0.5 * s);
+  const rows = new Map<string, number[]>(); row.forEach(([u, v], k) => { const key = `${Math.round(u / s)},${Math.round(v / s)}`, l = rows.get(key); if (l) l.push(k); else rows.set(key, [k]); });
+  const got = new Map<string, ArrowSite & { solid: boolean }>();
+  for (let i = 0; i < n; i++) {
+    const q = 6 * i, ax = uv[q], ay = uv[q + 1], bx = uv[q + 2], by = uv[q + 3], cx = uv[q + 4], cy = uv[q + 5], D = (bx - ax) * (cy - ay) - (cx - ax) * (by - ay); if (Math.abs(D) < 1e-12) continue;
+    const solid = soup.reg[3 * i] !== o.airId;
+    const put = (key: string, u: number, v: number): void => {
+      const f = ((u - ax) * (cy - ay) - (cx - ax) * (v - ay)) / D, h = ((bx - ax) * (v - ay) - (u - ax) * (by - ay)) / D; if (f < -1e-6 || h < -1e-6 || f + h > 1 + 1e-6) return;
+      const old = got.get(key); if (old && (old.solid || !solid)) return;
+      const p = world(u, v); if (o.within && !solid && (Math.hypot(p[0], p[1]) > o.within.r || Math.abs(p[2]) > o.within.z)) return;
+      got.set(key, { p, tet: soup.tet[i], ci: soup.copy[i], solid });
+    };
+    const x0 = Math.min(ax, bx, cx), x1 = Math.max(ax, bx, cx), y0 = Math.min(ay, by, cy), y1 = Math.max(ay, by, cy);
+    for (let j = Math.ceil(y0 / s - 1e-9); j <= y1 / s + 1e-9; j++) for (let k = Math.ceil(x0 / su - 1e-9); k <= x1 / su + 1e-9; k++) if (!near(k * su, j * s)) put(round ? `${((k % steps) + steps) % steps},${j}` : `${k},${j}`, k * su, j * s);
+    if (rows.size) for (let j = Math.round(y0 / s); j <= Math.round(y1 / s); j++) for (let k = Math.round(x0 / s); k <= Math.round(x1 / s); k++) for (const w of rows.get(`${k},${j}`) ?? []) put(`gap${w}`, row[w][0], row[w][1]);
+  }
+  return [...got.values()].map(({ p, tet, ci }) => ({ p, tet, ci }));
+}
+
+/** Length of an arrow over the step: the field in the air is a hundredth of the one in iron and must still show which way it points. */
+export const arrowLength = (share: number): number => 0.3 + 0.75 * Math.min(1, share) ** 0.4;
+
+/** Arrows of a vector field on the triangles of a section: about one per `step` mm, pointing along the field of the cell they stand in, length after the magnitude
+ *  (`arrowLength`).  Returned as triangles; the value of every corner is the magnitude. */
+export function arrowsOn(vol: FieldVolume, soups: Array<{ soup: Soup; face: SectionFace | null }>, field: string, o: { step: number; top: number; groups: ClipGroup[]; max?: number; gapR?: number; within?: { r: number; z: number } | null }): Mesh3 & { shown: number } {
+  const best = new Map<string, ArrowSite & { d: number }>(), s = o.step, sites: ArrowSite[] = [];
   soups.forEach(({ soup, face }, fi) => {
+    if (face) { for (const e of arrowSites(soup, face.surface, { step: s, airId: vol.airId, gapR: o.gapR, within: o.within })) if (visibleAt(o.groups, e.p, face.group, face.own)) sites.push(e); return; }
+    // the surface of the bodies: the triangle whose middle is nearest to a point of a grid in space
     const n = soup.tet.length, a = soup.pos;
     for (let i = 0; i < n; i++) {
       const q = 9 * i, x = (a[q] + a[q + 3] + a[q + 6]) / 3, y = (a[q + 1] + a[q + 4] + a[q + 7]) / 3, z = (a[q + 2] + a[q + 5] + a[q + 8]) / 3;
       const gx = Math.round(x / s), gy = Math.round(y / s), gz = Math.round(z / s), d = (x - gx * s) ** 2 + (y - gy * s) ** 2 + (z - gz * s) ** 2, key = `${fi},${gx},${gy},${gz}`;
       const old = best.get(key); if (old && old.d <= d) continue;
-      if (!visibleAt(o.groups, [x, y, z], face?.group ?? -1, face?.own ?? -1)) continue;
-      best.set(key, { d, p: [x, y, z], tet: soup.tet[i], ci: soup.copy[i], off: [0, 0, 0] });
+      if (!visibleAt(o.groups, [x, y, z], -1, -1)) continue;
+      best.set(key, { d, p: [x, y, z], tet: soup.tet[i], ci: soup.copy[i] });
     }
   });
-  let list = [...best.values()]; const max = o.max ?? 6000;
+  let list: ArrowSite[] = [...sites, ...best.values()]; const max = o.max ?? 12000;
   if (list.length > max) { const k = list.length / max; list = Array.from({ length: max }, (_, i) => list[Math.floor(i * k)]); }
   const N = 6, tris = N * 2 + N * 2, pos = new Float32Array(list.length * tris * 9), val = new Float32Array(list.length * tris * 3), reg = new Float32Array(list.length * tris * 3);
   let w = 0, q = 0, shown = 0; const f = [0, 0, 0];
   for (const e of list) {
-    vol.vectorOf(field, e.tet, e.ci, f); const m = Math.hypot(f[0], f[1], f[2]); if (!(m > 1e-3 * o.top)) continue;
-    const d: Vec = [f[0] / m, f[1] / m, f[2] / m], len = s * (0.35 + 0.75 * Math.min(1, m / o.top)), r = 0.045 * s, R = 0.15 * s, head = Math.min(0.45 * len, 0.42 * s);
+    vol.vectorOf(field, e.tet, e.ci, f); const m = Math.hypot(f[0], f[1], f[2]); if (!(m > 1e-4 * o.top)) continue;
+    const d: Vec = [f[0] / m, f[1] / m, f[2] / m], len = s * arrowLength(m / o.top), r = 0.045 * s, R = 0.15 * s, head = Math.min(0.45 * len, 0.42 * s);
     const h: Vec = Math.abs(d[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0];
     let a: Vec = [d[1] * h[2] - d[2] * h[1], d[2] * h[0] - d[0] * h[2], d[0] * h[1] - d[1] * h[0]]; const l = Math.hypot(...a); a = [a[0] / l, a[1] / l, a[2] / l];
     const b: Vec = [d[1] * a[2] - d[2] * a[1], d[2] * a[0] - d[0] * a[2], d[0] * a[1] - d[1] * a[0]];

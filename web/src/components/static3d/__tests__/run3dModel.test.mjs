@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import {
-  canShow, countOf, fieldsNeeded, keptScale, fmt, fmtDiff, freeId, idle, linkedRow, modeOf, modesOf, newSection, NEW_KINDS, partGroups, periodRows, pickRun, pointOf2d, problemText, QUANTITIES, quantityOf, readSections, span, startSections, typed, waitsFor, withMode, shown } from '../run3dModel.ts';
+  canShow, countOf, DENSITIES, endFace, fieldsNeeded, keptScale, fmt, fmtDiff, freeId, idle, linkedRow, modeOf, modesOf, newSection, NEW_KINDS, partGroups, periodRows, pickRun, pointOf2d, problemText, QUANTITIES, quantityOf, readSections, span, startSections, typed, waitsFor, withMode, shown } from '../run3dModel.ts';
 
 const REACH = { r: 20, z0: -6, z1: 6 };
 const read = (p) => fs.readFileSync(new URL(p, import.meta.url), 'utf8');
@@ -62,6 +62,12 @@ test('the run on the screen: the wanted one, else the newest that still stands, 
   assert.equal(pickRun([r('a', [1]), r('b')], null), 'b');
   assert.equal(pickRun([r('a', [1]), r('b', [1])], 'gone'), 'a');
   assert.equal(pickRun([r('a', [1]), r('b')], 'a'), 'a');
+});
+test('the end face: one plane just in front of the stack, the rest off, and it moves instead of piling up', () => {
+  const start = startSections(REACH, 12), a = endFace(start, 'front', [-6, 6], 20), b = endFace(a, 'rear', [-6, 6], 20);
+  assert.deepEqual(a.filter((s) => s.on), [{ id: 'face', kind: 'z', on: true, cut: true, flip: false, pos: 6.4 }]); assert.equal(a.length, start.length + 1);
+  assert.deepEqual(b.filter((s) => s.on), [{ id: 'face', kind: 'z', on: true, cut: true, flip: true, pos: -6.4 }]); assert.equal(b.length, a.length); assert.ok(readSections(b));
+  for (const L of [EN, ZH]) for (const k of [...DENSITIES.map((d) => `toolbar.arrowsStep.${d}`), 'toolbar.density', 'toolbar.arrowsTip', 'section.endFace', 'section.endFaceTip', 'section.front', 'section.rear']) assert.ok(at(L, k), k);
 });
 test('a link made by an agent opens the same run for an administrator, and the other way round', () => {
   const rows = [{ run_id: 'r1@aa' }, { run_id: 'r2' }, { run_id: 'r3@aa' }, { run_id: 'r3@bb' }];

@@ -246,6 +246,13 @@
     "sleeve": "sleeve"
   },
   "toolbar": {
+    "density": "Density of the arrows",
+    "arrowsTip": "Arrows stand on every section, in the parts and in the air. The colour is |B| where nothing painted lies behind and |B| is the field shown, otherwise they are dark. The length grows slowly with |B|, so the weak field in the air can be read.",
+    "arrowsStep": {
+      "coarse": "Arrows: coarse",
+      "medium": "Arrows: medium",
+      "fine": "Arrows: fine"
+    },
     "quantity": "Field",
     "show": "Show",
     "surfaces": "Surfaces",
@@ -270,6 +277,10 @@
     "picture": "Picture"
   },
   "section": {
+    "endFace": "End face",
+    "endFaceTip": "The field in front of the stack: a plane just outside the end face with arrows, seen along the shaft",
+    "front": "Front",
+    "rear": "Rear",
     "title": "Sections",
     "add": "+ Section",
     "x": "Plane X",

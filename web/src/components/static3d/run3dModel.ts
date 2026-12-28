@@ -82,6 +82,16 @@ export function newSection(kind: NewKind, id: string, reach: Reach, gapR: number
   if (kind === 'box') return { ...b, cut: true, kind, min: [0, -reach.r, 0], max: [reach.r, 0, reach.z1] };
   return { ...b, kind, pos: 0 };
 }
+/** How close the arrows stand: steps per outer radius. */
+export const DENSITIES = ['coarse', 'medium', 'fine'] as const;
+export type Density = typeof DENSITIES[number];
+export const ARROWS_PER_RADIUS: Readonly<Record<Density, number>> = { coarse: 10, medium: 20, fine: 40 };
+/** The field over an end face: one plane a little in front of the stack, what stands before it taken away, every other section off.  The plane is the list's own
+ *  (id "face"), so choosing the other end moves it. */
+export function endFace(list: readonly SectionDef[], side: 'front' | 'rear', stack: readonly [number, number], r: number): SectionDef[] {
+  const gap = Math.max(0.2, 0.02 * r), front = side === 'front', plane: SectionDef = { id: 'face', kind: 'z', on: true, cut: true, flip: !front, pos: Number((front ? stack[1] + gap : stack[0] - gap).toFixed(2)) };
+  return [plane, ...list.filter((s) => s.id !== 'face').slice(0, MAX_SECTIONS - 1).map((s) => ({ ...s, on: false }))];
+}
 export const freeId = (list: readonly SectionDef[]): string => { let n = 1; while (list.some((s) => s.id === `s${n}`)) n++; return `s${n}`; };
 export function startSections(reach: Reach, gapR: number): SectionDef[] {
   return [newSection('sector', 's1', reach, gapR), { ...newSection('z', 's2', reach, gapR), on: false }, { ...newSection('free', 's3', reach, gapR), on: false }, newSection('cylinder', 's4', reach, gapR)];

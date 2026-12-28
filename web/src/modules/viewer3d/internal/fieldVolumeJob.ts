@@ -41,7 +41,7 @@ export interface PictureAnswer {
   /** what each kind of piece took, ms */
   ms: Record<string, number>;
 }
-export interface MeshInfo { regions: FieldVolume['regions']; airId: number; extent: ReturnType<FieldVolume['extent']>; cells: number; tets: number; copies: number; ms: number; coil: boolean }
+export interface MeshInfo { regions: FieldVolume['regions']; airId: number; extent: ReturnType<FieldVolume['extent']>; cells: number; tets: number; copies: number; ms: number; coil: boolean; /** where the stack ends, mm */ stack: [number, number] }
 
 /** `NaN` cannot travel through a vertex shader: "no value here" is a number no field has. */
 export const NO_VALUE = -1e30;
@@ -75,7 +75,7 @@ export class PictureMaker {
     this.mesh = volumeFrom(mesh); this.coil = coil ? volumeFrom(coil) : null; this.forget();
     const e = this.mesh.extent();
     if (this.coil) { const c = this.coil.extent(); e.r = Math.max(e.r, c.r); e.z0 = Math.min(e.z0, c.z0); e.z1 = Math.max(e.z1, c.z1); }
-    return { regions: [...this.mesh.regions, ...(this.coil?.regions ?? [])], airId: this.mesh.airId, extent: e, cells: this.mesh.nCells, tets: this.mesh.nTet, copies: this.mesh.copies.length, ms: now() - t, coil: !!this.coil };
+    return { regions: [...this.mesh.regions, ...(this.coil?.regions ?? [])], airId: this.mesh.airId, extent: e, cells: this.mesh.nCells, tets: this.mesh.nTet, copies: this.mesh.copies.length, ms: now() - t, coil: !!this.coil, stack: this.mesh.stack() };
   }
   forget(): void { this.keys.clear(); this.mapKeys.clear(); this.rangeKey = ''; this.stamp++; }
 
@@ -123,7 +123,7 @@ export class PictureMaker {
     const { groups, faces } = sectionPlan(r.sections), e = mesh.extent(), soups = new Map<string, Soup>();
     const withAir = r.air && !!mq, limit = airReach(e);
     const cut = (f: SectionFace, vol: FieldVolume, qq: Quantity | null, cs: number[], air: boolean): Soup => {
-      const slot = `${vol === mesh ? 'm' : 'c'}${f.id}:${f.index}`; const got = soups.get(slot); if (got) return got;
+      const slot = `${vol === mesh ? 'm' : 'c'}${air ? 'a' : ''}${f.id}:${f.index}`; const got = soups.get(slot); if (got) return got;
       const o = { use: (id: number) => (vol === mesh && id === mesh.airId ? air : use(id)), smooth: r.smooth, air, airWithin: limit, copies: cs, mesh: !!r.mesh && vol === mesh };
       const s = 'n' in f.surface ? vol.cutPlane(f.surface.n, f.surface.d, qq, o) : vol.cutCylinder(f.surface.r, qq, o);
       soups.set(slot, s); return s;
@@ -145,12 +145,14 @@ export class PictureMaker {
     if (r.arrows && vector) {
       const key = JSON.stringify([base, inScene, groups, withAir, r.arrowStep, r.bodies || r.faces]);
       put('arrows', key, () => {
-        const src = inScene.length ? inScene.map((f) => ({ soup: cut(f, mesh, mq, copies, withAir), face: f as SectionFace | null }))
+        const src = inScene.length ? inScene.map((f) => ({ soup: cut(f, mesh, mq, copies, true), face: f as SectionFace | null }))        // the air always: the field between and in front of the parts is what arrows are for
           : [{ soup: mesh.surfaceSoup(null, { use, smooth: true, copies, closed: !r.whole }), face: null }];
         const top = mesh.range({ field: vector, part: 'mag' }, false, (id) => id !== mesh.airId, false).hi || 1;
-        const a = arrowsOn(mesh, src, vector, { step: r.arrowStep, top, groups });
-        // over a coloured face an arrow in the same colour cannot be seen: there it is drawn in ink, its length says the size
-        if (r.bodies || (r.faces && inScene.length)) { a.val.fill(NO_VALUE); a.reg.fill(-1); }
+        const a = arrowsOn(mesh, src, vector, { step: r.arrowStep, top, groups, gapR: r.lineRadius, within: limit });
+        // colour = magnitude.  Over a face painted with the same colours an arrow could not be seen, and beside another quantity its colour would be read on the wrong
+        // scale: there it is drawn in ink, its length says the size
+        const same = !!mq && r.quantity.field === vector && r.quantity.part === 'mag', painted = (id: number): boolean => (inScene.length ? r.faces && (id !== mesh.airId || withAir) : r.bodies);
+        for (let i = 0; i < a.val.length; i++) if (!same || painted(a.reg[i])) { a.val[i] = NO_VALUE; a.reg[i] = -1; }
         return { kind: 'soup', pos: a.pos, val: a.val, reg: a.reg, group: -2, own: -1 };
       }, 'arrows');
     }

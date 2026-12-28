@@ -1,4 +1,5 @@
 // What the 3-D Simulation page shows and asks, without React and without fetch (tests: __tests__/run3dModel.test.mjs).
+import { waveSpectrum, type Spectrum } from '../../lib/waveSpectrum.ts';
 import type { SectionDef, VolumeQuantity, VolumeRange } from '../../modules/viewer3d';
 
 export interface Region { id: number; name: string; kind: string; material?: string; phase?: string }
@@ -205,6 +206,25 @@ export function pickRun(runs: readonly RunRow[], wanted: string | null): string 
 export function periodRows(doc: Pick<RunDoc, 'states' | 'series'>, name: string): Array<{ angle: number; value: number }> {
   const s = doc.series[name], n = doc.states.length; if (!s || n < 2 || s.length !== n) return [];
   return doc.states.map((x, i) => ({ angle: x.electrical_deg ?? x.theta_deg, value: s[i] })).sort((a, b) => a.angle - b.angle);
+}
+/** The curves of a run for the chart: what it stored per rotor angle, and the phase currents it was given.  `lines`: the columns of `rows`. */
+export interface Curve { id: string; lines: string[]; rows: Array<Record<string, number>> }
+const CURVES = ['torque_Nm', 'currents', 'emf_A_V', 'flux_linkage_A_Wb'];
+export function curvesOf(doc: Pick<RunDoc, 'states' | 'series'>): Curve[] {
+  const out: Curve[] = Object.keys(doc.series).filter((k) => k !== 'theta_deg' && k !== 'electrical_deg').map((id) => ({ id, lines: ['value'], rows: periodRows(doc, id).map((r) => ({ ...r })) }));
+  const phases = Object.keys(doc.states[0]?.current_A ?? {}).sort();
+  if (phases.length && doc.states.length > 1 && doc.states.some((s) => phases.some((k) => s.current_A[k]))) out.push({ id: 'currents', lines: phases.map((k) => `I_${k}`),
+    rows: doc.states.map((s) => ({ angle: s.electrical_deg ?? s.theta_deg, ...Object.fromEntries(phases.map((k) => [`I_${k}`, s.current_A[k] ?? NaN])) })).sort((a, b) => a.angle - b.angle) });
+  const at = (id: string): number => { const i = CURVES.indexOf(id); return i < 0 ? CURVES.length : i; };
+  return out.filter((c) => c.rows.length > 1).sort((a, b) => at(a.id) - at(b.id));
+}
+/** The harmonics of a curve, only where its points are evenly spread over whole periods: otherwise there is nothing sensible to say. */
+export function harmonicsOf(c: Curve): (Spectrum & { mean: number; swing: number }) | null {
+  const n = c.rows.length; if (n < 6) return null;
+  const step = (c.rows[n - 1].angle - c.rows[0].angle) / (n - 1), periods = (step * n) / 360;
+  if (!(step > 0) || periods < 0.5 || Math.abs(periods - Math.round(periods)) > 1e-3 || c.rows.some((r, i) => Math.abs(r.angle - c.rows[0].angle - i * step) > 1e-3 * step + 1e-6)) return null;
+  const waves = c.lines.map((l) => c.rows.map((r) => r[l])), s = waveSpectrum(waves, periods); if (!s) return null;
+  return { ...s, mean: waves[0].reduce((a, v) => a + v, 0) / n, swing: Math.max(...waves[0]) - Math.min(...waves[0]) };
 }
 /** Day and time in the language of the page; `day` = the day with its year. */
 export function when(iso: string | null | undefined, lang: string, day = false): string {

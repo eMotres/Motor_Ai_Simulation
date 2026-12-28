@@ -9,8 +9,8 @@ The page:
 - Orange bar: what changed in 2-D since.
 - **Solve**: magnets only, one rotor angle, or a full period, which gives torque, ripple, voltages, inductances, demagnetisation and losses.
 - **3-D settings**: **Quick** and **Final** fill every value; each can be changed. A grey field is not used (see its tip).
-- **Expected**: time, memory and elements, scaled from a measured run.
-- **Start**, **Cancel**, time left. One run at a time; it goes on when the page is closed.
+- **Expected**: time, memory, elements.
+- **Start**, **Cancel**, time left. It goes on when the page is closed.
 - **Runs of this motor**: "outdated": 2-D has changed since. **Copy link** names motor and run.
 
 The picture:
@@ -20,11 +20,10 @@ The picture:
 - **Arrows** stand in the parts and in the air: coarse, medium, fine.
 - The scale is automatic, logarithmic or fixed. **Picture** saves the view.
 
-Numbers: the 3-D value, the stored 2-D value of the same point, the difference. "not calculated in 3-D yet" is never a zero; total and efficiency need a converged run with every part, and the page lists what they leave out. A ripple read at fewer than 96 rotor angles is not final.
+Numbers, above the picture: the 3-D value, below it the stored 2-D value of the same point and the difference. A value not calculated in 3-D is named, never a zero; total and efficiency need a converged run with every part. Beside the picture: one curve over the period, chosen from its list, and its harmonics. Below: losses as bars, thin bar 2-D. A ripple read at fewer than 96 rotor angles is not final.
 
 Problems:
 - "No 2-D numbers": the stored 2-D run is missing or of another geometry or point.
 - "not converged": do not use the numbers.
-- A point that 3-D cannot feed is refused with the reason.
 
 Usual order: 2-D point, Quick run, Final run.

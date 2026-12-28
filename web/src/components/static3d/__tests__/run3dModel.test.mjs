@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import {
-  canShow, lossParts, countOf, DENSITIES, endFace, fieldsNeeded, keptScale, fmt, fmtDiff, freeId, idle, linkedRow, modeOf, modesOf, newSection, NEW_KINDS, partGroups, periodRows, pickRun, pointOf2d, problemText, QUANTITIES, quantityOf, readSections, span, startSections, typed, waitsFor, withMode, shown } from '../run3dModel.ts';
+  canShow, curvesOf, harmonicsOf, lossParts, countOf, DENSITIES, endFace, fieldsNeeded, keptScale, fmt, fmtDiff, freeId, idle, linkedRow, modeOf, modesOf, newSection, NEW_KINDS, partGroups, periodRows, pickRun, pointOf2d, problemText, QUANTITIES, quantityOf, readSections, span, startSections, typed, waitsFor, withMode, shown } from '../run3dModel.ts';
 
 const REACH = { r: 20, z0: -6, z1: 6 };
 const read = (p) => fs.readFileSync(new URL(p, import.meta.url), 'utf8');
@@ -137,4 +137,13 @@ test('losses as bars: the parts of the 2-D card, the largest first, nothing miss
   assert.equal(p[1].more, 20); assert.equal(p[0].more, undefined);
   const half = lossParts([r('loss_copper_dc_W', 80, 82), r('loss_copper_ac_W', null, 10)]); assert.deepEqual(half[0].open, ['loss_copper_ac_W']); assert.equal(half[0].w, 80);
   assert.deepEqual(lossParts([r('loss_copper_dc_W', null, 82)]), []);
+});
+
+test('curves of a run and their harmonics: only for points spread evenly over whole periods', () => {
+  const N = 24, a = (i) => (2 * Math.PI * i) / N, states = Array.from({ length: N }, (_, i) => ({ theta_deg: i, electrical_deg: 15 * i, current_A: { A: 10 * Math.cos(a(i)), B: 0, C: 0 }, fields: [] }));
+  const doc = { states, series: { theta_deg: states.map((s) => s.theta_deg), flux_linkage_A_Wb: states.map((_, i) => Math.cos(a(i))), torque_Nm: states.map((_, i) => 5 + 0.5 * Math.cos(6 * a(i))), short: [1, 2] } };
+  const c = curvesOf(doc); assert.deepEqual(c.map((x) => x.id), ['torque_Nm', 'currents', 'flux_linkage_A_Wb']); assert.deepEqual(c[1].lines, ['I_A', 'I_B', 'I_C']);
+  const h = harmonicsOf(c[0]); assert.ok(Math.abs(h.rows[5].amp - 0.5) < 1e-9 && Math.abs(h.mean - 5) < 1e-9 && Math.abs(h.swing - 1) < 1e-9);
+  assert.equal(harmonicsOf({ ...c[0], rows: c[0].rows.slice(0, 20) }), null); assert.equal(harmonicsOf({ ...c[0], rows: c[0].rows.map((r, i) => ({ ...r, angle: r.angle + (i === 3 ? 4 : 0) })) }), null);
+  assert.deepEqual(curvesOf({ states: [states[0]], series: { torque_Nm: [5] } }), []);
 });

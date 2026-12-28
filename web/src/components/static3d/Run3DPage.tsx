@@ -22,7 +22,7 @@ import { cancelRun, deleteRun, fetchCoil, fetchFieldBlock, fetchPlan, fetchProgr
 import { ARROWS_PER_RADIUS, canShow, DENSITIES, endFace, fieldsNeeded, fmt, linkedRow, partGroups, pickRun, problemText, QUANTITIES, quantityOf, readSections, startSections, when, type Density, type Plan, type Progress, type RunDoc, type RunRow, type Settings } from './run3dModel';
 import Run3DSettings from './Run3DSettings';
 import Run3DSections, { UnrolledMap } from './Run3DSections';
-import Run3DTables from './Run3DTables';
+import { LossCard, Run3DCurves, Run3DFacts, Run3DFigures } from './Run3DTables';
 import { Card, useChangeWords } from './run3dUi';
 
 interface Look { surfaces: boolean; sections: boolean; arrows: boolean; lines: boolean; mesh: boolean; air: boolean; whole: boolean; smooth: boolean; log: boolean }
@@ -207,14 +207,22 @@ const Run3DPage: React.FC = () => {
     </Box>}
   </Box>;
   const foreign = !!busy && ((busy.die ?? '') !== die || (busy.config ?? '') !== config);
-  const left = <><Run3DSettings plan={plan} preset={plan?.preset ?? preset} busy={busy} foreign={foreign} starting={starting} error={runError ?? planError} onPreset={(p) => { setSettings(null); setPreset(p); }} onChange={setSettings} onStart={start} onCancel={cancel} />{runsCard}</>;
+  const left = <><Run3DSettings plan={plan} preset={plan?.preset ?? preset} busy={busy} foreign={foreign} starting={starting} error={runError ?? planError} onPreset={(p) => { setSettings(null); setPreset(p); }} onChange={setSettings} onStart={start} onCancel={cancel} />{runsCard}<Run3DFacts run={doc} /></>;
   const column = { display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0 } as const;
   return <Box data-testid="run3d-page" sx={{ ...column, p: { xs: 0.75, sm: 1 }, overflow: 'auto', flex: 1, minHeight: 0 }}>
     {top}
     {row && changes.length > 0 && <Alert severity="warning" data-testid="run3d-outdated" sx={{ py: 0, alignItems: 'center' }} action={<Button size="small" variant="contained" disabled={!!busy || starting || !plan || plan.problems.length > 0} onClick={start}>{t('again')}</Button>}>{t('outdated', { changes: changeText })}</Alert>}
-    <Box sx={{ display: 'grid', gap: 1, alignItems: 'start', gridTemplateColumns: narrow ? 'minmax(0, 1fr)' : 'minmax(290px, 320px) minmax(0, 1fr) minmax(320px, 370px)' }}>
+    <Box sx={{ display: 'grid', gap: 1, alignItems: 'start', gridTemplateColumns: narrow ? 'minmax(0, 1fr)' : 'minmax(290px, 320px) minmax(0, 1fr)' }}>
       {/* on a phone the picture comes first once there is a run; one tree with another order, so that turning the phone does not load the run again */}
-      <Box sx={{ ...column, order: narrow && shownId ? 3 : 0 }}>{left}</Box><Box sx={{ ...column, order: 1 }}>{centre}</Box><Box sx={{ ...column, order: 2 }}><Run3DTables run={doc} empty={!plan ? '' : !shownId ? t('noRun') : loading ? t('loading') : '–'} /></Box>
+      <Box sx={{ ...column, order: narrow && shownId ? 3 : 0 }}>{left}</Box>
+      {/* the places of the 2-D page: every figure, then the picture beside a curve, the losses beside its harmonics; on a phone one column, the picture first */}
+      <Box sx={{ ...column, order: 1 }}>
+        <Box sx={{ order: narrow ? 1 : 0, minWidth: 0 }}><Run3DFigures run={doc} empty={!plan ? '' : !shownId ? t('noRun') : loading ? t('loading') : '–'} /></Box>
+        <Box sx={{ display: narrow ? 'contents' : 'grid', gap: 1, alignItems: 'start', gridTemplateColumns: 'minmax(0, 1.25fr) minmax(0, 1fr)' }}>
+          <Box sx={narrow ? { display: 'contents' } : column}><Box sx={{ order: 0, minWidth: 0 }}>{centre}</Box>{doc && <Box sx={{ order: 3, minWidth: 0 }}><LossCard rows={doc.tables.losses} /></Box>}</Box>
+          {doc && <Box sx={{ ...column, order: 2 }}><Run3DCurves run={doc} /></Box>}
+        </Box>
+      </Box>
     </Box>
     <Dialog open={linkText !== null} onClose={() => setLinkText(null)} fullWidth maxWidth="sm"><DialogTitle>{t('runs.copyLink')}</DialogTitle><DialogContent><TextField fullWidth value={linkText ?? ''} onFocus={(e) => e.target.select()} slotProps={{ htmlInput: { readOnly: true, 'aria-label': t('runs.copyLink') } }} /></DialogContent><DialogActions><Button onClick={() => setLinkText(null)}>{t('runs.close')}</Button></DialogActions></Dialog>
     <Dialog open={!!asked} onClose={() => setAsked(null)}><DialogTitle>{t('runs.deleteTitle')}</DialogTitle><DialogContent>{asked && t('runs.deleteText', { when: when(asked.finished_utc, i18n.language) })}</DialogContent><DialogActions><Button onClick={() => setAsked(null)}>{t('runs.keep')}</Button><Button color="error" onClick={remove}>{t('runs.delete')}</Button></DialogActions></Dialog>

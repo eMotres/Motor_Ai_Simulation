@@ -1,13 +1,14 @@
-// Right column of the 3-D Simulation page: the numbers beside the stored 2-D run, the losses by part, the curve over the period, facts of the run.
+// The results of the Electromagnetic 3D page: every figure beside the stored 2-D run, the losses as bars, one curve over the period with its harmonics, facts of the run.
 // A number that was not calculated is said so in words; nothing here has a default value.
-import React, { useMemo, useState } from 'react';
-import { Alert, Box, MenuItem, Select, Table, TableBody, TableCell, TableHead, TableRow as Tr, Tooltip } from '@mui/material';
-import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip as ChartTip, XAxis, YAxis } from 'recharts';
+import React, { useMemo } from 'react';
+import { Alert, Box, MenuItem, Select, Table, TableBody, TableCell, TableRow as Tr, Tooltip } from '@mui/material';
+import { Bar, BarChart, CartesianGrid, Cell, Legend, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip as ChartTip, XAxis, YAxis } from 'recharts';
 import { useTranslation } from 'react-i18next';
 import HelpTip from '../common/HelpTip';
 import LossBarList from '../common/LossBarList';
+import { useRememberedView } from '../../lib/useRememberedView';
 import { Card, useChangeWords } from './run3dUi';
-import { fmt, fmtDiff, lossParts, periodRows, span, thousands, when, type RunDoc, type TableRow } from './run3dModel';
+import { fmt, fmtDiff, curvesOf, harmonicsOf, lossParts, span, thousands, when, type RunDoc, type TableRow } from './run3dModel';
 
 const cell = { fontSize: 13, py: 0.5, px: 0.5, whiteSpace: 'nowrap' } as const;
 /** Notes that change what a number is worth: they are seen, not only found under the pointer. */
@@ -16,27 +17,23 @@ const SEEN = ['few_angles', 'sampled', 'ref_few_steps', 'ref_other_temp', 'ref_a
 const MAGNET_LIMIT_PCT = 2, OF_THE_MAGNET = ['magnet_lost_pct', 'demag_volume_pct'];
 /** Two motors differ by tenths of a percent in efficiency. */
 const digits = (r: TableRow): number => (r.key === 'efficiency_pct' ? 4 : 3);
-/** `said`: numbers of the run that its notes name.  `behind`: rows below the total. */
-const Rows: React.FC<{ rows: TableRow[]; total?: TableRow; behind?: TableRow[]; said: Record<string, unknown> }> = ({ rows, total, behind, said }) => {
+/** Every figure of the run as a tile: the 3-D number, under it the stored 2-D one and by how much they differ.  `said`: numbers of the run that its notes name. */
+const Tiles: React.FC<{ rows: TableRow[]; said: Record<string, unknown> }> = ({ rows, said }) => {
   const { t } = useTranslation('field3d');
-  const line = (r: TableRow, bold = false): React.ReactNode => {
-    const w = bold ? 700 : 400, name = t(r.notes.includes('sampled') ? 'row.torque_ripple_sampled' : `row.${r.key}`, { ...said, defaultValue: r.key }), notes = r.notes.map((n) => t(`note.${n}`, { ...said, defaultValue: '' })).filter(Boolean).join(' ');
-    const open = r.notes.some((n) => SEEN.includes(n)), amber = r.notes.includes('few_angles') || (OF_THE_MAGNET.includes(r.key) && (r.value ?? 0) > MAGNET_LIMIT_PCT) ? 'warning.dark' : undefined;
-    return <Tr key={r.key} data-row={r.key}>
-      <TableCell sx={{ ...cell, fontWeight: w, whiteSpace: 'normal', cursor: notes ? 'help' : undefined }}><Tooltip title={open ? '' : notes} arrow enterTouchDelay={0}><span>{name}</span></Tooltip>{open && <Box component="span" data-testid="run3d-note" sx={{ color: amber, ml: 0.5 }}><HelpTip title={notes} /></Box>}</TableCell>
-      {r.value === null
-        ? <><TableCell align="right" colSpan={r.ref === null ? 3 : 1} sx={{ ...cell, whiteSpace: r.ref === null ? 'nowrap' : 'normal', fontStyle: 'italic', color: 'text.secondary' }}>{t(bold ? (r.notes.includes('not_settled') ? 'notSettled' : 'notComplete') : 'notCalculated')}</TableCell>{r.ref !== null && <><TableCell align="right" sx={cell}>{fmt(r.ref)} {r.unit}</TableCell><TableCell align="right" sx={cell}>–</TableCell></>}</>
-        : <><TableCell align="right" sx={{ ...cell, fontWeight: w, color: amber }}>{fmt(r.value, digits(r))} {r.unit}</TableCell><TableCell align="right" sx={cell}>{r.ref === null ? '–' : fmt(r.ref, digits(r))}</TableCell><TableCell align="right" sx={cell}>{fmtDiff(r.diff, r.diff_unit)}</TableCell></>}
-    </Tr>;
-  };
-  return <Table size="small" sx={{ tableLayout: 'fixed', '& td:first-of-type, & th:first-of-type': { pl: 0 }, '& td:last-of-type, & th:last-of-type': { pr: 0 } }}>
-    <TableHead><Tr><TableCell sx={cell} /><TableCell align="right" sx={{ ...cell, width: '28%' }}>{t('col.3d')}</TableCell><TableCell align="right" sx={{ ...cell, width: '22%' }}>{t('col.2d')}</TableCell><TableCell align="right" sx={{ ...cell, width: '20%' }}>{t('col.diff')}</TableCell></Tr></TableHead>
-    <TableBody>{rows.map((r) => line(r))}{total && line(total, true)}{behind?.map((r) => line(r))}</TableBody>
-  </Table>;
+  return <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(132px, 1fr))', gap: 0.75 }}>{rows.map((r) => {
+    const total = r.key === 'loss_total_W', name = t(r.notes.includes('sampled') ? 'row.torque_ripple_sampled' : `row.${r.key}`, { ...said, defaultValue: r.key }), notes = r.notes.map((n) => t(`note.${n}`, { ...said, defaultValue: '' })).filter(Boolean).join(' ');
+    const open = r.notes.some((n) => SEEN.includes(n)), amber = r.notes.includes('few_angles') || (OF_THE_MAGNET.includes(r.key) && (r.value ?? 0) > MAGNET_LIMIT_PCT), none = t(total ? (r.notes.includes('not_settled') ? 'notSettled' : 'notComplete') : 'notCalculated');
+    return <Tooltip key={r.key} arrow enterTouchDelay={0} title={open ? '' : [r.value === null ? none : '', notes].filter(Boolean).join('. ')}>
+      <Box data-row={r.key} sx={{ bgcolor: 'var(--panel-2)', border: '1px solid var(--line-soft)', borderRadius: 1, px: 0.75, py: 0.5, minWidth: 0 }}>
+        <Box sx={{ fontSize: 12, lineHeight: '15px', color: 'text.secondary', fontWeight: total ? 700 : 400 }}>{name}{open && <Box component="span" data-testid="run3d-note" sx={{ color: amber ? 'warning.dark' : undefined, ml: 0.5 }}><HelpTip title={notes} /></Box>}</Box>
+        {r.value === null ? <Box sx={{ fontSize: 12, lineHeight: '18px', fontStyle: 'italic', color: 'text.secondary' }}>{total ? none : t('notIn3d')}</Box>
+          : <Box sx={{ fontSize: 14, lineHeight: '18px', fontWeight: 700, color: amber ? 'warning.dark' : 'text.primary' }}>{fmt(r.value, digits(r))}<Box component="span" sx={{ fontSize: 12, fontWeight: 400, ml: 0.5 }}>{r.unit}</Box></Box>}
+        {r.ref !== null && <Box data-testid="run3d-ref" sx={{ fontSize: 12, lineHeight: '15px', color: 'text.secondary' }}>{t('col.2d')} {fmt(r.ref, digits(r))}{r.diff !== null && ` (${fmtDiff(r.diff, r.diff_unit)})`}</Box>}
+      </Box></Tooltip>; })}</Box>;
 };
 
 /** The loss card of the 2-D page with the numbers of this run, the stored 2-D run as a thin bar under each. */
-const LossCard: React.FC<{ rows: TableRow[] }> = ({ rows }) => {
+export const LossCard: React.FC<{ rows: TableRow[] }> = ({ rows }) => {
   const { t } = useTranslation(['field3d', 'simulation']), parts = lossParts(rows); if (!parts.length) return null;
   const key = (colour: string, name: string, h = 10): React.ReactNode => <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}><Box sx={{ width: 14, height: h, bgcolor: colour }} />{name}</Box>;
   const name = (k: string): string => t(`row.${k}`, { defaultValue: k });
@@ -47,48 +44,70 @@ const LossCard: React.FC<{ rows: TableRow[] }> = ({ rows }) => {
   </Card>;
 };
 
-const CURVES = ['torque_Nm', 'emf_A_V', 'flux_linkage_A_Wb'] as const;
-/** `empty`: what is said while there is no run to show (none yet, or one on its way). */
-const Run3DTables: React.FC<{ run: RunDoc | null; empty: string }> = ({ run, empty }) => {
+/** What the notes of a run name. */
+const saidOf = (run: RunDoc): Record<string, unknown> => {
+  const { tables: T } = run, taken = run.solver.taken_from_the_rotor_W ?? {};
+  return { positions: run.states.length, slices: run.solver.magnet_slices ?? 0, slice: fmt(run.solver.magnet_slice_mm ?? 0), slots: fmt(run.solver.copper_beyond_dc_in_slots_W ?? 0), turns: fmt(run.solver.copper_beyond_dc_in_end_turns_W ?? 0), drag: fmt(Object.values(taken).reduce((a, b) => a + b, 0)), eddies: fmt(T.losses.reduce((a, r) => a + (r.key in taken ? r.value ?? 0 : 0), 0)), upTo: fmt(run.solver.end_turns_up_to_harmonic ?? null), sigma: fmt(1e-6 * (run.solver.shaft_conductivity_S_m ?? 0)), stated: String(run.solver.shaft_conductivity_of_the_card ?? true), factor: fmt(T.two_d.end_factor ?? null, 4), band: fmt(run.solver.sleeve_conductivity_S_m ?? null) };
+};
+
+/** Every figure of the run, open. */
+export const Run3DFigures: React.FC<{ run: RunDoc | null; empty: string }> = ({ run, empty }) => {
   const { t, i18n } = useTranslation('field3d'), { list } = useChangeWords();
-  const names = useMemo(() => { if (!run) return []; const all = Object.keys(run.series).filter((c) => c !== 'theta_deg' && c !== 'electrical_deg'); return [...CURVES.filter((c) => all.includes(c)), ...all.filter((c) => !(CURVES as readonly string[]).includes(c))].filter((c) => periodRows(run, c).length > 0); }, [run]);
-  const [curve, setCurve] = useState<string>('torque_Nm'), name = names.includes(curve) ? curve : names[0];
   if (!run) return <Card title={t('compare.title')} testId="run3d-compare"><Box sx={{ fontSize: 13 }}>{empty}</Box></Card>;
-  const { tables: T } = run, pts = name ? periodRows(run, name) : [], mean2d = name === 'torque_Nm' ? T.main.find((r) => r.key === 'torque_mean_Nm')?.ref ?? null : null, wall = run.solver.wall_s ? span(run.solver.wall_s) : null;
-  const open = T.losses.filter((r) => r.value === null), partly = open.length > 0 && open.length < T.losses.length;
-  const taken = run.solver.taken_from_the_rotor_W ?? {};
-  const said = { positions: run.states.length, slices: run.solver.magnet_slices ?? 0, slice: fmt(run.solver.magnet_slice_mm ?? 0), slots: fmt(run.solver.copper_beyond_dc_in_slots_W ?? 0), turns: fmt(run.solver.copper_beyond_dc_in_end_turns_W ?? 0), drag: fmt(Object.values(taken).reduce((a, b) => a + b, 0)), eddies: fmt(T.losses.reduce((a, r) => a + (r.key in taken ? r.value ?? 0 : 0), 0)), upTo: fmt(run.solver.end_turns_up_to_harmonic ?? null), sigma: fmt(1e-6 * (run.solver.shaft_conductivity_S_m ?? 0)), stated: String(run.solver.shaft_conductivity_of_the_card ?? true), factor: fmt(T.two_d.end_factor ?? null, 4), band: fmt(run.solver.sleeve_conductivity_S_m ?? null) };
-  const thin = run.solver.thin_iron;
+  const { tables: T } = run, said = saidOf(run), has = (r: TableRow): boolean => r.value !== null || r.ref !== null, open = T.losses.filter((r) => r.value === null), partly = open.length > 0 && open.length < T.losses.length, absent = [...T.main, ...(partly ? [] : T.losses), ...(T.shaft ?? [])].filter((r) => !has(r)), small = { mt: 0.75, fontSize: 12, color: 'text.secondary' } as const;
   const source = T.two_d.source ? t(`source2d.${T.two_d.source}`, { date: when(T.two_d.computed_at, i18n.language, true) }) : '';
+  return <Card title={t('compare.title')} tip={[t('compare.tip'), source].filter(Boolean).join(' ')} testId="run3d-compare">
+    {T.two_d.missing && <Alert severity="info" sx={{ py: 0, mb: 0.75, fontSize: 13 }}>{T.two_d.differs?.length ? t('missing2d.other_motor_named', { changes: list(T.two_d.differs) }) : t(`missing2d.${T.two_d.missing}`)}</Alert>}
+    {T.two_d.checked === false && <Alert severity="warning" sx={{ py: 0, mb: 0.75, fontSize: 13 }}>{t('unchecked2d')}</Alert>}
+    <Tiles rows={T.main.filter(has)} said={said} />
+    <Box data-testid="run3d-losses" sx={{ mt: 1 }}><Tiles rows={[T.total, ...T.losses.filter(has), ...(T.shaft ?? []).filter(has)]} said={said} /></Box>
+    {absent.length > 0 && <Box data-testid="run3d-absent" sx={small}>{t('absent', { names: absent.map((r) => t(`row.${r.key}`, { defaultValue: r.key })).join(', ') })}</Box>}
+    {T.main.some((r) => r.value !== null && r.ref !== null) && <Box data-testid="run3d-scope" sx={small}>{t('compare.scope')}</Box>}
+    {partly && <Box data-testid="run3d-open-losses" sx={small}>{t('losses.open', { parts: open.map((r) => t(`openPart.${r.key}`, { defaultValue: t(`row.${r.key}`, { defaultValue: r.key }) })).join(', ') })}</Box>}
+    {T.total.value !== null && !!T.left_out?.length && <Box data-testid="run3d-left-out" sx={small}>{t('leftOut.title', { parts: T.left_out.map((k) => t(`leftOut.${k}`, { ...said, defaultValue: k })).join(', ') })}</Box>}
+  </Card>;
+};
+
+/** Mesh, time, memory of the run and what it warns of. */
+export const Run3DFacts: React.FC<{ run: RunDoc | null }> = ({ run }) => {
+  const { t } = useTranslation('field3d'); if (!run) return null;
+  const wall = run.solver.wall_s ? span(run.solver.wall_s) : null;
+  const thin = run.solver.thin_iron;
   const facts: Array<[string, string]> = [
     [t('fact.mesh'), run.mesh.cells ? t(`fact.${run.mesh.kind}`, { n: thousands(run.mesh.cells) }) : t('notMeasured')], [t('fact.unknowns'), run.mesh.unknowns ? thousands(run.mesh.unknowns) : t('notMeasured')],
     [t('fact.time'), wall ? t(`time.${wall.unit}`, { value: wall.value }) : t('notMeasured')], [t('fact.memory'), run.solver.peak_gb ? `${run.solver.peak_gb} GB` : t('notMeasured')],
     [t('fact.converged'), run.solver.converged === true ? (typeof run.solver.error_bound === 'number' ? t('fact.bound', { value: fmt(100 * run.solver.error_bound, 2) }) : t('yes')) : run.solver.converged === false ? t('no') : t('notMeasured')], [t('fact.coil'), run.has_coil ? t('yes') : t('fact.noCoil')],
     ...(thin ? [[t('fact.thin'), typeof thin.across === 'number' ? t('fact.thinHas', { across: fmt(thin.across, 2), at: fmt(thin.at_mm ?? null, 2) }) : t(thin.asked > 0 ? 'fact.thinNone' : 'fact.thinOff')] as [string, string]] : [])];
-  return <>
-    <LossCard rows={T.losses} />
-    <Card title={t('compare.title')} tip={[t('compare.tip'), source].filter(Boolean).join(' ')} testId="run3d-compare">
-      {T.two_d.missing && <Alert severity="info" sx={{ py: 0, mb: 0.5, fontSize: 13 }}>{T.two_d.differs?.length ? t('missing2d.other_motor_named', { changes: list(T.two_d.differs) }) : t(`missing2d.${T.two_d.missing}`)}</Alert>}
-      {T.two_d.checked === false && <Alert severity="warning" sx={{ py: 0, mb: 0.5, fontSize: 13 }}>{t('unchecked2d')}</Alert>}
-      <Rows rows={T.main} said={said} />
-      {T.main.some((r) => r.value !== null && r.ref !== null) && <Box data-testid="run3d-scope" sx={{ mt: 0.5, fontSize: 12, color: 'text.secondary' }}>{t('compare.scope')}</Box>}
-    </Card>
-    <Card title={t('losses.title')} testId="run3d-losses"><Rows rows={T.losses} total={T.total} behind={T.shaft} said={said} />
-      {partly && <Box data-testid="run3d-open-losses" sx={{ mt: 0.5, fontSize: 12, color: 'text.secondary' }}>{t('losses.open', { parts: open.map((r) => t(`openPart.${r.key}`, { defaultValue: t(`row.${r.key}`, { defaultValue: r.key }) })).join(', ') })}</Box>}
-      {T.total.value !== null && !!T.left_out?.length && <Box data-testid="run3d-left-out" sx={{ mt: 0.5, fontSize: 12, color: 'text.secondary' }}>{t('leftOut.title', { parts: T.left_out.map((k) => t(`leftOut.${k}`, { ...said, defaultValue: k })).join(', ') })}</Box>}
-    </Card>
-    <Card title={t('period.title')} testId="run3d-period" right={names.length > 1 ? <Select size="small" value={name} onChange={(e) => setCurve(e.target.value)} inputProps={{ 'aria-label': t('period.title') }}>{names.map((c) => <MenuItem key={c} value={c}>{t(`curve.${c}`, { defaultValue: c })}</MenuItem>)}</Select> : undefined}>
-      {pts.length ? <Box sx={{ height: 170 }}><ResponsiveContainer width="100%" height="100%"><LineChart data={pts} margin={{ top: 6, right: 8, left: -6, bottom: 0 }}>
-        <CartesianGrid stroke="var(--line)" vertical={false} /><XAxis dataKey="angle" type="number" domain={['dataMin', 'dataMax']} tick={{ fontSize: 12 }} tickFormatter={(v: number) => `${Math.round(v)}°`} />
-        <YAxis domain={['auto', 'auto']} tick={{ fontSize: 12 }} width={52} tickFormatter={(v: number) => fmt(v)} /><ChartTip formatter={(v) => [fmt(Number(v), 4), t(`curve.${name}`, { defaultValue: name })]} labelFormatter={(v) => `${Number(v).toFixed(1)}°`} />
-        {mean2d !== null && <ReferenceLine y={mean2d} stroke="#b45309" strokeDasharray="5 4" label={{ value: t('period.mean2d'), fontSize: 12, position: 'insideTopRight' }} />}
-        <Line dataKey="value" stroke="#2563eb" strokeWidth={2} dot={pts.length < 30} isAnimationActive={false} />
-      </LineChart></ResponsiveContainer></Box> : <Box sx={{ fontSize: 13, fontStyle: 'italic', color: 'text.secondary' }}>{t('notCalculated')}</Box>}
-    </Card>
-    <Card title={t('fact.title')} testId="run3d-facts">
+  return <Card title={t('fact.title')} testId="run3d-facts">
       <Table size="small"><TableBody>{facts.map(([k, v]) => <Tr key={k}><TableCell sx={{ ...cell, pl: 0 }}>{k}</TableCell><TableCell align="right" sx={{ ...cell, pr: 0, whiteSpace: 'normal' }}>{v}</TableCell></Tr>)}</TableBody></Table>
       {run.warnings.map((w) => <Alert key={w} severity="warning" sx={{ py: 0, mt: 0.5, fontSize: 13 }}>{(/^[a-z_]+$/.test(w) ? t(`warning.${w}`, { defaultValue: w }) : w)}</Alert>)}
+    </Card>;
+};
+
+/** One curve over the period, chosen in the head of the card, and under it the harmonics of the same curve. */
+export const Run3DCurves: React.FC<{ run: RunDoc | null }> = ({ run }) => {
+  const { t } = useTranslation(['field3d', 'simulation']), curves = useMemo(() => (run ? curvesOf(run) : []), [run]);
+  const [want, setWant] = useRememberedView<string>('static3d.run.curve', 'torque_Nm', (raw) => (typeof raw === 'string' && raw.length < 60 ? raw : null));
+  const c = curves.find((x) => x.id === want) ?? curves[0], spec = useMemo(() => (c ? harmonicsOf(c) : null), [c]);
+  const name = (id: string): string => t(`curve.${id}`, { defaultValue: id }), none = <Box sx={{ fontSize: 13, fontStyle: 'italic', color: 'text.secondary' }}>{t('notCalculated')}</Box>;
+  const mean2d = run && c?.id === 'torque_Nm' ? run.tables.main.find((r) => r.key === 'torque_mean_Nm')?.ref ?? null : null, note = { fontSize: 12, color: 'text.secondary' } as const;
+  return <>
+    <Card title={t('period.title')} testId="run3d-period" right={curves.length ? <Select size="small" value={c.id} onChange={(e) => setWant(e.target.value)} inputProps={{ 'aria-label': t('period.title') }} data-testid="run3d-curve">{curves.map((x) => <MenuItem key={x.id} value={x.id}>{name(x.id)}</MenuItem>)}</Select> : undefined}>
+      {c ? <Box sx={{ height: 320 }}><ResponsiveContainer width="100%" height="100%"><LineChart data={c.rows} margin={{ top: 6, right: 8, left: -6, bottom: 0 }}>
+        <CartesianGrid stroke="var(--line)" vertical={false} /><XAxis dataKey="angle" type="number" domain={['dataMin', 'dataMax']} tick={{ fontSize: 12 }} tickFormatter={(v: number) => `${Math.round(v)}°`} />
+        <YAxis domain={['auto', 'auto']} tick={{ fontSize: 12 }} width={56} tickFormatter={(v: number) => fmt(v)} /><ChartTip formatter={(v, k) => [fmt(Number(v), 4), c.lines.length > 1 ? String(k) : name(c.id)]} labelFormatter={(v) => `${Number(v).toFixed(1)}°`} />
+        {c.lines.length > 1 && <Legend verticalAlign="top" height={22} wrapperStyle={{ fontSize: 12 }} />}
+        {mean2d !== null && <ReferenceLine y={mean2d} stroke="#b45309" strokeDasharray="5 4" label={{ value: t('period.mean2d'), fontSize: 12, position: 'insideTopRight' }} />}
+        {c.lines.map((l, i) => <Line key={l} dataKey={l} stroke={c.lines.length > 1 ? ['#ef4444', '#10b981', '#60a5fa'][i % 3] : '#2563eb'} strokeWidth={2} dot={c.rows.length < 30} isAnimationActive={false} />)}
+      </LineChart></ResponsiveContainer></Box> : none}
+    </Card>
+    <Card title={spec ? t('spectrum.title', { curve: name(c.id) }) : t('spectrum.none')} testId="run3d-spectrum">
+      {spec ? <><Box sx={note}>{c.id === 'torque_Nm' ? t('spectrum.torque', { mean: fmt(spec.mean), pp: fmt(spec.swing) }) : t('spectrum.other', { v1: fmt(spec.v1), thd: spec.thd.toFixed(1) })}</Box>
+        <Box sx={{ height: 260 }}><ResponsiveContainer width="100%" height="100%"><BarChart data={spec.rows} margin={{ top: 8, right: 8, left: -6, bottom: 0 }}>
+          <CartesianGrid stroke="var(--line)" vertical={false} /><XAxis dataKey="order" tick={{ fontSize: 12 }} interval="preserveStart" /><YAxis tick={{ fontSize: 12 }} width={56} tickFormatter={(v: number) => fmt(v)} />
+          <ChartTip formatter={(v) => [fmt(Number(v), 4), t('spectrum.amplitude')]} labelFormatter={(v) => t('spectrum.order', { n: String(v) })} />
+          <Bar dataKey="amp" isAnimationActive={false}>{spec.rows.map((r) => <Cell key={r.order} fill={(c.id === 'torque_Nm' ? r.order % 6 === 0 : r.order === 1) ? '#f59e0b' : '#3b82f6'} />)}</Bar>
+        </BarChart></ResponsiveContainer></Box></> : <Box sx={{ fontSize: 13, color: 'text.secondary' }}>{t(c ? 'spectrum.why' : 'notCalculated')}</Box>}
     </Card>
   </>;
 };
-export default Run3DTables;

@@ -7,6 +7,8 @@ import { useHistoryLevel } from '../../../lib/historyLevels';
 import { useUIStore } from '../../../stores/uiStore';
 import SubTabs from '../../../components/common/SubTabs';
 import { HeaderRight, HeaderTabs } from '../../../components/common/PanelHeader';
+  import { OwnTabIcon } from '../../../components/common/FramedShell';
+  import { cadApi } from '../projectCad';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
   import {
   Alert, Box, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle,
@@ -139,6 +141,7 @@ export default function DevelopmentPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [view, setView] = useState<ViewTab>('specification');
+  const viewRef = useRef(view); viewRef.current = view;
   const contractVisible = useContractVisible(selected?.id);   // the server decides (staff, owner, members who see prices); null = not known yet
   useEffect(() => { if (view === 'contract' && contractVisible === false) setView('specification'); }, [view, contractVisible]);
   const strengthVisible = useStrengthVisible(selected?.id, isAdmin || role === 'engineer');
@@ -709,9 +712,16 @@ export default function DevelopmentPage() {
     if (!link || !selected || !spec || selected.id !== link.id) return;
     linkTarget.current = null;
     linkSchema.current = link.view === 'schemas' ? link.item ?? '' : '';
-    const wanted: ViewTab = (link.view === 'notes' ? 'messages' : link.view === 'configure' ? 'motors' : link.view) ?? (link.die ? 'motors' : (isFramed() && readView(FRAMED_VIEW_KEY, framedKeptView)) || 'specification');   // an old link to the Internal notes tab opens Messages
+    const kept = isFramed() ? readView(FRAMED_VIEW_KEY, framedKeptView) : null;
+    const wanted: ViewTab = (link.view === 'notes' ? 'messages' : link.view === 'configure' ? 'motors' : link.view) ?? (link.die ? 'motors' : kept || 'specification');   // an old link to the Internal notes tab opens Messages
     const next: ViewTab = wanted;
     if (next === 'specification') setView('specification'); else void openTab(next);
+    // beside the chat a room shows the model of its project first (owner 2026-12-28), when it has one and nobody chose another view meanwhile
+    if (isFramed() && !link.view && !link.die && !kept) {
+      void cadApi.list(link.id).then((list) => {
+        if (list.models.length > 0 && currentProjectRef.current === link.id && viewRef.current === 'specification') void openTab('model3d');
+      }).catch(() => undefined);
+    }
     // .../configure?die=&config=: that motor of the project in Configure, over the project's Motors view
     if (link.view === 'configure' && link.die && link.config) {
       openProjectMotorByRef({ id: selected.id, title: selected.title }, { die: link.die, config: link.config }).catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)));
@@ -905,10 +915,11 @@ export default function DevelopmentPage() {
     {error && <Alert severity="error" sx={{ mb: 1 }}>{error}</Alert>}
     <HeaderTabs tab="development">
       {/* the ONE way back to the project list (owner 2026-11-18: "leave one"): in the fixed header row, so it never scrolls away */}
-      <Box sx={{ display: 'flex', alignItems: 'center', minWidth: 0, [NARROW]: { flexWrap: 'wrap' } }}>
+      <Box sx={{ display: 'flex', alignItems: 'center', minWidth: 0, [NARROW]: { flexWrap: isFramed() ? 'nowrap' : 'wrap' } }}>
       {!isFramed() && <BackToListButton testId="project-back" label={tr('back')} tip={tr('backTip')} onClick={() => void backToList()} />}
-      <Box data-header-title sx={{ display: 'flex', alignItems: 'center', gap: 0.5, flexShrink: 0, maxWidth: '45%', minWidth: 0, overflow: 'hidden', whiteSpace: 'nowrap', mr: 1, [NARROW]: { flex: '1 1 0', maxWidth: 'none', mr: 0 } }}>{selected.cover_version && <ProjectCover projectId={selected.id} version={selected.cover_version} height={26} alt={selected.title} sx={{ width: 39, flexShrink: 0, mr: 0.5 }} />}<ProjectPath project={selected} projects={projects} onOpen={(p) => void loadProject(p)} /><Tooltip title={selected.customer_org || ''}><Typography sx={{ fontSize: 15, fontWeight: 800, color: 'var(--text-0)', overflow: 'hidden', textOverflow: 'ellipsis' }}>{selected.title}</Typography></Tooltip>{canManageGlobally && <Tooltip title={tr('renameProjectTip')}><IconButton size="small" data-testid="rename-project" aria-label={tr('renameProject')} disabled={busy} onClick={() => setRenameTo(selected.title)} sx={{ color: 'var(--text-3)' }}><EditOutlinedIcon sx={{ fontSize: 16 }} /></IconButton></Tooltip>}</Box>
-      <Box sx={{ minWidth: 0, flex: 1, [NARROW]: { flex: '1 1 100%' } }}>
+      {/* beside the chat its own head names the project: the tabs begin at the edge */}
+      {!isFramed() && <Box data-header-title sx={{ display: 'flex', alignItems: 'center', gap: 0.5, flexShrink: 0, maxWidth: '45%', minWidth: 0, overflow: 'hidden', whiteSpace: 'nowrap', mr: 1, [NARROW]: { flex: '1 1 0', maxWidth: 'none', mr: 0 } }}>{selected.cover_version && <ProjectCover projectId={selected.id} version={selected.cover_version} height={26} alt={selected.title} sx={{ width: 39, flexShrink: 0, mr: 0.5 }} />}<ProjectPath project={selected} projects={projects} onOpen={(p) => void loadProject(p)} /><Tooltip title={selected.customer_org || ''}><Typography sx={{ fontSize: 15, fontWeight: 800, color: 'var(--text-0)', overflow: 'hidden', textOverflow: 'ellipsis' }}>{selected.title}</Typography></Tooltip>{canManageGlobally && <Tooltip title={tr('renameProjectTip')}><IconButton size="small" data-testid="rename-project" aria-label={tr('renameProject')} disabled={busy} onClick={() => setRenameTo(selected.title)} sx={{ color: 'var(--text-3)' }}><EditOutlinedIcon sx={{ fontSize: 16 }} /></IconButton></Tooltip>}</Box>}
+      <Box sx={{ minWidth: 0, flex: 1, [NARROW]: { flex: isFramed() ? '1 1 0' : '1 1 100%' } }}>
       <SubTabs value={view} onChange={(v) => void openTab(v)} ariaLabel={selected.title} items={[
         { id: 'specification', label: tr('tabs.specification') },
         { id: 'schemas' as const, label: tr('tabs.schemas') },   // the interactive diagrams of the project (owner 2026-12-26)
@@ -926,6 +937,7 @@ export default function DevelopmentPage() {
         ...(isAdmin ? [{ id: 'cost' as const, label: tr('tabs.cost') }] : []),
       ]} />
       </Box>
+      {isFramed() && <OwnTabIcon />}
       </Box>
     </HeaderTabs>
     {view === 'specification' && selected && isMotorProject && <ProjectStatusBar data={activity} t={tr} />}

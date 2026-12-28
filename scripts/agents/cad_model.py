@@ -123,7 +123,8 @@ def main(argv=None, call=agent_account.api_bytes):
         print("cad-model: refused (%s): %s" % (e.code, why or e.reason), file=sys.stderr)
         return 1
     except (OSError, ValueError, PermissionError) as e:
-        print("cad-model: %s" % e, file=sys.stderr)
+        cut = isinstance(getattr(e, "reason", e), (BrokenPipeError, ConnectionResetError))
+        print("cad-model: %s%s" % (e, "; the site refused the upload before it was sent: use an ordinary lease, without --production" if cut else ""), file=sys.stderr)
         return 1
 
 

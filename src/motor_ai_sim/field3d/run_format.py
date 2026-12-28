@@ -20,6 +20,8 @@ import numpy as np
 
 FORMAT, VERSION = "static3d-run", 1
 MESH, MEAN, COIL, RUN = "mesh.npz", "mean.npz", "coil.npz", "run.json"
+#: ``only`` of a run that is its mesh and its winding, with no rotor angle and no number
+MESH_ONLY = "mesh"
 KINDS = ("air", "stator", "rotor", "magnet", "shaft", "sleeve", "coil", "housing", "other")
 #: field name -> components; ``*_corner`` holds one value per corner of every cell (jumps between materials are kept)
 VECTORS = ("B", "H", "J")
@@ -116,7 +118,7 @@ def check_number(name: str, value: Any, method: Optional[str]) -> Dict[str, Any]
 def check_period(doc: Mapping[str, Any]) -> None:
     """A run over a period has all the rotor angles it was asked for, and every curve a value at each of them."""
     n = int((doc.get("settings") or {}).get("n_angles") or 0)
-    if doc.get("solve_type") != "period" or not n:
+    if doc.get("solve_type") != "period" or not n or doc.get("only") == MESH_ONLY:
         return
     have, curves = len(doc.get("states") or []), {k: len(v) for k, v in (doc.get("series") or {}).items()}
     if have != n or any(v != n for v in curves.values()):
@@ -254,7 +256,8 @@ class RunWriter:
         self.doc["warnings"].append(str(text))
 
     def finish(self, **more: Any) -> Dict[str, Any]:
-        if not self.cells or not self.doc["states"]:
+        alone = self.doc.get("only") == MESH_ONLY
+        if not self.cells or not (self.doc["states"] or alone):
             raise FormatError("a run has a mesh and at least one rotor angle")
         check_period(self.doc)
         known = np.isfinite(self.margin) if self.margin is not None else np.zeros(1, bool)
@@ -262,7 +265,7 @@ class RunWriter:
             self.number("demag_margin_min_T", self.margin[known].min())
             self.number("demag_volume_pct", 100.0 * self.volume[known & (self.margin < 0.0)].sum() / self.volume[known].sum())
         t = np.diff(self.clock)
-        self.doc["timing"] = self.took or {"first_s": round(float(t[0]), 1), "next_s": round(float(t[1:].mean()), 1) if t.size > 1 else None, "states": int(t.size)}
+        self.doc["timing"] = self.took if self.took or not t.size else {"first_s": round(float(t[0]), 1), "next_s": round(float(t[1:].mean()), 1) if t.size > 1 else None, "states": int(t.size)}
         self.doc.update(more, status="done", finished_utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                         files={p.name: {"bytes": p.stat().st_size} for p in sorted(self.folder.glob("*.npz")) if ".tmp" not in p.name})
         write_json(self.folder / RUN, self.doc)

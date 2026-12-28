@@ -415,6 +415,7 @@ _GATED: dict[tuple[str, str], str] = {
     ("GET",  "/api/static3d/mesh"): "solve:open",
     ("POST", "/api/static3d/solve"): "solve:admin",
     ("POST", "/api/static3d/runs"): "solve:admin",
+    ("POST", "/api/static3d/runs/mesh"): "solve:admin",
     ("POST", "/api/simulation/run"): "solve:admin",
     #  * admin before and after; named here so that a refused non-admin reads the same sentence as everywhere else
     #    (the rest of /api/optimization, /api/pipeline and /api/static3d keeps the prefix entries below)

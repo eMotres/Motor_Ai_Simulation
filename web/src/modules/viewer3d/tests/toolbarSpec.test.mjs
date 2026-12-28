@@ -52,7 +52,7 @@ test('one viewer renders one navigation cube: the viewer draws its own and no ho
   const walk = (d) => { for (const n of readdirSync(d)) { const p = join(d, n); if (statSync(p).isDirectory()) { if (n !== '__tests__' && n !== 'tests') walk(p); } else if (p.endsWith('.tsx')) files.push(p); } };
   walk(root);
   // a file that mounts the shared viewer, directly or through the mesh view, must not mount the old overlay cube beside it
-  const hosts = files.filter((f) => /<(UnifiedViewer|FemMeshView|Static3DView)\b/.test(readFileSync(f, 'utf8')) || /(MeshPanel|Mesh3DPage)\.tsx$/.test(f));
+  const hosts = files.filter((f) => /<(UnifiedViewer|FemMeshView)\b/.test(readFileSync(f, 'utf8')) || /(MeshPanel|Mesh3DPage)\.tsx$/.test(f));
   assert.ok(hosts.length >= 8);
   for (const f of hosts) assert.doesNotMatch(readFileSync(f, 'utf8'), /<Viewcube\b/, `${f} mounts a second cube`);
 });

@@ -285,6 +285,7 @@ SOLVER_TIERS = {
     ("POST", "/api/static3d/solve"): "admin",
     ("POST", "/api/thermal/flow/runs"): "engineer",
     ("POST", "/api/static3d/runs"): "admin",
+    ("POST", "/api/static3d/runs/mesh"): "admin",
     ("PATCH", "/api/simulation/config"): "admin",
 }
 

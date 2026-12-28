@@ -13,6 +13,7 @@ import { watchChunkImport } from '../../lib/chunkReload';
 import { holdUnsaved } from '../../lib/unsavedPage';
 import { chooseCadView, hasTypedCadChanges, isCadAccessRevoked } from './cadViewState';
 import { readView, writeView } from '../../lib/viewMemory';
+import { isFramed } from '../../lib/framed';
 import { CadError, NO_RIGHT, WriteRight, cadApi, outcome, type CadModel, type CadModelList, type CadVersion, type MyRight } from '../../modules/development/projectCad';
 import type { EditorState, OpenWish, SolidCraftEditorHandle } from '../../modules/cadEditor/SolidCraftEditor';
 import type { ModelParameter } from '../../modules/cadEditor/parameterLogic';
@@ -118,6 +119,8 @@ const ProjectCadModels: React.FC<{ projectId: string; first: CadModelList; langu
   const fallback = useRef({ key: '', cursor: 1, retryAt: 0 });
   const [newestBuild, setNewestBuild] = useState<{ version: number; state: 'waiting' | 'building' | 'lost' | 'failed' | 'done'; message: string } | null>(null);
   const attemptedHolder = useRef<WriteRight | null>(null);
+  // beside the chat the model shows by itself: there editing starts when the pointer comes to it, so that reading a room keeps nobody waiting
+  const [near, setNear] = useState(() => !isFramed());
   const [pinnedVersion, setPinnedVersion] = useState<number | null>(null);
   const pinnedRef = useRef<number | null>(null);
   const selectionSeq = useRef(0);
@@ -241,14 +244,14 @@ const ProjectCadModels: React.FC<{ projectId: string; first: CadModelList; langu
 
   useEffect(() => {
     const mine = holder.current;
-    if (!model || !list.can_edit || !capable || pinnedRef.current !== null || !mine || attemptedHolder.current === mine || right.state !== 'none') return;
+    if (!near || !model || !list.can_edit || !capable || pinnedRef.current !== null || !mine || attemptedHolder.current === mine || right.state !== 'none') return;
     const timer = window.setTimeout(() => {
       if (holder.current !== mine || pinnedRef.current !== null || attemptedHolder.current === mine) return;
       attemptedHolder.current = mine;
       void mine.take().catch((e) => { if (holder.current === mine) setError(text(e)); });
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [model, list.can_edit, capable, picked, right.state, pinnedVersion]);
+  }, [near, model, list.can_edit, capable, picked, right.state, pinnedVersion]);
 
   const run = async (job: () => Promise<void>) => {
     if (busy) return;
@@ -397,7 +400,7 @@ const ProjectCadModels: React.FC<{ projectId: string; first: CadModelList; langu
       {pinnedVersion !== null && <Button size="small" variant="outlined" sx={btn} disabled={working} onClick={() => void showLatest()} data-testid="cad-latest">{t('cad.latest')}</Button>}
     </>;
 
-  return <Box data-testid="project-cad" sx={{ display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0 }}>
+  return <Box data-testid="project-cad" onPointerEnter={near ? undefined : () => setNear(true)} sx={{ display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0 }}>
     {row ? createPortal(controls, row) : <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>{controls}</Box>}
     {offline && !error && <Alert severity="error" sx={{ fontSize: 12.5 }}>{t('cad.offline', { why: offline })}</Alert>}
     {error && <Alert severity="error" onClose={() => setError('')} sx={{ fontSize: 12.5 }}>{error}</Alert>}

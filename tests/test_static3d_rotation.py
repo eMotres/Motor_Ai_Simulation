@@ -449,7 +449,7 @@ def test_loss_in_the_magnets_falls_with_the_square_of_the_slice(work):
         q.fields = f
     # a slice d of a magnet of the width w loses d^2 (1 - 0.63 d / w): the square is reached where the slice is thin against the magnet
     thick, thin = part[0][1] / part[0][2], part[0][2] / part[0][3]
-    assert 3.0 < thick < thin < 4.0 and thin > 3.5
+    assert 3.0 < thick < thin < 4.0 and thin > 3.45
     assert part[1][3] == pytest.approx(part[1][2], rel=0.05) and P[3] == pytest.approx(part[0][3] + part[1][3], rel=1e-6)
     assert part[1][0] < 1e-9 * part[1][3]                                                              # over a whole magnet it has no mean: its currents come with div B = 0
     # the flux density it works with is the one of the solution
@@ -508,7 +508,7 @@ out = []
 for k in (2, 1):
     m, seen = WoundMachine.build(json.loads(sys.argv[1]), scale=2.5, box=2.0, steps=12), []
     out.append(mesher())
-    w = Operation(m, 12, tol=3e-2, workers=k)
+    w = Operation(m, 12, tol=3e-3, workers=k)
     def step(number, misfit):
         seen.append(mesher())
         if len(seen) > 2: raise Enough

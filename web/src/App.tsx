@@ -876,7 +876,7 @@ function App() {
       <UpdateBanner />
       {/* 100dvh where the browser has it (mobile audit 2026-11): on a phone 100vh is the height WITHOUT the address bar, so the
           bottom of every page - the specification's Back / Next bar, a chat's input - sat under the browser's own toolbar */}
-      <Box sx={{ display: 'flex', flexDirection: 'column', height: '100vh', '@supports (height: 100dvh)': { height: '100dvh' }, overflow: 'hidden' }}>
+      <Box sx={{ display: 'flex', flexDirection: 'column', height: '100vh', '@supports (height: 100dvh)': { height: '100dvh' }, overflow: 'hidden', '&:has([data-framed-open]) [data-testid="framed-bar"]': { display: 'none' } }}>
 
         {/* ── AppBar ── */}
         {framed ? <FramedBar onBack={activeTab === 'compare' ? () => setActiveTab(FRAMED_HOME_TAB as never) : undefined} /> : <AppBar

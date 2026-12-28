@@ -96,24 +96,12 @@ def _files_root() -> Path:
     return CE._models().parent / "project_files"
 
 
-def _built_path(model_id: str, number: int, filename: str) -> Path:
-    if filename not in ("view.glb",):
-        raise HTTPException(status_code=404, detail="File not found")
-    root = _files_root().resolve()
-    model = _files_root() / model_id
-    base = model / ("v%04d" % number)
-    if model.is_symlink() or base.is_symlink():
-        raise HTTPException(status_code=404, detail="File not found")
-    base = base.resolve()
-    if root not in base.parents or not base.is_dir():
-        raise HTTPException(status_code=404, detail="File not found")
-    raw_path = base / filename
-    if raw_path.is_symlink():
-        raise HTTPException(status_code=404, detail="File not found")
-    path = raw_path.resolve()
-    if root not in path.parents or path.parent != base or not path.is_file():
-        raise HTTPException(status_code=404, detail="File not found")
-    return path
+def _main_job(p: Path, number: int) -> tuple:
+    """The build whose view the project shows.  A model that serves several lengths of a motor (``configs``) is shown at its main one."""
+    row = json_store.read_json(p / "model.json", None) or {}
+    name = "v%04d.sc" % number
+    configs = CE.solidcraft_queue.configs_of(row)
+    return (p.name, name, row["config"], configs[row["config"]]) if configs else (p.name, name)
 
 
 def _all() -> list[dict]:
@@ -215,6 +203,8 @@ def adopt(project_id: str, entry: str, user: dict) -> dict:
             raise HTTPException(409, "This project has the largest number of models already")
         row = {"id": "prj-" + secrets.token_hex(8), "title": original["title"],
                "projects": [project_id], "published": None}
+        if original.get("die"):                                 # a motor of the catalogue keeps its place in Geometry and its lengths
+            row.update({k: original[k] for k in ("die", "config", "configs") if k in original})
         p = _root() / row["id"]
         p.mkdir(parents=True)
         marked = False
@@ -446,14 +436,20 @@ def _verified_view(p: Path, model_id: str, number: int) -> tuple[Path, dict]:
     """Serve a view only while its finished manifest binds the exact source and GLB."""
     source = _version_file(p, number)
     root = _files_root().resolve()
-    base = _files_root() / model_id / ("v%04d" % number)
+    try:
+        job = _main_job(p, number)
+        base = CE.solidcraft_queue.folder(_files_root(), *job[:3])
+    except ValueError:
+        raise HTTPException(status_code=404, detail="View not ready")
     manifest_path = base / "manifest.json"
     if (base.is_symlink() or manifest_path.is_symlink() or not manifest_path.resolve().is_relative_to(root)
-            or (CE.solidcraft_queue.read_state(_files_root(), model_id, source.name) or {}).get("state") != "done"):
+            or (CE.solidcraft_queue.read_state(_files_root(), *job) or {}).get("state") != "done"):
         raise HTTPException(status_code=404, detail="View not ready")
     try:
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        view = _built_path(model_id, number, "view.glb")
+        view = base / "view.glb"
+        if view.is_symlink() or not view.is_file() or not view.resolve().is_relative_to(root):
+            raise ValueError("no view")
         source_hash = _digest(source)
         view_hash = _digest(view)
         file_row = manifest["files"]["view.glb"]
@@ -468,7 +464,11 @@ def _verified_view(p: Path, model_id: str, number: int) -> tuple[Path, dict]:
 def files_state(p: Path, model_id: str, number: int) -> dict:
     """Sanitized build status; callers must authorize the project's model first."""
     _version_file(p, number)
-    state = CE.solidcraft_queue.read_state(_files_root(), model_id, "v%04d.sc" % number) or {"state": "waiting", "message": ""}
+    try:
+        state = CE.solidcraft_queue.read_state(_files_root(), *_main_job(p, number)) or {"state": "waiting", "message": ""}
+    except ValueError:
+        log.error("project cad: configs of %s are written wrongly", model_id)
+        state = {"state": "failed"}
     out = {"state": state.get("state", "waiting"),
            "message": "The view could not be built" if state.get("state") == "failed" else ""}
     for key in ("started_at", "finished_at"):

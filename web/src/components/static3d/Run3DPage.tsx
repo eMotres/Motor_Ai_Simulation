@@ -11,54 +11,36 @@ import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import LinkIcon from '@mui/icons-material/Link';
 import { useTranslation } from 'react-i18next';
 import { useUIStore } from '../../stores/uiStore';
-import { PART_COLORS } from '../../lib/partColors';
-import { bool, oneOf, shape } from '../../lib/viewMemory';
+import { bool, oneOf, shape, writeView } from '../../lib/viewMemory';
 import { useRememberedView } from '../../lib/useRememberedView';
 import { dropLinkedRun, linkedRunOf } from '../../lib/linkedMotor';
 import { useNarrow } from '../common/useNarrow';
-import { fetchDesignation } from '../common/MotorDesignation';
 import { evenSteps } from '../../lib/fieldSteps';
-import { FieldVolumeViewer, fmtSI, sceneNameOf, type FieldVolumeHandle, type FieldVolumeViewerProps, type FlatMap, type MeshInfo, type SectionDef } from '../../modules/viewer3d';
-import { cancelRun, deleteRun, fetchCoil, fetchFieldBlock, fetchPlan, fetchProgress, fetchRun, fetchVolume, mark2d, RequestError, startRun } from './run3dApi';
-import { ARROWS_PER_RADIUS, canShow, DENSITIES, endFace, fieldsNeeded, fmt, linkedRow, partGroups, ofOtherPoint, pickRun, problemText, QUANTITIES, pictureSection, placeOf, quantityOf, sectionsAt, MAGNET_LIMIT_PCT, turnedInto, windingMissing, readSections, startSections, when, type Density, type Plan, type Progress, type RunDoc, type RunRow, type Settings } from './run3dModel';
+import { FieldVolumeViewer, fmtSI, type FieldVolumeHandle, type FieldVolumeViewerProps, type FlatMap, type MeshInfo, type SectionDef } from '../../modules/viewer3d';
+import { cancelRun, deleteRun, fetchCoil, fetchFieldBlock, fetchProgress, fetchRun, fetchVolume, startRun } from './run3dApi';
+import { ARROWS_PER_RADIUS, canShow, DENSITIES, endFace, fieldsNeeded, fmt, linkedRow, ofOtherPoint, pickRun, QUANTITIES, pictureSection, placeOf, quantityOf, sectionsAt, MAGNET_LIMIT_PCT, turnedInto, windingMissing, readSections, startSections, when, type Density, type Progress, type RunDoc, type RunRow } from './run3dModel';
 import Run3DSettings from './Run3DSettings';
+import { refusal, useRun3DPlan, words } from './useRun3DPlan';
+import { MESH_PAGE } from '../mesh/meshPage';
 import Run3DSections, { PictureSection, UnrolledMap } from './Run3DSections';
 import { LossCard, Run3DCurves, Run3DFacts, Run3DFigures } from './Run3DTables';
-import { Card, useChangeWords } from './run3dUi';
+import { Card, useChangeWords, useParts } from './run3dUi';
 
 const fmtPlace = (v: number): string => (Math.abs(v) >= 10000 ? fmtSI(v) : fmt(v));
 
 interface Look { surfaces: boolean; sections: boolean; arrows: boolean; lines: boolean; mesh: boolean; air: boolean; whole: boolean; smooth: boolean; log: boolean }
 const LOOK: Look = { surfaces: true, sections: true, arrows: false, lines: false, mesh: false, air: false, whole: true, smooth: true, log: false };
 const readLook = shape<Look>({ surfaces: bool, sections: bool, arrows: bool, lines: bool, mesh: bool, air: bool, whole: bool, smooth: bool, log: bool });
-const COLOURS: Record<string, string> = { stator: PART_COLORS.statorIron, rotor: PART_COLORS.rotorIron, magnet: PART_COLORS.magnetS, shaft: PART_COLORS.shaft, sleeve: PART_COLORS.sleeve, coil: PART_COLORS.copper, housing: '#94a3b8', air: '#e5e7eb', other: '#94a3b8' };
 /** the fields of the winding whose end turns are calculated for one coil only */
 const ONE_COIL = ['coil_J', 'coil_J_eddy', 'coil_p'];
 const NO_FIELDS: Record<string, ArrayBuffer> = {};            // one object: a new one in every drawing would ask for the picture again and again
-const words = (e: unknown): string => (e instanceof Error ? e.message : String(e));
-const refusal = (t: Parameters<typeof problemText>[0], e: unknown): string => (e instanceof RequestError && e.problems.length ? e.problems.map((p) => problemText(t, p)).join('; ') : words(e));
 const busyNow = (p: Progress | null): boolean => p?.status === 'queued' || p?.status === 'running';
 
 const Run3DPage: React.FC = () => {
   const { t, i18n } = useTranslation('field3d');
   const narrow = useNarrow(), openTab = useUIStore((s) => s.setActiveTab);
   // ── what a run would be ──
-  const [preset, setPreset] = useRememberedView<'quick' | 'final'>('static3d.run.preset', 'quick', oneOf(['quick', 'final'] as const));
-  const [settings, setSettings] = useState<Settings | null>(null);
-  const [plan, setPlan] = useState<Plan | null>(null), [planError, setPlanError] = useState<string | null>(null);
-  const planSeq = useRef(0), asked2d = useRef('');
-  const reload = useCallback(() => {
-    const n = ++planSeq.current; asked2d.current = mark2d();
-    fetchPlan(preset, settings).then((p) => { if (n === planSeq.current) { setPlan(p); setPlanError(null); } }).catch((e: unknown) => { if (n === planSeq.current) setPlanError(refusal(t, e)); });
-  }, [preset, settings, t]);
-  useEffect(() => { reload(); }, [reload]);
-  // the 2-D side changes under this page too: the point menu in the header, a run that writes its point back, another window
-  useEffect(() => { const id = window.setInterval(() => { if (document.visibilityState === 'visible' && mark2d() !== asked2d.current) reload(); }, 1000); return () => window.clearInterval(id); }, [reload]);
-
-  // the motor by its standard designation, as in the header; the stored names when it has none
-  const die = plan?.inputs.die ?? '', config = plan?.inputs.config ?? '', [named, setNamed] = useState<{ of: string; is: string | null }>({ of: '', is: null });
-  useEffect(() => { let live = true; if (die && config) void fetchDesignation(die, config).then((a) => { if (live) setNamed({ of: `${die}\n${config}`, is: a?.complete && a.designation ? (a.built?.designation ?? a.designation) : null }); }); return () => { live = false; }; }, [die, config]);
-  const title = (named.of === `${die}\n${config}` ? named.is : null) ?? [die, config].filter(Boolean).join(' ');
+  const { plan, error: planError, reload, preset, choice, choose, settings, change, die, config, title } = useRun3DPlan();
 
   // ── the run in work ──
   const [progress, setProgress] = useState<Progress | null>(null), [starting, setStarting] = useState(false), [runError, setRunError] = useState<string | null>(null);
@@ -149,10 +131,7 @@ const Run3DPage: React.FC = () => {
   };
   const missing = doc ? windingMissing(q, have, !!coil) : null;
   const regions = useMemo(() => (info?.regions ?? doc?.regions ?? []) as RunDoc['regions'], [info, doc]);
-  const partName = useCallback((id: number): string => { const r = regions.find((x) => x.id === id); if (!r) return ''; const n = /_(\d+)$/.exec(r.name)?.[1]; return `${t(`part.${r.kind}`, { defaultValue: r.name })}${r.phase ? ` ${r.phase}` : n !== undefined ? ` ${Number(n) + 1}` : ''}`; }, [regions, t]);
-  const colours = useMemo(() => Object.fromEntries(regions.map((r) => [r.id, r.kind === 'coil' && r.phase ? PART_COLORS.copperPhases['ABC'.indexOf(r.phase)] ?? PART_COLORS.copper : COLOURS[r.kind] ?? COLOURS.other])), [regions]);
-  const tree = useMemo<FieldVolumeViewerProps['tree']>(() => partGroups(regions).map((g) => ({ key: g.kind, label: t(`group.${g.kind}`), colour: COLOURS[g.kind], sceneNames: g.parts.length === 1 ? [sceneNameOf(g.parts[0].id)] : undefined,
-    children: g.parts.length > 1 ? g.parts.map((p) => ({ key: `${g.kind}:${p.id}`, label: partName(p.id), colour: colours[p.id], sceneNames: [sceneNameOf(p.id)] })) : undefined })), [regions, colours, partName, t]);
+  const { partName, colours, tree } = useParts(regions);
   const name = t(`quantity.${q.id}`), scale = fixed ?? auto;
   const save = useCallback(async () => {
     const s = doc?.states[state], b = await viewer.current?.picture([`${name}, ${q.unit}`, doc ? `${when(doc.finished_utc, i18n.language)}, ${t(`choice.solve_type.${doc.solve_type}`)}, ${t('toolbar.angle')} ${fmt(s?.theta_deg ?? 0)}°` : '']); if (!b) return;
@@ -248,7 +227,7 @@ const Run3DPage: React.FC = () => {
     {look.sections && flats.map((s) => <UnrolledMap key={s.id} map={maps[s.id]} radius={s.kind === 'cylinder' ? s.pos : 0} name={name} unit={q.unit} scale={scale} log={look.log && !q.signed && !q.steps} steps={steps} partName={partName} />)}
   </Box>;
   const foreign = !!busy && ((busy.die ?? '') !== die || (busy.config ?? '') !== config);
-  const left = <><Run3DSettings plan={plan} preset={plan?.preset ?? preset} busy={busy} foreign={foreign} starting={starting} error={runError ?? planError} onPreset={(p) => { setSettings(null); setPreset(p); }} onChange={setSettings} onStart={start} onCancel={cancel} />{runsCard}<Run3DFacts run={doc} /></>;
+  const left = <><Run3DSettings plan={plan} preset={choice} onPreset={choose} busy={busy} foreign={foreign} starting={starting} error={runError ?? planError} onMesh={() => { writeView(MESH_PAGE, '3d'); openTab('mesh'); }} onChange={change} onStart={start} onCancel={cancel} />{runsCard}<Run3DFacts run={doc} /></>;
   const column = { display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0 } as const;
   return <Box data-testid="run3d-page" sx={{ ...column, p: { xs: 0.75, sm: 1 }, overflow: 'auto', height: '100%', '& > *': { flexShrink: 0 } }}>
     {top}

@@ -18,7 +18,7 @@ AGENT, ENG = "agent1@example.test", "eng@example.test"
 ROUTES = [("GET", "/api/propellers/mission"), ("POST", "/api/coupled/run"), ("POST", "/api/simulation/run"),
           ("GET", "/api/simulation/physics/fem_transient"), ("POST", "/api/controller/solve"),
           ("POST", "/api/optimization/scan"), ("POST", "/api/optimization/descent/start"), ("POST", "/api/optimization/auto"),
-          ("POST", "/api/static3d/runs")]
+          ("POST", "/api/static3d/runs"), ("POST", "/api/static3d/runs/mesh")]
 #: optimisation routes that are not solves but belong to running one (owner 2026-11-29: «да, открой агентам и оптимизацию»)
 OPT_ADMIN = [("POST", "/api/optimization/scan/cancel"), ("POST", "/api/optimization/scan/apply_point"),
              ("POST", "/api/optimization/saved"), ("POST", "/api/optimization/saved/last"),

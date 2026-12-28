@@ -1,9 +1,12 @@
-"""The runs of one workspace: ``<workspace>/.static3d_cache/runs/<run_id>/``.  Finished runs only; a run in work has the ending ``.part``.
+"""The runs of one workspace: ``<workspace>/.static3d_cache/runs/<run_id>/``.  Finished runs only; a run in work has the ending ``.part``.  Beside them, in
+``meshes/``, the last few meshes that were made without a run, for the page that shows the mesh; they open like runs and stand in no list of runs.
 
 An administrator also reads the finished runs of the agent accounts, where they lie: nothing is copied, deleted or counted there.  Such a run is called
 ``<run_id>@<workspace>``, because two workspaces may hold the same id.  Whether the caller is an administrator is asked by the routes, not here."""
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 import secrets
 import shutil
@@ -18,8 +21,10 @@ from .settings import PRISMS
 
 KEEP_PER_MOTOR = 20
 KEEP_BYTES = 10 * 10 ** 9
+KEEP_MESHES = 12
 _NEW = r"r3d-[0-9]{8}T[0-9]{6}-[0-9a-f]{4}"
-_ID = re.compile(r"^(%s|%s[0-9A-Za-z_.\-]{5,160})$" % (_NEW, OLD))
+MESH = "m3d-"
+_ID = re.compile(r"^(%s|%s[0-9a-f]{24}|%s[0-9A-Za-z_.\-]{5,160})$" % (_NEW, MESH, OLD))
 _OF_AGENT = re.compile(r"^(%s)@([0-9a-f]{16})$" % _NEW)
 
 
@@ -30,6 +35,24 @@ def cache_dir() -> Path:
 
 def runs_dir() -> Path:
     return cache_dir() / "runs"
+
+
+def meshes_dir() -> Path:
+    return cache_dir() / "meshes"
+
+
+def mesh_id(what: Mapping[str, Any]) -> str:
+    """The name of the mesh that comes out of ``what``: asked for again, it is there already."""
+    return MESH + hashlib.sha256(json.dumps(what, sort_keys=True, default=str).encode("utf-8")).hexdigest()[:24]
+
+
+def tidy_meshes(keep: int = KEEP_MESHES) -> None:
+    """Room for the next mesh: all but the newest ones go, and what a restart cut off.  Called before one is made, and one is made at a time: none is in work."""
+    root = meshes_dir()
+    there = [d for d in root.iterdir() if d.is_dir()] if root.is_dir() else []
+    made = sorted((d for d in there if not d.name.endswith(PART)), key=lambda d: d.stat().st_mtime, reverse=True)
+    for d in made[keep:] + [d for d in there if d.name.endswith(PART)]:
+        shutil.rmtree(d, ignore_errors=True)
 
 
 def new_id() -> str:
@@ -43,7 +66,7 @@ def open_run(run_id: str) -> Run:
     try:
         if run_id.startswith(OLD):
             return OldRun.read(cache_dir() / (run_id[len(OLD):] + ".npz"))
-        return Run.open(runs_dir() / run_id)
+        return Run.open((meshes_dir() if run_id.startswith(MESH) else runs_dir()) / run_id)
     except (OSError, ValueError) as e:
         raise KeyError(run_id) from e
 
@@ -133,9 +156,10 @@ def size(run: Run) -> int:
 
 
 def link(run: Run) -> Optional[str]:
-    """The address on this site that opens the 3-D page with this motor and this run (web/src/lib/linkedMotor.ts reads it); ``None`` for a run without a motor."""
+    """The address on this site that opens the 3-D page with this motor and this run (web/src/lib/linkedMotor.ts reads it); ``None`` for a run without a motor
+    and for a mesh without a run."""
     i = run.doc.get("inputs") or {}
-    if run.doc.get("older") or not i.get("die") or not i.get("config"):
+    if run.doc.get("older") or run.doc.get("only") or not i.get("die") or not i.get("config"):
         return None
     return "/?tab=static3d&" + urlencode({"die": i["die"], "config": i["config"], "run": run.id}, quote_via=quote)
 

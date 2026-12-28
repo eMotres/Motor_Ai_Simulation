@@ -7,9 +7,9 @@ import { useRememberedView } from '../../lib/useRememberedView';
 import SubTabs from '../common/SubTabs';
 import { HeaderTabs } from '../common/PanelHeader';
 import MeshPanel from './MeshPanel';
+import { MESH_PAGE } from './meshPage';
 
 const Mesh3DPage = lazy(() => import('./Mesh3DPage'));
-export const MESH_PAGE = 'mesh.page';
 const PAGES = ['2d', '3d'] as const;
 
 const MeshTab: React.FC<{ solid: boolean }> = ({ solid }) => {

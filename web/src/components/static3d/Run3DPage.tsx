@@ -220,15 +220,15 @@ const Run3DPage: React.FC = () => {
       {loading && <Box sx={{ position: 'absolute', left: 0, right: 0, bottom: 10, textAlign: 'center', pointerEvents: 'none' }}><Chip size="small" label={t('loading')} /></Box>}
     </Box>
     {narrow && picSection}
-    {shownId && <Box sx={{ p: 1.25, borderTop: '1px solid', borderColor: 'divider' }}>
-      <Run3DSections list={list} reach={reach} gapR={gapR} handle={handle} onHandle={setHandle} onChange={(l) => setSections(l)}
-        onEndFace={(side) => { setHandle(null);
-          // off: the sections and the switches as they were before the end face was asked for
-          if (!side) { const b = beforeFace.current; beforeFace.current = null; setSections(b?.list ?? list.filter((s) => s.id !== 'face')); if (b) setLook(b.look); setFixed(null); viewer.current?.view('home'); return; }
-          if (!list.some((s) => s.id === 'face')) beforeFace.current = { list, look };
-          setSections(endFace(list, side, info?.stack ?? [reach.z0, reach.z1], reach.r)); setLook({ ...look, sections: true, arrows: true, whole: true, log: true }); setFixed(null); viewer.current?.view(side === 'front' ? 'top' : 'bottom'); }} />
-      {look.sections && flats.map((s) => <UnrolledMap key={s.id} map={maps[s.id]} radius={s.kind === 'cylinder' ? s.pos : 0} name={name} unit={q.unit} scale={scale} log={look.log && !q.signed && !q.autoScale} partName={partName} />)}
-    </Box>}
+  </Box>;
+  const cuts = shownId && <Box sx={{ bgcolor: 'background.paper', border: '1px solid', borderColor: 'divider', borderRadius: 1, p: 1.25, minWidth: 0 }}>
+    <Run3DSections list={list} reach={reach} gapR={gapR} handle={handle} onHandle={setHandle} onChange={(l) => setSections(l)}
+      onEndFace={(side) => { setHandle(null);
+        // off: the sections and the switches as they were before the end face was asked for
+        if (!side) { const b = beforeFace.current; beforeFace.current = null; setSections(b?.list ?? list.filter((s) => s.id !== 'face')); if (b) setLook(b.look); setFixed(null); viewer.current?.start(); return; }
+        if (!list.some((s) => s.id === 'face')) beforeFace.current = { list, look };
+        setSections(endFace(list, side, info?.stack ?? [reach.z0, reach.z1], reach.r)); setLook({ ...look, sections: true, arrows: true, whole: true, log: true }); setFixed(null); viewer.current?.view(side === 'front' ? 'top' : 'bottom'); }} />
+    {look.sections && flats.map((s) => <UnrolledMap key={s.id} map={maps[s.id]} radius={s.kind === 'cylinder' ? s.pos : 0} name={name} unit={q.unit} scale={scale} log={look.log && !q.signed && !q.autoScale} partName={partName} />)}
   </Box>;
   const foreign = !!busy && ((busy.die ?? '') !== die || (busy.config ?? '') !== config);
   const left = <><Run3DSettings plan={plan} preset={plan?.preset ?? preset} busy={busy} foreign={foreign} starting={starting} error={runError ?? planError} onPreset={(p) => { setSettings(null); setPreset(p); }} onChange={setSettings} onStart={start} onCancel={cancel} />{runsCard}<Run3DFacts run={doc} /></>;
@@ -243,9 +243,11 @@ const Run3DPage: React.FC = () => {
       {/* the places of the 2-D page: every figure, then the picture beside a curve, the losses beside its harmonics; on a phone one column, the picture first */}
       <Box sx={{ ...column, order: 1 }}>
         <Box sx={{ order: narrow ? 1 : 0, minWidth: 0 }}><Run3DFigures run={doc} empty={!plan ? '' : !shownId ? t('noRun') : loading ? t('loading') : '–'} /></Box>
-        <Box sx={{ display: narrow ? 'contents' : 'grid', gap: 1, alignItems: 'start', gridTemplateColumns: 'minmax(0, 1.25fr) minmax(0, 1fr)' }}>
-          <Box sx={narrow ? { display: 'contents' } : column}><Box sx={{ order: 0, minWidth: 0 }}>{centre}</Box>{doc && <Box sx={{ order: 3, minWidth: 0 }}><LossCard rows={doc.tables.losses} /></Box>}</Box>
-          {doc && <Box sx={{ ...column, order: 2 }}><Run3DCurves run={doc} /></Box>}
+        <Box sx={{ display: narrow ? 'contents' : 'grid', gap: 1, gridTemplateColumns: 'minmax(0, 1.25fr) minmax(0, 1fr)', gridTemplateAreas: '"field chart" "cuts cuts" "loss spectrum"' }}>
+          <Box sx={{ gridArea: 'field', order: 0, minWidth: 0 }}>{centre}</Box>
+          {cuts && <Box sx={{ gridArea: 'cuts', order: 0, minWidth: 0 }}>{cuts}</Box>}
+          {doc && <Run3DCurves run={doc} />}
+          {doc && <Box sx={{ gridArea: 'loss', order: 3, minWidth: 0, display: 'grid' }}><LossCard rows={doc.tables.losses} /></Box>}
         </Box>
       </Box>
     </Box>

@@ -13,6 +13,7 @@ The STEP and the 3-D view of a version are made by a worker of its own (``cad.so
 from __future__ import annotations
 
 import datetime
+import hashlib
 import json
 import logging
 import math
@@ -31,6 +32,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from starlette.concurrency import run_in_threadpool
 
 from motor_ai_sim import auth
+from motor_ai_sim import json_store
 from motor_ai_sim.auth import require_admin
 from motor_ai_sim.cad import solidcraft_queue
 from motor_ai_sim.workspace import shared_root
@@ -85,6 +87,25 @@ def _model(mid: str) -> tuple[Path, dict[str, Any]]:
         log.error("cad editor: model.json of %s: %s", mid, error)
         raise HTTPException(404, "model not found")
     return p, data
+
+
+def _project_model(mid: str) -> tuple[Path, dict[str, Any]]:
+    from motor_ai_sim.development import project_cad as PC
+    if not _ID.fullmatch(mid or "") or not mid.startswith("prj-"):
+        raise HTTPException(404, "model not found")
+    p = PC._root() / mid
+    if p.is_symlink() or not p.is_dir() or (p / "model.json").is_symlink():
+        raise HTTPException(404, "model not found")
+    row = json_store.read_json(p / "model.json", None)
+    if not isinstance(row, dict) or row.get("id") != mid or not isinstance(row.get("projects"), list):
+        raise HTTPException(404, "model not found")
+    return p, row
+
+
+def _moved(p: Path) -> None:
+    row = json_store.read_json(p / "model.json", {})
+    if isinstance(row, dict) and row.get("moved_to"):
+        raise HTTPException(409, {"message": f"Model moved to {row['moved_to']}", "moved_to": row["moved_to"]})
 
 
 def _versions(p: Path) -> list[Path]:
@@ -214,12 +235,24 @@ def list_models(_user: dict = Depends(admin_or_agent)):
     for p in sorted(root.iterdir()) if root.is_dir() else []:
         try:
             folder, meta = _model(p.name)
+            if meta.get("moved_to"):
+                continue
             versions = _versions(folder)
         except HTTPException:
             continue
         if versions:
             out.append({**meta, "version": versions[-1].name,
                         "format": _format(versions[-1], len(versions) == 1)})
+    from motor_ai_sim.development import project_cad as PC
+    for row in PC._all():
+        try:
+            p, row = _project_model(row["id"])
+            versions = PC._versions(p)
+            if versions:
+                out.append({"id": row["id"], "title": row["title"], "projects": row["projects"],
+                            "project": True, "version": versions[-1].name, "format": "json"})
+        except (HTTPException, KeyError):
+            continue
     return JSONResponse({"models": out}, headers=_HEADERS)
 
 
@@ -269,7 +302,18 @@ def open_file(token: str, name: str):
 
 @router.get("/models/{mid}/versions/{name}")
 def read_version(mid: str, name: str, _admin: dict = Depends(require_admin)):
-    p, _ = _model(mid)
+    project = mid.startswith("prj-")
+    p, _ = _project_model(mid) if project else _model(mid)
+    if project:
+        from motor_ai_sim.development import project_cad as PC
+        if not _NAME.fullmatch(name):
+            raise HTTPException(404, "version not found")
+        with _model_lock(p):
+            target = PC._version_file(p, int(name[1:5]))
+            content = target.read_bytes()
+            if hashlib.sha256(content).hexdigest() != _meta(target).get("sha256"):
+                raise HTTPException(409, "version integrity check failed")
+        return JSONResponse({"version": name, "format": "json", "text": content.decode("utf-8")}, headers=_HEADERS)
     with _model_lock(p):
         versions = _versions(p)
         target = _file(p, name)
@@ -284,6 +328,11 @@ def read_version(mid: str, name: str, _admin: dict = Depends(require_admin)):
 @router.get("/models/{mid}/history")
 def history(mid: str, _user: dict = Depends(admin_or_agent)):
     """Every stored version, the newest first."""
+    if mid.startswith("prj-"):
+        from motor_ai_sim.development import project_cad as PC
+        p, _ = _project_model(mid)
+        versions = PC._versions(p)
+        return JSONResponse({"versions": [_row(v, False) for v in reversed(versions)]}, headers=_HEADERS)
     p, _ = _model(mid)
     versions = _versions(p)
     return JSONResponse({"versions": [_row(v, v is versions[0]) for v in reversed(versions)]}, headers=_HEADERS)
@@ -292,6 +341,15 @@ def history(mid: str, _user: dict = Depends(admin_or_agent)):
 @router.get("/models/{mid}/versions/{name}/file")
 def version_file(mid: str, name: str, _user: dict = Depends(admin_or_agent)):
     """The bytes of one version, for the command line."""
+    if mid.startswith("prj-"):
+        from motor_ai_sim.development import project_cad as PC
+        p, _ = _project_model(mid)
+        if not _NAME.fullmatch(name):
+            raise HTTPException(404, "version not found")
+        target = PC._version_file(p, int(name[1:5]))
+        if hashlib.sha256(target.read_bytes()).hexdigest() != _meta(target).get("sha256"):
+            raise HTTPException(409, "version integrity check failed")
+        return FileResponse(target, media_type="application/octet-stream", headers={**_HEADERS, "X-Model-Format": "json"})
     p, _ = _model(mid)
     target = _file(p, name)
     return FileResponse(target, media_type="application/octet-stream",
@@ -480,11 +538,13 @@ def _store(p: Path, versions: list[Path], based: Any, content: bytes, meta: dict
 
 def _save_locked(p: Path, based: Any, content: bytes, author: str = "", note: str = "") -> dict[str, Any]:
     with _model_lock(p):
+        _moved(p)
         return _store(p, _versions(p), based, content, {"author": author, "note": note, "format": "json"})
 
 
 def _return_locked(p: Path, name: str, based: Any, author: str) -> dict[str, Any]:
     with _model_lock(p):
+        _moved(p)
         versions = _versions(p)
         source = _file(p, name)
         if versions and source.name == versions[-1].name:
@@ -494,9 +554,55 @@ def _return_locked(p: Path, name: str, based: Any, author: str) -> dict[str, Any
         return _store(p, versions, based, source.read_bytes(), meta)
 
 
+def _project_write(mid: str, p: Path, based: Any, content: bytes,
+                   user: dict, author: str, note: str, source_name: str | None = None) -> dict:
+    from motor_ai_sim.development import cad_write_right as W, project_cad as PC
+    try:
+        with W.automatic(mid, PC.PM._email(user)), _model_lock(p), json_store.lock_for(p / "model.json"):
+            row = _project_model(mid)[1]
+            versions = PC._versions(p)
+            newest = versions[-1].name
+            if based != newest:
+                raise HTTPException(409, "based_on is not the newest version")
+            if source_name is not None and not _NAME.fullmatch(source_name):
+                raise HTTPException(404, "version not found")
+            source = PC._version_file(p, int(source_name[1:5])) if source_name is not None else None
+            if source is not None:
+                if source.name == newest:
+                    raise HTTPException(400, "this is the newest version already")
+                content = source.read_bytes()
+                if hashlib.sha256(content).hexdigest() != _meta(source).get("sha256"):
+                    raise HTTPException(409, "version integrity check failed")
+                try:
+                    content = PC._design(content.decode("utf-8"))
+                except UnicodeDecodeError as exc:
+                    raise HTTPException(422, "invalid stored design") from exc
+            meta = PC._meta(user, note if source is None else f"returned to version {int(source_name[1:5])}", content)
+            meta["author"] = author
+            if source is not None:
+                meta["returned_to"] = source_name
+            pins_at = source if source is not None else versions[-1]
+            if "parts" in _meta(pins_at):
+                pins = PC._assembly._parts(pins_at, generic=True)
+                meta["parts"] = pins
+                meta["assembly_sha256"] = PC._assembly.parts_digest(meta["sha256"], pins)
+            result = _store(p, versions, based, content, meta)
+        for project_id in dict.fromkeys(row["projects"]):
+            PC._audit(project_id, user, "cad.return" if source is not None else "cad.save", mid,
+                      {"version": int(result["version"][1:5]), "based_on": based, "note": meta["note"]})
+        return result
+    except W.RightLost as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
 @router.post("/models/{mid}/return")
 def return_to(mid: str, body: dict = Body(default={}), user: dict = Depends(admin_or_agent)):
     """The content of an older version becomes the newest version; everything between stays."""
+    if mid.startswith("prj-"):
+        p, row = _project_model(mid)
+        author = _author(user, body.get("session"))
+        return JSONResponse(_project_write(mid, p, body.get("based_on"), b"", user, author, "",
+                                           str(body.get("version") or "")), headers=_HEADERS)
     p, _ = _model(mid)
     author = _author(user, body.get("session"))
     return JSONResponse(_return_locked(p, str(body.get("version") or ""), body.get("based_on"), author), headers=_HEADERS)
@@ -504,7 +610,8 @@ def return_to(mid: str, body: dict = Body(default={}), user: dict = Depends(admi
 
 @router.put("/models/{mid}")
 async def save(mid: str, request: Request, user: dict = Depends(admin_or_agent)):
-    p, _ = _model(mid)
+    project = mid.startswith("prj-")
+    p, row = _project_model(mid) if project else _model(mid)
     chunks = []
     total = 0
     async for chunk in request.stream():
@@ -519,6 +626,14 @@ async def save(mid: str, request: Request, user: dict = Depends(admin_or_agent))
         raise HTTPException(400, "request must be JSON")
     if not isinstance(body, dict):
         raise HTTPException(400, "request must be an object")
+    if project:
+        from motor_ai_sim.development import project_cad as PC
+        content = PC._design(body.get("text"))
+        note, author = _line(body.get("note"), MAX_NOTE, "note"), _author(user, body.get("session"))
+        if user.get("agent") and not note:
+            raise HTTPException(400, "an agent says in a note what was changed")
+        return JSONResponse(await run_in_threadpool(_project_write, mid, p, body.get("based_on"),
+                                                    content, user, author, note), headers=_HEADERS)
     content = _check_design(body.get("text"))
     note, author = _line(body.get("note"), MAX_NOTE, "note"), _author(user, body.get("session"))
     if user.get("agent") and not note:

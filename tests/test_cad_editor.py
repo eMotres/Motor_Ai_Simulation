@@ -7,6 +7,7 @@ the project brief.
 from __future__ import annotations
 
 import json
+import hashlib
 import os
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -17,6 +18,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
 from motor_ai_sim import auth
+from motor_ai_sim.development import cad_write_right as W, project_cad as PC, store
 from motor_ai_sim.routes import cad_editor as cad
 
 
@@ -159,7 +161,19 @@ def gated(tmp_path, monkeypatch):
     model.mkdir(parents=True)
     (model / "model.json").write_text(json.dumps({"id": "synthetic", "title": "Synthetic", "die": "d", "config": "c"}), encoding="utf-8")
     (model / "v0001.sc").write_bytes(b"synthetic imported bytes\n")
+    project_model = root.parent / "project_models" / "prj-example"
+    project_model.mkdir(parents=True)
+    (project_model / "model.json").write_text(json.dumps({"id": "prj-example", "title": "Example plate",
+                                                           "projects": ["example-project"]}), encoding="utf-8")
+    (project_model / "v0001.sc").write_text(_design(), encoding="utf-8")
+    (project_model / "v0001.meta.json").write_text(json.dumps({"author": "", "note": "", "format": "json",
+                                                               "sha256": hashlib.sha256(_design().encode()).hexdigest()}), encoding="utf-8")
     monkeypatch.setattr(cad, "_models", lambda: root)
+    monkeypatch.setattr(W, "shared_root", lambda: tmp_path)
+    monkeypatch.setenv("MOTRES_PROJECTS_ROOT", str(tmp_path / "projects"))
+    store.create_project({"id": "example-project", "title": "Example", "customer_org": "Example", "status": "design",
+                          "created_at": "t", "updated_at": "t", "owner_engineer": "owner@example.test",
+                          "linked_motors": [], "notes": "", "pending_invites": [], "members": []})
     monkeypatch.setenv("MCP_KEYS_DIR", str(tmp_path))
     monkeypatch.setattr(users, "_USERS_FILE", tmp_path / "users.json")
     monkeypatch.setenv("AUTH_SECRET", "test-secret-not-the-real-one")
@@ -173,6 +187,7 @@ def gated(tmp_path, monkeypatch):
     bearer = lambda token: {"Authorization": "Bearer " + token}
     app = FastAPI()
     app.include_router(cad.router)
+    app.include_router(PC.router)
     auth.install_role_gate(app)
     auth.install_web_api_key_middleware(app, allowed_origins=[])
     with TestClient(app) as client:
@@ -200,6 +215,78 @@ def test_an_agent_account_reads_and_stores_versions_and_nothing_else(gated):
     assert client.post(base + "/synthetic/ticket", headers=who["agent"], json={}).status_code == 403
     assert client.get(base + "/synthetic/parameters", headers=who["agent"]).status_code == 403
     assert client.get(base + "/synthetic/versions/v0002.sc", headers=who["agent"]).status_code == 403
+
+
+def test_agent_project_bridge_uses_same_store_and_requires_note(gated):
+    client, model, who = gated
+    base = "/api/cad-editor/models/prj-example"
+    assert client.get("/api/cad-editor/models", headers=who["agent"]).json()["models"][-1]["id"] == "prj-example"
+    assert client.get(base + "/history", headers=who["agent"]).status_code == 200
+    assert client.get(base + "/versions/v0001.sc/file", headers=who["agent"]).status_code == 200
+    missing = client.put(base, headers=who["agent"], json={"based_on": "v0001.sc", "text": _design()})
+    assert missing.status_code == 400
+    saved = client.put(base, headers=who["agent"], json={"based_on": "v0001.sc", "text": _design(),
+                                                         "note": "agent change", "session": "bridge-run"})
+    assert saved.status_code == 200 and saved.json()["version"] == "v0002.sc"
+    row = client.get(base + "/history", headers=who["agent"]).json()["versions"][0]
+    assert row["author"] == "bridge-run (agent1@example.test)" and row["note"] == "agent change"
+    returned = client.post(base + "/return", headers=who["agent"],
+                           json={"version": "v0001.sc", "based_on": "v0002.sc", "session": "bridge-run"})
+    assert returned.status_code == 200 and returned.json()["version"] == "v0003.sc"
+    assert client.get(base + "/versions/v0003.sc", headers=who["owner"]).json()["text"] == _design()
+    assert client.get(base + "/versions/v0003.sc", headers=who["agent"]).status_code == 403
+    assert client.get(base + "/versions/v0003.sc/file", headers=who["agent"]).content == _design().encode()
+    project_url = "/api/projects/example-project/cad/models"
+    for method, suffix, body in (("GET", "", None), ("GET", "/prj-example/versions/1", None),
+                                 ("POST", "/prj-example/right", {}), ("POST", "/adopt", {"entry": "synthetic"})):
+        assert client.request(method, project_url + suffix, headers=who["agent"], json=body).status_code in (403, 404)
+    project_model = model.parent.parent / "project_models" / "prj-example"
+    assert [(project_model / f"v{n:04d}.sc").read_bytes() for n in (1, 2, 3)] == [_design().encode()] * 3
+    assert not (model.parent / "prj-example").exists()
+
+
+@pytest.mark.parametrize("name", ["engineer", "plain agent", None])
+def test_project_bridge_rejects_non_agent_accounts(gated, name):
+    client, _, who = gated
+    headers = who[name] if name else {}
+    want = 403 if name else 401
+    base = "/api/cad-editor/models/prj-example"
+    for method, path, body in (("GET", "/api/cad-editor/models", None), ("GET", base + "/history", None),
+                               ("GET", base + "/versions/v0001.sc/file", None),
+                               ("PUT", base, {"based_on": "v0001.sc", "text": _design(), "note": "x"}),
+                               ("POST", base + "/return", {"version": "v0001.sc", "based_on": "v0001.sc"})):
+        assert client.request(method, path, headers=headers, json=body).status_code == want
+
+
+def test_project_bridge_has_no_catalogue_or_ticket_routes_and_rejects_symlinks(gated):
+    client, model, who = gated
+    base = "/api/cad-editor/models/prj-example"
+    assert client.post(base + "/ticket", headers=who["owner"], json={}).status_code == 404
+    assert client.get(base + "/parameters", headers=who["owner"]).status_code == 404
+    assert client.get(base + "/versions/v0001.sc", headers=who["owner"]).status_code == 200
+    for suffix in ("/versions/v0001.sc/files", "/versions/v0001.sc/view.glb", "/versions/v0001.sc/model.step"):
+        assert client.get(base + suffix, headers=who["owner"]).status_code == 404
+        assert client.get(base + suffix, headers=who["agent"]).status_code == 403
+    project_model = model.parent.parent / "project_models" / "prj-example"
+    outside = model.parent / "outside.json"
+    outside.write_text("{}", encoding="utf-8")
+    project_model.joinpath("model.json").unlink()
+    try:
+        project_model.joinpath("model.json").symlink_to(outside)
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks unavailable")
+    assert client.get(base + "/history", headers=who["agent"]).status_code == 404
+    assert client.get(base + "/versions/v0001.sc/file", headers=who["agent"]).status_code == 404
+    assert client.get("/api/cad-editor/models", headers=who["owner"]).json()["models"] == [{"id": "synthetic", "title": "Synthetic", "die": "d", "config": "c", "version": "v0001.sc", "format": "sc"}]
+
+
+def test_project_bridge_refuses_tampered_source_hash(gated):
+    client, model, who = gated
+    project_model = model.parent.parent / "project_models" / "prj-example"
+    base = "/api/cad-editor/models/prj-example/versions/v0001.sc"
+    (project_model / "v0001.sc").write_text(_design().replace("synthetic", "tampered"), encoding="utf-8")
+    assert client.get(base, headers=who["owner"]).status_code == 409
+    assert client.get(base + "/file", headers=who["agent"]).status_code == 409
 
 
 @pytest.mark.parametrize("name", ["engineer", "plain agent", None])

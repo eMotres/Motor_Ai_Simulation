@@ -162,6 +162,26 @@ def writing(model_id: str, user: str, ticket: Optional[str]) -> Iterator[None]:
 
 
 @contextmanager
+def automatic(model_id: str, user: str) -> Iterator[None]:
+    """One short command-line turn, serialized with all browser claims and writes.
+
+    Keep the rights lock until the model version has been committed. A waiting
+    editor counts as busy too; the caller must not jump the queue.
+    """
+    path = _path(model_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with json_store.lock_for(path):
+        rows = _live(json_store.read_json(path, {}), _now())
+        if rows:
+            raise RightLost("This model has an active write right")
+        claim = take(model_id, user)
+        try:
+            yield
+        finally:
+            release(model_id, user, claim["ticket"])
+
+
+@contextmanager
 def reading(model_id: str, user: str, ticket: str) -> Iterator[None]:
     """Check the current turn without consuming it; the lock closes the check-to-read gap."""
     path = _path(model_id)

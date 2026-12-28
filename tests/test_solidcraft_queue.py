@@ -15,7 +15,7 @@ import pytest
 pytest.importorskip("fcntl")
 from motor_ai_sim.cad import solidcraft_queue as Q      # noqa: E402
 
-from test_solidcraft_view import BODIES, FAKE_CLI, glb, obj      # noqa: E402
+from tests.test_solidcraft_view import BODIES, FAKE_CLI, glb, obj      # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 

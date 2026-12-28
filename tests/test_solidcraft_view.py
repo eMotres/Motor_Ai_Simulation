@@ -118,7 +118,7 @@ def test_the_files_of_a_model_and_nothing_after_a_failure(tmp_path):
 
 
 def test_differences_are_grouped_and_a_negative_zero_is_no_difference():
-    from motor_ai_sim.cad import solidcraft_build as B
+    from motor_ai_sim.production import solidcraft_compare as B
 
     def row(i, label, vol, x=0.0):
         return dict(id="Part_%d" % i, label=label, path=[], volume=vol, bbox=[0, 0, 0, 1, 1, 1], centroid=[x, 0.0, 0.0])

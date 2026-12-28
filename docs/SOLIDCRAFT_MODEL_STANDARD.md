@@ -38,11 +38,12 @@ Not checked by the program yet: materials and colours of the bodies, rules 8 and
 The model and the catalogue are only read. Exit code: 0 no errors, 1 errors, 2 the model or the motor could not be read.
 
 ## Files of a model
-`python -m motor_ai_sim.cad.solidcraft_build model.json out/ --against present.step` writes `model.step`, `view.glb` and `compare.json`
-(counts, and the bodies that differ from the present assembly). Bodies below 20 mm3 (wires) get a coarser mesh and no outlines in the
+`python -m motor_ai_sim.cad.solidcraft_build model.json out/` writes `model.step`, `view.glb` and `manifest.json`;
+`python -m motor_ai_sim.production.solidcraft_compare out/model.step present.step` lists the bodies that differ from the present assembly.
+Bodies below 20 mm3 (wires) get a coarser mesh and no outlines in the
 view; the STEP is exact.
 
-On the servers a worker makes these files (without the comparison) for the newest version of every stored model: `cad/solidcraft_queue.py`
+On the servers a worker makes these files for the newest version of every stored model: `cad/solidcraft_queue.py`
 in its own image `deploy/Dockerfile.solidcraft`, started by `deploy/systemd/motres-solidcraft.service`. A stored version without files is
 the request; there is no other one. Result: `shared/cad_editor/files/<model>/<version>/`; `shared/cad_editor/models` is mounted read-only.
 

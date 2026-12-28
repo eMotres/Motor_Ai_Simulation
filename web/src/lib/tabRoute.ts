@@ -4,7 +4,7 @@
  *  on whatever motor was loaded last): App loads it as a click in Motors does, so unsaved work is asked about first, and opens the page when the motor is there.
  *  A motor that cannot be opened is said in words (components/common/LinkedMotorDialog); the page of another motor is never shown in its place.
  *  A link GRANTS NOTHING: the page it names is still gated by the account's role, the motor by the server. */
-export const LINKED_TABS = ['motors', 'geometry', 'materials', 'mesh', 'simulation', 'thermal', 'flow', 'mechanical', 'propellers', 'static3d', 'controller', 'sweep', 'comparePoints', 'cost', 'orders'] as const;
+export const LINKED_TABS = ['motors', 'geometry', 'materials', 'mesh', 'simulation', 'thermal', 'flow', 'mechanical', 'mechanical3d', 'propellers', 'static3d', 'controller', 'sweep', 'comparePoints', 'cost', 'orders'] as const;
 export type LinkedTab = typeof LINKED_TABS[number] | 'compare';
 
 export function tabRoute(pathname: string, search: string): LinkedTab | 'admin' | null {

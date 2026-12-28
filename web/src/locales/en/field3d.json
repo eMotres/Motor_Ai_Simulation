@@ -337,11 +337,11 @@
   },
   "missing2d": {
     "no_duty": "No 2-D numbers: no saved duty point is open",
-    "no_run": "No 2-D numbers yet: this point has no 2-D run. Run it on the Electromagnetic page, then they appear here.",
-    "other_motor": "No 2-D numbers yet: the stored 2-D run is of another geometry or other materials. Run this point again on the Electromagnetic page, then they appear here.",
-    "other_motor_named": "No 2-D numbers yet: the motor on this page is not the one of the stored 2-D run. Otherwise than in the catalogue: {changes}. Run this point again on the Electromagnetic page, then the 2-D numbers appear here.",
-    "older_coils": "No 2-D numbers yet: the stored 2-D run is older than 26 December 2026 and has the coils on the teeth between the wound ones. Run this point again on the Electromagnetic page, then they appear here.",
-    "other_point": "No 2-D numbers yet: the stored 2-D run is at another current, angle, speed or magnet temperature. Run this point again on the Electromagnetic page, then they appear here.",
+    "no_run": "No 2-D numbers yet: this point has no 2-D run. Run it on the Electromagnetic 2D page, then they appear here.",
+    "other_motor": "No 2-D numbers yet: the stored 2-D run is of another geometry or other materials. Run this point again on the Electromagnetic 2D page, then they appear here.",
+    "other_motor_named": "No 2-D numbers yet: the motor on this page is not the one of the stored 2-D run. Otherwise than in the catalogue: {changes}. Run this point again on the Electromagnetic 2D page, then the 2-D numbers appear here.",
+    "older_coils": "No 2-D numbers yet: the stored 2-D run is older than 26 December 2026 and has the coils on the teeth between the wound ones. Run this point again on the Electromagnetic 2D page, then they appear here.",
+    "other_point": "No 2-D numbers yet: the stored 2-D run is at another current, angle, speed or magnet temperature. Run this point again on the Electromagnetic 2D page, then they appear here.",
     "unequal_sets": "No 2-D numbers: in the stored 2-D run the two winding sets carry unequal currents; a 3-D run feeds both alike.",
     "other_drive": "No 2-D numbers: this 3-D run feeds a sine. The stored 2-D result of this duty was calculated with another curve of the current, so its torque and losses differ even at the same rms value."
   },

@@ -56,6 +56,15 @@ def test_app_tab_list_equals_the_web_registry():
     assert ids == set(H.APP_TABS)
 
 
+def test_the_server_calls_a_page_by_the_name_of_its_tab():
+    """The English tab takes its name from the module manifest where there is one, so the two names must be one (28.12.2026: 2D was missing)."""
+    app = (ROOT / "web/src/App.tsx").read_text(encoding="utf-8")
+    label = re.search(r"id: 'simulation', label: '([^']+)'", app).group(1)
+    for f in ("solvers.py", "bootstrap.py"):
+        got = re.findall(r'panel_id="simulation", title="([^"]+)"', (ROOT / "src/motor_ai_sim/modules" / f).read_text(encoding="utf-8"))
+        assert got and set(got) == {label}, f
+
+
 def test_engineer_keeps_allowlisted_values_only():
     out = H.sanitize_ui_context(GEARS, "engineer")
     assert out == GEARS | {"sub": "motor"}

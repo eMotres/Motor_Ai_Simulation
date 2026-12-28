@@ -1,8 +1,8 @@
-# 3D
+# Simulations > Electromagnetic 3D
 
-What it is for: the magnetic field in three dimensions: leakage at the stack ends, the end turns, the field along the shaft. Administrators only.
+What it is for: the magnetic field in 3-D: leakage at the stack ends, the end turns, the field along the shaft. Administrators only.
 
-Sub-tabs: **Geometry** (the solid parts), **Mesh** (the volume mesh), **Simulation** (runs, fields, numbers, losses).
+Sub-tabs: **Geometry** (solid parts), **Mesh** (volume mesh), **Simulation** (runs, fields, numbers, losses).
 
 Simulation:
 - **From 2-D**: motor, point, temperatures, materials, winding. Read only; links lead to where they are changed.

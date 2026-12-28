@@ -40,7 +40,7 @@ export const TAB_GATES: Readonly<Record<string, TabGate>> = {
   // 'workbench' (owner 2026-11-04): the Simulations workbench - Electromagnetic, Thermal, Mechanical, Schemas - is the simulation UI
   // WHILE the server lets the account start a calculation (/api/me canSolve); view-only otherwise (stored points: the project views).
   motors: 'always', geometry: 'fullUI', materials: 'fullUI', mesh: 'fullUI', simulation: 'workbench',
-  static3d: 'admin', mechanical: 'workbench', thermal: 'workbench', flow: 'fullUI', controller: 'fullUI', schemas: 'workbench', propellers: 'workbench', gears: 'fullUI', flight: 'fullUI', sweep: 'admin',
+  static3d: 'admin', mechanical: 'workbench', mechanical3d: 'workbench', thermal: 'workbench', flow: 'fullUI', controller: 'fullUI', schemas: 'workbench', propellers: 'workbench', gears: 'fullUI', flight: 'fullUI', sweep: 'admin',
   comparePoints: 'fullUI', cost: 'admin', compare: 'signedIn',
   // "3D model" is the simplified Configure workflow's tab (owner 2026-10-15): look at / rotate the full model, tools + STEP after the NDA.
   // Engineers and admins (the simulation UI) have no separate 3D model tab - the same model, its part tree and the files are in Geometry > Full.
@@ -141,7 +141,7 @@ export const cardSummary = (cards: number, total: number): { text: string; state
 export const computeNodesReachable = (signedIn: boolean, canSolve: boolean = true): boolean => signedIn && canSolve;
 
 /** The simulation tabs that start a (heavy) FEM run; they carry the "connect your own server" line. */
-export const COMPUTE_HINT_TABS: readonly string[] = ['simulation', 'mesh', 'thermal', 'mechanical', 'controller', 'comparePoints'];
+export const COMPUTE_HINT_TABS: readonly string[] = ['simulation', 'mesh', 'thermal', 'mechanical', 'mechanical3d', 'controller', 'comparePoints'];
 
 /** The one-line "FEM runs are heavy; connect your own server" hint: for the user and engineer roles on an enforcing backend,
  *  on a simulation tab.  Admins (they own the platform) and the unenforced local dev backend never see it. */

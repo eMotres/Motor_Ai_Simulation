@@ -782,10 +782,10 @@ const MechanicalPanel: React.FC = () => {
               slower is less loaded and covered by it. */}
           {single ? (
             <Tooltip title={cp.rpm !== null
-              ? `Coupled thermal is ON (Electromagnetic tab): the rotor is solved at the speed of the run the loop makes — that tab's ${cp.rpm.toLocaleString()} rpm — so this box shows it and is not editable. Switch the coupling off to solve a proof speed of your own.`
+              ? `Coupled thermal is ON (Electromagnetic 2D tab): the rotor is solved at the speed of the run the loop makes — that tab's ${cp.rpm.toLocaleString()} rpm — so this box shows it and is not editable. Switch the coupling off to solve a proof speed of your own.`
               : rpm1.trim() === ''
-              ? `The speed this solve runs at: the Electromagnetic tab's ${effectiveProofRpm(rpm1).toLocaleString()} rpm — the operating point always comes from there. Type a number here to solve a proof speed of your own instead (stress goes with the square of speed, so a rotor that passes at a higher speed passes below it); clear it to follow the Electromagnetic tab again.`
-              : `A proof speed you typed. The Electromagnetic tab's rpm is ${effectiveProofRpm('').toLocaleString()}; clear the box to solve at that instead.`}>
+              ? `The speed this solve runs at: the Electromagnetic 2D tab's ${effectiveProofRpm(rpm1).toLocaleString()} rpm — the operating point always comes from there. Type a number here to solve a proof speed of your own instead (stress goes with the square of speed, so a rotor that passes at a higher speed passes below it); clear it to follow the Electromagnetic 2D tab again.`
+              : `A proof speed you typed. The Electromagnetic 2D tab's rpm is ${effectiveProofRpm('').toLocaleString()}; clear the box to solve at that instead.`}>
               <TextField label={cp.rpm !== null ? 'rpm · coupled' : (rpm1.trim() === '' ? 'rpm' : 'proof rpm')} size="small"
                 value={cp.rpm !== null ? String(cp.rpm) : (rpm1.trim() === '' ? String(effectiveProofRpm(rpm1) || '') : rpm1)}
                 disabled={cp.rpm !== null}
@@ -795,7 +795,7 @@ const MechanicalPanel: React.FC = () => {
             </Tooltip>
           ) : (
             <>
-              <Tooltip title="Rated speed. Defaults to the rpm set on the Electromagnetic tab — the operating point always comes from there.">
+              <Tooltip title="Rated speed. Defaults to the rpm set on the Electromagnetic 2D tab — the operating point always comes from there.">
                 <TextField label="rpm" size="small" value={rpm} onChange={(e) => setField('rpm', e.target.value)}
                   sx={{ width: 110 }}
                   InputLabelProps={{ style: { fontSize: 12 } }} />
@@ -822,10 +822,10 @@ const MechanicalPanel: React.FC = () => {
           </Tooltip>
           {withTorque && (
             <Tooltip title={cp.torque !== null
-              ? `Coupled thermal is ON (Electromagnetic tab): the torque is the one the last run there produced, ${cp.torque.toFixed(2)} N·m, so this box shows it and is not editable. Switch the coupling off to type a torque of your own.`
+              ? `Coupled thermal is ON (Electromagnetic 2D tab): the torque is the one the last run there produced, ${cp.torque.toFixed(2)} N·m, so this box shows it and is not editable. Switch the coupling off to type a torque of your own.`
               : cp.on
-              ? 'Coupled thermal is ON but nothing has been run on the Electromagnetic tab yet: leave this empty and the backend takes that run\'s mean torque once it exists.'
-              : "Electromagnetic torque, N·m. Defaults to the mean torque of the last run on the Electromagnetic tab — the operating point always comes from there — and it is yours to edit. Leave it empty and the backend reads that run itself. Positive is motoring; a negative value is braking and simply flips the traction."}>
+              ? 'Coupled thermal is ON but nothing has been run on the Electromagnetic 2D tab yet: leave this empty and the backend takes that run\'s mean torque once it exists.'
+              : "Electromagnetic torque, N·m. Defaults to the mean torque of the last run on the Electromagnetic 2D tab — the operating point always comes from there — and it is yours to edit. Leave it empty and the backend reads that run itself. Positive is motoring; a negative value is braking and simply flips the traction."}>
               <TextField label={cp.torque !== null ? 'T N·m · coupled' : 'T N·m'} size="small"
                 value={cp.torque !== null ? (Math.round(cp.torque * 100) / 100).toString() : torque}
                 disabled={cp.torque !== null}
@@ -869,7 +869,7 @@ const MechanicalPanel: React.FC = () => {
               so it can be set; for motors without a sleeve this effect is
               minimal anyway".  Two fields, one line, tooltips for the
               rest — the project's no-walls-of-text rule. */}
-          <Tooltip title={`Rotor core, magnet and shaft temperature, °C — one number for the three, which is what MANUAL means; switch the picker to "from Thermal" and each of them takes its own. ${REF_TEMP_C} °C = the reference the material library is quoted at, i.e. NO thermal load and the machine exactly as drawn. Heat it and the iron grows at 12 ppm/K under a band whose fibre-direction CTE is about zero, so the fit — and the sleeve hoop stress — get TIGHTER; the effective interference is reported below. Without a band a uniformly heated rotor only carries the small iron/magnet mismatch, which is why this hardly moves a sleeveless machine. Not seeded from the Electromagnetic tab: what that tab carries is the COIL temperature (the winding${simCoilTemp ? `, currently ${simCoilTemp} °C` : ''}), which is not the rotor's.`}>
+          <Tooltip title={`Rotor core, magnet and shaft temperature, °C — one number for the three, which is what MANUAL means; switch the picker to "from Thermal" and each of them takes its own. ${REF_TEMP_C} °C = the reference the material library is quoted at, i.e. NO thermal load and the machine exactly as drawn. Heat it and the iron grows at 12 ppm/K under a band whose fibre-direction CTE is about zero, so the fit — and the sleeve hoop stress — get TIGHTER; the effective interference is reported below. Without a band a uniformly heated rotor only carries the small iron/magnet mismatch, which is why this hardly moves a sleeveless machine. Not seeded from the Electromagnetic 2D tab: what that tab carries is the COIL temperature (the winding${simCoilTemp ? `, currently ${simCoilTemp} °C` : ''}), which is not the rotor's.`}>
             <TextField label={coupled && fromThermal ? 'rotor °C · coupled' : 'rotor °C'} size="small"
               value={fromThermal && thermalTemps?.rotor.avg !== null ? fmt(thermalTemps?.rotor.avg, 0) : rotorTempC}
               disabled={fromThermal}
@@ -881,7 +881,7 @@ const MechanicalPanel: React.FC = () => {
               2026-09-08 how many of them: "the mechanical solve also needs
               coupling, so the temperatures are the same everywhere". */}
           <Tooltip title={coupled
-            ? `Coupled thermal is ON (Electromagnetic tab): the loop solves the rotor stress at the temperatures of its own Thermal map, so the source is locked to "from Thermal" and the fields show what the last coupled step used. ${thermalTip}`
+            ? `Coupled thermal is ON (Electromagnetic 2D tab): the loop solves the rotor stress at the temperatures of its own Thermal map, so the source is locked to "from Thermal" and the fields show what the last coupled step used. ${thermalTip}`
             : thermalTemps
             ? `Manual: the two fields. Thermal: ONE temperature per solid — magnets, core, shaft and sleeve — from the last Thermal-tab result. ${thermalTip}`
             : 'Manual: the two fields. Thermal: not available — nothing has been solved on the Thermal tab yet.'}>
@@ -1187,7 +1187,7 @@ const MechanicalPanel: React.FC = () => {
             to apply.  Say it on one line rather than showing an empty column. */}
         {res && res.loads_requested && res.loads
          && res.loads_requested !== res.loads && (
-          <Tooltip title={`This result was asked for with loads = ${res.loads_requested} but solved as ${res.loads}: there is no mean torque to apply, because nothing has been run on the Electromagnetic tab for this machine. Run it once, or type a torque into the T field, and press Solve.`}>
+          <Tooltip title={`This result was asked for with loads = ${res.loads_requested} but solved as ${res.loads}: there is no mean torque to apply, because nothing has been run on the Electromagnetic 2D tab for this machine. Run it once, or type a torque into the T field, and press Solve.`}>
             <Typography sx={{ ...lbl, mt: 0.75, color: '#fbbf24', cursor: 'help',
               borderBottom: '1px dotted #fbbf24', display: 'inline-block' }}>
               ⚠ no torque to apply — solved {LOADS_LABEL[res.loads].toLowerCase()} only

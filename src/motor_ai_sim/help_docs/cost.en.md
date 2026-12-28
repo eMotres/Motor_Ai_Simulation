@@ -7,7 +7,7 @@ Controls:
 - **Reset to defaults** restores the standard values.
 - **Re-estimate** calculates again; a changed assumption does it by itself.
 
-Results: a table with mass, unit value and amount of each material, a bar with their shares, the active mass and the **Total**. The masses are the same as on the Electromagnetic page.
+Results: a table with mass, unit value and amount of each material, a bar with their shares, the active mass and the **Total**. The masses are the same as on the Electromagnetic 2D page.
 
 Warnings:
 - Active material only: no housing, bearings, electronics, insulation, tooling or work beyond the flat amount. It is not what a finished motor costs, and it must not be passed to a customer.

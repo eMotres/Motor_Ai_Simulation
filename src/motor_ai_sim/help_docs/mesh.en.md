@@ -19,4 +19,4 @@ Results: the mesh picture with one colour per region, the count of elements per 
 
 Warnings: "waiting for the API" keeps the settings locked until the server has answered. A finer mesh makes a run much longer; compare two motors only with the same preset.
 
-Usual order: load the motor, choose the preset, look at the gap and the tooth tips, then run Electromagnetic.
+Usual order: load the motor, choose the preset, look at the gap and the tooth tips, then run Electromagnetic 2D.

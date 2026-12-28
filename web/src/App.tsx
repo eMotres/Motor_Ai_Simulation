@@ -106,7 +106,8 @@ const WireStockTable = lazy(watchChunkImport(() => import('./components/material
 const MeshPanel = lazy(watchChunkImport(() => import('./components/mesh/MeshPanel')));
 const SimulationPanel = lazy(watchChunkImport(() => import('./components/simulation/SimulationPanel')));
 const Static3DPanel = lazy(watchChunkImport(() => import('./components/static3d/Static3DPanel')));
-const MechanicalTab = lazy(watchChunkImport(() => import('./modules/structural/MechanicalTab')));   // the motor's page and "Any part" (owner 2026-12-26)
+const MechanicalPanel = lazy(watchChunkImport(() => import('./components/mechanical/MechanicalPanel')));
+const AnyPartPage = lazy(watchChunkImport(() => import('./modules/structural/AnyPartPage')));   // strength of any part given as STEP (owner 2026-12-26)
 const ThermalPanel = lazy(watchChunkImport(() => import('./components/thermal/ThermalPanel')));
 const FlowPage = lazy(watchChunkImport(() => import('./components/flow/FlowPage')));
 const ControllerPanel = lazy(watchChunkImport(() => import('./components/controller/ControllerPanel')));
@@ -290,7 +291,7 @@ function App() {
     if (route.activeTab) setActiveTab(route.activeTab);
     else if (isGearsRoute(window.location.href)) setActiveTab('gears');   // direct link /gears (owner 2026-11-26)
     else if (isFlightRoute(window.location.href)) setActiveTab('flight'); // direct link /flight (owner 2026-12-01)
-    else if (strengthRoute(window.location.href)) setActiveTab('mechanical' as never);   // a link to one strength run (modules/structural/route)
+    else if (strengthRoute(window.location.href)) setActiveTab('mechanical3d' as never);   // a link to one strength run (modules/structural/route)
   }, [setActiveTab]);
   const { user, isAdmin, role, enforced, defaultMotor, canSolve, resolved: authResolved } = useAuth();
   // Interface language (docs/I18N.md): adopt the signed-in user's stored choice.
@@ -685,26 +686,29 @@ function App() {
       ) },
     { id: 'mesh', label: 'Mesh', order: 40, panelId: 'mesh', gate: TAB_GATES.mesh, showViewer: true,
       render: () => <MeshPanel /> },
-    { id: 'simulation', label: 'Electromagnetic', order: 50, panelId: 'simulation', gate: TAB_GATES.simulation, showViewer: true, keepMounted: true,
+    { id: 'simulation', label: 'Electromagnetic 2D', order: 50, panelId: 'simulation', gate: TAB_GATES.simulation, showViewer: true, keepMounted: true,
       render: () => <SimulationPanel active={activeTab === 'simulation'} /> },
-    { id: 'static3d', label: '3D', order: 55, gate: TAB_GATES.static3d, showViewer: false,
+    { id: 'static3d', label: 'Electromagnetic 3D', order: 55, gate: TAB_GATES.static3d, showViewer: false,
       render: () => <Static3DPanel /> },
     // Rotor centrifugal stress / retaining-sleeve sizing.  Like the 3D tab it
     // draws its own picture (the deformed rotor cross-section), so it does not
     // take the AppBar's viewer cluster — those controls drive MotorScene.
-    { id: 'mechanical', label: 'Mechanical', order: 57, gate: TAB_GATES.mechanical, showViewer: false,
-      render: () => <MechanicalTab /> },
+    { id: 'mechanical', label: 'Mechanical 2D', order: 57, gate: TAB_GATES.mechanical, showViewer: false,
+      render: () => <MechanicalPanel /> },
+    // Strength and natural modes of any part given as STEP: tetrahedra, so 3D (before 28.12.2026 the second page of Mechanical).
+    { id: 'mechanical3d', label: 'Mechanical 3D', order: 57.5, gate: TAB_GATES.mechanical3d, showViewer: false,
+      render: () => <AnyPartPage /> },
     // The steady-state temperature map and the coupled EM↔thermal loop.  Split
     // out of the Simulation tab's field viewer on 2026-09-07: a conduction
     // solve has its own mesh, its own boundary conditions and its own minute of
     // CPU, and it drew its own picture inside an electromagnetic output menu.
     // Like Mechanical it does NOT take the AppBar's viewer cluster — those
     // controls drive MotorScene.
-    { id: 'thermal', label: 'Thermal', order: 58, gate: TAB_GATES.thermal, showViewer: false,
+    { id: 'thermal', label: 'Thermal 2D', order: 58, gate: TAB_GATES.thermal, showViewer: false,
       render: () => <ThermalPanel /> },
     // The air itself (owner 2026-12-26): what flows through gap and slots or round the housing, the heat it takes, and the temperatures beside those of the
     // Thermal tab.  Staff only first; it starts jobs of an outside solver and writes nothing into the motor.
-    { id: 'flow', label: 'Flow and heat (CFD)', order: 58.5, gate: TAB_GATES.flow, showViewer: false,
+    { id: 'flow', label: 'Flow and heat (CFD) 3D', order: 58.5, gate: TAB_GATES.flow, showViewer: false,
       render: () => <FlowPage /> },
     // The INVERTER (2026-09-22): the device, the coil->bridge map, the losses
     // with the MOSFET coldplate and the waveform the motor will be fed with.

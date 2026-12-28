@@ -1,7 +1,4 @@
 {
-  "switch": "机械计算对象",
-  "motor": "电机",
-  "anyPart": "任意零件",
   "project": "项目",
   "part": "零件",
   "rev": "版本 {n}",

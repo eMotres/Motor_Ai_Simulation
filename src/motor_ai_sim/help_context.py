@@ -39,7 +39,7 @@ SIGNED_IN_ROLES = frozenset({"user", "oem"})
 #: Every tab of the app (web/src/App.tsx; a test keeps the two lists equal).  Unknown ids give an empty context.
 APP_TABS = frozenset({
     "admin", "compare", "comparePoints", "controller", "cost", "designer", "development", "flight", "flow", "gears", "geometry", "materials",
-    "mechanical", "mesh", "model3d", "motors", "orders", "production", "propellers", "schemas", "simulation", "static3d",
+    "mechanical", "mechanical3d", "mesh", "model3d", "motors", "orders", "production", "propellers", "schemas", "simulation", "static3d",
     "sweep", "thermal"})
 
 #: The only error a window may report: a code, never its text.  The message is the server's own.

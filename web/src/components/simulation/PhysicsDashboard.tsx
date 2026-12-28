@@ -282,10 +282,10 @@ const PhysicsDashboard: React.FC<Props> = ({ gamma_deg, I_phase_rms, connection 
           ⚠ {tx((transientSummary as any)?._staleNote ? 'page.staleOlder' : 'page.staleMachine')}
         </Box>
       )}
-      {/* ── The page (owner 2026-12-26): result, then field beside torque and losses beside voltages; one column on a phone ── */}
+      {/* ── The page (owner 2026-12-26): every figure, then the field beside one chart from a list, the losses beside the spectrum of that chart; one column on a phone ── */}
       <Box data-testid="sim-page-grid" sx={{ display: 'grid', gap: 1.5, gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)',
-        gridTemplateAreas: `"sum sum" "status status" "field torque" "loss volt" "anim anim" "more more"`,
-        '@media (max-width: 1100px)': { gridTemplateColumns: 'minmax(0, 1fr)', gridTemplateAreas: `"sum" "status" "field" "torque" "loss" "volt" "anim" "more"` } }}>
+        gridTemplateAreas: `"sum sum" "status status" "field chart" "loss spectrum" "anim anim"`,
+        '@media (max-width: 1100px)': { gridTemplateColumns: 'minmax(0, 1fr)', gridTemplateAreas: `"sum" "status" "field" "chart" "spectrum" "loss" "anim"` } }}>
         <SummaryTable summary={shownSummary} fromSweep={!!appliedSummary} page off={summaryStale} historyRef={setHistorySlot} lossRef={setLossSlot}
           liveOp={{ current: I_phase_rms, gamma: gamma_deg, connection, rpm }}/>
         {/* the field: its own maps solve only when asked (Re-solve), a finished run's maps come from the server's store */}

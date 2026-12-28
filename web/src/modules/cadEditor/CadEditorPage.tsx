@@ -1,9 +1,9 @@
 import React from 'react';
-import { Alert, Box, Button, LinearProgress, MenuItem, Select, TextField, Typography } from '@mui/material';
+import { Alert, Box, Button, LinearProgress, MenuItem, Select, TextField, Typography, useTheme } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import { holdUnsaved } from '../../lib/unsavedPage';
 import { readView, writeView } from '../../lib/viewMemory';
-import { expression, firstModel, isOlder, loadPercent, motorKey, parameterRows } from './parameterLogic';
+import { editorLook, expression, firstModel, isOlder, loadPercent, motorKey, parameterRows } from './parameterLogic';
 import type { AppParameter, MotorName, ModelParameter, ParameterGraph, Version } from './parameterLogic';
 
 const API = (import.meta.env.VITE_API_URL ?? 'http://localhost:8001') as string;
@@ -119,7 +119,7 @@ export default function CadEditorPage() {
   const guarded = async (job: (still: number) => Promise<void>, doing: Stage = 'rebuilding') => {
     if (busyRef.current) return;
     busyRef.current = true;
-    ensureGuard();
+    if (doing !== 'opening' && phase !== 'opening') ensureGuard();
     enter(doing); setBusy(true); setError('');
     const still = generation.current;
     try {
@@ -164,7 +164,8 @@ export default function CadEditorPage() {
   const older = isOlder(versions, stored?.version);
   const draftDirty = rows.some((row) => drafts[row.name] !== undefined && drafts[row.name] !== String(row.model ?? ''));
   React.useEffect(() => {
-    if (dirty || draftDirty || busy || interactionPending || phase === 'opening') ensureGuard();
+    // Nothing is lost while a model is only being opened: leaving the page asks nothing then.
+    if (dirty || draftDirty || interactionPending || (busy && phase !== 'opening')) ensureGuard();
     else releaseGuard();
   }, [dirty, draftDirty, busy, interactionPending, phase, t]);
   React.useEffect(() => {
@@ -202,8 +203,15 @@ export default function CadEditorPage() {
     });
     return new URL(made.path, window.location.origin).href;
   };
+  // owner 2026-12-28: the editor wears the application's colours; it forgets its settings, so they are given with every opening
+  const { mode, background } = useTheme().palette;
+  const look = React.useMemo(() => editorLook(mode, background.default), [mode, background.default]);
+  React.useEffect(() => {
+    try { window.localStorage.setItem('solidcraft.loading-tone', mode); } catch { /* only the colour of its loading page */ }
+    if (phase === 'ready') void client().request('ui.prefs', { ...look }).catch(() => undefined);
+  }, [look]);
   const opened = async (sdk: SolidCraft, still: number) => {
-    await sdk.request('ui.prefs', { nav: 'solidworks' });
+    await sdk.request('ui.prefs', { nav: 'solidworks', ...look });
     savedRevision.current = revisionKey(await sdk.request('document.revision'));
     lastObservedRevision.current = savedRevision.current;
     await refresh(sdk, still);
@@ -281,6 +289,13 @@ export default function CadEditorPage() {
       setPhase('opening'); setFrameKey((old) => old + 1); setFrameSrc(open.href);
     }, 'opening');
   };
+  // owner 2026-12-28: whoever chooses this page or a model sees the model at once, without a button; a failed opening waits for the button
+  const shown = React.useRef('');
+  React.useEffect(() => {
+    if (phase !== 'idle' || !stored || stored.id !== selected || shown.current === selected) return;
+    shown.current = selected;
+    load();
+  }, [phase, selected, stored?.id]);
   const select = (id: string) => {
     if (id === selected || busyRef.current || phase === 'opening' || ((dirty || draftDirty || interactionPending) && !window.confirm(tr('unsaved')))) return;
     releaseGuard(); unbindFrame.current?.(); unbindFrame.current = null;

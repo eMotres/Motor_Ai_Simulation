@@ -15,6 +15,8 @@
   "loading": "加载中",
   "contextLost": "三维视图丢失了显卡上下文；请刷新页面",
   "outdated": "本次计算之后二维侧有改动：{changes}。该三维计算已过期。",
+  "otherPoint": "这是工作点 {run} 的三维计算。二维侧当前选择的是 {now}。",
+  "runPoint": "计算 {point}",
   "parts": "零件",
   "unchecked2d": "已存的二维计算未记录其对应的几何",
   "from2d": {

@@ -210,10 +210,16 @@ export function linkedRow(runs: readonly RunRow[], id: string): RunRow | null {
   return runs.find((r) => r.run_id === id) ?? (same.length === 1 ? same[0] : null);
 }
 /** The run to show: the one asked for, else the newest that still stands, else the newest. */
-export function pickRun(runs: readonly RunRow[], wanted: string | null): string | null {
+export function pickRun(runs: readonly RunRow[], wanted: string | null, duty = ''): string | null {
   if (wanted && runs.some((r) => r.run_id === wanted)) return wanted;
-  return (runs.find((r) => !r.older && !(r.changes?.length)) ?? runs[0])?.run_id ?? null;
+  const own = duty ? runs.filter((r) => r.duty === duty) : [];
+  for (const list of [own, runs]) { const r = list.find((x) => !x.older && !x.changes?.length) ?? list[0]; if (r) return r.run_id; }
+  return null;
 }
+/** What one point of a motor has different from another one. */
+const OF_A_POINT = ['current_A_rms', 'winding_A_rms', 'gamma_deg', 'rpm', 'coil_temp_c', 'magnet_temp_c', 'mode'];
+/** The run belongs to another point of the same motor and still stands for it: that is not an outdated run. */
+export const ofOtherPoint = (r: Pick<RunRow, 'duty' | 'changes'>, duty: string): boolean => !!r.duty && !!duty && r.duty !== duty && (r.changes ?? []).every((c) => OF_A_POINT.includes(c.key));
 /** Points of the chart: only series with one value per rotor angle. */
 export function periodRows(doc: Pick<RunDoc, 'states' | 'series'>, name: string): Array<{ angle: number; value: number }> {
   const s = doc.series[name], n = doc.states.length; if (!s || n < 2 || s.length !== n) return [];

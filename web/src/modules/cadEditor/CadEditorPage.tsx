@@ -3,8 +3,8 @@ import { Alert, Box, Button, LinearProgress, MenuItem, Select, TextField, Typogr
 import { useTranslation } from 'react-i18next';
 import { holdUnsaved } from '../../lib/unsavedPage';
 import { readView, writeView } from '../../lib/viewMemory';
-import { expression, parameterRows } from './parameterLogic';
-import type { AppParameter, ModelParameter, ParameterGraph } from './parameterLogic';
+import { expression, isOlder, parameterRows } from './parameterLogic';
+import type { AppParameter, ModelParameter, ParameterGraph, Version } from './parameterLogic';
 
 const API = (import.meta.env.VITE_API_URL ?? 'http://localhost:8001') as string;
 const EDITOR = '/cad-editor/0.75.0/';
@@ -46,6 +46,8 @@ export default function CadEditorPage() {
   const [models, setModels] = React.useState<Model[]>([]);
   const [selected, setSelected] = React.useState('');
   const [stored, setStored] = React.useState<Model | null>(null);
+  const [versions, setVersions] = React.useState<Version[]>([]);
+  const [note, setNote] = React.useState('');
   const [app, setApp] = React.useState<AppParameter[]>([]);
   const [model, setModel] = React.useState<ModelParameter[]>([]);
   const [graph, setGraph] = React.useState<ParameterGraph>({});
@@ -88,6 +90,7 @@ export default function CadEditorPage() {
     const last = [...(messages?.messages ?? [])].reverse().find((item: any) => item?.error && item?.text);
     return String(last?.text ?? (inspect?.status?.error ? inspect.status.text : '') ?? '');
   };
+  const history = async (id: string) => (await json<{ versions: Version[] }>(`/api/cad-editor/models/${encodeURIComponent(id)}/history`)).versions ?? [];
   const refresh = async (sdk: SolidCraft, still: number) => {
     const [listed, used] = await Promise.all([sdk.execute('parameters.list'), sdk.execute('parameters.graph')]);
     if (generation.current !== still) return;
@@ -136,10 +139,12 @@ export default function CadEditorPage() {
     void json<{ parameters: AppParameter[] }>(`/api/cad-editor/models/${encodeURIComponent(selected)}/parameters`)
       .then((reply) => { if (alive) setApp(reply.parameters ?? []); })
       .catch((e) => { if (alive) setError(message(e)); });
+    void history(selected).then((all) => { if (alive) setVersions(all); }).catch((e) => { if (alive) setError(message(e)); });
     return () => { alive = false; };
   }, [selected]);
 
   const rows = parameterRows(app, model, graph);
+  const older = isOlder(versions, stored?.version);
   const draftDirty = rows.some((row) => drafts[row.name] !== undefined && drafts[row.name] !== String(row.model ?? ''));
   React.useEffect(() => {
     if (dirty || draftDirty || busy || interactionPending || phase === 'warm' || phase === 'opening') ensureGuard();
@@ -227,19 +232,22 @@ export default function CadEditorPage() {
     }
   };
 
-  const load = () => {
+  // Without a version the newest one is opened; an older one is opened for viewing and cannot be saved over the newest.
+  const load = (chosen?: Version) => {
     if (!stored || busyRef.current || phase === 'warm' || phase === 'opening' || ((dirty || draftDirty || interactionPending) && !window.confirm(tr('unsaved')))) return;
     releaseGuard();
     loadStarted.current = Date.now();
     void guarded(async () => {
       const listed = await json<{ models: Model[] }>('/api/cad-editor/models');
-      const latest = listed.models.find((item) => item.id === stored.id);
-      if (!latest) throw new Error(tr('noModels'));
+      const newest = listed.models.find((item) => item.id === stored.id);
+      if (!newest) throw new Error(tr('noModels'));
+      const latest: Model = chosen ? { ...newest, version: chosen.version, format: chosen.format } : newest;
+      const all = await history(latest.id);
       const current = await json<{ parameters: AppParameter[] }>(`/api/cad-editor/models/${encodeURIComponent(latest.id)}/parameters`);
       generation.current += 1;
       unbindFrame.current?.(); unbindFrame.current = null;
       savedRevision.current = ''; lastObservedRevision.current = '';
-      setModels(listed.models); setStored(latest); setApp(current.parameters ?? []);
+      setModels(listed.models); setStored(latest); setVersions(all); setApp(current.parameters ?? []);
       setDirty(false); setInteractionPending(false); setModel([]); setGraph({}); setDrafts({}); setError('');
       setPhase('warm'); setFrameKey((old) => old + 1); setFrameSrc(`${EDITOR}?embed=editor`);
     });
@@ -249,7 +257,7 @@ export default function CadEditorPage() {
     releaseGuard(); unbindFrame.current?.(); unbindFrame.current = null;
     generation.current += 1;
     setSelected(id); setStored(models.find((item) => item.id === id) ?? null);
-    setDirty(false); setInteractionPending(false); setApp([]); setModel([]); setGraph({}); setDrafts({}); setError('');
+    setDirty(false); setInteractionPending(false); setVersions([]); setNote(''); setApp([]); setModel([]); setGraph({}); setDrafts({}); setError('');
     setPhase('idle'); setFrameSrc('');
   };
   const change = (name: string, raw: string) => {
@@ -276,12 +284,12 @@ export default function CadEditorPage() {
     await refresh(sdk, still);
   });
   const save = () => void guarded(async (still) => {
-    if (!stored) return;
+    if (!stored || older) return;
     const sdk = client();
     const exported = await sdk.request('document.export');
     if (exported?.format !== 'json' || typeof exported.text !== 'string') throw new Error(tr('exportFailed'));
     const result = await json<{ version: string }>(`/api/cad-editor/models/${encodeURIComponent(stored.id)}`, {
-      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ based_on: stored.version, text: exported.text }),
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ based_on: stored.version, text: exported.text, note }),
     });
     if (still !== generation.current) return;
     const updated: Model = { ...stored, version: result.version, format: 'json' };
@@ -289,8 +297,27 @@ export default function CadEditorPage() {
     await sdk.request('document.saved', { revision: exported.revision });
     savedRevision.current = revisionKey(exported);
     lastObservedRevision.current = savedRevision.current;
-    setDirty(false); setInteractionPending(false);
+    setDirty(false); setInteractionPending(false); setNote('');
+    const all = await history(updated.id);
+    if (still === generation.current) setVersions(all);
   });
+  const returnTo = () => {
+    if (!stored || !older || busyRef.current || ((dirty || draftDirty || interactionPending) && !window.confirm(tr('unsaved')))) return;
+    let done = false;
+    void guarded(async (still) => {
+      await json(`/api/cad-editor/models/${encodeURIComponent(stored.id)}/return`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ version: stored.version, based_on: versions[0].version }),
+      });
+      if (still !== generation.current) return;
+      const [listed, all] = await Promise.all([json<{ models: Model[] }>('/api/cad-editor/models'), history(stored.id)]);
+      if (still !== generation.current) return;
+      const newest = listed.models.find((item) => item.id === stored.id);
+      if (!newest) throw new Error(tr('noModels'));
+      // The new version holds what is open already: nothing to load again unless it was changed while being viewed.
+      setModels(listed.models); setStored(newest); setVersions(all);
+      done = dirty || draftDirty;
+    }).then(() => { if (done) { setDirty(false); setInteractionPending(false); setPhase('idle'); setFrameSrc(''); } });
+  };
 
   if (!capable) return <Typography>{tr('computerNeeded')}</Typography>;
   const loading = phase === 'warm' || phase === 'opening';
@@ -311,9 +338,24 @@ export default function CadEditorPage() {
           {models.map((item) => <MenuItem key={item.id} value={item.id}>{item.title}</MenuItem>)}
         </Select>
         <Box sx={{ display: 'flex', flexWrap: 'wrap', my: 1, gap: 0.5 }}>
-          <Button disabled={!stored || busy || loading} onClick={load}>{phase === 'idle' ? tr('open') : tr('reopen')}</Button>
+          <Button disabled={!stored || busy || loading} onClick={() => load()}>{phase === 'idle' ? tr('open') : tr('reopen')}</Button>
           <Button disabled={phase !== 'ready' || busy} onClick={applyAll}>{tr('applyAll')}</Button>
-          <Button disabled={phase !== 'ready' || busy || !dirty || draftDirty} onClick={save}>{tr('save')}</Button>
+          <Button disabled={phase !== 'ready' || busy || !dirty || draftDirty || older} onClick={save}>{tr('save')}</Button>
+          {older && <Button disabled={busy || loading} onClick={returnTo}>{tr('returnTo')}</Button>}
+        </Box>
+        <TextField size="small" fullWidth label={tr('note')} value={note} disabled={busy || loading || older} onChange={(e) => setNote(e.target.value)}
+          slotProps={{ htmlInput: { maxLength: 200 } }} />
+        <Typography variant="h6" sx={{ mt: 1 }}>{tr('versions')}</Typography>
+        <Box sx={{ maxHeight: 200, overflowY: 'auto', mb: 1 }}>
+          {versions.map((item) => <Box key={item.version} component="button" type="button" disabled={busy || loading} onClick={() => load(item)}
+            aria-current={item.version === stored?.version} title={tr('view')}
+            sx={{ display: 'grid', gridTemplateColumns: '28px 1fr', gap: 0.5, width: '100%', textAlign: 'left', font: 'inherit', color: 'inherit', cursor: 'pointer',
+              border: 0, borderBottom: '1px solid', borderColor: 'divider', py: 0.5, bgcolor: item.version === stored?.version ? 'action.selected' : 'transparent' }}>
+            <Box sx={{ fontWeight: 700 }}>{item.number}</Box>
+            <Box sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+              <Box>{new Date(item.at).toLocaleString()}</Box><Box>{item.author}</Box><Box>{item.note}</Box>
+            </Box>
+          </Box>)}
         </Box>
         <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 85px 85px', gap: 0.5, fontWeight: 700 }}>
           <Box>{tr('name')}</Box><Box>{tr('application')}</Box><Box>{tr('model')}</Box>

@@ -98,9 +98,8 @@ def test_minted_ticket_shared_storage_expiry_and_retention(bridge, monkeypatch):
         result = client.put("/api/cad-editor/models/synthetic", headers=_admin(),
                             json={"based_on": f"v{n-1:04d}.sc", "text": _design()})
         assert result.status_code == 200
-    assert sorted(p.name for p in model.glob("v*.sc")) == ["v0001.sc", "v0004.sc", "v0005.sc", "v0006.sc"]
+    assert sorted(p.name for p in model.glob("v*.sc")) == [f"v{n:04d}.sc" for n in range(1, 7)]
     assert (model / "v0001.sc").read_bytes() == original
-    assert not (model / "v0002.sc").exists()
     assert client.get(minted["path"]).content == saved
     monkeypatch.setattr(cad.time, "time", lambda: record["expires"] + 1)
     expired = client.get(minted["path"])
@@ -108,12 +107,138 @@ def test_minted_ticket_shared_storage_expiry_and_retention(bridge, monkeypatch):
     assert expired.headers["cache-control"] == "no-store"
 
 
+def _put(client, based, note=None, headers=None, **more):
+    body = {"based_on": based, "text": _design(), **more}
+    if note is not None:
+        body["note"] = note
+    return client.put("/api/cad-editor/models/synthetic", headers=headers or _admin(), json=body)
+
+
+def test_history_names_who_when_and_why(bridge):
+    client, model, original = bridge
+    assert _put(client, "v0001.sc", "wider teeth").status_code == 200
+    rows = client.get("/api/cad-editor/models/synthetic/history", headers=_admin()).json()["versions"]
+    assert [(r["version"], r["number"], r["format"], r["author"], r["note"], r["based_on"]) for r in rows] == [
+        ("v0002.sc", 2, "json", "admin", "wider teeth", "v0001.sc"), ("v0001.sc", 1, "sc", "", "", None)]
+    assert all(r["at"].endswith("Z") for r in rows)
+    got = client.get("/api/cad-editor/models/synthetic/versions/v0001.sc/file", headers=_admin())
+    assert got.content == original and got.headers["x-model-format"] == "sc" and got.headers["cache-control"] == "no-store"
+    for note in ("x" * 201, "two\nlines", 5):
+        assert _put(client, "v0002.sc", note).status_code == 400
+    (model / "v0002.meta.json").write_text("damaged", encoding="utf-8")
+    assert client.get("/api/cad-editor/models/synthetic/history", headers=_admin()).json()["versions"][0]["note"] == ""
+
+
+def test_return_stores_the_older_content_as_the_newest_version(bridge):
+    client, model, original = bridge
+    url = "/api/cad-editor/models/synthetic/return"
+    assert _put(client, "v0001.sc").status_code == 200
+    second = (model / "v0002.sc").read_bytes()
+    assert client.post(url, headers=_admin(), json={"version": "v0001.sc", "based_on": "v0001.sc"}).status_code == 409
+    assert client.post(url, headers=_admin(), json={"version": "v0002.sc", "based_on": "v0002.sc"}).status_code == 400
+    assert client.post(url, headers=_admin(), json={"version": "v0009.sc", "based_on": "v0002.sc"}).status_code == 404
+    assert client.post(url, headers=_admin(), json={"version": "../v0001.sc", "based_on": "v0002.sc"}).status_code == 404
+    back = client.post(url, headers=_admin(), json={"version": "v0001.sc", "based_on": "v0002.sc"})
+    assert back.status_code == 200 and back.json() == {"version": "v0003.sc", "format": "sc", "based_on": "v0002.sc"}
+    assert (model / "v0003.sc").read_bytes() == (model / "v0001.sc").read_bytes() == original
+    assert (model / "v0002.sc").read_bytes() == second
+    top = client.get("/api/cad-editor/models/synthetic/history", headers=_admin()).json()["versions"][0]
+    assert (top["version"], top["format"], top["note"]) == ("v0003.sc", "sc", "returned to version 1")
+    # the returned file is the imported kind: the editor opens it itself, the list says so
+    assert client.get("/api/cad-editor/models", headers=_admin()).json()["models"][0]["format"] == "sc"
+    assert client.get("/api/cad-editor/models/synthetic/versions/v0003.sc", headers=_admin()).status_code == 400
+    assert _put(client, "v0003.sc").json()["format"] == "json"
+
+
+@pytest.fixture
+def gated(tmp_path, monkeypatch):
+    """The real role gate and the real accounts: an administrator, a human engineer, agents with and without the engineer role."""
+    from motor_ai_sim import agent_keys, users
+    root = tmp_path / "cad_editor" / "models"
+    model = root / "synthetic"
+    model.mkdir(parents=True)
+    (model / "model.json").write_text(json.dumps({"id": "synthetic", "title": "Synthetic", "die": "d", "config": "c"}), encoding="utf-8")
+    (model / "v0001.sc").write_bytes(b"synthetic imported bytes\n")
+    monkeypatch.setattr(cad, "_models", lambda: root)
+    monkeypatch.setenv("MCP_KEYS_DIR", str(tmp_path))
+    monkeypatch.setattr(users, "_USERS_FILE", tmp_path / "users.json")
+    monkeypatch.setenv("AUTH_SECRET", "test-secret-not-the-real-one")
+    monkeypatch.setattr(auth, "AUTH_ENFORCE", True)
+    monkeypatch.setattr(auth, "_ADMIN_EMAILS", {"owner@example.test"})
+    users.create_user("owner@example.test", "password-owner", role="admin")
+    users.create_user("eng@example.test", "password-engineer", role="engineer")
+    users.create_agent_user("agent1@example.test", role="engineer", name="Agent 1")
+    users.create_agent_user("agent2@example.test", role="user", name="Agent 2")
+    agent_keys.reset_quotas()
+    bearer = lambda token: {"Authorization": "Bearer " + token}
+    app = FastAPI()
+    app.include_router(cad.router)
+    auth.install_role_gate(app)
+    auth.install_web_api_key_middleware(app, allowed_origins=[])
+    with TestClient(app) as client:
+        yield client, model, {
+            "owner": bearer(users.issue_token("owner@example.test")), "engineer": bearer(users.issue_token("eng@example.test")),
+            "agent": bearer(agent_keys.create_key("agent1@example.test", "t", scopes=["web_api"])[0]),
+            "plain agent": bearer(agent_keys.create_key("agent2@example.test", "t", scopes=["web_api"])[0])}
+
+
+def test_an_agent_account_reads_and_stores_versions_and_nothing_else(gated):
+    client, model, who = gated
+    base = "/api/cad-editor/models"
+    assert client.get(base, headers=who["agent"]).status_code == 200
+    assert client.get(base + "/synthetic/versions/v0001.sc/file", headers=who["agent"]).content == b"synthetic imported bytes\n"
+    assert _put(client, "v0001.sc", headers=who["agent"]).status_code == 400                    # an agent says what it changed
+    assert _put(client, "v0001.sc", "rotor keys", who["agent"], session="US rotor").status_code == 200
+    assert _put(client, "v0001.sc", "late", who["agent"]).status_code == 409
+    back = client.post(base + "/synthetic/return", headers=who["agent"], json={"version": "v0001.sc", "based_on": "v0002.sc"})
+    assert back.status_code == 200
+    rows = client.get(base + "/synthetic/history", headers=who["agent"]).json()["versions"]
+    assert [r["author"] for r in rows] == ["agent1@example.test", "US rotor (agent1@example.test)", ""]
+    assert _put(client, "v0003.sc", "mine", who["owner"], session="somebody else").status_code == 200
+    assert client.get(base + "/synthetic/history", headers=who["owner"]).json()["versions"][0]["author"] == "owner@example.test"
+    # the editor's ticket and the catalogue values stay with the administrators
+    assert client.post(base + "/synthetic/ticket", headers=who["agent"], json={}).status_code == 403
+    assert client.get(base + "/synthetic/parameters", headers=who["agent"]).status_code == 403
+    assert client.get(base + "/synthetic/versions/v0002.sc", headers=who["agent"]).status_code == 403
+
+
+@pytest.mark.parametrize("name", ["engineer", "plain agent", None])
+def test_nobody_else_meets_the_model_store(gated, name):
+    client, model, who = gated
+    headers = who[name] if name else {}
+    want = 403 if name else 401
+    base = "/api/cad-editor/models"
+    for method, path, body in (("GET", base, None), ("GET", base + "/synthetic/history", None), ("GET", base + "/synthetic/versions/v0001.sc/file", None),
+                               ("PUT", base + "/synthetic", {"based_on": "v0001.sc", "text": _design(), "note": "x"}),
+                               ("POST", base + "/synthetic/return", {"version": "v0001.sc", "based_on": "v0001.sc"})):
+        assert client.request(method, path, headers=headers, json=body).status_code == want, (name, path)
+    assert [p.name for p in model.glob("v*.sc")] == ["v0001.sc"]
+
+
+def test_a_disabled_agent_account_is_out(gated, monkeypatch):
+    client, _, who = gated
+    monkeypatch.setattr(auth, "solve_exempt_account", lambda email: False)
+    assert client.get("/api/cad-editor/models", headers=who["agent"]).status_code == 403
+
+
+def test_the_agent_list_is_exact():
+    ok = auth.agent_cad_model_route
+    assert ok("GET", "/api/cad-editor/models") and ok("PUT", "/api/cad-editor/models/m1") and ok("POST", "/api/cad-editor/models/m1/return")
+    for method, path in (("DELETE", "/api/cad-editor/models/m1"), ("POST", "/api/cad-editor/models/m1/ticket"), ("PUT", "/api/cad-editor/models"),
+                         ("GET", "/api/cad-editor/models/m1/parameters"), ("GET", "/api/cad-editor/models/a/b/history"),
+                         ("PUT", "/api/cad-editor/models/../x"), ("GET", "/api/cad-editor/models/m1/history/")):
+        assert not ok(method, path), (method, path)
+
+
 def test_cad_routes_are_admin_only_for_all_other_roles():
     for method, path in (("GET", "/api/cad-editor/models"),
                          ("POST", "/api/cad-editor/models/x/ticket"),
                          ("PUT", "/api/cad-editor/models/x"),
                          ("GET", "/api/cad-editor/models/x/parameters"),
-                         ("GET", "/api/cad-editor/models/x/versions/v0002.sc")):
+                         ("GET", "/api/cad-editor/models/x/versions/v0002.sc"),
+                         ("GET", "/api/cad-editor/models/x/versions/v0002.sc/file"),
+                         ("GET", "/api/cad-editor/models/x/history"),
+                         ("POST", "/api/cad-editor/models/x/return")):
         assert auth.required_role(method, path) == "admin"
         for role in ("anon", "user", "engineer", "oem"):
             if role in auth._ROLE_RANK:
@@ -232,15 +357,14 @@ def test_atomic_replace_failure_leaves_no_version_or_tempfile(bridge, monkeypatc
     assert not list(model.glob(".v0002.sc.*"))
 
 
-def test_save_cas_retention_keeps_original_and_three_newest(tmp_path, monkeypatch):
+def test_save_keeps_every_version_and_refuses_an_older_base(tmp_path):
     model = tmp_path / "model"
     model.mkdir()
     for n in range(1, 6):
         (model / f"v{n:04d}.sc").write_text(_design(), encoding="utf-8")
     result = cad._save_locked(model, "v0005.sc", cad._check_design(_design()))
     assert result["version"] == "v0006.sc"
-    assert (model / "v0001.sc").exists()
-    assert sorted(p.name for p in model.glob("v*.sc")) == ["v0001.sc", "v0004.sc", "v0005.sc", "v0006.sc"]
+    assert sorted(p.name for p in model.glob("v*.sc")) == [f"v{n:04d}.sc" for n in range(1, 7)]
     with pytest.raises(HTTPException) as exc:
         cad._save_locked(model, "v0004.sc", cad._check_design(_design()))
     assert exc.value.status_code == 409

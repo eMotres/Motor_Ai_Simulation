@@ -91,6 +91,9 @@ CLOSED: list[tuple[str, str]] = [
     ("GET",  "/api/cad-editor/models"),
     ("POST", "/api/cad-editor/models/ExampleModel/ticket"),
     ("PUT",  "/api/cad-editor/models/ExampleModel"),
+    ("POST", "/api/cad-editor/models/ExampleModel/return"),
+    ("GET",  "/api/cad-editor/models/ExampleModel/history"),
+    ("GET",  "/api/cad-editor/models/ExampleModel/versions/v0002.sc/file"),
     ("GET",  "/api/cad-editor/models/ExampleModel/parameters"),
     ("GET",  "/api/cad-editor/models/ExampleModel/versions/v0002.sc"),
     # NOT ``POST /api/support/chat`` since 2026-09-17: the landing page shows

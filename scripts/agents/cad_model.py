@@ -1,0 +1,101 @@
+#!/usr/bin/env python3
+"""cad-model: the stored 3-D model of a motor, the same one the page "Model editor" opens (owner 2026-12-28: one file, every change kept, a way back).
+
+  cad-model list
+  cad-model history ID                                      versions, the newest first: number, time, author, note
+  cad-model get ID [--version vNNNN.sc] --out FILE          the newest version, or an older one; prints which version it is
+  cad-model put ID FILE --based-on vNNNN.sc --note TEXT     store FILE (a design saved as .json) as the next version
+  cad-model return ID vNNNN.sc --based-on vNNNN.sc          the content of an older version becomes the newest one; nothing is deleted
+
+Run it inside a lease:  agent-account run --read-only -- cad-model get ID --out m.sc     (put and return need a lease that may write)
+``--based-on`` is the version the work started from (what ``get`` printed).  When somebody stored a newer one meanwhile, the site refuses: get
+it, make the change again on it.  An edit is made on the same model with its history (``solidcraft-cli run edit.json --in m.sc --save m.json``),
+never on a rebuilt or imported copy, so the single steps can still be undone.  Exit 0 done, 1 refused, 2 wrong use."""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import urllib.error
+import urllib.parse
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import agent_account  # noqa: E402
+
+BASE = "api/cad-editor/models"
+MAX_DESIGN = 16 * 1024 * 1024
+
+
+def design_text(path):
+    """The design as text; a packed .sc or a STEP is refused here, before anything is sent."""
+    data = Path(path).read_bytes()
+    if len(data) > MAX_DESIGN:
+        raise ValueError("%s is larger than 16 MiB" % path)
+    try:
+        text = data.decode("utf-8")
+        ok = isinstance(json.loads(text), dict)
+    except ValueError:
+        ok = False
+    if not ok:
+        raise ValueError("%s is not a design saved as JSON (solidcraft-cli run --in m.sc --save m.json)" % path)
+    return text
+
+
+def main(argv=None, call=agent_account.api_bytes):
+    ap = argparse.ArgumentParser(prog="cad-model", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="do", required=True)
+    sub.add_parser("list")
+    for name in ("history", "get", "put", "return"):
+        p = sub.add_parser(name)
+        p.add_argument("id")
+        if name == "get":
+            p.add_argument("--version")
+            p.add_argument("--out", required=True)
+        if name == "put":
+            p.add_argument("file")
+            p.add_argument("--note", required=True)
+        if name == "return":
+            p.add_argument("version")
+        if name in ("put", "return"):
+            p.add_argument("--based-on", required=True)
+            p.add_argument("--session", default=os.environ.get("AGENT_SESSION", ""))
+    a = ap.parse_args(argv)
+    url = "%s/%s" % (BASE, urllib.parse.quote(getattr(a, "id", ""), safe=""))
+    try:
+        if a.do == "list":
+            for m in json.loads(call(BASE)[1])["models"]:
+                print("%s\t%s\t%s" % (m["id"], m["version"], m["title"]))
+        elif a.do in ("history", "get"):
+            rows = json.loads(call(url + "/history")[1])["versions"]
+            if a.do == "history":
+                for r in rows:
+                    print("\t".join((r["version"], r["at"], r["author"] or "-", r["note"] or "-")))
+            else:
+                row = next((r for r in rows if r["version"] == (a.version or rows[0]["version"])), None)
+                if row is None:
+                    raise ValueError("the model has no version %s" % a.version)
+                data = call("%s/versions/%s/file" % (url, row["version"]))[1]
+                Path(a.out).write_bytes(data)
+                print("%s\t%s\t%d bytes\t%s" % (row["version"], row["format"], len(data), a.out))
+        else:
+            body = {"based_on": a.based_on, "session": a.session}
+            body.update({"text": design_text(a.file), "note": a.note} if a.do == "put" else {"version": a.version})
+            answer = json.loads(call(url + ("" if a.do == "put" else "/return"), "PUT" if a.do == "put" else "POST", body=json.dumps(body))[1])
+            print("stored as %s (based on %s)" % (answer["version"], answer["based_on"]))
+        return 0
+    except urllib.error.HTTPError as e:
+        try:
+            why = json.loads(e.read().decode("utf-8", "replace")).get("detail")
+        except (ValueError, AttributeError):
+            why = ""
+        print("cad-model: refused (%s): %s" % (e.code, why or e.reason), file=sys.stderr)
+        return 1
+    except (OSError, ValueError, PermissionError) as e:
+        print("cad-model: %s" % e, file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

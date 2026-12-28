@@ -183,7 +183,8 @@ ADMIN_ONLY = [  # stay admin for an engineer, workspaces or not
     ("PATCH", "/api/simulation/config"),
     ("GET", "/api/cad-editor/models"), ("POST", "/api/cad-editor/models/x/ticket"),
     ("PUT", "/api/cad-editor/models/x"), ("GET", "/api/cad-editor/models/x/parameters"),
-    ("GET", "/api/cad-editor/models/x/versions/v0002.sc"),
+    ("GET", "/api/cad-editor/models/x/versions/v0002.sc"), ("GET", "/api/cad-editor/models/x/history"),
+    ("POST", "/api/cad-editor/models/x/return"), ("GET", "/api/cad-editor/models/x/versions/v0002.sc/file"),
 ]
 
 

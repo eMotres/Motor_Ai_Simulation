@@ -47,3 +47,11 @@ export function expression(value: number, unit: string): string {
   if (!Number.isFinite(value)) throw new Error('Value must be finite');
   return `${value}${unit === 'mm' ? ' mm' : ''}`;
 }
+
+/** One stored version of a model, as the history of the page lists it (the newest first). */
+export type Version = { version: string; number: number; format: 'sc' | 'json'; at: string; author: string; note: string };
+
+/** Is the opened version an older one?  It is for viewing: saved over the newest it would cover what came after it. */
+export function isOlder(versions: Version[], opened: string | undefined): boolean {
+  return !!opened && versions.length > 0 && versions[0].version !== opened && versions.some((item) => item.version === opened);
+}

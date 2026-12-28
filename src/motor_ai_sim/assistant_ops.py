@@ -175,7 +175,7 @@ SUPPLIER = "only a supplier with a category limit does this on the page, and the
 #: ``(route or prefix with * at the end, why)``: the first line that fits counts.
 CLOSED: tuple[tuple[str, str], ...] = tuple((r.replace("~", PRODUCTION, 1), why) for why, text in (
     (PAGE_KEEPS, "/api/cad-editor/models/{mid}/ticket"),
-    (MOTOR, "/api/cad-editor/models/{mid}"),
+    (MOTOR, "/api/cad-editor/models/{mid} /api/cad-editor/models/{mid}/return"),
     (SELF, """/api/support/chat
               /api/assistant/*
               ~/assistant/*

@@ -299,6 +299,28 @@ def agent_take_route(method: str, path: str, email: str, take_id: str) -> bool:
         return False
 
 
+#: The stored 3-D models of the model editor (owner 2026-12-28: one file per motor for the page and the agents): list, history, read a version,
+#: store a version, return to a version.  The editor's ticket and everything else under the prefix stay admin.  Exact paths.
+_AGENT_CAD_MODEL_ROUTES = (
+    ("GET", re.compile(r"^/api/cad-editor/models$")),
+    ("GET", re.compile(r"^/api/cad-editor/models/[A-Za-z0-9][A-Za-z0-9_.-]{0,127}/history$")),
+    ("GET", re.compile(r"^/api/cad-editor/models/[A-Za-z0-9][A-Za-z0-9_.-]{0,127}/versions/v\d{4}\.sc/file$")),
+    ("PUT", re.compile(r"^/api/cad-editor/models/[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")),
+    ("POST", re.compile(r"^/api/cad-editor/models/[A-Za-z0-9][A-Za-z0-9_.-]{0,127}/return$")),
+)
+
+
+def agent_cad_model_route(method: str, path: str) -> bool:
+    """Is this a route of the stored 3-D models an agent account may call as an engineer?"""
+    return any(method == m and pattern.fullmatch(path) for m, pattern in _AGENT_CAD_MODEL_ROUTES)
+
+
+def cad_model_agent(user: Optional[dict]) -> bool:
+    """Is this caller a MOTRES agent account (not disabled) with the engineer role?  The routes ask it again behind the gate."""
+    return (isinstance(user, dict) and user.get("role") == "engineer"
+            and solve_exempt_account(str(user.get("email") or user.get("uid") or "")))
+
+
 def principal_is_admin(email: str) -> bool:
     """Is the account behind an MCP agent key an admin?  The same definition ``_is_admin_caller`` gives a web session (the
     unconfigured local backend is the admin too)."""
@@ -1270,6 +1292,8 @@ class RoleGateMiddleware(BaseHTTPMiddleware):
                         and agent_take_route(request.method, path, str(user.get("email") or user.get("uid") or ""),
                                              (request.headers.get("x-take-id") or "").strip())):
                     need = "engineer"               # an agent account loading its own take into its own workspace (owner 2026-12-02)
+                elif need == "admin" and agent_cad_model_route(request.method, path) and cad_model_agent(user):
+                    need = "engineer"               # an agent account at the stored 3-D models (owner 2026-12-28)
                 if need is not None:
                     role = user["role"] if user else "anon"
                     if _ROLE_RANK.get(role, -1) < _ROLE_RANK[need]:

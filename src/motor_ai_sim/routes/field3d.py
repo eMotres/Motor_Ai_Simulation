@@ -2,6 +2,7 @@
 
 ``POST   /api/static3d/runs/plan``            what a run would be: inputs from 2-D, presets, expected time and memory, problems, which stored runs are outdated
 ``POST   /api/static3d/runs``                 start one (a process of its own, through the job queue)
+``POST   /api/static3d/runs/mesh``            the mesh and the winding of such a run without solving it, seconds; its id is read like that of a run
 ``GET    /api/static3d/runs?die=&config=``    the runs of a motor
 ``GET    /api/static3d/runs/progress``        the run in work
 ``POST   /api/static3d/runs/{id}/cancel``     stop it
@@ -25,7 +26,7 @@ from pydantic import BaseModel, Field
 from motor_ai_sim import jobs as _JOBS, progress as _PROG, workspace as _WSP
 from motor_ai_sim.field3d import compare as C, daxis as DX, engine as E, inputs as I, runner as R, settings as S, store as ST
 from motor_ai_sim.field3d.pack import coil_block, field_block, mesh_block
-from motor_ai_sim.field3d.run_format import Run
+from motor_ai_sim.field3d.run_format import MESH_ONLY, Run
 from motor_ai_sim.routes._validation import parse_geo_override, parse_mat_override
 
 log = logging.getLogger(__name__)
@@ -42,6 +43,7 @@ def _seed() -> Dict[str, Any]:
 _state = _PROG.RunStateMap("static3d.run", _seed)
 _lock = threading.RLock()
 _current = _WSP.ws_map("static3d.run_current", 4)
+_one_mesh = threading.Lock()
 BUSY = ("queued", "running")
 
 
@@ -122,7 +124,7 @@ def _plan(req: PlanRequest, authorization: Optional[str]) -> Dict[str, Any]:
         here, foreign = DX.in_these_slots(inputs["daxis_deg"], override, inputs.get("connection"))
         inputs["daxis_deg"] = I._plain(round(here, 4))
     caps = E.capabilities()
-    presets = {n: _deliverable(p, caps) for n, p in S.presets(machine["od_mm"], machine["gap_mm"]).items()}
+    presets = {n: _deliverable(p, caps) for n, p in S.presets(machine["od_mm"], machine["gap_mm"], machine["slots"], machine["poles"]).items()}
     if req.settings is None and req.preset not in presets:
         raise HTTPException(422, detail={"error": "unknown preset", "problems": [S.problem("preset", "choice", "unknown preset %r" % req.preset)]})
     raw = dict(presets[req.preset]) if req.settings is None else dict(req.settings)
@@ -202,16 +204,46 @@ def _asked(req: PlanRequest, authorization: Optional[str]) -> Tuple[Dict[str, An
     raise HTTPException(409, detail="the motor was changed while the run was being prepared; start it again")
 
 
+def _spec(p: Dict[str, Any], motor: str, run_id: str) -> Dict[str, Any]:
+    """What the solving process gets."""
+    head = {"run_id": run_id, "created_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "preset": p["preset"], "solve_type": p["settings"]["solve_type"],
+            "machine": p["machine"], "machine_print": p["machine_print"], "cost_engine": p["capabilities"]["cost"].get(p["settings"]["solve_type"])}
+    return {"head": head, "inputs": p["inputs"], "settings": p["settings"], "override": p["override"], "geometry": p["geometry"], "materials": p["materials"], "motor_file": motor}
+
+
+#: what a mesh depends on beside the motor
+_OF_A_MESH = ("solve_type", "symmetry", "h_gap_mm", "h_solid_mm", "h_end_mm", "h_stack_mm", "h_winding_mm", "n_thin", "air_radial", "air_axial")
+
+
+@router.post("/mesh")
+def mesh(req: PlanRequest, authorization: str = Header(default=None)):
+    """The mesh and the winding that :func:`start` would solve on, made the same way and not solved.  The answer is that of ``GET /{id}``, and ``/{id}/mesh.bin`` and
+    ``/{id}/coil.bin`` hold it for the page; a mesh that was made before is there at once.  A point of operation is not needed."""
+    p, motor = _asked(req, authorization)
+    wrong = [q for q in p["problems"] if q["field"] in S.RULES or q["field"] in S.CHOICES or q["field"] == "cells"]
+    if wrong:
+        raise HTTPException(422, detail={"error": wrong[0]["text"], "problems": wrong})
+    from motor_ai_sim.simulation.static3d.rotation import ring_steps
+    i, s = p["inputs"], p["settings"]
+    mid = ST.mesh_id({"geometry": p["geometry"], "materials": p["materials"], "motor": [i.get("die"), i.get("config")], "winding": {k: i.get(k) for k in (*I.WINDING, "connection")},
+                      "sizes": {k: s[k] for k in _OF_A_MESH}, "steps": ring_steps(s["n_angles"] if s["solve_type"] == "period" else 0), "solver": p["capabilities"].get("version")})
+    with _one_mesh:
+        if not (ST.meshes_dir() / mid).is_dir():
+            ST.tidy_meshes()
+            try:
+                R.run(ST.meshes_dir() / mid, {**_spec(p, motor, mid), "only": MESH_ONLY}, lambda q: None, lambda: False)
+            except R.RunFailed as e:
+                raise HTTPException(422, detail={"error": str(e), "problems": [S.problem("mesh", "mesh", str(e))]}) from e
+    return one(mid, Response())
+
+
 @router.post("", status_code=202)
 def start(req: PlanRequest, authorization: str = Header(default=None)):
     p, motor = _asked(req, authorization)
     if p["problems"]:
         raise HTTPException(422, detail={"error": p["problems"][0]["text"], "problems": p["problems"]})
     run_id, i = ST.new_id(), p["inputs"]
-    head = {"run_id": run_id, "created_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "preset": p["preset"], "solve_type": p["settings"]["solve_type"],
-            "machine": p["machine"], "machine_print": p["machine_print"], "cost_engine": p["capabilities"]["cost"].get(p["settings"]["solve_type"])}
-    spec = {"head": head, "inputs": i, "settings": p["settings"], "override": p["override"], "geometry": p["geometry"], "materials": p["materials"],
-            "motor_file": motor}
+    spec = _spec(p, motor, run_id)
     with _lock:
         live = _live()
         if live is not None and live.get("status") in BUSY:

@@ -398,13 +398,20 @@ def test_the_block_for_the_browser_is_written_byte_for_byte():
 MACHINE = {"od_mm": 40.0, "gap_mm": 0.5, "gap_radius_mm": 12.0, "slots": 12, "poles": 14, "sectors": 2, "sector_deg": 180.0, "stack_mm": 12.0}
 
 
-def test_both_presets_are_valid_and_final_is_the_finer_one():
+def test_both_presets_have_one_mesh_and_final_more_rotor_angles():
     p = S.presets(40.0, 0.5)
     q, f = S.validate(p["quick"]), S.validate(p["final"])
-    assert f["h_gap_mm"] < q["h_gap_mm"] and f["n_angles"] > q["n_angles"] and f["tol"] < q["tol"]
+    assert {k for k in q if q[k] != f[k]} == {"n_angles"} and (q["n_angles"], f["n_angles"]) == (48, 96)
     assert S.preset_of(q, p) == "quick" and S.preset_of({**f, "solve_type": "static"}, p) == "final" and S.preset_of({**q, "layers_stack": 6}, p) == "custom"
     big = S.presets(200.0, 2.0)["final"]
-    assert big["h_solid_mm"] == pytest.approx(5.0) and S.validate(big)
+    assert big["h_solid_mm"] == pytest.approx(6.5) and big["h_gap_mm"] == 2.0 and S.validate(big)                               # no edge on a face of the gap longer than the gap is high
+
+
+@pytest.mark.parametrize("slots,poles,longest,air", [(12, 14, 1, 1.0), (12, 10, 1, 1.0), (24, 20, 2, 0.5), (24, 28, 2, 0.5), (36, 42, 3, 0.33), (48, 40, 4, 0.3), (0, 0, 1, 1.0)])
+def test_the_air_above_the_ends_follows_the_longest_wave_of_the_winding(slots, poles, longest, air):
+    """The field of a wave of order t fades as exp(-t z / r): a winding that repeats itself t times round the machine needs t times less air."""
+    assert S.lowest_order(slots, poles) == longest
+    assert {q["air_axial"] for q in S.presets(200.0, 0.65, slots, poles).values()} == {air}
 
 
 @pytest.mark.parametrize("field,value", [("h_gap_mm", 0), ("h_gap_mm", "x"), ("h_gap_mm", None), ("layers_stack", 2.5), ("tol", float("nan")), ("n_angles", 1), ("n_angles", 50),
@@ -457,8 +464,9 @@ def test_the_estimated_mesh_is_close_to_the_meshes_that_were_made(od, gap, r, sl
 @pytest.mark.parametrize("od,gap,r,slots,poles,sector,tri", [(100, .5, 37.45, 24, 28, 90, 8084), (150, .5, 55.55, 24, 20, 90, 7606)])
 def test_care_for_thin_iron_is_in_the_estimate_and_can_be_left_out(od, gap, r, slots, poles, sector, tri):
     m, s = {"od_mm": od, "gap_mm": gap, "gap_radius_mm": r, "slots": slots, "poles": poles, "sector_deg": sector}, S.presets(od, gap)["quick"]
-    assert s["n_thin"] == 2 and S.triangles(m, s) == pytest.approx(tri, rel=0.15)                                              # a guide: how many thin places there are is not known yet
-    assert 1.1 * S.triangles(m, {**s, "n_thin": 0}) < S.triangles(m, s)
+    then = {**s, "h_gap_mm": min(0.6 * od / 40.0, gap), "h_solid_mm": S._round(1.5 * od / 40.0), "n_thin": 2}                   # meshes of 27 Dec 2026
+    assert S.triangles(m, then) == pytest.approx(tri, rel=0.15)                                                                 # a guide: how many thin places there are is not known yet
+    assert 1.1 * S.triangles(m, {**then, "n_thin": 0}) < S.triangles(m, then) and S.triangles(m, {**s, "n_thin": 0}) < S.triangles(m, s)
     old = {k: v for k, v in s.items() if k != "n_thin"}                                                                        # a page or a script from before this setting
     assert S.validate(old) == S.validate(s) and S.validate({**s, "n_thin": 0})["n_thin"] == 0
 
@@ -467,9 +475,9 @@ def test_care_for_thin_iron_is_in_the_estimate_and_can_be_left_out(od, gap, r, s
 def test_the_levels_along_the_shaft_are_counted_as_the_mesh_makes_them(od, stack, leg, end):
     from motor_ai_sim.simulation.static3d.wound_machine import Sizes, shaft_levels
     for s in S.presets(od, 0.5).values():
-        half, box = stack / 2.0, (1.0 + s["air_radial"]) * od / 2.0
-        z = shaft_levels(half, half + leg, end, max(box, half + box - od / 2.0, 1.5 * (half + end)),
-                         Sizes(gap=s["h_gap_mm"], solid=s["h_solid_mm"], end=s["h_end_mm"], stack=s["h_stack_mm"], winding=s["h_winding_mm"], box=1.0 + s["air_radial"]))
+        half = stack / 2.0
+        z = shaft_levels(half, half + leg, end, half + end + s["air_axial"] * od / 2.0,
+                         Sizes(gap=s["h_gap_mm"], solid=s["h_solid_mm"], end=s["h_end_mm"], stack=s["h_stack_mm"], winding=s["h_winding_mm"], growth=S.GROWTH, air_growth=S.GROWTH))
         assert S.layers(S.validate(s), {"od_mm": od, "stack_mm": stack, "leg_mm": leg, "end_mm": end}, "turning") == len(z) - 1
 
 
@@ -501,7 +509,7 @@ def test_a_mesh_that_does_not_fit_the_share_of_a_process_is_refused_with_the_rea
     """Four processes have less each than two, and what one of them needs stays: the mesh that two can solve is refused to four, although the sum would be allowed."""
     monkeypatch.setenv("MOTRES_FIELD3D_MAX_GB", "24")
     monkeypatch.delenv("MOTRES_FIELD3D_MAX_PROCESS_GB", raising=False)
-    s, said = {**S.validate(S.presets(40.0, 0.5)["final"]), "h_solid_mm": 0.35}, {}
+    s, said = {**S.validate(S.presets(40.0, 0.5)["final"]), "h_gap_mm": 0.3, "h_solid_mm": 0.33, "h_end_mm": 0.35, "h_stack_mm": 2.0, "h_winding_mm": 1.0, "n_thin": 2, "air_radial": 2.0}, {}
     for threads in ("2", "4"):
         monkeypatch.setenv("MOTRES_FIELD3D_THREADS", threads)
         e = S.estimate(MACHINE, s, "turning")
@@ -944,6 +952,10 @@ if mode == "killed": import os; os.kill(os.getpid(), 9)
 if mode == "refuse": write_json(folder / "error.json", {"type": "ValueError", "text": "the slot is empty"}); raise SystemExit(1)
 if mode == "hang":
     while True: time.sleep(0.1)
+if spec.get("only"):
+    w = RunWriter(folder, {**spec["head"], "inputs": spec["inputs"], "geometry": spec["geometry"], "settings": spec["settings"], "only": spec["only"]})
+    w.mesh_prism([[0, 1e-3, 0], [0, 0, 1e-3]], [[0], [1], [2]], [0, 1e-3], [[1]], [{"id": 1, "name": "stator_core", "kind": "stator"}], {}, unknowns=9)
+    w.finish(); raise SystemExit(0)
 if mode == "slow": time.sleep(1.2)
 if mode == "winding":
     time.sleep(1.0)
@@ -1040,7 +1052,7 @@ def rid(n):
 def test_an_id_never_becomes_a_path_by_itself(folder):
     write_run(folder / "runs" / rid(1))
     assert ST.open_run(rid(1)).id == rid(1)
-    for bad in ("", "..", "../runs/" + rid(1), "old-../../x", "old-a/b__c", rid(1) + "/..", "r3d-x"):
+    for bad in ("", "..", "../runs/" + rid(1), "old-../../x", "old-a/b__c", rid(1) + "/..", "r3d-x", "m3d-x", "m3d-../runs/" + rid(1), ST.MESH + "0" * 24):
         with pytest.raises(KeyError):
             ST.open_run(bad)
 
@@ -1197,6 +1209,39 @@ def test_plan_start_progress_list_read_delete(env, folder, solver):             
     assert client.get(f"/api/static3d/runs/{run_id}", headers=h).status_code == 404
 
 
+def test_a_mesh_without_a_run_is_made_once_and_stands_in_no_list(env, folder, solver, monkeypatch):                              # noqa: F811
+    """What the page shows under "Mesh": the mesh a run would solve on.  It needs no point of operation, and both presets have the same one."""
+    h, made, real = env["admin"], [], R.run
+    monkeypatch.setattr(R, "run", lambda folder, spec, p, c: (made.append(folder.name), real(folder, spec, p, c))[1])
+    r = client.post("/api/static3d/runs/mesh", json={**BODY, "point": {}}, headers=h)
+    assert r.status_code == 200, r.text
+    one = r.json()
+    assert one["run_id"] == made[0] and one["only"] == "mesh" and one["states"] == [] and one["mesh"]["cells"] == 1 and one["link"] is None
+    assert unpack(client.get(f"/api/static3d/runs/{one['run_id']}/mesh.bin", headers=h).content)["head"]["kind"] == "prism"
+    assert client.get(f"/api/static3d/runs/{one['run_id']}/field.bin", params={"field": "B"}, headers=h).status_code == 404
+    assert client.post("/api/static3d/runs/mesh", json={**BODY, "preset": "final"}, headers=h).json()["run_id"] == one["run_id"] and len(made) == 1
+    p = client.post("/api/static3d/runs/plan", json=BODY, headers=h).json()
+    assert p["runs"] == [] and client.get("/api/static3d/runs", headers=h).json()["runs"] == []
+    finer = client.post("/api/static3d/runs/mesh", json={**BODY, "settings": {**p["settings"], "h_solid_mm": 0.9}}, headers=h).json()
+    assert finer["run_id"] != one["run_id"] and made == [one["run_id"], finer["run_id"]]
+    bad = client.post("/api/static3d/runs/mesh", json={**BODY, "settings": {**p["settings"], "h_solid_mm": 0}}, headers=h)
+    assert bad.status_code == 422 and [q["field"] for q in bad.json()["detail"]["problems"]] == ["h_solid_mm"] and len(made) == 2
+    solver["mode"] = "refuse"
+    lost = client.post("/api/static3d/runs/mesh", json={**BODY, "settings": {**p["settings"], "h_solid_mm": 0.8}}, headers=h)
+    assert lost.status_code == 422 and lost.json()["detail"]["problems"][0]["text"] == lost.json()["detail"]["error"] and "the slot is empty" in lost.text
+    assert client.delete(f"/api/static3d/runs/{one['run_id']}", headers=h).status_code == 200 and client.get(f"/api/static3d/runs/{one['run_id']}", headers=h).status_code == 404
+
+
+def test_only_the_last_meshes_stay_and_nothing_that_was_cut_off(folder):
+    name = lambda n: ST.MESH + "%024x" % n                                                                                       # noqa: E731
+    for n in range(4):
+        write_run(folder / "meshes" / name(n))
+        os.utime(folder / "meshes" / name(n), (1000.0 + n, 1000.0 + n))
+    (folder / "meshes" / (name(9) + ".part")).mkdir()
+    ST.tidy_meshes(2)
+    assert sorted(d.name for d in (folder / "meshes").iterdir()) == [name(2), name(3)] and ST.open_run(name(3)).id == name(3) and ST.all_runs() == []
+
+
 def test_a_run_solves_the_motor_it_was_asked_for(env, folder, solver, monkeypatch):                                             # noqa: F811
     """Somebody types another winding while the run waits for its turn: the solver still gets the motor file of the moment of the request, and leaves no copy behind."""
     import os
@@ -1319,6 +1364,7 @@ def test_a_run_of_a_hidden_motor_does_not_exist_for_a_stranger(env, folder):    
 def test_only_an_administrator_starts_and_deletes(env, folder, monkeypatch):                                                     # noqa: F811
     from motor_ai_sim import auth
     monkeypatch.delenv("MOTRES_SOLVE_ADMIN_ONLY", raising=False)
-    for method, path in (("POST", "/api/static3d/runs"), ("POST", "/api/static3d/runs/plan"), ("POST", f"/api/static3d/runs/{rid(1)}/cancel"), ("DELETE", f"/api/static3d/runs/{rid(1)}")):
+    for method, path in (("POST", "/api/static3d/runs"), ("POST", "/api/static3d/runs/plan"), ("POST", "/api/static3d/runs/mesh"), ("POST", f"/api/static3d/runs/{rid(1)}/cancel"),
+                         ("DELETE", f"/api/static3d/runs/{rid(1)}")):
         assert auth.required_role(method, path) == "admin", (method, path)
     assert auth.is_solve_route("POST", "/api/static3d/runs")

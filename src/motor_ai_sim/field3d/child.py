@@ -56,7 +56,7 @@ def _in_the_workspace() -> Iterator[None]:
 
 
 def main(folder: Path) -> int:
-    from .run_format import RunWriter, write_json
+    from .run_format import MESH_ONLY, RunWriter, write_json
     from .settings import AXIS_OF_2D
     spec: Dict[str, Any] = json.loads((folder / SPEC).read_text(encoding="utf-8"))
     t0, last = time.time(), [0.0, ""]
@@ -75,13 +75,14 @@ def main(folder: Path) -> int:
 
     try:
         from motor_ai_sim.material_context import set_request_materials
-        from .engine import solve
+        from .engine import mesh_only, solve
         from .inputs import WINDING, winding_in_work
         mine, asked = winding_in_work(), {k: spec["inputs"][k] for k in WINDING if spec["inputs"].get(k) is not None}
         if mine != asked:                                    # nothing may be solved with another winding than the one that was checked and is written down
             raise RuntimeError("the winding in the motor file (%s) is not the one this run was asked for (%s)" % (mine or "automatic", asked or "automatic"))
         set_request_materials(spec["materials"])
-        if spec["inputs"].get("daxis_deg") is None and spec["head"].get("solve_type") in AXIS_OF_2D:
+        alone = spec.get("only") == MESH_ONLY
+        if not alone and spec["inputs"].get("daxis_deg") is None and spec["head"].get("solve_type") in AXIS_OF_2D:
             from . import daxis
             progress("daxis", 0.0)
             begun = time.time()
@@ -91,8 +92,11 @@ def main(folder: Path) -> int:
             if cancelled():
                 return 3
         progress("mesh", 0.01)
-        out = RunWriter(folder, {**spec["head"], "inputs": spec["inputs"], "settings": spec["settings"], "geometry": spec["geometry"]})
-        solve(spec, out, progress, cancelled)
+        out = RunWriter(folder, {**spec["head"], "inputs": spec["inputs"], "settings": spec["settings"], "geometry": spec["geometry"], **({"only": MESH_ONLY} if alone else {})})
+        if alone:
+            mesh_only(spec, out)
+        else:
+            solve(spec, out, progress, cancelled)
         if cancelled():
             return 3
         progress("write", 0.99)

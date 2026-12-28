@@ -20,13 +20,18 @@ RULES: Dict[str, Tuple[str, float, float]] = {
     "tol": ("float", 1e-5, 0.05), "max_iter": ("int", 3, 300),
 }
 #: values for settings a page or a script from before them does not send
-LATER = {"n_thin": 2}
+LATER = {"n_thin": 1}
 CHOICES: Dict[str, Sequence[Any]] = {"solve_type": SOLVE_TYPES, "coil_model": COIL_MODELS, "symmetry": SYMMETRIES, "element_order": (1, 2)}
-_COMMON = {"solve_type": "period", "theta_deg": 0.0, "coil_model": "strip", "symmetry": "sector_half", "element_order": 2, "max_iter": 60, "nonlinear": True}
-#: 96 rotor angles over the electrical period in Final: a ripple from fewer is not a final value (owner's rule of 17 Nov 2026)
+_COMMON = {"solve_type": "period", "theta_deg": 0.0, "coil_model": "strip", "symmetry": "sector_half", "element_order": 2, "tol": 1e-3, "max_iter": 60, "nonlinear": True}
+#: One mesh for both presets: two layers of triangles over the height of the air gap, their edges on its faces as long as it is high, and from there large elements.  The
+#: finer meshes that Quick and Final had until December 2026 gave the same torque, linkages and losses within 0.3 %, 0.3 % and 2 %
+#: and a ripple 4 to 6 % lower, which is what any other set of triangles moves it by (runs s3x-829 and 853 against s3x-895)
+_MESH = {"h_gap_mm": 0.6, "h_solid_mm": 1.3, "h_end_mm": 0.5, "h_stack_mm": 3.0, "h_winding_mm": 1.5, "n_thin": 1, "layers_stack": 5, "layers_end": 6, "layers_air": 5, "air_radial": 1.0,
+         "air_axial": 1.0}
+#: Final differs by its 96 rotor angles over the electrical period, for a ripple from fewer is not a final value (owner's rule of 17 Nov 2026), and by nothing else
 PRESETS: Dict[str, Dict[str, Any]] = {
-    "quick": {**_COMMON, "n_angles": 48, "h_gap_mm": 0.6, "h_solid_mm": 1.5, "h_end_mm": 0.5, "h_stack_mm": 3.0, "h_winding_mm": 1.5, "n_thin": 2, "layers_stack": 5, "layers_end": 6, "layers_air": 5, "air_radial": 1.0, "air_axial": 1.0, "tol": 3e-3},
-    "final": {**_COMMON, "n_angles": 96, "h_gap_mm": 0.3, "h_solid_mm": 1.0, "h_end_mm": 0.35, "h_stack_mm": 2.0, "h_winding_mm": 1.0, "n_thin": 2, "layers_stack": 8, "layers_end": 10, "layers_air": 8, "air_radial": 2.0, "air_axial": 2.0, "tol": 1e-3},
+    "quick": {**_COMMON, **_MESH, "n_angles": 48},
+    "final": {**_COMMON, **_MESH, "n_angles": 96},
 }
 #: a run over a period solves one sixth of it, the rest follows from the symmetry: the rotor angles come in whole sixths
 SIXTH = 6
@@ -86,8 +91,18 @@ def _round(v: float) -> float:
     return round(max(step, round(v / step) * step), 3)
 
 
-def presets(od_mm: float, gap_mm: float) -> Dict[str, Dict[str, Any]]:
-    """The two presets for this motor: sizes follow the outer diameter, and the gap keeps at least one (Quick) or two (Final) elements over its height."""
+#: from one slab to the next along the shaft, inside the stack, over the end turns and in the air above them
+GROWTH = 2.0
+
+
+def lowest_order(slots: float, poles: float) -> int:
+    """The longest wave round the machine that its winding can have, in waves per turn: the slowest to fade in the air around."""
+    return max(math.gcd(int(slots), int(poles) // 2), 1)
+
+
+def presets(od_mm: float, gap_mm: float, slots: float = 0, poles: float = 0) -> Dict[str, Dict[str, Any]]:
+    """The two presets for this motor: sizes follow the outer diameter, and no edge on the faces of the air gap is longer than the gap is high.  The air above the end
+    turns reaches as far as the longest wave of the winding needs: a wave of order t fades as exp(-t z / r)."""
     f = max(float(od_mm), 1.0) / PRESET_OD_MM
     out = {}
     for name, p in PRESETS.items():
@@ -95,7 +110,9 @@ def presets(od_mm: float, gap_mm: float) -> Dict[str, Dict[str, Any]]:
         for k in ("h_gap_mm", "h_solid_mm", "h_end_mm", "h_stack_mm", "h_winding_mm"):
             q[k] = _round(p[k] * f)
         if gap_mm > 0:
-            q["h_gap_mm"] = min(q["h_gap_mm"], round(max(0.02, gap_mm / (1 if name == "quick" else 2)), 3))
+            q["h_gap_mm"] = min(q["h_gap_mm"], round(max(0.02, gap_mm), 3))
+        if slots and poles:
+            q["air_axial"] = max(RULES["air_axial"][1], round(p["air_axial"] / lowest_order(slots, poles), 2))
         out[name] = q
     return out
 
@@ -154,9 +171,10 @@ def preset_of(s: Mapping[str, Any], of: Mapping[str, Mapping[str, Any]]) -> str:
 
 # ── how large, how long ──
 
-#: Finished runs measured on 27 Dec 2026 or before, of 40 mm motors unless said.  Every figure stands in the record named in ``from``; ``None`` = nobody measured it.
+#: Finished runs measured on 28 Dec 2026 or before, of 40 mm motors unless said.  Every figure stands in the record named in ``from``; ``None`` = nobody measured it.
 #: Prisms: seconds of the point with current, from the start of the process to the files, without measuring the d axis; without current about two thirds of it.
-#: Turning: a run over a period with two processes, 48 rotor positions in Quick and 96 in Final; all rounds of the magnets' loss of remanence are inside.
+#: Turning: a run over a period with two processes, 48 rotor positions in Quick and 96 in Final; all rounds of the magnets' loss of remanence are inside.  The runs of
+#: 27 Dec stand on the finer meshes that the presets had until then.
 #: engine, cells, unknowns, seconds for the first angle, seconds for a further one (it starts from the one before), GB, threads
 MEASURED: List[Dict[str, Any]] = [
     {"engine": "prisms", "cells": 97426, "unknowns": 389172, "first_s": 13.0, "next_s": None, "gb": 1.5, "threads": 2, "from": "job s3x-494, 27 Dec 2026, 40 mm, Quick"},
@@ -169,6 +187,9 @@ MEASURED: List[Dict[str, Any]] = [
     {"engine": "turning", "cells": 213571, "unknowns": 853570, "first_s": 269.8, "next_s": 5.9, "gb": 7.9, "threads": 2, "from": "job s3x-422, 27 Dec 2026, 40 mm, Final, busy server"},
     {"engine": "turning", "cells": 92148, "unknowns": 368088, "first_s": 57.5, "next_s": 1.6, "gb": 3.8, "threads": 2, "from": "job s3x-492, 27 Dec 2026, 200 mm, Quick"},
     {"engine": "turning", "cells": 144092, "unknowns": 575756, "first_s": 172.4, "next_s": 3.3, "gb": 6.3, "threads": 2, "from": "job s3x-493, 27 Dec 2026, 200 mm, Final"},
+    {"engine": "turning", "cells": 79717, "unknowns": 318406, "first_s": 116.7, "next_s": 2.6, "gb": 3.6, "threads": 2, "from": "job s3x-861, 28 Dec 2026, 40 mm, Final, busy server"},
+    {"engine": "turning", "cells": 48204, "unknowns": 192492, "first_s": 80.1, "next_s": 2.6, "gb": 2.4, "threads": 2, "from": "job s3x-866, 28 Dec 2026, 200 mm, Quick, busy server"},
+    {"engine": "turning", "cells": 48204, "unknowns": 192492, "first_s": 101.0, "next_s": 2.0, "gb": 2.7, "threads": 2, "from": "job s3x-864, 28 Dec 2026, 200 mm, Final, busy server"},
     {"engine": "potential", "cells": 77166, "unknowns": 15232, "first_s": 218.1, "next_s": None, "gb": None, "threads": None, "from": "stored solve of 20 Aug 2026"},
     {"engine": "potential", "cells": 107000, "unknowns": 152000, "first_s": 660.0, "next_s": None, "gb": None, "threads": None, "from": "static3d/viewer.py, COST_BASIS medium"},
     {"engine": "potential", "cells": 309750, "unknowns": 430418, "first_s": 3650.0, "next_s": None, "gb": 7.55, "threads": 2, "from": "job s3x-4, 26 Dec 2026"},
@@ -187,7 +208,8 @@ MEMORY_POWER = 1.1
 LARGEST = 1.5
 
 
-#: weights fitted to 16 meshes of 40, 80 and 200 mm motors (26 Dec 2026): corners of the drawing, iron, band of the air gap, air around; within 10 % on all of them
+#: weights fitted to 16 meshes of 40, 80 and 200 mm motors (26 Dec 2026): corners of the drawing, iron, band of the air gap, air around; within 10 % on all of them.  With
+#: the presets of 28 Dec four of five estimates lie between 0.92 and 1.11 of what was made, all but two of 325 between 0.83 and 1.5 (job s3x-859)
 TRI_FIT = (60.2, 2.12, 2.68, 51.5)
 #: what the care for thin iron adds per slot and pole, times ``n_thin`` and the root of (size in the iron / size in the gap): 186 meshes of 95 sheets (job s3x-534, 27 Dec
 #: 2026); four of five estimates lie between 0.74 and 1.35 of what was made, for how many thin places a sheet has is not known before it is meshed
@@ -262,12 +284,12 @@ def layers(s: Mapping[str, Any], machine: Mapping[str, float], engine: str) -> i
     if engine in PRISMS:
         he, hw, ro, half = float(s["h_end_mm"]), float(s["h_winding_mm"]), float(machine["od_mm"]) / 2.0, float(machine["stack_mm"]) / 2.0
         high = float(machine.get("end_mm") or 0.2 * ro)                                       # not known: a fifth of the radius, between the small and the large motors
-        leg, box, h = min(float(machine.get("leg_mm") or 0.0), high), (1.0 + float(s["air_radial"])) * ro, he
-        n = _slabs(half, he, float(s["h_stack_mm"]), 1.5)[0]
+        leg, h = min(float(machine.get("leg_mm") or 0.0), high), he
+        n = _slabs(half, he, float(s["h_stack_mm"]), GROWTH)[0]
         for part in ([leg, high - leg] if leg > 0.3 * he else [high]):
-            k, last = _slabs(part, min(h, part), hw, 1.5)
-            n, h = n + k, min(1.5 * last, hw)
-        n += _slabs(max(box, half + box - ro, 1.5 * (half + high)) - half - high, 1.7 * h, math.inf, 1.7)[0]
+            k, last = _slabs(part, min(h, part), hw, GROWTH)
+            n, h = n + k, min(GROWTH * last, hw)
+        n += _slabs(float(s["air_axial"]) * ro, GROWTH * h, math.inf, GROWTH)[0]
     else:
         n = int(s["layers_stack"]) + int(s["layers_end"]) + int(s["layers_air"])
     return n * (2 if s["symmetry"] == "sector" else 1)

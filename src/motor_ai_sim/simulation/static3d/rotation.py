@@ -22,7 +22,7 @@ import numpy as np
 from .motor_geometry import MM, MotorSection
 from .motor_mesh import Section2D, equal_pieces, ring_points
 
-__all__ = ["SlipRing", "tear", "ring_cells", "turning_field", "torque"]
+__all__ = ["SlipRing", "tear", "ring_cells", "ring_steps", "turning_field", "torque"]
 
 
 @dataclass(frozen=True)
@@ -53,6 +53,15 @@ class SlipRing:
                          np.stack([self.stator[i], self.stator[(i + 1) % n]])])
         j, q = self._image(np.arange(self.rotor.size) + int(m))
         return np.stack([self.rotor, self.stator[j]]), q, edge, s
+
+
+#: The ring is cut for at least this many positions in an electrical period, whatever a run asks for: a run over 48 of them and one over 96 have the same mesh.
+RING_STEPS = 96
+
+
+def ring_steps(steps: int) -> int:
+    """For how many positions in an electrical period the ring is cut when ``steps`` of them are asked for: a multiple of them.  0 = the rotor stands still."""
+    return int(steps) * -(-RING_STEPS // int(steps)) if steps else 0
 
 
 def ring_cells(section: MotorSection, steps: int, longest_mm: float) -> Tuple[int, int]:

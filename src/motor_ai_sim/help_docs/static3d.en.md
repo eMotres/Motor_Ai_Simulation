@@ -8,7 +8,7 @@ The page:
 - **From 2-D**: motor, point, temperatures, materials, winding. Read only; links lead to where they are changed.
 - An orange bar names what changed in 2-D since; **Run again** repeats it.
 - **Solve**: magnets only, one rotor angle, or a full period, which gives torque, ripple, voltages, inductances, demagnetisation and losses.
-- **3-D settings**: **Quick** and **Final** fill every value; each can be changed. A grey field is not used (see its tip).
+- **3-D settings**: **Quick** and **Final** fill every value; each can be changed. Both have the same mesh; Quick solves 48 rotor angles, Final 96. A grey field is not used (see its tip).
 - **Expected**: time, memory and elements, scaled from a measured run.
 - **Start**, **Cancel**, time left. One run at a time; it goes on when the page is closed.
 - **Runs of this motor**: "outdated": 2-D has changed since. **Copy link** names motor and run.

@@ -196,6 +196,8 @@ THIN_BELOW, THIN_LEAST_MM = 0.5, 0.05
 THIN_AGAIN = 3
 #: so many mm away from thin iron the triangles are one mm larger
 THIN_GROWS = 2.5
+#: the same in a mesh of equal pieces (:func:`build_repeated_mesh_2d`)
+THIN_GROWS_PIECES = 1.0
 
 
 def thin_places(section: MotorSection, h: float, across: float, side: str = "") -> List[Tuple[float, float, float, float, float, float]]:
@@ -295,6 +297,278 @@ def _thin_report(across: float, found: List[Tuple[float, float]]) -> Dict[str, A
                                                               "few": sum(q[1] < across - 0.5 for q in found)} if worst else {})}
 
 
+#: a circle round the axis (shaft, bore, outside) keeps so many corners that its sides stay within this part of the outer diameter of the drawn line
+ROUND_TOL = 1e-4
+#: what lies this near to a circle, or closer [mm], lies on it
+ON_CIRCLE_MM = 2e-3
+
+
+def _longest_sides(q: np.ndarray, tol: np.ndarray) -> List[int]:
+    """Numbers of the corners that stay of the open line ``q`` (n, 2): the fewest that leave every other one within its own ``tol`` of the new line, and the sides as
+    even as that number of them allows."""
+    def walk(f: float) -> List[int]:
+        out, i = [0], 0
+        while i < len(q) - 1:
+            j = i + 1
+            while j + 1 < len(q):
+                a, d = q[i], q[j + 1] - q[i]
+                long = math.hypot(*d)
+                w = q[i + 1:j + 1] - a
+                s = np.clip((w @ d) / max(long * long, 1e-300), 0.0, 1.0)
+                if np.any(np.hypot(*(w - s[:, None] * d).T) > f * tol[i + 1:j + 1]):
+                    break
+                j += 1
+            out.append(j)
+            i = j
+        return out
+    best, lo, hi = walk(1.0), 0.0, 1.0
+    for _ in range(8):
+        f = 0.5 * (lo + hi)
+        now = walk(f)
+        if len(now) == len(best):
+            best, hi = now, f
+        else:
+            lo = f
+    return best
+
+
+def face_edge(edge_mm: float, high_mm: float) -> int:
+    """So many edges of the ring stand over one edge on the faces of the air gap: a row of triangles of this height has sides as equal as can be."""
+    return max(int(round(1.155 * high_mm / edge_mm)), 1)
+
+
+def _on_the_face(q: np.ndarray, step: float, many: int) -> Optional[Tuple[int, int, np.ndarray]]:
+    """``(first, last, corners)``: what may stand between the corners ``first`` and ``last`` of the open line ``q`` (n, 2) along a face of the air gap: corners on the
+    circle that the drawing has cut into chords, at the middles of the edges of a ring whose edges span the angle ``step``, or at every ``many``-th place of it.
+    ``None`` where the line follows no circle or is too short for two of them.  Its two ends may lie beside the circle, where a rounded corner begins."""
+    r, inner = np.hypot(q[:, 0], q[:, 1]), slice(1, len(q) - 1)
+    if np.ptp(r[inner]) < ON_CIRCLE_MM:
+        c, R = np.zeros(2), float(r[inner].mean())
+    elif len(q) > 5:                                                          # a pole with a face of its own, rounder than the rotor
+        x, y, k = np.linalg.lstsq(np.c_[2.0 * q[inner], np.ones(len(q) - 2)], (q[inner] ** 2).sum(1), rcond=None)[0]
+        c, R = np.array([x, y]), math.sqrt(max(k + x * x + y * y, 0.0))
+    else:
+        return None
+    off = np.abs(np.hypot(*(q - c).T) - R) > ON_CIRCLE_MM
+    if off[inner].any():
+        return None
+    first, last = int(off[0]), len(q) - 1 - int(off[-1])
+    a = np.unwrap(np.arctan2(q[:, 1], q[:, 0]))
+    lo, hi, whole = min(a[first], a[last]), max(a[first], a[last]), many * step
+    at = whole * (np.arange(math.floor(lo / whole) - 1, math.ceil(hi / whole) + 2) + (0.5 if many % 2 else 0.0))
+    at = at[(at > lo + 0.6 * whole) & (at < hi - 0.6 * whole)]
+    if at.size < 2:
+        return None
+    u = np.stack([np.cos(at), np.sin(at)], 1)
+    b = u @ c
+    root = np.sqrt(np.maximum(b * b - c @ c + R * R, 0.0))
+    t = np.where(np.abs(b + root - r.mean()) < np.abs(b - root - r.mean()), b + root, b - root)
+    new = u * t[:, None]
+    return first, last, new if a[last] > a[first] else new[::-1]
+
+
+def fair_circles(section: MotorSection, edges: int, many: int = 1) -> MotorSection:
+    """``section`` with the corners of its circles where a mesh wants them.  A drawing has its circles as chains of sides of any length, and every side becomes an edge
+    of the mesh.
+
+    The faces of the air gap get their corners where the ``edges`` of the ring in its middle (so many over this section) have their middles, or at every ``many``-th
+    place of the ring (:func:`face_edge`), on the circle that the drawing has cut into chords.  The two rows of triangles are then the same all the way along a face, and the error that is left in them is the same at every position
+    of the rotor; with corners as they come the ripple moved by up to 9 % of itself from mesh to mesh.  A circle round the axis that is no face of the gap (shaft, bore,
+    outside) keeps the fewest corners that hold it within ``ROUND_TOL``.
+
+    Every other corner stays: rounding off the tooth tips of a 40 mm motor by 0.01 mm took 5 % of its ripple away.  A corner goes only where all the regions that have it
+    have the same two neighbours beside it and none of them leans with a corner on a side of it, so what lay against each other still does, and never on the two cuts.
+    A piece whose regions would not stay whole stays as it was drawn."""
+    from shapely.geometry import LinearRing, MultiPolygon, Point, Polygon
+    a_sec = math.radians(section.sector_deg)
+    ids: Dict[Tuple[float, float], int] = {}
+    xy: List[Tuple[float, float]] = []
+
+    def number(q: Tuple[float, float]) -> int:
+        k = (round(q[0], 6), round(q[1], 6))
+        if k not in ids:
+            ids[k] = len(xy)
+            xy.append(q)
+        return ids[k]
+
+    drawn = [[[[number(q) for q in ring] for ring in _shapely_rings(part)] for part in _poly_parts(r.polygon)] for r in section.regions]
+    rings = [ring for region in drawn for part in region for ring in part]
+    X = np.array(xy)
+    beside: Dict[int, set] = {}
+    for ring in rings:
+        for a, v, b in zip(ring[-1:] + ring[:-1], ring, ring[1:] + ring[:1]):
+            beside.setdefault(v, set()).add(frozenset((a, b)))
+    lines, member = [LinearRing(X[ring]) for ring in rings], [set(ring) for ring in rings]
+    r, gap, near = np.hypot(*X.T), section.r_stator_in_mm - section.r_rotor_out_mm, 0.5 * (section.r_stator_in_mm + section.r_rotor_out_mm)
+    face, tol, stays = np.zeros(len(X), bool), np.zeros(len(X)), np.ones(len(X), bool)
+    for v, (x, y) in enumerate(X):
+        two = [tuple(q) for q in beside[v]]
+        on_cut = section.n_sectors > 1 and min(abs(y), abs(x * math.sin(a_sec) - y * math.cos(a_sec))) < 1e-5
+        if len(two) > 1 or len(two[0]) < 2 or r[v] < 1e-6 or on_cut:
+            continue
+        a, b = X[two[0][0]], X[two[0][1]]
+        turns = abs(math.degrees(math.atan2((x - a[0]) * (b[1] - y) - (y - a[1]) * (b[0] - x), (x - a[0]) * (b[0] - x) + (y - a[1]) * (b[1] - y))))
+        if abs(r[v] - near) < 1.5 * gap:
+            face[v] = turns < 5.0
+        elif np.abs(r[list(two[0])] - r[v]).max() < ON_CIRCLE_MM:
+            other = min((q.distance(Point(x, y)) for q, m in zip(lines, member) if v not in m), default=math.inf)
+            tol[v], stays[v] = min(2.0 * ROUND_TOL * section.r_stator_out_mm, 0.25 * other), False
+    for ring in rings:                                                        # a side that a corner of another part lies on stays, or a sliver would open between the two
+        for a, b in zip(ring, ring[1:] + ring[:1]):
+            d, w = X[b] - X[a], X - X[a]
+            along = w @ d / (d @ d)
+            on = (np.abs(w[:, 0] * d[1] - w[:, 1] * d[0]) < JOINED_MM * math.hypot(*d)) & (along > 0.0) & (along < 1.0)
+            on[[a, b]] = False
+            if on.any():
+                face[[a, b]], stays[[a, b]] = False, True
+    gone, seen, put = set(), set(), {}
+    step = a_sec / edges
+    for ring in rings:
+        fixed = [i for i, v in enumerate(ring) if not face[v]]
+        for i, j in zip(fixed, fixed[1:] + fixed[:1]):
+            run = [ring[k % len(ring)] for k in range(i, j + 1 if j > i else j + len(ring) + 1)]
+            new = _on_the_face(X[run], step, many) if len(run) > 2 else None
+            if new is not None:
+                put[run[new[0]], run[new[1]]] = [tuple(q) for q in new[2].tolist()]
+                gone |= set(run[new[0] + 1:new[1]])
+        fixed = [i for i, v in enumerate(ring) if stays[v]] or [0, int(np.argmax(np.hypot(*(X[ring] - X[ring[0]]).T)))]                 # a circle by itself: any two far apart
+        for i, j in zip(fixed, fixed[1:] + [fixed[0] + len(ring)]):
+            chain = [ring[k % len(ring)] for k in range(i, j + 1)]
+            if len(chain) > 2 and frozenset(chain) not in seen:
+                seen.add(frozenset(chain))
+                left = set(_longest_sides(X[chain], tol[chain]))
+                gone |= {v for k, v in enumerate(chain) if k not in left}
+    regions = []
+    for q, parts in zip(section.regions, drawn):
+        new = []
+        for part in parts:
+            left = [[v for v in ring if v not in gone] for ring in part]
+            if any(len(ring) < 3 for ring in left):
+                return section
+            left = [[w for u, v in zip(ring, ring[1:] + ring[:1]) for w in [tuple(X[u])] + put.get((u, v), [])] for ring in left]
+            new.append(Polygon(left[0], left[1:]))
+        whole = new[0] if len(new) == 1 else MultiPolygon(new)
+        if not whole.is_valid or abs(whole.area - q.polygon.area) > 2e-3 * q.polygon.area:
+            return section
+        regions.append(replace(q, polygon=whole))
+    lap = lambda of, i, j: of[i].polygon.intersection(of[j].polygon).area                                    # noqa: E731    two parts that touch may share a hair in the drawing
+    if any(lap(regions, i, j) > lap(section.regions, i, j) + 1e-6 * min(regions[i].polygon.area, regions[j].polygon.area) for i in range(len(regions)) for j in range(i)
+           if regions[i].polygon.intersects(regions[j].polygon)):
+        return section
+    return replace(section, regions=regions)
+
+
+# ── one row of triangles in each half of the air gap ──
+
+def _worth(a: np.ndarray, b: np.ndarray, c: np.ndarray) -> float:
+    """1 for a triangle with equal sides, towards 0 for a needle, below 0 for one that is turned over."""
+    twice = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+    return 2.0 * math.sqrt(3.0) * twice / max((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2 + (c[0] - b[0]) ** 2 + (c[1] - b[1]) ** 2 + (a[0] - c[0]) ** 2 + (a[1] - c[1]) ** 2, 1e-300)
+
+
+def _filled(loop: List[int], X: np.ndarray) -> Optional[List[Tuple[int, int, int]]]:
+    """The polygon ``loop`` cut into triangles so that the worst of them is as good as can be; ``None`` where that cannot be done."""
+    n = len(loop)
+    best, cut = np.full((n, n), -np.inf), np.zeros((n, n), int)
+    for i in range(n - 1):
+        best[i, i + 1] = np.inf
+    for span in range(2, n):
+        for i in range(n - span):
+            j = i + span
+            for m in range(i + 1, j):
+                v = min(best[i, m], best[m, j], _worth(X[loop[i]], X[loop[m]], X[loop[j]]))
+                if v > best[i, j]:
+                    best[i, j], cut[i, j] = v, m
+    if not best[0, n - 1] > 1e-6:
+        return None
+    out, todo = [], [(0, n - 1)]
+    while todo:
+        i, j = todo.pop()
+        if j - i > 1:
+            m = int(cut[i, j])
+            out.append((loop[i], loop[m], loop[j]))
+            todo += [(i, m), (m, j)]
+    return out
+
+
+def one_row(sect: Section2D, ring_mm: float, face_mm: float) -> Tuple[Section2D, int]:
+    """``sect`` with one row of triangles between the ring at ``ring_mm`` in the middle of the air gap and the face of the iron at ``face_mm``, and how many points went.
+
+    The mesher puts points of its own into the half gap wherever something near it asks for small triangles, a thin tooth tip or a short edge of the ring.  Every
+    such point costs the air gap a row that the field does not need: over the height of half a gap the potential is all but a straight line, and the elements are
+    quadratic.  A point goes, and the hole it leaves is filled with the triangles whose worst one is best."""
+    X, r = sect.p.T, np.hypot(*sect.p)
+    lo, hi = min(ring_mm, face_mm), max(ring_mm, face_mm)
+    of_metal = np.zeros(len(X), bool)
+    of_metal[np.unique(sect.t[:, sect.tri_region != 0])] = True
+    cut = np.zeros(len(X), bool)
+    cut[np.concatenate([sect.masters, sect.slaves]).astype(int)] = True
+    float_ = (r > lo + 0.02 * (hi - lo)) & (r < hi - 0.02 * (hi - lo)) & ~of_metal & ~cut
+    tri: Dict[int, Tuple[int, int, int]] = {i: (int(a), int(b), int(c)) for i, (a, b, c) in enumerate(sect.t.T)}
+    region = dict(enumerate(sect.tri_region.tolist()))
+    at: Dict[int, set] = {}
+    for i, q in tri.items():
+        for v in q:
+            at.setdefault(v, set()).add(i)
+    fresh, went = len(tri), 0
+
+    def swap(old: Any, new: List[Tuple[int, int, int]], what: int) -> None:
+        nonlocal fresh
+        for i in old:
+            for v in tri[i]:
+                at[v].discard(i)
+            del tri[i], region[i]
+        for q in new:
+            tri[fresh], region[fresh] = q, what
+            for v in q:
+                at[v].add(fresh)
+            fresh += 1
+
+    for v in np.flatnonzero(float_):
+        star, after = sorted(at[v]), {}
+        for i in star:
+            k = tri[i].index(v)
+            after[tri[i][(k + 1) % 3]] = tri[i][(k + 2) % 3]
+        loop = [next(iter(after))]
+        while len(loop) < len(after) and after.get(loop[-1]) is not None:
+            loop.append(after[loop[-1]])
+        new = _filled(loop, X) if len(loop) == len(after) and after.get(loop[-1]) == loop[0] else None
+        if new:
+            swap(star, new, region[star[0]])
+            went += 1
+    # what was filled hole by hole becomes better where two triangles share the wrong one of their two diagonals
+    band = (r > lo - (hi - lo)) & (r < hi + (hi - lo))
+    for _ in range(6):
+        turned = 0
+        edges: Dict[Tuple[int, int], List[int]] = {}
+        for i, q in tri.items():
+            if region[i] == 0 and band[list(q)].all():
+                for a, b in ((q[0], q[1]), (q[1], q[2]), (q[2], q[0])):
+                    edges.setdefault((min(a, b), max(a, b)), []).append(i)
+        for (a, b), two in edges.items():
+            if len(two) != 2 or any(i not in tri for i in two):
+                continue
+            q = tri[two[0]]
+            k = next(k for k in range(3) if q[k] not in (a, b))
+            c, a1, b1 = q[k], q[(k + 1) % 3], q[(k + 2) % 3]
+            d = next(v for v in tri[two[1]] if v not in (a, b))
+            if d in q or not {a1, b1} <= set(tri[two[1]]):
+                continue
+            now = min(_worth(X[c], X[a1], X[b1]), _worth(X[d], X[b1], X[a1]))
+            if min(_worth(X[c], X[a1], X[d]), _worth(X[c], X[d], X[b1])) > now + 1e-6:
+                swap(two, [(c, a1, d), (c, d, b1)], 0)
+                turned += 1
+        if not turned:
+            break
+    order = sorted(tri)
+    t = np.array([tri[i] for i in order], np.int64).T
+    used, t = np.unique(t, return_inverse=True)
+    back = np.full(len(X), -1)
+    back[used] = np.arange(used.size)
+    return replace(sect, p=np.ascontiguousarray(sect.p[:, used]), t=np.ascontiguousarray(t.reshape(3, -1)), tri_region=np.array([region[i] for i in order], np.int64),
+                   masters=back[sect.masters], slaves=back[sect.slaves]), went
+
+
 def ring_points(section: MotorSection, n: int) -> np.ndarray:
     """``(2, ...)`` [mm]: the corners of the ring of ``n`` equal chords in the middle of the air gap of one sector; both cuts for a sector, no corner twice for a
     whole machine."""
@@ -358,9 +632,9 @@ def _build_section_mesh_2d_impl(section: MotorSection,
                           grade_far: float = 1.0,
                           verbose: bool = False,
                           lines: Sequence[Sequence[Tuple[float, float]]] = (),
-                          ring: int = 0, side: str = "", arcs: int = 16, thin: Sequence[Tuple[float, ...]] = ()) -> Section2D:
+                          ring: int = 0, side: str = "", arcs: int = 16, thin: Sequence[Tuple[float, ...]] = (), grows: float = THIN_GROWS) -> Section2D:
     """Worker-side implementation of ``build_section_mesh_2d``.  ``side`` = "rotor" / "stator": only what lies inside / outside the ring; ``arcs``: the
-    fewest pieces of the outer circle; ``thin``: :func:`thin_places`."""
+    fewest pieces of the outer circle; ``thin``: :func:`thin_places`, ``grows``: so many mm away from them the triangles are one mm larger."""
     import gmsh
 
     r_box = float(r_box_mm if r_box_mm else box_factor * section.r_stator_out_mm)
@@ -502,7 +776,7 @@ def _build_section_mesh_2d_impl(section: MotorSection,
                 f.setNumber(k + 1, "SizeMin", size)
                 f.setNumber(k + 1, "SizeMax", h_far)
                 f.setNumber(k + 1, "DistMin", reach)
-                f.setNumber(k + 1, "DistMax", reach + THIN_GROWS * (h_far - size))
+                f.setNumber(k + 1, "DistMax", reach + grows * (h_far - size))
                 use.append(float(k + 1))
             f.add("Min", 5)
             f.setNumbers(5, "FieldsList", use)
@@ -616,24 +890,34 @@ def build_repeated_mesh_2d(section: MotorSection, ring: int, *, box_factor: floa
 
     Every pole then has the same triangles at the same places, and so has every coil.  What the solver carries from one pole to the next (the state of the
     magnets, the history of the steel from one sixth of a period) goes from a triangle to its own image, nothing is looked up nearby; and no pole differs from
-    another because of its mesh.  ``lines`` as in :func:`build_section_mesh_2d`, for the piece of the stator alone (:func:`one_piece`), and ``thin``."""
+    another because of its mesh.  ``lines`` as in :func:`build_section_mesh_2d`, for the piece of the stator alone (:func:`one_piece`), and ``thin``.
+
+    The circles of the pieces get their corners where the mesh wants them (:func:`fair_circles`), and unless ``h_gap`` asks for more than one row in half the air gap there
+    is one (:func:`one_row`): two layers of triangles between the rotor and the stator, the ring between them."""
     from motor_ai_sim.simulation import gmsh_worker
     t0 = time.perf_counter()
     r_box = float(box_factor * section.r_stator_out_mm)
     a_sec = math.radians(section.sector_deg)
+    edge = a_sec * section.mid_r_mm / ring
+    many = face_edge(edge, min(0.5 * (section.r_stator_in_mm - section.r_rotor_out_mm), h_gap))
+    h_face = max(h_gap, 1.05 * many * edge)                                          # the edges that the faces are drawn with are not cut again
     p, t, tri_region, meta, found = [], [], [], {}, []
     for side, own in (("rotor", ()), ("stator", tuple(tuple((float(x), float(y)) for x, y in q) for q in lines))):
         piece = one_piece(section, side)
         n = piece.n_sectors // section.n_sectors
         if ring % n:
             raise ValueError("a ring of %d edges cannot be shared by %d pieces of the %s" % (ring, n, side))
+        piece = fair_circles(piece, ring // n, many)
 
         def build(places: Sequence[Tuple[float, ...]]) -> Section2D:
             return gmsh_worker.call("motor_ai_sim.simulation.static3d.motor_mesh:_build_section_mesh_2d_impl",
-                                    args=(piece, r_box, box_factor, h_gap, h_solid, h_far, grade_far, False, own, ring // n, side, -(-16 // n)), kwargs=dict(thin=places))
+                                    args=(piece, r_box, box_factor, h_face, h_solid, h_far, grade_far, False, own, ring // n, side, -(-16 // n)), kwargs=dict(thin=places, grows=THIN_GROWS_PIECES))
 
         cell, seen = _mesh_with_thin(thin_places(section, h_solid, thin, side), thin, build) if thin > 0 else (build(()), [])
         found += seen
+        face = section.r_rotor_out_mm if side == "rotor" else section.r_stator_in_mm
+        if abs(section.mid_r_mm - face) < 1.5 * h_gap:
+            cell, _went = one_row(cell, section.mid_r_mm, face)
         x, y = _go_round(cell, n, section.n_sectors == 1)
         meta[side] = (sum(q.shape[1] for q in t), cell.n_tri, n)
         named, names = _regions_round(section, piece, cell, n)

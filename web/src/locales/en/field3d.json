@@ -95,7 +95,7 @@
     "h_end_mm": "Size of an element around the end turns",
     "layers": "Layers of elements along the shaft: half of the stack, the end turns, the air beyond them",
     "slabs": "Thickest slab of elements along the shaft: in the middle of the stack, over the end turns. At the end face the slabs are as fine as the end-turn mesh.",
-    "air": "How far the air reaches beyond the stator, in outer radii",
+    "air": "How far the air reaches beside the stator and above the end turns, in outer radii",
     "tol": "Change of the field from one step of the iron saturation to the next at which the solve ends"
   },
   "choice": {

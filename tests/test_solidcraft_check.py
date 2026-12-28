@@ -5,6 +5,7 @@ import copy
 import json
 import stat
 import sys
+import zipfile
 
 import pytest
 
@@ -231,3 +232,9 @@ def test_a_size_the_table_of_the_model_holds_switches_its_row_on(tmp_path):
     assert S.sizes(str(m), None) == ([], [])
     m.write_text("{}")
     assert S.sizes(str(m), {"motor_length": "20 mm"}) == ([], ["--param", "motor_length=20 mm"])
+    with zipfile.ZipFile(m, "w") as z:                          # the packed form, written as soon as the model has drawings
+        z.writestr("document.json", json.dumps({"configs": {"columns": [{"param": "motor_length"}], "rows": [{"name": "L20", "cells": ["20 mm"]}]}}))
+    assert S.sizes(str(m), {"motor_length": "20 mm"})[0][0]["params"]["row"] == "L20"
+    m.write_bytes(b"PK broken")
+    with pytest.raises(S.SolidCraftError):
+        S.sizes(str(m), {"motor_length": "20 mm"})

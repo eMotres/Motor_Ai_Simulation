@@ -9,6 +9,7 @@ Stdlib only, like the rest of this package.
 """
 from __future__ import annotations
 
+import io
 import json
 import os
 import re
@@ -16,6 +17,8 @@ import shlex
 import shutil
 import subprocess
 import tempfile
+import zipfile
+import zlib
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 #: the version the models are checked with; another one is reported by the checker, never used silently
@@ -48,6 +51,27 @@ def _results(document: Any) -> List[dict]:
     return [r.get("result", r) if isinstance(r, dict) else r for r in rows]
 
 
+def _table(model: str) -> Dict[str, Any]:
+    """The table of a model file in either form the program writes: plain JSON, or packed with its drawings (``document.json`` inside)."""
+    with open(model, "rb") as fh:
+        raw = fh.read()
+    if raw[:2] == b"PK":
+        try:
+            with zipfile.ZipFile(io.BytesIO(raw)) as z:
+                with z.open("document.json") as part:
+                    raw = part.read(MAX_DOCUMENT + 1)
+        except (KeyError, zipfile.BadZipFile, NotImplementedError, RuntimeError, EOFError, zlib.error) as e:
+            raise SolidCraftError("the model file cannot be read: %s" % e) from None
+        if len(raw) > MAX_DOCUMENT:
+            raise SolidCraftError("the document in the model file is too large")
+    if raw.lstrip()[:1] != b"{":
+        return {}
+    try:
+        return json.loads(raw).get("configs") or {}
+    except ValueError as e:
+        raise SolidCraftError("the model file cannot be read: %s" % e) from None
+
+
 def sizes(model: str, params: Optional[Mapping[str, str]]) -> Tuple[List[Dict[str, Any]], List[str]]:
     """How a model is opened at other sizes: ``(commands to run first, further arguments)``.
 
@@ -57,9 +81,7 @@ def sizes(model: str, params: Optional[Mapping[str, str]]) -> Tuple[List[Dict[st
     text = lambda v: "".join(str(v).split())
     first: List[Dict[str, Any]] = []
     if params and os.path.isfile(model):                        # a missing model: the program says so itself
-        with open(model, "rb") as fh:
-            raw = fh.read()
-        table = (json.loads(raw).get("configs") or {}) if raw.lstrip()[:1] == b"{" else {}
+        table = _table(model)
         at = {c["param"]: i for i, c in enumerate(table.get("columns") or ()) if "param" in c and c["param"] in params}
         row = next((r for r in table.get("rows") or () if at and all(text(r["cells"][i]) == text(params[n]) for n, i in at.items())), None)
         if row:
@@ -107,6 +129,8 @@ def read_model(model: str, params: Optional[Mapping[str, str]] = None, cli: Opti
             "timeline": doc["timeline"], "sketches": doc["sketches"], "patterns": patterns, "joints": _broken_joints(joints)}
 
 
+#: largest document read out of a packed model file, bytes
+MAX_DOCUMENT = 64 * 1024 * 1024
 REFUSED = re.compile(r"step (\d+) \(parameters\.change\): (.+)", re.S)
 
 

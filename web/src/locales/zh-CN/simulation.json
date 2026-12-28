@@ -762,6 +762,7 @@
       "currents": "相电流",
       "phaseV": "相电压",
       "lineV": "线电压",
+      "losses": "一个周期内的损耗",
       "excitation": "激励",
       "carrier": "线电压（开关波形）",
       "dcLink": "直流母线电流",

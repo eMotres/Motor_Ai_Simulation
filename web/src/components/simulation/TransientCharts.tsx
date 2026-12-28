@@ -291,8 +291,6 @@ interface Props {
   page?: boolean;
   /** where the page's result head keeps the history button */
   historySlot?: HTMLElement | null;
-  /** the place under the bars of the page's Losses card: the losses over the period */
-  lossSlot?: HTMLElement | null;
   payloadOverride?: unknown;
 }
 
@@ -369,7 +367,7 @@ function loadLastTransient(): TransientPayload | null {
 }
 
 // (live recompute progress strip: elapsed + points, driven by busy + /progress)
-const TransientCharts: React.FC<Props> = ({ gamma_deg = 0, I_phase_rms = 85, onSummary, runNonce = 0, onBusyChange, steps = 12, fresh = false, fieldLosses = true, demag = false, appliedNote = null, drive = 'current', vPeak = 0, vDelta = 0, iBlock = 0, waveform = '', eddyCoupled = true, battery = null, busCouple = false, chargeMax = false, readOnly = false, payloadOverride = null, page = false, historySlot = null, lossSlot = null }) => {
+const TransientCharts: React.FC<Props> = ({ gamma_deg = 0, I_phase_rms = 85, onSummary, runNonce = 0, onBusyChange, steps = 12, fresh = false, fieldLosses = true, demag = false, appliedNote = null, drive = 'current', vPeak = 0, vDelta = 0, iBlock = 0, waveform = '', eddyCoupled = true, battery = null, busCouple = false, chargeMax = false, readOnly = false, payloadOverride = null, page = false, historySlot = null = null }) => {
   useTranslation('simulation');
   // `steps` (n_steps_per_period) is controlled from the left panel and
   // matches the animation viewer's n_frames so both hit the same backend
@@ -2207,6 +2205,7 @@ const TransientCharts: React.FC<Props> = ({ gamma_deg = 0, I_phase_rms = 85, onS
     { id: 'currents', plot: currentPlot, note: txs('page.perBranch'), spec: currentSpec, specNote: thd(iharm, txs('page.perBranch')) },
     { id: 'phaseV', plot: phaseVPlot, note: 'V', spec: phaseVSpec, specNote: thd(vharm, 'V') },
     { id: 'lineV', plot: lineVPlot, note: 'V', spec: lineVSpec, specNote: thd(vllHarm, 'V') },
+    { id: 'losses', plot: lossPlot, note: 'W' },
     { id: 'excitation', plot: charts.excitation }, { id: 'carrier', plot: charts.carrier }, { id: 'dcLink', plot: charts.dcLink }, { id: 'dcVolt', plot: charts.dcVolt },
   ] as { id: ChartId; plot: React.ReactNode }[]).filter((x) => !!x.plot).map((x) => ({ ...x, name: txs(`page.charts.${x.id}`) }));
   const shownChart = pageCharts.find((x) => x.id === chart) ?? pageCharts[0];
@@ -2216,7 +2215,6 @@ const TransientCharts: React.FC<Props> = ({ gamma_deg = 0, I_phase_rms = 85, onS
       {/* gone when it has nothing to say */}
       <Box sx={{ gridArea: 'status', display: 'flex', alignItems: 'center', columnGap: 1.5, rowGap: 0.5, flexWrap: 'wrap', minWidth: 0, '&:empty': { display: 'none' } }}>{staleMark}{runNotes}{errorLine}</Box>
       {historySlot && createPortal(historyButtons, historySlot)}
-      {lossPlot && (lossSlot ? createPortal(lossPlot, lossSlot) : <PlotCard area="loss" title={txs('page.lossesW')} note="W">{lossPlot}</PlotCard>)}
       {!data && !busy && !error && (
         <Typography sx={{ gridArea: 'chart', fontSize: 13, color: 'var(--text-3)', textAlign: 'center', p: 4, border: '1px dashed var(--line)', borderRadius: 1.5 }}>
           {txs('page.noRun')}
@@ -2228,7 +2226,8 @@ const TransientCharts: React.FC<Props> = ({ gamma_deg = 0, I_phase_rms = 85, onS
             tip={txs('page.stepsTip', { steps: data.n_steps_per_period, period: (data.T_period_s * 1e3).toFixed(2), hz: data.f_elec_Hz.toFixed(1) })}
             head={<Select size="small" value={shownChart.id} onChange={(e) => setChart(e.target.value as ChartId)} inputProps={{ 'aria-label': txs('page.chart') }} data-testid="sim-chart-select">
               {pageCharts.map((x) => <MenuItem key={x.id} value={x.id} sx={{ fontSize: 13 }}>{x.name}</MenuItem>)}</Select>}>{shownChart.plot}</PlotCard>
-          <PlotCard area="spectrum" title={shownChart.spec ? txs(`page.harmonics.${shownChart.id}`) : txs('page.harmonics.none')} note={shownChart.spec ? shownChart.specNote : undefined}>
+          {/* as high as the loss card beside it: its own least height is below that card's */}
+          <PlotCard area="spectrum" height={170} title={shownChart.spec ? txs(`page.harmonics.${shownChart.id}`) : txs('page.harmonics.none')} note={shownChart.spec ? shownChart.specNote : undefined}>
             {shownChart.spec ?? <Typography data-testid="sim-no-spectrum" sx={{ fontSize: 13, color: 'text.secondary' }}>{txs('page.noSpectrum')}</Typography>}</PlotCard>
         </>
       )}

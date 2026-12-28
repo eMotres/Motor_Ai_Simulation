@@ -762,6 +762,7 @@
       "currents": "Phase currents",
       "phaseV": "Phase voltages",
       "lineV": "Line voltages",
+      "losses": "Losses over the period",
       "excitation": "Excitation",
       "carrier": "Line voltage, switched",
       "dcLink": "DC-link current",

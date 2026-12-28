@@ -279,6 +279,16 @@
     "cells": "Per element",
     "picture": "Picture"
   },
+  "place": {
+    "weakest": "Weakest place of the magnets:",
+    "weakestTip": "Remanence left in the worst single element, not smoothed. A small corner may be far below the rest of the magnet.",
+    "largest": "Largest value:",
+    "largestTip": "Of a single element, not smoothed. At a sharp corner it grows with a finer mesh.",
+    "lost": "lost for good in total",
+    "lostTip": "Share of the remanence of all magnets that does not come back after this point",
+    "limit": "of {pct} % allowed",
+    "show": "Show"
+  },
   "scale": {
     "rest": "Parts",
     "coil": "Winding"

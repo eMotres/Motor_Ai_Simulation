@@ -20,14 +20,15 @@ import { controlsFor, treeStartsCollapsed } from './toolbarSpec';
 import { hiddenKeysByDefault, hiddenSceneNames } from './treeState';
 import type { StandardView, Vec3 } from './model3d';
 import { bandColor, N_BANDS } from './fieldColour';
+import { firstStep, type FieldSteps } from '../../../lib/fieldSteps';
 import { linScale, logScale, fmtFor, fmtLog, ownScale, fmtSI, type FieldScale } from './fieldScale';
 import { FieldVolumeScene, type BodyLook } from './fieldVolumeScene';
 import { sectionPlan, type SectionDef } from './fieldSections';
 import { airReach, type MeshInfo, type PictureAnswer, type PictureRequest } from './fieldVolumeJob';
 import type { FlatMap } from './fieldVolumeShapes';
-import type { Quantity, Range } from './fieldVolume';
+import type { Quantity } from './fieldVolume';
 
-export interface FieldVolumeHandle { fit(): void; view(v: StandardView): void; picture(lines?: string[]): Promise<Blob | null> }
+export interface FieldVolumeHandle { fit(): void; view(v: StandardView): void; /** close to one place, seen along the shaft */ closeUp(p: Vec3, half: number): void; picture(lines?: string[]): Promise<Blob | null> }
 export interface FieldVolumePick { p: Vec3; part: number; value: number | null }
 export interface FieldVolumeViewerProps {
   /** the run and the mesh; another one starts afresh, the same one keeps the camera */
@@ -54,8 +55,10 @@ export interface FieldVolumeViewerProps {
   lineCount?: number;
   /** null: the 1 % and 99 % values of the parts shown */
   scale: { min: number; max: number } | null;
-  /** the automatic scale of a quantity whose values have a meaning of their own; a function that stays the same between renders */
-  autoScale?: (r: Range) => { min: number; max: number };
+  /** bands with edges and colours of their own, for a quantity whose values have a meaning of their own; the same object between renders */
+  steps?: FieldSteps | null;
+  /** a ring around one place, mm */
+  mark?: { p: Vec3; r: number } | null;
   log: boolean;
   unit: string;
   title: string;
@@ -75,7 +78,7 @@ export interface FieldVolumeViewerProps {
   onHandle?: (id: string, normal: Vec3, pos: number) => void;
   onInfo?: (i: MeshInfo) => void;
   /** `scale`: of the parts; the winding may have its own beside it */
-  onRange?: (r: Range | null, scale: { min: number; max: number } | null) => void;
+  onRange?: (r: PictureAnswer['range'], scale: { min: number; max: number } | null) => void;
   onMaps?: (m: Readonly<Record<string, FlatMap>>) => void;
   onTiming?: (ms: Readonly<Record<string, number>>) => void;
   onError?: (e: string | null) => void;
@@ -90,7 +93,7 @@ const FieldVolumeViewer = forwardRef<FieldVolumeHandle, FieldVolumeViewerProps>(
   const cb = useRef(p); useLayoutEffect(() => { cb.current = p; });
   const link = useRef<{ w: Worker; next: number; wait: Map<number, (m: { ok: boolean; error?: string; info?: MeshInfo; answer?: PictureAnswer }) => void> } | null>(null);
   const [info, setInfo] = useState<MeshInfo | null>(null);
-  const [range, setRange] = useState<Range | null>(null), [ranges, setRanges] = useState<PictureAnswer['ranges']>(null);
+  const [range, setRange] = useState<PictureAnswer['range']>(null), [ranges, setRanges] = useState<PictureAnswer['ranges']>(null);
   const [dir, setDir] = useState<Vec3>([1, -1, 1]);
   const [up, setUp] = useState<Vec3>([0, 0, 1]);
   const [projection, setProjection] = useState<'perspective' | 'orthographic'>('orthographic');
@@ -194,16 +197,17 @@ const FieldVolumeViewer = forwardRef<FieldVolumeHandle, FieldVolumeViewerProps>(
   }, [info, p.fields, p.fieldsKey, p.quantity.field, p.quantity.part, p.quantity.coil, p.smooth, p.whole, hiddenKey, p.bodies, p.faces, p.air, p.arrows, p.lines, p.meshLines, edges, sectionKey, p.arrowStep, p.lineCount, p.lineRadius, pump]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   // on a logarithmic scale, and on one that somebody typed, everything is read on the same one
-  const split = !p.scale && !p.log && !p.autoScale && ownScale(ranges) ? ranges : null;
+  const split = !p.scale && !p.log && !p.steps && ownScale(ranges) ? ranges : null;
   const shown = useMemo(() => {
     if (p.scale) return p.scale; if (!range || !Number.isFinite(range.lo)) return null;
-    if (p.autoScale) return p.autoScale(range);
+    if (p.steps) return { min: p.steps.edges[firstStep(p.steps, range.min)], max: p.steps.edges[p.steps.edges.length - 1] };
     if (p.log) { const hi = range.max > 0 ? range.max : 1; return { min: Math.max(range.lo, hi * 1e-4), max: hi }; }
     return split ? { min: split.rest.lo, max: split.rest.hi } : { min: range.lo, max: range.hi };
-  }, [p.scale, p.autoScale, p.log, range, split]);
+  }, [p.scale, p.steps, p.log, range, split]);
   const coilShown = useMemo(() => (split ? { min: split.coil.lo, max: split.coil.hi } : null), [split]);
   useEffect(() => { cb.current.onRange?.(range, shown); }, [range, shown]);
-  useEffect(() => { const g = engine.current; if (g && shown) { g.s.setScale({ ...shown, log: p.log, bands: N_BANDS }, coilShown); g.v.invalidate(); } }, [shown, coilShown, p.log]);
+  useEffect(() => { const g = engine.current; if (g && shown) { g.s.setScale({ ...shown, log: p.log, bands: N_BANDS, steps: p.steps }, coilShown); g.v.invalidate(); } }, [shown, coilShown, p.log, p.steps]);
+  useEffect(() => { const g = engine.current; if (g) { g.s.setMark(p.mark ?? null); g.v.invalidate(); } }, [p.mark]);
   useEffect(() => { const g = engine.current; if (g) { g.s.setColours(p.colours); g.v.invalidate(); } }, [p.colours]);
   useEffect(() => { const g = engine.current; if (g) { g.s.setLook(p.look); g.v.invalidate(); } }, [p.look]);
   useEffect(() => { const g = engine.current; if (!g) return; g.v.setProjection(projection); g.move.camera = g.v.camera; g.turn.camera = g.v.camera; }, [projection]);
@@ -234,10 +238,15 @@ const FieldVolumeViewer = forwardRef<FieldVolumeHandle, FieldVolumeViewerProps>(
 
   const linear = (s: { min: number; max: number }): FieldScale => linScale(s.min, s.max, p.unit, '', Math.max(Math.abs(s.min), Math.abs(s.max)) >= 10000 ? fmtSI : fmtFor(Math.max(Math.abs(s.min), Math.abs(s.max))));
   const scale: FieldScale | null = shown ? (p.log ? logScale(shown.min, shown.max, p.unit, '', fmtLog) : linear(shown)) : null, coilScale = coilShown ? linear(coilShown) : null;
+  // the bands of the legend, from the top down: colour and upper edge; the lowest edge stands alone under them
+  const first = p.steps && shown ? firstStep(p.steps, shown.min) : 0, nBands = p.steps ? p.steps.colours.length - first : N_BANDS;
+  const swatch = (i: number): readonly [number, number, number] => (p.steps ? p.steps.colours[p.steps.colours.length - 1 - i] : bandColor(N_BANDS - 1 - i, N_BANDS));
+  const edgeText = (i: number): string => (p.steps ? fmtFor(p.steps.edges[p.steps.edges.length - 1])(p.steps.edges[p.steps.edges.length - 1 - i]) : scale!.fmt(scale!.edge(N_BANDS - i)));
   const hasRange = !!range && Number.isFinite(range.max);
   useImperativeHandle(ref, () => ({
     fit: () => engine.current?.v.fit(),
     view: (v) => engine.current?.v.view(v),
+    closeUp: (at, half) => engine.current?.v.closeUp(at, half),
     picture: (lines = []) => new Promise((done) => {
       const g = engine.current; if (!g) { done(null); return; }
       g.v.renderer.render(g.v.scene, g.v.camera); const src = g.v.renderer.domElement, W = src.width, H = src.height, k = W / Math.max(1, host.current!.clientWidth), c = document.createElement('canvas');
@@ -246,13 +255,13 @@ const FieldVolumeViewer = forwardRef<FieldVolumeHandle, FieldVolumeViewerProps>(
       text.forEach((s, i) => { x.font = `${i ? 400 : 700} ${Math.round((i ? 12 : 14) * k)}px Arial, sans-serif`; x.fillText(s, 10 * k, (18 + 18 * i) * k); });
       if (scale && hasRange) {
         const bh = 20 * k, x0 = W - (coilScale ? 134 : 78) * k, y0 = head + 24 * k; x.font = `${Math.round(11 * k)}px Arial, sans-serif`; x.fillText(p.unit, x0, y0 - 9 * k);
-        for (let i = 0; i < N_BANDS; i++) { const [r, gr, b] = bandColor(N_BANDS - 1 - i, N_BANDS); x.fillStyle = `rgb(${r},${gr},${b})`; x.fillRect(x0, y0 + i * bh, 16 * k, bh + 1); }
-        x.fillStyle = '#111827'; for (let i = 0; i <= N_BANDS; i++) x.fillText(scale.fmt(scale.edge(N_BANDS - i)), x0 + 21 * k, y0 + i * bh + 4 * k);
+        for (let i = 0; i < nBands; i++) { const [r, gr, b] = swatch(i); x.fillStyle = `rgb(${r},${gr},${b})`; x.fillRect(x0, y0 + i * bh, 16 * k, bh + 1); }
+        x.fillStyle = '#111827'; for (let i = 0; i <= nBands; i++) x.fillText(edgeText(i), x0 + 21 * k, y0 + i * bh + 4 * k);
         if (coilScale) { for (let i = 0; i <= N_BANDS; i++) x.fillText(coilScale.fmt(coilScale.edge(N_BANDS - i)), x0 + 77 * k, y0 + i * bh + 4 * k); x.fillText(p.restText ?? '', x0 + 21 * k, y0 + (N_BANDS + 1) * bh); x.fillText(p.coilText ?? '', x0 + 77 * k, y0 + (N_BANDS + 1) * bh); }
       }
       c.toBlob((b) => done(b), 'image/png');
     }),
-  }), [p.title, p.unit, p.restText, p.coilText, scale, coilScale, hasRange]);
+  }), [p.title, p.unit, p.restText, p.coilText, p.steps, scale, coilScale, hasRange]);   // eslint-disable-line react-hooks/exhaustive-deps -- the bands follow steps and scale
 
   const onView = (v: StandardView): void => engine.current?.v.view(v), cubeLabel = useCallback((v: StandardView) => t(`cube.${v}`), [t]);
   const polar = hover ? { r: Math.hypot(hover.hit.p[0], hover.hit.p[1]), a: ((Math.atan2(hover.hit.p[1], hover.hit.p[0]) * 180) / Math.PI + 360) % 360 } : null;
@@ -272,8 +281,8 @@ const FieldVolumeViewer = forwardRef<FieldVolumeHandle, FieldVolumeViewerProps>(
         <Box sx={{ mb: 0.75, fontWeight: 700 }}>{p.unit}</Box>
         {coilScale && <Box data-testid="field-volume-two-scales" sx={{ display: 'flex', ml: '22px', mb: 1, fontWeight: 700 }}><Box sx={{ width: 50 }}>{p.restText}</Box><Box>{p.coilText}</Box></Box>}
         <Box sx={{ display: 'flex' }}>
-          <Box>{Array.from({ length: N_BANDS }, (_, i) => { const c = bandColor(N_BANDS - 1 - i, N_BANDS); return <Box key={i} sx={{ width: 16, height: 17, bgcolor: `rgb(${c.map(Math.round).join(',')})` }} />; })}</Box>
-          <Box sx={{ position: 'relative', width: 44, ml: 0.75 }}>{Array.from({ length: N_BANDS + 1 }, (_, i) => <Box key={i} sx={{ position: 'absolute', top: 17 * i - 7, lineHeight: '14px', whiteSpace: 'nowrap' }}>{scale.fmt(scale.edge(N_BANDS - i))}</Box>)}</Box>
+          <Box>{Array.from({ length: nBands }, (_, i) => { const c = swatch(i); return <Box key={i} sx={{ width: 16, height: 17, bgcolor: `rgb(${c.map(Math.round).join(',')})` }} />; })}</Box>
+          <Box sx={{ position: 'relative', width: 44, ml: 0.75 }}>{Array.from({ length: nBands + 1 }, (_, i) => <Box key={i} sx={{ position: 'absolute', top: 17 * i - 7, lineHeight: '14px', whiteSpace: 'nowrap' }}>{edgeText(i)}</Box>)}</Box>
           {coilScale && <Box sx={{ position: 'relative', width: 44, ml: 0.75 }}>{Array.from({ length: N_BANDS + 1 }, (_, i) => <Box key={i} sx={{ position: 'absolute', top: 17 * i - 7, lineHeight: '14px', whiteSpace: 'nowrap' }}>{coilScale.fmt(coilScale.edge(N_BANDS - i))}</Box>)}</Box>}
         </Box>
       </Box>}

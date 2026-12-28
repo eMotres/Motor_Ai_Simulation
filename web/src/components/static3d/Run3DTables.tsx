@@ -8,13 +8,13 @@ import HelpTip from '../common/HelpTip';
 import LossBarList from '../common/LossBarList';
 import { useRememberedView } from '../../lib/useRememberedView';
 import { Card, useChangeWords } from './run3dUi';
-import { fmt, fmtDiff, curvesOf, harmonicsOf, lossParts, span, thousands, when, type RunDoc, type TableRow } from './run3dModel';
+import { fmt, fmtDiff, curvesOf, harmonicsOf, lossParts, MAGNET_LIMIT_PCT, span, thousands, when, type RunDoc, type TableRow } from './run3dModel';
 
 const cell = { fontSize: 13, py: 0.5, px: 0.5, whiteSpace: 'nowrap' } as const;
 /** Notes that change what a number is worth: they are seen, not only found under the pointer. */
 const SEEN = ['few_angles', 'sampled', 'ref_few_steps', 'ref_other_temp', 'ref_at_current', 'knee', 'sleeve_not_asked'];
 /** Up to here the row stays plain: the limit is 2 % of the remanence lost for good, and a few cells at an edge are always beyond the knee. */
-const MAGNET_LIMIT_PCT = 2, OF_THE_MAGNET = ['magnet_lost_pct', 'demag_volume_pct'];
+const OF_THE_MAGNET = ['magnet_lost_pct', 'demag_volume_pct'];
 /** Two motors differ by tenths of a percent in efficiency. */
 const digits = (r: TableRow): number => (r.key === 'efficiency_pct' ? 4 : 3);
 /** Every figure of the run as a tile: the 3-D number, under it the stored 2-D one and by how much they differ.  `said`: numbers of the run that its notes name. */

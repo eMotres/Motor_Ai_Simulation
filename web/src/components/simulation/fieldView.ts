@@ -173,11 +173,14 @@ export {
 } from '../../modules/viewer3d';
 export type { Mapping, FieldScale, FieldProbeData } from '../../modules/viewer3d';
 import type { FieldScale, FieldProbeData } from '../../modules/viewer3d';
+import { DAMAGE, DAMAGED_ALL_OVER, firstStep } from '../../lib/fieldSteps';
 import { N_BANDS, bandColor, linScale, logScale, normaliser, pctl, fmt2, fmt0, fmtAuto, fmtSI, floorOf, powScale, rankScale, edgesScale } from '../../modules/viewer3d';
 
 export interface FieldView {
   geometry: THREE.BufferGeometry | null;
   scale: FieldScale | null;
+  /** colours of the bands when they are not the rainbow */
+  palette?: [number, number, number][];
   /** hover readout source — same triangles the geometry drew */
   probe?: FieldProbeData | null;
   /** raw display-unit value per drawn VERTEX, before normalisation.  The shared
@@ -201,6 +204,10 @@ type Source = {
   /** which triangles are drawn at all */
   include: (ti: number, dom: number) => boolean;
   scale: FieldScale;
+  /** draw every triangle with its own value, not with averages at the nodes */
+  flat?: boolean;
+  /** colours of the bands when they are not the rainbow */
+  palette?: [number, number, number][];
   /** sorted sample, for a rank ('equalised') mapping */
   sorted?: Float64Array;
 };
@@ -483,19 +490,20 @@ function sourceFor(payload: FemPayload, mode: string, o: ViewOpts): Source | nul
     // bottom band swallows the destroyed corners.  Falls back to the
     // auto-range only when the whole magnet sits below 90 % — there the
     // fixed top bands would all be empty.
-    const DEMAG_EDGES = [0, 50, 70, 80, 85, 90, 93, 95, 97, 98, 99, 100];
     const fixed = hi * 100 >= 90;
     // The band EDGES stay fixed (comparable between runs), but the bar starts
     // at the band the field's minimum falls in: a magnet that kept 98–100 %
     // does not need the 0…97 % bands drawn (user 2026-09-09: "why does the
     // scale start from 0?").  At least the top two bands are always shown.
     const loPct = lo * 100;
-    const firstIdx = Math.max(0, Math.min(DEMAG_EDGES.length - 3,
-      DEMAG_EDGES.findIndex((e) => e > loPct) - 1));
-    const edges = DEMAG_EDGES.slice(firstIdx);
+    const firstIdx = firstStep(DAMAGE, loPct);
+    const edges = DAMAGE.edges.slice(firstIdx);
     return {
       elem: (ti) => (dc ? Math.max(0, Math.min(1, dc[ti])) : 1) * 100,
       include: (_ti, d) => classOf(d) === 3,
+      flat: true,                                         // averaging with its neighbours would hide a damaged corner
+      // the colour belongs to the value: undamaged pale, damaged strong (owner 2026-12-28)
+      palette: fixed ? DAMAGE.colours.slice(firstIdx) : DAMAGED_ALL_OVER,
       scale: fixed
         ? edgesScale(edges, '% Br',
                      `irreversible demagnetisation — % of Br remaining (fixed 1 % bands near 100 %; bar starts at the ${edges[0]} % band, where this magnet's minimum lies)`,
@@ -557,7 +565,7 @@ export function buildFieldView(payload: FemPayload | null, mode: string,
   // Area-weighted nodal average, per (vertex, material class).  Only for
   // element-constant sources — a nodal scalar is already continuous.
   let nodal: Map<number, number> | null = null;
-  if (src.elem) {
+  if (src.elem && !src.flat) {
     const sum = new Map<number, number>();
     const wgt = new Map<number, number>();
     for (const ti of kept) {
@@ -604,7 +612,7 @@ export function buildFieldView(payload: FemPayload | null, mode: string,
       positions[p++] = vertices[iv][0] * S;
       positions[p++] = vertices[iv][1] * S;
       positions[p++] = 0;
-      const v = nodal ? (nodal.get(iv * N_CLASS + cls) ?? 0) : src.node!(iv);
+      const v = src.flat ? src.elem!(ti) : nodal ? (nodal.get(iv * N_CLASS + cls) ?? 0) : src.node!(iv);
       raw[q] = v;
       vals[q++] = norm(v);
       sx += vertices[iv][0] * S; sy += vertices[iv][1] * S; sv += v;
@@ -619,7 +627,7 @@ export function buildFieldView(payload: FemPayload | null, mode: string,
   g.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   g.setAttribute('aVal', new THREE.BufferAttribute(vals, 1));
   return {
-    geometry: g, scale: src.scale,
+    geometry: g, scale: src.scale, palette: src.palette,
     probe: { cx: pcx, cy: pcy, val: pv, cls: pcl },
     vertexValues: raw,
     vMin: Number.isFinite(vMin) ? vMin : null,
@@ -781,6 +789,7 @@ export function emOutputs(
     probe: view.probe ?? null,
     // What the viewer's Part menu re-colours one part from (2026-09-06).
     vertexValues: view.vertexValues ?? undefined,
+    palette: view.palette,
     // Names the material the max/min marker landed in.  Same job the mechanical
     // adapter's `part_names` lookup does — one contract, two vocabularies.
     classLabel: emClassName,

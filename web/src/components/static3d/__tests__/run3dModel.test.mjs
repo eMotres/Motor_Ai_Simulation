@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import {
-  canShow, curvesOf, harmonicsOf, lossParts, countOf, DENSITIES, endFace, fieldsNeeded, keptScale, fmt, fmtDiff, freeId, idle, linkedRow, modeOf, modesOf, newSection, NEW_KINDS, ofOtherPoint, partGroups, periodRows, pickRun, pointOf2d, problemText, QUANTITIES, quantityOf, readSections, span, startSections, typed, waitsFor, withMode, shown } from '../run3dModel.ts';
+  canShow, curvesOf, harmonicsOf, lossParts, countOf, DENSITIES, endFace, fieldsNeeded, placeOf, sectionsAt, fmt, fmtDiff, freeId, idle, linkedRow, modeOf, modesOf, newSection, NEW_KINDS, ofOtherPoint, partGroups, periodRows, pickRun, pictureSection, pointOf2d, problemText, QUANTITIES, quantityOf, readSections, span, startSections, typed, waitsFor, withMode, shown } from '../run3dModel.ts';
+import { evenSteps, firstStep } from '../../../lib/fieldSteps.ts';
 
 const REACH = { r: 20, z0: -6, z1: 6 };
 const read = (p) => fs.readFileSync(new URL(p, import.meta.url), 'utf8');
@@ -37,9 +38,23 @@ test('the maps are those of the 2-D page, in its order, without the potential th
   assert.equal(ids[0], 'Az');
   assert.deepEqual(QUANTITIES.map((q) => q.id), ids.slice(1));
 });
-test('the scale of what a magnet keeps goes to 100 % and starts at a band edge', () => {
-  assert.deepEqual([100, 99.6, 98, 96.2, 72, 12, -1].map((min) => keptScale({ min }).min), [98, 98, 98, 95, 70, 0, 0]);
-  assert.equal(keptScale({ min: 100 }).max, 100);
+test('demagnetisation: a value has one colour everywhere, undamaged pale, and an undamaged magnet shows its two top bands', () => {
+  const d = quantityOf('Demag').steps; assert.equal(d.edges.length, d.colours.length + 1);
+  assert.deepEqual([100, 99.6, 98, 96.2, 72, 12, -1].map((v) => d.edges[firstStep(d, v)]), [98, 98, 98, 95, 70, 0, 0]);
+  const strength = d.colours.map((c) => Math.max(...c) - Math.min(...c)); assert.ok(strength.at(-1) < 15 && strength.slice(0, -1).every((s) => s > 50));
+  assert.deepEqual(evenSteps(d, 0, 22).edges, [0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22]);
+});
+test('Show: the place is that of the asked quantity, and the plane goes through it with nothing else cut away', () => {
+  const r = { of: 'br_left_pct', min: 12, max: 100, minAt: [30, 5, 9.5], maxAt: [1, 2, 3], minReg: 4, maxReg: 5 };
+  assert.deepEqual(placeOf(quantityOf('Demag'), r), { value: 12, p: [30, 5, 9.5], part: 4 });
+  assert.equal(placeOf(quantityOf('Bmag'), r), null);
+  assert.equal(placeOf(quantityOf('Bmag'), { ...r, of: 'B' }).value, 100);
+  assert.equal(placeOf(quantityOf('J'), { ...r, of: 'coil_J', min: -200 }).value, -200);
+  const reach = { r: 50, z0: -12, z1: 12 }, start = startSections(reach, 30), got = sectionsAt(start, [30, 5, 9.5], reach, 30), s = got.list.find((x) => x.id === got.id);
+  assert.deepEqual([s.kind, s.pos, s.on, s.cut, !!s.flip], ['z', 9.5, true, true, false]);
+  assert.deepEqual(got.list.filter((x) => x.on && x.cut).map((x) => x.id), [got.id]);
+  let full = start; while (pictureSection(full.map((x) => (x.kind === 'z' ? { ...x, kind: 'x' } : x)), reach, 30)) full = [...full.map((x) => (x.kind === 'z' ? { ...x, kind: 'x' } : x)), newSection('x', freeId(full), reach, 30)];
+  full = full.map((x) => (x.kind === 'z' ? { ...x, kind: 'x' } : x)); assert.equal(sectionsAt(full, [1, 2, 3], reach, 30).list.length, full.length);
 });
 test('numbers: three digits, a true minus for a difference, a dash for nothing', () => {
   assert.deepEqual([1.8437, 0.000911, 12, 0, -0.00000001, 123456, null, NaN].map((v) => fmt(v)), ['1.84', '9.11e-4', '12.0', '0', '-1.00e-8', '123456', '–', '–']);

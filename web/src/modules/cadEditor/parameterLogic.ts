@@ -55,3 +55,10 @@ export type Version = { version: string; number: number; format: 'sc' | 'json'; 
 export function isOlder(versions: Version[], opened: string | undefined): boolean {
   return !!opened && versions.length > 0 && versions[0].version !== opened && versions.some((item) => item.version === opened);
 }
+
+/** Percent of the editor's own loading bar (its `aria-valuenow`); null when it says nothing usable. */
+export function loadPercent(raw: string | null | undefined): number | null {
+  if (raw === null || raw === undefined || raw.trim() === '') return null;
+  const value = Number(raw);
+  return Number.isFinite(value) && value >= 0 && value <= 100 ? Math.floor(value) : null;
+}

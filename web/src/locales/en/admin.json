@@ -501,7 +501,13 @@
     "versions": "Versions",
     "view": "Open this version",
     "returnTo": "Return to this version",
-    "rebuilding": "Rebuilding…",
+    "stage": {
+      "downloading": "Downloading the editor (once)",
+      "starting": "Starting the editor",
+      "opening": "Opening the model",
+      "rebuilding": "Rebuilding the model",
+      "saving": "Saving"
+    },
     "unsaved": "Discard unsaved model changes?",
     "name": "Name",
     "application": "Application",

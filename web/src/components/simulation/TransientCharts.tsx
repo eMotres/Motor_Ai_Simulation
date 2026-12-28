@@ -10,7 +10,7 @@ import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { whenVisible } from '../../lib/pageVisible';
 import {
-  Box, Paper, Typography, Tooltip, CircularProgress, TextField,
+  Box, MenuItem, Paper, Select, Typography, Tooltip, CircularProgress, TextField,
 } from '@mui/material';
 import {
   ResponsiveContainer, LineChart, Line, XAxis, YAxis,
@@ -47,7 +47,11 @@ import {
 import HelpTip from '../common/HelpTip';
 import SolveGate from '../common/SolveGate';
 import { SIM_BLOCK_SX } from './simLayout';
-import PlotCard, { MoreCharts } from './PlotCard';
+import PlotCard from './PlotCard';
+import { CHART_IDS, type ChartId } from '../../lib/simPage';
+import { waveSpectrum } from '../../lib/waveSpectrum';
+import { useRememberedView } from '../../lib/useRememberedView';
+import { oneOf } from '../../lib/viewMemory';
 import { nsT } from '../../i18n/nsT';
 
 const txs = nsT('simulation');
@@ -55,7 +59,6 @@ const txs = nsT('simulation');
 // Spectrum colours shared by every harmonic chart (torque = the reference).
 const SPEC_BAR = '#3b82f6';
 const SPEC_HI = '#f59e0b';
-const THD_MAX_ORDER = 25;
 
 interface TransientPayload {
   // Frontend-only stamp: the geometry signature this run was computed for.
@@ -284,7 +287,7 @@ interface Props {
    *  progress poll, no restore from the workbench's localStorage, no history / recompute / refine controls, no
    *  comparison with the live geometry.  The project members' Simulation view uses it. */
   readOnly?: boolean;
-  /** the Electromagnetic page: the pieces go into the page's own grid (areas `status`, `torque`, `volt`, `more`) instead of one long card */
+  /** the Electromagnetic page: the pieces go into the page's own grid (areas `status`, `chart`, `spectrum`) instead of one long card */
   page?: boolean;
   /** where the page's result head keeps the history button */
   historySlot?: HTMLElement | null;
@@ -1440,88 +1443,14 @@ const TransientCharts: React.FC<Props> = ({ gamma_deg = 0, I_phase_rms = 85, onS
     });
   }, [data]);
 
-  // Phase-voltage harmonic spectrum — client-side DFT of V(t) over the stored
-  // window (N samples = n_periods electrical periods, so harmonic h lives in
-  // bin h·n_periods).  Magnitudes of the three phases are averaged: a balanced
-  // machine has identical per-phase spectra, so averaging only suppresses
-  // numerical asymmetry.  THD = √(ΣV_h², h≥2) / V₁.
-  const vharm = React.useMemo(() => {
-    if (!data?.V_A?.length) return null;
-    const N = data.V_A.length;
-    const P = Math.max(1, Math.round(data.n_periods || 1));
-    const hMax = Math.floor(N / (2 * P)) - 1;
-    if (hMax < 1) return null;
-    const phases = [data.V_A, data.V_B, data.V_C].filter(a => a?.length === N);
-    const mag = (h: number) => {
-      let sum = 0;
-      for (const v of phases) {
-        let re = 0, im = 0;
-        const w = (2 * Math.PI * h * P) / N;
-        for (let n = 0; n < N; n++) {
-          // Edge samples of the dψ/dt central difference can be NaN/null in
-          // older stored runs — treat them as 0 instead of poisoning the DFT.
-          const x = Number.isFinite(v[n]) ? v[n] : 0;
-          re += x * Math.cos(w * n); im -= x * Math.sin(w * n);
-        }
-        sum += (2 / N) * Math.hypot(re, im);
-      }
-      return sum / phases.length;
-    };
-    const rows = [];
-    for (let h = 1; h <= hMax; h++) rows.push({ order: h, amp: mag(h) });
-    const v1 = rows[0].amp;
-    // THD keeps its old order range (2..25) so the numbers do not move; the
-    // chart shows every resolved order, like the torque spectrum.
-    const thd = v1 > 1e-9
-      ? 100 * Math.sqrt(rows.slice(1).reduce((s, r) => s + (r.order <= THD_MAX_ORDER ? r.amp * r.amp : 0), 0)) / v1
-      : 0;
-    // Line-to-line THD: triplens (3/9/15…) are zero-sequence and cancel in the
-    // line voltage of a wye winding, so only non-triplen orders count — this is
-    // the number a sinusoidal FOC drive actually fights (CIANO-S target < 5%).
-    const thdLL = v1 > 1e-9
-      ? 100 * Math.sqrt(rows.slice(1).reduce((s, r) => s + (r.order % 3 !== 0 && r.order <= THD_MAX_ORDER ? r.amp * r.amp : 0), 0)) / v1
-      : 0;
-    return { rows: rows.map(r => ({ ...r, pct: v1 > 1e-9 ? (100 * r.amp / v1) : 0 })), v1, thd, thdLL };
-  }, [data]);
-
-  // Line-to-line voltage harmonic spectrum — DFT of the ACTUAL line voltages
-  // of the chart above (lib/lineVoltages; 3-pair magnitude average, same convention as
-  // the backend summary THD_LL).  Triplen (3/9/15…) orders cancel in the
-  // differences by physics, so their bars sit at ≈0 here — the visual proof of
-  // why THD_LL excludes them; residual triplen bars expose phase unbalance.
-  // The THD of this spectrum IS the line-to-line THD a sinusoidal FOC drive
-  // fights, and V₁_LL ≈ √3·V₁_phase in star, V₁_phase in delta.
+  // The harmonics of the stored waveforms (lib/waveSpectrum): the phase currents, the phase voltages, and the line voltages of the chart above, whose triplen
+  // orders cancel by physics, so that bars left there show an unbalance of the phases.  V₁_LL ≈ √3·V₁_phase in star, V₁_phase in delta.
+  const iharm = React.useMemo(() => (data?.I_A?.length ? waveSpectrum([data.I_A, data.I_B, data.I_C], data.n_periods) : null), [data]);
+  const vharm = React.useMemo(() => (data?.V_A?.length ? waveSpectrum([data.V_A, data.V_B, data.V_C], data.n_periods) : null), [data]);
   const vllHarm = React.useMemo(() => {
-    if (!data?.V_A?.length || !data?.V_B?.length || !data?.V_C?.length
-        || data.V_B.length !== data.V_A.length
-        || data.V_C.length !== data.V_A.length) return null;
-    const N = data.V_A.length;
-    const P = Math.max(1, Math.round(data.n_periods || 1));
-    const hMax = Math.floor(N / (2 * P)) - 1;
-    if (hMax < 1) return null;
-    const delta = isDelta(data.summary?.star_delta);
-    const line = data.V_A.map((a, i) => lineVoltages(a, data.V_B[i], data.V_C[i], delta));
-    const pairs = [0, 1, 2].map((k) => line.map((v) => v[k]));
-    const rows = [];
-    for (let h = 1; h <= hMax; h++) {
-      const w = (2 * Math.PI * h * P) / N;
-      let m = 0;
-      for (const vll of pairs) {
-        let re = 0, im = 0;
-        for (let n = 0; n < N; n++) {
-          re += vll[n] * Math.cos(w * n); im -= vll[n] * Math.sin(w * n);
-        }
-        m += (2 / N) * Math.hypot(re, im);
-      }
-      rows.push({ order: h, amp: m / pairs.length });
-    }
-    const v1 = rows[0].amp;
-    // THD keeps its old order range (2..25) so the numbers do not move; the
-    // chart shows every resolved order, like the torque spectrum.
-    const thd = v1 > 1e-9
-      ? 100 * Math.sqrt(rows.slice(1).reduce((s, r) => s + (r.order <= THD_MAX_ORDER ? r.amp * r.amp : 0), 0)) / v1
-      : 0;
-    return { rows: rows.map(r => ({ ...r, pct: v1 > 1e-9 ? (100 * r.amp / v1) : 0 })), v1, thd };
+    if (!data?.V_A?.length || data.V_B?.length !== data.V_A.length || data.V_C?.length !== data.V_A.length) return null;
+    const delta = isDelta(data.summary?.star_delta), line = data.V_A.map((a, i) => lineVoltages(a, data.V_B[i], data.V_C[i], delta));
+    return waveSpectrum([0, 1, 2].map((k) => line.map((v) => v[k])), data.n_periods);
   }, [data]);
 
   // One look for every spectrum (owner 2026-11-29: «все в одном стиле везде
@@ -1530,7 +1459,7 @@ const TransientCharts: React.FC<Props> = ({ gamma_deg = 0, I_phase_rms = 85, onS
   // resolve stay empty (null), never a fake zero.
   const specMax = Math.max(
     harmRows.reduce((m, r) => Math.max(m, r.order), 0),
-    vharm?.rows.length ?? 0, vllHarm?.rows.length ?? 0);
+    vharm?.rows.length ?? 0, vllHarm?.rows.length ?? 0, iharm?.rows.length ?? 0);
   const onAxis = <R extends { order: number }>(rows: R[]) => {
     if (!rows.every(r => Number.isInteger(r.order))) return rows;
     const by = new Map(rows.map(r => [r.order, r]));
@@ -1538,6 +1467,7 @@ const TransientCharts: React.FC<Props> = ({ gamma_deg = 0, I_phase_rms = 85, onS
       by.get(i + 1) ?? ({ order: i + 1, amp: null, pct: null } as unknown as R));
   };
 
+  const [chart, setChart] = useRememberedView<ChartId>('simulation.chart', 'torque', oneOf(CHART_IDS));
   const torquePlot = (
     <ResponsiveContainer width="100%" height="100%">
       <LineChart data={rows} margin={{ top: 8, right: 10, left: 0, bottom: 16 }}>
@@ -1595,6 +1525,102 @@ const TransientCharts: React.FC<Props> = ({ gamma_deg = 0, I_phase_rms = 85, onS
       </LineChart>
     </ResponsiveContainer>
   );
+  const currentPlot = (
+    <ResponsiveContainer width="100%" height="100%">
+      <LineChart data={rows} margin={{ top: 8, right: 10, left: 0, bottom: 16 }}>
+        <CartesianGrid {...GRID}/>
+        <XAxis dataKey="t_ms" tick={AXIS} tickFormatter={fmtMs}
+          label={{ value: 't [ms]', position: 'insideBottom',
+            offset: -4, style: { fontSize: 10, fill: 'var(--text-4)' } }}/>
+        <YAxis tick={AXIS}
+          label={{ value: 'I [A]', angle: -90,
+            position: 'insideLeft', offset: 12,
+            style: { fontSize: 10, fill: 'var(--text-4)' } }}/>
+        <RcTooltip {...TOOLTIP}/>
+        <Legend verticalAlign="top" height={20} wrapperStyle={{ fontSize: 10 }}/>
+        <Line type="monotone" dataKey="I_A" stroke="#ef4444"
+          name="I_A" strokeWidth={1.25}
+          dot={(d: any) => <circle key={d.index} cx={d.cx} cy={d.cy}
+            r={1.5} fill={d.stroke} stroke="none"/>}
+          activeDot={{ r: 2 }}
+          isAnimationActive={false}/>
+        <Line type="monotone" dataKey="I_B" stroke="#10b981"
+          name="I_B" strokeWidth={1.25}
+          dot={(d: any) => <circle key={d.index} cx={d.cx} cy={d.cy}
+            r={1.5} fill={d.stroke} stroke="none"/>}
+          activeDot={{ r: 2 }}
+          isAnimationActive={false}/>
+        <Line type="monotone" dataKey="I_C" stroke="#60a5fa"
+          name="I_C" strokeWidth={1.25}
+          dot={(d: any) => <circle key={d.index} cx={d.cx} cy={d.cy}
+            r={1.5} fill={d.stroke} stroke="none"/>}
+          activeDot={{ r: 2 }}
+          isAnimationActive={false}/>
+      </LineChart>
+    </ResponsiveContainer>
+  );
+  const phaseVPlot = (
+    <ResponsiveContainer width="100%" height="100%">
+      <LineChart data={rows} margin={{ top: 8, right: 10, left: 0, bottom: 16 }}>
+        <CartesianGrid {...GRID}/>
+        <XAxis dataKey="t_ms" tick={AXIS} tickFormatter={fmtMs}
+          label={{ value: 't [ms]', position: 'insideBottom',
+            offset: -4, style: { fontSize: 10, fill: 'var(--text-4)' } }}/>
+        <YAxis tick={AXIS}
+          label={{ value: 'V [V]', angle: -90,
+            position: 'insideLeft', offset: 12,
+            style: { fontSize: 10, fill: 'var(--text-4)' } }}/>
+        <RcTooltip {...TOOLTIP}/>
+        <Legend verticalAlign="top" height={20} wrapperStyle={{ fontSize: 10 }}/>
+        <Line type="monotone" dataKey="V_A" stroke="#ef4444"
+          name="V_A" strokeWidth={1.25}
+          dot={(d: any) => <circle key={d.index} cx={d.cx} cy={d.cy}
+            r={1.5} fill={d.stroke} stroke="none"/>}
+          activeDot={{ r: 2 }}
+          isAnimationActive={false}/>
+        <Line type="monotone" dataKey="V_B" stroke="#10b981"
+          name="V_B" strokeWidth={1.25}
+          dot={(d: any) => <circle key={d.index} cx={d.cx} cy={d.cy}
+            r={1.5} fill={d.stroke} stroke="none"/>}
+          activeDot={{ r: 2 }}
+          isAnimationActive={false}/>
+        <Line type="monotone" dataKey="V_C" stroke="#60a5fa"
+          name="V_C" strokeWidth={1.25}
+          dot={(d: any) => <circle key={d.index} cx={d.cx} cy={d.cy}
+            r={1.5} fill={d.stroke} stroke="none"/>}
+          activeDot={{ r: 2 }}
+          isAnimationActive={false}/>
+      </LineChart>
+    </ResponsiveContainer>
+  );
+  /** A spectrum as bars; `hi`: the orders in orange. */
+  const specPlot = (from: { order: number; amp: number; pct: number }[], unit: string, hi: (order: number) => boolean, says: (amp: number, pct?: number) => string) => (
+    <ResponsiveContainer width="100%" height="100%">
+      <BarChart data={onAxis(from)} margin={{ top: 8, right: 10, left: 0, bottom: 16 }}>
+        <CartesianGrid {...GRID}/>
+        <XAxis dataKey="order" tick={AXIS} interval={page ? 'preserveStart' : 0}
+          label={{ value: 'harmonic order (n × f_elec)', position: 'insideBottom',
+            offset: -4, style: { fontSize: 10, fill: 'var(--text-4)' } }}/>
+        <YAxis tick={AXIS}
+          label={{ value: `amp [${unit}]`, angle: -90,
+            position: 'insideLeft', offset: 12,
+            style: { fontSize: 10, fill: 'var(--text-4)' } }}/>
+        <RcTooltip {...TOOLTIP}
+          labelFormatter={(v: number) => `harmonic n = ${v}`}
+          formatter={(val: number, _n: string, p: any) => [says(Number(val), p?.payload?.pct), 'amplitude']}/>
+        <Bar dataKey="amp" isAnimationActive={false}>
+          {onAxis(from).map((r, i) => (
+            <Cell key={i} fill={hi(r.order) ? SPEC_HI : SPEC_BAR}/>
+          ))}
+        </Bar>
+      </BarChart>
+    </ResponsiveContainer>
+  );
+  const first = (n: number) => n === 1;
+  const torqueSpec = harmRows.length > 0 ? specPlot(harmRows, 'N·m', (n) => n % 6 === 0, (a, p) => `${a.toPrecision(4)} N·m  (${p?.toPrecision(3)} % of T_avg)`) : null;
+  const currentSpec = iharm && specPlot(iharm.rows, 'A', first, (a, p) => `${a.toFixed(2)} A  (${p?.toFixed(1)} % of I₁)`);
+  const phaseVSpec = vharm && specPlot(vharm.rows, 'V', first, (a, p) => `${a.toFixed(2)} V  (${p?.toFixed(1)} % of V₁)`);
+  const lineVSpec = vllHarm && specPlot(vllHarm.rows, 'V', first, (a, p) => `${a.toFixed(2)} V  (${p?.toFixed(1)} % of V₁_LL)`);
   // ── the charts, one piece each: the page places them in its grid, a read-only view stacks them in this order ──
   const lossPlot = data ? (
       <ResponsiveContainer width="100%" height="100%">
@@ -1648,6 +1674,8 @@ const TransientCharts: React.FC<Props> = ({ gamma_deg = 0, I_phase_rms = 85, onS
         </LineChart>
       </ResponsiveContainer>
   ) : null;
+  /** the charts with a head of their own: a fixed height in the stack, the whole card on the page */
+  const tall = (height: number) => (page ? { height: '100%', display: 'flex', flexDirection: 'column', '& > .recharts-responsive-container': { flex: 1, minHeight: 0 } } as const : { height });
   const charts = data ? {
     /* ── Torque ── */
     torque: (<Box sx={{ height: 220 }}>
@@ -1666,27 +1694,7 @@ const TransientCharts: React.FC<Props> = ({ gamma_deg = 0, I_phase_rms = 85, onS
           <span style={{ color: 'var(--text-4)', marginLeft: 6, fontSize: 11, cursor: 'help' }}>ⓘ</span>
         </Tooltip>
       </Typography>
-      <ResponsiveContainer width="100%" height="100%">
-        <BarChart data={onAxis(harmRows)} margin={{ top: 8, right: 10, left: 0, bottom: 16 }}>
-          <CartesianGrid {...GRID}/>
-          <XAxis dataKey="order" tick={AXIS} interval={0}
-            label={{ value: 'harmonic order (n × f_elec)', position: 'insideBottom',
-              offset: -4, style: { fontSize: 10, fill: 'var(--text-4)' } }}/>
-          <YAxis tick={AXIS}
-            label={{ value: 'amp [N·m]', angle: -90,
-              position: 'insideLeft', offset: 12,
-              style: { fontSize: 10, fill: 'var(--text-4)' } }}/>
-          <RcTooltip {...TOOLTIP}
-            labelFormatter={(v: number) => `harmonic n = ${v}`}
-            formatter={(val: number, _n: string, p: any) =>
-              [`${Number(val).toPrecision(4)} N·m  (${p?.payload?.pct?.toPrecision(3)} % of T_avg)`, 'amplitude']}/>
-          <Bar dataKey="amp" isAnimationActive={false}>
-            {onAxis(harmRows).map((r, i) => (
-              <Cell key={i} fill={r.order % 6 === 0 ? SPEC_HI : SPEC_BAR}/>
-            ))}
-          </Bar>
-        </BarChart>
-      </ResponsiveContainer>
+      {torqueSpec}
     </Box>
     ),
     /* ── Losses ── */
@@ -1703,38 +1711,7 @@ const TransientCharts: React.FC<Props> = ({ gamma_deg = 0, I_phase_rms = 85, onS
         Phase currents I_A / I_B / I_C
         <span style={{ color: 'var(--text-4)', fontWeight: 400 }}>  ·  {rows.length} points</span>
       </Typography>
-      <ResponsiveContainer width="100%" height="100%">
-        <LineChart data={rows} margin={{ top: 8, right: 10, left: 0, bottom: 16 }}>
-          <CartesianGrid {...GRID}/>
-          <XAxis dataKey="t_ms" tick={AXIS} tickFormatter={fmtMs}
-            label={{ value: 't [ms]', position: 'insideBottom',
-              offset: -4, style: { fontSize: 10, fill: 'var(--text-4)' } }}/>
-          <YAxis tick={AXIS}
-            label={{ value: 'I [A]', angle: -90,
-              position: 'insideLeft', offset: 12,
-              style: { fontSize: 10, fill: 'var(--text-4)' } }}/>
-          <RcTooltip {...TOOLTIP}/>
-          <Legend verticalAlign="top" height={20} wrapperStyle={{ fontSize: 10 }}/>
-          <Line type="monotone" dataKey="I_A" stroke="#ef4444"
-            name="I_A" strokeWidth={1.25}
-            dot={(d: any) => <circle key={d.index} cx={d.cx} cy={d.cy}
-              r={1.5} fill={d.stroke} stroke="none"/>}
-            activeDot={{ r: 2 }}
-            isAnimationActive={false}/>
-          <Line type="monotone" dataKey="I_B" stroke="#10b981"
-            name="I_B" strokeWidth={1.25}
-            dot={(d: any) => <circle key={d.index} cx={d.cx} cy={d.cy}
-              r={1.5} fill={d.stroke} stroke="none"/>}
-            activeDot={{ r: 2 }}
-            isAnimationActive={false}/>
-          <Line type="monotone" dataKey="I_C" stroke="#60a5fa"
-            name="I_C" strokeWidth={1.25}
-            dot={(d: any) => <circle key={d.index} cx={d.cx} cy={d.cy}
-              r={1.5} fill={d.stroke} stroke="none"/>}
-            activeDot={{ r: 2 }}
-            isAnimationActive={false}/>
-        </LineChart>
-      </ResponsiveContainer>
+      {currentPlot}
     </Box>),
     /* ── Voltages ── */
     phaseV: (<Box sx={{ height: 220 }}>
@@ -1745,38 +1722,7 @@ const TransientCharts: React.FC<Props> = ({ gamma_deg = 0, I_phase_rms = 85, onS
             ? ' · per-step mean — the real terminal voltage is rectangular pulses swinging the full bus; each point is the exact volt-second average of one solve step (what the winding integrated)'
             : ''}</span>
       </Typography>
-      <ResponsiveContainer width="100%" height="100%">
-        <LineChart data={rows} margin={{ top: 8, right: 10, left: 0, bottom: 16 }}>
-          <CartesianGrid {...GRID}/>
-          <XAxis dataKey="t_ms" tick={AXIS} tickFormatter={fmtMs}
-            label={{ value: 't [ms]', position: 'insideBottom',
-              offset: -4, style: { fontSize: 10, fill: 'var(--text-4)' } }}/>
-          <YAxis tick={AXIS}
-            label={{ value: 'V [V]', angle: -90,
-              position: 'insideLeft', offset: 12,
-              style: { fontSize: 10, fill: 'var(--text-4)' } }}/>
-          <RcTooltip {...TOOLTIP}/>
-          <Legend verticalAlign="top" height={20} wrapperStyle={{ fontSize: 10 }}/>
-          <Line type="monotone" dataKey="V_A" stroke="#ef4444"
-            name="V_A" strokeWidth={1.25}
-            dot={(d: any) => <circle key={d.index} cx={d.cx} cy={d.cy}
-              r={1.5} fill={d.stroke} stroke="none"/>}
-            activeDot={{ r: 2 }}
-            isAnimationActive={false}/>
-          <Line type="monotone" dataKey="V_B" stroke="#10b981"
-            name="V_B" strokeWidth={1.25}
-            dot={(d: any) => <circle key={d.index} cx={d.cx} cy={d.cy}
-              r={1.5} fill={d.stroke} stroke="none"/>}
-            activeDot={{ r: 2 }}
-            isAnimationActive={false}/>
-          <Line type="monotone" dataKey="V_C" stroke="#60a5fa"
-            name="V_C" strokeWidth={1.25}
-            dot={(d: any) => <circle key={d.index} cx={d.cx} cy={d.cy}
-              r={1.5} fill={d.stroke} stroke="none"/>}
-            activeDot={{ r: 2 }}
-            isAnimationActive={false}/>
-        </LineChart>
-      </ResponsiveContainer>
+      {phaseVPlot}
     </Box>),
     /* ── Voltage harmonic spectrum ── */
     phaseVHarm: vharm && (
@@ -1794,27 +1740,7 @@ const TransientCharts: React.FC<Props> = ({ gamma_deg = 0, I_phase_rms = 85, onS
           <span style={{ color: 'var(--text-4)', marginLeft: 6, fontSize: 11, cursor: 'help' }}>ⓘ</span>
         </Tooltip>
       </Typography>
-      <ResponsiveContainer width="100%" height="100%">
-        <BarChart data={onAxis(vharm.rows)} margin={{ top: 8, right: 10, left: 0, bottom: 16 }}>
-          <CartesianGrid {...GRID}/>
-          <XAxis dataKey="order" tick={AXIS} interval={0}
-            label={{ value: 'harmonic order (n × f_elec)', position: 'insideBottom',
-              offset: -4, style: { fontSize: 10, fill: 'var(--text-4)' } }}/>
-          <YAxis tick={AXIS}
-            label={{ value: 'amp [V]', angle: -90,
-              position: 'insideLeft', offset: 12,
-              style: { fontSize: 10, fill: 'var(--text-4)' } }}/>
-          <RcTooltip {...TOOLTIP}
-            labelFormatter={(v: number) => `harmonic n = ${v}`}
-            formatter={(val: number, _n: string, p: any) =>
-              [`${Number(val).toFixed(2)} V  (${p?.payload?.pct?.toFixed(1)} % of V₁)`, 'amplitude']}/>
-          <Bar dataKey="amp" isAnimationActive={false}>
-            {onAxis(vharm.rows).map((r, i) => (
-              <Cell key={i} fill={r.order === 1 ? SPEC_HI : SPEC_BAR}/>
-            ))}
-          </Bar>
-        </BarChart>
-      </ResponsiveContainer>
+      {phaseVSpec}
     </Box>
     ),
     /* ── Line-to-line voltages V_AB / V_BC / V_CA ── */
@@ -1844,27 +1770,7 @@ const TransientCharts: React.FC<Props> = ({ gamma_deg = 0, I_phase_rms = 85, onS
           <span style={{ color: 'var(--text-4)', marginLeft: 6, fontSize: 11, cursor: 'help' }}>ⓘ</span>
         </Tooltip>
       </Typography>
-      <ResponsiveContainer width="100%" height="100%">
-        <BarChart data={onAxis(vllHarm.rows)} margin={{ top: 8, right: 10, left: 0, bottom: 16 }}>
-          <CartesianGrid {...GRID}/>
-          <XAxis dataKey="order" tick={AXIS} interval={0}
-            label={{ value: 'harmonic order (n × f_elec)', position: 'insideBottom',
-              offset: -4, style: { fontSize: 10, fill: 'var(--text-4)' } }}/>
-          <YAxis tick={AXIS}
-            label={{ value: 'amp [V]', angle: -90,
-              position: 'insideLeft', offset: 12,
-              style: { fontSize: 10, fill: 'var(--text-4)' } }}/>
-          <RcTooltip {...TOOLTIP}
-            labelFormatter={(v: number) => `harmonic n = ${v}`}
-            formatter={(val: number, _n: string, p: any) =>
-              [`${Number(val).toFixed(2)} V  (${p?.payload?.pct?.toFixed(1)} % of V₁_LL)`, 'amplitude']}/>
-          <Bar dataKey="amp" isAnimationActive={false}>
-            {onAxis(vllHarm.rows).map((r, i) => (
-              <Cell key={i} fill={r.order === 1 ? SPEC_HI : SPEC_BAR}/>
-            ))}
-          </Bar>
-        </BarChart>
-      </ResponsiveContainer>
+      {lineVSpec}
     </Box>
     ),
     /* ── EXCITATION: what the source actually applied ──────────────
@@ -1877,7 +1783,7 @@ const TransientCharts: React.FC<Props> = ({ gamma_deg = 0, I_phase_rms = 85, onS
       no such chart, and for the imposed-current sources the applied
       waveform IS the current chart above. */
     excitation: exc && (
-    <Box sx={{ height: 230 }}>
+    <Box sx={tall(230)}>
       <Typography component="div" sx={{ fontSize: 11, fontWeight: 700, color: 'var(--text-2)',
         display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 0.5 }}>
         <span>{exc.title}</span>
@@ -1949,7 +1855,7 @@ const TransientCharts: React.FC<Props> = ({ gamma_deg = 0, I_phase_rms = 85, onS
       reproduces the line-to-line volt-second means the circuit used to
       1.4e-12 V (3e-12 worst case over the studied carriers). */
     carrier: waveA && (
-    <Box sx={{ height: 250 }}>
+    <Box sx={tall(250)}>
       <Typography sx={{ fontSize: 11, fontWeight: 700, color: 'var(--text-2)' }}>
         Line voltage V_AB — carrier resolution
         <span style={{ color: 'var(--text-4)', fontWeight: 400 }}>
@@ -2005,7 +1911,7 @@ const TransientCharts: React.FC<Props> = ({ gamma_deg = 0, I_phase_rms = 85, onS
       current.  Drawn under the carrier chart because the two are the
       same bridge seen from its two sides. */
     dcLink: dcRows && (
-    <Box sx={{ height: 230 }}>
+    <Box sx={tall(230)}>
       <Typography sx={{ fontSize: 11, fontWeight: 700, color: 'var(--text-2)' }}>
         DC-link current i_dc(t) — battery side of the bridge
         <span style={{ color: 'var(--text-4)', fontWeight: 400 }}>
@@ -2051,7 +1957,7 @@ const TransientCharts: React.FC<Props> = ({ gamma_deg = 0, I_phase_rms = 85, onS
     ),
     /* ── DC-link voltage — boost mode: the pack terminal under i_dc ── */
     dcVolt: vdcRows && (
-    <Box sx={{ height: 250 }}>
+    <Box sx={tall(250)}>
       <Typography component="div" sx={{ fontSize: 11, fontWeight: 700, color: 'var(--text-2)',
         display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 0.5 }}>
         <span>DC-link voltage v_dc(t) — pack terminal, V_oc − R_pack·i_dc</span>
@@ -2292,6 +2198,19 @@ const TransientCharts: React.FC<Props> = ({ gamma_deg = 0, I_phase_rms = 85, onS
     )}
   </>);
 
+  const thd = (h: { v1: number; thd: number } | null, unit: string) => (h ? txs('page.harmonicsNote', { v1: h.v1.toPrecision(4), unit, thd: h.thd.toFixed(1) }) : undefined);
+  const swing = Tshown.length ? Math.max(...Tshown) - Math.min(...Tshown) : 0, mean = data ? (tSign * data.T_avg_Nm).toPrecision(3) : '';
+  const pageCharts: { id: ChartId; name: string; plot: React.ReactNode; note?: string; spec?: React.ReactNode; specNote?: string }[] = !page || !charts ? [] : ([
+    // against a mean near zero (no current) a share in per cent says nothing: there the swing itself
+    { id: 'torque', plot: torquePlot, note: txs('page.torqueMean', { t: mean }), spec: torqueSpec, specNote: ripplePct > 0 && ripplePct < 1000 ? txs('page.torqueHarmNote', { t: mean, r: ripplePct.toFixed(1) }) : txs('page.torqueSwingNote', { t: mean, pp: swing.toPrecision(3) }) },
+    // the stored currents are those of one parallel path, not of the terminal
+    { id: 'currents', plot: currentPlot, note: txs('page.perBranch'), spec: currentSpec, specNote: thd(iharm, txs('page.perBranch')) },
+    { id: 'phaseV', plot: phaseVPlot, note: 'V', spec: phaseVSpec, specNote: thd(vharm, 'V') },
+    { id: 'lineV', plot: lineVPlot, note: 'V', spec: lineVSpec, specNote: thd(vllHarm, 'V') },
+    { id: 'excitation', plot: charts.excitation }, { id: 'carrier', plot: charts.carrier }, { id: 'dcLink', plot: charts.dcLink }, { id: 'dcVolt', plot: charts.dcVolt },
+  ] as { id: ChartId; plot: React.ReactNode }[]).filter((x) => !!x.plot).map((x) => ({ ...x, name: txs(`page.charts.${x.id}`) }));
+  const shownChart = pageCharts.find((x) => x.id === chart) ?? pageCharts[0];
+
   if (page) return (
     <>
       {/* gone when it has nothing to say */}
@@ -2299,18 +2218,18 @@ const TransientCharts: React.FC<Props> = ({ gamma_deg = 0, I_phase_rms = 85, onS
       {historySlot && createPortal(historyButtons, historySlot)}
       {lossPlot && (lossSlot ? createPortal(lossPlot, lossSlot) : <PlotCard area="loss" title={txs('page.lossesW')} note="W">{lossPlot}</PlotCard>)}
       {!data && !busy && !error && (
-        <Typography sx={{ gridArea: 'torque', fontSize: 13, color: 'var(--text-3)', textAlign: 'center', p: 4, border: '1px dashed var(--line)', borderRadius: 1.5 }}>
+        <Typography sx={{ gridArea: 'chart', fontSize: 13, color: 'var(--text-3)', textAlign: 'center', p: 4, border: '1px dashed var(--line)', borderRadius: 1.5 }}>
           {txs('page.noRun')}
         </Typography>
       )}
-      {data && charts && (
+      {data && shownChart && (
         <>
-          <PlotCard area="torque" title={txs('page.torque')} note={txs('page.torqueMean', { t: (tSign * data.T_avg_Nm).toPrecision(3) })}
-            tip={txs('page.stepsTip', { steps: data.n_steps_per_period, period: (data.T_period_s * 1e3).toFixed(2), hz: data.f_elec_Hz.toFixed(1) })}>{torquePlot}</PlotCard>
-          <PlotCard area="volt" title={txs('page.lineVoltages')} note={vllHarm ? txs('page.lineVoltagesNote', { v1: vllHarm.v1.toFixed(1), thd: vllHarm.thd.toFixed(1) }) : 'V'}>{lineVPlot}</PlotCard>
-          <MoreCharts>
-            {charts.torqueHarm}{charts.currents}{charts.phaseV}{charts.phaseVHarm}{charts.lineVHarm}{charts.excitation}{charts.carrier}{charts.dcLink}{charts.dcVolt}
-          </MoreCharts>
+          <PlotCard area="chart" title={shownChart.name} note={shownChart.note} height={320}
+            tip={txs('page.stepsTip', { steps: data.n_steps_per_period, period: (data.T_period_s * 1e3).toFixed(2), hz: data.f_elec_Hz.toFixed(1) })}
+            head={<Select size="small" value={shownChart.id} onChange={(e) => setChart(e.target.value as ChartId)} inputProps={{ 'aria-label': txs('page.chart') }} data-testid="sim-chart-select">
+              {pageCharts.map((x) => <MenuItem key={x.id} value={x.id} sx={{ fontSize: 13 }}>{x.name}</MenuItem>)}</Select>}>{shownChart.plot}</PlotCard>
+          <PlotCard area="spectrum" title={shownChart.spec ? txs(`page.harmonics.${shownChart.id}`) : txs('page.harmonics.none')} note={shownChart.spec ? shownChart.specNote : undefined}>
+            {shownChart.spec ?? <Typography data-testid="sim-no-spectrum" sx={{ fontSize: 13, color: 'text.secondary' }}>{txs('page.noSpectrum')}</Typography>}</PlotCard>
         </>
       )}
     </>

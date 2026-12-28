@@ -18,6 +18,7 @@ from urllib.parse import quote, urlencode
 from .run_format import OLD, OldRun, Run
 from .runner import PART
 from .settings import PRISMS
+from .coupled_result import validate as validate_coupled
 
 KEEP_PER_MOTOR = 20
 KEEP_BYTES = 10 * 10 ** 9
@@ -66,7 +67,9 @@ def open_run(run_id: str) -> Run:
     try:
         if run_id.startswith(OLD):
             return OldRun.read(cache_dir() / (run_id[len(OLD):] + ".npz"))
-        return Run.open((meshes_dir() if run_id.startswith(MESH) else runs_dir()) / run_id)
+        run = Run.open((meshes_dir() if run_id.startswith(MESH) else runs_dir()) / run_id)
+        validate_coupled(run.folder, run.doc)
+        return run
     except (OSError, ValueError) as e:
         raise KeyError(run_id) from e
 
@@ -97,7 +100,9 @@ def open_of_agent(run_id: str) -> Run:
     if m is None or at is None:
         raise KeyError(run_id)
     try:
-        return _of_agent(Run.open(at[0] / m.group(1)), m.group(2), at[1])
+        run = Run.open(at[0] / m.group(1))
+        validate_coupled(run.folder, run.doc)
+        return _of_agent(run, m.group(2), at[1])
     except (OSError, ValueError) as e:
         raise KeyError(run_id) from e
 
@@ -123,7 +128,9 @@ def _in(root: Path) -> List[Run]:
     for d in sorted(root.iterdir(), reverse=True) if root.is_dir() else []:
         if d.is_dir() and not d.name.endswith(PART):
             try:
-                out.append(Run.open(d))
+                run = Run.open(d)
+                validate_coupled(run.folder, run.doc)
+                out.append(run)
             except (OSError, ValueError):
                 continue
     return out
@@ -152,7 +159,10 @@ def older(fingerprints: Iterable[str]) -> List[Run]:
 
 
 def size(run: Run) -> int:
-    return sum(int(f.get("bytes") or 0) for f in (run.doc.get("files") or {}).values())
+    total = sum(int(f.get("bytes") or 0) for f in (run.doc.get("files") or {}).values())
+    if run.doc.get("solve_type") == "coupled":
+        total += (run.folder / "thermal.json").stat().st_size
+    return total
 
 
 def link(run: Run) -> Optional[str]:
@@ -169,7 +179,8 @@ def row(run: Run) -> Dict[str, Any]:
     return {"run_id": run.id, "created_utc": d.get("created_utc"), "finished_utc": d.get("finished_utc"), "preset": d.get("preset"), "solve_type": d.get("solve_type"),
             "duty": (d.get("inputs") or {}).get("duty"), "older": bool(d.get("older")), "cells": (d.get("mesh") or {}).get("cells"), "states": len(d.get("states") or []),
             "wall_s": (d.get("solver") or {}).get("wall_s"), "converged": (d.get("solver") or {}).get("converged"), "bytes": size(run), "link": link(run),
-            **({"ran_by": d["ran_by"]} if d.get("ran_by") else {})}
+            **({"ran_by": d["ran_by"]} if d.get("ran_by") else {}),
+            **({"thermal": {"passes": d["thermal"]["passes"], "heat_balance": d["thermal"]["heat_balance"]}} if d.get("solve_type") == "coupled" else {})}
 
 
 def delete(run_id: str) -> None:

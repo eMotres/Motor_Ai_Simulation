@@ -96,6 +96,7 @@ def solve_steady_thermal(
     volume_sinks: Optional[Sequence[Dict[str, Any]]] = None,
     lumped_nodes: Optional[Sequence[Dict[str, Any]]] = None,
     node_links: Optional[Sequence[Dict[str, Any]]] = None,
+    heat_by_tag_capture: Optional[Dict[int, float]] = None,
 ) -> Dict[str, Any]:
     """Return the solved sub-mesh, its temperature field and its heat budget.
 
@@ -937,6 +938,11 @@ def solve_steady_thermal(
     # on the same elements the solve used rather than trusted from upstream.
     # (`a_elem` was built up beside the bases — see the note there.)
     q_gen = float(np.sum(q_ord * a_elem)) * L
+    if heat_by_tag_capture is not None:
+        heat_by_tag_capture.clear()
+        for tag in np.unique(tags_ord):
+            mask = tags_ord == tag
+            heat_by_tag_capture[int(tag)] = float(np.sum((q_ord * a_elem)[mask])) * L
     # ...and the ROTOR SIDE's share of it.  Steady state fixes the rest: every
     # watt made inside the slip radius leaves either across the gap or through
     # the bore, so `q_rotor_W` is what `gap_heat_W + bore` has to add up to and

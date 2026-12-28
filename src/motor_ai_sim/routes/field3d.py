@@ -16,6 +16,7 @@ The runs are those of the caller's own workspace; an administrator also reads th
 from __future__ import annotations
 
 import logging
+import math
 import os
 import threading
 import time
@@ -136,12 +137,27 @@ def _plan(req: PlanRequest, authorization: Optional[str]) -> Dict[str, Any]:
     est, lim = None, S.limits(str(raw.get("solve_type")))
     try:
         settings = S.validate(raw)
-        problems += E.not_delivered(settings, caps)
-        problems += [e.problem for e in I.ready(inputs, settings["solve_type"], geo)]
+        if settings.get("solve_type") == "coupled":
+            if "thermal_settings" not in settings["coupled"]:
+                try:
+                    settings["coupled"]["thermal_settings"] = _coupled_cooling(inputs, authorization)
+                except (ValueError, KeyError) as exc:
+                    problems.append(S.problem("coupled.thermal_settings", "unavailable", str(exc)))
+            snapshot, limit_problems = _coupled_limits(settings["coupled"].get("limits"), inputs, mats, authorization,
+                                                       settings["coupled"]["solve_to"])
+            settings["coupled"]["limits"] = snapshot
+            problems += limit_problems
+            if not E.coupled_available():
+                problems.append(S.problem("solve_type", "not_delivered", "the prepared 3-D field source for coupled runs is not installed"))
+            problems += E.not_delivered({**settings, "solve_type": "period"}, caps)
+        else:
+            problems += E.not_delivered(settings, caps)
+        input_kind = "period" if settings["solve_type"] == "coupled" else settings["solve_type"]
+        problems += [e.problem for e in I.ready(inputs, input_kind, geo)]
         if foreign is not None and settings["solve_type"] in S.AXIS_OF_2D:
             problems.append(S.problem("daxis_deg", "foreign_axis", "the d axis of the 2-D side, %.4g deg, is another motor's: this one has it at %.4g deg; clear the field"
                                       % (inputs["daxis_deg"], foreign), value=inputs["daxis_deg"], own=foreign))
-        engine = caps["cost"].get(settings["solve_type"])
+        engine = caps["cost"].get("period" if settings["solve_type"] == "coupled" else settings["solve_type"])
         if engine:
             est = S.estimate(machine, settings, engine, ST.measured(caps["cost"], caps.get("version")))
             if inputs.get("daxis_deg") is None and settings["solve_type"] in S.AXIS_OF_2D:
@@ -152,6 +168,72 @@ def _plan(req: PlanRequest, authorization: Optional[str]) -> Dict[str, Any]:
         settings, problems = raw, problems + e.problems
     return {"inputs": inputs, "override": override, "geometry": geo, "materials": mats, "machine": machine, "machine_print": fp2, "settings": settings,
             "preset": S.preset_of(settings, presets), "presets": presets, "capabilities": caps, "limits": lim, "estimate": est, "problems": problems, "two_d": two_d}
+
+
+def _coupled_limits(raw: Optional[Dict[str, Any]], inputs: Dict[str, Any], mats: Dict[str, Any], authorization: Optional[str], mode: str) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
+    """Freeze this request's temperature cards before the queued child starts."""
+    from motor_ai_sim import winding_limit as wl
+    from motor_ai_sim import coupled_time_to_limit as ttl
+    from motor_ai_sim.material_context import get_request_materials, set_request_materials
+    from motor_ai_sim.applications import config_applications, default_application
+    from motor_ai_sim.routes.motor_view import _motor as motor_doc
+
+    named = bool(inputs.get("die") and inputs.get("config"))
+    doc = motor_doc(inputs["die"], inputs["config"], authorization)[3] if named else {}
+    applications, application_error = config_applications(doc)
+    problems = [S.problem("coupled.limits.application", "invalid", application_error)] if application_error else []
+    winding = wl.for_solve(inputs)
+    peak = wl.peak_for_solve(inputs)
+    previous_materials = get_request_materials()
+    try:
+        set_request_materials(mats)
+        magnet, _ = ttl.magnet_card_limit((mats.get("assignment") or {}).get("magnet"))
+    finally:
+        set_request_materials(previous_materials)
+    values = {"winding_continuous_c": winding, "winding_peak_c": peak,
+              "magnet_c": magnet, "application": default_application(applications)}
+    origin = {"winding_continuous_c": "configuration", "winding_peak_c": "configuration",
+              "magnet_c": "magnet_card", "application": "configuration"}
+    for key, supplied in (raw or {}).items():
+        if key in ("application", "origin") or supplied is None:
+            continue
+        value, error = wl.validate(supplied, key) if key != "magnet_c" else (None, None)
+        if key == "magnet_c":
+            try:
+                value = float(supplied) if supplied is not None and not isinstance(supplied, bool) else None
+            except (TypeError, ValueError):
+                value = None
+            if value is None or not math.isfinite(value) or not -100 <= value <= 500:
+                error = "magnet limit must be a finite temperature between -100 and 500 C"
+        if error:
+            problems.append(S.problem("coupled.limits." + key, "outside", error))
+            continue
+        values[key], origin[key] = value, "request"
+    if values["magnet_c"] is not None and magnet is not None and values["magnet_c"] > magnet:
+        values["magnet_c"], origin["magnet_c"] = magnet, "magnet_card_clamp"
+    if values["winding_peak_c"] is None:
+        values["winding_peak_c"] = values["winding_continuous_c"]
+        origin["winding_peak_c"] = origin["winding_continuous_c"]
+    if mode == "continuous" and values["winding_continuous_c"] is None and values["magnet_c"] is None:
+        problems.append(S.problem("coupled.limits", "missing", "continuous current needs a winding or magnet temperature limit"))
+    values["origin"] = origin
+    return values, problems
+
+
+def _coupled_cooling(inputs: Dict[str, Any], authorization: Optional[str]) -> Dict[str, Any]:
+    """Freeze the named motor and duty cooling before this run joins the queue."""
+    from motor_ai_sim.thermal_settings import motor_thermal_settings
+    from motor_ai_sim.duty_thermal_settings import overlay_duty_thermal_settings
+    from motor_ai_sim.routes.family import config_duties
+
+    die, config, duty = (str(inputs.get(k) or "") for k in ("die", "config", "duty"))
+    saved, _source = motor_thermal_settings(authorization, die or None, config or None)
+    cooling = dict(saved)
+    if die and config and duty:
+        duty_entry = next((entry for entry in config_duties(die, config)
+                           if isinstance(entry, dict) and str(entry.get("name") or "") == duty), {})
+        cooling = overlay_duty_thermal_settings(cooling, duty_entry)
+    return cooling
 
 
 def _deliverable(preset: Dict[str, Any], caps: Dict[str, Any]) -> Dict[str, Any]:
@@ -296,7 +378,11 @@ def _solve(run_id: str, spec: Dict[str, Any]) -> None:
         raise _JOBS.JobCancelled(run_id)
     _set(run_id, status="running", solving=time.time(), stage="mesh")
     try:
-        R.run(ST.runs_dir() / run_id, spec, lambda p: _set(run_id, **{k: p.get(k) for k in ("stage", "fraction", "text", "memory_gb")}), lambda: _cancelled(run_id))
+        if spec["settings"]["solve_type"] == "coupled":
+            on_progress = lambda p: _set(run_id, **{k: p[k] for k in ("stage", "fraction", "text", "memory_gb", "pass", "passes", "temperatures_C") if k in p})
+        else:
+            on_progress = lambda p: _set(run_id, **{k: p.get(k) for k in ("stage", "fraction", "text", "memory_gb")})
+        R.run(ST.runs_dir() / run_id, spec, on_progress, lambda: _cancelled(run_id))
     except R.RunCancelled:
         _set(run_id, status="cancelled")
         raise _JOBS.JobCancelled(run_id) from None
@@ -304,7 +390,8 @@ def _solve(run_id: str, spec: Dict[str, Any]) -> None:
         _set(run_id, status="error", error=str(e))
         raise
     _set(run_id, status="done", stage="done", fraction=1.0)
-    ST.tidy()
+    if spec["settings"]["solve_type"] != "coupled":
+        ST.tidy()
 
 
 @router.get("/progress")
@@ -365,8 +452,9 @@ def one(run_id: str, response: Response):
     response.headers["Cache-Control"] = "no-store"
     r = _run(run_id)
     d = r.doc
+    thermal = ST.validate_coupled(r.folder, d) if d.get("solve_type") == "coupled" else None
     two_d = C.stored_2d(d.get("inputs") or {}, d.get("machine_print"), d.get("geometry")) if not d.get("older") else {"missing": "no_duty"}
-    return {**{k: v for k, v in d.items() if k not in ("files", "machine_print")}, "run_id": r.id, "link": ST.link(r), "has_coil": r.has_coil(),
+    return {**{k: v for k, v in d.items() if k not in ("files", "machine_print")}, **({"thermal": thermal} if thermal is not None else {}), "run_id": r.id, "link": ST.link(r), "has_coil": r.has_coil(),
             "states": [{**{k: v for k, v in s.items() if k not in ("file", "names")}, "fields": r.fields(n)} for n, s in enumerate(d.get("states") or [])],
             "tables": C.tables(d, two_d), "bytes": ST.size(r)}
 

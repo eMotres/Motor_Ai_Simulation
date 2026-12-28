@@ -4335,6 +4335,7 @@ def solve_thermal_field(
     _em_loss_source:    Optional[Dict[str, Any]] = None,
     _em_capture:        Optional[Dict[str, Any]] = None,
     _em_run:            Optional[Dict[str, Any]] = None,
+    _heat_balance_capture: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Steady-state 2-D thermal map — the function, not the route.
 
@@ -6690,6 +6691,7 @@ def solve_thermal_field(
                           % (passes, float(_t_wall["outer"])))
             _report(0, phase=_phase)
         try:
+            _tag_capture = {} if _heat_balance_capture is not None else None
             th = solve_steady_thermal(
                 verts.T, tris.T, tags, k_elem, q_elem,
                 drop_tags=DROP_TAGS,
@@ -6726,7 +6728,9 @@ def solve_thermal_field(
                 # films (every one of those surfaces is out along the axis, so
                 # this cross-section has no facets for them).
                 volume_sinks=_sinks_pass, lumped_nodes=_nodes_pass,
-                node_links=(_bn_links or None))
+                node_links=(_bn_links or None),
+                **({"heat_by_tag_capture": _tag_capture}
+                   if _tag_capture is not None else {}))
         except ValueError as exc:
             # A cross-section the conduction solve cannot stand up (no solid
             # elements left, a disconnected island with no housing) is NAMED,
@@ -7632,6 +7636,27 @@ def solve_thermal_field(
                             + _rch_w_mag + _rch_w_iron)
     _system_input_w = _motor_map_w + _p_node_gen_w + _added_total_w
     _closure_w = _system_input_w - _heat_surroundings_w
+    if _heat_balance_capture is not None:
+        _heat_balance_capture.clear()
+        _heat_balance_capture.update(
+            losses_total_W=float(_system_input_w),
+            heat_to_surroundings_W=float(_heat_surroundings_w),
+            closure_error_W=float(_closure_w),
+            em_map_W=float(_motor_map_w - _p_mech_in),
+            added_heat_W=float(_added_total_w),
+            mechanical_in_map_W=float(_p_mech_in),
+            bearing_nodes_W=float(_p_node_gen_w),
+            bearing_generated_W=float(_p_brg_in),
+            bearing_in_map_W=float(_p_brg_in if _brg_modelled else 0.0),
+            windage_gap_generated_W=float(_p_wind_gap),
+            windage_in_gap_W=float(_p_wind_gap if _wind_modelled else 0.0),
+            windage_faces_generated_W=float(_p_wind_faces),
+            bearing_unmodelled_W=float(_p_brg_dropped),
+            windage_unmodelled_W=float(_p_wind_dropped + _p_wind_faces),
+            added_shaft_W=float(_added_w["shaft"]),
+            deposited_by_tag_W={int(k): float(v) * sym for k, v in
+                                (_tag_capture or {}).items()},
+        )
     _added_heat_active = bool(_added_total_w > 0.0 or arm_g_w_per_k > 0.0)
     heat_budget = {
         **({"added_heat_W": round(_added_total_w, 6),

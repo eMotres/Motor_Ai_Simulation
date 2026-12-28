@@ -54,6 +54,12 @@ def capabilities() -> Dict[str, Any]:
     return c
 
 
+def coupled_available() -> bool:
+    """Whether the prepared field source needed by thermal coupling is installed."""
+    m = _new()
+    return callable(getattr(m, "prepare_coupled", None))
+
+
 def not_delivered(s: Mapping[str, Any], caps: Optional[Mapping[str, Any]] = None) -> List[Dict[str, Any]]:
     caps = caps or capabilities()
     asked = (("solve_type", "solve_types"), ("coil_model", "coil_models"), ("element_order", "element_orders"), ("symmetry", "symmetries"))

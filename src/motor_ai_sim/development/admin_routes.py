@@ -113,6 +113,26 @@ def admin_chat_link(project_id: str, body: dict, admin_user: dict = Depends(auth
     return {"linked": body["linked"]}
 
 
+@router.put("/{project_id}/nda_waiver")
+def admin_nda_waiver(project_id: str, body: dict, admin_user: dict = Depends(auth.require_admin)):
+    """``{"email": ..., "waived": true | false}``: a member works in this one project without an NDA (``project_model3d.nda_waived``)."""
+    from motor_ai_sim.development import members, project_model3d
+    if set(body) != {"email", "waived"} or not isinstance(body["email"], str) or not isinstance(body["waived"], bool):
+        raise HTTPException(status_code=422, detail='Send {"email": "...", "waived": true | false}')
+    email, key = body["email"].strip().lower(), project_model3d.NDA_WAIVED
+    project = store.get_project(project_id)
+    if project is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+    if body["waived"] and not any(members.address(m) == email for m in members.own(project)):
+        raise HTTPException(status_code=422, detail="Only for a member of this project")
+
+    def change(doc: dict) -> None:
+        doc[key] = sorted({*(doc.get(key) or []), email} if body["waived"] else {*(doc.get(key) or [])} - {email})
+    store.mutate_project(project_id, change)
+    store.append_audit(project_id, _email(admin_user), "nda.waive" if body["waived"] else "nda.require", "member", email)
+    return {"email": email, "waived": body["waived"]}
+
+
 @router.post("/{project_id}/motors")
 async def admin_link_motor(project_id: str, request: Request,
                            admin_user: dict = Depends(auth.require_admin)):

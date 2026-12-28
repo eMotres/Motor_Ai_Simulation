@@ -2,10 +2,11 @@
  * Mesh > 3D: the mesh Electromagnetic 3D solves the motor in work on, with its settings.
  *
  * The server builds it with the generator and the settings of a run, without solving (POST /api/static3d/runs/mesh): what stands here is counted on the finished mesh,
- * not estimated.  The preset and the sizes are chosen here only; the calculation page shows them in one line with a link to this page.
+ * not estimated.  Its sizes are chosen here only; the calculation page
+ * shows them in one line with a link to this page.  Quick and Final, which differ in the number of rotor angles, have this one mesh and stand beside Start.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Box, Button, Chip, Link, MenuItem, Select, ToggleButton, ToggleButtonGroup, Typography } from '@mui/material';
+import { Alert, Box, Button, Chip, Link, MenuItem, Select, ToggleButton, ToggleButtonGroup, Tooltip, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import { bool, shape } from '../../lib/viewMemory';
 import { useRememberedView } from '../../lib/useRememberedView';
@@ -16,11 +17,11 @@ import { useNarrow } from '../common/useNarrow';
 import { FieldVolumeViewer, type FieldVolumeHandle, type MeshInfo, type SectionDef } from '../../modules/viewer3d';
 import { buildMesh, fetchCoil, fetchVolume } from '../static3d/run3dApi';
 import { RequestError } from '../static3d/requestError';
-import { meshSections, pictureSection, readSections, shown, thousands, turnedInto, unflat, type MeshDoc, type Plan, type RunDoc } from '../static3d/run3dModel';
+import { isStandardMesh, meshSections, pictureSection, readSections, shown, thousands, turnedInto, unflat, withStandardMesh, type MeshDoc, type Plan, type RunDoc } from '../static3d/run3dModel';
 import Run3DSections, { PictureSection } from '../static3d/Run3DSections';
 import { useSettingRows } from '../static3d/settingRows';
 import { Card, Row, useParts } from '../static3d/run3dUi';
-import { PRESETS, refusal, useRun3DPlan, words } from '../static3d/useRun3DPlan';
+import { refusal, useRun3DPlan, words } from '../static3d/useRun3DPlan';
 
 interface Look { surfaces: boolean; sections: boolean; mesh: boolean; air: boolean; whole: boolean }
 const LOOK: Look = { surfaces: true, sections: true, mesh: true, air: true, whole: true };
@@ -30,7 +31,7 @@ const NO_FIELDS: Record<string, ArrayBuffer> = {}, NO_FIELD = { field: '', part:
 
 const Mesh3DPage: React.FC = () => {
   const { t } = useTranslation('field3d'), narrow = useNarrow(), openTab = useUIStore((s) => s.setActiveTab);
-  const { plan, error: planError, preset, choose, change, title } = useRun3DPlan(), rows = useSettingRows(plan, change);
+  const { plan, error: planError, change, title } = useRun3DPlan(), rows = useSettingRows(plan, change);
 
   // ── the mesh: one request at a time, and only the newest wish waits ──
   const [doc, setDoc] = useState<MeshDoc | null>(null), [error, setError] = useState<string | null>(null), [unbuilt, setUnbuilt] = useState<GeometryWarning[]>([]), [building, setBuilding] = useState(false);
@@ -78,7 +79,7 @@ const Mesh3DPage: React.FC = () => {
   const picSection = inHand && mesh && <PictureSection under={narrow} s={inHand} reach={reach} gapR={gapR} onChange={(n) => setSections(list.map((s) => (s.id === n.id ? n : s)))} onKind={(k) => { const n = turnedInto(inHand, k, reach, gapR); setSections(list.map((s) => (s.id === n.id ? n : s))); setHandle(k === 'free' ? n.id : null); }} onClose={takeSection} />;
 
   // ── what the mesh is ──
-  const m = doc?.mesh, thin = m?.thin_iron, layers = m?.levels_mm ? m.levels_mm.length - 1 : null, memory = plan?.estimate?.memory_gb ?? null, caps = plan?.capabilities;
+  const m = doc?.mesh, thin = doc?.solver?.thin_iron, layers = m?.levels_mm ? m.levels_mm.length - 1 : null, memory = plan?.estimate?.memory_gb ?? null, caps = plan?.capabilities;
   const fact = (key: string, value: React.ReactNode, warn = false): React.ReactNode => <Row label={t(`mesh3d.${key}`)} tip={t(`mesh3d.${key}Tip`)}><Typography data-testid={`mesh3d-${key}`} sx={{ fontSize: 13, fontWeight: 700, color: warn ? 'warning.main' : undefined }}>{value}</Typography></Row>;
   const facts = <Card title={t('mesh3d.title')} testId="mesh3d-facts" right={building ? <Chip size="small" label={t('mesh3d.building')} data-testid="mesh3d-building" /> : undefined}>
     {fact('cells', m ? thousands(m.cells) : '–')}
@@ -89,10 +90,7 @@ const Mesh3DPage: React.FC = () => {
     {!!thin?.asked && fact('thin', thin.across !== undefined ? t('mesh3d.thinAt', { n: Number(thin.across.toFixed(1)), at: Number((thin.at_mm ?? 0).toFixed(2)) }) : t('mesh3d.noThin'), !!thin.few)}
     {fact('memory', memory !== null ? `${memory} GB` : t('expected.noMemory'))}
   </Card>;
-  const settings = <Card title={t('settings.title')} tip={t('mesh3d.settingsTip')} testId="mesh3d-settings" right={
-    <ToggleButtonGroup exclusive size="small" value={plan?.preset ?? preset} onChange={(_, v) => { if (v) choose(v as 'quick' | 'final'); }} aria-label={t('settings.presets')}>
-      {PRESETS.map((p) => <ToggleButton key={p} value={p} sx={{ px: 1.25, py: 0.25, textTransform: 'none', fontSize: 13 }}>{t(`preset.${p}`)}</ToggleButton>)}
-    </ToggleButtonGroup>}>
+  const settings = <Card title={t('mesh3d.settings')} tip={t('mesh3d.settingsTip')} testId="mesh3d-settings" right={plan && !isStandardMesh(plan) ? <Tooltip title={t('mesh3d.standardTip')} arrow><Button size="small" variant="outlined" onClick={() => change(withStandardMesh(plan))} data-testid="mesh3d-standard" sx={{ textTransform: 'none' }}>{t('mesh3d.standard')}</Button></Tooltip> : undefined}>
     {rows && caps && <>
       {rows.choice('symmetry', ['sector_half', 'sector'], caps.symmetries)}
       {shown('element_order', caps) && rows.choice('element_order', [1, 2], caps.element_orders)}

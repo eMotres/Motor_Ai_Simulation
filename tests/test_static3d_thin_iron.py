@@ -95,12 +95,10 @@ def geometry(die, config):
 def test_iron_thinner_than_the_elements_of_the_gap_gets_its_two():
     """A public motor with 0.58 mm of iron between a magnet pocket and the gap.  Before, no triangle was asked to be smaller than two elements of the gap, here a whole
     millimetre: one from wall to wall, and nobody said so."""
-    from motor_ai_sim.field3d import settings
     from motor_ai_sim.simulation.static3d.motor_geometry import load_motor_section
     from motor_ai_sim.simulation.static3d.wound_machine import Sizes, WoundMachine
     geo = geometry("100 mm \u00b7 24s-28p mid-torque", "L15.yaml")
-    page = settings.machine_of(geo)
-    s = settings.presets(page["od_mm"], page["gap_mm"])["quick"]
+    s = {"h_gap_mm": 1.5, "h_solid_mm": 4.0, "h_end_mm": 1.25, "h_stack_mm": 7.5, "h_winding_mm": 4.0, "n_thin": 2, "air_radial": 1.0}         # Quick as it was when this was found
     sizes = Sizes(gap=s["h_gap_mm"], solid=s["h_solid_mm"], end=s["h_end_mm"], stack=s["h_stack_mm"], winding=s["h_winding_mm"], box=1.0 + s["air_radial"], thin=float(s["n_thin"]))
     m = WoundMachine.build(geo, sizes=sizes, steps=48, check_only=True)
     said = m.sect.meta["thin"]

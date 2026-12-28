@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import {
-  canShow, curvesOf, harmonicsOf, lossParts, countOf, DENSITIES, endFace, fieldsNeeded, placeOf, sectionsAt, fmt, fmtDiff, freeId, idle, linkedRow, modeOf, modesOf, newSection, NEW_KINDS, ofOtherPoint, partGroups, periodRows, pickRun, pictureSection, pointOf2d, problemText, QUANTITIES, quantityOf, readSections, span, startSections, typed, waitsFor, withMode, shown, keptSettings, settingsOf, meshSections, unflat } from '../run3dModel.ts';
+  canShow, curvesOf, harmonicsOf, lossParts, countOf, DENSITIES, endFace, fieldsNeeded, placeOf, sectionsAt, fmt, fmtDiff, freeId, idle, linkedRow, modeOf, modesOf, newSection, NEW_KINDS, ofOtherPoint, partGroups, periodRows, pickRun, pictureSection, pointOf2d, problemText, QUANTITIES, quantityOf, readSections, span, startSections, typed, waitsFor, withMode, shown, keptSettings, settingsOf, meshSections, unflat, choiceOf, withChoice, isStandardMesh, withStandardMesh, presetIn, MESH_KEYS } from '../run3dModel.ts';
 import { evenSteps, firstStep } from '../../../lib/fieldSteps.ts';
 
 const REACH = { r: 20, z0: -6, z1: 6 };
@@ -185,4 +185,12 @@ test('a size of the mesh is chosen in one place: Mesh > 3D; the calculation page
   for (const k of ['symmetry', 'element_order', 'h_gap_mm', 'h_solid_mm', 'n_thin', 'h_end_mm', 'slabs', 'layers', 'air']) { const field = new RegExp(`(choice|box|several)\\('${k}'`); assert.match(mesh, field); assert.doesNotMatch(run, field); }
   for (const k of ['solve_type', 'n_angles', 'coil_model']) { const field = new RegExp(`(choice|box)\\('${k}'`); assert.match(run, field); assert.doesNotMatch(mesh, field); }
   assert.match(run, /run3d-to-mesh/);
+});
+test('Quick and Final differ in the angles; sizes that were typed stay, and Standard takes them back', () => {
+  const quick = { solve_type: 'period', n_angles: 48, tol: 0.001, h_gap_mm: 0.5, h_solid_mm: 3 }, presets = { quick, final: { ...quick, n_angles: 96 } }, plan = (s) => ({ presets, settings: s });
+  const typedOwn = { ...quick, h_solid_mm: 2 }; assert.equal(choiceOf(plan(typedOwn)), 'quick'); assert.equal(isStandardMesh(plan(typedOwn)), false);
+  const fin = withChoice(plan(typedOwn), 'final'); assert.deepEqual(fin, { ...typedOwn, n_angles: 96 }); assert.equal(presetIn(plan(fin), fin), null);
+  const back = withStandardMesh(plan(fin)); assert.deepEqual(back, presets.final); assert.equal(presetIn(plan(back), back), 'final'); assert.ok(isStandardMesh(plan(back)));
+  assert.equal(choiceOf(plan({ ...quick, n_angles: 60 })), null); assert.ok(isStandardMesh(plan({ ...quick, n_angles: 60 })));
+  const mesh = read('../../mesh/Mesh3DPage.tsx'); for (const k of MESH_KEYS) assert.ok(mesh.includes(`'${k}'`), k);
 });

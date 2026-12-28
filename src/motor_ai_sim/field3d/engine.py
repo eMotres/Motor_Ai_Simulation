@@ -71,6 +71,14 @@ def solve(spec: Mapping[str, Any], out: RunWriter, progress: Callable[..., None]
         solve_today(spec, out, progress, cancelled)
 
 
+def mesh_only(spec: Mapping[str, Any], out: RunWriter) -> None:
+    """The mesh and the winding of the run ``spec`` without its fields: ``only`` = "mesh" in what :func:`runner.run` gets."""
+    m = _new()
+    if m is None:
+        raise NotDelivered("the mesh of a run is shown by the solver on prisms, which is not here")
+    m.mesh_run(spec, out)
+
+
 # ── the solvers of today ──
 
 def hot_magnet(spec: Mapping[str, Any]) -> Any:

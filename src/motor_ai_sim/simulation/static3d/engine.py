@@ -30,7 +30,7 @@ from .wound_machine import Sizes, WoundMachine
 __all__ = ["CAPABILITIES", "solve_run", "dq_inductances", "knee_flux_density"]
 
 VERSION = "2"
-_UNUSED = ["layers_stack", "layers_end", "layers_air", "element_order", "max_iter", "nonlinear", "air_axial", "theta_deg"]
+_UNUSED = ["layers_stack", "layers_end", "layers_air", "element_order", "max_iter", "nonlinear", "theta_deg"]
 _STILL = [*_UNUSED, "n_angles"]
 CAPABILITIES: Dict[str, Any] = {"name": "prisms", "version": VERSION, "solve_types": ["no_load", "static", "period"], "coil_models": ["strip"], "element_orders": [2],
                                 "symmetries": ["sector_half"], "unused": {"no_load": _STILL, "static": _STILL, "period": _UNUSED},
@@ -187,11 +187,13 @@ class _Winding:
                 "at_the_end_face": self.cells.step(p.mean(0))}
 
 
-def _machine(spec: Mapping[str, Any], steps: int = 0) -> WoundMachine:
+def _machine(spec: Mapping[str, Any], steps: int = 0, **how: Any) -> WoundMachine:
     from motor_ai_sim.field3d.engine import hot_section
+    from motor_ai_sim.field3d.settings import GROWTH
     s, section = spec["settings"], hot_section(spec)[0]
-    sizes = Sizes(gap=s["h_gap_mm"], solid=s["h_solid_mm"], end=s["h_end_mm"], stack=s["h_stack_mm"], winding=s["h_winding_mm"], box=1.0 + s["air_radial"], thin=float(s.get("n_thin") or 0))
-    return WoundMachine.build(section.geo, section=section, sizes=sizes, steps=steps)
+    sizes = Sizes(gap=s["h_gap_mm"], solid=s["h_solid_mm"], end=s["h_end_mm"], stack=s["h_stack_mm"], winding=s["h_winding_mm"], box=1.0 + s["air_radial"], thin=float(s.get("n_thin") or 0),
+                  growth=GROWTH, air_growth=GROWTH, above=s["air_axial"])
+    return WoundMachine.build(section.geo, section=section, sizes=sizes, steps=steps, **how)
 
 
 def _describe(m: WoundMachine, out: Any) -> None:
@@ -206,7 +208,7 @@ def _describe(m: WoundMachine, out: Any) -> None:
         kind = kind_of(name)
         card = section.materials.get(cards.get(kind, ""))
         parts.append({"id": int(i), "name": name, "kind": kind, **({"material": str(card)} if card else {}), **({"M_dir": direction[name]} if name in direction else {})})
-    out.mesh_prism(m.space.p, m.space.t, m.space.z, m.model.material, parts,
+    out.mesh_prism(m.space.p, m.space.t, m.space.z, m.parts[1] if m.model is None else m.model.material, parts,
                    {"sector_deg": section.sector_deg, "antiperiodic": section.antiperiodic, "half_length": True, "copies": copies}, unknowns=m.space.n)
 
 
@@ -235,6 +237,15 @@ def _paths(given: Mapping[str, Any], section: Any) -> int:
 def _settled(misfit: float, tol: float) -> float:
     """How much of the way of Newton's method is behind it, 0 to 1."""
     return min(math.log(max(1.0 / max(misfit, tol), 1.0)) / math.log(1.0 / tol), 1.0)
+
+
+def mesh_run(spec: Mapping[str, Any], out: Any) -> None:
+    """The mesh of a run and the winding on it, made as the run itself makes them, and nothing solved: for the page that shows the mesh.  A few seconds."""
+    s = spec["settings"]
+    m = _machine(spec, int(s["n_angles"]) if s["solve_type"] == "period" else 0, check_only=True)
+    _describe(m, out)
+    _Winding(m).describe(out)
+    out.solver("static3d.engine", VERSION, "mesh only", thin_iron=_thin_iron(m, {**spec, "head": {}}, out), ring_edges=int(m.sect.meta.get("ring") or 0) * m.section.n_sectors)
 
 
 def solve_run(spec: Mapping[str, Any], out: Any, progress: Callable[..., None], cancelled: Callable[[], bool]) -> None:

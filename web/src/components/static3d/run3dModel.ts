@@ -27,8 +27,8 @@ export type Settings = Record<string, string | number | boolean>;
 /** The mesh of these settings, built without a solve. */
 export interface ThinIron { asked: number; places: number; across?: number; at_mm?: number; thinnest_mm?: number; few?: number }
 export interface MeshDoc {
-  run_id: string; regions: Region[]; symmetry: { sector_deg: number; half_length: boolean }; has_coil: boolean; warnings: string[]; seconds: number | null;
-  mesh: { kind: string; cells: number; points: number; unknowns: number | null; levels_mm?: number[]; gap_rows?: number | null; thin_iron?: ThinIron };
+  run_id: string; regions: Region[]; symmetry: { sector_deg: number; half_length: boolean }; has_coil: boolean; warnings?: string[];
+  mesh: { kind: string; cells: number; points: number; unknowns: number | null; levels_mm?: number[]; gap_rows?: number | null }; solver?: { thin_iron?: ThinIron };
 }
 /** Settings that were typed, with the motor they were typed for ("die\nconfiguration"): lengths of one motor do not fit another. */
 export interface KeptSettings { of: string; s: Settings }
@@ -36,6 +36,20 @@ export function keptSettings(raw: unknown): KeptSettings | null {
   const k = raw as KeptSettings | null; if (!k || typeof k !== 'object' || typeof k.of !== 'string' || !k.s || typeof k.s !== 'object' || Array.isArray(k.s)) return null;
   return Object.values(k.s).every((v) => ['string', 'number', 'boolean'].includes(typeof v)) ? { of: k.of, s: k.s } : null;
 }
+/** What stands on Mesh > 3D; everything else stands on the calculation page. */
+export const MESH_KEYS = ['symmetry', 'element_order', 'h_gap_mm', 'h_solid_mm', 'n_thin', 'h_end_mm', 'h_stack_mm', 'h_winding_mm', 'layers_stack', 'layers_end', 'layers_air', 'air_radial', 'air_axial'] as const;
+type Choice = 'quick' | 'final';
+/** In what the two presets differ: the number of rotor angles (owner 2026-12-28: one mesh for both). */
+const apart = (p: Plan): string[] => Object.keys(p.presets.quick).filter((k) => p.presets.quick[k] !== p.presets.final[k]);
+/** The preset in work by what makes it one; sizes typed on Mesh > 3D do not change that.  Null: another number of angles was typed. */
+export const choiceOf = (p: Plan): Choice | null => (['quick', 'final'] as const).find((c) => apart(p).every((k) => p.settings[k] === p.presets[c][k])) ?? null;
+/** The other preset, and what was typed for the rest stays. */
+export const withChoice = (p: Plan, c: Choice): Settings => ({ ...p.settings, ...Object.fromEntries(apart(p).map((k) => [k, p.presets[c][k]])) });
+const standard = (p: Plan): Settings => Object.fromEntries(MESH_KEYS.filter((k) => k in p.presets.quick).map((k) => [k, p.presets.quick[k]]));
+export const isStandardMesh = (p: Plan): boolean => Object.entries(standard(p)).every(([k, v]) => p.settings[k] === v);
+export const withStandardMesh = (p: Plan): Settings => ({ ...p.settings, ...standard(p) });
+/** Settings that are those of a preset are kept as that preset, so that they follow the motor. */
+export const presetIn = (p: Plan, s: Settings): Choice | null => (['quick', 'final'] as const).find((c) => Object.entries(p.presets[c]).every(([k, v]) => s[k] === v)) ?? null;
 export const settingsOf = (k: KeptSettings | null, motor: string): Settings | null => (k && k.of === motor ? k.s : null);
 export interface Estimate { cells: number; unknowns: number; states: number; seconds: number | null; memory_gb: number | null; basis: { from: string; cells: number; seconds: number; gb: number | null; threads: number | null } | null; memory_basis: string | null; daxis_s?: number }
 export interface Capabilities { name: string; solve_types: string[]; coil_models: string[]; element_orders: number[]; symmetries: string[]; unused: Record<string, string[]> }

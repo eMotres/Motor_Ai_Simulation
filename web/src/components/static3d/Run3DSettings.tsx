@@ -1,15 +1,17 @@
 // Left column of the 3-D Simulation page: the settings that belong to 3-D only, what the run will take, Start, Cancel and progress.
 import React from 'react';
-import { Alert, Box, Button, LinearProgress, Link, Typography } from '@mui/material';
+import { Alert, Box, Button, LinearProgress, Link, ToggleButton, ToggleButtonGroup, Tooltip, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import HelpTip from '../common/HelpTip';
 import { Card, Row } from './run3dUi';
 import { NumberBox, useSettingRows } from './settingRows';
+import { PRESETS } from './useRun3DPlan';
 import { countOf, problemText, span, thousands, waitsFor, type Plan, type Progress, type Settings } from './run3dModel';
 
 export interface SettingsProps {
   plan: Plan | null;
-  preset: string;
+  preset: 'quick' | 'final' | null;
+  onPreset: (p: 'quick' | 'final') => void;
   busy: Progress | null;
   /** the run in work belongs to another motor */
   foreign: boolean;
@@ -22,7 +24,7 @@ export interface SettingsProps {
   onCancel: () => void;
 }
 
-const Run3DSettings: React.FC<SettingsProps> = ({ plan, preset, busy, foreign, starting, error, onMesh, onChange, onStart, onCancel }) => {
+const Run3DSettings: React.FC<SettingsProps> = ({ plan, preset, busy, foreign, starting, error, onPreset, onMesh, onChange, onStart, onCancel }) => {
   const { t } = useTranslation('field3d'), rows = useSettingRows(plan, onChange);
   if (!plan || !rows) return <Card title={t('settings.title')} testId="run3d-settings">{error ? <Alert severity="error">{error}</Alert> : <LinearProgress />}</Card>;
   const s = plan.settings, caps = plan.capabilities, { choice, box, say, set } = rows;
@@ -33,7 +35,7 @@ const Run3DSettings: React.FC<SettingsProps> = ({ plan, preset, busy, foreign, s
     {box('n_angles')}
     {choice('coil_model', ['strip', 'simplified'], caps.coil_models)}
     <Row label={t('mesh3d.title')} tip={t('mesh3d.lineTip')}>
-      <Box data-testid="run3d-mesh-line" sx={{ fontSize: 13, textAlign: 'right' }}>{t('mesh3d.line', { preset: t(`preset.${preset}`), gap: String(s.h_gap_mm), iron: String(s.h_solid_mm) })}{' '}
+      <Box data-testid="run3d-mesh-line" sx={{ fontSize: 13, textAlign: 'right' }}>{t('mesh3d.line', { gap: String(s.h_gap_mm), iron: String(s.h_solid_mm) })}{' '}
         <Link component="button" type="button" underline="hover" onClick={onMesh} data-testid="run3d-to-mesh" sx={{ fontSize: 13, verticalAlign: 'baseline' }}>{t('mesh3d.link')}</Link></Box>
     </Row>
     <Row label={t('set.tol')} tip={t('tip.tol')}><NumberBox label={t('set.tol')} value={typeof s.tol === 'number' ? Number((s.tol * 100).toPrecision(6)) : String(s.tol)} error={say('tol')} onCommit={(v) => set('tol', typeof v === 'number' ? v / 100 : v)} /><Typography sx={{ fontSize: 13, width: 24 }}>%</Typography></Row>
@@ -47,7 +49,10 @@ const Run3DSettings: React.FC<SettingsProps> = ({ plan, preset, busy, foreign, s
     </Box>
     {plan.problems.map((p) => <Alert key={`${p.field}${p.text}`} severity="error" sx={{ py: 0, my: 0.5, fontSize: 13 }}>{problemText(t, p)}</Alert>)}
     {error && <Alert severity="error" sx={{ py: 0, my: 0.5, fontSize: 13 }}>{error}</Alert>}
-    <Box sx={{ display: 'flex', gap: 1, mt: 1 }}>
+    <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1, mt: 1 }}>
+      <Tooltip title={t('settings.presetTip')} arrow><ToggleButtonGroup exclusive size="small" value={preset} onChange={(_, v) => { if (v) onPreset(v as 'quick' | 'final'); }} aria-label={t('settings.presets')}>
+        {PRESETS.map((p) => <ToggleButton key={p} value={p} sx={{ px: 1.25, py: 0.25, textTransform: 'none', fontSize: 13 }}>{t(`preset.${p}`)}</ToggleButton>)}
+      </ToggleButtonGroup></Tooltip>
       <Button variant="contained" size="small" disabled={!!busy || starting || plan.problems.length > 0} onClick={onStart} data-testid="run3d-start">{t('start')}</Button>
       <Button variant="outlined" size="small" disabled={!mine} onClick={onCancel} data-testid="run3d-cancel">{t('cancel')}</Button>
     </Box>

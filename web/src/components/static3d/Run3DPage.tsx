@@ -40,7 +40,7 @@ const Run3DPage: React.FC = () => {
   const { t, i18n } = useTranslation('field3d');
   const narrow = useNarrow(), openTab = useUIStore((s) => s.setActiveTab);
   // ── what a run would be ──
-  const { plan, error: planError, reload, preset, settings, change, die, config, title } = useRun3DPlan();
+  const { plan, error: planError, reload, preset, choice, choose, settings, change, die, config, title } = useRun3DPlan();
 
   // ── the run in work ──
   const [progress, setProgress] = useState<Progress | null>(null), [starting, setStarting] = useState(false), [runError, setRunError] = useState<string | null>(null);
@@ -227,7 +227,7 @@ const Run3DPage: React.FC = () => {
     {look.sections && flats.map((s) => <UnrolledMap key={s.id} map={maps[s.id]} radius={s.kind === 'cylinder' ? s.pos : 0} name={name} unit={q.unit} scale={scale} log={look.log && !q.signed && !q.steps} steps={steps} partName={partName} />)}
   </Box>;
   const foreign = !!busy && ((busy.die ?? '') !== die || (busy.config ?? '') !== config);
-  const left = <><Run3DSettings plan={plan} preset={plan?.preset ?? preset} busy={busy} foreign={foreign} starting={starting} error={runError ?? planError} onMesh={() => { writeView(MESH_PAGE, '3d'); openTab('mesh'); }} onChange={change} onStart={start} onCancel={cancel} />{runsCard}<Run3DFacts run={doc} /></>;
+  const left = <><Run3DSettings plan={plan} preset={choice} onPreset={choose} busy={busy} foreign={foreign} starting={starting} error={runError ?? planError} onMesh={() => { writeView(MESH_PAGE, '3d'); openTab('mesh'); }} onChange={change} onStart={start} onCancel={cancel} />{runsCard}<Run3DFacts run={doc} /></>;
   const column = { display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0 } as const;
   return <Box data-testid="run3d-page" sx={{ ...column, p: { xs: 0.75, sm: 1 }, overflow: 'auto', height: '100%', '& > *': { flexShrink: 0 } }}>
     {top}

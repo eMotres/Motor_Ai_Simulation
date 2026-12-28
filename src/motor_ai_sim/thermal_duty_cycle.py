@@ -429,6 +429,42 @@ class Profile:
 # Losses per node
 # ---------------------------------------------------------------------------
 
+def solved_bearing_delta(cooling: Optional[Mapping[str, Any]]) -> Dict[str, Any]:
+    """The bearing / holder network of a solved map as this network carries it.
+
+    Holders that end in the HOUSING (a robotics heat path) hand their heat to a
+    body this network has no node for.  Their "stator" leg is the housing's: hung
+    on the stator it carries G·(T_rotor − T_stator) instead of
+    G·(T_rotor − T_housing), and the network settled about 10 K below its own map.
+    The legs are handed on as the housing's own, and :func:`network_from_steady`
+    eliminates the housing with everything that ends in it, whichever way the heat
+    runs.  The map itself is not touched, so one solved earlier is read the same
+    way.  A path that was asked for by level keeps its own reading.  ``{}`` without
+    solved bearing nodes."""
+    bn = dict((cooling or {}).get("bearing_node") or {})
+    if bn.get("mode") != "solved":
+        return {}
+    delta = dict(bn.get("delta") or {})
+    if (not delta or str(bn.get("holder_to") or "stator") == "stator"
+            or bn.get("level") or "P_to_body_W" in delta):
+        return delta
+    body = dict((cooling or {}).get("heat_path") or {}).get("t_body_c")
+    ends = [e for e in (bn.get("ends") or []) if e.get("delta")]
+    if body is None or not ends or bn.get("t_ambient_c") is None:
+        return delta
+    from motor_ai_sim.simulation.bearing_holder import _delta_through_body
+    moved = [_delta_through_body(e["delta"], t_rotor_c=e.get("shaft_seat_mean_c"),
+                                 t_body_c=float(body),
+                                 t_ambient_c=float(bn["t_ambient_c"]),
+                                 body_network={"body_has_own_heat": True})
+             for e in ends]
+    for k in ("G_rotor_air_W_per_K", "G_rotor_stator_W_per_K", "G_stator_air_W_per_K",
+              "P_to_rotor_W", "P_to_stator_W", "P_to_air_W", "G_rotor_body_W_per_K",
+              "G_body_air_W_per_K", "P_to_body_W", "rotor_to_body_W"):
+        delta[k] = round(sum(float(d.get(k) or 0.0) for d in moved), 6)
+    return delta
+
+
 def losses_by_node(summary: Mapping[str, Any],
                    thermal: Optional[Mapping[str, Any]] = None,
                    *, shaft_ends_open: Optional[bool] = None,
@@ -571,7 +607,7 @@ def losses_by_node(summary: Mapping[str, Any],
             # the share the holder film takes straight to the room.  Before
             # this the friction was simply missing from every transient.
             _bn = dict((th.get("cooling") or {}).get("bearing_node") or {})
-            _d = dict(_bn.get("delta") or {})
+            _d = solved_bearing_delta(th.get("cooling"))
             _keys = ("P_to_rotor_W", "P_to_stator_W", "P_to_air_W")
             if (_bn.get("mode") == "solved"
                     and all(_d.get(k) is not None for k in _keys)):
@@ -1534,7 +1570,7 @@ def network_from_steady(thermal_result: Mapping[str, Any], *,
     # network, not fitted); the channels as fitted conductances to the room,
     # the magnets' share off the magnet node.  0 on every map before them.
     _bn = dict(cooling.get("bearing_node") or {})
-    _bn_delta = dict(_bn.get("delta") or {}) if _bn.get("mode") == "solved" else {}
+    _bn_delta = solved_bearing_delta(cooling)
     _virtual_sinks: Tuple[str, ...] = ()
     _start_extra: Tuple[float, ...] = ()
     rch_mag_w = (max(float(budget.get("rotor_channels_magnet_W") or 0.0), 0.0)
@@ -1826,7 +1862,9 @@ def network_from_steady(thermal_result: Mapping[str, Any], *,
     _housing_added_w = max(float(_hp.get("added_heat_W") or
                                  added_place_w.get("housing", 0.0)), 0.0)
     _source_shift = (_arm_g > 0.0 or _housing_added_w > 0.0
-                     or bool(added_place_w.get("shaft") and _hp.get("contact")))
+                     or bool(added_place_w.get("shaft") and _hp.get("contact"))
+                     # bearing holders that end in the housing
+                     or "P_to_body_W" in _bn_delta)
     if _source_shift:
         # THE HOUSING AS ONE ELIMINATED NODE.  Stator (contact), rotor (shaft
         # and bearings), room, arm, added watts and the holders' share of the
@@ -1892,11 +1930,11 @@ def network_from_steady(thermal_result: Mapping[str, Any], *,
             _virtual_sinks = ("housing", "bearings_body")
         _start_extra = ((_arm_t,) if _arm_g > 0.0 else ())
         notes.append(
-            "the housing takes %.3f W of added heat and gives heat to the room "
+            "the housing takes %.3f W of heat of its own (added heat, bearing friction) and gives heat to the room "
             "(%.4f W/K) and to the arm (%.4f W/K at %.2f °C): stator and rotor see "
             "it as a held %.2f °C behind %.5f and %.5f W/K; its own heat capacity "
             "is not modelled, so a time from cold is on the short side"
-            % (_housing_added_w, _film_g + _body_air_g, _arm_g, _arm_t, _t_ref,
+            % (_q_body, _film_g + _body_air_g, _arm_g, _arm_t, _t_ref,
                housing_G, float(G.get("r_bearings_body") or 0.0)))
     else:
         # Preserve the pre-added-heat path exactly for every old/zero-source map.

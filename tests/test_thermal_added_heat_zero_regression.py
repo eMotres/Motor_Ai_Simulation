@@ -317,6 +317,41 @@ def test_a_rotor_leg_into_the_hot_housing_is_eliminated_with_the_stator_leg():
     assert net.G["r_bearings_body"] * (tr - t_ref) + link == pytest.approx(g_r * (tr - tb))
 
 
+def test_bearing_holders_that_end_in_the_housing_are_the_housings_leg_not_the_stators():
+    """Nothing added, holders in the housing, solved bearing nodes: the friction and the rotor leg enter the
+    housing, and the network gives the map back.  A stator holder and a level path keep their own reading."""
+    from motor_ai_sim import thermal_duty_cycle as duty
+
+    g_r, g_s, g_film, fric = 0.5, 2.0, 1.0, 3.0
+    ts, tr, amb = 61.2, 48.0, 20.0
+    tb = (g_s * ts + g_r * tr + g_film * amb + fric) / (g_s + g_r + g_film)
+    assert tr < tb < ts                                       # the heat runs from the housing into the rotor
+    raw = {"G_rotor_stator_W_per_K": g_r, "G_rotor_air_W_per_K": 0.0, "G_stator_air_W_per_K": 0.0,
+           "P_to_air_W": 0.0, "P_to_stator_W": fric, "P_to_rotor_W": 0.0}
+    thermal = _hot_housing_map(added_rows=[])
+    cool = thermal["cooling"]
+    thermal["components"]["rotor"].update(avg=tr, max=tr)
+    cool["heat_path"].update(t_body_c=tb, added_heat_W=0.0, contact={"G_W_per_K": g_s, "heat_W": g_s * (ts - tb)})
+    cool["heat_budget"]["housing_W"] = g_film * (tb - amb)
+    cool["bearing_node"] = {"mode": "solved", "holder_to": "heat_path", "t_ambient_c": amb, "delta": dict(raw),
+                            "ends": [{"end": "A", "shaft_seat_mean_c": tr, "delta": dict(raw)}]}
+
+    delta = duty.solved_bearing_delta(cool)
+    assert delta["P_to_body_W"] == pytest.approx(fric) and delta["P_to_stator_W"] == 0.0
+    assert delta["rotor_to_body_W"] == pytest.approx(g_r * (tr - tb)) and delta["G_rotor_stator_W_per_K"] == 0.0
+    assert cool["bearing_node"]["delta"] == raw               # the map is not touched
+    net = duty.network_from_steady(thermal, t_ambient_c=amb, surface_fit=True)
+    t_ref, link = net.sink("housing"), net.G["r_s_holders"] * (tr - ts)
+    assert t_ref == pytest.approx(amb + fric / g_film)
+    assert net.housing_G_fixed * (ts - t_ref) - link == pytest.approx(g_s * (ts - tb), rel=1e-5)
+    assert net.G["r_bearings_body"] * (tr - t_ref) + link == pytest.approx(g_r * (tr - tb), rel=1e-5)
+    assert all(float(g) >= 0.0 for g in net.G.values())
+
+    for keep in ({"holder_to": "stator"}, {"level": "low"}):
+        assert duty.solved_bearing_delta({**cool, "bearing_node": {**cool["bearing_node"], **keep}}) == raw
+    assert duty.solved_bearing_delta({"bearing_node": {"mode": "off", "delta": raw}}) == {}
+
+
 def test_a_housing_that_does_not_balance_is_refused():
     from motor_ai_sim.thermal_duty_cycle import DutyCycleError, network_from_steady
 

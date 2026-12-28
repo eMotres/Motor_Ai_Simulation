@@ -15,6 +15,14 @@ export function setLinkedMotor(status: LinkedMotorState['status'], motor: { die:
   subs.forEach((fn) => fn());
 }
 
+interface Named { die?: string | null; config?: string | null; duty?: string | null }
+/** Is the motor of the link the one in work, on the server AND in this browser?  A browser that was not there when it was loaded (another device, a cleared one) does
+ *  not know its name nor its point: for it the motor has to be loaded, or every page shows a machine without a name. */
+export function alreadyInWork(link: { die: string; config: string; duty: string | null }, server: (Named & { active?: boolean }) | null, browser: Named | null): boolean {
+  const same = (x: Named | null): boolean => !!x && x.die === link.die && x.config === link.config && (link.duty === null || x.duty === link.duty);
+  return !!server?.active && same(server) && same(browser);
+}
+
 /** The 3-D run the link names, until the page has looked it up in the list of that motor. */
 let run: { die: string; config: string; id: string } | null = null;
 export function setLinkedRun(die: string, config: string, id: string | null): void { run = id ? { die, config, id } : null; }

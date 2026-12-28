@@ -26,3 +26,11 @@ t('every state is told to the dialog and has its words in both languages', () =>
     assert.ok(w.bad && w.failed.includes('{reason}'));
   }
 });
+
+t('a motor is loaded again when this browser does not know it, though the server has it in work', () => {
+  const link = { die: 'D', config: 'C', duty: null }, server = { active: true, die: 'D', config: 'C', duty: 'rated' };
+  assert.equal(L.alreadyInWork(link, server, { die: 'D', config: 'C', duty: 'rated' }), true);
+  for (const browser of [null, { die: 'D', config: 'X', duty: 'rated' }]) assert.equal(L.alreadyInWork(link, server, browser), false);
+  for (const s of [null, { ...server, active: false }, { ...server, die: 'X' }]) assert.equal(L.alreadyInWork(link, s, { die: 'D', config: 'C', duty: 'rated' }), false);
+  assert.equal(L.alreadyInWork({ ...link, duty: 'peak' }, server, { die: 'D', config: 'C', duty: 'rated' }), false);
+});

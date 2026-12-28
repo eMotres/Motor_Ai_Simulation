@@ -26,4 +26,4 @@ Problems:
 - "not converged": do not use the numbers. Try a finer mesh.
 - A point that 3-D cannot feed is refused with the reason.
 
-Usual order: the point in 2-D, a Quick run, then a Final run: the same mesh, 96 rotor angles instead of 48.
+Usual order: the point in 2-D, a Quick run, then a Final run.

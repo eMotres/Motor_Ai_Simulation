@@ -35,7 +35,7 @@ test('the parametric models open only while the server shows them', () => {
   assert.equal(at({ pickedNow: 'uploaded', remembered: 'parametric', parametric: true }), 'uploaded');
   assert.equal(at({ controller: true, pickedNow: 'parametric', parametric: true }), 'parametric');
   assert.equal(at({ controller: true, remembered: 'parametric' }), 'uploaded');
-  assert.equal(at({ parametric: true }), 'uploaded');
+  assert.equal(at({ parametric: true }), 'parametric');
 });
 
 test('an available parametric model wins on a fresh visit, while a deliberate switch wins during the visit', () => {

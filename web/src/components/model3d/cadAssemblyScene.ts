@@ -1,5 +1,5 @@
 import { Box3, Group, Mesh, type Material, type Object3D } from 'three';
-import { makeGltfLoader } from '../../modules/viewer3d/internal/gltfLoader';
+import { makeGltfLoader } from '../../modules/viewer3d';
 import type { ObjectSceneAdapter } from '../../modules/viewer3d';
 import { assemblyApi, readyAssemblyNodes, type CadAssemblyFiles, type CadAssemblySceneNode } from '../../modules/development/projectCadAssembly';
 import type { PartGroup } from '../../modules/viewer3d';

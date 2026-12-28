@@ -6,7 +6,7 @@ import threading
 
 import pytest
 
-from motor_ai_sim.cad import write_right as W
+from motor_ai_sim.development import cad_write_right as W
 
 A, B, C = "a@example.test", "b@example.test", "c@example.test"
 

@@ -30,3 +30,4 @@ export type { FlatMap } from './internal/fieldVolumeShapes';
 export type { MeshInfo } from './internal/fieldVolumeJob';
 export type { Quantity as VolumeQuantity, Range as VolumeRange } from './internal/fieldVolume';
 export { packedArrays, sceneNameOf } from './internal/fieldVolumePack';
+export { makeGltfLoader } from './internal/gltfLoader';

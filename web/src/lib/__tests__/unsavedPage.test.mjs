@@ -36,7 +36,7 @@ test('equal-text holders retain the unload guard when either holder releases', (
   assert.equal(listeners.size, 0);
 }));
 
-test('latest question wins; rejection retains claims and acceptance clears only existing claims', () => withWindow((listeners) => {
+test('latest question wins; rejection retains claims and acceptance clears the questions, not the holders', () => withWindow((listeners) => {
   const old = holdUnsaved('Older synthetic question');
   const recent = holdUnsaved('Newer synthetic question');
   assert.equal(mayLeave((message) => { assert.equal(message, 'Newer synthetic question'); return false; }), false);
@@ -45,7 +45,7 @@ test('latest question wins; rejection retains claims and acceptance clears only 
   assert.equal(mayLeave((message) => { assert.equal(message, 'Older synthetic question'); return false; }), false);
   const replacement = holdUnsaved('Replacement synthetic question');
   assert.equal(mayLeave((message) => { assert.equal(message, 'Replacement synthetic question'); return true; }), true);
-  assert.equal(listeners.size, 0);
+  assert.equal(listeners.size, 1);                              // the browser's own question stays until the pages take their claims back
   assert.equal(mayLeave(() => { throw new Error('No question should remain'); }), true);
   const newClaim = holdUnsaved('After leave');
   old(); replacement();

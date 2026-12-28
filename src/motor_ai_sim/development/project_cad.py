@@ -5,7 +5,7 @@
 * a model has ONE permanent id and may stand in several projects; its versions and its queue belong to the model, not to a project;
 * the versions are the files of the model editor (``routes.cad_editor``: same layout, same functions) in a folder of their own; a stored version
   is never rewritten and never deleted;
-* a save is ALWAYS a new draft, made with the write right of that model (``cad.write_right``) and from its newest version;
+* a save is ALWAYS a new draft, made with the write right of that model (``cad_write_right``) and from its newest version;
 * ``published`` is a mark on one version.  Only an administrator moves it, no version changes with it.
 
 Two rights, decided here on the server for every call: ``may_view`` (the list, who is editing, the history) and ``may_edit`` (the source text of
@@ -30,7 +30,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse
 
 from motor_ai_sim import json_store
-from motor_ai_sim.cad import write_right
+from motor_ai_sim.development import cad_write_right as write_right
 from motor_ai_sim.development import access, models, store
 from motor_ai_sim.development import project_model3d as PM
 from motor_ai_sim.routes import cad_editor as CE
@@ -304,6 +304,7 @@ def list_versions(request: Request, project_id: str, model_id: str):
 def read_version(request: Request, project_id: str, model_id: str, number: int):
     """The design text for the editor: the whole parametric source, so it needs the edit right and is traced like a download."""
     user, _project = _open(request, project_id, edit=True)
+    _model(project_id, model_id)                             # a model of another project is not found, with or without a turn
     ticket = request.headers.get("x-cad-ticket", "")
     if not ticket:
         raise HTTPException(status_code=403, detail="A current editing turn is required")

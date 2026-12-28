@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 
 from motor_ai_sim import auth
 from motor_ai_sim.development import access, store
-from motor_ai_sim.cad import write_right as W
+from motor_ai_sim.development import cad_write_right as W
 from motor_ai_sim.development import project_cad as PC
 from motor_ai_sim.routes import cad_editor as CE
 
@@ -96,8 +96,10 @@ def test_open_change_save_and_open_again_leaves_the_published_version_alone(clie
     saved = save(client, mid, 1, plate(8.0), note="larger hole")
     assert saved.status_code == 200, saved.text
     assert saved.json()["number"] == 2 and saved.json()["state"] == "draft" and saved.json()["based_on"] == 1
-    again = call(client, "admin", "GET", f"/{mid}/versions/2", headers={"X-CAD-Ticket": ticket(client, mid)}).json()
+    last = ticket(client, mid)
+    again = call(client, "admin", "GET", f"/{mid}/versions/2", headers={"X-CAD-Ticket": last}).json()
     assert json.loads(again["text"])["parameters"][0]["value"] == 8.0
+    assert call(client, "admin", "POST", f"/{mid}/right/release", json={"ticket": last}).status_code == 200
 
     listed = call(client, "admin", "GET").json()
     assert listed == {"models": [{"id": mid, "title": "Test plate", "version": 2, "published": 1, "projects": 1,

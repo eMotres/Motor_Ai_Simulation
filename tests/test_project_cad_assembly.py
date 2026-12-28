@@ -9,7 +9,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from motor_ai_sim import auth
-from motor_ai_sim.cad import write_right as W
+from motor_ai_sim.development import cad_write_right as W
 from motor_ai_sim.development import access, project_cad as PC, store
 from motor_ai_sim.development import project_cad_assembly as PA
 from motor_ai_sim.routes import cad_editor as CE

@@ -16,7 +16,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 
-from motor_ai_sim.cad import write_right
+from motor_ai_sim.development import cad_write_right as write_right
 from motor_ai_sim.development import project_model3d as PM
 from motor_ai_sim.routes import cad_editor as CE
 

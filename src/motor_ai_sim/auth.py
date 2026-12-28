@@ -276,6 +276,17 @@ def agent_optimise_route(method: str, path: str) -> bool:
             and path not in _AGENT_OPTIMISE_EXCLUDED)
 
 
+#: What belongs to a 3-D run beside its start (the start itself is a solve route, open to an agent account since 2026-11-29): the plan the page asks for
+#: before it (checks and estimate, writes nothing; the start makes the same plan again) and the cancel of the caller's own run (``jobs.cancel_run`` refuses
+#: somebody else's).  Owner 2026-12-28: an agent starts the 3-D run itself.  Deleting stored runs stays admin.
+_AGENT_RUN3D_ROUTES = re.compile(r"^/api/static3d/runs/(plan|[A-Za-z0-9][A-Za-z0-9_.-]{0,170}/cancel)$")
+
+
+def agent_run3d_route(method: str, path: str) -> bool:
+    """Is this a route beside the start of a 3-D run that an agent account may call as an engineer?"""
+    return method == "POST" and _AGENT_RUN3D_ROUTES.fullmatch(path) is not None
+
+
 #: The three admin-tier routes that put a taken motor into the caller's OWN workspace (load machine, assign materials, operating point): what the take itself
 #: does in-process (``routes.takes._load_into_workspace``), and the geometry write of the loaded machine (``PUT /api/geometry``: the keys of a configuration, e.g.
 #: turns, wire, insulation; it never creates a die for an agent - ``routes.geometry.update_geometry`` refuses ``allow_new_die`` - and the sheet sync stays behind
@@ -1285,9 +1296,10 @@ class RoleGateMiddleware(BaseHTTPMiddleware):
                     # are opened to it as an engineer)
                     old = raw_tier(request.method, path)[len(_SOLVE_TIER):]
                     need = None if old == "open" else ("engineer" if old == "admin" else old)
-                elif (need == "admin" and user is not None and agent_optimise_route(request.method, path)
+                elif (need == "admin" and user is not None
+                        and (agent_optimise_route(request.method, path) or agent_run3d_route(request.method, path))
                         and solve_exempt_account(str(user.get("email") or user.get("uid") or ""))):
-                    need = "engineer"               # an agent account running an optimisation (owner 2026-11-29)
+                    need = "engineer"               # an agent account running an optimisation (owner 2026-11-29) or a 3-D run (2026-12-28)
                 elif (need == "admin" and user is not None
                         and agent_take_route(request.method, path, str(user.get("email") or user.get("uid") or ""),
                                              (request.headers.get("x-take-id") or "").strip())):

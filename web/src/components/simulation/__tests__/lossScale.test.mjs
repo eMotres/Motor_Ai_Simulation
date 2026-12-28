@@ -33,8 +33,10 @@ const load = (url, requireOf) => {
 };
 const colour = load('../../../modules/viewer3d/internal/fieldColour.ts', (n) => { throw new Error(n); });
 const scale = load('../../../modules/viewer3d/internal/fieldScale.ts', (n) => { if (n === './fieldColour.ts') return colour; throw new Error(n); });
+const steps = load('../../../lib/fieldSteps.ts', (n) => { throw new Error(n); });
 const mod = { exports: load('../fieldView.ts', (name) => {
   if (name === 'three') return THREE;
+  if (name === '../../lib/fieldSteps') return steps;
   if (name === '../../modules/viewer3d') return { ...colour, ...scale };
   throw new Error(name);
 }) };
@@ -127,4 +129,13 @@ test('per-material stays an opt-in and is labelled as such', () => {
   const sc = scaleOf({ perMaterialLoss: true });
   assert.match(sc.unit, /per-material scale/);
   assert.ok(!sc.continuous);
+});
+
+test('demagnetisation: every triangle keeps its own value and colour; undamaged is pale, and a magnet damaged all over never is', () => {
+  const magnet = (coef) => ({ ...payload([[100, coef]]), demag_coef_per_tri: coef });
+  const out = emOutputs(magnet([1, 1, 0.72]), 'Demag');
+  assert.equal(out.vMin, 72); assert.equal(out.scale.edges[0], 70); assert.equal(out.palette.length, out.scale.bands);
+  const pale = out.palette.at(-1); assert.ok(Math.max(...pale) - Math.min(...pale) < 15);
+  const all = emOutputs(magnet([0.3, 0.2, 0.15]), 'Demag');
+  for (const c of all.palette) assert.ok(Math.max(...c) - Math.min(...c) > 50);
 });

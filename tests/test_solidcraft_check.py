@@ -195,3 +195,18 @@ def test_a_count_that_adds_no_wire_and_the_bodies_that_stay(facts):
     assert found(facts, probes=[{**row, "name": "wire_split"}]) == [("warning", "follows", "wire_split")]
     assert found(facts, probes=[{**row, "name": "wire_split", "added": -72}]) == []
     assert found(facts, probes=[{**row, "name": "motor_length"}]) == [("info", "follows", "motor_length")]
+
+
+def test_a_zero_corner_radius_and_a_key_nothing_reads_are_no_errors(facts):
+    names = {**NAMES, "slot_hs": "slot_hs"}
+    facts["edges"] = [e for e in facts["edges"] if e[1] != "rotor_fill_r"]
+    next(p for p in facts["parameters"] if p["name"] == "rotor_fill_r")["value"] = 0.0
+    facts["parameters"].append({"name": "slot_hs", "value": 0.15, "error": None, "model": False})
+    r = K.check(facts, {**GEO, "rotor_fill_r": 0, "slot_hs": 0.2}, names, WINDING)
+    assert r["ok"] and [(f["level"], f["rule"], f["subject"]) for f in r["findings"]] == [("warning", "values", "slot_hs")]
+
+
+@pytest.mark.parametrize("name, expression, level", [("wire_split", "2", "warning"), ("wire_split", "5", "error"), ("motor_length", "2", "error")])
+def test_only_a_second_strand_that_does_not_fit_is_a_limit(facts, name, expression, level):
+    row = {"name": name, "expression": expression, "failed": [], "changed": 0, "added": 0, "still": [], "refused": "sketch S1 would flip"}
+    assert found(facts, probes=[row]) == [(level, "follows", name)]

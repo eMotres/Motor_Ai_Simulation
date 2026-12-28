@@ -1,6 +1,6 @@
 /**
  * TabContextStrip — the line under the tabs on the tabs that do NOT work on the live machine (owner 2026-10-26):
- * Development shows the open project and its motors (the selected variant highlighted), Production shows the motor
+ * Production shows the motor
  * of the production being viewed, and a click on a chip opens that motor in Configure like the Motors tab does.  It never changes the
  * live machine; lib/stripContext.ts decides which context applies.  One line, labels + tooltips only.
  */
@@ -18,16 +18,14 @@ const BAR_SX = {
   borderBottom: '1px solid var(--line-soft)', flexShrink: 0, minHeight: 28, overflow: 'hidden', whiteSpace: 'nowrap',
 } as const;
 
-const ProjectStrip: React.FC<{ ctx: ProjectContext }> = ({ ctx }) => {
+/** The motors of the open project as chips, one line of the project page itself: its name stands beside the sub-tabs, a bar of its own above them
+ *  only repeated it (owner 2026-12-28: "no empty rows, join the titles with the menu").  Nothing for a project without motors. */
+export const ProjectMotorChips: React.FC<{ ctx: ProjectContext }> = ({ ctx }) => {
   const { t } = useTranslation('common');
   const { shown, hidden } = visibleChips(ctx.motors, ctx.selected);
+  if (shown.length === 0 && hidden.length === 0) return null;
   return (
-    <Box sx={BAR_SX} data-testid="strip-project">
-      <Tooltip title={t('strip.projectTip')}>
-        <Typography component="span" sx={{ fontSize: 12, color: 'var(--text-2)', cursor: 'help', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>
-          {t('strip.project')}{ctx.title ? ': ' : ''}{ctx.title ? <b style={{ color: 'var(--text-1)' }}>{ctx.title}</b> : null}
-        </Typography>
-      </Tooltip>
+    <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 0.75, minWidth: 0 }} data-testid="project-motor-chips">
       {shown.map((m) => {
         const selected = ctx.selected !== null && ctx.selected.die === m.die && ctx.selected.config === m.config;
         const blocked = m.pointsReady === false;
@@ -71,9 +69,8 @@ const ProductionStrip: React.FC<{ die: string; config: string; title?: string; r
   );
 };
 
-/** Renders nothing for kind 'none' (and for 'live', which the machine strip draws itself). */
+/** Renders nothing for a project (its page shows name and motors itself), for kind 'none' (and for 'live', which the machine strip draws itself). */
 const TabContextStrip: React.FC<{ ctx: StripContext }> = ({ ctx }) => {
-  if (ctx.kind === 'project') return <ProjectStrip ctx={ctx} />;
   if (ctx.kind === 'production') return <ProductionStrip die={ctx.die} config={ctx.config} title={ctx.title} rev={ctx.rev} />;
   return null;
 };

@@ -158,9 +158,11 @@ test('the switch Table | Wizard sits in the project TITLE row for both views, no
   for (const f of ['SpecTable.tsx', 'SpecWizard.tsx']) assert.ok(!readFileSync(resolve(src, 'modules/development/components/specWizard', f), 'utf8').includes('headerExtra'), f);
   // the page: the switch follows the title, its pencil and the project type in the title row, only on the Specification tab of a motor
   const page = readFileSync(resolve(src, 'modules/development/components/DevelopmentPage.tsx'), 'utf8');
-  const at = ['data-testid="rename-project"', 'data-testid="project-type-chip"', "{view === 'specification' && isMotorProject && specView.mode && <SpecViewSwitch mode={specView.mode} onChange={specView.byHand} tr={tr} />}"].map((s) => page.indexOf(s));
-  assert.ok(at[0] > 0 && at[0] < at[1] && at[1] < at[2], String(at));
-  assert.ok(!page.slice(at[0], at[2]).includes('\n'), 'one row');
+  // (owner 2026-12-28: the name and its pencil moved into the header row beside the sub-tabs; the settings are one row, not drawn above the model editor)
+  const at = ['data-testid="project-bar"', 'data-testid="project-type-chip"', "{view === 'specification' && isMotorProject && specView.mode && <SpecViewSwitch mode={specView.mode} onChange={specView.byHand} tr={tr} />}", '<HeaderTabs tab="development">', 'data-header-title', 'data-testid="rename-project"', '<SubTabs value={view}'].map((s) => page.indexOf(s));
+  assert.deepEqual([...at].sort((a, b) => a - b), at, String(at)); assert.ok(at[0] > 0);
+  assert.ok(!page.slice(at[1], at[2]).includes('\n'), 'one row');
+  assert.match(page, /\{view !== 'model3d' && <Box data-testid="project-bar"/);
   assert.equal((page.match(/<SpecViewSwitch\b/g) || []).length, 1);
 });
 

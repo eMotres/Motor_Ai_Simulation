@@ -89,7 +89,10 @@ const UploadDialog: React.FC<{ open: boolean; busy: boolean; onClose: () => void
   };
 
 const ProjectModel3D: React.FC<{ projectId: string; motors: ReadonlyArray<{ die: string; config: string }>; language?: string; controller?: boolean;
-  /** the page in the chat's frame: look and download only (no upload, history, marks or NDA signing) */ viewOnly?: boolean }> = ({ projectId, motors, language, controller = false, viewOnly = false }) => {
+  /** the page in the chat's frame: look and download only (no upload, history, marks or NDA signing) */ viewOnly?: boolean;
+  /** drawn at the end of the row of controls (the subprojects of the open project) */ trailing?: React.ReactNode }> = ({ projectId, motors, language, controller = false, viewOnly = false, trailing = null }) => {
+  // the parametric model draws its controls into the row of the source switch: one row above the editor (owner 2026-12-28)
+  const [cadRow, setCadRow] = useState<HTMLElement | null>(null);
   const { t, ready, i18n } = useTranslation('model3d');
   // remembered across reloads (owner rule: every page remembers where the user was): per project the source chosen and the revision
   // picked, and Show archived; a picked revision that has gone (archived, not visible) falls back to the latest.  With no choice made
@@ -230,12 +233,13 @@ const ProjectModel3D: React.FC<{ projectId: string; motors: ReadonlyArray<{ die:
             </ToggleButton>
           </Tooltip>
         )}
-        <Box sx={{ flex: 1 }} />
+        {source === 'parametric' ? <Box ref={setCadRow} sx={{ display: 'contents' }} /> : <Box sx={{ flex: 1 }} />}
         {source === 'uploaded' && staff && (
           <Button size="small" variant="contained" sx={btn} startIcon={<UploadIcon sx={{ fontSize: 16 }} />} onClick={() => setUploadOpen(true)} data-testid="project-model-upload">
             {t('project.upload')}
           </Button>
         )}
+        {trailing}
       </Box>
       {err && <Alert severity="error" onClose={() => setErr(null)} sx={{ fontSize: 12 }}>{err}</Alert>}
 
@@ -247,7 +251,7 @@ const ProjectModel3D: React.FC<{ projectId: string; motors: ReadonlyArray<{ die:
         </Box>
       )}
 
-      {source === 'parametric' && parametric && <Suspense fallback={<CircularProgress size={18} />}><ProjectCadModels key={projectId} projectId={projectId} first={parametric} language={language} /></Suspense>}
+      {source === 'parametric' && parametric && <Suspense fallback={<CircularProgress size={18} />}><ProjectCadModels key={projectId} projectId={projectId} first={parametric} language={language} row={cadRow} /></Suspense>}
 
       {source === 'uploaded' && (
         <>

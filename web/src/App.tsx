@@ -1,3 +1,4 @@
+import useMediaQuery from '@mui/material/useMediaQuery';
 import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ThemeProvider,
@@ -94,6 +95,7 @@ import { narrowSplitColumn, narrowSplitOuter } from './lib/narrowLayout';
 const TOP_TAB_SX = {
   minHeight: 40, fontSize: '0.8rem', textTransform: 'none', px: 0.75, letterSpacing: 0,
   flexGrow: 1, flexShrink: 0, flexBasis: 0, minWidth: 'max-content', maxWidth: 'none',
+  overflow: 'visible',   // the unread number stands over the edge of its tab
 } as const;
 
 const UnifiedActiveMotorScene = lazy(watchChunkImport(() => import('./components/viewer3d/UnifiedActiveMotorScene')));
@@ -805,83 +807,14 @@ function App() {
   // rule above; only the bar is drawn differently (lib/simulationsMenu).
   const entries = barEntries(tabs);
   // The plain "Simulations" tab opens the member the user looked at last (remembered across reloads, lib/viewMemory).
+  const oneBar = useMediaQuery('(min-width:1440px)');
+  const fullBrand = useMediaQuery('(min-width:1800px)') || !oneBar;   // between the two the sign alone stands for the brand: the tabs need the width
   const [lastSim, setLastSim] = useRememberedView<string>('simulations.lastTab', 'simulation', oneOf(SIMULATION_TAB_IDS));
   useEffect(() => { if (isSimulationTab(activeTab) && activeTab !== lastSim) setLastSim(activeTab); }, [activeTab, lastSim, setLastSim]);
   const simMembers = (entries.find((e) => e.kind === 'simulations') as { members: { id: string; label: string }[] } | undefined)?.members ?? [];
 
-  return (
-    <ThemeProvider theme={appTheme}>
-      <PanelHeaderProvider>
-      <CssBaseline />
-      <UpdateBanner />
-      {/* 100dvh where the browser has it (mobile audit 2026-11): on a phone 100vh is the height WITHOUT the address bar, so the
-          bottom of every page - the specification's Back / Next bar, a chat's input - sat under the browser's own toolbar */}
-      <Box sx={{ display: 'flex', flexDirection: 'column', height: '100vh', '@supports (height: 100dvh)': { height: '100dvh' }, overflow: 'hidden' }}>
-
-        {/* ── AppBar ── */}
-        {framed ? <FramedBar onBack={activeTab === 'compare' ? () => setActiveTab(FRAMED_HOME_TAB as never) : undefined} /> : <AppBar
-          position="static"
-          elevation={0}
-          sx={{ backgroundColor: 'background.paper', borderBottom: '1px solid', borderColor: 'divider', flexShrink: 0 }}
-        >
-          {/* phone: ONE row (mobile audit 2026-11: the theme switch wrapped onto a second row of its own and took 40 px from every page) */}
-          <Toolbar variant="dense" sx={{ gap: 1, flexWrap: { xs: 'nowrap', sm: 'wrap' }, py: 0.5, minHeight: 'auto', px: { xs: 1, sm: 3 }, columnGap: { xs: 0.5, sm: 1 } }}>
-            <BrandLogo size={28} />
-            <Typography variant="h6" sx={{ mr: 1, letterSpacing: 0.3, whiteSpace: 'nowrap', fontSize: { xs: '1.05rem', sm: '1.25rem' }, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>
-              AeroStator{' '}
-              <Box component="span" sx={{ fontWeight: 300, opacity: 0.7, display: { xs: 'none', sm: 'inline' } }}>Core</Box>
-            </Typography>
-            {/* Phone width: the version badge and the connection chip leave the bar so brand, account and theme fit. */}
-            <Box sx={{ display: { xs: 'none', sm: 'contents' } }}>
-              <VersionBadge />
-            </Box>
-
-            {isLoading && <CircularProgress size={18} sx={{ mr: 1 }} />}
-            <Box sx={{ display: { xs: 'none', sm: 'contents' } }}>
-              {(connectedToApi || (!signedIn && backendUp)) ? (
-                <Chip icon={<CloudSyncIcon />} label={tr('status.connected')} color="success" size="small" />
-              ) : (
-                <Tooltip title={tr('status.reconnectTip')}>
-                  {/* the chip reconnects now instead of waiting for the next 5 s tick (2026-10-25: owner stuck in Local Mode after an outage) */}
-                  <Chip icon={<CloudOffIcon />} label={tr('status.localMode')} color="warning" size="small"
-                        onClick={() => { fetchGeometryFromApi(); fetchSchemaFromApi(); }} />
-                </Tooltip>
-              )}
-            </Box>
-
-            <Box sx={{ flexGrow: 1 }} />
-
-            <AuthButton />
-
-            <Tooltip title={themeMode === 'light' ? tr('theme.dark') : tr('theme.light')}>
-              <IconButton size="small"
-                onClick={() => setThemeMode(m => (m === 'light' ? 'dark' : 'light'))}>
-                {themeMode === 'light'
-                  ? <DarkModeIcon fontSize="small" />
-                  : <LightModeIcon fontSize="small" />}
-              </IconButton>
-            </Tooltip>
-          </Toolbar>
-        </AppBar>}
-
-        {/* ── THE FRONT DOOR ──────────────────────────────────────────────
-            A visitor who is not signed in on a backend that ENFORCES auth used
-            to get the header, an empty tab bar and one grey line ("Sign in to
-            see the motor catalog") — an empty shell, which is what the user
-            asked to replace on 2026-09-16.  The landing takes the whole body
-            instead, and the tab bar, the family strip and every panel behind
-            them stay unmounted: each of them calls an `/api/*` route that
-            answers 401 to an anonymous caller, so not mounting them is also
-            what keeps the first impression free of failed requests.
-
-            `signedIn` is `!enforced || !!user`, so an UNENFORCED backend — the
-            local dev server — never sees this branch and boots exactly as
-            before.  The header (brand, version, the Sign in button, the theme
-            toggle) is above this and stays on both sides. */}
-        {authPending ? null : !signedIn ? <Landing /> : (
-        <>
-        {/* ── Full-width Navigation Tabs ── */}
-        {!framed && <Box sx={{ bgcolor: 'background.paper', borderBottom: '1px solid', borderColor: 'divider', flexShrink: 0 }}>
+  // A wide window: brand, main tabs and account share ONE bar (owner 2026-12-28); a narrower one keeps the tabs in a row of their own.
+  const mainTabs = (
           <Tabs
             value={barValue(activeTab)}
             onChange={(_, v) => {
@@ -898,7 +831,7 @@ function App() {
             variant="scrollable"
             scrollButtons="auto"
             allowScrollButtonsMobile
-            sx={{ minHeight: 40 }}
+            sx={{ minHeight: 40, ...(oneBar ? { flex: '1 1 0', minWidth: 0, mx: 1 } : {}) }}
           >
             {entries.map((e) => e.kind === 'simulations' ? (
               <Tab key={e.id} value={e.id}
@@ -934,7 +867,83 @@ function App() {
                   ...(t.id === 'admin' ? { fontWeight: 700, color: '#fbbf24' } : {}) }} />
             ); })())}
           </Tabs>
-        </Box>}
+  );
+
+  return (
+    <ThemeProvider theme={appTheme}>
+      <PanelHeaderProvider>
+      <CssBaseline />
+      <UpdateBanner />
+      {/* 100dvh where the browser has it (mobile audit 2026-11): on a phone 100vh is the height WITHOUT the address bar, so the
+          bottom of every page - the specification's Back / Next bar, a chat's input - sat under the browser's own toolbar */}
+      <Box sx={{ display: 'flex', flexDirection: 'column', height: '100vh', '@supports (height: 100dvh)': { height: '100dvh' }, overflow: 'hidden' }}>
+
+        {/* ── AppBar ── */}
+        {framed ? <FramedBar onBack={activeTab === 'compare' ? () => setActiveTab(FRAMED_HOME_TAB as never) : undefined} /> : <AppBar
+          position="static"
+          elevation={0}
+          sx={{ backgroundColor: 'background.paper', borderBottom: '1px solid', borderColor: 'divider', flexShrink: 0 }}
+        >
+          {/* phone: ONE row (mobile audit 2026-11: the theme switch wrapped onto a second row of its own and took 40 px from every page) */}
+          <Toolbar variant="dense" sx={{ gap: 1, flexWrap: { xs: 'nowrap', sm: oneBar ? 'nowrap' : 'wrap' }, py: oneBar ? 0 : 0.5, minHeight: 'auto', px: { xs: 1, sm: 3 }, columnGap: { xs: 0.5, sm: 1 } }}>
+            <BrandLogo size={28} />
+            {fullBrand && <>
+            <Typography variant="h6" sx={{ mr: 1, letterSpacing: 0.3, whiteSpace: 'nowrap', fontSize: { xs: '1.05rem', sm: '1.25rem' }, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>
+              AeroStator{' '}
+              <Box component="span" sx={{ fontWeight: 300, opacity: 0.7, display: { xs: 'none', sm: 'inline' } }}>Core</Box>
+            </Typography>
+            {/* Phone width: the version badge and the connection chip leave the bar so brand, account and theme fit. */}
+            <Box sx={{ display: { xs: 'none', sm: 'contents' } }}>
+              <VersionBadge />
+            </Box>
+            </>}
+
+            {isLoading && <CircularProgress size={18} sx={{ mr: 1 }} />}
+            <Box sx={{ display: { xs: 'none', sm: 'contents' } }}>
+              {(connectedToApi || (!signedIn && backendUp)) ? fullBrand && (
+                <Chip icon={<CloudSyncIcon />} label={tr('status.connected')} color="success" size="small" />
+              ) : (
+                <Tooltip title={tr('status.reconnectTip')}>
+                  {/* the chip reconnects now instead of waiting for the next 5 s tick (2026-10-25: owner stuck in Local Mode after an outage) */}
+                  <Chip icon={<CloudOffIcon />} label={tr('status.localMode')} color="warning" size="small"
+                        onClick={() => { fetchGeometryFromApi(); fetchSchemaFromApi(); }} />
+                </Tooltip>
+              )}
+            </Box>
+
+            {oneBar && !framed && !authPending && signedIn ? mainTabs : <Box sx={{ flexGrow: 1 }} />}
+
+            <AuthButton />
+
+            <Tooltip title={themeMode === 'light' ? tr('theme.dark') : tr('theme.light')}>
+              <IconButton size="small"
+                onClick={() => setThemeMode(m => (m === 'light' ? 'dark' : 'light'))}>
+                {themeMode === 'light'
+                  ? <DarkModeIcon fontSize="small" />
+                  : <LightModeIcon fontSize="small" />}
+              </IconButton>
+            </Tooltip>
+          </Toolbar>
+        </AppBar>}
+
+        {/* ── THE FRONT DOOR ──────────────────────────────────────────────
+            A visitor who is not signed in on a backend that ENFORCES auth used
+            to get the header, an empty tab bar and one grey line ("Sign in to
+            see the motor catalog") — an empty shell, which is what the user
+            asked to replace on 2026-09-16.  The landing takes the whole body
+            instead, and the tab bar, the family strip and every panel behind
+            them stay unmounted: each of them calls an `/api/*` route that
+            answers 401 to an anonymous caller, so not mounting them is also
+            what keeps the first impression free of failed requests.
+
+            `signedIn` is `!enforced || !!user`, so an UNENFORCED backend — the
+            local dev server — never sees this branch and boots exactly as
+            before.  The header (brand, version, the Sign in button, the theme
+            toggle) is above this and stays on both sides. */}
+        {authPending ? null : !signedIn ? <Landing /> : (
+        <>
+        {/* ── Full-width Navigation Tabs ── */}
+        {!framed && !oneBar && <Box sx={{ bgcolor: 'background.paper', borderBottom: '1px solid', borderColor: 'divider', flexShrink: 0 }}>{mainTabs}</Box>}
 
         {/* ── What is loaded: die / configuration / duty + save-back ── */}
         {!framed && <ActiveFamilyStrip />}

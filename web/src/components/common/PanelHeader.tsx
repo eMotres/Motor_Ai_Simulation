@@ -43,6 +43,8 @@ export const PanelHeader: React.FC<HeaderProps> = ({ label, tabs, testId }) => {
     <Box data-testid={testId ?? 'panel-header'} sx={{
       display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap', px: 3, py: 0.25, minHeight: SUB_TAB_HEIGHT + 2,
       bgcolor: 'background.paper', borderBottom: '1px solid', borderColor: 'divider', flexShrink: 0,
+      // an open project shows its own name here: the name of the top tab beside it says nothing (owner 2026-12-28)
+      '&:has([data-header-title]) > [data-header-label]': { display: 'none' },
       // phone width, a panel with sub-tabs and no actions (a project, a production): the label row held only the name of the top tab
       // that is already underlined above it, 40 px of a 780 px screen - the sub-tabs row is the header there (mobile audit 2026-11)
       '@media (max-width:599.95px)': {

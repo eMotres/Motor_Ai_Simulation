@@ -38,6 +38,11 @@ test('the parametric models open only while the server shows them', () => {
   assert.equal(at({ parametric: true }), 'parametric');
 });
 
+test('staff open the empty parametric list to add the first model', () => {
+  assert.equal(openingSource({ controller: false, pickedNow: 'parametric', remembered: null, liveUploads: 0, parametric: false }), 'parametric');
+  assert.equal(openingSource({ controller: false, pickedNow: 'parametric', remembered: 'uploaded', liveUploads: 2 }), 'parametric');
+});
+
 test('an available parametric model wins on a fresh visit, while a deliberate switch wins during the visit', () => {
   assert.equal(openingSource({ controller: false, remembered: 'uploaded', liveUploads: 1, parametric: true }), 'parametric');
   assert.equal(openingSource({ controller: false, pickedNow: 'uploaded', remembered: 'uploaded', liveUploads: 1, parametric: true }), 'uploaded');

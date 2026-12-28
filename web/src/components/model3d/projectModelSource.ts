@@ -11,6 +11,8 @@ export function openingSource(o: { controller: boolean; pickedNow?: ModelSource 
   // A real parametric model is the project's primary 3-D surface on a fresh visit.
   // A click in this visit remains authoritative, so staff can deliberately switch back.
   if (!o.pickedNow && o.parametric) return 'parametric';
+  // The switch is shown only to those who may see parametric models: pressed in a project without one it opens the empty list with "Add model".
+  if (o.pickedNow === 'parametric') return 'parametric';
   if (wanted === 'parametric' && o.parametric) return 'parametric';
   const remembered = o.remembered === 'parametric' ? null : o.remembered;
   if (o.controller) return 'uploaded';

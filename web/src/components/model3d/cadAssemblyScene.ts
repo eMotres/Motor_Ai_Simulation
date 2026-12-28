@@ -42,7 +42,8 @@ function cloneOwned(source: Object3D): Object3D {
 interface ParsedSource { root: Object3D }
 
 export class AssemblySceneAccessError extends Error {
-  constructor(public readonly status: number) { super(`GLB HTTP ${status}`); }
+  readonly status: number;
+  constructor(status: number) { super(`GLB HTTP ${status}`); this.status = status; }
 }
 
 export interface AssemblySceneBuild {
@@ -89,7 +90,7 @@ export class AssemblySceneLoader {
       if (node.files.state === 'done') {
         try {
           const source = await this.source(node, signal);
-          group.add(cloneOwned(source.root));
+          group.add(cloneOwned(source));
           hasGeometry = true;
         } catch (error) {
           if (isAbort(error) || error instanceof AssemblySceneAccessError) throw error;

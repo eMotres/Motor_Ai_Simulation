@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { coolingMismatch, normalizeAddedHeatRows } from '../thermalMotorCooling.ts';
+import { ADDED_HEAT_PLACES, coolingMismatch, holderHeatNames, normalizeAddedHeatRows } from '../thermalMotorCooling.ts';
 
 const localesRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'locales');
 
@@ -50,5 +50,20 @@ test('added-heat mismatch labels are present and nonempty in English and Chinese
       assert.equal(typeof data[key], 'string', `${locale}.${key} is missing`);
       assert.ok(data[key].trim(), `${locale}.${key} is empty`);
     }
+  }
+});
+
+test('every place is read back, and heat in a holder is named by seat and by rim', () => {
+  const rows = ADDED_HEAT_PLACES.map((into, i) => ({ name: `part ${i}`, W: 1 + i, into }));
+  assert.deepEqual(normalizeAddedHeatRows(JSON.stringify(rows)), { rows, invalid: false });
+  assert.equal(holderHeatNames(rows), 'part 2, part 3, part 4, part 5');
+  assert.equal(holderHeatNames([{ name: 'idle', W: 0, into: 'holder_rim_front' }]), '');
+});
+
+test('the holder rim texts are present and nonempty in English and Chinese', () => {
+  for (const locale of ['en', 'zh-CN']) {
+    const data = JSON.parse(readFileSync(join(localesRoot, locale, 'thermal.json'), 'utf8'));
+    for (const key of ['heatIntoFrontRim', 'heatIntoRearRim', 'holderRimTip',
+      'holderHeatSteadyOnly', 'addedHeatRimNeedsJacket']) assert.ok(data[key]?.trim(), `${locale}.${key}`);
   }
 });

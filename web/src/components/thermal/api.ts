@@ -93,7 +93,7 @@ export type ThermView = 'temp' | 'flux' | 'grad';
 export interface ThermalAddedHeatSource {
   name: string;
   W: number;
-  into: 'housing' | 'shaft' | 'bearing_cover_front' | 'bearing_cover_rear';
+  into: import('../../lib/thermalMotorCooling').AddedHeatPlace;
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════

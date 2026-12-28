@@ -368,6 +368,17 @@ def test_a_machine_with_no_door_for_its_heat_is_refused(client, mock_map):
     assert not mock_map
 
 
+def test_heat_in_a_holder_rim_is_refused_before_the_calibration_map(client, mock_map):
+    heat = json.dumps([{"name": "rim part", "W": 9.0, "into": "holder_rim_rear"}])
+    d = _refusal(_post(client, duty=PEAK,
+                       thermal_settings={"coolMode": "manual", "hConv": "1200",
+                                         "boreMode": "none", "ambientT": "40",
+                                         "addedHeat": heat}),
+                 "added_heat_holder_steady_only")
+    assert "rim part" in d["text"]
+    assert not mock_map
+
+
 def test_a_locked_rotor_is_refused_by_name(client, mock_map):
     """0 rpm is out of scope for v1: the gap and bore films, the bearings and
     the windage are all fitted at a turning speed."""

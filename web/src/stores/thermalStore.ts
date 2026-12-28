@@ -593,6 +593,8 @@ export function coolingIssue(s0: CoolingInputs): string | null {
     return 'i18n:armTemperatureInvalid';
   if ((housingHeat || armG > 0) && (outerMode !== 'robotics' || (s.heatPath !== 'housing' && s.heatPath !== 'both')))
     return 'i18n:addedHeatNeedsHousing';
+  if (activeHeat.some((row) => row.into.startsWith('holder_rim_')) && outerMode !== 'liquid' && outerMode !== 'manual')
+    return 'i18n:addedHeatRimNeedsJacket';
   if (outerMode === 'liquid' && !(num(s.flowLpm, 0) > 0))
     return 'coolant flow must be greater than 0 L/min';
   if (outerMode === 'air' && s.airSpeedSource === 'propeller' && !s.propellerId)

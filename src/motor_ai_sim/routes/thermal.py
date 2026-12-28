@@ -82,7 +82,10 @@ from typing import Any, Dict, List, Optional
 from motor_ai_sim.thermal_added_heat import (active_heat_key as _added_heat_key,
                                               by_place as _added_heat_by_place,
                                               named_budget as _added_heat_budget,
-                                              normalize_added_heat as _normalize_added_heat)
+                                              normalize_added_heat as _normalize_added_heat,
+                                              steady_only_rows as _steady_only_heat,
+                                              RIM_ENDS as _RIM_ENDS,
+                                              SEAT_ENDS as _SEAT_ENDS)
 
 from fastapi import APIRouter, Body, Depends, Header, HTTPException, Query
 
@@ -4654,6 +4657,18 @@ def solve_thermal_field(
         raise _bad("added_heat", added_heat, "bad_value", str(exc), error=str(exc))
     _added_w = _added_heat_by_place(_added)
     _added_total_w = sum(float(e["W"]) for e in _added)
+
+    def _no_rim(place: str) -> HTTPException:
+        names = ", ".join(e["name"] for e in _added
+                          if e["into"] == place and e["W"] > 0.0)
+        return _bad("added_heat", names, "bad_value",
+                    "heat into the %s (%s) requires a solved bearing whose "
+                    "holder is wetted by a coolant jacket: liquid or manual "
+                    "cooling with a film above zero, and coolant_area_mm2 in "
+                    "that holder's thermal path"
+                    % (place.replace("_", " "), names),
+                    error="added holder rim heat has no rim node")
+
     arm_g_w_per_k = float(arm_g_w_per_k or 0.0)
     if not math.isfinite(arm_g_w_per_k) or arm_g_w_per_k < 0.0:
         raise _bad("arm_g_w_per_k", arm_g_w_per_k, "bad_value",
@@ -5737,8 +5752,7 @@ def solve_thermal_field(
 
     # Cover destinations are explicit seat nodes. End A is the front seat and
     # end B is the rear seat for this model's bearing convention.
-    _cover_end = {"bearing_cover_front": "A", "bearing_cover_rear": "B"}
-    for _place, _end in _cover_end.items():
+    for _place, _end in _SEAT_ENDS.items():
         if _added_w[_place] > 0.0 and not any(
                 str(e.get("end")) == _end for e in _bn_ends):
             _names = ", ".join(e["name"] for e in _added
@@ -5748,6 +5762,13 @@ def solve_thermal_field(
                        "the bearing temperature is then on the high side at "
                        "the seat" % (_place.replace("_", " "), _names),
                        error="added bearing cover heat has no seat node")
+    # The rim is a node only where a coolant jacket wets that end's holder.
+    for _place, _end in _RIM_ENDS.items():
+        if _added_w[_place] > 0.0 and not (_bn_coolant_on and any(
+                str(e.get("end")) == _end
+                and float(e["geom"].get("holder_coolant_area_m2") or 0.0) > 0.0
+                for e in _bn_ends)):
+            raise _no_rim(_place)
 
     # THE HOLDER'S OPEN FRACTION in front of the rotor face (2026-10-19): the
     # share of the rotor disc the holder does NOT cover in axial projection,
@@ -6532,7 +6553,15 @@ def solve_thermal_field(
                 coolant=({"h_W_per_m2K": float(h_eff), "t_sink_c": float(t_sink),
                           "source": "%s jacket on the OD" % cooling_mode}
                          if _bn_coolant_on else None))
-            for _place, _end in _cover_end.items():
+            for _place, _end in _RIM_ENDS.items():
+                if _added_w[_place] <= 0.0:
+                    continue
+                _rim = next((n for n in _bn_net["nodes"]
+                             if n.get("name") == "brg%s_rim" % _end), None)
+                if _rim is None:        # the jacket's film is zero this pass
+                    raise _no_rim(_place)
+                _rim["q_W"] = _added_w[_place]
+            for _place, _end in _SEAT_ENDS.items():
                 _cover_w = _added_w[_place]
                 if _cover_w <= 0.0:
                     continue
@@ -8451,7 +8480,8 @@ def field(
                                                           "whole-machine heat "
                                                           "sources: name, W and "
                                                           "into (housing, shaft, "
-                                                          "or bearing_cover_front/rear)"),
+                                                          "bearing_cover_front/rear, "
+                                                          "or holder_rim_front/rear)"),
     arm_g_w_per_k:      float = Query(default=0.0, ge=0.0,
                                       description="conductance from the housing "
                                                   "node to held arm temperature [W/K]"),
@@ -9717,10 +9747,16 @@ def duty_cycle(body: Dict[str, Any] = Body(default_factory=dict),
             "Set it on the Thermal tab (or send thermal_settings) and run "
             "again.", ["thermal_settings"])
     cooling = cooling_fields(settings)
-    _cover_rows = [e for e in cooling.get("added_heat", [])
-                   if e.get("into") in ("bearing_cover_front",
-                                        "bearing_cover_rear")
-                   and float(e.get("W") or 0.0) > 0.0]
+    _cover_rows, _has_rim = _steady_only_heat(cooling.get("added_heat"))
+    if _has_rim:
+        raise _dc_refuse(
+            "added_heat_holder_steady_only",
+            "added heat in a bearing holder cannot be fitted as a steady "
+            "calibration source for this time-varying network (%s)."
+            % ", ".join(str(e.get("name") or e.get("into"))
+                        for e in _cover_rows),
+            "Remove that heat, or solve a steady thermal map.",
+            fields=["thermal_settings", "added_heat"])
     if _cover_rows:
         _cover_names = ", ".join(str(e.get("name") or e.get("into"))
                                   for e in _cover_rows)

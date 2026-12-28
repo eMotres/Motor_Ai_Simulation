@@ -70,7 +70,7 @@ import {
   setLastMotorState, useLastMotorState, configureRefIdForSelection,
 } from '../../lib/lastMotor';
 import { selectionMatchesActiveFamily, type ActiveFamilyContext } from './thermalLastMotor';
-import { coolingMismatch, coolingSourceLine } from '../../lib/thermalMotorCooling';
+import { ADDED_HEAT_PLACES, coolingMismatch, coolingSourceLine } from '../../lib/thermalMotorCooling';
 import {
   allowedPropellers, coolChoiceKey, defaultPropellerFor, effectivePropeller, propellerContextKey,
   hasPropellerCooling, modelLabel, readCoolChoice, restoredThermalPropeller,
@@ -144,7 +144,7 @@ const addedHeatDrafts = (raw: string): AddedHeatDraft[] => {
     .map((x) => ({
       name: typeof x.name === 'string' ? x.name : '',
       W: x.W == null ? '' : String(x.W),
-      into: (['housing', 'shaft', 'bearing_cover_front', 'bearing_cover_rear']
+      into: ((ADDED_HEAT_PLACES as readonly string[])
         .includes(String(x.into)) ? x.into : 'housing') as ThermalAddedHeatSource['into'],
     }));
 };
@@ -1537,6 +1537,8 @@ const ThermalPanel: React.FC = () => {
                 <MenuItem value="shaft" sx={{ fontSize: 11 }}>{tx('heatIntoShaft')}</MenuItem>
                 <MenuItem value="bearing_cover_front" sx={{ fontSize: 11 }}>{tx('heatIntoFrontCover')}</MenuItem>
                 <MenuItem value="bearing_cover_rear" sx={{ fontSize: 11 }}>{tx('heatIntoRearCover')}</MenuItem>
+                <MenuItem value="holder_rim_front" sx={{ fontSize: 11 }}>{tx('heatIntoFrontRim')}</MenuItem>
+                <MenuItem value="holder_rim_rear" sx={{ fontSize: 11 }}>{tx('heatIntoRearRim')}</MenuItem>
               </Select>
               <Button size="small" onClick={() => setField('addedHeat', JSON.stringify(
                 addedHeatRows.filter((_, n) => n !== i)))} aria-label={tx('removeHeatSource')}>x</Button>
@@ -1547,6 +1549,8 @@ const ThermalPanel: React.FC = () => {
           ]))}>{tx('addHeatSource')}</Button>
           {addedHeatRows.some((row) => row.into.startsWith('bearing_cover_') && Number(row.W) > 0)
             && <HelpTip title={`${tx('bearingCoverConvention')}. ${tx('bearingCoverConventionTip')}`} />}
+          {addedHeatRows.some((row) => row.into.startsWith('holder_rim_') && Number(row.W) > 0)
+            && <HelpTip title={`${tx('bearingCoverConvention')}. ${tx('holderRimTip')}`} />}
         </Box>
         {(coolMode === 'robotics' || Number(st.armGWPerK) > 0) && (
         <Box sx={{ display: 'flex', gap: 1.1, alignItems: 'center', flexWrap: 'wrap', mt: 0.75 }}>
@@ -1927,7 +1931,7 @@ const ThermalPanel: React.FC = () => {
                 sub={`Cu ${fmt(res.P_cu_W, 0)} · Fe ${fmt(res.P_fe_W, 0)}`}
                 tooltip={`All the heat this solve had to get rid of: copper ${fmt(res.P_cu_W, 0)} W, iron ${fmt(res.P_fe_W, 0)} W, magnet eddy ${fmt(res.P_mag_eddy_W, 1)} W. It is the electromagnetic loss of the operating point set on the Electromagnetic tab, at the coil temperature set there — the coupled solve below is what makes that temperature agree with the answer.`} />
               {(budget?.added_heat_W ?? 0) > 0 && <Tile label={tx('externalHeat')} value={fmt(budget?.added_heat_W, 1)} unit="W"
-                sub={(res.added_heat ?? []).map((x) => `${x.name}: ${fmt(x.W, 1)} W → ${tx(({ housing: 'heatIntoHousing', shaft: 'heatIntoShaft', bearing_cover_front: 'heatIntoFrontCover', bearing_cover_rear: 'heatIntoRearCover' } as Record<string, string>)[x.into] ?? 'addedHeat')}`).join(' · ')}
+                sub={(res.added_heat ?? []).map((x) => `${x.name}: ${fmt(x.W, 1)} W → ${tx(({ housing: 'heatIntoHousing', shaft: 'heatIntoShaft', bearing_cover_front: 'heatIntoFrontCover', bearing_cover_rear: 'heatIntoRearCover', holder_rim_front: 'heatIntoFrontRim', holder_rim_rear: 'heatIntoRearRim' } as Record<string, string>)[x.into] ?? 'addedHeat')}`).join(' · ')}
                 tooltip={[
                   (res.added_heat ?? []).some((x) => String(x.into).startsWith('bearing_cover_')) ? tx('coverHighSideResult') : '',
                   tx('externalHeatTip'),

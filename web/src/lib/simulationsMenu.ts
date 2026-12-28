@@ -6,10 +6,15 @@
 // own tab ids and gates - this only decides how the bar is DRAWN, so every
 // `setActiveTab('simulation')` elsewhere still works.
 //
+// Every calculation stands here and its name says 2D or 3D (owner 2026-12-28): what the SOLVER calculates, not what the picture shows.
+//   2D  Electromagnetic (simulation), Thermal (heat conduction in the cross-section), Mechanical (rotor stress and modes in the cross-section)
+//   3D  Electromagnetic (static3d, before a top tab of its own), Flow and heat (cells along the shaft too), Mechanical (mechanical3d: tetrahedra)
+//   no label: Propellers (blade elements), Gears and Flight are formulas, Schemas is a diagram.
+//
 // Pure, no imports: web/src/lib/__tests__/simulationsMenu.test.mjs imports this file.
 
 /** The panels the dropdown lists, in menu order. */
-export const SIMULATION_TAB_IDS: readonly string[] = ['simulation', 'thermal', 'flow', 'mechanical', 'propellers', 'gears', 'flight', 'schemas'];
+export const SIMULATION_TAB_IDS: readonly string[] = ['simulation', 'static3d', 'thermal', 'flow', 'mechanical', 'mechanical3d', 'propellers', 'gears', 'flight', 'schemas'];
 
 /** The bar's value while one of them is open. */
 export const SIMULATIONS_BAR_ID = 'simulations';

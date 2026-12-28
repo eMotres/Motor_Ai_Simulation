@@ -1,4 +1,4 @@
-# Simulations > Flow and heat (CFD)
+# Simulations > Flow and heat (CFD) 3D
 
 What it is for: the air in the gap between rotor and stator and in the slot openings, and the heat it carries, calculated cell by cell. Every other heat path (end turns, outside, holders) keeps today's formulas. Staff only. Results change nothing in the motor or in the Thermal tab.
 
@@ -15,7 +15,7 @@ What it is for: the air in the gap between rotor and stator and in the slot open
 
 The picture: choose the quantity, switch Motor, Sections, Surfaces and Stream lines, move or tilt the sections, set the colour range.
 
-Numbers: **What is it worth?** says whether all checks passed, **Checks of the calculation** lists them. When one fails or is missing, the page shows no numbers. Then come temperatures beside those of the application, losses, rounds, heat paths and inputs with their sources. Passed checks are not a measurement.
+Numbers: **What is it worth?** sums the checks up, **Checks of the calculation** lists them. When one fails or is missing, the page shows no numbers. Then come temperatures beside those of the application, losses, rounds, heat paths and inputs with their sources. Passed checks are not a measurement.
 
 Problems:
 - "no flow solver is connected" or "has not answered since": stored results are shown, no new runs now.
@@ -23,4 +23,4 @@ Problems:
 - A rotor with a sleeve cannot be calculated yet.
 - No current in the operating point: order the flow alone or compute the point first.
 
-Usual order: Electromagnetic, Thermal, a Coarse run, then Medium with the coupling on.
+Order: Electromagnetic 2D, Thermal 2D, Coarse, then Medium with the coupling on.

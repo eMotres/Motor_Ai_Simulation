@@ -193,7 +193,7 @@ async function postPoint(name: string, params: Record<string, unknown>,
  *  than looking broken when pressed. */
 export function mechanicalPointIssue(): string | null {
   const s = useMechanicalStore.getState();
-  if (!s.stress.data) return 'nothing has been solved on the Mechanical tab yet';
+  if (!s.stress.data) return 'nothing has been solved on the Mechanical 2D tab yet';
   if (isStale(s.stress.geoSig, s.stress.backendStale)) {
     return 'the stress result is for a previous geometry — press Solve again first';
   }
@@ -215,13 +215,13 @@ export async function addMechanicalPointToCompare(name: string): Promise<void> {
   const res = st.stress.data;
   if (!res) {
     throw new Error('There is no mechanical result to add — press Solve on the '
-      + 'Mechanical tab first.');
+      + 'Mechanical 2D tab first.');
   }
   if (isStale(st.stress.geoSig, st.stress.backendStale)) {
     throw new Error(
       'This stress result was solved on a DIFFERENT machine than the one loaded — '
       + 'the point would pair this geometry with another motor\'s numbers. '
-      + 'Press Solve on the Mechanical tab first, then add the point.');
+      + 'Press Solve on the Mechanical 2D tab first, then add the point.');
   }
   // The modal and critical-speed answers are separate solves on the same tab:
   // they ride along only when they belong to THIS machine, and their absence is

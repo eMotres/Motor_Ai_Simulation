@@ -1,8 +1,8 @@
-# Simulations > Thermal
+# Simulations > Thermal 2D
 
 What it is for: the steady-state temperature map of the loaded machine for a chosen cooling, and the read-only result of the last coupled EM and thermal loop. Staff with the simulation UI.
 
-The tab never makes an electromagnetic run of its own. If the point has no current Electromagnetic result you see a warning and a "Go to Electromagnetic" button: run it there first.
+The tab never makes an electromagnetic run of its own. If the point has no current Electromagnetic result you see a warning and a "Go to Electromagnetic 2D" button: run it there first.
 
 Controls:
 - "air C": the air temperature, shown only when air is blown somewhere.
@@ -18,4 +18,4 @@ Warnings: a stale note when the geometry changed after the result (re-Solve), a 
 
 The read-only "Coupled EM and thermal" block shows the last coupled result. If Duty cycle is enabled in this build, its editor appears after Frame and before the mesh and results.
 
-Usual order: run Electromagnetic, set cooling here, Solve, compare variants. For the coupled loop switch it on in Electromagnetic.
+Usual order: run Electromagnetic 2D, set cooling here, Solve, compare variants. For the coupled loop switch it on in Electromagnetic 2D.

@@ -2,12 +2,12 @@
 
 What it is for: a table of saved simulation results, side by side. Engineering staff only.
 
-Rows are added elsewhere: **+ Add to Compare** on the result of Electromagnetic, and the matching buttons in Mechanical, Thermal, Controller and Optimization.
+Rows are added elsewhere: **+ Add to Compare** on the result of Electromagnetic 2D, and the matching buttons in Mechanical 2D, Thermal 2D, Controller and Optimization.
 
 Controls:
 - **Columns**: which values the table shows, by group (operating point, mesh, geometry, mechanical and thermal inputs and results), with All, None and Reset.
 - A double click on a name renames the row.
-- The arrow on a row loads that geometry and operating point and goes to Electromagnetic. It does not solve: press Run there.
+- The arrow on a row loads that geometry and operating point and goes to Electromagnetic 2D. It does not solve: press Run there.
 - Tick at least two rows for the **Comparison** section. It lists only the inputs that differ and marks the best value green, the worst red.
 - The bin deletes the ticked rows. With nothing ticked it deletes ALL rows; a dialog asks first.
 - Reload reads the list again.

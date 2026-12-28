@@ -67,7 +67,7 @@ import { computeHintApplies, developmentVisible, gateOpen, hasSimulationUI, isSt
 import { factoryLandingTab, factoryTabShown, isFactoryAccount } from './lib/factoryHome';
 import { useFactoryContent } from './lib/useFactoryContent';
 import { barEntries, isSimulationTab, barValue, simulationsTarget, SIMULATIONS_BAR_ID, SIMULATION_TAB_IDS } from './lib/simulationsMenu';
-import { oneOf } from './lib/viewMemory';
+import { oneOf, writeView } from './lib/viewMemory';
 import { useRememberedView } from './lib/useRememberedView';
 import { mayLeave } from './lib/unsavedPage';
 import { resolveSchemasRoute } from './lib/schemasRoute';
@@ -103,10 +103,12 @@ const MaterialsCatalogPanel = lazy(watchChunkImport(() => import('./components/m
 const MaterialsLibraryTree = lazy(watchChunkImport(() => import('./components/materials/MaterialsLibraryTree')));
 const MaterialDetailView = lazy(watchChunkImport(() => import('./components/materials/MaterialDetailView')));
 const WireStockTable = lazy(watchChunkImport(() => import('./components/materials/WireStockTable')));
-const MeshPanel = lazy(watchChunkImport(() => import('./components/mesh/MeshPanel')));
+const MeshTab = lazy(watchChunkImport(() => import('./components/mesh/MeshTab')));
 const SimulationPanel = lazy(watchChunkImport(() => import('./components/simulation/SimulationPanel')));
-const Static3DPanel = lazy(watchChunkImport(() => import('./components/static3d/Static3DPanel')));
-const MechanicalTab = lazy(watchChunkImport(() => import('./modules/structural/MechanicalTab')));   // the motor's page and "Any part" (owner 2026-12-26)
+const Run3DPage = lazy(watchChunkImport(() => import('./components/static3d/Run3DPage')));
+const CadEditorPage = lazy(watchChunkImport(() => import('./modules/cadEditor/CadEditorPage')));
+const MechanicalPanel = lazy(watchChunkImport(() => import('./components/mechanical/MechanicalPanel')));
+const AnyPartPage = lazy(watchChunkImport(() => import('./modules/structural/AnyPartPage')));   // strength of any part given as STEP (owner 2026-12-26)
 const ThermalPanel = lazy(watchChunkImport(() => import('./components/thermal/ThermalPanel')));
 const FlowPage = lazy(watchChunkImport(() => import('./components/flow/FlowPage')));
 const ControllerPanel = lazy(watchChunkImport(() => import('./components/controller/ControllerPanel')));
@@ -290,7 +292,7 @@ function App() {
     if (route.activeTab) setActiveTab(route.activeTab);
     else if (isGearsRoute(window.location.href)) setActiveTab('gears');   // direct link /gears (owner 2026-11-26)
     else if (isFlightRoute(window.location.href)) setActiveTab('flight'); // direct link /flight (owner 2026-12-01)
-    else if (strengthRoute(window.location.href)) setActiveTab('mechanical' as never);   // a link to one strength run (modules/structural/route)
+    else if (strengthRoute(window.location.href)) setActiveTab('mechanical3d' as never);   // a link to one strength run (modules/structural/route)
   }, [setActiveTab]);
   const { user, isAdmin, role, enforced, defaultMotor, canSolve, resolved: authResolved } = useAuth();
   // Interface language (docs/I18N.md): adopt the signed-in user's stored choice.
@@ -355,6 +357,7 @@ function App() {
   }, [authResolved, signedIn, producer, developmentAllowed, setActiveTab]);
   // /?tab=flow and its like name one calculation page (lib/tabRoute); the link is used up like a bare module address
   const tabLink = useRef(framed ? null : tabRoute(window.location.pathname, window.location.search));
+  useState(() => { if (tabLink.current === 'mesh') writeView('mesh.page', '2d'); });      // the address of the Mesh tab names its 2-D page, whatever was open there last
   const motorLink = useRef(framed ? null : tabMotor(window.location.pathname, window.location.search)), linkedPage = useRef(tabLink.current);
   useEffect(() => {
     const to = tabLink.current;
@@ -362,9 +365,7 @@ function App() {
     tabLink.current = null;
     deepLinkApplied.current = true;
     if (motorLink.current === null) setActiveTab(to as never);          // a link that names a motor opens the page when that motor is there (the boot below)
-    if ((new URLSearchParams(window.location.search).get('tab') ?? '').toLowerCase() !== 'cad_editor') {
-      try { window.history.replaceState(window.history.state, '', withoutTab(window.location.search)); } catch { /* no history */ }
-    }
+    try { window.history.replaceState(window.history.state, '', withoutTab(window.location.search)); } catch { /* no history */ }
   }, [authResolved, signedIn, setActiveTab]);
   const adminLink = useRef(parseAdminLink(window.location.search));
   useEffect(() => {
@@ -656,6 +657,10 @@ function App() {
         <GeometryTab emContent={geometryEmContent} activeViewer={geometryActiveViewer}
           panelWidth={panelWidth} onDividerMouseDown={onDividerMouseDown} />
       ) },
+    // The CAD editor of the stored models (owner 2026-12-28: out of Admin, into the main menu); the gate and the server are the same: administrators.
+    // No padding: the model takes the page to its edges.
+    { id: 'cadEditor', label: 'Model editor', order: 25, gate: TAB_GATES.cadEditor, showViewer: false,
+      render: () => <CadEditorPage /> },
     { id: 'materials', label: 'Materials', order: 30, gate: TAB_GATES.materials, showViewer: true,
       render: () => (
         <MaterialsCatalogPanel materialView={
@@ -684,27 +689,30 @@ function App() {
         } />
       ) },
     { id: 'mesh', label: 'Mesh', order: 40, panelId: 'mesh', gate: TAB_GATES.mesh, showViewer: true,
-      render: () => <MeshPanel /> },
-    { id: 'simulation', label: 'Electromagnetic', order: 50, panelId: 'simulation', gate: TAB_GATES.simulation, showViewer: true, keepMounted: true,
+      render: () => <MeshTab solid={tabs.some((x) => x.id === 'static3d')} /> },
+    { id: 'simulation', label: 'Electromagnetic 2D', order: 50, panelId: 'simulation', gate: TAB_GATES.simulation, showViewer: true, keepMounted: true,
       render: () => <SimulationPanel active={activeTab === 'simulation'} /> },
-    { id: 'static3d', label: '3D', order: 55, gate: TAB_GATES.static3d, showViewer: false,
-      render: () => <Static3DPanel /> },
+    { id: 'static3d', label: 'Electromagnetic 3D', order: 55, gate: TAB_GATES.static3d, showViewer: false,
+      render: () => <Run3DPage /> },
     // Rotor centrifugal stress / retaining-sleeve sizing.  Like the 3D tab it
     // draws its own picture (the deformed rotor cross-section), so it does not
     // take the AppBar's viewer cluster — those controls drive MotorScene.
-    { id: 'mechanical', label: 'Mechanical', order: 57, gate: TAB_GATES.mechanical, showViewer: false,
-      render: () => <MechanicalTab /> },
+    { id: 'mechanical', label: 'Mechanical 2D', order: 57, gate: TAB_GATES.mechanical, showViewer: false,
+      render: () => <MechanicalPanel /> },
+    // Strength and natural modes of any part given as STEP: tetrahedra, so 3D (before 28.12.2026 the second page of Mechanical).
+    { id: 'mechanical3d', label: 'Mechanical 3D', order: 57.5, gate: TAB_GATES.mechanical3d, showViewer: false,
+      render: () => <AnyPartPage /> },
     // The steady-state temperature map and the coupled EM↔thermal loop.  Split
     // out of the Simulation tab's field viewer on 2026-09-07: a conduction
     // solve has its own mesh, its own boundary conditions and its own minute of
     // CPU, and it drew its own picture inside an electromagnetic output menu.
     // Like Mechanical it does NOT take the AppBar's viewer cluster — those
     // controls drive MotorScene.
-    { id: 'thermal', label: 'Thermal', order: 58, gate: TAB_GATES.thermal, showViewer: false,
+    { id: 'thermal', label: 'Thermal 2D', order: 58, gate: TAB_GATES.thermal, showViewer: false,
       render: () => <ThermalPanel /> },
     // The air itself (owner 2026-12-26): what flows through gap and slots or round the housing, the heat it takes, and the temperatures beside those of the
     // Thermal tab.  Staff only first; it starts jobs of an outside solver and writes nothing into the motor.
-    { id: 'flow', label: 'Flow and heat (CFD)', order: 58.5, gate: TAB_GATES.flow, showViewer: false,
+    { id: 'flow', label: 'Flow and heat (CFD) 3D', order: 58.5, gate: TAB_GATES.flow, showViewer: false,
       render: () => <FlowPage /> },
     // The INVERTER (2026-09-22): the device, the coil->bridge map, the losses
     // with the MOSFET coldplate and the waveform the motor will be fed with.
@@ -942,12 +950,13 @@ function App() {
 
         {/* ── The panel header row (owner 2026-10-30): the same row on EVERY tab - the panel's label, its sub-tabs
             (the Simulations members here; a panel's own sections come in through <HeaderTabs>) and its actions ── */}
-        <PanelHeader
+        {/* the Model editor has neither sections nor actions: a row with its name alone is only empty space above the model (owner 2026-12-28) */}
+        {(activeTab as string) !== 'cadEditor' && <PanelHeader
           label={isSimulationTab(activeTab) ? tr('tabs.simulations', { defaultValue: 'Simulations' }) : (tabs.find((x) => x.id === activeTab)?.label ?? '')}
           tabs={simMembers.length > 0 && isSimulationTab(activeTab) ? (
             <SubTabs value={activeTab} items={simMembers} onChange={(id) => { if (mayLeave()) setActiveTab(id as never); }}
               ariaLabel={tr('tabs.simulations', { defaultValue: 'Simulations' })} testId="simulations-tabs" />
-          ) : undefined} />
+          ) : undefined} />}
 
         {/* ── Main Content ── */}
         <Box sx={{ flex: 1, overflow: 'hidden' }}>

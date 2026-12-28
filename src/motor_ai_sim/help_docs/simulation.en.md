@@ -1,4 +1,4 @@
-# Simulations > Electromagnetic
+# Simulations > Electromagnetic 2D
 
 What it is for: the FEM transient of the loaded machine at one operating point: torque and ripple, back-EMF, losses, resistance and inductance, field maps and animation.
 

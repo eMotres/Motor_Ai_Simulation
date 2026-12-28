@@ -1,4 +1,16 @@
 export type AppParameter = { key: string; name: string; value: number | null; unit: string; scale: number; reason: string | null };
+export type MotorName = { die: string; config: string };
+type StoredModel = { id: string; die?: string; config?: string; configs?: Record<string, unknown> | null };
+/** The model the page begins with: the one the person chose while this very motor was in work, else the model of the motor in work (its configuration before another
+ *  one of the same die), else the last one chosen, else the first. */
+export function firstModel<T extends StoredModel>(models: T[], motor: MotorName | null, last: { id: string; motor: string } | null): T | undefined {
+  const chosen = models.find((m) => m.id === last?.id);
+  if (!motor) return chosen ?? models[0];
+  if (chosen && last?.motor === motorKey(motor)) return chosen;
+  const same = models.filter((m) => m.die === motor.die);
+  return same.find((m) => m.config === motor.config || (!!m.configs && Object.hasOwn(m.configs, motor.config))) ?? same[0] ?? chosen ?? models[0];
+}
+export const motorKey = (motor: MotorName | null): string => (motor ? `${motor.die}\n${motor.config}` : '');
 export type ModelParameter = { name: string; value: number | null; read_only?: boolean; error?: string | null };
 export type ParameterGraph = { edges?: Array<[string, string]> };
 export type ParameterRow = AppParameter & { model: number | null; target: number | null; differs: boolean; disabledReason: string | null };

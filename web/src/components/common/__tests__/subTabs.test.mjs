@@ -32,7 +32,7 @@ test('the app draws ONE header row for every tab, between the strip and the cont
 test('panel sections are sub-tabs in the shared header row, never a separate bar', () => {
   const sections = {
     'components/sweep/SweepConfigPanel.tsx': 'sweep',
-    'components/static3d/Static3DPanel.tsx': 'static3d',
+    'components/mesh/MeshTab.tsx': 'mesh',
     'components/materials/MaterialsCatalogPanel.tsx': 'materials',
     'components/geometry/GeometryTab.tsx': 'geometry',
     'modules/production/components/ProductionPage.tsx': 'production',

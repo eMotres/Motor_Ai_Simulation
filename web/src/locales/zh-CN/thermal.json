@@ -47,7 +47,7 @@
   "rotorHeatOut": "转子散热",
   "totalLoss": "总损耗",
   "coupledEmThermal": "电磁 ↔ 热耦合",
-  "startedFromTheElectromagneticTab": "从电磁页启动",
+  "startedFromTheElectromagneticTab": "从“电磁 2D”页启动",
   "copperPerIteration": "每次迭代铜温",
   "equilibriumCopper": "平衡铜温",
   "copperLoss": "铜损",

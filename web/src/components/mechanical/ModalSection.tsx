@@ -482,7 +482,7 @@ const ModalSection: React.FC<{ rpm: number }> = ({ rpm }) => {
                     </Tooltip>
                     <Tooltip placement="top" title={n?.name
                       ? `${n.name} at ${(n.hz ?? 0).toLocaleString(undefined, { maximumFractionDigits: 0 })} Hz — ${modal.excitations.find((e) => e.name === n.name)?.note ?? ''}`
-                      : 'no excitation table (set a speed on the Electromagnetic tab)'}>
+                      : 'no excitation table (set a speed on the Electromagnetic 2D tab)'}>
                       <Typography sx={{ ...cell, fontSize: 11, textAlign: 'right', color: 'var(--text-2)' }} onClick={() => setSel(i)}>
                         {n?.name ?? '—'}
                       </Typography>

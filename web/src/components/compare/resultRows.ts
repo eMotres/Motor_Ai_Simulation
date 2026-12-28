@@ -224,12 +224,12 @@ export function mechanicalRowFromResult(
 ): ResultBlock {
   if (!stress) {
     throw new Error('There is no mechanical result to add — press Solve on the '
-      + 'Mechanical tab first.');
+      + 'Mechanical 2D tab first.');
   }
   const names = Object.keys(stress.cases ?? {});
   if (!names.length) {
     throw new Error('The mechanical result carries no load case — press Solve '
-      + 'on the Mechanical tab first.');
+      + 'on the Mechanical 2D tab first.');
   }
   const name = (wantCase && names.includes(wantCase)) ? wantCase
     : (stress.primary_case && names.includes(stress.primary_case))

@@ -2,9 +2,9 @@
 
 What it is for: the magnetic field in 3-D: leakage at the stack ends, the end turns, the field along the shaft. Administrators only.
 
-Sub-tabs: **Geometry** (solid parts), **Mesh** (volume mesh), **Simulation** (runs, fields, numbers, losses).
+Solid parts and volume mesh: Mesh > 3D.
 
-Simulation:
+The page:
 - **From 2-D**: motor, point, temperatures, materials, winding. Read only; links lead to where they are changed.
 - An orange bar names what changed in 2-D since; **Run again** repeats it.
 - **Solve**: magnets only, one rotor angle, or a full period, which gives torque, ripple, voltages, inductances, demagnetisation and losses.
@@ -23,7 +23,7 @@ Numbers: the 3-D value, the stored 2-D value of the same point, the difference. 
 
 Problems:
 - "No 2-D numbers": the stored 2-D run is missing or of another geometry or point.
-- "not converged": do not use the numbers. A note says what did not settle; try a finer mesh.
+- "not converged": do not use the numbers. Try a finer mesh.
 - A point that 3-D cannot feed is refused with the reason.
 
 Usual order: the point in 2-D, a Quick run, then a Final run.

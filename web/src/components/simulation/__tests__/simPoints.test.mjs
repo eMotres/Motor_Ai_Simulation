@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  configOfTree, driveAfterSwitch, drivesOf, isStale, pointsOf, pointTip, switcherLayout,
+  configOfTree, driveAfterSwitch, drivesOf, foldPoints, isStale, pointsOf, pointTip, switcherLayout,
 } from '../../../lib/simPoints.ts';
 import { configButtons, defaultDutyOf } from '../../../lib/catalogRows.ts';
 
@@ -160,4 +160,21 @@ test('the catalog has no duty rows or duty controls any more; motors load their 
   // the report-pictures choice is read from the key the switcher writes
   assert.match(fam, /report\.pictures:\$\{die\}\/\$\{cfg\}/);
   assert.match(read('../../../lib/dutyOps.ts'), /`report\.pictures:\$\{die\}\/\$\{cfg\}`/);
+});
+
+test('test points are folded behind one button; the ordinary points and the loaded one stay (owner 2026-12-28)', () => {
+  const bench = Array.from({ length: 76 }, (_, i) => duty(`test ${1000 + i} rpm`, { kind: 'test' }));
+  const p = pointsOf(cfg([...bench, duty('noload_1031', { kind: 'test' }), duty('continuous'), duty('peak')], { default_duty: 'continuous' }), true);
+  const shut = foldPoints(p, 'continuous', false);
+  assert.deepEqual(shut.row.map((x) => x.name), ['peak', 'continuous']);
+  assert.equal(shut.folded.length, 77);
+  assert.deepEqual(foldPoints(p, 'test 1005 rpm', false).row.map((x) => x.name), ['peak', 'test 1005 rpm', 'continuous']);
+  assert.equal(foldPoints(p, 'continuous', true).row.length, 79);
+});
+
+test('one or two test points, or nothing but test points, are shown as they were', () => {
+  const few = pointsOf(cfg([duty('rated'), duty('noload_1', { kind: undefined }), duty('t', { kind: 'test' })]), true);
+  assert.deepEqual(foldPoints(few, 'rated', false), { row: few, folded: [] });
+  const only = pointsOf(cfg(['a', 'b', 'c', 'd'].map((n) => duty(n, { kind: 'test' }))), true);
+  assert.deepEqual(foldPoints(only, 'a', false), { row: only, folded: [] });
 });

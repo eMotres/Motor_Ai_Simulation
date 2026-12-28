@@ -4,15 +4,15 @@
  *  on whatever motor was loaded last): App loads it as a click in Motors does, so unsaved work is asked about first, and opens the page when the motor is there.
  *  A motor that cannot be opened is said in words (components/common/LinkedMotorDialog); the page of another motor is never shown in its place.
  *  A link GRANTS NOTHING: the page it names is still gated by the account's role, the motor by the server. */
-export const LINKED_TABS = ['motors', 'geometry', 'materials', 'mesh', 'simulation', 'thermal', 'flow', 'mechanical', 'mechanical3d', 'propellers', 'static3d', 'controller', 'sweep', 'comparePoints', 'cost', 'orders'] as const;
+export const LINKED_TABS = ['motors', 'geometry', 'cadEditor', 'materials', 'mesh', 'simulation', 'thermal', 'flow', 'mechanical', 'mechanical3d', 'propellers', 'static3d', 'controller', 'sweep', 'comparePoints', 'cost', 'orders'] as const;
 export type LinkedTab = typeof LINKED_TABS[number] | 'compare';
 
-export function tabRoute(pathname: string, search: string): LinkedTab | 'admin' | null {
+export function tabRoute(pathname: string, search: string): LinkedTab | null {
   if (pathname !== '/' || typeof search !== 'string' || search.length > 600) return null;
   const q = new URLSearchParams(search);
   if (q.has('strength') || q.has('design')) return null;                // one strength run, an agent's draft: their own readers
   const want = (q.get('tab') ?? '').toLowerCase();
-  if (want === 'cad_editor') return 'admin';
+  if (want === 'cad_editor') return 'cadEditor';                        // its address from the time it stood in Admin
   if ((want === 'configure' || want === 'compare') && (q.has('die') || q.has('config'))) return 'compare';      // Configure of the motor the link names
   return LINKED_TABS.find((id) => id.toLowerCase() === want) ?? null;
 }
@@ -24,7 +24,7 @@ const name = (s: string | null): boolean => !!s && s.length <= 120 && s.trim() =
 /** The motor a page link names; null without one; 'bad' when it names half a motor or something that is no name (said in words, nothing is opened). */
 export function tabMotor(pathname: string, search: string): LinkedMotor | 'bad' | null {
   const to = tabRoute(pathname, search);
-  if (!to || to === 'admin') return null;
+  if (!to) return null;
   const q = new URLSearchParams(search), die = q.get('die'), config = q.get('config'), duty = q.get('duty'), run = q.get('run');
   if (die === null && config === null) return null;
   if (!name(die) || !name(config) || (duty !== null && !name(duty)) || (run !== null && !/^[A-Za-z0-9][A-Za-z0-9_.@-]{0,189}$/.test(run))) return 'bad';

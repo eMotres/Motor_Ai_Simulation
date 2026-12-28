@@ -68,3 +68,12 @@ t('the loading bar gives a percent, anything else gives none', () => {
   assert.deepEqual(['0', '45', '99.9', '100'].map(P.loadPercent), [0, 45, 99, 100]);
   assert.deepEqual([null, undefined, '', ' ', 'x', '-1', '101'].map(P.loadPercent), Array(7).fill(null));
 });
+
+t('the page begins with the model of the motor in work, unless another one was chosen while that motor was in work', () => {
+  const list = [{ id: 'a', die: 'D1', config: 'L10' }, { id: 'b', die: 'D2', config: 'L10' }, { id: 'c', die: 'D2', config: 'L20', configs: { L20: {}, L30: {} } }];
+  const at = (die, config, last = null) => P.firstModel(list, die ? { die, config } : null, last)?.id;
+  assert.equal(at('D2', 'L10'), 'b'); assert.equal(at('D2', 'L30'), 'c'); assert.equal(at('D2', 'L99'), 'b', 'another configuration of the same die');
+  assert.equal(at('D9', 'L1'), 'a'); assert.equal(at('D9', 'L1', { id: 'c', motor: '' }), 'c'); assert.equal(at(null, null, { id: 'b', motor: 'x' }), 'b');
+  assert.equal(at('D2', 'L10', { id: 'a', motor: P.motorKey({ die: 'D2', config: 'L10' }) }), 'a', 'his own choice stays'); assert.equal(at('D2', 'L10', { id: 'a', motor: 'other' }), 'b');
+  assert.equal(P.firstModel([], { die: 'D1', config: 'L10' }, null), undefined);
+});

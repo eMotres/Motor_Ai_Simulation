@@ -189,7 +189,7 @@ export const clearHelpContexts = (): void => helpEntries.clear();
 // ── the whole context ────────────────────────────────────────────────────────
 /** English names of the tabs (the model is told them in English). */
 export const TAB_LABELS: Record<string, string> = {
-  motors: 'Motors', geometry: 'Geometry', materials: 'Materials', mesh: 'Mesh',
+  motors: 'Motors', geometry: 'Geometry', cadEditor: 'Model editor', materials: 'Materials', mesh: 'Mesh',
   simulation: 'Electromagnetic 2D', static3d: 'Electromagnetic 3D', mechanical: 'Mechanical 2D', mechanical3d: 'Mechanical 3D', thermal: 'Thermal 2D',
   flow: 'Flow and heat (CFD) 3D',
   controller: 'Controller', sweep: 'Optimization', comparePoints: 'Compare', cost: 'Cost',

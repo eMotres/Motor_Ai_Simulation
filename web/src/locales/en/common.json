@@ -15,6 +15,7 @@
   "tabs": {
     "motors": "Motors",
     "geometry": "Geometry",
+    "cadEditor": "Model editor",
     "materials": "Materials",
     "mesh": "Mesh",
     "simulations": "Simulations",

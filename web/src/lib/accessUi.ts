@@ -39,7 +39,7 @@ export type TabGate = 'always' | 'signedIn' | 'standard' | 'fullUI' | 'workbench
 export const TAB_GATES: Readonly<Record<string, TabGate>> = {
   // 'workbench' (owner 2026-11-04): the Simulations workbench - Electromagnetic, Thermal, Mechanical, Schemas - is the simulation UI
   // WHILE the server lets the account start a calculation (/api/me canSolve); view-only otherwise (stored points: the project views).
-  motors: 'always', geometry: 'fullUI', materials: 'fullUI', mesh: 'fullUI', simulation: 'workbench',
+  motors: 'always', geometry: 'fullUI', cadEditor: 'admin', materials: 'fullUI', mesh: 'fullUI', simulation: 'workbench',
   static3d: 'admin', mechanical: 'workbench', mechanical3d: 'workbench', thermal: 'workbench', flow: 'fullUI', controller: 'fullUI', schemas: 'workbench', propellers: 'workbench', gears: 'fullUI', flight: 'fullUI', sweep: 'admin',
   comparePoints: 'fullUI', cost: 'admin', compare: 'signedIn',
   // "3D model" is the simplified Configure workflow's tab (owner 2026-10-15): look at / rotate the full model, tools + STEP after the NDA.

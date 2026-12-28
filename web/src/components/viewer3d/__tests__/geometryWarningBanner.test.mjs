@@ -86,14 +86,14 @@ test('3D > Geometry and Mesh: a refused motor says why in the same words, withou
   // another refusal keeps the server's words; an answer that is no JSON keeps its text
   assert.deepEqual(m.refusalOf(422, JSON.stringify({ detail: { error: 'two parts overlap', warnings: [] } })).warnings, []);
   assert.equal(m.refusalOf(502, 'Bad gateway').message, 'HTTP 502: Bad gateway');
-  assert.match(read('components/static3d/Static3DPanel.tsx'), /<GeometryWarningBanner warnings=\{err\.warnings\} refused \/>/);
+  assert.match(read('components/mesh/Mesh3DPage.tsx'), /<GeometryWarningBanner warnings=\{err\.warnings\} refused \/>/);
   // and the sector line is only there for a motor that was built
-  assert.match(read('components/static3d/Static3DPanel.tsx'), /\{sector && <Box[^]{0,400}° sector/);
+  assert.match(read('components/mesh/Mesh3DPage.tsx'), /\{sector && <Box[^]{0,400}° sector/);
 });
 
 test('the tooltip of the sector line speaks of the motor that is open', () => {
   assert.ok(m.sectorTip({ num_slots: 12, num_poles: 14, sector_deg: 180, antiperiodic: true }).startsWith('12 slots / 14 poles repeats every 180°: a 180° rotation maps the machine onto itself, with every magnet reversed (the sector holds an odd number of poles). '));
   assert.ok(m.sectorTip({ num_slots: 24, num_poles: 20, sector_deg: 90, antiperiodic: true }).startsWith('24 slots / 20 poles repeats every 90°'));
   assert.ok(m.sectorTip({ num_slots: 18, num_poles: 16, sector_deg: 180, antiperiodic: false }).includes('maps the machine onto itself. The solver'));
-  assert.doesNotMatch(read('components/static3d/Static3DPanel.tsx'), /12 slots/);
+  assert.doesNotMatch(read('components/mesh/Mesh3DPage.tsx'), /12 slots/);
 });

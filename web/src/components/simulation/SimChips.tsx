@@ -2,14 +2,15 @@
  * The two rows of chips of the Electromagnetic Simulation tab, as PURE presentation: the computed POINTS of a motor
  * (SimPointSwitcher) and the SOURCES one point was run on — Sine / PWM (StoredRunSelector).
  *
- * They hold no state and fetch nothing.  The live tab drives them from the catalog tree and the workbench stores; the
+ * They fetch nothing; the only state is whether the test points are unfolded.  The live tab drives them from the catalog tree and the workbench stores; the
  * read-only project view (ReadOnlySimulationView, owner 2026-11-04) drives the very same chips from a read-only answer, so a
  * member sees the same switcher without any of the workbench behind it.
  */
-import React from 'react';
+import React, { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Box, Tooltip, CircularProgress } from '@mui/material';
 import { driveLabel, staleRunWords, type StoredRunMeta } from '../../lib/dutyRuns';
-import type { Point } from '../../lib/simPoints';
+import { foldPoints, type Point } from '../../lib/simPoints';
 
 interface PointChipsProps {
   points: readonly Point[];
@@ -20,10 +21,15 @@ interface PointChipsProps {
   onPick: (name: string) => void;
 }
 
-/** One chip per point: green, amber when computed on an older build; the loaded one is filled; the default carries ★. */
-export const PointChips: React.FC<PointChipsProps> = ({ points, loaded, busy, onPick }) => (
+/** One chip per point: green, amber when computed on an older build; the loaded one is filled; the default carries ★.
+ *  Test points are folded behind one button (lib/simPoints.foldPoints); nothing is removed. */
+export const PointChips: React.FC<PointChipsProps> = ({ points, loaded, busy, onPick }) => {
+  const { t } = useTranslation('simulation');
+  const [open, setOpen] = useState(false);
+  const { row, folded } = foldPoints(points, loaded, open);
+  return (
   <>
-    {points.map((p) => {
+    {row.map((p) => {
       const on = p.name === loaded;
       return (
         <Tooltip key={p.name} placement="top" title={p.tip}>
@@ -41,8 +47,18 @@ export const PointChips: React.FC<PointChipsProps> = ({ points, loaded, busy, on
         </Tooltip>
       );
     })}
+    {folded.length > 0 && (
+      <Tooltip placement="top" title={t('testPoints.tip')}>
+        <Box component="button" type="button" aria-expanded={open} onClick={() => setOpen(!open)}
+          sx={{ font: 'inherit', fontSize: 10.5, fontWeight: 600, px: 0.7, py: '1px', borderRadius: '3px', cursor: 'pointer', lineHeight: 1.6,
+                color: 'var(--text-3)', bgcolor: 'transparent', border: '1px dashed var(--text-4)', '&:hover': { borderStyle: 'solid' } }}>
+          {t(open ? 'testPoints.hide' : 'testPoints.show', { n: folded.length })}
+        </Box>
+      </Tooltip>
+    )}
   </>
-);
+  );
+};
 
 interface RunChipsProps {
   runs: readonly StoredRunMeta[];

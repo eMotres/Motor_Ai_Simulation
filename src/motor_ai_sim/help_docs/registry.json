@@ -296,6 +296,14 @@
     ],
     "keys": {}
   },
+  "cadEditor": {
+    "min_role": "admin",
+    "subs": [],
+    "docs": [
+      "cadEditor"
+    ],
+    "keys": {}
+  },
   "mechanical3d": {
     "min_role": "engineer",
     "subs": [],

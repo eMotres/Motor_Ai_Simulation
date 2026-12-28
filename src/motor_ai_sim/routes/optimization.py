@@ -3589,11 +3589,14 @@ def _scan_worker(variables, operating_points, steps, coil_temp_c, ripple_max,
                     break
                 if _bind is not None and _bind.poll():
                     # Another machine was loaded: stop dispatching and kill the
-                    # evals in flight - they would be discarded anyway.
+                    # evals in flight - they would be discarded anyway.  A point
+                    # that ended before this look keeps its own answer (one that
+                    # was solved across the change says so itself).
+                    just_done, pending = {f for f in pending if f.done()}, set()
                     _kill_live_evals("scan")
-                    break
-                just_done, pending = wait(pending, timeout=1.0,
-                                          return_when=FIRST_COMPLETED)
+                else:
+                    just_done, pending = wait(pending, timeout=1.0,
+                                              return_when=FIRST_COMPLETED)
                 for fut in just_done:
                     try:
                         i, pt = fut.result()

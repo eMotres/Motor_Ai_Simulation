@@ -22,7 +22,7 @@
  * stored name (`rated 120С`, the 2026-09-19 trap) cannot split a duty in two
  * here; new names are folded to Latin by the server (`_delookalike_duty_name`).
  */
-import { defaultDutyOf, shownDuties } from './catalogRows.ts';
+import { defaultDutyOf, isTestDuty, shownDuties } from './catalogRows.ts';
 import { perSetFromTotal, setsOf } from './perSetCurrent.ts';
 import { buildSigMoved } from './catalogCardStaleness.ts';
 
@@ -74,6 +74,8 @@ export interface Point {
   primaryDrive: string;
   /** one line for the tooltip */
   tip: string;
+  /** a test / validation point (catalogRows.isTestDuty): several of them are folded behind one button */
+  test?: boolean;
 }
 
 const rank = (name: string): number => {
@@ -183,8 +185,20 @@ export function pointsOf(cfg: TreeCfg | null | undefined, canWrite: boolean,
         name: d.name, isDefault: d.name === def, stale: isStale(d, cfg), drives,
         primaryDrive: d.primary_drive ?? drives[0] ?? 'current',
         tip: pointTip(d, cfg, driveName, extra, basis),
+        ...(isTestDuty(d) ? { test: true } : {}),
       };
     });
+}
+
+/** From how many test points on they are folded: one or two take no more room than the button. */
+export const FOLD_FROM = 3;
+
+/** The row of chips with its test points folded (owner 2026-12-28: 79 bench points hid the two working ones).  `folded` = the test points behind
+ *  the button, empty = nothing to fold; `row` = what stands in the row: every ordinary point, and the loaded one even when it is a test point. */
+export function foldPoints(points: readonly Point[], loaded: string | null, open: boolean): { row: Point[]; folded: Point[] } {
+  const folded = points.filter((p) => p.test);
+  if (folded.length < FOLD_FROM || folded.length === points.length) return { row: [...points], folded: [] };
+  return { row: open ? [...points] : points.filter((p) => !p.test || p.name === loaded), folded };
 }
 
 /**

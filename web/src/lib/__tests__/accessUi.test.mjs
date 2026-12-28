@@ -107,7 +107,7 @@ t('card summary: none / partial / all', () => {
 
 // -- role "engineer" (owner 2026-10-14): Configure only, or the whole simulation ------------------------------------------
 
-const ALL_TABS = ['motors', 'geometry', 'materials', 'mesh', 'simulation', 'static3d', 'mechanical', 'mechanical3d',
+const ALL_TABS = ['motors', 'geometry', 'cadEditor', 'materials', 'mesh', 'simulation', 'static3d', 'mechanical', 'mechanical3d',
   'thermal', 'flow', 'controller', 'schemas', 'propellers', 'gears', 'flight', 'sweep', 'comparePoints', 'cost', 'compare', 'model3d', 'production', 'development', 'designer', 'orders', 'admin'];   // 'overview' became the Admin section on 2026-12-17; 'orders' took its slot
 
 // what App.tsx computes for a session: signedIn, fullUI (hasSimulationUI) and isAdmin

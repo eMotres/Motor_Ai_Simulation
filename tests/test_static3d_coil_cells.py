@@ -120,7 +120,7 @@ def test_a_cell_has_the_mean_of_the_loss_model(geo, cut):
         mean = np.bincount(piece, W[down]) / np.bincount(piece, V[down])
         both = ((1.0 - f) * J2[c.place[down], i[:, 0]] + f * J2[c.place[down], i[:, 1]])[::c.cut[0] * c.cut[1]]
         assert mean == pytest.approx(both)
-    alone = c.carry(RHO, now, even)["p"]                                                       # the even current by itself, which has the same watts in every thread of a bend
+    alone = c.carry(RHO, now, even, [(1, 0.0 * slots[0][1])], [(1, 0.0 * ends[0][1])], edges)["p"]                # an even current has the same watts in every thread of a bend
     bend = c.piece == c.piece[np.flatnonzero(c.place == c.places[0])[0]]
     assert alone[c.place < 0] == pytest.approx(plain) and (alone * V)[bend] == pytest.approx(plain * V[bend].mean())
     if c.cut[0] > 1:

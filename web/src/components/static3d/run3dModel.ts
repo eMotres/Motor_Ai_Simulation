@@ -102,9 +102,7 @@ export function newSection(kind: NewKind, id: string, reach: Reach, gapR: number
   return { ...b, kind, pos: 0 };
 }
 /** How close the arrows stand: steps per outer radius. */
-export const DENSITIES = ['coarse', 'medium', 'fine'] as const;
-export type Density = typeof DENSITIES[number];
-export const ARROWS_PER_RADIUS: Readonly<Record<Density, number>> = { coarse: 8, medium: 13, fine: 22 };
+export { ARROWS_PER_RADIUS, DENSITIES, type Density } from '../../lib/bArrows.ts';
 /** The field over an end face: one plane a little in front of the stack, what stands before it taken away, every other section off.  The plane is the list's own
  *  (id "face"), so choosing the other end moves it. */
 export function endFace(list: readonly SectionDef[], side: 'front' | 'rear', stack: readonly [number, number], r: number): SectionDef[] {
@@ -124,10 +122,10 @@ export function placeOf(q: QuantityDef, r: (VolumeRange & { of?: string }) | nul
   if (!r || r.of !== q.q.field || !Number.isFinite(r.max)) return null;
   return q.steps || (q.signed && -r.min > r.max) ? { value: r.min, p: r.minAt, part: r.minReg } : { value: r.max, p: r.maxAt, part: r.maxReg };
 }
-/** The sections that show it: a plane across the shaft through the place, open to the front; what else cuts the motor steps back.  With a full list the last one makes room. */
+/** The sections that show it: a plane across the shaft through the place, open to the front; every other one but the unrolled cylinder steps back, the end face goes.  With a full list the last one makes room. */
 export function sectionsAt(list: readonly SectionDef[], p: readonly number[], reach: Reach, gapR: number): { list: SectionDef[]; id: string } {
-  const got = pictureSection(list, reach, gapR) ?? { list: [...list.slice(0, -1), { ...newSection('z', list[list.length - 1].id, reach, gapR), cut: true } as SectionDef], id: list[list.length - 1].id };
-  return { id: got.id, list: got.list.map((s) => (s.id === got.id ? { ...s, pos: p[2], cut: true, flip: false } as SectionDef : s.cut && s.on ? { ...s, on: false } : s)) };
+  list = list.filter((s) => s.id !== 'face'); const got = pictureSection(list, reach, gapR) ?? { list: [...list.slice(0, -1), { ...newSection('z', list[list.length - 1].id, reach, gapR), cut: true } as SectionDef], id: list[list.length - 1].id };
+  return { id: got.id, list: got.list.map((s) => (s.id === got.id ? { ...s, pos: p[2], cut: true, flip: false } as SectionDef : s.on && !('flat' in s && s.flat) ? { ...s, on: false } : s)) };
 }
 /** Another direction for it, in the same place of the list. */
 export const PICTURE_KINDS = ['z', 'x', 'y', 'free', 'cylinder'] as const;

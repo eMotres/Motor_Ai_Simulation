@@ -304,6 +304,7 @@
     "other": "Look from the other side",
     "close": "Close the section",
     "endFace": "End face",
+    "endFaceOff": "Off",
     "endFaceTip": "The field in front of the stack: a plane just outside the end face with arrows, seen along the shaft",
     "front": "Front",
     "rear": "Rear",

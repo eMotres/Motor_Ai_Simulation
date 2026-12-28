@@ -28,7 +28,7 @@ import { airReach, type MeshInfo, type PictureAnswer, type PictureRequest } from
 import type { FlatMap } from './fieldVolumeShapes';
 import type { Quantity } from './fieldVolume';
 
-export interface FieldVolumeHandle { fit(): void; view(v: StandardView): void; /** close to one place, seen along the shaft */ closeUp(p: Vec3, half: number): void; picture(lines?: string[]): Promise<Blob | null> }
+export interface FieldVolumeHandle { fit(): void; /** the view a new run starts with */ start(): void; view(v: StandardView): void; /** close to one place, seen along the shaft */ closeUp(p: Vec3, half: number): void; picture(lines?: string[]): Promise<Blob | null> }
 export interface FieldVolumePick { p: Vec3; part: number; value: number | null }
 export interface FieldVolumeViewerProps {
   /** the run and the mesh; another one starts afresh, the same one keeps the camera */
@@ -84,6 +84,7 @@ export interface FieldVolumeViewerProps {
   onError?: (e: string | null) => void;
   toolbarExtras?: React.ReactNode;
 }
+const START: Vec3 = [0.5, -1, 0.72];
 const partOf = (name: string): number => Number(name.slice(5));
 
 const FieldVolumeViewer = forwardRef<FieldVolumeHandle, FieldVolumeViewerProps>((p, ref) => {
@@ -157,7 +158,7 @@ const FieldVolumeViewer = forwardRef<FieldVolumeHandle, FieldVolumeViewerProps>(
       // a new run is framed; the same run keeps the view somebody chose, also in an engine made anew (which itself has framed nothing yet)
       const key = cb.current.sourceKey, k = kept.current, pose = g.framed === key ? (g.v.untouched ? null : g.v.getPose()) : !g.framed && k?.key === key ? k.pose : null; kept.current = null; g.framed = key;
       g.v.setObject(root, []);
-      if (pose) g.v.setPose(pose); else { const n = new Vector3(0.5, -1, 0.72).normalize(); g.v.camera.up.set(0, 0, 1); g.v.camera.position.copy(g.v.controls.target).addScaledVector(n, 100); g.v.controls.update(); g.v.fit(); }
+      if (pose) g.v.setPose(pose); else { const n = new Vector3(...START).normalize(); g.v.camera.up.set(0, 0, 1); g.v.camera.position.copy(g.v.controls.target).addScaledVector(n, 100); g.v.controls.update(); g.v.fit(); }
     });
     return () => { live = false; };
   }, [p.mesh, p.coil, ask, fail]);
@@ -245,6 +246,7 @@ const FieldVolumeViewer = forwardRef<FieldVolumeHandle, FieldVolumeViewerProps>(
   const hasRange = !!range && Number.isFinite(range.max);
   useImperativeHandle(ref, () => ({
     fit: () => engine.current?.v.fit(),
+    start: () => { const v = engine.current?.v; if (v) { v.look(START); v.fit(); } },
     view: (v) => engine.current?.v.view(v),
     closeUp: (at, half) => engine.current?.v.closeUp(at, half),
     picture: (lines = []) => new Promise((done) => {

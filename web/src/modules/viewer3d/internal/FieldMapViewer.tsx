@@ -237,7 +237,11 @@ const OutputMesh: React.FC<{ out: FieldOutput; mesh: boolean }> = ({ out, mesh }
           <lineBasicMaterial color={0x0f172a} transparent opacity={0.28}/>
         </lineSegments>
       )}
-      {overlayGeos.map(({ key, geo, spec }) => (
+      {overlayGeos.map(({ key, geo, spec }, i) => (spec.filled ? (
+        <mesh key={key} geometry={geo} renderOrder={10 + i}>
+          <meshBasicMaterial color={spec.color ?? 0xffffff} side={THREE.DoubleSide} transparent opacity={spec.opacity ?? 1} depthWrite={false} />
+        </mesh>
+      ) : (
         <lineSegments key={key} geometry={geo}>
           <lineBasicMaterial
             vertexColors={!!spec.colors}
@@ -245,7 +249,7 @@ const OutputMesh: React.FC<{ out: FieldOutput; mesh: boolean }> = ({ out, mesh }
             transparent opacity={spec.opacity ?? 1}
           />
         </lineSegments>
-      ))}
+      )))}
       {ghostGeo && (
         <lineSegments geometry={ghostGeo}>
           <lineDashedMaterial color={0x8c8c96} dashSize={1.2} gapSize={1.2}
@@ -274,9 +278,21 @@ interface View2DProps {
   fitKey?: string;
   onFitRequest: () => void;
   onHover: (x: number | null, y: number | null) => void;
+  onView?: (v: MapView) => void;
 }
 
-const View2D: React.FC<View2DProps> = ({ extent, fitToken, fitKey, onFitRequest, onHover }) => {
+/** What the camera shows: the magnification against the fitted picture, and the corners [xmin, xmax, ymin, ymax] in mm. */
+export interface MapView { zoom: number; box: [number, number, number, number] }
+
+const View2D: React.FC<View2DProps> = ({ extent, fitToken, fitKey, onFitRequest, onHover, onView }) => {
+  // told a moment after the last movement, never during one
+  const viewCb = useRef(onView), later = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => { viewCb.current = onView; }, [onView]);
+  useEffect(() => () => clearTimeout(later.current), []);
+  const tell = React.useCallback((cam: THREE.OrthographicCamera) => {
+    clearTimeout(later.current); if (!viewCb.current) return;
+    later.current = setTimeout(() => { const w = cam.right / cam.zoom, h = cam.top / cam.zoom, { x, y } = cam.position; viewCb.current?.({ zoom: cam.zoom, box: [x - w, x + w, y - h, y + h] }); }, 150);
+  }, []);
   const camera = useThree(s => s.camera);
   const size = useThree(s => s.size);
   const gl = useThree(s => s.gl);
@@ -317,8 +333,9 @@ const View2D: React.FC<View2DProps> = ({ extent, fitToken, fitKey, onFitRequest,
     cam.position.set(cx, cy, 300);
     cam.lookAt(cx, cy, 0);
     cam.updateProjectionMatrix();
+    tell(cam);
     return true;
-  }, [camera, extent, size.width, size.height]);
+  }, [camera, extent, size.width, size.height, tell]);
 
   // First real data (and a genuinely different machine) frames itself; an
   // output switch does NOT — that is the state the user asked to keep.  The
@@ -392,6 +409,7 @@ const View2D: React.FC<View2DProps> = ({ extent, fitToken, fitKey, onFitRequest,
       cam.position.x = wx - nx * cam.right / cam.zoom;
       cam.position.y = wy - ny * cam.top / cam.zoom;
       cam.updateProjectionMatrix();
+      tell(cam);
     };
     const onDown = (e: PointerEvent) => {
       if (e.button !== 0 && e.button !== 1) return;
@@ -408,6 +426,7 @@ const View2D: React.FC<View2DProps> = ({ extent, fitToken, fitKey, onFitRequest,
         cam.position.x -= (e.clientX - lastX) * wpp;
         cam.position.y += (e.clientY - lastY) * hpp;
         lastX = e.clientX; lastY = e.clientY;
+        tell(cam);
         return;
       }
       // Hover readout, throttled to a frame — a pointermove storm over a 100k
@@ -440,7 +459,7 @@ const View2D: React.FC<View2DProps> = ({ extent, fitToken, fitKey, onFitRequest,
       el.removeEventListener('pointerleave', onLeave);
       el.removeEventListener('dblclick', onDbl);
     };
-  }, [camera, gl, onHover, onFitRequest]);
+  }, [camera, gl, onHover, onFitRequest, tell]);
 
   return null;
 };
@@ -633,12 +652,14 @@ export interface FieldMapViewerProps {
   placeholder?: React.ReactNode;
   /** a different machine refits the camera; an output switch never does */
   fitKey?: string;
+  /** where the camera came to rest */
+  onView?: (v: MapView) => void;
 }
 
 const FieldMapViewer: React.FC<FieldMapViewerProps> = ({
   outputs, selected, onSelect, height = 460, treeCollapsed, controls, actions,
   contextLabel, contextTip, contextColor, busy, busyNote, error, placeholder,
-  fitKey,
+  fitKey, onView,
 }) => {
   const { t } = useTranslation('model3d');
   const full = useMemo(
@@ -899,7 +920,7 @@ const FieldMapViewer: React.FC<FieldMapViewerProps> = ({
                 forget about the default scaling").  View2D owns the
                 frustum completely. */}
             <OrthographicCamera makeDefault manual position={[0, 0, 300]} near={0.1} far={5000}/>
-            <View2D extent={extent} fitToken={fitToken} fitKey={fitKey}
+            <View2D onView={onView} extent={extent} fitToken={fitToken} fitKey={fitKey}
               onFitRequest={requestFit} onHover={onHover}/>
             <ambientLight intensity={1}/>
             {out && <OutputMesh out={out} mesh={showMesh}/>}

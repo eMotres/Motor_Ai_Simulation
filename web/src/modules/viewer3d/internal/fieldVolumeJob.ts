@@ -4,8 +4,8 @@
 // the key of what went into it).  So a slider that moves one section computes one face, and switching the arrows on computes the arrows.
 import { packedArrays } from './fieldVolumePack.ts';
 import { volumeFrom, type FieldVolume, type Quantity, type Range, type Soup, type VolumeField } from './fieldVolume.ts';
-import { sectionPlan, type SectionDef, type SectionFace } from './fieldSections.ts';
-import { arrowsOn, flatMap, tubes, type FlatMap } from './fieldVolumeShapes.ts';
+import { sectionPlan, type SectionDef, type SectionFace, type Vec } from './fieldSections.ts';
+import { arrowsOn, flatMap, tubes, type FlatMap, type Mesh3 } from './fieldVolumeShapes.ts';
 
 export interface PictureRequest {
   quantity: Quantity;
@@ -51,6 +51,10 @@ export interface MeshInfo { regions: FieldVolume['regions']; airId: number; exte
 export const NO_VALUE = -1e30;
 const clean = (a: Float32Array): Float32Array => { for (let i = 0; i < a.length; i++) if (a[i] !== a[i]) a[i] = NO_VALUE; return a; };
 const now = (): number => performance.now();
+/** Arrows in the open air stand this much wider than those on the bodies: closer ones would hide the machine. */
+const AIR_STEP = 1.7;
+const both = (a: Float32Array, b: Float32Array): Float32Array => { const c = new Float32Array(a.length + b.length); c.set(a); c.set(b, a.length); return c; };
+const joined = (a: Mesh3, b: Mesh3): Mesh3 => ({ pos: both(a.pos, b.pos), val: both(a.val, b.val), reg: both(a.reg, b.reg) });
 /** Fields that live on the strips of the winding, not on the mesh. */
 export const onCoil = (field: string): boolean => field.startsWith('coil_');
 
@@ -148,15 +152,20 @@ export class PictureMaker {
 
     const vector = ['B', 'H', 'J'].includes(r.quantity.field) && this.has(r.quantity.field) ? r.quantity.field : this.has('B') ? 'B' : null;
     if (r.arrows && vector) {
-      const key = JSON.stringify([base, inScene, groups, withAir, r.arrowStep, r.bodies || r.faces]);
+      const key = JSON.stringify([base, inScene, groups, withAir, r.air, r.arrowStep, r.bodies || r.faces]);
       put('arrows', key, () => {
         const src = inScene.length ? inScene.map((f) => ({ soup: cut(f, mesh, mq, copies, true), face: f as SectionFace | null }))        // the air always: the field between and in front of the parts is what arrows are for
           : [{ soup: mesh.surfaceSoup(null, { use, smooth: true, copies, closed: !r.whole }), face: null }];
         const top = mesh.range({ field: vector, part: 'mag' }, false, (id) => id !== mesh.airId, false).hi || 1;
-        const a = arrowsOn(mesh, src, vector, { step: r.arrowStep, top, groups, gapR: r.lineRadius, within: limit });
+        const at = arrowsOn(mesh, src, vector, { step: r.arrowStep, top, groups, gapR: r.lineRadius, within: limit });
+        // no section to stand on: with the air switched on they stand in it, round and in front of the machine, in layers across the shaft (owner 2026-12-28)
+        const wide = AIR_STEP * r.arrowStep, layers = r.air && !inScene.length ? Math.floor(limit.z / wide) : -1;
+        const cloud = Array.from({ length: 2 * layers + 1 }, (_, i): { soup: Soup; face: SectionFace } => { const surface = { n: [0, 0, 1] as Vec, d: (i - layers + 0.01) * wide };
+          return { soup: mesh.cutPlane(surface.n, surface.d, null, { use: (id: number) => id === mesh.airId, smooth: true, air: true, airWithin: limit, copies }), face: { id: 'air', index: i, surface, group: -1, own: -1 } as SectionFace }; });
+        const a = cloud.length ? joined(at, arrowsOn(mesh, cloud, vector, { step: wide, top, groups, max: 8000, within: limit })) : at;
         // colour = magnitude.  Over a face painted with the same colours an arrow could not be seen, and beside another quantity its colour would be read on the wrong
         // scale: there it is drawn in ink, its length says the size
-        const same = !!mq && r.quantity.field === vector && r.quantity.part === 'mag', painted = (id: number): boolean => (inScene.length ? r.faces && (id !== mesh.airId || withAir) : r.bodies);
+        const same = !!mq && r.quantity.field === vector && r.quantity.part === 'mag', painted = (id: number): boolean => (inScene.length ? r.faces && (id !== mesh.airId || withAir) : r.bodies && id !== mesh.airId);
         for (let i = 0; i < a.val.length; i++) if (!same || painted(a.reg[i])) { a.val[i] = NO_VALUE; a.reg[i] = -1; }
         return { kind: 'soup', pos: a.pos, val: a.val, reg: a.reg, group: -2, own: -1 };
       }, 'arrows');

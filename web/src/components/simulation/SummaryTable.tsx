@@ -492,7 +492,6 @@ interface Props {
   page?: boolean;
   /** the head hands out the place of the history buttons (they belong to the charts' state) */
   historyRef?: (el: HTMLElement | null) => void;
-  lossRef?: (el: HTMLElement | null) => void;
   /** on the page: the figures belong to another machine; they are dimmed, History stays usable */
   off?: boolean;
 }
@@ -561,7 +560,7 @@ const Cell: React.FC<{
   return tooltip ? <Tooltip title={tooltip} placement="top">{cell}</Tooltip> : cell;
 };
 
-const SummaryTable: React.FC<Props> = ({ summary, loading, fromSweep, liveOp, readOnly = false, page = false, historyRef, lossRef, off = false }) => {
+const SummaryTable: React.FC<Props> = ({ summary, loading, fromSweep, liveOp, readOnly = false, page = false, historyRef, off = false }) => {
   const { i18n } = useTranslation(['results', 'simulation', 'controller']); // re-render on language change; lazy-loads the namespace
   // Hook FIRST — the empty-state early-return below must not sit between the
   // component entry and a hook call.
@@ -1433,7 +1432,7 @@ const SummaryTable: React.FC<Props> = ({ summary, loading, fromSweep, liveOp, re
           </Box>
           {charging}
         </Box>
-        <LossBars summary={s} rf={rf} k3dBasis={k3dBasis} mech={mechView} dim={stale} off={off} plotRef={lossRef} />
+        <LossBars summary={s} rf={rf} k3dBasis={k3dBasis} mech={mechView} dim={stale} off={off} />
       </>
     );
   }

@@ -139,7 +139,7 @@ def _summary(project: dict, user: dict) -> dict:
     role = access.membership(_email(user), project)
     engineer = access.is_engineer(user) or role in ("owner", "engineer")
     draft = store.load_json(project["id"], "draft.json", {"draft": {"fields": {}, "mission_profile": [], "mission_profile_status": "missing", "production": {}, "provenance": {}}, "revision": 0})
-    projection = {k: copy.deepcopy(v) for k, v in project.items() if k not in ("notes", "pending_invites", "cover", "pending_audit")}
+    projection = {k: copy.deepcopy(v) for k, v in project.items() if k not in ("notes", "pending_invites", "cover", "pending_audit", "nda_waived")}
     projection["linked_motors"] = copy.deepcopy(access.visible_motor_links(user, project))      # a trial variant is staff's
     from motor_ai_sim.development import project_tree as TREE
     TREE.apply(projection, TREE.shown(project, store.get_project, lambda parent: access.can_view(user, parent)))

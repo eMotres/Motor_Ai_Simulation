@@ -53,6 +53,7 @@ test('Show: the place is that of the asked quantity, and the plane goes through 
   const reach = { r: 50, z0: -12, z1: 12 }, start = startSections(reach, 30), got = sectionsAt(start, [30, 5, 9.5], reach, 30), s = got.list.find((x) => x.id === got.id);
   assert.deepEqual([s.kind, s.pos, s.on, s.cut, !!s.flip], ['z', 9.5, true, true, false]);
   assert.deepEqual(got.list.filter((x) => x.on && x.cut).map((x) => x.id), [got.id]);
+  const faced = sectionsAt(endFace(start, 'front', [-12, 12], 50), [30, 5, 9.5], reach, 30).list; assert.ok(!faced.some((x) => x.id === 'face')); assert.deepEqual(faced.filter((x) => x.on && x.kind !== 'cylinder').length, 1);
   let full = start; while (pictureSection(full.map((x) => (x.kind === 'z' ? { ...x, kind: 'x' } : x)), reach, 30)) full = [...full.map((x) => (x.kind === 'z' ? { ...x, kind: 'x' } : x)), newSection('x', freeId(full), reach, 30)];
   full = full.map((x) => (x.kind === 'z' ? { ...x, kind: 'x' } : x)); assert.equal(sectionsAt(full, [1, 2, 3], reach, 30).list.length, full.length);
 });

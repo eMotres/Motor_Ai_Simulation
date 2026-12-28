@@ -20,8 +20,8 @@ export function useChangeWords(): { say: (c: Change) => string; list: (cs: Chang
   return { say, list };
 }
 
-export const Card: React.FC<{ title: string; tip?: string; right?: React.ReactNode; testId?: string; children: React.ReactNode }> = ({ title, tip, right, testId, children }) => (
-  <Box data-testid={testId} sx={{ bgcolor: 'background.paper', border: '1px solid', borderColor: 'divider', borderRadius: 1, p: 1.25, minWidth: 0 }}>
+export const Card: React.FC<{ title: string; tip?: string; right?: React.ReactNode; testId?: string; /** its place on the page; the body fills the card */ place?: { gridArea: string; order: number }; children: React.ReactNode }> = ({ title, tip, right, testId, place, children }) => (
+  <Box data-testid={testId} sx={{ ...(place ? { ...place, display: 'flex', flexDirection: 'column' } : {}), bgcolor: 'background.paper', border: '1px solid', borderColor: 'divider', borderRadius: 1, p: 1.25, minWidth: 0 }}>
     <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, mb: 0.75, minHeight: 30 }}>
       <Typography component="h3" sx={{ fontSize: 14, fontWeight: 700 }}>{title}</Typography>{tip && <HelpTip title={tip} />}<Box sx={{ flex: 1 }} />{right}
     </Box>

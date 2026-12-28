@@ -92,8 +92,8 @@ export const Run3DCurves: React.FC<{ run: RunDoc | null }> = ({ run }) => {
   const name = (id: string): string => t(`curve.${id}`, { defaultValue: id }), none = <Box sx={{ fontSize: 13, fontStyle: 'italic', color: 'text.secondary' }}>{t('notCalculated')}</Box>;
   const mean2d = run && c?.id === 'torque_Nm' ? run.tables.main.find((r) => r.key === 'torque_mean_Nm')?.ref ?? null : null, note = { fontSize: 12, color: 'text.secondary' } as const;
   return <>
-    <Card title={t('period.title')} testId="run3d-period" right={curves.length ? <Select size="small" value={c.id} onChange={(e) => setWant(e.target.value)} inputProps={{ 'aria-label': t('period.title') }} data-testid="run3d-curve">{curves.map((x) => <MenuItem key={x.id} value={x.id}>{name(x.id)}</MenuItem>)}</Select> : undefined}>
-      {c ? <Box sx={{ height: 320 }}><ResponsiveContainer width="100%" height="100%"><LineChart data={c.rows} margin={{ top: 6, right: 8, left: -6, bottom: 0 }}>
+    <Card title={t('period.title')} testId="run3d-period" place={{ gridArea: 'chart', order: 2 }} right={curves.length ? <Select size="small" value={c.id} onChange={(e) => setWant(e.target.value)} inputProps={{ 'aria-label': t('period.title') }} data-testid="run3d-curve">{curves.map((x) => <MenuItem key={x.id} value={x.id}>{name(x.id)}</MenuItem>)}</Select> : undefined}>
+      {c ? <Box sx={{ flex: '1 1 320px', height: 320, maxHeight: 820 }}><ResponsiveContainer width="100%" height="100%"><LineChart data={c.rows} margin={{ top: 6, right: 8, left: -6, bottom: 0 }}>
         <CartesianGrid stroke="var(--line)" vertical={false} /><XAxis dataKey="angle" type="number" domain={['dataMin', 'dataMax']} tick={{ fontSize: 12 }} tickFormatter={(v: number) => `${Math.round(v)}°`} />
         <YAxis domain={['auto', 'auto']} tick={{ fontSize: 12 }} width={56} tickFormatter={(v: number) => fmt(v)} /><ChartTip formatter={(v, k) => [fmt(Number(v), 4), c.lines.length > 1 ? String(k) : name(c.id)]} labelFormatter={(v) => `${Number(v).toFixed(1)}°`} />
         {c.lines.length > 1 && <Legend verticalAlign="top" height={22} wrapperStyle={{ fontSize: 12 }} />}
@@ -101,9 +101,9 @@ export const Run3DCurves: React.FC<{ run: RunDoc | null }> = ({ run }) => {
         {c.lines.map((l, i) => <Line key={l} dataKey={l} stroke={c.lines.length > 1 ? ['#ef4444', '#10b981', '#60a5fa'][i % 3] : '#2563eb'} strokeWidth={2} dot={c.rows.length < 30} isAnimationActive={false} />)}
       </LineChart></ResponsiveContainer></Box> : none}
     </Card>
-    <Card title={spec ? t('spectrum.title', { curve: name(c.id) }) : t('spectrum.none')} testId="run3d-spectrum">
+    <Card title={spec ? t('spectrum.title', { curve: name(c.id) }) : t('spectrum.none')} testId="run3d-spectrum" place={{ gridArea: 'spectrum', order: 2 }}>
       {spec ? <><Box sx={note}>{c.id === 'torque_Nm' ? t('spectrum.torque', { mean: fmt(spec.mean), pp: fmt(spec.swing) }) : t('spectrum.other', { v1: fmt(spec.v1), thd: spec.thd.toFixed(1) })}</Box>
-        <Box sx={{ height: 260 }}><ResponsiveContainer width="100%" height="100%"><BarChart data={spec.rows} margin={{ top: 8, right: 8, left: -6, bottom: 0 }}>
+        <Box sx={{ flex: '1 1 260px', height: 260 }}><ResponsiveContainer width="100%" height="100%"><BarChart data={spec.rows} margin={{ top: 8, right: 8, left: -6, bottom: 0 }}>
           <CartesianGrid stroke="var(--line)" vertical={false} /><XAxis dataKey="order" tick={{ fontSize: 12 }} interval="preserveStart" /><YAxis tick={{ fontSize: 12 }} width={56} tickFormatter={(v: number) => fmt(v)} />
           <ChartTip formatter={(v) => [fmt(Number(v), 4), t('spectrum.amplitude')]} labelFormatter={(v) => t('spectrum.order', { n: String(v) })} />
           <Bar dataKey="amp" isAnimationActive={false}>{spec.rows.map((r) => <Cell key={r.order} fill={(c.id === 'torque_Nm' ? r.order % 6 === 0 : r.order === 1) ? '#f59e0b' : '#3b82f6'} />)}</Bar>

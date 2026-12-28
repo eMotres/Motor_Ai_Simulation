@@ -62,6 +62,9 @@ test('arrows on a coloured face are ink, and they stand on the section', () => {
   assert.ok(dark > 0 && air > 0, 'arrows in the parts and, with Air off, in the air as well');
   // the air painted too: ink everywhere; another quantity on the screen: its scale is not the one of the arrows
   for (const more of [{ air: true }, { quantity: { field: 'B', part: 'z' } }]) assert.ok(make().picture({ ...ASK, ...more, arrows: true, sections: [Z] }).pieces.arrows.val.every((v) => v === ink));
+  // without a section and with the air switched on they stand in the air too, coloured, and none of them outside the picture's reach
+  const some = (more) => make().picture({ ...ASK, bodies: true, arrows: true, sections: [], ...more }).pieces.arrows, plain = some({ air: false }), full = some({ air: true });
+  assert.ok(full.val.length > plain.val.length && full.val.slice(plain.val.length).some((v) => v !== ink)); assert.deepEqual(full.val.slice(0, plain.val.length), plain.val);
   const free = make().picture({ ...ASK, bodies: false, faces: false, arrows: true, sections: [] }).pieces.arrows; assert.ok(free.val.some((v) => Math.abs(v - 1) < 1e-5));
 });
 test('a plane exactly on the end face is not empty, and its arrows stand in the air in front of it', () => {

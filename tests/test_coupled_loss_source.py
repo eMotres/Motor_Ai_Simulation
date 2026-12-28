@@ -11,9 +11,16 @@ class StubSource:
         self.final = False
         self.final_shift = 0.0
         self.final_bearing_shift = 0.0
+        self.persistent_final_shift = False
         self.stop_after_em = False
+        self.stop_after_final_thermal = False
 
     def check_cancelled(self, body):
+        if self.stop_after_final_thermal and any(
+                call[0] == "thermal" and call[2].get("n_angles") == 96
+                for call in self.calls):
+            from motor_ai_sim.routes.coupled import _LoopCancelled
+            raise _LoopCancelled()
         if self.stop_after_em and any(call[0] == "em" for call in self.calls):
             from motor_ai_sim.routes.coupled import _LoopCancelled
             raise _LoopCancelled()
@@ -35,11 +42,14 @@ class StubSource:
         bearing_c = (90.0 if kw["em"]["summary"].get(
             "I_phase_rms_A") == 12.0 else 80.0)
         if self.final:
-            bearing_c += self.final_bearing_shift
+            bearing_c = ((float(kw["bearing_temp_c"] or bearing_c)
+                          if self.persistent_final_shift else bearing_c)
+                         + self.final_bearing_shift)
         return {"cooling": {"bearing_node": {"mode": "solved",
                                                "t_bearing_max_c": bearing_c}},
-                "components": {"winding": {"avg": 80.0 +
-                                                   (self.final_shift if self.final else 0.0)},
+                "components": {"winding": {"avg": (
+                    float(kw["coil_temp_c"]) if self.final and self.persistent_final_shift
+                    else 80.0) + (self.final_shift if self.final else 0.0)},
                                "magnet": {"avg": 50.0}}}
 
     def request_final_pass(self):
@@ -178,9 +188,41 @@ def test_shared_loop_rejects_unsettled_final_map(monkeypatch):
     cp, body = _loop_fixture(monkeypatch)
     source = StubSource()
     source.final_shift = 3.0
+    source.persistent_final_shift = True
     with pytest.raises(HTTPException) as exc:
         run_with_source(source, body)
     assert exc.value.detail["error_code"] == "coupled_source_final_not_settled"
+    assert [call[-1] for call in source.calls if call[0] == "em"] == [48, 96, 96]
+
+
+def test_final_96_retries_same_current_and_adopts_second_input(monkeypatch):
+    from motor_ai_sim.coupled_loss_source import run_with_source
+
+    cp, body = _loop_fixture(monkeypatch)
+    source = StubSource()
+    source.final_shift = 3.0
+    result = run_with_source(source, body)
+    finals = [row for row in result["coupling"]["history"]
+              if row.get("phase") == "final_96"]
+    assert len(finals) == 2
+    assert [row["T_coil_in"] for row in finals] == [80.0, 83.0]
+    assert finals[0]["current_A_rms"] == finals[1]["current_A_rms"]
+    assert result["coupling"]["coil_temp_c"] == 83.0
+    assert result["coupling"]["residual_coil_K"] == 0.0
+    assert source.latest_em["n_angles"] == 96
+
+
+def test_final_96_stop_before_retry(monkeypatch):
+    from motor_ai_sim.coupled_loss_source import run_with_source
+    from fastapi import HTTPException
+
+    cp, body = _loop_fixture(monkeypatch)
+    source = StubSource()
+    source.final_shift = 3.0
+    source.stop_after_final_thermal = True
+    with pytest.raises(HTTPException) as exc:
+        run_with_source(source, body)
+    assert exc.value.status_code == 499
     assert [call[-1] for call in source.calls if call[0] == "em"] == [48, 96]
 
 
@@ -191,6 +233,7 @@ def test_shared_loop_rejects_final_bearing_feedback(monkeypatch):
     cp, body = _loop_fixture(monkeypatch)
     source = StubSource()
     source.final_bearing_shift = 6.0
+    source.persistent_final_shift = True
     with pytest.raises(HTTPException) as exc:
         run_with_source(source, body)
     assert exc.value.detail["error_code"] == "coupled_source_final_not_settled"
@@ -284,6 +327,40 @@ def test_continuous_mode_final_96_uses_verified_current(monkeypatch):
     assert result["coupling"]["residual_bearing_K"] == 0.0
 
 
+def test_continuous_final_96_refuses_tiny_limit_crossing(monkeypatch):
+    from motor_ai_sim.coupled_loss_source import run_with_source
+    from fastapi import HTTPException
+
+    cp, body = _loop_fixture(monkeypatch)
+    body["solve_to"] = "continuous"
+    source = StubSource()
+    source.final_shift = 0.0004
+    monkeypatch.setattr(cp, "_continuous_rating_for_loop", lambda *a, **kw: {
+        "ok": True, "feasible": True, "I_cont_A_rms": 12.0,
+        "limiting_part": "winding", "limits_c": {"winding": 80.0},
+        "temperatures_c": {"winding": 80.0, "magnet": 50.0},
+        "winding_basis": "mean"})
+    def verified(*args, **kwargs):
+        point = dict(body, I_phase_rms=12.0)
+        em = source.solve_em(body=point, coil_temp_c=80.0,
+                             magnet_temp_c=50.0)
+        field = source.solve_thermal(body=point, cooling={}, coil_temp_c=80.0,
+                                     magnet_temp_c=50.0, rpm=1000.0,
+                                     bearing_temp_c=90.0, em=em)
+        return {"verified": True, "passes": 1, "miss_K": 0.0,
+                "I_cont_A_rms": 12.0, "coil_temp_c": 80.0,
+                "magnet_temp_c": 50.0, "em": em, "field": field,
+                "readings_c": {"winding": 80.0},
+                "limiting_part": "winding", "map_c": {
+                    "coil": 80.0, "magnet": 50.0},
+                "settled": True, "residual_K": {}}
+    monkeypatch.setattr(cp, "_s1_verify", verified)
+    with pytest.raises(HTTPException) as exc:
+        run_with_source(source, body)
+    assert exc.value.detail["error_code"] == "coupled_source_final_s1_limit"
+    assert "over_K={'winding':" in exc.value.detail["error"]
+
+
 def test_continuous_mode_rejects_unverified_current(monkeypatch):
     from motor_ai_sim.coupled_loss_source import run_with_source
     from fastapi import HTTPException
@@ -299,8 +376,39 @@ def test_continuous_mode_rejects_unverified_current(monkeypatch):
     assert not source.final
 
 
-def _baseline_run_from_diff(cp):
-    """Rebuild the original 2-D loop from its pinned revision's diff."""
+def test_continuous_verification_starts_from_last_search_map(monkeypatch):
+    from motor_ai_sim.coupled_loss_source import run_with_source
+    from fastapi import HTTPException
+
+    cp, body = _loop_fixture(monkeypatch)
+    body["solve_to"] = "continuous"
+    source = StubSource()
+    seen = []
+    monkeypatch.setattr(cp, "_continuous_rating_for_loop", lambda *a, **kw: {
+        "ok": True, "feasible": True, "I_cont_A_rms": 12.0,
+        "limiting_part": "winding", "limits_c": {"winding": 80.0},
+        "temperatures_c": {"winding": 120.0, "magnet": 100.0},
+        "verification_start": {"coil": 80.0, "magnet": 50.0,
+                               "bearing": 90.0},
+        "winding_basis": "mean"})
+    def unverified(*args, **kwargs):
+        seen.append(kwargs)
+        return {"verified": False, "passes": 1, "miss_K": 5.0,
+                "residual_K": {"magnet": 2.0}, "input_c": {
+                    "coil": kwargs["coil_temp_c_guess"],
+                    "magnet": kwargs["magnet_temp_c_guess"],
+                    "bearing": kwargs["bearing_temp_c"]}}
+    monkeypatch.setattr(cp, "_s1_verify", unverified)
+    with pytest.raises(HTTPException) as exc:
+        run_with_source(source, body)
+    assert exc.value.detail["error_code"] == "coupled_source_s1_unverified"
+    assert seen[0]["coil_temp_c_guess"] == 80.0
+    assert seen[0]["magnet_temp_c_guess"] == 50.0
+    assert seen[0]["bearing_temp_c"] == 90.0
+
+
+def _baseline_run_from_diff(cp, function_name="_run"):
+    """Rebuild one original 2-D function from its pinned revision's diff."""
     import ast
     import re
     import shutil
@@ -312,7 +420,7 @@ def _baseline_run_from_diff(cp):
     relative = path.relative_to(repo).as_posix()
     if shutil.which("git") is None:
         pytest.skip("parity baseline requires the git executable")
-    original_revision = "a96511cb9db247cea3d086005cb6b3f8a5bd73fa"
+    original_revision = "f032eb357e2698451940d4caf07b7db716da5969"
     try:
         proc = subprocess.run(["git", "diff", original_revision, "--", relative],
                               cwd=repo, capture_output=True, text=True)
@@ -349,12 +457,12 @@ def _baseline_run_from_diff(cp):
     original.extend(current[cursor:])
     tree = ast.parse("".join(original))
     node = next(n for n in tree.body
-                if isinstance(n, ast.FunctionDef) and n.name == "_run")
-    node.name = "_baseline_run"
+                if isinstance(n, ast.FunctionDef) and n.name == function_name)
+    node.name = "_baseline_" + function_name.lstrip("_")
     namespace = cp.__dict__
     exec(compile(ast.Module(body=[node], type_ignores=[]), str(path), "exec"),
          namespace)
-    return namespace["_baseline_run"]
+    return namespace[node.name]
 
 
 def test_parity_baseline_skips_without_git(monkeypatch):
@@ -367,6 +475,32 @@ def test_parity_baseline_skips_without_git(monkeypatch):
                         pytest.fail("git must not run when unavailable"))
     with pytest.raises(pytest.skip.Exception, match="requires the git executable"):
         _baseline_run_from_diff(cp)
+
+
+@pytest.mark.parametrize("drift", [0.0, 1.2])
+def test_default_2d_s1_helper_matches_pre_edit_loop(monkeypatch, drift):
+    from motor_ai_sim.routes import coupled as cp
+
+    baseline = _baseline_run_from_diff(cp, "_s1_verify")
+    def em(body, *, coil_temp_c, magnet_temp_c, **kwargs):
+        return {"summary": {"I_phase_rms_A": float(body["I_phase_rms"]),
+                            "T_em_avg_Nm": 1.0, "P_loss_total_W": 100.0}}
+    def thermal(body, cooling, *, coil_temp_c, magnet_temp_c,
+                bearing_temp_c, **kwargs):
+        return {"cooling": {"bearing_node": {"mode": "solved",
+                                               "t_bearing_max_c": 80.0}},
+                "components": {"winding": {"avg": 80.0, "max": 80.0},
+                               "magnet": {"avg": float(magnet_temp_c) + drift,
+                                          "max": float(magnet_temp_c) + drift}}}
+    monkeypatch.setattr(cp, "_em_run", em)
+    monkeypatch.setattr(cp, "_thermal_solve", thermal)
+    kwargs = dict(cooling={"ambient_temp": 25.0}, rpm=1000.0,
+                  inverter=None, i_estimate=10.0, coil_temp_c_guess=80.0,
+                  magnet_temp_c_guess=50.0, limiting_part="winding",
+                  limit_c=81.0, max_passes=2, winding_mean=True,
+                  bearing_temp_c=80.0, limits={"winding": 81.0})
+    body = {"I_phase_rms": 10.0, "tol_k": 1.0}
+    assert cp._s1_verify(body, **kwargs) == baseline(body, **kwargs)
 
 
 def test_default_2d_loop_is_bit_exact_to_pre_edit_loop(monkeypatch):

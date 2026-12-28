@@ -495,9 +495,11 @@ def test_the_shares_of_the_processes_add_up_to_the_memory_of_a_run(monkeypatch, 
     monkeypatch.delenv("MOTRES_FIELD3D_MAX_PROCESS_GB", raising=False)
     for kind in S.CHOICES["solve_type"]:
         others = S.side_by_side(kind)
-        assert others == (threads if kind == "period" and hasattr(os, "fork") else 1)
         whole, share = S.limits(kind)["memory_gb"], S.limits(kind)["process_gb"]
-        assert whole == 24.0 and whole - 0.1 < (others + 1) * share <= whole
+        expected_whole = 20.0 if kind == "coupled" else 24.0
+        expected_others = threads if kind in ("period", "coupled") and hasattr(os, "fork") else 1
+        assert whole == expected_whole and others == expected_others
+        assert whole - 0.1 < (others + 1) * share <= whole
         with monkeypatch.context() as m:
             for typed, gives in (("1.5", 1.5), ("23", share)):
                 m.setenv("MOTRES_FIELD3D_MAX_PROCESS_GB", typed)

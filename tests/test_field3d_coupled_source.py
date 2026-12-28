@@ -142,6 +142,8 @@ def test_wrapper_prepares_once_writes_96_and_preserves_limit_snapshot(monkeypatc
 
     prepared = Prepared()
     calls = []
+    masses = {"mass_components": {"stator": 1.0}, "part_states": {}}
+    monkeypatch.setattr(adapter, "_masses", lambda geometry: masses)
     monkeypatch.setattr(engine, "prepare_coupled",
                         lambda spec, **kw: calls.append(spec) or prepared,
                         raising=False)
@@ -158,6 +160,7 @@ def test_wrapper_prepares_once_writes_96_and_preserves_limit_snapshot(monkeypatc
         assert body["coupled_limits"]["origin"] == {"winding": "snapshot"}
         assert body["thermal_settings"] == {"cooling_mode": "air"}
         source.solve_em(body=body, coil_temp_c=20, magnet_temp_c=20)
+        assert all(source.latest_em["summary"][key] == value for key, value in masses.items())
         source.solve_thermal(body=body, cooling={}, coil_temp_c=20,
                              magnet_temp_c=20, rpm=1000, bearing_temp_c=None,
                              em=source.latest_em)

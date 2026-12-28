@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import {
-  canShow, lossParts, countOf, DENSITIES, endFace, fieldsNeeded, keptScale, fmt, fmtDiff, freeId, idle, linkedRow, modeOf, modesOf, newSection, NEW_KINDS, partGroups, periodRows, pickRun, pointOf2d, problemText, QUANTITIES, quantityOf, readSections, span, startSections, typed, waitsFor, withMode, shown } from '../run3dModel.ts';
+  canShow, lossParts, countOf, DENSITIES, endFace, fieldsNeeded, keptScale, fmt, fmtDiff, freeId, idle, linkedRow, modeOf, modesOf, newSection, NEW_KINDS, ofOtherPoint, partGroups, periodRows, pickRun, pointOf2d, problemText, QUANTITIES, quantityOf, readSections, span, startSections, typed, waitsFor, withMode, shown } from '../run3dModel.ts';
 
 const REACH = { r: 20, z0: -6, z1: 6 };
 const read = (p) => fs.readFileSync(new URL(p, import.meta.url), 'utf8');
@@ -62,6 +62,14 @@ test('the run on the screen: the wanted one, else the newest that still stands, 
   assert.equal(pickRun([r('a', [1]), r('b')], null), 'b');
   assert.equal(pickRun([r('a', [1]), r('b', [1])], 'gone'), 'a');
   assert.equal(pickRun([r('a', [1]), r('b')], 'a'), 'a');
+});
+test('the run of the point in work comes first, and a run of another point is not called outdated', () => {
+  const r = (run_id, duty, keys = []) => ({ run_id, duty, older: false, changes: keys.map((key) => ({ key })) });
+  const list = [r('a', 'cruise', ['rpm', 'current_A_rms']), r('b', 'continuous', ['geometry']), r('c', 'continuous'), r('d', null, ['rpm'])];
+  assert.equal(pickRun(list, null, 'continuous'), 'c'); assert.equal(pickRun(list, null, 'cruise'), 'a'); assert.equal(pickRun(list, null, 'peak'), 'c'); assert.equal(pickRun(list, 'b', 'cruise'), 'b');
+  assert.deepEqual(list.map((x) => ofOtherPoint(x, 'cruise')), [false, false, true, false]);
+  assert.equal(ofOtherPoint(list[0], 'continuous'), true); assert.equal(ofOtherPoint(list[0], ''), false);
+  for (const l of [EN, ZH]) for (const k of ['otherPoint', 'runPoint']) assert.ok(at(l, k), k);
 });
 test('the end face: one plane just in front of the stack, the rest off, and it moves instead of piling up', () => {
   const start = startSections(REACH, 12), a = endFace(start, 'front', [-6, 6], 20), b = endFace(a, 'rear', [-6, 6], 20);

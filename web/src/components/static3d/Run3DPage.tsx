@@ -19,7 +19,7 @@ import { useNarrow } from '../common/useNarrow';
 import { fetchDesignation } from '../common/MotorDesignation';
 import { FieldVolumeViewer, sceneNameOf, type FieldVolumeHandle, type FieldVolumeViewerProps, type FlatMap, type MeshInfo, type SectionDef } from '../../modules/viewer3d';
 import { cancelRun, deleteRun, fetchCoil, fetchFieldBlock, fetchPlan, fetchProgress, fetchRun, fetchVolume, mark2d, RequestError, startRun } from './run3dApi';
-import { ARROWS_PER_RADIUS, canShow, DENSITIES, endFace, fieldsNeeded, fmt, linkedRow, partGroups, pickRun, problemText, QUANTITIES, quantityOf, readSections, startSections, when, type Density, type Plan, type Progress, type RunDoc, type RunRow, type Settings } from './run3dModel';
+import { ARROWS_PER_RADIUS, canShow, DENSITIES, endFace, fieldsNeeded, fmt, linkedRow, partGroups, ofOtherPoint, pickRun, problemText, QUANTITIES, quantityOf, readSections, startSections, when, type Density, type Plan, type Progress, type RunDoc, type RunRow, type Settings } from './run3dModel';
 import Run3DSettings from './Run3DSettings';
 import Run3DSections, { UnrolledMap } from './Run3DSections';
 import Run3DTables from './Run3DTables';
@@ -57,7 +57,10 @@ const Run3DPage: React.FC = () => {
 
   // ── the run in work ──
   const [progress, setProgress] = useState<Progress | null>(null), [starting, setStarting] = useState(false), [runError, setRunError] = useState<string | null>(null);
-  const [wanted, setWanted] = useRememberedView<string | null>('static3d.run.id', null, (raw) => (typeof raw === 'string' && raw.length < 200 ? raw : null));
+  // a run is chosen for the point that is in work on the 2-D side: with another point there, the page goes to that point's own run
+  const text200 = (raw: unknown): string | null => (typeof raw === 'string' && raw.length < 200 ? raw : null), duty = plan?.inputs.duty ?? '', dutyNow = useRef(duty); dutyNow.current = duty;
+  const [wantedId, setWantedId] = useRememberedView<string | null>('static3d.run.id', null, text200), [wantedFor, setWantedFor] = useRememberedView<string | null>('static3d.run.for', null, text200);
+  const setWanted = useCallback((id: string) => { setWantedId(id); setWantedFor(dutyNow.current); }, [setWantedId, setWantedFor]), wanted = wantedFor === duty ? wantedId : null;
   const busy = busyNow(progress) ? progress : null, busyId = busy?.run_id ?? '';
   useEffect(() => { fetchProgress().then((p) => { if (busyNow(p)) setProgress(p); }).catch(() => undefined); }, []);
   useEffect(() => {
@@ -85,7 +88,7 @@ const Run3DPage: React.FC = () => {
   const copyLink = (r: RunRow): void => { const full = `${window.location.origin}${r.link ?? ''}`; void (async () => { try { await navigator.clipboard.writeText(full); setLinkSays('copied'); } catch { setLinkText(full); } })(); };
 
   // ── the run on the screen ──
-  const rows = useMemo(() => plan?.runs ?? [], [plan]), shownId = pickRun(rows, wanted), row = rows.find((r) => r.run_id === shownId) ?? null;
+  const rows = useMemo(() => plan?.runs ?? [], [plan]), shownId = pickRun(rows, wanted, duty), row = rows.find((r) => r.run_id === shownId) ?? null;
   const [doc, setDoc] = useState<RunDoc | null>(null), [mesh, setMesh] = useState<ArrayBuffer | null>(null), [coil, setCoil] = useState<ArrayBuffer | null>(null);
   const [state, setState] = useState(0), [viewError, setViewError] = useState<string | null>(null), [loading, setLoading] = useState(false), [info, setInfo] = useState<MeshInfo | null>(null);
   const [blocks, setBlocks] = useState<{ key: string; got: Record<string, ArrayBuffer> }>({ key: '', got: {} });
@@ -158,11 +161,11 @@ const Run3DPage: React.FC = () => {
   const runsCard = <Card title={t('runs.title')} testId="run3d-runs">
     {linkSays && <Alert severity={linkSays === 'missing' ? 'warning' : 'success'} onClose={() => setLinkSays(null)} data-testid="run3d-link-says" sx={{ fontSize: 13, mb: 0.5 }}>{t(`runs.link.${linkSays}`)}</Alert>}
     {rows.length === 0 && <Box sx={{ fontSize: 13 }}>{plan ? t('runs.none') : ''}</Box>}
-    {rows.map((r) => { const old = !!r.changes?.length; return <Box key={r.run_id} sx={{ display: 'flex', alignItems: 'center', borderTop: '1px solid', borderColor: 'divider', bgcolor: r.run_id === shownId ? 'action.selected' : undefined }}>
+    {rows.map((r) => { const other = ofOtherPoint(r, duty), old = !other && !!r.changes?.length; return <Box key={r.run_id} sx={{ display: 'flex', alignItems: 'center', borderTop: '1px solid', borderColor: 'divider', bgcolor: r.run_id === shownId ? 'action.selected' : undefined }}>
       <Box component="button" type="button" aria-pressed={r.run_id === shownId} data-run={r.run_id} onClick={() => setWanted(r.run_id)} sx={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: 1, border: 0, bgcolor: 'transparent', color: 'inherit', font: 'inherit', fontSize: 13, textAlign: 'left', py: 0.75, px: 0.5, cursor: 'pointer' }}>
         <Box sx={{ flex: 1, minWidth: 0 }}>{when(r.finished_utc ?? r.created_utc, i18n.language)}<br />{r.older ? t('runs.older') : t(`preset.${r.preset}`, { defaultValue: r.preset })}, {t(`short.${r.solve_type}`, { defaultValue: r.solve_type })}{r.ran_by && <><br /><Box component="span" title={t('runs.ranBy')} data-testid="run3d-by" sx={{ overflowWrap: 'anywhere' }}>{r.ran_by}</Box></>}</Box>
         {r.converged === false && <Chip size="small" color="error" label={t('runs.notConverged')} />}
-        <Tooltip title={old ? (r.changes ?? []).map(say).join(', ') : ''} arrow><Box component="span" sx={{ fontWeight: 700, color: old ? 'warning.dark' : 'success.dark' }}>{t(old ? 'runs.outdated' : 'runs.current')}</Box></Tooltip>
+        <Tooltip title={old || other ? (r.changes ?? []).map(say).join(', ') : ''} arrow><Box component="span" sx={{ fontWeight: 700, color: other ? 'text.secondary' : old ? 'warning.dark' : 'success.dark' }}>{other ? r.duty : t(old ? 'runs.outdated' : 'runs.current')}</Box></Tooltip>
       </Box>
       {!!r.link && <Tooltip title={t('runs.copyLink')} arrow><IconButton size="small" aria-label={t('runs.copyLink')} data-testid="run3d-copy-link" onClick={() => copyLink(r)}><LinkIcon sx={{ fontSize: 18 }} /></IconButton></Tooltip>}
       {!r.older && !r.ran_by && <IconButton size="small" aria-label={t('runs.delete')} onClick={() => setAsked(r)}><DeleteOutlineIcon sx={{ fontSize: 18 }} /></IconButton>}
@@ -211,7 +214,8 @@ const Run3DPage: React.FC = () => {
   const column = { display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0 } as const;
   return <Box data-testid="run3d-page" sx={{ ...column, p: { xs: 0.75, sm: 1 }, overflow: 'auto', flex: 1, minHeight: 0 }}>
     {top}
-    {row && changes.length > 0 && <Alert severity="warning" data-testid="run3d-outdated" sx={{ py: 0, alignItems: 'center' }} action={<Button size="small" variant="contained" disabled={!!busy || starting || !plan || plan.problems.length > 0} onClick={start}>{t('again')}</Button>}>{t('outdated', { changes: changeText })}</Alert>}
+    {row && ofOtherPoint(row, duty) ? <Alert severity="info" data-testid="run3d-other-point" sx={{ py: 0, alignItems: 'center' }} action={<Button size="small" variant="contained" disabled={!!busy || starting || !plan || plan.problems.length > 0} onClick={start}>{t('runPoint', { point: duty })}</Button>}>{t('otherPoint', { run: row.duty, now: duty })}</Alert>
+      : row && changes.length > 0 && <Alert severity="warning" data-testid="run3d-outdated" sx={{ py: 0, alignItems: 'center' }} action={<Button size="small" variant="contained" disabled={!!busy || starting || !plan || plan.problems.length > 0} onClick={start}>{t('again')}</Button>}>{t('outdated', { changes: changeText })}</Alert>}
     <Box sx={{ display: 'grid', gap: 1, alignItems: 'start', gridTemplateColumns: narrow ? 'minmax(0, 1fr)' : 'minmax(290px, 320px) minmax(0, 1fr) minmax(320px, 370px)' }}>
       {/* on a phone the picture comes first once there is a run; one tree with another order, so that turning the phone does not load the run again */}
       <Box sx={{ ...column, order: narrow && shownId ? 3 : 0 }}>{left}</Box><Box sx={{ ...column, order: 1 }}>{centre}</Box><Box sx={{ ...column, order: 2 }}><Run3DTables run={doc} empty={!plan ? '' : !shownId ? t('noRun') : loading ? t('loading') : '–'} /></Box>

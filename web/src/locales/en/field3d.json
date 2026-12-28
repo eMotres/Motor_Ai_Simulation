@@ -15,6 +15,8 @@
   "loading": "Loading",
   "contextLost": "The 3-D view lost the graphics card; reload the page",
   "outdated": "Changed in 2-D after this run: {changes}. This 3-D run is outdated.",
+  "otherPoint": "This is the 3-D run of the point {run}. In 2-D the point {now} is chosen.",
+  "runPoint": "Calculate {point}",
   "parts": "Parts",
   "unchecked2d": "The stored 2-D run does not say which geometry it was computed for",
   "from2d": {

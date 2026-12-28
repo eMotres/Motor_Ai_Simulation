@@ -46,6 +46,7 @@ export interface FieldOverlay {
   color?: number;               // flat colour when `colors` is absent
   opacity?: number;
   width?: number;
+  filled?: boolean;             // xyz triplets of filled triangles instead of line segments
 }
 
 /**

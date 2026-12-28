@@ -8749,6 +8749,10 @@ def _run(body: Dict[str, Any],
             _source = _loss_source()
             if solve_to == "continuous" and not (continuous_rating or {}).get("verified"):
                 _cr = continuous_rating or {}
+                _outs = [r.get(q) for r in history for q in ("T_coil_out", "T_magnet_out")]
+                if any(isinstance(v, (int, float)) and not v <= 500.0 for v in _outs):
+                    raise _refuse("at %.1f A the motor gets far too hot for the search to start there: choose a point with a lower current, "
+                                  "or a stronger cooling" % _f(body, "I_phase_rms", 0.0), ["coupled"], code="coupled_source_s1_too_hot")
                 raise _refuse("the 3-D continuous current was not verified: %s" % (
                                   (_cr.get("refusal") or {}).get("error") or _cr.get("note") or _cr.get("headline") or "no rating was found"),
                               ["coupled"], code="coupled_source_s1_unverified")

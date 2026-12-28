@@ -10,7 +10,7 @@ import type { EditorState, LoadedDesign, OpenWish, SolidCraftEditorHandle } from
 
 const API = (import.meta.env.VITE_API_URL ?? 'http://localhost:8001') as string;
 const COLUMNS = 'minmax(0, 1fr) 92px 85px';
-type Model = { id: string; title: string; version: string; format: 'sc' | 'json' };
+type Model = { id: string; title: string; version: string; format: 'sc' | 'json'; projects?: string[] };
 const lastModel = (raw: unknown) => { const x = raw as { id?: unknown; motor?: unknown } | null; return x && typeof x.id === 'string' && typeof x.motor === 'string' ? { id: x.id, motor: x.motor } : null; };
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 
@@ -64,7 +64,7 @@ export default function CadEditorPage() {
       const choices = reply.models ?? [];
       setModels(choices);
       motor.current = work?.active && work.die && work.config ? { die: work.die, config: work.config } : null;
-      const first = firstModel(choices, motor.current, readView('cadEditor.last', lastModel));
+      const first = firstModel(choices.filter((x) => !x.projects), motor.current, readView('cadEditor.last', lastModel));
       if (first) { setSelected(first.id); setStored(first); }
     }).catch((e) => { if (live) setError(message(e)); });
     return () => { live = false; alive.current = false; };
@@ -121,6 +121,9 @@ export default function CadEditorPage() {
   };
   const select = (id: string) => {
     if (id === selected || busy || phase === 'opening' || !mayDiscard()) return;
+    // A model of a project is edited on the page of its project: there it has its queue and its one write right.
+    const home = models.find((item) => item.id === id)?.projects?.[0];
+    if (home) { window.location.assign(`/projects/${encodeURIComponent(home)}/model3d`); return; }
     setWish(null); setState({ phase: 'idle', busy: false, pending: false }); setDirty(false);
     setSelected(id); setStored(models.find((item) => item.id === id) ?? null);
     setVersions([]); setNote(''); setApp([]); setModel([]); setGraph({}); setDrafts({}); setError('');

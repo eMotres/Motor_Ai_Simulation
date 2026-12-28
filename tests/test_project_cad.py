@@ -3,9 +3,11 @@ from __future__ import annotations
 
 import json
 import hashlib
+import io
+import zipfile
 
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
 from motor_ai_sim import auth
@@ -47,6 +49,7 @@ def client(tmp_path, monkeypatch):
                                           {"email": STAFF, "role": "engineer"}, {"email": FACTORY, "role": "engineer"}]})
     app = FastAPI()
     app.include_router(PC.router)
+    app.include_router(CE.router)
     c = TestClient(app)
     c.root = tmp_path / "projects" / "proj1"
     c.models = tmp_path / "shared/cad_editor/project_models"
@@ -275,9 +278,275 @@ def test_a_model_that_could_not_be_stored_leaves_nothing(client, monkeypatch):
     assert list(client.models.iterdir()) == []
 
 
-def test_the_model_editor_of_the_motors_does_not_see_project_models(client):
-    new(client)
-    assert json.loads(CE.list_models({}).body)["models"] == []
+def test_global_editor_lists_project_models_without_catalogue_fields(client):
+    mid = new(client)
+    rows = json.loads(CE.list_models({}).body)["models"]
+    row = next(item for item in rows if item["id"] == mid)
+    assert row["version"] == "v0001.sc" and row["format"] == "json"
+    assert "die" not in row and "config" not in row
+
+
+def test_global_editor_bridge_uses_filename_cas_and_respects_write_right(client):
+    mid = new(client)
+    url = f"/api/cad-editor/models/{mid}"
+    head = {"Authorization": "Bearer admin"}
+    assert client.get(url + "/history", headers=head).json()["versions"][0]["version"] == "v0001.sc"
+    assert client.get(url + "/versions/v0001.sc", headers=head).json()["text"] == plate()
+    assert client.get(url + "/versions/v0001.sc/file", headers=head).content == plate().encode()
+    assert client.get(url + "/parameters", headers=head).status_code == 404
+    held = ticket(client, mid)
+    busy = client.put(url, headers=head, json={"based_on": "v0001.sc", "text": plate(7), "note": "second"})
+    assert busy.status_code == 409 and ADMIN not in busy.text
+    assert len(PC._versions(client.models / mid)) == 1
+    W.release(mid, ADMIN, held)
+    saved = client.put(url, headers=head, json={"based_on": "v0001.sc", "text": plate(7), "note": "second"})
+    assert saved.status_code == 200 and saved.json() == {"version": "v0002.sc", "format": "json", "based_on": "v0001.sc"}
+    assert client.put(url, headers=head, json={"based_on": 2, "text": plate(8)}).status_code == 409
+    returned = client.post(url + "/return", headers=head, json={"version": "v0001.sc", "based_on": "v0002.sc"})
+    assert returned.status_code == 200 and returned.json()["version"] == "v0003.sc"
+    assert client.get(url + "/versions/v0003.sc", headers=head).json()["text"] == plate()
+    assert audit(client).count("cad.save") == 1 and audit(client).count("cad.return") == 1
+
+
+def test_adoption_converts_all_versions_and_blocks_old_writes(client):
+    root = CE._models()
+    source = root / "example"
+    source.mkdir(parents=True)
+    (source / "model.json").write_text(json.dumps({"id": "example", "title": "Example", "config": "example"}), encoding="utf-8")
+    for number, content in ((1, plate()), (2, plate(7))):
+        (source / f"v{number:04d}.sc").write_text(content, encoding="utf-8")
+        (source / f"v{number:04d}.meta.json").write_text(json.dumps({"format": "json", "author": "example", "note": str(number)}), encoding="utf-8")
+    originals = [(source / f"v{number:04d}.sc").read_bytes() for number in (1, 2)]
+    response = call(client, "admin", "POST", "/adopt", json={"entry": "example"})
+    assert response.status_code == 200, response.text
+    mid = response.json()["id"]
+    assert [(client.models / mid / f"v{number:04d}.sc").read_bytes() for number in (1, 2)] == originals
+    assert [(source / f"v{number:04d}.sc").read_bytes() for number in (1, 2)] == originals
+    assert json.loads((source / "model.json").read_text())["moved_to"] == mid
+    assert "example" not in [row["id"] for row in json.loads(CE.list_models({}).body)["models"]]
+    old = client.put("/api/cad-editor/models/example", headers={"Authorization": "Bearer admin"},
+                     json={"based_on": "v0002.sc", "text": plate(8)})
+    assert old.status_code == 409 and mid in old.text
+
+
+def test_adoption_accepts_archive_extras_and_rejects_later_links_before_writes(client, monkeypatch):
+    root = CE._models()
+    source = root / "example_archive"
+    source.mkdir(parents=True)
+    (source / "model.json").write_text(json.dumps({"id": "example_archive", "title": "Example", "config": "example"}), encoding="utf-8")
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr("document.json", plate())
+        archive.writestr("thumbnail.png", b"synthetic" * 1024)
+    (source / "v0001.sc").write_bytes(buffer.getvalue())
+    (source / "v0002.sc").write_text(plate(7, links=[{"path": "missing.sc"}]), encoding="utf-8")
+    (source / "v0002.meta.json").write_text(json.dumps({"format": "json"}), encoding="utf-8")
+    refused = call(client, "admin", "POST", "/adopt", json={"entry": "example_archive"})
+    assert refused.status_code == 422 and (not client.models.exists() or list(client.models.iterdir()) == [])
+    assert "moved_to" not in json.loads((source / "model.json").read_text())
+    (source / "v0002.sc").write_text(plate(7), encoding="utf-8")
+    monkeypatch.setattr(CE, "MAX_DESIGN", 4096)  # archive exceeds this; document.json does not
+    accepted = call(client, "admin", "POST", "/adopt", json={"entry": "example_archive"})
+    assert accepted.status_code == 200, accepted.text
+    target = client.models / accepted.json()["id"]
+    assert (target / "v0001.sc").read_text(encoding="utf-8") == plate()
+    assert (source / "v0001.sc").read_bytes() == buffer.getvalue()
+
+
+def test_adoption_preserves_history_metadata_and_is_idempotent(client):
+    source = CE._models() / "example_history"
+    source.mkdir(parents=True)
+    (source / "model.json").write_text(json.dumps({"id": "example_history", "title": "Example", "config": "example"}), encoding="utf-8")
+    for number, content in ((1, plate()), (2, plate(7)), (3, plate(8))):
+        (source / f"v{number:04d}.sc").write_text(content, encoding="utf-8")
+        if number > 1:
+            (source / f"v{number:04d}.meta.json").write_text(json.dumps({"format": "json", "author": f"author{number}",
+                "note": f"note{number}", "at": f"2026-01-0{number}T00:00:00Z", "based_on": f"v{number-1:04d}.sc"}), encoding="utf-8")
+    response = call(client, "admin", "POST", "/adopt", json={"entry": "example_history"})
+    assert response.status_code == 200, response.text
+    target = client.models / response.json()["id"]
+    for number in (1, 2, 3):
+        content = (target / f"v{number:04d}.sc").read_bytes()
+        meta = CE._meta(target / f"v{number:04d}.sc")
+        assert content == (source / f"v{number:04d}.sc").read_bytes()
+        assert meta["sha256"] == hashlib.sha256(content).hexdigest() and meta["format"] == "json"
+        assert meta["based_on"] == (f"v{number-1:04d}.sc" if number > 1 else None)
+        if number > 1:
+            assert (meta["author"], meta["note"], meta["at"]) == (f"author{number}", f"note{number}", f"2026-01-0{number}T00:00:00Z")
+    assert call(client, "admin", "POST", "/adopt", json={"entry": "example_history"}).json()["id"] == response.json()["id"]
+    assert len(list(client.models.iterdir())) == 1
+    with pytest.raises(HTTPException) as save_error:
+        CE._save_locked(source, "v0003.sc", CE._check_design(plate(9)), "admin", "note")
+    assert save_error.value.status_code == 409 and response.json()["id"] in str(save_error.value.detail)
+    with pytest.raises(HTTPException) as return_error:
+        CE._return_locked(source, "v0001.sc", "v0003.sc", "admin")
+    assert return_error.value.status_code == 409 and response.json()["id"] in str(return_error.value.detail)
+
+
+def test_adoption_failure_restores_exact_original_record_and_hides_destination(client, monkeypatch):
+    source = CE._models() / "example_rollback"
+    source.mkdir(parents=True)
+    record = b'{"id":"example_rollback", "title":"Example", "config":"example"}\n'
+    (source / "model.json").write_bytes(record)
+    (source / "v0001.sc").write_text(plate(), encoding="utf-8")
+    original_write = PC.json_store.atomic_write_json
+
+    def fail_destination(path, data):
+        if path.parent.parent == PC._root() and path.name == "model.json":
+            raise OSError("synthetic storage failure")
+        return original_write(path, data)
+
+    monkeypatch.setattr(PC.json_store, "atomic_write_json", fail_destination)
+    with pytest.raises(OSError):
+        call(client, "admin", "POST", "/adopt", json={"entry": "example_rollback"})
+    assert (source / "model.json").read_bytes() == record
+    assert list(client.models.iterdir()) == []
+
+
+def test_bridge_save_preserves_current_pins_return_restores_historical_pins_and_audits_each_project(client):
+    mid = new(client)
+    child = new(client, title="Example child")
+    p = client.models / mid
+    first = p / "v0001.sc"
+    meta = CE._meta(first)
+    pins = [{"project_id": "proj1", "model_id": child, "version": 1,
+             "place": {"position_mm": [1.0, 2.0, 3.0], "rotation_deg": [0.0, 0.0, 0.0]}}]
+    meta["parts"] = pins
+    meta["assembly_sha256"] = PC._assembly.parts_digest(meta["sha256"], pins)
+    first.with_suffix(".meta.json").write_text(json.dumps(meta), encoding="utf-8")
+    assert call(client, "admin", "POST", f"/{mid}/projects", json={"project_id": "proj2"}).status_code == 200
+    assert call(client, "admin", "POST", f"/{mid}/publish", json={"version": 1}).status_code == 200
+    url = f"/api/cad-editor/models/{mid}"
+    head = {"Authorization": "Bearer admin"}
+    saved = client.put(url, headers=head, json={"based_on": "v0001.sc", "text": plate(7), "note": "second"})
+    assert saved.status_code == 200, saved.text
+    second = p / "v0002.sc"
+    second_meta = CE._meta(second)
+    assert second_meta["parts"] == pins
+    assert second_meta["assembly_sha256"] == PC._assembly.parts_digest(second_meta["sha256"], pins)
+    assert second_meta["based_on"] == "v0001.sc" and second_meta["note"] == "second"
+    # A later version has no assembly pins; returning to v1 must restore v1's pins.
+    second_meta.pop("parts")
+    second_meta.pop("assembly_sha256")
+    second.with_suffix(".meta.json").write_text(json.dumps(second_meta), encoding="utf-8")
+    assert client.put(url, headers=head, json={"based_on": "v0002.sc", "text": plate(8), "note": "third"}).status_code == 200
+    assert "parts" not in CE._meta(p / "v0003.sc")
+    returned = client.post(url + "/return", headers=head, json={"version": "v0001.sc", "based_on": "v0003.sc"})
+    assert returned.status_code == 200, returned.text
+    fourth_meta = CE._meta(p / "v0004.sc")
+    assert fourth_meta["parts"] == pins
+    assert fourth_meta["assembly_sha256"] == PC._assembly.parts_digest(fourth_meta["sha256"], pins)
+    assert json.loads((p / "model.json").read_text())["published"] == 1
+    for pid in ("proj1", "proj2"):
+        log_path = client.root.parent / pid / "audit.jsonl"
+        actions = [json.loads(line)["action"] for line in log_path.read_text(encoding="utf-8").splitlines()]
+        assert actions.count("cad.save") == 2 and actions.count("cad.return") == 1
+
+
+def test_bridge_busy_waiter_and_failed_writes_do_not_leave_an_automatic_claim(client, monkeypatch):
+    mid = new(client)
+    url = f"/api/cad-editor/models/{mid}"
+    head = {"Authorization": "Bearer admin"}
+    clock = {"now": 1000.0}
+    monkeypatch.setattr(W, "_now", lambda: clock["now"])
+    holder = W.take(mid, ADMIN)
+    clock["now"] += 50
+    waiter = W.take(mid, STAFF)
+    clock["now"] += 50   # head expired, waiter still live
+    for method, payload in (("put", {"based_on": "v0001.sc", "text": plate(7)}),
+                            ("post", {"version": "v0001.sc", "based_on": "v0001.sc"})):
+        suffix = "" if method == "put" else "/return"
+        result = getattr(client, method)(url + suffix, headers=head, json=payload)
+        assert result.status_code == 409 and ADMIN not in result.text and STAFF not in result.text
+    assert len(PC._versions(client.models / mid)) == 1
+    W.release(mid, STAFF, waiter["ticket"])
+    bad = client.put(url, headers=head, json={"based_on": "v0000.sc", "text": plate(7)})
+    assert bad.status_code == 409 and W.status(mid)["editor"] is None
+    bad_return = client.post(url + "/return", headers=head, json={"version": "", "based_on": "v0001.sc"})
+    assert bad_return.status_code == 404 and W.status(mid)["editor"] is None
+    assert len(PC._versions(client.models / mid)) == 1
+
+
+def test_bridge_storage_failure_releases_automatic_right(client, monkeypatch):
+    mid = new(client)
+    p = client.models / mid
+    original = CE._atomic
+
+    def fail_version(path, data):
+        if path.parent == p and path.name == "v0002.sc":
+            raise OSError("synthetic storage failure")
+        return original(path, data)
+
+    monkeypatch.setattr(CE, "_atomic", fail_version)
+    with pytest.raises(OSError):
+        client.put(f"/api/cad-editor/models/{mid}", headers={"Authorization": "Bearer admin"},
+                   json={"based_on": "v0001.sc", "text": plate(7)})
+    assert W.status(mid)["editor"] is None and len(PC._versions(p)) == 1
+
+
+@pytest.mark.parametrize("kind", ["missing", "duplicate", "oversized", "bad_name"])
+def test_adoption_rejects_bad_archive_before_publishing(client, monkeypatch, kind):
+    source = CE._models() / "bad_archive"
+    source.mkdir(parents=True)
+    record = {"id": "bad_archive", "title": "Example", "config": "example"}
+    (source / "model.json").write_text(json.dumps(record), encoding="utf-8")
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        if kind == "missing":
+            archive.writestr("other.json", plate())
+        elif kind == "duplicate":
+            archive.writestr("document.json", plate())
+            archive.writestr("document.json", plate(7))
+        elif kind == "bad_name":
+            archive.writestr("document.json", plate())
+            archive.writestr("../other.json", "{}")
+        else:
+            archive.writestr("document.json", plate() + " " * 5000)
+            monkeypatch.setattr(CE, "MAX_DESIGN", 4096)
+    (source / "v0001.sc").write_bytes(buffer.getvalue())
+    response = call(client, "admin", "POST", "/adopt", json={"entry": "bad_archive"})
+    assert response.status_code in (400, 413, 422)
+    assert json.loads((source / "model.json").read_text()) == record
+    assert not client.models.exists() or list(client.models.iterdir()) == []
+
+
+@pytest.mark.parametrize("linked", ["source", "meta"])
+def test_adoption_rejects_symlinked_history_before_publishing(client, linked):
+    source = CE._models() / "linked_history"
+    source.mkdir(parents=True)
+    record = {"id": "linked_history", "title": "Example", "config": "example"}
+    (source / "model.json").write_text(json.dumps(record), encoding="utf-8")
+    target = source / "safe.json"
+    target.write_text(plate(), encoding="utf-8")
+    path = source / ("v0001.sc" if linked == "source" else "v0001.meta.json")
+    if linked == "meta":
+        (source / "v0001.sc").write_text(plate(), encoding="utf-8")
+    try:
+        path.symlink_to(target)
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks unavailable")
+    response = call(client, "admin", "POST", "/adopt", json={"entry": "linked_history"})
+    assert response.status_code in (404, 422)
+    assert json.loads((source / "model.json").read_text()) == record
+    assert not client.models.exists() or list(client.models.iterdir()) == []
+
+
+def test_bridge_return_revalidates_hash_valid_historical_links(client):
+    mid = new(client)
+    url = f"/api/cad-editor/models/{mid}"
+    head = {"Authorization": "Bearer admin"}
+    assert client.put(url, headers=head, json={"based_on": "v0001.sc", "text": plate(7)}).status_code == 200
+    p = client.models / mid
+    old = p / "v0001.sc"
+    linked_text = plate(6, links=[{"path": "missing.sc"}])
+    old.write_text(linked_text, encoding="utf-8")
+    meta = CE._meta(old)
+    meta["sha256"] = hashlib.sha256(linked_text.encode()).hexdigest()
+    old.with_suffix(".meta.json").write_text(json.dumps(meta), encoding="utf-8")
+    response = client.post(url + "/return", headers=head,
+                           json={"version": "v0001.sc", "based_on": "v0002.sc"})
+    assert response.status_code == 422
+    assert len(PC._versions(p)) == 2 and W.status(mid)["editor"] is None
 
 
 def test_source_aliases_and_current_turn_are_denied(client):
@@ -329,6 +598,48 @@ def test_view_needs_matching_source_and_output_hashes_and_hides_diagnostics(clie
     except (OSError, NotImplementedError):
         pytest.skip("symlinks unavailable")
     assert call(client, "owner", "GET", path + "/view.glb").status_code == 404
+
+
+@pytest.mark.parametrize("who", ["admin", "staff", "reader", "owner", "customer", "factory", "outsider", None])
+def test_safe_build_status_and_glb_follow_project_access_without_source(client, who):
+    mid = new(client)
+    built = client.models.parent / "project_files" / mid / "v0001"
+    built.mkdir(parents=True)
+    view = built / "view.glb"
+    view.write_bytes(b"glTF synthetic")
+    source = next(client.models.glob(f"{mid}/v0001.sc"))
+    manifest = {"model_sha256": hashlib.sha256(source.read_bytes()).hexdigest(),
+                "files": {"view.glb": {"sha256": hashlib.sha256(view.read_bytes()).hexdigest(),
+                                        "bytes": view.stat().st_size}}}
+    (built / "manifest.json").write_text(json.dumps(manifest))
+    (built / "state.json").write_text(json.dumps({"state": "done", "message": "private diagnostic path"}))
+    allowed = who in {"admin", "staff", "reader", "owner", "customer"}
+    files_response = call(client, who, "GET", f"/{mid}/versions/1/files")
+    glb_response = call(client, who, "GET", f"/{mid}/versions/1/view.glb")
+    denied = (404, 401) if who is None else (404,)
+    if allowed:
+        assert files_response.status_code == 200
+        assert glb_response.status_code == 200
+    else:
+        assert files_response.status_code in denied
+        assert glb_response.status_code in denied
+    if allowed:
+        assert files_response.json()["state"] == "done" and glb_response.content == b"glTF synthetic"
+    assert "hole_d" not in files_response.text and "hole_d" not in glb_response.text
+    assert "private diagnostic path" not in files_response.text
+
+
+def test_source_parameter_path_is_not_a_safe_artifact(client):
+    mid = new(client)
+    built = client.models.parent / "project_files" / mid / "v0001"
+    built.mkdir(parents=True)
+    for name in ("model.sc", "manifest.json", "model.step"):
+        (built / name).write_text(plate(), encoding="utf-8")
+    for who in ("admin", "staff", "reader", "owner", "customer"):
+        for suffix in ("/model.sc", "/manifest.json", "/model.step"):
+            response = call(client, who, "GET", f"/{mid}/versions/1{suffix}")
+            assert response.status_code == 404
+            assert "hole_d" not in response.text
 
 
 def test_symlinked_model_and_view_are_refused(client, tmp_path):

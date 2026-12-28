@@ -11,7 +11,9 @@
 Two rights, decided here on the server for every call: ``may_view`` (the list, who is editing, the history) and ``may_edit`` (the source text of
 the model, the write right, a save). Whoever may only view never receives the parameters.
 
-Catalogue motors stay in the folder of the model editor and are not copied here.
+Catalogue models stay in the general editor until an administrator explicitly
+adopts one. Adoption copies every validated version here and marks the old
+editable identity as moved; the original version bytes remain untouched.
 """
 from __future__ import annotations
 
@@ -21,6 +23,7 @@ import logging
 import secrets
 import shutil
 import time
+import zipfile
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -139,6 +142,108 @@ def _model(project_id: str, model_id: str) -> tuple[Path, dict]:
         if isinstance(row, dict) and row.get("id") == model_id and isinstance(row.get("projects"), list) and project_id in row["projects"]:
             return p, row
     raise HTTPException(status_code=404, detail="Model not found")
+
+
+def _adoption_text(path: Path) -> bytes:
+    """Convert one general version to a bounded, self-contained project design."""
+    if path.is_symlink() or path.with_suffix(".meta.json").is_symlink():
+        raise HTTPException(404, "Version not found")
+    if zipfile.is_zipfile(path):
+        try:
+            with zipfile.ZipFile(path) as archive:
+                names = archive.namelist()
+                info = archive.getinfo("document.json") if names.count("document.json") == 1 else None
+                if (info is None or len(names) != len(set(names))
+                        or any(name.startswith("/") or "\\" in name or ".." in name.split("/") for name in names)
+                        or info.file_size > CE.MAX_DESIGN or (info.external_attr >> 16) & 0o170000 == 0o120000):
+                    raise ValueError("archive must contain a bounded document.json")
+                with archive.open("document.json") as stream:
+                    raw = stream.read(CE.MAX_DESIGN + 1)
+        except (OSError, ValueError, zipfile.BadZipFile, RuntimeError, NotImplementedError) as exc:
+            raise HTTPException(422, "Invalid model archive") from exc
+    else:
+        if path.stat().st_size > CE.MAX_DESIGN:
+            raise HTTPException(413, "design exceeds 16 MiB")
+        raw = path.read_bytes()
+    if len(raw) > CE.MAX_DESIGN:
+        raise HTTPException(413, "design exceeds 16 MiB")
+    try:
+        return _design(raw.decode("utf-8"))
+    except UnicodeDecodeError as exc:
+        raise HTTPException(422, "Invalid model design") from exc
+
+
+def adopt(project_id: str, entry: str, user: dict) -> dict:
+    """Validate every source version, stage copies, mark the move, then expose the destination."""
+    source, original = CE._model(entry)
+    with CE._model_lock(source):
+        if source.is_symlink() or (source / "model.json").is_symlink():
+            raise HTTPException(404, "Model not found")
+        original_bytes = (source / "model.json").read_bytes()
+        original = CE._model(entry)[1]
+        if original.get("moved_to"):
+            target = original["moved_to"]
+            try:
+                p, row = CE._project_model(target)
+            except HTTPException:
+                raise HTTPException(409, {"moved_to": target})
+            if project_id in row.get("projects", []):
+                return _model_row(p, row, user)
+            raise HTTPException(409, {"moved_to": target})
+        raw_versions = list(source.glob("v[0-9][0-9][0-9][0-9].sc"))
+        versions = CE._versions(source)
+        if (not versions or len(versions) != len(raw_versions)
+                or any(v.is_symlink() or v.with_suffix(".meta.json").is_symlink() for v in raw_versions)):
+            raise HTTPException(422, "Invalid model history")
+        # Validate all sources before writing even the first destination version.
+        summaries = []
+        prior_names = set()
+        for index, version in enumerate(versions):
+            content = _adoption_text(version)
+            old_meta = CE._meta(version)
+            meta = {
+                "author": old_meta.get("author", ""), "note": old_meta.get("note", ""),
+                "at": old_meta.get("at") or CE._row(version, index == 0)["at"],
+                "format": "json", "sha256": hashlib.sha256(content).hexdigest(),
+                "based_on": versions[index - 1].name if index else None,
+            }
+            if old_meta.get("returned_to") in prior_names:
+                meta["returned_to"] = old_meta["returned_to"]
+            summaries.append((version.name, meta["sha256"], meta))
+            prior_names.add(version.name)
+        if sum(project_id in r["projects"] for r in _all()) >= MAX_MODELS:
+            raise HTTPException(409, "This project has the largest number of models already")
+        row = {"id": "prj-" + secrets.token_hex(8), "title": original["title"],
+               "projects": [project_id], "published": None}
+        p = _root() / row["id"]
+        p.mkdir(parents=True)
+        marked = False
+        try:
+            for index, (name, digest, meta) in enumerate(summaries):
+                content = _adoption_text(source / name)
+                if hashlib.sha256(content).hexdigest() != digest:
+                    raise HTTPException(409, "Model source changed during adoption")
+                CE._atomic((p / name).with_suffix(".meta.json"), json.dumps(meta, ensure_ascii=False).encode("utf-8"))
+                CE._atomic(p / name, content)
+            json_store.atomic_write_json(source / "model.json", {**original, "moved_to": row["id"]})
+            marked = True
+            json_store.atomic_write_json(p / "model.json", row)
+        except BaseException:
+            if marked:
+                CE._atomic(source / "model.json", original_bytes)
+            shutil.rmtree(p, ignore_errors=True)
+            raise
+        _audit(project_id, user, "cad.adopt", row["id"], {"entry": entry, "versions": len(summaries)})
+        return _model_row(p, row, user)
+
+
+@router.post("/{project_id}/cad/models/adopt")
+async def adopt_model(request: Request, project_id: str):
+    user, _project = _open(request, project_id, admin=True)
+    entry = (await _body(request)).get("entry")
+    if not isinstance(entry, str) or not CE._ID.fullmatch(entry) or entry.startswith("prj-"):
+        raise HTTPException(404, "Model not found")
+    return JSONResponse(await run_in_threadpool(adopt, project_id, entry, user), headers=_HEADERS)
 
 
 def _version_file(p: Path, number: int) -> Path:

@@ -29,7 +29,7 @@ export const PictureSection: React.FC<{ s: SectionDef; reach: Reach; gapR: numbe
   </Box>;
 };
 
-export interface SectionsProps { list: SectionDef[]; reach: Reach; gapR: number; handle: string | null; onHandle: (id: string | null) => void; onChange: (list: SectionDef[]) => void; onEndFace: (side: 'front' | 'rear') => void }
+export interface SectionsProps { list: SectionDef[]; reach: Reach; gapR: number; handle: string | null; onHandle: (id: string | null) => void; onChange: (list: SectionDef[]) => void; onEndFace: (side: 'front' | 'rear' | null) => void }
 const Run3DSections: React.FC<SectionsProps> = ({ list, reach, gapR, handle, onHandle, onChange, onEndFace }) => {
   const { t } = useTranslation('field3d');
   const [menu, setMenu] = useState<HTMLElement | null>(null), [ends, setEnds] = useState<HTMLElement | null>(null);
@@ -57,7 +57,8 @@ const Run3DSections: React.FC<SectionsProps> = ({ list, reach, gapR, handle, onH
   return <Box data-testid="run3d-sections">
     <Box sx={{ display: 'flex', alignItems: 'center', mb: 0.5 }}><Typography component="h3" sx={{ fontSize: 14, fontWeight: 700, flex: 1 }}>{t('section.title')}</Typography>
       <Tooltip title={t('section.endFaceTip')} arrow><Button size="small" variant="outlined" data-testid="run3d-end-face" onClick={(e) => setEnds(e.currentTarget)} sx={{ textTransform: 'none', mr: 0.75 }}>{t('section.endFace')}</Button></Tooltip>
-      <Menu open={!!ends} anchorEl={ends} onClose={() => setEnds(null)}>{(['front', 'rear'] as const).map((side) => <MenuItem key={side} sx={{ fontSize: 13 }} onClick={() => { setEnds(null); onEndFace(side); }}>{t(`section.${side}`)}</MenuItem>)}</Menu>
+      <Menu open={!!ends} anchorEl={ends} onClose={() => setEnds(null)}>{(['front', 'rear'] as const).map((side) => <MenuItem key={side} sx={{ fontSize: 13 }} onClick={() => { setEnds(null); onEndFace(side); }}>{t(`section.${side}`)}</MenuItem>)}
+        {list.some((s) => s.id === 'face') && <MenuItem sx={{ fontSize: 13 }} data-testid="run3d-end-face-off" onClick={() => { setEnds(null); onEndFace(null); }}>{t('section.endFaceOff')}</MenuItem>}</Menu>
       <Button size="small" variant="outlined" disabled={list.length >= MAX_SECTIONS} onClick={(e) => setMenu(e.currentTarget)} sx={{ textTransform: 'none' }}>{t('section.add')}</Button>
       <Menu open={!!menu} anchorEl={menu} onClose={() => setMenu(null)}>{NEW_KINDS.map((k) => <MenuItem key={k} sx={{ fontSize: 13 }} onClick={() => { const s = newSection(k, freeId(list), reach, gapR); onChange([...list, s]); if (k === 'free') onHandle(s.id); setMenu(null); }}>{t(`section.${k}`)}</MenuItem>)}</Menu></Box>
     {list.map((s) => <Box key={s.id} data-testid={`run3d-section-${s.kind}`} sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 0.75, borderTop: '1px solid', borderColor: 'divider', py: 0.25 }}>

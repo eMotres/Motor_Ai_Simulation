@@ -51,7 +51,7 @@ test('the page keeps every warning of the old one', () => {
   for (const piece of ['{k3d != null && threeD}', '{meshNotes}', '{rippleMarks}', '{warnings}', '{coupledRows}', '{charging}']) assert.ok(head.includes(piece), piece);
   const page = tc.slice(tc.indexOf('if (page) return ('));
   for (const piece of ['{staleMark}', '{runNotes}', '{errorLine}']) assert.ok(page.indexOf(piece) > 0, piece);
-  assert.ok(page.includes('createPortal(lossPlot, lossSlot)'), 'the loss curve stands in the Losses card');
+  assert.ok(!page.includes('{lossPlot'), 'the losses over the period are a chart of the list, not a second one');
   const list = tc.slice(tc.indexOf('const pageCharts'), tc.indexOf('const shownChart'));
   for (const c of CHART_IDS) assert.ok(list.includes(`id: '${c}'`), c);
   assert.ok(head.includes('{tiles}') && head.includes('{rToggle}{kvNote}{method}'), 'every figure is open, and what belongs to them stands above');

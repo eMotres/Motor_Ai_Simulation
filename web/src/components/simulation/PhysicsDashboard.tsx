@@ -172,7 +172,6 @@ const PhysicsDashboard: React.FC<Props> = ({ gamma_deg, I_phase_rms, connection 
   }, [runPending, transientSummary]);
   useTranslation('simulation');
   const [historySlot, setHistorySlot] = React.useState<HTMLElement | null>(null);
-  const [lossSlot, setLossSlot] = React.useState<HTMLElement | null>(null);
   const [rotor, setRotor] = React.useState(false);
   const [rotorSeen, setRotorSeen] = React.useState(false);   // mounted once opened, so a finished animation survives closing it
   const shownSummary = appliedSummary ?? transientSummary;
@@ -286,7 +285,7 @@ const PhysicsDashboard: React.FC<Props> = ({ gamma_deg, I_phase_rms, connection 
       <Box data-testid="sim-page-grid" sx={{ display: 'grid', gap: 1.5, gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)',
         gridTemplateAreas: `"sum sum" "status status" "field chart" "loss spectrum" "anim anim"`,
         '@media (max-width: 1100px)': { gridTemplateColumns: 'minmax(0, 1fr)', gridTemplateAreas: `"sum" "status" "field" "chart" "spectrum" "loss" "anim"` } }}>
-        <SummaryTable summary={shownSummary} fromSweep={!!appliedSummary} page off={summaryStale} historyRef={setHistorySlot} lossRef={setLossSlot}
+        <SummaryTable summary={shownSummary} fromSweep={!!appliedSummary} page off={summaryStale} historyRef={setHistorySlot}
           liveOp={{ current: I_phase_rms, gamma: gamma_deg, connection, rpm }}/>
         {/* the field: its own maps solve only when asked (Re-solve), a finished run's maps come from the server's store */}
         <Box data-testid="sim-card-field" sx={{ gridArea: 'field', minWidth: 0, display: 'grid', '& > *': { minWidth: 0 } }}>
@@ -303,7 +302,7 @@ const PhysicsDashboard: React.FC<Props> = ({ gamma_deg, I_phase_rms, connection 
           </Box>
         )}
         {/* T(t), P(t), V(t): one FEM solve per time step */}
-        <TransientCharts page historySlot={historySlot} lossSlot={lossSlot} gamma_deg={gamma_deg} I_phase_rms={I_phase_rms} fieldLosses={fieldLosses}
+        <TransientCharts page historySlot={historySlot} gamma_deg={gamma_deg} I_phase_rms={I_phase_rms} fieldLosses={fieldLosses}
           demag={demag} torqueFilter={torqueFilter} eddyCoupled={eddyCoupled}
           drive={drive} vPeak={vPeak} vDelta={vDelta}
           iBlock={iBlock} waveform={waveform}

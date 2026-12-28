@@ -103,9 +103,7 @@ export function newSection(kind: NewKind, id: string, reach: Reach, gapR: number
   return { ...b, kind, pos: 0 };
 }
 /** How close the arrows stand: steps per outer radius. */
-export const DENSITIES = ['coarse', 'medium', 'fine'] as const;
-export type Density = typeof DENSITIES[number];
-export const ARROWS_PER_RADIUS: Readonly<Record<Density, number>> = { coarse: 8, medium: 13, fine: 22 };
+export { ARROWS_PER_RADIUS, DENSITIES, type Density } from '../../lib/bArrows.ts';
 /** The field over an end face: one plane a little in front of the stack, what stands before it taken away, every other section off.  The plane is the list's own
  *  (id "face"), so choosing the other end moves it. */
 export function endFace(list: readonly SectionDef[], side: 'front' | 'rear', stack: readonly [number, number], r: number): SectionDef[] {

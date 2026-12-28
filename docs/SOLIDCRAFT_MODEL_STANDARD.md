@@ -36,3 +36,8 @@ Not checked by the program yet: materials and colours of the bodies, rules 8 and
 
 `--probe all` changes every key alone and takes it back (a count by one, a size by 3 %); it takes minutes, so name keys (`--probe slot_height,air_gap`) to split it.
 The model and the catalogue are only read. Exit code: 0 no errors, 1 errors, 2 the model or the motor could not be read.
+
+## Files of a model
+`python -m motor_ai_sim.cad.solidcraft_build model.json out/ --against present.step` writes `model.step`, `view.glb` and `compare.json`
+(counts, and the bodies that differ from the present assembly). Bodies below 20 mm3 (wires) get a coarser mesh and no outlines in the
+view; the STEP is exact. The program is not in the application image: the command runs where `solidcraft-cli` is installed.

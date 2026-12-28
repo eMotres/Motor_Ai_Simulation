@@ -79,6 +79,11 @@ import time
 from collections import OrderedDict
 from typing import Any, Dict, List, Optional
 
+from motor_ai_sim.thermal_added_heat import (active_heat_key as _added_heat_key,
+                                              by_place as _added_heat_by_place,
+                                              named_budget as _added_heat_budget,
+                                              normalize_added_heat as _normalize_added_heat)
+
 from fastapi import APIRouter, Body, Depends, Header, HTTPException, Query
 
 from motor_ai_sim import workspace as _WSP
@@ -790,6 +795,38 @@ def _bad(field: str, value, kind: str, message: str, error: Optional[str] = None
     if error_code:
         detail["error_code"] = error_code
     return HTTPException(status_code=422, detail=detail)
+
+
+def _added_heat_from_json(value: Optional[str]) -> List[Dict[str, Any]]:
+    """Decode the GET /field JSON transport and keep active named sources."""
+    if value is None or not str(value).strip():
+        return []
+    try:
+        raw = json.loads(value)
+        rows = _normalize_added_heat(raw)
+    except (ValueError, TypeError, json.JSONDecodeError) as exc:
+        raise _bad("added_heat", value, "bad_value",
+                   "added_heat must be a JSON list of named heat sources: %s"
+                   % exc, error_code="added_heat_invalid")
+    return [dict(row) for row in rows if float(row["W"]) > 0.0]
+
+
+def _active_added_heat_identity(cooling: Dict[str, Any]) -> Dict[str, Any]:
+    """Exact, name-free identity suffix for history keys; zero stays absent."""
+    out: Dict[str, Any] = {}
+    heat_key = _added_heat_key(cooling.get("added_heat"))
+    if heat_key:
+        out["added_heat_physics"] = heat_key
+    try:
+        arm_g = float(cooling.get("arm_g_w_per_k") or 0.0)
+    except (TypeError, ValueError):
+        arm_g = 0.0
+    if arm_g > 0.0:
+        ambient_raw = cooling.get("ambient_temp")
+        ambient = float(0.0 if ambient_raw is None else ambient_raw)
+        arm_t = cooling.get("arm_temp_c")
+        out["arm_physics"] = (arm_g, ambient if arm_t is None else float(arm_t))
+    return out
 
 
 def _refuse_retired_link(mount_mode: Optional[str], link_preset: Optional[str],
@@ -1645,6 +1682,9 @@ def _remember_last(kind: str, result: Dict[str, Any], params: Dict[str, Any],
             # INPUT fields too and a Solve press reproduces the picture.
             "params": dict(params),
             "geometry_fingerprint": fp,
+            **({"provenance": result["provenance"]}
+               if isinstance(result, dict)
+               and isinstance(result.get("provenance"), dict) else {}),
             "computed_at": _dt.datetime.now(_dt.timezone.utc)
                               .isoformat(timespec="seconds"),
             # WHICH POINT this answer was solved for (2026-11-04): ``/last``
@@ -1681,7 +1721,10 @@ def _remember_last(kind: str, result: Dict[str, Any], params: Dict[str, Any],
             _dr.note_duty_cycle(result, dict(params), fp, _at,
                                 die=die, cfg=cfg, duty=duty)
             return
-        _dr.note_thermal(result, dict(params), fp, _at)
+        _dr.note_thermal(
+            result, dict(params), fp, _at,
+            provenance=(result.get("provenance")
+                        if isinstance(result, dict) else None))
     except Exception:  # noqa: BLE001 — bookkeeping never fails a solve
         log.debug("thermal: per-duty result not recorded", exc_info=True)
         if kind == "duty_cycle":
@@ -4096,7 +4139,10 @@ def _retag_thermal_domains(verts, tris, tags, polys, *, r_housing_m,
 
 def _resolve_mech_losses(geo_ov: Optional[dict], *, rpm: float,
                          bearing_temp_c: Optional[float] = None,
-                         point: Optional[Dict[str, Any]] = None
+                         point: Optional[Dict[str, Any]] = None,
+                         cooling_identity: Optional[Dict[str, Any]] = None,
+                         slot_k: Optional[float] = None,
+                         authorization: Optional[str] = None
                          ) -> Dict[str, Any]:
     """What the bearings and the air cost this machine at this speed, in watts.
 
@@ -4139,7 +4185,9 @@ def _resolve_mech_losses(geo_ov: Optional[dict], *, rpm: float,
         mech = ml.machine_mech_losses(
             rpm=float(rpm), geo_override=geo_ov, geometry=geo,
             geometry_fingerprint=_live_fingerprint(geo_ov),
-            point=point, temp_c=bearing_temp_c)
+            point=point, temp_c=bearing_temp_c,
+            cooling_identity=cooling_identity, slot_k=slot_k,
+            authorization=authorization)
         if mech:
             out["mech"] = mech
             out["has_bearings"] = True
@@ -4227,6 +4275,10 @@ def solve_thermal_field(
     emissivity:         float = 0.9,
     mount_g_w_per_k:    float = 0.0,
     mount_temp_c:       Optional[float] = None,
+    # Fixed whole-duty heat sources. Names affect reporting only, never physics.
+    added_heat:         Optional[Any] = None,
+    arm_g_w_per_k:      float = 0.0,
+    arm_temp_c:         Optional[float] = None,
     # The robotics mode's ONE conduction choice (2026-09-26): 'housing' |
     # 'shaft' | 'both' | 'none' — see THE HEAT PATH in the docstring.
     heat_path:          str   = "none",
@@ -4596,6 +4648,33 @@ def solve_thermal_field(
     heat_path = str(heat_path or "none").strip().lower()
     _hp_housing = heat_path in ("housing", "both")
     _hp_shaft = heat_path in ("shaft", "both")
+    try:
+        _added = _normalize_added_heat(added_heat)
+    except ValueError as exc:
+        raise _bad("added_heat", added_heat, "bad_value", str(exc), error=str(exc))
+    _added_w = _added_heat_by_place(_added)
+    _added_total_w = sum(float(e["W"]) for e in _added)
+    arm_g_w_per_k = float(arm_g_w_per_k or 0.0)
+    if not math.isfinite(arm_g_w_per_k) or arm_g_w_per_k < 0.0:
+        raise _bad("arm_g_w_per_k", arm_g_w_per_k, "bad_value",
+                   "arm conductance must be finite and >= 0 W/K",
+                   error="arm conductance must be finite and >= 0 W/K")
+    t_arm_c = float(ambient_temp if arm_temp_c is None else arm_temp_c)
+    if not math.isfinite(t_arm_c):
+        raise _bad("arm_temp_c", arm_temp_c, "bad_value",
+                   "arm temperature must be finite",
+                   error="arm temperature must be finite")
+    if arm_g_w_per_k > 0.0 and not _hp_housing:
+        raise _bad("arm_g_w_per_k", arm_g_w_per_k, "bad_value",
+                   "the arm conductance lands on the housing node and requires "
+                   "heat_path='housing' or 'both'",
+                   error="arm conductance requires a housing heat path")
+    if _added_w["housing"] > 0.0 and not _hp_housing:
+        _names = ", ".join(e["name"] for e in _added
+                            if e["into"] == "housing" and e["W"] > 0.0)
+        raise _bad("added_heat", _names, "bad_value",
+                   "heat into the housing (%s) requires heat_path='housing' or 'both'"
+                   % _names, error="added housing heat has no housing node")
 
     # Two parameters survive only so an old client is not broken by a 422 for
     # sending them; both are IGNORED and both say so in the payload.  Silence
@@ -4649,6 +4728,11 @@ def solve_thermal_field(
     # requests differing only in the magnet's temperature are answered from two
     # different loss maps, and sharing a cache entry would serve one of them the
     # other's temperature field.
+    _heat_key = _added_heat_key(_added)
+    if _heat_key:
+        key = key + _heat_key
+    if arm_g_w_per_k > 0.0:
+        key = key + ("arm", arm_g_w_per_k, t_arm_c)
     if magnet_temp_c is not None:
         key = key + ("magnet_temp_c", round(float(magnet_temp_c), 2))
     # ZONE-WISE AIR: appended only when present (an absent request keys on exactly the tuple it always did).
@@ -4673,7 +4757,84 @@ def solve_thermal_field(
     # one.  Resolving them here costs a die read and a cached CAD mass; the solve
     # they key costs seconds to minutes.
     _mech = _resolve_mech_losses(_geo_ov, rpm=rpm, bearing_temp_c=bearing_temp_c,
-                                 point={"rpm": rpm, "I_phase_rms": I_phase_rms, "gamma_deg": gamma_deg})
+                                 point={"rpm": rpm, "I_phase_rms": I_phase_rms, "gamma_deg": gamma_deg},
+                                 cooling_identity={
+                                     "cooling_mode": cooling_mode,
+                                     "ambient_temp": ambient_temp,
+                                     "h_conv": h_conv,
+                                     "air_speed_mps": air_speed_mps,
+                                     "air_speed_source": air_speed_source,
+                                     "propeller_id": propeller_id,
+                                     "propeller_position": propeller_position,
+                                     "fluid": fluid,
+                                     "fluid_temp_in_c": fluid_temp_in_c,
+                                     "fluid_temp_out_c": fluid_temp_out_c,
+                                     "flow_lpm": flow_lpm,
+                                     "bore_mode": bore_mode,
+                                     "bore_air_speed_mps": bore_air_speed_mps,
+                                     "bore_fluid": bore_fluid,
+                                     "bore_fluid_temp_in_c": bore_fluid_temp_in_c,
+                                     "bore_flow_lpm": bore_flow_lpm,
+                                     "shaft_ext_length_mm": shaft_ext_length_mm,
+                                     "shaft_ext_diameter_mm": shaft_ext_diameter_mm,
+                                     "shaft_ext_sides": shaft_ext_sides,
+                                     "frame": frame,
+                                     "open_air_speed_mps": open_air_speed_mps,
+                                     "emissivity": emissivity,
+                                     "mount_g_w_per_k": mount_g_w_per_k,
+                                     "mount_temp_c": mount_temp_c,
+                                     "heat_path": heat_path,
+                                     "end_faces": end_faces,
+                                     "end_face_sides": end_face_sides,
+                                     "stator_od_cooling": stator_od_cooling,
+                                     "od_sleeve_wall_mm": od_sleeve_wall_mm,
+                                     "od_sleeve_k": od_sleeve_k,
+                                     "added_heat": [dict(e) for e in _added],
+                                     "arm_g_w_per_k": arm_g_w_per_k,
+                                     "arm_temp_c": t_arm_c,
+                                     "bearing_node": bearing_node,
+                                     "rotor_channels": rotor_channels,
+                                     "air_zones": (_zones if _zones is not None else air_zones),
+                                     "slot_k": slot_k},
+                                 slot_k=slot_k)
+    from motor_ai_sim.thermal_map_identity import (
+        capture as _capture_map_identity,
+        compare as _compare_map_identity,
+        effective_bearing_identity as _effective_bearing_identity,
+        effective_material_identity as _effective_material_identity)
+    _map_cooling_identity = {
+        "cooling_mode": cooling_mode, "ambient_temp": ambient_temp,
+        "air_speed_mps": air_speed_mps, "air_speed_source": air_speed_source,
+        "propeller_id": propeller_id, "propeller_position": propeller_position,
+        "h_conv": h_conv, "fluid": fluid,
+        "fluid_temp_in_c": fluid_temp_in_c, "fluid_temp_out_c": fluid_temp_out_c,
+        "flow_lpm": flow_lpm, "bore_mode": bore_mode,
+        "bore_air_speed_mps": bore_air_speed_mps, "bore_fluid": bore_fluid,
+        "bore_fluid_temp_in_c": bore_fluid_temp_in_c,
+        "bore_flow_lpm": bore_flow_lpm,
+        "shaft_ext_length_mm": shaft_ext_length_mm,
+        "shaft_ext_diameter_mm": shaft_ext_diameter_mm,
+        "shaft_ext_sides": shaft_ext_sides, "frame": frame,
+        "open_air_speed_mps": open_air_speed_mps,
+        "emissivity": emissivity, "mount_g_w_per_k": mount_g_w_per_k,
+        "mount_temp_c": mount_temp_c, "heat_path": heat_path,
+        "end_faces": end_faces, "end_face_sides": end_face_sides,
+        "stator_od_cooling": stator_od_cooling,
+        "od_sleeve_wall_mm": od_sleeve_wall_mm, "od_sleeve_k": od_sleeve_k,
+        "added_heat": [dict(e) for e in _added],
+        "arm_g_w_per_k": arm_g_w_per_k, "arm_temp_c": t_arm_c,
+        "bearing_node": bearing_node, "rotor_channels": rotor_channels,
+        "air_zones": (_zones if _zones is not None else air_zones),
+        "slot_k": slot_k,
+    }
+    _requested_provenance = _capture_map_identity(
+        geometry_fingerprint=_live_fingerprint(_geo_ov),
+        point={"rpm": rpm, "I_phase_rms": I_phase_rms,
+               "gamma_deg": gamma_deg, "coil_temp_c": coil_temp_c,
+               "magnet_temp_c": magnet_temp_c},
+        cooling=_map_cooling_identity,
+        bearings=_effective_bearing_identity(_mech.get("assignment") or {}),
+        materials=_effective_material_identity(slot_k=slot_k), state="steady")
     if _mech.get("has_any"):
         key = key + ("mech", round(float(_mech["P_bearings_W"]), 3),
                      round(float(_mech["P_windage_gap_W"]), 4))
@@ -4709,6 +4870,12 @@ def solve_thermal_field(
     # warm, which is the worst possible way for this to regress.
     hit = (None if (_em_map is not None or _em_capture is not None)
            else _FIELD_CACHE.get(key))
+    if hit is not None:
+        _hit_ok, _hit_why = _compare_map_identity(
+            hit.get("provenance"), _requested_provenance,
+            point_matches=True, state_matches=True)
+        if not _hit_ok:
+            hit = None
     if hit is not None:
         out = dict(hit)
         out["cached"] = True
@@ -5568,6 +5735,20 @@ def solve_thermal_field(
                     "bearings, so the shaft stand-off and the holder are the "
                     "stated DEFAULTS of simulation.bearing_holder")
 
+    # Cover destinations are explicit seat nodes. End A is the front seat and
+    # end B is the rear seat for this model's bearing convention.
+    _cover_end = {"bearing_cover_front": "A", "bearing_cover_rear": "B"}
+    for _place, _end in _cover_end.items():
+        if _added_w[_place] > 0.0 and not any(
+                str(e.get("end")) == _end for e in _bn_ends):
+            _names = ", ".join(e["name"] for e in _added
+                                if e["into"] == _place and e["W"] > 0.0)
+            raise _bad("added_heat", _names, "bad_value",
+                       "heat into the %s (%s) requires a solved bearing node; "
+                       "the bearing temperature is then on the high side at "
+                       "the seat" % (_place.replace("_", " "), _names),
+                       error="added bearing cover heat has no seat node")
+
     # THE HOLDER'S OPEN FRACTION in front of the rotor face (2026-10-19): the
     # share of the rotor disc the holder does NOT cover in axial projection,
     # measured on the assembly (``bearings.thermal_path.rotor_face_open_fraction``).
@@ -5965,6 +6146,12 @@ def solve_thermal_field(
     q_cu = _q_density(is_coil, Pcu_heat)
 
     _p_brg_in = float(_mech.get("P_bearings_W") or 0.0)
+    if _added_w["shaft"] > 0.0 and not _shaft_mask.any():
+        _names = ", ".join(e["name"] for e in _added
+                            if e["into"] == "shaft" and e["W"] > 0.0)
+        raise _bad("added_heat", _names, "bad_value",
+                   "heat into the shaft (%s) requires shaft elements" % _names,
+                   error="added shaft heat has no shaft elements")
     _brg_modelled = bool(_shaft_len_m > 0.0 and _shaft_mask.any()
                          and _p_brg_in > 0.0)
     # …or, since 2026-10-19, AT THE BEARINGS: the bearing nodes carry it (as a
@@ -5976,6 +6163,8 @@ def solve_thermal_field(
         # cap — a path this cross-section does not carry either, so splitting it
         # would mean inventing a fraction to hide watts behind.
         q_elem[_shaft_mask] += _q_density(_shaft_mask, _p_brg_in)
+    if _added_w["shaft"] > 0.0:
+        q_elem[_shaft_mask] += _q_density(_shaft_mask, _added_w["shaft"])
     _p_brg_dropped = 0.0 if (_brg_modelled or _brg_at_nodes) else _p_brg_in
     _p_wind_gap = float(_mech.get("P_windage_gap_W") or 0.0)
     _wind_modelled = bool(is_gap_air.any() and _p_wind_gap > 0.0)
@@ -6085,6 +6274,8 @@ def solve_thermal_field(
     # but its own still-air + radiation film is evaluated at it, so the film
     # rides this loop like any other wall.  With the housing on, the OD's own
     # film is gone (the housing covers it) and "outer" is a fixed contact.
+    _arm_w = 0.0
+    _hp_film_w = 0.0
     if _hp_body is not None:
         _wall_iterating = _wall_iterating + ["heat_path"]
     # The bearing network's holders and the rotor channels' wall (2026-10-19)
@@ -6202,10 +6393,17 @@ def solve_thermal_field(
             _hp_film = _cm3.heat_path_film(
                 t_body_c=_t_wall["heat_path"], t_ambient_c=ambient_temp,
                 body=_hp_body, emissivity=emissivity)
+            _g_film = float(_hp_film["G_W_per_K"])
+            _g_node = _g_film + arm_g_w_per_k
+            _t_node_sink = (float(ambient_temp) if arm_g_w_per_k <= 0.0 else
+                            (_g_film * float(ambient_temp)
+                             + arm_g_w_per_k * t_arm_c) / _g_node)
             _nodes_pass = [{"name": "heat_path",
-                            "G_W_per_K": float(_hp_film["G_W_per_K"]),
-                            "t_sink_c": float(ambient_temp),
-                            "symmetry_mult": sym}]
+                            "G_W_per_K": _g_node,
+                            "t_sink_c": _t_node_sink,
+                            "symmetry_mult": sym,
+                            **({"q_W": _added_w["housing"]}
+                               if _added_w["housing"] > 0.0 else {})}]
         # A notched stator's still-air film acts on the envelope.  Moving air washes
         # the whole contour of an OPEN machine (there the larger of the two counts);
         # a HOUSED one shows it the housing, which covers the notches (2026-12-24:
@@ -6334,6 +6532,15 @@ def solve_thermal_field(
                 coolant=({"h_W_per_m2K": float(h_eff), "t_sink_c": float(t_sink),
                           "source": "%s jacket on the OD" % cooling_mode}
                          if _bn_coolant_on else None))
+            for _place, _end in _cover_end.items():
+                _cover_w = _added_w[_place]
+                if _cover_w <= 0.0:
+                    continue
+                _holder_name = "brg%s_holder" % _end
+                for _node in _bn_net["nodes"]:
+                    if _node.get("name") == _holder_name:
+                        _node["q_W"] = float(_node.get("q_W") or 0.0) + _cover_w
+                        break
             _nodes_pass = list(_nodes_pass) + list(_bn_net["nodes"])
             _bn_links = list(_bn_net["links"])
             _bn_sinks = list(_bn_net["sinks"])
@@ -6740,6 +6947,8 @@ def solve_thermal_field(
     bearing_node_blk: Dict[str, Any] = {"mode": "off", "notes": _bn_notes}
     _bn_stator_w = 0.0
     if _bn_on:
+        if _hp_housing and (arm_g_w_per_k > 0.0 or _added_total_w > 0.0):
+            _bn_net["body_has_own_heat"] = True
         _bn_sum = _bh.summarize(th, _bn_net, t_ambient_c=float(ambient_temp))
         _brg_w += float(_bn_sum["shaft_to_bearings_W"])
         _bn_stator_w = float(_bn_sum["stator_to_holders_W"])
@@ -6751,6 +6960,15 @@ def solve_thermal_field(
             "cad": _bn_measured, "notes": _bn_notes,
             "advisory": ("the bearing temperature is REPORTED and flagged "
                          "against its lubricant; it never limits the rating"),
+            **({"added_heat_note_code": "bearing_seat_high_side",
+                "added_heat_note": ("added heat enters at the bearing seat; "
+                                    "the reported bearing temperature is on "
+                                    "the high side"),
+                "added_heat_W": round(sum(
+                    _added_w[p] for p in ("bearing_cover_front",
+                                          "bearing_cover_rear")), 6)}
+               if (_added_w["bearing_cover_front"] > 0.0
+                   or _added_w["bearing_cover_rear"] > 0.0) else {}),
         }
     rotor_channels_blk: Dict[str, Any] = {"mode": "off", "notes": _rch_notes,
                                           "regions": _rch_list}
@@ -6775,6 +6993,8 @@ def solve_thermal_field(
                                        body=_hp_body, emissivity=emissivity)
         _body_name = "housing" if _hp_housing else "structure"
         _body_w = float(_hp_node.get("heat_removed_W") or 0.0) * sym
+        _hp_film_w = float(_hp_film["G_W_per_K"]) * (_t_body - float(ambient_temp))
+        _arm_w = arm_g_w_per_k * (_t_body - t_arm_c)
         _over = _t_body - float(_cm3.TOUCH_LIMIT_C)
         heat_path_blk: Dict[str, Any] = {
             "option": heat_path,
@@ -6793,8 +7013,13 @@ def solve_thermal_field(
             "h_conv": round(float(_hp_film["h_conv"]), 3),
             "h_rad": round(float(_hp_film["h_rad"]), 3),
             "G_film_W_per_K": round(float(_hp_film["G_W_per_K"]), 5),
+            **({"arm_g_w_per_k": float(arm_g_w_per_k),
+                "arm_temp_c": float(t_arm_c), "arm_W": round(_arm_w, 4),
+                "added_heat_W": round(float(_added_w["housing"]), 6)}
+               if arm_g_w_per_k > 0.0 or _added_w["housing"] > 0.0 else {}),
             "emissivity": float(emissivity),
-            "heat_to_room_W": round(_body_w, 3),
+            "heat_to_room_W": round(
+                _hp_film_w if arm_g_w_per_k > 0.0 else _body_w, 3),
             "contact": (None if not _hp_housing else {
                 "h_W_per_m2K": float(_cm3.HOUSING_CONTACT_H),
                 "G_W_per_K": round(float(_hp_contact_g), 5),
@@ -7367,10 +7592,29 @@ def solve_thermal_field(
     _p_node_gen_w = _p_brg_in if _brg_at_nodes else 0.0
     _bn_sources = (_bh.node_sources(bearing_node_blk.get("delta"), _p_node_gen_w)
                    if (_brg_at_nodes and _bn_on) else None)
+    _motor_map_w = _gen_w - float(_added_w["shaft"])
+    _bn_external_w = sum(float((bearing_node_blk or {}).get(k) or 0.0)
+                         for k in ("holders_to_air_W", "holders_to_coolant_W"))
+    _outer_external_w = 0.0 if _hp_housing else _outer_w
+    _body_external_w = _body_w if _hp_body is not None else 0.0
+    _heat_surroundings_w = (_outer_external_w + _body_external_w + _bore_w
+                            + _shaft_w + _ew_w + _ch_w + _mount_w + _ef_w_total
+                            + _gf_w + _hfe_w + _bn_external_w
+                            + _rch_w_mag + _rch_w_iron)
+    _system_input_w = _motor_map_w + _p_node_gen_w + _added_total_w
+    _closure_w = _system_input_w - _heat_surroundings_w
+    _added_heat_active = bool(_added_total_w > 0.0 or arm_g_w_per_k > 0.0)
     heat_budget = {
+        **({"added_heat_W": round(_added_total_w, 6),
+            "added_heat_sources": _added_heat_budget(_added),
+            "heat_to_surroundings_W": round(_heat_surroundings_w, 4),
+            "closure_error_W": round(_closure_w, 4),
+            "closure_error_pct": round(100.0 * abs(_closure_w)
+                                        / max(abs(_system_input_w), 1e-9), 4)}
+           if _added_heat_active else {}),
         "rotor_heat_split": rotor_heat_split,
         "stator_heat_split": stator_heat_split,
-        "losses_W": round(_gen_w, 2),
+        "losses_W": round(_motor_map_w, 2),
         "housing_W": round(_outer_w, 2),
         # WHICH HALF of the housing's watts left as light (2026-09-14).  Only the
         # still-air film has two mechanisms; every other mode reports its whole
@@ -7475,7 +7719,7 @@ def solve_thermal_field(
         # `bearing_node_sources_W` sums to `losses_at_bearing_nodes_W`, and
         # `losses_W + losses_at_bearing_nodes_W == losses_total_W`.
         "losses_at_bearing_nodes_W": round(_p_node_gen_w, 3),
-        "losses_total_W": round(_gen_w + _p_node_gen_w, 2),
+        "losses_total_W": round(_motor_map_w + _p_node_gen_w, 2),
         "bearing_node_sources_W": _bn_sources,
         "symmetry_mult": sym,
         "passes": passes,
@@ -7732,6 +7976,15 @@ def solve_thermal_field(
         # difference instead of the user wondering why one map took six minutes
         # and the next took two seconds.
         "loss_source": loss_source,
+        **({"added_heat": [dict(e) for e in _added if float(e["W"]) > 0.0],
+            "added_heat_W": round(_added_total_w, 6),
+            "added_heat_is_fixed_for_this_duty": True}
+           if _added_total_w > 0.0 else {}),
+        **({"heat_to_surroundings_W": round(_heat_surroundings_w, 4),
+            "closure_error_W": round(_closure_w, 4),
+            "closure_error_pct": round(100.0 * abs(_closure_w)
+                                        / max(abs(_system_input_w), 1e-9), 4)}
+           if _added_heat_active else {}),
         # The Electromagnetic run this map is of (2026-09-30) — the panel's
         # one line "EM: 81 A · γ 10° · 25 000 rpm · 36 steps · 11:50".
         "em_run": (dict(loss_source.get("em_run"))
@@ -7753,6 +8006,7 @@ def solve_thermal_field(
     # `rescale_map_to_nodes` for what the L13 peak record looked like without it.
     result["state"] = "steady"
     result["geometry_fingerprint"] = _live_fingerprint(_geo_ov)
+    result["provenance"] = _requested_provenance
     if _em_map is None:
         # An injected (copper-scaled) map is an approximation of the map a solve
         # at this coil temperature would produce, and the cache key cannot tell
@@ -8020,6 +8274,8 @@ def solve_coupled(
     }
     out["elapsed_s"] = _elapsed(t0)
     out["geometry_fingerprint"] = th.get("geometry_fingerprint")
+    if isinstance(th.get("provenance"), dict):
+        out["provenance"] = th["provenance"]
     return out
 
 
@@ -8190,6 +8446,18 @@ def field(
                                                 "structure), 'both', or "
                                                 "'none' (still air + "
                                                 "radiation everywhere)"),
+    added_heat:         Optional[str] = Query(default=None,
+                                              description="JSON list of named "
+                                                          "whole-machine heat "
+                                                          "sources: name, W and "
+                                                          "into (housing, shaft, "
+                                                          "or bearing_cover_front/rear)"),
+    arm_g_w_per_k:      float = Query(default=0.0, ge=0.0,
+                                      description="conductance from the housing "
+                                                  "node to held arm temperature [W/K]"),
+    arm_temp_c:         Optional[float] = Query(default=None,
+                                                description="held arm temperature [°C]; "
+                                                            "omitted = ambient"),
     # RETIRED 2026-09-26 (replaced by heat_path) — accepted only to be refused
     # by name, so a stale client is told rather than silently ignored.
     mount_mode: Optional[str] = Query(default=None, include_in_schema=False),
@@ -8265,6 +8533,12 @@ def field(
     422 with ``error_code: "no_electromagnetic_run"`` naming the point to run —
     never a solve started behind this request.
     """
+    _added = _added_heat_from_json(added_heat)
+    _arm_kw: Dict[str, Any] = {}
+    if float(arm_g_w_per_k or 0.0) > 0.0:
+        _arm_kw["arm_g_w_per_k"] = float(arm_g_w_per_k)
+        if arm_temp_c is not None:
+            _arm_kw["arm_temp_c"] = float(arm_temp_c)
     # The frame's two parameters are RESTORED into the tab's fields only when
     # they were part of the request — the same rule the cache key follows
     # (`_field_cache_key`) and the same one `thermal_settings` states: a
@@ -8353,6 +8627,16 @@ def field(
         shaft_ext_sides=shaft_ext_sides,
         **_open_kw, **_robot_kw, **_mount_kw,
         magnet_temp_c=magnet_temp_c)
+    # Added heat changes the physical answer exactly, while source names are
+    # display metadata. Keep it out of the legacy rounded identity and append
+    # a name-free, exact suffix only when active.
+    if _added:
+        _hist_params["added_heat"] = [dict(e) for e in _added]
+    _hist_params.update(_arm_kw)
+    _hist_identity_params = {k: v for k, v in _hist_params.items()
+                             if k not in ("added_heat", "arm_g_w_per_k",
+                                          "arm_temp_c")}
+    _hist_physics = _active_added_heat_identity(_hist_params)
     from motor_ai_sim.routes.simulation import (_config_physics_fingerprint,
                                                 _parse_geo_override)
     # The configuration's BEARING block (cards, preload, the holder and hub data)
@@ -8360,13 +8644,29 @@ def field(
     # above holds none of it: without it a map solved with the old pair was
     # served back after the pair was changed.
     _mech_k = _resolve_mech_losses(_parse_geo_override(geo), rpm=rpm,
-                                   point={"rpm": rpm, "I_phase_rms": I_phase_rms, "gamma_deg": gamma_deg})
+                                   point={"rpm": rpm, "I_phase_rms": I_phase_rms, "gamma_deg": gamma_deg},
+                                   cooling_identity=_hist_params, slot_k=slot_k,
+                                   authorization=authorization)
+    from motor_ai_sim.thermal_map_identity import (
+        capture as _capture_identity, compare as _compare_identity,
+        effective_bearing_identity as _effective_bearing_identity,
+        effective_material_identity as _effective_material_identity)
+    _requested_history_provenance = _capture_identity(
+        geometry_fingerprint=_live_fingerprint(_parse_geo_override(geo)),
+        point={"rpm": rpm, "I_phase_rms": I_phase_rms,
+               "gamma_deg": gamma_deg, "coil_temp_c": coil_temp_c,
+               "magnet_temp_c": magnet_temp_c},
+        cooling={**_hist_params, "bearing_node": "auto",
+                 "rotor_channels": "auto"},
+        bearings=_effective_bearing_identity(_mech_k.get("assignment") or {}),
+        materials=_effective_material_identity(slot_k=slot_k), state="steady")
     _history_key = _RH.make_key("thermal.field", {
         "cfg": _config_physics_fingerprint(with_request_materials=True),
         "geo": geo,
         "bearings": [_mech_k.get("assignment"),
                      round(float(_mech_k.get("P_bearings_W") or 0.0), 3)],
-        "params": _RH.round_floats(_hist_params),
+        "params": _RH.round_floats(_hist_identity_params),
+        **_hist_physics,
         "mode": mode,
         # The EM run the map is of: a new run at the same point (another demag
         # or gap setting, or simply re-run) is the CURRENT result, and an answer
@@ -8376,8 +8676,13 @@ def field(
     if not fresh:
         _hist_hit = _THERMAL_FIELD_HISTORY.get(_history_key)
         if _hist_hit is not None:
-            return _load_thermal_field_history_entry(
-                _hist_hit["entry"], _hist_hit["payload"])
+            _identity_ok, _identity_reason = _compare_identity(
+                _hist_hit.get("entry", {}).get("provenance"),
+                _requested_history_provenance,
+                point_matches=True, state_matches=True)
+            if _identity_ok:
+                return _load_thermal_field_history_entry(
+                    _hist_hit["entry"], _hist_hit["payload"])
 
     # Two steps: the conduction solve and the post-processing.  No EM frames —
     # there is no EM solve in this route.
@@ -8403,38 +8708,26 @@ def field(
             shaft_ext_diameter_mm=shaft_ext_diameter_mm,
             shaft_ext_sides=shaft_ext_sides, magnet_temp_c=magnet_temp_c,
             frame=frame, open_air_speed_mps=open_air_speed_mps,
+            **_arm_kw,
+            **({"added_heat": _added} if _added else {}),
             **_robot_kw, **_mount_kw,
             op_mode=mode, _em_run=_em,
             progress=_progress.callback())
-        _remember_last("field", out, _field_params(
-            cooling_mode=cooling_mode, ambient_temp=ambient_temp, h_conv=h_conv,
-            slot_k=slot_k, rpm=rpm, gamma_deg=gamma_deg,
-            I_phase_rms=I_phase_rms, n_steps_per_period=n_steps_per_period,
-            n_periods=n_periods, mesh_size_mm=mesh_size_mm,
-            min_size_mm=min_size_mm, outer_air_factor=outer_air_factor,
-            n_sectors=n_sectors, coil_temp_c=coil_temp_c,
-            component_mesh=component_mesh, air_speed_mps=air_speed_mps,
-            **_source_kw,
-            fluid=fluid, fluid_temp_in_c=fluid_temp_in_c, flow_lpm=flow_lpm,
-            bore_mode=bore_mode, bore_air_speed_mps=bore_air_speed_mps,
-            bore_fluid=bore_fluid,
-            bore_fluid_temp_in_c=bore_fluid_temp_in_c,
-            bore_flow_lpm=bore_flow_lpm,
-            shaft_ext_length_mm=shaft_ext_length_mm,
-            shaft_ext_diameter_mm=shaft_ext_diameter_mm,
-            shaft_ext_sides=shaft_ext_sides,
-            **_open_kw, **_robot_kw, **_mount_kw,
-            # Restored into the tab's input fields like every other parameter —
-            # and it is `None` on every request that did not ask for one, so a
-            # stored entry from before this field existed reads the same.
-            magnet_temp_c=magnet_temp_c),
+        _remember_params = dict(_hist_params)
+        if out.get("cached") and isinstance(out.get("added_heat"), list):
+            # Physical cache hit may differ only by a source label. Preserve
+            # the original label in both result and remembered request.
+            _remember_params["added_heat"] = [dict(e) for e in out["added_heat"]]
+        _remember_last("field", out, _remember_params,
             out.get("geometry_fingerprint"))
         try:
             _THERMAL_FIELD_HISTORY.put(
                 _history_key, params=_hist_params,
                 summary=_thermal_field_summary(_hist_params, out),
                 payload=out,
-                extra={"geometry_fingerprint": out.get("geometry_fingerprint")})
+                extra={"geometry_fingerprint": out.get("geometry_fingerprint"),
+                       **({"provenance": out["provenance"]}
+                          if isinstance(out.get("provenance"), dict) else {})})
         except Exception:                                   # noqa: BLE001
             log.warning("thermal: could not file this solve in the history",
                        exc_info=True)
@@ -8588,6 +8881,10 @@ def coupled(
                                                 "structure), 'both', or "
                                                 "'none' (still air + "
                                                 "radiation everywhere)"),
+    added_heat:         Optional[str] = Query(default=None,
+                                              description="JSON list of named heat sources: name, W and destination"),
+    arm_g_w_per_k:      float = Query(default=0.0, ge=0.0),
+    arm_temp_c:         Optional[float] = Query(default=None),
     # RETIRED 2026-09-26 (replaced by heat_path) — accepted only to be refused
     # by name, so a stale client is told rather than silently ignored.
     mount_mode: Optional[str] = Query(default=None, include_in_schema=False),
@@ -8705,6 +9002,14 @@ def coupled(
         _source_kw = _thermal_air_source_kw(
             air_speed_source, propeller_id, propeller_position,
             propeller_context_key, mode, authorization)
+        _added = _added_heat_from_json(added_heat)
+        _heat_kw: Dict[str, Any] = {}
+        if _added:
+            _heat_kw["added_heat"] = _added
+        if float(arm_g_w_per_k or 0.0) > 0.0:
+            _heat_kw["arm_g_w_per_k"] = float(arm_g_w_per_k)
+            if arm_temp_c is not None:
+                _heat_kw["arm_temp_c"] = float(arm_temp_c)
         _cool_kw = dict(cooling_mode=mode, air_speed_mps=air_speed_mps,
                         fluid=fluid, fluid_temp_in_c=fluid_temp_in_c,
                         flow_lpm=flow_lpm, bore_mode=bmode,
@@ -8715,7 +9020,7 @@ def coupled(
                         shaft_ext_length_mm=shaft_ext_length_mm,
                         shaft_ext_diameter_mm=shaft_ext_diameter_mm,
                         shaft_ext_sides=shaft_ext_sides, **_source_kw,
-                        **_open_kw, **_robot_kw)
+                        **_open_kw, **_robot_kw, **_heat_kw)
         key = _field_cache_key(
             geo_ov, _assignments(), ambient_temp=ambient_temp, h_conv=h_conv,
             slot_k=slot_k, rpm=rpm, gamma_deg=gamma_deg,
@@ -8727,9 +9032,11 @@ def coupled(
             # split the cache (same rule as `fluid_temp_out_c` / `gap_k` in
             # `solve_thermal_field`), and the note that says it was ignored is
             # attached to THIS request's answer below, cached or not.
-            **_cool_kw) + ("coupled", int(max_iter)) + (
+            **{k: v for k, v in _cool_kw.items()
+               if k not in ("added_heat", "arm_g_w_per_k", "arm_temp_c")}) + (
                 ("em_run", str(_em["run_id"] or ""), hash(_freeze(_em["key"])))
                 if _em else ())
+        key = key + tuple(_active_added_heat_identity(_cool_kw).items())
 
         _params = _field_params(
             max_iter=max_iter, verify_em=bool(verify_em),
@@ -8742,11 +9049,39 @@ def coupled(
             coil_temp_c=coil_temp_c, component_mesh=component_mesh,
             **_cool_kw)
 
+        from motor_ai_sim.thermal_map_identity import (
+            capture as _capture_coupled_identity,
+            compare as _compare_coupled_identity,
+            effective_bearing_identity as _effective_coupled_bearing,
+            effective_material_identity as _effective_coupled_material)
+        _coupled_mech_identity = _resolve_mech_losses(
+            geo_ov, rpm=rpm, point={"rpm": rpm, "I_phase_rms": I_phase_rms,
+                                    "gamma_deg": gamma_deg},
+            cooling_identity={**_cool_kw, "slot_k": slot_k},
+            slot_k=slot_k, authorization=authorization)
+        _coupled_requested_provenance = _capture_coupled_identity(
+            geometry_fingerprint=_live_fingerprint(geo_ov), point={},
+            cooling={**_cool_kw, "slot_k": slot_k,
+                     "ambient_temp": ambient_temp, "h_conv": h_conv},
+            bearings=_effective_coupled_bearing(
+                _coupled_mech_identity.get("assignment") or {}),
+            materials=_effective_coupled_material(slot_k=slot_k), state="steady")
+
         hit = _COUPLED_CACHE.get(key)
+        if hit is not None:
+            _cached_field = hit.get("field") if isinstance(hit.get("field"), dict) else {}
+            _map_ok, _map_reason = _compare_coupled_identity(
+                _cached_field.get("provenance"), _coupled_requested_provenance,
+                point_matches=True, state_matches=True)
+            if not _map_ok:
+                hit = None
         if hit is not None:
             out = dict(hit)
             out["cached"] = True
             out["elapsed_s"] = _elapsed(t0)
+            _stored_field = hit.get("field") if isinstance(hit.get("field"), dict) else {}
+            if isinstance(_stored_field.get("added_heat"), list):
+                _params["added_heat"] = [dict(e) for e in _stored_field["added_heat"]]
             _remember_last("coupled", hit, _params, hit.get("geometry_fingerprint"))
             out.pop("bore_ignored", None)
             if _bore_ignored:
@@ -8953,20 +9288,7 @@ def heat_paths_last(
 # Every refusal is BY NAME: the `DutyCycleError` codes map 1:1 onto the 422's
 # `error_code`, and each one says what to change.
 
-#: The cooling parameters that make two steady maps the SAME boundary condition.
-#: A remembered map is reused only when its stored request matches this request's
-#: `cooling_fields()` on EVERY one of them — in both directions, so a map solved
-#: with a 2 W/K mount cannot be served to a request that named no mount.
-_DC_COOLING_KEYS = (
-    "cooling_mode", "ambient_temp", "h_conv", "air_speed_mps",
-    "air_speed_source", "propeller_id", "propeller_position", "fluid",
-    "fluid_temp_in_c", "flow_lpm", "bore_mode", "bore_air_speed_mps",
-    "bore_fluid", "bore_fluid_temp_in_c", "bore_flow_lpm",
-    "shaft_ext_length_mm", "shaft_ext_sides", "frame", "open_air_speed_mps",
-    "emissivity", "end_faces", "end_face_sides", "mount_g_w_per_k",
-    "mount_temp_c", "heat_path",
-    # the stator-OD sleeve (2026-11-03) — present only when chosen
-    "stator_od_cooling", "od_sleeve_wall_mm", "od_sleeve_k")
+from motor_ai_sim.thermal_map_identity import COOLING_KEYS as _DC_COOLING_KEYS
 
 #: …and the operating point that selects the Electromagnetic run behind it.
 _DC_POINT_KEYS = ("rpm", "I_phase_rms", "gamma_deg", "coil_temp_c")
@@ -9057,8 +9379,10 @@ def _dc_rated_duty(duties: List[Dict[str, Any]],
     return names[0] if names else None
 
 
-def _dc_map_matches(entry: Any, *, point: Dict[str, Any],
-                    cooling: Dict[str, Any], fp: Optional[str]) -> bool:
+def _dc_map_match_result(entry: Any, *, point: Dict[str, Any],
+                         cooling: Dict[str, Any], fp: Optional[str],
+                         authorization: Optional[str] = None
+                         ) -> Tuple[bool, str]:
     """Is this remembered answer the calibration duty's map at these BCs?
 
     Deliberately strict in BOTH directions (see ``_DC_COOLING_KEYS``): a map
@@ -9066,25 +9390,55 @@ def _dc_map_matches(entry: Any, *, point: Dict[str, Any],
     cost of being wrong here is every number below it.
     """
     if not isinstance(entry, dict):
-        return False
+        return False, "remembered thermal map is unavailable"
     res = entry.get("result")
     if not isinstance(res, dict):
-        return False
+        return False, "remembered thermal map has no result"
     if not res.get("components"):
-        return False
+        return False, "remembered thermal map has no component temperatures"
     if not ((res.get("cooling") or {}).get("heat_budget")):
-        return False
+        return False, "remembered thermal map has no heat budget"
     stored_fp = entry.get("geometry_fingerprint")
     if fp and stored_fp and not _GFP.same(str(stored_fp), str(fp)):
-        return False
+        return False, "remembered thermal map belongs to another geometry"
     p = entry.get("params") or {}
     for k in _DC_POINT_KEYS:
         if not _dc_close(p.get(k), point.get(k)):
-            return False
-    for k in _DC_COOLING_KEYS:
-        if not _dc_close(p.get(k), cooling.get(k)):
-            return False
-    return True
+            return False, "remembered thermal map operating point differs"
+    from motor_ai_sim.thermal_map_identity import (
+        capture as _capture_identity, compare as _compare_identity,
+        effective_bearing_identity as _effective_bearing_identity,
+        effective_material_identity as _effective_material_identity)
+    _slot_raw = cooling.get("slot_k")
+    try:
+        _requested_slot_k = (0.0 if _slot_raw in (None, "")
+                             else float(_slot_raw))
+    except (TypeError, ValueError):
+        return False, "requested thermal map slot_k does not say a valid value"
+    _mech_identity = _resolve_mech_losses(
+        None, rpm=float(point.get("rpm") or 0.0), point=point,
+        cooling_identity=cooling, slot_k=_requested_slot_k,
+        authorization=authorization)
+    requested = _capture_identity(
+        geometry_fingerprint=fp, point=point,
+        cooling={**cooling, "slot_k": _requested_slot_k},
+        bearings=_effective_bearing_identity(
+            _mech_identity.get("assignment") or {}),
+        materials=_effective_material_identity(slot_k=_requested_slot_k),
+        state="steady")
+    saved_provenance = (entry.get("provenance") or res.get("provenance")
+                        or ((res.get("field") or {}).get("provenance")
+                            if isinstance(res.get("field"), dict) else None))
+    return _compare_identity(
+        saved_provenance, requested, point_matches=True,
+        state_matches=(res.get("state", "steady") == "steady"))
+
+
+def _dc_map_matches(entry: Any, *, point: Dict[str, Any],
+                    cooling: Dict[str, Any], fp: Optional[str],
+                    authorization: Optional[str] = None) -> bool:
+    return _dc_map_match_result(entry, point=point, cooling=cooling, fp=fp,
+                                authorization=authorization)[0]
 
 
 def _dc_side_areas(steady: Dict[str, Any], summary: Dict[str, Any],
@@ -9327,10 +9681,25 @@ def duty_cycle(body: Dict[str, Any] = Body(default_factory=dict),
         cooling_source: Dict[str, Any] = {"source": "request", "motor": "",
                                           "application": None, "note": None}
     else:
+        if raw is not None:
+            raise _dc_refuse(
+                "thermal_settings_invalid",
+                "thermal_settings must be an object when supplied.",
+                "Send a complete thermal_settings object or omit the field.",
+                ["thermal_settings"])
         # The record of the motor this duty belongs to, never the fields last
         # used on another motor (2026-10-15).
         stored, cooling_source = motor_thermal_settings(authorization, die, cfg)
-        settings = dict(stored)
+        from motor_ai_sim.duty_thermal_settings import overlay_duty_thermal_settings
+        try:
+            settings = overlay_duty_thermal_settings(stored, known[duty_name] or {})
+        except Exception as exc:  # noqa: BLE001 - malformed saved snapshot
+            raise _dc_refuse(
+                "duty_thermal_settings_invalid",
+                "duty %r has malformed saved thermal settings: %s"
+                % (duty_name, exc),
+                "Repair the duty thermal settings or send thermal_settings.",
+                ["thermal_settings", "duty"]) from exc
     settings, _cooling_note = settle_application_cooling(
         settings, authorization, expected_die=die, expected_config=cfg)
     prop_issue = propeller_cooling_context_issue(
@@ -9348,6 +9717,21 @@ def duty_cycle(body: Dict[str, Any] = Body(default_factory=dict),
             "Set it on the Thermal tab (or send thermal_settings) and run "
             "again.", ["thermal_settings"])
     cooling = cooling_fields(settings)
+    _cover_rows = [e for e in cooling.get("added_heat", [])
+                   if e.get("into") in ("bearing_cover_front",
+                                        "bearing_cover_rear")
+                   and float(e.get("W") or 0.0) > 0.0]
+    if _cover_rows:
+        _cover_names = ", ".join(str(e.get("name") or e.get("into"))
+                                  for e in _cover_rows)
+        raise _dc_refuse(
+            "added_heat_bearing_cover_high_side",
+            "added heat at the bearing cover enters the bearing seat at its "
+            "high-side temperature and cannot be fitted as a steady calibration "
+            "source for this time-varying network (%s)." % _cover_names,
+            "Heat injected at the bearing seat makes the bearing temperature "
+            "a high-side estimate.",
+            fields=["thermal_settings", "added_heat"])
 
     # ── 3. THE CALIBRATION DUTY, AND ITS STEADY MAP ─────────────────────────
     calib = blk.get("calibration_duty") or _dc_rated_duty(duties, duty_name)
@@ -9428,6 +9812,7 @@ def duty_cycle(body: Dict[str, Any] = Body(default_factory=dict),
         _load_last()
         steady: Optional[Dict[str, Any]] = None
         cached = False
+        map_reuse_reason: Optional[str] = None
         for _k in _LAST_KINDS:                   # "field", then "coupled"
             e = _LAST.get(_k)
             # …and only a map made from THIS run: an older run at the same
@@ -9436,7 +9821,12 @@ def duty_cycle(body: Dict[str, Any] = Body(default_factory=dict),
                 if isinstance(e, dict) else {}
             if _e_run.get("run_id") != em_run_sel["run_id"]:
                 continue
-            if _dc_map_matches(e, point=point, cooling=cooling, fp=fp):
+            _map_matches, _map_reason = _dc_map_match_result(
+                e, point=point, cooling=cooling, fp=fp,
+                authorization=authorization)
+            if not _map_matches and map_reuse_reason is None:
+                map_reuse_reason = _map_reason
+            if _map_matches:
                 steady = dict(e["result"])
                 cached = True
                 break
@@ -9448,6 +9838,9 @@ def duty_cycle(body: Dict[str, Any] = Body(default_factory=dict),
                 geo=body.get("geo"), op_mode=_ep["op_mode"],
                 magnet_temp_c=magnet_temp_c, _em_run=em_run_sel,
                 progress=_cal_progress, **point, **em_sel, **cooling)
+            if map_reuse_reason:
+                steady["map_reuse_note"] = (
+                    "remembered thermal map not reused: " + map_reuse_reason)
         _progress.update(done=2, phase="duty cycle — integrating")
         t_cycle = time.time()
 
@@ -9816,6 +10209,8 @@ def duty_cycle(body: Dict[str, Any] = Body(default_factory=dict),
                 "heat_budget": ((steady.get("cooling") or {})
                                 .get("heat_budget") or {}),
                 "reused": cached,
+                **({"map_reuse_note": steady["map_reuse_note"]}
+                   if steady.get("map_reuse_note") else {}),
             },
             "elapsed_s": _elapsed(t0),
             "solve_time_s": round(time.time() - t_cycle, 3),

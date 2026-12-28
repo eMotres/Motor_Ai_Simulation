@@ -86,6 +86,7 @@ import HelpTip, { CTRL_ROW, TIP_PROPS } from './HelpTip';
 import { useTranslation } from 'react-i18next';
 import { nsT } from '../../i18n/nsT';
 import SolveGate from '../common/SolveGate';
+import { normalizeAddedHeatRows } from '../../lib/thermalMotorCooling';
 
 // UI strings: locales/<lng>/thermal.json (docs/I18N.md).
 const tx = nsT('thermal');
@@ -437,6 +438,20 @@ const DutyCycleEditor: React.FC = () => {
       // The backend refuses a cycle it cannot answer BY NAME, and the sentence
       // beside the code is written for an engineer to act on — shown verbatim.
       const why = e instanceof Error ? e.message : String(e);
+      const code = e instanceof Error ? (e as Error & { code?: string }).code : null;
+      if (code === 'added_heat_bearing_cover_high_side') {
+        const rows = normalizeAddedHeatRows(req.thermal_settings?.addedHeat).rows;
+        const names = rows.filter((r) => r.W > 0
+          && (r.into === 'bearing_cover_front' || r.into === 'bearing_cover_rear'))
+          .map((r) => r.name).filter(Boolean).join(', ');
+        setErr(tx('coverHighSideRefusal', { names }));
+        return;
+      }
+      if (code === 'continuous_point_source_shifted_housing') {
+        setErr(tx('continuousPointSourceShiftedHousing'));
+        return;
+      }
+      if (code === 'added_heat_invalid') { setErr(tx('addedHeatInvalid')); return; }
       if (!isNoEmRun(e)) { setErr(why); return; }
       setEmMissingKey(key);
       setEmMissing({ why, reason: refusalReason(e) });

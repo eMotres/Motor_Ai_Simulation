@@ -887,3 +887,72 @@ def test_a_new_run_record_carries_its_solve_time_and_the_solver_of_that_solve(di
     _save_result("current", 96.0)                                           # new numbers without a solve time: unknown again
     run = _duty_doc(dies)["runs"]["current"]
     assert not {"computed_at", "solver", "coupled"} & set(run)
+
+
+def test_duty_heat_snapshot_saves_without_rewriting_mesh_result_or_runs(dies):
+    from copy import deepcopy
+
+    _save_everything("current", 95.5)
+    _save_everything("pwm_voltage", 91.0)
+    before = _duty_doc(dies)
+    preserved = {key: deepcopy(before[key])
+                 for key in ("mesh", "summary", "result", "runs")}
+    response = client.post("/api/family/duty", json={
+        "die": DIE, "config": CFG,
+        "duty": {"name": DUTY, "current_arms": 40.0, "rpm": 3000.0, "gamma_deg": 5.0, "thermal_settings": {
+            "addedHeat": [{"name": "external heater", "W": 12.5,
+                           "into": "housing"}],
+            "armGWPerK": 1.25, "armTempC": "", "heatPath": "shaft"}}})
+    assert response.status_code == 200, response.text
+    saved = _duty_doc(dies)
+    assert saved["thermal_settings"] == {
+        "addedHeat": '[{"name":"external heater","W":12.5,"into":"housing"}]',
+        "armGWPerK": "1.25", "armTempC": "", "heatPath": "shaft"}
+    assert {key: saved[key] for key in preserved} == preserved
+
+
+def test_invalid_duty_heat_snapshot_is_refused_without_catalog_mutation(dies):
+    _save_everything("current", 95.5)
+    before = (dies / DIE / f"{CFG}.yaml").read_bytes()
+    response = client.post("/api/family/duty", json={
+        "die": DIE, "config": CFG,
+        "duty": {"name": DUTY, "current_arms": 40.0, "rpm": 3000.0, "gamma_deg": 5.0, "thermal_settings": {
+            "addedHeat": [{"W": 8.0, "into": "housing"}]}}})
+    assert response.status_code == 422, response.text
+    assert (dies / DIE / f"{CFG}.yaml").read_bytes() == before
+
+
+def test_heat_saved_with_a_new_duty_does_not_invent_a_result_or_run(dies):
+    response = client.post("/api/family/duty", json={
+        "die": DIE, "config": CFG,
+        "duty": {"name": DUTY, "current_arms": 40.0, "rpm": 3000.0, "gamma_deg": 5.0, "thermal_settings": {
+            "addedHeat": [{"name": "external heater", "W": 3.0,
+                           "into": "shaft"}]}}})
+    assert response.status_code == 200, response.text
+    saved = _duty_doc(dies)
+    assert saved["thermal_settings"]["addedHeat"] == (
+        '[{"name":"external heater","W":3.0,"into":"shaft"}]')
+    assert "mesh" not in saved and "summary" not in saved
+    assert "result" not in saved and "runs" not in saved
+
+
+@pytest.mark.parametrize("settings", [
+    {"addedHeat": "[]", "armGWPerK": "0", "armTempC": "", "heatPath": "housing"},
+    {"addedHeat": [{"name": "switched off", "W": 0, "into": "shaft"}], "armGWPerK": ""}])
+def test_a_duty_without_added_heat_is_stored_as_it_always_was(dies, settings):
+    """The page states the empty fields with every save; the record must not grow by them, and a saved heat can be taken off again."""
+    point = {"name": DUTY, "current_arms": 40.0, "rpm": 3000.0, "gamma_deg": 5.0}
+
+    def save(**over):
+        r = client.post("/api/family/duty", json={"die": DIE, "config": CFG, "duty": {**point, **over}})
+        assert r.status_code == 200, r.text
+        doc = _duty_doc(dies)
+        doc.pop("saved_at", None)
+        return doc
+
+    plain = save()
+    assert "thermal_settings" not in plain and save(thermal_settings=settings) == plain
+    hot = save(thermal_settings={"addedHeat": [{"name": "gear", "W": 3.0, "into": "shaft"}]})
+    assert "gear" in hot["thermal_settings"]["addedHeat"]
+    assert save()["thermal_settings"] == hot["thermal_settings"]              # a save that says nothing about heat keeps it
+    assert save(thermal_settings=settings) == plain

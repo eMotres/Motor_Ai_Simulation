@@ -60,6 +60,7 @@ import {
 import { emRunLine, emRunPoint, emRunTooltip } from './emRun';
 import type {
   BoreMode, CoolMode, EndFaceMode, FrameMode, StatorOdMode, ThermView, ThermalCoolingSurface,
+  ThermalAddedHeatSource,
 } from './api';
 import { useTranslation } from 'react-i18next';
 import { nsT } from '../../i18n/nsT';
@@ -132,6 +133,20 @@ const fmtExp = (x: unknown): string => {
   const a = Math.abs(v);
   if (a >= 0.01 && a < 1e4) return v.toFixed(a >= 100 ? 0 : 2);
   return v.toExponential(1).replace('e+', 'e');
+};
+
+type AddedHeatDraft = { name: string; W: string; into: ThermalAddedHeatSource['into'] };
+const addedHeatDrafts = (raw: string): AddedHeatDraft[] => {
+  let value: unknown;
+  try { value = JSON.parse(raw || '[]'); } catch { return []; }
+  if (!Array.isArray(value)) return [];
+  return value.filter((x) => x && typeof x === 'object' && !Array.isArray(x))
+    .map((x) => ({
+      name: typeof x.name === 'string' ? x.name : '',
+      W: x.W == null ? '' : String(x.W),
+      into: (['housing', 'shaft', 'bearing_cover_front', 'bearing_cover_rear']
+        .includes(String(x.into)) ? x.into : 'housing') as ThermalAddedHeatSource['into'],
+    }));
 };
 
 /** The one-line summary under a surface's h: what mode it is, what temperature
@@ -928,8 +943,11 @@ const ThermalPanel: React.FC = () => {
   // while its jacket fields said liquid.  Loud, next to the geometry note.
   const coolMismatch = useMemo(
     () => coolingMismatch(res, { coolMode: st.coolMode, airSpeedSource: st.airSpeedSource,
-                                 frame: st.frame }),
-    [res, st.coolMode, st.airSpeedSource, st.frame]);
+                                 frame: st.frame, ambientTempC: st.ambientT,
+                                 addedHeat: st.addedHeat, armGWPerK: st.armGWPerK,
+                                 armTempC: st.armTempC }),
+    [res, st.coolMode, st.airSpeedSource, st.frame, st.ambientT,
+     st.addedHeat, st.armGWPerK, st.armTempC]);
   const coolSrc = coolingSourceLine(st.fieldsMotor, st.coolingSource, st.coolingApp);
   const staleTip = st.field.backendStale === true
     ? `The backend fingerprinted the machine this was solved on (${res?.geometry_fingerprint ?? '—'}) and it is not the one loaded now. Every temperature below, and the picture, describe the previous cross-section. Press Solve to recompute them for this machine.${st.field.restoredAt ? ` Solved ${st.field.restoredAt}.` : ''}`
@@ -1062,6 +1080,15 @@ const ThermalPanel: React.FC = () => {
   const air = res?.air_domains;
   /** the cooling as typed — a sentence while it cannot be solved, else null */
   const coolErr = coolingIssue(st) ?? slipstreamIssue;
+  const coolErrText = coolErr?.startsWith('i18n:') ? tx(coolErr.slice(5)) : coolErr;
+  // A mode and frame are shown as they are; heat and arm come as text keys.
+  const mismatchWord = (w: string) => (/^(addedHeat|currentAddedHeat|arm|currentArm)/.test(w) ? tx(w) : w);
+  const addedHeatRows = addedHeatDrafts(st.addedHeat);
+  const setAddedHeatRow = (index: number, patch: Partial<AddedHeatDraft>) => {
+    const rows = addedHeatDrafts(st.addedHeat);
+    const next = rows.map((row, i) => i === index ? { ...row, ...patch } : row);
+    setField('addedHeat', JSON.stringify(next));
+  };
   const comps = (res?.components ?? {}) as Record<string, { max?: number; avg?: number } | null | undefined>;
   // the sleeve is a part only of a machine that has one (owner 2026-10-26): the solved map says so, else the live geometry
   const sleeved = res?.cooling?.sleeve?.present === true || hasSleeve(liveGeometry);
@@ -1222,7 +1249,7 @@ const ThermalPanel: React.FC = () => {
           {/* ONE short line, tooltip for the rest — the no-walls-of-text rule. */}
           {coolErr && (
             <Tooltip {...TIP_PROPS} title="The boundary conditions below do not describe a machine that can be solved, so Solve is disabled until they do — this tab validates the input rather than sending it and translating the solver's refusal back.">
-              <Typography sx={{ ...bad, fontWeight: 700 }}>⚠ {coolErr}</Typography>
+              <Typography sx={{ ...bad, fontWeight: 700 }}>⚠ {coolErrText}</Typography>
             </Tooltip>
           )}
           {staleNote && (
@@ -1233,7 +1260,7 @@ const ThermalPanel: React.FC = () => {
           {coolMismatch && (
             <Tooltip {...TIP_PROPS} title={tx('coolingMismatchTip')}>
               <Typography sx={{ ...bad, fontWeight: 700 }}>
-                ⚠ {tx('coolingMismatch', coolMismatch)}
+                ⚠ {tx('coolingMismatch', { solved: mismatchWord(coolMismatch.solved), now: mismatchWord(coolMismatch.now) })}
               </Typography>
             </Tooltip>
           )}
@@ -1488,6 +1515,50 @@ const ThermalPanel: React.FC = () => {
             </Tooltip>
           )}
         </Box>}
+
+        {/* Named fixed heat inputs. Store a JSON string; requests emit a JSON array. */}
+        <Box sx={{ display: 'flex', gap: 1.1, alignItems: 'center', flexWrap: 'wrap', mt: 1 }}>
+          <RowLabel text={tx('addedHeat')} tip={`${tx('addedHeatTip')} ${tx('addedHeatPathTip')}`} />
+          {addedHeatRows.map((row, i) => (
+            <Box key={`added-heat-${i}`} sx={{ display: 'flex', gap: 0.6, alignItems: 'center', flexWrap: 'wrap' }}>
+              <TextField size="small" label={tx('sourceName')} value={row.name}
+                onChange={(e) => setAddedHeatRow(i, { name: e.target.value })}
+                sx={{ width: 142 }}
+                InputLabelProps={{ style: { fontSize: 12 } }} />
+              <TextField size="small" label="W" type="number" value={row.W}
+                onChange={(e) => setAddedHeatRow(i, { W: e.target.value })}
+                sx={{ width: 92 }}
+                InputLabelProps={{ style: { fontSize: 12 } }} />
+              <Select size="small" value={row.into}
+                onChange={(e) => setAddedHeatRow(i, { into: String(e.target.value) as AddedHeatDraft['into'] })}
+                inputProps={{ 'aria-label': tx('heatDestination') }}
+                sx={{ minWidth: 188 }}>
+                <MenuItem value="housing" sx={{ fontSize: 11 }}>{tx('heatIntoHousing')}</MenuItem>
+                <MenuItem value="shaft" sx={{ fontSize: 11 }}>{tx('heatIntoShaft')}</MenuItem>
+                <MenuItem value="bearing_cover_front" sx={{ fontSize: 11 }}>{tx('heatIntoFrontCover')}</MenuItem>
+                <MenuItem value="bearing_cover_rear" sx={{ fontSize: 11 }}>{tx('heatIntoRearCover')}</MenuItem>
+              </Select>
+              <Button size="small" onClick={() => setField('addedHeat', JSON.stringify(
+                addedHeatRows.filter((_, n) => n !== i)))} aria-label={tx('removeHeatSource')}>x</Button>
+            </Box>
+          ))}
+          <Button size="small" onClick={() => setField('addedHeat', JSON.stringify([
+            ...addedHeatRows, { name: '', W: '', into: 'housing' },
+          ]))}>{tx('addHeatSource')}</Button>
+          {addedHeatRows.some((row) => row.into.startsWith('bearing_cover_') && Number(row.W) > 0)
+            && <HelpTip title={`${tx('bearingCoverConvention')}. ${tx('bearingCoverConventionTip')}`} />}
+        </Box>
+        {(coolMode === 'robotics' || Number(st.armGWPerK) > 0) && (
+        <Box sx={{ display: 'flex', gap: 1.1, alignItems: 'center', flexWrap: 'wrap', mt: 0.75 }}>
+          <RowLabel text={tx('armSink')} tip={tx('armSinkTip')} />
+          <NumField label={tx('armConductance')} value={st.armGWPerK}
+            onChange={(v) => setField('armGWPerK', v)} width={110}
+            tip={tx('armSinkTip')} />
+          <NumField label={tx('armTemperature')} value={st.armTempC}
+            onChange={(v) => setField('armTempC', v)} width={110}
+            tip={tx('armTemperatureTip')} />
+        </Box>
+        )}
 
         {/* ── boundary 2: the INNER rotor bore ─────────────────────────────── */}
         <Box sx={{ display: 'flex', gap: 1.25, alignItems: 'center', flexWrap: 'wrap', mt: 1 }}>
@@ -1855,6 +1926,15 @@ const ThermalPanel: React.FC = () => {
               <Tile label={tx('totalLoss')} value={fmt(res.P_loss_total_W, 0)} unit="W"
                 sub={`Cu ${fmt(res.P_cu_W, 0)} · Fe ${fmt(res.P_fe_W, 0)}`}
                 tooltip={`All the heat this solve had to get rid of: copper ${fmt(res.P_cu_W, 0)} W, iron ${fmt(res.P_fe_W, 0)} W, magnet eddy ${fmt(res.P_mag_eddy_W, 1)} W. It is the electromagnetic loss of the operating point set on the Electromagnetic tab, at the coil temperature set there — the coupled solve below is what makes that temperature agree with the answer.`} />
+              {(budget?.added_heat_W ?? 0) > 0 && <Tile label={tx('externalHeat')} value={fmt(budget?.added_heat_W, 1)} unit="W"
+                sub={(res.added_heat ?? []).map((x) => `${x.name}: ${fmt(x.W, 1)} W → ${tx(({ housing: 'heatIntoHousing', shaft: 'heatIntoShaft', bearing_cover_front: 'heatIntoFrontCover', bearing_cover_rear: 'heatIntoRearCover' } as Record<string, string>)[x.into] ?? 'addedHeat')}`).join(' · ')}
+                tooltip={[
+                  (res.added_heat ?? []).some((x) => String(x.into).startsWith('bearing_cover_')) ? tx('coverHighSideResult') : '',
+                  tx('externalHeatTip'),
+                  (res.added_heat ?? []).some((x) => x.into === 'housing') ? tx('housingColdStartTip') : '',
+                  budget?.heat_to_surroundings_W != null
+                    ? `${tx('heatToSurroundings')}: ${fmt(budget.heat_to_surroundings_W, 1)} W. ${tx('closure')}: ${fmt(budget.closure_error_W, 2)} W. ${tx('surroundingsClosureTip')}` : '',
+                ].filter(Boolean).join(' ')} />}
             </Box>
 
             {/* ── WHERE IT ACTUALLY LEFT, on a joint in still air ────────────

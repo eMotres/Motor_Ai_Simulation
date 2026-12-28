@@ -20,12 +20,40 @@ export type CoolingSource = 'saved' | 'config' | 'application' | 'last_used';
 
 export const COOLING_SOURCES: readonly CoolingSource[] = ['saved', 'config', 'application', 'last_used'];
 
+export type AddedHeatPlace = 'housing' | 'shaft' | 'bearing_cover_front' | 'bearing_cover_rear';
+export interface AddedHeatRow { name: string; W: number; into: AddedHeatPlace }
+
+/** Parse the persisted JSON text or an API row list without trusting localStorage. */
+export function normalizeAddedHeatRows(value: unknown): { rows: AddedHeatRow[]; invalid: boolean } {
+  let raw = value;
+  if (typeof raw === 'string') {
+    try { raw = JSON.parse(raw.trim() || '[]'); } catch { return { rows: [], invalid: true }; }
+  }
+  if (raw == null) raw = [];
+  if (!Array.isArray(raw)) return { rows: [], invalid: true };
+  const places: readonly string[] = ['housing', 'shaft', 'bearing_cover_front', 'bearing_cover_rear'];
+  const rows: AddedHeatRow[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return { rows: [], invalid: true };
+    const row = item as Record<string, unknown>;
+    const name = typeof row.name === 'string' ? row.name : '';
+    const into = String(row.into ?? '');
+    const W = typeof row.W === 'number' ? row.W
+      : (typeof row.W === 'string' && row.W.trim() ? Number(row.W) : NaN);
+    if (!name.trim() || !Number.isFinite(W) || W < 0 || !places.includes(into))
+      return { rows: [], invalid: true };
+    rows.push({ name, W, into: into as AddedHeatPlace });
+  }
+  return { rows, invalid: false };
+}
+
 /** The cooling fields the server moves with the motor (the panel's string state). */
 export const COOLING_FIELD_KEYS = [
   'coolMode', 'ambientT', 'airSpeed', 'fluid', 'tIn', 'hConv', 'flowLpm',
   'boreMode', 'boreAirSpeed', 'boreFluid', 'boreTIn', 'boreFlowLpm',
   'shaftExtMm', 'shaftExtSides', 'frame', 'openAirSpeed',
   'emissivity', 'heatPath', 'endFaces', 'endFaceSides',
+  'addedHeat', 'armGWPerK', 'armTempC',
   'statorOd', 'sleeveWallMm', 'sleeveK',
 ] as const;
 
@@ -99,14 +127,27 @@ export function coolingSourceLine(
 }
 
 export interface SolvedCooling {
-  cooling?: { outer?: { mode?: string | null } | null; frame?: string | null } | null;
+  added_heat?: { name?: string; W?: number; into?: string }[];
+  ambient_temp?: number;
+  cooling?: {
+    outer?: { mode?: string | null } | null;
+    frame?: string | null;
+    heat_path?: { arm_g_w_per_k?: number; arm_temp_c?: number } | null;
+  } | null;
 }
 
 export interface CoolingNow {
   coolMode: string;
   airSpeedSource: string;
   frame: string;
+  ambientTempC?: string;
+  addedHeat?: string;
+  armGWPerK?: string;
+  armTempC?: string;
 }
+
+/** Localised mismatch tokens; callers render these through the thermal namespace. */
+export type CoolingMismatch = { solved: string; now: string };
 
 /** The outer cooling mode / frame as the panel's fields would send them: a
  *  propeller source is `air`, anything but `open` is `housed`. */
@@ -122,13 +163,36 @@ export function fieldsMode(f: CoolingNow): { mode: string; frame: string } {
  *  words for the warning. */
 export function coolingMismatch(
   result: SolvedCooling | null | undefined, f: CoolingNow,
-): { solved: string; now: string } | null {
+): CoolingMismatch | null {
   const solvedMode = result?.cooling?.outer?.mode;
   if (!solvedMode) return null;
   const solvedFrame = result?.cooling?.frame === 'open' ? 'open' : 'housed';
   const now = fieldsMode(f);
-  if (solvedMode === now.mode && solvedFrame === now.frame) return null;
-  return { solved: `${solvedMode}/${solvedFrame}`, now: `${now.mode}/${now.frame}` };
+  if (solvedMode !== now.mode || solvedFrame !== now.frame)
+    return { solved: `${solvedMode}/${solvedFrame}`, now: `${now.mode}/${now.frame}` };
+  const parsed = normalizeAddedHeatRows(f.addedHeat);
+  if (parsed.invalid) return { solved: 'addedHeatInputMismatch', now: 'currentAddedHeat' };
+  const sourceKey = (rows: { W?: unknown; into?: unknown }[]) => JSON.stringify(
+    rows.map((r): [string, number] => [String(r.into ?? ''), Number(r.W)])
+      .filter((r) => Number.isFinite(r[1]) && r[1] > 0)
+      .sort((a, b) => a[0].localeCompare(b[0]) || a[1] - b[1]));
+  const oldHeat = Array.isArray(result?.added_heat) ? result.added_heat : [];
+  const parsedOld = normalizeAddedHeatRows(oldHeat);
+  if (parsedOld.invalid) return { solved: 'addedHeatInputMismatch', now: 'currentAddedHeat' };
+  const newHeat = parsed.rows;
+  if (sourceKey(parsedOld.rows) !== sourceKey(newHeat))
+    return { solved: 'addedHeatInputMismatch', now: 'currentAddedHeat' };
+  const oldG = Number(result?.cooling?.heat_path?.arm_g_w_per_k ?? 0);
+  const newGText = String(f.armGWPerK ?? '').trim();
+  const newG = newGText === '' ? 0 : Number(newGText);
+  const oldAmbient = Number(result?.ambient_temp ?? 40);
+  const ambientText = String(f.ambientTempC ?? '').trim();
+  const newAmbient = ambientText === '' ? 40 : Number(ambientText);
+  const oldT = Number(result?.cooling?.heat_path?.arm_temp_c ?? oldAmbient);
+  const newT = String(f.armTempC ?? '').trim() ? Number(f.armTempC) : newAmbient;
+  if (oldG !== newG || (newG > 0 && oldT !== newT))
+    return { solved: 'armInputMismatch', now: 'currentArmSink' };
+  return null;
 }
 
 /** Every field the server moves with the motor, propeller binding included. */

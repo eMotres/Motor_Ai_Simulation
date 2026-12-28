@@ -734,19 +734,41 @@ def test_thermal_source_uses_the_map_only_when_it_is_this_machine(monkeypatch):
     own number, because it looks computed.  (Of this machine's maps only the one
     of the run's own operating point counts: test_bearing_of_its_own_point.py.)"""
     from motor_ai_sim import mech_losses as ml
+    from motor_ai_sim import thermal_map_identity as identity
     from motor_ai_sim.routes import thermal as th
 
     a = dict(_ASSIGN_150, temp_source="thermal")
     point = {"rpm": 2000.0, "I_phase_rms": 40.0, "gamma_deg": 5.0}
+    cooling_identity = {"cooling_mode": "air", "air_speed_mps": 4.0}
+    materials = {"assignment": {"stator_core": "synthetic"},
+                 "cards": {"stator_core": {"k": 20.0}},
+                 "insulation": {}, "slot_k": 0.0}
+    bearings = {"raw": a, "assignment": a, "cards": {}, "lubricants": {}}
+    monkeypatch.setattr(identity, "effective_bearing_identity", lambda raw: {
+        "raw": dict(raw or {}), "assignment": dict(raw or {}),
+        "cards": {}, "lubricants": {}})
+    monkeypatch.setattr(identity, "effective_material_identity",
+                        lambda **_kw: dict(materials))
+    from motor_ai_sim.thermal_map_identity import capture
+    result = {"components": {"shaft": {"avg": 104.0}}}
     entry = {"geometry_fingerprint": "MINE", "params": dict(point),
-             "result": {"components": {"shaft": {"avg": 104.0}}}}
+             "result": result,
+             "provenance": capture(geometry_fingerprint="MINE", point=point,
+                                   cooling=cooling_identity, bearings=bearings,
+                                   materials=materials, state="steady")}
     monkeypatch.setattr(th, "_load_last", lambda: None, raising=True)
     monkeypatch.setattr(th, "_LAST", {"field": entry}, raising=True)
 
-    t, src, _ = ml.resolve_bearing_temp(a, geometry_fingerprint="MINE", point=point)
+    t, src, _ = ml.resolve_bearing_temp(
+        a, geometry_fingerprint="MINE", point=point,
+        cooling_identity=cooling_identity, materials=materials,
+        slot_k=0.0)
     assert (round(t, 1), src) == (104.0, "thermal")
     # another machine's map: the assignment wins back
-    t, src, _ = ml.resolve_bearing_temp(a, geometry_fingerprint="SOMEBODY-ELSE", point=point)
+    t, src, _ = ml.resolve_bearing_temp(
+        a, geometry_fingerprint="SOMEBODY-ELSE", point=point,
+        cooling_identity=cooling_identity, materials=materials,
+        slot_k=0.0)
     assert (t, src) == (59.0, "assigned")
 
 

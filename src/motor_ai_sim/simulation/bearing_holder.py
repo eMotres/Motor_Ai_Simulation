@@ -1170,23 +1170,27 @@ def summarize(solved: Mapping[str, Any], net: Mapping[str, Any],
         })
     if str(net.get("holder_to") or "stator") != "stator":
         for e, rep in zip(out_ends, net.get("ends") or []):
-            if rep.get("level"):
+            if rep.get("level") or net.get("body_has_own_heat"):
                 e["delta"] = _delta_through_body(
                     e["delta"], t_rotor_c=e["shaft_seat_mean_c"],
                     t_body_c=(nodes.get(str(net["holder_to"])) or {}).get("t_c"),
-                    t_ambient_c=t_ambient_c)
+                    t_ambient_c=t_ambient_c, body_network=net)
     _dl = [e.get("delta") or {} for e in out_ends]
     _rims = [float(d["coolant_sink_c"]) for d in _dl
              if d.get("coolant_sink_c") is not None]
     return {"ends": out_ends, "t_bearing_max_c": t_max,
-            "delta": {**{k: round(sum(float(d.get(k) or 0.0) for d in _dl), 6)
-                         for k in ("G_rotor_air_W_per_K", "G_rotor_stator_W_per_K",
-                                   "G_stator_air_W_per_K", "P_to_rotor_W",
-                                   "P_to_stator_W", "P_to_air_W")
-                         + (("G_rotor_coolant_W_per_K",
-                             "G_stator_coolant_W_per_K") if _rims else ())},
-                      # one jacket, so one temperature for both ends
-                      **({"coolant_sink_c": round(_rims[0], 3)} if _rims else {})},
+            "delta": {
+                **{k: round(sum(float(d.get(k) or 0.0) for d in _dl), 6)
+                   for k in ("G_rotor_air_W_per_K", "G_rotor_stator_W_per_K",
+                             "G_stator_air_W_per_K", "P_to_rotor_W",
+                             "P_to_stator_W", "P_to_air_W")
+                   + (("G_rotor_coolant_W_per_K",
+                       "G_stator_coolant_W_per_K") if _rims else ())},
+                **({k: round(sum(float(d.get(k) or 0.0) for d in _dl), 6)
+                    for k in ("G_rotor_body_W_per_K", "G_body_air_W_per_K",
+                              "P_to_body_W", "rotor_to_body_W")}
+                   if any("P_to_body_W" in d for d in _dl) else {}),
+                **({"coolant_sink_c": round(_rims[0], 3)} if _rims else {})},
             "shaft_to_bearings_W": round(sum(e["shaft_to_bearing_W"] for e in out_ends), 4),
             "stator_to_holders_W": round(sum(e["stator_to_holder_W"] for e in out_ends), 4),
             "holders_to_air_W": round(sum(e["holder_to_air_W"] for e in out_ends), 4),
@@ -1198,7 +1202,8 @@ def summarize(solved: Mapping[str, Any], net: Mapping[str, Any],
 
 
 def _delta_through_body(delta: Mapping[str, Any], *, t_rotor_c: Optional[float],
-                        t_body_c: Optional[float], t_ambient_c: float
+                        t_body_c: Optional[float], t_ambient_c: float,
+                        body_network: Optional[Mapping[str, Any]] = None
                         ) -> Dict[str, Any]:
     """The delta of an end whose holder ends in a lumped HOUSING BODY, for a
     transient network that has no node for that body.
@@ -1211,6 +1216,21 @@ def _delta_through_body(delta: Mapping[str, Any], *, t_rotor_c: Optional[float],
     and the friction that goes to the body goes to the room."""
     d = dict(delta)
     g = float(d.get("G_rotor_stator_W_per_K") or 0.0)
+    if (body_network or {}).get("body_has_own_heat"):
+        # The body takes heat of other parts (or an arm holds it), so its
+        # temperature is not the rotor's and the stator's doing alone.  The legs
+        # are handed on as they are; ``network_from_steady`` eliminates the body
+        # with everything that ends in it at once.
+        d["G_rotor_body_W_per_K"] = g
+        d["G_body_air_W_per_K"] = float(d.get("G_stator_air_W_per_K") or 0.0)
+        d["P_to_body_W"] = float(d.get("P_to_stator_W") or 0.0)
+        d["rotor_to_body_W"] = (None if t_rotor_c is None or t_body_c is None
+                                else g * (float(t_rotor_c) - float(t_body_c)))
+        d["G_rotor_stator_W_per_K"] = 0.0
+        d["G_stator_air_W_per_K"] = 0.0
+        d["P_to_air_W"] = float(d.get("P_to_air_W") or 0.0) + d["P_to_body_W"]
+        d["P_to_stator_W"] = 0.0
+        return d
     dt = (0.0 if t_rotor_c is None else float(t_rotor_c)) - float(t_ambient_c)
     if t_rotor_c is None or t_body_c is None or dt <= 1.0:
         return d

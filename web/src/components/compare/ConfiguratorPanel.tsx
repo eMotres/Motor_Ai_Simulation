@@ -62,7 +62,7 @@ import { initialRpmForLoadMode, propellerDutyRpmDefault } from '../../lib/config
 import { configurePointThermal, configureMotorHeat, type ThermalEstimate } from '../../lib/thermalEstimate';
 import { ratedSpeedCap, loadedRatedRpm } from '../../lib/configureRatedCap';
 import { s1LoadPoint, s1ThermalAt, type S1ThermalModel } from '../../lib/s1Thermal';
-import { anchoredTemperatures, anchorLossRatios, type ThermalAnchor } from '../../lib/thermalAnchor';
+import { anchoredTemperatures, anchorLossRatios, type ThermalAnchorAnswer, type ThermalAnchorRefusal } from '../../lib/thermalAnchor';
 import { airH, getCoolingPayload, liqH } from '../thermal/api';
 import { configCooling } from '../../lib/configureCooling';
 import CoolingControls from '../thermal/CoolingControls';
@@ -1345,8 +1345,11 @@ const ConfiguratorPanel: React.FC = () => {
   const [thermalModelState, setThermalModelState] = useState<{ key: string; value: S1ThermalModel | null } | null>(null);
   const calModel = thermalModelState && thermalModelState.key === `${catId ?? ''}|${baseConfig ?? ''}` ? thermalModelState.value : null;
   // ... and where no calibrated network applies, the lumped network anchored to the loaded duty's coupled FEM record
-  const [anchorState, setAnchorState] = useState<{ key: string; value: ThermalAnchor | null } | null>(null);
+  // or its explicit refusal when external heat / arm conductance cannot be represented.
+  const [anchorState, setAnchorState] = useState<{ key: string; value: ThermalAnchorAnswer } | null>(null);
   const thermalAnchor = anchorState && anchorState.key === `${catId ?? ''}|${baseConfig ?? ''}|${baseMode ?? ''}` ? anchorState.value : null;
+  const anchorRefusal: ThermalAnchorRefusal | null = thermalAnchor && 'status' in thermalAnchor && thermalAnchor.status === 'refused'
+    ? thermalAnchor : null;
   // the air over the housing is the model's own (its fitted slipstream factor) - the S1 limit's air
   const seriesFactor = calModel?.slipstream_factor ?? null;
   const seriesKey = pointGate.showBatteryDerived && propellerCoolingActive && propId
@@ -1606,7 +1609,7 @@ ${s1Text.text}` : '';
   // The ANCHOR applies where the calibrated network does not: the cooling the record was solved in (still air / robotics,
   // or typed air), the configuration's own build.  Its housing film follows the page's film (h / h at the record's air).
   const anchorCoolingMatch = (() => {
-    if (!thermalAnchor) return false;
+    if (!thermalAnchor || 'status' in thermalAnchor) return false;
     const m = thermalAnchor.cooling_mode;
     const stillAir = !propellerCoolingActive && (optionalPropellerCooling || roboticsOnly);
     if (m === 'robotics' || m === 'still') return stillAir;
@@ -1617,13 +1620,14 @@ ${s1Text.text}` : '';
       && basePreset?.cooling_defaults?.kind === 'film' && Number(thermalAnchor.h_W_m2K) > 0;
     return false;
   })();
-  const anchorUsable = !!thermalAnchor && !calUsable && anchorCoolingMatch && !buildTuned(knobs, refKnobs ?? baseKnobs(p));
-  const anchorHRef = thermalAnchor
+  const anchorUsable = !!thermalAnchor && !anchorRefusal && !calUsable && anchorCoolingMatch && !buildTuned(knobs, refKnobs ?? baseKnobs(p));
+  const anchorHRef = thermalAnchor && !anchorRefusal
+    && !('status' in thermalAnchor)
     ? (thermalAnchor.cooling_mode === 'manual' && Number(thermalAnchor.h_W_m2K) > 0 ? Number(thermalAnchor.h_W_m2K)
       : airH(thermalAnchor.cooling_mode === 'air' ? thermalAnchor.air_speed_ms : 0, (thermalGeom.statorOD_mm || 150) / 1000)) : 1;
   /** record / page losses at the record's point: the stored point IS the record, the loss model only carries the change */
   const anchorRatios = useMemo(() => {
-    if (!anchorUsable || !thermalAnchor) return null;
+    if (!anchorUsable || !thermalAnchor || 'status' in thermalAnchor) return null;
     const r = scaleMotor(p, { ...knobs, rpm: thermalAnchor.point.rpm, I_A: thermalAnchor.point.I_A }, ref.poles);
     return anchorLossRatios(thermalAnchor, { P_cu_W: r.P_cu_W, P_rotor_W: r.P_mag_W, P_total_W: r.P_cu_W + r.P_fe_W + r.P_mag_W });
   }, [anchorUsable, thermalAnchor, p, ref.poles, knobs.N, knobs.L_mm, knobs.wireH_mm, knobs.nP, knobs.split]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -1631,7 +1635,8 @@ ${s1Text.text}` : '';
                       extraW: number | null, cool: { h_Wm2K: number; ambient_C: number } | null,
                       rpm: number, I: number, L_mm: number) => {
     const lumped = configurePointThermal(mode, accepted, base, extraW, cool, { ...thermalGeom, stackLength_mm: L_mm }, tLimits);
-    if (anchorUsable && thermalAnchor && anchorRatios && lumped.heat && cool && base) {
+    if (anchorRefusal) return { ...lumped, thermal: null, over: false, windingOver: false, magnetOver: false, basis: 'refused' as const };
+    if (anchorUsable && thermalAnchor && !('status' in thermalAnchor) && anchorRatios && lumped.heat && cool && base) {
       // the lumped network anchored to the duty's coupled FEM record (the stored point IS the record)
       const a = anchoredTemperatures(thermalAnchor, base.P_cu_W, base.P_mag_W, base.P_cu_W + base.P_fe_W + base.P_mag_W,
         cool.h_Wm2K, anchorHRef, cool.ambient_C, anchorRatios, extraW ?? 0);
@@ -1660,13 +1665,22 @@ ${s1Text.text}` : '';
     cooling ? { h_Wm2K: cooling.h_Wm2K, ambient_C: cooling.ambient_C } : null, knobs.rpm, knobs.I_A, knobs.L_mm),
   [driveMode, pointGate.accepted, motorHeatBase?.P_cu_W, motorHeatBase?.P_fe_W, motorHeatBase?.P_mag_W, motorHeatBase?.stator_W, // eslint-disable-line react-hooks/exhaustive-deps
     motorHeatBase?.rotor_W, extraLossW, cooling, thermalGeom, tLimits, calUsable, calModel, calDriveId, knobs.rpm, knobs.I_A, knobs.L_mm,
-    anchorUsable, thermalAnchor, anchorRatios, anchorHRef]);
+    anchorUsable, thermalAnchor, anchorRatios, anchorHRef, anchorRefusal]);
   const thermal = pointNow.thermal;
   const verdict = thermal ? { over: pointNow.over, windingOver: pointNow.windingOver, magnetOver: pointNow.magnetOver } : null;
   const overheats = !!verdict?.over;
   /** the ONE red line above the results (fixed height, so it never moves the grid): the propeller's
    *  own refusals first, and — in EVERY cooling mode — one short line when this point overheats */
   const propLine: { text: string; tip: string } | null = (() => {
+    if (anchorRefusal) {
+      const sourceNames = anchorRefusal.source_names.length ? anchorRefusal.source_names.join(', ')
+        : (anchorRefusal.arm_g_w_per_k > 0 ? tx('configurePropeller.anchorExternalSourceUnknown')
+          : tx('configurePropeller.anchorExternalNamesUnavailable'));
+      const bearingSeat = anchorRefusal.added_heat.some((row) => row.into === 'bearing_cover_front' || row.into === 'bearing_cover_rear');
+      return { text: tx('configurePropeller.anchorExternalHeatRefused'),
+               tip: tx('configurePropeller.anchorExternalHeatRefusedTip', { sources: sourceNames,
+                 seatNote: bearingSeat ? ` ${tx('configurePropeller.bearingSeatHighSide')}` : '' }) };
+    }
     if (propellerCoolingActive && loadRefused && propLoadRes && !propLoadRes.ok && propLoadRes.kind === 'torque') {
       return { text: tx('configurePropeller.refuseTorque', { need: fmt(propLoadRes.need_Nm, 3), rpm: fmt(knobs.rpm, 0), have: fmt(propLoadRes.have_Nm, 3), imax: fmt(ranges.I_A.max, 0) }),
                tip: tx('configurePropeller.refuseTorqueTip') };
@@ -1679,7 +1693,7 @@ ${s1Text.text}` : '';
     if (propellerCoolingActive && propList && !allowedProps.length) return { text: tx('configurePropeller.noPropeller'), tip: tx('configurePropeller.noPropellerTip') };
     return null;
   })();
-  const propBad = !!propLine && (loadRefused || overheats);
+  const propBad = !!anchorRefusal || (!!propLine && (loadRefused || overheats));
   const tempTiles = tempRowTiles(
     thermal && cooling ? { T_winding_C: thermal.T_winding_C, T_magnet_C: thermal.T_magnet_C, T_housing_C: thermal.T_housing_C,
       air_speed_ms: cooling.air_speed_ms, h_W_m2K: cooling.h_Wm2K, surface_cm2: thermal.A_surface_m2 * 1e4,

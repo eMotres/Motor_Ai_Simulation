@@ -441,10 +441,17 @@ def test_the_remembered_map_is_reused_when_it_is_this_duty_at_these_BCs(
               "coil_temp_c": 120.0, **cooling_fields(ROBOT_SETTINGS)}
     # The remembered map is OF the latest Electromagnetic run (2026-09-30): a
     # map of an older run at the same point is not the current result.
-    remembered = dict(_canned_map(), em_run=dict(run["summary"]))
+    from tests.thermal_identity_stub import patch_identity_context
+    identity = patch_identity_context(monkeypatch, fingerprint="fp-test")
+    monkeypatch.setattr(th, "_resolve_mech_losses", lambda *a, **k: {"assignment": {}})
+    provenance = identity.capture(
+        geometry_fingerprint="fp-test", point=params, cooling=cooling_fields(ROBOT_SETTINGS),
+        bearings=identity.effective_bearing_identity({}),
+        materials=identity.effective_material_identity(slot_k=0.0), state="steady")
+    remembered = dict(_canned_map(), em_run=dict(run["summary"]), provenance=provenance)
     monkeypatch.setattr(th, "_LAST",
                         {"field": {"result": remembered, "params": params,
-                                   "geometry_fingerprint": None,
+                                   "geometry_fingerprint": "fp-test",
                                    "computed_at": "2026-09-14T11:00:00"}},
                         raising=False)
     out = _post(client, duty=PEAK).json()

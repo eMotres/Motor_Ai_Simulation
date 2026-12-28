@@ -1282,7 +1282,8 @@ def _end_faces(block: Any) -> Dict[str, Any]:
 
 
 def compact_thermal(result: Dict[str, Any], params: Dict[str, Any],
-                    fp: Optional[str], computed_at: Optional[str] = None
+                    fp: Optional[str], computed_at: Optional[str] = None,
+                    provenance: Optional[Dict[str, Any]] = None
                     ) -> Dict[str, Any]:
     """The temperature answer as a report row: per-part temperatures, the
     boundary conditions in numbers, and the heat budget that closes them.
@@ -1300,6 +1301,10 @@ def compact_thermal(result: Dict[str, Any], params: Dict[str, Any],
             comps[str(k)] = {"avg": _f(v.get("avg")), "max": _f(v.get("max")),
                              "min": _f(v.get("min"))}
     cooling = dict(res.get("cooling") or inner.get("cooling") or {})
+    _added_rows = res.get("added_heat") or inner.get("added_heat") or []
+    _heat_path_meta = dict(cooling.get("heat_path") or {})
+    _arm_active = ((_f(params.get("arm_g_w_per_k")) or 0.0) > 0.0
+                   or (_f(_heat_path_meta.get("arm_g_w_per_k")) or 0.0) > 0.0)
     # WHICH EXCITATION's watts this map was solved on.  The loss map arrives
     # with its own provenance (`loss_source`), and on a coupled PWM run that
     # block carries the inverter — so the thermal column can say "these
@@ -1312,6 +1317,10 @@ def compact_thermal(result: Dict[str, Any], params: Dict[str, Any],
     _snap = _snap if isinstance(_snap, dict) else {}
     out = {
         "computed_at": computed_at,
+        # A writer may carry a fresh ownership snapshot. Readers never infer
+        # provenance from legacy params or compacted result fields.
+        **({"provenance": dict(provenance)}
+           if isinstance(provenance, dict) else {}),
         "geometry_fingerprint": fp,
         **_fp2_block(),
         "drive": str(_ls.get("drive") or "sine"),
@@ -1388,7 +1397,15 @@ def compact_thermal(result: Dict[str, Any], params: Dict[str, Any],
                                 "binds_touch_limit", "diameter_mm",
                                 "length_mm", "area_m2", "G_film_W_per_K",
                                 "heat_to_room_W", "contact", "bearings",
+                                "arm_g_w_per_k", "arm_temp_c", "arm_W",
+                                "added_heat_W",
                                 "note")),
+            # Keep the bearing seat's solved temperatures and shifted-body
+            # delta with active added heat/arm records.  This block is omitted
+            # on legacy and zero-source maps so their compact shape is stable.
+            **({"bearing_node": dict(cooling.get("bearing_node") or {})}
+               if (_added_rows or _arm_active)
+               and isinstance(cooling.get("bearing_node"), dict) else {}),
             # `model` tells a map solved on the per-gap Nu from an earlier one
             # (absent) — `cooling_models.GAP_MODEL`.
             "gap": _pick(cooling.get("gap"),
@@ -1421,6 +1438,9 @@ def compact_thermal(result: Dict[str, Any], params: Dict[str, Any],
                                   "mount_W", "housing_convection_W",
                                   "housing_radiation_W", "end_faces_W",
                                   "stator_heat_split", "bearings_W",
+                                  "added_heat_W", "added_heat_sources",
+                                  "heat_to_surroundings_W", "closure_error_W",
+                                  "closure_error_pct",
                                   # legacy names, kept so an old record still
                                   # reads back the way it was written
                                   "P_in_W", "P_out_W", "P_gap_W", "closed")),
@@ -1439,9 +1459,17 @@ def compact_thermal(result: Dict[str, Any], params: Dict[str, Any],
                                 # with how many ends open
                                 "emissivity", "mount_g_w_per_k", "mount_temp_c",
                                 "heat_path", "end_faces", "end_face_sides",
+                                "added_heat", "arm_g_w_per_k", "arm_temp_c",
                                 # where the housing air speed came from
                                 "air_speed_source", "propeller_id",
                                 "propeller_position")),
+        **({"added_heat": list(_added_rows),
+            "added_heat_W": float(res.get("added_heat_W",
+                                           inner.get("added_heat_W", 0.0)) or 0.0),
+            "added_heat_is_fixed_for_this_duty": bool(
+                res.get("added_heat_is_fixed_for_this_duty",
+                        inner.get("added_heat_is_fixed_for_this_duty", False)))}
+           if _added_rows else {}),
         # PROPELLER SLIPSTREAM COOLING (`propeller_air`, owner 2026-10-25): the
         # propeller and the air speed it gave, so the report can name the
         # cooling instead of printing a bare m/s.  Absent on every other mode.
@@ -1466,7 +1494,8 @@ DUTY_CYCLE_MAX_SAMPLES = 400
 #: this file too.
 _DC_SPEC_KEYS = ("kind", "cycle_s", "ed_pct", "ed_given", "t_on_s", "rest_duty",
                  "calibration_duty", "t_start_c", "n_cycles_max", "duration_s",
-                 "note", "segments")
+                 "note", "segments", "added_heat", "added_heat_W",
+                 "added_heat_is_fixed_for_this_duty")
 _DC_SEGMENT_KEYS = ("duty", "t_s", "rpm", "coil_ref_c", "total_W", "losses_W",
                     "note")
 _DC_NETWORK_KEYS = ("G_W_per_K", "areas_m2", "C_J_per_K", "cp_sources",
@@ -1479,7 +1508,8 @@ _DC_NETWORK_KEYS = ("G_W_per_K", "areas_m2", "C_J_per_K", "cp_sources",
                     # conductance rather than a small one.  ``merged`` above
                     # stays for the records written before this existed.
                     "links", "link_kinds", "active_nodes",
-                    "calibration_duty", "notes")
+                    "calibration_duty", "notes", "virtual_sink_flows",
+                    "t_start_extra_c")
 _DC_CYCLE_SCALARS = ("converged", "n_cycles", "residual_K", "closure_pct",
                      "winding_hot_peak_c", "winding_hot_mean_c", "note",
                      "n_solved", "n_samples")
@@ -1514,6 +1544,7 @@ _DC_POINT_KEYS = ("rpm", "I_phase_rms", "current_arms", "gamma_deg",
                   "coil_temp_c", "magnet_temp_c", "cooling_mode",
                   "ambient_temp", "bore_mode", "end_faces", "end_face_sides",
                   "emissivity", "mount_g_w_per_k", "mount_temp_c", "heat_path",
+                  "added_heat", "arm_g_w_per_k", "arm_temp_c",
                   "h_conv",
                   "calibration_duty", "calibration_source",
                   "n_steps_per_period", "n_periods", "mesh_size_mm",
@@ -2148,12 +2179,13 @@ def compact_coupled(out: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def note_thermal(result: Dict[str, Any], params: Dict[str, Any],
-                 fp: Optional[str], computed_at: Optional[str] = None) -> bool:
+                 fp: Optional[str], computed_at: Optional[str] = None,
+                 provenance: Optional[Dict[str, Any]] = None) -> bool:
     ctx = active_context()
     if ctx is None:
         return False
     return record(*ctx, "thermal",
-                  compact_thermal(result, params, fp, computed_at))
+                  compact_thermal(result, params, fp, computed_at, provenance))
 
 
 def note_duty_cycle(record_: Dict[str, Any], params: Dict[str, Any],

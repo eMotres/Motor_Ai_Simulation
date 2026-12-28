@@ -262,6 +262,11 @@ export interface ThermalHeatPath {
   h_conv?: number;
   h_rad?: number;
   G_film_W_per_K?: number;
+  /** Optional added housing source and held arm sink, present only when active. */
+  added_heat_W?: number;
+  arm_g_w_per_k?: number;
+  arm_temp_c?: number;
+  arm_W?: number;
   heat_to_room_W?: number;
   contact?: { h_W_per_m2K?: number; G_W_per_K?: number; heat_W?: number } | null;
   bearings?: { G_W_per_K?: number; heat_W?: number; n_bearings?: number;
@@ -402,6 +407,15 @@ export interface ThermalHeatBudget {
   /** where the STATOR side's heat went (2026-09-14) — absent on an older result */
   stator_heat_split?: ThermalStatorHeatSplit;
   losses_W?: number;
+  /** Authoritative motor-loss total, including bearing-node friction when present. */
+  losses_total_W?: number;
+  losses_at_bearing_nodes_W?: number;
+  /** External sources are separate from motor electromagnetic losses. */
+  added_heat_W?: number;
+  added_heat_sources?: { name: string; added_heat_W: number; into: string }[];
+  heat_to_surroundings_W?: number;
+  closure_error_W?: number;
+  closure_error_pct?: number;
   housing_W?: number;
   /** which half of the housing's watts left as convection and which as light.
    *  Only the still-air film has two mechanisms; every other mode reports its
@@ -624,6 +638,9 @@ export interface ThermalPayload {
   P_fe_W?: number;
   P_mag_eddy_W?: number;
   P_loss_total_W?: number;
+  /** Original source labels are retained in the solved answer. */
+  added_heat?: { name: string; W: number; into: string }[];
+  added_heat_W?: number;
 
   /* ── sector solve → full ring ─────────────────────────────────────────── */
   n_sectors?: number;

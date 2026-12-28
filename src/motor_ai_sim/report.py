@@ -3931,6 +3931,13 @@ def heat_chart_caption(res: Dict[str, Any], inner: Dict[str, Any]) -> str:
     """The waterfall's caption, with the hatched-bar sentence only when the
     bar is actually drawn — the caption and the drawing read one number."""
     nm = heat_not_in_map_w(res, inner)
+    cooling = (res or {}).get("cooling") or (inner or {}).get("cooling") or {}
+    budget = cooling.get("heat_budget") or {}
+    if "added_heat_W" in budget:
+        tail = "; input includes %s of external heat; it remains separate from motor losses" % _fmt(budget.get("added_heat_W"), 1, "W")
+        if nm is not None:
+            tail += "; hatched = %s of mechanical heat outside this 2-D section" % _fmt(nm, 0, "W")
+        return HEAT_CHART_CAPTION_PLAIN.rstrip(".") + tail + "."
     if nm is None:
         return HEAT_CHART_CAPTION_PLAIN
     return HEAT_CHART_CAPTION_PLAIN.rstrip(".") + (
@@ -3951,6 +3958,14 @@ def heat_chart_caption_pair(l_res: Optional[Dict[str, Any]],
     """
     a = heat_not_in_map_w(l_res or {}, l_inner or {})
     b = heat_not_in_map_w(r_res or {}, r_inner or {})
+    active = []
+    for label, res, inner in (("left", l_res or {}, l_inner or {}), ("right", r_res or {}, r_inner or {})):
+        cooling = res.get("cooling") or inner.get("cooling") or {}
+        budget = cooling.get("heat_budget") or {}
+        if "added_heat_W" in budget:
+            active.append("%s: %s external heat" % (label, _fmt(budget.get("added_heat_W"), 1, "W")))
+    if active:
+        return HEAT_CHART_CAPTION_PLAIN.rstrip(".") + "; input includes " + " / ".join(active) + "; shown separately from motor losses."
     if a is None and b is None:
         return HEAT_CHART_CAPTION_PLAIN
     # ONE SIDE ONLY IS SAID IN WORDS (CS-1, audit v6).  The "— / 963 W" form
@@ -3984,8 +3999,14 @@ def _heat_waterfall_png(res: Dict[str, Any], inner: Dict[str, Any],
     # `P_loss_total_W` instead (the electromagnetic total) made the bars miss by
     # the mechanical watts that DO sit in the map, and the chart then showed
     # more heat leaving than entering.
-    p_in = _numf(budget.get("losses_W")) or _numf(budget.get("P_in_W"))
-    if p_in is None:
+    _external_active = "added_heat_W" in budget
+    if _external_active:
+        _motor_total = _numf(budget.get("losses_total_W"))
+        _added_total = _numf(budget.get("added_heat_W"))
+        p_in = (_motor_total + _added_total) if _motor_total is not None and _added_total is not None else None
+    else:
+        p_in = _numf(budget.get("losses_W")) or _numf(budget.get("P_in_W"))
+    if p_in is None and not _external_active:
         p_in = _numf((res or {}).get("P_loss_total_W")
                      or (inner or {}).get("P_loss_total_W"))
     if not p_in:
@@ -4002,12 +4023,19 @@ def _heat_waterfall_png(res: Dict[str, Any], inner: Dict[str, Any],
             ("Mount", _numf((cooling.get("mount") or {}).get("heat_removed_W"))),
             ("End faces",
              _numf((cooling.get("end_faces") or {}).get("heat_removed_W")))]
-    outs = [(n, v) for n, v in outs if v]
+    if _external_active:
+        _surroundings = _numf(budget.get("heat_to_surroundings_W"))
+        _closure = _numf(budget.get("closure_error_W"))
+        if p_in is None or _surroundings is None or _closure is None:
+            return None
+        outs = [("Heat to surroundings", _surroundings)]
+    else:
+        outs = [(n, v) for n, v in outs if v]
     if not outs:
         return None
     try:
         import numpy as np
-        names = ["Losses in"] + [n for n, _v in outs] + ["Residual"]
+        names = (["Motor loss + added heat"] if _external_active else ["Losses in"]) + [n for n, _v in outs] + ["Residual"]
         left = float(p_in)
         bottoms, heights, cols = [0.0], [left], ["#e0821a"]
         for _n, v in outs:
@@ -4015,7 +4043,7 @@ def _heat_waterfall_png(res: Dict[str, Any], inner: Dict[str, Any],
             bottoms.append(left)
             heights.append(abs(float(v)))
             cols.append("#2e86ff")
-        resid = _numf(budget.get("residual_W"))
+        resid = (_closure if _external_active else _numf(budget.get("residual_W")))
         resid = left if resid is None else float(resid)
         bottoms.append(0.0)
         heights.append(abs(resid))
@@ -4324,6 +4352,10 @@ def _cell_style(size: float, *, head: bool, first: bool):
         textColor=colors.white if head else colors.black)
 
 
+class _SafeReportCell(str):
+    """Plain dynamic data that must be escaped before ReportLab markup parsing."""
+
+
 def _cell_paragraph(s: str, style):
     """One table cell as a WRAPPING paragraph.
 
@@ -4339,6 +4371,9 @@ def _cell_paragraph(s: str, style):
     failing the whole build.
     """
     from reportlab.platypus import Paragraph
+    if isinstance(s, _SafeReportCell):
+        from xml.sax.saxutils import escape
+        return Paragraph(_txt(escape(str(s))), style)
     try:
         return Paragraph(_txt(s), style)
     except Exception:                                       # noqa: BLE001
@@ -14113,6 +14148,16 @@ def thermal_budget_rows(res: Dict[str, Any],
     brows.append(["Losses put in (the loss map's integral)", _fmt(
         budget.get("losses_W") or budget.get("P_in_W")
         or res.get("P_loss_total_W", inner.get("P_loss_total_W")), 1)])
+    _added = _report_added_heat(res, inner)
+    _external_active = "added_heat_W" in budget
+    if _external_active:
+        brows.append(["Total motor losses (including bearing nodes)",
+                      _fmt(budget.get("losses_total_W"), 1)])
+        brows.append(["Added external heat (not motor loss)", _fmt(budget.get("added_heat_W"), 1)])
+    if _added:
+        for _row in _added:
+            brows.append([_SafeReportCell("  %s into %s (external heat)" %
+                                          (str(_row["name"]), str(_row["into"]).replace("_", " "))), _fmt(_row["W"], 1)])
     if budget.get("mech_loss_in_map_W"):
         brows.append(["  of which mechanical (bearing seats, gap windage)",
                       _fmt(budget.get("mech_loss_in_map_W"), 1)])
@@ -14179,8 +14224,13 @@ def thermal_budget_rows(res: Dict[str, Any],
             _b = _ef.get(_k)
             if isinstance(_b, dict) and _b.get("heat_removed_W") is not None:
                 brows.append([_lbl, _fmt(_b.get("heat_removed_W"), 1)])
-    _resid = heat_budget_residual_w(cooling)
-    if _resid is not None:
+    _resid = heat_budget_residual_w(cooling, added_heat_w=(sum(float(row["W"]) for row in _added) if _added else 0.0))
+    if _external_active:
+        brows.append(["Heat to surroundings", _fmt(_heat_removed_total(cooling), 1)])
+        brows.append(["Heat closure (motor loss + added heat − surroundings)", _fmt(_resid, 1)])
+        brows.append(["Heat closure [% of motor loss + added heat]",
+                      _fmt(budget.get("closure_error_pct"), 2, "%")])
+    elif _resid is not None:
         brows.append(["Residual, in − out (closure error)", _fmt(_resid, 1)])
     if budget.get("P_gap_W") is not None:
         brows.append(["Across the air gap", _fmt(budget.get("P_gap_W"), 2)])
@@ -19599,19 +19649,64 @@ def thermal_is_translated(t: Any) -> bool:
             or bool(t.get("translated")))
 
 
-def heat_budget_residual_w(cooling: Optional[Dict[str, Any]]) -> Optional[float]:
+def _report_added_heat(res: Any, inner: Any = None) -> List[Dict[str, Any]]:
+    """Validated positive named heat rows for report display; names stay presentation-only."""
+    from motor_ai_sim.thermal_added_heat import normalize_added_heat
+    candidates = []
+    for source in (res, inner):
+        if isinstance(source, dict):
+            candidates.append(source.get("added_heat"))
+            cooling = source.get("cooling") if isinstance(source.get("cooling"), dict) else {}
+            budget = cooling.get("heat_budget") if isinstance(cooling.get("heat_budget"), dict) else {}
+            named = budget.get("added_heat_sources")
+            if isinstance(named, (list, tuple)):
+                candidates.append([{"name": row.get("name"), "W": row.get("added_heat_W"),
+                                    "into": row.get("into")} for row in named if isinstance(row, dict)])
+    for candidate in candidates:
+        if isinstance(candidate, (list, tuple)):
+            try:
+                normalized = [dict(row) for row in normalize_added_heat(candidate)
+                              if float(row.get("W") or 0.0) > 0.0]
+                if normalized:
+                    return normalized
+            except (TypeError, ValueError):
+                continue
+    return []
+
+
+def _heat_removed_total(cooling: Optional[Dict[str, Any]]) -> Optional[float]:
+    cooling = cooling if isinstance(cooling, dict) else {}
+    budget = cooling.get("heat_budget") if isinstance(cooling.get("heat_budget"), dict) else {}
+    if "added_heat_W" in budget:
+        return _numf(budget.get("heat_to_surroundings_W"))
+    keys = ("outer", "inner", "shaft_ends", "mount", "end_faces", "end_windings", "slot_channels")
+    values = [_numf((cooling.get(k) or {}).get("heat_removed_W"))
+              for k in keys if isinstance(cooling.get(k), dict)]
+    values = [value for value in values if value is not None]
+    return sum(values) if values else None
+
+
+def heat_budget_residual_w(cooling: Optional[Dict[str, Any]], added_heat_w: float = 0.0) -> Optional[float]:
     """The REAL closure of a map's heat budget: heat put in minus every path's heat out (owner 2026-10-26, B06) -
     never the stored ``residual_W`` when that was forced.  ``None`` when the record has no input or no path."""
     cooling = cooling if isinstance(cooling, dict) else {}
     b = cooling.get("heat_budget") or {}
+    if "added_heat_W" in b:
+        return _numf(b.get("closure_error_W"))
+    if added_heat_w:
+        # An active external source without the solver's authoritative whole-
+        # system accounting cannot be closed from the legacy surface rows.
+        return None
     pin = _numf(b.get("losses_W") or b.get("P_in_W"))
     outs = [_numf((cooling.get(k) or {}).get("heat_removed_W"))
             for k in ("outer", "inner", "shaft_ends", "mount", "end_faces", "end_windings", "slot_channels")
             if isinstance(cooling.get(k), dict)]
     outs = [o for o in outs if o is not None]
-    if pin is None or not outs:
+    if pin is None:
+        return _numf(b.get("residual_W")) if not added_heat_w else None
+    if not outs and not added_heat_w:
         return _numf(b.get("residual_W"))
-    return pin - sum(outs)
+    return pin + float(added_heat_w or 0.0) - sum(outs)
 
 
 def thermal_basis_cell(t: Any) -> str:
@@ -19705,9 +19800,40 @@ def thermal_compare_rows(cols: List[Dict[str, Any]]
     def _budget(c, k):
         return _g(_t(c) or {}, "cooling.heat_budget." + k)
 
+    def _added(c):
+        return _report_added_heat(_t(c) or {})
+
+    def _external_active(c):
+        t = _t(c) or {}
+        return "added_heat_W" in ((_g(t, "cooling.heat_budget") or {}) if isinstance(_g(t, "cooling.heat_budget"), dict) else {})
+
     R("Losses put into the map [W]",
       lambda c: (_budget(c, "losses_W") or _budget(c, "P_in_W")
                  or (_t(c) or {}).get("P_loss_total_W")))
+    if any(_external_active(c) for c in cols):
+        R("Total motor losses (including bearing nodes) [W]",
+          lambda c: _budget(c, "losses_total_W"))
+        R("Added external heat (not motor loss) [W]",
+          lambda c: _budget(c, "added_heat_W"))
+        # One row per stored source, retaining its original name and destination.
+        _source_specs = []
+        for _c in cols:
+            _seen = {}
+            for _row in _added(_c):
+                _key = (str(_row.get("name") or ""), str(_row.get("into") or ""))
+                _ordinal = _seen.get(_key, 0)
+                _seen[_key] = _ordinal + 1
+                _spec = (_key[0], _key[1], _ordinal)
+                if _spec not in _source_specs:
+                    _source_specs.append(_spec)
+        for _name, _into, _ordinal in _source_specs:
+            _suffix = " (%d)" % (_ordinal + 1) if _ordinal else ""
+            R(_SafeReportCell("Added heat: %s into %s%s [W]" % (_name, _into.replace("_", " "), _suffix)),
+              lambda c, n=_name, p=_into, idx=_ordinal: [row["W"] for row in _added(c)
+                                                         if str(row.get("name") or "") == n
+                                                         and str(row.get("into") or "") == p][idx]
+              if len([row for row in _added(c) if str(row.get("name") or "") == n
+                      and str(row.get("into") or "") == p]) > idx else None)
     # …AGAINST THE DUTY'S EM RUN (B06): two different records, both named, so a map driven by other losses shows
     R("EM run loss of this point [W]", lambda c: _g(c.get("em") or {}, "P_loss_total_W"))
     R("  of which copper [W]", lambda c: (_t(c) or {}).get("P_cu_W"))
@@ -19776,7 +19902,17 @@ def thermal_compare_rows(cols: List[Dict[str, Any]]
         R(_lbl, lambda c, k=_k: _g(_t(c) or {},
                                    "cooling.end_faces.%s.heat_removed_W" % k))
     R("Budget residual, in − out [W]",
-      lambda c: heat_budget_residual_w((_t(c) or {}).get("cooling")), 1)
+      lambda c: (None if _external_active(c) else
+                 heat_budget_residual_w((_t(c) or {}).get("cooling"),
+                                        sum(float(row["W"]) for row in _added(c)))), 1)
+    if any(_external_active(c) for c in cols):
+        R("Heat to surroundings [W]",
+          lambda c: _heat_removed_total((_t(c) or {}).get("cooling")), 1)
+        R("Heat closure [W]",
+          lambda c: heat_budget_residual_w((_t(c) or {}).get("cooling"),
+                                           sum(float(row["W"]) for row in _added(c))), 1)
+        R("Heat closure [% of motor loss + added heat]",
+          lambda c: _budget(c, "closure_error_pct"), 2)
     R("Rotor heat out across the gap [W]",
       lambda c: _g(_t(c) or {}, "cooling.heat_budget.rotor_heat_split.gap_W"), 1)
     R("…as a share of the rotor's loss [%]",

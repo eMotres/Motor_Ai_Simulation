@@ -143,10 +143,10 @@ def strip(r):
 
 
 def comparable(r):
-    """The whole result, minus the stamp and wall-clock noise, as JSON."""
+    """The whole result, minus the stamp, the record of what was asked for and wall-clock noise, as JSON."""
     def clean(x):
         if isinstance(x, dict):
-            return {k: clean(v) for k, v in x.items() if not any(s in k for s in ("time", "wall", "elapsed", "computed", "run_id"))}
+            return {k: clean(v) for k, v in x.items() if k != "provenance" and not any(s in k for s in ("time", "wall", "elapsed", "computed", "run_id"))}
         if isinstance(x, (list, tuple)):
             return [clean(v) for v in x]
         return x
@@ -166,7 +166,8 @@ def test_the_cache_key_grows_only_with_zones(em_run):
 def test_empty_zones_and_zones_equal_to_the_scalars_reproduce_the_scalar_result(em_run):
     scalar = solve(open_air_speed_mps=8.0)
     # with no zone given every speed keeps today's value: the same result
-    assert comparable(solve(open_air_speed_mps=8.0, air_zones=Z({}))) == comparable(scalar)
+    empty = solve(open_air_speed_mps=8.0, air_zones=Z({}))
+    assert comparable(empty) == comparable(scalar) and empty["provenance"] == scalar["provenance"]
     # three zones all set to the scalar values go through the same code path: the same result, bit for bit
     same = solve(air_zones=Z({"housing_outer": 5.0, "stator_ends": 8.0}))
     assert comparable(same) == comparable(scalar)

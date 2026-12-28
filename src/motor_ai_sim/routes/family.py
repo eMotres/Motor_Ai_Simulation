@@ -2482,6 +2482,9 @@ class DutySpec(BaseModel):
     # kept, not dropped, because it has to outrank an older stored pick.
     # Absent → the previous save's dict survives, same rule as `mesh`/`result`.
     materials: Optional[dict] = None
+    # Duty-level external thermal sources, independent of excitation-specific
+    # mesh/result snapshots. Missing on old duties leaves legacy heatPath alone.
+    thermal_settings: Optional[dict] = None
     # THIS DUTY's DUTY CYCLE — what the machine actually does with the point:
     # S1 (continuous), S2 (one pull of t_on_s), S3 (ED % of cycle_s, resting at
     # `rest_duty` or unpowered), or an explicit `segments` list.  A robot joint
@@ -4611,10 +4614,72 @@ def _card_number(v: Any) -> float:
     return round(x, decimals(x))
 
 
+def _normalize_duty_thermal_settings(value: Any) -> Dict[str, Any]:
+    """Validate the four duty-owned external heat inputs for catalog storage."""
+    if not isinstance(value, dict):
+        raise HTTPException(422, detail="duty thermal_settings must be an object")
+    allowed = {"addedHeat", "armGWPerK", "armTempC", "heatPath"}
+    extra = sorted(str(k) for k in value if k not in allowed)
+    if extra:
+        raise HTTPException(422, detail="unknown duty thermal_settings field(s): "
+                            + ", ".join(extra))
+    out: Dict[str, Any] = {}
+    rows: List[Dict[str, Any]] = []
+    if "addedHeat" in value:
+        from motor_ai_sim.thermal_added_heat import normalize_added_heat
+        raw = value["addedHeat"]
+        if isinstance(raw, str):
+            try:
+                import json
+                raw = json.loads(raw) if raw.strip() else []
+            except (TypeError, ValueError) as exc:
+                raise HTTPException(422, detail="duty addedHeat is not valid JSON: %s" % exc)
+        try:
+            rows = normalize_added_heat(raw)
+            import json
+            out["addedHeat"] = json.dumps(rows, separators=(",", ":"))
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(422, detail="invalid duty addedHeat: %s" % exc)
+    if "armGWPerK" in value:
+        raw = value["armGWPerK"]
+        try:
+            arm_g = 0.0 if raw is None or str(raw).strip() == "" else float(raw)
+        except (TypeError, ValueError):
+            raise HTTPException(422, detail="duty armGWPerK must be finite and >= 0")
+        if not math.isfinite(arm_g) or arm_g < 0.0:
+            raise HTTPException(422, detail="duty armGWPerK must be finite and >= 0")
+        out["armGWPerK"] = str(arm_g)
+    if "armTempC" in value:
+        raw = value["armTempC"]
+        if raw is None or str(raw).strip() == "":
+            out["armTempC"] = ""
+        else:
+            try:
+                temp = float(raw)
+            except (TypeError, ValueError):
+                raise HTTPException(422, detail="duty armTempC must be finite")
+            if not math.isfinite(temp):
+                raise HTTPException(422, detail="duty armTempC must be finite")
+            out["armTempC"] = str(temp)
+    if "heatPath" in value:
+        from motor_ai_sim.thermal_settings import HEAT_PATHS
+        path = str(value["heatPath"] or "").strip().lower()
+        if path not in HEAT_PATHS:
+            raise HTTPException(422, detail="duty heatPath must be one of: "
+                                + ", ".join(HEAT_PATHS))
+        out["heatPath"] = path
+    # Nothing added = nothing stored: the duty record stays what it was, and its
+    # heat path goes on following the motor's cooling.
+    if (not any(float(r["W"]) > 0.0 for r in rows)
+            and not float(out.get("armGWPerK") or 0.0) > 0.0):
+        return {}
+    return out
+
+
 #: What ``_upsert_duty`` writes, keeps or drops by its own rules; every other key of a stored duty survives a re-save untouched.
 _DUTY_SAVE_KEYS = frozenset((
     "name", "mode", "saved_at", "current_arms", "rpm", "gamma_deg", "note", "kind", "torque_nm", "power_kw", "star_delta",
-    "result", "primary_drive", "mesh", "summary", "materials", "duty_cycle", "solved_on", "runs"))
+    "result", "primary_drive", "mesh", "summary", "materials", "thermal_settings", "duty_cycle", "solved_on", "runs"))
 
 
 def _follow_stack_name(die: str, cfg: str, doc: dict, _w: dict) -> Optional[str]:
@@ -4659,6 +4724,8 @@ def _upsert_duty(req: DutyCreate, _w: dict, *, may_move: bool = True, check_targ
     _cc_stale = None        # {"stored", "derived"} when a LOCKED configuration holds a stale count (reported, not written)
     c = _load_yaml(p, "configuration")
     d = req.duty
+    if d.thermal_settings is not None:
+        d.thermal_settings = _normalize_duty_thermal_settings(d.thermal_settings)
     if d.mode not in ("motor", "generator"):
         raise HTTPException(422, detail="duty mode must be 'motor' or 'generator'")
     _defined_build = False     # set only when this save DEFINES a legacy build
@@ -4968,9 +5035,11 @@ def _upsert_duty(req: DutyCreate, _w: dict, *, may_move: bool = True, check_targ
     # previous save's copy survives, same rule as `result`.  MATERIALS and the
     # DUTY CYCLE are not excitation-specific — they are what this duty is made
     # of, and what the machine does with it — so they are written either way.
-    for k in ("mesh", "summary", "materials", "duty_cycle"):
+    for k in ("mesh", "summary", "materials", "thermal_settings", "duty_cycle"):
         v = getattr(d, k, None)
-        if v is not None and (_is_primary or k in ("materials", "duty_cycle")):
+        if k == "thermal_settings" and v is not None and not v:
+            continue                    # stated and empty: the added heat was taken off
+        if v is not None and (_is_primary or k in ("materials", "thermal_settings", "duty_cycle")):
             entry[k] = dict(v)
         elif prev and prev.get(k):
             entry[k] = prev[k]

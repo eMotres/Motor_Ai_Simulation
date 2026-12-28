@@ -22,6 +22,18 @@ export interface ThermalAnchor {
   computed_at?: string | null;
 }
 
+/** A stored duty has external heat the legacy lumped network cannot represent. */
+export interface ThermalAnchorRefusal {
+  status: 'refused';
+  code: 'configure_anchor_external_heat_unsupported';
+  reason: string;
+  source_names: string[];
+  added_heat: Array<{ name: string; W: number; into: string }>;
+  arm_g_w_per_k: number;
+}
+
+export type ThermalAnchorAnswer = ThermalAnchor | ThermalAnchorRefusal | null;
+
 export interface LossRatios { cu: number; rotor: number; total: number }
 
 /** record / page at the record's point, per path (1 where the page has nothing to scale) */

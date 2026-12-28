@@ -16,6 +16,20 @@ MACHINE = {"A": {"card": "61811-2RS1"}, "B": {"card": "61811-2RS1"}, "lubricatio
 POINT = {"rpm": 3000.0, "I_phase_rms": 40.0, "gamma_deg": 5.0}
 STEADY = {"winding": {"avg": 150.0, "max": 160.0}, "stator": {"avg": 110.0, "max": 120.0}, "rotor": {"avg": 100.0, "max": 104.0},
           "magnet": {"avg": 101.0, "max": 103.0}, "shaft": {"avg": 97.0, "max": 99.0}}
+COOLING_ID = {"cooling_mode": "air", "air_speed_mps": 5.0}
+MATERIALS_ID = {"assignment": {"stator_core": "synthetic"},
+                "cards": {"stator_core": {"k": 20.0}},
+                "insulation": {}, "slot_k": 0.0}
+BEARING_ID = {"raw": MACHINE, "assignment": MACHINE,
+              "cards": {}, "lubricants": {}}
+
+
+def _map_provenance(fp, params, result):
+    from motor_ai_sim.thermal_map_identity import capture
+
+    return capture(geometry_fingerprint=fp, point=params, cooling=COOLING_ID,
+                   bearings=BEARING_ID, materials=MATERIALS_ID,
+                   state=str(result.get("state") or "steady"))
 
 
 def _solved(bearing=90.0, **parts):
@@ -27,17 +41,31 @@ def _solved(bearing=90.0, **parts):
 @pytest.fixture
 def last_map(monkeypatch):
     """``last_map(result, **point)``: what the workspace remembers."""
+    from motor_ai_sim import mech_losses as ml
+    from motor_ai_sim import thermal_map_identity as identity
     from motor_ai_sim.routes import thermal as th
+
+    monkeypatch.setattr(ml, "_cooling_of_this_request", lambda authorization=None: dict(COOLING_ID))
+    monkeypatch.setattr(identity, "effective_bearing_identity", lambda raw: {
+        "raw": dict(raw or {}), "assignment": dict(raw or {}),
+        "cards": {}, "lubricants": {}})
+    monkeypatch.setattr(identity, "effective_material_identity",
+                        lambda **_kw: dict(MATERIALS_ID))
 
     def remember(result, fp="MINE", **point):
         monkeypatch.setattr(th, "_load_last", lambda: None)
-        monkeypatch.setattr(th, "_LAST", {"field": {"geometry_fingerprint": fp, "params": {**POINT, "coil_temp_c": 150.0, **point}, "result": result}})
+        params = {**POINT, "coil_temp_c": 150.0, **point}
+        monkeypatch.setattr(th, "_LAST", {"field": {
+            "geometry_fingerprint": fp, "params": params, "result": result,
+            "provenance": _map_provenance(fp, params, result)}})
     return remember
 
 
 def _resolve(point=POINT, fp="MINE", machine=MACHINE, **over):
     from motor_ai_sim.mech_losses import resolve_bearing_temp
-    return resolve_bearing_temp(machine, geometry_fingerprint=fp, point=None if point is None else {**point, **over})
+    return resolve_bearing_temp(machine, geometry_fingerprint=fp,
+                                point=None if point is None else {**point, **over},
+                                cooling_identity=COOLING_ID, materials=MATERIALS_ID, slot_k=0.0)
 
 
 # ── which map ──
@@ -241,4 +269,82 @@ def test_a_thermal_solve_asks_for_its_own_point(monkeypatch):
     monkeypatch.setattr(th, "_resolve_mech_losses", resolve)
     with pytest.raises(_Stop):
         th.solve_thermal_field(rpm=2600.0, I_phase_rms=12.0, gamma_deg=3.0, cooling_mode="air", air_speed_mps=5.0)
+    cooling = seen[0].pop("cooling_identity")
+    assert (cooling["cooling_mode"], cooling["air_speed_mps"]) == ("air", 5.0)
+    seen[0].pop("slot_k", None)
     assert seen == [{"rpm": 2600.0, "bearing_temp_c": None, "point": {"rpm": 2600.0, "I_phase_rms": 12.0, "gamma_deg": 3.0}}]
+
+
+# ── the same point is not enough: everything that shaped the map must be the same ──
+
+PANELS = {
+    "air": {"coolMode": "air", "airSpeed": "7", "ambientT": "30"},
+    "propeller": {"coolMode": "air", "airSpeedSource": "propeller", "propellerId": "made-up", "ambientT": "25"},
+    "open frame": {"coolMode": "air", "airSpeed": "20", "frame": "open", "boreMode": "air", "boreAirSpeed": "20"},
+    "jacket": {"coolMode": "liquid", "flowLpm": "8", "tIn": "45", "boreMode": "liquid", "boreFlowLpm": "3"},
+    "film": {"coolMode": "manual", "hConv": "900", "shaftExtMm": "12"},
+    "robot": {"coolMode": "robotics", "heatPath": "both", "ambientT": "40", "endFaceSides": "1"},
+    "robot on an arm": {"coolMode": "robotics", "heatPath": "housing", "armGWPerK": "0.3", "armTempC": "35",
+                        "addedHeat": '[{"name":"gear","W":4,"into":"housing"},{"name":"drag","W":1,"into":"shaft"}]'},
+    "sleeve": {"coolMode": "liquid", "flowLpm": "8", "statorOd": "sleeve_contact"},
+}
+
+
+@pytest.fixture
+def own_map(monkeypatch):
+    """A remembered map with the REAL ownership functions: solved at the solver's defaults plus what the panel sends."""
+    import inspect
+    from motor_ai_sim import mech_losses as ml
+    from motor_ai_sim import thermal_map_identity as identity
+    from motor_ai_sim.routes import thermal as th
+    from motor_ai_sim.thermal_settings import cooling_fields
+
+    defaults = {k: p.default for k, p in inspect.signature(th.solve_thermal_field).parameters.items() if k in identity.COOLING_KEYS}
+
+    def remember(panel, machine=MACHINE):
+        result = _solved(120.0)
+        params = {**POINT, "coil_temp_c": 150.0}
+        monkeypatch.setattr(th, "_load_last", lambda: None)
+        monkeypatch.setattr(th, "_LAST", {"field": {
+            "geometry_fingerprint": "MINE", "params": params, "result": result,
+            "provenance": identity.capture(geometry_fingerprint="MINE", point=params, cooling={**defaults, **cooling_fields(panel)},
+                                           bearings=identity.effective_bearing_identity(machine), materials=identity.effective_material_identity(slot_k=0.0))}})
+
+    def now(panel, machine=MACHINE):
+        monkeypatch.setattr(ml, "_cooling_of_this_request", lambda authorization=None: cooling_fields(panel))
+        return ml.resolve_bearing_temp(machine, geometry_fingerprint="MINE", point=POINT)
+    return remember, now
+
+
+@pytest.mark.parametrize("name", sorted(PANELS))
+def test_a_plain_run_recognises_the_map_of_its_own_cooling(own_map, name):
+    remember, now = own_map
+    remember(PANELS[name])
+    t, source, note = now(PANELS[name])
+    assert (t, source) == (120.0, "thermal"), note
+
+
+@pytest.mark.parametrize("change, clause", [
+    ({"ambientT": "41"}, "ambient temperature"),
+    ({"heatPath": "housing"}, "heat_path"),
+    ({"armGWPerK": "0.2"}, "arm boundary"),
+    ({"addedHeat": '[{"name":"gear","W":4,"into":"housing"}]'}, "added heat"),
+    ({"coolMode": "air", "airSpeed": "5"}, "cooling")])
+def test_a_map_of_another_cooling_is_not_this_runs(own_map, change, clause):
+    remember, now = own_map
+    remember(PANELS["robot"])
+    t, source, note = now({**PANELS["robot"], **change})
+    assert (t, source) == (70.0, "default") and clause in note
+
+
+def test_a_map_of_the_other_seal_is_not_this_runs(own_map):
+    """The same size with other seals has another friction: 2RS1 against 2RZ.  A card nobody can read decides nothing either."""
+    remember, now = own_map
+
+    def pair(card):
+        return {**MACHINE, "A": {"card": card}, "B": {"card": card}}
+    remember(PANELS["film"], pair("61814-2RS1"))
+    assert now(PANELS["film"], pair("61814-2RS1"))[:2] == (120.0, "thermal")
+    for other in ("61814-2RZ", "61811-2RS1"):
+        t, source, note = now(PANELS["film"], pair(other))
+        assert (t, source) == (70.0, "default") and "does not match the current bearings" in note

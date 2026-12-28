@@ -147,6 +147,7 @@ const COMPLETE = {
   flowLpm: '8', boreMode: 'none', boreAirSpeed: '0', boreFluid: 'water', boreTIn: '30',
   boreFlowLpm: '4', shaftExtMm: '0', shaftExtSides: '2', frame: 'housed', openAirSpeed: '0',
   emissivity: '0.9', heatPath: 'housing', endFaces: 'still', endFaceSides: '2',
+  addedHeat: '[]', armGWPerK: '0', armTempC: '',
   statorOd: 'direct', sleeveWallMm: '1.5', sleeveK: '160',
   airSpeedSource: 'manual', propellerId: '', propellerContextKey: '',
 };
@@ -181,6 +182,12 @@ test('hydration: a complete record bound to a motor is adopted; another motor as
   const other = hydrationPlan({ settings: COMPLETE, motor: 'CIANO14 40 new|L12' }, L155);
   assert.equal(other.adoptCooling, true);
   assert.equal(other.needsResync, true);
+});
+
+test('hydration: a record saved before added heat existed is completed by the server, not by the browser', () => {
+  const { addedHeat, armGWPerK, armTempC, ...older } = COMPLETE;
+  assert.deepEqual(hydrationPlan({ settings: older, motor: MKEY }, L155),
+    { adoptCooling: false, owner: null, needsResync: true });
 });
 
 test('follow: only a complete answer for the loaded motor is adopted, with ownership from it', () => {

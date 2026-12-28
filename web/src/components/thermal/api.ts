@@ -89,6 +89,13 @@ export type StatorOdMode = 'direct' | 'sleeve_contact';
  *  follows from it. */
 export type ThermView = 'temp' | 'flux' | 'grad';
 
+/** Fixed whole-machine heat source added to a named physical node. */
+export interface ThermalAddedHeatSource {
+  name: string;
+  W: number;
+  into: 'housing' | 'shaft' | 'bearing_cover_front' | 'bearing_cover_rear';
+}
+
 /* ═══════════════════════════════════════════════════════════════════════════
  * The requests
  * ═══════════════════════════════════════════════════════════════════════════ */
@@ -107,6 +114,12 @@ export interface ThermalRequest {
   /** ambient / air temperature, °C — also the temperature of the air blown
    *  through the bore, because it is the same air */
   ambient_temp: number;
+  /** Named whole-machine heat sources. Omitted while every source is zero. */
+  added_heat?: ThermalAddedHeatSource[];
+  /** Housing-to-arm conductance, W/K; omitted when zero. */
+  arm_g_w_per_k?: number;
+  /** Held arm temperature, °C; omitted to use ambient. */
+  arm_temp_c?: number;
   h_conv?: number;
   air_speed_mps?: number;
   /** The backend derives this from the request's RPM when set to propeller. */
@@ -312,11 +325,12 @@ export const isNoEmRun = (e: unknown): boolean =>
 
 async function get<T>(
   path: string,
-  params: Record<string, string | number | boolean | null | undefined>,
+  params: Record<string, unknown>,
 ): Promise<T> {
   const qs = new URLSearchParams();
   Object.entries(params).forEach(([k, v]) => {
-    if (v !== null && v !== undefined) qs.set(k, String(v));
+    if (v !== null && v !== undefined) qs.set(k,
+      k === 'added_heat' && Array.isArray(v) ? JSON.stringify(v) : String(v));
   });
   // The fetch interceptor appends `geo=` only to the simulation/geometry
   // compute routes (see lib/apiAuth.COMPUTE_RE), so this tab attaches the

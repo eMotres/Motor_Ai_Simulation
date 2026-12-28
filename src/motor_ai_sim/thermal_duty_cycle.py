@@ -365,7 +365,10 @@ class Segment:
 
     @property
     def total_W(self) -> float:
-        return float(sum(self.losses.get(n, 0.0) for n in NODES))
+        total = float(sum(self.losses.get(n, 0.0) for n in NODES))
+        if "added_heat_shaft_W" in self.losses:
+            total += float(self.losses.get("added_heat_shaft_W") or 0.0)
+        return total
 
 
 @dataclass(frozen=True)
@@ -456,6 +459,33 @@ def losses_by_node(summary: Mapping[str, Any],
     """
     s = dict(summary or {})
     th = dict(thermal or {})
+    # Added heat is a fixed source for this duty, not motor loss.  Keep it
+    # separate from the rotor's scalable solid-eddy watts all the way into the
+    # integrator.  Cover heat has no transient split in this release.
+    added_shaft_w = 0.0
+    if th.get("added_heat"):
+        from motor_ai_sim.thermal_added_heat import by_place, normalize_added_heat
+        try:
+            added_heat_rows = normalize_added_heat(th.get("added_heat"))
+            added_shaft_w = float(by_place(added_heat_rows).get("shaft") or 0.0)
+        except (TypeError, ValueError) as exc:
+            raise DutyCycleError(
+                "duty_cycle_bad_added_heat",
+                "the stored added-heat input is invalid: %s" % exc,
+                "Re-save this duty with finite, non-negative added heat.")
+        for row in added_heat_rows:
+            if (float(row.get("W") or 0.0) > 0.0
+                    and str(row.get("into") or "") in (
+                        "bearing_cover_front", "bearing_cover_rear")):
+                raise DutyCycleError(
+                    "duty_cycle_bearing_cover_heat_unsupported",
+                    "added heat %r enters the %s bearing cover at the bearing "
+                    "seat. Time-to-limit and duty-cycle networks do not model "
+                    "that source split in this release; the bearing temperature "
+                    "would otherwise be misleading."
+                    % (row.get("name"), row.get("into")),
+                    "Remove that named heat or use a steady thermal map. The "
+                    "seat injection gives a high-side bearing temperature." )
     notes: List[str] = []
     from motor_ai_sim.materials import winding_conductor_from_summary
     _snapshot = th if th.get("winding_rho20_ohm_m") is not None else s
@@ -631,6 +661,11 @@ def losses_by_node(summary: Mapping[str, Any],
                                       if th.get("P_mag_eddy_W") is not None
                                       else "summary (all of P_solid_W)")},
     }
+    if added_shaft_w > 0.0:
+        out["added_heat_shaft_W"] = added_shaft_w
+        out["notes"].append(
+            "%.3f W of named external heat enters the shaft as a fixed source; "
+            "it is not motor loss and is not scaled with current" % added_shaft_w)
     out["total_W"] = round(sum(float(out[n]) for n in NODES), 4)
     # The friction share the bearing holders hand straight to the room: made
     # by the machine, never a node's heat (re-audit R2).  `total_W` stays the
@@ -643,8 +678,12 @@ def losses_by_node(summary: Mapping[str, Any],
 
 
 def node_watts(losses: Mapping[str, Any]) -> Dict[str, float]:
-    """Just the four numbers, out of what :func:`losses_by_node` returned."""
-    return {n: float(losses.get(n, 0.0) or 0.0) for n in NODES}
+    """Four motor nodes plus an optional fixed shaft heat source."""
+    out = {n: float(losses.get(n, 0.0) or 0.0) for n in NODES}
+    added = float(losses.get("added_heat_shaft_W") or 0.0)
+    if added > 0.0:
+        out["added_heat_shaft_W"] = added
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -1105,6 +1144,10 @@ class Network:
     calibration: Dict[str, Any] = field(default_factory=dict)
     notes: List[str] = field(default_factory=list)
     h_sources: Dict[str, str] = field(default_factory=dict)
+    #: Source-shifted references are algebraic sinks, not physical cold-start
+    #: temperatures.  Real held-temperature sources such as an arm stay here.
+    virtual_sink_flows: Tuple[str, ...] = ()
+    t_start_extra_c: Tuple[float, ...] = ()
 
     # -- the active (post-merge) node set ----------------------------------
     @property
@@ -1127,13 +1170,18 @@ class Network:
     def t_start_c(self) -> float:
         """A machine that has been standing: the warmest of the room and its
         coolants, because the pump runs before the motor does."""
-        return max([float(self.t_ambient_c), *map(float, self.sink_c.values())])
+        sinks = [float(v) for k, v in self.sink_c.items()
+                 if k not in self.virtual_sink_flows]
+        return max([float(self.t_ambient_c), *sinks,
+                    *map(float, self.t_start_extra_c)])
 
     @property
     def t_coldest_c(self) -> float:
         """The coldest thing the machine touches."""
-        return min([float(self.t_ambient_c), float(self.t_mount_c),
-                    *map(float, self.sink_c.values())])
+        sinks = [float(v) for k, v in self.sink_c.items()
+                 if k not in self.virtual_sink_flows]
+        return min([float(self.t_ambient_c), float(self.t_mount_c), *sinks,
+                    *map(float, self.t_start_extra_c)])
 
     def link_kinds(self) -> Dict[str, str]:
         """``{w_s|r_s|m_r: kind}`` — one word per internal link."""
@@ -1148,6 +1196,11 @@ class Network:
             "t_mount_c": round(self.t_mount_c, 2),
             **({"sink_c": {k: round(float(v), 2) for k, v in self.sink_c.items()}}
                if self.sink_c else {}),
+            **({"virtual_sink_flows": list(self.virtual_sink_flows)}
+               if self.virtual_sink_flows else {}),
+            **({"t_start_extra_c": [round(float(v), 2)
+                                    for v in self.t_start_extra_c]}
+               if self.t_start_extra_c else {}),
             "emissivity": self.emissivity,
             "d_housing_m": round(self.d_housing_m, 5),
             "hot_spot_offset_K": round(self.hot_spot_offset_k, 2),
@@ -1345,6 +1398,30 @@ def network_from_steady(thermal_result: Mapping[str, Any], *,
     cooling = dict(res.get("cooling") or {})
     budget = dict(cooling.get("heat_budget") or {})
     outer = dict(cooling.get("outer") or {})
+    added_heat_rows = []
+    added_place_w: Dict[str, float] = {}
+    if res.get("added_heat"):
+        from motor_ai_sim.thermal_added_heat import by_place, normalize_added_heat
+        try:
+            added_heat_rows = normalize_added_heat(res.get("added_heat"))
+            added_place_w = by_place(added_heat_rows)
+        except (TypeError, ValueError) as exc:
+            raise DutyCycleError(
+                "duty_cycle_bad_added_heat",
+                "the stored added-heat input is invalid: %s" % exc,
+                "Re-save the thermal map with finite, non-negative added heat.")
+        for row in added_heat_rows:
+            if (float(row.get("W") or 0.0) > 0.0
+                    and str(row.get("into") or "") in (
+                        "bearing_cover_front", "bearing_cover_rear")):
+                raise DutyCycleError(
+                    "duty_cycle_bearing_cover_heat_unsupported",
+                    "added heat %r enters the %s bearing cover at the bearing "
+                    "seat. This network has no time-dependent cover heat split; "
+                    "the bearing temperature would be a high-side estimate."
+                    % (row.get("name"), row.get("into")),
+                    "Remove that named heat for a time-to-limit or duty-cycle "
+                    "network. A steady map can carry it at the bearing seat.")
     if not comps or not budget:
         raise DutyCycleError(
             "no_steady_thermal_map",
@@ -1458,6 +1535,8 @@ def network_from_steady(thermal_result: Mapping[str, Any], *,
     # the magnets' share off the magnet node.  0 on every map before them.
     _bn = dict(cooling.get("bearing_node") or {})
     _bn_delta = dict(_bn.get("delta") or {}) if _bn.get("mode") == "solved" else {}
+    _virtual_sinks: Tuple[str, ...] = ()
+    _start_extra: Tuple[float, ...] = ()
     rch_mag_w = (max(float(budget.get("rotor_channels_magnet_W") or 0.0), 0.0)
                  if surface_fit else 0.0)
     rch_iron_w = (max(float(budget.get("rotor_channels_W") or 0.0)
@@ -1741,13 +1820,95 @@ def network_from_steady(thermal_result: Mapping[str, Any], *,
     if wblk.get("max") is not None and wblk.get("avg") is not None:
         hot_off = float(wblk["max"]) - float(wblk["avg"])
 
-    _dt_house = means["stator"] - sink.get("housing", t_amb)
-    housing_G = housing_w / _dt_house if abs(_dt_house) > 1e-6 else None
-    if sink:
+    _arm_g = max(float(_hp.get("arm_g_w_per_k") or 0.0), 0.0)
+    _arm_t = (t_amb if _hp.get("arm_temp_c") is None
+              else float(_hp.get("arm_temp_c")))
+    _housing_added_w = max(float(_hp.get("added_heat_W") or
+                                 added_place_w.get("housing", 0.0)), 0.0)
+    _source_shift = (_arm_g > 0.0 or _housing_added_w > 0.0
+                     or bool(added_place_w.get("shaft") and _hp.get("contact")))
+    if _source_shift:
+        # THE HOUSING AS ONE ELIMINATED NODE.  Stator (contact), rotor (shaft
+        # and bearings), room, arm, added watts and the holders' share of the
+        # friction all end in it.  Elimination of a node without capacity is
+        # exact and keeps every conductance positive, also where the housing is
+        # the hottest of them; one quotient per path would turn negative there.
+        _contact = dict(_hp.get("contact") or {})
+        _brg_blk = dict(_hp.get("bearings") or {})
+        _film_g = max(float(_hp.get("G_film_W_per_K") or 0.0), 0.0)
+        _contact_g = max(float(_contact.get("G_W_per_K") or 0.0), 0.0)
+        _t_body, _contact_w = _hp.get("t_body_c"), _contact.get("heat_W")
+        if (_film_g <= 0.0 or _contact_g <= 0.0 or _t_body is None
+                or _contact_w is None):
+            raise DutyCycleError(
+                "duty_cycle_no_housing_source_path",
+                "the housing arm or added heat is active, but the solved map "
+                "does not state the housing's temperature, its film and the "
+                "stator contact with its heat.",
+                "Re-solve a map with a housing heat path and its contact data.")
+        _t_body, _contact_w = float(_t_body), float(_contact_w)
+
+        def _leg(watts: float, t_node: float, physical: float) -> float:
+            """The map's own watts over its own temperatures; the stated
+            conductance where the two ends are too close to divide by, or where
+            the surface and the mean of the part lie on both sides."""
+            dt = t_node - _t_body
+            g = watts / dt if abs(dt) > 1.0 else 0.0
+            return g if g > 0.0 else physical
+
+        _g_s = _leg(_contact_w, means["stator"], _contact_g)
+        # Shaft and bearings of the heat path 'both', then the bearing holders.
+        _rotor_w = bearings_w if _brg_blk else 0.0
+        _rotor_phys = max(float(_brg_blk.get("G_W_per_K") or 0.0), 0.0)
+        if _brg_blk:
+            G["r_bearings"] = float(_bn_delta.get("G_rotor_air_W_per_K") or 0.0)
+        _rotor_w += float(_bn_delta.get("rotor_to_body_W") or 0.0)
+        if "P_to_body_W" in _bn_delta:
+            _rotor_phys += max(float(_bn_delta.get("G_rotor_body_W_per_K") or 0.0), 0.0)
+        _g_r = _leg(_rotor_w, means["rotor"], _rotor_phys) if _rotor_phys > 0.0 else 0.0
+        _body_air_g = max(float(_bn_delta.get("G_body_air_W_per_K") or 0.0), 0.0)
+        _q_body = _housing_added_w + float(_bn_delta.get("P_to_body_W") or 0.0)
+        _g_out = _film_g + _body_air_g + _arm_g
+        _t_ref = ((_film_g + _body_air_g) * t_amb + _arm_g * _arm_t + _q_body) / _g_out
+        _in_w = _contact_w + _rotor_w + _q_body
+        _out_w = ((_film_g + _body_air_g) * (_t_body - t_amb)
+                  + _arm_g * (_t_body - _arm_t))
+        _scale = max(abs(_contact_w) + abs(_rotor_w) + _q_body, abs(_out_w))
+        if not abs(_in_w - _out_w) <= max(0.05 * _scale, 0.05):
+            raise DutyCycleError(
+                "duty_cycle_bad_housing_balance",
+                "the solved map's housing does not balance: %.3f W enter it and "
+                "%.3f W leave it, so its paths cannot be carried into a network."
+                % (_in_w, _out_w),
+                "Re-solve the steady map.")
+        _sum = _g_s + _g_r + _g_out
+        housing_G = _g_s * _g_out / _sum
+        sink["housing"] = _t_ref
+        _virtual_sinks = ("housing",)
+        if _g_r > 0.0:
+            G["r_bearings_body"] = _g_r * _g_out / _sum
+            G["r_s_holders"] = float(G.get("r_s_holders") or 0.0) + _g_r * _g_s / _sum
+            sink["bearings_body"] = _t_ref
+            _virtual_sinks = ("housing", "bearings_body")
+        _start_extra = ((_arm_t,) if _arm_g > 0.0 else ())
+        notes.append(
+            "the housing takes %.3f W of added heat and gives heat to the room "
+            "(%.4f W/K) and to the arm (%.4f W/K at %.2f °C): stator and rotor see "
+            "it as a held %.2f °C behind %.5f and %.5f W/K; its own heat capacity "
+            "is not modelled, so a time from cold is on the short side"
+            % (_housing_added_w, _film_g + _body_air_g, _arm_g, _arm_t, _t_ref,
+               housing_G, float(G.get("r_bearings_body") or 0.0)))
+    else:
+        # Preserve the pre-added-heat path exactly for every old/zero-source map.
+        _dt_house = means["stator"] - sink.get("housing", t_amb)
+        housing_G = housing_w / _dt_house if abs(_dt_house) > 1e-6 else None
+    _reported_sinks = {k: v for k, v in sink.items()
+                       if k not in _virtual_sinks}
+    if _reported_sinks:
         notes.append(
             "%s to the coolant at its inlet temperature (%s), not to the %.1f °C "
-            "room" % (", ".join(sorted(sink)),
-                      ", ".join("%.1f °C" % v for v in sorted(set(sink.values()))),
+            "room" % (", ".join(sorted(_reported_sinks)),
+                      ", ".join("%.1f °C" % v for v in sorted(set(_reported_sinks.values()))),
                       t_amb))
 
     # ── WHAT THE MAP SAYS EACH SURFACE PATH IS WORTH (2026-09-20) ───────────
@@ -1773,7 +1934,14 @@ def network_from_steady(thermal_result: Mapping[str, Any], *,
     film: Dict[str, str] = {}
     _o_mode = str(outer.get("mode") or "").strip().lower()
     _o_reg = str(outer.get("regime") or "").strip().lower()
-    if surface_fit and housing_G is not None and housing_G > 0.0:
+    if _source_shift and housing_G is not None and housing_G > 0.0:
+        # The eliminated body is represented by one linear equivalent at its
+        # shifted reference.  A stator natural-film rescale would scale the
+        # wrong surface and break the calibration point.
+        G_fit["housing"] = float(housing_G)
+        t_fit["housing"] = float(means["stator"])
+        film["housing"] = "forced"
+    elif surface_fit and housing_G is not None and housing_G > 0.0:
         G_fit["housing"] = float(housing_G)
         t_fit["housing"] = float(means["stator"])
         film["housing"] = ("natural" if (_o_mode == "robotics"
@@ -1832,6 +2000,7 @@ def network_from_steady(thermal_result: Mapping[str, Any], *,
         hot_spot_offset_k=hot_off, node_of=node_of, merged=tuple(merged),
         links=links, housing_G_fixed=housing_G, notes=notes,
         G_fit=G_fit, t_fit_c=t_fit, film_kind=film,
+        virtual_sink_flows=_virtual_sinks, t_start_extra_c=_start_extra,
         calibration={
             "duty": calibration_duty,
             "means_c": {n: round(means[n], 2) for n in NODES},
@@ -1973,6 +2142,10 @@ def _seg_powers(seg: Segment, T: Mapping[str, float],
         tw = float(T[network.rep("winding")])
         out["winding"] *= cu_loss_ratio(tw, seg.coil_ref_c, seg.cu_ac_fraction,
                                          seg.winding_material)
+    # External shaft heat belongs beside the rotor but remains fixed while a
+    # continuous-rating search changes motor current and its scalable losses.
+    if "added_heat_shaft_W" in seg.losses:
+        out["rotor"] += float(seg.losses.get("added_heat_shaft_W") or 0.0)
     return out
 
 
@@ -2022,6 +2195,9 @@ def _flows(T: Mapping[str, float], network: Network) -> Dict[str, float]:
         "r_s_holders": float(network.G.get("r_s_holders") or 0.0) * (
             0.0 if network.rep("rotor") == network.rep("stator") else (tr - ts)),
     }
+    if float(network.G.get("r_bearings_body") or 0.0) > 0.0:
+        out["bearings_body"] = float(network.G["r_bearings_body"]) * (
+            tr - network.sink("bearings_body"))
     for node, key in _SIDE_KEY.items():
         tn = float(T[network.rep(node)])
         out[key] = still_air_G(tn, network, key) * (tn - amb)
@@ -2035,7 +2211,8 @@ def _flows(T: Mapping[str, float], network: Network) -> Dict[str, float]:
 #: Which node each external flow leaves FROM.
 _FLOW_NODE: Dict[str, str] = {
     "housing": "stator", "mount": "stator", "bore": "rotor",
-    "shaft_ends": "rotor", "bearings": "rotor", "winding_ends": "winding",
+    "shaft_ends": "rotor", "bearings": "rotor", "bearings_body": "rotor",
+    "winding_ends": "winding",
     "stator_ends": "stator", "rotor_ends": "rotor", "magnet_ends": "magnet",
     "winding_open": "winding",
     "rotor_gap_flow": "rotor", "stator_gap_flow": "stator",
@@ -2049,7 +2226,7 @@ STATOR_SIDE_FLOWS = ("housing", "mount", "winding_ends", "stator_ends",
                      "winding_open", "stator_gap_flow", "stator_holders",
                      "stator_coolant")
 ROTOR_SIDE_FLOWS = ("bore", "shaft_ends", "bearings", "rotor_ends",
-                    "magnet_ends",
+                    "bearings_body", "magnet_ends",
                     "rotor_gap_flow", "rotor_channels", "magnet_channels",
                     "rotor_coolant")
 
@@ -2065,7 +2242,7 @@ def _derivatives(seg: Segment, T: Mapping[str, float], network: Network,
     for n in NODES:
         net_w[network.rep(n)] += P[n]
     for key, node in _FLOW_NODE.items():
-        net_w[network.rep(node)] -= F[key]
+        net_w[network.rep(node)] -= float(F.get(key) or 0.0)
     for a, b, key in _PAIRS:
         ra, rb = network.rep(a), network.rep(b)
         if ra != rb:

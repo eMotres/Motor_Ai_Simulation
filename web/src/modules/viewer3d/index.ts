@@ -10,7 +10,7 @@ export { jet, fieldRgb, fieldVertexColours, jet01, bandColor, N_BANDS, BAND_VERT
 export type { Rgb } from './internal/fieldColour';
 // The 2-D field map viewer (stage 4) with its data contract, scales and colour helpers; the hosts' own import paths (common/fieldOutput, simulation/fieldView) re-export these.
 export { default as FieldMapViewer } from './internal/FieldMapViewer';
-export type { FieldMapViewerProps } from './internal/FieldMapViewer';
+export type { FieldMapViewerProps, MapView } from './internal/FieldMapViewer';
 export * from './internal/fieldOutput';
 export * from './internal/fieldScale';
 export { guardCanvas } from './internal/webglGuard';

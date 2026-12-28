@@ -68,6 +68,7 @@ import { useFactoryContent } from './lib/useFactoryContent';
 import { barEntries, isSimulationTab, barValue, simulationsTarget, SIMULATIONS_BAR_ID, SIMULATION_TAB_IDS } from './lib/simulationsMenu';
 import { oneOf } from './lib/viewMemory';
 import { useRememberedView } from './lib/useRememberedView';
+import { mayLeave } from './lib/unsavedPage';
 import { resolveSchemasRoute } from './lib/schemasRoute';
 import { isGearsRoute } from './lib/gearsRoute';
 import { isFlightRoute } from './lib/flightRoute';
@@ -358,7 +359,9 @@ function App() {
     tabLink.current = null;
     deepLinkApplied.current = true;
     setActiveTab(to as never);
-    try { window.history.replaceState(window.history.state, '', withoutTab(window.location.search)); } catch { /* no history */ }
+    if ((new URLSearchParams(window.location.search).get('tab') ?? '').toLowerCase() !== 'cad_editor') {
+      try { window.history.replaceState(window.history.state, '', withoutTab(window.location.search)); } catch { /* no history */ }
+    }
   }, [authResolved, signedIn, setActiveTab]);
   const adminLink = useRef(parseAdminLink(window.location.search));
   useEffect(() => {
@@ -576,9 +579,9 @@ function App() {
   // provisional "anonymous" must not throw an admin off the tab he reloaded on.
   useEffect(() => {
     if (!authResolved || framed) return;                       // the frame's own list decides there (setActiveTab in stores/uiStore)
-    if (activeTab === 'admin' && !isAdmin) { setActiveTab('motors'); return; }
+    if (activeTab === 'admin' && !isAdmin) { setActiveTab('motors', true); return; }
     // Anonymous visitors get the catalog only — Configure + FEM require sign-in.
-    if (!signedIn && activeTab !== 'motors') { setActiveTab('motors'); return; }
+    if (!signedIn && activeTab !== 'motors') { setActiveTab('motors', true); return; }
     // A standard account has Motors and Configure and nothing else.  Anything
     // else (a stale tab from before the role was known, a ?tab= link) lands on
     // Configure when something is selected there, else on Motors.
@@ -865,6 +868,7 @@ function App() {
           <Tabs
             value={barValue(activeTab)}
             onChange={(_, v) => {
+              if (!mayLeave()) return;
               if (v !== SIMULATIONS_BAR_ID) { setActiveTab(v); return; }
               const to = simulationsTarget(lastSim, simMembers);
               if (to) setActiveTab(to as never);
@@ -931,7 +935,7 @@ function App() {
         <PanelHeader
           label={isSimulationTab(activeTab) ? tr('tabs.simulations', { defaultValue: 'Simulations' }) : (tabs.find((x) => x.id === activeTab)?.label ?? '')}
           tabs={simMembers.length > 0 && isSimulationTab(activeTab) ? (
-            <SubTabs value={activeTab} items={simMembers} onChange={(id) => setActiveTab(id as never)}
+            <SubTabs value={activeTab} items={simMembers} onChange={(id) => { if (mayLeave()) setActiveTab(id as never); }}
               ariaLabel={tr('tabs.simulations', { defaultValue: 'Simulations' })} testId="simulations-tabs" />
           ) : undefined} />
 

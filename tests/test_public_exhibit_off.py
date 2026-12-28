@@ -88,6 +88,11 @@ CLOSED: list[tuple[str, str]] = [
     ("GET",  "/api/static3d/machine"),
     ("GET",  "/api/fusion/params.json"),
     ("GET",  "/api/freecad/export"),
+    ("GET",  "/api/cad-editor/models"),
+    ("POST", "/api/cad-editor/models/ExampleModel/ticket"),
+    ("PUT",  "/api/cad-editor/models/ExampleModel"),
+    ("GET",  "/api/cad-editor/models/ExampleModel/parameters"),
+    ("GET",  "/api/cad-editor/models/ExampleModel/versions/v0002.sc"),
     # NOT ``POST /api/support/chat`` since 2026-09-17: the landing page shows
     # the "Help & feedback" widget to a signed-out visitor, so that ONE route is
     # open (rate-limited per IP and per day in routes/support.py, and told to

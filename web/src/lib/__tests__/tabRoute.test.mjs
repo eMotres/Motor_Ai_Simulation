@@ -11,6 +11,8 @@ t('the two new pages and the others', () => {
   assert.equal(R.tabRoute('/', '?tab=flow'), 'flow');
   assert.equal(R.tabRoute('/', '?tab=static3d&x=1'), 'static3d');
   assert.equal(R.tabRoute('/', '?tab=Comparepoints'), 'comparePoints');
+  assert.equal(R.tabRoute('/', '?tab=cad_editor'), 'admin');
+  assert.equal(R.tabRoute('/', '?tab=CAD_EDITOR'), 'admin');
 });
 t('pages with a reader of their own, other addresses and nonsense are left alone', () => {
   for (const s of ['?tab=admin&section=users', '?tab=schemas', '?tab=gears', '?tab=flight', '?tab=configure&design=d-1', '?tab=mechanical&strength=hull/str-0123456789ab', '?tab=production', '?tab=nowhere', '?tab=', '', '?a=flow', `?tab=flow&x=${'a'.repeat(300)}`])

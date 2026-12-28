@@ -133,6 +133,13 @@ t('role admin and the local backend see every tab except the user-only 3D model 
   assert.deepEqual(visible(false, true, 'admin'), all);
 });
 
+t('CAD editor deep link maps to the existing admin section gate', () => {
+  assert.equal(A.TAB_GATES.admin, 'admin');
+  assert.equal(A.tabVisible('admin', { signedIn: true, fullUI: false, isAdmin: false }), false);
+  assert.equal(A.tabVisible('admin', { signedIn: true, fullUI: true, isAdmin: false }), false);
+  assert.equal(A.tabVisible('admin', { signedIn: true, fullUI: true, isAdmin: true }), true);
+});
+
 t('Designer is drawn only when the server opened it for the signed-in account, whatever the role', () => {
   const base = { signedIn: true, fullUI: false, isAdmin: false };
   assert.equal(A.tabVisible('designer', base), false);

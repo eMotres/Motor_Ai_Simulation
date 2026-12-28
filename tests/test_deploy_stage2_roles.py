@@ -62,6 +62,9 @@ def test_worker_paths(path):
     "/api/family/die_name",
     "/api/flight/run", "/api/flight/options", "/api/flight/runsheet",
     "/api/family/deactivate", "/api/family/reattach", "/api/family/activate/x",
+    "/api/cad-editor/models", "/api/cad-editor/models/synthetic/ticket",
+    "/api/cad-editor/models/synthetic/parameters", "/api/cad-editor/models/synthetic/versions/v0002.sc",
+    "/api/cad-editor/open/" + "a" * 43 + "/v0001.sc",
 ])
 def test_api_paths(path):
     assert not roles.is_worker_path(path)

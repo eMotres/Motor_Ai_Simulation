@@ -4,11 +4,12 @@
 export const LINKED_TABS = ['motors', 'geometry', 'materials', 'mesh', 'simulation', 'thermal', 'flow', 'mechanical', 'propellers', 'static3d', 'controller', 'sweep', 'comparePoints', 'cost', 'orders'] as const;
 export type LinkedTab = typeof LINKED_TABS[number];
 
-export function tabRoute(pathname: string, search: string): LinkedTab | null {
+export function tabRoute(pathname: string, search: string): LinkedTab | 'admin' | null {
   if (pathname !== '/' || typeof search !== 'string' || search.length > 200) return null;
   const q = new URLSearchParams(search);
   if (q.has('strength') || q.has('design')) return null;                // one strength run, an agent's draft: their own readers
   const want = (q.get('tab') ?? '').toLowerCase();
+  if (want === 'cad_editor') return 'admin';
   return LINKED_TABS.find((id) => id.toLowerCase() === want) ?? null;
 }
 

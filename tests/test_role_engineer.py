@@ -181,6 +181,9 @@ ADMIN_ONLY = [  # stay admin for an engineer, workspaces or not
     ("POST", "/api/materials/global"), ("DELETE", "/api/materials/global/steel/X"),
     ("PUT", "/api/geometry"), ("POST", "/api/geometry/reset"), ("PATCH", "/api/materials"), ("PATCH", "/api/mesh/config"),
     ("PATCH", "/api/simulation/config"),
+    ("GET", "/api/cad-editor/models"), ("POST", "/api/cad-editor/models/x/ticket"),
+    ("PUT", "/api/cad-editor/models/x"), ("GET", "/api/cad-editor/models/x/parameters"),
+    ("GET", "/api/cad-editor/models/x/versions/v0002.sc"),
 ]
 
 

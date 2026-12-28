@@ -46,6 +46,13 @@ def test_a_new_route_is_noticed_and_closed_things_are_closed():
         assert c is not None and c.cls == SUBMIT_CONFIRM, tail
 
 
+def test_cad_editor_writes_are_closed_for_the_assistant():
+    for method, path in (("POST", "/api/cad-editor/models/{mid}/ticket"),
+                         ("PUT", "/api/cad-editor/models/{mid}")):
+        decision = ops.coverage(method, path)
+        assert decision is not None and decision.status == ops.SHUT and decision.cls == NEVER
+
+
 def test_only_operations_of_the_table_that_work_are_run():
     assert ops.working("order_draft.create") and ops.working("orders.open")
     for name in ("order.details", "page.delete", "orders.delete_all", "", None, "order_draft"):

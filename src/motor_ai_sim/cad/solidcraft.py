@@ -9,6 +9,7 @@ Stdlib only, like the rest of this package.
 """
 from __future__ import annotations
 
+import io
 import json
 import os
 import re
@@ -16,7 +17,9 @@ import shlex
 import shutil
 import subprocess
 import tempfile
-from typing import Any, Dict, List, Mapping, Optional, Sequence
+import zipfile
+import zlib
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 #: the version the models are checked with; another one is reported by the checker, never used silently
 PINNED_VERSION = "0.75.0"
@@ -48,18 +51,58 @@ def _results(document: Any) -> List[dict]:
     return [r.get("result", r) if isinstance(r, dict) else r for r in rows]
 
 
+def _table(model: str) -> Dict[str, Any]:
+    """The table of a model file in either form the program writes: plain JSON, or packed with its drawings (``document.json`` inside)."""
+    with open(model, "rb") as fh:
+        raw = fh.read()
+    if raw[:2] == b"PK":
+        try:
+            with zipfile.ZipFile(io.BytesIO(raw)) as z:
+                with z.open("document.json") as part:
+                    raw = part.read(MAX_DOCUMENT + 1)
+        except (KeyError, zipfile.BadZipFile, NotImplementedError, RuntimeError, EOFError, zlib.error) as e:
+            raise SolidCraftError("the model file cannot be read: %s" % e) from None
+        if len(raw) > MAX_DOCUMENT:
+            raise SolidCraftError("the document in the model file is too large")
+    if raw.lstrip()[:1] != b"{":
+        return {}
+    try:
+        return json.loads(raw).get("configs") or {}
+    except ValueError as e:
+        raise SolidCraftError("the model file cannot be read: %s" % e) from None
+
+
+def sizes(model: str, params: Optional[Mapping[str, str]]) -> Tuple[List[Dict[str, Any]], List[str]]:
+    """How a model is opened at other sizes: ``(commands to run first, further arguments)``.
+
+    A model can hold a table of its own: a row sets the length AND what belongs to it (the screws of that length).  When a row has exactly
+    the asked values it is switched on; a value the table does not hold, or no row has, is given to the program as a plain parameter."""
+    params = dict(params or {})
+    text = lambda v: "".join(str(v).split())
+    first: List[Dict[str, Any]] = []
+    if params and os.path.isfile(model):                        # a missing model: the program says so itself
+        table = _table(model)
+        at = {c["param"]: i for i, c in enumerate(table.get("columns") or ()) if "param" in c and c["param"] in params}
+        row = next((r for r in table.get("rows") or () if at and all(text(r["cells"][i]) == text(params[n]) for n, i in at.items())), None)
+        if row:
+            first = [{"command": "config.activate", "params": {"row": row["name"], "refuse_failures": True, "reply": "short"}}]
+            params = {n: v for n, v in params.items() if n not in at}
+    return first, [x for name, expression in params.items() for x in ("--param", "%s=%s" % (name, expression))]
+
+
 def run(model: str, commands: Sequence[Mapping[str, Any]], params: Optional[Mapping[str, str]] = None, cli: Optional[str] = None,
         timeout: float = DEFAULT_TIMEOUT_S, allow_failed_steps: bool = False) -> List[dict]:
     """The answers to ``commands`` on ``model``; a failed command is an error in words, never a partial answer.  So is a failed step of the
     model's history, unless the caller asks for the answers of such a model (``allow_failed_steps``) to see which steps failed."""
+    first, more = sizes(model, params)
+    commands = first + list(commands)
     with tempfile.TemporaryDirectory(prefix="sc_") as tmp:
         script, answer = os.path.join(tmp, "script.json"), os.path.join(tmp, "answer.json")
         with open(script, "w", encoding="utf-8") as fh:
             json.dump({"commands": list(commands)}, fh)
         argv = command_line(cli) + ["run", script, "--in", os.path.abspath(model), "--results", "--quiet", "--json-out", answer]
         argv += ["--allow-errors"] if allow_failed_steps else []
-        for name, expression in (params or {}).items():
-            argv += ["--param", "%s=%s" % (name, expression)]
+        argv += more
         try:
             done = subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
         except subprocess.TimeoutExpired:
@@ -72,7 +115,7 @@ def run(model: str, commands: Sequence[Mapping[str, Any]], params: Optional[Mapp
             rows = _results(json.load(fh))
     if len(rows) != len(commands):
         raise SolidCraftError("solidcraft-cli answered %d of %d commands" % (len(rows), len(commands)))
-    return rows
+    return rows[len(first):]
 
 
 def read_model(model: str, params: Optional[Mapping[str, str]] = None, cli: Optional[str] = None) -> Dict[str, Any]:
@@ -86,6 +129,8 @@ def read_model(model: str, params: Optional[Mapping[str, str]] = None, cli: Opti
             "timeline": doc["timeline"], "sketches": doc["sketches"], "patterns": patterns, "joints": _broken_joints(joints)}
 
 
+#: largest document read out of a packed model file, bytes
+MAX_DOCUMENT = 64 * 1024 * 1024
 REFUSED = re.compile(r"step (\d+) \(parameters\.change\): (.+)", re.S)
 
 
@@ -130,4 +175,5 @@ def _broken_joints(answer: Mapping[str, Any]) -> Dict[str, str]:
 
 
 def _shape(doc: Mapping[str, Any]) -> Dict[str, tuple]:
-    return {b["name"]: (round(b["volume_mm3"], 4), tuple(round(x, 4) for k in ("min", "max") for x in b["bbox"][k])) for b in doc["bodies"]}
+    # a surface without a volume (the solder mask of a board) has only its box
+    return {b["name"]: (round(b.get("volume_mm3") or 0.0, 4), tuple(round(x, 4) for k in ("min", "max") for x in b["bbox"][k])) for b in doc["bodies"]}

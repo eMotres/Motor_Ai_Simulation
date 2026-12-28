@@ -27,8 +27,8 @@ FINE_MM, COARSE_MM = 0.05, 0.1
 SCHEMA = "motres-solidcraft-files/1"
 
 
-def export(model: str, outs: List[str], extra: List[str], cli: Optional[str]) -> None:
-    argv = SC.command_line(cli) + ["run", "--in", os.path.abspath(model)]
+def export(model: str, outs: List[str], extra: List[str], cli: Optional[str], script: Optional[str] = None) -> None:
+    argv = SC.command_line(cli) + ["run"] + ([script] if script else []) + ["--in", os.path.abspath(model)]
     for o in outs:
         argv += ["--out", o]
     try:
@@ -43,15 +43,18 @@ def export(model: str, outs: List[str], extra: List[str], cli: Optional[str]) ->
 
 def build(model: str, out: str, cli: Optional[str] = None, parameters: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
     raw = Path(model).read_bytes()
-    sizes = [x for name, value in (parameters or {}).items() for x in ("--param", "%s=%s" % (name, value))]
     with tempfile.TemporaryDirectory(prefix="scb_") as tmp:
         f = {n: os.path.join(tmp, n) for n in ("model.step", "model.glb", "fine.obj", "coarse.obj", "view.glb")}
         source = os.path.join(tmp, "source.json" if raw.lstrip()[:1] == b"{" else "source.sc")      # the store names both forms .sc
         Path(source).write_bytes(raw)
-        export(source, [f["model.step"], f["model.glb"]], sizes, cli)
+        first, sizes = SC.sizes(source, parameters)
+        script = os.path.join(tmp, "row.json") if first else None
+        if script:
+            Path(script).write_text(json.dumps({"commands": first}), encoding="utf-8")
+        export(source, [f["model.step"], f["model.glb"]], sizes, cli, script)
         flat = sizes + ["--flat-faces", "compact", "--curved-faces", "chord", "--chord"]
-        export(source, [f["fine.obj"]], flat + [str(FINE_MM)], cli)
-        export(source, [f["coarse.obj"]], flat + [str(COARSE_MM)], cli)
+        export(source, [f["fine.obj"]], flat + [str(FINE_MM)], cli, script)
+        export(source, [f["coarse.obj"]], flat + [str(COARSE_MM)], cli, script)
         view, info = V.light_view(*(Path(f[n]).read_bytes() for n in ("model.glb", "fine.obj", "coarse.obj")))
         Path(f["view.glb"]).write_bytes(view)
         names = ["model.step", "view.glb"]

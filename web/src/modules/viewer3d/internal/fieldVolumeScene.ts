@@ -3,13 +3,15 @@
 // Colours are the field maps' (jet, 11 bands, an iso-line on every band edge: fieldColour.ts), computed per pixel from the value itself, so a change of the scale
 // needs no new triangles.  What a section cuts away is decided per pixel too (fieldSections.ts), with the same test for every kind of piece.
 import {
-  BufferGeometry, Color, DoubleSide, Float32BufferAttribute, FloatType, Group, LineSegments, Mesh, NearestFilter, NoBlending, NormalBlending, RGBAFormat, ShaderMaterial, Vector2, Vector3, Vector4, WebGLRenderTarget,
+  BufferGeometry, Color, DoubleSide, Float32BufferAttribute, FloatType, Group, LineBasicMaterial, LineLoop, LineSegments, Mesh, NearestFilter, NoBlending, NormalBlending, RGBAFormat, ShaderMaterial, Vector2, Vector3, Vector4, WebGLRenderTarget,
   type OrthographicCamera, type PerspectiveCamera, type Scene, type WebGLRenderer,
 } from 'three';
 import { MAX_CONDITIONS, clipUniforms, type ClipGroup } from './fieldSections.ts';
 import { NO_VALUE, type Piece } from './fieldVolumeJob.ts';
+import type { FieldSteps } from '../../../lib/fieldSteps.ts';
 
-export interface ColourScale { min: number; max: number; log: boolean; bands: number }
+export interface ColourScale { min: number; max: number; log: boolean; bands: number; /** bands with edges and colours of their own instead of the rainbow */ steps?: FieldSteps | null }
+const STEPS = 11;                                       // as many as N_BANDS
 export type BodyLook = 'solid' | 'clear';
 const PICK = 1;                                          // the layer of everything that answers to the pointer
 const MAX_PARTS = 96;
@@ -45,7 +47,7 @@ const CLIP = `
   }`;
 const FRAG = `
   uniform float uMin; uniform float uMax; uniform float uLog; uniform float uBands; uniform float uIso; uniform float uOpacity; uniform float uShade; uniform float uPick; uniform float uHatch;
-  uniform vec3 uColours[${MAX_PARTS}]; uniform vec3 uPlain; uniform vec3 uAir;
+  uniform vec3 uColours[${MAX_PARTS}]; uniform vec3 uPlain; uniform vec3 uAir; uniform float uStep; uniform float uEdge[${STEPS + 1}]; uniform vec3 uStepColour[${STEPS}];
   varying float vVal; varying float vReg; varying vec3 vE;
   ${CLIP}
   vec3 jet(float x) { return vec3(clamp(1.5 - abs(4.0 * x - 3.0), 0.0, 1.0), clamp(1.5 - abs(4.0 * x - 2.0), 0.0, 1.0), clamp(1.5 - abs(4.0 * x - 1.0), 0.0, 1.0)); }
@@ -70,6 +72,11 @@ const FRAG = `
       float s = t * uBands, d = min(fract(s), 1.0 - fract(s)) / max(fwidth(s), 1e-6);
       col = mix(col, col * 0.30, uIso * (1.0 - smoothstep(0.0, 1.0, d)));
     }
+    if (uStep > 0.5) {
+      float at = 0.0; col = uStepColour[0];
+      for (int i = 0; i < ${STEPS}; i++) if (i == 0 || vVal >= uEdge[i]) { col = uStepColour[i]; at = float(i) + (vVal - uEdge[i]) / max(uEdge[i + 1] - uEdge[i], 1e-9); }
+      if (uIso > 0.0 && at > 0.0 && at < ${STEPS}.0) { float d = min(fract(at), 1.0 - fract(at)) / max(fwidth(at), 1e-6); if (fwidth(at) > 1e-6) col = mix(col, col * 0.45, uIso * (1.0 - smoothstep(0.0, 1.0, d))); }
+    }
     gl_FragColor = vec4(col * mix(1.0, 0.55 + 0.55 * min(light, 1.0), uShade), uOpacity);
   }`;
 const LINE_FRAG = `
@@ -85,6 +92,7 @@ export class FieldVolumeScene {
   /** the scale of the winding: the shared one, or its own */
   private readonly coil: Record<string, Uniform> = { uMin: { value: 0 }, uMax: { value: 1 } };
   private target: WebGLRenderTarget | null = null;
+  private mark: LineLoop | null = null;
   private look: BodyLook = 'solid';
   private readonly px = new Float32Array(4);
 
@@ -93,7 +101,7 @@ export class FieldVolumeScene {
     this.root.name = 'FieldVolume';
     this.shared = {
       uCount: { value: 0 }, uPlane: { value: vec4s(plane) }, uKind: { value: vec2s(kind) }, uMin: { value: 0 }, uMax: { value: 1 }, uLog: { value: 0 }, uBands: { value: 11 }, uIso: { value: 0.45 }, uPick: { value: 0 },
-      uColours: { value: Array.from({ length: MAX_PARTS }, () => new Color('#64748b')) }, uPlain: { value: new Color(0.03, 0.05, 0.10) }, uAir: { value: new Vector3(-9, 0, 0) },
+      uColours: { value: Array.from({ length: MAX_PARTS }, () => new Color('#64748b')) }, uPlain: { value: new Color(0.03, 0.05, 0.10) }, uStep: { value: 0 }, uEdge: { value: Array.from({ length: STEPS + 1 }, (_, i) => i) }, uStepColour: { value: Array.from({ length: STEPS }, () => new Vector3()) }, uAir: { value: new Vector3(-9, 0, 0) },
     };
   }
 
@@ -141,6 +149,14 @@ export class FieldVolumeScene {
   setScale(s: ColourScale, coil: { min: number; max: number } | null = null): void {
     const low = (x: number): number => (s.log ? Math.max(x, 1e-30) : x), c = coil ?? s; this.coil.uMin.value = low(c.min); this.coil.uMax.value = c.max;
     this.shared.uMin.value = low(s.min); this.shared.uMax.value = s.max; this.shared.uLog.value = s.log ? 1 : 0; this.shared.uBands.value = s.bands;
+    this.shared.uStep.value = s.steps ? 1 : 0; if (s.steps) { this.shared.uEdge.value = [...s.steps.edges]; this.shared.uStepColour.value = s.steps.colours.map((c) => new Vector3(c[0] / 255, c[1] / 255, c[2] / 255)); }
+  }
+  /** A ring around the place that is talked about, across the shaft, seen through everything; null takes it away. */
+  setMark(m: { p: readonly [number, number, number]; r: number } | null): void {
+    if (this.mark) { this.root.remove(this.mark); this.mark.geometry.dispose(); (this.mark.material as LineBasicMaterial).dispose(); this.mark = null; }
+    if (!m) return; const n = 64, g = new BufferGeometry();
+    g.setAttribute('position', new Float32BufferAttribute(Array.from({ length: n }, (_, i) => [m.p[0] + m.r * Math.cos((2 * Math.PI * i) / n), m.p[1] + m.r * Math.sin((2 * Math.PI * i) / n), m.p[2]]).flat(), 3));
+    this.mark = new LineLoop(g, new LineBasicMaterial({ color: 0x111827, depthTest: false, transparent: true })); this.mark.renderOrder = 9; this.mark.frustumCulled = false; this.mark.name = 'mark'; this.root.add(this.mark);
   }
   /** The part that is air and how far it is drawn, mm. */
   setAir(id: number, reach: { r: number; z: number }): void { (this.shared.uAir.value as Vector3).set(id, reach.r, reach.z); }

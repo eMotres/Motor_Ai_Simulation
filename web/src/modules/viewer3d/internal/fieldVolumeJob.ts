@@ -38,7 +38,8 @@ export interface PictureAnswer {
   slots: string[];
   maps: Record<string, FlatMap>;
   mapSlots: string[];
-  range: Range | null;
+  /** ends of the values, taken from the cells themselves: smoothing would hide a damaged corner; `of` = the field asked for */
+  range: (Range & { of?: string }) | null;
   /** the same for the strips of the winding alone and for all the rest alone, when the picture holds both */
   ranges: { coil: Range; rest: Range } | null;
   /** what each kind of piece took, ms */
@@ -74,7 +75,7 @@ export class PictureMaker {
   private keys = new Map<string, string>();
   private mapKeys = new Map<string, string>();
   private rangeKey = '';
-  private range: Range | null = null;
+  private range: PictureAnswer['range'] = null;
   private ranges: PictureAnswer['ranges'] = null;
   private stamp = 0;
 
@@ -188,8 +189,8 @@ export class PictureMaker {
 
     if (mq || cq) {
       if (base !== this.rangeKey) {
-        const t = now(); this.rangeKey = base; const rest = mq && mesh.range(mq, r.smooth, use, r.whole), coil = cq && this.coil!.range(cq, r.smooth, use, r.whole);
-        this.range = widest(rest, coil); this.ranges = rest && coil && Number.isFinite(rest.max) && Number.isFinite(coil.max) ? { rest, coil } : null; out.ms.range = now() - t;
+        const t = now(); this.rangeKey = base; const rest = mq && mesh.range(mq, false, use, r.whole), coil = cq && this.coil!.range(cq, false, use, r.whole), both = widest(rest, coil);
+        this.range = both && { ...both, of: r.quantity?.field }; this.ranges = rest && coil && Number.isFinite(rest.max) && Number.isFinite(coil.max) ? { rest, coil } : null; out.ms.range = now() - t;
       }
       out.range = this.range; out.ranges = this.ranges;
     }

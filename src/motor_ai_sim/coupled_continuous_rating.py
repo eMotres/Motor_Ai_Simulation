@@ -239,6 +239,8 @@ def touch_next_current(trials: Sequence[Tuple[float, float]], *, limit_c: float,
 #: THE MACHINE IS COOLED and nothing else — the operating point, the mesh and
 #: the electromagnetic identity are not among them.  A condition is a patch over
 #: these and only these.
+#: What a map was solved with is compared by ``thermal_map_identity`` (a longer
+#: list: it also holds what a condition may not vary).
 COOLING_KEYS: Tuple[str, ...] = (
     "cooling_mode", "ambient_temp", "h_conv", "air_speed_mps",
     "air_speed_source", "propeller_id", "propeller_position",
@@ -249,6 +251,8 @@ COOLING_KEYS: Tuple[str, ...] = (
     "mount_temp_c", "heat_path", "end_faces", "end_face_sides",
     # the stator-OD sleeve (2026-11-03) — only when chosen
     "stator_od_cooling", "od_sleeve_wall_mm", "od_sleeve_k",
+    # heat of other parts and the arm (2026-12-28) — only when stated
+    "added_heat", "arm_g_w_per_k", "arm_temp_c",
 )
 
 
@@ -316,6 +320,14 @@ def _prune(kw: Mapping[str, Any]) -> Dict[str, Any]:
         # 'none' is the router's default — never sent, so it never splits a
         # cache key (the same rule thermal_settings.cooling_fields follows).
         drop.add("heat_path")
+    elif _num(out.get("arm_g_w_per_k")) or any(
+            isinstance(r, Mapping) and r.get("into") == "housing" and _num(r.get("W"))
+            for r in (out.get("added_heat") or ())):
+        # The housing node those watts or the arm end in stays with them in
+        # every mode; without it the solve refuses them by name.
+        drop.discard("heat_path")
+    if not _num(out.get("arm_g_w_per_k")):
+        drop.update(("arm_g_w_per_k", "arm_temp_c"))
     if not _num(out.get("shaft_ext_length_mm")):
         drop.update(("shaft_ext_length_mm", "shaft_ext_sides"))
     if str(out.get("stator_od_cooling") or "direct") != "sleeve_contact":
@@ -393,6 +405,18 @@ def cooling_from_duty_thermal(thermal_block: Mapping[str, Any]
     hp = str((dict(cl.get("heat_path") or {})).get("option") or "none")
     if mode == "robotics" and hp in ("housing", "shaft", "both"):
         out["heat_path"] = hp
+    # Added sources are request identity too. The thermal report stores the
+    # named list at top level; legacy and inactive reports omit it.
+    heat_rows = th.get("added_heat") or pt.get("added_heat")
+    if isinstance(heat_rows, (list, tuple)) and heat_rows:
+        out["added_heat"] = list(heat_rows)
+    heat_path = dict(cl.get("heat_path") or {})
+    arm_g = _num(heat_path.get("arm_g_w_per_k"))
+    if arm_g is not None and arm_g > 0.0:
+        out["arm_g_w_per_k"] = arm_g
+        arm_temp = _num(heat_path.get("arm_temp_c"))
+        if arm_temp is not None:
+            out["arm_temp_c"] = arm_temp
     if str(faces.get("mode") or "off") == "still":
         out["end_faces"] = "still"
         out["end_face_sides"] = int(faces.get("sides") or 2)
@@ -542,6 +566,10 @@ def _held_watts(loss: Mapping[str, Any], s: float) -> Dict[str, float]:
     rotor's solid (shaft) share by :func:`eddy_factor` (its no-load share from
     ``loss["eddy_f0"]`` when the caller stated one), everything else held."""
     watts = tdc.node_watts(loss)
+    # External shaft heat is a fixed thermal source, not a motor loss.  It is
+    # carried separately by ``_segment_at`` and never enters efficiency,
+    # torque, or the reported motor loss rows.
+    watts.pop("added_heat_shaft_W", None)
     f0 = _num(loss.get("eddy_f0"))
     k = eddy_factor(s, EDDY_NOLOAD_FRACTION if f0 is None else f0)
     solid_r = float((loss.get("split") or {}).get("rotor_solid_W") or 0.0)
@@ -552,11 +580,72 @@ def _held_watts(loss: Mapping[str, Any], s: float) -> Dict[str, float]:
     return watts
 
 
+def _fixed_heat_meta(cur_map: Mapping[str, Any]) -> Dict[str, Any]:
+    """All named external heat, kept separate from motor loss rows."""
+    from motor_ai_sim.thermal_added_heat import normalize_added_heat
+    rows = normalize_added_heat(cur_map.get("added_heat"))
+    total = sum(float(r["W"]) for r in rows)
+    if not rows or total <= 0.0:
+        return {}
+    return {"added_heat": rows, "added_heat_W": round(total, 6),
+            "added_heat_is_fixed_for_this_duty": True}
+
+
+def _variable_speed_housing_source_reason(
+        cur_map: Mapping[str, Any], cooling: Mapping[str, Any],
+        net: Optional[tdc.Network] = None) -> Optional[str]:
+    """Why the variable-speed estimate cannot move a source-shifted housing.
+
+    The speed law changes the propeller-driven housing film, but this network
+    carries a fitted virtual reference temperature and series conductance. The
+    latter must be re-fitted when that film changes; the stored network does not
+    retain enough source-side calibration data to do so safely.
+    """
+    from motor_ai_sim.thermal_added_heat import normalize_added_heat
+    rows = normalize_added_heat(cur_map.get("added_heat"))
+    housing_rows = [r for r in rows
+                    if r.get("into") == "housing" and float(r.get("W") or 0.0) > 0.0]
+    result_cooling = dict(cur_map.get("cooling") or {})
+    heat_budget = dict(result_cooling.get("heat_budget") or {})
+    heat_path = dict(result_cooling.get("heat_path")
+                     or heat_budget.get("heat_path") or {})
+    arm_g = _num((cooling or {}).get("arm_g_w_per_k"))
+    if arm_g is None:
+        arm_g = _num(heat_path.get("arm_g_w_per_k")) or 0.0
+    has_virtual_housing = bool(net and any(
+        k in (net.virtual_sink_flows or ()) for k in ("housing", "bearings_body")))
+    if (not housing_rows and arm_g <= 0.0
+            and float(heat_path.get("added_heat_W") or 0.0) <= 0.0
+            and not has_virtual_housing):
+        return None
+    source = str((cooling or {}).get("air_speed_source")
+                 or result_cooling.get("air_speed_source") or "").strip().lower()
+    outer = dict(result_cooling.get("outer") or {})
+    v_ref = _num(outer.get("air_speed_mps"))
+    if source != "propeller" or v_ref is None or v_ref <= 0.0:
+        return None
+    names = [str(r.get("name") or r.get("into") or "housing heat")
+             for r in housing_rows]
+    if float(heat_path.get("added_heat_W") or 0.0) > 0.0 and not names:
+        names.append("housing added heat")
+    if arm_g > 0.0:
+        names.append("arm boundary")
+    if has_virtual_housing and not names:
+        names.append("source-shifted housing")
+    sources = ", ".join(names)
+    return ("variable-speed continuous-point estimate refused for %s: the "
+            "propeller changes the housing film, so the source-shifted housing "
+            "reference and contact conductance require a new calibration map" % sources)
+
+
 def _segment_at(loss: Mapping[str, Any], p_cu_ref_w: float, s: float,
                 duty: str) -> tdc.Segment:
     """The reference point at current scale ``s``, as ONE powered segment."""
     watts = _held_watts(loss, s)
     watts["winding"] = float(p_cu_ref_w) * float(s) * float(s)
+    fixed_shaft = _num(loss.get("added_heat_shaft_W")) or 0.0
+    if fixed_shaft > 0.0:
+        watts["added_heat_shaft_W"] = fixed_shaft
     return tdc.Segment(str(duty or "continuous"), t_s=1.0, losses=watts,
                        coil_ref_c=float(loss["coil_ref_c"]),
                        rpm=float(loss.get("rpm") or 0.0),
@@ -633,6 +722,16 @@ def network_at_speed(net: tdc.Network, *, housing_factor: float = 1.0,
                      wash_factor: float = 1.0) -> tdc.Network:
     """``net`` with its FORCED housing film, its gap conductance and the other
     paths of the propeller's air (:data:`WASH_PATHS`) scaled."""
+    if (abs(float(housing_factor) - 1.0) > 1e-12
+            and any(k in (net.virtual_sink_flows or ())
+                    for k in ("housing", "bearings_body"))):
+        raise DutyCycleError(
+            "continuous_point_source_shifted_housing",
+            "the source-shifted housing calibration cannot be moved with a "
+            "different housing film factor; a new map and network fit are "
+            "required.",
+            "Keep the reference-speed rating or solve a new thermal map at "
+            "the requested speed.")
     g = dict(net.G)
     if "r_s" in g:
         g["r_s"] = float(g["r_s"]) * float(gap_factor)
@@ -1242,6 +1341,10 @@ def rate(*, thermal_result: Mapping[str, Any],
         # run's, because `s` is defined against that run and a later map's
         # copper is already `s²` of it.
         loss = tdc.losses_by_node(em_summary, cur_map)
+        _fixed_meta = _fixed_heat_meta(cur_map)
+        if _fixed_meta:
+            loss["added_heat_rows"] = _fixed_meta["added_heat"]
+            loss["added_heat_total_W"] = _fixed_meta["added_heat_W"]
         if eddy_noload_fraction is not None:
             loss["eddy_f0"] = float(eddy_noload_fraction)
         search = _search_scale(loss, p_cu_ref_w, net, caps, judged, duty,
@@ -1373,6 +1476,7 @@ def rate(*, thermal_result: Mapping[str, Any],
             "network re-fitted until the answer stops moving"),
         "notes": notes,
     }
+    out.update(_fixed_heat_meta(cur_map))
     if not search.get("feasible"):
         out.update({
             "I_cont_A_rms": None, "s": None,
@@ -1395,6 +1499,16 @@ def rate(*, thermal_result: Mapping[str, Any],
                 "note": ("no speed search: the 2-D thermal solve was not "
                          "monotone under this cooling, so its network cannot "
                          "be trusted at another speed")}
+        elif speed_search is not None and _variable_speed_housing_source_reason(
+                cur_map, cooling or {}, net):
+            _source_reason = _variable_speed_housing_source_reason(
+                cur_map, cooling or {}, net)
+            _source_note = str(_source_reason)
+            notes.append(_source_note)
+            out["continuous_point"] = {
+                "feasible": False, "trustworthy": False,
+                "error_code": "continuous_point_source_shifted_housing",
+                "note": _source_note}
         elif speed_search is not None:
             out["continuous_point"] = _continuous_point(
                 ref=ref, loss=loss, p_cu_ref_w=p_cu_ref_w, net=net, caps=caps,
@@ -1424,6 +1538,10 @@ def rate(*, thermal_result: Mapping[str, Any],
         "losses_W": {"winding": round(float(power["P_cu_W"]), 3),
                      **{n: round(float(w), 3)
                         for n, w in _held_watts(loss, s_star).items()}},
+        **({"added_heat": loss.get("added_heat_rows"),
+            "added_heat_W": round(float(_num(loss.get("added_heat_total_W")) or 0.0), 6),
+            "added_heat_is_fixed_for_this_duty": True}
+           if (_num(loss.get("added_heat_total_W")) or 0.0) > 0.0 else {}),
         "power": {k2: (round(v, 4) if isinstance(v, float) else v)
                   for k2, v in power.items()},
         # HOW WELL the network reproduces the map it was fitted to, measured on
@@ -1440,6 +1558,12 @@ def rate(*, thermal_result: Mapping[str, Any],
             "the electromagnetics were never run at %.1f A, so the torque is "
             "the linear one and saturation would take some of it back"
             % i_cont)
+    if (_num(loss.get("added_heat_total_W")) or 0.0) > 0.0:
+        out["notes"].append(
+            "%.3f W of named external heat stays fixed while motor losses "
+            "scale with current and speed, so a load-dependent source is an "
+            "approximation; it is excluded from motor losses and efficiency"
+            % float(loss["added_heat_total_W"]))
     if resolve is None:
         out["notes"].append(
             "no loss map was re-solved: the conductances are the reference "
@@ -1531,6 +1655,10 @@ def _continuous_point(*, ref: Mapping[str, Any], loss: Mapping[str, Any],
         "losses_W": {"winding": round(float(power["P_cu_W"]), 3),
                      **{n: round(float(w), 3)
                         for n, w in _held_watts(res["loss"], s).items()}},
+        **({"added_heat": res["loss"].get("added_heat_rows"),
+            "added_heat_W": round(float(_num(res["loss"].get("added_heat_total_W")) or 0.0), 6),
+            "added_heat_is_fixed_for_this_duty": True}
+           if (_num(res["loss"].get("added_heat_total_W")) or 0.0) > 0.0 else {}),
         "power": {k: (round(v, 4) if isinstance(v, float) else v)
                   for k, v in power.items()},
         "basis": res.get("basis"),

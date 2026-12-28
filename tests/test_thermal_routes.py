@@ -1367,7 +1367,7 @@ def mech_injected(monkeypatch):
     from motor_ai_sim.routes import thermal as th
 
     monkeypatch.setattr(th, "_resolve_mech_losses",
-                        lambda geo_ov, *, rpm, bearing_temp_c=None, point=None: dict(MECH),
+                        lambda geo_ov, *, rpm, bearing_temp_c=None, point=None, **_kw: dict(MECH),
                         raising=True)
     return MECH
 
@@ -1427,7 +1427,7 @@ def test_the_friction_makes_the_shaft_hotter_and_leaves_down_its_own_ends(
     # the same machine with no bearings at all
     monkeypatch.setattr(
         th, "_resolve_mech_losses",
-        lambda geo_ov, *, rpm, bearing_temp_c=None, point=None: {
+        lambda geo_ov, *, rpm, bearing_temp_c=None, point=None, **_kw: {
             "has_any": False, "has_bearings": False, "P_bearings_W": 0.0,
             "P_windage_gap_W": 0.0, "P_windage_faces_W": 0.0, "per_end_W": {},
             "mech": None, "windage": None, "bearing_temp_c": None,
@@ -1501,7 +1501,7 @@ def test_windage_heats_the_gap_air_it_is_sheared_in(client, em_runs,
     from motor_ai_sim.routes import thermal as th
 
     def _mk(gap_w):
-        return lambda geo_ov, *, rpm, bearing_temp_c=None, point=None: {
+        return lambda geo_ov, *, rpm, bearing_temp_c=None, point=None, **_kw: {
             **MECH, "P_bearings_W": 0.0, "P_windage_gap_W": gap_w,
             "P_windage_faces_W": 0.0, "per_end_W": {},
             "has_bearings": False, "has_any": gap_w > 0.0,

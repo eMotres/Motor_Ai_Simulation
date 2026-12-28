@@ -62,6 +62,56 @@ def test_what_anchors_nothing():
     assert ca.anchor_from_record("rated", bare) is None
 
 
+def test_external_heat_and_arm_are_refused_with_names_and_zero_keeps_legacy():
+    base = ca.anchor_from_record("rated", REC)
+    assert base is not None and base.get("schema") == "configure-thermal-anchor-1"
+
+    heated = json.loads(json.dumps(REC))
+    heated["thermal"]["added_heat"] = [
+        {"name": "external supply", "W": 32.0, "into": "housing"}]
+    refused = ca.anchor_from_record("rated", heated)
+    assert refused["status"] == "refused"
+    assert refused["code"] == "configure_anchor_external_heat_unsupported"
+    assert refused["source_names"] == ["external supply"]
+    assert refused["added_heat"][0]["into"] == "housing"
+
+    cover = json.loads(json.dumps(REC))
+    cover["thermal"]["added_heat"] = [
+        {"name": "seat heater", "W": 4.0, "into": "bearing_cover_front"}]
+    cover_refused = ca.anchor_from_record("rated", cover)
+    assert cover_refused["status"] == "refused"
+    assert "bearing-cover seat" in cover_refused["reason"]
+    assert "high side" in cover_refused["reason"]
+
+    aggregate_only = json.loads(json.dumps(REC))
+    aggregate_only["thermal"]["cooling"]["heat_budget"] = {
+        "added_heat_W": 5.0}
+    unknown_refused = ca.anchor_from_record("rated", aggregate_only)
+    assert unknown_refused["status"] == "refused"
+    assert unknown_refused["source_names"] == []
+    assert "does not retain its source names" in unknown_refused["reason"]
+
+    arm_only = json.loads(json.dumps(REC))
+    arm_only["thermal"]["cooling"] = {
+        **arm_only["thermal"]["cooling"],
+        "heat_path": {"arm_g_w_per_k": 3.5}}
+    arm_refused = ca.anchor_from_record("rated", arm_only)
+    assert arm_refused["status"] == "refused"
+    assert arm_refused["arm_g_w_per_k"] == 3.5
+
+    # Zero rows and a zero arm are physically inactive and preserve the old
+    # anchor object exactly, including its legacy arithmetic and key set.
+    zero = json.loads(json.dumps(REC))
+    zero["thermal"]["added_heat"] = [
+        {"name": "inactive", "W": 0.0, "into": "housing"}]
+    zero["thermal"]["arm_g_w_per_k"] = 0.0
+    zero["thermal"]["cooling"]["heat_budget"] = {
+        "added_heat_W": 0.0, "losses_total_W": 20.2}
+    plain = json.loads(json.dumps(REC))
+    plain["thermal"]["cooling"]["heat_budget"] = {"losses_total_W": 20.2}
+    assert ca.anchor_from_record("rated", zero) == ca.anchor_from_record("rated", plain)
+
+
 def test_page_equals_server(tmp_path):
     node = _node()
     if node is None:

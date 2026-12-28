@@ -1508,6 +1508,9 @@ def _configure_load_full(motor_id: str, motor: dict, src: Any = None, *, config:
         from motor_ai_sim import configure_anchor as _anc
         from motor_ai_sim import duty_results as _dres
         if out["duty"]:
+            # Keep configure_anchor's structured refusal marker intact: the
+            # page must suppress its legacy lumped thermal fallback when a
+            # stored duty includes external heat or an arm conductance.
             out["thermal_anchor"] = _anc.anchor_from_record(
                 str(out["duty"]), (_dres.get(die0, config) or {}).get(str(out["duty"])))
     except Exception:                                           # noqa: BLE001

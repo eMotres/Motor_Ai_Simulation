@@ -48,7 +48,7 @@ def test_a_new_route_is_noticed_and_closed_things_are_closed():
 
 def test_cad_editor_writes_are_closed_for_the_assistant():
     for method, path in (("POST", "/api/cad-editor/models/{mid}/ticket"),
-                         ("PUT", "/api/cad-editor/models/{mid}")):
+                         ("PUT", "/api/cad-editor/models/{mid}"), ("POST", "/api/cad-editor/models/{mid}/return")):
         decision = ops.coverage(method, path)
         assert decision is not None and decision.status == ops.SHUT and decision.cls == NEVER
 

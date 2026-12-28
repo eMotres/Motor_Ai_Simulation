@@ -9723,3 +9723,50 @@ class TestL155L180Audits20260920:
                                left_side=left, right_side=right)
         assert "6.95 %" in cap
         assert "7 %" not in cap
+
+    def test_external_heat_report_keeps_motor_losses_named_and_authoritatively_closed(self):
+        from motor_ai_sim import report as R
+
+        thermal = {
+            "state": "steady", "P_cu_W": 60.0,
+            "added_heat": [{"name": "heater <script>", "W": 10.0,
+                             "into": "housing"}],
+            "cooling": {
+                "outer": {"heat_removed_W": 97.0},
+                "heat_budget": {"losses_W": 90.0, "losses_total_W": 100.0,
+                                "added_heat_W": 10.0,
+                                "added_heat_sources": [{"name": "heater <script>",
+                                                         "added_heat_W": 10.0,
+                                                         "into": "housing"}],
+                                "heat_to_surroundings_W": 107.5,
+                                "closure_error_W": 2.5,
+                                "closure_error_pct": 2.27}}}
+        rows = R.thermal_budget_rows(thermal, thermal)
+        by_label = {str(row[0]): row[1] for row in rows}
+        assert by_label["Losses put in (the loss map's integral)"] == "90"
+        assert by_label["Total motor losses (including bearing nodes)"] == "100"
+        assert by_label["Added external heat (not motor loss)"] == "10"
+        assert by_label["Heat to surroundings"] == "107.5"
+        closure = next(value for label, value in by_label.items()
+                       if label.startswith("Heat closure (motor loss + added heat"))
+        assert closure == "2.5"
+        source_label = next(row[0] for row in rows
+                            if "heater <script>" in str(row[0]))
+        assert isinstance(source_label, R._SafeReportCell)
+        paragraph = R._cell_paragraph(
+            source_label, R._cell_style(8.0, head=False, first=True))
+        assert "&lt;script&gt;" in paragraph.text and "<script>" not in paragraph.text
+
+        cols = [{"duty": "heated", "em": {}, "res": {"thermal": thermal}}]
+        _header, compare_rows = R.thermal_compare_rows(cols)
+        labels = [str(row[0]) for row in compare_rows]
+        assert not any(label.startswith("Budget residual, in") for label in labels)
+        assert labels.count("Heat closure [W]") == 1
+        assert any("heater <script>" in label for label in labels)
+        compare_source = next(row[0] for row in compare_rows
+                              if "heater <script>" in str(row[0]))
+        assert isinstance(compare_source, R._SafeReportCell)
+        compare_paragraph = R._cell_paragraph(
+            compare_source, R._cell_style(8.0, head=False, first=True))
+        assert "&lt;script&gt;" in compare_paragraph.text
+        assert "<script>" not in compare_paragraph.text

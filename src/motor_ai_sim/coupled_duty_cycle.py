@@ -164,6 +164,8 @@ class CycleModel:
     rated_state_c: Dict[str, float] = _field(default_factory=dict)
     side_area_basis: Optional[Dict[str, Any]] = None
     calibration_note: str = ""
+    added_heat: List[Dict[str, Any]] = _field(default_factory=list)
+    added_heat_W: float = 0.0
     #: The limits the SHORT pulls (the S2 time-to-limit) are judged against - the configuration's PEAK winding limit
     #: (owner 2026-10-27).  ``None`` = the same as ``limits``.  ``limits`` itself is what the cycle is judged on: the
     #: peak limit for a single S2 pull, the CONTINUOUS limit for an S3 (a periodic cycle the machine lives in for ever).
@@ -328,6 +330,10 @@ def build_model(*, block: Mapping[str, Any],
     w_peak = winding_peak_limit_c if winding_peak_limit_c is not None else winding_limit_c
     pull_limits = tdc.default_limits(magnet_limit_c, w_peak)
     cycle_limits = pull_limits if kind == "S2" else tdc.default_limits(magnet_limit_c, winding_limit_c)
+    from motor_ai_sim.thermal_added_heat import named_budget
+    _added_heat = named_budget((thermal_result or {}).get("added_heat"))
+    _added_heat_total = sum(float(row.get("added_heat_W") or 0.0)
+                            for row in _added_heat)
     return CycleModel(
         kind=kind, duty=str(duty_name), network=net, caps=caps, profile=profile,
         limits=cycle_limits, pull_limits=pull_limits,
@@ -342,7 +348,9 @@ def build_model(*, block: Mapping[str, Any],
                        for k, v in (rated_state_c or {}).items()},
         side_area_basis=((side_areas or {}).get("basis")
                          if isinstance(side_areas, Mapping) else None),
-        calibration_note=calib_note)
+        calibration_note=calib_note,
+        added_heat=_added_heat,
+        added_heat_W=_added_heat_total)
 
 
 # ---------------------------------------------------------------------------
@@ -807,6 +815,10 @@ def cycle_record(model: CycleModel, regime: Mapping[str, Any], *,
             "t_start_c": prof.t_start_c,
             "n_cycles_max": prof.n_cycles_max,
             "note": _spec_note(model, regime),
+            **({"added_heat": list(model.added_heat),
+                "added_heat_W": round(float(model.added_heat_W), 6),
+                "added_heat_is_fixed_for_this_duty": True}
+               if model.added_heat_W > 0.0 else {}),
             "segments": [
                 {"duty": s.name, "t_s": round(s.t_s, 4), "rpm": s.rpm,
                  "coil_ref_c": s.coil_ref_c,

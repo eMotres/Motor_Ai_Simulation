@@ -110,6 +110,51 @@ from motor_ai_sim.simulation.eddy_steps import (
 
 log = logging.getLogger(__name__)
 from motor_ai_sim.mesh_settings import resolve_gap_layers as _resolve_gap_layers  # noqa: E402
+from motor_ai_sim.thermal_added_heat import active_heat_key as _added_heat_key
+
+
+def _heat_identity(cooling: Mapping[str, Any]) -> Dict[str, Any]:
+    """Exact, source-name-free identity for newly added thermal inputs."""
+    out: Dict[str, Any] = {}
+    heat = _added_heat_key(cooling.get("added_heat"))
+    if heat:
+        out["added_heat_physics"] = heat
+    try:
+        arm_g = float(cooling.get("arm_g_w_per_k") or 0.0)
+    except (TypeError, ValueError):
+        arm_g = 0.0
+    if arm_g > 0.0:
+        try:
+            arm_raw = cooling.get("arm_temp_c")
+            if arm_raw is None:
+                arm_raw = cooling.get("ambient_temp", 40.0)
+            if arm_raw is None:
+                arm_raw = 40.0
+            arm_t = float(arm_raw)
+        except (TypeError, ValueError):
+            ambient_raw = cooling.get("ambient_temp")
+            arm_t = float(40.0 if ambient_raw is None else ambient_raw)
+        out["arm_physics"] = (arm_g, arm_t)
+    return out
+
+
+def _identity_cooling(cooling: Mapping[str, Any]) -> Dict[str, Any]:
+    return {k: v for k, v in dict(cooling or {}).items()
+            if k not in ("added_heat", "arm_g_w_per_k", "arm_temp_c")}
+
+
+def _identity_body(body: Mapping[str, Any], skip=()) -> Dict[str, Any]:
+    out = {k: v for k, v in body.items() if k not in skip}
+    settings = out.get("thermal_settings")
+    if isinstance(settings, dict):
+        settings = dict(settings)
+        for key in ("addedHeat", "added_heat", "armGWPerK", "armTempC",
+                    "arm_g_w_per_k", "arm_temp_c"):
+            settings.pop(key, None)
+        out["thermal_settings"] = settings
+    for key in ("added_heat", "arm_g_w_per_k", "arm_temp_c"):
+        out.pop(key, None)
+    return out
 
 
 async def _material_override_dep(mat: Optional[str] = Query(default=None)):
@@ -5845,12 +5890,14 @@ def _coupled_canonical(body: Dict[str, Any], cooling: Dict[str, Any],
     ``cfg`` says, never catch anything ``cfg`` would miss.
     """
     skip_keys = {"run_id", "for_duty", "record", "mat"}
-    body_norm = {k: v for k, v in body.items() if k not in skip_keys}
+    body_norm = _identity_body(body, skip_keys)
+    heat_identity = _heat_identity(cooling or {})
     from motor_ai_sim.routes.simulation import _config_physics_fingerprint
     return {
         "cfg": _config_physics_fingerprint(with_request_materials=True),
         "body": _RH.round_floats(body_norm),
-        "cooling": _RH.round_floats(dict(cooling or {})),
+        "cooling": _RH.round_floats(_identity_cooling(cooling or {})),
+        **heat_identity,
         "machine": _machine_inputs(body, answer=True,
                                    authorization=authorization),
         "solve_to": str(solve_to),
@@ -5970,11 +6017,13 @@ _SINE_STATE_SKIP = frozenset({
 def _sine_state_canonical(body: Dict[str, Any], cooling: Dict[str, Any],
                           solve_to: str, max_iter: int) -> Dict[str, Any]:
     from motor_ai_sim.routes.simulation import _config_physics_fingerprint
-    body_norm = {k: v for k, v in body.items() if k not in _SINE_STATE_SKIP}
+    body_norm = _identity_body(body, _SINE_STATE_SKIP)
+    heat_identity = _heat_identity(cooling or {})
     return {
         "cfg": _config_physics_fingerprint(with_request_materials=True),
         "body": _RH.round_floats(body_norm),
-        "cooling": _RH.round_floats(dict(cooling or {})),
+        "cooling": _RH.round_floats(_identity_cooling(cooling or {})),
+        **heat_identity,
         "machine": _machine_inputs(body, answer=False),
         "solve_to": str(solve_to),
         "max_iter": int(max_iter),
@@ -6262,11 +6311,71 @@ def _run(body: Dict[str, Any],
         cooling_source: Dict[str, Any] = {"source": "request", "motor": "",
                                           "application": None, "note": None}
     else:
+        if raw is not None:
+            raise _refuse(
+                "thermal_settings must be an object when supplied.",
+                ["thermal_settings"], code="thermal_settings_invalid")
         stored, cooling_source = motor_thermal_settings(
             authorization, solved_die or None, solved_cfg or None)
         settings = dict(stored)
         if cooling_source.get("note"):
             log.info("coupled: %s", cooling_source["note"])
+        duty_name = str(body.get("duty") or "").strip()
+        if duty_name:
+            # The duty's own added heat and arm.  A point the catalogue does not
+            # hold (not saved yet, or no motor loaded) has none: it runs on the
+            # motor's cooling, as it always did.
+            from motor_ai_sim.duty_results import active_context
+            ctx = active_context()
+            duty_die = solved_die or (str(ctx[0]) if ctx else "")
+            duty_cfg = solved_cfg or (str(ctx[1]) if ctx else "")
+            duty_entry: Dict[str, Any] = {}
+            if duty_die and duty_cfg:
+                try:
+                    from motor_ai_sim.routes.family import config_duties
+                    duty_entry = dict(next(
+                        (e for e in config_duties(duty_die, duty_cfg)
+                         if str(e.get("name") or "") == duty_name), None) or {})
+                except HTTPException as exc:
+                    if exc.status_code != 404:
+                        raise
+                except Exception as exc:  # noqa: BLE001 - never lose stored heat silently
+                    raise _refuse(
+                        "the saved thermal settings for duty %r could not be read; "
+                        "send thermal_settings or repair the duty catalogue."
+                        % duty_name, ["duty", "thermal_settings"],
+                        code="duty_thermal_settings_unavailable") from exc
+            from motor_ai_sim.duty_thermal_settings import overlay_duty_thermal_settings
+            try:
+                settings = overlay_duty_thermal_settings(settings, duty_entry)
+            except Exception as exc:  # noqa: BLE001 - malformed saved snapshot
+                raise _refuse(
+                    "the saved thermal settings for duty %r are malformed; "
+                    "send thermal_settings or repair that duty."
+                    % duty_name, ["duty", "thermal_settings"],
+                    code="duty_thermal_settings_invalid") from exc
+    # Accept both the Thermal panel's camelCase JSON and the snake_case API
+    # names. Root-level values override the corresponding panel field.
+    for source_key, panel_key in (("added_heat", "addedHeat"),
+                                  ("arm_g_w_per_k", "armGWPerK"),
+                                  ("arm_temp_c", "armTempC")):
+        value = body.get(source_key)
+        if source_key in body:
+            settings[panel_key] = (json.dumps(value, separators=(",", ":"))
+                                   if source_key == "added_heat"
+                                   and value is not None
+                                   and not isinstance(value, str) else
+                                   ("[]" if source_key == "added_heat" and value is None else
+                                    ("0" if source_key == "arm_g_w_per_k" and value is None else
+                                     ("" if source_key == "arm_temp_c" and value is None else value))))
+    for source_key, panel_key in (("added_heat", "addedHeat"),
+                                  ("arm_g_w_per_k", "armGWPerK"),
+                                  ("arm_temp_c", "armTempC")):
+        if source_key in settings and panel_key not in settings:
+            value = settings[source_key]
+            settings[panel_key] = (json.dumps(value, separators=(",", ":"))
+                                   if source_key == "added_heat"
+                                   and not isinstance(value, str) else value)
     # The motor the guards below judge the propeller against: the one named in
     # the body, else the catalogue's (what `motor_thermal_settings` resolved).
     _sm = str(cooling_source.get("motor") or "").split("|")
@@ -6335,6 +6444,20 @@ def _run(body: Dict[str, Any],
             "Thermal tab (or send thermal_settings) and run again." % issue,
             ["thermal_settings"], code="no_thermal_boundary")
     cooling = cooling_fields(settings)
+    if solve_to != "steady":
+        cover_rows = [e for e in cooling.get("added_heat", [])
+                      if e.get("into") in ("bearing_cover_front",
+                                           "bearing_cover_rear")
+                      and float(e.get("W") or 0.0) > 0.0]
+        if cover_rows:
+            names = ", ".join(str(e.get("name") or e.get("into"))
+                              for e in cover_rows)
+            raise _refuse(
+                "added heat at the bearing cover enters the bearing seat at its "
+                "high-side temperature; a time-varying or limited/network solve "
+                "cannot treat it as a steady bearing-node source (%s)." % names,
+                ["thermal_settings", "added_heat"],
+                code="added_heat_bearing_cover_high_side")
 
     # ── HOLD THE DUTY'S TORQUE (owner 2026-10-27) ───────────────────────────
     # Resolved before the history key and before any solve: an impossible

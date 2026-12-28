@@ -497,7 +497,17 @@
     "reopen": "Reopen stored version",
     "applyAll": "Use application values",
     "save": "Save version",
-    "rebuilding": "Rebuilding…",
+    "note": "Note",
+    "versions": "Versions",
+    "view": "Open this version",
+    "returnTo": "Return to this version",
+    "stage": {
+      "downloading": "Downloading the editor (once)",
+      "starting": "Starting the editor",
+      "opening": "Opening the model",
+      "rebuilding": "Rebuilding the model",
+      "saving": "Saving"
+    },
     "unsaved": "Discard unsaved model changes?",
     "name": "Name",
     "application": "Application",

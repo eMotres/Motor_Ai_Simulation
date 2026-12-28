@@ -34,7 +34,7 @@ import { normalizeLocalRows } from '../components/compare/resultRows';
 import type { LocalRow } from '../components/compare/resultRows';
 import { adoptSettings, loadPanelSettings, savePanelSettings } from '../lib/panelSettings';
 import {
-  adoptableCoolingFields, followAdoption, hydrationIsStale, hydrationPlan,
+  adoptableCoolingFields, followAdoption, hydrationIsStale, hydrationPlan, normalizeAddedHeatRows,
   isCoolingSource, ownershipIssue, resyncAnswer, sameSelection, withoutMotorOwned,
 } from '../lib/thermalMotorCooling';
 import type { CoolingSource, MotorIdentity } from '../lib/thermalMotorCooling';
@@ -52,7 +52,7 @@ import {
 import type { EmRunStatus } from '../components/thermal/emRun';
 import type {
   BoreMode, CoolMode, CoupledResult, EndFaceMode, FrameMode, StatorOdMode, ThermKind,
-  ThermView, ThermalField, ThermalMeshPayload, ThermalMeshRequest,
+  ThermView, ThermalAddedHeatSource, ThermalField, ThermalMeshPayload, ThermalMeshRequest,
   ThermalRequest,
 } from '../components/thermal/api';
 import { tileFullRing } from '../components/thermal/types';
@@ -94,6 +94,12 @@ const readStr = (key: string, def: string): string => {
   const v = readTherm<unknown>(key, def);
   const s = typeof v === 'number' ? String(v) : (typeof v === 'string' ? v : '');
   return s.trim() === '' ? def : s;
+};
+
+/** A persisted text field where blank is meaningful (arm temperature = ambient). */
+const readRawStr = (key: string, def: string): string => {
+  const v = readTherm<unknown>(key, def);
+  return typeof v === 'string' ? v : (typeof v === 'number' ? String(v) : def);
 };
 
 /** A persisted enum, with anything unrecognised falling back to the default. */
@@ -304,6 +310,12 @@ export interface ThermalState {
   /** where a robotics joint's heat goes by conduction (2026-09-26) — see
    *  `HeatPath`.  Replaces the five mount / robot-link fields. */
   heatPath: HeatPath;
+  /** JSON list of named external sources: name, whole-machine W and destination. */
+  addedHeat: string;
+  /** Housing-to-arm conductance, W/K; blank/zero disables this path. */
+  armGWPerK: string;
+  /** Held arm temperature, °C; blank means the current ambient. */
+  armTempC: string;
   /** are the machine's AXIAL faces exposed?  'still' = the end turns and the
    *  core / magnet end faces are in the room's air. */
   endFaces: EndFaceMode;
@@ -369,7 +381,7 @@ const PERSISTED: (keyof ThermalState)[] = [
   'boreMode', 'boreAirSpeed', 'boreFluid', 'boreTIn', 'boreFlowLpm',
   'shaftExtMm', 'shaftExtSides',
   'frame', 'openAirSpeed',
-  'emissivity', 'heatPath',
+  'emissivity', 'heatPath', 'addedHeat', 'armGWPerK', 'armTempC',
   'endFaces', 'endFaceSides',
   'statorOd', 'sleeveWallMm', 'sleeveK',
   'maxIter', 'view', 'eqTemp', 'showFlux',
@@ -393,6 +405,7 @@ const COOLING_PERSISTED = new Set<string>([
   'boreMode', 'boreAirSpeed', 'boreFluid', 'boreTIn', 'boreFlowLpm',
   'shaftExtMm', 'shaftExtSides', 'frame', 'openAirSpeed',
   'emissivity', 'heatPath', 'endFaces', 'endFaceSides',
+  'addedHeat', 'armGWPerK', 'armTempC',
   'statorOd', 'sleeveWallMm', 'sleeveK',
 ]);
 
@@ -438,6 +451,7 @@ export interface CoolingInputs {
   shaftExtMm: string; shaftExtSides: string;
   frame: FrameMode; openAirSpeed: string;
   emissivity: string; heatPath: HeatPath;
+  addedHeat?: string; armGWPerK?: string; armTempC?: string;
   endFaces: EndFaceMode; endFaceSides: string;
   /** optional so an older caller's inputs mean 'direct' */
   statorOd?: StatorOdMode; sleeveWallMm?: string; sleeveK?: string;
@@ -449,6 +463,7 @@ type CoolingRequest = Pick<ThermalRequest,
   | 'bore_fluid' | 'bore_fluid_temp_in_c' | 'bore_flow_lpm'
   | 'shaft_ext_length_mm' | 'shaft_ext_sides' | 'frame' | 'open_air_speed_mps'
   | 'emissivity' | 'end_faces' | 'end_face_sides' | 'heat_path'
+  | 'added_heat' | 'arm_g_w_per_k' | 'arm_temp_c'
   | 'stator_od_cooling' | 'od_sleeve_wall_mm' | 'od_sleeve_k'>;
 
 /** The bore mode a run actually uses.  A propeller-cooled machine has a SOLID
@@ -457,6 +472,13 @@ type CoolingRequest = Pick<ThermalRequest,
 export function effectiveBoreMode(
   s: { airSpeedSource?: string; boreMode: BoreMode }): BoreMode {
   return s.airSpeedSource === 'propeller' ? 'none' : s.boreMode;
+}
+
+function parseAddedHeatText(raw: string): { rows: ThermalAddedHeatSource[]; error: string | null } {
+  const parsed = normalizeAddedHeatRows(raw);
+  return parsed.invalid
+    ? { rows: [], error: 'addedHeatInvalid' }
+    : { rows: parsed.rows, error: null };
 }
 
 export function coolingFields(s0: CoolingInputs): CoolingRequest {
@@ -483,6 +505,15 @@ export function coolingFields(s0: CoolingInputs): CoolingRequest {
   // geometry, and a second place to type a shaft diameter is a second place for
   // it to disagree with the CAD.
   const shaftMm = Math.max(0, num(s.shaftExtMm, 0));
+  const addedParsed = parseAddedHeatText(s.addedHeat ?? '[]');
+  if (addedParsed.error) throw new Error(`i18n:${addedParsed.error}`);
+  const addedRows = addedParsed.rows.filter((row) => row.W > 0);
+  const armText = String(s.armGWPerK ?? '').trim();
+  const armG = armText === '' ? 0 : Number(armText);
+  if (!Number.isFinite(armG) || armG < 0) throw new Error('i18n:armConductanceInvalid');
+  const armTempText = String(s.armTempC ?? '').trim();
+  if (armG > 0 && armTempText !== '' && !Number.isFinite(Number(armTempText)))
+    throw new Error('i18n:armTemperatureInvalid');
   return {
     cooling_mode: outerMode,
     // Always sent: it is the ambient the outer film works against AND the
@@ -528,6 +559,11 @@ export function coolingFields(s0: CoolingInputs): CoolingRequest {
     end_face_sides: (robot && endFaces !== 'none')
       ? (num(s.endFaceSides, 2) === 1 ? 1 : 2) : undefined,
     heat_path: (robot && s.heatPath !== 'none') ? s.heatPath : undefined,
+    ...(addedRows.length ? { added_heat: addedRows } : {}),
+    ...(armG > 0 ? {
+      arm_g_w_per_k: armG,
+      ...(armTempText !== '' ? { arm_temp_c: Number(armTempText) } : {}),
+    } : {}),
     // THE STATOR-OD SLEEVE (2026-11-03): sent only when chosen — 'direct' is
     // the router's default and keys the cache as it always did.
     ...(s.statorOd === 'sleeve_contact' ? {
@@ -545,6 +581,18 @@ export function coolingFields(s0: CoolingInputs): CoolingRequest {
 export function coolingIssue(s0: CoolingInputs): string | null {
   const s: CoolingInputs = { ...s0, boreMode: effectiveBoreMode(s0) };
   const outerMode: CoolMode = s.airSpeedSource === 'propeller' ? 'air' : s.coolMode;
+  const parsedHeat = parseAddedHeatText(s.addedHeat ?? '[]');
+  if (parsedHeat.error) return `i18n:${parsedHeat.error}`;
+  const activeHeat = parsedHeat.rows.filter((row) => row.W > 0);
+  const housingHeat = activeHeat.some((row) => row.into === 'housing');
+  const armRaw = String(s.armGWPerK ?? '').trim();
+  const armG = armRaw === '' ? 0 : Number(armRaw);
+  if (!Number.isFinite(armG) || armG < 0) return 'i18n:armConductanceInvalid';
+  const armTempText = String(s.armTempC ?? '').trim();
+  if (armG > 0 && armTempText !== '' && !Number.isFinite(Number(armTempText)))
+    return 'i18n:armTemperatureInvalid';
+  if ((housingHeat || armG > 0) && (outerMode !== 'robotics' || (s.heatPath !== 'housing' && s.heatPath !== 'both')))
+    return 'i18n:addedHeatNeedsHousing';
   if (outerMode === 'liquid' && !(num(s.flowLpm, 0) > 0))
     return 'coolant flow must be greater than 0 L/min';
   if (outerMode === 'air' && s.airSpeedSource === 'propeller' && !s.propellerId)
@@ -639,6 +687,7 @@ function panelCooling(s: ThermalState): Record<string, string> {
     'shaftExtMm', 'shaftExtSides', 'frame', 'openAirSpeed',
     // …and the robotics block (2026-09-14; the heat path since 2026-09-26).
     'emissivity', 'heatPath', 'endFaces', 'endFaceSides',
+    'addedHeat', 'armGWPerK', 'armTempC',
     // …and the stator-OD sleeve (2026-11-03).
     'statorOd', 'sleeveWallMm', 'sleeveK'] as const;
   const out: Record<string, string> = {};
@@ -769,6 +818,9 @@ export const useThermalStore = create<ThermalState>()((set, get) => ({
     mountMode: readTherm<unknown>('mountMode', ''),
     mountG: readTherm<unknown>('mountG', ''),
   }),
+  addedHeat: readRawStr('addedHeat', '[]'),
+  armGWPerK: readRawStr('armGWPerK', '0'),
+  armTempC: readRawStr('armTempC', ''),
   endFaces: readMode('endFaces', END_FACE_MODES, 'still' as EndFaceMode),
   endFaceSides: readStr('endFaceSides', '2'),
 
@@ -1237,6 +1289,21 @@ registerThermalFollow(adoptFollowAnswer);
    Simulation, the header strip, a second browser following - ends in one of these events; the watch collapses them to one
    call per change of point and `reconcile` drops whatever is not the new point's own. */
 watchLoadedPoint(() => { useThermalStore.getState().reconcile(); });
+
+// Duty snapshots own only these new thermal inputs. Loading an older duty
+// clears them to the historical zero/default state without replacing the
+// rest of the motor's cooling configuration.
+if (typeof window !== 'undefined') {
+  window.addEventListener('thermal-duty-settings-restored', (event) => {
+    const heatPathSaved = (event as CustomEvent<{ heatPathSaved?: boolean }>).detail?.heatPathSaved;
+    useThermalStore.setState({
+      addedHeat: readRawStr('addedHeat', '[]'),
+      armGWPerK: readRawStr('armGWPerK', '0'),
+      armTempC: readRawStr('armTempC', ''),
+      ...(heatPathSaved ? { heatPath: readMode('heatPath', HEAT_PATHS, 'housing') } : {}),
+    });
+  });
+}
 
 /** Why the cooling fields must not be used for a solve right now, or `null`. */
 function fieldsBlockIssue(s: ThermalState): string | null {

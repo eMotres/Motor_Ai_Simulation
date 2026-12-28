@@ -23,6 +23,10 @@
 import { regimeLine, type RegimeLimits }
   from '../thermal/dutyCycleRegime';
 import { DUTY_CYCLE_ENABLED } from '../../lib/dutyCycleFlag';
+import { nsT } from '../../i18n/nsT';
+import { normalizeAddedHeatRows } from '../../lib/thermalMotorCooling';
+
+const thermalT = nsT('thermal');
 
 const API = (import.meta.env.VITE_API_URL ?? 'http://localhost:8001') as string;
 const BASE = `${API.replace(/\/$/, '')}/api/coupled`;
@@ -726,13 +730,26 @@ export async function runCoupled(
   });
   if (!r.ok) {
     let msg = await r.text();
+    let code: string | null = null;
     // The 422 carries {detail: {error, invalid_parameters}} — show the sentence,
     // not the JSON around it (the Thermal tab's fetch does the same).
     try {
       const d = JSON.parse(msg)?.detail;
+      code = typeof d === 'object' && d ? (d.error_code ?? d.code ?? null) : null;
       msg = typeof d === 'string' ? d : (d?.error ?? msg);
     } catch { /* not JSON — keep the raw text */ }
-    throw new Error(msg.slice(0, 400));
+    if (code === 'added_heat_bearing_cover_high_side') {
+      const rawHeat = Object.prototype.hasOwnProperty.call(body, 'added_heat')
+        ? body.added_heat : (settings as Record<string, unknown> | null)?.addedHeat;
+      const names = normalizeAddedHeatRows(rawHeat).rows
+        .filter((row) => row.W > 0 && (row.into === 'bearing_cover_front'
+          || row.into === 'bearing_cover_rear'))
+        .map((row) => row.name).filter(Boolean).join(', ');
+      msg = thermalT('coverHighSideRefusal', { names: names || '—' });
+    }
+    const err = new Error(msg.slice(0, 400)) as Error & { code?: string };
+    if (code) err.code = code;
+    throw err;
   }
   return r.json() as Promise<CoupledRunResult>;
 }

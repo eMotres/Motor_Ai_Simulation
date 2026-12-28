@@ -497,7 +497,17 @@
     "reopen": "重新打开已存版本",
     "applyAll": "使用应用中的数值",
     "save": "保存版本",
-    "rebuilding": "正在重建…",
+    "note": "备注",
+    "versions": "版本",
+    "view": "打开此版本",
+    "returnTo": "恢复到此版本",
+    "stage": {
+      "downloading": "正在下载编辑器（仅一次）",
+      "starting": "正在启动编辑器",
+      "opening": "正在打开模型",
+      "rebuilding": "正在重建模型",
+      "saving": "正在保存"
+    },
     "unsaved": "放弃未保存的模型更改吗？",
     "name": "名称",
     "application": "应用中的值",

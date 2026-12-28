@@ -578,6 +578,27 @@ const ActiveFamilyStrip: React.FC = () => {
       // without a matching run must not send a partial block — it would
       // erase the mesh this duty was solved on — and it must not be treated
       // as having captured the point either.
+      // These are duty-owned thermal inputs, even when no matching EM run is
+      // available to snapshot mesh/simulation settings. Keep the serialized
+      // text values in the ordinary duty settings block for exact replay.
+      const thermalSettings: Record<string, unknown> = {};
+      const readThermal = (key: string, fallback: string): unknown => {
+        const raw = localStorage.getItem(`therm.${key}`);
+        if (raw == null) return fallback;
+        // Preserve malformed storage text: the backend validator must reject
+        // it visibly rather than a duty save silently turning it into zero.
+        try { return JSON.parse(raw); } catch { return raw; }
+      };
+      const heatText = readThermal('addedHeat', '[]');
+      thermalSettings.addedHeat = typeof heatText === 'string' ? heatText : JSON.stringify(heatText ?? []);
+      thermalSettings.armGWPerK = String(readThermal('armGWPerK', '0') ?? '0');
+      thermalSettings.armTempC = String(readThermal('armTempC', '') ?? '');
+      const heatPathRaw = localStorage.getItem('therm.heatPath');
+      if (heatPathRaw != null) {
+        try { thermalSettings.heatPath = JSON.parse(heatPathRaw); }
+        catch { thermalSettings.heatPath = heatPathRaw; }
+      }
+      dutyBody.thermal_settings = thermalSettings;
       const postDuty = () => fetch(`${API}/api/family/duty`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         // the editor's own Save: the move to the die the machine on screen IS is wanted here (an explicit target of an agent never moves)

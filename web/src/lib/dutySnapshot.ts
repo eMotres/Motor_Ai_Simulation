@@ -18,14 +18,42 @@ const API = import.meta.env.VITE_API_URL ?? 'http://localhost:8001';
 const NEVER = new Set(['sim.runNonce', 'sim.lastTransient', 'sim.lastSummary',
                        'sim.viewSummary', 'sim.vBus']);
 
+/** Restore only the Thermal inputs owned by a duty; motor cooling stays motor-owned. */
+export function applyThermalDutySettings(mesh: unknown): number {
+  const raw = mesh && typeof mesh === 'object' ? mesh as Record<string, unknown> : {};
+  const keys = ['addedHeat', 'armGWPerK', 'armTempC', 'heatPath'] as const;
+  const block: Record<string, unknown> = {};
+  for (const key of keys) {
+    if (Object.prototype.hasOwnProperty.call(raw, key)) block[key] = raw[key];
+    else if (Object.prototype.hasOwnProperty.call(raw, `therm.${key}`)) block[key] = raw[`therm.${key}`];
+  }
+  for (const [key, fallback] of [
+    ['addedHeat', '[]'], ['armGWPerK', '0'], ['armTempC', ''],
+  ] as const) {
+    const value = Object.prototype.hasOwnProperty.call(block, key) ? block[key] : fallback;
+    const stored = key === 'addedHeat' && typeof value !== 'string' ? JSON.stringify(value) : value;
+    try { localStorage.setItem(`therm.${key}`, JSON.stringify(stored)); } catch { /* quota */ }
+  }
+  const heatPathSaved = Object.prototype.hasOwnProperty.call(block, 'heatPath');
+  if (heatPathSaved) {
+    try { localStorage.setItem('therm.heatPath', JSON.stringify(block.heatPath)); }
+    catch { /* quota */ }
+  }
+  try { window.dispatchEvent(new CustomEvent('thermal-duty-settings-restored', {
+    detail: { heatPathSaved },
+  })); } catch { /* SSR */ }
+  return heatPathSaved ? 4 : 3;
+}
+
 /** Write a duty's settings block into localStorage.  Returns the number of
  *  keys written.  Does NOT dispatch events — the caller decides when the
  *  mounted panels should re-read. */
 export function applyDutySettingsBlock(mesh: unknown): number {
   if (!mesh || typeof mesh !== 'object') return 0;
+  const block = mesh && typeof mesh === 'object' ? mesh as Record<string, unknown> : {};
   let n = 0;
   try {
-    for (const [k, v] of Object.entries(mesh as Record<string, unknown>)) {
+    for (const [k, v] of Object.entries(block)) {
       const key = k.includes('.') ? k : `mesh.${k}`;
       if (NEVER.has(key)) continue;
       let val = v;

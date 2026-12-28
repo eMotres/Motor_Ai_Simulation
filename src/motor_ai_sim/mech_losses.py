@@ -369,8 +369,49 @@ def _of_another_state(result: Dict[str, Any], coil_temp_c: Any) -> Optional[_Why
             "its winding is at %.4g °C, this one at %.4g °C" % (there, coil))
 
 
+def _cooling_of_this_request(authorization: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    """The cooling a thermal map of the loaded motor would be solved with NOW,
+    for a run that states none (a plain Electromagnetic run): the caller's saved
+    cooling of this motor, with the loaded duty's own added heat over it.
+
+    ``None`` when nobody can be named: without a header and outside a request
+    the settings store answers with a namespace shared by everybody, which says
+    nothing about this run.
+    """
+    try:
+        if not (authorization is not None and str(authorization).strip()):
+            from motor_ai_sim import motor_access as _ma
+            if _ma._REQ_AUTH.get() is _ma._UNBOUND:
+                return None
+            authorization = _ma._REQ_AUTH.get()
+        _a, die, cfg = machine_bearings()
+        if not (die and cfg):
+            return None
+        from motor_ai_sim.thermal_settings import (cooling_fields,
+                                                   motor_thermal_settings)
+        settings, _info = motor_thermal_settings(authorization, die, cfg)
+        from motor_ai_sim.duty_results import active_context
+        ctx = active_context()
+        if ctx and tuple(map(str, ctx[:2])) == (str(die), str(cfg)):
+            from motor_ai_sim.duty_thermal_settings import overlay_duty_thermal_settings
+            from motor_ai_sim.routes.family import config_duties
+            duty = next((d for d in config_duties(die, cfg)
+                         if str(d.get("name") or "") == str(ctx[2])), None)
+            if duty is not None:
+                settings = overlay_duty_thermal_settings(settings, duty)
+        return cooling_fields(settings)
+    except Exception as exc:  # noqa: BLE001 - then the map is not used, and the note says why
+        log.debug("mech_losses: the saved cooling could not be read (%s)", exc)
+        return None
+
+
 def bearing_temp_from_thermal(geometry_fingerprint: Optional[str] = None,
-                              point: Optional[Dict[str, Any]] = None
+                              point: Optional[Dict[str, Any]] = None, *,
+                              cooling_identity: Optional[Dict[str, Any]] = None,
+                              assignment: Optional[Dict[str, Any]] = None,
+                              materials: Optional[Dict[str, Any]] = None,
+                              slot_k: Optional[float] = None,
+                              authorization: Optional[str] = None
                               ) -> Tuple[Optional[Tuple[float, str, str]], _Why]:
     """``((temp_c, source, where), why)`` off the last thermal map: the first is ``None`` unless it is a map OF THIS RUN, and ``why``
     then says what is the matter with it.
@@ -404,6 +445,43 @@ def bearing_temp_from_thermal(geometry_fingerprint: Optional[str] = None,
         why = _of_another_point(entry.get("params"), point) or _of_another_state(res, (point or {}).get("coil_temp_c"))
         if why:
             return None, why
+        provenance = entry.get("provenance")
+        if not isinstance(provenance, dict):
+            return None, ("the last thermal map's ownership provenance does not say which machine, cooling, bearings, or materials it used", "")
+        if cooling_identity is None:
+            cooling_identity = _cooling_of_this_request(authorization)
+        if cooling_identity is None:
+            return None, ("current cooling does not say which thermal boundary this request uses", "")
+        if materials is None:
+            try:
+                from motor_ai_sim.thermal_map_identity import effective_material_identity
+                materials = effective_material_identity(slot_k=0.0 if slot_k is None else slot_k)
+            except Exception:  # noqa: BLE001
+                materials = None
+        effective_assignment = assignment
+        if effective_assignment is None:
+            _a, _d, _c = machine_bearings()
+            effective_assignment = (_a or {}) if (_d and _c) else None
+        if effective_assignment is None or materials is None:
+            return None, ("current bearing or material identity does not say what this request uses", "")
+        try:
+            from motor_ai_sim.thermal_map_identity import (
+                capture, compare, effective_bearing_identity)
+            requested = capture(
+                geometry_fingerprint=geometry_fingerprint,
+                point=point or {}, cooling=cooling_identity,
+                bearings=effective_bearing_identity(effective_assignment),
+                materials=materials, state="steady")
+            point_ok = (_of_another_point(entry.get("params"), point) is None)
+            state_ok = (_of_another_state(res, (point or {}).get("coil_temp_c")) is None)
+            owns, reason = compare(provenance, requested,
+                                   point_matches=point_ok,
+                                   state_matches=state_ok)
+            if not owns:
+                return None, (reason, "")
+        except Exception as exc:  # noqa: BLE001
+            log.debug("mech_losses: thermal map ownership did not match (%s)", exc)
+            return None, ("the last thermal map's ownership does not match the current machine settings", "")
         hit = bearing_temp_from_map(res)
         if hit is None:
             return None, ("the thermal map of this operating point says nothing usable about the bearing", "")
@@ -416,7 +494,11 @@ def bearing_temp_from_thermal(geometry_fingerprint: Optional[str] = None,
 def resolve_bearing_temp(assignment: Optional[Dict[str, Any]],
                          *, geometry_fingerprint: Optional[str] = None,
                          point: Optional[Dict[str, Any]] = None,
-                         override_c: Optional[float] = None
+                         override_c: Optional[float] = None,
+                         cooling_identity: Optional[Dict[str, Any]] = None,
+                         materials: Optional[Dict[str, Any]] = None,
+                         slot_k: Optional[float] = None,
+                         authorization: Optional[str] = None
                          ) -> Tuple[float, str, str]:
     """``(temp_c, source, note)`` — the temperature the grease is interpolated at.
 
@@ -446,7 +528,11 @@ def resolve_bearing_temp(assignment: Optional[Dict[str, Any]],
     why = ""
     lead, detail = "no bearing temperature on this machine and no thermal map to take one from", ""
     if str(res.get("temp_source") or "") == "thermal":
-        hit, (lead, detail) = bearing_temp_from_thermal(geometry_fingerprint, point)
+        hit, (lead, detail) = bearing_temp_from_thermal(
+            geometry_fingerprint, point, cooling_identity=cooling_identity,
+            assignment=assignment, materials=materials,
+            slot_k=slot_k,
+            authorization=authorization)
         if hit is not None:
             return hit[0], hit[1], ("from the thermal map of this operating point — " if hit[1] == "thermal"
                                     else "at the moment this operating point reached its limit — ") + hit[2]
@@ -478,6 +564,9 @@ def machine_mech_losses(*, rpm: float,
                         lubrication: Optional[str] = None,
                         windage_temp_c: Optional[float] = None,
                         authorization: Optional[str] = None,
+                        cooling_identity: Optional[Dict[str, Any]] = None,
+                        materials: Optional[Dict[str, Any]] = None,
+                        slot_k: Optional[float] = None,
                         resolve_machine: bool = True) -> Optional[Dict[str, Any]]:
     """The whole mechanical loss of ONE machine at ONE speed, or ``None``.
 
@@ -513,8 +602,15 @@ def machine_mech_losses(*, rpm: float,
     if lubrication is not None:
         block["lubrication"] = lubrication
 
+    effective_assignment = dict(a or {})
+    if lubrication is not None:
+        effective_assignment["lubrication"] = lubrication
+    if preload_n is not None:
+        effective_assignment["preload_n"] = preload_n
     t_c, t_src, t_note = resolve_bearing_temp(
-        a, geometry_fingerprint=geometry_fingerprint, point=point, override_c=temp_c)
+        effective_assignment, geometry_fingerprint=geometry_fingerprint,
+        point=point, override_c=temp_c, cooling_identity=cooling_identity,
+        materials=materials, slot_k=slot_k, authorization=authorization)
 
     geo = geometry if geometry is not None else live_geometry(geo_override)
     mass = rotor_mass_kg_

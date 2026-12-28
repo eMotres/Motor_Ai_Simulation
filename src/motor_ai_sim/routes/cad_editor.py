@@ -1,4 +1,11 @@
-"""Administrator-only storage bridge for the embedded SolidCraft editor."""
+"""Storage of the 3-D models behind the embedded SolidCraft editor: one model per motor, every save a new version.
+
+A model folder holds ``model.json`` and the versions ``v0001.sc``, ``v0002.sc`` ...  The first one is the imported file; a version saved later
+is the design as JSON text.  Next to each stands ``v0002.meta.json``: author, time, note, the version it was based on and its format.
+Nothing is ever deleted: returning to an older version stores its content as the newest one.
+
+The page is for administrators.  MOTRES agent accounts may list, read and store versions (``cad_agent`` below, the same list in the role
+gate of ``auth``); the editor's ticket and the catalogue values stay with the administrators."""
 from __future__ import annotations
 
 import json
@@ -13,18 +20,29 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from fastapi import APIRouter, Body, Depends, HTTPException, Request
+from fastapi import APIRouter, Body, Depends, Header, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 from starlette.concurrency import run_in_threadpool
 
+from motor_ai_sim import auth
 from motor_ai_sim.auth import require_admin
 from motor_ai_sim.workspace import shared_root
 
 router = APIRouter(prefix="/api/cad-editor", tags=["cad-editor"])
 MAX_DESIGN = 16 * 1024 * 1024
+MAX_NOTE = 200
+MAX_SESSION = 60
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
 _NAME = re.compile(r"^v\d{4}\.sc$")
 _HEADERS = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
+
+
+def admin_or_agent(authorization: str | None = Header(default=None)) -> dict:
+    """An administrator, or a MOTRES agent account with the engineer role (``agent: True`` in the answer)."""
+    is_admin, user = auth._is_admin_caller(authorization)
+    if not is_admin and auth.cad_model_agent(user):
+        return {**user, "agent": True}
+    return require_admin(authorization)
 
 
 def _models() -> Path:
@@ -67,6 +85,46 @@ def _file(p: Path, name: str) -> Path:
     if not target.is_file() or not target.resolve().is_relative_to(p.resolve()):
         raise HTTPException(404, "version not found")
     return target
+
+
+def _meta(path: Path) -> dict[str, Any]:
+    """What is written beside a version; an older version without it, or a damaged note, has an empty one."""
+    side = path.with_suffix(".meta.json")
+    try:
+        data = json.loads(side.read_text(encoding="utf-8")) if side.resolve().is_relative_to(path.parent.resolve()) else {}
+    except (OSError, ValueError):
+        data = {}
+    return data if isinstance(data, dict) else {}
+
+
+def _format(path: Path, first: bool) -> str:
+    """``sc``: the editor opens the file itself (the imported model, and a return to it); ``json``: design text."""
+    known = _meta(path).get("format")
+    return known if known in ("sc", "json") else "sc" if first else "json"
+
+
+def _row(path: Path, first: bool) -> dict[str, Any]:
+    meta, stat = _meta(path), path.stat()
+    text = lambda k: meta[k] if isinstance(meta.get(k), str) else ""
+    return {"version": path.name, "number": int(path.name[1:5]), "format": _format(path, first), "size": stat.st_size,
+            "at": text("at") or time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(stat.st_mtime)),
+            "author": text("author"), "note": text("note"), "based_on": text("based_on") or None}
+
+
+def _line(value: Any, limit: int, what: str) -> str:
+    """One short line of text from a request."""
+    if value is None:
+        return ""
+    if not isinstance(value, str) or len(value) > limit or any(ord(c) < 32 or 0xD800 <= ord(c) <= 0xDFFF for c in value):
+        raise HTTPException(400, f"{what} must be one line of at most {limit} characters")
+    return value.strip()
+
+
+def _author(user: dict, session: Any) -> str:
+    """Who stored it: the account; an agent account is shared, so its session name stands in front."""
+    account = str(user.get("email") or user.get("uid") or "")
+    name = _line(session, MAX_SESSION, "session") if user.get("agent") else ""
+    return f"{name} ({account})" if name else account
 
 
 def _atomic(path: Path, data: bytes) -> None:
@@ -136,7 +194,7 @@ def _prune_tickets(root: Path) -> None:
 
 
 @router.get("/models")
-def list_models(_admin: dict = Depends(require_admin)):
+def list_models(_user: dict = Depends(admin_or_agent)):
     out = []
     root = _models()
     for p in sorted(root.iterdir()) if root.is_dir() else []:
@@ -147,7 +205,7 @@ def list_models(_admin: dict = Depends(require_admin)):
             continue
         if versions:
             out.append({**meta, "version": versions[-1].name,
-                        "format": "sc" if len(versions) == 1 else "json"})
+                        "format": _format(versions[-1], len(versions) == 1)})
     return JSONResponse({"models": out}, headers=_HEADERS)
 
 
@@ -156,7 +214,7 @@ def ticket(mid: str, body: dict = Body(default={}), _admin: dict = Depends(requi
     p, _ = _model(mid)
     token = secrets.token_urlsafe(32); _ticket_path().mkdir(parents=True, exist_ok=True)
     _prune_tickets(_ticket_path())
-    # Pin this version's inode for the entire ticket lifetime even if retention prunes its name.
+    # The ticket holds the bytes it was made for, whatever happens to the name.
     with _model_lock(p):
         versions = _versions(p)
         name = str((body or {}).get("version") or (versions[-1].name if versions else ""))
@@ -201,12 +259,29 @@ def read_version(mid: str, name: str, _admin: dict = Depends(require_admin)):
     with _model_lock(p):
         versions = _versions(p)
         target = _file(p, name)
-        if not versions or name == versions[0].name:
+        if not versions or _format(target, name == versions[0].name) == "sc":
             raise HTTPException(400, "original design must be opened in the editor")
         if target.stat().st_size > MAX_DESIGN:
             raise HTTPException(413, "design exceeds 16 MiB")
         text = target.read_text(encoding="utf-8")
     return JSONResponse({"version": name, "format": "json", "text": text}, headers=_HEADERS)
+
+
+@router.get("/models/{mid}/history")
+def history(mid: str, _user: dict = Depends(admin_or_agent)):
+    """Every stored version, the newest first."""
+    p, _ = _model(mid)
+    versions = _versions(p)
+    return JSONResponse({"versions": [_row(v, v is versions[0]) for v in reversed(versions)]}, headers=_HEADERS)
+
+
+@router.get("/models/{mid}/versions/{name}/file")
+def version_file(mid: str, name: str, _user: dict = Depends(admin_or_agent)):
+    """The bytes of one version, for the command line."""
+    p, _ = _model(mid)
+    target = _file(p, name)
+    return FileResponse(target, media_type="application/octet-stream",
+                        headers={**_HEADERS, "X-Model-Format": _format(target, target.name == _versions(p)[0].name)})
 
 
 def _geometry(meta: dict[str, Any]) -> list[dict[str, Any]]:
@@ -285,27 +360,52 @@ def _finite_float(value: str) -> float:
     return number
 
 
-def _save_locked(p: Path, based: Any, content: bytes) -> dict[str, Any]:
+def _store(p: Path, versions: list[Path], based: Any, content: bytes, meta: dict[str, Any]) -> dict[str, Any]:
+    """Write the next version; the caller holds the lock.  ``based`` must be the newest version: nobody's work is covered unseen."""
+    newest = versions[-1].name if versions else None
+    if based != newest:
+        raise HTTPException(409, "based_on is not the newest version")
+    if not versions:
+        raise HTTPException(409, "model has no imported design")
+    number = int(newest[1:5]) + 1
+    if number > 9999:
+        raise HTTPException(409, "model version limit reached")
+    target = p / f"v{number:04d}.sc"
+    if target.exists():
+        raise HTTPException(409, "version already exists")
+    meta = {**meta, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "based_on": newest}
+    # The note first: a version is never there without its author.  Without a version its note is not read, and the next save replaces it.
+    _atomic(target.with_suffix(".meta.json"), json.dumps(meta, ensure_ascii=False).encode("utf-8"))
+    _atomic(target, content)
+    return {"version": target.name, "format": meta["format"], "based_on": newest}
+
+
+def _save_locked(p: Path, based: Any, content: bytes, author: str = "", note: str = "") -> dict[str, Any]:
     with _model_lock(p):
-        versions = _versions(p); newest = versions[-1].name if versions else None
-        if based != newest: raise HTTPException(409, "based_on is not the newest version")
-        if not versions:
-            raise HTTPException(409, "model has no imported design")
-        number = (int(newest[1:5]) + 1) if newest else 1
-        if number > 9999:
-            raise HTTPException(409, "model version limit reached")
-        target = p / f"v{number:04d}.sc"
-        if target.exists():
-            raise HTTPException(409, "version already exists")
-        _atomic(target, content)
-        # Imported first file and current plus two preceding saved versions.
-        for old in versions[1:-2]:
-            old.unlink()
-    return {"version": target.name, "format": "json", "based_on": newest}
+        return _store(p, _versions(p), based, content, {"author": author, "note": note, "format": "json"})
+
+
+def _return_locked(p: Path, name: str, based: Any, author: str) -> dict[str, Any]:
+    with _model_lock(p):
+        versions = _versions(p)
+        source = _file(p, name)
+        if versions and source.name == versions[-1].name:
+            raise HTTPException(400, "this is the newest version already")
+        meta = {"author": author, "note": f"returned to version {int(name[1:5])}", "returned_to": name,
+                "format": _format(source, source.name == versions[0].name)}
+        return _store(p, versions, based, source.read_bytes(), meta)
+
+
+@router.post("/models/{mid}/return")
+def return_to(mid: str, body: dict = Body(default={}), user: dict = Depends(admin_or_agent)):
+    """The content of an older version becomes the newest version; everything between stays."""
+    p, _ = _model(mid)
+    author = _author(user, body.get("session"))
+    return JSONResponse(_return_locked(p, str(body.get("version") or ""), body.get("based_on"), author), headers=_HEADERS)
 
 
 @router.put("/models/{mid}")
-async def save(mid: str, request: Request, _admin: dict = Depends(require_admin)):
+async def save(mid: str, request: Request, user: dict = Depends(admin_or_agent)):
     p, _ = _model(mid)
     chunks = []
     total = 0
@@ -322,5 +422,8 @@ async def save(mid: str, request: Request, _admin: dict = Depends(require_admin)
     if not isinstance(body, dict):
         raise HTTPException(400, "request must be an object")
     content = _check_design(body.get("text"))
-    result = await run_in_threadpool(_save_locked, p, body.get("based_on"), content)
+    note, author = _line(body.get("note"), MAX_NOTE, "note"), _author(user, body.get("session"))
+    if user.get("agent") and not note:
+        raise HTTPException(400, "an agent says in a note what was changed")
+    result = await run_in_threadpool(_save_locked, p, body.get("based_on"), content, author, note)
     return JSONResponse(result, headers=_HEADERS)

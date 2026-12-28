@@ -27,7 +27,11 @@ Deliberately a plain module and not a method on the router: it is pure
 from __future__ import annotations
 
 import logging
+import json
+import math
 from typing import Any, Dict, List, Mapping, Optional, Tuple
+
+from motor_ai_sim.thermal_added_heat import normalize_added_heat
 
 log = logging.getLogger(__name__)
 
@@ -213,6 +217,33 @@ def cooling_fields(s: Mapping[str, Any]) -> Dict[str, Any]:
         out["stator_od_cooling"] = "sleeve_contact"
         out["od_sleeve_wall_mm"] = _num(s.get("sleeveWallMm"), 1.5)
         out["od_sleeve_k"] = _num(s.get("sleeveK"), 160.0)
+    raw_heat = str(s.get("addedHeat") or "[]").strip() or "[]"
+    try:
+        heat_rows = normalize_added_heat(json.loads(raw_heat))
+    except (ValueError, TypeError, json.JSONDecodeError) as exc:
+        raise ValueError("addedHeat must be a JSON list of named heat sources: %s"
+                         % exc)
+    if any(float(row["W"]) > 0.0 for row in heat_rows):
+        out["added_heat"] = [row for row in heat_rows if float(row["W"]) > 0.0]
+    arm_raw = s.get("armGWPerK")
+    if arm_raw is not None and str(arm_raw).strip():
+        try:
+            arm_g = float(arm_raw)
+        except (TypeError, ValueError):
+            raise ValueError("armGWPerK must be finite and >= 0")
+        if not math.isfinite(arm_g) or arm_g < 0.0:
+            raise ValueError("armGWPerK must be finite and >= 0")
+        if arm_g > 0.0:
+            out["arm_g_w_per_k"] = arm_g
+            arm_temp_raw = s.get("armTempC")
+            if arm_temp_raw is not None and str(arm_temp_raw).strip():
+                try:
+                    arm_temp = float(arm_temp_raw)
+                except (TypeError, ValueError):
+                    raise ValueError("armTempC must be finite")
+                if not math.isfinite(arm_temp):
+                    raise ValueError("armTempC must be finite")
+                out["arm_temp_c"] = arm_temp
     return out
 
 
@@ -223,6 +254,17 @@ def cooling_issue(s: Mapping[str, Any]) -> Optional[str]:
     these by name anyway; saying it HERE means the orchestrator can refuse before
     it spends an electromagnetic run on a thermal solve that cannot answer.
     """
+    # Keep mapper-level added-heat validation in the same preflight path as the
+    # established cooling checks, so malformed stored fields become a refusal
+    # sentence instead of escaping from the coupled orchestrator.
+    try:
+        _f = cooling_fields(s)
+    except ValueError as exc:
+        return str(exc)
+    if ((_f.get("arm_g_w_per_k") or any(r["into"] == "housing" for r in _f.get("added_heat") or ()))
+            and _f.get("heat_path") not in ("housing", "both")):
+        return ("heat into the housing, or a housing heat sink, needs the robotics "
+                "cooling with the heat path 'housing' or 'both'")
     requested_cool = _mode(s.get("coolMode"), COOL_MODES, "air")
     source = str(s.get("airSpeedSource") or "manual").strip().lower()
     if source not in ("manual", "propeller"):
@@ -611,7 +653,8 @@ COOLING_KEYS = (
     "boreMode", "boreAirSpeed", "boreFluid", "boreTIn", "boreFlowLpm",
     "shaftExtMm", "shaftExtSides", "frame", "openAirSpeed",
     "emissivity", "heatPath", "endFaces", "endFaceSides",
-    "statorOd", "sleeveWallMm", "sleeveK")
+    "statorOd", "sleeveWallMm", "sleeveK", "addedHeat",
+    "armGWPerK", "armTempC")
 
 #: What a configuration's ``thermal_defaults:`` block may set.  The propeller
 #: binding is the loaded motor's own business (a default cannot name another
@@ -645,6 +688,7 @@ CANONICAL_COOLING: Dict[str, str] = {
     "emissivity": "0.9", "heatPath": "housing",
     "endFaces": "still", "endFaceSides": "2",
     "statorOd": "direct", "sleeveWallMm": "1.5", "sleeveK": "160",
+    "addedHeat": "[]", "armGWPerK": "0", "armTempC": "",
 }
 assert set(CANONICAL_COOLING) == set(COOLING_KEYS)
 
@@ -981,6 +1025,7 @@ def solver_effective_cooling(settings: Mapping[str, Any]) -> Dict[str, str]:
         "emissivity": "0.9", "heatPath": heat_path_of(settings),
         "endFaces": "still", "endFaceSides": "2",
         "statorOd": "direct", "sleeveWallMm": "1.5", "sleeveK": "160",
+        "addedHeat": "[]", "armGWPerK": "0", "armTempC": "",
     }
     return {**{k: v for k, v in fill.items() if k not in settings}, **settings}
 

@@ -16,7 +16,7 @@
 // One implementation, so a fix to the load order can never reach one path and
 // not the other.
 import { stored2d } from './linePeak3d';
-import { applyDutyCycleBlock, applyDutySettingsBlock } from './dutySnapshot';
+import { applyDutyCycleBlock, applyDutySettingsBlock, applyThermalDutySettings } from './dutySnapshot';
 import {
   rememberDieSettings, restoreDieMeshSettings, restoreDieSettings,
 } from './dieSettings';
@@ -53,6 +53,7 @@ export interface DutyEntry {
   /** YAML duty key returned alongside the selected entry when available. */
   name?: string;
   mesh?: unknown;
+  thermal_settings?: unknown;
   materials?: unknown;
   /** what the machine DOES with this point — S1 / S2 / S3 / segments
    *  (2026-09-14).  Absent on every duty saved before the cycle existed. */
@@ -321,6 +322,8 @@ export async function applyDutyLocal(die: string, cfg: string, duty: string | nu
   } else {
     // A duty saved before settings capture existed: the die's remembered block
     // is the best statement of how this machine is normally run.
+    // Its external-heat inputs are absent, so clear those three duty-owned
+    // values while leaving the motor-owned heatPath untouched.
     try {
       restoreDieSettings(die);
       // …except the die block also carries a full OPERATING POINT, and that
@@ -387,6 +390,7 @@ export async function applyDutyLocal(die: string, cfg: string, duty: string | nu
   // and the first Run went out with the old winding connection: T×½, R×¼ on the
   // 40 mm (user 2026-08-25, "this keeps happening again and again" — this was the
   // recurring first-run bug).
+  applyThermalDutySettings(dd.thermal_settings ?? dd.mesh);
   window.dispatchEvent(new CustomEvent('sim-settings-restored'));
   // A DIFFERENT machine is on the panel now.  Said out loud, after the fields
   // have been re-read, so a tab still holding the previous machine's answer can

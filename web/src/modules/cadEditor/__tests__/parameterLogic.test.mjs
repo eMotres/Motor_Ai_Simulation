@@ -54,3 +54,17 @@ t('follows transitive graph edges and terminates cycles', () => {
   assert.equal(P.expression(2.5, 'deg'), '2.5');
   assert.throws(() => P.expression(Infinity, 'mm'), /finite/);
 });
+
+t('an older version is for viewing; the newest and an unknown one are not older', () => {
+  const versions = [{ version: 'v0003.sc' }, { version: 'v0002.sc' }, { version: 'v0001.sc' }];
+  assert.equal(P.isOlder(versions, 'v0001.sc'), true);
+  assert.equal(P.isOlder(versions, 'v0003.sc'), false);
+  assert.equal(P.isOlder(versions, 'v0009.sc'), false);
+  assert.equal(P.isOlder([], 'v0001.sc'), false);
+  assert.equal(P.isOlder(versions, undefined), false);
+});
+
+t('the loading bar gives a percent, anything else gives none', () => {
+  assert.deepEqual(['0', '45', '99.9', '100'].map(P.loadPercent), [0, 45, 99, 100]);
+  assert.deepEqual([null, undefined, '', ' ', 'x', '-1', '101'].map(P.loadPercent), Array(7).fill(null));
+});

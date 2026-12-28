@@ -74,7 +74,9 @@ def test_bearing_node_watts_are_in_the_route_whole_system_budget():
         "_brg_at_nodes": True,
         "_p_node_gen_w": _eval(_assigned("_p_node_gen_w"), values),
         "_bn_sources": {"to_rotor_W": 1.1, "to_stator_W": 0.6, "to_air_W": 0.3},
+        "_added_w": {"shaft": 0.0},   # no heat of other parts
     }
+    budget_values["_motor_map_w"] = _eval(_assigned("_motor_map_w"), budget_values)
     reported = {
         key: _eval(_dict_value("heat_budget", key), budget_values)
         for key in ("losses_W", "bearing_friction_W", "mech_loss_in_map_W",

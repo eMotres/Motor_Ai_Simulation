@@ -55,6 +55,52 @@ def anchor_from_record(duty: str, entry: Optional[Mapping[str, Any]]) -> Optiona
         return None
     c = entry.get("coupled") if isinstance(entry.get("coupled"), Mapping) else {}
     t = entry.get("thermal") if isinstance(entry.get("thermal"), Mapping) else {}
+    # This lumped model has no separate path for externally injected heat or an
+    # arm conductance. Returning the legacy anchor would fold those watts into
+    # motor loss and can clip a hot housing into a plausible-looking answer.
+    # Preserve the named source rows in the refusal so Configure can explain
+    # why its thermal estimate is unavailable without changing the saved record.
+    cool = t.get("cooling") if isinstance(t.get("cooling"), Mapping) else {}
+    budget = cool.get("heat_budget") if isinstance(cool.get("heat_budget"), Mapping) else {}
+    heat_rows = []
+    candidates = (t.get("added_heat"), c.get("added_heat"),
+                  _get(t, "point", "added_heat"), _get(c, "point", "added_heat"),
+                  budget.get("added_heat_sources"))
+    for candidate in candidates:
+        if not isinstance(candidate, (list, tuple)):
+            continue
+        parsed = []
+        for row in candidate:
+            if not isinstance(row, Mapping):
+                continue
+            watts = _first(row.get("W"), row.get("added_heat_W"))
+            if watts is None or watts <= 0.0:
+                continue
+            parsed.append({"name": str(row.get("name") or ""),
+                           "W": watts, "into": str(row.get("into") or "")})
+        if parsed:
+            heat_rows = parsed
+            break
+    arm_candidates = [_num(v) for v in (
+        t.get("arm_g_w_per_k"), c.get("arm_g_w_per_k"),
+        _get(t, "point", "arm_g_w_per_k"), _get(c, "point", "arm_g_w_per_k"),
+        _get(cool, "heat_path", "arm_g_w_per_k"))]
+    arm_g = max([v for v in arm_candidates if v is not None] or [0.0])
+    aggregate_heat = max([v for v in (_num(t.get("added_heat_W")), _num(c.get("added_heat_W")),
+                                         _num(budget.get("added_heat_W")),
+                                         _num(_get(cool, "heat_path", "added_heat_W")))
+                          if v is not None] or [0.0])
+    if heat_rows or arm_g > 0.0 or aggregate_heat > 0.0:
+        names = [str(row.get("name") or "") for row in heat_rows if row.get("name")]
+        places = {str(row.get("into") or "") for row in heat_rows}
+        reason = "The stored duty includes external heat or an arm conductance; Configure's lumped anchor cannot separate it from motor losses."
+        if aggregate_heat > 0.0 and not heat_rows:
+            reason += " The saved record carries positive added heat but does not retain its source names."
+        if places.intersection({"bearing_cover_front", "bearing_cover_rear"}):
+            reason += " Heat enters at the bearing-cover seat, so the resulting bearing temperature would be on the high side."
+        return {"status": "refused", "code": "configure_anchor_external_heat_unsupported",
+                "reason": reason, "source_names": names, "added_heat": heat_rows,
+                "arm_g_w_per_k": arm_g}
     if not c and not t:
         return None
     if c and (c.get("runaway") or c.get("converged") is False):

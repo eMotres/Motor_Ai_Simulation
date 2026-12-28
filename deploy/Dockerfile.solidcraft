@@ -1,0 +1,25 @@
+# SolidCraft files: the worker that makes the STEP and the 3-D view of the stored SolidCraft models (cad/solidcraft_queue.py).
+#
+# Its OWN image: python + numpy + the one program file, no FreeCAD, nothing of the application's solver.
+# Build from the REPO ROOT with a second context that holds the program (0.5 GB, not in this repository):
+#   docker build -f deploy/Dockerfile.solidcraft --build-context solidcraft=<folder with solidcraft-cli> \
+#     --build-arg GIT_SHA=$(git rev-parse HEAD) -t motres-solidcraft:0.75.0-<tag> .
+# The build fails when the program is not the pinned one.  Run it as deploy/systemd/motres-solidcraft.service does.
+FROM debian:12-slim
+ARG SOLIDCRAFT_VERSION=0.75.0
+ARG SOLIDCRAFT_SHA256=5be996abbcf045e3bf942070857447320dcde81f9880d817359af54a037a72cb
+RUN apt-get update && apt-get install -y --no-install-recommends python3 python3-numpy && rm -rf /var/lib/apt/lists/*
+COPY --from=solidcraft --chmod=755 solidcraft-cli /usr/local/bin/solidcraft-cli
+RUN echo "${SOLIDCRAFT_SHA256}  /usr/local/bin/solidcraft-cli" | sha256sum -c - \
+ && test "$(solidcraft-cli --version | awk '{print $NF}')" = "${SOLIDCRAFT_VERSION}"
+RUN useradd --uid 10001 --no-create-home --home-dir /tmp --shell /usr/sbin/nologin motres
+WORKDIR /app
+COPY src/motor_ai_sim/cad/__init__.py src/motor_ai_sim/cad/solidcraft.py src/motor_ai_sim/cad/solidcraft_build.py src/motor_ai_sim/cad/solidcraft_view.py src/motor_ai_sim/cad/solidcraft_queue.py src/motor_ai_sim/cad/
+ENV PYTHONPATH=/app/src PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 HOME=/tmp \
+    OPENBLAS_NUM_THREADS=1 SOLIDCRAFT_CLI=/usr/local/bin/solidcraft-cli SOLIDCRAFT_MODELS=/models SOLIDCRAFT_OUT=/out
+RUN python3 -m motor_ai_sim.cad.solidcraft_queue --help > /dev/null && python3 -c "import motor_ai_sim.cad.solidcraft_build"
+ARG GIT_SHA=unknown
+RUN echo "${GIT_SHA}" > /app/GIT_SHA
+USER 10001:10001
+ENTRYPOINT ["python3", "-m", "motor_ai_sim.cad.solidcraft_queue"]
+CMD ["run", "--loop"]

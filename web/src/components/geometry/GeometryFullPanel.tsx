@@ -7,7 +7,7 @@
 // The shared electromagnetic parameters stay above the CAD editor and CAD edits never change an electromagnetic input.
 import React, { useCallback, useMemo, useState } from 'react';
 import {
-  Alert, Box, Button, Chip, CircularProgress, IconButton, MenuItem, Select, TextField, Tooltip, Typography,
+  Alert, Box, Button, Chip, CircularProgress, IconButton, MenuItem, Select, TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography,
 } from '@mui/material';
 import RestartAltIcon from '@mui/icons-material/RestartAlt';
 import SaveIcon from '@mui/icons-material/Save';
@@ -19,15 +19,20 @@ import HelpTip from '../common/HelpTip';
 import GeometryLayout from './GeometryLayout';
 import { UnifiedViewer } from '../../modules/viewer3d';
 import { fullToolsOpen, modelKey, viewOf, type ModelInfo, type PartGroup } from '../../lib/model3d';
-import { modelGlbUrl } from '../../lib/model3dHost';
 import { nameOf } from '../../lib/partTree';
 import {
   changesOf, draftError, formatValue, invalidDrafts, modelBadge, rowsOfGroup, type CadRow,
 } from '../../lib/cadParams';
 import { usePartTreeData, useCadParams, useOpenMotor } from './useConstruction';
+import { useSolidCraftFiles } from './useSolidCraftFiles';
+import { shownSource, type ModelSource } from '../../lib/solidCraftFiles';
+import { modelGlbUrl, responseDetail } from '../../lib/model3dHost';
+import { useRememberedView } from '../../lib/useRememberedView';
+import { oneOf } from '../../lib/viewMemory';
 import { fullToolbar } from '../../lib/viewerToolbar';
 
 const tx = nsT('geometry');
+const validSource = oneOf<ModelSource>(['present', 'solidcraft']);
 
 interface Props {
   models: ModelInfo[] | null;
@@ -57,6 +62,10 @@ const GeometryFullPanel: React.FC<Props> = ({ models, canDownload, cad, treeKey,
   const [nodes, setNodes] = useState<PartGroup[]>([]);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [problems, setProblems] = useState<string[]>([]);
+  const solid = useSolidCraftFiles(die, config);
+  const [chosen, setChosen] = useRememberedView<ModelSource>('geometry.modelSource', 'present', validSource);
+  const source = shownSource(chosen, !!solid);
+  const [stepError, setStepError] = useState('');
 
   const rows = data?.available ? data.rows : [];
   const changes = useMemo(() => changesOf(rows, drafts), [rows, drafts]);
@@ -77,6 +86,20 @@ const GeometryFullPanel: React.FC<Props> = ({ models, canDownload, cad, treeKey,
     const res = await chooseBearing(card || null);
     if (!res.ok) setProblems(res.lines);
   }, [chooseBearing]);
+
+  const downloadStep = async () => {
+    if (!solid) return;
+    setStepError('');
+    try {
+      const response = await fetch(solid.stepUrl, { cache: 'no-store' });
+      if (!response.ok) { setStepError(await responseDetail(response)); return; }
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(await response.blob());
+      link.download = /filename="([^"]+)"/.exec(response.headers.get('Content-Disposition') ?? '')?.[1] ?? 'model.step';
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
+    } catch (e) { setStepError(String(e)); }
+  };
 
   const rowView = (r: CadRow) => {
     const txt = drafts[r.name] ?? formatValue(r.value);
@@ -179,7 +202,17 @@ const GeometryFullPanel: React.FC<Props> = ({ models, canDownload, cad, treeKey,
 
   const items = fullToolbar({ hasModel: !!model, badge, canWrite });
   const has = (id: string) => (items as string[]).includes(id);
-  const viewer = <>
+  const solidViewer = source === 'solidcraft' && solid && (solid.viewUrl ? (
+    <UnifiedViewer sourceKey={`solidcraft:${solid.view_sha256 ?? ''}`} resetKey={`geometryFull:solidcraft:${solid.version}`}
+      glbUrl={solid.viewUrl} toolbarSpec="full" tree={null} contextLostText={tx('contextLost')} />
+  ) : solid.state === 'failed' ? (
+    <Alert severity="error" sx={{ position: 'absolute', left: 10, right: 10, top: 10, fontSize: 11.5, maxHeight: 220, overflow: 'auto', whiteSpace: 'pre-wrap' }}
+      data-testid="solidcraft-failed">{tx('solidCraftFailed')} {solid.message}</Alert>
+  ) : (
+    <Typography sx={{ position: 'absolute', top: '45%', left: 0, right: 0, textAlign: 'center', fontSize: 13, color: 'var(--text-3)' }}
+      data-testid="solidcraft-waiting">{tx('solidCraftWaiting')}</Typography>
+  ));
+  const viewer = solidViewer || <>
     {model ? (
       <UnifiedViewer sourceKey={`${modelKey(model)}:${model.glb_sha256 ?? ''}:${model.simplified_glb_sha256 ?? ''}`} resetKey={`geometryFull:${modelKey(model)}`}
         glbUrl={modelGlbUrl(model, canDownload)} toolbarSpec={fullToolsOpen(viewOf(model, canDownload)) ? 'full' : 'simplified'} tree={assembly}
@@ -211,6 +244,21 @@ const GeometryFullPanel: React.FC<Props> = ({ models, canDownload, cad, treeKey,
           <Button size="small" variant="outlined" onClick={() => void requestRebuild()} data-testid="cad-rebuild-now"
             sx={{ textTransform: 'none', fontSize: 12 }}>{tx('rebuildNow')}</Button>
         )}
+        {solid && (
+          <Tooltip title={tx('modelSourceTip')}>
+            <ToggleButtonGroup exclusive size="small" value={source} data-testid="model-source"
+              onChange={(_, v: ModelSource | null) => { if (v) { setStepError(''); setChosen(v); } }}
+              sx={{ '& .MuiToggleButton-root': { py: 0.2, px: 1, fontSize: 11.5, textTransform: 'none' } }}>
+              <ToggleButton value="present">{tx('modelSourcePresent')}</ToggleButton>
+              <ToggleButton value="solidcraft">SolidCraft</ToggleButton>
+            </ToggleButtonGroup>
+          </Tooltip>
+        )}
+        {source === 'solidcraft' && solid?.viewUrl && (
+          <Button size="small" variant="outlined" onClick={() => void downloadStep()} data-testid="solidcraft-step"
+            sx={{ textTransform: 'none', fontSize: 12 }}>STEP</Button>
+        )}
+        {stepError && <Alert severity="error" sx={{ py: 0, fontSize: 11.5 }} onClose={() => setStepError('')}>{stepError}</Alert>}
         <Box sx={{ flex: 1 }} />
         {data?.model?.template && badge === 'none' && (
           <Typography sx={{ fontSize: 10.5, color: 'var(--text-4)', display: { xs: 'none', sm: 'block' } }}>

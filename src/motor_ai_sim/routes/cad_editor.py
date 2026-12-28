@@ -5,10 +5,15 @@ is the design as JSON text.  Next to each stands ``v0002.meta.json``: author, ti
 Nothing is ever deleted: returning to an older version stores its content as the newest one.
 
 The page is for administrators.  MOTRES agent accounts may list, read and store versions (``cad_agent`` below, the same list in the role
-gate of ``auth``); the editor's ticket and the catalogue values stay with the administrators."""
+gate of ``auth``); the editor's ticket and the catalogue values stay with the administrators.
+
+The STEP and the 3-D view of a version are made by a worker of its own (``cad.solidcraft_queue``) in the folder ``files`` beside
+``models``; here they are only read, by administrators."""
 from __future__ import annotations
 
+import datetime
 import json
+import logging
 import math
 import os
 import re
@@ -21,13 +26,15 @@ from typing import Any
 
 import yaml
 from fastapi import APIRouter, Body, Depends, Header, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from starlette.concurrency import run_in_threadpool
 
 from motor_ai_sim import auth
 from motor_ai_sim.auth import require_admin
+from motor_ai_sim.cad import solidcraft_queue
 from motor_ai_sim.workspace import shared_root
 
+log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/cad-editor", tags=["cad-editor"])
 MAX_DESIGN = 16 * 1024 * 1024
 MAX_NOTE = 200
@@ -282,6 +289,83 @@ def version_file(mid: str, name: str, _user: dict = Depends(admin_or_agent)):
     target = _file(p, name)
     return FileResponse(target, media_type="application/octet-stream",
                         headers={**_HEADERS, "X-Model-Format": _format(target, target.name == _versions(p)[0].name)})
+
+
+def _made(mid: str, name: str) -> tuple[dict[str, Any], dict[str, Any], Path]:
+    """``(model, state, folder)`` of the files made from one stored version."""
+    p, meta = _model(mid)
+    _file(p, name)
+    out = _models().parent / "files"
+    folder = solidcraft_queue.folder(out, mid, name)
+    if not folder.resolve().is_relative_to(out.resolve()):
+        raise HTTPException(404, "version not found")
+    return meta, solidcraft_queue.read_state(out, mid, name) or {"state": "waiting", "message": ""}, folder
+
+
+def _made_file(mid: str, name: str, file: str) -> tuple[dict[str, Any], Path, dict[str, Any]]:
+    meta, state, folder = _made(mid, name)
+    path = folder / file
+    try:
+        manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8")) if state["state"] == "done" else {}
+        row = manifest["files"][file]
+    except (OSError, ValueError, KeyError, TypeError):
+        raise HTTPException(404, "the files of this version are not ready")
+    if not path.is_file() or not path.resolve().is_relative_to(folder.resolve()):
+        raise HTTPException(404, "the files of this version are not ready")
+    return meta, path, {**row, "program": manifest.get("program"), "built_at": manifest.get("built_at")}
+
+
+@router.get("/models/{mid}/versions/{name}/files")
+def made_files(mid: str, name: str, _admin: dict = Depends(require_admin)):
+    """Are the STEP and the 3-D view of this version ready: waiting, building, lost, failed (``message`` says why) or done."""
+    _, state, folder = _made(mid, name)
+    out = {"state": state["state"], "message": str(state.get("message") or "")}
+    if state["state"] == "done":
+        try:
+            man = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+            out.update(bodies=man["bodies"], built_at=man["built_at"], view_sha256=man["files"]["view.glb"]["sha256"],
+                       step_bytes=man["files"]["model.step"]["bytes"])
+        except (OSError, ValueError, KeyError, TypeError):
+            out = {"state": "failed", "message": "The files of this version cannot be read."}
+    return JSONResponse(out, headers=_HEADERS)
+
+
+@router.get("/models/{mid}/versions/{name}/view.glb")
+def made_view(mid: str, name: str, request: Request, _admin: dict = Depends(require_admin)):
+    from motor_ai_sim.routes.model3d import _serve_view
+
+    _, path, row = _made_file(mid, name, "view.glb")
+    return _serve_view(request, {"path": str(path), "sha256": row["sha256"]})
+
+
+@router.get("/models/{mid}/versions/{name}/model.step")
+def made_step(mid: str, name: str, request: Request, _admin: dict = Depends(require_admin)):
+    """The STEP of this version, stamped and logged like every STEP download (``routes.model3d.get_step``)."""
+    from motor_ai_sim import model3d as M, users
+    from motor_ai_sim.client_ip import from_request
+
+    meta, path, row = _made_file(mid, name, "model.step")
+    who = auth.caller_identity(request.headers.get("authorization"))
+    rec = users.get_user(who["id"]) or {}
+    now = datetime.datetime.now(datetime.timezone.utc)
+    motor = (M.find(meta["die"], meta["config"]) or {}).get("motor_id") or mid
+    customer, basis = M.customer_name(who, rec), M.nda_basis(who, rec)
+    recipient, download_id = M.recipient_of(who, rec, basis), M.new_download_id(now)
+    version = "SolidCraft model %s, built %s" % (name[:5], row["built_at"])
+    file = M.download_name(motor, customer, now.date())
+    stamp = M.build_stamp(download_id=download_id, motor_id=motor, version=version, day=now.date(), recipient=recipient, basis=basis)
+    data = M.stamp_step(path.read_bytes(), filename=file, customer=customer, day=now.date(), motor_id=motor, version=version, stamp=stamp,
+                        made_by=("SolidCraft", "SolidCraft %s" % row["program"]))
+    try:
+        M.log_download(dict(download_id=download_id, user=who["id"], email=recipient["email"], name=customer, role=who.get("role"),
+                            company=recipient["company"], nda=basis["type"] != "internal", nda_basis=basis, die=meta["die"],
+                            config=meta["config"], motor_id=motor, kind="step", file=file, source_file="%s/%s" % (mid, name),
+                            source_sha256=row["sha256"], sha256=M.sha256_bytes(data), bytes=len(data), built_at=row["built_at"],
+                            ip=from_request(request), user_agent=request.headers.get("user-agent", "")[:300]))
+    except OSError as error:
+        log.error("cad editor: download log not writable (%s) - download refused", error)
+        raise HTTPException(503, "Download log unavailable; try again later.")
+    return Response(data, media_type="model/step", headers={**_HEADERS, "Content-Disposition": 'attachment; filename="%s"' % file})
 
 
 def _geometry(meta: dict[str, Any]) -> list[dict[str, Any]]:

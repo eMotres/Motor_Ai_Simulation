@@ -23,7 +23,7 @@ CHANGES_SCHEMA = "motres-cad-changes/1"
 def signature(row: dict) -> str:
     b = row.get("bbox") or [0, 0, 0, 0, 0, 0]
     size = [round(abs(float(b[i + 3]) - float(b[i])), 2) for i in range(3)]
-    c = [round(float(x), 2) for x in (row.get("centroid") or [0, 0, 0])]
+    c = [round(float(x), 2) + 0.0 for x in (row.get("centroid") or [0, 0, 0])]      # + 0.0: "-0.0" and "0.0" are one place
     return "v%.4g|s%s|c%s" % (float(row.get("volume") or 0.0), size, c)
 
 

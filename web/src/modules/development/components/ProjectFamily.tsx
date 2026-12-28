@@ -7,13 +7,14 @@ import type { ProjectSummary } from '../types';
 import { ancestorsOf, parentIdOf, possibleParents } from '../projectTree';
 import { projectTypeOf } from '../projectType';
 import ProjectTypeIcon from './ProjectTypeIcon';
+import { NARROW } from '../../../lib/narrowLayout';
 
-/** "Main project › " before the name of the open project. */
+/** "Main project › " before the name of the open project; a phone shows the nearest one. */
 export const ProjectPath: React.FC<{ project: ProjectSummary; projects: ProjectSummary[]; onOpen: (p: ProjectSummary) => void }> = ({ project, projects, onOpen }) => <>
-  {ancestorsOf(projects, project).map((p) => <React.Fragment key={p.id}>
-    <Link component="button" type="button" underline="hover" onClick={() => onOpen(p)} sx={{ fontSize: 13, fontWeight: 600, whiteSpace: 'nowrap' }}>{p.title}</Link>
+  {ancestorsOf(projects, project).map((p, i, all) => <Box key={p.id} component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5, minWidth: 0, [NARROW]: { display: i === all.length - 1 ? 'inline-flex' : 'none', maxWidth: '45%' } }}>
+    <Link component="button" type="button" underline="hover" onClick={() => onOpen(p)} sx={{ fontSize: 13, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{p.title}</Link>
     <Box component="span" aria-hidden sx={{ color: 'var(--text-3)' }}>›</Box>
-  </React.Fragment>)}
+  </Box>)}
 </>;
 
 const ProjectFamily: React.FC<{

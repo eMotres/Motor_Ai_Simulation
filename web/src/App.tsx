@@ -95,6 +95,7 @@ import { narrowSplitColumn, narrowSplitOuter } from './lib/narrowLayout';
 const TOP_TAB_SX = {
   minHeight: 40, fontSize: '0.8rem', textTransform: 'none', px: 0.75, letterSpacing: 0,
   flexGrow: 1, flexShrink: 0, flexBasis: 0, minWidth: 'max-content', maxWidth: 'none',
+  overflow: 'visible',   // the unread number stands over the edge of its tab
 } as const;
 
 const UnifiedActiveMotorScene = lazy(watchChunkImport(() => import('./components/viewer3d/UnifiedActiveMotorScene')));
@@ -806,7 +807,8 @@ function App() {
   // rule above; only the bar is drawn differently (lib/simulationsMenu).
   const entries = barEntries(tabs);
   // The plain "Simulations" tab opens the member the user looked at last (remembered across reloads, lib/viewMemory).
-  const oneBar = useMediaQuery('(min-width:1400px)');
+  const oneBar = useMediaQuery('(min-width:1440px)');
+  const fullBrand = useMediaQuery('(min-width:1800px)') || !oneBar;   // between the two the sign alone stands for the brand: the tabs need the width
   const [lastSim, setLastSim] = useRememberedView<string>('simulations.lastTab', 'simulation', oneOf(SIMULATION_TAB_IDS));
   useEffect(() => { if (isSimulationTab(activeTab) && activeTab !== lastSim) setLastSim(activeTab); }, [activeTab, lastSim, setLastSim]);
   const simMembers = (entries.find((e) => e.kind === 'simulations') as { members: { id: string; label: string }[] } | undefined)?.members ?? [];
@@ -885,6 +887,7 @@ function App() {
           {/* phone: ONE row (mobile audit 2026-11: the theme switch wrapped onto a second row of its own and took 40 px from every page) */}
           <Toolbar variant="dense" sx={{ gap: 1, flexWrap: { xs: 'nowrap', sm: oneBar ? 'nowrap' : 'wrap' }, py: oneBar ? 0 : 0.5, minHeight: 'auto', px: { xs: 1, sm: 3 }, columnGap: { xs: 0.5, sm: 1 } }}>
             <BrandLogo size={28} />
+            {fullBrand && <>
             <Typography variant="h6" sx={{ mr: 1, letterSpacing: 0.3, whiteSpace: 'nowrap', fontSize: { xs: '1.05rem', sm: '1.25rem' }, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>
               AeroStator{' '}
               <Box component="span" sx={{ fontWeight: 300, opacity: 0.7, display: { xs: 'none', sm: 'inline' } }}>Core</Box>
@@ -893,10 +896,11 @@ function App() {
             <Box sx={{ display: { xs: 'none', sm: 'contents' } }}>
               <VersionBadge />
             </Box>
+            </>}
 
             {isLoading && <CircularProgress size={18} sx={{ mr: 1 }} />}
             <Box sx={{ display: { xs: 'none', sm: 'contents' } }}>
-              {(connectedToApi || (!signedIn && backendUp)) ? (
+              {(connectedToApi || (!signedIn && backendUp)) ? fullBrand && (
                 <Chip icon={<CloudSyncIcon />} label={tr('status.connected')} color="success" size="small" />
               ) : (
                 <Tooltip title={tr('status.reconnectTip')}>

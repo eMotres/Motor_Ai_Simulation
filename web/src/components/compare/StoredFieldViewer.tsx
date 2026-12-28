@@ -13,6 +13,7 @@ import { useTranslation } from 'react-i18next';
 import { FieldMapViewer as FieldViewer } from '../../modules/viewer3d';
 import { outputStub } from '../common/fieldOutput';
 import type { FieldOutput } from '../common/fieldOutput';
+import { useFieldArrows } from '../simulation/useFieldArrows';
 import { EM_MENU, classOf, emOutputs } from '../simulation/fieldView';
 import { THERMAL_MENU, thermalOutputs } from '../thermal/fieldAdapters';
 import { MECH_MENU, mechOutputs } from '../mechanical/fieldAdapters';
@@ -39,6 +40,9 @@ const StoredFieldViewer: React.FC<Props> = ({ field, contextLabel, height = 420 
 
   // the map is framed to the solved (coloured) part; one switch shows the whole motor (zoom and Fit work as everywhere)
   const [whole, setWhole] = useState(false);
+
+  // the vector arrows of the flux density, only over an electromagnetic map
+  const { over, control: arrowControl, onView, missing: noArrows } = useFieldArrows(field.kind === 'em' ? (field.payload as never) : null);
 
   const built = useMemo<FieldOutput[]>(() => {
     const p = field.payload as Anyish;
@@ -73,8 +77,8 @@ const StoredFieldViewer: React.FC<Props> = ({ field, contextLabel, height = 420 
   }, [built, selected]);
   const cropped = useMemo(() => isCropped(built.find((o) => o.id === selected)?.extent, crop), [built, selected, crop]);
   const outputs = useMemo<FieldOutput[]>(
-    () => built.map((o) => (o.id === selected && o.geometry ? { ...o, extent: mapExtent(o.extent, crop, whole || !cropped) ?? o.extent } : o)),
-    [built, selected, crop, whole, cropped]);
+    () => built.map((o) => (o.id === selected && o.geometry ? over({ ...o, extent: mapExtent(o.extent, crop, whole || !cropped) ?? o.extent }) : o)),
+    [built, selected, crop, whole, cropped, over]);
 
   // a short-time duty's map is not what the motor reaches in that time: said above the map, wherever it is shown
   const words = field.kind === 'thermal' ? shortTimeMapWords(field.short_time_map) : null;
@@ -86,7 +90,10 @@ const StoredFieldViewer: React.FC<Props> = ({ field, contextLabel, height = 420 
           {t(words.key, { ...words.values, part: t(words.part) })}
         </Typography>
       )}
+      {noArrows && <Typography data-testid="field-arrows-missing" sx={{ fontSize: 13, mb: 0.75 }}>{noArrows}</Typography>}
       <FieldViewer
+        controls={field.kind === 'em' ? arrowControl : undefined}
+        onView={field.kind === 'em' ? onView : undefined}
         outputs={outputs}
         selected={selected}
         onSelect={setChosen}

@@ -112,7 +112,7 @@ def _model_rows(user: Dict[str, Any], project: Dict[str, Any]) -> List[Dict[str,
     rows = PM.visible_rows(PM.load_rows(project["id"]), staff)
     if not rows:
         return []
-    download, newest = PM._can_download(user, staff), PM.latest(rows)["id"]
+    download, newest = PM._can_download(user, staff, project), PM.latest(rows)["id"]
     return [{"id": _MODEL + str(r["id"]), "kind": "model", "name": r.get("name"), "folder": None, "revision": r.get("revision"),
              "size": r.get("size"), "sha256": r.get("sha256"), "uploaded_at": r.get("uploaded_at"),
              "uploader": PM._public(r, False)["uploader"], "internal": bool(staff and not r.get("visible_to_customer")),

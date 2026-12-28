@@ -19,9 +19,9 @@ import { useNarrow } from '../common/useNarrow';
 import { fetchDesignation } from '../common/MotorDesignation';
 import { FieldVolumeViewer, sceneNameOf, type FieldVolumeHandle, type FieldVolumeViewerProps, type FlatMap, type MeshInfo, type SectionDef } from '../../modules/viewer3d';
 import { cancelRun, deleteRun, fetchCoil, fetchFieldBlock, fetchPlan, fetchProgress, fetchRun, fetchVolume, mark2d, RequestError, startRun } from './run3dApi';
-import { ARROWS_PER_RADIUS, canShow, DENSITIES, endFace, fieldsNeeded, fmt, linkedRow, partGroups, ofOtherPoint, pickRun, problemText, QUANTITIES, quantityOf, readSections, startSections, when, type Density, type Plan, type Progress, type RunDoc, type RunRow, type Settings } from './run3dModel';
+import { ARROWS_PER_RADIUS, canShow, DENSITIES, endFace, fieldsNeeded, fmt, linkedRow, partGroups, ofOtherPoint, pickRun, problemText, QUANTITIES, pictureSection, quantityOf, turnedInto, windingMissing, readSections, startSections, when, type Density, type Plan, type Progress, type RunDoc, type RunRow, type Settings } from './run3dModel';
 import Run3DSettings from './Run3DSettings';
-import Run3DSections, { UnrolledMap } from './Run3DSections';
+import Run3DSections, { PictureSection, UnrolledMap } from './Run3DSections';
 import Run3DTables from './Run3DTables';
 import { Card, useChangeWords } from './run3dUi';
 
@@ -29,6 +29,8 @@ interface Look { surfaces: boolean; sections: boolean; arrows: boolean; lines: b
 const LOOK: Look = { surfaces: true, sections: true, arrows: false, lines: false, mesh: false, air: false, whole: true, smooth: true, log: false };
 const readLook = shape<Look>({ surfaces: bool, sections: bool, arrows: bool, lines: bool, mesh: bool, air: bool, whole: bool, smooth: bool, log: bool });
 const COLOURS: Record<string, string> = { stator: PART_COLORS.statorIron, rotor: PART_COLORS.rotorIron, magnet: PART_COLORS.magnetS, shaft: PART_COLORS.shaft, sleeve: PART_COLORS.sleeve, coil: PART_COLORS.copper, housing: '#94a3b8', air: '#e5e7eb', other: '#94a3b8' };
+/** the fields of the winding whose end turns are calculated for one coil only */
+const ONE_COIL = ['coil_J', 'coil_J_eddy', 'coil_p'];
 const NO_FIELDS: Record<string, ArrayBuffer> = {};            // one object: a new one in every drawing would ask for the picture again and again
 const words = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 const refusal = (t: Parameters<typeof problemText>[0], e: unknown): string => (e instanceof RequestError && e.problems.length ? e.problems.map((p) => problemText(t, p)).join('; ') : words(e));
@@ -113,6 +115,8 @@ const Run3DPage: React.FC = () => {
   const [fixed, setFixed] = useState<{ min: number; max: number } | null>(null), [auto, setAuto] = useState<{ min: number; max: number } | null>(null);
   const [handle, setHandle] = useState<string | null>(null), [maps, setMaps] = useState<Readonly<Record<string, FlatMap>>>({});
   const viewer = useRef<FieldVolumeHandle>(null);
+  const beforeFace = useRef<{ list: SectionDef[]; look: Look } | null>(null);
+  const [moving, setMoving] = useRememberedView<string | null>('static3d.run.moving', null, (raw) => (typeof raw === 'string' && raw.length < 20 ? raw : null));       // the section with its slider in the picture
   const have = useMemo(() => doc?.states[state]?.fields ?? [], [doc, state]), q = !doc || canShow(quantityOf(quantity), have) ? quantityOf(quantity) : quantityOf('Bmag');
   const key = `${shownId ?? ''}#${state}`, need = fieldsNeeded(q.id, have, look.arrows, look.lines).join(',');
   useEffect(() => {
@@ -127,6 +131,12 @@ const Run3DPage: React.FC = () => {
   const reach = useMemo(() => (info ? info.extent : { r: (plan?.machine.od_mm ?? 40) / 2, z0: -(plan?.machine.stack_mm ?? 10) / 2, z1: (plan?.machine.stack_mm ?? 10) / 2 }), [info, plan]);
   const gapR = Number((plan?.machine.gap_radius_mm ?? reach.r * 0.6).toFixed(2));
   const list = useMemo(() => sections ?? startSections(reach, gapR), [sections, reach, gapR]);
+  const inHand = look.sections ? list.find((s) => s.id === moving && s.on) ?? null : null;
+  const takeSection = (): void => {
+    if (inHand) { setSections(list.map((s) => (s === inHand ? { ...s, on: false } : s))); setMoving(null); return; }
+    const got = pictureSection(list, reach, gapR); if (!got) return; setSections(got.list); setMoving(got.id); setLook({ ...look, sections: true });
+  };
+  const missing = doc ? windingMissing(q, have, !!coil) : null;
   const regions = useMemo(() => (info?.regions ?? doc?.regions ?? []) as RunDoc['regions'], [info, doc]);
   const partName = useCallback((id: number): string => { const r = regions.find((x) => x.id === id); if (!r) return ''; const n = /_(\d+)$/.exec(r.name)?.[1]; return `${t(`part.${r.kind}`, { defaultValue: r.name })}${r.phase ? ` ${r.phase}` : n !== undefined ? ` ${Number(n) + 1}` : ''}`; }, [regions, t]);
   const colours = useMemo(() => Object.fromEntries(regions.map((r) => [r.id, r.kind === 'coil' && r.phase ? PART_COLORS.copperPhases['ABC'.indexOf(r.phase)] ?? PART_COLORS.copper : COLOURS[r.kind] ?? COLOURS.other])), [regions]);
@@ -177,6 +187,8 @@ const Run3DPage: React.FC = () => {
   const bound = (k: 'min' | 'max', shown: string): React.ReactNode => <TextField key={`${k}${shown}`} size="small" defaultValue={shown} disabled={!scale || !fixed} slotProps={{ htmlInput: { 'aria-label': t(`toolbar.${k}`), inputMode: 'decimal', style: { textAlign: 'right' } } }} sx={{ width: 70 }}
     onBlur={(e) => { const v = Number(e.target.value.trim().replace(',', '.')); if (fixed && Number.isFinite(v) && (k === 'min' ? v < fixed.max : v > fixed.min)) setFixed({ ...fixed, [k]: v }); else e.target.value = shown; }} onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} />;
   const flats = list.filter((s) => s.kind === 'cylinder' && s.on && s.flat && !s.cut && maps[s.id]?.w > 0);
+  // over the picture; on a phone under it, where it does not cover the scale
+  const picSection = inHand && mesh && <PictureSection under={narrow} s={inHand} reach={reach} gapR={gapR} onChange={(n) => setSections(list.map((s) => (s.id === n.id ? n : s)))} onKind={(k) => { const n = turnedInto(inHand, k, reach, gapR); setSections(list.map((s) => (s.id === n.id ? n : s))); setHandle(k === 'free' ? n.id : null); }} onClose={takeSection} />;
   const centre = <Box sx={{ bgcolor: 'background.paper', border: '1px solid', borderColor: 'divider', borderRadius: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
     <Box data-testid="run3d-toolbar" sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 0.75, p: 0.75, borderBottom: '1px solid', borderColor: 'divider' }}>
       <Select size="small" value={q.id} onChange={(e) => setQuantity(e.target.value)} inputProps={{ 'aria-label': t('toolbar.quantity') }} sx={{ minWidth: 170 }}>
@@ -185,6 +197,7 @@ const Run3DPage: React.FC = () => {
       <ToggleButtonGroup size="small" value={toggles.filter((k) => look[k])} onChange={(_, v: string[]) => setLook({ ...look, ...Object.fromEntries(toggles.map((k) => [k, v.includes(k)])) })} aria-label={t('toolbar.show')}>
         {toggles.map((k) => <ToggleButton key={k} value={k} sx={{ px: 1, py: 0.25, fontSize: 13, textTransform: 'none' }}>{t(`toolbar.${k}`)}</ToggleButton>)}
       </ToggleButtonGroup>
+      <Button size="small" variant={inHand ? 'contained' : 'outlined'} disabled={!mesh || (!inHand && !pictureSection(list, reach, gapR))} onClick={takeSection} data-testid="run3d-section-button" sx={{ textTransform: 'none' }}>{t('section.button')}</Button>
       {look.arrows && <Tooltip title={t('toolbar.arrowsTip')} arrow><Select size="small" value={density} onChange={(e) => setDensity(e.target.value as Density)} inputProps={{ 'aria-label': t('toolbar.density') }} data-testid="run3d-density">{DENSITIES.map((d) => <MenuItem key={d} value={d}>{t(`toolbar.arrowsStep.${d}`)}</MenuItem>)}</Select></Tooltip>}
       <Select size="small" value={fixed ? 'fixed' : look.log && !q.signed && !q.autoScale ? 'log' : 'auto'} onChange={(e) => { const v = e.target.value; setFixed(v === 'fixed' && auto ? { ...auto } : null); setLook({ ...look, log: v === 'log' }); }} inputProps={{ 'aria-label': t('toolbar.scale') }}>
         <MenuItem value="auto">{t('toolbar.auto')}</MenuItem><MenuItem value="log" disabled={q.signed || !!q.autoScale}>{t('toolbar.log')}</MenuItem><MenuItem value="fixed" disabled={!auto}>{t('toolbar.fixed')}</MenuItem>
@@ -196,23 +209,31 @@ const Run3DPage: React.FC = () => {
       <Button size="small" variant="outlined" disabled={!mesh} onClick={() => void save()} sx={{ textTransform: 'none' }}>{t('toolbar.picture')}</Button>
     </Box>
     {viewError && <Alert severity="error" sx={{ m: 0.75 }}>{viewError}</Alert>}
+    {missing && <Alert severity="info" data-testid="run3d-winding-missing" sx={{ m: 0.75, py: 0, alignItems: 'center' }} action={missing === 'old' ? <Button size="small" variant="outlined" disabled={!!busy || starting || !plan || plan.problems.length > 0} onClick={start}>{t('again')}</Button> : undefined}>{t(`winding.${missing}`)}</Alert>}
+    {!missing && have.includes('coil_J_eddy') && ONE_COIL.includes(q.q.coil ?? q.q.field) && <Typography data-testid="run3d-one-coil" sx={{ fontSize: 13, color: 'text.secondary', px: 1, pb: 0.5 }}>{t('winding.oneCoil')}</Typography>}
     <Box sx={{ position: 'relative', height: narrow ? '68vh' : 'clamp(420px, 62vh, 820px)' }}>
       {shownId ? <FieldVolumeViewer ref={viewer} sourceKey={shownId} mesh={mesh} coil={coil} fields={blocks.key === key ? blocks.got : NO_FIELDS} fieldsKey={key} quantity={q.q} smooth={look.smooth} whole={look.whole} bodies={look.surfaces} look="solid" faces={look.sections} air={look.air}
         arrows={look.arrows} lines={look.lines} meshLines={look.mesh} sections={look.sections ? list : []} arrowStep={reach.r / ARROWS_PER_RADIUS[density]} lineRadius={gapR} scale={fixed} autoScale={q.autoScale} log={look.log && !q.signed && !q.autoScale} unit={q.unit} title={[title, plan?.inputs.duty].filter(Boolean).join(', ')} colours={colours} tree={tree} treeTitle={t('parts')} partName={partName}
-        noValueText={t('noValue')} contextLostText={t('contextLost')} handle={handle} onHandle={(id, normal, pos) => setSections(list.map((s) => (s.id === id && s.kind === 'free' ? { ...s, normal, pos } : s)))} onInfo={setInfo} onRange={(_, s) => { if (!fixed) setAuto(s); }} onMaps={setMaps} onError={(e) => setViewError(e)} />
+        noValueText={t('noValue')} restText={t('scale.rest')} coilText={t('scale.coil')} contextLostText={t('contextLost')} handle={handle} onHandle={(id, normal, pos) => setSections(list.map((s) => (s.id === id && s.kind === 'free' ? { ...s, normal, pos } : s)))} onInfo={setInfo} onRange={(_, s) => { if (!fixed) setAuto(s); }} onMaps={setMaps} onError={(e) => setViewError(e)} />
         : <Box sx={{ display: 'grid', placeItems: 'center', height: '100%', p: 2 }}><Typography sx={{ fontSize: 14, textAlign: 'center' }}>{plan ? t('noRun') : ''}</Typography></Box>}
+      {!narrow && picSection}
       {loading && <Box sx={{ position: 'absolute', left: 0, right: 0, bottom: 10, textAlign: 'center', pointerEvents: 'none' }}><Chip size="small" label={t('loading')} /></Box>}
     </Box>
+    {narrow && picSection}
     {shownId && <Box sx={{ p: 1.25, borderTop: '1px solid', borderColor: 'divider' }}>
       <Run3DSections list={list} reach={reach} gapR={gapR} handle={handle} onHandle={setHandle} onChange={(l) => setSections(l)}
-        onEndFace={(side) => { setHandle(null); setSections(endFace(list, side, info?.stack ?? [reach.z0, reach.z1], reach.r)); setLook({ ...look, sections: true, arrows: true, whole: true, log: true }); setFixed(null); viewer.current?.view(side === 'front' ? 'top' : 'bottom'); }} />
+        onEndFace={(side) => { setHandle(null);
+          // off: the sections and the switches as they were before the end face was asked for
+          if (!side) { const b = beforeFace.current; beforeFace.current = null; setSections(b?.list ?? list.filter((s) => s.id !== 'face')); if (b) setLook(b.look); setFixed(null); viewer.current?.view('home'); return; }
+          if (!list.some((s) => s.id === 'face')) beforeFace.current = { list, look };
+          setSections(endFace(list, side, info?.stack ?? [reach.z0, reach.z1], reach.r)); setLook({ ...look, sections: true, arrows: true, whole: true, log: true }); setFixed(null); viewer.current?.view(side === 'front' ? 'top' : 'bottom'); }} />
       {look.sections && flats.map((s) => <UnrolledMap key={s.id} map={maps[s.id]} radius={s.kind === 'cylinder' ? s.pos : 0} name={name} unit={q.unit} scale={scale} log={look.log && !q.signed && !q.autoScale} partName={partName} />)}
     </Box>}
   </Box>;
   const foreign = !!busy && ((busy.die ?? '') !== die || (busy.config ?? '') !== config);
   const left = <><Run3DSettings plan={plan} preset={plan?.preset ?? preset} busy={busy} foreign={foreign} starting={starting} error={runError ?? planError} onPreset={(p) => { setSettings(null); setPreset(p); }} onChange={setSettings} onStart={start} onCancel={cancel} />{runsCard}</>;
   const column = { display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0 } as const;
-  return <Box data-testid="run3d-page" sx={{ ...column, p: { xs: 0.75, sm: 1 }, overflow: 'auto', flex: 1, minHeight: 0 }}>
+  return <Box data-testid="run3d-page" sx={{ ...column, p: { xs: 0.75, sm: 1 }, overflow: 'auto', height: '100%', '& > *': { flexShrink: 0 } }}>
     {top}
     {row && ofOtherPoint(row, duty) ? <Alert severity="info" data-testid="run3d-other-point" sx={{ py: 0, alignItems: 'center' }} action={<Button size="small" variant="contained" disabled={!!busy || starting || !plan || plan.problems.length > 0} onClick={start}>{t('runPoint', { point: duty })}</Button>}>{t('otherPoint', { run: row.duty, now: duty })}</Alert>
       : row && changes.length > 0 && <Alert severity="warning" data-testid="run3d-outdated" sx={{ py: 0, alignItems: 'center' }} action={<Button size="small" variant="contained" disabled={!!busy || starting || !plan || plan.problems.length > 0} onClick={start}>{t('again')}</Button>}>{t('outdated', { changes: changeText })}</Alert>}

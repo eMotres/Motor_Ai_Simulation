@@ -25,6 +25,7 @@ const API = import.meta.env.VITE_API_URL ?? 'http://localhost:8001';
 
 // ── types ─────────────────────────────────────────────────────────────────
 import type { FemPayload } from './fem-types';
+import { useFieldArrows } from './useFieldArrows';
 import { tileFullRing } from './fem-types';
 import { useMotorStore } from '../../stores/motorStore';
 import { geoSigsDiffer, geoSignature, liveGeoSig } from '../common/geoSig';
@@ -315,9 +316,10 @@ const FemFieldChart: React.FC<Props> = ({ gamma_deg = 0, rotor_angle_deg = 0,
   // built once and handed to the shared viewer, which bands the fill and labels
   // the colour bar off the SAME FieldScale.  (They used to derive their ranges
   // independently and could disagree about what a colour meant.)
-  const emOut = useMemo(
+  const plainOut = useMemo(
     () => emOutputs(payload, mode, { lossScale, perMaterialLoss: perMat }),
     [payload, mode, lossScale, perMat]);
+  const { over, control: arrowControl, onView, missing: noArrows } = useFieldArrows(payload), emOut = useMemo(() => over(plainOut), [over, plainOut]);
 
   /** Single-angle field (A_z / |B| / J / Demag static).  `probeOnly` asks the
    *  backend ONLY for a picture it already holds for this exact key (its
@@ -766,12 +768,14 @@ const FemFieldChart: React.FC<Props> = ({ gamma_deg = 0, rotor_angle_deg = 0,
           </Button>
         </Box>
       ) : null}
+      {!showStored && noArrows && <Typography data-testid="field-arrows-missing" sx={{ fontSize: 13 }}>{noArrows}</Typography>}
       {!showStored && <FieldViewer
         {...(compact ? { height: 330, treeCollapsed: true } : {})}
         outputs={outputs}
         selected={mode}
         onSelect={(id) => setMode(id as FieldMode)}
         fitKey={geoSig}
+        onView={onView}
         contextLabel={contextLabel}
         contextTip={contextTip}
         contextColor={payload?.from_transient ? '#38bdf8' : 'var(--text-4)'}
@@ -814,6 +818,7 @@ const FemFieldChart: React.FC<Props> = ({ gamma_deg = 0, rotor_angle_deg = 0,
         ) : null}
         controls={
           <>
+            {arrowControl}
             {mode === 'Loss' && (
               <Button size="small"
                 onClick={() => setLossScale(v => v === 'power' ? 'linear' : v === 'linear' ? 'log' : 'power')}

@@ -15,7 +15,7 @@ shows it in the SAME viewer as Configure (``modules/viewer3d``) next to the gene
               viewing on the page never hands out the STEP; the component names of the CAD are in it for staff, and on the customer side only
   for a row whose ``show_part_names`` staff switched on (default off, also for every earlier row);
 * download    the STEP itself: staff, and on the customer side only through the applicant-verification / NDA gate of the full STEP
-              (``model3d.can_download``); 403 ``nda_required`` otherwise.  Every view and download goes to the traced download log.
+              (``model3d.can_download``) or as a member whom an administrator lets work here without an NDA; 403 ``nda_required`` otherwise.  Every view and download goes to the traced download log.
 
 The factory is not a project member and does not see this.  When the motor gets a Production record, the Production 3-D view reads
 the SAME rows through ``models_for_project`` (one storage, two entrances, no copy).  No mail is sent from here: every change is a
@@ -36,7 +36,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, Response
 
 from motor_ai_sim import project_auto_archive, users
-from motor_ai_sim.development import access, models, store
+from motor_ai_sim.development import access, members, models, store
 from motor_ai_sim.development.project_uploads import bounded_form, flush_events, queue_event
 
 log = logging.getLogger(__name__)
@@ -44,6 +44,8 @@ router = APIRouter(prefix="/api/projects", tags=["development-model3d"])
 
 MODELS_JSON = "model3d/models.json"
 FILES_DIR = "model3d/files"
+#: key of the project: the addresses of members who work in it without an NDA
+NDA_WAIVED = "nda_waived"
 VIEW_CACHE_DIR = "model3d/viewcache"
 #: one STEP; the 3-D view itself has the lower limit of the converter (step_glb.MAX_STEP_BYTES), a larger file is download-only
 MAX_BYTES = models.DOCUMENT_MAX_BYTES
@@ -233,9 +235,17 @@ def _identity(user: dict) -> tuple[dict, dict]:
     return ident, users.get_user(ident["id"]) or {}
 
 
-def _can_download(user: dict, staff: bool) -> bool:
-    """The STEP itself: staff, else the gate of the full STEP (NDA signed AND applicant verification VERIFIED)."""
-    if staff:
+def nda_waived(user: dict, project: dict | None) -> bool:
+    """An administrator lets this member work in THIS project without an NDA (``PUT /api/admin/projects/{id}/nda_waiver``, owner 2026-12-28).
+    It opens the models of the project itself and nothing else: no motor of the catalogue, no other project, and it ends with the membership."""
+    email = _email(user)
+    return bool(email) and email in ((project or {}).get(NDA_WAIVED) or []) and any(members.address(m) == email for m in members.own(project))
+
+
+def _can_download(user: dict, staff: bool, project: dict | None) -> bool:
+    """The STEP itself: staff, a member without the need of an NDA in this project, else the gate of the full STEP (NDA signed AND
+    applicant verification VERIFIED)."""
+    if staff or nda_waived(user, project):
         return True
     from motor_ai_sim import model3d as M
     ident, rec = _identity(user)
@@ -246,7 +256,8 @@ def _trace(request: Request, user: dict, project_id: str, row: dict, kind: str, 
     """The traced download log shared with the 3-D / STEP, production and project files; a read nobody can account for is refused."""
     from motor_ai_sim import model3d as M
     ident, rec = _identity(user)
-    basis = M.nda_basis(ident, rec)
+    waived = nda_waived(user, store.get_project(project_id))
+    basis = dict(type="waived", ref="no NDA, project", label="no NDA, project", project=project_id) if waived else M.nda_basis(ident, rec)
     who = M.recipient_of(ident, rec, basis)
     now = datetime.datetime.now(datetime.timezone.utc)
     try:
@@ -256,7 +267,7 @@ def _trace(request: Request, user: dict, project_id: str, row: dict, kind: str, 
         ip = "?"
     try:
         M.log_download(dict(download_id=M.new_download_id(now), user=ident["id"], email=who["email"], name=M.customer_name(ident, rec),
-                            role=str(user.get("role") or ""), company=who["company"], nda=basis["type"] != "internal", nda_basis=basis,
+                            role=str(user.get("role") or ""), company=who["company"], nda=basis["type"] not in ("internal", "waived"), nda_basis=basis,
                             die="", config="", motor_id="project/%s" % project_id, project=project_id, kind=kind,
                             file=str(row.get("name") or ""), source_file=str(row.get("id") or ""), sha256=str(row.get("sha256") or ""),
                             bytes=int(row.get("size") or 0), ip=ip, user_agent=request.headers.get("user-agent", "")[:300],
@@ -270,13 +281,13 @@ def _trace(request: Request, user: dict, project_id: str, row: dict, kind: str, 
 
 @router.get("/{project_id}/model3d")
 def list_models(request: Request, project_id: str, archived: bool = False):
-    user, _project, _role, staff = _context(request, project_id)
+    user, project, _role, staff = _context(request, project_id)
     _flush_after(project_id)                                # an audit row a failed append left pending
     rows = visible_rows(load_rows(project_id), staff, include_archived=archived and staff)
     rows = sorted(rows, key=lambda r: str(r.get("uploaded_at") or ""), reverse=True)
     top = latest(rows)
     return {"models": [_public(r, staff) for r in rows], "latest": top.get("id") if top else None,
-            "can_upload": staff, "can_download": _can_download(user, staff)}
+            "can_upload": staff, "can_download": _can_download(user, staff, project)}
 
 
 @router.post("/{project_id}/model3d")
@@ -440,7 +451,7 @@ def serve_step(request: Request, user: dict, project_id: str, staff: bool, model
     """The gate, the two log rows and the bytes of ONE STEP, for a caller whose project access is established (the page, or the chat
     server for a named person: ``routes/chat_integration.py``).  ``extra`` goes into both log rows."""
     row = _find(project_id, model_id, staff, include_archived=staff if archived is None else archived)
-    if not _can_download(user, staff):
+    if not _can_download(user, staff, store.get_project(project_id)):
         from motor_ai_sim import model3d as M
         ident, rec = _identity(user)
         raise HTTPException(status_code=403, detail={"code": "nda_required", "message": M.denial_detail(ident, rec)})

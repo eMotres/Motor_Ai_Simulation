@@ -49,5 +49,5 @@ export function runTime(iso: string, locale: string, today: (time: string) => st
 }
 
 /** The chart of the page: one at a time from a list (owner 2026-12-28); the last four only where the run has them. */
-export const CHART_IDS = ['torque', 'currents', 'phaseV', 'lineV', 'excitation', 'carrier', 'dcLink', 'dcVolt'] as const;
+export const CHART_IDS = ['torque', 'currents', 'phaseV', 'lineV', 'losses', 'excitation', 'carrier', 'dcLink', 'dcVolt'] as const;
 export type ChartId = (typeof CHART_IDS)[number];

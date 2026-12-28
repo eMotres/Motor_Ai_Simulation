@@ -1,23 +1,8 @@
 import test from 'node:test'; import assert from 'node:assert/strict'; import { readFileSync } from 'node:fs';
-import { GROUP_KEYS, HEAD_IDS, groupOf, lossBars, rippleNotFinal, roughTime, runPreset, runTime, splitTiles } from '../simPage.ts';
+import { CHART_IDS, lossBars, rippleNotFinal, roughTime, runPreset, runTime } from '../simPage.ts';
+import { waveSpectrum } from '../waveSpectrum.ts';
 const read = (p) => readFileSync(new URL(`../../${p}`, import.meta.url), 'utf8');
 const tile = (id, value = 1) => ({ id, unit: 'W', d: 0, value });
-
-test('eight figures first, every other one in exactly one group, none lost', () => {
-  const ids = [...new Set([...read('lib/emResultTiles.ts').matchAll(/tile\(\{ id: '(\w+)'/g)].map((m) => m[1])), 'part0', 'part1', 'somethingNew'];
-  assert.ok(ids.length > 40);
-  const { heads, groups } = splitTiles([ids.map((i) => tile(i))]);
-  assert.deepEqual(heads.map((h) => h.id), [...HEAD_IDS]);
-  const rest = groups.flatMap((g) => g.tiles.map((t) => t.id));
-  assert.deepEqual([...HEAD_IDS, ...rest].sort(), [...ids].sort());
-  assert.deepEqual(groups.find((g) => g.key === 'other').tiles.map((t) => t.id), ['somethingNew'], 'a new figure needs a group in lib/simPage.ts');
-  assert.equal(groupOf('part7'), 'masses');
-});
-
-test('a figure the run lacks leaves no empty head and no empty group', () => {
-  const { heads, groups } = splitTiles([[tile('torque'), tile('ironLoss')]]);
-  assert.deepEqual([heads.map((h) => h.id), groups.map((g) => g.key)], [['torque'], ['losses']]);
-});
 
 test('the preset of a run is named by its steps and gap rows; below 96 steps the ripple is not final', () => {
   assert.equal(runPreset(48, 1), 'optimization'); assert.equal(runPreset(96, 2), 'simulation'); assert.equal(runPreset(108, 2), 'simulation');
@@ -34,6 +19,14 @@ test('loss bars: the largest first, unknown and zero terms left out', () => {
   assert.deepEqual(lossBars([tile('ironLoss', 4), tile('copperLoss', 27), tile('shaftLoss', 0), tile('bearings', null), tile('statorHeat', 31)]).map((b) => [b.key, b.w]), [['copper', 27], ['iron', 4]]);
 });
 
+test('harmonics of a waveform: the same over one period or three, triplens apart, a gap counts as 0', () => {
+  const wave = (periods, f) => Array.from({ length: 48 * periods }, (_, n) => f((2 * Math.PI * n) / 48)), near = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} ${b}`);
+  const f = (x) => 10 * Math.cos(x) + 3 * Math.sin(3 * x) + 4 * Math.cos(5 * x);
+  for (const p of [1, 3]) { const s = waveSpectrum([wave(p, f), wave(p, f), wave(p, f)], p); near(s.v1, 10); near(s.rows[2].amp, 3); near(s.rows[4].pct, 40); near(s.thd, 50); near(s.thdLL, 40); assert.equal(s.rows.length, 23); }
+  const sine = waveSpectrum([wave(1, Math.cos)], 1); assert.ok(sine.thd < 1e-9); assert.equal(waveSpectrum([[1, 2]], 1), null); assert.equal(waveSpectrum([undefined], 1), null);
+  const gap = wave(1, f); gap[0] = NaN; assert.ok(Number.isFinite(waveSpectrum([gap], 1).v1)); assert.equal(waveSpectrum([wave(1, () => 0)], 1).thd, 0);
+});
+
 test('the hour for a run of today, the date for an older one', () => {
   const now = new Date(2026, 4, 3, 20, 0), at = (...a) => new Date(...a).toISOString();
   assert.equal(runTime(at(2026, 4, 3, 18, 24), 'en-GB', (t) => `today ${t}`, now), 'today 18:24');
@@ -44,12 +37,11 @@ test('both languages hold every text of the page, and the page asks for nothing 
   const flat = (o, p = '') => Object.entries(o).flatMap(([k, v]) => (typeof v === 'object' ? flat(v, `${p}${k}.`) : [`${p}${k}`]));
   const [en, zh] = ['en', 'zh-CN'].map((l) => JSON.parse(read(`locales/${l}/simulation.json`)).page);
   assert.deepEqual(flat(en).sort(), flat(zh).sort());
-  for (const g of GROUP_KEYS) assert.ok(en.groups[g], g);
-  for (const h of HEAD_IDS) assert.ok(en.heads[h], h);
-  const src = ['SimulationPanel', 'PresetSwitch', 'PhysicsDashboard', 'SummaryTable', 'TransientCharts', 'PlotCard', 'ResultGroups', 'FemFieldChart', '../common/HistoryPopover'].map((f) => read(`components/simulation/${f}.tsx`)).join('\n');
+  assert.deepEqual(Object.keys(en.charts), [...CHART_IDS]); assert.deepEqual(Object.keys(en.harmonics), ['torque', 'currents', 'phaseV', 'lineV', 'none']);
+  const src = ['SimulationPanel', 'PresetSwitch', 'PhysicsDashboard', 'SummaryTable', 'TransientCharts', 'PlotCard', 'LossBars', 'FemFieldChart', '../common/HistoryPopover'].map((f) => read(`components/simulation/${f}.tsx`)).join('\n');
   const used = new Set([...src.matchAll(/'page\.([\w.]+)'/g)].map((m) => m[1])), known = new Set(flat(en));
   assert.deepEqual([...used].filter((k) => !known.has(k)), []);
-  assert.deepEqual([...known].filter((k) => !used.has(k) && !/^(groups|heads|loss|preset|about)\./.test(k)), []);
+  assert.deepEqual([...known].filter((k) => !used.has(k) && !/^(charts|harmonics|loss|preset|about)\./.test(k)), []);
 });
 
 test('the page keeps every warning of the old one', () => {
@@ -60,7 +52,9 @@ test('the page keeps every warning of the old one', () => {
   const page = tc.slice(tc.indexOf('if (page) return ('));
   for (const piece of ['{staleMark}', '{runNotes}', '{errorLine}']) assert.ok(page.indexOf(piece) > 0, piece);
   assert.ok(page.includes('createPortal(lossPlot, lossSlot)'), 'the loss curve stands in the Losses card');
-  for (const c of ['torqueHarm', 'currents', 'phaseV', 'phaseVHarm', 'lineVHarm', 'excitation', 'carrier', 'dcLink', 'dcVolt']) assert.ok(page.includes(`{charts.${c}}`), c);
+  const list = tc.slice(tc.indexOf('const pageCharts'), tc.indexOf('const shownChart'));
+  for (const c of CHART_IDS) assert.ok(list.includes(`id: '${c}'`), c);
+  assert.ok(head.includes('{tiles}') && head.includes('{rToggle}{kvNote}{method}'), 'every figure is open, and what belongs to them stands above');
 });
 
 test('what must stay usable stays usable', () => {

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import {
-  canShow, countOf, fieldsNeeded, keptScale, fmt, fmtDiff, freeId, idle, linkedRow, modeOf, modesOf, newSection, NEW_KINDS, partGroups, periodRows, pickRun, pointOf2d, problemText, QUANTITIES, quantityOf, readSections, span, startSections, typed, waitsFor, withMode, shown } from '../run3dModel.ts';
+  canShow, lossParts, countOf, DENSITIES, endFace, fieldsNeeded, keptScale, fmt, fmtDiff, freeId, idle, linkedRow, modeOf, modesOf, newSection, NEW_KINDS, ofOtherPoint, partGroups, periodRows, pickRun, pointOf2d, problemText, QUANTITIES, quantityOf, readSections, span, startSections, typed, waitsFor, withMode, shown } from '../run3dModel.ts';
 
 const REACH = { r: 20, z0: -6, z1: 6 };
 const read = (p) => fs.readFileSync(new URL(p, import.meta.url), 'utf8');
@@ -62,6 +62,20 @@ test('the run on the screen: the wanted one, else the newest that still stands, 
   assert.equal(pickRun([r('a', [1]), r('b')], null), 'b');
   assert.equal(pickRun([r('a', [1]), r('b', [1])], 'gone'), 'a');
   assert.equal(pickRun([r('a', [1]), r('b')], 'a'), 'a');
+});
+test('the run of the point in work comes first, and a run of another point is not called outdated', () => {
+  const r = (run_id, duty, keys = []) => ({ run_id, duty, older: false, changes: keys.map((key) => ({ key })) });
+  const list = [r('a', 'cruise', ['rpm', 'current_A_rms']), r('b', 'continuous', ['geometry']), r('c', 'continuous'), r('d', null, ['rpm'])];
+  assert.equal(pickRun(list, null, 'continuous'), 'c'); assert.equal(pickRun(list, null, 'cruise'), 'a'); assert.equal(pickRun(list, null, 'peak'), 'c'); assert.equal(pickRun(list, 'b', 'cruise'), 'b');
+  assert.deepEqual(list.map((x) => ofOtherPoint(x, 'cruise')), [false, false, true, false]);
+  assert.equal(ofOtherPoint(list[0], 'continuous'), true); assert.equal(ofOtherPoint(list[0], ''), false);
+  for (const l of [EN, ZH]) for (const k of ['otherPoint', 'runPoint']) assert.ok(at(l, k), k);
+});
+test('the end face: one plane just in front of the stack, the rest off, and it moves instead of piling up', () => {
+  const start = startSections(REACH, 12), a = endFace(start, 'front', [-6, 6], 20), b = endFace(a, 'rear', [-6, 6], 20);
+  assert.deepEqual(a.filter((s) => s.on), [{ id: 'face', kind: 'z', on: true, cut: true, flip: false, pos: 6.4 }]); assert.equal(a.length, start.length + 1);
+  assert.deepEqual(b.filter((s) => s.on), [{ id: 'face', kind: 'z', on: true, cut: true, flip: true, pos: -6.4 }]); assert.equal(b.length, a.length); assert.ok(readSections(b));
+  for (const L of [EN, ZH]) for (const k of [...DENSITIES.map((d) => `toolbar.arrowsStep.${d}`), 'toolbar.density', 'toolbar.arrowsTip', 'section.endFace', 'section.endFaceTip', 'section.front', 'section.rear']) assert.ok(at(L, k), k);
 });
 test('a link made by an agent opens the same run for an administrator, and the other way round', () => {
   const rows = [{ run_id: 'r1@aa' }, { run_id: 'r2' }, { run_id: 'r3@aa' }, { run_id: 'r3@bb' }];
@@ -122,4 +136,13 @@ test('a run that waits says whether it waits for its turn or for the 3-D run in 
     assert.equal(waitsFor({ status: 'queued', after_another: after }), `progress.${key}`);
     for (const words of [EN, ZH]) assert.ok(words.progress[key]);
   }
+});
+
+test('losses as bars: the parts of the 2-D card, the largest first, nothing missing is a zero', () => {
+  const r = (key, value, ref = null) => ({ key, unit: 'W', value, ref, diff: null, diff_unit: '%', notes: [] });
+  const p = lossParts([r('loss_copper_dc_W', 80, 82), r('loss_copper_ac_W', 20, 10), r('loss_iron_stator_W', 90, 88), r('loss_iron_rotor_W', 30, 29), r('loss_magnet_W', 3), r('loss_shaft_W', null, 5)]);
+  assert.deepEqual(p.map((x) => [x.key, x.w, x.beside]), [['iron', 120, 117], ['copper', 100, 92], ['magnets', 3, null], ['shaft', null, 5], ['bearings', null, null], ['windage', null, null]]);
+  assert.equal(p[1].more, 20); assert.equal(p[0].more, undefined);
+  const half = lossParts([r('loss_copper_dc_W', 80, 82), r('loss_copper_ac_W', null, 10)]); assert.deepEqual(half[0].open, ['loss_copper_ac_W']); assert.equal(half[0].w, 80);
+  assert.deepEqual(lossParts([r('loss_copper_dc_W', null, 82)]), []);
 });

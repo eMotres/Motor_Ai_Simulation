@@ -46,9 +46,9 @@ export const keptScale = (r: { min: number }): { min: number; max: number } => (
 /** The maps of the 2-D page (`EM_MENU` in simulation/fieldView.ts), in its order and no others (owner 2026-12-26: «нужно точно то что у нас есть в 2d»).  A_z has no
  *  counterpart in 3-D, the field lines are the switch "Lines".  One a run does not hold stays in the menu and says that it was not calculated. */
 export const QUANTITIES: readonly QuantityDef[] = [
-  { id: 'Bmag', q: { field: 'B', part: 'mag' }, unit: 'T', signed: false },
+  { id: 'Bmag', q: { field: 'B', part: 'mag', coil: 'coil_B' }, unit: 'T', signed: false },
   { id: 'J', q: { field: 'coil_J', part: 'value' }, unit: 'A/m²', signed: true },
-  { id: 'Jeddy', q: { field: 'J', part: 'mag' }, unit: 'A/m²', signed: false },
+  { id: 'Jeddy', q: { field: 'J', part: 'mag', coil: 'coil_J_eddy' }, unit: 'A/m²', signed: false },
   { id: 'Loss', q: { field: 'loss', part: 'value', coil: 'coil_p' }, unit: 'W/m³', signed: false },
   { id: 'Demag', q: { field: 'br_left_pct', part: 'value' }, unit: '% Br', signed: false, autoScale: keptScale },
 ];
@@ -56,11 +56,31 @@ export const quantityOf = (id: string): QuantityDef => QUANTITIES.find((x) => x.
 const fieldsOf = (d: QuantityDef): string[] => (d.q.coil ? [d.q.field, d.q.coil] : [d.q.field]);
 /** Can this run show it?  The losses of the iron without those of the copper (or the other way round) are shown as they are. */
 export const canShow = (d: QuantityDef, have: readonly string[]): boolean => fieldsOf(d).some((f) => have.includes(f));
+/** The winding of this run has no values for the picture: `old` = the run was made before they were stored, `never` = this kind of run does not give them. */
+export function windingMissing(d: QuantityDef, have: readonly string[], hasCoil: boolean): 'old' | 'never' | null {
+  const f = d.q.coil ?? (d.q.field.startsWith('coil_') ? d.q.field : null); if (!hasCoil || !f || !have.length || have.includes(f)) return null;
+  return have.includes('coil_B') ? 'never' : 'old';
+}
 /** The fields to fetch for a picture: what is painted, and a vector field for arrows and lines. */
 export function fieldsNeeded(id: string, have: readonly string[], arrows: boolean, lines: boolean): string[] {
   const d = quantityOf(id), out = fieldsOf(d).filter((f) => have.includes(f));
   if ((arrows || lines) && !(d.q.field === 'B' || (d.q.field === 'J' && !lines)) && have.includes('B')) out.push('B');
   return out;
+}
+
+// ── losses as bars ──
+const LOSS_PARTS: Array<[string, string[]]> = [['copper', ['loss_copper_dc_W', 'loss_copper_ac_W', 'loss_copper_circulating_W']], ['iron', ['loss_iron_stator_W', 'loss_iron_rotor_W']], ['magnets', ['loss_magnet_W']], ['shaft', ['loss_shaft_W']], ['sleeve', ['loss_sleeve_W']]];
+export interface LossPart { key: string; w: number | null; more?: number; beside: number | null; rows: TableRow[]; open: string[] }
+/** The table of the losses in the parts of the 2-D loss card, the largest first.  What this run did not calculate stands below, without a number: the friction of the
+ *  bearings and of the air is never in a 3-D run.  `open`: rows of a part that are missing in its sum.  The 2-D number only where it is complete for the part. */
+export function lossParts(rows: readonly TableRow[]): LossPart[] {
+  const out = LOSS_PARTS.flatMap(([key, names]): LossPart[] => {
+    const mine = rows.filter((r) => names.includes(r.key)); if (!mine.length) return [];
+    const got = mine.filter((r) => r.value !== null), sum = (l: TableRow[]): number => l.reduce((a, r) => a + (r.value ?? 0), 0), ac = key === 'copper' ? sum(got.filter((r) => r.key !== 'loss_copper_dc_W')) : 0;
+    return [{ key, w: got.length ? sum(got) : null, ...(ac > 0 ? { more: ac } : {}), beside: mine.every((r) => r.ref !== null) ? mine.reduce((a, r) => a + (r.ref ?? 0), 0) : null, rows: mine, open: got.length ? mine.filter((r) => r.value === null).map((r) => r.key) : [] }];
+  });
+  const has = out.filter((p) => p.w !== null).sort((a, b) => (b.w ?? 0) - (a.w ?? 0)), none = out.filter((p) => p.w === null);
+  return has.length ? [...has, ...none, ...['bearings', 'windage'].map((key): LossPart => ({ key, w: null, beside: null, rows: [], open: [] }))] : [];
 }
 
 // ── parts ──
@@ -82,6 +102,24 @@ export function newSection(kind: NewKind, id: string, reach: Reach, gapR: number
   if (kind === 'box') return { ...b, cut: true, kind, min: [0, -reach.r, 0], max: [reach.r, 0, reach.z1] };
   return { ...b, kind, pos: 0 };
 }
+/** How close the arrows stand: steps per outer radius. */
+export const DENSITIES = ['coarse', 'medium', 'fine'] as const;
+export type Density = typeof DENSITIES[number];
+export const ARROWS_PER_RADIUS: Readonly<Record<Density, number>> = { coarse: 8, medium: 13, fine: 22 };
+/** The field over an end face: one plane a little in front of the stack, what stands before it taken away, every other section off.  The plane is the list's own
+ *  (id "face"), so choosing the other end moves it. */
+export function endFace(list: readonly SectionDef[], side: 'front' | 'rear', stack: readonly [number, number], r: number): SectionDef[] {
+  const gap = Math.max(0.2, 0.02 * r), front = side === 'front', plane: SectionDef = { id: 'face', kind: 'z', on: true, cut: true, flip: !front, pos: Number((front ? stack[1] + gap : stack[0] - gap).toFixed(2)) };
+  return [plane, ...list.filter((s) => s.id !== 'face').slice(0, MAX_SECTIONS - 1).map((s) => ({ ...s, on: false }))];
+}
+/** The one section that is moved in the picture itself: a plane across the shaft that takes away what stands before it.  A plane of that kind that is already in the list is taken. */
+export function pictureSection(list: readonly SectionDef[], reach: Reach, gapR: number): { list: SectionDef[]; id: string } | null {
+  const old = list.find((s) => s.kind === 'z' && s.id !== 'face'); if (old) return { list: list.map((s) => (s === old ? { ...s, on: true, cut: true } as SectionDef : s)), id: old.id };
+  if (list.length >= MAX_SECTIONS) return null; const s = { ...newSection('z', freeId(list), reach, gapR), cut: true } as SectionDef; return { list: [...list, s], id: s.id };
+}
+/** Another direction for it, in the same place of the list. */
+export const PICTURE_KINDS = ['z', 'x', 'y', 'free', 'cylinder'] as const;
+export const turnedInto = (s: SectionDef, kind: NewKind, reach: Reach, gapR: number): SectionDef => withMode(newSection(kind, s.id, reach, gapR), 'cut');
 export const freeId = (list: readonly SectionDef[]): string => { let n = 1; while (list.some((s) => s.id === `s${n}`)) n++; return `s${n}`; };
 export function startSections(reach: Reach, gapR: number): SectionDef[] {
   return [newSection('sector', 's1', reach, gapR), { ...newSection('z', 's2', reach, gapR), on: false }, { ...newSection('free', 's3', reach, gapR), on: false }, newSection('cylinder', 's4', reach, gapR)];
@@ -172,10 +210,16 @@ export function linkedRow(runs: readonly RunRow[], id: string): RunRow | null {
   return runs.find((r) => r.run_id === id) ?? (same.length === 1 ? same[0] : null);
 }
 /** The run to show: the one asked for, else the newest that still stands, else the newest. */
-export function pickRun(runs: readonly RunRow[], wanted: string | null): string | null {
+export function pickRun(runs: readonly RunRow[], wanted: string | null, duty = ''): string | null {
   if (wanted && runs.some((r) => r.run_id === wanted)) return wanted;
-  return (runs.find((r) => !r.older && !(r.changes?.length)) ?? runs[0])?.run_id ?? null;
+  const own = duty ? runs.filter((r) => r.duty === duty) : [];
+  for (const list of [own, runs]) { const r = list.find((x) => !x.older && !x.changes?.length) ?? list[0]; if (r) return r.run_id; }
+  return null;
 }
+/** What one point of a motor has different from another one. */
+const OF_A_POINT = ['current_A_rms', 'winding_A_rms', 'gamma_deg', 'rpm', 'coil_temp_c', 'magnet_temp_c', 'mode'];
+/** The run belongs to another point of the same motor and still stands for it: that is not an outdated run. */
+export const ofOtherPoint = (r: Pick<RunRow, 'duty' | 'changes'>, duty: string): boolean => !!r.duty && !!duty && r.duty !== duty && (r.changes ?? []).every((c) => OF_A_POINT.includes(c.key));
 /** Points of the chart: only series with one value per rotor angle. */
 export function periodRows(doc: Pick<RunDoc, 'states' | 'series'>, name: string): Array<{ angle: number; value: number }> {
   const s = doc.series[name], n = doc.states.length; if (!s || n < 2 || s.length !== n) return [];

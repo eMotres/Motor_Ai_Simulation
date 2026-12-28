@@ -718,26 +718,6 @@
     "rippleNotFinalTip": "Computed with {n} steps per period. Below 96 steps the ripple reads 3–19 % too low. Run the Simulation preset for the final value.",
     "presetTip": "Steps per electrical period and element rows on each side of the air-gap middle in this run.",
     "today": "today {time}",
-    "groups": {
-      "temperatures": "Temperatures",
-      "losses": "Losses",
-      "winding": "Voltage and winding",
-      "constants": "Constants",
-      "masses": "Masses",
-      "magnets": "Magnets",
-      "inductance": "Inductance and field",
-      "other": "More"
-    },
-    "heads": {
-      "torque": "Torque",
-      "power": "Power",
-      "efficiency": "Efficiency",
-      "tRipple": "Torque ripple",
-      "tPerMass": "Torque per mass",
-      "vLinePeak": "Line voltage, peak",
-      "currDensity": "Current density",
-      "totalLoss": "Losses"
-    },
     "lossesW": "Losses",
     "loss": {
       "copper": "Copper",
@@ -748,11 +728,8 @@
       "bearings": "Bearings",
       "windage": "Windage"
     },
-    "torque": "Torque",
     "torqueMean": "N·m, one electrical period, mean {t}",
-    "lineVoltages": "Line voltages",
     "noRun": "No result yet. Pick a preset and press Run.",
-    "moreCharts": "More charts",
     "history": "History",
     "historyTip": "The last 10 stored runs of each kind. Open one instead of computing it again.",
     "historyNone": "No stored runs",
@@ -761,7 +738,6 @@
     "historyCoupled": "Coupled runs",
     "steps": "{steps} steps",
     "stepsTip": "{steps} steps per period. One period {period} ms, {hz} Hz electrical.",
-    "lineVoltagesNote": "V, fundamental {v1}, THD {thd} %",
     "turnRotor": "Turn the rotor",
     "hideRotor": "Hide the turning rotor",
     "windingParts": "{coils} coils per phase, {wires} wires per slot, {slots} slots",
@@ -779,7 +755,30 @@
     "staleMachine": "Result of another motor. Press Run.",
     "staleMachineTip": "These curves were computed on another motor than the one now open. Nothing below describes the present geometry.",
     "noBattery": "no battery",
-    "resolve": "Re-solve"
+    "resolve": "Re-solve",
+    "chart": "Chart",
+    "charts": {
+      "torque": "Torque",
+      "currents": "Phase currents",
+      "phaseV": "Phase voltages",
+      "lineV": "Line voltages",
+      "excitation": "Excitation",
+      "carrier": "Line voltage, switched",
+      "dcLink": "DC-link current",
+      "dcVolt": "DC-link voltage"
+    },
+    "harmonics": {
+      "torque": "Torque harmonics",
+      "currents": "Current harmonics",
+      "phaseV": "Phase voltage harmonics",
+      "lineV": "Line voltage harmonics",
+      "none": "Harmonics"
+    },
+    "perBranch": "A per branch",
+    "harmonicsNote": "fundamental {v1} {unit}, THD {thd} %",
+    "torqueHarmNote": "mean {t} N·m, ripple {r} %",
+    "torqueSwingNote": "mean {t} N·m, peak to peak {pp} N·m",
+    "noSpectrum": "No harmonics for this curve."
   },
   "field": {"az": "Magnetic potential A_z", "b": "Flux density |B|", "j": "Source current density J", "jeddy": "Current density J⟳ with proximity effect", "lossRun": "Loss density over the period", "lossFrame": "Loss density, single frame", "perMaterial": "a scale for each material", "oneScale": "one scale for all materials", "demagRun": "Demagnetisation, Br remaining, worst over the period", "demagFrame": "Demagnetisation, Br remaining, single frame", "menuLoss": "Loss", "menuDemag": "Demag", "fromRun": "from the last simulation run", "notPanel": "other point than set", "onDemand": "computed on request", "solvingOwn": "No matching simulation run, computing this view…", "looking": "Looking for the last simulation run…", "solving": "Computing…", "notSolved": "The field of this machine is not computed", "copperLoss": "Copper loss", "ironLoss": "Iron loss", "magnetLoss": "Magnet loss", "efficiency": "Efficiency", "vertices": "Mesh vertices", "triangles": "Mesh triangles", "azRange": "Range of A_z"},
   "compareAdd": {"button": "+ Add to Compare", "tip": "Save this design with its geometry, mesh, operating point and results as a comparison point. Rename or delete it on Compare.", "noRun": "There are no results yet. Run a simulation first.", "done": "added to Compare"},

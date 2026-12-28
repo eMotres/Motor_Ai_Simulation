@@ -57,9 +57,22 @@ test('the air of a section and of a map ends a little beyond the machine', () =>
   assert.ok(far >= lim.r - 0.01 && far < 16, `air up to ${far}, limit ${lim.r}`); const m = a.maps.c; assert.ok(m.v0 >= -lim.z - Math.abs(m.dv) && m.v0 + m.h * m.dv <= lim.z + Math.abs(m.dv));
 });
 test('arrows on a coloured face are ink, and they stand on the section', () => {
-  const a = make().picture({ ...ASK, arrows: true, sections: [Z] }).pieces.arrows;
-  assert.ok(a.pos.length > 0 && a.val.every((v) => v === Math.fround(NO_VALUE)));
+  const a = make().picture({ ...ASK, arrows: true, sections: [Z] }).pieces.arrows, ink = Math.fround(NO_VALUE); let dark = 0, air = 0;
+  for (let i = 0; i < a.val.length; i++) if (a.val[i] === ink) dark++; else { air++; assert.ok(a.reg[i] === 0 && Math.abs(a.val[i] - 1) < 1e-5, 'in the air the colour is the magnitude'); }
+  assert.ok(dark > 0 && air > 0, 'arrows in the parts and, with Air off, in the air as well');
+  // the air painted too: ink everywhere; another quantity on the screen: its scale is not the one of the arrows
+  for (const more of [{ air: true }, { quantity: { field: 'B', part: 'z' } }]) assert.ok(make().picture({ ...ASK, ...more, arrows: true, sections: [Z] }).pieces.arrows.val.every((v) => v === ink));
   const free = make().picture({ ...ASK, bodies: false, faces: false, arrows: true, sections: [] }).pieces.arrows; assert.ok(free.val.some((v) => Math.abs(v - 1) < 1e-5));
+});
+test('a plane exactly on the end face is not empty, and its arrows stand in the air in front of it', () => {
+  const at = (pos) => make().picture({ ...ASK, arrows: true, sections: [{ ...Z, pos }] }).pieces;
+  const area = (p) => { let s = 0; for (let i = 0; i < p.length; i += 9) s += Math.abs((p[i + 3] - p[i]) * (p[i + 7] - p[i + 1]) - (p[i + 6] - p[i]) * (p[i + 4] - p[i + 1])) / 2; return s; };
+  const inside = area(at(HALF - 0.5)['face:z:0'].pos);
+  for (const pos of [HALF, -HALF]) { const p = at(pos); assert.ok(Math.abs(area(p['face:z:0'].pos) / inside - 1) < 1e-3, `z ${pos}: the whole face, once`); assert.ok(p.arrows.pos.length > 0); }
+  // a border inside the stack: one face, not two on top of each other
+  assert.ok(Math.abs(area(at(HALF / 5)['face:z:0'].pos) / inside - 1) < 1e-3);
+  assert.ok(Math.abs(area(at(0)['face:z:0'].pos) / inside - 1) < 1e-3, 'the middle, where the mirrored half begins');
+  const front = at(HALF + 0.3); assert.ok(!front['face:z:0'] || front['face:z:0'].pos.length === 0); assert.ok(front.arrows.pos.length > 0, 'in front of the stack there is only air, and it has arrows');
 });
 test('hidden parts leave the picture; a buffer is handed over once', () => {
   const p = make(), all = p.picture(ASK), one = p.picture({ ...ASK, hidden: [2] }).pieces.body;
@@ -71,4 +84,8 @@ test('the block written by the server (field3d/pack.py) is read as it was meant'
   const { head, arrays } = packedArrays(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.length));
   assert.deepEqual([head.comps, head.name], [3, 'Б']); assert.deepEqual([...arrays.data.data], [1.5, -2.25, 0, 3, Math.fround(1e-3), -7]); assert.deepEqual(arrays.data.shape, [3, 2]);
   assert.deepEqual([...arrays.part.data], [-1, 2, 300]); assert.deepEqual([...arrays.t.data], [0, 70000]);
+});
+test('the steps of a logarithmic scale are told apart', async () => {
+  const { fmtLog } = await import('../internal/fieldScale.ts');
+  assert.deepEqual([0.07, 0.1, 0.142, 1.61, 3.05, 450].map(fmtLog), ['0.07', '0.1', '0.14', '1.6', '3', '450']);
 });

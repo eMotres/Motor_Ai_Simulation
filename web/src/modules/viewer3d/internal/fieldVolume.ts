@@ -73,6 +73,8 @@ export class FieldVolume {
   private surf: { node: Uint32Array; tet: Uint32Array; reg: Uint16Array; cut: Uint8Array } | null = null;
   private tree: { boxes: Float32Array; start: number[]; count: number[] } | null = null;
   private vol: Float32Array | null = null;
+  /** per stored cell, which of its six sides lie on the surface (the bits in the order of CELL_FACES[8]); null = every side that no other cell shares */
+  private readonly outer: Uint8Array | null;
 
   constructor(head: VolumeHeader, arrays: Packed['arrays']) {
     this.kind = head.kind;
@@ -86,6 +88,7 @@ export class FieldVolume {
 
     const raw = this.kind === 'prism' ? fromPrisms(arrays) : this.kind === 'hex' ? fromHexes(arrays) : fromTets(arrays);
     this.nCells = raw.nCells; this.nCorners = raw.nCorners;
+    this.outer = this.kind === 'hex' && arrays.faces ? Uint8Array.from(arrays.faces.data as ArrayLike<number>) : null;
     const T = raw.reg.length;
     this.nTet = T;
 
@@ -150,6 +153,15 @@ export class FieldVolume {
 
   get nNodes(): number { return this.pos.length / 3; }
 
+  /** Where the stack ends, mm: the lowest and the highest place of the stator core (of the solid parts where there is none), all copies. */
+  stack(): [number, number] {
+    const ids = new Set(this.regions.filter((r) => r.kind === 'stator').map((r) => r.id)); let a = Infinity, b = -Infinity;
+    for (let i = 0; i < this.nSolid; i++) if (ids.has(this.reg[i])) for (let k = 0; k < 4; k++) { const z = this.pos[3 * this.tet[4 * i + k] + 2]; if (z < a) a = z; if (z > b) b = z; }
+    if (!Number.isFinite(a)) { const e = this.extent(); return [e.z0, e.z1]; }
+    if (this.copies.some((c) => c.mirror)) { const m = Math.max(Math.abs(a), Math.abs(b)); return [-m, m]; }
+    return [a, b];
+  }
+
   /** The box of the solid parts (all copies), and the largest radius: what the sliders run over. */
   extent(): { r: number; rMin: number; z0: number; z1: number } {
     let r = 0, rMin = Infinity, z0 = Infinity, z1 = -Infinity;
@@ -201,7 +213,7 @@ export class FieldVolume {
 
   /** The three factors of a copy: how x,y,z of a stored vector come back (B and H as axial vectors, a current density as a polar one). */
   private factors(field: string, c: VolumeCopy): { co: number; si: number; xy: number; z: number } {
-    const polar = field === 'J' || field === 'coil_J';
+    const polar = field === 'J';
     return { co: Math.cos(c.rot), si: Math.sin(c.rot), xy: c.sign * (c.mirror && polar ? -1 : 1), z: c.sign * (c.mirror && !polar ? -1 : 1) };
   }
 
@@ -210,7 +222,8 @@ export class FieldVolume {
     const f = this.fields.get(q.field);
     if (!f) throw new Error(`field ${q.field} is not loaded`);
     const c = this.copies[ci], m = this.factors(q.field, c);
-    const tag = f.comps === 1 || q.part === 'mag' ? 'a' : q.part === 'r' || q.part === 't' ? `s${m.xy}` : q.part === 'z' ? `s${m.z}` : `c${ci}`;
+    const flip = f.comps === 1 && ALONG_WIRE.has(q.field) && q.part !== 'mag' ? c.sign : 1;       // a current along the wire turns round in every other sector
+    const tag = f.comps === 1 ? `f${flip}` : q.part === 'mag' ? 'a' : q.part === 'r' || q.part === 't' ? `s${m.xy}` : q.part === 'z' ? `s${m.z}` : `c${ci}`;
     const key = `${q.field}|${q.part}|${smooth ? 1 : 0}|${tag}`;
     const got = this.scalars.get(key); if (got) return got;
     if (this.scalars.size > 14) this.scalars.delete(this.scalars.keys().next().value!);
@@ -223,7 +236,7 @@ export class FieldVolume {
       if (nd) { x = nd[f.comps * i]; if (f.comps === 3) { y = nd[3 * i + 1]; z = nd[3 * i + 2]; } }
       else if (f.location === 'cell') { x = d[e]; if (f.comps === 3) { y = d[E + e]; z = d[2 * E + e]; } }
       else { const K = this.nCorners; x = 0; for (let k = 0; k < K; k++) { x += d[e * K + k] / K; if (f.comps === 3) { y += d[E * K + e * K + k] / K; z += d[2 * E * K + e * K + k] / K; } } }
-      if (f.comps === 1) { out[i] = x; continue; }
+      if (f.comps === 1) { out[i] = q.part === 'mag' ? Math.abs(x) : flip * x; continue; }
       switch (q.part) {
         case 'mag': case 'value': out[i] = Math.sqrt(x * x + y * y + z * z); break;
         case 'z': out[i] = m.z * z; break;
@@ -262,7 +275,8 @@ export class FieldVolume {
   range(q: Quantity, smooth: boolean, shown: (reg: number) => boolean, whole: boolean): Range {
     const R: Range = { min: Infinity, max: -Infinity, lo: 0, hi: 1, minAt: [0, 0, 0], maxAt: [0, 0, 0], minReg: 0, maxReg: 0, count: 0 };
     const signed = this.fields.get(q.field)!.comps === 3 && q.part !== 'mag' && q.part !== 'value';
-    const cs = !whole || !signed ? [0] : this.copies.map((_, i) => i);
+    const turned = ALONG_WIRE.has(q.field) && q.part !== 'mag' ? this.copies.findIndex((c) => c.sign < 0) : -1;
+    const cs = !whole ? [0] : signed ? this.copies.map((_, i) => i) : turned > 0 ? [0, turned] : [0];
     const at = (i: number, k: number, ci: number): [number, number, number] => {
       let x = 0, y = 0, z = 0;
       if (k >= 0) { const v = 3 * this.tet[4 * i + k]; x = this.pos[v]; y = this.pos[v + 1]; z = this.pos[v + 2]; }
@@ -316,8 +330,8 @@ export class FieldVolume {
       const fa = Math.abs(a), fb = Math.abs(b), fe = Math.abs(e);
       return {
         level: (x, y, z) => a * x + b * y + e * z - d,
-        skip: (B, i) => Math.abs((a * (B[i] + B[i + 3]) + b * (B[i + 1] + B[i + 4]) + e * (B[i + 2] + B[i + 5])) / 2 - d)
-          > (fa * (B[i + 3] - B[i]) + fb * (B[i + 4] - B[i + 1]) + fe * (B[i + 5] - B[i + 2])) / 2 + 1e-6,
+        skip: (B, i, tol) => Math.abs((a * (B[i] + B[i + 3]) + b * (B[i + 1] + B[i + 4]) + e * (B[i + 2] + B[i + 5])) / 2 - d)
+          > (fa * (B[i + 3] - B[i]) + fb * (B[i + 4] - B[i + 1]) + fe * (B[i + 5] - B[i + 2])) / 2 + tol,
       };
     });
   }
@@ -326,17 +340,17 @@ export class FieldVolume {
   cutCylinder(R: number, q: Quantity | null, o: CutOptions): Soup {
     const s = this.cut(o, q, () => ({
       level: (x, y) => Math.hypot(x, y) - R,
-      skip: (B, i) => {
+      skip: (B, i, tol) => {
         const ax = Math.max(Math.abs(B[i]), Math.abs(B[i + 3])), ay = Math.max(Math.abs(B[i + 1]), Math.abs(B[i + 4]));
         const nx = B[i] > 0 ? B[i] : B[i + 3] < 0 ? -B[i + 3] : 0, ny = B[i + 1] > 0 ? B[i + 1] : B[i + 4] < 0 ? -B[i + 4] : 0;
-        return ax * ax + ay * ay < R * R - 1e-6 || nx * nx + ny * ny > R * R + 1e-6;
+        return Math.hypot(ax, ay) < R - tol || Math.hypot(nx, ny) > R + tol;
       },
     }));
     for (const p of [s.pos, s.mesh ?? new Float32Array(0)]) for (let i = 0; i < p.length; i += 3) { const f = R / Math.max(1e-9, Math.hypot(p[i], p[i + 1])); p[i] *= f; p[i + 1] *= f; }
     return s;
   }
 
-  private cut(o: CutOptions, q: Quantity | null, make: (c: VolumeCopy) => { level: (x: number, y: number, z: number) => number; skip: (B: Float32Array, i: number) => boolean }): Soup {
+  private cut(o: CutOptions, q: Quantity | null, make: (c: VolumeCopy) => { level: (x: number, y: number, z: number) => number; skip: (B: Float32Array, i: number, tol: number) => boolean }): Soup {
     const { pos, tet, reg, boxes } = this;
     const P = new Grow(1 << 16), V = new Grow(1 << 14), G = new Grow(1 << 14), Q = new Grow(1 << 13), C = new Grow(1 << 13), M = o.mesh ? new Grow(1 << 15) : null, sides = CELL_FACES[this.nCorners];
     const keep = new Uint8Array(65536); for (const r of this.regions) keep[r.id] = o.use(r.id) ? 1 : 0;
@@ -347,6 +361,10 @@ export class FieldVolume {
     // a corner on the surface itself is exactly ON it: the plane of a cut sector often is the border of the solved sector, and there the last digits of the corners
     // would otherwise decide cell by cell whether its face is drawn
     const on = 1e-5 * this.extent().r;
+    // A surface that lies exactly on the border of two cells takes the cell in front of it.  Where nothing is drawn in front (an end face of the stack with the air left
+    // out) it takes the one just behind instead of staying empty: `front` = the faces already drawn there, by their middle, `back` = those that may stand in for them.
+    const g = 4 * on, front = new Set<string>(), back: Array<{ i: number; ci: number; p: number[]; v: number[]; m: [number, number, number] }> = [];
+    const nameOf = (m: readonly number[], dx = 0, dy = 0, dz = 0): string => `${Math.floor(m[0] / g + dx)},${Math.floor(m[1] / g + dy)},${Math.floor(m[2] / g + dz)}`;
     for (const ci of list) {
       const c = this.copies[ci], { level, skip } = make(c);
       const s = q && this.fields.has(q.field) ? this.scalar(q, ci, o.smooth) : null;
@@ -354,17 +372,27 @@ export class FieldVolume {
       const at = (id: number): number => { if (seen[id] !== ci) { seen[id] = ci; const l = level(pos[3 * id], pos[3 * id + 1], pos[3 * id + 2]); L[id] = Math.abs(l) < on ? 0 : l; } return L[id]; };
       const B = boxes.length / 6, last = o.air ? B : Math.ceil(this.nSolid / BLOCK);
       for (let b = 0; b < last; b++) {
-        if (skip(boxes, 6 * b)) continue;
+        if (skip(boxes, 6 * b, on)) continue;
         for (let i = b * BLOCK, e = Math.min(this.nTet, i + BLOCK); i < e; i++) {
           if (!keep[reg[i]]) continue;
           const a0 = tet[4 * i], a1 = tet[4 * i + 1], a2 = tet[4 * i + 2], a3 = tet[4 * i + 3];
           const d0 = at(a0), d1 = at(a1), d2 = at(a2), d3 = at(a3);
           const m = (d0 > 0 ? 1 : 0) | (d1 > 0 ? 2 : 0) | (d2 > 0 ? 4 : 0) | (d3 > 0 ? 8 : 0);
-          if (m === 0 || m === 15) continue;
+          const flat = (d0 === 0 ? 1 : 0) + (d1 === 0 ? 1 : 0) + (d2 === 0 ? 1 : 0) + (d3 === 0 ? 1 : 0) === 3;       // one side lies on the surface
+          if (m === 15 || (m === 0 && !flat)) continue;
           if (lim && reg[i] === this.airId) {
             // whole cells that reach inside; the drawing cuts them on the limit itself
             let r2 = Infinity, z = Infinity; for (let k = 0; k < 4; k++) { const v = 3 * tet[4 * i + k]; r2 = Math.min(r2, pos[v] * pos[v] + pos[v + 1] * pos[v + 1]); z = Math.min(z, Math.abs(pos[v + 2])); }
             if (r2 > lim.r * lim.r || z > lim.z) continue;
+          }
+          if (flat) {
+            const p: number[] = [], v: number[] = [], q3: [number, number, number] = [0, 0, 0];
+            for (let k = 0; k < 4; k++) {
+              const id = tet[4 * i + k]; if (L[id] !== 0) continue; const x = pos[3 * id], y = pos[3 * id + 1], w = [co * x - si * y, si * x + co * y, mz * pos[3 * id + 2]];
+              p.push(...w); v.push(!s ? NaN : o.smooth ? s[id] : s[i]); for (let d = 0; d < 3; d++) q3[d] += w[d] / 3;
+            }
+            if (m === 0) { back.push({ i, ci, p, v, m: q3 }); continue; }
+            front.add(nameOf(q3));
           }
           const E = CASES[m], k = E.length / 2;
           for (let j = 0; j < k; j++) {
@@ -389,6 +417,14 @@ export class FieldVolume {
           }
         }
       }
+    }
+    for (const t of back) {
+      let there = false; for (let k = 0; k < 27 && !there; k++) there = front.has(nameOf(t.m, (k % 3) - 1, (Math.floor(k / 3) % 3) - 1, Math.floor(k / 9) - 1));
+      if (there) continue;
+      P.room(9); V.room(3); G.room(3); Q.room(1); C.room(1);
+      for (let k = 0; k < 9; k++) P.a[P.n++] = t.p[k];
+      for (let k = 0; k < 3; k++) { V.a[V.n++] = t.v[k]; G.a[G.n++] = reg[t.i]; }
+      Q.a[Q.n++] = t.i; C.a[C.n++] = t.ci;
     }
     return { pos: P.take(), val: V.take(), reg: G.take(), tet: Uint32Array.from(Q.a.subarray(0, Q.n)), copy: Uint8Array.from(C.a.subarray(0, C.n)), ...(M ? { mesh: M.take() } : {}) };
   }
@@ -416,6 +452,10 @@ export class FieldVolume {
         if (key[0] === a && key[1] === b && key[2] === c) { dead[f] = 1; dead[g - 1] = 1; break; }
         h = (h + 1) & mask;
       }
+    }
+    if (this.outer) for (let f = 0; f < F; f++) if (!dead[f]) {
+      const i = f >> 2; let on = 0; for (const q of FACES[f & 3]) on |= 1 << this.corner[4 * i + q];
+      const side = CELL_FACES[8].findIndex((m) => (on & ~m) === 0); if (side < 0 || !((this.outer[this.cell[i]] >> side) & 1)) dead[f] = 1;
     }
     let n = 0; for (let f = 0; f < F; f++) if (!dead[f]) n++;
     const node = new Uint32Array(3 * n), tt = new Uint32Array(n), rr = new Uint16Array(n), cut = new Uint8Array(n);
@@ -682,6 +722,8 @@ export interface CutOptions {
   mesh?: boolean;
 }
 
+/** Numbers that stand for a direction along the wire: they change their sign with the current of a sector. */
+const ALONG_WIRE = new Set(['coil_J', 'coil_J_eddy']);
 const FACES = [[1, 2, 3], [0, 3, 2], [0, 1, 3], [0, 2, 1]];
 const T0 = [0, 1, 2], T1 = [0, 2, 3];
 /** The faces of a stored cell as sets of its corners, by the number of corners: a prism and a hexahedron are cut into tetrahedra, and the borders between those are not
@@ -762,7 +804,26 @@ function fromHexes(a: Packed['arrays']): RawTets {
     for (let c = 0; c < 8; c++) for (let d = 0; d < 3; d++) p[3 * (8 * i + c) + d] = x.data[d * 8 * K + c * K + i];
     for (let m = 0; m < 6; m++) { const q = 6 * i + m; reg[q] = r.data[i]; cell[q] = i; for (let c = 0; c < 4; c++) { corner[4 * q + c] = HEX_TETS[m][c]; t[4 * q + c] = 8 * i + HEX_TETS[m][c]; } }
   }
-  return { p, t, reg, cell, corner, nCells: K, nCorners: 8 };
+  // pieces that say which of their sides lie on the surface of the strip share no nodes: put them together again, or every piece is drawn as a box of its own and
+  // no value can be smoothed from one to the next
+  return a.faces ? { ...welded(p, t), reg, cell, corner, nCells: K, nCorners: 8 } : { p, t, reg, cell, corner, nCells: K, nCorners: 8 };
+}
+/** One node for corners at the same place (to a thousandth of a millimetre). */
+function welded(p: Float32Array, t: Uint32Array): { p: Float32Array; t: Uint32Array } {
+  const n = p.length / 3; let cap = 1024; while (cap < 2 * n) cap *= 2;
+  const table = new Int32Array(cap), mask = cap - 1, id = new Uint32Array(n), q = new Int32Array(3 * n), first = new Uint32Array(n); let m = 0;
+  for (let i = 0; i < n; i++) {
+    const x = (q[3 * i] = Math.round(p[3 * i] * 1000)), y = (q[3 * i + 1] = Math.round(p[3 * i + 1] * 1000)), z = (q[3 * i + 2] = Math.round(p[3 * i + 2] * 1000));
+    let h = (Math.imul(x, 73856093) ^ Math.imul(y, 19349663) ^ Math.imul(z, 83492791)) & mask;
+    for (;;) {
+      const g = table[h] - 1;
+      if (g < 0) { table[h] = i + 1; first[m] = i; id[i] = m++; break; }
+      if (q[3 * g] === x && q[3 * g + 1] === y && q[3 * g + 2] === z) { id[i] = id[g]; break; }
+      h = (h + 1) & mask;
+    }
+  }
+  const out = new Float32Array(3 * m); for (let i = 0; i < m; i++) for (let k = 0; k < 3; k++) out[3 * i + k] = p[3 * first[i] + k];
+  return { p: out, t: t.map((v) => id[v]) };
 }
 
 /** A mesh as the server sends it (fieldVolumePack.ts). */

@@ -52,8 +52,36 @@ def test_a_run_comes_back_as_it_was_written(tmp_path):
     c = unpack(coil_block(r))
     assert [g["name"] for g in c["head"]["regions"]] == ["coil_A", "coil_B"] and c["arrays"]["x"].shape == (3, 8, 2)
     assert not any(k["mirror_z"] for k in c["head"]["symmetry"]["copies"])          # a coil body is whole, the mesh is half
+    assert "faces" not in c["arrays"]                                                 # a run from before they were told
     with pytest.raises(KeyError):
         field_block(r, 0, "J")
+
+
+def test_what_the_winding_carries_comes_back(tmp_path):
+    """Three cells of one coil, two coils in the sector: a vector, two numbers of the state and one of the period."""
+    w = RunWriter(tmp_path / "r3d-20261226T100000-abcd", {"run_id": "r3d-20261226T100000-abcd", "preset": "quick", "solve_type": "period", "inputs": {}, "geometry": {}, "settings": {}})
+    w.mesh_prism([[0, 1e-3, 0], [0, 0, 1e-3]], [[0], [1], [2]], [0, 1e-3, 2e-3], [[1], [0]], REGIONS,
+                 {"sector_deg": 180, "antiperiodic": True, "half_length": True, "copies": sector_copies(2, 180, True, True)}, unknowns=9)
+    x, coils = np.arange(72, dtype=float).reshape(3, 8, 3) * 1e-3, [{"rot_deg": 0, "phase": "A"}, {"rot_deg": 90, "phase": "B"}]
+    with pytest.raises(FormatError, match="faces.*4"):
+        w.coil(x, coils, faces=[1, 0, 0, 2])
+    w.coil(x, coils, across=[0, 1, 1], thick=[0, 0, 1], volume=[1e-9, 2e-9, 3e-9], faces=[1, 0, 63])
+    with pytest.raises(FormatError):
+        w.state(0.0, coil_B=np.zeros((2, 3)))                                                 # a vector has three parts
+    B, J = np.arange(18, dtype=float).reshape(3, 2, 3), np.arange(6, dtype=float).reshape(2, 3)
+    w.state(0.0, B=np.zeros((3, 2)), coil_B=B, coil_J=J, coil_J_eddy=np.where(J > 4.0, np.nan, J))
+    w.mean(coil_p=10.0 * J)
+    w.finish()
+    r = Run.open(tmp_path / "r3d-20261226T100000-abcd")
+    assert set(r.fields(0)) == {"B", "coil_B", "coil_J", "coil_J_eddy", "coil_p"}
+    c = r.coil()
+    assert c["faces"].dtype == np.uint8 and c["faces"].tolist() == [1, 0, 63] and c["volume"] == pytest.approx([1e-9, 2e-9, 3e-9]) and c["thick"].tolist() == [0, 0, 1]
+    got = {k: unpack(field_block(r, 0, k)) for k in ("coil_B", "coil_J", "coil_J_eddy", "coil_p")}      # coil after coil, like the pieces of the body
+    assert got["coil_B"]["head"]["comps"] == 3 and np.array_equal(got["coil_B"]["arrays"]["data"], B.reshape(3, 6))
+    assert got["coil_J"]["head"]["comps"] == 1 and got["coil_J"]["arrays"]["data"].tolist() == J.ravel().tolist() and got["coil_p"]["arrays"]["data"].tolist() == (10.0 * J).ravel().tolist()
+    assert np.isnan(got["coil_J_eddy"]["arrays"]["data"]).sum() == 1
+    body = unpack(coil_block(r))["arrays"]
+    assert body["x"].shape == (3, 8, 6) and body["faces"].dtype == np.uint8 and body["faces"].tolist() == [1, 0, 63, 1, 0, 63]
 
 
 def test_the_knee_is_where_two_percent_of_the_remanence_stay_away():

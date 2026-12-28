@@ -1,7 +1,7 @@
 """One 3-D run on disk, format version 1.
 
 A run is a folder with ``run.json`` (numbers, texts, parts, symmetry), ``mesh.npz``, one ``state_NNN.npz`` per rotor angle, ``mean.npz`` (loss
-densities over the period) and ``coil.npz`` (the copper as a body of its own).  Units SI.  A quantity that was not calculated is ABSENT; NaN means
+densities over the period) and ``coil.npz`` (the copper as a body of its own, one whole coil cut into cells).  Units SI.  A quantity that was not calculated is ABSENT; NaN means
 "does not exist here".  ``run.json`` is written last and in one step, so a folder without it is not a result.
 
 Two mesh kinds: ``prism`` (triangles of the section times levels along the shaft; cell = slab * triangles + triangle) and ``tet``.
@@ -28,7 +28,9 @@ STATE_SCALARS = ("demag_el", "demag_margin", "br_left_pct", "temp_c")
 MEAN_SCALARS = ("p_iron", "p_magnet", "p_solid")
 #: read only: one map of what every solid cell loses, put together from MEAN_SCALARS; the copper is ``coil_p`` on the strips
 LOSS = "loss"
-COIL_STATE, COIL_MEAN = ("coil_J",), ("coil_p",)
+#: on the cells of the strips, (coils of the sector, cells): ``coil_B`` (3, coils, cells) in the axes of the machine; ``coil_J`` along the wire, with its uneven part
+#: where that was calculated; ``coil_J_eddy`` the uneven part alone; ``coil_p`` what a cell loses over the period, plain resistance and uneven current together
+COIL_VECTORS, COIL_STATE, COIL_MEAN = ("coil_B",), ("coil_B", "coil_J", "coil_J_eddy"), ("coil_p",)
 #: names whose value is a torque: only the energy method may stand behind them (Maxwell stress on this gap field read
 #: 37 % too much under load, config/end_effect_3d.json; the winding functional dW_T/dtheta is not a torque, torque3d.py)
 TORQUES = ("torque_Nm", "torque_mean_Nm", "torque_ripple_pct")
@@ -177,15 +179,23 @@ class RunWriter:
         self.volume = np.abs(np.einsum("ik,ik->k", e[:, 0], np.cross(e[:, 1], e[:, 2], axis=0))) / 6.0
         self._mesh("tet", {"p": p, "t": t, "cell_region": cell_region}, cell_region, regions, symmetry, {"points": int(p.shape[1]), "unknowns": unknowns})
 
-    def coil(self, x, coils: Sequence[Mapping[str, Any]], turn=None, layer=None, strip=None, part=None) -> None:
-        """``x`` (3, 8, K) m: the pieces of one whole coil (both ends); ``coils``: the coils of the solved sector (angle, phase, sense, path)."""
-        x = np.asarray(x, float)
+    def coil(self, x, coils: Sequence[Mapping[str, Any]], turn=None, layer=None, strip=None, part=None, across=None, thick=None, volume=None, faces=None) -> None:
+        """``x`` (3, 8, K) m: the pieces of one whole coil (both ends), along the wire; corners 0 to 3 = upper inner, upper outer, lower outer, lower inner edge of the
+        strip where the piece starts, 4 to 7 the same where it ends.  ``coils``: the coils of the solved sector (angle, phase, sense, path).  Per piece: number of the
+        ``turn``, ``layer`` and ``strip`` of the layer; ``part`` 0 in the slot, 1 end turn, 3 lead; ``across`` from the tooth outward and ``thick`` from the yoke to the gap;
+        ``volume`` m3, so that the watts are sum(coil_p * volume); ``faces``: those on the surface of the strip, bit 0 start, 1 end, 2 upper, 3 outer, 4 lower, 5 inner."""
+        x = _f4(x)
         if x.ndim != 3 or x.shape[:2] != (3, 8):
             raise FormatError("coil: x (3, 8, K)")
         self.pieces, self.n_coils = int(x.shape[2]), len(coils)
         z = np.zeros(self.pieces, np.int16)
-        save_npz(self.folder / COIL, {"x": x, "turn": np.asarray(z if turn is None else turn, np.int16), "layer": np.asarray(z if layer is None else layer, np.int16),
-                                      "strip": np.asarray(z if strip is None else strip, np.int16), "part": np.asarray(z if part is None else part, np.int8)})
+        got = {"turn": np.asarray(z if turn is None else turn, np.int16), "layer": np.asarray(z if layer is None else layer, np.int16),
+               "strip": np.asarray(z if strip is None else strip, np.int16), "part": np.asarray(z if part is None else part, np.int8),
+               **{k: np.asarray(v, t) for k, v, t in (("across", across, np.int8), ("thick", thick, np.int8), ("volume", volume, np.float32), ("faces", faces, np.uint8)) if v is not None}}
+        bad = {k: v.shape for k, v in got.items() if v.shape != (self.pieces,)}
+        if bad:
+            raise FormatError("coil: one value for each of the %d pieces: %s" % (self.pieces, bad))
+        save_npz(self.folder / COIL, {"x": x, **got})
         self.doc["coils"] = [{"rot_deg": float(c.get("rot_deg", 0.0)), "phase": str(c.get("phase", "")), "sense": int(c.get("sense", 1)), "path": int(c.get("path", 1))} for c in coils]
 
     def _fields(self, arrays: Mapping[str, Any], allowed: Sequence[str]) -> Dict[str, np.ndarray]:
@@ -197,7 +207,8 @@ class RunWriter:
                 raise FormatError("unknown field %r" % k)
             a = _f4(v)
             base, corner = (k[:-7], True) if k.endswith("_corner") else (k, False)
-            want = (self.n_coils, self.pieces) if base.startswith("coil_") else ((3, self.cells) if base in VECTORS else (self.cells,)) + ((self.corners,) if corner else ())
+            want = (((3,) if base in VECTORS or base in COIL_VECTORS else ()) + ((self.n_coils, self.pieces) if base.startswith("coil_") else (self.cells,))
+                    + ((self.corners,) if corner else ()))
             if a.shape != want:
                 raise FormatError("%s has shape %s, the mesh needs %s" % (k, a.shape, want))
             out[k] = a

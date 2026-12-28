@@ -11,7 +11,7 @@ from typing import Any, Dict, Mapping, Optional
 
 import numpy as np
 
-from .run_format import VECTORS, Run, finite
+from .run_format import COIL_VECTORS, VECTORS, Run, finite
 
 _TYPES = {"f4": np.float32, "f8": np.float64, "i4": np.int32, "u4": np.uint32, "i2": np.int16, "u1": np.uint8}
 MM = 1e3
@@ -67,10 +67,12 @@ COIL_ID = 64
 def coil_block(run: Run) -> Optional[bytes]:
     """The copper as six-sided pieces: every coil of the solved sector with both its ends, the other sectors as copies.
 
-    One part per phase.  The half-length mirror does not apply: the body of a coil is whole."""
+    One part per phase.  The half-length mirror does not apply: the body of a coil is whole.  ``faces``, one number per piece: the faces on the surface of a strip,
+    bit 0 to 5 as in :meth:`run_format.RunWriter.coil`; the others lie between two pieces of the same strip.  A run from before them has none."""
     if not run.has_coil():
         return None
-    x = run.coil()["x"]
+    body = run.coil()
+    x = body["x"]
     coils = run.doc["coils"]
     phases = sorted({c["phase"] for c in coils})
     parts, regs = [], []
@@ -83,7 +85,8 @@ def coil_block(run: Run) -> Optional[bytes]:
     sym["half_length"] = False
     sym["copies"] = [c for c in sym["copies"] if not c["mirror_z"]]
     head = {"kind": "hex", "regions": [{"id": COIL_ID + i, "name": "coil_%s" % p, "kind": "coil", "phase": p} for i, p in enumerate(phases)], "symmetry": sym}
-    return pack(head, {"x": (np.concatenate(parts, axis=2) * MM).astype("f4"), "cell_region": np.concatenate(regs)})
+    return pack(head, {"x": (np.concatenate(parts, axis=2) * MM).astype("f4"), "cell_region": np.concatenate(regs),
+                       **({"faces": np.tile(body["faces"].astype("u1"), len(coils))} if "faces" in body else {})})
 
 
 def field_block(run: Run, state: int, name: str) -> bytes:
@@ -93,6 +96,7 @@ def field_block(run: Run, state: int, name: str) -> bytes:
         raise KeyError(name)
     corner = name + "_corner" in have and int(run.doc["mesh"].get("cells") or 0) <= CORNERS_MAX_CELLS
     a = run.field(state, name + "_corner" if corner else name).astype("f4")
+    vector = name in VECTORS or name in COIL_VECTORS
     if name.startswith("coil_"):
-        a = a.reshape(-1)
-    return pack({"name": name, "comps": 3 if name in VECTORS else 1, "location": "corner" if corner else "cell", "state": state}, {"data": a})
+        a = a.reshape((3, -1) if vector else -1)                                    # coil after coil, like the pieces of ``coil_block``
+    return pack({"name": name, "comps": 3 if vector else 1, "location": "corner" if corner else "cell", "state": state}, {"data": a})

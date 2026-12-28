@@ -16,10 +16,12 @@ from __future__ import annotations
 import math
 import os
 import time
-from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
 
+from .coil_cells import CoilCells, coils_of_the_sector
+from .motor_geometry import MM
 from .phases import coils_of, equal_paths
 from .prism import GW, TRI_W
 from .strip_coil import coil_angles_deg
@@ -39,6 +41,8 @@ AXIS_APART = 2.0
 REPEATS = (5e-3, 2e-2)
 #: per cent: mean torque from the co-energy against the work of the currents over the period
 WORK_APART = 1.0
+#: per cent: the loss density on the cells of the winding, added up, against the copper loss of the table
+COPPER_APART = 1.0
 #: S/m: a sleeve around the magnets that conducts better has losses to speak of, and without them there is no total; carbon fibre wound round a rotor has 50 to
 #: 160 across its fibres and is only named as left out
 SLEEVE_CONDUCTS = 1e3
@@ -121,6 +125,66 @@ def _on_cells(m: WoundMachine, slabs: np.ndarray, tri: np.ndarray, v: np.ndarray
     out = np.full(np.shape(v)[:-2] + m.model.material.shape, np.nan)
     out[(..., *np.ix_(slabs, tri))] = v
     return out.reshape(np.shape(v)[:-2] + (-1,))
+
+
+def _flux_density(sol: Any, x: np.ndarray, y: np.ndarray, z: np.ndarray) -> np.ndarray:
+    return sol.fields_at(x, y, z)[0].astype(np.float32)
+
+
+class _Winding:
+    """The copper for the picture: the cells of one coil, the coils of the solved sector, and what every cell of them carries."""
+
+    def __init__(self, m: WoundMachine):
+        z, self.m, sec = m.space.z / MM, m, m.section
+        self.cells, self.coils = CoilCells(m.coil, z[z < 0.5 * sec.stack_mm * (1.0 + 1e-9)]), coils_of_the_sector(sec)
+        self.angles, self.area = coil_angles_deg(sec.geo), m.coil.strip_w * m.coil.strip_h * MM * MM
+        spots = [self.cells.points(self.angles[i], sec) for i in self.coils]
+        self.spots, self._back = tuple(np.stack([q[0][k] for q in spots]) for k in range(3)), np.stack([q[1] for q in spots])
+
+    def wire(self, i: int) -> Tuple[str, float]:
+        """The phase of coil ``i`` and which way its current runs along the wire: it starts upward at -x, and there a positive drive runs with it."""
+        phase = next(p for p, v in self.m.drive.items() if v[i])
+        return phase, float(self.m.drive[phase][i])
+
+    def describe(self, out: Any) -> None:
+        c = self.cells
+        out.coil(x=c.x, coils=[{"rot_deg": float(self.angles[i]), "phase": self.wire(i)[0], "sense": 1 if self.wire(i)[1] > 0.0 else -1, "path": 1} for i in self.coils],
+                 **{k: getattr(c, k) for k in ("turn", "layer", "strip", "part", "across", "thick", "volume", "faces")})
+
+    def flux_density(self, there: np.ndarray) -> np.ndarray:
+        """``(3, coils, cells)`` in the axes of the machine, from the samples at :attr:`spots`."""
+        return np.einsum("cdek,eck->dck", self._back, there)
+
+    def evenly(self, amps: Mapping[str, float]) -> np.ndarray:
+        """Current density along the wire ``(coils, cells)`` when the current is spread evenly."""
+        return np.repeat(np.array([[amps.get(p, 0.0) * s / self.area] for p, s in map(self.wire, self.coils)]), self.cells.size, axis=1)
+
+    def carry(self, currents: Sequence[Mapping[str, float]], unit: Sequence[Mapping[str, float]], rho: float, slots: Mapping[str, Any], strips: Mapping[str, Any],
+              edges: np.ndarray) -> Dict[str, np.ndarray]:
+        """Current density with its uneven part, that part alone and the loss density of the period, ``(coils, cells)`` each.  ``currents``: of a coil of every phase at
+        all positions of the period, ``unit``: the same for one ampere, to know how much later one coil is than another; ``slots``, ``strips``: the results of the two
+        loss models with their ``currents``, ``edges``: of the cells of the second across a strip [mm]."""
+        n, sec, got = len(currents), self.m.section, []
+        of = lambda rows: {p: np.fft.rfft([q[p] for q in rows]) * (2.0 / n) for p in rows[0]}                            # noqa: E731    peak values, complex
+        waves, one = of(currents), of(unit)
+        top = max(float(np.abs(v).max()) for v in waves.values())
+        phasor = lambda i: one[self.wire(i)[0]][1] * self.wire(i)[1]                                                     # noqa: E731
+        apart = len(self.angles) // sec.n_sectors                                              # so many coils further on the machine is the same again
+        for i in self.coils:
+            phase, s = self.wire(i)
+            even = {h: v * s / self.area for h, v in enumerate(waves[phase][:n // 2]) if h and abs(v) > 1e-9 * top}
+            turned, later = (-1.0 if sec.antiperiodic else 1.0) ** (i // apart), phasor(i) / phasor(0)
+            got.append(self.cells.carry(rho, currents[0][phase] * s / self.area, even, [(h, turned * J[i % apart]) for h, J in slots["currents"]],
+                                        [(h, J * later ** h) for h, J in strips["currents"]], edges))
+        return {k: np.stack([q[k] for q in got]) for k in got[0]}
+
+    def check(self, J_eddy: np.ndarray, p: np.ndarray, loss: float) -> Dict[str, Any]:
+        """The loss density added up over the machine against the copper ``loss`` of the table [W], the uneven current through a cross-section of a strip, which is
+        nothing, and the step between the two models at the end face of the stack."""
+        total = self.m.section.n_sectors * float((p * self.cells.volume).sum())
+        return {"cells": self.cells.size, "cells_across": self.cells.cut[0], "cells_over_the_thickness": self.cells.cut[1], "loss_W": total,
+                "loss_apart_pct": 100.0 * abs(total - loss) / loss if loss else 0.0, "uneven_current_A": max(map(self.cells.uneven_current, J_eddy)),
+                "at_the_end_face": self.cells.step(p.mean(0))}
 
 
 def _machine(spec: Mapping[str, Any], steps: int = 0) -> WoundMachine:
@@ -223,10 +287,12 @@ def _standing(spec: Mapping[str, Any], out: Any, go_on: Callable[..., None], hol
     slabs, tri, along = _magnet_cells(m)
     _b, h, low = _in_magnets(sol, slabs, tri, along)
     magnets = {"demag_el": _on_cells(m, slabs, tri, h), **({"demag_margin": _on_cells(m, slabs, tri, low - knee)} if knee is not None else {})}
-    coil_J = _coil(section, m, amps, out)
+    copper = _Winding(m)
+    copper.describe(out)
+    winding = {"coil_B": copper.flux_density(_flux_density(sol, *copper.spots)), **({"coil_J": copper.evenly(amps)} if loaded else {})}
     cells, of = m.model.cells(sol), np.asarray(m.model.material).ravel()
     magnets.update(remanence_left(cells["B"], [(np.flatnonzero(of == m.names[r.name]), r) for r in section.magnet_regions()], magnet))
-    out.state(0.0, electrical_deg=0.0, currents=amps, **cells, **magnets, **({"coil_J": coil_J} if coil_J is not None else {}))
+    out.state(0.0, electrical_deg=0.0, currents=amps, **cells, **magnets, **winding)
     psi = np.array([sol.linkage[p] for p in ("A", "B", "C")])
     out.number("flux_linkage_Wb" if loaded else "flux_linkage_pm_Wb", amplitude(psi) / paths)
     if not loaded:
@@ -379,7 +445,8 @@ def _turning(spec: Mapping[str, Any], out: Any, go_on: Callable[..., None], hold
     sigma, said_so = magnet_conductivity()
     shaft, shaft_said = shaft_conductivity(given.get("magnet_temp_c")) if "shaft" in m.names else (0.0, True)            # as warm as the magnets, like in the 2-D solver
     copper = rho * (coil_rms / (m.coil.strip_w * m.coil.strip_h)) ** 2 * 1e3 * m.coil.copper_volume() * len(coil_angles_deg(section.geo))                # W; A2/mm4, mm3
-    keep = {"whole": {"magnets": (range(n), _in_magnets, *where), "picture": ((0,), _picture)}}
+    winding = _Winding(m)
+    keep = {"whole": {"magnets": (range(n), _in_magnets, *where), "picture": ((0,), _picture), "winding": ((0,), _flux_density, *winding.spots)}}
     delta = str(given.get("star_delta") or "").lower().startswith("d")
     under = dict(rpm=rpm, parallel=paths, watch=done, magnet_sigma=sigma, slice_mm=float(section.geo.get("magnet_lamination") or 0.0), sheets=True, density=True,
                  shaft_sigma=shaft, strip_resistivity=rho, resistance=copper / (3.0 * (coil_rms * paths) ** 2) if coil_rms else 0.0, slopes=tuple(_spread(n)), keep=keep, delta=delta)
@@ -482,14 +549,22 @@ def _turning(spec: Mapping[str, Any], out: Any, go_on: Callable[..., None], hold
         magnets["br_left_pct"] = _on_cells(m, state.slabs, state.tri, 100.0 * state.part)
     if eddy:
         magnets["J"] = _on_cells(m, *where[:2], eddy["currents"])
-    amps = r["points"][0]["currents"]
-    coil_J = _coil(section, m, amps, out)
+    amps, around = r["points"][0]["currents"], [w.currents(j, math.sqrt(2.0) * coil_rms, gamma) for j in range(steps)]
+    winding.describe(out)
+    strips, coil_p = {"coil_B": winding.flux_density(kept[0]["winding"]), **({"coil_J": winding.evenly(amps)} if coil_rms else {})}, None
+    if rho and turns:
+        got = winding.carry(around, [w.currents(j, 1.0, gamma) for j in range(steps)], rho, r["slots"], r["strips"], w.copper[1].edges)
+        strips.update(coil_J=got["J"], coil_J_eddy=got["J_eddy"])
+        coil_p = got["p"]
+        more["winding"] = winding.check(got["J_eddy"], coil_p, copper + r["slots"]["loss"] + r["strips"]["loss"] + (r["loop"]["loss"] if "loop" in r else 0.0))
+        if not more["winding"]["loss_apart_pct"] <= COPPER_APART:
+            out.warning("copper_picture_apart")
     step_deg = 360.0 / steps
     for j in range(steps):                                                                   # the period is there in full, its pictures only once
-        more_fields = {**cells, **magnets, **({"coil_J": coil_J} if coil_J is not None else {})} if j == 0 else {}
-        out.state(j * step_deg / section.pole_pairs, electrical_deg=j * step_deg, currents=w.currents(j, math.sqrt(2.0) * coil_rms, gamma), fields=j == 0, **more_fields)
+        more_fields = {**cells, **magnets, **strips} if j == 0 else {}
+        out.state(j * step_deg / section.pole_pairs, electrical_deg=j * step_deg, currents=around[j], fields=j == 0, **more_fields)
     out.mean(p_iron=iron if turns else None, p_magnet=_on_cells(m, *where[:2], eddy["density"]) if eddy else None,
-             p_solid=_on_cells(m, hub["slabs"], hub["triangles"], hub["density"]) if hub else None)
+             p_solid=_on_cells(m, hub["slabs"], hub["triangles"], hub["density"]) if hub else None, coil_p=coil_p)
     out.series("torque_Nm", np.tile(r["torque_points"], 6), "energy")
     out.series("flux_linkage_A_Wb", np.array(r["linkage"])[:, 0])
     if e0 is not None:
@@ -505,19 +580,3 @@ def _turning(spec: Mapping[str, Any], out: Any, go_on: Callable[..., None], hold
     each = float(np.median(spent)) / w.workers
     out.timing(first_s=max(t3 - t0 - each * (todo - 1), each), next_s=each, states=todo)
     _signed(out, newton[0], tol, misfit[0], t3 - t0, {"mesh": t1 - t0, "solve and losses": t2 - t1, "results": t3 - t2}, not bad, positions=todo, workers=w.workers, **more)
-
-
-def _coil(section: Any, m: WoundMachine, amps: Mapping[str, float], out: Any) -> Optional[np.ndarray]:
-    """The copper for the picture, with phase and direction as the field has them, and the current density ``(coils, pieces)`` along the wire, start to end."""
-    from motor_ai_sim.field3d.coil_body import coil_body
-    body = coil_body(section)
-    if not body:
-        return None
-    angles, area, J = coil_angles_deg(section.geo), m.coil.strip_w * m.coil.strip_h * 1e-6, []
-    for c in body["coils"]:
-        i = int(np.argmin(np.abs((angles - c["rot_deg"] + 180.0) % 360.0 - 180.0)))
-        phase = next(p for p, v in m.drive.items() if v[i])
-        c.update(phase=phase, sense=1 if m.drive[phase][i] > 0.0 else -1)            # the wire starts upward at -x: a positive drive runs along it
-        J.append(amps.get(phase, 0.0) * float(m.drive[phase][i]) / area)
-    out.coil(**body)
-    return np.repeat(np.array(J, float)[:, None], body["x"].shape[2], axis=1)

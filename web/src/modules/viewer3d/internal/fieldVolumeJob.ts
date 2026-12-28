@@ -30,7 +30,8 @@ export interface PictureRequest {
   lineRadius: number;
 }
 /** `group`, `own`: the place in the clip groups (fieldSections.ts); -1 = an ordinary body, -2 = never cut */
-export interface Piece { kind: 'soup' | 'lines'; pos: Float32Array; val?: Float32Array; reg?: Float32Array; group: number; own: number }
+/** `hatch`: a place without a value is shown as "not calculated", because the field on the screen belongs on this body */
+export interface Piece { kind: 'soup' | 'lines'; pos: Float32Array; val?: Float32Array; reg?: Float32Array; group: number; own: number; hatch?: boolean }
 export interface PictureAnswer {
   /** changed pieces by slot; a slot that is not in `slots` is gone */
   pieces: Record<string, Piece>;
@@ -38,17 +39,19 @@ export interface PictureAnswer {
   maps: Record<string, FlatMap>;
   mapSlots: string[];
   range: Range | null;
+  /** the same for the strips of the winding alone and for all the rest alone, when the picture holds both */
+  ranges: { coil: Range; rest: Range } | null;
   /** what each kind of piece took, ms */
   ms: Record<string, number>;
 }
-export interface MeshInfo { regions: FieldVolume['regions']; airId: number; extent: ReturnType<FieldVolume['extent']>; cells: number; tets: number; copies: number; ms: number; coil: boolean }
+export interface MeshInfo { regions: FieldVolume['regions']; airId: number; extent: ReturnType<FieldVolume['extent']>; cells: number; tets: number; copies: number; ms: number; coil: boolean; /** where the stack ends, mm */ stack: [number, number] }
 
 /** `NaN` cannot travel through a vertex shader: "no value here" is a number no field has. */
 export const NO_VALUE = -1e30;
 const clean = (a: Float32Array): Float32Array => { for (let i = 0; i < a.length; i++) if (a[i] !== a[i]) a[i] = NO_VALUE; return a; };
 const now = (): number => performance.now();
 /** Fields that live on the strips of the winding, not on the mesh. */
-export const onCoil = (field: string): boolean => field === 'coil_J' || field === 'coil_p';
+export const onCoil = (field: string): boolean => field.startsWith('coil_');
 
 /** One scale for the mesh and the strips; a part without a value (NaN) does not count. */
 export function widest(a: Range | null, b: Range | null): Range | null {
@@ -68,6 +71,7 @@ export class PictureMaker {
   private mapKeys = new Map<string, string>();
   private rangeKey = '';
   private range: Range | null = null;
+  private ranges: PictureAnswer['ranges'] = null;
   private stamp = 0;
 
   load(mesh: ArrayBuffer, coil: ArrayBuffer | null): MeshInfo {
@@ -75,7 +79,7 @@ export class PictureMaker {
     this.mesh = volumeFrom(mesh); this.coil = coil ? volumeFrom(coil) : null; this.forget();
     const e = this.mesh.extent();
     if (this.coil) { const c = this.coil.extent(); e.r = Math.max(e.r, c.r); e.z0 = Math.min(e.z0, c.z0); e.z1 = Math.max(e.z1, c.z1); }
-    return { regions: [...this.mesh.regions, ...(this.coil?.regions ?? [])], airId: this.mesh.airId, extent: e, cells: this.mesh.nCells, tets: this.mesh.nTet, copies: this.mesh.copies.length, ms: now() - t, coil: !!this.coil };
+    return { regions: [...this.mesh.regions, ...(this.coil?.regions ?? [])], airId: this.mesh.airId, extent: e, cells: this.mesh.nCells, tets: this.mesh.nTet, copies: this.mesh.copies.length, ms: now() - t, coil: !!this.coil, stack: this.mesh.stack() };
   }
   forget(): void { this.keys.clear(); this.mapKeys.clear(); this.rangeKey = ''; this.stamp++; }
 
@@ -93,10 +97,10 @@ export class PictureMaker {
 
   picture(r: PictureRequest): PictureAnswer {
     const mesh = this.mesh; if (!mesh) throw new Error('no mesh');
-    const out: PictureAnswer = { pieces: {}, slots: [], maps: {}, mapSlots: [], range: null, ms: {} };
+    const out: PictureAnswer = { pieces: {}, slots: [], maps: {}, mapSlots: [], range: null, ranges: null, ms: {} };
     const has = this.has(r.quantity.field), strips = r.quantity.coil, hidden = new Set(r.hidden);
     const mq = has && !onCoil(r.quantity.field) ? r.quantity : null;
-    const cq: Quantity | null = has && onCoil(r.quantity.field) ? r.quantity : strips && this.has(strips) ? { field: strips, part: 'value' } : null;
+    const cq: Quantity | null = has && onCoil(r.quantity.field) ? r.quantity : strips && this.has(strips) ? { field: strips, part: r.quantity.part } : null, hatch = !!strips || onCoil(r.quantity.field);
     const use = (id: number): boolean => id !== mesh.airId && !hidden.has(id);
     const copies = r.whole ? mesh.copies.map((_, i) => i) : [0], coilCopies = !this.coil ? [] : r.whole ? this.coil.copies.map((_, i) => i) : [0];
     const base = JSON.stringify([this.stamp, r.quantity, r.smooth, r.whole, r.hidden, !!mq, !!cq]);
@@ -108,7 +112,7 @@ export class PictureMaker {
 
     if (r.bodies) {
       put('body', base, () => soup(mesh.surfaceSoup(mq, { use, smooth: r.smooth, copies, closed: !r.whole })), 'surfaces');
-      if (this.coil) put('coil', base, () => soup(this.coil!.surfaceSoup(cq, { use, smooth: r.smooth, copies: coilCopies, closed: true })), 'surfaces');
+      if (this.coil) put('coil', base, () => ({ ...soup(this.coil!.surfaceSoup(cq, { use, smooth: r.smooth, copies: coilCopies, closed: true })), hatch }), 'surfaces');
     }
     if (r.outline && r.bodies) {
       const k = JSON.stringify([this.stamp, r.whole, r.hidden]);
@@ -123,7 +127,7 @@ export class PictureMaker {
     const { groups, faces } = sectionPlan(r.sections), e = mesh.extent(), soups = new Map<string, Soup>();
     const withAir = r.air && !!mq, limit = airReach(e);
     const cut = (f: SectionFace, vol: FieldVolume, qq: Quantity | null, cs: number[], air: boolean): Soup => {
-      const slot = `${vol === mesh ? 'm' : 'c'}${f.id}:${f.index}`; const got = soups.get(slot); if (got) return got;
+      const slot = `${vol === mesh ? 'm' : 'c'}${air ? 'a' : ''}${f.id}:${f.index}`; const got = soups.get(slot); if (got) return got;
       const o = { use: (id: number) => (vol === mesh && id === mesh.airId ? air : use(id)), smooth: r.smooth, air, airWithin: limit, copies: cs, mesh: !!r.mesh && vol === mesh };
       const s = 'n' in f.surface ? vol.cutPlane(f.surface.n, f.surface.d, qq, o) : vol.cutCylinder(f.surface.r, qq, o);
       soups.set(slot, s); return s;
@@ -135,7 +139,7 @@ export class PictureMaker {
       put(`face:${slot}`, k, () => soup(cut(f, mesh, mq, copies, withAir), f.group, f.own), 'sections');
       if (r.mesh) put(`facemesh:${slot}`, JSON.stringify([this.stamp, r.whole, r.hidden, f, withAir]), () => ({ kind: 'lines', pos: cut(f, mesh, mq, copies, withAir).mesh ?? new Float32Array(0), group: f.group, own: f.own }), 'mesh');
       // copper over the air of the same section would hide the field in the slot: there only its outline is drawn
-      if (this.coil && !(withAir && !cq)) put(`coilface:${slot}`, k, () => soup(cut(f, this.coil!, cq, coilCopies, false), f.group, f.own), 'sections');
+      if (this.coil && !(withAir && !cq)) put(`coilface:${slot}`, k, () => ({ ...soup(cut(f, this.coil!, cq, coilCopies, false), f.group, f.own), hatch }), 'sections');
       const line = 'n' in f.surface ? { n: f.surface.n, d: f.surface.d } : { r: f.surface.r }, lk = JSON.stringify([this.stamp, r.whole, r.hidden, f]);
       put(`faceedge:${slot}`, lk, () => ({ kind: 'lines', pos: mesh.sectionOutline({ use, copies }, line), group: f.group, own: f.own }), 'sections');
       if (this.coil) put(`coiledge:${slot}`, lk, () => ({ kind: 'lines', pos: this.coil!.sectionOutline({ use, copies: coilCopies }, line), group: f.group, own: f.own }), 'sections');
@@ -145,12 +149,14 @@ export class PictureMaker {
     if (r.arrows && vector) {
       const key = JSON.stringify([base, inScene, groups, withAir, r.arrowStep, r.bodies || r.faces]);
       put('arrows', key, () => {
-        const src = inScene.length ? inScene.map((f) => ({ soup: cut(f, mesh, mq, copies, withAir), face: f as SectionFace | null }))
+        const src = inScene.length ? inScene.map((f) => ({ soup: cut(f, mesh, mq, copies, true), face: f as SectionFace | null }))        // the air always: the field between and in front of the parts is what arrows are for
           : [{ soup: mesh.surfaceSoup(null, { use, smooth: true, copies, closed: !r.whole }), face: null }];
         const top = mesh.range({ field: vector, part: 'mag' }, false, (id) => id !== mesh.airId, false).hi || 1;
-        const a = arrowsOn(mesh, src, vector, { step: r.arrowStep, top, groups });
-        // over a coloured face an arrow in the same colour cannot be seen: there it is drawn in ink, its length says the size
-        if (r.bodies || (r.faces && inScene.length)) { a.val.fill(NO_VALUE); a.reg.fill(-1); }
+        const a = arrowsOn(mesh, src, vector, { step: r.arrowStep, top, groups, gapR: r.lineRadius, within: limit });
+        // colour = magnitude.  Over a face painted with the same colours an arrow could not be seen, and beside another quantity its colour would be read on the wrong
+        // scale: there it is drawn in ink, its length says the size
+        const same = !!mq && r.quantity.field === vector && r.quantity.part === 'mag', painted = (id: number): boolean => (inScene.length ? r.faces && (id !== mesh.airId || withAir) : r.bodies);
+        for (let i = 0; i < a.val.length; i++) if (!same || painted(a.reg[i])) { a.val[i] = NO_VALUE; a.reg[i] = -1; }
         return { kind: 'soup', pos: a.pos, val: a.val, reg: a.reg, group: -2, own: -1 };
       }, 'arrows');
     }
@@ -173,9 +179,10 @@ export class PictureMaker {
 
     if (mq || cq) {
       if (base !== this.rangeKey) {
-        const t = now(); this.rangeKey = base; this.range = widest(mq && mesh.range(mq, r.smooth, use, r.whole), cq && this.coil!.range(cq, r.smooth, use, r.whole)); out.ms.range = now() - t;
+        const t = now(); this.rangeKey = base; const rest = mq && mesh.range(mq, r.smooth, use, r.whole), coil = cq && this.coil!.range(cq, r.smooth, use, r.whole);
+        this.range = widest(rest, coil); this.ranges = rest && coil && Number.isFinite(rest.max) && Number.isFinite(coil.max) ? { rest, coil } : null; out.ms.range = now() - t;
       }
-      out.range = this.range;
+      out.range = this.range; out.ranges = this.ranges;
     }
     for (const k of [...this.keys.keys()]) if (!out.slots.includes(k)) this.keys.delete(k);
     for (const k of [...this.mapKeys.keys()]) if (!out.mapSlots.includes(k)) this.mapKeys.delete(k);

@@ -14,7 +14,7 @@ Left, top to bottom:
   - Mesh, Steps and gap, Demagnetisation, End winding.
   - Coupled with thermal: repeats EM and thermal until the temperatures settle; cooling comes from the Thermal tab. Drive: sine current, or inverter (needs a device saved in Controller). "Solve to": Steady state, Time to the limits, Continuous rating S1.
 
-Result: the preset, steps and time of the run. "ripple not final" means fewer than 96 steps: the ripple reads 3 to 19 % too low; run the Simulation preset. Eight main figures are always shown, the others open by group. Below: field, torque, losses, line voltages. "Turn the rotor" opens the field animation, "More charts" harmonics, currents and phase voltages. "History" opens one of the last 10 stored runs. "out of date" means the inputs changed after the run.
+Result: the preset, steps and time of the run. "ripple not final" means fewer than 96 steps: the ripple reads 3 to 19 % too low; run the Simulation preset. All figures are shown. Below: the field, and one chart from a list (torque, currents, voltages); under them the losses and the harmonics of that chart. "Turn the rotor" opens the field animation. "History" opens one of the last 10 stored runs. "out of date" means the inputs changed after the run.
 
 For coupled runs set the cooling on Thermal first.
 

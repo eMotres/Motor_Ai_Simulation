@@ -27,6 +27,7 @@ import ActiveFamilyStrip from './components/common/ActiveFamilyStrip';
 import TakeDialogHost from './components/common/TakeDialogHost';
 import TakeChip from './components/common/TakeChip';
 import LoadGuardDialog from './components/common/LoadGuardDialog';
+import LinkedMotorDialog from './components/common/LinkedMotorDialog';
 import FamilyLoadBanner from './components/common/FamilyLoadBanner';
 import ComputeNodesHint from './components/common/ComputeNodesHint';
 import SubTabs from './components/common/SubTabs';
@@ -72,7 +73,8 @@ import { mayLeave } from './lib/unsavedPage';
 import { resolveSchemasRoute } from './lib/schemasRoute';
 import { isGearsRoute } from './lib/gearsRoute';
 import { isFlightRoute } from './lib/flightRoute';
-import { tabRoute, withoutTab } from './lib/tabRoute';
+import { tabMotor, tabRoute, withoutTab } from './lib/tabRoute';
+import { openLinkedMotor } from './lib/openLinkedMotor';
 import { strengthRoute } from './modules/structural/route';
 import RefusedNotice from './components/common/RefusedNotice';
 import ContextFollowNotice from './components/common/ContextFollowNotice';
@@ -353,12 +355,13 @@ function App() {
   }, [authResolved, signedIn, producer, developmentAllowed, setActiveTab]);
   // /?tab=flow and its like name one calculation page (lib/tabRoute); the link is used up like a bare module address
   const tabLink = useRef(framed ? null : tabRoute(window.location.pathname, window.location.search));
+  const motorLink = useRef(framed ? null : tabMotor(window.location.pathname, window.location.search)), linkedPage = useRef(tabLink.current);
   useEffect(() => {
     const to = tabLink.current;
     if (!to || !authResolved || !signedIn) return;
     tabLink.current = null;
     deepLinkApplied.current = true;
-    setActiveTab(to as never);
+    if (motorLink.current === null) setActiveTab(to as never);          // a link that names a motor opens the page when that motor is there (the boot below)
     if ((new URLSearchParams(window.location.search).get('tab') ?? '').toLowerCase() !== 'cad_editor') {
       try { window.history.replaceState(window.history.state, '', withoutTab(window.location.search)); } catch { /* no history */ }
     }
@@ -473,7 +476,13 @@ function App() {
       }
       if (!alive) return;
       await fetchGeometryFromApi();
-    })();
+    })().finally(() => {
+      // a page link that names a motor: loaded AFTER the account's own machine is in place, so the unsaved-work question compares the right one
+      const motor = motorLink.current;
+      if (!alive || motor === null) return;
+      motorLink.current = null;
+      void openLinkedMotor(motor, () => setActiveTab(linkedPage.current as never), () => setActiveTab('motors' as never));
+    });
     return () => { alive = false; };
   }, [authResolved, authPending, signedIn, enforced, isAdmin, user?.email,
       fetchGeometryFromApi, fetchSchemaFromApi, loadServerSweepConfig]);
@@ -541,7 +550,7 @@ function App() {
     try {
       const q = new URLSearchParams(window.location.search);
       if (resolveSchemasRoute(window.location.href).activeTab === 'schemas' || isGearsRoute(window.location.href) || isFlightRoute(window.location.href)) return;
-      if (q.get('tab') === 'configure' || q.get('design')) setActiveTab('compare');
+      if ((q.get('tab') === 'configure' && !q.has('die') && !q.has('config')) || q.get('design')) setActiveTab('compare');
     } catch { /* ignore */ }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [signedIn]);
@@ -925,6 +934,7 @@ function App() {
         {!framed && <><TakeDialogHost /><TakeChip /></>}
         {/* The one question before another machine replaces this one (lib/loadGuard) */}
         <LoadGuardDialog />
+        <LinkedMotorDialog />
         {/* A motor loading in the background (its tab is already open) / why it failed */}
         <FamilyLoadBanner />
         {/* Heavy FEM tabs: one line pointing a user / engineer at their own server (docs/BYO_COMPUTE.md) */}

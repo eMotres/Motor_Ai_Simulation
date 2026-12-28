@@ -203,6 +203,12 @@
     "current": "current",
     "outdated": "outdated",
     "notConverged": "not converged",
+    "copyLink": "Copy link",
+    "close": "Close",
+    "link": {
+      "missing": "The run of this link is not in the list: it was deleted, or your account cannot see it.",
+      "copied": "Link copied"
+    },
     "delete": "Delete",
     "keep": "Keep",
     "deleteTitle": "Delete this 3-D run?",

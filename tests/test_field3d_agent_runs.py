@@ -56,6 +56,18 @@ def test_an_administrator_sees_and_opens_the_runs_of_agents(agents):
     assert client.get(f"{URL}/{named(ONE, 1)}/field.bin", params={"field": "B"}, headers=agents["admin"]).status_code == 200
 
 
+def test_every_run_carries_the_address_that_opens_it(agents):
+    from urllib.parse import parse_qs, urlsplit
+    put(TWO, 1)
+    for who, run in (("admin", named(TWO, 1)), ("two", rid(1))):
+        r = client.get(URL, params={"die": DIE, "config": PUB}, headers=agents[who]).json()["runs"][0]
+        u = urlsplit(r["link"])
+        assert (u.scheme, u.netloc, u.path) == ("", "", "/") and " " not in r["link"]
+        assert parse_qs(u.query) == {"tab": ["static3d"], "die": [DIE], "config": [PUB], "run": [run]}
+        assert client.get(f"{URL}/{run}", headers=agents[who]).json()["link"] == r["link"]
+    assert ST.link(write_run(runs_of(ONE) / rid(9), inputs={})) is None
+
+
 def test_the_same_id_in_two_workspaces_is_two_runs(agents):
     put("admin@example.com", 1, current_A_rms=1), put(ONE, 1, current_A_rms=2), put(TWO, 1, current_A_rms=3)
     ids = [i for i, _ in listed(agents["admin"])]

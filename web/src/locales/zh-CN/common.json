@@ -1,4 +1,11 @@
 {
+  "linkedMotor": {
+    "opening": "正在打开 {motor}",
+    "unknown": "未找到该链接所指的电机 {motor}。它可能已重命名或归档，或您的账户无权访问。未加载任何电机。",
+    "bad": "该链接中的电机名称不正确。未加载任何电机。",
+    "failed": "无法打开 {motor}：{reason}",
+    "close": "关闭"
+  },
   "shaftBasisCurrent": "铁损计入轴侧",
   "shaftBasisEarlier": "较早轴功率口径",
   "shaftConvOld": "较早的运行：全部损耗计入电气侧，铁损未计入轴侧；不与当前口径的运行一起排名。",

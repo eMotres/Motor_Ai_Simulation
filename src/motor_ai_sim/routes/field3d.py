@@ -324,7 +324,7 @@ def one(run_id: str, response: Response):
     r = _run(run_id)
     d = r.doc
     two_d = C.stored_2d(d.get("inputs") or {}, d.get("machine_print"), d.get("geometry")) if not d.get("older") else {"missing": "no_duty"}
-    return {**{k: v for k, v in d.items() if k not in ("files", "machine_print")}, "run_id": r.id, "has_coil": r.has_coil(),
+    return {**{k: v for k, v in d.items() if k not in ("files", "machine_print")}, "run_id": r.id, "link": ST.link(r), "has_coil": r.has_coil(),
             "states": [{**{k: v for k, v in s.items() if k not in ("file", "names")}, "fields": r.fields(n)} for n, s in enumerate(d.get("states") or [])],
             "tables": C.tables(d, two_d), "bytes": ST.size(r)}
 

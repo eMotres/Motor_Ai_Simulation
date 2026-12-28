@@ -110,17 +110,32 @@ def remanence_left(B: np.ndarray, magnets: Sequence[Tuple[np.ndarray, Any]], car
 
 def hot_section(spec: Mapping[str, Any]) -> Tuple[Any, Optional[float]]:
     """``(section, B at the knee)``: the cross-section with the materials in work, the magnets at the temperature of the 2-D point (same rule as the 2-D solver: the card rescaled)."""
-    from dataclasses import replace
     from motor_ai_sim.simulation.static3d.motor_geometry import effective_material_assignments, load_motor_section
-    section = load_motor_section(geo_override=dict(spec["geometry"]))
-    t = spec["inputs"].get("magnet_temp_c")
-    card = magnet_card(effective_material_assignments().get("magnet"))
-    hot = card.at_temperature(float(t)) if t is not None else card
-    k = float(hot.Br) / float(card.Br)
-    section.regions = [replace(r, M=tuple(k * float(v) for v in r.M), mu_r=float(hot.mu_rec), demag_curve=list(hot.bh_curve or []) or None) if r.kind == "magnet" else r
-                       for r in section.regions]
-    section.Br_T, section.mu_rec = float(hot.Br), float(hot.mu_rec)
-    return section, knee_flux_density(hot)
+    card, hot = magnet_card(effective_material_assignments().get("magnet")), hot_magnet(spec)
+    return _with_card(load_motor_section(geo_override=dict(spec["geometry"])), hot, float(card.Br)), knee_flux_density(hot)
+
+
+def section_at(section: Any, spec: Mapping[str, Any]) -> Any:
+    """The ``section`` of :func:`hot_section` with its magnets at the temperature ``spec`` has now."""
+    return _with_card(section, hot_magnet(spec), float(section.Br_T))
+
+
+def plane_mesh(spec: Mapping[str, Any], sectors: int) -> Dict[str, Any]:
+    """One of the ``sectors`` of the cross-section as the 2-D side and the thermal model have it, triangles and their parts, with the mesh settings of the motor; not solved."""
+    import asyncio
+    import json
+    from motor_ai_sim.routes.simulation import build_fem_mesh_2d_sliding_band
+    got = asyncio.run(build_fem_mesh_2d_sliding_band(geo=json.dumps(spec["geometry"]), n_sectors=int(sectors), geo_mesh=True, structured_gap=True))
+    return {k: got[k] for k in ("vertices", "triangles", "domain_per_tri", "r_slip_m", "extent")}
+
+
+def _with_card(section: Any, hot: Any, was: float) -> Any:
+    """``section`` with the magnets of the card ``hot`` instead of the ones with a remanence of ``was`` [T]."""
+    from dataclasses import replace
+    k = float(hot.Br) / was
+    regions = [replace(r, M=tuple(k * float(v) for v in r.M), mu_r=float(hot.mu_rec), demag_curve=list(hot.bh_curve or []) or None) if r.kind == "magnet" else r
+               for r in section.regions]
+    return replace(section, regions=regions, Br_T=float(hot.Br), mu_rec=float(hot.mu_rec))
 
 
 def magnet_card(name: Optional[str]) -> Any:

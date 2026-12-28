@@ -94,6 +94,10 @@ def shaft_levels(stack_half: float, z_leg: float, end_height: float, top: float,
     return np.array(z)
 
 
+def _magnet(region: Any) -> Linear:
+    return Linear(float(region.mu_r), tuple(MU0 * float(v) for v in region.M))
+
+
 def coil_outline(section: MotorSection, coil: StripCoil, clear: float) -> List[List[Tuple[float, float]]]:
     """Lines [mm] for the mesh of the cross-section: the outline of every coil side in this sector, where it is farther than ``clear`` from the metal, from
     the cuts and from the outline of the coil before.  With triangle edges on it no current is smeared out of the coil side, which is most of the error of
@@ -204,7 +208,7 @@ class WoundMachine:
             if not rotor and r.name != "stator":
                 continue                                                  # air in its place, the same mesh
             if r.kind == "magnet":
-                materials[i] = Linear(float(r.mu_r), tuple(MU0 * float(v) for v in r.M))
+                materials[i] = _magnet(r)
             elif r.bh_curve and not (linear_shaft and r.name == "shaft"):
                 materials[i] = SheetIron(r.bh_curve, float(r.stack_kf) if r.kind == "iron" else 1.0, corner)
             else:
@@ -230,6 +234,15 @@ class WoundMachine:
             raise ValueError("built without steps: this rotor cannot be turned")
         space = self.space.with_slip(self.ring.ties(m))
         return replace(self, space=space, model=None if self.model is None else self.model.turned(space), position=int(m))
+
+    def with_magnets(self, section: MotorSection) -> "WoundMachine":
+        """The same machine with the magnets of ``section``, which differs from its own in nothing else: at another temperature, say.  Mesh and coils are taken over."""
+        materials = list(self.parts[0])
+        for r in section.magnet_regions():
+            materials[self.names[r.name]] = _magnet(r)
+        parts = (materials, *self.parts[1:])
+        model = None if self.model is None else OmegaModel(self.space, *parts, copies=2.0 * section.n_sectors)
+        return replace(self, section=section, parts=parts, model=model)
 
     def torque(self, sol: OmegaSolution) -> float:
         """Torque on the rotor [N m], counter-clockwise: :func:`rotation.torque`."""

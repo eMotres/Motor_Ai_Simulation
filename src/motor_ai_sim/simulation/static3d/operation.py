@@ -387,6 +387,22 @@ class Operation:
             self._everybody("_weaken", None, self.machine.model is not None)
         self.magnets = None
 
+    def remagnetise(self, section: Any) -> None:
+        """The magnets of ``section``, the same machine with another card or at another temperature, as new.  What was solved last stays the start of what comes."""
+        if self._crew or self.workers <= 1:
+            self._everybody("_take_magnets", section)
+        else:                                                                                 # the processes are not there yet: they will be copies of this one
+            self._take_magnets(section)
+        self.magnets = None
+
+    def _take_magnets(self, section: Any) -> None:
+        told = None if self.machine.model is None else self.machine.model.watch
+        self.machine.release()
+        self.flat0.release()
+        self.machine = self.machine.with_magnets(section)
+        self.flat0, self._axis = self.machine.plane(), None
+        self._watch_steps(told)
+
     # ── a period ──
     def period(self, current_rms: float, gamma_deg: float = 0.0, *, rpm: float = 0.0, parallel: int = 1, ends: bool = True, resistance: float = 0.0,
                watch: Optional[Callable[..., None]] = None, magnet_sigma: float = 0.0, slice_mm: float = 0.0, sheets: bool = False,
@@ -612,6 +628,24 @@ class Operation:
                     out.append((j, k, sol.model.incremental(sol, tol=tol)))
                     sol.model.release()
         return out
+
+    def held(self) -> int:
+        """Bytes of the fields that are kept as starts, in all processes."""
+        return sum(self._ask([("_held",)] * max(len(self._crew), 1)))
+
+    def _held(self) -> int:
+        return sum(int(sol.x.nbytes) + sum(int(h.nbytes) for h in sol.state or ()) for q in self._kept.values() for sol in q[:2] if sol is not None)
+
+    def memory(self) -> int:
+        """The most this process and its workers have held, added up [bytes]; 0 where the system does not say."""
+        return sum(self._ask([("_most_held",)] * len(self._crew))) + self._most_held() if self._crew else self._most_held()
+
+    def _most_held(self) -> int:
+        try:
+            import resource
+        except ImportError:
+            return 0
+        return int(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss) * 1024
 
     def _read(self, sol: OmegaSolution) -> Dict[str, Any]:
         return {"linkage": self.linkage(sol).tolist(), "torque": self.torque(sol), "co_energy": sol.co_energy, **({"slope": sol.info["slope"]} if "slope" in sol.info else {})}

@@ -266,7 +266,8 @@ def build_simplified_stamp(*, download_id: str, motor_id: str, version: str, day
 
 
 def stamp_step(data: bytes, *, filename: str, customer: str, day: datetime.date, motor_id: str,
-               version: str = "", when: Optional[datetime.datetime] = None, stamp: Optional[dict] = None) -> bytes:
+               version: str = "", when: Optional[datetime.datetime] = None, stamp: Optional[dict] = None,
+               made_by: tuple[str, str] = ("Open CASCADE STEP processor", "FreeCAD")) -> bytes:
     """Rewrite the ISO 10303-21 HEADER section: description, file name, author and organisation carry the customer name, the
     date and the model version - and, with ``stamp`` (:func:`build_stamp`), the download id, the recipient company, the NDA
     reference and the confidentiality notice.  The DATA section is copied byte for byte."""
@@ -303,8 +304,8 @@ def stamp_step(data: bytes, *, filename: str, customer: str, day: datetime.date,
         fdesc = "FILE_DESCRIPTION(('%s'),'2;1');\n" % q(desc, 400)
         comment = "/* %s */\n" % q(desc, 400)
     new = ("ISO-10303-21;\nHEADER;\n" + comment + fdesc
-           + "FILE_NAME('%s','%s',(%s),('%s'),'Open CASCADE STEP processor','FreeCAD','%s');\n" % (
-               q(filename), ts, authors, org, q(authorisation, 300))
+           + "FILE_NAME('%s','%s',(%s),('%s'),'%s','%s','%s');\n" % (
+               q(filename), ts, authors, org, q(made_by[0]), q(made_by[1]), q(authorisation, 300))
            + schema + "\n")
     return new.encode("latin-1") + rest
 

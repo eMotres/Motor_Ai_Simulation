@@ -6,7 +6,7 @@ import { build } from 'esbuild';
 
 const file = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'projectCad.ts');
 const out = await build({ entryPoints: [file], bundle: true, format: 'esm', write: false, define: { 'import.meta.env': '{}' } });
-const { CadError, WriteRight } = await import(`data:text/javascript;base64,${Buffer.from(out.outputFiles[0].text).toString('base64')}`);
+const { CadError, WriteRight, outcome } = await import(`data:text/javascript;base64,${Buffer.from(out.outputFiles[0].text).toString('base64')}`);
 
 const answer = (state, place = 0, version = 1) => ({ state, place, version, renew_s: 1000 });
 function make(replies, changed) {
@@ -58,4 +58,12 @@ test('a window closed while it was asking gives the place back', async () => {
   await asked;
   assert.deepEqual(sent, ['take', 'release T']);
   assert.equal(right.now.state, 'none');
+});
+
+test('a changed design is always either saved or can be kept', () => {
+  const at = (right, basedOn, newest, dirty = true) => outcome({ right, basedOn, newest, dirty });
+  assert.equal(at('editing', 2, 2), 'save');
+  assert.equal(at('editing', 2, 3), 'rescue');                       // asked again, but somebody stored version 3 meanwhile
+  for (const right of ['lost', 'waiting', 'none']) assert.equal(at(right, 2, 2), 'rescue', right);
+  for (const right of ['editing', 'lost', 'none']) assert.equal(at(right, 2, 3, false), 'none', right);
 });

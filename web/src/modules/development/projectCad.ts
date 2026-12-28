@@ -19,7 +19,7 @@ export class CadError extends Error {
 
 async function call<T>(projectId: string, path: string, method = 'GET', body?: unknown): Promise<T> {
   const r = await fetch(`${API}/api/projects/${enc(projectId)}/cad/models${path}`, body === undefined ? { method }
-    : { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    : { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), ...(path.endsWith('/right/release') ? { keepalive: true } : {}) });   // also from a page that is closing
   const answer = await r.json().catch(() => null);
   if (r.ok) return answer as T;
   const d = answer?.detail;
@@ -108,4 +108,11 @@ export class WriteRight {
     this.stop(); this.ticket = ''; this.set(NO_RIGHT);
     if (ticket) await this.calls.release(this.project, this.model, ticket).catch(() => undefined);   // the server's own time does the rest
   }
+}
+
+/** What the design in the editor may become.  ``save``: the next version.  ``rescue``: changed, but it cannot be the next version (the right is
+ *  gone, or somebody stored a newer one): it can still be kept as a model of its own or as a file.  ``none``: nothing to keep. */
+export function outcome(o: { right: RightState; basedOn: number; newest: number; dirty: boolean }): 'save' | 'rescue' | 'none' {
+  if (!o.dirty) return 'none';
+  return o.right === 'editing' && o.basedOn === o.newest ? 'save' : 'rescue';
 }

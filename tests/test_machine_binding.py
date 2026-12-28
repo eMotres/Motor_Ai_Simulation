@@ -235,12 +235,17 @@ class _LoadsAnotherMotorMidSweep(_FakeChild):
 
     n = 0
     ctx_file: Path = Path()
+    #: seconds the second point goes on solving after the other motor was loaded
+    late_s = 0.0
+    loaded = threading.Event()
 
     def communicate(self, input=None, timeout=None):   # noqa: A002
         type(self).n += 1
         if type(self).n == 2:
             type(self).ctx_file.write_text(
                 json.dumps(_ctx("CILN28", "G2-L40")), encoding="utf-8")
+            type(self).loaded.set()
+            time.sleep(type(self).late_s)
         return super().communicate(input=input, timeout=timeout)
 
 
@@ -249,8 +254,17 @@ def _rows(path: Path):
             if ln.strip()]
 
 
+def _until(what, seconds=20.0):
+    """The point in flight ends in its own time, after the sweep has returned."""
+    end = time.monotonic() + seconds
+    while not what() and time.monotonic() < end:
+        time.sleep(0.02)
+
+
+@pytest.mark.parametrize("late_s, late_look", [(0.0, False), (1.5, False), (0.0, True)],
+                         ids=["at_once", "the_point_ends_late", "the_change_is_seen_late"])
 def test_a_sweep_stops_when_its_machine_changes_and_writes_nothing_after_as_ok(
-        layered_two_machines, monkeypatch):
+        layered_two_machines, monkeypatch, late_s, late_look):
     from motor_ai_sim.routes import optimization as opt
     from motor_ai_sim.workspace import use_workspace
 
@@ -261,6 +275,11 @@ def test_a_sweep_stops_when_its_machine_changes_and_writes_nothing_after_as_ok(
     _LoadsAnotherMotorMidSweep.n = 0
     _LoadsAnotherMotorMidSweep.ctx_file = ctx_file
     _LoadsAnotherMotorMidSweep.spawns = []
+    monkeypatch.setattr(_LoadsAnotherMotorMidSweep, "late_s", late_s)
+    monkeypatch.setattr(_LoadsAnotherMotorMidSweep, "loaded", threading.Event())
+    if late_look:                       # the loop looks for the first time when point 1 is long done and the other motor is there
+        look = MB.MachineBinding.poll
+        monkeypatch.setattr(MB.MachineBinding, "poll", lambda self: (_LoadsAnotherMotorMidSweep.loaded.wait(20), look(self))[1])
     monkeypatch.setattr(subprocess, "Popen", _LoadsAnotherMotorMidSweep, raising=True)
     monkeypatch.setattr(opt, "_record_eval_seconds", lambda *x, **k: None)
     monkeypatch.setattr(opt, "_EVAL_CACHE", {})
@@ -282,6 +301,7 @@ def test_a_sweep_stops_when_its_machine_changes_and_writes_nothing_after_as_ok(
         with opt._scan_lock:
             result = dict(opt._scan_state["result"])
 
+    _until(lambda: any(r["status"] != "ok" for r in _rows(root / ".opt_dataset.jsonl")))
     # only ONE point was ever solved after the machine changed (the one in flight);
     # the other two were never dispatched
     assert len(_LoadsAnotherMotorMidSweep.spawns) == 2

@@ -63,6 +63,21 @@ export function fieldsNeeded(id: string, have: readonly string[], arrows: boolea
   return out;
 }
 
+// ── losses as bars ──
+const LOSS_PARTS: Array<[string, string[]]> = [['copper', ['loss_copper_dc_W', 'loss_copper_ac_W', 'loss_copper_circulating_W']], ['iron', ['loss_iron_stator_W', 'loss_iron_rotor_W']], ['magnets', ['loss_magnet_W']], ['shaft', ['loss_shaft_W']], ['sleeve', ['loss_sleeve_W']]];
+export interface LossPart { key: string; w: number | null; more?: number; beside: number | null; rows: TableRow[]; open: string[] }
+/** The table of the losses in the parts of the 2-D loss card, the largest first.  What this run did not calculate stands below, without a number: the friction of the
+ *  bearings and of the air is never in a 3-D run.  `open`: rows of a part that are missing in its sum.  The 2-D number only where it is complete for the part. */
+export function lossParts(rows: readonly TableRow[]): LossPart[] {
+  const out = LOSS_PARTS.flatMap(([key, names]): LossPart[] => {
+    const mine = rows.filter((r) => names.includes(r.key)); if (!mine.length) return [];
+    const got = mine.filter((r) => r.value !== null), sum = (l: TableRow[]): number => l.reduce((a, r) => a + (r.value ?? 0), 0), ac = key === 'copper' ? sum(got.filter((r) => r.key !== 'loss_copper_dc_W')) : 0;
+    return [{ key, w: got.length ? sum(got) : null, ...(ac > 0 ? { more: ac } : {}), beside: mine.every((r) => r.ref !== null) ? mine.reduce((a, r) => a + (r.ref ?? 0), 0) : null, rows: mine, open: got.length ? mine.filter((r) => r.value === null).map((r) => r.key) : [] }];
+  });
+  const has = out.filter((p) => p.w !== null).sort((a, b) => (b.w ?? 0) - (a.w ?? 0)), none = out.filter((p) => p.w === null);
+  return has.length ? [...has, ...none, ...['bearings', 'windage'].map((key): LossPart => ({ key, w: null, beside: null, rows: [], open: [] }))] : [];
+}
+
 // ── parts ──
 export const KIND_ORDER = ['stator', 'coil', 'rotor', 'magnet', 'shaft', 'sleeve', 'housing', 'other'] as const;
 export function partGroups(regions: readonly Region[]): Array<{ kind: string; parts: Region[] }> {
@@ -81,6 +96,16 @@ export function newSection(kind: NewKind, id: string, reach: Reach, gapR: number
   if (kind === 'sector') return { ...b, cut: true, kind, from: 270, to: 360 };
   if (kind === 'box') return { ...b, cut: true, kind, min: [0, -reach.r, 0], max: [reach.r, 0, reach.z1] };
   return { ...b, kind, pos: 0 };
+}
+/** How close the arrows stand: steps per outer radius. */
+export const DENSITIES = ['coarse', 'medium', 'fine'] as const;
+export type Density = typeof DENSITIES[number];
+export const ARROWS_PER_RADIUS: Readonly<Record<Density, number>> = { coarse: 8, medium: 13, fine: 22 };
+/** The field over an end face: one plane a little in front of the stack, what stands before it taken away, every other section off.  The plane is the list's own
+ *  (id "face"), so choosing the other end moves it. */
+export function endFace(list: readonly SectionDef[], side: 'front' | 'rear', stack: readonly [number, number], r: number): SectionDef[] {
+  const gap = Math.max(0.2, 0.02 * r), front = side === 'front', plane: SectionDef = { id: 'face', kind: 'z', on: true, cut: true, flip: !front, pos: Number((front ? stack[1] + gap : stack[0] - gap).toFixed(2)) };
+  return [plane, ...list.filter((s) => s.id !== 'face').slice(0, MAX_SECTIONS - 1).map((s) => ({ ...s, on: false }))];
 }
 export const freeId = (list: readonly SectionDef[]): string => { let n = 1; while (list.some((s) => s.id === `s${n}`)) n++; return `s${n}`; };
 export function startSections(reach: Reach, gapR: number): SectionDef[] {
@@ -172,10 +197,16 @@ export function linkedRow(runs: readonly RunRow[], id: string): RunRow | null {
   return runs.find((r) => r.run_id === id) ?? (same.length === 1 ? same[0] : null);
 }
 /** The run to show: the one asked for, else the newest that still stands, else the newest. */
-export function pickRun(runs: readonly RunRow[], wanted: string | null): string | null {
+export function pickRun(runs: readonly RunRow[], wanted: string | null, duty = ''): string | null {
   if (wanted && runs.some((r) => r.run_id === wanted)) return wanted;
-  return (runs.find((r) => !r.older && !(r.changes?.length)) ?? runs[0])?.run_id ?? null;
+  const own = duty ? runs.filter((r) => r.duty === duty) : [];
+  for (const list of [own, runs]) { const r = list.find((x) => !x.older && !x.changes?.length) ?? list[0]; if (r) return r.run_id; }
+  return null;
 }
+/** What one point of a motor has different from another one. */
+const OF_A_POINT = ['current_A_rms', 'winding_A_rms', 'gamma_deg', 'rpm', 'coil_temp_c', 'magnet_temp_c', 'mode'];
+/** The run belongs to another point of the same motor and still stands for it: that is not an outdated run. */
+export const ofOtherPoint = (r: Pick<RunRow, 'duty' | 'changes'>, duty: string): boolean => !!r.duty && !!duty && r.duty !== duty && (r.changes ?? []).every((c) => OF_A_POINT.includes(c.key));
 /** Points of the chart: only series with one value per rotor angle. */
 export function periodRows(doc: Pick<RunDoc, 'states' | 'series'>, name: string): Array<{ angle: number; value: number }> {
   const s = doc.series[name], n = doc.states.length; if (!s || n < 2 || s.length !== n) return [];

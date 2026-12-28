@@ -33,7 +33,7 @@ import { useTranslation } from 'react-i18next';
 import { nsT } from '../../i18n/nsT';
 import SolveGate from '../common/SolveGate';
 import { SIM_BLOCK_SX } from './simLayout';
-import { LossBars, ResultGroups } from './ResultGroups';
+import LossBars from './LossBars';
 import { stepsGapText } from './PresetSwitch';
 import { brLossInHead, rippleNotFinal, runPreset, runTime } from '../../lib/simPage';
 
@@ -1394,11 +1394,12 @@ const SummaryTable: React.FC<Props> = ({ summary, loading, fromSweep, liveOp, re
       );
     })()}
   </>);
+  const k3dBasis = apply3d && k3d != null ? ktBasis : null;
+  const tiles = <EmResultTiles summary={s} rf={rf} k3dBasis={k3dBasis} mech={mechView}/>;
   if (page) {
     const preset = runPreset(s.n_steps_per_period, s.gap_layers_effective);
     const open = rippleNotFinal(s.n_steps_per_period);
     const br = brLossTile(s as EmTileSummary), brMark = brLossInHead(br);
-    const k3dBasis = apply3d && k3d != null ? ktBasis : null;
     return (
       <>
         <Box data-testid="sim-result" sx={{ gridArea: 'sum', display: 'flex', flexDirection: 'column', gap: 1.25, minWidth: 0,
@@ -1422,13 +1423,13 @@ const SummaryTable: React.FC<Props> = ({ summary, loading, fromSweep, liveOp, re
                 <Chip size="small" color={brMark} variant={brMark === 'error' ? 'filled' : 'outlined'} data-testid="sim-br-loss" label={`${tc('emTiles.brLoss')} ${(br.value as number).toFixed(br.d ?? 2)} %`} sx={{ fontSize: 12, fontWeight: 600 }} />
               </Tooltip>
             )}
-            {k3d != null && threeD}{meshNotes}{rippleMarks}{warnings}
+            {k3d != null && threeD}{rToggle}{kvNote}{method}{meshNotes}{rippleMarks}{warnings}
             <Box data-keep ref={historyRef} sx={{ ml: 'auto', display: 'flex' }} />
             <AddToCompareButton />
           </Box>
           {coupledRows}
           <Box sx={{ opacity: stale ? 0.55 : 1 }}>
-            <ResultGroups summary={s} rf={rf} k3dBasis={k3dBasis} mech={mechView} rippleOpen={open} extras={{ winding: rToggle, constants: <>{method}{kvNote}</> }} />
+            {tiles}
           </Box>
           {charging}
         </Box>
@@ -1468,7 +1469,7 @@ const SummaryTable: React.FC<Props> = ({ summary, loading, fromSweep, liveOp, re
           never a zero).  ONE efficiency, at the shaft: the bearings + windage
           block is passed in so POWER, TOTAL LOSS and EFFICIENCY are the shaft's. */}
       <Box sx={{ opacity: stale ? 0.55 : 1 }}>
-        <EmResultTiles summary={s} rf={rf} k3dBasis={apply3d && k3d != null ? ktBasis : null} mech={mechView}/>
+        {tiles}
       </Box>
 
       {charging}

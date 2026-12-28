@@ -15,6 +15,8 @@
   "loading": "加载中",
   "contextLost": "三维视图丢失了显卡上下文；请刷新页面",
   "outdated": "本次计算之后二维侧有改动：{changes}。该三维计算已过期。",
+  "otherPoint": "这是工作点 {run} 的三维计算。二维侧当前选择的是 {now}。",
+  "runPoint": "计算 {point}",
   "parts": "零件",
   "unchecked2d": "已存的二维计算未记录其对应的几何",
   "from2d": {
@@ -245,6 +247,13 @@
     "sleeve": "护套"
   },
   "toolbar": {
+    "density": "箭头密度",
+    "arrowsTip": "箭头显示在每个剖面上，零件内和空气中都有。当显示的场为 |B| 且后面没有着色面时，颜色表示 |B|，否则为深色。长度随 |B| 缓慢增大，因此空气中的弱场也能看清。",
+    "arrowsStep": {
+      "coarse": "箭头：稀疏",
+      "medium": "箭头：中等",
+      "fine": "箭头：密集"
+    },
     "quantity": "场量",
     "show": "显示",
     "surfaces": "表面",
@@ -269,6 +278,10 @@
     "picture": "保存图片"
   },
   "section": {
+    "endFace": "端面",
+    "endFaceTip": "铁心前方的磁场：紧贴端面外侧的平面，带箭头，沿轴向观察",
+    "front": "前端",
+    "rear": "后端",
     "title": "剖面",
     "add": "+ 剖面",
     "x": "平面 X",
@@ -349,6 +362,12 @@
     "loss_copper_circulating_W": "闭合三角形内环流的铜耗",
     "loss_shaft_W": "转轴损耗",
     "loss_sleeve_W": "磁钢外护套的损耗"
+  },
+  "bars": {
+    "none": "3-D 未计算",
+    "ac": "铜损，交流",
+    "bearings": "轴承摩擦不来自磁场计算。2-D 页面用公式估算；3-D 总损耗不含此项。",
+    "windage": "空气摩擦不来自磁场计算。2-D 页面用公式估算；3-D 总损耗不含此项。"
   },
   "losses": {
     "title": "各零件损耗",

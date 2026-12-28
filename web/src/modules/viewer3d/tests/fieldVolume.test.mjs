@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { volumeFrom, FieldVolume } from '../internal/fieldVolume.ts';
 import { pack, packedArrays } from '../internal/fieldVolumePack.ts';
 import { clipUniforms, normalFrom, anglesOf, planeAxes, sectionPlan, visibleAt } from '../internal/fieldSections.ts';
-import { arrowsOn, flatMap, tubes } from '../internal/fieldVolumeShapes.ts';
+import { arrowLength, arrowSites, arrowsOn, flatMap, tubes } from '../internal/fieldVolumeShapes.ts';
 import { ringMesh, cornerField, uniform, HALF } from './fieldVolumeMesh.mjs';
 
 const near = (a, b, tol, what = '') => assert.ok(Math.abs(a - b) <= tol, `${what} ${a} instead of ${b}`);
@@ -171,6 +171,18 @@ test('arrows sit on the section, point along the field and leave out what is cut
   assert.ok(a.shown > 20 && a.shown < 200, `${a.shown}`); const per = a.pos.length / a.shown;
   for (let i = 0; i < a.shown; i++) { let x = 0, y = 0; for (let k = 0; k < per; k += 3) { x += a.pos[i * per + k]; y += a.pos[i * per + k + 1]; } assert.ok(!(x > 60 && y < -60), 'an arrow in the sector that is cut away'); }
   near(a.val[0], 1, 1e-6);
+});
+
+test('arrows stand on an even grid whatever the cells are, denser on demand, and in a row along the gap', () => {
+  const air = vol.airId, face = { n: [0, 0, 1], d: 1 }, soup = vol.cutPlane(face.n, face.d, null, { use: () => true, smooth: true, air: true });
+  const n = (step, more = {}) => arrowSites(soup, face, { step, airId: air, ...more }), a = n(4), b = n(2);
+  assert.ok(Math.abs(b.length / a.length - 4) < 0.6, `${a.length} -> ${b.length}`); for (const e of a) near(e.p[2], 1, 1e-5);
+  assert.equal(new Set(a.map((e) => e.p.map((x) => x.toFixed(3)).join())).size, a.length, 'one arrow in one place');
+  const R = Math.max(...a.map((e) => Math.hypot(e.p[0], e.p[1]))) * 0.6, g = n(4, { gapR: R }), row = g.filter((e) => Math.abs(Math.hypot(e.p[0], e.p[1]) - R) < 1e-3);
+  assert.ok(row.length >= Math.floor((2 * Math.PI * R) / 4) - 1, `${row.length} in the gap`);
+  assert.ok(n(4, { within: { r: R, z: 99 } }).every((e) => vol.reg[e.tet] !== air || Math.hypot(e.p[0], e.p[1]) <= R + 1e-6));
+  const round = arrowSites(vol.cutCylinder(R, null, { use: () => true, smooth: true, air: true }), { r: R }, { step: 4, airId: air }); assert.ok(round.length > 10); for (const e of round) near(Math.hypot(e.p[0], e.p[1]), R, 1e-3);
+  assert.ok(arrowLength(0.01) > 0.4 && arrowLength(0.01) < arrowLength(0.1) && arrowLength(0.1) < arrowLength(1) && arrowLength(1) === arrowLength(3));
 });
 
 test('the winding: strips of their own, a value per strip', () => {

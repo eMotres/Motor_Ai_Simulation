@@ -48,6 +48,11 @@ On the servers a worker makes these files for the newest version of every stored
 in its own image `deploy/Dockerfile.solidcraft`, started by `deploy/systemd/motres-solidcraft.service`. A stored version without files is
 the request; there is no other one. Result: `shared/cad_editor/files/<model>/<version>/`; `shared/cad_editor/models` is mounted read-only.
 
+One model can serve several configurations that differ only in parameter values. Its `model.json` then names them all, `config` is the one the
+stored model stands at: `"config": "L12", "configs": {"L12": {"motor_length": "12 mm"}, "L20": {"motor_length": "20 mm"}}`. Every configuration
+gives the same parameters. The files are made for each of them, in `<version>/configs/<config>/`, and again when a value changes; the page
+shows those of the open configuration. An entry without `configs` works as before. A wrongly written entry gets no files; the worker's log says why.
+
 - One build at a time per server (file lock). It has nothing in common with the FreeCAD queue: neither waits for the other.
 - Limits: 1 cpu, 3 GB, no network, not root, read-only except the output folder, 15 minutes per build. Measured with 937 bodies:
   54 s, peak 0.94 GB.

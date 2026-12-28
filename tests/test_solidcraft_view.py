@@ -94,7 +94,8 @@ here = pathlib.Path(__file__).parent
 for i, x in enumerate(a):
     if x == "--out":
         kind = a[i + 1].rsplit(".", 1)[1]
-        pathlib.Path(a[i + 1]).write_bytes((here / ("in." + kind)).read_bytes())
+        sizes = "".join("--param %s\\n" % a[k + 1] for k, y in enumerate(a) if y == "--param") if kind == "step" else ""
+        pathlib.Path(a[i + 1]).write_bytes((here / ("in." + kind)).read_bytes() + sizes.encode())
 """
 
 

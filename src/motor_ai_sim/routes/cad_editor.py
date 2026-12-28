@@ -8,7 +8,8 @@ The page is for administrators.  MOTRES agent accounts may list, read and store 
 gate of ``auth``); the editor's ticket and the catalogue values stay with the administrators.
 
 The STEP and the 3-D view of a version are made by a worker of its own (``cad.solidcraft_queue``) in the folder ``files`` beside
-``models``; here they are only read, by administrators."""
+``models``; here they are only read, by administrators.  One model may serve several configurations of a motor (``configs`` in
+``model.json``): then the files are asked for with ``?config=``."""
 from __future__ import annotations
 
 import datetime
@@ -76,6 +77,11 @@ def _model(mid: str) -> tuple[Path, dict[str, Any]]:
             or not all(isinstance(data.get(k), str) and data[k] for k in ("title", "die", "config"))):
         raise HTTPException(404, "model not found")
     if any("/" in data[k] or "\\" in data[k] or data[k] in (".", "..") for k in ("die", "config")):
+        raise HTTPException(404, "model not found")
+    try:
+        solidcraft_queue.configs_of(data)
+    except ValueError as error:
+        log.error("cad editor: model.json of %s: %s", mid, error)
         raise HTTPException(404, "model not found")
     return p, data
 
@@ -291,19 +297,25 @@ def version_file(mid: str, name: str, _user: dict = Depends(admin_or_agent)):
                         headers={**_HEADERS, "X-Model-Format": _format(target, target.name == _versions(p)[0].name)})
 
 
-def _made(mid: str, name: str) -> tuple[dict[str, Any], dict[str, Any], Path]:
-    """``(model, state, folder)`` of the files made from one stored version."""
+def _made(mid: str, name: str, config: str) -> tuple[dict[str, Any], dict[str, Any], Path]:
+    """``(model, state, folder)`` of the files made from one stored version for one configuration (empty: the main one)."""
     p, meta = _model(mid)
     _file(p, name)
+    configs = solidcraft_queue.configs_of(meta)
+    config = config or meta["config"]
+    if config not in (configs or (meta["config"],)):
+        raise HTTPException(404, "this model has no such configuration")
+    meta = {**meta, "config": config}
+    job = (mid, name, config, configs[config]) if configs else (mid, name)
     out = _models().parent / "files"
-    folder = solidcraft_queue.folder(out, mid, name)
+    folder = solidcraft_queue.folder(out, *job[:3])
     if not folder.resolve().is_relative_to(out.resolve()):
         raise HTTPException(404, "version not found")
-    return meta, solidcraft_queue.read_state(out, mid, name) or {"state": "waiting", "message": ""}, folder
+    return meta, solidcraft_queue.read_state(out, *job) or {"state": "waiting", "message": ""}, folder
 
 
-def _made_file(mid: str, name: str, file: str) -> tuple[dict[str, Any], Path, dict[str, Any]]:
-    meta, state, folder = _made(mid, name)
+def _made_file(mid: str, name: str, file: str, config: str) -> tuple[dict[str, Any], Path, dict[str, Any]]:
+    meta, state, folder = _made(mid, name, config)
     path = folder / file
     try:
         manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8")) if state["state"] == "done" else {}
@@ -316,9 +328,9 @@ def _made_file(mid: str, name: str, file: str) -> tuple[dict[str, Any], Path, di
 
 
 @router.get("/models/{mid}/versions/{name}/files")
-def made_files(mid: str, name: str, _admin: dict = Depends(require_admin)):
+def made_files(mid: str, name: str, config: str = "", _admin: dict = Depends(require_admin)):
     """Are the STEP and the 3-D view of this version ready: waiting, building, lost, failed (``message`` says why) or done."""
-    _, state, folder = _made(mid, name)
+    _, state, folder = _made(mid, name, config)
     out = {"state": state["state"], "message": str(state.get("message") or "")}
     if state["state"] == "done":
         try:
@@ -331,24 +343,24 @@ def made_files(mid: str, name: str, _admin: dict = Depends(require_admin)):
 
 
 @router.get("/models/{mid}/versions/{name}/view.glb")
-def made_view(mid: str, name: str, request: Request, _admin: dict = Depends(require_admin)):
+def made_view(mid: str, name: str, request: Request, config: str = "", _admin: dict = Depends(require_admin)):
     from motor_ai_sim.routes.model3d import _serve_view
 
-    _, path, row = _made_file(mid, name, "view.glb")
+    _, path, row = _made_file(mid, name, "view.glb", config)
     return _serve_view(request, {"path": str(path), "sha256": row["sha256"]})
 
 
 @router.get("/models/{mid}/versions/{name}/model.step")
-def made_step(mid: str, name: str, request: Request, _admin: dict = Depends(require_admin)):
+def made_step(mid: str, name: str, request: Request, config: str = "", _admin: dict = Depends(require_admin)):
     """The STEP of this version, stamped and logged like every STEP download (``routes.model3d.get_step``)."""
     from motor_ai_sim import model3d as M, users
     from motor_ai_sim.client_ip import from_request
 
-    meta, path, row = _made_file(mid, name, "model.step")
+    meta, path, row = _made_file(mid, name, "model.step", config)
     who = auth.caller_identity(request.headers.get("authorization"))
     rec = users.get_user(who["id"]) or {}
     now = datetime.datetime.now(datetime.timezone.utc)
-    motor = (M.find(meta["die"], meta["config"]) or {}).get("motor_id") or mid
+    motor = (M.find(meta["die"], meta["config"]) or {}).get("motor_id") or ("%s-%s" % (mid, meta["config"]) if solidcraft_queue.configs_of(meta) else mid)
     customer, basis = M.customer_name(who, rec), M.nda_basis(who, rec)
     recipient, download_id = M.recipient_of(who, rec, basis), M.new_download_id(now)
     version = "SolidCraft model %s, built %s" % (name[:5], row["built_at"])

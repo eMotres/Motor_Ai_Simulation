@@ -6,6 +6,9 @@ builds what is missing, one model at a time, and writes ``<out>/<model>/<version
   state.json      building | done | failed, with the reason in words; written before and after a build
   model.step, view.glb, manifest.json      only after a build that passed
 
+One model may serve several configurations of a motor (``configs`` in its ``model.json``, see ``configs_of``): each of them has the same
+three files and its own state in ``<out>/<model>/<version>/configs/<config>/``.  Other values in ``model.json`` ask for new files.
+
 It has its own image (``deploy/Dockerfile.solidcraft``), its own lock and its own folder.  The FreeCAD queue (``rebuild_queue``) is
 not read, not written and never waits for it.  The models are only read.  A failed version is not tried again by itself: store a
 better version, or ``retry``.
@@ -26,7 +29,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Optional, Tuple
+from typing import Any, Dict, Iterator, List, NamedTuple, Optional, Tuple
 
 #: a build of the largest model so far takes about 1 minute
 BUILD_LIMIT_S = 900
@@ -41,19 +44,61 @@ _MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 _VERSION = re.compile(r"v\d{4}\.sc")
 
 
-def folder(out: Path, model: str, version: str) -> Path:
+_CONFIG = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9 ._+-]{0,126}[A-Za-z0-9_+-])?")
+_PARAMETER = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}")
+_VALUE = re.compile(r"-?\d{1,9}(?:\.\d{1,9})?(?: (?:mm|deg))?")
+
+
+class Job(NamedTuple):
+    model: str
+    version: str
+    config: str = ""                    # "" = the model as it is stored, for an entry with one configuration
+    parameters: Dict[str, str] = {}
+
+
+def configs_of(meta: Dict[str, Any]) -> Dict[str, Dict[str, str]]:
+    """The configurations one entry serves, with the parameter values of each; empty for an entry with one configuration.
+
+    ``{"config": "L12", "configs": {"L12": {"motor_length": "12 mm"}, "L20": {"motor_length": "20 mm"}}}``: ``config`` is the one the
+    stored model stands at.  ValueError where the entry is written wrongly: files of a wrong size are worse than none."""
+    rows = meta.get("configs")
+    if rows is None:
+        return {}
+    if not isinstance(rows, dict) or not rows or meta.get("config") not in rows:
+        raise ValueError("configs must name every configuration, the one in config too")
+    for name, values in rows.items():
+        if not _CONFIG.fullmatch(name):
+            raise ValueError("not the name of a configuration: %r" % name)
+        if not isinstance(values, dict) or not values:
+            raise ValueError("%s has no parameter values" % name)
+        for key, value in values.items():
+            if not _PARAMETER.fullmatch(key) or not isinstance(value, str) or not _VALUE.fullmatch(value):
+                raise ValueError('%s: a parameter value is written like "motor_length": "20 mm"' % name)
+    if len({tuple(sorted(v)) for v in rows.values()}) != 1:
+        raise ValueError("every configuration gives the same parameters")
+    return {name: dict(values) for name, values in rows.items()}
+
+
+def folder(out: Path, model: str, version: str, config: str = "") -> Path:
     if not _MODEL.fullmatch(model) or not _VERSION.fullmatch(version):
         raise ValueError("not the name of a stored version")
-    return Path(out) / model / version[:-3]
+    if config and not _CONFIG.fullmatch(config):
+        raise ValueError("not the name of a configuration")
+    d = Path(out) / model / version[:-3]
+    return d / "configs" / config if config else d
 
 
-def read_state(out: Path, model: str, version: str) -> Optional[Dict[str, Any]]:
-    """What is known about the files of one version, None where nobody has started; ``lost`` = its worker went away."""
+def read_state(out: Path, model: str, version: str, config: str = "", parameters: Optional[Dict[str, str]] = None) -> Optional[Dict[str, Any]]:
+    """What is known about the files of one version, None where nobody has started; ``lost`` = its worker went away.
+
+    Files made with other parameter values than ``parameters`` are not the files that were asked for: None."""
     try:
-        rec = json.loads((folder(out, model, version) / "state.json").read_text(encoding="utf-8"))
+        rec = json.loads((folder(out, model, version, config) / "state.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
     if not isinstance(rec, dict) or rec.get("state") not in ("building", "done", "failed"):
+        return None
+    if (rec.get("parameters") or {}) != (parameters or {}):
         return None
     if rec["state"] == "building":
         try:
@@ -65,8 +110,8 @@ def read_state(out: Path, model: str, version: str) -> Optional[Dict[str, Any]]:
     return rec
 
 
-def _write_state(out: Path, model: str, version: str, **rec: Any) -> Dict[str, Any]:
-    d = folder(out, model, version)
+def _write_state(out: Path, model: str, version: str, config: str = "", **rec: Any) -> Dict[str, Any]:
+    d = folder(out, model, version, config)
     d.mkdir(parents=True, exist_ok=True)
     tmp = d / ".state.tmp"
     tmp.write_text(json.dumps(rec, indent=1, ensure_ascii=False), encoding="utf-8")
@@ -82,8 +127,23 @@ def newest(models: Path) -> Iterator[Tuple[str, str]]:
                 yield d.name, versions[-1]
 
 
-def todo(models: Path, out: Path) -> List[Tuple[str, str]]:
-    return [(m, v) for m, v in newest(models) if (read_state(out, m, v) or {}).get("state") not in ("done", "failed")]
+def wanted(models: Path) -> Iterator[Job]:
+    """Everything there should be files of: the newest version of every model, once per configuration."""
+    for model, version in newest(models):
+        try:
+            meta = json.loads((Path(models) / model / "model.json").read_text(encoding="utf-8"))
+            configs = configs_of(meta if isinstance(meta, dict) else {})
+        except (OSError, ValueError, TypeError) as e:           # the other models go on
+            print("%s: model.json: %s" % (model, e), flush=True)
+            continue
+        if configs:
+            yield from (Job(model, version, name, values) for name, values in configs.items())
+        else:
+            yield Job(model, version)
+
+
+def todo(models: Path, out: Path) -> List[Job]:
+    return [j for j in wanted(models) if (read_state(out, *j) or {}).get("state") not in ("done", "failed")]
 
 
 def _only_worker(out: Path):
@@ -123,32 +183,35 @@ def _reason(code: Optional[int], text: str, limit: float) -> str:
     return last or "The build ended with code %d and said nothing." % code
 
 
-def build_one(models: Path, out: Path, model: str, version: str, cli: Optional[str] = None, limit: float = BUILD_LIMIT_S) -> Dict[str, Any]:
-    before = read_state(out, model, version) or {}
+def build_one(models: Path, out: Path, model: str, version: str, config: str = "", parameters: Optional[Dict[str, str]] = None,
+              cli: Optional[str] = None, limit: float = BUILD_LIMIT_S) -> Dict[str, Any]:
+    before = read_state(out, model, version, config, parameters) or {}
     cut = int(before.get("interrupted") or 0) + (1 if before.get("state") in ("building", "lost") else 0)
-    base = dict(started_at=round(time.time(), 3), interrupted=cut)
+    base = dict(started_at=round(time.time(), 3), interrupted=cut, **({"parameters": parameters} if parameters else {}))
     if cut >= MAX_INTERRUPTED:
-        return _write_state(out, model, version, **base, state="failed", finished_at=round(time.time(), 3),
+        return _write_state(out, model, version, config, **base, state="failed", finished_at=round(time.time(), 3),
                             message="The build was cut off %d times before it finished, probably out of memory." % cut)
-    _write_state(out, model, version, **base, state="building", message="")
+    _write_state(out, model, version, config, **base, state="building", message="")
     work = Path(out) / ".work"                                  # on the disk: the meshes are some hundred MB, too much for a memory /tmp
     shutil.rmtree(work, ignore_errors=True)
     done = work / "files"
     try:
         (work / "tmp").mkdir(parents=True)
         cmd = [sys.executable, "-m", "motor_ai_sim.cad.solidcraft_build", str(Path(models) / model / version), str(done)]
+        for name, value in (parameters or {}).items():
+            cmd += ["--param", "%s=%s" % (name, value)]
         code, text = _run(cmd + (["--cli", cli] if cli else []), limit, dict(os.environ, TMPDIR=str(work / "tmp")))
         if code or not (done / "manifest.json").is_file():
-            return _write_state(out, model, version, **base, state="failed", finished_at=round(time.time(), 3), message=_reason(code, text, limit))
-        d = folder(out, model, version)
+            return _write_state(out, model, version, config, **base, state="failed", finished_at=round(time.time(), 3), message=_reason(code, text, limit))
+        d = folder(out, model, version, config)
         for f in sorted(done.iterdir(), key=lambda f: f.name == "manifest.json"):
             os.replace(f, d / f.name)
-        return _write_state(out, model, version, **base, state="done", finished_at=round(time.time(), 3), message="")
+        return _write_state(out, model, version, config, **base, state="done", finished_at=round(time.time(), 3), message="")
     except SystemExit:                                          # `docker stop`: not a failure, the next worker starts this version again
-        (folder(out, model, version) / "state.json").unlink(missing_ok=True)
+        (folder(out, model, version, config) / "state.json").unlink(missing_ok=True)
         raise
     except OSError as e:
-        return _write_state(out, model, version, **base, state="failed", finished_at=round(time.time(), 3), message="The files could not be written: %s" % e)
+        return _write_state(out, model, version, config, **base, state="failed", finished_at=round(time.time(), 3), message="The files could not be written: %s" % e)
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
@@ -164,15 +227,16 @@ def prune(out: Path, model: str, keep: int = KEEP) -> List[str]:
 
 def one_pass(models: Path, out: Path, cli: Optional[str] = None) -> int:
     n = 0
-    for model, version in todo(models, out):
+    for job in todo(models, out):
+        name = " ".join(x for x in job[:3] if x)
         try:
-            rec = build_one(models, out, model, version, cli=cli)
-            prune(out, model)
+            rec = build_one(models, out, *job, cli=cli)
+            prune(out, job.model)
         except OSError as e:                                    # e.g. a full disk: said in the log, the other models go on
-            print("%s %s: %s" % (model, version, e), flush=True)
+            print("%s: %s" % (name, e), flush=True)
             continue
         n += 1
-        print("%s %s -> %s %s" % (model, version, rec["state"], rec["message"][:300]), flush=True)
+        print("%s -> %s %s" % (name, rec["state"], rec["message"][:300]), flush=True)
     return n
 
 
@@ -186,14 +250,16 @@ def main(argv=None) -> int:
     ap.add_argument("--cli")
     a = ap.parse_args(argv)
     if a.action == "list":
-        for m, v in newest(a.models):
-            rec = read_state(a.out, m, v) or dict(state="waiting", message="")
-            print("%s %s %s %s" % (m, v, rec["state"], rec.get("message") or ""))
+        for job in wanted(a.models):
+            rec = read_state(a.out, *job) or dict(state="waiting", message="")
+            print(" ".join([x for x in job[:3] if x] + [rec["state"], rec.get("message") or ""]))
         return 0
     if a.action == "retry":
         if len(a.version) != 2:
             ap.error("retry needs MODEL VERSION")
-        (folder(a.out, *a.version) / "state.json").unlink(missing_ok=True)
+        d = folder(a.out, *a.version)
+        for f in [d / "state.json", *d.glob("configs/*/state.json")]:       # every configuration of this version
+            f.unlink(missing_ok=True)
         return 0
     lock = _only_worker(a.out)
     if lock is None:

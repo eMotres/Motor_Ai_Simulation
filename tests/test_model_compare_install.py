@@ -36,6 +36,11 @@ def test_a_renamed_or_moved_solid_with_the_same_geometry_is_not_a_change_and_a_r
     assert not r["changed"] and not r["added"] and not r["removed"]
 
 
+def test_a_centre_just_below_zero_is_the_same_place():
+    r = C.compare([row(1, "Core", at=(0, 0, 0))], [row(1, "Stator", at=(-0.001, 0, -0.0004))])
+    assert len(r["unchanged"]) == 1 and not r["added"] and not r["removed"]
+
+
 def test_repeated_names_pair_by_the_nearest_centroid():
     old = [row(1, "Screw", at=(0, 0, 0)), row(2, "Screw", at=(100, 0, 0))]
     new = [row(1, "Screw", at=(0, 0, 0)), row(2, "Screw", at=(100, 0, 0), volume=999.0)]

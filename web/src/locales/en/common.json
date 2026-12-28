@@ -1,4 +1,11 @@
 {
+  "linkedMotor": {
+    "opening": "Opening {motor}",
+    "unknown": "The motor {motor} of this link was not found. It may have been renamed or archived, or your account has no access to it. Nothing was loaded.",
+    "bad": "This link does not name a motor correctly. Nothing was loaded.",
+    "failed": "{motor} could not be opened: {reason}",
+    "close": "Close"
+  },
   "shaftBasisCurrent": "Core loss on the shaft",
   "shaftBasisEarlier": "Earlier shaft basis",
   "shaftConvOld": "Earlier run: every loss on the electrical side and no core loss on the shaft; not ranked against runs on the current convention.",

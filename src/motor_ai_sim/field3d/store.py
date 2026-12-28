@@ -10,6 +10,7 @@ import shutil
 import time
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
+from urllib.parse import quote, urlencode
 
 from .run_format import OLD, OldRun, Run
 from .runner import PART
@@ -131,11 +132,19 @@ def size(run: Run) -> int:
     return sum(int(f.get("bytes") or 0) for f in (run.doc.get("files") or {}).values())
 
 
+def link(run: Run) -> Optional[str]:
+    """The address on this site that opens the 3-D page with this motor and this run (web/src/lib/linkedMotor.ts reads it); ``None`` for a run without a motor."""
+    i = run.doc.get("inputs") or {}
+    if run.doc.get("older") or not i.get("die") or not i.get("config"):
+        return None
+    return "/?tab=static3d&" + urlencode({"die": i["die"], "config": i["config"], "run": run.id}, quote_via=quote)
+
+
 def row(run: Run) -> Dict[str, Any]:
     d = run.doc
     return {"run_id": run.id, "created_utc": d.get("created_utc"), "finished_utc": d.get("finished_utc"), "preset": d.get("preset"), "solve_type": d.get("solve_type"),
             "duty": (d.get("inputs") or {}).get("duty"), "older": bool(d.get("older")), "cells": (d.get("mesh") or {}).get("cells"), "states": len(d.get("states") or []),
-            "wall_s": (d.get("solver") or {}).get("wall_s"), "converged": (d.get("solver") or {}).get("converged"), "bytes": size(run),
+            "wall_s": (d.get("solver") or {}).get("wall_s"), "converged": (d.get("solver") or {}).get("converged"), "bytes": size(run), "link": link(run),
             **({"ran_by": d["ran_by"]} if d.get("ran_by") else {})}
 
 

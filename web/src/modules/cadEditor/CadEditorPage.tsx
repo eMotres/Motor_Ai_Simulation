@@ -345,57 +345,55 @@ export default function CadEditorPage() {
     }, 'saving').then(() => { if (done) { setDirty(false); setInteractionPending(false); setPhase('idle'); setFrameSrc(''); } });
   };
 
-  if (!capable) return <Typography>{tr('computerNeeded')}</Typography>;
+  if (!capable) return <Typography sx={{ p: 2 }}>{tr('computerNeeded')}</Typography>;
   const loading = phase === 'opening';
-  return <Box sx={{ display: 'flex', flexDirection: 'column', minHeight: 0, height: '100%' }}>
-    <Typography variant="h6">{tr('title')}</Typography>
-    {phase === 'idle' && <Typography>{tr('fetchOnce')}</Typography>}
-    {error && <Alert severity="error">{error}</Alert>}
-    <Box sx={{ display: 'flex', flex: 1, minHeight: 0, gap: 1 }}>
-      <Box sx={{ flex: 1, minWidth: 0, position: 'relative' }}>
-        {frameSrc && <iframe key={frameKey} ref={frame} src={frameSrc} title={tr('title')} onLoad={onFrameLoad} style={{ width: '100%', height: '100%', border: 0 }} />}
-        {(busy || loading) && <Box sx={{ position: 'absolute', inset: 0, bgcolor: 'rgba(0,0,0,.7)', color: 'white', p: 2, zIndex: 2 }}>
-          <Typography>{tr(`stage.${stage}`)}{percent === null ? '' : ` ${percent}%`} {seconds}s</Typography>
-          <LinearProgress variant={percent === null ? 'indeterminate' : 'determinate'} value={percent ?? 0} />
-        </Box>}
+  // owner 2026-12-28: no strip above the model, it takes the whole height; the title and the messages stand in the column on the right
+  return <Box sx={{ display: 'flex', minHeight: 0, height: '100%' }}>
+    <Box sx={{ flex: 1, minWidth: 0, position: 'relative' }}>
+      {frameSrc && <iframe key={frameKey} ref={frame} src={frameSrc} title={tr('title')} onLoad={onFrameLoad} style={{ width: '100%', height: '100%', border: 0 }} />}
+      {(busy || loading) && <Box sx={{ position: 'absolute', inset: 0, bgcolor: 'rgba(0,0,0,.7)', color: 'white', p: 2, zIndex: 2 }}>
+        <Typography>{tr(`stage.${stage}`)}{percent === null ? '' : ` ${percent}%`} {seconds}s</Typography>
+        <LinearProgress variant={percent === null ? 'indeterminate' : 'determinate'} value={percent ?? 0} />
+      </Box>}
+    </Box>
+    <Box component="aside" aria-label={tr('parameters')} sx={{ width: 360, flexShrink: 0, overflowY: 'auto', p: 1, borderLeft: '1px solid', borderColor: 'divider' }}>
+      <Typography variant="subtitle2" sx={{ mb: 0.5 }}>{tr('title')}</Typography>
+      {error && <Alert severity="error" sx={{ mb: 1 }}>{error}</Alert>}
+      {phase === 'idle' && <Typography variant="body2" sx={{ mb: 1 }}>{tr('fetchOnce')}</Typography>}
+      <Select size="small" fullWidth value={selected} disabled={busy || loading} onChange={(e) => select(e.target.value)}>
+        {models.map((item) => <MenuItem key={item.id} value={item.id}>{item.title}</MenuItem>)}
+      </Select>
+      <Box sx={{ display: 'flex', flexWrap: 'wrap', my: 1, gap: 0.5 }}>
+        <Button disabled={!stored || busy || loading} onClick={() => load()}>{phase === 'idle' ? tr('open') : tr('reopen')}</Button>
+        <Button disabled={phase !== 'ready' || busy} onClick={applyAll}>{tr('applyAll')}</Button>
+        <Button disabled={phase !== 'ready' || busy || !dirty || draftDirty || older} onClick={save}>{tr('save')}</Button>
+        {older && <Button disabled={busy || loading} onClick={returnTo}>{tr('returnTo')}</Button>}
       </Box>
-      <Box sx={{ width: 360, overflowY: 'auto', p: 1, borderLeft: '1px solid', borderColor: 'divider' }}>
-        <Typography variant="h6">{tr('parameters')}</Typography>
-        <Select size="small" fullWidth value={selected} disabled={busy || loading} onChange={(e) => select(e.target.value)}>
-          {models.map((item) => <MenuItem key={item.id} value={item.id}>{item.title}</MenuItem>)}
-        </Select>
-        <Box sx={{ display: 'flex', flexWrap: 'wrap', my: 1, gap: 0.5 }}>
-          <Button disabled={!stored || busy || loading} onClick={() => load()}>{phase === 'idle' ? tr('open') : tr('reopen')}</Button>
-          <Button disabled={phase !== 'ready' || busy} onClick={applyAll}>{tr('applyAll')}</Button>
-          <Button disabled={phase !== 'ready' || busy || !dirty || draftDirty || older} onClick={save}>{tr('save')}</Button>
-          {older && <Button disabled={busy || loading} onClick={returnTo}>{tr('returnTo')}</Button>}
-        </Box>
-        <TextField size="small" fullWidth label={tr('note')} value={note} disabled={busy || loading || older} onChange={(e) => setNote(e.target.value)}
-          slotProps={{ htmlInput: { maxLength: 200 } }} />
-        <Typography variant="h6" sx={{ mt: 1 }}>{tr('versions')}</Typography>
-        <Box sx={{ maxHeight: 200, overflowY: 'auto', mb: 1 }}>
-          {versions.map((item) => <Box key={item.version} component="button" type="button" disabled={busy || loading} onClick={() => load(item)}
-            aria-current={item.version === stored?.version} title={tr('view')}
-            sx={{ display: 'grid', gridTemplateColumns: '28px 1fr', gap: 0.5, width: '100%', textAlign: 'left', font: 'inherit', color: 'inherit', cursor: 'pointer',
-              border: 0, borderBottom: '1px solid', borderColor: 'divider', py: 0.5, bgcolor: item.version === stored?.version ? 'action.selected' : 'transparent' }}>
-            <Box sx={{ fontWeight: 700 }}>{item.number}</Box>
-            <Box sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>
-              <Box>{new Date(item.at).toLocaleString()}</Box><Box>{item.author}</Box><Box>{item.note}</Box>
-            </Box>
-          </Box>)}
-        </Box>
-        <Box sx={{ display: 'grid', gridTemplateColumns: COLUMNS, columnGap: 1, fontWeight: 700 }}>
-          <Box>{tr('name')}</Box><Box>{tr('application')}</Box><Box>{tr('model')}</Box>
-        </Box>
-        {rows.map((row) => <Box key={row.key} sx={{ display: 'grid', gridTemplateColumns: COLUMNS, columnGap: 1, alignItems: 'center', opacity: row.disabledReason ? .5 : 1, my: 0.5 }}>
-          <Typography title={row.disabledReason ? tr(row.disabledReason) : undefined} sx={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{row.key}{row.differs ? ' ●' : ''}</Typography>
-          <Typography>{row.value ?? '—'} {row.unit}</Typography>
-          <TextField size="small" type="number" disabled={phase !== 'ready' || busy || !!row.disabledReason} title={row.disabledReason ? tr(row.disabledReason) : undefined}
-            value={drafts[row.name] ?? (row.model ?? '')} onChange={(e) => setDrafts((old) => ({ ...old, [row.name]: e.target.value }))}
-            onBlur={(e) => { if (e.target.value !== String(row.model ?? '')) change(row.name, e.target.value); }}
-            onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} />
+      <TextField size="small" fullWidth label={tr('note')} value={note} disabled={busy || loading || older} onChange={(e) => setNote(e.target.value)}
+        slotProps={{ htmlInput: { maxLength: 200 } }} />
+      <Typography variant="h6" sx={{ mt: 1 }}>{tr('versions')}</Typography>
+      <Box sx={{ maxHeight: 200, overflowY: 'auto', mb: 1 }}>
+        {versions.map((item) => <Box key={item.version} component="button" type="button" disabled={busy || loading} onClick={() => load(item)}
+          aria-current={item.version === stored?.version} title={tr('view')}
+          sx={{ display: 'grid', gridTemplateColumns: '28px 1fr', gap: 0.5, width: '100%', textAlign: 'left', font: 'inherit', color: 'inherit', cursor: 'pointer',
+            border: 0, borderBottom: '1px solid', borderColor: 'divider', py: 0.5, bgcolor: item.version === stored?.version ? 'action.selected' : 'transparent' }}>
+          <Box sx={{ fontWeight: 700 }}>{item.number}</Box>
+          <Box sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+            <Box>{new Date(item.at).toLocaleString()}</Box><Box>{item.author}</Box><Box>{item.note}</Box>
+          </Box>
         </Box>)}
       </Box>
+      <Box sx={{ display: 'grid', gridTemplateColumns: COLUMNS, columnGap: 1, fontWeight: 700 }}>
+        <Box>{tr('name')}</Box><Box>{tr('application')}</Box><Box>{tr('model')}</Box>
+      </Box>
+      {rows.map((row) => <Box key={row.key} sx={{ display: 'grid', gridTemplateColumns: COLUMNS, columnGap: 1, alignItems: 'center', opacity: row.disabledReason ? .5 : 1, my: 0.5 }}>
+        <Typography title={row.disabledReason ? tr(row.disabledReason) : undefined} sx={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{row.key}{row.differs ? ' ●' : ''}</Typography>
+        <Typography>{row.value ?? '—'} {row.unit}</Typography>
+        <TextField size="small" type="number" disabled={phase !== 'ready' || busy || !!row.disabledReason} title={row.disabledReason ? tr(row.disabledReason) : undefined}
+          value={drafts[row.name] ?? (row.model ?? '')} onChange={(e) => setDrafts((old) => ({ ...old, [row.name]: e.target.value }))}
+          onBlur={(e) => { if (e.target.value !== String(row.model ?? '')) change(row.name, e.target.value); }}
+          onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} />
+      </Box>)}
     </Box>
   </Box>;
 }

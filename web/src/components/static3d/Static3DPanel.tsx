@@ -20,6 +20,7 @@ import {
 } from '@mui/material';
 import { oneOf } from '../../lib/viewMemory';
 import { useRememberedView } from '../../lib/useRememberedView';
+import { hasLinkedRun } from '../../lib/linkedMotor';
 import HelpTip from '../common/HelpTip';
 import SubTabs, { type SubTabItem } from '../common/SubTabs';
 import { HeaderTabs } from '../common/PanelHeader';
@@ -53,6 +54,7 @@ const Stat: React.FC<{ k: string; v: React.ReactNode; tip?: React.ReactNode }> =
 const Static3DPanel: React.FC = () => {
   const [panel, setPanel] = useRememberedView<Panel>('static3d.panel', 'geometry', oneOf(PANELS));
   const { t } = useTranslation('field3d');
+  useEffect(() => { if (hasLinkedRun()) setPanel('fields'); }, [setPanel]);      // a link to a run opens the page that shows runs
   const items: SubTabItem<Panel>[] = PANELS.map((id) => ({ id, label: t(`tab.${id}`) }));
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>

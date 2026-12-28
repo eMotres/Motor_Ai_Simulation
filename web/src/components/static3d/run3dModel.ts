@@ -9,6 +9,8 @@ export interface RunRow {
   cells: number | null; states: number; wall_s: number | null; converged: boolean | null; bytes: number; changes?: Change[];
   /** the agent account that ran it; absent on a run of one's own, the only ones that can be deleted */
   ran_by?: string;
+  /** the address on this site that opens this page with the motor and this run; null for a run without a motor */
+  link?: string | null;
 }
 export interface TableRow { key: string; unit: string; value: number | null; ref: number | null; diff: number | null; diff_unit: string; notes: string[] }
 /** `shaft`: power and efficiency, empty while there is no total; `left_out`: what the total does not hold (keys of `leftOut`). */
@@ -163,6 +165,11 @@ export function idle(field: string, solveType: string, caps: Capabilities): 'que
 const OWN_OF_A_SOLVER = ['element_order', 'n_thin', 'layers_stack', 'layers_end', 'layers_air', 'h_stack_mm', 'h_winding_mm'];
 export function shown(field: string, caps: Capabilities): boolean {
   return !OWN_OF_A_SOLVER.includes(field) || !caps.solve_types.length || !caps.solve_types.every((s) => (caps.unused[s] ?? []).includes(field));
+}
+/** The run a link names.  An administrator sees the run of an agent account as <id>@<workspace>, the agent itself as <id>: a link made by one opens for the other. */
+export function linkedRow(runs: readonly RunRow[], id: string): RunRow | null {
+  const bare = (s: string): string => s.split('@')[0], same = runs.filter((r) => bare(r.run_id) === bare(id));
+  return runs.find((r) => r.run_id === id) ?? (same.length === 1 ? same[0] : null);
 }
 /** The run to show: the one asked for, else the newest that still stands, else the newest. */
 export function pickRun(runs: readonly RunRow[], wanted: string | null): string | null {

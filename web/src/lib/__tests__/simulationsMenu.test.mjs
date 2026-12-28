@@ -11,7 +11,7 @@ const t = M ? test : test.skip;
 
 // The registry of App.tsx: id, order, gate.
 const REG = [
-  ['motors', 0, 'always'], ['geometry', 20, 'fullUI'], ['materials', 30, 'fullUI'],
+  ['motors', 0, 'always'], ['geometry', 20, 'fullUI'], ['cadEditor', 25, 'admin'], ['materials', 30, 'fullUI'],
   ['mesh', 40, 'fullUI'], ['simulation', 50, 'fullUI'], ['static3d', 55, 'admin'],
   ['mechanical', 57, 'admin'], ['mechanical3d', 57.5, 'admin'], ['thermal', 58, 'admin'], ['flow', 58.5, 'fullUI'], ['controller', 59, 'admin'], ['schemas', 61, 'fullUI'], ['propellers', 60.5, 'fullUI'], ['gears', 62, 'fullUI'], ['flight', 62.5, 'fullUI'],
   ['sweep', 60, 'admin'], ['comparePoints', 65, 'fullUI'], ['cost', 70, 'admin'],
@@ -45,14 +45,14 @@ t('the name of a calculation says 2D or 3D, in both languages, in the bar and to
 });
 
 t('admin: one Simulations tab at the place of Electromagnetic; Geometry, Mesh, Controller stay; 3D is no top tab any more', () => {
-  assert.deepEqual(bar('admin'), ['motors', 'geometry', 'materials', 'mesh', 'sim[simulation,static3d,thermal,flow,mechanical,mechanical3d,propellers,gears,flight,schemas]',
+  assert.deepEqual(bar('admin'), ['motors', 'geometry', 'cadEditor', 'materials', 'mesh', 'sim[simulation,static3d,thermal,flow,mechanical,mechanical3d,propellers,gears,flight,schemas]',
     'controller', 'sweep', 'comparePoints', 'cost', 'compare', 'admin']);
 });
 
 t('engineer (full UI, not admin): only the gated member is in the menu', () => {
   const b = bar('engineer');
   assert.ok(b.includes('sim[simulation,flow,propellers,gears,flight,schemas]'));
-  assert.ok(!b.includes('controller') && !b.includes('admin'));
+  assert.ok(!b.includes('controller') && !b.includes('admin') && !b.includes('cadEditor'));
   assert.ok(b.includes('geometry') && b.includes('mesh'));
 });
 

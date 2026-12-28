@@ -7,7 +7,6 @@
     "createAgentKey": "创建智能体密钥"
   },
   "nav": {
-    "cadEditor": "模型编辑器",
     "overview": "负载",
     "users": "用户",
     "signups": "注册申请",
@@ -149,6 +148,7 @@
       "compare": "配置",
       "model3d": "3D 模型",
       "geometry": "几何",
+      "cadEditor": "模型编辑器",
       "materials": "材料",
       "mesh": "网格",
       "simulation": "电磁 2D",

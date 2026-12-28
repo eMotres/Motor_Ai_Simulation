@@ -123,10 +123,9 @@
     "period": "full period"
   },
   "tab": {
-    "label": "3-D view",
-    "geometry": "Geometry",
-    "mesh": "Mesh",
-    "fields": "Simulation"
+    "label": "What is shown",
+    "geometry": "Parts",
+    "mesh": "Mesh"
   },
   "idle": {
     "question": "Not used for this kind of solve.",

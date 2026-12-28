@@ -123,10 +123,9 @@
     "period": "整周期"
   },
   "tab": {
-    "label": "三维视图",
-    "geometry": "几何",
-    "mesh": "网格",
-    "fields": "仿真"
+    "label": "显示内容",
+    "geometry": "零件",
+    "mesh": "网格"
   },
   "idle": {
     "question": "此类求解不使用该项。",

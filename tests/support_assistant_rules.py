@@ -17,7 +17,7 @@ FIXTURE = ROOT / "tests" / "fixtures" / "support_assistant_exchanges.json"
 #: Every tab of the app except the two a regular account has.
 USER_MISSING_TABS = ("Geometry", "Materials", "Mesh", "Electromagnetic", "3D", "Mechanical",
                      "Thermal", "Controller", "Optimization", "Compare", "Cost", "Admin",
-                     "Simulation", "Report")
+                     "Simulation", "Report", "Electromagnetic 2D", "Electromagnetic 3D", "Thermal 2D", "Mechanical 2D", "Mechanical 3D")
 
 
 def exchanges() -> list[dict]:

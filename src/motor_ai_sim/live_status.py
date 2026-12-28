@@ -45,7 +45,7 @@ MODULE_PREFIXES: Tuple[Tuple[str, str], ...] = (
     ("/api/design-agent", "designer"), ("/api/propellers", "compare"), ("/api/configure", "compare"),
     ("/api/model3d", "model3d"), ("/api/nda", "model3d"), ("/api/verification", "model3d"),
     ("/api/simulation", "simulation"), ("/api/jobs", "simulation"), ("/api/thermal", "thermal"),
-    ("/api/coupled", "thermal"), ("/api/mechanical", "mechanical"), ("/api/controller", "controller"),
+    ("/api/coupled", "thermal"), ("/api/mechanical", "mechanical"), ("/api/structural", "mechanical3d"), ("/api/controller", "controller"),
     ("/api/optimization", "sweep"), ("/api/sweep", "sweep"), ("/api/static3d", "static3d"),
     ("/api/geometry", "geometry"), ("/api/mesh", "mesh"), ("/api/materials", "materials"),
     ("/api/family", "motors"), ("/api/catalog", "motors"), ("/api/presets", "motors"),

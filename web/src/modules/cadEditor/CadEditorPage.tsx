@@ -3,13 +3,14 @@ import { Alert, Box, Button, LinearProgress, MenuItem, Select, TextField, Typogr
 import { useTranslation } from 'react-i18next';
 import { holdUnsaved } from '../../lib/unsavedPage';
 import { readView, writeView } from '../../lib/viewMemory';
-import { expression, isOlder, loadPercent, parameterRows } from './parameterLogic';
-import type { AppParameter, ModelParameter, ParameterGraph, Version } from './parameterLogic';
+import { expression, firstModel, isOlder, loadPercent, motorKey, parameterRows } from './parameterLogic';
+import type { AppParameter, MotorName, ModelParameter, ParameterGraph, Version } from './parameterLogic';
 
 const API = (import.meta.env.VITE_API_URL ?? 'http://localhost:8001') as string;
 const EDITOR = '/cad-editor/0.75.0/';
 const COLUMNS = 'minmax(0, 1fr) 92px 85px';
-type Model = { id: string; title: string; version: string; format: 'sc' | 'json' };
+type Model = { id: string; title: string; version: string; format: 'sc' | 'json'; die?: string; config?: string; configs?: Record<string, unknown> | null };
+const lastModel = (raw: unknown) => { const x = raw as { id?: unknown; motor?: unknown } | null; return x && typeof x.id === 'string' && typeof x.motor === 'string' ? { id: x.id, motor: x.motor } : null; };
 type SolidCraft = { request(method: string, params?: Record<string, unknown>): Promise<any>; execute(command: string, params?: Record<string, unknown>): Promise<any> };
 type EditorWindow = Window & typeof globalThis & { solidcraft?: SolidCraft };
 /** What the page is doing while it covers the editor; each is shown with its own time. */
@@ -45,6 +46,7 @@ export default function CadEditorPage() {
   const stageStarted = React.useRef(Date.now());
   const ticketUrl = React.useRef('');
   const guardRelease = React.useRef<null | (() => void)>(null);
+  const motor = React.useRef<MotorName | null>(null);                    // the motor in work when the page opened
   const unbindFrame = React.useRef<null | (() => void)>(null);
   const [capable] = React.useState(supported);
   const [models, setModels] = React.useState<Model[]>([]);
@@ -135,12 +137,13 @@ export default function CadEditorPage() {
   React.useEffect(() => {
     if (!capable) return;
     let alive = true;
-    void json<{ models: Model[] }>('/api/cad-editor/models').then((reply) => {
+    void Promise.all([json<{ models: Model[] }>('/api/cad-editor/models'),
+      json<{ active?: boolean; die?: string; config?: string }>('/api/family/context').catch(() => null)]).then(([reply, work]) => {
       if (!alive) return;
       const choices = reply.models ?? [];
       setModels(choices);
-      const remembered = readView('cadEditor.model', (raw) => typeof raw === 'string' ? raw : null);
-      const first = choices.find((item) => item.id === remembered) ?? choices[0];
+      motor.current = work?.active && work.die && work.config ? { die: work.die, config: work.config } : null;
+      const first = firstModel(choices, motor.current, readView('cadEditor.last', lastModel));
       if (first) { setSelected(first.id); setStored(first); }
     }).catch((e) => { if (alive) setError(message(e)); });
     return () => { alive = false; generation.current += 1; unbindFrame.current?.(); releaseGuard(); };
@@ -148,7 +151,7 @@ export default function CadEditorPage() {
 
   React.useEffect(() => {
     if (!selected) return;
-    writeView('cadEditor.model', selected);
+    writeView('cadEditor.last', { id: selected, motor: motorKey(motor.current) });
     let alive = true;
     void json<{ parameters: AppParameter[] }>(`/api/cad-editor/models/${encodeURIComponent(selected)}/parameters`)
       .then((reply) => { if (alive) setApp(reply.parameters ?? []); })

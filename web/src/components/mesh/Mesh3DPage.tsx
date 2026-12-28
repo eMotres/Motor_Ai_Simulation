@@ -1,8 +1,7 @@
 /**
- * The "3D" tab — look at what `simulation/static3d` built.
- *
- * Geometry | Mesh | Simulation.  The first two draw the solver's own section and
- * mesh here; Simulation (Run3DPage) starts the 3-D runs and shows their fields.
+ * Mesh > 3D — look at what `simulation/static3d` built, without solving: the
+ * solid parts of the sector, or its volume mesh.  (Owner 2026-12-28: the top tab
+ * "3D" is gone; the runs and their fields are Simulations > Electromagnetic 3D.)
  * Every control that changes what is TRUE about the picture (which sector, which
  * half, how much of the mesh survived the cap) states its answer on the status
  * line; the reasoning lives in a HelpTip, never in a paragraph.
@@ -16,22 +15,18 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   Alert, Box, Chip, CircularProgress, FormControlLabel,
-  MenuItem, Select, Slider, Switch, Typography,
+  MenuItem, Select, Slider, Switch, ToggleButton, ToggleButtonGroup, Typography,
 } from '@mui/material';
 import { oneOf } from '../../lib/viewMemory';
 import { useRememberedView } from '../../lib/useRememberedView';
-import { hasLinkedRun } from '../../lib/linkedMotor';
 import HelpTip from '../common/HelpTip';
-import SubTabs, { type SubTabItem } from '../common/SubTabs';
-import { HeaderTabs } from '../common/PanelHeader';
 import GeometryWarningBanner from '../viewer3d/GeometryWarningBanner';
-import Static3DView from './Static3DView';
-import Run3DPage from './Run3DPage';
-import { fetchGeometry, fetchMachine, fetchMesh, sectorTip, Static3DError } from './api';
-import type { GeometryPayload, MachinePayload, SurfacePayload } from './api';
+import Static3DView from '../static3d/Static3DView';
+import { fetchGeometry, fetchMachine, fetchMesh, sectorTip, Static3DError } from '../static3d/api';
+import type { GeometryPayload, MachinePayload, SurfacePayload } from '../static3d/api';
 
-type Panel = 'geometry' | 'mesh' | 'fields';
-const PANELS = ['geometry', 'mesh', 'fields'] as const;
+type Panel = 'geometry' | 'mesh';
+const PANELS = ['geometry', 'mesh'] as const;
 
 // 'live' = the machine currently loaded in the app (backend snapshots the
 // active config per request); a preset name from motor_presets.json pins a
@@ -51,23 +46,9 @@ const Stat: React.FC<{ k: string; v: React.ReactNode; tip?: React.ReactNode }> =
   </Box>
 );
 
-const Static3DPanel: React.FC = () => {
-  const [panel, setPanel] = useRememberedView<Panel>('static3d.panel', 'geometry', oneOf(PANELS));
+const Mesh3DPage: React.FC = () => {
   const { t } = useTranslation('field3d');
-  useEffect(() => { if (hasLinkedRun()) setPanel('fields'); }, [setPanel]);      // a link to a run opens the page that shows runs
-  const items: SubTabItem<Panel>[] = PANELS.map((id) => ({ id, label: t(`tab.${id}`) }));
-  return (
-    <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>
-      <HeaderTabs tab="static3d">
-        <SubTabs value={panel} items={items} onChange={setPanel} ariaLabel={t('tab.label')} testId="static3d-tabs" />
-      </HeaderTabs>
-      {panel === 'fields' ? <Run3DPage /> : <ModelView panel={panel} />}
-    </Box>
-  );
-};
-
-/** What the solver was given: its section and its mesh. */
-const ModelView: React.FC<{ panel: 'geometry' | 'mesh' }> = ({ panel }) => {
+  const [panel, setPanel] = useRememberedView<Panel>('mesh.3d.shows', 'mesh', oneOf(PANELS));
   const [fidelity, setFidelity] = useState<string>('coarse');
 
   const [cutZ, setCutZ] = useState<number | null>(null);
@@ -148,7 +129,7 @@ const ModelView: React.FC<{ panel: 'geometry' | 'mesh' }> = ({ panel }) => {
   const counts = shown?.counts;
 
   return (
-    <Box sx={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, gap: 0.75, p: 1 }}>
+    <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0, gap: 0.75, p: 1 }}>
 
       {/* ── the one thing that must never scroll off; nothing is said of a motor that is not there */}
       {sector && <Box sx={{
@@ -156,7 +137,7 @@ const ModelView: React.FC<{ panel: 'geometry' | 'mesh' }> = ({ panel }) => {
         px: 1, py: 0.5, borderRadius: 1, bgcolor: 'rgba(59,130,246,0.10)',
         border: '1px solid #1d4ed8',
       }}>
-        <Typography sx={{ fontSize: 11.5, fontWeight: 700, color: '#93c5fd' }}>
+        <Typography sx={{ fontSize: 11.5, fontWeight: 700, color: 'primary.main' }}>
           {sectorDeg}° sector, {sector.antiperiodic ? 'anti-periodic' : 'periodic'} — the machine is {nSectors}× this
           {panel !== 'geometry' || modelledHalfOnly ? `, and z ≥ 0 only (mirror plane at z = 0)` : ''}
         </Typography>
@@ -169,6 +150,9 @@ const ModelView: React.FC<{ panel: 'geometry' | 'mesh' }> = ({ panel }) => {
 
       {/* ── selector row ─────────────────────────────────────────────────── */}
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, flexWrap: 'wrap' }}>
+        <ToggleButtonGroup size="small" exclusive value={panel} onChange={(_, v: Panel | null) => { if (v) setPanel(v); }} aria-label={t('tab.label')} data-testid="mesh3d-shows">
+          {PANELS.map((id) => <ToggleButton key={id} value={id} sx={{ px: 1, py: 0.25, fontSize: 13, textTransform: 'none' }}>{t(`tab.${id}`)}</ToggleButton>)}
+        </ToggleButtonGroup>
         {panel !== 'geometry' && (
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
             <Typography sx={lbl}>mesh</Typography>
@@ -334,4 +318,4 @@ const ModelView: React.FC<{ panel: 'geometry' | 'mesh' }> = ({ panel }) => {
   );
 };
 
-export default Static3DPanel;
+export default Mesh3DPage;

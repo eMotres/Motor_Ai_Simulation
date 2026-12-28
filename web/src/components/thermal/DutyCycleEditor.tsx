@@ -795,7 +795,7 @@ const DutyCycleEditor: React.FC = () => {
                 </Typography>
               </Tooltip>
               <Button variant="outlined" size="small" onClick={goToElectromagnetic}>
-                Go to Electromagnetic
+                Go to Electromagnetic 2D
               </Button>
             </Box>
           )}

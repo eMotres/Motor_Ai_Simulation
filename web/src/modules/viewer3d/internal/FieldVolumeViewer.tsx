@@ -20,14 +20,14 @@ import { controlsFor, treeStartsCollapsed } from './toolbarSpec';
 import { hiddenKeysByDefault, hiddenSceneNames } from './treeState';
 import type { StandardView, Vec3 } from './model3d';
 import { bandColor, N_BANDS } from './fieldColour';
-import { linScale, logScale, fmtAuto, fmtSI, type FieldScale } from './fieldScale';
+import { linScale, logScale, fmtAuto, fmtLog, fmtSI, type FieldScale } from './fieldScale';
 import { FieldVolumeScene, type BodyLook } from './fieldVolumeScene';
 import { sectionPlan, type SectionDef } from './fieldSections';
 import { airReach, type MeshInfo, type PictureAnswer, type PictureRequest } from './fieldVolumeJob';
 import type { FlatMap } from './fieldVolumeShapes';
 import type { Quantity, Range } from './fieldVolume';
 
-export interface FieldVolumeHandle { fit(): void; picture(lines?: string[]): Promise<Blob | null> }
+export interface FieldVolumeHandle { fit(): void; view(v: StandardView): void; picture(lines?: string[]): Promise<Blob | null> }
 export interface FieldVolumePick { p: Vec3; part: number; value: number | null }
 export interface FieldVolumeViewerProps {
   /** the run and the mesh; another one starts afresh, the same one keeps the camera */
@@ -225,10 +225,11 @@ const FieldVolumeViewer = forwardRef<FieldVolumeHandle, FieldVolumeViewerProps>(
   }, [look]);
   useEffect(() => () => window.clearTimeout(timer.current), []);
 
-  const scale: FieldScale | null = shown ? (p.log ? logScale(shown.min, shown.max, p.unit, '', fmtSI) : linScale(shown.min, shown.max, p.unit, '', Math.max(Math.abs(shown.min), Math.abs(shown.max)) >= 10000 ? fmtSI : fmtAuto)) : null;
+  const scale: FieldScale | null = shown ? (p.log ? logScale(shown.min, shown.max, p.unit, '', fmtLog) : linScale(shown.min, shown.max, p.unit, '', Math.max(Math.abs(shown.min), Math.abs(shown.max)) >= 10000 ? fmtSI : fmtAuto)) : null;
   const hasRange = !!range && Number.isFinite(range.max);
   useImperativeHandle(ref, () => ({
     fit: () => engine.current?.v.fit(),
+    view: (v) => engine.current?.v.view(v),
     picture: (lines = []) => new Promise((done) => {
       const g = engine.current; if (!g) { done(null); return; }
       g.v.renderer.render(g.v.scene, g.v.camera); const src = g.v.renderer.domElement, W = src.width, H = src.height, k = W / Math.max(1, host.current!.clientWidth), c = document.createElement('canvas');

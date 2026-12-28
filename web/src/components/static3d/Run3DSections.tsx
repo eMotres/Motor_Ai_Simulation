@@ -1,6 +1,6 @@
 // Sections under the 3-D view: one line per section (on, where, what it does) and the unrolled surface of a cylinder.
 import React, { useEffect, useRef, useState } from 'react';
-import { Box, Button, Checkbox, IconButton, Menu, MenuItem, Select, Slider, TextField, Typography } from '@mui/material';
+import { Box, Button, Checkbox, IconButton, Menu, MenuItem, Select, Slider, TextField, Tooltip, Typography } from '@mui/material';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import { useTranslation } from 'react-i18next';
 import { anglesOf, fieldRgb, normalFrom, N_BANDS, type FlatMap, type SectionDef } from '../../modules/viewer3d';
@@ -15,10 +15,10 @@ const NumberField: React.FC<{ value: number; label: string; unit: string; min: n
     slotProps={{ htmlInput: { 'aria-label': label, inputMode: 'decimal', style: { textAlign: 'right' } } }} sx={{ width: 62 }} /><Typography sx={{ fontSize: 13 }}>{unit}</Typography></Box>;
 };
 
-export interface SectionsProps { list: SectionDef[]; reach: Reach; gapR: number; handle: string | null; onHandle: (id: string | null) => void; onChange: (list: SectionDef[]) => void }
-const Run3DSections: React.FC<SectionsProps> = ({ list, reach, gapR, handle, onHandle, onChange }) => {
+export interface SectionsProps { list: SectionDef[]; reach: Reach; gapR: number; handle: string | null; onHandle: (id: string | null) => void; onChange: (list: SectionDef[]) => void; onEndFace: (side: 'front' | 'rear') => void }
+const Run3DSections: React.FC<SectionsProps> = ({ list, reach, gapR, handle, onHandle, onChange, onEndFace }) => {
   const { t } = useTranslation('field3d');
-  const [menu, setMenu] = useState<HTMLElement | null>(null);
+  const [menu, setMenu] = useState<HTMLElement | null>(null), [ends, setEnds] = useState<HTMLElement | null>(null);
   const put = (s: SectionDef): void => onChange(list.map((x) => (x.id === s.id ? s : x)));
   const R = reach.r, Z0 = Math.min(reach.z0, -reach.z1), Z1 = Math.max(reach.z1, -reach.z0);
   const slider = (label: string, value: number | number[], min: number, max: number, step: number, set: (v: number | number[]) => void): React.ReactNode =>
@@ -42,6 +42,8 @@ const Run3DSections: React.FC<SectionsProps> = ({ list, reach, gapR, handle, onH
   };
   return <Box data-testid="run3d-sections">
     <Box sx={{ display: 'flex', alignItems: 'center', mb: 0.5 }}><Typography component="h3" sx={{ fontSize: 14, fontWeight: 700, flex: 1 }}>{t('section.title')}</Typography>
+      <Tooltip title={t('section.endFaceTip')} arrow><Button size="small" variant="outlined" data-testid="run3d-end-face" onClick={(e) => setEnds(e.currentTarget)} sx={{ textTransform: 'none', mr: 0.75 }}>{t('section.endFace')}</Button></Tooltip>
+      <Menu open={!!ends} anchorEl={ends} onClose={() => setEnds(null)}>{(['front', 'rear'] as const).map((side) => <MenuItem key={side} sx={{ fontSize: 13 }} onClick={() => { setEnds(null); onEndFace(side); }}>{t(`section.${side}`)}</MenuItem>)}</Menu>
       <Button size="small" variant="outlined" disabled={list.length >= MAX_SECTIONS} onClick={(e) => setMenu(e.currentTarget)} sx={{ textTransform: 'none' }}>{t('section.add')}</Button>
       <Menu open={!!menu} anchorEl={menu} onClose={() => setMenu(null)}>{NEW_KINDS.map((k) => <MenuItem key={k} sx={{ fontSize: 13 }} onClick={() => { const s = newSection(k, freeId(list), reach, gapR); onChange([...list, s]); if (k === 'free') onHandle(s.id); setMenu(null); }}>{t(`section.${k}`)}</MenuItem>)}</Menu></Box>
     {list.map((s) => <Box key={s.id} data-testid={`run3d-section-${s.kind}`} sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 0.75, borderTop: '1px solid', borderColor: 'divider', py: 0.25 }}>

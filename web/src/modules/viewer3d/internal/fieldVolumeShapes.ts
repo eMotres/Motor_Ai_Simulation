@@ -46,7 +46,7 @@ export function arrowSites(soup: Soup, surface: SectionFace['surface'], o: { ste
 }
 
 /** Length of an arrow over the step: the field in the air is a hundredth of the one in iron and must still show which way it points. */
-export const arrowLength = (share: number): number => 0.3 + 0.75 * Math.min(1, share) ** 0.4;
+export const arrowLength = (share: number): number => 0.6 + 0.45 * Math.min(1, share) ** 0.4;
 
 /** Arrows of a vector field on the triangles of a section: about one per `step` mm, pointing along the field of the cell they stand in, length after the magnitude
  *  (`arrowLength`).  Returned as triangles; the value of every corner is the magnitude. */
@@ -70,7 +70,7 @@ export function arrowsOn(vol: FieldVolume, soups: Array<{ soup: Soup; face: Sect
   let w = 0, q = 0, shown = 0; const f = [0, 0, 0];
   for (const e of list) {
     vol.vectorOf(field, e.tet, e.ci, f); const m = Math.hypot(f[0], f[1], f[2]); if (!(m > 1e-4 * o.top)) continue;
-    const d: Vec = [f[0] / m, f[1] / m, f[2] / m], len = s * arrowLength(m / o.top), r = 0.045 * s, R = 0.15 * s, head = Math.min(0.45 * len, 0.42 * s);
+    const d: Vec = [f[0] / m, f[1] / m, f[2] / m], len = s * arrowLength(m / o.top), r = 0.055 * s, R = 0.18 * s, head = Math.min(0.5 * len, 0.45 * s);
     const h: Vec = Math.abs(d[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0];
     let a: Vec = [d[1] * h[2] - d[2] * h[1], d[2] * h[0] - d[0] * h[2], d[0] * h[1] - d[1] * h[0]]; const l = Math.hypot(...a); a = [a[0] / l, a[1] / l, a[2] / l];
     const b: Vec = [d[1] * a[2] - d[2] * a[1], d[2] * a[0] - d[0] * a[2], d[0] * a[1] - d[1] * a[0]];

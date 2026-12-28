@@ -202,7 +202,7 @@ const Run3DPage: React.FC = () => {
     </Box>
     {shownId && <Box sx={{ p: 1.25, borderTop: '1px solid', borderColor: 'divider' }}>
       <Run3DSections list={list} reach={reach} gapR={gapR} handle={handle} onHandle={setHandle} onChange={(l) => setSections(l)}
-        onEndFace={(side) => { setHandle(null); setSections(endFace(list, side, info?.stack ?? [reach.z0, reach.z1], reach.r)); setLook({ ...look, sections: true, arrows: true, whole: true }); viewer.current?.view(side === 'front' ? 'top' : 'bottom'); }} />
+        onEndFace={(side) => { setHandle(null); setSections(endFace(list, side, info?.stack ?? [reach.z0, reach.z1], reach.r)); setLook({ ...look, sections: true, arrows: true, whole: true, log: true }); setFixed(null); viewer.current?.view(side === 'front' ? 'top' : 'bottom'); }} />
       {look.sections && flats.map((s) => <UnrolledMap key={s.id} map={maps[s.id]} radius={s.kind === 'cylinder' ? s.pos : 0} name={name} unit={q.unit} scale={scale} log={look.log && !q.signed && !q.autoScale} partName={partName} />)}
     </Box>}
   </Box>;

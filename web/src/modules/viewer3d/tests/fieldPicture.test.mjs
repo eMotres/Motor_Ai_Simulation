@@ -85,3 +85,7 @@ test('the block written by the server (field3d/pack.py) is read as it was meant'
   assert.deepEqual([head.comps, head.name], [3, 'Б']); assert.deepEqual([...arrays.data.data], [1.5, -2.25, 0, 3, Math.fround(1e-3), -7]); assert.deepEqual(arrays.data.shape, [3, 2]);
   assert.deepEqual([...arrays.part.data], [-1, 2, 300]); assert.deepEqual([...arrays.t.data], [0, 70000]);
 });
+test('the steps of a logarithmic scale are told apart', async () => {
+  const { fmtLog } = await import('../internal/fieldScale.ts');
+  assert.deepEqual([0.07, 0.1, 0.142, 1.61, 3.05, 450].map(fmtLog), ['0.07', '0.1', '0.14', '1.6', '3', '450']);
+});

@@ -88,6 +88,8 @@ export function linScale(vmin: number, vmax: number, unit: string, note: string,
   return { vmin, vmax, unit, bands, mapping: 'linear', fmt, note,
            edge: (k) => vmin + span * (k / bands) };
 }
+/** Two digits that count: on a logarithmic scale 0.07, 0.10 and 0.14 are three steps, not three times 0.1. */
+export const fmtLog = (v: number): string => (Math.abs(v) >= 1000 ? fmtSI(v) : String(Number(v.toPrecision(2))));
 export function logScale(vmin: number, vmax: number, unit: string, note: string,
                          fmt = fmtSI, bands = N_BANDS): FieldScale {
   const a = Math.log10(Math.max(vmin, 1e-30));

@@ -10,6 +10,7 @@ import { GROUP_KEYS, lossBars, splitTiles, type GroupKey } from '../../lib/simPa
 import { useRememberedView } from '../../lib/useRememberedView';
 import { oneOf } from '../../lib/viewMemory';
 import { fmt, LeadCableTile, MetricTile, Tip, TileRow } from '../common/ResultTiles';
+import LossBarList from '../common/LossBarList';
 import PlotCard from './PlotCard';
 
 const tx = nsT('simulation');
@@ -87,22 +88,9 @@ export const LossBars: React.FC<Pick<Props, 'summary' | 'mech' | 'k3dBasis' | 'r
   useTranslation(['simulation', 'controller']);
   const bars = lossBars(emTileRows(summary, { rf, k3dBasis, mech }).flat());
   if (!bars.length) return null;
-  const top = bars[0].w;
   return (
     <PlotCard area="loss" title={tx('page.lossesW')} note="W" height={null} dim={dim} off={off}>
-      <Box sx={{ display: 'grid', gridTemplateColumns: 'auto 1fr', columnGap: 1.25, rowGap: 1.25, alignItems: 'center' }}>
-        {bars.map((b) => (
-          <React.Fragment key={b.key}>
-            <Typography sx={{ fontSize: 12, color: 'var(--text-2)', textAlign: 'right' }}>{tx(`page.loss.${b.key}`)}</Typography>
-            <Tip title={tileTooltip(b.tile, tc)}>
-              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, minWidth: 0 }}>
-                <Box sx={{ height: 18, width: `calc((100% - 60px) * ${b.w / top})`, minWidth: 3, bgcolor: 'var(--brand)', borderRadius: '2px 4px 4px 2px' }} />
-                <Typography sx={{ fontSize: 12, fontWeight: 700, color: b.tile.level === 'warn' ? 'warning.main' : 'var(--text-1)', whiteSpace: 'nowrap' }}>{b.w >= 100 ? b.w.toFixed(0) : b.w >= 0.1 ? b.w.toFixed(1) : b.w.toPrecision(1)}</Typography>
-              </Box>
-            </Tip>
-          </React.Fragment>
-        ))}
-      </Box>
+      <LossBarList bars={bars.map((b) => ({ key: b.key, label: tx(`page.loss.${b.key}`), tip: tileTooltip(b.tile, tc), w: b.w, warn: b.tile.level === 'warn' }))} />
       {/* the losses over the period, drawn by the charts of the run */}
       <Box ref={plotRef} data-testid="sim-loss-curve" sx={{ height: 190, mt: 1.5, '&:empty': { display: 'none' } }} />
     </PlotCard>

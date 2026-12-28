@@ -5,8 +5,9 @@ import { Alert, Box, MenuItem, Select, Table, TableBody, TableCell, TableHead, T
 import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip as ChartTip, XAxis, YAxis } from 'recharts';
 import { useTranslation } from 'react-i18next';
 import HelpTip from '../common/HelpTip';
+import LossBarList from '../common/LossBarList';
 import { Card, useChangeWords } from './run3dUi';
-import { fmt, fmtDiff, periodRows, span, thousands, when, type RunDoc, type TableRow } from './run3dModel';
+import { fmt, fmtDiff, lossParts, periodRows, span, thousands, when, type RunDoc, type TableRow } from './run3dModel';
 
 const cell = { fontSize: 13, py: 0.5, px: 0.5, whiteSpace: 'nowrap' } as const;
 /** Notes that change what a number is worth: they are seen, not only found under the pointer. */
@@ -34,6 +35,18 @@ const Rows: React.FC<{ rows: TableRow[]; total?: TableRow; behind?: TableRow[]; 
   </Table>;
 };
 
+/** The loss card of the 2-D page with the numbers of this run, the stored 2-D run as a thin bar under each. */
+const LossCard: React.FC<{ rows: TableRow[] }> = ({ rows }) => {
+  const { t } = useTranslation(['field3d', 'simulation']), parts = lossParts(rows); if (!parts.length) return null;
+  const key = (colour: string, name: string, h = 10): React.ReactNode => <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}><Box sx={{ width: 14, height: h, bgcolor: colour }} />{name}</Box>;
+  const name = (k: string): string => t(`row.${k}`, { defaultValue: k });
+  return <Card title={t('simulation:page.lossesW')} testId="run3d-loss-bars" right={<Box sx={{ fontSize: 12 }}>W</Box>}>
+    <LossBarList bars={parts.map((p) => ({ key: p.key, label: t(`simulation:page.loss.${p.key}`), w: p.w, more: p.more, beside: p.beside, warn: p.open.length > 0, text: t('bars.none'),
+      tip: p.rows.length ? p.rows.map((r) => `${name(r.key)}: ${r.value === null ? t('notCalculated') : `${fmt(r.value)} W`}${r.ref === null ? '' : ` (2-D ${fmt(r.ref)} W)`}`).join('; ') : t(`bars.${p.key}`) }))} />
+    <Box sx={{ display: 'flex', flexWrap: 'wrap', columnGap: 1.5, mt: 1.25, fontSize: 12, color: 'text.secondary' }}>{key('var(--brand)', t('col.3d'))}{parts.some((p) => p.more) && key('color-mix(in srgb, var(--brand) 55%, white)', t('bars.ac'))}{parts.some((p) => p.beside !== null) && key('text.disabled', t('col.2d'), 5)}</Box>
+  </Card>;
+};
+
 const CURVES = ['torque_Nm', 'emf_A_V', 'flux_linkage_A_Wb'] as const;
 /** `empty`: what is said while there is no run to show (none yet, or one on its way). */
 const Run3DTables: React.FC<{ run: RunDoc | null; empty: string }> = ({ run, empty }) => {
@@ -53,6 +66,7 @@ const Run3DTables: React.FC<{ run: RunDoc | null; empty: string }> = ({ run, emp
     [t('fact.converged'), run.solver.converged === true ? (typeof run.solver.error_bound === 'number' ? t('fact.bound', { value: fmt(100 * run.solver.error_bound, 2) }) : t('yes')) : run.solver.converged === false ? t('no') : t('notMeasured')], [t('fact.coil'), run.has_coil ? t('yes') : t('fact.noCoil')],
     ...(thin ? [[t('fact.thin'), typeof thin.across === 'number' ? t('fact.thinHas', { across: fmt(thin.across, 2), at: fmt(thin.at_mm ?? null, 2) }) : t(thin.asked > 0 ? 'fact.thinNone' : 'fact.thinOff')] as [string, string]] : [])];
   return <>
+    <LossCard rows={T.losses} />
     <Card title={t('compare.title')} tip={[t('compare.tip'), source].filter(Boolean).join(' ')} testId="run3d-compare">
       {T.two_d.missing && <Alert severity="info" sx={{ py: 0, mb: 0.5, fontSize: 13 }}>{T.two_d.differs?.length ? t('missing2d.other_motor_named', { changes: list(T.two_d.differs) }) : t(`missing2d.${T.two_d.missing}`)}</Alert>}
       {T.two_d.checked === false && <Alert severity="warning" sx={{ py: 0, mb: 0.5, fontSize: 13 }}>{t('unchecked2d')}</Alert>}

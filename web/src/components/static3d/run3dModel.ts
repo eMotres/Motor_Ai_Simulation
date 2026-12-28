@@ -68,6 +68,21 @@ export function fieldsNeeded(id: string, have: readonly string[], arrows: boolea
   return out;
 }
 
+// ── losses as bars ──
+const LOSS_PARTS: Array<[string, string[]]> = [['copper', ['loss_copper_dc_W', 'loss_copper_ac_W', 'loss_copper_circulating_W']], ['iron', ['loss_iron_stator_W', 'loss_iron_rotor_W']], ['magnets', ['loss_magnet_W']], ['shaft', ['loss_shaft_W']], ['sleeve', ['loss_sleeve_W']]];
+export interface LossPart { key: string; w: number | null; more?: number; beside: number | null; rows: TableRow[]; open: string[] }
+/** The table of the losses in the parts of the 2-D loss card, the largest first.  What this run did not calculate stands below, without a number: the friction of the
+ *  bearings and of the air is never in a 3-D run.  `open`: rows of a part that are missing in its sum.  The 2-D number only where it is complete for the part. */
+export function lossParts(rows: readonly TableRow[]): LossPart[] {
+  const out = LOSS_PARTS.flatMap(([key, names]): LossPart[] => {
+    const mine = rows.filter((r) => names.includes(r.key)); if (!mine.length) return [];
+    const got = mine.filter((r) => r.value !== null), sum = (l: TableRow[]): number => l.reduce((a, r) => a + (r.value ?? 0), 0), ac = key === 'copper' ? sum(got.filter((r) => r.key !== 'loss_copper_dc_W')) : 0;
+    return [{ key, w: got.length ? sum(got) : null, ...(ac > 0 ? { more: ac } : {}), beside: mine.every((r) => r.ref !== null) ? mine.reduce((a, r) => a + (r.ref ?? 0), 0) : null, rows: mine, open: got.length ? mine.filter((r) => r.value === null).map((r) => r.key) : [] }];
+  });
+  const has = out.filter((p) => p.w !== null).sort((a, b) => (b.w ?? 0) - (a.w ?? 0)), none = out.filter((p) => p.w === null);
+  return has.length ? [...has, ...none, ...['bearings', 'windage'].map((key): LossPart => ({ key, w: null, beside: null, rows: [], open: [] }))] : [];
+}
+
 // ── parts ──
 export const KIND_ORDER = ['stator', 'coil', 'rotor', 'magnet', 'shaft', 'sleeve', 'housing', 'other'] as const;
 export function partGroups(regions: readonly Region[]): Array<{ kind: string; parts: Region[] }> {

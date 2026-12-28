@@ -361,6 +361,8 @@ def _made(mid: str, name: str, config: str) -> tuple[dict[str, Any], dict[str, A
     """``(model, state, folder)`` of the files made from one stored version for one configuration (empty: the main one)."""
     project = mid.startswith("prj-")
     p, meta = _project_model(mid) if project else _model(mid)
+    if project and not meta.get("die"):      # only a motor of the catalogue has files here; every other project model stays inside its project
+        raise HTTPException(404, "model not found")
     _file(p, name)
     try:
         configs = solidcraft_queue.configs_of(meta)

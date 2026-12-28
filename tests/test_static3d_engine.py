@@ -361,7 +361,7 @@ def test_the_period_is_there_with_one_picture(at_work):
     assert [s["electrical_deg"] for s in d["states"]] == pytest.approx([360.0 * j / n for j in range(n)])
     assert all(len(d["series"][k]) == n for k in ("torque_Nm", "flux_linkage_A_Wb", "emf_A_V"))
     assert np.mean(d["series"]["torque_Nm"]) == pytest.approx(d["numbers"]["torque_mean_Nm"]["value"])
-    assert {"B", "coil_J", "J", "demag_margin", "br_left_pct", "p_iron", "p_magnet", "p_solid"} <= set(run.fields(0)) and run.fields(1) == []
+    assert {"B", "coil_B", "coil_J", "coil_J_eddy", "coil_p", "J", "demag_margin", "br_left_pct", "p_iron", "p_magnet", "p_solid"} <= set(run.fields(0)) and run.fields(1) == []
 
 
 def test_the_current_works_against_the_voltage_of_the_magnets(at_work):
@@ -409,6 +409,45 @@ def test_the_pictures_hold_the_losses_of_the_table(at_work):
     for name, watts in (("p_iron", n["loss_iron_stator_W"] + n["loss_iron_rotor_W"]), ("p_magnet", n["loss_magnet_W"]), ("p_solid", n["loss_shaft_W"])):
         q = np.asarray(run.field(0, name), float).reshape(volume.shape)
         assert copies * float(np.nansum(q * volume)) == pytest.approx(watts, rel=1e-2), name
+
+
+def test_the_winding_carries_its_field_its_current_and_its_loss(at_work):
+    """On the cells of the copper: the watts of the table, the current of the strip through every cross-section, and the field of the mesh around it."""
+    spec, run, _told = at_work
+    d, c, n = run.doc, run.coil(), {k: v["value"] for k, v in run.doc["numbers"].items()}
+    copies, coils, volume = sum(not k["mirror_z"] for k in d["symmetry"]["copies"]), d["coils"], np.asarray(c["volume"], float)                      # a coil is there whole
+    p, J, uneven, B = (np.asarray(run.field(0, k), float) for k in ("coil_p", "coil_J", "coil_J_eddy", "coil_B"))
+    assert p.shape == J.shape == uneven.shape == (len(coils), volume.size) and B.shape == (3,) + p.shape and np.isfinite(B).all() and np.isfinite(p).all() and p.min() >= 0.0
+    copper = sum(n.get(k, 0.0) for k in ("loss_copper_dc_W", "loss_copper_ac_W", "loss_copper_circulating_W"))
+    assert copies * float((p * volume).sum()) == pytest.approx(copper, rel=1e-2)
+    told = d["solver"]["winding"]
+    assert told["loss_W"] == pytest.approx(copies * float((p * volume).sum()), rel=1e-4) and told["loss_apart_pct"] <= 1.0 and "copper_picture_apart" not in d["warnings"]
+    assert set(told["at_the_end_face"]) == {"in_the_last_slab_W_m3", "right_outside_W_m3"} and told["cells"] == volume.size
+    # through a cross-section goes the current of the strip, whichever way the coil is wound; the leads know no more than that
+    across = told["cells_across"] * told["cells_over_the_thickness"]
+    size = volume[c["part"] == 0].sum() / (np.ptp(np.asarray(c["x"], float)[2], axis=0)[c["part"] == 0].sum())                 # m2 of one cell
+    for i, q in enumerate(coils):
+        amps = d["states"][0]["current_A"][q["phase"]] * q["sense"]                             # of one coil
+        assert np.abs(J[i].reshape(-1, across).sum(1) * size - amps).max() < 1e-3 * max(abs(amps), 1.0) and np.abs(np.nan_to_num(uneven[i]).reshape(-1, across).sum(1) * size).max() < 1e-2
+        assert np.array_equal(np.isnan(uneven[i]), c["part"] == 3) and np.nanmax(np.abs(uneven[i])) > 0.0
+    # the field on the copper is the one the mesh has there
+    m = run.mesh()
+    corners, z = np.asarray(m["p2"], float)[:, np.asarray(m["t2"], int)], np.asarray(m["z"], float)
+    field = np.asarray(run.field(0, "B"), float).reshape(3, len(z) - 1, -1)
+    X, whole = np.asarray(c["x"], float).mean(1), 2.0 * math.pi / copies
+    a, b = [], []
+    for i, q in enumerate(coils):
+        t = math.radians(q["rot_deg"])
+        x, y = math.cos(t) * X[0] - math.sin(t) * X[1], math.sin(t) * X[0] + math.cos(t) * X[1]
+        for k in np.flatnonzero((np.arctan2(y, x) % (2.0 * math.pi) < whole) & (X[2] > 0.0))[::29]:
+            u, v, w = (corners[:, j] - np.array([[x[k]], [y[k]]]) for j in range(3))
+            s = np.stack([u[0] * v[1] - u[1] * v[0], v[0] * w[1] - v[1] * w[0], w[0] * u[1] - w[1] * u[0]])
+            there = np.flatnonzero(np.all(s >= 0.0, axis=0) | np.all(s <= 0.0, axis=0))
+            if there.size:
+                a.append(B[:, i, k])
+                b.append(field[:, np.searchsorted(z, X[2, k]) - 1, there[0]])
+    a, b = np.array(a), np.array(b)
+    assert len(a) > 100 and (a * b).sum() / math.sqrt((a * a).sum() * (b * b).sum()) > 0.95 and np.linalg.norm(a) == pytest.approx(np.linalg.norm(b), rel=0.05)
 
 
 def test_cancel_ends_a_run_over_a_period(tmp_path, monkeypatch):

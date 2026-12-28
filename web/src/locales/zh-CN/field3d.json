@@ -453,6 +453,7 @@
     "simplified_end_turns": "端部绕组为简化模型",
     "daxis_2d_elsewhere": "二维工况点的 d 轴与本模型求得的位置不一致；计算采用本模型自身的 d 轴",
     "magnets_still_losing": "计算结束时磁钢仍在退磁：实际损失不低于所示数值",
+    "copper_picture_apart": "线圈上显示的损耗密度之和与表中铜损相差超过 1 %：请以表中数值为准，不要使用该图",
     "work_apart": "平均转矩与一个周期内电流所做的功相差超过 1 %：请勿使用这些数值",
     "sleeve_currents_missing": "磁钢外的护套导电：其涡流损耗尚未计算",
     "sleeve_conductivity_unknown": "磁钢外护套的材料卡未给出电导率：其损耗未知，因此不给出合计",

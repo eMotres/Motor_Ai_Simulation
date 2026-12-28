@@ -269,7 +269,9 @@ def mesh_alone(req: PlanRequest, authorization: str = Header(default=None)):
                 with _JOBS.admit(MESH_KIND, priority=_JOBS.Priority.FIELD, target={"die": i.get("die"), "config": i.get("config")}):
                     R.run(ST.meshes_dir() / name, spec, lambda q: None, lambda: False, limits={"hours": 0.1}, poll_s=0.2)
             except R.RunFailed as e:
-                raise HTTPException(422, detail={"error": str(e), "problems": []}) from e
+                from motor_ai_sim.geometry_validation import slot_mouth_infeasibility
+                warn = slot_mouth_infeasibility(p["geometry"])          # a winding that does not fit is said in the words of the Geometry page
+                raise HTTPException(422, detail={"error": str(e), "problems": [], "warnings": [warn] if warn else []}) from e
             run = ST.open_run(name)
             ST.tidy_meshes()
     d = run.doc

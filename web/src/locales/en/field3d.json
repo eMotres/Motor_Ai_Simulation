@@ -514,5 +514,32 @@
     "magnet_conductivity_assumed": "The card of the magnet does not say how well it conducts: a rare-earth magnet is taken as a sintered one, a ferrite as an insulator",
     "delta_current_missing": "Delta winding: the current that circulates in the closed triangle, its copper loss and its braking torque are not calculated in 3-D yet",
     "delta_current_unsettled": "Delta winding: the current that circulates in the closed triangle did not settle: do not use the numbers"
+  },
+  "mesh3d": {
+    "title": "Mesh",
+    "link": "Mesh 3D",
+    "line": "{preset}, {gap} / {iron} mm",
+    "lineTip": "The preset, and the size of an element in the air gap and in the iron. They are chosen in Mesh > 3D, where the mesh is shown.",
+    "settingsTip": "The mesh Electromagnetic 3D uses for this motor. A preset fills every value here, the number of rotor angles and the tolerance; each can be changed. A new value builds the mesh again, without solving.",
+    "building": "Building the mesh",
+    "loading": "Loading the mesh",
+    "showGap": "Air gap",
+    "toRun": "To Electromagnetic 3D",
+    "cells": "Elements",
+    "cellsTip": "Prisms in the solved part: triangles of the cross-section times the layers along the shaft",
+    "unknowns": "Unknowns",
+    "unknownsTip": "Values the solver looks for at every step",
+    "gapRows": "Elements across the air gap",
+    "gapRowsTip": "Rows of elements from the rotor to the stator, counted on the finished mesh where they are fewest",
+    "sheet": "Triangles in the cross-section",
+    "sheetTip": "The same cross-section stands in every layer",
+    "layers": "Layers along the shaft",
+    "layersTip": "In the solved part, the air beyond the ends included",
+    "thin": "Elements across thin iron",
+    "thinTip": "Fewest elements across the narrow places of the iron, and how thick the iron is there. In colour: fewer than asked for; a Final run is not solved on such a mesh.",
+    "thinAt": "{n} at {at} mm",
+    "noThin": "no such place",
+    "memory": "Memory of a run",
+    "memoryTip": "Expected for a calculation on this mesh, scaled from measured runs"
   }
 }

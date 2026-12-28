@@ -6,9 +6,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import time
 from pathlib import Path
-from typing import Any, Dict, Mapping, Optional
+from typing import Any, Dict, Mapping, Optional, Sequence
 
 import numpy as np
 
@@ -27,16 +28,19 @@ def steps_of(settings: Mapping[str, Any]) -> int:
 
 
 def name_of(plan: Mapping[str, Any], motor_file: str) -> str:
-    """The same motor with the same mesh settings has the same name, and with it the same stored mesh."""
+    """The same motor with the same mesh settings has the same name, and with it the same stored mesh; another release builds its own."""
     s = plan["settings"]
     said = {"motor": hashlib.sha256(motor_file.encode("utf-8")).hexdigest(), "override": plan.get("override"), "materials": plan.get("materials"), "geometry": plan.get("geometry"),
-            "who": [plan["inputs"].get("die"), plan["inputs"].get("config")], "steps": steps_of(s), "version": plan["capabilities"].get("version"), **{k: s.get(k) for k in SETTINGS}}
+            "who": [plan["inputs"].get("die"), plan["inputs"].get("config")], "steps": steps_of(s), "version": [plan["capabilities"].get("version"), os.environ.get("MOTRES_BUILD_ID")], **{k: s.get(k) for k in SETTINGS}}
     return "m3d-" + hashlib.sha256(json.dumps(said, sort_keys=True, default=str).encode("utf-8")).hexdigest()[:20]
 
 
 def rows_over_the_gap(p2: np.ndarray, t2: np.ndarray, air: np.ndarray, radius: float, gap: float) -> Optional[int]:
     """Rows of elements one crosses at least on the way from the rotor to the stator: the shortest way along the edges of the elements in the gap.  ``air``: which
     triangles are air; lengths in one unit.  ``None`` when there is no way, so that nothing is told."""
+    # a rotor that turns has points of its own on the ring in the middle of the gap, on top of those of the stator: they count as one
+    _, one, same = np.unique(np.round(p2, 5), axis=1, return_index=True, return_inverse=True)
+    p2, t2 = p2[:, one], same.reshape(-1)[t2]
     r = np.hypot(p2[0], p2[1])
     lo, hi, tol = radius - 0.5 * gap, radius + 0.5 * gap, 0.05 * gap
     t = t2[:, air & np.all((r[t2] > lo - tol) & (r[t2] < hi + tol), axis=0)]
@@ -57,6 +61,15 @@ def rows_over_the_gap(p2: np.ndarray, t2: np.ndarray, air: np.ndarray, radius: f
     return None
 
 
+def _gap_rows(file: Path, regions: Sequence[Mapping[str, Any]], machine: Mapping[str, Any]) -> Optional[int]:
+    """Counted on the file the page draws, in the layer in the middle of the stack."""
+    with np.load(file) as m:
+        p, t, z, material = m["p2"] * 1e3, m["t2"], m["z"], m["material"]
+    layer = int(np.argmin(np.abs(0.5 * (z[1:] + z[:-1]))))
+    air = np.isin(material[layer], [r["id"] for r in regions if r["kind"] == "air"])
+    return rows_over_the_gap(p, t, air, float(machine["gap_radius_mm"]), float(machine["gap_mm"]))
+
+
 def build(spec: Mapping[str, Any], folder: Path) -> Dict[str, Any]:
     """Mesh, parts and winding of the request in ``folder``."""
     from . import engine as E
@@ -71,9 +84,8 @@ def build(spec: Mapping[str, Any], folder: Path) -> Dict[str, Any]:
         # a mesh to look at is shown also where a Final run would be refused for it: that is the moment to see it
         thin = G._thin_iron(m, {**spec, "head": {**spec["head"], "preset": KIND}}, out)
         G._Winding(m).describe(out)
-        air = {r["id"] for r in out.doc["regions"] if r["kind"] == "air"}
-        of, size = spec["head"]["machine"], out.doc["mesh"]
-        size["gap_rows"] = rows_over_the_gap(np.asarray(m.space.p) * 1e3, np.asarray(m.space.t), np.isin(np.asarray(m.model.material)[0], list(air)), float(of["gap_radius_mm"]), float(of["gap_mm"]))
+        size = out.doc["mesh"]
+        size["gap_rows"] = _gap_rows(folder / MESH, out.doc["regions"], spec["head"]["machine"])
         size["thin_iron"] = thin
     finally:
         m.release()

@@ -34,6 +34,14 @@ def test_the_rows_over_the_gap_are_counted(rows):
     assert M.rows_over_the_gap(*ring(rows)) == rows
 
 
+def test_the_two_halves_of_a_gap_that_slides_are_one_way():
+    """The rotor side and the stator side of the middle ring hold their own points in the same places."""
+    p, t, air, radius, gap = ring(2)
+    outer = np.hypot(*p[:, t].mean(axis=1)) > radius
+    twice = np.hstack([p, p])
+    assert M.rows_over_the_gap(twice, np.where(outer, t + p.shape[1], t), air, radius, gap) == 2
+
+
 def test_no_way_over_the_gap_is_no_number():
     assert M.rows_over_the_gap(*ring(3, slit=True)) is None
     p, t, air, radius, gap = ring(2)

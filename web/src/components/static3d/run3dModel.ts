@@ -24,6 +24,19 @@ export interface RunDoc {
   series: Record<string, number[]>; tables: Tables; inputs?: Record<string, unknown>; symmetry: { sector_deg: number; half_length: boolean };
 }
 export type Settings = Record<string, string | number | boolean>;
+/** The mesh of these settings, built without a solve. */
+export interface ThinIron { asked: number; places: number; across?: number; at_mm?: number; thinnest_mm?: number; few?: number }
+export interface MeshDoc {
+  run_id: string; regions: Region[]; symmetry: { sector_deg: number; half_length: boolean }; has_coil: boolean; warnings: string[]; seconds: number | null;
+  mesh: { kind: string; cells: number; points: number; unknowns: number | null; levels_mm?: number[]; gap_rows?: number | null; thin_iron?: ThinIron };
+}
+/** Settings that were typed, with the motor they were typed for ("die\nconfiguration"): lengths of one motor do not fit another. */
+export interface KeptSettings { of: string; s: Settings }
+export function keptSettings(raw: unknown): KeptSettings | null {
+  const k = raw as KeptSettings | null; if (!k || typeof k !== 'object' || typeof k.of !== 'string' || !k.s || typeof k.s !== 'object' || Array.isArray(k.s)) return null;
+  return Object.values(k.s).every((v) => ['string', 'number', 'boolean'].includes(typeof v)) ? { of: k.of, s: k.s } : null;
+}
+export const settingsOf = (k: KeptSettings | null, motor: string): Settings | null => (k && k.of === motor ? k.s : null);
 export interface Estimate { cells: number; unknowns: number; states: number; seconds: number | null; memory_gb: number | null; basis: { from: string; cells: number; seconds: number; gb: number | null; threads: number | null } | null; memory_basis: string | null; daxis_s?: number }
 export interface Capabilities { name: string; solve_types: string[]; coil_models: string[]; element_orders: number[]; symmetries: string[]; unused: Record<string, string[]> }
 export interface Inputs {
@@ -130,6 +143,10 @@ export function sectionsAt(list: readonly SectionDef[], p: readonly number[], re
 /** Another direction for it, in the same place of the list. */
 export const PICTURE_KINDS = ['z', 'x', 'y', 'free', 'cylinder'] as const;
 export const turnedInto = (s: SectionDef, kind: NewKind, reach: Reach, gapR: number): SectionDef => withMode(newSection(kind, s.id, reach, gapR), 'cut');
+/** Mesh > 3D opens cut across the middle of the shaft, seen from the front: the sheet, the slots and the air gap in one face. */
+export const meshSections = (reach: Reach, gapR: number): SectionDef[] => [{ ...newSection('z', 's1', reach, gapR), cut: true } as SectionDef, { ...newSection('sector', 's2', reach, gapR), on: false }];
+/** Without a field there is nothing to unroll: a cylinder is shown in the machine. */
+export const unflat = (list: readonly SectionDef[]): SectionDef[] => list.map((s) => (s.kind === 'cylinder' && s.flat ? { ...s, flat: false } : s));
 export const freeId = (list: readonly SectionDef[]): string => { let n = 1; while (list.some((s) => s.id === `s${n}`)) n++; return `s${n}`; };
 export function startSections(reach: Reach, gapR: number): SectionDef[] {
   return [newSection('sector', 's1', reach, gapR), { ...newSection('z', 's2', reach, gapR), on: false }, { ...newSection('free', 's3', reach, gapR), on: false }, newSection('cylinder', 's4', reach, gapR)];

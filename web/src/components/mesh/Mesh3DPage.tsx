@@ -1,321 +1,136 @@
 /**
- * Mesh > 3D — look at what `simulation/static3d` built, without solving: the
- * solid parts of the sector, or its volume mesh.  (Owner 2026-12-28: the top tab
- * "3D" is gone; the runs and their fields are Simulations > Electromagnetic 3D.)
- * Every control that changes what is TRUE about the picture (which sector, which
- * half, how much of the mesh survived the cap) states its answer on the status
- * line; the reasoning lives in a HelpTip, never in a paragraph.
+ * Mesh > 3D: the mesh Electromagnetic 3D solves the motor in work on, with its settings.
  *
- * The one rule this panel exists to enforce: the model is HALF A MACHINE — one
- * anti-periodic sector of the z >= 0 half — and nothing on screen is allowed to
- * suggest otherwise.  The sector banner is not dismissible, and the mirror and
- * repeat toggles are labelled as VIEWING transforms.
+ * The server builds it with the generator and the settings of a run, without solving (POST /api/static3d/runs/mesh): what stands here is counted on the finished mesh,
+ * not estimated.  The preset and the sizes are chosen here only; the calculation page shows them in one line with a link to this page.
  */
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Alert, Box, Button, Chip, Link, MenuItem, Select, ToggleButton, ToggleButtonGroup, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
-import {
-  Alert, Box, Chip, CircularProgress, FormControlLabel,
-  MenuItem, Select, Slider, Switch, ToggleButton, ToggleButtonGroup, Typography,
-} from '@mui/material';
-import { oneOf } from '../../lib/viewMemory';
+import { bool, shape } from '../../lib/viewMemory';
 import { useRememberedView } from '../../lib/useRememberedView';
-import HelpTip from '../common/HelpTip';
+import { useUIStore } from '../../stores/uiStore';
+import type { GeometryWarning } from '../../stores/geometryWarningStore';
 import GeometryWarningBanner from '../viewer3d/GeometryWarningBanner';
-import Static3DView from '../static3d/Static3DView';
-import { fetchGeometry, fetchMachine, fetchMesh, sectorTip, Static3DError } from '../static3d/api';
-import type { GeometryPayload, MachinePayload, SurfacePayload } from '../static3d/api';
+import { useNarrow } from '../common/useNarrow';
+import { FieldVolumeViewer, type FieldVolumeHandle, type MeshInfo, type SectionDef } from '../../modules/viewer3d';
+import { buildMesh, fetchCoil, fetchVolume } from '../static3d/run3dApi';
+import { RequestError } from '../static3d/requestError';
+import { meshSections, pictureSection, readSections, shown, thousands, turnedInto, unflat, type MeshDoc, type Plan, type RunDoc } from '../static3d/run3dModel';
+import Run3DSections, { PictureSection } from '../static3d/Run3DSections';
+import { useSettingRows } from '../static3d/settingRows';
+import { Card, Row, useParts } from '../static3d/run3dUi';
+import { PRESETS, refusal, useRun3DPlan, words } from '../static3d/useRun3DPlan';
 
-type Panel = 'geometry' | 'mesh';
-const PANELS = ['geometry', 'mesh'] as const;
-
-// 'live' = the machine currently loaded in the app (backend snapshots the
-// active config per request); a preset name from motor_presets.json pins a
-// specific frozen design instead.
-const PRESET = 'live';
-const FIDELITIES = ['coarse', 'medium', 'passport'] as const;
-
-const lbl = { fontSize: 11, color: 'var(--text-3)', whiteSpace: 'nowrap' } as const;
-const val = { fontSize: 11, color: 'var(--text-1)', fontWeight: 700 } as const;
-
-/** A number the user is meant to read, not admire. */
-const Stat: React.FC<{ k: string; v: React.ReactNode; tip?: React.ReactNode }> = ({ k, v, tip }) => (
-  <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-    <Typography sx={lbl}>{k}</Typography>
-    <Typography sx={val}>{v}</Typography>
-    {tip && <HelpTip title={tip} />}
-  </Box>
-);
+interface Look { surfaces: boolean; sections: boolean; mesh: boolean; air: boolean; whole: boolean }
+const LOOK: Look = { surfaces: true, sections: true, mesh: true, air: true, whole: true };
+const readLook = shape<Look>({ surfaces: bool, sections: bool, mesh: bool, air: bool, whole: bool });
+const SHOW = ['surfaces', 'sections', 'mesh', 'air'] as const;
+const NO_FIELDS: Record<string, ArrayBuffer> = {}, NO_FIELD = { field: '', part: 'mag' } as const, NO_REGIONS: MeshDoc['regions'] = [];
 
 const Mesh3DPage: React.FC = () => {
-  const { t } = useTranslation('field3d');
-  const [panel, setPanel] = useRememberedView<Panel>('mesh.3d.shows', 'mesh', oneOf(PANELS));
-  const [fidelity, setFidelity] = useState<string>('coarse');
+  const { t } = useTranslation('field3d'), narrow = useNarrow(), openTab = useUIStore((s) => s.setActiveTab);
+  const { plan, error: planError, preset, choose, change, title } = useRun3DPlan(), rows = useSettingRows(plan, change);
 
-  const [cutZ, setCutZ] = useState<number | null>(null);
-  const [cutTheta, setCutTheta] = useState<number | null>(null);
-  const [showAir, setShowAir] = useState(false);
-  const [wireframe, setWireframe] = useState(true);
-  const [fullRing, setFullRing] = useState(false);
-  const [mirrorZ, setMirrorZ] = useState(false);
-  const [modelledHalfOnly, setModelledHalfOnly] = useState(false);
-  const [showCoils, setShowCoils] = useState(true);
-  const [showEndTurns, setShowEndTurns] = useState(false);
-  const [showArrows, setShowArrows] = useState(true);
-  const [showGrid, setShowGrid] = useState(false);
-
-  const [machine, setMachine] = useState<MachinePayload | null>(null);
-  const [geom, setGeom] = useState<GeometryPayload | null>(null);
-  const [surface, setSurface] = useState<SurfacePayload | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<unknown>(null);
-
-  const MATERIALS = 'stage_a';
-
-  // ---- loads -------------------------------------------------------------
+  // ── the mesh: one request at a time, and only the newest wish waits ──
+  const [doc, setDoc] = useState<MeshDoc | null>(null), [error, setError] = useState<string | null>(null), [unbuilt, setUnbuilt] = useState<GeometryWarning[]>([]), [building, setBuilding] = useState(false);
+  const wish = useRef<Plan | null>(null), asking = useRef(false), alive = useRef(true);
+  useEffect(() => { alive.current = true; return () => { alive.current = false; wish.current = null; }; }, []);
   useEffect(() => {
-    let dead = false;
-    fetchMachine(PRESET, MATERIALS)
-      .then((m) => { if (!dead) setMachine(m); })
-      .catch((e) => { if (!dead) setErr(e); });
-    return () => { dead = true; };
-  }, []);
+    if (!plan) return; wish.current = plan; if (asking.current) return; asking.current = true;
+    void (async () => {
+      while (wish.current && alive.current) {
+        const p = wish.current; wish.current = null; setBuilding(true);
+        try { const d = await buildMesh(p.preset, p.settings); if (!alive.current) break; if (!wish.current) { setDoc((old) => (old?.run_id === d.run_id ? old : d)); setError(null); setUnbuilt([]); } }
+        catch (e) { if (alive.current && !wish.current) { setDoc(null); setError(refusal(t, e)); setUnbuilt(e instanceof RequestError ? e.warnings : []); } }
+      }
+      asking.current = false; if (alive.current) setBuilding(false);
+    })();
+  }, [plan, t]);
 
-  // Dragging a cut slider fires a request per step, and they do NOT come back in
-  // order.  Without this guard the panel settles on whichever response happened
-  // to land last — which is how the status line ends up reporting 12 828 faces
-  // for a cut that has 7 788.  A number beside a picture that describes a
-  // DIFFERENT picture is the exact failure this tab exists to avoid.
-  const seq = useRef(0);
-  const begin = () => { setBusy(true); setErr(null); return ++seq.current; };
-  const current = (n: number) => n === seq.current;
-
-  const loadGeometry = useCallback(() => {
-    const n = begin();
-    fetchGeometry(PRESET, MATERIALS)
-      .then((d) => { if (current(n)) setGeom(d); })
-      .catch((e) => { if (current(n)) setErr(e); })
-      .finally(() => { if (current(n)) setBusy(false); });
-  }, []);
-
-  const loadMesh = useCallback(() => {
-    const n = begin();
-    fetchMesh(PRESET, MATERIALS, fidelity, { z: cutZ, theta: cutTheta }, showAir, 35000)
-      .then((d) => { if (current(n)) setSurface(d); })
-      .catch((e) => { if (current(n)) setErr(e); })
-      .finally(() => { if (current(n)) setBusy(false); });
-  }, [fidelity, cutZ, cutTheta, showAir]);
-
+  const id = doc?.run_id ?? '', hasCoil = !!doc?.has_coil;
+  const [mesh, setMesh] = useState<ArrayBuffer | null>(null), [coil, setCoil] = useState<ArrayBuffer | null>(null), [info, setInfo] = useState<MeshInfo | null>(null), [viewError, setViewError] = useState<string | null>(null);
   useEffect(() => {
-    if (panel === 'geometry' && !geom) loadGeometry();
-    if (panel === 'mesh') loadMesh();
-    // The conductors travel beside the mesh: the geometry is needed here even when the Geometry panel was never opened.  Not through `begin()`: that
-    // would make the mesh's own answer look stale.
-    if (panel !== 'geometry' && !geom) fetchGeometry(PRESET, MATERIALS).then(setGeom).catch(() => undefined);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [panel, fidelity, cutZ, cutTheta, showAir]);
+    setMesh(null); setCoil(null); setInfo(null); setViewError(null); if (!id) return undefined; const stop = new AbortController();
+    void Promise.all([fetchVolume(id, stop.signal), hasCoil ? fetchCoil(id, stop.signal) : null]).then(([m, c]) => { if (!stop.signal.aborted) { setCoil(c); setMesh(m); } }).catch((e: unknown) => { if (!stop.signal.aborted) setViewError(words(e)); });
+    return () => stop.abort();
+  }, [id, hasCoil]);
 
-  // ---- derived -----------------------------------------------------------
-  const sector = machine?.machine ?? surface?.sector ?? geom?.machine ?? null;
-  const sectorDeg = sector?.sector_deg ?? 180;
-  const nSectors = sector?.n_sectors ?? 2;
-  const radius = (sector?.stator_od_mm ?? 40) / 2;
-  const stackHalf = (sector?.stack_mm ?? 12) / 2;
-  // What the cut slider is allowed to reach: the modelled half-stack plus the
-  // end-turn band — i.e. the part of z that HAS a machine in it.
-  const cutZMax = Math.max(1, Math.round(10 * (stackHalf + (geom?.coils.end_turn_band_mm ?? 0))) / 10);
+  // ── the picture ──
+  const [look, setLook] = useRememberedView<Look>('mesh.3d.look', LOOK, (raw) => ({ ...LOOK, ...(readLook(raw) ?? {}) }));
+  const [sections, setSections] = useRememberedView<SectionDef[] | null>('mesh.3d.sections', null, readSections);
+  const [moving, setMoving] = useRememberedView<string | null>('mesh.3d.moving', null, (raw) => (typeof raw === 'string' && raw.length < 20 ? raw : null)), [handle, setHandle] = useState<string | null>(null);
+  const viewer = useRef<FieldVolumeHandle>(null), M = plan?.machine;
+  const reach = useMemo(() => info?.extent ?? { r: (M?.od_mm ?? 40) / 2, z0: -(M?.stack_mm ?? 10) / 2, z1: (M?.stack_mm ?? 10) / 2 }, [info, M]), gapR = Number((M?.gap_radius_mm ?? reach.r * 0.6).toFixed(2));
+  const list = useMemo(() => unflat(sections ?? meshSections(reach, gapR)), [sections, reach, gapR]);
+  const inHand = look.sections ? list.find((s) => s.id === moving && s.on) ?? null : null;
+  const takeSection = (): void => {
+    if (inHand) { setSections(list.map((s) => (s === inHand ? { ...s, on: false } : s))); setMoving(null); return; }
+    const got = pictureSection(list, reach, gapR); if (!got) return; setSections(got.list); setMoving(got.id); setLook({ ...look, sections: true });
+  };
+  const regions = useMemo(() => (info?.regions ?? doc?.regions ?? NO_REGIONS) as RunDoc['regions'], [info, doc]), { partName, colours, tree } = useParts(regions);
+  /** the gap from close by, in the plane that is cut there */
+  const showGap = useCallback(() => {
+    const got = pictureSection(list, reach, gapR), cut = got?.list.find((s) => s.id === got.id); if (!got || !cut || cut.kind !== 'z') return;
+    setSections(got.list); setLook({ ...look, sections: true, mesh: true, air: true }); const a = Math.PI / 4;
+    viewer.current?.view('top'); viewer.current?.closeUp([gapR * Math.cos(a), gapR * Math.sin(a), cut.pos], 6 * (M?.gap_mm ?? 0.5));
+  }, [list, reach, gapR, look, M, setSections, setLook]);
+  const picSection = inHand && mesh && <PictureSection under={narrow} s={inHand} reach={reach} gapR={gapR} onChange={(n) => setSections(list.map((s) => (s.id === n.id ? n : s)))} onKind={(k) => { const n = turnedInto(inHand, k, reach, gapR); setSections(list.map((s) => (s.id === n.id ? n : s))); setHandle(k === 'free' ? n.id : null); }} onClose={takeSection} />;
 
-  const shown: SurfacePayload | null = panel === 'mesh' ? surface : null;
-
-  const counts = shown?.counts;
-
-  return (
-    <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0, gap: 0.75, p: 1 }}>
-
-      {/* ── the one thing that must never scroll off; nothing is said of a motor that is not there */}
-      {sector && <Box sx={{
-        display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap',
-        px: 1, py: 0.5, borderRadius: 1, bgcolor: 'rgba(59,130,246,0.10)',
-        border: '1px solid #1d4ed8',
-      }}>
-        <Typography sx={{ fontSize: 11.5, fontWeight: 700, color: 'primary.main' }}>
-          {sectorDeg}° sector, {sector.antiperiodic ? 'anti-periodic' : 'periodic'} — the machine is {nSectors}× this
-          {panel !== 'geometry' || modelledHalfOnly ? `, and z ≥ 0 only (mirror plane at z = 0)` : ''}
-        </Typography>
-        <HelpTip title={sectorTip(sector)} />
-        {machine?.passport?.match?.matches === false && (
-          <Chip size="small" color="warning" label="passport is for a different geometry"
-            sx={{ height: 18, fontSize: 10 }} />
-        )}
-      </Box>}
-
-      {/* ── selector row ─────────────────────────────────────────────────── */}
-      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, flexWrap: 'wrap' }}>
-        <ToggleButtonGroup size="small" exclusive value={panel} onChange={(_, v: Panel | null) => { if (v) setPanel(v); }} aria-label={t('tab.label')} data-testid="mesh3d-shows">
-          {PANELS.map((id) => <ToggleButton key={id} value={id} sx={{ px: 1, py: 0.25, fontSize: 13, textTransform: 'none' }}>{t(`tab.${id}`)}</ToggleButton>)}
-        </ToggleButtonGroup>
-        {panel !== 'geometry' && (
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-            <Typography sx={lbl}>mesh</Typography>
-            <Select size="small" value={fidelity} onChange={(e) => setFidelity(String(e.target.value))}
->
-              {FIDELITIES.map((f) => (
-                <MenuItem key={f} value={f} sx={{ fontSize: 11 }}>{f}</MenuItem>
-              ))}
-            </Select>
-            <HelpTip title={machine ? Object.entries(machine.fidelities).map(([k, v]) => `${k}: h_gap ${v.h_gap} mm, h_solid ${v.h_solid} mm, P${v.order}, ${v.n_stack}+${v.n_cap} axial layers — ${v.note}`).join(' · ') : 'mesh size and element order'} />
-          </Box>
-        )}
-
-        <Box sx={{ flex: 1 }} />
-
-        <FormControlLabel sx={{ m: 0 }} control={
-          <Switch size="small" checked={fullRing} onChange={(e) => setFullRing(e.target.checked)} />
-        } label={<Typography sx={lbl}>repeat ×{nSectors}</Typography>} />
-        <FormControlLabel sx={{ m: 0 }} control={
-          <Switch size="small" checked={mirrorZ} onChange={(e) => setMirrorZ(e.target.checked)} />
-        } label={<Typography sx={lbl}>mirror z</Typography>} />
-        <HelpTip title="Viewing transforms of the ONE solved sector — the copies carry no information the solve did not have. |B| is identical in every copy by anti-periodicity and by the z = 0 mirror plane, which is why a magnitude may be mirrored; no signed component is drawn." />
-      </Box>
-
-      {/* ── cut planes and view switches ─────────────────────────────────── */}
-      {panel !== 'geometry' ? (
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, flexWrap: 'wrap' }}>
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, minWidth: 210 }}>
-            <Typography sx={lbl}>cut z</Typography>
-            {/* Range is the MACHINE, not the box.  It used to run to z_box
-                (40 mm on this motor) while the modelled half-stack ends at
-                6 mm and the end-turn band at 8.8 — so five sixths of the
-                travel cut nothing but far-field air, and the slider read as
-                broken ("cut z doesn't work" at 27.5 mm, which is 4.5 stack
-                halves above the iron).  Full-box travel is not useful: there
-                is nothing out there to cut. */}
-            <Slider size="small" min={0} max={cutZMax} step={0.1}
-              value={cutZ ?? cutZMax}
-              onChange={(_, v) => setCutZ(Number(v) >= cutZMax ? null : Number(v))}
-              sx={{ width: 110 }} />
-            <Typography sx={val}>{cutZ === null ? 'off' : `${cutZ} mm`}</Typography>
-            <HelpTip title={`Keeps only the tets whose centroid sits below this z. The model spans 0 (mirror plane) to ${cutZMax.toFixed(1)} mm — the half stack plus the end-turn band — so that is the whole travel; above it there is only air. Full right = off.`} />
-          </Box>
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, minWidth: 210 }}>
-            <Typography sx={lbl}>cut θ</Typography>
-            <Slider size="small" min={0} max={sectorDeg} step={5}
-              value={cutTheta ?? sectorDeg}
-              onChange={(_, v) => setCutTheta(Number(v) >= sectorDeg ? null : Number(v))}
-              sx={{ width: 110 }} />
-            <Typography sx={val}>{cutTheta === null ? 'off' : `${cutTheta}°`}</Typography>
-          </Box>
-          <HelpTip title="A cut drops whole tets whose centroid is on the far side, so the exposed face is jagged by exactly one element — nothing is re-meshed or interpolated to make it flat." />
-          {panel === 'mesh' && (
-            <>
-              <FormControlLabel sx={{ m: 0 }} control={
-                <Switch size="small" checked={wireframe} onChange={(e) => setWireframe(e.target.checked)} />
-              } label={<Typography sx={lbl}>edges</Typography>} />
-              <HelpTip title="Draws the triangle EDGES of the surface being shown — the mesh lines themselves, so you can see element size and shape rather than infer it from the shading. It is the drawn surface only (the boundary faces of the tets), not the interior of the volume mesh. With air on it also outlines the air elements, which is what turns the picture into a web of lines." />
-              <FormControlLabel sx={{ m: 0 }} control={
-                <Switch size="small" checked={showAir} onChange={(e) => setShowAir(e.target.checked)} />
-              } label={<Typography sx={lbl}>air</Typography>} />
-              <HelpTip title="Air is off by default: the mesh is ~69 % air by element count and drawn whole it buries the machine. Switched on, only the air within 1.2 × the stator radius is drawn — the gap and the end region, not the far field." />
-            </>
-          )}
-        </Box>
-      ) : (
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, flexWrap: 'wrap' }}>
-          <FormControlLabel sx={{ m: 0 }} control={
-            <Switch size="small" checked={showCoils} onChange={(e) => setShowCoils(e.target.checked)} />
-          } label={<Typography sx={lbl}>conductors</Typography>} />
-          <FormControlLabel sx={{ m: 0 }} control={
-            <Switch size="small" checked={showEndTurns} onChange={(e) => setShowEndTurns(e.target.checked)} />
-          } label={<Typography sx={lbl}>end-turn band{geom ? ` (${geom.coils.end_turn_band_mm.toFixed(1)} mm)` : ''}</Typography>} />
-          <HelpTip title="The winding is modelled as a source field T, not as a swept solid: what is real is the copper cross-section and the axial BAND the end turns occupy (h_ew = tooth_width/2 + wire_width/2 — the same length the 2D copper-loss model has always charged for). A bent-wire bundle would be an illustration, not the model." />
-          <FormControlLabel sx={{ m: 0 }} control={
-            <Switch size="small" checked={showArrows} onChange={(e) => setShowArrows(e.target.checked)} />
-          } label={<Typography sx={lbl}>magnetisation</Typography>} />
-          <HelpTip title="Spoke PM: M is TANGENTIAL and alternates pole to pole. Each arrow is that magnet's own M vector as fem_solver_2d.build_materials set it." />
-          <FormControlLabel sx={{ m: 0 }} control={
-            <Switch size="small" checked={modelledHalfOnly} onChange={(e) => setModelledHalfOnly(e.target.checked)} />
-          } label={<Typography sx={lbl}>modelled half only</Typography>} />
-          <FormControlLabel sx={{ m: 0 }} control={
-            <Switch size="small" checked={showGrid} onChange={(e) => setShowGrid(e.target.checked)} />
-          } label={<Typography sx={lbl}>grid</Typography>} />
-        </Box>
-      )}
-
-      {err != null && (err instanceof Static3DError && err.warnings.length
-        ? <GeometryWarningBanner warnings={err.warnings} refused />
-        : <Alert severity="error" sx={{ fontSize: 11, py: 0, whiteSpace: 'pre-line' }}>{err instanceof Error ? err.message : String(err)}</Alert>)}
-
-      {/* ── the canvas ───────────────────────────────────────────────────── */}
-      <Box sx={{ position: 'relative', flex: 1, minHeight: 320, border: '1px solid var(--line)', borderRadius: 1, overflow: 'hidden' }}>
-        {/* The winding travels into EVERY view now.  It used to be dropped
-            outside the geometry panel, so the mesh and the field showed a
-            machine with no copper in it — when the answer is that the copper
-            is real but NOT MESHED: the scalar-potential model carries the
-            current as a source field (curl T = J), so there is no conductor
-            region to colour.  Drawn translucent beside a field map, and the
-            note under the view says so. */}
-        <Static3DView
-          sourceKey={`static3d:${panel}:${radius}`}
-          geom={geom}
-          surface={shown}
-          scale={null}
-          vectors={null}
-          wireframe={panel === 'mesh' && wireframe}
-          showCoils={showCoils}
-          showEndTurns={showEndTurns}
-          showMagnetArrows={showArrows}
-          fullRing={fullRing}
-          mirrorZ={mirrorZ}
-          modelledHalfOnly={modelledHalfOnly}
-          sectorDeg={sectorDeg}
-          nSectors={nSectors}
-          antiperiodic={sector?.antiperiodic ?? true}
-          radiusMm={radius}
-          showGrid={showGrid}
-        />
-        {busy && (
-          <Box sx={{
-            position: 'absolute', inset: 0, display: 'flex', alignItems: 'center',
-            justifyContent: 'center', gap: 1, bgcolor: 'rgba(6,13,23,0.65)', zIndex: 5,
-          }}>
-            <CircularProgress size={26} />
-            <Typography sx={{ fontSize: 11.5, color: 'var(--text-2)' }}>
-              {panel === 'mesh' ? 'building the tet mesh (gmsh) — first time only' : 'loading'}
-            </Typography>
-          </Box>
-        )}
-      </Box>
-
-      {/* ── the status line: what is on screen, in numbers ───────────────── */}
-      <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, flexWrap: 'wrap', px: 0.5 }}>
-        {sector && (
-          <Stat k="machine" v={`${sector.num_slots}s/${sector.num_poles}p · OD ${sector.stator_od_mm.toFixed(1)} · stack ${sector.stack_mm} mm`}
-            tip={`gap ${sector.air_gap_mm.toFixed(2)} mm, Br ${sector.Br_T} T, magnet ${sector.materials?.magnet ?? '?'} — ${machine?.materials_note ?? ''}`} />
-        )}
-        {panel === 'geometry' && geom && (
-          <Stat k="bodies" v={`${geom.regions.length} regions · ${geom.coils.n_sides_sector} of ${geom.coils.n_sides_full_ring} conductors`}
-            tip={`the CAD cross-section clipped to the sector — the same polygons the 2D solver meshes. ${geom.coils.note}`} />
-        )}
-        {/* Why the copper carries no mesh lines, said where the question gets
-            asked instead of left to be discovered by looking. */}
-        {panel !== 'geometry' && geom && showCoils && (
-          <Stat k="copper" v={`${geom.coils.n_sides_sector} conductors · not meshed`}
-            tip={"There are ZERO copper elements in this model — the mesh is stator, rotor, shaft, magnets and air. A total-scalar-potential formulation cannot carry a current as a conducting region: the winding enters as a SOURCE FIELD T with curl T = J (simulation/static3d/winding3d.py), assembled as the integral of T · curl v. So the copper you see is the CAD solid, drawn for position and scale, and it has no mesh to show. It is translucent beside a field map for the same reason: nothing was solved inside it."} />
-        )}
-        {counts && (
-          <>
-            <Stat k="volume mesh" v={`${counts.tets.toLocaleString()} tets · ${counts.nodes.toLocaleString()} nodes`}
-              tip={`${counts.tets_solid.toLocaleString()} solid, ${counts.tets_air.toLocaleString()} air. Cross-section ${counts.n_tri_2d} triangles × ${counts.axial_layers} axial layers. This is the MODEL; the picture is its surface.`} />
-            <Stat k="drawn" v={`${shown!.faces_shown.toLocaleString()} of ${shown!.faces_total.toLocaleString()} surface faces`}
-              tip="surface = material interfaces and the cut planes. Interior faces between two tets of the same region are never shipped." />
-            {shown!.decimated && (
-              <Chip size="small" color="warning" sx={{ height: 18, fontSize: 10 }}
-                label={`decimated to ${shown!.max_tris.toLocaleString()}`} />
-            )}
-          </>
-        )}
-      </Box>
+  // ── what the mesh is ──
+  const m = doc?.mesh, thin = m?.thin_iron, layers = m?.levels_mm ? m.levels_mm.length - 1 : null, memory = plan?.estimate?.memory_gb ?? null, caps = plan?.capabilities;
+  const fact = (key: string, value: React.ReactNode, warn = false): React.ReactNode => <Row label={t(`mesh3d.${key}`)} tip={t(`mesh3d.${key}Tip`)}><Typography data-testid={`mesh3d-${key}`} sx={{ fontSize: 13, fontWeight: 700, color: warn ? 'warning.main' : undefined }}>{value}</Typography></Row>;
+  const facts = <Card title={t('mesh3d.title')} testId="mesh3d-facts" right={building ? <Chip size="small" label={t('mesh3d.building')} data-testid="mesh3d-building" /> : undefined}>
+    {fact('cells', m ? thousands(m.cells) : '–')}
+    {fact('unknowns', m?.unknowns ? thousands(m.unknowns) : '–')}
+    {fact('gapRows', m?.gap_rows ?? '–')}
+    {fact('sheet', m && layers ? thousands(m.cells / layers) : '–')}
+    {fact('layers', layers ?? '–')}
+    {!!thin?.asked && fact('thin', thin.across !== undefined ? t('mesh3d.thinAt', { n: Number(thin.across.toFixed(1)), at: Number((thin.at_mm ?? 0).toFixed(2)) }) : t('mesh3d.noThin'), !!thin.few)}
+    {fact('memory', memory !== null ? `${memory} GB` : t('expected.noMemory'))}
+  </Card>;
+  const settings = <Card title={t('settings.title')} tip={t('mesh3d.settingsTip')} testId="mesh3d-settings" right={
+    <ToggleButtonGroup exclusive size="small" value={plan?.preset ?? preset} onChange={(_, v) => { if (v) choose(v as 'quick' | 'final'); }} aria-label={t('settings.presets')}>
+      {PRESETS.map((p) => <ToggleButton key={p} value={p} sx={{ px: 1.25, py: 0.25, textTransform: 'none', fontSize: 13 }}>{t(`preset.${p}`)}</ToggleButton>)}
+    </ToggleButtonGroup>}>
+    {rows && caps && <>
+      {rows.choice('symmetry', ['sector_half', 'sector'], caps.symmetries)}
+      {shown('element_order', caps) && rows.choice('element_order', [1, 2], caps.element_orders)}
+      {rows.box('h_gap_mm', 'mm')}{rows.box('h_solid_mm', 'mm')}{shown('n_thin', caps) && rows.box('n_thin')}{rows.box('h_end_mm', 'mm')}
+      {rows.several('slabs', ['h_stack_mm', 'h_winding_mm'], 'mm')}
+      {rows.several('layers', ['layers_stack', 'layers_end', 'layers_air'])}
+      {rows.several('air', ['air_radial', 'air_axial'], '× R')}
+    </>}
+    {unbuilt.length > 0 ? <GeometryWarningBanner warnings={unbuilt} refused /> : (error ?? planError) && <Alert severity="error" data-testid="mesh3d-error" sx={{ py: 0, my: 0.5, fontSize: 13 }}>{error ?? planError}</Alert>}
+    <Link component="button" type="button" underline="hover" onClick={() => openTab('static3d')} data-testid="mesh3d-to-run" sx={{ fontSize: 13, mt: 0.5 }}>{t('mesh3d.toRun')}</Link>
+  </Card>;
+  const picture = <Box sx={{ bgcolor: 'background.paper', border: '1px solid', borderColor: 'divider', borderRadius: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
+    <Box data-testid="mesh3d-toolbar" sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 0.75, p: 0.75, borderBottom: '1px solid', borderColor: 'divider' }}>
+      <ToggleButtonGroup size="small" value={SHOW.filter((k) => look[k])} onChange={(_, v: string[]) => setLook({ ...look, ...Object.fromEntries(SHOW.map((k) => [k, v.includes(k)])) })} aria-label={t('toolbar.show')}>
+        {SHOW.map((k) => <ToggleButton key={k} value={k} sx={{ px: 1, py: 0.25, fontSize: 13, textTransform: 'none' }}>{t(`toolbar.${k}`)}</ToggleButton>)}
+      </ToggleButtonGroup>
+      <Button size="small" variant={inHand ? 'contained' : 'outlined'} disabled={!mesh || (!inHand && !pictureSection(list, reach, gapR))} onClick={takeSection} data-testid="mesh3d-section-button" sx={{ textTransform: 'none' }}>{t('section.button')}</Button>
+      <Button size="small" variant="outlined" disabled={!mesh || !info} onClick={showGap} data-testid="mesh3d-gap" sx={{ textTransform: 'none' }}>{t('mesh3d.showGap')}</Button>
+      <Select size="small" value={look.whole ? 'whole' : 'solved'} onChange={(e) => setLook({ ...look, whole: e.target.value === 'whole' })} inputProps={{ 'aria-label': t('toolbar.extent') }}><MenuItem value="whole">{t('toolbar.whole')}</MenuItem><MenuItem value="solved">{t('toolbar.solved')}</MenuItem></Select>
     </Box>
-  );
+    {viewError && <Alert severity="error" sx={{ m: 0.75 }}>{viewError}</Alert>}
+    <Box sx={{ position: 'relative', height: narrow ? '62vh' : 'clamp(460px, 70vh, 900px)' }}>
+      <FieldVolumeViewer ref={viewer} sourceKey={`${plan?.inputs.die ?? ''}/${plan?.inputs.config ?? ''}`} mesh={mesh} coil={coil} fields={NO_FIELDS} fieldsKey="" quantity={NO_FIELD} smooth={false} whole={look.whole} bodies={look.surfaces} look="solid" faces={look.sections} air={look.air}
+        arrows={false} lines={false} meshLines={look.mesh} sections={look.sections ? list : []} arrowStep={reach.r / 20} lineRadius={gapR} scale={null} log={false} unit="" title={title} colours={colours} tree={tree} treeTitle={t('parts')} partName={partName}
+        noValueText="" contextLostText={t('contextLost')} handle={handle} onHandle={(sid, normal, pos) => setSections(list.map((s) => (s.id === sid && s.kind === 'free' ? { ...s, normal, pos } : s)))} onInfo={setInfo} onError={setViewError} />
+      {!narrow && picSection}
+      {(building || (!!id && !mesh && !viewError)) && <Box sx={{ position: 'absolute', left: 0, right: 0, bottom: 10, textAlign: 'center', pointerEvents: 'none' }}><Chip size="small" label={t(building ? 'mesh3d.building' : 'mesh3d.loading')} /></Box>}
+    </Box>
+    {narrow && picSection}
+  </Box>;
+  const cuts = <Box sx={{ bgcolor: 'background.paper', border: '1px solid', borderColor: 'divider', borderRadius: 1, p: 1.25, minWidth: 0 }}><Run3DSections list={list} reach={reach} gapR={gapR} handle={handle} onHandle={setHandle} onChange={(l) => setSections(l)} /></Box>;
+  const column = { display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0 } as const;
+  return <Box data-testid="mesh3d-page" sx={{ ...column, p: { xs: 0.75, sm: 1 }, overflow: 'auto', height: '100%', '& > *': { flexShrink: 0 } }}>
+    <Box sx={{ display: 'grid', gap: 1, alignItems: 'start', gridTemplateColumns: narrow ? 'minmax(0, 1fr)' : 'minmax(290px, 320px) minmax(0, 1fr)' }}>
+      {/* on a phone the picture comes first, its numbers and settings under it */}
+      <Box sx={{ ...column, order: narrow ? 3 : 0 }}>{narrow ? <>{facts}{settings}</> : <>{settings}{facts}</>}</Box>
+      <Box sx={{ ...column, order: 1 }}>{picture}{cuts}</Box>
+    </Box>
+  </Box>;
 };
-
 export default Mesh3DPage;

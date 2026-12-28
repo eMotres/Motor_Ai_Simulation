@@ -30,7 +30,7 @@ export const PictureSection: React.FC<{ s: SectionDef; reach: Reach; gapR: numbe
   </Box>;
 };
 
-export interface SectionsProps { list: SectionDef[]; reach: Reach; gapR: number; handle: string | null; onHandle: (id: string | null) => void; onChange: (list: SectionDef[]) => void; onEndFace: (side: 'front' | 'rear' | null) => void }
+export interface SectionsProps { list: SectionDef[]; reach: Reach; gapR: number; handle: string | null; onHandle: (id: string | null) => void; onChange: (list: SectionDef[]) => void; /** absent: a mesh alone, without a field */ onEndFace?: (side: 'front' | 'rear' | null) => void }
 const Run3DSections: React.FC<SectionsProps> = ({ list, reach, gapR, handle, onHandle, onChange, onEndFace }) => {
   const { t } = useTranslation('field3d');
   const [menu, setMenu] = useState<HTMLElement | null>(null), [ends, setEnds] = useState<HTMLElement | null>(null);
@@ -57,16 +57,16 @@ const Run3DSections: React.FC<SectionsProps> = ({ list, reach, gapR, handle, onH
   };
   return <Box data-testid="run3d-sections">
     <Box sx={{ display: 'flex', alignItems: 'center', mb: 0.5 }}><Typography component="h3" sx={{ fontSize: 14, fontWeight: 700, flex: 1 }}>{t('section.title')}</Typography>
-      <Tooltip title={t('section.endFaceTip')} arrow><Button size="small" variant="outlined" data-testid="run3d-end-face" onClick={(e) => setEnds(e.currentTarget)} sx={{ textTransform: 'none', mr: 0.75 }}>{t('section.endFace')}</Button></Tooltip>
+      {onEndFace && <><Tooltip title={t('section.endFaceTip')} arrow><Button size="small" variant="outlined" data-testid="run3d-end-face" onClick={(e) => setEnds(e.currentTarget)} sx={{ textTransform: 'none', mr: 0.75 }}>{t('section.endFace')}</Button></Tooltip>
       <Menu open={!!ends} anchorEl={ends} onClose={() => setEnds(null)}>{(['front', 'rear'] as const).map((side) => <MenuItem key={side} sx={{ fontSize: 13 }} onClick={() => { setEnds(null); onEndFace(side); }}>{t(`section.${side}`)}</MenuItem>)}
-        {list.some((s) => s.id === 'face') && <MenuItem sx={{ fontSize: 13 }} data-testid="run3d-end-face-off" onClick={() => { setEnds(null); onEndFace(null); }}>{t('section.endFaceOff')}</MenuItem>}</Menu>
+        {list.some((s) => s.id === 'face') && <MenuItem sx={{ fontSize: 13 }} data-testid="run3d-end-face-off" onClick={() => { setEnds(null); onEndFace(null); }}>{t('section.endFaceOff')}</MenuItem>}</Menu></>}
       <Button size="small" variant="outlined" disabled={list.length >= MAX_SECTIONS} onClick={(e) => setMenu(e.currentTarget)} sx={{ textTransform: 'none' }}>{t('section.add')}</Button>
       <Menu open={!!menu} anchorEl={menu} onClose={() => setMenu(null)}>{NEW_KINDS.map((k) => <MenuItem key={k} sx={{ fontSize: 13 }} onClick={() => { const s = newSection(k, freeId(list), reach, gapR); onChange([...list, s]); if (k === 'free') onHandle(s.id); setMenu(null); }}>{t(`section.${k}`)}</MenuItem>)}</Menu></Box>
     {list.map((s) => <Box key={s.id} data-testid={`run3d-section-${s.kind}`} sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 0.75, borderTop: '1px solid', borderColor: 'divider', py: 0.25 }}>
       <Checkbox size="small" checked={s.on} onChange={(e) => put({ ...s, on: e.target.checked })} slotProps={{ input: { 'aria-label': t(`section.${s.kind}`) } }} sx={{ p: 0.5 }} />
       <Typography sx={{ fontSize: 13, fontWeight: 600, width: 84 }}>{t(`section.${s.kind}`)}</Typography>{where(s)}
       <Select size="small" value={modeOf(s)} disabled={modesOf(s).length < 2} onChange={(e) => put(withMode(s, e.target.value as SectionMode))} inputProps={{ 'aria-label': `${t(`section.${s.kind}`)}, ${t('section.mode')}` }} sx={{ minWidth: 116 }}>
-        {modesOf(s).map((m) => <MenuItem key={m} value={m}>{t(`mode.${m}`)}</MenuItem>)}</Select>
+        {modesOf(s).filter((m) => m !== 'flat' || onEndFace).map((m) => <MenuItem key={m} value={m}>{t(`mode.${m}`)}</MenuItem>)}</Select>
       <IconButton size="small" aria-label={t('section.remove')} onClick={() => { onChange(list.filter((x) => x.id !== s.id)); if (handle === s.id) onHandle(null); }}><DeleteOutlineIcon sx={{ fontSize: 18 }} /></IconButton>
     </Box>)}
   </Box>;

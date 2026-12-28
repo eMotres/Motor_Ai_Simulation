@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import {
-  canShow, curvesOf, harmonicsOf, lossParts, countOf, DENSITIES, endFace, fieldsNeeded, placeOf, sectionsAt, fmt, fmtDiff, freeId, idle, linkedRow, modeOf, modesOf, newSection, NEW_KINDS, ofOtherPoint, partGroups, periodRows, pickRun, pictureSection, pointOf2d, problemText, QUANTITIES, quantityOf, readSections, span, startSections, typed, waitsFor, withMode, shown } from '../run3dModel.ts';
+  canShow, curvesOf, harmonicsOf, lossParts, countOf, DENSITIES, endFace, fieldsNeeded, placeOf, sectionsAt, fmt, fmtDiff, freeId, idle, linkedRow, modeOf, modesOf, newSection, NEW_KINDS, ofOtherPoint, partGroups, periodRows, pickRun, pictureSection, pointOf2d, problemText, QUANTITIES, quantityOf, readSections, span, startSections, typed, waitsFor, withMode, shown, keptSettings, settingsOf, meshSections, unflat } from '../run3dModel.ts';
 import { evenSteps, firstStep } from '../../../lib/fieldSteps.ts';
 
 const REACH = { r: 20, z0: -6, z1: 6 };
@@ -170,4 +170,19 @@ test('curves of a run and their harmonics: only for points spread evenly over wh
   const h = harmonicsOf(c[0]); assert.ok(Math.abs(h.rows[5].amp - 0.5) < 1e-9 && Math.abs(h.mean - 5) < 1e-9 && Math.abs(h.swing - 1) < 1e-9);
   assert.equal(harmonicsOf({ ...c[0], rows: c[0].rows.slice(0, 20) }), null); assert.equal(harmonicsOf({ ...c[0], rows: c[0].rows.map((r, i) => ({ ...r, angle: r.angle + (i === 3 ? 4 : 0) })) }), null);
   assert.deepEqual(curvesOf({ states: [states[0]], series: { torque_Nm: [5] } }), []);
+});
+test('sizes that were typed stay with the motor they were typed for', () => {
+  const k = keptSettings(JSON.parse(JSON.stringify({ of: 'D\nL1', s: { h_gap_mm: 0.2, symmetry: 'sector', nonlinear: true } })));
+  assert.equal(settingsOf(k, 'D\nL1').h_gap_mm, 0.2); assert.equal(settingsOf(k, 'D\nL2'), null); assert.equal(settingsOf(null, 'D\nL1'), null);
+  for (const bad of [null, 'x', {}, { of: 1, s: {} }, { of: 'a', s: [] }, { of: 'a', s: { h: null } }, { of: 'a', s: { h: { a: 1 } } }]) assert.equal(keptSettings(bad), null);
+});
+test('Mesh > 3D opens cut across the shaft, and a cylinder there is a surface in the machine', () => {
+  const l = meshSections(REACH, 12); assert.deepEqual(l.filter((s) => s.on).map((s) => [s.kind, modeOf(s)]), [['z', 'cut']]); assert.deepEqual(readSections(JSON.parse(JSON.stringify(l))), l);
+  assert.equal(modeOf(unflat([newSection('cylinder', 's1', REACH, 12)])[0]), 'show');
+});
+test('a size of the mesh is chosen in one place: Mesh > 3D; the calculation page has a line that leads there', () => {
+  const run = read('../Run3DSettings.tsx'), mesh = read('../../mesh/Mesh3DPage.tsx');
+  for (const k of ['symmetry', 'element_order', 'h_gap_mm', 'h_solid_mm', 'n_thin', 'h_end_mm', 'slabs', 'layers', 'air']) { const field = new RegExp(`(choice|box|several)\\('${k}'`); assert.match(mesh, field); assert.doesNotMatch(run, field); }
+  for (const k of ['solve_type', 'n_angles', 'coil_model']) { const field = new RegExp(`(choice|box)\\('${k}'`); assert.match(run, field); assert.doesNotMatch(mesh, field); }
+  assert.match(run, /run3d-to-mesh/);
 });

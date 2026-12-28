@@ -195,7 +195,7 @@ def test_poll_interval_is_per_invocation_and_catalogue_default_stays_30(store, m
         with pytest.raises(SystemExit):
             Q.main(["run", "--poll-seconds", invalid])
     unit = (ROOT / "deploy" / "systemd" / "motres-solidcraft-project.service").read_text(encoding="utf-8")
-    assert "--all-versions --poll-seconds 3" in unit and "[Install]" not in unit
+    assert "--all-versions --poll-seconds 3" in unit and "[Install]" in unit
 
 
 def test_worker_rejects_symlinked_source_and_output(store, tmp_path):

@@ -1,4 +1,4 @@
-# Project CAD drafts use their own queue and output. This unit is disabled by default.
+# The 3-D views of the models kept in projects: their own queue and output, every version is kept.
 # Before enabling, create /srv/motres/shared/cad_editor/project_files owned by 10001:10001
 # and install the pinned image name in /etc/motres/solidcraft-image.
 [Unit]
@@ -17,4 +17,5 @@ ExecStart=/bin/sh -c 'exec /usr/bin/docker run --rm --name motres-solidcraft-pro
   "$$(cat /etc/motres/solidcraft-image)" run --loop --all-versions --poll-seconds 3'
 ExecStop=/usr/bin/docker stop -t 20 motres-solidcraft-project
 
-# Activation requires an explicit deployment decision.
+[Install]
+WantedBy=multi-user.target

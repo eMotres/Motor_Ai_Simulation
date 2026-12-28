@@ -1,4 +1,6 @@
 // What the 3-D Simulation page shows and asks, without React and without fetch (tests: __tests__/run3dModel.test.mjs).
+import { waveSpectrum, type Spectrum } from '../../lib/waveSpectrum.ts';
+import { DAMAGE, type FieldSteps } from '../../lib/fieldSteps.ts';
 import type { SectionDef, VolumeQuantity, VolumeRange } from '../../modules/viewer3d';
 
 export interface Region { id: number; name: string; kind: string; material?: string; phase?: string }
@@ -39,10 +41,7 @@ export interface Progress { status: 'idle' | 'queued' | 'running' | 'done' | 'er
 export const waitsFor = (p: Progress): string => (p.after_another ? 'progress.afterAnother' : 'progress.queued');
 
 // ── quantities ──
-export interface QuantityDef { id: string; q: VolumeQuantity; unit: string; signed: boolean; autoScale?: (r: VolumeRange) => { min: number; max: number } }
-/** The scale of the 2-D map: up to 100 %, from the band the weakest place falls in, never narrower than the two top bands: an undamaged magnet looks undamaged. */
-const KEPT = [0, 50, 70, 80, 85, 90, 93, 95, 97, 98];
-export const keptScale = (r: { min: number }): { min: number; max: number } => ({ min: KEPT.filter((e) => e <= r.min).pop() ?? 0, max: 100 });
+export interface QuantityDef { id: string; q: VolumeQuantity; unit: string; signed: boolean; /** bands of its own (the same as in the 2-D map), each cell with its own value */ steps?: FieldSteps }
 /** The maps of the 2-D page (`EM_MENU` in simulation/fieldView.ts), in its order and no others (owner 2026-12-26: «нужно точно то что у нас есть в 2d»).  A_z has no
  *  counterpart in 3-D, the field lines are the switch "Lines".  One a run does not hold stays in the menu and says that it was not calculated. */
 export const QUANTITIES: readonly QuantityDef[] = [
@@ -50,7 +49,7 @@ export const QUANTITIES: readonly QuantityDef[] = [
   { id: 'J', q: { field: 'coil_J', part: 'value' }, unit: 'A/m²', signed: true },
   { id: 'Jeddy', q: { field: 'J', part: 'mag', coil: 'coil_J_eddy' }, unit: 'A/m²', signed: false },
   { id: 'Loss', q: { field: 'loss', part: 'value', coil: 'coil_p' }, unit: 'W/m³', signed: false },
-  { id: 'Demag', q: { field: 'br_left_pct', part: 'value' }, unit: '% Br', signed: false, autoScale: keptScale },
+  { id: 'Demag', q: { field: 'br_left_pct', part: 'value' }, unit: '% Br', signed: false, steps: DAMAGE },
 ];
 export const quantityOf = (id: string): QuantityDef => QUANTITIES.find((x) => x.id === id) ?? QUANTITIES[0];
 const fieldsOf = (d: QuantityDef): string[] => (d.q.coil ? [d.q.field, d.q.coil] : [d.q.field]);
@@ -114,6 +113,19 @@ export function endFace(list: readonly SectionDef[], side: 'front' | 'rear', sta
 export function pictureSection(list: readonly SectionDef[], reach: Reach, gapR: number): { list: SectionDef[]; id: string } | null {
   const old = list.find((s) => s.kind === 'z' && s.id !== 'face'); if (old) return { list: list.map((s) => (s === old ? { ...s, on: true, cut: true } as SectionDef : s)), id: old.id };
   if (list.length >= MAX_SECTIONS) return null; const s = { ...newSection('z', freeId(list), reach, gapR), cut: true } as SectionDef; return { list: [...list, s], id: s.id };
+}
+/** Remanence lost for good, of the whole magnet: from here a point does not hold. */
+export const MAGNET_LIMIT_PCT = 2;
+/** The place the line above the picture speaks of: the weakest one of a magnet, else the one with the largest value either way. */
+export interface Place { value: number; p: [number, number, number]; part: number }
+export function placeOf(q: QuantityDef, r: (VolumeRange & { of?: string }) | null): Place | null {
+  if (!r || r.of !== q.q.field || !Number.isFinite(r.max)) return null;
+  return q.steps || (q.signed && -r.min > r.max) ? { value: r.min, p: r.minAt, part: r.minReg } : { value: r.max, p: r.maxAt, part: r.maxReg };
+}
+/** The sections that show it: a plane across the shaft through the place, open to the front; every other one but the unrolled cylinder steps back, the end face goes.  With a full list the last one makes room. */
+export function sectionsAt(list: readonly SectionDef[], p: readonly number[], reach: Reach, gapR: number): { list: SectionDef[]; id: string } {
+  list = list.filter((s) => s.id !== 'face'); const got = pictureSection(list, reach, gapR) ?? { list: [...list.slice(0, -1), { ...newSection('z', list[list.length - 1].id, reach, gapR), cut: true } as SectionDef], id: list[list.length - 1].id };
+  return { id: got.id, list: got.list.map((s) => (s.id === got.id ? { ...s, pos: p[2], cut: true, flip: false } as SectionDef : s.on && !('flat' in s && s.flat) ? { ...s, on: false } : s)) };
 }
 /** Another direction for it, in the same place of the list. */
 export const PICTURE_KINDS = ['z', 'x', 'y', 'free', 'cylinder'] as const;
@@ -222,6 +234,25 @@ export const ofOtherPoint = (r: Pick<RunRow, 'duty' | 'changes'>, duty: string):
 export function periodRows(doc: Pick<RunDoc, 'states' | 'series'>, name: string): Array<{ angle: number; value: number }> {
   const s = doc.series[name], n = doc.states.length; if (!s || n < 2 || s.length !== n) return [];
   return doc.states.map((x, i) => ({ angle: x.electrical_deg ?? x.theta_deg, value: s[i] })).sort((a, b) => a.angle - b.angle);
+}
+/** The curves of a run for the chart: what it stored per rotor angle, and the phase currents it was given.  `lines`: the columns of `rows`. */
+export interface Curve { id: string; lines: string[]; rows: Array<Record<string, number>> }
+const CURVES = ['torque_Nm', 'currents', 'emf_A_V', 'flux_linkage_A_Wb'];
+export function curvesOf(doc: Pick<RunDoc, 'states' | 'series'>): Curve[] {
+  const out: Curve[] = Object.keys(doc.series).filter((k) => k !== 'theta_deg' && k !== 'electrical_deg').map((id) => ({ id, lines: ['value'], rows: periodRows(doc, id).map((r) => ({ ...r })) }));
+  const phases = Object.keys(doc.states[0]?.current_A ?? {}).sort();
+  if (phases.length && doc.states.length > 1 && doc.states.some((s) => phases.some((k) => s.current_A[k]))) out.push({ id: 'currents', lines: phases.map((k) => `I_${k}`),
+    rows: doc.states.map((s) => ({ angle: s.electrical_deg ?? s.theta_deg, ...Object.fromEntries(phases.map((k) => [`I_${k}`, s.current_A[k] ?? NaN])) })).sort((a, b) => a.angle - b.angle) });
+  const at = (id: string): number => { const i = CURVES.indexOf(id); return i < 0 ? CURVES.length : i; };
+  return out.filter((c) => c.rows.length > 1).sort((a, b) => at(a.id) - at(b.id));
+}
+/** The harmonics of a curve, only where its points are evenly spread over whole periods: otherwise there is nothing sensible to say. */
+export function harmonicsOf(c: Curve): (Spectrum & { mean: number; swing: number }) | null {
+  const n = c.rows.length; if (n < 6) return null;
+  const step = (c.rows[n - 1].angle - c.rows[0].angle) / (n - 1), periods = (step * n) / 360;
+  if (!(step > 0) || periods < 0.5 || Math.abs(periods - Math.round(periods)) > 1e-3 || c.rows.some((r, i) => Math.abs(r.angle - c.rows[0].angle - i * step) > 1e-3 * step + 1e-6)) return null;
+  const waves = c.lines.map((l) => c.rows.map((r) => r[l])), s = waveSpectrum(waves, periods); if (!s) return null;
+  return { ...s, mean: waves[0].reduce((a, v) => a + v, 0) / n, swing: Math.max(...waves[0]) - Math.min(...waves[0]) };
 }
 /** Day and time in the language of the page; `day` = the day with its year. */
 export function when(iso: string | null | undefined, lang: string, day = false): string {

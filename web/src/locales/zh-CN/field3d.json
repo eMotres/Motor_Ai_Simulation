@@ -1,4 +1,6 @@
 {
+  "absent": "本次计算和二维中均无：{names}。",
+  "notIn3d": "3-D 无",
   "notCalculated": "尚未进行三维计算",
   "notComplete": "不完整",
   "notSettled": "计算未收敛",
@@ -277,6 +279,16 @@
     "cells": "逐单元",
     "picture": "保存图片"
   },
+  "place": {
+    "weakest": "磁钢最弱处：",
+    "weakestTip": "最差单个单元剩余的剩磁，未做平滑。一个小角可能远低于磁钢其余部分。",
+    "largest": "最大值：",
+    "largestTip": "单个单元的值，未做平滑。在尖角处，网格越细该值越大。",
+    "lost": "总不可逆损失",
+    "lostTip": "经过该工作点后，全部磁钢不可恢复的剩磁所占比例",
+    "limit": "允许 {pct} %",
+    "show": "显示"
+  },
   "scale": {
     "rest": "部件",
     "coil": "绕组"
@@ -353,8 +365,7 @@
   },
   "col": {
     "3d": "三维",
-    "2d": "二维",
-    "diff": "差值"
+    "2d": "二维"
   },
   "compare": {
     "title": "三维与二维对比",
@@ -384,7 +395,6 @@
     "windage": "空气摩擦不来自磁场计算。2-D 页面用公式估算；3-D 总损耗不含此项。"
   },
   "losses": {
-    "title": "各零件损耗",
     "open": "三维尚未计算：{parts}。二维合计包含这些项，因此不给出三维合计。"
   },
   "leftOut": {
@@ -458,7 +468,17 @@
     "title": "一个周期内",
     "mean2d": "二维平均"
   },
+  "spectrum": {
+    "title": "{curve}，谐波",
+    "none": "谐波",
+    "why": "没有谐波分析：需要在完整电周期内均匀分布的计算点。",
+    "torque": "平均 {mean} N·m，峰峰值 {pp} N·m",
+    "other": "基波 {v1}，THD {thd} %",
+    "amplitude": "幅值",
+    "order": "{n} 次"
+  },
   "curve": {
+    "currents": "相电流，A",
     "torque_Nm": "转矩，N·m",
     "emf_A_V": "A 相反电动势，V",
     "flux_linkage_A_Wb": "A 相磁链，Wb"

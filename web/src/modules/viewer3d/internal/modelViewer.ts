@@ -549,6 +549,14 @@ export class ModelViewer {
   /** Animate to a standard face or edge direction around the current target. */
   view(view: StandardView): void { this.look(standardViewDirection(view)); }
 
+  /** Look at one place along the shaft from the front, `half` mm above and below it on the screen. */
+  closeUp(at: readonly [number, number, number], half: number): void {
+    this.view('top'); const p = this.getPose(), n = this.camera.position.clone().sub(this.controls.target).normalize();
+    const d = this.camera instanceof OrthographicCamera ? this.camera.position.distanceTo(this.controls.target) : half / Math.tan((this.camera.fov * Math.PI) / 360);
+    this.setPose({ ...p, target: [at[0], at[1], at[2]], position: [at[0] + n.x * d, at[1] + n.y * d, at[2] + n.z * d], zoom: 1, halfH: p.halfH === null ? null : half, near: Math.min(p.near, d / 50) });
+    this.pristine = false;                                   // chosen: a resize must not frame the whole motor again
+  }
+
   /** The same from any direction (of any length). */
   look(from: readonly [number, number, number]): void {
     const direction = new Vector3(...from).normalize();
@@ -570,7 +578,7 @@ export class ModelViewer {
   // ---------------------------------------------------------------- measure
 
   private onPointerUp(e: PointerEvent): void {
-    if (!this.root || Math.hypot(e.clientX - this.down.x, e.clientY - this.down.y) > 4) return;   // a drag is an orbit
+    if (!this.root || this.controls.pinched || Math.hypot(e.clientX - this.down.x, e.clientY - this.down.y) > 4) return;   // a drag is an orbit
     const r = this.renderer.domElement.getBoundingClientRect();
     this.ray.setFromCamera(new Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), this.camera);
     const hits = this.ray.intersectObjects(this.root.children, true).filter((h) => {

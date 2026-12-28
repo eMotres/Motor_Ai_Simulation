@@ -17,13 +17,16 @@ import { useRememberedView } from '../../lib/useRememberedView';
 import { dropLinkedRun, linkedRunOf } from '../../lib/linkedMotor';
 import { useNarrow } from '../common/useNarrow';
 import { fetchDesignation } from '../common/MotorDesignation';
-import { FieldVolumeViewer, sceneNameOf, type FieldVolumeHandle, type FieldVolumeViewerProps, type FlatMap, type MeshInfo, type SectionDef } from '../../modules/viewer3d';
+import { evenSteps } from '../../lib/fieldSteps';
+import { FieldVolumeViewer, fmtSI, sceneNameOf, type FieldVolumeHandle, type FieldVolumeViewerProps, type FlatMap, type MeshInfo, type SectionDef } from '../../modules/viewer3d';
 import { cancelRun, deleteRun, fetchCoil, fetchFieldBlock, fetchPlan, fetchProgress, fetchRun, fetchVolume, mark2d, RequestError, startRun } from './run3dApi';
-import { ARROWS_PER_RADIUS, canShow, DENSITIES, endFace, fieldsNeeded, fmt, linkedRow, partGroups, ofOtherPoint, pickRun, problemText, QUANTITIES, pictureSection, quantityOf, turnedInto, windingMissing, readSections, startSections, when, type Density, type Plan, type Progress, type RunDoc, type RunRow, type Settings } from './run3dModel';
+import { ARROWS_PER_RADIUS, canShow, DENSITIES, endFace, fieldsNeeded, fmt, linkedRow, partGroups, ofOtherPoint, pickRun, problemText, QUANTITIES, pictureSection, placeOf, quantityOf, sectionsAt, MAGNET_LIMIT_PCT, turnedInto, windingMissing, readSections, startSections, when, type Density, type Plan, type Progress, type RunDoc, type RunRow, type Settings } from './run3dModel';
 import Run3DSettings from './Run3DSettings';
 import Run3DSections, { PictureSection, UnrolledMap } from './Run3DSections';
-import Run3DTables from './Run3DTables';
+import { LossCard, Run3DCurves, Run3DFacts, Run3DFigures } from './Run3DTables';
 import { Card, useChangeWords } from './run3dUi';
+
+const fmtPlace = (v: number): string => (Math.abs(v) >= 10000 ? fmtSI(v) : fmt(v));
 
 interface Look { surfaces: boolean; sections: boolean; arrows: boolean; lines: boolean; mesh: boolean; air: boolean; whole: boolean; smooth: boolean; log: boolean }
 const LOOK: Look = { surfaces: true, sections: true, arrows: false, lines: false, mesh: false, air: false, whole: true, smooth: true, log: false };
@@ -114,7 +117,7 @@ const Run3DPage: React.FC = () => {
   const [sections, setSections] = useRememberedView<SectionDef[] | null>('static3d.run.sections', null, readSections);
   const [fixed, setFixed] = useState<{ min: number; max: number } | null>(null), [auto, setAuto] = useState<{ min: number; max: number } | null>(null);
   const [handle, setHandle] = useState<string | null>(null), [maps, setMaps] = useState<Readonly<Record<string, FlatMap>>>({});
-  const viewer = useRef<FieldVolumeHandle>(null);
+  const viewer = useRef<FieldVolumeHandle>(null), [ends, setEnds] = useState<Parameters<NonNullable<FieldVolumeViewerProps['onRange']>>[0]>(null), [shownAt, setShownAt] = useState('');
   const beforeFace = useRef<{ list: SectionDef[]; look: Look } | null>(null);
   const [moving, setMoving] = useRememberedView<string | null>('static3d.run.moving', null, (raw) => (typeof raw === 'string' && raw.length < 20 ? raw : null));       // the section with its slider in the picture
   const have = useMemo(() => doc?.states[state]?.fields ?? [], [doc, state]), q = !doc || canShow(quantityOf(quantity), have) ? quantityOf(quantity) : quantityOf('Bmag');
@@ -135,6 +138,14 @@ const Run3DPage: React.FC = () => {
   const takeSection = (): void => {
     if (inHand) { setSections(list.map((s) => (s === inHand ? { ...s, on: false } : s))); setMoving(null); return; }
     const got = pictureSection(list, reach, gapR); if (!got) return; setSections(got.list); setMoving(got.id); setLook({ ...look, sections: true });
+  };
+  // the place with the weakest or the largest value, and the button that goes there
+  const place = useMemo(() => (mesh ? placeOf(q, ends) : null), [mesh, q, ends]), steps = useMemo(() => (q.steps && fixed ? evenSteps(q.steps, fixed.min, fixed.max) : q.steps ?? null), [q, fixed]);
+  const mark = useMemo(() => (shownAt && place && shownAt === `${key} ${q.id}` ? { p: place.p, r: reach.r * 0.02 } : null), [shownAt, place, key, q.id, reach.r]);
+  const lost = Object.values(doc?.tables ?? {}).flat().find((r) => r.key === 'magnet_lost_pct')?.value ?? null;
+  const showPlace = (): void => {
+    if (!place) return; const got = sectionsAt(list, place.p, reach, gapR);
+    setHandle(null); setSections(got.list); setMoving(got.id); setLook({ ...look, sections: true, surfaces: true }); setShownAt(`${key} ${q.id}`); viewer.current?.closeUp(place.p, reach.r * 0.13);
   };
   const missing = doc ? windingMissing(q, have, !!coil) : null;
   const regions = useMemo(() => (info?.regions ?? doc?.regions ?? []) as RunDoc['regions'], [info, doc]);
@@ -199,47 +210,63 @@ const Run3DPage: React.FC = () => {
       </ToggleButtonGroup>
       <Button size="small" variant={inHand ? 'contained' : 'outlined'} disabled={!mesh || (!inHand && !pictureSection(list, reach, gapR))} onClick={takeSection} data-testid="run3d-section-button" sx={{ textTransform: 'none' }}>{t('section.button')}</Button>
       {look.arrows && <Tooltip title={t('toolbar.arrowsTip')} arrow><Select size="small" value={density} onChange={(e) => setDensity(e.target.value as Density)} inputProps={{ 'aria-label': t('toolbar.density') }} data-testid="run3d-density">{DENSITIES.map((d) => <MenuItem key={d} value={d}>{t(`toolbar.arrowsStep.${d}`)}</MenuItem>)}</Select></Tooltip>}
-      <Select size="small" value={fixed ? 'fixed' : look.log && !q.signed && !q.autoScale ? 'log' : 'auto'} onChange={(e) => { const v = e.target.value; setFixed(v === 'fixed' && auto ? { ...auto } : null); setLook({ ...look, log: v === 'log' }); }} inputProps={{ 'aria-label': t('toolbar.scale') }}>
-        <MenuItem value="auto">{t('toolbar.auto')}</MenuItem><MenuItem value="log" disabled={q.signed || !!q.autoScale}>{t('toolbar.log')}</MenuItem><MenuItem value="fixed" disabled={!auto}>{t('toolbar.fixed')}</MenuItem>
+      <Select size="small" value={fixed ? 'fixed' : look.log && !q.signed && !q.steps ? 'log' : 'auto'} onChange={(e) => { const v = e.target.value; setFixed(v === 'fixed' && auto ? { ...auto } : null); setLook({ ...look, log: v === 'log' }); }} inputProps={{ 'aria-label': t('toolbar.scale') }}>
+        <MenuItem value="auto">{t('toolbar.auto')}</MenuItem><MenuItem value="log" disabled={q.signed || !!q.steps}>{t('toolbar.log')}</MenuItem><MenuItem value="fixed" disabled={!auto}>{t('toolbar.fixed')}</MenuItem>
       </Select>
       {fixed && <>{bound('min', lo)}<span>…</span>{bound('max', hi)}<Typography sx={{ fontSize: 13 }}>{q.unit}</Typography></>}
       {doc && doc.states.filter((s) => s.fields.length > 0).length > 1 && <Select size="small" value={String(state)} onChange={(e) => setState(Number(e.target.value))} inputProps={{ 'aria-label': t('toolbar.angle') }}>{doc.states.map((s, i) => <MenuItem key={i} value={String(i)} disabled={!s.fields.length}>{t('toolbar.angle')} {fmt(s.theta_deg)}°</MenuItem>)}</Select>}
       <Select size="small" value={look.whole ? 'whole' : 'solved'} onChange={(e) => setLook({ ...look, whole: e.target.value === 'whole' })} inputProps={{ 'aria-label': t('toolbar.extent') }}><MenuItem value="whole">{t('toolbar.whole')}</MenuItem><MenuItem value="solved">{t('toolbar.solved')}</MenuItem></Select>
-      <Select size="small" value={look.smooth ? 'smooth' : 'cells'} onChange={(e) => setLook({ ...look, smooth: e.target.value === 'smooth' })} inputProps={{ 'aria-label': t('toolbar.values') }}><MenuItem value="smooth">{t('toolbar.smooth')}</MenuItem><MenuItem value="cells">{t('toolbar.cells')}</MenuItem></Select>
+      <Select size="small" value={look.smooth && !q.steps ? 'smooth' : 'cells'} disabled={!!q.steps} onChange={(e) => setLook({ ...look, smooth: e.target.value === 'smooth' })} inputProps={{ 'aria-label': t('toolbar.values') }}><MenuItem value="smooth">{t('toolbar.smooth')}</MenuItem><MenuItem value="cells">{t('toolbar.cells')}</MenuItem></Select>
       <Button size="small" variant="outlined" disabled={!mesh} onClick={() => void save()} sx={{ textTransform: 'none' }}>{t('toolbar.picture')}</Button>
     </Box>
     {viewError && <Alert severity="error" sx={{ m: 0.75 }}>{viewError}</Alert>}
     {missing && <Alert severity="info" data-testid="run3d-winding-missing" sx={{ m: 0.75, py: 0, alignItems: 'center' }} action={missing === 'old' ? <Button size="small" variant="outlined" disabled={!!busy || starting || !plan || plan.problems.length > 0} onClick={start}>{t('again')}</Button> : undefined}>{t(`winding.${missing}`)}</Alert>}
     {!missing && have.includes('coil_J_eddy') && ONE_COIL.includes(q.q.coil ?? q.q.field) && <Typography data-testid="run3d-one-coil" sx={{ fontSize: 13, color: 'text.secondary', px: 1, pb: 0.5 }}>{t('winding.oneCoil')}</Typography>}
+    {place && <Box data-testid="run3d-place" sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', columnGap: 1.5, rowGap: 0.25, px: 1, py: 0.5, fontSize: 13 }}>
+      <Tooltip title={t(`place.${q.steps ? 'weakestTip' : 'largestTip'}`)} arrow><span>{t(`place.${q.steps ? 'weakest' : 'largest'}`)} <b>{fmtPlace(place.value)} {q.unit}</b>{q.steps ? '' : `, ${partName(place.part)}`}</span></Tooltip>
+      <span>r {Math.hypot(place.p[0], place.p[1]).toFixed(2)} mm, {((Math.atan2(place.p[1], place.p[0]) * 180 / Math.PI + 360) % 360).toFixed(1)}°, z {place.p[2].toFixed(2)} mm</span>
+      {q.steps && lost !== null && <Tooltip title={t('place.lostTip')} arrow><span>{t('place.lost')} <Box component="b" sx={{ color: lost > MAGNET_LIMIT_PCT ? 'warning.main' : undefined }}>{fmt(lost)} %</Box> {t('place.limit', { pct: MAGNET_LIMIT_PCT })}</span></Tooltip>}
+      <Button size="small" variant="outlined" onClick={showPlace} data-testid="run3d-show-place" sx={{ textTransform: 'none', py: 0 }}>{t('place.show')}</Button>
+    </Box>}
     <Box sx={{ position: 'relative', height: narrow ? '68vh' : 'clamp(420px, 62vh, 820px)' }}>
-      {shownId ? <FieldVolumeViewer ref={viewer} sourceKey={shownId} mesh={mesh} coil={coil} fields={blocks.key === key ? blocks.got : NO_FIELDS} fieldsKey={key} quantity={q.q} smooth={look.smooth} whole={look.whole} bodies={look.surfaces} look="solid" faces={look.sections} air={look.air}
-        arrows={look.arrows} lines={look.lines} meshLines={look.mesh} sections={look.sections ? list : []} arrowStep={reach.r / ARROWS_PER_RADIUS[density]} lineRadius={gapR} scale={fixed} autoScale={q.autoScale} log={look.log && !q.signed && !q.autoScale} unit={q.unit} title={[title, plan?.inputs.duty].filter(Boolean).join(', ')} colours={colours} tree={tree} treeTitle={t('parts')} partName={partName}
-        noValueText={t('noValue')} restText={t('scale.rest')} coilText={t('scale.coil')} contextLostText={t('contextLost')} handle={handle} onHandle={(id, normal, pos) => setSections(list.map((s) => (s.id === id && s.kind === 'free' ? { ...s, normal, pos } : s)))} onInfo={setInfo} onRange={(_, s) => { if (!fixed) setAuto(s); }} onMaps={setMaps} onError={(e) => setViewError(e)} />
+      {shownId ? <FieldVolumeViewer ref={viewer} sourceKey={shownId} mesh={mesh} coil={coil} fields={blocks.key === key ? blocks.got : NO_FIELDS} fieldsKey={key} quantity={q.q} smooth={look.smooth && !q.steps} whole={look.whole} bodies={look.surfaces} look="solid" faces={look.sections} air={look.air}
+        arrows={look.arrows} lines={look.lines} meshLines={look.mesh} sections={look.sections ? list : []} arrowStep={reach.r / ARROWS_PER_RADIUS[density]} lineRadius={gapR} scale={fixed} steps={steps} mark={mark} log={look.log && !q.signed && !q.steps} unit={q.unit} title={[title, plan?.inputs.duty].filter(Boolean).join(', ')} colours={colours} tree={tree} treeTitle={t('parts')} partName={partName}
+        noValueText={t('noValue')} restText={t('scale.rest')} coilText={t('scale.coil')} contextLostText={t('contextLost')} handle={handle} onHandle={(id, normal, pos) => setSections(list.map((s) => (s.id === id && s.kind === 'free' ? { ...s, normal, pos } : s)))} onInfo={setInfo} onRange={(r, s) => { setEnds(r); if (!fixed) setAuto(s); }} onMaps={setMaps} onError={(e) => setViewError(e)} />
         : <Box sx={{ display: 'grid', placeItems: 'center', height: '100%', p: 2 }}><Typography sx={{ fontSize: 14, textAlign: 'center' }}>{plan ? t('noRun') : ''}</Typography></Box>}
       {!narrow && picSection}
       {loading && <Box sx={{ position: 'absolute', left: 0, right: 0, bottom: 10, textAlign: 'center', pointerEvents: 'none' }}><Chip size="small" label={t('loading')} /></Box>}
     </Box>
     {narrow && picSection}
-    {shownId && <Box sx={{ p: 1.25, borderTop: '1px solid', borderColor: 'divider' }}>
-      <Run3DSections list={list} reach={reach} gapR={gapR} handle={handle} onHandle={setHandle} onChange={(l) => setSections(l)}
-        onEndFace={(side) => { setHandle(null);
-          // off: the sections and the switches as they were before the end face was asked for
-          if (!side) { const b = beforeFace.current; beforeFace.current = null; setSections(b?.list ?? list.filter((s) => s.id !== 'face')); if (b) setLook(b.look); setFixed(null); viewer.current?.view('home'); return; }
-          if (!list.some((s) => s.id === 'face')) beforeFace.current = { list, look };
-          setSections(endFace(list, side, info?.stack ?? [reach.z0, reach.z1], reach.r)); setLook({ ...look, sections: true, arrows: true, whole: true, log: true }); setFixed(null); viewer.current?.view(side === 'front' ? 'top' : 'bottom'); }} />
-      {look.sections && flats.map((s) => <UnrolledMap key={s.id} map={maps[s.id]} radius={s.kind === 'cylinder' ? s.pos : 0} name={name} unit={q.unit} scale={scale} log={look.log && !q.signed && !q.autoScale} partName={partName} />)}
-    </Box>}
+  </Box>;
+  const cuts = shownId && <Box sx={{ bgcolor: 'background.paper', border: '1px solid', borderColor: 'divider', borderRadius: 1, p: 1.25, minWidth: 0 }}>
+    <Run3DSections list={list} reach={reach} gapR={gapR} handle={handle} onHandle={setHandle} onChange={(l) => setSections(l)}
+      onEndFace={(side) => { setHandle(null);
+        // off: the sections and the switches as they were before the end face was asked for
+        if (!side) { const b = beforeFace.current; beforeFace.current = null; setSections(b?.list ?? list.filter((s) => s.id !== 'face')); if (b) setLook(b.look); setFixed(null); viewer.current?.start(); return; }
+        if (!list.some((s) => s.id === 'face')) beforeFace.current = { list, look };
+        setSections(endFace(list, side, info?.stack ?? [reach.z0, reach.z1], reach.r)); setLook({ ...look, sections: true, arrows: true, whole: true, log: true }); setFixed(null); viewer.current?.view(side === 'front' ? 'top' : 'bottom'); }} />
+    {look.sections && flats.map((s) => <UnrolledMap key={s.id} map={maps[s.id]} radius={s.kind === 'cylinder' ? s.pos : 0} name={name} unit={q.unit} scale={scale} log={look.log && !q.signed && !q.steps} steps={steps} partName={partName} />)}
   </Box>;
   const foreign = !!busy && ((busy.die ?? '') !== die || (busy.config ?? '') !== config);
-  const left = <><Run3DSettings plan={plan} preset={plan?.preset ?? preset} busy={busy} foreign={foreign} starting={starting} error={runError ?? planError} onPreset={(p) => { setSettings(null); setPreset(p); }} onChange={setSettings} onStart={start} onCancel={cancel} />{runsCard}</>;
+  const left = <><Run3DSettings plan={plan} preset={plan?.preset ?? preset} busy={busy} foreign={foreign} starting={starting} error={runError ?? planError} onPreset={(p) => { setSettings(null); setPreset(p); }} onChange={setSettings} onStart={start} onCancel={cancel} />{runsCard}<Run3DFacts run={doc} /></>;
   const column = { display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0 } as const;
   return <Box data-testid="run3d-page" sx={{ ...column, p: { xs: 0.75, sm: 1 }, overflow: 'auto', height: '100%', '& > *': { flexShrink: 0 } }}>
     {top}
     {row && ofOtherPoint(row, duty) ? <Alert severity="info" data-testid="run3d-other-point" sx={{ py: 0, alignItems: 'center' }} action={<Button size="small" variant="contained" disabled={!!busy || starting || !plan || plan.problems.length > 0} onClick={start}>{t('runPoint', { point: duty })}</Button>}>{t('otherPoint', { run: row.duty, now: duty })}</Alert>
       : row && changes.length > 0 && <Alert severity="warning" data-testid="run3d-outdated" sx={{ py: 0, alignItems: 'center' }} action={<Button size="small" variant="contained" disabled={!!busy || starting || !plan || plan.problems.length > 0} onClick={start}>{t('again')}</Button>}>{t('outdated', { changes: changeText })}</Alert>}
-    <Box sx={{ display: 'grid', gap: 1, alignItems: 'start', gridTemplateColumns: narrow ? 'minmax(0, 1fr)' : 'minmax(290px, 320px) minmax(0, 1fr) minmax(320px, 370px)' }}>
+    <Box sx={{ display: 'grid', gap: 1, alignItems: 'start', gridTemplateColumns: narrow ? 'minmax(0, 1fr)' : 'minmax(290px, 320px) minmax(0, 1fr)' }}>
       {/* on a phone the picture comes first once there is a run; one tree with another order, so that turning the phone does not load the run again */}
-      <Box sx={{ ...column, order: narrow && shownId ? 3 : 0 }}>{left}</Box><Box sx={{ ...column, order: 1 }}>{centre}</Box><Box sx={{ ...column, order: 2 }}><Run3DTables run={doc} empty={!plan ? '' : !shownId ? t('noRun') : loading ? t('loading') : '–'} /></Box>
+      <Box sx={{ ...column, order: narrow && shownId ? 3 : 0 }}>{left}</Box>
+      {/* the places of the 2-D page: every figure, then the picture beside a curve, the losses beside its harmonics; on a phone one column, the picture first */}
+      <Box sx={{ ...column, order: 1 }}>
+        <Box sx={{ order: narrow ? 1 : 0, minWidth: 0 }}><Run3DFigures run={doc} empty={!plan ? '' : !shownId ? t('noRun') : loading ? t('loading') : '–'} /></Box>
+        <Box sx={{ display: narrow ? 'contents' : 'grid', gap: 1, gridTemplateColumns: 'minmax(0, 1.25fr) minmax(0, 1fr)', gridTemplateAreas: '"field chart" "cuts cuts" "loss spectrum"' }}>
+          <Box sx={{ gridArea: 'field', order: 0, minWidth: 0 }}>{centre}</Box>
+          {cuts && <Box sx={{ gridArea: 'cuts', order: 0, minWidth: 0 }}>{cuts}</Box>}
+          {doc && <Run3DCurves run={doc} />}
+          {doc && <Box sx={{ gridArea: 'loss', order: 3, minWidth: 0, display: 'grid' }}><LossCard rows={doc.tables.losses} /></Box>}
+        </Box>
+      </Box>
     </Box>
     <Dialog open={linkText !== null} onClose={() => setLinkText(null)} fullWidth maxWidth="sm"><DialogTitle>{t('runs.copyLink')}</DialogTitle><DialogContent><TextField fullWidth value={linkText ?? ''} onFocus={(e) => e.target.select()} slotProps={{ htmlInput: { readOnly: true, 'aria-label': t('runs.copyLink') } }} /></DialogContent><DialogActions><Button onClick={() => setLinkText(null)}>{t('runs.close')}</Button></DialogActions></Dialog>
     <Dialog open={!!asked} onClose={() => setAsked(null)}><DialogTitle>{t('runs.deleteTitle')}</DialogTitle><DialogContent>{asked && t('runs.deleteText', { when: when(asked.finished_utc, i18n.language) })}</DialogContent><DialogActions><Button onClick={() => setAsked(null)}>{t('runs.keep')}</Button><Button color="error" onClick={remove}>{t('runs.delete')}</Button></DialogActions></Dialog>

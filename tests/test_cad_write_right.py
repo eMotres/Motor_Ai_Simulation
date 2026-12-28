@@ -134,6 +134,56 @@ def test_nobody_moves_in_while_a_version_is_written(clock):
     assert seen == ["editing"]
 
 
+def test_automatic_turn_refuses_every_live_claim_and_releases_after_failure(clock):
+    holder = W.take("m", A)
+    W.take("m", B)
+    with pytest.raises(W.RightLost, match="active write right"):
+        with W.automatic("m", C):
+            raise AssertionError("must not write")
+    W.release("m", A, holder["ticket"])
+    assert W.status("m")["editor"] == B
+    with pytest.raises(W.RightLost, match="active write right"):
+        with W.automatic("m", C):
+            raise AssertionError("must not bypass waiter")
+    # A separate empty model verifies the finally clause on failed storage.
+    with pytest.raises(OSError):
+        with W.automatic("empty", C):
+            assert W.status("empty")["editor"] == C
+            raise OSError("storage failed")
+    assert W.status("empty")["editor"] is None
+
+
+def test_automatic_turn_serializes_competing_claims(clock):
+    entered, leave, finished = threading.Event(), threading.Event(), threading.Event()
+    seen, errors = [], []
+
+    def claim():
+        try:
+            with W.automatic("m", A):
+                entered.set()
+                assert leave.wait(2)
+        except BaseException as exc:
+            errors.append(exc)
+
+    def waiter():
+        try:
+            seen.append(W.take("m", B)["state"])
+            finished.set()
+        except BaseException as exc:
+            errors.append(exc)
+
+    first = threading.Thread(target=claim)
+    first.start()
+    assert entered.wait(2)
+    second = threading.Thread(target=waiter)
+    second.start()
+    assert not finished.wait(0.1)
+    leave.set()
+    first.join(2)
+    second.join(2)
+    assert not first.is_alive() and not second.is_alive() and not errors and seen == ["editing"]
+
+
 def test_limits_and_names(clock):
     for _ in range(W.MAX_PER_PERSON):
         W.take("m", A)

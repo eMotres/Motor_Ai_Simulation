@@ -28,6 +28,35 @@ BASE = "api/cad-editor/models"
 MAX_DESIGN = 16 * 1024 * 1024
 
 
+def _project_names(model):
+    """Return the projects attached to a model, preferring optional titles."""
+    projects = model.get("projects") or []
+    titles = model.get("project_titles")
+    if isinstance(titles, dict):
+        return [str(titles.get(project, project)) for project in projects]
+    if isinstance(titles, list) and len(titles) == len(projects):
+        return [str(title or project) for project, title in zip(projects, titles)]
+    return [str(project) for project in projects]
+
+
+def _single_line(value):
+    """Make a server refusal safe for a one-line terminal diagnostic."""
+    return " ".join(str(value).split())
+
+
+def _http_reason(error):
+    raw = error.read().decode("utf-8", "replace")
+    try:
+        detail = json.loads(raw).get("detail", "")
+    except (ValueError, AttributeError):
+        detail = raw
+    if isinstance(detail, dict):
+        detail = detail.get("message", detail.get("error", ""))
+    elif isinstance(detail, list):
+        detail = "; ".join(str(item) for item in detail)
+    return _single_line(detail) or _single_line(error.reason)
+
+
 def design_text(path):
     """The design as text; a packed .sc or a STEP is refused here, before anything is sent."""
     data = Path(path).read_bytes()
@@ -66,7 +95,11 @@ def main(argv=None, call=agent_account.api_bytes):
     try:
         if a.do == "list":
             for m in json.loads(call(BASE)[1])["models"]:
-                print("%s\t%s\t%s" % (m["id"], m["version"], m["title"]))
+                line = "%s\t%s\t%s" % (m["id"], m["version"], m["title"])
+                projects = _project_names(m)
+                if projects:
+                    line += "\t%s" % ",".join(projects)
+                print(line)
         elif a.do in ("history", "get"):
             rows = json.loads(call(url + "/history")[1])["versions"]
             if a.do == "history":
@@ -86,10 +119,7 @@ def main(argv=None, call=agent_account.api_bytes):
             print("stored as %s (based on %s)" % (answer["version"], answer["based_on"]))
         return 0
     except urllib.error.HTTPError as e:
-        try:
-            why = json.loads(e.read().decode("utf-8", "replace")).get("detail")
-        except (ValueError, AttributeError):
-            why = ""
+        why = _http_reason(e)
         print("cad-model: refused (%s): %s" % (e.code, why or e.reason), file=sys.stderr)
         return 1
     except (OSError, ValueError, PermissionError) as e:

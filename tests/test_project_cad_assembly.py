@@ -14,8 +14,12 @@ from motor_ai_sim.development import access, project_cad as PC, store
 from motor_ai_sim.development import project_cad_assembly as PA
 from motor_ai_sim.routes import cad_editor as CE
 
-ADMIN, OWNER, CUSTOMER = "admin@example.test", "owner@example.test", "customer@example.test"
-ROLES = {"admin": (ADMIN, "admin"), "owner": (OWNER, "user"), "customer": (CUSTOMER, "user")}
+ADMIN, STAFF = "admin@example.test", "engineer@example.test"
+OWNER, CUSTOMER = "owner@example.test", "customer@example.test"
+FACTORY, AGENT, OUTSIDER = "factory@example.test", "agent@example.test", "outsider@example.test"
+ROLES = {"admin": (ADMIN, "admin"), "staff": (STAFF, "engineer"),
+         "owner": (OWNER, "user"), "customer": (CUSTOMER, "user"), "factory": (FACTORY, "oem"),
+         "agent": (AGENT, "user"), "outsider": (OUTSIDER, "user")}
 
 
 def plate(hole=6.0, **more):
@@ -37,8 +41,10 @@ def assembly_client(tmp_path, monkeypatch):
     monkeypatch.setattr(auth, "resolve_user", resolve)
     monkeypatch.setattr(CE, "shared_root", lambda: tmp_path / "shared")
     monkeypatch.setattr(W, "shared_root", lambda: tmp_path / "shared")
-    monkeypatch.setattr(access, "_staff_account", lambda email: email == ADMIN)
-    for pid, members in (("proj1", [{"email": OWNER, "role": "owner"}, {"email": CUSTOMER, "role": "customer"}]),
+    monkeypatch.setattr(access, "_staff_account", lambda email: email in (ADMIN, STAFF))
+    monkeypatch.setattr(auth, "solve_exempt_account", lambda email: email == AGENT)
+    for pid, members in (("proj1", [{"email": OWNER, "role": "owner"}, {"email": CUSTOMER, "role": "customer"},
+                                      {"email": AGENT, "role": "customer"}, {"email": STAFF, "role": "engineer"}]),
                          ("proj2", [{"email": CUSTOMER, "role": "customer"}])):
         store.create_project({"id": pid, "title": "Project " + pid, "customer_org": "Org", "status": "design",
                               "created_at": "t", "updated_at": "t", "owner_engineer": OWNER, "linked_motors": [],
@@ -83,7 +89,7 @@ def pin(project_id, model_id, version=1, x=0, y=0, z=0, rx=0, ry=0, rz=0):
 
 
 def assembly(client, mid, version=1, who="owner"):
-    headers = {"Authorization": "Bearer " + who}
+    headers = {"Authorization": "Bearer " + who} if who else {}
     return client.get(f"/api/projects/proj1/cad/models/{mid}/versions/{version}/assembly", headers=headers)
 
 
@@ -267,6 +273,48 @@ def test_only_current_write_ticket_can_create_an_assembly_version(assembly_clien
     expired = call(assembly_client, "admin", "PUT", f"/{parent}/parts",
                    json={"based_on": 2, "parts": [], "ticket": first})
     assert expired.status_code == 409 and expired.json()["detail"]["code"] == "write_right"
+
+
+@pytest.mark.parametrize("who,allowed", [("admin", True), ("staff", True), ("owner", True),
+                                          ("customer", True), ("factory", False), ("agent", False),
+                                          ("outsider", False), (None, False)])
+def test_assembly_safe_read_follows_project_access_and_hides_source(assembly_client, who, allowed):
+    parent = new(assembly_client)
+    response = assembly(assembly_client, parent, who=who)
+    if allowed:
+        assert response.status_code == 200
+    else:
+        assert response.status_code in ((401, 404) if who is None else (404,))
+    assert "hole_d" not in response.text and "parameters" not in response.text
+
+
+@pytest.mark.parametrize("who", ["staff", "owner", "customer", "factory", "agent", "outsider", None])
+def test_assembly_write_is_denied_for_every_non_admin_role(assembly_client, who):
+    parent, child = new(assembly_client), new(assembly_client)
+    response = call(assembly_client, who, "PUT", f"/{parent}/parts",
+                    json={"ticket": "t" * 43, "based_on": 1, "parts": [pin("proj1", child)]})
+    assert response.status_code in (401, 403, 404)
+    assert len(list((assembly_client.models / parent).glob("v????.sc"))) == 1
+
+
+def test_editor_role_switch_controls_ticket_source_and_assembly_write(assembly_client, monkeypatch):
+    parent, child = new(assembly_client), new(assembly_client)
+    source_path = f"/{parent}/versions/1"
+    parts_path = f"/{parent}/parts"
+    assert call(assembly_client, "staff", "POST", f"/{parent}/right", json={}).status_code == 403
+    assert call(assembly_client, "staff", "GET", source_path).status_code == 403
+    assert call(assembly_client, "staff", "PUT", parts_path, json={"ticket": "t" * 43,
+        "based_on": 1, "parts": [pin("proj1", child)]}).status_code == 403
+
+    monkeypatch.setattr(PC, "EDITOR_ROLES", frozenset({"admin", "engineer"}))
+    taken = call(assembly_client, "staff", "POST", f"/{parent}/right", json={})
+    assert taken.status_code == 200 and taken.json()["state"] == "editing"
+    current = taken.json()["ticket"]
+    source = call(assembly_client, "staff", "GET", source_path, headers={"X-CAD-Ticket": current})
+    assert source.status_code == 200 and source.json()["text"] == plate()
+    saved = call(assembly_client, "staff", "PUT", parts_path,
+                 json={"ticket": current, "based_on": 1, "parts": [pin("proj1", child)]})
+    assert saved.status_code == 200 and saved.json()["number"] == 2
 
 
 def test_nested_cycle_and_total_instance_cap(assembly_client):

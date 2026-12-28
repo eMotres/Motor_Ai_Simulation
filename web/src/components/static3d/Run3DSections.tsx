@@ -5,6 +5,7 @@ import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import CloseIcon from '@mui/icons-material/Close';
 import SwapHorizIcon from '@mui/icons-material/SwapHoriz';
 import { useTranslation } from 'react-i18next';
+import { stepOf, type FieldSteps } from '../../lib/fieldSteps';
 import { anglesOf, fieldRgb, normalFrom, N_BANDS, type FlatMap, type SectionDef } from '../../modules/viewer3d';
 import { fmt, freeId, MAX_SECTIONS, modeOf, modesOf, newSection, NEW_KINDS, PICTURE_KINDS, withMode, type Reach, type SectionMode } from './run3dModel';
 
@@ -73,7 +74,7 @@ const Run3DSections: React.FC<SectionsProps> = ({ list, reach, gapR, handle, onH
 export default Run3DSections;
 
 /** The surface of a cylinder unrolled: angle to the right, the shaft upwards, coloured with the scale of the 3-D view. */
-export const UnrolledMap: React.FC<{ map: FlatMap; radius: number; name: string; unit: string; scale: { min: number; max: number } | null; log: boolean; partName: (id: number) => string }> = ({ map, radius, name, unit, scale, log, partName }) => {
+export const UnrolledMap: React.FC<{ map: FlatMap; radius: number; name: string; unit: string; scale: { min: number; max: number } | null; log: boolean; steps?: FieldSteps | null; partName: (id: number) => string }> = ({ map, radius, name, unit, scale, log, steps, partName }) => {
   const { t } = useTranslation('field3d');
   const ref = useRef<HTMLCanvasElement>(null), [at, setAt] = useState<{ x: number; y: number; i: number; j: number } | null>(null);
   useEffect(() => {
@@ -81,11 +82,11 @@ export const UnrolledMap: React.FC<{ map: FlatMap; radius: number; name: string;
     c.width = map.w; c.height = map.h; const img = x.createImageData(map.w, map.h), lo = log ? Math.log(Math.max(scale.min, 1e-300)) : scale.min, hi = log ? Math.log(Math.max(scale.max, 1e-300)) : scale.max;
     for (let j = 0; j < map.h; j++) for (let i = 0; i < map.w; i++) {
       const v = map.data[j * map.w + i], q = 4 * ((map.h - 1 - j) * map.w + i); if (v !== v) continue;
-      const f = ((log ? Math.log(Math.max(v, 1e-300)) : v) - lo) / Math.max(hi - lo, 1e-300), [r, g, b] = fieldRgb(f, N_BANDS);
+      const f = ((log ? Math.log(Math.max(v, 1e-300)) : v) - lo) / Math.max(hi - lo, 1e-300), [r, g, b] = steps ? steps.colours[stepOf(steps, v)].map((c) => c / 255) : fieldRgb(f, N_BANDS);
       img.data[q] = 255 * r; img.data[q + 1] = 255 * g; img.data[q + 2] = 255 * b; img.data[q + 3] = 255;
     }
     x.putImageData(img, 0, 0);
-  }, [map, scale, log]);
+  }, [map, scale, log, steps]);
   const v = at ? map.data[at.j * map.w + at.i] : NaN, height = map.h * map.dv;
   return <Box data-testid="run3d-unrolled" sx={{ mt: 1 }}>
     <Box sx={{ position: 'relative' }}>

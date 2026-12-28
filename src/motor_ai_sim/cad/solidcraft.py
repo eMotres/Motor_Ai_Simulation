@@ -130,4 +130,5 @@ def _broken_joints(answer: Mapping[str, Any]) -> Dict[str, str]:
 
 
 def _shape(doc: Mapping[str, Any]) -> Dict[str, tuple]:
-    return {b["name"]: (round(b["volume_mm3"], 4), tuple(round(x, 4) for k in ("min", "max") for x in b["bbox"][k])) for b in doc["bodies"]}
+    # a surface without a volume (the solder mask of a board) has only its box
+    return {b["name"]: (round(b.get("volume_mm3") or 0.0, 4), tuple(round(x, 4) for k in ("min", "max") for x in b["bbox"][k])) for b in doc["bodies"]}

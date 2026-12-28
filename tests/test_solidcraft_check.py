@@ -210,3 +210,10 @@ def test_a_zero_corner_radius_and_a_key_nothing_reads_are_no_errors(facts):
 def test_only_a_second_strand_that_does_not_fit_is_a_limit(facts, name, expression, level):
     row = {"name": name, "expression": expression, "failed": [], "changed": 0, "added": 0, "still": [], "refused": "sketch S1 would flip"}
     assert found(facts, probes=[row]) == [(level, "follows", name)]
+
+
+def test_a_surface_without_a_volume_is_compared_by_its_box():
+    from motor_ai_sim.cad import solidcraft as SC
+    def doc(z):
+        return {"bodies": [{"name": "mask", "volume_mm3": None, "bbox": {"min": [0, 0, z], "max": [1, 1, z]}}]}
+    assert SC._shape(doc(0)) == SC._shape(doc(0)) != SC._shape(doc(1))

@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import copy
+import json
 import stat
 import sys
+import zipfile
 
 import pytest
 
@@ -210,3 +212,29 @@ def test_a_zero_corner_radius_and_a_key_nothing_reads_are_no_errors(facts):
 def test_only_a_second_strand_that_does_not_fit_is_a_limit(facts, name, expression, level):
     row = {"name": name, "expression": expression, "failed": [], "changed": 0, "added": 0, "still": [], "refused": "sketch S1 would flip"}
     assert found(facts, probes=[row]) == [(level, "follows", name)]
+
+
+def test_a_surface_without_a_volume_is_compared_by_its_box():
+    from motor_ai_sim.cad import solidcraft as SC
+    def doc(z):
+        return {"bodies": [{"name": "mask", "volume_mm3": None, "bbox": {"min": [0, 0, z], "max": [1, 1, z]}}]}
+    assert SC._shape(doc(0)) == SC._shape(doc(0)) != SC._shape(doc(1))
+
+
+def test_a_size_the_table_of_the_model_holds_switches_its_row_on(tmp_path):
+    """The row sets the length and what belongs to it; a value that no row has stays a plain parameter."""
+    m = tmp_path / "m.json"
+    m.write_text(json.dumps({"configs": {"columns": [{"suppress_occurrence": 7}, {"param": "motor_length"}],
+                                         "rows": [{"name": "L12", "cells": ["false", "12 mm"]}, {"name": "L20", "cells": ["true", "20 mm"]}]}}))
+    first, more = S.sizes(str(m), {"motor_length": "20mm", "air_gap": "0.3 mm"})
+    assert [c["params"]["row"] for c in first] == ["L20"] and more == ["--param", "air_gap=0.3 mm"]
+    assert S.sizes(str(m), {"motor_length": "15 mm"}) == ([], ["--param", "motor_length=15 mm"])
+    assert S.sizes(str(m), None) == ([], [])
+    m.write_text("{}")
+    assert S.sizes(str(m), {"motor_length": "20 mm"}) == ([], ["--param", "motor_length=20 mm"])
+    with zipfile.ZipFile(m, "w") as z:                          # the packed form, written as soon as the model has drawings
+        z.writestr("document.json", json.dumps({"configs": {"columns": [{"param": "motor_length"}], "rows": [{"name": "L20", "cells": ["20 mm"]}]}}))
+    assert S.sizes(str(m), {"motor_length": "20 mm"})[0][0]["params"]["row"] == "L20"
+    m.write_bytes(b"PK broken")
+    with pytest.raises(S.SolidCraftError):
+        S.sizes(str(m), {"motor_length": "20 mm"})

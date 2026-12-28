@@ -578,7 +578,7 @@ export class ModelViewer {
   // ---------------------------------------------------------------- measure
 
   private onPointerUp(e: PointerEvent): void {
-    if (!this.root || Math.hypot(e.clientX - this.down.x, e.clientY - this.down.y) > 4) return;   // a drag is an orbit
+    if (!this.root || this.controls.pinched || Math.hypot(e.clientX - this.down.x, e.clientY - this.down.y) > 4) return;   // a drag is an orbit
     const r = this.renderer.domElement.getBoundingClientRect();
     this.ray.setFromCamera(new Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), this.camera);
     const hits = this.ray.intersectObjects(this.root.children, true).filter((h) => {

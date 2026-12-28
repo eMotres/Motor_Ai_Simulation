@@ -5,7 +5,7 @@
 // uploaded by staff with a revision and a "what changed" note; the viewer opens the newest one that is not archived.  The server
 // decides who sees which upload (/api/projects/{id}/model3d): the customer side only the ones marked visible, and the STEP itself
 // only through the NDA / verification gate - looking at it here never hands out the file.
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Alert, Box, Button, Checkbox, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, IconButton,
   MenuItem, Select, Switch, Table, TableBody, TableCell, TableHead, TableRow, TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography,
@@ -21,6 +21,9 @@ import { filenameFromDisposition, formatBytes } from '../../lib/model3d';
 import Model3DPanel from './Model3DPanel';
 import { useRememberedView } from '../../lib/useRememberedView';
 import { bool, oneOf, readView, writeView } from '../../lib/viewMemory';
+import { watchChunkImport } from '../../lib/chunkReload';
+import { mayLeave } from '../../lib/unsavedPage';
+import { cadApi, type CadModelList } from '../../modules/development/projectCad';
 import { openingSource, sourceScope, type ModelSource } from './projectModelSource';
 import { categoryLabeller } from '../../lib/cadCategories';
 import { hasFrameless, modelTree, notFrameless } from './projectModelTree';
@@ -28,6 +31,8 @@ import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
 
 const API = ((import.meta.env.VITE_API_URL ?? 'http://localhost:8001') as string).replace(/\/$/, '');
 const enc = encodeURIComponent;
+const ProjectCadModels = lazy(watchChunkImport(() => import('./ProjectCadModels')));
+const SOURCES = oneOf(['generated', 'uploaded', 'parametric'] as const);
 
 export interface ProjectModelRow {
   id: string; name: string; revision: string; note: string; size: number; sha256: string; uploaded_at: string; uploader: string;
@@ -89,9 +94,10 @@ const ProjectModel3D: React.FC<{ projectId: string; motors: ReadonlyArray<{ die:
   // remembered across reloads (owner rule: every page remembers where the user was): per project the source chosen and the revision
   // picked, and Show archived; a picked revision that has gone (archived, not visible) falls back to the latest.  With no choice made
   // in this project the tab opens on Uploaded when an uploaded model exists (owner 2026-11-23); a controller project has no Generated.
-  const [remembered, setRemembered] = useState<ModelSource | null>(() => readView(sourceScope(projectId), oneOf(['generated', 'uploaded'] as const)));
+  const [remembered, setRemembered] = useState<ModelSource | null>(() => readView(sourceScope(projectId), SOURCES));
   const [pickedNow, setPickedNow] = useState<ModelSource | null>(null);   // a click in this visit wins (staff add the first model)
-  useEffect(() => { setRemembered(readView(sourceScope(projectId), oneOf(['generated', 'uploaded'] as const))); setPickedNow(null); }, [projectId]);
+  const [leaveFor, setLeaveFor] = useState<{ source: ModelSource; message: string } | null>(null);
+  useEffect(() => { setRemembered(readView(sourceScope(projectId), SOURCES)); setPickedNow(null); }, [projectId]);
   const setSource = (next: ModelSource) => { setPickedNow(next); setRemembered(next); writeView(sourceScope(projectId), next); };
   const [list, setList] = useState<ProjectModelList | null>(null);
   const [showArchived, setShowArchived] = useRememberedView<boolean>('project.model3d.showArchived', false, (raw) => bool(raw) ?? null);
@@ -109,6 +115,14 @@ const ProjectModel3D: React.FC<{ projectId: string; motors: ReadonlyArray<{ die:
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
+  // The server lists only parametric models this project reader may see.
+  const [cad, setCad] = useState<{ project: string; list: CadModelList } | null>(null);
+  useEffect(() => {
+    let live = true;
+    void cadApi.list(projectId).then((next) => { if (live) setCad({ project: projectId, list: next }); }).catch(() => { if (live) setCad(null); });
+    return () => { live = false; };
+  }, [projectId]);
+  const parametric = cad?.project === projectId ? cad.list : null;
 
   // one key per linked configuration, so the generated view does not reload on every project refresh
   const linked = useMemo(() => motors.filter((m, i) => motors.findIndex((o) => o.die === m.die && o.config === m.config) === i).map((m) => ({ die: m.die, config: m.config })),
@@ -180,18 +194,23 @@ const ProjectModel3D: React.FC<{ projectId: string; motors: ReadonlyArray<{ die:
 
   if (!ready) return <CircularProgress size={18} />;
   const live = (list?.models ?? []).filter((m) => !m.archived);
-  const source: ModelSource = openingSource({ controller, pickedNow, remembered, liveUploads: live.length });
+  const source: ModelSource = openingSource({ controller, pickedNow, remembered, liveUploads: live.length, parametric: (parametric?.models.length ?? 0) > 0 });
+  const chooseSource = (next: ModelSource) => {
+    if (next === source) return;
+    if (source !== 'parametric' || mayLeave((message) => { setLeaveFor({ source: next, message }); return false; })) setSource(next);
+  };
   const btn = { textTransform: 'none', fontSize: 12.5 } as const;
   return (
-    <Box data-testid="project-model3d" sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+    <Box data-testid="project-model3d" sx={{ display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0 }}>
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25, flexWrap: 'wrap' }}>
-        {controller
+        {controller && !parametric
           ? <Typography sx={{ fontSize: 13, fontWeight: 700 }}>{t('project.uploaded')}{live.length ? ` (${live.length})` : ''}</Typography>
-          : <ToggleButtonGroup size="small" exclusive value={source} onChange={(_e, v) => v && setSource(v)} aria-label={t('project.source')}>
+          : <ToggleButtonGroup size="small" exclusive value={source} onChange={(_e, v: ModelSource | null) => { if (v) chooseSource(v); }} aria-label={t('project.source')}>
               <ToggleButton value="uploaded" sx={btn} data-testid="project-model-uploaded">{t('project.uploaded')}{live.length ? ` (${live.length})` : ''}</ToggleButton>
-              <ToggleButton value="generated" sx={btn} data-testid="project-model-generated">{t('project.generated')}</ToggleButton>
+              {!controller && <ToggleButton value="generated" sx={btn} data-testid="project-model-generated">{t('project.generated')}</ToggleButton>}
+              {parametric && <ToggleButton value="parametric" sx={btn} data-testid="project-model-parametric">{t('cad.source')}</ToggleButton>}
             </ToggleButtonGroup>}
-        <HelpTip title={t(source === 'generated' ? 'project.generatedTip' : 'project.uploadedTip')} />
+        <HelpTip title={t(source === 'parametric' ? 'cad.sourceTip' : source === 'generated' ? 'project.generatedTip' : 'project.uploadedTip')} />
         {source === 'uploaded' && live.length > 1 && (
           <Select size="small" value={picked} onChange={(e) => setPicked(String(e.target.value))} sx={{ minWidth: 200 }} aria-label={t('project.revision')}>
             {live.map((m) => <MenuItem key={m.id} value={m.id} sx={{ fontSize: 13 }}>{m.revision} · {m.name}</MenuItem>)}
@@ -227,6 +246,8 @@ const ProjectModel3D: React.FC<{ projectId: string; motors: ReadonlyArray<{ die:
             : <Model3DPanel only={linked} viewOnly={viewOnly} />}
         </Box>
       )}
+
+      {source === 'parametric' && parametric && <Suspense fallback={<CircularProgress size={18} />}><ProjectCadModels key={projectId} projectId={projectId} first={parametric} language={language} /></Suspense>}
 
       {source === 'uploaded' && (
         <>
@@ -302,6 +323,13 @@ const ProjectModel3D: React.FC<{ projectId: string; motors: ReadonlyArray<{ die:
         </>
       )}
       <UploadDialog open={uploadOpen} busy={busy} onClose={() => setUploadOpen(false)} onSubmit={(f, r, n, v) => void upload(f, r, n, v)} />
+      <Dialog open={!!leaveFor} onClose={() => setLeaveFor(null)} maxWidth="xs" fullWidth>
+        <DialogContent>{leaveFor?.message}</DialogContent>
+        <DialogActions>
+          <Button onClick={() => setLeaveFor(null)}>{t('project.cancel')}</Button>
+          <Button color="warning" onClick={() => { const next = leaveFor?.source; setLeaveFor(null); if (next && mayLeave(() => true)) setSource(next); }}>{t('cad.discardOk')}</Button>
+        </DialogActions>
+      </Dialog>
     </Box>
   );
 };

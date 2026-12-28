@@ -80,12 +80,16 @@ def configs_of(meta: Dict[str, Any]) -> Dict[str, Dict[str, str]]:
 
 
 def folder(out: Path, model: str, version: str, config: str = "") -> Path:
-    if not _MODEL.fullmatch(model) or not _VERSION.fullmatch(version):
+    if not _MODEL.fullmatch(model) or model in (".", "..") or not _VERSION.fullmatch(version):
         raise ValueError("not the name of a stored version")
     if config and not _CONFIG.fullmatch(config):
         raise ValueError("not the name of a configuration")
+    root = Path(out).resolve()
     d = Path(out) / model / version[:-3]
-    return d / "configs" / config if config else d
+    target = d / "configs" / config if config else d
+    if any(p.is_symlink() for p in (Path(out) / model, d, d / "configs", target)) or not target.resolve().is_relative_to(root):
+        raise ValueError("output escapes worker folder")
+    return target
 
 
 def read_state(out: Path, model: str, version: str, config: str = "", parameters: Optional[Dict[str, str]] = None) -> Optional[Dict[str, Any]]:
@@ -119,17 +123,17 @@ def _write_state(out: Path, model: str, version: str, config: str = "", **rec: A
     return rec
 
 
-def newest(models: Path) -> Iterator[Tuple[str, str]]:
+def newest(models: Path, all_versions: bool = False) -> Iterator[Tuple[str, str]]:
     for d in sorted(Path(models).iterdir()) if Path(models).is_dir() else ():
-        if d.is_dir() and _MODEL.fullmatch(d.name) and (d / "model.json").is_file():
-            versions = sorted(f.name for f in d.iterdir() if _VERSION.fullmatch(f.name) and f.is_file())
+        if d.is_dir() and not d.is_symlink() and _MODEL.fullmatch(d.name) and d.name not in (".", "..") and (d / "model.json").is_file() and not (d / "model.json").is_symlink():
+            versions = sorted(f.name for f in d.iterdir() if _VERSION.fullmatch(f.name) and f.is_file() and not f.is_symlink())
             if versions:
-                yield d.name, versions[-1]
+                yield from ((d.name, v) for v in (versions if all_versions else versions[-1:]))
 
 
-def wanted(models: Path) -> Iterator[Job]:
+def wanted(models: Path, all_versions: bool = False) -> Iterator[Job]:
     """Everything there should be files of: the newest version of every model, once per configuration."""
-    for model, version in newest(models):
+    for model, version in newest(models, all_versions=all_versions):
         try:
             meta = json.loads((Path(models) / model / "model.json").read_text(encoding="utf-8"))
             configs = configs_of(meta if isinstance(meta, dict) else {})
@@ -142,14 +146,15 @@ def wanted(models: Path) -> Iterator[Job]:
             yield Job(model, version)
 
 
-def todo(models: Path, out: Path) -> List[Job]:
-    return [j for j in wanted(models) if (read_state(out, *j) or {}).get("state") not in ("done", "failed")]
+def todo(models: Path, out: Path, all_versions: bool = False) -> List[Job]:
+    return [j for j in wanted(models, all_versions=all_versions) if (read_state(out, *j) or {}).get("state") not in ("done", "failed")]
 
 
 def _only_worker(out: Path):
     """The lock of this folder, held as long as the file is open; None where another worker holds it."""
     import fcntl
 
+    Path(out).mkdir(parents=True, exist_ok=True)
     fh = open(Path(out) / "worker.lock", "a")
     try:
         fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -185,6 +190,13 @@ def _reason(code: Optional[int], text: str, limit: float) -> str:
 
 def build_one(models: Path, out: Path, model: str, version: str, config: str = "", parameters: Optional[Dict[str, str]] = None,
               cli: Optional[str] = None, limit: float = BUILD_LIMIT_S) -> Dict[str, Any]:
+    source = Path(models) / model / version
+    root = Path(models).resolve()
+    if (not _MODEL.fullmatch(model) or model in (".", "..") or not _VERSION.fullmatch(version)
+            or (Path(models) / model).is_symlink() or source.is_symlink() or not source.is_file()
+            or not source.resolve().is_relative_to(root)):
+        raise ValueError("source escapes models folder")
+    folder(out, model, version, config)
     before = read_state(out, model, version, config, parameters) or {}
     cut = int(before.get("interrupted") or 0) + (1 if before.get("state") in ("building", "lost") else 0)
     base = dict(started_at=round(time.time(), 3), interrupted=cut, **({"parameters": parameters} if parameters else {}))
@@ -197,7 +209,7 @@ def build_one(models: Path, out: Path, model: str, version: str, config: str = "
     done = work / "files"
     try:
         (work / "tmp").mkdir(parents=True)
-        cmd = [sys.executable, "-m", "motor_ai_sim.cad.solidcraft_build", str(Path(models) / model / version), str(done)]
+        cmd = [sys.executable, "-m", "motor_ai_sim.cad.solidcraft_build", str(source), str(done)]
         for name, value in (parameters or {}).items():
             cmd += ["--param", "%s=%s" % (name, value)]
         code, text = _run(cmd + (["--cli", cli] if cli else []), limit, dict(os.environ, TMPDIR=str(work / "tmp")))
@@ -225,19 +237,31 @@ def prune(out: Path, model: str, keep: int = KEEP) -> List[str]:
     return [x.name for x in old]
 
 
-def one_pass(models: Path, out: Path, cli: Optional[str] = None) -> int:
+def one_pass(models: Path, out: Path, cli: Optional[str] = None, all_versions: bool = False) -> int:
     n = 0
-    for job in todo(models, out):
+    for job in todo(models, out, all_versions=all_versions):
         name = " ".join(x for x in job[:3] if x)
         try:
             rec = build_one(models, out, *job, cli=cli)
-            prune(out, job.model)
+            if not all_versions:
+                prune(out, job.model)
         except OSError as e:                                    # e.g. a full disk: said in the log, the other models go on
             print("%s: %s" % (name, e), flush=True)
             continue
         n += 1
         print("%s -> %s %s" % (name, rec["state"], rec["message"][:300]), flush=True)
     return n
+
+
+def _poll_seconds(value: str) -> int:
+    """Accept a practical positive interval for one worker instance."""
+    try:
+        seconds = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError("poll seconds must be an integer from 1 to 300") from None
+    if not 1 <= seconds <= 300:
+        raise argparse.ArgumentTypeError("poll seconds must be an integer from 1 to 300")
+    return seconds
 
 
 def main(argv=None) -> int:
@@ -247,10 +271,12 @@ def main(argv=None) -> int:
     ap.add_argument("--models", type=Path, default=Path(os.environ.get("SOLIDCRAFT_MODELS") or "/models"))
     ap.add_argument("--out", type=Path, default=Path(os.environ.get("SOLIDCRAFT_OUT") or "/out"))
     ap.add_argument("--loop", action="store_true", help="look again every %d s instead of one pass" % POLL_S)
+    ap.add_argument("--poll-seconds", type=_poll_seconds, default=POLL_S, help="seconds between loop passes (default: %(default)s)")
     ap.add_argument("--cli")
+    ap.add_argument("--all-versions", action="store_true")
     a = ap.parse_args(argv)
     if a.action == "list":
-        for job in wanted(a.models):
+        for job in wanted(a.models, all_versions=a.all_versions):
             rec = read_state(a.out, *job) or dict(state="waiting", message="")
             print(" ".join([x for x in job[:3] if x] + [rec["state"], rec.get("message") or ""]))
         return 0
@@ -261,16 +287,17 @@ def main(argv=None) -> int:
         for f in [d / "state.json", *d.glob("configs/*/state.json")]:       # every configuration of this version
             f.unlink(missing_ok=True)
         return 0
+    a.out.mkdir(parents=True, exist_ok=True)
     lock = _only_worker(a.out)
     if lock is None:
         print("another worker makes the files in %s" % a.out)
         return 0
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     while True:
-        one_pass(a.models, a.out, cli=a.cli)
+        one_pass(a.models, a.out, cli=a.cli, all_versions=a.all_versions)
         if not a.loop:
             return 0
-        time.sleep(POLL_S)
+        time.sleep(a.poll_seconds)
 
 
 if __name__ == "__main__":

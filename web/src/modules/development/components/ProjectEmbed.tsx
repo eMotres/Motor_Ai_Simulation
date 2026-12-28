@@ -21,6 +21,7 @@ import { getStoredUser } from '../../../lib/localAuth';
 import { NARROW } from '../../../lib/narrowLayout';
 import { useRememberedView } from '../../../lib/useRememberedView';
 import { oneOf } from '../../../lib/viewMemory';
+import { mayLeave } from '../../../lib/unsavedPage';
 import { buildAppTheme, loadThemeMode } from '../../../theme';
 import { DevelopmentApiError, developmentApi, downloadProjectDocument, downloadProjectDocumentsZip } from '../api';
 import { groupByRevision, isReleaseGroupOpen, orderByRelease } from '../documentRevisions';
@@ -138,6 +139,11 @@ const EmbedProject: React.FC<{ projectId: string }> = ({ projectId }) => {
   const [motors, setMotors] = useState<ProjectMotor[] | null>(null);
   const [failed, setFailed] = useState<{ closed: boolean; text: string } | null>(null);
   const [view, setView] = useRememberedView<View>(`embed.project.view.${projectId}`, 'documents', oneOf(['documents', 'model3d', 'schemas'] as const));
+  const [leaveFor, setLeaveFor] = useState<{ view: View; message: string } | null>(null);
+  const chooseView = (next: View) => {
+    if (next === view) return;
+    if (mayLeave((message) => { setLeaveFor({ view: next, message }); return false; })) setView(next);
+  };
   const email = user?.email ?? null;
   const open = !!user || (resolved && !enforced);   // a backend without sign-in (the local dev server) shows the page at once
 
@@ -195,11 +201,18 @@ const EmbedProject: React.FC<{ projectId: string }> = ({ projectId }) => {
       <Box sx={{ flex: 1 }} />
       {appLink(t('embed.openApp'), 'text')}
     </Box>
-    <Tabs value={view} onChange={(_e, v: View) => setView(v)} sx={{ minHeight: 36, mb: 1.5, '& .MuiTab-root': { minHeight: 36, textTransform: 'none' } }}>
+    <Tabs value={view} onChange={(_e, v: View) => chooseView(v)} sx={{ minHeight: 36, mb: 1.5, '& .MuiTab-root': { minHeight: 36, textTransform: 'none' } }}>
       <Tab value="documents" label={t('embed.documents')} />
       <Tab value="model3d" label={t('embed.model')} />
       <Tab value="schemas" label={t('embed.schemas')} />
     </Tabs>
+    <Dialog open={!!leaveFor} onClose={() => setLeaveFor(null)} maxWidth="xs" fullWidth>
+      <DialogContent>{leaveFor?.message}</DialogContent>
+      <DialogActions>
+        <Button onClick={() => setLeaveFor(null)}>{t('cancel')}</Button>
+        <Button color="warning" onClick={() => { const next = leaveFor?.view; setLeaveFor(null); if (next && mayLeave(() => true)) setView(next); }}>{t('discardChanges')}</Button>
+      </DialogActions>
+    </Dialog>
     {failed && <Alert severity="error" onClose={() => setFailed(null)} sx={{ mb: 1 }}>{failed.text}</Alert>}
     {view === 'documents' && <EmbedDocuments projectId={projectId} list={list} />}
     {view === 'model3d' && (motors

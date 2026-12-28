@@ -8,16 +8,18 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Link, MenuItem, Select, TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography } from '@mui/material';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
+import LinkIcon from '@mui/icons-material/Link';
 import { useTranslation } from 'react-i18next';
 import { useUIStore } from '../../stores/uiStore';
 import { PART_COLORS } from '../../lib/partColors';
 import { bool, oneOf, shape } from '../../lib/viewMemory';
 import { useRememberedView } from '../../lib/useRememberedView';
+import { dropLinkedRun, linkedRunOf } from '../../lib/linkedMotor';
 import { useNarrow } from '../common/useNarrow';
 import { fetchDesignation } from '../common/MotorDesignation';
 import { FieldVolumeViewer, sceneNameOf, type FieldVolumeHandle, type FieldVolumeViewerProps, type FlatMap, type MeshInfo, type SectionDef } from '../../modules/viewer3d';
 import { cancelRun, deleteRun, fetchCoil, fetchFieldBlock, fetchPlan, fetchProgress, fetchRun, fetchVolume, mark2d, RequestError, startRun } from './run3dApi';
-import { canShow, fieldsNeeded, fmt, partGroups, pickRun, problemText, QUANTITIES, quantityOf, readSections, startSections, when, type Plan, type Progress, type RunDoc, type RunRow, type Settings } from './run3dModel';
+import { canShow, fieldsNeeded, fmt, linkedRow, partGroups, pickRun, problemText, QUANTITIES, quantityOf, readSections, startSections, when, type Plan, type Progress, type RunDoc, type RunRow, type Settings } from './run3dModel';
 import Run3DSettings from './Run3DSettings';
 import Run3DSections, { UnrolledMap } from './Run3DSections';
 import Run3DTables from './Run3DTables';
@@ -72,6 +74,15 @@ const Run3DPage: React.FC = () => {
     startRun(preset, settings).then(({ run_id }) => fetchProgress(run_id)).then(setProgress).catch((e: unknown) => { setRunError(refusal(t, e)); reload(); }).finally(() => setStarting(false));
   }, [preset, settings, reload, t]);
   const cancel = useCallback(() => { if (busyId) cancelRun(busyId).catch((e: unknown) => setRunError(words(e))); }, [busyId]);
+
+  // a link that names a run: looked up in the list of its own motor, once that motor is the one in work
+  const [linkSays, setLinkSays] = useState<'missing' | 'copied' | null>(null);
+  useEffect(() => {
+    const id = plan ? linkedRunOf(plan.inputs.die ?? '', plan.inputs.config ?? '') : null; if (!plan || !id) return;
+    dropLinkedRun(); const found = linkedRow(plan.runs, id); if (found) setWanted(found.run_id); else setLinkSays('missing');
+  }, [plan, setWanted]);
+  const [linkText, setLinkText] = useState<string | null>(null);         // shown to copy by hand where the browser refuses the clipboard
+  const copyLink = (r: RunRow): void => { const full = `${window.location.origin}${r.link ?? ''}`; void (async () => { try { await navigator.clipboard.writeText(full); setLinkSays('copied'); } catch { setLinkText(full); } })(); };
 
   // ── the run on the screen ──
   const rows = useMemo(() => plan?.runs ?? [], [plan]), shownId = pickRun(rows, wanted), row = rows.find((r) => r.run_id === shownId) ?? null;
@@ -144,14 +155,16 @@ const Run3DPage: React.FC = () => {
     </>}
   </Box>;
   const runsCard = <Card title={t('runs.title')} testId="run3d-runs">
+    {linkSays && <Alert severity={linkSays === 'missing' ? 'warning' : 'success'} onClose={() => setLinkSays(null)} data-testid="run3d-link-says" sx={{ fontSize: 13, mb: 0.5 }}>{t(`runs.link.${linkSays}`)}</Alert>}
     {rows.length === 0 && <Box sx={{ fontSize: 13 }}>{plan ? t('runs.none') : ''}</Box>}
     {rows.map((r) => { const old = !!r.changes?.length; return <Box key={r.run_id} sx={{ display: 'flex', alignItems: 'center', borderTop: '1px solid', borderColor: 'divider', bgcolor: r.run_id === shownId ? 'action.selected' : undefined }}>
       <Box component="button" type="button" aria-pressed={r.run_id === shownId} data-run={r.run_id} onClick={() => setWanted(r.run_id)} sx={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: 1, border: 0, bgcolor: 'transparent', color: 'inherit', font: 'inherit', fontSize: 13, textAlign: 'left', py: 0.75, px: 0.5, cursor: 'pointer' }}>
-        <Box sx={{ flex: 1, minWidth: 0 }}>{when(r.finished_utc ?? r.created_utc, i18n.language)}<br />{r.older ? t('runs.older') : t(`preset.${r.preset}`, { defaultValue: r.preset })}, {t(`short.${r.solve_type}`, { defaultValue: r.solve_type })}</Box>
+        <Box sx={{ flex: 1, minWidth: 0 }}>{when(r.finished_utc ?? r.created_utc, i18n.language)}<br />{r.older ? t('runs.older') : t(`preset.${r.preset}`, { defaultValue: r.preset })}, {t(`short.${r.solve_type}`, { defaultValue: r.solve_type })}{r.ran_by && <><br /><Box component="span" title={t('runs.ranBy')} data-testid="run3d-by" sx={{ overflowWrap: 'anywhere' }}>{r.ran_by}</Box></>}</Box>
         {r.converged === false && <Chip size="small" color="error" label={t('runs.notConverged')} />}
         <Tooltip title={old ? (r.changes ?? []).map(say).join(', ') : ''} arrow><Box component="span" sx={{ fontWeight: 700, color: old ? 'warning.dark' : 'success.dark' }}>{t(old ? 'runs.outdated' : 'runs.current')}</Box></Tooltip>
       </Box>
-      {!r.older && <IconButton size="small" aria-label={t('runs.delete')} onClick={() => setAsked(r)}><DeleteOutlineIcon sx={{ fontSize: 18 }} /></IconButton>}
+      {!!r.link && <Tooltip title={t('runs.copyLink')} arrow><IconButton size="small" aria-label={t('runs.copyLink')} data-testid="run3d-copy-link" onClick={() => copyLink(r)}><LinkIcon sx={{ fontSize: 18 }} /></IconButton></Tooltip>}
+      {!r.older && !r.ran_by && <IconButton size="small" aria-label={t('runs.delete')} onClick={() => setAsked(r)}><DeleteOutlineIcon sx={{ fontSize: 18 }} /></IconButton>}
     </Box>; })}
   </Card>;
 
@@ -200,6 +213,7 @@ const Run3DPage: React.FC = () => {
       {/* on a phone the picture comes first once there is a run; one tree with another order, so that turning the phone does not load the run again */}
       <Box sx={{ ...column, order: narrow && shownId ? 3 : 0 }}>{left}</Box><Box sx={{ ...column, order: 1 }}>{centre}</Box><Box sx={{ ...column, order: 2 }}><Run3DTables run={doc} empty={!plan ? '' : !shownId ? t('noRun') : loading ? t('loading') : '–'} /></Box>
     </Box>
+    <Dialog open={linkText !== null} onClose={() => setLinkText(null)} fullWidth maxWidth="sm"><DialogTitle>{t('runs.copyLink')}</DialogTitle><DialogContent><TextField fullWidth value={linkText ?? ''} onFocus={(e) => e.target.select()} slotProps={{ htmlInput: { readOnly: true, 'aria-label': t('runs.copyLink') } }} /></DialogContent><DialogActions><Button onClick={() => setLinkText(null)}>{t('runs.close')}</Button></DialogActions></Dialog>
     <Dialog open={!!asked} onClose={() => setAsked(null)}><DialogTitle>{t('runs.deleteTitle')}</DialogTitle><DialogContent>{asked && t('runs.deleteText', { when: when(asked.finished_utc, i18n.language) })}</DialogContent><DialogActions><Button onClick={() => setAsked(null)}>{t('runs.keep')}</Button><Button color="error" onClick={remove}>{t('runs.delete')}</Button></DialogActions></Dialog>
   </Box>;
 };

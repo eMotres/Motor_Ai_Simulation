@@ -70,7 +70,7 @@ import {
   setLastMotorState, useLastMotorState, configureRefIdForSelection,
 } from '../../lib/lastMotor';
 import { selectionMatchesActiveFamily, type ActiveFamilyContext } from './thermalLastMotor';
-import { coolingMismatch, coolingSourceLine } from '../../lib/thermalMotorCooling';
+import { ADDED_HEAT_PLACES, coolingMismatch, coolingSourceLine } from '../../lib/thermalMotorCooling';
 import {
   allowedPropellers, coolChoiceKey, defaultPropellerFor, effectivePropeller, propellerContextKey,
   hasPropellerCooling, modelLabel, readCoolChoice, restoredThermalPropeller,
@@ -144,7 +144,7 @@ const addedHeatDrafts = (raw: string): AddedHeatDraft[] => {
     .map((x) => ({
       name: typeof x.name === 'string' ? x.name : '',
       W: x.W == null ? '' : String(x.W),
-      into: (['housing', 'shaft', 'bearing_cover_front', 'bearing_cover_rear']
+      into: ((ADDED_HEAT_PLACES as readonly string[])
         .includes(String(x.into)) ? x.into : 'housing') as ThermalAddedHeatSource['into'],
     }));
 };
@@ -377,11 +377,11 @@ const PART_TILES: { key: string; label: string; limit?: number; tip: string }[] 
   { key: 'liner', label: 'Insulation', limit: 155,
     tip: "Peak temperature of the ground-wall liner between the winding and the tooth (Nomex is rated 200 °C, class F liners 155 °C). It carries the whole copper loss to the iron, so its own rise is the price of its thickness." },
   { key: 'magnet', label: 'Magnet', limit: 150,
-    tip: "Peak and mean magnet temperature. Sintered NdFeB loses about 0.12 % of Br per K reversibly and starts to lose it IRREVERSIBLY once the knee climbs past the working point — which is why this number, not the winding's, often sets the current limit. It is also the temperature to put in the duty's magnet-variant picker on the Electromagnetic tab." },
+    tip: "Peak and mean magnet temperature. Sintered NdFeB loses about 0.12 % of Br per K reversibly and starts to lose it IRREVERSIBLY once the knee climbs past the working point — which is why this number, not the winding's, often sets the current limit. It is also the temperature to put in the duty's magnet-variant picker on the Electromagnetic 2D tab." },
   { key: 'sleeve', label: 'Sleeve', limit: 150,
     tip: "Peak temperature of the retaining sleeve. A carbon/epoxy ring creeps above its resin's glass transition (~120–180 °C by resin) — and it is the rotor's series resistance to the gap, so it runs at the magnet's temperature, not the stator's." },
   { key: 'rotor', label: 'Rotor',
-    tip: "Peak rotor iron temperature. It has no cooled surface of its own — everything it makes has to cross the air gap or leave through the shaft — which is why the gap conductivity (and therefore the speed) and the bore cooling move it so much. This is the number the Mechanical tab's rotor temperature field wants." },
+    tip: "Peak rotor iron temperature. It has no cooled surface of its own — everything it makes has to cross the air gap or leave through the shaft — which is why the gap conductivity (and therefore the speed) and the bore cooling move it so much. This is the number the Mechanical 2D tab's rotor temperature field wants." },
   { key: 'shaft', label: 'Shaft',
     tip: "Peak shaft temperature — the rotor's heat path to the bore coolant, and the part bearings and fits are sized against." },
   { key: 'stator', label: 'Stator',
@@ -598,7 +598,7 @@ const CoupledSection: React.FC = () => {
                 </Box>
               </Box>
             </Tooltip>
-            <Tooltip {...TIP_PROPS} title="The copper temperature the loop settled on. It is a RESULT of this tab and an INPUT of the Electromagnetic tab — the button beside it is the only thing that moves it there, because silently changing another panel's operating point is exactly the state mutation this project has a standing rule against.">
+            <Tooltip {...TIP_PROPS} title="The copper temperature the loop settled on. It is a RESULT of this tab and an INPUT of the Electromagnetic 2D tab — the button beside it is the only thing that moves it there, because silently changing another panel's operating point is exactly the state mutation this project has a standing rule against.">
               <Box sx={{ cursor: 'help' }}>
                 <Typography sx={lbl}>{tx('equilibriumCopper')}</Typography>
                 <Typography sx={{ fontSize: 15, fontWeight: 700, fontFamily: 'monospace',
@@ -607,7 +607,7 @@ const CoupledSection: React.FC = () => {
                 </Typography>
               </Box>
             </Tooltip>
-            <Tooltip {...TIP_PROPS} title={`Write ${fmt(res.coil_temp_converged_C, 1)} °C into the Electromagnetic tab's coil temperature. Never automatic: this is your operating point, and the Electromagnetic tab is where every other solve reads it from.`}>
+            <Tooltip {...TIP_PROPS} title={`Write ${fmt(res.coil_temp_converged_C, 1)} °C into the Electromagnetic 2D tab's coil temperature. Never automatic: this is your operating point, and the Electromagnetic 2D tab is where every other solve reads it from.`}>
               <span>
                 <Button size="small" variant="text" disabled={used || res.runaway}
                   onClick={() => { writeSimCoilTemp(res.coil_temp_converged_C); setUsed(true); }}
@@ -1241,7 +1241,7 @@ const ThermalPanel: React.FC = () => {
                 </Typography>
               </Tooltip>
               <Button variant="outlined" size="small" onClick={goToElectromagnetic}>
-                Go to Electromagnetic
+                Go to Electromagnetic 2D
               </Button>
             </>
           )}
@@ -1537,6 +1537,8 @@ const ThermalPanel: React.FC = () => {
                 <MenuItem value="shaft" sx={{ fontSize: 11 }}>{tx('heatIntoShaft')}</MenuItem>
                 <MenuItem value="bearing_cover_front" sx={{ fontSize: 11 }}>{tx('heatIntoFrontCover')}</MenuItem>
                 <MenuItem value="bearing_cover_rear" sx={{ fontSize: 11 }}>{tx('heatIntoRearCover')}</MenuItem>
+                <MenuItem value="holder_rim_front" sx={{ fontSize: 11 }}>{tx('heatIntoFrontRim')}</MenuItem>
+                <MenuItem value="holder_rim_rear" sx={{ fontSize: 11 }}>{tx('heatIntoRearRim')}</MenuItem>
               </Select>
               <Button size="small" onClick={() => setField('addedHeat', JSON.stringify(
                 addedHeatRows.filter((_, n) => n !== i)))} aria-label={tx('removeHeatSource')}>x</Button>
@@ -1547,6 +1549,8 @@ const ThermalPanel: React.FC = () => {
           ]))}>{tx('addHeatSource')}</Button>
           {addedHeatRows.some((row) => row.into.startsWith('bearing_cover_') && Number(row.W) > 0)
             && <HelpTip title={`${tx('bearingCoverConvention')}. ${tx('bearingCoverConventionTip')}`} />}
+          {addedHeatRows.some((row) => row.into.startsWith('holder_rim_') && Number(row.W) > 0)
+            && <HelpTip title={`${tx('bearingCoverConvention')}. ${tx('holderRimTip')}`} />}
         </Box>
         {(coolMode === 'robotics' || Number(st.armGWPerK) > 0) && (
         <Box sx={{ display: 'flex', gap: 1.1, alignItems: 'center', flexWrap: 'wrap', mt: 0.75 }}>
@@ -1750,7 +1754,7 @@ const ThermalPanel: React.FC = () => {
 
         {/* ── the mesh, reported and built ──────────────────────────────── */}
         <Box sx={{ display: 'flex', gap: 1.25, alignItems: 'center', flexWrap: 'wrap', mt: 1 }}>
-          <Tooltip {...TIP_PROPS} title="The conduction solve runs on the SOLID sub-mesh of the same mesh the Electromagnetic tab uses — the outer air and the gap are dropped (there is nothing to conduct through in them; the gap is a conductivity instead). Its settings therefore belong to the Mesh tab and are shown here, not edited here.">
+          <Tooltip {...TIP_PROPS} title="The conduction solve runs on the SOLID sub-mesh of the same mesh the Electromagnetic 2D tab uses — the outer air and the gap are dropped (there is nothing to conduct through in them; the gap is a conductivity instead). Its settings therefore belong to the Mesh tab and are shown here, not edited here.">
             <Typography sx={{ ...lbl, fontWeight: 700, cursor: 'help',
               borderBottom: '1px dotted var(--text-4)' }}>
               {tx('mesh')}
@@ -1790,7 +1794,7 @@ const ThermalPanel: React.FC = () => {
 
         <Typography sx={{ ...lbl, mt: 0.75, display: 'block' }}>
           Solids only, steady state; the gap and the slot are effective conductivities; cooling acts on the outer surface, on the bore when set{Number(shaftExtMm) > 0 ? ', and down the exposed shaft ends' : ''}{frame === 'open' ? ', plus the end turns and the slot channels in the wash' : ''}.
-          <Tooltip {...TIP_PROPS} title="Steady-state conduction (∇·k∇T + q = 0) over the solid cross-section. The air gap is not meshed — it is represented by an effective conductivity COMPUTED from the gap width and the rotor speed (turbulent Taylor–Couette: the rotating film carries far more than still air), and the in-slot bundle by a second one that stands for copper, enamel, impregnation and the liner together. The heat source is the electromagnetic loss density of the operating point set on the Electromagnetic tab, per material. The outlets are the two convection films you set above: one on the outer stator surface, one in the rotor bore — each an h against its own sink temperature, and for a liquid loop that sink follows from the coolant you pump through it. A third outlet appears when you give the shaft an exposed length: the stubs outside the housing, as a fin in ambient air, which is the ONE axial path modelled — the rotor's end faces and the end windings spin inside the closed housing and have nowhere else to send their heat. Steady state means no thermal mass and no duty cycle — this is the temperature after the machine has been at this point long enough to stop changing, which is the worst case for a continuous rating and optimistic for a short burst.">
+          <Tooltip {...TIP_PROPS} title="Steady-state conduction (∇·k∇T + q = 0) over the solid cross-section. The air gap is not meshed — it is represented by an effective conductivity COMPUTED from the gap width and the rotor speed (turbulent Taylor–Couette: the rotating film carries far more than still air), and the in-slot bundle by a second one that stands for copper, enamel, impregnation and the liner together. The heat source is the electromagnetic loss density of the operating point set on the Electromagnetic 2D tab, per material. The outlets are the two convection films you set above: one on the outer stator surface, one in the rotor bore — each an h against its own sink temperature, and for a liquid loop that sink follows from the coolant you pump through it. A third outlet appears when you give the shaft an exposed length: the stubs outside the housing, as a fin in ambient air, which is the ONE axial path modelled — the rotor's end faces and the end windings spin inside the closed housing and have nowhere else to send their heat. Steady state means no thermal mass and no duty cycle — this is the temperature after the machine has been at this point long enough to stop changing, which is the worst case for a continuous rating and optimistic for a short burst.">
             <span style={{ borderBottom: '1px dotted var(--text-4)', cursor: 'help', marginLeft: 4 }}>
               {tx('assumptions')}
             </span>
@@ -1925,9 +1929,9 @@ const ThermalPanel: React.FC = () => {
               )}
               <Tile label={tx('totalLoss')} value={fmt(res.P_loss_total_W, 0)} unit="W"
                 sub={`Cu ${fmt(res.P_cu_W, 0)} · Fe ${fmt(res.P_fe_W, 0)}`}
-                tooltip={`All the heat this solve had to get rid of: copper ${fmt(res.P_cu_W, 0)} W, iron ${fmt(res.P_fe_W, 0)} W, magnet eddy ${fmt(res.P_mag_eddy_W, 1)} W. It is the electromagnetic loss of the operating point set on the Electromagnetic tab, at the coil temperature set there — the coupled solve below is what makes that temperature agree with the answer.`} />
+                tooltip={`All the heat this solve had to get rid of: copper ${fmt(res.P_cu_W, 0)} W, iron ${fmt(res.P_fe_W, 0)} W, magnet eddy ${fmt(res.P_mag_eddy_W, 1)} W. It is the electromagnetic loss of the operating point set on the Electromagnetic 2D tab, at the coil temperature set there — the coupled solve below is what makes that temperature agree with the answer.`} />
               {(budget?.added_heat_W ?? 0) > 0 && <Tile label={tx('externalHeat')} value={fmt(budget?.added_heat_W, 1)} unit="W"
-                sub={(res.added_heat ?? []).map((x) => `${x.name}: ${fmt(x.W, 1)} W → ${tx(({ housing: 'heatIntoHousing', shaft: 'heatIntoShaft', bearing_cover_front: 'heatIntoFrontCover', bearing_cover_rear: 'heatIntoRearCover' } as Record<string, string>)[x.into] ?? 'addedHeat')}`).join(' · ')}
+                sub={(res.added_heat ?? []).map((x) => `${x.name}: ${fmt(x.W, 1)} W → ${tx(({ housing: 'heatIntoHousing', shaft: 'heatIntoShaft', bearing_cover_front: 'heatIntoFrontCover', bearing_cover_rear: 'heatIntoRearCover', holder_rim_front: 'heatIntoFrontRim', holder_rim_rear: 'heatIntoRearRim' } as Record<string, string>)[x.into] ?? 'addedHeat')}`).join(' · ')}
                 tooltip={[
                   (res.added_heat ?? []).some((x) => String(x.into).startsWith('bearing_cover_')) ? tx('coverHighSideResult') : '',
                   tx('externalHeatTip'),

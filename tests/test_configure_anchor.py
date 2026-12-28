@@ -83,6 +83,14 @@ def test_external_heat_and_arm_are_refused_with_names_and_zero_keeps_legacy():
     assert "bearing-cover seat" in cover_refused["reason"]
     assert "high side" in cover_refused["reason"]
 
+    rim = json.loads(json.dumps(REC))
+    rim["thermal"]["added_heat"] = [
+        {"name": "rim heater", "W": 4.0, "into": "holder_rim_rear"}]
+    rim_refused = ca.anchor_from_record("rated", rim)
+    assert rim_refused["status"] == "refused"
+    assert "rim of a bearing holder" in rim_refused["reason"]
+    assert "high side" not in rim_refused["reason"]
+
     aggregate_only = json.loads(json.dumps(REC))
     aggregate_only["thermal"]["cooling"]["heat_budget"] = {
         "added_heat_W": 5.0}

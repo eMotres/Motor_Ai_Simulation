@@ -19,4 +19,4 @@ The **Files** menu exports and imports what the switch shows: Fusion CSV and Fre
 
 Warnings: "This cross-section cannot be solved…" and "Value not accepted — nothing was saved" name the value to correct. "The model would not build with these values:" keeps the last good model. **Model out of date**: press **Rebuild now**.
 
-Usual order: change one or two values, **Recalculate**, look at Mesh, run Electromagnetic, then save.
+Usual order: change one or two values, **Recalculate**, look at Mesh, run Electromagnetic 2D, then save.

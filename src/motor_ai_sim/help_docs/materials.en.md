@@ -14,4 +14,4 @@ Wire in stock: flat wire by width, thickness, insulation and quantity. Propeller
 
 Warnings: "Load a motor to see its parts." appears when nothing is loaded. **Motor mass (partial)** means the CAD parts are missing from the sum. Values marked as an estimate or to verify should not go into a final report without a check.
 
-Usual order: look the material up, compare its curves, assign it, then run Electromagnetic again: stored results keep the old material.
+Usual order: look the material up, compare its curves, assign it, then run Electromagnetic 2D again: stored results keep the old material.

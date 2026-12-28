@@ -1,7 +1,4 @@
 {
-  "switch": "Mechanical calculation of",
-  "motor": "Motor",
-  "anyPart": "Any part",
   "project": "Project",
   "part": "Part",
   "rev": "rev {n}",

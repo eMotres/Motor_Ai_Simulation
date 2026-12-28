@@ -8,7 +8,12 @@ from __future__ import annotations
 import math
 from typing import Any, Dict, Iterable, List, Mapping, Tuple
 
-PLACES = ("housing", "shaft", "bearing_cover_front", "bearing_cover_rear")
+# End A is the front and end B the rear in this model's bearing convention.
+# A seat place enters the holder node next to the bearing; a rim place enters
+# the holder's outer rim, the node its coolant jacket and its pads share.
+SEAT_ENDS = {"bearing_cover_front": "A", "bearing_cover_rear": "B"}
+RIM_ENDS = {"holder_rim_front": "A", "holder_rim_rear": "B"}
+PLACES = ("housing", "shaft", *SEAT_ENDS, *RIM_ENDS)
 
 
 def normalize_added_heat(value: Any) -> List[Dict[str, Any]]:
@@ -56,6 +61,18 @@ def by_place(value: Any) -> Dict[str, float]:
     for entry in normalize_added_heat(value):
         out[entry["into"]] += float(entry["W"])
     return out
+
+
+def steady_only_rows(value: Any) -> Tuple[List[Mapping[str, Any]], bool]:
+    """Positive rows a steady map alone can carry, and whether one is a rim.
+
+    The networks behind time to limit, duty cycle and continuous rating reduce
+    the bearing holder on the assumption that it has no source of its own.
+    """
+    rows = [e for e in (value or ())
+            if (e.get("into") in SEAT_ENDS or e.get("into") in RIM_ENDS)
+            and float(e.get("W") or 0.0) > 0.0]
+    return rows, any(e.get("into") in RIM_ENDS for e in rows)
 
 
 def named_budget(value: Any) -> List[Dict[str, Any]]:

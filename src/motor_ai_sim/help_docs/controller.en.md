@@ -16,6 +16,6 @@ Results: **Inverter losses** and their split, inverter efficiency, **Wall-to-sha
 Warnings:
 - A line above the results says that the settings no longer match them: press **Solve**.
 - PASS, WARNING and FAIL refer to the datasheet of the chosen transistor; "not judged" means a value is missing there.
-- The extra loss that PWM causes inside the motor is calculated in Electromagnetic with the inverter drive, not here.
+- The extra loss that PWM causes inside the motor is calculated in Electromagnetic 2D with the inverter drive, not here.
 
-Usual order: run Electromagnetic, choose device and carrier, set the cooling, **Solve**, compare two or three variants.
+Usual order: run Electromagnetic 2D, choose device and carrier, set the cooling, **Solve**, compare two or three variants.

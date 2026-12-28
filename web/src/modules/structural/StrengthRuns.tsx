@@ -3,7 +3,6 @@
 import { useEffect, useState } from 'react';
 import { Alert, Box, Button, CircularProgress, Link, Paper, Table, TableBody, TableCell, TableHead, TableRow, Tooltip } from '@mui/material';
 import { useTranslation } from 'react-i18next';
-import { writeView } from '../../lib/viewMemory';
 import { useUIStore } from '../../stores/uiStore';
 import { strengthApi } from './api';
 import { fmt } from './plain';
@@ -26,9 +25,8 @@ export default function StrengthRuns({ projectId, simulations }: { projectId: st
   const open = (run: string | null) => (e: React.MouseEvent) => {
     if (e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0) return;      // a new browser tab takes the link
     e.preventDefault();
-    writeView('mechanical.page', 'part');
     void useStrengthStore.getState().openProject(projectId, { run });
-    useUIStore.getState().setActiveTab('mechanical' as never);
+    useUIStore.getState().setActiveTab('mechanical3d' as never);
   };
   const cell = { fontSize: 13, py: 0.75, whiteSpace: 'nowrap', borderColor: 'var(--line-soft)' } as const;
   if (error) return <Alert severity="error">{error}</Alert>;

@@ -86,7 +86,7 @@ import HelpTip, { CTRL_ROW, TIP_PROPS } from './HelpTip';
 import { useTranslation } from 'react-i18next';
 import { nsT } from '../../i18n/nsT';
 import SolveGate from '../common/SolveGate';
-import { normalizeAddedHeatRows } from '../../lib/thermalMotorCooling';
+import { holderHeatNames, normalizeAddedHeatRows } from '../../lib/thermalMotorCooling';
 
 // UI strings: locales/<lng>/thermal.json (docs/I18N.md).
 const tx = nsT('thermal');
@@ -447,6 +447,10 @@ const DutyCycleEditor: React.FC = () => {
         setErr(tx('coverHighSideRefusal', { names }));
         return;
       }
+      if (code === 'added_heat_holder_steady_only') {
+        setErr(tx('holderHeatSteadyOnly', { names: holderHeatNames(normalizeAddedHeatRows(req.thermal_settings?.addedHeat).rows) || '—' }));
+        return;
+      }
       if (code === 'continuous_point_source_shifted_housing') {
         setErr(tx('continuousPointSourceShiftedHousing'));
         return;
@@ -791,7 +795,7 @@ const DutyCycleEditor: React.FC = () => {
                 </Typography>
               </Tooltip>
               <Button variant="outlined" size="small" onClick={goToElectromagnetic}>
-                Go to Electromagnetic
+                Go to Electromagnetic 2D
               </Button>
             </Box>
           )}

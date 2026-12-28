@@ -24,7 +24,7 @@ import { regimeLine, type RegimeLimits }
   from '../thermal/dutyCycleRegime';
 import { DUTY_CYCLE_ENABLED } from '../../lib/dutyCycleFlag';
 import { nsT } from '../../i18n/nsT';
-import { normalizeAddedHeatRows } from '../../lib/thermalMotorCooling';
+import { holderHeatNames, normalizeAddedHeatRows } from '../../lib/thermalMotorCooling';
 
 const thermalT = nsT('thermal');
 
@@ -746,6 +746,11 @@ export async function runCoupled(
           || row.into === 'bearing_cover_rear'))
         .map((row) => row.name).filter(Boolean).join(', ');
       msg = thermalT('coverHighSideRefusal', { names: names || '—' });
+    }
+    if (code === 'added_heat_holder_steady_only') {
+      const rawHeat = Object.prototype.hasOwnProperty.call(body, 'added_heat')
+        ? body.added_heat : (settings as Record<string, unknown> | null)?.addedHeat;
+      msg = thermalT('holderHeatSteadyOnly', { names: holderHeatNames(normalizeAddedHeatRows(rawHeat).rows) || '—' });
     }
     const err = new Error(msg.slice(0, 400)) as Error & { code?: string };
     if (code) err.code = code;

@@ -439,6 +439,20 @@ def test_an_impossible_cooling_spec_is_refused_before_the_first_run(client):
     assert "no cooled surface" in d["error"]
 
 
+def test_heat_in_a_holder_rim_is_refused_before_a_limited_run(client):
+    """The networks behind a limit have no source in the holder; a steady map has."""
+    heat = [{"name": "seat part", "W": 3.0, "into": "bearing_cover_front"},
+            {"name": "rim part", "W": 9.0, "into": "holder_rim_front"}]
+    body = {**EM_BODY, "max_iter": 2, "solve_to": "limits",
+            "thermal_settings": {"coolMode": "manual", "hConv": "1200",
+                                 "ambientT": "40", "boreMode": "none",
+                                 "addedHeat": json.dumps(heat)}}
+    d, fields = _detail(client.post("/api/coupled/run", json=body))
+    assert d["error_code"] == "added_heat_holder_steady_only"
+    assert "seat part" in d["error"] and "rim part" in d["error"]
+    assert fields == ["thermal_settings", "added_heat"]
+
+
 # ---------------------------------------------------------------------------
 # (e) stopping
 # ---------------------------------------------------------------------------

@@ -5,10 +5,10 @@ What it is for: the magnetic field in 3-D: leakage at the stack ends, the end tu
 Solid parts and volume mesh: Mesh > 3D.
 
 The page:
-- **From 2-D**: motor, point, temperatures, materials, winding. Read only; links lead to where they are changed.
+- **From 2-D**: motor, point, temperatures, materials, winding. Read only.
 - Orange bar: what changed in 2-D since.
 - **Solve**: magnets only, one rotor angle, or a full period, which gives torque, ripple, voltages, inductances, demagnetisation and losses.
-- **3-D settings**: **Quick** and **Final** fill every value; each can be changed. A grey field is not used (see its tip).
+- **3-D settings**: **Quick** and **Final** fill every value; each can be changed. Grey: not used.
 - **Expected**: time, memory and elements, scaled from a measured run.
 - **Start**, **Cancel**, time left. One run at a time; it goes on when the page is closed.
 - **Runs of this motor**: "outdated": 2-D has changed since; a point name: a run of that point. **Copy link** names motor and run.

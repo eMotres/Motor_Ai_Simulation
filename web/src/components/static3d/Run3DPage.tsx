@@ -115,6 +115,7 @@ const Run3DPage: React.FC = () => {
   const [fixed, setFixed] = useState<{ min: number; max: number } | null>(null), [auto, setAuto] = useState<{ min: number; max: number } | null>(null);
   const [handle, setHandle] = useState<string | null>(null), [maps, setMaps] = useState<Readonly<Record<string, FlatMap>>>({});
   const viewer = useRef<FieldVolumeHandle>(null);
+  const beforeFace = useRef<{ list: SectionDef[]; look: Look } | null>(null);
   const [moving, setMoving] = useRememberedView<string | null>('static3d.run.moving', null, (raw) => (typeof raw === 'string' && raw.length < 20 ? raw : null));       // the section with its slider in the picture
   const have = useMemo(() => doc?.states[state]?.fields ?? [], [doc, state]), q = !doc || canShow(quantityOf(quantity), have) ? quantityOf(quantity) : quantityOf('Bmag');
   const key = `${shownId ?? ''}#${state}`, need = fieldsNeeded(q.id, have, look.arrows, look.lines).join(',');
@@ -221,14 +222,18 @@ const Run3DPage: React.FC = () => {
     {narrow && picSection}
     {shownId && <Box sx={{ p: 1.25, borderTop: '1px solid', borderColor: 'divider' }}>
       <Run3DSections list={list} reach={reach} gapR={gapR} handle={handle} onHandle={setHandle} onChange={(l) => setSections(l)}
-        onEndFace={(side) => { setHandle(null); setSections(endFace(list, side, info?.stack ?? [reach.z0, reach.z1], reach.r)); setLook({ ...look, sections: true, arrows: true, whole: true, log: true }); setFixed(null); viewer.current?.view(side === 'front' ? 'top' : 'bottom'); }} />
+        onEndFace={(side) => { setHandle(null);
+          // off: the sections and the switches as they were before the end face was asked for
+          if (!side) { const b = beforeFace.current; beforeFace.current = null; setSections(b?.list ?? list.filter((s) => s.id !== 'face')); if (b) setLook(b.look); setFixed(null); viewer.current?.view('home'); return; }
+          if (!list.some((s) => s.id === 'face')) beforeFace.current = { list, look };
+          setSections(endFace(list, side, info?.stack ?? [reach.z0, reach.z1], reach.r)); setLook({ ...look, sections: true, arrows: true, whole: true, log: true }); setFixed(null); viewer.current?.view(side === 'front' ? 'top' : 'bottom'); }} />
       {look.sections && flats.map((s) => <UnrolledMap key={s.id} map={maps[s.id]} radius={s.kind === 'cylinder' ? s.pos : 0} name={name} unit={q.unit} scale={scale} log={look.log && !q.signed && !q.autoScale} partName={partName} />)}
     </Box>}
   </Box>;
   const foreign = !!busy && ((busy.die ?? '') !== die || (busy.config ?? '') !== config);
   const left = <><Run3DSettings plan={plan} preset={plan?.preset ?? preset} busy={busy} foreign={foreign} starting={starting} error={runError ?? planError} onPreset={(p) => { setSettings(null); setPreset(p); }} onChange={setSettings} onStart={start} onCancel={cancel} />{runsCard}<Run3DFacts run={doc} /></>;
   const column = { display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0 } as const;
-  return <Box data-testid="run3d-page" sx={{ ...column, p: { xs: 0.75, sm: 1 }, overflow: 'auto', flex: 1, minHeight: 0 }}>
+  return <Box data-testid="run3d-page" sx={{ ...column, p: { xs: 0.75, sm: 1 }, overflow: 'auto', height: '100%', '& > *': { flexShrink: 0 } }}>
     {top}
     {row && ofOtherPoint(row, duty) ? <Alert severity="info" data-testid="run3d-other-point" sx={{ py: 0, alignItems: 'center' }} action={<Button size="small" variant="contained" disabled={!!busy || starting || !plan || plan.problems.length > 0} onClick={start}>{t('runPoint', { point: duty })}</Button>}>{t('otherPoint', { run: row.duty, now: duty })}</Alert>
       : row && changes.length > 0 && <Alert severity="warning" data-testid="run3d-outdated" sx={{ py: 0, alignItems: 'center' }} action={<Button size="small" variant="contained" disabled={!!busy || starting || !plan || plan.problems.length > 0} onClick={start}>{t('again')}</Button>}>{t('outdated', { changes: changeText })}</Alert>}

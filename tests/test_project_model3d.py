@@ -422,3 +422,30 @@ def test_staff_edit_and_clear_the_note_of_a_revision_audited(client, tmp_path):
     assert client.patch(f"{URL}/{row['id']}", headers=hdr("t-staff"), json={"note": 5}).status_code == 422
     assert client.patch(f"{URL}/{row['id']}", headers=hdr("t-staff"), json={"note": "x" * 5000}).status_code == 422
     assert client.patch(f"{URL}/{row['id']}", headers=hdr("t-owner"), json={"note": "x"}).status_code == 403    # staff only, as before
+
+
+def test_a_member_without_the_need_of_an_nda_downloads_in_this_project_only(client, tmp_path, monkeypatch):
+    from motor_ai_sim.development import admin_routes as AR
+    client.app.include_router(AR.router)
+    client.app.dependency_overrides[auth.require_admin] = lambda: {"email": "admin@example.com", "role": "admin"}
+    waiver = "/api/admin/projects/%s/nda_waiver"
+    row = upload(client, visible_to_customer="1").json()
+    hidden = upload(client).json()
+    other = {**store.get_project("proj1"), "id": "proj2"}
+    store.create_project(other)
+    row2 = client.post(URL.replace("proj1", "proj2"), headers=hdr("t-staff"), files={"file": ("b.step", STEP)}, data={"revision": "A", "visible_to_customer": "1"}).json()
+    get = lambda project, r, who="t-customer": client.get(f"{URL.replace('proj1', project)}/{r['id']}/download", headers=hdr(who)).status_code   # noqa: E731
+    assert client.put(waiver % "proj1", json={"email": "nobody@example.com", "waived": True}).status_code == 422
+    assert client.put(waiver % "proj1", json={"email": CUSTOMER}).status_code == 422
+    assert client.put(waiver % "proj1", json={"email": CUSTOMER.upper(), "waived": True}).status_code == 200
+    assert get("proj1", row) == 200 and client.get(URL, headers=hdr("t-customer")).json()["can_download"] is True
+    assert get("proj1", hidden) == 404                            # what staff keeps internal stays internal
+    assert get("proj2", row2) == 403                              # another project of the same member
+    assert get("proj1", row, "t-owner") == 403                    # another member of the same project
+    last = json.loads((tmp_path / "downloads.jsonl").read_text().splitlines()[-1])
+    assert last["nda"] is False and last["nda_basis"]["type"] == "waived"
+    store.mutate_project("proj1", lambda p: p.update(members=[m for m in p["members"] if m["email"] != CUSTOMER]))
+    assert PM.nda_waived({"email": CUSTOMER}, store.get_project("proj1")) is False   # it ends with the membership
+    store.mutate_project("proj1", lambda p: p["members"].append({"email": CUSTOMER, "role": "customer"}))
+    assert client.put(waiver % "proj1", json={"email": CUSTOMER, "waived": False}).status_code == 200
+    assert get("proj1", row) == 403 and {"nda.waive", "nda.require"} <= set(audit_actions(tmp_path))

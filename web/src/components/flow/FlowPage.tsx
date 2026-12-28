@@ -109,7 +109,7 @@ const FlowPage: React.FC = () => {
     {r ? <FlowPicture key={r.kind === 'open_motor' ? 'motor' : 'gap'} r={r} asked={pictureOf === r.id} onAsk={() => setPictureOf(r.id)} height={narrow ? '62vh' : 'clamp(420px, 62vh, 820px)'} /> : <Box sx={{ display: 'grid', placeItems: 'center', minHeight: narrow ? 160 : 420, p: 2, fontSize: 14, textAlign: 'center' }}>{plan && !shownId ? t('noResult') : shownId && !resultError ? <LinearProgress aria-label={t('loading')} sx={{ width: '40%' }} /> : ''}</Box>}
   </Box>;
   const column = { display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0 } as const, value = (k: string, v: number): string => (k === 'rpm' ? `${Math.round(v)} rpm` : k === 'air_temp_c' ? `${fmt(v)} °C` : `${fmt(v)} m/s`);
-  return <Box data-testid="flow-page" sx={{ ...column, p: { xs: 0.75, sm: 1 }, overflow: 'auto', flex: 1, minHeight: 0 }}>
+  return <Box data-testid="flow-page" sx={{ ...column, p: { xs: 0.75, sm: 1 }, overflow: 'auto', height: '100%', '& > *': { flexShrink: 0 } }}>
     {top}
     {r?.outdated && <Alert severity="warning" data-testid="flow-outdated" sx={{ py: 0 }}>{t('outdated')}</Alert>}
     {r && changes.length > 0 && <Alert severity="warning" data-testid="flow-other-point" sx={{ py: 0 }}>{t('otherPoint', { changes: changes.map((c) => t(`change.${c.key}`, { then: value(c.key, c.then), now: value(c.key, c.now) })).join('; ') })}</Alert>}

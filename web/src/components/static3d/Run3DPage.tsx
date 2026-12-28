@@ -147,11 +147,11 @@ const Run3DPage: React.FC = () => {
     {rows.length === 0 && <Box sx={{ fontSize: 13 }}>{plan ? t('runs.none') : ''}</Box>}
     {rows.map((r) => { const old = !!r.changes?.length; return <Box key={r.run_id} sx={{ display: 'flex', alignItems: 'center', borderTop: '1px solid', borderColor: 'divider', bgcolor: r.run_id === shownId ? 'action.selected' : undefined }}>
       <Box component="button" type="button" aria-pressed={r.run_id === shownId} data-run={r.run_id} onClick={() => setWanted(r.run_id)} sx={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: 1, border: 0, bgcolor: 'transparent', color: 'inherit', font: 'inherit', fontSize: 13, textAlign: 'left', py: 0.75, px: 0.5, cursor: 'pointer' }}>
-        <Box sx={{ flex: 1, minWidth: 0 }}>{when(r.finished_utc ?? r.created_utc, i18n.language)}<br />{r.older ? t('runs.older') : t(`preset.${r.preset}`, { defaultValue: r.preset })}, {t(`short.${r.solve_type}`, { defaultValue: r.solve_type })}</Box>
+        <Box sx={{ flex: 1, minWidth: 0 }}>{when(r.finished_utc ?? r.created_utc, i18n.language)}<br />{r.older ? t('runs.older') : t(`preset.${r.preset}`, { defaultValue: r.preset })}, {t(`short.${r.solve_type}`, { defaultValue: r.solve_type })}{r.ran_by && <><br /><Box component="span" title={t('runs.ranBy')} data-testid="run3d-by" sx={{ overflowWrap: 'anywhere' }}>{r.ran_by}</Box></>}</Box>
         {r.converged === false && <Chip size="small" color="error" label={t('runs.notConverged')} />}
         <Tooltip title={old ? (r.changes ?? []).map(say).join(', ') : ''} arrow><Box component="span" sx={{ fontWeight: 700, color: old ? 'warning.dark' : 'success.dark' }}>{t(old ? 'runs.outdated' : 'runs.current')}</Box></Tooltip>
       </Box>
-      {!r.older && <IconButton size="small" aria-label={t('runs.delete')} onClick={() => setAsked(r)}><DeleteOutlineIcon sx={{ fontSize: 18 }} /></IconButton>}
+      {!r.older && !r.ran_by && <IconButton size="small" aria-label={t('runs.delete')} onClick={() => setAsked(r)}><DeleteOutlineIcon sx={{ fontSize: 18 }} /></IconButton>}
     </Box>; })}
   </Card>;
 

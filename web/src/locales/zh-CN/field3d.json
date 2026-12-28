@@ -199,6 +199,7 @@
     "title": "该电机的计算",
     "none": "暂无",
     "older": "旧版三维页面",
+    "ranBy": "由该代理账户计算",
     "current": "有效",
     "outdated": "已过期",
     "notConverged": "未收敛",

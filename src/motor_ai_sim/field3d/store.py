@@ -1,4 +1,7 @@
-"""The runs of one workspace: ``<workspace>/.static3d_cache/runs/<run_id>/``.  Finished runs only; a run in work has the ending ``.part``."""
+"""The runs of one workspace: ``<workspace>/.static3d_cache/runs/<run_id>/``.  Finished runs only; a run in work has the ending ``.part``.
+
+An administrator also reads the finished runs of the agent accounts, where they lie: nothing is copied, deleted or counted there.  Such a run is called
+``<run_id>@<workspace>``, because two workspaces may hold the same id.  Whether the caller is an administrator is asked by the routes, not here."""
 from __future__ import annotations
 
 import re
@@ -6,7 +9,7 @@ import secrets
 import shutil
 import time
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Mapping, Optional
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
 
 from .run_format import OLD, OldRun, Run
 from .runner import PART
@@ -14,7 +17,9 @@ from .settings import PRISMS
 
 KEEP_PER_MOTOR = 20
 KEEP_BYTES = 10 * 10 ** 9
-_ID = re.compile(r"^(r3d-[0-9]{8}T[0-9]{6}-[0-9a-f]{4}|%s[0-9A-Za-z_.\-]{5,160})$" % OLD)
+_NEW = r"r3d-[0-9]{8}T[0-9]{6}-[0-9a-f]{4}"
+_ID = re.compile(r"^(%s|%s[0-9A-Za-z_.\-]{5,160})$" % (_NEW, OLD))
+_OF_AGENT = re.compile(r"^(%s)@([0-9a-f]{16})$" % _NEW)
 
 
 def cache_dir() -> Path:
@@ -42,10 +47,55 @@ def open_run(run_id: str) -> Run:
         raise KeyError(run_id) from e
 
 
+def _agents() -> Dict[str, Tuple[Path, str]]:
+    """``{workspace: (its runs, the name of the account)}`` of the agent accounts, without the workspace of the caller.  Empty where all share one workspace."""
+    from motor_ai_sim import users, workspace as W
+    base = W.workspaces_root()
+    if base is None:
+        return {}
+    mine = W.workspace().id
+    return {w: (base / w / ".static3d_cache" / "runs", name) for w, name in ((W.workspace_id(e), n) for e, n in users.agent_accounts().items()) if w != mine}
+
+
+def _of_agent(run: Run, ws: str, name: str) -> Run:
+    run.doc = {**run.doc, "run_id": "%s@%s" % (run.folder.name, ws), "ran_by": name}
+    return run
+
+
+def is_of_agent(run_id: str) -> bool:
+    return bool(_OF_AGENT.match(str(run_id or "")))
+
+
+def open_of_agent(run_id: str) -> Run:
+    """A finished run of an agent account; ``KeyError`` for everything else.  For administrators only."""
+    m = _OF_AGENT.match(str(run_id or ""))
+    at = _agents().get(m.group(2)) if m else None
+    if m is None or at is None:
+        raise KeyError(run_id)
+    try:
+        return _of_agent(Run.open(at[0] / m.group(1)), m.group(2), at[1])
+    except (OSError, ValueError) as e:
+        raise KeyError(run_id) from e
+
+
+def agents_of_motor(die: Optional[str], config: Optional[str]) -> List[Run]:
+    """The finished runs of the agent accounts for this motor of the catalogue.  For administrators only."""
+    if not die or not config:
+        return []
+    return [_of_agent(r, ws, name) for ws, (folder, name) in _agents().items() for r in _in(folder) if _is_motor(r, die, config)]
+
+
+def newest_first(runs: Iterable[Run]) -> List[Run]:
+    return sorted(runs, key=lambda r: r.id, reverse=True)                            # an id begins with the time of its start
+
+
 def all_runs() -> List[Run]:
     """Newest first."""
+    return _in(runs_dir())
+
+
+def _in(root: Path) -> List[Run]:
     out = []
-    root = runs_dir()
     for d in sorted(root.iterdir(), reverse=True) if root.is_dir() else []:
         if d.is_dir() and not d.name.endswith(PART):
             try:
@@ -56,7 +106,12 @@ def all_runs() -> List[Run]:
 
 
 def of_motor(die: str, config: str) -> List[Run]:
-    return [r for r in all_runs() if (r.doc.get("inputs") or {}).get("die") == die and (r.doc.get("inputs") or {}).get("config") == config]
+    return [r for r in all_runs() if _is_motor(r, die, config)]
+
+
+def _is_motor(run: Run, die: Optional[str], config: Optional[str]) -> bool:
+    i = run.doc.get("inputs") or {}
+    return i.get("die") == die and i.get("config") == config
 
 
 def older(fingerprints: Iterable[str]) -> List[Run]:
@@ -80,12 +135,15 @@ def row(run: Run) -> Dict[str, Any]:
     d = run.doc
     return {"run_id": run.id, "created_utc": d.get("created_utc"), "finished_utc": d.get("finished_utc"), "preset": d.get("preset"), "solve_type": d.get("solve_type"),
             "duty": (d.get("inputs") or {}).get("duty"), "older": bool(d.get("older")), "cells": (d.get("mesh") or {}).get("cells"), "states": len(d.get("states") or []),
-            "wall_s": (d.get("solver") or {}).get("wall_s"), "converged": (d.get("solver") or {}).get("converged"), "bytes": size(run)}
+            "wall_s": (d.get("solver") or {}).get("wall_s"), "converged": (d.get("solver") or {}).get("converged"), "bytes": size(run),
+            **({"ran_by": d["ran_by"]} if d.get("ran_by") else {})}
 
 
 def delete(run_id: str) -> None:
     if str(run_id).startswith(OLD):
         raise PermissionError("a solve of the older tab is not deleted here")
+    if is_of_agent(run_id):
+        raise PermissionError("a run of another account is not deleted here")
     shutil.rmtree(open_run(run_id).folder)
 
 

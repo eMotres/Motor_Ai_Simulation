@@ -10,6 +10,7 @@ class StubSource:
         self.latest_em = None
         self.final = False
         self.final_shift = 0.0
+        self.final_bearing_shift = 0.0
         self.stop_after_em = False
 
     def check_cancelled(self, body):
@@ -18,20 +19,25 @@ class StubSource:
             raise _LoopCancelled()
         self.calls.append(("cancel", body.get("run_id")))
 
-    def solve_em(self, **kw):
-        self.calls.append(("em", kw["coil_temp_c"], kw["magnet_temp_c"],
-                           bool(kw["ledger"]), 96 if self.final else 48))
+    def solve_em(self, *, body, coil_temp_c, magnet_temp_c, inverter=None,
+                 controller=None, fresh=False, ledger=False):
+        self.calls.append(("em", coil_temp_c, magnet_temp_c,
+                           bool(ledger), 96 if self.final else 48))
         self.latest_em = {"summary": {"T_em_avg_Nm": 1.0,
                                       "P_loss_total_W": 100.0,
-                                      "I_phase_rms_A": float(kw["body"].get("I_phase_rms") or 0)},
+                                      "I_phase_rms_A": float(body.get("I_phase_rms") or 0)},
                           "losses": {"copper_dc_slot": 100.0},
                           "n_angles": 96 if self.final else 48}
         return self.latest_em
 
     def solve_thermal(self, **kw):
         self.calls.append(("thermal", kw["coil_temp_c"], kw["em"]))
-        return {"bearing_stub": (90.0 if kw["em"]["summary"].get(
-                    "I_phase_rms_A") == 12.0 else 80.0),
+        bearing_c = (90.0 if kw["em"]["summary"].get(
+            "I_phase_rms_A") == 12.0 else 80.0)
+        if self.final:
+            bearing_c += self.final_bearing_shift
+        return {"cooling": {"bearing_node": {"mode": "solved",
+                                               "t_bearing_max_c": bearing_c}},
                 "components": {"winding": {"avg": 80.0 +
                                                    (self.final_shift if self.final else 0.0)},
                                "magnet": {"avg": 50.0}}}
@@ -45,8 +51,17 @@ def test_default_em_arguments_match_the_existing_2d_path(monkeypatch):
     from motor_ai_sim.routes import simulation
 
     seen = []
-    monkeypatch.setattr(simulation, "get_fem_transient",
-                        lambda **kw: (seen.append(kw), {"summary": {"x": 1.0}})[1])
+    def fake_transient(*, I_phase_rms, drive, fresh, coil_temp_c,
+                       magnet_temp_c, eddy, rotor_eddy, field_snapshot,
+                       ledger, restore, ledger_probe):
+        seen.append({"I_phase_rms": I_phase_rms, "drive": drive,
+                     "fresh": fresh, "coil_temp_c": coil_temp_c,
+                     "magnet_temp_c": magnet_temp_c, "eddy": eddy,
+                     "rotor_eddy": rotor_eddy,
+                     "field_snapshot": field_snapshot, "ledger": ledger,
+                     "restore": restore, "ledger_probe": ledger_probe})
+        return {"summary": {"x": 1.0}}
+    monkeypatch.setattr(simulation, "get_fem_transient", fake_transient)
     body = {"I_phase_rms": 7.25, "drive": "sine", "fresh": False}
     out = cp._em_run_in(body, coil_temp_c=81.125,
                         magnet_temp_c=42.5, ledger=True)
@@ -116,6 +131,15 @@ def test_source_scope_restores_context_after_stop(monkeypatch):
     assert not run_recording.suppressed()
 
 
+def test_detail_text_handles_http_and_solver_errors():
+    from fastapi import HTTPException
+    from motor_ai_sim.routes.coupled import _detail_text
+
+    assert _detail_text(HTTPException(422, detail={"error": "invalid point"})) == "invalid point"
+    assert _detail_text(HTTPException(422, detail="invalid point")) == "invalid point"
+    assert _detail_text(KeyError("ledger")) == "'ledger'"
+
+
 def _loop_fixture(monkeypatch):
     from motor_ai_sim.routes import coupled as cp
     from tests.test_coupled import COOLING, EM_BODY
@@ -166,24 +190,45 @@ def test_shared_loop_rejects_final_bearing_feedback(monkeypatch):
 
     cp, body = _loop_fixture(monkeypatch)
     source = StubSource()
-    monkeypatch.setattr(cp, "_bearing_temp",
-                        lambda field: (86.0 if source.final else 80.0, "stub"))
+    source.final_bearing_shift = 6.0
     with pytest.raises(HTTPException) as exc:
         run_with_source(source, body)
     assert exc.value.detail["error_code"] == "coupled_source_final_not_settled"
 
 
-def test_shared_loop_stop_is_not_a_partial_result(monkeypatch):
+@pytest.mark.parametrize("run_id", ["", "fixture-run"])
+def test_shared_loop_stop_is_not_a_partial_result(monkeypatch, run_id):
     from motor_ai_sim.coupled_loss_source import run_with_source
+    from motor_ai_sim.coupled_loss_source import current
+    from motor_ai_sim import run_recording
     from fastapi import HTTPException
 
     cp, body = _loop_fixture(monkeypatch)
+    body["run_id"] = run_id
     source = StubSource()
     source.stop_after_em = True
     with pytest.raises(HTTPException) as exc:
         run_with_source(source, body)
     assert exc.value.status_code == 499
     assert not source.final
+    assert [call[0] for call in source.calls].count("em") == 1
+    assert not any(call[0] == "thermal" for call in source.calls)
+    assert current() is None
+    assert not run_recording.suppressed()
+
+
+@pytest.mark.parametrize("run_id", ["", "fixture-run"])
+def test_source_cancel_check_runs_with_any_run_id(monkeypatch, run_id):
+    from motor_ai_sim.coupled_loss_source import installed
+    from motor_ai_sim.routes import coupled as cp
+
+    monkeypatch.setattr(cp._JOBS, "is_cancelled", lambda _run_id: False)
+    source = StubSource()
+    source.stop_after_em = True
+    source.calls.append(("em", 80.0, 50.0, False, 48))
+    with installed(source):
+        with pytest.raises(cp._LoopCancelled):
+            cp._check_cancelled(run_id)
 
 
 @pytest.mark.parametrize("settings, code", [
@@ -210,8 +255,6 @@ def test_continuous_mode_final_96_uses_verified_current(monkeypatch):
     cp, body = _loop_fixture(monkeypatch)
     source = StubSource()
     body["solve_to"] = "continuous"
-    monkeypatch.setattr(cp, "_bearing_temp",
-                        lambda field: (field["bearing_stub"], "stub"))
     monkeypatch.setattr(cp, "_continuous_rating_for_loop", lambda *a, **kw: {
         "ok": True, "feasible": True, "I_cont_A_rms": 12.0,
         "limiting_part": "winding", "limits_c": {"winding": 80.0},
@@ -257,18 +300,28 @@ def test_continuous_mode_rejects_unverified_current(monkeypatch):
 
 
 def _baseline_run_from_diff(cp):
-    """Rebuild the pre-edit loop from git diff without a second formula copy."""
+    """Rebuild the original 2-D loop from its pinned revision's diff."""
     import ast
     import re
+    import shutil
     import subprocess
     from pathlib import Path
 
     path = Path(cp.__file__).resolve()
     repo = path.parents[3]
     relative = path.relative_to(repo).as_posix()
-    proc = subprocess.run(["git", "diff", "--", relative], cwd=repo,
-                          capture_output=True, text=True, check=True)
-    assert proc.stdout.strip(), "run the parity test before the coupled.py diff is committed"
+    if shutil.which("git") is None:
+        pytest.skip("parity baseline requires the git executable")
+    original_revision = "a96511cb9db247cea3d086005cb6b3f8a5bd73fa"
+    try:
+        proc = subprocess.run(["git", "diff", original_revision, "--", relative],
+                              cwd=repo, capture_output=True, text=True)
+    except OSError:
+        pytest.skip("parity baseline cannot launch the git executable")
+    if proc.returncode:
+        pytest.skip("parity baseline requires git worktree metadata and the original revision")
+    if not proc.stdout.strip():
+        pytest.skip("parity baseline has no diff from the original 2-D loop")
     current = path.read_text(encoding="utf-8").splitlines(keepends=True)
     diff = proc.stdout.splitlines(keepends=True)
     original, cursor, index = [], 0, 0
@@ -302,6 +355,18 @@ def _baseline_run_from_diff(cp):
     exec(compile(ast.Module(body=[node], type_ignores=[]), str(path), "exec"),
          namespace)
     return namespace["_baseline_run"]
+
+
+def test_parity_baseline_skips_without_git(monkeypatch):
+    from motor_ai_sim.routes import coupled as cp
+    import shutil
+    import subprocess
+
+    monkeypatch.setattr(shutil, "which", lambda executable: None)
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k:
+                        pytest.fail("git must not run when unavailable"))
+    with pytest.raises(pytest.skip.Exception, match="requires the git executable"):
+        _baseline_run_from_diff(cp)
 
 
 def test_default_2d_loop_is_bit_exact_to_pre_edit_loop(monkeypatch):

@@ -307,6 +307,14 @@ class _LoopCancelled(BaseException):
 def _check_cancelled(run_id: str) -> None:
     if run_id and _JOBS.is_cancelled(run_id):
         raise _LoopCancelled()
+    # Alternate loss sources own cancellation too (the source may be running
+    # outside the in-process job queue).  Keep this hook phase-level so a stop
+    # is observed before the final-pass flag is committed.
+    from motor_ai_sim.coupled_loss_source import current
+    source = current()
+    checker = getattr(source, "check_cancelled", None)
+    if checker is not None:
+        checker({"run_id": run_id})
 
 
 # ---------------------------------------------------------------------------
@@ -5237,11 +5245,9 @@ def _hold_record(plan: Dict[str, Any], *, i_now: float,
     return blk
 
 
-def _detail_text(exc: HTTPException) -> str:
-    """A refusal's message as one line — the route's own words, whatever shape
-    it packed them in (a string, or the ``{"error": …}`` dict the validators
-    raise)."""
-    d = exc.detail
+def _detail_text(exc: Exception) -> str:
+    """Format an HTTP refusal or a caught solver error on one line."""
+    d = getattr(exc, "detail", exc)
     if isinstance(d, dict):
         return str(d.get("error") or d.get("detail") or json.dumps(d, ensure_ascii=False))
     return str(d)

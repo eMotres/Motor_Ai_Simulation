@@ -27,10 +27,10 @@ def test_nginx_cad_editor_static_contract():
     assert "max-age=31536000, immutable" in block
     assert 'Cache-Control "public, max-age=31536000, immutable" always' not in block
     assert "location ~* ^/cad-editor/(?:[^/]+/)*index\\.html$" in text
-    assert 'Cache-Control "no-cache" always' in block
+    assert 'Cache-Control "no-store" always' in block
     directory = re.search(r"location ~\* \^/cad-editor/\[\^/\]\+/\$ \{(?P<body>.*?)\n        \}", block, re.S)
     assert directory is not None
-    assert 'Cache-Control "no-cache" always' in directory.group("body")
+    assert 'Cache-Control "no-store" always' in directory.group("body")
     assert "try_files $uri $uri/index.html =404;" in directory.group("body")
 
 

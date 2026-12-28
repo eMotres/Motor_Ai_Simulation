@@ -950,12 +950,13 @@ function App() {
 
         {/* ── The panel header row (owner 2026-10-30): the same row on EVERY tab - the panel's label, its sub-tabs
             (the Simulations members here; a panel's own sections come in through <HeaderTabs>) and its actions ── */}
-        <PanelHeader
+        {/* the Model editor has neither sections nor actions: a row with its name alone is only empty space above the model (owner 2026-12-28) */}
+        {activeTab !== 'cadEditor' && <PanelHeader
           label={isSimulationTab(activeTab) ? tr('tabs.simulations', { defaultValue: 'Simulations' }) : (tabs.find((x) => x.id === activeTab)?.label ?? '')}
           tabs={simMembers.length > 0 && isSimulationTab(activeTab) ? (
             <SubTabs value={activeTab} items={simMembers} onChange={(id) => { if (mayLeave()) setActiveTab(id as never); }}
               ariaLabel={tr('tabs.simulations', { defaultValue: 'Simulations' })} testId="simulations-tabs" />
-          ) : undefined} />
+          ) : undefined} />}
 
         {/* ── Main Content ── */}
         <Box sx={{ flex: 1, overflow: 'hidden' }}>

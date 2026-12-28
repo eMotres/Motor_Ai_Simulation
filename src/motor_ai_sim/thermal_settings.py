@@ -31,7 +31,7 @@ import json
 import math
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
-from motor_ai_sim.thermal_added_heat import normalize_added_heat
+from motor_ai_sim.thermal_added_heat import RIM_ENDS, normalize_added_heat
 
 log = logging.getLogger(__name__)
 
@@ -265,6 +265,10 @@ def cooling_issue(s: Mapping[str, Any]) -> Optional[str]:
             and _f.get("heat_path") not in ("housing", "both")):
         return ("heat into the housing, or a housing heat sink, needs the robotics "
                 "cooling with the heat path 'housing' or 'both'")
+    if (any(r["into"] in RIM_ENDS for r in _f.get("added_heat") or ())
+            and _f.get("cooling_mode") not in ("liquid", "manual")):
+        return ("heat into the rim of a bearing holder needs a coolant jacket: "
+                "the liquid or the manual cooling")
     requested_cool = _mode(s.get("coolMode"), COOL_MODES, "air")
     source = str(s.get("airSpeedSource") or "manual").strip().lower()
     if source not in ("manual", "propeller"):

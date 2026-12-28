@@ -110,7 +110,8 @@ from motor_ai_sim.simulation.eddy_steps import (
 
 log = logging.getLogger(__name__)
 from motor_ai_sim.mesh_settings import resolve_gap_layers as _resolve_gap_layers  # noqa: E402
-from motor_ai_sim.thermal_added_heat import active_heat_key as _added_heat_key
+from motor_ai_sim.thermal_added_heat import (active_heat_key as _added_heat_key,
+                                              steady_only_rows as _steady_only_heat)
 
 
 def _heat_identity(cooling: Mapping[str, Any]) -> Dict[str, Any]:
@@ -6445,10 +6446,15 @@ def _run(body: Dict[str, Any],
             ["thermal_settings"], code="no_thermal_boundary")
     cooling = cooling_fields(settings)
     if solve_to != "steady":
-        cover_rows = [e for e in cooling.get("added_heat", [])
-                      if e.get("into") in ("bearing_cover_front",
-                                           "bearing_cover_rear")
-                      and float(e.get("W") or 0.0) > 0.0]
+        cover_rows, has_rim = _steady_only_heat(cooling.get("added_heat"))
+        if has_rim:
+            raise _refuse(
+                "added heat in a bearing holder is carried by a steady solve "
+                "only; a time-varying or limited/network solve has no source in "
+                "the holder (%s)." % ", ".join(
+                    str(e.get("name") or e.get("into")) for e in cover_rows),
+                ["thermal_settings", "added_heat"],
+                code="added_heat_holder_steady_only")
         if cover_rows:
             names = ", ".join(str(e.get("name") or e.get("into"))
                               for e in cover_rows)

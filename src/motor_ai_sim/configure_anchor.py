@@ -98,6 +98,8 @@ def anchor_from_record(duty: str, entry: Optional[Mapping[str, Any]]) -> Optiona
             reason += " The saved record carries positive added heat but does not retain its source names."
         if places.intersection({"bearing_cover_front", "bearing_cover_rear"}):
             reason += " Heat enters at the bearing-cover seat, so the resulting bearing temperature would be on the high side."
+        if places.intersection({"holder_rim_front", "holder_rim_rear"}):
+            reason += " Heat enters at the rim of a bearing holder, which the lumped anchor does not carry."
         return {"status": "refused", "code": "configure_anchor_external_heat_unsupported",
                 "reason": reason, "source_names": names, "added_heat": heat_rows,
                 "arm_g_w_per_k": arm_g}

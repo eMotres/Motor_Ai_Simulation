@@ -20,7 +20,10 @@ export type CoolingSource = 'saved' | 'config' | 'application' | 'last_used';
 
 export const COOLING_SOURCES: readonly CoolingSource[] = ['saved', 'config', 'application', 'last_used'];
 
-export type AddedHeatPlace = 'housing' | 'shaft' | 'bearing_cover_front' | 'bearing_cover_rear';
+export type AddedHeatPlace = 'housing' | 'shaft' | 'bearing_cover_front' | 'bearing_cover_rear'
+  | 'holder_rim_front' | 'holder_rim_rear';
+export const ADDED_HEAT_PLACES: readonly AddedHeatPlace[] = ['housing', 'shaft',
+  'bearing_cover_front', 'bearing_cover_rear', 'holder_rim_front', 'holder_rim_rear'];
 export interface AddedHeatRow { name: string; W: number; into: AddedHeatPlace }
 
 /** Parse the persisted JSON text or an API row list without trusting localStorage. */
@@ -31,7 +34,7 @@ export function normalizeAddedHeatRows(value: unknown): { rows: AddedHeatRow[]; 
   }
   if (raw == null) raw = [];
   if (!Array.isArray(raw)) return { rows: [], invalid: true };
-  const places: readonly string[] = ['housing', 'shaft', 'bearing_cover_front', 'bearing_cover_rear'];
+  const places: readonly string[] = ADDED_HEAT_PLACES;
   const rows: AddedHeatRow[] = [];
   for (const item of raw) {
     if (!item || typeof item !== 'object' || Array.isArray(item)) return { rows: [], invalid: true };
@@ -46,6 +49,11 @@ export function normalizeAddedHeatRows(value: unknown): { rows: AddedHeatRow[]; 
   }
   return { rows, invalid: false };
 }
+
+/** The names of the rows a steady solve alone can carry: heat in a bearing holder, at its seat or its rim. */
+export const holderHeatNames = (rows: readonly AddedHeatRow[]): string => rows
+  .filter((r) => r.W > 0 && (r.into.startsWith('bearing_cover_') || r.into.startsWith('holder_rim_')))
+  .map((r) => r.name).filter(Boolean).join(', ');
 
 /** The cooling fields the server moves with the motor (the panel's string state). */
 export const COOLING_FIELD_KEYS = [

@@ -188,6 +188,21 @@ class DutyCycleError(ValueError):
         self.message = message
 
 
+def _refuse_rim_heat(rows: Any) -> None:
+    """Refuse heat at a holder's rim by name: the reduced network has no source there."""
+    from motor_ai_sim.thermal_added_heat import RIM_ENDS
+    names = ", ".join("%r (%s)" % (r.get("name"), r.get("into")) for r in rows
+                      if r.get("into") in RIM_ENDS
+                      and float(r.get("W") or 0.0) > 0.0)
+    if names:
+        raise DutyCycleError(
+            "duty_cycle_holder_rim_heat_unsupported",
+            "added heat %s enters the rim of a bearing holder. The network for "
+            "time to limit, duty cycle and continuous rating reduces that rim "
+            "as a point without a source, so the heat would be lost." % names,
+            "Remove that named heat or use a steady thermal map.")
+
+
 # ---------------------------------------------------------------------------
 # ρ_Cu(T) — the same law the loss solver and the coupled loop use
 # ---------------------------------------------------------------------------
@@ -522,6 +537,7 @@ def losses_by_node(summary: Mapping[str, Any],
                     % (row.get("name"), row.get("into")),
                     "Remove that named heat or use a steady thermal map. The "
                     "seat injection gives a high-side bearing temperature." )
+        _refuse_rim_heat(added_heat_rows)
     notes: List[str] = []
     from motor_ai_sim.materials import winding_conductor_from_summary
     _snapshot = th if th.get("winding_rho20_ohm_m") is not None else s
@@ -1458,6 +1474,7 @@ def network_from_steady(thermal_result: Mapping[str, Any], *,
                     % (row.get("name"), row.get("into")),
                     "Remove that named heat for a time-to-limit or duty-cycle "
                     "network. A steady map can carry it at the bearing seat.")
+        _refuse_rim_heat(added_heat_rows)
     if not comps or not budget:
         raise DutyCycleError(
             "no_steady_thermal_map",

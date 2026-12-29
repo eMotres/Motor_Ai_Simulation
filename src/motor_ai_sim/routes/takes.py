@@ -297,6 +297,44 @@ def _sheet_saved(snapshot: tuple) -> None:
     _tk.merge_live_behind(take_id, context, before, after, actual)
 
 
+def _live_changed() -> None:
+    """Best-effort invalidation after a persisted live edit."""
+    try:
+        account = _tk.current_account()
+        # Snapshot marks before reading the live config so a concurrent sheet
+        # save cannot have its newer mark erased by this older observation.
+        if not account:
+            return
+        candidates = [row for row in (_tk.read().get("active") or [])
+                      if str(row.get("holder") or "").lower() == account and
+                      row.get("live_behind")]
+        if not candidates:
+            return
+        ws_email = str(getattr(_ws.workspace(), "email", "") or "").strip().lower()
+        if ws_email != account:
+            return
+        ctx = _fam._read_ctx() or {}
+        context = {"die": str(ctx.get("die") or ""), "config": str(ctx.get("config") or "")}
+        if not context["die"] or not context["config"]:
+            return
+        observed = {row.get("id"): {s: dict((row.get("live_behind") or {}).get(s) or {})
+                                    for s in ("geometry", "materials", "winding")}
+                    for row in candidates
+                    if (row.get("live_behind") or {}).get("context") == context and
+                    _tk.covers(row, context["die"], context["config"])}
+        if not observed:
+            return
+        live = _fam._live_cfg()
+        actual = {
+            "geometry": _fam._plain(live.get("geometry")) or {},
+            "materials": _fam._plain(live.get("materials")) or {},
+            "winding": _known(live.get("winding"), ("connection", "layers", "phases", "set1_paths", "set_neutrals")),
+        }
+        _tk.prune_live_behind(account, context, actual, observed)
+    except Exception:
+        log.warning("take: live-behind mark pruning failed", exc_info=True)
+
+
 def _known(block: Any, fields) -> dict:
     return {k: v for k, v in (_fam._plain(block) or {}).items() if k in fields and v is not None}
 

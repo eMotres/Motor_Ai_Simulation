@@ -524,7 +524,14 @@ def update_sim_config(patch: SimConfigPatch):
     from motor_ai_sim.config import config_path as _cfg_path
     from motor_ai_sim.json_store import lock_for
     with lock_for(str(_cfg_path())):
-        return _update_sim_config(patch)
+        result = _update_sim_config(patch)
+    if isinstance(patch.connection, str) and patch.connection.strip().lower() not in ("", "auto"):
+        try:
+            from motor_ai_sim.routes.takes import _live_changed
+            _live_changed()
+        except Exception:
+            log.warning("simulation config: live-behind pruning failed", exc_info=True)
+    return result
 
 
 def _update_sim_config(patch: SimConfigPatch):

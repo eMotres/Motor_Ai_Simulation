@@ -844,6 +844,11 @@ def update_material(assignment: MaterialAssignment):
             clear_simulation_caches(reason="material assignment changed")
         except Exception:
             pass
+        try:
+            from motor_ai_sim.routes.takes import _live_changed
+            _live_changed()
+        except Exception:
+            logging.getLogger(__name__).warning("material: live-behind pruning failed", exc_info=True)
         out = {"status": "ok", "assignments": get_material_assignments(reload=True)}
         if _take_cfg is not None:
             out["take_config"] = _fam.take_write_material(_take_cfg, assignment.part, assignment.material)
@@ -1525,6 +1530,11 @@ def _write_winding_updates(updates: dict) -> None:
             clear_simulation_caches(reason="winding changed")
         except Exception:
             pass
+    try:
+        from motor_ai_sim.routes.takes import _live_changed
+        _live_changed()
+    except Exception:
+        logging.getLogger(__name__).warning("winding: live-behind pruning failed", exc_info=True)
 
 
 def _winding_text(content: str, updates: dict) -> str:

@@ -4,6 +4,8 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import os
+import tempfile
 import threading
 from collections import OrderedDict
 from collections.abc import Mapping
@@ -113,7 +115,36 @@ def _open_needles(magnet, rotor, scale_mm):
     return result
 
 
-def _params(model, values, normalized, spec, cli, program):
+def _proof_file(model):
+    path = Path(model)
+    return path.with_name(path.name + ".probes.json")
+
+
+def _proved(model, proof):
+    """True when these very probes passed on this version of the model with this program: whether a parameter reaches the
+    iron belongs to the model, so only the first run pays for it. The value asked for is checked in every run."""
+    path = _proof_file(model)
+    try:
+        return not path.is_symlink() and json.loads(path.read_text(encoding="utf-8")) == proof
+    except (OSError, ValueError):
+        return False
+
+
+def _keep_proof(model, proof):
+    """Beside the model, whole or not at all; a folder that cannot be written only costs the next run its time."""
+    path, written = _proof_file(model), None
+    try:
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, prefix=path.name, suffix=".tmp",
+                                         delete=False) as fh:
+            written = Path(fh.name)
+            json.dump(proof, fh, sort_keys=True)
+        os.replace(written, path)
+    except OSError:
+        if written:
+            written.unlink(missing_ok=True)
+
+
+def _params(model, values, normalized, spec, cli, program, digest=None, actual_version=None):
     from motor_ai_sim.geometry.motor_geometry import ALL_DERIVED_GEOMETRY_NAMES
     from motor_ai_sim.geo_fingerprint import BASELINE_KEYS, POST_BASELINE_KEYS, KNOWN_POST_BASELINE
     from .solidcraft_check import _number, _same
@@ -149,8 +180,9 @@ def _params(model, values, normalized, spec, cli, program):
         raise SectionError("parameter_bindings are unsupported; use application key names")
     if float(normalized.get("magnet_lamination_tan", 0) or 0) != 0:
         raise SectionError("in-plane magnet segmentation needs a reviewed pole-piece ordering recipe")
-    if float(normalized.get("magnet_pocket_clearance", 0) or 0) != 0:
-        raise SectionError("calculation pocket clearance must be zero for this section recipe")
+    clearance = float(normalized.get("magnet_pocket_clearance", 0) or 0)
+    if clearance and "magnet_pocket_clearance" not in active:
+        raise SectionError("the pocket clearance of the configuration does not reach the model")
     if set(active) - set(normalized):
         raise SectionError("active model parameters are missing from the resolved configuration")
     try:
@@ -187,9 +219,13 @@ def _params(model, values, normalized, spec, cli, program):
     probe_values = spec.get("probe_values")
     if not isinstance(probe_values, Mapping) or set(mapped) - set(probe_values):
         raise SectionError("spec needs independent probe_values for each bound active parameter")
+    changes = {name: str(probe_values[name]) for name in mapped}
+    proof = {"model_sha256": digest, "program": actual_version, "active_body_names": sorted(active_bodies),
+             "probe_values": changes}
+    if digest and _proved(model, proof):
+        return mapped
     try:
-        observations = program.probe(model, {name: str(probe_values[name]) for name in mapped},
-                                     cli=cli, params=mapped)
+        observations = program.probe(model, changes, cli=cli, params=mapped)
     except Exception as exc:
         raise SectionError("SolidCraft parameter probe failed: %s" % exc) from exc
     found = {row.get("name"): row for row in observations}
@@ -199,10 +235,12 @@ def _params(model, values, normalized, spec, cli, program):
             raise SectionError("model parameter %s did not change a valid body" % name)
         if "still" not in row or set(active_bodies).issubset(row["still"]):
             raise SectionError("model parameter %s did not change an active section body" % name)
+    if digest:
+        _keep_proof(model, proof)
     return mapped
 
 
-def _build(motor, model, values, spec, angle, backend, cli, actual_version):
+def _build(motor, model, values, spec, angle, backend, cli, actual_version, digest=None):
     from shapely.affinity import rotate
     from shapely.ops import unary_union
     from . import solidcraft as program
@@ -222,7 +260,7 @@ def _build(motor, model, values, spec, angle, backend, cli, actual_version):
     cad_program = getattr(backend, "program", program)
     if "cli_version" not in spec or actual_version != spec["cli_version"]:
         raise SectionError("SolidCraft CLI version differs from pinned section spec")
-    mapped = _params(model, values, p, spec, cli, cad_program)
+    mapped = _params(model, values, p, spec, cli, cad_program, digest, actual_version)
     if "motor_length" not in p:
         raise SectionError("configuration has no motor_length")
     mapped["motor_length"] = str(p["motor_length"])
@@ -366,7 +404,7 @@ def build_section(motor, model, parameters, spec, rotor_angle_deg=0.0, backend=N
     if cached is None:
         try:
             result, attrs = _build(motor, str(path), dict(parameters), spec, 0.0,
-                                   backend, cli, actual_version)
+                                   backend, cli, actual_version, digest)
         except SectionError:
             raise
         except Exception as exc:

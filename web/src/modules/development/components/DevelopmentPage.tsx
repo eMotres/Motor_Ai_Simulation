@@ -899,9 +899,9 @@ export default function DevelopmentPage() {
         </ToggleButtonGroup></Tooltip>
 </> : view === 'specification' && !motorsTab ? linkMotorButton : null;
   // ONE row above the content (owner 2026-12-28): subprojects and motors at the left, the settings of the project at the right.  The name stands in the
-  // header row beside the sub-tabs.  The model editor needs the height: there the subprojects share the row of the editor's own controls.
+  // header row beside the sub-tabs.  The model editor has no such row: a press on a subproject there left the model (owner 2026-12-29).
   const motorStrip = stripContextFor({ tab: 'development', project: stripProject?.id === selected.id ? stripProject : null, production: null });
-  const family = <ProjectFamily project={selected} projects={projects} staff={canManageGlobally && view !== 'model3d'} busy={busy} onOpen={(p) => void loadProject(p)} onParent={(id) => void submitParent(id)} ct={ct} />;
+  const family = <ProjectFamily project={selected} projects={projects} staff={canManageGlobally} busy={busy} onOpen={(p) => void loadProject(p)} onParent={(id) => void submitParent(id)} ct={ct} />;
   return <Box sx={{ px: 2, py: 1, overflowY: 'auto', height: '100%', width: '100%' }}>
     {view !== 'model3d' && <Box data-testid="project-bar" sx={{ display: 'flex', alignItems: 'center', columnGap: 1, rowGap: 0.5, mb: 1, flexWrap: 'wrap' }}>
       {family}
@@ -1020,7 +1020,7 @@ export default function DevelopmentPage() {
     {view === 'strength' && strengthVisible && <Model3DSuspense fallback={<CircularProgress size={18} />}><StrengthRuns projectId={selected.id} simulations={tabVisible('mechanical', { signedIn: true, fullUI: hasSimulationUI(enforced, isAdmin, role), isAdmin, canSolve })} /></Model3DSuspense>}
     {view === 'schemas' && <Model3DSuspense fallback={<CircularProgress size={18} />}><ProjectSchemas key={selected.id} projectId={selected.id} projectTitle={selected.title} language={i18n.language} takeLinkItem={() => { const id = linkSchema.current; linkSchema.current = ''; return id; }} t={tr} /></Model3DSuspense>}
     {view === 'documents' && <ProjectDocuments projectId={selected.id} language={i18n.language} t={tr} takeLinkItem={(id) => { const l = linkItem.current; if (l?.id !== id) return undefined; linkItem.current = null; return l.item; }} onCoverChange={(version) => { setSelected((cur) => (cur && cur.id === selected.id ? { ...cur, cover_version: version } : cur)); }} />}
-    {view === 'model3d' && <Model3DSuspense fallback={<CircularProgress size={18} />}><ProjectModel3D projectId={selected.id} controller={isController} motors={[...motors.filter((m) => m.kind !== 'history' && m.recommended), ...motors.filter((m) => m.kind !== 'history' && !m.recommended)]} language={i18n.language} trailing={family} /></Model3DSuspense>}
+    {view === 'model3d' && <Model3DSuspense fallback={<CircularProgress size={18} />}><ProjectModel3D projectId={selected.id} controller={isController} motors={[...motors.filter((m) => m.kind !== 'history' && m.recommended), ...motors.filter((m) => m.kind !== 'history' && !m.recommended)]} language={i18n.language} /></Model3DSuspense>}
     {view === 'certification' && certificationVisible && <ContractSuspense fallback={<CircularProgress size={18} />}><ProjectCertification projectId={selected.id} isAdmin={isAdmin} /></ContractSuspense>}
     {view === 'contract' && contractVisible && <ContractSuspense fallback={<CircularProgress size={18} />}><ProjectContract projectId={selected.id} isAdmin={isAdmin} /></ContractSuspense>}
     {view === 'production' && <ProjectProductions projectId={selected.id} entries={productions} language={i18n.language} t={tr}

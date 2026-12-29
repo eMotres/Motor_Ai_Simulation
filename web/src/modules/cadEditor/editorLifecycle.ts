@@ -15,6 +15,33 @@ export function startupDeadline(previous: number | null, current: number | null,
   return current !== null && (previous === null || current > previous) ? now + stallMs : deadline;
 }
 
+export const startupTimeoutMs = (input: { attempt: number; downloadFinished: boolean; serviceWorkerControlled: boolean }): number =>
+  input.attempt > 1 || (!input.downloadFinished && !input.serviceWorkerControlled) ? 120_000 : 45_000;
+
+export const shouldRetryStartup = (attempt: number, timedOut: boolean): boolean => attempt === 1 && timedOut;
+
+export function advanceStartup(input: { attempt: number; now: number; progressAt: number; previous: number | null;
+  current: number | null; downloadFinished: boolean; serviceWorkerControlled: boolean }) {
+  const advanced = input.current !== null && (input.previous === null || input.current > input.previous);
+  const progressAt = advanced ? input.now : input.progressAt;
+  const downloadFinished = input.downloadFinished || input.current === 100;
+  return {
+    progressAt, downloadFinished,
+    deadline: progressAt + startupTimeoutMs({ attempt: input.attempt, downloadFinished,
+      serviceWorkerControlled: input.serviceWorkerControlled }),
+  };
+}
+
+/** One job at a time within one opening.  A job of an opening that was left does not count, and its late end frees nothing of the new one. */
+export function createBusyMark() {
+  let held: { generation: number } | null = null;
+  return {
+    heldBy: (generation: number) => held?.generation === generation,
+    take: (generation: number) => { held = { generation }; return held; },
+    free: (mark: { generation: number }) => { if (held !== mark) return false; held = null; return true; },
+  };
+}
+
 /** The name in a stored design; undefined where the text is not a design, which the editor says itself. */
 export function nameIn(text: string): string | undefined {
   try { const name = JSON.parse(text)?.name; return typeof name === 'string' ? name : undefined; } catch { return undefined; }

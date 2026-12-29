@@ -55,5 +55,8 @@ export function createEditorFramePool<T>(options: PoolOptions<T> = {}) {
     markDirty(key: string) { const entry = get(key); if (entry) entry.dirty = true; },
     forget(key: string) { const entry = get(key); if (entry) { entries.splice(entries.indexOf(entry), 1); void options.dispose?.(entry); } },
     clear: async () => { for (const entry of entries.slice()) await remove(entry); },
+    clearClean: async () => {
+      for (const entry of entries.slice()) if (!entry.dirty) await remove(entry);
+    },
   };
 }

@@ -124,7 +124,8 @@ def test_rotor_observer_partitions_signed_source_work_without_changing_heat(monk
         def __init__(self, *args, **kwargs):
             pass
 
-        def solve(self, _currents, _omega, boundary):
+        def solve(self, _currents, _omega, boundary, f_src=None):
+            assert f_src is None
             return np.asarray(boundary, complex), np.empty(0, complex)
 
     monkeypatch.setattr(eddy, "_PreparedHarmonicEddy", FrozenSolve)

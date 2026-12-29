@@ -418,6 +418,18 @@ def sector_projection(p: np.ndarray, n_sectors: int, bc_sign: int,
     return Pm, keep, slave, master
 
 
+def _reaction_work_residual(heat_W: float, source_W: float,
+                            raw_drive_power_W: float) -> float:
+    """Relative work defect with a roundoff allowance for gauge cancellation."""
+    values = (heat_W, source_W, raw_drive_power_W)
+    if not all(np.isfinite(v) for v in values) or raw_drive_power_W < 0:
+        raise ValueError("reaction source/heat work identity is nonfinite")
+    roundoff_W = 64.0 * np.finfo(float).eps * raw_drive_power_W
+    denominator = max(abs(heat_W), abs(source_W), roundoff_W / 1e-7)
+    defect = abs(heat_W - source_W)
+    return defect / denominator if denominator else 0.0
+
+
 def rotor_eddy_solver_bc(
     p: np.ndarray, t: np.ndarray, tags: np.ndarray, nu_elem: np.ndarray,
     sigma_of_tag, mag_tags: Sequence[int], shaft_tag: int,
@@ -451,7 +463,14 @@ def rotor_eddy_solver_bc(
     harmonic's dA/dt; ``info["magnet_ends"]`` returns its two loss lists.
     An optional sleeve is a separate conducting ring in the same phasor solve.
     Its watts are in ``info['sleeve_W']``; the return tuple is unchanged.
-    Returns (P_magnet_W, P_shaft_W, freqs_used, info)."""
+    Returns (P_magnet_W, P_shaft_W, freqs_used, info).
+
+    With optional ``reaction_stiffness``, A = A_s at the gap omits the
+    stator's reaction field. The observed search shaft loss is consequently
+    high relative to the full calculation and conservative for that shaft
+    term in those comparisons. This is not a universal bound on shaft loss,
+    efficiency, or the choice of a winning design.
+    """
     ne = t.shape[1]; Nn = p.shape[1]
     sig = np.array([float(sigma_of_tag(int(tg))) for tg in tags])
     cells: Dict[int, np.ndarray] = {}
@@ -566,6 +585,7 @@ def rotor_eddy_solver_bc(
     terminal_g = {"mag": 0.0, "shaft": 0.0, "sleeve": 0.0}
     static_source_g = {"mag": 0.0, "shaft": 0.0, "sleeve": 0.0}
     resistance_limit_W = 0.0
+    raw_drive_power_W = 0.0
     resistance_limit_by_body = {"mag": 0.0, "shaft": 0.0, "sleeve": 0.0}
     terminal_mag_by_tag = {int(tag): 0.0 for tag in mag_tags}
     terminal_modal_2d = terminal_modal_finite = terminal_modal_direct = 0.0
@@ -619,6 +639,10 @@ def rotor_eddy_solver_bc(
             for _gname, _members, constrained in groups:
                 _els = np.concatenate([cells[_tag] for _tag, _sg in _members])
                 _drive = source_rate[:, _els].copy()
+                # This is the norm BEFORE the floating-body E0 cancellation.
+                # It remains finite for a pure gauge harmonic, unlike P0.
+                raw_drive_power_W += 0.5 * L * NS * float(np.sum(
+                    sig[_els] * np.real(_mass_pair(_drive, _drive, area[_els]))))
                 if constrained:
                     _sgn = np.concatenate([np.full(len(cells[_tag]), _sg)
                                            for _tag, _sg in _members])
@@ -695,7 +719,18 @@ def rotor_eddy_solver_bc(
         info["reaction_heat_2d_W"] = sum(P_g.values()) * NS
         _heat = info["reaction_heat_2d_W"]
         _source = sum(static_source_g.values()) * NS
-        _resid = abs(_heat - _source) / max(_heat, _source, 1e-12)
+        # Roundoff in a pure gauge is scaled by the unprojected static drive,
+        # which is independent of the body E0 cancellation. 64 eps is a
+        # conservative small multiple for reductions and cancellation, not a
+        # rigorous bound for arbitrary mesh sizes. Convert that absolute
+        # allowance to a denominator at the 1e-7 acceptance threshold;
+        # resolved heat still receives the original relative test.
+        info["source_heat_raw_drive_norm_W"] = raw_drive_power_W
+        info["source_heat_roundoff_allowance_W"] = (
+            64.0 * np.finfo(float).eps * raw_drive_power_W)
+        info["source_heat_identity_floor_W"] = (
+            info["source_heat_roundoff_allowance_W"] / 1e-7)
+        _resid = _reaction_work_residual(_heat, _source, raw_drive_power_W)
         info["source_heat_residual_rel"] = _resid
         info["static_source_work_2d_W"] = {
             key: value * NS for key, value in static_source_g.items()}

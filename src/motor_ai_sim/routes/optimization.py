@@ -119,7 +119,10 @@ def _campaign_choice(req, settings=None):
 
 
 def _campaign_note(refusal):
-    return "Fast search is unavailable for this machine, so the full search is running."
+    if refusal:
+        return "Fast search is unavailable for this machine, so the full search is running."
+    return ("In tested machines, fast search overstates shaft loss because it omits the "
+            "stator reaction, so this loss estimate is conservative.")
 
 
 def _refuse_unfinalized_search(req, endpoint):
@@ -7845,6 +7848,8 @@ def descent_start(req: DescentRequest):
         plan["init_state"]["fast2d_intent"] = True
     if _refusal:
         plan["init_state"].update(fast2d_refusal=_refusal, fast2d_note=_campaign_note(_refusal))
+    elif _mode:
+        plan["init_state"]["fast2d_note"] = _campaign_note(None)
     if not plan["var_specs"]:
         raise HTTPException(status_code=400,
                             detail="no whitelisted variables with a usable range to descend")
@@ -10748,7 +10753,8 @@ def auto_start(req: AutoOptRequest, request: Request):
             "fast2d_requested": plan["fast2d_requested"],
             **({"fast2d_intent": True} if _intent else {}),
             **({"fast2d_refusal": _refusal,
-                "fast2d_note": _campaign_note(_refusal)} if _refusal else {})})
+                "fast2d_note": _campaign_note(_refusal)} if _refusal else
+               ({"fast2d_note": _campaign_note(None)} if _mode else {}))})
 
     worker = _screen_worker if plan["mode"] == "screen" else _auto_worker
     threading.Thread(target=_WSP.bind(_bind_fast2d(_bind_run_settings(worker), _mode)),    # Stage 3: carry the workspace

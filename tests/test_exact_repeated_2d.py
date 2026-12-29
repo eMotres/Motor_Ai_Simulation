@@ -114,7 +114,7 @@ def test_segmented_pm_vectors_keep_two_insulated_pieces_per_pole():
     assert vectors[2] == pytest.approx((vectors[0][1], -vectors[0][0]))
 
 
-def test_public_cad_tangential_pieces_have_signed_rotated_pole_copies():
+def test_public_cad_tangential_pieces_have_signed_rotated_pole_copies(monkeypatch):
     from shapely.affinity import rotate
     from motor_ai_sim import cadquery_geometry as cad
     from motor_ai_sim.cadquery_geometry import CadQueryMotor
@@ -124,7 +124,18 @@ def test_public_cad_tangential_pieces_have_signed_rotated_pole_copies():
 
     geo = dict(GEO_30MM, magnet_lamination_tan=1.5)
     cache_before = tuple(cad._POLY_CACHE)
-    motor = exact_segmented_motor(CadQueryMotor)()
+    private_cls = exact_segmented_motor(CadQueryMotor)
+    native_split = private_cls._laminate_magnets
+    split_output = []
+
+    def capture_split(parents, seg_mm, num_poles):
+        pieces = native_split(parents, seg_mm, num_poles)
+        split_output.append(pieces)
+        return pieces
+
+    monkeypatch.setattr(private_cls, "_laminate_magnets",
+                        staticmethod(capture_split))
+    motor = private_cls()
     motor.set_parameters(geo)
     n = motor._polygon_circle_count()
     assert n >= 256 and n % (motor.parameters["num_slots"] // 2) == 0
@@ -138,10 +149,20 @@ def test_public_cad_tangential_pieces_have_signed_rotated_pole_copies():
     for i in range(14):
         assert all(magnets[i * per_pole + j][1] == (-1 if i % 2 == 0 else 1)
                    for j in range(per_pole))
-        for j in range(per_pole):
-            reference = rotate(magnets[j][0], 360.0 * i / 14,
+
+    # Capture the actual splitter output from this public build. The native
+    # builder welds all rotor domains afterward, which can move vertices.
+    assert len(split_output) == 1
+    exact = split_output[0]
+    assert len(exact) == len(magnets)
+    exact_per_pole = len(exact) // 14
+    for i in range(14):
+        assert all(exact[i * exact_per_pole + j][1] == (-1 if i % 2 == 0 else 1)
+                   for j in range(exact_per_pole))
+        for j in range(exact_per_pole):
+            reference = rotate(exact[j][0], 360.0 * i / 14,
                                origin=(0, 0))
-            assert magnets[i * per_pole + j][0].symmetric_difference(reference).area < 1e-10
+            assert exact[i * exact_per_pole + j][0].symmetric_difference(reference).area < 1e-10
 
 
 def test_private_circle_grid_preserves_native_default_and_all_public_periods():

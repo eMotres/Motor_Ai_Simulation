@@ -2,7 +2,8 @@
 import numpy as np
 from types import SimpleNamespace
 
-from motor_ai_sim.simulation.eddy_solver_2d import rotor_eddy_solver_bc
+from motor_ai_sim.simulation.eddy_solver_2d import (
+    _reaction_work_residual, rotor_eddy_solver_bc)
 from motor_ai_sim.simulation.rotor_reaction import (
     assemble_rotor_tensor_stiffness, commensurate_tensor_mean,
     mean_rotor_differential_stiffness)
@@ -44,6 +45,26 @@ def test_constant_gauge_has_no_heat():
     _, shaft, _, info = _solve(p, t, h)
     assert shaft < 1e-20
     assert info["source_heat_residual_rel"] <= 1e-7
+    assert info["source_heat_raw_drive_norm_W"] > 0.0
+    assert info["source_heat_roundoff_allowance_W"] > 0.0
+    assert info["source_heat_identity_floor_W"] == (
+        info["source_heat_roundoff_allowance_W"] / 1e-7)
+
+
+def test_reaction_work_identity_roundoff_and_resolved_defects():
+    # A pure gauge has raw drive but no physical heat. The allowed absolute
+    # defect is exactly 64 eps times that drive, at any power scale.
+    eps = np.finfo(float).eps
+    for raw in (1e-18, 1e8):
+        allowance = 64 * eps * raw
+        assert _reaction_work_residual(0.0, 0.99 * allowance, raw) < 1e-7
+        assert _reaction_work_residual(0.0, 1.01 * allowance, raw) > 1e-7
+    assert _reaction_work_residual(0.0, 0.0, 0.0) == 0.0
+    assert _reaction_work_residual(1.0, 1.0 + 0.9e-7, 1.0) < 1e-7
+    assert _reaction_work_residual(1.0, 1.0 + 1.1e-7, 1.0) > 1e-7
+    for invalid in (float("nan"), float("inf")):
+        with np.testing.assert_raises_regex(ValueError, "nonfinite"):
+            _reaction_work_residual(1.0, invalid, 1.0)
 
 
 def test_tensor_image_rotates_anisotropy_with_native_map():

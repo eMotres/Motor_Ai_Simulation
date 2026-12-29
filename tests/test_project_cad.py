@@ -207,7 +207,7 @@ def test_only_who_may_edit_gets_the_source_and_a_given_turn_must_be_current(clie
     for who in ("factory", "outsider"):
         assert call(client, who, "GET").status_code == 404
     assert call(client, "admin", "GET", f"/{mid}/versions/1").status_code == 200              # looking needs no turn (2026-12-29)
-    assert save(client, mid, 1, plate(9.0), tick="").status_code in (400, 409, 422)            # writing does
+    assert save(client, mid, 1, plate(9.0), tick="t" * 43).status_code == 409                  # writing does
     current = ticket(client, mid)
     assert call(client, "admin", "GET", f"/{mid}/versions/1", headers={"X-CAD-Ticket": current}).status_code == 200
     monkeypatch.setattr(auth, "solve_exempt_account", lambda email: email == STAFF)     # an agent account is no person

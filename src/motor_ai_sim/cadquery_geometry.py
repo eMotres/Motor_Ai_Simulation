@@ -4039,6 +4039,10 @@ class CadQueryMotor:
         same (immutable) shapely geometries and restores the four attributes
         the builder leaves on the instance.  ``SB_POLY_CACHE=0`` switches it
         off."""
+        from .model_section.switch import dispatch
+        selected = dispatch(self, rotor_angle_deg)
+        if selected is not None:
+            return selected
         if _os_poly.environ.get("SB_POLY_CACHE") == "0":
             return self._get_2d_polygons_built(rotor_angle_deg)
         try:

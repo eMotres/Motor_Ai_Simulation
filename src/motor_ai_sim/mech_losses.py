@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import logging
 from contextvars import ContextVar
+from contextlib import contextmanager
 from typing import Any, Dict, Optional, Tuple
 
 log = logging.getLogger(__name__)
@@ -45,7 +46,7 @@ __all__ = [
     "machine_bearings", "live_geometry", "rotor_mass_kg", "beam_settings",
     "bearing_temp_from_map", "bearing_at_rotor", "bearing_temp_from_thermal",
     "resolve_bearing_temp", "machine_mech_losses", "summary_block",
-    "from_summary", "BEARING_TEMP_C",
+    "from_summary", "BEARING_TEMP_C", "given_machine",
 ]
 
 #: THE COUPLED LOOP'S bearing temperature, for the duration of one iteration.
@@ -61,6 +62,23 @@ __all__ = [
 #: into a parallel request the way a module global would.
 BEARING_TEMP_C: "ContextVar[Optional[float]]" = ContextVar(
     "coupled_bearing_temp_c", default=None)
+
+# Frozen machine identity for a child process whose workspace has no family
+# context.  The value is deliberately request-scoped and is consulted only by
+# the no-argument lookup below.
+_GIVEN_MACHINE: "ContextVar[Optional[Tuple[Optional[dict], Optional[str], Optional[str]]]]" = ContextVar(
+    "given_machine_bearings", default=None)
+
+
+@contextmanager
+def given_machine(assignment: Optional[dict], die: Optional[str],
+                  config: Optional[str]):
+    """Temporarily supply the frozen machine to no-argument readers."""
+    token = _GIVEN_MACHINE.set((assignment, die, config))
+    try:
+        yield
+    finally:
+        _GIVEN_MACHINE.reset(token)
 
 
 # ---------------------------------------------------------------------------
@@ -80,6 +98,10 @@ def machine_bearings(die: Optional[str] = None, cfg: Optional[str] = None
     from motor_ai_sim.routes.family import (_cfg_file, _check_name, _load_yaml,
                                             _read_ctx)
 
+    if die is None and cfg is None:
+        frozen = _GIVEN_MACHINE.get()
+        if frozen is not None:
+            return frozen
     if die and cfg:
         d, c = _check_name(die, "die"), _check_name(cfg, "configuration")
         try:

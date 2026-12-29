@@ -105,7 +105,16 @@ def main(folder: Path) -> int:
             from .gap_rows import count
             out.doc["mesh"]["gap_rows"] = count(folder / MESH, out.doc["regions"], spec["head"]["machine"])
         else:
-            solve(spec, out, progress, cancelled)
+            if spec["settings"].get("solve_type") == "coupled":
+                from motor_ai_sim.mech_losses import given_machine
+                frozen = ((spec["settings"].get("coupled") or {}).get("bearings") or {})
+                if frozen.get("die") and frozen.get("config"):
+                    with given_machine(frozen.get("assignment"), frozen.get("die"), frozen.get("config")):
+                        solve(spec, out, progress, cancelled)
+                else:
+                    solve(spec, out, progress, cancelled)
+            else:
+                solve(spec, out, progress, cancelled)
         if cancelled():
             return 3
         progress("write", 0.99)

@@ -138,6 +138,8 @@ def _plan(req: PlanRequest, authorization: Optional[str]) -> Dict[str, Any]:
     try:
         settings = S.validate(raw)
         if settings.get("solve_type") == "coupled":
+            # The bearing snapshot is server-owned, never a request override.
+            settings["coupled"].pop("bearings", None)
             if "thermal_settings" not in settings["coupled"]:
                 try:
                     settings["coupled"]["thermal_settings"] = _coupled_cooling(inputs, authorization)
@@ -145,6 +147,8 @@ def _plan(req: PlanRequest, authorization: Optional[str]) -> Dict[str, Any]:
                     problems.append(S.problem("coupled.thermal_settings", "unavailable", str(exc)))
             if not settings["coupled"].get("thermal_settings") and not any(p["field"] == "coupled.thermal_settings" for p in problems):
                 problems.append(S.problem("coupled.thermal_settings", "no_cooling", "no cooling is stored for this motor: choose it on the page Thermal 2D and save the motor"))
+            if inputs.get("die") and inputs.get("config"):
+                settings["coupled"]["bearings"] = _coupled_bearings(inputs)
             snapshot, limit_problems = _coupled_limits(settings["coupled"].get("limits"), inputs, mats, authorization,
                                                        settings["coupled"]["solve_to"])
             settings["coupled"]["limits"] = snapshot
@@ -238,6 +242,17 @@ def _coupled_cooling(inputs: Dict[str, Any], authorization: Optional[str]) -> Di
     return cooling
 
 
+def _coupled_bearings(inputs: Dict[str, Any]) -> Dict[str, Any]:
+    """Freeze the named bearing assignment alongside the cooling snapshot."""
+    from motor_ai_sim import mech_losses
+    die, config = (str(inputs.get(k) or "") for k in ("die", "config"))
+    if not (die and config):
+        return {"assignment": None, "die": None, "config": None, "named": False}
+    assignment, resolved_die, resolved_config = mech_losses.machine_bearings(die, config)
+    return {"assignment": assignment, "die": resolved_die, "config": resolved_config,
+            "named": bool(assignment)}
+
+
 def _deliverable(preset: Dict[str, Any], caps: Dict[str, Any]) -> Dict[str, Any]:
     """A preset with the choices this version of the solver has: the wish when it can be had, else the first it offers."""
     out = dict(preset)
@@ -251,7 +266,26 @@ def _outdated(run: Run, plan: Dict[str, Any]) -> List[Dict[str, Any]]:
     d = run.doc
     if d.get("older"):
         return []                                            # listed only when its geometry is the one in work
-    return I.changes(d.get("inputs") or {}, plan["inputs"], d.get("geometry"), plan["geometry"], str(d.get("solve_type")))
+    changes = I.changes(d.get("inputs") or {}, plan["inputs"], d.get("geometry"), plan["geometry"], str(d.get("solve_type")))
+    if str(d.get("solve_type")) == "coupled":
+        old = (d.get("settings") or {}).get("coupled") or {}
+        new = (plan.get("settings") or {}).get("coupled") or {}
+        for key in ("bearings", "thermal_settings"):
+            if old.get(key) != new.get(key):
+                changes.append({"key": key, "from": None, "to": None, "unit": ""})
+    return changes
+
+
+def _public_settings(settings: Dict[str, Any], authorization: Optional[str] = None) -> Dict[str, Any]:
+    """Keep the solve snapshot private while showing only permitted construction."""
+    from motor_ai_sim.construction_privacy import may_see_full_construction
+    public = dict(settings)
+    coupled = public.get("coupled")
+    if isinstance(coupled, dict) and isinstance(coupled.get("bearings"), dict):
+        public["coupled"] = dict(coupled)
+        if not may_see_full_construction(authorization):
+            public["coupled"].pop("bearings", None)
+    return public
 
 
 @router.post("/plan")
@@ -262,7 +296,7 @@ def plan(req: PlanRequest, response: Response, authorization: str = Header(defau
     rows = [{**ST.row(r), "changes": _outdated(r, p)} for r in runs]
     if _WSP.layering() or _is_admin():
         rows += [{**ST.row(r), "changes": []} for r in ST.older([_print_2d(req)])]
-    return {k: p[k] for k in ("inputs", "settings", "preset", "presets", "capabilities", "limits", "estimate", "problems")} | {
+    return {k: (_public_settings(p[k], authorization) if k == "settings" else p[k]) for k in ("inputs", "settings", "preset", "presets", "capabilities", "limits", "estimate", "problems")} | {
         "machine": p["machine"], "runs": rows, "two_d": {k: v for k, v in p["two_d"].items() if k != "numbers"}}
 
 
@@ -485,7 +519,7 @@ def one(run_id: str, response: Response):
     d = r.doc
     thermal = ST.validate_coupled(r.folder, d) if d.get("solve_type") == "coupled" else None
     two_d = C.stored_2d(d.get("inputs") or {}, d.get("machine_print"), d.get("geometry")) if not d.get("older") else {"missing": "no_duty"}
-    answer = {**{k: v for k, v in d.items() if k not in ("files", "machine_print")}, **({"thermal": thermal} if thermal is not None else {}), "run_id": r.id, "link": ST.link(r), "has_coil": r.has_coil(),
+    answer = {**{k: (_public_settings(v) if k == "settings" and isinstance(v, dict) else v) for k, v in d.items() if k not in ("files", "machine_print")}, **({"thermal": thermal} if thermal is not None else {}), "run_id": r.id, "link": ST.link(r), "has_coil": r.has_coil(),
             "states": [{**{k: v for k, v in s.items() if k not in ("file", "names")}, "fields": r.fields(n)} for n, s in enumerate(d.get("states") or [])],
             "tables": C.tables(d, two_d), "bytes": ST.size(r)}
     return _answer_with_settled_bearing(answer, thermal)

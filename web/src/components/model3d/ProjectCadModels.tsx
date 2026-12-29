@@ -11,7 +11,7 @@ import {
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { holdUnsaved } from '../../lib/unsavedPage';
-import { assemblyPartLabel, chooseCadView, designToShow, failedCadFallback, guardedCadStore, hasTypedCadChanges, isCadAccessRevoked, prepareCadNavigation } from './cadViewState';
+import { assemblyPartLabel, chooseCadView, designToShow, failedCadFallback, guardedCadStore, hasTypedCadChanges, isCadAccessRevoked, linkedCadModel, prepareCadNavigation } from './cadViewState';
 import { readView, writeView } from '../../lib/viewMemory';
 import { CadError, NO_RIGHT, WriteRight, cadApi, outcome, type CadModel, type CadModelList, type CadVersion, type MyRight } from '../../modules/development/projectCad';
 import { addressOf } from '../../modules/cadEditor/editorLifecycle';
@@ -90,7 +90,7 @@ const AskDialog: React.FC<{ question: Question | null; onDone: () => void }> = (
   </Dialog>;
 };
 
-const ProjectCadModelsInner: React.FC<{ projectId: string; first: CadModelList; language?: string; initialModelId?: string;
+const ProjectCadModelsInner: React.FC<{ projectId: string; first: CadModelList; language?: string; initialModelId?: string; initialVersion?: number | null;
   navigation?: React.ReactNode;
   staffNavigation?: boolean;
   navigationChild?: boolean;
@@ -99,7 +99,7 @@ const ProjectCadModelsInner: React.FC<{ projectId: string; first: CadModelList; 
   onNavigationSource?: (model: CadModel | null, parts: Awaited<ReturnType<typeof assemblyApi.get>>['parts']) => void;
   leaveRef?: React.MutableRefObject<(() => Promise<boolean>) | null>;
   pinnedByAssembly?: number | null;
-  /** the row of the page that takes the controls; without it they are a row of their own */ row?: HTMLElement | null }> = ({ projectId, first, language, initialModelId, navigation, staffNavigation = false, navigationChild = false, navigationBusy = false, prefetchRoot, onNavigationSource, leaveRef, pinnedByAssembly, row = null }) => {
+  /** the row of the page that takes the controls; without it they are a row of their own */ row?: HTMLElement | null }> = ({ projectId, first, language, initialModelId, initialVersion = null, navigation, staffNavigation = false, navigationChild = false, navigationBusy = false, prefetchRoot, onNavigationSource, leaveRef, pinnedByAssembly, row = null }) => {
   const { t } = useTranslation('model3d');
   const pickKey = `project.cad.pick.${projectId}`;
   const [capable] = useState(editorSupported);
@@ -162,9 +162,9 @@ const ProjectCadModelsInner: React.FC<{ projectId: string; first: CadModelList; 
   const [preparingSeconds, setPreparingSeconds] = useState(0);
   const allowLargeSource = useRef('');
   const [wholeBuildState, setWholeBuildState] = useState<'building' | 'failed' | null>(null);
-  const [pinnedVersion, setPinnedVersion] = useState<number | null>(null);
+  const [pinnedVersion, setPinnedVersion] = useState<number | null>(initialVersion);
   const [assemblyParts, setAssemblyParts] = useState<Awaited<ReturnType<typeof assemblyApi.get>>['parts']>([]);
-  const pinnedRef = useRef<number | null>(null);
+  const pinnedRef = useRef<number | null>(initialVersion);
   const selectionSeq = useRef(0);
   useEffect(() => () => { selectionSeq.current += 1; }, []);
   const selectionKey = `${projectId}\u0000${picked}`;
@@ -875,9 +875,11 @@ const ProjectCadModelsInner: React.FC<{ projectId: string; first: CadModelList; 
 
 /** Navigation stays mounted while each project's editor is replaced.  The part list
  * is supplied only by the assembly endpoint, which filters inaccessible projects. */
-const ProjectCadModels: React.FC<{ projectId: string; first: CadModelList; language?: string; staff: boolean; row?: HTMLElement | null }> = ({ projectId, first, language, staff, row = null }) => {
+const ProjectCadModels: React.FC<{ projectId: string; first: CadModelList; language?: string; staff: boolean; row?: HTMLElement | null; takeLinkItem?: (projectId: string) => string | undefined }> = ({ projectId, first, language, staff, row = null, takeLinkItem }) => {
   const { t } = useTranslation('model3d');
+  const [linked, setLinked] = useState(() => linkedCadModel(takeLinkItem?.(projectId), first.models));
   const [rootModel, setRootModel] = useState<CadModel | null>(() => {
+    if (linked) return first.models.find((model) => model.id === linked.id) ?? null;
     const remembered = readView(`project.cad.pick.${projectId}`, (raw) => typeof raw === 'string' ? raw : null);
     return first.models.find((model) => model.id === remembered) ?? first.models[0] ?? null;
   });
@@ -938,6 +940,7 @@ const ProjectCadModels: React.FC<{ projectId: string; first: CadModelList; langu
       if (!nextList) return;
       if (seq !== sequence.current) return;
       if (!part) setRootList(nextList);
+      setLinked(null);
       setTarget(part ? { projectId: nextProject, modelId: nextModel, first: nextList, pin: part.version, instance } : null);
     } catch (e) { if (seq === sequence.current) setSwitchError(text(e)); }
     finally { switchingRef.current = false; if (seq === sequence.current) setSwitching(false); }
@@ -953,7 +956,7 @@ const ProjectCadModels: React.FC<{ projectId: string; first: CadModelList; langu
   return <>
     {switchError && <Alert severity="error" onClose={() => setSwitchError('')} sx={{ fontSize: 12.5 }}>{switchError}</Alert>}
     <ProjectCadModelsInner key={target ? `${target.projectId}:${target.modelId}:${target.instance}` : `root:${projectId}`} projectId={target?.projectId ?? projectId}
-      first={target?.first ?? rootList} initialModelId={target?.modelId ?? rootId} pinnedByAssembly={target?.pin} language={language} row={row}
+      first={target?.first ?? rootList} initialModelId={target?.modelId ?? rootId} initialVersion={target ? null : linked?.version ?? null} pinnedByAssembly={target?.pin} language={language} row={row}
       prefetchRoot={rootId && rootVersion > 0 ? { projectId, modelId: rootId, version: rootVersion } : undefined}
       navigation={navigation || <></>} staffNavigation={staff && !target} navigationChild={!!target} navigationBusy={switching}
       onNavigationSource={target ? undefined : onNavigationSource} leaveRef={leaveRef} />

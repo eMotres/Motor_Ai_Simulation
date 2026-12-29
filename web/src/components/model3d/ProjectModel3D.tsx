@@ -89,7 +89,8 @@ const UploadDialog: React.FC<{ open: boolean; busy: boolean; onClose: () => void
   };
 
 const ProjectModel3D: React.FC<{ projectId: string; motors: ReadonlyArray<{ die: string; config: string }>; language?: string; controller?: boolean;
-  /** the page in the chat's frame: look and download only (no upload, history, marks or NDA signing) */ viewOnly?: boolean; }> = ({ projectId, motors, language, controller = false, viewOnly = false }) => {
+  /** the page in the chat's frame: look and download only (no upload, history, marks or NDA signing) */ viewOnly?: boolean;
+  /** the model and version a link named (…/model3d?item=<model>.v<number>), once */ takeLinkItem?: (projectId: string) => string | undefined; }> = ({ projectId, motors, language, controller = false, viewOnly = false, takeLinkItem }) => {
   // the parametric model draws its controls into the row of the source switch: one row above the editor (owner 2026-12-28)
   const [cadRow, setCadRow] = useState<HTMLElement | null>(null);
   const { t, ready, i18n } = useTranslation('model3d');
@@ -301,7 +302,7 @@ const ProjectModel3D: React.FC<{ projectId: string; motors: ReadonlyArray<{ die:
         </Box>
       )}
 
-      {source === 'parametric' && parametric && <Suspense fallback={opening}><ProjectCadModels key={projectId} projectId={projectId} first={parametric} language={language} row={cadRow} staff={staff} /></Suspense>}
+      {source === 'parametric' && parametric && <Suspense fallback={opening}><ProjectCadModels key={projectId} projectId={projectId} first={parametric} language={language} row={cadRow} staff={staff} takeLinkItem={takeLinkItem} /></Suspense>}
 
       {source === 'uploaded' && (
         <>

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { assemblyPartLabel, chooseCadView, failedCadFallback, guardedCadStore, hasTypedCadChanges, isCadAccessRevoked, designToShow, mayStoreCad, prepareCadNavigation } from '../cadViewState.ts';
+import { assemblyPartLabel, chooseCadView, failedCadFallback, guardedCadStore, hasTypedCadChanges, isCadAccessRevoked, linkedCadModel, designToShow, mayStoreCad, prepareCadNavigation } from '../cadViewState.ts';
 import { wholeSectionCommand } from '../../../modules/cadEditor/editorLifecycle.ts';
 
 test('the page store callback cannot save whole bytes through turn or frame changes', async () => {
@@ -213,4 +213,16 @@ test('a click in the model is no warning about unsaved changes', () => {
   const page = readFileSync(new URL('../ProjectCadModels.tsx', import.meta.url), 'utf8');
   assert.match(page, /const now = outcome\(\{[^}]*dirty: dirty \|\| typedUnsaved \|\| \(state\.pending && canSave\) \}\);/);
   assert.match(page, /const ownSourceUnsaved = dirty \|\| state\.pending \|\| typedUnsaved;/);
+});
+
+test('a link names a model of the project and a version of it, once', () => {
+  const models = [{ id: 'prj-618fd8ea92cc6574' }, { id: 'prj-9183c1c4967e89ef' }];
+  assert.deepEqual(linkedCadModel('prj-9183c1c4967e89ef.v13', models), { id: 'prj-9183c1c4967e89ef', version: 13 });
+  assert.deepEqual(linkedCadModel('prj-618fd8ea92cc6574', models), { id: 'prj-618fd8ea92cc6574', version: null });
+  for (const item of [undefined, '', 'prj-0000000000000000.v2', 'prj-9183c1c4967e89ef.v0', 'prj-9183c1c4967e89ef.v12345', 'prj-9183c1c4967e89ef.13', '../prj-9183c1c4967e89ef'])
+    assert.equal(linkedCadModel(item, models), null, String(item));
+  const page = readFileSync(new URL('../ProjectCadModels.tsx', import.meta.url), 'utf8');
+  assert.match(page, /setLinked\(null\);/);
+  assert.match(page, /useState<number \| null>\(initialVersion\)/);
+  assert.match(page, /useRef<number \| null>\(initialVersion\)/);
 });

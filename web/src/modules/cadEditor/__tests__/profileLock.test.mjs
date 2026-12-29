@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { profileValueChanged, lockedParameterNames, changedProfileNames, profileRestoreChanges, canConfirmProfileUnlock, profileExpiryMs } from '../profileLock.ts';
+import { profileValueChanged, lockedParameterNames, changedProfileNames, filledProfileBaseline, profileRestoreChanges, canConfirmProfileUnlock, profileExpiryMs } from '../profileLock.ts';
 
 test('equivalent evaluated numeric spellings are unchanged', () => {
   assert.equal(profileValueChanged('40 mm', 40), false);
@@ -38,4 +38,16 @@ test('unlock accepts the exact trusted model title when no die is assigned', () 
 test('Unix second expiry is converted for browser timers', () => {
   assert.equal(profileExpiryMs(1_800_000_000), 1_800_000_000_000);
   assert.equal(profileExpiryMs(null), 0);
+});
+
+test('a formula the server cannot work out is no change; a later edit of it is', () => {
+  const locked = new Set(['bore', 'angle_mag']);
+  const server = { bore: 40, angle_mag: null };
+  const opened = { bore: 40, angle_mag: 12.857142857, wire: 3 };
+  const baseline = filledProfileBaseline(server, opened);
+  assert.deepEqual(baseline, { bore: 40, angle_mag: 12.857142857 });
+  assert.deepEqual(changedProfileNames(baseline, opened, locked), []);
+  assert.deepEqual(changedProfileNames(baseline, { ...opened, angle_mag: 13 }, locked), ['angle_mag']);
+  assert.deepEqual(filledProfileBaseline(baseline, { bore: 41, angle_mag: 13 }), baseline);
+  assert.deepEqual(changedProfileNames(filledProfileBaseline(server, { ...opened, bore: 41 }), { ...opened, bore: 41 }, locked), ['bore']);
 });

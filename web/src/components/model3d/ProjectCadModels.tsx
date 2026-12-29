@@ -29,7 +29,7 @@ import { assemblyApi } from '../../modules/development/projectCadAssembly';
 import type { CadAssemblySave, CadAssemblySceneNode } from '../../modules/development/projectCadAssembly';
 import HelpTip from '../common/HelpTip';
 import LockIcon from '@mui/icons-material/Lock';
-import { canConfirmProfileUnlock, changedProfileNames, lockedParameterNames, profileExpiryMs, profileRestoreChanges, type CadProfile } from '../../modules/cadEditor/profileLock';
+import { canConfirmProfileUnlock, changedProfileNames, filledProfileBaseline, lockedParameterNames, profileExpiryMs, profileRestoreChanges, type CadProfile } from '../../modules/cadEditor/profileLock';
 
 const STATUS_MS = 3_000;
 /** as in the editor part: a computer with a graphics card in the browser (asked here so that the part itself loads only when a design is opened) */
@@ -203,15 +203,17 @@ const ProjectCadModelsInner: React.FC<{ projectId: string; first: CadModelList; 
         if (value.model_values) {
           profileBaseline.current = value.model_values;
           profileExpressions.current = value.model_expressions ?? {};
-          if (profileCurrentReady.current && originRef.current === 'own')
-            setProfileLiveChanges(changedProfileNames(value.model_values, profileCurrent.current, new Set(value.locked_keys)));
+          if (profileCurrentReady.current && originRef.current === 'own') {
+            profileBaseline.current = filledProfileBaseline(value.model_values, profileCurrent.current);
+            setProfileLiveChanges(changedProfileNames(profileBaseline.current, profileCurrent.current, new Set(value.locked_keys)));
+          }
         }
       }
     }).catch((failure) => { if (live) setError(t('cad.profileStatusFailed', { status: failure instanceof CadError ? `HTTP ${failure.status}` : t('cad.profileNetwork') })); });
     return () => { live = false; };
   }, [picked, displayedVersion, profileKey, list.can_edit, capable, t]);
   useEffect(() => {
-    if (profileBaseline.current) setProfileLiveChanges(changedProfileNames(profileBaseline.current, profileCurrent.current, profileKeys));
+    if (profileBaseline.current && profileCurrentReady.current) setProfileLiveChanges(changedProfileNames(profileBaseline.current, profileCurrent.current, profileKeys));
   }, [profileKeys]);
   useEffect(() => {
     if (!unlockUntil && !profile?.unlock_expires_at) return undefined;
@@ -706,13 +708,13 @@ const ProjectCadModelsInner: React.FC<{ projectId: string; first: CadModelList; 
     canSave: canSave && !whole && origin === 'own' && !assemblyDirty,
     unsaved: typedUnsaved || assemblyDirty,
     onChanged: (value) => changed(value, selectionKey, selectionEpoch),
-    onOrigin: (next) => { if (selectionKey !== activeSelection.current || selectionEpoch !== selectionSeq.current) return; const previous = originRef.current; originRef.current = next; setOrigin(next); if (next === 'whole') { setProfileLiveChanges([]); setPreparing(false); } else { if (previous !== 'own') profileBaseline.current = profile?.model_values ?? { ...profileCurrent.current }; if (profileCurrentReady.current && profileBaseline.current) setProfileLiveChanges(changedProfileNames(profileBaseline.current, profileCurrent.current, profileKeys)); if (wholeRef.current) setPreparing(true); } },
+    onOrigin: (next) => { if (selectionKey !== activeSelection.current || selectionEpoch !== selectionSeq.current) return; const previous = originRef.current; originRef.current = next; setOrigin(next); if (next === 'whole') { setProfileLiveChanges([]); setPreparing(false); } else { if (previous !== 'own') profileBaseline.current = profile?.model_values ?? { ...profileCurrent.current }; if (profileCurrentReady.current && profileBaseline.current) { profileBaseline.current = filledProfileBaseline(profileBaseline.current, profileCurrent.current); setProfileLiveChanges(changedProfileNames(profileBaseline.current, profileCurrent.current, profileKeys)); } if (wholeRef.current) setPreparing(true); } },
     onState: (next) => { if (selectionKey !== activeSelection.current || selectionEpoch !== selectionSeq.current) return; if (originRef.current !== 'whole') setState(next); else setState({ ...next, pending: false }); },
     onParameters: (next) => { if (selectionKey === activeSelection.current && selectionEpoch === selectionSeq.current) {
       const visible = next.filter((one) => !/^d\d+$/.test(one.name));
       const current = Object.fromEntries(visible.map((p) => [p.name, p.value]));
       if (visible.length || (profileBaseline.current && state.phase === 'ready' && !state.busy)) {
-        if (!profileBaseline.current) profileBaseline.current = current;
+        profileBaseline.current = originRef.current === 'whole' ? profileBaseline.current ?? current : filledProfileBaseline(profileBaseline.current ?? current, current);
         profileCurrent.current = current; profileCurrentReady.current = true;
         if (originRef.current !== 'whole') setProfileLiveChanges(changedProfileNames(profileBaseline.current, current, profileKeys));
       }
@@ -779,7 +781,7 @@ const ProjectCadModelsInner: React.FC<{ projectId: string; first: CadModelList; 
     {error && <Alert severity="error" onClose={() => setError('')} sx={{ fontSize: 12.5 }} action={basedOn > 0 && origin === 'own' && editorMounted && localUnsaved
       ? <Button size="small" color="inherit" sx={btn} onClick={() => void keepAsFile()}>{t('cad.keepFile')}</Button> : undefined}>{error}</Alert>}
     {profileChanged && <Alert severity="warning" data-testid="cad-profile-differs" sx={{ fontSize: 12.5 }}>{t('cad.profileDiffers')}</Alert>}
-    {profile?.warnings?.length ? <Tooltip title={t('cad.profileWarningTip')}><Chip size="small" color="warning" label={t('cad.profileWarning')} /></Tooltip> : null}
+    {profile?.die && profile.warnings?.length ? <Tooltip title={[t('cad.profileWarningTip'), ...profile.warnings].join(' ')}><Chip size="small" sx={{ alignSelf: 'flex-start' }} color="warning" label={t('cad.profileWarning')} /></Tooltip> : null}
     {basedOn > 0 && profileLiveChanges.length > 0 &&
       <Alert severity={unlockActive ? 'info' : 'warning'} data-testid="cad-profile-edit-warning" sx={{ fontSize: 12.5 }}>
         {t(unlockActive ? 'cad.profileUnlockedChange' : 'cad.profileCannotStore', { values: profileLiveChanges.join(', ') })}

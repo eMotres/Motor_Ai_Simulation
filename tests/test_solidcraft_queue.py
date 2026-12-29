@@ -273,6 +273,16 @@ def test_a_packed_file_with_another_design_is_refused_and_an_original_file_is_le
     assert Q.to_pack(models, out) == []
 
 
+@pytest.mark.parametrize("sheets, state", [([], "done"), (["Shaft", "Ring"], "done"), (["Shaft", "lost"], "failed"), (["lost"], "failed"), (["changed"], "failed")])
+def test_the_drawing_sheets_stand_beside_the_design_and_are_compared_too(store, sheets, state):
+    models, out, cli = store
+    design = {**json.loads(DESIGN), "drawings": [{"id": "d%d" % i, "name": n, "scale": 1} for i, n in enumerate(sheets)]}
+    (models / "m1" / "v0001.sc").write_text(json.dumps(design))
+    Q.one_pass(models, out, cli)
+    assert json.loads((out / "m1" / "v0001" / "open.json").read_text()).get("state", "done") == state
+    assert (out / "m1" / "v0001" / "open.sc").exists() is (state == "done")
+
+
 def test_packing_that_takes_its_worker_down_ends_as_failed(store):
     models, out, cli = store
     d = Q.folder(out, "m1", "v0001.sc")

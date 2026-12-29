@@ -103,6 +103,11 @@ if a[1].endswith("pack.json"):
                 f["step"] = ""
         if "drift" in doc:
             doc["drift"] += 1
+        for sheet in doc.pop("drawings", []):
+            if sheet.get("name") == "changed":
+                sheet["scale"] = 2
+            if sheet.get("name") != "lost":
+                z.writestr("drawings/%s.json" % sheet["id"], json.dumps(sheet))
         z.writestr("document.json", json.dumps({**doc, "name": "source"}))
         z.writestr("cache/bodies.bin", "bodies")
     sys.exit()

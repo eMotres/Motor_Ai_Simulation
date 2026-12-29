@@ -335,6 +335,14 @@ def test_cad_routes_are_admin_only_for_all_other_roles():
 def test_ticket_open_is_the_only_bearerless_route_and_is_name_bound():
     assert auth._CAD_EDITOR_OPEN_PATH.fullmatch("/api/cad-editor/open/" + "a" * 43 + "/v0001.sc")
     assert not auth._CAD_EDITOR_OPEN_PATH.fullmatch("/api/cad-editor/open/" + "a" * 43 + "/v0001.json")
+    # the packed copy ends with the design's own name: whatever name the route takes, the gate lets through, and nothing else
+    names = ("motor.sc", "CIANO14_40-L12.v2.sc", "x" * 100 + ".sc", "x" * 101 + ".sc", ".hidden.sc", "a/b.sc", "motor.sc\n", "motor.json", "")
+    for name in names:
+        path = "/api/cad-editor/open/" + "a" * 43 + "/" + name
+        assert bool(auth._CAD_EDITOR_OPEN_PATH.fullmatch(path)) == bool(cad._OPEN_NAME.fullmatch(name)), name
+    motor = "/api/cad-editor/open/" + "a" * 43 + "/motor.sc"
+    assert auth.anonymous_allowed(motor, "GET") and not auth.anonymous_allowed(motor, "POST")
+    assert not auth.anonymous_allowed("/api/cad-editor/open/" + "a" * 42 + "/motor.sc", "GET")
     assert cad._NAME.fullmatch("v0001.sc") and not cad._NAME.fullmatch("../v0001.sc")
     assert not cad._ID.fullmatch("../escape") and not cad._ID.fullmatch("nested/model")
 

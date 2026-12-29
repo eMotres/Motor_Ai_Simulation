@@ -58,6 +58,10 @@ class ResumeRequest(BaseModel):
     replace: bool = False
     #: the caller's explicit answer to 409 ``catalog_changed``: resume to READ the working copy and its results; the motor is not loaded and cannot be saved any more
     accept_changes: bool = False
+    #: discard the last workspace overlay and load only the saved working copy
+    drop_live: bool = False
+    #: resume without loading a motor; the kept workspace record remains on the take
+    load: bool = True
 
 
 class SettingRequest(BaseModel):
@@ -139,13 +143,8 @@ def _load_into_workspace(die: str, cfg: str, who: dict, authorization: Optional[
     from motor_ai_sim.routes import simulation as _sim
     from motor_ai_sim import api as _api
     p = _fam.payload(die, cfg, None, authorization)
-    w = dict(p.get("winding") or {})
-    six = int(w.get("phases") or 3) == 6
     sim = dict(p.get("sim") or {})
-    wnd = {"connection": sim.get("connection") or w.get("connection"), "layers": w.get("layers"), "phases": 6 if six else 3}
-    if six:
-        wnd.update({"set1_paths": str(w.get("set1_paths") or ""), "set_neutrals": str(w.get("set_neutrals") or "isolated")})
-    wnd = {**{k: v for k, v in wnd.items() if v is not None}, **(live.get("winding") or {})}
+    wnd = {**_payload_winding(p), **(live.get("winding") or {})}
     # The context FIRST, as the editor's load does: the geometry lock check reads the ACTIVE die, so with another (locked) die still active the canonical
     # geometry of the taken motor was refused with 423 "geometry is locked" (first real take, 2026-11-30).  Once the taken motor is the active one, its own
     # canonical values pass every lock.
@@ -216,7 +215,7 @@ def take_motor(req: TakeRequest, authorization: str = Header(default=None), _w: 
         rtok = _tk.set_request_take_id(t["id"])            # the load works INSIDE the take: what it writes (the die sync of the loaded geometry) lands in the layer
         try:
             live = _load_into_workspace(die, cfg, {**_w, "take_id": t["id"]}, authorization)
-            _tk.update(t["id"], loaded=True)
+            _tk.update(t["id"], loaded=True, live_behind=None)
             t["loaded"] = True
         except Exception as exc:                       # noqa: BLE001 - a take whose motor did not load is not kept
             _tk.release(t["id"], ident, True, "load failed: %s" % (getattr(exc, "detail", None) or exc))
@@ -259,6 +258,45 @@ def _loaded_here(t: dict) -> Optional[tuple]:
     return (cd, cc) if cd and _tk.covers(t, cd, cc) else None
 
 
+def _sheet_snapshot(path) -> Optional[tuple]:
+    """Capture effective values only for the loaded configuration affected by this save."""
+    t = _tk.take_of_request()
+    if not t or path.parent.name != t["die"]:
+        return None
+    if str(getattr(_ws.workspace(), "email", "") or "").lower() != str(t["holder"]).lower():
+        return None
+    here = _loaded_here(t)
+    if here is None or here[0] != path.parent.name or (path.name != "die.yaml" and path.stem != here[1]):
+        return None
+    die, cfg = here
+    live = _fam._live_cfg()
+    w = _known(live.get("winding"), ("connection", "layers", "phases", "set1_paths", "set_neutrals"))
+    actual = {"geometry": _fam._plain(live.get("geometry")) or {},
+              "materials": _fam._plain(live.get("materials")) or {}, "winding": w}
+    p = _fam.payload(die, cfg, None, None)
+    return t["id"], {"die": die, "config": cfg}, actual, _effective_sheet(p)
+
+
+def _effective_sheet(p: dict) -> dict:
+    return {"geometry": p.get("geometry") or {}, "materials": p.get("materials") or {}, "winding": _payload_winding(p)}
+
+
+def _payload_winding(p: dict) -> dict:
+    w = p.get("winding") or {}
+    sim = p.get("sim") or {}
+    six = int(w.get("phases") or 3) == 6
+    winding = {"connection": sim.get("connection") or w.get("connection"), "layers": w.get("layers"), "phases": 6 if six else 3}
+    if six:
+        winding.update({"set1_paths": str(w.get("set1_paths") or ""), "set_neutrals": str(w.get("set_neutrals") or "isolated")})
+    return {k: v for k, v in winding.items() if v is not None}
+
+
+def _sheet_saved(snapshot: tuple) -> None:
+    take_id, context, actual, before = snapshot
+    after = _effective_sheet(_fam.payload(context["die"], context["config"], None, None))
+    _tk.merge_live_behind(take_id, context, before, after, actual)
+
+
 def _known(block: Any, fields) -> dict:
     return {k: v for k, v in (_fam._plain(block) or {}).items() if k in fields and v is not None}
 
@@ -285,17 +323,38 @@ def _live_record(t: dict, authorization: Optional[str]) -> Optional[dict]:
         p = {}
     stored, mats = p.get("geometry") or {}, p.get("materials") or {}
     edited = set(_edited_keys(geo, stored))
+    marks = t.get("live_behind") or {}
+    if marks.get("context") != {"die": die, "config": cfg}:
+        marks = {}
+    behind = []
+    def kept(section, values):
+        old = marks.get(section) or {}
+        out = {}
+        for key, value in values.items():
+            if key in old and value == old[key]:
+                behind.append(f"{section}.{key}")
+            else:
+                out[key] = value
+        return out
+    # A stale winding connection is mirrored in the simulation panel; exclude
+    # that mirror only when it still equals the marked value.
+    sim = {"daxis_deg": "", **_known(live.get("simulation"), _sim.SimConfigPatch.model_fields)}
+    old_connection = (marks.get("winding") or {}).get("connection")
+    if old_connection is not None and sim.get("connection") == old_connection:
+        sim.pop("connection", None)
+        behind.append("simulation.connection")
     entry = _ths._entry_of(t["holder"])
     motor = _ths._motor_key(die, cfg)
     return {"context": {"die": die, "config": cfg},
-            "geometry": {k: v for k, v in geo.items() if k in edited or stored.get(k) is None},
-            "materials": {k: v for k, v in (_fam._plain(live.get("materials")) or {}).items() if isinstance(v, str) and v and v != mats.get(k) and k in _api._ASSIGNABLE_PARTS},
-            "winding": _known(live.get("winding"), ("connection", "layers", "phases", "set1_paths", "set_neutrals")),
-            "simulation": {"daxis_deg": "", **_known(live.get("simulation"), _sim.SimConfigPatch.model_fields)},      # no angle set = the automatic one
+            "geometry": kept("geometry", {k: v for k, v in geo.items() if k in edited or stored.get(k) is None}),
+            "materials": kept("materials", {k: v for k, v in (_fam._plain(live.get("materials")) or {}).items() if isinstance(v, str) and v and v != mats.get(k) and k in _api._ASSIGNABLE_PARTS}),
+            "winding": kept("winding", _known(live.get("winding"), ("connection", "layers", "phases", "set1_paths", "set_neutrals"))),
+            "simulation": sim,      # no angle set = the automatic one
             "mesh": _known(live.get("mesh"), _api.MeshConfigPatch.model_fields),
             "thermal": {"motor": motor, "record": (entry.get("by_motor") or {}).get(motor),
                         **({"settings": entry.get("settings"), "source": entry.get("source")} if (entry.get("motor") or motor) == motor else {})},
-            "problems": _fam.live_target_problems(die, cfg)["diffs"]}
+            "problems": _fam.live_target_problems(die, cfg)["diffs"],
+            **({"behind": sorted(behind)} if behind else {})}
 
 
 def _restore_thermal(account: str, rec: Optional[dict]) -> None:
@@ -346,7 +405,10 @@ def _park(t: dict, by: str, is_admin: bool, reason: str, authorization: Optional
                 raise _tk.TakeError("job_running", "%d job(s) of this motor still run in the workspace: park the take when they are done, or cancel them." % len(jobs),
                                     extra={"jobs": jobs})
             live = _live_record(t, authorization)
-        keep = {} if live is None and t.get("live") else {"live": live}      # resumed without its motor: what the park before kept is still what there is
+        # A take resumed without loading keeps the record from its last workspace.
+        keep = {} if live is None and t.get("live") else {"live": live}
+        if live is not None and (live.get("behind") or t.get("behind")):
+            keep["behind"] = live.get("behind") or []
         t = _tk.park(t["id"], by, is_admin, reason, loaded=False, **keep)
         _clean_owed(t["holder"])
     return t
@@ -395,7 +457,7 @@ def park_take(take_id: str, req: ParkRequest, authorization: str = Header(defaul
         t = _park(t, _fam._who_ident(_w), bool(_w.get("is_admin")), req.reason, authorization)
     except _tk.TakeError as e:
         raise _refuse(e)
-    return {"parked": _tk.view(t)}
+    return {"parked": _tk.view(t), "behind": t.get("behind") or []}
 
 
 @router.post("/take/{take_id}/resume")
@@ -419,7 +481,7 @@ def resume_take(take_id: str, req: ResumeRequest, authorization: str = Header(de
             raise _tk.TakeError("catalog_changed", "The catalogue copy of %s / %s changed since it was taken (%s): this take cannot be saved any more. Read its report, then discard it and "
                                 "take the motor again; accept_changes: true resumes it for reading, without loading the motor."
                                 % (t["die"], t["config"], "; ".join("%s: %s" % (k, ", ".join(v) or "?") for k, v in changed.items())), extra={"changed": changed, "take": _tk.view(t)})
-        load = t.get("status") == "parked" and not changed
+        load = req.load and t.get("status") == "parked" and not changed
         state = workspace_state(t["die"], t["config"], authorization) if load else {"edited": []}
         if state["edited"] and not req.replace:
             raise _tk.TakeError("unsaved_work", "This workspace holds unsaved work on %s / %s. Save or discard it first, or send replace: true to load the resumed motor over it."
@@ -429,19 +491,25 @@ def resume_take(take_id: str, req: ResumeRequest, authorization: str = Header(de
         raise _refuse(e)
     live = None
     if load:
-        kept = t.get("live") or {}
-        at = kept.get("context") or {"die": t["die"], "config": t["config"]}
+        original = {k: t.get(k) for k in ("live", "behind", "live_behind")}
+        kept = {} if req.drop_live else (original["live"] or {})
+        at = ((original["live"] or {}).get("context") or {"die": t["die"], "config": t["config"]})
         try:
             with _in_take(take_id), _layer_files_kept(t):
                 live = _load_into_workspace(at["die"], at["config"], {**_w, "take_id": take_id}, authorization, live=kept)
             _restore_thermal(ident, kept.get("thermal"))
-            _tk.update(take_id, loaded=True, live=None)
+            _tk.update(take_id, loaded=True, live=None, live_behind=None)
             t["loaded"] = True
         except Exception as exc:                                # noqa: BLE001 - a take whose motor did not load goes back as it was, with what it kept
-            _tk.park(take_id, ident, True, "resume failed: %s" % (getattr(exc, "detail", None) or exc))
+            _tk.park(take_id, ident, True, "resume failed: %s" % (getattr(exc, "detail", None) or exc), **original)
             _clean_owed(ident)
+            if isinstance(exc, HTTPException) and 400 <= exc.status_code < 500 and original["live"]:
+                raise HTTPException(exc.status_code, detail={"code": "live_not_loadable",
+                    "message": "The kept live values cannot be loaded with this working copy. Resume with drop_live: true or load: false.",
+                    "reason": exc.detail}) from exc
             raise
-    return {"take": _tk.view(t), "fingerprint": t.get("fingerprint"), "live": live, "catalog_changed": changed or None}
+    return {"take": _tk.view(t), "fingerprint": t.get("fingerprint"), "live": live, "catalog_changed": changed or None,
+            "behind": t.get("behind") or []}
 
 
 def _own_side(who: dict) -> bool:

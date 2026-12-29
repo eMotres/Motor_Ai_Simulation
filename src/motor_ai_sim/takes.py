@@ -115,6 +115,8 @@ def view(t: dict) -> dict:
     """A take as the routes show it (age and the idle reminder flag included)."""
     out = {k: t.get(k) for k in ("id", "die", "config", "scope", "holder", "label", "purpose", "taken_at", "status", "loaded", "rename")}
     out.update({k: t[k] for k in ("parked_at", "parked_by", "park_reason", "resumed_at", "over_parked") if t.get(k)})
+    if t.get("behind"):
+        out["behind"] = list(t["behind"])
     ap = t.get("approval")
     if isinstance(ap, dict) and ap.get("by"):                    # who approved and when; the hash stays in the report (it says whether the approval still holds)
         out["approval"] = {"by": ap.get("by"), "at": ap.get("at")}
@@ -319,6 +321,35 @@ def update(take_id: str, **fields: Any) -> None:
         for t in _rows(doc):
             if t.get("id") == take_id:
                 t.update(fields)
+    json_store.mutate_json(path(), mutate, default=_empty())
+
+
+def merge_live_behind(take_id: str, context: dict, before: dict, after: dict, live: dict) -> None:
+    """Merge a saved sheet's stale live values under the registry lock.
+
+    All catalogue and workspace reads have already finished before this lock.
+    """
+    account = current_account()
+    def mutate(doc):
+        t = next((row for row in doc.get("active") or [] if row.get("id") == take_id), None)
+        if t is None or t.get("holder") != account:
+            return
+        previous = t.get("live_behind") or {}
+        if previous.get("context") != context:
+            previous = {}
+        marks = {section: dict(previous.get(section) or {}) for section in ("geometry", "materials", "winding")}
+        for section in marks:
+            old, new, actual = (before.get(section) or {}), (after.get(section) or {}), (live.get(section) or {})
+            for key in set(old) | set(new) | set(marks[section]):
+                value = actual.get(key)
+                if key not in actual or value == new.get(key):
+                    marks[section].pop(key, None)
+                elif key in marks[section]:
+                    if value != marks[section][key]:
+                        marks[section].pop(key, None)
+                elif old.get(key) != new.get(key) and value == old.get(key):
+                    marks[section][key] = value
+        t["live_behind"] = {"context": context, **marks} if any(marks.values()) else None
     json_store.mutate_json(path(), mutate, default=_empty())
 
 

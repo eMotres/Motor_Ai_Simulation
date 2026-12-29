@@ -1269,6 +1269,13 @@ def _save_yaml(p: Path, d: dict, history_note: Optional[str] = None) -> None:
         except HTTPException:
             tmp.unlink(missing_ok=True)
             raise
+    _behind_snapshot = None
+    if _in_take_layer(p):
+        try:
+            from motor_ai_sim.routes import takes as _take_routes
+            _behind_snapshot = _take_routes._sheet_snapshot(p)
+        except Exception:  # noqa: BLE001 - bookkeeping must not stop a sheet save
+            log.exception("take live-behind snapshot failed (save proceeds)")
     # ── Catalog history ──────────────────────────────────────────────────────
     # config/dies is NOT under git, and the ripple-optimized 150 was only
     # recoverable through an optimizer side-effect (incident 2026-08-24).
@@ -1304,6 +1311,11 @@ def _save_yaml(p: Path, d: dict, history_note: Optional[str] = None) -> None:
         log.exception("catalog history snapshot failed (save proceeds)")
     _replace_with_retry(tmp, p)
     _take_refresh(p)
+    if _behind_snapshot is not None:
+        try:
+            _take_routes._sheet_saved(_behind_snapshot)
+        except Exception:  # noqa: BLE001 - bookkeeping must not stop a sheet save
+            log.exception("take live-behind update failed (save proceeds)")
 
 
 def _replace_with_retry(tmp: Path, p: Path) -> None:

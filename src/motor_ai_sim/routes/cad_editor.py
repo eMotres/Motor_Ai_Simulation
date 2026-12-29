@@ -108,6 +108,65 @@ def _project_model(mid: str) -> tuple[Path, dict[str, Any]]:
     return p, row
 
 
+def _authorized_project_model(mid: str, user: dict, name: str | None = None) -> tuple[Path, dict]:
+    """The agent/admin bridge retains its route gate and adds the per-project work flag."""
+    from motor_ai_sim.development import project_cad as PC
+    p, row = _project_model(mid)
+    def visible(pid: str, model: dict) -> bool:
+        project = PC.store.get_project(pid) if PC.store.valid_id(pid) else None
+        return bool(project and PC.access.can_view(user, project) and PC.work_visible(user, project, model))
+    allowed = [pid for pid in row["projects"] if isinstance(pid, str) and visible(pid, row)]
+    if not allowed:
+        raise HTTPException(404, "model not found")
+    if name is not None:
+        if not _NAME.fullmatch(name):
+            raise HTTPException(404, "version not found")
+        count = [0]
+        def visit(pid: str, model_id: str, version: int, ancestors: set[str]) -> None:
+            if model_id in ancestors or len(ancestors) > PC._assembly.MAX_DEPTH or count[0] > PC._assembly.MAX_INSTANCES:
+                raise HTTPException(404, "No 3-D view")
+            folder, model = PC._model(pid, model_id)
+            if not visible(pid, model):
+                raise HTTPException(404, "No 3-D view")
+            source = PC._version_file(folder, version)
+            for ref in (PC._assembly._parts(source, generic=True) if "parts" in _meta(source) else []):
+                count[0] += 1
+                visit(ref["project_id"], ref["model_id"], ref["version"], ancestors | {model_id})
+        try:
+            visit(allowed[0], mid, int(name[1:5]), set())
+        except (HTTPException, OSError, ValueError, TypeError):
+            raise HTTPException(404, "No 3-D view") from None
+    return p, row
+
+
+def _catalogue_for(mid: str, user: dict, name: str | None = None) -> tuple[Path, dict]:
+    """An adopted original is not an alias around its destination's current access rule."""
+    p, row = _model(mid)
+    if row.get("moved_to"):
+        _authorized_project_model(str(row["moved_to"]), user, name)
+    return p, row
+
+
+def _project_ticket_allowed(mid: str, rec: dict) -> None:
+    """A short-lived capability cannot outlive its issuer's account, project or nested-model access."""
+    from motor_ai_sim import users
+    from motor_ai_sim.development import project_cad as PC
+    guard = rec.get("access")
+    if not isinstance(guard, dict):
+        raise HTTPException(404, "invalid ticket")
+    user = users.get_user(str(guard.get("email") or ""))
+    pid, number = guard.get("project_id"), guard.get("version")
+    if (not user or user.get("disabled") or not isinstance(pid, str) or not PC.store.valid_id(pid)
+            or isinstance(number, bool) or not isinstance(number, int)):
+        raise HTTPException(404, "invalid ticket")
+    user = {**user, "email": guard["email"]}
+    project = PC.store.get_project(pid)
+    p, row = PC._model(pid, mid)
+    if not project or not PC.may_edit(user, project) or not PC.may_view(user, project, row):
+        raise HTTPException(404, "invalid ticket")
+    _authorized_project_model(mid, user, "v%04d.sc" % number)
+
+
 def _moved(p: Path) -> None:
     row = json_store.read_json(p / "model.json", {})
     if isinstance(row, dict) and row.get("moved_to"):
@@ -219,7 +278,7 @@ def _ticket_path() -> Path:
     return _models().parent / ".tickets"
 
 
-def _new_ticket(mid: str, name: str, fill) -> str:
+def _new_ticket(mid: str, name: str, fill, *, access_record: dict | None = None) -> str:
     """The address, good for 120 s, of the bytes ``fill(path)`` puts beside the ticket."""
     root = _ticket_path()
     root.mkdir(parents=True, exist_ok=True)
@@ -228,15 +287,15 @@ def _new_ticket(mid: str, name: str, fill) -> str:
     held = root / (token + ".sc")
     try:
         fill(held)
-        _atomic(root / token, json.dumps({"model": mid, "name": name, "expires": time.time() + 120}, separators=(",", ":")).encode())
+        _atomic(root / token, json.dumps({"model": mid, "name": name, "expires": time.time() + 120, **({"access": access_record} if access_record is not None else {})}, separators=(",", ":")).encode())
     except BaseException:
         held.unlink(missing_ok=True)
         raise
     return f"/api/cad-editor/open/{token}/{name}"
 
 
-def packed_ticket(mid: str, name: str, content_sha256: str) -> tuple[str, str] | None:
-    """``(address, name of the design)`` of the packed copy of one stored version, None where there is none of exactly this design.  The caller
+def packed_ticket(mid: str, name: str, content_sha256: str, *, access_record: dict | None = None) -> tuple[str, str, str] | None:
+    """``(address, name, packed_sha256)`` of the packed copy of one stored version, None where there is none of exactly this design.  The caller
     has checked who asks.  The editor names a design after its file, so the address ends with the design's own name, as far as an address can."""
     out = _models().parent / ("project_files" if mid.startswith("prj-") else "files")
     found = solidcraft_queue.packed_file(out, mid, name, content_sha256, PINNED_VERSION)
@@ -252,7 +311,7 @@ def packed_ticket(mid: str, name: str, content_sha256: str) -> tuple[str, str] |
         _atomic(held, data)
 
     try:
-        return _new_ticket(mid, file, fill), own
+        return _new_ticket(mid, file, fill, access_record=access_record), own, sha
     except (OSError, ValueError) as error:                      # the stored version is opened instead
         log.error("cad editor: packed file of %s %s: %s", mid, name, error)
         return None
@@ -291,12 +350,13 @@ def list_models(_user: dict = Depends(admin_or_agent)):
     from motor_ai_sim.development import project_cad as PC
     for row in PC._all():
         try:
-            p, row = _project_model(row["id"])
+            p, row = _authorized_project_model(row["id"], _user)
             versions = PC._versions(p)
             if versions:
                 motor = {k: row[k] for k in ("die", "config", "configs") if k in row}      # a motor of the catalogue: Geometry shows its files
-                out.append({**motor, "id": row["id"], "title": row["title"], "projects": row["projects"],
-                            "project": True, "version": versions[-1].name, "format": "json"})
+                out.append({**motor, "id": row["id"], "title": row["title"], "projects": [pid for pid in row["projects"] if (project := PC.store.get_project(pid))
+                                         and PC.access.can_view(_user, project) and PC.work_visible(_user, project, row)],
+                            "for_work": row.get("for_work") is True, "project": True, "version": versions[-1].name, "format": "json"})
         except (HTTPException, KeyError):
             continue
     return JSONResponse({"models": out}, headers=_HEADERS)
@@ -307,7 +367,7 @@ def section_source(mid: str, _admin: dict = Depends(require_admin)):
     """The administrator's section choice for isolated comparison runs."""
     from motor_ai_sim.model_section.switch import read_selection
 
-    folder, _ = _model(mid)
+    folder, _ = _catalogue_for(mid, _admin)
     try:
         choice = read_selection(folder)
     except (OSError, ValueError) as error:
@@ -318,7 +378,7 @@ def section_source(mid: str, _admin: dict = Depends(require_admin)):
 @router.put("/models/{mid}/section-source")
 def set_section_source(mid: str, body: dict = Body(...), _admin: dict = Depends(require_admin)):
     """Pin a trial source; production and optimisation retain the present section."""
-    folder, meta = _model(mid)
+    folder, meta = _catalogue_for(mid, _admin)
     if not meta.get("die"):
         raise HTTPException(400, "a calculation section needs a motor model")
     if set(body) - {"source", "version", "spec"} or body.get("source") not in ("cadquery", "solidcraft"):
@@ -346,7 +406,8 @@ def set_section_source(mid: str, body: dict = Body(...), _admin: dict = Depends(
 @router.post("/models/{mid}/ticket")
 def ticket(mid: str, body: dict = Body(default={}), _admin: dict = Depends(require_admin)):
     """``{"version"?, "packed"?}``: the address of the stored file, or with ``packed`` of its packed copy (``packed`` in the answer says which)."""
-    p, _ = _model(mid)
+    p, _ = _catalogue_for(mid, _admin)
+    _moved(p)
     # The ticket holds the bytes it was made for, whatever happens to the name.
     with _model_lock(p):
         versions = _versions(p)
@@ -354,7 +415,8 @@ def ticket(mid: str, body: dict = Body(default={}), _admin: dict = Depends(requi
         target = _file(p, name)
         made = packed_ticket(mid, name, hashlib.sha256(target.read_bytes()).hexdigest()) if (body or {}).get("packed") is True else None
         address = made[0] if made else _new_ticket(mid, name, lambda held: os.link(target, held))
-    return JSONResponse({"path": address, "version": name, "packed": made is not None, **({"name": made[1]} if made else {}), "expires_in": 120},
+    return JSONResponse({"path": address, "version": name, "packed": made is not None,
+                         **({"name": made[1], "packed_sha256": made[2]} if made else {}), "expires_in": 120},
                         headers=_HEADERS)
 
 
@@ -373,7 +435,10 @@ def open_file(token: str, name: str):
         raise HTTPException(404, "expired ticket", headers=_HEADERS)
     try:
         mid = str(rec.get("model", ""))
-        _project_model(mid) if mid.startswith("prj-") else _model(mid)
+        if mid.startswith("prj-"):
+            _project_ticket_allowed(mid, rec)
+        elif _model(mid)[1].get("moved_to"):
+            raise HTTPException(404, "invalid ticket")
     except HTTPException:
         raise HTTPException(404, "invalid ticket", headers=_HEADERS)
     target = _ticket_path() / (token + ".sc")
@@ -385,7 +450,7 @@ def open_file(token: str, name: str):
 @router.get("/models/{mid}/versions/{name}")
 def read_version(mid: str, name: str, _admin: dict = Depends(require_admin)):
     project = mid.startswith("prj-")
-    p, _ = _project_model(mid) if project else _model(mid)
+    p, _ = _authorized_project_model(mid, _admin, name) if project else _catalogue_for(mid, _admin, name)
     if project:
         from motor_ai_sim.development import project_cad as PC
         if not _NAME.fullmatch(name):
@@ -412,10 +477,10 @@ def history(mid: str, _user: dict = Depends(admin_or_agent)):
     """Every stored version, the newest first."""
     if mid.startswith("prj-"):
         from motor_ai_sim.development import project_cad as PC
-        p, _ = _project_model(mid)
+        p, _ = _authorized_project_model(mid, _user)
         versions = PC._versions(p)
         return JSONResponse({"versions": [_row(v, False) for v in reversed(versions)]}, headers=_HEADERS)
-    p, _ = _model(mid)
+    p, _ = _catalogue_for(mid, _user)
     versions = _versions(p)
     return JSONResponse({"versions": [_row(v, v is versions[0]) for v in reversed(versions)]}, headers=_HEADERS)
 
@@ -425,14 +490,14 @@ def version_file(mid: str, name: str, _user: dict = Depends(admin_or_agent)):
     """The bytes of one version, for the command line."""
     if mid.startswith("prj-"):
         from motor_ai_sim.development import project_cad as PC
-        p, _ = _project_model(mid)
+        p, _ = _authorized_project_model(mid, _user, name)
         if not _NAME.fullmatch(name):
             raise HTTPException(404, "version not found")
         target = PC._version_file(p, int(name[1:5]))
         if hashlib.sha256(target.read_bytes()).hexdigest() != _meta(target).get("sha256"):
             raise HTTPException(409, "version integrity check failed")
         return FileResponse(target, media_type="application/octet-stream", headers={**_HEADERS, "X-Model-Format": "json"})
-    p, _ = _model(mid)
+    p, _ = _catalogue_for(mid, _user, name)
     target = _file(p, name)
     return FileResponse(target, media_type="application/octet-stream",
                         headers={**_HEADERS, "X-Model-Format": _format(target, target.name == _versions(p)[0].name)})
@@ -478,6 +543,10 @@ def _made_file(mid: str, name: str, file: str, config: str) -> tuple[dict[str, A
 @router.get("/models/{mid}/versions/{name}/files")
 def made_files(mid: str, name: str, config: str = "", _admin: dict = Depends(require_admin)):
     """Are the STEP and the 3-D view of this version ready: waiting, building, lost, failed (``message`` says why) or done."""
+    if mid.startswith("prj-"):
+        _authorized_project_model(mid, _admin, name)
+    else:
+        _catalogue_for(mid, _admin, name)
     _, state, folder = _made(mid, name, config)
     out = {"state": state["state"], "message": str(state.get("message") or "")}
     if state["state"] == "done":
@@ -494,6 +563,10 @@ def made_files(mid: str, name: str, config: str = "", _admin: dict = Depends(req
 def made_view(mid: str, name: str, request: Request, config: str = "", _admin: dict = Depends(require_admin)):
     from motor_ai_sim.routes.model3d import _serve_view
 
+    if mid.startswith("prj-"):
+        _authorized_project_model(mid, _admin, name)
+    else:
+        _catalogue_for(mid, _admin, name)
     _, path, row = _made_file(mid, name, "view.glb", config)
     return _serve_view(request, {"path": str(path), "sha256": row["sha256"]})
 
@@ -504,6 +577,10 @@ def made_step(mid: str, name: str, request: Request, config: str = "", _admin: d
     from motor_ai_sim import model3d as M, users
     from motor_ai_sim.client_ip import from_request
 
+    if mid.startswith("prj-"):
+        _authorized_project_model(mid, _admin, name)
+    else:
+        _catalogue_for(mid, _admin, name)
     meta, path, row = _made_file(mid, name, "model.step", config)
     who = auth.caller_identity(request.headers.get("authorization"))
     rec = users.get_user(who["id"]) or {}
@@ -573,7 +650,7 @@ def _geometry(meta: dict[str, Any]) -> list[dict[str, Any]]:
 
 @router.get("/models/{mid}/parameters")
 def parameters(mid: str, _admin: dict = Depends(require_admin)):
-    _, meta = _model(mid)
+    _, meta = _catalogue_for(mid, _admin)
     return JSONResponse({"parameters": _geometry(meta) if "die" in meta else []}, headers=_HEADERS)
 
 
@@ -648,11 +725,12 @@ def _project_write(mid: str, p: Path, based: Any, content: bytes,
     from motor_ai_sim.development import cad_write_right as W, project_cad as PC
     try:
         with W.automatic(mid, PC.PM._email(user)), _model_lock(p), json_store.lock_for(p / "model.json"):
-            row = _project_model(mid)[1]
+            row = _authorized_project_model(mid, user)[1]
             versions = PC._versions(p)
             newest = versions[-1].name
             if based != newest:
                 raise HTTPException(409, "based_on is not the newest version")
+            _authorized_project_model(mid, user, source_name if source_name is not None else newest)
             if source_name is not None and not _NAME.fullmatch(source_name):
                 raise HTTPException(404, "version not found")
             source = PC._version_file(p, int(source_name[1:5])) if source_name is not None else None
@@ -688,11 +766,11 @@ def _project_write(mid: str, p: Path, based: Any, content: bytes,
 def return_to(mid: str, body: dict = Body(default={}), user: dict = Depends(admin_or_agent)):
     """The content of an older version becomes the newest version; everything between stays."""
     if mid.startswith("prj-"):
-        p, row = _project_model(mid)
+        p, row = _authorized_project_model(mid, user)
         author = _author(user, body.get("session"))
         return JSONResponse(_project_write(mid, p, body.get("based_on"), b"", user, author, "",
                                            str(body.get("version") or "")), headers=_HEADERS)
-    p, _ = _model(mid)
+    p, _ = _catalogue_for(mid, user)
     author = _author(user, body.get("session"))
     return JSONResponse(_return_locked(p, str(body.get("version") or ""), body.get("based_on"), author), headers=_HEADERS)
 
@@ -700,7 +778,7 @@ def return_to(mid: str, body: dict = Body(default={}), user: dict = Depends(admi
 @router.put("/models/{mid}")
 async def save(mid: str, request: Request, user: dict = Depends(admin_or_agent)):
     project = mid.startswith("prj-")
-    p, row = _project_model(mid) if project else _model(mid)
+    p, row = _authorized_project_model(mid, user) if project else _catalogue_for(mid, user)
     chunks = []
     total = 0
     async for chunk in request.stream():
@@ -729,3 +807,32 @@ async def save(mid: str, request: Request, user: dict = Depends(admin_or_agent))
         raise HTTPException(400, "an agent says in a note what was changed")
     result = await run_in_threadpool(_save_locked, p, body.get("based_on"), content, author, note)
     return JSONResponse(result, headers=_HEADERS)
+
+
+@router.post("/projects/{project_id}/models")
+async def create_project_model(project_id: str, request: Request, user: dict = Depends(admin_or_agent)):
+    """Create the project's first draft through the same bounded store as the page."""
+    from motor_ai_sim.development import project_cad as PC
+    project = PC.store.get_project(project_id) if PC.store.valid_id(project_id) else None
+    if project is None or not PC.access.can_view(user, project):
+        raise HTTPException(404, "Project not found")
+    chunks, total = [], 0
+    async for chunk in request.stream():
+        total += len(chunk)
+        if total > MAX_DESIGN:
+            raise HTTPException(413, "request exceeds 16 MiB design limit")
+        chunks.append(chunk)
+    try:
+        body = json.loads(b"".join(chunks), parse_constant=lambda _: (_ for _ in ()).throw(ValueError()),
+                          parse_float=_finite_float)
+    except (UnicodeDecodeError, ValueError, RecursionError):
+        raise HTTPException(400, "request must be JSON")
+    if not isinstance(body, dict) or set(body) - {"title", "text", "note", "session"}:
+        raise HTTPException(400, "Send title, text, note and optional session")
+    title, note = PC._title(body.get("title")), _line(body.get("note"), MAX_NOTE, "note")
+    if user.get("agent") and not note:
+        raise HTTPException(400, "an agent says in a note what was changed")
+    content = PC._design(body.get("text"))
+    created = await run_in_threadpool(PC.create, project_id, user, title, content, note, _author(user, body.get("session")))
+    # Creation never grants read access, even to its author.
+    return JSONResponse({"id": created["id"], "version": created["version"], "for_work": created["for_work"]}, headers=_HEADERS)

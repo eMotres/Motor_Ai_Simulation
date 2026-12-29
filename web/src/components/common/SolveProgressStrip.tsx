@@ -27,6 +27,7 @@ import type { ProgressInfo } from './progressLine';
 import ProgressStageRow from './ProgressStageRow';
 import { etaIsLowerBound, hasStages } from './progressStages';
 import { whenVisible } from '../../lib/pageVisible';
+import { pollDelay } from '../../lib/pollDelay';
 
 const API = import.meta.env.VITE_API_URL ?? 'http://localhost:8001';
 
@@ -74,10 +75,12 @@ const SolveProgressStrip: React.FC<SolveProgressStripProps> = ({
   useEffect(() => {
     let alive = true;
     let timer = 0;
+    let failures = 0;
     const tick = async () => {
       if (!alive) return;
       await whenVisible();              // a hidden tab polls nothing (lib/pageVisible)
       if (!alive) return;
+      let retryAfter: string | null = null;
       try {
         const url = runId
           ? `${API}${endpoint}${endpoint.includes('?') ? '&' : '?'}run_id=${encodeURIComponent(runId)}`
@@ -85,6 +88,7 @@ const SolveProgressStrip: React.FC<SolveProgressStripProps> = ({
         const r = await fetch(url);
         if (r.ok) {
           const j: ProgressInfo = await r.json();
+          failures = 0;
           // Same object while nothing changed → no re-render of the strip's
           // parent tree every 1.5 s on an idle backend (see TransientCharts).
           if (alive) setP(prev => (prev
@@ -95,11 +99,18 @@ const SolveProgressStrip: React.FC<SolveProgressStripProps> = ({
             && JSON.stringify(prev.stages) === JSON.stringify(j.stages))
             ? prev : j);
         }
-      } catch { /* polling errors are not user-facing */ }
+        if (!r.ok) {
+          failures = Math.min(failures + 1, 99);
+          retryAfter = r.headers.get('Retry-After');
+        }
+      } catch { /* polling errors are not user-facing */
+        failures = Math.min(failures + 1, 99);
+      }
       // A QUEUED run polls at the running rate: its position is the only thing
       // moving, and it is what the user is waiting to see move.
       if (alive) timer = window.setTimeout(tick,
-        (p?.running || p?.queued ? 350 : 1500));
+        pollDelay(p?.running || p?.queued ? 350 : 1500, failures,
+          retryAfter));
     };
     tick();
     return () => { alive = false; window.clearTimeout(timer); };

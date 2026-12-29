@@ -74,6 +74,27 @@ def test_real_router_rights_and_bearerless_ticket(bridge):
     assert client.get(path.replace("/open/", "/open/x")).status_code == 404
 
 
+def test_admin_packed_ticket_hash_is_for_the_delivered_bytes(bridge):
+    client, model, original = bridge
+    url = "/api/cad-editor/models/synthetic/ticket"
+    absent = client.post(url, headers=_admin(), json={"version": "v0001.sc", "packed": True})
+    assert absent.status_code == 200 and absent.json()["packed"] is False
+    assert "packed_sha256" not in absent.json()
+    packed = b"synthetic packed bytes\n"
+    folder = model.parent.parent / "files" / "synthetic" / "v0001"
+    folder.mkdir(parents=True)
+    (folder / "open.sc").write_bytes(packed)
+    (folder / "open.json").write_text(json.dumps({
+        "state": "done", "model_sha256": hashlib.sha256(original).hexdigest(),
+        "program": cad.PINNED_VERSION, "sha256": hashlib.sha256(packed).hexdigest(), "name": "Synthetic",
+    }), encoding="utf-8")
+    minted = client.post(url, headers=_admin(), json={"version": "v0001.sc", "packed": True})
+    assert minted.status_code == 200 and minted.json()["packed"] is True
+    delivered = client.get(minted.json()["path"])
+    assert delivered.status_code == 200 and delivered.content == packed
+    assert minted.json()["packed_sha256"] == hashlib.sha256(delivered.content).hexdigest()
+
+
 def test_minted_ticket_shared_storage_expiry_and_retention(bridge, monkeypatch):
     client, model, original = bridge
     first = client.put("/api/cad-editor/models/synthetic", headers=_admin(),
@@ -171,6 +192,7 @@ def gated(tmp_path, monkeypatch):
     monkeypatch.setattr(cad, "_models", lambda: root)
     monkeypatch.setattr(W, "shared_root", lambda: tmp_path)
     monkeypatch.setenv("MOTRES_PROJECTS_ROOT", str(tmp_path / "projects"))
+    monkeypatch.setenv("MOTRES_OBJECT_REGISTRY_ROOT", str(tmp_path / "registry"))
     store.create_project({"id": "example-project", "title": "Example", "customer_org": "Example", "status": "design",
                           "created_at": "t", "updated_at": "t", "owner_engineer": "owner@example.test",
                           "linked_motors": [], "notes": "", "pending_invites": [], "members": []})
@@ -537,3 +559,148 @@ def test_a_model_that_is_no_motor_opens_without_application_values(bridge):
     for wrong in ({"die": ""}, {"die": None}, {"die": "../x"}):
         note.write_text(json.dumps({"id": "synthetic", "title": "Vehicle", "config": "tracks", **wrong}), encoding="utf-8")
         assert client.get("/api/cad-editor/models/synthetic/parameters", headers=_admin()).status_code == 404, wrong
+
+
+
+def test_agent_creation_defaults_restriction_without_granting_its_author_access(gated):
+    client, model, who = gated
+    store.mutate_project("example-project", lambda p: p.update(members=[{"email": "outside@example.test", "role": "owner"}]))
+    response = client.post("/api/cad-editor/projects/example-project/models", headers=who["agent"],
+                           json={"title": "Work plate", "text": _design(), "note": "Create plate", "session": "example"})
+    assert response.status_code == 200 and response.json()["for_work"] is True
+    mid = response.json()["id"]
+    folder = model.parent.parent / "project_models" / mid
+    assert json.loads((folder / "model.json").read_text())["for_work"] is True
+    assert json.loads((folder / "v0001.meta.json").read_text())["author"] == "example (agent1@example.test)"
+    base = f"/api/cad-editor/models/{mid}"
+    assert mid not in client.get("/api/cad-editor/models", headers=who["agent"]).text
+    assert client.get(base + "/history", headers=who["agent"]).status_code == 404
+    assert client.get(base + "/versions/v0001.sc/file", headers=who["agent"]).status_code == 404
+    assert client.put(base, headers=who["agent"], json={"text": _design(), "note": "Edit", "based_on": "v0001.sc"}).status_code == 404
+    assert client.post(base + "/return", headers=who["agent"], json={"based_on": "v0001.sc", "version": "v0001.sc"}).status_code == 404
+    store.mutate_project("example-project", lambda p: p["members"].append({"email": "agent1@example.test", "role": "engineer"}))
+    assert mid in client.get("/api/cad-editor/models", headers=who["agent"]).text
+    assert client.get(base + "/history", headers=who["agent"]).status_code == 200
+    assert client.get(base + "/versions/v0001.sc/file", headers=who["agent"]).content == _design().encode()
+    assert client.put(base, headers=who["agent"], json={"text": _design(), "note": "Edit", "based_on": "v0001.sc"}).status_code == 200
+    assert client.patch(f"/api/projects/example-project/cad/models/{mid}", headers=who["agent"], json={"for_work": False}).status_code in (403, 404)
+    store.mutate_project("example-project", lambda p: p.update(members=[]))
+    assert client.get(base + "/versions/v0002.sc/file", headers=who["agent"]).status_code == 404
+
+
+@pytest.mark.parametrize("body,status", [
+    ({"title": "Plate", "text": _design()}, 400),
+    ({"title": "Plate", "text": _design(), "note": "Create", "for_work": False}, 400),
+    ({"title": "Plate", "text": _design(), "note": "x" * (cad.MAX_NOTE + 1)}, 400),
+    ({"title": "", "text": _design(), "note": "Create"}, 422),
+    ({"title": "Plate", "text": "not JSON", "note": "Create"}, 400),
+    ({"title": "Plate", "text": _design(), "note": "Create", "session": "x" * (cad.MAX_SESSION + 1)}, 400),
+])
+def test_agent_create_rejects_bad_body_before_writing(gated, body, status):
+    client, model, who = gated
+    before = len(PC._all())
+    response = client.post("/api/cad-editor/projects/example-project/models", headers=who["agent"], json=body)
+    assert response.status_code == status, response.text
+    assert len(PC._all()) == before
+
+
+def test_agent_create_checks_size_cap_project_and_archive(gated, monkeypatch):
+    from motor_ai_sim import display_state
+    client, model, who = gated
+    url = "/api/cad-editor/projects/example-project/models"
+    body = {"title": "Plate", "text": _design(), "note": "Create"}
+    assert client.post(url.replace("example-project", "missing-project"), headers=who["agent"], json=body).status_code == 404
+    monkeypatch.setattr(cad, "MAX_DESIGN", 50)
+    assert client.post(url, headers=who["agent"], json=body).status_code == 413
+    monkeypatch.setattr(cad, "MAX_DESIGN", 16 * 1024 * 1024)
+    monkeypatch.setattr(PC, "MAX_MODELS", 1)
+    assert client.post(url, headers=who["agent"], json=body).status_code == 409
+    monkeypatch.setattr(PC, "MAX_MODELS", 200)
+    store.mutate_project("example-project", lambda p: p.update(status="closed"))
+    assert client.post(url, headers=who["agent"], json=body).status_code == 409
+    store.mutate_project("example-project", lambda p: p.update(status="design"))
+    display_state.set_state(display_state.object_key("project", project_id="example-project"), "archived", by="test")
+    assert client.post(url, headers=who["agent"], json=body).status_code == 409
+    assert len(PC._all()) == 1
+
+
+def test_agent_bridge_nested_restricted_part_blocks_source(gated):
+    client, model, who = gated
+    root = model.parent.parent / "project_models"
+    parent = root / "prj-example"
+    created = client.post("/api/cad-editor/projects/example-project/models", headers=who["agent"],
+                          json={"title": "Part", "text": _design(), "note": "Create"})
+    assert created.status_code == 200
+    child = created.json()["id"]
+    child_record = root / child / "model.json"
+    child_record.write_text(json.dumps({**json.loads(child_record.read_text()), "for_work": True}))
+    meta_path = parent / "v0001.meta.json"
+    meta = json.loads(meta_path.read_text())
+    pins = [{"project_id": "example-project", "model_id": child, "version": 1,
+             "place": {"position_mm": [0, 0, 0], "rotation_deg": [0, 0, 0]}}]
+    meta.update(parts=pins, assembly_sha256=PC._assembly.parts_digest(meta["sha256"], pins))
+    meta_path.write_text(json.dumps(meta))
+    response = client.get("/api/cad-editor/models/prj-example/versions/v0001.sc/file", headers=who["agent"])
+    assert response.status_code == 404 and child not in response.text
+    assert client.get("/api/cad-editor/models/prj-example/versions/v0001.sc/file", headers=who["owner"]).status_code == 200
+
+
+
+def test_concurrent_page_and_agent_creation_cannot_exceed_cap(gated, monkeypatch):
+    from threading import Barrier
+    client, model, who = gated
+    monkeypatch.setattr(PC, "MAX_MODELS", 2)  # one legacy model already exists
+    barrier = Barrier(2)
+    def create(agent):
+        barrier.wait(timeout=5)
+        return client.post("/api/cad-editor/projects/example-project/models" if agent else "/api/projects/example-project/cad/models",
+                           headers=who["agent" if agent else "owner"], json={"title": "Plate", "text": _design(), "note": "Create"})
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        responses = list(pool.map(create, [False, True]))
+    assert sorted(response.status_code for response in responses) == [200, 409]
+    assert len(PC._all()) == 2
+
+
+def test_agent_creation_refuses_links_and_nonfinite_json(gated):
+    client, model, who = gated
+    url = "/api/cad-editor/projects/example-project/models"
+    linked = json.dumps({**json.loads(_design()), "links": [{"path": "external.sc"}]})
+    assert client.post(url, headers=who["agent"], json={"title": "Linked", "text": linked, "note": "Create"}).status_code == 422
+    assert client.post(url, headers=who["agent"], content='{"title":"Plate","text":NaN,"note":"Create"}').status_code == 400
+    assert len(PC._all()) == 1
+
+
+@pytest.mark.parametrize("account", [{"role": "oem"}, {"role": "engineer", "disabled": True}, None])
+def test_bridge_work_model_checks_actual_account_despite_claimed_engineer(gated, monkeypatch, account):
+    from motor_ai_sim import users
+    client, model, who = gated
+    folder = model.parent.parent / "project_models" / "prj-example"
+    record = folder / "model.json"
+    record.write_text(json.dumps({**json.loads(record.read_text()), "for_work": True}))
+    store.mutate_project("example-project", lambda p: p.update(members=[{"email": "agent1@example.test", "role": "engineer"}]))
+    original = users.get_user
+    monkeypatch.setattr(users, "get_user", lambda email: account if email == "agent1@example.test" else original(email))
+    with pytest.raises(HTTPException) as error:
+        cad._authorized_project_model("prj-example", {"email": "agent1@example.test", "role": "engineer", "agent": True})
+    assert error.value.status_code == 404
+
+
+
+def test_adopted_original_and_old_ticket_cannot_bypass_work_flag(gated):
+    client, model, who = gated
+    minted = client.post("/api/cad-editor/models/synthetic/ticket", headers=who["owner"], json={})
+    assert minted.status_code == 200
+    original = model / "model.json"
+    original.write_text(json.dumps({**json.loads(original.read_text()), "moved_to": "prj-example"}))
+    record = model.parent.parent / "project_models" / "prj-example" / "model.json"
+    record.write_text(json.dumps({**json.loads(record.read_text()), "for_work": True}))
+    assert client.get(minted.json()["path"]).status_code == 404
+    base = "/api/cad-editor/models/synthetic"
+    for suffix in ("/history", "/versions/v0001.sc/file"):
+        response = client.get(base + suffix, headers=who["agent"])
+        assert response.status_code == 404 and "prj-example" not in response.text
+    response = client.put(base, headers=who["agent"], json={"text": _design(), "note": "Edit", "based_on": "v0001.sc"})
+    assert response.status_code == 404 and "prj-example" not in response.text
+    response = client.post(base + "/return", headers=who["agent"], json={"based_on": "v0001.sc", "version": "v0001.sc"})
+    assert response.status_code == 404 and "prj-example" not in response.text
+    assert client.post(base + "/ticket", headers=who["owner"], json={}).status_code == 409

@@ -52,6 +52,7 @@ export const FRAMED_WRITES: ReadonlyArray<readonly [method: string, path: RegExp
   // the editor stands beside the chat (owner 2026-12-28): the turn to write and a draft; publishing and showing a model elsewhere are not here
   ['POST', at(`${PROJECT}/cad/models`)],
   ['PUT', at(`${PROJECT}/cad/models/[^/]+`)],
+  ['PATCH', at(`${PROJECT}/cad/models/[^/]+`)], // administrator's model visibility menu
   ['POST', at(`${PROJECT}/cad/models/[^/]+/right(?:/release)?`)],
   // opening a saved version (its copy with finished bodies) and keeping the places of an assembly's parts
   ['POST', at(`${PROJECT}/cad/models/[^/]+/versions/[0-9]+/packed`)],
@@ -125,14 +126,63 @@ export function showFramedAddress(path: string | null): void {
 
 /** The one site that may frame the app (deploy/nginx.conf, frame-ancestors) */
 export const FRAME_HOST = 'https://chat.aerostator.com';
+const registeredHosts = new WeakSet<object>();
+let answeredPath: string | null = null;
+
+/** A remounted page must not duplicate the navigation acknowledgement. */
+export function suppressFrameAnnouncement(path: string): void { answeredPath = framedReportPath(path); }
+
+/** Chat contract names the project or production, with one optional model view. */
+export function framedReportPath(path: string): string | null {
+  const pathname = path.split('?')[0];
+  if (!framedAddress(pathname)) return null;
+  const project = /^\/projects\/([^/?#]+)(?:\/(model3d))?(?:\/|$)/.exec(pathname);
+  const production = /^\/production\/([^/?#]+)\/([^/?#]+)(?:\/|$)/.exec(pathname);
+  const canonical = project ? `/projects/${project[1]}${project[2] ? '/model3d' : ''}`
+    : production ? `/production/${production[1]}/${production[2]}` : null;
+  if (!canonical) return null;
+  try {
+    for (const part of canonical.slice(1).split('/')) {
+      const decoded = decodeURIComponent(part);
+      if (!decoded || decoded === '.' || decoded === '..' || /[\\/\u0000-\u001f]/.test(decoded)) return null;
+    }
+  } catch { return null; }
+  return canonical;
+}
+
+/** Register even when the page has not selected a project yet; child pages may register first. */
+export function registerFrameHost(path: string): void {
+  try { if (!registeredHosts.has(window.parent)) tellFrameHost(path); } catch { /* no parent */ }
+}
+
+/** Strict route accepted from the chat host for in-place navigation. */
+export function framedIncomingPath(event: { origin?: unknown; source?: unknown; data?: unknown }, parent: unknown = typeof window === 'undefined' ? null : window.parent): string | null {
+  if (event.origin !== FRAME_HOST || event.source !== parent || !event.data || typeof event.data !== 'object') return null;
+  const path = (event.data as { aerostatorOpen?: unknown }).aerostatorOpen;
+  if (typeof path !== 'string' || !/^\/(?:projects\/[^/?#]+(?:\/model3d)?|production\/[^/?#]+\/[^/?#]+)$/.test(path)) return null;
+  try {
+    for (const part of path.slice(1).split('/')) {
+      const decoded = decodeURIComponent(part);
+      if (!decoded || decoded === '.' || decoded === '..' || /[\\/\u0000-\u001f]/.test(decoded)) return null;
+    }
+  } catch { return null; }
+  if (!framedAddress(path)) return null;
+  return path;
+}
 
 /** Tell the chat which page its window shows now, so that its menu names that page and not the one it opened (owner 2026-12-29).  The address
  *  only, never a title: the chat knows the names its reader may see.  The browser hands the message to FRAME_HOST and to nobody else. */
 export function tellFrameHost(path: string | null): void {
   if (!path || !isFramed()) return;
-  const pathname = path.split('?')[0];
-  if (!framedAddress(pathname)) return;
-  try { window.parent.postMessage({ aerostatorPage: pathname }, FRAME_HOST); } catch { /* no such parent */ }
+  const pathname = framedReportPath(path);
+  if (!pathname) return;
+  if (answeredPath === pathname) return;
+  answeredPath = null;
+  try {
+    const parent = window.parent;
+    parent.postMessage({ aerostatorPage: pathname, opens: true }, FRAME_HOST);
+    registeredHosts.add(parent);
+  } catch { /* no such parent */ }
 }
 
 /** Say that this action opens in a tab of its own, with the link (components/common/FramedShell).  Never a redirect of the frame. */

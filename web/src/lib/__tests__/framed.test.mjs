@@ -28,11 +28,30 @@ t('the addresses of the frame: one project or one production, nothing else', () 
     ['/production/a/b/secrets'], ['/production/a'], ['//evil.example/projects/p-1'], ['/index.html']]) assert.equal(F.framedAddress(path, search), false, path + (search ?? ''));
 });
 
+t('incoming frame navigation requires the host, parent source, and one exact route', () => {
+  const parent = {};
+  const event = (path, origin = F.FRAME_HOST, source = parent) => ({ origin, source, data: { aerostatorOpen: path } });
+  for (const path of ['/projects/p-1', '/projects/p-1/model3d', '/production/die/config']) assert.equal(F.framedIncomingPath(event(path), parent), path);
+  for (const path of ['/projects/p-1/documents', '/projects/p-1/model3d/x', '/projects', '/production/die', '/production/die/config/x', '/projects/a%2Fb']) assert.equal(F.framedIncomingPath(event(path), parent), null);
+  assert.equal(F.framedIncomingPath(event('/projects/p-1', 'https://evil.example'), parent), null);
+  assert.equal(F.framedIncomingPath(event('/projects/p-1', F.FRAME_HOST, {}), parent), null);
+  assert.equal(F.framedIncomingPath({ ...event('/projects/p-1'), data: { aerostatorPage: '/projects/p-1' } }, parent), null);
+  for (const path of ['/production/a%2Fb/c', '/production/a/%5Cc', '/projects/%2e%2e']) assert.equal(F.framedIncomingPath(event(path), parent), null);
+});
+
+t('chat page reports use only canonical project and production routes', () => {
+  assert.equal(F.framedReportPath('/projects/p-1/documents'), '/projects/p-1');
+  assert.equal(F.framedReportPath('/projects/p-1/model3d'), '/projects/p-1/model3d');
+  assert.equal(F.framedReportPath('/production/die/config/bom'), '/production/die/config');
+  assert.equal(F.framedReportPath('/projects/a%2Fb'), null);
+  assert.equal(F.framedReportPath('/'), null);
+});
+
 const P = '/api/projects/p-1';
 const M = '/api/production/CIANO14%2040%20new/L12';
 
 const ALLOWED = [
-  ['POST', `${P}/cad/models`], ['PUT', `${P}/cad/models/prj-1`], ['POST', `${P}/cad/models/prj-1/right`], ['POST', `${P}/cad/models/prj-1/right/release`],
+  ['POST', `${P}/cad/models`], ['PUT', `${P}/cad/models/prj-1`], ['PATCH', `${P}/cad/models/prj-1`], ['POST', `${P}/cad/models/prj-1/right`], ['POST', `${P}/cad/models/prj-1/right/release`],
   ['POST', `${P}/cad/models/prj-1/versions/2/packed`], ['POST', `${P}/cad/models/prj-1/versions/2/whole`], ['PUT', `${P}/cad/models/prj-1/parts`],
   ['PUT', `${P}/schemas/main`], ['PUT', `${P}/spec`], ['PUT', `${P}/type-spec`], ['PUT', `${P}/controller-spec`], ['PUT', `${P}/controller-sim`], ['POST', `${P}/spec/assistant`],
   ['POST', `${P}/spec/proposals/x1/apply`], ['POST', `${P}/spec/proposals/x1/undo`], ['POST', `${P}/spec/proposals/x1/dismiss`],
@@ -76,7 +95,7 @@ t('writes: what the frame may send', () => {
 t('the editor may work on a part in another project within the same frame', () => {
   const part = '/api/projects/other-project/cad/models/part-2';
   for (const [method, suffix] of [
-    ['POST', '/right'], ['POST', '/right/release'], ['PUT', ''],
+    ['POST', '/right'], ['POST', '/right/release'], ['PUT', ''], ['PATCH', ''],
     ['POST', '/versions/4/packed'], ['POST', '/versions/4/whole'], ['PUT', '/parts'],
   ]) assert.equal(F.framedWriteAllowed(method, part + suffix), true, `${method} ${suffix}`);
   for (const [method, suffix] of [
@@ -97,6 +116,8 @@ t('writes: everything else opens in a tab of its own', () => {
   for (const p of [`${P}/spec/x`, `/x${P}/spec`, `${P}/../p-2/spec`, `${P}%2f..%2fspec`, `/api/projects/a%5Cb/spec`]) assert.equal(F.framedWriteAllowed('PUT', p), false, p);
   assert.equal(F.framedWriteAllowed('PUT', `${P}/cad/models/prj-1/versions/2/whole`), false);
   assert.equal(F.framedWriteAllowed('POST', `${P}/cad/models/prj-1/versions/2/whole/extra`), false);
+  assert.equal(F.framedWriteAllowed('PATCH', `${P}/cad/models/prj-1/publish`), false);
+  assert.equal(F.framedWriteAllowed('PATCH', `${P}/cad/models/prj-1/versions/2`), false);
   for (const m of ['GET', 'get', 'HEAD', 'OPTIONS', undefined]) assert.equal(F.framedWriteAllowed(m, '/api/admin/users'), true);
 });
 
@@ -141,7 +162,12 @@ t('the chat is told which page its window shows: the address, to the chat alone'
     F.showFramedAddress('/projects/p-2/model3d?item=x');
     F.tellFrameHost('/production/Die%20one/L12');
     for (const other of ['/', '/projects', '/preferences', null]) F.tellFrameHost(other);
-    assert.deepEqual(sent, [[{ aerostatorPage: '/projects/p-2/model3d' }, 'https://chat.aerostator.com'], [{ aerostatorPage: '/production/Die%20one/L12' }, 'https://chat.aerostator.com']]);
+    assert.deepEqual(sent, [[{ aerostatorPage: '/projects/p-2/model3d', opens: true }, 'https://chat.aerostator.com'], [{ aerostatorPage: '/production/Die%20one/L12', opens: true }, 'https://chat.aerostator.com']]);
+    F.suppressFrameAnnouncement('/production/Die%20one/L12');
+    F.tellFrameHost('/production/Die%20one/L12/bom');
+    assert.equal(sent.length, 2);
+    F.tellFrameHost('/projects/p-2');
+    assert.deepEqual(sent.at(-1), [{ aerostatorPage: '/projects/p-2', opens: true }, F.FRAME_HOST]);
   } finally { delete g.window; }
   assert.ok(readFileSync(new URL('../../../../deploy/nginx.conf', import.meta.url), 'utf8').includes(`frame-ancestors ${F.FRAME_HOST}`));
 });

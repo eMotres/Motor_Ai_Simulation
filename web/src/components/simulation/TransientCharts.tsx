@@ -9,6 +9,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { whenVisible } from '../../lib/pageVisible';
+import { pollDelay } from '../../lib/pollDelay';
 import {
   Box, MenuItem, Paper, Select, Typography, Tooltip, CircularProgress, TextField,
 } from '@mui/material';
@@ -440,11 +441,13 @@ const TransientCharts: React.FC<Props> = ({ gamma_deg = 0, I_phase_rms = 85, onS
     if (readOnly) return;                 // a read-only view never asks the solver anything
     let alive = true;
     let misses = 0;
+    let failures = 0;
     let timer = 0;
     const tick = async () => {
       if (!alive) return;
       await whenVisible();              // a hidden tab polls nothing (lib/pageVisible)
       if (!alive) return;
+      let retryAfter: string | null = null;
       try {
         const r = await fetch(`${API}/api/simulation/physics/fem_transient/progress`);
         if (r.ok) {
@@ -464,9 +467,17 @@ const TransientCharts: React.FC<Props> = ({ gamma_deg = 0, I_phase_rms = 85, onS
               ? prev : p);
             misses = p.running ? 0 : Math.min(misses + 1, 99);
           }
+          failures = 0;
         }
-      } catch {/* ignore polling errors */}
-      if (alive) timer = window.setTimeout(tick, misses > 3 ? 1500 : 350);
+        if (!r.ok) {
+          failures = Math.min(failures + 1, 99);
+          retryAfter = r.headers.get('Retry-After');
+        }
+      } catch {/* ignore polling errors */
+        failures = Math.min(failures + 1, 99);
+      }
+      if (alive) timer = window.setTimeout(tick,
+        pollDelay(misses > 3 ? 1500 : 350, failures, retryAfter));
     };
     tick();   // immediate first read
     return () => { alive = false; window.clearTimeout(timer); };

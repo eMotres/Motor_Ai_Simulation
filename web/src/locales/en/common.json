@@ -1,4 +1,5 @@
 {
+  "framedLeave": { "title": "Leave this page?", "stay": "Stay", "leave": "Leave" },
   "linkedMotor": {
     "opening": "Opening {motor}",
     "unknown": "The motor {motor} of this link was not found. It may have been renamed or archived, or your account has no access to it. Nothing was loaded.",

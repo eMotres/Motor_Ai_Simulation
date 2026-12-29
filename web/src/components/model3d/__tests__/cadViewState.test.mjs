@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { assemblyPartLabel, chooseCadView, guardedCadStore, hasTypedCadChanges, isCadAccessRevoked, designToShow, mayStoreCad, prepareCadNavigation } from '../cadViewState.ts';
+import { assemblyPartLabel, chooseCadView, failedCadFallback, guardedCadStore, hasTypedCadChanges, isCadAccessRevoked, designToShow, mayStoreCad, prepareCadNavigation } from '../cadViewState.ts';
+import { wholeSectionCommand } from '../../../modules/cadEditor/editorLifecycle.ts';
 
 test('the page store callback cannot save whole bytes through turn or frame changes', async () => {
   let state = { whole: true, origin: 'whole', right: 'editing', canSave: true };
@@ -26,6 +27,26 @@ test('the page store callback cannot save whole bytes through turn or frame chan
   assert.equal(mayStoreCad({ whole: false, origin: undefined, right: 'editing', canSave: true }), false);
 });
 
+test('section command toggles only the allowed inspect.section payload', () => {
+  assert.deepEqual(wholeSectionCommand(false), { plane: 'XZ', offset: 0, hatch: true });
+  assert.deepEqual(wholeSectionCommand(true), { clear: true });
+  assert.equal(Object.keys(wholeSectionCommand(false)).includes('save'), false);
+  const page = readFileSync(new URL('../ProjectCadModels.tsx', import.meta.url), 'utf8');
+  assert.match(page, /await editor\.current\?\.section\(\)/);
+  assert.doesNotMatch(page, /editorRef\.current/);
+  const editor = readFileSync(new URL('../../../modules/cadEditor/SolidCraftEditor.tsx', import.meta.url), 'utf8');
+  assert.match(editor, /execute\('inspect\.section', wholeSectionCommand\(sectionActive\.current\)\)/);
+  assert.match(editor, /phaseRef\.current !== 'ready'.*!loadedWhole\.current.*page\.current\.canEdit.*!page\.current\.look/);
+});
+
+test('administrator visibility menu uses the server field and inverted customer check', () => {
+  const page = readFileSync(new URL('../ProjectCadModels.tsx', import.meta.url), 'utf8');
+  assert.match(page, /list\.can_publish && <>/);
+  assert.match(page, /<Menu anchorEl=\{menuAnchor\}/);
+  assert.match(page, /cadApi\.visibility\(projectId, model\.id, !model\.for_work\)/);
+  assert.match(page, /!model\.for_work \? '✓' : ''/);
+});
+
 test('CAD view selection keeps the newest build state and previous ready view distinct', () => {
   const result = chooseCadView([
     { version: 9, files: { state: 'building', message: 'queued' } },
@@ -37,6 +58,13 @@ test('CAD view selection keeps the newest build state and previous ready view di
   assert.equal(result.ready.files.view_sha256, 'ready');
   assert.equal(chooseCadView([{ version: 10, files: { state: 'building', message: '' } }]).ready, null);
   assert.equal(chooseCadView([{ version: 11, files: { state: 'done', message: '', view_sha256: 'new' } }]).ready.version, 11);
+  assert.equal(failedCadFallback(true, { version: 4, state: 'failed' }, { version: 2, state: 'done' }), true);
+  assert.equal(failedCadFallback(false, { version: 4, state: 'failed' }, { version: 2, state: 'done' }), false, 'SolidCraft is showing the design');
+  assert.equal(failedCadFallback(true, { version: 4, state: 'building' }, { version: 2, state: 'done' }), false);
+  assert.equal(failedCadFallback(true, { version: 4, state: 'failed' }, { version: 4, state: 'done' }), false);
+  const page = readFileSync(new URL('../ProjectCadModels.tsx', import.meta.url), 'utf8');
+  assert.match(page, /failedCadFallback\(web && basedOn === 0, newestBuild, view\).*data-testid="cad-stale-build"/s);
+  assert.match(page, /newestBuild!\.message && <HelpTip title=\{newestBuild!\.message\}/);
 });
 
 test('access revocation is distinct from a transient network failure', () => {
@@ -130,8 +158,9 @@ test('there is one picture of the model on the page: the web view only where the
   assert.match(page, /const whole = mayDesign && !!pinned && wholeOf !==/);
   assert.match(page, /const web = !mayDesign;/);
   assert.match(page, /version=\{assemblyVersion\} view=\{web\}/);
-  assert.match(page, /pinned !== 0 \|\| pinnedRef\.current !== null/);
-  assert.match(page, /onOrigin=\{\(next\) =>/);
+  assert.match(page, /if \(!mine \|\| pinnedRef\.current !== null\) return;[\s\S]*mine\.take\(\)/);
+  assert.doesNotMatch(page, /mine\.now\.state !== 'none' && mine\.now\.state !== 'lost'/);
+  assert.match(page, /onOrigin: \(next\) =>/);
   assert.match(page, /guardedCadStore\(/);
   assert.match(page, /cad-whole-preparing/);
   const list = readFileSync(new URL('../ProjectCadAssembly.tsx', import.meta.url), 'utf8');
@@ -144,7 +173,9 @@ test('the viewer remains interactive and whole origin stays protected until own 
   assert.match(editor, /loadedWhole\.current = !!design\.current\?\.whole/);
   assert.match(editor, /if \(loadedWhole\.current\) throw new Error\(tr\('noRight'\)\)/);
   const page = readFileSync(new URL('../ProjectCadModels.tsx', import.meta.url), 'utf8');
-  assert.match(page, /look=\{whole \|\|/);
+  assert.match(page, /look: whole \|\|/);
+  assert.match(page, /usePersistentEditorSlot\(/);
+  assert.match(page, /cad-project-slot/);
 });
 
 test('the CAD control row stays a single scrollable line at narrow widths', () => {
@@ -152,6 +183,18 @@ test('the CAD control row stays a single scrollable line at narrow widths', () =
   assert.match(shell, /source === 'parametric'.*overflowX: 'auto'/s);
   const page = readFileSync(new URL('../ProjectCadModels.tsx', import.meta.url), 'utf8');
   assert.match(page, /flexWrap: 'nowrap', overflowX: 'auto'/);
+});
+
+test('looking and pointer movement never take the write turn; a real design change does', () => {
+  const page = readFileSync(new URL('../ProjectCadModels.tsx', import.meta.url), 'utf8');
+  const editor = readFileSync(new URL('../../../modules/cadEditor/SolidCraftEditor.tsx', import.meta.url), 'utf8');
+  assert.doesNotMatch(page, /onPointerEnter=.*mine\.take|near.*mine\.take/s);
+  assert.match(page, /if \(!isDirty\) return;[\s\S]*mine\.take\(\)/);
+  assert.match(page, /editingElsewhere/);
+  assert.match(page, /source !== activeSelection\.current/);
+  assert.match(page, /cad-discard-look/);
+  assert.doesNotMatch(editor, /const mark = \(\) =>[^\n]*onChanged/);
+  assert.match(editor, /key !== savedRevision\.current\) page\.current\.onChanged\?\.\(true\)/);
 });
 
 test('preparation text exists in both languages at the key used by the page', () => {

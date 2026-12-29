@@ -176,6 +176,7 @@ SUPPLIER = "only a supplier with a category limit does this on the page, and the
 #: ``(route or prefix with * at the end, why)``: the first line that fits counts.
 CLOSED: tuple[tuple[str, str], ...] = tuple((r.replace("~", PRODUCTION, 1), why) for why, text in (
     (PAGE_KEEPS, "/api/cad-editor/models/{mid}/ticket"),
+    (IN_EDITOR, "/api/cad-editor/projects/{project_id}/models"),
     (MOTOR, "/api/cad-editor/models/{mid} /api/cad-editor/models/{mid}/return /api/cad-editor/models/{mid}/section-source"),
     (SELF, """/api/support/chat
               /api/assistant/*
@@ -201,6 +202,8 @@ CLOSED: tuple[tuple[str, str], ...] = tuple((r.replace("~", PRODUCTION, 1), why)
               /api/presets/{preset_id}/settings"""),
     (DRAWN, "/api/projects/{project_id}/schemas/*"),
     (IN_EDITOR, "/api/projects/{project_id}/cad/models/{model_id}/versions/{number}/whole"),
+    # Includes the administrator-only model visibility PATCH; the assistant cannot grant access.
+    (IN_EDITOR, "/api/projects/{project_id}/cad/models/{model_id}"),
     (IN_EDITOR, "/api/projects/{project_id}/cad/*"),
     (NO_BUTTON, """~/proposals
               /api/admin/directory/affiliations

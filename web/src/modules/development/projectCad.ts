@@ -5,7 +5,7 @@ const API = ((import.meta.env?.VITE_API_URL ?? 'http://localhost:8001') as strin
 const enc = encodeURIComponent;
 
 export interface CadRight { editor: string | null; since: number | null; waiting: number; mine: boolean }
-export interface CadModel { id: string; title: string; version: number; published: number | null; projects: number; right: CadRight }
+export interface CadModel { id: string; title: string; version: number; published: number | null; projects: number; right: CadRight; for_work?: boolean }
 export interface CadModelList { models: CadModel[]; can_edit: boolean; can_publish: boolean }
 export interface CadVersion { number: number; at: string; author: string; note: string; size: number; based_on: number | null; state: 'published' | 'draft' }
 export type CadViewState = 'waiting' | 'building' | 'lost' | 'failed' | 'done';
@@ -46,11 +46,13 @@ export const cadApi = {
   save: (p: string, m: string, ticket: string, basedOn: number, text: string, note: string) =>
     call<CadVersion & { right: Omit<CadRight, 'mine'> }>(p, `/${enc(m)}`, 'PUT', { ticket, based_on: basedOn, text, note }),
   publish: (p: string, m: string, version: number) => call<CadModel>(p, `/${enc(m)}/publish`, 'POST', { version }),
+  visibility: (p: string, m: string, forWork: boolean) => call<CadModel>(p, `/${enc(m)}`, 'PATCH', { for_work: forWork }),
 };
 
 /** ``lost``: the window had the right or a place and the server does not know it any more.  The design stays in the editor. */
 export type RightState = 'none' | 'waiting' | 'editing' | 'lost';
 export interface MyRight { state: RightState; place: number; version: number }
+export type RightLoss = 'another_window' | 'expired';
 export const NO_RIGHT: MyRight = { state: 'none', place: 0, version: 0 };
 type Calls = Pick<typeof cadApi, 'take' | 'renew' | 'release'>;
 
@@ -59,6 +61,8 @@ type Calls = Pick<typeof cadApi, 'take' | 'renew' | 'release'>;
 export class WriteRight {
   private ticket = '';
   private timer: ReturnType<typeof setTimeout> | null = null;
+  private taking: Promise<MyRight> | null = null;
+  private leaving: Promise<void> | null = null;
   private turn = 0;
   private project: string;
   private model: string;
@@ -66,6 +70,7 @@ export class WriteRight {
   private changed: () => boolean;
   private calls: Calls;
   now: MyRight = NO_RIGHT;
+  loss: RightLoss | null = null;
   constructor(project: string, model: string, onChange: (now: MyRight) => void, changed: () => boolean = () => false, calls: Calls = cadApi) {
     this.project = project; this.model = model; this.onChange = onChange; this.changed = changed; this.calls = calls;
   }
@@ -75,11 +80,24 @@ export class WriteRight {
   private next(seconds: number) { if (this.timer) clearTimeout(this.timer); const turn = this.turn; this.timer = setTimeout(() => { if (turn === this.turn) void this.beat(); }, seconds * 1000); }
 
   async take(): Promise<MyRight> {
+    if (this.taking) return this.taking;
+    const request = this.askForTurn();
+    this.taking = request;
+    try { return await request; } finally { if (this.taking === request) this.taking = null; }
+  }
+
+  private async askForTurn(): Promise<MyRight> {
     this.stop();
     const turn = this.turn;
-    const got = await this.calls.take(this.project, this.model);
-    if (turn !== this.turn) { void this.calls.release(this.project, this.model, got.ticket ?? '').catch(() => undefined); return this.now; }   // left meanwhile
+    let got: Awaited<ReturnType<Calls['take']>>;
+    try { got = await this.calls.take(this.project, this.model); }
+    catch (error) {
+      if (turn === this.turn && this.ticket) this.next(10);
+      throw error;
+    }
+    if (turn !== this.turn) { await this.calls.release(this.project, this.model, got.ticket ?? '').catch(() => undefined); return this.now; }   // left meanwhile
     this.ticket = got.ticket ?? '';
+    this.loss = null;
     this.set({ state: got.state, place: got.place, version: got.version });
     this.next(got.renew_s);
     return this.now;
@@ -96,7 +114,7 @@ export class WriteRight {
       if (got.state !== this.now.state || got.place !== this.now.place || got.version !== this.now.version) this.set({ state: got.state, place: got.place, version: got.version });
     } catch (e) {
       if (turn !== this.turn) return;
-      if (e instanceof CadError && e.status >= 400 && e.status < 500 && e.status !== 429) { this.lose(); return; }
+      if (e instanceof CadError && e.status >= 400 && e.status < 500 && e.status !== 429) { this.lose(e.code === 'another_window' ? 'another_window' : 'expired'); return; }
     }
     this.next(wait);
   }
@@ -107,14 +125,21 @@ export class WriteRight {
     return this.ticket;
   }
 
-  lose() { this.stop(); this.ticket = ''; this.set({ ...this.now, state: 'lost', place: 0 }); }
+  lose(reason: RightLoss = 'expired') { this.stop(); this.ticket = ''; this.loss = reason; this.set({ ...this.now, state: 'lost', place: 0 }); }
   /** A stored save gave the right back on the server already. */
-  saved() { this.stop(); this.ticket = ''; this.set(NO_RIGHT); }
+  saved() { this.stop(); this.ticket = ''; this.loss = null; this.set(NO_RIGHT); }
 
   async leave(): Promise<void> {
+    if (this.leaving) return this.leaving;
     const ticket = this.ticket;
-    this.stop(); this.ticket = ''; this.set(NO_RIGHT);
-    if (ticket) await this.calls.release(this.project, this.model, ticket).catch(() => undefined);   // the server's own time does the rest
+    const taking = this.taking;
+    this.stop(); this.ticket = ''; this.loss = null; this.set(NO_RIGHT);
+    const request = (async () => {
+      if (taking) await taking.catch(() => undefined);
+      if (ticket) await this.calls.release(this.project, this.model, ticket).then(() => undefined, () => undefined);
+    })();
+    this.leaving = request;
+    try { await request; } finally { if (this.leaving === request) this.leaving = null; }
   }
 }
 

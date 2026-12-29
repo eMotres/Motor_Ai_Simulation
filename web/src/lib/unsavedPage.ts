@@ -24,3 +24,8 @@ export function mayLeave(ask: (text: string) => boolean = (text) => window.confi
   claims.clear();
   return true;
 }
+
+/** The current question without answering it; framed navigation uses its own dialog. */
+export function unsavedQuestion(): string | null {
+  return Array.from(claims.values()).at(-1) ?? null;
+}

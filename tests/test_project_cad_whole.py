@@ -57,6 +57,7 @@ def test_whole_ticket_sends_exact_bytes_and_no_pin_source(assembly_client, monke
     assert "path" in body and "source" not in body and child not in answer.text
     opened = assembly_client.get(body["path"])
     assert opened.status_code == 200 and opened.content == data
+    assert body["packed_sha256"] == hashlib.sha256(opened.content).hexdigest()
     assert traces[-1][2] == "proj1" and traces[-1][3]["id"] == root
     assert traces[-1][3]["size"] == len(data) and traces[-1][4] == "project_cad_source"
     assert call(assembly_client, "admin", "POST", f"/{root}/versions/2/whole",
@@ -183,3 +184,35 @@ def test_whole_malformed_records_are_generic(assembly_client):
         (folder / "whole.json").write_text(json.dumps(record))
         response = call(assembly_client, "admin", "POST", route)
         assert response.status_code == 404 and response.json()["detail"] == "No whole assembly of this version"
+
+
+
+def test_whole_ticket_rechecks_issuer(assembly_client, monkeypatch):
+    from motor_ai_sim import users
+    assembly_client.app.include_router(CE.router)
+    root, child = new(assembly_client), new(assembly_client)
+    _pin(assembly_client, root, child)
+    _record(assembly_client, root, 2, [_entry(assembly_client, child)])
+    response = call(assembly_client, "admin", "POST", f"/{root}/versions/2/whole")
+    assert response.status_code == 200
+    address = response.json()["path"]
+    assert assembly_client.get(address).status_code == 200
+    # Revoking the actual staff account defeats a ticket despite its remaining lifetime.
+    monkeypatch.setattr(users, "get_user", lambda email: {"email": email, "role": "user"})
+    assert assembly_client.get(address).status_code == 404
+
+
+def test_whole_ticket_rechecks_child_project_access(assembly_client, monkeypatch):
+    from motor_ai_sim.development import access
+    assembly_client.app.include_router(CE.router)
+    root, child = new(assembly_client), new(assembly_client, project="proj2")
+    _pin(assembly_client, root, child, child_project="proj2")
+    _record(assembly_client, root, 2, [_entry(assembly_client, child, project="proj2")])
+    response = call(assembly_client, "admin", "POST", f"/{root}/versions/2/whole")
+    assert response.status_code == 200
+    address = response.json()["path"]
+    assert assembly_client.get(address).status_code == 200
+    original = access.can_view
+    monkeypatch.setattr(access, "can_view", lambda user, project: project["id"] != "proj2" and original(user, project))
+    assert assembly_client.get(address).status_code == 404
+    assert call(assembly_client, "admin", "POST", f"/{root}/versions/2/whole").status_code == 404

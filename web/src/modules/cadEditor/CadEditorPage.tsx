@@ -5,7 +5,8 @@ import { readView, writeView } from '../../lib/viewMemory';
 import { expression, firstModel, isOlder, motorKey, parameterRows } from './parameterLogic';
 import type { AppParameter, MotorName, ModelParameter, ParameterGraph, Version } from './parameterLogic';
 import { shouldAutoOpen } from './editorLifecycle';
-import SolidCraftEditor, { editorSupported } from './SolidCraftEditor';
+import { editorSupported } from './SolidCraftEditor';
+import { usePersistentEditorSlot } from './persistentEditorHost';
 import { addressOf } from './editorLifecycle';
 import type { EditorState, LoadedDesign, OpenWish, SolidCraftEditorHandle } from './SolidCraftEditor';
 
@@ -33,6 +34,7 @@ export default function CadEditorPage() {
   const selectedRef = React.useRef('');
   const motor = React.useRef<MotorName | null>(null);
   const attempted = React.useRef('');
+  const confirmedSelection = React.useRef(false);
   const [capable] = React.useState(editorSupported);
   const [models, setModels] = React.useState<Model[]>([]);
   const [selected, setSelected] = React.useState('');
@@ -124,6 +126,7 @@ export default function CadEditorPage() {
   };
   const select = (id: string) => {
     if (id === selected || busy || phase === 'opening' || !mayDiscard()) return;
+    confirmedSelection.current = true;
     // A model of a project is edited on the page of its project: there it has its queue and its one write right.
     const home = models.find((item) => item.id === id)?.projects?.[0];
     if (home) { window.location.assign(`/projects/${encodeURIComponent(home)}/model3d`); return; }
@@ -183,12 +186,18 @@ export default function CadEditorPage() {
     });
   };
 
+  const { slotRef } = usePersistentEditorSlot(capable && selected ? `admin:${selected}` : '', {
+    open: wish, load, save: store, canEdit: true, canSave: !older, unsaved: draftDirty,
+    onChanged: setDirty, onState: setState,
+    onParameters: (next, used) => { setModel(next); setGraph(used); setDrafts({}); },
+    onError: (text) => { setError(text); setDrafts({}); },
+  }, (confirmed) => { const accepted = confirmed || confirmedSelection.current || mayDiscard(); confirmedSelection.current = false; return accepted; }, (handle) => { editor.current = handle; });
+
   if (!capable) return <Typography>{tr('computerNeeded')}</Typography>;
   const loading = phase === 'opening';
   return <Box sx={{ display: 'flex', flexDirection: { xs: 'column', sm: 'row' }, minHeight: 0, height: '100%', overflow: 'hidden' }}>
       <Box sx={{ flex: 1, minWidth: 0, minHeight: { xs: 260, sm: 0 } }}>
-        <SolidCraftEditor key={selected} ref={editor} open={wish} load={load} save={store} canEdit canSave={!older} unsaved={draftDirty}
-          onChanged={setDirty} onState={setState} onParameters={(next, used) => { setModel(next); setGraph(used); setDrafts({}); }} onError={(text) => { setError(text); setDrafts({}); }} />
+        <Box ref={slotRef} data-testid="cad-admin-slot" sx={{ width: '100%', height: '100%' }} />
       </Box>
       <Box component="aside" aria-label={tr('parameters')} sx={{ width: { xs: '100%', sm: 360 }, flexShrink: 0, maxHeight: { xs: '42%', sm: 'none' }, overflowY: 'auto', p: 1,
         borderLeft: { xs: 0, sm: '1px solid' }, borderTop: { xs: '1px solid', sm: 0 }, borderColor: 'divider' }}>

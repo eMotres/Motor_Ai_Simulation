@@ -6,8 +6,9 @@
   cad-model get ID [--version vNNNN.sc] --out FILE          the newest version, or an older one; prints which version it is
   cad-model put ID FILE --based-on vNNNN.sc --note TEXT     store FILE (a design saved as .json) as the next version
   cad-model return ID vNNNN.sc --based-on vNNNN.sc          the content of an older version becomes the newest one; nothing is deleted
+  cad-model new PROJECT FILE --title TITLE --note NOTE      create a model in the project
 
-Run it inside a lease:  agent-account run --read-only -- cad-model get ID --out m.sc     (put and return need a lease that may write)
+Run it inside a lease:  agent-account run --read-only -- cad-model get ID --out m.sc     (new, put and return need an ordinary writing lease)
 ``--based-on`` is the version the work started from (what ``get`` printed).  When somebody stored a newer one meanwhile, the site refuses: get
 it, make the change again on it.  An edit is made on the same model with its history (``solidcraft-cli run edit.json --in m.sc --save m.json``),
 never on a rebuilt or imported copy, so the single steps can still be undone.  Exit 0 done, 1 refused, 2 wrong use."""
@@ -76,6 +77,12 @@ def main(argv=None, call=agent_account.api_bytes):
     ap = argparse.ArgumentParser(prog="cad-model", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="do", required=True)
     sub.add_parser("list")
+    new = sub.add_parser("new")
+    new.add_argument("project")
+    new.add_argument("file")
+    new.add_argument("--title", required=True)
+    new.add_argument("--note", required=True)
+    new.add_argument("--session", default=os.environ.get("AGENT_SESSION", ""))
     for name in ("history", "get", "put", "return"):
         p = sub.add_parser(name)
         p.add_argument("id")
@@ -112,6 +119,17 @@ def main(argv=None, call=agent_account.api_bytes):
                 data = call("%s/versions/%s/file" % (url, row["version"]))[1]
                 Path(a.out).write_bytes(data)
                 print("%s\t%s\t%d bytes\t%s" % (row["version"], row["format"], len(data), a.out))
+        elif a.do == "new":
+            text = design_text(a.file)
+            body = {"title": a.title, "text": text, "note": a.note, "session": a.session}
+            answer = json.loads(call("api/cad-editor/projects/%s/models" % urllib.parse.quote(a.project, safe=""),
+                                     "POST", body=json.dumps(body))[1])
+            if not isinstance(answer, dict):
+                raise ValueError("the site did not return a model id and version number; the model may have been created, check cad-model list before retrying")
+            model_id, version = answer.get("id"), answer.get("version")
+            if not isinstance(model_id, str) or not model_id or isinstance(version, bool) or not isinstance(version, int) or not 1 <= version <= 9999:
+                raise ValueError("the site did not return a model id and version number; the model may have been created, check cad-model list before retrying")
+            print("created model %s version v%04d.sc" % (model_id, version))
         else:
             body = {"based_on": a.based_on, "session": a.session}
             body.update({"text": design_text(a.file), "note": a.note} if a.do == "put" else {"version": a.version})

@@ -1,12 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { build } from 'esbuild';
-
-const file = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'projectCad.ts');
-const out = await build({ entryPoints: [file], bundle: true, format: 'esm', write: false, define: { 'import.meta.env': '{}' } });
-const { CadError, WriteRight, outcome, cadApi } = await import(`data:text/javascript;base64,${Buffer.from(out.outputFiles[0].text).toString('base64')}`);
+import { CadError, WriteRight, outcome, cadApi } from '../projectCad.ts';
 
 const answer = (state, place = 0, version = 1) => ({ state, place, version, renew_s: 1000 });
 function make(replies, changed) {
@@ -43,6 +37,69 @@ test('a broken network changes nothing, a refusal of the server loses the right'
   assert.equal(seen.at(-1), 'lost/0/v1');
 });
 
+test('one claim serves repeated changes while taking and loss permits a later claim', async () => {
+  let resolve;
+  let calls = 0;
+  const api = {
+    take: async () => { calls += 1; if (calls === 1) return new Promise((done) => { resolve = done; }); return { ...answer('editing'), ticket: 'next' }; },
+    renew: async () => answer('editing'), release: async () => ({ ok: true }),
+  };
+  const right = new WriteRight('p', 'm', () => {}, () => false, api);
+  const first = right.take(); const second = right.take();
+  resolve({ ...answer('waiting', 2), ticket: 'first' });
+  await Promise.all([first, second]);
+  assert.equal(calls, 1);
+  right.lose('another_window');
+  assert.equal(right.loss, 'another_window');
+  await right.take();
+  assert.equal(calls, 2);
+  assert.equal(right.loss, null);
+  await right.leave();
+});
+
+test('a new real change can reclaim a turn before heartbeat reports replacement', async () => {
+  let claims = 0;
+  let serverTicket = 'none';
+  const calls = {
+    take: async () => { serverTicket = `ticket-${++claims}`; return { ...answer('editing'), ticket: serverTicket }; },
+    renew: async () => answer('editing'),
+    release: async (_p, _m, ticket) => { if (serverTicket === ticket) serverTicket = 'none'; return { ok: true }; },
+  };
+  const right = new WriteRight('p', 'm', () => {}, () => false, calls);
+  await right.take();
+  assert.equal(right.now.state, 'editing');
+  serverTicket = 'other-window';
+  await right.take(); // the page's actual revision handler requests this despite stale local `editing` state
+  assert.equal(claims, 2);
+  assert.equal(right.key(), serverTicket);
+  await right.leave();
+  assert.equal(serverTicket, 'none');
+});
+
+test('a failed claim does not suppress the next real edit', async () => {
+  let calls = 0;
+  const api = {
+    take: async () => { calls += 1; if (calls === 1) throw new TypeError('network'); return { ...answer('editing'), ticket: 'next' }; },
+    renew: async () => answer('editing'), release: async () => ({ ok: true }),
+  };
+  const right = new WriteRight('p', 'm', () => {}, () => false, api);
+  await assert.rejects(right.take(), /network/);
+  assert.equal(right.now.state, 'none');
+  await right.take();
+  assert.equal(calls, 2);
+  assert.equal(right.now.state, 'editing');
+  await right.leave();
+});
+
+test('the server loss code distinguishes replacement from expiry', async () => {
+  const replacement = make([new CadError('replaced', 409, 'another_window')], () => false).right;
+  await replacement.take(); await replacement.beat();
+  assert.equal(replacement.loss, 'another_window');
+  const expiry = make([new CadError('expired', 409, 'write_right')], () => false).right;
+  await expiry.take(); await expiry.beat();
+  assert.equal(expiry.loss, 'expired');
+});
+
 test('after a save the window has no right and sends no sign of life', async () => {
   const { right, sent } = make([answer('editing')]);
   await right.take(); await right.beat();
@@ -57,6 +114,31 @@ test('a window closed while it was asking gives the place back', async () => {
   await right.leave();
   await asked;
   assert.deepEqual(sent, ['take', 'release T']);
+  assert.equal(right.now.state, 'none');
+});
+
+test('leaving during a claim waits for the stale ticket release', async () => {
+  let answerTake, answerRelease;
+  let releaseStarted;
+  const started = new Promise((done) => { releaseStarted = done; });
+  const calls = {
+    take: () => new Promise((done) => { answerTake = done; }),
+    renew: async () => answer('editing'),
+    release: () => new Promise((done) => { answerRelease = done; releaseStarted(); }),
+  };
+  const right = new WriteRight('p', 'm', () => {}, () => false, calls);
+  const asked = right.take();
+  const leaving = right.leave();
+  let left = false;
+  void leaving.then(() => { left = true; });
+  answerTake({ ...answer('editing'), ticket: 'stale' });
+  await started;
+  assert.equal(left, false);
+  assert.equal(typeof answerRelease, 'function');
+  answerRelease({ ok: true });
+  await asked;
+  await leaving;
+  assert.equal(left, true);
   assert.equal(right.now.state, 'none');
 });
 

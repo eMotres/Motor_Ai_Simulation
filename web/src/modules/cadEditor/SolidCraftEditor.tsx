@@ -9,7 +9,7 @@ import { Box, LinearProgress, Typography, useTheme } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import { holdUnsaved } from '../../lib/unsavedPage';
 import { editorLook, loadPercent } from './parameterLogic';
-import { openingNeedsGuard, startupDeadline, nameIn, withOwnName } from './editorLifecycle';
+import { openingNeedsGuard, startupDeadline, nameIn, withOwnName, wholeSectionCommand } from './editorLifecycle';
 import { renewKeptEditor } from './keptEditor';
 import type { ModelParameter, ParameterGraph } from './parameterLogic';
 
@@ -37,11 +37,13 @@ export interface SolidCraftEditorHandle {
   exportText(): Promise<string>;
   /** `parameters.change` of the editor: `{name, expression}` or `{changes: {name: expression}}`. */
   change(params: Record<string, unknown>): Promise<void>;
+  /** Toggle SolidCraft's unsaved section analysis on the currently loaded document. */
+  section(): Promise<void>;
   /** A job of the page behind the same cover. */
   during(stage: Stage, job: () => Promise<void>): Promise<void>;
 }
 
-interface Props {
+export interface SolidCraftEditorProps {
   open: OpenWish;
   load: (version?: string) => Promise<LoadedDesign>;
   save: (text: string, basedOn: string, note: string) => Promise<{ version: string }>;
@@ -57,6 +59,10 @@ interface Props {
   onState?: (state: EditorState) => void;
   onParameters?: (parameters: ModelParameter[], graph: ParameterGraph) => void;
   onError?: (message: string) => void;
+  /** A permanent host keeps its running iframe while no page owns the editor. */
+  retainFrameOnClose?: boolean;
+  /** Invalidates work from a former page owner before the new page becomes visible. */
+  ownershipEpoch?: number;
 }
 
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
@@ -79,7 +85,7 @@ export function editorSupported(): boolean {
   try { return !!document.createElement('canvas').getContext('webgl2'); } catch { return false; }
 }
 
-const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, Props>(function SolidCraftEditor(props, ref) {
+const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, SolidCraftEditorProps>(function SolidCraftEditor(props, ref) {
   const { open, onChanged, onState } = props;
   const { t } = useTranslation('admin');
   const tr = (key: string) => t(`cadEditor.${key}`);
@@ -93,6 +99,7 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, Props>(functio
   const mounted = React.useRef(true);
   const design = React.useRef<LoadedDesign | null>(null);
   const loadedWhole = React.useRef(false);
+  const sectionActive = React.useRef(false);
   /** the name the editor gave the design at the opening, and the one it has in the store */
   const names = React.useRef<{ given: string; own?: string }>({ given: '' });
   const basedOn = React.useRef('');
@@ -128,7 +135,8 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, Props>(functio
     doc.addEventListener('keydown', mark, true);
     unbindFrame.current = () => { doc.removeEventListener('pointerdown', mark, true); doc.removeEventListener('keydown', mark, true); };
   };
-  const shut = () => { generation.current += 1; frameHandled.current = false; setPhase('idle'); setFrameSrc(''); };
+  const shut = (clearFrame = true) => { generation.current += 1; frameHandled.current = false; sectionActive.current = false; setPhase('idle'); if (clearFrame) setFrameSrc(''); };
+  React.useLayoutEffect(() => { generation.current += 1; }, [props.ownershipEpoch]);
 
   const client = () => {
     const app = (frame.current?.contentWindow as EditorWindow | null)?.solidcraft;
@@ -162,18 +170,21 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, Props>(functio
     page.current.onParameters?.(Array.isArray(listed?.parameters) ? listed.parameters : [], used ?? {});
   };
   /** One job at a time; an answer that comes after another design was opened counts for nothing.  Rejects with the reason. */
-  const guarded = async (job: (still: number) => Promise<void>, doing: Stage = 'rebuilding') => {
+  const guarded = async (job: (still: number) => Promise<void>, doing: Stage = 'rebuilding', token?: number) => {
+    const still = token ?? generation.current;
     // The look at the revision every 5 s holds the editor for a moment: a wish of the person waits for it and is never dropped.
     for (const until = Date.now() + 10_000; busyRef.current;) {
+      if (still !== generation.current) return;
       if (Date.now() > until) throw new Error(tr('notReady'));
       await wait(50);
     }
+    if (still !== generation.current) return;
     busyRef.current = true;
     if (openingNeedsGuard(false, false, false, true, doing) && phaseRef.current !== 'opening') ensureGuard();
     enter(doing); setBusy(true);
-    const still = generation.current;
     try {
       await new Promise<void>((resolve) => window.requestAnimationFrame(() => window.requestAnimationFrame(() => resolve())));
+      if (still !== generation.current) return;
       await job(still);
     } catch (e) {
       if (generation.current === still) throw e;
@@ -187,7 +198,7 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, Props>(functio
     if (generation.current !== still) return;
     lastObservedRevision.current = savedRevision.current;
     await refresh(sdk, still);
-    if (generation.current === still) { loadedWhole.current = !!design.current?.whole; page.current.onOrigin?.(loadedWhole.current ? 'whole' : 'own'); setPhase('ready'); setDirty(false); setPending(false); bindFrame(); }
+    if (generation.current === still) { loadedWhole.current = !!design.current?.whole; sectionActive.current = false; page.current.onOrigin?.(loadedWhole.current ? 'whole' : 'own'); setPhase('ready'); setDirty(false); setPending(false); bindFrame(); }
   };
   const importText = async (sdk: SolidCraft, text: string, title: string, still: number) => {
     if (still !== generation.current) return;
@@ -209,6 +220,7 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, Props>(functio
 
   // The editor is started once.  An original file (.sc) is named in its address, a design text is handed to it when it runs.
   const onFrameLoad = () => {
+    const openingGeneration = generation.current;
     const item = design.current;
     const win = frame.current?.contentWindow as EditorWindow | null;
     if (phase !== 'opening' || !item || !win || !mounted.current || frameHandled.current) return;
@@ -250,9 +262,9 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, Props>(functio
       }
       if (mounted.current && generation.current === still && Date.now() >= idleUntil) throw new Error(tr('notReady'));
       if (generation.current === still) await opened(sdk, still);
-    }, win.navigator.serviceWorker?.controller ? 'starting' : 'downloading')
+    }, win.navigator.serviceWorker?.controller ? 'starting' : 'downloading', openingGeneration)
       .catch((e) => {
-        if (!mounted.current) return;
+        if (!mounted.current || openingGeneration !== generation.current) return;
         const fail = (reason: unknown) => { shut(); page.current.onError?.(message(reason)); };
         if (!source || !running) { fail(e); return; }
         // The copy could not be opened: the stored design itself, once, in an editor started anew.
@@ -262,17 +274,19 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, Props>(functio
           design.current = next;
           names.current = { given: next.title, own: nameIn(next.text) };
           await restart(next, still);
-        }, 'opening').catch((reason) => { if (mounted.current) fail(reason); });
+        }, 'opening', openingGeneration).catch((reason) => { if (mounted.current && openingGeneration === generation.current) fail(reason); });
       });
   };
 
   const start = (version?: string) => {
     releaseGuard();
+    // Invalidate the previous owner before any ticket/load awaits. A slow old
+    // response must never be able to install itself after a newer request.
+    const requested = ++generation.current;
     void guarded(async (before) => {
       const next = await page.current.load(version);
-      if (before !== generation.current) return;
-      generation.current += 1;
-      const still = generation.current;
+      if (before !== generation.current || requested !== generation.current) return;
+      const still = requested;
       unbind();
       design.current = next; if (next.whole) loadedWhole.current = true; basedOn.current = next.version;
       names.current = 'link' in next ? { given: (next.file ?? '').replace(/\.sc$/, ''), own: next.name } : { given: next.title, own: nameIn(next.text) };
@@ -280,7 +294,7 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, Props>(functio
       setDirty(false); setPending(false);
       page.current.onParameters?.([], {});
       try {
-        if (phaseRef.current === 'ready' && 'text' in next) {
+        if (frame.current?.contentWindow && (frame.current.contentWindow as EditorWindow).solidcraft && 'text' in next) {
           // The editor runs already: the design is opened in it, without a new start.
           await importText(client(), next.text, next.title, still);
           return;
@@ -289,7 +303,7 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, Props>(functio
       } catch (e) {
         if (still === generation.current) { shut(); page.current.onError?.(message(e)); }
       }
-    }, 'opening').catch((e) => page.current.onError?.(message(e)));
+    }, 'opening', requested).catch((e) => { if (requested === generation.current) page.current.onError?.(message(e)); });
   };
 
   React.useEffect(() => {
@@ -297,7 +311,7 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, Props>(functio
     if (open) { start(open.version); return; }
     generation.current += 1;
     loadedWhole.current = false;
-    unbind(); setDirty(false); setPending(false); shut();
+    unbind(); setDirty(false); setPending(false); shut(!props.retainFrameOnClose);
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
   React.useEffect(() => { mounted.current = true; return () => { mounted.current = false; generation.current += 1; unbind(); releaseGuard(); }; }, []); // eslint-disable-line react-hooks/exhaustive-deps
   React.useEffect(() => { if (!loadedWhole.current) onChanged?.(dirty); }, [dirty]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -327,7 +341,10 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, Props>(functio
           const key = revisionKey(reply);
           if (key !== lastObservedRevision.current) {
             lastObservedRevision.current = key;
-            if (!loadedWhole.current) setDirty(key !== savedRevision.current);
+            if (!loadedWhole.current) {
+              setDirty(key !== savedRevision.current);
+              if (key !== savedRevision.current) page.current.onChanged?.(true);
+            }
             await refresh(sdk, still);
           }
           if (key === savedRevision.current) setPending(false);
@@ -372,6 +389,12 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, Props>(functio
       if (still !== generation.current) return;
       setDirty(true);
       await refresh(sdk, still);
+    }),
+    section: () => guarded(async (still) => {
+      if (still !== generation.current || phaseRef.current !== 'ready' || !loadedWhole.current || page.current.canEdit || !page.current.look) throw new Error(tr('noRight'));
+      await client().execute('inspect.section', wholeSectionCommand(sectionActive.current));
+      if (still !== generation.current) return;
+      sectionActive.current = !sectionActive.current;
     }),
     during: (doing, job) => guarded(() => job(), doing),
   }));

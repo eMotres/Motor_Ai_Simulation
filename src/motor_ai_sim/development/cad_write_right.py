@@ -29,12 +29,14 @@ RENEW_S = 25
 LIVE_S = 90
 IDLE_S = 15 * 60
 MAX_ENTRIES = 30
-MAX_PER_PERSON = 3
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
 
 
 class RightLost(Exception):
-    """The ticket does not give the right to write (any more), or somebody else holds it.  ``str()`` is the sentence for the person."""
+    """The ticket does not give the right to write (any more)."""
+    def __init__(self, message: str, code: str = "write_right"):
+        super().__init__(message)
+        self.code = code
 
 
 def _now() -> float:
@@ -97,15 +99,26 @@ def _mine(rows: list[dict], user: str, ticket: str) -> dict:
     for e in rows:
         if secrets.compare_digest(e["ticket"], _hash(ticket)) and e["user"] == user:
             return e
+    if any(e.get("user") == user for e in rows):
+        raise RightLost("Editing went on in another window", "another_window")
     raise RightLost("Your right to write this model has run out; ask for it again")
 
 
 def take(model_id: str, user: str) -> dict:
-    """A new place in the queue of this model; at once ``editing`` when nobody is before."""
+    """Take a turn, replacing this account's older windows at its earliest place."""
     ticket = secrets.token_urlsafe(32)
 
     def act(rows: list[dict], now: float) -> dict:
-        if len(rows) >= MAX_ENTRIES or sum(e["user"] == user for e in rows) >= MAX_PER_PERSON:
+        old_rows = [e for e in rows if e.get("user") == user]
+        old = old_rows[0] if old_rows else None
+        if old is not None:
+            entry = {"ticket": _hash(ticket), "user": user, "seen": now,
+                     "changed": now, "editing_since": old.get("editing_since")}
+            first = rows.index(old)
+            rows[:] = [e for e in rows if e.get("user") != user]
+            rows.insert(first, entry)
+            return {**_place(rows, entry), "ticket": ticket, "replaced": True}
+        if len(rows) >= MAX_ENTRIES:
             raise RightLost("Too many windows wait for this model already")
         entry = {"ticket": _hash(ticket), "user": user, "seen": now, "changed": now, "editing_since": None}
         rows.append(entry)
@@ -129,6 +142,9 @@ def renew(model_id: str, user: str, ticket: str, *, changed: bool = False) -> di
 def release(model_id: str, user: str, ticket: str) -> None:
     """Give the right or the place back; a ticket that is gone already is no error."""
     def act(rows: list[dict], now: float) -> None:
+        mine = [e for e in rows if e.get("user") == user]
+        if mine and not any(secrets.compare_digest(e["ticket"], _hash(ticket)) for e in mine):
+            return
         rows[:] = [e for e in rows if not (e["user"] == user and secrets.compare_digest(e["ticket"], _hash(ticket)))]
 
     _change(model_id, act)

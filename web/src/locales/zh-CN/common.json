@@ -1,4 +1,5 @@
 {
+  "framedLeave": { "title": "离开此页面？", "stay": "留下", "leave": "离开" },
   "linkedMotor": {
     "opening": "正在打开 {motor}",
     "unknown": "未找到该链接所指的电机 {motor}。它可能已重命名或归档，或您的账户无权访问。未加载任何电机。",

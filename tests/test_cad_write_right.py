@@ -41,6 +41,67 @@ def test_one_model_has_one_queue_in_order(clock):
     assert W.renew("m", B, b["ticket"])["state"] == "editing"
 
 
+def test_same_account_replacement_keeps_queue_position_and_invalidates_old_ticket(clock):
+    old, other = W.take("m", A), W.take("m", B)
+    fresh = W.take("m", A)
+    assert fresh["state"] == "editing" and fresh["place"] == 0
+    assert W.status("m")["waiting"] == 1
+    with pytest.raises(W.RightLost, match="Editing went on in another window"):
+        W.renew("m", A, old["ticket"])
+    with pytest.raises(W.RightLost) as exc:
+        with W.writing("m", A, old["ticket"]):
+            pass
+    assert exc.value.code == "another_window"
+    W.release("m", A, old["ticket"])  # stale close is idempotent
+    with W.writing("m", A, fresh["ticket"]):
+        pass
+
+
+def test_waiting_same_account_replacement_does_not_jump_other_accounts(clock):
+    a, b, c = W.take("m", A), W.take("m", B), W.take("m", C)
+    fresh = W.take("m", B)
+    assert fresh["state"] == "waiting" and fresh["place"] == 1
+    assert W.status("m")["waiting"] == 2
+    assert W.renew("m", C, c["ticket"])["place"] == 2
+    with pytest.raises(W.RightLost) as lost:
+        W.renew("m", B, b["ticket"])
+    assert lost.value.code == "another_window"
+    W.release("m", A, a["ticket"])
+    assert W.renew("m", B, fresh["ticket"])["state"] == "editing"
+
+
+def test_legacy_duplicate_windows_keep_earliest_place(clock):
+    a, b, c = W.take("m", A), W.take("m", B), W.take("m", C)
+    path = clock["root"] / "cad_editor/rights/m.json"
+    doc = json.loads(path.read_text())
+    doc["entries"].insert(2, {**doc["entries"][0], "ticket": W._hash("legacy-second-window")})
+    path.write_text(json.dumps(doc))
+    fresh = W.take("m", A)
+    assert fresh["place"] == 0 and W.status("m")["waiting"] == 2
+    assert W.renew("m", B, b["ticket"])["place"] == 1
+    assert W.renew("m", C, c["ticket"])["place"] == 2
+    for old in (a["ticket"], "legacy-second-window"):
+        with pytest.raises(W.RightLost) as lost:
+            W.renew("m", A, old)
+        assert lost.value.code == "another_window"
+
+
+def test_concurrent_same_account_takes_leave_one_live_claim(clock):
+    got = []
+    threads = [threading.Thread(target=lambda: got.append(W.take("m", A))) for _ in range(8)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert len(got) == 8 and W.status("m")["waiting"] == 0
+    valid = []
+    for claim in got:
+        try:
+            assert W.renew("m", A, claim["ticket"])["state"] == "editing"
+            valid.append(claim)
+        except W.RightLost as exc:
+            assert exc.code == "another_window"
+    assert len(valid) == 1
+
+
 def test_a_broken_connection_frees_the_right_and_the_old_window_stays_refused(clock):
     a, b = W.take("m", A), W.take("m", B)
     alive(clock, W.LIVE_S + W.RENEW_S, ("m", B, b["ticket"]))
@@ -185,10 +246,11 @@ def test_automatic_turn_serializes_competing_claims(clock):
 
 
 def test_limits_and_names(clock):
-    for _ in range(W.MAX_PER_PERSON):
-        W.take("m", A)
+    for i in range(W.MAX_ENTRIES):
+        W.take("m", "person%d@example.test" % i)
     with pytest.raises(W.RightLost):
-        W.take("m", A)
+        W.take("m", "extra@example.test")
+    assert W.take("m", "person0@example.test")["state"] == "editing"
     for bad in ("", "../x", "a/b", ".hidden"):
         with pytest.raises(ValueError):
             W.take(bad, A)

@@ -10,6 +10,24 @@ export function startupDeadline(previous: number | null, current: number | null,
   return current !== null && (previous === null || current > previous) ? now + stallMs : deadline;
 }
 
+/** The name in a stored design; undefined where the text is not a design, which the editor says itself. */
+export function nameIn(text: string): string | undefined {
+  try { const name = JSON.parse(text)?.name; return typeof name === 'string' ? name : undefined; } catch { return undefined; }
+}
+
+/** The editor names a design after its file or its title.  `text` with the name `own` again, unless the person gave it another one:
+ *  only when it still has the name `given` at the opening.  The editor writes the name at the head of the design. */
+export function withOwnName(text: string, given: string, own: string | undefined): string {
+  if (own === undefined || own === given) return text;
+  const head = /^\s*\{\s*(?:"format"\s*:\s*"[^"]*"\s*,\s*)?"name"\s*:\s*("(?:[^"\\]|\\.)*")/.exec(text);
+  if (!head) {
+    const design = JSON.parse(text);
+    return design.name === given ? JSON.stringify({ ...design, name: own }, null, 2) : text;
+  }
+  if (JSON.parse(head[1]) !== given) return text;
+  return text.slice(0, head[0].length - head[1].length) + JSON.stringify(own) + text.slice(head[0].length);
+}
+
 /** An address of the server lives two minutes; the first one is used as long as it is good, then `ask` gets another. */
 export function addressOf(first: string, ask: () => Promise<string>): () => Promise<string> {
   let path = first;

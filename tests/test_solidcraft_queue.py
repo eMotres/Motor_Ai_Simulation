@@ -247,7 +247,7 @@ def test_the_newest_design_is_packed_once_beside_its_files(store, capsys):
     Q.one_pass(models, out, cli)
     assert Q.to_pack(models, out) == [] and stored.read_text() == DESIGN and sorted(f.name for f in (models / "m1").iterdir()) == ["model.json", "v0001.sc"]
     sha = hashlib.sha256(DESIGN.encode()).hexdigest()
-    path, held = Q.packed_file(out, "m1", "v0001.sc", sha, "0.75.0")
+    path, held, own = Q.packed_file(out, "m1", "v0001.sc", sha, "0.75.0")
     assert hashlib.sha256(path.read_bytes()).hexdigest() == held
     assert Q.packed_file(out, "m1", "v0001.sc", "0" * 64, "0.75.0") is None          # another design
     assert Q.packed_file(out, "m1", "v0001.sc", sha, "0.76.0") is None               # another program than the editor's
@@ -293,7 +293,8 @@ def test_the_editor_gets_the_packed_copy_of_exactly_the_stored_design(store, pag
     Q.one_pass(models, out, cli)
     copy = out / "m1" / "v0001" / "open.sc"
     made = ask(packed=True, version="v0001.sc")
-    assert made["packed"] is True and made["path"].endswith("/v0001.sc") and c.get(made["path"]).content == copy.read_bytes()
+    assert made["packed"] is True and made["path"].endswith("/Motor.sc") and made["name"] == "Motor"
+    assert c.get(made["path"]).content == copy.read_bytes()
     assert ask()["packed"] is False                                                  # nobody gets it unasked
     assert c.post("/api/cad-editor/models/m1/ticket", json={"packed": True}).status_code == 401
     assert c.post("/api/cad-editor/models/m1/ticket", json={"packed": True}, headers={"Authorization": "Bearer other"}).status_code == 403

@@ -425,13 +425,14 @@ def _in_turn(request: Request, model_id: str, user: dict, job):
 
 def _packed_version(request: Request, project_id: str, model_id: str, number: int, user: dict):
     p, row, path, _content, sha = _source(project_id, model_id, number)
-    address = CE.packed_ticket(model_id, path.name, sha)
-    if address is None:
+    made = CE.packed_ticket(model_id, path.name, sha)
+    if made is None:
         raise HTTPException(status_code=404, detail="No packed file of this version")
+    address, own = made
     size = (CE._ticket_path() / (address.split("/")[-2] + ".sc")).stat().st_size
     PM._trace(request, user, project_id, {"id": model_id, "name": "%s v%d" % (row["title"], number), "sha256": sha, "size": size},
               "project_cad_source")
-    return JSONResponse({"title": row["title"], **_version_row(p, row, path), "path": address}, headers=_HEADERS)
+    return JSONResponse({"title": row["title"], **_version_row(p, row, path), "path": address, "name": own}, headers=_HEADERS)
 
 
 def _source(project_id: str, model_id: str, number: int) -> tuple[Path, dict, Path, bytes, str]:

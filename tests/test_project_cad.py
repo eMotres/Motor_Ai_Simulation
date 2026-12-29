@@ -571,7 +571,7 @@ def test_the_packed_copy_needs_the_same_turn_as_the_source_and_is_traced(client)
     built = client.models.parent / "project_files" / mid / "v0001"
     built.mkdir(parents=True)
     (built / "open.sc").write_bytes(body)
-    record = {"state": "done", "model_sha256": hashlib.sha256(source.read_bytes()).hexdigest(), "program": "0.75.0",
+    record = {"state": "done", "name": "../Мотор 80/12 v3", "model_sha256": hashlib.sha256(source.read_bytes()).hexdigest(), "program": "0.75.0",
               "sha256": hashlib.sha256(body).hexdigest(), "bytes": len(body)}
     (built / "open.json").write_text(json.dumps(record))
     before = audit(client)
@@ -583,7 +583,8 @@ def test_the_packed_copy_needs_the_same_turn_as_the_source_and_is_traced(client)
         assert call(client, who, "POST", path, json={}, headers=headers).status_code == 404
     assert audit(client) == before
     got = call(client, "admin", "POST", path, json={}, headers=headers)
-    assert got.status_code == 200 and got.json()["number"] == 1 and got.json()["path"].endswith("/v0001.sc")
+    assert got.status_code == 200 and got.json()["number"] == 1 and got.json()["path"].endswith("/80_12_v3.sc")
+    assert got.json()["name"] == "../Мотор 80/12 v3"                                                    # the page puts it back at the next save
     assert client.get(got.json()["path"]).content == body
     (built / "open.json").write_text(json.dumps({**record, "model_sha256": "0" * 64}))
     assert call(client, "admin", "POST", path, json={}, headers=headers).status_code == 404

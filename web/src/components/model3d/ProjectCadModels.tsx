@@ -297,8 +297,10 @@ const ProjectCadModels: React.FC<{ projectId: string; first: CadModelList; langu
     const ask = () => cadApi.packed(projectId, picked, Number(version), holder.current?.key());
     // 404: this version has no copy with finished bodies, the design itself is opened.
     const packed = await ask().catch((e) => { if (e instanceof CadError && e.status === 404) return null; throw e; });
-    if (packed) return { title: packed.title, version: String(packed.number), file: packed.path.split('/').pop(), link: addressOf(packed.path, () => ask().then((again) => again.path)) };
-    const got = await cadApi.open(projectId, picked, Number(version), holder.current?.key());
+    const source = () => cadApi.open(projectId, picked, Number(version), holder.current?.key());
+    if (packed) return { title: packed.title, version: String(packed.number), file: packed.path.split('/').pop(), name: packed.name,
+      link: addressOf(packed.path, () => ask().then((again) => again.path)), source: () => source().then((got) => got.text) };
+    const got = await source();
     return { title: got.title, version: String(got.number), text: got.text };
   };
   const store = async (design: string, base: string, words: string) => {

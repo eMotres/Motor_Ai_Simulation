@@ -104,15 +104,17 @@ export default function CadEditorPage() {
     const latest: Model = chosen ? { ...newest, version: chosen.version, format: chosen.format } : newest;
     const current = await json<{ parameters: AppParameter[] }>(`/api/cad-editor/models/${encodeURIComponent(id)}/parameters`);
     const path = `/api/cad-editor/models/${encodeURIComponent(id)}`;
-    const ask = () => json<{ path: string; packed?: boolean }>(`${path}/ticket`, {
+    const ask = () => json<{ path: string; packed?: boolean; name?: string }>(`${path}/ticket`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ version: latest.version, packed: true }),
     });
     // The copy with finished bodies opens without building every step again; where there is none, the stored design is opened.
     const made = await ask().catch((e) => { if (latest.format === 'json') return null; throw e; });
-    const text = latest.format === 'json' && !made?.packed ? (await json<{ text: string }>(`${path}/versions/${encodeURIComponent(latest.version)}`)).text : null;
+    const source = async () => (await json<{ text: string }>(`${path}/versions/${encodeURIComponent(latest.version)}`)).text;
+    const text = latest.format === 'json' && !made?.packed ? await source() : null;
     if (selectedRef.current === id) { setModels(listed.models); setStored(latest); setVersions(all); setApp(current.parameters ?? []); setError(''); }
     if (text !== null || !made) return { title: latest.title, version: latest.version, text: text ?? '' };
-    return { title: latest.title, version: latest.version, link: addressOf(made.path, () => ask().then((again) => again.path)) };
+    return { title: latest.title, version: latest.version, link: addressOf(made.path, () => ask().then((again) => again.path)),
+      ...(made.packed ? { file: made.path.split('/').pop(), name: made.name, source } : {}) };
   };
   const open = (chosen?: Version) => {
     if (!stored || busy || phase === 'opening' || !mayDiscard()) return;

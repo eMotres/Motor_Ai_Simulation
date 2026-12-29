@@ -105,7 +105,7 @@ def pack(model: str, out: str, cli: Optional[str] = None) -> Dict[str, Any]:
         if not same:
             raise SC.SolidCraftError("the design in the packed file is not the stored one")
         data = Path(target).read_bytes()
-        rec = dict(model_sha256=hashlib.sha256(raw).hexdigest(), program=SC.version(cli), bytes=len(data), sha256=hashlib.sha256(data).hexdigest())
+        rec = dict(name=str(stored.get("name") or ""), model_sha256=hashlib.sha256(raw).hexdigest(), program=SC.version(cli), bytes=len(data), sha256=hashlib.sha256(data).hexdigest())
         os.makedirs(out, exist_ok=True)
         Path(out, "open.sc").write_bytes(data)
         Path(out, "open.json").write_text(json.dumps(rec), encoding="utf-8")       # last: without it the file is not finished

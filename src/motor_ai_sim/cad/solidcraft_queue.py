@@ -247,8 +247,8 @@ def _pack_record(out: Path, model: str, version: str) -> Dict[str, Any]:
     return rec if isinstance(rec, dict) else {}
 
 
-def packed_file(out: Path, model: str, version: str, model_sha256: str, program: str) -> Optional[Tuple[Path, str]]:
-    """``(open.sc, its sha256)`` made of exactly this stored design by the program the editor has, else None.  The caller compares the
+def packed_file(out: Path, model: str, version: str, model_sha256: str, program: str) -> Optional[Tuple[Path, str, str]]:
+    """``(open.sc, its sha256, the name in the design)`` made of exactly this stored design by the program the editor has, else None.  The caller compares the
     sha256 with the bytes it hands out."""
     try:
         d = folder(out, model, version)
@@ -258,7 +258,7 @@ def packed_file(out: Path, model: str, version: str, model_sha256: str, program:
     if (rec.get("state") != "done" or rec.get("model_sha256") != model_sha256 or rec.get("program") != program
             or not isinstance(rec.get("sha256"), str) or (d / "open.json").is_symlink() or path.is_symlink() or not path.is_file()):
         return None
-    return path, rec["sha256"]
+    return path, rec["sha256"], str(rec.get("name") or "")
 
 
 def _is_text(path: Path) -> bool:

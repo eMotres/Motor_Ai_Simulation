@@ -49,6 +49,7 @@ MAX_NOTE = 200
 MAX_SESSION = 60
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
 _NAME = re.compile(r"^v\d{4}\.sc$")
+_OPEN_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}\.sc$")
 _HEADERS = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
 
 
@@ -234,13 +235,15 @@ def _new_ticket(mid: str, name: str, fill) -> str:
     return f"/api/cad-editor/open/{token}/{name}"
 
 
-def packed_ticket(mid: str, name: str, content_sha256: str) -> str | None:
-    """The address of the packed copy of one stored version, None where there is none of exactly this design.  The caller has checked who asks."""
+def packed_ticket(mid: str, name: str, content_sha256: str) -> tuple[str, str] | None:
+    """``(address, name of the design)`` of the packed copy of one stored version, None where there is none of exactly this design.  The caller
+    has checked who asks.  The editor names a design after its file, so the address ends with the design's own name, as far as an address can."""
     out = _models().parent / ("project_files" if mid.startswith("prj-") else "files")
     found = solidcraft_queue.packed_file(out, mid, name, content_sha256, PINNED_VERSION)
     if found is None:
         return None
-    path, sha = found
+    path, sha, own = found
+    file = (re.sub(r"[^A-Za-z0-9._-]+", "_", own).strip("._-")[:90] or "model") + ".sc"
 
     def fill(held: Path) -> None:
         data = path.read_bytes()
@@ -249,7 +252,7 @@ def packed_ticket(mid: str, name: str, content_sha256: str) -> str | None:
         _atomic(held, data)
 
     try:
-        return _new_ticket(mid, name, fill)
+        return _new_ticket(mid, file, fill), own
     except (OSError, ValueError) as error:                      # the stored version is opened instead
         log.error("cad editor: packed file of %s %s: %s", mid, name, error)
         return None
@@ -308,16 +311,16 @@ def ticket(mid: str, body: dict = Body(default={}), _admin: dict = Depends(requi
         versions = _versions(p)
         name = str((body or {}).get("version") or (versions[-1].name if versions else ""))
         target = _file(p, name)
-        address = packed_ticket(mid, name, hashlib.sha256(target.read_bytes()).hexdigest()) if (body or {}).get("packed") is True else None
-        made = address is not None
-        address = address or _new_ticket(mid, name, lambda held: os.link(target, held))
-    return JSONResponse({"path": address, "version": name, "packed": made, "expires_in": 120}, headers=_HEADERS)
+        made = packed_ticket(mid, name, hashlib.sha256(target.read_bytes()).hexdigest()) if (body or {}).get("packed") is True else None
+        address = made[0] if made else _new_ticket(mid, name, lambda held: os.link(target, held))
+    return JSONResponse({"path": address, "version": name, "packed": made is not None, **({"name": made[1]} if made else {}), "expires_in": 120},
+                        headers=_HEADERS)
 
 
 @router.get("/open/{token}/{name}")
 def open_file(token: str, name: str):
     if not re.fullmatch(r"[A-Za-z0-9_-]{43}", token): raise HTTPException(404, "invalid ticket", headers=_HEADERS)
-    if not _NAME.fullmatch(name): raise HTTPException(404, "file not found", headers=_HEADERS)
+    if not _OPEN_NAME.fullmatch(name): raise HTTPException(404, "file not found", headers=_HEADERS)
     tp = _ticket_path() / token
     if not tp.is_file() or not tp.resolve().is_relative_to(_ticket_path().resolve()):
         raise HTTPException(404, "invalid ticket", headers=_HEADERS)

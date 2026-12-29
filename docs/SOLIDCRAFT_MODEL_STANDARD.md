@@ -54,8 +54,8 @@ gives the same parameters. The files are made for each of them, in `<version>/co
 shows those of the open configuration. An entry without `configs` works as before. A wrongly written entry gets no files; the worker's log says why.
 
 - One build at a time per server (file lock). It has nothing in common with the FreeCAD queue: neither waits for the other.
-- Limits: 1 cpu, 3 GB, no network, not root, read-only except the output folder, 15 minutes per build. Measured with 937 bodies:
-  54 s, peak 0.94 GB.
+- Limits: 1 cpu, 5 GB, no network, not root, read-only except the output folder, 15 minutes per build. Measured with 937 bodies:
+  54 s, peak 0.94 GB; the largest so far, a 200 mm motor: peak 4.0 GB at the STEP and at the packed copy.
 - A build that breaks is `failed` with the reason in words and is not repeated by itself; other models go on. A build cut off three
   times (out of memory) is `failed` too. Again: store a better version, or `solidcraft_queue retry MODEL VERSION`.
 - The files of the five newest versions with files stay per model. They can be deleted at any time and are made again for the newest.

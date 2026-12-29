@@ -66,7 +66,7 @@ def _ring(inner, outer, count):
 def _master_repeat(geom, count, radius):
     from shapely.affinity import rotate
     from shapely.geometry import Polygon
-    from shapely import unary_union
+    from shapely import remove_repeated_points, unary_union
     if count == 1:
         if geom.is_empty or not geom.is_valid:
             raise SectionError("model master region is empty or invalid")
@@ -83,6 +83,8 @@ def _master_repeat(geom, count, radius):
         raise SectionError("model master sector is empty or invalid")
     repeated = unary_union([rotate(master, i * 360 / count, origin=(0, 0))
                             for i in range(count)], grid_size=max(1e-10, radius * 2.5e-12))
+    # The seams between the copies leave point pairs at rounding distance.
+    repeated = remove_repeated_points(repeated, radius * 1e-9)
     if repeated.is_empty or not repeated.is_valid:
         raise SectionError("repeated model sectors are invalid")
     if repeated.symmetric_difference(geom).area > max(1e-8, geom.area * 1e-7):
@@ -93,6 +95,22 @@ def _master_repeat(geom, count, radius):
 def _shape(geom, name):
     if geom is None or geom.is_empty or not geom.is_valid or geom.area <= 0:
         raise SectionError("SolidCraft section has no valid %s region" % name)
+
+
+def _open_needles(magnet, rotor, scale_mm):
+    """A round magnet corner in a sharp pocket leaves an air wedge that closes to nothing. Drop the magnet's vertices
+    that stand off the pocket by less than the builder's own weld tolerance: the wedge then opens at a finite angle."""
+    from motor_ai_sim.cadquery_geometry import _WELD_DIV
+    from shapely.geometry import Point, Polygon
+    tol, line = scale_mm / _WELD_DIV, rotor.boundary
+    if magnet.geom_type != "Polygon" or magnet.interiors:
+        raise SectionError("a magnet section must be one ring without holes")
+    ring = list(magnet.exterior.coords)[:-1]
+    kept = [q for q in ring if not 1e-6 < line.distance(Point(q)) < tol]
+    result = Polygon(kept) if len(kept) > 3 else None
+    if result is None or not result.is_valid or result.symmetric_difference(magnet).area > magnet.area * 1e-3:
+        raise SectionError("magnet corner wedges could not be opened")
+    return result
 
 
 def _params(model, values, normalized, spec, cli, program):
@@ -118,8 +136,13 @@ def _params(model, values, normalized, spec, cli, program):
         raise SectionError("active keys are outside parameter_keys")
     if set(active) & set(ignored):
         raise SectionError("an ignored key cannot also drive the model")
+    # Counts that no single change can probe (a segment count moves only together with its slots and poles) are pinned:
+    # the configuration must ask for exactly the value the model has, anything else is refused.
+    pinned = spec.get("pinned_parameters", {})
+    if not isinstance(pinned, Mapping) or set(pinned) & (set(active) | set(ignored)):
+        raise SectionError("pinned_parameters must be a mapping of keys that are neither active nor ignored")
     derived = set(ALL_DERIVED_GEOMETRY_NAMES) | {"slot_width", "angle_slot", "angle_pole"}
-    undriven = set(values) - set(active) - _ANCILLARY - derived - set(ignored)
+    undriven = set(values) - set(active) - _ANCILLARY - derived - set(ignored) - set(pinned)
     if undriven:
         raise SectionError("parameter(s) have no proved drawing effect: %s" % ", ".join(sorted(undriven)))
     if "parameter_bindings" in spec:
@@ -145,6 +168,10 @@ def _params(model, values, normalized, spec, cli, program):
     if (not isinstance(active_bodies, list) or not active_bodies
             or not set(active_bodies).issubset(body_names)):
         raise SectionError("spec must pin active model body names for parameter probes")
+    for key, fixed in pinned.items():
+        wanted, got = _number(normalized.get(key)), _number((returned.get(key) or {}).get("value"))
+        if wanted is None or got is None or not _same(wanted, got) or not _same(wanted, _number(fixed)):
+            raise SectionError("pinned parameter %s differs between configuration, model and spec" % key)
     mapped = {}
     for key in active:
         if key in normalized:
@@ -235,8 +262,17 @@ def _build(motor, model, values, spec, angle, backend, cli, actual_version):
     magnets = [rotate(mag0, i * 360 / poles, origin=(0, 0)) for i in range(poles)]
     if unary_union(magnets).symmetric_difference(unary_union(source_magnets)).area > max(1e-8, mag0.area * poles * 1e-7):
         raise SectionError("model magnets are not one-pole periodic")
+    mag0 = _open_needles(mag0, rotor, 2 * outer_r)
+    magnets = [rotate(mag0, i * 360 / poles, origin=(0, 0)) for i in range(poles)]
     if rotor.intersection(unary_union(magnets)).area > 1e-8:
         raise SectionError("model rotor overlaps a magnet")
+    # With no clearance the pocket and the magnet are ONE line cut twice: give both the same vertices, or rounding
+    # (1e-10 mm) leaves slivers that belong to two materials.
+    from shapely import snap
+    snapped = snap(rotor, unary_union(magnets), 1e-9 * outer_r * 50)
+    if not snapped.is_valid or snapped.symmetric_difference(rotor).area > 1e-8 * outer_r:
+        raise SectionError("rotor pocket could not take the magnet's vertices")
+    rotor = snapped
     # Keep only winding and insulation from the current builder.
     old = motor._get_2d_polygons_built(0.0)
     attrs = {key: getattr(motor, key) for key in _ATTRS}

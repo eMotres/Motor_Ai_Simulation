@@ -193,3 +193,82 @@ def test_parameter_that_only_changes_other_bodies_refuses(tmp_path):
         for name in changes]
     with pytest.raises(section.SectionError, match="active section body"):
         section.build_section(Motor(), model, PARAMS, spec(), backend=backend)
+
+
+def test_pinned_count_must_agree_everywhere(tmp_path):
+    section.clear_cache()
+    model = tmp_path / "example.sc"
+    model.write_text("invented")
+    values = {**PARAMS, "num_seg": 2}
+    permit = {**spec(), "parameter_keys": list(values), "pinned_parameters": {"num_seg": 2}}
+
+    class Counted(Backend):
+        def __init__(self, drawn):
+            super().__init__()
+            read = self.program.read_model
+            self.program.read_model = lambda *a, **k: (lambda g: {**g, "parameters": g["parameters"] + [
+                {"name": "num_seg", "value": drawn}]})(read(*a, **k))
+
+    # the count is not probed: no change of it alone gives a motor
+    asked = []
+    backend = Counted(2)
+    probe = backend.program.probe
+    backend.program.probe = lambda model, changes, **k: asked.extend(changes) or probe(model, changes, **k)
+    assert section.build_section(Motor(values), str(model), values, permit, backend=backend)["stator"].is_valid
+    assert "num_seg" not in asked and "num_slots" in asked
+    # another count in the model, in the configuration or in the spec is refused
+    section.clear_cache()
+    with pytest.raises(section.SectionError, match="pinned parameter num_seg"):
+        section.build_section(Motor(values), str(model), values, permit, backend=Counted(3))
+    other = {**values, "num_seg": 1}
+    with pytest.raises(section.SectionError, match="pinned parameter num_seg"):
+        section.build_section(Motor(other), str(model), other, permit, backend=Counted(2))
+    with pytest.raises(section.SectionError, match="pinned parameter num_seg"):
+        section.build_section(Motor(values), str(model), values, {**permit, "pinned_parameters": {"num_seg": 1}}, backend=Counted(2))
+    # a key cannot be proved and pinned at once, and without the pin it is still refused
+    with pytest.raises(section.SectionError, match="neither active nor ignored"):
+        section.build_section(Motor(values), str(model), values, {**permit, "pinned_parameters": {"num_slots": 4}}, backend=Counted(2))
+    with pytest.raises(section.SectionError, match="drawing effect"):
+        section.build_section(Motor(values), str(model), values, {**permit, "pinned_parameters": {}}, backend=Counted(2))
+
+
+class Pocketed(Backend):
+    """Magnets with round lower corners in sharp pockets of the rotor, cut in two independent roundings."""
+
+    def __call__(self, model, params, spec, cli):
+        out = super().__call__(model, params, spec, cli)
+        poles = int(params["num_poles"])
+        ring = Point(0, 0).buffer(3, resolution=64 * poles).difference(Point(0, 0).buffer(1, resolution=64 * poles))
+        sharp = box(1.5, -.3, 2.8, .3)
+        round_ = box(1.55, -.25, 2.75, .25).buffer(.05, resolution=24)
+        turn = lambda g, i: rotate(g, (2 * i + 1) * 180 / poles, origin=(0, 0))
+        for i in range(poles):
+            ring = ring.difference(turn(sharp, i))
+        out["rotor"] = ring
+        out["magnets"] = [turn(rotate(rotate(round_, 17, origin=(0, 0)), -17, origin=(0, 0)), i) for i in range(poles)]
+        return out
+
+
+def test_pocket_and_magnet_share_vertices_and_keep_their_areas(tmp_path):
+    section.clear_cache()
+    model = tmp_path / "example.sc"
+    model.write_text("invented")
+    backend = Pocketed()
+    result = section.build_section(Motor(), str(model), PARAMS, spec(), backend=backend)
+    source = backend(str(model), {k: str(v) for k, v in PARAMS.items()}, {}, None)
+    rotor, magnets = result["rotor"], [g for g, _ in result["magnets"]]
+    # one material per point: no sliver between the two, in any pole
+    assert rotor.intersection(magnets[0].union(magnets[1])).area == 0
+    corners = {p for ring in [rotor.exterior, *rotor.interiors] for p in ring.coords}
+    for magnet in magnets:
+        touching = [p for p in magnet.exterior.coords if rotor.boundary.distance(Point(p)) < 1e-6]
+        assert len(touching) >= 8 and set(touching) <= corners
+        # what does not touch stands off by more than the weld tolerance
+        off = [rotor.boundary.distance(Point(p)) for p in magnet.exterior.coords if p not in touching]
+        assert min(off) >= 2 * PARAMS["stator_outer_radius"] / 4000
+    # the areas are those of the model
+    assert rotor.area == pytest.approx(source["rotor"].area, rel=1e-6)
+    assert result["stator"].area == pytest.approx(source["stator"].area, rel=1e-6)
+    assert sum(g.area for g in magnets) == pytest.approx(sum(g.area for g in source["magnets"]), rel=1e-3)
+    # the air of the rounded corners is still there
+    assert result["in_band"].area > math.pi * (result["mid_r_mm"] ** 2 - 9) * .99

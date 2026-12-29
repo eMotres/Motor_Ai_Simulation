@@ -50,7 +50,7 @@ export function installPackedFrameTransport(options: PackedFrameTransportOptions
 
   const install = () => {
     if (!current()) return;
-    if (Date.now() - started >= (options.timeoutMs ?? 10000)) {
+    if (Date.now() - started >= (options.timeoutMs ?? 45000)) {
       failAndRestore(new Error('packed frame window timeout')); return;
     }
     let win: (Window & typeof globalThis) | null = null;

@@ -75,14 +75,19 @@ def build(model: str, out: str, cli: Optional[str] = None, parameters: Optional[
 
 def _same_design(stored: Dict[str, Any], packed: str) -> bool:
     """Is the design inside the packed file the stored one?  Two things may differ: the name, which the program takes from the file, and
-    imported solids, which stand beside the design and not inside it."""
+    the place of imported solids and drawing sheets, which stand beside the design and not inside it."""
     with zipfile.ZipFile(packed) as z:
         inside = json.loads(z.read("document.json"))
         for step in inside.get("features") or ():
             blob = step.pop("step_blob", None) if isinstance(step, dict) else None
             if blob is not None:
                 step["step"] = z.read(blob).decode("utf-8")
-    return {**inside, "name": ""} == {**stored, "name": ""}
+        sheets = [json.loads(z.read(n)) for n in z.namelist() if n.startswith("drawings/") and n.endswith(".json")]
+    if sheets:
+        if inside.get("drawings"):
+            return False                       # sheets in both places: a form this check does not know
+        inside["drawings"] = sheets
+    return {"drawings": [], **inside, "name": ""} == {"drawings": [], **stored, "name": ""}
 
 
 def pack(model: str, out: str, cli: Optional[str] = None) -> Dict[str, Any]:

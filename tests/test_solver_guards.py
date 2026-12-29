@@ -212,6 +212,12 @@ NOT_PER_FRAME = {
     # frame of the reported window on, so there is no settling prefix to trim —
     # test_the_magnetic_pull_records_no_settling_frame holds that gate
     "_pull_fr_bx", "_pull_fr_by", "_pull_fr_ang", "_pull_fr_t",
+    # the fast 2-D search (static positions of one period, current drive, eddy off): it has no settling prefix, so there is nothing to trim
+    "_audit6['frame_newton_updates']", "_exact_state.setdefault('covariance', [])",
+    "_fast_accepted_residuals", "_fast_angles_first", "_fast_corrected", "_fast_correction_after", "_fast_correction_before",
+    "_fast_correction_updates", "_fast_currents_first", "_fast_dm", "_fast_first", "_fast_free_first", "_fast_history",
+    "_fast_operator_first", "_fast_pm_first", "_fast_projection_first", "_fast_residuals", "_fast_rhs_first", "_fast_screen_b",
+    "_fast_screen_h", "_fast_source_residuals", "_static_passes", "_static_residuals", "_static_samples",
 }
 
 

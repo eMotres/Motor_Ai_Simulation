@@ -9033,6 +9033,8 @@ def _fem_transient_sliding_band_once(
     # permeability the frequency-domain rotor route linearises on (2026-09-25;
     # it used μ_r = 1 in the shaft and ONE mean μ_r for the back iron).
     _nu_rot_sum = None; _nu_rot_n = 0
+    _Kd_rot_sum = None
+    _Kd_observer_error = None
     # ── coupled-eddy state ───────────────────────────────────────────────
     # A_prev starts at ZERO, which is not a field the machine was ever in, so
     # the first step carries a fake ∂A/∂t.  The eddy run therefore gets its own
@@ -13646,6 +13648,23 @@ def _fem_transient_sliding_band_once(
             _nu_rot_sum = (_nu_r_k.copy() if _nu_rot_sum is None
                            else _nu_rot_sum + _nu_r_k)
             _nu_rot_n += 1
+            if (_fast_static_screen or (_Kd_observer_error is None and
+                    _os_sb.environ.get("FAST2D_ROTOR_OBSERVERS") == "1")):
+                try:
+                    from .rotor_reaction import mean_rotor_differential_stiffness
+                    _rmesh_k = half['r']['mesh']
+                    _Kd_k = mean_rotor_differential_stiffness(
+                        _p2, A2, np.asarray(_rmesh_k.p),
+                        np.asarray(_rmesh_k.t, int), _nu_r_k, nst,
+                        return_tensors=True)
+                    _Kd_rot_sum = (_Kd_k if _Kd_rot_sum is None else
+                                   _Kd_rot_sum + _Kd_k)
+                except Exception as _diag_error:
+                    if _fast_static_screen:
+                        raise
+                    _Kd_rot_sum = None
+                    _Kd_observer_error = "%s: %s" % (
+                        type(_diag_error).__name__, _diag_error)
         _ftk = _frame_torques(_ftq2, A2)
         Tq = _ftk["maxwell_Nm"]
         _T2.append(Tq)
@@ -15254,6 +15273,8 @@ def _fem_transient_sliding_band_once(
                           "method": "open_one_period_window",
                           "reason": ("no rotor potential history"
                                      if not _histA_rot2 else None)}
+    _rotor_reaction_observer = None
+    _observer_compare = None
     if _histA_rot2:
         try:
             _rm = half["r"]["mesh"]
@@ -15325,6 +15346,81 @@ def _fem_transient_sliding_band_once(
                 lambda _e: Basis(_rm, ElementTriP1(), elements=_e),
                 [(_t_h, _e_h) for _t_h, _e_h in _mag_items_h
                  if _t_h not in _cut_h])
+            _Kd_mean = None
+            _observer_error = _Kd_observer_error
+            try:
+                if _Kd_rot_sum is not None and _nu_rot_n > 0:
+                    from .rotor_reaction import (commensurate_tensor_mean,
+                                                assemble_rotor_tensor_stiffness)
+                    from .rotor_window import pole_pair_image_maps
+                    _D_mean = _Kd_rot_sum / float(_nu_rot_n)
+                    _sat_tags = {int(tag) for tag in sat_bh["r"]}
+                    _sat_ids = np.flatnonzero(np.isin(_tags_r2, list(_sat_tags)))
+                    _q = int(_rwA.get("q", 1))
+                    if _q > 1 and _sat_ids.size:
+                        _theta_w = math.radians(float(
+                            _rwA["window_rotation_mech_deg"]))
+                        _cent = np.asarray(_rm.p)[:, np.asarray(_rm.t)].mean(axis=1)
+                        _area_r = _triangle_areas(_rm)
+                        _maps_d, _match_d = pole_pair_image_maps(
+                            _cent, _sat_ids, _area_r, int(NS), int(_bc_sign),
+                            _theta_w, _q)
+                        if _maps_d is None:
+                            if _search_power is not None:
+                                _fast_refuse("rotor tangent has no complete pole-pair "
+                                             "image: %s" % _match_d)
+                            _observer_error = ("rotor tangent has no complete "
+                                               "pole-pair image: %s" % _match_d)
+                            _D_mean = None
+                        else:
+                            _D_mean = commensurate_tensor_mean(
+                                _D_mean, _sat_ids, _maps_d)
+                    if _D_mean is not None:
+                        _Kd_mean = assemble_rotor_tensor_stiffness(
+                            np.asarray(_rm.p), np.asarray(_rm.t, int), _D_mean)
+            except Exception as _diag_error:
+                if _search_power is not None:
+                    raise
+                _Kd_mean = None
+                _observer_error = "%s: %s" % (
+                    type(_diag_error).__name__, _diag_error)
+            if _search_power is not None and _Kd_mean is None:
+                _fast_refuse("static rotor reaction has no differential stiffness")
+            _observer_compare = None
+            _old_observer_wall_s = 0.0
+            _old_observer_error = None
+            if (_search_power is not None and
+                    _os_sb.environ.get("FAST2D_ROTOR_OBSERVERS") == "1"):
+                _old_observer_t0 = _time_hre.time()
+                try:
+                    _old_mag, _old_shaft, _old_hf, _old_info = _hre_bc(
+                        np.asarray(_rm.p, float), np.asarray(_rm.t, int), _tags_r2,
+                        _nu_hre, _sigma_of_tag, _magt2, DOM_SHAFT,
+                        _hA2, float(_hA2.shape[0]) * dt,
+                        float(p.stack_length), float(NS), int(NS), int(_bc_sign),
+                        mag_pairs=_pairs_h, pieces=_pcs_h,
+                        sleeve_tag=(DOM_SLEEVE if _fast_sixth else None),
+                        current_push_history=_push_rot_window,
+                        modal_magnet_tags=[_tg for _tg, _e in _mag_items_h
+                                           if _tg not in _cut_h])
+                    _observer_compare = {
+                        "old_linear_magnet_2d_W": float(_old_mag),
+                        "old_linear_shaft_W": float(_old_shaft),
+                        "old_linear_sleeve_W": float(_old_info.get("sleeve_W", 0.0)),
+                        "old_linear_harmonics": len(_old_hf),
+                        "old_linear_info": {k: v for k, v in _old_info.items()
+                                            if k != "magnet_ends"}}
+                    _old_ends = _old_info.get("magnet_ends", ([], []))
+                    _old_end_k, _ = _magnet_end_watts(
+                        _old_ends[0], _old_ends[1], _pcs_h, _pcs_h_no)
+                    _observer_compare["old_linear_magnet_finite_W"] = (
+                        float(_old_mag) * float(_old_end_k))
+                except Exception as _diag_error:  # observer only
+                    _observer_compare = None
+                    _old_observer_error = "%s: %s" % (
+                        type(_diag_error).__name__, _diag_error)
+                _old_observer_wall_s = _time_hre.time() - _old_observer_t0
+            _primary_rotor_t0 = _time_hre.time()
             P_mag_avg2, P_shaft_avg2, _hf2, _hre_info = _hre_bc(
                 np.asarray(_rm.p, float), np.asarray(_rm.t, int), _tags_r2,
                 _nu_hre, _sigma_of_tag, _magt2, DOM_SHAFT,
@@ -15333,14 +15429,101 @@ def _fem_transient_sliding_band_once(
                 mag_pairs=_pairs_h, pieces=_pcs_h,
                 sleeve_tag=(DOM_SLEEVE if _fast_sixth else None),
                 current_push_history=_push_rot_window,
+                reaction_stiffness=(_Kd_mean if _search_power is not None else None),
                 modal_magnet_tags=[_tg for _tg, _e in _mag_items_h
                                    if _tg not in _cut_h])
+            _primary_rotor_wall_s = _time_hre.time() - _primary_rotor_t0
+            if _os_sb.environ.get("FAST2D_ROTOR_OBSERVERS") == "1":
+                _reaction_extra_wall_s = 0.0
+                if _search_power is not None:
+                    _react_mag, _react_shaft, _react_hf, _react_info = (
+                        P_mag_avg2, P_shaft_avg2, _hf2, _hre_info)
+                elif _Kd_mean is not None:
+                    _reaction_extra_t0 = _time_hre.time()
+                    try:
+                        _react_mag, _react_shaft, _react_hf, _react_info = _hre_bc(
+                            np.asarray(_rm.p, float), np.asarray(_rm.t, int), _tags_r2,
+                            _nu_hre, _sigma_of_tag, _magt2, DOM_SHAFT,
+                            _hA2, float(_hA2.shape[0]) * dt,
+                            float(p.stack_length), float(NS), int(NS), int(_bc_sign),
+                            mag_pairs=_pairs_h, pieces=_pcs_h,
+                            sleeve_tag=DOM_SLEEVE,
+                            reaction_stiffness=_Kd_mean)
+                    except Exception as _diag_error:  # optional observer only
+                        _react_mag = _react_shaft = None
+                        _react_hf = []
+                        _react_info = {}
+                        _observer_error = "%s: %s" % (
+                            type(_diag_error).__name__, _diag_error)
+                    _reaction_extra_wall_s = _time_hre.time() - _reaction_extra_t0
+                else:
+                    _react_mag = _react_shaft = None
+                    _react_hf = []
+                    _react_info = {}
+                _rotor_reaction_observer = {
+                    "role": ("search_primary" if _search_power is not None
+                             else "coupled_history_second_reaction_diagnostic"),
+                    "old_linear_magnet_2d_W": (
+                        _observer_compare["old_linear_magnet_2d_W"]
+                        if _observer_compare is not None else
+                        (None if _search_power is not None else float(P_mag_avg2))),
+                    "old_linear_magnet_finite_W": (
+                        _observer_compare.get("old_linear_magnet_finite_W")
+                        if _observer_compare is not None else
+                        None),
+                    "old_linear_shaft_W": (
+                        _observer_compare["old_linear_shaft_W"]
+                        if _observer_compare is not None else
+                        (None if _search_power is not None else float(P_shaft_avg2))),
+                    "old_linear_sleeve_W": (
+                        _observer_compare["old_linear_sleeve_W"]
+                        if _observer_compare is not None else
+                        None),
+                    "old_linear_unavailable": (
+                        _old_observer_error if _search_power is not None and
+                        _observer_compare is None else None),
+                    "reaction_magnet_2d_W": (None if _react_mag is None else
+                                             float(_react_mag)),
+                    "reaction_shaft_W": (None if _react_shaft is None else
+                                          float(_react_shaft)),
+                    "reaction_sleeve_W": _react_info.get("sleeve_W"),
+                    "reaction_harmonics": len(_react_hf),
+                    "resistance_limit_W": _react_info.get("resistance_limit_W"),
+                    "resistance_limit_by_body_W": _react_info.get(
+                        "resistance_limit_by_body_W"),
+                    "reaction_heat_2d_W": _react_info.get("reaction_heat_2d_W"),
+                    "source_heat_residual_rel": _react_info.get(
+                        "source_heat_residual_rel"),
+                    "max_linear_residual_rel": _react_info.get(
+                        "max_linear_residual_rel"),
+                    "reaction_unavailable": _observer_error,
+                    "old_linear_extra_wall_s": _old_observer_wall_s,
+                    "primary_rotor_wall_s": _primary_rotor_wall_s,
+                    "reaction_extra_wall_s": _reaction_extra_wall_s,
+                }
+                if _react_mag is not None:
+                    try:
+                        _react_ends = _react_info.get("magnet_ends", ([], []))
+                        _react_end_k, _ = _magnet_end_watts(
+                            _react_ends[0], _react_ends[1], _pcs_h, _pcs_h_no)
+                        _rotor_reaction_observer["reaction_magnet_finite_W"] = (
+                            float(_react_mag) * float(_react_end_k))
+                    except Exception as _diag_error:
+                        if _search_power is not None:
+                            raise
+                        _rotor_reaction_observer["reaction_magnet_finite_W"] = None
+                        _rotor_reaction_observer["reaction_unavailable"] = (
+                            "%s: %s" % (type(_diag_error).__name__, _diag_error))
             if _fast_sixth:
                 P_sleeve_avg2 = float(_hre_info.get("sleeve_W", 0.0))
                 P_sleeve_ser2 = [P_sleeve_avg2] * n_total
             _me_h = _hre_info.pop("magnet_ends", ([], []))
             _k_h, _seg_h = _magnet_end_watts(_me_h[0], _me_h[1], _pcs_h, _pcs_h_no)
             P_mag_avg2 = float(P_mag_avg2) * _k_h
+            if (_rotor_reaction_observer is not None and
+                    _search_power is None):
+                _rotor_reaction_observer["old_linear_magnet_finite_W"] = (
+                    float(P_mag_avg2))
             if _search_power is not None:
                 if isinstance(_audit6, dict):
                     _audit6["search_power_native_rotor_observer"] = dict(_hre_info)
@@ -15506,7 +15689,9 @@ def _fem_transient_sliding_band_once(
             _P_rot_eddy_window.update({
                 "n_frames": int(_hA2.shape[0]),
                 "n_harmonics_solved": len(_hf2),
-                "model": ("frequency-domain LINEAR phasor solve on the coupled "
+                "model": ("total-field differential reaction observer with "
+                          "fixed static gap trace" if _search_power is not None
+                          else "frequency-domain LINEAR phasor solve on the coupled "
                           "solve's terms: window-mean per-element secant ν "
                           "(frozen permeability), (anti)periodic cut, U=0 cut "
                           "ring, bisected magnets as one body"),
@@ -15515,8 +15700,11 @@ def _fem_transient_sliding_band_once(
                 # the linear route omits the μ(B) modulation the coupled
                 # solve carries (in a steel shaft, and in the back iron in
                 # front of any shaft): its shaft figure is not a cross-check
-                "shaft_is_linear_estimate": bool(_sh_mag or _bi_sat),
+                "shaft_is_linear_estimate": bool(_search_power is None and
+                                                 (_sh_mag or _bi_sat)),
                 "wall_s": round(_time_hre.time() - _t_hre, 2)})
+            if _observer_compare is not None:
+                _P_rot_eddy_window["observer_comparison"] = _observer_compare
             P_mag_ser2 = [float(P_mag_avg2)] * n_total
             P_shaft_ser2 = [float(P_shaft_avg2)] * n_total
             if not (eddy and _ed_cu and rotor_eddy):
@@ -17041,11 +17229,28 @@ def _fem_transient_sliding_band_once(
         "eddy_conductor_check": _eddy_con_check,
         # a LINEAR frequency-domain estimate (renamed from *_honest_W
         # 2026-09-27; contracts/adapters.py reads old records)
-        "P_mag_linear_W": round(float(P_mag_prox_avg2), 3),
-        "P_shaft_linear_W": round(float(P_shaft_prox_avg2), 3),
+        "P_mag_linear_W": (None if _search_power is not None and
+                           _observer_compare is None else round(float(
+                               _observer_compare["old_linear_magnet_finite_W"]
+                               if _observer_compare is not None else
+                               P_mag_prox_avg2), 3)),
+        "P_shaft_linear_W": (None if _search_power is not None and
+                             _observer_compare is None else round(float(
+                                 _observer_compare["old_linear_shaft_W"]
+                                 if _observer_compare is not None else
+                                 P_shaft_prox_avg2), 3)),
         # The window the two numbers above were solved on (rotor_window.py on
         # the nodal potential): method, q windows chained, harmonics solved.
         "P_rotor_eddy_honest_window": _P_rot_eddy_window,
+        **({"rotor_reaction_observer": dict(
+            _rotor_reaction_observer,
+            coupled_magnet_W=(float(P_mag_avg2) if eddy and rotor_eddy
+                              else None),
+            coupled_shaft_W=(float(P_shaft_avg2) if eddy and rotor_eddy
+                             else None),
+            coupled_sleeve_W=(float(P_sleeve_avg2) if eddy and rotor_eddy
+                              else None))}
+           if _rotor_reaction_observer is not None else {}),
         # AXIAL magnet segmentation — what `magnet_lamination` did to the two
         # magnet numbers above.  Always present (factor 1.0 + the measured loop
         # width on a solid magnet), so the card can say "solid" rather than say

@@ -154,11 +154,15 @@ class _PreparedHarmonicEddy:
     dofs a, the cut ray θ = φ slaved to θ = 0 with the sector sign.
     """
     def __init__(self, p, t, nu_elem, sigma_elem, bodies, dir_nodes,
-                 cols=None, Pm=None):
+                 cols=None, Pm=None, stiffness=None):
         Nn = p.shape[1]
         B = len(bodies) if cols is None else len(cols)
         self.Nn, self.B = Nn, B
-        K = assemble_K(p, t, nu_elem).astype(complex)
+        self.reaction = stiffness is not None
+        self.max_linear_residual_rel = 0.0
+        # ``stiffness`` is the caller's window-mean differential tangent Kd.
+        # The default assembles the historical secant K exactly as before.
+        K = (assemble_K(p, t, nu_elem) if stiffness is None else stiffness).astype(complex)
         M = assemble_Msigma(p, t, sigma_elem).astype(complex)
         if cols is None:
             # P[:,b] = M · 1_b where 1_b marks nodes touched by body b.
@@ -208,6 +212,15 @@ class _PreparedHarmonicEddy:
         rhs = rhs - KK @ A_full
         KKf = KK[free][:, free]
         sol = spsolve(KKf.tocsc(), rhs[free])
+        if self.reaction:
+            residual = KKf @ sol - rhs[free]
+            scale = max(float(np.linalg.norm(rhs[free])),
+                        float(np.linalg.norm(KKf @ sol)), 1e-12)
+            relative = float(np.linalg.norm(residual)) / scale
+            if not np.all(np.isfinite(residual)) or relative > 1e-7:
+                raise ValueError("reaction harmonic linear residual exceeds tolerance")
+            self.max_linear_residual_rel = max(
+                self.max_linear_residual_rel, relative)
         out = A_full.copy()
         out[free] = sol
         A = out[:Nn] if self.Pm is None else np.asarray(self.Pm @ out[:Nn])
@@ -414,6 +427,7 @@ def rotor_eddy_solver_bc(
     sleeve_tag: int | None = None,
     current_push_history: np.ndarray | None = None,
     modal_magnet_tags: Sequence[int] = (),
+    reaction_stiffness=None,
 ) -> Tuple[float, float, List[float], Dict]:
     """The frequency-domain rotor eddy loss on the COUPLED SOLVE'S OWN terms
     (2026-09-25): per-element reluctivity ``nu_elem`` (the solve's converged
@@ -463,16 +477,22 @@ def rotor_eddy_solver_bc(
                  and sig[cells[int(shaft_tag)]].max() > 0)
     full_ring = int(n_sectors) <= 1
     if has_shaft:
-        groups.append(("shaft", [(int(shaft_tag), 1.0)], bool(full_ring)))
+        groups.append(("shaft", [(int(shaft_tag), 1.0)],
+                       bool(full_ring or (reaction_stiffness is not None
+                                          and int(bc_sign) > 0))))
     has_sleeve = (sleeve_tag is not None and int(sleeve_tag) in cells
                   and sig[cells[int(sleeve_tag)]].max() > 0)
     if has_sleeve:
-        groups.append(("sleeve", [(int(sleeve_tag), 1.0)], bool(full_ring)))
+        groups.append(("sleeve", [(int(sleeve_tag), 1.0)],
+                       bool(full_ring or (reaction_stiffness is not None
+                                          and int(bc_sign) > 0))))
     info = {"bodies_constrained": sum(1 for g in groups if g[2]),
-            "shaft_u0": bool(has_shaft and not full_ring),
+            "shaft_u0": bool(has_shaft and not full_ring and
+                             not (reaction_stiffness is not None and int(bc_sign) > 0)),
             "bisected_pairs": len([1 for v in paired.values() if v[1] == 0])}
     if sleeve_tag is not None:
-        info.update({"sleeve_u0": bool(has_sleeve and not full_ring),
+        info.update({"sleeve_u0": bool(has_sleeve and not full_ring and
+                                      not (reaction_stiffness is not None and int(bc_sign) > 0)),
                      "sleeve_W": 0.0})
     if not groups:
         return 0.0, 0.0, [], info
@@ -519,9 +539,34 @@ def rotor_eddy_solver_bc(
         push_h = np.fft.rfft(push, axis=0) / Nf
     nyq = Nf // 2 if Nf % 2 == 0 else -1
     prep = None
+    reaction_k = reaction_stiffness
+    reaction_centre = None
+    if reaction_k is not None:
+        shape = getattr(reaction_k, "shape", None)
+        if shape != (Nn, Nn):
+            raise ValueError("reaction_stiffness must be the full nodal Kd matrix")
+        if Pm is not None:
+            # A slave on an anti-periodic cut has the opposite value to its
+            # master.  The historical unique() representative can pick that
+            # slave; use the actual retained/master node for reaction BCs.
+            brep = np.intersect1d(bnodes, keep)
+            bred = red_of[brep]
+            if int(bc_sign) < 0:
+                centre = np.flatnonzero(r <= max(1e-12, 1e-7 * h))
+                if centre.size > 1:
+                    raise ValueError("antiperiodic reaction has multiple centre nodes")
+                if centre.size:
+                    reaction_centre = int(centre[0])
+                    if np.max(np.abs(A_hist[:, reaction_centre])) > (1e-7 *
+                            max(float(np.max(np.abs(A_hist))), 1e-12)):
+                        raise ValueError("antiperiodic static centre is nonzero")
+                    bred = np.append(bred, red_of[reaction_centre])
+        info["reaction_field"] = True
     P_g = {"mag": 0.0, "shaft": 0.0, "sleeve": 0.0}
     terminal_g = {"mag": 0.0, "shaft": 0.0, "sleeve": 0.0}
     static_source_g = {"mag": 0.0, "shaft": 0.0, "sleeve": 0.0}
+    resistance_limit_W = 0.0
+    resistance_limit_by_body = {"mag": 0.0, "shaft": 0.0, "sleeve": 0.0}
     terminal_mag_by_tag = {int(tag): 0.0 for tag in mag_tags}
     terminal_modal_2d = terminal_modal_finite = terminal_modal_direct = 0.0
     terminal_modal_2d_abs = 0.0
@@ -534,13 +579,25 @@ def rotor_eddy_solver_bc(
     for k in range(1, Ah.shape[0]):
         a_k = 1.0 if k == nyq else 2.0
         Abk = a_k * Ah[k]
-        if not np.any(Abk[bnodes]):
+        # Reaction mode is driven by the full static harmonic.  A harmonic may
+        # have zero gap trace but a nonzero interior source and must still be
+        # solved; the legacy branch retains its boundary-drive skip exactly.
+        if (reaction_k is None and not np.any(Abk[bnodes])) or (
+                reaction_k is not None and not np.any(Abk)):
             continue
         omega = 2.0 * math.pi * k / period_s
         if prep is None:
-            prep = _PreparedHarmonicEddy(p, t, nu_elem, sig, [], bred,
-                                         cols=cols, Pm=Pm)
-        A, E0 = prep.solve([0.0] * len(cols), omega, Abk[brep])
+            prep = _PreparedHarmonicEddy(
+                p, t, nu_elem, sig, [], bred, cols=cols, Pm=Pm,
+                stiffness=reaction_k)
+        # Reaction mode solves the total field directly:
+        # (Kd + iωM) A - P E0 = Kd A_s, with A=A_s at the gap.
+        # The native lower rows remain unchanged, preserving each body's
+        # zero-net-current constraint on the total field.
+        src = None if reaction_k is None else reaction_k @ Abk
+        dir_vals = (Abk[brep] if reaction_centre is None else
+                    np.append(Abk[brep], 0.0))
+        A, E0 = prep.solve([0.0] * len(cols), omega, dir_vals, src)
         if pieces is not None:
             for _lst, _v in zip(info["magnet_ends"], pieces.frame(omega * A)):
                 _lst.append(_v)
@@ -548,10 +605,39 @@ def rotor_eddy_solver_bc(
         E0e = (np.where(e_body >= 0, E0[np.maximum(e_body, 0)] * e_sgn, 0.0)
                if len(cols) else np.zeros(ne))
         J = sig * (-1j * omega * Ael + E0e)
-        if push_h is not None:
+        if reaction_k is not None:
+            # P1 consistent mass: integral of u*v over a triangle is
+            # area/12 * (sum(u)*sum(v) + sum(u*v)).  Reuse it for heat and
+            # both source-work polarizations, including the body E0 field.
+            rate_nodes = -1j * omega * A[t] + E0e[None, :]
+            def _mass_pair(left, right, area_local=area):
+                return area_local / 12.0 * (np.sum(left, axis=0) *
+                    np.conj(np.sum(right, axis=0)) +
+                    np.sum(left * np.conj(right), axis=0))
+            dens = sig * np.real(_mass_pair(rate_nodes, rate_nodes))
+            source_rate = -1j * omega * Abk[t]
+            for _gname, _members, constrained in groups:
+                _els = np.concatenate([cells[_tag] for _tag, _sg in _members])
+                _drive = source_rate[:, _els].copy()
+                if constrained:
+                    _sgn = np.concatenate([np.full(len(cells[_tag]), _sg)
+                                           for _tag, _sg in _members])
+                    _weights = sig[_els] * area[_els]
+                    _mean = (np.sum(_weights * _sgn * np.mean(_drive, axis=0)) /
+                             np.sum(_weights))
+                    _drive += _sgn[None, :] * (-_mean)
+                _p0_body = 0.5 * L * NS * float(np.sum(
+                    sig[_els] * np.real(_mass_pair(_drive, _drive, area[_els]))))
+                resistance_limit_W += _p0_body
+                resistance_limit_by_body[_gname] += _p0_body
+        if push_h is not None or reaction_k is not None:
             static_drive_el = Abk[t].mean(axis=0)
-            static_source = (-0.5 * L * area * np.real(
-                J * np.conj(1j * omega * static_drive_el)))
+            if reaction_k is None:
+                static_source = (-0.5 * L * area * np.real(
+                    J * np.conj(1j * omega * static_drive_el)))
+            else:
+                static_source = (-0.5 * L * sig * np.real(
+                    _mass_pair(rate_nodes, 1j * omega * Abk[t])))
             for gname, members, _con in groups:
                 for tg, _sg in members:
                     static_source_g[gname] += float(np.sum(static_source[cells[tg]]))
@@ -560,7 +646,9 @@ def rotor_eddy_solver_bc(
         if push_h is not None:
             push_rate = a_k * push_h[k]
             push_el = push_rate[t].mean(axis=0)
-            direct = -0.5 * L * area * np.real(J * np.conj(push_el))
+            direct = (-0.5 * L * area * np.real(J * np.conj(push_el))
+                      if reaction_k is None else
+                      -0.5 * L * sig * np.real(_mass_pair(rate_nodes, push_rate[t])))
             for gname, members, _con in groups:
                 for tg, _sg in members:
                     terminal_g[gname] += float(np.sum(direct[cells[tg]]))
@@ -591,13 +679,30 @@ def rotor_eddy_solver_bc(
                 static_modal_2d_abs += abs(static_cross_2d)
                 static_modal_finite += 0.25 * L * (
                     q_static_sum[1] - q_total[1] - q_static[1])
-        dens = np.abs(J) ** 2 / np.maximum(sig, 1e-30) * area
+        if reaction_k is None:
+            dens = np.abs(J) ** 2 / np.maximum(sig, 1e-30) * area
         for gname, members, _con in groups:
             for tg, _sg in members:
                 P_g[gname] += 0.5 * L * float(np.sum(dens[cells[tg]]))
         used.append(k / period_s)
     if sleeve_tag is not None:
         info["sleeve_W"] = P_g["sleeve"] * NS
+    if reaction_k is not None:
+        info["max_linear_residual_rel"] = (
+            prep.max_linear_residual_rel if prep is not None else 0.0)
+        info["resistance_limit_W"] = resistance_limit_W
+        info["resistance_limit_by_body_W"] = resistance_limit_by_body
+        info["reaction_heat_2d_W"] = sum(P_g.values()) * NS
+        _heat = info["reaction_heat_2d_W"]
+        _source = sum(static_source_g.values()) * NS
+        _resid = abs(_heat - _source) / max(_heat, _source, 1e-12)
+        info["source_heat_residual_rel"] = _resid
+        info["static_source_work_2d_W"] = {
+            key: value * NS for key, value in static_source_g.items()}
+        if _resid > 1e-7:
+            raise ValueError("reaction source/heat work identity failed: %.3g" % _resid)
+        if info["reaction_heat_2d_W"] > resistance_limit_W * (1.0 + 1e-7) + 1e-10:
+            raise ValueError("reaction heat exceeds resistance-limited bound")
     if push_h is not None:
         info["terminal_work_2d_W"] = {key: value * NS
                                        for key, value in terminal_g.items()}

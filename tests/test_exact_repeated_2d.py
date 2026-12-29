@@ -127,8 +127,8 @@ def test_public_cad_tangential_pieces_have_signed_rotated_pole_copies():
     motor = exact_segmented_motor(CadQueryMotor)()
     motor.set_parameters(geo)
     n = motor._polygon_circle_count()
-    assert n >= 256 and n % (geo["num_slots"] // 2) == 0
-    assert n % geo["num_poles"] == 0
+    assert n >= 256 and n % (motor.parameters["num_slots"] // 2) == 0
+    assert n % motor.parameters["num_poles"] == 0
     magnets = motor.get_2d_polygons(rotor_angle_deg=0.0)["magnets"]
     assert tuple(cad._POLY_CACHE) == cache_before
     assert len(magnets) > 14
@@ -162,6 +162,15 @@ def test_private_circle_grid_preserves_native_default_and_all_public_periods():
         ring = set(_circle_points(12.0, count))
         top = _magnet_top_arc_global(12.0, 0.2, 0.0, n_circle=count)
         assert top and all(point in ring for point in top)
+
+    motor = cls.__new__(cls)
+    motor.parameters = {"num_seg": 2, "num_slots_per_segment": 6,
+                        "num_poles_per_segment": 7}
+    count = motor._polygon_circle_count()
+    assert count >= 256 and count % 6 == count % 14 == 0
+    motor.parameters.update(num_slots=24, num_poles=20)
+    count = motor._polygon_circle_count()
+    assert count >= 256 and count % 12 == count % 20 == 0
 
 
 def test_private_circle_grid_refuses_extended_pocket_before_cad():

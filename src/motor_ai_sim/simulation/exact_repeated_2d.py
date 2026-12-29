@@ -34,8 +34,13 @@ def exact_segmented_motor(base_cls):
 
         def _polygon_circle_count(self):
             """Use one station grid shared by slot-pair and pole rotations."""
-            slots = int(self.parameters["num_slots"])
-            poles = int(self.parameters["num_poles"])
+            params = self.parameters
+            slots = int(params.get("num_slots") or (
+                int(params.get("num_seg") or 0) *
+                int(params.get("num_slots_per_segment") or 0)))
+            poles = int(params.get("num_poles") or (
+                int(params.get("num_seg") or 0) *
+                int(params.get("num_poles_per_segment") or 0)))
             if slots < 2 or slots % 2 or poles < 2:
                 refuse("exact segmented grid needs even slots and repeated poles")
             period = math.lcm(slots // 2, poles)

@@ -8,7 +8,7 @@ ROUTE = (ROOT / "src/motor_ai_sim/routes/optimization.py").read_text()
 
 
 def test_old_cache_profile_is_excluded_and_off_path_is_unchanged():
-    assert 'SEARCH_PROFILE = "magnetostatic_settled_demag_power_search_v6"' in POLICY
+    assert 'SEARCH_PROFILE = "magnetostatic_settled_demag_power_search_v7"' in POLICY
     assert 'SEARCH_PROFILE if search_profile else None' in POLICY
     assert 'record.get("method") != METHOD' in POLICY
 

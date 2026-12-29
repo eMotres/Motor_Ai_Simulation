@@ -7,7 +7,7 @@ import math
 METHOD = "sixth_static_2d"
 DISCRETISATION = "exact_repeated_cell_v1"
 PROFILE = "exact_repeated_cell_v1_geometric_axis_v1_cad_grid_v2"
-SEARCH_PROFILE = "magnetostatic_settled_demag_power_search_v6"
+SEARCH_PROFILE = "magnetostatic_settled_demag_power_search_v7"
 
 def geometry_refusal(geo):
     """Use the CAD policy without importing the field solver."""

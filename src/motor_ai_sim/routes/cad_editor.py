@@ -850,7 +850,7 @@ def _profile_status(model: dict[str, Any], doc: dict[str, Any], p: Path | None =
         in_production = bool(die and any(production_exists(die, c) for c in config_names))
     except (OSError, ValueError):
         in_production = False
-    keys = sorted(profile_lock.PROFILE_KEYS)
+    keys = profile_lock.protected_names(doc)
     expressions = profile_lock.parameters(doc)
     values = profile_lock.evaluated_values(doc)
     return {"locked": True, "locked_keys": keys, "die": die, "unlock_name": unlock_name,

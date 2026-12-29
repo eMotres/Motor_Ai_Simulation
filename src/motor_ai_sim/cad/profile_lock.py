@@ -433,6 +433,10 @@ _CORE_FEATURES = frozenset({"statorsheet", "magnetslice", "rotorpack",
                             "pocket", "rotor pockets"})
 
 
+# Words for people or fixed terms of the file, never expressions.
+_TEXT_FIELDS = frozenset({"id", "name", "label", "component", "kind", "type", "op", "operation", "body_names", "comment", "note", "notes", "param_names"})
+
+
 def _known_references(doc: dict[str, Any]) -> dict[str, str]:
     refs: dict[str, str] = {}
     ambiguous: set[str] = set()
@@ -509,6 +513,21 @@ def _canonical(value: Any, refs: dict[str, str], unresolved: list[str]) -> Any:
     return value
 
 
+def _used_names(row: dict[str, Any], params: dict[str, Any]) -> set[str]:
+    """Parameters that the fields of one feature name in an expression."""
+    found: set[str] = set()
+    pending: list[Any] = [value for key, value in row.items() if key not in _TEXT_FIELDS]
+    while pending:
+        value = pending.pop()
+        if isinstance(value, dict):
+            pending.extend(item for key, item in value.items() if key not in _TEXT_FIELDS)
+        elif isinstance(value, list):
+            pending.extend(value)
+        elif isinstance(value, str) and len(value) <= 1000:
+            found.update(name for name in re.findall(r"[A-Za-z_]\w*", value) if name in params)
+    return found
+
+
 def _structural_items(doc: Any, depth: int = 0) -> tuple[dict[str, Any], dict[str, Any]]:
     """Attribute stored feature chains to the three sheet-making components."""
     if not isinstance(doc, dict):
@@ -579,7 +598,8 @@ def _structural_items(doc: Any, depth: int = 0) -> tuple[dict[str, Any], dict[st
             if protected_row:
                 # CAD constraint dimensions can be named d44 rather than
                 # geometry schema keys. Follow all names used by this feature.
-                symbols = set(row.get("param_names") or [])
+                # An extrusion or a pattern names them in its own fields.
+                symbols = set(row.get("param_names") or []) | _used_names(row, params)
                 if isinstance(row.get("sketch"), dict):
                     for constraint in row["sketch"].get("constraints", []):
                         if isinstance(constraint, dict) and isinstance(constraint.get("param"), str):
@@ -634,6 +654,66 @@ def _structural_items(doc: Any, depth: int = 0) -> tuple[dict[str, Any], dict[st
     return normalize(protected), normalize(unknown)
 
 
+_NUMBERED = re.compile(r"^d\d+$")   # dimensions that the editor numbers itself
+
+
+def _closure(names: Any, values: dict[str, Any]) -> set[str]:
+    """The names and every parameter that their expressions use."""
+    found: set[str] = set()
+    pending = [name for name in names if name in values]
+    while pending:
+        name = pending.pop()
+        if name in found:
+            continue
+        found.add(name)
+        if isinstance(values[name], str):
+            pending.extend(other for other in re.findall(r"[A-Za-z_]\w*", values[name])
+                           if other in values and other not in found)
+    return found
+
+
+def _dependents(rows: Any) -> set[str]:
+    return {name for row in rows if isinstance(row, dict)
+            for name in (row.get("dependent_parameters") or {})}
+
+
+def protected_names(doc: Any) -> list[str]:
+    """Locked names of this design: the schema and the helpers that shape its stator, rotor and magnets.
+
+    A helper that also follows a free dimension (the wire, the insulation) is left out: whether a change of it
+    touches the sheet is decided on the evaluated values when the version is stored.
+    """
+    values = parameters(doc)
+    protected, _ = _structural_items(doc)
+    used = _closure(_dependents(row for rows in protected.values() for row in rows), values)
+    free = FREE_KEYS | FREE_DERIVED_KEYS
+    return sorted(PROFILE_KEYS | {name for name in used
+                                  if not _NUMBERED.match(name) and not (_closure([name], values) & free)})
+
+
+def _changed_dimensions(old_rows: Any, new_rows: Any, before: dict[str, Any],
+                        after: dict[str, Any]) -> list[dict[str, Any]]:
+    """Named dimensions behind a changed feature; empty when the feature itself or an unnamed dimension was edited."""
+    if old_rows is _MISSING or new_rows is _MISSING:
+        return []
+    plain = lambda rows: sorted((json.dumps({k: v for k, v in row.items() if k != "dependent_parameters"},
+                                            sort_keys=True, default=str) for row in rows if isinstance(row, dict)))
+    if plain(old_rows) != plain(new_rows):
+        return []
+    direct = _dependents(old_rows) | _dependents(new_rows)
+    names = _closure(direct, before) | _closure(direct, after)
+    changed_names = [name for name in sorted(names)
+                     if not _equal(before.get(name, _MISSING), after.get(name, _MISSING), before, after, name)]
+    named = [name for name in changed_names if not _NUMBERED.match(name)]
+
+    def shown(values: dict[str, Any], name: str) -> Any:
+        value = _display_value(values.get(name, _MISSING), values, name)
+        return round(value, 6) if isinstance(value, float) else value
+
+    return [{"key": name, "old": shown(before, name),
+             "new": shown(after, name)} for name in named]
+
+
 def structural_differences(base: Any, new: Any) -> dict[str, Any]:
     old, old_unknown = _structural_items(base)
     fresh, new_unknown = _structural_items(new)
@@ -643,10 +723,16 @@ def structural_differences(base: Any, new: Any) -> dict[str, Any]:
         encoded = json.dumps(value, sort_keys=True, ensure_ascii=False,
                              separators=(",", ":"), default=str).encode("utf-8")
         return "sha256:" + hashlib.sha256(encoded).hexdigest()
-    changes = [{"key": key, "old": fingerprint(old.get(key, _MISSING)),
-                "new": fingerprint(fresh.get(key, _MISSING))}
-               for key in sorted(old.keys() | fresh.keys())
-               if old.get(key, _MISSING) != fresh.get(key, _MISSING)]
+    before, after = parameters(base), parameters(new)
+    changes: list[dict[str, Any]] = []
+    for key in sorted(old.keys() | fresh.keys()):
+        if old.get(key, _MISSING) == fresh.get(key, _MISSING):
+            continue
+        rows = _changed_dimensions(old.get(key, _MISSING), fresh.get(key, _MISSING), before, after)
+        changes.extend(row for row in rows if row not in changes)
+        if not rows:
+            changes.append({"key": key, "old": fingerprint(old.get(key, _MISSING)),
+                            "new": fingerprint(fresh.get(key, _MISSING))})
     warnings = []
     if old_unknown != new_unknown:
         warnings.append("Profile sketches and features cannot be attributed reliably in this design")
@@ -657,7 +743,9 @@ def compare(model: dict[str, Any], base: Any, new: Any) -> dict[str, Any]:
     if not (locked_model(model, base) or locked_model(model, new)):
         return {"changes": [], "warnings": []}
     structure = structural_differences(base, new)
-    return {"changes": differences(base, new, model) + structure["changes"],
+    direct = differences(base, new, model)
+    known = {row["key"] for row in direct}
+    return {"changes": direct + [row for row in structure["changes"] if row["key"] not in known],
             "warnings": structure["warnings"]}
 
 

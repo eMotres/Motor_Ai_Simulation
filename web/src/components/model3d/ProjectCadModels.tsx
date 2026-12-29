@@ -182,13 +182,12 @@ const ProjectCadModelsInner: React.FC<{ projectId: string; first: CadModelList; 
   const typedUnsaved = hasTypedCadChanges(typed, parameters);
   const ownSourceUnsaved = dirty || state.pending || typedUnsaved;
   const localUnsaved = ownSourceUnsaved || assemblyDirty;
-  const canSave = right.state === 'editing' && basedOn === newest;
-  // A click in the editor is only a possible change (state.pending) until the next look at the revision: it guards leaving and may be saved, it is no warning.
-  const now = outcome({ right: right.state, basedOn, newest, dirty: dirty || typedUnsaved || (state.pending && canSave) });
   const displayedVersion = basedOn || pinnedVersion || view?.version || model?.version || 0;
   const profileKey = `${projectId}:${picked}:${displayedVersion}`;
   const profile = list.can_edit && capable && profileEntry?.key === profileKey ? profileEntry.value : null;
   const canSave = right.state === 'editing' && basedOn === newest && !!profile;
+  // A click in the editor is only a possible change (state.pending) until the next look at the revision: it guards leaving and may be saved, it is no warning.
+  const now = outcome({ right: right.state, basedOn, newest, dirty: dirty || typedUnsaved || (state.pending && canSave) });
   const profileKeys = useMemo(() => new Set(profile?.locked_keys ?? model?.profile?.locked_keys ?? []), [profile, model]);
   const lockedNames = useMemo(() => new Set(lockedParameterNames(parameters, profileKeys)), [parameters, profileKeys]);
   const listedProfileMark = versionsRef.current.find((version) => version.number === displayedVersion)?.profile_differs;

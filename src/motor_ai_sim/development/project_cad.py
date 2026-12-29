@@ -556,7 +556,8 @@ def _whole_version(request: Request, project_id: str, model_id: str, number: int
         normalized = [{"project_id": x.get("project_id"), "model_id": x.get("model_id"), "version": x.get("version"),
                        "sha256": x.get("sha256"), "assembly_sha256": x.get("assembly_sha256")}
                       for x in recorded_pins] if isinstance(recorded_pins, list) else None
-        if normalized != pinned or record.get("program") != CE.PINNED_VERSION:
+        if (normalized != pinned or record.get("program") != CE.PINNED_VERSION or
+                record.get("packing_revision") != CE.solidcraft_queue.SC.WHOLE_PACKING_REVISION):
             raise ValueError
         if record.get("assembly_sha256") != meta.get("assembly_sha256") or record.get("source_sha256") != source_sha:
             raise ValueError
@@ -577,7 +578,8 @@ def _whole_version(request: Request, project_id: str, model_id: str, number: int
                                           "sha256": source_sha, "size": len(data)}, "project_cad_source")
     return JSONResponse({"title": row["title"], **_version_row(p, row, source), "path": address,
                          "name": raw_name or row["title"],
-                         "packed_sha256": hashlib.sha256(data).hexdigest()}, headers=_HEADERS)
+                         "packed_sha256": hashlib.sha256(data).hexdigest(),
+                         "packed_size": len(data)}, headers=_HEADERS)
 
 
 def _in_turn(request: Request, model_id: str, user: dict, job):
@@ -603,7 +605,7 @@ def _packed_version(request: Request, project_id: str, model_id: str, number: in
     PM._trace(request, user, project_id, {"id": model_id, "name": "%s v%d" % (row["title"], number), "sha256": sha, "size": size},
               "project_cad_source")
     return JSONResponse({"title": row["title"], **_version_row(p, row, path), "path": address, "name": own,
-                         "sha256": sha, "packed_sha256": packed_sha256}, headers=_HEADERS)
+                         "sha256": sha, "packed_sha256": packed_sha256, "packed_size": size}, headers=_HEADERS)
 
 
 def _source(project_id: str, model_id: str, number: int) -> tuple[Path, dict, Path, bytes, str]:

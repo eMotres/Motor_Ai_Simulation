@@ -122,7 +122,8 @@ def snapshot(models: Path, root_model: str, root_version: int, temp: Path) -> tu
                 raise ValueError("assembly snapshot hash mismatch")
             pins.append({"project_id": project, "model_id": model, "version": version,
                          "sha256": meta["sha256"], "assembly_sha256": meta.get("assembly_sha256"),
-                         "path": local, "matrix": transform})
+                         "path": local, "matrix": transform,
+                         "title": model_row.get("title") if isinstance(model_row.get("title"), str) else "Model"})
             visit(meta.get("parts", []), transform, ancestors | {model}, depth + 1)
 
     visit(root_meta["parts"], identity, {root_model}, 1)

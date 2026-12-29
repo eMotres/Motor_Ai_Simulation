@@ -23,7 +23,8 @@ def _record(client, model, number, expected_pins, **change):
     data = b"synthetic whole container"
     record = {"state": "done", "source_sha256": meta["sha256"],
               "assembly_sha256": meta["assembly_sha256"], "sha256": hashlib.sha256(data).hexdigest(),
-              "program": CE.PINNED_VERSION, "pins": expected_pins, "name": ""}
+              "program": CE.PINNED_VERSION, "packing_revision": 2,
+              "pins": expected_pins, "name": ""}
     record.update(change)
     (folder / "whole.sc").write_bytes(data)
     (folder / "whole.json").write_text(json.dumps(record))
@@ -58,12 +59,21 @@ def test_whole_ticket_sends_exact_bytes_and_no_pin_source(assembly_client, monke
     opened = assembly_client.get(body["path"])
     assert opened.status_code == 200 and opened.content == data
     assert body["packed_sha256"] == hashlib.sha256(opened.content).hexdigest()
+    assert body["packed_size"] == len(opened.content)
     assert traces[-1][2] == "proj1" and traces[-1][3]["id"] == root
     assert traces[-1][3]["size"] == len(data) and traces[-1][4] == "project_cad_source"
     assert call(assembly_client, "admin", "POST", f"/{root}/versions/2/whole",
                 headers={"X-CAD-Ticket": "expired"}).status_code == 403
     assert call(assembly_client, "admin", "POST", f"/{root}/versions/2/whole",
                 headers={"X-CAD-Ticket": ticket(assembly_client, root)}).status_code == 200
+
+
+def test_old_linked_whole_is_not_served_until_repacked(assembly_client):
+    root, child = new(assembly_client), new(assembly_client)
+    _pin(assembly_client, root, child)
+    _record(assembly_client, root, 2, [_entry(assembly_client, child)], packing_revision=1)
+    answer = call(assembly_client, "admin", "POST", f"/{root}/versions/2/whole")
+    assert answer.status_code == 404
 
 
 def test_whole_rejects_stale_root_pin_file_and_program(assembly_client):

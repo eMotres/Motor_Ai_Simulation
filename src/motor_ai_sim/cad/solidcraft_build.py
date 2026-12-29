@@ -31,7 +31,7 @@ from motor_ai_sim.cad import solidcraft_assembly as A
 
 #: mesh accuracy of the view in mm: the parts, and the bodies below ``solidcraft_view.SMALL_MM3``
 FINE_MM, COARSE_MM = 0.05, 0.1
-SCHEMA = "motres-solidcraft-files/1"
+SCHEMA = SC.FILES_SCHEMA
 
 
 def _sha(path: Path) -> str:
@@ -123,7 +123,7 @@ def pack(model: str, out: str, cli: Optional[str] = None) -> Dict[str, Any]:
 
 def pack_whole(model: str, out: str, models: str, root_model: str, root_version: str,
                cli: Optional[str] = None) -> Dict[str, Any]:
-    """Pack the root and verified pinned snapshots as linked bodies."""
+    """Pack the root and verified pins with ordinary titled components."""
     raw = Path(model).read_bytes()
     with tempfile.TemporaryDirectory(prefix="scb_whole_") as tmp:
         temp = Path(tmp)
@@ -140,7 +140,7 @@ def pack_whole(model: str, out: str, models: str, root_model: str, root_version:
         source.write_bytes(raw)
         _pack_commands(source, target, pins, cli)
         data = target.read_bytes()
-        rec = dict(name="", source_sha256=root_meta["sha256"],
+        rec = dict(name="", packing_revision=SC.WHOLE_PACKING_REVISION, source_sha256=root_meta["sha256"],
                    assembly_sha256=root_meta["assembly_sha256"],
                    pins=[{k: x[k] for k in ("project_id", "model_id", "version", "sha256", "assembly_sha256")} for x in pins],
                    program=SC.version(cli), bytes=len(data), sha256=hashlib.sha256(data).hexdigest())
@@ -150,15 +150,39 @@ def pack_whole(model: str, out: str, models: str, root_model: str, root_version:
 
 
 def _pack_commands(source: Path, target: Path, pins: List[Dict[str, Any]], cli: Optional[str]) -> None:
-    """Run the same save lifecycle for a plain or linked-body container."""
+    """Give pinned bodies clear unique names and detach their temporary links."""
     commands = []
+    occupied: set[str] = set()
+    if pins:
+        try:
+            for existing in [source, *(pin["path"] for pin in pins)]:
+                pending = [SC.read_document(str(existing))]
+                while pending:
+                    value = pending.pop()
+                    if isinstance(value, dict):
+                        if isinstance(value.get("name"), str):
+                            occupied.add(value["name"])
+                        pending.extend(value.values())
+                    elif isinstance(value, list):
+                        pending.extend(value)
+        except (OSError, ValueError, SC.SolidCraftError) as error:
+            raise SC.SolidCraftError("cannot inspect existing component names: %s" % error) from None
     for index, pin in enumerate(pins):
         axis, angle = A.axis_angle(pin["matrix"])
-        params = {"path": str(pin["path"]), "name": "__pin__%03d" % index,
+        base = "%s v%d" % (str(pin.get("title") or "Model").strip()[:70], pin["version"])
+        name = base
+        suffix = 2
+        while name in occupied:
+            name = "%s #%d" % (base, suffix)
+            suffix += 1
+        occupied.add(name)
+        params = {"path": str(pin["path"]), "name": name,
                   "structure": True, "translate": [pin["matrix"][i][3] for i in range(3)]}
         if angle:
             params.update(axis=axis, angle="%.15g deg" % (angle * 180 / 3.141592653589793))
         commands.extend(({"command": "component.insert_design", "params": params},
+                         {"command": "component.activate", "params": {"component": "root"}},
+                         {"command": "component.break_link", "params": {"component": name}},
                          {"command": "component.activate", "params": {"component": "root"}}))
     save = {"path": str(target), "format": "container", "compression": "compact",
             "cache": True, "overwrite": True}

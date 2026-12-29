@@ -121,17 +121,26 @@ def test_snapshot_enforces_depth_and_instance_limits(tmp_path):
         A.snapshot(models, 'prj-root', 1, temp)
 
 
-def test_pack_commands_are_insert_activate_then_linked_save(tmp_path, monkeypatch):
+def test_pack_commands_name_and_detach_only_generated_pins(tmp_path, monkeypatch):
     made = {}
     monkeypatch.setattr(B, 'export', lambda source, outs, extra, cli, script: made.update(json.loads(Path(script).read_text())))
-    pin = {"path": tmp_path / 'pin.json', "matrix": A.matrix({"position_mm": [7, 0, 0], "rotation_deg": [0, 0, 90]})}
-    B._pack_commands(tmp_path / 'own.json', tmp_path / 'whole.sc', [pin, pin], None)
+    own = tmp_path / 'own.json'
+    own.write_text(json.dumps({"components": [{"name": "Motor v16"}]}))
+    (tmp_path / 'pin.json').write_text('{"features":[]}')
+    pin = {"path": tmp_path / 'pin.json', "title": "Motor", "version": 16,
+           "matrix": A.matrix({"position_mm": [7, 0, 0], "rotation_deg": [0, 0, 90]})}
+    B._pack_commands(own, tmp_path / 'whole.sc', [pin, pin], None)
     commands = made['commands']
-    assert [x['command'] for x in commands] == ['component.insert_design', 'component.activate'] * 2 + ['file.save_as']
+    assert [x['command'] for x in commands] == [
+        'component.insert_design', 'component.activate', 'component.break_link', 'component.activate'] * 2 + ['file.save_as']
     assert commands[0]['params']['angle'] == '90 deg'
-    assert all(commands[i]['params']['component'] == 'root' for i in (1, 3))
+    assert commands[0]['params']['name'] == 'Motor v16 #2'
+    assert commands[2]['params']['component'] == commands[0]['params']['name']
+    assert commands[4]['params']['name'] == 'Motor v16 #3'
+    assert commands[6]['params']['component'] == commands[4]['params']['name']
+    assert all(commands[i]['params']['component'] == 'root' for i in (1, 3, 5, 7))
     assert commands[-1]['params']['linked_bodies'] is True
-    B._pack_commands(tmp_path / 'own.json', tmp_path / 'open.sc', [], None)
+    B._pack_commands(own, tmp_path / 'open.sc', [], None)
     assert len(made['commands']) == 1 and 'linked_bodies' not in made['commands'][0]['params']
 
 
@@ -151,7 +160,8 @@ def test_whole_manifest_uses_verified_snapshot_and_linked_command(tmp_path, monk
     assert record['pins'][0]['version'] == 1
     assert record['source_sha256'] == hashlib.sha256(source.read_bytes()).hexdigest()
     assert record['assembly_sha256'] == json.loads(source.with_suffix('.meta.json').read_text())['assembly_sha256']
-    assert commands[-1]['params']['linked_bodies'] is True
+    assert [row['command'] for row in commands if row['command'] == 'component.break_link'] == ['component.break_link']
+    assert record['packing_revision'] == 2
     assert (out / 'whole.sc').read_bytes() == b'packed linked bodies'
 
 
@@ -167,6 +177,20 @@ def test_whole_queue_and_retry_are_isolated(tmp_path):
     Q.main(['retry', 'prj-root', 'v0001.sc', '--models', str(models), '--out', str(out)])
     assert Q.to_whole(models, out) == [('prj-root', 'v0001.sc')]
     assert not (d / 'open.json').exists()
+
+
+def test_old_linked_whole_is_queued_once_for_new_packing_revision(tmp_path):
+    models, out = tmp_path / 'models', tmp_path / 'out'
+    _version(models, 'prj-root', 1, [])
+    d = Q.folder(out, 'prj-root', 'v0001.sc')
+    d.mkdir(parents=True)
+    record = d / 'whole.json'
+    record.write_text(json.dumps({'state': 'done'}))
+    assert Q.to_whole(models, out) == [('prj-root', 'v0001.sc')]
+    record.write_text(json.dumps({'state': 'done', 'packing_revision': 2}))
+    assert Q.to_whole(models, out) == []
+    record.write_text(json.dumps({'state': 'failed'}))
+    assert Q.to_whole(models, out) == []
 
 
 def test_whole_failure_preserves_open_and_render_files(tmp_path, monkeypatch):
@@ -206,7 +230,7 @@ def test_whole_queue_publishes_once_and_keeps_two_newest(tmp_path, monkeypatch):
         (target / 'whole.sc').write_bytes(b'packed')
         (target / 'whole.json').write_text(json.dumps({'source_sha256': 'a' * 64, 'assembly_sha256': 'b' * 64,
                                                       'pins': [], 'sha256': hashlib.sha256(b'packed').hexdigest(),
-                                                      'program': '0.75.0'}))
+                                                      'program': '0.75.0', 'packing_revision': 2}))
         return 0, ''
     monkeypatch.setattr(Q, '_run', fake_run)
     for version in (1, 2, 3):
@@ -252,7 +276,8 @@ def test_whole_stop_clears_its_record_and_keeps_own_pack(tmp_path, monkeypatch):
 def test_whole_pass_follows_own_pack(tmp_path, monkeypatch):
     order = []
     monkeypatch.setattr(Q, 'todo', lambda *args, **kwargs: [])
-    monkeypatch.setattr(Q, 'to_pack', lambda *args: [('prj-root', 'v0001.sc')])
+    pending = iter([[('prj-root', 'v0001.sc')], []])
+    monkeypatch.setattr(Q, 'to_pack', lambda *args: next(pending, []))
     monkeypatch.setattr(Q, 'to_whole', lambda *args: [('prj-root', 'v0001.sc')])
     def packed(*args, **kwargs):
         order.append('whole' if kwargs.get('whole') else 'open')

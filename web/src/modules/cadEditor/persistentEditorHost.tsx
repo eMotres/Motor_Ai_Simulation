@@ -3,6 +3,7 @@ import { Box } from '@mui/material';
 import SolidCraftEditor from './SolidCraftEditor';
 import type { SolidCraftEditorHandle, SolidCraftEditorProps } from './SolidCraftEditor';
 import { createEditorController, guardLeaseCall } from './persistentEditorController';
+import { installPackedSessionSync } from '../../lib/localAuth';
 import type { EditorLease } from './persistentEditorController';
 
 type EditorProps = Omit<SolidCraftEditorProps, 'retainFrameOnClose'>;
@@ -87,6 +88,9 @@ export function PersistentEditorHostProvider({ children, accountReady = true }: 
   const host = React.useMemo(makeHost, []);
   const picture = React.useSyncExternalStore(host.subscribe, host.current, host.current);
   React.useEffect(() => { liveHost = host; return () => { if (liveHost === host) liveHost = null; }; }, [host]);
+  React.useEffect(() => { const clear = () => { void host.reset(); }; const stop = installPackedSessionSync(clear);
+    window.addEventListener('packed-session-changed', clear);
+    return () => { stop(); window.removeEventListener('packed-session-changed', clear); }; }, [host]);
   const p = picture.props;
   const active = accountReady && !!picture.owner && picture.ready && !!picture.rect && picture.rect.width > 0 && picture.rect.height > 0;
   const owner = picture.owner;

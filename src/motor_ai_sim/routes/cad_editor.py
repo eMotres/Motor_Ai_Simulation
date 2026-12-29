@@ -42,6 +42,12 @@ from motor_ai_sim.cad import solidcraft_queue
 from motor_ai_sim.cad.solidcraft import PINNED_VERSION
 from motor_ai_sim.workspace import shared_root
 
+
+class PackedFileResponse(FileResponse):
+    """Use larger ASGI reads for a verified packed ticket's large file."""
+
+    chunk_size = 1024 * 1024
+
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/cad-editor", tags=["cad-editor"])
 MAX_DESIGN = 16 * 1024 * 1024
@@ -415,8 +421,10 @@ def ticket(mid: str, body: dict = Body(default={}), _admin: dict = Depends(requi
         target = _file(p, name)
         made = packed_ticket(mid, name, hashlib.sha256(target.read_bytes()).hexdigest()) if (body or {}).get("packed") is True else None
         address = made[0] if made else _new_ticket(mid, name, lambda held: os.link(target, held))
+    packed_size = (_ticket_path() / (address.split("/")[-2] + ".sc")).stat().st_size if made else None
     return JSONResponse({"path": address, "version": name, "packed": made is not None,
-                         **({"name": made[1], "packed_sha256": made[2]} if made else {}), "expires_in": 120},
+                         **({"name": made[1], "packed_sha256": made[2], "packed_size": packed_size} if made else {}),
+                         "expires_in": 120},
                         headers=_HEADERS)
 
 
@@ -444,7 +452,7 @@ def open_file(token: str, name: str):
     target = _ticket_path() / (token + ".sc")
     if not target.is_file() or not target.resolve().is_relative_to(_ticket_path().resolve()):
         raise HTTPException(404, "invalid ticket", headers=_HEADERS)
-    return FileResponse(target, media_type="application/octet-stream", headers=_HEADERS)
+    return PackedFileResponse(target, media_type="application/octet-stream", headers=_HEADERS)
 
 
 @router.get("/models/{mid}/versions/{name}")
@@ -698,7 +706,21 @@ def _store(p: Path, versions: list[Path], based: Any, content: bytes, meta: dict
     meta = {**meta, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "based_on": newest}
     # The note first: a version is never there without its author.  Without a version its note is not read, and the next save replaces it.
     _atomic(target.with_suffix(".meta.json"), json.dumps(meta, ensure_ascii=False).encode("utf-8"))
+    # Identical design bytes may already have verified artifacts. Stage them before
+    # publishing the source, so the worker cannot race this version into a build.
+    reused_packed = False
+    try:
+        outputs = _models().parent / ("project_files" if p.name.startswith("prj-") else "files")
+        reused_packed, _ = solidcraft_queue.reuse_saved_version(outputs, p.name, target.name,
+                                                                 hashlib.sha256(content).hexdigest())
+    except (OSError, ValueError):
+        log.exception("cad editor: artifact reuse failed for %s", p.name)
     _atomic(target, content)
+    if reused_packed:
+        try:
+            solidcraft_queue._prune_packed(solidcraft_queue.folder(outputs, p.name, target.name), whole=False)
+        except OSError:
+            log.exception("cad editor: packed retention cleanup failed for %s", p.name)
     return {"version": target.name, "format": meta["format"], "based_on": newest}
 
 

@@ -27,6 +27,7 @@ import { openingSource, sourceScope, type ModelSource } from './projectModelSour
 import { categoryLabeller } from '../../lib/cadCategories';
 import { hasFrameless, modelTree, notFrameless } from './projectModelTree';
 import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
+import EditorLoadingNote from '../../modules/cadEditor/EditorLoadingNote';
 
 const API = ((import.meta.env.VITE_API_URL ?? 'http://localhost:8001') as string).replace(/\/$/, '');
 const enc = encodeURIComponent;
@@ -201,7 +202,8 @@ const ProjectModel3D: React.FC<{ projectId: string; motors: ReadonlyArray<{ die:
     } catch (e: any) { setErr(e?.message ?? String(e)); } finally { setBusy(false); }
   };
 
-  if (!ready) return <CircularProgress size={18} />;
+  const opening = <Box sx={{ position: 'relative', height: 'calc(100vh - 172px)', minHeight: 240 }}><EditorLoadingNote text={(seconds) => t('cad.loading', { seconds })} /></Box>;
+  if (!ready) return opening;
   const live = (list?.models ?? []).filter((m) => !m.archived);
   const source: ModelSource = openingSource({ controller, pickedNow, remembered, liveUploads: live.length, parametric: (parametric?.models.length ?? 0) > 0, staff });
   const chooseSource = (next: ModelSource) => {
@@ -209,7 +211,7 @@ const ProjectModel3D: React.FC<{ projectId: string; motors: ReadonlyArray<{ die:
     if (source !== 'parametric' || mayLeave((message) => { setLeaveFor({ source: next, message }); return false; })) setSource(next);
   };
   const btn = { textTransform: 'none', fontSize: 12.5 } as const;
-  if (cadResolved !== projectId || uploadResolved !== projectId) return <Box data-testid="project-model3d-loading"><CircularProgress size={18} /></Box>;
+  if (cadResolved !== projectId || uploadResolved !== projectId) return <Box data-testid="project-model3d-loading">{opening}</Box>;
   if (!list || (staff && !parametric)) return <Box data-testid="project-model3d-error"><Alert severity="error">{err ?? t('cad.loadFailed')}</Alert><Button onClick={() => { setErr(null); setReload((n) => n + 1); setCadRetry((n) => n + 1); }}>{t('cad.retryOpen')}</Button></Box>;
   const uploadedManagement = staff && (
     <Box>
@@ -299,7 +301,7 @@ const ProjectModel3D: React.FC<{ projectId: string; motors: ReadonlyArray<{ die:
         </Box>
       )}
 
-      {source === 'parametric' && parametric && <Suspense fallback={<CircularProgress size={18} />}><ProjectCadModels key={projectId} projectId={projectId} first={parametric} language={language} row={cadRow} staff={staff} /></Suspense>}
+      {source === 'parametric' && parametric && <Suspense fallback={opening}><ProjectCadModels key={projectId} projectId={projectId} first={parametric} language={language} row={cadRow} staff={staff} /></Suspense>}
 
       {source === 'uploaded' && (
         <>

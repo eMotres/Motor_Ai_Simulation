@@ -11,6 +11,8 @@ import { holdUnsaved } from '../../lib/unsavedPage';
 import { editorLook, loadPercent } from './parameterLogic';
 import { openingNeedsGuard, startupDeadline, nameIn, withOwnName, wholeSectionCommand } from './editorLifecycle';
 import { renewKeptEditor } from './keptEditor';
+import { installPackedFrameTransport } from './packedFrameTransport';
+import { createEditorFramePool, frameKey as packedFrameKey, framePoolLimit, withFreshFrameAuthorization } from './editorFramePool';
 import type { ModelParameter, ParameterGraph } from './parameterLogic';
 
 const EDITOR = '/cad-editor/0.75.0/';
@@ -27,8 +29,12 @@ export type EditorState = { phase: 'idle' | 'opening' | 'ready'; busy: boolean; 
 /** A design as text, or a file which the editor fetches itself: `link` gives a good address each time it is asked, `file` is the name in it.
  *  A copy with finished bodies has `source` too, the stored design itself, which is opened when the copy cannot be; `name` is the name in it. */
 export type LoadedDesign = { title: string; version: string; /** Whole assemblies are display-only documents. */ whole?: boolean } & ({ text: string }
-  | { link: () => Promise<string>; file?: string; name?: string; source?: () => Promise<string> });
+  | { link: () => Promise<string>; file?: string; name?: string; source?: () => Promise<string>; packed?: { modelId: string; sha256: string; bytes: () => Promise<Uint8Array> } });
 export type OpenWish = { version?: string } | null;
+
+/** The editor names a design after its file, so the address of a kept copy ends with the design's own file name. */
+const keptName = (sha256: string, file?: string) => (file ?? '').replace(/\.sc$/, '') || sha256;
+const keptAddress = (sha256: string, file?: string) => new URL(`/kept/${sha256}/${encodeURIComponent(keptName(sha256, file))}.sc`, window.location.origin).href;
 
 export interface SolidCraftEditorHandle {
   /** Hands the design to `save` and tells the editor that it is stored.  Rejects when it was not. */
@@ -93,7 +99,7 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, SolidCraftEdit
   const look = React.useMemo(() => editorLook(mode, background.default), [mode, background.default]);
   const page = React.useRef(props);
   page.current = props;
-  const frame = React.useRef<HTMLIFrameElement>(null);
+  const frame = React.useRef<HTMLIFrameElement | null>(null);
   const busyRef = React.useRef(false);
   const generation = React.useRef(0);
   const mounted = React.useRef(true);
@@ -110,8 +116,25 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, SolidCraftEdit
   const frameHandled = React.useRef(false);
   const guardRelease = React.useRef<null | (() => void)>(null);
   const unbindFrame = React.useRef<null | (() => void)>(null);
+  const packedTransport = React.useRef<null | (() => void)>(null);
+  const packedBytes = React.useRef<Promise<Uint8Array> | null>(null);
+  const packedFallback = React.useRef(false);
+  const nativePackedFallback = React.useRef(false);
+  const [retained, setRetained] = React.useState<{ id: number; src: string; key: string }[]>([]);
+  const frames = React.useRef(new Map<number, HTMLIFrameElement>());
+  const frameRefs = React.useRef(new Map<number, (node: HTMLIFrameElement | null) => void>());
+  const activeFrameId = React.useRef(0);
+  const framePool = React.useRef(createEditorFramePool<number>({
+    limit: framePoolLimit({ phone: /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent), deviceMemory: (navigator as Navigator & { deviceMemory?: number }).deviceMemory }),
+    confirmDirty: () => window.confirm(tr('unsaved')),
+    dispose: (entry) => { frames.current.delete(entry.value); setRetained((all) => all.filter((item) => item.id !== entry.value)); },
+  }));
+  const activePackedKey = React.useRef('');
+  const sectionByFrame = React.useRef(new Map<string, boolean>());
+  const readyFrames = React.useRef(new Set<string>());
   const [frameSrc, setFrameSrc] = React.useState('');
   const [frameKey, setFrameKey] = React.useState(0);
+  const nextFrameId = React.useRef(0);
   const [phase, setPhase] = React.useState<EditorState['phase']>('idle');
   const phaseRef = React.useRef(phase);
   phaseRef.current = phase;
@@ -126,6 +149,21 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, SolidCraftEdit
   const ensureGuard = () => { if (!guardRelease.current) guardRelease.current = holdUnsaved(tr('unsaved')); };
   const releaseGuard = () => { guardRelease.current?.(); guardRelease.current = null; };
   const unbind = () => { unbindFrame.current?.(); unbindFrame.current = null; };
+  const leaveActiveFrame = () => {
+    const key = activePackedKey.current;
+    if (!key) return;
+    if (dirty || pending || page.current.unsaved || framePool.current.get(key)?.dirty) {
+      readyFrames.current.delete(key);
+      sectionByFrame.current.delete(key);
+      framePool.current.forget(key); // The page's existing leave guard already confirmed this transition.
+    }
+    activePackedKey.current = '';
+  };
+  const dropRetainedFrames = () => {
+    for (const entry of framePool.current.entries()) framePool.current.forget(entry.key);
+    readyFrames.current.clear(); sectionByFrame.current.clear(); activePackedKey.current = '';
+    setRetained([]);
+  };
   const bindFrame = () => {
     unbind();
     const doc = frame.current?.contentDocument;
@@ -135,7 +173,7 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, SolidCraftEdit
     doc.addEventListener('keydown', mark, true);
     unbindFrame.current = () => { doc.removeEventListener('pointerdown', mark, true); doc.removeEventListener('keydown', mark, true); };
   };
-  const shut = (clearFrame = true) => { generation.current += 1; frameHandled.current = false; sectionActive.current = false; setPhase('idle'); if (clearFrame) setFrameSrc(''); };
+  const shut = (clearFrame = true) => { if (activePackedKey.current && (dirty || pending || page.current.unsaved)) framePool.current.markDirty(activePackedKey.current); generation.current += 1; packedTransport.current?.(); packedTransport.current = null; packedBytes.current = null; frameHandled.current = false; sectionActive.current = false; setPhase('idle'); if (clearFrame) setFrameSrc(''); };
   React.useLayoutEffect(() => { generation.current += 1; }, [props.ownershipEpoch]);
 
   const client = () => {
@@ -202,7 +240,7 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, SolidCraftEdit
     if (generation.current !== still) return;
     lastObservedRevision.current = savedRevision.current;
     await refresh(sdk, still);
-    if (generation.current === still) { loadedWhole.current = !!design.current?.whole; sectionActive.current = false; page.current.onOrigin?.(loadedWhole.current ? 'whole' : 'own'); setPhase('ready'); setDirty(false); setPending(false); bindFrame(); }
+    if (generation.current === still) { loadedWhole.current = !!design.current?.whole; if (activePackedKey.current) readyFrames.current.add(activePackedKey.current); sectionActive.current = sectionByFrame.current.get(activePackedKey.current) ?? false; page.current.onOrigin?.(loadedWhole.current ? 'whole' : 'own'); setPhase('ready'); setDirty(false); setPending(false); bindFrame(); }
   };
   const importText = async (sdk: SolidCraft, text: string, title: string, still: number) => {
     if (still !== generation.current) return;
@@ -213,23 +251,95 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, SolidCraftEdit
 
   /** Starts the editor anew with this design. */
   const restart = async (next: LoadedDesign, still: number) => {
+    packedTransport.current?.(); packedTransport.current = null;
     const address = new URL(EDITOR, window.location.origin);
     address.searchParams.set('embed', 'editor');
-    if ('link' in next) { fileUrl.current = await next.link(); address.searchParams.set('open', fileUrl.current); }
+    const key = 'link' in next && next.packed && !packedFallback.current
+      ? `${next.whole ? 'whole:' : 'own:'}${packedFrameKey({ modelId: next.packed.modelId, version: next.version, packed_sha256: next.packed.sha256 })}` : '';
+    const warm = key ? framePool.current.get(key) : undefined;
+    if (warm && 'link' in next && next.packed && !warm.dirty && readyFrames.current.has(key) && frames.current.has(warm.value)) {
+      activePackedKey.current = key;
+      frame.current = frames.current.get(warm.value)!;
+      packedBytes.current = null;
+      fileUrl.current = keptAddress(next.packed!.sha256, next.file);
+      names.current.given = keptName(next.packed!.sha256, next.file);
+      setFrameSrc(retained.find((slot) => slot.id === warm.value)?.src ?? '');
+      frameHandled.current = true;
+      setPhase('opening'); setFrameKey(warm.value);
+      void (async () => { await wait(0); if (still !== generation.current) return; await opened(await waitClient(still), still); })()
+        .catch((error) => { if (still === generation.current) { shut(); page.current.onError?.(message(error)); } });
+      return;
+    }
+    if ('link' in next) {
+      // Start the download and engine together. The iframe fetch bridge supplies the
+      // verified bytes at this exact same-origin .sc address before native startup.
+      packedBytes.current = next.packed && !packedFallback.current ? next.packed.bytes() : null;
+      packedBytes.current?.catch(() => undefined);
+      fileUrl.current = packedBytes.current
+        ? keptAddress(next.packed!.sha256, next.file)
+        : await next.link();
+      names.current.given = packedBytes.current ? keptName(next.packed!.sha256, next.file) : (next.file ?? '').replace(/\.sc$/, '');
+      address.searchParams.set('open', fileUrl.current);
+    }
     await renewKeptEditor(EDITOR);
     if (still !== generation.current) return;
+    if (key && framePool.current.get(key) && !(await framePool.current.release(key))) throw new Error(tr('unsaved'));
+    readyFrames.current.delete(key);
+    if (!key && framePool.current.entries().length >= framePoolLimit({ phone: /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent), deviceMemory: (navigator as Navigator & { deviceMemory?: number }).deviceMemory })) {
+      const oldest = framePool.current.entries()[0];
+      if (oldest && !(await framePool.current.release(oldest.key))) throw new Error(tr('unsaved'));
+    }
+    const id = ++nextFrameId.current;
+    if (key && !(await framePool.current.acquire(key, id))) throw new Error(tr('unsaved'));
+    activePackedKey.current = key;
     frameHandled.current = false;
-    setPhase('opening'); setFrameKey((old) => old + 1); setFrameSrc(address.href);
+    setPhase('opening'); setFrameKey(id); setFrameSrc(address.href);
+    setRetained((all) => [...all.filter((slot) => !!slot.key), { id, src: address.href, key }]);
   };
 
+  const useFrame = (node: HTMLIFrameElement | null) => {
+    if (!node) { packedTransport.current?.(); packedTransport.current = null; frame.current = null; return; }
+    if (frame.current === node && packedTransport.current) return;
+    if (node) frames.current.set(frameKey, node);
+    frame.current = node;
+    if (!node || !packedBytes.current || !design.current || !('link' in design.current) || !design.current.packed) return;
+    const still = generation.current;
+    packedTransport.current = installPackedFrameTransport({ frame: node, address: fileUrl.current,
+      expectedFrameURL: node.src, bytes: packedBytes.current, isCurrent: () => mounted.current && still === generation.current,
+      onFailure: (error) => {
+        if (!mounted.current || still !== generation.current || packedFallback.current) return;
+        if (/account changed|stale|denied|unauthor/i.test(message(error))) { shut(); page.current.onError?.(message(error)); return; }
+        if (activePackedKey.current) { readyFrames.current.delete(activePackedKey.current); framePool.current.forget(activePackedKey.current); }
+        packedFallback.current = true;
+        frameHandled.current = true; frame.current = null;
+        const retry = ++generation.current;
+        void restart(design.current!, retry).catch((error) => { if (retry === generation.current) { shut(); page.current.onError?.(message(error)); } });
+      } });
+  };
+  const useFrameLatest = React.useRef(useFrame);
+  useFrameLatest.current = useFrame;
+  activeFrameId.current = frameKey;
+  const refFor = (id: number) => {
+    let ref = frameRefs.current.get(id);
+    if (!ref) {
+      ref = (node) => {
+        if (node) frames.current.set(id, node); else frames.current.delete(id);
+        if (activeFrameId.current === id) useFrameLatest.current(node);
+      };
+      frameRefs.current.set(id, ref);
+    }
+    return ref;
+  };
+  React.useLayoutEffect(() => { const node = frames.current.get(frameKey); if (node) useFrame(node); }, [frameKey, retained]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // The editor is started once.  An original file (.sc) is named in its address, a design text is handed to it when it runs.
-  const onFrameLoad = () => {
+  const onFrameLoad = (event: React.SyntheticEvent<HTMLIFrameElement>) => {
     const openingGeneration = generation.current;
     const item = design.current;
     const win = frame.current?.contentWindow as EditorWindow | null;
-    if (phase !== 'opening' || !item || !win || !mounted.current || frameHandled.current) return;
+    if (event.currentTarget !== frame.current || phase !== 'opening' || !item || !win || !mounted.current || frameHandled.current) return;
     frameHandled.current = true;
-    if ('link' in item) {
+    if ('link' in item && !packedBytes.current) {
       // The link in the address lives two minutes, the first download may take longer: the editor gets a fresh one when it asks.
       const first = fileUrl.current;
       const fetchOwn = win.fetch.bind(win);
@@ -247,7 +357,7 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, SolidCraftEdit
       running = true;
       enter('opening');
       if ('text' in item) { await importText(sdk, item.text, item.title, still); return; }
-      const file = item.file ?? item.version;
+      const file = packedBytes.current ? fileUrl.current.split('/').pop()! : item.file ?? item.version;
       const stem = file.replace(/\.sc$/, '');
       let idleUntil = Date.now() + limit;
       let lastStatus = '';
@@ -270,6 +380,14 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, SolidCraftEdit
       .catch((e) => {
         if (!mounted.current || openingGeneration !== generation.current) return;
         const fail = (reason: unknown) => { shut(); page.current.onError?.(message(reason)); };
+        if ('link' in item && item.packed && !nativePackedFallback.current && !packedFallback.current) {
+          nativePackedFallback.current = true; packedFallback.current = true;
+          if (activePackedKey.current) { readyFrames.current.delete(activePackedKey.current); framePool.current.forget(activePackedKey.current); }
+          frameHandled.current = true; frame.current = null;
+          const retry = ++generation.current;
+          void restart(item, retry).catch((reason) => { if (retry === generation.current) fail(reason); });
+          return;
+        }
         if (!source || !running) { fail(e); return; }
         // The copy could not be opened: the stored design itself, once, in an editor started anew.
         void guarded(async (still) => {
@@ -284,30 +402,29 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, SolidCraftEdit
 
   const start = (version?: string) => {
     releaseGuard();
+    leaveActiveFrame();
     // Invalidate the previous owner before any ticket/load awaits. A slow old
     // response must never be able to install itself after a newer request.
     const requested = ++generation.current;
     void guarded(async (before) => {
-      const next = await page.current.load(version);
-      if (before !== generation.current || requested !== generation.current) return;
-      const still = requested;
-      unbind();
-      design.current = next; if (next.whole) loadedWhole.current = true; basedOn.current = next.version;
-      names.current = 'link' in next ? { given: (next.file ?? '').replace(/\.sc$/, ''), own: next.name } : { given: next.title, own: nameIn(next.text) };
-      savedRevision.current = ''; lastObservedRevision.current = '';
-      setDirty(false); setPending(false);
-      page.current.onParameters?.([], {});
-      try {
-        if (frame.current?.contentWindow && (frame.current.contentWindow as EditorWindow).solidcraft && 'text' in next) {
-          // The editor runs already: the design is opened in it, without a new start.
-          await importText(client(), next.text, next.title, still);
-          return;
+      await withFreshFrameAuthorization(() => page.current.load(version), async (next) => {
+        if (before !== generation.current || requested !== generation.current) return;
+        const still = requested;
+        unbind();
+        design.current = next; if (next.whole) loadedWhole.current = true; basedOn.current = next.version;
+        packedFallback.current = false; nativePackedFallback.current = false;
+        names.current = 'link' in next ? { given: next.packed ? keptName(next.packed.sha256, next.file) : (next.file ?? '').replace(/\.sc$/, ''), own: next.name } : { given: next.title, own: nameIn(next.text) };
+        savedRevision.current = ''; lastObservedRevision.current = '';
+        setDirty(false); setPending(false);
+        activePackedKey.current = '';
+        page.current.onParameters?.([], {});
+        try {
+          await restart(next, still);
+        } catch (e) {
+          if (still === generation.current) { shut(); page.current.onError?.(message(e)); }
         }
-        await restart(next, still);
-      } catch (e) {
-        if (still === generation.current) { shut(); page.current.onError?.(message(e)); }
-      }
-    }, 'opening', requested).catch((e) => { if (requested === generation.current) page.current.onError?.(message(e)); });
+      });
+    }, 'opening', requested).catch((e) => { if (requested === generation.current) { dropRetainedFrames(); shut(); page.current.onError?.(message(e)); } });
   };
 
   React.useEffect(() => {
@@ -315,11 +432,12 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, SolidCraftEdit
     if (open) { start(open.version); return; }
     generation.current += 1;
     loadedWhole.current = false;
-    unbind(); setDirty(false); setPending(false); shut(!props.retainFrameOnClose);
+    leaveActiveFrame(); unbind(); setDirty(false); setPending(false); shut(!props.retainFrameOnClose);
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
-  React.useEffect(() => { mounted.current = true; return () => { mounted.current = false; generation.current += 1; unbind(); releaseGuard(); }; }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  React.useEffect(() => { mounted.current = true; return () => { mounted.current = false; generation.current += 1; packedTransport.current?.(); packedTransport.current = null; unbind(); releaseGuard(); }; }, []); // eslint-disable-line react-hooks/exhaustive-deps
   React.useEffect(() => { if (!loadedWhole.current) onChanged?.(dirty); }, [dirty]); // eslint-disable-line react-hooks/exhaustive-deps
   React.useEffect(() => { onState?.({ phase, busy, pending }); }, [phase, busy, pending]); // eslint-disable-line react-hooks/exhaustive-deps
+  React.useEffect(() => { if (dirty && activePackedKey.current) framePool.current.markDirty(activePackedKey.current); }, [dirty]);
   React.useEffect(() => {
     if (openingNeedsGuard(dirty, !!props.unsaved, pending, busy, stage)) ensureGuard();
     else releaseGuard();
@@ -380,6 +498,7 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, SolidCraftEdit
       const result = await page.current.save(reply.text, basedOn.current, note);
       if (still !== generation.current) return;
       basedOn.current = result.version;
+      if (activePackedKey.current) framePool.current.markDirty(activePackedKey.current);
       await client().request('document.saved', { revision: reply.revision });
       savedRevision.current = revisionKey(reply);
       lastObservedRevision.current = savedRevision.current;
@@ -399,12 +518,15 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, SolidCraftEdit
       await client().execute('inspect.section', wholeSectionCommand(sectionActive.current));
       if (still !== generation.current) return;
       sectionActive.current = !sectionActive.current;
+      sectionByFrame.current.set(activePackedKey.current, sectionActive.current);
     }),
     during: (doing, job) => guarded(() => job(), doing),
   }));
 
   return <Box sx={{ width: '100%', height: '100%', position: 'relative' }}>
-    {frameSrc && <iframe key={frameKey} ref={frame} src={frameSrc} title={tr('title')} onLoad={onFrameLoad} style={{ width: '100%', height: '100%', border: 0 }} />}
+    {retained.map((slot) => { const activeFrame = !!frameSrc && slot.id === frameKey; return <iframe key={slot.id} ref={refFor(slot.id)} src={slot.src} title={tr('title')}
+      onLoad={activeFrame ? onFrameLoad : undefined} aria-hidden={!activeFrame} style={{ width: '100%', height: '100%', border: 0, position: activeFrame ? 'relative' : 'absolute', inset: 0,
+        visibility: activeFrame ? 'visible' : 'hidden', pointerEvents: activeFrame ? 'auto' : 'none' }} />; })}
     {!props.canEdit && !props.look && phase === 'ready' && <Box aria-label={tr('noRight')} tabIndex={0} onFocus={() => frame.current?.blur()}
       sx={{ position: 'absolute', inset: 0, zIndex: 1, bgcolor: 'transparent' }} />}
     {(busy || phase === 'opening') && <Box sx={{ position: 'absolute', inset: 0, bgcolor: 'rgba(0,0,0,.7)', color: 'white', p: 2, zIndex: 2 }}>

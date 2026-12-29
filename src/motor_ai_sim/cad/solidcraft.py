@@ -23,6 +23,8 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 #: the version the models are checked with; another one is reported by the checker, never used silently
 PINNED_VERSION = "0.75.0"
+FILES_SCHEMA = "motres-solidcraft-files/1"
+WHOLE_PACKING_REVISION = 2
 DEFAULT_TIMEOUT_S = 600
 JOINTS = {"command": "joint.list", "params": {}}
 
@@ -51,8 +53,8 @@ def _results(document: Any) -> List[dict]:
     return [r.get("result", r) if isinstance(r, dict) else r for r in rows]
 
 
-def _table(model: str) -> Dict[str, Any]:
-    """The table of a model file in either form the program writes: plain JSON, or packed with its drawings (``document.json`` inside)."""
+def read_document(model: str) -> Dict[str, Any]:
+    """Read a bounded JSON document from either stored SolidCraft form."""
     with open(model, "rb") as fh:
         raw = fh.read()
     if raw[:2] == b"PK":
@@ -67,9 +69,15 @@ def _table(model: str) -> Dict[str, Any]:
     if raw.lstrip()[:1] != b"{":
         return {}
     try:
-        return json.loads(raw).get("configs") or {}
+        document = json.loads(raw)
+        return document if isinstance(document, dict) else {}
     except ValueError as e:
         raise SolidCraftError("the model file cannot be read: %s" % e) from None
+
+
+def _table(model: str) -> Dict[str, Any]:
+    """The configuration table of a stored design."""
+    return read_document(model).get("configs") or {}
 
 
 def sizes(model: str, params: Optional[Mapping[str, str]]) -> Tuple[List[Dict[str, Any]], List[str]]:

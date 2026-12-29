@@ -8,6 +8,7 @@
 import { resolveLegalUrl, signupPayload, type LegalLang } from './legalLogic';
 import { isFramed } from './framed.ts';
 import { handoffFromLocation, ticketEmail } from './regionRedirect';
+import { shouldResetPackedSession } from '../modules/cadEditor/packedSession';
 
 const API = (import.meta.env.VITE_API_URL ?? 'http://localhost:8001').replace(/\/$/, '');
 
@@ -57,10 +58,12 @@ export function getStoredUser(): SessionUser | null {
 }
 
 export function storeSession(token: string, user: SessionUser): void {
+  const before = getStoredUser()?.email?.trim().toLowerCase() ?? '';
   try {
     localStorage.setItem(TOKEN_KEY, token);
     localStorage.setItem(USER_KEY, JSON.stringify(user));
   } catch { /* private mode — session just won't survive a reload */ }
+  if (before !== user.email.trim().toLowerCase()) notifyPackedReset();
 }
 
 /** Swap in a renewed token, keeping the stored user (sliding renewal). */
@@ -88,6 +91,22 @@ export function clearSession(reason = 'unknown', meResponse?: unknown): void {
     localStorage.removeItem(TOKEN_KEY);
     localStorage.removeItem(USER_KEY);
   } catch { /* ignore */ }
+  notifyPackedReset();
+}
+
+function notifyPackedReset(): void {
+  try {
+    window.dispatchEvent(new CustomEvent('packed-session-changed'));
+    localStorage.setItem('mas.auth.cacheReset', String(Date.now()) + '-' + String(Math.random()));
+  } catch { /* non-browser/private mode */ }
+}
+
+export function installPackedSessionSync(onReset: () => void): () => void {
+  const handler = (event: Event) => {
+    if (shouldResetPackedSession(event as StorageEvent)) onReset();
+  };
+  try { window.addEventListener('storage', handler); window.addEventListener('packed-cache-reset', onReset); } catch { return () => {}; }
+  return () => { try { window.removeEventListener('storage', handler); window.removeEventListener('packed-cache-reset', onReset); } catch {} };
 }
 
 /** The note left by the last clearSession, for the bug report. */

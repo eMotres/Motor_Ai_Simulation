@@ -612,6 +612,7 @@ def test_the_packed_copy_has_the_same_rights_as_the_source_and_is_traced(client)
     delivered = client.get(got.json()["path"]).content
     assert delivered == body
     assert got.json()["packed_sha256"] == hashlib.sha256(delivered).hexdigest()
+    assert got.json()["packed_size"] == len(delivered)
     assert got.json()["packed_sha256"] != got.json()["sha256"]
     (built / "open.json").write_text(json.dumps({**record, "model_sha256": "0" * 64}))
     assert call(client, "admin", "POST", path, json={}, headers=headers).status_code == 404
@@ -832,6 +833,7 @@ def test_packed_ticket_rechecks_disabled_issuer(client, monkeypatch):
     delivered = client.get(address).content
     assert delivered == data
     assert response.json()["packed_sha256"] == hashlib.sha256(delivered).hexdigest()
+    assert response.json()["packed_size"] == len(delivered)
     monkeypatch.setattr(users, "get_user", lambda email: {"email": email, "role": "admin", "disabled": True})
     assert client.get(address).status_code == 404
 

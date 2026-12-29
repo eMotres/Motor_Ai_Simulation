@@ -9,9 +9,9 @@ builds what is missing, one model at a time, and writes ``<out>/<model>/<version
 One model may serve several configurations of a motor (``configs`` in its ``model.json``, see ``configs_of``): each of them has the same
 three files and its own state in ``<out>/<model>/<version>/configs/<config>/``.  Other values in ``model.json`` ask for new files.
 
-After the files comes ``open.sc``, once per version: the stored design with its finished bodies, so the editor opens it without building every
-step again (``open.json`` beside it: state, sha256 of the stored design and of the file).  It is a copy to open fast, never the original: only
-the newest version of a model gets one, and a page that finds none, or one of another design, opens the stored version.
+Before building views, the worker makes ``open.sc`` for each newest text design: the stored design with finished bodies, so the editor opens
+without rebuilding on every step (``open.json`` records the source and artifact hashes). A missing or mismatched copy falls back to the
+stored source. An identical earlier source can supply verified packed and view artifacts without another build.
 
 It has its own image (``deploy/Dockerfile.solidcraft``), its own lock and its own folder.  The FreeCAD queue (``rebuild_queue``) is
 not read, not written and never waits for it.  The models are only read.  A failed version is not tried again by itself: store a
@@ -24,6 +24,7 @@ better version, or ``retry``.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -31,9 +32,12 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, NamedTuple, Optional, Tuple
+
+from motor_ai_sim.cad import solidcraft as SC
 
 #: a build of the largest model so far takes about 1 minute
 BUILD_LIMIT_S = 900
@@ -204,10 +208,123 @@ def _source(models: Path, model: str, version: str) -> Path:
     return source
 
 
+def _prior_folders(out: Path, model: str, version: str, config: str = "",
+                   models: Optional[Path] = None, source_sha: str = "") -> Iterator[Path]:
+    """Earlier versions of this model, in newest-first order."""
+    parent = Path(out) / model
+    current = version[:-3]
+    if not parent.is_dir() or parent.is_symlink():
+        return
+    for candidate in sorted(parent.iterdir(), reverse=True):
+        if not re.fullmatch(r"v\d{4}", candidate.name) or candidate.name >= current or candidate.is_symlink():
+            continue
+        if models is not None:
+            try:
+                previous_source = _source(models, model, candidate.name + ".sc")
+                if hashlib.sha256(previous_source.read_bytes()).hexdigest() != source_sha:
+                    continue
+            except (OSError, ValueError):
+                continue
+        try:
+            prior = folder(out, model, candidate.name + ".sc", config)
+        except ValueError:
+            continue
+        if prior.is_dir() and not prior.is_symlink():
+            yield prior
+
+
+def _verified_file(path: Path, recorded: dict) -> bool:
+    """Check both size and digest before reusing an artifact."""
+    if not path.is_file() or path.is_symlink() or not isinstance(recorded, dict):
+        return False
+    try:
+        size = recorded.get("bytes")
+        digest = recorded.get("sha256")
+        if (type(size) is not int or size < 0 or not isinstance(digest, str)
+                or re.fullmatch(r"[0-9a-f]{64}", digest) is None or path.stat().st_size != size):
+            return False
+        hashed = hashlib.sha256()
+        with path.open("rb") as source:
+            for block in iter(lambda: source.read(1024 * 1024), b""):
+                hashed.update(block)
+        return hashed.hexdigest() == digest
+    except OSError:
+        return False
+
+
+def _copy_verified(prior: Path, target: Path, records: dict[str, dict]) -> None:
+    """Publish copies only after each temporary file matches its source."""
+    target.mkdir(parents=True, exist_ok=True)
+    staged = []
+    try:
+        for name, recorded in records.items():
+            source = prior / name
+            with tempfile.NamedTemporaryFile(prefix=".reuse-", suffix=".tmp", dir=target, delete=False) as held:
+                temp = Path(held.name)
+            staged.append((temp, target / name))
+            shutil.copyfile(source, temp)
+            if not _verified_file(temp, recorded):
+                raise OSError("artifact changed during reuse")
+        for temp, destination in staged:
+            os.replace(temp, destination)
+    finally:
+        for temp, _ in staged:
+            temp.unlink(missing_ok=True)
+
+
+def _write_json_atomic(path: Path, record: dict) -> None:
+    with tempfile.NamedTemporaryFile(prefix=".reuse-", suffix=".json", dir=path.parent, delete=False) as held:
+        temporary = Path(held.name)
+    try:
+        temporary.write_text(json.dumps(record, ensure_ascii=False, indent=1), encoding="utf-8")
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+def _reuse_prior(out: Path, model: str, version: str, source_sha: str, config: str = "", parameters: Optional[Dict[str, str]] = None,
+                 program: str = SC.PINNED_VERSION, models: Optional[Path] = None) -> Optional[Dict[str, Any]]:
+    """Copy verified artifacts from an earlier version with identical source bytes."""
+    target = folder(out, model, version, config)
+    expected_parameters = parameters or {}
+    for old in _prior_folders(out, model, version, config, models, source_sha):
+        try:
+            if (old / "manifest.json").is_symlink() or (old / "state.json").is_symlink():
+                continue
+            manifest = json.loads((old / "manifest.json").read_text(encoding="utf-8"))
+            state = json.loads((old / "state.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError, TypeError):
+            continue
+        if (not isinstance(manifest, dict) or not isinstance(state, dict) or state.get("state") != "done"
+                or manifest.get("schema") != SC.FILES_SCHEMA or manifest.get("program") != program
+                or manifest.get("model_sha256") != source_sha
+                or manifest.get("parameters") != expected_parameters
+                or (state.get("parameters") or {}) != expected_parameters):
+            continue
+        records = manifest.get("files")
+        if not isinstance(records, dict) or any(
+            not _verified_file(old / name, records.get(name)) for name in ("model.step", "view.glb")
+        ):
+            continue
+        try:
+            _copy_verified(old, target, {name: records[name] for name in ("model.step", "view.glb")})
+            reused_manifest = {**manifest, "built_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                               "reused_from": old.parents[1].name if config else old.name}
+            _write_json_atomic(target / "manifest.json", reused_manifest)
+        except (OSError, ValueError):
+            continue
+        return _write_state(out, model, version, config, state="done", started_at=time.time(),
+                            finished_at=time.time(), interrupted=0, message="reused identical source",
+                            **({"parameters": expected_parameters} if expected_parameters else {}))
+    return None
+
+
 def build_one(models: Path, out: Path, model: str, version: str, config: str = "", parameters: Optional[Dict[str, str]] = None,
               cli: Optional[str] = None, limit: float = BUILD_LIMIT_S) -> Dict[str, Any]:
     source = _source(models, model, version)
     folder(out, model, version, config)
+    source_sha = hashlib.sha256(source.read_bytes()).hexdigest()
+    reused = _reuse_prior(out, model, version, source_sha, config, parameters, models=models)
+    if reused is not None: return reused
     before = read_state(out, model, version, config, parameters) or {}
     cut = int(before.get("interrupted") or 0) + (1 if before.get("state") in ("building", "lost") else 0)
     base = dict(started_at=round(time.time(), 3), interrupted=cut, **({"parameters": parameters} if parameters else {}))
@@ -287,14 +404,88 @@ def to_whole(models: Path, out: Path) -> List[Tuple[str, str]]:
         except (OSError, ValueError, TypeError):
             assembly = False
         rec = _artifact_record(out, m, v, "whole")
-        if assembly and rec.get("state") not in ("done", "failed"): rows.append((m, v))
+        if assembly and (rec.get("state") not in ("done", "failed") or
+                         rec.get("state") == "done" and rec.get("packing_revision") != SC.WHOLE_PACKING_REVISION):
+            rows.append((m, v))
     return rows
+
+
+def _reuse_open(out: Path, model: str, version: str, source_sha: str,
+                program: str, models: Optional[Path] = None) -> Optional[Dict[str, Any]]:
+    """Publish an earlier verified packed source for the same design and CLI."""
+    target = folder(out, model, version)
+    for prior in _prior_folders(out, model, version, models=models, source_sha=source_sha):
+        record_path = prior / "open.json"
+        if record_path.is_symlink():
+            continue
+        try:
+            record = json.loads(record_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, TypeError):
+            continue
+        if (not isinstance(record, dict) or record.get("state") != "done"
+                or record.get("model_sha256") != source_sha or record.get("program") != program
+                or not _verified_file(prior / "open.sc", record)):
+            continue
+        try:
+            _copy_verified(prior, target, {"open.sc": record})
+            updated = {**record, "state": "done", "source_sha256": source_sha,
+                       "message": "reused identical source", "at": round(time.time(), 3)}
+            _write_json_atomic(target / "open.json", updated)
+        except (OSError, ValueError):
+            continue
+        return updated
+    return None
+
+
+def reuse_saved_version(out: Path, model: str, version: str, source_sha: str) -> tuple[bool, bool]:
+    """Reuse a saved source's prior packed and view artifacts before queue polling."""
+    source_root = Path(out).parent / ("project_models" if Path(out).name == "project_files" else "models")
+    model_folder = source_root / model
+    # Each candidate is checked against its actual stored source bytes by
+    # _prior_folders; historical metadata is not necessarily complete.
+    try:
+        packed = _reuse_open(out, model, version, source_sha, SC.PINNED_VERSION, model_folder.parent) is not None
+    except (OSError, ValueError):
+        packed = False
+    try:
+        view = _reuse_prior(out, model, version, source_sha, models=model_folder.parent) is not None
+    except (OSError, ValueError):
+        view = False
+    model_record = model_folder / "model.json"
+    try:
+        if model_record.is_symlink():
+            raise ValueError("model record is a link")
+        meta = json.loads(model_record.read_text(encoding="utf-8"))
+        configs = configs_of(meta)
+    except (OSError, ValueError, TypeError):
+        configs = {}
+    for config, parameters in configs.items():
+        try:
+            view = _reuse_prior(out, model, version, source_sha, config, parameters,
+                                models=model_folder.parent) is not None or view
+        except (OSError, ValueError):
+            continue
+    return packed, view
+
+
+def _prune_packed(current: Path, whole: bool) -> None:
+    versions = sorted(x for x in current.parent.iterdir() if x.is_dir() and not x.is_symlink()
+                      and re.fullmatch(r"v\d{4}", x.name))
+    for old in versions[:-KEEP_PACKED]:
+        for name in (("whole.json", "whole.sc") if whole else ("open.json", "open.sc")):
+            (old / name).unlink(missing_ok=True)
 
 
 def pack_one(models: Path, out: Path, model: str, version: str, cli: Optional[str] = None, limit: float = BUILD_LIMIT_S,
              whole: bool = False) -> Dict[str, Any]:
     source = _source(models, model, version)
     d = folder(out, model, version)
+    source_sha = hashlib.sha256(source.read_bytes()).hexdigest()
+    if not whole:
+        reused = _reuse_open(out, model, version, source_sha, SC.PINNED_VERSION, models)
+        if reused is not None:
+            _prune_packed(d, whole=False)
+            return reused
     kind = "whole" if whole else "open"
     before = _artifact_record(out, model, version, kind)
     cut = int(before.get("interrupted") or 0) + (1 if before.get("state") == "building" else 0)
@@ -333,10 +524,7 @@ def pack_one(models: Path, out: Path, model: str, version: str, cli: Optional[st
         return write("failed", "The file could not be written: %s" % e)
     finally:
         shutil.rmtree(work, ignore_errors=True)
-    versions = sorted(x for x in d.parent.iterdir() if x.is_dir() and not x.is_symlink() and re.fullmatch(r"v\d{4}", x.name))
-    for old in versions[:-KEEP_PACKED]:
-        for name in (("whole.json", "whole.sc") if whole else ("open.json", "open.sc")):
-            (old / name).unlink(missing_ok=True)
+    _prune_packed(d, whole)
     return rec
 
 
@@ -351,7 +539,15 @@ def prune(out: Path, model: str, keep: int = KEEP) -> List[str]:
 
 def one_pass(models: Path, out: Path, cli: Optional[str] = None, all_versions: bool = False) -> int:
     n = 0
+    def pack_pending() -> None:
+        # A newly stored source has priority even during an existing view backlog.
+        for model, version in to_pack(models, out):
+            try: pack_one(models, out, model, version, cli=cli)
+            except OSError as e: print("%s %s open.sc: %s" % (model, version, e), flush=True)
+
+    pack_pending()
     for job in todo(models, out, all_versions=all_versions):
+        pack_pending()
         name = " ".join(x for x in job[:3] if x)
         try:
             rec = build_one(models, out, *job, cli=cli)
@@ -362,14 +558,8 @@ def one_pass(models: Path, out: Path, cli: Optional[str] = None, all_versions: b
             continue
         n += 1
         print("%s -> %s %s" % (name, rec["state"], rec["message"][:300]), flush=True)
-    for model, version in to_pack(models, out):                 # after the files, for which somebody may wait
-        try:
-            rec = pack_one(models, out, model, version, cli=cli)
-        except OSError as e:
-            print("%s %s open.sc: %s" % (model, version, e), flush=True)
-            continue
-        print("%s %s open.sc -> %s %s" % (model, version, rec["state"], rec["message"][:300]), flush=True)
     for model, version in to_whole(models, out):
+        pack_pending()
         try:
             rec = pack_one(models, out, model, version, cli=cli, whole=True)
         except OSError as e:

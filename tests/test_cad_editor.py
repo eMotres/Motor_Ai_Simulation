@@ -93,6 +93,7 @@ def test_admin_packed_ticket_hash_is_for_the_delivered_bytes(bridge):
     delivered = client.get(minted.json()["path"])
     assert delivered.status_code == 200 and delivered.content == packed
     assert minted.json()["packed_sha256"] == hashlib.sha256(delivered.content).hexdigest()
+    assert minted.json()["packed_size"] == len(packed)
 
 
 def test_minted_ticket_shared_storage_expiry_and_retention(bridge, monkeypatch):

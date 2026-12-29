@@ -207,3 +207,9 @@ test('preparation text exists in both languages at the key used by the page', ()
     assert.ok(locale.cad.wholeReadOnly.length > 0);
   }
 });
+
+test('a click in the model is no warning about unsaved changes', () => {
+  const page = readFileSync(new URL('../ProjectCadModels.tsx', import.meta.url), 'utf8');
+  assert.match(page, /const now = outcome\(\{[^}]*dirty: dirty \|\| typedUnsaved \|\| \(state\.pending && canSave\) \}\);/);
+  assert.match(page, /const ownSourceUnsaved = dirty \|\| state\.pending \|\| typedUnsaved;/);
+});

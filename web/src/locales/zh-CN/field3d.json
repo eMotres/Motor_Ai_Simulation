@@ -259,6 +259,8 @@
     "winding_A_rms": "三角形接法绕组中的电流（2026 年 12 月 27 日已更正：原先为正确值的 √3 倍）",
     "layout": "绕组排布",
     "layers": "绕组层数",
+    "bearings": "轴承",
+    "thermal_settings": "电机周围的冷却和温度",
     "other": "输入"
   },
   "matPart": {

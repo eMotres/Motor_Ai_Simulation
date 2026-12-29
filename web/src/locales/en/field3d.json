@@ -259,6 +259,8 @@
     "winding_A_rms": "current in the windings of a delta (corrected on 27 December 2026: it was √3 times too high)",
     "layout": "winding layout",
     "layers": "layers of the winding",
+    "bearings": "bearings",
+    "thermal_settings": "cooling and temperatures around the motor",
     "other": "inputs"
   },
   "matPart": {

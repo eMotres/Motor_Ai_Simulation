@@ -152,7 +152,7 @@ def validate(raw: Mapping[str, Any]) -> Dict[str, Any]:
         if not isinstance(nested, Mapping):
             bad.append(problem("coupled", "object", "coupled settings must be an object"))
             nested = {}
-        for key in nested.keys() - {"solve_to", "max_passes", "tol_k", "damping", "thermal_settings", "limits"}:
+        for key in nested.keys() - {"solve_to", "max_passes", "tol_k", "damping", "thermal_settings", "limits", "bearings"}:
             bad.append(problem("coupled." + str(key), "unknown", "unknown coupled setting %s" % key))
         solve_to = nested.get("solve_to", "steady")
         if solve_to not in ("steady", "continuous"):
@@ -173,6 +173,11 @@ def validate(raw: Mapping[str, Any]) -> Dict[str, Any]:
         out["coupled"] = {"solve_to": solve_to, **values}
         if isinstance(thermal, Mapping):
             out["coupled"]["thermal_settings"] = dict(thermal)
+        bearings = nested.get("bearings")
+        if "bearings" in nested and not isinstance(bearings, Mapping):
+            bad.append(problem("coupled.bearings", "object", "bearings must be an object"))
+        if isinstance(bearings, Mapping):
+            out["coupled"]["bearings"] = dict(bearings)
         if "limits" in nested:
             limits = nested["limits"]
             if not isinstance(limits, Mapping):

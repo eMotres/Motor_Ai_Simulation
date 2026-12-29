@@ -232,7 +232,7 @@ def test_the_image_has_every_module_the_worker_needs(tmp_path):
     assert out.returncode == 0 and out.stdout.startswith(str(tmp_path)), out.stderr
     assert re.search(r"SOLIDCRAFT_SHA256=[0-9a-f]{64}\n", text) and "USER 10001:10001" in text
     unit = (ROOT / "deploy" / "systemd" / "motres-solidcraft.service").read_text(encoding="utf-8")
-    for word in ("--network none", "--read-only", "--cap-drop ALL", "--memory 3g", "/models:ro"):
+    for word in ("--network none", "--read-only", "--cap-drop ALL", "--memory 5g", "/models:ro"):
         assert word in unit
 
 

@@ -143,8 +143,6 @@ def test_public_cad_tangential_pieces_have_signed_rotated_pole_copies(monkeypatc
     magnets = motor.get_2d_polygons(rotor_angle_deg=0.0)["magnets"]
     assert tuple(cad._POLY_CACHE) == cache_before
     assert len(magnets) > 14
-    vectors = canonical_pm_vectors({"magnets": magnets}, num_poles=14)
-    assert len(vectors) == len(magnets)
     per_pole = len(magnets) // 14
     for i in range(14):
         assert all(magnets[i * per_pole + j][1] == (-1 if i % 2 == 0 else 1)
@@ -163,6 +161,12 @@ def test_public_cad_tangential_pieces_have_signed_rotated_pole_copies(monkeypatc
             reference = rotate(exact[j][0], 360.0 * i / 14,
                                origin=(0, 0))
             assert exact[i * exact_per_pole + j][0].symmetric_difference(reference).area < 1e-10
+    # The directions come from the exact pieces.  After the weld of this small
+    # machine the pieces differ by more than the guard's 0.1 % of area; the
+    # guard then refuses and the full calculation is used, which is intended.
+    assert len(canonical_pm_vectors({"magnets": exact}, num_poles=14)) == len(exact)
+    with pytest.raises(SixthStaticRefused, match="piece areas differ"):
+        canonical_pm_vectors({"magnets": magnets}, num_poles=14)
 
 
 def test_private_circle_grid_preserves_native_default_and_all_public_periods():

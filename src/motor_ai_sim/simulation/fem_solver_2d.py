@@ -6055,7 +6055,8 @@ def _fem_transient_sliding_band_once(
 
     # ── Build the two halves ONCE ────────────────────────────────────────
     _cancel_point("CAD polygons")
-    if _exact_active and float(geo.get("magnet_lamination_tan", 0.0) or 0.0) > 0.1:
+    if _exact_active:
+        # Every cell of the repeated mesh needs the same circle stations, with or without magnet segments.
         from .exact_repeated_2d import exact_segmented_motor
         motor = exact_segmented_motor(CadQueryMotor)()
     else:

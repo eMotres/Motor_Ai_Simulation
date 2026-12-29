@@ -46,7 +46,7 @@ def test_project_page_compares_evaluated_numbers_and_keeps_board_free(client):
     assert changed.status_code == 409
     assert changed.json()["detail"]["code"] == "profile_locked"
     assert "stator_diameter" in changed.json()["detail"]["message"]
-    assert [p.name for p in (client.models / motor_id).glob("v????.sc")] == ["v0001.sc", "v0002.sc"]
+    assert sorted(p.name for p in (client.models / motor_id).glob("v????.sc")) == ["v0001.sc", "v0002.sc"]
     board_id = new(client, title="Board")
     from tests.test_project_cad import plate
     assert save(client, board_id, 1, plate(8)).status_code == 200
@@ -145,19 +145,31 @@ def test_audit_failure_refuses_publication_and_keeps_grant(gated, monkeypatch):
     route = "/api/cad-editor/models/synthetic"
     assert client.post(route + "/profile-unlock", headers=who["owner"],
                        json={"die": "d", "reason": "Review"}).status_code == 200
+    grant_file = model / ".profile-unlock.json"
+    original_grant = grant_file.read_bytes()
     def broken_audit(*_args, **_kwargs):
         raise OSError("audit unavailable")
-    monkeypatch.setattr(CE, "_profile_audit", broken_audit)
-    refused = client.put(route, headers=who["owner"],
-                         json={"based_on": "v0001.sc", "text": motor(41)})
+    with monkeypatch.context() as patch:
+        patch.setattr(CE, "_profile_audit", broken_audit)
+        refused = client.put(route, headers=who["owner"],
+                             json={"based_on": "v0001.sc", "text": motor(41)})
     assert refused.status_code == 503
     assert not (model / "v0002.sc").exists()
-    assert profile_unlock.current(model, users.get_user("owner@example.test"), "d", "v0001.sc")
+    assert grant_file.read_bytes() == original_grant
+    from motor_ai_sim import auth
+    owner = auth.resolve_user(who["owner"]["Authorization"])
+    grant = profile_unlock.current(model, owner, "d", "v0001.sc")
+    assert grant and not grant["used"]
+    saved = client.put(route, headers=who["owner"],
+                       json={"based_on": "v0001.sc", "text": motor(41)})
+    assert saved.status_code == 200, saved.text
+    assert profile_unlock.current(model, owner, "d", "v0001.sc") is None
+    assert json.loads(grant_file.read_text(encoding="utf-8"))["used"] is True
 
 
 def test_agent_admin_and_delegated_admin_cannot_unlock(gated):
     client, model, who = gated
-    users.create_agent_user("admin-agent@example.test", role="admin")
+    users.create_agent_user("admin-agent@example.test", role="engineer")
     assert not profile_unlock.person_admin({"email": "admin-agent@example.test", "role": "admin"})
     admin_key = agent_keys.create_key("admin-agent@example.test", "admin test", scopes=["web_api"])[0]
     admin_agent = client.post("/api/cad-editor/models/synthetic/profile-unlock",
@@ -285,6 +297,37 @@ def test_adoption_refuses_changed_profile_history(client):
     result = call(client, "admin", "POST", "/adopt", json={"entry": "synthetic_source"})
     assert result.status_code == 409
     assert not json.loads((source / "model.json").read_text(encoding="utf-8")).get("moved_to")
+
+
+def test_unregistered_model_uses_its_previous_version_as_profile_baseline(tmp_path):
+    model = tmp_path / "unregistered"
+    model.mkdir()
+    (model / "v0001.sc").write_text(motor(40), encoding="utf-8")
+    unchanged = CE._save_locked(model, "v0001.sc", CE._check_design(motor("40.0 mm")))
+    assert unchanged["version"] == "v0002.sc"
+    assert not (model / "model.json").exists()
+    from fastapi import HTTPException
+    import pytest
+    with pytest.raises(HTTPException) as error:
+        CE._save_locked(model, "v0002.sc", CE._check_design(motor(41)))
+    assert error.value.status_code == 409
+    assert error.value.detail["code"] == "profile_locked"
+    assert not (model / "v0003.sc").exists()
+
+
+def test_corrupt_adjacent_model_metadata_refuses_save(tmp_path):
+    from fastapi import HTTPException
+    import pytest
+    model = tmp_path / "damaged"
+    model.mkdir()
+    (model / "v0001.sc").write_text(motor(40), encoding="utf-8")
+    model_file = model / "model.json"
+    for bad in ("{", "[]", json.dumps({"id": "another", "title": "Motor"})):
+        model_file.write_text(bad, encoding="utf-8")
+        with pytest.raises(HTTPException) as error:
+            CE._save_locked(model, "v0001.sc", CE._check_design(motor(40)))
+        assert error.value.status_code == 409
+        assert not (model / "v0002.sc").exists()
 
 
 def test_unreadable_base_refuses_page_and_assembly_pins(assembly_client):

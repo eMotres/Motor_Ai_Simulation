@@ -90,7 +90,9 @@ def _model(mid: str) -> tuple[Path, dict[str, Any]]:
     except (OSError, ValueError):
         raise HTTPException(404, "model not found")
     if (not isinstance(data, dict) or data.get("id") != mid
-            or not all(isinstance(data.get(k), str) and data[k] for k in ("title", "config", *(("die",) if "die" in data else ())))):
+            or not isinstance(data.get("title"), str) or not data["title"]
+            or ("config" in data and (not isinstance(data.get("config"), str) or not data["config"]))
+            or ("die" in data and (not isinstance(data.get("die"), str) or not data["die"]))):
         raise HTTPException(404, "model not found")
     # Without "die" the model is no motor of the catalogue (a vehicle, a robot arm): it has no application values.
     if any("/" in data[k] or "\\" in data[k] or data[k] in (".", "..") for k in ("die", "config") if k in data):
@@ -630,7 +632,9 @@ def _geometry(meta: dict[str, Any]) -> list[dict[str, Any]]:
     from motor_ai_sim.routes.fusion import _map_doc, _specs
     from motor_ai_sim.workspace import resolve_config_file, resolve_die_dir
 
-    die, config = meta["die"], meta["config"]
+    die, config = meta.get("die"), meta.get("config")
+    if not die or not config:
+        raise HTTPException(404, "model geometry source not found")
     die_dir = resolve_die_dir(die)
     cfg_file = resolve_config_file(die, config)
     die_file = die_dir / "die.yaml" if die_dir is not None else None
@@ -884,13 +888,26 @@ def _store(p: Path, versions: list[Path], based: Any, content: bytes, meta: dict
         raise HTTPException(409, "based_on is not the newest version")
     if not versions:
         raise HTTPException(409, "model has no imported design")
-    model = _model(p.name)[1] if not p.name.startswith("prj-") else _project_model(p.name)[1]
-    from motor_ai_sim.development import profile_unlock
+    # Version writers already hold the model lock and have passed their route's
+    # access gate.  Use the record beside these versions; a legacy, unregistered
+    # folder has no catalogue identity and uses its own previous version.
+    model_file = p / "model.json"
+    if model_file.is_symlink():
+        raise HTTPException(409, "Stored model metadata cannot be read")
     try:
-        new_doc = profile_lock.parse_design(content)
-        locked = profile_lock.locked_model(model, new_doc)
-    except profile_lock.ProfileLockError as exc:
-        raise HTTPException(422, str(exc)) from exc
+        model = json.loads(model_file.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        model = {}
+    except (OSError, ValueError) as exc:
+        raise HTTPException(409, "Stored model metadata cannot be read") from exc
+    else:
+        if (not isinstance(model, dict) or model.get("id") != p.name
+                or not isinstance(model.get("title"), str) or not model["title"]
+                or any(k in model and (not isinstance(model[k], str) or not model[k])
+                       for k in ("die", "config"))
+                or (p.name.startswith("prj-") and not isinstance(model.get("projects"), list))):
+            raise HTTPException(409, "Stored model metadata is invalid")
+    from motor_ai_sim.development import profile_unlock
     source = versions[-1]
     try:
         source_meta = _meta(source)
@@ -901,6 +918,11 @@ def _store(p: Path, versions: list[Path], based: Any, content: bytes, meta: dict
         base_doc = profile_lock.parse_design(source_bytes)
     except (OSError, profile_lock.ProfileLockError) as exc:
         raise HTTPException(409, "The base version cannot be read: %s" % exc) from exc
+    try:
+        new_doc = profile_lock.parse_design(content)
+        locked = profile_lock.locked_model(model, new_doc)
+    except profile_lock.ProfileLockError as exc:
+        raise HTTPException(422, str(exc)) from exc
     locked = locked or profile_lock.locked_model(model, base_doc)
     grant_record = None
     change_record = None

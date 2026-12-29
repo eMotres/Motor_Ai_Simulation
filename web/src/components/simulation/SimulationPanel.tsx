@@ -8,6 +8,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { healPanelSettingsFromActiveDuty, panelSettingsMissing } from '../../lib/dutySnapshot';
 import { whenVisible } from '../../lib/pageVisible';
+import { pollDelay } from '../../lib/pollDelay';
 import {
   Box, Typography, TextField, Button, Chip, Divider,
   LinearProgress, Alert, Tooltip, IconButton, Paper,
@@ -887,6 +888,7 @@ const SimulationPanel: React.FC<{ active?: boolean }> = ({ active = false }) => 
   useEffect(() => {
     let alive = true;
     let timer = 0;
+    let failures = 0;
     const sig = (f: FieldBusy | null) => (f
       ? `${f.solving}/${f.queued}/` + (f.items || [])
           .map(i => `${i.key_short}:${i.state}:${Math.round(i.since_s / 5)}`)
@@ -896,15 +898,24 @@ const SimulationPanel: React.FC<{ active?: boolean }> = ({ active = false }) => 
       if (!alive) return;
       await whenVisible();              // a hidden tab polls nothing (lib/pageVisible)
       if (!alive) return;
+      let retryAfter: string | null = null;
       try {
         const r = await fetch(`${API}/api/simulation/physics/fem_transient/progress`);
         if (r.ok) {
           const j = await r.json();
+          failures = 0;
           const next: FieldBusy | null = (j && j.field_busy) ? j.field_busy : null;
           if (alive) setFieldBusy(prev => (sig(prev) === sig(next) ? prev : next));
         }
-      } catch { /* polling errors are not user-facing */ }
-      if (alive) timer = window.setTimeout(tick, fieldJobs > 0 ? 2000 : 4000);
+        if (!r.ok) {
+          failures = Math.min(failures + 1, 99);
+          retryAfter = r.headers.get('Retry-After');
+        }
+      } catch { /* polling errors are not user-facing */
+        failures = Math.min(failures + 1, 99);
+      }
+      if (alive) timer = window.setTimeout(tick, pollDelay(fieldJobs > 0 ? 2000 : 4000, failures,
+        retryAfter));
     };
     tick();
     return () => { alive = false; window.clearTimeout(timer); };

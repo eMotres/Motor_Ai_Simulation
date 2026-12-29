@@ -58,6 +58,7 @@ test('CAD view selection keeps the newest build state and previous ready view di
   assert.equal(result.ready.files.view_sha256, 'ready');
   assert.equal(chooseCadView([{ version: 10, files: { state: 'building', message: '' } }]).ready, null);
   assert.equal(chooseCadView([{ version: 11, files: { state: 'done', message: '', view_sha256: 'new' } }]).ready.version, 11);
+  assert.equal(chooseCadView([{ version: 12, files: { state: 'done', empty: true, message: 'no own bodies' } }]).ready.version, 12);
   assert.equal(failedCadFallback(true, { version: 4, state: 'failed' }, { version: 2, state: 'done' }), true);
   assert.equal(failedCadFallback(false, { version: 4, state: 'failed' }, { version: 2, state: 'done' }), false, 'SolidCraft is showing the design');
   assert.equal(failedCadFallback(true, { version: 4, state: 'building' }, { version: 2, state: 'done' }), false);

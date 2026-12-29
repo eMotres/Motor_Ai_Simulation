@@ -172,3 +172,87 @@ def test_differences_are_grouped_and_a_negative_zero_is_no_difference():
         return dict(id="Part_%d" % i, label=label, path=[], volume=vol, bbox=[0, 0, 0, 1, 1, 1], centroid=[x, 0.0, 0.0])
     d = B.differences([row(1, "Core", 9.0), row(2, "Rotor", 5.0)], [row(1, "Stator:1", 9.0, -0.001), row(2, "Rotor:1", 4.0)])
     assert d["equal"] == 1 and d["only_new"] == [dict(name="Rotor", volume_mm3=4.0, count=1)] and len(d["only_present"]) == 1
+
+
+def glb_with_faces():
+    doc, blob = V.read_glb(glb())
+    indices = np.array([vertex for face in FACES for triangle in ((face[0], face[1], face[2]), (face[0], face[2], face[3])) for vertex in triangle], dtype="<u2")
+    raw = indices.tobytes()
+    for mesh in doc["meshes"]:
+        view = len(doc["bufferViews"])
+        doc["bufferViews"].append(dict(buffer=0, byteOffset=len(blob), byteLength=len(raw)))
+        doc["accessors"].append(dict(bufferView=view, componentType=5123, count=len(indices), type="SCALAR"))
+        mesh["primitives"][0]["indices"] = len(doc["accessors"]) - 1
+        blob += raw
+    doc["buffers"][0]["byteLength"] = len(blob)
+    return V.write_glb(doc, blob)
+
+
+def test_named_fine_omission_keeps_original_glb_geometry():
+    fine = obj(BODIES[1:])
+    full = obj(BODIES)
+    with pytest.raises(V.ViewError, match="GLB has 3 bodies, the OBJ 2"):
+        V.light_view(glb_with_faces(), fine, full)
+    data, info = V.light_view(glb_with_faces(), fine, full, missing_fine=("Body1",))
+    assert info["bodies"] == 3
+    assert info["glb_fallback_bodies"] == ["Body1"]
+    doc, _ = V.read_glb(data)
+    nodes = [node for node in doc["nodes"] if "mesh" in node]
+    assert len(nodes) == 3
+    primitive = doc["meshes"][nodes[0]["mesh"]]["primitives"][0]
+    assert doc["accessors"][primitive["attributes"]["POSITION"]]["count"] == 8
+
+
+def test_named_omission_must_be_exact_and_unambiguous():
+    with pytest.raises(V.ViewError, match="exactly one GLB body"):
+        V.light_view(glb(), obj(BODIES[:1]), missing_fine=("Body2",))
+    with pytest.raises(V.ViewError, match="reported as omitted"):
+        V.light_view(glb(), obj(BODIES), missing_fine=("Body1",))
+    with pytest.raises(V.ViewError, match="not in the OBJ"):
+        V.light_view(glb(), obj([MOVED[1], BODIES[2]]), missing_fine=("Body1",))
+
+
+def test_omitted_later_instance_uses_original_shared_mesh():
+    doc, blob = V.read_glb(glb_with_faces())
+    doc["nodes"][6]["name"] = "Body3"
+    source = V.write_glb(doc, blob)
+    fine = obj(BODIES[:2])
+    coarse = obj([*BODIES[:2], ("Body3", BODIES[2][1])])
+    data, info = V.light_view(source, fine, coarse, missing_fine=("Body3",))
+    out, _ = V.read_glb(data)
+    nodes = [node for node in out["nodes"] if "mesh" in node]
+    assert len(nodes) == 3 and nodes[1]["mesh"] == nodes[2]["mesh"]
+    primitive = out["meshes"][nodes[1]["mesh"]]["primitives"][0]
+    assert out["accessors"][primitive["attributes"]["POSITION"]]["count"] == 8
+    assert info["triangles"] == 36
+    assert info["glb_fallback_bodies"] == ["Body2", "Body3"]
+
+
+def test_coarse_omission_uses_fine_and_unknown_omission_is_refused():
+    source = glb_with_faces()
+    data, info = V.light_view(source, obj(BODIES), obj(BODIES[1:]), missing_coarse=("Body1",))
+    assert info["bodies"] == 3 and "glb_fallback_bodies" not in info
+    doc, _ = V.read_glb(data)
+    node = next(node for node in doc["nodes"] if "mesh" in node)
+    primitive = doc["meshes"][node["mesh"]]["primitives"][0]
+    assert doc["accessors"][primitive["attributes"]["POSITION"]]["count"] > 8
+    with pytest.raises(V.ViewError, match="exactly one GLB body: Absent"):
+        V.light_view(source, obj(BODIES[1:]), missing_fine=("Absent",))
+    with pytest.raises(V.ViewError, match="without a coarse OBJ"):
+        V.light_view(source, obj(BODIES), missing_coarse=("Body1",))
+    with pytest.raises(V.ViewError, match="GLB has 3 bodies, the OBJ 4"):
+        V.light_view(source, obj([*BODIES, ("Extra", box((1, 1, 1), (100, 0, 0)))]))
+
+
+def test_fallback_keeps_multiple_colours_and_rejects_empty_glb_triangles():
+    source, blob = V.read_glb(glb_with_faces())
+    source["meshes"][0]["primitives"].append({**source["meshes"][0]["primitives"][0], "material": 1})
+    missing = obj(BODIES[1:])
+    data, _ = V.light_view(V.write_glb(source, blob), missing, missing, missing_fine=("Body1",), missing_coarse=("Body1",))
+    out, _ = V.read_glb(data)
+    node = next(node for node in out["nodes"] if "mesh" in node)
+    assert [p["material"] for p in out["meshes"][node["mesh"]]["primitives"]] == [0, 1]
+    source["meshes"][0]["primitives"][0]["indices"] = len(source["accessors"])
+    source["accessors"].append(dict(bufferView=2, componentType=5123, count=0, type="SCALAR"))
+    with pytest.raises(V.ViewError, match="Body1 has no valid GLB triangles"):
+        V.light_view(V.write_glb(source, blob), missing, missing, missing_fine=("Body1",), missing_coarse=("Body1",))

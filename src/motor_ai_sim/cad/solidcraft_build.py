@@ -34,11 +34,15 @@ FINE_MM, COARSE_MM = 0.05, 0.1
 SCHEMA = SC.FILES_SCHEMA
 
 
+class EmptyDesignError(SC.SolidCraftError):
+    """The design has no bodies of its own; pinned assembly parts remain separate."""
+
+
 def _sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def export(model: str, outs: List[str], extra: List[str], cli: Optional[str], script: Optional[str] = None) -> None:
+def export(model: str, outs: List[str], extra: List[str], cli: Optional[str], script: Optional[str] = None) -> str:
     argv = SC.command_line(cli) + ["run"] + ([script] if script else []) + ["--in", os.path.abspath(model)]
     for o in outs:
         argv += ["--out", o]
@@ -49,10 +53,24 @@ def export(model: str, outs: List[str], extra: List[str], cli: Optional[str], sc
     except OSError as e:
         raise SC.SolidCraftError("solidcraft-cli could not be started: %s" % e) from None
     if done.returncode or not all(os.path.isfile(o) for o in outs):
+        detail = (done.stderr or "").strip()
+        if done.returncode and detail.lower() in ("nothing to export: the design has no bodies",
+                                                     "error: nothing to export: the design has no bodies"):
+            raise EmptyDesignError("the design has no bodies")
         raise SC.SolidCraftError("solidcraft-cli stopped with code %s: %s" % (done.returncode, (done.stderr or "").strip()[-600:]))
+    return done.stderr or ""
 
 
-def build(model: str, out: str, cli: Optional[str] = None, parameters: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
+def _omitted_bodies(stderr: str, output: str) -> tuple[str, ...]:
+    """Names explicitly reported absent from this OBJ by the converter itself."""
+    prefix = os.path.abspath(output) + ": warning: body "
+    marker = " is NOT in this file, it could not be meshed:"
+    return tuple(line[len(prefix):].split(marker, 1)[0] for line in stderr.splitlines()
+                 if line.startswith(prefix) and marker in line[len(prefix):]
+                 and line[len(prefix):].split(marker, 1)[0])
+
+
+def build(model: str, out: str, cli: Optional[str] = None, parameters: Optional[Dict[str, str]] = None, assembly_sha256: Optional[str] = None) -> Dict[str, Any]:
     raw = Path(model).read_bytes()
     with tempfile.TemporaryDirectory(prefix="scb_") as tmp:
         f = {n: os.path.join(tmp, n) for n in ("model.step", "model.glb", "fine.obj", "coarse.obj", "view.glb")}
@@ -62,11 +80,23 @@ def build(model: str, out: str, cli: Optional[str] = None, parameters: Optional[
         script = os.path.join(tmp, "row.json") if first else None
         if script:
             Path(script).write_text(json.dumps({"commands": first}), encoding="utf-8")
-        export(source, [f["model.step"], f["model.glb"]], sizes, cli, script)
+        try:
+            export(source, [f["model.step"], f["model.glb"]], sizes, cli, script)
+        except EmptyDesignError:
+            if not assembly_sha256 or not re.fullmatch(r"[0-9a-f]{64}", assembly_sha256):
+                raise SC.SolidCraftError("the design has no bodies and no pinned parts") from None
+            os.makedirs(out, exist_ok=True)
+            man = dict(schema=SCHEMA, state="empty", assembly_sha256=assembly_sha256, model_sha256=hashlib.sha256(raw).hexdigest(),
+                       program=SC.version(cli), parameters=dict(parameters or {}), files={},
+                       built_at=datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"))
+            Path(out, "manifest.json").write_text(json.dumps(man, indent=1), encoding="utf-8")
+            return man
         flat = sizes + ["--flat-faces", "compact", "--curved-faces", "chord", "--chord"]
-        export(source, [f["fine.obj"]], flat + [str(FINE_MM)], cli, script)
-        export(source, [f["coarse.obj"]], flat + [str(COARSE_MM)], cli, script)
-        view, info = V.light_view(*(Path(f[n]).read_bytes() for n in ("model.glb", "fine.obj", "coarse.obj")))
+        fine_stderr = export(source, [f["fine.obj"]], flat + [str(FINE_MM)], cli, script)
+        coarse_stderr = export(source, [f["coarse.obj"]], flat + [str(COARSE_MM)], cli, script)
+        view, info = V.light_view(*(Path(f[n]).read_bytes() for n in ("model.glb", "fine.obj", "coarse.obj")),
+                                  missing_fine=_omitted_bodies(fine_stderr, f["fine.obj"]),
+                                  missing_coarse=_omitted_bodies(coarse_stderr, f["coarse.obj"]))
         Path(f["view.glb"]).write_bytes(view)
         names = ["model.step", "view.glb"]
         man = dict(schema=SCHEMA, model_sha256=hashlib.sha256(raw).hexdigest(), program=SC.version(cli), parameters=dict(parameters or {}), **info,
@@ -205,6 +235,7 @@ def main(argv=None) -> int:
     ap.add_argument("--root-model")
     ap.add_argument("--root-version")
     ap.add_argument("--cli")
+    ap.add_argument("--assembly-sha256")
     a = ap.parse_args(argv)
     if not all("=" in x for x in a.param):
         ap.error("--param needs NAME=VALUE")
@@ -215,7 +246,7 @@ def main(argv=None) -> int:
             if not a.models or not a.root_model or not a.root_version: ap.error("--whole needs --models, --root-model and --root-version")
             man = pack_whole(a.model, a.out, str(a.models), a.root_model, a.root_version, a.cli)
         else:
-            man = pack(a.model, a.out, a.cli) if a.packed else build(a.model, a.out, a.cli, dict(x.split("=", 1) for x in a.param))
+            man = pack(a.model, a.out, a.cli) if a.packed else build(a.model, a.out, a.cli, dict(x.split("=", 1) for x in a.param), a.assembly_sha256)
     except (SC.SolidCraftError, V.ViewError) as e:
         print("refused: %s" % e, file=sys.stderr)
         return 1

@@ -656,6 +656,8 @@ def _verified_view(p: Path, model_id: str, number: int) -> tuple[Path, dict]:
         source_hash = _digest(source)
         view_hash = _digest(view)
         file_row = manifest["files"]["view.glb"]
+        if manifest.get("state") == "empty":
+            raise ValueError("empty manifest has no view")
         if (source_hash != CE._meta(source).get("sha256") or source_hash != manifest["model_sha256"]
                 or view_hash != file_row["sha256"] or view.stat().st_size != file_row["bytes"]):
             raise ValueError("hash mismatch")
@@ -678,6 +680,29 @@ def files_state(p: Path, model_id: str, number: int) -> dict:
         if key in state: out[key] = state[key]
     if state.get("state") == "done":
         try:
+            source = _version_file(p, number)
+            job = _main_job(p, number)
+            base = CE.solidcraft_queue.folder(_files_root(), *job[:3])
+            manifest_path = base / "manifest.json"
+            root = _files_root().resolve()
+            if base.is_symlink() or manifest_path.is_symlink() or not manifest_path.resolve().is_relative_to(root):
+                raise ValueError("unsafe manifest")
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            if not isinstance(manifest, dict):
+                raise ValueError("invalid manifest")
+            if manifest.get("state") == "empty":
+                digest = CE.solidcraft_queue.assembly_sha_for(source)
+                if (digest is None or manifest.get("assembly_sha256") != digest
+                        or manifest.get("model_sha256") != _digest(source)
+                        or manifest.get("model_sha256") != CE._meta(source).get("sha256")
+                        or manifest.get("schema") != CE.solidcraft_queue.SC.FILES_SCHEMA
+                        or manifest.get("program") != CE.solidcraft_queue.SC.PINNED_VERSION
+                        or manifest.get("parameters") != (job[3] if len(job) > 3 else {})
+                        or manifest.get("files") != {}):
+                    raise ValueError("empty manifest mismatch")
+                out["empty"] = True
+                out["built_at"] = manifest.get("built_at")
+                return out
             _, manifest = _verified_view(p, model_id, number)
             out["view_sha256"] = manifest["files"]["view.glb"]["sha256"]
             out["built_at"] = manifest.get("built_at")

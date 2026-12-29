@@ -11,7 +11,7 @@ export interface CadModel { id: string; title: string; version: number; publishe
 export interface CadModelList { models: CadModel[]; can_edit: boolean; can_publish: boolean }
 export interface CadVersion { number: number; at: string; author: string; note: string; size: number; based_on: number | null; state: 'published' | 'draft'; packed_sha256?: string; packed_size?: number }
 export type CadViewState = 'waiting' | 'building' | 'lost' | 'failed' | 'done';
-export interface CadViewFiles { state: CadViewState; message: string; view_sha256?: string; built_at?: string; }
+export interface CadViewFiles { state: CadViewState; message: string; empty?: boolean; view_sha256?: string; built_at?: string; }
 export interface CadSource extends CadVersion { title: string; format: 'json'; text: string }
 export interface CadTurn { state: 'editing' | 'waiting'; place: number; renew_s: number; version: number; ticket?: string }
 

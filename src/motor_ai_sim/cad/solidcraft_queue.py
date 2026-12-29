@@ -156,8 +156,55 @@ def wanted(models: Path, all_versions: bool = False) -> Iterator[Job]:
             yield Job(model, version)
 
 
+def assembly_sha_for(source: Path) -> Optional[str]:
+    """The hash-bound pin snapshot for a stored version with at least one pinned part."""
+    meta_path = source.with_suffix(".meta.json")
+    if meta_path.is_symlink() or not meta_path.is_file():
+        return None
+    try:
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        source_sha = hashlib.sha256(source.read_bytes()).hexdigest()
+        if not isinstance(meta, dict) or meta.get("sha256") != source_sha:
+            return None
+        parts = meta.get("parts")
+        if not isinstance(parts, list) or not parts:
+            return None
+        canonical = json.dumps(parts, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        digest = hashlib.sha256(source_sha.encode("ascii") + b"\0" + canonical).hexdigest()
+        return digest if meta.get("assembly_sha256") == digest else None
+    except (OSError, ValueError, TypeError):
+        return None
+
+
+def _current_state(models: Path, out: Path, job: Job) -> Optional[Dict[str, Any]]:
+    rec = read_state(out, *job)
+    if rec is None or rec.get("state") != "done":
+        return rec
+    manifest_path = folder(out, job.model, job.version, job.config) / "manifest.json"
+    if manifest_path.is_symlink():
+        return None
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return rec
+    if not isinstance(manifest, dict) or manifest.get("state") != "empty":
+        return rec
+    try:
+        source = _source(models, job.model, job.version)
+        digest = assembly_sha_for(source)
+        if (digest is not None and manifest.get("assembly_sha256") == digest
+                and manifest.get("model_sha256") == hashlib.sha256(source.read_bytes()).hexdigest()
+                and manifest.get("files") == {} and manifest.get("schema") == SC.FILES_SCHEMA
+                and manifest.get("program") == SC.PINNED_VERSION
+                and manifest.get("parameters") == (job.parameters or {})):
+            return rec
+    except (OSError, ValueError, TypeError):
+        pass
+    return None
+
+
 def todo(models: Path, out: Path, all_versions: bool = False) -> List[Job]:
-    return [j for j in wanted(models, all_versions=all_versions) if (read_state(out, *j) or {}).get("state") not in ("done", "failed")]
+    return [j for j in wanted(models, all_versions=all_versions) if (_current_state(models, out, j) or {}).get("state") not in ("done", "failed")]
 
 
 def _only_worker(out: Path):
@@ -281,6 +328,16 @@ def _write_json_atomic(path: Path, record: dict) -> None:
     finally:
         temporary.unlink(missing_ok=True)
 
+def _stored_assembly_sha(models: Optional[Path], model: str, version: str) -> Optional[str]:
+    """The pin digest of a version that is on the disk; a version being saved is not there yet."""
+    if models is None:
+        return None
+    try:
+        return assembly_sha_for(_source(models, model, version))
+    except (OSError, ValueError, TypeError, SC.SolidCraftError):
+        return None
+
+
 def _reuse_prior(out: Path, model: str, version: str, source_sha: str, config: str = "", parameters: Optional[Dict[str, str]] = None,
                  program: str = SC.PINNED_VERSION, models: Optional[Path] = None) -> Optional[Dict[str, Any]]:
     """Copy verified artifacts from an earlier version with identical source bytes."""
@@ -301,13 +358,23 @@ def _reuse_prior(out: Path, model: str, version: str, source_sha: str, config: s
                 or (state.get("parameters") or {}) != expected_parameters):
             continue
         records = manifest.get("files")
-        if not isinstance(records, dict) or any(
-            not _verified_file(old / name, records.get(name)) for name in ("model.step", "view.glb")
-        ):
+        empty = manifest.get("state") == "empty" and records == {}
+        if empty:
+            old_version = (old.parents[1].name if config else old.name) + ".sc"
+            target_assembly_sha = _stored_assembly_sha(models, model, version)
+            old_assembly_sha = _stored_assembly_sha(models, model, old_version)
+            if (target_assembly_sha is None or old_assembly_sha is None
+                    or manifest.get("assembly_sha256") != old_assembly_sha):
+                continue
+            copy_records = {}
+        elif isinstance(records, dict) and all(_verified_file(old / name, records.get(name)) for name in ("model.step", "view.glb")):
+            copy_records = {name: records[name] for name in ("model.step", "view.glb")}
+        else:
             continue
         try:
-            _copy_verified(old, target, {name: records[name] for name in ("model.step", "view.glb")})
-            reused_manifest = {**manifest, "built_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            _copy_verified(old, target, copy_records)
+            reused_manifest = {**manifest, **({"assembly_sha256": target_assembly_sha} if empty else {}),
+                               "built_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                                "reused_from": old.parents[1].name if config else old.name}
             _write_json_atomic(target / "manifest.json", reused_manifest)
         except (OSError, ValueError):
@@ -340,9 +407,25 @@ def build_one(models: Path, out: Path, model: str, version: str, config: str = "
         cmd = [sys.executable, "-m", "motor_ai_sim.cad.solidcraft_build", str(source), str(done)]
         for name, value in (parameters or {}).items():
             cmd += ["--param", "%s=%s" % (name, value)]
+        assembly_sha = assembly_sha_for(source)
+        if assembly_sha is not None:
+            cmd += ["--assembly-sha256", assembly_sha]
         code, text = _run(cmd + (["--cli", cli] if cli else []), limit, dict(os.environ, TMPDIR=str(work / "tmp")))
         if code or not (done / "manifest.json").is_file():
             return _write_state(out, model, version, config, **base, state="failed", finished_at=round(time.time(), 3), message=_reason(code, text, limit))
+        try:
+            manifest = json.loads((done / "manifest.json").read_text(encoding="utf-8"))
+            if isinstance(manifest, dict) and manifest.get("state") == "empty":
+                current_assembly_sha = assembly_sha_for(source)
+                if (current_assembly_sha is None or manifest.get("assembly_sha256") != current_assembly_sha
+                        or manifest.get("model_sha256") != hashlib.sha256(source.read_bytes()).hexdigest()
+                        or manifest.get("schema") != SC.FILES_SCHEMA or manifest.get("program") != SC.PINNED_VERSION
+                        or manifest.get("parameters") != (parameters or {}) or manifest.get("files") != {}
+                        or {item.name for item in done.iterdir()} != {"manifest.json"}):
+                    raise ValueError("empty manifest does not match stored pins")
+        except (OSError, ValueError, TypeError) as error:
+            return _write_state(out, model, version, config, **base, state="failed", finished_at=round(time.time(), 3),
+                                message="The build manifest is invalid: %s" % error)
         d = folder(out, model, version, config)
         for f in sorted(done.iterdir(), key=lambda f: f.name == "manifest.json"):
             os.replace(f, d / f.name)

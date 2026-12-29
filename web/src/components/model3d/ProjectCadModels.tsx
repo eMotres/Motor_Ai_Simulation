@@ -17,13 +17,16 @@ import { CadError, NO_RIGHT, WriteRight, cadApi, outcome, type CadModel, type Ca
 import { addressOf } from '../../modules/cadEditor/editorLifecycle';
 import type { EditorState, OpenWish, SolidCraftEditorHandle } from '../../modules/cadEditor/SolidCraftEditor';
 import EditorLoadingNote from '../../modules/cadEditor/EditorLoadingNote';
-import { usePersistentEditorSlot } from '../../modules/cadEditor/persistentEditorHost';
+import { resetPersistentEditor, usePersistentEditorSlot } from '../../modules/cadEditor/persistentEditorHost';
+import { packedCache, preparePacked } from '../../modules/cadEditor/packedCache';
+import { PACKED_PREPARING, mayAutoReplace, needsPackedCopy, newestOlderPacked, prefetchPackedTargets, prefetchAllowed, relatedProjectIds } from '../../modules/cadEditor/packedOpening';
+import { developmentApi } from '../../modules/development/api';
 import type { ModelParameter } from '../../modules/cadEditor/parameterLogic';
 import ProjectCadAssembly from './ProjectCadAssembly';
 import AddIcon from '@mui/icons-material/Add';
 import MoreVertIcon from '@mui/icons-material/MoreVert';
 import { assemblyApi } from '../../modules/development/projectCadAssembly';
-import type { CadAssemblySave } from '../../modules/development/projectCadAssembly';
+import type { CadAssemblySave, CadAssemblySceneNode } from '../../modules/development/projectCadAssembly';
 import HelpTip from '../common/HelpTip';
 
 const STATUS_MS = 3_000;
@@ -90,10 +93,11 @@ const ProjectCadModelsInner: React.FC<{ projectId: string; first: CadModelList; 
   staffNavigation?: boolean;
   navigationChild?: boolean;
   navigationBusy?: boolean;
+  prefetchRoot?: { projectId: string; modelId: string; version: number };
   onNavigationSource?: (model: CadModel | null, parts: Awaited<ReturnType<typeof assemblyApi.get>>['parts']) => void;
   leaveRef?: React.MutableRefObject<(() => Promise<boolean>) | null>;
   pinnedByAssembly?: number | null;
-  /** the row of the page that takes the controls; without it they are a row of their own */ row?: HTMLElement | null }> = ({ projectId, first, language, initialModelId, navigation, staffNavigation = false, navigationChild = false, navigationBusy = false, onNavigationSource, leaveRef, pinnedByAssembly, row = null }) => {
+  /** the row of the page that takes the controls; without it they are a row of their own */ row?: HTMLElement | null }> = ({ projectId, first, language, initialModelId, navigation, staffNavigation = false, navigationChild = false, navigationBusy = false, prefetchRoot, onNavigationSource, leaveRef, pinnedByAssembly, row = null }) => {
   const { t } = useTranslation('model3d');
   const pickKey = `project.cad.pick.${projectId}`;
   const [capable] = useState(editorSupported);
@@ -141,6 +145,9 @@ const ProjectCadModelsInner: React.FC<{ projectId: string; first: CadModelList; 
   const originRef = useRef<'own' | 'whole' | 'unknown'>('unknown');
   const [origin, setOrigin] = useState<'own' | 'whole' | 'unknown'>('unknown');
   const [preparing, setPreparing] = useState(false);
+  const [preparingOpen, setPreparingOpen] = useState<{ key: string; target: number; shown: number | null; started: number; failed?: boolean } | null>(null);
+  const [preparingSeconds, setPreparingSeconds] = useState(0);
+  const allowLargeSource = useRef('');
   const [wholeBuildState, setWholeBuildState] = useState<'building' | 'failed' | null>(null);
   const [pinnedVersion, setPinnedVersion] = useState<number | null>(null);
   const [assemblyParts, setAssemblyParts] = useState<Awaited<ReturnType<typeof assemblyApi.get>>['parts']>([]);
@@ -194,6 +201,9 @@ const ProjectCadModelsInner: React.FC<{ projectId: string; first: CadModelList; 
     if (next.models.some((m) => m.id === id)) {
       const nextVersions = await cadApi.versions(projectId, id);
       if (seq === refreshSeq.current && activeSelection.current === key) { versionsOwner.current = id; versionsRef.current = nextVersions; setVersions(nextVersions); }
+    } else {
+      await packedCache.reset(); await resetPersistentEditor();
+      if (seq === refreshSeq.current && activeSelection.current === key) { setList({ models: [], can_edit: false, can_publish: false }); setVersions([]); setView(null); }
     }
   }, [projectId]);
 
@@ -207,7 +217,7 @@ const ProjectCadModelsInner: React.FC<{ projectId: string; first: CadModelList; 
       probing = true;
       void refresh(picked).then(() => { if (live) setOffline(''); }).catch((e) => {
         if (!live) return;
-        if (isCadAccessRevoked(e)) { setList((current) => ({ ...current, models: [], can_edit: false, can_publish: false })); setVersions([]); setView(null); setNewestBuild(null); setOffline(''); }
+        if (isCadAccessRevoked(e)) { void packedCache.reset(); void resetPersistentEditor(); setList((current) => ({ ...current, models: [], can_edit: false, can_publish: false })); setVersions([]); setView(null); setNewestBuild(null); setOffline(''); }
         else setOffline(text(e));
       }).finally(() => { probing = false; });
     };
@@ -362,11 +372,84 @@ const ProjectCadModelsInner: React.FC<{ projectId: string; first: CadModelList; 
   useEffect(() => { if (right.state !== 'none') setTold(''); }, [right.state]);
   // The newest version (or the chosen one) stands in the editor, also a version somebody else just stored, unless changed work stands there (then
   // the person decides, below).
-  const show = designToShow({ mayDesign: mayDesign && pinsKnown, whole, right: right.state, rightVersion: right.version, pinnedVersion, newest, basedOn, unsaved: localUnsaved });
+  const waitingForPacked = preparingOpen?.key === selectionKey && preparingOpen.target === (pinnedVersion ?? newest) ? preparingOpen : null;
+  const show = waitingForPacked && (waitingForPacked.shown === null || basedOn === waitingForPacked.shown)
+    ? null : designToShow({ mayDesign: mayDesign && pinsKnown, whole, right: right.state, rightVersion: right.version, pinnedVersion, newest, basedOn, unsaved: localUnsaved });
   useEffect(() => {
     if (show === null || !model) return;
     if (show === 0) close(true); else openVersion(show);
   }, [show, picked]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (!waitingForPacked) { setPreparingSeconds(0); return undefined; }
+    const tick = () => setPreparingSeconds(Math.floor((Date.now() - waitingForPacked.started) / 1000));
+    tick(); const timer = window.setInterval(tick, 1000);
+    return () => window.clearInterval(timer);
+  }, [waitingForPacked?.key, waitingForPacked?.target, waitingForPacked?.started]);
+
+  useEffect(() => {
+    if (!waitingForPacked || waitingForPacked.failed) return undefined;
+    const { key, target } = waitingForPacked;
+    let live = true, checking = false;
+    const check = async () => {
+      if (checking || !mayAutoReplace({ dirty, pending: state.pending, typed: typedUnsaved || assemblyDirty, editing: right.state === 'editing' || right.state === 'waiting', busy: working, visible: !document.hidden })) return;
+      checking = true;
+      try {
+        if (whole) {
+          await cadApi.whole(projectId, picked, target).catch((e) => {
+            if (e instanceof CadError && e.status === 404) return cadApi.packed(projectId, picked, target);
+            throw e;
+          });
+        } else await cadApi.packed(projectId, picked, target);
+        if (!live || activeSelection.current !== key || localUnsaved) return;
+        setPreparingOpen(null);
+        openVersion(target);
+      } catch (e) {
+        if (e instanceof CadError && (e.status === 401 || e.status === 403)) { await packedCache.reset(); await resetPersistentEditor(); if (live) { setPreparingOpen(null); setList((current) => ({ ...current, models: [], can_edit: false, can_publish: false })); } }
+        else if (!(e instanceof CadError && e.status === 404) && live) setError(text(e));
+      } finally { checking = false; }
+    };
+    void check(); const timer = window.setInterval(() => void check(), STATUS_MS);
+    return () => { live = false; window.clearInterval(timer); };
+  }, [waitingForPacked?.key, waitingForPacked?.target, waitingForPacked?.failed, dirty, state.pending, typedUnsaved, assemblyDirty, right.state, working, whole, projectId, picked, localUnsaved]);
+
+  useEffect(() => {
+    if (!prefetchRoot || !prefetchAllowed() || state.phase !== 'ready' || working || localUnsaved || right.state === 'editing' || right.state === 'waiting') return undefined;
+    let live = true;
+    const begin = () => {
+      void (async () => {
+        const tree = await assemblyApi.get(prefetchRoot.projectId, prefetchRoot.modelId, prefetchRoot.version).catch(() => null);
+        if (!live) return;
+        const nodes: CadAssemblySceneNode[] = [];
+        const visit = (node: CadAssemblySceneNode) => { if (!node.restricted) { nodes.push(node); node.children.forEach(visit); } };
+        if (tree && !tree.restricted) visit(tree.scene);
+        const hierarchy = relatedProjectIds(await developmentApi.list(), prefetchRoot.projectId);
+        const projects = new Set([...hierarchy, ...nodes.map((node) => node.project_id)]);
+        const candidates = new Map<string, { projectId: string; modelId: string; version: number }>();
+        for (const project of projects) {
+          if (!live || !prefetchAllowed()) return;
+          const access = await cadApi.list(project);
+          if (!access.can_edit) continue;
+          for (const item of access.models) candidates.set(`${project}:${item.id}:${item.version}`, { projectId: project, modelId: item.id, version: item.version });
+          for (const node of nodes) if (node.project_id === project && access.models.some((item) => item.id === node.model_id)) {
+            candidates.set(`${project}:${node.model_id}:${node.version}`, { projectId: project, modelId: node.model_id, version: node.version });
+          }
+        }
+        const targets = [] as Array<{ key: string; ask: () => ReturnType<typeof cadApi.packed> }>;
+        for (const item of candidates.values()) {
+          if (item.projectId === projectId && item.modelId === picked && item.version === basedOn) continue;
+          targets.push({ key: `${item.projectId}:${item.modelId}:${item.version}:open`, ask: () => cadApi.packed(item.projectId, item.modelId, item.version) });
+        }
+        // A return to the whole assembly can reuse its own verified packed bytes.
+        targets.unshift({ key: `${prefetchRoot.projectId}:${prefetchRoot.modelId}:${prefetchRoot.version}:whole`,
+          ask: () => cadApi.whole(prefetchRoot.projectId, prefetchRoot.modelId, prefetchRoot.version) });
+        if (live) await prefetchPackedTargets(targets, () => live && !document.hidden);
+      })().catch(() => undefined);
+    };
+    const idle = 'requestIdleCallback' in window ? window.requestIdleCallback(begin, { timeout: 5000 }) : null;
+    const timer = idle === null ? window.setTimeout(begin, 1000) : null;
+    return () => { live = false; if (idle !== null) window.cancelIdleCallback(idle); if (timer !== null) window.clearTimeout(timer); };
+  }, [prefetchRoot?.projectId, prefetchRoot?.modelId, prefetchRoot?.version, state.phase, working, localUnsaved, right.state, projectId, picked, basedOn]);
 
   /** Asks before unsaved work is dropped, and takes it out of the editor, so that the wished version can open. */
   const drop = async () => { const own = ownSourceUnsaved; if (!(await discard())) return false; if (own) close(); return true; };
@@ -426,14 +509,54 @@ const ProjectCadModelsInner: React.FC<{ projectId: string; first: CadModelList; 
     const askPacked = () => cadApi.packed(projectId, selected, number, turn());
     const ask = requestedWhole ? askWhole : askPacked;
     // 404: this version has no copy with finished bodies, the design itself is opened.
-    let packed = await ask().catch((e) => { if (e instanceof CadError && e.status === 404) { if (requestedWhole && key === activeSelection.current) { setPreparing(true); setWholeBuildState(e.code === 'whole_failed' ? 'failed' : 'building'); } return null; } throw e; });
-    const packedWhole = requestedWhole && !!packed;
-    if (requestedWhole && !packed) packed = await askPacked().catch((e) => { if (e instanceof CadError && e.status === 404) return null; throw e; });
-    const source = () => cadApi.open(projectId, selected, number, turn());
-    if (packed) { if (packedWhole && key === activeSelection.current) { setPreparing(false); setWholeBuildState(null); } const refill = packedWhole ? askWhole : askPacked; return { title: packed.title, version: String(packed.number), whole: packedWhole, file: packed.path.split('/').pop(), name: packed.name,
-      link: addressOf(packed.path, () => refill().then((again) => again.path)), source: () => source().then((got) => got.text) };
+    const authorized = async (request: typeof ask) => request().catch(async (e) => {
+      if (e instanceof CadError && (e.status === 401 || e.status === 403)) { await packedCache.reset(); await resetPersistentEditor(); }
+      throw e;
+    });
+    let prepared = await preparePacked(`${projectId}:${selected}:${number}:${requestedWhole ? 'whole' : 'open'}`, () => authorized(ask)).catch((e) => {
+      if (e instanceof CadError && e.status === 404) { if (requestedWhole && key === activeSelection.current) { setPreparing(true); setWholeBuildState(e.code === 'whole_failed' ? 'failed' : 'building'); } return null; }
+      throw e;
+    });
+    const packedWhole = requestedWhole && !!prepared;
+    if (requestedWhole && !prepared) prepared = await preparePacked(`${projectId}:${selected}:${number}:open`, () => authorized(askPacked)).catch((e) => { if (e instanceof CadError && e.status === 404) return null; throw e; });
+    let knownVersions = versionsRef.current;
+    const ensureVersions = async () => { if (!knownVersions.some((row) => row.number === number)) knownVersions = await cadApi.versions(projectId, selected); return knownVersions; };
+    const sourceSize = (n: number) => knownVersions.find((row) => row.number === n)?.size;
+    const source = async (n: number) => {
+      await ensureVersions();
+      if (needsPackedCopy(sourceSize(n), allowLargeSource.current === `${key}:${n}`)) {
+        if (key === activeSelection.current) setPreparingOpen((previous) => previous?.key === key && previous.shown === n
+          ? previous : { key, target: n, shown: null, started: Date.now(), failed: true });
+        return Promise.reject(new Error(PACKED_PREPARING));
+      }
+      return cadApi.open(projectId, selected, n, turn()).catch(async (e) => {
+      if (e instanceof CadError && (e.status === 401 || e.status === 403 || e.status === 404)) { await packedCache.reset(); await resetPersistentEditor(); }
+      throw e;
+      });
+    };
+    let displayedNumber = number;
+    let displayedWhole = packedWhole;
+    if (!prepared) await ensureVersions();
+    if (!prepared && needsPackedCopy(sourceSize(number), allowLargeSource.current === `${key}:${number}`)) {
+      if (key === activeSelection.current) setPreparingOpen({ key, target: number, shown: null, started: Date.now() });
+      const older = await newestOlderPacked(knownVersions, number, async (row) => {
+        if (requestedWhole) {
+          try { return { copy: await preparePacked(`${projectId}:${selected}:${row.number}:whole`, () => authorized(() => cadApi.whole(projectId, selected, row.number, turn()))), isWhole: true }; }
+          catch (e) { if (!(e instanceof CadError && e.status === 404)) throw e; }
+        }
+        return { copy: await preparePacked(`${projectId}:${selected}:${row.number}:open`, () => authorized(() => cadApi.packed(projectId, selected, row.number, turn()))), isWhole: false };
+      }, (e) => e instanceof CadError && e.status === 404);
+      if (!older) throw new Error(PACKED_PREPARING);
+      prepared = older.packed.copy;
+      displayedNumber = older.version.number;
+      displayedWhole = older.packed.isWhole;
+      if (key === activeSelection.current) { setBasedOn(displayedNumber); setPreparingOpen({ key, target: number, shown: displayedNumber, started: Date.now() }); }
     }
-    const got = await source();
+    if (prepared) { const packed = prepared.ticket; if (displayedWhole && key === activeSelection.current) { setPreparing(false); setWholeBuildState(null); } const refill = displayedWhole ? () => cadApi.whole(projectId, selected, displayedNumber, turn()) : () => cadApi.packed(projectId, selected, displayedNumber, turn()); return { title: packed.title, version: String(packed.number), whole: displayedWhole, file: packed.path.split('/').pop(), name: packed.name,
+      link: addressOf(packed.path, () => refill().then((again) => again.path)), source: () => source(displayedNumber).then((got) => got.text),
+      packed: { modelId: `project:${projectId}:${selected}`, sha256: packed.packed_sha256, bytes: prepared.bytes } };
+    }
+    const got = await source(number);
     return { title: got.title, version: String(got.number), whole: false, text: got.text };
   };
   const store = guardedCadStore(() => ({ whole: wholeRef.current, origin: originRef.current, right: holder.current?.now.state ?? right.state, canSave }), async (design: string, base: string, words: string) => {
@@ -479,6 +602,7 @@ const ProjectCadModelsInner: React.FC<{ projectId: string; first: CadModelList; 
   });
   const publish = (v: CadVersion) => run(async () => { if ((await ask(t('cad.publishAsk', { version: v.number }), t('cad.publish'))) !== null) { await cadApi.publish(projectId, picked, v.number); await refresh(picked); } });
   const showHistory = async (version: number) => {
+    setPreparingOpen(null);
     const key = activeSelection.current;
     const seq = ++selectionSeq.current;
     if (!(await drop())) return;
@@ -495,6 +619,7 @@ const ProjectCadModelsInner: React.FC<{ projectId: string; first: CadModelList; 
     } catch (e) { if (key === activeSelection.current && seq === selectionSeq.current) setError(text(e)); }
   };
   const showLatest = async () => {
+    setPreparingOpen(null);
     if (!(await drop())) return;
     const key = activeSelection.current;
     const seq = ++selectionSeq.current;
@@ -532,7 +657,7 @@ const ProjectCadModelsInner: React.FC<{ projectId: string; first: CadModelList; 
     onOrigin: (next) => { if (selectionKey !== activeSelection.current || selectionEpoch !== selectionSeq.current) return; originRef.current = next; setOrigin(next); if (next === 'whole') setPreparing(false); else if (wholeRef.current) setPreparing(true); },
     onState: (next) => { if (selectionKey !== activeSelection.current || selectionEpoch !== selectionSeq.current) return; if (originRef.current !== 'whole') setState(next); else setState({ ...next, pending: false }); },
     onParameters: (next) => { if (selectionKey === activeSelection.current && selectionEpoch === selectionSeq.current) setParameters(next.filter((one) => !/^d\d+$/.test(one.name))); },
-    onError: setError,
+    onError: (reason) => { if (reason !== PACKED_PREPARING) setError(reason); },
   }, async (confirmed) => {
     const accepted = confirmed || confirmedSelection.current || selectionKey !== activeSelection.current || !localUnsaved || await discard();
     confirmedSelection.current = false;
@@ -544,6 +669,14 @@ const ProjectCadModelsInner: React.FC<{ projectId: string; first: CadModelList; 
 
   const controls = <>
       {navigation}
+      {waitingForPacked && <Box data-testid="cad-packed-preparing" sx={{ display: 'flex', alignItems: 'center', whiteSpace: 'nowrap', gap: 0.5, fontSize: 12.5 }}>
+        {waitingForPacked.failed ? t('cad.packedFailed') : t('cad.packedPreparing', { seconds: preparingSeconds })}{waitingForPacked.shown !== null && ` ${t('cad.showingWhilePreparing', { version: waitingForPacked.shown })}`}
+        <Button size="small" sx={btn} disabled={working || state.busy} onClick={() => void run(async () => {
+          if (!(await drop())) return;
+          allowLargeSource.current = `${waitingForPacked.key}:${waitingForPacked.target}`;
+          setPreparingOpen(null); openVersion(waitingForPacked.target);
+        })} data-testid="cad-open-anyway">{t('cad.openAnyway')}</Button>
+      </Box>}
       {!navigationChild && list.models.length > 0 && <Select size="small" value={picked} disabled={working || navigationBusy} onChange={(e) => void pick(String(e.target.value))} inputProps={{ 'aria-label': t('cad.model') }} sx={{ minWidth: 90, flexShrink: 1 }}>
         {list.models.map((m) => <MenuItem key={m.id} value={m.id} sx={{ fontSize: 13 }}>{m.title}</MenuItem>)}
       </Select>}
@@ -719,6 +852,7 @@ const ProjectCadModels: React.FC<{ projectId: string; first: CadModelList; langu
     {switchError && <Alert severity="error" onClose={() => setSwitchError('')} sx={{ fontSize: 12.5 }}>{switchError}</Alert>}
     <ProjectCadModelsInner key={target ? `${target.projectId}:${target.modelId}:${target.instance}` : `root:${projectId}`} projectId={target?.projectId ?? projectId}
       first={target?.first ?? rootList} initialModelId={target?.modelId ?? rootId} pinnedByAssembly={target?.pin} language={language} row={row}
+      prefetchRoot={rootId && rootVersion > 0 ? { projectId, modelId: rootId, version: rootVersion } : undefined}
       navigation={navigation || <></>} staffNavigation={staff && !target} navigationChild={!!target} navigationBusy={switching}
       onNavigationSource={target ? undefined : onNavigationSource} leaveRef={leaveRef} />
   </>;

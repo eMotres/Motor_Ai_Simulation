@@ -7,29 +7,35 @@ import type { AppParameter, MotorName, ModelParameter, ParameterGraph, Version }
 import { shouldAutoOpen } from './editorLifecycle';
 import { editorSupported } from './SolidCraftEditor';
 import EditorLoadingNote from './EditorLoadingNote';
-import { usePersistentEditorSlot } from './persistentEditorHost';
+import { resetPersistentEditor, usePersistentEditorSlot } from './persistentEditorHost';
+import { packedCache, preparePacked } from './packedCache';
+import { PACKED_PREPARING, mayAutoReplace, needsPackedCopy, newestOlderPacked } from './packedOpening';
+import { invalidateCadReads, sharedCadRead } from '../development/sharedCadReads';
 import { addressOf } from './editorLifecycle';
 import type { EditorState, LoadedDesign, OpenWish, SolidCraftEditorHandle } from './SolidCraftEditor';
 
 const API = (import.meta.env.VITE_API_URL ?? 'http://localhost:8001') as string;
 const COLUMNS = 'minmax(0, 1fr) 92px 85px';
-type Model = { id: string; title: string; version: string; format: 'sc' | 'json'; projects?: string[] };
+type Model = { id: string; title: string; version: string; format: 'sc' | 'json'; size?: number; packed_size?: number; projects?: string[] };
 const lastModel = (raw: unknown) => { const x = raw as { id?: unknown; motor?: unknown } | null; return x && typeof x.id === 'string' && typeof x.motor === 'string' ? { id: x.id, motor: x.motor } : null; };
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
+const denied = (error: unknown) => /HTTP (401|403|404)/.test(message(error));
+const newestVersionNumber = (all: Version[]) => all.reduce((value, row) => Math.max(value, row.number), 0);
 
 async function json<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${API}${path}`, { cache: 'no-store', ...init });
   if (!response.ok) {
     let detail = '';
     try { detail = String((await response.json()).detail ?? ''); } catch { /* use HTTP status */ }
-    throw new Error(detail || `HTTP ${response.status}`);
+    throw new Error(`HTTP ${response.status}${detail ? `: ${detail}` : ''}`);
   }
+  if (init?.method && init.method !== 'GET' && !path.endsWith('/ticket')) invalidateCadReads();
   return response.json() as Promise<T>;
 }
 
 export default function CadEditorPage() {
   const { t } = useTranslation('admin');
-  const tr = (key: string) => t(`cadEditor.${key}`);
+  const tr = (key: string, options?: Record<string, unknown>) => t(`cadEditor.${key}`, options);
   const editor = React.useRef<SolidCraftEditorHandle>(null);
   const alive = React.useRef(true);
   const selectedRef = React.useRef('');
@@ -50,9 +56,15 @@ export default function CadEditorPage() {
   const [{ phase, busy, pending }, setState] = React.useState<EditorState>({ phase: 'idle', busy: false, pending: false });
   const [error, setError] = React.useState('');
   const [dirty, setDirty] = React.useState(false);
+  const [preparingOpen, setPreparingOpen] = React.useState<{ id: string; target: string; shown: string | null; started: number; failed?: boolean } | null>(null);
+  const [preparingSeconds, setPreparingSeconds] = React.useState(0);
+  const allowLargeSource = React.useRef('');
   selectedRef.current = selected;
 
-  const history = async (id: string) => (await json<{ versions: Version[] }>(`/api/cad-editor/models/${encodeURIComponent(id)}/history`)).versions ?? [];
+  const modelsRead = () => sharedCadRead('admin:models', () => json<{ models: Model[] }>('/api/cad-editor/models'));
+  const parametersRead = (id: string) => sharedCadRead(`admin:parameters:${id}`, () => json<{ parameters: AppParameter[] }>(`/api/cad-editor/models/${encodeURIComponent(id)}/parameters`));
+  const history = async (id: string) => (await sharedCadRead(`admin:history:${id}`,
+    () => json<{ versions: Version[] }>(`/api/cad-editor/models/${encodeURIComponent(id)}/history`))).versions ?? [];
   const run = async (job: () => Promise<void> | undefined) => {
     setError('');
     try { await job(); } catch (e) { if (alive.current) { setError(message(e)); setDrafts({}); } }
@@ -62,7 +74,7 @@ export default function CadEditorPage() {
     if (!capable) return;
     alive.current = true;
     let live = true;
-    void Promise.all([json<{ models: Model[] }>('/api/cad-editor/models'),
+    void Promise.all([modelsRead(),
       json<{ active?: boolean; die?: string; config?: string }>('/api/family/context').catch(() => null)]).then(([reply, work]) => {
       if (!live) return;
       const choices = reply.models ?? [];
@@ -70,7 +82,7 @@ export default function CadEditorPage() {
       motor.current = work?.active && work.die && work.config ? { die: work.die, config: work.config } : null;
       const first = firstModel(choices.filter((x) => !x.projects), motor.current, readView('cadEditor.last', lastModel));
       if (first) { setSelected(first.id); setStored(first); }
-    }).catch((e) => { if (live) setError(message(e)); });
+    }).catch((e) => { if (live) { if (denied(e)) { void packedCache.reset(); void resetPersistentEditor(); setModels([]); setStored(null); } setError(message(e)); } });
     return () => { live = false; alive.current = false; };
   }, [capable]);
 
@@ -78,9 +90,9 @@ export default function CadEditorPage() {
     if (!selected) return;
     writeView('cadEditor.last', { id: selected, motor: motorKey(motor.current) });
     let live = true;
-    void json<{ parameters: AppParameter[] }>(`/api/cad-editor/models/${encodeURIComponent(selected)}/parameters`)
+    void parametersRead(selected)
       .then((reply) => { if (live) setApp(reply.parameters ?? []); })
-      .catch((e) => { if (live) setError(message(e)); });
+      .catch((e) => { if (live) { if (denied(e)) { void packedCache.reset(); void resetPersistentEditor(); setModels([]); setStored(null); } setError(message(e)); } });
     void history(selected).then((all) => { if (live) setVersions(all); }).catch((e) => { if (live) setError(message(e)); });
     return () => { live = false; };
   }, [selected]);
@@ -96,28 +108,95 @@ export default function CadEditorPage() {
     setWish({});
   }, [phase, selected, stored?.id]);
 
+  React.useEffect(() => {
+    if (!preparingOpen) return undefined;
+    const tick = () => setPreparingSeconds(Math.floor((Date.now() - preparingOpen.started) / 1000));
+    tick(); const timer = window.setInterval(tick, 1000);
+    return () => window.clearInterval(timer);
+  }, [preparingOpen?.id, preparingOpen?.target, preparingOpen?.started]);
+  React.useEffect(() => {
+    if (!preparingOpen || preparingOpen.id !== selected || preparingOpen.failed) return undefined;
+    let live = true, checking = false;
+    const check = async () => {
+      if (checking || !mayAutoReplace({ dirty, pending, typed: draftDirty, editing: false, busy, visible: !document.hidden })) return;
+      checking = true;
+      try {
+        const path = `/api/cad-editor/models/${encodeURIComponent(preparingOpen.id)}`;
+        const answer = await json<{ packed?: boolean }>(`${path}/ticket`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ version: preparingOpen.target, packed: true }) });
+        if (!answer.packed) return;
+        if (!live || selectedRef.current !== preparingOpen.id) return;
+        setPreparingOpen(null); setWish({ version: preparingOpen.target });
+      } catch (e) {
+        if (denied(e) && !/HTTP 404/.test(message(e))) { await packedCache.reset(); await resetPersistentEditor(); if (live) { setPreparingOpen(null); setModels([]); setStored(null); setVersions([]); setApp([]); } }
+        else if (!/HTTP 404/.test(message(e)) && live) setError(message(e));
+      } finally { checking = false; }
+    };
+    void check(); const timer = window.setInterval(() => void check(), 3000);
+    return () => { live = false; window.clearInterval(timer); };
+  }, [preparingOpen?.id, preparingOpen?.target, preparingOpen?.failed, selected, dirty, pending, draftDirty, busy]);
+
   // Without a version the newest one is opened; an older one is opened for viewing and cannot be saved over the newest.
   const load = async (version?: string): Promise<LoadedDesign> => {
     const id = selected;
-    const listed = await json<{ models: Model[] }>('/api/cad-editor/models');
+    const listedPromise = modelsRead();
+    const allPromise = history(id).then((value) => ({ value }), (error) => ({ error }));
+    const currentPromise = parametersRead(id).then((value) => ({ value }), (error) => ({ error }));
+    const listed = await listedPromise;
     const newest = listed.models.find((item) => item.id === id);
-    if (!newest) throw new Error(tr('noModels'));
-    const all = await history(id);
+    if (!newest) { await packedCache.reset(); await resetPersistentEditor(); setModels([]); setStored(null); throw new Error(tr('noModels')); }
+    const allResult = await allPromise;
+    if ('error' in allResult) throw allResult.error;
+    const all = allResult.value;
     const chosen = version === undefined ? undefined : all.find((item) => item.version === version);
-    const latest: Model = chosen ? { ...newest, version: chosen.version, format: chosen.format } : newest;
-    const current = await json<{ parameters: AppParameter[] }>(`/api/cad-editor/models/${encodeURIComponent(id)}/parameters`);
+    const latest: Model = chosen ? { ...newest, version: chosen.version, format: chosen.format, size: chosen.size }
+      : { ...newest, size: all.find((row) => row.version === newest.version)?.size ?? newest.size };
     const path = `/api/cad-editor/models/${encodeURIComponent(id)}`;
-    const ask = () => json<{ path: string; packed?: boolean; name?: string }>(`${path}/ticket`, {
+    const ask = () => json<{ path: string; packed?: boolean; name?: string; packed_sha256?: string; packed_size?: number }>(`${path}/ticket`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ version: latest.version, packed: true }),
     });
     // The copy with finished bodies opens without building every step again; where there is none, the stored design is opened.
-    const made = await ask().catch((e) => { if (latest.format === 'json') return null; throw e; });
-    const source = async () => (await json<{ text: string }>(`${path}/versions/${encodeURIComponent(latest.version)}`)).text;
-    const text = latest.format === 'json' && !made?.packed ? await source() : null;
-    if (selectedRef.current === id) { setModels(listed.models); setStored(latest); setVersions(all); setApp(current.parameters ?? []); setError(''); }
-    if (text !== null || !made) return { title: latest.title, version: latest.version, text: text ?? '' };
-    return { title: latest.title, version: latest.version, link: addressOf(made.path, () => ask().then((again) => again.path)),
-      ...(made.packed ? { file: made.path.split('/').pop(), name: made.name, source } : {}) };
+    let made = await ask().catch(async (e) => { if (denied(e) && !/HTTP 404/.test(message(e))) { await packedCache.reset(); await resetPersistentEditor(); } if (latest.format === 'json' && /HTTP 404/.test(message(e))) return null; throw e; });
+    let displayed = latest;
+    if (!made?.packed && needsPackedCopy(latest.size, allowLargeSource.current === `${id}:${latest.version}`)) {
+      setPreparingOpen({ id, target: latest.version, shown: null, started: Date.now() });
+      const older = await newestOlderPacked(all, chosen?.number ?? newestVersionNumber(all), async (row) => {
+        const reply = await json<NonNullable<typeof made>>(`${path}/ticket`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ version: row.version, packed: true }) });
+        if (!reply.packed) throw new Error('HTTP 404');
+        return reply;
+      }, (e) => /HTTP 404/.test(message(e)));
+      if (!older) throw new Error(PACKED_PREPARING);
+      displayed = { ...newest, version: older.version.version, format: older.version.format, size: older.version.size };
+      made = older.packed;
+      setPreparingOpen({ id, target: latest.version, shown: displayed.version, started: Date.now() });
+    }
+    const source = async () => {
+      if (needsPackedCopy(displayed.size, allowLargeSource.current === `${id}:${displayed.version}`)) {
+        if (selectedRef.current === id) setPreparingOpen((previous) => previous?.id === id && previous.shown === displayed.version
+          ? previous : { id, target: displayed.version, shown: null, started: Date.now(), failed: true });
+        throw new Error(PACKED_PREPARING);
+      }
+      try { return (await json<{ text: string }>(`${path}/versions/${encodeURIComponent(displayed.version)}`)).text; }
+      catch (e) { if (denied(e)) { await packedCache.reset(); await resetPersistentEditor(); } throw e; }
+    };
+    // Large source documents must wait for a packed copy; importing JSON here would
+    // freeze the editor and defeats the prepared-copy path. Small JSON remains the
+    // explicit native fallback used by legacy models.
+    const text = displayed.format === 'json' && !made?.packed && !needsPackedCopy(displayed.size, allowLargeSource.current === `${id}:${displayed.version}`) ? await source() : null;
+    const currentResult = await currentPromise;
+    if ('error' in currentResult) { if (denied(currentResult.error)) { await packedCache.reset(); await resetPersistentEditor(); setModels([]); setStored(null); } throw currentResult.error; }
+    const current = currentResult.value;
+    if (selectedRef.current === id) { setModels(listed.models); setStored(displayed); setVersions(all); setApp(current.parameters ?? []); setError(''); }
+    if (text !== null || !made) {
+      if (!text && displayed.format === 'json' && needsPackedCopy(displayed.size, allowLargeSource.current === `${id}:${displayed.version}`)) throw new Error(PACKED_PREPARING);
+      return { title: displayed.title, version: displayed.version, text: text ?? '' };
+    }
+    const packedTicket = made;
+    const prepared = packedTicket.packed && packedTicket.packed_sha256
+      ? await preparePacked(`admin:${id}:${displayed.version}`, () => Promise.resolve({ ...packedTicket, packed_sha256: packedTicket.packed_sha256! }))
+      : null;
+    return { title: displayed.title, version: displayed.version, link: addressOf(made.path, () => json<{ path: string }>(`${path}/ticket`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ version: displayed.version, packed: true }) }).then((again) => again.path)),
+      ...(made.packed ? { file: made.path.split('/').pop(), name: made.name, source,
+        ...(prepared ? { packed: { modelId: `admin:${id}`, sha256: prepared.ticket.packed_sha256, bytes: prepared.bytes } } : {}) } : {}) };
   };
   const open = (chosen?: Version) => {
     if (!stored || busy || phase === 'opening' || !mayDiscard()) return;
@@ -191,7 +270,7 @@ export default function CadEditorPage() {
     open: wish, load, save: store, canEdit: true, canSave: !older, unsaved: draftDirty,
     onChanged: setDirty, onState: setState,
     onParameters: (next, used) => { setModel(next); setGraph(used); setDrafts({}); },
-    onError: (text) => { setError(text); setDrafts({}); },
+    onError: (text) => { if (text !== PACKED_PREPARING) setError(text); setDrafts({}); },
   }, (confirmed) => { const accepted = confirmed || confirmedSelection.current || mayDiscard(); confirmedSelection.current = false; return accepted; }, (handle) => { editor.current = handle; });
 
   if (!capable) return <Typography>{tr('computerNeeded')}</Typography>;
@@ -206,6 +285,15 @@ export default function CadEditorPage() {
         <Typography variant="subtitle2">{tr('title')}</Typography>
         {phase === 'idle' && <Typography>{tr('fetchOnce')}</Typography>}
         {error && <Alert severity="error">{error}</Alert>}
+        {preparingOpen?.id === selected && <Box data-testid="admin-packed-preparing" sx={{ fontSize: 13 }}>
+          {preparingOpen.failed ? tr('packedFailed') : tr('packedPreparingSeconds', { seconds: preparingSeconds })} {preparingOpen.shown && tr('showingWhilePreparing', { version: preparingOpen.shown })}
+          <Button size="small" data-testid="admin-open-anyway" disabled={busy || phase === 'opening'} onClick={() => {
+            if (!mayDiscard()) return;
+            confirmedSelection.current = true;
+            allowLargeSource.current = `${preparingOpen.id}:${preparingOpen.target}`;
+            setPreparingOpen(null); setWish({ version: preparingOpen.target });
+          }}>{tr('openAnyway')}</Button>
+        </Box>}
         <Typography variant="h6">{tr('parameters')}</Typography>
         <Select size="small" fullWidth value={selected} disabled={busy || loading} onChange={(e) => select(e.target.value)}>
           {models.map((item) => <MenuItem key={item.id} value={item.id}>{item.title}</MenuItem>)}

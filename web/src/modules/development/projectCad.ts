@@ -1,13 +1,15 @@
 // The parametric models of a project (/api/projects/{id}/cad/models): the calls of the page, and what one window knows about its write right.
 // The server decides everything: who may open the source, whose turn it is, whether a save still counts.  This file only asks and remembers.
 
+import { invalidateCadReads, sharedCadRead } from './sharedCadReads.ts';
+
 const API = ((import.meta.env?.VITE_API_URL ?? 'http://localhost:8001') as string).replace(/\/$/, '');
 const enc = encodeURIComponent;
 
 export interface CadRight { editor: string | null; since: number | null; waiting: number; mine: boolean }
 export interface CadModel { id: string; title: string; version: number; published: number | null; projects: number; right: CadRight; for_work?: boolean }
 export interface CadModelList { models: CadModel[]; can_edit: boolean; can_publish: boolean }
-export interface CadVersion { number: number; at: string; author: string; note: string; size: number; based_on: number | null; state: 'published' | 'draft' }
+export interface CadVersion { number: number; at: string; author: string; note: string; size: number; based_on: number | null; state: 'published' | 'draft'; packed_sha256?: string; packed_size?: number }
 export type CadViewState = 'waiting' | 'building' | 'lost' | 'failed' | 'done';
 export interface CadViewFiles { state: CadViewState; message: string; view_sha256?: string; built_at?: string; }
 export interface CadSource extends CadVersion { title: string; format: 'json'; text: string }
@@ -25,20 +27,20 @@ async function call<T>(projectId: string, path: string, method = 'GET', body?: u
     ? { method, headers, ...(path.endsWith('/right/release') ? { keepalive: true } : {}) }
     : { method, headers, body: JSON.stringify(body), ...(path.endsWith('/right/release') ? { keepalive: true } : {}) });   // also from a page that is closing
   const answer = await r.json().catch(() => null);
-  if (r.ok) return answer as T;
+  if (r.ok) { if (method !== 'GET' && !path.endsWith('/packed') && !path.endsWith('/whole') && !path.includes('/right')) invalidateCadReads(); return answer as T; }
   const d = answer?.detail;
   throw new CadError(typeof d === 'string' ? d : d?.message ?? `HTTP ${r.status}`, r.status, d?.code ?? '', d?.version ?? null);
 }
 
 export const cadApi = {
-  list: (p: string) => call<CadModelList>(p, ''),
+  list: (p: string) => sharedCadRead(`models:${p}`, () => call<CadModelList>(p, '')),
   create: (p: string, title: string, text: string, note: string) => call<CadModel>(p, '', 'POST', { title, text, note }),
   versions: (p: string, m: string) => call<{ versions: CadVersion[] }>(p, `/${enc(m)}/versions`).then((r) => r.versions),
-  files: (p: string, m: string, version: number) => call<CadViewFiles>(p, `/${enc(m)}/versions/${version}/files`),
+  files: (p: string, m: string, version: number) => sharedCadRead(`files:${p}:${m}:${version}`, () => call<CadViewFiles>(p, `/${enc(m)}/versions/${version}/files`)),
   viewUrl: (p: string, m: string, version: number) => `${API}/api/projects/${enc(p)}/cad/models/${enc(m)}/versions/${version}/view.glb`,
   open: (p: string, m: string, version: number, ticket?: string) => call<CadSource>(p, `/${enc(m)}/versions/${version}`, 'GET', undefined, ticket),
-  packed: (p: string, m: string, version: number, ticket?: string) => call<CadVersion & { title: string; path: string; name: string }>(p, `/${enc(m)}/versions/${version}/packed`, 'POST', {}, ticket),
-  whole: (p: string, m: string, version: number, ticket?: string) => call<CadVersion & { title: string; path: string; name: string }>(p, `/${enc(m)}/versions/${version}/whole`, 'POST', {}, ticket),
+  packed: (p: string, m: string, version: number, ticket?: string) => call<CadVersion & { title: string; path: string; name: string; packed_sha256: string }>(p, `/${enc(m)}/versions/${version}/packed`, 'POST', {}, ticket),
+  whole: (p: string, m: string, version: number, ticket?: string) => call<CadVersion & { title: string; path: string; name: string; packed_sha256: string }>(p, `/${enc(m)}/versions/${version}/whole`, 'POST', {}, ticket),
   status: (p: string, m: string) => call<CadRight & { version: number; published: number | null }>(p, `/${enc(m)}/right`),
   take: (p: string, m: string) => call<CadTurn>(p, `/${enc(m)}/right`, 'POST', {}),
   renew: (p: string, m: string, ticket: string, changed: boolean) => call<CadTurn>(p, `/${enc(m)}/right`, 'POST', { ticket, changed }),

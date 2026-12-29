@@ -1,4 +1,5 @@
 import type { CadRight, CadVersion, CadViewState } from './projectCad';
+import { invalidateCadReads, sharedCadRead } from './sharedCadReads.ts';
 
 const API = ((import.meta.env?.VITE_API_URL ?? 'http://localhost:8001') as string).replace(/\/$/, '');
 const enc = encodeURIComponent;
@@ -70,7 +71,7 @@ async function call<T>(projectId: string, path: string, method = 'GET', body?: u
     ? { method, headers }
     : { method, headers, body: JSON.stringify(body) });
   const answer = await response.json().catch(() => null);
-  if (response.ok) return answer as T;
+  if (response.ok) { if (method !== 'GET') invalidateCadReads(); return answer as T; }
   const detail = answer?.detail;
   throw new CadAssemblyError(
     typeof detail === 'string' ? detail : detail?.message ?? `HTTP ${response.status}`,
@@ -147,7 +148,7 @@ export function assemblyFingerprint(root: CadAssemblySceneNode): string {
 
 export const assemblyApi = {
   get: (projectId: string, modelId: string, version: number) =>
-    call<CadAssembly>(projectId, `/${enc(modelId)}/versions/${version}/assembly`),
+    sharedCadRead(`assembly:${projectId}:${modelId}:${version}`, () => call<CadAssembly>(projectId, `/${enc(modelId)}/versions/${version}/assembly`)),
   saveParts: (projectId: string, modelId: string, ticket: string, basedOn: number, parts: readonly CadAssemblyPart[], note: string) =>
     call<CadAssemblySave>(projectId, `/${enc(modelId)}/parts`, 'PUT', {
       ticket,

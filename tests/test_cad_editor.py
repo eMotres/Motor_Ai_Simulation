@@ -62,7 +62,9 @@ def test_real_router_rights_and_bearerless_ticket(bridge):
         kwargs = {"json": body} if body is not None else {}
         assert request(path, **kwargs).status_code == 401, path
         assert request(path, headers={"Authorization": "Bearer reader"}, **kwargs).status_code == 403, path
-    assert client.get(cases[0][1], headers=_admin()).status_code == 200
+    listed = client.get(cases[0][1], headers=_admin())
+    assert listed.status_code == 200
+    assert next(row for row in listed.json()["models"] if row["id"] == "synthetic")["size"] == len(original)
     minted = client.post(cases[1][1], headers=_admin(), json={})
     assert minted.status_code == 200
     path = minted.json()["path"]
@@ -93,6 +95,7 @@ def test_admin_packed_ticket_hash_is_for_the_delivered_bytes(bridge):
     delivered = client.get(minted.json()["path"])
     assert delivered.status_code == 200 and delivered.content == packed
     assert minted.json()["packed_sha256"] == hashlib.sha256(delivered.content).hexdigest()
+    assert minted.json()["packed_size"] == len(packed)
 
 
 def test_minted_ticket_shared_storage_expiry_and_retention(bridge, monkeypatch):

@@ -59,3 +59,16 @@ export function profileExpiryMs(value: number | string | null | undefined): numb
   if (typeof value === 'string') { const parsed = Date.parse(value); return Number.isFinite(parsed) ? parsed : 0; }
   return 0;
 }
+
+/** The polled server expiry controls both the chip and locked parameter access. */
+export function profileUnlockActive(expiresAt: number, now: number, mayEdit: boolean): boolean {
+  return mayEdit && expiresAt > now;
+}
+
+/** A polled null revokes an earlier grant, even if a local or profile reply still has it. */
+export function profileUnlockExpiry(polled: number | string | null | undefined,
+  profile: number | string | null | undefined, localMs: number): number {
+  if (polled !== undefined) return profileExpiryMs(polled);
+  if (profile !== undefined) return profileExpiryMs(profile);
+  return localMs;
+}

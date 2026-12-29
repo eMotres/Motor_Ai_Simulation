@@ -29,7 +29,7 @@ import { assemblyApi } from '../../modules/development/projectCadAssembly';
 import type { CadAssemblySave, CadAssemblySceneNode } from '../../modules/development/projectCadAssembly';
 import HelpTip from '../common/HelpTip';
 import LockIcon from '@mui/icons-material/Lock';
-import { changedProfileNames, filledProfileBaseline, lockedParameterNames, profileExpiryMs, profileRestoreChanges, type CadProfile } from '../../modules/cadEditor/profileLock';
+import { changedProfileNames, filledProfileBaseline, lockedParameterNames, profileExpiryMs, profileUnlockActive, profileUnlockExpiry, profileRestoreChanges, type CadProfile } from '../../modules/cadEditor/profileLock';
 
 const STATUS_MS = 3_000;
 /** as in the editor part: a computer with a graphics card in the browser (asked here so that the part itself loads only when a design is opened) */
@@ -190,14 +190,19 @@ const ProjectCadModelsInner: React.FC<{ projectId: string; first: CadModelList; 
   const [lockedOpen, setLockedOpen] = useState(() => readView('project.cad.locked', (raw) => raw === true) === true);
   const listedProfileMark = versionsRef.current.find((version) => version.number === displayedVersion)?.profile_differs;
   const profileChanged = profile?.differs ?? listedProfileMark ?? (displayedVersion === model?.version && !!model?.profile_differs);
-  const unlockExpiry = unlockUntil?.key === profileKey ? unlockUntil.at : profileExpiryMs(profile?.unlock_expires_at);
-  const unlockActive = unlockExpiry > unlockClock;
+  // The model-list poll is authoritative once it supplies the field.
+  // Local state only bridges a response while that field is absent.
+  const polledUnlockExpiry = model?.profile?.unlock_expires_at;
+  const unlockExpiry = profileUnlockExpiry(polledUnlockExpiry, profile?.unlock_expires_at,
+    unlockUntil?.key === profileKey ? unlockUntil.at : 0);
+  const unlockActive = profileUnlockActive(unlockExpiry, unlockClock, list.can_edit && capable);
   useEffect(() => {
     if (!picked || displayedVersion <= 0 || !list.can_edit || !capable) return undefined;
     let live = true;
     void cadApi.profile(picked, displayedVersion).then((value) => {
       if (live) {
         setProfileEntry({ key: profileKey, value });
+        if (value.unlock_expires_at !== undefined) setUnlockUntil(null);
         if (value.model_values) {
           profileBaseline.current = value.model_values;
           profileExpressions.current = value.model_expressions ?? {};
@@ -214,10 +219,10 @@ const ProjectCadModelsInner: React.FC<{ projectId: string; first: CadModelList; 
     if (profileBaseline.current && profileCurrentReady.current) setProfileLiveChanges(changedProfileNames(profileBaseline.current, profileCurrent.current, profileKeys));
   }, [profileKeys]);
   useEffect(() => {
-    if (!unlockUntil && !profile?.unlock_expires_at) return undefined;
+    if (!unlockUntil && !profile?.unlock_expires_at && !polledUnlockExpiry) return undefined;
     const timer = window.setInterval(() => setUnlockClock(Date.now()), 1000);
     return () => window.clearInterval(timer);
-  }, [unlockUntil, profile?.unlock_expires_at]);
+  }, [unlockUntil, profile?.unlock_expires_at, polledUnlockExpiry]);
 
   const assemblyKey = `${projectId}\u0000${picked}\u0000${pinnedVersion ?? newest}`;
   const pinsKnown = pins?.key === assemblyKey;
@@ -245,6 +250,7 @@ const ProjectCadModelsInner: React.FC<{ projectId: string; first: CadModelList; 
     const next = await cadApi.list(projectId);
     if (seq !== refreshSeq.current || activeSelection.current !== key) return;
     setList(next);
+    setUnlockClock(Date.now());
     if (next.models.some((m) => m.id === id)) {
       const nextVersions = await cadApi.versions(projectId, id);
       if (seq === refreshSeq.current && activeSelection.current === key) { versionsOwner.current = id; versionsRef.current = nextVersions; setVersions(nextVersions); }

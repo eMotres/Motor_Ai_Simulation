@@ -121,6 +121,8 @@
   "project": {
     "tab": "模型编辑器",
     "source": "模型来源",
+    "customerModels": "客户模型",
+    "close": "关闭",
     "generated": "生成的",
     "uploaded": "已上传",
     "generatedTip": "项目所关联电机配置的 3D 模型，与 Configure 中显示的完全相同。",
@@ -157,6 +159,7 @@
   "fieldMap": {"menuTip": "要显示的物理量。切换时视图不变。", "fit": "适应", "fitTip": "显示整个模型。滚轮在光标处缩放，拖动平移，双击适应窗口。", "max": "极值", "maxTip": "标出最大值和最小值及其半径、角度和所在零件。取自计算值，而不是颜色。", "mesh": "网格", "meshTip": "显示计算所用的三角形网格。", "rangeTip": "图中的最大值和最小值。色标可能提前截止，以免个别单元使图像失去层次。"},
   "cad": {
     "source": "参数化",
+    "loadFailed": "无法加载模型列表",
     "sourceTip": "本项目自己的参数化模型，在 SolidCraft 编辑器中修改。每次保存都是新的草稿，已发布的版本保持不变。",
     "model": "模型",
     "add": "添加模型",
@@ -199,12 +202,16 @@
     "none": "本项目还没有参数化模型。",
     "latest": "最新版本",
     "whole": "整个装配",
+    "wholeBuilding": "整个装配正在准备中",
+    "wholeFailed": "无法准备整个装配",
     "wholeTip": "显示本模型及其固定的其他模型",
     "design": "编辑器",
+    "preparing": "整个装配正在准备中",
+    "wholeReadOnly": "整个装配仅供查看。请选择“编辑”保存模型自身的设计。",
     "designTip": "返回 SolidCraft 设计",
     "queueCount": "排队 {waiting} 人",
     "currentView": "当前视图",
-    "assembly": {"title": "装配", "save": "保存装配", "reload": "重新加载最新版本", "stale": "编辑期间此装配已发生变化。", "restricted": "部分零件不可见", "restrictedTip": "部分零件因访问受限而被省略。", "incomplete": "装配不完整", "incompleteTip": "部分存储几何体尚未就绪或访问权限已变化。", "noView": "没有可用的装配视图", "parts": "装配零件", "part": "零件", "version": "版本", "position": "位置（毫米）", "rotation": "旋转（度）", "newer": "有更新版本", "update": "使用更新版本", "remove": "移除", "noParts": "尚未固定零件", "project": "项目", "model": "模型", "add": "添加零件", "invalidPlacement": "请输入有限的放置值。", "savePartsFirst": "请先保存或放弃装配修改，然后再保存模型。"},
+    "assembly": {"title": "装配", "back": "装配", "usesVersion": "装配使用 v{version}", "save": "保存装配", "reload": "重新加载最新版本", "stale": "编辑期间此装配已发生变化。", "restricted": "部分零件不可见", "restrictedTip": "部分零件因访问受限而被省略。", "incomplete": "装配不完整", "incompleteTip": "部分存储几何体尚未就绪或访问权限已变化。", "noView": "没有可用的装配视图", "parts": "装配零件", "part": "零件", "version": "版本", "position": "位置（毫米）", "rotation": "旋转（度）", "newer": "有更新版本", "update": "使用更新版本", "remove": "移除", "noParts": "尚未固定零件", "project": "项目", "model": "模型", "add": "添加零件", "invalidPlacement": "请输入有限的放置值。", "savePartsFirst": "请先保存或放弃装配修改，然后再保存模型。"},
     "build": {"waiting": "视图正在等待构建", "building": "正在构建 3D 视图", "lost": "视图构建已中断", "failed": "无法构建 3D 视图", "done": "3D 视图已准备好"}
   }
 }

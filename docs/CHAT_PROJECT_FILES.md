@@ -73,7 +73,7 @@ reported, it stays only with "Files in the chat" on.
 ### `POST /api/integrations/chat/projects/productions`
 
 Which pages of this site stand beside the room of a project for one person: `{"n": "<random>", "person": "<sub>", "project": "<project id>"}`,
-signed over the body, 4 KB at most. `email` instead of `person` while the chat knows only the address Google has confirmed. Answer
+signed over the body. `email` instead of `person` while the chat knows only the address Google has confirmed. Answer
 
     {"project": true, "productions": [{"die": "…", "config": "…"}]}
 
@@ -82,6 +82,13 @@ that this person may open: a member of the production (the factory), an administ
 grants nothing, the pages decide again themselves, and it never carries the id or the title of a project. A project that does not exist
 answers `{"project": false, "productions": []}`, like one this person has nothing to do with. "Files in the chat" does not matter for this
 call.
+
+### `POST /api/integrations/chat/projects/of-production`
+
+Behind the link "Chat" on a production page (`https://chat.aerostator.com/#production=<die>/<config>`): the link names the production only, and
+the chat finds the room. `{"n", "person" or "email", "die", "config", "projects": ["<project id>", …]}` with the projects of the rooms this
+person is in, 200 at most. Answer `{"project": "<one of them>" | null}`; null when the production belongs to none of them or this person may
+not open it. An id that was not sent is never in the answer.
 
 ## Refusals
 

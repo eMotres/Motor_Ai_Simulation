@@ -16,6 +16,7 @@ signature is ``chat_calls``.
                                                                 them in use is not archived (``project_auto_archive``)
     POST /api/integrations/chat/projects/productions            which pages stand beside a room for this person: the project, and the
                                                                 productions of its motors (``chat_productions``)
+    POST /api/integrations/chat/projects/of-production          which of these projects a production belongs to: the link "Chat" on it
 
 AeroStator decides per call, per person and per file, by the rules of the project page; the chat's own roles add nothing.  Closed here
 in addition: price-restricted and archived files, for everybody.  A project answers only while an admin has linked it to the chat
@@ -25,7 +26,7 @@ from __future__ import annotations
 
 import json
 import logging
-from typing import Any, Dict, List, Tuple
+from typing import Any, Callable, Dict, List, Tuple
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
@@ -246,26 +247,47 @@ async def projects_activity(request: Request):
         return _refusal(CC.Refused(503, "unavailable"))
 
 
-@router.post("/projects/productions")
-async def project_productions(request: Request):
-    """Independent of "Files in the chat": no file and no title leaves with this answer."""
-    from motor_ai_sim import chat_productions
+def _who(d: Dict[str, Any]) -> Tuple[str, str]:
+    """The one of ``person`` and ``email`` that names the person of a call; the field and its value ("" = not usable)."""
+    by = "person" if "person" in d else "email"
+    who = d.get(by)
+    return by, who if isinstance(who, str) and who.strip() and len(who) <= 254 else ""
+
+
+def _name(value: Any) -> bool:
+    return isinstance(value, str) and 0 < len(value) <= 128
+
+
+async def _beside(request: Request, fields: set, good: Callable[[Dict[str, Any]], bool], read: Callable[[Dict[str, Any], Dict[str, Any]], Any]):
+    """One signed question about the pages beside a room: ``fields`` besides the person and ``n``.  Independent of "Files in the chat"."""
     try:
-        raw = await CC.read_body(request, _MAX_SEARCH)
+        raw = await CC.read_body(request, _MAX_BODY)
         d = _body(raw)
-        n, project = d.get("n"), d.get("project")
-        by = "person" if "person" in d else "email"
-        who = d.get(by)
+        n, (by, who) = d.get("n"), _who(d)
         CC.verify("POST", CC.target_of(request), request.headers, n if isinstance(n, str) else "", raw)
-        if set(d) != {"n", by, "project"} or not isinstance(who, str) or not who.strip() or len(who) > 254 \
-                or not isinstance(project, str) or not project or len(project) > 128:
+        if set(d) != {"n", by, *fields} or not who or not good(d):
             raise CC.Refused(422, "bad_request")
 
-        def read() -> Dict[str, Any]:
-            return chat_productions.pages(CC.person(who) if by == "person" else CC.person_at(who), project)
-        return JSONResponse(await run_in_threadpool(read), headers=_NO_STORE)
+        def answer() -> Any:
+            return read(CC.person(who) if by == "person" else CC.person_at(who), d)
+        return JSONResponse(await run_in_threadpool(answer), headers=_NO_STORE)
     except CC.Refused as e:
         return _refusal(e)
+
+
+@router.post("/projects/productions")
+async def project_productions(request: Request):
+    from motor_ai_sim import chat_productions as P
+    return await _beside(request, {"project"}, lambda d: _name(d["project"]), lambda user, d: P.pages(user, d["project"]))
+
+
+@router.post("/projects/of-production")
+async def project_of_production(request: Request):
+    from motor_ai_sim import chat_productions as P
+    return await _beside(request, {"die", "config", "projects"},
+                         lambda d: _name(d["die"]) and _name(d["config"]) and isinstance(d["projects"], list) and len(d["projects"]) <= _MAX_PEOPLE
+                         and all(_name(p) for p in d["projects"]),
+                         lambda user, d: {"project": P.room_project(user, d["die"], d["config"], d["projects"])})
 
 
 @router.post("/people/search")

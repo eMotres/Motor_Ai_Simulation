@@ -2,14 +2,13 @@
 
 export type ModelSource = 'generated' | 'uploaded' | 'parametric';
 
-/** Checked against what exists (Astra on #835): a controller project has no motor to generate from, so Uploaded always.  A choice
- *  the user makes NOW wins (staff open Uploaded to add the first model).  With no live upload the tab opens on Generated, whatever
- *  was remembered; otherwise the choice remembered for THIS project, else Uploaded. */
+/** Staff always work in SolidCraft when it exists. Other readers retain their project-specific choice. */
 export function openingSource(o: { controller: boolean; pickedNow?: ModelSource | null; remembered: ModelSource | null; liveUploads: number;
-  /** the server lets this person see the parametric models (prototype); a remembered choice falls back silently without it */ parametric?: boolean }): ModelSource {
+  /** the server lets this person see the parametric models (prototype); a remembered choice falls back silently without it */ parametric?: boolean; staff?: boolean }): ModelSource {
+  if (o.staff) return o.parametric ? 'parametric' : o.liveUploads > 0 ? 'uploaded' : o.controller ? 'uploaded' : 'generated';
   const wanted = o.pickedNow ?? o.remembered;
   // A real parametric model is the project's primary 3-D surface on a fresh visit.
-  // A click in this visit remains authoritative, so staff can deliberately switch back.
+  // A click in this visit remains authoritative for viewers with source controls.
   if (!o.pickedNow && o.parametric) return 'parametric';
   // The switch is shown only to those who may see parametric models: pressed in a project without one it opens the empty list with "Add model".
   if (o.pickedNow === 'parametric') return 'parametric';

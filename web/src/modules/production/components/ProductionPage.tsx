@@ -4,6 +4,7 @@ import BackToListButton from '../../../components/common/BackToListButton';
 import SubTabs from '../../../components/common/SubTabs';
 import { useNarrow } from '../../../components/common/useNarrow';
 import { HeaderTabs } from '../../../components/common/PanelHeader';
+import ChatLink from '../../../components/common/ChatLink';
 import { OwnTabIcon } from '../../../components/common/FramedShell';
 import { useTranslation } from 'react-i18next';
 import HelpTip from '../../../components/common/HelpTip';
@@ -291,6 +292,7 @@ const ProductionPage: React.FC<{ die: string; config: string; onBack?: () => voi
                 items={visibleTabs.map((id) => ({ id, label: id === 'changes' && toAck > 0 ? `${t('tabs.changes')} (${toAck})` : id === 'discussion' && (unreadDiscussion > 0 || openRemarks > 0) ? discussionLabel : id === 'orders' && ordersOpen > 0 ? `${t('tabs.orders')} (${ordersOpen})` : t(`tabs.${id}`) }))} />}
             </Box>
             {isFramed() && <OwnTabIcon />}
+            <ChatLink place={{ die, config }} />
           </Box>
         </HeaderTabs>
       )}

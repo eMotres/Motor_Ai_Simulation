@@ -200,6 +200,7 @@ CLOSED: tuple[tuple[str, str], ...] = tuple((r.replace("~", PRODUCTION, 1), why)
               /api/presets/{preset_id}/open
               /api/presets/{preset_id}/settings"""),
     (DRAWN, "/api/projects/{project_id}/schemas/*"),
+    (IN_EDITOR, "/api/projects/{project_id}/cad/models/{model_id}/versions/{number}/whole"),
     (IN_EDITOR, "/api/projects/{project_id}/cad/*"),
     (NO_BUTTON, """~/proposals
               /api/admin/directory/affiliations

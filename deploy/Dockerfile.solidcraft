@@ -14,7 +14,7 @@ RUN echo "${SOLIDCRAFT_SHA256}  /usr/local/bin/solidcraft-cli" | sha256sum -c - 
  && test "$(solidcraft-cli --version | awk '{print $NF}')" = "${SOLIDCRAFT_VERSION}"
 RUN useradd --uid 10001 --no-create-home --home-dir /tmp --shell /usr/sbin/nologin motres
 WORKDIR /app
-COPY src/motor_ai_sim/cad/__init__.py src/motor_ai_sim/cad/solidcraft.py src/motor_ai_sim/cad/solidcraft_build.py src/motor_ai_sim/cad/solidcraft_view.py src/motor_ai_sim/cad/solidcraft_queue.py src/motor_ai_sim/cad/
+COPY src/motor_ai_sim/cad/__init__.py src/motor_ai_sim/cad/solidcraft.py src/motor_ai_sim/cad/solidcraft_assembly.py src/motor_ai_sim/cad/solidcraft_build.py src/motor_ai_sim/cad/solidcraft_view.py src/motor_ai_sim/cad/solidcraft_queue.py src/motor_ai_sim/cad/
 ENV PYTHONPATH=/app/src PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 HOME=/tmp \
     OPENBLAS_NUM_THREADS=1 SOLIDCRAFT_CLI=/usr/local/bin/solidcraft-cli SOLIDCRAFT_MODELS=/models SOLIDCRAFT_OUT=/out
 RUN python3 -m motor_ai_sim.cad.solidcraft_queue --help > /dev/null && python3 -c "import motor_ai_sim.cad.solidcraft_build"

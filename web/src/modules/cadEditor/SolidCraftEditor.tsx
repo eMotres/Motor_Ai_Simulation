@@ -26,7 +26,7 @@ export type Stage = 'downloading' | 'starting' | 'opening' | 'rebuilding' | 'sav
 export type EditorState = { phase: 'idle' | 'opening' | 'ready'; busy: boolean; pending: boolean };
 /** A design as text, or a file which the editor fetches itself: `link` gives a good address each time it is asked, `file` is the name in it.
  *  A copy with finished bodies has `source` too, the stored design itself, which is opened when the copy cannot be; `name` is the name in it. */
-export type LoadedDesign = { title: string; version: string } & ({ text: string }
+export type LoadedDesign = { title: string; version: string; /** Whole assemblies are display-only documents. */ whole?: boolean } & ({ text: string }
   | { link: () => Promise<string>; file?: string; name?: string; source?: () => Promise<string> });
 export type OpenWish = { version?: string } | null;
 
@@ -53,6 +53,7 @@ interface Props {
   /** the page itself holds something unsaved (a number typed and not applied yet) */
   unsaved?: boolean;
   onChanged?: (dirty: boolean) => void;
+  onOrigin?: (origin: 'own' | 'whole') => void;
   onState?: (state: EditorState) => void;
   onParameters?: (parameters: ModelParameter[], graph: ParameterGraph) => void;
   onError?: (message: string) => void;
@@ -91,6 +92,7 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, Props>(functio
   const generation = React.useRef(0);
   const mounted = React.useRef(true);
   const design = React.useRef<LoadedDesign | null>(null);
+  const loadedWhole = React.useRef(false);
   /** the name the editor gave the design at the opening, and the one it has in the store */
   const names = React.useRef<{ given: string; own?: string }>({ given: '' });
   const basedOn = React.useRef('');
@@ -185,7 +187,7 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, Props>(functio
     if (generation.current !== still) return;
     lastObservedRevision.current = savedRevision.current;
     await refresh(sdk, still);
-    if (generation.current === still) { setPhase('ready'); setDirty(false); setPending(false); bindFrame(); }
+    if (generation.current === still) { loadedWhole.current = !!design.current?.whole; page.current.onOrigin?.(loadedWhole.current ? 'whole' : 'own'); setPhase('ready'); setDirty(false); setPending(false); bindFrame(); }
   };
   const importText = async (sdk: SolidCraft, text: string, title: string, still: number) => {
     if (still !== generation.current) return;
@@ -272,7 +274,7 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, Props>(functio
       generation.current += 1;
       const still = generation.current;
       unbind();
-      design.current = next; basedOn.current = next.version;
+      design.current = next; if (next.whole) loadedWhole.current = true; basedOn.current = next.version;
       names.current = 'link' in next ? { given: (next.file ?? '').replace(/\.sc$/, ''), own: next.name } : { given: next.title, own: nameIn(next.text) };
       savedRevision.current = ''; lastObservedRevision.current = '';
       setDirty(false); setPending(false);
@@ -294,10 +296,11 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, Props>(functio
     mounted.current = true;
     if (open) { start(open.version); return; }
     generation.current += 1;
+    loadedWhole.current = false;
     unbind(); setDirty(false); setPending(false); shut();
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
   React.useEffect(() => { mounted.current = true; return () => { mounted.current = false; generation.current += 1; unbind(); releaseGuard(); }; }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  React.useEffect(() => { onChanged?.(dirty); }, [dirty]); // eslint-disable-line react-hooks/exhaustive-deps
+  React.useEffect(() => { if (!loadedWhole.current) onChanged?.(dirty); }, [dirty]); // eslint-disable-line react-hooks/exhaustive-deps
   React.useEffect(() => { onState?.({ phase, busy, pending }); }, [phase, busy, pending]); // eslint-disable-line react-hooks/exhaustive-deps
   React.useEffect(() => {
     if (openingNeedsGuard(dirty, !!props.unsaved, pending, busy, stage)) ensureGuard();
@@ -324,7 +327,7 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, Props>(functio
           const key = revisionKey(reply);
           if (key !== lastObservedRevision.current) {
             lastObservedRevision.current = key;
-            setDirty(key !== savedRevision.current);
+            if (!loadedWhole.current) setDirty(key !== savedRevision.current);
             await refresh(sdk, still);
           }
           if (key === savedRevision.current) setPending(false);
@@ -341,14 +344,18 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, Props>(functio
   }, [busy, phase]);
 
   const exported = async () => {
+    if (loadedWhole.current) throw new Error(tr('noRight'));
+    const still = generation.current;
     const reply = await client().request('document.export');
+    if (loadedWhole.current || still !== generation.current) throw new Error(tr('noRight'));
     if (reply?.format !== 'json' || typeof reply.text !== 'string') throw new Error(tr('exportFailed'));
     return { ...reply, text: withOwnName(reply.text, names.current.given, names.current.own) };
   };
   React.useImperativeHandle(ref, () => ({
     save: (note) => guarded(async (still) => {
-      if (!page.current.canEdit || !page.current.canSave) throw new Error(tr('noRight'));
+      if (loadedWhole.current || !page.current.canEdit || !page.current.canSave) throw new Error(tr('noRight'));
       const reply = await exported();
+      if (still !== generation.current || loadedWhole.current || !page.current.canEdit || !page.current.canSave) throw new Error(tr('noRight'));
       const result = await page.current.save(reply.text, basedOn.current, note);
       if (still !== generation.current) return;
       basedOn.current = result.version;
@@ -359,7 +366,7 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, Props>(functio
     }, 'saving'),
     exportText: async () => (await exported()).text,
     change: (params) => guarded(async (still) => {
-      if (!page.current.canEdit) throw new Error(tr('noRight'));
+      if (loadedWhole.current || !page.current.canEdit) throw new Error(tr('noRight'));
       const sdk = client();
       await sdk.execute('parameters.change', params);
       if (still !== generation.current) return;

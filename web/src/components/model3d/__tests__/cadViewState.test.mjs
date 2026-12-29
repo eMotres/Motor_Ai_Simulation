@@ -1,7 +1,30 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { chooseCadView, hasTypedCadChanges, isCadAccessRevoked, designToShow } from '../cadViewState.ts';
+import { assemblyPartLabel, chooseCadView, guardedCadStore, hasTypedCadChanges, isCadAccessRevoked, designToShow, mayStoreCad, prepareCadNavigation } from '../cadViewState.ts';
+
+test('the page store callback cannot save whole bytes through turn or frame changes', async () => {
+  let state = { whole: true, origin: 'whole', right: 'editing', canSave: true };
+  const saved = [];
+  const store = guardedCadStore(() => state, async (text) => { saved.push(text); return text; }, () => 'Read only');
+  for (const next of [
+    state,
+    { ...state, right: 'lost' },
+    { ...state, right: 'editing' },
+    { ...state, canSave: true }, // a changed event from the frame
+    { ...state, whole: false }, // Edit was pressed; own load has not finished
+    { ...state, whole: false, origin: 'unknown' }, // a failed or late own load
+  ]) {
+    state = next;
+    await assert.rejects(() => store('whole bytes'));
+  }
+  assert.deepEqual(saved, []);
+  state = { whole: false, origin: 'own', right: 'editing', canSave: true };
+  assert.equal(await store('own bytes'), 'own bytes');
+  assert.deepEqual(saved, ['own bytes']);
+  assert.equal(mayStoreCad({ whole: true, origin: 'own', right: 'editing', canSave: true }), false);
+  assert.equal(mayStoreCad({ whole: false, origin: undefined, right: 'editing', canSave: true }), false);
+});
 
 test('CAD view selection keeps the newest build state and previous ready view distinct', () => {
   const result = chooseCadView([
@@ -20,6 +43,49 @@ test('access revocation is distinct from a transient network failure', () => {
   for (const status of [401, 403, 404]) assert.equal(isCadAccessRevoked({ status }), true);
   assert.equal(isCadAccessRevoked({ status: 500 }), false);
   assert.equal(isCadAccessRevoked(new TypeError('offline')), false);
+});
+
+test('assembly navigation uses the access-filtered part title without exposing identifiers', () => {
+  assert.equal(assemblyPartLabel({ title: 'Motor', project_title: 'Other project' }), 'Motor');
+  assert.equal(assemblyPartLabel({ title: ' ', project_title: 'Gearbox' }), 'Gearbox');
+  assert.equal(assemblyPartLabel({ title: '', project_title: '' }), 'Part');
+});
+
+test('part navigation resolves access before leaving, then uses the part project and newest model', () => {
+  const page = readFileSync(new URL('../ProjectCadModels.tsx', import.meta.url), 'utf8');
+  assert.match(page, /prepareCadNavigation\(/);
+  assert.match(page, /projectId=\{target\?\.projectId \?\? projectId\}/);
+  assert.match(page, /initialModelId=\{target\?\.modelId \?\? rootId\}/);
+  assert.match(page, /pinnedByAssembly=\{target\?\.pin\}/);
+  assert.match(page, /String\(pinnedByAssembly\)\.padStart\(4, '0'\)/);
+});
+
+test('navigation keeps the old right and design on denial, failed load, or cancelled discard', async () => {
+  const events = [];
+  const load = async () => { events.push('load'); return { models: [{ id: 'motor' }] }; };
+  const visible = (list) => list.models.some((model) => model.id === 'motor');
+  const leave = async () => { events.push('leave'); return true; };
+  assert.deepEqual(await prepareCadNavigation(load, visible, leave), { models: [{ id: 'motor' }] });
+  assert.deepEqual(events, ['load', 'leave']);
+  events.length = 0;
+  assert.equal(await prepareCadNavigation(load, () => false, leave), null);
+  assert.deepEqual(events, ['load']);
+  events.length = 0;
+  assert.equal(await prepareCadNavigation(load, visible, async () => { events.push('cancel'); return false; }), null);
+  assert.deepEqual(events, ['load', 'cancel']);
+  events.length = 0;
+  await assert.rejects(() => prepareCadNavigation(async () => { events.push('load'); throw new Error('offline'); }, visible, leave));
+  assert.deepEqual(events, ['load']);
+  events.length = 0;
+  let activeSource = 'assembly';
+  const sourceAtStart = activeSource;
+  assert.equal(await prepareCadNavigation(async () => {
+    events.push('load'); activeSource = 'another model'; return { models: [{ id: 'motor' }] };
+  }, visible, async () => {
+    if (activeSource !== sourceAtStart) return false;
+    return leave();
+  }), null);
+  assert.deepEqual(events, ['load'], 'a stale switch never releases the newly selected model');
 });
 
 test('typed parameter input counts as unsaved before the SDK revision changes', () => {
@@ -53,15 +119,48 @@ test('an older version is shown as chosen, and the newest again afterwards', () 
 });
 
 test('an assembly of other models opens in the editor too, and is seen whole on request', () => {
-  assert.equal(seen({ whole: true }), null);
-  assert.equal(seen({ whole: true, basedOn: 3 }), 0);
+  assert.equal(seen({ whole: true }), 3);
+  assert.equal(seen({ whole: true, basedOn: 3 }), null);
+  assert.equal(seen({ whole: true, basedOn: 3, newest: 4 }), 4);
   assert.equal(seen({ whole: true, basedOn: 3, unsaved: true }), null);
 });
 
 test('there is one picture of the model on the page: the web view only where the editor is not', () => {
   const page = readFileSync(new URL('../ProjectCadModels.tsx', import.meta.url), 'utf8');
-  assert.match(page, /const web = !mayDesign \|\| whole;/);
+  assert.match(page, /const whole = mayDesign && !!pinned && wholeOf !==/);
+  assert.match(page, /const web = !mayDesign;/);
   assert.match(page, /version=\{assemblyVersion\} view=\{web\}/);
+  assert.match(page, /pinned !== 0 \|\| pinnedRef\.current !== null/);
+  assert.match(page, /onOrigin=\{\(next\) =>/);
+  assert.match(page, /guardedCadStore\(/);
+  assert.match(page, /cad-whole-preparing/);
   const list = readFileSync(new URL('../ProjectCadAssembly.tsx', import.meta.url), 'utf8');
   assert.ok(list.indexOf('if (!view) {') > 0 && list.indexOf('if (!view) {') < list.indexOf('loader.build('), 'no geometry is loaded for a picture nobody sees');
+});
+
+test('the viewer remains interactive and whole origin stays protected until own opening succeeds', () => {
+  const editor = readFileSync(new URL('../../../modules/cadEditor/SolidCraftEditor.tsx', import.meta.url), 'utf8');
+  assert.match(editor, /if \(next\.whole\) loadedWhole\.current = true/);
+  assert.match(editor, /loadedWhole\.current = !!design\.current\?\.whole/);
+  assert.match(editor, /if \(loadedWhole\.current\) throw new Error\(tr\('noRight'\)\)/);
+  const page = readFileSync(new URL('../ProjectCadModels.tsx', import.meta.url), 'utf8');
+  assert.match(page, /look=\{whole \|\|/);
+});
+
+test('the CAD control row stays a single scrollable line at narrow widths', () => {
+  const shell = readFileSync(new URL('../ProjectModel3D.tsx', import.meta.url), 'utf8');
+  assert.match(shell, /source === 'parametric'.*overflowX: 'auto'/s);
+  const page = readFileSync(new URL('../ProjectCadModels.tsx', import.meta.url), 'utf8');
+  assert.match(page, /flexWrap: 'nowrap', overflowX: 'auto'/);
+});
+
+test('preparation text exists in both languages at the key used by the page', () => {
+  const page = readFileSync(new URL('../ProjectCadModels.tsx', import.meta.url), 'utf8');
+  assert.match(page, /t\('cad\.preparing'\)/);
+  for (const language of ['en', 'zh-CN']) {
+    const locale = JSON.parse(readFileSync(new URL(`../../../locales/${language}/model3d.json`, import.meta.url), 'utf8'));
+    assert.equal(typeof locale.cad.preparing, 'string');
+    assert.ok(locale.cad.preparing.length > 0);
+    assert.ok(locale.cad.wholeReadOnly.length > 0);
+  }
 });

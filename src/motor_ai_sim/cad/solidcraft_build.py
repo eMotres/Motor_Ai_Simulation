@@ -16,6 +16,7 @@ import datetime
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -26,10 +27,15 @@ from typing import Any, Dict, List, Optional
 
 from motor_ai_sim.cad import solidcraft as SC
 from motor_ai_sim.cad import solidcraft_view as V
+from motor_ai_sim.cad import solidcraft_assembly as A
 
 #: mesh accuracy of the view in mm: the parts, and the bodies below ``solidcraft_view.SMALL_MM3``
 FINE_MM, COARSE_MM = 0.05, 0.1
 SCHEMA = "motres-solidcraft-files/1"
+
+
+def _sha(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def export(model: str, outs: List[str], extra: List[str], cli: Optional[str], script: Optional[str] = None) -> None:
@@ -98,23 +104,70 @@ def pack(model: str, out: str, cli: Optional[str] = None) -> Dict[str, Any]:
     except ValueError:
         raise SC.SolidCraftError("only a design stored as JSON is packed") from None
     with tempfile.TemporaryDirectory(prefix="scb_") as tmp:
-        source, script, target = (os.path.join(tmp, n) for n in ("source.json", "pack.json", "open.sc"))
-        Path(source).write_bytes(raw)
-        Path(script).write_text(json.dumps({"commands": [{"command": "file.save_as", "params": {
-            "path": target, "format": "container", "compression": "compact", "cache": True, "overwrite": True}}]}), encoding="utf-8")
-        export(source, [], ["--quiet"], cli, script)
+        source, target = Path(tmp, "source.json"), Path(tmp, "open.sc")
+        source.write_bytes(raw)
+        _pack_commands(source, target, [], cli)
         try:
-            same = _same_design(stored, target)
+            same = _same_design(stored, str(target))
         except (OSError, KeyError, ValueError, zipfile.BadZipFile) as e:
             raise SC.SolidCraftError("the packed file cannot be read: %s" % e) from None
         if not same:
             raise SC.SolidCraftError("the design in the packed file is not the stored one")
-        data = Path(target).read_bytes()
+        data = target.read_bytes()
         rec = dict(name=str(stored.get("name") or ""), model_sha256=hashlib.sha256(raw).hexdigest(), program=SC.version(cli), bytes=len(data), sha256=hashlib.sha256(data).hexdigest())
         os.makedirs(out, exist_ok=True)
         Path(out, "open.sc").write_bytes(data)
         Path(out, "open.json").write_text(json.dumps(rec), encoding="utf-8")       # last: without it the file is not finished
     return rec
+
+
+def pack_whole(model: str, out: str, models: str, root_model: str, root_version: str,
+               cli: Optional[str] = None) -> Dict[str, Any]:
+    """Pack the root and verified pinned snapshots as linked bodies."""
+    raw = Path(model).read_bytes()
+    with tempfile.TemporaryDirectory(prefix="scb_whole_") as tmp:
+        temp = Path(tmp)
+        if not re.fullmatch(r"v\d{4}\.sc", root_version):
+            raise SC.SolidCraftError("invalid root version")
+        try:
+            root_meta, pins = A.snapshot(Path(models), root_model, int(root_version[1:-3]), temp)
+        except (ValueError, OSError, TypeError, json.JSONDecodeError) as error:
+            raise SC.SolidCraftError("assembly snapshot failed: %s" % error) from None
+        if hashlib.sha256(raw).hexdigest() != root_meta["sha256"]:
+            raise SC.SolidCraftError("assembly root hash mismatch")
+        source = temp / ("source.json" if raw.lstrip().startswith(b"{") else "source.sc")
+        target = temp / "whole.sc"
+        source.write_bytes(raw)
+        _pack_commands(source, target, pins, cli)
+        data = target.read_bytes()
+        rec = dict(name="", source_sha256=root_meta["sha256"],
+                   assembly_sha256=root_meta["assembly_sha256"],
+                   pins=[{k: x[k] for k in ("project_id", "model_id", "version", "sha256", "assembly_sha256")} for x in pins],
+                   program=SC.version(cli), bytes=len(data), sha256=hashlib.sha256(data).hexdigest())
+        os.makedirs(out, exist_ok=True); Path(out, "whole.sc").write_bytes(data)
+        Path(out, "whole.json").write_text(json.dumps(rec, indent=1), encoding="utf-8")
+    return rec
+
+
+def _pack_commands(source: Path, target: Path, pins: List[Dict[str, Any]], cli: Optional[str]) -> None:
+    """Run the same save lifecycle for a plain or linked-body container."""
+    commands = []
+    for index, pin in enumerate(pins):
+        axis, angle = A.axis_angle(pin["matrix"])
+        params = {"path": str(pin["path"]), "name": "__pin__%03d" % index,
+                  "structure": True, "translate": [pin["matrix"][i][3] for i in range(3)]}
+        if angle:
+            params.update(axis=axis, angle="%.15g deg" % (angle * 180 / 3.141592653589793))
+        commands.extend(({"command": "component.insert_design", "params": params},
+                         {"command": "component.activate", "params": {"component": "root"}}))
+    save = {"path": str(target), "format": "container", "compression": "compact",
+            "cache": True, "overwrite": True}
+    if pins:
+        save["linked_bodies"] = True
+    commands.append({"command": "file.save_as", "params": save})
+    script = target.parent / "pack.json"
+    script.write_text(json.dumps({"commands": commands}), encoding="utf-8")
+    export(str(source), [], ["--quiet"], cli, str(script))
 
 
 def main(argv=None) -> int:
@@ -123,14 +176,22 @@ def main(argv=None) -> int:
     ap.add_argument("out")
     ap.add_argument("--param", action="append", default=[], metavar="NAME=VALUE")
     ap.add_argument("--packed", action="store_true", help="open.sc, the design with its finished bodies, instead of STEP and view")
+    ap.add_argument("--whole", action="store_true", help="pack the assembly and its pinned linked bodies")
+    ap.add_argument("--models", type=Path)
+    ap.add_argument("--root-model")
+    ap.add_argument("--root-version")
     ap.add_argument("--cli")
     a = ap.parse_args(argv)
     if not all("=" in x for x in a.param):
         ap.error("--param needs NAME=VALUE")
-    if a.packed and a.param:
-        ap.error("--packed is the design as it is stored, without --param")
+    if (a.packed or a.whole) and a.param:
+        ap.error("packing uses the design as it is stored, without --param")
     try:
-        man = pack(a.model, a.out, a.cli) if a.packed else build(a.model, a.out, a.cli, dict(x.split("=", 1) for x in a.param))
+        if a.whole:
+            if not a.models or not a.root_model or not a.root_version: ap.error("--whole needs --models, --root-model and --root-version")
+            man = pack_whole(a.model, a.out, str(a.models), a.root_model, a.root_version, a.cli)
+        else:
+            man = pack(a.model, a.out, a.cli) if a.packed else build(a.model, a.out, a.cli, dict(x.split("=", 1) for x in a.param))
     except (SC.SolidCraftError, V.ViewError) as e:
         print("refused: %s" % e, file=sys.stderr)
         return 1

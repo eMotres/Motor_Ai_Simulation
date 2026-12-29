@@ -11,7 +11,6 @@ import {
   MenuItem, Select, Switch, Table, TableBody, TableCell, TableHead, TableRow, TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography,
 } from '@mui/material';
 import DownloadIcon from '@mui/icons-material/Download';
-import UploadIcon from '@mui/icons-material/Upload';
 import ArchiveOutlinedIcon from '@mui/icons-material/ArchiveOutlined';
 import UnarchiveOutlinedIcon from '@mui/icons-material/UnarchiveOutlined';
 import { useTranslation } from 'react-i18next';
@@ -101,7 +100,9 @@ const ProjectModel3D: React.FC<{ projectId: string; motors: ReadonlyArray<{ die:
   const [leaveFor, setLeaveFor] = useState<{ source: ModelSource; message: string } | null>(null);
   useEffect(() => { setRemembered(readView(sourceScope(projectId), SOURCES)); setPickedNow(null); }, [projectId]);
   const setSource = (next: ModelSource) => { setPickedNow(next); setRemembered(next); writeView(sourceScope(projectId), next); };
-  const [list, setList] = useState<ProjectModelList | null>(null);
+  const [uploadState, setUploadState] = useState<{ project: string; list: ProjectModelList } | null>(null);
+  const list = uploadState?.project === projectId ? uploadState.list : null;
+  const [uploadResolved, setUploadResolved] = useState<string | null>(null);
   const [showArchived, setShowArchived] = useRememberedView<boolean>('project.model3d.showArchived', false, (raw) => bool(raw) ?? null);
   const pickKey = `project.model3d.pick.${projectId}`;
   const [picked, setPickedState] = useState<string>('');
@@ -114,16 +115,19 @@ const ProjectModel3D: React.FC<{ projectId: string; motors: ReadonlyArray<{ die:
   const [loaded, setLoaded] = useState<{ id: string; groups: PartGroup[] }>({ id: '', groups: [] });
   const [frameless, setFrameless] = useRememberedView<boolean>('project.model3d.frameless', false, (raw) => bool(raw) ?? null);
   const [uploadOpen, setUploadOpen] = useState(false);
+  const [customerOpen, setCustomerOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
+  const [cadRetry, setCadRetry] = useState(0);
   // The server lists only parametric models this project reader may see.
   const [cad, setCad] = useState<{ project: string; list: CadModelList } | null>(null);
+  const [cadResolved, setCadResolved] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
-    void cadApi.list(projectId).then((next) => { if (live) setCad({ project: projectId, list: next }); }).catch(() => { if (live) setCad(null); });
+    void cadApi.list(projectId).then((next) => { if (live) setCad({ project: projectId, list: next }); }).catch(() => { if (live) setErr(t('cad.loadFailed')); }).finally(() => { if (live) setCadResolved(projectId); });
     return () => { live = false; };
-  }, [projectId]);
+  }, [projectId, cadRetry]); // eslint-disable-line react-hooks/exhaustive-deps
   const parametric = cad?.project === projectId ? cad.list : null;
 
   // one key per linked configuration, so the generated view does not reload on every project refresh
@@ -138,12 +142,13 @@ const ProjectModel3D: React.FC<{ projectId: string; motors: ReadonlyArray<{ die:
         if (!r.ok) { if (live) setErr(await failure(r)); return; }
         const j = (await r.json()) as ProjectModelList;
         if (!live) return;
-        setList(j);
+        setUploadState({ project: projectId, list: j });
         // the latest upload opens first (and again after an upload)
         const isLive = (id: string | null | undefined) => !!id && j.models.some((m) => m.id === id && !m.archived);
         const remembered = readView(pickKey, (raw) => (typeof raw === 'string' ? raw : null));
         setPicked((cur) => (isLive(cur) ? cur : isLive(remembered) ? remembered! : j.latest ?? ''));
       } catch (e: any) { if (live) setErr(e?.message ?? String(e)); }
+      finally { if (live) setUploadResolved(projectId); }
     })();
     return () => { live = false; };
   }, [projectId, showArchived, reload]);
@@ -155,6 +160,8 @@ const ProjectModel3D: React.FC<{ projectId: string; motors: ReadonlyArray<{ die:
   const tree = useMemo(() => modelTree(groups, framelessOn, t('project.otherParts'), undefined, categoryLabeller(i18n.language)), [groups, framelessOn, t, i18n.language]);
   const filtered = useMemo(() => (framelessOn ? notFrameless(groups) : null), [groups, framelessOn]);
   const staff = !viewOnly && !!list?.can_upload;
+  useEffect(() => { setCustomerOpen(false); setUploadOpen(false); setErr(null); }, [projectId]);
+  useEffect(() => { if (!staff) setCustomerOpen(false); }, [staff]);
   const date = (iso: string) => { try { return new Date(iso).toLocaleDateString(language || undefined); } catch { return iso.slice(0, 10); } };
 
   const upload = async (file: File, revision: string, note: string, visible: boolean) => {
@@ -196,16 +203,63 @@ const ProjectModel3D: React.FC<{ projectId: string; motors: ReadonlyArray<{ die:
 
   if (!ready) return <CircularProgress size={18} />;
   const live = (list?.models ?? []).filter((m) => !m.archived);
-  const source: ModelSource = openingSource({ controller, pickedNow, remembered, liveUploads: live.length, parametric: (parametric?.models.length ?? 0) > 0 });
+  const source: ModelSource = openingSource({ controller, pickedNow, remembered, liveUploads: live.length, parametric: (parametric?.models.length ?? 0) > 0, staff });
   const chooseSource = (next: ModelSource) => {
     if (next === source) return;
     if (source !== 'parametric' || mayLeave((message) => { setLeaveFor({ source: next, message }); return false; })) setSource(next);
   };
   const btn = { textTransform: 'none', fontSize: 12.5 } as const;
+  if (cadResolved !== projectId || uploadResolved !== projectId) return <Box data-testid="project-model3d-loading"><CircularProgress size={18} /></Box>;
+  if (!list || (staff && !parametric)) return <Box data-testid="project-model3d-error"><Alert severity="error">{err ?? t('cad.loadFailed')}</Alert><Button onClick={() => { setErr(null); setReload((n) => n + 1); setCadRetry((n) => n + 1); }}>{t('cad.retryOpen')}</Button></Box>;
+  const uploadedManagement = staff && (
+    <Box>
+      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+        <Typography sx={{ fontSize: 13, fontWeight: 700, flex: 1 }}>{t('project.history')}</Typography>
+        <FormControlLabel control={<Switch size="small" checked={showArchived} onChange={(e) => setShowArchived(e.target.checked)} />}
+          label={<Typography sx={{ fontSize: 12 }}>{t('project.showArchived')}</Typography>} />
+      </Box>
+      <Box sx={{ overflowX: 'auto' }}><Table size="small" data-testid="project-model-history">
+        <TableHead><TableRow>
+          <TableCell>{t('project.revision')}</TableCell><TableCell>{t('project.file')}</TableCell><TableCell>{t('project.note')}</TableCell>
+          <TableCell>{t('project.date')}</TableCell><TableCell>{t('project.visibleShort')}</TableCell>
+          <TableCell><Box sx={{ display: 'flex', alignItems: 'center' }}>{t('project.partNames')}<HelpTip title={t('project.partNamesTip')} /></Box></TableCell><TableCell />
+        </TableRow></TableHead>
+        <TableBody>
+          {list?.models.length === 0 && <TableRow><TableCell colSpan={7} sx={{ fontSize: 12.5, color: 'var(--text-3)' }}>{t(showArchived ? 'project.noUpload' : 'project.noLive')}</TableCell></TableRow>}
+          {list?.models.map((m) => (
+            <TableRow key={m.id} hover selected={m.id === picked} sx={{ opacity: m.archived ? 0.55 : 1, cursor: m.archived ? 'default' : 'pointer' }}
+              onClick={() => { if (!m.archived) setPicked(m.id); }}>
+              <TableCell sx={{ fontSize: 12.5 }}>{m.revision}{m.archived ? ` · ${t('project.archived')}` : ''}</TableCell>
+              <TableCell sx={{ fontSize: 12.5 }}><Tooltip title={`sha256 ${m.sha256}`}><span>{m.name} ({formatBytes(m.size)})</span></Tooltip></TableCell>
+              <TableCell sx={{ fontSize: 12.5, whiteSpace: 'normal', maxWidth: 320 }} onClick={(e) => e.stopPropagation()}>
+                {m.note}
+                <Tooltip title={t('project.editNote')}><span><IconButton size="small" disabled={busy} aria-label={t('project.editNote')} data-testid="project-model-edit-note" sx={{ ml: 0.25, p: 0.25 }}
+                  onClick={() => { const next = window.prompt(t('project.editNote'), m.note ?? ''); if (next !== null && next !== (m.note ?? '')) void patch(m, { note: next }); }}>
+                  <EditOutlinedIcon sx={{ fontSize: 14 }} />
+                </IconButton></span></Tooltip>
+              </TableCell>
+              <TableCell sx={{ fontSize: 12.5 }}>{date(m.uploaded_at)}{m.uploader ? ` · ${m.uploader}` : ''}</TableCell>
+              <TableCell onClick={(e) => e.stopPropagation()}><Switch size="small" checked={!!m.visible_to_customer} disabled={busy} inputProps={{ 'aria-label': t('project.visible') }}
+                onChange={(e) => void patch(m, { visible_to_customer: e.target.checked })} /></TableCell>
+              <TableCell onClick={(e) => e.stopPropagation()}><Switch size="small" checked={!!m.show_part_names} disabled={busy} inputProps={{ 'aria-label': t('project.partNames') }} data-testid="project-model-part-names"
+                onChange={(e) => void patch(m, { show_part_names: e.target.checked })} /></TableCell>
+              <TableCell onClick={(e) => e.stopPropagation()}>
+                {list?.can_download && <Tooltip title={t('downloadStep')}><span><IconButton size="small" disabled={busy} aria-label={t('downloadStep')} onClick={() => void download(m)}><DownloadIcon sx={{ fontSize: 17 }} /></IconButton></span></Tooltip>}
+                <Tooltip title={t(m.archived ? 'project.restore' : 'project.archive')}><span><IconButton size="small" disabled={busy} aria-label={t(m.archived ? 'project.restore' : 'project.archive')} onClick={() => void patch(m, { archived: !m.archived })}>
+                  {m.archived ? <UnarchiveOutlinedIcon sx={{ fontSize: 17 }} /> : <ArchiveOutlinedIcon sx={{ fontSize: 17 }} />}
+                </IconButton></span></Tooltip>
+              </TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table></Box>
+    </Box>
+  );
   return (
     <Box data-testid="project-model3d" sx={{ display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0 }}>
-      <Box sx={{ display: 'flex', alignItems: 'center', gap: source === 'parametric' ? 0.75 : 1.25, flexWrap: 'wrap', ...(source === 'parametric' ? { '@media (min-width: 900px)': { flexWrap: 'nowrap', '& > *': { flexShrink: 0 } } } : {}) }}>
-        {controller && !parametric
+      <Box sx={{ display: 'flex', alignItems: 'center', gap: source === 'parametric' ? 0.75 : 1.25, flexWrap: source === 'parametric' || staff ? 'nowrap' : 'wrap', ...((source === 'parametric' || staff) ? { overflowX: 'auto', minWidth: 0, '& > *': { flexShrink: 0 } } : {}) }}>
+        {staff ? <Typography sx={{ fontSize: 13, fontWeight: 700, whiteSpace: 'nowrap' }}>{t(source === 'parametric' ? 'cad.source' : source === 'uploaded' ? 'project.uploaded' : 'project.generated')}</Typography>
+          : controller && !parametric
           ? <Typography sx={{ fontSize: 13, fontWeight: 700 }}>{t('project.uploaded')}{live.length ? ` (${live.length})` : ''}</Typography>
           : <ToggleButtonGroup size="small" exclusive value={source} onChange={(_e, v: ModelSource | null) => { if (v) chooseSource(v); }} aria-label={t('project.source')}>
               <ToggleButton value="uploaded" sx={btn} data-testid="project-model-uploaded">{t('project.uploaded')}{live.length ? ` (${live.length})` : ''}</ToggleButton>
@@ -233,11 +287,7 @@ const ProjectModel3D: React.FC<{ projectId: string; motors: ReadonlyArray<{ die:
           </Tooltip>
         )}
         {source === 'parametric' ? <Box ref={setCadRow} sx={{ display: 'contents' }} /> : <Box sx={{ flex: 1 }} />}
-        {source === 'uploaded' && staff && (
-          <Button size="small" variant="contained" sx={btn} startIcon={<UploadIcon sx={{ fontSize: 16 }} />} onClick={() => setUploadOpen(true)} data-testid="project-model-upload">
-            {t('project.upload')}
-          </Button>
-        )}
+        {staff && <Button size="small" variant="outlined" sx={{ ...btn, ml: 'auto', whiteSpace: 'nowrap', flexShrink: 0 }} onClick={() => setCustomerOpen(true)} data-testid="project-model-customer-models">{t('project.customerModels')}</Button>}
       </Box>
       {err && <Alert severity="error" onClose={() => setErr(null)} sx={{ fontSize: 12 }}>{err}</Alert>}
 
@@ -249,7 +299,7 @@ const ProjectModel3D: React.FC<{ projectId: string; motors: ReadonlyArray<{ die:
         </Box>
       )}
 
-      {source === 'parametric' && parametric && <Suspense fallback={<CircularProgress size={18} />}><ProjectCadModels key={projectId} projectId={projectId} first={parametric} language={language} row={cadRow} /></Suspense>}
+      {source === 'parametric' && parametric && <Suspense fallback={<CircularProgress size={18} />}><ProjectCadModels key={projectId} projectId={projectId} first={parametric} language={language} row={cadRow} staff={staff} /></Suspense>}
 
       {source === 'uploaded' && (
         <>
@@ -270,61 +320,14 @@ const ProjectModel3D: React.FC<{ projectId: string; motors: ReadonlyArray<{ die:
                   contextLostText={t('contextLost')} noViewText="" onError={(m) => m && setErr(m)} />
               : <Typography sx={{ p: 2, fontSize: 13, color: 'var(--text-3)' }}>{list ? t('project.noUpload') : ''}</Typography>}
           </Box>
-          {staff && (   // always for staff: archiving the last live model must not hide Show archived and Restore
-            <Box>
-              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                <Typography sx={{ fontSize: 13, fontWeight: 700, flex: 1 }}>{t('project.history')}</Typography>
-                <FormControlLabel control={<Switch size="small" checked={showArchived} onChange={(e) => setShowArchived(e.target.checked)} />}
-                  label={<Typography sx={{ fontSize: 12 }}>{t('project.showArchived')}</Typography>} />
-              </Box>
-              <Table size="small" data-testid="project-model-history">
-                <TableHead><TableRow>
-                  <TableCell>{t('project.revision')}</TableCell><TableCell>{t('project.file')}</TableCell><TableCell>{t('project.note')}</TableCell>
-                  <TableCell>{t('project.date')}</TableCell><TableCell>{t('project.visibleShort')}</TableCell>
-                  <TableCell><Box sx={{ display: 'flex', alignItems: 'center' }}>{t('project.partNames')}<HelpTip title={t('project.partNamesTip')} /></Box></TableCell><TableCell />
-                </TableRow></TableHead>
-                <TableBody>
-                  {list!.models.length === 0 && <TableRow><TableCell colSpan={7} sx={{ fontSize: 12.5, color: 'var(--text-3)' }}>{t(showArchived ? 'project.noUpload' : 'project.noLive')}</TableCell></TableRow>}
-                  {list!.models.map((m) => (
-                    <TableRow key={m.id} hover selected={m.id === picked} sx={{ opacity: m.archived ? 0.55 : 1, cursor: m.archived ? 'default' : 'pointer' }}
-                      onClick={() => { if (!m.archived) setPicked(m.id); }}>
-                      <TableCell sx={{ fontSize: 12.5 }}>{m.revision}{m.archived ? ` · ${t('project.archived')}` : ''}</TableCell>
-                      <TableCell sx={{ fontSize: 12.5 }}><Tooltip title={`sha256 ${m.sha256}`}><span>{m.name} ({formatBytes(m.size)})</span></Tooltip></TableCell>
-                      <TableCell sx={{ fontSize: 12.5, whiteSpace: 'normal', maxWidth: 320 }} onClick={(e) => e.stopPropagation()}>
-                        {m.note}
-                        {/* the "what changed" note of this revision, corrected or cleared without a new upload (owner 2026-12-17) */}
-                        <Tooltip title={t('project.editNote')}>
-                          <span><IconButton size="small" disabled={busy} aria-label={t('project.editNote')} data-testid="project-model-edit-note" sx={{ ml: 0.25, p: 0.25 }}
-                            onClick={() => { const next = window.prompt(t('project.editNote'), m.note ?? ''); if (next !== null && next !== (m.note ?? '')) void patch(m, { note: next }); }}>
-                            <EditOutlinedIcon sx={{ fontSize: 14 }} />
-                          </IconButton></span>
-                        </Tooltip>
-                      </TableCell>
-                      <TableCell sx={{ fontSize: 12.5 }}>{date(m.uploaded_at)}{m.uploader ? ` · ${m.uploader}` : ''}</TableCell>
-                      <TableCell onClick={(e) => e.stopPropagation()}>
-                        <Switch size="small" checked={!!m.visible_to_customer} disabled={busy} inputProps={{ 'aria-label': t('project.visible') }}
-                          onChange={(e) => void patch(m, { visible_to_customer: e.target.checked })} />
-                      </TableCell>
-                      <TableCell onClick={(e) => e.stopPropagation()}>
-                        <Switch size="small" checked={!!m.show_part_names} disabled={busy} inputProps={{ 'aria-label': t('project.partNames') }} data-testid="project-model-part-names"
-                          onChange={(e) => void patch(m, { show_part_names: e.target.checked })} />
-                      </TableCell>
-                      <TableCell onClick={(e) => e.stopPropagation()}>
-                        <Tooltip title={t(m.archived ? 'project.restore' : 'project.archive')}>
-                          <span><IconButton size="small" disabled={busy} aria-label={t(m.archived ? 'project.restore' : 'project.archive')} onClick={() => void patch(m, { archived: !m.archived })}>
-                            {m.archived ? <UnarchiveOutlinedIcon sx={{ fontSize: 17 }} /> : <ArchiveOutlinedIcon sx={{ fontSize: 17 }} />}
-                          </IconButton></span>
-                        </Tooltip>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </Box>
-          )}
         </>
       )}
       <UploadDialog open={uploadOpen} busy={busy} onClose={() => setUploadOpen(false)} onSubmit={(f, r, n, v) => void upload(f, r, n, v)} />
+      <Dialog open={staff && customerOpen} onClose={() => setCustomerOpen(false)} maxWidth="lg" fullWidth>
+        <DialogTitle sx={{ fontSize: 16 }}>{t('project.customerModels')}</DialogTitle>
+        <DialogContent>{uploadedManagement}</DialogContent>
+        <DialogActions><Button onClick={() => setUploadOpen(true)} disabled={busy}>{t('project.upload')}</Button><Button onClick={() => setCustomerOpen(false)}>{t('project.close')}</Button></DialogActions>
+      </Dialog>
       <Dialog open={!!leaveFor} onClose={() => setLeaveFor(null)} maxWidth="xs" fullWidth>
         <DialogContent>{leaveFor?.message}</DialogContent>
         <DialogActions>

@@ -121,11 +121,37 @@ export function showFramedAddress(path: string | null): void {
     const [pathname, query = ''] = path.split('?');
     if (!framedAddress(pathname, query ? `?${query}` : '')) return;
     if (path !== window.location.pathname + window.location.search) window.history.replaceState(window.history.state, '', path);
+    window.dispatchEvent(new Event('framed-address'));
   } catch { /* no history API */ }
 }
 
 /** The one site that may frame the app (deploy/nginx.conf, frame-ancestors) */
 export const FRAME_HOST = 'https://chat.aerostator.com';
+export const FRAMED_HEADER_MESSAGE = 'aerostatorHeader';
+export const FRAMED_PAGE_STATUS = 'framed-page-status';
+export type FramedPageStatus = 'loading' | 'ready' | 'unavailable';
+let lastFramedPageStatus: { tab: string; status: FramedPageStatus; path: string | null } | null = null;
+export const currentFramedPageStatus = () => lastFramedPageStatus;
+export function reportFramedPageStatus(tab: string, status: FramedPageStatus): void {
+  if (!isFramed()) return;
+  try { lastFramedPageStatus = { tab, status, path: framedReportPath(window.location.pathname) }; window.dispatchEvent(new CustomEvent(FRAMED_PAGE_STATUS, { detail: lastFramedPageStatus })); } catch { /* no window */ }
+}
+export interface FramedHeaderContext { path: string; titles: string[]; controlsWidth: number }
+/** Only the visible parent at the chat origin may supply plain tree titles and its action width. */
+export function framedHeaderContext(event: { origin?: unknown; source?: unknown; data?: unknown }, path: string | null,
+  parent: unknown = typeof window === 'undefined' ? null : window.parent): FramedHeaderContext | null {
+  if (!path || event.origin !== FRAME_HOST || event.source !== parent || !event.data || typeof event.data !== 'object') return null;
+  const data = event.data as Record<string, unknown>;
+  if (data[FRAMED_HEADER_MESSAGE] !== 1 || data.path !== path || !Array.isArray(data.titles) || !data.titles.length || data.titles.length > 64 ||
+      data.titles.some((title) => typeof title !== 'string' || !title.trim() || title.length > 200) ||
+      typeof data.controlsWidth !== 'number' || !Number.isInteger(data.controlsWidth) || data.controlsWidth < 40 || data.controlsWidth > 400) return null;
+  return { path, titles: data.titles as string[], controlsWidth: data.controlsWidth as number };
+}
+/** The chat keeps its own controls in the reserved right corner of the application row. */
+export function postFramedHeader(path: string | null, message: { request: true } | { ready: boolean; controlsWidth: number }): void {
+  if (!path || !isFramed() || framedReportPath(path) !== path) return;
+  try { window.parent.postMessage({ [FRAMED_HEADER_MESSAGE]: 1, path, ...message }, FRAME_HOST); } catch { /* parent may be gone */ }
+}
 const registeredHosts = new WeakSet<object>();
 let answeredPath: string | null = null;
 

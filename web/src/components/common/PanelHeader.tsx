@@ -31,13 +31,19 @@ export const PanelHeaderProvider: React.FC<{ children: React.ReactNode }> = ({ c
 };
 
 interface HeaderProps {
-  label: string;
+  label: React.ReactNode;
   /** Sub-tabs the shell itself owns (the Simulations members); a panel's own tabs come in through <HeaderTabs>. */
   tabs?: React.ReactNode;
   testId?: string;
+  framed?: boolean;
+  controlsWidth?: number;
+  ready?: boolean;
+  unavailable?: boolean;
+  framedOwnTab?: React.ReactNode;
+  framedBack?: React.ReactNode;
 }
 
-export const PanelHeader: React.FC<HeaderProps> = ({ label, tabs, testId }) => {
+export const PanelHeader: React.FC<HeaderProps> = ({ label, tabs, testId, framed = false, controlsWidth = 44, ready = false, unavailable = false, framedOwnTab, framedBack }) => {
   const { setTabs, setRight } = useContext(SlotsCtx);
   return (
     <Box data-testid={testId ?? 'panel-header'} sx={{
@@ -57,16 +63,29 @@ export const PanelHeader: React.FC<HeaderProps> = ({ label, tabs, testId }) => {
         '&:has([data-testid="motors-controls"]) > [data-header-label], &:has([data-testid="motors-controls"]) > [data-header-spacer]': { display: 'none' },
         '&:has([data-testid="motors-controls"]) > [data-header-right]': { flex: '1 1 100%', justifyContent: 'flex-start' },
       },
+      ...(framed && ready ? { height: 40, minHeight: 40, px: 1, py: 0, flexWrap: 'nowrap', overflow: 'hidden',
+        // The host's own controls occupy this corner; none of the menu can pass beneath them.
+        pr: `${controlsWidth + 8}px`,
+        '& [data-header-tabs] [data-framed-open]': { display: 'none' },
+        '&:has([data-header-title]) > [data-header-label]': { display: 'flex' },
+        '@media (max-width:599.95px)': { px: 1, pr: `${controlsWidth + 8}px`, gap: 0.5,
+          '& [data-header-tabs] .MuiTabs-scrollButtons': { display: 'none' } },
+      } : framed ? { '& [data-header-label]': { display: 'none' } } : {}),
+      ...(framed && unavailable ? { display: 'none' } : {}),
     }}>
-      {label && <Typography data-header-label variant="subtitle2" sx={{ whiteSpace: 'nowrap' }}>{label}</Typography>}
+      {framed && framedBack}
+      {label && (framed ? <Box data-header-label sx={{ flex: '0 1 32%', minWidth: 40, maxWidth: '32%', overflow: 'hidden', '@media (max-width:599.95px)': { flexBasis: 48, maxWidth: 48 } }}>{label}</Box>
+        : <Typography data-header-label variant="subtitle2" sx={{ whiteSpace: 'nowrap' }}>{label}</Typography>)}
       {/* phone width: the tabs take their own full-width line under label + actions */}
-      <Box ref={setTabs} data-header-tabs sx={{ order: { xs: 3, sm: 0 }, flex: { xs: '1 1 100%', sm: '0 1 auto' }, minWidth: 0, '&:empty': { display: 'none' } }}>
+      <Box ref={setTabs} data-header-tabs sx={framed && ready ? { flex: 1, minWidth: 0, overflow: 'hidden', '&:empty': { display: 'none' }, '& .MuiTabs-root': { maxWidth: '100%' } }
+        : { order: { xs: 3, sm: 0 }, flex: { xs: '1 1 100%', sm: '0 1 auto' }, minWidth: 0, '&:empty': { display: 'none' } }}>
         {tabs}
       </Box>
-      <Box data-header-spacer sx={{ flex: 1, order: { xs: 1, sm: 0 } }} />
-      <Box ref={setRight} data-header-right sx={{ display: 'flex', alignItems: 'center', gap: 1, order: { xs: 2, sm: 0 }, '&:empty': { display: 'none' },
+      <Box data-header-spacer sx={{ flex: framed && ready ? '0 0 0' : 1, order: { xs: 1, sm: 0 } }} />
+      <Box ref={setRight} data-header-right sx={{ display: 'flex', alignItems: 'center', gap: 1, order: { xs: 2, sm: 0 }, ...(framed && ready ? { maxWidth: '30%', overflowX: 'auto', flexWrap: 'nowrap', flexShrink: 1 } : {}), '&:empty': { display: 'none' },
         // phone width: actions that do not fit beside each other go to the next line instead of over the edge of the screen
-        '@media (max-width:599.95px)': { flexWrap: 'wrap', justifyContent: 'flex-end', minWidth: 0, maxWidth: '100%', '& .MuiButton-root': { whiteSpace: 'nowrap' } } }} />
+        '@media (max-width:599.95px)': framed && ready ? { minWidth: 0, maxWidth: '20%', overflowX: 'auto', flexWrap: 'nowrap' } : { flexWrap: 'wrap', justifyContent: 'flex-end', minWidth: 0, maxWidth: '100%', '& .MuiButton-root': { whiteSpace: 'nowrap' } } }} />
+      {framed && framedOwnTab}
     </Box>
   );
 };

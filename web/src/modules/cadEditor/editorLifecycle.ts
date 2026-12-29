@@ -5,9 +5,9 @@ export const shouldAutoOpen = (selected: string, stored: string | undefined, att
 export const openingNeedsGuard = (dirty: boolean, draft: boolean, pending: boolean, busy: boolean, stage: string): boolean =>
   dirty || draft || pending || (busy && !['downloading', 'starting', 'opening'].includes(stage));
 
-/** Fixed unsaved section analysis offered to the whole-assembly viewer. */
-export function wholeSectionCommand(active: boolean): { clear: true } | { plane: 'XZ'; offset: 0; hatch: true } {
-  return active ? { clear: true } : { plane: 'XZ', offset: 0, hatch: true };
+/** Fixed unsaved section analysis offered to the whole-assembly viewer; the far half stays, so the opening view looks at the cut. */
+export function wholeSectionCommand(active: boolean): { clear: true } | { plane: 'XZ'; offset: 0; flip: true; hatch: true } {
+  return active ? { clear: true } : { plane: 'XZ', offset: 0, flip: true, hatch: true };
 }
 
 /** Deadline moves only when real progress advances; a large download can take longer than the stall interval. */

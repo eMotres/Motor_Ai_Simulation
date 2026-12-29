@@ -1,12 +1,12 @@
-/** What the application draws around itself inside the chat's frame (lib/framed): one small link to AeroStator instead of the header and the
- *  menu, the notice for an action that opens in a tab of its own, and the page shown instead of a view the frame does not have. */
+/** The framed application's breadcrumb, own-tab action, and access fallback. */
 import React, { useEffect, useMemo, useState } from 'react';
 import { Alert, Box, Button, CircularProgress, CssBaseline, IconButton, Snackbar, ThemeProvider, Tooltip, Typography } from '@mui/material';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
+import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import { useTranslation } from 'react-i18next';
 import BackToListButton from './BackToListButton';
 import { buildAppTheme, loadThemeMode } from '../../theme';
-import { OWN_TAB_EVENT, ownTabHref, type OwnTabDetail } from '../../lib/framed';
+import { FRAME_HOST, FRAMED_PAGE_STATUS, OWN_TAB_EVENT, currentFramedPageStatus, ownTabHref, framedHeaderContext, framedReportPath, postFramedHeader, type FramedPageStatus, type OwnTabDetail } from '../../lib/framed';
 import { getStoredUser } from '../../lib/localAuth';
 import { sessionMoved } from '../../lib/embedPage';
 
@@ -22,30 +22,96 @@ export const OwnTabButton: React.FC<{ label: string; variant?: 'text' | 'contain
   );
 };
 
-/** The same link as a sign at the end of a page's own row; the line of FramedBar goes while it is shown (App: `:has`). */
+/** The compact own-tab action in the shared panel header. */
 export const OwnTabIcon: React.FC = () => {
   const { t } = useTranslation('common');
   const [href, setHref] = useState(ownTabHref);
   const refresh = () => setHref(ownTabHref());
   return (
     <Tooltip title={t('framed.openApp')}>
-      <IconButton data-framed-open data-testid="framed-open-icon" component="a" href={href} target="_blank" rel="noopener" aria-label={t('framed.openApp')} color="primary"
+      <IconButton data-framed-open data-testid="framed-open-icon" component="a" href={href} target="_blank" rel="noopener" aria-label={t('framed.openApp')} color="primary" size="small"
         onPointerEnter={refresh} onPointerDown={refresh} onFocus={refresh}
-        onClick={(e: React.MouseEvent<HTMLAnchorElement>) => { e.currentTarget.href = ownTabHref(); }} sx={{ flexShrink: 0 }}><OpenInNewIcon sx={{ fontSize: 18 }} /></IconButton>
+        onClick={(e: React.MouseEvent<HTMLAnchorElement>) => { e.currentTarget.href = ownTabHref(); }} sx={{ flexShrink: 0, width: 32, height: 32 }}><OpenInNewIcon sx={{ fontSize: 18 }} /></IconButton>
     </Tooltip>
   );
 };
 
-/** The top line of a framed app: "Open in AeroStator" and, on a page reached from the project that has no arrow of its own, the way back. */
-export const FramedBar: React.FC<{ onBack?: () => void }> = ({ onBack }) => {
+/** Chat owns the tree wording and the right-hand controls; the application owns this row and its real menu. */
+export const FramedTitle: React.FC<{ activeTab: string; routeEpoch: number; onContext: (width: number, ready: boolean, unavailable?: boolean) => void }> = ({ activeTab, routeEpoch, onContext }) => {
+  const samePage = (a: string | null, b: string | null) => a?.replace(/\/model3d$/, '') === b?.replace(/\/model3d$/, '');
+  const [path, setPath] = useState(() => framedReportPath(window.location.pathname));
+  const [context, setContext] = useState<ReturnType<typeof framedHeaderContext>>(null);
+  const [page, setPage] = useState<{ tab: string; path: string | null; status: FramedPageStatus } | null>(currentFramedPageStatus);
+  useEffect(() => {
+    const changed = () => setPath(framedReportPath(window.location.pathname));
+    const status = (event: Event) => {
+      const detail = (event as CustomEvent).detail;
+      if (detail && ['development', 'production'].includes(detail.tab) && ['loading', 'ready', 'unavailable'].includes(detail.status)) setPage(detail);
+    };
+    window.addEventListener('framed-address', changed);
+    window.addEventListener(FRAMED_PAGE_STATUS, status);
+    setPage(currentFramedPageStatus());
+    return () => { window.removeEventListener('framed-address', changed); window.removeEventListener(FRAMED_PAGE_STATUS, status); };
+  }, []);
+  useEffect(() => {
+    setPath(framedReportPath(window.location.pathname));
+    postFramedHeader(path, { request: true });
+    const receive = (event: MessageEvent) => {
+      if (event.origin === FRAME_HOST && event.source === window.parent && event.data?.aerostatorHeader === 1 && event.data?.probe === true) {
+        postFramedHeader(path, { request: true });
+        return;
+      }
+      const next = framedHeaderContext(event, path, window.parent);
+      if (next) setContext(next);
+    };
+    window.addEventListener('message', receive);
+    return () => window.removeEventListener('message', receive);
+  }, [path, routeEpoch]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (page?.tab === activeTab && samePage(page.path, path) && page.status === 'unavailable') {
+      onContext(context?.controlsWidth ?? 44, false, true);
+      postFramedHeader(path, { ready: false, controlsWidth: context?.controlsWidth ?? 44 });
+    }
+  }, [page, activeTab, path, context, onContext]);
+  useEffect(() => {
+    if (!context || context.path !== path) return;
+    if (activeTab !== 'compare' && (page?.tab !== activeTab || !samePage(page.path, path) || page.status !== 'ready')) return;
+    const tabs = document.querySelector('[data-testid="panel-header"] [data-header-tabs]');
+    if (!tabs) return;
+    let announced = false;
+    const check = () => {
+      // Projects and productions claim the chat row only after their actual menu has mounted.
+      if (activeTab !== 'compare' && !tabs.querySelector('[role="tablist"]')) {
+        announced = false;
+        return;
+      }
+      if (announced) return;
+      announced = true;
+      onContext(context.controlsWidth, true);
+      requestAnimationFrame(() => {
+        const row = document.querySelector<HTMLElement>('[data-testid="panel-header"]');
+        if (row?.getBoundingClientRect().height === 40 && Math.round(parseFloat(getComputedStyle(row).paddingRight)) === context.controlsWidth + 8 &&
+            framedReportPath(window.location.pathname) === path && (activeTab === 'compare' || !!tabs.querySelector('[role="tablist"]')))
+          postFramedHeader(path, { ready: true, controlsWidth: context.controlsWidth });
+      });
+    };
+    check();
+    const observer = new MutationObserver(check);
+    observer.observe(tabs, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, [context, path, activeTab, page, onContext]);
+  const titles = context?.titles ?? [];
+  return <Tooltip title={titles.join(' › ')}><Box data-testid="framed-project-path" sx={{ display: 'flex', minWidth: 0, overflow: 'hidden', whiteSpace: 'nowrap', fontSize: 13 }}>
+    {titles.length > 1 && <><Box component="span" sx={{ minWidth: 12, overflow: 'hidden', textOverflow: 'ellipsis', opacity: .58, flex: '0 100 auto', direction: 'rtl', textAlign: 'left' }}><bdi dir="ltr">{titles.slice(0, -1).join(' › ')}</bdi></Box><Box component="span" aria-hidden="true" sx={{ flexShrink: 0, px: .25 }}>›</Box></>}
+    <Box component="strong" sx={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', flex: '0 1 auto' }}>{titles.at(-1) ?? ''}</Box>
+  </Box></Tooltip>;
+};
+
+export const FramedBack: React.FC<{ onClick: () => void }> = ({ onClick }) => {
   const { t } = useTranslation('common');
-  return (
-    <Box data-testid="framed-bar" sx={{ display: 'flex', alignItems: 'center', flexShrink: 0, px: 1, borderBottom: '1px solid', borderColor: 'divider', bgcolor: 'background.paper' }}>
-      {onBack && <BackToListButton testId="framed-back" label={t('framed.back')} onClick={onBack} />}
-      <Box sx={{ flex: 1 }} />
-      <OwnTabButton label={t('framed.openApp')} testId="framed-open-app" />
-    </Box>
-  );
+  const label = t('framed.back');
+  return <><Box sx={{ display: { xs: 'none', sm: 'block' } }}><BackToListButton testId="framed-back" label={label} onClick={onClick} /></Box>
+    <Tooltip title={label}><IconButton data-testid="framed-back-compact" aria-label={label} onClick={onClick} color="primary" sx={{ display: { xs: 'inline-flex', sm: 'none' }, width: 36, height: 36, flexShrink: 0 }}><ArrowBackIcon sx={{ fontSize: 20 }} /></IconButton></Tooltip></>;
 };
 
 /** "This opens in a tab of its own", with the link: a refused action never moves the frame. */

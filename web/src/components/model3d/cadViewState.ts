@@ -64,3 +64,11 @@ export function linkedCadModel(item: string | undefined, models: ReadonlyArray<{
   const match = /^(prj-[0-9a-f]{16})(?:\.v([1-9]\d{0,3}))?$/.exec(item ?? '');
   return match && models.some((model) => model.id === match[1]) ? { id: match[1], version: match[2] ? Number(match[2]) : null } : null;
 }
+
+/** The version named above the editor (owner 2026-12-29: "how do we know that I am editing the latest version?").  Behind = a newer one exists; the button
+ *  that opens it stands there when the page does not open it by itself: an older version was chosen, or changed work stands in the editor. */
+export function versionMark(o: { shown: number; newest: number; pinned: boolean; unsaved: boolean }): { behind: boolean; offerNewest: boolean } | null {
+  if (o.shown <= 0) return null;
+  const behind = o.shown < o.newest;
+  return { behind, offerNewest: o.pinned || (behind && o.unsaved) };
+}

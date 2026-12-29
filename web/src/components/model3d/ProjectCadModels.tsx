@@ -11,7 +11,7 @@ import {
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { holdUnsaved } from '../../lib/unsavedPage';
-import { assemblyPartLabel, chooseCadView, designToShow, failedCadFallback, guardedCadStore, hasTypedCadChanges, isCadAccessRevoked, linkedCadModel, prepareCadNavigation } from './cadViewState';
+import { assemblyPartLabel, chooseCadView, designToShow, failedCadFallback, guardedCadStore, hasTypedCadChanges, isCadAccessRevoked, linkedCadModel, prepareCadNavigation, versionMark } from './cadViewState';
 import { readView, writeView } from '../../lib/viewMemory';
 import { CadError, NO_RIGHT, WriteRight, cadApi, outcome, type CadModel, type CadModelList, type CadVersion, type MyRight } from '../../modules/development/projectCad';
 import { addressOf } from '../../modules/cadEditor/editorLifecycle';
@@ -730,6 +730,7 @@ const ProjectCadModelsInner: React.FC<{ projectId: string; first: CadModelList; 
     return true;
   }, editorRef);
 
+  const mark = versionMark({ shown: displayedVersion, newest, pinned: pinnedVersion !== null, unsaved: localUnsaved });
   const controls = <>
       {navigation}
       {waitingForPacked && <Box data-testid="cad-packed-preparing" sx={{ display: 'flex', alignItems: 'center', whiteSpace: 'nowrap', gap: 0.5, fontSize: 12.5 }}>
@@ -746,6 +747,10 @@ const ProjectCadModelsInner: React.FC<{ projectId: string; first: CadModelList; 
       {!navigationChild && list.can_edit && <Tooltip title={t('cad.add')}><span><IconButton size="small" disabled={working || navigationBusy} onClick={() => setAdding(true)} aria-label={t('cad.add')} data-testid="cad-add"><AddIcon sx={{ fontSize: 20 }} /></IconButton></span></Tooltip>}
       {model && <><Tooltip title={t('cad.statusTip', { waiting: model.right.waiting })}><Chip size="small" data-testid="cad-status" {...status(model)} /></Tooltip>
         {model.right.waiting > 0 && <Chip size="small" variant="outlined" data-testid="cad-queue-count" label={t('cad.queueCount', { waiting: model.right.waiting })} />}</>}
+      {model && mark && <Tooltip title={t(mark.behind ? 'cad.openOlderTip' : 'cad.openLatestTip', { version: displayedVersion, newest, next: newest + 1 })}>
+        <Chip size="small" variant={mark.behind ? 'filled' : 'outlined'} color={mark.behind ? 'warning' : 'success'} data-testid="cad-open-version" sx={{ flexShrink: 0 }}
+          label={t(mark.behind ? 'cad.openOlder' : 'cad.openLatest', { version: displayedVersion, newest })} /></Tooltip>}
+      {mark?.offerNewest && <Button size="small" variant="outlined" sx={btn} disabled={working} onClick={() => void showLatest()} data-testid="cad-latest">{t('cad.latest')}</Button>}
       {model && capable && list.can_edit && (whole || right.state === 'none' || right.state === 'lost') && <Button size="small" variant="contained" sx={btn} disabled={working} onClick={() => void edit()} data-testid="cad-edit">{t(right.state === 'lost' ? 'cad.askAgain' : 'cad.edit')}</Button>}
       {model && list.can_publish && <>
         <IconButton size="small" disabled={working} onClick={(event) => setMenuAnchor(event.currentTarget)} aria-label={t('cad.modelMenu')} data-testid="cad-model-menu"><MoreVertIcon /></IconButton>
@@ -772,7 +777,6 @@ const ProjectCadModelsInner: React.FC<{ projectId: string; first: CadModelList; 
         <Button size="small" variant="contained" sx={btn} disabled={working || typedUnsaved || assemblyDirty || !canSave || now !== 'save'} onClick={() => void save()} data-testid="cad-save">{t('cad.save')}</Button>
       </>}
       <Box sx={{ flex: 1 }} />
-      {pinnedVersion !== null && <Button size="small" variant="outlined" sx={btn} disabled={working} onClick={() => void showLatest()} data-testid="cad-latest">{t('cad.latest')}</Button>}
     </>;
 
   return <Box data-testid="project-cad" sx={{ display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0 }}>

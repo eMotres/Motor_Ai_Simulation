@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { assemblyPartLabel, chooseCadView, failedCadFallback, guardedCadStore, hasTypedCadChanges, isCadAccessRevoked, linkedCadModel, designToShow, mayStoreCad, prepareCadNavigation } from '../cadViewState.ts';
+import { assemblyPartLabel, chooseCadView, failedCadFallback, guardedCadStore, hasTypedCadChanges, isCadAccessRevoked, linkedCadModel, designToShow, mayStoreCad, prepareCadNavigation, versionMark } from '../cadViewState.ts';
 import { wholeSectionCommand } from '../../../modules/cadEditor/editorLifecycle.ts';
 
 test('the page store callback cannot save whole bytes through turn or frame changes', async () => {
@@ -225,4 +225,13 @@ test('a link names a model of the project and a version of it, once', () => {
   assert.match(page, /setLinked\(null\);/);
   assert.match(page, /useState<number \| null>\(initialVersion\)/);
   assert.match(page, /useRef<number \| null>\(initialVersion\)/);
+});
+
+test('the row above the editor names the open version and offers the newest only when the page does not open it by itself', () => {
+  assert.equal(versionMark({ shown: 0, newest: 8, pinned: false, unsaved: false }), null);
+  assert.deepEqual(versionMark({ shown: 8, newest: 8, pinned: false, unsaved: true }), { behind: false, offerNewest: false });
+  assert.deepEqual(versionMark({ shown: 7, newest: 8, pinned: false, unsaved: false }), { behind: true, offerNewest: false });
+  assert.deepEqual(versionMark({ shown: 7, newest: 8, pinned: false, unsaved: true }), { behind: true, offerNewest: true });
+  assert.deepEqual(versionMark({ shown: 7, newest: 8, pinned: true, unsaved: false }), { behind: true, offerNewest: true });
+  assert.deepEqual(versionMark({ shown: 8, newest: 8, pinned: true, unsaved: false }), { behind: false, offerNewest: true });
 });

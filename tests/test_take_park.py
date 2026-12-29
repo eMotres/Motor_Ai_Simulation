@@ -325,7 +325,7 @@ def test_review_holder_live_edit_without_take_header_clears_obsolete_mark(site):
     c = site
     tid = taken(c, load=True, scope="config")
     mine = c.hdr(ONE, **{"X-Take-Id": tid})
-    holder = {"Authorization": "Bearer " + U.issue_token(ONE)}
+    holder = c.hdr(ONE)                    # his own agent key, without the header of the take
     old = live(ONE)[1]["geometry"]["motor_length"]
     new = old + 4
     url = f"/api/family/config/{DIE}/{CFG}/free_keys"
@@ -435,7 +435,7 @@ def test_review_material_edit_back_without_take_header_is_preserved(site):
         old = family._live_cfg()["materials"]["slot_insulation"]
     new = "Al2O3" if old != "Al2O3" else "Nomex"
     _review_save_config_field(c, tid, "materials", "slot_insulation", new)
-    holder = {"Authorization": "Bearer " + U.issue_token(ONE)}
+    holder = c.hdr(ONE)                    # his own agent key, without the header of the take
     for value in (new, old):
         r = c.patch("/api/materials", json={"part": "slot_insulation", "material": value}, headers=holder)
         assert r.status_code == 200, r.text
@@ -461,7 +461,7 @@ def test_review_connection_edit_back_without_take_header_is_preserved(site, rout
         new = connection_label(coils, 1)
     assert new != old
     _review_save_config_field(c, tid, "winding", "connection", new)
-    holder = {"Authorization": "Bearer " + U.issue_token(ONE)}
+    holder = c.hdr(ONE)                    # his own agent key, without the header of the take
     for value in (new, old):
         r = c.patch(route, json={"connection": value}, headers=holder)
         assert r.status_code == 200, r.text
@@ -490,7 +490,7 @@ def test_review_machine_load_invalidates_geometry_and_winding_marks(site):
     _review_save_config_field(c, tid, "winding", "connection", new_connection)
     assert {"motor_length": old_length} == tk.find(tid)["live_behind"]["geometry"]
     assert tk.find(tid)["live_behind"]["winding"]["connection"] == old_connection
-    holder = {"Authorization": "Bearer " + U.issue_token(ONE)}
+    holder = c.hdr(ONE)                    # his own agent key, without the header of the take
     geometry = {k: v for k, v in initial["geometry"].items()
                 if k in GeometryUpdateModel.model_fields}
     for length, connection in ((old_length + 4, new_connection), (old_length, old_connection)):

@@ -791,7 +791,7 @@ const ProjectCadModelsInner: React.FC<{ projectId: string; first: CadModelList; 
     {offline && !error && <Alert severity="error" sx={{ fontSize: 12.5 }}>{t('cad.offline', { why: offline })}</Alert>}
     {error && <Alert severity="error" onClose={() => setError('')} sx={{ fontSize: 12.5 }} action={basedOn > 0 && origin === 'own' && editorMounted && localUnsaved
       ? <Button size="small" color="inherit" sx={btn} onClick={() => void keepAsFile()}>{t('cad.keepFile')}</Button> : undefined}>{error}</Alert>}
-    {profileChanged && <Alert severity="warning" data-testid="cad-profile-differs" sx={{ fontSize: 12.5 }}>{t('cad.profileDiffers')}</Alert>}
+    {profileChanged && <Alert severity="warning" data-testid="cad-profile-differs" sx={{ fontSize: 12.5 }}>{t('cad.profileDiffers')}{profile?.differences?.length ? `: ${profile.differences.map((d) => `${d.name} ${String(d.model)} (${t('cad.catalogue')} ${String(d.catalogue)})`).join(', ')}` : ''}</Alert>}
     {profile?.die && profile.warnings?.length ? <Tooltip title={[t('cad.profileWarningTip'), ...profile.warnings].join(' ')}><Chip size="small" sx={{ alignSelf: 'flex-start' }} color="warning" label={t('cad.profileWarning')} /></Tooltip> : null}
     {basedOn > 0 && profileLiveChanges.length > 0 &&
       <Alert severity={unlockActive ? 'info' : 'warning'} data-testid="cad-profile-edit-warning" sx={{ fontSize: 12.5 }}>

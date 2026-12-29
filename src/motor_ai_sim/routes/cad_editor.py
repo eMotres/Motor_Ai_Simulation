@@ -220,8 +220,35 @@ def _row(path: Path, first: bool) -> dict[str, Any]:
             "at": text("at") or time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(stat.st_mtime)),
             "author": text("author"), "note": text("note"), "based_on": text("based_on") or None}
     if "profile_differs_from_catalogue" in meta:
-        out["profile_differs"] = meta["profile_differs_from_catalogue"] is True
+        out["profile_differs"] = meta["profile_differs_from_catalogue"] is True and _differs_now(path)
     return out
+
+
+_DIFFERS_S = 60
+_differs_seen: dict[str, tuple[Any, float, bool]] = {}
+
+
+def _differs_now(path: Path) -> bool:
+    """A stored mark is only a reason to look: versions marked for a changed sketch, or without any catalogue record, lose it here.
+
+    The answer is kept for a minute, because the page asks for the list every few seconds."""
+    try:
+        record = path.parent / "model.json"
+        model = json.loads(record.read_text(encoding="utf-8"))
+        if not isinstance(model, dict) or not model.get("die"):
+            return False
+        here, own, now = path.stat(), record.stat(), time.monotonic()
+        stamp = (here.st_mtime_ns, here.st_size, own.st_mtime_ns)
+        seen = _differs_seen.get(str(path))
+        if seen and seen[0] == stamp and now - seen[1] < _DIFFERS_S:
+            return seen[2]
+        answer = bool(_profile_status(model, profile_lock.parse_design(path), path.parent)["differs"])
+    except (OSError, ValueError, profile_lock.ProfileLockError):
+        return False
+    if len(_differs_seen) > 2000:
+        _differs_seen.clear()
+    _differs_seen[str(path)] = (stamp, now, answer)
+    return answer
 
 
 def _line(value: Any, limit: int, what: str) -> str:
@@ -739,6 +766,10 @@ def _profile_catalogue(model: dict[str, Any], config_name: str | None = None) ->
 
 
 def _profile_status(model: dict[str, Any], doc: dict[str, Any], p: Path | None = None) -> dict[str, Any]:
+    """``differs`` / ``differences``: locked VALUES against a catalogue record that is known, nothing else.
+
+    ``since_first``: what changed against the first version (protected features, locked values that came or went); it is
+    kept with the version and is no statement about the catalogue."""
     from motor_ai_sim.cad import profile_lock
     locked = profile_lock.locked_model(model, doc)
     die = str(model.get("die") or "")
@@ -753,11 +784,18 @@ def _profile_status(model: dict[str, Any], doc: dict[str, Any], p: Path | None =
                 "unlock_name_kind": unlock_name_kind, "configs": config_names,
                 "in_production": False, "differs": False, "differences": [], "warnings": [],
                 "catalogue_complete": True, "no_catalogue_config": False,
-                "model_values": {}, "model_expressions": {}}
+                "since_first": [], "model_values": {}, "model_expressions": {}}
     catalogue, warning = _profile_catalogue(model)
     diffs = profile_lock.catalogue_differences(model, doc, catalogue) if catalogue is not None else []
+    # A formula that cannot be worked out here says nothing about its value.
+    worked_out, known_numbers = profile_lock.evaluated_values(doc), profile_lock.evaluated_values(catalogue or {})
+    unproven = [d["key"] for d in diffs if isinstance(profile_lock.parameters(doc).get(d["key"]), str)
+                and worked_out.get(d["key"]) is None and known_numbers.get(d["key"]) is not None]
+    diffs = [d for d in diffs if d["key"] not in unproven]
     original_values: dict[str, Any] | None = None
     alternate_warnings: list[str] = []
+    if unproven:
+        alternate_warnings.append("Numeric catalogue agreement cannot be proved for: %s." % ", ".join(sorted(unproven)))
     catalogue_complete = catalogue is not None
     no_catalogue_config = bool(die and warning == "No configuration in the catalogue.")
     reference_values = profile_lock.parameters(catalogue) if catalogue is not None else {}
@@ -820,6 +858,7 @@ def _profile_status(model: dict[str, Any], doc: dict[str, Any], p: Path | None =
             alternate_warnings.append("%s: Numeric catalogue agreement cannot be proved for %s." % (name, key))
         elif not math.isclose(value, reference_value, rel_tol=0, abs_tol=1e-9):
             diffs.append({"key": cell, "model": value, "catalogue": reference_value})
+    since_first: list[str] = []
     structural_differs = False
     structural_warnings: list[str] = []
     if p is not None:
@@ -831,6 +870,7 @@ def _profile_status(model: dict[str, Any], doc: dict[str, Any], p: Path | None =
                 original_config_cells = profile_lock.config_values(original)
                 structural = profile_lock.structural_differences(original, doc)
                 structural_differs = bool(structural["changes"])
+                since_first.extend(str(change["key"]) for change in structural["changes"])
                 structural_warnings = structural["warnings"]
             except (OSError, profile_lock.ProfileLockError):
                 catalogue_complete = False
@@ -839,12 +879,10 @@ def _profile_status(model: dict[str, Any], doc: dict[str, Any], p: Path | None =
         first_keys = set(original_values) & profile_lock.PROFILE_KEYS
         current_keys = set(present_values) & profile_lock.PROFILE_KEYS
         for key in sorted(first_keys - current_keys):
-            diffs.append({"key": key, "model": "(missing)",
-                          "catalogue": reference_values.get(key, "(unknown)")})
-        for key in sorted(current_keys - first_keys - set(reference_values)):
-            diffs.append({"key": key, "model": present_values[key], "catalogue": "(unknown)"})
-    for cell in sorted(set(original_config_cells) - set(config_cells)):
-        diffs.append({"key": cell, "model": "(missing)", "catalogue": "(unknown)"})
+            if key in reference_values and key in profile_lock.LOCKED_KEYS:
+                diffs.append({"key": key, "model": "(missing)", "catalogue": reference_values[key]})
+        since_first.extend(sorted(first_keys ^ current_keys))
+    since_first.extend(sorted(set(original_config_cells) - set(config_cells)))
     try:
         from motor_ai_sim.production.store import production_exists
         in_production = bool(die and any(production_exists(die, c) for c in config_names))
@@ -855,13 +893,14 @@ def _profile_status(model: dict[str, Any], doc: dict[str, Any], p: Path | None =
     values = profile_lock.evaluated_values(doc)
     return {"locked": True, "locked_keys": keys, "die": die, "unlock_name": unlock_name,
             "unlock_name_kind": unlock_name_kind,
-            "configs": config_names, "in_production": in_production, "differs": bool(diffs) or structural_differs,
+            "configs": config_names, "in_production": in_production, "differs": bool(diffs),
             "differences": [{"name": d["key"], "model": d.get("model"), "catalogue": d.get("catalogue")} for d in diffs],
             "warnings": ([warning] if warning and warning != "No configuration in the catalogue." else [])
                         + alternate_warnings + structural_warnings,
             "catalogue_complete": catalogue_complete,
             "no_catalogue_config": no_catalogue_config,
             "structural_differs": structural_differs,
+            "since_first": list(dict.fromkeys(since_first)),
             "model_values": {k: values[k] for k in keys if k in values},
             "model_expressions": {k: expressions[k] for k in keys if k in expressions}}
 
@@ -949,9 +988,9 @@ def _store(p: Path, versions: list[Path], based: Any, content: bytes, meta: dict
             status = _profile_status(model, new_doc, p)
         except profile_lock.ProfileLockError as exc:
             raise HTTPException(422, str(exc)) from exc
-        unresolved = not status["catalogue_complete"]
-        previous_mark = _meta(versions[-1]).get("profile_differs_from_catalogue") is True
-        meta["profile_differs_from_catalogue"] = status["differs"] or (unresolved and (previous_mark or bool(changes)))
+        meta["profile_differs_from_catalogue"] = status["differs"]
+        if status["since_first"]:
+            meta["profile_since_first"] = status["since_first"]
         if status["warnings"] or warnings:
             meta["profile_warnings"] = status["warnings"] + warnings
     number = int(newest[1:5]) + 1
@@ -1117,8 +1156,6 @@ def profile_status(mid: str, version: str = "", authorization: str | None = Head
             raise profile_lock.ProfileLockError("stored version integrity check failed")
         doc = profile_lock.parse_design(raw)
         status = _profile_status(model, doc, p)
-        if not status["catalogue_complete"]:
-            status["differs"] = status["differs"] or _meta(target).get("profile_differs_from_catalogue") is True
     except (OSError, profile_lock.ProfileLockError) as exc:
         raise HTTPException(409, "The stored profile cannot be read: %s" % exc) from exc
     can_unlock = bool(status["locked"] and status["unlock_name"] and

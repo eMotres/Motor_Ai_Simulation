@@ -372,7 +372,10 @@ def _lost(exc: write_right.RightLost) -> HTTPException:
 @router.get("/{project_id}/cad/models")
 def list_models(request: Request, project_id: str):
     user, project = _open(request, project_id)
-    rows = [_model_row(_root() / r["id"], r, user) for r in _all() if project_id in r["projects"] and may_view(user, project, r)]
+    seen = [r for r in _all() if project_id in r["projects"] and may_view(user, project, r)]
+    # The page opens the first one: an assembly stands before its own parts.
+    seen.sort(key=lambda r: not CE._meta(_versions(_root() / r["id"])[-1]).get("parts"))
+    rows = [_model_row(_root() / r["id"], r, user) for r in seen]
     return JSONResponse({"models": rows, "can_edit": may_edit(user, project), "can_publish": _admin(user)}, headers=_HEADERS)
 
 

@@ -271,12 +271,21 @@ def test_rejects_stale_base_cycles_and_bounds_without_writing(assembly_client):
     assert bounded.status_code == 422
 
 
+def test_an_assembly_stands_first_in_the_list(assembly_client):
+    child, parent = sorted((new(assembly_client), new(assembly_client)))
+    stored = call(assembly_client, "admin", "PUT", f"/{parent}/parts",
+                  json={"based_on": 1, "parts": [pin("proj1", child)], "ticket": ticket(assembly_client, parent)})
+    assert stored.status_code == 200, stored.text
+    listed = call(assembly_client, "admin", "GET", "").json()["models"]
+    assert [m["id"] for m in listed][0] == parent and {m["id"] for m in listed} >= {parent, child}
+
+
 def test_only_current_write_ticket_can_create_an_assembly_version(assembly_client):
     parent, child = new(assembly_client), new(assembly_client)
-    first, waiting = ticket(assembly_client, parent), ticket(assembly_client, parent)
+    older, first = ticket(assembly_client, parent), ticket(assembly_client, parent)      # the same person in a second window
     body = {"based_on": 1, "parts": [pin("proj1", child)]}
-    blocked = call(assembly_client, "admin", "PUT", f"/{parent}/parts", json={**body, "ticket": waiting})
-    assert blocked.status_code == 409 and blocked.json()["detail"]["code"] == "write_right"
+    blocked = call(assembly_client, "admin", "PUT", f"/{parent}/parts", json={**body, "ticket": older})
+    assert blocked.status_code == 409 and blocked.json()["detail"]["code"] == "another_window"
     stored = call(assembly_client, "admin", "PUT", f"/{parent}/parts", json={**body, "ticket": first})
     assert stored.status_code == 200 and stored.json()["number"] == 2
     expired = call(assembly_client, "admin", "PUT", f"/{parent}/parts",

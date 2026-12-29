@@ -307,6 +307,14 @@ class _LoopCancelled(BaseException):
 def _check_cancelled(run_id: str) -> None:
     if run_id and _JOBS.is_cancelled(run_id):
         raise _LoopCancelled()
+    # Alternate loss sources own cancellation too (the source may be running
+    # outside the in-process job queue).  Keep this hook phase-level so a stop
+    # is observed before the final-pass flag is committed.
+    from motor_ai_sim.coupled_loss_source import current
+    source = current()
+    checker = getattr(source, "check_cancelled", None)
+    if checker is not None:
+        checker({"run_id": run_id})
 
 
 # ---------------------------------------------------------------------------
@@ -722,7 +730,9 @@ def _coupled_start_temperatures(body: Dict[str, Any],
     mag_ovr = body.get("magnet_temp_c") is not None
     has_card = mag_ovr or _magnet_reference_temp_c() is not None
     stored = None
-    if not coil_ovr or (has_card and not mag_ovr):
+    from motor_ai_sim.coupled_loss_source import active as _source_active
+    if (not _source_active()
+            and (not coil_ovr or (has_card and not mag_ovr))):
         stored = _stored_warm_start(body)
     sink, sink_what = _start_sink_c(cooling)
 
@@ -4273,6 +4283,11 @@ def _em_run(body: Dict[str, Any], *, coil_temp_c: float,
     lifetime: it cannot leak into a parallel request the way a module global
     would, and it reaches the summary whatever this function is.
     """
+    from motor_ai_sim.coupled_loss_source import active as _source_active
+    if _source_active():
+        return _em_run_in(body, coil_temp_c=coil_temp_c,
+                          magnet_temp_c=magnet_temp_c, inverter=inverter,
+                          controller=controller, fresh=fresh, ledger=False)
     from motor_ai_sim.routes import simulation as _sim_l
     _ltok = _sim_l._LXY_REUSE_CTX.set(lxy) if lxy is not None else None
     try:
@@ -4305,6 +4320,18 @@ def _em_run_in(body: Dict[str, Any], *, coil_temp_c: float,
                inverter: Optional[Dict[str, Any]] = None,
                controller: Optional["_ControllerLoop"] = None,
                fresh: bool = False, ledger: bool = False) -> Dict[str, Any]:
+    # Alternate field solvers plug into the same loop.  Keeping this dispatch
+    # here leaves the ordinary 2-D call path byte-for-byte as it was.
+    from motor_ai_sim.coupled_loss_source import current as _loss_source
+    _source = _loss_source()
+    if _source is not None:
+        _check = getattr(_source, "check_cancelled", None)
+        if _check is not None:
+            _check(body)
+        return _source.solve_em(body=body, coil_temp_c=float(coil_temp_c),
+                                magnet_temp_c=magnet_temp_c,
+                                inverter=inverter, controller=controller,
+                                fresh=fresh, ledger=ledger)
     from motor_ai_sim.modules.solvers import _call_filtered
     from motor_ai_sim.routes.simulation import get_fem_transient
 
@@ -4648,6 +4675,24 @@ def _thermal_solve(body: Dict[str, Any], cooling: Dict[str, Any], *,
     the Thermal tab's input fields, and restoring it into them would show the tab
     a control it does not have.
     """
+    from motor_ai_sim.coupled_loss_source import current as _loss_source
+    _source = _loss_source()
+    if _source is not None:
+        _em = em_map if em_map is not None else getattr(_source, "latest_em", None)
+        if not isinstance(_em, dict):
+            raise _refuse("the 3-D pass has no electromagnetic loss map",
+                          ["coupled"], code="coupled_source_no_loss_map")
+        if capture is not None:
+            capture["em"] = _em
+            capture["loss_source"] = {"kind": "field3d"}
+        out = _source.solve_thermal(
+            body=body, cooling=cooling, coil_temp_c=float(coil_temp_c),
+            magnet_temp_c=magnet_temp_c, rpm=float(rpm),
+            bearing_temp_c=bearing_temp_c, em=_em)
+        if out is not None:
+            return out
+        raise _refuse("the installed coupled loss source returned no thermal result",
+                      ["coupled"], code="coupled_source_no_thermal_result")
     from motor_ai_sim.routes import thermal as th
 
     kw = dict(cooling)
@@ -4761,6 +4806,10 @@ def _register_answer_pass(phase: str, body: Dict[str, Any],
     solve.  Never raises: filing is bookkeeping, and a pass that cannot be
     filed returns ``{"registered": False, "reason": …}`` for the record.
     """
+    from motor_ai_sim.coupled_loss_source import active as _source_active
+    if _source_active():
+        return {"phase": phase, "registered": False,
+                "reason": "the 3-D run stores its thermal part beside itself"}
     from motor_ai_sim.routes import thermal as _th
 
     rec: Dict[str, Any] = {"phase": phase, "registered": False,
@@ -5196,11 +5245,9 @@ def _hold_record(plan: Dict[str, Any], *, i_now: float,
     return blk
 
 
-def _detail_text(exc: HTTPException) -> str:
-    """A refusal's message as one line — the route's own words, whatever shape
-    it packed them in (a string, or the ``{"error": …}`` dict the validators
-    raise)."""
-    d = exc.detail
+def _detail_text(exc: Exception) -> str:
+    """Format an HTTP refusal or a caught solver error on one line."""
+    d = getattr(exc, "detail", exc)
     if isinstance(d, dict):
         return str(d.get("error") or d.get("detail") or json.dumps(d, ensure_ascii=False))
     return str(d)
@@ -5687,11 +5734,14 @@ def _attach_coupling(em_result: Dict[str, Any], block: Dict[str, Any]) -> bool:
     landed in between — labelling somebody else's run as coupled would be worse
     than not labelling this one.
     """
-    from motor_ai_sim.routes import simulation as sim
-
     s = dict(em_result.get("summary") or {})
     s["coupling"] = block
     em_result["summary"] = s
+
+    from motor_ai_sim.coupled_loss_source import active as _source_active
+    if _source_active():
+        return False
+    from motor_ai_sim.routes import simulation as sim
 
     key = sim._last_transient_ref.get("key")
     res = sim._last_transient_ref.get("result")
@@ -6307,6 +6357,16 @@ def _run(body: Dict[str, Any],
         from motor_ai_sim.routes import family as _fam
         _fam.require_live_target(solved_die, solved_cfg, "a coupled run")
     raw = body.get("thermal_settings")
+    from motor_ai_sim.coupled_loss_source import active as _source_active_thermal
+    if _source_active_thermal():
+        if not isinstance(raw, dict):
+            raise _refuse("the 3-D run lacks frozen thermal settings",
+                          ["thermal_settings"], code="coupled_source_cooling_missing")
+        if str(raw.get("airSpeedSource") or "manual").strip().lower() == "propeller":
+            raise _refuse("propeller cooling needs live account context and cannot "
+                          "be replayed by the 3-D child",
+                          ["thermal_settings", "airSpeedSource"],
+                          code="coupled_source_propeller_cooling")
     if isinstance(raw, dict):
         settings = dict(raw)
         cooling_source: Dict[str, Any] = {"source": "request", "motor": "",
@@ -6410,7 +6470,16 @@ def _run(body: Dict[str, Any],
     # thing to ask for; iterating that point to a fixed point is a coupled
     # ANSWER, and an answer nobody may file is an answer nobody can read.
     # Refused before anything is solved, with the number the caller sent.
-    if _rr.suppressed():
+    from motor_ai_sim.coupled_loss_source import active as _source_active
+    _has_source = _source_active()
+    if _has_source:
+        _limits = body.get("coupled_limits")
+        _keys = {"winding_continuous_c", "winding_peak_c", "magnet_c",
+                 "application"}
+        if not isinstance(_limits, dict) or not _keys <= set(_limits):
+            raise _refuse("the 3-D run lacks its frozen thermal limits",
+                          ["coupled_limits"], code="coupled_source_limits_missing")
+    if _rr.suppressed() and not _has_source:
         if max_iter > 1:
             raise _refuse(
                 "record: false is a single background pass — one electromagnetic "
@@ -6501,7 +6570,7 @@ def _run(body: Dict[str, Any],
     # machine's answer and must neither be served as one nor stored as one.
     history_fresh = _coupled_body_bool(body, "fresh", False)
     history_key: Optional[str] = None
-    if not _rr.suppressed():
+    if not _rr.suppressed() and not _has_source:
         history_key = _coupled_history_key(body, cooling, solve_to, max_iter,
                                            authorization)
         if not history_fresh:
@@ -6629,7 +6698,7 @@ def _run(body: Dict[str, Any],
     sine_hit: Optional[Dict[str, Any]] = None
     sine_reuse_note: Optional[str] = None
     if (inverter is None and drive in ("current", "sine", "inverter")
-            and not _rr.suppressed()):
+            and not _rr.suppressed() and not _has_source):
         try:
             sine_key = _sine_state_key(body, cooling, solve_to, max_iter)
             if final_pass and not history_fresh:
@@ -7189,7 +7258,7 @@ def _run(body: Dict[str, Any],
             # two answers to one question is worse than one.  NOT on an errand
             # (`record: false`), which is one pass by contract.
             if (_loop_solve_to == "limits" and regime is None
-                    and not _rr.suppressed()):
+                    and (not _rr.suppressed() or _has_source)):
                 _progress.update(
                     phase="iteration %d/%d — how long until the limit"
                           % (it, max_iter))
@@ -7520,7 +7589,8 @@ def _run(body: Dict[str, Any],
         # re-entered: one pass, and the temperatures it is made at are the
         # answer by construction.
         if (_loop_solve_to == "limits" and history and field and regime is None
-                and not _rr.suppressed() and sine_reused is None):
+                and (not _rr.suppressed() or _has_source)
+                and sine_reused is None):
             limited = _limited_block(
                 time_to_limit, cooling=cooling, field=field,
                 passes=len(history), steady_converged=bool(converged),
@@ -7851,7 +7921,7 @@ def _run(body: Dict[str, Any],
                 # params, so it REPLACES that entry instead of growing a second
                 # one for the same solve.
                 try:
-                    if field_params:
+                    if field_params and not _has_source:
                         _th._remember_last("field", field, dict(field_params),
                                            field.get("geometry_fingerprint"))
                 except Exception:  # noqa: BLE001 — a memory never fails a solve
@@ -7981,7 +8051,8 @@ def _run(body: Dict[str, Any],
             _cr0 = (sine_hit.get("payload") or {}).get("continuous_rating")
             continuous_rating = dict(_cr0) if isinstance(_cr0, dict) else None
         if (solve_to == "continuous" and history and field and regime is None
-                and not _rr.suppressed() and sine_reused is None):
+                and (not _rr.suppressed() or _has_source)
+                and sine_reused is None):
             _check_cancelled(run_id)
             try:
                 from motor_ai_sim.duty_results import active_context as _dnc
@@ -7998,9 +8069,15 @@ def _run(body: Dict[str, Any],
                     duty=duty_name, mode=str(body.get("mode") or "motor"),
                     time_to_limit=time_to_limit, pwm=inverter is not None,
                     bearing_temp_c=t_brg)
-            except Exception:  # noqa: BLE001 — never fails the loop's own answer
+            except Exception as exc:  # noqa: BLE001 — never fails the loop's own answer
                 log.debug("coupled: the continuous rating could not be found",
                           exc_info=True)
+                if _has_source:
+                    continuous_rating = {
+                        "ok": False, "verified": False,
+                        "note": "continuous rating failed at current %.6g A, coil %s C, magnet %s C: %s"
+                        % (_f(body, "I_phase_rms", 0.0), t_coil, t_mag,
+                           _detail_text(exc))}
             # ── CONFIRM IT WITH A REAL EM PASS (owner 2026-09-21) ────────────
             # *"why doesn't the electromagnetic simulation recompute right
             # away for the continuous rating found — the currents don't match"*.  The
@@ -8054,7 +8131,12 @@ def _run(body: Dict[str, Any],
                     _cr_temps = continuous_rating.get("temperatures_c") or {}
                     _coil_guess = round(
                         float(_cr_temps.get("winding") or t_coil), 1)
-                    if (part == "winding" and continuous_rating.get(
+                    from motor_ai_sim.coupled_loss_source import active as _source_s1
+                    _warm = (continuous_rating.get("verification_start") or {}
+                             if _source_s1() else {})
+                    if _warm.get("coil") is not None:
+                        _coil_guess = float(_warm["coil"])
+                    if (not _source_s1() and part == "winding" and continuous_rating.get(
                             "winding_basis") == "mean"):
                         # THE RATED POINT: the EM pass runs with the coils AT
                         # the rated temperature, the number the record and
@@ -8063,6 +8145,8 @@ def _run(body: Dict[str, Any],
                     _mag_guess = _cr_temps.get("magnet")
                     _mag_guess = (None if _mag_guess is None
                                  else round(float(_mag_guess), 1))
+                    if _warm.get("magnet") is not None:
+                        _mag_guess = float(_warm["magnet"])
                     _ctl_before_s1 = ctl.state() if ctl is not None else None
                     try:
                         v = _s1_verify(
@@ -8074,7 +8158,9 @@ def _run(body: Dict[str, Any],
                             controller=ctl,
                             winding_mean=(continuous_rating.get(
                                 "winding_basis") == "mean"),
-                            bearing_temp_c=t_brg,
+                            bearing_temp_c=(_warm.get("bearing")
+                                            if _warm.get("bearing") is not None
+                                            else t_brg),
                             limits=continuous_rating.get("limits_c"))
                     except HTTPException as exc:
                         v = None
@@ -8135,6 +8221,14 @@ def _run(body: Dict[str, Any],
                                     "controller_t_j_residual_K",
                                     "controller_P_inverter_W")
                                 if v.get(key) is not None},
+                            **({"input_c": v.get("input_c"),
+                                "output_c": v.get("output_c"),
+                                "residual_K": v.get("residual_K"),
+                                "missing": v.get("missing_settle_readings"),
+                                "limits_missing": v.get("limits_missing"),
+                                "body_band_K": v.get("body_band_K"),
+                                "bearing_band_K": v.get("bearing_band_K")}
+                               if _has_source else {}),
                         }
                     if v and v.get("verified") is True:
                         continuous_rating["verified"] = bool(v.get("verified"))
@@ -8155,6 +8249,17 @@ def _run(body: Dict[str, Any],
                             v.get("limiting_part") or part)
                         continuous_rating["settled"] = v.get("settled")
                         continuous_rating["residual_K"] = v.get("residual_K")
+                        if _has_source:
+                            continuous_rating["verification_trial"] = {
+                                "verified": True, "passes": v.get("passes"),
+                                "current_A_rms": v.get("current_A_rms"),
+                                "input_c": v.get("input_c"),
+                                "output_c": v.get("output_c"),
+                                "residual_K": v.get("residual_K"),
+                                "body_band_K": v.get("body_band_K"),
+                                "bearing_band_K": v.get("bearing_band_K"),
+                                "limit_readings_c": v.get("readings_c"),
+                                "limit_miss_K": v.get("miss_K")}
                         if v.get("limiting_part") == _dml.PART:
                             # THE Br LOSS LIMITS, below every temperature card
                             _mag_v = _ccr.field_reading(v["field"], "magnet")
@@ -8465,7 +8570,7 @@ def _run(body: Dict[str, Any],
                             _field_pwm, limited["temperatures_at_limit"],
                             note=("the PWM pass's own map translated onto the "
                                   "node temperatures of the limit instant"))
-                        if field_params:
+                        if field_params and not _has_source:
                             _th._remember_last("field", field,
                                                dict(field_params),
                                                field.get(
@@ -8637,6 +8742,178 @@ def _run(body: Dict[str, Any],
                 "steady" if time_to_limit.get("point") == "s1"
                 else "limited" if limited else "steady")
             time_to_limit["solve_to"] = solve_to
+        if _has_source:
+            # The accepted point gets the denser angle sweep.  Validate it at
+            # the temperatures and current that will be written in the answer.
+            from motor_ai_sim.coupled_loss_source import current as _loss_source
+            _source = _loss_source()
+            if solve_to == "continuous" and not (continuous_rating or {}).get("verified"):
+                _cr = continuous_rating or {}
+                _outs = [r.get(q) for r in history for q in ("T_coil_out", "T_magnet_out")]
+                if any(isinstance(v, (int, float)) and not v <= 500.0 for v in _outs):
+                    raise _refuse("at %.1f A the motor gets far too hot for the search to start there: choose a point with a lower current, "
+                                  "or a stronger cooling" % _f(body, "I_phase_rms", 0.0), ["coupled"], code="coupled_source_s1_too_hot")
+                raise _refuse("the 3-D continuous current was not verified: %s" % (
+                                  (_cr.get("refusal") or {}).get("error") or _cr.get("note") or _cr.get("headline") or "no rating was found"),
+                              ["coupled"], code="coupled_source_s1_unverified")
+            if not em or not field or runaway or refusal or not (
+                    converged or limited or (continuous_rating or {}).get("verified")):
+                raise _refuse("the 3-D coupled point did not settle to an accepted state (%s)" % (
+                                  refusal or ("the temperatures run away" if runaway else "%d passes, the last at %s" % (
+                                      len(history), {k: v for k, v in (history[-1] if history else {}).items() if isinstance(v, (int, float))}))),
+                              ["coupled"], code="coupled_source_not_settled")
+            _check_cancelled(run_id)
+            _progress.update(phase="final pass — 96 angles at accepted temperatures")
+            _source.request_final_pass()
+            _s1_final = bool((continuous_rating or {}).get("record_is_s1"))
+            _body_96 = (dict(body, I_phase_rms=float(
+                continuous_rating["I_cont_A_rms"])) if _s1_final else body)
+            _accepted_bearing = _bearing_temp(field)
+            _in_96 = {"coil": em_at[0], "magnet": em_at[1],
+                      "bearing": (float(_accepted_bearing[0])
+                                  if _accepted_bearing is not None else t_brg)}
+            if any(_in_96[q] is None or not math.isfinite(float(_in_96[q]))
+                   for q in ("coil", "magnet")) or (
+                       _in_96["bearing"] is not None and
+                       not math.isfinite(float(_in_96["bearing"]))):
+                raise _refuse("96-angle point has no finite EM temperature input: "
+                              "current=%s input=%s body<%g K" %
+                              (_body_96.get("I_phase_rms"), _in_96, tol),
+                              ["coupled"], code="coupled_source_final_not_settled")
+            for _attempt_96 in (1, 2):
+                _check_cancelled(run_id)
+                _tok_96 = _ml.BEARING_TEMP_C.set(_in_96["bearing"])
+                try:
+                    _em_96 = _em_run(_body_96, coil_temp_c=float(_in_96["coil"]),
+                                     magnet_temp_c=_in_96["magnet"], inverter=inverter,
+                                     controller=ctl, fresh=True)
+                    _check_cancelled(run_id)
+                    _field_96 = _thermal_solve(
+                        _body_96, cooling, coil_temp_c=float(_in_96["coil"]),
+                        magnet_temp_c=_in_96["magnet"], rpm=rpm_eff,
+                        bearing_temp_c=_in_96["bearing"])
+                finally:
+                    _ml.BEARING_TEMP_C.reset(_tok_96)
+                _seat_96 = _bearing_temp(_field_96)
+                _out_96 = {"coil": _bulk_temp(_component(_field_96, "winding")),
+                           "magnet": _bulk_temp(_component(_field_96, "magnet")),
+                           "bearing": (None if _seat_96 is None
+                                       else float(_seat_96[0]))}
+                _missing_96 = [q for q in ("coil", "magnet") if
+                               _in_96[q] is None or _out_96[q] is None or
+                               not math.isfinite(float(_in_96[q])) or
+                               not math.isfinite(float(_out_96[q]))]
+                _bearing_needed_96 = (_in_96["bearing"] is not None or
+                                      _out_96["bearing"] is not None)
+                if (_bearing_needed_96 and
+                    (_in_96["bearing"] is None or _out_96["bearing"] is None or
+                     not math.isfinite(float(_in_96["bearing"])) or
+                     not math.isfinite(float(_out_96["bearing"])))):
+                    _missing_96.append("bearing")
+                _residual_96 = {q: abs(float(_out_96[q]) - float(_in_96[q]))
+                                for q in ("coil", "magnet", "bearing")
+                                if q not in _missing_96 and _in_96[q] is not None
+                                and _out_96[q] is not None}
+                _drift_96 = bool(_missing_96 or any(
+                    value >= (BEARING_TOL_K if q == "bearing" else tol)
+                    for q, value in _residual_96.items()))
+                history.append({
+                    "iter": len(history) + 1, "phase": "final_96",
+                    "angles": 96, "attempt": _attempt_96,
+                    "current_A_rms": _body_96.get("I_phase_rms"),
+                    "T_coil_in": _in_96["coil"], "T_magnet_in": _in_96["magnet"],
+                    "T_coil_out": _out_96["coil"], "T_magnet_out": _out_96["magnet"],
+                    "bearing_temp_c": _in_96["bearing"],
+                    "T_bearing_out": _out_96["bearing"],
+                    "residual_K": dict(_residual_96), "missing": list(_missing_96),
+                    "body_band_K": tol, "bearing_band_K": BEARING_TOL_K,
+                    "T_magnet_max": _component(_field_96, "magnet").get("max"),
+                    "P_loss_W": (_em_96.get("summary") or {}).get("P_loss_total_W"),
+                    "T_em_Nm": (_em_96.get("summary") or {}).get("T_em_avg_Nm")})
+                if not _drift_96:
+                    break
+                if (_attempt_96 == 2 or any(
+                        _out_96[q] is None or not math.isfinite(float(_out_96[q]))
+                        for q in _missing_96)):
+                    raise _refuse(
+                        "96-angle point at %.6g A did not settle: input=%s output=%s "
+                        "residual=%s, missing=%s, body<%.6g K bearing<%.6g K"
+                        % (float(_body_96.get("I_phase_rms") or 0.0), _in_96,
+                           _out_96, _residual_96, _missing_96, tol, BEARING_TOL_K),
+                        ["coupled"], code="coupled_source_final_not_settled")
+                _in_96 = dict(_out_96)
+            em_at = (float(_in_96["coil"]), float(_in_96["magnet"]))
+            t_brg = _in_96["bearing"]
+            if _s1_final:
+                _limits = continuous_rating.get("limits_c") or {}
+                _part, _actual, _miss, _readings = _cp_judge(
+                    _field_96, _limits,
+                    winding_mean=continuous_rating.get("winding_basis") == "mean")
+                _at_limit = str(continuous_rating.get("limiting_part") or "")
+                _at_temp = _ccr.field_reading(
+                    _field_96, _at_limit,
+                    winding_mean=continuous_rating.get("winding_basis") == "mean")
+                _under = (_ccr.TOUCH_UNDER_TOL_K
+                          if _at_limit in _ccr.SLOW_PARTS else _S1_UNDER_TOL_K)
+                _miss_at = (None if _at_temp is None or _at_limit not in _limits
+                            else float(_at_temp) - float(_limits[_at_limit]))
+                if _at_limit == _dml.PART:
+                    _miss_at = (0.0 if _dml.close(_dml.loss_pct(
+                        _em_96.get("summary"))) else None)
+                _raw_limits_96 = {part: _ccr.field_reading(
+                    _field_96, part,
+                    winding_mean=continuous_rating.get("winding_basis") == "mean")
+                    for part in _limits if part != _dml.PART}
+                _missing_limits_96 = [part for part, value in _raw_limits_96.items()
+                                      if value is None or not math.isfinite(float(value))]
+                _over_limits_96 = {part: float(value) - float(_limits[part])
+                                   for part, value in _raw_limits_96.items()
+                                   if part not in _missing_limits_96 and
+                                   float(value) > float(_limits[part])}
+                if (_missing_limits_96 or _over_limits_96 or _miss is None
+                        or _miss_at is None
+                        or _miss_at < -_under or _dml.over(
+                            _dml.loss_pct(_em_96.get("summary")))):
+                    raise _refuse("96-angle S1 at %.6g A failed limits: input=%s "
+                                  "output=%s residual=%s, missing=%s, over_K=%s, "
+                                  "limiting_miss_K=%s, Br_loss_pct=%s"
+                                  % (float(_body_96["I_phase_rms"]), _in_96,
+                                     _out_96, _residual_96, _missing_limits_96,
+                                     _over_limits_96, _miss_at,
+                                     _dml.loss_pct(_em_96.get("summary"))),
+                                  ["coupled"], code="coupled_source_final_s1_limit")
+                continuous_rating["temperatures_c"] = {
+                    **(continuous_rating.get("temperatures_c") or {}),
+                    **_readings}
+                continuous_rating["miss_K"] = round(_miss_at, 3)
+                continuous_rating["settled"] = True
+                continuous_rating["residual_K"] = dict(_residual_96)
+                continuous_rating["verified_trial"] = {
+                    "current_A_rms": _body_96["I_phase_rms"],
+                    "input_c": dict(_in_96), "output_c": dict(_out_96),
+                    "residual_K": dict(_residual_96),
+                    "body_band_K": tol, "bearing_band_K": BEARING_TOL_K,
+                    "limit_readings_c": dict(_raw_limits_96),
+                    "limit_miss_K": _miss_at}
+                from motor_ai_sim.report import shaft_view
+                _summary_96 = _em_96.get("summary") or {}
+                _t_96, _ = _shaft_torque_nm(_summary_96)
+                _x_96 = _ccr._num(_summary_96.get("P_mech_extra_W"))
+                _sv_96 = shaft_view(
+                    _summary_96,
+                    {"has_bearings": True, "P_mech_extra_W": _x_96}
+                    if _x_96 is not None else None,
+                    str(_body_96.get("mode") or "motor"))
+                continuous_rating["power"] = {
+                    "T_em_Nm": _t_96, "P_mech_W": _sv_96.get("P_rotor_W"),
+                    "P_rotor_W": _sv_96.get("P_rotor_W"),
+                    "P_shaft_W": _sv_96.get("P_shaft_W"),
+                    "eta_em": _sv_96.get("eta_em"),
+                    "eta_shaft": _sv_96.get("eta_shaft"),
+                    "basis": "the final 96-angle electromagnetic pass"}
+                continuous_rating["headline"] = _ccr.headline(continuous_rating)
+            em, field = _em_96, _field_96
+            t_coil, t_mag = _out_96["coil"], _out_96["magnet"]
         # THE THIRD TAB at the same temperatures (phase 3): the rotor stress is
         # solved once, at the per-part averages of the last thermal map, while
         # this loop still owns the lock — a second coupled run must not start
@@ -9072,7 +9349,8 @@ def _run(body: Dict[str, Any],
               else " — %s" % _ttl.headline(time_to_limit)))
     if history_key is not None:
         out["history_key"] = history_key
-    _name_older_saved_run(out)
+    if not _has_source:
+        _name_older_saved_run(out)
     return out
 
 
@@ -9367,6 +9645,22 @@ def _cr_solve_map(point: Dict[str, Any], cooling: Dict[str, Any], *,
     last one in the tab would be exactly the silent state change the project
     forbids.
     """
+    from motor_ai_sim.coupled_loss_source import current as _loss_source
+    source = _loss_source()
+    if source is not None:
+        em = em_map if em_map is not None else getattr(source, "latest_em", None)
+        if not isinstance(em, dict):
+            raise _refuse("the 3-D rating has no electromagnetic loss map",
+                          ["coupled"], code="coupled_source_no_loss_map")
+        if capture is not None:
+            capture["em"] = em
+            capture["loss_source"] = {"kind": "field3d"}
+        return source.solve_thermal(
+            body=point, cooling=cooling,
+            coil_temp_c=float(point["coil_temp_c"]),
+            magnet_temp_c=point.get("magnet_temp_c"),
+            rpm=float(point["rpm"]),
+            bearing_temp_c=point.get("bearing_temp_c"), em=em)
     from motor_ai_sim.routes import thermal as th
 
     kw = dict(point)
@@ -9417,6 +9711,10 @@ def _cr_em_summary() -> Dict[str, Any]:
     transient.  ``{}`` when there is none, and the caller then refuses by name
     rather than rating a machine whose torque nobody knows.
     """
+    from motor_ai_sim.coupled_loss_source import current as _loss_source
+    source = _loss_source()
+    if source is not None:
+        return dict((getattr(source, "latest_em", None) or {}).get("summary") or {})
     try:
         from motor_ai_sim.routes import simulation as _sim
         res = dict(_sim._last_transient_ref.get("result") or {})
@@ -9570,6 +9868,11 @@ def _setpoint_only_limited_line(i_duty: Optional[float],
 def _winding_limit_for(body: Optional[Dict[str, Any]]) -> Optional[float]:
     """The winding limit of the configuration THIS solve is for (``winding_limit.for_solve``: the body's die /
     config, else the catalogue context the record is filed under), passed explicitly to every limit below."""
+    from motor_ai_sim.coupled_loss_source import active as _source_active
+    if _source_active():
+        limits = (body or {}).get("coupled_limits") or {}
+        value = limits.get("winding_continuous_c")
+        return None if value is None else float(value)
     try:
         from motor_ai_sim import winding_limit as _wl
         return _wl.for_solve(body)
@@ -9580,6 +9883,13 @@ def _winding_limit_for(body: Optional[Dict[str, Any]]) -> Optional[float]:
 def _winding_peak_limit_for(body: Optional[Dict[str, Any]]) -> Optional[float]:
     """The PEAK winding limit of the configuration THIS solve is for (``winding_limit.peak_for_solve``; it falls back
     to the continuous limit), for the transient judgements: the time to the limit and the short pull of a duty cycle."""
+    from motor_ai_sim.coupled_loss_source import active as _source_active
+    if _source_active():
+        limits = (body or {}).get("coupled_limits") or {}
+        value = limits.get("winding_peak_c")
+        if value is None:
+            value = limits.get("winding_continuous_c")
+        return None if value is None else float(value)
     try:
         from motor_ai_sim import winding_limit as _wl
         return _wl.peak_for_solve(body)
@@ -9592,6 +9902,10 @@ def _active_application() -> Optional[str]:
     on (``applications``: propeller / robot / aviation / marine), or ``None``
     when the run is not on a catalogued machine or the configuration names
     none.  Never raises."""
+    from motor_ai_sim.coupled_loss_source import current as _loss_source
+    source = _loss_source()
+    if source is not None:
+        return (getattr(source, "limits", None) or {}).get("application")
     try:
         from motor_ai_sim.applications import (config_applications,
                                                default_application)
@@ -9714,6 +10028,9 @@ def _cp_verify_continuous_point(body: Dict[str, Any],
     amb = _ccr._num((cooling or {}).get("ambient_temp"))
     amb = 25.0 if amb is None else float(amb)
     temps = dict(cp.get("temperatures_c") or {})
+    from motor_ai_sim.coupled_loss_source import active as _source_cp_active
+    _warm_cp = (block.get("verification_start") or {}
+                if _source_cp_active() else {})
     on_line = (cp.get("basis") == "load_line"
                and _ccr._num(cp.get("I_load_A_rms")) is not None
                and bool(cp.get("curve")))
@@ -9726,12 +10043,17 @@ def _cp_verify_continuous_point(body: Dict[str, Any],
         return _s1_verify(
             dict(body, rpm=float(rpm)), cooling=cooling, rpm=float(rpm),
             inverter=None, i_estimate=float(i),
-            coil_temp_c_guess=round(float(temps.get("winding") or t_coil), 1),
-            magnet_temp_c_guess=(None if temps.get("magnet", t_mag) is None
-                                 else round(float(temps.get("magnet", t_mag)),
-                                            1)),
+            coil_temp_c_guess=(float(_warm_cp["coil"])
+                               if _warm_cp.get("coil") is not None else
+                               round(float(temps.get("winding") or t_coil), 1)),
+            magnet_temp_c_guess=(float(_warm_cp["magnet"])
+                                 if _warm_cp.get("magnet") is not None else
+                                 None if temps.get("magnet", t_mag) is None
+                                 else round(float(temps.get("magnet", t_mag)), 1)),
             limiting_part=part, limit_c=limits[part], controller=controller,
-            max_passes=passes, winding_mean=_wm, bearing_temp_c=t_brg,
+            max_passes=passes, winding_mean=_wm,
+            bearing_temp_c=(_warm_cp.get("bearing")
+                            if _warm_cp.get("bearing") is not None else t_brg),
             limits=limits)
 
     v: Optional[Dict[str, Any]] = None
@@ -9922,6 +10244,25 @@ def _temp_at_current(seen: List[Tuple[float, float]], i: float,
     return round(t2 + slope * (i * i - i2 * i2), 1)
 
 
+def _source_next_temperature(points: List[Tuple[float, float]],
+                             input_c: float, output_c: float) -> float:
+    """Extrapolate a measured same-current thermal map only when stable."""
+    direct = float(output_c)
+    if not points:
+        return direct
+    before_in, before_out = points[-1]
+    denominator = float(input_c) - before_in
+    if abs(denominator) < 1e-9:
+        return direct
+    slope = (direct - before_out) / denominator
+    if not math.isfinite(slope) or not 0.0 <= slope < 0.8:
+        return direct
+    step = (direct - float(input_c)) / (1.0 - slope)
+    if not math.isfinite(step) or abs(step) > 4.0 * max(abs(direct - input_c), 0.1):
+        return direct
+    return float(input_c) + step
+
+
 def _s1_verify(body: Dict[str, Any], *, cooling: Dict[str, Any], rpm: float,
                inverter: Optional[Dict[str, Any]], i_estimate: float,
                coil_temp_c_guess: float, magnet_temp_c_guess: Optional[float],
@@ -10014,6 +10355,10 @@ def _s1_verify(body: Dict[str, Any], *, cooling: Dict[str, Any], rpm: float,
     amb = _ccr._num((cooling or {}).get("ambient_temp"))
     if amb is None:
         amb = 25.0
+    from motor_ai_sim.coupled_loss_source import active as _source_s1_active
+    _source_s1 = _source_s1_active()
+    _same_current: Dict[str, List[Tuple[float, float]]] = {}
+    _previous_current: Optional[float] = None
     t_brg = _ccr._num(bearing_temp_c)
     i_now = float(i_estimate)
     last: Dict[str, Any] = {}
@@ -10025,8 +10370,10 @@ def _s1_verify(body: Dict[str, Any], *, cooling: Dict[str, Any], rpm: float,
         i_drawn = (_ccr._num(inverter.get("target_I_phase_rms_A"))
                    or (_ccr._num(body.get("I_phase_rms")) or i_now) / k_line)
     if max_passes is None:
+        from motor_ai_sim.coupled_loss_source import current as _loss_source
+        _prepared = _loss_source() is not None      # a machine that stays: a pass more is cheap, and its answer has to be verified
         max_passes = (_ccr.TOUCH_MAX_PASSES if limiting_part in _ccr.SLOW_PARTS
-                      else _S1_MAX_PASSES)
+                      else _S1_MAX_PASSES * (2 if _prepared else 1))
     judged = {str(p): float(v) for p, v in (limits or {}).items()
               if _ccr._num(v) is not None}
     judged[limiting_part] = float(limit_c)
@@ -10047,6 +10394,24 @@ def _s1_verify(body: Dict[str, Any], *, cooling: Dict[str, Any], rpm: float,
     _extra = _dml.CURRENT_MAX_EXTRA if int(max_passes) > 1 else 0
     _again = False
     for k in range(max(int(max_passes), 1) + _extra + 1):
+        if _source_s1:
+            _inputs = {"coil": coil_temp_c_guess,
+                       "magnet": magnet_temp_c_guess, "bearing": t_brg}
+            _bad_inputs = [q for q in ("coil", "magnet") if
+                           _inputs[q] is None or
+                           not math.isfinite(float(_inputs[q]))]
+            if t_brg is not None and not math.isfinite(float(t_brg)):
+                _bad_inputs.append("bearing")
+            if _bad_inputs:
+                last = dict(last, verified=False, settled=False,
+                            passes=k, input_c=_inputs,
+                            missing_settle_readings=_bad_inputs,
+                            note=("S1 at %.6g A has non-finite EM input %s: %s, "
+                                  "body<%.6g K bearing<%.6g K" %
+                                  (i_now, _bad_inputs, _inputs,
+                                   abs(_ccr._num(body.get("tol_k")) or DEFAULT_TOL_K),
+                                   BEARING_TOL_K)))
+                break
         _progress.update(phase="S1 verification %d/%d — EM at %.1f A"
                                % (k + 1, max_passes, i_now))
         body_at = dict(body)
@@ -10146,8 +10511,10 @@ def _s1_verify(body: Dict[str, Any], *, cooling: Dict[str, Any], rpm: float,
         # solved body node (`field_reading`) — and the current each allows.
         readings = {p: _ccr.field_reading(field_v, p, winding_mean=winding_mean)
                     for p in judged}
-        misses = {p: round(t - judged[p], 3) for p, t in readings.items()
-                  if t is not None}
+        misses = {p: ((float(t) - judged[p]) if _source_s1 else
+                      round(t - judged[p], 3)) for p, t in readings.items()
+                  if t is not None and (not _source_s1 or
+                                        math.isfinite(float(t)))}
         allowed: Dict[str, float] = {}
         for p in misses:
             trials.setdefault(p, []).append((float(i_solved),
@@ -10161,12 +10528,16 @@ def _s1_verify(body: Dict[str, Any], *, cooling: Dict[str, Any], rpm: float,
         # record's own time to the limit then calls short-time — and at most
         # `_under` under it (the rated point is the coils AT 180 °C, not
         # somewhere below it).
+        _missing_limits = [p for p in judged if p not in readings or
+                           readings[p] is None or
+                           not math.isfinite(float(readings[p]))]
         _over = any(m > 0.0 for m in misses.values())
         node = limiting_part
         if node in misses and (_over or misses[node] < -_under(node)):
             node = min(allowed, key=lambda p: allowed[p])
         actual, miss = readings.get(node), misses.get(node)
-        _held = (miss is not None and not _over and miss >= -_under(node))
+        _held = (miss is not None and not _over and miss >= -_under(node)
+                 and (not _source_s1 or not _missing_limits))
         _loss = _dml.loss_pct(em_v.get("summary"))
         _mag_v = _ccr.field_reading(field_v, "magnet")
         _over_br = _dml.over(_loss)
@@ -10184,19 +10555,44 @@ def _s1_verify(body: Dict[str, Any], *, cooling: Dict[str, Any], rpm: float,
         # THE PASS AGAINST ITSELF: what it was solved at, what its map gives.
         # The magnets at their hottest element, the temperature S1 judges.
         own = {"coil": _bulk_temp(_component(field_v, "winding")),
-               "magnet": _mag_v,
+               "magnet": (_bulk_temp(_component(field_v, "magnet"))
+                          if _source_s1 else _mag_v),
                "bearing": None if _seat_v is None else float(_seat_v[0])}
         _at = {"coil": coil_temp_c_guess, "magnet": magnet_temp_c_guess,
                "bearing": _seat_in}
-        residual = {q: round(abs(float(own[q]) - float(_at[q])), 2)
-                    for q in _at if _at[q] is not None and own[q] is not None}
-        _settled = all(r <= (BEARING_TOL_K if q == "bearing" else DEFAULT_TOL_K)
-                       for q, r in residual.items())
-        last = {"verified": _held, "limiting_part": node,
+        _raw = ({q: abs(float(own[q]) - float(_at[q]))
+                 for q in _at if _at[q] is not None and own[q] is not None
+                 and math.isfinite(float(_at[q])) and math.isfinite(float(own[q]))}
+                if _source_s1 else {})
+        residual = (dict(_raw) if _source_s1 else
+                    {q: round(abs(float(own[q]) - float(_at[q])), 2)
+                     for q in _at if _at[q] is not None and own[q] is not None})
+        _body_tol = (abs(_ccr._num(body.get("tol_k")) or DEFAULT_TOL_K)
+                     if _source_s1 else DEFAULT_TOL_K)
+        _missing = ([q for q in ("coil", "magnet") if q not in _raw]
+                    if _source_s1 else [])
+        if _source_s1 and (_at["bearing"] is not None or own["bearing"] is not None):
+            if "bearing" not in _raw:
+                _missing.append("bearing")
+        _settled = (not _missing and all(
+            v < (BEARING_TOL_K if q == "bearing" else _body_tol)
+            for q, v in _raw.items()) if _source_s1 else
+            all(r <= (BEARING_TOL_K if q == "bearing" else DEFAULT_TOL_K)
+                for q, r in residual.items()))
+        _accept = bool(_held and (not _source_s1 or _settled))
+        if _source_s1 and _missing_limits:
+            _accept = False
+        last = {"verified": _accept, "limiting_part": node,
                 "limit_c": judged[node],
                 "readings_c": {p: round(float(t), 2)
                                for p, t in readings.items() if t is not None},
                 "map_c": own, "residual_K": residual, "settled": _settled,
+                **({"limits_missing": _missing_limits,
+                    "input_c": dict(_at), "output_c": dict(own),
+                    "body_band_K": _body_tol, "bearing_band_K": BEARING_TOL_K,
+                    "current_A_rms": i_solved,
+                    "missing_settle_readings": _missing}
+                   if _source_s1 else {}),
                 "passes": k + 1, "miss_K": miss, "I_cont_A_rms": round(i_solved, 3),
                 "em": em_v, "field": field_v, "inverter": inv_at,
                 "coil_temp_c": coil_temp_c_guess,
@@ -10217,19 +10613,40 @@ def _s1_verify(body: Dict[str, Any], *, cooling: Dict[str, Any], rpm: float,
                 None if _d_tj_v is None else round(float(_d_tj_v), 3))
             last["controller_P_inverter_W"] = (
                 (controller.solve or {}).get("losses") or {}).get("total_W")
+        if _source_s1 and _missing_limits:
+            last["note"] = ("S1 at %.6g A has missing or non-finite limit readings %s; "
+                            "input=%s output=%s residual=%s, body<%.6g K bearing<%.6g K"
+                            % (i_solved, _missing_limits, _at, own, residual,
+                               _body_tol, BEARING_TOL_K))
+            break
+        if _source_s1:
+            _bad_outputs = [q for q in ("coil", "magnet") if
+                            own[q] is None or not math.isfinite(float(own[q]))]
+            if _at["bearing"] is not None and (
+                    own["bearing"] is None or
+                    not math.isfinite(float(own["bearing"]))):
+                _bad_outputs.append("bearing")
+            if _bad_outputs:
+                last["verified"] = False
+                last["note"] = (
+                    "S1 at %.6g A has missing or non-finite thermal outputs %s: "
+                    "input=%s output=%s residual=%s, body<%.6g K bearing<%.6g K"
+                    % (i_solved, _bad_outputs, _at, own, residual,
+                       _body_tol, BEARING_TOL_K))
+                break
         if br_trials:
             last["br_loss_pct"] = round(float(_loss), 3) if _loss is not None \
                 else None
             if _by_br:
                 last["limiting_part"] = _dml.PART
-            if _inside and (safe is None or last["I_cont_A_rms"]
+            if _inside and (not _source_s1 or _settled) and (safe is None or last["I_cont_A_rms"]
                             > safe["I_cont_A_rms"]):
                 last["warm_state"] = _latest_magnet_state()
                 safe = last
-            if _held:
+            if _held and (not _source_s1 or _settled):
                 break
             if k >= max_passes - 1 + _extra or _loss is None:
-                if safe is not None:
+                if safe is not None and (not _source_s1 or safe.get("settled")):
                     last = dict(safe, verified=True, passes=k + 1,
                                 limiting_part=_dml.PART,
                                 note=("below the Br loss limit: %.2f %% of "
@@ -10247,12 +10664,21 @@ def _s1_verify(body: Dict[str, Any], *, cooling: Dict[str, Any], rpm: float,
                 br_trials, magnet_rise_k=float(
                     (_mag_v if _mag_v is not None else amb) - amb))
             # never past the current the temperature cards allow
-            i_next = min([_i_br, *allowed.values()])
-        elif (miss is None or k >= max_passes - 1
+            i_next = (i_now if _source_s1 and _held and not _settled else
+                      min([_i_br, *allowed.values()]))
+        elif (miss is None or
+              (k >= max_passes - 1 and not (_source_s1 and _held
+                                             and not _settled and not _again))
               or (last["verified"] and _settled)):
             if miss is None:
                 last["note"] = ("the verification map carries no %s reading, "
                                 "so the miss could not be judged" % node)
+            elif _source_s1 and not _settled:
+                last["note"] = ("S1 thermal bodies are not settled after %d "
+                                  "pass(es): limiting miss=%s K, residuals %s, "
+                                  "bands body<%.2f K bearing<%.2f K; missing=%s"
+                                  % (k + 1, miss, residual, _body_tol,
+                                     BEARING_TOL_K, _missing or "none"))
             elif not last["verified"]:
                 last["note"] = ("still %.1f K %s its limit after %d "
                                 "verification pass(es) — the last "
@@ -10264,21 +10690,55 @@ def _s1_verify(body: Dict[str, Any], *, cooling: Dict[str, Any], rpm: float,
             # a correction from the REAL map's readings (the square law first,
             # the secant through them once there are two) — or the same current
             # again, at the temperatures its own map gave
-            i_next = i_now if last["verified"] else min(allowed.values())
-            if last["verified"] and not _again:
+            i_next = (i_now if _source_s1 and _held and not _settled else
+                      i_now if last["verified"] else min(allowed.values()))
+            if (_source_s1 and _held and not _settled or last["verified"]) and not _again:
                 # that pass is not taken from the search for the current
                 _again, max_passes = True, int(max_passes) + 1
         # …and the temperatures follow the current, from the real maps.
         for q in ("coil", "magnet"):
             if own[q] is not None:
                 seen.setdefault(q, []).append((float(i_solved), float(own[q])))
-        if own["magnet"] is not None and magnet_temp_c_guess is not None:
+        _same_i = (_source_s1 and _previous_current is not None
+                   and abs(float(i_solved) - _previous_current) < 1e-8
+                   and abs(float(i_next) - float(i_solved)) < 1e-8)
+        if _source_s1 and not _same_i:
+            _same_current.clear()
+        if _source_s1 and _same_i:
+            for q in ("coil", "magnet", "bearing"):
+                if q in _raw:
+                    _candidate = _source_next_temperature(
+                        _same_current.get(q, []), float(_at[q]), float(own[q]))
+                    if q == "coil":
+                        coil_temp_c_guess = _candidate
+                    elif q == "magnet":
+                        magnet_temp_c_guess = _candidate
+                    else:
+                        t_brg = _candidate
+        elif own["magnet"] is not None and magnet_temp_c_guess is not None:
             magnet_temp_c_guess = _temp_at_current(seen["magnet"], i_next, amb)
-        if node == "winding" and winding_mean and not br_trials:
+        if _source_s1 and _same_i:
+            pass
+        elif node == "winding" and winding_mean and not br_trials and not _source_s1:
             coil_temp_c_guess = round(judged[node], 1)     # the coils AT it
         elif own["coil"] is not None:
             coil_temp_c_guess = _temp_at_current(seen["coil"], i_next, amb)
+        if _source_s1:
+            if abs(float(i_next) - float(i_solved)) < 1e-8:
+                for q in _raw:
+                    _same_current.setdefault(q, []).append((float(_at[q]), float(own[q])))
+            _previous_current = float(i_next)
         i_now = i_next
+    if _source_s1 and last and not last.get("verified"):
+        last["note"] = (str(last.get("note") or "S1 trial not verified") +
+                        "; current=%.6g A input=%s output=%s residual=%s "
+                        "missing=%s limit_miss_K=%s body<%.6g K bearing<%.6g K"
+                        % (float(last.get("current_A_rms") or i_now),
+                           last.get("input_c"), last.get("output_c"),
+                           last.get("residual_K"),
+                           last.get("missing_settle_readings"),
+                           last.get("miss_K"), last.get("body_band_K", DEFAULT_TOL_K),
+                           BEARING_TOL_K))
     return last
 
 
@@ -10477,10 +10937,17 @@ def _continuous_rating_for_loop(body: Dict[str, Any], *, cooling: Dict[str, Any]
                 "refusal": {"error": str(exc), "error_code": "no_capacities"}}
     except Exception:  # noqa: BLE001 — never fails the loop's own answer
         log.debug("coupled: continuous rating precheck failed", exc_info=True)
+        from motor_ai_sim.coupled_loss_source import active as _source_precheck
+        if _source_precheck():
+            raise
         return None
     side0 = _dc_side_areas(field0, summary, geom)
 
     _pass_n = {"n": 1}
+
+    from motor_ai_sim.coupled_loss_source import current as _loss_source
+    source = _loss_source()
+    _search_last = {"field": field0} if source is not None else None
 
     def _resolve(factor: float) -> Optional[Dict[str, Any]]:
         if em0 is None:
@@ -10490,6 +10957,12 @@ def _continuous_rating_for_loop(body: Dict[str, Any], *, cooling: Dict[str, Any]
         _progress.update(
             phase="continuous rating %d/%d — thermal at ≈%.2f × I"
                   % (_pass_n["n"], _ccr.MAX_MAP_PASSES, _s_approx))
+        if source is not None:
+            scaled = source.scale_reference_map(em0, factor)
+            resolved = _cr_solve_map(point, cooling, em_map=scaled)
+            if resolved is not None:
+                _search_last["field"] = resolved
+            return resolved
         return _cr_solve_map(
             point, cooling, em_map=_cr_scaled_map(em0, factor),
             em_source={**em_src0, "note": (
@@ -10550,6 +11023,20 @@ def _continuous_rating_for_loop(body: Dict[str, Any], *, cooling: Dict[str, Any]
     block["headline"] = _ccr.headline(block)
     block["cooling_label"] = _cooling_label(cooling)
     block = _cr_consistency_guard(block, time_to_limit)
+    if source is not None:
+        _warm_field = _search_last["field"]
+        _warm_bearing = _bearing_temp(_warm_field)
+        _means = block.get("node_means_c") or {}
+        _warm_coil = _bulk_temp(_component(_warm_field, "winding"))
+        _warm_magnet = _bulk_temp(_component(_warm_field, "magnet"))
+        block["verification_start"] = {
+            "coil": (_warm_coil if _warm_coil is not None
+                     else _ccr._num(_means.get("winding"))),
+            "magnet": (_warm_magnet if _warm_magnet is not None
+                       else _ccr._num(_means.get("magnet"))),
+            "bearing": (None if _warm_bearing is None
+                        else float(_warm_bearing[0])),
+            "basis": "last successful thermal search map"}
     if block.get("trustworthy") is False:
         block["headline"] = _ccr.headline(block)
     return block

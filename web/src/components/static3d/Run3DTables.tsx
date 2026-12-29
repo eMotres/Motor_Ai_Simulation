@@ -8,7 +8,7 @@ import HelpTip from '../common/HelpTip';
 import LossBarList from '../common/LossBarList';
 import { useRememberedView } from '../../lib/useRememberedView';
 import { Card, useChangeWords } from './run3dUi';
-import { fmt, fmtDiff, curvesOf, harmonicsOf, lossParts, MAGNET_LIMIT_PCT, span, thousands, when, type RunDoc, type TableRow } from './run3dModel';
+import { coupledResult, coupledResultRows, fmt, fmtDiff, curvesOf, harmonicsOf, lossParts, MAGNET_LIMIT_PCT, span, thousands, when, type RunDoc, type TableRow } from './run3dModel';
 
 const cell = { fontSize: 13, py: 0.5, px: 0.5, whiteSpace: 'nowrap' } as const;
 /** Notes that change what a number is worth: they are seen, not only found under the pointer. */
@@ -28,19 +28,20 @@ const Tiles: React.FC<{ rows: TableRow[]; said: Record<string, unknown> }> = ({ 
         <Box sx={{ fontSize: 12, lineHeight: '15px', color: 'text.secondary', fontWeight: total ? 700 : 400 }}>{name}{open && <Box component="span" data-testid="run3d-note" sx={{ color: amber ? 'warning.dark' : undefined, ml: 0.5 }}><HelpTip title={notes} /></Box>}</Box>
         {r.value === null ? <Box sx={{ fontSize: 12, lineHeight: '18px', fontStyle: 'italic', color: 'text.secondary' }}>{total ? none : t('notIn3d')}</Box>
           : <Box sx={{ fontSize: 14, lineHeight: '18px', fontWeight: 700, color: amber ? 'warning.dark' : 'text.primary' }}>{fmt(r.value, digits(r))}<Box component="span" sx={{ fontSize: 12, fontWeight: 400, ml: 0.5 }}>{r.unit}</Box></Box>}
-        {r.ref !== null && <Box data-testid="run3d-ref" sx={{ fontSize: 12, lineHeight: '15px', color: 'text.secondary' }}>{t('col.2d')} {fmt(r.ref, digits(r))}{r.diff !== null && ` (${fmtDiff(r.diff, r.diff_unit)})`}</Box>}
+        {r.ref !== null && <Box data-testid="run3d-ref" sx={{ fontSize: 12, lineHeight: '15px', color: 'text.secondary' }}>{t('col.2d')} {fmt(r.ref, digits(r))} {r.unit}{r.diff !== null && ` (${fmtDiff(r.diff, r.diff_unit)})`}</Box>}
       </Box></Tooltip>; })}</Box>;
 };
 
 /** The loss card of the 2-D page with the numbers of this run, the stored 2-D run as a thin bar under each. */
-export const LossCard: React.FC<{ rows: TableRow[] }> = ({ rows }) => {
-  const { t } = useTranslation(['field3d', 'simulation']), parts = lossParts(rows); if (!parts.length) return null;
+export const LossCard: React.FC<{ rows: TableRow[]; run?: RunDoc | null }> = ({ rows, run }) => {
+  const { t } = useTranslation(['field3d', 'simulation']), parts = lossParts(rows), coupled = coupledResult(run); if (!parts.length) return null;
   const key = (colour: string, name: string, h = 10): React.ReactNode => <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}><Box sx={{ width: 14, height: h, bgcolor: colour }} />{name}</Box>;
   const name = (k: string): string => t(`row.${k}`, { defaultValue: k });
-  return <Card title={t('simulation:page.lossesW')} testId="run3d-loss-bars" right={<Box sx={{ fontSize: 12 }}>W</Box>}>
+  return <Card title={t('simulation:page.lossesW')} tip={coupled ? t('coupled.lossScope') : undefined} testId="run3d-loss-bars" right={<Box sx={{ fontSize: 12 }}>W</Box>}>
     <LossBarList bars={parts.map((p) => ({ key: p.key, label: t(`simulation:page.loss.${p.key}`), w: p.w, more: p.more, beside: p.beside, warn: p.open.length > 0, text: t('bars.none'),
       tip: p.rows.length ? p.rows.map((r) => `${name(r.key)}: ${r.value === null ? t('notCalculated') : `${fmt(r.value)} W`}${r.ref === null ? '' : ` (2-D ${fmt(r.ref)} W)`}`).join('; ') : t(`bars.${p.key}`) }))} />
     <Box sx={{ display: 'flex', flexWrap: 'wrap', columnGap: 1.5, mt: 1.25, fontSize: 12, color: 'text.secondary' }}>{key('var(--brand)', t('col.3d'))}{parts.some((p) => p.more) && key('color-mix(in srgb, var(--brand) 55%, white)', t('bars.ac'))}{parts.some((p) => p.beside !== null) && key('text.disabled', t('col.2d'), 5)}</Box>
+    {coupled && Object.entries(coupled.excluded_heat_W).filter(([, v]) => v !== null && v > 0).map(([k, v]) => <Box key={k} data-testid="run3d-heat-outside" sx={{ fontSize: 12, color: 'text.secondary', mt: 0.5 }}>{t('coupled.excluded', { name: t(`coupled.loss.${k}`, { defaultValue: k }) })}: {fmt(v as number)} W</Box>)}
   </Card>;
 };
 
@@ -54,17 +55,24 @@ const saidOf = (run: RunDoc): Record<string, unknown> => {
 export const Run3DFigures: React.FC<{ run: RunDoc | null; empty: string }> = ({ run, empty }) => {
   const { t, i18n } = useTranslation('field3d'), { list } = useChangeWords();
   if (!run) return <Card title={t('compare.title')} testId="run3d-compare"><Box sx={{ fontSize: 13 }}>{empty}</Box></Card>;
-  const { tables: T } = run, said = saidOf(run), has = (r: TableRow): boolean => r.value !== null || r.ref !== null, open = T.losses.filter((r) => r.value === null), partly = open.length > 0 && open.length < T.losses.length, absent = [...T.main, ...(partly ? [] : T.losses), ...(T.shaft ?? [])].filter((r) => !has(r)), small = { mt: 0.75, fontSize: 12, color: 'text.secondary' } as const;
+  const { tables: T } = run, said = saidOf(run), has = (r: TableRow): boolean => r.value !== null || r.ref !== null, open = T.losses.filter((r) => r.value === null), partly = open.length > 0 && open.length < T.losses.length, absent = [...T.main, ...(partly ? [] : T.losses), ...(T.shaft ?? [])].filter((r) => !has(r));
   const source = T.two_d.source ? t(`source2d.${T.two_d.source}`, { date: when(T.two_d.computed_at, i18n.language, true) }) : '';
-  return <Card title={t('compare.title')} tip={[t('compare.tip'), source].filter(Boolean).join(' ')} testId="run3d-compare">
+  const coupled = coupledResult(run);
+  const value = (v: number | null, unit: string): string => v === null ? t('coupled.unavailable') : `${fmt(v)} ${unit}`;
+  const resultRows = coupledResultRows(run);
+  const details = [source, absent.length ? t('absent', { names: absent.map((r) => t(`row.${r.key}`, { defaultValue: r.key })).join(', ') }) : '', T.main.some((r) => r.value !== null && r.ref !== null) ? t('compare.scope') : '', partly ? t('losses.open', { parts: open.map((r) => t(`openPart.${r.key}`, { defaultValue: t(`row.${r.key}`, { defaultValue: r.key }) })).join(', ') }) : '', T.total.value !== null && T.left_out?.length ? t('leftOut.title', { parts: T.left_out.map((k) => t(`leftOut.${k}`, { ...said, defaultValue: k })).join(', ') }) : ''].filter(Boolean).join(' ');
+  return <Card title={t('compare.title')} tip={[t('compare.tip'), details].filter(Boolean).join(' ')} testId="run3d-compare">
+    {coupled && <Box data-testid="run3d-coupled-results" sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(128px, 1fr))', gap: 0.75, mb: 0.75 }}>
+      {resultRows.map(({ key, requested, result, unit }) => <Box key={key} sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1, px: 0.75, py: 0.5, minWidth: 0 }}>
+        <Box sx={{ fontSize: 12, lineHeight: '15px', color: 'text.secondary' }}>{t(`coupled.${key}`)}</Box>
+        <Box sx={{ fontSize: 14, lineHeight: '18px', fontWeight: 700 }}>{value(result, unit)}</Box>
+        {requested !== null && <Box sx={{ fontSize: 12, lineHeight: '15px', color: 'text.secondary' }}>{t('coupled.requested')} {value(requested, unit)}</Box>}
+      </Box>)}
+    </Box>}
     {T.two_d.missing && <Alert severity="info" sx={{ py: 0, mb: 0.75, fontSize: 13 }}>{T.two_d.differs?.length ? t('missing2d.other_motor_named', { changes: list(T.two_d.differs) }) : t(`missing2d.${T.two_d.missing}`)}</Alert>}
     {T.two_d.checked === false && <Alert severity="warning" sx={{ py: 0, mb: 0.75, fontSize: 13 }}>{t('unchecked2d')}</Alert>}
     <Tiles rows={T.main.filter(has)} said={said} />
     <Box data-testid="run3d-losses" sx={{ mt: 1 }}><Tiles rows={[T.total, ...T.losses.filter(has), ...(T.shaft ?? []).filter(has)]} said={said} /></Box>
-    {absent.length > 0 && <Box data-testid="run3d-absent" sx={small}>{t('absent', { names: absent.map((r) => t(`row.${r.key}`, { defaultValue: r.key })).join(', ') })}</Box>}
-    {T.main.some((r) => r.value !== null && r.ref !== null) && <Box data-testid="run3d-scope" sx={small}>{t('compare.scope')}</Box>}
-    {partly && <Box data-testid="run3d-open-losses" sx={small}>{t('losses.open', { parts: open.map((r) => t(`openPart.${r.key}`, { defaultValue: t(`row.${r.key}`, { defaultValue: r.key }) })).join(', ') })}</Box>}
-    {T.total.value !== null && !!T.left_out?.length && <Box data-testid="run3d-left-out" sx={small}>{t('leftOut.title', { parts: T.left_out.map((k) => t(`leftOut.${k}`, { ...said, defaultValue: k })).join(', ') })}</Box>}
   </Card>;
 };
 

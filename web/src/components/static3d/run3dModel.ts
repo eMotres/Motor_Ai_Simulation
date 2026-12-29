@@ -20,8 +20,9 @@ export interface Tables { main: TableRow[]; losses: TableRow[]; total: TableRow;
 export interface RunState { theta_deg: number; electrical_deg: number | null; current_A: Record<string, number>; fields: string[] }
 export interface RunDoc {
   run_id: string; preset: string; solve_type: string; older?: boolean; created_utc?: string; finished_utc?: string; regions: Region[]; states: RunState[]; has_coil: boolean; warnings: string[];
-  mesh: { kind: string; cells: number | null; unknowns: number | null }; solver: { wall_s?: number | null; peak_gb?: number | null; converged?: boolean | null; formulation?: string; error_bound?: number | null; error_meaning?: string; magnet_slices?: number | null; magnet_slice_mm?: number | null; copper_beyond_dc_in_slots_W?: number | null; copper_beyond_dc_in_end_turns_W?: number | null; taken_from_the_rotor_W?: Record<string, number> | null; end_turns_up_to_harmonic?: number | null; shaft_conductivity_S_m?: number | null; shaft_conductivity_of_the_card?: boolean | null; sleeve_conductivity_S_m?: number | null; thin_iron?: { asked: number; across?: number; at_mm?: number; few?: number } | null };
-  series: Record<string, number[]>; tables: Tables; inputs?: Record<string, unknown>; symmetry: { sector_deg: number; half_length: boolean };
+  mesh: { kind: string; cells: number | null; unknowns: number | null }; solver: { wall_s?: number | null; peak_gb?: number | null; converged?: boolean | null; formulation?: string; error_bound?: number | null; error_meaning?: string; magnet_slices?: number | null; magnet_slice_mm?: number | null; copper_beyond_dc_in_slots_W?: number | null; copper_beyond_dc_in_end_turns_W?: number | null; taken_from_the_rotor_W?: Record<string, number> | null; end_turns_up_to_harmonic?: number | null; shaft_conductivity_S_m?: number | null; shaft_conductivity_of_the_card?: boolean | null; sleeve_conductivity_S_m?: number | null; thin_iron?: { asked: number; across?: number; at_mm?: number; few?: number } | null; settled?: { passes?: number | null; current_A_rms?: number | null; coil_temp_c?: number | null; magnet_temp_c?: number | null; bearing_temp_c?: number | null } | null };
+  series: Record<string, number[]>; tables: Tables; inputs?: { [key: string]: unknown; current_A_rms?: number | null; coil_temp_c?: number | null; magnet_temp_c?: number | null; bearing_temp_c?: number | null }; symmetry: { sector_deg: number; half_length: boolean };
+  thermal?: { losses_W?: Record<string, unknown>; passes?: number | null; heat_balance?: { heat_not_in_the_thermal_model_W?: Record<string, unknown> | null } | null } | null;
 }
 export type Settings = Record<string, string | number | boolean>;
 /** The mesh of these settings, built without a solve. */
@@ -61,9 +62,12 @@ export interface Inputs {
 }
 export interface Plan {
   inputs: Inputs; settings: Settings; preset: string; presets: Record<'quick' | 'final', Settings>; capabilities: Capabilities; limits: { cells: number; memory_gb: number; process_gb?: number; hours: number };
-  estimate: Estimate | null; problems: Problem[]; machine: { od_mm: number; gap_mm: number; gap_radius_mm: number; sector_deg: number; stack_mm: number }; runs: RunRow[]; two_d: { missing?: string; computed_at?: string };
+  estimate: Estimate | null; problems: Problem[]; machine: { od_mm: number; gap_mm: number; gap_radius_mm: number; sector_deg: number; stack_mm: number }; runs: RunRow[]; two_d: { missing?: string; computed_at?: string }; coupledLimits?: Record<string, unknown>; coupledCooling?: Record<string, unknown>;
 }
-export interface Progress { status: 'idle' | 'queued' | 'running' | 'done' | 'error' | 'cancelled' | 'unknown'; run_id: string; stage: string; fraction: number; text: string; elapsed_s: number; left_s?: number | null; error: string | null; die: string | null; config: string | null; memory_gb: number | null; after_another?: boolean }
+export type HeatingMode = 'off' | 'steady' | 'continuous';
+export interface CoupledAnswer { current_A: number | null; winding_C: number | null; magnet_C: number | null; bearing_C: number | null; passes: number | null; excluded_heat_W: Record<string, number | null>; losses_W: Record<string, number | null> }
+export const COUPLED_LOSS_KEYS = ['copper_dc_slot', 'copper_ac_slot', 'copper_dc_end', 'copper_ac_end', 'stator_iron', 'rotor_iron', 'magnets', 'shaft', 'sleeve', 'bolts', 'covers', 'bearing', 'air'] as const;
+export interface Progress { status: 'idle' | 'queued' | 'running' | 'done' | 'error' | 'cancelled' | 'unknown'; run_id: string; stage: string; fraction: number; text: string; elapsed_s: number; left_s?: number | null; error: string | null; die: string | null; config: string | null; memory_gb: number | null; after_another?: boolean; pass?: number | null; passes?: number | null; temperatures_C?: Record<string, number> }
 /** What a queued run says: it waits for its turn, or for the 3-D run in work on the server, somebody else's perhaps: there is one at a time. */
 export const waitsFor = (p: Progress): string => (p.after_another ? 'progress.afterAnother' : 'progress.queued');
 
@@ -218,6 +222,8 @@ const POINT = ['current_A_rms', 'gamma_deg', 'rpm', 'coil_temp_c', 'magnet_temp_
 const SETTINGS = ['solve_type', 'n_angles', 'coil_model', 'symmetry', 'element_order', 'h_gap_mm', 'h_solid_mm', 'n_thin', 'h_end_mm', 'h_stack_mm', 'h_winding_mm', 'layers_stack', 'layers_end', 'layers_air', 'air_radial', 'air_axial', 'tol', 'max_iter'];
 export function problemText(t: Say, p: Problem): string {
   if (!p.code) return p.text;
+  if (p.code !== 'no_cooling' && p.field.startsWith('coupled') || (p.code === 'not_delivered' && p.text.includes('coupled'))) return p.text;
+  if (['outside', 'choice', 'object', 'invalid', 'unavailable', 'missing', 'coupled_angles'].includes(p.code) && (!p.args || !Object.keys(p.args).length)) return p.text;
   const a = p.args ?? {}, k = p.field === 'tol' ? 100 : 1;   // the page shows the tolerance in percent
   const args = Object.fromEntries(Object.entries(a).map(([n, v]) => [n, typeof v === 'number' ? Number((v * k).toPrecision(6)) : v]));
   const group = SETTINGS.includes(p.field) ? 'set' : POINT.includes(p.field) ? 'change' : null, name = group ? t(`${group}.${p.field}`) : p.field;
@@ -234,6 +240,59 @@ export function pointOf2d(body: object): Record<string, unknown> {
 export function typed(text: string): number | string { const s = text.trim().replace(',', '.'); return s !== '' && Number.isFinite(Number(s)) ? Number(s) : text; }
 /** What a solver says about its progress: a count ("5 / 24") stands beside the stage; its own sentence is English and stays under the pointer. */
 export function countOf(text: string): string { return /^[\d\s/.,%]+$/.test(text) ? ` ${text.trim()}` : ''; }
+export const HEATING_MODES: readonly HeatingMode[] = ['off', 'steady', 'continuous'];
+export function heatingMode(value: unknown): HeatingMode { return HEATING_MODES.includes(value as HeatingMode) ? value as HeatingMode : 'off'; }
+const finite = (v: unknown): number | null => typeof v === 'number' && Number.isFinite(v) ? v : null;
+/** Local choice only. Server cooling and limits are recreated for every request. */
+export function clean3dSettings(raw: unknown): Settings | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  return Object.fromEntries(Object.entries(raw).filter(([k, v]) => k !== 'coupled' && k !== 'heating' && (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean')));
+}
+export function requestSettings(settings: Settings | null, presetSettings: Settings, thermal: Record<string, string> | null): Record<string, unknown> {
+  const source = settings ?? presetSettings, mode = heatingMode(source.heating), raw = clean3dSettings(source) ?? {};
+  if (mode === 'off') return raw;
+  return { ...raw, solve_type: 'coupled', n_angles: 48, coupled: { solve_to: mode, ...(thermal ? { thermal_settings: { ...thermal } } : {}) } };
+}
+/** Keep server-resolved inherited facts separate from editable, remembered 3-D settings. */
+export function editablePlan(plan: Plan, preset: Choice, settings: Settings | null, heating: HeatingMode): Plan {
+  const coupled = (plan.settings as Record<string, unknown>).coupled as { limits?: Record<string, unknown>; thermal_settings?: Record<string, unknown> } | undefined;
+  const ordinary = settings ?? plan.presets[preset];
+  return { ...plan, coupledLimits: coupled?.limits, coupledCooling: coupled?.thermal_settings,
+    settings: { ...clean3dSettings(plan.settings), ...(heating !== 'off' ? { solve_type: ordinary.solve_type, n_angles: ordinary.n_angles } : {}) } };
+}
+/** Read-only facts use the resolved 2-D cooling block, including numeric zero. */
+export function inheritedThermalFacts(plan: Plan): Array<{ key: string; value: string | number | null; unit: string; enumKey?: string }> {
+  const c = plan.coupledCooling ?? {}, limits = plan.coupledLimits ?? {};
+  const numeric = (v: unknown): number | null => typeof v === 'string' && v.trim() !== '' ? finite(Number(v)) : finite(v);
+  const mode = typeof c.coolMode === 'string' ? c.coolMode : null, frame = typeof c.frame === 'string' ? c.frame : null;
+  return [
+    { key: 'cooling', value: mode, unit: '', enumKey: 'coolMode' },
+    { key: 'airSpeed', value: c.airSpeedSource === 'propeller' ? 'propeller' : numeric(c.airSpeed), unit: c.airSpeedSource === 'propeller' ? '' : 'm/s', ...(c.airSpeedSource === 'propeller' ? { enumKey: 'airSource' } : {}) },
+    { key: 'ambient', value: numeric(c.ambientT), unit: '°C' },
+    { key: 'frame', value: frame, unit: '', enumKey: 'frameMode' },
+    { key: 'windingLimit', value: finite(limits.winding_continuous_c), unit: '°C' },
+    { key: 'windingPeakLimit', value: finite(limits.winding_peak_c), unit: '°C' },
+    { key: 'magnetLimit', value: finite(limits.magnet_c), unit: '°C' },
+  ];
+}
+/** Old and partial runs have no synthetic result values. */
+export function coupledResult(run: RunDoc | null | undefined): CoupledAnswer | null {
+  if (!run || run.solve_type !== 'coupled') return null;
+  const settled = run.solver?.settled, thermal = run.thermal;
+  return { current_A: finite(settled?.current_A_rms), winding_C: finite(settled?.coil_temp_c), magnet_C: finite(settled?.magnet_temp_c), bearing_C: finite(settled?.bearing_temp_c), passes: finite(settled?.passes ?? thermal?.passes), excluded_heat_W: Object.fromEntries([...new Set(['bearing', 'air', ...Object.keys(thermal?.heat_balance?.heat_not_in_the_thermal_model_W ?? {})])].map((k) => [k, finite(thermal?.heat_balance?.heat_not_in_the_thermal_model_W?.[k])])), losses_W: Object.fromEntries([...new Set([...COUPLED_LOSS_KEYS, ...Object.keys(thermal?.losses_W ?? {})])].map((k) => [k, finite(thermal?.losses_W?.[k])])) };
+}
+export function coupledResultRows(run: RunDoc | null | undefined): Array<{ key: string; requested: number | null; result: number | null; unit: string }> {
+  const c = coupledResult(run); if (!c) return [];
+  return [
+    { key: 'current', requested: finite(run?.inputs?.current_A_rms), result: c.current_A, unit: 'A rms' },
+    { key: 'winding', requested: finite(run?.inputs?.coil_temp_c), result: c.winding_C, unit: '°C' },
+    { key: 'magnet', requested: finite(run?.inputs?.magnet_temp_c), result: c.magnet_C, unit: '°C' },
+    { key: 'bearing', requested: finite(run?.inputs?.bearing_temp_c), result: c.bearing_C, unit: '°C' },
+  ];
+}
+export function coupledProgress(p: Pick<Progress, 'pass' | 'passes' | 'temperatures_C'>): { pass: number | null; passes: number | null; temperatures: Array<[string, number]> } {
+  return { pass: finite(p.pass), passes: finite(p.passes), temperatures: Object.entries(p.temperatures_C ?? {}).filter((x): x is [string, number] => finite(x[1]) !== null) };
+}
 /** Why a field cannot be changed: the question asked needs no such value, or this version of the solver does not read it. */
 export function idle(field: string, solveType: string, caps: Capabilities): 'question' | 'solver' | null {
   if (field === 'n_angles' && (solveType === 'no_load' || solveType === 'static')) return 'question';

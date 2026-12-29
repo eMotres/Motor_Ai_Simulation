@@ -27,7 +27,7 @@ from .prism import GW, TRI_W
 from .strip_coil import coil_angles_deg
 from .wound_machine import Sizes, WoundMachine
 
-__all__ = ["CAPABILITIES", "solve_run", "dq_inductances", "knee_flux_density"]
+__all__ = ["CAPABILITIES", "solve_run", "prepare_coupled", "dq_inductances", "knee_flux_density"]
 
 VERSION = "2"
 _UNUSED = ["layers_stack", "layers_end", "layers_air", "element_order", "max_iter", "nonlinear", "theta_deg"]
@@ -270,6 +270,12 @@ def solve_run(spec: Mapping[str, Any], out: Any, progress: Callable[..., None], 
             q.release()
 
 
+def prepare_coupled(spec: Mapping[str, Any], *, progress: Callable[..., None], cancelled: Callable[[], bool]) -> Any:
+    """The machine of ``spec`` ready to be solved over a period as often as its temperatures change: a :class:`session.Session`."""
+    from .session import Session
+    return Session(spec, progress, cancelled)
+
+
 def _standing(spec: Mapping[str, Any], out: Any, go_on: Callable[..., None], hold: List[Any]) -> None:
     """The rotor where the drawing has it, without current or at the current of the 2-D point."""
     from motor_ai_sim.field3d.engine import currents, hot_magnet, remanence_left
@@ -399,32 +405,54 @@ def _sleeve(geo: Mapping[str, Any], temp_c: Optional[float], out: Any, more: Dic
         more["left_out"].append("sleeve")
 
 
-def _turning(spec: Mapping[str, Any], out: Any, go_on: Callable[..., None], hold: List[Any]) -> None:
-    """One sixth of an electrical period without current and with the current of the 2-D point: torque, voltage, inductances, magnets, losses."""
-    from motor_ai_sim.field3d.engine import currents, hot_magnet, magnet_conductivity, shaft_conductivity, solved_gamma, winding_resistivity
-    from motor_ai_sim.field3d.inputs import winding_current
+class Turning:
+    """The machine of a run over a period with its processes.  A run solves it once, one coupled with the temperatures as often as these change
+    (:mod:`session`): on the same mesh, in the same processes, every field from the last one at its position."""
+
+    def __init__(self, spec: Mapping[str, Any], out: Any, hold: List[Any], steps: int, go_on: Callable[..., None]):
+        from .operation import Operation
+        self.steps, self.tol, self.began = int(steps), float(spec["settings"]["tol"]), time.perf_counter()
+        self.m = m = _machine(spec, self.steps)
+        hold.append(m)
+        self.paths = _paths(spec["inputs"], m.section)
+        _describe(m, out)
+        self.thin = _thin_iron(m, spec, out)
+        self.w = Operation(m, self.steps, tol=self.tol, workers=int(os.environ.get("MOTRES_FIELD3D_WORKERS") or 1))
+        hold.append(self.w)
+        self.winding, ready = _Winding(m), time.perf_counter()
+        go_on("solve", 0.03)
+        _rpm, gamma, coil_rms = self.point(spec["inputs"])
+        self.apart = _repeats(self.w, math.sqrt(2.0) * coil_rms, gamma)
+        self.seconds = {"mesh": ready - self.began, "check": time.perf_counter() - ready}
+
+    def point(self, given: Mapping[str, Any]) -> Tuple[float, float, float]:
+        """Speed [rpm], current angle as it goes into the solver, current of one coil [A rms]."""
+        from motor_ai_sim.field3d.engine import solved_gamma
+        from motor_ai_sim.field3d.inputs import winding_current
+        return float(given["rpm"]), solved_gamma(given), winding_current(given) / self.paths
+
+    def warm(self, spec: Mapping[str, Any]) -> bool:
+        """The magnets at the temperature ``spec`` has now; ``False`` when they are at it already."""
+        from motor_ai_sim.field3d.engine import section_at
+        was, now = self.m.section, section_at(self.m.section, spec)
+        if (now.Br_T, now.mu_rec) == (was.Br_T, was.mu_rec):
+            return False
+        self.w.remagnetise(now)
+        self.m = self.w.machine
+        return True
+
+
+def _solved(q: Turning, spec: Mapping[str, Any], go_on: Callable[..., None], every: int = 1, last: bool = True) -> Dict[str, Any]:
+    """One sixth of an electrical period of ``q`` at the point and the temperatures of ``spec``.  ``every``: only so many-th positions.  ``last`` = ``False``: torque, voltage and
+    losses only, the magnets taken as new; else also the period without current, the inductances, what the magnets lose for good and the pictures."""
+    from motor_ai_sim.field3d.engine import magnet_conductivity, shaft_conductivity, winding_resistivity
     from motor_ai_sim.field3d.settings import passes
     from .magnets import MagnetState
-    from .operation import Operation
-    t0 = time.perf_counter()
-    s, given = spec["settings"], spec["inputs"]
-    steps, tol = int(s["n_angles"]), float(s["tol"])
-    m = _machine(spec, steps)
-    hold.append(m)
-    section, magnet, paths = m.section, hot_magnet(spec), _paths(given, m.section)
-    rpm, gamma, coil_rms = float(given["rpm"]), solved_gamma(given), winding_current(given) / paths
-    knee, turns = knee_flux_density(magnet), rpm / 60.0 * section.pole_pairs
-    _describe(m, out)
-    more: Dict[str, Any] = {"thin_iron": _thin_iron(m, spec, out), "left_out": list(LEFT_OUT)}
-    w = Operation(m, steps, tol=tol, workers=int(os.environ.get("MOTRES_FIELD3D_WORKERS") or 1))
-    hold.append(w)
     t1 = time.perf_counter()
-    go_on("solve", 0.03)
-    apart = _repeats(w, math.sqrt(2.0) * coil_rms, gamma)
-
+    given, m, w, steps, tol, paths = spec["inputs"], q.m, q.w, q.steps, q.tol, q.paths
+    section, (rpm, gamma, coil_rms) = m.section, q.point(given)
     n = steps // 6
-    idle, busy = passes(steps)
-    every = n // idle
+    idle, busy = passes(steps) if last else (0, n // every)
     todo, seen, spent, misfit, newton = idle + busy, [0, 0.0], [], [0.0], [0]                               # seen: positions behind us, the way of the one in work
 
     def said() -> None:
@@ -446,34 +474,63 @@ def _turning(spec: Mapping[str, Any], out: Any, go_on: Callable[..., None], hold
 
     w.on_step = step
     said()
-    empty = w.period(0.0, rpm=rpm, parallel=paths, every=every, watch=done)
-    pm, pm_flat = (float(np.mean(empty[k])) for k in ("linkage_first", "flat_linkage_first"))
-    e0 = np.array(empty["voltage_phase"]) if rpm else None
-
+    w.renew()                                                                                # an earlier pass may have taken from the magnets
+    empty = w.period(0.0, rpm=rpm, parallel=paths, every=n // idle, watch=done) if last else None
     where = _magnet_cells(m)
     warm = given.get("coil_temp_c")
     rho = winding_resistivity(float(warm)) if warm is not None else 0.0
     sigma, said_so = magnet_conductivity()
     shaft, shaft_said = shaft_conductivity(given.get("magnet_temp_c")) if "shaft" in m.names else (0.0, True)            # as warm as the magnets, like in the 2-D solver
     copper = rho * (coil_rms / (m.coil.strip_w * m.coil.strip_h)) ** 2 * 1e3 * m.coil.copper_volume() * len(coil_angles_deg(section.geo))                # W; A2/mm4, mm3
-    winding = _Winding(m)
-    keep = {"whole": {"magnets": (range(n), _in_magnets, *where), "picture": ((0,), _picture), "winding": ((0,), _flux_density, *winding.spots)}}
+    keep = {"whole": {"magnets": (range(n), _in_magnets, *where), "picture": ((0,), _picture), "winding": ((0,), _flux_density, *q.winding.spots)}} if last else None
     delta = str(given.get("star_delta") or "").lower().startswith("d")
     under = dict(rpm=rpm, parallel=paths, watch=done, magnet_sigma=sigma, slice_mm=float(section.geo.get("magnet_lamination") or 0.0), sheets=True, density=True,
-                 shaft_sigma=shaft, strip_resistivity=rho, resistance=copper / (3.0 * (coil_rms * paths) ** 2) if coil_rms else 0.0, slopes=tuple(_spread(n)), keep=keep, delta=delta)
-    try:
-        MagnetState(m, m.model)
-        under["wear"] = True
-    except ValueError:                                                                       # a card without a curve: nothing can be said, and nothing is
-        pass
+                 shaft_sigma=shaft, strip_resistivity=rho, resistance=copper / (3.0 * (coil_rms * paths) ** 2) if coil_rms else 0.0, slopes=tuple(_spread(n)) if last else (), keep=keep, delta=delta, every=every)
+    if last:
+        try:
+            MagnetState(m, m.model)
+            under["wear"] = True
+        except ValueError:                                                                   # a card without a curve: nothing can be said, and nothing is
+            pass
     w.on_results = lambda part: go_on("losses", 0.85 + 0.07 * part)
     r = w.period(coil_rms, gamma, **under)
-    state = w.magnets
-    t2 = time.perf_counter()
+    bad, check = _doubts(r, 1.5 * section.pole_pairs * float(np.mean(r["linkage_first"])) * paths * math.sqrt(2.0) * coil_rms, _sign(given))
+    return {"spec": spec, "m": m, "period": r, "idle": empty, "slopes": under["slopes"], "where": where, "copper": copper, "rho": rho, "magnet_sigma": (sigma, said_so), "shaft_sigma": (shaft, shaft_said),
+            "steel": w.steel.get("whole"), "strips": w.copper[1], "magnets": w.magnets, "bad": bad, "check": check, "misfit": misfit[0], "newton": newton[0], "spent": spent, "todo": todo,
+            "began": t1, "ended": time.perf_counter()}
 
-    # numbers
+
+def _sign(given: Mapping[str, Any]) -> float:
+    """A generator's torque is quoted positive, its curve keeps its sign."""
+    return -1.0 if str(given.get("mode") or "motor").lower() == "generator" else 1.0
+
+
+def _turning(spec: Mapping[str, Any], out: Any, go_on: Callable[..., None], hold: List[Any]) -> None:
+    """One sixth of an electrical period without current and with the current of the 2-D point: torque, voltage, inductances, magnets, losses."""
+    q = Turning(spec, out, hold, int(spec["settings"]["n_angles"]), go_on)
+    _written(q, _solved(q, spec, go_on), out, go_on)
+
+
+def _carried(q: Turning, got: Mapping[str, Any]) -> Dict[str, np.ndarray]:
+    """What the copper carries (:meth:`_Winding.carry`): at the positions of the whole period, whatever was solved of it."""
+    r, (gamma, coil_rms) = got["period"], q.point(got["spec"]["inputs"])[1:]
+    around, one = ([q.w.currents(j, a, gamma) for j in range(q.steps)] for a in (math.sqrt(2.0) * coil_rms, 1.0))
+    return q.winding.carry(around, one, got["rho"], r["slots"], r["strips"], got["strips"].edges)
+
+
+def _written(q: Turning, got: Mapping[str, Any], out: Any, go_on: Callable[..., None], **told: Any) -> None:
+    """The numbers, curves and pictures of a solved period into the files of the run; ``told``: more for its account of how it was made."""
+    from motor_ai_sim.field3d.engine import currents, hot_magnet
     go_on("write", 0.92)
-    sign = -1.0 if str(given.get("mode") or "motor").lower() == "generator" else 1.0         # a generator's torque is quoted positive, its curve keeps its sign
+    t2 = time.perf_counter()
+    spec, m, w, steps, paths, r, empty, winding = got["spec"], got["m"], q.w, q.steps, q.paths, got["period"], got["idle"], q.winding
+    given, section, (rpm, gamma, coil_rms), rho, copper, where, state = spec["inputs"], m.section, q.point(spec["inputs"]), got["rho"], got["copper"], got["where"], got["magnets"]
+    (sigma, said_so), (shaft, shaft_said), knee, turns = got["magnet_sigma"], got["shaft_sigma"], knee_flux_density(hot_magnet(spec)), rpm / 60.0 * section.pole_pairs
+    pm, pm_flat = (float(np.mean(empty[k])) for k in ("linkage_first", "flat_linkage_first"))
+    e0 = np.array(empty["voltage_phase"]) if rpm else None
+    more: Dict[str, Any] = {"thin_iron": q.thin, "left_out": list(LEFT_OUT), **told}
+    # numbers
+    sign = _sign(given)
     out.number("torque_mean_Nm", sign * r["torque"], "energy")
     if abs(r["torque"]) > 1e-9 and math.isfinite(r["ripple_pct"]):
         out.number("torque_ripple_pct", r["ripple_pct"], "energy")
@@ -488,18 +545,17 @@ def _turning(spec: Mapping[str, Any], out: Any, go_on: Callable[..., None], hold
             more["voltage_from"] = VOLTAGE
     a0, sense = w.axis
     L, ends = [], []
-    for j in under["slopes"]:
+    for j in got["slopes"]:
         M, F = (r["points"][j][k]["slope"][:3, :3] / paths ** 2 for k in ("whole", "flat"))
         L.append(_axes(M, a0 + sense * 2.0 * math.pi * j / steps))
         ends.append(0.5 * (line_to_line(M) - line_to_line(F)))
     out.number("inductance_d_H", np.mean([v[0] for v in L]))
     out.number("inductance_q_H", np.mean([v[1] for v in L]))
     out.number("inductance_end_H", np.mean(ends))
-    more.update({"inductance_positions": len(L), "sixth_apart_pct": apart, "section_torque_Nm": sign * r["flat_torque"], "section_ripple_pct": r["flat_ripple_pct"]})
-    bad, check = _doubts(r, 1.5 * section.pole_pairs * float(np.mean(r["linkage_first"])) * paths * math.sqrt(2.0) * coil_rms, sign)
-    more.update(check)
-    for q in bad:
-        out.warning(q)
+    more.update({"inductance_positions": len(L), "sixth_apart_pct": q.apart, "section_torque_Nm": sign * r["flat_torque"], "section_ripple_pct": r["flat_ripple_pct"]})
+    more.update(got["check"])
+    for doubt in got["bad"]:
+        out.warning(doubt)
     if rho:
         out.number("loss_copper_dc_W", copper)
     iron = np.full(m.model.material.size, np.nan)
@@ -512,7 +568,7 @@ def _turning(spec: Mapping[str, Any], out: Any, go_on: Callable[..., None], hold
         more["sheets_across_W"], more["sheets_across_unhindered_W"] = r["sheets"]["across"], r["sheets"]["across_unhindered"]
         more["sheet_resistivity_Ohm_m"] = {k: q["resistivity"] for k, q in steel.items()}
         more["sheet_resistivity_assumed"] = [k for k, q in steel.items() if not q["resistivity_of_the_card"]]
-        for g in w.steel["whole"].parts:
+        for g in got["steel"].parts:
             iron = np.fmax(iron, _on_cells(m, g["slabs"], g["tri"], steel[g["name"]]["density"]))
         if rho:
             inside, outside = r["slots"], r["strips"]
@@ -540,9 +596,9 @@ def _turning(spec: Mapping[str, Any], out: Any, go_on: Callable[..., None], hold
     if turns:
         out.number("loss_shaft_W", hub["loss"] if hub else 0.0)
         _sleeve(section.geo, given.get("magnet_temp_c"), out, more)
-        for name, q in (("loss_magnet_W", eddy), ("loss_shaft_W", hub)):
-            if q and "taken_from_the_rotor_W" in more:
-                more["taken_from_the_rotor_W"][name] = q["rotor_share"] * q["loss"]
+        for name, e in (("loss_magnet_W", eddy), ("loss_shaft_W", hub)):
+            if e and "taken_from_the_rotor_W" in more:
+                more["taken_from_the_rotor_W"][name] = e["rotor_share"] * e["loss"]
     if hub:
         more["loss_shaft_of_the_section_W"], more["loss_shaft_unhindered_W"] = r["flat_shaft"]["loss"], hub["unhindered"]
         more["loss_shaft_by_frequency"] = [[f, p] for f, p, _free, solved in hub["by_frequency"] if solved]
@@ -564,10 +620,10 @@ def _turning(spec: Mapping[str, Any], out: Any, go_on: Callable[..., None], hold
     winding.describe(out)
     strips, coil_p = {"coil_B": winding.flux_density(kept[0]["winding"]), **({"coil_J": winding.evenly(amps)} if coil_rms else {})}, None
     if rho and turns:
-        got = winding.carry(around, [w.currents(j, 1.0, gamma) for j in range(steps)], rho, r["slots"], r["strips"], w.copper[1].edges)
-        strips.update(coil_J=got["J"], coil_J_eddy=got["J_eddy"])
-        coil_p = got["p"]
-        more["winding"] = winding.check(got["J_eddy"], coil_p, copper + r["slots"]["loss"] + r["strips"]["loss"] + (r["loop"]["loss"] if "loop" in r else 0.0))
+        flows = _carried(q, got)
+        strips.update(coil_J=flows["J"], coil_J_eddy=flows["J_eddy"])
+        coil_p = flows["p"]
+        more["winding"] = winding.check(flows["J_eddy"], coil_p, copper + r["slots"]["loss"] + r["strips"]["loss"] + (r["loop"]["loss"] if "loop" in r else 0.0))
         if not more["winding"]["loss_apart_pct"] <= COPPER_APART:
             out.warning("copper_picture_apart")
     step_deg = 360.0 / steps
@@ -587,7 +643,7 @@ def _turning(spec: Mapping[str, Any], out: Any, go_on: Callable[..., None], hold
         more["daxis_2d_off_deg"] = off
         if abs(off) > AXIS_APART:
             out.warning("daxis_2d_elsewhere")
-    t3 = time.perf_counter()
-    each = float(np.median(spent)) / w.workers
-    out.timing(first_s=max(t3 - t0 - each * (todo - 1), each), next_s=each, states=todo)
-    _signed(out, newton[0], tol, misfit[0], t3 - t0, {"mesh": t1 - t0, "solve and losses": t2 - t1, "results": t3 - t2}, not bad, positions=todo, workers=w.workers, **more)
+    stages = {"mesh": q.seconds["mesh"], "solve and losses": q.seconds["check"] + got["ended"] - got["began"], "results": time.perf_counter() - t2}
+    each, seconds = float(np.median(got["spent"])) / w.workers, sum(stages.values())
+    out.timing(first_s=max(seconds - each * (got["todo"] - 1), each), next_s=each, states=got["todo"])
+    _signed(out, got["newton"], q.tol, got["misfit"], seconds, stages, not got["bad"], positions=got["todo"], workers=w.workers, **more)

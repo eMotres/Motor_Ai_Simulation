@@ -10,6 +10,7 @@ import { useTranslation } from 'react-i18next';
 import { holdUnsaved } from '../../lib/unsavedPage';
 import { editorLook, loadPercent } from './parameterLogic';
 import { openingNeedsGuard, startupDeadline } from './editorLifecycle';
+import { renewKeptEditor } from './keptEditor';
 import type { ModelParameter, ParameterGraph } from './parameterLogic';
 
 const EDITOR = '/cad-editor/0.75.0/';
@@ -248,6 +249,7 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, Props>(functio
         const address = new URL(EDITOR, window.location.origin);
         address.searchParams.set('embed', 'editor');
         if ('link' in next) { fileUrl.current = await next.link(); address.searchParams.set('open', fileUrl.current); }
+        await renewKeptEditor(EDITOR);
         if (still !== generation.current) return;
       frameHandled.current = false;
       setPhase('opening'); setFrameKey((old) => old + 1); setFrameSrc(address.href);

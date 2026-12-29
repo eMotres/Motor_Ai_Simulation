@@ -18,7 +18,7 @@ import { useNarrow } from '../common/useNarrow';
 import { evenSteps } from '../../lib/fieldSteps';
 import { FieldVolumeViewer, fmtSI, type FieldVolumeHandle, type FieldVolumeViewerProps, type FlatMap, type MeshInfo, type SectionDef } from '../../modules/viewer3d';
 import { cancelRun, deleteRun, fetchCoil, fetchFieldBlock, fetchProgress, fetchRun, fetchVolume, startRun } from './run3dApi';
-import { ARROWS_PER_RADIUS, canShow, DENSITIES, endFace, fieldsNeeded, fmt, linkedRow, ofOtherPoint, pickRun, QUANTITIES, pictureSection, placeOf, quantityOf, sectionsAt, MAGNET_LIMIT_PCT, turnedInto, windingMissing, readSections, startSections, when, type Density, type Progress, type RunDoc, type RunRow } from './run3dModel';
+import { ARROWS_PER_RADIUS, canShow, DENSITIES, endFace, fieldsNeeded, fmt, inheritedThermalFacts, linkedRow, ofOtherPoint, pickRun, QUANTITIES, pictureSection, placeOf, quantityOf, sectionsAt, MAGNET_LIMIT_PCT, turnedInto, windingMissing, readSections, startSections, when, type Density, type Progress, type RunDoc, type RunRow } from './run3dModel';
 import Run3DSettings from './Run3DSettings';
 import { refusal, useRun3DPlan, words } from './useRun3DPlan';
 import { MESH_PAGE } from '../mesh/meshPage';
@@ -40,7 +40,7 @@ const Run3DPage: React.FC = () => {
   const { t, i18n } = useTranslation('field3d');
   const narrow = useNarrow(), openTab = useUIStore((s) => s.setActiveTab);
   // ── what a run would be ──
-  const { plan, error: planError, reload, preset, choice, choose, settings, change, die, config, title } = useRun3DPlan();
+  const { plan, error: planError, reload, preset, choice, choose, settings, heating, changeHeating, change, die, config, title } = useRun3DPlan(true);
 
   // ── the run in work ──
   const [progress, setProgress] = useState<Progress | null>(null), [starting, setStarting] = useState(false), [runError, setRunError] = useState<string | null>(null);
@@ -61,8 +61,8 @@ const Run3DPage: React.FC = () => {
   }, [busyId, reload, setWanted, t]);
   const start = useCallback(() => {
     setStarting(true); setRunError(null);
-    startRun(preset, settings).then(({ run_id }) => fetchProgress(run_id)).then(setProgress).catch((e: unknown) => { setRunError(refusal(t, e)); reload(); }).finally(() => setStarting(false));
-  }, [preset, settings, reload, t]);
+    startRun(preset, settings, heating).then(({ run_id }) => fetchProgress(run_id)).then(setProgress).catch((e: unknown) => { setRunError(refusal(t, e)); reload(); }).finally(() => setStarting(false));
+  }, [preset, settings, heating, reload, t]);
   const cancel = useCallback(() => { if (busyId) cancelRun(busyId).catch((e: unknown) => setRunError(words(e))); }, [busyId]);
 
   // a link that names a run: looked up in the list of its own motor, once that motor is the one in work
@@ -146,14 +146,15 @@ const Run3DPage: React.FC = () => {
 
   const I = plan?.inputs, M = I?.materials ?? {}, link = (tab: 'geometry' | 'simulation' | 'materials'): React.ReactNode => <Link component="button" type="button" underline="hover" onClick={() => openTab(tab)} sx={{ fontSize: 13, ml: 0.5 }}>{t(`link.${tab}`)}</Link>;
   const fact = (label: string, value: React.ReactNode, to?: React.ReactNode): React.ReactNode => <Box key={label} sx={{ borderLeft: '1px solid', borderColor: 'divider', px: 1.25, minWidth: 0 }}><Box sx={{ fontSize: 12, color: 'text.secondary' }}>{label}</Box><Box sx={{ fontSize: 13.5, fontWeight: 700 }}>{value}{to}</Box></Box>;
-  const given = (v: number | undefined, unit: string, digits = 4): string => (v === undefined ? t('notSet') : `${fmt(v, digits)}${unit}`);
+  const given = (v: number | null | undefined, unit: string, digits = 4): string => (v == null || !Number.isFinite(v) ? t('notSet') : `${fmt(v, digits)}${unit}`);
   const top = <Box data-testid="run3d-from2d" sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', rowGap: 0.75, bgcolor: 'background.paper', border: '1px solid', borderColor: 'divider', borderRadius: 1, px: 1.25, py: 0.75 }}>
     <Tooltip title={t('from2d.tip')} arrow><Typography sx={{ fontSize: 13, fontWeight: 700, color: 'text.secondary', mr: 1.5 }}>{t('from2d.title')}</Typography></Tooltip>
     {I && <>
       {fact(t('from2d.motor'), title || t('from2d.unnamed'), link('geometry'))}{fact(t('from2d.point'), I.duty || '–')}
       {I.winding_A_rms === undefined ? fact(t('from2d.current'), given(I.current_A_rms, ' A')) : fact(t('from2d.currentOfLead'), `${given(I.current_A_rms, ' A')}, ${t('from2d.inEachWinding', { value: given(I.winding_A_rms, ' A') })}`)}{fact(t('from2d.gamma'), given(I.gamma_deg, '°'))}{fact(t('from2d.speed'), I.rpm === undefined ? t('notSet') : `${Math.round(I.rpm)} rpm`, link('simulation'))}
       {fact(t('from2d.mode'), t(`motorMode.${I.mode === 'generator' ? 'generator' : 'motor'}`))}
-      {fact(t('from2d.temps'), `${I.coil_temp_c ?? '–'} / ${I.magnet_temp_c ?? t('from2d.cardTemp')}${I.magnet_temp_c === undefined ? '' : ' °C'}`)}
+      {fact(t('from2d.temps'), `${given(I.coil_temp_c, ' °C')} / ${given(I.magnet_temp_c, ' °C')}`)}
+      {heating !== 'off' && plan && inheritedThermalFacts(plan).filter((f) => f.value !== null).map(({ key, value, unit, enumKey }) => fact(t(`coupled.${key}`), enumKey ? t(`coupled.${enumKey}.${value}`, { defaultValue: String(value) }) : `${fmt(Number(value))} ${unit}`))}
       {fact(t('from2d.iron'), M.stator_core === M.rotor_core ? M.stator_core ?? t('notSet') : `${M.stator_core ?? t('notSet')} / ${M.rotor_core ?? t('notSet')}`)}{fact(t('from2d.magnet'), M.magnet ?? t('notSet'))}{fact(t('from2d.shaft'), M.shaft ?? t('notSet'), link('materials'))}
       {fact(t('from2d.winding'), `${I.connection ?? '–'}, ${t(`star.${I.star_delta === 'delta' ? 'delta' : 'star'}`)}${I.layout ? `, ${t('from2d.typedLayout')}` : ''}`, link('simulation'))}
     </>}
@@ -200,7 +201,7 @@ const Run3DPage: React.FC = () => {
     </Box>
     {viewError && <Alert severity="error" sx={{ m: 0.75 }}>{viewError}</Alert>}
     {missing && <Alert severity="info" data-testid="run3d-winding-missing" sx={{ m: 0.75, py: 0, alignItems: 'center' }} action={missing === 'old' ? <Button size="small" variant="outlined" disabled={!!busy || starting || !plan || plan.problems.length > 0} onClick={start}>{t('again')}</Button> : undefined}>{t(`winding.${missing}`)}</Alert>}
-    {!missing && have.includes('coil_J_eddy') && ONE_COIL.includes(q.q.coil ?? q.q.field) && <Typography data-testid="run3d-one-coil" sx={{ fontSize: 13, color: 'text.secondary', px: 1, pb: 0.5 }}>{t('winding.oneCoil')}</Typography>}
+    {!missing && have.includes('coil_J_eddy') && ONE_COIL.includes(q.q.coil ?? q.q.field) && <Box data-testid="run3d-one-coil" sx={{ px: 1 }}><Tooltip title={t('winding.oneCoil')} arrow><Typography component="span" sx={{ fontSize: 13 }}>{t('winding.oneCoilLabel')}</Typography></Tooltip></Box>}
     {place && <Box data-testid="run3d-place" sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', columnGap: 1.5, rowGap: 0.25, px: 1, py: 0.5, fontSize: 13 }}>
       <Tooltip title={t(`place.${q.steps ? 'weakestTip' : 'largestTip'}`)} arrow><span>{t(`place.${q.steps ? 'weakest' : 'largest'}`)} <b>{fmtPlace(place.value)} {q.unit}</b>{q.steps ? '' : `, ${partName(place.part)}`}</span></Tooltip>
       <span>r {Math.hypot(place.p[0], place.p[1]).toFixed(2)} mm, {((Math.atan2(place.p[1], place.p[0]) * 180 / Math.PI + 360) % 360).toFixed(1)}°, z {place.p[2].toFixed(2)} mm</span>
@@ -227,7 +228,7 @@ const Run3DPage: React.FC = () => {
     {look.sections && flats.map((s) => <UnrolledMap key={s.id} map={maps[s.id]} radius={s.kind === 'cylinder' ? s.pos : 0} name={name} unit={q.unit} scale={scale} log={look.log && !q.signed && !q.steps} steps={steps} partName={partName} />)}
   </Box>;
   const foreign = !!busy && ((busy.die ?? '') !== die || (busy.config ?? '') !== config);
-  const left = <><Run3DSettings plan={plan} preset={choice} onPreset={choose} busy={busy} foreign={foreign} starting={starting} error={runError ?? planError} onMesh={() => { writeView(MESH_PAGE, '3d'); openTab('mesh'); }} onChange={change} onStart={start} onCancel={cancel} />{runsCard}<Run3DFacts run={doc} /></>;
+  const left = <><Run3DSettings plan={plan} preset={choice} heating={heating} onHeating={changeHeating} onPreset={choose} busy={busy} foreign={foreign} starting={starting} error={runError ?? planError} onMesh={() => { writeView(MESH_PAGE, '3d'); openTab('mesh'); }} onChange={change} onStart={start} onCancel={cancel} />{runsCard}<Run3DFacts run={doc} /></>;
   const column = { display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0 } as const;
   return <Box data-testid="run3d-page" sx={{ ...column, p: { xs: 0.75, sm: 1 }, overflow: 'auto', height: '100%', '& > *': { flexShrink: 0 } }}>
     {top}
@@ -243,7 +244,7 @@ const Run3DPage: React.FC = () => {
           <Box sx={{ gridArea: 'field', order: 0, minWidth: 0 }}>{centre}</Box>
           {cuts && <Box sx={{ gridArea: 'cuts', order: 0, minWidth: 0 }}>{cuts}</Box>}
           {doc && <Run3DCurves run={doc} />}
-          {doc && <Box sx={{ gridArea: 'loss', order: 3, minWidth: 0, display: 'grid' }}><LossCard rows={doc.tables.losses} /></Box>}
+          {doc && <Box sx={{ gridArea: 'loss', order: 3, minWidth: 0, display: 'grid' }}><LossCard rows={doc.tables.losses} run={doc} /></Box>}
         </Box>
       </Box>
     </Box>

@@ -567,7 +567,7 @@
     "standardTip": "Back to the usual sizes for this motor"
   },
   "coupled": {
-    "requested": "Requested",
+    "requested": "asked",
     "result": "Result",
     "current": "Current",
     "winding": "Winding",

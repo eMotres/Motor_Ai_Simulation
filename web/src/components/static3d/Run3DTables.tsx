@@ -62,7 +62,13 @@ export const Run3DFigures: React.FC<{ run: RunDoc | null; empty: string }> = ({ 
   const resultRows = coupledResultRows(run);
   const details = [source, absent.length ? t('absent', { names: absent.map((r) => t(`row.${r.key}`, { defaultValue: r.key })).join(', ') }) : '', T.main.some((r) => r.value !== null && r.ref !== null) ? t('compare.scope') : '', partly ? t('losses.open', { parts: open.map((r) => t(`openPart.${r.key}`, { defaultValue: t(`row.${r.key}`, { defaultValue: r.key }) })).join(', ') }) : '', T.total.value !== null && T.left_out?.length ? t('leftOut.title', { parts: T.left_out.map((k) => t(`leftOut.${k}`, { ...said, defaultValue: k })).join(', ') }) : ''].filter(Boolean).join(' ');
   return <Card title={t('compare.title')} tip={[t('compare.tip'), details].filter(Boolean).join(' ')} testId="run3d-compare">
-    {coupled && <Table size="small" data-testid="run3d-coupled-results"><TableBody><Tr><TableCell sx={cell}>{t('coupled.quantity')}</TableCell><TableCell sx={cell} align="right">{t('coupled.requested')}</TableCell><TableCell sx={cell} align="right">{t('coupled.result')}</TableCell></Tr>{resultRows.map(({ key, requested, result, unit }) => <Tr key={key}><TableCell sx={cell}>{t(`coupled.${key}`)}</TableCell><TableCell sx={cell} align="right">{value(requested, unit)}</TableCell><TableCell sx={cell} align="right">{value(result, unit)}</TableCell></Tr>)}<Tr><TableCell sx={cell} colSpan={2}>{t('coupled.passes')}</TableCell><TableCell sx={cell} align="right">{value(coupled.passes, t('coupled.passUnit'))}</TableCell></Tr></TableBody></Table>}
+    {coupled && <Box data-testid="run3d-coupled-results" sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(128px, 1fr))', gap: 0.75, mb: 0.75 }}>
+      {resultRows.map(({ key, requested, result, unit }) => <Box key={key} sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1, px: 0.75, py: 0.5, minWidth: 0 }}>
+        <Box sx={{ fontSize: 12, lineHeight: '15px', color: 'text.secondary' }}>{t(`coupled.${key}`)}</Box>
+        <Box sx={{ fontSize: 14, lineHeight: '18px', fontWeight: 700 }}>{value(result, unit)}</Box>
+        {requested !== null && <Box sx={{ fontSize: 12, lineHeight: '15px', color: 'text.secondary' }}>{t('coupled.requested')} {value(requested, unit)}</Box>}
+      </Box>)}
+    </Box>}
     {T.two_d.missing && <Alert severity="info" sx={{ py: 0, mb: 0.75, fontSize: 13 }}>{T.two_d.differs?.length ? t('missing2d.other_motor_named', { changes: list(T.two_d.differs) }) : t(`missing2d.${T.two_d.missing}`)}</Alert>}
     {T.two_d.checked === false && <Alert severity="warning" sx={{ py: 0, mb: 0.75, fontSize: 13 }}>{t('unchecked2d')}</Alert>}
     <Tiles rows={T.main.filter(has)} said={said} />

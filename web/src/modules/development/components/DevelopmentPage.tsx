@@ -412,6 +412,7 @@ export default function DevelopmentPage() {
   const linkTarget = useRef<Extract<AppLink, { kind: 'project' }> | null>(null);
   const linkRead = useRef(false);
   const linkItem = useRef<{ id: string; item: string } | null>(null);     // the document the link names; the documents view takes it once
+  const linkModel = useRef<{ id: string; item: string } | null>(null);    // .../model3d?item=<model>.v<number>: the model editor takes it once
   const openSpecAfterCreate = useRef(false);        // set by /projects?new=spec for a customer account: after Create open the specification + assistant
   useEffect(() => {
     if (linkRead.current) return;
@@ -440,6 +441,7 @@ export default function DevelopmentPage() {
     if (!link || link.kind !== 'project') return;
     linkTarget.current = link;
     linkItem.current = link.view === 'documents' && link.item ? { id: link.id, item: link.item } : null;
+    linkModel.current = link.view === 'model3d' && link.item ? { id: link.id, item: link.item } : null;
     if (user?.email) viewRestoredFor.current = user.email;       // the link wins over the remembered project
     try { sessionStorage.setItem('development.openProject', link.id); } catch { /* the event below still carries the id */ }
     window.dispatchEvent(new CustomEvent(projectOpenEvent, { detail: { projectId: link.id } }));
@@ -1025,7 +1027,7 @@ export default function DevelopmentPage() {
     {view === 'strength' && strengthVisible && <Model3DSuspense fallback={<CircularProgress size={18} />}><StrengthRuns projectId={selected.id} simulations={tabVisible('mechanical', { signedIn: true, fullUI: hasSimulationUI(enforced, isAdmin, role), isAdmin, canSolve })} /></Model3DSuspense>}
     {view === 'schemas' && <Model3DSuspense fallback={<CircularProgress size={18} />}><ProjectSchemas key={selected.id} projectId={selected.id} projectTitle={selected.title} language={i18n.language} takeLinkItem={() => { const id = linkSchema.current; linkSchema.current = ''; return id; }} t={tr} /></Model3DSuspense>}
     {view === 'documents' && <ProjectDocuments projectId={selected.id} language={i18n.language} t={tr} takeLinkItem={(id) => { const l = linkItem.current; if (l?.id !== id) return undefined; linkItem.current = null; return l.item; }} onCoverChange={(version) => { setSelected((cur) => (cur && cur.id === selected.id ? { ...cur, cover_version: version } : cur)); }} />}
-    {view === 'model3d' && <Model3DSuspense fallback={<CircularProgress size={18} />}><ProjectModel3D projectId={selected.id} controller={isController} motors={[...motors.filter((m) => m.kind !== 'history' && m.recommended), ...motors.filter((m) => m.kind !== 'history' && !m.recommended)]} language={i18n.language} /></Model3DSuspense>}
+    {view === 'model3d' && <Model3DSuspense fallback={<CircularProgress size={18} />}><ProjectModel3D projectId={selected.id} controller={isController} motors={[...motors.filter((m) => m.kind !== 'history' && m.recommended), ...motors.filter((m) => m.kind !== 'history' && !m.recommended)]} language={i18n.language} takeLinkItem={(id) => { const l = linkModel.current; if (l?.id !== id) return undefined; linkModel.current = null; return l.item; }} /></Model3DSuspense>}
     {view === 'certification' && certificationVisible && <ContractSuspense fallback={<CircularProgress size={18} />}><ProjectCertification projectId={selected.id} isAdmin={isAdmin} /></ContractSuspense>}
     {view === 'contract' && contractVisible && <ContractSuspense fallback={<CircularProgress size={18} />}><ProjectContract projectId={selected.id} isAdmin={isAdmin} /></ContractSuspense>}
     {view === 'production' && <ProjectProductions projectId={selected.id} entries={productions} language={i18n.language} t={tr}

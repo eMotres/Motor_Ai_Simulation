@@ -57,3 +57,10 @@ export function designToShow(o: { mayDesign: boolean; whole: boolean; right: str
   const wanted = Math.max(o.newest, o.right === 'editing' ? o.rightVersion : 0);
   return wanted > o.basedOn ? wanted : null;
 }
+
+/** /projects/<id>/model3d?item=<model>[.v<version>] opens that model, and an older version of it, once (owner 2026-12-29: two versions to compare by link).
+ *  A model the reader does not have in this project opens nothing special. */
+export function linkedCadModel(item: string | undefined, models: ReadonlyArray<{ id: string }>): { id: string; version: number | null } | null {
+  const match = /^(prj-[0-9a-f]{16})(?:\.v([1-9]\d{0,3}))?$/.exec(item ?? '');
+  return match && models.some((model) => model.id === match[1]) ? { id: match[1], version: match[2] ? Number(match[2]) : null } : null;
+}

@@ -29,7 +29,7 @@ import { assemblyApi } from '../../modules/development/projectCadAssembly';
 import type { CadAssemblySave, CadAssemblySceneNode } from '../../modules/development/projectCadAssembly';
 import HelpTip from '../common/HelpTip';
 import LockIcon from '@mui/icons-material/Lock';
-import { canConfirmProfileUnlock, changedProfileNames, filledProfileBaseline, lockedParameterNames, profileExpiryMs, profileRestoreChanges, type CadProfile } from '../../modules/cadEditor/profileLock';
+import { changedProfileNames, filledProfileBaseline, lockedParameterNames, profileExpiryMs, profileRestoreChanges, type CadProfile } from '../../modules/cadEditor/profileLock';
 
 const STATUS_MS = 3_000;
 /** as in the editor part: a computer with a graphics card in the browser (asked here so that the part itself loads only when a design is opened) */
@@ -135,9 +135,6 @@ const ProjectCadModelsInner: React.FC<{ projectId: string; first: CadModelList; 
   const profileExpressions = useRef<Record<string, unknown>>({});
   const [profileLiveChanges, setProfileLiveChanges] = useState<string[]>([]);
   const [profileEntry, setProfileEntry] = useState<{ key: string; value: CadProfile } | null>(null);
-  const [unlockOpen, setUnlockOpen] = useState(false);
-  const [unlockDie, setUnlockDie] = useState('');
-  const [unlockReason, setUnlockReason] = useState('');
   const [unlockUntil, setUnlockUntil] = useState<{ key: string; at: number } | null>(null);
   const [unlockClock, setUnlockClock] = useState(Date.now());
   const [assemblyDirty, setAssemblyDirty] = useState(false);
@@ -418,6 +415,14 @@ const ProjectCadModelsInner: React.FC<{ projectId: string; first: CadModelList; 
     return true;
   };
   useEffect(() => () => { if (leaveRef) leaveRef.current = null; }, [leaveRef]);
+  /** One press of an administrator (the button exists for nobody else): the server grants this person this version for a short time. */
+  const unlockProfile = () => void run(async () => {
+    const result = await cadApi.unlockProfile(picked, profile?.unlock_name ?? profile?.die ?? '', 'Unlocked with one press').catch((failure) => {
+      throw new Error(t('cad.profileUnlockFailed', { status: failure instanceof CadError ? `HTTP ${failure.status}` : t('cad.profileNetwork') }));
+    });
+    setUnlockUntil({ key: profileKey, at: result.expires_at ? profileExpiryMs(result.expires_at) : Date.now() + (result.expires_in ?? 900) * 1000 });
+    setUnlockClock(Date.now());
+  });
   const openVersion = (n: number) => { touched.current = false; profileBaseline.current = null; profileCurrent.current = {}; profileCurrentReady.current = false; profileExpressions.current = {}; setProfileLiveChanges([]); setDirty(false); setTyped({}); setBasedOn(n); setWish({ version: String(n) }); };
   const close = (keepMessage = false) => { profileBaseline.current = null; profileCurrent.current = {}; profileCurrentReady.current = false; profileExpressions.current = {}; setProfileLiveChanges([]); setBasedOn(0); setWish(null); setState({ phase: 'idle', busy: false, pending: false }); setParameters([]); setTyped({}); setDirty(false); setNote(''); if (!keepMessage) setTold(''); setError(''); };
 
@@ -505,7 +510,7 @@ const ProjectCadModelsInner: React.FC<{ projectId: string; first: CadModelList; 
 
   /** Asks before unsaved work is dropped, and takes it out of the editor, so that the wished version can open. */
   const drop = async () => { const own = ownSourceUnsaved; if (!(await discard())) return false; if (own) close(); return true; };
-  const selectModel = (id: string) => { confirmedSelection.current = true; selectionSeq.current += 1; setUnlockOpen(false); setUnlockUntil(null); resetAssemblyDraft(); close(); originRef.current = 'unknown'; setOrigin('unknown'); setPreparing(false); setWholeOf(''); pinnedRef.current = null; setPinnedVersion(null); setView(null); readyView.current = null; fallback.current = { key: '', cursor: 1, retryAt: 0 }; setNewestBuild(null); versionsOwner.current = ''; versionsRef.current = []; setVersions([]); setRight(NO_RIGHT); setHands(true); setPicked(id); };
+  const selectModel = (id: string) => { confirmedSelection.current = true; selectionSeq.current += 1; setUnlockUntil(null); resetAssemblyDraft(); close(); originRef.current = 'unknown'; setOrigin('unknown'); setPreparing(false); setWholeOf(''); pinnedRef.current = null; setPinnedVersion(null); setView(null); readyView.current = null; fallback.current = { key: '', cursor: 1, retryAt: 0 }; setNewestBuild(null); versionsOwner.current = ''; versionsRef.current = []; setVersions([]); setRight(NO_RIGHT); setHands(true); setPicked(id); };
   const pick = async (id: string) => { if (id !== picked && await discard()) selectModel(id); };
   const edit = () => run(async () => {
     setHands(true);
@@ -772,7 +777,7 @@ const ProjectCadModelsInner: React.FC<{ projectId: string; first: CadModelList; 
       {whole && origin === 'whole' && <Tooltip title={t('cad.sectionTip')}><span><Button size="small" variant="outlined" sx={btn} disabled={working || !editorMounted} onClick={() => void run(async () => { await editor.current?.section(); })} data-testid="cad-section">{t('cad.section')}</Button></span></Tooltip>}
       {basedOn > 0 && editorMounted && state.phase === 'idle' && !state.busy && <Button size="small" variant="outlined" sx={btn} disabled={working} onClick={() => { profileBaseline.current = null; profileCurrent.current = {}; profileCurrentReady.current = false; setProfileLiveChanges([]); setError(''); setWish({ version: String(basedOn) }); }} data-testid="cad-retry-open">{t('cad.retryOpen')}</Button>}
       {profile?.no_catalogue_config && <Alert severity="info" data-testid="cad-profile-no-catalogue">{t('cad.noCatalogueConfig')}</Alert>}
-      {profile?.locked && profile.can_unlock && !whole && <Button size="small" variant="outlined" sx={btn} disabled={working || unlockActive || displayedVersion !== newest} data-testid="cad-unlock-profile" onClick={() => { setUnlockDie(''); setUnlockReason(''); setUnlockOpen(true); }}>{t('cad.profileUnlock')}</Button>}
+      {profile?.locked && profile.can_unlock && !whole && <Button size="small" variant="outlined" sx={btn} disabled={working || unlockActive || displayedVersion !== newest} data-testid="cad-unlock-profile" onClick={unlockProfile}>{t('cad.profileUnlock')}</Button>}
       {unlockActive && <Chip size="small" color="warning" label={t('cad.profileUnlockedUntil', { time: new Date(unlockExpiry).toLocaleTimeString(language || undefined) })} />}
       {right.state === 'editing' && !whole && origin === 'own' && <>
         <TextField size="small" label={t('cad.note')} value={note} disabled={working} onChange={(e) => setNote(e.target.value)} sx={{ flex: '0 1 220px', minWidth: 80 }} slotProps={{ htmlInput: { maxLength: NOTE_MAX, 'data-testid': 'cad-note' } }} />
@@ -835,7 +840,7 @@ const ProjectCadModelsInner: React.FC<{ projectId: string; first: CadModelList; 
     />}
     {/* Under the model, before the versions: the editor has the whole width (owner 2026-12-29). */}
     {basedOn > 0 && model && mayDesign && parameters.length > 0 && <Box data-testid="cad-parameters" sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(230px, 1fr))', columnGap: 3, rowGap: 1, p: 1, border: '1px solid var(--line-soft)', borderRadius: 1.5 }}>
-      {table.shown.map((p) => { const locked = lockedNames.has(p.name); return <Box key={p.name} sx={{ display: 'flex', alignItems: 'center', gap: 1, minWidth: 0 }}>
+      {table.shown.map((p) => { const locked = lockedNames.has(p.name) && !unlockActive; return <Box key={p.name} sx={{ display: 'flex', alignItems: 'center', gap: 1, minWidth: 0 }}>
         <Tooltip title={locked ? t('cad.fromCatalogue') : !profile ? t('cad.profileStatusPending') : p.name}><Box sx={{ flex: 1, minWidth: 0, fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.name}{locked && <LockIcon sx={{ fontSize: 13, ml: .5, verticalAlign: 'middle' }} />}</Box></Tooltip>
         {locked || !profile ? <Typography data-testid={locked ? `cad-locked-${p.name}` : undefined} sx={{ width: 100, flexShrink: 0 }}>{p.value ?? '—'}{locked && profile?.differences?.find((d) => d.name === p.name) ? `, ${t('cad.catalogue')} ${String(profile.differences.find((d) => d.name === p.name)?.catalogue ?? '?')}` : ''}</Typography> : <TextField size="small" sx={{ width: 100, flexShrink: 0 }} value={typed[p.name] ?? String(p.value ?? '')} error={!!p.error} disabled={working || whole || origin !== 'own' || assemblyDirty || !!p.read_only || right.state !== 'editing'}
         onChange={(e) => setTyped((all) => ({ ...all, [p.name]: e.target.value }))} onBlur={() => change(p.name)}
@@ -858,26 +863,6 @@ const ProjectCadModelsInner: React.FC<{ projectId: string; first: CadModelList; 
         </TableCell>
       </TableRow>)}</TableBody>
     </Table></Box>}
-    <Dialog open={unlockOpen} onClose={busy ? undefined : () => setUnlockOpen(false)} maxWidth="xs" fullWidth data-testid="cad-profile-unlock-dialog">
-      <DialogTitle>{t('cad.profileUnlock')}</DialogTitle>
-      <DialogContent sx={{ display: 'flex', flexDirection: 'column', gap: 1.5, pt: '8px !important' }}>
-        <Typography>{t(profile?.unlock_name_kind === 'model' ? 'cad.profileModel' : 'cad.profileDie')}: {profile?.unlock_name ?? profile?.die ?? t('cad.profileMissing')}</Typography>
-        <Typography>{t('cad.profileConfigurations')}: {profile?.configs?.join(', ') || '?'}</Typography>
-        <Typography>{t('cad.profileProduction')}: {t(profile?.in_production ? 'cad.yes' : 'cad.no')}</Typography>
-        <TextField size="small" label={t(profile?.unlock_name_kind === 'model' ? 'cad.profileTypeModel' : 'cad.profileTypeDie')} value={unlockDie} onChange={(event) => setUnlockDie(event.target.value)} slotProps={{ htmlInput: { 'data-testid': 'cad-profile-typed-die', maxLength: 120 } }} />
-        <TextField size="small" label={t('cad.profileReason')} value={unlockReason} onChange={(event) => setUnlockReason(event.target.value)} slotProps={{ htmlInput: { 'data-testid': 'cad-profile-reason', maxLength: 500 } }} />
-      </DialogContent>
-      <DialogActions>
-        <Button size="small" disabled={busy} onClick={() => setUnlockOpen(false)}>{t('project.cancel')}</Button>
-        <Button size="small" variant="contained" data-testid="cad-profile-confirm-unlock" disabled={busy || !canConfirmProfileUnlock(unlockDie, profile?.unlock_name ?? profile?.die, unlockReason)} onClick={() => void run(async () => {
-          const result = await cadApi.unlockProfile(picked, unlockDie, unlockReason).catch((failure) => {
-            throw new Error(t('cad.profileUnlockFailed', { status: failure instanceof CadError ? `HTTP ${failure.status}` : t('cad.profileNetwork') }));
-          });
-          setUnlockUntil({ key: profileKey, at: result.expires_at ? profileExpiryMs(result.expires_at) : Date.now() + (result.expires_in ?? 900) * 1000 });
-          setUnlockClock(Date.now()); setUnlockOpen(false);
-        })}>{t('cad.profileUnlock')}</Button>
-      </DialogActions>
-    </Dialog>
     <AskDialog question={question} onDone={() => setQuestion(null)} />
     <NewModelDialog open={adding} busy={busy} onClose={() => setAdding(false)} onSubmit={(a, b, c) => void add(a, b, c)} />
   </Box>;

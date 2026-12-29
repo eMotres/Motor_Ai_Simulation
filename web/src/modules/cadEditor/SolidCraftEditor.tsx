@@ -32,6 +32,10 @@ export type LoadedDesign = { title: string; version: string; /** Whole assemblie
   | { link: () => Promise<string>; file?: string; name?: string; source?: () => Promise<string>; packed?: { modelId: string; sha256: string; bytes: () => Promise<Uint8Array> } });
 export type OpenWish = { version?: string } | null;
 
+/** The editor names a design after its file, so the address of a kept copy ends with the design's own file name. */
+const keptName = (sha256: string, file?: string) => (file ?? '').replace(/\.sc$/, '') || sha256;
+const keptAddress = (sha256: string, file?: string) => new URL(`/kept/${sha256}/${encodeURIComponent(keptName(sha256, file))}.sc`, window.location.origin).href;
+
 export interface SolidCraftEditorHandle {
   /** Hands the design to `save` and tells the editor that it is stored.  Rejects when it was not. */
   save(note: string): Promise<void>;
@@ -257,8 +261,8 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, SolidCraftEdit
       activePackedKey.current = key;
       frame.current = frames.current.get(warm.value)!;
       packedBytes.current = null;
-      fileUrl.current = new URL(`/kept/${next.packed!.sha256}.sc`, window.location.origin).href;
-      names.current.given = next.packed!.sha256;
+      fileUrl.current = keptAddress(next.packed!.sha256, next.file);
+      names.current.given = keptName(next.packed!.sha256, next.file);
       setFrameSrc(retained.find((slot) => slot.id === warm.value)?.src ?? '');
       frameHandled.current = true;
       setPhase('opening'); setFrameKey(warm.value);
@@ -272,9 +276,9 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, SolidCraftEdit
       packedBytes.current = next.packed && !packedFallback.current ? next.packed.bytes() : null;
       packedBytes.current?.catch(() => undefined);
       fileUrl.current = packedBytes.current
-        ? new URL(`/kept/${next.packed!.sha256}.sc`, window.location.origin).href
+        ? keptAddress(next.packed!.sha256, next.file)
         : await next.link();
-      names.current.given = packedBytes.current ? next.packed!.sha256 : (next.file ?? '').replace(/\.sc$/, '');
+      names.current.given = packedBytes.current ? keptName(next.packed!.sha256, next.file) : (next.file ?? '').replace(/\.sc$/, '');
       address.searchParams.set('open', fileUrl.current);
     }
     await renewKeptEditor(EDITOR);
@@ -409,7 +413,7 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, SolidCraftEdit
         unbind();
         design.current = next; if (next.whole) loadedWhole.current = true; basedOn.current = next.version;
         packedFallback.current = false; nativePackedFallback.current = false;
-        names.current = 'link' in next ? { given: next.packed?.sha256 ?? (next.file ?? '').replace(/\.sc$/, ''), own: next.name } : { given: next.title, own: nameIn(next.text) };
+        names.current = 'link' in next ? { given: next.packed ? keptName(next.packed.sha256, next.file) : (next.file ?? '').replace(/\.sc$/, ''), own: next.name } : { given: next.title, own: nameIn(next.text) };
         savedRevision.current = ''; lastObservedRevision.current = '';
         setDirty(false); setPending(false);
         activePackedKey.current = '';

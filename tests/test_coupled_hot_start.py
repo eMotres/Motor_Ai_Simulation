@@ -120,10 +120,10 @@ def _recover(monkeypatch, source, requested):
     return result, source.calls
 
 
-@pytest.mark.parametrize("request", [0.0, 72.125, 150.0])
-def test_hot_recovery_uses_real_safe_reference_within_budget(monkeypatch, request):
+@pytest.mark.parametrize("asked_a", [0.0, 72.125, 150.0])
+def test_hot_recovery_uses_real_safe_reference_within_budget(monkeypatch, asked_a):
     source = HeatSource()
-    result, calls = _recover(monkeypatch, source, request)
+    result, calls = _recover(monkeypatch, source, asked_a)
     assert result["state"]["miss_K"]["winding"] <= 0.0
     assert math.isfinite(result["body"]["I_phase_rms"])
     assert len(calls) <= 7
@@ -132,8 +132,8 @@ def test_hot_recovery_uses_real_safe_reference_within_budget(monkeypatch, reques
 
 def test_hot_recovery_low_high_zero_same_answer(monkeypatch):
     currents = []
-    for request in (0.0, 2.0, 72.125, 150.0):
-        result, _ = _recover(monkeypatch, HeatSource(), request)
+    for asked_a in (0.0, 2.0, 72.125, 150.0):
+        result, _ = _recover(monkeypatch, HeatSource(), asked_a)
         currents.append(result["body"]["I_phase_rms"])
     assert max(currents) / min(currents) < 1.01
 
@@ -227,15 +227,15 @@ def test_source_budget_and_stop_do_not_dispatch_extra_em(monkeypatch):
         cp._SOURCE_CONT_EM_BUDGET.reset(final_token)
 
 
-@pytest.mark.parametrize("request", [0.0, 2.0, 72.125])
-def test_full_continuous_route_uses_recovered_real_pair(monkeypatch, request):
+@pytest.mark.parametrize("asked_a", [0.0, 2.0, 72.125])
+def test_full_continuous_route_uses_recovered_real_pair(monkeypatch, asked_a):
     from motor_ai_sim import thermal_duty_cycle as tdc
     from motor_ai_sim.coupled_loss_source import run_with_source
     from motor_ai_sim.routes import coupled as cp
     from tests.test_coupled_loss_source import _loop_fixture
 
     _, body = _loop_fixture(monkeypatch)
-    body.update(I_phase_rms=request, solve_to="continuous", max_iter=3)
+    body.update(I_phase_rms=asked_a, solve_to="continuous", max_iter=3)
     source = HeatSource()
     expected = math.sqrt((79.99 - source.zero_c) /
                          (0.5 * tdc.cu_loss_ratio(79.99, 25.0, 0.0)))
@@ -258,6 +258,6 @@ def test_full_continuous_route_uses_recovered_real_pair(monkeypatch, request):
     assert coupling["em_runs"] == len(source.calls)
     assert coupling["em_runs"] <= 9
     assert cp._SOURCE_CONT_EM_BUDGET.get() is None
-    if request in (0.0, 72.125):
+    if asked_a in (0.0, 72.125):
         assert coupling["em_budget"]["final_reserved"] == 2
         assert coupling["hot_start_recovery"]["candidate_A_rms"] > 0.0

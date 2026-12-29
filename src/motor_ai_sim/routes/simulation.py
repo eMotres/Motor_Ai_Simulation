@@ -6997,14 +6997,16 @@ def get_fem_transient(
         _is_live_machine = ((not _geo_ov or
                              _geo_fp_module().same(_sbres.get("geo_fingerprint"), _geometry_fingerprint(None)))
                             and not _BACKGROUND_RUN.get()
-                            and not _sbres.get("tdm_experimental"))
+                            and not _sbres.get("tdm_experimental")
+                            and _sbres.get("method") != "sixth_static_2d")
         # A field of a machine that is NOT the live one (agent / headless
         # saves by explicit routes, 2026-12-21) is not the view's, but it is
         # still some duty's map: filed under the duty the request named, else
         # parked one deep for the /duty_run that stores this run's result.
         _fld_unfiled = None
         if not _is_live_machine and not ripple_refine and _six_open is None \
-                and not _BACKGROUND_RUN.get():
+                and not _BACKGROUND_RUN.get() \
+                and _sbres.get("method") != "sixth_static_2d":
             _fld_unfiled = _fld_snap
         if not _is_live_machine or ripple_refine:
             _fld_snap = None
@@ -7155,7 +7157,8 @@ def get_fem_transient(
         # reduces the dict to this one entry a line below, and the opt-in memo
         # readers above need it there; a candidate eval that never refreshes
         # still gets its own memo entry for the optimizer's inner loops).
-        _fem_transient_cache[_sb_key] = _sbres
+        if _sbres.get("method") != "sixth_static_2d":
+            _fem_transient_cache[_sb_key] = _sbres
         if ripple_refine:
             # The refined RIPPLE of this point, beside the base run: no last
             # transient, no cache/field refresh, no per-duty record.  Kept in

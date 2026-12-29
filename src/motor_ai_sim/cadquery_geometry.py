@@ -2498,6 +2498,10 @@ class CadQueryMotor:
         self.assembly = None
         self.build_fallbacks: List[str] = []      # what the 3-D build drew simpler than asked, by name
         self._load_defaults_from_config()
+
+    def _polygon_circle_count(self) -> int:
+        """Stations for built 2-D domain circles; ordinary CAD uses 256."""
+        return 256
     
     def _load_defaults_from_config(self) -> None:
         """Load default parameters from motor_config.yaml."""
@@ -4039,6 +4043,10 @@ class CadQueryMotor:
         same (immutable) shapely geometries and restores the four attributes
         the builder leaves on the instance.  ``SB_POLY_CACHE=0`` switches it
         off."""
+        from .model_section.switch import dispatch
+        selected = dispatch(self, rotor_angle_deg)
+        if selected is not None:
+            return selected
         if _os_poly.environ.get("SB_POLY_CACHE") == "0":
             return self._get_2d_polygons_built(rotor_angle_deg)
         try:
@@ -4172,7 +4180,11 @@ class CadQueryMotor:
         # Machine scale — every arc tolerance in this build is tied to it.
         scale_mm = 2.0 * outer_r
 
-        _circle = _circle_points
+        _n_circle = int(self._polygon_circle_count())
+        if _n_circle < 3:
+            raise ValueError("2-D domain circle needs at least three stations")
+        def _circle(r):
+            return _circle_points(r, _n_circle)
 
         def _rot(x, y, a):
             c, s = cos(a), sin(a)
@@ -4227,10 +4239,11 @@ class CadQueryMotor:
                 mp = _magnet_poly_flat_or_rect(pts, p, mag_fill_r)
             else:
                 # The arc stations are GLOBAL (they have to coincide with the
-                # OD/sleeve-bore 256-gon at THIS rotor angle), so they are spliced
+                # OD/sleeve-bore station grid at THIS rotor angle), so they are spliced
                 # in after the rotation, between mp3 and mp4.
                 pts = (pts[:3]
-                       + _magnet_top_arc_global(mag_r_top, angle_up_m, a)
+                       + _magnet_top_arc_global(mag_r_top, angle_up_m, a,
+                                                n_circle=_n_circle)
                        + pts[3:])
                 mp  = _build_mag_poly(pts, mag_fill_r)
             if not mp.is_valid: mp = mp.buffer(0)

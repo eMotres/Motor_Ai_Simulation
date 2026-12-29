@@ -109,6 +109,15 @@ const AutoOptimizePanel: React.FC = () => {
       return v === 'screen' ? 'screen' : 'cmaes';
     } catch { return 'cmaes'; }
   });
+  // FAST SEARCH: a short static field solve ranks the candidates, the full Optimization preset decides on the shortlist.
+  // Off unless the person switches it on; the choice is remembered.
+  const [fast2d, setFast2d] = useState<boolean>(() => {
+    try { return JSON.parse(localStorage.getItem('auto.fast2d') ?? 'false') === true; } catch { return false; }
+  });
+  const updFast2d = (on: boolean) => {
+    setFast2d(on);
+    try { localStorage.setItem('auto.fast2d', JSON.stringify(on)); } catch { /* quota */ }
+  };
   const [plan, setPlan] = useState<Plan | null>(null);
   const [planError, setPlanError] = useState<string | null>(null);
   const [planBusy, setPlanBusy] = useState(false);
@@ -213,7 +222,7 @@ const AutoOptimizePanel: React.FC = () => {
     try {
       const r = await fetch(`${API}/api/optimization/auto`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ max_ripple_pct: maxRipple, mode,
+        body: JSON.stringify({ max_ripple_pct: maxRipple, mode, ...(fast2d ? { fast2d: true } : {}),
                                run_settings: runSettingsBody(rsReq, rs.resolved!) }),
       });
       const j = await r.json().catch(() => null);
@@ -297,6 +306,13 @@ const AutoOptimizePanel: React.FC = () => {
               <ToggleButton value="screen">Refine</ToggleButton>
             </Tooltip>
           </ToggleButtonGroup>
+          <Tooltip placement="top" title={
+            'Fast search: every candidate is ranked with a short static 2-D solve that includes magnet damage and the '
+            + 'braking by eddy currents. The best quarter, at least eight, is then computed with the full Optimization preset; only '
+            + 'those figures are shown and saved. A machine the short solve cannot represent is computed the full way.'}>
+            <ToggleButton value="fast2d" size="small" selected={fast2d} disabled={running} onChange={() => updFast2d(!fast2d)}
+              sx={{ py: 0.35, px: 1, fontSize: 11, textTransform: 'none' }}>Fast 2D search</ToggleButton>
+          </Tooltip>
           {running ? (
             <Button variant="contained" color="error" size="small" startIcon={<StopIcon />}
               onClick={() => cancelDescent()}>
@@ -388,6 +404,11 @@ const AutoOptimizePanel: React.FC = () => {
           </Box>
         )}
 
+        {cost && !running && fast2d && (
+          <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.75 }}>
+            The time below is for the full search; with Fast 2D search it is an upper estimate.
+          </Typography>
+        )}
         {cost && !running && (
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, mt: 0.75 }}>
             <Typography variant="caption" sx={{ color: 'text.secondary' }}>
@@ -408,6 +429,11 @@ const AutoOptimizePanel: React.FC = () => {
         {/* ── Live progress ── */}
         {running && (
           <Box sx={{ mt: 1.25 }}>
+            {st.fast2d_requested === true && (
+              <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 0.5 }}>
+                Fast 2D search: figures appear after the full computation of the best candidates.
+              </Typography>
+            )}
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 0.5, flexWrap: 'wrap' }}>
               <CircularProgress size={14} />
               <Typography variant="caption" sx={{ fontWeight: 600 }}>

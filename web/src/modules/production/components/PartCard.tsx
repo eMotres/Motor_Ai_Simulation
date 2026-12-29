@@ -130,6 +130,8 @@ export interface PartDetailPanelProps {
   onOpenOrder?: (orderId: string) => void;
   /** the factory's panel beside the list: the part's number there; the drawing, its files and the facts come first (FactoryPartHead) */
   side?: string;
+  /** the card stands to the right of the list: the drawing and the 3-D view stand side by side only when the card itself is wide enough */
+  beside?: boolean;
 }
 
 /** A collapsed section of the part panel: one line with the title and a short state, opened on click. */
@@ -167,6 +169,7 @@ export const PartDetailPanel: React.FC<PartDetailPanelProps> = ({
   onCategoryChanged,
   onOpenOrder,
   side,
+  beside = false,
 }) => {
   const { t } = useTranslation('production');
   const ui = useContentLang();
@@ -357,7 +360,7 @@ export const PartDetailPanel: React.FC<PartDetailPanelProps> = ({
   const parentPart = allParts.find((p) => p.id === part.parent_id);
 
   return (
-    <Paper sx={{ ...PANEL, p: 2, position: 'relative' }}>
+    <Paper sx={{ ...PANEL, p: beside ? 1.5 : 2, position: 'relative', ...(beside ? { containerType: 'inline-size' } : {}) }}>
       {/* Header bar */}
       <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1.5 }}>
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
@@ -507,7 +510,8 @@ export const PartDetailPanel: React.FC<PartDetailPanelProps> = ({
       {/* the current PDF drawings of THIS part, opened under the buttons (owner 2026-11-30); they load when the row is opened, nothing for a closed row.
           The same file route as the download: who may not download a drawing gets no preview either (the error line shows the server's answer). */}
       {(pdfDrawings.length > 0 || ownStepId) && (
-        <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: pdfDrawings.length > 0 && ownStepId ? 'minmax(0, 1fr) minmax(0, 1fr)' : '1fr' }, gap: 1.5, mb: 1.5, alignItems: 'start' }}>
+        <Box sx={{ display: 'grid', ...(beside ? { gridTemplateColumns: 'minmax(0, 1fr)', ...(pdfDrawings.length > 0 && ownStepId ? { '@container (min-width: 960px)': { gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)' } } : {}) }
+          : { gridTemplateColumns: { xs: '1fr', lg: pdfDrawings.length > 0 && ownStepId ? 'minmax(0, 1fr) minmax(0, 1fr)' : '1fr' } }), gap: 1.5, mb: 1.5, alignItems: 'start' }}>
           {pdfDrawings.length > 0 && (
             <Box data-testid="part-pdf-previews" sx={{ display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0 }}>
               {pdfDrawings.map((d) => (

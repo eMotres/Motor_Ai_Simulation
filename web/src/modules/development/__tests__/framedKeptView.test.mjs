@@ -28,4 +28,5 @@ test('beside the chat editing starts only when the pointer comes to the model', 
   assert.match(page, /useState\(\(\) => !isFramed\(\)\)/);
   assert.match(page, /if \(!near \|\| !model \|\| !list\.can_edit/);
   assert.match(page, /onPointerEnter=\{near \? undefined : \(\) => setNear\(true\)\}/);
+  assert.match(page, /data-testid="cad-design" onPointerEnter/, 'the design is already there: its turn is asked for by the pointer on it');
 });

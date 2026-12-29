@@ -1,17 +1,18 @@
 // Project > Model editor: a stored view for project readers and the embedded SolidCraft editor for the current edit turn.
 //
-// Opening is looking.  "Edit" asks the server for the write right of this model: one window at a time, the others wait in order.  A save is a new
-// draft and gives the right back. A design that can no longer become the next version stays exportable for rescue.
+// Who may edit sees the design in SolidCraft at once, without a web view before it or under it (owner 2026-12-29); who may only look and a
+// phone get the web view.  An assembly of other models holds only its own bodies in its file: a button shows the whole of it in the web view instead.  Opening is looking: the write right of the model is asked for when the pointer comes to it or by "Edit",
+// one window at a time, the others wait in order.  A save is a new draft and gives the right back; the design stays open. A design that can no longer become the next version stays exportable for rescue.
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Alert, Box, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, Select, Table, TableBody, TableCell,
+  Alert, Box, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, MenuItem, Select, Table, TableBody, TableCell,
   TableHead, TableRow, TextField, Tooltip, Typography,
 } from '@mui/material';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { watchChunkImport } from '../../lib/chunkReload';
 import { holdUnsaved } from '../../lib/unsavedPage';
-import { chooseCadView, hasTypedCadChanges, isCadAccessRevoked } from './cadViewState';
+import { chooseCadView, designToShow, hasTypedCadChanges, isCadAccessRevoked } from './cadViewState';
 import { readView, writeView } from '../../lib/viewMemory';
 import { isFramed } from '../../lib/framed';
 import { CadError, NO_RIGHT, WriteRight, cadApi, outcome, type CadModel, type CadModelList, type CadVersion, type MyRight } from '../../modules/development/projectCad';
@@ -19,6 +20,8 @@ import { addressOf } from '../../modules/cadEditor/editorLifecycle';
 import type { EditorState, OpenWish, SolidCraftEditorHandle } from '../../modules/cadEditor/SolidCraftEditor';
 import type { ModelParameter } from '../../modules/cadEditor/parameterLogic';
 import ProjectCadAssembly from './ProjectCadAssembly';
+import AddIcon from '@mui/icons-material/Add';
+import { assemblyApi } from '../../modules/development/projectCadAssembly';
 import type { CadAssemblySave } from '../../modules/development/projectCadAssembly';
 
 const SolidCraftEditor = lazy(watchChunkImport(() => import('../../modules/cadEditor/SolidCraftEditor')));
@@ -26,7 +29,7 @@ const STATUS_MS = 3_000;
 /** as in the editor part: a computer with a graphics card in the browser (asked here so that the part itself loads only when a design is opened) */
 const editorSupported = () => !/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) && !window.matchMedia('(pointer: coarse)').matches;
 const NOTE_MAX = 200;
-const btn = { textTransform: 'none', fontSize: 12.5 } as const;
+const btn = { textTransform: 'none', fontSize: 12.5, whiteSpace: 'nowrap', flexShrink: 0 } as const;
 const cell = { fontSize: 12.5 } as const;
 const text = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -122,6 +125,9 @@ const ProjectCadModels: React.FC<{ projectId: string; first: CadModelList; langu
   const attemptedHolder = useRef<WriteRight | null>(null);
   // beside the chat the model shows by itself: there editing starts when the pointer comes to it, so that reading a room keeps nobody waiting
   const [near, setNear] = useState(() => !isFramed());
+  const [wholeOf, setWholeOf] = useState('');        // the assembly that is looked at as a whole, in the web view
+  const [hands, setHands] = useState(true);           // false after "Stop editing": the pointer alone does not take the right again
+  const [pins, setPins] = useState<{ model: string; count: number } | null>(null);   // the other models pinned in this one
   const [pinnedVersion, setPinnedVersion] = useState<number | null>(null);
   const pinnedRef = useRef<number | null>(null);
   const selectionSeq = useRef(0);
@@ -142,6 +148,10 @@ const ProjectCadModels: React.FC<{ projectId: string; first: CadModelList; langu
   const now = outcome({ right: right.state, basedOn, newest, dirty: ownSourceUnsaved });
   const canSave = right.state === 'editing' && basedOn === newest;
   const displayedVersion = basedOn || pinnedVersion || view?.version || model?.version || 0;
+  const pinned = pins?.model === picked ? pins.count : null;
+  const mayDesign = capable && list.can_edit;
+  const whole = mayDesign && !!pinned && wholeOf === picked;
+  const web = !mayDesign || whole;
   const assemblyVersion = assemblyDirty && assemblyVersionRef.current !== null ? assemblyVersionRef.current : displayedVersion;
   const assemblyChanged = useCallback((changed: boolean) => {
     if (changed && assemblyVersionRef.current === null) assemblyVersionRef.current = displayedVersion;
@@ -245,14 +255,23 @@ const ProjectCadModels: React.FC<{ projectId: string; first: CadModelList; langu
 
   useEffect(() => {
     const mine = holder.current;
-    if (!near || !model || !list.can_edit || !capable || pinnedRef.current !== null || !mine || attemptedHolder.current === mine || right.state !== 'none') return;
+    if (!near || !model || !list.can_edit || !capable || !hands || whole || pinnedRef.current !== null || !mine || attemptedHolder.current === mine || right.state !== 'none') return;
     const timer = window.setTimeout(() => {
       if (holder.current !== mine || pinnedRef.current !== null || attemptedHolder.current === mine) return;
       attemptedHolder.current = mine;
       void mine.take().catch((e) => { if (holder.current === mine) setError(text(e)); });
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [near, model, list.can_edit, capable, picked, right.state, pinnedVersion]);
+  }, [near, model, list.can_edit, capable, picked, right.state, pinnedVersion, hands, whole]);
+
+  const partsVersion = pinnedVersion ?? newest;
+  useEffect(() => {
+    if (!mayDesign || !picked || partsVersion <= 0) return undefined;
+    let live = true;
+    assemblyApi.get(projectId, picked, partsVersion).then((a) => a.restricted ? 1 : a.parts.length).catch(() => 0)
+      .then((count) => { if (live) setPins({ model: picked, count }); });
+    return () => { live = false; };
+  }, [mayDesign, projectId, picked, partsVersion]);
 
   const run = async (job: () => Promise<void>) => {
     if (busy) return;
@@ -271,33 +290,35 @@ const ProjectCadModels: React.FC<{ projectId: string; first: CadModelList; langu
     if (agreed && assemblyDirtyRef.current) resetAssemblyDraft();
     return agreed;
   };
-  const openVersion = (n: number) => { touched.current = false; setDirty(false); setTyped({}); setBasedOn(n); setTold(''); setWish({ version: String(n) }); };
+  const openVersion = (n: number) => { touched.current = false; setDirty(false); setTyped({}); setBasedOn(n); setWish({ version: String(n) }); };
   const close = (keepMessage = false) => { setBasedOn(0); setWish(null); setState({ phase: 'idle', busy: false, pending: false }); setParameters([]); setTyped({}); setDirty(false); setNote(''); if (!keepMessage) setTold(''); setError(''); };
 
-  // The turn has come: the newest version is opened, unless changed work stands in the editor (then the person decides, below).
-  const before = useRef(right.state);
+  useEffect(() => { if (right.state !== 'none') setTold(''); }, [right.state]);
+  // The newest version (or the chosen one) stands in the editor, also a version somebody else just stored, unless changed work stands there (then
+  // the person decides, below).
+  const show = designToShow({ mayDesign, whole, right: right.state, rightVersion: right.version, pinnedVersion, newest, basedOn, unsaved: localUnsaved });
   useEffect(() => {
-    const was = before.current;
-    before.current = right.state;
-    if (right.state !== 'none') setTold('');
-    if ((right.state === 'lost' || right.state === 'waiting') && !localUnsaved) close();
-    if (right.state === 'editing' && was !== 'editing' && !localUnsaved && basedOn !== right.version) openVersion(right.version);
-  }, [right.state, right.version, localUnsaved]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (show === null || !model) return;
+    if (show === 0) close(true); else openVersion(show);
+  }, [show, picked]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const selectModel = (id: string) => { selectionSeq.current += 1; resetAssemblyDraft(); close(); pinnedRef.current = null; setPinnedVersion(null); setView(null); readyView.current = null; fallback.current = { key: '', cursor: 1, retryAt: 0 }; setNewestBuild(null); versionsOwner.current = ''; versionsRef.current = []; setVersions([]); setRight(NO_RIGHT); setPicked(id); };
+  /** Asks before unsaved work is dropped, and takes it out of the editor, so that the wished version can open. */
+  const drop = async () => { const own = ownSourceUnsaved; if (!(await discard())) return false; if (own) close(); return true; };
+  const selectModel = (id: string) => { selectionSeq.current += 1; resetAssemblyDraft(); close(); pinnedRef.current = null; setPinnedVersion(null); setView(null); readyView.current = null; fallback.current = { key: '', cursor: 1, retryAt: 0 }; setNewestBuild(null); versionsOwner.current = ''; versionsRef.current = []; setVersions([]); setRight(NO_RIGHT); setHands(true); setPicked(id); };
   const pick = async (id: string) => { if (id !== picked && await discard()) selectModel(id); };
-  const edit = () => run(async () => { if (pinnedRef.current !== null) { if (!(await discard())) return; selectionSeq.current += 1; pinnedRef.current = null; setPinnedVersion(null); setView(null); setNewestBuild(null); } await holder.current?.take(); });
-  const leave = () => run(async () => { if (await discard()) { await holder.current?.leave(); close(); await refresh(picked); } });
+  const edit = () => run(async () => { setHands(true); if (pinnedRef.current !== null) { if (!(await drop())) return; selectionSeq.current += 1; pinnedRef.current = null; setPinnedVersion(null); setView(null); setNewestBuild(null); } await holder.current?.take(); });
+  const leave = () => run(async () => { if (await drop()) { setHands(false); await holder.current?.leave(); await refresh(picked); } });
   const changed = useCallback((isDirty: boolean) => {
     setDirty(isDirty);
     if (!isDirty) return;
     touched.current = true;
   }, []);
   const load = async (version?: string) => {
-    const ask = () => cadApi.packed(projectId, picked, Number(version), holder.current?.key());
+    const turn = () => (holder.current?.now.state === 'editing' ? holder.current.key() : undefined);
+    const ask = () => cadApi.packed(projectId, picked, Number(version), turn());
     // 404: this version has no copy with finished bodies, the design itself is opened.
     const packed = await ask().catch((e) => { if (e instanceof CadError && e.status === 404) return null; throw e; });
-    const source = () => cadApi.open(projectId, picked, Number(version), holder.current?.key());
+    const source = () => cadApi.open(projectId, picked, Number(version), turn());
     if (packed) return { title: packed.title, version: String(packed.number), file: packed.path.split('/').pop(), name: packed.name,
       link: addressOf(packed.path, () => ask().then((again) => again.path)), source: () => source().then((got) => got.text) };
     const got = await source();
@@ -307,7 +328,8 @@ const ProjectCadModels: React.FC<{ projectId: string; first: CadModelList; langu
     if (assemblyDirtyRef.current) throw new Error(t('cad.assembly.savePartsFirst'));
     const got = await cadApi.save(projectId, picked, holder.current!.key(), Number(base), design, words);
     holder.current?.saved();
-    touched.current = false; setNote('');
+    touched.current = false; setNote(''); setBasedOn(got.number); setDirty(false);
+    attemptedHolder.current = null; setNear(false);                                    // the next visit of the pointer asks for the right again
     setTold(got.right.editor ? t('cad.savedNext', { version: got.number, who: got.right.editor }) : t('cad.saved', { version: got.number }));
     return { version: String(got.number) };
   };
@@ -327,7 +349,7 @@ const ProjectCadModels: React.FC<{ projectId: string; first: CadModelList; langu
       });
     });
   };
-  const save = () => run(async () => { if (assemblyDirtyRef.current) throw new Error(t('cad.assembly.savePartsFirst')); await editor.current!.save(note.trim()); await refresh(picked); close(true); });
+  const save = () => run(async () => { if (assemblyDirtyRef.current) throw new Error(t('cad.assembly.savePartsFirst')); await editor.current!.save(note.trim()); await refresh(picked); });
 
   const keepAsModel = () => run(async () => {
     const title = await ask(t('cad.newTitle'), t('cad.keepModel'), `${model?.title ?? ''} (2)`.slice(-120));
@@ -348,21 +370,20 @@ const ProjectCadModels: React.FC<{ projectId: string; first: CadModelList; langu
   const showHistory = async (version: number) => {
     const key = activeSelection.current;
     const seq = ++selectionSeq.current;
-    if (!(await discard())) return;
+    if (!(await drop())) return;
     if (key !== activeSelection.current || seq !== selectionSeq.current) return;
     pinnedRef.current = version;
     setPinnedVersion(version);
     setView(null);
     await holder.current?.leave();
     if (key !== activeSelection.current || seq !== selectionSeq.current) return;
-    close();
     try {
       const files = await cadApi.files(projectId, picked, version);
       if (key === activeSelection.current && seq === selectionSeq.current) setView({ version, ...files });
     } catch (e) { if (key === activeSelection.current && seq === selectionSeq.current) setError(text(e)); }
   };
   const showLatest = async () => {
-    if (!(await discard())) return;
+    if (!(await drop())) return;
     const key = activeSelection.current;
     const seq = ++selectionSeq.current;
     pinnedRef.current = null;
@@ -378,7 +399,7 @@ const ProjectCadModels: React.FC<{ projectId: string; first: CadModelList; langu
     assemblyDirtyRef.current = false; assemblyVersionRef.current = null; setAssemblyDirty(false);
     setNote('');
     setTold(result.right.editor ? t('cad.savedNext', { version: result.number, who: result.right.editor }) : t('cad.saved', { version: result.number }));
-    close(true);
+    attemptedHolder.current = null; setNear(false);
     await refresh(picked);
   };
 
@@ -390,24 +411,26 @@ const ProjectCadModels: React.FC<{ projectId: string; first: CadModelList; langu
   };
 
   const controls = <>
-      {list.models.length > 0 && <Select size="small" value={picked} disabled={working} onChange={(e) => void pick(String(e.target.value))} inputProps={{ 'aria-label': t('cad.model') }} sx={{ minWidth: 150 }}>
+      {list.models.length > 0 && <Select size="small" value={picked} disabled={working} onChange={(e) => void pick(String(e.target.value))} inputProps={{ 'aria-label': t('cad.model') }} sx={{ minWidth: 90, flexShrink: 1 }}>
         {list.models.map((m) => <MenuItem key={m.id} value={m.id} sx={{ fontSize: 13 }}>{m.title}</MenuItem>)}
       </Select>}
+      {list.can_edit && <Tooltip title={t('cad.add')}><span><IconButton size="small" disabled={working} onClick={() => setAdding(true)} aria-label={t('cad.add')} data-testid="cad-add"><AddIcon sx={{ fontSize: 20 }} /></IconButton></span></Tooltip>}
       {model && <><Tooltip title={t('cad.statusTip', { waiting: model.right.waiting })}><Chip size="small" data-testid="cad-status" {...status(model)} /></Tooltip>
-        <Chip size="small" variant="outlined" data-testid="cad-queue-count" label={t('cad.queueCount', { waiting: model.right.waiting })} /></>}
+        {model.right.waiting > 0 && <Chip size="small" variant="outlined" data-testid="cad-queue-count" label={t('cad.queueCount', { waiting: model.right.waiting })} />}</>}
       {model && capable && list.can_edit && (right.state === 'none' || right.state === 'lost') && <Button size="small" variant="contained" sx={btn} disabled={working} onClick={() => void edit()} data-testid="cad-edit">{t(right.state === 'lost' ? 'cad.askAgain' : 'cad.edit')}</Button>}
       {(right.state === 'editing' || right.state === 'waiting') && <Button size="small" variant="outlined" sx={btn} disabled={working} onClick={() => void leave()} data-testid="cad-leave">{t(right.state === 'editing' ? 'cad.giveBack' : 'cad.leaveQueue')}</Button>}
-      {right.state === 'editing' && basedOn > 0 && state.phase === 'idle' && <Button size="small" variant="outlined" sx={btn} disabled={working} onClick={() => { setError(''); setWish({ version: String(basedOn) }); }} data-testid="cad-retry-open">{t('cad.retryOpen')}</Button>}
+      {mayDesign && !!pinned && <Tooltip title={t(whole ? 'cad.designTip' : 'cad.wholeTip')}><span><Button size="small" variant="outlined" sx={btn} disabled={working || localUnsaved}
+        onClick={() => setWholeOf(whole ? '' : picked)} data-testid="cad-whole">{t(whole ? 'cad.design' : 'cad.whole')}</Button></span></Tooltip>}
+      {basedOn > 0 && editorMounted && state.phase === 'idle' && !state.busy && <Button size="small" variant="outlined" sx={btn} disabled={working} onClick={() => { setError(''); setWish({ version: String(basedOn) }); }} data-testid="cad-retry-open">{t('cad.retryOpen')}</Button>}
       {right.state === 'editing' && <>
-        <TextField size="small" label={t('cad.note')} value={note} disabled={working} onChange={(e) => setNote(e.target.value)} slotProps={{ htmlInput: { maxLength: NOTE_MAX, 'data-testid': 'cad-note' } }} />
+        <TextField size="small" label={t('cad.note')} value={note} disabled={working} onChange={(e) => setNote(e.target.value)} sx={{ flex: '0 1 220px', minWidth: 80 }} slotProps={{ htmlInput: { maxLength: NOTE_MAX, 'data-testid': 'cad-note' } }} />
         <Button size="small" variant="contained" sx={btn} disabled={working || typedUnsaved || assemblyDirty || now !== 'save'} onClick={() => void save()} data-testid="cad-save">{t('cad.save')}</Button>
       </>}
       <Box sx={{ flex: 1 }} />
-      {list.can_edit && <Button size="small" variant="outlined" sx={btn} disabled={working} onClick={() => setAdding(true)} data-testid="cad-add">{t('cad.add')}</Button>}
       {pinnedVersion !== null && <Button size="small" variant="outlined" sx={btn} disabled={working} onClick={() => void showLatest()} data-testid="cad-latest">{t('cad.latest')}</Button>}
     </>;
 
-  return <Box data-testid="project-cad" onPointerEnter={near ? undefined : () => setNear(true)} sx={{ display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0 }}>
+  return <Box data-testid="project-cad" sx={{ display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0 }}>
     {row ? createPortal(controls, row) : <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>{controls}</Box>}
     {offline && !error && <Alert severity="error" sx={{ fontSize: 12.5 }}>{t('cad.offline', { why: offline })}</Alert>}
     {error && <Alert severity="error" onClose={() => setError('')} sx={{ fontSize: 12.5 }}>{error}</Alert>}
@@ -421,10 +444,10 @@ const ProjectCadModels: React.FC<{ projectId: string; first: CadModelList; langu
     </Alert>}
     {!model && <Typography sx={{ fontSize: 13, color: 'var(--text-3)' }}>{t('cad.none')}</Typography>}
     {basedOn > 0 && model && !capable && <Alert severity="info" sx={{ fontSize: 12.5 }}>{t('cad.computer')}</Alert>}
-    {basedOn > 0 && model && capable && <Box sx={{ display: 'flex', flexDirection: { xs: 'column', sm: 'row' }, height: 'calc(100vh - 172px)', '@supports (height: 100dvh)': { height: 'calc(100dvh - 172px)' }, minHeight: 420, border: '1px solid var(--line-soft)', borderRadius: 1.5, overflow: 'hidden' }}>
+    {basedOn > 0 && model && capable && <Box data-testid="cad-design" onPointerEnter={near ? undefined : () => setNear(true)} onPointerMove={near ? undefined : () => setNear(true)} sx={{ display: 'flex', flexDirection: { xs: 'column', sm: 'row' }, height: 'calc(100vh - 172px)', '@supports (height: 100dvh)': { height: 'calc(100dvh - 172px)' }, minHeight: 420, border: '1px solid var(--line-soft)', borderRadius: 1.5, overflow: 'hidden' }}>
       <Box sx={{ flex: 1, minWidth: 0, minHeight: { xs: 240, sm: 0 } }}>
         <Suspense fallback={<CircularProgress size={18} />}>
-          <SolidCraftEditor key={picked} ref={editorRef} open={wish} load={load} save={store} canEdit={list.can_edit && right.state === 'editing' && !assemblyDirty} canSave={canSave && !assemblyDirty} unsaved={typedUnsaved || assemblyDirty}
+          <SolidCraftEditor key={picked} ref={editorRef} open={wish} load={load} save={store} canEdit={list.can_edit && right.state === 'editing' && !assemblyDirty} look={!assemblyDirty && right.state !== 'editing' && (right.state !== 'none' || !hands || pinnedVersion !== null)} canSave={canSave && !assemblyDirty} unsaved={typedUnsaved || assemblyDirty}
             onChanged={changed} onState={setState} onParameters={(next) => setParameters(next.filter((one) => !/^d\d+$/.test(one.name)))} onError={setError} />
         </Suspense>
       </Box>
@@ -437,7 +460,7 @@ const ProjectCadModels: React.FC<{ projectId: string; first: CadModelList; langu
         </Box>)}
       </Box>}
     </Box>}
-    {model && basedOn === 0 && (view || newestBuild) && <Box data-testid="cad-view">
+    {model && web && basedOn === 0 && (view || newestBuild) && <Box data-testid="cad-view">
       {view?.state === 'done'
         ? newestBuild && newestBuild.version > view.version && <Alert severity="info">{t(`cad.build.${newestBuild.state}`, { defaultValue: newestBuild.state })} - {t('cad.version')} {newestBuild.version}</Alert>
         : <Alert severity={newestBuild?.state === 'failed' ? 'error' : 'info'} data-testid="cad-view-state">
@@ -446,7 +469,7 @@ const ProjectCadModels: React.FC<{ projectId: string; first: CadModelList; langu
     </Box>}
     {model && assemblyVersion > 0 && <ProjectCadAssembly
       key={`${projectId}:${picked}:${assemblyVersion}:${assemblyEpoch}`}
-      projectId={projectId} modelId={picked} version={assemblyVersion}
+      projectId={projectId} modelId={picked} version={assemblyVersion} view={web}
       canEdit={capable && list.can_edit && right.state === 'editing' && basedOn > 0 && pinnedVersion === null && basedOn === newest && !ownSourceUnsaved}
       ticket={() => holder.current!.key()} busy={working} note={note}
       onDirty={assemblyChanged} onSaving={setAssemblyBusy} onSaved={assemblySaved}

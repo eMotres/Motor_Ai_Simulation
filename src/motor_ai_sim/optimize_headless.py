@@ -354,6 +354,11 @@ class EvalMemo:
         fp = self.O._config_fingerprint(tuple(sorted(overrides or {})))
         payload = [fp, sorted((overrides or {}).items()), float(current_a),
                    int(steps), float(coil_temp_c), sorted(kw.items())]
+        from motor_ai_sim.optimization import fast2d_policy
+        if self.O._campaign_fast2d(kw.get("fast2d")) and kw.get("sampling_purpose", "optimization") == "optimization":
+            payload.append(["evaluation_profile", fast2d_policy.PROFILE])
+            if self.O._campaign_search_profile():
+                payload.append(["search_profile", fast2d_policy.SEARCH_PROFILE])
         # the shaft-power convention of the stored answer (motor_ai_sim.shaft_convention): a memo
         # entry of the earlier convention is never an answer to a run on this one
         from motor_ai_sim.shaft_convention import SHAFT_CONVENTION
@@ -451,6 +456,10 @@ def run_descent(O, body: Dict[str, Any], *, frozen: List[str] = (),
     """Prepare and run one descent in THIS process with the route's own
     functions; returns the final ``_descent_state``.  Raises ``Refused``."""
     req = O.DescentRequest(**body)
+    explicit_search = O._request_fast2d(req) is True
+    intent = O._campaign_fast2d(O._request_fast2d(req))
+    mode, refusal = O._campaign_choice(req)
+    req = req.model_copy(update={"fast2d": mode})
     try:
         O._refuse_die_defining(req)
     except Exception as e:  # noqa: BLE001 - the route's 422
@@ -485,20 +494,26 @@ def run_descent(O, body: Dict[str, Any], *, frozen: List[str] = (),
                       if req.auto_expand else []))
     log("plan: " + json.dumps(plan["response"], default=str))
     O.begin_descent_state(plan)
-    t = threading.Thread(target=plan["worker"], args=plan["args"],
+    O._descent_state["fast2d_requested"] = mode
+    if intent:
+        O._descent_state["fast2d_intent"] = True
+    if refusal:
+        O._descent_state.update(fast2d_refusal=refusal, fast2d_note=O._campaign_note(refusal))
+    t = threading.Thread(target=O._bind_fast2d(plan["worker"], mode,
+                                               search_requested=explicit_search), args=plan["args"],
                          kwargs=plan["kwargs"], name="headless-descent")
     t.start()
     last = None
     while t.is_alive():
         t.join(poll_s)
         with O._descent_lock:
-            st = dict(O._descent_state)
+            st = O._public_campaign_state(O._descent_state)
         sig = (st.get("phase"), st.get("iter"), st.get("n_evals"), st.get("walk_round"))
         if sig != last:
             last = sig
             log(_progress_line(st, memo) if memo is not None else str(sig))
     with O._descent_lock:
-        return dict(O._descent_state)
+        return O._public_campaign_state(O._descent_state)
 
 
 def _sweep_line(st: Dict[str, Any], memo: Optional[EvalMemo]) -> str:
@@ -517,6 +532,12 @@ def run_sweep(O, body: Dict[str, Any], *, frozen: List[str] = (),
     re-run in the same folder serves the finished points from the app's own
     eval cache (``.scan_cache.jsonl``)."""
     req = O.ScanRequest(**body)
+    try:
+        O._refuse_unfinalized_search(req, "Headless Sweep")
+    except O.HTTPException as e:
+        raise Refused(str(e.detail)) from e
+    explicit_search = O._request_fast2d(req) is True
+    req = req.model_copy(update={"fast2d": O._campaign_fast2d(O._request_fast2d(req))})
     try:
         O._refuse_die_defining(req)
     except Exception as e:  # noqa: BLE001 - the route's 422
@@ -546,10 +567,12 @@ def run_sweep(O, body: Dict[str, Any], *, frozen: List[str] = (),
                                "operating_points": plan["ops"], **plan["kwargs"]}, default=str))
     with O._scan_lock:
         O._scan_state.update(plan["init_state"])
+        O._scan_state["fast2d_requested"] = bool(req.fast2d)
     from motor_ai_sim import machine_binding as MB
     kw = {**plan["kwargs"], "binding": MB.MachineBinding(
         lambda keys: O._config_fingerprint(keys), what="FEM scan")}
-    t = threading.Thread(target=O._scan_worker, args=plan["args"], kwargs=kw,
+    t = threading.Thread(target=O._bind_fast2d(O._scan_worker, req.fast2d,
+                                               search_requested=explicit_search), args=plan["args"], kwargs=kw,
                          name="headless-sweep")
     t.start()
     last = None
@@ -621,6 +644,16 @@ def main(argv: Optional[List[str]] = None) -> int:
     machine_fp = hashlib.sha256(json.dumps(cfg, sort_keys=True, default=str)
                                 .encode()).hexdigest()[:16]
     code_fp = code_fingerprint()
+    from motor_ai_sim.optimization import fast2d_policy
+    _mode_body = req.get(mode) or {}
+    _requested = _mode_body.get("fast2d")
+    if _requested is None:
+        _requested = (_mode_body.get("run_settings") or {}).get("fast2d")
+    _resolved_fast2d = fast2d_policy.enabled(requested=_requested)
+    if _resolved_fast2d:
+        code_fp += ":" + fast2d_policy.PROFILE
+        if mode == "descent":
+            code_fp += ":" + fast2d_policy.SEARCH_PROFILE
     stamp = state / ".headless_machine.json"
     if stamp.is_file():
         old = json.loads(stamp.read_text(encoding="utf-8"))

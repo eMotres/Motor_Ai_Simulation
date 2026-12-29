@@ -47,6 +47,8 @@ interface Props {
   save: (text: string, basedOn: string, note: string) => Promise<{ version: string }>;
   /** may change the design at all / may store it now */
   canEdit: boolean;
+  /** without the right to write: the design may be turned and looked into (a change made then can only be kept as a model of its own) */
+  look?: boolean;
   canSave: boolean;
   /** the page itself holds something unsaved (a number typed and not applied yet) */
   unsaved?: boolean;
@@ -302,9 +304,9 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, Props>(functio
     else releaseGuard();
   }, [dirty, props.unsaved, busy, pending, stage, t]); // eslint-disable-line react-hooks/exhaustive-deps
   React.useEffect(() => {
-    if (!props.canEdit) { frame.current?.blur(); frame.current?.setAttribute('inert', ''); }
+    if (!props.canEdit && !props.look) { frame.current?.blur(); frame.current?.setAttribute('inert', ''); }
     else frame.current?.removeAttribute('inert');
-  }, [props.canEdit, frameSrc]);
+  }, [props.canEdit, props.look, frameSrc]);
   React.useEffect(() => {
     try { window.localStorage.setItem('solidcraft.loading-tone', mode); } catch { /* loading page preference only */ }
     if (phase === 'ready') void client().request('ui.prefs', look).catch(() => undefined);
@@ -369,7 +371,7 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, Props>(functio
 
   return <Box sx={{ width: '100%', height: '100%', position: 'relative' }}>
     {frameSrc && <iframe key={frameKey} ref={frame} src={frameSrc} title={tr('title')} onLoad={onFrameLoad} style={{ width: '100%', height: '100%', border: 0 }} />}
-    {!props.canEdit && phase === 'ready' && <Box aria-label={tr('noRight')} tabIndex={0} onFocus={() => frame.current?.blur()}
+    {!props.canEdit && !props.look && phase === 'ready' && <Box aria-label={tr('noRight')} tabIndex={0} onFocus={() => frame.current?.blur()}
       sx={{ position: 'absolute', inset: 0, zIndex: 1, bgcolor: 'transparent' }} />}
     {(busy || phase === 'opening') && <Box sx={{ position: 'absolute', inset: 0, bgcolor: 'rgba(0,0,0,.7)', color: 'white', p: 2, zIndex: 2 }}>
       <Typography>{tr(`stage.${stage}`)}{percent === null ? '' : ` ${percent}%`} {seconds}s</Typography>

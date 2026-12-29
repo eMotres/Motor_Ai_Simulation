@@ -397,7 +397,7 @@ def list_versions(request: Request, project_id: str, model_id: str):
 
 @router.get("/{project_id}/cad/models/{model_id}/versions/{number}")
 def read_version(request: Request, project_id: str, model_id: str, number: int):
-    """The design text for the editor: the whole parametric source, so it needs the edit right and is traced like a download."""
+    """The design text for the editor: the whole parametric source, so only who may edit gets it, and it is traced like a download."""
     user, _project = _open(request, project_id, edit=True)
     _model(project_id, model_id)                             # a model of another project is not found, with or without a turn
     return _in_turn(request, model_id, user, lambda: _read_version(request, project_id, model_id, number, user))
@@ -406,16 +406,18 @@ def read_version(request: Request, project_id: str, model_id: str, number: int):
 @router.post("/{project_id}/cad/models/{model_id}/versions/{number}/packed")
 def packed_version(request: Request, project_id: str, model_id: str, number: int):
     """The address, good for two minutes, of the same design with its finished bodies, which opens faster.  It is the design source as well:
-    the same right, the same turn, the same trace as ``read_version``.  404: open the text."""
+    the same right, the same trace as ``read_version``.  404: open the text."""
     user, _project = _open(request, project_id, edit=True)
     _model(project_id, model_id)
     return _in_turn(request, model_id, user, lambda: _packed_version(request, project_id, model_id, number, user))
 
 
 def _in_turn(request: Request, model_id: str, user: dict, job):
+    """Reading for the editor.  Who may edit also looks without a turn (owner 2026-12-29: the design shows at once, and an open page keeps nobody
+    from writing); a ticket that is given must be the current one.  Writing always needs the turn."""
     ticket = request.headers.get("x-cad-ticket", "")
     if not ticket:
-        raise HTTPException(status_code=403, detail="A current editing turn is required")
+        return job()
     try:
         with write_right.reading(model_id, PM._email(user), ticket):
             return job()

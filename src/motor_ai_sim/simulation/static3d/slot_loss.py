@@ -68,10 +68,9 @@ class Bars:
 
     def __init__(self, space: PlaneSpace, D: np.ndarray, xy: np.ndarray, area: np.ndarray, bar: np.ndarray, rho: float, sign: Optional[np.ndarray] = None):
         s, n = space, len(area)
-        self.area, self.bar, self.rho = np.asarray(area, float), np.asarray(bar), float(rho)
         nu = D / (D[0, 0] * D[1, 1] - D[0, 1] * D[1, 0])                     # curl(a) = grad(a) turned by a quarter: the reluctivity turned back is D / det D
         K = np.einsum("q,qiaT,ijqT,qjbT,T->abT", TRI_W, s.dphi, nu, s.dphi, s.area, optimize=True)
-        self.K = s.fine.matrix(s.fine.gather(K.reshape(36, -1))).tocsc()
+        matrix = s.fine.matrix(s.fine.gather(K.reshape(36, -1))).tocsc()
         tri, lam = s.finder()(xy[0], xy[1])
         if (tri < 0).any():
             raise ValueError("%d points of the strips lie outside the mesh" % int((tri < 0).sum()))
@@ -79,8 +78,29 @@ class Bars:
         phi = phi * s.sgn2[node] * (1.0 if sign is None else np.asarray(sign, float)[:, None])
         col, row = s.red2[node], np.repeat(np.arange(n)[:, None], 6, 1)
         ok = col >= 0
-        self.P = sp.csr_matrix((phi[ok], (row[ok], col[ok])), shape=(n, s.n2))
-        self._sum = sp.csr_matrix((self.area, (self.bar, np.arange(n))))
+        points = sp.csr_matrix((phi[ok], (row[ok], col[ok])), shape=(n, s.n2))
+        self._set_operators(matrix, points, area, bar, rho)
+
+    @classmethod
+    def from_operators(cls, K: sp.spmatrix, P: sp.spmatrix, area: np.ndarray,
+                       bar: np.ndarray, rho: float) -> "Bars":
+        """Use a prepared plane stiffness and strip sampling on another mesh."""
+        obj = cls.__new__(cls)
+        obj._set_operators(K, P, area, bar, rho)
+        return obj
+
+    def _set_operators(self, K, P, area, bar, rho):
+        self.K, self.P = K.tocsc(), P.tocsr()
+        self.area, self.bar, self.rho = np.asarray(area, float), np.asarray(bar, int), float(rho)
+        if self.P.shape[0] != len(self.area) or len(self.area) != len(self.bar):
+            raise ValueError("strip samples, weights and bar ids must agree")
+        if self.K.shape != (self.P.shape[1], self.P.shape[1]) or self.rho <= 0.0:
+            raise ValueError("strip stiffness, sampling and resistivity are incompatible")
+        if len(self.bar) == 0 or self.bar.min() < 0 or self.bar.max() >= len(np.unique(self.bar)):
+            raise ValueError("strip ids must be contiguous from zero")
+        if np.any(self.area <= 0.0):
+            raise ValueError("strip weights must be positive")
+        self._sum = sp.csr_matrix((self.area, (self.bar, np.arange(len(self.area)))))
         self._of = np.asarray(self._sum.sum(1)).ravel()
         C = self._sum @ self.P
         self.M = (self.P.T @ sp.diags(self.area) @ self.P - C.T @ sp.diags(1.0 / self._of) @ C).tocsc()

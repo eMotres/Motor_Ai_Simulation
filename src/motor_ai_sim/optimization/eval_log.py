@@ -342,6 +342,12 @@ def build_meta(*, status: str, camp: Optional[Dict[str, Any]],
     }
     if solve:
         meta["solve"] = solve
+    if isinstance(res, dict):
+        for key in ("method", "fast2d_requested", "fast2d_refusal", "fast2d",
+                    "fast2d_method", "fast2d_profile", "field_method", "axis_method",
+                    "axis_refusal", "daxis_source", "daxis_policy"):
+            if key in res:
+                meta[key] = res[key]
     if pre_solve:
         meta["pre_solve"] = True        # refused before a FEM was started
     obj = camp.get("objective")

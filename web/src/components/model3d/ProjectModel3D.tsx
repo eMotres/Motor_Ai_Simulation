@@ -205,7 +205,7 @@ const ProjectModel3D: React.FC<{ projectId: string; motors: ReadonlyArray<{ die:
   const btn = { textTransform: 'none', fontSize: 12.5 } as const;
   return (
     <Box data-testid="project-model3d" sx={{ display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0 }}>
-      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25, flexWrap: 'wrap' }}>
+      <Box sx={{ display: 'flex', alignItems: 'center', gap: source === 'parametric' ? 0.75 : 1.25, flexWrap: 'wrap', ...(source === 'parametric' ? { '@media (min-width: 900px)': { flexWrap: 'nowrap', '& > *': { flexShrink: 0 } } } : {}) }}>
         {controller && !parametric
           ? <Typography sx={{ fontSize: 13, fontWeight: 700 }}>{t('project.uploaded')}{live.length ? ` (${live.length})` : ''}</Typography>
           : <ToggleButtonGroup size="small" exclusive value={source} onChange={(_e, v: ModelSource | null) => { if (v) chooseSource(v); }} aria-label={t('project.source')}>

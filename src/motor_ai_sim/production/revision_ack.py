@@ -124,7 +124,11 @@ def run_reminders(now: Optional[float] = None, *, root: Optional[Any] = None, se
                 mail = reminder_mail(die, config, row["number"], row["hours"], lvl)
                 try:
                     from motor_ai_sim.digest import notices
-                    if send is None and notices.enabled():
+                    # The normal server path is the durable one-letter queue,
+                    # but only when transport is actually configured.  A
+                    # sandbox must not create queued production mail: it has
+                    # no daily delivery process and no SMTP credentials.
+                    if send is None and notices.enabled() and auth_email.smtp_configured():
                         notices.enqueue(row["email"], "revision-reminder", mail["subject"], mail["body"],
                                         group=f"production:{die}/{config}", identity=f"revision:{die}/{config}:{row['number']}:{lvl}",
                                         valid={"production": f"{die}/{config}", "revision": row["number"],

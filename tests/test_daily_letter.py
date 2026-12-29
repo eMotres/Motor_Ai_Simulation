@@ -60,7 +60,8 @@ def world(tmp_path, monkeypatch):
     monkeypatch.setattr(B, "confirm_block", lambda *a, **k: ("", ""))
     monkeypatch.setattr(AP, "_stamp_production_revisions", lambda *a: None)
 
-    def add(pid, recipients=(READER,), *, parent="", kind="project", roles=None, prices=(), staff=(), items=None):
+    def add(pid, recipients=(READER,), *, parent="", kind="project", roles=None, prices=(), staff=(), items=None,
+            item_ts=None):
         scope = f"project:{pid}" if kind == "project" else f"production:{pid}/config"
         members = [(e, (roles or {}).get(e, "customer" if kind == "project" else "owner")) for e in recipients]
         record = {"id": pid, "title": "Group " + pid, "status": "design" if kind == "project" else "active",
@@ -69,7 +70,8 @@ def world(tmp_path, monkeypatch):
         group = B.Group(scope, kind, record, "Group " + pid, "项目 " + pid, members,
                         price_emails=frozenset(prices), staff_emails=frozenset(staff))
         groups[scope] = group
-        activity[scope] = items if items is not None else [C.Item("message", NOW - 3600, "Update " + pid, "更新 " + pid)]
+        activity[scope] = items if items is not None else [C.Item("message", NOW - 3600 if item_ts is None else item_ts,
+                                                                  "Update " + pid, "更新 " + pid)]
         return scope
 
     def run(now=NOW, **kw):
@@ -335,14 +337,21 @@ def test_retry_after_day_change_keeps_content_and_uses_that_days_quota(world):
         raise RuntimeError("delivery unavailable")
 
     w.run(deliver=failed)
-    w.add("next")
+    w.add("next", item_ts=NOW + 60)
     w.run(NOW + 86400)
     assert len(w.delivered) == 1
     assert (plain(w.delivered[0]), rich(w.delivered[0])) == attempts[0]
+    draft = next(d for d in w.DS.list_drafts() if d["scope"] == "project:next")
+    assert draft["status"] == "pending" and draft.get("daily_claimed")
     w.run(NOW + 86460)
     assert len(w.delivered) == 1
     w.run(NOW + 2 * 86400)
     assert len(w.delivered) == 2 and "Update next" in plain(w.delivered[-1])
+    final = w.DS.load_draft(draft["id"])
+    assert final["status"] == "sent"
+    assert w.DS.get_state("project:next") == {"cursor": final["period"]["end"], "draft_id": None}
+    w.run(NOW + 2 * 86400 + 60)
+    assert len(w.delivered) == 2
 
 
 def test_revoke_after_failed_send_never_exposes_old_section(world):
@@ -369,14 +378,15 @@ def test_owner_report_appears_first_in_same_letter(world, monkeypatch):
     assert len(w.delivered) == 1
 
 
-def test_action_producers_queue_to_original_recipients(world, monkeypatch):
+@pytest.mark.parametrize("staff_address", [OWNER, "staff@example.test"])
+def test_action_producers_queue_to_original_recipients(world, monkeypatch, staff_address):
     w = world
     from motor_ai_sim import admin_audit, nda, platform_agreement
     from motor_ai_sim.development import routes, order_requests, owner_decision_mail, spec_confirmation
     from motor_ai_sim.digest import notices
     scope = w.add("actions", (READER,), items=[])
     project = w.groups[scope].record
-    monkeypatch.setattr(nda, "admin_address", lambda: OWNER)
+    monkeypatch.setattr(nda, "admin_address", lambda: staff_address)
     monkeypatch.setattr(owner_decision_mail, "owner_address", lambda: OWNER)
     monkeypatch.setattr(admin_audit, "record", lambda *a, **k: None)
     monkeypatch.setattr(spec_confirmation, "build", lambda *a: ("Specification submitted", "Specification summary"))
@@ -393,9 +403,11 @@ def test_action_producers_queue_to_original_recipients(world, monkeypatch):
     platform_agreement.notify_private_request(READER, key="user:" + READER, company="", record_id="record-1", version="1")
     assert immediate == []
     queued = notices.pending()
-    assert {n["kind"] for n in queued} == {"project-admin", "owner-decision", "spec-submitted", "order-requested", "private-requested"}
-    assert {n["email"] for n in queued if n["kind"] != "spec-submitted"} == {OWNER}
-    assert [n["email"] for n in queued if n["kind"] == "spec-submitted"] == [READER]
+    expected = [("owner-decision", OWNER), ("order-requested", staff_address),
+                ("private-requested", staff_address), ("spec-submitted", READER)]
+    if staff_address != OWNER:
+        expected.append(("project-admin", staff_address))
+    assert sorted((n["kind"], n["email"]) for n in queued) == sorted(expected)
 
 
 def test_price_notice_loses_eligibility_when_price_right_revoked(world, monkeypatch):
@@ -437,7 +449,7 @@ def test_crash_after_cross_day_retry_send_keeps_actual_send_day_quota(world, mon
     w = world
     w.add("first")
     w.run(deliver=lambda msg: (_ for _ in ()).throw(RuntimeError("delivery unavailable")))
-    w.add("later")
+    w.add("later", item_ts=NOW + 60)
     original = w.mailing.send
 
     def interrupted(*a, **kw):
@@ -451,8 +463,15 @@ def test_crash_after_cross_day_retry_send_keeps_actual_send_day_quota(world, mon
     w.run(NOW + 86460)
     w.run(NOW + 86520)
     assert len(w.delivered) == 1 and "Update later" not in plain(w.delivered[0])
+    draft = next(d for d in w.DS.list_drafts() if d["scope"] == "project:later")
+    assert draft["status"] == "pending" and draft.get("daily_claimed")
     w.run(NOW + 2 * 86400)
     assert len(w.delivered) == 2 and "Update later" in plain(w.delivered[1])
+    final = w.DS.load_draft(draft["id"])
+    assert final["status"] == "sent"
+    assert w.DS.get_state("project:later") == {"cursor": final["period"]["end"], "draft_id": None}
+    w.run(NOW + 2 * 86400 + 60)
+    assert len(w.delivered) == 2
 
 
 def test_global_optout_stops_owner_report_as_well_as_sections(world, monkeypatch):
@@ -499,7 +518,7 @@ def test_crash_after_sent_status_recovers_notice_and_report_receipts(world, monk
     with pytest.raises(KeyboardInterrupt):
         w.run(owner_report=report)
     monkeypatch.setattr(DL, "_status", original)
-    w.add("later")
+    w.add("later", item_ts=NOW + 60)
     w.run(NOW + 86400)
     assert len(w.delivered) == 2
     assert "Update later" in plain(w.delivered[-1])

@@ -15,3 +15,14 @@ export function chooseCadView(rows: ReadonlyArray<{ version: number; files: CadV
   const ready = rows.find((row) => row.files.state === 'done') ?? null;
   return { newest, ready };
 }
+
+/** Which version the editor has to open now: a number, 0 = close it (the whole assembly is shown instead), null = nothing to do.
+ *  Changed work in the editor is never replaced; a version that is already there is not opened twice. */
+export function designToShow(o: { mayDesign: boolean; pins: number | null; right: string; rightVersion: number; pinnedVersion: number | null; newest: number; basedOn: number;
+  unsaved: boolean }): number | null {
+  if (!o.mayDesign || o.pins === null || o.unsaved) return null;
+  if (o.pins > 0 && o.right !== 'editing') return o.basedOn > 0 ? 0 : null;
+  if (o.pinnedVersion !== null) return o.basedOn === o.pinnedVersion ? null : o.pinnedVersion;
+  const wanted = Math.max(o.newest, o.right === 'editing' ? o.rightVersion : 0);
+  return wanted > o.basedOn ? wanted : null;
+}

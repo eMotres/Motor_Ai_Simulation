@@ -189,7 +189,7 @@ def test_project_viewers_see_only_metadata_and_outsiders_see_nothing(client, who
     assert len(files(client)) == 1 and audit(client) == ["cad.create"]
 
 
-def test_only_admin_with_current_turn_gets_source(client, monkeypatch):
+def test_only_who_may_edit_gets_the_source_and_a_given_turn_must_be_current(client, monkeypatch):
     mid = new(client)
     assert call(client, "reader", "GET").json()["can_edit"] is False
     allowed = {("GET", ""), ("GET", f"/{mid}/versions"), ("GET", f"/{mid}/right")}
@@ -206,7 +206,8 @@ def test_only_admin_with_current_turn_gets_source(client, monkeypatch):
         assert call(client, who, "GET", f"/{mid}/versions/1").status_code == 403
     for who in ("factory", "outsider"):
         assert call(client, who, "GET").status_code == 404
-    assert call(client, "admin", "GET", f"/{mid}/versions/1").status_code == 403
+    assert call(client, "admin", "GET", f"/{mid}/versions/1").status_code == 200              # looking needs no turn (2026-12-29)
+    assert save(client, mid, 1, plate(9.0), tick="").status_code in (400, 409, 422)            # writing does
     current = ticket(client, mid)
     assert call(client, "admin", "GET", f"/{mid}/versions/1", headers={"X-CAD-Ticket": current}).status_code == 200
     monkeypatch.setattr(auth, "solve_exempt_account", lambda email: email == STAFF)     # an agent account is no person
@@ -553,7 +554,7 @@ def test_bridge_return_revalidates_hash_valid_historical_links(client):
 def test_source_aliases_and_current_turn_are_denied(client):
     mid = new(client)
     aliases = (f"/{mid}/versions/1", f"/{mid}/versions/1/", f"/{mid}/versions/1?download=1")
-    for who in (None, "owner", "customer", "staff", "reader", "factory", "outsider", "admin"):
+    for who in (None, "owner", "customer", "staff", "reader", "factory", "outsider"):
         for path in aliases:
             assert call(client, who, "GET", path).status_code != 200
     first, waiting = ticket(client, mid), ticket(client, mid)
@@ -563,7 +564,7 @@ def test_source_aliases_and_current_turn_are_denied(client):
     assert call(client, "admin", "GET", aliases[0], headers={"X-CAD-Ticket": first}).status_code == 403
 
 
-def test_the_packed_copy_needs_the_same_turn_as_the_source_and_is_traced(client):
+def test_the_packed_copy_has_the_same_rights_as_the_source_and_is_traced(client):
     mid = new(client)
     path, headers = f"/{mid}/versions/1/packed", {"X-CAD-Ticket": ticket(client, mid)}
     assert call(client, "admin", "POST", path, json={}, headers=headers).status_code == 404            # none yet: the page opens the text
@@ -575,7 +576,6 @@ def test_the_packed_copy_needs_the_same_turn_as_the_source_and_is_traced(client)
               "sha256": hashlib.sha256(body).hexdigest(), "bytes": len(body)}
     (built / "open.json").write_text(json.dumps(record))
     before = audit(client)
-    assert call(client, "admin", "POST", path, json={}).status_code == 403                             # no turn
     assert call(client, "admin", "POST", path, json={}, headers={"X-CAD-Ticket": "t" * 43}).status_code == 403
     for who in ("staff", "reader", "owner", "customer"):
         assert call(client, who, "POST", path, json={}, headers=headers).status_code == 403

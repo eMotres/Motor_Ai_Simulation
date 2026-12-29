@@ -31,6 +31,8 @@ export interface ProjectCadAssemblyProps {
   projectId: string;
   modelId: string;
   version: number;
+  /** false: the design stands in SolidCraft above, only the list of the parts is shown and no geometry is loaded */
+  view?: boolean;
   canEdit: boolean;
   ticket?: () => string;
   busy?: boolean;
@@ -67,6 +69,7 @@ function displayTitle(projectTitle: string, modelTitle: string): string {
 
 const ProjectCadAssembly: React.FC<ProjectCadAssemblyProps> = (props) => {
   const { t } = useTranslation('model3d');
+  const view = props.view !== false;
   const [metadata, setMetadata] = useState<CadAssembly | null>(null);
   const [draftParts, setDraftParts] = useState<DraftPart[]>([]);
   const [baseVersion, setBaseVersion] = useState(props.version);
@@ -155,6 +158,7 @@ const ProjectCadAssembly: React.FC<ProjectCadAssemblyProps> = (props) => {
               ? { ...part, title: fresh.title, project_title: fresh.project_title, newer_version: fresh.newer_version } : part;
           }));
         }
+        if (!view) { setSceneErrors([]); return; }
         const incomplete = assemblyIsIncomplete(next.scene) || next.scene.complete === false;
         setSceneErrors([...(incomplete ? [t('cad.assembly.incomplete')] : []), ...buildErrorsRef.current]);
         if (fingerprint !== sceneFingerprintRef.current && (retryRef.current.fingerprint !== fingerprint || Date.now() >= retryRef.current.after)) {
@@ -201,7 +205,7 @@ const ProjectCadAssembly: React.FC<ProjectCadAssemblyProps> = (props) => {
       sceneRef.current = null;
       loader.dispose();
     };
-  }, [props.projectId, props.modelId, props.version, t]);
+  }, [props.projectId, props.modelId, props.version, view, t]);
 
   useEffect(() => {
     let live = true;

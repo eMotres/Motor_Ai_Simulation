@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chooseCadView, hasTypedCadChanges, isCadAccessRevoked } from '../cadViewState.ts';
+import { readFileSync } from 'node:fs';
+import { chooseCadView, hasTypedCadChanges, isCadAccessRevoked, designToShow } from '../cadViewState.ts';
 
 test('CAD view selection keeps the newest build state and previous ready view distinct', () => {
   const result = chooseCadView([
@@ -27,4 +28,41 @@ test('typed parameter input counts as unsaved before the SDK revision changes', 
   assert.equal(hasTypedCadChanges({ length: '10' }, rows), false);
   assert.equal(hasTypedCadChanges({ length: '11' }, rows), true);
   assert.equal(hasTypedCadChanges({ length: '' }, rows), true);
+});
+
+const seen = (o) => designToShow({ mayDesign: true, pins: 0, right: 'none', rightVersion: 0, pinnedVersion: null, newest: 3, basedOn: 0, unsaved: false, ...o });
+
+test('who may edit gets the design in the editor at once, without a turn; the others keep the web view', () => {
+  assert.equal(seen({}), 3);
+  assert.equal(seen({ right: 'waiting' }), 3);
+  assert.equal(seen({ mayDesign: false }), null);
+  assert.equal(seen({ pins: null }), null, 'not before it is known whether other models are pinned in it');
+});
+
+test('a version is opened once, a newer one of somebody else follows, and changed work is never replaced', () => {
+  assert.equal(seen({ basedOn: 3 }), null);
+  assert.equal(seen({ basedOn: 3, newest: 4 }), 4);
+  assert.equal(seen({ basedOn: 3, newest: 4, unsaved: true }), null);
+  assert.equal(seen({ basedOn: 4 }), null, 'the own save stands there before the list knows it');
+  assert.equal(seen({ basedOn: 3, right: 'editing', rightVersion: 5 }), 5);
+});
+
+test('an older version is shown as chosen, and the newest again afterwards', () => {
+  assert.equal(seen({ basedOn: 3, pinnedVersion: 1 }), 1);
+  assert.equal(seen({ basedOn: 1, pinnedVersion: 1 }), null);
+  assert.equal(seen({ basedOn: 1 }), 3);
+});
+
+test('an assembly of other models is seen whole until it is edited', () => {
+  assert.equal(seen({ pins: 2 }), null);
+  assert.equal(seen({ pins: 2, right: 'editing', rightVersion: 3 }), 3);
+  assert.equal(seen({ pins: 2, basedOn: 3 }), 0);
+});
+
+test('there is one picture of the model on the page: the web view only where the editor is not', () => {
+  const page = readFileSync(new URL('../ProjectCadModels.tsx', import.meta.url), 'utf8');
+  assert.match(page, /const web = !mayDesign \|\| whole;/);
+  assert.match(page, /version=\{assemblyVersion\} view=\{web\}/);
+  const list = readFileSync(new URL('../ProjectCadAssembly.tsx', import.meta.url), 'utf8');
+  assert.ok(list.indexOf('if (!view) {') > 0 && list.indexOf('if (!view) {') < list.indexOf('loader.build('), 'no geometry is loaded for a picture nobody sees');
 });

@@ -14,7 +14,7 @@ export function bomBeside(width: number, table: boolean): BomBeside {
   return {
     beside,
     money,
-    listWidth: money ? 720 : 470,
+    listWidth: money ? 764 : 470,
     hidden: (hasCost) => (hasCost ? [...ALWAYS_HIDDEN, ...(money ? [] : [10, 11]), 12, 13, 14, 15] : [...ALWAYS_HIDDEN, 10, 11]),
   };
 }

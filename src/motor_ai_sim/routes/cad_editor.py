@@ -302,6 +302,47 @@ def list_models(_user: dict = Depends(admin_or_agent)):
     return JSONResponse({"models": out}, headers=_HEADERS)
 
 
+@router.get("/models/{mid}/section-source")
+def section_source(mid: str, _admin: dict = Depends(require_admin)):
+    """The administrator's section choice for isolated comparison runs."""
+    from motor_ai_sim.cad.solidcraft_section_switch import read_selection
+
+    folder, _ = _model(mid)
+    try:
+        choice = read_selection(folder)
+    except (OSError, ValueError) as error:
+        raise HTTPException(409, str(error)) from error
+    return JSONResponse({**choice, "scope": "trial"}, headers=_HEADERS)
+
+
+@router.put("/models/{mid}/section-source")
+def set_section_source(mid: str, body: dict = Body(...), _admin: dict = Depends(require_admin)):
+    """Pin a trial source; production and optimisation retain the present section."""
+    folder, meta = _model(mid)
+    if not meta.get("die"):
+        raise HTTPException(400, "a calculation section needs a motor model")
+    if set(body) - {"source", "version", "spec"} or body.get("source") not in ("cadquery", "solidcraft"):
+        raise HTTPException(400, "source must be cadquery or solidcraft")
+    choice = {"source": body["source"]}
+    with _model_lock(folder):
+        target = folder / "section-source.json"
+        if target.is_symlink() or not target.resolve().is_relative_to(folder.resolve()):
+            raise HTTPException(503, "section choice storage unavailable")
+        if choice["source"] == "solidcraft":
+            if not isinstance(body.get("version"), str) or not isinstance(body.get("spec"), dict) or not body["spec"]:
+                raise HTTPException(400, "SolidCraft needs a pinned version and a section specification")
+            model = _file(folder, body["version"])
+            choice.update(version=model.name, model_sha256=hashlib.sha256(model.read_bytes()).hexdigest(), spec=body["spec"])
+        try:
+            raw = json.dumps(choice, allow_nan=False, sort_keys=True).encode("utf-8")
+        except (ValueError, TypeError) as error:
+            raise HTTPException(400, "section specification must be finite JSON") from error
+        if len(raw) > 65536:
+            raise HTTPException(400, "section specification is too large")
+        _atomic(target, raw)
+    return JSONResponse({**choice, "scope": "trial"}, headers=_HEADERS)
+
+
 @router.post("/models/{mid}/ticket")
 def ticket(mid: str, body: dict = Body(default={}), _admin: dict = Depends(require_admin)):
     """``{"version"?, "packed"?}``: the address of the stored file, or with ``packed`` of its packed copy (``packed`` in the answer says which)."""

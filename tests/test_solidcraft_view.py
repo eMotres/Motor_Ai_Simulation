@@ -91,6 +91,21 @@ if a == ["--version"]:
 if "bad" in pathlib.Path(a[a.index("--in") + 1]).read_text():
     print("a step failed", file=sys.stderr); sys.exit(1)
 here = pathlib.Path(__file__).parent
+if a[1].endswith("pack.json"):
+    import json, zipfile
+    to = json.loads(pathlib.Path(a[1]).read_text())["commands"][0]["params"]["path"]
+    doc = json.loads(pathlib.Path(a[a.index("--in") + 1]).read_text())
+    with zipfile.ZipFile(to, "w") as z:
+        for i, f in enumerate(doc.get("features", [])):
+            if "step" in f:
+                f["step_blob"] = "blobs/%d.step" % i
+                z.writestr(f["step_blob"], f["step"])
+                f["step"] = ""
+        if "drift" in doc:
+            doc["drift"] += 1
+        z.writestr("document.json", json.dumps({**doc, "name": "source"}))
+        z.writestr("cache/bodies.bin", "bodies")
+    sys.exit()
 for i, x in enumerate(a):
     if x == "--out":
         kind = a[i + 1].rsplit(".", 1)[1]

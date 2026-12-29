@@ -9,6 +9,10 @@ builds what is missing, one model at a time, and writes ``<out>/<model>/<version
 One model may serve several configurations of a motor (``configs`` in its ``model.json``, see ``configs_of``): each of them has the same
 three files and its own state in ``<out>/<model>/<version>/configs/<config>/``.  Other values in ``model.json`` ask for new files.
 
+After the files comes ``open.sc``, once per version: the stored design with its finished bodies, so the editor opens it without building every
+step again (``open.json`` beside it: state, sha256 of the stored design and of the file).  It is a copy to open fast, never the original: only
+the newest version of a model gets one, and a page that finds none, or one of another design, opens the stored version.
+
 It has its own image (``deploy/Dockerfile.solidcraft``), its own lock and its own folder.  The FreeCAD queue (``rebuild_queue``) is
 not read, not written and never waits for it.  The models are only read.  A failed version is not tried again by itself: store a
 better version, or ``retry``.
@@ -38,6 +42,8 @@ LOST_AFTER_S = BUILD_LIMIT_S + 300
 #: a build that takes its worker down (out of memory) does not go round for ever
 MAX_INTERRUPTED = 3
 POLL_S = 30
+#: ``open.sc`` holds all bodies of the design (2 to 20 MB so far): only so many versions of a model keep it
+KEEP_PACKED = 2
 #: how many finished versions of a model keep their files (the models themselves are never touched)
 KEEP = 5
 _MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
@@ -188,14 +194,19 @@ def _reason(code: Optional[int], text: str, limit: float) -> str:
     return last or "The build ended with code %d and said nothing." % code
 
 
-def build_one(models: Path, out: Path, model: str, version: str, config: str = "", parameters: Optional[Dict[str, str]] = None,
-              cli: Optional[str] = None, limit: float = BUILD_LIMIT_S) -> Dict[str, Any]:
+def _source(models: Path, model: str, version: str) -> Path:
+    """The stored version, a plain file inside the models folder; ValueError for anything else."""
     source = Path(models) / model / version
-    root = Path(models).resolve()
     if (not _MODEL.fullmatch(model) or model in (".", "..") or not _VERSION.fullmatch(version)
             or (Path(models) / model).is_symlink() or source.is_symlink() or not source.is_file()
-            or not source.resolve().is_relative_to(root)):
+            or not source.resolve().is_relative_to(Path(models).resolve())):
         raise ValueError("source escapes models folder")
+    return source
+
+
+def build_one(models: Path, out: Path, model: str, version: str, config: str = "", parameters: Optional[Dict[str, str]] = None,
+              cli: Optional[str] = None, limit: float = BUILD_LIMIT_S) -> Dict[str, Any]:
+    source = _source(models, model, version)
     folder(out, model, version, config)
     before = read_state(out, model, version, config, parameters) or {}
     cut = int(before.get("interrupted") or 0) + (1 if before.get("state") in ("building", "lost") else 0)
@@ -228,6 +239,82 @@ def build_one(models: Path, out: Path, model: str, version: str, config: str = "
         shutil.rmtree(work, ignore_errors=True)
 
 
+def _pack_record(out: Path, model: str, version: str) -> Dict[str, Any]:
+    try:
+        rec = json.loads((folder(out, model, version) / "open.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return rec if isinstance(rec, dict) else {}
+
+
+def packed_file(out: Path, model: str, version: str, model_sha256: str, program: str) -> Optional[Tuple[Path, str, str]]:
+    """``(open.sc, its sha256, the name in the design)`` made of exactly this stored design by the program the editor has, else None.  The caller compares the
+    sha256 with the bytes it hands out."""
+    try:
+        d = folder(out, model, version)
+    except ValueError:
+        return None
+    rec, path = _pack_record(out, model, version), d / "open.sc"
+    if (rec.get("state") != "done" or rec.get("model_sha256") != model_sha256 or rec.get("program") != program
+            or not isinstance(rec.get("sha256"), str) or (d / "open.json").is_symlink() or path.is_symlink() or not path.is_file()):
+        return None
+    return path, rec["sha256"], str(rec.get("name") or "")
+
+
+def _is_text(path: Path) -> bool:
+    with open(path, "rb") as fh:
+        return fh.read(64).lstrip()[:1] == b"{"
+
+
+def to_pack(models: Path, out: Path) -> List[Tuple[str, str]]:
+    """The newest versions without ``open.sc``.  An original file of the program is opened as it is: nothing is made of it."""
+    return [(m, v) for m, v in newest(models)
+            if _pack_record(out, m, v).get("state") not in ("done", "failed") and _is_text(Path(models) / m / v)]
+
+
+def pack_one(models: Path, out: Path, model: str, version: str, cli: Optional[str] = None, limit: float = BUILD_LIMIT_S) -> Dict[str, Any]:
+    source = _source(models, model, version)
+    d = folder(out, model, version)
+    before = _pack_record(out, model, version)
+    cut = int(before.get("interrupted") or 0) + (1 if before.get("state") == "building" else 0)
+
+    def write(state: str, message: str = "", **more: Any) -> Dict[str, Any]:
+        rec = dict(more, state=state, message=message, interrupted=cut, at=round(time.time(), 3))
+        d.mkdir(parents=True, exist_ok=True)
+        tmp = d / ".open.tmp"
+        tmp.write_text(json.dumps(rec, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, d / "open.json")
+        return rec
+
+    if cut >= MAX_INTERRUPTED:
+        return write("failed", "It was cut off %d times before it finished, probably out of memory." % cut)
+    write("building")
+    work = Path(out) / ".work"
+    shutil.rmtree(work, ignore_errors=True)
+    done = work / "files"
+    try:
+        (work / "tmp").mkdir(parents=True)
+        cmd = [sys.executable, "-m", "motor_ai_sim.cad.solidcraft_build", str(source), str(done), "--packed"]
+        code, text = _run(cmd + (["--cli", cli] if cli else []), limit, dict(os.environ, TMPDIR=str(work / "tmp")))
+        if code or not (done / "open.json").is_file():
+            return write("failed", _reason(code, text, limit))
+        made = json.loads((done / "open.json").read_text(encoding="utf-8"))
+        os.replace(done / "open.sc", d / "open.sc")
+        rec = write("done", **made)
+    except SystemExit:                                          # `docker stop`: the next worker makes it
+        (d / "open.json").unlink(missing_ok=True)
+        raise
+    except (OSError, ValueError) as e:
+        return write("failed", "The file could not be written: %s" % e)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    versions = sorted(x for x in d.parent.iterdir() if x.is_dir() and not x.is_symlink() and re.fullmatch(r"v\d{4}", x.name))
+    for old in versions[:-KEEP_PACKED]:
+        for name in ("open.json", "open.sc"):
+            (old / name).unlink(missing_ok=True)
+    return rec
+
+
 def prune(out: Path, model: str, keep: int = KEEP) -> List[str]:
     """Remove the made files of old versions; they can be made again from the stored version."""
     d = Path(out) / model
@@ -250,6 +337,13 @@ def one_pass(models: Path, out: Path, cli: Optional[str] = None, all_versions: b
             continue
         n += 1
         print("%s -> %s %s" % (name, rec["state"], rec["message"][:300]), flush=True)
+    for model, version in to_pack(models, out):                 # after the files, for which somebody may wait
+        try:
+            rec = pack_one(models, out, model, version, cli=cli)
+        except OSError as e:
+            print("%s %s open.sc: %s" % (model, version, e), flush=True)
+            continue
+        print("%s %s open.sc -> %s %s" % (model, version, rec["state"], rec["message"][:300]), flush=True)
     return n
 
 
@@ -284,7 +378,7 @@ def main(argv=None) -> int:
         if len(a.version) != 2:
             ap.error("retry needs MODEL VERSION")
         d = folder(a.out, *a.version)
-        for f in [d / "state.json", *d.glob("configs/*/state.json")]:       # every configuration of this version
+        for f in [d / "state.json", d / "open.json", *d.glob("configs/*/state.json")]:       # every configuration of this version
             f.unlink(missing_ok=True)
         return 0
     a.out.mkdir(parents=True, exist_ok=True)

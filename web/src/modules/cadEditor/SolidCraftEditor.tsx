@@ -9,21 +9,25 @@ import { Box, LinearProgress, Typography, useTheme } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import { holdUnsaved } from '../../lib/unsavedPage';
 import { editorLook, loadPercent } from './parameterLogic';
-import { openingNeedsGuard, startupDeadline } from './editorLifecycle';
+import { openingNeedsGuard, startupDeadline, nameIn, withOwnName } from './editorLifecycle';
 import { renewKeptEditor } from './keptEditor';
 import type { ModelParameter, ParameterGraph } from './parameterLogic';
 
 const EDITOR = '/cad-editor/0.75.0/';
 const STARTUP_STALL_MS = 120_000;
 const MODEL_WORK_MS = 900_000;
+/** A copy with finished bodies opens in seconds; after this time without any news the design itself is opened. */
+const COPY_WORK_MS = 180_000;
 type SolidCraft = { request(method: string, params?: Record<string, unknown>): Promise<any>; execute(command: string, params?: Record<string, unknown>): Promise<any> };
 type EditorWindow = Window & typeof globalThis & { solidcraft?: SolidCraft };
 /** What the part is doing while it covers the editor; each is shown with its own time. */
 export type Stage = 'downloading' | 'starting' | 'opening' | 'rebuilding' | 'saving';
 /** `pending`: somebody touched the editor and it is not known yet whether the design changed. */
 export type EditorState = { phase: 'idle' | 'opening' | 'ready'; busy: boolean; pending: boolean };
-/** A design as text, or an original file which the editor fetches itself: `link` gives a fresh address each time it is asked. */
-export type LoadedDesign = { title: string; version: string } & ({ text: string } | { link: () => Promise<string> });
+/** A design as text, or a file which the editor fetches itself: `link` gives a good address each time it is asked, `file` is the name in it.
+ *  A copy with finished bodies has `source` too, the stored design itself, which is opened when the copy cannot be; `name` is the name in it. */
+export type LoadedDesign = { title: string; version: string } & ({ text: string }
+  | { link: () => Promise<string>; file?: string; name?: string; source?: () => Promise<string> });
 export type OpenWish = { version?: string } | null;
 
 export interface SolidCraftEditorHandle {
@@ -85,6 +89,8 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, Props>(functio
   const generation = React.useRef(0);
   const mounted = React.useRef(true);
   const design = React.useRef<LoadedDesign | null>(null);
+  /** the name the editor gave the design at the opening, and the one it has in the store */
+  const names = React.useRef<{ given: string; own?: string }>({ given: '' });
   const basedOn = React.useRef('');
   const savedRevision = React.useRef('');
   const lastObservedRevision = React.useRef('');
@@ -186,6 +192,17 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, Props>(functio
     if (still === generation.current) await opened(sdk, still);
   };
 
+  /** Starts the editor anew with this design. */
+  const restart = async (next: LoadedDesign, still: number) => {
+    const address = new URL(EDITOR, window.location.origin);
+    address.searchParams.set('embed', 'editor');
+    if ('link' in next) { fileUrl.current = await next.link(); address.searchParams.set('open', fileUrl.current); }
+    await renewKeptEditor(EDITOR);
+    if (still !== generation.current) return;
+    frameHandled.current = false;
+    setPhase('opening'); setFrameKey((old) => old + 1); setFrameSrc(address.href);
+  };
+
   // The editor is started once.  An original file (.sc) is named in its address, a design text is handed to it when it runs.
   const onFrameLoad = () => {
     const item = design.current;
@@ -201,31 +218,48 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, Props>(functio
         return fetchOwn(url === first ? await item.link() : input, init);
       };
     }
+    let running = false;
+    const source = 'link' in item ? item.source : undefined;
+    const limit = source ? COPY_WORK_MS : MODEL_WORK_MS;
     void guarded(async (still) => {
       const sdk = await waitClient(still);
       if (still !== generation.current) return;
+      running = true;
       enter('opening');
       if ('text' in item) { await importText(sdk, item.text, item.title, still); return; }
-      const stem = item.version.replace(/\.sc$/, '');
-      let idleUntil = Date.now() + MODEL_WORK_MS;
+      const file = item.file ?? item.version;
+      const stem = file.replace(/\.sc$/, '');
+      let idleUntil = Date.now() + limit;
       let lastStatus = '';
       while (mounted.current && generation.current === still && Date.now() < idleUntil) {
-        const ui = await bounded(sdk.request('ui.inspect'), MODEL_WORK_MS, tr('notReady'));
-        const docs = await bounded(sdk.execute('document.list'), MODEL_WORK_MS, tr('notReady'));
+        const ui = await bounded(sdk.request('ui.inspect'), limit, tr('notReady'));
+        const docs = await bounded(sdk.execute('document.list'), limit, tr('notReady'));
         if (generation.current !== still) return;
         const active = docs?.documents?.find((entry: any) => entry.active);
         if (!ui?.file_picker_busy && !docs?.start_page && active &&
-            (String(active.path ?? '').endsWith(`/${item.version}`) || active.name === stem)) break;
+            (String(active.path ?? '').endsWith(`/${file}`) || active.name === stem)) break;
         const status = JSON.stringify([ui?.file_picker_busy, docs?.start_page, active?.path, active?.name]);
-        if (status !== lastStatus) { lastStatus = status; idleUntil = Date.now() + MODEL_WORK_MS; }
-        const failure = await bounded(engineError(sdk), MODEL_WORK_MS, tr('notReady'));
+        if (status !== lastStatus) { lastStatus = status; idleUntil = Date.now() + limit; }
+        const failure = await bounded(engineError(sdk), limit, tr('notReady'));
         if (failure) throw new Error(failure);
         await wait(250);
       }
       if (mounted.current && generation.current === still && Date.now() >= idleUntil) throw new Error(tr('notReady'));
       if (generation.current === still) await opened(sdk, still);
     }, win.navigator.serviceWorker?.controller ? 'starting' : 'downloading')
-      .catch((e) => { if (mounted.current) { shut(); page.current.onError?.(message(e)); } });
+      .catch((e) => {
+        if (!mounted.current) return;
+        const fail = (reason: unknown) => { shut(); page.current.onError?.(message(reason)); };
+        if (!source || !running) { fail(e); return; }
+        // The copy could not be opened: the stored design itself, once, in an editor started anew.
+        void guarded(async (still) => {
+          const next = { title: item.title, version: item.version, text: await source() };
+          if (still !== generation.current) return;
+          design.current = next;
+          names.current = { given: next.title, own: nameIn(next.text) };
+          await restart(next, still);
+        }, 'opening').catch((reason) => { if (mounted.current) fail(reason); });
+      });
   };
 
   const start = (version?: string) => {
@@ -237,6 +271,7 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, Props>(functio
       const still = generation.current;
       unbind();
       design.current = next; basedOn.current = next.version;
+      names.current = 'link' in next ? { given: (next.file ?? '').replace(/\.sc$/, ''), own: next.name } : { given: next.title, own: nameIn(next.text) };
       savedRevision.current = ''; lastObservedRevision.current = '';
       setDirty(false); setPending(false);
       page.current.onParameters?.([], {});
@@ -246,13 +281,7 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, Props>(functio
           await importText(client(), next.text, next.title, still);
           return;
         }
-        const address = new URL(EDITOR, window.location.origin);
-        address.searchParams.set('embed', 'editor');
-        if ('link' in next) { fileUrl.current = await next.link(); address.searchParams.set('open', fileUrl.current); }
-        await renewKeptEditor(EDITOR);
-        if (still !== generation.current) return;
-      frameHandled.current = false;
-      setPhase('opening'); setFrameKey((old) => old + 1); setFrameSrc(address.href);
+        await restart(next, still);
       } catch (e) {
         if (still === generation.current) { shut(); page.current.onError?.(message(e)); }
       }
@@ -312,7 +341,7 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, Props>(functio
   const exported = async () => {
     const reply = await client().request('document.export');
     if (reply?.format !== 'json' || typeof reply.text !== 'string') throw new Error(tr('exportFailed'));
-    return reply;
+    return { ...reply, text: withOwnName(reply.text, names.current.given, names.current.own) };
   };
   React.useImperativeHandle(ref, () => ({
     save: (note) => guarded(async (still) => {

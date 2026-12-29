@@ -169,6 +169,7 @@ def test_giving_up_frees_the_right(client):
 
 def every_call(mid):
     return [("GET", "", None), ("POST", "", {"title": "x", "text": plate()}), ("GET", f"/{mid}/versions", None), ("GET", f"/{mid}/versions/1", None),
+            ("POST", f"/{mid}/versions/1/packed", {}),
             ("GET", f"/{mid}/right", None), ("POST", f"/{mid}/right", {}), ("POST", f"/{mid}/right/release", {"ticket": "t" * 43}),
             ("POST", f"/{mid}/projects", {"project_id": "proj2"}),
             ("PUT", f"/{mid}", {"ticket": "t" * 43, "based_on": 1, "text": plate(9.0)}), ("POST", f"/{mid}/publish", {"version": 1})]
@@ -560,6 +561,35 @@ def test_source_aliases_and_current_turn_are_denied(client):
     assert call(client, "admin", "GET", aliases[0], headers={"X-CAD-Ticket": first}).status_code == 200
     assert call(client, "admin", "POST", f"/{mid}/right/release", json={"ticket": first}).status_code == 200
     assert call(client, "admin", "GET", aliases[0], headers={"X-CAD-Ticket": first}).status_code == 403
+
+
+def test_the_packed_copy_needs_the_same_turn_as_the_source_and_is_traced(client):
+    mid = new(client)
+    path, headers = f"/{mid}/versions/1/packed", {"X-CAD-Ticket": ticket(client, mid)}
+    assert call(client, "admin", "POST", path, json={}, headers=headers).status_code == 404            # none yet: the page opens the text
+    source, body = next(client.models.glob("*/v0001.sc")), b"PK synthetic"
+    built = client.models.parent / "project_files" / mid / "v0001"
+    built.mkdir(parents=True)
+    (built / "open.sc").write_bytes(body)
+    record = {"state": "done", "name": "../Мотор 80/12 v3", "model_sha256": hashlib.sha256(source.read_bytes()).hexdigest(), "program": "0.75.0",
+              "sha256": hashlib.sha256(body).hexdigest(), "bytes": len(body)}
+    (built / "open.json").write_text(json.dumps(record))
+    before = audit(client)
+    assert call(client, "admin", "POST", path, json={}).status_code == 403                             # no turn
+    assert call(client, "admin", "POST", path, json={}, headers={"X-CAD-Ticket": "t" * 43}).status_code == 403
+    for who in ("staff", "reader", "owner", "customer"):
+        assert call(client, who, "POST", path, json={}, headers=headers).status_code == 403
+    for who in ("factory", "outsider"):
+        assert call(client, who, "POST", path, json={}, headers=headers).status_code == 404
+    assert audit(client) == before
+    got = call(client, "admin", "POST", path, json={}, headers=headers)
+    assert got.status_code == 200 and got.json()["number"] == 1 and got.json()["path"].endswith("/80_12_v3.sc")
+    assert got.json()["name"] == "../Мотор 80/12 v3"                                                    # the page puts it back at the next save
+    assert client.get(got.json()["path"]).content == body
+    (built / "open.json").write_text(json.dumps({**record, "model_sha256": "0" * 64}))
+    assert call(client, "admin", "POST", path, json={}, headers=headers).status_code == 404
+    source.write_text(plate(9.0))                                                                      # a damaged version is never opened
+    assert call(client, "admin", "POST", path, json={}, headers=headers).status_code == 500
 
 
 def test_view_needs_matching_source_and_output_hashes_and_hides_diagnostics(client):

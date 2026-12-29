@@ -9,7 +9,11 @@ gate of ``auth``); the editor's ticket and the catalogue values stay with the ad
 
 The STEP and the 3-D view of a version are made by a worker of its own (``cad.solidcraft_queue``) in the folder ``files`` beside
 ``models``; here they are only read, by administrators.  One model may serve several configurations of a motor (``configs`` in
-``model.json``): then the files are asked for with ``?config=``."""
+``model.json``): then the files are asked for with ``?config=``.
+
+The same worker packs the newest version with its finished bodies (``open.sc``), so the editor need not build every step again.  A ticket asked
+for with ``packed`` holds that copy when it was made of exactly the stored design by the program of the editor; the stored version stays the
+only original."""
 from __future__ import annotations
 
 import datetime
@@ -35,6 +39,7 @@ from motor_ai_sim import auth
 from motor_ai_sim import json_store
 from motor_ai_sim.auth import require_admin
 from motor_ai_sim.cad import solidcraft_queue
+from motor_ai_sim.cad.solidcraft import PINNED_VERSION
 from motor_ai_sim.workspace import shared_root
 
 log = logging.getLogger(__name__)
@@ -44,6 +49,7 @@ MAX_NOTE = 200
 MAX_SESSION = 60
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
 _NAME = re.compile(r"^v\d{4}\.sc$")
+_OPEN_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}\.sc$")
 _HEADERS = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
 
 
@@ -213,6 +219,45 @@ def _ticket_path() -> Path:
     return _models().parent / ".tickets"
 
 
+def _new_ticket(mid: str, name: str, fill) -> str:
+    """The address, good for 120 s, of the bytes ``fill(path)`` puts beside the ticket."""
+    root = _ticket_path()
+    root.mkdir(parents=True, exist_ok=True)
+    _prune_tickets(root)
+    token = secrets.token_urlsafe(32)
+    held = root / (token + ".sc")
+    try:
+        fill(held)
+        _atomic(root / token, json.dumps({"model": mid, "name": name, "expires": time.time() + 120}, separators=(",", ":")).encode())
+    except BaseException:
+        held.unlink(missing_ok=True)
+        raise
+    return f"/api/cad-editor/open/{token}/{name}"
+
+
+def packed_ticket(mid: str, name: str, content_sha256: str) -> tuple[str, str] | None:
+    """``(address, name of the design)`` of the packed copy of one stored version, None where there is none of exactly this design.  The caller
+    has checked who asks.  The editor names a design after its file, so the address ends with the design's own name, as far as an address can."""
+    out = _models().parent / ("project_files" if mid.startswith("prj-") else "files")
+    found = solidcraft_queue.packed_file(out, mid, name, content_sha256, PINNED_VERSION)
+    if found is None:
+        return None
+    path, sha, own = found
+    file = (re.sub(r"[^A-Za-z0-9._-]+", "_", own).strip("._-")[:90] or "model") + ".sc"
+
+    def fill(held: Path) -> None:
+        data = path.read_bytes()
+        if hashlib.sha256(data).hexdigest() != sha:
+            raise ValueError("the packed file is damaged")
+        _atomic(held, data)
+
+    try:
+        return _new_ticket(mid, file, fill), own
+    except (OSError, ValueError) as error:                      # the stored version is opened instead
+        log.error("cad editor: packed file of %s %s: %s", mid, name, error)
+        return None
+
+
 def _prune_tickets(root: Path) -> None:
     now = time.time()
     for path in root.iterdir():
@@ -259,29 +304,23 @@ def list_models(_user: dict = Depends(admin_or_agent)):
 
 @router.post("/models/{mid}/ticket")
 def ticket(mid: str, body: dict = Body(default={}), _admin: dict = Depends(require_admin)):
+    """``{"version"?, "packed"?}``: the address of the stored file, or with ``packed`` of its packed copy (``packed`` in the answer says which)."""
     p, _ = _model(mid)
-    token = secrets.token_urlsafe(32); _ticket_path().mkdir(parents=True, exist_ok=True)
-    _prune_tickets(_ticket_path())
     # The ticket holds the bytes it was made for, whatever happens to the name.
     with _model_lock(p):
         versions = _versions(p)
         name = str((body or {}).get("version") or (versions[-1].name if versions else ""))
         target = _file(p, name)
-        os.link(target, _ticket_path() / (token + ".sc"))
-        record = json.dumps({"model": mid, "name": name, "expires": time.time() + 120}, separators=(",", ":")).encode()
-        try:
-            _atomic(_ticket_path() / token, record)
-        except Exception:
-            (_ticket_path() / (token + ".sc")).unlink(missing_ok=True)
-            raise
-    return JSONResponse({"path": f"/api/cad-editor/open/{token}/{name}",
-                         "version": name, "expires_in": 120}, headers=_HEADERS)
+        made = packed_ticket(mid, name, hashlib.sha256(target.read_bytes()).hexdigest()) if (body or {}).get("packed") is True else None
+        address = made[0] if made else _new_ticket(mid, name, lambda held: os.link(target, held))
+    return JSONResponse({"path": address, "version": name, "packed": made is not None, **({"name": made[1]} if made else {}), "expires_in": 120},
+                        headers=_HEADERS)
 
 
 @router.get("/open/{token}/{name}")
 def open_file(token: str, name: str):
     if not re.fullmatch(r"[A-Za-z0-9_-]{43}", token): raise HTTPException(404, "invalid ticket", headers=_HEADERS)
-    if not _NAME.fullmatch(name): raise HTTPException(404, "file not found", headers=_HEADERS)
+    if not _OPEN_NAME.fullmatch(name): raise HTTPException(404, "file not found", headers=_HEADERS)
     tp = _ticket_path() / token
     if not tp.is_file() or not tp.resolve().is_relative_to(_ticket_path().resolve()):
         raise HTTPException(404, "invalid ticket", headers=_HEADERS)
@@ -292,7 +331,8 @@ def open_file(token: str, name: str):
             or rec.get("name") != name):
         raise HTTPException(404, "expired ticket", headers=_HEADERS)
     try:
-        _model(str(rec.get("model", "")))
+        mid = str(rec.get("model", ""))
+        _project_model(mid) if mid.startswith("prj-") else _model(mid)
     except HTTPException:
         raise HTTPException(404, "invalid ticket", headers=_HEADERS)
     target = _ticket_path() / (token + ".sc")

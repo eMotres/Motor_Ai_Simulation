@@ -3,7 +3,7 @@
 import { Box, Chip, Paper, Table, TableBody, TableCell, TableHead, TableRow, Tooltip, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import type { EvaluationResult } from '../types';
-import { bearingRows, lubricationRows, minerRows, ratingRows, reasonParts, show, showField } from '../view';
+import { bearingRows, lubricationRows, minerRows, ratingRows, reasonParts, show, showField, toothRootNotRatedNames } from '../view';
 import { Lbl, StateChip } from './parts';
 import { TONE_COLOUR } from './tone';
 
@@ -148,14 +148,19 @@ export default function Results({ result, isPoint }: { result: EvaluationResult;
       {!isPoint && result.preset_evaluation && (
         <Paper variant="outlined" sx={{ p: 1, borderColor: 'var(--line)', overflowX: 'auto' }}>
           <Table size="small" data-testid="gears-checks">
-            <TableHead><TableRow>{head('criterion')}{head('actual')}{head('limit')}<TableCell sx={cell} /><TableCell sx={cell} /></TableRow></TableHead>
+            <TableHead><TableRow>{head('criterion')}<TableCell sx={cell} />{head('actual')}{head('limit')}<TableCell sx={cell} /></TableRow></TableHead>
             <TableBody>
               {result.preset_evaluation.checks.map((c) => (
                 <TableRow key={c.criterion}>
                   <TableCell sx={cell}>{t(`criterion.${c.criterion}`, { defaultValue: c.criterion })}</TableCell>
+                  <TableCell sx={{ ...cell, whiteSpace: 'normal', overflowWrap: 'anywhere', minWidth: { xs: 145, sm: 0 }, maxWidth: { xs: 180, sm: 'none' } }}><StateChip state={c.state} />{(c.criterion === 'S_F_duty' || c.criterion === 'S_F_static') && (() => {
+                    const names = toothRootNotRatedNames(c.flags ?? [], result.stage_results?.length ?? 0,
+                      (role) => t(`toothRole.${role}`, { defaultValue: role }));
+                    if (!names.length) return null;
+                    return <Tooltip title={t('toothRootNotRatedTip')}><span style={{ marginLeft: 6, color: TONE_COLOUR.failed }}>{t('toothRootNotRated', { roles: names.join(', ') })}</span></Tooltip>;
+                  })()}</TableCell>
                   <TableCell sx={{ ...cell, textAlign: 'right' }}><Value s={showField(c, 'actual_value', 3)} /></TableCell>
                   <TableCell sx={{ ...cell, textAlign: 'right' }}><Value s={showField(c, 'limit_value', 3)} /> {c.unit !== '-' ? c.unit : ''}</TableCell>
-                  <TableCell sx={cell}><StateChip state={c.state} /></TableCell>
                   <TableCell sx={{ ...cell, color: c.passed ? TONE_COLOUR.ok : TONE_COLOUR.failed }}>{c.passed ? t('passed') : t('notPassed')}</TableCell>
                 </TableRow>
               ))}

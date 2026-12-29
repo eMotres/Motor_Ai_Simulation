@@ -1880,8 +1880,19 @@ class Gearbox:
 
         min_sh_duty = math.inf
         min_sf_duty = math.inf
+        sf_unrated_flags: set[str] = set()
         sh_states: List[ValidityState] = [ev.chain_kinematics.state for ev in bin_evals]
         sf_states: List[ValidityState] = list(sh_states)
+
+        def include_root_ratings(stage, pair, roles):
+            """Include each rated tooth and identify every missing root rating."""
+            nonlocal min_sf_duty
+            for role, rating in zip(roles, (pair.gear1_rating, pair.gear2_rating)):
+                sf_states.append(rating.bending_state)
+                if rating.S_F is None:
+                    sf_unrated_flags.add(f"tooth_root_not_rated:{stage.name}.{role}")
+                else:
+                    min_sf_duty = min(min_sf_duty, rating.S_F)
 
         worst_idx = max(
             range(len(spec_use.bins)),
@@ -1925,10 +1936,7 @@ class Gearbox:
                     min_sh_duty = min(min_sh_duty, pr.min_S_H)
                     sh_states.append(pr.gear1_rating.pitting_state)
                     sh_states.append(pr.gear2_rating.pitting_state)
-                    if pr.min_S_F is not None:
-                        min_sf_duty = min(min_sf_duty, pr.min_S_F)
-                    sf_states.append(pr.gear1_rating.bending_state)
-                    sf_states.append(pr.gear2_rating.bending_state)
+                    include_root_ratings(st_spec, pr, ("gear1", "gear2"))
 
                     n1_cpm = abs(sr.kinematics.member_speeds_rpm["gear1"])
                     n2_cpm = abs(sr.kinematics.member_speeds_rpm["gear2"])
@@ -2107,9 +2115,10 @@ class Gearbox:
                     for pr_item in (r_sp, r_pr):
                         min_sh_duty = min(min_sh_duty, pr_item.min_S_H)
                         sh_states.extend([pr_item.gear1_rating.pitting_state, pr_item.gear2_rating.pitting_state])
-                        sf_states.extend([pr_item.gear1_rating.bending_state, pr_item.gear2_rating.bending_state])
-                        if pr_item.min_S_F is not None:
-                            min_sf_duty = min(min_sf_duty, pr_item.min_S_F)
+                        mesh_roles = (("sun", "planet1" if is_comp_st else "planet")
+                                      if pr_item is r_sp else
+                                      (("planet2", "ring") if is_comp_st else ("planet", "ring")))
+                        include_root_ratings(st_spec, pr_item, mesh_roles)
 
                     sp_rpm = sr.kinematics.member_speeds_rpm
                     # Carrier-frame engagement counting (ASTRA_DESIGN_REVIEW.md Q2)
@@ -2449,10 +2458,12 @@ class Gearbox:
             min_S_F_duty=sf_val,
             min_S_H_duty=sh_val,
             S_F_duty_state=sf_st,
+            S_F_duty_flags=sorted(sf_unrated_flags),
             S_H_duty_state=sh_st,
             min_S_F_static=static_sf,
             min_S_H_static=static_sh,
             S_F_static_state=static_sf_state,
+            S_F_static_flags=sorted(sf_unrated_flags),
             S_H_static_state=static_sh_state,
             gear_life_h=min_gear_life_h,
             gear_life_state=gear_life_st,
@@ -2571,9 +2582,14 @@ class Gearbox:
                     prev=found.get(key)
                     if prev is None: found[key]=rec
                     else:
-                        # The static check takes the higher stress; the fatigue part the mesh with the larger damage
-                        # (the two meshes of a planet have their own lubricant factors).
-                        static=rec if rec.stress_peak_MPa>prev.stress_peak_MPa else prev
+                        # Static safety is the smallest rated value; retain the
+                        # stress that produced the displayed value and combine
+                        # state/pass coverage from both engagements.
+                        rated_static = [r for r in (prev, rec) if r.static_safety is not None]
+                        static = min(rated_static, key=lambda r: r.static_safety) if rated_static else max((prev, rec), key=lambda r: r.stress_peak_MPa)
+                        static = replace(static,
+                            static_state=worst_state([prev.static_state, rec.static_state]),
+                            static_passed=prev.static_passed and rec.static_passed)
                         fatigue=max((prev,rec),key=lambda r:(r.damage_D is None,r.damage_D or 0.,r.stress_peak_MPa))
                         found[key]=replace(static,capacity_cycles=fatigue.capacity_cycles,damage_D=fatigue.damage_D,
                             fatigue_state=fatigue.fatigue_state,state=worst_state([static.static_state,fatigue.fatigue_state]),

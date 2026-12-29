@@ -14,6 +14,8 @@ signature is ``chat_calls``.
                                                                 docs/CHAT_TRANSLATE.md)
     POST /api/integrations/chat/projects/activity               when the last message was written in the rooms of these projects: one of
                                                                 them in use is not archived (``project_auto_archive``)
+    POST /api/integrations/chat/projects/productions            which pages stand beside a room for this person: the project, and the
+                                                                productions of its motors (``chat_productions``)
 
 AeroStator decides per call, per person and per file, by the rules of the project page; the chat's own roles add nothing.  Closed here
 in addition: price-restricted and archived files, for everybody.  A project answers only while an admin has linked it to the chat
@@ -242,6 +244,28 @@ async def projects_activity(request: Request):
     except (OSError, json_store.StoreUnreadable) as e:
         log.warning("activity of the chat rooms not kept (%s: %s)", type(e).__name__, e)
         return _refusal(CC.Refused(503, "unavailable"))
+
+
+@router.post("/projects/productions")
+async def project_productions(request: Request):
+    """Independent of "Files in the chat": no file and no title leaves with this answer."""
+    from motor_ai_sim import chat_productions
+    try:
+        raw = await CC.read_body(request, _MAX_SEARCH)
+        d = _body(raw)
+        n, project = d.get("n"), d.get("project")
+        by = "person" if "person" in d else "email"
+        who = d.get(by)
+        CC.verify("POST", CC.target_of(request), request.headers, n if isinstance(n, str) else "", raw)
+        if set(d) != {"n", by, "project"} or not isinstance(who, str) or not who.strip() or len(who) > 254 \
+                or not isinstance(project, str) or not project or len(project) > 128:
+            raise CC.Refused(422, "bad_request")
+
+        def read() -> Dict[str, Any]:
+            return chat_productions.pages(CC.person(who) if by == "person" else CC.person_at(who), project)
+        return JSONResponse(await run_in_threadpool(read), headers=_NO_STORE)
+    except CC.Refused as e:
+        return _refusal(e)
 
 
 @router.post("/people/search")

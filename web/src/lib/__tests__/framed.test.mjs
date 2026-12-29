@@ -108,6 +108,25 @@ t('outside a frame nothing changes', () => {
   } finally { delete g.window; }
 });
 
+t('the chat is told which page its window shows: the address, to the chat alone', () => {
+  const g = globalThis;
+  const sent = [];
+  const win = { location: { href: 'https://a.example/projects/p-1', pathname: '/projects/p-1', search: '' }, history: { state: null, replaceState() {} },
+    parent: { postMessage: (m, to) => sent.push([m, to]) } };
+  win.self = win; win.top = win;
+  g.window = win;
+  try {
+    F.showFramedAddress('/projects/p-2');
+    assert.deepEqual(sent, []);                                          // an ordinary tab tells nobody
+    win.top = {};
+    F.showFramedAddress('/projects/p-2/model3d?item=x');
+    F.tellFrameHost('/production/Die%20one/L12');
+    for (const other of ['/', '/projects', '/preferences', null]) F.tellFrameHost(other);
+    assert.deepEqual(sent, [[{ aerostatorPage: '/projects/p-2/model3d' }, 'https://chat.aerostator.com'], [{ aerostatorPage: '/production/Die%20one/L12' }, 'https://chat.aerostator.com']]);
+  } finally { delete g.window; }
+  assert.ok(readFileSync(new URL('../../../../deploy/nginx.conf', import.meta.url), 'utf8').includes(`frame-ancestors ${F.FRAME_HOST}`));
+});
+
 t('the frame starts on the page of its address and keeps an address it may be reloaded on', () => {
   assert.equal(F.framedStartTab('/projects/p-1/documents'), 'development');
   assert.equal(F.framedStartTab('/production/a/b/bom'), 'production');

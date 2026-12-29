@@ -45,6 +45,8 @@ export const PanelHeader: React.FC<HeaderProps> = ({ label, tabs, testId }) => {
       bgcolor: 'background.paper', borderBottom: '1px solid', borderColor: 'divider', flexShrink: 0,
       // an open project shows its own name here: the name of the top tab beside it says nothing (owner 2026-12-28)
       '&:has([data-header-title]) > [data-header-label]': { display: 'none' },
+      // no label (the chat's frame): nothing may stand on a line of its own beside wide tabs
+      ...(label ? {} : { '&:has([data-header-right]:empty) > [data-header-spacer]': { display: 'none' } }),
       // phone width, a panel with sub-tabs and no actions (a project, a production): the label row held only the name of the top tab
       // that is already underlined above it, 40 px of a 780 px screen - the sub-tabs row is the header there (mobile audit 2026-11)
       '@media (max-width:599.95px)': {
@@ -56,7 +58,7 @@ export const PanelHeader: React.FC<HeaderProps> = ({ label, tabs, testId }) => {
         '&:has([data-testid="motors-controls"]) > [data-header-right]': { flex: '1 1 100%', justifyContent: 'flex-start' },
       },
     }}>
-      <Typography data-header-label variant="subtitle2" sx={{ whiteSpace: 'nowrap' }}>{label}</Typography>
+      {label && <Typography data-header-label variant="subtitle2" sx={{ whiteSpace: 'nowrap' }}>{label}</Typography>}
       {/* phone width: the tabs take their own full-width line under label + actions */}
       <Box ref={setTabs} data-header-tabs sx={{ order: { xs: 3, sm: 0 }, flex: { xs: '1 1 100%', sm: '0 1 auto' }, minWidth: 0, '&:empty': { display: 'none' } }}>
         {tabs}

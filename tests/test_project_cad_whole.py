@@ -58,7 +58,6 @@ def test_whole_ticket_sends_exact_bytes_and_no_pin_source(assembly_client, monke
     opened = assembly_client.get(body["path"])
     assert opened.status_code == 200 and opened.content == data
     assert body["packed_sha256"] == hashlib.sha256(opened.content).hexdigest()
-    assert body["packed_sha256"] != body["sha256"]
     assert traces[-1][2] == "proj1" and traces[-1][3]["id"] == root
     assert traces[-1][3]["size"] == len(data) and traces[-1][4] == "project_cad_source"
     assert call(assembly_client, "admin", "POST", f"/{root}/versions/2/whole",

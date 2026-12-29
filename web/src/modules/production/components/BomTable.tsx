@@ -1,11 +1,11 @@
 /**
  * BOM table with cost breakdown, pricing, and integrated part details.
  * Requirement F: The BOM tab is the single place for parts.
- * Clicking any BOM row opens a detail panel BELOW the BOM table with full part information,
+ * Clicking any BOM row opens a detail panel BESIDE the BOM table (below it in a narrow window) with full part information,
  * drawing previews + downloads, optional STEP, linked docs, discussions, and editor controls.
  * Deep link ?part=<id> is supported and preserved.
  */
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Box,
   Button,
@@ -94,6 +94,8 @@ import type {
   Thread,
 } from '../types';
 import { NARROW } from '../../../lib/narrowLayout';
+import { useViewportWidth } from '../../../components/common/useNarrow';
+import { bomBeside } from '../bomBeside';
 
 const PRESET_EXTRAS: Array<{ en: string; zh: string; defaultAmount: number }> = [
   { en: 'Packaging', zh: '包装', defaultAmount: 15 },
@@ -241,16 +243,11 @@ const BomTable: React.FC<BomTableProps> = ({
   const rowNumbers = useMemo(() => bomRowNumbers(draftRows, serviceIds), [draftRows, serviceIds]);
   const serviceCount = serviceGroups.reduce((n, g) => n + g.items.length, 0);
   const showAssembly = !tooling && hasCostAccess && (canAssembly || !!asmSaved);
-  const servicesHeader = !tooling && (serviceGroups.length > 0 || (hasCostAccess && (extras.length > 0 || canPrice || showAssembly))) ? (
-    <TableRow key="services" data-testid="bom-services" sx={{ bgcolor: 'var(--panel)', '& td': { borderTop: '2px solid var(--line-soft)' } }}>
-      <TableCell colSpan={11 + (hasCostAccess ? 4 : 0)} sx={{ fontWeight: 700 }}>{t('bom.servicesHeader')}</TableCell>
-    </TableRow>
-  ) : null;
   const catLabel = (id: string) => { const c = categoryById(cats, id); return c ? (catLang === 'zh' ? c.zh : c.en) : ''; };
   // the row's tint in the category colour: a light mix that keeps the text contrast in both themes (the left bar and the legend carry the name)
   const catTint = (partId: string) => { const c = cats ? categoryById(cats, categoryOf(cats, partId).id) : undefined; return c && c.id !== 'other' ? `color-mix(in srgb, ${c.colour} 9%, transparent)` : undefined; };
 
-  // Selected part or extra for the bottom detail panel + deep linking
+  // Selected part or extra for the detail panel + deep linking
   const [selectedPartId, setSelectedPartId] = useState<string | null>(() => {
     try {
       const params = new URLSearchParams(window.location.search);
@@ -261,7 +258,11 @@ const BomTable: React.FC<BomTableProps> = ({
   });
   const [selectedExtraId, setSelectedExtraId] = useState<string | null>(null);
 
-  // A part is selected (a row click, ?part= in the address, "open in BOM"): its card sits BELOW the whole table, so it is brought to the top of the visible area under
+  // The opened part stands to the RIGHT of the list (owner 2026-12-29); the list then keeps its main columns only.  In a narrow window it stays below.
+  const layout = bomBeside(useViewportWidth(), view === 'table' && !factory);
+  const tableRef = useRef<HTMLDivElement | null>(null);
+  const rowAt = useRef<{ id: string; top: number } | null>(null);                              // where the clicked row stood: it stays there when the list changes its width
+  // Below the table (a narrow window): the card is brought to the top of the visible area under
   // the sticky bar once it has mounted - also when the selection moves from one part to another; closing it (the X) brings the row it came from back into view.
   const cardRef = useRef<HTMLDivElement | null>(null);
   const shownCard = useRef<string | null>(null);
@@ -277,7 +278,7 @@ const BomTable: React.FC<BomTableProps> = ({
   useEffect(() => {
     const was = shownCard.current;
     shownCard.current = cardPartId;
-    if (factory) return undefined;                                                          // the card stands beside the list: nothing to scroll to
+    if (factory || layout.beside) return undefined;                                         // the card stands beside the list: nothing to scroll to
     if (cardPartId && cardPartId !== was) {
       const id = window.requestAnimationFrame(() => scrollInto(cardRef.current, 56));         // after the card has mounted
       return () => window.cancelAnimationFrame(id);
@@ -290,7 +291,26 @@ const BomTable: React.FC<BomTableProps> = ({
     return undefined;
   }, [cardPartId]);
 
+  const scroller = (el: Element | null): HTMLElement | null => {
+    let box = el?.parentElement ?? null;
+    while (box && !/(auto|scroll)/.test(getComputedStyle(box).overflowY)) box = box.parentElement;
+    return box;
+  };
+  const partRow = (id: string) => tableRef.current?.querySelector(`[data-part-row="${CSS.escape(id)}"]`) ?? null;
+  const keepRow = (id: string) => { const el = layout.beside ? partRow(id) : null; rowAt.current = el ? { id, top: el.getBoundingClientRect().top } : null; };
+  useLayoutEffect(() => {
+    const was = rowAt.current;
+    rowAt.current = null;
+    const el = was ? partRow(was.id) : null;
+    const box = scroller(el);
+    if (was && el && box) box.scrollTop += el.getBoundingClientRect().top - was.top;
+  }, [selectedPartId, selectedExtraId]);
+  // a link to a part (?part=, "open in BOM") brings its row into view once; a click never moves the list
+  const linkedRow = useRef(selectedPartId);
+  useEffect(() => { if (linkedRow.current && layout.beside) partRow(linkedRow.current)?.scrollIntoView({ block: 'center' }); }, []);
+
   const handleRowClick = (partId: string) => {
+    keepRow(partId);
     const next = selectedPartId === partId ? null : partId;
     setSelectedPartId(next);
     setSelectedExtraId(null);
@@ -656,11 +676,38 @@ const BomTable: React.FC<BomTableProps> = ({
         loadProcurement();
         ctx.reload();
       }}
+      beside={layout.beside}
       onClose={() => handleRowClick(selectedPart.id)}
       onShowIn3D={tooling ? undefined : onShowIn3D}
     />
   ) : null;
   const selectedExtra = selectedExtraId ? extras.find((x) => x.id === selectedExtraId) : null;
+  const compact = !factory && layout.beside && !!(selectedPart || selectedExtra);   // the list beside an opened card
+  const headSpan = compact ? 5 : 9;                                                            // the cells before the prices
+  const allSpan = compact ? (layout.money && hasCostAccess ? 7 : 5) : 11 + (hasCostAccess ? 4 : 0);
+  const servicesHeader = !tooling && (serviceGroups.length > 0 || (hasCostAccess && (extras.length > 0 || canPrice || showAssembly))) ? (
+    <TableRow key="services" data-testid="bom-services" sx={{ bgcolor: 'var(--panel)', '& td': { borderTop: '2px solid var(--line-soft)' } }}>
+      <TableCell colSpan={allSpan} sx={{ fontWeight: 700 }}>{t('bom.servicesHeader')}</TableCell>
+    </TableRow>
+  ) : null;
+  const card = (
+    <>
+      {selectedPart && !factory && (
+        <Box ref={cardRef} data-testid="part-card" sx={{ mt: compact ? 0 : 1.5 }}>
+          {partPanel}
+        </Box>
+      )}
+      {selectedExtra && (
+        <Box data-testid="extra-card" sx={{ mt: compact ? 0 : 1.5 }}>
+          <ExtraDetailPanel
+            extra={selectedExtra}
+            currency={selectedExtra.currency || DEFAULT_CURRENCY}
+            onClose={() => setSelectedExtraId(null)}
+          />
+        </Box>
+      )}
+    </>
+  );
 
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
@@ -759,6 +806,9 @@ const BomTable: React.FC<BomTableProps> = ({
           ]} />
       )}
 
+      {/* the list, and the opened part to the right of it */}
+      <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 1.5 }}>
+      <Box ref={tableRef} data-testid="bom-list" sx={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0, ...(compact ? { flex: `0 0 ${layout.listWidth}px`, width: layout.listWidth } : { flex: 1 }) }}>
       {/* Main BOM Table */}
       {/* overflow 'clip' (not 'hidden'): keeps the rounded corners without becoming a scroll box, so the header can stick */}
       {/* Phone: the table keeps readable columns and the Paper scrolls sideways (the sticky header gives way there). */}
@@ -772,7 +822,10 @@ const BomTable: React.FC<BomTableProps> = ({
           '& th:nth-of-type(2), & td:nth-of-type(2)': { minWidth: 140 },
           // phone: the Paper is the sideways scroller, so a sticky header stuck 33 px into it and covered the first row; there it
           // stays in place (mobile audit 2026-11)
-          [NARROW]: { minWidth: 720, '& thead th': { position: 'static' } } }}>
+          [NARROW]: { minWidth: 720, '& thead th': { position: 'static' } },
+          // beside an opened part only the main columns stay: number, name, quantities, status, and the prices where there is room
+          ...(compact ? { '& th, & td': { px: 0.75 }, '& thead th, & tr[data-full-row] > td, & tr[data-part-row] > td': Object.fromEntries(layout.hidden(hasCostAccess).map((n) => [`&:nth-of-type(${n})`, { display: 'none' }])),
+            '& .bom-tail': { display: 'none' }, ...(layout.money ? {} : { '& .bom-money': { display: 'none' } }) } : {}) }}>
           <TableHead>
             <TableRow sx={{ bgcolor: 'var(--panel)' }}>
               <TableCell sx={{ width: cats ? 62 : 40 }}>#</TableCell>
@@ -806,7 +859,7 @@ const BomTable: React.FC<BomTableProps> = ({
               g === serviceGroups[0] ? servicesHeader : null,
               showGroups ? (
                 <TableRow key={`group-${g.id}`} data-testid="bom-group" sx={{ bgcolor: 'var(--panel)' }}>
-                  <TableCell colSpan={11 + (hasCostAccess ? 4 : 0)} sx={{ fontWeight: 600 }}>{t('bom.groupHeader', { label: t(`bom.group.${g.id}`), count: g.items.length })}{!tooling && isServiceCategory(g.id) && <HelpTip title={t('bom.servicePriceTip')} />}</TableCell>
+                  <TableCell colSpan={allSpan} sx={{ fontWeight: 600 }}>{t('bom.groupHeader', { label: t(`bom.group.${g.id}`), count: g.items.length })}{!tooling && isServiceCategory(g.id) && <HelpTip title={t('bom.servicePriceTip')} />}</TableCell>
                 </TableRow>
               ) : null,
               ...g.items.map(({ row: r, index: i }) => {
@@ -851,7 +904,7 @@ const BomTable: React.FC<BomTableProps> = ({
                         ),
                       }}
                       sx={{
-                        width: 135,
+                        width: compact ? 104 : 135,
                         '& .MuiInputBase-input': {
                           textAlign: 'right',
                           color: unitPrice === null ? '#f87171' : undefined,
@@ -1016,9 +1069,9 @@ const BomTable: React.FC<BomTableProps> = ({
             {serviceGroups.length === 0 && servicesHeader}
             {/* Assembly cost: the production's ONE entry per motor, entered by the factory's named member (owner 2026-12-01) */}
             {showAssembly && (
-              <TableRow sx={{ bgcolor: 'rgba(245, 158, 11, 0.07)' }} data-testid="assembly-cost-row">
+              <TableRow className="bom-money" sx={{ bgcolor: 'rgba(245, 158, 11, 0.07)' }} data-testid="assembly-cost-row">
                 <TableCell sx={{ color: 'var(--text-4)', borderLeft: '3px solid #f59e0b' }}>{`S${serviceCount + 1}`}</TableCell>
-                <TableCell colSpan={8}>
+                <TableCell colSpan={compact ? 4 : 8}>
                   <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, flexWrap: 'wrap' }}>
                     <span>{t('costs.assemblyCost')}</span>
                     <HelpTip title={t('costs.assemblyCostTip')} />
@@ -1042,8 +1095,8 @@ const BomTable: React.FC<BomTableProps> = ({
                 <TableCell align="right" sx={{ whiteSpace: mixedCurrencies ? 'normal' : 'nowrap' }}>
                   {totalsText((c) => c.order_assembly_total ?? 0)}
                 </TableCell>
-                <TableCell sx={{ color: 'var(--text-2)' }}>{asmAmount.trim() === '' ? '' : asmCurrency}</TableCell>
-                <TableCell colSpan={2} sx={{ color: 'var(--text-4)' }}>—</TableCell>
+                <TableCell className="bom-tail" sx={{ color: 'var(--text-2)' }}>{asmAmount.trim() === '' ? '' : asmCurrency}</TableCell>
+                <TableCell className="bom-tail" colSpan={2} sx={{ color: 'var(--text-4)' }}>—</TableCell>
               </TableRow>
             )}
 
@@ -1057,6 +1110,7 @@ const BomTable: React.FC<BomTableProps> = ({
               return (
                 <TableRow
                   key={extra.id}
+                  data-full-row
                   hover
                   onClick={() => handleExtraRowClick(extra.id)}
                   sx={{
@@ -1108,7 +1162,7 @@ const BomTable: React.FC<BomTableProps> = ({
                             </InputAdornment>
                           ),
                         }}
-                        sx={{ width: 135, '& .MuiInputBase-input': { textAlign: 'right' }, '& .MuiInputBase-root': { pr: 0.75 } }}
+                        sx={{ width: compact ? 104 : 135, '& .MuiInputBase-input': { textAlign: 'right' }, '& .MuiInputBase-root': { pr: 0.75 } }}
                       />
                     ) : (
                       <span style={{ whiteSpace: 'nowrap' }}>{formatMoney(extra.amount, extraCur)}</span>
@@ -1159,9 +1213,9 @@ const BomTable: React.FC<BomTableProps> = ({
 
             {/* Inline Add Extra Row for editors */}
             {canPrice && hasCostAccess && (
-              <TableRow sx={{ bgcolor: 'rgba(56, 189, 248, 0.03)' }}>
+              <TableRow className="bom-money" sx={{ bgcolor: 'rgba(56, 189, 248, 0.03)' }}>
                 <TableCell sx={{ color: 'var(--text-4)' }}>+</TableCell>
-                <TableCell colSpan={13}>
+                <TableCell colSpan={compact ? 6 : 13}>
                   <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
                     <Button
                       size="small"
@@ -1202,8 +1256,8 @@ const BomTable: React.FC<BomTableProps> = ({
             {hasCostAccess && (
               <>
                 {/* Parts Subtotal */}
-                <TableRow sx={{ bgcolor: 'var(--panel)', borderTop: '2px solid var(--line-soft)' }}>
-                  <TableCell colSpan={9} sx={{ fontWeight: 600, color: 'var(--text-1)', pl: 2 }}>
+                <TableRow className="bom-money" sx={{ bgcolor: 'var(--panel)', borderTop: '2px solid var(--line-soft)' }}>
+                  <TableCell colSpan={headSpan} sx={{ fontWeight: 600, color: 'var(--text-1)', pl: 2 }}>
                     {t('costs.partsSubtotal')}
                   </TableCell>
                   <TableCell align="right" sx={{ fontWeight: 600, color: 'var(--text-0)', whiteSpace: mixedCurrencies ? 'normal' : 'nowrap' }}>
@@ -1213,14 +1267,14 @@ const BomTable: React.FC<BomTableProps> = ({
                   <TableCell align="right" sx={{ fontWeight: 600, color: 'var(--text-0)', whiteSpace: mixedCurrencies ? 'normal' : 'nowrap' }}>
                     {withEur((c) => c.order_parts_total)}
                   </TableCell>
-                  <TableCell sx={{ color: 'var(--text-2)' }}>{summaryCurrencies}</TableCell>
-                  <TableCell colSpan={2} sx={{ color: 'var(--text-4)' }}>—</TableCell>
+                  <TableCell className="bom-tail" sx={{ color: 'var(--text-2)' }}>{summaryCurrencies}</TableCell>
+                  <TableCell className="bom-tail" colSpan={2} sx={{ color: 'var(--text-4)' }}>—</TableCell>
                 </TableRow>
 
                 {/* Tooling and set-up (if there is such a line) */}
                 {serviceIds.size > 0 && (
-                  <TableRow sx={{ bgcolor: 'var(--panel)' }} data-testid="tooling-subtotal">
-                    <TableCell colSpan={9} sx={{ fontWeight: 600, color: 'var(--text-1)', pl: 2 }}>
+                  <TableRow className="bom-money" sx={{ bgcolor: 'var(--panel)' }} data-testid="tooling-subtotal">
+                    <TableCell colSpan={headSpan} sx={{ fontWeight: 600, color: 'var(--text-1)', pl: 2 }}>
                       {t('costs.toolingSubtotal')}
                     </TableCell>
                     <TableCell align="right" sx={{ fontWeight: 600, color: 'var(--text-0)', whiteSpace: mixedCurrencies ? 'normal' : 'nowrap' }}>
@@ -1229,15 +1283,15 @@ const BomTable: React.FC<BomTableProps> = ({
                     <TableCell align="right" sx={{ fontWeight: 600, color: 'var(--text-0)', whiteSpace: mixedCurrencies ? 'normal' : 'nowrap' }}>
                       {withEur((c) => c.order_tooling_total ?? 0)}
                     </TableCell>
-                    <TableCell sx={{ color: 'var(--text-2)' }}>{summaryCurrencies}</TableCell>
-                    <TableCell colSpan={2} sx={{ color: 'var(--text-4)' }}>—</TableCell>
+                    <TableCell className="bom-tail" sx={{ color: 'var(--text-2)' }}>{summaryCurrencies}</TableCell>
+                    <TableCell className="bom-tail" colSpan={2} sx={{ color: 'var(--text-4)' }}>—</TableCell>
                   </TableRow>
                 )}
 
                 {/* Work and other: the extras and the assembly cost of the block above */}
                 {(extras.length > 0 || showAssembly) && (
-                  <TableRow sx={{ bgcolor: 'var(--panel)' }} data-testid="work-subtotal">
-                    <TableCell colSpan={9} sx={{ fontWeight: 600, color: 'var(--text-1)', pl: 2 }}>
+                  <TableRow className="bom-money" sx={{ bgcolor: 'var(--panel)' }} data-testid="work-subtotal">
+                    <TableCell colSpan={headSpan} sx={{ fontWeight: 600, color: 'var(--text-1)', pl: 2 }}>
                       {t('costs.extraSubtotal')}
                     </TableCell>
                     <TableCell align="right" sx={{ fontWeight: 600, color: 'var(--text-0)', whiteSpace: mixedCurrencies ? 'normal' : 'nowrap' }}>
@@ -1246,14 +1300,14 @@ const BomTable: React.FC<BomTableProps> = ({
                     <TableCell align="right" sx={{ fontWeight: 600, color: 'var(--text-0)', whiteSpace: mixedCurrencies ? 'normal' : 'nowrap' }}>
                       {withEur((c) => c.order_extra_total + (c.order_assembly_total ?? 0))}
                     </TableCell>
-                    <TableCell sx={{ color: 'var(--text-2)' }}>{summaryCurrencies}</TableCell>
-                    <TableCell colSpan={2} sx={{ color: 'var(--text-4)' }}>—</TableCell>
+                    <TableCell className="bom-tail" sx={{ color: 'var(--text-2)' }}>{summaryCurrencies}</TableCell>
+                    <TableCell className="bom-tail" colSpan={2} sx={{ color: 'var(--text-4)' }}>—</TableCell>
                   </TableRow>
                 )}
 
                 {/* Total Cost Per Motor */}
-                <TableRow sx={{ bgcolor: 'var(--panel)', borderTop: '1px solid var(--line-soft)' }}>
-                  <TableCell colSpan={9} sx={{ fontWeight: 700, color: 'var(--text-0)', pl: 2 }}>
+                <TableRow className="bom-money" sx={{ bgcolor: 'var(--panel)', borderTop: '1px solid var(--line-soft)' }}>
+                  <TableCell colSpan={headSpan} sx={{ fontWeight: 700, color: 'var(--text-0)', pl: 2 }}>
                     {t('costs.costPerMotor')}
                     {eur && <HelpTip title={rateText(eur)} />}
                   </TableCell>
@@ -1263,13 +1317,13 @@ const BomTable: React.FC<BomTableProps> = ({
                   <TableCell align="right" sx={{ fontWeight: 700, color: 'var(--text-0)', whiteSpace: mixedCurrencies ? 'normal' : 'nowrap' }}>
                     {withEur((c) => c.order_cost_total)}
                   </TableCell>
-                  <TableCell sx={{ color: 'var(--text-2)' }}>{summaryCurrencies}</TableCell>
-                  <TableCell colSpan={2} sx={{ color: 'var(--text-4)' }}>—</TableCell>
+                  <TableCell className="bom-tail" sx={{ color: 'var(--text-2)' }}>{summaryCurrencies}</TableCell>
+                  <TableCell className="bom-tail" colSpan={2} sx={{ color: 'var(--text-4)' }}>—</TableCell>
                 </TableRow>
 
                 {/* Margin % */}
-                {showPrice && <TableRow sx={{ bgcolor: 'var(--panel)' }}>
-                  <TableCell colSpan={9} sx={{ color: 'var(--text-2)', pl: 2 }}>
+                {showPrice && <TableRow className="bom-money" sx={{ bgcolor: 'var(--panel)' }}>
+                  <TableCell colSpan={headSpan} sx={{ color: 'var(--text-2)', pl: 2 }}>
                     <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
                       <span>{t('costs.marginPct')}</span>
                       <HelpTip title={t('costs.marginTip')} />
@@ -1292,12 +1346,12 @@ const BomTable: React.FC<BomTableProps> = ({
                     )}
                   </TableCell>
                   <TableCell align="right" sx={{ color: 'var(--text-4)' }}>—</TableCell>
-                  <TableCell colSpan={3} sx={{ color: 'var(--text-4)' }}>—</TableCell>
+                  <TableCell className="bom-tail" colSpan={3} sx={{ color: 'var(--text-4)' }}>—</TableCell>
                 </TableRow>}
 
                 {/* Price Per Motor */}
-                {showPrice && <TableRow sx={{ bgcolor: 'rgba(52, 211, 153, 0.08)' }}>
-                  <TableCell colSpan={9} sx={{ fontWeight: 800, fontSize: 13.5, color: '#34d399', pl: 2 }}>
+                {showPrice && <TableRow className="bom-money" sx={{ bgcolor: 'rgba(52, 211, 153, 0.08)' }}>
+                  <TableCell colSpan={headSpan} sx={{ fontWeight: 800, fontSize: 13.5, color: '#34d399', pl: 2 }}>
                     {t('costs.pricePerMotor')}
                   </TableCell>
                   <TableCell align="right" sx={{ fontWeight: 800, fontSize: 13.5, color: '#34d399', whiteSpace: mixedCurrencies ? 'normal' : 'nowrap' }}>
@@ -1306,8 +1360,8 @@ const BomTable: React.FC<BomTableProps> = ({
                   <TableCell align="right" sx={{ fontWeight: 800, fontSize: 13.5, color: '#34d399', whiteSpace: mixedCurrencies ? 'normal' : 'nowrap' }}>
                     {withEur((c) => c.order_price_total)}
                   </TableCell>
-                  <TableCell sx={{ fontWeight: 700, color: '#34d399' }}>{summaryCurrencies}</TableCell>
-                  <TableCell colSpan={2} sx={{ color: 'var(--text-4)' }}>—</TableCell>
+                  <TableCell className="bom-tail" sx={{ fontWeight: 700, color: '#34d399' }}>{summaryCurrencies}</TableCell>
+                  <TableCell className="bom-tail" colSpan={2} sx={{ color: 'var(--text-4)' }}>—</TableCell>
                 </TableRow>}
               </>
             )}
@@ -1340,26 +1394,14 @@ const BomTable: React.FC<BomTableProps> = ({
           )}
         </Box>
       )}
+      </Box>
+      {compact && <Box data-testid="bom-beside" sx={{ flex: 1, minWidth: 0, position: 'sticky', top: 0, maxHeight: 'calc(100vh - 120px)', overflowY: 'auto' }}>{card}</Box>}
+      </Box>
         </>
       )}
 
-      {/* Part Detail Panel (rendered below BOM table when a part row/node is clicked) */}
-      {selectedPart && !factory && (
-        <Box ref={cardRef} data-testid="part-card" sx={{ mt: 1.5 }}>
-          {partPanel}
-        </Box>
-      )}
-
-      {/* Extra Detail Panel (rendered below BOM table when an extra row is clicked) */}
-      {selectedExtra && (
-        <Box sx={{ mt: 1.5 }}>
-          <ExtraDetailPanel
-            extra={selectedExtra}
-            currency={selectedExtra.currency || DEFAULT_CURRENCY}
-            onClose={() => setSelectedExtraId(null)}
-          />
-        </Box>
-      )}
+      {/* the opened part or extra: below the table in a narrow window, under the graph in the Assembly tab */}
+      {!compact && card}
 
       {/* Add Extra Cost Dialog */}
       <Dialog open={addExtraOpen} onClose={() => setAddExtraOpen(false)} maxWidth="xs" fullWidth>

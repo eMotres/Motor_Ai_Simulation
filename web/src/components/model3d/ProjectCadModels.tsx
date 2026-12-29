@@ -727,19 +727,11 @@ const ProjectCadModelsInner: React.FC<{ projectId: string; first: CadModelList; 
     {basedOn > 0 && model && !capable && <Alert severity="info" sx={{ fontSize: 12.5 }}>{t('cad.computer')}</Alert>}
     {whole && preparing && origin === 'own' && <Alert severity={wholeBuildState === 'failed' ? 'error' : 'info'} data-testid="cad-whole-preparing">{wholeBuildState === 'failed' ? t('cad.wholeFailed') : wholeBuildState === 'building' ? t('cad.wholeBuilding') : t('cad.preparing')}</Alert>}
     {pinnedByAssembly !== null && pinnedByAssembly !== undefined && newest > pinnedByAssembly && <Typography data-testid="cad-pinned-version" sx={{ fontSize: 12.5 }}>{t('cad.assembly.usesVersion', { version: String(pinnedByAssembly).padStart(4, '0') })}</Typography>}
-    {basedOn > 0 && model && mayDesign && <Box data-testid="cad-design" sx={{ display: 'flex', flexDirection: { xs: 'column', sm: 'row' }, height: 'calc(100vh - 172px)', '@supports (height: 100dvh)': { height: 'calc(100dvh - 172px)' }, minHeight: 420, border: '1px solid var(--line-soft)', borderRadius: 1.5, overflow: 'hidden' }}>
-      <Box sx={{ flex: 1, minWidth: 0, minHeight: { xs: 240, sm: 0 }, position: 'relative' }}>
+    {basedOn > 0 && model && mayDesign && <Box data-testid="cad-design" sx={{ display: 'flex', height: 'calc(100vh - 172px)', '@supports (height: 100dvh)': { height: 'calc(100dvh - 172px)' }, minHeight: 420, border: '1px solid var(--line-soft)', borderRadius: 1.5, overflow: 'hidden' }}>
+      <Box sx={{ flex: 1, minWidth: 0, position: 'relative' }}>
         {!error && !waitingForPacked && state.phase !== 'ready' && <EditorLoadingNote key={selectionKey} text={(seconds) => t('cad.loading', { seconds })} />}
         <Box ref={slotRef} data-testid="cad-project-slot" sx={{ width: '100%', height: '100%' }} />
       </Box>
-      {parameters.length > 0 && <Box data-testid="cad-parameters" sx={{ width: { xs: '100%', sm: 230 }, maxHeight: { xs: 180, sm: 'none' }, flexShrink: 0, overflowY: 'auto', p: 1, borderLeft: { xs: 0, sm: '1px solid var(--line-soft)' }, borderTop: { xs: '1px solid var(--line-soft)', sm: 0 }, display: 'flex', flexDirection: 'column', gap: 1 }}>
-        {parameters.map((p) => <Box key={p.name} sx={{ display: 'flex', alignItems: 'center', gap: 1, flexShrink: 0 }}>
-          <Box title={p.name} sx={{ flex: 1, minWidth: 0, fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.name}</Box>
-          <TextField size="small" sx={{ width: 100, flexShrink: 0 }} value={typed[p.name] ?? String(p.value ?? '')} error={!!p.error} disabled={working || whole || origin !== 'own' || assemblyDirty || !!p.read_only || right.state !== 'editing'}
-          onChange={(e) => setTyped((all) => ({ ...all, [p.name]: e.target.value }))} onBlur={() => change(p.name)}
-          onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} slotProps={{ htmlInput: { 'data-testid': `cad-parameter-${p.name}`, 'aria-label': p.name } }} />
-        </Box>)}
-      </Box>}
     </Box>}
     {model && web && basedOn === 0 && (view || newestBuild) && <Box data-testid="cad-view">
       {view?.state === 'done'
@@ -755,6 +747,15 @@ const ProjectCadModelsInner: React.FC<{ projectId: string; first: CadModelList; 
       ticket={() => holder.current!.key()} busy={working} note={note}
       onDirty={assemblyChanged} onSaving={setAssemblyBusy} onSaved={assemblySaved}
     />}
+    {/* Under the model, before the versions: the editor has the whole width (owner 2026-12-29). */}
+    {basedOn > 0 && model && mayDesign && parameters.length > 0 && <Box data-testid="cad-parameters" sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(230px, 1fr))', columnGap: 3, rowGap: 1, p: 1, border: '1px solid var(--line-soft)', borderRadius: 1.5 }}>
+      {parameters.map((p) => <Box key={p.name} sx={{ display: 'flex', alignItems: 'center', gap: 1, minWidth: 0 }}>
+        <Box title={p.name} sx={{ flex: 1, minWidth: 0, fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.name}</Box>
+        <TextField size="small" sx={{ width: 100, flexShrink: 0 }} value={typed[p.name] ?? String(p.value ?? '')} error={!!p.error} disabled={working || whole || origin !== 'own' || assemblyDirty || !!p.read_only || right.state !== 'editing'}
+        onChange={(e) => setTyped((all) => ({ ...all, [p.name]: e.target.value }))} onBlur={() => change(p.name)}
+        onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} slotProps={{ htmlInput: { 'data-testid': `cad-parameter-${p.name}`, 'aria-label': p.name } }} />
+      </Box>)}
+    </Box>}
     {model && <Box sx={{ overflowX: 'auto', minWidth: 0 }}><Table size="small" data-testid="cad-versions">
       <TableHead><TableRow><TableCell>{t('cad.version')}</TableCell><TableCell>{t('cad.date')}</TableCell><TableCell>{t('cad.author')}</TableCell><TableCell>{t('cad.note')}</TableCell><TableCell>{t('cad.basedOn')}</TableCell><TableCell /></TableRow></TableHead>
       <TableBody>{versions.map((v) => <TableRow key={v.number} hover selected={v.number === (basedOn || view?.version)}>

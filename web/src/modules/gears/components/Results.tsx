@@ -157,7 +157,7 @@ export default function Results({ result, isPoint }: { result: EvaluationResult;
                     const names = toothRootNotRatedNames(c.flags ?? [], result.stage_results?.length ?? 0,
                       (role) => t(`toothRole.${role}`, { defaultValue: role }));
                     if (!names.length) return null;
-                    return <Tooltip title={t('toothRootNotRatedTip')}><span style={{ marginLeft: 6, color: TONE_COLOUR.failed }}>{t('toothRootNotRated', { roles: names.join(', ') })}</span></Tooltip>;
+                    return <Tooltip title={t('toothRootNotRatedTip')} placement="top" arrow enterTouchDelay={0}><Box component="span" data-testid={`gears-not-rated-${c.criterion}`} sx={{ display: { xs: 'block', sm: 'inline' }, ml: { xs: 0, sm: 0.75 }, color: TONE_COLOUR.failed }}>{t('toothRootNotRated', { roles: names.join(', ') })}</Box></Tooltip>;
                   })()}</TableCell>
                   <TableCell sx={{ ...cell, textAlign: 'right' }}><Value s={showField(c, 'actual_value', 3)} /></TableCell>
                   <TableCell sx={{ ...cell, textAlign: 'right' }}><Value s={showField(c, 'limit_value', 3)} /> {c.unit !== '-' ? c.unit : ''}</TableCell>

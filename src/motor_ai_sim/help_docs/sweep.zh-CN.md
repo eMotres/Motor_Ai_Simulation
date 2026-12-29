@@ -6,7 +6,7 @@
 
 控件：
 - **Optimization Variables**：“+ Add optimization variable” 列出几何页中标为 Optimizable 的数值、负载角和相电流。每个变量有最小值、最大值，扫描时还有步长。此处可用 **Undo** 和 **Redo**。每种方法保存自己的一组变量。“⚠ die” 表示应用结果会成为另一种冲片。
-- Optimize：转矩脉动限值，**Explore** 或 **Refine**，**Run** 和 **Stop**。下面一行说明需要计算多少次。**Apply DOE importance** 去掉几乎没有影响的数值。
+- Optimize：转矩脉动限值，**Explore** 或 **Refine**，**Run** 和 **Stop**。下面一行说明需要计算多少次。**Fast 2D search** 先用快速求解排序，再对最好的方案做完整计算，只显示和保存完整计算的结果。**Apply DOE importance** 去掉几乎没有影响的数值。
 - Sweep study：**Run sweep**，按钮上显示点数。超过 40 个点会很慢。
 - DOE / Importance：样本数（至少 10）、当前值附近的范围、**Run DOE**。
 

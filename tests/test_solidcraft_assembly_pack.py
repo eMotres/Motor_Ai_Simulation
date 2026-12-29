@@ -220,6 +220,7 @@ def test_whole_interruption_limit_and_timeout(tmp_path, monkeypatch):
 
 
 def test_whole_queue_publishes_once_and_keeps_two_newest(tmp_path, monkeypatch):
+    monkeypatch.setattr(Q, 'KEEP_PACKED', 2)          # the rule is tested with two; the worker keeps six
     models, out = tmp_path / 'models', tmp_path / 'out'
     for version in (1, 2, 3):
         _version(models, 'prj-root', version, [])

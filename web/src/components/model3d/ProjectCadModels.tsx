@@ -11,7 +11,7 @@ import {
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { holdUnsaved } from '../../lib/unsavedPage';
-import { assemblyPartLabel, chooseCadView, designToShow, failedCadFallback, guardedCadStore, hasTypedCadChanges, isCadAccessRevoked, linkedCadModel, prepareCadNavigation, versionMark } from './cadViewState';
+import { assemblyPartLabel, chooseCadView, designToShow, failedCadFallback, guardedCadStore, hasTypedCadChanges, isCadAccessRevoked, linkedCadModel, prepareCadNavigation, shownParameters, versionMark } from './cadViewState';
 import { readView, writeView } from '../../lib/viewMemory';
 import { CadError, NO_RIGHT, WriteRight, cadApi, outcome, type CadModel, type CadModelList, type CadVersion, type MyRight } from '../../modules/development/projectCad';
 import { addressOf } from '../../modules/cadEditor/editorLifecycle';
@@ -190,6 +190,7 @@ const ProjectCadModelsInner: React.FC<{ projectId: string; first: CadModelList; 
   const now = outcome({ right: right.state, basedOn, newest, dirty: dirty || typedUnsaved || (state.pending && canSave) });
   const profileKeys = useMemo(() => new Set(profile?.locked_keys ?? model?.profile?.locked_keys ?? []), [profile, model]);
   const lockedNames = useMemo(() => new Set(lockedParameterNames(parameters, profileKeys)), [parameters, profileKeys]);
+  const [lockedOpen, setLockedOpen] = useState(() => readView('project.cad.locked', (raw) => raw === true) === true);
   const listedProfileMark = versionsRef.current.find((version) => version.number === displayedVersion)?.profile_differs;
   const profileChanged = profile?.differs ?? listedProfileMark ?? (displayedVersion === model?.version && !!model?.profile_differs);
   const unlockExpiry = unlockUntil?.key === profileKey ? unlockUntil.at : profileExpiryMs(profile?.unlock_expires_at);
@@ -730,6 +731,7 @@ const ProjectCadModelsInner: React.FC<{ projectId: string; first: CadModelList; 
     return true;
   }, editorRef);
 
+  const table = shownParameters(parameters, lockedNames, lockedOpen || unlockActive);
   const mark = versionMark({ shown: displayedVersion, newest, pinned: pinnedVersion !== null, unsaved: localUnsaved });
   const controls = <>
       {navigation}
@@ -833,12 +835,16 @@ const ProjectCadModelsInner: React.FC<{ projectId: string; first: CadModelList; 
     />}
     {/* Under the model, before the versions: the editor has the whole width (owner 2026-12-29). */}
     {basedOn > 0 && model && mayDesign && parameters.length > 0 && <Box data-testid="cad-parameters" sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(230px, 1fr))', columnGap: 3, rowGap: 1, p: 1, border: '1px solid var(--line-soft)', borderRadius: 1.5 }}>
-      {parameters.map((p) => { const locked = lockedNames.has(p.name); return <Box key={p.name} sx={{ display: 'flex', alignItems: 'center', gap: 1, minWidth: 0 }}>
+      {table.shown.map((p) => { const locked = lockedNames.has(p.name); return <Box key={p.name} sx={{ display: 'flex', alignItems: 'center', gap: 1, minWidth: 0 }}>
         <Tooltip title={locked ? t('cad.fromCatalogue') : !profile ? t('cad.profileStatusPending') : p.name}><Box sx={{ flex: 1, minWidth: 0, fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.name}{locked && <LockIcon sx={{ fontSize: 13, ml: .5, verticalAlign: 'middle' }} />}</Box></Tooltip>
         {locked || !profile ? <Typography data-testid={locked ? `cad-locked-${p.name}` : undefined} sx={{ width: 100, flexShrink: 0 }}>{p.value ?? '—'}{locked && profile?.differences?.find((d) => d.name === p.name) ? `, ${t('cad.catalogue')} ${String(profile.differences.find((d) => d.name === p.name)?.catalogue ?? '?')}` : ''}</Typography> : <TextField size="small" sx={{ width: 100, flexShrink: 0 }} value={typed[p.name] ?? String(p.value ?? '')} error={!!p.error} disabled={working || whole || origin !== 'own' || assemblyDirty || !!p.read_only || right.state !== 'editing'}
         onChange={(e) => setTyped((all) => ({ ...all, [p.name]: e.target.value }))} onBlur={() => change(p.name)}
         onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} slotProps={{ htmlInput: { 'data-testid': `cad-parameter-${p.name}`, 'aria-label': p.name } }} />}
       </Box>; })}
+      {table.locked > 0 && !unlockActive && <Box sx={{ gridColumn: '1 / -1' }}>
+        <Button size="small" sx={btn} startIcon={<LockIcon sx={{ fontSize: 14 }} />} aria-expanded={lockedOpen} data-testid="cad-locked-toggle"
+          onClick={() => { setLockedOpen(!lockedOpen); writeView('project.cad.locked', !lockedOpen); }}>{t(lockedOpen ? 'cad.lockedHide' : 'cad.lockedShow', { count: table.locked })}</Button>
+      </Box>}
     </Box>}
     {model && <Box sx={{ overflowX: 'auto', minWidth: 0 }}><Table size="small" data-testid="cad-versions">
       <TableHead><TableRow><TableCell>{t('cad.version')}</TableCell><TableCell>{t('cad.date')}</TableCell><TableCell>{t('cad.author')}</TableCell><TableCell>{t('cad.note')}</TableCell><TableCell>{t('cad.basedOn')}</TableCell><TableCell /></TableRow></TableHead>

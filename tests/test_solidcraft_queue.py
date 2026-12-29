@@ -239,7 +239,8 @@ def test_the_image_has_every_module_the_worker_needs(tmp_path):
 DESIGN = json.dumps({"name": "Motor", "params": [{"name": "motor_length", "expr": "12 mm"}], "features": [{"id": 1, "step": "ISO-10303-21;"}]})
 
 
-def test_the_newest_design_is_packed_once_beside_its_files(store, capsys):
+def test_the_newest_design_is_packed_once_beside_its_files(store, capsys, monkeypatch):
+    monkeypatch.setattr(Q, "KEEP_PACKED", 2)
     models, out, cli = store
     stored = models / "m1" / "v0001.sc"
     stored.write_text(DESIGN)

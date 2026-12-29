@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { assemblyPartLabel, chooseCadView, failedCadFallback, guardedCadStore, hasTypedCadChanges, isCadAccessRevoked, linkedCadModel, designToShow, mayStoreCad, prepareCadNavigation, versionMark } from '../cadViewState.ts';
+import { assemblyPartLabel, chooseCadView, failedCadFallback, guardedCadStore, hasTypedCadChanges, isCadAccessRevoked, linkedCadModel, designToShow, mayStoreCad, prepareCadNavigation, shownParameters, versionMark } from '../cadViewState.ts';
 import { wholeSectionCommand } from '../../../modules/cadEditor/editorLifecycle.ts';
 
 test('the page store callback cannot save whole bytes through turn or frame changes', async () => {
@@ -234,4 +234,14 @@ test('the row above the editor names the open version and offers the newest only
   assert.deepEqual(versionMark({ shown: 7, newest: 8, pinned: false, unsaved: true }), { behind: true, offerNewest: true });
   assert.deepEqual(versionMark({ shown: 7, newest: 8, pinned: true, unsaved: false }), { behind: true, offerNewest: true });
   assert.deepEqual(versionMark({ shown: 8, newest: 8, pinned: true, unsaved: false }), { behind: false, offerNewest: true });
+});
+
+test('locked parameters are counted and stand under the model only when opened, after the ones that can be changed', () => {
+  const all = ['tooth_width', 'bolt_d', 'air_gap', 'bearing_d'].map((name) => ({ name }));
+  const locked = new Set(['tooth_width', 'air_gap', 'not_in_this_model']);
+  const names = (open) => shownParameters(all, locked, open).shown.map((one) => one.name);
+  assert.deepEqual(names(false), ['bolt_d', 'bearing_d']);
+  assert.deepEqual(names(true), ['bolt_d', 'bearing_d', 'tooth_width', 'air_gap']);
+  assert.equal(shownParameters(all, locked, false).locked, 2);
+  assert.deepEqual(shownParameters(all, new Set(), false), { shown: all, locked: 0 });
 });

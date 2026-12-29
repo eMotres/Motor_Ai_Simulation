@@ -89,8 +89,7 @@ const UploadDialog: React.FC<{ open: boolean; busy: boolean; onClose: () => void
   };
 
 const ProjectModel3D: React.FC<{ projectId: string; motors: ReadonlyArray<{ die: string; config: string }>; language?: string; controller?: boolean;
-  /** the page in the chat's frame: look and download only (no upload, history, marks or NDA signing) */ viewOnly?: boolean;
-  /** drawn at the end of the row of controls (the subprojects of the open project) */ trailing?: React.ReactNode }> = ({ projectId, motors, language, controller = false, viewOnly = false, trailing = null }) => {
+  /** the page in the chat's frame: look and download only (no upload, history, marks or NDA signing) */ viewOnly?: boolean; }> = ({ projectId, motors, language, controller = false, viewOnly = false }) => {
   // the parametric model draws its controls into the row of the source switch: one row above the editor (owner 2026-12-28)
   const [cadRow, setCadRow] = useState<HTMLElement | null>(null);
   const { t, ready, i18n } = useTranslation('model3d');
@@ -239,7 +238,6 @@ const ProjectModel3D: React.FC<{ projectId: string; motors: ReadonlyArray<{ die:
             {t('project.upload')}
           </Button>
         )}
-        {trailing}
       </Box>
       {err && <Alert severity="error" onClose={() => setErr(null)} sx={{ fontSize: 12 }}>{err}</Alert>}
 

@@ -70,6 +70,19 @@ with a message in the last 30 days is not archived. When the newest report of al
 reported project stays. A project missing for 3 days from reports that still come has no room any more: like a project that was never
 reported, it stays only with "Files in the chat" on.
 
+### `POST /api/integrations/chat/projects/productions`
+
+Which pages of this site stand beside the room of a project for one person: `{"n": "<random>", "person": "<sub>", "project": "<project id>"}`,
+signed over the body, 4 KB at most. `email` instead of `person` while the chat knows only the address Google has confirmed. Answer
+
+    {"project": true, "productions": [{"die": "…", "config": "…"}]}
+
+`project`: this person may open the project page. `productions`: the productions of the motors linked to the project, and those linked by hand,
+that this person may open: a member of the production (the factory), an administrator, our staff who are members of the project. The answer
+grants nothing, the pages decide again themselves, and it never carries the id or the title of a project. A project that does not exist
+answers `{"project": false, "productions": []}`, like one this person has nothing to do with. "Files in the chat" does not matter for this
+call.
+
 ## Refusals
 
 `{"error": "<code>"}`

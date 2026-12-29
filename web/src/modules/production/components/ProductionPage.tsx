@@ -4,6 +4,7 @@ import BackToListButton from '../../../components/common/BackToListButton';
 import SubTabs from '../../../components/common/SubTabs';
 import { useNarrow } from '../../../components/common/useNarrow';
 import { HeaderTabs } from '../../../components/common/PanelHeader';
+import { OwnTabIcon } from '../../../components/common/FramedShell';
 import { useTranslation } from 'react-i18next';
 import HelpTip from '../../../components/common/HelpTip';
 import { RevisionLabel } from '../../../components/common/MotorRevisionText';
@@ -45,8 +46,8 @@ import { productionAccessHref } from '../../../lib/adminLink';
 import ShopOrdersBlock from './ShopOrderDialog';
 import { isShopOrderId } from '../shopOrders';
 import { isProductionLinkPath, parseProductionLink, type ProductionLink } from '../../../lib/productionLink';
-import { isAppLinkPath, parseAppLink, peekBareAtLoad, clearBareAtLoad } from '../../../lib/appLink';
-import { isFramed, placeStorage } from '../../../lib/framed';
+import { appLinkPath, isAppLinkPath, parseAppLink, peekBareAtLoad, clearBareAtLoad } from '../../../lib/appLink';
+import { isFramed, placeStorage, tellFrameHost } from '../../../lib/framed';
 import { useHistoryLevel } from '../../../lib/historyLevels';
 import { useUIStore } from '../../../stores/uiStore';
 import MotorDesignation from '../../../components/common/MotorDesignation';
@@ -166,6 +167,7 @@ const ProductionPage: React.FC<{ die: string; config: string; onBack?: () => voi
         if (isProductionLinkPath(window.location.pathname) || isAppLinkPath(window.location.pathname)) window.history.replaceState(window.history.state, '', '/');
       } else if (want && want !== window.location.pathname + window.location.search) window.history.replaceState(window.history.state, '', want);
     } catch { /* no history API */ }
+    if (pageShown) tellFrameHost(appLinkPath({ kind: 'production', die, config }));
   }, [linkProp, tab, link, die, config, initialTab, itemId, stepSel, modelSel, pageShown]);
   const [loading, setLoading] = useState(true);
   const [nda, setNda] = useState(false);
@@ -288,6 +290,7 @@ const ProductionPage: React.FC<{ die: string; config: string; onBack?: () => voi
               : <SubTabs value={tab} onChange={openTab} onReselect={(v) => { if (v === 'orders') setOrderSel(null); }} ariaLabel={t('title')}
                 items={visibleTabs.map((id) => ({ id, label: id === 'changes' && toAck > 0 ? `${t('tabs.changes')} (${toAck})` : id === 'discussion' && (unreadDiscussion > 0 || openRemarks > 0) ? discussionLabel : id === 'orders' && ordersOpen > 0 ? `${t('tabs.orders')} (${ordersOpen})` : t(`tabs.${id}`) }))} />}
             </Box>
+            {isFramed() && <OwnTabIcon />}
           </Box>
         </HeaderTabs>
       )}

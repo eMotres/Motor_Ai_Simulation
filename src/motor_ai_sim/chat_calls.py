@@ -124,9 +124,18 @@ def clean_agent(label: Optional[str]) -> str:
 def person(sub: str) -> Dict[str, Any]:
     """The account behind ``sub`` as a signed-in caller ({uid, email, role}), by the rules of the single sign-in: it exists, is enabled,
     is a person with a confirmed address, and its home is here."""
-    from motor_ai_sim import auth, oidc, users
+    from motor_ai_sim import users
     try:
         email = users.email_of_account_id(sub)
+    except users.StoreUnavailable as e:
+        raise Refused(503, "unavailable") from e
+    return person_at(email or "")
+
+
+def person_at(email: str) -> Dict[str, Any]:
+    """The same for somebody the chat knows only by the address Google has confirmed (no single sign-in yet)."""
+    from motor_ai_sim import auth, oidc, users
+    try:
         rec = oidc._account(email) if email else None
     except oidc.ElsewhereError:
         rec = None

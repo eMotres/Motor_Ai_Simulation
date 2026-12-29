@@ -961,7 +961,8 @@ function App() {
             (the Simulations members here; a panel's own sections come in through <HeaderTabs>) and its actions ── */}
         {/* the Model editor has neither sections nor actions: a row with its name alone is only empty space above the model (owner 2026-12-28) */}
         {(activeTab as string) !== 'cadEditor' && <PanelHeader
-          label={isSimulationTab(activeTab) ? tr('tabs.simulations', { defaultValue: 'Simulations' }) : (tabs.find((x) => x.id === activeTab)?.label ?? '')}
+          /* the chat names the page above its frame: "Projects" there is only a line without use (owner 2026-12-29) */
+          label={framed ? '' : isSimulationTab(activeTab) ? tr('tabs.simulations', { defaultValue: 'Simulations' }) : (tabs.find((x) => x.id === activeTab)?.label ?? '')}
           tabs={simMembers.length > 0 && isSimulationTab(activeTab) ? (
             <SubTabs value={activeTab} items={simMembers} onChange={(id) => { if (mayLeave()) setActiveTab(id as never); }}
               ariaLabel={tr('tabs.simulations', { defaultValue: 'Simulations' })} testId="simulations-tabs" />

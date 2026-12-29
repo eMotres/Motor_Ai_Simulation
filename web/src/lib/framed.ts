@@ -114,11 +114,24 @@ export const placeStorage = (): Storage => (isFramed() ? window.sessionStorage :
  *  the address at the root, which the frame may not open.  Outside a frame, or for an address it does not have, nothing happens. */
 export function showFramedAddress(path: string | null): void {
   if (!path || !isFramed()) return;
+  tellFrameHost(path);
   try {
     const [pathname, query = ''] = path.split('?');
     if (!framedAddress(pathname, query ? `?${query}` : '')) return;
     if (path !== window.location.pathname + window.location.search) window.history.replaceState(window.history.state, '', path);
   } catch { /* no history API */ }
+}
+
+/** The one site that may frame the app (deploy/nginx.conf, frame-ancestors) */
+export const FRAME_HOST = 'https://chat.aerostator.com';
+
+/** Tell the chat which page its window shows now, so that its menu names that page and not the one it opened (owner 2026-12-29).  The address
+ *  only, never a title: the chat knows the names its reader may see.  The browser hands the message to FRAME_HOST and to nobody else. */
+export function tellFrameHost(path: string | null): void {
+  if (!path || !isFramed()) return;
+  const pathname = path.split('?')[0];
+  if (!framedAddress(pathname)) return;
+  try { window.parent.postMessage({ aerostatorPage: pathname }, FRAME_HOST); } catch { /* no such parent */ }
 }
 
 /** Say that this action opens in a tab of its own, with the link (components/common/FramedShell).  Never a redirect of the frame. */

@@ -219,11 +219,26 @@ def adopt(project_id: str, entry: str, user: dict) -> dict:
                 or any(v.is_symlink() or v.with_suffix(".meta.json").is_symlink() for v in raw_versions)):
             raise HTTPException(422, "Invalid model history")
         # Validate all sources before writing even the first destination version.
+        from motor_ai_sim.cad import profile_lock
         summaries = []
         prior_names = set()
+        prior_doc = None
         for index, version in enumerate(versions):
             content = _adoption_text(version)
             old_meta = CE._meta(version)
+            comparison = {"changes": [], "warnings": []}
+            try:
+                doc = profile_lock.parse_design(content)
+                locked = profile_lock.locked_model(original, doc) or (prior_doc is not None and profile_lock.locked_model(original, prior_doc))
+                if locked and prior_doc is not None:
+                    comparison = profile_lock.compare(original, prior_doc, doc)
+                    provenance = old_meta.get("profile_unlock")
+                    if comparison["changes"] and (not isinstance(provenance, dict) or
+                                                  not all(provenance.get(k) for k in ("who", "when", "reason", "values"))):
+                        raise HTTPException(409, profile_lock.refusal([(d["key"], d.get("old"), d.get("new"))
+                                                                         for d in comparison["changes"]]))
+            except profile_lock.ProfileLockError as exc:
+                raise HTTPException(409, "Model source profile cannot be read: %s" % exc) from exc
             meta = {
                 "author": old_meta.get("author", ""), "note": old_meta.get("note", ""),
                 "at": old_meta.get("at") or CE._row(version, index == 0)["at"],
@@ -232,8 +247,21 @@ def adopt(project_id: str, entry: str, user: dict) -> dict:
             }
             if old_meta.get("returned_to") in prior_names:
                 meta["returned_to"] = old_meta["returned_to"]
+            if locked:
+                try:
+                    status = CE._profile_status(original, doc, source)
+                except profile_lock.ProfileLockError as exc:
+                    raise HTTPException(409, "Model source profile cannot be read: %s" % exc) from exc
+                unresolved = not status["catalogue_complete"]
+                meta["profile_differs_from_catalogue"] = (status["differs"] or
+                    (unresolved and (old_meta.get("profile_differs_from_catalogue") is True or bool(comparison["changes"]))))
+                if status["warnings"]:
+                    meta["profile_warnings"] = status["warnings"]
+                if isinstance(old_meta.get("profile_unlock"), dict):
+                    meta["profile_unlock"] = old_meta["profile_unlock"]
             summaries.append((version.name, meta["sha256"], meta))
             prior_names.add(version.name)
+            prior_doc = doc
         if sum(project_id in r["projects"] for r in _all()) >= MAX_MODELS:
             raise HTTPException(409, "This project has the largest number of models already")
         row = {"id": "prj-" + secrets.token_hex(8), "title": original["title"],
@@ -250,6 +278,14 @@ def adopt(project_id: str, entry: str, user: dict) -> dict:
                     raise HTTPException(409, "Model source changed during adoption")
                 CE._atomic((p / name).with_suffix(".meta.json"), json.dumps(meta, ensure_ascii=False).encode("utf-8"))
                 CE._atomic(p / name, content)
+            for name, _digest, version_meta in summaries:
+                provenance = version_meta.get("profile_unlock")
+                if isinstance(provenance, dict) and all(provenance.get(k) for k in ("who", "when", "reason", "values")):
+                    try:
+                        CE._profile_audit(p, row, {**provenance, "version": name, "model_id": row["id"],
+                                                   "state": "authorized_import_attempt"})
+                    except Exception as exc:
+                        raise HTTPException(503, "The imported profile audit could not be written; the model was not adopted") from exc
             json_store.atomic_write_json(source / "model.json", {**original, "moved_to": row["id"]})
             marked = True
             json_store.atomic_write_json(p / "model.json", row)
@@ -283,14 +319,21 @@ def _version_file(p: Path, number: int) -> Path:
 def _version_row(p: Path, row: dict, path: Path) -> dict:
     out = CE._row(path, False)
     based = out["based_on"]
-    return {"number": out["number"], "at": out["at"], "author": out["author"], "note": out["note"], "size": out["size"],
-            "based_on": int(based[1:5]) if based else None, "state": "published" if row.get("published") == out["number"] else "draft"}
+    result = {"number": out["number"], "at": out["at"], "author": out["author"], "note": out["note"], "size": out["size"],
+              "based_on": int(based[1:5]) if based else None, "state": "published" if row.get("published") == out["number"] else "draft"}
+    if "profile_differs" in out:
+        result["profile_differs"] = out["profile_differs"]
+    return result
 
 
 def _model_row(p: Path, row: dict, user: dict) -> dict:
     right = write_right.status(row["id"])
-    return {"id": row["id"], "title": row["title"], "version": CE._row(_versions(p)[-1], False)["number"], "published": row.get("published"),
-            "projects": len(row["projects"]), "for_work": row.get("for_work") is True, "right": {**right, "mine": right["editor"] == PM._email(user)}}
+    version = CE._row(_versions(p)[-1], False)
+    result = {"id": row["id"], "title": row["title"], "version": version["number"], "published": row.get("published"),
+              "projects": len(row["projects"]), "for_work": row.get("for_work") is True, "right": {**right, "mine": right["editor"] == PM._email(user)}}
+    if "profile_differs" in version:
+        result["profile_differs"] = version["profile_differs"]
+    return result
 
 
 def _edit_record(p: Path, mutator) -> dict:
@@ -413,6 +456,16 @@ def create(project_id: str, user: dict, title: str, content: bytes, note: str, a
             meta = {**_meta(user, note, content), "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "based_on": None}
             if author is not None:
                 meta["author"] = author
+            from motor_ai_sim.cad import profile_lock
+            try:
+                first_doc = profile_lock.parse_design(content)
+                if profile_lock.locked_model(row, first_doc):
+                    state = CE._profile_status(row, first_doc)
+                    meta["profile_differs_from_catalogue"] = state["differs"]
+                    if state["warnings"]:
+                        meta["profile_warnings"] = state["warnings"]
+            except profile_lock.ProfileLockError as exc:
+                raise HTTPException(422, str(exc)) from exc
             CE._atomic(p / "v0001.meta.json", json.dumps(meta, ensure_ascii=False).encode("utf-8"))
             CE._atomic(p / "v0001.sc", content)
             json_store.atomic_write_json(p / "model.json", row)
@@ -791,7 +844,7 @@ async def save_draft(request: Request, project_id: str, model_id: str):
                 previous_parts = _assembly._parts(versions[-1], generic=True)
                 meta["parts"] = previous_parts
                 meta["assembly_sha256"] = _assembly.parts_digest(meta["sha256"], previous_parts)
-            out = CE._store(p, versions, versions[-1].name, content, meta)
+            out = CE._store(p, versions, versions[-1].name, content, meta, user)
         saved = _version_row(p, row, p / out["version"])
         _audit(project_id, user, "cad.save", model_id, {"version": saved["number"], "based_on": based_on, "note": note})
         return {**saved, "right": write_right.status(model_id)}

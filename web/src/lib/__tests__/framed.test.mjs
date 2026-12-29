@@ -52,6 +52,7 @@ const M = '/api/production/CIANO14%2040%20new/L12';
 
 const ALLOWED = [
   ['POST', `${P}/cad/models`], ['PUT', `${P}/cad/models/prj-1`], ['PATCH', `${P}/cad/models/prj-1`], ['POST', `${P}/cad/models/prj-1/right`], ['POST', `${P}/cad/models/prj-1/right/release`],
+  ['POST', '/api/cad-editor/models/prj-1/profile-unlock'],
   ['POST', `${P}/cad/models/prj-1/versions/2/packed`], ['POST', `${P}/cad/models/prj-1/versions/2/whole`], ['PUT', `${P}/cad/models/prj-1/parts`],
   ['PUT', `${P}/schemas/main`], ['PUT', `${P}/spec`], ['PUT', `${P}/type-spec`], ['PUT', `${P}/controller-spec`], ['PUT', `${P}/controller-sim`], ['POST', `${P}/spec/assistant`],
   ['POST', `${P}/spec/proposals/x1/apply`], ['POST', `${P}/spec/proposals/x1/undo`], ['POST', `${P}/spec/proposals/x1/dismiss`],
@@ -83,6 +84,7 @@ const OWN_TAB = [
   ['PATCH', `${M}/threads/t1`], ['PUT', `${M}/motor_test_sheet/settings`], ['DELETE', M], ['POST', '/api/stock/corrections'],
   // the catalog and calculations
   ['PATCH', '/api/catalog/x/configure_limits'], ['POST', '/api/family/save'], ['PATCH', '/api/family/die/x'], ['POST', '/api/jobs/x/cancel'],
+  ['POST', '/api/cad-editor/models/catalogue-1/profile-unlock'],
   ['POST', '/api/take'], ['PATCH', '/api/agent_designs/x'], ['POST', '/api/fusion/import'], ['PUT', '/api/sweep/config'], ['PATCH', '/api/mesh/config'],
 ];
 

@@ -294,13 +294,13 @@ async def write_parts(request: Request, project_id: str, model_id: str):
                 if not isinstance(sha, str) or hashlib.sha256(content).hexdigest() != sha:
                     raise ValueError("source hash mismatch")
             except (OSError, KeyError, TypeError, ValueError):
-                raise HTTPException(status_code=500, detail="The stored version is damaged; nothing was saved")
+                raise HTTPException(status_code=409, detail="The base version cannot be read safely; nothing was saved")
             fmt = source_meta.get("format")
             if fmt not in ("json", "sc"):
                 fmt = CE._format(source, source == versions[0])
             meta = {"author": who, "note": note, "format": fmt, "sha256": sha, "parts": normalized,
                     "assembly_sha256": parts_digest(sha, normalized)}
-            out = CE._store(model_path, versions, source.name, content, meta)
+            out = CE._store(model_path, versions, source.name, content, meta, user)
         saved = PC._version_row(model_path, model, model_path / out["version"])
         PC._audit(project_id, user, "cad.parts", model_id, {"version": saved["number"], "based_on": based_on,
                                                               "parts": len(normalized), "note": note})

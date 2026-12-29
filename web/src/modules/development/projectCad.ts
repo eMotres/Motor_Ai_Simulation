@@ -2,14 +2,17 @@
 // The server decides everything: who may open the source, whose turn it is, whether a save still counts.  This file only asks and remembers.
 
 import { invalidateCadReads, sharedCadRead } from './sharedCadReads.ts';
+import type { CadProfile } from '../cadEditor/profileLock.ts';
 
 const API = ((import.meta.env?.VITE_API_URL ?? 'http://localhost:8001') as string).replace(/\/$/, '');
 const enc = encodeURIComponent;
 
 export interface CadRight { editor: string | null; since: number | null; waiting: number; mine: boolean }
-export interface CadModel { id: string; title: string; version: number; published: number | null; projects: number; right: CadRight; for_work?: boolean }
+export interface CadModel { id: string; title: string; version: number; published: number | null; projects: number; right: CadRight; for_work?: boolean;
+  die?: string; config?: string; configs?: Record<string, unknown> | null; profile_differs?: boolean;
+  profile?: { locked?: boolean; differs?: boolean; locked_keys?: string[]; differences?: Array<{ name: string; model: unknown; catalogue: unknown }> } }
 export interface CadModelList { models: CadModel[]; can_edit: boolean; can_publish: boolean }
-export interface CadVersion { number: number; at: string; author: string; note: string; size: number; based_on: number | null; state: 'published' | 'draft'; packed_sha256?: string; packed_size?: number }
+export interface CadVersion { number: number; at: string; author: string; note: string; size: number; based_on: number | null; state: 'published' | 'draft'; packed_sha256?: string; packed_size?: number; profile_differs?: boolean }
 export type CadViewState = 'waiting' | 'building' | 'lost' | 'failed' | 'done';
 export interface CadViewFiles { state: CadViewState; message: string; empty?: boolean; view_sha256?: string; built_at?: string; }
 export interface CadSource extends CadVersion { title: string; format: 'json'; text: string }
@@ -17,8 +20,8 @@ export interface CadTurn { state: 'editing' | 'waiting'; place: number; renew_s:
 
 /** ``code``: "write_right" (the right is gone or somebody else's), "version" (somebody saved meanwhile; ``version`` is the newest). */
 export class CadError extends Error {
-  status: number; code: string; version: number | null;
-  constructor(message: string, status: number, code = '', version: number | null = null) { super(message); this.status = status; this.code = code; this.version = version; }
+  status: number; code: string; version: number | null; changes: Array<{ name: string; old: unknown; new: unknown }> | null;
+  constructor(message: string, status: number, code = '', version: number | null = null, changes: Array<{ name: string; old: unknown; new: unknown }> | null = null) { super(message); this.status = status; this.code = code; this.version = version; this.changes = changes; }
 }
 
 async function call<T>(projectId: string, path: string, method = 'GET', body?: unknown, ticket?: string): Promise<T> {
@@ -29,11 +32,24 @@ async function call<T>(projectId: string, path: string, method = 'GET', body?: u
   const answer = await r.json().catch(() => null);
   if (r.ok) { if (method !== 'GET' && !path.endsWith('/packed') && !path.endsWith('/whole') && !path.includes('/right')) invalidateCadReads(); return answer as T; }
   const d = answer?.detail;
-  throw new CadError(typeof d === 'string' ? d : d?.message ?? `HTTP ${r.status}`, r.status, d?.code ?? '', d?.version ?? null);
+  throw new CadError(typeof d === 'string' ? d : d?.message ?? `HTTP ${r.status}`, r.status, d?.code ?? '', d?.version ?? null, Array.isArray(d?.changes) ? d.changes : null);
+}
+
+async function profileCall<T>(modelId: string, path: string, method = 'GET', body?: unknown): Promise<T> {
+  const response = await fetch(`${API}/api/cad-editor/models/${enc(modelId)}${path}`, body === undefined
+    ? { method }
+    : { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const answer = await response.json().catch(() => null);
+  if (response.ok) return answer as T;
+  const detail = answer?.detail;
+  throw new CadError(typeof detail === 'string' ? detail : detail?.message ?? `HTTP ${response.status}`,
+    response.status, detail?.code ?? '', null, Array.isArray(detail?.changes) ? detail.changes : null);
 }
 
 export const cadApi = {
   list: (p: string) => sharedCadRead(`models:${p}`, () => call<CadModelList>(p, '')),
+  profile: (m: string, version: number) => profileCall<CadProfile>(m, `/profile?version=v${String(version).padStart(4, '0')}.sc`),
+  unlockProfile: (m: string, unlockName: string, reason: string) => profileCall<{ unlocked: boolean; version: string; expires_at?: number | string; expires_in?: number }>(m, '/profile-unlock', 'POST', { unlock_name: unlockName, reason }),
   create: (p: string, title: string, text: string, note: string) => call<CadModel>(p, '', 'POST', { title, text, note }),
   versions: (p: string, m: string) => call<{ versions: CadVersion[] }>(p, `/${enc(m)}/versions`).then((r) => r.versions),
   files: (p: string, m: string, version: number) => sharedCadRead(`files:${p}:${m}:${version}`, () => call<CadViewFiles>(p, `/${enc(m)}/versions/${version}/files`)),

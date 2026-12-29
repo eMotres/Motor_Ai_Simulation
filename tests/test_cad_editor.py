@@ -34,7 +34,7 @@ def bridge(tmp_path, monkeypatch):
     model.mkdir(parents=True)
     (model / "model.json").write_text(json.dumps({"id": "synthetic", "title": "Synthetic",
                                                    "die": "synthetic_die", "config": "synthetic_config"}), encoding="utf-8")
-    original = b"synthetic imported bytes\n"
+    original = _design().encode("utf-8")
     (model / "v0001.sc").write_bytes(original)
     monkeypatch.setattr(cad, "_models", lambda: root)
     monkeypatch.setattr(auth, "_is_admin_caller", lambda authorization: (
@@ -182,7 +182,7 @@ def gated(tmp_path, monkeypatch):
     model = root / "synthetic"
     model.mkdir(parents=True)
     (model / "model.json").write_text(json.dumps({"id": "synthetic", "title": "Synthetic", "die": "d", "config": "c"}), encoding="utf-8")
-    (model / "v0001.sc").write_bytes(b"synthetic imported bytes\n")
+    (model / "v0001.sc").write_bytes(_design().encode("utf-8"))
     project_model = root.parent / "project_models" / "prj-example"
     project_model.mkdir(parents=True)
     (project_model / "model.json").write_text(json.dumps({"id": "prj-example", "title": "Example plate",
@@ -224,7 +224,7 @@ def test_an_agent_account_reads_and_stores_versions_and_nothing_else(gated):
     client, model, who = gated
     base = "/api/cad-editor/models"
     assert client.get(base, headers=who["agent"]).status_code == 200
-    assert client.get(base + "/synthetic/versions/v0001.sc/file", headers=who["agent"]).content == b"synthetic imported bytes\n"
+    assert client.get(base + "/synthetic/versions/v0001.sc/file", headers=who["agent"]).content == _design().encode("utf-8")
     assert _put(client, "v0001.sc", headers=who["agent"]).status_code == 400                    # an agent says what it changed
     assert _put(client, "v0001.sc", "rotor keys", who["agent"], session="US rotor").status_code == 200
     assert _put(client, "v0001.sc", "late", who["agent"]).status_code == 409

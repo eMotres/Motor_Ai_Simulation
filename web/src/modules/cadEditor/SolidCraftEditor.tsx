@@ -210,7 +210,7 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, SolidCraftEdit
   /** One job at a time; an answer that comes after another design was opened counts for nothing.  Rejects with the reason. */
   const guarded = async (job: (still: number) => Promise<void>, doing: Stage = 'rebuilding', token?: number) => {
     const still = token ?? generation.current;
-    // The look at the revision every 5 s holds the editor for a moment: a wish of the person waits for it and is never dropped.
+    // The revision check every second holds the editor for a moment: a wish of the person waits for it and is never dropped.
     for (const until = Date.now() + 10_000; busyRef.current;) {
       if (still !== generation.current) return;
       if (Date.now() > until) throw new Error(tr('notReady'));
@@ -473,7 +473,7 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, SolidCraftEdit
         }).catch((e) => { if (still === generation.current) page.current.onError?.(message(e)); })
           .finally(() => { busyRef.current = false; });
       } catch { busyRef.current = false; }
-    }, 5000);
+    }, 1000);
     return () => window.clearInterval(poll);
   }, [phase]); // eslint-disable-line react-hooks/exhaustive-deps
   React.useEffect(() => {

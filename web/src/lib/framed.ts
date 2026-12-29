@@ -54,6 +54,7 @@ export const FRAMED_WRITES: ReadonlyArray<readonly [method: string, path: RegExp
   ['PUT', at(`${PROJECT}/cad/models/[^/]+`)],
   ['PATCH', at(`${PROJECT}/cad/models/[^/]+`)], // administrator's model visibility menu
   ['POST', at(`${PROJECT}/cad/models/[^/]+/right(?:/release)?`)],
+  ['POST', at('/api/cad-editor/models/prj-[^/]+/profile-unlock')], // one project's model; the server checks the human administrator
   // opening a saved version (its copy with finished bodies) and keeping the places of an assembly's parts
   ['POST', at(`${PROJECT}/cad/models/[^/]+/versions/[0-9]+/packed`)],
   ['POST', at(`${PROJECT}/cad/models/[^/]+/versions/[0-9]+/whole`)],

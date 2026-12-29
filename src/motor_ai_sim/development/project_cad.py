@@ -38,6 +38,7 @@ from motor_ai_sim.development import cad_write_right as write_right
 from motor_ai_sim.development import access, members, models, store
 from motor_ai_sim.development import project_model3d as PM
 from motor_ai_sim.routes import cad_editor as CE
+from motor_ai_sim.safe_paths import request_path
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/projects", tags=["development-cad"])
@@ -109,7 +110,7 @@ def _open(request: Request, project_id: str, *, edit: bool = False, admin: bool 
         if not may_view(user, project, row):
             raise HTTPException(status_code=404, detail="Not found")
     number = request.path_params.get("number")
-    if model_id and number is not None and not request.url.path.endswith(("/assembly", "/whole")):
+    if model_id and number is not None and not request_path(request).endswith(("/assembly", "/whole")):
         if _assembly.hidden_work_part(request, project_id, model_id, int(number)):
             raise HTTPException(404, "No 3-D view")
     if edit and not may_edit(user, project):

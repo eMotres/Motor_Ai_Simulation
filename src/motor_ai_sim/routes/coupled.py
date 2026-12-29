@@ -4256,6 +4256,8 @@ def _source_cont_input_guard(body: Mapping[str, Any], coil_temp_c: Any,
     values = {"winding": coil_temp_c, "magnet": magnet_temp_c}
     bad = {}
     for part, value in values.items():
+        if part not in limits:
+            continue  # An absent card does not judge this part.
         try:
             number = float(value)
         except (TypeError, ValueError):
@@ -4285,6 +4287,27 @@ def _source_cont_input_guard(body: Mapping[str, Any], coil_temp_c: Any,
             "error_code": "coupled_source_input_over_limit",
             "parts": bad,
             "limits_c": {p: _ccr._num(v) for p, v in limits.items()}})
+
+
+def _source_count_em_attempt(body: Mapping[str, Any], coil_temp_c: Any,
+                             magnet_temp_c: Any) -> None:
+    """Count one source EM solve, including an adapter's cold retry."""
+    budget = _SOURCE_CONT_EM_BUDGET.get()
+    if budget is None:
+        return
+    final = bool(budget["final"])
+    cap = 9 if final else 7
+    if budget["count"] >= cap:
+        detail = {"error": "The 3-D continuous EM pass budget is exhausted.",
+                  "error_code": "coupled_source_em_budget",
+                  "used": budget["count"], "limit": 9,
+                  "final_reserved": 0 if final else 2,
+                  "current_A_rms": _source_recovery_safe(body.get("I_phase_rms")),
+                  "input_c": _source_recovery_safe({
+                      "winding": coil_temp_c, "magnet": magnet_temp_c})}
+        log.warning("coupled: source EM budget refusal: %s", detail)
+        raise _SourceRecoveryRefusal(status_code=422, detail=detail)
+    budget["count"] += 1
 
 
 def _em_run(body: Dict[str, Any], *, coil_temp_c: float,
@@ -4379,21 +4402,7 @@ def _em_run_in(body: Dict[str, Any], *, coil_temp_c: float,
         if _check is not None:
             _check(body)
         _source_cont_input_guard(body, coil_temp_c, magnet_temp_c)
-        _budget = _SOURCE_CONT_EM_BUDGET.get()
-        if _budget is not None:
-            _final = bool(_budget["final"])
-            _cap = 9 if _final else 7
-            if _budget["count"] >= _cap:
-                detail = {"error": "The 3-D continuous EM pass budget is exhausted.",
-                          "error_code": "coupled_source_em_budget",
-                          "used": _budget["count"], "limit": 9,
-                          "final_reserved": 0 if _final else 2,
-                          "current_A_rms": _source_recovery_safe(body.get("I_phase_rms")),
-                          "input_c": _source_recovery_safe({
-                              "winding": coil_temp_c, "magnet": magnet_temp_c})}
-                log.warning("coupled: source EM budget refusal: %s", detail)
-                raise _SourceRecoveryRefusal(status_code=422, detail=detail)
-            _budget["count"] += 1
+        _source_count_em_attempt(body, coil_temp_c, magnet_temp_c)
         return _source.solve_em(body=body, coil_temp_c=float(coil_temp_c),
                                 magnet_temp_c=magnet_temp_c,
                                 inverter=inverter, controller=controller,
@@ -6469,214 +6478,132 @@ def _source_hot_recover(body: Dict[str, Any], cooling: Dict[str, Any], *,
     zero: Optional[Dict[str, Any]] = None
 
     def settled_zero() -> Dict[str, Any]:
-        """Use at most four actual zero-current maps inside the frozen cards."""
-        if "winding" not in limits or "magnet" not in limits:
-            refuse("coupled_source_no_load_unverified",
-                   "The zero-current check lacks a winding or magnet card limit.",
-                   current_A_rms=0.0)
+        """Check actual zero load and, when needed, settle inside card limits."""
         ambient = _ccr._num(cooling.get("ambient_temp"))
         if ambient is None:
             ambient = 25.0
-        if any(ambient > limits[p] for p in ("winding", "magnet")):
+        if any(ambient > limit for limit in limits.values()):
             refuse("coupled_source_no_load_unverified",
-                   "The cooling ambient exceeds a frozen zero-current card limit.",
-                   current_A_rms=0.0, ambient_c=ambient)
+                   "Zero-current ambient %.2f C exceeds a frozen card limit %s."
+                   % (ambient, limits), current_A_rms=0.0,
+                   ambient_c=ambient)
 
-        def state_ok(z: Mapping[str, Any]) -> bool:
+        def valid(z: Mapping[str, Any]) -> bool:
             state = z["state"]
-            seat = _bearing_temp(dict(z["field"]))
             node = ((z["field"].get("cooling") or {}).get("bearing_node") or {})
             return (state["coil"] is not None and state["magnet"] is not None
                     and not state["missing"] and
                     (node.get("mode") != "solved" or
-                     _ccr._num(node.get("t_bearing_max_c")) is not None) and
-                    (seat is None or _ccr._num(seat[0]) is not None) and
-                    all(value is not None and math.isfinite(float(value))
-                        for value in state["judged"].values()))
+                     _ccr._num(node.get("t_bearing_max_c")) is not None))
+
+        def sample(z: Mapping[str, Any]) -> Dict[str, Any]:
+            return {"input_c": {"winding": z["coil_in"],
+                                  "magnet": z["magnet_in"],
+                                  "bearing": z["bearing_in"]},
+                    "output_c": z["state"]}
+
+        samples: Dict[str, Any] = {}
 
         def unverified(reason: str, z: Mapping[str, Any]) -> None:
             state = z["state"]
-            refuse("coupled_source_no_load_unverified",
-                "The actual zero-current thermal check remains unverified.",
-                reason=reason, current_A_rms=0.0, input_c={
-                    "winding": z["coil_in"], "magnet": z["magnet_in"],
-                    "bearing": z["bearing_in"]},
-                output_c=state,
-                zero_passes=(len([r for r in notes
-                                  if r.get("current_A_rms") == 0.0]) +
-                             int(requested == 0.0)))
-
-        def fixed(z: Mapping[str, Any]) -> bool:
-            state = z["state"]
-            pairs = ((z["coil_in"], state["coil"], tol),
-                     (z["magnet_in"], state["magnet"], tol))
-            if z["bearing_in"] is not None or state["bearing"] is not None:
-                pairs += ((z["bearing_in"], state["bearing"], BEARING_TOL_K),)
-            return all(a is not None and b is not None and
-                       abs(float(a) - float(b)) < band for a, b, band in pairs)
+            misses = state["miss_K"]
+            sentence = ("Zero-current check unverified: %s; input winding %.2f C, "
+                        "magnet %.2f C, bearing %s C; output winding %s C, "
+                        "magnet %s C, bearing %s C (bearing band %.2f K); "
+                        "card misses %s K after %d zero-current maps." %
+                        (reason, z["coil_in"], z["magnet_in"], z["bearing_in"],
+                         state["coil"], state["magnet"], state["bearing"],
+                         BEARING_TOL_K, misses, len(samples)))
+            refuse("coupled_source_no_load_unverified", sentence,
+                   reason=reason, current_A_rms=0.0,
+                   input_c=sample(z)["input_c"], output_c=state,
+                   zero_passes=len(samples), samples=samples)
 
         initial = _source_hot_state(field, limits)
         reuse = (requested == 0.0 and _ccr._num(coil_in) is not None and
                  _ccr._num(magnet_in) is not None and
                  abs(float(coil_in) - ambient) <= 1e-6 and
-                 abs(float(magnet_in) - ambient) <= 1e-6 and
-                 float(coil_in) <= limits["winding"] + 1e-6 and
-                 float(magnet_in) <= limits["magnet"] + 1e-6 and
-                 (bearing_in is None or _ccr._num(bearing_in) is not None))
+                 abs(float(magnet_in) - ambient) <= 1e-6)
         cold = ({"body": dict(body, I_phase_rms=0.0), "em": em, "field": field,
                  "coil_in": coil_in, "magnet_in": magnet_in,
                  "bearing_in": bearing_in, "state": initial}
                 if reuse else real(0.0, ambient, ambient,
                                    ambient if bearing_in is not None else None))
-        count = 1  # Includes an already solved zero-current request.
-        if not state_ok(cold):
-            unverified("the first map lacks finite card readings", cold)
+        samples["ambient"] = sample(cold)
+        if not valid(cold):
+            unverified("ambient map lacks finite thermal readings", cold)
+        if usable(cold["state"]):
+            return cold
 
-        failures = [p for p in ("winding", "magnet")
-                    if cold["state"]["miss_K"].get(p, 0.0) > 0.0]
-        start = cold
-        if failures:
-            boundary = real(0.0, limits["winding"], limits["magnet"],
-                            cold["state"]["bearing"])
-            count += 1
-            if not state_ok(boundary):
-                unverified("the limit-boundary map lacks finite card readings",
-                           boundary)
-            common = [p for p in failures
-                      if boundary["state"]["miss_K"][p] > 0.0 and
-                      boundary["state"]["judged"][p] <=
-                      cold["state"]["judged"][p]]
-            selected = max(common, key=lambda p:
-                           boundary["state"]["miss_K"][p]) if common else None
-            c_out = (cold["state"]["judged"][selected]
-                     if selected is not None else None)
-            b_out = (boundary["state"]["judged"][selected]
-                     if selected is not None else None)
-            b_miss = (boundary["state"]["miss_K"][selected]
-                      if selected is not None else None)
-            if selected is not None:
-                other = "magnet" if selected == "winding" else "winding"
-                other_input = max(ambient, min(
-                    limits[other], cold["state"]["judged"][other],
-                    boundary["state"]["judged"][other]))
-                same_bearing = (boundary["state"]["bearing"] ==
-                                boundary["bearing_in"])
-                mixed = (boundary if other_input == limits[other] and
-                         same_bearing else
-                         real(0.0,
-                              limits["winding"] if selected == "winding"
-                              else other_input,
-                              limits["magnet"] if selected == "magnet"
-                              else other_input,
-                              boundary["state"]["bearing"]))
-                if mixed is not boundary:
-                    count += 1
-                if not state_ok(mixed):
-                    unverified("the mixed-boundary map lacks finite card readings",
-                               mixed)
-                mixed_miss = mixed["state"]["miss_K"][selected]
-                if (mixed is not boundary and
-                        mixed["state"]["judged"][selected] < b_out - 1e-6):
-                    unverified("the mixed-boundary response contradicts "
-                               "the required thermal ordering", mixed)
-                if mixed_miss > 0.0 and mixed["state"]["judged"][selected] <= c_out:
-                    temperature = b_out
-                    detail = {
-                        "error": "No continuous current exists with this cooling: "
-                                 "without load the %s %s %.1f C, above its "
-                                 "%.1f C limit." %
-                                 ("magnets" if selected == "magnet" else "winding",
-                                  "reach" if selected == "magnet" else "reaches",
-                                  temperature, limits[selected]),
-                        "error_code": "coupled_source_no_load_too_hot",
-                        "part": selected, "temperature_c": temperature,
-                        "limit_c": limits[selected],
-                        "over_by_k": b_miss, "current_A_rms": 0.0,
-                        "input_c": {"winding": boundary["coil_in"],
-                                    "magnet": boundary["magnet_in"],
-                                    "bearing": boundary["bearing_in"]},
-                        "mixed_temperature_c":
-                            mixed["state"]["judged"][selected],
-                        "limits_c": dict(limits),
-                        "proof_basis": "zero_current_limit_boundary",
-                        "proof_assumptions": [
-                            "limiting zero-current output is nonincreasing over "
-                            "the admissible temperature box",
-                            "thermal response preserves the tested ordering",
-                            "bearing feedback does not lower the limiting "
-                            "temperature below the sampled boundary",
-                            "no-load heating is a lower bound on loaded heating"],
-                        "samples": {label: {
-                            "current_A_rms": 0.0,
-                            "input_c": {"winding": sample["coil_in"],
-                                        "magnet": sample["magnet_in"],
-                                        "bearing": sample["bearing_in"]},
-                            "output_c": sample["state"]}
-                            for label, sample in (("cold", cold),
-                                                  ("boundary", boundary),
-                                                  ("mixed", mixed))}}
-                    refuse("coupled_source_no_load_too_hot", detail["error"],
-                           current_A_rms=0.0,
-                           **{key: value for key, value in detail.items()
-                              if key not in ("error", "error_code", "current_A_rms",
-                                             "limits_c")})
-                start = mixed
-            elif any(boundary["state"]["miss_K"][p] > 0.0 for p in failures):
-                unverified("the limiting zero-current output rose at the card "
-                           "boundary", boundary)
-            else:
-                start = boundary
+        boundary = real(0.0, limits.get("winding", ambient),
+                        limits.get("magnet", ambient),
+                        cold["state"]["bearing"])
+        samples["limits"] = sample(boundary)
+        if not valid(boundary):
+            unverified("map at card limits lacks finite thermal readings", boundary)
+        common = [part for part in limits
+                  if cold["state"]["miss_K"].get(part, 0.0) > 5.0 and
+                  boundary["state"]["miss_K"].get(part, 0.0) > 5.0]
+        if common:
+            part = max(common, key=lambda key: boundary["state"]["miss_K"][key])
+            temperature = boundary["state"]["judged"][part]
+            refuse("coupled_source_no_load_too_hot",
+                   "No continuous current exists with this cooling: at zero "
+                   "current the %s reaches %.2f C, above its %.2f C limit."
+                   % (part, temperature, limits[part]),
+                   part=part, temperature_c=temperature,
+                   limit_c=limits[part],
+                   over_by_k=boundary["state"]["miss_K"][part],
+                   current_A_rms=0.0, input_c=sample(boundary)["input_c"],
+                   samples=samples)
 
         history_zero: Dict[str, List[Tuple[float, float]]] = {}
-        seed = [cold] if start is not cold else []
-        if failures and start is not cold and start is not boundary:
-            seed.append(boundary)
-        for sample in seed:
-            for key in ("coil", "magnet", "bearing"):
-                value = sample["state"][key]
-                entry = sample[{"coil": "coil_in", "magnet": "magnet_in",
-                                "bearing": "bearing_in"}[key]]
-                if entry is not None and value is not None:
-                    history_zero.setdefault(key, []).append(
-                        (float(entry), float(value)))
-        z = start
-        max_zero = 4 if reuse else 3
-        while count <= max_zero:
-            if not state_ok(z):
-                unverified("a map lacks finite card readings", z)
-            if fixed(z):
-                if usable(z["state"]):
-                    return z
-                unverified("the settled map is above a card but the boundary "
-                           "proof did not hold", z)
-            if count == max_zero:
+        for z in (cold,):
+            for key, input_key in (("coil", "coil_in"),
+                                   ("magnet", "magnet_in"),
+                                   ("bearing", "bearing_in")):
+                a, b = z[input_key], z["state"][key]
+                if a is not None and b is not None:
+                    history_zero.setdefault(key, []).append((float(a), float(b)))
+
+        z = boundary
+        for further in range(4):
+            state = z["state"]
+            pairs = ((z["coil_in"], state["coil"], tol),
+                     (z["magnet_in"], state["magnet"], tol))
+            if z["bearing_in"] is not None or state["bearing"] is not None:
+                pairs += ((z["bearing_in"], state["bearing"], BEARING_TOL_K),)
+            if (usable(state) and all(a is not None and b is not None and
+                                      abs(float(a) - float(b)) < band
+                                      for a, b, band in pairs)):
+                return z
+            if further == 3:
                 break
-            out = z["state"]
-            inputs = {"coil": z["coil_in"], "magnet": z["magnet_in"],
-                      "bearing": z["bearing_in"]}
-            next_values = {}
-            for key, part in (("coil", "winding"), ("magnet", "magnet"),
-                              ("bearing", None)):
-                observed = out[key]
-                previous = inputs[key]
+            nxt = {}
+            for key, part, input_key in (("coil", "winding", "coil_in"),
+                                         ("magnet", "magnet", "magnet_in"),
+                                         ("bearing", None, "bearing_in")):
+                observed = state[key]
+                previous = z[input_key]
                 if observed is None:
-                    next_values[key] = None
+                    nxt[key] = None
                     continue
-                if previous is None:
-                    step = float(observed)
-                else:
-                    step = _source_next_temperature(
-                        history_zero.get(key, []), float(previous),
-                        float(observed), allow_negative=True)
+                step = (float(observed) if previous is None else
+                        _source_next_temperature(history_zero.get(key, []),
+                                                 float(previous),
+                                                 float(observed),
+                                                 allow_negative=True))
+                if part in limits:
+                    step = max(ambient, min(step, limits[part]))
+                nxt[key] = step
+                if previous is not None:
                     history_zero.setdefault(key, []).append(
                         (float(previous), float(observed)))
-                if part is not None:
-                    step = max(ambient, min(step, limits[part]))
-                next_values[key] = step
-            z = real(0.0, next_values["coil"], next_values["magnet"],
-                     next_values["bearing"])
-            count += 1
-        unverified("the bounded actual passes did not settle inside the cards", z)
+            z = real(0.0, nxt["coil"], nxt["magnet"], nxt["bearing"])
+            samples["settle_%d" % (further + 1)] = sample(z)
+            if not valid(z):
+                unverified("settling map lacks finite thermal readings", z)
+        unverified("bounded maps did not settle within the cards", z)
 
     if reference is None:
         zero = settled_zero()

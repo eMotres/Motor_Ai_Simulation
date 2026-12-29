@@ -1,7 +1,9 @@
 """Server-only checks for exact repeated-cell material ownership."""
+import math
 import numpy as np
 import pytest
-from shapely.geometry import Point
+from shapely.geometry import Point, Polygon
+from shapely.affinity import rotate
 from shapely.ops import unary_union
 
 from motor_ai_sim.simulation import geo_mesh
@@ -33,22 +35,74 @@ def _repair(tags_s, tags_r, polys):
         polys, 2, 2, np.pi, np.pi)
 
 
-def test_exact_owner_repairs_both_iron_regions():
+def test_exact_owner_refuses_small_unproven_blob_asymmetry():
     _, _, centre = _two_cells()
-    stator, rotor = _repair([geo_mesh.DOM_STATOR, geo_mesh.DOM_AIR],
-                            [geo_mesh.DOM_ROTOR, geo_mesh.DOM_AIR],
-                            _polys(centre, 0.001))
-    assert stator.tolist() == [geo_mesh.DOM_STATOR] * 2
-    assert rotor.tolist() == [geo_mesh.DOM_ROTOR] * 2
+    with pytest.raises(SixthStaticRefused, match="stator.*material regions"):
+        _repair([geo_mesh.DOM_STATOR, geo_mesh.DOM_AIR],
+                [geo_mesh.DOM_ROTOR, geo_mesh.DOM_AIR],
+                _polys(centre, 0.001))
 
 
-def test_exact_owner_rotates_coil_and_magnet_identities():
+@pytest.mark.parametrize("triangle_scale, accepted", [(1.0, True), (1000.0, False)])
+def test_exact_owner_bounds_same_local_fillet_with_shifted_chords(triangle_scale, accepted):
+    # A centroid can lie between two inscribed representations of the same
+    # circle. The four-station, requested-radius witness admits this case.
+    radius = 0.1
+    sagitta = radius * (1.0 - math.cos(math.pi / 256.0))
+    x = 1.2 + radius - sagitta / 2.0
+    one = np.array([[x - triangle_scale * 1e-5, -triangle_scale * 1e-5],
+                    [x + triangle_scale * 1e-5, -triangle_scale * 1e-5],
+                    [x, triangle_scale * 2e-5]])
+    vertices = np.vstack((one, -one))
+    triangles = np.array([[0, 1, 2], [3, 4, 5]])
+    first = Point(1.2, 0).buffer(radius, resolution=64)
+    second = rotate(rotate(first, 180.0, origin=(0, 0)),
+                    360.0 / 512.0, origin=(-1.2, 0))
+    polys = {"stator": unary_union((first, second)), "rotor": first,
+             "coils": [], "magnets": []}
+    def repair():
+        return geo_mesh._canonicalize_exact_tiled_tags(
+            vertices, triangles,
+            np.array([geo_mesh.DOM_STATOR, geo_mesh.DOM_AIR], dtype=np.int16),
+            vertices, triangles,
+            np.array([geo_mesh.DOM_AIR, geo_mesh.DOM_AIR], dtype=np.int16),
+            polys, 2, 2, np.pi, np.pi, radius)
+    if accepted:
+        stator, _ = repair()
+        assert stator.tolist() == [geo_mesh.DOM_STATOR] * 2
+    else:
+        with pytest.raises(SixthStaticRefused, match="changed triangle area"):
+            repair()
+
+
+def test_exact_owner_refuses_tiny_notch_at_same_circle_edge():
+    radius = 0.1
+    x = 1.2 + radius - 1e-5
+    one = np.array([[x - 1e-6, -1e-6], [x + 1e-6, -1e-6],
+                    [x, 2e-6]])
+    vertices = np.vstack((one, -one))
+    triangles = np.array([[0, 1, 2], [3, 4, 5]])
+    first = Point(1.2, 0).buffer(radius, resolution=64)
+    notch = Polygon([(-1.301, -0.0001), (-1.301, 0.0001),
+                     (-1.2999, 0.0)])
+    second = rotate(first, 180.0, origin=(0, 0)).difference(notch)
+    polys = {"stator": unary_union((first, second)), "rotor": first,
+             "coils": [], "magnets": []}
+    with pytest.raises(SixthStaticRefused, match="stator.*material regions"):
+        geo_mesh._canonicalize_exact_tiled_tags(
+            vertices, triangles,
+            np.array([geo_mesh.DOM_STATOR, geo_mesh.DOM_AIR], dtype=np.int16),
+            vertices, triangles,
+            np.array([geo_mesh.DOM_AIR, geo_mesh.DOM_AIR], dtype=np.int16),
+            polys, 2, 2, np.pi, np.pi, radius)
+
+
+def test_exact_owner_refuses_unproven_coil_and_magnet_boundaries():
     _, _, centre = _two_cells()
-    stator, rotor = _repair([geo_mesh.DOM_COIL_BASE, geo_mesh.DOM_AIR],
-                            [geo_mesh.DOM_MAG_BASE, geo_mesh.DOM_AIR],
-                            _polys(centre, 0.001))
-    assert stator.tolist() == [geo_mesh.DOM_COIL_BASE, geo_mesh.DOM_COIL_BASE + 1]
-    assert rotor.tolist() == [geo_mesh.DOM_MAG_BASE, geo_mesh.DOM_MAG_BASE + 1]
+    with pytest.raises(SixthStaticRefused, match="stator.*material regions"):
+        _repair([geo_mesh.DOM_COIL_BASE, geo_mesh.DOM_AIR],
+                [geo_mesh.DOM_MAG_BASE, geo_mesh.DOM_AIR],
+                _polys(centre, 0.001))
 
 
 def test_exact_owner_refuses_interior_material_asymmetry():

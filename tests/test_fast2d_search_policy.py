@@ -8,7 +8,7 @@ ROUTE = (ROOT / "src/motor_ai_sim/routes/optimization.py").read_text()
 
 
 def test_old_cache_profile_is_excluded_and_off_path_is_unchanged():
-    assert 'SEARCH_PROFILE = "magnetostatic_settled_demag_power_search_v5"' in POLICY
+    assert 'SEARCH_PROFILE = "magnetostatic_settled_demag_power_search_v6"' in POLICY
     assert 'SEARCH_PROFILE if search_profile else None' in POLICY
     assert 'record.get("method") != METHOD' in POLICY
 
@@ -47,6 +47,11 @@ def test_cache_requires_new_search_profile_but_off_family_is_unchanged():
     current = {**base, "fast2d_profile": {
         **base["fast2d_profile"], "search_profile": policy.SEARCH_PROFILE}}
     assert policy.same_method(current, requested=True, search_profile=True)
+    previous_grid = {**current, "fast2d_profile": {
+        **current["fast2d_profile"], "profile": "exact_repeated_cell_v1_geometric_axis_v1"}}
+    assert not policy.same_method(previous_grid, requested=True, search_profile=True)
+    previous_grid["fast2d_profile"]["search_profile"] = None
+    assert not policy.same_method(previous_grid, requested=True, search_profile=False)
     ordinary = {"method": "sliding_band_p2", "fast2d_requested": False,
                 "axis_method": "calibrated"}
     assert policy.same_method(ordinary, requested=False)

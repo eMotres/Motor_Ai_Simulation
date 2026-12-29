@@ -27,7 +27,19 @@ def exact_segmented_motor(base_cls):
     """
     class ExactSegmentedMotor(base_cls):
         def get_2d_polygons(self, rotor_angle_deg=0.0):
+            from motor_ai_sim.cadquery_geometry import _extended_pocket
+            if _extended_pocket(self.parameters):
+                refuse("exact segmented grid does not support extended rotor pockets")
             return self._get_2d_polygons_built(rotor_angle_deg)
+
+        def _polygon_circle_count(self):
+            """Use one station grid shared by slot-pair and pole rotations."""
+            slots = int(self.parameters["num_slots"])
+            poles = int(self.parameters["num_poles"])
+            if slots < 2 or slots % 2 or poles < 2:
+                refuse("exact segmented grid needs even slots and repeated poles")
+            period = math.lcm(slots // 2, poles)
+            return ((256 + period - 1) // period) * period
 
         @staticmethod
         def _laminate_magnets(mag_polys, seg_mm, num_poles):

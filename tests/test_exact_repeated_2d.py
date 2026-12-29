@@ -126,6 +126,9 @@ def test_public_cad_tangential_pieces_have_signed_rotated_pole_copies():
     cache_before = tuple(cad._POLY_CACHE)
     motor = exact_segmented_motor(CadQueryMotor)()
     motor.set_parameters(geo)
+    n = motor._polygon_circle_count()
+    assert n >= 256 and n % (geo["num_slots"] // 2) == 0
+    assert n % geo["num_poles"] == 0
     magnets = motor.get_2d_polygons(rotor_angle_deg=0.0)["magnets"]
     assert tuple(cad._POLY_CACHE) == cache_before
     assert len(magnets) > 14
@@ -139,6 +142,40 @@ def test_public_cad_tangential_pieces_have_signed_rotated_pole_copies():
             reference = rotate(magnets[j][0], 360.0 * i / 14,
                                origin=(0, 0))
             assert magnets[i * per_pole + j][0].symmetric_difference(reference).area < 1e-10
+
+
+def test_private_circle_grid_preserves_native_default_and_all_public_periods():
+    from motor_ai_sim.cadquery_geometry import (CadQueryMotor, _circle_points,
+                                               _magnet_top_arc_global)
+    from motor_ai_sim.simulation.exact_repeated_2d import exact_segmented_motor
+
+    assert CadQueryMotor._polygon_circle_count(None) == 256
+    assert _circle_points(12.0) == _circle_points(12.0, 256)
+    cls = exact_segmented_motor(CadQueryMotor)
+    for slots, poles in ((12, 14), (24, 20), (24, 28)):
+        motor = cls.__new__(cls)
+        motor.parameters = {"num_slots": slots, "num_poles": poles}
+        count = motor._polygon_circle_count()
+        assert count >= 256
+        assert count % (slots // 2) == count % poles == 0
+        assert 2.0 * math.pi / count <= 2.0 * math.pi / 256
+        ring = set(_circle_points(12.0, count))
+        top = _magnet_top_arc_global(12.0, 0.2, 0.0, n_circle=count)
+        assert top and all(point in ring for point in top)
+
+
+def test_private_circle_grid_refuses_extended_pocket_before_cad():
+    from motor_ai_sim.simulation.exact_repeated_2d import exact_segmented_motor
+
+    class NativeStub:
+        parameters = {"rotor_hole": 1.0}
+
+        def _get_2d_polygons_built(self, angle):
+            raise AssertionError("CAD ran before the unsupported-pocket refusal")
+
+    motor = exact_segmented_motor(NativeStub)()
+    with pytest.raises(SixthStaticRefused, match="extended rotor pockets"):
+        motor.get_2d_polygons()
 
 
 def test_private_segmenter_refuses_nonrotated_parent_before_native_split():

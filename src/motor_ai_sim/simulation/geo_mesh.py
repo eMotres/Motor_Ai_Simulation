@@ -2868,13 +2868,12 @@ def _tag_rotor(V, T, polys, r_shaft, cell=None):
 
 def _canonicalize_exact_tiled_tags(Vs, Ts, tags_s, Vr, Tr, tags_r,
                                     polys, stator_copies, rotor_copies,
-                                    stator_span, rotor_span):
+                                    stator_span, rotor_span, stator_fillet_r1=0.0):
     """Use one material-region owner per exact triangle orbit after cleanup.
 
     A copied cell has one physical region per triangle. CAD boolean and snap
-    noise may shift a later copy's outline across a centroid. Existing stator
-    simplification (0.005 mm) and rotor defeaturing (0.06 mm) scales limit
-    which near-boundary label disagreements may be copied; larger ones refuse.
+    noise may shift a later copy's outline across a centroid. Every changed
+    region needs a local same-circle CAD witness and a derived area budget.
     This is not a full CAD symmetry proof.
     Coil/magnet identities follow the rotated owner's polygon identity.
     """
@@ -2882,6 +2881,78 @@ def _canonicalize_exact_tiled_tags(Vs, Ts, tags_s, Vr, Tr, tags_r,
     from shapely.geometry import Point
     from shapely.ops import unary_union
     from .exact_repeated_2d import refuse
+
+    def _local_fillet_chord(boundary, point, expected_r):
+        """Witness one chord of a CAD fillet, with four co-circular stations.
+
+        The centre is fitted locally, while the radius is checked against the
+        builder's requested fillet radius. Three arbitrary points alone do not
+        witness an arc. A straight side, corner, or unrelated circle refuses.
+        """
+        if expected_r <= 0.0:
+            return None
+        from shapely.geometry import LineString
+        rings = []
+        if hasattr(boundary, "geoms"):
+            rings.extend(boundary.geoms)
+        else:
+            rings.append(boundary)
+        nearest = None
+        q = np.asarray(point, dtype=float)
+        for ring in rings:
+            if not hasattr(ring, "coords"):
+                continue
+            coords = np.asarray(ring.coords, dtype=float)
+            if len(coords) < 5:
+                continue
+            if np.linalg.norm(coords[0] - coords[-1]) <= 1e-10:
+                coords = coords[:-1]
+            n = len(coords)
+            for j in range(n):
+                a, b = coords[j], coords[(j + 1) % n]
+                d = LineString((a, b)).distance(Point(q))
+                if nearest is None or d < nearest[0]:
+                    nearest = (d, coords, j)
+        if nearest is None:
+            return None
+        d, coords, j = nearest
+        n = len(coords)
+        a, b = coords[j], coords[(j + 1) % n]
+        for start in (j - 2, j - 1, j):
+            v = coords[np.mod(np.arange(start, start + 4), n)]
+            u, w = v[1] - v[0], v[2] - v[0]
+            det = u[0] * w[1] - u[1] * w[0]
+            if abs(det) < 1e-10:
+                continue
+            rhs = np.array((np.dot(u, u), np.dot(w, w))) / 2.0
+            offset = np.linalg.solve(np.array((u, w)), rhs)
+            center = v[0] + offset
+            radii = np.linalg.norm(v - center, axis=1)
+            if (abs(float(np.mean(radii)) - expected_r) > 1e-6
+                    or float(np.max(np.abs(radii - expected_r))) > 1e-6):
+                continue
+            length = float(np.linalg.norm(b - a))
+            if length <= 0.0 or length >= expected_r:
+                continue
+            sagitta = expected_r - math.sqrt(expected_r**2 - length**2 / 4.0)
+            return (d, center, sagitta, tuple(a), tuple(b), length)
+        return None
+
+    def _area_bound(V, T, changed, region_area, witnesses):
+        if region_area <= 0.0:
+            return False, float("inf"), 0.0, 0.0
+        tri = V[T[changed]]
+        areas = 0.5 * np.abs(np.cross(tri[:, 1] - tri[:, 0],
+                                      tri[:, 2] - tri[:, 0]))
+        # Each unique changed chord pair contributes its actual two arc strips.
+        # The factor two allows centroid-straddling triangles. The additional
+        # relative cap equals the native 256-gon's fractional disk-area deficit.
+        strip_area = 2.0 * sum(cur[5] * cur[2] + owner[5] * owner[2]
+                               for cur, owner in witnesses.values())
+        native_fraction = 1.0 - 256.0 * math.sin(2.0 * math.pi / 256.0) / (2.0 * math.pi)
+        affected = float(np.sum(areas))
+        limit = min(strip_area, native_fraction * region_area)
+        return affected <= limit, affected, limit, native_fraction
 
     def region(tag, half):
         if half == "stator" and tag >= DOM_COIL_BASE:
@@ -2927,6 +2998,10 @@ def _canonicalize_exact_tiled_tags(Vs, Ts, tags_s, Vr, Tr, tags_r,
         actual_region = np.array([region(t, half) for t in tags], dtype=int)
         changed = np.flatnonzero(source_region != actual_region)
         if changed.size:
+            differing_tri = V[T[changed]]
+            changed_area_total = float(np.sum(0.5 * np.abs(np.cross(
+                differing_tri[:, 1] - differing_tri[:, 0],
+                differing_tri[:, 2] - differing_tri[:, 0]))))
             # Diagnostic only: a raw CAD edge may differ between slot-pair
             # copies, while the mesh is made from one processed cell. Distances
             # to the current CAD edge alone cannot identify which happened.
@@ -2939,47 +3014,82 @@ def _canonicalize_exact_tiled_tags(Vs, Ts, tags_s, Vr, Tr, tags_r,
                 mag_polys = [g for g, _ in (polys.get("magnets") or [])]
                 boundaries = {DOM_ROTOR: polys["rotor"].boundary,
                               DOM_MAG_BASE: unary_union(mag_polys).boundary}
+            witnesses = {}
             for i in changed:
                 a, b = int(source_region[i]), int(actual_region[i])
                 relevant = [boundaries[x] for x in (a, b) if x in boundaries]
-                boundary_limit = 0.005 if half == "stator" else _ROTOR_DEFEATURE_MM
                 boundary_distance = (min(g.distance(Point(C[i])) for g in relevant)
                                      if relevant else float("inf"))
-                if boundary_distance > boundary_limit:
-                    # Measure the image of the owner's *raw CAD* boundary as
-                    # well. A differing raw-CAD membership at this same point
-                    # identifies a CAD repeat mismatch; equal membership
-                    # leaves the processed PSLG / tag path to investigate.
-                    k = int(cell[i])
-                    key = (k, DOM_STATOR if half == "stator" else a)
-                    if key not in rotated_boundaries:
-                        rotated_boundaries[key] = rotate_geom(
-                            boundaries[key[1]], k * span, origin=(0.0, 0.0),
-                            use_radians=True) if key[1] in boundaries else None
-                    owner_edge = rotated_boundaries[key]
-                    owner_image_distance = (owner_edge.distance(Point(C[i]))
-                                            if owner_edge is not None else float("inf"))
-                    owner_cad = (bool(polys["stator"].covers(Point(C[image[i]])))
-                                 if half == "stator" else None)
-                    current_cad = (bool(polys["stator"].covers(Point(C[i])))
-                                   if half == "stator" else None)
-                    cs, sn = math.cos(k * span), math.sin(k * span)
-                    inverse_centre = Point(cs * C[i, 0] + sn * C[i, 1],
-                                           -sn * C[i, 0] + cs * C[i, 1])
-                    image_cad = (bool(polys["stator"].covers(inverse_centre))
-                                 if half == "stator" else None)
+                # Measure the image of the owner's *raw CAD* boundary as
+                # well. A differing raw-CAD membership at this same point
+                # identifies a CAD repeat mismatch; equal membership
+                # leaves the processed PSLG / tag path to investigate.
+                k = int(cell[i])
+                key = (k, DOM_STATOR if half == "stator" else a)
+                if key not in rotated_boundaries:
+                    rotated_boundaries[key] = rotate_geom(
+                        boundaries[key[1]], k * span, origin=(0.0, 0.0),
+                        use_radians=True) if key[1] in boundaries else None
+                owner_edge = rotated_boundaries[key]
+                owner_image_distance = (owner_edge.distance(Point(C[i]))
+                                        if owner_edge is not None else float("inf"))
+                owner_cad = (bool(polys["stator"].covers(Point(C[image[i]])))
+                             if half == "stator" else None)
+                current_cad = (bool(polys["stator"].covers(Point(C[i])))
+                               if half == "stator" else None)
+                cs, sn = math.cos(k * span), math.sin(k * span)
+                inverse_centre = Point(cs * C[i, 0] + sn * C[i, 1],
+                                       -sn * C[i, 0] + cs * C[i, 1])
+                image_cad = (bool(polys["stator"].covers(inverse_centre))
+                             if half == "stator" else None)
+                # The only proven CAD source for this exception is the
+                # requested inner tooth-tip fillet. Both local boundaries
+                # must witness the same rotated analytic circle.
+                fillet_r = float(stator_fillet_r1) if half == "stator" else 0.0
+                current_arc = _local_fillet_chord(
+                    boundaries[DOM_STATOR], C[i], fillet_r) if fillet_r else None
+                image_arc = _local_fillet_chord(
+                    owner_edge, C[i], fillet_r) if fillet_r and owner_edge is not None else None
+                same_circle = ({a, b} == {DOM_AIR, DOM_STATOR}
+                               and current_arc is not None and image_arc is not None
+                               and np.linalg.norm(current_arc[1] - image_arc[1]) <= 1e-6)
+                chord = (current_arc[2] + image_arc[2]) if same_circle else None
+                region_area = float(polys["stator" if half == "stator"
+                                          else "rotor"].area)
+                if same_circle:
+                    edge_key = (k, current_arc[3], current_arc[4],
+                                image_arc[3], image_arc[4])
+                    witnesses[edge_key] = (current_arc, image_arc)
+                if (chord is None or boundary_distance > chord + 1e-6
+                        or owner_image_distance > chord + 1e-6
+                        or image_cad == current_cad):
                     refuse(
-                        f"{half} {a}/{b} material regions differ away from CAD "
-                        f"boundary (triangle={int(i)}, centre=({C[i, 0]:.6f},"
-                        f" {C[i, 1]:.6f}) mm, boundary_distance="
-                        f"{boundary_distance:.6f} mm, limit={boundary_limit:.6f} mm, "
-                        f"source_region={a}, actual_region={b}, cell={k}, "
-                        f"owner_centre=({C[image[i], 0]:.6f},"
-                        f" {C[image[i], 1]:.6f}) mm, "
-                        f"owner_image_boundary_distance={owner_image_distance:.6f} mm, "
-                        f"owner_cad_stator={owner_cad}, "
-                        f"image_cad_stator={image_cad}, "
-                        f"current_cad_stator={current_cad})")
+                    f"{half} {a}/{b} material regions differ away from CAD "
+                    f"boundary (triangle={int(i)}, centre=({C[i, 0]:.6f},"
+                    f" {C[i, 1]:.6f}) mm, boundary_distance="
+                    f"{boundary_distance:.6f} mm, "
+                    f"source_region={a}, actual_region={b}, cell={k}, "
+                    f"owner_centre=({C[image[i], 0]:.6f},"
+                    f" {C[image[i], 1]:.6f}) mm, "
+                    f"owner_image_boundary_distance={owner_image_distance:.6f} mm, "
+                    f"local_arc={current_arc}, owner_arc={image_arc}, "
+                    f"region_area={region_area:.9g} mm2, "
+                    f"changed_area={changed_area_total:.9g} mm2, "
+                    f"witnessed_chords={len(witnesses)}, "
+                    f"owner_cad_stator={owner_cad}, "
+                    f"image_cad_stator={image_cad}, "
+                    f"current_cad_stator={current_cad})")
+            region_area = float(polys["stator" if half == "stator" else "rotor"].area)
+            area_ok, changed_area, area_limit, native_fraction = _area_bound(
+                V, T, changed, region_area, witnesses)
+            if not area_ok:
+                refuse(
+                    f"{half} changed triangle area {changed_area:.9g} mm2 exceeds "
+                    f"local chord-strip / native-circle bound {area_limit:.9g} mm2 "
+                    f"for CAD region {region_area:.9g} mm2; "
+                    f"fraction={changed_area / region_area:.9g}, "
+                    f"native_circle_fraction={native_fraction:.9g}, "
+                    f"witnessed_chords={len(witnesses)}")
         generic = source_region < (DOM_COIL_BASE if half == "stator" else DOM_MAG_BASE)
         new[generic] = source_region[generic].astype(new.dtype)
         special = np.flatnonzero(~generic)
@@ -3267,7 +3377,7 @@ def geo_mesh_halves(p: Dict, polys: Dict, outer_air_factor: float = 1.2,
         tags_s, tags_r = _canonicalize_exact_tiled_tags(
             Vs, Ts, tags_s, Vr, Tr, tags_r, polys,
             _n_pairs // _ns, _n_poles // _ns,
-            _span_s, _span_r)
+            _span_s, _span_r, p.get("stator_fillet_r1") or 0.0)
     if Vs is not None and _rotor_cell is not None:
         _LAST_CELL_TILE.set({"stator_copies": int(_n_pairs // _ns),
                              "rotor_copies": int(_n_poles // _ns),

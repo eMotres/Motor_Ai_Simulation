@@ -137,7 +137,7 @@ export default function CadEditorPage() {
     };
     void check(); const timer = window.setInterval(() => void check(), 3000);
     return () => { live = false; window.clearInterval(timer); };
-  }, [preparingOpen?.id, preparingOpen?.target, selected, dirty, pending, draftDirty, busy]);
+  }, [preparingOpen?.id, preparingOpen?.target, preparingOpen?.shown, preparingOpen?.started, selected, dirty, pending, draftDirty, busy]);
 
   // Without a version the newest one is opened; an older one is opened for viewing and cannot be saved over the newest.
   const load = async (version?: string): Promise<LoadedDesign> => {

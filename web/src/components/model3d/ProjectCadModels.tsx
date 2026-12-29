@@ -479,7 +479,7 @@ const ProjectCadModelsInner: React.FC<{ projectId: string; first: CadModelList; 
     };
     void check(); const stop = startStatusLoop(() => void check());
     return () => { live = false; stop(); };
-  }, [waitingForPacked?.key, waitingForPacked?.target, dirty, state.pending, typedUnsaved, assemblyDirty, right.state, working, whole, projectId, picked, localUnsaved]);
+  }, [waitingForPacked?.key, waitingForPacked?.target, waitingForPacked?.shown, waitingForPacked?.started, dirty, state.pending, typedUnsaved, assemblyDirty, right.state, working, whole, projectId, picked, localUnsaved]);
 
   useEffect(() => {
     if (!prefetchRoot || !prefetchAllowed() || state.phase !== 'ready' || working || localUnsaved || right.state === 'editing' || right.state === 'waiting') return undefined;
@@ -858,7 +858,7 @@ const ProjectCadModelsInner: React.FC<{ projectId: string; first: CadModelList; 
     {basedOn > 0 && model && mayDesign && parameters.length > 0 && <Box data-testid="cad-parameters" sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(230px, 1fr))', columnGap: 3, rowGap: 1, p: 1, border: '1px solid var(--line-soft)', borderRadius: 1.5 }}>
       {table.shown.map((p) => { const derived = derivedNames.has(p.name); const locked = derived || (lockedNames.has(p.name) && !unlockActive); return <Box key={p.name} sx={{ display: 'flex', alignItems: 'center', gap: 1, minWidth: 0 }}>
         <Tooltip title={derived ? t('cad.calculated') : locked ? t('cad.fromCatalogue') : !profile ? t('cad.profileStatusPending') : p.name}><Box sx={{ flex: 1, minWidth: 0, fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.name}{locked && <LockIcon sx={{ fontSize: 13, ml: .5, verticalAlign: 'middle' }} />}</Box></Tooltip>
-        {locked || !profile ? <Typography data-testid={locked ? `cad-locked-${p.name}` : undefined} sx={{ width: 100, flexShrink: 0 }}>{p.value ?? '—'}{locked && profile?.differences?.find((d) => d.name === p.name) ? `, ${t('cad.catalogue')} ${String(profile.differences.find((d) => d.name === p.name)?.catalogue ?? '?')}` : ''}</Typography> : <TextField size="small" sx={{ width: 100, flexShrink: 0 }} value={typed[p.name] ?? String(p.value ?? '')} error={!!p.error} disabled={working || whole || origin !== 'own' || assemblyDirty || !!p.read_only || right.state !== 'editing'}
+        {locked || !profile ? <Typography data-testid={locked ? `cad-locked-${p.name}` : undefined} title={p.value == null ? undefined : String(p.value)} sx={{ width: 100, flexShrink: 0 }}>{p.value == null ? '—' : Number(p.value.toFixed(4))}{locked && profile?.differences?.find((d) => d.name === p.name) ? `, ${t('cad.catalogue')} ${String(profile.differences.find((d) => d.name === p.name)?.catalogue ?? '?')}` : ''}</Typography> : <TextField size="small" sx={{ width: 100, flexShrink: 0 }} value={typed[p.name] ?? String(p.value ?? '')} error={!!p.error} disabled={working || whole || origin !== 'own' || assemblyDirty || !!p.read_only || right.state !== 'editing'}
         onChange={(e) => setTyped((all) => ({ ...all, [p.name]: e.target.value }))} onBlur={() => change(p.name)}
         onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} slotProps={{ htmlInput: { 'data-testid': `cad-parameter-${p.name}`, 'aria-label': p.name } }} />}
       </Box>; })}
@@ -886,9 +886,10 @@ const ProjectCadModelsInner: React.FC<{ projectId: string; first: CadModelList; 
 
 /** Navigation stays mounted while each project's editor is replaced.  The part list
  * is supplied only by the assembly endpoint, which filters inaccessible projects. */
-const ProjectCadModels: React.FC<{ projectId: string; first: CadModelList; language?: string; staff: boolean; row?: HTMLElement | null; takeLinkItem?: (projectId: string) => string | undefined }> = ({ projectId, first, language, staff, row = null, takeLinkItem }) => {
+const ProjectCadModels: React.FC<{ projectId: string; first: CadModelList; language?: string; staff: boolean; row?: HTMLElement | null; takeLinkItem?: (projectId: string) => string | undefined; onLinkOpened?: () => void }> = ({ projectId, first, language, staff, row = null, takeLinkItem, onLinkOpened }) => {
   const { t } = useTranslation('model3d');
   const [linked, setLinked] = useState(() => linkedCadModel(takeLinkItem?.(projectId), first.models));
+  useEffect(() => { onLinkOpened?.(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [rootModel, setRootModel] = useState<CadModel | null>(() => {
     if (linked) return first.models.find((model) => model.id === linked.id) ?? null;
     const remembered = readView(`project.cad.pick.${projectId}`, (raw) => typeof raw === 'string' ? raw : null);

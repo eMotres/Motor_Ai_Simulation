@@ -11,7 +11,7 @@ test('one press of an administrator unlocks the profile, without anything to typ
   assert.ok(button.includes('onClick={unlockProfile}'));
   assert.ok(button.includes('disabled={working || unlockActive || displayedVersion !== newest}'));
   assert.ok(!page.includes('cad-profile-unlock-dialog'));
-  assert.ok(page.includes('const locked = lockedNames.has(p.name) && !unlockActive;'));
+  assert.ok(page.includes('const locked = derived || (lockedNames.has(p.name) && !unlockActive);'));   // a calculated value is no input field, unlocked or not
   assert.ok(page.includes("cadApi.unlockProfile(picked, profile?.unlock_name ?? profile?.die ?? '', 'Unlocked with one press')"));
   assert.ok(page.includes("profile?.no_catalogue_config && <Alert severity=\"info\""));
   assert.ok(api.includes("'/profile-unlock', 'POST', { unlock_name: unlockName, reason }"));

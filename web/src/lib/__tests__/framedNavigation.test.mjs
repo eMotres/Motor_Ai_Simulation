@@ -84,3 +84,8 @@ t('latest request wins while an earlier question is pending', async () => {
   assert.deepEqual(opened, ['/projects/second']);
   assert.deepEqual(sent, [{ aerostatorAsks: true }, { aerostatorPage: '/projects/old' }, { aerostatorAsks: true }, { aerostatorPage: '/projects/second' }]);
 });
+
+test('the project page in the frame of the chat brings its own host for the editor', () => {
+  const embed = readFileSync(new URL('../../modules/development/components/ProjectEmbed.tsx', import.meta.url), 'utf8');
+  assert.match(embed, /<PersistentEditorHostProvider><ProjectModel3D viewOnly /);
+});

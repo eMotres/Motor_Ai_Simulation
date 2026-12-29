@@ -268,3 +268,10 @@ test('a copy that will not come is not waited for, and an empty page waits a min
   const page = readFileSync(new URL('../ProjectCadModels.tsx', import.meta.url), 'utf8');
   assert.doesNotMatch(page, /packedFailed/);
 });
+
+test('the model a link names survives a first drawing that is thrown away, and opens once', () => {
+  const host = readFileSync(new URL('../ProjectModel3D.tsx', import.meta.url), 'utf8');
+  const page = readFileSync(new URL('../ProjectCadModels.tsx', import.meta.url), 'utf8');
+  assert.match(host, /takeLinkItem=\{holdLinkItem\} onLinkOpened=\{linkOpened\}/);
+  assert.match(page, /useEffect\(\(\) => \{ onLinkOpened\?\.\(\); \}, \[\]\)/);
+});

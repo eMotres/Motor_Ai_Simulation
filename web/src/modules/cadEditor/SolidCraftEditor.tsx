@@ -181,9 +181,9 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, SolidCraftEdit
     if (busyRef.current.heldBy(generation.current) || phaseRef.current === 'opening') return;
     const shown = phaseRef.current === 'ready' ? activePackedKey.current : '';
     for (const key of framePool.current.dropKept(shown)) { readyFrames.current.delete(key); sectionByFrame.current.delete(key); }
-    // A design opened from its text is in no pool; when no page shows it, its frame goes too.
-    if (phaseRef.current === 'idle' && !dirty && !pending && !page.current.unsaved)
-      setRetained((all) => (all.some((slot) => !slot.key) ? all.filter((slot) => !!slot.key) : all));
+    // A design opened from its text is in no pool: its frame goes too, unless it is the one shown or holds unsaved changes.
+    const held = phaseRef.current !== 'idle' || dirty || pending || page.current.unsaved ? frameKey : null;
+    setRetained((all) => (all.some((slot) => !slot.key && slot.id !== held) ? all.filter((slot) => !!slot.key || slot.id === held) : all));
   };
   const dropKeptLatest = React.useRef(dropKeptFrames);
   dropKeptLatest.current = dropKeptFrames;

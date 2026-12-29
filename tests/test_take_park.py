@@ -229,14 +229,18 @@ def test_a_material_sheet_save_marks_the_old_assignment(site):
     """The YAML seam also covers a configuration material written without a live load."""
     from motor_ai_sim.routes import family
     c = site
+    from motor_ai_sim import auth
+    caller = auth.caller_identity(c.hdr(ONE)["Authorization"])
     tid = taken(c, load=True)
-    with W.use_workspace(W.workspace_for_identity(ONE)), W.use_caller({"id": ONE, "is_admin": False, "role": "engineer"}):
+    with W.use_workspace(W.workspace_for_identity(ONE)), W.use_caller(caller):
         token = tk.set_request_take_id(tid)
         try:
             old = family.payload(DIE, CFG, None, None)["materials"]["slot_insulation"]
             new = "Al2O3"
             assert new != old
             p = tk.dies_layer_dir(tid) / DIE / f"{CFG}.yaml"
+            assert W.is_agent_request() and family._in_take_layer(p)
+            assert family._cfg_file(DIE, CFG) == p
             doc = family._load_yaml(p, "configuration")
             doc.setdefault("materials", {})["slot_insulation"] = new
             family._save_yaml(p, doc)
@@ -252,6 +256,8 @@ def test_a_material_sheet_save_marks_the_old_assignment(site):
 def test_a_winding_sheet_save_does_not_restore_the_old_live_winding(site):
     from motor_ai_sim.routes import family
     c = site
+    from motor_ai_sim import auth
+    caller = auth.caller_identity(c.hdr(ONE)["Authorization"])
     # Give the configuration an explicit baseline so the loaded and saved
     # winding have the same value before the later sheet write.
     p = c.shared / f"{CFG}.yaml"
@@ -262,10 +268,12 @@ def test_a_winding_sheet_save_does_not_restore_the_old_live_winding(site):
     old = live(ONE)[1]["winding"].get("layers")
     assert old == 1
     new = 2 if old != 2 else 1
-    with W.use_workspace(W.workspace_for_identity(ONE)), W.use_caller({"id": ONE, "is_admin": False, "role": "engineer"}):
+    with W.use_workspace(W.workspace_for_identity(ONE)), W.use_caller(caller):
         token = tk.set_request_take_id(tid)
         try:
             p = tk.dies_layer_dir(tid) / DIE / f"{CFG}.yaml"
+            assert W.is_agent_request() and family._in_take_layer(p)
+            assert family._cfg_file(DIE, CFG) == p
             doc = family._load_yaml(p, "configuration")
             doc.setdefault("winding", {})["layers"] = new
             family._save_yaml(p, doc)
@@ -282,6 +290,8 @@ def test_a_saved_connection_excludes_the_old_simulation_mirror(site):
     from motor_ai_sim.routes import family
     from motor_ai_sim.winding import coils_per_phase, connection_label, slot_pole_counts
     c = site
+    from motor_ai_sim import auth
+    caller = auth.caller_identity(c.hdr(ONE)["Authorization"])
     tid = taken(c, load=True)
     geo = live(ONE)[1]["geometry"]
     old = live(ONE)[1]["winding"]["connection"]
@@ -291,10 +301,12 @@ def test_a_saved_connection_excludes_the_old_simulation_mirror(site):
     if new == old:
         new = connection_label(coils, 1)
     assert new != old
-    with W.use_workspace(W.workspace_for_identity(ONE)), W.use_caller({"id": ONE, "is_admin": False, "role": "engineer"}):
+    with W.use_workspace(W.workspace_for_identity(ONE)), W.use_caller(caller):
         token = tk.set_request_take_id(tid)
         try:
             p = tk.dies_layer_dir(tid) / DIE / f"{CFG}.yaml"
+            assert W.is_agent_request() and family._in_take_layer(p)
+            assert family._cfg_file(DIE, CFG) == p
             doc = family._load_yaml(p, "configuration")
             doc.setdefault("winding", {})["connection"] = new
             family._save_yaml(p, doc)
@@ -554,7 +566,7 @@ def test_unrelated_workspace_save_skips_payload(site, monkeypatch, context):
 
 
 def test_bookkeeping_failure_does_not_stop_a_sheet_save(site, monkeypatch):
-    from motor_ai_sim.routes import family, takes as rt
+    from motor_ai_sim.routes import takes as rt
     c = site
     tid = taken(c, load=True)
     monkeypatch.setattr(rt, "_sheet_saved", lambda *a: (_ for _ in ()).throw(RuntimeError("bookkeeping unavailable")))
@@ -562,12 +574,9 @@ def test_bookkeeping_failure_does_not_stop_a_sheet_save(site, monkeypatch):
     old = live(ONE)[1]["geometry"]["motor_length"]
     r = c.patch(f"/api/family/config/{DIE}/{CFG}/free_keys", json={"keys": {"motor_length": old + 4}}, headers=mine)
     assert r.status_code == 200, r.text
-    with W.use_workspace(W.workspace_for_identity(ONE)), W.use_caller({"id": ONE, "is_admin": False, "role": "engineer"}):
-        token = tk.set_request_take_id(tid)
-        try:
-            assert family.payload(DIE, CFG, None, None)["geometry"]["motor_length"] == pytest.approx(old + 4)
-        finally:
-            tk.reset_request_take_id(token)
+    payload = c.get(f"/api/family/payload/{DIE}/{CFG}", headers=mine)
+    assert payload.status_code == 200, payload.text
+    assert payload.json()["geometry"]["motor_length"] == pytest.approx(old + 4)
 
 
 def test_a_running_job_keeps_the_take_on_its_account(site, monkeypatch):

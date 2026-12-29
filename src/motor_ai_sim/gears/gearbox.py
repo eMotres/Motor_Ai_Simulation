@@ -1481,6 +1481,10 @@ def _evaluate_planetary_stage(
     )
 
 
+#: Flags of a peak record whose static tooth-root check does not cover the tooth (a missing allowable is not one of them).
+_STATIC_ROOT_NOT_RATED = {"internal_or_thin_rim_root_not_supported", "static_screening_domain_not_met"}
+
+
 class Gearbox:
     """Ordered chain of gear stages joined shaft-to-shaft."""
 
@@ -2463,7 +2467,8 @@ class Gearbox:
             min_S_F_static=static_sf,
             min_S_H_static=static_sh,
             S_F_static_state=static_sf_state,
-            S_F_static_flags=sorted(sf_unrated_flags),
+            S_F_static_flags=sorted({f"tooth_root_not_rated:{r.target_name}" for r in root_peaks
+                                     if _STATIC_ROOT_NOT_RATED & set(r.flags)}),
             S_H_static_state=static_sh_state,
             gear_life_h=min_gear_life_h,
             gear_life_state=gear_life_st,
@@ -2577,6 +2582,7 @@ class Gearbox:
                         rec.flags.append("reversal_history_not_supported")
                         rec.missing_inputs.append("signed_peak_reversal_contact_history")
                     if root and root_unsupported: rec.flags.append("internal_or_thin_rim_root_not_supported")
+                    elif static_state == "unsupported": rec.flags.append("static_screening_domain_not_met")
                     if spectrum.peak_torque_out_Nm is None: rec.flags.append("peak_torque_assumed_from_preset_shock_factor")
                     key=(identity,mechanism)
                     prev=found.get(key)
@@ -2594,7 +2600,7 @@ class Gearbox:
                         found[key]=replace(static,capacity_cycles=fatigue.capacity_cycles,damage_D=fatigue.damage_D,
                             fatigue_state=fatigue.fatigue_state,state=worst_state([static.static_state,fatigue.fatigue_state]),
                             missing_inputs=list(dict.fromkeys(static.missing_inputs+fatigue.missing_inputs)),
-                            flags=list(dict.fromkeys(static.flags+fatigue.flags)))
+                            flags=list(dict.fromkeys(static.flags+fatigue.flags+prev.flags+rec.flags)))
         return list(found.values())
 
     def to_transmission_ir(

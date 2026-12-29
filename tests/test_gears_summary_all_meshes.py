@@ -117,13 +117,30 @@ def test_unrated_tooth_flags_are_unique_and_sorted_across_bins_and_stages():
 def test_unrated_ring_below_and_above_limit():
     stage = PlanetaryStageSpec("planetary", gear(40), gear(20), gear(80, is_internal=True),
                                stage_id="planetary")
-    low = Gearbox([stage]).evaluate_spectrum(DutySpectrum([DutyBin(100.0, 100.0, 1.0)]))
+    low = Gearbox([stage]).evaluate_spectrum(DutySpectrum([DutyBin(400.0, 100.0, 1.0)]))
     high = Gearbox([stage]).evaluate_spectrum(DutySpectrum([DutyBin(0.01, 100.0, 1.0)]))
     for result, state in ((low, "failed"), (high, "unsupported")):
         check = next(c for c in result.preset_evaluation.checks if c.criterion == "S_F_duty")
+        assert (check.actual_value < check.limit_value) == (state == "failed")
         assert check.state == state
         assert check.passed is False
         assert "tooth_root_not_rated:planetary.ring" in check.flags
+
+
+@pytest.mark.parametrize("limits", [True, False])
+def test_static_row_does_not_borrow_the_duty_gap(limits):
+    # Outside the lubricant's temperature range the duty root rating is missing; the static check does not use the lubricant.
+    allowable = {f"pair.{name}": StaticStrengthLimits("invented supplied allowable", 150.0, root_MPa=2000.0)
+                 for name in ("gear1", "gear2")} if limits else {}
+    stage = PairStageSpec("pair", gear(20), gear(40), stage_id="pair")
+    result = GearboxRequest([stage], operation="spectrum", temp_C=150.0, lubricant="ISO_VG_220_mineral",
+        spectrum=DutySpectrum([DutyBin(0.5, 100.0, 1.0)], static_strength_limits=allowable)).execute().result
+    duty, static = (next(c for c in result.preset_evaluation.checks if c.criterion == name)
+                    for name in ("S_F_duty", "S_F_static"))
+    assert duty.actual_value is None
+    assert "tooth_root_not_rated:pair.gear1" in duty.flags
+    assert (static.actual_value is not None) == limits
+    assert not any(f.startswith("tooth_root_not_rated:") for f in static.flags)
 
 
 @pytest.mark.parametrize("misaligned_mesh", ["sun_planet", "planet_ring"])
@@ -195,3 +212,5 @@ def test_peak_planet_merges_both_mesh_states_and_keeps_rated_stress(
     assert root.static_safety == pytest.approx(allowable / sun_stress)
     assert root.static_state == expected_state
     assert root.static_passed is False
+    static = next(c for c in result.preset_evaluation.checks if c.criterion == "S_F_static")
+    assert "tooth_root_not_rated:peak.planet" in static.flags

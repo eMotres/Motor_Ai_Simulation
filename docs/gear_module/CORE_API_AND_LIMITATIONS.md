@@ -81,8 +81,10 @@ No automatic `PlanetPinSpec` compliance model is added. The brief's ideal simply
 
 ## Limitations the UI must show
 
+S_F duty and static summaries use the smallest rated tooth value; missing internal-tooth bending is displayed and requires a separate check.
+
 - Internal-root bending remains unsupported (including cutter-count-only inputs); thin-rim unsupported gates remain. Complete planetary life/qualification cannot be green while a required root/history is unavailable.
-- Signed reversal/contact-history fatigue remains unsupported. Simple-planet peak screening uses the worse mesh stress; it does not resolve alternating two-flank history. Endurance means unlimited only within the supported Miner/S-N model, never unlimited physical service life.
+- Signed reversal/contact-history fatigue remains unsupported. For a simple planet's two peak meshes, static screening shows the smallest rated safety and the worst state; fatigue damage selection is unchanged, and alternating two-flank history is not resolved. Endurance means unlimited only within the supported Miner/S-N model, never unlimited physical service life.
 - Stress above an S-N static plateau is out of domain. Static tooth-root/hardened-flank safety requires provenanced, temperature-matched allowables; fatigue plateaux/core yield are not substitutes. Static screening domain remains alpha15-25 degrees, abs(beta)<=30 degrees, epsilon_alpha1-2.5 plus geometry/root gates.
 - Mesh-loss correlation, bearing friction/ISO281, K_v/K_Hbeta/K_Halpha, internal geometry, DIN743 factors, carrier/pin/rim, thermal balance, stiffness/mass/inertia, IR and CAD outlines lack complete independent literature/measured qualification.
 - Generic material cards and ISO factor estimates, grease/contact-temperature assumptions, preload and thermal UA remain estimates. A passing preset is screening with supplied modeled parts; omitted optional part definitions are not a mechanical certification. Missing support/static inputs must remain visible.

@@ -166,10 +166,12 @@ def evaluate_against_preset(
     min_S_F_duty: Optional[float] = None,
     min_S_H_duty: Optional[float] = None,
     S_F_duty_state: ValidityState = "valid",
+    S_F_duty_flags: Optional[List[str]] = None,
     S_H_duty_state: ValidityState = "valid",
     min_S_F_static: Optional[float] = None,
     min_S_H_static: Optional[float] = None,
     S_F_static_state: ValidityState = "unsupported",
+    S_F_static_flags: Optional[List[str]] = None,
     S_H_static_state: ValidityState = "unsupported",
     gear_life_h: Optional[float] = None,
     gear_life_state: ValidityState = "valid",
@@ -195,10 +197,19 @@ def evaluate_against_preset(
         unit: str,
         st: ValidityState,
         field_key: str,
+        flags: Optional[List[str]] = None,
     ) -> None:
         if limit is None:
             return
         prop = field_key in preset.proposed_fields
+        # A present value below its limit is a real failure even when another
+        # member made the aggregate state unsupported.
+        if val is not None and val < limit:
+            items.append(
+                PresetCheckItem(criterion, val, limit, unit, False, "failed", prop,
+                                flags=list(flags or []))
+            )
+            return
         if val is None or st in ("unsupported", "failed"):
             items.append(
                 PresetCheckItem(
@@ -209,7 +220,8 @@ def evaluate_against_preset(
                     passed=False,
                     state=("failed" if st == "failed" else "unsupported"),
                     is_proposed=prop,
-                    flags=["unsupported_or_missing_metric_cannot_pass"] if val is None or st == "unsupported" else [],
+                    flags=(list(flags or []) + (["unsupported_or_missing_metric_cannot_pass"]
+                           if val is None or st == "unsupported" else [])),
                 )
             )
             return
@@ -223,12 +235,13 @@ def evaluate_against_preset(
                 passed=ok,
                 state=(st if ok else "failed"),
                 is_proposed=prop,
+                flags=list(flags or []),
             )
         )
 
-    _add_min("S_F_duty", min_S_F_duty, preset.min_S_F_duty, "-", S_F_duty_state, "min_S_F_duty")
+    _add_min("S_F_duty", min_S_F_duty, preset.min_S_F_duty, "-", S_F_duty_state, "min_S_F_duty", S_F_duty_flags)
     _add_min("S_H_duty", min_S_H_duty, preset.min_S_H_duty, "-", S_H_duty_state, "min_S_H_duty")
-    _add_min("S_F_static", min_S_F_static, preset.min_S_F_static, "-", S_F_static_state, "min_S_F_static")
+    _add_min("S_F_static", min_S_F_static, preset.min_S_F_static, "-", S_F_static_state, "min_S_F_static", S_F_static_flags)
     _add_min("S_H_static", min_S_H_static, preset.min_S_H_static, "-", S_H_static_state, "min_S_H_static")
     _add_min("gear_life_h", gear_life_h, preset.required_life_h, "h", gear_life_state, "required_life_h")
     _add_min("bearing_life_h", bearing_life_h, preset.required_life_h, "h", bearing_life_state, "required_life_h")

@@ -136,7 +136,11 @@ class MemberRatingResult(DictResultMixin):
 
 @dataclass
 class PairRatingResult(DictResultMixin):
-    """Complete ISO 6336-1/-2/-3 + lubrication rating for a meshing gear pair."""
+    """Complete ISO 6336-1/-2/-3 + lubrication rating for a meshing gear pair.
+
+    ``min_S_F`` is ``None`` when the pair is not completely root rated; duty
+    summaries must inspect each member's ``S_F`` separately.
+    """
 
     mesh_name: str
     load_factors: ISO6336LoadFactors

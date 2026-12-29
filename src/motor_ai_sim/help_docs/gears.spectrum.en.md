@@ -13,3 +13,4 @@ Press Calculate. The result shows:
 Known limits: internal gear (ring) root bending is unsupported, so a planetary life cannot be fully green; reversing load fatigue is unsupported; static strength needs supplied allowables. These show in the "Not covered" list.
 
 This is where parts and the preset are evaluated; a Point is not.
+S_F duty and static values are the smallest values over rated teeth; missing internal-tooth bending is called out and needs a separate check.

@@ -201,6 +201,8 @@
     "whole": "整个装配",
     "wholeTip": "显示本模型及其固定的其他模型",
     "design": "编辑器",
+    "preparing": "整个装配正在准备中",
+    "wholeReadOnly": "整个装配仅供查看。请选择“编辑”保存模型自身的设计。",
     "designTip": "返回 SolidCraft 设计",
     "queueCount": "排队 {waiting} 人",
     "currentView": "当前视图",

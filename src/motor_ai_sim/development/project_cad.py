@@ -412,6 +412,84 @@ def packed_version(request: Request, project_id: str, model_id: str, number: int
     return _in_turn(request, model_id, user, lambda: _packed_version(request, project_id, model_id, number, user))
 
 
+@router.post("/{project_id}/cad/models/{model_id}/versions/{number}/whole")
+def whole_version(request: Request, project_id: str, model_id: str, number: int):
+    """Return a short lived ticket for the verified, recursively complete assembly."""
+    user, _project = _open(request, project_id, edit=True)
+    _model(project_id, model_id)
+    return _in_turn(request, model_id, user, lambda: _whole_version(request, project_id, model_id, number, user))
+
+
+def _whole_version(request: Request, project_id: str, model_id: str, number: int, user: dict):
+    try:
+        p, row, source, _content, source_sha = _source(project_id, model_id, number)
+    except HTTPException:
+        raise HTTPException(status_code=404, detail="Whole assembly is unavailable") from None
+    from motor_ai_sim.development import project_cad_assembly as assembly
+    meta = CE._meta(source)
+    if "parts" not in meta:
+        raise HTTPException(status_code=404, detail="No whole assembly of this version")
+    try:
+        assembly._parts(source, generic=True)
+    except HTTPException:
+        raise HTTPException(status_code=404, detail="Whole assembly is unavailable") from None
+
+    # Resolve every descendant before looking at the build.  The response stays generic
+    # so a caller cannot learn which project or model is hidden from them.
+    pinned: list[dict] = []
+    def visit(ref: dict, ancestors: set[str], depth: int, count: list[int]) -> None:
+        if depth > assembly.MAX_DEPTH or (depth and count[0] >= assembly.MAX_INSTANCES):
+            raise HTTPException(status_code=404, detail="Whole assembly is unavailable")
+        found = assembly._resolved(request, ref, generic=True)
+        if found is None or ref["model_id"] in ancestors:
+            raise HTTPException(status_code=404, detail="Whole assembly is unavailable")
+        child_path = found[3]
+        child_meta = CE._meta(child_path)
+        if depth:
+            count[0] += 1
+            pinned.append({"project_id": ref["project_id"], "model_id": ref["model_id"], "version": ref["version"],
+                           "sha256": child_meta.get("sha256"), "assembly_sha256": child_meta.get("assembly_sha256")})
+        for child in assembly._parts(child_path, generic=True):
+            visit(child, ancestors | {ref["model_id"]}, depth + 1, count)
+    root = {"project_id": project_id, "model_id": model_id, "version": number,
+            "place": {"position_mm": [0, 0, 0], "rotation_deg": [0, 0, 0]}}
+    try:
+        visit(root, set(), 0, [0])
+    except HTTPException as error:
+        if error.status_code != 404:
+            raise HTTPException(status_code=404, detail="Whole assembly is unavailable")
+        raise
+
+    files = CE._models().parent / "project_files"
+    try:
+        folder = CE.solidcraft_queue.folder(files, model_id, "v%04d.sc" % number)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="No whole assembly of this version")
+    record_path, whole_path = folder / "whole.json", folder / "whole.sc"
+    try:
+        record = json.loads(record_path.read_text(encoding="utf-8"))
+        data = whole_path.read_bytes()
+        recorded_pins = record.get("pins")
+        normalized = [{"project_id": x.get("project_id"), "model_id": x.get("model_id"), "version": x.get("version"),
+                       "sha256": x.get("sha256"), "assembly_sha256": x.get("assembly_sha256")}
+                      for x in recorded_pins] if isinstance(recorded_pins, list) else None
+        if normalized != pinned or record.get("program") != CE.PINNED_VERSION:
+            raise ValueError
+        if (record.get("state") != "done" or record.get("assembly_sha256") != meta.get("assembly_sha256")
+                or record.get("source_sha256") != source_sha
+                or not whole_path.is_file() or hashlib.sha256(data).hexdigest() != record.get("sha256")
+                or record_path.is_symlink() or whole_path.is_symlink()):
+            raise ValueError
+    except (OSError, ValueError, TypeError, AttributeError):
+        raise HTTPException(status_code=404, detail="No whole assembly of this version")
+    raw_name = record.get("name") if isinstance(record.get("name"), str) else ""
+    safe_name = "%s.sc" % (re.sub(r"[^A-Za-z0-9._-]+", "_", raw_name or row["title"]).strip("._-")[:90] or "assembly")
+    address = CE._new_ticket(model_id, safe_name, lambda held: CE._atomic(held, data))
+    PM._trace(request, user, project_id, {"id": model_id, "name": "%s v%d" % (row["title"], number),
+                                          "sha256": source_sha, "size": len(data)}, "project_cad_source")
+    return JSONResponse({"title": row["title"], **_version_row(p, row, source), "path": address, "name": raw_name or row["title"]}, headers=_HEADERS)
+
+
 def _in_turn(request: Request, model_id: str, user: dict, job):
     """Reading for the editor.  Who may edit also looks without a turn (owner 2026-12-29: the design shows at once, and an open page keeps nobody
     from writing); a ticket that is given must be the current one.  Writing always needs the turn."""

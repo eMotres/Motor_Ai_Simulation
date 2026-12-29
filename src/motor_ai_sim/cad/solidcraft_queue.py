@@ -240,8 +240,12 @@ def build_one(models: Path, out: Path, model: str, version: str, config: str = "
 
 
 def _pack_record(out: Path, model: str, version: str) -> Dict[str, Any]:
+    return _artifact_record(out, model, version, "open")
+
+
+def _artifact_record(out: Path, model: str, version: str, kind: str) -> Dict[str, Any]:
     try:
-        rec = json.loads((folder(out, model, version) / "open.json").read_text(encoding="utf-8"))
+        rec = json.loads((folder(out, model, version) / (kind + ".json")).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
     return rec if isinstance(rec, dict) else {}
@@ -272,18 +276,36 @@ def to_pack(models: Path, out: Path) -> List[Tuple[str, str]]:
             if _pack_record(out, m, v).get("state") not in ("done", "failed") and _is_text(Path(models) / m / v)]
 
 
-def pack_one(models: Path, out: Path, model: str, version: str, cli: Optional[str] = None, limit: float = BUILD_LIMIT_S) -> Dict[str, Any]:
+def to_whole(models: Path, out: Path) -> List[Tuple[str, str]]:
+    """Newest assembly versions needing their isolated whole.sc artifact."""
+    rows = []
+    for m, v in newest(models):
+        meta = Path(models) / m / (v[:-3] + ".meta.json")
+        try:
+            data = json.loads(meta.read_text(encoding="utf-8"))
+            assembly = isinstance(data, dict) and "parts" in data
+        except (OSError, ValueError, TypeError):
+            assembly = False
+        rec = _artifact_record(out, m, v, "whole")
+        if assembly and rec.get("state") not in ("done", "failed"): rows.append((m, v))
+    return rows
+
+
+def pack_one(models: Path, out: Path, model: str, version: str, cli: Optional[str] = None, limit: float = BUILD_LIMIT_S,
+             whole: bool = False) -> Dict[str, Any]:
     source = _source(models, model, version)
     d = folder(out, model, version)
-    before = _pack_record(out, model, version)
+    kind = "whole" if whole else "open"
+    before = _artifact_record(out, model, version, kind)
     cut = int(before.get("interrupted") or 0) + (1 if before.get("state") == "building" else 0)
 
     def write(state: str, message: str = "", **more: Any) -> Dict[str, Any]:
         rec = dict(more, state=state, message=message, interrupted=cut, at=round(time.time(), 3))
         d.mkdir(parents=True, exist_ok=True)
-        tmp = d / ".open.tmp"
+        state_name = "whole.json" if whole else "open.json"
+        tmp = d / (".whole.tmp" if whole else ".open.tmp")
         tmp.write_text(json.dumps(rec, ensure_ascii=False), encoding="utf-8")
-        os.replace(tmp, d / "open.json")
+        os.replace(tmp, d / state_name)
         return rec
 
     if cut >= MAX_INTERRUPTED:
@@ -295,14 +317,17 @@ def pack_one(models: Path, out: Path, model: str, version: str, cli: Optional[st
     try:
         (work / "tmp").mkdir(parents=True)
         cmd = [sys.executable, "-m", "motor_ai_sim.cad.solidcraft_build", str(source), str(done), "--packed"]
+        if whole:
+            cmd += ["--whole", "--models", str(models), "--root-model", model, "--root-version", version]
         code, text = _run(cmd + (["--cli", cli] if cli else []), limit, dict(os.environ, TMPDIR=str(work / "tmp")))
-        if code or not (done / "open.json").is_file():
+        record_name = "whole.json" if whole else "open.json"
+        if code or not (done / record_name).is_file():
             return write("failed", _reason(code, text, limit))
-        made = json.loads((done / "open.json").read_text(encoding="utf-8"))
-        os.replace(done / "open.sc", d / "open.sc")
-        rec = write("done", **made)
+        made = json.loads((done / record_name).read_text(encoding="utf-8"))
+        os.replace(done / ("whole.sc" if whole else "open.sc"), d / ("whole.sc" if whole else "open.sc"))
+        rec = write("done", **{k: v for k, v in made.items() if k not in ("state", "message", "interrupted", "at")})
     except SystemExit:                                          # `docker stop`: the next worker makes it
-        (d / "open.json").unlink(missing_ok=True)
+        (d / ("whole.json" if whole else "open.json")).unlink(missing_ok=True)
         raise
     except (OSError, ValueError) as e:
         return write("failed", "The file could not be written: %s" % e)
@@ -310,7 +335,7 @@ def pack_one(models: Path, out: Path, model: str, version: str, cli: Optional[st
         shutil.rmtree(work, ignore_errors=True)
     versions = sorted(x for x in d.parent.iterdir() if x.is_dir() and not x.is_symlink() and re.fullmatch(r"v\d{4}", x.name))
     for old in versions[:-KEEP_PACKED]:
-        for name in ("open.json", "open.sc"):
+        for name in (("whole.json", "whole.sc") if whole else ("open.json", "open.sc")):
             (old / name).unlink(missing_ok=True)
     return rec
 
@@ -344,6 +369,13 @@ def one_pass(models: Path, out: Path, cli: Optional[str] = None, all_versions: b
             print("%s %s open.sc: %s" % (model, version, e), flush=True)
             continue
         print("%s %s open.sc -> %s %s" % (model, version, rec["state"], rec["message"][:300]), flush=True)
+    for model, version in to_whole(models, out):
+        try:
+            rec = pack_one(models, out, model, version, cli=cli, whole=True)
+        except OSError as e:
+            print("%s %s whole.sc: %s" % (model, version, e), flush=True)
+            continue
+        print("%s %s whole.sc -> %s %s" % (model, version, rec["state"], rec.get("message", "")[:300]), flush=True)
     return n
 
 
@@ -378,7 +410,7 @@ def main(argv=None) -> int:
         if len(a.version) != 2:
             ap.error("retry needs MODEL VERSION")
         d = folder(a.out, *a.version)
-        for f in [d / "state.json", d / "open.json", *d.glob("configs/*/state.json")]:       # every configuration of this version
+        for f in [d / "state.json", d / "open.json", d / "whole.json", *d.glob("configs/*/state.json")]:       # every configuration of this version
             f.unlink(missing_ok=True)
         return 0
     a.out.mkdir(parents=True, exist_ok=True)

@@ -18,7 +18,7 @@ test('the page keeps the view only inside a frame, and reads it after the addres
 });
 
 test('a room without a kept view shows the model of its project, when it has one', () => {
-  const page = readFileSync(new URL('../components/DevelopmentPage.tsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  const page = readFileSync(new URL('../components/DevelopmentPage.tsx', import.meta.url), 'utf8').replace(/\n/g, '\n');
   assert.match(page, /if \(isFramed\(\) && !link\.view && !link\.die && !kept\) \{\n\s+void cadApi\.list\(link\.id\)/);
   assert.match(page, /list\.models\.length > 0 && currentProjectRef\.current === link\.id && viewRef\.current === 'specification'\) void openTab\('model3d'\)/);
 });
@@ -27,6 +27,6 @@ test('beside the chat editing starts only when the pointer comes to the model', 
   const page = readFileSync(new URL('../../../components/model3d/ProjectCadModels.tsx', import.meta.url), 'utf8');
   assert.match(page, /useState\(\(\) => !isFramed\(\)\)/);
   assert.match(page, /if \(!near \|\| !model \|\| !list\.can_edit/);
-  assert.match(page, /onPointerEnter=\{near \? undefined : \(\) => setNear\(true\)\}/);
+  assert.match(page, /onPointerEnter=\{near \|\| pinned !== 0 \? undefined : \(\) => setNear\(true\)\}/);
   assert.match(page, /data-testid="cad-design" onPointerEnter/, 'the design is already there: its turn is asked for by the pointer on it');
 });

@@ -15,3 +15,5 @@ Leaving the page with changes that are not saved asks first.
 Problems:
 - A parameter that cannot be changed is grey; its tip says why.
 - "The model did not open": the message of the editor stands in the right column. Open the model again.
+
+In a project, assemblies: a model with pinned models opens in SolidCraft with the whole assembly ready for looking. You can turn, section and measure it, but this view cannot be saved. Choose **Edit** to open the model's own design and take the edit turn; the pinned models are not part of that design. **Whole assembly** returns to the read-only assembled view. If the assembled view is still being prepared, the own design remains visible and the page replaces it automatically only while you are looking, never while editing.

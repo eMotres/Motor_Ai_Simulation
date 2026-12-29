@@ -201,6 +201,8 @@
     "whole": "Whole assembly",
     "wholeTip": "Shows this model together with the other models pinned in it",
     "design": "Editor",
+    "preparing": "The whole assembly is being prepared",
+    "wholeReadOnly": "The whole assembly is for looking only. Choose Edit to save the model's own design.",
     "designTip": "Back to the design in SolidCraft",
     "queueCount": "{waiting} waiting",
     "currentView": "Current view",

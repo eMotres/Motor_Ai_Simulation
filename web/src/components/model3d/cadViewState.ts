@@ -5,6 +5,17 @@ export const isCadAccessRevoked = (error: unknown): boolean => {
   return status === 401 || status === 403 || status === 404;
 };
 
+/** Saving is allowed only for the current own design; a whole assembly is always display-only. */
+export function mayStoreCad(o: { whole: boolean; origin: 'own' | 'whole' | 'unknown'; right: string; canSave: boolean }): boolean {
+  return !o.whole && o.origin === 'own' && o.right === 'editing' && o.canSave;
+}
+
+/** Use this at the store callback so every turn and frame event checks the current document. */
+export function guardedCadStore<T extends unknown[], R>(state: () => { whole: boolean; origin: 'own' | 'whole' | 'unknown'; right: string; canSave: boolean },
+  store: (...args: T) => Promise<R>, refusal: () => string): (...args: T) => Promise<R> {
+  return (...args) => mayStoreCad(state()) ? store(...args) : Promise.reject(new Error(refusal()));
+}
+
 /** Values still in parameter inputs count as unsaved before the editor reports a revision. */
 export function hasTypedCadChanges(typed: Record<string, string>, parameters: ReadonlyArray<{ name: string; value: number | null }>): boolean {
   return Object.entries(typed).some(([name, value]) => value !== String(parameters.find((row) => row.name === name)?.value ?? ''));
@@ -16,12 +27,11 @@ export function chooseCadView(rows: ReadonlyArray<{ version: number; files: CadV
   return { newest, ready };
 }
 
-/** Which version the editor has to open now: a number, 0 = close it (the whole assembly is shown in the web view instead), null = nothing to do.
+/** Which version the editor has to open now: a number or null = nothing to do.
  *  Changed work in the editor is never replaced; a version that is already there is not opened twice. */
 export function designToShow(o: { mayDesign: boolean; whole: boolean; right: string; rightVersion: number; pinnedVersion: number | null; newest: number; basedOn: number;
   unsaved: boolean }): number | null {
   if (!o.mayDesign || o.unsaved) return null;
-  if (o.whole) return o.basedOn > 0 ? 0 : null;
   if (o.pinnedVersion !== null) return o.basedOn === o.pinnedVersion ? null : o.pinnedVersion;
   const wanted = Math.max(o.newest, o.right === 'editing' ? o.rightVersion : 0);
   return wanted > o.basedOn ? wanted : null;

@@ -7,6 +7,7 @@ import { useHistoryLevel } from '../../../lib/historyLevels';
 import { useUIStore } from '../../../stores/uiStore';
 import SubTabs from '../../../components/common/SubTabs';
 import { HeaderRight, HeaderTabs } from '../../../components/common/PanelHeader';
+  import ChatLink from '../../../components/common/ChatLink';
   import { OwnTabIcon } from '../../../components/common/FramedShell';
   import { cadApi } from '../projectCad';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -919,7 +920,7 @@ export default function DevelopmentPage() {
       {!isFramed() && <BackToListButton testId="project-back" label={tr('back')} tip={tr('backTip')} onClick={() => void backToList()} />}
       {/* beside the chat its own head names the project: the tabs begin at the edge */}
       {!isFramed() && <Box data-header-title sx={{ display: 'flex', alignItems: 'center', gap: 0.5, flexShrink: 0, maxWidth: '45%', minWidth: 0, overflow: 'hidden', whiteSpace: 'nowrap', mr: 1, [NARROW]: { flex: '1 1 0', maxWidth: 'none', mr: 0 } }}>{selected.cover_version && <ProjectCover projectId={selected.id} version={selected.cover_version} height={26} alt={selected.title} sx={{ width: 39, flexShrink: 0, mr: 0.5 }} />}<ProjectPath project={selected} projects={projects} onOpen={(p) => void loadProject(p)} /><Tooltip title={selected.customer_org || ''}><Typography sx={{ fontSize: 15, fontWeight: 800, color: 'var(--text-0)', overflow: 'hidden', textOverflow: 'ellipsis' }}>{selected.title}</Typography></Tooltip>{canManageGlobally && <Tooltip title={tr('renameProjectTip')}><IconButton size="small" data-testid="rename-project" aria-label={tr('renameProject')} disabled={busy} onClick={() => setRenameTo(selected.title)} sx={{ color: 'var(--text-3)' }}><EditOutlinedIcon sx={{ fontSize: 16 }} /></IconButton></Tooltip>}</Box>}
-      <Box sx={{ minWidth: 0, flex: 1, [NARROW]: { flex: isFramed() ? '1 1 0' : '1 1 100%' } }}>
+      <Box sx={{ minWidth: 0, flex: 1, [NARROW]: isFramed() ? { flex: '1 1 0' } : { flex: '1 1 100%', order: 1 } }}>
       <SubTabs value={view} onChange={(v) => void openTab(v)} ariaLabel={selected.title} items={[
         { id: 'specification', label: tr('tabs.specification') },
         { id: 'schemas' as const, label: tr('tabs.schemas') },   // the interactive diagrams of the project (owner 2026-12-26)
@@ -938,6 +939,7 @@ export default function DevelopmentPage() {
       ]} />
       </Box>
       {isFramed() && <OwnTabIcon />}
+      <ChatLink place={{ project: selected.id }} />
       </Box>
     </HeaderTabs>
     {view === 'specification' && selected && isMotorProject && <ProjectStatusBar data={activity} t={tr} />}

@@ -53,10 +53,6 @@ export function profileRestoreChanges(
     .map((name) => [name, String(expressions[name] ?? baseline[name])]));
 }
 
-export function canConfirmProfileUnlock(typedName: string, expectedName: string | null | undefined, reason: string): boolean {
-  return !!expectedName && typedName === expectedName && !!reason.trim() && reason.length <= 500 && !/[\r\n]/.test(reason);
-}
-
 /** API timestamps are Unix seconds; local UI timers use milliseconds. */
 export function profileExpiryMs(value: number | string | null | undefined): number {
   if (typeof value === 'number') return Number.isFinite(value) ? value * 1000 : 0;

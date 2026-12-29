@@ -344,45 +344,12 @@ def merge_live_behind(take_id: str, context: dict, before: dict, after: dict, li
                 value = actual.get(key)
                 if key not in actual or value == new.get(key):
                     marks[section].pop(key, None)
-                    continue
                 elif key in marks[section]:
                     if value != marks[section][key]:
                         marks[section].pop(key, None)
-                if key not in marks[section] and old.get(key) != new.get(key) and value == old.get(key):
+                elif old.get(key) != new.get(key) and value == old.get(key):
                     marks[section][key] = value
         t["live_behind"] = {"context": context, **marks} if any(marks.values()) else None
-    json_store.mutate_json(path(), mutate, default=_empty())
-
-
-def prune_live_behind(account: str, context: dict, live: dict, observed: dict) -> None:
-    """Drop marks invalidated by a successful live edit.
-
-    The caller snapshots workspace/catalogue context before entering this
-    registry callback; this function deliberately performs no such reads.
-    """
-    account = (account or "").strip().lower()
-    context = dict(context or {})
-    live = {section: dict(values or {}) for section, values in live.items()
-            if section in ("geometry", "materials", "winding")}
-    def mutate(doc):
-        for t in doc.get("active") or []:
-            if (str(t.get("holder") or "").lower() != account or
-                    (t.get("live_behind") or {}).get("context") != context):
-                continue
-            marks = t.get("live_behind") or {}
-            expected = observed.get(t.get("id"))
-            if expected is None:
-                continue
-            kept = {section: dict(marks.get(section) or {})
-                    for section in ("geometry", "materials", "winding")}
-            for section, values in live.items():
-                for key in list(kept[section]):
-                    if (key not in expected.get(section, {}) or
-                            expected[section][key] != kept[section][key]):
-                        continue
-                    if key not in values or values[key] != kept[section][key]:
-                        kept[section].pop(key, None)
-            t["live_behind"] = {"context": context, **kept} if any(kept.values()) else None
     json_store.mutate_json(path(), mutate, default=_empty())
 
 

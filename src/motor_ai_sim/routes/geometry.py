@@ -495,14 +495,6 @@ def _update_geometry(update: GeometryUpdateModel, request: Request = None, *,
                         "may not be persisted; live config and YAML can "
                         "diverge until restart", _ce)
 
-        # Invalidate parked/live-behind marks while the request's original
-        # loaded context is still available; die sync below may change it.
-        try:
-            from motor_ai_sim.routes.takes import _live_changed
-            _live_changed()
-        except Exception:
-            log.warning("geometry PUT: live-behind pruning failed", exc_info=True)
-
         result = params_to_dict(params)
         if applied:
             result["constraints_applied"] = [

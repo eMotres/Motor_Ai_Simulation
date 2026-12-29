@@ -231,6 +231,8 @@
     "discardOk": "Discard",
     "none": "This project has no parametric model yet.",
     "latest": "Open latest",
+    "lockedShow": "Show locked parameters ({count})",
+    "lockedHide": "Hide locked parameters ({count})",
     "openLatest": "v{version} · latest",
     "openOlder": "v{version} · newest is v{newest}",
     "openLatestTip": "Version {version} is open, the newest one. Saved changes become version {next}.",

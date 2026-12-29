@@ -72,3 +72,10 @@ export function versionMark(o: { shown: number; newest: number; pinned: boolean;
   const behind = o.shown < o.newest;
   return { behind, offerNewest: o.pinned || (behind && o.unsaved) };
 }
+
+/** The parameters shown under the model (owner 2026-12-29: "hide the locked ones, they take much room"): the ones that can be changed, and the locked
+ *  ones only when the reader opened them.  The number of locked ones stands on the line that opens them. */
+export function shownParameters<T extends { name: string }>(all: ReadonlyArray<T>, locked: ReadonlySet<string>, open: boolean): { shown: T[]; locked: number } {
+  const closed = all.filter((one) => locked.has(one.name));
+  return { shown: [...all.filter((one) => !locked.has(one.name)), ...(open ? closed : [])], locked: closed.length };
+}

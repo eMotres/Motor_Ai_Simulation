@@ -231,6 +231,8 @@
     "discardOk": "放弃修改",
     "none": "本项目还没有参数化模型。",
     "latest": "打开最新版本",
+    "lockedShow": "显示已锁定的参数（{count}）",
+    "lockedHide": "隐藏已锁定的参数（{count}）",
     "openLatest": "v{version} · 最新",
     "openOlder": "v{version} · 最新为 v{newest}",
     "openLatestTip": "当前打开的是版本 {version}，即最新版本。保存的修改将成为版本 {next}。",

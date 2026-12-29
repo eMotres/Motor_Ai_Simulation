@@ -46,8 +46,9 @@ LOST_AFTER_S = BUILD_LIMIT_S + 300
 #: a build that takes its worker down (out of memory) does not go round for ever
 MAX_INTERRUPTED = 3
 POLL_S = 30
-#: ``open.sc`` holds all bodies of the design (2 to 20 MB so far): only so many versions of a model keep it
-KEEP_PACKED = 2
+#: ``open.sc`` holds all bodies of the design (2 to 30 MB so far): only so many versions of a model keep it.  Six, because a link opens one
+#: chosen version and two versions are compared (owner 2026-12-29); an older one is built in the reader's browser, which takes over a minute
+KEEP_PACKED = 6
 #: how many finished versions of a model keep their files (the models themselves are never touched)
 KEEP = 5
 _MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")

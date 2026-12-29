@@ -272,3 +272,55 @@ def test_pocket_and_magnet_share_vertices_and_keep_their_areas(tmp_path):
     assert sum(g.area for g in magnets) == pytest.approx(sum(g.area for g in source["magnets"]), rel=1e-3)
     # the air of the rounded corners is still there
     assert result["in_band"].area > math.pi * (result["mid_r_mm"] ** 2 - 9) * .99
+
+
+def test_only_the_first_run_of_a_version_pays_for_the_probes(tmp_path):
+    model = tmp_path / "v0001.sc"
+    model.write_text("invented")
+
+    def run(permit=None, values=PARAMS, backend=None):
+        section.clear_cache()                                   # as in a new process
+        backend = backend or Backend()
+        section.build_section(Motor(values), str(model), values, permit or spec(), backend=backend)
+        return backend.program.calls
+
+    assert run() == 1 and run() == 0
+    assert run(values={**PARAMS, "shaft_inner_radius": 0.41}) == 0    # another value, the same proof
+    # another version of the model, other probes or other bodies are proved again
+    assert run({**spec(), "probe_values": {**spec()["probe_values"], "num_poles": "6"}}) == 1
+    model.write_text("changed")
+    assert run() == 1 and run() == 0
+    # a damaged file proves nothing
+    section._proof_file(model).write_text("{")
+    assert run() == 1
+
+
+def test_a_failed_probe_is_never_kept(tmp_path):
+    section.clear_cache()
+    model = tmp_path / "v0001.sc"
+    model.write_text("invented")
+    backend = Backend()
+    backend.program.probe = lambda model, changes, **k: [
+        {"name": name, "changed": 0, "added": 0, "failed": [], "still": ["active_body"]} for name in changes]
+    with pytest.raises(section.SectionError, match="did not change"):
+        section.build_section(Motor(), str(model), PARAMS, spec(), backend=backend)
+    assert not section._proof_file(model).exists()
+
+
+def test_pocket_clearance_is_taken_only_when_it_drives_the_model(tmp_path):
+    section.clear_cache()
+    model = tmp_path / "example.sc"
+    model.write_text("invented")
+    values = {**PARAMS, "magnet_pocket_clearance": .035}
+    active = {**spec(values), "parameter_keys": list(values), "active_parameter_keys": list(values)}
+    seen = {}
+
+    class Seen(Backend):
+        def __call__(self, model, params, spec, cli):
+            seen.update(params)
+            return super().__call__(model, params, spec, cli)
+
+    assert section.build_section(Motor(values), str(model), values, active, backend=Seen())["rotor"].is_valid
+    assert seen["magnet_pocket_clearance"] == "0.035"
+    with pytest.raises(section.SectionError, match="does not reach the model|drawing effect"):
+        section.build_section(Motor(values), str(model), values, {**spec(), "parameter_keys": list(values)}, backend=Seen())

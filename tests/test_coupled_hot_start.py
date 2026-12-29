@@ -152,6 +152,33 @@ def test_hot_recovery_low_high_zero_same_answer(monkeypatch):
     assert max(currents) / min(currents) < 1.01
 
 
+class FaintTorqueSource(HeatSource):
+    """Refuses a loaded pass whose current is too small for its torque check."""
+
+    def __init__(self, least_a, **kw):
+        super().__init__(**kw)
+        self.least_a = least_a
+
+    def solve_em(self, *, body, coil_temp_c, magnet_temp_c, **kw):
+        from motor_ai_sim.field3d.coupled_thermal import CoupledSourceError
+        got = super().solve_em(body=body, coil_temp_c=coil_temp_c,
+                               magnet_temp_c=magnet_temp_c, **kw)
+        if 0.0 < float(body["I_phase_rms"]) < self.least_a:
+            raise CoupledSourceError("did not converge")
+        return got
+
+
+@pytest.mark.parametrize("asked_a, trials", [(150.0, [37.5]), (0.0, [1.0, 10.0])])
+def test_trial_current_is_large_enough_for_the_torque_check(
+        monkeypatch, asked_a, trials):
+    source = FaintTorqueSource(5.0)
+    result, calls = _recover(monkeypatch, source, asked_a)
+    loaded = [a for a, _, _ in calls[1:] if a > 0.0]
+    assert loaded[:len(trials)] == pytest.approx(trials)
+    assert result["state"]["miss_K"]["winding"] <= 0.0
+    assert len(calls) <= 7
+
+
 def test_hot_recovery_no_load_requires_actual_boundary_proof(monkeypatch):
     from fastapi import HTTPException
 

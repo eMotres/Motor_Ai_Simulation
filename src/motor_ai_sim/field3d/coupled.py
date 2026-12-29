@@ -1,15 +1,12 @@
 """Use a prepared 3-D solver as the loss source of the coupled loop."""
 from __future__ import annotations
 
-import logging
 import math
 import time
 from typing import Any, Callable, Mapping
 
 from .coupled_thermal import (CoupledSourceError, deposited_heat, heat_balance,
                               loss_ledger, thermal_projection)
-
-log = logging.getLogger(__name__)
 
 
 class Prepared3DSource:
@@ -33,7 +30,6 @@ class Prepared3DSource:
         self.pass_log: list[dict[str, Any]] = []
         self.pass_count = 0
         self.final_angles = False
-        self._cold_retry_used = False
 
     def check_cancelled(self, body: Mapping[str, Any]) -> None:
         if self.cancelled():
@@ -59,55 +55,15 @@ class Prepared3DSource:
                       pass_number=self.pass_count + 1, passes=self.max_passes + 1,
                       temperatures_C={"winding": coil_temp_c,
                                       "magnet": magnet_temp_c})
-        def attempt(cold: bool = False) -> Mapping[str, Any]:
-            self.check_cancelled(body)
-            started = time.perf_counter()
-            self.pass_count += 1
-            row = {"pass": self.pass_count, "angles": n,
-                   "coil_input_c": coil_temp_c,
-                   "magnet_input_c": magnet_temp_c,
-                   "current_A_rms": body.get("I_phase_rms"),
-                   "cold_retry": cold}
-            self.pass_log.append(row)
-            try:
-                result = self.session.solve_pass(
-                    body=body, coil_temp_c=coil_temp_c,
-                    magnet_temp_c=magnet_temp_c, n_angles=n)
-            except BaseException:
-                row["status"] = "error"
-                row["em_elapsed_s"] = time.perf_counter() - started
-                raise
-            row["em_elapsed_s"] = time.perf_counter() - started
-            self.check_cancelled(body)
-            if not isinstance(result, Mapping) or not isinstance(result.get("summary"), Mapping):
-                row["status"] = "missing_summary"
-                raise CoupledSourceError("prepared 3-D pass has no EM summary")
-            summary = result["summary"]
-            row.update(status=("converged" if summary.get("nonlinear_converged") is True
-                               else "nonlinear_unverified"),
-                       worst_misfit=summary.get("worst_misfit"),
-                       newton_steps=summary.get("newton_steps"))
-            return result
-
-        result = attempt()
+        started = time.perf_counter()
+        result = self.session.solve_pass(
+            body=body, coil_temp_c=coil_temp_c,
+            magnet_temp_c=magnet_temp_c, n_angles=n)
+        self.check_cancelled(body)
+        if not isinstance(result, Mapping) or not isinstance(result.get("summary"), Mapping):
+            raise CoupledSourceError("prepared 3-D pass has no EM summary")
         if result["summary"].get("nonlinear_converged") is not True:
-            from motor_ai_sim.routes import coupled as cp
-            budget = cp._SOURCE_CONT_EM_BUDGET.get()
-            operation = getattr(getattr(self.session, "machine", None), "w", None)
-            release = getattr(operation, "release", None)
-            if budget is not None and not self._cold_retry_used and callable(release):
-                self.check_cancelled(body)
-                self._cold_retry_used = True
-                cp._source_count_em_attempt(body, coil_temp_c, magnet_temp_c)
-                self.check_cancelled(body)
-                release()
-                self.check_cancelled(body)
-                result = attempt(cold=True)
-            if result["summary"].get("nonlinear_converged") is not True:
-                log.warning("prepared 3-D pass unverified after %d attempt(s): %s",
-                            2 if self.pass_log[-1]["cold_retry"] else 1,
-                            self.pass_log[-1])
-                raise CoupledSourceError("prepared 3-D pass did not converge its nonlinear field")
+            raise CoupledSourceError("prepared 3-D pass did not converge its nonlinear field")
         losses = loss_ledger(result.get("losses_W"))
         projection = thermal_projection(result.get("thermal_projection"), losses)
         em = dict(result)
@@ -116,6 +72,11 @@ class Prepared3DSource:
         em["losses_W"] = losses
         em["n_angles"] = n
         self.latest_em, self.latest_ledger = em, losses
+        self.pass_count += 1
+        self.pass_log.append({"pass": self.pass_count, "angles": n,
+                              "coil_input_c": coil_temp_c,
+                              "magnet_input_c": magnet_temp_c,
+                              "em_elapsed_s": time.perf_counter() - started})
         return em
 
     def solve_thermal(self, *, body: dict[str, Any], cooling: dict[str, Any],

@@ -4291,14 +4291,15 @@ def _source_cont_input_guard(body: Mapping[str, Any], coil_temp_c: Any,
 
 def _source_count_em_attempt(body: Mapping[str, Any], coil_temp_c: Any,
                              magnet_temp_c: Any) -> None:
-    """Count one source EM solve, including an adapter's cold retry."""
+    """Count one source EM solve."""
     budget = _SOURCE_CONT_EM_BUDGET.get()
     if budget is None:
         return
     final = bool(budget["final"])
     cap = 9 if final else 7
     if budget["count"] >= cap:
-        detail = {"error": "The 3-D continuous EM pass budget is exhausted.",
+        detail = {"error": "The search for the continuous current did not settle "
+                           "in the passes it is allowed.",
                   "error_code": "coupled_source_em_budget",
                   "used": budget["count"], "limit": 9,
                   "final_reserved": 0 if final else 2,
@@ -6605,12 +6606,29 @@ def _source_hot_recover(body: Dict[str, Any], cooling: Dict[str, Any], *,
                 unverified("settling map lacks finite thermal readings", z)
         unverified("bounded maps did not settle within the cards", z)
 
+    def pilot_at(z: Mapping[str, Any]) -> Dict[str, Any]:
+        """The loss map of a small current at the settled no-load temperatures.
+
+        Small, but not so small that what the mesh leaves of a torque without
+        current (0.055 N.m at 200 mm) decides the torque check of the pass: a
+        quarter of what was asked, at least 1 A, and once ten times as much
+        when the check still refuses."""
+        from motor_ai_sim.field3d.coupled_thermal import CoupledSourceError
+        amps = max(1.0, 0.25 * requested)
+        at = (float(z["state"]["coil"]), float(z["state"]["magnet"]),
+              z["state"]["bearing"])
+        try:
+            return real(amps, *at)
+        except CoupledSourceError as exc:
+            log.warning("coupled: trial at %.3g A refused (%s), again at "
+                        "%.3g A", amps, exc, 10.0 * amps)
+            return real(10.0 * amps, *at)
+
     if reference is None:
         zero = settled_zero()
-        pilot = real(1.0, float(zero["state"]["coil"]),
-                     float(zero["state"]["magnet"]), zero["state"]["bearing"])
+        pilot = pilot_at(zero)
         reference = pilot["em"]
-        ref_current, ref_coil = 1.0, pilot["coil_in"]
+        ref_current, ref_coil = pilot["body"]["I_phase_rms"], pilot["coil_in"]
         ref_magnet, ref_bearing = pilot["magnet_in"], pilot["bearing_in"]
     point = dict(_cr_point_kwargs(body), I_phase_rms=ref_current,
                  coil_temp_c=ref_coil, magnet_temp_c=ref_magnet,
@@ -6630,10 +6648,8 @@ def _source_hot_recover(body: Dict[str, Any], cooling: Dict[str, Any], *,
         if zero is None:
             zero = settled_zero()
         if requested > 0.0:
-            pilot_a = 1.0
-            pilot = real(pilot_a, float(zero["state"]["coil"]),
-                         float(zero["state"]["magnet"]),
-                         zero["state"]["bearing"])
+            pilot = pilot_at(zero)
+            pilot_a = pilot["body"]["I_phase_rms"]
             # The pilot supplies a fresh loss map, not an accepted point.  Its
             # thermal map may cross a card when no-load is close to the limit;
             # the factor-zero probe below still determines whether it brackets.

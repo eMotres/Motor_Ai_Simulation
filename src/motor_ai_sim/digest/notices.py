@@ -97,7 +97,8 @@ def _valid(row: dict) -> bool:
         if not project:
             return False
         if v.get("member"):
-            people = [*project.get("members", []), *project.get("pending_invites", [])]
+            from motor_ai_sim.development import members
+            people = [*members.effective(project), *(project.get("pending_invites") or [])]
             if not any(str(m.get("email") or "").lower() == row["email"] for m in people if isinstance(m, dict)):
                 return False
         if v.get("order_request"):

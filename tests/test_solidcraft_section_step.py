@@ -129,3 +129,39 @@ def test_ocp_ellipse_cut_is_refused():
     solid = cq.Workplane("XY").ellipse(2, 1).extrude(10).translate((0, 0, -5)).val()
     with pytest.raises(step.StepSectionError, match="non-line, non-circle"):
         step._cut_solid(solid, 0, 10)
+
+
+@pytest.mark.parametrize("asked, handed", [
+    ({"magnet_pocket_clearance": "0"}, {"magnet_pocket_clearance": "0"}),       # the offset follows the clearance by its formula
+    ({}, {"offset_rotor": "0 mm"}),                                             # a model without that key keeps the plain zero
+])
+def test_clearance_reaches_the_model_through_its_own_key(tmp_path, monkeypatch, asked, handed):
+    model = tmp_path / "invented.json"
+    model.write_text("{}", encoding="utf-8")
+    seen = {}
+
+    def fake_run(path, commands, params, cli):
+        seen.update(params)
+        raise SC.SolidCraftError("seen enough")
+
+    monkeypatch.setattr(SC, "run", fake_run)
+    with pytest.raises(step.StepSectionError, match="seen enough"):
+        step.section_from_step(str(model), {"motor_length": "10", **asked}, {"solid_count": 1, "plane_fraction": 0.5, "regions": {}})
+    assert seen == {"motor_length": "10", **handed}
+
+
+def test_arc_leaves_no_edge_below_the_weld_tolerance():
+    import cadquery as cq
+    from itertools import pairwise
+    from math import dist
+
+    # the arc ends 0.0003 rad past a station of the full circle: the station is left out, both corners stay
+    whole = step._wire_points(cq.Workplane("XY").circle(5).val().wrapped, 10, period_count=4)
+    pitch = 360 / (len(whole) - 1)
+    end = pitch * 10 + 0.0003 * 57.2958
+    edge = cq.Edge.makeCircle(5, (0, 0, 0), (0, 0, 1), 0, end)
+    a, b = edge.startPoint(), edge.endPoint()
+    wire = cq.Wire.assembleEdges([edge, cq.Edge.makeLine(b, cq.Vector(0, 0, 0)), cq.Edge.makeLine(cq.Vector(0, 0, 0), a)])
+    points = step._wire_points(wire.wrapped, 10, period_count=4)
+    assert min(dist(p, q) for p, q in pairwise(points)) > 10 / 4000
+    assert any(dist(p, (b.x, b.y)) < 1e-9 for p in points)

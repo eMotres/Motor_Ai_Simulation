@@ -24,7 +24,7 @@ def _wire_points(wire, scale_mm, sagitta=None, period_count=1):
     from OCP.GeomAbs import GeomAbs_Circle, GeomAbs_Line
     from OCP.TopAbs import TopAbs_REVERSED
     from OCP.TopoDS import TopoDS
-    from motor_ai_sim.cadquery_geometry import _arc_n_segments
+    from motor_ai_sim.cadquery_geometry import _WELD_DIV, _arc_n_segments
 
     if not isinstance(period_count, int) or period_count < 1:
         raise StepSectionError("sampling period count must be a positive integer")
@@ -82,7 +82,10 @@ def _wire_points(wire, scale_mm, sagitta=None, period_count=1):
                 for k in range(n):
                     station = 2 * math.pi * k / n
                     delta = (direction * (station - theta0)) % (2 * math.pi)
-                    if 1e-10 < delta < sweep - 1e-10:
+                    # A station closer to a corner than the builder's weld tolerance would leave an edge the mesher
+                    # cannot use; the corner itself stays.
+                    near = max(1e-10, scale_mm / _WELD_DIV / radius)
+                    if near < delta < sweep - near:
                         steps.append(delta)
                 steps.sort()
             for delta in steps:
@@ -271,7 +274,10 @@ def section_from_step(model: str, parameters: Mapping, spec: Mapping, cli: str |
         from motor_ai_sim.production.step_glb import coloured_solids
         from shapely.ops import unary_union
 
-        params = dict(parameters, offset_rotor="0 mm")
+        params = dict(parameters)
+        # A model whose rotor offset IS the pocket clearance gets it through that key; a second value would cut the link.
+        if "magnet_pocket_clearance" not in params:
+            params["offset_rotor"] = "0 mm"
         length = float(str(params["motor_length"]).split()[0])
         fraction = float(spec["plane_fraction"])
         scale = float(spec.get("scale_mm", 150.0))

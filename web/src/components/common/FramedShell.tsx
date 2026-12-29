@@ -103,7 +103,8 @@ export const FramedTitle: React.FC<{ activeTab: string; routeEpoch: number; onCo
   const titles = context?.titles ?? [];
   return <Tooltip title={titles.join(' › ')}><Box data-testid="framed-project-path" sx={{ display: 'flex', minWidth: 0, overflow: 'hidden', whiteSpace: 'nowrap', fontSize: 13 }}>
     {titles.length > 1 && <><Box component="span" sx={{ minWidth: 12, overflow: 'hidden', textOverflow: 'ellipsis', opacity: .58, flex: '0 100 auto', direction: 'rtl', textAlign: 'left' }}><bdi dir="ltr">{titles.slice(0, -1).join(' › ')}</bdi></Box><Box component="span" aria-hidden="true" sx={{ flexShrink: 0, px: .25 }}>›</Box></>}
-    <Box component="strong" sx={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', flex: '0 1 auto' }}>{titles.at(-1) ?? ''}</Box>
+    {/* never shrinks with the path: a fraction of a pixel less already puts three dots into the name */}
+    <Box component="strong" sx={{ overflow: 'hidden', textOverflow: 'ellipsis', flex: '0 0 auto', maxWidth: titles.length > 1 ? 'calc(100% - 22px)' : '100%' }}>{titles.at(-1) ?? ''}</Box>
   </Box></Tooltip>;
 };
 

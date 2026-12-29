@@ -69,12 +69,14 @@ export const PanelHeader: React.FC<HeaderProps> = ({ label, tabs, testId, framed
         '& [data-header-tabs] [data-framed-open]': { display: 'none' },
         '&:has([data-header-title]) > [data-header-label]': { display: 'flex' },
         '@media (max-width:599.95px)': { px: 1, pr: `${controlsWidth + 8}px`, gap: 0.5,
+          // a phone has the place in the tree in the chat's own title right above: the menu gets the room
+          '& > [data-header-label], &:has([data-header-title]) > [data-header-label]': { display: 'none' },
           '& [data-header-tabs] .MuiTabs-scrollButtons': { display: 'none' } },
       } : framed ? { '& [data-header-label]': { display: 'none' } } : {}),
       ...(framed && unavailable ? { display: 'none' } : {}),
     }}>
       {framed && framedBack}
-      {label && (framed ? <Box data-header-label sx={{ flex: '0 1 32%', minWidth: 40, maxWidth: '32%', overflow: 'hidden', '@media (max-width:599.95px)': { flexBasis: 48, maxWidth: 48 } }}>{label}</Box>
+      {label && (framed ? <Box data-header-label sx={{ flex: '0 1 auto', minWidth: 40, maxWidth: '40%', overflow: 'hidden' }}>{label}</Box>
         : <Typography data-header-label variant="subtitle2" sx={{ whiteSpace: 'nowrap' }}>{label}</Typography>)}
       {/* phone width: the tabs take their own full-width line under label + actions */}
       <Box ref={setTabs} data-header-tabs sx={framed && ready ? { flex: 1, minWidth: 0, overflow: 'hidden', '&:empty': { display: 'none' }, '& .MuiTabs-root': { maxWidth: '100%' } }

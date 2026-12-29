@@ -23,10 +23,9 @@ test('a room without a kept view shows the model of its project, when it has one
   assert.match(page, /list\.models\.length > 0 && currentProjectRef\.current === link\.id && viewRef\.current === 'specification'\) void openTab\('model3d'\)/);
 });
 
-test('beside the chat editing starts only when the pointer comes to the model', () => {
+test('beside the chat opening a model and moving the pointer over it take no editing turn', () => {
   const page = readFileSync(new URL('../../../components/model3d/ProjectCadModels.tsx', import.meta.url), 'utf8');
-  assert.match(page, /useState\(\(\) => !isFramed\(\)\)/);
-  assert.match(page, /if \(!near \|\| !model \|\| !list\.can_edit/);
-  assert.match(page, /onPointerEnter=\{near \|\| pinned !== 0 \? undefined : \(\) => setNear\(true\)\}/);
-  assert.match(page, /data-testid="cad-design" onPointerEnter/, 'the design is already there: its turn is asked for by the pointer on it');
+  assert.doesNotMatch(page, /onPointerEnter/);
+  assert.doesNotMatch(page, /setNear/);
+  assert.match(page, /claim/, 'a real change or Edit asks for the turn');
 });

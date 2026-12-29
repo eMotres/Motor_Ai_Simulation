@@ -1,4 +1,4 @@
-"""One model, one person, one version profile grants. Catalogue data is read only."""
+"""One model, one stored profile change, 15 minutes. Catalogue data is read only."""
 from __future__ import annotations
 
 import time
@@ -62,14 +62,22 @@ def current(model_path: Path, user: dict | None, unlock_name: str, version: str,
     if not isinstance(record, dict):
         return None
     try:
-        valid = (_registry_admin(str(record.get("email") or ""))
+        # The registry last: the model list asks this for every model, and most records are used or over.
+        valid = (not record.get("used") and float(record.get("expires_at", 0)) > time.time()
+                 and record.get("version") == version
                  and record.get("unlock_name", record.get("die")) == unlock_name
                  and record.get("unlock_name_kind", "die") == unlock_name_kind
-                 and record.get("version") == version and not record.get("used")
-                 and float(record.get("expires_at", 0)) > time.time())
+                 and _registry_admin(str(record.get("email") or "")))
     except (TypeError, ValueError):
         return None
     return record if valid else None
+
+
+def follow(model_path: Path, grant_record: dict[str, Any], version: str) -> None:
+    """A save that changed nothing locked leaves the unlock standing: it goes on from the new version, with the same end."""
+    record = json_store.read_json(_file(model_path), None)
+    if record == grant_record:
+        json_store.atomic_write_json(_file(model_path), {**record, "version": version})
 
 
 def consume(model_path: Path, grant_record: dict[str, Any]) -> None:

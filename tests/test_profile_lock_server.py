@@ -468,10 +468,57 @@ def test_agent_grant_scope_and_one_use(gated, monkeypatch):
     assert profile_unlock.current(model, {"email": "agent1@example.test", "agent": True}, "d", "v0001.sc", "model") is None
     first = client.put(route, headers=who["agent"], json={"based_on": "v0001.sc", "text": motor(40), "note": "same"})
     assert first.status_code == 200, first.text
-    assert json.loads((model / ".profile-unlock.json").read_text())["used"] is True
+    # Nothing locked was changed: the unlock stands on the new version, with the same end.
+    kept = json.loads((model / ".profile-unlock.json").read_text())
+    assert kept["used"] is False and kept["version"] == "v0002.sc" and kept["expires_at"] == grant.json()["expires_at"]
+    assert "profile_unlock" not in CE._meta(model / "v0002.sc") and not (model / "profile_audit.json").exists()
+    assert client.get(route + "/profile", headers=who["agent"]).json()["unlock_expires_at"] == grant.json()["expires_at"]
     second = client.put(route, headers=who["agent"], json={"based_on": "v0002.sc", "text": motor(41), "note": "change"})
-    assert second.status_code == 409 and second.json()["detail"]["code"] == "profile_locked"
+    assert second.status_code == 200, second.text
+    assert json.loads((model / ".profile-unlock.json").read_text())["used"] is True
+    third = client.put(route, headers=who["agent"], json={"based_on": "v0003.sc", "text": motor(42), "note": "change"})
+    assert third.status_code == 409 and third.json()["detail"]["code"] == "profile_locked"
     assert client.get(route + "/profile", headers=who["agent"]).json()["unlock_expires_at"] is None
+
+
+def test_ordinary_saves_do_not_prolong_the_unlock(gated, monkeypatch):
+    client, model, who = gated
+    (model / "v0001.sc").write_text(motor(40), encoding="utf-8")
+    route = "/api/cad-editor/models/synthetic"
+    end = client.post(route + "/profile-unlock", headers=who["owner"], json={"die": "d", "reason": "Review"}).json()["expires_at"]
+    for number in (1, 2):
+        assert client.put(route, headers=who["agent"],
+                          json={"based_on": "v%04d.sc" % number, "text": motor(40, extra=number), "note": "ordinary"}).status_code == 200
+    with monkeypatch.context() as patch:
+        patch.setattr(profile_unlock, "time", SimpleNamespace(time=lambda: end))
+        refused = client.put(route, headers=who["agent"], json={"based_on": "v0003.sc", "text": motor(41), "note": "change"})
+    assert refused.status_code == 409 and refused.json()["detail"]["code"] == "profile_locked"
+
+
+def test_an_unlock_that_cannot_follow_a_save_is_closed(gated, monkeypatch):
+    client, model, who = gated
+    (model / "v0001.sc").write_text(motor(40), encoding="utf-8")
+    route = "/api/cad-editor/models/synthetic"
+    assert client.post(route + "/profile-unlock", headers=who["owner"], json={"die": "d", "reason": "Review"}).status_code == 200
+    with monkeypatch.context() as patch:
+        patch.setattr(profile_unlock, "follow", lambda *_a: (_ for _ in ()).throw(OSError("disk full")))
+        assert client.put(route, headers=who["agent"], json={"based_on": "v0001.sc", "text": motor(40), "note": "ordinary"}).status_code == 200
+    refused = client.put(route, headers=who["agent"], json={"based_on": "v0002.sc", "text": motor(41), "note": "change"})
+    assert refused.status_code == 409 and refused.json()["detail"]["code"] == "profile_locked"
+
+
+def test_a_used_or_ended_unlock_does_not_read_the_account_registry(tmp_path, monkeypatch):
+    user = {"email": "owner@example.test"}
+    asked = []
+    monkeypatch.setattr(profile_unlock, "_registry_admin", lambda email: asked.append(email) or True)
+    record = profile_unlock.grant(tmp_path, user, "d", "v0001.sc", "Review")
+    assert profile_unlock.current(tmp_path, user, "d", "v0001.sc") == record and len(asked) == 1
+    assert profile_unlock.current(tmp_path, user, "d", "v0002.sc") is None
+    with monkeypatch.context() as patch:
+        patch.setattr(profile_unlock, "time", SimpleNamespace(time=lambda: record["expires_at"]))
+        assert profile_unlock.current(tmp_path, user, "d", "v0001.sc") is None
+    profile_unlock.consume(tmp_path, record)
+    assert profile_unlock.current(tmp_path, user, "d", "v0001.sc") is None and len(asked) == 1
 
 
 def test_issuer_registry_revocation_fails_closed(gated, monkeypatch):
@@ -653,7 +700,7 @@ def test_two_savers_consume_one_version(gated):
     assert json.loads((model / ".profile-unlock.json").read_text())["used"] is True
 
 
-def test_assembly_save_consumes_grant_without_locked_change(client, monkeypatch):
+def test_assembly_save_without_locked_change_keeps_the_grant(client, monkeypatch):
     mid = new(client, text=motor(40), title="Synthetic motor")
     folder = client.models / mid
     _bind_die(folder, "synthetic_die")
@@ -664,7 +711,7 @@ def test_assembly_save_consumes_grant_without_locked_change(client, monkeypatch)
     result = call(client, "admin", "PUT", f"/{mid}/parts",
                   json={"ticket": ticket(client, mid), "based_on": 1, "parts": [], "note": "assembly"})
     assert result.status_code == 200, result.text
-    assert json.loads((folder / ".profile-unlock.json").read_text())["used"] is True
+    assert json.loads((folder / ".profile-unlock.json").read_text())["used"] is False
 
 
 def test_route_access_denial_happens_before_unlock_lookup(client, monkeypatch):

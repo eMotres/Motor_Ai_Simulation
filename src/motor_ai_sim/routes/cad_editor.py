@@ -1037,9 +1037,13 @@ def _store(p: Path, versions: list[Path], based: Any, content: bytes, meta: dict
             log.exception("cad editor: packed retention cleanup failed for %s", p.name)
     if grant_record:
         try:
-            profile_unlock.consume(p, grant_record)
+            if change_record:
+                profile_unlock.consume(p, grant_record)
+            else:
+                profile_unlock.follow(p, grant_record, target.name)
         except OSError:
-            log.exception("cad editor: profile grant consumption failed for %s", p.name)
+            # The grant still names the version before this one: it opens nothing any more.
+            log.exception("cad editor: profile grant update failed for %s", p.name)
     return {"version": target.name, "format": meta["format"], "based_on": newest}
 
 

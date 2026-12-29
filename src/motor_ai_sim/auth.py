@@ -191,7 +191,9 @@ _ORDER_LINK_PATH = re.compile(r"^/api/order-links/[A-Za-z0-9_-]{20,80}$")
 
 #: The documents of the public site (routes/public_documents.py): the list of one shop SKU and the file behind a random id.  GET / HEAD only.
 _PUBLIC_DOCUMENT_PATH = re.compile(r"^/api/public/documents(/[0-9a-f]{32}/file)?$")
-_CAD_EDITOR_OPEN_PATH = re.compile(r"^/api/cad-editor/open/[A-Za-z0-9_-]{43}/v\d{4}\.sc$")
+#: One model file for the editor's own page, which sends no bearer: the random ticket in the path (120 s, bound to one file and its name) is the
+#: credential.  The name is a stored version or the design's own name (packed copy): the same rule as _OPEN_NAME in routes/cad_editor.py.
+_CAD_EDITOR_OPEN_PATH = re.compile(r"^/api/cad-editor/open/[A-Za-z0-9_-]{43}/[A-Za-z0-9][A-Za-z0-9._-]{0,99}\.sc$")
 
 
 def anonymous_allowed(path: str, method: str = "GET") -> bool:

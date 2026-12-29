@@ -328,10 +328,10 @@ const ProjectCadAssembly: React.FC<ProjectCadAssemblyProps> = (props) => {
     {metadata && (metadata.restricted || assemblyIsRestricted(metadata.scene)) && <Tooltip title={t('cad.assembly.restrictedTip')}><Alert severity="info">{t('cad.assembly.restricted')}</Alert></Tooltip>}
     {sceneErrors.length > 0 && <Tooltip title={t('cad.assembly.incompleteTip')}><Alert severity="warning">{t('cad.assembly.incomplete')}</Alert></Tooltip>}
     {loading && !metadata && <Box sx={{ display: 'flex', justifyContent: 'center', p: 2 }}><CircularProgress size={22} /></Box>}
-    {scene && <Box sx={{ ...viewerFrameSx, height: 'min(55vh, 560px)', minHeight: 280 }}><UnifiedViewer
+    {scene && <Box sx={{ ...viewerFrameSx, maxWidth: 'none', height: 'min(55vh, 560px)', minHeight: 280 }}><UnifiedViewer
       sourceKey={`cad-assembly:${props.projectId}:${props.modelId}:${baseVersion}:${sceneFingerprintRef.current}`}
       resetKey={`cad-assembly:${props.projectId}:${props.modelId}:${baseVersion}`}
-      objectScene={scene} toolbarSpec="full" tree={null} contextLostText={t('contextLost')} noViewText={t('cad.assembly.noView')}
+      objectScene={scene} initialView="iso" toolbarSpec="full" tree={null} contextLostText={t('contextLost')} noViewText={t('cad.assembly.noView')}
     /></Box>}
     <Paper variant="outlined" sx={{ p: 1, overflowX: 'auto' }}>
       <Table size="small" sx={{ minWidth: 620 }} aria-label={t('cad.assembly.parts')}>

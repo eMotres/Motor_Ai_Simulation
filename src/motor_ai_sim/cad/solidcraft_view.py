@@ -3,7 +3,8 @@
 SolidCraft writes a GLB with one fine mesh accuracy only: a motor with round wire has 7 million triangles on the screen, too
 many for a phone.  The accuracy of an OBJ can be chosen.  So the parts, their names, places and colours come from the GLB
 (equal parts share one mesh there) and the meshes from OBJ files: ``fine`` for the parts, ``coarse`` for bodies below
-``SMALL_MM3`` (the wires).  The result is in mm with Z up, one node per body with ``family``, ``label`` and ``path`` as
+``SMALL_MM3`` (the wires).  A body with several colours keeps the meshes of the GLB, one per colour: the OBJ does not say which
+triangle has which colour.  The result is in mm with Z up, one node per body with ``family``, ``label`` and ``path`` as
 ``production.step_glb`` writes them.
 
   python -m motor_ai_sim.cad.solidcraft_view a.glb view.glb --fine a005.obj --coarse a01.obj
@@ -23,6 +24,7 @@ SMALL_MM3 = 20.0
 #: a body of the OBJ belongs to a node of the GLB when the corners of their boxes agree; both are meshes of one exact body
 SAME_BOX_MM = 0.25
 _JSON, _BIN = 0x4E4F534A, 0x004E4942
+_KINDS = {5121: "u1", 5123: "<u2", 5125: "<u4", 5126: "<f4"}
 
 
 class ViewError(ValueError):
@@ -111,11 +113,12 @@ def light_view(glb: bytes, fine: bytes, coarse: bytes | None = None) -> tuple[by
             raise ViewError("the GLB has %d bodies, the OBJ %d" % (len(found), len(objs)))
     boxes = [np.array([o["box"] for o in objs]) for objs in lists]
 
-    def corners(acc: int) -> np.ndarray:
+    def read(acc: int) -> np.ndarray:
         a = doc["accessors"][acc]
         view = doc["bufferViews"][a["bufferView"]]
+        kind, wide = np.dtype(_KINDS[a["componentType"]]), 3 if a["type"] == "VEC3" else 1
         start = view.get("byteOffset", 0) + a.get("byteOffset", 0)
-        return np.frombuffer(blob, "<f4", a["count"] * 3, start).reshape(-1, 3)
+        return np.ndarray((a["count"], wide), kind, blob, start, (view.get("byteStride") or wide * kind.itemsize, kind.itemsize))
 
     accessors, views, parts, meshes, materials, nodes = [], [], [], {}, doc.get("materials") or [], []
     size = drawn = 0
@@ -129,14 +132,36 @@ def light_view(glb: bytes, fine: bytes, coarse: bytes | None = None) -> tuple[by
         size += len(raw)
         return len(accessors) - 1
 
+    def surface(pos: np.ndarray, nrm: np.ndarray | None, idx: np.ndarray, material) -> dict:
+        attributes = dict(POSITION=add(pos, "VEC3", 34962, min=pos.min(0).tolist(), max=pos.max(0).tolist()))
+        if nrm is not None:
+            attributes["NORMAL"] = add(nrm, "VEC3", 34962)
+        prim = dict(attributes=attributes, indices=add(idx.reshape(-1).astype("<u4"), "SCALAR", 34963), mode=4)
+        if material is not None:
+            prim["material"] = material
+        return prim
+
+    def own_colours(prims: list[dict]) -> tuple[list[dict], int]:
+        """The surfaces of the GLB as they are, one per primitive, and their triangles."""
+        made, tris = [], 0
+        for p in prims:
+            at = p["attributes"]
+            pos = np.ascontiguousarray(read(at["POSITION"]))
+            idx = read(p["indices"]) if "indices" in p else np.arange(len(pos))
+            made.append(surface(pos, np.ascontiguousarray(read(at["NORMAL"])) if "NORMAL" in at else None, idx, p.get("material")))
+            tris += idx.size // 3
+        return made, tris
+
     for body in found:
+        if body["mesh"] not in meshes and len({p.get("material") for p in doc["meshes"][body["mesh"]]["primitives"]}) > 1:
+            src = doc["meshes"][body["mesh"]]
+            made, tris = own_colours(src["primitives"])
+            meshes[body["mesh"]] = (len(meshes), dict(name=src.get("name", ""), primitives=made), tris, False)
         if body["mesh"] not in meshes:
             src = doc["meshes"][body["mesh"]]
             prims = src["primitives"]
-            if len({p.get("material") for p in prims}) != 1:
-                raise ViewError("%s has several colours" % body["name"])
             m = body["matrix"]
-            pts = np.vstack([corners(p["attributes"]["POSITION"]) for p in prims]) @ m[:3, :3].T + m[:3, 3]
+            pts = np.vstack([read(p["attributes"]["POSITION"]) for p in prims]) @ m[:3, :3].T + m[:3, 3]
             box = np.r_[pts.min(0), pts.max(0)]
             pick, small = None, False
             for objs, bx in zip(lists, boxes):
@@ -153,10 +178,7 @@ def light_view(glb: bytes, fine: bytes, coarse: bytes | None = None) -> tuple[by
             pos = (pick["pos"] @ r[:3, :3].T + r[:3, 3]).astype("<f4")
             nrm = pick["nrm"] @ r[:3, :3].T
             nrm = (nrm / np.maximum(np.linalg.norm(nrm, axis=1, keepdims=True), 1e-12)).astype("<f4")
-            prim = dict(attributes=dict(POSITION=add(pos, "VEC3", 34962, min=pos.min(0).tolist(), max=pos.max(0).tolist()),
-                                        NORMAL=add(nrm, "VEC3", 34962)), indices=add(pick["idx"].astype("<u4"), "SCALAR", 34963), mode=4)
-            if prims[0].get("material") is not None:
-                prim["material"] = prims[0]["material"]
+            prim = surface(pos, nrm, pick["idx"], prims[0].get("material"))
             meshes[body["mesh"]] = (len(meshes), dict(name=src.get("name", ""), primitives=[prim]), len(pick["idx"]) // 3, small)
         k, _, tris, small = meshes[body["mesh"]]
         drawn += tris

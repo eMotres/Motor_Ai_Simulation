@@ -64,6 +64,33 @@ def test_parts_places_names_and_colours_stay():
         assert np.allclose(np.r_[w.min(0), w.max(0)], np.r_[pts.min(0), pts.max(0)], atol=1e-5)
 
 
+def test_a_body_with_two_colours_keeps_both():
+    doc, blob = V.read_glb(glb())
+    pin = box((1, 2, 3))
+    front, rest = np.array(FACES[:1]), np.array(FACES[1:])
+    two = [dict(attributes=dict(POSITION=1), indices=2 + i, material=c, mode=4) for i, c in enumerate((0, 1))]
+    raw = [np.concatenate([f[:, [0, 1, 2]], f[:, [0, 2, 3]]]).astype(k).tobytes() for f, k in ((front, "<u2"), (rest, "<u4"))]
+    at = len(blob)
+    for r, kind, n in zip(raw, (5123, 5125), (6, 30)):
+        doc["bufferViews"].append(dict(buffer=0, byteOffset=at, byteLength=len(r)))
+        doc["accessors"].append(dict(bufferView=len(doc["bufferViews"]) - 1, componentType=kind, count=n, type="SCALAR"))
+        at += len(r)
+    doc["buffers"][0]["byteLength"] = at
+    doc["meshes"][1]["primitives"] = two
+    data, info = V.light_view(V.write_glb(doc, blob + b"".join(raw)), obj(BODIES), obj(BODIES))
+    assert info == dict(bodies=3, meshes=2, triangles=36)
+    out, bin_ = V.read_glb(data)
+    plate, *pins = [n for n in out["nodes"] if "mesh" in n]
+    assert pins[0]["mesh"] == pins[1]["mesh"] and [n["extras"]["label"] for n in pins] == ["Pin:1", "Pin:2"]
+    colours = out["meshes"][pins[0]["mesh"]]["primitives"]
+    assert [p["material"] for p in colours] == [0, 1] and [out["accessors"][p["indices"]]["count"] for p in colours] == [6, 30]
+    a = out["accessors"][colours[1]["attributes"]["POSITION"]]
+    p = np.frombuffer(bin_, "<f4", a["count"] * 3, out["bufferViews"][a["bufferView"]]["byteOffset"]).reshape(-1, 3)
+    assert np.allclose(p, pin)
+    before = V.read_glb(V.light_view(glb(), obj(BODIES), obj(BODIES))[0])[0]
+    assert out["meshes"][plate["mesh"]] == before["meshes"][0] and len(out["meshes"][plate["mesh"]]["primitives"]) == 1
+
+
 def test_the_box_of_the_whole_view_is_in_mm_with_z_up():
     doc, _ = V.read_glb(V.light_view(glb(), obj(BODIES))[0])
     root = doc["nodes"][doc["scenes"][0]["nodes"][0]]

@@ -8,7 +8,7 @@ factory account learns the die and the configuration of its own productions and 
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict
+from typing import Any, Dict, List, Optional
 
 log = logging.getLogger(__name__)
 
@@ -38,3 +38,17 @@ def pages(user: Dict[str, Any], project_id: str) -> Dict[str, Any]:
             row = {"die": str(production["die"]), "config": str(production.get("config") or config)}
             found.setdefault((row["die"], row["config"]), row)
     return {"project": DA.can_view(user, project), "productions": list(found.values())}
+
+
+def _pair(die: str, config: str) -> tuple:
+    from motor_ai_sim.production import project_link
+    return project_link._norm(die), project_link._norm(config)
+
+
+def room_project(user: Dict[str, Any], die: str, config: str, among: List[str]) -> Optional[str]:
+    """Behind the link "Chat" on a production: the project of ``among`` (the rooms this person is in, sent by the chat) that this production
+    belongs to, when this person may open the production; else ``None``.  An id the chat did not send is never said."""
+    for project_id in among:
+        if any(_pair(p["die"], p["config"]) == _pair(die, config) for p in pages(user, project_id)["productions"]):
+            return project_id
+    return None

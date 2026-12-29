@@ -54,10 +54,10 @@ def env(tmp_path, monkeypatch):
     CC.reset_seen()
 
 
-def ask(c, who=None, *, key=KEY, **body):
-    d = {"n": secrets.token_urlsafe(18), "project": PROJECT, **({"person": c.sub.get(who, who)} if who else {}), **body}
+def ask(c, who=None, *, key=KEY, path=PATH, **body):
+    d = {"n": secrets.token_urlsafe(18), **({"project": PROJECT} if path == PATH else {}), **({"person": c.sub.get(who, who)} if who else {}), **body}
     raw, ts = json.dumps(d).encode(), str(int(time.time()))
-    return c.post(PATH, content=raw, headers={CC.H_TS: ts, CC.H_SIG: CC.signature(key, "POST", PATH, ts, hashlib.sha256(raw).hexdigest())})
+    return c.post(path, content=raw, headers={CC.H_TS: ts, CC.H_SIG: CC.signature(key, "POST", path, ts, hashlib.sha256(raw).hexdigest())})
 
 
 def pages(r):
@@ -131,3 +131,17 @@ def test_refusals(env, monkeypatch):
     assert err(ask(env)) == (422, "bad_request")
     monkeypatch.delenv("MOTRES_CHAT_CALLS_SECRET")
     assert err(ask(env, ADMIN)) == (404, "not_found")
+
+
+def test_the_link_on_a_production_finds_the_room_among_the_persons_own(env):
+    OF = "/api/integrations/chat/projects/of-production"
+    store.create_project({"id": "another", "title": "Another", "status": "spec", "created_at": "t", "updated_at": "t", "linked_motors": [], "members": []})
+    find = lambda who, p, projects: ask(env, who, path=OF, die=p[0], config=p[1], projects=projects).json()   # noqa: E731
+    for who in (ADMIN, ENG, FACTORY):
+        assert find(who, A, ["another", PROJECT]) == {"project": PROJECT}
+    assert find(FACTORY, ("die ONE", "l12"), [PROJECT]) == {"project": PROJECT}
+    assert find(FACTORY, A, ["another"]) == find(FACTORY, A, []) == {"project": None}      # the project is not said: this person has no room of it
+    assert find(FACTORY2, A, [PROJECT]) == find(CUST, A, [PROJECT]) == find(OUT, A, [PROJECT]) == {"project": None}
+    assert find(FACTORY, ALIEN, [PROJECT]) == find(ADMIN, ("no", "such"), [PROJECT, "no-such"]) == {"project": None}
+    for bad in ({"projects": PROJECT}, {"projects": [7]}, {"projects": ["x"] * 201}, {"die": ""}):
+        assert ask(env, ADMIN, path=OF, **{"die": "a", "config": "b", "projects": [], **bad}).status_code == 422, bad

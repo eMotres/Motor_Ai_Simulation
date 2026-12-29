@@ -5,7 +5,7 @@ const API = ((import.meta.env?.VITE_API_URL ?? 'http://localhost:8001') as strin
 const enc = encodeURIComponent;
 
 export interface CadRight { editor: string | null; since: number | null; waiting: number; mine: boolean }
-export interface CadModel { id: string; title: string; version: number; published: number | null; projects: number; right: CadRight }
+export interface CadModel { id: string; title: string; version: number; published: number | null; projects: number; right: CadRight; for_work?: boolean }
 export interface CadModelList { models: CadModel[]; can_edit: boolean; can_publish: boolean }
 export interface CadVersion { number: number; at: string; author: string; note: string; size: number; based_on: number | null; state: 'published' | 'draft' }
 export type CadViewState = 'waiting' | 'building' | 'lost' | 'failed' | 'done';
@@ -46,6 +46,7 @@ export const cadApi = {
   save: (p: string, m: string, ticket: string, basedOn: number, text: string, note: string) =>
     call<CadVersion & { right: Omit<CadRight, 'mine'> }>(p, `/${enc(m)}`, 'PUT', { ticket, based_on: basedOn, text, note }),
   publish: (p: string, m: string, version: number) => call<CadModel>(p, `/${enc(m)}/publish`, 'POST', { version }),
+  visibility: (p: string, m: string, forWork: boolean) => call<CadModel>(p, `/${enc(m)}`, 'PATCH', { for_work: forWork }),
 };
 
 /** ``lost``: the window had the right or a place and the server does not know it any more.  The design stays in the editor. */

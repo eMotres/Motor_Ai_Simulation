@@ -32,7 +32,7 @@ const P = '/api/projects/p-1';
 const M = '/api/production/CIANO14%2040%20new/L12';
 
 const ALLOWED = [
-  ['POST', `${P}/cad/models`], ['PUT', `${P}/cad/models/prj-1`], ['POST', `${P}/cad/models/prj-1/right`], ['POST', `${P}/cad/models/prj-1/right/release`],
+  ['POST', `${P}/cad/models`], ['PUT', `${P}/cad/models/prj-1`], ['PATCH', `${P}/cad/models/prj-1`], ['POST', `${P}/cad/models/prj-1/right`], ['POST', `${P}/cad/models/prj-1/right/release`],
   ['POST', `${P}/cad/models/prj-1/versions/2/packed`], ['POST', `${P}/cad/models/prj-1/versions/2/whole`], ['PUT', `${P}/cad/models/prj-1/parts`],
   ['PUT', `${P}/schemas/main`], ['PUT', `${P}/spec`], ['PUT', `${P}/type-spec`], ['PUT', `${P}/controller-spec`], ['PUT', `${P}/controller-sim`], ['POST', `${P}/spec/assistant`],
   ['POST', `${P}/spec/proposals/x1/apply`], ['POST', `${P}/spec/proposals/x1/undo`], ['POST', `${P}/spec/proposals/x1/dismiss`],
@@ -76,7 +76,7 @@ t('writes: what the frame may send', () => {
 t('the editor may work on a part in another project within the same frame', () => {
   const part = '/api/projects/other-project/cad/models/part-2';
   for (const [method, suffix] of [
-    ['POST', '/right'], ['POST', '/right/release'], ['PUT', ''],
+    ['POST', '/right'], ['POST', '/right/release'], ['PUT', ''], ['PATCH', ''],
     ['POST', '/versions/4/packed'], ['POST', '/versions/4/whole'], ['PUT', '/parts'],
   ]) assert.equal(F.framedWriteAllowed(method, part + suffix), true, `${method} ${suffix}`);
   for (const [method, suffix] of [
@@ -97,6 +97,8 @@ t('writes: everything else opens in a tab of its own', () => {
   for (const p of [`${P}/spec/x`, `/x${P}/spec`, `${P}/../p-2/spec`, `${P}%2f..%2fspec`, `/api/projects/a%5Cb/spec`]) assert.equal(F.framedWriteAllowed('PUT', p), false, p);
   assert.equal(F.framedWriteAllowed('PUT', `${P}/cad/models/prj-1/versions/2/whole`), false);
   assert.equal(F.framedWriteAllowed('POST', `${P}/cad/models/prj-1/versions/2/whole/extra`), false);
+  assert.equal(F.framedWriteAllowed('PATCH', `${P}/cad/models/prj-1/publish`), false);
+  assert.equal(F.framedWriteAllowed('PATCH', `${P}/cad/models/prj-1/versions/2`), false);
   for (const m of ['GET', 'get', 'HEAD', 'OPTIONS', undefined]) assert.equal(F.framedWriteAllowed(m, '/api/admin/users'), true);
 });
 

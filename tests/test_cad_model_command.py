@@ -40,7 +40,9 @@ def site():
             return 200, json.dumps({"versions": ROWS}).encode()
         if path.endswith("/file"):
             return 200, b"PK design"
-        return 200, json.dumps({"version": "v0003.sc", "based_on": "v0002.sc"}).encode()
+        if method == "POST" and path.startswith("api/cad-editor/projects/"):
+            return 200, json.dumps({"id": "model-example", "version": 3, "for_work": True}).encode()
+        return 200, json.dumps({"id": "model-example", "version": "v0003.sc", "based_on": "v0002.sc"}).encode()
     call.asked = asked
     return call
 
@@ -110,3 +112,83 @@ def test_a_plain_or_structured_409_is_one_line(capsys):
     err = capsys.readouterr().err
     assert "cad-model: refused (409): busy please retry" in err
     assert "\n" not in err.rstrip("\n")
+
+
+def test_new_project_model_posts_design_and_session(site, tmp_path, capsys):
+    f = tmp_path / "new.json"
+    f.write_text('{"features": []}', encoding="utf-8")
+    assert C.main(["new", "project/example", str(f), "--title", "Assembly", "--note", "seed", "--session", "S"], site) == 0
+    assert site.asked[-1] == ("POST", "api/cad-editor/projects/project%2Fexample/models",
+                              {"title": "Assembly", "text": '{"features": []}', "note": "seed", "session": "S"})
+    assert capsys.readouterr().out.strip() == "created model model-example version v0003.sc"
+
+
+def test_new_uses_environment_session_and_rejects_oversize(site, tmp_path, monkeypatch):
+    f = tmp_path / "new.json"
+    f.write_text('{"features": []}', encoding="utf-8")
+    monkeypatch.setenv("AGENT_SESSION", "env-session")
+    assert C.main(["new", "project", str(f), "--title", "A", "--note", "N"], site) == 0
+    assert site.asked[-1][2]["session"] == "env-session"
+    monkeypatch.setattr(C, "MAX_DESIGN", 4)
+    assert C.main(["new", "project", str(f), "--title", "A", "--note", "N"], site) == 1
+    assert len(site.asked) == 1
+
+
+def test_new_reports_write_lease_refusal_on_one_line(site, tmp_path, capsys):
+    f = tmp_path / "new.json"
+    f.write_text('{"features": []}', encoding="utf-8")
+    def refuse(path, method="GET", body=None):
+        raise urllib.error.HTTPError(path, 403, "Forbidden", {}, io.BytesIO(b'{"detail":"production_lease"}'))
+    assert C.main(["new", "project", str(f), "--title", "A", "--note", "N"], refuse) == 1
+    assert capsys.readouterr().err.rstrip().endswith("refused (403): production_lease")
+
+
+def test_new_reuses_design_validation_and_does_not_send_invalid_file(site, tmp_path):
+    f = tmp_path / "packed.sc"
+    f.write_bytes(b"PK\x03\x04")
+    assert C.main(["new", "project/example", str(f), "--title", "A", "--note", "N"], site) == 1
+    assert site.asked == []
+
+
+def test_new_requires_title_note_and_has_no_visibility_override(site, tmp_path):
+    f = tmp_path / "new.json"
+    f.write_text('{"features": []}', encoding="utf-8")
+    with pytest.raises(SystemExit):
+        C.main(["new", "project", str(f), "--note", "N"], site)
+    with pytest.raises(SystemExit):
+        C.main(["new", "project", str(f), "--title", "A"], site)
+    with pytest.raises(SystemExit):
+        C.main(["new", "project", str(f), "--title", "A", "--note", "N", "--for-work", "false"], site)
+    assert site.asked == []
+
+
+def test_new_refuses_incomplete_success_response_without_claiming_creation(tmp_path, capsys):
+    f = tmp_path / "new.json"
+    f.write_text('{"features": []}', encoding="utf-8")
+
+    for answer in ([], {"id": "model-example", "version": "v0001.sc"},
+                   {"id": "model-example"}, {"version": 1}, {"id": "", "version": 1}):
+        def call(path, method="GET", body=None):
+            return 200, json.dumps(answer).encode()
+
+        assert C.main(["new", "project", str(f), "--title", "A", "--note", "N"], call) == 1
+        captured = capsys.readouterr()
+        assert not captured.out
+        assert "check cad-model list before retrying" in captured.err
+
+
+def test_new_read_only_lease_stops_before_network(tmp_path, monkeypatch, capsys):
+    f = tmp_path / "new.json"
+    f.write_text('{"features": []}', encoding="utf-8")
+    monkeypatch.setenv("MOTRES_AGENT_READONLY", "1")
+    monkeypatch.setenv("MOTRES_API", "https://example.invalid")
+    monkeypatch.setenv("MOTRES_AGENT_KEY", "synthetic-test-key")
+    opened = []
+    monkeypatch.setattr("urllib.request.urlopen", lambda *a, **k: opened.append((a, k)))
+    assert C.main(["new", "project", str(f), "--title", "A", "--note", "N"]) == 1
+    assert opened == []
+    assert "read-only lease" in capsys.readouterr().err
+
+
+def test_new_is_refused_by_production_lease_gate():
+    assert C.agent_account.production_refusal("POST", "/api/cad-editor/projects/project/models") is not None

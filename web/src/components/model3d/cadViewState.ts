@@ -27,6 +27,12 @@ export function chooseCadView(rows: ReadonlyArray<{ version: number; files: CadV
   return { newest, ready };
 }
 
+/** A previous picture is only described as a failed fallback after the newest build actually failed. */
+export function failedCadFallback(webShown: boolean, newest: { version: number; state: CadViewFiles['state'] } | null,
+  shown: { version: number; state: CadViewFiles['state'] } | null): boolean {
+  return webShown && !!newest && !!shown && shown.state === 'done' && shown.version < newest.version && newest.state === 'failed';
+}
+
 /** Stable, compact labels used by the assembly breadcrumb.  The server has
  * already removed parts the reader cannot open; do not make a second guess in
  * the client or expose an id in the control row. */

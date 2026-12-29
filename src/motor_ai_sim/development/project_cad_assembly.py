@@ -106,7 +106,8 @@ def _parts(path: Path, *, generic: bool) -> list[dict]:
 def _visible_project(request: Request, project_id: str) -> tuple[dict, dict] | None:
     """Return the normal project context, or hide the project from this caller."""
     try:
-        return _pc()._open(request, project_id)
+        user, project, _role, _staff = PM._context(request, project_id)
+        return (user, project) if _pc().may_view(user, project) else None
     except HTTPException:
         return None
 
@@ -120,10 +121,37 @@ def _resolved(request: Request, ref: dict, *, generic: bool) -> tuple[dict, dict
     PC = _pc()
     try:
         model_path, model = PC._model(ref["project_id"], ref["model_id"])
+        if not PC.may_view(_user, project, model):
+            return None
         version_path = PC._version_file(model_path, ref["version"])
     except (HTTPException, OSError, ValueError, TypeError):
         raise _invalid() if generic else _bad_part("The referenced model version was not found")
     return project, model, model_path, version_path
+
+
+def hidden_work_part(request: Request, project_id: str, model_id: str, number: int) -> bool:
+    """Keep legacy partial scenes, but disclose none of a scene containing a hidden work model."""
+    count = [0]
+    def visit(pid: str, mid: str, version: int, ancestors: set[str]) -> bool:
+        if mid in ancestors or len(ancestors) > MAX_DEPTH or count[0] > MAX_INSTANCES:
+            raise _invalid()
+        PC = _pc()
+        context = _visible_project(request, pid)
+        try:
+            p, row = PC._model(pid, mid)
+            if row.get("for_work") is True and (context is None or not PC.may_view(context[0], context[1], row)):
+                return True
+            source = PC._version_file(p, version)
+            for ref in (_parts(source, generic=True) if "parts" in CE._meta(source) else []):
+                count[0] += 1
+                if visit(ref["project_id"], ref["model_id"], ref["version"], ancestors | {mid}):
+                    return True
+        except (HTTPException, OSError, ValueError, TypeError):
+            if context is None:
+                return True
+            raise
+        return False
+    return visit(project_id, model_id, number, set())
 
 
 def _safe_files(path: Path, model_id: str, version: int) -> dict:
@@ -221,6 +249,13 @@ def read_assembly(request: Request, project_id: str, model_id: str, number: int)
     _user, _project = PC._open(request, project_id)
     model_path, model = PC._model(project_id, model_id)
     version_path = PC._version_file(model_path, number)
+    if hidden_work_part(request, project_id, model_id, number):
+        return JSONResponse({"parts": [], "restricted": True,
+                             "scene": {"project_id": project_id, "model_id": model_id, "version": number,
+                                       "title": model.get("title", ""),
+                                       "place": {"position_mm": [0, 0, 0], "rotation_deg": [0, 0, 0]},
+                                       "files": {"state": "lost", "message": "The view is temporarily unavailable"},
+                                       "children": [], "restricted": True, "complete": False}}, headers=PC._HEADERS)
     refs = _parts(version_path, generic=True)
     direct = [row for ref in refs if (row := _direct_part(request, ref)) is not None]
     root_ref = {"project_id": project_id, "model_id": model_id, "version": number,

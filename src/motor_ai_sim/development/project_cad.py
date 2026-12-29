@@ -35,7 +35,7 @@ from fastapi.responses import FileResponse, JSONResponse
 
 from motor_ai_sim import json_store
 from motor_ai_sim.development import cad_write_right as write_right
-from motor_ai_sim.development import access, models, store
+from motor_ai_sim.development import access, members, models, store
 from motor_ai_sim.development import project_model3d as PM
 from motor_ai_sim.routes import cad_editor as CE
 
@@ -65,10 +65,30 @@ def _person(user: dict) -> bool:
     return not auth.solve_exempt_account(str(user.get("email") or user.get("uid") or ""))
 
 
-def may_view(user: dict, project: dict) -> bool:
+def work_visible(user: dict, project: dict, row: dict) -> bool:
+    """The extra model restriction; callers also enforce their existing project/route access."""
+    if row.get("for_work") is not True:
+        return True
+    if access.is_staff(user):
+        return True
+    from motor_ai_sim import users
+    account = users.get_user(PM._email(user))
+    return (bool(account) and not account.get("disabled")
+            and str(account.get("role") or "").lower() != "oem"
+            and str(user.get("role") or "").lower() != "oem"
+            and access.membership(PM._email(user), project) == "engineer")
+
+
+def default_for_work(project: dict) -> bool:
+    return any(m.get("role") in {"owner", "customer"} and not access.is_staff_email(members.address(m))
+               for m in members.effective(project))
+
+
+def may_view(user: dict, project: dict, row: dict | None = None) -> bool:
     """Every authorized project reader, except factory and agent accounts."""
     return (bool(user) and str(user.get("role") or "").lower() != "oem"
-            and _person(user) and not access._agent_call() and access.can_view(user, project))
+            and _person(user) and not access._agent_call() and access.can_view(user, project)
+            and (row is None or work_visible(user, project, row)))
 
 
 def may_edit(user: dict, project: dict) -> bool:
@@ -80,6 +100,18 @@ def _open(request: Request, project_id: str, *, edit: bool = False, admin: bool 
     user, project, _role, _staff = PM._context(request, project_id)
     if not may_view(user, project):
         raise HTTPException(status_code=404, detail="Not found")
+    model_id = request.path_params.get("model_id")
+    if model_id:
+        try:
+            _path, row = _model(project_id, model_id)
+        except HTTPException:
+            raise HTTPException(404, "Not found") from None
+        if not may_view(user, project, row):
+            raise HTTPException(status_code=404, detail="Not found")
+    number = request.path_params.get("number")
+    if model_id and number is not None and not request.url.path.endswith(("/assembly", "/whole")):
+        if _assembly.hidden_work_part(request, project_id, model_id, int(number)):
+            raise HTTPException(404, "No 3-D view")
     if edit and not may_edit(user, project):
         raise HTTPException(status_code=403, detail="Editing permission is required")
     if admin and not _admin(user):
@@ -165,7 +197,8 @@ def _adoption_text(path: Path) -> bytes:
 def adopt(project_id: str, entry: str, user: dict) -> dict:
     """Validate every source version, stage copies, mark the move, then expose the destination."""
     source, original = CE._model(entry)
-    with CE._model_lock(source):
+    _root().mkdir(parents=True, exist_ok=True)
+    with CE._model_lock(_root()), CE._model_lock(source):
         if source.is_symlink() or (source / "model.json").is_symlink():
             raise HTTPException(404, "Model not found")
         original_bytes = (source / "model.json").read_bytes()
@@ -203,7 +236,7 @@ def adopt(project_id: str, entry: str, user: dict) -> dict:
         if sum(project_id in r["projects"] for r in _all()) >= MAX_MODELS:
             raise HTTPException(409, "This project has the largest number of models already")
         row = {"id": "prj-" + secrets.token_hex(8), "title": original["title"],
-               "projects": [project_id], "published": None}
+               "projects": [project_id], "published": None, "for_work": default_for_work(store.get_project(project_id) or {})}
         if original.get("die"):                                 # a motor of the catalogue keeps its place in Geometry and its lengths
             row.update({k: original[k] for k in ("die", "config", "configs") if k in original})
         p = _root() / row["id"]
@@ -256,7 +289,7 @@ def _version_row(p: Path, row: dict, path: Path) -> dict:
 def _model_row(p: Path, row: dict, user: dict) -> dict:
     right = write_right.status(row["id"])
     return {"id": row["id"], "title": row["title"], "version": CE._row(_versions(p)[-1], False)["number"], "published": row.get("published"),
-            "projects": len(row["projects"]), "right": {**right, "mine": right["editor"] == PM._email(user)}}
+            "projects": len(row["projects"]), "for_work": row.get("for_work") is True, "right": {**right, "mine": right["editor"] == PM._email(user)}}
 
 
 def _edit_record(p: Path, mutator) -> dict:
@@ -339,7 +372,7 @@ def _lost(exc: write_right.RightLost) -> HTTPException:
 @router.get("/{project_id}/cad/models")
 def list_models(request: Request, project_id: str):
     user, project = _open(request, project_id)
-    rows = [_model_row(_root() / r["id"], r, user) for r in _all() if project_id in r["projects"]]
+    rows = [_model_row(_root() / r["id"], r, user) for r in _all() if project_id in r["projects"] and may_view(user, project, r)]
     return JSONResponse({"models": rows, "can_edit": may_edit(user, project), "can_publish": _admin(user)}, headers=_HEADERS)
 
 
@@ -351,24 +384,53 @@ async def create_model(request: Request, project_id: str):
     title, note = _title(body.get("title")), CE._line(body.get("note"), CE.MAX_NOTE, "note")
     content = await run_in_threadpool(_design, body.get("text"))
 
-    def run() -> dict:
+    return JSONResponse(await run_in_threadpool(create, project_id, user, title, content, note), headers=_HEADERS)
+
+
+def create(project_id: str, user: dict, title: str, content: bytes, note: str, author: str | None = None) -> dict:
+    """One creation path for the page and agent bridge; the root lock serializes the cap."""
+    _root().mkdir(parents=True, exist_ok=True)
+    with CE._model_lock(_root()):
+        project = store.get_project(project_id) if store.valid_id(project_id) else None
+        if project is None:
+            raise HTTPException(404, "Project not found")
+        from motor_ai_sim import display_state
+        if (project.get("status") in {"closed", "archived"} or project.get("archived") is True
+                or display_state.effective("project", display_state.object_key("project", project_id=project_id),
+                                           project.get("status"))["state"] == "archived"):
+            raise HTTPException(409, "The project is archived")
         if sum(project_id in r["projects"] for r in _all()) >= MAX_MODELS:
-            raise HTTPException(status_code=409, detail="This project has the largest number of models already")
-        row = {"id": "prj-" + secrets.token_hex(8), "title": title, "projects": [project_id], "published": None}
+            raise HTTPException(409, "This project has the largest number of models already")
+        row = {"id": "prj-" + secrets.token_hex(8), "title": title, "projects": [project_id], "published": None,
+               "for_work": default_for_work(project)}
         p = _root() / row["id"]
-        p.mkdir(parents=True)
+        p.mkdir()
         try:
             meta = {**_meta(user, note, content), "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "based_on": None}
+            if author is not None:
+                meta["author"] = author
             CE._atomic(p / "v0001.meta.json", json.dumps(meta, ensure_ascii=False).encode("utf-8"))
             CE._atomic(p / "v0001.sc", content)
-            json_store.atomic_write_json(p / "model.json", row)          # last: a folder without it is no model
+            json_store.atomic_write_json(p / "model.json", row)
         except BaseException:
-            shutil.rmtree(p, ignore_errors=True)                         # its own new folder, which nobody has seen
+            shutil.rmtree(p, ignore_errors=True)
             raise
-        _audit(project_id, user, "cad.create", row["id"], {"title": title, "sha256": meta["sha256"]})
-        return _model_row(p, row, user)
+    _audit(project_id, user, "cad.create", row["id"], {"title": title, "sha256": meta["sha256"]})
+    return _model_row(p, row, user)
 
-    return JSONResponse(await run_in_threadpool(run), headers=_HEADERS)
+
+@router.patch("/{project_id}/cad/models/{model_id}")
+async def set_visibility(request: Request, project_id: str, model_id: str):
+    user, _project = _open(request, project_id, admin=True)
+    p, _row = _model(project_id, model_id)
+    body = await _body(request)
+    if set(body) != {"for_work"} or not isinstance(body["for_work"], bool):
+        raise HTTPException(422, "Send for_work as a boolean")
+    def mark(doc: dict) -> None:
+        doc["for_work"] = body["for_work"]
+    row = await run_in_threadpool(_edit_record, p, mark)
+    await run_in_threadpool(_audit, project_id, user, "cad.visibility", model_id, {"for_work": row["for_work"]})
+    return JSONResponse(_model_row(p, row, user), headers=_HEADERS)
 
 
 @router.post("/{project_id}/cad/models/{model_id}/projects")
@@ -384,7 +446,14 @@ async def add_to_project(request: Request, project_id: str, model_id: str):
         if other not in doc["projects"]:
             doc["projects"].append(other)
 
-    row = await run_in_threadpool(_edit_record, p, add)
+    def link() -> dict:
+        _root().mkdir(parents=True, exist_ok=True)
+        with CE._model_lock(_root()):
+            if (other not in _model(project_id, model_id)[1]["projects"]
+                    and sum(other in r["projects"] for r in _all()) >= MAX_MODELS):
+                raise HTTPException(409, "This project has the largest number of models already")
+            return _edit_record(p, add)
+    row = await run_in_threadpool(link)
     await run_in_threadpool(_audit, other, user, "cad.add", model_id, {"title": row["title"]})
     return JSONResponse(_model_row(p, row, user), headers=_HEADERS)
 
@@ -498,7 +567,8 @@ def _whole_version(request: Request, project_id: str, model_id: str, number: int
         raise HTTPException(status_code=404, detail="No whole assembly of this version")
     raw_name = record.get("name") if isinstance(record.get("name"), str) else ""
     safe_name = "%s.sc" % (re.sub(r"[^A-Za-z0-9._-]+", "_", raw_name or row["title"]).strip("._-")[:90] or "assembly")
-    address = CE._new_ticket(model_id, safe_name, lambda held: CE._atomic(held, data))
+    address = CE._new_ticket(model_id, safe_name, lambda held: CE._atomic(held, data),
+                             access_record={"email": PM._email(user), "project_id": project_id, "version": number})
     PM._trace(request, user, project_id, {"id": model_id, "name": "%s v%d" % (row["title"], number),
                                           "sha256": source_sha, "size": len(data)}, "project_cad_source")
     return JSONResponse({"title": row["title"], **_version_row(p, row, source), "path": address, "name": raw_name or row["title"]}, headers=_HEADERS)
@@ -519,7 +589,7 @@ def _in_turn(request: Request, model_id: str, user: dict, job):
 
 def _packed_version(request: Request, project_id: str, model_id: str, number: int, user: dict):
     p, row, path, _content, sha = _source(project_id, model_id, number)
-    made = CE.packed_ticket(model_id, path.name, sha)
+    made = CE.packed_ticket(model_id, path.name, sha, access_record={"email": PM._email(user), "project_id": project_id, "version": number})
     if made is None:
         raise HTTPException(status_code=404, detail="No packed file of this version")
     address, own = made

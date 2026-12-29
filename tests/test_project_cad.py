@@ -10,7 +10,7 @@ import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
-from motor_ai_sim import auth
+from motor_ai_sim import auth, users
 from motor_ai_sim.development import access, store
 from motor_ai_sim.development import cad_write_right as W
 from motor_ai_sim.development import project_cad as PC
@@ -39,6 +39,9 @@ def client(tmp_path, monkeypatch):
         return {"email": email, "role": role}
 
     monkeypatch.setattr(auth, "resolve_user", resolve)
+    monkeypatch.setattr(users, "get_user", lambda email: next(
+        ({"email": address, "role": role} for address, role in ROLES.values() if address == email), None))
+    monkeypatch.setenv("MOTRES_OBJECT_REGISTRY_ROOT", str(tmp_path / "registry"))
     monkeypatch.setattr(CE, "shared_root", lambda: tmp_path / "shared")
     monkeypatch.setattr(W, "shared_root", lambda: tmp_path / "shared")
     monkeypatch.setattr(access, "_staff_account", lambda email: email in (ADMIN, STAFF, READER))
@@ -66,7 +69,14 @@ def call(c, who, method, path="", **kw):
 def new(c, who="admin", text=None, title="Test plate"):
     r = call(c, who, "POST", json={"title": title, "text": text or plate(), "note": "first"})
     assert r.status_code == 200, r.text
-    return r.json()["id"]
+    mid = r.json()["id"]
+    # These pre-flag behavior regressions use a legacy record. Dedicated tests below
+    # exercise the unmodified create response and persisted for_work default.
+    record = c.models / mid / "model.json"
+    row = json.loads(record.read_text())
+    row.pop("for_work", None)
+    record.write_text(json.dumps(row))
+    return mid
 
 
 def files(c):
@@ -105,7 +115,7 @@ def test_open_change_save_and_open_again_leaves_the_published_version_alone(clie
     assert call(client, "admin", "POST", f"/{mid}/right/release", json={"ticket": last}).status_code == 200
 
     listed = call(client, "admin", "GET").json()
-    assert listed == {"models": [{"id": mid, "title": "Test plate", "version": 2, "published": 1, "projects": 1,
+    assert listed == {"models": [{"id": mid, "title": "Test plate", "version": 2, "published": 1, "projects": 1, "for_work": False,
                                   "right": {"editor": None, "since": None, "waiting": 0, "mine": False}}], "can_edit": True, "can_publish": True}
     history = call(client, "admin", "GET", f"/{mid}/versions").json()["versions"]
     assert [(v["number"], v["state"], v["note"], v["author"]) for v in history] == [
@@ -277,12 +287,12 @@ def test_a_model_that_could_not_be_stored_leaves_nothing(client, monkeypatch):
     monkeypatch.setattr(PC.json_store, "atomic_write_json", broken)
     with pytest.raises(OSError):
         call(client, "admin", "POST", json={"title": "x", "text": plate()})
-    assert list(client.models.iterdir()) == []
+    assert [p for p in client.models.iterdir() if p.is_dir()] == []
 
 
 def test_global_editor_lists_project_models_without_catalogue_fields(client):
     mid = new(client)
-    rows = json.loads(CE.list_models({}).body)["models"]
+    rows = json.loads(CE.list_models({"email": ADMIN, "role": "admin"}).body)["models"]
     row = next(item for item in rows if item["id"] == mid)
     assert row["version"] == "v0001.sc" and row["format"] == "json"
     assert "die" not in row and "config" not in row
@@ -325,7 +335,7 @@ def test_adoption_converts_all_versions_and_blocks_old_writes(client):
     assert [(client.models / mid / f"v{number:04d}.sc").read_bytes() for number in (1, 2)] == originals
     assert [(source / f"v{number:04d}.sc").read_bytes() for number in (1, 2)] == originals
     assert json.loads((source / "model.json").read_text())["moved_to"] == mid
-    assert "example" not in [row["id"] for row in json.loads(CE.list_models({}).body)["models"]]
+    assert "example" not in [row["id"] for row in json.loads(CE.list_models({"email": ADMIN, "role": "admin"}).body)["models"]]
     old = client.put("/api/cad-editor/models/example", headers={"Authorization": "Bearer admin"},
                      json={"based_on": "v0002.sc", "text": plate(8)})
     assert old.status_code == 409 and mid in old.text
@@ -344,7 +354,7 @@ def test_adoption_accepts_archive_extras_and_rejects_later_links_before_writes(c
     (source / "v0002.sc").write_text(plate(7, links=[{"path": "missing.sc"}]), encoding="utf-8")
     (source / "v0002.meta.json").write_text(json.dumps({"format": "json"}), encoding="utf-8")
     refused = call(client, "admin", "POST", "/adopt", json={"entry": "example_archive"})
-    assert refused.status_code == 422 and (not client.models.exists() or list(client.models.iterdir()) == [])
+    assert refused.status_code == 422 and (not client.models.exists() or [p for p in client.models.iterdir() if p.is_dir()] == [])
     assert "moved_to" not in json.loads((source / "model.json").read_text())
     (source / "v0002.sc").write_text(plate(7), encoding="utf-8")
     monkeypatch.setattr(CE, "MAX_DESIGN", 4096)  # archive exceeds this; document.json does not
@@ -376,7 +386,7 @@ def test_adoption_preserves_history_metadata_and_is_idempotent(client):
         if number > 1:
             assert (meta["author"], meta["note"], meta["at"]) == (f"author{number}", f"note{number}", f"2026-01-0{number}T00:00:00Z")
     assert call(client, "admin", "POST", "/adopt", json={"entry": "example_history"}).json()["id"] == response.json()["id"]
-    assert len(list(client.models.iterdir())) == 1
+    assert len([p for p in client.models.iterdir() if p.is_dir()]) == 1
     with pytest.raises(HTTPException) as save_error:
         CE._save_locked(source, "v0003.sc", CE._check_design(plate(9)), "admin", "note")
     assert save_error.value.status_code == 409 and response.json()["id"] in str(save_error.value.detail)
@@ -402,7 +412,7 @@ def test_adoption_failure_restores_exact_original_record_and_hides_destination(c
     with pytest.raises(OSError):
         call(client, "admin", "POST", "/adopt", json={"entry": "example_rollback"})
     assert (source / "model.json").read_bytes() == record
-    assert list(client.models.iterdir()) == []
+    assert [p for p in client.models.iterdir() if p.is_dir()] == []
 
 
 def test_bridge_save_preserves_current_pins_return_restores_historical_pins_and_audits_each_project(client):
@@ -509,7 +519,7 @@ def test_adoption_rejects_bad_archive_before_publishing(client, monkeypatch, kin
     response = call(client, "admin", "POST", "/adopt", json={"entry": "bad_archive"})
     assert response.status_code in (400, 413, 422)
     assert json.loads((source / "model.json").read_text()) == record
-    assert not client.models.exists() or list(client.models.iterdir()) == []
+    assert not client.models.exists() or [p for p in client.models.iterdir() if p.is_dir()] == []
 
 
 @pytest.mark.parametrize("linked", ["source", "meta"])
@@ -530,7 +540,7 @@ def test_adoption_rejects_symlinked_history_before_publishing(client, linked):
     response = call(client, "admin", "POST", "/adopt", json={"entry": "linked_history"})
     assert response.status_code in (404, 422)
     assert json.loads((source / "model.json").read_text()) == record
-    assert not client.models.exists() or list(client.models.iterdir()) == []
+    assert not client.models.exists() or [p for p in client.models.iterdir() if p.is_dir()] == []
 
 
 def test_bridge_return_revalidates_hash_valid_historical_links(client):
@@ -705,8 +715,116 @@ def test_a_motor_with_two_lengths_shows_its_main_one_and_gives_both(client, monk
         (d / "state.json").write_text(json.dumps({"state": "done", "parameters": values}))
     assert call(client, "owner", "GET", f"/{mid}/versions/1/files").json()["state"] == "done"
     assert call(client, "owner", "GET", f"/{mid}/versions/1/view.glb").content == b"glTF L12"
-    listed = [m for m in json.loads(CE.list_models({}).body)["models"] if m["id"] == mid][0]
+    listed = [m for m in json.loads(CE.list_models({"email": ADMIN, "role": "admin"}).body)["models"] if m["id"] == mid][0]
     assert (listed["die"], listed["config"], listed["configs"]) == ("D", "L12", sizes)
     assert CE._made(mid, "v0001.sc", "L20")[1]["state"] == "done" and CE._made(mid, "v0001.sc", "")[0]["config"] == "L12"
     p.write_text(json.dumps({**row, "configs": {"L12": {}}}))                  # written wrongly: no files, no crash
     assert call(client, "owner", "GET", f"/{mid}/versions/1/files").json()["state"] == "failed"
+
+
+@pytest.mark.parametrize("outside_role", ["owner", "customer"])
+def test_new_page_model_starts_for_work_with_outside_member(client, outside_role):
+    store.mutate_project("proj1", lambda p: p.update(members=[{"email": OWNER, "role": outside_role}]))
+    response = call(client, "admin", "POST", json={"title": "Work plate", "text": plate(), "note": "first"})
+    assert response.status_code == 200 and response.json()["for_work"] is True
+    mid = response.json()["id"]
+    assert json.loads((client.models / mid / "model.json").read_text())["for_work"] is True
+    assert call(client, "owner", "GET").json()["models"] == []
+    assert call(client, "owner", "GET", f"/{mid}/versions").status_code == 404
+
+
+def test_staff_only_project_new_model_keeps_customer_visibility_default(client):
+    store.mutate_project("proj1", lambda p: p.update(members=[{"email": STAFF, "role": "owner"}]))
+    response = call(client, "admin", "POST", json={"title": "Plate", "text": plate()})
+    assert response.status_code == 200 and response.json()["for_work"] is False
+
+
+@pytest.mark.parametrize("who,allowed", [("admin", True), ("staff", True), ("reader", True),
+                                          ("owner", False), ("customer", False), ("factory", False), ("outsider", False)])
+def test_work_model_every_project_route_hides_denied_model(client, who, allowed):
+    mid = call(client, "admin", "POST", json={"title": "Work plate", "text": plate()}).json()["id"]
+    listing = call(client, who, "GET")
+    if allowed:
+        assert listing.json()["models"][0]["id"] == mid
+        assert call(client, who, "GET", f"/{mid}/versions").status_code == 200
+        assert call(client, who, "GET", f"/{mid}/right").status_code == 200
+        assert call(client, who, "GET", f"/{mid}/versions/1/files").status_code == 200
+        assert call(client, who, "GET", f"/{mid}/versions/1").status_code == (200 if who == "admin" else 403)
+        return
+    assert mid not in listing.text
+    routes = [(method, suffix, body) for method, suffix, body in every_call(mid) if suffix]
+    routes += [("GET", f"/{mid}/versions/1/{suffix}", None) for suffix in ("files", "view.glb", "assembly")]
+    routes += [("POST", f"/{mid}/versions/1/whole", {}), ("PATCH", f"/{mid}", {"for_work": False}),
+               ("PUT", f"/{mid}/parts", {"parts": []})]
+    for method, suffix, body in routes:
+        response = call(client, who, method, suffix, json=body)
+        assert response.status_code == 404, (who, suffix, response.text)
+        assert "hole_d" not in response.text and "Work plate" not in response.text
+
+
+def test_project_engineer_identity_and_revocation_do_not_widen_edit(client, monkeypatch):
+    monkeypatch.setitem(ROLES, "member", ("member@example.test", "user"))
+    store.mutate_project("proj1", lambda p: p["members"].append({"email": "member@example.test", "role": "engineer"}))
+    mid = call(client, "admin", "POST", json={"title": "Work plate", "text": plate()}).json()["id"]
+    assert call(client, "member", "GET", f"/{mid}/versions").status_code == 200
+    assert call(client, "member", "GET", f"/{mid}/versions/1").status_code == 403
+    assert call(client, "member", "POST", f"/{mid}/right", json={}).status_code == 403
+    store.mutate_project("proj1", lambda p: p.update(members=[{**m, "role": "customer"} if m["email"] == "member@example.test" else m for m in p["members"]]))
+    assert call(client, "member", "GET", f"/{mid}/versions").status_code == 404
+    store.mutate_project("proj1", lambda p: p.update(members=[{**m, "role": "engineer"} if m["email"] == "member@example.test" else m for m in p["members"]]))
+    monkeypatch.setattr(users, "get_user", lambda email: {"email": email, "role": "oem"})
+    assert call(client, "member", "GET", f"/{mid}/versions").status_code == 404
+
+
+def test_visibility_toggle_is_admin_only_strict_and_immediate(client):
+    mid = call(client, "admin", "POST", json={"title": "Work plate", "text": plate()}).json()["id"]
+    assert call(client, "staff", "PATCH", f"/{mid}", json={"for_work": False}).status_code == 403
+    for body in ({}, {"for_work": "false"}, {"for_work": 0}, {"for_work": False, "title": "Other"}):
+        assert call(client, "admin", "PATCH", f"/{mid}", json=body).status_code == 422
+    assert call(client, "admin", "PATCH", f"/{mid}", json={"for_work": False}).json()["for_work"] is False
+    assert call(client, "customer", "GET", f"/{mid}/versions").status_code == 200
+    assert call(client, "customer", "PATCH", f"/{mid}", json={"for_work": True}).status_code == 403
+    assert call(client, "admin", "PATCH", f"/{mid}", json={"for_work": True}).json()["for_work"] is True
+    assert call(client, "customer", "GET", f"/{mid}/versions").status_code == 404
+
+
+def test_page_creation_and_link_share_the_model_cap(client, monkeypatch):
+    monkeypatch.setattr(PC, "MAX_MODELS", 1)
+    first = call(client, "admin", "POST", json={"title": "One", "text": plate()})
+    assert first.status_code == 200
+    assert call(client, "admin", "POST", json={"title": "Two", "text": plate()}).status_code == 409
+    other = client.post("/api/projects/proj2/cad/models", headers={"Authorization": "Bearer admin"},
+                        json={"title": "Other", "text": plate()}).json()["id"]
+    assert client.post(f"/api/projects/proj2/cad/models/{other}/projects", headers={"Authorization": "Bearer admin"},
+                       json={"project_id": "proj1"}).status_code == 409
+    assert len(PC._all()) == 2
+
+
+def test_packed_ticket_rechecks_disabled_issuer(client, monkeypatch):
+    mid = new(client)
+    source = client.models / mid / "v0001.sc"
+    built = client.models.parent / "project_files" / mid / "v0001"
+    built.mkdir(parents=True)
+    data = b"PK synthetic packed"
+    (built / "open.sc").write_bytes(data)
+    (built / "open.json").write_text(json.dumps({"state": "done", "name": "plate", "model_sha256": hashlib.sha256(source.read_bytes()).hexdigest(),
+                                                "program": CE.PINNED_VERSION, "sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data)}))
+    response = call(client, "admin", "POST", f"/{mid}/versions/1/packed")
+    assert response.status_code == 200
+    address = response.json()["path"]
+    assert client.get(address).content == data
+    monkeypatch.setattr(users, "get_user", lambda email: {"email": email, "role": "admin", "disabled": True})
+    assert client.get(address).status_code == 404
+
+
+
+def test_hidden_and_missing_model_are_indistinguishable(client):
+    mid = call(client, "admin", "POST", json={"title": "Work plate", "text": plate()}).json()["id"]
+    for method, suffix, body in (("GET", "/versions", None), ("GET", "/versions/1", None),
+                                 ("GET", "/versions/1/files", None), ("GET", "/right", None),
+                                 ("PATCH", "", {"for_work": False}), ("POST", "/versions/1/packed", {}),
+                                 ("POST", "/versions/1/whole", {}), ("GET", "/versions/1/assembly", None)):
+        hidden = call(client, "owner", method, f"/{mid}{suffix}", json=body)
+        missing = call(client, "owner", method, f"/prj-missing{suffix}", json=body)
+        assert hidden.status_code == missing.status_code == 404
+        assert hidden.json() == missing.json()

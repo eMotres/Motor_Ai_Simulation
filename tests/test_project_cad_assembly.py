@@ -8,7 +8,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from motor_ai_sim import auth
+from motor_ai_sim import auth, users
 from motor_ai_sim.development import cad_write_right as W
 from motor_ai_sim.development import access, project_cad as PC, store
 from motor_ai_sim.development import project_cad_assembly as PA
@@ -39,6 +39,9 @@ def assembly_client(tmp_path, monkeypatch):
         return {"email": email, "role": role}
 
     monkeypatch.setattr(auth, "resolve_user", resolve)
+    monkeypatch.setattr(users, "get_user", lambda email: next(
+        ({"email": address, "role": role} for address, role in ROLES.values() if address == email), None))
+    monkeypatch.setenv("MOTRES_OBJECT_REGISTRY_ROOT", str(tmp_path / "registry"))
     monkeypatch.setattr(CE, "shared_root", lambda: tmp_path / "shared")
     monkeypatch.setattr(W, "shared_root", lambda: tmp_path / "shared")
     monkeypatch.setattr(access, "_staff_account", lambda email: email in (ADMIN, STAFF))
@@ -70,7 +73,13 @@ def new(client, project="proj1", title="Synthetic plate"):
     response = client.post(f"/api/projects/{project}/cad/models", headers=headers,
                            json={"title": title, "text": plate(), "note": "first"})
     assert response.status_code == 200, response.text
-    return response.json()["id"]
+    mid = response.json()["id"]
+    # Preserve the pre-flag assembly fixtures, including legacy partial scenes.
+    record = client.models / mid / "model.json"
+    row = json.loads(record.read_text())
+    row.pop("for_work", None)
+    record.write_text(json.dumps(row))
+    return mid
 
 
 def ticket(client, mid):
@@ -354,3 +363,48 @@ def test_nested_depth_limit_is_enforced_on_read_and_write(assembly_client):
                     json={"ticket": ticket(assembly_client, fresh), "based_on": 1,
                           "parts": [pin("proj1", models[0])]})
     assert rejected.status_code == 422
+
+
+@pytest.mark.parametrize("nested", [False, True])
+def test_for_work_part_hides_the_entire_scene_and_all_view_routes(assembly_client, nested):
+    parent, child = new(assembly_client), new(assembly_client)
+    child_number = 1
+    if nested:
+        middle = new(assembly_client)
+        response = call(assembly_client, "admin", "PUT", f"/{middle}/parts",
+                        json={"ticket": ticket(assembly_client, middle), "based_on": 1, "parts": [pin("proj1", child)]})
+        assert response.status_code == 200
+        part, child_number = middle, 2
+    else:
+        part = child
+    response = call(assembly_client, "admin", "PUT", f"/{parent}/parts",
+                    json={"ticket": ticket(assembly_client, parent), "based_on": 1, "parts": [pin("proj1", part, child_number)]})
+    assert response.status_code == 200
+    assert call(assembly_client, "admin", "PATCH", f"/{child}", json={"for_work": True}).status_code == 200
+    for who in ("owner", "customer"):
+        response = assembly(assembly_client, parent, version=2, who=who)
+        assert response.status_code == 200
+        assert response.json()["parts"] == [] and response.json()["restricted"] is True
+        assert response.json()["scene"]["children"] == [] and response.json()["scene"]["complete"] is False
+        assert child not in response.text and part not in response.text
+        for suffix, method in (("files", "GET"), ("view.glb", "GET"), ("packed", "POST")):
+            response = call(assembly_client, who, method, f"/{parent}/versions/2/{suffix}")
+            assert response.status_code == 404
+            assert child not in response.text
+        assert call(assembly_client, who, "GET", f"/{parent}/versions/2").status_code == 404
+    assert assembly(assembly_client, parent, version=2, who="staff").json()["restricted"] is False
+    assert call(assembly_client, "admin", "PATCH", f"/{child}", json={"for_work": False}).status_code == 200
+    assert assembly(assembly_client, parent, version=2).json()["restricted"] is False
+
+
+def test_unreadable_hidden_project_descendant_is_generic(assembly_client):
+    parent, child = new(assembly_client), new(assembly_client, project="proj2")
+    response = call(assembly_client, "admin", "PUT", f"/{parent}/parts",
+                    json={"ticket": ticket(assembly_client, parent), "based_on": 1, "parts": [pin("proj2", child)]})
+    assert response.status_code == 200
+    (assembly_client.models / child / "model.json").unlink()
+    response = assembly(assembly_client, parent, version=2)
+    assert response.status_code == 200
+    assert response.json()["parts"] == [] and response.json()["restricted"] is True
+    assert response.json()["scene"]["children"] == [] and response.json()["scene"]["complete"] is False
+    assert child not in response.text and "proj2" not in response.text

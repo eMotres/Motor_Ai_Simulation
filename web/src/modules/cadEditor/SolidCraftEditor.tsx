@@ -9,7 +9,7 @@ import { Box, LinearProgress, Typography, useTheme } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import { holdUnsaved } from '../../lib/unsavedPage';
 import { editorLook, loadPercent } from './parameterLogic';
-import { openingNeedsGuard, startupDeadline, nameIn, withOwnName } from './editorLifecycle';
+import { openingNeedsGuard, startupDeadline, nameIn, withOwnName, wholeSectionCommand } from './editorLifecycle';
 import { renewKeptEditor } from './keptEditor';
 import type { ModelParameter, ParameterGraph } from './parameterLogic';
 
@@ -37,6 +37,8 @@ export interface SolidCraftEditorHandle {
   exportText(): Promise<string>;
   /** `parameters.change` of the editor: `{name, expression}` or `{changes: {name: expression}}`. */
   change(params: Record<string, unknown>): Promise<void>;
+  /** Toggle SolidCraft's unsaved section analysis on the currently loaded document. */
+  section(): Promise<void>;
   /** A job of the page behind the same cover. */
   during(stage: Stage, job: () => Promise<void>): Promise<void>;
 }
@@ -93,6 +95,7 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, Props>(functio
   const mounted = React.useRef(true);
   const design = React.useRef<LoadedDesign | null>(null);
   const loadedWhole = React.useRef(false);
+  const sectionActive = React.useRef(false);
   /** the name the editor gave the design at the opening, and the one it has in the store */
   const names = React.useRef<{ given: string; own?: string }>({ given: '' });
   const basedOn = React.useRef('');
@@ -128,7 +131,7 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, Props>(functio
     doc.addEventListener('keydown', mark, true);
     unbindFrame.current = () => { doc.removeEventListener('pointerdown', mark, true); doc.removeEventListener('keydown', mark, true); };
   };
-  const shut = () => { generation.current += 1; frameHandled.current = false; setPhase('idle'); setFrameSrc(''); };
+  const shut = () => { generation.current += 1; frameHandled.current = false; sectionActive.current = false; setPhase('idle'); setFrameSrc(''); };
 
   const client = () => {
     const app = (frame.current?.contentWindow as EditorWindow | null)?.solidcraft;
@@ -187,7 +190,7 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, Props>(functio
     if (generation.current !== still) return;
     lastObservedRevision.current = savedRevision.current;
     await refresh(sdk, still);
-    if (generation.current === still) { loadedWhole.current = !!design.current?.whole; page.current.onOrigin?.(loadedWhole.current ? 'whole' : 'own'); setPhase('ready'); setDirty(false); setPending(false); bindFrame(); }
+    if (generation.current === still) { loadedWhole.current = !!design.current?.whole; sectionActive.current = false; page.current.onOrigin?.(loadedWhole.current ? 'whole' : 'own'); setPhase('ready'); setDirty(false); setPending(false); bindFrame(); }
   };
   const importText = async (sdk: SolidCraft, text: string, title: string, still: number) => {
     if (still !== generation.current) return;
@@ -372,6 +375,12 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, Props>(functio
       if (still !== generation.current) return;
       setDirty(true);
       await refresh(sdk, still);
+    }),
+    section: () => guarded(async (still) => {
+      if (still !== generation.current || phaseRef.current !== 'ready' || !loadedWhole.current || page.current.canEdit || !page.current.look) throw new Error(tr('noRight'));
+      await client().execute('inspect.section', wholeSectionCommand(sectionActive.current));
+      if (still !== generation.current) return;
+      sectionActive.current = !sectionActive.current;
     }),
     during: (doing, job) => guarded(() => job(), doing),
   }));

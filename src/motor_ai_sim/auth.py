@@ -313,13 +313,14 @@ def agent_take_route(method: str, path: str, email: str, take_id: str) -> bool:
 
 
 #: The stored 3-D models of the model editor (owner 2026-12-28: one file per motor for the page and the agents): list, history, read a version,
-#: store a version, return to a version.  The editor's ticket and everything else under the prefix stay admin.  Exact paths.
+#: store a version, return to a version, create a project model.  The editor's ticket and everything else under the prefix stay admin.  Exact paths.
 _AGENT_CAD_MODEL_ROUTES = (
     ("GET", re.compile(r"^/api/cad-editor/models$")),
     ("GET", re.compile(r"^/api/cad-editor/models/[A-Za-z0-9][A-Za-z0-9_.-]{0,127}/history$")),
     ("GET", re.compile(r"^/api/cad-editor/models/[A-Za-z0-9][A-Za-z0-9_.-]{0,127}/versions/v\d{4}\.sc/file$")),
     ("PUT", re.compile(r"^/api/cad-editor/models/[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")),
     ("POST", re.compile(r"^/api/cad-editor/models/[A-Za-z0-9][A-Za-z0-9_.-]{0,127}/return$")),
+    ("POST", re.compile(r"^/api/cad-editor/projects/[A-Za-z0-9][A-Za-z0-9_.-]{0,127}/models$")),
 )
 
 
@@ -551,6 +552,7 @@ _GATED: dict[tuple[str, str], str] = {
 _GATED_PREFIX: list[tuple[str, str, str]] = [
     ("GET",    "/api/cad-editor/models", "admin"),
     ("POST",   "/api/cad-editor/models", "admin"),
+    ("POST",   "/api/cad-editor/projects", "admin"),
     ("PUT",    "/api/cad-editor/models", "admin"),
     ("GET",    "/api/components/", "engineer"),
     # a tab's remembered input fields — per signed-in user, the same tier as

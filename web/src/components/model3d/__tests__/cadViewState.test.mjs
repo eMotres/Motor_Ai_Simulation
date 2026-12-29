@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { assemblyPartLabel, chooseCadView, guardedCadStore, hasTypedCadChanges, isCadAccessRevoked, designToShow, mayStoreCad, prepareCadNavigation } from '../cadViewState.ts';
+import { assemblyPartLabel, chooseCadView, failedCadFallback, guardedCadStore, hasTypedCadChanges, isCadAccessRevoked, designToShow, mayStoreCad, prepareCadNavigation } from '../cadViewState.ts';
+import { wholeSectionCommand } from '../../../modules/cadEditor/editorLifecycle.ts';
 
 test('the page store callback cannot save whole bytes through turn or frame changes', async () => {
   let state = { whole: true, origin: 'whole', right: 'editing', canSave: true };
@@ -26,6 +27,23 @@ test('the page store callback cannot save whole bytes through turn or frame chan
   assert.equal(mayStoreCad({ whole: false, origin: undefined, right: 'editing', canSave: true }), false);
 });
 
+test('section command toggles only the allowed inspect.section payload', () => {
+  assert.deepEqual(wholeSectionCommand(false), { plane: 'XZ', offset: 0, hatch: true });
+  assert.deepEqual(wholeSectionCommand(true), { clear: true });
+  assert.equal(Object.keys(wholeSectionCommand(false)).includes('save'), false);
+  const editor = readFileSync(new URL('../../../modules/cadEditor/SolidCraftEditor.tsx', import.meta.url), 'utf8');
+  assert.match(editor, /execute\('inspect\.section', wholeSectionCommand\(sectionActive\.current\)\)/);
+  assert.match(editor, /phaseRef\.current !== 'ready'.*!loadedWhole\.current.*page\.current\.canEdit.*!page\.current\.look/);
+});
+
+test('administrator visibility menu uses the server field and inverted customer check', () => {
+  const page = readFileSync(new URL('../ProjectCadModels.tsx', import.meta.url), 'utf8');
+  assert.match(page, /list\.can_publish && <>/);
+  assert.match(page, /<Menu anchorEl=\{menuAnchor\}/);
+  assert.match(page, /cadApi\.visibility\(projectId, model\.id, !model\.for_work\)/);
+  assert.match(page, /!model\.for_work \? '✓' : ''/);
+});
+
 test('CAD view selection keeps the newest build state and previous ready view distinct', () => {
   const result = chooseCadView([
     { version: 9, files: { state: 'building', message: 'queued' } },
@@ -37,6 +55,13 @@ test('CAD view selection keeps the newest build state and previous ready view di
   assert.equal(result.ready.files.view_sha256, 'ready');
   assert.equal(chooseCadView([{ version: 10, files: { state: 'building', message: '' } }]).ready, null);
   assert.equal(chooseCadView([{ version: 11, files: { state: 'done', message: '', view_sha256: 'new' } }]).ready.version, 11);
+  assert.equal(failedCadFallback(true, { version: 4, state: 'failed' }, { version: 2, state: 'done' }), true);
+  assert.equal(failedCadFallback(false, { version: 4, state: 'failed' }, { version: 2, state: 'done' }), false, 'SolidCraft is showing the design');
+  assert.equal(failedCadFallback(true, { version: 4, state: 'building' }, { version: 2, state: 'done' }), false);
+  assert.equal(failedCadFallback(true, { version: 4, state: 'failed' }, { version: 4, state: 'done' }), false);
+  const page = readFileSync(new URL('../ProjectCadModels.tsx', import.meta.url), 'utf8');
+  assert.match(page, /failedCadFallback\(web && basedOn === 0, newestBuild, view\).*data-testid="cad-stale-build"/s);
+  assert.match(page, /newestBuild!\.message && <HelpTip title=\{newestBuild!\.message\}/);
 });
 
 test('access revocation is distinct from a transient network failure', () => {

@@ -5,14 +5,14 @@
 // one window at a time, the others wait in order.  A save is a new draft and gives the right back; the design stays open. A design that can no longer become the next version stays exportable for rescue.
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Alert, Box, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, MenuItem, Select, Table, TableBody, TableCell,
+  Alert, Box, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Menu, MenuItem, Select, Table, TableBody, TableCell,
   TableHead, TableRow, TextField, Tooltip, Typography,
 } from '@mui/material';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { watchChunkImport } from '../../lib/chunkReload';
 import { holdUnsaved } from '../../lib/unsavedPage';
-import { assemblyPartLabel, chooseCadView, designToShow, guardedCadStore, hasTypedCadChanges, isCadAccessRevoked, prepareCadNavigation } from './cadViewState';
+import { assemblyPartLabel, chooseCadView, designToShow, failedCadFallback, guardedCadStore, hasTypedCadChanges, isCadAccessRevoked, prepareCadNavigation } from './cadViewState';
 import { readView, writeView } from '../../lib/viewMemory';
 import { isFramed } from '../../lib/framed';
 import { CadError, NO_RIGHT, WriteRight, cadApi, outcome, type CadModel, type CadModelList, type CadVersion, type MyRight } from '../../modules/development/projectCad';
@@ -21,8 +21,10 @@ import type { EditorState, OpenWish, SolidCraftEditorHandle } from '../../module
 import type { ModelParameter } from '../../modules/cadEditor/parameterLogic';
 import ProjectCadAssembly from './ProjectCadAssembly';
 import AddIcon from '@mui/icons-material/Add';
+import MoreVertIcon from '@mui/icons-material/MoreVert';
 import { assemblyApi } from '../../modules/development/projectCadAssembly';
 import type { CadAssemblySave } from '../../modules/development/projectCadAssembly';
+import HelpTip from '../common/HelpTip';
 
 const SolidCraftEditor = lazy(watchChunkImport(() => import('../../modules/cadEditor/SolidCraftEditor')));
 const STATUS_MS = 3_000;
@@ -129,6 +131,7 @@ const ProjectCadModelsInner: React.FC<{ projectId: string; first: CadModelList; 
   readyView.current = view?.state === 'done' ? { model: picked, version: view.version } : null;
   const fallback = useRef({ key: '', cursor: 1, retryAt: 0 });
   const [newestBuild, setNewestBuild] = useState<{ version: number; state: 'waiting' | 'building' | 'lost' | 'failed' | 'done'; message: string } | null>(null);
+  const [menuAnchor, setMenuAnchor] = useState<HTMLElement | null>(null);
   const attemptedHolder = useRef<WriteRight | null>(null);
   // beside the chat the model shows by itself: there editing starts when the pointer comes to it, so that reading a room keeps nobody waiting
   const [near, setNear] = useState(() => !isFramed());
@@ -521,9 +524,22 @@ const ProjectCadModelsInner: React.FC<{ projectId: string; first: CadModelList; 
       {model && <><Tooltip title={t('cad.statusTip', { waiting: model.right.waiting })}><Chip size="small" data-testid="cad-status" {...status(model)} /></Tooltip>
         {model.right.waiting > 0 && <Chip size="small" variant="outlined" data-testid="cad-queue-count" label={t('cad.queueCount', { waiting: model.right.waiting })} />}</>}
       {model && capable && list.can_edit && (whole || right.state === 'none' || right.state === 'lost') && <Button size="small" variant="contained" sx={btn} disabled={working} onClick={() => void edit()} data-testid="cad-edit">{t(right.state === 'lost' ? 'cad.askAgain' : 'cad.edit')}</Button>}
+      {model && list.can_publish && <>
+        <IconButton size="small" disabled={working} onClick={(event) => setMenuAnchor(event.currentTarget)} aria-label={t('cad.modelMenu')} data-testid="cad-model-menu"><MoreVertIcon /></IconButton>
+        <Menu anchorEl={menuAnchor} open={!!menuAnchor} onClose={() => setMenuAnchor(null)}>
+          <MenuItem disabled={working} onClick={() => { setMenuAnchor(null); void run(async () => { await cadApi.visibility(projectId, model.id, !model.for_work); await refresh(model.id); }); }} data-testid="cad-visibility">
+            <Box component="span" sx={{ width: 22 }}>{!model.for_work ? '✓' : ''}</Box>{t('cad.customersSee')}
+          </MenuItem>
+        </Menu>
+      </>}
+      {failedCadFallback(web && basedOn === 0, newestBuild, view) && <Box sx={{ display: 'flex', alignItems: 'center', whiteSpace: 'nowrap', fontSize: 12.5 }} data-testid="cad-stale-build">
+        {t('cad.showingOlder', { shown: view!.version, newest: newestBuild!.version })}
+        {newestBuild!.message && <HelpTip title={newestBuild!.message} />}
+      </Box>}
       {(right.state === 'editing' || right.state === 'waiting') && <Button size="small" variant="outlined" sx={btn} disabled={working} onClick={() => void leave()} data-testid="cad-leave">{t(right.state === 'editing' ? 'cad.giveBack' : 'cad.leaveQueue')}</Button>}
       {mayDesign && !!pinned && !whole && <Tooltip title={t('cad.wholeTip')}><span><Button size="small" variant="outlined" sx={btn} disabled={working || localUnsaved}
         onClick={() => void run(async () => { if (right.state === 'editing' || right.state === 'waiting') await holder.current?.leave(); setWholeOf(''); setWish({ version: String(basedOn || newest) }); })} data-testid="cad-whole">{t('cad.whole')}</Button></span></Tooltip>}
+      {whole && origin === 'whole' && <Tooltip title={t('cad.sectionTip')}><span><Button size="small" variant="outlined" sx={btn} disabled={working || !editorMounted} onClick={() => void run(async () => { await editorRef.current?.section(); })} data-testid="cad-section">{t('cad.section')}</Button></span></Tooltip>}
       {basedOn > 0 && editorMounted && state.phase === 'idle' && !state.busy && <Button size="small" variant="outlined" sx={btn} disabled={working} onClick={() => { setError(''); setWish({ version: String(basedOn) }); }} data-testid="cad-retry-open">{t('cad.retryOpen')}</Button>}
       {right.state === 'editing' && !whole && origin === 'own' && <>
         <TextField size="small" label={t('cad.note')} value={note} disabled={working} onChange={(e) => setNote(e.target.value)} sx={{ flex: '0 1 220px', minWidth: 80 }} slotProps={{ htmlInput: { maxLength: NOTE_MAX, 'data-testid': 'cad-note' } }} />
@@ -567,7 +583,7 @@ const ProjectCadModelsInner: React.FC<{ projectId: string; first: CadModelList; 
     </Box>}
     {model && web && basedOn === 0 && (view || newestBuild) && <Box data-testid="cad-view">
       {view?.state === 'done'
-        ? newestBuild && newestBuild.version > view.version && <Alert severity="info">{t(`cad.build.${newestBuild.state}`, { defaultValue: newestBuild.state })} - {t('cad.version')} {newestBuild.version}</Alert>
+        ? newestBuild && newestBuild.version > view.version && newestBuild.state !== 'failed' && <Alert severity="info" data-testid="cad-newest-building">{t(`cad.build.${newestBuild.state}`, { defaultValue: newestBuild.state })}</Alert>
         : <Alert severity={newestBuild?.state === 'failed' ? 'error' : 'info'} data-testid="cad-view-state">
           {t(`cad.build.${newestBuild?.state ?? view?.state}`, { defaultValue: newestBuild?.state ?? view?.state })}{(newestBuild?.message ?? view?.message) ? `: ${newestBuild?.message ?? view?.message}` : ''}
         </Alert>}

@@ -28,7 +28,7 @@ async function digest(bytes: Uint8Array): Promise<string> {
 }
 const browserLock: Lock = work =>
   typeof navigator !== 'undefined' && navigator.locks?.request
-    ? navigator.locks.request(NAME, work)
+    ? (navigator.locks.request(NAME, work) as ReturnType<typeof work>)
     : Promise.reject(new Error('Web Locks unavailable'));
 const changed = () => new Error('account changed');
 

@@ -277,7 +277,7 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, SolidCraftEdit
       names.current.given = packedBytes.current ? next.packed!.sha256 : (next.file ?? '').replace(/\.sc$/, '');
       address.searchParams.set('open', fileUrl.current);
     }
-    void renewKeptEditor(EDITOR);
+    await renewKeptEditor(EDITOR);
     if (still !== generation.current) return;
     if (key && framePool.current.get(key) && !(await framePool.current.release(key))) throw new Error(tr('unsaved'));
     readyFrames.current.delete(key);

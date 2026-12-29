@@ -30,13 +30,12 @@ test('typed parameter input counts as unsaved before the SDK revision changes', 
   assert.equal(hasTypedCadChanges({ length: '' }, rows), true);
 });
 
-const seen = (o) => designToShow({ mayDesign: true, pins: 0, right: 'none', rightVersion: 0, pinnedVersion: null, newest: 3, basedOn: 0, unsaved: false, ...o });
+const seen = (o) => designToShow({ mayDesign: true, whole: false, right: 'none', rightVersion: 0, pinnedVersion: null, newest: 3, basedOn: 0, unsaved: false, ...o });
 
 test('who may edit gets the design in the editor at once, without a turn; the others keep the web view', () => {
   assert.equal(seen({}), 3);
   assert.equal(seen({ right: 'waiting' }), 3);
   assert.equal(seen({ mayDesign: false }), null);
-  assert.equal(seen({ pins: null }), null, 'not before it is known whether other models are pinned in it');
 });
 
 test('a version is opened once, a newer one of somebody else follows, and changed work is never replaced', () => {
@@ -53,10 +52,10 @@ test('an older version is shown as chosen, and the newest again afterwards', () 
   assert.equal(seen({ basedOn: 1 }), 3);
 });
 
-test('an assembly of other models is seen whole until it is edited', () => {
-  assert.equal(seen({ pins: 2 }), null);
-  assert.equal(seen({ pins: 2, right: 'editing', rightVersion: 3 }), 3);
-  assert.equal(seen({ pins: 2, basedOn: 3 }), 0);
+test('an assembly of other models opens in the editor too, and is seen whole on request', () => {
+  assert.equal(seen({ whole: true }), null);
+  assert.equal(seen({ whole: true, basedOn: 3 }), 0);
+  assert.equal(seen({ whole: true, basedOn: 3, unsaved: true }), null);
 });
 
 test('there is one picture of the model on the page: the web view only where the editor is not', () => {

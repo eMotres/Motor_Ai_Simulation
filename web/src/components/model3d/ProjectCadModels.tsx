@@ -1,7 +1,7 @@
 // Project > Model editor: a stored view for project readers and the embedded SolidCraft editor for the current edit turn.
 //
-// Who may edit sees the design in SolidCraft at once, without a web view before it or under it (owner 2026-12-29); who may only look, a phone, and an
-// assembly of other models get the web view.  Opening is looking: the write right of the model is asked for when the pointer comes to it or by "Edit",
+// Who may edit sees the design in SolidCraft at once, without a web view before it or under it (owner 2026-12-29); who may only look and a
+// phone get the web view.  An assembly of other models holds only its own bodies in its file: a button shows the whole of it in the web view instead.  Opening is looking: the write right of the model is asked for when the pointer comes to it or by "Edit",
 // one window at a time, the others wait in order.  A save is a new draft and gives the right back; the design stays open. A design that can no longer become the next version stays exportable for rescue.
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -125,6 +125,7 @@ const ProjectCadModels: React.FC<{ projectId: string; first: CadModelList; langu
   const attemptedHolder = useRef<WriteRight | null>(null);
   // beside the chat the model shows by itself: there editing starts when the pointer comes to it, so that reading a room keeps nobody waiting
   const [near, setNear] = useState(() => !isFramed());
+  const [wholeOf, setWholeOf] = useState('');        // the assembly that is looked at as a whole, in the web view
   const [hands, setHands] = useState(true);           // false after "Stop editing": the pointer alone does not take the right again
   const [pins, setPins] = useState<{ model: string; count: number } | null>(null);   // the other models pinned in this one
   const [pinnedVersion, setPinnedVersion] = useState<number | null>(null);
@@ -147,10 +148,9 @@ const ProjectCadModels: React.FC<{ projectId: string; first: CadModelList; langu
   const now = outcome({ right: right.state, basedOn, newest, dirty: ownSourceUnsaved });
   const canSave = right.state === 'editing' && basedOn === newest;
   const displayedVersion = basedOn || pinnedVersion || view?.version || model?.version || 0;
-  // An assembly of other models: its own file holds only its own bodies, so the whole of it is seen in the web view until it is edited.
   const pinned = pins?.model === picked ? pins.count : null;
   const mayDesign = capable && list.can_edit;
-  const whole = mayDesign && !!pinned && right.state !== 'editing';
+  const whole = mayDesign && !!pinned && wholeOf === picked;
   const web = !mayDesign || whole;
   const assemblyVersion = assemblyDirty && assemblyVersionRef.current !== null ? assemblyVersionRef.current : displayedVersion;
   const assemblyChanged = useCallback((changed: boolean) => {
@@ -255,14 +255,14 @@ const ProjectCadModels: React.FC<{ projectId: string; first: CadModelList; langu
 
   useEffect(() => {
     const mine = holder.current;
-    if (!near || !model || !list.can_edit || !capable || !hands || pinned !== 0 || pinnedRef.current !== null || !mine || attemptedHolder.current === mine || right.state !== 'none') return;
+    if (!near || !model || !list.can_edit || !capable || !hands || whole || pinnedRef.current !== null || !mine || attemptedHolder.current === mine || right.state !== 'none') return;
     const timer = window.setTimeout(() => {
       if (holder.current !== mine || pinnedRef.current !== null || attemptedHolder.current === mine) return;
       attemptedHolder.current = mine;
       void mine.take().catch((e) => { if (holder.current === mine) setError(text(e)); });
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [near, model, list.can_edit, capable, picked, right.state, pinnedVersion, hands, pinned]);
+  }, [near, model, list.can_edit, capable, picked, right.state, pinnedVersion, hands, whole]);
 
   const partsVersion = pinnedVersion ?? newest;
   useEffect(() => {
@@ -296,7 +296,7 @@ const ProjectCadModels: React.FC<{ projectId: string; first: CadModelList; langu
   useEffect(() => { if (right.state !== 'none') setTold(''); }, [right.state]);
   // The newest version (or the chosen one) stands in the editor, also a version somebody else just stored, unless changed work stands there (then
   // the person decides, below).
-  const show = designToShow({ mayDesign, pins: pinned, right: right.state, rightVersion: right.version, pinnedVersion, newest, basedOn, unsaved: localUnsaved });
+  const show = designToShow({ mayDesign, whole, right: right.state, rightVersion: right.version, pinnedVersion, newest, basedOn, unsaved: localUnsaved });
   useEffect(() => {
     if (show === null || !model) return;
     if (show === 0) close(true); else openVersion(show);
@@ -419,6 +419,8 @@ const ProjectCadModels: React.FC<{ projectId: string; first: CadModelList; langu
         {model.right.waiting > 0 && <Chip size="small" variant="outlined" data-testid="cad-queue-count" label={t('cad.queueCount', { waiting: model.right.waiting })} />}</>}
       {model && capable && list.can_edit && (right.state === 'none' || right.state === 'lost') && <Button size="small" variant="contained" sx={btn} disabled={working} onClick={() => void edit()} data-testid="cad-edit">{t(right.state === 'lost' ? 'cad.askAgain' : 'cad.edit')}</Button>}
       {(right.state === 'editing' || right.state === 'waiting') && <Button size="small" variant="outlined" sx={btn} disabled={working} onClick={() => void leave()} data-testid="cad-leave">{t(right.state === 'editing' ? 'cad.giveBack' : 'cad.leaveQueue')}</Button>}
+      {mayDesign && !!pinned && <Tooltip title={t(whole ? 'cad.designTip' : 'cad.wholeTip')}><span><Button size="small" variant="outlined" sx={btn} disabled={working || localUnsaved}
+        onClick={() => setWholeOf(whole ? '' : picked)} data-testid="cad-whole">{t(whole ? 'cad.design' : 'cad.whole')}</Button></span></Tooltip>}
       {basedOn > 0 && editorMounted && state.phase === 'idle' && !state.busy && <Button size="small" variant="outlined" sx={btn} disabled={working} onClick={() => { setError(''); setWish({ version: String(basedOn) }); }} data-testid="cad-retry-open">{t('cad.retryOpen')}</Button>}
       {right.state === 'editing' && <>
         <TextField size="small" label={t('cad.note')} value={note} disabled={working} onChange={(e) => setNote(e.target.value)} sx={{ flex: '0 1 220px', minWidth: 80 }} slotProps={{ htmlInput: { maxLength: NOTE_MAX, 'data-testid': 'cad-note' } }} />

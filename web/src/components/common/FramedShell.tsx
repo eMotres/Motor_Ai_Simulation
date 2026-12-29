@@ -89,6 +89,9 @@ export const FramedTitle: React.FC<{ activeTab: string; routeEpoch: number; onCo
       announced = true;
       onContext(context.controlsWidth, true);
       requestAnimationFrame(() => {
+        // the row has just become narrower: bring the open page's name back into sight
+        const strip = tabs.querySelector<HTMLElement>('.MuiTabs-scroller'), chosen = strip?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
+        if (strip && chosen) strip.scrollLeft = chosen.offsetLeft - Math.max(0, (strip.clientWidth - chosen.offsetWidth) / 2);
         const row = document.querySelector<HTMLElement>('[data-testid="panel-header"]');
         if (row?.getBoundingClientRect().height === 40 && Math.round(parseFloat(getComputedStyle(row).paddingRight)) === context.controlsWidth + 8 &&
             framedReportPath(window.location.pathname) === path && (activeTab === 'compare' || !!tabs.querySelector('[role="tablist"]')))

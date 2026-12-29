@@ -256,6 +256,11 @@ def notify_submitter(user: dict, project_id: str, version: dict, project: Option
         if not to or "@" not in to:
             return False
         subject, body = build(project or {}, project_id, version, lang_for(to), E.app_url())
+        from motor_ai_sim.digest import notices
+        if notices.enabled():
+            notices.enqueue(to, "spec-submitted", subject, body, project_id=project_id,
+                            identity=f"spec:{project_id}:{version.get('version')}", valid={"project_id": project_id, "member": True})
+            return True
         return bool(E.send(to, subject, body, kind="spec-submitted"))
     except Exception:                                        # noqa: BLE001 - never fail the submit
         log.warning("specification confirmation mail failed for %s", project_id, exc_info=True)

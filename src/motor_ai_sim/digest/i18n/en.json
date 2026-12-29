@@ -1,0 +1,7 @@
+{
+  "subject": "AeroStator: what changed {day} ({count} projects)",
+  "noticeSubject": "AeroStator: your daily updates {day}",
+  "new": "New for you",
+  "leave": "No longer about this project",
+  "all": "All daily updates"
+}

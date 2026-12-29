@@ -241,7 +241,8 @@ def test_revisions_and_acknowledgement(env):
     assert r.status_code == 200 and [a["email"] for a in r.json()["acknowledgements"]] == [SUP]
 
 
-def test_the_preview_says_who_is_mailed_at_the_publish(env):
+def test_the_preview_says_who_is_mailed_at_the_publish(env, monkeypatch):
+    monkeypatch.setenv("MOTRES_DAILY_ONE_LETTER", "off")
     """The page said "in the daily digest" for everybody, while the supplier limited to a category gets no digest and is mailed at once."""
     from motor_ai_sim.production import access, revision_alert, store
     prod, revs = access.load_production(D, C), store.load_file(D, C, "revisions.json")["revisions"]
@@ -251,7 +252,8 @@ def test_the_preview_says_who_is_mailed_at_the_publish(env):
     assert when[SUP] == revision_alert.OUT_OF_SCOPE and when[OEM] is None
 
 
-def test_revision_mail_and_reminders(env):
+def test_revision_mail_and_reminders(env, monkeypatch):
+    monkeypatch.setenv("MOTRES_DAILY_ONE_LETTER", "off")
     from motor_ai_sim.production import access, revision_ack, revision_alert, store
     _client, _h = env
     sent = []

@@ -26,6 +26,8 @@ def hdr(who: str) -> dict:
 
 @pytest.fixture
 def env(tmp_path, monkeypatch):
+    # Existing immediate-mail assertions exercise the rollback mode.
+    monkeypatch.setenv("MOTRES_DAILY_ONE_LETTER", "off")
     monkeypatch.setenv("MOTRES_PROJECTS_ROOT", str(tmp_path / "projects"))
     monkeypatch.setenv("CAD_DOWNLOAD_LOG", str(tmp_path / "downloads.jsonl"))
     monkeypatch.setattr(auth, "resolve_user", lambda token: ({"email": ROLES[token.split()[-1]][0], "role": ROLES[token.split()[-1]][1]} if token else None))

@@ -920,7 +920,12 @@ def notify_private_request(email: str, *, key: str, company: Any, record_id: str
         if hold is not None:
             rows.append(("No-training hold", "placed" if hold else "NOT placed: place it in Admin"))
         body = "\n".join(["PRIVATE requested", ""] + ["%s: %s" % (k, v) for k, v in rows if v] + ["", E.app_url(), ""])
-        E.send(to, "[AeroStator] PRIVATE requested: %s" % who, body, kind="project-admin")
+        subject = "[AeroStator] PRIVATE requested: %s" % who
+        from motor_ai_sim.digest import notices
+        if notices.enabled():
+            notices.enqueue(to, "private-requested", subject, body, identity=f"private:{record_id}")
+        else:
+            E.send(to, subject, body, kind="project-admin")
     except Exception:                                                  # noqa: BLE001 - never block the customer
         log.warning("platform_agreement: staff mail about a PRIVATE request failed", exc_info=True)
 

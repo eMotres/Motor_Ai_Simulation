@@ -39,6 +39,8 @@ from motor_ai_sim import auth
 from motor_ai_sim import json_store
 from motor_ai_sim.auth import require_admin
 from motor_ai_sim.cad import solidcraft_queue
+from motor_ai_sim.cad import profile_lock
+from motor_ai_sim.safe_paths import request_path
 from motor_ai_sim.cad.solidcraft import PINNED_VERSION
 from motor_ai_sim.workspace import shared_root
 
@@ -88,7 +90,9 @@ def _model(mid: str) -> tuple[Path, dict[str, Any]]:
     except (OSError, ValueError):
         raise HTTPException(404, "model not found")
     if (not isinstance(data, dict) or data.get("id") != mid
-            or not all(isinstance(data.get(k), str) and data[k] for k in ("title", "config", *(("die",) if "die" in data else ())))):
+            or not isinstance(data.get("title"), str) or not data["title"]
+            or ("config" in data and (not isinstance(data.get("config"), str) or not data["config"]))
+            or ("die" in data and (not isinstance(data.get("die"), str) or not data["die"]))):
         raise HTTPException(404, "model not found")
     # Without "die" the model is no motor of the catalogue (a vehicle, a robot arm): it has no application values.
     if any("/" in data[k] or "\\" in data[k] or data[k] in (".", "..") for k in ("die", "config") if k in data):
@@ -212,9 +216,12 @@ def _format(path: Path, first: bool) -> str:
 def _row(path: Path, first: bool) -> dict[str, Any]:
     meta, stat = _meta(path), path.stat()
     text = lambda k: meta[k] if isinstance(meta.get(k), str) else ""
-    return {"version": path.name, "number": int(path.name[1:5]), "format": _format(path, first), "size": stat.st_size,
+    out = {"version": path.name, "number": int(path.name[1:5]), "format": _format(path, first), "size": stat.st_size,
             "at": text("at") or time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(stat.st_mtime)),
             "author": text("author"), "note": text("note"), "based_on": text("based_on") or None}
+    if "profile_differs_from_catalogue" in meta:
+        out["profile_differs"] = meta["profile_differs_from_catalogue"] is True
+    return out
 
 
 def _line(value: Any, limit: int, what: str) -> str:
@@ -351,18 +358,23 @@ def list_models(_user: dict = Depends(admin_or_agent)):
         except HTTPException:
             continue
         if versions:
+            newest = _row(versions[-1], len(versions) == 1)
             out.append({**meta, "version": versions[-1].name,
-                        "format": _format(versions[-1], len(versions) == 1)})
+                        "format": _format(versions[-1], len(versions) == 1),
+                        **({"profile_differs": newest["profile_differs"]} if "profile_differs" in newest else {})})
     from motor_ai_sim.development import project_cad as PC
     for row in PC._all():
         try:
             p, row = _authorized_project_model(row["id"], _user)
             versions = PC._versions(p)
             if versions:
+                newest = _row(versions[-1], False)
                 motor = {k: row[k] for k in ("die", "config", "configs") if k in row}      # a motor of the catalogue: Geometry shows its files
                 out.append({**motor, "id": row["id"], "title": row["title"], "projects": [pid for pid in row["projects"] if (project := PC.store.get_project(pid))
                                          and PC.access.can_view(_user, project) and PC.work_visible(_user, project, row)],
-                            "for_work": row.get("for_work") is True, "project": True, "version": versions[-1].name, "format": "json"})
+                            "for_work": row.get("for_work") is True, "project": True, "version": versions[-1].name,
+                            "format": "json",
+                            **({"profile_differs": newest["profile_differs"]} if "profile_differs" in newest else {})})
         except (HTTPException, KeyError):
             continue
     return JSONResponse({"models": out}, headers=_HEADERS)
@@ -620,7 +632,9 @@ def _geometry(meta: dict[str, Any]) -> list[dict[str, Any]]:
     from motor_ai_sim.routes.fusion import _map_doc, _specs
     from motor_ai_sim.workspace import resolve_config_file, resolve_die_dir
 
-    die, config = meta["die"], meta["config"]
+    die, config = meta.get("die"), meta.get("config")
+    if not die or not config:
+        raise HTTPException(404, "model geometry source not found")
     die_dir = resolve_die_dir(die)
     cfg_file = resolve_config_file(die, config)
     die_file = die_dir / "die.yaml" if die_dir is not None else None
@@ -690,19 +704,270 @@ def _finite_float(value: str) -> float:
     return number
 
 
-def _store(p: Path, versions: list[Path], based: Any, content: bytes, meta: dict[str, Any]) -> dict[str, Any]:
+def _profile_catalogue(model: dict[str, Any], config_name: str | None = None) -> tuple[dict[str, Any] | None, str | None]:
+    """Resolve the stored die and configuration without changing either record."""
+    die = str(model.get("die") or "")
+    configs = model.get("configs")
+    config = str(config_name or model.get("config") or
+                 (next(iter(configs)) if isinstance(configs, dict) and configs else
+                  configs[0] if isinstance(configs, list) and configs else ""))
+    if not die:
+        return None, "Catalogue reference is not known; the last stored version is the reference."
+    from motor_ai_sim.workspace import resolve_config_file, resolve_die_dir
+    try:
+        folder = resolve_die_dir(die)
+        cfg = resolve_config_file(die, config) if config else None
+    except (OSError, ValueError):
+        return None, "Catalogue reference cannot be read; the last stored version is the reference."
+    die_file = folder / "die.yaml" if folder is not None else None
+    if not die_file or not die_file.is_file():
+        return None, "Catalogue reference cannot be read; the last stored version is the reference."
+    try:
+        die_doc = yaml.safe_load(die_file.read_text(encoding="utf-8"))
+        config_doc = yaml.safe_load(cfg.read_text(encoding="utf-8")) if cfg and cfg.is_file() else {}
+        geometry = die_doc.get("geometry") if isinstance(die_doc, dict) else None
+        overrides = config_doc.get("geometry_overrides", {}) if isinstance(config_doc, dict) else None
+        if not isinstance(geometry, dict) or not isinstance(overrides, dict):
+            raise ValueError("catalogue geometry is invalid")
+        geometry = {**geometry, **overrides}
+        if not cfg or not cfg.is_file():
+            geometry.pop("motor_length", None)
+    except (OSError, ValueError, TypeError, KeyError, yaml.YAMLError) as exc:
+        log.warning("cad editor: catalogue geometry unavailable for %s: %s", die, exc)
+        return None, "Catalogue reference cannot be resolved; the last stored version is the reference."
+    return {"geometry": geometry}, (None if cfg and cfg.is_file() else "No configuration in the catalogue.")
+
+
+def _profile_status(model: dict[str, Any], doc: dict[str, Any], p: Path | None = None) -> dict[str, Any]:
+    from motor_ai_sim.cad import profile_lock
+    locked = profile_lock.locked_model(model, doc)
+    die = str(model.get("die") or "")
+    unlock_name = die or str(model.get("title") or "")
+    unlock_name_kind = "die" if die else "model"
+    configs = model.get("configs")
+    config_names = [str(x) for x in configs] if isinstance(configs, (list, dict)) else []
+    if model.get("config") and str(model["config"]) not in config_names:
+        config_names.insert(0, str(model["config"]))
+    if not locked:
+        return {"locked": False, "locked_keys": [], "die": die, "unlock_name": unlock_name,
+                "unlock_name_kind": unlock_name_kind, "configs": config_names,
+                "in_production": False, "differs": False, "differences": [], "warnings": [],
+                "catalogue_complete": True, "no_catalogue_config": False,
+                "model_values": {}, "model_expressions": {}}
+    catalogue, warning = _profile_catalogue(model)
+    diffs = profile_lock.catalogue_differences(model, doc, catalogue) if catalogue is not None else []
+    original_values: dict[str, Any] | None = None
+    alternate_warnings: list[str] = []
+    catalogue_complete = catalogue is not None
+    no_catalogue_config = bool(die and warning == "No configuration in the catalogue.")
+    reference_values = profile_lock.parameters(catalogue) if catalogue is not None else {}
+    present_values = profile_lock.parameters(doc)
+    unresolved_keys = ((set(present_values) & profile_lock.PROFILE_KEYS) -
+                       (set(reference_values) & profile_lock.LOCKED_KEYS))
+    if no_catalogue_config:
+        unresolved_keys.discard("motor_length")
+    if unresolved_keys:
+        catalogue_complete = False
+        alternate_warnings.append("Catalogue agreement cannot be proved for: %s." %
+                                  ", ".join(sorted(unresolved_keys)))
+    if isinstance(configs, dict):
+        for name, overrides in configs.items():
+            if not isinstance(name, str) or not isinstance(overrides, dict):
+                alternate_warnings.append("Configuration profile reference is invalid.")
+                continue
+            reference, problem = _profile_catalogue(model, name)
+            if problem == "No configuration in the catalogue.":
+                no_catalogue_config = True
+            if problem and problem != "No configuration in the catalogue.":
+                catalogue_complete = False
+                alternate_warnings.append("%s: %s" % (name, problem))
+                continue
+            reference_values_for_config = profile_lock.parameters(reference)
+            local_overrides = {k: v for k, v in overrides.items()
+                               if not (problem == "No configuration in the catalogue." and k == "motor_length")}
+            selected = {k: reference_values_for_config[k] for k in local_overrides if k in reference_values_for_config}
+            local = profile_lock.catalogue_differences(model, {"parameters": local_overrides}, {"parameters": selected})
+            diffs.extend({"key": "%s:%s" % (name, d["key"]), "model": d.get("model"),
+                          "catalogue": d.get("catalogue")} for d in local)
+            missing = (set(local_overrides) & profile_lock.PROFILE_KEYS) - (set(selected) & profile_lock.LOCKED_KEYS)
+            if missing:
+                catalogue_complete = False
+                alternate_warnings.append("%s: Catalogue agreement cannot be proved for: %s." %
+                                          (name, ", ".join(sorted(missing))))
+    config_cells = profile_lock.config_values(doc)
+    original_config_cells: dict[str, Any] = {}
+    for cell, value in sorted(config_cells.items()):
+        _, name, key = cell.split(":", 2)
+        if name not in config_names:
+            config_names.append(name)
+        reference, problem = _profile_catalogue(model, name)
+        if problem == "No configuration in the catalogue.":
+            no_catalogue_config = True
+        if problem and problem != "No configuration in the catalogue.":
+            catalogue_complete = False
+            alternate_warnings.append("%s: %s" % (name, problem))
+            continue
+        reference_raw = profile_lock.parameters(reference)
+        if problem == "No configuration in the catalogue." and key == "motor_length":
+            continue
+        if key not in profile_lock.LOCKED_KEYS or key not in reference_raw:
+            catalogue_complete = False
+            alternate_warnings.append("%s: Catalogue agreement cannot be proved for %s." % (name, key))
+            continue
+        reference_value = profile_lock.evaluated_values(reference).get(key)
+        if not isinstance(value, (int, float)) or reference_value is None:
+            catalogue_complete = False
+            alternate_warnings.append("%s: Numeric catalogue agreement cannot be proved for %s." % (name, key))
+        elif not math.isclose(value, reference_value, rel_tol=0, abs_tol=1e-9):
+            diffs.append({"key": cell, "model": value, "catalogue": reference_value})
+    structural_differs = False
+    structural_warnings: list[str] = []
+    if p is not None:
+        versions = _versions(p)
+        if versions:
+            try:
+                original = profile_lock.parse_design(versions[0])
+                original_values = profile_lock.parameters(original)
+                original_config_cells = profile_lock.config_values(original)
+                structural = profile_lock.structural_differences(original, doc)
+                structural_differs = bool(structural["changes"])
+                structural_warnings = structural["warnings"]
+            except (OSError, profile_lock.ProfileLockError):
+                catalogue_complete = False
+                structural_warnings = ["Original protected features cannot be read; structural catalogue agreement is unproven."]
+    if original_values is not None:
+        first_keys = set(original_values) & profile_lock.PROFILE_KEYS
+        current_keys = set(present_values) & profile_lock.PROFILE_KEYS
+        for key in sorted(first_keys - current_keys):
+            diffs.append({"key": key, "model": "(missing)",
+                          "catalogue": reference_values.get(key, "(unknown)")})
+        for key in sorted(current_keys - first_keys - set(reference_values)):
+            diffs.append({"key": key, "model": present_values[key], "catalogue": "(unknown)"})
+    for cell in sorted(set(original_config_cells) - set(config_cells)):
+        diffs.append({"key": cell, "model": "(missing)", "catalogue": "(unknown)"})
+    try:
+        from motor_ai_sim.production.store import production_exists
+        in_production = bool(die and any(production_exists(die, c) for c in config_names))
+    except (OSError, ValueError):
+        in_production = False
+    keys = profile_lock.protected_names(doc)
+    expressions = profile_lock.parameters(doc)
+    values = profile_lock.evaluated_values(doc)
+    return {"locked": True, "locked_keys": keys, "die": die, "unlock_name": unlock_name,
+            "unlock_name_kind": unlock_name_kind,
+            "configs": config_names, "in_production": in_production, "differs": bool(diffs) or structural_differs,
+            "differences": [{"name": d["key"], "model": d.get("model"), "catalogue": d.get("catalogue")} for d in diffs],
+            "warnings": ([warning] if warning and warning != "No configuration in the catalogue." else [])
+                        + alternate_warnings + structural_warnings,
+            "catalogue_complete": catalogue_complete,
+            "no_catalogue_config": no_catalogue_config,
+            "structural_differs": structural_differs,
+            "model_values": {k: values[k] for k in keys if k in values},
+            "model_expressions": {k: expressions[k] for k in keys if k in expressions}}
+
+
+def _profile_audit(p: Path, model: dict[str, Any], change: dict[str, Any]) -> None:
+    """Record an authorized profile change beside the model and in each project history."""
+    audit_file = p / "profile_audit.json"
+    def append(doc: list) -> list:
+        if not isinstance(doc, list):
+            doc = []
+        doc.append(change)
+        return doc
+    json_store.mutate_json(audit_file, append, default=[])
+    if p.name.startswith("prj-"):
+        from motor_ai_sim.development import store
+        for project_id in dict.fromkeys(model.get("projects") or []):
+            store.append_audit(project_id, change["who"], "cad.profile_change", "cad", p.name, change)
+
+
+def _store(p: Path, versions: list[Path], based: Any, content: bytes, meta: dict[str, Any], user: dict | None = None) -> dict[str, Any]:
     """Write the next version; the caller holds the lock.  ``based`` must be the newest version: nobody's work is covered unseen."""
     newest = versions[-1].name if versions else None
     if based != newest:
         raise HTTPException(409, "based_on is not the newest version")
     if not versions:
         raise HTTPException(409, "model has no imported design")
+    # Version writers already hold the model lock and have passed their route's
+    # access gate.  Use the record beside these versions; a legacy, unregistered
+    # folder has no catalogue identity and uses its own previous version.
+    model_file = p / "model.json"
+    if model_file.is_symlink():
+        raise HTTPException(409, "Stored model metadata cannot be read")
+    try:
+        model = json.loads(model_file.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        model = {}
+    except (OSError, ValueError) as exc:
+        raise HTTPException(409, "Stored model metadata cannot be read") from exc
+    else:
+        if (not isinstance(model, dict) or model.get("id") != p.name
+                or not isinstance(model.get("title"), str) or not model["title"]
+                or any(k in model and (not isinstance(model[k], str) or not model[k])
+                       for k in ("die", "config"))
+                or (p.name.startswith("prj-") and not isinstance(model.get("projects"), list))):
+            raise HTTPException(409, "Stored model metadata is invalid")
+    from motor_ai_sim.development import profile_unlock
+    source = versions[-1]
+    try:
+        source_meta = _meta(source)
+        source_bytes = source.read_bytes()
+        digest = source_meta.get("sha256")
+        if digest is not None and (not isinstance(digest, str) or hashlib.sha256(source_bytes).hexdigest() != digest):
+            raise profile_lock.ProfileLockError("the base version integrity check failed")
+        base_doc = profile_lock.parse_design(source_bytes)
+    except (OSError, profile_lock.ProfileLockError) as exc:
+        raise HTTPException(409, "The base version cannot be read: %s" % exc) from exc
+    try:
+        new_doc = profile_lock.parse_design(content)
+        locked = profile_lock.locked_model(model, new_doc)
+    except profile_lock.ProfileLockError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    locked = locked or profile_lock.locked_model(model, base_doc)
+    grant_record = None
+    change_record = None
+    warnings: list[str] = []
+    if locked:
+        try:
+            comparison = profile_lock.compare(model, base_doc, new_doc)
+        except profile_lock.ProfileLockError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        changes = comparison["changes"]
+        warnings = comparison["warnings"]
+        grant_record = profile_unlock.current(p, user, str(model.get("die") or model.get("title") or ""),
+                                              newest, "die" if model.get("die") else "model")
+        if changes and not grant_record:
+            triples = [(d["key"], d.get("old"), d.get("new")) for d in changes]
+            raise HTTPException(409, {"code": "profile_locked", "message": profile_lock.refusal(triples),
+                                      "changes": [{"name": d["key"], "old": d.get("old"), "new": d.get("new")}
+                                                  for d in changes]})
+        if changes:
+            change_record = {"who": grant_record["email"], "when": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                             "reason": grant_record["reason"], "values": changes, "warnings": warnings}
+            meta["profile_unlock"] = change_record
+        try:
+            status = _profile_status(model, new_doc, p)
+        except profile_lock.ProfileLockError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        unresolved = not status["catalogue_complete"]
+        previous_mark = _meta(versions[-1]).get("profile_differs_from_catalogue") is True
+        meta["profile_differs_from_catalogue"] = status["differs"] or (unresolved and (previous_mark or bool(changes)))
+        if status["warnings"] or warnings:
+            meta["profile_warnings"] = status["warnings"] + warnings
     number = int(newest[1:5]) + 1
     if number > 9999:
         raise HTTPException(409, "model version limit reached")
     target = p / f"v{number:04d}.sc"
     if target.exists():
         raise HTTPException(409, "version already exists")
+    if change_record:
+        # Record the authorized attempt before publishing a version. A failed
+        # write can leave an attempt, but cannot leave an unaudited profile.
+        try:
+            _profile_audit(p, model, {**change_record, "version": target.name,
+                                      "model_id": p.name, "state": "authorized_attempt"})
+        except Exception as exc:
+            raise HTTPException(503, "The profile audit could not be written; the version was not stored") from exc
     meta = {**meta, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "based_on": newest}
     # The note first: a version is never there without its author.  Without a version its note is not read, and the next save replaces it.
     _atomic(target.with_suffix(".meta.json"), json.dumps(meta, ensure_ascii=False).encode("utf-8"))
@@ -721,16 +986,21 @@ def _store(p: Path, versions: list[Path], based: Any, content: bytes, meta: dict
             solidcraft_queue._prune_packed(solidcraft_queue.folder(outputs, p.name, target.name), whole=False)
         except OSError:
             log.exception("cad editor: packed retention cleanup failed for %s", p.name)
+    if grant_record:
+        try:
+            profile_unlock.consume(p, grant_record)
+        except OSError:
+            log.exception("cad editor: profile grant consumption failed for %s", p.name)
     return {"version": target.name, "format": meta["format"], "based_on": newest}
 
 
-def _save_locked(p: Path, based: Any, content: bytes, author: str = "", note: str = "") -> dict[str, Any]:
+def _save_locked(p: Path, based: Any, content: bytes, author: str = "", note: str = "", user: dict | None = None) -> dict[str, Any]:
     with _model_lock(p):
         _moved(p)
-        return _store(p, _versions(p), based, content, {"author": author, "note": note, "format": "json"})
+        return _store(p, _versions(p), based, content, {"author": author, "note": note, "format": "json"}, user)
 
 
-def _return_locked(p: Path, name: str, based: Any, author: str) -> dict[str, Any]:
+def _return_locked(p: Path, name: str, based: Any, author: str, user: dict | None = None) -> dict[str, Any]:
     with _model_lock(p):
         _moved(p)
         versions = _versions(p)
@@ -739,7 +1009,7 @@ def _return_locked(p: Path, name: str, based: Any, author: str) -> dict[str, Any
             raise HTTPException(400, "this is the newest version already")
         meta = {"author": author, "note": f"returned to version {int(name[1:5])}", "returned_to": name,
                 "format": _format(source, source.name == versions[0].name)}
-        return _store(p, versions, based, source.read_bytes(), meta)
+        return _store(p, versions, based, source.read_bytes(), meta, user)
 
 
 def _project_write(mid: str, p: Path, based: Any, content: bytes,
@@ -775,7 +1045,7 @@ def _project_write(mid: str, p: Path, based: Any, content: bytes,
                 pins = PC._assembly._parts(pins_at, generic=True)
                 meta["parts"] = pins
                 meta["assembly_sha256"] = PC._assembly.parts_digest(meta["sha256"], pins)
-            result = _store(p, versions, based, content, meta)
+            result = _store(p, versions, based, content, meta, user)
         for project_id in dict.fromkeys(row["projects"]):
             PC._audit(project_id, user, "cad.return" if source is not None else "cad.save", mid,
                       {"version": int(result["version"][1:5]), "based_on": based, "note": meta["note"]})
@@ -794,7 +1064,7 @@ def return_to(mid: str, body: dict = Body(default={}), user: dict = Depends(admi
                                            str(body.get("version") or "")), headers=_HEADERS)
     p, _ = _catalogue_for(mid, user)
     author = _author(user, body.get("session"))
-    return JSONResponse(_return_locked(p, str(body.get("version") or ""), body.get("based_on"), author), headers=_HEADERS)
+    return JSONResponse(_return_locked(p, str(body.get("version") or ""), body.get("based_on"), author, user), headers=_HEADERS)
 
 
 @router.put("/models/{mid}")
@@ -827,8 +1097,82 @@ async def save(mid: str, request: Request, user: dict = Depends(admin_or_agent))
     note, author = _line(body.get("note"), MAX_NOTE, "note"), _author(user, body.get("session"))
     if user.get("agent") and not note:
         raise HTTPException(400, "an agent says in a note what was changed")
-    result = await run_in_threadpool(_save_locked, p, body.get("based_on"), content, author, note)
+    result = await run_in_threadpool(_save_locked, p, body.get("based_on"), content, author, note, user)
     return JSONResponse(result, headers=_HEADERS)
+
+@router.get("/models/{mid}/profile")
+def profile_status(mid: str, version: str = "", authorization: str | None = Header(default=None),
+                   user: dict = Depends(admin_or_agent)):
+    """The profile state of one visible stored version, including catalogue drift."""
+    from motor_ai_sim.development import profile_unlock
+    p, model = _authorized_project_model(mid, user) if mid.startswith("prj-") else _catalogue_for(mid, user)
+    versions = _versions(p)
+    if not versions:
+        raise HTTPException(404, "version not found")
+    target = _file(p, version) if version else versions[-1]
+    try:
+        raw = target.read_bytes()
+        sha = _meta(target).get("sha256")
+        if sha is not None and hashlib.sha256(raw).hexdigest() != sha:
+            raise profile_lock.ProfileLockError("stored version integrity check failed")
+        doc = profile_lock.parse_design(raw)
+        status = _profile_status(model, doc, p)
+        if not status["catalogue_complete"]:
+            status["differs"] = status["differs"] or _meta(target).get("profile_differs_from_catalogue") is True
+    except (OSError, profile_lock.ProfileLockError) as exc:
+        raise HTTPException(409, "The stored profile cannot be read: %s" % exc) from exc
+    can_unlock = bool(status["locked"] and status["unlock_name"] and
+                      profile_unlock.person_admin(user, authorization, session=True))
+    current = profile_unlock.current(p, user, status["unlock_name"], versions[-1].name,
+                                     status["unlock_name_kind"]) if can_unlock else None
+    return JSONResponse({**status, "can_unlock": can_unlock,
+                         "unlock_expires_at": current["expires_at"] if current else None}, headers=_HEADERS)
+
+
+@router.post("/models/{mid}/profile-unlock")
+async def unlock_profile(mid: str, request: Request, authorization: str | None = Header(default=None),
+                         user: dict = Depends(require_admin)):
+    """Grant a direct signed-in person one profile-changing save for fifteen minutes."""
+    from motor_ai_sim.development import profile_unlock
+    if request_path(request) != "/api/cad-editor/models/%s/profile-unlock" % mid:
+        raise HTTPException(404, "model not found")
+    if not profile_unlock.person_admin(user, authorization, session=True):
+        raise HTTPException(403, "Only a signed-in person who is an administrator may unlock a profile")
+    p, model = _authorized_project_model(mid, user) if mid.startswith("prj-") else _catalogue_for(mid, user)
+    raw = await request.body()
+    if len(raw) > 4096:
+        raise HTTPException(413, "Unlock request is too large")
+    try:
+        body = json.loads(raw)
+    except (UnicodeError, ValueError):
+        raise HTTPException(400, "Unlock request must be JSON")
+    if not isinstance(body, dict) or set(body) not in ({"die", "reason"}, {"unlock_name", "reason"}):
+        raise HTTPException(400, "Send unlock_name and reason")
+    unlock_name = body.get("unlock_name", body.get("die"))
+    reason = body.get("reason")
+    expected_name = str(model.get("die") or model.get("title") or "")
+    unlock_name_kind = "die" if model.get("die") else "model"
+    if not isinstance(unlock_name, str) or not expected_name or unlock_name != expected_name:
+        raise HTTPException(422, "Type the %s name exactly to unlock the profile" % unlock_name_kind)
+    if not isinstance(reason, str) or not reason.strip() or len(reason.strip()) > 500 or "\n" in reason or "\r" in reason:
+        raise HTTPException(422, "A reason is required on one line (up to 500 characters)")
+    with _model_lock(p):
+        versions = _versions(p)
+        if not versions:
+            raise HTTPException(409, "Model has no stored design")
+        try:
+            raw_base = versions[-1].read_bytes()
+            digest = _meta(versions[-1]).get("sha256")
+            if digest is not None and hashlib.sha256(raw_base).hexdigest() != digest:
+                raise profile_lock.ProfileLockError("stored version integrity check failed")
+            doc = profile_lock.parse_design(raw_base)
+        except (OSError, profile_lock.ProfileLockError) as exc:
+            raise HTTPException(409, "The base version cannot be read: %s" % exc) from exc
+        if not profile_lock.locked_model(model, doc):
+            raise HTTPException(409, "This model has no profile to unlock")
+        grant_record = profile_unlock.grant(p, user, unlock_name, versions[-1].name, reason.strip(), unlock_name_kind)
+    return JSONResponse({"unlocked": True, "version": versions[-1].name,
+                         "expires_at": grant_record["expires_at"], "expires_in": profile_unlock.GRANT_SECONDS}, headers=_HEADERS)
 
 
 @router.post("/projects/{project_id}/models")

@@ -20,6 +20,7 @@ STAFF = {"email": "eng@motres-staff.test", "role": "engineer"}
 @pytest.fixture()
 def path(env, tmp_path, monkeypatch):  # noqa: F811
     monkeypatch.setenv("MOTRES_PROJECTS_ROOT", str(tmp_path / "projects"))
+    monkeypatch.setenv("MOTRES_DAILY_ONE_LETTER", "off")   # the mail itself; the queue of the day is tested in test_daily_letter.py
     mails: list = []                         # the staff mail
     every: list = []                         # whatever is sent, the staff mail included
 

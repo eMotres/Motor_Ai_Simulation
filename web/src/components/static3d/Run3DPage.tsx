@@ -25,6 +25,7 @@ import { MESH_PAGE } from '../mesh/meshPage';
 import Run3DSections, { PictureSection, UnrolledMap } from './Run3DSections';
 import { LossCard, Run3DCurves, Run3DFacts, Run3DFigures } from './Run3DTables';
 import { Card, useChangeWords, useParts } from './run3dUi';
+import BearingWarningAlert from '../common/BearingWarningAlert';
 
 const fmtPlace = (v: number): string => (Math.abs(v) >= 10000 ? fmtSI(v) : fmt(v));
 
@@ -231,6 +232,7 @@ const Run3DPage: React.FC = () => {
   const left = <><Run3DSettings plan={plan} preset={choice} heating={heating} onHeating={changeHeating} onPreset={choose} busy={busy} foreign={foreign} starting={starting} error={runError ?? planError} onMesh={() => { writeView(MESH_PAGE, '3d'); openTab('mesh'); }} onChange={change} onStart={start} onCancel={cancel} />{runsCard}<Run3DFacts run={doc} /></>;
   const column = { display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0 } as const;
   return <Box data-testid="run3d-page" sx={{ ...column, p: { xs: 0.75, sm: 1 }, overflow: 'auto', height: '100%', '& > *': { flexShrink: 0 } }}>
+    <BearingWarningAlert warnings={(doc as unknown as { warnings?: unknown } | null)?.warnings} />
     {top}
     {row && ofOtherPoint(row, duty) ? <Alert severity="info" data-testid="run3d-other-point" sx={{ py: 0, alignItems: 'center' }} action={<Button size="small" variant="contained" disabled={!!busy || starting || !plan || plan.problems.length > 0} onClick={start}>{t('runPoint', { point: duty })}</Button>}>{t('otherPoint', { run: row.duty, now: duty })}</Alert>
       : row && changes.length > 0 && <Alert severity="warning" data-testid="run3d-outdated" sx={{ py: 0, alignItems: 'center' }} action={<Button size="small" variant="contained" disabled={!!busy || starting || !plan || plan.problems.length > 0} onClick={start}>{t('again')}</Button>}>{t('outdated', { changes: changeText })}</Alert>}

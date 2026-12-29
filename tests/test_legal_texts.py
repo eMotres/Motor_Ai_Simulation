@@ -389,6 +389,7 @@ def test_an_old_private_line_with_the_box_ticked_is_shown_as_not_included(env):
 
 def test_a_private_request_reaches_the_team_by_mail_and_audit_and_never_the_customer(env):
     (env["tmp"] / "legal").mkdir(exist_ok=True)
+    env["mp"].setenv("MOTRES_DAILY_ONE_LETTER", "off")   # the mail itself; the daily letter has its own test in test_platform_agreement.py
     env["mp"].setenv("NDA_NOTIFY_EMAIL", "team@example.com")
     r = client.post("/api/legal/accept-agreement", json={**AGREE, "mode": "PRIVATE"}, headers=env["h"](ANNA))
     assert r.status_code == 200

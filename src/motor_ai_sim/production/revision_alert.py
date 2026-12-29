@@ -110,25 +110,28 @@ def build(die: str, config: str, production: dict, revision: dict) -> Dict[str, 
 
 def preview(die: str, config: str, production: dict, revision: dict, urgent: bool = False) -> Dict[str, Any]:
     """The mail text and the recipients.  ``mode`` says when it leaves: ``digest`` (listed in the members' next daily digest) or ``urgent``
-    (mailed at once).  ``when`` of a recipient says it for him when he differs: ``now`` (a supplier limited to his part categories gets no
-    daily digest, his shorter notice is mailed at the publish) or ``not_his_parts`` (the revision does not touch his parts: no notice)."""
+    (mailed at once).  ``when`` of a recipient says it for him when he differs: ``daily`` for a supplier limited to his part
+    categories, or ``not_his_parts`` when the revision does not touch his parts."""
     a = build(die, config, production, revision)
     for r in a["recipients"]:
         when = _when(die, config, production, revision, r["email"])
         if when:
-            r["when"] = when
+            r["when"] = "now" if urgent and when != OUT_OF_SCOPE else when
     a["mode"] = "urgent" if urgent else "digest"
     a["will_send"] = bool(urgent) and auth_email.smtp_configured()
     return a
 
 
 def _when(die: str, config: str, production: dict, revision: dict, email: str) -> Optional[str]:
-    """``now`` | ``not_his_parts`` for a supplier limited to part categories, ``None`` for everybody else (the rule of ``deliver``)."""
+    """Delivery for a category-scoped supplier; others follow the revision mode."""
     from motor_ai_sim.production import scope
     cats = scope.member_categories(email, production)
     if cats is None:
         return None
-    return "now" if scope.cached(die, config, cats).revision_touches(revision) else OUT_OF_SCOPE
+    if not scope.cached(die, config, cats).revision_touches(revision):
+        return OUT_OF_SCOPE
+    from motor_ai_sim.digest import notices
+    return "daily" if notices.enabled() else "now"
 
 
 def _thread_target(die: str, config: str, revision: dict) -> Optional[str]:
@@ -182,9 +185,23 @@ def deliver(die: str, config: str, production: dict, revision: dict, author: str
                 rows.append({"email": r["email"], "role": r["role"], "mail": OUT_OF_SCOPE})
                 continue
             body = build(die, config, production, sc.revision(revision, r["email"]))["body"]
-        if not urgent and cats is None:                            # he gets no daily digest, so his (reduced) notice is mailed now
-            rows.append({"email": r["email"], "role": r["role"], "mail": DIGEST_STATUS})
-            continue
+        if not urgent:
+            from motor_ai_sim.digest import notices
+            if notices.enabled() and cats is not None:
+                try:
+                    notices.enqueue(r["email"], "revision-alert", a["subject"], body,
+                                    group=f"production:{die}/{config}",
+                                    identity=f"revision:{die}/{config}:{revision.get('number')}",
+                                    valid={"production": f"{die}/{config}", "revision": revision.get("number"),
+                                           "categories": sorted(cats) if cats is not None else None})
+                    rows.append({"email": r["email"], "role": r["role"], "mail": DIGEST_STATUS})
+                except Exception as exc:
+                    log.warning("revision alert queue failed for %s: %s", r["email"], type(exc).__name__)
+                    rows.append({"email": r["email"], "role": r["role"], "mail": "failed"})
+                continue
+            if cats is None:
+                rows.append({"email": r["email"], "role": r["role"], "mail": DIGEST_STATUS})
+                continue
         try:
             status = SEND(r["email"], a["subject"], body)
         except Exception as exc:                                   # noqa: BLE001 - one bad address must not stop the others

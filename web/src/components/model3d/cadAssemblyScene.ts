@@ -87,7 +87,7 @@ export class AssemblySceneLoader {
       applyAssemblyPlace(group, node.place);
       parent.add(group);
       let hasGeometry = false;
-      if (node.files.state === 'done') {
+      if (node.files.state === 'done' && node.files.empty !== true) {
         try {
           const source = await this.source(node, signal);
           group.add(cloneOwned(source));

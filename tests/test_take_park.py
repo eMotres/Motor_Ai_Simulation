@@ -131,6 +131,230 @@ def test_the_work_goes_on_where_it_was_on_another_account(site):
     assert "live" not in (tk.find(tid) or {}) or tk.find(tid)["live"] is None
 
 
+def test_a_sheet_write_is_loaded_as_the_working_copy_after_park(site):
+    """A die-sheet save leaves the workspace old until the take is resumed."""
+    c = site
+    tid = taken(c, load=True, scope="die")
+    mine = c.hdr(ONE, **{"X-Take-Id": tid})
+    old = live(ONE)[1]["geometry"]["air_gap"]
+    new = old + 0.15
+    r = c.patch(f"/api/family/die/{DIE}/geometry", json={"keys": {"air_gap": new}}, headers=mine)
+    assert r.status_code == 200, r.text
+    assert live(ONE)[1]["geometry"]["air_gap"] == pytest.approx(old)
+    marks = tk.find(tid).get("live_behind")
+    before = files(c, tid)
+    parked = park(c, tid)
+    assert parked.status_code == 200
+    resumed = resume(c, tid)
+    assert resumed.status_code == 200
+    assert live(TWO)[1]["geometry"]["air_gap"] == pytest.approx(new)
+    assert marks["geometry"]["air_gap"] == pytest.approx(old)
+    assert "live_behind" not in r.json() and "live_behind" not in parked.json()["parked"]
+    assert parked.json()["behind"] == ["geometry.air_gap"] and resumed.json()["behind"] == ["geometry.air_gap"]
+    assert tk.find(tid).get("live_behind") is None
+    assert files(c, tid) == before
+
+
+def test_a_second_sheet_write_does_not_restore_the_first_sheet_on_resume(site):
+    c = site
+    tid = taken(c, load=True, scope="die")
+    mine = c.hdr(ONE, **{"X-Take-Id": tid})
+    first = live(ONE)[1]["geometry"]["air_gap"] + 0.15
+    assert c.patch(f"/api/family/die/{DIE}/geometry", json={"keys": {"air_gap": first}}, headers=mine).status_code == 200
+    assert park(c, tid).status_code == 200 and resume(c, tid).status_code == 200
+    assert tk.find(tid).get("live_behind") is None
+    second = first + 0.15
+    mine = c.hdr(TWO, **{"X-Take-Id": tid})
+    assert c.patch(f"/api/family/die/{DIE}/geometry", json={"keys": {"air_gap": second}}, headers=mine).status_code == 200
+    before = files(c, tid)
+    assert park(c, tid, who=TWO).status_code == 200 and resume(c, tid, who=ONE).status_code == 200
+    assert live(ONE)[1]["geometry"]["air_gap"] == pytest.approx(second)
+    assert tk.find(tid).get("live_behind") is None
+    assert files(c, tid) == before
+
+
+def test_a_live_edit_of_the_same_sheet_key_is_kept(site):
+    c = site
+    tid = taken(c, load=True, scope="die")
+    mine = c.hdr(ONE, **{"X-Take-Id": tid})
+    edited = live(ONE)[1]["geometry"]["air_gap"] + 0.11
+    assert c.put("/api/geometry", json={"air_gap": edited}, headers=mine).status_code == 200
+    written = edited + 0.11
+    assert c.patch(f"/api/family/die/{DIE}/geometry", json={"keys": {"air_gap": written}}, headers=mine).status_code == 200
+    assert park(c, tid).status_code == 200 and resume(c, tid).status_code == 200
+    assert live(TWO)[1]["geometry"]["air_gap"] == pytest.approx(edited)
+
+
+def test_a_live_edit_of_another_key_survives_a_sheet_write(site):
+    c = site
+    tid = taken(c, load=True, scope="die")
+    mine = c.hdr(ONE, **{"X-Take-Id": tid})
+    old = live(ONE)[1]["geometry"]
+    edited = old["motor_length"] + 3
+    assert c.put("/api/geometry", json={"motor_length": edited}, headers=mine).status_code == 200
+    assert c.patch(f"/api/family/die/{DIE}/geometry", json={"keys": {"air_gap": old["air_gap"] + 0.15}}, headers=mine).status_code == 200
+    assert park(c, tid).status_code == 200
+    assert resume(c, tid).status_code == 200
+    now = live(TWO)[1]["geometry"]
+    assert now["air_gap"] == pytest.approx(old["air_gap"] + 0.15)
+    assert now["motor_length"] == pytest.approx(edited)
+
+
+def test_a_configuration_sheet_write_has_the_same_behind_protection(site):
+    c = site
+    from motor_ai_sim.routes import family
+    tid = taken(c, load=True)
+    mine = c.hdr(ONE, **{"X-Take-Id": tid})
+    old = live(ONE)[1]["geometry"]["motor_length"]
+    new = old + 4
+    assert c.patch(f"/api/family/config/{DIE}/{CFG}/free_keys", json={"keys": {"motor_length": new}}, headers=mine).status_code == 200
+    assert park(c, tid).status_code == 200 and resume(c, tid).status_code == 200
+    with W.use_workspace(W.workspace_for_identity(TWO)):
+        assert family._live_cfg()["geometry"]["motor_length"] == pytest.approx(new)
+
+
+def test_repeated_writes_before_one_park_keep_the_first_live_value_behind(site):
+    c = site
+    tid = taken(c, load=True, scope="die")
+    mine = c.hdr(ONE, **{"X-Take-Id": tid})
+    old = live(ONE)[1]["geometry"]["air_gap"]
+    for delta in (0.10, 0.15):
+        assert c.patch(f"/api/family/die/{DIE}/geometry", json={"keys": {"air_gap": old + delta}}, headers=mine).status_code == 200
+    assert "geometry.air_gap" in park(c, tid).json()["behind"]
+    assert resume(c, tid).status_code == 200
+    assert live(TWO)[1]["geometry"]["air_gap"] == pytest.approx(old + 0.15)
+
+
+def test_a_material_sheet_save_marks_the_old_assignment(site):
+    """The YAML seam also covers a configuration material written without a live load."""
+    from motor_ai_sim.routes import family
+    c = site
+    from motor_ai_sim import auth
+    caller = auth.caller_identity(c.hdr(ONE)["Authorization"])
+    tid = taken(c, load=True)
+    with W.use_workspace(W.workspace_for_identity(ONE)), W.use_caller(caller):
+        token = tk.set_request_take_id(tid)
+        try:
+            old = family.payload(DIE, CFG, None, None)["materials"]["slot_insulation"]
+            new = "Al2O3"
+            assert new != old
+            p = tk.dies_layer_dir(tid) / DIE / f"{CFG}.yaml"
+            assert W.is_agent_request() and family._in_take_layer(p)
+            assert family._cfg_file(DIE, CFG) == p
+            doc = family._load_yaml(p, "configuration")
+            doc.setdefault("materials", {})["slot_insulation"] = new
+            family._save_yaml(p, doc)
+        finally:
+            tk.reset_request_take_id(token)
+    r = park(c, tid)
+    assert r.status_code == 200 and "materials.slot_insulation" in r.json()["behind"]
+    assert resume(c, tid).status_code == 200
+    with W.use_workspace(W.workspace_for_identity(TWO)):
+        assert family._live_cfg()["materials"]["slot_insulation"] == new
+
+
+def test_a_winding_sheet_save_does_not_restore_the_old_live_winding(site):
+    from motor_ai_sim.routes import family
+    c = site
+    from motor_ai_sim import auth
+    caller = auth.caller_identity(c.hdr(ONE)["Authorization"])
+    # Give the configuration an explicit baseline so the loaded and saved
+    # winding have the same value before the later sheet write.
+    p = c.shared / f"{CFG}.yaml"
+    doc = yaml.safe_load(p.read_text(encoding="utf-8"))
+    doc["winding"]["layers"] = 1
+    p.write_text(yaml.safe_dump(doc, sort_keys=False), encoding="utf-8")
+    tid = taken(c, load=True)
+    old = live(ONE)[1]["winding"].get("layers")
+    assert old == 1
+    new = 2 if old != 2 else 1
+    with W.use_workspace(W.workspace_for_identity(ONE)), W.use_caller(caller):
+        token = tk.set_request_take_id(tid)
+        try:
+            p = tk.dies_layer_dir(tid) / DIE / f"{CFG}.yaml"
+            assert W.is_agent_request() and family._in_take_layer(p)
+            assert family._cfg_file(DIE, CFG) == p
+            doc = family._load_yaml(p, "configuration")
+            doc.setdefault("winding", {})["layers"] = new
+            family._save_yaml(p, doc)
+        finally:
+            tk.reset_request_take_id(token)
+    parked = park(c, tid)
+    assert parked.status_code == 200 and "winding.layers" in parked.json()["behind"]
+    r = resume(c, tid)
+    assert r.status_code == 200, r.text
+    assert live(TWO)[1]["winding"]["layers"] == new
+
+
+def test_a_saved_connection_excludes_the_old_simulation_mirror(site):
+    from motor_ai_sim.routes import family
+    from motor_ai_sim.winding import coils_per_phase, connection_label, slot_pole_counts
+    c = site
+    from motor_ai_sim import auth
+    caller = auth.caller_identity(c.hdr(ONE)["Authorization"])
+    tid = taken(c, load=True)
+    geo = live(ONE)[1]["geometry"]
+    old = live(ONE)[1]["winding"]["connection"]
+    coils = coils_per_phase(slot_pole_counts(geo)[0])
+    assert coils >= 2
+    new = connection_label(1, coils)
+    if new == old:
+        new = connection_label(coils, 1)
+    assert new != old
+    with W.use_workspace(W.workspace_for_identity(ONE)), W.use_caller(caller):
+        token = tk.set_request_take_id(tid)
+        try:
+            p = tk.dies_layer_dir(tid) / DIE / f"{CFG}.yaml"
+            assert W.is_agent_request() and family._in_take_layer(p)
+            assert family._cfg_file(DIE, CFG) == p
+            doc = family._load_yaml(p, "configuration")
+            doc.setdefault("winding", {})["connection"] = new
+            family._save_yaml(p, doc)
+        finally:
+            tk.reset_request_take_id(token)
+    before = files(c, tid)
+    r = park(c, tid)
+    assert r.status_code == 200 and {"winding.connection", "simulation.connection"} <= set(r.json()["behind"])
+    rec = tk.find(tid)["live"]
+    assert "connection" not in rec["winding"] and "connection" not in rec["simulation"]
+    r = resume(c, tid)
+    assert r.status_code == 200, r.text
+    now = live(TWO)[1]
+    assert now["winding"]["connection"] == new and now["simulation"]["connection"] == new
+    assert files(c, tid) == before
+
+
+def test_a_live_machine_save_does_not_mark_a_value_behind(site):
+    c = site
+    tid = taken(c, load=True)
+    mine = c.hdr(ONE, **{"X-Take-Id": tid})
+    old = live(ONE)[1]["geometry"]["motor_length"]
+    new = old + 4
+    assert c.put("/api/geometry", json={"motor_length": new}, headers=mine).status_code == 200
+    assert c.patch(f"/api/family/config/{DIE}/{CFG}/free_keys", json={"keys": {"motor_length": new}}, headers=mine).status_code == 200
+    assert tk.find(tid).get("live_behind") is None
+    assert park(c, tid).json()["behind"] == []
+
+
+def test_behind_marks_are_reported_and_drop_live_and_load_false_open_the_take(site):
+    c = site
+    tid = taken(c, load=True, scope="die")
+    mine = c.hdr(ONE, **{"X-Take-Id": tid})
+    old = live(ONE)[1]["geometry"]["air_gap"]
+    assert c.patch(f"/api/family/die/{DIE}/geometry", json={"keys": {"air_gap": old + 0.15}}, headers=mine).status_code == 200
+    parked = park(c, tid).json()["parked"]
+    assert "geometry.air_gap" in parked.get("behind", [])
+    assert code(c.post(f"/api/take/{tid}/discard", headers=c.hdr(TWO))) == (409, "parked")
+    opened = resume(c, tid, drop_live=True)
+    assert opened.status_code == 200 and "geometry.air_gap" in opened.json()["behind"]
+    assert live(TWO)[1]["geometry"]["air_gap"] == pytest.approx(old + 0.15)
+    assert park(c, tid, who=TWO).status_code == 200
+    assert resume(c, tid, who=ONE, load=False).status_code == 200
+    assert not live(ONE)[0].get("die")
+    assert code(c.post(f"/api/take/{tid}/discard", headers=c.hdr(TWO))) == (403, "not_holder")
+    assert c.post(f"/api/take/{tid}/discard", headers=c.hdr(ONE)).status_code == 200
+
+
 def test_the_cooling_fields_travel_with_the_motor(site):
     c = site
     tid = taken(c, load=True)
@@ -227,6 +451,132 @@ def test_a_resume_whose_motor_does_not_load_leaves_the_take_parked_with_all_it_k
     monkeypatch.setattr(rt, "_load_into_workspace", boom)
     assert resume(c, tid).status_code == 500
     assert tk.active() == [] and tk.find(tid)["status"] == "parked" and tk.find(tid)["live"] == kept and files(c, tid) == before
+
+
+def test_a_4xx_resume_names_both_exits_and_keeps_the_parked_record(site, monkeypatch):
+    from fastapi import HTTPException
+    from motor_ai_sim.routes import takes as rt
+    c = site
+    tid = taken(c, load=True, scope="die")
+    mine = c.hdr(ONE, **{"X-Take-Id": tid})
+    old = live(ONE)[1]["geometry"]["air_gap"]
+    assert c.patch(f"/api/family/die/{DIE}/geometry", json={"keys": {"air_gap": old + 0.15}}, headers=mine).status_code == 200
+    assert park(c, tid).status_code == 200
+    kept, before = tk.find(tid)["live"], files(c, tid)
+    old_marks, old_names = tk.find(tid).get("live_behind"), tk.find(tid).get("behind")
+    real = rt._load_into_workspace
+
+    def reject(*args, **kwargs):
+        tk.update(tid, live_behind={"geometry": {"air_gap": 123}}, behind=["wrong.key"])
+        raise HTTPException(422, detail="invalid combination")
+
+    monkeypatch.setattr(rt, "_load_into_workspace", reject)
+    refused = resume(c, tid)
+    assert code(refused) == (422, "live_not_loadable")
+    detail = refused.json()["detail"]
+    assert detail["reason"] == "invalid combination"
+    assert "drop_live: true" in detail["message"] and "load: false" in detail["message"]
+    assert tk.find(tid)["status"] == "parked" and tk.find(tid)["live"] == kept and files(c, tid) == before
+    assert tk.find(tid).get("live_behind") == old_marks and tk.find(tid).get("behind") == old_names
+    monkeypatch.setattr(rt, "_load_into_workspace", real)
+    assert resume(c, tid, drop_live=True).status_code == 200
+    assert park(c, tid, who=TWO).status_code == 200
+    monkeypatch.setattr(rt, "_load_into_workspace", reject)
+    assert resume(c, tid, who=ONE, load=False).status_code == 200
+    assert c.post(f"/api/take/{tid}/discard", headers=c.hdr(ONE)).status_code == 200
+
+
+def test_a_take_without_a_sheet_write_has_no_behind_fields(site):
+    from motor_ai_sim.routes import takes as rt
+    c = site
+    tid = taken(c, load=True)
+    assert tk.find(tid).get("live_behind") is None
+    with W.use_workspace(W.workspace_for_identity(ONE)), W.use_caller({"id": ONE, "is_admin": False, "role": "engineer"}):
+        expected = rt._live_record(tk.find(tid), None)
+    r = park(c, tid)
+    assert r.status_code == 200 and r.json()["behind"] == []
+    assert "behind" not in r.json()["parked"]
+    assert "behind" not in tk.find(tid)["live"]
+    assert tk.find(tid)["live"] == expected
+    assert resume(c, tid).status_code == 200
+
+
+def test_an_older_parked_record_can_be_opened_without_its_live_values(site, monkeypatch):
+    from fastapi import HTTPException
+    from motor_ai_sim.routes import takes as rt
+    c = site
+    tid = taken(c, load=True)
+    assert park(c, tid).status_code == 200
+    assert tk.find(tid).get("live_behind") is None
+    real = rt._load_into_workspace
+
+    def reject_kept(*args, **kwargs):
+        if kwargs.get("live"):
+            raise HTTPException(422, detail="kept record cannot load")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(rt, "_load_into_workspace", reject_kept)
+    assert code(resume(c, tid)) == (422, "live_not_loadable")
+    assert resume(c, tid, drop_live=True).status_code == 200
+    assert park(c, tid, who=TWO).status_code == 200
+    assert resume(c, tid, who=ONE, load=False).status_code == 200
+
+
+@pytest.mark.parametrize("escape", ({"drop_live": True}, {"load": False}))
+def test_invalid_legacy_overlay_can_be_resumed_and_discarded(site, escape):
+    c = site
+    tid = taken(c, load=True)
+    assert park(c, tid).status_code == 200
+    rec = tk.find(tid)["live"]
+    rec["geometry"]["air_gap"] = -1.0
+    tk.update(tid, live=rec)
+    before = files(c, tid)
+    r = resume(c, tid)
+    assert code(r) == (422, "live_not_loadable") and r.json()["detail"]["reason"]
+    assert tk.find(tid)["status"] == "parked" and tk.find(tid)["live"] == rec and files(c, tid) == before
+    assert code(c.post(f"/api/take/{tid}/discard", headers=c.hdr(TWO))) == (409, "parked")
+    opened = resume(c, tid, **escape)
+    assert opened.status_code == 200, opened.text
+    if escape.get("load") is False:
+        assert tk.find(tid)["live"] == rec and tk.find(tid)["loaded"] is False and files(c, tid) == before
+    assert code(c.post(f"/api/take/{tid}/discard", headers=c.hdr(ONE))) == (403, "not_holder")
+    assert c.post(f"/api/take/{tid}/discard", headers=c.hdr(TWO)).status_code == 200
+
+
+@pytest.mark.parametrize("context", ("unloaded", "other_motor", "other_config"))
+def test_unrelated_workspace_save_skips_payload(site, monkeypatch, context):
+    from motor_ai_sim.routes import family
+    c = site
+    tid = taken(c, load=context != "unloaded", scope="die")
+    with W.use_workspace(W.workspace_for_identity(ONE)), W.use_caller({"id": ONE, "is_admin": False, "role": "engineer"}):
+        token = tk.set_request_take_id(tid)
+        try:
+            p = tk.dies_layer_dir(tid) / DIE / f"{CFG}.yaml"
+            doc = family._load_yaml(p, "configuration")
+            doc["note_for_test"] = "saved"
+            if context == "other_motor":
+                monkeypatch.setattr(family, "_read_ctx", lambda: {"die": "Another Generic Die", "config": CFG})
+            elif context == "other_config":
+                monkeypatch.setattr(family, "_read_ctx", lambda: {"die": DIE, "config": CFG2})
+            monkeypatch.setattr(family, "payload", lambda *a, **k: pytest.fail("unloaded save called payload"))
+            family._save_yaml(p, doc)
+            assert family._load_yaml(p, "configuration")["note_for_test"] == "saved"
+        finally:
+            tk.reset_request_take_id(token)
+
+
+def test_bookkeeping_failure_does_not_stop_a_sheet_save(site, monkeypatch):
+    from motor_ai_sim.routes import takes as rt
+    c = site
+    tid = taken(c, load=True)
+    monkeypatch.setattr(rt, "_sheet_saved", lambda *a: (_ for _ in ()).throw(RuntimeError("bookkeeping unavailable")))
+    mine = c.hdr(ONE, **{"X-Take-Id": tid})
+    old = live(ONE)[1]["geometry"]["motor_length"]
+    r = c.patch(f"/api/family/config/{DIE}/{CFG}/free_keys", json={"keys": {"motor_length": old + 4}}, headers=mine)
+    assert r.status_code == 200, r.text
+    payload = c.get(f"/api/family/payload/{DIE}/{CFG}", headers=mine)
+    assert payload.status_code == 200, payload.text
+    assert payload.json()["geometry"]["motor_length"] == pytest.approx(old + 4)
 
 
 def test_a_running_job_keeps_the_take_on_its_account(site, monkeypatch):

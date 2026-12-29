@@ -75,8 +75,9 @@ def test_the_proposal_saves_nothing_by_itself(env):
     assert client.get(P + f"/offers/orders/{oid}/quotation", headers=h[SUP]).json()["import"]["id"] == imp["id"]
 
 
-def test_save_writes_his_quotes_and_save_and_submit_puts_them_in_the_order(env):
+def test_save_writes_his_quotes_and_save_and_submit_puts_them_in_the_order(env, monkeypatch):
     client, h, _a, oid = env
+    monkeypatch.setenv("MOTRES_DAILY_ONE_LETTER", "off")
     imp = _upload(client, h, oid).json()
     vals = {x["part_id"]: x["values"] for x in imp["lines"]}
     r = client.post(P + f"/offers/orders/{oid}/quotation/{imp['id']}/accept", headers=h[SUP], json={"lines": {"pt_cnc1": vals["pt_cnc1"]}})
@@ -92,6 +93,27 @@ def test_save_writes_his_quotes_and_save_and_submit_puts_them_in_the_order(env):
     bad = {**vals["pt_cnc1"], "currency": "GBP"}
     assert client.post(P + f"/offers/orders/{oid}/quotation/{imp['id']}/accept", headers=h[SUP], json={"lines": {"pt_cnc1": bad}}).status_code == 422
     assert client.post(P + f"/offers/orders/{oid}/quotation/{imp['id']}/accept", headers=h[SUP], json={"lines": {"pt_cnc2": vals["pt_cnc1"]}}).status_code == 422
+
+
+def test_save_and_submit_queues_the_original_price_audience_by_default(env, monkeypatch, tmp_path):
+    from motor_ai_sim.digest import notices
+    from motor_ai_sim.production import order_quotes, store
+    monkeypatch.delenv("MOTRES_DAILY_ONE_LETTER", raising=False)
+    monkeypatch.setenv("MOTRES_DIGEST_ROOT", str(tmp_path / "digests"))
+    sent = []
+    monkeypatch.setattr(order_quotes, "SEND", lambda *a, **k: sent.append((a, k)) or "sent")
+    client, h, _a, oid = env
+    imp = _upload(client, h, oid).json()
+    vals = {x["part_id"]: x["values"] for x in imp["lines"]}
+    r = client.post(P + f"/offers/orders/{oid}/quotation/{imp['id']}/accept", headers=h[SUP], json={"lines": {"pt_cnc1": vals["pt_cnc1"], "pt_mag": vals["pt_mag"]}, "submit": True})
+    assert r.status_code == 200, r.text
+    expected = set(order_quotes.recipients(store.load_file(D, C, "production.json")))
+    rows = notices.pending()
+    assert expected and len(rows) == len(expected)
+    assert {row["email"] for row in rows} == expected
+    assert all(row["kind"] == "price-change" and row["valid"]["order_id"] == oid for row in rows)
+    assert all(row["status"] == "pending" for row in rows)
+    assert MAILS == [] and sent == []
 
 
 def test_reads_are_capped_and_a_failed_read_counts(env, monkeypatch):

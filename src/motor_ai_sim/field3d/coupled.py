@@ -247,6 +247,24 @@ def _prepare(spec: Mapping[str, Any], progress: Callable[..., None],
     return session
 
 
+def _carry_bearing_warning(field: Mapping[str, Any], thermal: dict[str, Any],
+                           doc: dict[str, Any]) -> None:
+    """Place the final thermal warning once in both saved 3-D documents."""
+    warnings = [w for w in (field.get("warnings") or [])
+                if isinstance(w, dict) and w.get("code") in
+                ("bearing_card_missing", "bearing_loss_unresolved")]
+    if not warnings:
+        return
+    warning = warnings[0]
+    thermal["warnings"] = [warning]
+    thermal["bearings_status"] = ((field.get("cooling") or {})
+                                  .get("mech_losses") or {}).get("bearings_status")
+    doc["warnings"] = [w for w in (doc.get("warnings") or [])
+                       if not (isinstance(w, dict) and w.get("code") in
+                               ("bearing_card_missing", "bearing_loss_unresolved"))] + [warning]
+    doc.setdefault("thermal", {})["warnings"] = [warning]
+
+
 def solve(spec: Mapping[str, Any], out: Any,
           progress: Callable[..., None], cancelled: Callable[[], bool]) -> None:
     """Solve a 3-D point through the established coupled route and write it last."""
@@ -313,9 +331,10 @@ def solve(spec: Mapping[str, Any], out: Any,
                    "retained_state": dict(session.retained_state)}
         if mode == "continuous":
             thermal["continuous_rating"] = verdict.get("continuous_rating")
-        write_json(out.folder / "thermal.json", thermal)
         out.doc["thermal"] = {"file": "thermal.json", "passes": source.pass_count,
                               "heat_balance": source.latest_balance}
+        _carry_bearing_warning(source.latest_thermal, thermal, out.doc)
+        write_json(out.folder / "thermal.json", thermal)
     finally:
         close = getattr(session, "close", None)
         if callable(close):

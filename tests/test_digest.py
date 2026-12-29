@@ -48,6 +48,8 @@ def d(env, tmp_path, monkeypatch):                       # noqa: F811
     from motor_ai_sim.digest import store as DS
     from motor_ai_sim.production import models as PM
     from motor_ai_sim.production import store as PR
+    # Keep every historical send/access assertion as rollback coverage.
+    monkeypatch.setenv("MOTRES_DAILY_ONE_LETTER", "off")
     U = env["U"]
     monkeypatch.setenv("MOTRES_PROJECTS_ROOT", str(tmp_path / "projects"))
     monkeypatch.setenv("MOTRES_PRODUCTION_ROOT", str(tmp_path / "production"))
@@ -409,12 +411,12 @@ def _names(py: Path) -> set:
     return out
 
 
-def test_only_the_approval_module_can_reach_smtp_and_only_the_daily_jobs_call_the_automatic_send():
-    """Static guard: the package mails through ONE module; only the admin Send route and the CLI run import it."""
+def test_only_approval_and_daily_delivery_reach_mail_and_only_daily_jobs_send_automatically():
+    """Delivery remains in approval (rollback) and daily; building and HTTP refresh never send."""
     delivery = {"deliver", "smtplib", "send_message", "sendmail", "SMTP", "SMTP_SSL", "send_draft", "auto_send_draft", "run_daily",
                 "approval", "send"}
     reach = {py.name: _names(py) & delivery for py in sorted(SRC.glob("*.py"))}
-    assert {k for k, v in reach.items() if v} == {"approval.py", "routes.py", "__main__.py"}, reach
+    assert {k for k, v in reach.items() if v} == {"approval.py", "daily.py", "routes.py", "__main__.py"}, reach
     for scheduler in ("build.py", "collect.py", "store.py", "__init__.py"):
         assert not reach[scheduler], (scheduler, reach[scheduler])
     assert "mailing" not in _names(SRC / "__main__.py") and "mailing" not in _names(SRC / "store.py")

@@ -8672,6 +8672,9 @@ def _mech_loss_fields(sbres: dict, *, geo_override: Optional[dict],
     temperature: the bearing is as warm as the thermal map of THIS point says,
     never as another duty's (``mech_losses.bearing_temp_from_thermal``).
     """
+    from motor_ai_sim import bearings as _brg
+    status = "ok"
+    missing_cards = []
     try:
         if _BACKGROUND_RUN.get():
             return {}
@@ -8685,7 +8688,6 @@ def _mech_loss_fields(sbres: dict, *, geo_override: Optional[dict],
         from motor_ai_sim import mech_losses as _ml
 
         assignment, _die, _cfg = _ml.machine_bearings()
-        from motor_ai_sim import bearings as _brg
         if not _brg.has_bearings(assignment):
             return {}
         # The ROTATING mass THIS summary is being billed at — the very mass rows
@@ -8699,10 +8701,29 @@ def _mech_loss_fields(sbres: dict, *, geo_override: Optional[dict],
             geo_override=geo_override, rotor_mass_kg_=mass,
             geometry_fingerprint=sbres.get("geo_fingerprint"), point=point,
             resolve_machine=False)
+    except _brg.UnknownBearingError:
+        assignment = locals().get("assignment")
+        assignment = assignment if isinstance(assignment, dict) else {}
+        try:
+            named = [str(assignment[end]["card"]) for end in ("A", "B")
+                     if isinstance(assignment.get(end), dict) and assignment[end].get("card")]
+            available = set(_brg.list_bearings())
+            missing_cards = [name for name in dict.fromkeys(named) if name not in available]
+        except Exception:  # noqa: BLE001 - classification must not sink the run
+            missing_cards = []
+        status = "card_missing" if missing_cards else "unresolved"
+        return {"bearings_status": status,
+                "missing_cards": list(dict.fromkeys(missing_cards)),
+                "card_names": list(dict.fromkeys(locals().get("named", [])))}
     except Exception as exc:  # noqa: BLE001 — a bearing card must not sink a run
         log.warning("summary: the mechanical loss block could not be built (%s)",
-                    exc)
-        return {}
+                    type(exc).__name__)
+        assignment = locals().get("assignment")
+        assignment = assignment if isinstance(assignment, dict) else {}
+        return {"bearings_status": "unresolved",
+                "card_names": list(dict.fromkeys(
+                    str(assignment[end]["card"]) for end in ("A", "B")
+                    if isinstance(assignment.get(end), dict) and assignment[end].get("card")))}
     if not mech:
         return {}
 
@@ -8733,6 +8754,8 @@ def _mech_loss_fields(sbres: dict, *, geo_override: Optional[dict],
         p_shaft_net = p_mech - p_extra
         eta_shaft = float(efficiency) * max(0.0, 1.0 - x)
     return {
+        "bearings_status": status,
+        **({"missing_cards": missing_cards} if missing_cards else {}),
         "P_bearings_W": _round_w(p_brg, 2),
         "P_windage_W": _round_w(p_wind, 3),
         "P_mech_extra_W": _round_w(p_extra, 2),

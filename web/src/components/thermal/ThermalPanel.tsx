@@ -80,9 +80,11 @@ import {
 import type { CoolingInfo, PropSummary } from '../../lib/configuratorPropeller';
 import { fetchPropellers, fetchPropellerCoolingOptions, fetchPropellerThermalPoint } from '../../lib/propellerApi';
 import SolveGate from '../common/SolveGate';
+import BearingWarningAlert from '../common/BearingWarningAlert';
 
 // UI strings: locales/<lng>/thermal.json (docs/I18N.md).
 const tx = nsT('thermal');
+const txc = nsT('common');
 const API = (import.meta.env.VITE_API_URL ?? 'http://localhost:8001').replace(/\/$/, '');
 
 /* A hint used to be wrapped round each Select here, pushed under the menu with
@@ -263,8 +265,8 @@ const Tile: React.FC<{
   label: string; value: string; unit?: string; sub?: string; colour?: string;
   /** the second number of the same quantity — printed in `MEAN_INK` at the
    *  SAME size as the first, after a thin separator */
-  value2?: string; tooltip: string;
-}> = ({ label, value, unit, sub, colour = 'var(--text-0)', value2, tooltip }) => (
+  value2?: string; inlineLabel?: string; tooltip: string;
+}> = ({ label, value, unit, sub, colour = 'var(--text-0)', value2, inlineLabel, tooltip }) => (
   <Tooltip {...TIP_PROPS} title={tooltip} placement="top">
     <Box sx={{ p: 1, bgcolor: 'var(--panel-2)', border: '1px solid var(--app-bg)',
       borderRadius: 1, minWidth: 0, cursor: 'help' }}>
@@ -288,6 +290,7 @@ const Tile: React.FC<{
             {unit}
           </Typography>
         )}
+        {inlineLabel && <Typography component="span" sx={{ ml: 0.75, fontSize: 11, fontWeight: 500, fontFamily: 'inherit', overflowWrap: 'anywhere', borderBottom: '1px dotted var(--text-4)' }}>{inlineLabel}</Typography>}
       </Typography>
       {sub && (
         <Typography sx={{ fontSize: 9, color: 'var(--text-4)', fontFamily: 'monospace' }}>
@@ -534,6 +537,7 @@ const CoupledSection: React.FC = () => {
       </Box>
 
       {err && <Alert severity="error" sx={{ mt: 1, fontSize: 12 }}>{err}</Alert>}
+      <BearingWarningAlert warnings={(res as unknown as { warnings?: unknown } | null)?.warnings} />
 
       {res && (
         <Box sx={{ mt: 1 }}>
@@ -1803,6 +1807,7 @@ const ThermalPanel: React.FC = () => {
       </Paper>
 
       {err && <Alert severity="error" sx={{ mb: 1.5, fontSize: 12 }}>{err}</Alert>}
+      <BearingWarningAlert warnings={(res as unknown as { warnings?: unknown } | null)?.warnings} />
 
       {/* ── nothing solved: the cross-section itself ──────────────────────── */}
       {/* With no fresh solve of the loaded point: ITS OWN stored map if it has
@@ -1926,6 +1931,9 @@ const ThermalPanel: React.FC = () => {
                   sub={`${pct(split?.gap_pct, gapOutW)} / ${pct(split?.bore_pct, boreOutW)} of ${fmt(rotorW, 0)} W`}
                   colour={boreOutW >= 0.5 * rotorW ? 'var(--text-0)' : '#fbbf24'}
                   tooltip={`THE TWO WAYS OUT of the rotor on this 2-D section: ${fmt(gapOutW, 0)} W across the AIR GAP into the stator (${pct(split?.gap_pct, gapOutW)} of what it makes) and ${fmt(boreOutW, 0)} W off the BORE surface (${pct(split?.bore_pct, boreOutW)}).${showShaft ? ` Beside them, ${fmt(split?.axial_shaft_ends_W ?? budget.shaft_ends_W, 1)} W leaves AXIALLY down the ${shaftEnds?.sides ?? 2} exposed shaft end(s) — a lumped path out of the page, not a facet of this section, so it is not folded into either number.` : ''}${split?.closure_W != null ? ` They add back to the rotor's own generation to within ${fmt(split.closure_W, 2)} W.` : ''} Integrated on the solved mesh (machine watts). The rotor side makes ${fmt(rotorW, 0)} W (magnets, shaft, sleeve, rotor iron); ${fmt(rotorOutW, 0)} W of it leaves through the shaft — ${fmt(budget.bore_W, 0)} W through the bore${showShaft ? ` and ${fmt(budget.shaft_ends_W, 1)} W down the ${shaftEnds?.sides ?? 2} shaft end(s) sticking out of the housing` : ' (nothing sticks out of the housing, so there are no shaft ends to lose heat from — the rotor faces and the end windings turn inside it and have nowhere to send theirs)'} — and ${fmt(budget.gap_W, 0)} W crosses the air gap into the stator, through the sleeve. The housing removes ${fmt(budget.housing_W, 0)} W in total.${showOpen ? ` This machine has no housing: another ${fmt(budget.end_windings_W, 1)} W leaves off the end turns and ${fmt(budget.slot_channels_W, 1)} W out of the slot channels, straight into the wash without crossing any iron.` : ''} Balance closes to ${fmt(budget.residual_pct, 1)} % of the ${fmt(budget.losses_W, 0)} W of losses on the mesh. A rotor that must be cooled through the shaft wants the first number to be the big one.`} />
+              )}
+              {((res as unknown as { cooling?: { mech_losses?: { bearings_status?: string; P_mech_total_W?: number } } }).cooling?.mech_losses?.bearings_status === 'none_named') && (
+                <Tile label={txc('bearingWarning.mechanicalLoss')} value={fmt((res as unknown as { cooling?: { mech_losses?: { P_mech_total_W?: number } } }).cooling?.mech_losses?.P_mech_total_W, 1)} unit="W" inlineLabel={txc('bearingWarning.noneNamed')} tooltip={txc('bearingWarning.noneNamedTip')} />
               )}
               <Tile label={tx('totalLoss')} value={fmt(res.P_loss_total_W, 0)} unit="W"
                 sub={`Cu ${fmt(res.P_cu_W, 0)} · Fe ${fmt(res.P_fe_W, 0)}`}

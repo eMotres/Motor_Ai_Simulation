@@ -1269,6 +1269,13 @@ def _save_yaml(p: Path, d: dict, history_note: Optional[str] = None) -> None:
         except HTTPException:
             tmp.unlink(missing_ok=True)
             raise
+    _behind_snapshot = None
+    if _in_take_layer(p):
+        try:
+            from motor_ai_sim.routes import takes as _take_routes
+            _behind_snapshot = _take_routes._sheet_snapshot(p)
+        except Exception:  # noqa: BLE001 - bookkeeping must not stop a sheet save
+            log.exception("take live-behind snapshot failed (save proceeds)")
     # ── Catalog history ──────────────────────────────────────────────────────
     # config/dies is NOT under git, and the ripple-optimized 150 was only
     # recoverable through an optimizer side-effect (incident 2026-08-24).
@@ -1304,6 +1311,11 @@ def _save_yaml(p: Path, d: dict, history_note: Optional[str] = None) -> None:
         log.exception("catalog history snapshot failed (save proceeds)")
     _replace_with_retry(tmp, p)
     _take_refresh(p)
+    if _behind_snapshot is not None:
+        try:
+            _take_routes._sheet_saved(_behind_snapshot)
+        except Exception:  # noqa: BLE001 - bookkeeping must not stop a sheet save
+            log.exception("take live-behind update failed (save proceeds)")
 
 
 def _replace_with_retry(tmp: Path, p: Path) -> None:
@@ -5139,6 +5151,15 @@ def record_duty_result(req: DutyResult, _w: dict = Depends(require_catalog_write
     if found is None:
         raise HTTPException(404, detail=f"duty '{req.duty}' not found in {die}/{cfg}")
     _check_result_destination(die, cfg, req.geo_sig, "a duty result")
+    # This route writes the configuration YAML directly, outside the compact
+    # duty-results ledger. Apply the same status guard before either store moves.
+    from motor_ai_sim import duty_results as _dr
+    _bearing_refusal = _dr._bearing_loss_refuses(req.result)
+    if _bearing_refusal:
+        _code, _message = _bearing_refusal.split(": ", 1)
+        return {"ok": False, "recorded": False,
+                "not_recorded": {"code": _code, "message": _message,
+                                 "bearing_node_off": _dr._bearing_node_off(req.result)}}
     res = _clean_result(req.result)
     res["recorded_at"] = datetime.now().isoformat(timespec="seconds")
     _drive = _drive_of(req.drive)

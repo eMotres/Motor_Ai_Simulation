@@ -32,6 +32,8 @@ def env(_scope_env, tmp_path, monkeypatch):
     from motor_ai_sim import auth_email
     from motor_ai_sim.directory import service
     from motor_ai_sim.production import order_quotes
+    # Existing immediate-mail assertions exercise the rollback mode.
+    monkeypatch.setenv("MOTRES_DAILY_ONE_LETTER", "off")
     monkeypatch.setenv("MOTRES_DIRECTORY_ROOT", str(tmp_path / "directory"))
     monkeypatch.setattr(auth_email, "smtp_configured", lambda: True)
     MAILS.clear()

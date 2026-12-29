@@ -114,13 +114,18 @@ def build_project(user: dict, project_id: str, project: dict, *, base: str) -> t
     return SUBJECT_PROJECT.format(title=title), "\n".join(lines)
 
 
-def _send(subject: str, body: str, submitter: dict) -> bool:
+def _send(subject: str, body: str, submitter: dict, project_id: str = "") -> bool:
     to = owner_address()
     if not to or "@" not in to:
         return False
     if str(submitter.get("email") or "").strip().lower() == to.lower():
         return False                                        # the owner's own action needs no mail to himself
     from motor_ai_sim import auth_email as E
+    from motor_ai_sim.digest import notices
+    if notices.enabled():
+        notices.enqueue(to, "owner-decision", subject, body, project_id=project_id,
+                        identity=f"decision:{subject}:{body}", valid={"project_id": project_id} if project_id else {})
+        return True
     return bool(E.send(to, subject, body, kind="owner-decision"))
 
 
@@ -135,7 +140,7 @@ def spec_submitted(user: dict, project_id: str, version: dict, project: Optional
             prev = store.load_json(project_id, f"spec/v{n - 1}.json", None)
             changed = OQE.changed_fields((prev or {}).get("draft"), version.get("draft") or {}) if isinstance(prev, dict) else None
         subject, body = build_spec(user, project_id, version, project or {}, base=E.app_url(), changed=changed)
-        return _send(subject, body, user)
+        return _send(subject, body, user, project_id)
     except Exception:                                       # noqa: BLE001 - never block the submit
         log.warning("owner decision mail for the specification submit of %s failed", project_id, exc_info=True)
         return False
@@ -149,7 +154,7 @@ def project_created(user: dict, project_id: str, project: Optional[dict] = None)
         if access.is_engineer(user):
             return False
         subject, body = build_project(user, project_id, project or store.get_project(project_id) or {}, base=E.app_url())
-        return _send(subject, body, user)
+        return _send(subject, body, user, project_id)
     except Exception:                                       # noqa: BLE001 - never block the project
         log.warning("owner decision mail for the new project %s failed", project_id, exc_info=True)
         return False
@@ -249,7 +254,7 @@ def send_unsubmitted(now: Optional[float] = None, hours: float = STALE_HOURS) ->
                 continue
             try:
                 subject, body = build_unsubmitted(row, base=E.app_url())
-                if _send(subject, body, {"email": row["who"]}):
+                if _send(subject, body, {"email": row["who"]}, row["id"]):
                     store.save_json(row["id"], NOTICE_FILE, {"fingerprint": row["fingerprint"], "sent_at": _time.strftime("%Y-%m-%dT%H:%M:%SZ", _time.gmtime())})
                     sent.append(row["id"])
             except Exception:                               # noqa: BLE001 - one project never stops the others

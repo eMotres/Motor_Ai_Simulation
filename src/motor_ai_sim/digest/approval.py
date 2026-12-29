@@ -90,6 +90,23 @@ def send_draft(draft_id: str, *, approved_by: str, content_hash: str, deliver: C
     who = str(approved_by or "").strip().lower()
     if not _EMAIL_RE.match(who):
         raise ApprovalError("approval_required", "A digest is sent only on an explicit approval by a named admin.")
+    from motor_ai_sim.digest.daily import enabled
+    if enabled():
+        queued = {}
+        def claim(draft):
+            if draft.get("status") not in DS.OPEN_STATUSES:
+                raise ApprovalError("not_pending")
+            if content_hash != B.content_hash(draft):
+                raise ApprovalError("content_changed", "The text changed since you previewed it.")
+            if DS.get_settings(draft["scope"])["mode"] == "off":
+                raise ApprovalError("mode_off")
+            draft["daily_approved"] = {"at": DS.iso(now()), "by": who}
+            draft["opened"] = draft.get("opened") or {"at": DS.iso(now()), "by": who}
+            queued.update(draft)
+        if DS.update_draft(draft_id, claim) is None:
+            raise ApprovalError("not_found")
+        draft = queued
+        return {"sent": 0, "queued": len(draft.get("recipients") or []), "failed": 0, "skipped": [], "aborted": ""}
     return _send(draft_id, who, content_hash, deliver=deliver, now=now, sleep=sleep, delay_s=delay_s, base_url=base_url, sender=sender)
 
 
@@ -255,7 +272,7 @@ def _auto_one(draft_id: str, scope: str, deliver: Callable, **kw) -> dict:
 def run_daily(now: Optional[float] = None, *, scopes: Optional[list] = None, write: bool = True, send: bool = True,
               results: Callable[[str, str], dict] = C.stored_results, deliver: Optional[Callable] = None,
               sleep: Callable[[float], None] = time.sleep, delay_s: float = AUTO_DELAY_S, base_url: Optional[str] = None,
-              sender: str = "") -> list[dict]:
+              sender: str = "", owner_report=None) -> list[dict]:
     """THE scheduled run (owner 2026-10-28): make the due drafts, then send each one whose group is in mode ``auto``.
 
     Called only by the daily jobs - the owner report's step 1 and ``python -m motor_ai_sim.digest run`` - never by a page load or
@@ -265,8 +282,20 @@ def run_daily(now: Optional[float] = None, *, scopes: Optional[list] = None, wri
 
     Returns the rows of ``build.run``; a row whose draft was handled automatically carries ``auto`` = the result of that send."""
     now = time.time() if now is None else now
+    from motor_ai_sim.digest.daily import enabled as _daily_enabled, _reconcile_closed
+    if _daily_enabled() and write:
+        _reconcile_closed()
     rows = B.run(now, scopes=scopes, write=write, results=results)
     if not (write and send):
+        return rows
+    # The consolidated campaign is the default.  Keep the historical group
+    # sender intact behind the explicit rollback switch.
+    from motor_ai_sim.digest.daily import run as _daily_run
+    if _daily_enabled():
+        if deliver is None and not E.smtp_configured():
+            return rows
+        rows.append({"daily": _daily_run(rows, now=now, deliver=deliver, sleep=sleep, delay_s=delay_s,
+                                          base_url=base_url, sender=sender, owner_report=owner_report)})
         return rows
     for row in rows:
         did, scope = row.get("draft_id"), row.get("scope")

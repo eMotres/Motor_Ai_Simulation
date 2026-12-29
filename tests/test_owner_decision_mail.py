@@ -14,6 +14,7 @@ OWNER = "owner@example.test"
 
 @pytest.fixture
 def env(tmp_path, monkeypatch):
+    monkeypatch.setenv("MOTRES_DAILY_ONE_LETTER", "off")  # legacy immediate-mail assertions
     monkeypatch.setenv("MOTRES_PROJECTS_ROOT", str(tmp_path / "projects"))
     monkeypatch.setenv("OWNER_DECISION_EMAIL", OWNER)
     monkeypatch.setattr(routes.platform_agreement, "require_accepted", lambda user: None)

@@ -94,7 +94,7 @@ def read_obj(data: bytes) -> list[dict]:
         if not len(v) or f.size != 6 * len(rows[b"f"]):
             raise ViewError("the OBJ has a body without triangles and normals")
         pairs, idx = np.unique(f.reshape(-1, 2) - (v0, n0), axis=0, return_inverse=True)
-        out.append(dict(pos=v[pairs[:, 0]], nrm=vn[pairs[:, 1]], idx=idx.reshape(-1), box=np.r_[v.min(0), v.max(0)]))
+        out.append(dict(name=chunk.split(b"\n", 1)[0].decode(errors="replace").strip(), pos=v[pairs[:, 0]], nrm=vn[pairs[:, 1]], idx=idx.reshape(-1), box=np.r_[v.min(0), v.max(0)]))
         v0, n0 = v0 + len(v), n0 + len(vn)
     return out
 
@@ -104,14 +104,23 @@ def volume(mesh: dict) -> float:
     return abs(float(np.einsum("ij,ij->i", a, np.cross(b, c)).sum())) / 6
 
 
-def light_view(glb: bytes, fine: bytes, coarse: bytes | None = None) -> tuple[bytes, dict]:
+def light_view(glb: bytes, fine: bytes, coarse: bytes | None = None, *, missing_fine=(), missing_coarse=()) -> tuple[bytes, dict]:
     doc, blob = read_glb(glb)
     found = bodies(doc)
-    lists = [read_obj(x) for x in (fine, coarse) if x]
-    for objs in lists:
-        if len(objs) != len(found):
-            raise ViewError("the GLB has %d bodies, the OBJ %d" % (len(found), len(objs)))
-    boxes = [np.array([o["box"] for o in objs]) for objs in lists]
+    lists = [read_obj(fine)] + ([read_obj(coarse)] if coarse is not None else [])
+    missing = (set(missing_fine), set(missing_coarse))
+    if coarse is None and missing[1]:
+        raise ViewError("coarse OBJ omission was reported without a coarse OBJ")
+    for objs, allowed in zip(lists, missing):
+        for name in allowed:
+            if sum(body["name"] == name for body in found) != 1:
+                raise ViewError("the omitted OBJ body must name exactly one GLB body: %s" % name)
+            if any(obj["name"] == name for obj in objs):
+                raise ViewError("the OBJ contains the body reported as omitted: %s" % name)
+        if len(objs) != len(found) - len(allowed):
+            absent = sorted({body["name"] for body in found} - {obj["name"] for obj in objs})
+            raise ViewError("the GLB has %d bodies, the OBJ %d; missing candidates: %s; reported omissions: %s" %
+                            (len(found), len(objs), ", ".join(absent) or "unknown", ", ".join(sorted(allowed)) or "none"))
 
     def read(acc: int) -> np.ndarray:
         a = doc["accessors"][acc]
@@ -120,6 +129,39 @@ def light_view(glb: bytes, fine: bytes, coarse: bytes | None = None) -> tuple[by
         start = view.get("byteOffset", 0) + a.get("byteOffset", 0)
         return np.ndarray((a["count"], wide), kind, blob, start, (view.get("byteStride") or wide * kind.itemsize, kind.itemsize))
 
+    boxes = []
+    for body in found:
+        src = doc["meshes"][body["mesh"]]
+        points = [read(p["attributes"]["POSITION"]) for p in src["primitives"]]
+        if not points or not any(len(p) for p in points):
+            raise ViewError("%s has no GLB vertices" % body["name"])
+        pts = np.vstack(points)
+        m = body["matrix"]
+        boxes.append(np.r_[*(pts @ m[:3, :3].T + m[:3, 3]).min(0), *(pts @ m[:3, :3].T + m[:3, 3]).max(0)])
+    matches = []
+    for objs, allowed in zip(lists, missing):
+        used = set()
+        row = []
+        for body, box in zip(found, boxes):
+            if body["name"] in allowed:
+                row.append(None)
+                continue
+            off = np.abs(np.asarray([o["box"] for o in objs]) - box).max(axis=1)
+            order = np.argsort(off)
+            j = next((int(i) for i in order if int(i) not in used), None)
+            if j is None:
+                raise ViewError("%s of the GLB has no unused OBJ body" % body["name"])
+            used.add(j)
+            if off[j] > SAME_BOX_MM:
+                raise ViewError("%s of the GLB is not in the OBJ (%.3f mm)" % (body["name"], off[j]))
+            row.append(objs[j])
+        if len(used) != len(objs):
+            raise ViewError("the OBJ has unmatched bodies")
+        matches.append(row)
+
+    # A GLB mesh may have several placed instances. A missing fine instance makes
+    # the original GLB mesh the deterministic source for every such instance.
+    fallback_meshes = {body["mesh"] for body, obj in zip(found, matches[0]) if obj is None}
     accessors, views, parts, meshes, materials, nodes = [], [], [], {}, doc.get("materials") or [], []
     size = drawn = 0
 
@@ -141,21 +183,25 @@ def light_view(glb: bytes, fine: bytes, coarse: bytes | None = None) -> tuple[by
             prim["material"] = material
         return prim
 
-    def own_colours(prims: list[dict]) -> tuple[list[dict], int]:
+    def own_colours(prims: list[dict], name: str) -> tuple[list[dict], int]:
         """The surfaces of the GLB as they are, one per primitive, and their triangles."""
         made, tris = [], 0
         for p in prims:
             at = p["attributes"]
             pos = np.ascontiguousarray(read(at["POSITION"]))
             idx = read(p["indices"]) if "indices" in p else np.arange(len(pos))
+            if (p.get("mode", 4) != 4 or len(pos) == 0 or not np.isfinite(pos).all()
+                    or idx.size < 3 or idx.size % 3 or np.any(idx >= len(pos))):
+                raise ViewError("%s has no valid GLB triangles" % name)
             made.append(surface(pos, np.ascontiguousarray(read(at["NORMAL"])) if "NORMAL" in at else None, idx, p.get("material")))
             tris += idx.size // 3
         return made, tris
 
-    for body in found:
-        if body["mesh"] not in meshes and len({p.get("material") for p in doc["meshes"][body["mesh"]]["primitives"]}) > 1:
+    for body_index, body in enumerate(found):
+        if body["mesh"] not in meshes and (body["mesh"] in fallback_meshes or
+                len({p.get("material") for p in doc["meshes"][body["mesh"]]["primitives"]}) > 1):
             src = doc["meshes"][body["mesh"]]
-            made, tris = own_colours(src["primitives"])
+            made, tris = own_colours(src["primitives"], body["name"])
             meshes[body["mesh"]] = (len(meshes), dict(name=src.get("name", ""), primitives=made), tris, False)
         if body["mesh"] not in meshes:
             src = doc["meshes"][body["mesh"]]
@@ -164,22 +210,26 @@ def light_view(glb: bytes, fine: bytes, coarse: bytes | None = None) -> tuple[by
             pts = np.vstack([read(p["attributes"]["POSITION"]) for p in prims]) @ m[:3, :3].T + m[:3, 3]
             box = np.r_[pts.min(0), pts.max(0)]
             pick, small = None, False
-            for objs, bx in zip(lists, boxes):
-                off = np.abs(bx - box).max(axis=1)
-                j = int(off.argmin())
-                if off[j] > SAME_BOX_MM:
-                    raise ViewError("%s of the GLB is not in the OBJ (%.3f mm)" % (body["name"], off[j]))
+            for row in matches:
+                pick0 = row[body_index]
+                if pick0 is None:
+                    continue
+                j = pick0
                 if pick is None:
-                    pick = objs[j]
+                    pick = j
                     small = volume(pick) < SMALL_MM3
                 elif small:
-                    pick = objs[j]
-            r = np.linalg.inv(m)
-            pos = (pick["pos"] @ r[:3, :3].T + r[:3, 3]).astype("<f4")
-            nrm = pick["nrm"] @ r[:3, :3].T
-            nrm = (nrm / np.maximum(np.linalg.norm(nrm, axis=1, keepdims=True), 1e-12)).astype("<f4")
-            prim = surface(pos, nrm, pick["idx"], prims[0].get("material"))
-            meshes[body["mesh"]] = (len(meshes), dict(name=src.get("name", ""), primitives=[prim]), len(pick["idx"]) // 3, small)
+                    pick = j
+            if pick is None:
+                made, tris = own_colours(prims, body["name"])
+                meshes[body["mesh"]] = (len(meshes), dict(name=src.get("name", ""), primitives=made), tris, False)
+            else:
+                r = np.linalg.inv(m)
+                pos = (pick["pos"] @ r[:3, :3].T + r[:3, 3]).astype("<f4")
+                nrm = pick["nrm"] @ r[:3, :3].T
+                nrm = (nrm / np.maximum(np.linalg.norm(nrm, axis=1, keepdims=True), 1e-12)).astype("<f4")
+                prim = surface(pos, nrm, pick["idx"], prims[0].get("material"))
+                meshes[body["mesh"]] = (len(meshes), dict(name=src.get("name", ""), primitives=[prim]), len(pick["idx"]) // 3, small)
         k, _, tris, small = meshes[body["mesh"]]
         drawn += tris
         name = "Part_%d" % (len(nodes) + 1)
@@ -193,7 +243,10 @@ def light_view(glb: bytes, fine: bytes, coarse: bytes | None = None) -> tuple[by
                bufferViews=views, buffers=[dict(byteLength=size)])
     if materials:
         out["materials"] = materials
-    return write_glb(out, b"".join(parts)), dict(bodies=len(found), meshes=len(meshes), triangles=drawn)
+    info = dict(bodies=len(found), meshes=len(meshes), triangles=drawn)
+    if fallback_meshes:
+        info["glb_fallback_bodies"] = [body["name"] for body in found if body["mesh"] in fallback_meshes]
+    return write_glb(out, b"".join(parts)), info
 
 
 def main(argv=None) -> int:

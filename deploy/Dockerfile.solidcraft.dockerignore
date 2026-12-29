@@ -2,3 +2,4 @@
 *
 !src/motor_ai_sim/cad/__init__.py
 !src/motor_ai_sim/cad/solidcraft*.py
+!src/motor_ai_sim/cad/profile_lock.py

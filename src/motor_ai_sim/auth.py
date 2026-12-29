@@ -317,6 +317,7 @@ def agent_take_route(method: str, path: str, email: str, take_id: str) -> bool:
 _AGENT_CAD_MODEL_ROUTES = (
     ("GET", re.compile(r"^/api/cad-editor/models$")),
     ("GET", re.compile(r"^/api/cad-editor/models/[A-Za-z0-9][A-Za-z0-9_.-]{0,127}/history$")),
+    ("GET", re.compile(r"^/api/cad-editor/models/[A-Za-z0-9][A-Za-z0-9_.-]{0,127}/profile$")),
     ("GET", re.compile(r"^/api/cad-editor/models/[A-Za-z0-9][A-Za-z0-9_.-]{0,127}/versions/v\d{4}\.sc/file$")),
     ("PUT", re.compile(r"^/api/cad-editor/models/[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")),
     ("POST", re.compile(r"^/api/cad-editor/models/[A-Za-z0-9][A-Za-z0-9_.-]{0,127}/return$")),

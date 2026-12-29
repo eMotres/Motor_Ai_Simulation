@@ -4,6 +4,7 @@ import copy
 import hashlib
 import json
 import logging
+import os
 import math
 import re
 from datetime import datetime, timezone
@@ -572,7 +573,13 @@ def _notify_staff(subject: str, project_id: str, user: dict) -> None:
         project = store.get_project(project_id) or {}
         body = "\n".join((subject, "", f"Project: {project.get('title') or project_id}", f"Company: {project.get('customer_org') or '-'}",
                           f"Account: {_email(user)}", "", f"{E.app_url()}/projects/{project_id}/specification", ""))
-        E.send(to, f"[AeroStator] {subject}: {project.get('title') or project_id}, {_mail_who(project, user)}", body, kind="project-admin")
+        mail_subject = f"[AeroStator] {subject}: {project.get('title') or project_id}, {_mail_who(project, user)}"
+        from motor_ai_sim.digest import notices
+        if notices.enabled():
+            notices.enqueue(to, "project-admin", mail_subject, body, project_id=project_id,
+                            identity=f"staff:{subject}:{project_id}:{body}", valid={"project_id": project_id})
+        else:
+            E.send(to, mail_subject, body, kind="project-admin")
     except Exception:                                       # noqa: BLE001 - never block the customer
         log.warning("project mail to staff failed for %s", project_id, exc_info=True)
 
@@ -1780,14 +1787,27 @@ def _notify_added_member(project_id: str, email: str, user: dict) -> None:
         log.warning("member notice suppressed because recipient policy is unavailable")
         return
     try:
+        can_mail_now = True
         if not access.is_engineer(user):
             day = (who, models.now()[:10])
             if _added_notices.get(day, 0) >= _ADDED_NOTICE_DAY_MAX:
-                return
-            _added_notices[day] = _added_notices.get(day, 0) + 1
+                can_mail_now = False
+            else:
+                _added_notices[day] = _added_notices.get(day, 0) + 1
         from motor_ai_sim import auth_email as E
         subject, body = _added_notice_text(store.get_project(project_id) or {}, project_id, who, E.app_url())
-        E.send(email, subject, body, kind="project-member")
+        from motor_ai_sim.digest import notices
+        if notices.enabled():
+            if notices.claim_first_invitation(email) and can_mail_now:
+                if not E.send(email, subject, body, kind="project-member"):
+                    notices.enqueue(email, "project-member", subject, body, project_id=project_id,
+                                    identity=f"member:{project_id}:{email}", valid={"project_id": project_id, "member": True})
+            else:
+                notices.enqueue(email, "project-member", subject, body, project_id=project_id,
+                                identity=f"member:{project_id}:{email}", valid={"project_id": project_id, "member": True})
+        else:
+            if can_mail_now:
+                E.send(email, subject, body, kind="project-member")
     except Exception:                                       # noqa: BLE001 - never block the add
         log.warning("member notice failed for %s", project_id, exc_info=True)
 

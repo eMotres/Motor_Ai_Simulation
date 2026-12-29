@@ -542,6 +542,7 @@
     "reload": "刷新"
   },
   "digest": {
+    "dailyStatus": {"planned": "已计划", "pending": "等待发送", "failed": "发送失败", "sent": "已发送", "skipped": "已跳过", "withheld": "等待审核", "attempt": "发送状态待确认"},
     "button": "邮件更新：{how}",
     "short": "邮件更新",
     "title": "邮件更新",
@@ -611,6 +612,11 @@
       "notReceiving": "不接收",
       "noSmtp": "此服务器未配置邮件（SMTP）。",
       "send": "发送...",
+      "sendNextDaily": "发送到下一封每日邮件...",
+      "queuedDone": "已加入下一封每日邮件：{sent}，失败：{failed}，跳过：{skipped}。",
+      "retry": "重试",
+      "dayLabel": "摘要日期",
+      "pending": "待处理",
       "discard": "丢弃",
       "confirmTitle": "发送此摘要？",
       "confirmBody": "您预览的文本将发送给“{title}”的 {count} 位收件人。此操作无法撤销。",
@@ -624,6 +630,16 @@
       "discardedLine": "由 {by} 丢弃，{at}",
       "itemsCount": "{count} 条",
       "previewFirst": "请先预览文本，再批准。",
+      "dailyTitle": "每日邮件",
+      "dailyPeople": "{count} 位收件人及其分组",
+      "dailyOff": "每日一封模式已关闭；显示旧版摘要记录。",
+      "sectionCount": "{count} 个分组",
+      "dailySent": "已发送 {at}",
+      "preview": "预览",
+      "nextDaily": "将进入收件人的下一封每日邮件",
+      "confirmNextDaily": "将此文本加入“{title}”的 {count} 位收件人的下一封每日邮件。",
+      "confirmQueue": "加入下一封每日邮件",
+      "noSections": "没有分组",
       "partialNote": "已发送 {sent} 位，{failed} 位失败。再次发送只会重试失败的收件人，或选择丢弃。"
     },
     "recipientsCount": "{count} 位收件人"
@@ -1172,5 +1188,6 @@
   },
   "contextFollow": { "moved": "{from} 已重命名为 {to}，当前打开的电机已跟随。", "gone": "{from} 已不在目录中，当前未选择电机。" },
   "saveRefused": {"title": "未保存", "newDie": "屏幕上的电机与型号 {die} 的叠片不同。未写入任何内容。", "build": "屏幕上的电机不是此配置的构型。未写入任何内容。", "other": "保存未成功：{reason}", "next": "更改叠片须在负责人确认后由结构会话完成。要继续使用此电机，请重新加载该配置自己的构型。", "sync": "型号底表未跟随您最近的修改：{reason}", "sheetPlan": "型号 {die} 的底表将采用以下数值：", "sheetButton": "将这些数值写入型号 {die} 的底表", "sheetLocked": "型号 {die} 已锁定。请先在“电机”中解锁，然后再次点击保存。", "sheetShared": "型号 {die} 还包含配置 {names}。修改其底表会同时改变这些配置：须在负责人确认后由结构会话完成。", "sheetNo": "无法在此写入底表：{reason}", "sheetDropped": "底表不接收这些项（属于配置或为派生项）：{keys}", "sheetFailed": "底表未写入：{reason}", "close": "关闭"},
-  "modeStrip": {"modeTip": "此配置的模式。选择另一个会加载其工况点和最近保存的结果，不进行计算。", "newMode": "新模式", "shortTime": "短时", "changed": "工况点已更改", "onPoint": "与工况点一致", "changedTip": "设定与已保存的工况点（{point}）不同。保存会将其写入。", "onPointTip": "设定与已保存的工况点一致。", "save": "保存到 {duty}", "notSaved": "保存到 {duty}：未保存"}
+  "modeStrip": {"modeTip": "此配置的模式。选择另一个会加载其工况点和最近保存的结果，不进行计算。", "newMode": "新模式", "shortTime": "短时", "changed": "工况点已更改", "onPoint": "与工况点一致", "changedTip": "设定与已保存的工况点（{point}）不同。保存会将其写入。", "onPointTip": "设定与已保存的工况点一致。", "save": "保存到 {duty}", "notSaved": "保存到 {duty}：未保存"},
+  "bearingWarning": {"bearing_card_missing": "缺少轴承卡片；结果未保存", "bearing_loss_unresolved": "轴承损耗无法计算；结果未保存", "cards": "（{cards}）", "detail": "此结果未包含轴承摩擦、轴承散热路径及风阻损耗。", "detailPathOff": "此结果未包含轴承摩擦及风阻损耗；调用方已关闭轴承散热路径。", "mechanicalLoss": "机械损耗", "noneNamed": "轴承：未指定", "noneNamedTip": "此机器未指定轴承。轴承摩擦损耗未知，并非零；未建立轴承散热路径。风阻损耗在可计算时单独列出。"}
 }

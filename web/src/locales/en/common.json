@@ -542,6 +542,7 @@
     "reload": "Reload"
   },
   "digest": {
+    "dailyStatus": {"planned": "Planned", "pending": "Waiting", "failed": "Delivery failed", "sent": "Sent", "skipped": "Skipped", "withheld": "Held for review", "attempt": "Delivery needs review"},
     "button": "Updates: {how}",
     "short": "Updates",
     "title": "Updates by e-mail",
@@ -611,6 +612,11 @@
       "notReceiving": "Not receiving",
       "noSmtp": "E-mail (SMTP) is not configured on this server.",
       "send": "Send...",
+      "sendNextDaily": "Send in next daily letter...",
+      "queuedDone": "Queued for the next daily letter: {sent}, failed: {failed}, skipped: {skipped}.",
+      "retry": "Retry",
+      "dayLabel": "Digest day",
+      "pending": "Pending",
       "discard": "Discard",
       "confirmTitle": "Send this digest?",
       "confirmBody": "The text you previewed goes to {count} recipients of \"{title}\". This cannot be undone.",
@@ -624,6 +630,16 @@
       "discardedLine": "discarded by {by}, {at}",
       "itemsCount": "{count, plural, one {# item} other {# items}}",
       "previewFirst": "Preview the text first, then approve it.",
+      "dailyTitle": "Daily letters",
+      "dailyPeople": "{count} people and their sections",
+      "dailyOff": "Daily one-letter mode is off; showing the legacy digest audit.",
+      "sectionCount": "{count} sections",
+      "dailySent": "sent {at}",
+      "preview": "Preview",
+      "nextDaily": "Goes into the recipient's next daily letter",
+      "confirmNextDaily": "Queue this text for the next daily letter of {count} recipients of \"{title}\".",
+      "confirmQueue": "Queue next daily",
+      "noSections": "No sections",
       "partialNote": "Sent to {sent}, failed for {failed}. Send again to retry only the failed ones, or discard."
     },
     "recipientsCount": "{count, plural, one {# recipient} other {# recipients}}"
@@ -1172,5 +1188,6 @@
   },
   "contextFollow": { "moved": "{from} was renamed to {to}. The open motor now follows it.", "gone": "{from} is no longer in the catalog. No motor is selected." },
   "saveRefused": {"title": "Not saved", "newDie": "The machine on screen is another lamination than die {die}. Nothing was written.", "build": "The machine on screen is not the build of this configuration. Nothing was written.", "other": "The save did not go through: {reason}", "next": "A change of the sheet is made by the structure session after the owner's yes. To go on with this motor, load the configuration's own build back.", "sync": "The die sheet did not follow your last edit: {reason}", "sheetPlan": "The sheet of die {die} will take these values:", "sheetButton": "Write these values into the sheet of die {die}", "sheetLocked": "Die {die} is locked. Unlock the motor in Motors, then press Save again.", "sheetShared": "Die {die} also holds the configurations {names}. A change of its sheet changes all of them: it is made by the structure session after the owner's yes.", "sheetNo": "The sheet cannot be written from here: {reason}", "sheetDropped": "Not taken by the sheet (they belong to the configuration or are derived): {keys}", "sheetFailed": "The sheet was not written: {reason}", "close": "Close"},
-  "modeStrip": {"modeTip": "The mode of this configuration. Another one loads its point and its last stored results; nothing is computed.", "newMode": "new mode", "shortTime": "short-time", "changed": "point changed", "onPoint": "on point", "changedTip": "The settings differ from the stored point ({point}). Save writes them into it.", "onPointTip": "The settings are those of the stored point.", "save": "Save to {duty}", "notSaved": "Save to {duty}: not saved"}
+  "modeStrip": {"modeTip": "The mode of this configuration. Another one loads its point and its last stored results; nothing is computed.", "newMode": "new mode", "shortTime": "short-time", "changed": "point changed", "onPoint": "on point", "changedTip": "The settings differ from the stored point ({point}). Save writes them into it.", "onPointTip": "The settings are those of the stored point.", "save": "Save to {duty}", "notSaved": "Save to {duty}: not saved"},
+  "bearingWarning": {"bearing_card_missing": "Bearing card missing; result was not saved", "bearing_loss_unresolved": "Bearing loss unresolved; result was not saved", "cards": " ({cards})", "detail": "Bearing friction, the bearing path and windage are absent from this result.", "detailPathOff": "Bearing friction and windage are absent from this result. The bearing path was switched off by the caller.", "mechanicalLoss": "Mechanical loss", "noneNamed": "Bearings: not assigned", "noneNamedTip": "No bearings are assigned. Bearing friction is unknown, not zero; no bearing heat path is modelled. Windage is calculated separately when available."}
 }

@@ -27,6 +27,7 @@ def env(_scope_env, tmp_path, monkeypatch):
     from motor_ai_sim.directory import service
     from motor_ai_sim.production import invoice, order_quotes, quote_import
     monkeypatch.setenv("MOTRES_DIRECTORY_ROOT", str(tmp_path / "directory"))
+    monkeypatch.setenv("MOTRES_DAILY_ONE_LETTER", "off")   # the letter itself; the queue of the day is tested in test_production_quote_import.py
     monkeypatch.setattr(auth_email, "smtp_configured", lambda: True)
     MAILS.clear()
     monkeypatch.setattr(order_quotes, "SEND", lambda msg: MAILS.append(msg) or "sent")

@@ -68,7 +68,13 @@ def _notify_team(project_id: str, project: dict, rec: dict, user: dict) -> None:
         if rec["note"]:
             lines += ["", f"Note: {rec['note']}"]
         lines += ["", f"{E.app_url()}/projects/{project_id}/specification", ""]
-        E.send(to, f"[AeroStator] Order requested: {title}", "\n".join(lines), kind="project-admin")
+        subject, body = f"[AeroStator] Order requested: {title}", "\n".join(lines)
+        from motor_ai_sim.digest import notices
+        if notices.enabled():
+            notices.enqueue(to, "order-requested", subject, body, project_id=project_id,
+                            identity=f"order-request:{rec['id']}", valid={"project_id": project_id, "order_request": rec["id"]})
+        else:
+            E.send(to, subject, body, kind="project-admin")
     except Exception:                                       # noqa: BLE001
         log.warning("order request mail failed for %s", project_id, exc_info=True)
 

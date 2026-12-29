@@ -44,7 +44,8 @@ def test_only_the_factory_must_acknowledge_and_the_status_lists_everybody():
         assert rev["alert"]["sent_at"]
 
 
-def test_no_reminder_before_24_hours_one_at_24_one_at_72_and_never_twice():
+def test_no_reminder_before_24_hours_one_at_24_one_at_72_and_never_twice(monkeypatch):
+    monkeypatch.setenv("MOTRES_DAILY_ONE_LETTER", "off")
     with production() as mail:
         rev = publish()
         t0 = t0_of(rev)
@@ -68,7 +69,8 @@ def test_no_reminder_before_24_hours_one_at_24_one_at_72_and_never_twice():
         assert len([a for a in audit if a["action"] == "revision_reminder"]) == 4
 
 
-def test_a_member_who_acknowledges_gets_no_further_reminder():
+def test_a_member_who_acknowledges_gets_no_further_reminder(monkeypatch):
+    monkeypatch.setenv("MOTRES_DAILY_ONE_LETTER", "off")
     with production() as mail:
         rev = publish()
         t0 = t0_of(rev)
@@ -80,7 +82,8 @@ def test_a_member_who_acknowledges_gets_no_further_reminder():
         assert [(r["email"], r["level"]) for r in rows] == [(OEM2, 72)] and [m[0] for m in mail.sent] == [OEM2]
 
 
-def test_a_missed_run_sends_only_the_level_that_is_due_now():
+def test_a_missed_run_sends_only_the_level_that_is_due_now(monkeypatch):
+    monkeypatch.setenv("MOTRES_DAILY_ONE_LETTER", "off")
     with production() as mail:
         rev = publish()
         t0 = t0_of(rev)
@@ -89,7 +92,8 @@ def test_a_missed_run_sends_only_the_level_that_is_due_now():
         assert sorted((r["email"], r["level"]) for r in rows) == [(OEM1, 72), (OEM2, 72)] and len(mail.sent) == 2
 
 
-def test_a_failed_mail_is_not_recorded_and_the_next_run_tries_again():
+def test_a_failed_mail_is_not_recorded_and_the_next_run_tries_again(monkeypatch):
+    monkeypatch.setenv("MOTRES_DAILY_ONE_LETTER", "off")
     with production() as mail:
         rev = publish()
         t0 = t0_of(rev)
@@ -113,20 +117,92 @@ def test_an_old_revision_without_an_alert_is_listed_for_the_owner_but_never_mail
         assert int(rows[0]["hours"]) == 24 * 45
 
 
-def test_a_sandbox_sends_no_reminder_and_never_calls_the_mail_module():
+def test_default_reminders_queue_once_per_level_and_stop_after_ack(monkeypatch, tmp_path):
     from motor_ai_sim import auth_email
+    from motor_ai_sim.digest import notices
+    monkeypatch.delenv("MOTRES_DAILY_ONE_LETTER", raising=False)
+    monkeypatch.setenv("MOTRES_DIGEST_ROOT", str(tmp_path / "digests"))
+    monkeypatch.setattr(auth_email, "smtp_configured", lambda: True)
+    with production() as mail:
+        rev = publish()
+        mail.sent.clear()
+        t0 = t0_of(rev)
+        assert RK.run_reminders(t0 + 23 * H) == []
+        rows24 = RK.run_reminders(t0 + 25 * H)
+        assert {(r["email"], r["level"], r["mail"]) for r in rows24} == {(OEM1, 24, "queued"), (OEM2, 24, "queued")}
+        assert RK.run_reminders(t0 + 26 * H) == []
+        ack(OEM1)
+        rows72 = RK.run_reminders(t0 + 73 * H)
+        assert [(r["email"], r["level"], r["mail"]) for r in rows72] == [(OEM2, 72, "queued")]
+        assert RK.run_reminders(t0 + 74 * H) == [] and mail.sent == []
+        queued = notices.pending()
+        assert len(queued) == 3
+        assert {(n["email"], n["identity"]) for n in queued} == {
+            (OEM1, f"revision:{DIE}/{CFG}:1.0:24"),
+            (OEM2, f"revision:{DIE}/{CFG}:1.0:24"),
+            (OEM2, f"revision:{DIE}/{CFG}:1.0:72"),
+        }
+        assert all(n["kind"] == "revision-reminder" and n["status"] == "pending" for n in queued)
+        assert notices.queue_file().is_file()
+        assert [(r["email"], r["level"], r["mail"]) for r in revisions()[0]["reminders"]] == [
+            (OEM1, 24, "queued"), (OEM2, 24, "queued"), (OEM2, 72, "queued")]
+        audit = [__import__("json").loads(x) for x in store.audit_path(DIE, CFG).read_text(encoding="utf-8").splitlines()]
+        reminder_audit = [a for a in audit if a["action"] == "revision_reminder"]
+        assert len(reminder_audit) == 3 and all(a["snapshot"]["mail"] == "queued" for a in reminder_audit)
+
+
+def test_queue_write_failure_retries_recipient_and_continues_others(monkeypatch, tmp_path):
+    from motor_ai_sim import auth_email
+    from motor_ai_sim.digest import notices
+    monkeypatch.delenv("MOTRES_DAILY_ONE_LETTER", raising=False)
+    monkeypatch.setenv("MOTRES_DIGEST_ROOT", str(tmp_path / "digests"))
+    monkeypatch.setattr(auth_email, "smtp_configured", lambda: True)
+    real_enqueue = notices.enqueue
+
+    def fail_first(email, *args, **kwargs):
+        if email == OEM1:
+            raise OSError("queue unavailable")
+        return real_enqueue(email, *args, **kwargs)
+
+    with production() as mail:
+        rev = publish()
+        mail.sent.clear()
+        monkeypatch.setattr(notices, "enqueue", fail_first)
+        rows = RK.run_reminders(t0_of(rev) + 25 * H)
+        assert {(r["email"], r["mail"]) for r in rows} == {(OEM1, "failed"), (OEM2, "queued")}
+        assert [(r["email"], r["mail"]) for r in revisions()[0]["reminders"]] == [(OEM2, "queued")]
+        monkeypatch.setattr(notices, "enqueue", real_enqueue)
+        retry = RK.run_reminders(t0_of(rev) + 26 * H)
+        assert [(r["email"], r["level"], r["mail"]) for r in retry] == [(OEM1, 24, "queued")]
+        assert RK.run_reminders(t0_of(rev) + 27 * H) == [] and mail.sent == []
+        assert len(notices.pending()) == 2 and {n["email"] for n in notices.pending()} == {OEM1, OEM2}
+        assert [(r["email"], r["level"], r["mail"]) for r in revisions()[0]["reminders"]] == [
+            (OEM2, 24, "queued"), (OEM1, 24, "queued")]
+        audit = [__import__("json").loads(x) for x in store.audit_path(DIE, CFG).read_text(encoding="utf-8").splitlines()]
+        reminder_audit = [a for a in audit if a["action"] == "revision_reminder"]
+        assert len(reminder_audit) == 2 and all(a["snapshot"]["mail"] == "queued" for a in reminder_audit)
+
+
+def test_a_sandbox_sends_no_reminder_and_never_calls_the_mail_module(monkeypatch):
+    from motor_ai_sim import auth_email
+    from motor_ai_sim.digest import notices
+    monkeypatch.delenv("MOTRES_DAILY_ONE_LETTER", raising=False)
     saved = {k: os.environ.pop(k, None) for k in ("SMTP_USER", "SMTP_PASS", "SMTP_PASSWORD")}
     real, calls = auth_email._send, []
+    real_enqueue = notices.enqueue
+    queued = []
     auth_email._send = lambda *a, **k: calls.append(a) or True
+    notices.enqueue = lambda *a, **k: queued.append((a, k))
     try:
         with production() as _mail:
             RA.SEND = RA._send_default
             rev = publish()
             rows = RK.run_reminders(t0_of(rev) + 25 * H)
-            assert {r["mail"] for r in rows} == {"not_configured"} and calls == []
+            assert {r["mail"] for r in rows} == {"not_configured"} and calls == [] and queued == []
             assert RK.run_reminders(t0_of(rev) + 26 * H) == []                                  # recorded: no retry loop in a sandbox
     finally:
         auth_email._send = real
+        notices.enqueue = real_enqueue
         for k, v in saved.items():
             if v is not None:
                 os.environ[k] = v
@@ -151,7 +227,8 @@ def test_the_owner_report_has_one_line_per_waiting_member_and_none_when_everybod
         assert SRC._unacknowledged_revisions(now) == []
 
 
-def test_the_daily_run_sends_the_reminders_and_a_failure_is_reported_not_raised():
+def test_the_daily_run_sends_the_reminders_and_a_failure_is_reported_not_raised(monkeypatch):
+    monkeypatch.setenv("MOTRES_DAILY_ONE_LETTER", "off")
     from motor_ai_sim.owner_report import run as RUN
     with production() as mail:
         rev = publish()
@@ -169,7 +246,8 @@ def test_the_daily_run_sends_the_reminders_and_a_failure_is_reported_not_raised(
         assert err.startswith("revision reminders could not be sent: RuntimeError")
 
 
-def test_the_command_line_lists_and_sends():
+def test_the_command_line_lists_and_sends(monkeypatch):
+    monkeypatch.setenv("MOTRES_DAILY_ONE_LETTER", "off")
     with production() as mail:
         rev = publish()
         real_time = RK.time.time

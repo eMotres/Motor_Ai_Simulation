@@ -24,6 +24,7 @@ export interface CadAssemblyPart {
 export interface CadAssemblyFiles {
   state: CadViewState;
   message: string;
+  empty?: boolean;
   view_sha256?: string;
   built_at?: string;
 }
@@ -113,7 +114,7 @@ export function assemblyPartsEqual(left: readonly CadAssemblyPart[], right: read
 export function readyAssemblyNodes(root: CadAssemblySceneNode): CadAssemblySceneNode[] {
   const out: CadAssemblySceneNode[] = [];
   const visit = (node: CadAssemblySceneNode) => {
-    if (node.files.state === 'done') out.push(node);
+    if (node.files.state === 'done' && node.files.empty !== true) out.push(node);
     node.children.forEach(visit);
   };
   visit(root);
@@ -121,15 +122,12 @@ export function readyAssemblyNodes(root: CadAssemblySceneNode): CadAssemblyScene
 }
 
 export function assemblyIsIncomplete(root: CadAssemblySceneNode): boolean {
-  return readyAssemblyNodes(root).length !== countAssemblyNodes(root);
+  return root.files.state !== 'done' || root.restricted === true || root.complete === false
+    || root.children.some(assemblyIsIncomplete);
 }
 
 export function assemblyIsRestricted(root: CadAssemblySceneNode): boolean {
   return root.restricted === true || root.children.some(assemblyIsRestricted);
-}
-
-function countAssemblyNodes(root: CadAssemblySceneNode): number {
-  return 1 + root.children.reduce((total, child) => total + countAssemblyNodes(child), 0);
 }
 
 export function assemblyFingerprint(root: CadAssemblySceneNode): string {
@@ -138,7 +136,7 @@ export function assemblyFingerprint(root: CadAssemblySceneNode): string {
     model_id: node.model_id,
     version: node.version,
     place: node.place,
-    files: { state: node.files.state, view_sha256: node.files.view_sha256 ?? null },
+    files: { state: node.files.state, empty: node.files.empty === true, view_sha256: node.files.view_sha256 ?? null },
     restricted: node.restricted === true,
     complete: node.complete === true,
     children: node.children.map(visit),

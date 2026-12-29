@@ -191,6 +191,12 @@ def create(email: str, *, expires: float, login_method: str = "password",
     except Exception as e:                                  # pragma: no cover
         log.error("sessions: could not record session for %s (%s: %s)",
                   _norm(email), type(e).__name__, e)
+    if login_method != SERVER:
+        try:
+            from motor_ai_sim.digest import notices
+            notices.mark_signed_in(email)
+        except Exception:
+            log.warning("sessions: could not record durable sign-in marker")
     return sid
 
 

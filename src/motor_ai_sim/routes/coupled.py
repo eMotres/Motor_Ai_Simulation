@@ -1760,13 +1760,16 @@ def _ttl_step(body: Dict[str, Any], cooling: Dict[str, Any],
     if not limits:
         return None
     try:
-        return _ttl.solve(
+        _ttl_result = _ttl.solve(
             thermal_result=field, em_summary=em_summary, limits=limits,
             caps=caps, geometry=geom, cooling=cooling,
             side_areas=_dc_side_areas(field, em_summary, geom),
             d_housing_m=float(geom.get("stator_diameter") or 0.0) * 1e-3,
             duty=duty, rated_state_c=(rated or None), rated_source=rated_why,
             runaway=bool(runaway))
+        if isinstance(_ttl_result, dict):
+            _ttl_result.update(_bearing_result_fields(field))
+        return _ttl_result
     except _cdc.DutyCycleError as exc:
         log.info("coupled: the time to the limit was not computed (%s)", exc)
         return None
@@ -7996,6 +7999,7 @@ def _run(body: Dict[str, Any],
                         and regime.get("s2_from_rated_s") is not None):
                     regime["s2_from_rated_duty"] = cycle_in["rated_duty"]
                 cycle_doc = _cdc.cycle_record(cycle_model, regime)
+                cycle_doc.update(_bearing_result_fields(field))
             except _cdc.DutyCycleError as exc:
                 # The loop's own answer stands: the pass that produced it solved
                 # the same search at the coarser resolution and converged on it.
@@ -9730,6 +9734,9 @@ def _run(body: Dict[str, Any],
                      "inside %g K%s — raise max_iter"
                      % (n_em, tol, _still_to_go(history)))),
     }
+    _bearing_fields = _bearing_result_fields(field)
+    _bearing_warnings = _bearing_fields.get("warnings") or []
+    block.update(_bearing_fields)
     written = _attach_coupling(em, block)
 
     out: Dict[str, Any] = {
@@ -9747,6 +9754,12 @@ def _run(body: Dict[str, Any],
         "computed_at": em.get("computed_at"),
         "elapsed_s": round(max(time.time() - t0, 1e-3), 2),
     }
+    out.update(_bearing_fields)
+    if _bearing_warnings:
+        out["recorded"] = False
+        out["not_recorded"] = [{"code": _bearing_warnings[0]["code"],
+                                "message": _bearing_warnings[0]["message"],
+                                "bearing_node_off": bool(_bearing_fields.get("bearing_node_off"))}]
     # The mechanical steps' outcome at the TOP of the result (2026-11-25), only
     # when the run asked for them: a run without the mechanics reads exactly as
     # it always did.
@@ -10213,6 +10226,27 @@ def _cr_record(block: Dict[str, Any]) -> bool:
     except Exception:  # noqa: BLE001 — bookkeeping never fails an answer
         log.debug("continuous_rating: not filed under the duty", exc_info=True)
         return False
+
+
+def _bearing_result_fields(field: Mapping[str, Any]) -> Dict[str, Any]:
+    """Carry loss provenance into compact result kinds without changing watts."""
+    mech = ((field.get("cooling") or {}).get("mech_losses") or {})
+    status = mech.get("bearings_status")
+    if not status:
+        return {}
+    out = {"bearings_status": status}
+    if status not in ("card_missing", "unresolved"):
+        return out
+    out.update({
+           "missing_cards": list(mech.get("missing_cards") or []),
+           "card_names": list(mech.get("card_names") or []),
+           "bearing_node_off": bool(mech.get("bearing_node_off"))})
+    warnings = [w for w in (field.get("warnings") or [])
+                if isinstance(w, dict) and w.get("code") in
+                ("bearing_card_missing", "bearing_loss_unresolved")]
+    if warnings:
+        out["warnings"] = warnings[:1]
+    return out
 
 
 def _cooling_label(cooling: Mapping[str, Any]) -> str:
@@ -11509,6 +11543,7 @@ def _continuous_rating_for_loop(body: Dict[str, Any], *, cooling: Dict[str, Any]
     block["ok"] = True
     block["headline"] = _ccr.headline(block)
     block["cooling_label"] = _cooling_label(cooling)
+    block.update(_bearing_result_fields(field0))
     block = _cr_consistency_guard(block, time_to_limit)
     if source is not None:
         _warm_field = _search_last["field"]
@@ -11603,6 +11638,7 @@ def _cr_one(cond: Any, *, point: Dict[str, Any], defaults: Dict[str, Any],
     block["ok"] = True
     block["headline"] = _ccr.headline(block)
     block["loss_source"] = em_src0
+    block.update(_bearing_result_fields(field0))
     return block
 
 
@@ -11710,6 +11746,12 @@ def continuous_rating(body: Dict[str, Any] = Body(default_factory=dict),
                  "that run's loss map re-solved under its own cooling with the "
                  "copper scaled to the current the machine can hold"),
     }
+    _bad_bearing_row = next((row for row in rows if row.get("bearings_status")
+                             in ("card_missing", "unresolved")), None)
+    if _bad_bearing_row:
+        out.update({k: _bad_bearing_row[k] for k in
+                    ("bearings_status", "missing_cards", "card_names",
+                     "bearing_node_off", "warnings") if k in _bad_bearing_row})
     if _record_wanted(body) and body.get("record") is not None:
         out["recorded"] = _cr_record(out)
     return out

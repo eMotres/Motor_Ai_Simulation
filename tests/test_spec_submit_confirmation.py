@@ -45,6 +45,8 @@ def _sample_draft(unknown: bool = False) -> dict:
 
 @pytest.fixture
 def env(tmp_path, monkeypatch):
+    # Existing immediate-mail assertions exercise the rollback mode.
+    monkeypatch.setenv("MOTRES_DAILY_ONE_LETTER", "off")
     monkeypatch.setenv("MOTRES_PROJECTS_ROOT", str(tmp_path / "projects"))
     monkeypatch.setattr(routes.platform_agreement, "require_accepted", lambda user: None)
     monkeypatch.setattr(routes, "_require_data_agreement", lambda user: None)

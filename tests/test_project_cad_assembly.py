@@ -417,3 +417,65 @@ def test_unreadable_hidden_project_descendant_is_generic(assembly_client):
     assert response.json()["parts"] == [] and response.json()["restricted"] is True
     assert response.json()["scene"]["children"] == [] and response.json()["scene"]["complete"] is False
     assert child not in response.text and "proj2" not in response.text
+
+def test_pinned_only_manifest_shows_complete_scene_and_rejects_stale_hash(assembly_client):
+    from motor_ai_sim.cad import solidcraft as SC
+    from motor_ai_sim.cad import solidcraft_queue as Q
+
+    parent, child = new(assembly_client), new(assembly_client)
+    response = call(assembly_client, "admin", "PUT", f"/{parent}/parts",
+                    json={"ticket": ticket(assembly_client, parent), "based_on": 1,
+                          "parts": [pin("proj1", child)]})
+    assert response.status_code == 200, response.text
+    models = assembly_client.models
+    files_root = models.parent / "project_files"
+    for model_id, version, empty in ((parent, 2, True), (child, 1, False)):
+        source = models / model_id / f"v{version:04d}.sc"
+        meta = json.loads(source.with_suffix(".meta.json").read_text())
+        built = Q.folder(files_root, model_id, source.name)
+        built.mkdir(parents=True)
+        manifest = {"schema": SC.FILES_SCHEMA, "program": SC.PINNED_VERSION,
+                    "model_sha256": meta["sha256"], "parameters": {}}
+        if empty:
+            manifest.update(state="empty", assembly_sha256=meta["assembly_sha256"], files={})
+        else:
+            view = built / "view.glb"
+            view.write_bytes(b"glTF synthetic fixture")
+            manifest["files"] = {"view.glb": {"sha256": hashlib.sha256(view.read_bytes()).hexdigest(),
+                                                "bytes": view.stat().st_size}}
+        (built / "manifest.json").write_text(json.dumps(manifest))
+        Q._write_state(files_root, model_id, source.name, state="done", parameters={})
+    status = call(assembly_client, "owner", "GET", f"/{parent}/versions/2/files")
+    assert status.status_code == 200 and status.json()["state"] == "done" and status.json()["empty"] is True
+    assert call(assembly_client, "owner", "GET", f"/{parent}/versions/2/view.glb").status_code == 404
+    scene = assembly(assembly_client, parent, version=2, who="owner").json()["scene"]
+    assert scene["complete"] is True and scene["children"][0]["complete"] is True
+    parent_manifest = Q.folder(files_root, parent, "v0002.sc") / "manifest.json"
+    original_manifest = json.loads(parent_manifest.read_text())
+    for key, value in (("schema", -1), ("program", "other"), ("model_sha256", "0" * 64),
+                       ("assembly_sha256", "0" * 64), ("parameters", {"x": "1 mm"}),
+                       ("files", {"view.glb": {}})):
+        changed = {**original_manifest, key: value}
+        parent_manifest.write_text(json.dumps(changed))
+        assert call(assembly_client, "owner", "GET", f"/{parent}/versions/2/files").json()["state"] == "lost"
+    parent_manifest.write_text("[]")
+    assert call(assembly_client, "owner", "GET", f"/{parent}/versions/2/files").json()["state"] == "lost"
+    parent_manifest.write_text(json.dumps(original_manifest))
+    held = parent_manifest.with_name("held.json")
+    parent_manifest.rename(held)
+    try:
+        try:
+            parent_manifest.symlink_to(held)
+        except (OSError, NotImplementedError):
+            pass
+        else:
+            assert call(assembly_client, "owner", "GET", f"/{parent}/versions/2/files").json()["state"] == "lost"
+    finally:
+        parent_manifest.unlink(missing_ok=True)
+        held.rename(parent_manifest)
+    record = models / parent / "v0002.meta.json"
+    tampered = json.loads(record.read_text())
+    tampered["assembly_sha256"] = "0" * 64
+    record.write_text(json.dumps(tampered))
+    answer = call(assembly_client, "owner", "GET", f"/{parent}/versions/2/files")
+    assert answer.status_code >= 400 or answer.json()["state"] == "lost"      # a damaged record is refused, never shown as complete

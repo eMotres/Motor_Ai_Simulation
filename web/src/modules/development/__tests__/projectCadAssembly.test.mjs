@@ -11,7 +11,7 @@ const { assemblyApi, assemblyFingerprint, assemblyIsIncomplete, assemblyPartsEqu
 
 const place = { position_mm: [1, 2, 3], rotation_deg: [4, 5, 6] };
 const part = (version = 2) => ({ project_id: 'project-synthetic', model_id: 'model-synthetic', version, place, project_title: 'Synthetic project', title: 'Synthetic model', newer_version: null });
-const scene = (state = 'done') => ({ ...part(), files: { state, message: state }, children: [] });
+const scene = (state = 'done', empty = false) => ({ ...part(), files: { state, empty, message: state }, children: [] });
 
 test('assembly GET uses the project CAD assembly route and never requests source text', async () => {
   const previous = globalThis.fetch;
@@ -40,10 +40,14 @@ test('placement normalization is finite and detects incomplete nested scene meta
   const normalized = normalizeAssemblyPart({ ...part(), place: { position_mm: [Number.NaN, 2, 3], rotation_deg: [4, 5, 6] } });
   assert.deepEqual(normalized.place.position_mm, [0, 0, 0]);
   assert.equal(assemblyIsIncomplete({ ...scene(), children: [{ ...scene('building'), children: [] }] }), true);
+  assert.equal(assemblyIsIncomplete({ ...scene('done', true), children: [{ ...scene(), children: [] }] }), false);
+  assert.equal(assemblyIsIncomplete(scene('building', true)), true);
+  assert.equal(assemblyIsIncomplete({ ...scene('done', true), children: [{ ...scene(), restricted: true }] }), true);
   assert.equal(assemblyIsIncomplete(scene()), false);
   assert.equal(assemblyPartsEqual([part()], [part()]), true);
   assert.equal(assemblyPartsEqual([part()], [{ ...part(), project_title: 'Renamed project', title: 'Renamed model', newer_version: 3 }]), true);
   assert.equal(assemblyPartsEqual([part()], [part(3)]), false);
   assert.notEqual(assemblyFingerprint(scene()), assemblyFingerprint({ ...scene(), place: { position_mm: [9, 2, 3], rotation_deg: [4, 5, 6] } }));
   assert.notEqual(assemblyFingerprint(scene()), assemblyFingerprint({ ...scene(), restricted: true }));
+  assert.notEqual(assemblyFingerprint(scene()), assemblyFingerprint(scene('done', true)));
 });

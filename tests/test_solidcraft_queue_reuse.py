@@ -101,17 +101,17 @@ def test_save_stages_reuse_before_publishing_new_source(tmp_path, monkeypatch):
     model = models / "model"
     model.mkdir(parents=True)
     first = model / "v0001.sc"
-    first.write_bytes(b"old")
+    first.write_bytes(b'{"features":[]}')
     monkeypatch.setattr(CE, "_models", lambda: models)
     seen = []
     def reuse(out, mid, version, digest):
         seen.append((out, mid, version, digest, (model / version).exists()))
         return False, False
     monkeypatch.setattr(Q, "reuse_saved_version", reuse)
-    result = CE._store(model, [first], "v0001.sc", b"new", {"format": "json", "sha256": _sha(b"new")})
+    result = CE._store(model, [first], "v0001.sc", b'{"features":[],"name":"new"}', {"format": "json", "sha256": _sha(b'{"features":[],"name":"new"}')})
     assert result["version"] == "v0002.sc"
-    assert seen == [(tmp_path / "files", "model", "v0002.sc", _sha(b"new"), False)]
-    assert (model / "v0002.sc").read_bytes() == b"new"
+    assert seen == [(tmp_path / "files", "model", "v0002.sc", _sha(b'{"features":[],"name":"new"}'), False)]
+    assert (model / "v0002.sc").read_bytes() == b'{"features":[],"name":"new"}'
 
 
 def test_reuse_failure_does_not_prevent_source_save(tmp_path, monkeypatch):
@@ -119,12 +119,12 @@ def test_reuse_failure_does_not_prevent_source_save(tmp_path, monkeypatch):
     model = models / "model"
     model.mkdir(parents=True)
     first = model / "v0001.sc"
-    first.write_bytes(b"old")
+    first.write_bytes(b'{"features":[]}')
     monkeypatch.setattr(CE, "_models", lambda: models)
     monkeypatch.setattr(Q, "reuse_saved_version", lambda *_: (_ for _ in ()).throw(OSError("full cache disk")))
-    result = CE._store(model, [first], "v0001.sc", b"new", {"format": "json", "sha256": _sha(b"new")})
+    result = CE._store(model, [first], "v0001.sc", b'{"features":[],"name":"new"}', {"format": "json", "sha256": _sha(b'{"features":[],"name":"new"}')})
     assert result["version"] == "v0002.sc"
-    assert (model / "v0002.sc").read_bytes() == b"new"
+    assert (model / "v0002.sc").read_bytes() == b'{"features":[],"name":"new"}'
 
 
 def test_queue_rechecks_newest_packs_before_each_long_view(tmp_path, monkeypatch):

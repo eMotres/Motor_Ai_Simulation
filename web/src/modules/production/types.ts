@@ -597,7 +597,7 @@ export interface Revision {
 export interface RevisionPreview {
   number: string; subject: string; body: string; link: string; will_send: boolean; mode?: 'digest' | 'urgent';
   /** `when`: a supplier limited to part categories gets his notice at the publish, or none when his parts are not touched */
-  recipients: Array<{ email: string; role: string; when?: 'now' | 'not_his_parts' }>;
+  recipients: Array<{ email: string; role: string; when?: 'now' | 'daily' | 'not_his_parts' }>;
   files: { new: RevisionFileRow[]; superseded: RevisionFileRow[] };
 }
 

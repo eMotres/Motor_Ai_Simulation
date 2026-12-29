@@ -75,12 +75,30 @@ def test_a_company_private_acceptance_mails_only_the_staff_address(env, monkeypa
     from motor_ai_sim import auth_email as E
     sent = []
     install(env["legal"], V1)
+    monkeypatch.setenv("MOTRES_DAILY_ONE_LETTER", "off")
     monkeypatch.setenv("NDA_NOTIFY_EMAIL", "team@example.com")
     monkeypatch.setattr(E, "send", lambda to, subject, body, *, block=False, **kw: sent.append((to, subject)) or True)
     assert accept(env, "c1", mode="PRIVATE").status_code == 200
     assert len(sent) == 1 and sent[0][0] == "team@example.com" and "PRIVATE requested" in sent[0][1]
     rows = client.get("/api/admin/audit?limit=20", headers=env["admin"]).json()["entries"]
     assert any(x["action"] == "agreement.private_request" for x in rows)
+
+
+def test_a_company_private_acceptance_queues_the_staff_address_by_default(env, monkeypatch):
+    from motor_ai_sim import auth_email as E
+    from motor_ai_sim.digest import notices
+    install(env["legal"], V1)
+    monkeypatch.delenv("MOTRES_DAILY_ONE_LETTER", raising=False)
+    monkeypatch.setenv("MOTRES_DIGEST_ROOT", str(env["tmp"] / "digests"))
+    monkeypatch.setenv("NDA_NOTIFY_EMAIL", "team@example.com")
+    sent = []
+    monkeypatch.setattr(E, "send", lambda *a, **k: sent.append((a, k)) or True)
+    assert accept(env, "c1", mode="PRIVATE").status_code == 200
+    rows = notices.pending()
+    assert len(rows) == 1 and rows[0]["email"] == "team@example.com"
+    assert rows[0]["kind"] == "private-requested" and "PRIVATE requested" in rows[0]["subject"]
+    assert rows[0]["status"] == "pending" and notices.queue_file().is_file()
+    assert sent == []
 
 
 def accept(env, who="c1", **over):

@@ -593,6 +593,11 @@ def run(now: Optional[float] = None, *, scopes: Optional[list] = None, write: bo
         freq = settings["frequency"]
         state = DS.get_state(group.scope)
         current = DS.load_draft(state["draft_id"]) if state.get("draft_id") else None
+        from motor_ai_sim.digest.daily import enabled as one_letter
+        if one_letter() and current is not None and current.get("status") in DS.OPEN_STATUSES and (
+                current.get("daily_claimed") or current.get("daily_approved")):
+            row["action"], row["reason"], row["draft_id"] = "unchanged", "daily_delivery_open", current["id"]
+            continue
         if current is not None and current.get("status") == "partial":
             row["action"], row["reason"], row["draft_id"] = "skipped", "partial_send_open", current["id"]
             continue

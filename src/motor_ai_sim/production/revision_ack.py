@@ -15,7 +15,7 @@ import time
 from typing import Any, Callable, Dict, List, Optional
 
 from motor_ai_sim import auth_email
-from motor_ai_sim.production import models, revision_alert, store
+from motor_ai_sim.production import models, revision_alert, scope, store
 
 log = logging.getLogger(__name__)
 
@@ -123,7 +123,15 @@ def run_reminders(now: Optional[float] = None, *, root: Optional[Any] = None, se
                     continue
                 mail = reminder_mail(die, config, row["number"], row["hours"], lvl)
                 try:
-                    status = sender(row["email"], mail["subject"], mail["body"])
+                    from motor_ai_sim.digest import notices
+                    if send is None and notices.enabled():
+                        notices.enqueue(row["email"], "revision-reminder", mail["subject"], mail["body"],
+                                        group=f"production:{die}/{config}", identity=f"revision:{die}/{config}:{row['number']}:{lvl}",
+                                        valid={"production": f"{die}/{config}", "revision": row["number"],
+                                               "categories": sorted(scope.member_categories(row["email"], production) or [])})
+                        status = "queued"
+                    else:
+                        status = sender(row["email"], mail["subject"], mail["body"])
                 except Exception as exc:                              # noqa: BLE001 - one bad address must not stop the others
                     log.warning("revision reminder to %s failed: %s", row["email"], type(exc).__name__)
                     status = "failed"

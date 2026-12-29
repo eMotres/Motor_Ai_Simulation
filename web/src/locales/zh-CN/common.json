@@ -542,6 +542,7 @@
     "reload": "刷新"
   },
   "digest": {
+    "dailyStatus": {"planned": "已计划", "pending": "等待发送", "failed": "发送失败", "sent": "已发送", "skipped": "已跳过", "withheld": "等待审核", "attempt": "发送状态待确认"},
     "button": "邮件更新：{how}",
     "short": "邮件更新",
     "title": "邮件更新",
@@ -611,6 +612,11 @@
       "notReceiving": "不接收",
       "noSmtp": "此服务器未配置邮件（SMTP）。",
       "send": "发送...",
+      "sendNextDaily": "发送到下一封每日邮件...",
+      "queuedDone": "已加入下一封每日邮件：{sent}，失败：{failed}，跳过：{skipped}。",
+      "retry": "重试",
+      "dayLabel": "摘要日期",
+      "pending": "待处理",
       "discard": "丢弃",
       "confirmTitle": "发送此摘要？",
       "confirmBody": "您预览的文本将发送给“{title}”的 {count} 位收件人。此操作无法撤销。",
@@ -624,6 +630,16 @@
       "discardedLine": "由 {by} 丢弃，{at}",
       "itemsCount": "{count} 条",
       "previewFirst": "请先预览文本，再批准。",
+      "dailyTitle": "每日邮件",
+      "dailyPeople": "{count} 位收件人及其分组",
+      "dailyOff": "每日一封模式已关闭；显示旧版摘要记录。",
+      "sectionCount": "{count} 个分组",
+      "dailySent": "已发送 {at}",
+      "preview": "预览",
+      "nextDaily": "将进入收件人的下一封每日邮件",
+      "confirmNextDaily": "将此文本加入“{title}”的 {count} 位收件人的下一封每日邮件。",
+      "confirmQueue": "加入下一封每日邮件",
+      "noSections": "没有分组",
       "partialNote": "已发送 {sent} 位，{failed} 位失败。再次发送只会重试失败的收件人，或选择丢弃。"
     },
     "recipientsCount": "{count} 位收件人"

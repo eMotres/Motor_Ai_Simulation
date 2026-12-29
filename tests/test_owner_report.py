@@ -472,7 +472,7 @@ def test_routes_are_admin_only_and_send_to_the_owner_only(o):
 
 # -- structure: one sending module; the digest package untouched ---------------------------------------------------------------------
 
-def test_only_send_py_reaches_smtp_and_the_digest_package_has_no_sending_path_added():
+def test_owner_report_delivery_is_centralized_and_digest_only_uses_the_daily_bridge():
     pkg = SRC_DIR / "owner_report"
     reach = {"smtplib", "deliver", "send_message", "sendmail", "SMTP", "SMTP_SSL"}
     users = []
@@ -483,8 +483,18 @@ def test_only_send_py_reaches_smtp_and_the_digest_package_has_no_sending_path_ad
         if names & reach:
             users.append(p.name)
     assert users == ["send.py"]
-    for p in (SRC_DIR / "digest").glob("*.py"):                       # the customer digest never imports the owner report
-        assert "owner_report" not in p.read_text(encoding="utf-8"), p.name
+    # The daily composer may read owner recipients; only the CLI invokes the
+    # report scheduler. Group collection/building cannot access private reports.
+    imports = {}
+    for p in (SRC_DIR / "digest").glob("*.py"):
+        tree = ast.parse(p.read_text(encoding="utf-8"))
+        imports[p.name] = [n for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)
+                           and "owner_report" in (n.module or "")]
+    assert {name for name, nodes in imports.items() if nodes} == {"daily.py", "__main__.py"}
+    for node in imports["daily.py"]:
+        assert node.module == "motor_ai_sim.owner_report" and {a.name for a in node.names} == {"send"}
+    daily = ast.parse((SRC_DIR / "digest" / "daily.py").read_text(encoding="utf-8"))
+    assert not {"send_report", "send_notice"} & {n.attr for n in ast.walk(daily) if isinstance(n, ast.Attribute)}
 
 
 # -- the "N digests ready to check" notice (owner 2026-10-27) -----------------------------------------------------------------------

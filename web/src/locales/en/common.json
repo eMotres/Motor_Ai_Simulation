@@ -542,6 +542,7 @@
     "reload": "Reload"
   },
   "digest": {
+    "dailyStatus": {"planned": "Planned", "pending": "Waiting", "failed": "Delivery failed", "sent": "Sent", "skipped": "Skipped", "withheld": "Held for review", "attempt": "Delivery needs review"},
     "button": "Updates: {how}",
     "short": "Updates",
     "title": "Updates by e-mail",
@@ -611,6 +612,11 @@
       "notReceiving": "Not receiving",
       "noSmtp": "E-mail (SMTP) is not configured on this server.",
       "send": "Send...",
+      "sendNextDaily": "Send in next daily letter...",
+      "queuedDone": "Queued for the next daily letter: {sent}, failed: {failed}, skipped: {skipped}.",
+      "retry": "Retry",
+      "dayLabel": "Digest day",
+      "pending": "Pending",
       "discard": "Discard",
       "confirmTitle": "Send this digest?",
       "confirmBody": "The text you previewed goes to {count} recipients of \"{title}\". This cannot be undone.",
@@ -624,6 +630,16 @@
       "discardedLine": "discarded by {by}, {at}",
       "itemsCount": "{count, plural, one {# item} other {# items}}",
       "previewFirst": "Preview the text first, then approve it.",
+      "dailyTitle": "Daily letters",
+      "dailyPeople": "{count} people and their sections",
+      "dailyOff": "Daily one-letter mode is off; showing the legacy digest audit.",
+      "sectionCount": "{count} sections",
+      "dailySent": "sent {at}",
+      "preview": "Preview",
+      "nextDaily": "Goes into the recipient's next daily letter",
+      "confirmNextDaily": "Queue this text for the next daily letter of {count} recipients of \"{title}\".",
+      "confirmQueue": "Queue next daily",
+      "noSections": "No sections",
       "partialNote": "Sent to {sent}, failed for {failed}. Send again to retry only the failed ones, or discard."
     },
     "recipientsCount": "{count, plural, one {# recipient} other {# recipients}}"

@@ -296,6 +296,13 @@ def _mail(die: str, config: str, production: dict, order: dict, who: str, change
     if not to:
         return {"result": "no_recipient", "to": []}
     subject, body = mail_text(die, config, production, order, who, changes, kept, without, by_us)
+    from motor_ai_sim.digest import notices
+    if notices.enabled():
+        for email in to:
+            notices.enqueue(email, "price-change", subject, body, group=f"production:{die}/{config}",
+                            identity=f"price:{order.get('id')}:{subject}:{body}",
+                            valid={"production": f"{die}/{config}", "price_right": True, "order_id": order.get("id")})
+        return {"result": "queued", "to": to}
     msg = EmailMessage()
     msg["From"] = auth_email.mail_from()
     msg["To"] = ", ".join(to)

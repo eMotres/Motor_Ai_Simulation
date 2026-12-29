@@ -25,6 +25,9 @@ from __future__ import annotations
 
 import html
 import os
+import re
+from email.parser import Parser
+from email.policy import default
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -32,10 +35,12 @@ from fastapi.responses import HTMLResponse
 
 from motor_ai_sim import auth
 from motor_ai_sim import auth_email as E
+from motor_ai_sim import comm_prefs as CP
 from motor_ai_sim import mailing
 from motor_ai_sim.digest import approval as AP
 from motor_ai_sim.digest import build as B
 from motor_ai_sim.digest import store as DS
+from motor_ai_sim.digest import daily as DL
 from motor_ai_sim.production.access import require_signed_in
 
 router = APIRouter(prefix="/api/digest", tags=["digest"])
@@ -280,6 +285,11 @@ def _draft(draft_id: str) -> dict:
     return d
 
 
+@admin_router.get("/daily")
+def admin_daily_early(day: str = "", _admin: dict = Depends(auth.require_admin)):
+    return admin_daily(day, _admin)
+
+
 @admin_router.get("/{draft_id}")
 def admin_get(draft_id: str, _admin: dict = Depends(auth.require_admin)):
     d = _draft(draft_id)
@@ -289,6 +299,62 @@ def admin_get(draft_id: str, _admin: dict = Depends(auth.require_admin)):
     out.update({k: d.get(k) for k in ("items", "more", "recipients", "skipped", "caps", "text_body")})
     out["content_hash"] = B.content_hash(d)
     return out
+
+
+def admin_daily(day: str = "", _admin: dict = Depends(auth.require_admin)):
+    day = day or DL.day_for()
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day):
+        raise HTTPException(status_code=422, detail="Invalid day")
+    rows = DL.view_day(day)
+    planned = DL.projected(day)
+    planned_people = [{"email": email, "status": "planned", "sections": [
+        {"id": s["draft_id"], "kind": s["scope"].split(":")[0], "title": s["title"], "status": "planned"}
+        for s in sections], "skipped": []} for email, sections in sorted(planned.items())]
+    return {"day": day, "enabled": DL.enabled(), "smtp_configured": E.smtp_configured(), "sent": [
+        {"email": d.get("email"), "status": d.get("status"), "at": d.get("sent_at") or d.get("updated_at")}
+        for d in rows if d.get("status") == "sent"], "people": [
+        {"email": d.get("email"), "status": d.get("status"), "sections": [
+            {"id": s.get("draft_id"), "kind": s.get("scope", "").split(":")[0], "title": s.get("title"),
+             "status": d.get("status")} for s in d.get("sections") or []],
+         "sent": {"at": d.get("sent_at") or d.get("updated_at"), "subject": "", "sections": len(d.get("sections") or [])}
+             if d.get("status") == "sent" else None,
+         "skipped": [s.get("reason", "") for s in d.get("skipped") or []]}
+        for d in rows] + planned_people}
+
+
+@admin_router.get("/daily/preview")
+def admin_daily_preview(day: str, recipient: str, _admin: dict = Depends(auth.require_admin)):
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day):
+        raise HTTPException(status_code=422, detail="Invalid day")
+    doc = next((d for d in DL.view_day(day) if d.get("email") == str(recipient or "").strip().lower()), None)
+    if not doc:
+        planned = DL.projected(day).get(str(recipient or "").lower())
+        if planned is None:
+            raise HTTPException(status_code=404, detail="No daily letter for this recipient")
+        from motor_ai_sim.digest import notices
+        email = str(recipient).lower()
+        sections = []
+        for section in planned:
+            d = DS.load_draft(section["draft_id"])
+            if not d:
+                continue
+            ctext, chtml = B.confirm_block(d, email)
+            sections.append({"draft_id": d["id"], "scope": d["scope"], "title": section["title"],
+                             "subject": d["subject"], "text": d["text_body"] + ("\n" + ctext if ctext else ""),
+                             "html": d["html_body"] + chtml})
+        nrows = notices.pending_for(email)
+        doc = {"id": "preview", "day": day, "email": email, "sections": sections,
+               "notices": [{"id": n["id"], "kind": n.get("kind"), "body": n.get("body") or n.get("subject") or "",
+                            "group": n.get("group"), "subject": n.get("subject")} for n in nrows],
+               "report": DL.pending_report(email), "lang": CP.norm_lang(CP.last_lang(email) or "en")}
+        msg = DL._message(doc, E.app_url(), E.mail_from() or "noreply@aerostator.com")
+    else:
+        msg = Parser(policy=default).parsestr(doc["mime"]) if doc.get("mime") else None
+    plain = msg.get_body(preferencelist=("plain",)) if msg else None
+    rich = msg.get_body(preferencelist=("html",)) if msg else None
+    return {"to": doc["email"], "subject": str(msg["Subject"]) if msg else "",
+            "text": plain.get_content() if plain else "", "html": rich.get_content() if rich else "",
+            "recipients": [doc["email"]], "content_hash": doc["id"]}
 
 
 @admin_router.get("/{draft_id}/preview")
@@ -318,7 +384,7 @@ async def admin_send(draft_id: str, request: Request, admin: dict = Depends(auth
         raise HTTPException(status_code=422, detail='Send needs an explicit approval: {"approve": true, "content_hash": "..."}')
     if not isinstance(body.get("content_hash"), str) or not body["content_hash"]:
         raise HTTPException(status_code=422, detail="Send needs the content_hash of the text you previewed.")
-    if not E.smtp_configured():
+    if not DL.enabled() and not E.smtp_configured():
         raise HTTPException(status_code=409, detail="E-mail (SMTP) is not configured on this server.")
     try:
         result = AP.send_draft(draft_id, approved_by=_email(admin), content_hash=body["content_hash"],

@@ -11,13 +11,14 @@ import RefreshIcon from '@mui/icons-material/Refresh';
 import { useTranslation } from 'react-i18next';
 import HelpTip from '../../common/HelpTip';
 import { parseAdminLink } from '../../../lib/adminLink';
-import { digestApi, type DigestDraftDetail, type DigestPreview } from '../../digest/digestApi';
+import { digestApi, type DailyDigestDay, type DigestDraftDetail, type DigestPreview } from '../../digest/digestApi';
 import { splitDrafts, type DigestSummary } from '../../digest/digestModel';
+import { readView, writeView } from '../../../lib/viewMemory';
 
 const PANEL = { bgcolor: 'var(--panel-2)', border: '1px solid var(--line-soft)', borderRadius: 1.5, p: 1.5 } as const;
 const when = (iso: string) => iso.slice(0, 16).replace('T', ' ');
 
-const DraftCard: React.FC<{ row: DigestSummary; smtp: boolean; onDone: (msg: string) => void; onChanged: () => void }> = ({ row, smtp, onDone, onChanged }) => {
+const DraftCard: React.FC<{ row: DigestSummary; smtp: boolean; oneLetter: boolean; onDone: (msg: string) => void; onChanged: () => void }> = ({ row, smtp, oneLetter, onDone, onChanged }) => {
   const { t } = useTranslation('common');
   // the owner's daily report links to one draft: /?tab=admin&section=digests&draft=<id> opens it expanded
   const [open, setOpen] = useState(() => parseAdminLink(window.location.search)?.draft === row.id);
@@ -52,7 +53,7 @@ const DraftCard: React.FC<{ row: DigestSummary; smtp: boolean; onDone: (msg: str
       // the approval carries the hash of the text that was previewed: if the draft changed meanwhile the server refuses
       const r = await digestApi.send(row.id, hash);
       setConfirm(false);
-      onDone(t('digest.admin.sentDone', { sent: r.sent, failed: r.failed, skipped: r.skipped.length }));
+      onDone(t(oneLetter ? 'digest.admin.queuedDone' : 'digest.admin.sentDone', { sent: oneLetter ? (r.queued ?? 0) : r.sent, failed: r.failed, skipped: r.skipped.length }));
     } catch (e) { setErr(e instanceof Error ? e.message : String(e)); setConfirm(false); onChanged(); } finally { setBusy(false); }
   };
   const discard = async () => {
@@ -101,10 +102,10 @@ const DraftCard: React.FC<{ row: DigestSummary; smtp: boolean; onDone: (msg: str
                   {t('digest.admin.notReceiving')}: {detail.skipped.map((s) => `${s.email} (${t(`digest.skip.${s.reason}`, { defaultValue: s.reason })})`).join(', ')}
                 </Typography>
               )}
-              {!smtp && <Alert severity="warning" sx={{ py: 0 }}>{t('digest.admin.noSmtp')}</Alert>}
+              {!smtp && !oneLetter && <Alert severity="warning" sx={{ py: 0 }}>{t('digest.admin.noSmtp')}</Alert>}
               <Box sx={{ display: 'flex', gap: 1 }}>
-                <Button size="small" variant="contained" disabled={busy || !smtp || detail.recipients.length === 0 || !(preview ?? detail).content_hash} onClick={() => setConfirm(true)} sx={{ textTransform: 'none' }}>
-                  {t('digest.admin.send')}
+                <Button size="small" variant="contained" disabled={busy || (!smtp && !oneLetter) || detail.recipients.length === 0 || !(preview ?? detail).content_hash} onClick={() => setConfirm(true)} sx={{ textTransform: 'none' }}>
+                  {t(oneLetter ? 'digest.admin.sendNextDaily' : 'digest.admin.send')}
                 </Button>
                 <Button size="small" disabled={busy} onClick={() => void discard()} sx={{ textTransform: 'none' }}>{t('digest.admin.discard')}</Button>
               </Box>
@@ -115,21 +116,44 @@ const DraftCard: React.FC<{ row: DigestSummary; smtp: boolean; onDone: (msg: str
       <Dialog open={confirm} onClose={() => !busy && setConfirm(false)}>
         <DialogTitle>{t('digest.admin.confirmTitle')}</DialogTitle>
         <DialogContent>
-          <Typography sx={{ fontSize: 13 }}>{t('digest.admin.confirmBody', { count: row.recipients, title: row.title })}</Typography>
+          <Typography sx={{ fontSize: 13 }}>{t(oneLetter ? 'digest.admin.confirmNextDaily' : 'digest.admin.confirmBody', { count: row.recipients, title: row.title })}</Typography>
         </DialogContent>
         <DialogActions>
           <Button disabled={busy} onClick={() => setConfirm(false)} sx={{ textTransform: 'none' }}>{t('digest.admin.cancel')}</Button>
-          <Button variant="contained" disabled={busy} onClick={() => void send()} sx={{ textTransform: 'none' }}>{t('digest.admin.confirmSend')}</Button>
+          <Button variant="contained" disabled={busy} onClick={() => void send()} sx={{ textTransform: 'none' }}>{t(oneLetter ? 'digest.admin.confirmQueue' : 'digest.admin.confirmSend')}</Button>
         </DialogActions>
       </Dialog>
     </Paper>
   );
 };
 
+const DailyAudit: React.FC = () => {
+  const { t } = useTranslation('common');
+  const [selected, setSelected] = useState(() => readView('admin.digests.day', (v) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null) ?? '');
+  const [day, setDay] = useState<DailyDigestDay | null>(null);
+  const [preview, setPreview] = useState<DigestPreview | null>(null);
+  const sequence = React.useRef(0);
+  const [err, setErr] = useState('');
+  const load = useCallback(async () => { const seq = ++sequence.current; setPreview(null); try { const next = await digestApi.daily(selected || undefined); if (seq !== sequence.current) return; setDay(next); if (!selected) { setSelected(next.day); writeView('admin.digests.day', next.day); } setErr(''); } catch (e) { if (seq === sequence.current) { setPreview(null); setErr(e instanceof Error ? e.message : String(e)); } } }, [selected]);
+  useEffect(() => { void load(); }, [load]);
+  const pick = async (email: string) => { const seq = ++sequence.current; setPreview(null); try { const next = await digestApi.dailyPreview(day?.day ?? '', email); if (seq === sequence.current) setPreview(next); } catch (e) { if (seq === sequence.current) { setPreview(null); setErr(e instanceof Error ? e.message : String(e)); } } };
+  if (!day && !err) return <CircularProgress size={16} />;
+  if (err && !day) return <Box sx={{ display: 'grid', gap: 1 }}><Alert severity="warning" sx={{ py: 0 }}>{err}</Alert><Button size="small" onClick={() => void load()} sx={{ textTransform: 'none', justifySelf: 'start' }}>{t('digest.admin.retry')}</Button></Box>;
+  if (!day) return null;
+  return <Paper variant="outlined" sx={PANEL} data-testid="daily-digest-audit">
+    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}><Typography sx={{ fontSize: 13, fontWeight: 700 }}>{t('digest.admin.dailyTitle')}</Typography><Chip size="small" label={day.day} /><Box sx={{ flex: 1 }} /><Button size="small" onClick={() => void load()} sx={{ textTransform: 'none' }}>{t('digest.admin.refresh')}</Button></Box>
+    <Box sx={{ display: 'flex', gap: 1, mt: 1, alignItems: 'center' }}><input aria-label={t('digest.admin.dayLabel')} type="date" value={selected || day.day} onChange={(e) => { ++sequence.current; setPreview(null); setErr(''); setSelected(e.target.value); writeView('admin.digests.day', e.target.value); }} /><Chip label={t(day.enabled === false ? 'digest.admin.dailyOff' : 'digest.admin.dailyPeople', { count: day.people.length })} /></Box>
+    {err && <Alert severity="warning" sx={{ py: 0 }}>{err}</Alert>}
+    <Box sx={{ display: 'grid', gap: 0.75, mt: 1 }}>{day.people.map((p) => <Box key={p.email} sx={{ display: 'flex', gap: 1, alignItems: 'center', flexWrap: 'wrap', fontSize: 12 }}><b>{p.name || p.email}</b><span>{p.email}</span><Chip size="small" label={t(`digest.dailyStatus.${p.status || 'pending'}`, { defaultValue: p.status || '' })} />{p.sections.map((s) => <Chip key={s.id} size="small" label={s.title} title={t(`digest.dailyStatus.${s.status || 'pending'}`, { defaultValue: s.status || '' })} />)}{p.sent && <Chip size="small" label={t('digest.admin.dailySent', { at: when(p.sent.at) })} />}{p.skipped?.map((s) => <Chip key={s} size="small" color="warning" label={t(`digest.skip.${s}`, { defaultValue: s })} />)}<Button size="small" onClick={() => void pick(p.email)} sx={{ textTransform: 'none' }}>{t('digest.admin.preview')}</Button></Box>)}</Box>
+    {preview && <iframe title={t('digest.admin.preview')} sandbox="" srcDoc={preview.html} style={{ width: '100%', height: 420, marginTop: 10, border: '1px solid var(--line-soft)', borderRadius: 6, background: '#fff' }} />}
+  </Paper>;
+};
+
 const DigestsSection: React.FC = () => {
   const { t } = useTranslation('common');
   const [rows, setRows] = useState<{ pending: DigestSummary[]; history: DigestSummary[] }>({ pending: [], history: [] });
   const [smtp, setSmtp] = useState(true);
+  const [oneLetter, setOneLetter] = useState(true);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState('');
   const [note, setNote] = useState('');
@@ -140,6 +164,7 @@ const DigestsSection: React.FC = () => {
       const r = await digestApi.list();
       setRows(splitDrafts([...r.pending, ...r.history]));
       setSmtp(r.smtp_configured);
+      setOneLetter(r.enabled !== false);
     } catch (e) { setErr(e instanceof Error ? e.message : String(e)); } finally { setLoading(false); }
   }, []);
   useEffect(() => { void load(); }, [load]);
@@ -165,8 +190,9 @@ const DigestsSection: React.FC = () => {
       {err && <Alert severity="error" sx={{ py: 0 }}>{err}</Alert>}
       {note && <Alert severity="success" sx={{ py: 0 }} onClose={() => setNote('')}>{note}</Alert>}
       {loading && <CircularProgress size={18} />}
+      <DailyAudit />
       {!loading && rows.pending.length === 0 && <Typography sx={{ fontSize: 13, color: 'var(--text-4)' }}>{t('digest.admin.nonePending')}</Typography>}
-      {rows.pending.map((r) => <DraftCard key={`${r.id}:${r.updated_at}`} row={r} smtp={smtp} onDone={done} onChanged={() => void load()} />)}
+      {rows.pending.map((r) => <DraftCard key={`${r.id}:${r.updated_at}`} row={r} smtp={smtp} oneLetter={oneLetter} onDone={done} onChanged={() => void load()} />)}
       {rows.history.length > 0 && (
         <>
           <Typography sx={{ fontSize: 12.5, fontWeight: 700, color: 'var(--text-2)', mt: 1 }}>{t('digest.admin.history')}</Typography>

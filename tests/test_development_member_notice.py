@@ -27,6 +27,7 @@ def test_an_ordinary_name_is_shown(title):
 
 
 def test_one_notice_and_the_cap_only_stops_mail(monkeypatch):
+    monkeypatch.setenv("MOTRES_DAILY_ONE_LETTER", "off")
     sent = []
     from motor_ai_sim import auth_email as E
     monkeypatch.setattr(E, "send", lambda to, subject, body, **kw: sent.append(to) or True)

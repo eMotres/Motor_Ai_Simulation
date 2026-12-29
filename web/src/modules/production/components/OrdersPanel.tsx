@@ -287,8 +287,9 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
         <Chip size="small" color={STATUS_COLOR[order.status]} label={t(`orders.status.${order.status}`)} data-testid="order-status" />
         {order.supplier_submit && (
           <Tooltip title={t('orders.supplierSubmitTip', { by: order.supplier_submit.by, count: order.supplier_submit.changes })}>
-            <Chip size="small" color={order.supplier_submit.mail === 'sent' ? 'info' : 'warning'} variant="outlined" data-testid="order-supplier-submit"
+            <Chip size="small" color={['sent', 'queued'].includes(order.supplier_submit.mail ?? '') ? 'info' : 'warning'} variant="outlined" data-testid="order-supplier-submit"
               label={order.supplier_submit.mail === 'sent' ? t('orders.supplierSubmit', { at: order.supplier_submit.at.slice(0, 16).replace('T', ' ') })
+                : order.supplier_submit.mail === 'queued' ? t('orders.supplierSubmitQueued', { at: order.supplier_submit.at.slice(0, 16).replace('T', ' ') })
                 : t('orders.supplierSubmitNoMail', { at: order.supplier_submit.at.slice(0, 16).replace('T', ' ') })} />
           </Tooltip>
         )}

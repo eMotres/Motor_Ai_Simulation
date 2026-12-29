@@ -722,6 +722,7 @@ def open_digests(start: float, end: float) -> list:
     marks a draft as opened."""
     from motor_ai_sim.digest import approval as AP
     from motor_ai_sim.digest import store as DS
+    from motor_ai_sim.digest.daily import enabled as one_letter
     next_end = B.window_for((_dt.date.fromisoformat(B.report_date_for(end)) + _dt.timedelta(days=1)).isoformat())[1]
     sent, waiting = [], []
     for d in DS.list_drafts():
@@ -734,6 +735,8 @@ def open_digests(start: float, end: float) -> list:
                            sent_at=info.get("at", ""))
                 sent.append(row)
         elif d.get("status") in DS.OPEN_STATUSES:
+            if one_letter() and (DS.get_settings(d["scope"])["mode"] == "auto" or d.get("daily_approved")) and not _auto_problem(d):
+                continue  # already scheduled; these drafts do not need another approval
             row = _digest_row(d, "waiting")
             row.update(new=_in(ts_of(d.get("created_at")), start, end), problem=_auto_problem(d))
             waiting.append(row)

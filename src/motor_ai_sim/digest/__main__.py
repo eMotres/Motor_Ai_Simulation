@@ -34,11 +34,23 @@ def main(argv=None) -> int:
                 print(f"{d['id']}  {d['scope']}  {d['period']['start']} .. {d['period']['end']}  {len(d['items']) + d['more']} items  "
                       f"{len(d['recipients'])} recipients")
         return 0
+    from motor_ai_sim.digest.daily import enabled as one_letter
+    if one_letter() and not (a.dry_run or a.drafts_only or a.scope):
+        from motor_ai_sim.owner_report import run as owner_run
+        outcome = owner_run.run_daily()
+        if a.json:
+            print(json.dumps({k: v for k, v in outcome.items() if k != "report"}, ensure_ascii=False, indent=1))
+        else:
+            print("Daily letter: " + str(outcome.get("status", "failed")))
+        return 0 if outcome.get("status") in ("sent", "already_sent") else 1
     rows = AP.run_daily(time.time(), scopes=a.scope, write=not a.dry_run, send=not a.drafts_only)
     if a.json:
         print(json.dumps(rows, ensure_ascii=False, indent=1))
     else:
         for r in rows:
+            if "daily" in r:
+                print("Daily letters: " + str(sum(1 for entry in r["daily"] if entry.get("status") == "sent")))
+                continue
             tail = f"{r.get('items', 0)} items, {r.get('recipients', 0)} recipients" if r["action"] != "skipped" else r.get("reason", "")
             auto = r.get("auto")
             if auto:

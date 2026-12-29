@@ -155,12 +155,40 @@ def run_daily(*, now: Optional[float] = None, date: Optional[str] = None, force:
             return {"status": "busy", "date": date}
         st = S.get_state()
         if st.get("last_sent_date") == date and not force:
+            from motor_ai_sim.digest.daily import enabled as one_letter
+            if one_letter() and send_digests:
+                from motor_ai_sim.digest import approval as AP
+                AP.run_daily(now, deliver=deliver)
             return {"status": "already_sent", "date": date, "sent_at": st.get("sent_at")}
         reminder_err = send_revision_reminders(now) if make_drafts and send_digests else ""
         draft_err = send_unsubmitted_decisions(now) if make_drafts and send_digests else ""
-        rows, err = (make_digest_drafts(now, send=send_digests) if make_drafts else ([], ""))
-        queue_notice(new_draft_ids(rows, sent_by_run=send_digests))
+        from motor_ai_sim.digest.daily import enabled as one_letter
+        consolidated = one_letter()
+        rows, err = (make_digest_drafts(now, send=False if consolidated else send_digests) if make_drafts else ([], ""))
+        if not consolidated:
+            queue_notice(new_draft_ids(rows, sent_by_run=send_digests))
         rep = build_report(date, now=now, make_drafts=False, sources=sources, extra_errors=[e for e in (err, reminder_err, draft_err) if e] or None)
+        if consolidated:
+            from motor_ai_sim.digest import approval as AP
+            from motor_ai_sim.digest import daily as DL
+            if send_digests and make_drafts:
+                digest_rows = AP.run_daily(now, deliver=deliver, owner_report=rep)
+                daily = next((r["daily"] for r in digest_rows if "daily" in r), [])
+            else:
+                daily = DL.run(rows, now=now, deliver=deliver, owner_report=rep, owner_only=True)
+            owner_addresses = set(S.recipients())
+            delivered = [r for r in daily if r.get("email") in owner_addresses and r.get("status") == "sent"]
+            owner_rows = [r for r in daily if r.get("email") in owner_addresses]
+            if owner_addresses and len(owner_rows) == len(owner_addresses) and all(
+                    r.get("status") == "already_sent_today" for r in owner_rows):
+                return {"status": "already_sent", "date": date, "to": sorted(owner_addresses), "report": rep}
+            if not owner_addresses or len(delivered) != len(owner_addresses):
+                return {"status": "failed", "date": date, "error": "owner_daily_delivery_failed", "to": list(owner_addresses), "report": rep}
+            if any(DL.report_status(DL.day_for(now), owner) != "included" for owner in owner_addresses):
+                return {"status": "failed", "date": date, "error": "owner_report_deferred", "to": sorted(owner_addresses), "report": rep}
+            S.set_state(last_sent_date=date, sent_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time())),
+                        to=sorted(owner_addresses), counts=rep.counts, problems=len(rep.errors))
+            return {"status": "sent", "date": date, "to": sorted(owner_addresses), "report": rep, "notice": {"status": "included"}}
         res = S.send_report(rep, deliver=deliver)
         if not res["sent"]:
             return {"status": "failed", "date": date, "error": res["error"], "to": res["to"], "report": rep}

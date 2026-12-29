@@ -38,6 +38,78 @@ def _bind_die(model_path, die="synthetic_die"):
     path.write_text(json.dumps(record), encoding="utf-8")
 
 
+def _catalogue(monkeypatch, **geometry):
+    monkeypatch.setattr(CE, "_profile_catalogue", lambda _model, config_name=None: ({"geometry": geometry}, None))
+    CE._differs_seen.clear()
+
+
+def _listed(client, headers, route="/api/cad-editor/models/synthetic"):
+    return {v["number"]: v.get("profile_differs") for v in client.get(route + "/history", headers=headers).json()["versions"]}
+
+
+def test_other_sketches_with_equal_values_are_no_catalogue_difference(gated, monkeypatch):
+    client, model, who = gated
+    _catalogue(monkeypatch, stator_diameter=40)
+    outline = lambda points: [{"name": "StatorSketch", "points": points}]
+    (model / "v0001.sc").write_text(motor(40, sketches=outline([[0, 1], [1, 0]])), encoding="utf-8")
+    route = "/api/cad-editor/models/synthetic"
+    other = motor(40, sketches=outline([[1, 0], [0, 1]]))
+    assert client.put(route, headers=who["owner"], json={"based_on": "v0001.sc", "text": other}).status_code == 409   # the lock itself is as before
+    assert client.post(route + "/profile-unlock", headers=who["owner"], json={"die": "d", "reason": "Review"}).status_code == 200
+    saved = client.put(route, headers=who["owner"], json={"based_on": "v0001.sc", "text": other})
+    assert saved.status_code == 200, saved.text
+    status = client.get(route + "/profile", headers=who["owner"]).json()
+    assert status["structural_differs"] is True and status["since_first"]
+    assert status["differs"] is False and status["differences"] == []
+    meta = CE._meta(model / "v0002.sc")
+    assert meta["profile_differs_from_catalogue"] is False and meta["profile_since_first"] == status["since_first"]
+    assert _listed(client, who["owner"])[2] is False
+
+
+def test_one_other_value_is_marked_with_its_name(gated, monkeypatch):
+    client, model, who = gated
+    _catalogue(monkeypatch, stator_diameter=40, air_gap=0.25)
+    (model / "v0001.sc").write_text(motor_with_stack(gap="0.30 mm"), encoding="utf-8")
+    status = client.get("/api/cad-editor/models/synthetic/profile", headers=who["owner"]).json()
+    assert status["differs"] is True
+    assert [(d["name"], d["model"], d["catalogue"]) for d in status["differences"]] == [("air_gap", 0.30, 0.25)]
+
+
+def test_a_formula_that_cannot_be_worked_out_is_no_difference(gated, monkeypatch):
+    client, model, who = gated
+    _catalogue(monkeypatch, stator_diameter=40)
+    (model / "v0001.sc").write_text(motor("sqrt(1600)"), encoding="utf-8")
+    status = client.get("/api/cad-editor/models/synthetic/profile", headers=who["owner"]).json()
+    assert status["differs"] is False
+    assert any("stator_diameter" in w for w in status["warnings"])
+
+
+def test_without_a_catalogue_record_there_is_no_mark(client):
+    mid = new(client, text=motor(40))
+    folder = client.models / mid
+    first = json.loads((folder / "v0001.meta.json").read_text(encoding="utf-8"))
+    (folder / "v0002.sc").write_text(motor(41, sketches=[{"name": "StatorSketch", "points": [[0, 1]]}]), encoding="utf-8")
+    note = {**first, "based_on": "v0001.sc", "profile_differs_from_catalogue": True}
+    del note["sha256"]
+    (folder / "v0002.meta.json").write_text(json.dumps(note), encoding="utf-8")          # stored before the repair
+    before = (folder / "v0002.meta.json").read_bytes()
+    row = next(r for r in call(client, "admin", "GET").json()["models"] if r["id"] == mid)
+    assert row["profile_differs"] is False
+    status = client.get("/api/cad-editor/models/" + mid + "/profile", headers={"Authorization": "Bearer admin"}).json()
+    assert status["locked"] is True and status["differs"] is False and status["structural_differs"] is True
+    assert (folder / "v0002.meta.json").read_bytes() == before
+
+
+def test_an_old_mark_is_looked_at_again_when_it_is_read(gated, monkeypatch):
+    client, model, who = gated
+    (model / "v0001.sc").write_text(motor(40), encoding="utf-8")
+    (model / "v0001.meta.json").write_text(json.dumps({"profile_differs_from_catalogue": True}), encoding="utf-8")
+    _catalogue(monkeypatch, stator_diameter=40)
+    assert _listed(client, who["owner"])[1] is False
+    _catalogue(monkeypatch, stator_diameter=39)
+    assert _listed(client, who["owner"])[1] is True
+
+
 def test_project_page_compares_evaluated_numbers_and_keeps_board_free(client):
     motor_id = new(client, text=motor(40))
     same = save(client, motor_id, 1, motor("40.0 mm"))
@@ -90,6 +162,7 @@ def test_solidcraft_configuration_row_is_locked(gated):
 
 def test_unlock_exact_name_one_version_expiry_and_audit(gated, monkeypatch):
     client, model, who = gated
+    _catalogue(monkeypatch, stator_diameter=40)
     route = "/api/cad-editor/models/synthetic"
     bad = client.post(route + "/profile-unlock", headers=who["owner"],
                       json={"die": "wrong", "reason": "Profile review"})
@@ -126,6 +199,7 @@ def test_unlock_exact_name_one_version_expiry_and_audit(gated, monkeypatch):
 
 def test_catalogue_agreement_clears_the_mark(gated, monkeypatch):
     client, model, who = gated
+    _catalogue(monkeypatch, stator_diameter=40)
     route = "/api/cad-editor/models/synthetic"
     assert client.post(route + "/profile-unlock", headers=who["owner"],
                        json={"die": "d", "reason": "Review"}).status_code == 200

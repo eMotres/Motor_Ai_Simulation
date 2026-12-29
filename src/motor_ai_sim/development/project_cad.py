@@ -252,9 +252,9 @@ def adopt(project_id: str, entry: str, user: dict) -> dict:
                     status = CE._profile_status(original, doc, source)
                 except profile_lock.ProfileLockError as exc:
                     raise HTTPException(409, "Model source profile cannot be read: %s" % exc) from exc
-                unresolved = not status["catalogue_complete"]
-                meta["profile_differs_from_catalogue"] = (status["differs"] or
-                    (unresolved and (old_meta.get("profile_differs_from_catalogue") is True or bool(comparison["changes"]))))
+                meta["profile_differs_from_catalogue"] = status["differs"]
+                if status["since_first"]:
+                    meta["profile_since_first"] = status["since_first"]
                 if status["warnings"]:
                     meta["profile_warnings"] = status["warnings"]
                 if isinstance(old_meta.get("profile_unlock"), dict):

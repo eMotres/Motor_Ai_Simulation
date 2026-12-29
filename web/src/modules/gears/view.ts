@@ -77,6 +77,23 @@ export function reasonParts(reason: string): { kind: string; subject: string; st
   return { kind: p[0], subject: p.slice(1, -1).join(':'), state: p.length > 1 ? p[p.length - 1] : '' };
 }
 
+/** Decode a missing tooth-root flag; the final dot separates role from stage. */
+export function toothRootNotRated(flag: string): { stage: string; role: string } | null {
+  const prefix = 'tooth_root_not_rated:';
+  if (!flag.startsWith(prefix)) return null;
+  const body = flag.slice(prefix.length), dot = body.lastIndexOf('.');
+  if (dot <= 0 || dot === body.length - 1) return null;
+  return { stage: body.slice(0, dot), role: body.slice(dot + 1) };
+}
+
+/** Localised names for distinct missing roots, including stage when the result has several stages. */
+export function toothRootNotRatedNames(flags: string[], stageCount: number, roleLabel: (role: string) => string): string[] {
+  const teeth = flags.map(toothRootNotRated).filter((x): x is { stage: string; role: string } => x !== null);
+  const unique = [...new Map(teeth.map((x) => [`${x.stage}\u0000${x.role}`, x])).values()]
+    .sort((a, b) => `${a.stage}\u0000${a.role}`.localeCompare(`${b.stage}\u0000${b.role}`));
+  return unique.map((x) => `${stageCount > 1 ? `${x.stage}: ` : ''}${roleLabel(x.role)}`);
+}
+
 /** The limitations the core lists (CORE_API_AND_LIMITATIONS.md "Limitations the UI must show"); text lives in locales gears.json. */
 export const LIMITATIONS = [
   'internalRoot', 'reversal', 'staticAllowables', 'outOfDomain', 'unqualifiedModels', 'estimates',

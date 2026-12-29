@@ -6,6 +6,7 @@ import { expression, firstModel, isOlder, motorKey, parameterRows } from './para
 import type { AppParameter, MotorName, ModelParameter, ParameterGraph, Version } from './parameterLogic';
 import { shouldAutoOpen } from './editorLifecycle';
 import { editorSupported } from './SolidCraftEditor';
+import EditorLoadingNote from './EditorLoadingNote';
 import { usePersistentEditorSlot } from './persistentEditorHost';
 import { addressOf } from './editorLifecycle';
 import type { EditorState, LoadedDesign, OpenWish, SolidCraftEditorHandle } from './SolidCraftEditor';
@@ -196,7 +197,8 @@ export default function CadEditorPage() {
   if (!capable) return <Typography>{tr('computerNeeded')}</Typography>;
   const loading = phase === 'opening';
   return <Box sx={{ display: 'flex', flexDirection: { xs: 'column', sm: 'row' }, minHeight: 0, height: '100%', overflow: 'hidden' }}>
-      <Box sx={{ flex: 1, minWidth: 0, minHeight: { xs: 260, sm: 0 } }}>
+      <Box sx={{ flex: 1, minWidth: 0, minHeight: { xs: 260, sm: 0 }, position: 'relative' }}>
+        {!!selected && !error && phase !== 'ready' && <EditorLoadingNote key={selected} text={(seconds) => `${tr('stage.opening')}, ${seconds} s`} />}
         <Box ref={slotRef} data-testid="cad-admin-slot" sx={{ width: '100%', height: '100%' }} />
       </Box>
       <Box component="aside" aria-label={tr('parameters')} sx={{ width: { xs: '100%', sm: 360 }, flexShrink: 0, maxHeight: { xs: '42%', sm: 'none' }, overflowY: 'auto', p: 1,

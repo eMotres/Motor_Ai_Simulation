@@ -147,7 +147,7 @@ def _keep_proof(model, proof):
 def _params(model, values, normalized, spec, cli, program, digest=None, actual_version=None):
     from motor_ai_sim.geometry.motor_geometry import ALL_DERIVED_GEOMETRY_NAMES
     from motor_ai_sim.geo_fingerprint import BASELINE_KEYS, POST_BASELINE_KEYS, KNOWN_POST_BASELINE
-    from .solidcraft_check import _number, _same
+    from motor_ai_sim.cad.solidcraft_check import _number, _same
     accepted, active = spec.get("parameter_keys"), spec.get("active_parameter_keys")
     if not isinstance(accepted, (list, tuple, set)) or not isinstance(active, (list, tuple, set)):
         raise SectionError("spec needs explicit parameter_keys and active_parameter_keys")
@@ -243,9 +243,9 @@ def _params(model, values, normalized, spec, cli, program, digest=None, actual_v
 def _build(motor, model, values, spec, angle, backend, cli, actual_version, digest=None):
     from shapely.affinity import rotate
     from shapely.ops import unary_union
-    from . import solidcraft as program
-    from .solidcraft_section_step import section_from_step
-    from .solidcraft_section_topology import conform, shaft_from_bore, check_sleeve_contact
+    from motor_ai_sim.cad import solidcraft as program
+    from .step import section_from_step
+    from .topology import conform, shaft_from_bore, check_sleeve_contact
 
     p = motor.parameters
     try:
@@ -357,7 +357,7 @@ def _build(motor, model, values, spec, angle, backend, cli, actual_version, dige
 def _at_angle(output, angle, parameters):
     from shapely.affinity import rotate
     from shapely.ops import unary_union
-    from .solidcraft_section_topology import conform
+    from .topology import conform
     if angle % 360 == 0:
         return output
     result = _fresh(output)
@@ -383,7 +383,7 @@ def build_section(motor, model, parameters, spec, rotor_angle_deg=0.0, backend=N
     if not path.is_file():
         raise SectionError("SolidCraft model file is missing")
     try:
-        from . import solidcraft as program
+        from motor_ai_sim.cad import solidcraft as program
         actual_version = getattr(backend, "program", program).version(cli)
         digest = hashlib.sha256(path.read_bytes()).hexdigest()
         if spec.get("model_sha256") and spec["model_sha256"] != digest:

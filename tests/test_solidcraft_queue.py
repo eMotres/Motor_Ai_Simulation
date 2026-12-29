@@ -324,6 +324,7 @@ def page(store, monkeypatch):
 
     from motor_ai_sim import auth, model3d
     from motor_ai_sim.routes import cad_editor
+    from motor_ai_sim.routes import model3d as _routes      # noqa: F401  loaded before the identity below is replaced: it keeps the name it imports
     models = store[0]
     monkeypatch.setattr(cad_editor, "_models", lambda: models)
     monkeypatch.setattr(auth, "_is_admin_caller", lambda a: ((True, {"uid": "admin", "role": "admin"}) if a == "Bearer admin" else

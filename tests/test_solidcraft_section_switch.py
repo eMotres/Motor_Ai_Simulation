@@ -14,8 +14,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from motor_ai_sim import auth
-from motor_ai_sim.cad import solidcraft_section as section
-from motor_ai_sim.cad import solidcraft_section_switch as switch
+from motor_ai_sim.model_section import section
+from motor_ai_sim.model_section import switch
 from motor_ai_sim.routes import cad_editor
 
 
@@ -128,7 +128,7 @@ def test_an_error_in_a_thread_ends_the_run(model, monkeypatch):
 
 
 _READ = """
-from motor_ai_sim.cad import solidcraft_section_switch as switch
+from motor_ai_sim.model_section import switch
 try:
     print("today" if switch.dispatch(None, 0) is None else "model")
 except Exception as error:

@@ -2,7 +2,7 @@
 import pytest
 from shapely.geometry import Polygon, box
 
-from motor_ai_sim.cad.solidcraft_section_topology import conform, shaft_from_bore, check_sleeve_contact
+from motor_ai_sim.model_section.topology import conform, shaft_from_bore, check_sleeve_contact
 
 
 def regions(left, right):

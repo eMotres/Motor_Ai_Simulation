@@ -60,7 +60,7 @@ def current() -> _Run | None:
 
 def _refuse(folder: Path, message: str):
     """Leave a note for the process that holds the run, which may not see the error."""
-    from .solidcraft_section import SectionError
+    from .section import SectionError
 
     try:
         (folder / FAILED).write_text(message, encoding="utf-8")
@@ -104,7 +104,7 @@ def section_run(model, parameters, spec, *, motor_id="trial", cli=None,
                 purpose="comparison"):
     """Use SolidCraft in a server trial; errors stay fatal even if a reader catches them."""
     global _RUN, _HOOKED
-    from .solidcraft_section import SectionError
+    from .section import SectionError
     from ..workspace import root
 
     if purpose not in ("comparison", "trial"):
@@ -155,7 +155,7 @@ def dispatch(motor: Any, rotor_angle_deg: float):
         else:
             _SEEN = ""
         return None
-    from .solidcraft_section import SectionError, build_section
+    from .section import SectionError, build_section
 
     with _LOCK:
         try:
@@ -200,7 +200,7 @@ def read_selection(folder: Path) -> dict:
 @contextmanager
 def selected_run(folder, parameters, *, motor_id, cli=None, purpose="trial"):
     """Read an administrator's pinned choice for an isolated trial process."""
-    from .solidcraft_section import SectionError
+    from .section import SectionError
 
     folder = Path(folder).resolve()
     selection = read_selection(folder)

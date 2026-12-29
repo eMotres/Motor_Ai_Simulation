@@ -4039,7 +4039,7 @@ class CadQueryMotor:
         same (immutable) shapely geometries and restores the four attributes
         the builder leaves on the instance.  ``SB_POLY_CACHE=0`` switches it
         off."""
-        from .cad.solidcraft_section_switch import dispatch
+        from .model_section.switch import dispatch
         selected = dispatch(self, rotor_angle_deg)
         if selected is not None:
             return selected

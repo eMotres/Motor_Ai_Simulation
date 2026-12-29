@@ -6,7 +6,7 @@ import pytest
 from shapely.affinity import rotate
 from shapely.geometry import Point, box
 
-from motor_ai_sim.cad import solidcraft_section as section
+from motor_ai_sim.model_section import section
 
 
 PARAMS = {

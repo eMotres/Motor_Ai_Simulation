@@ -305,7 +305,7 @@ def list_models(_user: dict = Depends(admin_or_agent)):
 @router.get("/models/{mid}/section-source")
 def section_source(mid: str, _admin: dict = Depends(require_admin)):
     """The administrator's section choice for isolated comparison runs."""
-    from motor_ai_sim.cad.solidcraft_section_switch import read_selection
+    from motor_ai_sim.model_section.switch import read_selection
 
     folder, _ = _model(mid)
     try:

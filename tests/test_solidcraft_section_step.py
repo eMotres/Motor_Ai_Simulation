@@ -8,7 +8,7 @@ import pytest
 from shapely.geometry import Polygon
 
 from motor_ai_sim.cad import solidcraft as SC
-from motor_ai_sim.cad import solidcraft_section_step as step
+from motor_ai_sim.model_section import step
 
 
 def test_select_requires_pinned_unambiguous_bodies():

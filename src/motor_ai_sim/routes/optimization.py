@@ -82,6 +82,46 @@ def _request_fast2d(req):
     return value if value is not None else nested
 
 
+def _campaign_choice(req, settings=None):
+    """Freeze an ineligible baseline to the ordinary campaign before its first solve."""
+    requested = _campaign_fast2d(_request_fast2d(req))
+    if not requested:
+        return False, None
+    cfg = get_config()
+    effective = req
+    run_settings = getattr(req, "run_settings", None)
+    if run_settings is not None:
+        mode = "auto" if type(req).__name__ == "AutoOptRequest" else "descent"
+        resolved = _resolve_run_settings(run_settings, mode, getattr(req, "magnet_temp_c", None))
+        effective = _apply_run_settings(req, resolved)
+    elif getattr(req, "preset", None):
+        effective, _ = _with_preset(req)
+    base = {"n_sectors": getattr(effective, "n_sectors", None),
+            "element_order": getattr(effective, "element_order", 2),
+            "airgap_macro": getattr(effective, "airgap_macro", False),
+            "rpm": getattr(getattr(effective, "operating_point", None), "rpm",
+                           getattr(effective, "rpm", None)),
+            "torque_method": getattr(effective, "torque_method", None),
+            "demag": getattr(effective, "demag", None)}
+    if run_settings is not None:
+        base.update(resolved["settings"])
+    base.update(settings or {})
+    from motor_ai_sim.simulation.geometry_2d import merge_geo_override
+    try:
+        geo = merge_geo_override(dict(cfg.get("geometry") or {}), {})
+    except (TypeError, ValueError, OverflowError) as exc:
+        return False, "geometry cannot be resolved: " + str(exc)
+    refusal = _fast2d.preflight(geo=geo,
+                                winding=cfg.get("winding") or {},
+                                sim=cfg.get("simulation") or {}, settings=base,
+                                search_profile=True)
+    return refusal is None, refusal
+
+
+def _campaign_note(refusal):
+    return "Fast search is unavailable for this machine, so the full search is running."
+
+
 def _refuse_unfinalized_search(req, endpoint):
     """Reduced search physics needs an automatic ordinary final shortlist."""
     if _campaign_fast2d(_request_fast2d(req)):
@@ -7783,6 +7823,8 @@ def begin_descent_state(plan: Dict[str, Any]) -> None:
     _DEMAG_LIMIT.update(plan.get("demag_limit") or {"max_pct": 0.0})
     with _descent_lock:
         _descent_external[0] = False   # this process owns the flag now
+        for key in ("fast2d_intent", "fast2d_refusal", "fast2d_note"):
+            _descent_state.pop(key, None)
         _descent_state.update(plan["init_state"])
 
 
@@ -7794,9 +7836,15 @@ def descent_start(req: DescentRequest):
     with _descent_lock:
         if _descent_state["running"]:
             raise HTTPException(status_code=409, detail="a descent is already running")
-
+    _intent = _campaign_fast2d(_request_fast2d(req))
+    _mode, _refusal = _campaign_choice(req)
+    req = req.model_copy(update={"fast2d": _mode})
     plan = prepare_descent(req)
-    plan["init_state"]["fast2d_requested"] = _campaign_fast2d(_request_fast2d(req))
+    plan["init_state"]["fast2d_requested"] = _mode
+    if _intent:
+        plan["init_state"]["fast2d_intent"] = True
+    if _refusal:
+        plan["init_state"].update(fast2d_refusal=_refusal, fast2d_note=_campaign_note(_refusal))
     if not plan["var_specs"]:
         raise HTTPException(status_code=400,
                             detail="no whitelisted variables with a usable range to descend")
@@ -7804,7 +7852,7 @@ def descent_start(req: DescentRequest):
     threading.Thread(
         target=_WSP.bind(_JOBS.as_job(           # Stage 3 + Stage 4: workspace + slot
             "optimizer.descent", priority=_JOBS.Priority.CAMPAIGN,
-            run_id=req.run_id)(_bind_fast2d(_bind_run_settings(plan["worker"]), _request_fast2d(req)))),
+            run_id=req.run_id)(_bind_fast2d(_bind_run_settings(plan["worker"]), _mode))),
         args=plan["args"], kwargs=plan["kwargs"],
         daemon=True).start()
     return plan["response"]
@@ -10629,8 +10677,11 @@ def auto_start(req: AutoOptRequest, request: Request):
             raise HTTPException(status_code=409,
                                 detail="an optimization is already running")
 
+    _intent = _campaign_fast2d(_request_fast2d(req))
     plan = _auto_assemble(req.max_ripple_pct, req.budget_evals, req.mode, req.run_settings, req.magnet_temp_c)
-    plan["fast2d_requested"] = _campaign_fast2d(_request_fast2d(req))
+    _mode, _refusal = _campaign_choice(
+        req, {**plan["eval"], "rpm": plan["operating_point"]["rpm"]})
+    plan["fast2d_requested"] = _mode
     name = _auto_point_name(req)
     try:
         from motor_ai_sim.routes.saved_sims import bucket_for
@@ -10640,6 +10691,8 @@ def auto_start(req: AutoOptRequest, request: Request):
 
     with _descent_lock:
         _descent_external[0] = False   # this process owns the flag now
+        for key in ("fast2d_intent", "fast2d_refusal", "fast2d_note"):
+            _descent_state.pop(key, None)
         _descent_state.update({
             "running": True, "iter": 0, "max_iters": int(plan["generations"]),
             "n_evals": 0, "best": None, "current": None, "history": [],
@@ -10692,10 +10745,13 @@ def auto_start(req: AutoOptRequest, request: Request):
                      "delta": {v["name"]: v["delta"] for v in plan["variables"]},
                      "rejects": None},
             "run_id": req.run_id, "error": None, "cancel": False,
-            "fast2d_requested": plan["fast2d_requested"]})
+            "fast2d_requested": plan["fast2d_requested"],
+            **({"fast2d_intent": True} if _intent else {}),
+            **({"fast2d_refusal": _refusal,
+                "fast2d_note": _campaign_note(_refusal)} if _refusal else {})})
 
     worker = _screen_worker if plan["mode"] == "screen" else _auto_worker
-    threading.Thread(target=_WSP.bind(_bind_fast2d(_bind_run_settings(worker), _request_fast2d(req))),    # Stage 3: carry the workspace
+    threading.Thread(target=_WSP.bind(_bind_fast2d(_bind_run_settings(worker), _mode)),    # Stage 3: carry the workspace
                      args=(plan, req.run_id, bucket, name),
                      **({"kwargs": {"run_magnet_temp_c": float(plan["eval"]["magnet_temp_c"])}}
                         if plan["eval"].get("magnet_temp_c") is not None else {}),

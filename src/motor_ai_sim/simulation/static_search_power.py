@@ -10,6 +10,39 @@ import math
 import numpy as np
 
 
+def native_magnet_segmentation(geometry, points_by_body, stack_length_m,
+                               polygons_by_body=None):
+    """Return the native magnet segmentation treatment for static search.
+
+    ``magnet_lamination`` is an axial slice and uses the same
+    Russell--Norsworthy ratio as the coupled solver.  ``magnet_lamination_tan``
+    is already represented by separate CAD bodies; those bodies are insulated
+    by the native assembly, so search must preserve that fact rather than
+    collapsing them into one conductor.  Body widths and outlines come from
+    the native mesher before the first field assembly.
+    """
+    geo = dict(geometry or {})
+    try:
+        axial = float(geo.get("magnet_lamination", 0.0) or 0.0)
+        tangential = float(geo.get("magnet_lamination_tan", 0.0) or 0.0)
+        stack = float(stack_length_m)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("magnet segmentation values must be numeric") from exc
+    if not all(math.isfinite(v) for v in (axial, tangential, stack)):
+        raise ValueError("magnet segmentation values must be finite")
+    if axial < 0.0 or tangential < 0.0 or stack <= 0.0:
+        raise ValueError("magnet slices must be nonnegative and stack length positive")
+    from motor_ai_sim.simulation.losses import magnet_segmentation
+    factor, report = magnet_segmentation(
+        geo, points_by_body, stack_length_m, polygons_by_body=polygons_by_body)
+    return {
+        "axial_factor": factor,
+        "report": report,
+        "tangential_mm": tangential,
+        "tangential_insulated": tangential > 0.1,
+    }
+
+
 def sine_current_push_history(p2, fields, projections, free_columns,
                               image_maps, image_sign, source, angles_deg,
                               pole_pairs, electrical_hz, coil_sources,

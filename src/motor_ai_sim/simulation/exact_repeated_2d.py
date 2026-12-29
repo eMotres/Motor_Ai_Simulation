@@ -17,6 +17,56 @@ def refuse(reason):
     raise SixthStaticRefused(message)
 
 
+def exact_segmented_motor(base_cls):
+    """Private CAD builder whose segmented pieces are exact pole copies.
+
+    The native splitter is applied once to a validated parent pole. Its
+    output is rotated, preserving its slice count, order, area and polarity.
+    The normal polygon cache has no class discriminator, so this builder
+    bypasses it entirely in both directions.
+    """
+    class ExactSegmentedMotor(base_cls):
+        def get_2d_polygons(self, rotor_angle_deg=0.0):
+            return self._get_2d_polygons_built(rotor_angle_deg)
+
+        @staticmethod
+        def _laminate_magnets(mag_polys, seg_mm, num_poles):
+            from shapely.affinity import rotate
+
+            parents = list(mag_polys)
+            poles = int(num_poles)
+            if len(parents) != poles or poles < 2 or poles % 2:
+                refuse("segmented CAD has no even set of parent poles")
+            first, sign = parents[0]
+            if first is None or first.is_empty or not first.is_valid or first.area <= 0:
+                refuse("segmented CAD first parent pole is invalid")
+            for i, (polygon, polarity) in enumerate(parents):
+                if (polygon is None or polygon.is_empty or not polygon.is_valid
+                        or int(polarity) != int(sign) * (-1 if i % 2 else 1)):
+                    refuse("segmented CAD parent polarity or outline is invalid")
+                copy = rotate(first, 360.0 * i / poles, origin=(0, 0))
+                # The unsplit rotor must already be a repeated cell. Cloning
+                # a merely similar pole would otherwise change its machine.
+                if (polygon.hausdorff_distance(copy) > 1e-6
+                        or polygon.symmetric_difference(copy).area
+                        > 1e-8 * first.area):
+                    refuse("segmented CAD parent poles are not exact rotations")
+            first_pieces = base_cls._laminate_magnets(
+                [parents[0]], seg_mm, poles)
+            if not first_pieces or any(
+                    piece is None or piece.is_empty or not piece.is_valid
+                    for piece, _ in first_pieces):
+                refuse("native magnet splitter returned invalid pieces")
+            out = []
+            for i, (_parent, polarity) in enumerate(parents):
+                for piece, _ in first_pieces:
+                    out.append((rotate(piece, 360.0 * i / poles, origin=(0, 0)),
+                                polarity))
+            return out
+
+    return ExactSegmentedMotor
+
+
 def prepare_projection(native, *, centre_vertex, master_cut_vertices,
                        slave_cut_vertices, mesh_points=None,
                        mesh_facets=None, boundary_facet_mask=None,
@@ -114,12 +164,25 @@ def prepare_projection(native, *, centre_vertex, master_cut_vertices,
     return native
 
 
-def canonical_pm_vectors(polys):
-    """Signed pole directions from one CAD polygon and integer pitch rotations."""
+def canonical_pm_vectors(polys, num_poles=None):
+    """Signed magnet directions, retaining separate insulated CAD pieces."""
     magnets = polys.get("magnets") or []
     n = len(magnets)
-    if n < 2 or n % 2:
-        refuse("the magnet list is not an even set of single-pole copies")
+    if n < 2:
+        refuse("the magnet list has fewer than two bodies")
+    groups = []
+    for polygon, polarity in magnets:
+        if polygon is None or polygon.is_empty or int(polarity) not in (-1, 1):
+            refuse("a magnet piece is absent or has invalid polarity")
+        if not groups or groups[-1][0] != int(polarity):
+            groups.append((int(polarity), []))
+        groups[-1][1].append(polygon)
+    poles = len(groups)
+    if poles < 2 or poles % 2 or (num_poles is not None and poles != int(num_poles)):
+        refuse("magnet pieces do not form the requested even pole count")
+    pieces_per_pole = len(groups[0][1])
+    if any(len(pieces) != pieces_per_pole for _, pieces in groups):
+        refuse("segmented magnet piece counts differ between poles")
     first, first_polarity = magnets[0]
     if first is None or first.is_empty:
         refuse("canonical magnet polygon is absent")
@@ -130,24 +193,30 @@ def canonical_pm_vectors(polys):
     if not math.isfinite(radius) or radius <= 1e-9:
         refuse("canonical magnet centroid is invalid")
     out = []
-    for i, (polygon, polarity) in enumerate(magnets):
-        if polygon is None or polygon.is_empty or int(polarity) not in (-1, 1):
-            refuse("a magnet pole is absent or has invalid polarity")
-        if int(polarity) != int(first_polarity) * (-1 if i % 2 else 1):
-            refuse("magnet polarity does not alternate")
-        angle = math.tau * i / n
+    for i, (polarity, pieces) in enumerate(groups):
+        if polarity != int(first_polarity) * (-1 if i % 2 else 1):
+            refuse("magnet polarity does not alternate between poles")
+        angle = math.tau * i / poles
         c, s = math.cos(angle), math.sin(angle)
-        px, py = float(polygon.centroid.x), float(polygon.centroid.y)
-        if not all(math.isfinite(v) for v in (px, py, float(polygon.area))):
-            refuse("a magnet pole has nonfinite geometry")
-        predicted_x, predicted_y = c * cx - s * cy, s * cx + c * cy
-        if math.hypot(px - predicted_x, py - predicted_y) > max(0.01, 1e-3 * radius):
-            refuse("magnet polygons are not ordered single-pole rotations")
-        if abs(float(polygon.area) / float(first.area) - 1.0) > 1e-3:
-            refuse("magnet pole areas are nonuniform or segmented")
-        ux, uy = -cy / radius, cx / radius
-        scale = float(first_polarity) * (-1.0 if i % 2 else 1.0)
-        out.append((scale * (c * ux - s * uy), scale * (s * ux + c * uy)))
+        for j, polygon in enumerate(pieces):
+            reference = groups[0][1][j]
+            rx, ry = float(reference.centroid.x), float(reference.centroid.y)
+            px, py = float(polygon.centroid.x), float(polygon.centroid.y)
+            if not all(math.isfinite(v) for v in (px, py, float(polygon.area))):
+                refuse("a magnet piece has nonfinite geometry")
+            predicted_x, predicted_y = c * rx - s * ry, s * rx + c * ry
+            if math.hypot(px - predicted_x, py - predicted_y) > max(0.01, 1e-3 * radius):
+                refuse("magnet pieces are not ordered pole rotations")
+            if abs(float(polygon.area) / float(reference.area) - 1.0) > 1e-3:
+                refuse("magnet piece areas differ between poles")
+            # Use the first piece's direction under exact pole rotation, as
+            # the unsliced image path does for its single body per pole.
+            length = math.hypot(rx, ry)
+            if length <= 1e-9:
+                refuse("magnet piece centroid is invalid")
+            ux, uy = -ry / length, rx / length
+            out.append((polarity * (c * ux - s * uy),
+                        polarity * (s * ux + c * uy)))
     return tuple(out)
 
 

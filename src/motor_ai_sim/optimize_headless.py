@@ -457,7 +457,9 @@ def run_descent(O, body: Dict[str, Any], *, frozen: List[str] = (),
     functions; returns the final ``_descent_state``.  Raises ``Refused``."""
     req = O.DescentRequest(**body)
     explicit_search = O._request_fast2d(req) is True
-    req = req.model_copy(update={"fast2d": O._campaign_fast2d(O._request_fast2d(req))})
+    intent = O._campaign_fast2d(O._request_fast2d(req))
+    mode, refusal = O._campaign_choice(req)
+    req = req.model_copy(update={"fast2d": mode})
     try:
         O._refuse_die_defining(req)
     except Exception as e:  # noqa: BLE001 - the route's 422
@@ -492,8 +494,12 @@ def run_descent(O, body: Dict[str, Any], *, frozen: List[str] = (),
                       if req.auto_expand else []))
     log("plan: " + json.dumps(plan["response"], default=str))
     O.begin_descent_state(plan)
-    O._descent_state["fast2d_requested"] = req.fast2d
-    t = threading.Thread(target=O._bind_fast2d(plan["worker"], req.fast2d,
+    O._descent_state["fast2d_requested"] = mode
+    if intent:
+        O._descent_state["fast2d_intent"] = True
+    if refusal:
+        O._descent_state.update(fast2d_refusal=refusal, fast2d_note=O._campaign_note(refusal))
+    t = threading.Thread(target=O._bind_fast2d(plan["worker"], mode,
                                                search_requested=explicit_search), args=plan["args"],
                          kwargs=plan["kwargs"], name="headless-descent")
     t.start()

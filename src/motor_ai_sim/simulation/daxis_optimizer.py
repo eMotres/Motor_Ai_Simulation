@@ -11,18 +11,9 @@ from typing import Any, Mapping, Optional, Sequence, Tuple
 import contextlib
 import contextvars
 import math
-from numbers import Real
 
 from motor_ai_sim.simulation.geometry_2d import build_winding_layout, daxis_of_layout
 
-
-# The solver owns the CAD mirror-symmetry whitelist. The remaining fields are
-# resolved topology or values derived from it by merge_geo_override.
-_RESOLVED_KEYS = frozenset({
-    "num_seg", "num_slots_per_segment", "num_poles_per_segment",
-    "num_slots", "num_poles", "angle_slot", "slot_pitch",
-    "angle_pole", "pole_pitch", "shaft_inner_radius",
-})
 
 _REQUEST = contextvars.ContextVar("daxis_geometric_optimizer_request", default=None)
 
@@ -54,17 +45,14 @@ def geometric_optimizer_daxis(
     never contains a topology-specific constant.  ``None`` means callers must
     use the full measured calibration.
     """
-    from motor_ai_sim.simulation.fem_solver_2d import _DAXIS_SYMMETRIC_KEYS
+    from motor_ai_sim.simulation.fast2d_geometry import geometry_refusal
 
     if not isinstance(geo, Mapping):
         return None, {"eligible": False, "reason": "geometry is not a mapping"}
     g = dict(geo)
-    unknown = sorted(str(k) for k in set(g) - _DAXIS_SYMMETRIC_KEYS - _RESOLVED_KEYS)
-    if unknown:
-        return None, {"eligible": False, "reason": "unknown geometry keys: " + ", ".join(unknown)}
-    if any((not isinstance(value, Real) or not math.isfinite(float(value)))
-           for value in g.values()):
-        return None, {"eligible": False, "reason": "invalid or nonfinite geometry value"}
+    refusal = geometry_refusal(g)
+    if refusal:
+        return None, {"eligible": False, "reason": refusal}
     try:
         if (isinstance(num_slots, bool) or isinstance(num_poles, bool)
                 or not isinstance(num_slots, int) or not isinstance(num_poles, int)):

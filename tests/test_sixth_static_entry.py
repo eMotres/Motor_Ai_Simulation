@@ -142,16 +142,32 @@ def test_exact_image_refusal_reruns_whole_original_request(monkeypatch):
 
     def full(*args, **kwargs):
         calls.append("full")
-        assert args == ({"bridge_mm": 1.2}, 2, 9, 120)
+        assert args == ({"rotor_house_height": 1.2}, 2, 9, 120)
         assert kwargs == original_kwargs
         assert solver._SIXTH_STATIC_2D.get() is prior_sixth_state
         assert route._BACKGROUND_RUN.get() is prior_background
         return {"method": "sliding_band_p2", "frames_solved": 9}
 
     result = fast2d_policy.evaluate(
-        full, {"bridge_mm": 1.2}, 2, 9, 120,
+        full, {"rotor_house_height": 1.2}, 2, 9, 120,
         fast2d=True, **original_kwargs)
     assert calls == ["exact", "full"]
     assert result["method"] == "sliding_band_p2"
     assert result["frames_solved"] == 9
     assert result["fast2d_refusal"] == "image 9 violates reduced residual"
+
+
+def test_unknown_non_neutral_geometry_refuses_before_native_solver(monkeypatch):
+    from motor_ai_sim import config
+    from motor_ai_sim.optimization import refine_proc
+
+    monkeypatch.setattr(config, "get_config", lambda: {
+        "simulation": {"eddy": False},
+        "geometry": {"num_slots": 12, "num_poles": 14},
+    })
+    def must_not_run(**settings):
+        pytest.fail("unknown CAD feature reached native solver")
+    must_not_run.__signature__ = inspect.signature(refine_proc.run_one)
+    monkeypatch.setattr(refine_proc, "run_one", must_not_run)
+    with pytest.raises(SixthStaticRefused, match="future_rotor_shape=1.2"):
+        run_one({"future_rotor_shape": 1.2}, 2, 48, 120)

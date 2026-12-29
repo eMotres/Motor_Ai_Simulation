@@ -5254,8 +5254,8 @@ def _fem_transient_sliding_band_once(
                 _seg_value = float(geo.get(_seg_key) or 0.0)
             except (TypeError, ValueError):
                 _exact_refuse("invalid magnet segmentation setting")
-            if _seg_value != 0.0:
-                _exact_refuse("segmented magnets require the full run")
+            if not math.isfinite(_seg_value) or _seg_value < 0.0:
+                _exact_refuse("invalid magnet segmentation setting")
         # Structural eligibility is independent of the d-axis shortcut's
         # measured-angle qualification.  The returned angle is unused.
         if _full_ring or not _use_geo_tr or not structured_gap or airgap_macro:
@@ -6055,7 +6055,11 @@ def _fem_transient_sliding_band_once(
 
     # ── Build the two halves ONCE ────────────────────────────────────────
     _cancel_point("CAD polygons")
-    motor = CadQueryMotor()
+    if _exact_active and float(geo.get("magnet_lamination_tan", 0.0) or 0.0) > 0.1:
+        from .exact_repeated_2d import exact_segmented_motor
+        motor = exact_segmented_motor(CadQueryMotor)()
+    else:
+        motor = CadQueryMotor()
     if geo_override:
         motor.set_parameters(geo_override)   # in-memory candidate geometry
     polys = motor.get_2d_polygons(rotor_angle_deg=float(rotor_angle0_deg))
@@ -6320,9 +6324,7 @@ def _fem_transient_sliding_band_once(
     if _exact_active:
         from .exact_repeated_2d import canonical_pm_vectors as _exact_pm_vectors
         _pm_polys = getattr(cr, "polys", polys)
-        _directions = _exact_pm_vectors(_pm_polys)
-        if len(_directions) != int(p.num_poles):
-            _exact_refuse("magnet polygon count differs from the pole count")
+        _directions = _exact_pm_vectors(_pm_polys, num_poles=int(p.num_poles))
         _first_mat = matr0.get(DOM_MAG_BASE)
         if _first_mat is None:
             _exact_refuse("canonical magnet material is absent")
@@ -6535,6 +6537,12 @@ def _fem_transient_sliding_band_once(
                 log.warning("magnet segmentation: CAD outlines unavailable "
                             "(%s) — width from the mesh nodes", _e_pl)
                 _polys_seg = []
+            if _exact_active:
+                from .static_search_power import native_magnet_segmentation
+                _native_seg = native_magnet_segmentation(
+                    geo, _bodies_seg, float(p.stack_length),
+                    polygons_by_body=_polys_seg)
+                return float(_native_seg["axial_factor"]), _native_seg["report"]
             _k, _rep = _magnet_segmentation(
                 geo, _bodies_seg, float(p.stack_length),
                 polygons_by_body=_polys_seg)
@@ -6593,6 +6601,9 @@ def _fem_transient_sliding_band_once(
             _seg_k, _seg_rep = _magnet_segmentation_of(
                 mesh, {int(_tg): np.where(tags == _tg)[0]
                        for _tg in np.unique(tags)})
+            if _exact_active and _seg_rep.get("error"):
+                _exact_refuse("magnet segmentation unavailable: "
+                              + str(_seg_rep["error"]))
             if _seg_k < 1.0:
                 _sigma_mag_eff = float(_sigma_mag_lib) * float(_seg_k)
                 _seg_rep = dict(_seg_rep)

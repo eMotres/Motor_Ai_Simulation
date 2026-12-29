@@ -93,11 +93,67 @@ def test_pm_vectors_use_canonical_copy_not_each_polygon_centroid(first_sign):
 def test_nonuniform_pm_area_refuses():
     second = _magnet(0.0, 10.0, -1)
     second[0].area = 2.1
-    with pytest.raises(SixthStaticRefused, match="nonuniform"):
+    with pytest.raises(SixthStaticRefused, match="areas differ"):
         canonical_pm_vectors({"magnets": [
             _magnet(10.0, 0.0), second,
             _magnet(-10.0, 0.0), _magnet(0.0, -10.0, -1),
         ]})
+
+
+def test_segmented_pm_vectors_keep_two_insulated_pieces_per_pole():
+    magnets = []
+    for i in range(4):
+        angle = math.pi * i / 2.0
+        c, s = math.cos(angle), math.sin(angle)
+        for x, y in ((10.0, -0.5), (10.0, 0.5)):
+            magnets.append(_magnet(c * x - s * y, s * x + c * y,
+                                   -1 if i % 2 else 1))
+    vectors = canonical_pm_vectors({"magnets": magnets}, num_poles=4)
+    assert len(vectors) == 8
+    assert all(math.hypot(*v) == pytest.approx(1.0) for v in vectors)
+    assert vectors[2] == pytest.approx((vectors[0][1], -vectors[0][0]))
+
+
+def test_public_cad_tangential_pieces_have_signed_rotated_pole_copies():
+    from shapely.affinity import rotate
+    from motor_ai_sim import cadquery_geometry as cad
+    from motor_ai_sim.cadquery_geometry import CadQueryMotor
+    from motor_ai_sim.simulation.exact_repeated_2d import exact_segmented_motor
+
+    from test_physics_regression import GEO_30MM
+
+    geo = dict(GEO_30MM, magnet_lamination_tan=1.5)
+    cache_before = tuple(cad._POLY_CACHE)
+    motor = exact_segmented_motor(CadQueryMotor)()
+    motor.set_parameters(geo)
+    magnets = motor.get_2d_polygons(rotor_angle_deg=0.0)["magnets"]
+    assert tuple(cad._POLY_CACHE) == cache_before
+    assert len(magnets) > 14
+    vectors = canonical_pm_vectors({"magnets": magnets}, num_poles=14)
+    assert len(vectors) == len(magnets)
+    per_pole = len(magnets) // 14
+    for i in range(14):
+        assert all(magnets[i * per_pole + j][1] == (-1 if i % 2 == 0 else 1)
+                   for j in range(per_pole))
+        for j in range(per_pole):
+            reference = rotate(magnets[j][0], 360.0 * i / 14,
+                               origin=(0, 0))
+            assert magnets[i * per_pole + j][0].symmetric_difference(reference).area < 1e-10
+
+
+def test_private_segmenter_refuses_nonrotated_parent_before_native_split():
+    from shapely.affinity import rotate, translate
+    from shapely.geometry import box
+    from motor_ai_sim.cadquery_geometry import CadQueryMotor
+    from motor_ai_sim.simulation.exact_repeated_2d import exact_segmented_motor
+
+    first = box(9.0, -1.0, 11.0, 1.0)
+    parents = [(first, 1),
+               (translate(rotate(first, 90, origin=(0, 0)), xoff=0.01), -1),
+               (rotate(first, 180, origin=(0, 0)), 1),
+               (rotate(first, 270, origin=(0, 0)), -1)]
+    with pytest.raises(SixthStaticRefused, match="parent poles are not exact rotations"):
+        exact_segmented_motor(CadQueryMotor)._laminate_magnets(parents, 0.5, 4)
 
 
 def test_nonfinite_other_pole_centroid_refuses():

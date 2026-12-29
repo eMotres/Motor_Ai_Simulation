@@ -66,12 +66,21 @@ def test_asymmetric_explicit_layout_falls_back_even_with_balanced_counts():
 
 def test_unknown_rotor_shape_and_inconsistent_topology_fall_back():
     layout = build_winding_layout(24, 14)
-    for geo in ({"num_slots": 24, "magnet_lamination_tan": 1},
+    for geo in ({"num_slots": 24, "future_rotor_asymmetry": 1},
                 {"num_slots": 12, "num_poles": 28}):
         angle, info = geometric_optimizer_daxis(
             geo, layout, num_slots=24, num_poles=28)
         assert angle is None
         assert info["eligible"] is False
+
+
+def test_tangential_segmentation_keeps_canonical_axis():
+    layout = build_winding_layout(24, 14)
+    angle, info = geometric_optimizer_daxis(
+        {"num_slots": 24, "num_poles": 28, "magnet_lamination_tan": 1,
+         "stator_outer_notches": False}, layout, num_slots=24, num_poles=28)
+    assert angle is not None
+    assert info["eligible"] is True
 
 
 def test_nonfinite_geometry_and_phase_permutation_fall_back():

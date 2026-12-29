@@ -55,19 +55,13 @@ def run_one(*args, **kwargs):
     base_geo = dict(get_config().get("geometry") or {})
     overrides = settings.get("overrides") or {}
     geo = merge_geo_override(base_geo, overrides)
-    for key in ("magnet_lamination_tan", "magnet_lamination"):
-        try:
-            if float(geo.get(key) or 0.0) != 0.0:
-                raise SixthStaticRefused("segmented magnets require the full run")
-        except (TypeError, ValueError) as exc:
-            if isinstance(exc, SixthStaticRefused):
-                raise
-            raise SixthStaticRefused("invalid magnet segmentation setting") from exc
+    from motor_ai_sim.optimization.fast2d_policy import preflight
+    refusal = preflight(geo=geo, winding=dict(get_config().get("winding") or {}),
+                        sim=sim, settings=settings, search_profile=search_enabled())
+    if refusal:
+        raise SixthStaticRefused(refusal)
     slots = int(geo.get("num_slots") or 0)
     poles = int(geo.get("num_poles") or 0)
-    from .exact_repeated_2d import PUBLIC_CELLS
-    if (slots, poles) not in PUBLIC_CELLS:
-        raise SixthStaticRefused("exact repeated-cell mode requires a supported public slot/pole topology")
     sectors = int(settings.get("n_sectors") or -1)
     if sectors == -1:
         sectors = math.gcd(slots, poles)

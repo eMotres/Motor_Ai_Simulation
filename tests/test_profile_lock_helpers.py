@@ -35,3 +35,39 @@ def test_a_winding_may_change_while_the_slot_stays():
 
 def test_the_page_locks_the_helpers_too():
     assert set(P.protected_names(design())) - set(P.PROFILE_KEYS) == {"rotor_w", "stator_up_r"}
+
+
+def sheet(**over):
+    """A sheet whose outline hangs on helpers that the server cannot work out (``sin``, ``sqrt``), beside a coil and a holder."""
+    params = {"stator_diameter": "80 mm", "rotor_r": "22 mm", "half": "15 deg", "sleeve_thickness": "0 mm", "foot_x": "(rotor_r - sleeve_thickness) * sin(half)", "foot_y": "foot_x * cos(half)",
+              "leg_root": "31 mm", "leg_y": "sqrt(leg_root^2 - foot_x^2)", "wire_width": "3 mm", "coil_w": "sqrt(wire_width^2)", "coil_gap": "0.5 mm",
+              "coil_end": "coil_gap + 2 mm", "d7": "foot_y", **over}
+    return {"params": [{"name": k, "expr": v} for k, v in params.items()],
+            "components": [{"id": 1, "name": "Rotor"}, {"id": 2, "name": "Coil"}],
+            "features": [{"id": 1, "name": "Plan", "type": "sketch", "component": 1, "sketch": {"constraints": [{"param": "d7"}, {"param": "leg_y"}, {"param": "coil_w"}]}},
+                         {"id": 2, "name": "Loop", "type": "extrude", "component": 2, "extent": {"distance": "coil_end"}}]}
+
+
+def typed(**over):
+    return [r["key"] for r in P.compare({"id": "one"}, sheet(), sheet(**over))["changes"]]
+
+
+def test_a_helper_with_a_formula_the_server_cannot_work_out_is_refused():
+    assert typed(foot_x="9.9") == ["foot_x"]                 # sin(): the outline below it keeps its text
+    assert typed(foot_x="rotor_r * sin(half) + 1 mm") == ["foot_x"]
+
+
+def test_a_plain_number_behind_such_a_formula_is_refused():
+    assert typed(leg_root="33 mm") == ["leg_root"]
+    assert typed(leg_root="31.0 mm") == []                    # the same number in other words
+
+
+def test_the_wire_and_the_coil_stay_free():
+    assert typed(wire_width="2.5 mm") == typed(coil_gap="0.7 mm") == typed(coil_end="3 mm") == typed(sleeve_thickness="0.1 mm") == []
+    assert typed(wire_width="wire_total / 2", wire_total="5 mm") == []
+
+
+def test_formulas_are_named_for_the_page():
+    doc = sheet(area="(2.5) mm", rough="1e-3", twice="2 * 1.5 mm", turn="360 deg / 12", tilt="9 mm / sin(15 deg)")
+    doc["params"].append({"name": "step", "expr": "coil_gap", "unit": "cm"})
+    assert P.formula_names(doc) == ["coil_end", "coil_w", "foot_x", "foot_y", "leg_y", "step", "tilt"]

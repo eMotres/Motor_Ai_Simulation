@@ -28,6 +28,8 @@ import { groupByRevision, isReleaseGroupOpen, orderByRelease } from '../document
 import { formatBytes } from '../documentsModel';
 import type { ProjectDocument, ProjectDocumentList, ProjectMotor, ProjectSummary } from '../types';
 
+// The project's editor stands in a host; the application has one above all pages, this frame one for the model alone.
+const PersistentEditorHostProvider = lazy(watchChunkImport(() => import('../../cadEditor/persistentEditorHost').then((m) => ({ default: m.PersistentEditorHostProvider }))));
 const ProjectModel3D = lazy(watchChunkImport(() => import('../../../components/model3d/ProjectModel3D')));
 const ProjectSchemas = lazy(watchChunkImport(() => import('./ProjectSchemas')));
 
@@ -216,7 +218,7 @@ const EmbedProject: React.FC<{ projectId: string }> = ({ projectId }) => {
     {failed && <Alert severity="error" onClose={() => setFailed(null)} sx={{ mb: 1 }}>{failed.text}</Alert>}
     {view === 'documents' && <EmbedDocuments projectId={projectId} list={list} />}
     {view === 'model3d' && (motors
-      ? <Suspense fallback={<CircularProgress size={18} />}><ProjectModel3D viewOnly projectId={projectId} motors={variants} language={i18n.language} /></Suspense>
+      ? <Suspense fallback={<CircularProgress size={18} />}><PersistentEditorHostProvider><ProjectModel3D viewOnly projectId={projectId} motors={variants} language={i18n.language} /></PersistentEditorHostProvider></Suspense>
       : !failed && <CircularProgress size={18} />)}
     {view === 'schemas' && <Suspense fallback={<CircularProgress size={18} />}><ProjectSchemas viewOnly projectId={projectId} projectTitle={project.title} language={i18n.language} t={t} /></Suspense>}
   </>;

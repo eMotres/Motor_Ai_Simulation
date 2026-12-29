@@ -55,3 +55,23 @@ test('editor wires the fresh authorization gate, mode isolation, and dirty hando
   assert.match(source, /leaveActiveFrame\(\); unbind\(\); setDirty\(false\)/);
   assert.match(source, /packedTransport\.current\?\.\(\); packedTransport\.current = null; unbind\(\)/);
 });
+
+test('kept frames go, the shown one and one with unsaved changes stay', async () => {
+  const disposed = [];
+  const pool = createEditorFramePool({ limit: 3, dispose: (entry) => disposed.push(entry.value) });
+  for (const id of ['kept', 'changed', 'shown']) await pool.acquire(id, id);
+  pool.markDirty('changed');
+  assert.deepEqual(pool.dropKept('shown'), ['kept']);
+  assert.deepEqual(disposed, ['kept']);
+  assert.deepEqual(pool.entries().map((entry) => entry.key), ['changed', 'shown']);
+});
+
+test('the limit is asked at every opening', async () => {
+  let limit = 2;
+  const pool = createEditorFramePool({ limit: () => limit });
+  await pool.acquire('a', 'a'); await pool.acquire('b', 'b');
+  assert.equal(pool.entries().length, 2);
+  limit = 1;                                             // another window opened an editor
+  await pool.acquire('c', 'c');
+  assert.deepEqual(pool.entries().map((entry) => entry.key), ['c']);
+});

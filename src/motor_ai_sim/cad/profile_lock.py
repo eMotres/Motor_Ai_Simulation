@@ -657,8 +657,8 @@ def _structural_items(doc: Any, depth: int = 0) -> tuple[dict[str, Any], dict[st
 _NUMBERED = re.compile(r"^d\d+$")   # dimensions that the editor numbers itself
 
 
-def _closure(names: Any, values: dict[str, Any]) -> set[str]:
-    """The names and every parameter that their expressions use."""
+def _closure(names: Any, values: dict[str, Any], stop: frozenset[str] = frozenset()) -> set[str]:
+    """The names and every parameter that their expressions use; what a name in ``stop`` is made of is not followed."""
     found: set[str] = set()
     pending = [name for name in names if name in values]
     while pending:
@@ -666,7 +666,7 @@ def _closure(names: Any, values: dict[str, Any]) -> set[str]:
         if name in found:
             continue
         found.add(name)
-        if isinstance(values[name], str):
+        if name not in stop and isinstance(values[name], str):
             pending.extend(other for other in re.findall(r"[A-Za-z_]\w*", values[name])
                            if other in values and other not in found)
     return found
@@ -675,6 +675,42 @@ def _closure(names: Any, values: dict[str, Any]) -> set[str]:
 def _dependents(rows: Any) -> set[str]:
     return {name for row in rows if isinstance(row, dict)
             for name in (row.get("dependent_parameters") or {})}
+
+
+_DECLARED = re.compile(r"\s*\[declared unit: [^\]]*\]$")   # written by _param_value, not by the design
+
+
+def formula_names(doc: Any) -> list[str]:
+    """The parameters that the model works out itself: their expression names another parameter or a function.  They are no input fields."""
+    out = []
+    for name, value in parameters(doc).items():
+        if isinstance(value, str) and re.search(r"\b[A-Za-z_]\w*", _UNIT.sub("", _DECLARED.sub("", value))):
+            out.append(name)
+    return sorted(name for name in out if not _NUMBERED.match(name))
+
+
+def redefined(base: Any, new: Any) -> list[dict[str, Any]]:
+    """Parameters behind a protected feature, directly or through formulas, whose OWN definition was changed.
+
+    The evaluated numbers of the features do not show every such change: a formula with ``sin`` or ``sqrt`` is not worked out here, and what
+    hangs on it keeps its text.  A free input (the wire, the insulation) is not one of them, nor what it is made of; whether it moves the sheet
+    is decided on the evaluated values as before."""
+    before, after = parameters(base), parameters(new)
+    free = FREE_KEYS | FREE_DERIVED_KEYS
+    direct: set[str] = set()
+    names: set[str] = set()
+    for doc, values in ((base, before), (new, after)):
+        rows = _dependents(row for rows in _structural_items(doc)[0].values() for row in rows)
+        direct |= rows
+        names |= _closure(rows, values, free)
+    out = []
+    for name in sorted(names - free):
+        old, fresh = before.get(name, _MISSING), after.get(name, _MISSING)
+        # A dimension that the editor numbers itself is seen in its feature already.
+        if old == fresh or _NUMBERED.match(name) and name in direct or _equal(old, fresh, before, after, name):
+            continue
+        out.append({"key": name, "old": _display_value(old, before, name), "new": _display_value(fresh, after, name)})
+    return out
 
 
 def protected_names(doc: Any) -> list[str]:
@@ -744,8 +780,11 @@ def compare(model: dict[str, Any], base: Any, new: Any) -> dict[str, Any]:
         return {"changes": [], "warnings": []}
     structure = structural_differences(base, new)
     direct = differences(base, new, model)
-    known = {row["key"] for row in direct}
-    return {"changes": direct + [row for row in structure["changes"] if row["key"] not in known],
+    changes = list(direct)
+    for row in structure["changes"] + redefined(base, new):
+        if row["key"] not in {known["key"] for known in changes}:
+            changes.append(row)
+    return {"changes": changes,
             "warnings": structure["warnings"]}
 
 

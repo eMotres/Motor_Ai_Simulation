@@ -17,7 +17,8 @@ export function framePoolLimit(input: { phone?: boolean; deviceMemory?: number; 
 }
 
 export type PoolOptions<T> = {
-  limit?: number;
+  /** a function is asked at every opening: the limit is lower while another window has an editor open */
+  limit?: number | (() => number);
   confirmDirty?: (entry: EditorFrameEntry<T>) => boolean | Promise<boolean>;
   dispose?: (entry: EditorFrameEntry<T>) => void | Promise<void>;
 };
@@ -25,7 +26,7 @@ export type PoolOptions<T> = {
 export function createEditorFramePool<T>(options: PoolOptions<T> = {}) {
   const entries: EditorFrameEntry<T>[] = [];
   let clock = 0;
-  const limit = Math.max(1, options.limit ?? 3);
+  const limit = () => Math.max(1, (typeof options.limit === 'function' ? options.limit() : options.limit) ?? 3);
   const get = (key: string) => entries.find((entry) => entry.key === key);
   const remove = async (entry: EditorFrameEntry<T>) => {
     if (entry.dirty && !(await options.confirmDirty?.(entry))) return false;
@@ -39,7 +40,7 @@ export function createEditorFramePool<T>(options: PoolOptions<T> = {}) {
     async acquire(key: string, value: T, dirty = false) {
       const existing = get(key);
       if (existing) { existing.dirty = dirty || existing.dirty; return existing; }
-      while (entries.length >= limit) {
+      while (entries.length >= limit()) {
         const oldest = entries[0];
         if (!(await remove(oldest))) return null;
       }
@@ -54,6 +55,12 @@ export function createEditorFramePool<T>(options: PoolOptions<T> = {}) {
     },
     markDirty(key: string) { const entry = get(key); if (entry) entry.dirty = true; },
     forget(key: string) { const entry = get(key); if (entry) { entries.splice(entries.indexOf(entry), 1); void options.dispose?.(entry); } },
+    /** Lets go of every kept frame that is not shown and holds no unsaved change. */
+    dropKept(shown: string) {
+      const gone = entries.filter((entry) => entry.key !== shown && !entry.dirty);
+      for (const entry of gone) { entries.splice(entries.indexOf(entry), 1); void options.dispose?.(entry); }
+      return gone.map((entry) => entry.key);
+    },
     clear: async () => { for (const entry of entries.slice()) await remove(entry); },
     clearClean: async () => {
       for (const entry of entries.slice()) if (!entry.dirty) await remove(entry);

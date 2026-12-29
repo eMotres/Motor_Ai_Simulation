@@ -1,0 +1,60 @@
+"""The check of a fast copy: every form in which the program sets imported data beside the design is read back and compared."""
+import copy
+import json
+import struct
+import zipfile
+
+import pytest
+
+from motor_ai_sim.cad.solidcraft_build import _same_design
+
+RECORDS = {"bodies": [{"name": "Cap", "path": ["base"], "color": [0.24705882, 0.5, 0.1]}]}
+MESH = {"name": "Mask", "color": [0.95, 0.36, 0.18], "positions": [34.83635, 4.05734, 1.565, 0.1, 0.2, 0.3, 1.0, 2.0, 3.0], "triangles": [0, 1, 2]}
+STORED = {"name": "stored", "features": [{"id": "a", "step": "ISO", "records": RECORDS}, {"id": "b", "meshes": [MESH]}, {"id": "c", "size": 0.95}]}
+
+
+def mesh_bytes(positions, triangles):
+    return (b"SCMESH01" + struct.pack("<QQ", len(positions), len(triangles)) + struct.pack("<%dd" % len(positions), *positions)
+            + struct.pack("<%dI" % len(triangles), *triangles))
+
+
+def packed(path, change=lambda doc, blobs: None):
+    doc = copy.deepcopy(STORED)
+    doc["name"] = "from the file"
+    one, two = doc["features"][0], doc["features"][1]["meshes"][0]
+    blobs = {"blobs/r.records": json.dumps(one["records"]).encode(), "blobs/s.step": b"ISO", "blobs/m.mesh": mesh_bytes(two["positions"], two["triangles"])}
+    one.update(records=None, records_blob="blobs/r.records", step_blob="blobs/s.step")
+    del one["step"]
+    two.update(positions=[], triangles=[], mesh_blob="blobs/m.mesh", color=[struct.unpack("<f", struct.pack("<f", c))[0] for c in two["color"]])
+    change(doc, blobs)
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("document.json", json.dumps(doc))
+        for name, data in blobs.items():
+            z.writestr(name, data)
+    return str(path)
+
+
+def test_components_and_meshes_beside_the_design_are_the_same_design(tmp_path):
+    before = copy.deepcopy(STORED)
+    assert _same_design(STORED, packed(tmp_path / "a.sc")) is True
+    assert STORED == before
+
+
+@pytest.mark.parametrize("change", [
+    lambda d, b: b.update({"blobs/r.records": json.dumps({"bodies": []}).encode()}),
+    lambda d, b: b.update({"blobs/m.mesh": mesh_bytes([34.83636] + MESH["positions"][1:], MESH["triangles"])}),
+    lambda d, b: b.update({"blobs/m.mesh": mesh_bytes(MESH["positions"], [0, 2, 1])}),
+    lambda d, b: d["features"][1]["meshes"][0].update(color=[0.95, 0.36, 0.19]),
+    lambda d, b: d["features"][1]["meshes"][0].update(name="Other"),
+    lambda d, b: d["features"][0].update(records=RECORDS),
+    lambda d, b: d["features"][1]["meshes"][0].update(positions=[1.0]),
+    lambda d, b: d["features"][2].update(size=0.949999988079071),
+], ids=["component", "point", "triangle", "colour", "name", "components twice", "mesh twice", "a size in single precision"])
+def test_any_other_difference_refuses_the_copy(tmp_path, change):
+    assert _same_design(STORED, packed(tmp_path / "a.sc", change)) is False
+
+
+@pytest.mark.parametrize("data", [b"SCMESH02" + bytes(16), mesh_bytes(MESH["positions"], [0, 1, 2])[:-1], b"SC"])
+def test_an_unknown_mesh_form_is_an_error(tmp_path, data):
+    with pytest.raises(ValueError):
+        _same_design(STORED, packed(tmp_path / "a.sc", lambda d, b: b.update({"blobs/m.mesh": data})))

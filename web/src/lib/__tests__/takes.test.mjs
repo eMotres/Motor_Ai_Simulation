@@ -75,3 +75,12 @@ test('the approver numbers are found by their words', () => {
   assert.equal(headlineKey(b, APPROVER_NUMBERS.find((n) => n.id === 'shaft').words), 'numbers.T_shaft_Nm');
   assert.equal(headlineKey(b, APPROVER_NUMBERS.find((n) => n.id === 'vline').words), '');
 });
+
+test('the shaft column shows a torque or stays empty, never the watts of a shaft context', () => {
+  const words = APPROVER_NUMBERS.find((n) => n.id === 'shaft').words;
+  const run = { 'numbers.shaft_conv': 1, 'shaft_context.P_torque_embedded_W': 2.023, 'shaft_context.shaft_k3d': 0.96, 'numbers.P_out_shaft_W': 700 };
+  assert.equal(headlineKey(run, words), '');
+  assert.equal(headlineKey({ ...run, 'numbers.T_shaft_Nm': 0.61 }, words), 'numbers.T_shaft_Nm');
+  assert.equal(headlineKey({ T_shaft_Nm: 0.61 }, words), 'T_shaft_Nm');
+  assert.equal(headlineKey({ 'point.shaft_torque_Nm': 0.61 }, words), 'point.shaft_torque_Nm');
+});

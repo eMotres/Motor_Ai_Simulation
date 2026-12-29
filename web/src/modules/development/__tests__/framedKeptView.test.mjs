@@ -27,5 +27,5 @@ test('beside the chat opening a model and moving the pointer over it take no edi
   const page = readFileSync(new URL('../../../components/model3d/ProjectCadModels.tsx', import.meta.url), 'utf8');
   assert.doesNotMatch(page, /onPointerEnter/);
   assert.doesNotMatch(page, /setNear/);
-  assert.match(page, /claim/, 'a real change or Edit asks for the turn');
+  assert.match(page, /void mine\.take\(\)/, 'a real change asks for the turn');
 });

@@ -22,8 +22,8 @@ type EditorWindow = Window & typeof globalThis & { solidcraft?: SolidCraft };
 export type Stage = 'downloading' | 'starting' | 'opening' | 'rebuilding' | 'saving';
 /** `pending`: somebody touched the editor and it is not known yet whether the design changed. */
 export type EditorState = { phase: 'idle' | 'opening' | 'ready'; busy: boolean; pending: boolean };
-/** A design as text, or an original file which the editor fetches itself: `link` gives a fresh address each time it is asked. */
-export type LoadedDesign = { title: string; version: string } & ({ text: string } | { link: () => Promise<string> });
+/** A design as text, or a file which the editor fetches itself: `link` gives a good address each time it is asked, `file` is the name in it. */
+export type LoadedDesign = { title: string; version: string } & ({ text: string } | { link: () => Promise<string>; file?: string });
 export type OpenWish = { version?: string } | null;
 
 export interface SolidCraftEditorHandle {
@@ -206,7 +206,8 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, Props>(functio
       if (still !== generation.current) return;
       enter('opening');
       if ('text' in item) { await importText(sdk, item.text, item.title, still); return; }
-      const stem = item.version.replace(/\.sc$/, '');
+      const file = item.file ?? item.version;
+      const stem = file.replace(/\.sc$/, '');
       let idleUntil = Date.now() + MODEL_WORK_MS;
       let lastStatus = '';
       while (mounted.current && generation.current === still && Date.now() < idleUntil) {
@@ -215,7 +216,7 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, Props>(functio
         if (generation.current !== still) return;
         const active = docs?.documents?.find((entry: any) => entry.active);
         if (!ui?.file_picker_busy && !docs?.start_page && active &&
-            (String(active.path ?? '').endsWith(`/${item.version}`) || active.name === stem)) break;
+            (String(active.path ?? '').endsWith(`/${file}`) || active.name === stem)) break;
         const status = JSON.stringify([ui?.file_picker_busy, docs?.start_page, active?.path, active?.name]);
         if (status !== lastStatus) { lastStatus = status; idleUntil = Date.now() + MODEL_WORK_MS; }
         const failure = await bounded(engineError(sdk), MODEL_WORK_MS, tr('notReady'));

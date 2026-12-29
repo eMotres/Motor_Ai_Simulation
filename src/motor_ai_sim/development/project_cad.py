@@ -400,22 +400,51 @@ def read_version(request: Request, project_id: str, model_id: str, number: int):
     """The design text for the editor: the whole parametric source, so it needs the edit right and is traced like a download."""
     user, _project = _open(request, project_id, edit=True)
     _model(project_id, model_id)                             # a model of another project is not found, with or without a turn
+    return _in_turn(request, model_id, user, lambda: _read_version(request, project_id, model_id, number, user))
+
+
+@router.post("/{project_id}/cad/models/{model_id}/versions/{number}/packed")
+def packed_version(request: Request, project_id: str, model_id: str, number: int):
+    """The address, good for two minutes, of the same design with its finished bodies, which opens faster.  It is the design source as well:
+    the same right, the same turn, the same trace as ``read_version``.  404: open the text."""
+    user, _project = _open(request, project_id, edit=True)
+    _model(project_id, model_id)
+    return _in_turn(request, model_id, user, lambda: _packed_version(request, project_id, model_id, number, user))
+
+
+def _in_turn(request: Request, model_id: str, user: dict, job):
     ticket = request.headers.get("x-cad-ticket", "")
     if not ticket:
         raise HTTPException(status_code=403, detail="A current editing turn is required")
     try:
         with write_right.reading(model_id, PM._email(user), ticket):
-            return _read_version(request, project_id, model_id, number, user)
+            return job()
     except write_right.RightLost:
         raise HTTPException(status_code=403, detail="A current editing turn is required")
 
 
-def _read_version(request: Request, project_id: str, model_id: str, number: int, user: dict):
+def _packed_version(request: Request, project_id: str, model_id: str, number: int, user: dict):
+    p, row, path, _content, sha = _source(project_id, model_id, number)
+    address = CE.packed_ticket(model_id, path.name, sha)
+    if address is None:
+        raise HTTPException(status_code=404, detail="No packed file of this version")
+    size = (CE._ticket_path() / (address.split("/")[-2] + ".sc")).stat().st_size
+    PM._trace(request, user, project_id, {"id": model_id, "name": "%s v%d" % (row["title"], number), "sha256": sha, "size": size},
+              "project_cad_source")
+    return JSONResponse({"title": row["title"], **_version_row(p, row, path), "path": address}, headers=_HEADERS)
+
+
+def _source(project_id: str, model_id: str, number: int) -> tuple[Path, dict, Path, bytes, str]:
     p, row = _model(project_id, model_id)
     path = _version_file(p, number)
     content, sha = path.read_bytes(), CE._meta(path).get("sha256")
     if hashlib.sha256(content).hexdigest() != sha:
         raise HTTPException(status_code=500, detail="The stored version is damaged; nothing was opened")
+    return p, row, path, content, sha
+
+
+def _read_version(request: Request, project_id: str, model_id: str, number: int, user: dict):
+    p, row, path, content, sha = _source(project_id, model_id, number)
     PM._trace(request, user, project_id, {"id": model_id, "name": "%s v%d" % (row["title"], number), "sha256": sha, "size": len(content)},
               "project_cad_source")
     return JSONResponse({"title": row["title"], **_version_row(p, row, path), "format": "json", "text": content.decode("utf-8")}, headers=_HEADERS)

@@ -1,6 +1,7 @@
 """The worker that makes the files of the stored SolidCraft models, and the routes that show them."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -39,7 +40,7 @@ def test_a_new_version_is_built_once_and_the_model_is_not_touched(store):
     before = {f.name: (f.stat().st_mtime_ns, f.read_bytes()) for f in (models / "m1").iterdir()}
     assert Q.one_pass(models, out, cli) == 1 and Q.one_pass(models, out, cli) == 0
     assert Q.read_state(out, "m1", "v0001.sc")["state"] == "done"
-    assert sorted(f.name for f in (out / "m1" / "v0001").iterdir()) == ["manifest.json", "model.step", "state.json", "view.glb"]
+    assert sorted(f.name for f in (out / "m1" / "v0001").iterdir()) == ["manifest.json", "model.step", "open.json", "open.sc", "state.json", "view.glb"]
     assert {f.name: (f.stat().st_mtime_ns, f.read_bytes()) for f in (models / "m1").iterdir()} == before
     assert not (out / ".work").exists()
     (models / "m1" / "v0002.sc").write_text("{}")
@@ -233,6 +234,76 @@ def test_the_image_has_every_module_the_worker_needs(tmp_path):
     unit = (ROOT / "deploy" / "systemd" / "motres-solidcraft.service").read_text(encoding="utf-8")
     for word in ("--network none", "--read-only", "--cap-drop ALL", "--memory 3g", "/models:ro"):
         assert word in unit
+
+
+DESIGN = json.dumps({"name": "Motor", "params": [{"name": "motor_length", "expr": "12 mm"}], "features": [{"id": 1, "step": "ISO-10303-21;"}]})
+
+
+def test_the_newest_design_is_packed_once_beside_its_files(store, capsys):
+    models, out, cli = store
+    stored = models / "m1" / "v0001.sc"
+    stored.write_text(DESIGN)
+    assert Q.to_pack(models, out) == [("m1", "v0001.sc")]
+    Q.one_pass(models, out, cli)
+    assert Q.to_pack(models, out) == [] and stored.read_text() == DESIGN and sorted(f.name for f in (models / "m1").iterdir()) == ["model.json", "v0001.sc"]
+    sha = hashlib.sha256(DESIGN.encode()).hexdigest()
+    path, held = Q.packed_file(out, "m1", "v0001.sc", sha, "0.75.0")
+    assert hashlib.sha256(path.read_bytes()).hexdigest() == held
+    assert Q.packed_file(out, "m1", "v0001.sc", "0" * 64, "0.75.0") is None          # another design
+    assert Q.packed_file(out, "m1", "v0001.sc", sha, "0.76.0") is None               # another program than the editor's
+    assert Q.packed_file(out, "m1", "v0002.sc", sha, "0.75.0") is None and Q.packed_file(out, "..", "v0001.sc", sha, "0.75.0") is None
+    for n in (2, 3):                                                                 # only the two newest keep it, all keep their files
+        (models / "m1" / ("v%04d.sc" % n)).write_text(DESIGN)
+        Q.one_pass(models, out, cli)
+    assert [(out / "m1" / v / "open.sc").exists() for v in ("v0001", "v0002", "v0003")] == [False, True, True]
+    assert (out / "m1" / "v0001" / "view.glb").exists()
+    path.unlink(missing_ok=True)
+    assert Q.main(["retry", "m1", "v0003.sc", "--models", str(models), "--out", str(out)]) == 0
+    assert Q.to_pack(models, out) == [("m1", "v0003.sc")]
+
+
+def test_a_packed_file_with_another_design_is_refused_and_an_original_file_is_left_alone(store):
+    models, out, cli = store
+    (models / "m1" / "v0001.sc").write_text(json.dumps({"features": [], "drift": 1}))
+    Q.one_pass(models, out, cli)
+    rec = json.loads((out / "m1" / "v0001" / "open.json").read_text())
+    assert rec["state"] == "failed" and "not the stored one" in rec["message"] and not (out / "m1" / "v0001" / "open.sc").exists()
+    assert Q.read_state(out, "m1", "v0001.sc")["state"] == "done" and Q.to_pack(models, out) == []       # its files are there, no second try
+    (models / "m1" / "v0002.sc").write_bytes(b"PK\x03\x04")
+    assert Q.to_pack(models, out) == []
+
+
+def test_packing_that_takes_its_worker_down_ends_as_failed(store):
+    models, out, cli = store
+    d = Q.folder(out, "m1", "v0001.sc")
+    d.mkdir(parents=True)
+    (d / "open.json").write_text(json.dumps({"state": "building", "interrupted": Q.MAX_INTERRUPTED - 1}))
+    assert Q.to_pack(models, out) == [("m1", "v0001.sc")]
+    assert Q.pack_one(models, out, "m1", "v0001.sc", cli)["state"] == "failed" and Q.to_pack(models, out) == []
+
+
+def test_the_editor_gets_the_packed_copy_of_exactly_the_stored_design(store, page):
+    models, out, cli = store
+    c, base, ok, _logged = page
+    stored = models / "m1" / "v0001.sc"
+    stored.write_text(DESIGN)
+    ask = lambda **body: c.post("/api/cad-editor/models/m1/ticket", headers=ok, json=body).json()
+    first = ask(packed=True)                                                         # not packed yet: the stored version
+    assert first["packed"] is False and c.get(first["path"]).text == DESIGN
+    Q.one_pass(models, out, cli)
+    copy = out / "m1" / "v0001" / "open.sc"
+    made = ask(packed=True, version="v0001.sc")
+    assert made["packed"] is True and made["path"].endswith("/v0001.sc") and c.get(made["path"]).content == copy.read_bytes()
+    assert ask()["packed"] is False                                                  # nobody gets it unasked
+    assert c.post("/api/cad-editor/models/m1/ticket", json={"packed": True}).status_code == 401
+    assert c.post("/api/cad-editor/models/m1/ticket", json={"packed": True}, headers={"Authorization": "Bearer other"}).status_code == 403
+    good = copy.read_bytes()
+    copy.write_bytes(good + b"x")                                                    # a damaged copy
+    assert ask(packed=True)["packed"] is False
+    copy.write_bytes(good)
+    stored.write_text(DESIGN + " ")                                                  # a copy of another design
+    again = ask(packed=True)
+    assert again["packed"] is False and c.get(again["path"]).text == DESIGN + " "
 
 
 @pytest.fixture

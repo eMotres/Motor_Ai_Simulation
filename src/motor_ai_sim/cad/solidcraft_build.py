@@ -4,6 +4,10 @@
 
 Writes ``model.step``, ``view.glb`` and ``manifest.json`` (sha256 of the model and of the files, program version, counts, the values given
 with ``--param``: the same model at other sizes).  The model is only read.  Nothing is written when an export fails.  The comparison with another assembly: ``production.solidcraft_compare``.
+
+  python -m motor_ai_sim.cad.solidcraft_build model.json out/ --packed
+
+writes ``open.sc`` instead: the same design with its finished bodies, which the editor opens without building every step again.
 """
 from __future__ import annotations
 
@@ -16,6 +20,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import zipfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -68,17 +73,59 @@ def build(model: str, out: str, cli: Optional[str] = None, parameters: Optional[
     return man
 
 
+def _same_design(stored: Dict[str, Any], packed: str) -> bool:
+    """Is the design inside the packed file the stored one?  Two things may differ: the name, which the program takes from the file, and
+    imported solids, which stand beside the design and not inside it."""
+    with zipfile.ZipFile(packed) as z:
+        inside = json.loads(z.read("document.json"))
+        for step in inside.get("features") or ():
+            blob = step.pop("step_blob", None) if isinstance(step, dict) else None
+            if blob is not None:
+                step["step"] = z.read(blob).decode("utf-8")
+    return {**inside, "name": ""} == {**stored, "name": ""}
+
+
+def pack(model: str, out: str, cli: Optional[str] = None) -> Dict[str, Any]:
+    """``open.sc`` of a design stored as JSON: refused when a step fails or when the design inside is not the stored one."""
+    raw = Path(model).read_bytes()
+    try:
+        stored = json.loads(raw)
+    except ValueError:
+        raise SC.SolidCraftError("only a design stored as JSON is packed") from None
+    with tempfile.TemporaryDirectory(prefix="scb_") as tmp:
+        source, script, target = (os.path.join(tmp, n) for n in ("source.json", "pack.json", "open.sc"))
+        Path(source).write_bytes(raw)
+        Path(script).write_text(json.dumps({"commands": [{"command": "file.save_as", "params": {
+            "path": target, "format": "container", "compression": "compact", "cache": True, "overwrite": True}}]}), encoding="utf-8")
+        export(source, [], ["--quiet"], cli, script)
+        try:
+            same = _same_design(stored, target)
+        except (OSError, KeyError, ValueError, zipfile.BadZipFile) as e:
+            raise SC.SolidCraftError("the packed file cannot be read: %s" % e) from None
+        if not same:
+            raise SC.SolidCraftError("the design in the packed file is not the stored one")
+        data = Path(target).read_bytes()
+        rec = dict(model_sha256=hashlib.sha256(raw).hexdigest(), program=SC.version(cli), bytes=len(data), sha256=hashlib.sha256(data).hexdigest())
+        os.makedirs(out, exist_ok=True)
+        Path(out, "open.sc").write_bytes(data)
+        Path(out, "open.json").write_text(json.dumps(rec), encoding="utf-8")       # last: without it the file is not finished
+    return rec
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("model")
     ap.add_argument("out")
     ap.add_argument("--param", action="append", default=[], metavar="NAME=VALUE")
+    ap.add_argument("--packed", action="store_true", help="open.sc, the design with its finished bodies, instead of STEP and view")
     ap.add_argument("--cli")
     a = ap.parse_args(argv)
     if not all("=" in x for x in a.param):
         ap.error("--param needs NAME=VALUE")
+    if a.packed and a.param:
+        ap.error("--packed is the design as it is stored, without --param")
     try:
-        man = build(a.model, a.out, a.cli, dict(x.split("=", 1) for x in a.param))
+        man = pack(a.model, a.out, a.cli) if a.packed else build(a.model, a.out, a.cli, dict(x.split("=", 1) for x in a.param))
     except (SC.SolidCraftError, V.ViewError) as e:
         print("refused: %s" % e, file=sys.stderr)
         return 1

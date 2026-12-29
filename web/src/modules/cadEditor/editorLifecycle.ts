@@ -9,3 +9,13 @@ export const openingNeedsGuard = (dirty: boolean, draft: boolean, pending: boole
 export function startupDeadline(previous: number | null, current: number | null, deadline: number, now: number, stallMs = 120_000): number {
   return current !== null && (previous === null || current > previous) ? now + stallMs : deadline;
 }
+
+/** An address of the server lives two minutes; the first one is used as long as it is good, then `ask` gets another. */
+export function addressOf(first: string, ask: () => Promise<string>): () => Promise<string> {
+  let path = first;
+  let until = Date.now() + 90_000;
+  return async () => {
+    if (Date.now() > until) { path = await ask(); until = Date.now() + 90_000; }
+    return new URL(path, globalThis.location.origin).href;
+  };
+}

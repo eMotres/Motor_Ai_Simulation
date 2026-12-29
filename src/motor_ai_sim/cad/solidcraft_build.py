@@ -18,6 +18,7 @@ import json
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -109,21 +110,58 @@ def build(model: str, out: str, cli: Optional[str] = None, parameters: Optional[
     return man
 
 
+def _packed_mesh(data: bytes) -> Dict[str, list]:
+    """An imported mesh as the program packs it: a mark, two counts, the positions as doubles, the triangles as whole numbers."""
+    if data[:8] != b"SCMESH01" or len(data) < 24:
+        raise ValueError("unknown form of a packed mesh")
+    points, corners = struct.unpack_from("<QQ", data, 8)
+    if len(data) != 24 + 8 * points + 4 * corners:
+        raise ValueError("a packed mesh has the wrong length")
+    return {"positions": list(struct.unpack_from("<%dd" % points, data, 24)),
+            "triangles": list(struct.unpack_from("<%dI" % corners, data, 24 + 8 * points))}
+
+
+def _single(color: Any) -> Any:
+    """A mesh colour as the program keeps it, in single precision."""
+    if isinstance(color, list) and all(isinstance(c, (int, float)) and not isinstance(c, bool) for c in color):
+        return [struct.unpack("<f", struct.pack("<f", c))[0] for c in color]
+    return color
+
+
+def _with_single_colors(design: Dict[str, Any]) -> Dict[str, Any]:
+    """The design with the colours of its imported meshes in single precision; the given design is left alone."""
+    return {**design, "features": [
+        {**step, "meshes": [{**m, "color": _single(m["color"])} if isinstance(m, dict) and "color" in m else m for m in step["meshes"]]}
+        if isinstance(step, dict) and isinstance(step.get("meshes"), list) else step for step in design.get("features") or ()]}
+
+
 def _same_design(stored: Dict[str, Any], packed: str) -> bool:
-    """Is the design inside the packed file the stored one?  Two things may differ: the name, which the program takes from the file, and
-    the place of imported solids and drawing sheets, which stand beside the design and not inside it."""
+    """Is the design inside the packed file the stored one?  Three things may differ: the name, which the program takes from the file,
+    the place of imported solids, components, meshes and drawing sheets, which stand beside the design and not inside it, and the last
+    digits of a mesh colour, which the program keeps in single precision."""
     with zipfile.ZipFile(packed) as z:
         inside = json.loads(z.read("document.json"))
         for step in inside.get("features") or ():
             blob = step.pop("step_blob", None) if isinstance(step, dict) else None
             if blob is not None:
                 step["step"] = z.read(blob).decode("utf-8")
+            blob = step.pop("records_blob", None) if isinstance(step, dict) else None
+            if blob is not None:
+                if step.get("records") is not None:
+                    return False               # components in both places
+                step["records"] = json.loads(z.read(blob))
+            for mesh in (step.get("meshes") or ()) if isinstance(step, dict) else ():
+                blob = mesh.pop("mesh_blob", None) if isinstance(mesh, dict) else None
+                if blob is not None:
+                    if mesh.get("positions") or mesh.get("triangles"):
+                        return False           # a mesh in both places
+                    mesh.update(_packed_mesh(z.read(blob)))
         sheets = [json.loads(z.read(n)) for n in z.namelist() if n.startswith("drawings/") and n.endswith(".json")]
     if sheets:
         if inside.get("drawings"):
             return False                       # sheets in both places: a form this check does not know
         inside["drawings"] = sheets
-    return {"drawings": [], **inside, "name": ""} == {"drawings": [], **stored, "name": ""}
+    return _with_single_colors({"drawings": [], **inside, "name": ""}) == _with_single_colors({"drawings": [], **stored, "name": ""})
 
 
 def pack(model: str, out: str, cli: Optional[str] = None) -> Dict[str, Any]:

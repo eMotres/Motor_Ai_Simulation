@@ -20,6 +20,7 @@ import math
 import os
 import re
 import threading
+import contextvars
 from collections.abc import MutableMapping
 from datetime import datetime, timezone
 from pathlib import Path
@@ -38,9 +39,55 @@ from motor_ai_sim.optimization import run_pareto_search
 from motor_ai_sim.optimization import pareto as _pareto
 from motor_ai_sim.optimization import eval_log as _eval_log
 from motor_ai_sim.optimization import physics_stamp as _physics_stamp
+from motor_ai_sim.optimization import fast2d_policy as _fast2d
 from motor_ai_sim.material_context import get_request_materials, set_request_materials
 
 log = logging.getLogger(__name__)
+
+# A campaign resolves the optional request against OPT_FAST2D once, before its
+# worker is queued.  All evals, cache keys and dataset filters see that choice.
+_FAST2D_CAMPAIGN = contextvars.ContextVar("optimization_fast2d_campaign", default=None)
+_FAST2D_SEARCH_EXPLICIT = contextvars.ContextVar("optimization_fast2d_search_explicit", default=False)
+
+
+def _campaign_fast2d(requested=None):
+    held = _FAST2D_CAMPAIGN.get()
+    return bool(held) if requested is None and held is not None else _fast2d.enabled(requested=requested)
+
+
+def _campaign_search_profile():
+    """Every enabled campaign uses the reduced search profile."""
+    return bool(_FAST2D_SEARCH_EXPLICIT.get() and _campaign_fast2d())
+
+
+def _bind_fast2d(fn, requested=None, *, search_requested=None):
+    frozen = _campaign_fast2d(requested)
+    explicit = frozen
+
+    @functools.wraps(fn)
+    def _run(*args, **kwargs):
+        token = _FAST2D_CAMPAIGN.set(frozen)
+        search_token = _FAST2D_SEARCH_EXPLICIT.set(explicit)
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            _FAST2D_SEARCH_EXPLICIT.reset(search_token)
+            _FAST2D_CAMPAIGN.reset(token)
+    return _run
+
+
+def _request_fast2d(req):
+    value = getattr(req, "fast2d", None)
+    nested = getattr(getattr(req, "run_settings", None), "fast2d", None)
+    return value if value is not None else nested
+
+
+def _refuse_unfinalized_search(req, endpoint):
+    """Reduced search physics needs an automatic ordinary final shortlist."""
+    if _campaign_fast2d(_request_fast2d(req)):
+        raise HTTPException(status_code=422, detail=(
+            "fast2d search profile requires Descent or Auto final validation; "
+            + endpoint + " has no automatic full shortlist"))
 
 
 def _own_materials(ov: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
@@ -522,9 +569,10 @@ def _eval_cache_key(overrides: Dict[str, float], current_a: float, steps: int,
                     iron_template: bool = True, geo_mesh: bool = True,
                     element_order: int = 2, demag: Optional[bool] = None,
                     pins: Optional[Dict[str, Any]] = None,
-                    sampling_purpose: Literal["standard", "optimization", "cogging_quality"] =
-                    "optimization",
-                    fp_excludes: Tuple[str, ...] = ()) -> str:
+                     sampling_purpose: Literal["standard", "optimization", "cogging_quality"] =
+                     "optimization",
+                     fast2d: Optional[bool] = None,
+                     fp_excludes: Tuple[str, ...] = ()) -> str:
     """``fp_excludes``: the geometry keys ``cfg_fp`` was computed WITHOUT
     (``_config_fingerprint(exclude_geo_keys)``).  Their values exist nowhere
     in the key but in ``ov``, so they are never dropped as no-ops."""
@@ -568,7 +616,8 @@ def _eval_cache_key(overrides: Dict[str, float], current_a: float, steps: int,
         # steel (20SW1200 was on the three-coefficient formula, 20-30 % lower), and a delta winding's loop loss is in
         # the copper loss; an older entry ranks candidates by the earlier losses.  ``phys`` tells the two apart as well;
         # the version says it without the sources at hand.
-        "v": 10,
+        "v": (12 if _campaign_search_profile() and sampling_purpose == "optimization"
+              else 11 if _campaign_fast2d(fast2d) and sampling_purpose == "optimization" else 10),
         "phys": _physics_stamp.identity(),
         "sim": _config_solve_inputs(),
         "sampling_purpose": sampling_purpose,
@@ -627,6 +676,13 @@ def _eval_cache_key(overrides: Dict[str, float], current_a: float, steps: int,
         # `warm_seeded` and `demag_seed_from` (fem_solver_2d), so a cached
         # point says for itself whose state it continued.
     }
+    if sampling_purpose == "optimization" and _campaign_fast2d(fast2d):
+        payload["fast2d_requested"] = True
+        payload["evaluation_method"] = _fast2d.METHOD
+        payload["evaluation_discretisation"] = _fast2d.DISCRETISATION
+        payload["evaluation_profile"] = _fast2d.PROFILE
+        if _campaign_search_profile():
+            payload["search_profile"] = _fast2d.SEARCH_PROFILE
     # SLICED MAGNETS (2026-11-25): solved with sigma x factor in the field, no
     # longer full sigma + scaled watts, so an entry stored for a machine with
     # magnet_lamination > 0 before that change is other physics.  Only sliced
@@ -762,7 +818,10 @@ _RES_KEYS = ("T_em_Nm", "efficiency", "torque_per_mass_Nm_kg", "T_ripple_pct",
              "ripple_mesh_limited", "gap_layers_persist", "gap_layers_note",
              # The end-winding factor the point was billed at and whose it was
              # (typed pin / the point's own coil), owner 2026-10-30.
-             "k_end_used", "k_end_source")
+             "k_end_used", "k_end_source", "method", "fast2d_requested",
+             "fast2d_refusal", "fast2d", "fast2d_method", "fast2d_profile",
+             "static_demag_state",
+             "field_method", "axis_method", "axis_refusal", "daxis_source", "daxis_policy")
 
 
 def _store_eval(key: str, res: Dict[str, Any]) -> None:
@@ -1960,6 +2019,7 @@ def _subprocess_eval(overrides: Dict[str, float], current_a: float, steps: int,
                      ripple_pct_gate: bool = True,
                      sampling_purpose: Literal["standard", "optimization", "cogging_quality"] =
                      "optimization",
+                     fast2d: Optional[bool] = None,
                      optimizer_candidate: bool = True,
                      no_load: bool = False,
                      report_demag_loss: bool = False) -> Dict[str, Any]:
@@ -1978,6 +2038,8 @@ def _subprocess_eval(overrides: Dict[str, float], current_a: float, steps: int,
     import subprocess, sys, json, os as _os
     if sampling_purpose not in ("standard", "optimization", "cogging_quality"):
         raise ValueError("invalid sampling_purpose")
+    fast2d = sampling_purpose == "optimization" and _campaign_fast2d(fast2d)
+    search_profile = fast2d and _campaign_search_profile()
     if magnet_temp_c is None:
         magnet_temp_c = _RUN_MAGNET_T.get()      # the Descent / Auto run's typed magnet temperature; None = the card as written
     # THE RUN'S OWN MACHINE (machine_binding, incident 2026-10-29).  Inside a
@@ -2011,6 +2073,8 @@ def _subprocess_eval(overrides: Dict[str, float], current_a: float, steps: int,
                        "element_order": int(element_order),
                        "optimizer_candidate": bool(optimizer_candidate)
                        and sampling_purpose == "optimization",
+                        "fast2d": bool(fast2d),
+                       **({"search_profile": True} if search_profile else {}),
                        # DEMAG: omitted (None) = the candidate subprocess falls
                        # back to the active config's simulation.demag, exactly
                        # as before.  Passed, the caller's flag wins.
@@ -2316,6 +2380,7 @@ class OptRequest(BaseModel):
     # this is set: varying it makes a NEW lamination, and the apply of such a
     # result released the die context with nowhere to save (2026-09-20 12:47).
     allow_new_lamination: bool = False
+    fast2d: Optional[bool] = None
 
 
 def _refuse_die_defining(req) -> None:
@@ -2331,6 +2396,7 @@ def _refuse_die_defining(req) -> None:
 def run_optimization(req: OptRequest):
     """Run the Pareto design search and return points + segments + front."""
     _refuse_die_defining(req)
+    _refuse_unfinalized_search(req, "Pareto")
     try:
         cfg = get_config()
         geo = dict(cfg.get("geometry", {}))
@@ -2414,6 +2480,7 @@ class RefineRequest(BaseModel):
     steps_per_period: int = 40
     coil_temp_c: Optional[float] = None   # None = the Simulation tab's (`_sim_coil_temp_c`)
     run_id: str = ""
+    fast2d: Optional[bool] = None
 
 
 def _refine_worker(designs: List[Dict[str, Any]], steps: int, coil_temp_c: float,
@@ -2449,6 +2516,7 @@ def _refine_worker_body(designs: List[Dict[str, Any]], steps: int,
 @router.post("/refine")
 def refine_designs(req: RefineRequest):
     """Start a background FEM-transient refinement of up to 60 designs."""
+    _refuse_unfinalized_search(req, "Refine")
     with _refine_lock:
         if _refine_state["running"]:
             raise HTTPException(status_code=409, detail="a refinement is already running")
@@ -2458,12 +2526,13 @@ def refine_designs(req: RefineRequest):
             raise HTTPException(status_code=400, detail="no designs to refine")
         _refine_state.update({"running": True, "done": 0, "total": len(designs),
                               "results": [], "run_id": req.run_id, "error": None,
-                              "cancel": False})
+                              "cancel": False,
+                              "fast2d_requested": _campaign_fast2d(_request_fast2d(req))})
     steps = max(8, min(int(req.steps_per_period), 180))
     t = threading.Thread(target=_WSP.bind(_JOBS.as_job(          # Stage 4: queue slot
                              "optimizer.refine",
                              priority=_JOBS.Priority.CAMPAIGN,
-                             run_id=req.run_id)(_bind_run_settings(_refine_worker, judged=False))),
+                             run_id=req.run_id)(_bind_fast2d(_bind_run_settings(_refine_worker, judged=False), _request_fast2d(req)))),
                          args=(designs, steps, _sim_coil_temp_c(req.coil_temp_c), req.run_id),
                          daemon=True)
     t.start()
@@ -2501,6 +2570,7 @@ class RunSettingsIn(BaseModel):
     expect_sig: Optional[int] = None
     expect_token: Optional[str] = None   # the complete resolution token the panel showed (run_settings.resolution_token)
     magnet_temp_c: Optional[float] = Field(None, ge=-60.0, le=350.0)   # the Simulation tab's magnet temperature when it holds a number (None = the card as written); finite, -60..350 C
+    fast2d: Optional[bool] = None
 
 
 class ScanRequest(BaseModel):
@@ -2554,6 +2624,7 @@ class ScanRequest(BaseModel):
     run_id: str = ""
     # See OptRequest.allow_new_lamination.
     allow_new_lamination: bool = False
+    fast2d: Optional[bool] = None
 
     @model_validator(mode="after")
     def _cogging_never_alone(self):
@@ -3174,7 +3245,10 @@ def _scan_worker(variables, operating_points, steps, coil_temp_c, ripple_max,
                 "geo_mesh": geo_mesh, "element_order": element_order,
                 "demag": demag, "with_baseline": with_baseline,
                 "mesh_preset": mesh_preset,
+                "fast2d": bool(_campaign_fast2d()),
             }
+            if _campaign_search_profile():
+                _req_body["fast2d_search_explicit"] = True
             if cogging_pp:          # absent unless asked: a resume reproduces the opt-in
                 _req_body.update({"cogging_pp": True, "cogging_max_nm": float(cogging_max_nm),
                                   "efficiency_min_pct": float(efficiency_min_pct),
@@ -4248,6 +4322,18 @@ def scan_designs(req: ScanRequest):
     # BEFORE the running guard and before any state is touched: a die-defining
     # variable under an active die is refused with the reason (422).
     _refuse_die_defining(req)
+    _frozen_explicit = _request_fast2d(req) is True
+    _frozen_fast2d = _campaign_fast2d(_request_fast2d(req))
+    if req.run_id:
+        _journal = _sweep_journal.load_sweep_journal(_config_dir_o())
+        if _journal and _journal.sweep_id == str(req.run_id):
+            _frozen_fast2d = bool((_journal.request_body or {}).get("fast2d", False))
+            _frozen_explicit = bool((_journal.request_body or {}).get("fast2d_search_explicit", False))
+    if _frozen_fast2d:
+        raise HTTPException(status_code=422, detail=(
+            "fast2d search profile requires Descent or Auto final validation; "
+            "Scan has no automatic full shortlist"))
+    req = req.model_copy(update={"fast2d": _frozen_fast2d})
     # Start guard (done OUTSIDE the param lock so the wait can't deadlock the
     # worker's finally, which needs _scan_lock to clear "running"):
     #  • genuinely running scan, no Stop pending → 409;
@@ -4284,12 +4370,14 @@ def scan_designs(req: ScanRequest):
                             detail="no scan variables are in the sweep whitelist")
     with _scan_lock:
         _scan_state.update(plan["init_state"])
+        _scan_state["fast2d_requested"] = _frozen_fast2d
     # Stage 3: the worker runs in a fresh thread, whose context is empty — bind
     # it to THIS caller's workspace so the campaign it drives, the evals it
     # spawns and the stores it writes are all that caller's.
     _new_scan_thread = threading.Thread(target=_WSP.bind(_JOBS.as_job(
                          "optimizer.scan", priority=_JOBS.Priority.CAMPAIGN,
-                         run_id=req.run_id)(_bind_materials(_scan_worker))),
+                         run_id=req.run_id)(_bind_fast2d(_bind_materials(_scan_worker), _request_fast2d(req),
+                                                         search_requested=_frozen_explicit))),
                      args=plan["args"],
                      # The machine the sweep is requested ON: the worker may
                      # wait in the job queue and must not adopt whatever is
@@ -4766,6 +4854,7 @@ class DoeRequest(BaseModel):
     current_a: float = 150.0     # fixed current (torque varies → modelable)
     band: float = 0.3            # ± fraction of baseline per variable
     steps_per_period: int = 18
+    fast2d: Optional[bool] = None
     n_sectors: int = -1          # -1 = full disk (accurate ripple)
     pole_copy: Optional[bool] = None      # mesh mode (Mesh tab "Periodic")
     torque_filter: bool = False           # band-limit ripple — honest default: RAW
@@ -4773,11 +4862,13 @@ class DoeRequest(BaseModel):
 
 @router.post("/doe/start")
 def doe_start(req: DoeRequest):
+    _refuse_unfinalized_search(req, "DOE")
     with _doe_lock:
         if _doe_state["running"]:
             raise HTTPException(status_code=409, detail="a DOE is already running")
         _doe_state.update({"running": True, "done": 0, "total": int(req.n),
-                           "importance": None, "error": None, "n_ok": 0})
+                           "importance": None, "error": None, "n_ok": 0,
+                           "fast2d_requested": _campaign_fast2d(_request_fast2d(req))})
 
     def _worker():
         import re as _re
@@ -4808,7 +4899,7 @@ def doe_start(req: DoeRequest):
                 _doe_state["running"] = False
 
     threading.Thread(target=_WSP.bind(_JOBS.as_job(          # Stage 3 + Stage 4
-        "optimizer.doe", priority=_JOBS.Priority.CAMPAIGN)(_bind_run_settings(_worker, judged=False))),
+        "optimizer.doe", priority=_JOBS.Priority.CAMPAIGN)(_bind_fast2d(_bind_run_settings(_worker, judged=False), _request_fast2d(req)))),
         daemon=True).start()
     return {"started": True, "n": int(req.n)}
 
@@ -4952,10 +5043,52 @@ def _descent_json_default(o):
     return float(o)
 
 
+def _public_campaign_state(state: Dict[str, Any]) -> Dict[str, Any]:
+    """Keep reduced search estimates in the worker, never in saved/UI figures."""
+    snap = dict(state)
+    if snap.get("fast2d_requested") is not True:
+        return snap
+    snap["points"] = [p for p in (snap.get("points") or [])
+                      if p.get("sampling_quality") == "standard"
+                      and (p.get("fast2d_profile") or {}).get("search_applied") is not True]
+    snap["history"] = []
+    snap["grad"] = {}
+    snap["current"] = None
+    snap.pop("screening_best", None)
+    snap.pop("trajectory", None)
+    snap.pop("sensitivity", None)
+    if isinstance(snap.get("auto"), dict):
+        auto = dict(snap["auto"])
+        auto.pop("trajectory", None)
+        auto.pop("sensitivity", None)
+        snap["auto"] = auto
+    if isinstance(snap.get("result"), dict):
+        result = dict(snap["result"])
+        result["history"] = []
+        result.pop("screening_best", None)
+        result.pop("trajectory", None)
+        result.pop("sensitivity", None)
+        result["current"] = None
+        if "points" in result:
+            result["points"] = [p for p in (result.get("points") or [])
+                                if p.get("sampling_quality") == "standard"
+                                and (p.get("fast2d_profile") or {}).get("search_applied") is not True]
+        if (result.get("final_validation") or {}).get("status") != "certified":
+            result["best"] = None
+            result["baseline"] = None
+            result["baseline_line"] = None
+        snap["result"] = result
+    if (snap.get("final_validation") or {}).get("status") != "certified":
+        snap["best"] = None
+        snap["baseline"] = None
+        snap["baseline_line"] = None
+    return snap
+
+
 def _save_descent_state() -> None:
     """Best-effort atomic snapshot of the last optimization to disk."""
     try:
-        snap = {k: v for k, v in _descent_state.items() if k != "cancel"}
+        snap = _public_campaign_state({k: v for k, v in _descent_state.items() if k != "cancel"})
         p = _descent_store_path()
         tmp = p + ".tmp"
         with open(tmp, "w", encoding="utf-8") as fh:
@@ -4988,7 +5121,7 @@ def _archive_descent_run(state: Dict[str, Any]) -> Optional[str]:
                             ".descent_runs")
         _os_o.makedirs(d, exist_ok=True)
         p = _os_o.path.join(d, "%s__%s.json" % (name, stamp))
-        snap = {k: v for k, v in state.items() if k != "cancel"}
+        snap = _public_campaign_state({k: v for k, v in state.items() if k != "cancel"})
         with open(p, "w", encoding="utf-8") as fh:
             _json_o.dump(snap, fh, default=_descent_json_default)
         log.info("archived finished run to %s (%d points)",
@@ -5219,6 +5352,7 @@ class DescentRequest(BaseModel):
     max_iters: int = 8
     run_settings: Optional[RunSettingsIn] = None   # the panel's resolved run settings: when present they are the ONLY source of steps, gap rows, mesh, sectors, rotor eddy
     magnet_temp_c: Optional[float] = Field(None, ge=_MAGNET_T_MIN, le=_MAGNET_T_MAX)   # opt-in: the Simulation tab's typed magnet temperature (None = the card as written)
+    fast2d: Optional[bool] = None
     steps_per_period: int = 24        # FEM frames/period (higher → cleaner ripple gradient)
     preset: Optional[str] = None      # "optimization" | "simulation" (mesh_presets.py): fills the settings the request does not state; opt-in
     coil_temp_c: Optional[float] = None   # None = the Simulation tab's (`_sim_coil_temp_c`)
@@ -5398,9 +5532,27 @@ class BaselineRequest(BaseModel):
     magnet_temp_c: Optional[float] = Field(None, ge=_MAGNET_T_MIN, le=_MAGNET_T_MAX)   # opt-in: the Simulation tab's typed magnet temperature (None = the card as written)
 
 
+def _static_screen_summary(m: Dict[str, Any]) -> Dict[str, Any]:
+    """Keep chart history small while retaining the static screen decision."""
+    screen = m.get("demag_static_screen")
+    if not isinstance(screen, dict):
+        return {}
+    keys = ("status", "reject_candidate", "min_margin_Apm",
+            "below_static_knee_count", "worst_element", "magnet_temp_c",
+            "settled_static", "settled", "screen_agrees", "passes", "max_delta_br",
+            "tolerance_br")
+    return {"demag_static_screen": {k: screen[k] for k in keys if k in screen}}
+
+
 def _msum(m: Dict[str, Any]) -> Dict[str, Any]:
     """Compact metric snapshot for history / progress."""
     return {
+        **{k: m[k] for k in ("method", "field_method", "axis_method", "axis_refusal",
+                           "fast2d_requested", "fast2d_refusal", "fast2d_profile",
+                           "search_loss_model") if k in m},
+        **_static_screen_summary(m),
+        **({"static_demag_state": m["static_demag_state"]}
+           if "static_demag_state" in m else {}),
         "T_em_Nm":         m.get("T_em_Nm"),
         "efficiency":      m.get("efficiency"),
         "torque_per_mass": m.get("torque_per_mass_Nm_kg"),
@@ -5459,6 +5611,12 @@ def _pt(out: Dict[str, Any], kind: str):
     # geometry, not just the optimiser's auto-best.
     ov = out.get("overrides") or r.get("overrides") or {}
     return {"td": r.get("torque_per_mass_Nm_kg"), "eff": r.get("efficiency"),
+            **{k: r[k] for k in ("method", "field_method", "axis_method", "axis_refusal",
+                                 "fast2d_requested", "fast2d_refusal", "fast2d_profile",
+                                 "search_loss_model") if k in r},
+            **_static_screen_summary(r),
+            **({"static_demag_state": r["static_demag_state"]}
+               if "static_demag_state" in r else {}),
             "ripple": r.get("T_ripple_pct"), "kind": kind,
             # Field torque; shaft power travels separately on marked results.  Without it
             # the auto card's torque×ripple cloud could only plot the per-generation
@@ -5489,7 +5647,9 @@ def _pt(out: Dict[str, Any], kind: str):
             "current_a": out.get("current_a") or r.get("current_a"),
             "gamma_deg": ov.get("gamma_deg"),
             # "standard" is the UI's label for FINAL quality (``_final_sampling``).
-            "sampling_quality": "standard" if _final_sampling(r)[0] else "preliminary",
+            "sampling_quality": ("standard" if _final_sampling(r)[0]
+                                 and (r.get("fast2d_profile") or {}).get("search_applied") is not True
+                                 else "preliminary"),
             # Only in a run that measures cogging (absent otherwise: the point is unchanged).
             **({"cogging_pp": r.get("cogging_pp_Nm")} if "cogging_pp_Nm" in r else {}),
             **({k: r[k] for k in ("rotor_sf", "rotor_sf_note") if k in r} if "rotor_sf" in r else {}),
@@ -5796,7 +5956,13 @@ def _limit_breaches(m: Dict[str, Any]) -> List[Dict[str, Any]]:
 
 
 def _limit_violation(m: Dict[str, Any]) -> float:
-    """Summed relative overshoot of the hard limits the run set (0.0 = feasible, see ``_limit_breaches``)."""
+    """Guide the search only with limits measured by its actual physics."""
+    # A magnetostatic search field cannot establish a coupled-eddy efficiency,
+    # ripple or transient-demag limit. Keep all its points in contention until
+    # the ordinary final solve tests every hard limit. A fallback full solve
+    # has search_applied=False and retains the original penalty.
+    if (m.get("fast2d_profile") or {}).get("search_applied") is True:
+        return 0.0
     return sum(b["over"] for b in _limit_breaches(m))
 
 
@@ -5826,6 +5992,8 @@ def _ripple_ramp_step(best_metrics: Dict[str, Any], ripple_max: float,
 
     The user's ripple LIMIT + one starting λ is all that's needed: the algorithm
     escalates on its own until the constraint holds or the cap is hit."""
+    if (best_metrics.get("fast2d_profile") or {}).get("search_applied") is True:
+        return None  # only the ordinary final solve can judge this gate
     v0 = float(_RIPPLE_PEN_LAM.get("v0", 0.0) or 0.0)
     if v0 <= 0.0:
         return None
@@ -5866,19 +6034,20 @@ def _descent_cost(m: Dict[str, Any], base: Dict[str, Any],
       from the line itself (see _make_bline), so eff vs T/mass is balanced
       automatically.  F > 0 ⇒ the geometry beats just cranking current.
     • product (legacy fallback): F = (efficiency/eff0)^w_eff · (T/mass/td0)^w_td."""
+    search_estimate = (m.get("fast2d_profile") or {}).get("search_applied") is True
     vpk  = float(m.get("V_peak", 0.0) or 0.0)
-    pen  = lam * max(0.0, vpk - v_peak_limit)
+    pen  = 0.0 if search_estimate else lam * max(0.0, vpk - v_peak_limit)
     _rp = float(_RIPPLE_PEN_LAM.get("v", 0.0) or 0.0)
     _rip = _defined_ripple_pct(m)
-    if _rip is None:
+    if _rip is None and not search_estimate:
         # A percentage without a nonzero mean is not a good zero-ripple design.
         # Keep the internal objective finite; eligibility remains false.
         pen += 1e6
-    elif _rp > 0.0:
+    elif _rp > 0.0 and not search_estimate:
         # /100: 1 % overshoot → 0.01·λ_r, same order as typical F gains (~0.01)
         pen += _rp * max(0.0, _rip - float(ripple_max)) / 100.0
     _tl = float(_THD_PEN.get("lam", 0.0) or 0.0)
-    if _tl > 0.0:
+    if _tl > 0.0 and not search_estimate:
         _thd = float(m.get("THD_LL_pct", 0.0) or 0.0)
         pen += _tl * max(0.0, _thd - float(_THD_PEN.get("max", 5.0))) / 100.0
     _viol = _limit_violation(m)
@@ -5958,6 +6127,8 @@ def _standard_quality(out: Dict[str, Any]) -> tuple[bool, str]:
 def _final_feasibility(res: Dict[str, Any]) -> tuple[bool, str]:
     """Acceptance gate of a FINAL design: a penalty guides the search, it never certifies.  The torque ripple must be
     defined, a run that measures cogging needs a finite valid measurement, and no hard limit of the run may be broken."""
+    if (res.get("fast2d_profile") or {}).get("search_applied") is True:
+        return False, "a search estimate cannot establish final hard limits"
     if _defined_ripple_pct(res) is None:
         return False, "undefined torque ripple"
     if _cogging_on() and _defined_cogging(res) is None:
@@ -5975,6 +6146,7 @@ def _final_feasibility(res: Dict[str, Any]) -> tuple[bool, str]:
 def _point_as_metrics(pt: Dict[str, Any]) -> Dict[str, Any]:
     """The objective and hard-limit fields retained on each preliminary chart point."""
     return {"torque_per_mass_Nm_kg": pt.get("td"),
+            **({"fast2d_profile": pt["fast2d_profile"]} if "fast2d_profile" in pt else {}),
             "efficiency": pt.get("eff"), "T_ripple_pct": pt.get("ripple"),
             "V_peak": pt.get("v_peak"), "THD_LL_pct": pt.get("thd"),
             # Without these two a limit on current density or line voltage read "missing" on EVERY cloud point, so the
@@ -5983,6 +6155,59 @@ def _point_as_metrics(pt: Dict[str, Any]) -> Dict[str, Any]:
             **({"cogging_pp_Nm": pt.get("cogging_pp")} if "cogging_pp" in pt else {}),
             **({k: pt[k] for k in ("rotor_sf", "rotor_sf_note") if k in pt} if "rotor_sf" in pt else {}),
             **({"demag_share_pct": pt.get("demag_share_pct")} if "demag_share_pct" in pt else {})}
+
+
+def _static_agreement(row: Dict[str, Any]) -> Dict[str, Any]:
+    """Read native search state and screen without coercing absent fields."""
+    value = row.get("res", row) if isinstance(row, dict) else {}
+    if not isinstance(value, dict):
+        value = {}
+    profile = value.get("fast2d_profile") or {}
+    if (value.get("fast2d_requested") is True
+            and isinstance(profile, dict)
+            and profile.get("profile") == _fast2d.PROFILE
+            and profile.get("search_profile") == _fast2d.SEARCH_PROFILE
+            and profile.get("search_applied") is False
+            and profile.get("field_refusal")
+            and value.get("fast2d_refusal") == profile.get("field_refusal")
+            and value.get("field_method") == profile.get("field_method")
+            and value.get("field_method") not in (None, "unknown", _fast2d.METHOD)):
+        return {"all_required_true": True,
+                "qualification": "ordinary_full_fallback",
+                "field_method": value["field_method"]}
+    state = value.get("static_demag_state") or {}
+    screen = value.get("demag_static_screen") or {}
+    settled = state.get("settled") is True
+    agrees = state.get("screen_agrees") is True
+    screened = screen.get("settled_static") is True
+    # The coordinator's native demag solver owns this rule.  A legacy
+    # element-wise tolerance (or missing provenance) must never certify a
+    # candidate as settled.
+    native_rule = state.get("rule") == "per_magnet_mean"
+    try:
+        from motor_ai_sim.simulation.time_periodic import DEMAG_SETTLE_TOL, demag_settled
+        if (isinstance(state.get("per_magnet_mean_max"), bool) or
+                isinstance(state.get("tolerance_br"), bool)):
+            raise TypeError("native Br metric and tolerance must be numeric")
+        mean_change = float(state["per_magnet_mean_max"])
+        tolerance = float(state["tolerance_br"])
+        native_tolerance = math.isfinite(tolerance) and tolerance == float(DEMAG_SETTLE_TOL)
+        native_metric = math.isfinite(mean_change) and mean_change >= 0.0 and demag_settled(
+            {"per_magnet_mean_max": mean_change}, tol=DEMAG_SETTLE_TOL)
+    except (KeyError, TypeError, ValueError, OverflowError):
+        mean_change, tolerance = None, state.get("tolerance_br")
+        native_tolerance, native_metric = False, False
+    return {"settled": settled, "screen_agrees": agrees,
+            "screen_settled_static": screened,
+            "native_rule": native_rule,
+            "native_tolerance": native_tolerance,
+            "per_magnet_mean_max": mean_change,
+            "all_required_true": settled and agrees and screened and
+                                 native_rule and native_tolerance and native_metric,
+            "passes": state.get("passes"),
+            "max_delta_br": state.get("max_delta_br"),
+            "tolerance_br": tolerance,
+            "rule": state.get("rule")}
 
 
 def _finalize_standard_shortlist(
@@ -6031,8 +6256,31 @@ def _finalize_standard_shortlist(
         return out, ""
 
     timings: Dict[str, Any] = {}
+    # Static agreement is a prerequisite for a bounded shortlist. It does
+    # not establish coupled Optimization accuracy; final solves still decide.
+    fast_search = _campaign_search_profile()
+    effective_limit = max(1, int(limit))
+    if fast_search:
+        # A missing or disagreeing native ratchet/screen requires full cloud
+        # validation; a labeled ordinary full fallback has its own full field.
+        point_states = [_static_agreement(p) for p in points]
+        best_state = _static_agreement({"res": best_metrics})
+        timings["shortlist_static_agreement"] = {
+            "all_points": point_states, "best": best_state,
+            "all_required_true": (best_state["all_required_true"] and
+                all(row["all_required_true"] for row in point_states)),
+            "qualification": "native_static_agreement_required_for_bounded_shortlist",
+        }
+        # An upper bound including the best point. Duplicates are removed by
+        # key(x, current) below; different currents of one geometry stay in.
+        # Reduced-physics search ranks the whole cloud, but the full
+        # Optimization preset starts with a bounded, deterministic window.
+        # Ranked batches replenish the requested feasible full finalist count
+        # when full ripple or another hard constraint rejects a candidate.
+        timings["shortlist_rule"] = "max(8,ceil(N/4)), capped at N; extend for full constraints"
+        timings["shortlist_bound"] = "full_optimization_ripple_constraints"
     initial = {"status": "failed", "reason": "", "sampling_purpose": _FINAL_PURPOSE,
-               "shortlist_limit": int(limit), "validated": [], "failed": [],
+               "shortlist_limit": int(effective_limit), "validated": [], "failed": [],
                "timings": timings}
     def _stopped() -> Optional[Dict[str, Any]]:
         # Stop means stop (2026-11-25: a cancelled run sat 5+ min in final_validation, six paid 6x solves for a result nobody
@@ -6045,6 +6293,8 @@ def _finalize_standard_shortlist(
     _early = _stopped()
     if _early is not None:
         return _early
+    if fast_search and len(points) >= _POINTS_CAP:
+        return dict(initial, reason="search point history reached its cap; ranked final validation is unproven")
     _t0 = _t_fin.monotonic()
     base_a, why = checked(base_x, base_current)
     timings["baseline_a_s"] = round(_t_fin.monotonic() - _t0, 1)
@@ -6055,30 +6305,61 @@ def _finalize_standard_shortlist(
 
     candidates = []
     best_current = best_metrics.get("current_a") or base_current
-    candidates.append((float("-inf"), dict(best_x), float(best_current)))
+    if fast_search:
+        try:
+            best_cost = float(score(best_metrics, coarse_base)[0])
+            if not math.isfinite(best_cost):
+                best_cost = float("inf")
+        except (TypeError, ValueError, OverflowError):
+            best_cost = float("inf")
+    else:
+        best_cost = float("-inf")
+    candidates.append((best_cost, dict(best_x), float(best_current)))
     for pt in points:
-        if pt.get("kind") == "baseline_bump" or not pt.get("overrides"):
+        if pt.get("kind") == "baseline_bump" or (not fast_search and not pt.get("overrides")):
             continue
         current = pt.get("current_a")
         if current is None:
+            if fast_search:
+                return dict(initial, reason="search candidate has no solved current; full final validation cannot reproduce it")
             continue
+        if fast_search:
+            try:
+                if not math.isfinite(float(current)):
+                    raise ValueError("non-finite current")
+            except (TypeError, ValueError, OverflowError):
+                return dict(initial, reason="search candidate has an invalid solved current; full final validation cannot reproduce it")
         try:
             coarse_cost, _ = score(_point_as_metrics(pt), coarse_base)
             if math.isfinite(float(coarse_cost)):
-                candidates.append((float(coarse_cost), dict(pt["overrides"]),
+                candidates.append((float(coarse_cost), dict(pt.get("overrides") or {}),
                                    float(current)))
         except (TypeError, ValueError, OverflowError):
-            continue
+            if not fast_search:
+                continue
+        if fast_search and (not candidates or candidates[-1][1] != (pt.get("overrides") or {})
+                            or candidates[-1][2] != float(current)):
+            # A missing approximate loss or metric cannot eliminate a
+            # candidate whose coupled full-preset result might be best.
+            candidates.append((float("inf"), dict(pt.get("overrides") or {}), float(current)))
     candidates.sort(key=lambda row: row[0])
-    shortlisted = []
+    ranked = []
     seen = set()
     for _, x, current in candidates:
         k = key(x, current)
         if k not in seen:
-            shortlisted.append((x, current))
+            ranked.append((x, current))
             seen.add(k)
-        if len(shortlisted) >= max(1, int(limit)):
+        if not fast_search and len(ranked) >= effective_limit:
             break
+    if fast_search:
+        effective_limit = (_fast2d.initial_shortlist_size(len(ranked))
+                           if timings["shortlist_static_agreement"]["all_required_true"]
+                           else len(ranked))
+        timings["shortlist_bound"] = ("full_optimization_ripple_constraints"
+                                     if effective_limit < len(ranked) else "all_ranked_candidates")
+        initial["shortlist_limit"] = effective_limit
+    shortlisted = ranked[:effective_limit]
     # Baseline A is a paid final-quality solve: plot it, but only AFTER the
     # shortlist is drawn from the coarse cloud, so it never competes as a
     # coarse candidate.
@@ -6149,6 +6430,44 @@ def _finalize_standard_shortlist(
                     len(failed), len(shortlisted),
                     "; ".join("%s @ %.4g A: %s" % (f["overrides"], f["current_a"],
                                                     f["reason"]) for f in failed))
+    # Reduced search cannot judge ripple or any hard constraint. Visit further
+    # ranked batches until the initial count of feasible full candidates exists
+    # or the cloud is exhausted. Ordinary campaigns keep their fixed shortlist.
+    if fast_search and len(validated) < effective_limit:
+        for bound in _fast2d.shortlist_batches(len(ranked), effective_limit):
+            if bound <= len(shortlisted):
+                continue
+            _early = _stopped()
+            if _early is not None:
+                return dict(_early, failed=failed, shortlist_count=len(shortlisted))
+            batch = ranked[len(shortlisted):bound]
+            n_want = max(1, min(len(batch), _job_workers()))
+            n_par = _fit_in_memory(n_want, _need)
+            if n_par == 1:
+                more = [checked(x, c) for x, c in batch]
+            else:
+                with _evals_together(n_par), _FinPool(max_workers=n_par) as _pool:
+                    more = list(_pool.map(lambda xc: checked(xc[0], xc[1]), batch))
+            shortlisted.extend(batch)
+            timings["parallel_jobs"] += len(batch)
+            for (x, current), (out, why) in zip(batch, more):
+                if out is None:
+                    failed.append({"overrides": x, "current_a": current, "reason": why})
+                    continue
+                feasible, why = _final_feasibility(out["res"])
+                if not feasible:
+                    failed.append({"overrides": x, "current_a": current, "reason": why})
+                    continue
+                cost, F = score(out["res"], standard_base)
+                if not math.isfinite(float(cost)) or not math.isfinite(float(F)):
+                    failed.append({"overrides": x, "current_a": current,
+                                   "reason": "non-finite final objective"})
+                    continue
+                validated.append({"x": x, "current_a": current, "res": out["res"],
+                                  "cost": float(cost), "F": float(F), "out": out})
+            if len(validated) >= effective_limit:
+                break
+        timings["shortlist_extended_to"] = len(shortlisted)
     if not validated:
         return dict(initial, reason="no shortlisted design passed standard FEM and the final acceptance gate",
                     failed=failed, shortlist_count=len(shortlisted))
@@ -6166,7 +6485,7 @@ def _finalize_standard_shortlist(
             log.info("final validation: no shortlisted design is better than the start design (cost %.6g against %.6g)",
                      float(cost0), validated[0]["cost"])
     return {"status": "certified", "reason": "", "sampling_purpose": _FINAL_PURPOSE, "start_is_best": start_is_best,
-            "shortlist_limit": int(limit), "shortlist_count": len(shortlisted),
+            "shortlist_limit": int(effective_limit), "shortlist_count": len(shortlisted),
             "validated": validated, "failed": failed, "winner": winner,
             "baseline": standard_base, "baseline_bump": base_b["res"],
             "shortlist_only": True, "timings": timings,
@@ -6182,6 +6501,9 @@ def _publish_standard_final(result: Dict[str, Any], validation: Dict[str, Any],
     public = {k: validation.get(k) for k in (
         "status", "reason", "sampling_purpose", "shortlist_limit",
         "shortlist_count", "shortlist_only", "timings")}
+    if _campaign_search_profile() and isinstance(public.get("timings"), dict):
+        public["timings"] = {k: v for k, v in public["timings"].items()
+                             if k != "shortlist_static_agreement"}
     public["start_is_best"] = bool(validation.get("start_is_best"))     # no shortlisted design beat the start design
     public["validated_count"] = len(validation.get("validated") or [])
     # Finalists that failed their standard solve and DROPPED OUT (the run still
@@ -6219,8 +6541,11 @@ def _publish_standard_final(result: Dict[str, Any], validation: Dict[str, Any],
     elif validation.get("cancelled"):
         # cancelled by the user: nothing was validated and nothing is wrong; the screening best stays as the PRELIMINARY one
         # (not apply-eligible, no error), exactly what a run that was cut before its final validation shows
+        if _campaign_search_profile():
+            result["best"] = None  # reduced search metrics are diagnostics only
         with _descent_lock:
             _descent_state.update(result=result, final_validation=public,
+                                  **({"best": None} if _campaign_search_profile() else {}),
                                   final_validation_status="preliminary",
                                   apply_eligible=False, error=None)
     else:
@@ -6810,9 +7135,15 @@ def _surrogate_seed_overrides(var_specs, ripple_max, min_n=20, cfg_fp: Optional[
     ``cfg_fp``: the machine of the run; only its own evaluations are learned from (the same rule as ``_auto_warm_start``).
     The history holds every machine optimised in this workspace: the torque cut below, 60 % of the largest torque in it, left
     only the biggest of them, and the start of a small machine was then its tooth and magnet width."""
+    if _campaign_search_profile():
+        # The shared surrogate gates its suggestions on fitted ripple. A
+        # magnetostatic search estimate cannot establish that constraint.
+        log.info("skipping ripple-constrained surrogate seed for fast2d search")
+        return None
     try:
         from motor_ai_sim.optimization import surrogate as _surr
-        recs = _surr.load_dataset(_dataset_path())
+        recs = [r for r in _surr.load_dataset(_dataset_path()) if _fast2d.same_method(
+            r, _campaign_fast2d(), search_profile=_campaign_search_profile())]
         if cfg_fp is not None:
             recs = [r for r in recs if str(r.get("cfg_fp") or "") == str(cfg_fp)]
         # New runs use the marked basis. Keep the historical all-unmarked warm
@@ -7382,6 +7713,9 @@ def prepare_descent(req: DescentRequest) -> Dict[str, Any]:
               max(0.0, min(float(req.current_bump_pct), 100.0)),
               bool(req.structured_gap), bool(req.airgap_macro))
     _obj = str(req.objective or "")
+    if _campaign_fast2d(_request_fast2d(req)) and _obj in ("min_ripple", "min_cogging"):
+        raise HTTPException(status_code=422, detail=(
+            "fast2d search cannot rank a ripple or cogging objective; use full Optimization"))
     _lim = {"mode": (_obj if _obj in ("min_ripple", "min_cogging") else ""),
             "eff_min": float(req.efficiency_min_pct) / 100.0,
             "j_max": float(req.j_max_a_mm2), "vll_max": float(req.v_ll_peak_max_v)}
@@ -7462,6 +7796,7 @@ def descent_start(req: DescentRequest):
             raise HTTPException(status_code=409, detail="a descent is already running")
 
     plan = prepare_descent(req)
+    plan["init_state"]["fast2d_requested"] = _campaign_fast2d(_request_fast2d(req))
     if not plan["var_specs"]:
         raise HTTPException(status_code=400,
                             detail="no whitelisted variables with a usable range to descend")
@@ -7469,7 +7804,7 @@ def descent_start(req: DescentRequest):
     threading.Thread(
         target=_WSP.bind(_JOBS.as_job(           # Stage 3 + Stage 4: workspace + slot
             "optimizer.descent", priority=_JOBS.Priority.CAMPAIGN,
-            run_id=req.run_id)(_bind_run_settings(plan["worker"]))),
+            run_id=req.run_id)(_bind_fast2d(_bind_run_settings(plan["worker"]), _request_fast2d(req)))),
         args=plan["args"], kwargs=plan["kwargs"],
         daemon=True).start()
     return plan["response"]
@@ -7481,6 +7816,7 @@ def descent_baseline(req: BaselineRequest):
     'current-only' trade-off line A–B, so the objective-space chart can draw it
     BEFORE a full optimization.  Runs synchronously (2 evals); returns the line +
     auto-weights via _make_bline (same as a descent computes internally)."""
+    _refuse_unfinalized_search(req, "Descent baseline")
     _rs_rec = None
     if req.run_settings is not None:        # the SAME resolve a Descent run does: the baseline is drawn with the run's settings
         _resolved = _resolve_run_settings(req.run_settings, "descent", req.magnet_temp_c)
@@ -7577,7 +7913,7 @@ def descent_progress():
         # that is how it expires when the hosting process dies.
         if not _descent_state.get("running") or _descent_external[0]:
             _refresh_descent_state_from_disk()
-        out = _with_pareto(dict(_descent_state))
+        out = _with_pareto(_public_campaign_state(_descent_state))
         if isinstance(out.get("mesh_preset"), dict):
             out["mesh_preset"] = _descent_solved_stamp(out)
         if not out.get("running"):                             # the page applies nothing of a run of another machine
@@ -8365,7 +8701,10 @@ def _auto_warm_start(recs, specs, cfg_fp: str, current_a: float, gamma_deg: floa
     x_cur = [float(v["x0"]) for v in specs]
     lows = [float(v.get("lo", 0.0) or 0.0) for v in specs]
     scored = []
-    mine = [r for r in recs or [] if isinstance(r, dict) and str(r.get("cfg_fp") or "") == str(cfg_fp or "")]
+    search_estimate = _campaign_search_profile()
+    mine = [r for r in recs or [] if isinstance(r, dict) and _fast2d.same_method(
+        r, _campaign_fast2d(), search_profile=_campaign_search_profile())
+            and str(r.get("cfg_fp") or "") == str(cfg_fp or "")]
     # ONE shaft convention is ranked (eff / td differ between them): the current (marked) rows once the baseline or
     # any row of this machine is marked; an entirely earlier-convention history keeps its earlier warm start
     bl = base.get("_bline") if isinstance(base, dict) and isinstance(base.get("_bline"), dict) else {}
@@ -8384,22 +8723,25 @@ def _auto_warm_start(recs, specs, cfg_fp: str, current_a: float, gamma_deg: floa
         try:
             ia = float(r.get("current_a"))
             ga = float(r.get("gamma_deg", 0.0) or 0.0)
-            rip = float(r.get("ripple"))
+            rip = (r.get("ripple") if search_estimate else float(r.get("ripple")))
             td = float(r.get("td"))
             eff = float(r.get("eff"))
         except (TypeError, ValueError):
             continue
-        if not all(math.isfinite(v) for v in (ia, ga, rip, td, eff)):
+        if not all(math.isfinite(v) for v in ((ia, ga, td, eff) if search_estimate
+                                             else (ia, ga, rip, td, eff))):
             continue
         if abs(ia - float(current_a)) > _AUTO_WARM_I_RTOL * max(1e-9, abs(float(current_a))):
             continue
         if abs(ga - float(gamma_deg)) > _AUTO_WARM_GAMMA_TOL:
             continue
-        if rip > float(ripple_max):
+        if not search_estimate and rip > float(ripple_max):
             continue                              # infeasible: over the gate
         cost, F = _descent_cost(
             {"torque_per_mass_Nm_kg": td, "efficiency": eff, "T_ripple_pct": rip,
-             "V_peak": r.get("v_peak") or 0.0},
+             "V_peak": r.get("v_peak") or 0.0,
+             **({"fast2d_profile": r.get("fast2d_profile")}
+                if search_estimate else {})},
             base, float(ripple_max), 1.0, 1.0, 1.0, 1e9)
         scored.append((cost, F, ov))
     if len(scored) < int(min_n):
@@ -10249,6 +10591,7 @@ class AutoOptRequest(BaseModel):
     budget_evals: int = 0        # 0 = the standing default
     point_name: str = ""         # override the auto_ripple<NN>_<date> name
     run_id: str = ""
+    fast2d: Optional[bool] = None
 
 
 def _auto_point_name(req: "AutoOptRequest") -> str:
@@ -10287,6 +10630,7 @@ def auto_start(req: AutoOptRequest, request: Request):
                                 detail="an optimization is already running")
 
     plan = _auto_assemble(req.max_ripple_pct, req.budget_evals, req.mode, req.run_settings, req.magnet_temp_c)
+    plan["fast2d_requested"] = _campaign_fast2d(_request_fast2d(req))
     name = _auto_point_name(req)
     try:
         from motor_ai_sim.routes.saved_sims import bucket_for
@@ -10347,10 +10691,11 @@ def auto_start(req: AutoOptRequest, request: Request):
                      "sigma": {v["name"]: v["sigma"] for v in plan["variables"]},
                      "delta": {v["name"]: v["delta"] for v in plan["variables"]},
                      "rejects": None},
-            "run_id": req.run_id, "error": None, "cancel": False})
+            "run_id": req.run_id, "error": None, "cancel": False,
+            "fast2d_requested": plan["fast2d_requested"]})
 
     worker = _screen_worker if plan["mode"] == "screen" else _auto_worker
-    threading.Thread(target=_WSP.bind(_bind_run_settings(worker)),    # Stage 3: carry the workspace
+    threading.Thread(target=_WSP.bind(_bind_fast2d(_bind_run_settings(worker), _request_fast2d(req))),    # Stage 3: carry the workspace
                      args=(plan, req.run_id, bucket, name),
                      **({"kwargs": {"run_magnet_temp_c": float(plan["eval"]["magnet_temp_c"])}}
                         if plan["eval"].get("magnet_temp_c") is not None else {}),
@@ -10377,7 +10722,7 @@ def auto_status():
     with _descent_lock:
         if not _descent_state.get("running") or _descent_external[0]:
             _refresh_descent_state_from_disk()
-        st = _json_sane(_with_pareto(dict(_descent_state)))
+        st = _json_sane(_with_pareto(_public_campaign_state(_descent_state)))
     auto = st.get("auto") or {}
     if not auto.get("objective"):
         raise HTTPException(status_code=404, detail=(

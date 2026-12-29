@@ -411,6 +411,9 @@ def rotor_eddy_solver_bc(
     A_hist: np.ndarray, period_s: float, L: float, NS: float,
     n_sectors: int, bc_sign: int,
     mag_pairs: Sequence[Tuple[int, int]] = (), pieces=None,
+    sleeve_tag: int | None = None,
+    current_push_history: np.ndarray | None = None,
+    modal_magnet_tags: Sequence[int] = (),
 ) -> Tuple[float, float, List[float], Dict]:
     """The frequency-domain rotor eddy loss on the COUPLED SOLVE'S OWN terms
     (2026-09-25): per-element reluctivity ``nu_elem`` (the solve's converged
@@ -432,6 +435,8 @@ def rotor_eddy_solver_bc(
     the coupled value (docs/EDDY_TIME_INTEGRATION_2026-09-25.md §3).
     ``pieces`` (magnet_ends.MagnetPieces on this mesh's nodes) is given every
     harmonic's dA/dt; ``info["magnet_ends"]`` returns its two loss lists.
+    An optional sleeve is a separate conducting ring in the same phasor solve.
+    Its watts are in ``info['sleeve_W']``; the return tuple is unchanged.
     Returns (P_magnet_W, P_shaft_W, freqs_used, info)."""
     ne = t.shape[1]; Nn = p.shape[1]
     sig = np.array([float(sigma_of_tag(int(tg))) for tg in tags])
@@ -459,9 +464,16 @@ def rotor_eddy_solver_bc(
     full_ring = int(n_sectors) <= 1
     if has_shaft:
         groups.append(("shaft", [(int(shaft_tag), 1.0)], bool(full_ring)))
+    has_sleeve = (sleeve_tag is not None and int(sleeve_tag) in cells
+                  and sig[cells[int(sleeve_tag)]].max() > 0)
+    if has_sleeve:
+        groups.append(("sleeve", [(int(sleeve_tag), 1.0)], bool(full_ring)))
     info = {"bodies_constrained": sum(1 for g in groups if g[2]),
             "shaft_u0": bool(has_shaft and not full_ring),
             "bisected_pairs": len([1 for v in paired.values() if v[1] == 0])}
+    if sleeve_tag is not None:
+        info.update({"sleeve_u0": bool(has_sleeve and not full_ring),
+                     "sleeve_W": 0.0})
     if not groups:
         return 0.0, 0.0, [], info
     # per-element sign of E0 and the body each element's E0 comes from
@@ -499,9 +511,23 @@ def rotor_eddy_solver_bc(
     area, _, _ = _tri_geom(p, t)
     Nf = A_hist.shape[0]
     Ah = np.fft.rfft(A_hist, axis=0) / Nf
+    push_h = None
+    if current_push_history is not None:
+        push = np.asarray(current_push_history, float)
+        if push.shape != A_hist.shape or not np.all(np.isfinite(push)):
+            raise ValueError("rotor current-push history differs from the native window")
+        push_h = np.fft.rfft(push, axis=0) / Nf
     nyq = Nf // 2 if Nf % 2 == 0 else -1
     prep = None
-    P_g = {"mag": 0.0, "shaft": 0.0}
+    P_g = {"mag": 0.0, "shaft": 0.0, "sleeve": 0.0}
+    terminal_g = {"mag": 0.0, "shaft": 0.0, "sleeve": 0.0}
+    static_source_g = {"mag": 0.0, "shaft": 0.0, "sleeve": 0.0}
+    terminal_mag_by_tag = {int(tag): 0.0 for tag in mag_tags}
+    terminal_modal_2d = terminal_modal_finite = terminal_modal_direct = 0.0
+    terminal_modal_2d_abs = 0.0
+    static_modal_2d = static_modal_finite = static_modal_direct = 0.0
+    static_modal_2d_abs = 0.0
+    modal_set = {int(tag) for tag in modal_magnet_tags}
     used: List[float] = []
     if pieces is not None:
         info["magnet_ends"] = ([], [])
@@ -522,11 +548,75 @@ def rotor_eddy_solver_bc(
         E0e = (np.where(e_body >= 0, E0[np.maximum(e_body, 0)] * e_sgn, 0.0)
                if len(cols) else np.zeros(ne))
         J = sig * (-1j * omega * Ael + E0e)
+        if push_h is not None:
+            static_drive_el = Abk[t].mean(axis=0)
+            static_source = (-0.5 * L * area * np.real(
+                J * np.conj(1j * omega * static_drive_el)))
+            for gname, members, _con in groups:
+                for tg, _sg in members:
+                    static_source_g[gname] += float(np.sum(static_source[cells[tg]]))
+                    if tg in modal_set:
+                        static_modal_direct += float(np.sum(static_source[cells[tg]]))
+        if push_h is not None:
+            push_rate = a_k * push_h[k]
+            push_el = push_rate[t].mean(axis=0)
+            direct = -0.5 * L * area * np.real(J * np.conj(push_el))
+            for gname, members, _con in groups:
+                for tg, _sg in members:
+                    terminal_g[gname] += float(np.sum(direct[cells[tg]]))
+                    if gname == "mag":
+                        terminal_mag_by_tag[int(tg)] += float(np.sum(direct[cells[tg]]))
+                    if tg in modal_set:
+                        terminal_modal_direct += float(np.sum(direct[cells[tg]]))
+            if pieces is not None and modal_set:
+                # Polarization of the SAME axial modal operator used for the
+                # native magnet heat, with both operands in V/m.  A global
+                # magnet heat ratio cannot represent this cross term.
+                total_rate = 1j * omega * A
+                q_total = pieces.frame(total_rate)
+                q_push = pieces.frame(push_rate)
+                q_sum = pieces.frame(total_rate + push_rate)
+                modal_cross_2d = 0.25 * L * (
+                    q_sum[0] - q_total[0] - q_push[0])
+                terminal_modal_2d += modal_cross_2d
+                terminal_modal_2d_abs += abs(modal_cross_2d)
+                terminal_modal_finite += 0.25 * L * (
+                    q_sum[1] - q_total[1] - q_push[1])
+                static_rate = 1j * omega * Abk
+                q_static = pieces.frame(static_rate)
+                q_static_sum = pieces.frame(total_rate + static_rate)
+                static_cross_2d = 0.25 * L * (
+                    q_static_sum[0] - q_total[0] - q_static[0])
+                static_modal_2d += static_cross_2d
+                static_modal_2d_abs += abs(static_cross_2d)
+                static_modal_finite += 0.25 * L * (
+                    q_static_sum[1] - q_total[1] - q_static[1])
         dens = np.abs(J) ** 2 / np.maximum(sig, 1e-30) * area
         for gname, members, _con in groups:
             for tg, _sg in members:
                 P_g[gname] += 0.5 * L * float(np.sum(dens[cells[tg]]))
         used.append(k / period_s)
+    if sleeve_tag is not None:
+        info["sleeve_W"] = P_g["sleeve"] * NS
+    if push_h is not None:
+        info["terminal_work_2d_W"] = {key: value * NS
+                                       for key, value in terminal_g.items()}
+        info["static_source_work_2d_W"] = {key: value * NS
+                                            for key, value in static_source_g.items()}
+        info["magnet_modal_work_2d_unit_sigma"] = terminal_modal_2d * NS
+        info["magnet_modal_work_2d_abs_unit_sigma"] = terminal_modal_2d_abs * NS
+        info["magnet_modal_work_finite_unit_sigma"] = terminal_modal_finite * NS
+        info["magnet_modal_direct_W"] = terminal_modal_direct * NS
+        info["magnet_static_modal_2d_unit_sigma"] = static_modal_2d * NS
+        info["magnet_static_modal_2d_abs_unit_sigma"] = static_modal_2d_abs * NS
+        info["magnet_static_modal_finite_unit_sigma"] = static_modal_finite * NS
+        info["magnet_static_modal_direct_W"] = static_modal_direct * NS
+        info["modal_magnet_tags"] = sorted(modal_set)
+        info["magnet_terminal_by_tag_W"] = {
+            key: value * NS for key, value in terminal_mag_by_tag.items()}
+        info["magnet_area_by_tag_m2"] = {
+            int(tag): float(np.sum(area[cells[int(tag)]]))
+            for tag in mag_tags if int(tag) in cells}
     return P_g["mag"] * NS, P_g["shaft"] * NS, used, info
 
 

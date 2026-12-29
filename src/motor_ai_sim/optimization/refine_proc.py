@@ -191,6 +191,32 @@ def _coil_rel_solved(cfg) -> float:
     return float(v) if v > 0.0 else 1.0
 
 
+def _candidate_source_projection(d, drag, rpm, rotor_heat_w):
+    """Use physical static-search mean torque in the native shaft convention.
+
+    The returned drag dict is local to this candidate; no ordinary result or
+    shared shaft-convention implementation changes.
+    """
+    field_torque = float(d["T_avg_Nm"])
+    power = d.get("static_search_power_balance")
+    if not isinstance(power, dict):
+        return field_torque, drag
+    from motor_ai_sim import shaft_convention as sc
+    from motor_ai_sim.simulation.sixth_static_2d import SixthStaticRefused
+    k3d = 1.0 if d.get("k_3d") is None else float(d["k_3d"])
+    if (sc.torque_side(d.get("torque_method")) != "rotor"
+            or not math.isfinite(k3d) or abs(k3d - 1.0) > 1e-12):
+        raise SixthStaticRefused(
+            "static source-work projection requires rotor-side torque and k_3d=1")
+    physical = float(power["physical_field_torque_avg_Nm"])
+    if not math.isfinite(physical) or rpm <= 0.0 or physical <= 0.0 or field_torque <= 0.0:
+        raise SixthStaticRefused(
+            "static source-work projection supports finite positive-speed motoring only")
+    return physical, {**drag, "side": "rotor", "rotor_in_field": True,
+                      "rotor_embedded_W": float(rotor_heat_w),
+                      "stator_embedded_W": 0.0}
+
+
 def run_one(overrides: Dict[str, float], current_a: float, steps: int,
             coil_temp_c: float, n_periods: float = 1.0,
             gamma_deg: float = 0.0, mesh_size_mm: float = 4.0,
@@ -471,6 +497,13 @@ def run_one(overrides: Dict[str, float], current_a: float, steps: int,
             "solver.em_transient returned no sliding-band payload (result.raw "
             "is empty) — the transient produced no frames for this candidate")
 
+    _power_balance = d.get("static_search_power_balance")
+    if (d.get("method") == "sixth_static_2d" and d.get("static_demag_state")
+            and _fs_cand._STATIC_SEARCH_POWER_CORRECTION.get()
+            and not isinstance(_power_balance, dict)):
+        from motor_ai_sim.simulation.sixth_static_2d import SixthStaticRefused
+        raise SixthStaticRefused("settled static search has no physical source-work balance")
+
     # The four fields every scored metric below is built from.  Checking them
     # together, by name, means a payload that is short of one says so in words
     # instead of surfacing as a bare `KeyError: 'T_avg_Nm'` in the run log — the
@@ -581,11 +614,13 @@ def run_one(overrides: Dict[str, float], current_a: float, steps: int,
     sl = float(np.mean(d.get("P_sleeve_eddy_W", [0.0]) or [0.0]))
     ploss = cu + fe + mg + sh + sl
     _dr = _SC.drag_of_result(d, p_fe=fe, p_mag=mg, p_shaft=sh, p_sleeve=sl)
-    _bal = _SC.balance_of(_dr, t_field_nm=float(d["T_avg_Nm"]), rpm=rpm, k=None, p_loss_w=ploss)
+    _field_torque, _dr = _candidate_source_projection(
+        d, _dr, rpm, mg + sh + sl)
+    _bal = _SC.balance_of(_dr, t_field_nm=_field_torque, rpm=rpm, k=None, p_loss_w=ploss)
     op_mode = _bal["op_mode"]
     eff = _bal["efficiency"]
     pmech = _bal["P_mech_W"]
-    Tavg = abs(float(d["T_avg_Nm"]))
+    Tavg = abs(_field_torque)
     _t_pm = _SC.per_mass_torque(_bal)
     # Same k_end as the loss/R path above — a pinned end-winding factor must
     # bill the copper mass too, exactly as the Simulation summary does (it
@@ -657,6 +692,20 @@ def run_one(overrides: Dict[str, float], current_a: float, steps: int,
     kv_line = (rpm / v_line_peak) if v_line_peak > 1.0 else 0.0
     return {
         "T_em_Nm": round(Tavg, 3), "efficiency": round(eff, 5),
+        **({"method": d["method"], "fast2d": d.get("sixth_static_2d", {}),
+            "inc_ldq": d.get("inc_ldq"),
+            "psi_A_Wb": d.get("psi_A_Wb"),
+            "psi_B_Wb": d.get("psi_B_Wb"),
+            "psi_C_Wb": d.get("psi_C_Wb"),
+            "demag_summary": d.get("demag_summary"),
+            "demag_static": d.get("demag_static"),
+            "demag_static_screen": d.get("demag_static_screen"),
+            "static_demag_state": d.get("static_demag_state"),
+            "static_search_power_balance": _power_balance,
+            "search_loss_model": d.get("search_loss_model"),
+            "P_rotor_eddy_honest_window": d.get("P_rotor_eddy_honest_window"),
+            "sixth_strip_loss": d.get("sixth_strip_loss")}
+           if d.get("method") == "sixth_static_2d" else {}),
         "op_mode": op_mode,     # derived from the power-flow sign (see above)
         "torque_per_mass_Nm_kg": round(_t_pm / mass, 4) if mass > 0 else 0.0,
         # the shaft-side convention of this row (motor_ai_sim.shaft_convention)
@@ -871,8 +920,11 @@ if __name__ == "__main__":
         if spec.get("materials"):               # what the run has instead of the machine's own materials
             from motor_ai_sim.material_context import set_request_materials
             set_request_materials(spec["materials"])
-        res = run_one(spec["overrides"], spec["current_a"],
+        from motor_ai_sim.optimization.fast2d_policy import evaluate
+        res = evaluate(run_one, spec["overrides"], spec["current_a"],
                       spec.get("steps", 40), spec.get("coil_temp_c", 120.0),
+                      fast2d=spec.get("fast2d", False),
+                      search_profile=spec.get("search_profile", False),
                       n_periods=spec.get("n_periods", 1.0),
                       gamma_deg=spec.get("gamma_deg", 0.0),
                       mesh_size_mm=spec.get("mesh_size_mm", 4.0),

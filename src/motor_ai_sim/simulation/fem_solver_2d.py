@@ -53,6 +53,11 @@ from typing import Any, Dict, List, Mapping, Tuple, Optional, Literal
 
 import numpy as np
 
+# Measured spread of search/full torque ratios across variants is about 0.4%.
+# Search permits 1% of static mechanical power for source-work closure only:
+# it makes the shortlist; every reported figure comes from the full solve.
+SOURCE_WORK_RELATIVE_BUDGET = 0.01
+
 from motor_ai_sim.simulation.pardiso_lifetime import (
     own_pardiso as _own_pardiso, pardiso_scope as _pardiso_scope,
 )
@@ -359,6 +364,11 @@ import contextvars as _ctxvars
 
 _OPT_CANDIDATE: "_ctxvars.ContextVar[bool]" = _ctxvars.ContextVar(
     "motor_ai_sim_optimizer_candidate", default=False)
+
+# Only the optimiser's explicit fast call sets this.  A full run never reads a
+# previous candidate's setting, even when both share one process.
+_SIXTH_STATIC_2D = _ctxvars.ContextVar("sixth_static_2d", default=False)
+_NEWTON_FIELD_RTOL = 1e-7
 
 
 @_ctxlib.contextmanager
@@ -3108,6 +3118,35 @@ _SB_WARM_CACHE = _WSW.ws_map("fem_solver_2d.warm_cache", 4)
 # around a solve that is not part of the seed lineage.
 import contextvars as _ctxv
 _NO_WARM_CACHE_CTX = _ctxv.ContextVar("sb_no_warm_cache", default=False)
+# Private comparison probe; nested d-axis calibration has another schedule.
+_SIXTH_STATIC_AUDIT = _ctxv.ContextVar("sixth_static_audit", default=None)
+# Explicit opt-in for optimizer-only postprocessing reductions.  The solver
+# also checks its real candidate context and optimization sampling purpose,
+# so an ordinary, final-quality, or nested calibration solve remains complete.
+_OPTIMIZER_POSTPROCESS_PROFILE = _ctxv.ContextVar(
+    "optimizer_postprocess_profile", default=False)
+_STATIC_SEARCH_POWER_CORRECTION = _ctxv.ContextVar(
+    "static_search_power_correction", default=True)
+
+
+@_ctxlib.contextmanager
+def static_search_power_scope(active: bool = True):
+    """Isolate an uncorrected static-search control from the corrected trial."""
+    token = _STATIC_SEARCH_POWER_CORRECTION.set(bool(active))
+    try:
+        yield
+    finally:
+        _STATIC_SEARCH_POWER_CORRECTION.reset(token)
+
+
+@_ctxlib.contextmanager
+def optimizer_postprocess_scope(active: bool = True):
+    """Explicitly omit optional loss-density visualization for optimizer trials."""
+    token = _OPTIMIZER_POSTPROCESS_PROFILE.set(bool(active))
+    try:
+        yield
+    finally:
+        _OPTIMIZER_POSTPROCESS_PROFILE.reset(token)
 
 
 # The route that persists a live-machine run's settled state into the
@@ -4589,6 +4628,25 @@ def fem_transient_sliding_band(*args, **kwargs) -> dict:
     _sig = _insp.signature(_SB_ONCE_SIGNATURE_OF)
     kw = dict(_sig.bind_partial(*args, **kwargs).arguments)
     kw.pop("_tdm_ctl", None)
+    def _bound_value(name):
+        value = kw.get(name)
+        if value is not None:
+            return value
+        parameter = _sig.parameters.get(name)
+        return (parameter.default if parameter is not None
+                and parameter.default is not _insp.Parameter.empty else None)
+    _fast_state = _SIXTH_STATIC_2D.get()
+    if (isinstance(_fast_state, dict)
+            and bool(_fast_state.get("main_requested"))
+            and int(_bound_value("n_steps_per_period")) == 48
+            and float(_bound_value("n_periods")) == 1.0
+            and bool(_bound_value("rotor_eddy"))
+            and bool(_bound_value("eddy"))):
+        from .sixth_static_2d import SixthStaticRefused
+        _fast_state["refusal"] = (
+            "sixth_static_2d cannot reconstruct coupled eddy currents; "
+            "use the full 48-frame solve")
+        raise SixthStaticRefused(_fast_state["refusal"])
     attempts: List[Dict[str, Any]] = []
     _msg = ""
     _code: Optional[str] = None
@@ -5161,10 +5219,49 @@ def _fem_transient_sliding_band_once(
     # the trade is the geo mesh's real fillets, which is the user's own speed/
     # fidelity choice expressed by picking 1/N.  SB_GEO_SECTOR=1 still opts
     # into the experimental geo-mesh wedge.
+    _exact_state = _SIXTH_STATIC_2D.get()
+    _exact_requested_main = (isinstance(_exact_state, dict)
+                             and bool(_exact_state.get("exact_repeated"))
+                             and bool(_exact_state.get("main_requested"))
+                             and not getattr(_DAXIS_TLS, "calibrating", False))
+    _exact_active = (_exact_requested_main
+                     and optimizer_candidate_active()
+                     and sampling_purpose == "optimization"
+                     and int(n_steps_per_period) == 48
+                     and float(n_periods) == 1.0)
+    if _exact_requested_main and not _exact_active:
+        from .exact_repeated_2d import refuse as _exact_refuse
+        _exact_refuse("requires the active 48-frame optimisation candidate")
     _use_geo_tr = _SB_GEO_MESH if geo_mesh is None else bool(geo_mesh)
     _tpl_on = (iron_template is None and _SB_IRON_TEMPLATE) or bool(iron_template)
     _geo_mesh_eff = geo_mesh
-    if (_use_geo_tr and _tpl_on and not _SB_GEO_SECTOR and not _full_ring):
+    if _exact_active:
+        from .exact_repeated_2d import PUBLIC_CELLS, refuse as _exact_refuse
+        if _exact_state.get("image_correction"):
+            _exact_refuse("image correction is forbidden")
+        if (int(p.num_slots), int(p.num_poles)) not in PUBLIC_CELLS:
+            _exact_refuse("slot/pole family is outside the supported public topology set")
+        from .daxis_optimizer import geometric_optimizer_daxis
+        _, _symmetry = geometric_optimizer_daxis(
+            geo, dom.winding_layout, num_slots=int(p.num_slots),
+            num_poles=int(p.num_poles),
+            single_layer=int(wind.get("layers", 1)) == 1)
+        if not _symmetry.get("eligible"):
+            _exact_refuse("geometry or winding is not canonical: "
+                          + str(_symmetry.get("reason")))
+        for _seg_key in ("magnet_lamination", "magnet_lamination_tan"):
+            try:
+                _seg_value = float(geo.get(_seg_key) or 0.0)
+            except (TypeError, ValueError):
+                _exact_refuse("invalid magnet segmentation setting")
+            if _seg_value != 0.0:
+                _exact_refuse("segmented magnets require the full run")
+        # Structural eligibility is independent of the d-axis shortcut's
+        # measured-angle qualification.  The returned angle is unused.
+        if _full_ring or not _use_geo_tr or not structured_gap or airgap_macro:
+            _exact_refuse("requires a geometry-driven sector with a structured merged gap")
+    if (_use_geo_tr and _tpl_on and not _SB_GEO_SECTOR and not _full_ring
+            and not _exact_active):
         log.info("geo mesh: 1/%d requested — geo-mesh sector is WIP, using the "
                  "template wedge for this run (SB_GEO_SECTOR=1 forces the "
                  "experimental geo wedge)", int(n_sectors))
@@ -5174,8 +5271,15 @@ def _fem_transient_sliding_band_once(
     # Count divisibility alone does not certify the paired CAD geometry or
     # the actual phase terminals. Reject before calibration or mesh fallbacks.
     from motor_ai_sim.simulation.geometry_2d import validate_sector_symmetry
-    validate_sector_symmetry(p.num_slots, p.num_poles, NS, dom.winding_layout,
-                             paired_stator=True)
+    if _exact_active:
+        try:
+            validate_sector_symmetry(p.num_slots, p.num_poles, NS, dom.winding_layout,
+                                     paired_stator=True)
+        except ValueError as _sym_error:
+            _exact_refuse("sector symmetry is invalid: %s" % _sym_error)
+    else:
+        validate_sector_symmetry(p.num_slots, p.num_poles, NS, dom.winding_layout,
+                                 paired_stator=True)
     # ── SIX-PHASE, ONE SET OPEN (or any unequal set currents) ───────────────
     # ``six_phase["set_current_scale"]`` (winding_sets.with_open_set): set s
     # carries a_s × its balanced share of I_phase_rms.  None = balanced, and
@@ -5362,6 +5466,7 @@ def _fem_transient_sliding_band_once(
     # during which the progress bar showed nothing at all, so pressing Run
     # looked like pressing nothing.  It is not overhead to hide: it is what
     # gives the user's γ a zero to be measured from.
+    _daxis_resolution_t0 = _t.time()
     _daxis_policy = None     # fix B: set only for optimizer candidates
     if daxis_deg is not None:
         if not (isinstance(daxis_deg, (int, float)) and math.isfinite(float(daxis_deg))):
@@ -5441,16 +5546,46 @@ def _fem_transient_sliding_band_once(
         # non-candidate solve, and inside a nested calibration — it measures
         # its own exactly as before.
         _base_dax = None
-        if optimizer_candidate_active() and not getattr(_DAXIS_TLS, "calibrating", False):
+        _geo_dax = None
+        _geo_policy = None
+        _geo_refusal = False
+        if (optimizer_candidate_active()
+                and sampling_purpose == "optimization"
+                and not getattr(_DAXIS_TLS, "calibrating", False)):
+            from motor_ai_sim.simulation.daxis_optimizer import (
+                geometric_optimizer_daxis, geometric_optimizer_requested,
+            )
+            if geometric_optimizer_requested():
+                if (float(rotor_angle0_deg) != 0.0 or _DIAG_MAGNET_BR_SCALE
+                        or six_phase):
+                    _geo_refusal = True
+                    _geo_policy = {"eligible": False,
+                                   "reason": "rotated rotor, unequal poles, or six-phase winding"}
+                else:
+                    _geo_dax, _geo_policy = geometric_optimizer_daxis(
+                        geo, dom.winding_layout, num_slots=p.num_slots,
+                        num_poles=p.num_poles,
+                        single_layer=int(wind.get("layers", 1)) == 1)
+                    _geo_refusal = _geo_dax is None
+        if (_geo_dax is None and not _geo_refusal and optimizer_candidate_active()
+                and not getattr(_DAXIS_TLS, "calibrating", False)):
             _base_dax, _daxis_policy = _baseline_daxis_for_candidate(
                 geo, wind, n_sectors, progress_cb=progress_cb)
-        if _base_dax is not None:
+        if _geo_dax is not None:
+            daxis_eff = float(_geo_dax)
+            _daxis_src = "geometric_unvalidated"
+            _daxis_policy = dict(_geo_policy or {})
+            _daxis_policy["source"] = "geometric_unvalidated"
+        elif _base_dax is not None:
             daxis_eff = _base_dax
             _daxis_src = "baseline"
         else:
             daxis_eff = _resolve_daxis_shift(p, geo, wind, pole_pairs, geo_override,
                                              n_sectors, progress_cb=progress_cb)
             _daxis_src = "calibrated"
+            if _geo_refusal:
+                _daxis_policy = dict(_geo_policy or {})
+    _daxis_resolution_s = float(_t.time() - _daxis_resolution_t0)
 
     _cancel_point("d-axis reference resolved")
     # Imposed excitation (both drives) — simulation/drive.py.  One object carries
@@ -6046,22 +6181,31 @@ def _fem_transient_sliding_band_once(
                 _skin = dict(_skin or {})
                 _skin["sleeve"] = {"layers": float(_nsl)}
     _cancel_point("mesh")
-    ms, ts, cs, mr, tr, cr = _build_sliding_band_meshes(
-        polys, 0.0, mesh_size_mm, min_size_mm=min_size_mm,
-        outer_air_factor=outer_air_factor, band_thickness_mm=0.4,
-        n_sectors=NS, geo_cfg=motor.parameters,
-        normal_deviation_deg=8.0, aspect_ratio=10.0,
-        gap_layers=gap_layers,
-        component_mesh_mm=component_mesh_mm,
-        full_ring=_full_ring, pole_copy=pole_copy,
-        iron_template=iron_template, geo_mesh=_geo_mesh_eff,
-        skin_layers=_skin)
+    from .geo_mesh import _EXACT_LABEL_OWNERSHIP
+    _ownership_token = _EXACT_LABEL_OWNERSHIP.set(bool(_exact_active))
+    try:
+        ms, ts, cs, mr, tr, cr = _build_sliding_band_meshes(
+            polys, 0.0, mesh_size_mm, min_size_mm=min_size_mm,
+            outer_air_factor=outer_air_factor, band_thickness_mm=0.4,
+            n_sectors=NS, geo_cfg=motor.parameters,
+            normal_deviation_deg=8.0, aspect_ratio=10.0,
+            gap_layers=gap_layers,
+            component_mesh_mm=component_mesh_mm,
+            full_ring=_full_ring, pole_copy=pole_copy,
+            iron_template=iron_template, geo_mesh=_geo_mesh_eff,
+            skin_layers=_skin)
+    finally:
+        _EXACT_LABEL_OWNERSHIP.reset(_ownership_token)
     # Build provenance — captured IMMEDIATELY after the build (thread-local in
     # the mesher, so a later build on this thread would overwrite it).  Reported
     # in the result dict: a fallback-built mesh moves the ripple noise floor by
     # percentage points, so the consumer (optimizer, cache) must be able to see
     # that this run did not get the build it requested.
     _build_prov = _mesh_build_trace()
+    if _exact_active:
+        if (not _build_prov.get("cell_tile") or _build_prov.get("events")):
+            _exact_refuse("actual stator/rotor cell tiling was not preserved")
+        _exact_state["cell_tile"] = dict(_build_prov["cell_tile"])
     from motor_ai_sim.simulation.geo_mesh import mesher_provenance as _geo_mesher_provenance
     if _build_prov["events"]:
         log.warning("mesh build DEGRADED (%d fallback(s)): %s",
@@ -6173,6 +6317,33 @@ def _fem_transient_sliding_band_once(
     matr0 = build_materials(_nominal_currents(0.0), dom.winding_layout,
                             getattr(cr, "polys", polys), 0.0, slot_area_m2, n_wires,
                             magnet_temp_c=magnet_temp_c)
+    if _exact_active:
+        from .exact_repeated_2d import canonical_pm_vectors as _exact_pm_vectors
+        _pm_polys = getattr(cr, "polys", polys)
+        _directions = _exact_pm_vectors(_pm_polys)
+        if len(_directions) != int(p.num_poles):
+            _exact_refuse("magnet polygon count differs from the pole count")
+        _first_mat = matr0.get(DOM_MAG_BASE)
+        if _first_mat is None:
+            _exact_refuse("canonical magnet material is absent")
+        _magnitude = math.hypot(_first_mat.Mx, _first_mat.My)
+        if (not math.isfinite(_magnitude) or _magnitude <= 0.0
+                or not math.isfinite(float(_first_mat.mu_r))
+                or float(_first_mat.mu_r) <= 0.0):
+            _exact_refuse("canonical magnet source is invalid")
+        for _mi, (_ux, _uy) in enumerate(_directions):
+            _mat = matr0.get(DOM_MAG_BASE + _mi)
+            if (_mat is None
+                    or not all(math.isfinite(float(v)) for v in (_mat.Mx, _mat.My, _mat.mu_r))
+                    or math.hypot(_mat.Mx, _mat.My) <= 0.0
+                    or float(_mat.mu_r) <= 0.0):
+                _exact_refuse("a canonical magnet source is absent")
+            if (abs(math.hypot(_mat.Mx, _mat.My) / _magnitude - 1.0) > 1e-12
+                    or abs(float(_mat.mu_r) / float(_first_mat.mu_r) - 1.0) > 1e-12
+                    or _mat.bh_curve != _first_mat.bh_curve):
+                _exact_refuse("magnet material or source magnitude is nonuniform")
+            _mat.Mx, _mat.My = _magnitude * _ux, _magnitude * _uy
+        _exact_state["pm_source"] = "signed_rotation_of_first_cad_pole"
     # unit-current stator sources (per phase), magnet source is in rotor half
     # σ per domain tag for the eddy-current mass matrix (temperature-corrected
     # copper).  Solid conductors only — air / laminated iron stay σ=0.
@@ -7827,6 +7998,11 @@ def _fem_transient_sliding_band_once(
     fdof = b2.facet_dofs[0]                       # facet (edge) id  -> P2 dof
     # ── P2 sources on the stitched mesh ──────────────────────────────────
     # magnet: per-element M over ALL elements (rotor block offset by nst)
+    if _exact_active and _mag_idx.size:
+        _damage = np.asarray(_br_glob[_mag_idx], float)
+        if (not np.all(np.isfinite(_damage))
+                or np.max(np.abs(_damage - _damage[0])) > 1e-12):
+            _exact_refuse("nonuniform magnet damage or Br scale")
     _mx_all = np.zeros(n_all_el); _my_all = np.zeros(n_all_el)
     _mx_all[nst:] = _Mx_glob * _br_glob          # _br_glob folds magnet_scale
     _my_all[nst:] = _My_glob * _br_glob
@@ -7993,6 +8169,22 @@ def _fem_transient_sliding_band_once(
         n_dof=N2, facets=mesh_all.facets, vdof=vdof, fdof=fdof, rring=rring,
         sring=sring, nsn=nsn, n_ring=Nring, full_ring=_full_ring,
         bc_sign=_bc_sign, Mn=Mn, Sn=Sn, dirichlet_dofs=_D2_ids)
+    if _exact_active:
+        from .exact_repeated_2d import prepare_projection as _exact_projection
+        _centre_nodes = np.flatnonzero(
+            np.hypot(mesh_all.p[0], mesh_all.p[1]) <= 1e-12)
+        if _centre_nodes.size != 1:
+            _exact_refuse("expected exactly one shared mesh centre vertex")
+        _proj = _exact_projection(
+            _proj, centre_vertex=int(_centre_nodes[0]),
+            master_cut_vertices=Mn, slave_cut_vertices=Sn,
+            mesh_points=mesh_all.p, mesh_facets=mesh_all.facets,
+            boundary_facet_mask=np.any(mesh_all.f2t < 0, axis=0),
+            n_sectors=NS)
+        _exact_state["projection"] = {
+            "centre_dof": int(_proj.exact_repeated_centre_dof),
+            "first_edge_dofs": list(_proj.exact_repeated_first_edges),
+            "cut_edges": int(_proj.n_cut_e)}
     # the dofs that move between frames: the frame plan of the eddy Newton
     # (simulation/p2_frame_plan.py) keeps every other dof's reduced position
     _p2.slip_dofs = _proj.slip_dofs
@@ -11154,6 +11346,134 @@ def _fem_transient_sliding_band_once(
     # a circuit state off its orbit.  (B5 / PWM study 2026-09-13.)
     _warm_dth = float(_sched_dth[0])
     _warm_dt = float(_sched_dt[0])
+    _fast_state = _SIXTH_STATIC_2D.get()
+    # Calibration and no-load probes may nest inside the requested solve.
+    # They use other schedules and must retain their ordinary physics.
+    _fast_sixth = (bool(_exact_active) and isinstance(_fast_state, dict)
+                   and bool(_fast_state.get("main_requested"))
+                   and not bool(_fast_state.get("reference_full"))
+                   and int(_req_steps) == 48
+                   and float(n_periods) == 1.0
+                   and bool(rotor_eddy))
+    if _exact_active:
+        _exact_state["discretisation"] = "exact_repeated_cell_v1"
+    _audit6 = _SIXTH_STATIC_AUDIT.get()
+    _optimizer_post_profile = (bool(_OPTIMIZER_POSTPROCESS_PROFILE.get())
+                               and optimizer_candidate_active()
+                               and sampling_purpose == "optimization")
+    _audit6_on = (isinstance(_audit6, dict) and int(_req_steps) == 48
+                  and float(n_periods) == 1.0 and bool(rotor_eddy)
+                  and not eddy and not demag and not _vdrive)
+    if _audit6_on:
+        _audit6.update(mode="exact_images" if _fast_sixth else "full_static",
+                       daxis_source=str(_daxis_src), frame_newton_updates=[],
+                       daxis_resolution_s=_daxis_resolution_s,
+                       inc_ldq_s=0.0, inc_ldq_count=0,
+                       iron_loss_s=0.0, iron_loss_count=0)
+    def _fast_refuse(reason):
+        from .sixth_static_2d import SixthStaticRefused
+        if isinstance(_fast_state, dict):
+            _fast_state["refusal"] = str(reason)
+        raise SixthStaticRefused(str(reason))
+    _fast_first = []
+    _fast_rhs_first = []
+    _fast_pm_first = []
+    _fast_operator_first = []
+    _fast_currents_first = []
+    _fast_angles_first = []
+    _fast_projection_first = []
+    _fast_free_first = []
+    _fast_history = []
+    _fast_ref_pro = None
+    _fast_ref_free = None
+    _fast_maps = []
+    _fast_residuals = []
+    _fast_source_residuals = []
+    _fast_accepted_residuals = []
+    _fast_corrected = []
+    _fast_correction_before = []
+    _fast_correction_after = []
+    _fast_correction_updates = []
+    _fast_dm = []
+    _fast_static_demag = bool(_exact_active and _fast_state.get("static_demag"))
+    _fast_static_screen = bool(_exact_active and _fast_state.get("static_screen"))
+    _fast_screen_h = []
+    _fast_screen_b = []
+    _fast_screen_magnets = None
+    _static_trial = _fast_static_screen
+    _static_passes = []
+    _static_samples = []
+    _static_residuals = []
+    _static_pass_started = None
+    _static_orbits = ()
+    _static_image = None
+    if _exact_active:
+        from .sixth_static_2d import SixthStaticRefused
+        from .static3d.phases import coils_of, equal_paths, every_sixth, sixth_shift
+        if (eddy or _vdrive or demag or six_phase or _drv_name != "current"
+                or not rotor_eddy or int(n_total) != 48
+                or int(n_steps_per_period) != 48 or float(n_periods) != 1.0):
+            _fast_refuse("sixth_static_2d requires 48 static sine-current frames over one period")
+        try:
+            _coils6 = coils_of(dom.winding_layout)
+        except (TypeError, ValueError) as _wind6_error:
+            _fast_refuse("the winding cannot be checked for sixth symmetry: %s"
+                         % _wind6_error)
+        if not every_sixth(_coils6, int(pole_pairs)):
+            _fast_refuse("the actual winding has no sixth-period rotor image")
+        if not equal_paths(_coils6, int(pole_pairs), int(n_parallel)):
+            _fast_refuse("parallel winding paths do not have equal coil voltages")
+        if int(wire_parallel) > 1 and _bond_s.startswith(("ser", "sold", "par")):
+            _fast_refuse("bonded multiple strips need coupled path-current constraints")
+        _turn6 = sixth_shift(len(_coils6), int(pole_pairs))
+        if _turn6 is None:
+            _fast_refuse("the winding has no integral sixth turn")
+        _coil_angle6 = 2.0 * math.pi * _turn6[0] / len(_coils6)
+        _rot_angle6 = math.pi / (3.0 * int(pole_pairs))
+        _sign6 = 1.0 if _turn6[1] % 2 == 0 else -1.0
+        _edf6 = np.asarray(b2.element_dofs)
+        _sdf6 = np.unique(_edf6[:, :nst].ravel())
+        _rdf6 = np.unique(_edf6[:, nst:].ravel())
+        if np.intersect1d(_sdf6, _rdf6).size:
+            _fast_refuse("stator and rotor DOFs overlap")
+        for _ids6, _mesh6, _a6 in (
+                (_sdf6, half["s"]["mesh"], -_coil_angle6),
+                (_rdf6, half["r"]["mesh"], _rot_angle6 - _coil_angle6)):
+            _h6 = float(np.sqrt(np.min(_triangle_areas(_mesh6))))
+            _maps6 = []
+            for _six6 in range(1, 6):
+                _mp6, _info6 = _period_shift_map(
+                    np.asarray(b2.doflocs, float)[:, _ids6], _h6,
+                    n_sectors=int(NS), bc_sign=int(_bc_sign),
+                    rot_rad=float(_six6 * _a6))
+                if _mp6 is None:
+                    _fast_refuse(
+                        "no exact sixth image for %s DOFs: %s" %
+                        ("stator" if _ids6 is _sdf6 else "rotor", _info6))
+                _maps6.append(_mp6)
+            _fast_maps.append((_ids6, _maps6))
+        from .exact_repeated_2d import audit_cell_images as _exact_cell_audit
+        _exact_state["cell_images"] = _exact_cell_audit(
+            b2.element_dofs, b2.doflocs, _tags_all2, nu_base2, nst,
+            (sat_bh["s"], sat_bh["r"]), n_sectors=NS,
+            stator_angle=-_coil_angle6,
+            rotor_angle=_rot_angle6 - _coil_angle6)
+        if _fast_static_screen:
+            from .static_search_demag import magnet_image_orbits
+            _dmst = _MagnetDemag(
+                half["r"]["cells"], matr0, half["r"]["mesh"], _br_glob)
+            _covered6 = np.concatenate([np.asarray(d["idx"], int)
+                                        for d in _dmst.mags]) if _dmst.active else np.array([], int)
+            if (not _dmst.active or len(_covered6) != len(_mag_idx)
+                    or not np.array_equal(np.sort(_covered6), np.sort(_mag_idx))):
+                _fast_refuse("static demagnetisation needs a usable card for every magnet element")
+            try:
+                _static_orbits, _static_elements, _static_perm = magnet_image_orbits(
+                    np.asarray(b2.element_dofs)[:, nst:], _rdf6,
+                    _fast_maps[1][1], _mag_idx)
+                _static_image = (_static_elements, _static_perm)
+            except ValueError as _orbit_error:
+                _fast_refuse("static magnet image orbits unavailable: %s" % _orbit_error)
     _fseq = list(range(-_eddy_probe, 0)) + list(range(n_total))
     if _eddy_method == "tdm":           # the orbit replaced the warm-up
         _fseq = list(range(n_total))
@@ -11348,8 +11668,18 @@ def _fem_transient_sliding_band_once(
     _progress_warm()
     _warm_progress_rep = False      # the record re-sent at the first reported frame
     _fi = 0
+    if _audit6_on:
+        _audit6["setup_s"] = float(_t.time() - t0)
+        _audit6["frame_loop_started_s"] = float(_t.time())
+        _audit6["counters_before"] = {name: int(getattr(_p2, name)) for name in (
+            "kpw_calls", "kpw_hits", "pardiso_solves", "spd_solves",
+            "plan_solves", "pardiso_analyses", "spd_analyses")}
     while _fi < len(_fseq):
         k = _fseq[_fi]; _fi += 1
+        if _static_trial and k == 0:
+            _static_pass_started = _t.time()
+        if _audit6_on:
+            _updates = 0
         if k >= 0 and not _warm_progress_rep:
             _warm_progress_rep = True
             _progress_warm()
@@ -11605,6 +11935,118 @@ def _fem_transient_sliding_band_once(
         _dm_pass = 0
         while True:
             _res = 0.0; _nit = 0; _newton_ok = False
+            _fast_correcting_frame = False
+            if _fast_sixth and k >= 8:
+                # The remaining fields start as mesh images of the solved
+                # first sixth.  Keep the native frame postprocessor below:
+                # torque, phase linkage, B histories and every loss then see
+                # the ordinary 48-position sampling schedule.
+                _six6, _at6 = divmod(k, 8)
+                A2 = _fast_first[_at6].copy()
+                for _ids6, _maps6 in _fast_maps:
+                    _jj6, _sg6 = _maps6[_six6 - 1]
+                    A2[_ids6] = (_sign6 ** _six6) * _sg6 * _fast_first[_at6][_ids6[_jj6]]
+                _pd6 = np.asarray(Pro.multiply(Pro).sum(axis=0)).ravel()
+                _proj6 = Pro @ (np.asarray(Pro.T @ A2).ravel()
+                                / np.maximum(_pd6, 1.0))
+                _constraint6 = float(np.linalg.norm(_proj6 - A2)) / max(
+                    float(np.linalg.norm(A2)), 1e-30)
+                if not np.isfinite(_constraint6) or _constraint6 > 1e-7:
+                    _fast_refuse(
+                        "sixth image violates the moving-band constraint at frame %d (%.3g)"
+                        % (k, _constraint6))
+                _K6, _ = _p2.Kpw(A2)
+                _op6 = _K6 @ A2
+                _r6 = np.asarray(Pro.T @ (_op6 - f)).ravel()[_free2]
+                _res = float(np.linalg.norm(_r6)) / max(float(np.linalg.norm(_bff2)), 1e-30)
+                _fast_residuals.append(_res)
+                if (_exact_active and _exact_state.get("covariance_audit")
+                        and k % 8 == 0):
+                    from .exact_repeated_2d import audit_reduced_covariance as _exact_covariance
+                    _exact_state.setdefault("covariance", []).append(
+                        _exact_covariance(
+                            frame=k, sixth=_six6, maps=_fast_maps, sign=_sign6,
+                            source_projection=_fast_projection_first[_at6],
+                            source_free=_fast_free_first[_at6], projection=Pro,
+                            free=_free2, matrix=_p2.K_const,
+                            rhs_reference=_fast_rhs_first[_at6], rhs_current=f,
+                            pm_reference=_fast_pm_first[_at6], pm_current=f_mag2))
+                if not np.isfinite(_res) or _res >= _NEWTON_FIELD_RTOL:
+                    if "symmetry_diagnostic" not in _fast_state:
+                        try:
+                            from .sixth_static_diagnostics import image_failure
+                            _diag6 = image_failure(
+                                frame=k, sixth=_six6, source_frame=_at6,
+                                maps=_fast_maps, sign=_sign6, doflocs=b2.doflocs,
+                                element_dofs=b2.element_dofs, nst=nst,
+                                n_sectors=NS, nu_base=nu_base2, tags=_tags_all2,
+                                sat_curves=(sat_bh["s"], sat_bh["r"]),
+                                rhs_reference=_fast_rhs_first[_at6],
+                                pm_reference=_fast_pm_first[_at6],
+                                operator_reference=_fast_operator_first[_at6],
+                                rhs_current=f, pm_current=f_mag2,
+                                operator_current=_op6, projection=Pro, free=_free2,
+                                source_projection=_fast_projection_first[_at6],
+                                source_free=_fast_free_first[_at6],
+                                residual=_res, allowed=_NEWTON_FIELD_RTOL,
+                                constraint=_constraint6,
+                                stator_angle=-_coil_angle6,
+                                rotor_angle=_rot_angle6 - _coil_angle6,
+                                p2=_p2, reference_field=_fast_first[_at6],
+                                current_field=A2,
+                                source_residual=_fast_source_residuals[_at6],
+                                magnetization_xy=(_mx_all, _my_all),
+                                magnet_br_state={
+                                    "factor_min": (float(np.min(_br_glob[_mag_idx]))
+                                                   if _mag_idx.size else None),
+                                    "factor_max": (float(np.max(_br_glob[_mag_idx]))
+                                                   if _mag_idx.size else None),
+                                    "transient_demag_enabled": bool(demag),
+                                    "magnet_source_reassembled_per_frame": False,
+                                })
+                            _diag6["theta_eff_deg"] = float(theta_eff)
+                            _diag6["source_theta_eff_deg"] = _fast_angles_first[_at6]
+                            _diag6["currents_abc_a"] = [float(Ist[_ph]) for _ph in "ABC"]
+                            _diag6["source_currents_abc_a"] = _fast_currents_first[_at6]
+                            _diag6["winding_coils"] = list(_coils6)
+                            _diag6["mesh_build"] = {
+                                "iron_template_requested": bool(_tpl_on),
+                                "geo_mesh_requested": bool(_geo_mesh_eff),
+                                "structured_gap_requested": bool(structured_gap),
+                                "structured_gap_effective": bool(
+                                    _build_prov["structured_gap_effective"]),
+                                "events": list(_build_prov["events"]),
+                                "notes": list(_build_prov.get("notes") or []),
+                                "mesher": _geo_mesher_provenance(_build_prov.get("mesher")),
+                                "n_sectors": int(NS),
+                            }
+                        except Exception as _diag_error6:  # refusal must survive
+                            _diag6 = {"diagnostic_error": "%s: %s" %
+                                      (type(_diag_error6).__name__, _diag_error6)}
+                        _fast_state["symmetry_diagnostic"] = _diag6
+                    else:
+                        _diag6 = _fast_state["symmetry_diagnostic"]
+                    if not bool(_fast_state.get("image_correction")):
+                        _fast_refuse(
+                            "sixth image fails the nonlinear field residual at frame %d "
+                            "(%.3g > %.3g; interior source %.3g, operator %.3g; "
+                            "unmapped triangles stator %d, rotor %d)"
+                            % (k, _res, _NEWTON_FIELD_RTOL,
+                               _diag6.get("rhs_interior", float("nan")),
+                               _diag6.get("operator_interior", float("nan")),
+                               _diag6.get("stator_unmapped_elements", -1),
+                               _diag6.get("rotor_unmapped_elements", -1)))
+                    if (not _use_newton) or frozen_nu or not _sat2:
+                        _fast_refuse(
+                            "sixth image correction requires saturable Newton "
+                            "with frozen_nu disabled")
+                    _A_start = A2.copy()
+                    _fast_correcting_frame = True
+                    _fast_correction_before.append(float(_res))
+                if not _fast_correcting_frame:
+                    nu_all2 = _p2.nu_of(_p2.elemB(A2), nu_all2)
+                    _newton_ok = True
+                    break
             # ── COUPLED EDDY: bordered magnetodynamic Newton ──────────────────
             # Replaces the magnetostatic solve for this frame; every other
             # per-frame quantity (torque, ψ, B histories, demag) is taken from
@@ -11781,13 +12223,19 @@ def _fem_transient_sliding_band_once(
 
                 A2 = _A_start.copy(); _fail = False; _rrel = 1.0
                 _bnrm = max(float(np.linalg.norm(_bff2)), 1e-30)
-                for it in range(max(int(nonlinear_iterations), 20)):
+                _updates = 0
+                _max_checks = (5 if _fast_correcting_frame
+                               else max(int(nonlinear_iterations), 20))
+                for it in range(_max_checks):
                     _nit = it + 1
                     K, _info = _p2.Kpw(A2)
                     r_free = _rfree_pw(A2, K)
                     _rrel = float(np.linalg.norm(r_free)) / _bnrm
-                    if _rrel < 1e-7:
+                    if np.isfinite(_rrel) and _rrel < _NEWTON_FIELD_RTOL:
                         break
+                    if (_fast_correcting_frame and
+                            (not np.isfinite(_rrel) or it + 1 == _max_checks)):
+                        _fail = True; break
                     # tangent T = 2(dν/dB²)(∇A·∇u)(∇A·∇v), pointwise & consistent
                     T = _p2.tangent2(_info)
                     J = (K + T).tocsr() if T is not None else K
@@ -11805,12 +12253,12 @@ def _fem_transient_sliding_band_once(
                         A_try = A2 + _lam * dA
                         _Kt, _ = _p2.Kpw(A_try)
                         if float(np.linalg.norm(_rfree_pw(A_try, _Kt))) < _r0:
-                            A2 = A_try; _acc = True; break
+                            A2 = A_try; _acc = True; _updates += 1; break
                         _lam *= 0.5
                     if not _acc:
                         _fail = True; break
                 # accept only if the field residual actually reached tol
-                if (not _fail) and (_rrel < 1e-7):
+                if (not _fail) and np.isfinite(_rrel) and _rrel < _NEWTON_FIELD_RTOL:
                     _newton_ok = True; _res = _rrel
                     # element-mean ν for the loss post-processing (loss code uses
                     # per-element ν); negligible vs the pointwise field solve.
@@ -11818,6 +12266,16 @@ def _fem_transient_sliding_band_once(
                 else:
                     log.info("P2 Newton not converged at frame %d (%d its, rrel=%.1e)"
                              " — Picard fallback", k, _nit, _rrel)
+                if _fast_sixth and bool(_fast_state.get("image_correction")):
+                    if not _newton_ok:
+                        _fast_refuse(
+                            "sixth corrective Newton failed at frame %d after %d updates "
+                            "(residual %.3g; required < %.3g)"
+                            % (k, _updates, _rrel, _NEWTON_FIELD_RTOL))
+                    if _fast_correcting_frame:
+                        _fast_corrected.append(int(k))
+                        _fast_correction_after.append(float(_res))
+                        _fast_correction_updates.append(int(_updates))
             # ── DAMPED PICARD (SB_NO_NEWTON, frozen_nu, or Newton fell back) ──
             if (not _vdrive) and (not eddy) and not _newton_ok:
                 if not frozen_nu:
@@ -11899,7 +12357,7 @@ def _fem_transient_sliding_band_once(
             # one, which is the whole of the user's 2026-09-05 report.  The
             # frames are still SOLVED (the eddy history has to settle); only the
             # magnet is held pristine until the dedicated pre-pass below.
-            if _dmst is not None and _dm_ratchet:
+            if _dmst is not None and _dm_ratchet and not _fast_static_screen:
                 _bxq_d, _byq_d, _dxq_d = _p2_B_at_quad(b2, A2)
                 _ar_d = _dxq_d.sum(axis=1)
                 _bxe_d = (_bxq_d * _dxq_d).sum(axis=1) / np.maximum(_ar_d, 1e-30)
@@ -11965,6 +12423,121 @@ def _fem_transient_sliding_band_once(
                     continue                     # re-solve THIS frame
             break
 
+        if _fast_sixth and 0 <= k < 8:
+            _fast_first.append(A2.copy())
+            _fast_rhs_first.append(np.asarray(f, float).copy())
+            _fast_pm_first.append(np.asarray(f_mag2, float).copy())
+            _fast_currents_first.append([float(Ist[_ph]) for _ph in "ABC"])
+            _fast_angles_first.append(float(theta_eff))
+            _fast_projection_first.append(Pro.copy())
+            _fast_free_first.append(_free2.copy())
+            _K6, _ = _p2.Kpw(A2)
+            _op6 = _K6 @ A2
+            _fast_operator_first.append(np.asarray(_op6, float).copy())
+            _r6 = np.asarray(Pro.T @ (_op6 - f)).ravel()[_free2]
+            _source_res6 = (float(np.linalg.norm(_r6)) /
+                            max(float(np.linalg.norm(_bff2)), 1e-30))
+            _fast_source_residuals.append(_source_res6)
+            if not np.isfinite(_source_res6) or _source_res6 >= _NEWTON_FIELD_RTOL:
+                _fast_refuse("sixth source frame %d fails pointwise Newton residual "
+                             "(%.3g; required < %.3g)"
+                             % (k, _source_res6, _NEWTON_FIELD_RTOL))
+        if _fast_sixth:
+            _accepted6 = (_fast_source_residuals[-1] if k < 8 else float(_res))
+            if not np.isfinite(_accepted6) or _accepted6 >= _NEWTON_FIELD_RTOL:
+                _fast_refuse("sixth frame %d fails pointwise Newton residual "
+                             "(%.3g; required < %.3g)"
+                             % (k, _accepted6, _NEWTON_FIELD_RTOL))
+            _fast_accepted_residuals.append(float(_accepted6))
+        if ((_fast_static_demag or _fast_static_screen) and k >= 0
+                and (_exact_state.get("reference_full") or k < 48)):
+            # A disposable card records H without changing the solved Br map.
+            _dm_one = _MagnetDemag(
+                half["r"]["cells"], matr0, half["r"]["mesh"], _br_glob.copy())
+            if not _dm_one.active:
+                _fast_refuse("static demagnetisation needs an assigned magnet card with a usable curve")
+            if _fast_static_screen and not _static_trial:
+                _covered6 = np.concatenate([np.asarray(d["idx"], int)
+                                            for d in _dm_one.mags])
+                if (len(_covered6) != len(_mag_idx)
+                        or not np.array_equal(np.sort(_covered6), np.sort(_mag_idx))):
+                    _fast_refuse("static magnet screen needs a usable card for every magnet element")
+            _bx6, _by6, _dx6 = _p2_B_at_quad(b2, A2)
+            _ar6 = _dx6.sum(axis=1)
+            _dm_one.update(
+                ((_bx6 * _dx6).sum(axis=1) / np.maximum(_ar6, 1e-30))[nst:],
+                ((_by6 * _dx6).sum(axis=1) / np.maximum(_ar6, 1e-30))[nst:])
+            if _fast_static_screen and not _static_trial:
+                # MagnetDemag inverts the solver's own B(H) law and retains
+                # the element minima.  Its Br changes stay in this disposable
+                # copy; the reported field keeps the settled Br map.
+                _r6 = np.asarray(Pro.T @ (_p2.Kpw(A2)[0] @ A2 - f)).ravel()[_free2]
+                _rrel6 = float(np.linalg.norm(_r6)) / max(float(np.linalg.norm(_bff2)), 1e-30)
+                if not np.isfinite(_rrel6) or _rrel6 >= _NEWTON_FIELD_RTOL:
+                    _fast_refuse("settled static frame %d fails pointwise residual (%.3g)"
+                                 % (k, _rrel6))
+                _fast_screen_h.append(_dm_one.H_worst.copy())
+                _fast_screen_b.append((
+                    ((_bx6 * _dx6).sum(axis=1) / np.maximum(_ar6, 1e-30))[nst:].copy(),
+                    ((_by6 * _dx6).sum(axis=1) / np.maximum(_ar6, 1e-30))[nst:].copy()))
+                if _fast_screen_magnets is None:
+                    _fast_screen_magnets = _dm_one.mags
+            elif _fast_static_demag:
+                _ma6 = _triangle_areas(half["r"]["mesh"])[_mag_idx]
+                _kept6 = float(np.sum(_dm_one.br[_mag_idx] * _ma6)
+                               / max(float(np.sum(_ma6)), 1e-30))
+                _fast_dm.append((_kept6, k, _dm_one))
+            if _static_trial:
+                # The trial fields never enter the reported histories.
+                _r6 = np.asarray(Pro.T @ (_p2.Kpw(A2)[0] @ A2 - f)).ravel()[_free2]
+                _rrel6 = float(np.linalg.norm(_r6)) / max(float(np.linalg.norm(_bff2)), 1e-30)
+                if not np.isfinite(_rrel6) or _rrel6 >= _NEWTON_FIELD_RTOL:
+                    _fast_refuse("static trial frame %d fails pointwise residual (%.3g)"
+                                 % (k, _rrel6))
+                _static_samples.append((
+                    ((_bx6 * _dx6).sum(axis=1) / np.maximum(_ar6, 1e-30))[nst:].copy(),
+                    ((_by6 * _dx6).sum(axis=1) / np.maximum(_ar6, 1e-30))[nst:].copy()))
+                _static_residuals.append(_rrel6)
+                _A2_prev = A2.copy(); _nu_conv2 = nu_all2.copy()
+                if k == 47:
+                    if len(_static_samples) != 48:
+                        _fast_refuse("static trial missed a rotor position")
+                    from .static_search_demag import settle_static_demag
+                    try:
+                        _pass6 = settle_static_demag(
+                            _dmst, _static_samples, image=_static_image, areas=_dm_areas())
+                    except ValueError as _trial_error:
+                        _fast_refuse("static trial unavailable: %s" % _trial_error)
+                    _static_passes.append(_pass6)
+                    _pass6["max_pointwise_residual"] = float(max(_static_residuals))
+                    _pass6["solve_wall_s"] = float(_t.time() - _static_pass_started)
+                    _pass6["native_solves"] = 48 if _exact_state.get("reference_full") else 8
+                    _pass6["image_fields"] = 0 if _exact_state.get("reference_full") else 40
+                    if len(_static_passes) >= 12 and not _pass6["settled"]:
+                        _fast_refuse("static demagnetisation did not settle in 12 passes")
+                    _mx_all[nst:] = _Mx_glob * _br_glob
+                    _my_all[nst:] = _My_glob * _br_glob
+                    f_mag2 = asm(_msrc, b2, mx=b2_0.interpolate(_mx_all),
+                                 my=b2_0.interpolate(_my_all))
+                    _drv.f_mag = f_mag2
+                    _static_trial = not _pass6["settled"]
+                    _static_samples = []
+                    _static_residuals = []
+                    _fast_first.clear(); _fast_rhs_first.clear(); _fast_pm_first.clear()
+                    _fast_operator_first.clear()
+                    _fast_currents_first.clear(); _fast_angles_first.clear()
+                    _fast_projection_first.clear(); _fast_free_first.clear()
+                    _fast_source_residuals.clear(); _fast_accepted_residuals.clear()
+                    _fast_residuals.clear()
+                    _fseq.extend(range(48))
+                continue
+        if _audit6_on and k >= 0:
+            _audit6["frame_newton_updates"].append(int(_updates))
+        if _fast_sixth:
+            _fast_history.append(A2.copy())
+            if k == 0:
+                _fast_ref_pro = Pro.copy()
+                _fast_ref_free = _free2.copy()
         _A2_prev = A2.copy(); _nu_conv2 = nu_all2.copy()
         if eddy:
             # ── Joule loss straight from the coupled solution ─────────────
@@ -13148,6 +13721,7 @@ def _fem_transient_sliding_band_once(
         # two linear solves.  It reads state and never writes any, so a
         # failure here costs the run nothing but this diagnostic.
         if k in _inc_at:
+            _ldq_t0 = _t.time() if _audit6_on else None
             try:
                 _th_i = math.radians(theta_eff * pole_pairs + daxis_eff - 90.0)
                 _row = frozen_permeability_ldq(
@@ -13163,6 +13737,10 @@ def _fem_transient_sliding_band_once(
                 _inc_rows.append(_row)
             except Exception as _eil:   # noqa: BLE001 — a diagnostic, never fatal
                 log.debug("incremental Ldq failed at frame %d: %s", k, _eil)
+            finally:
+                if _audit6_on:
+                    _audit6["inc_ldq_s"] += float(_t.time() - _ldq_t0)
+                    _audit6["inc_ldq_count"] += 1
             if f_set2 is not None and _six_blk.get("xy_probe_valid"):
                 try:
                     _nbs = max(1.0, float(n_parallel) / 2.0)
@@ -13587,7 +14165,40 @@ def _fem_transient_sliding_band_once(
     # …and, since 2026-09-05, the demag PRE-PASS: one more electrical period at
     # θ<0 on an eddy+demag run, solved and discarded so the Br ratchet only ever
     # sees the settled state (the user's two-identical-runs-disagree bug).
+    if _audit6_on:
+        _audit6["frame_loop_s"] = float(_t.time() - _audit6["frame_loop_started_s"])
+        _audit6["post_stage_start_s"] = float(_t.time())
+        _audit6["counters_after"] = {name: int(getattr(_p2, name)) for name in (
+            "kpw_calls", "kpw_hits", "pardiso_solves", "spd_solves",
+            "plan_solves", "pardiso_analyses", "spd_analyses")}
+        _audit6["frame_loop_counter_delta"] = {
+            name: _audit6["counters_after"][name] - _audit6["counters_before"][name]
+            for name in _audit6["counters_before"]}
     _n_solved = int(n_total) + int(_n_warm) + int(_n_dmpre)
+    if _fast_static_screen:
+        _n_solved = (8 if _fast_sixth else 48) * (len(_static_passes) + 1)
+    if _fast_sixth:
+        _n_solved = (8 * (len(_static_passes) + 1) if _fast_static_screen else 8) + len(_fast_corrected)
+        if isinstance(_fast_state, dict):
+            _fast_state.update({
+                "mode": ("corrected_images" if _fast_state.get("image_correction")
+                         else "image_only"),
+                "positions_solved": 8 + len(_fast_corrected),
+                "positions_reconstructed": len(_fast_residuals) - len(_fast_corrected),
+                "positions_seeded": len(_fast_residuals),
+                "positions_corrected": len(_fast_corrected),
+                "corrected_frames": list(_fast_corrected),
+                "correction_before_residuals": list(_fast_correction_before),
+                "correction_after_residuals": list(_fast_correction_after),
+                "correction_newton_updates": list(_fast_correction_updates),
+                "accepted_field_residuals": list(_fast_accepted_residuals),
+                "max_image_residual": max(_fast_residuals, default=0.0),
+                "max_source_residual": max(_fast_source_residuals, default=0.0),
+                "max_solved_residual": max(
+                    _fast_source_residuals + _fast_correction_after, default=0.0),
+                "winding_coil_shift": int(_turn6[0]),
+                "winding_pole_shift": int(_turn6[1]),
+            })
     # ── DEMAG SETTLE of the REPORTED window (shared rule, both methods) ──────
     # How far Br moved while the reported frames were solved.  Above the
     # tolerance the window is a demag TRANSIENT, not a steady state, and the
@@ -14044,6 +14655,9 @@ def _fem_transient_sliding_band_once(
     P_cu_dc2 = 0.0 if "slot" in _ex_parts else float(P_cu)   # copper_loss_W (I²R)
     P_cu_ac_ser2 = [0.0] * n_total; P_cu_ac_avg2 = 0.0
     P_cu_ser2 = [P_cu_dc2] * n_total
+    if _audit6_on:
+        _audit6["post_prepare_s"] = float(_t.time() - _audit6["post_stage_start_s"])
+        _audit6["post_stage_start_s"] = float(_t.time())
     P_fe_ser2 = [0.0] * n_total; P_fe_avg2 = 0.0
     P_mag_ser2 = [0.0] * n_total; P_mag_avg2 = 0.0
     P_shaft_ser2 = [0.0] * n_total; P_shaft_avg2 = 0.0
@@ -14076,6 +14690,29 @@ def _fem_transient_sliding_band_once(
         geo, coil_temp_c, f_elec, _ac_rho20, _ac_alpha, MU0,
         conductor_card=(None if _winding_card is None or is_copper_conductor(_winding_card)
                         else _winding_card))
+    _search_power = None
+    _fast_pushA = None
+    _fast_cu_terminal_series = None
+    if (_fast_sixth and _fast_static_screen
+            and _STATIC_SEARCH_POWER_CORRECTION.get()):
+        if _drv_name != "current" or _fast_corrected:
+            _fast_refuse("static power partition needs exact sine-current images")
+        from .static_search_power import sine_current_push_history
+        _push_started = _t.time()
+        try:
+            _fast_pushA = sine_current_push_history(
+                _p2, _fast_first, _fast_projection_first, _fast_free_first,
+                _fast_maps, _sign6, _src, _fast_angles_first,
+                int(pole_pairs), float(f_elec), f_coil2)
+            if _fast_pushA.shape != (48, N2):
+                raise ValueError("current push has fewer than 48 P2 frames")
+        except (ValueError, RuntimeError) as _power_error:
+            _fast_refuse("static current-push solve failed: %s" % _power_error)
+        _search_power = {"mode": "settled_static_source_work",
+                         "current_push_linear_solves": 8,
+                         "current_push_image_frames": 40,
+                         "current_push_wall_s": float(_t.time() - _push_started),
+                         "ripple_complete": False}
     if _coil_idx.size and _hcx2:
         _smp = half["s"]["mesh"]
         _cc = (_smp.p[:, _smp.t].mean(axis=1))[:, _coil_idx]
@@ -14083,6 +14720,22 @@ def _fem_transient_sliding_band_once(
             _hcx2, _hcy2, _coil_idx, _cc, areas_s, _sig_cu2,
             _w_cu2, _h_cu2, p.stack_length, n_total,
             _ddt_closed, scale=NS)
+        if _fast_pushA is not None:
+            from .static_search_power import copper_terminal_series
+            _push_bx, _push_by = [], []
+            for _push_frame in _fast_pushA:
+                _bx_p, _by_p, _dx_p = _p2_B_at_quad(b2, _push_frame)
+                _area_p = np.maximum(_dx_p.sum(axis=1), 1e-30)
+                _push_bx.append(((_bx_p * _dx_p).sum(axis=1) / _area_p)[_coil_idx])
+                _push_by.append(((_by_p * _dx_p).sum(axis=1) / _area_p)[_coil_idx])
+            try:
+                _fast_cu_terminal_series = copper_terminal_series(
+                    _hcx2, _hcy2, _push_bx, _push_by, _cc, areas_s,
+                    _coil_idx, _sig_cu2, _w_cu2, _h_cu2,
+                    p.stack_length, NS, _ddt_closed,
+                    _proximity_loss_series)
+            except ValueError as _power_error:
+                _fast_refuse("static copper source work failed: %s" % _power_error)
         if _six_scale is not None and _coil_set_el is not None:
             # the same proximity loss, element by element, split by SET: the
             # open set's strands sit in the active set's field and are heated
@@ -14097,6 +14750,38 @@ def _fem_transient_sliding_band_once(
                     _coil_idx[_m6], _cc[:, _m6], areas_s, _sig_cu2,
                     _w_cu2, _h_cu2, p.stack_length, n_total,
                     _ddt_closed, scale=NS)[1])
+    _fast_native_prox_W = float(P_cu_ac_avg2) if _fast_sixth else None
+    if _search_power is not None:
+        _cu_terminal = (float(np.mean(_fast_cu_terminal_series))
+                        if _fast_cu_terminal_series is not None else 0.0)
+        _search_power.update({
+            "copper_ac_heat_W": float(P_cu_ac_avg2),
+            "copper_terminal_W": _cu_terminal,
+            "copper_motion_W": float(P_cu_ac_avg2) - _cu_terminal,
+            "copper_terminal_series_W": (_fast_cu_terminal_series
+                                         if _fast_cu_terminal_series is not None
+                                         else [0.0] * n_total),
+        })
+    _fast_strip_loss = None
+    if (_fast_sixth and "slot" not in _ex_parts
+            and bool(_fast_state.get("compare_strip_models"))):
+        from .sixth_static_losses import strip_loss as _fast_strip
+        _strip_tags = [int(_tg) for _tg, _ix in half["s"]["cells"].items()
+                       if int(_tg) >= DOM_COIL_BASE and len(_ix)]
+        if not _strip_tags or len(_fast_history) != 48 or _fast_ref_pro is None:
+            _fast_refuse("strip loss needs 48 fields and the physical conductor tags")
+        try:
+            _K_strip, _info_strip = _p2.Kpw(_fast_history[0])
+            _T_strip = _p2.tangent2(_info_strip, clamp=False)
+            _K_strip = (_K_strip if _T_strip is None else _K_strip + _T_strip)
+            _fast_strip_loss = _fast_strip(
+                b2, half["s"]["cells"], _strip_tags, _K_strip,
+                _fast_ref_pro, _fast_ref_free, _fast_history, _sig_cu2,
+                f_elec, p.stack_length, NS)
+        except Exception as _strip_error:
+            _fast_refuse("one-slab strip reaction loss failed: %s" % _strip_error)
+        # Diagnostic only: the reported result remains the native evaluator,
+        # including its per-frame series.
     P_cu_ser2 = [P_cu_dc2 + ac for ac in P_cu_ac_ser2]
 
     # Iron loss: ONE implementation (simulation/losses.py) for both element
@@ -14113,12 +14798,18 @@ def _fem_transient_sliding_band_once(
         # values here — the voltage settling and demag prefixes were already
         # dropped above, and both were decremented with them.  The rotor's
         # commensurate window passes its own (longer) period count.
-        return _iron_loss_series(
-            hx, hy, idx, areas_half, mat, p.stack_length, f_elec,
-            (len(hx) if hx is not None and len(hx) else n_total),
-            _window_derivative(dt, bool(closed)), _mat_lib.effective_bertotti, terms=terms,
-            n_periods=float(n_periods if periods is None else periods),
-            closed_window=bool(closed))
+        _iron_t0 = _t.time() if _audit6_on else None
+        try:
+            return _iron_loss_series(
+                hx, hy, idx, areas_half, mat, p.stack_length, f_elec,
+                (len(hx) if hx is not None and len(hx) else n_total),
+                _window_derivative(dt, bool(closed)), _mat_lib.effective_bertotti, terms=terms,
+                n_periods=float(n_periods if periods is None else periods),
+                closed_window=bool(closed))
+        finally:
+            if _audit6_on:
+                _audit6["iron_loss_s"] += float(_t.time() - _iron_t0)
+                _audit6["iron_loss_count"] += 1
 
     # STATOR: one electrical period is a closed window by construction.
     _pcl_s, _ph_s = _iron_p2(_hsx2, _hsy2, _iron_s_idx, areas_s, _steel_s,
@@ -14570,11 +15261,26 @@ def _fem_transient_sliding_band_once(
             if _rwA.get("closed"):
                 _hA2 = np.asarray(_rwA["A"], float)
             else:
+                if _search_power is not None:
+                    _fast_refuse("static source work needs a commensurate rotor window: %s"
+                                 % _rwA.get("reason"))
                 log.warning("P2 honest rotor eddy | commensurate window NOT "
                             "available (%s) — the raw one-period window is used "
                             "(no filter); its open-window leakage grows with "
                             "the step count", _rwA.get("reason"))
             _P_rot_eddy_window = {k: v for k, v in _rwA.items() if k != "A"}
+            _push_rot_window = None
+            if _fast_pushA is not None:
+                _push_raw = _fast_pushA[:, _rot_vdof]
+                _rw_push = _commensurate_rotor_potential_window(
+                    _push_raw, np.asarray(_rm.p, float),
+                    float(np.sqrt(np.min(_triangle_areas(_rm)))),
+                    pole_pairs=int(pole_pairs), n_sectors=int(NS),
+                    bc_sign=int(_bc_sign), theta_rad=_theta_samples,
+                    window_periods=float(n_periods))
+                if not _rw_push.get("closed") or _rw_push.get("q") != _rwA.get("q"):
+                    _fast_refuse("current-push rotor window differs from native rotor window")
+                _push_rot_window = np.asarray(_rw_push["A"], float)
             # Tags + magnet list + mu lookup: shared with P1 (losses.py).
             _tags_r2, _magt2 = _rotor_eddy_tags(
                 half["r"]["cells"], _rm.t.shape[1], DOM_MAG_BASE)
@@ -14612,10 +15318,168 @@ def _fem_transient_sliding_band_once(
                 _nu_hre, _sigma_of_tag, _magt2, DOM_SHAFT,
                 _hA2, float(_hA2.shape[0]) * dt,
                 float(p.stack_length), float(NS), int(NS), int(_bc_sign),
-                mag_pairs=_pairs_h, pieces=_pcs_h)
+                mag_pairs=_pairs_h, pieces=_pcs_h,
+                sleeve_tag=(DOM_SLEEVE if _fast_sixth else None),
+                current_push_history=_push_rot_window,
+                modal_magnet_tags=[_tg for _tg, _e in _mag_items_h
+                                   if _tg not in _cut_h])
+            if _fast_sixth:
+                P_sleeve_avg2 = float(_hre_info.get("sleeve_W", 0.0))
+                P_sleeve_ser2 = [P_sleeve_avg2] * n_total
             _me_h = _hre_info.pop("magnet_ends", ([], []))
             _k_h, _seg_h = _magnet_end_watts(_me_h[0], _me_h[1], _pcs_h, _pcs_h_no)
             P_mag_avg2 = float(P_mag_avg2) * _k_h
+            if _search_power is not None:
+                if isinstance(_audit6, dict):
+                    _audit6["search_power_native_rotor_observer"] = dict(_hre_info)
+                    _audit6["search_power_copper"] = {
+                        key: _search_power.get(key) for key in (
+                            "copper_ac_heat_W", "copper_terminal_W",
+                            "copper_motion_W", "current_push_linear_solves",
+                            "current_push_s")}
+                _term2d = _hre_info.get("terminal_work_2d_W")
+                if not isinstance(_term2d, dict):
+                    _fast_refuse("rotor phasor solver did not return terminal source work")
+                _mag_direct = float(_term2d["mag"])
+                _modal2d = float(_hre_info.get("magnet_modal_work_2d_unit_sigma", 0.0))
+                _modal2d_abs = float(_hre_info.get("magnet_modal_work_2d_abs_unit_sigma", 0.0))
+                _modal3d = float(_hre_info.get("magnet_modal_work_finite_unit_sigma", 0.0))
+                _modal_direct = float(_hre_info.get("magnet_modal_direct_W", 0.0))
+                _static_modal2d = float(_hre_info.get("magnet_static_modal_2d_unit_sigma", 0.0))
+                _static_modal2d_abs = float(_hre_info.get("magnet_static_modal_2d_abs_unit_sigma", 0.0))
+                _static_modal3d = float(_hre_info.get("magnet_static_modal_finite_unit_sigma", 0.0))
+                _static_modal_direct = float(_hre_info.get("magnet_static_modal_direct_W", 0.0))
+                _modal_tags = _hre_info.get("modal_magnet_tags") or []
+                _mag_sig = [float(_sigma_of_tag(int(_tag))) for _tag in _modal_tags]
+                if _mag_sig and max(_mag_sig) - min(_mag_sig) > 1e-10 * max(_mag_sig):
+                    _fast_refuse("magnet end-work sample has unequal conductivities")
+                _expected = _modal2d * (_mag_sig[0] if _mag_sig else 0.0)
+                _modal_defect = abs(_modal_direct - _expected)
+                _power_budget = (SOURCE_WORK_RELATIVE_BUDGET * abs(float(np.mean(_T2)))
+                                 * 2.0 * math.pi * abs(rpm) / 60.0 + 1e-12)
+                _static_modal_defect = abs(
+                    _static_modal_direct
+                    - _static_modal2d * (_mag_sig[0] if _mag_sig else 0.0))
+                if isinstance(_audit6, dict):
+                    _audit6["search_power_initial_budget_W"] = _power_budget
+                    _audit6["search_power_modal_closure_W"] = {
+                        "terminal": _modal_defect,
+                        "static_source": _static_modal_defect,
+                    }
+                if (_modal_tags and _modal_defect + _static_modal_defect
+                        > _power_budget):
+                    _fast_refuse("magnet modal and centroid source work disagree by %.3g W"
+                                 % (_modal_defect + _static_modal_defect))
+                _mag_areas = _hre_info.get("magnet_area_by_tag_m2") or {}
+                _static_2d = _hre_info.get("static_source_work_2d_W") or {}
+                _all_area = sum(float(v) for v in _mag_areas.values())
+                _rep_area = sum(float(_mag_areas.get(_tag, 0.0)) for _tag in _modal_tags)
+                if (_rep_area <= 0.0 and _pcs_h is not None
+                        and (abs(_mag_direct)
+                             + abs(_static_2d.get("mag", 0.0)) > 1e-12)):
+                    _fast_refuse("magnet end-work sample has no representative area")
+                _rep_gap = (abs(_mag_direct - _modal_direct * _all_area / _rep_area)
+                            if _rep_area > 0.0 else 0.0)
+                _static_mag_direct = float(_static_2d.get("mag", 0.0))
+                _static_rep_gap = (
+                    abs(_static_mag_direct
+                        - _static_modal_direct * _all_area / _rep_area)
+                    if _rep_area > 0.0 else 0.0)
+                if (_modal_tags and _all_area > _rep_area * (1.0 + 1e-8)
+                        and _rep_gap + _static_rep_gap > _power_budget):
+                    _fast_refuse("cut magnet source work differs from exact-image whole magnets by %.3g W"
+                                 % (_rep_gap + _static_rep_gap))
+                if _modal_tags and abs(_modal2d) > 1e-12:
+                    if abs(_modal2d) < 0.05 * _modal2d_abs:
+                        _fast_refuse("magnet modal source work cancels across harmonics")
+                    _mag_end_cross_ratio = _modal3d / _modal2d
+                elif not _modal_tags and _pcs_h is None and abs(float(_k_h) - 1.0) <= 1e-12:
+                    _mag_end_cross_ratio = float(_seg_k)
+                elif (abs(_mag_direct) <= 1e-9 and
+                      abs(_modal3d) * (_mag_sig[0] if _mag_sig else 0.0)
+                      * (_all_area / _rep_area if _rep_area > 0 else 0.0)
+                      / float(_seg_k) <= _power_budget):
+                    _mag_end_cross_ratio = float(_seg_k)
+                else:
+                    _fast_refuse("magnet source work has no resolvable modal cross term")
+                if _modal_tags and abs(_static_modal2d) > 1e-12:
+                    if abs(_static_modal2d) < 0.05 * _static_modal2d_abs:
+                        _fast_refuse("magnet static-source modal work cancels across harmonics")
+                    _mag_static_end_ratio = _static_modal3d / _static_modal2d
+                elif not _modal_tags and _pcs_h is None and abs(float(_k_h) - 1.0) <= 1e-12:
+                    _mag_static_end_ratio = float(_seg_k)
+                elif (abs(_static_mag_direct) <= 1e-9 and
+                      abs(_static_modal3d) * (_mag_sig[0] if _mag_sig else 0.0)
+                      * (_all_area / _rep_area if _rep_area > 0 else 0.0)
+                      / float(_seg_k) <= _power_budget):
+                    _mag_static_end_ratio = float(_seg_k)
+                else:
+                    _fast_refuse("magnet static-source work has no resolvable modal cross term")
+                _mag_terminal = _mag_direct * _mag_end_cross_ratio / float(_seg_k)
+                _mag_static_source = _static_mag_direct * _mag_static_end_ratio / float(_seg_k)
+                _shaft_terminal = float(_term2d["shaft"])
+                _sleeve_terminal = float(_term2d["sleeve"])
+                _shaft_static_source = float(_static_2d.get("shaft", 0.0))
+                _sleeve_static_source = float(_static_2d.get("sleeve", 0.0))
+                _rotor_heat = (float(P_mag_avg2) + float(P_shaft_avg2)
+                               + float(P_sleeve_avg2))
+                _rotor_terminal = (_mag_terminal + _shaft_terminal
+                                   + _sleeve_terminal)
+                _rotor_static_source = (_mag_static_source + _shaft_static_source
+                                        + _sleeve_static_source)
+                _rotor_source_defect = abs(_rotor_heat - _rotor_static_source)
+                _area_ratio = _all_area / _rep_area if _rep_area > 0.0 else 0.0
+                _terminal_uncertainty = (abs(_mag_end_cross_ratio / float(_seg_k))
+                                         * (_rep_gap + _area_ratio * _modal_defect))
+                _static_uncertainty = (abs(_mag_static_end_ratio / float(_seg_k))
+                                       * (_static_rep_gap
+                                          + _area_ratio * _static_modal_defect))
+                if _modal_tags and abs(_modal2d) <= 1e-12:
+                    _terminal_uncertainty += (abs(_modal3d) * _mag_sig[0]
+                                              * _area_ratio / float(_seg_k))
+                if _modal_tags and abs(_static_modal2d) <= 1e-12:
+                    _static_uncertainty += (abs(_static_modal3d) * _mag_sig[0]
+                                            * _area_ratio / float(_seg_k))
+                _error_bound = (_terminal_uncertainty + _static_uncertainty
+                                + _rotor_source_defect)
+                if isinstance(_audit6, dict):
+                    _audit6["search_power_budget_diagnostic"] = {
+                        "terminal_work_uncertainty_W": _terminal_uncertainty,
+                        "static_source_work_uncertainty_W": _static_uncertainty,
+                        "rotor_source_heat_defect_W": _rotor_source_defect,
+                        "source_work_error_bound_W": _error_bound,
+                        "source_work_error_budget_W": _power_budget,
+                        "magnet_representative_work_gap_W": _rep_gap,
+                        "magnet_static_representative_work_gap_W": _static_rep_gap,
+                    }
+                if _error_bound > _power_budget:
+                    _fast_refuse("rotor source-work error %.3g W exceeds %.3g W budget"
+                                 % (_error_bound, _power_budget))
+                _search_power.update({
+                    "magnet_heat_W": float(P_mag_avg2),
+                    "shaft_heat_W": float(P_shaft_avg2),
+                    "sleeve_heat_W": float(P_sleeve_avg2),
+                    "magnet_terminal_W": _mag_terminal,
+                    "shaft_terminal_W": _shaft_terminal,
+                    "sleeve_terminal_W": _sleeve_terminal,
+                    "rotor_eddy_heat_W": _rotor_heat,
+                    "rotor_terminal_W": _rotor_terminal,
+                    "rotor_static_source_W": _rotor_static_source,
+                    "rotor_motion_W": _rotor_static_source - _rotor_terminal,
+                    "rotor_source_heat_defect_W": _rotor_source_defect,
+                    "magnet_modal_2d_closure_W": _modal_defect,
+                    "magnet_static_modal_2d_closure_W": _static_modal_defect,
+                    "magnet_representative_work_gap_W": _rep_gap,
+                    "magnet_static_representative_work_gap_W": _static_rep_gap,
+                    "source_work_error_budget_W": _power_budget,
+                    "source_work_error_bound_W": _error_bound,
+                    "terminal_work_uncertainty_W": _terminal_uncertainty,
+                    "static_source_work_uncertainty_W": _static_uncertainty,
+                    "magnet_modal_2d_abs_W": _modal2d_abs * (_mag_sig[0] if _mag_sig else 0.0),
+                    "magnet_end_cross_ratio": _mag_end_cross_ratio,
+                    "magnet_static_end_cross_ratio": _mag_static_end_ratio,
+                    "magnet_end_2d_heat_ratio": float(_k_h),
+                })
             # is the shaft a saturable (magnetic) conductor?  then its figure
             # here is a linear estimate only (no μ(B) modulation)
             _sh_mag = bool(half["r"]["cells"].get(int(DOM_SHAFT)) is not None
@@ -14653,6 +15517,8 @@ def _fem_transient_sliding_band_once(
                      int(_P_rot_eddy_window.get("q", 1)),
                      _time_hre.time() - _t_hre, P_fe_avg2, P_cu_dc2)
         except Exception as _e2:
+            if _fast_sixth:
+                _fast_refuse("rotor eddy loss postprocess failed: %s" % _e2)
             log.warning("P2 honest rotor eddy failed: %s", _e2)
 
     # ── COUPLED EDDY: the solved σ∫E² REPLACES the modelled numbers ───────
@@ -14671,7 +15537,8 @@ def _fem_transient_sliding_band_once(
     # which is then added to the end-winding-corrected DC — instead of
     # subtracting the k_end-inflated DC from a 2-D total, which is how the
     # P1 path reports a NEGATIVE copper AC at low current.
-    P_cu_ac_prox_avg2 = float(P_cu_ac_avg2)
+    P_cu_ac_prox_avg2 = (float(_fast_native_prox_W) if _fast_sixth
+                           else float(P_cu_ac_avg2))
     P_mag_prox_avg2 = float(P_mag_avg2); P_shaft_prox_avg2 = float(P_shaft_avg2)
     P_cu_solve_avg2 = P_cu_dc2d_avg2 = 0.0
     if eddy and _ed_cu:
@@ -14878,7 +15745,10 @@ def _fem_transient_sliding_band_once(
     # and not normalised: they are the per-element σE² of the field that was
     # actually solved, cycle-averaged over the SAME reported window the watts
     # come from.
-    if _snap2 is not None:
+    _loss_map_t0 = _t.time()
+    if _audit6_on:
+        _audit6["post_physical_losses_s"] = float(_loss_map_t0 - _audit6["post_stage_start_s"])
+    if _snap2 is not None and not _optimizer_post_profile:
         try:
             _cd2 = _central_difference(dt)
             _cc2 = ((half["s"]["mesh"].p[:, half["s"]["mesh"].t].mean(axis=1))
@@ -14943,6 +15813,10 @@ def _fem_transient_sliding_band_once(
             log.info("P2 loss map label: %s", _snap2["loss_dens_label"])
         except Exception as _lde:
             log.warning("P2 loss-density map failed: %s", _lde)
+    if _audit6_on:
+        _audit6["post_loss_map_s"] = round(float(_t.time() - _loss_map_t0), 6)
+        _audit6["post_loss_map_skipped"] = bool(_optimizer_post_profile and _snap2 is not None)
+        _audit6["post_stage_start_s"] = float(_t.time())
 
     # ── metrics ──────────────────────────────────────────────────────────
     # Raw Maxwell-stress (Arkkio) torque, retained as a diagnostic. Its accuracy
@@ -15060,6 +15934,37 @@ def _fem_transient_sliding_band_once(
     _T_report, Trip_raw = torque_metrics(_T2)
     T_ripple_pp = (float(np.ptp(np.asarray(_T2, float))) if _T2 else 0.0)
     _omega_m2 = 2.0 * math.pi * rpm / 60.0
+    if _search_power is not None:
+        if not (_omega_m2 > 0.0 and "rotor_motion_W" in _search_power):
+            _fast_refuse("static source-work balance needs a resolved rotor loss and positive speed")
+        _final_power_budget = min(
+            float(_search_power["source_work_error_budget_W"]),
+            SOURCE_WORK_RELATIVE_BUDGET * abs(Tavg * _omega_m2) + 1e-12)
+        if isinstance(_audit6, dict):
+            _audit6["search_power_final_budget_W"] = _final_power_budget
+            _audit6["search_power_final_static_torque_Nm"] = Tavg
+        if float(_search_power["source_work_error_bound_W"]) > _final_power_budget:
+            _fast_refuse("final torque makes source-work error exceed 1%% power budget")
+        _search_power["source_work_error_budget_W"] = _final_power_budget
+        _motion_total = (float(_search_power["copper_motion_W"])
+                         + float(_search_power["rotor_motion_W"]))
+        _physical_t = Tavg - _motion_total / _omega_m2
+        if not np.isfinite(_physical_t):
+            _fast_refuse("static source-work physical torque is nonfinite")
+        _search_power.update({
+            "static_field_torque_avg_Nm": Tavg,
+            "physical_field_torque_avg_Nm": _physical_t,
+            "total_motion_W": _motion_total,
+            "mechanical_omega_rad_s": _omega_m2,
+            "power_sign": "positive motoring; terminal and motion work are signed",
+            "torque_scope": "mean-only source-work correction; ripple remains static-field ripple",
+            "accounting_identity_residual_W": abs(
+                float(_search_power["copper_ac_heat_W"])
+                + float(_search_power["rotor_static_source_W"])
+                - float(_search_power["copper_terminal_W"])
+                - float(_search_power["rotor_terminal_W"])
+                - _motion_total),
+        })
     P_airgap_avg2 = float(Tavg * _omega_m2)
     P_mech_avg2 = P_airgap_avg2 - (P_fe_avg2 + P_mag_avg2 + P_shaft_avg2
                                    + P_sleeve_avg2 + P_outside_W)
@@ -15385,7 +16290,56 @@ def _fem_transient_sliding_band_once(
     # Demag map + per-magnet report.
     _dcoef2 = _dfield2 = None
     _drep2 = []
-    if demag and _dmst is not None:
+    _fast_worst_dm_frame = None
+    _fast_screen_report = None
+    _static_demag_state = None
+    if _fast_static_screen:
+        if len(_fast_screen_h) != 48:
+            _fast_refuse("static magnet screen needs 48 converged fields")
+        from .search_profile import static_card_screen
+        try:
+            _fast_screen_report = static_card_screen(
+                _fast_screen_magnets, np.minimum.reduce(_fast_screen_h),
+                _run_mag_t)
+            if not _static_passes or _static_trial:
+                _fast_refuse("static demagnetisation has no settled Br state")
+            from .static_search_demag import settle_static_demag
+            _check_dm6 = _MagnetDemag(
+                half["r"]["cells"], matr0, half["r"]["mesh"], _br_glob.copy())
+            _fixed_check6 = settle_static_demag(
+                _check_dm6, _fast_screen_b, image=_static_image, areas=_dm_areas())
+            if not _fixed_check6["settled"]:
+                _fast_refuse("final frozen-Br screen moved Br by %.3g"
+                             % _fixed_check6["max_delta_br"])
+            _static_demag_state = {
+                **_static_passes[-1], "settled": True,
+                "passes": len(_static_passes), "cap": 12,
+                "perpasshistory": _static_passes,
+                "final_check_positions": 48,
+                "final_screen_max_delta_br": _fixed_check6["max_delta_br"],
+                "final_screen_per_magnet_mean_max": _fixed_check6["per_magnet_mean_max"],
+                "br_factor_min": float(np.min(_br_glob[_mag_idx])),
+                "br_factor_mean": float(np.mean(_br_glob[_mag_idx])),
+                "image_orbits": len(_static_orbits),
+                "image_orbit_lengths": sorted({len(orbit) for orbit in _static_orbits}),
+                "trial_native_solves": (48 if _exact_state.get("reference_full") else 8) * len(_static_passes),
+                "trial_image_fields": (0 if _exact_state.get("reference_full") else 40) * len(_static_passes),
+            }
+            _fast_screen_report["basis"] = "settled static magnetostatic fields"
+            _fast_screen_report["positions_checked"] = 48
+            _fast_screen_report["settled_static"] = True
+        except (TypeError, ValueError) as _screen_error:
+            _fast_refuse("static magnet screen unavailable: %s" % _screen_error)
+    if _fast_static_demag:
+        _required_dm = (48 if _exact_state.get("reference_full") else 8)
+        if len(_fast_dm) != _required_dm:
+            _fast_refuse("static demagnetisation has fewer than %d converged fields"
+                         % _required_dm)
+        _, _fast_worst_dm_frame, _dmst = min(_fast_dm, key=lambda row: row[0])
+        _br_glob = _dmst.br
+        if isinstance(_fast_state, dict):
+            _fast_state["worst_demag_frame"] = int(_fast_worst_dm_frame)
+    if (demag or _fast_static_demag or _fast_static_screen) and _dmst is not None:
         _dcoef2, _dfield2, _rep2 = _dmst.payload(
             int(Tts.shape[1]), mesh_all.p * 1e3, mesh_all.t,
             np.concatenate([np.asarray(ts), np.asarray(tr)]),
@@ -15406,7 +16360,7 @@ def _fem_transient_sliding_band_once(
     # demagnetisation, and folding it in would report a deliberate 0.5× PM run
     # as "50 % demagnetised".
     _demag_sum = None
-    if demag and _dmst is not None and _mag_idx.size:
+    if (demag or _fast_static_demag or _fast_static_screen) and _dmst is not None and _mag_idx.size:
         _ar_mag = _triangle_areas(half["r"]["mesh"])[_mag_idx]
         _brm = _br_glob[_mag_idx] / max(float(magnet_scale), 1e-12)
         _wsum = max(np.sum(_ar_mag), 1e-30)
@@ -15698,8 +16652,31 @@ def _fem_transient_sliding_band_once(
         "scale_convention": "2D sector residual times stack length and sector count",
         "constraint_derivative": "L2 trace mortar at integer slip shift",
     }
+    if _audit6_on:
+        _audit6["post_loop_s_before_result"] = float(
+            _t.time() - _audit6["frame_loop_started_s"] - _audit6["frame_loop_s"])
+        _audit6["post_metrics_and_reporting_s"] = float(
+            _t.time() - _audit6["post_stage_start_s"])
+    if _exact_active:
+        _exact_state["solved_positions"] = 48 if _exact_state.get("reference_full") else len(_fast_first)
+        _exact_state["reconstructed_positions"] = 0 if _exact_state.get("reference_full") else len(_fast_residuals)
+        _exact_state["correction_updates"] = 0
+        if not _exact_state.get("reference_full"):
+            if len(_fast_first) != 8 or len(_fast_residuals) != 40:
+                _exact_refuse("the exact 8+40 frame accounting is incomplete")
+            if _exact_state.get("covariance_audit"):
+                _rows = _exact_state.get("covariance") or []
+                if [row.get("frame") for row in _rows] != [8, 16, 24, 32, 40]:
+                    _exact_refuse("the five reduced covariance diagnostics are incomplete")
     return {
-        "method": "sliding_band_p2", "element_order": 2,
+        "method": ("exact_repeated_full48" if _exact_active and _exact_state.get("reference_full")
+                   else "sixth_static_2d" if _exact_active and _fast_sixth
+                   else "sliding_band_p2"),
+        **({"discretisation": "exact_repeated_cell_v1"} if _exact_active else {}),
+        **({"sixth_static_2d": dict(_exact_state)} if _exact_active and _fast_sixth else {}),
+        **({"exact_repeated_2d": dict(_exact_state)} if _exact_active else {}),
+        **({"sixth_strip_loss": _fast_strip_loss} if _fast_sixth else {}),
+        "element_order": 2,
         **({"inc_ldq": _inc} if _inc else {}),
         **({"six_phase": _six_out} if _six_out is not None else {}),
         # NET FORCE on the rotor (Fx, Fy per frame) — the bearing load of an
@@ -15734,6 +16711,18 @@ def _fem_transient_sliding_band_once(
         "demag_report": _drep2,
         "demag_summary": _demag_sum,
         "demag_field": _dfield2,
+        **({"demag_static": {
+            "worst_frame": int(_fast_worst_dm_frame),
+            "positions_checked": len(_fast_dm),
+            "pristine_field": True,
+            "description": "Assigned magnet card applied once to each converged static field; no Br ratchet or field re-solve",
+        }} if _fast_static_demag else {}),
+        **({"demag_static_screen": _fast_screen_report}
+           if _fast_static_screen else {}),
+        **({"static_demag_state": _static_demag_state}
+           if _fast_static_screen else {}),
+        **({"static_search_power_balance": _search_power}
+           if _search_power is not None else {}),
         "n_steps": n_total, "n_steps_per_period": int(n_steps_per_period),
         # What the run COST.  n_steps is the REPORTED window; these two are the
         # frames actually solved (settling included) and the wall seconds they
@@ -16480,6 +17469,22 @@ def em_transient_eval(
         # B(t) history is complete, which is what the loss map and the coupled
         # eddy J are derived from.
         return_field=bool(return_field), torque_method=torque_method)
+    _fast_main = _SIXTH_STATIC_2D.get()
+    if (isinstance(_fast_main, dict) and int(n_steps_per_period) == 48
+            and float(n_periods) == 1.0 and bool(rotor_eddy)):
+        from .sixth_static_2d import SixthStaticRefused
+        if (str(drive or "current") != "current" or excitation is not None
+                or six_phase or (not _fast_main.get("static_screen")
+                              and str(tdm_demag or "").lower() in ("full", "march"))):
+            _fast_main["refusal"] = "sixth_static_2d needs balanced three-phase sine current and no transient demagnetisation"
+            raise SixthStaticRefused(_fast_main["refusal"])
+        _fast_main["main_requested"] = True
+        _fast_main["requested_coupled_eddy"] = bool(eddy)
+        _kw.update(eddy=False, demag=False, inc_ldq=True)
+        if _fast_main.get("static_screen"):
+            # The explicit search profile omits the transient ratchet even
+            # when the original Optimization preset requested its full mode.
+            _kw["tdm_demag"] = None
     return _solve_with_gap_refinement(_kw, gap_refine=bool(gap_refine))
 
 

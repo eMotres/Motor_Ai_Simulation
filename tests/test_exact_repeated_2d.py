@@ -1,0 +1,152 @@
+"""Small policy tests for the isolated repeated-cell projection and PM source."""
+
+import math
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+from motor_ai_sim.simulation.exact_repeated_2d import (
+    audit_reduced_covariance, canonical_pm_vectors, prepare_projection,
+)
+from motor_ai_sim.simulation.p2_projection import SlipProjection
+from motor_ai_sim.simulation.sixth_static_2d import SixthStaticRefused
+
+
+def _projection(sign):
+    # Two cut chains share vertex 0. The native pairs omit the first P2 edge.
+    facets = np.array([[0, 1, 0, 3], [1, 2, 3, 4]], dtype=int)
+    return SlipProjection(
+        n_dof=9, facets=facets, vdof=np.arange(5),
+        fdof=np.arange(5, 9), rring=np.array([], dtype=int),
+        sring=np.array([], dtype=int), nsn=0, n_ring=0,
+        full_ring=False, bc_sign=sign,
+        Mn=np.array([1, 2]), Sn=np.array([3, 4]),
+        dirichlet_dofs=np.array([], dtype=int),
+    )
+
+
+def _cut_mesh():
+    points = np.array([[0.0, 1.0, 2.0, -1.0, -2.0],
+                       [0.0, 0.0, 0.0, 0.0, 0.0]])
+    facets = np.array([[0, 1, 0, 3], [1, 2, 3, 4]], dtype=int)
+    return {"mesh_points": points, "mesh_facets": facets,
+            "boundary_facet_mask": np.ones(4, dtype=bool), "n_sectors": 2}
+
+
+@pytest.mark.parametrize("sign", [-1, 1])
+def test_first_p2_cut_edge_is_paired_for_both_signs(sign):
+    ordinary = _projection(sign)
+    ordinary_edges = tuple(ordinary._cut_e)
+    experimental = _projection(sign)
+    prepare_projection(experimental, centre_vertex=0,
+                       master_cut_vertices=[1, 2], slave_cut_vertices=[3, 4],
+                       **_cut_mesh())
+    assert tuple(ordinary._cut_e) == ordinary_edges
+    assert (7, 5, float(sign)) in experimental._cut_e
+    pro, outer = experimental.build(0)
+    assert np.array_equal(pro.getrow(7).toarray(),
+                          sign * pro.getrow(5).toarray())
+    if sign < 0:
+        assert pro.getrow(0).indices[0] in outer
+    else:
+        assert pro.getrow(0).indices[0] not in outer
+
+
+def test_missing_first_midpoint_refuses():
+    projection = _projection(-1)
+    projection._emap.pop((0, 3))
+    with pytest.raises(SixthStaticRefused, match="cut P2 edge"):
+        prepare_projection(projection, centre_vertex=0,
+                           master_cut_vertices=[1, 2], slave_cut_vertices=[3, 4],
+                           **_cut_mesh())
+
+
+def test_missing_boundary_cut_vertex_refuses():
+    geometry = _cut_mesh()
+    with pytest.raises(SixthStaticRefused, match="omits boundary vertices"):
+        prepare_projection(_projection(1), centre_vertex=0,
+                           master_cut_vertices=[1], slave_cut_vertices=[3],
+                           **geometry)
+
+
+def _magnet(cx, cy, polarity=1):
+    return (SimpleNamespace(is_empty=False, area=2.0,
+                            centroid=SimpleNamespace(x=cx, y=cy)), polarity)
+
+
+@pytest.mark.parametrize("first_sign", [-1, 1])
+def test_pm_vectors_use_canonical_copy_not_each_polygon_centroid(first_sign):
+    # The second CAD centroid is slightly offset within the accepted CAD
+    # tolerance; its direction must still be a rotation of the first pole.
+    vectors = canonical_pm_vectors({"magnets": [
+        _magnet(10.0, 0.0, first_sign),
+        _magnet(0.001, 10.0, -first_sign),
+        _magnet(-10.0, 0.0, first_sign),
+        _magnet(0.0, -10.0, -first_sign),
+    ]})
+    assert vectors[0] == pytest.approx((0.0, float(first_sign)))
+    assert vectors[1] == pytest.approx((float(first_sign), 0.0), abs=1e-14)
+    assert math.hypot(*vectors[1]) == pytest.approx(1.0)
+
+
+def test_nonuniform_pm_area_refuses():
+    second = _magnet(0.0, 10.0, -1)
+    second[0].area = 2.1
+    with pytest.raises(SixthStaticRefused, match="nonuniform"):
+        canonical_pm_vectors({"magnets": [
+            _magnet(10.0, 0.0), second,
+            _magnet(-10.0, 0.0), _magnet(0.0, -10.0, -1),
+        ]})
+
+
+def test_nonfinite_other_pole_centroid_refuses():
+    with pytest.raises(SixthStaticRefused, match="nonfinite geometry"):
+        canonical_pm_vectors({"magnets": [
+            _magnet(10.0, 0.0), _magnet(float("nan"), 10.0, -1),
+            _magnet(-10.0, 0.0), _magnet(0.0, -10.0, -1),
+        ]})
+
+
+def test_reduced_covariance_accepts_duplicate_cut_alias():
+    from scipy import sparse
+
+    # Full DOFs 0 and 1 are distinct cut aliases of one reduced DOF.
+    # A geometric image can map both raw rows to 0 while remaining a
+    # bijection in the constrained space.
+    projection = sparse.csr_matrix([[1, 0], [1, 0], [0, 1]], dtype=float)
+    maps = [
+        (np.array([0, 1]), [(np.array([0, 0]), np.ones(2))] * 5),
+        (np.array([2]), [(np.array([0]), np.ones(1))] * 5),
+    ]
+    result = audit_reduced_covariance(
+        frame=8, sixth=1, maps=maps, sign=1,
+        source_projection=projection, source_free=np.array([0, 1]),
+        projection=projection, free=np.array([0, 1]),
+        matrix=sparse.eye(3, format="csr"),
+        rhs_reference=np.array([1.0, 1.0, 2.0]),
+        rhs_current=np.array([1.0, 1.0, 2.0]),
+        pm_reference=np.zeros(3), pm_current=np.zeros(3),
+    )
+    assert result["signed_permutation"]
+    assert result["max_constraint_defect"] == 0.0
+    assert result["operator_constant_reduced"] == 0.0
+
+
+def test_nonfinite_reduced_covariance_refuses():
+    from scipy import sparse
+
+    projection = sparse.eye(2, format="csr")
+    maps = [
+        (np.array([0]), [(np.array([0]), np.ones(1))] * 5),
+        (np.array([1]), [(np.array([0]), np.ones(1))] * 5),
+    ]
+    with pytest.raises(SixthStaticRefused, match="covariance"):
+        audit_reduced_covariance(
+            frame=8, sixth=1, maps=maps, sign=1,
+            source_projection=projection, source_free=np.array([0, 1]),
+            projection=projection, free=np.array([0, 1]),
+            matrix=sparse.csr_matrix([[float("nan"), 0.0], [0.0, 1.0]]),
+            rhs_reference=np.zeros(2), rhs_current=np.zeros(2),
+            pm_reference=np.zeros(2), pm_current=np.zeros(2),
+        )

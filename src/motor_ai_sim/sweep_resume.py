@@ -176,13 +176,20 @@ def _enqueue_resume_sweep(ws_dir: str, journal) -> None:
     """
     from motor_ai_sim import sweep_journal as _journal
     from motor_ai_sim.routes.optimization import (
-        _bind_materials, _scan_worker, _scan_state, _scan_lock, _scan_thread_set)
+        _bind_materials, _bind_fast2d, _scan_worker, _scan_state, _scan_lock, _scan_thread_set)
     from motor_ai_sim import workspace as _WSP
     from motor_ai_sim import jobs as _JOBS
     import threading
 
     if not journal.request_body:
         log.warning("sweep journal has no request body, cannot resume")
+        return
+    # A legacy experimental sweep has no final shortlist. Do not silently
+    # continue it under the campaign search profile after a restart.
+    if (journal.request_body.get("fast2d") is True
+            or journal.request_body.get("fast2d_search_explicit") is True):
+        log.warning("sweep %s cannot resume fast2d search without final validation",
+                    journal.sweep_id)
         return
 
     # Stamp the resume marker on the journal BEFORE starting the worker, and
@@ -251,6 +258,7 @@ def _enqueue_resume_sweep(ws_dir: str, journal) -> None:
     with _scan_lock:
         _scan_state.update({
             "running": True, "done": len(journal.done_points),
+            "fast2d_requested": bool(req_body.get("fast2d", False)),
             "total": journal.total_points, "result": None, "points": [],
             "run_id": run_id, "error": None, "cancel": False,
             "cached": 0,
@@ -266,7 +274,8 @@ def _enqueue_resume_sweep(ws_dir: str, journal) -> None:
             "optimizer.scan",
             priority=_JOBS.Priority.CAMPAIGN,
             run_id=run_id,
-        )(_bind_materials(_scan_worker, req_body.get("materials")))),
+        )(_bind_fast2d(_bind_materials(_scan_worker, req_body.get("materials")),
+                                     bool(req_body.get("fast2d", False))))),
         args=(variables, operating_points, steps, coil_temp, ripple_max,
              max_geom, seed, run_id),
         kwargs=worker_kwargs,

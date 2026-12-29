@@ -1403,6 +1403,7 @@ def _trace_reset() -> None:
     _BUILD_TRACE.notes = []
     _BUILD_TRACE.structured_gap_effective = False
     _BUILD_TRACE.mesher = None
+    _BUILD_TRACE.cell_tile = None
 
 
 def _trace_event(msg: str) -> None:
@@ -1472,7 +1473,8 @@ def build_trace() -> Dict[str, object]:
                 bool(getattr(_BUILD_TRACE, "structured_gap_effective", False)),
             # which mesher built the halves: "geo_cdt/<triangle|gmsh>",
             # "iron_template" or "gmsh_occ" (the plain gmsh build)
-            "mesher": getattr(_BUILD_TRACE, "mesher", None)}
+            "mesher": getattr(_BUILD_TRACE, "mesher", None),
+            "cell_tile": getattr(_BUILD_TRACE, "cell_tile", None)}
 
 
 def _build_sliding_band_meshes(
@@ -1771,6 +1773,9 @@ def _build_sliding_band_meshes(
                     log.info("iron template halves: stator %d tris, rotor %d tris",
                              mesh_s.t.shape[1], mesh_r.t.shape[1])
             except Exception as _te:
+                from .geo_mesh import _EXACT_LABEL_OWNERSHIP
+                if _EXACT_LABEL_OWNERSHIP.get():
+                    raise
                 from motor_ai_sim.simulation.geo_mesh import MeshBudgetExceeded
                 if isinstance(_te, MeshBudgetExceeded):
                     # An armed mesh budget is a verdict on the GEOMETRY — the
@@ -1885,6 +1890,8 @@ def _build_sliding_band_meshes(
                     r1_band=float(_sgspec.get("r1", 0.0)),
                     r2_band=float(_sgspec.get("r2", 0.0)),
                     skin_layers=skin_layers)
+                from motor_ai_sim.simulation.geo_mesh import last_cell_tile
+                _BUILD_TRACE.cell_tile = last_cell_tile()
                 _skin_geo[0] = True
                 log.info("geo-driven wedge 1/%d: stator %d tris, rotor %d tris",
                          _ns_i, mesh_s.t.shape[1], mesh_r.t.shape[1])
@@ -1900,6 +1907,9 @@ def _build_sliding_band_meshes(
                 log.info("iron template wedge 1/%d: stator %d tris, rotor %d tris",
                          _ns_i, mesh_s.t.shape[1], mesh_r.t.shape[1])
         except Exception as _te:
+            from .geo_mesh import _EXACT_LABEL_OWNERSHIP
+            if _EXACT_LABEL_OWNERSHIP.get():
+                raise
             from motor_ai_sim.simulation.geo_mesh import MeshBudgetExceeded
             if isinstance(_te, MeshBudgetExceeded):
                 # Same rule as the full-ring branch: the budget verdict is

@@ -168,10 +168,10 @@ class FaintTorqueSource(HeatSource):
         return got
 
 
-@pytest.mark.parametrize("asked_a, trials", [(150.0, [37.5]), (0.0, [1.0, 10.0])])
+@pytest.mark.parametrize("asked_a, trials", [(150.0, [15.0]), (0.0, [1.0, 10.0])])
 def test_trial_current_is_large_enough_for_the_torque_check(
         monkeypatch, asked_a, trials):
-    source = FaintTorqueSource(5.0)
+    source = FaintTorqueSource(5.0, loaded_iron=200.0)
     result, calls = _recover(monkeypatch, source, asked_a)
     loaded = [a for a, _, _ in calls[1:] if a > 0.0]
     assert loaded[:len(trials)] == pytest.approx(trials)

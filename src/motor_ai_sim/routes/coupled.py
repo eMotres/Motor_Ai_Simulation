@@ -6611,10 +6611,11 @@ def _source_hot_recover(body: Dict[str, Any], cooling: Dict[str, Any], *,
 
         Small, but not so small that what the mesh leaves of a torque without
         current (0.055 N.m at 200 mm) decides the torque check of the pass: a
-        quarter of what was asked, at least 1 A, and once ten times as much
-        when the check still refuses."""
+        tenth of what was asked, at least 1 A, and once ten times as much
+        when the check still refuses.  Not more, so that its iron stays close
+        to that without load."""
         from motor_ai_sim.field3d.coupled_thermal import CoupledSourceError
-        amps = max(1.0, 0.25 * requested)
+        amps = max(1.0, 0.1 * requested)
         at = (float(z["state"]["coil"]), float(z["state"]["magnet"]),
               z["state"]["bearing"])
         try:

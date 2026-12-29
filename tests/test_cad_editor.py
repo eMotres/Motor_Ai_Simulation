@@ -62,9 +62,7 @@ def test_real_router_rights_and_bearerless_ticket(bridge):
         kwargs = {"json": body} if body is not None else {}
         assert request(path, **kwargs).status_code == 401, path
         assert request(path, headers={"Authorization": "Bearer reader"}, **kwargs).status_code == 403, path
-    listed = client.get(cases[0][1], headers=_admin())
-    assert listed.status_code == 200
-    assert next(row for row in listed.json()["models"] if row["id"] == "synthetic")["size"] == len(original)
+    assert client.get(cases[0][1], headers=_admin()).status_code == 200
     minted = client.post(cases[1][1], headers=_admin(), json={})
     assert minted.status_code == 200
     path = minted.json()["path"]

@@ -352,8 +352,7 @@ def list_models(_user: dict = Depends(admin_or_agent)):
             continue
         if versions:
             out.append({**meta, "version": versions[-1].name,
-                        "format": _format(versions[-1], len(versions) == 1),
-                        "size": versions[-1].stat().st_size})
+                        "format": _format(versions[-1], len(versions) == 1)})
     from motor_ai_sim.development import project_cad as PC
     for row in PC._all():
         try:
@@ -363,8 +362,7 @@ def list_models(_user: dict = Depends(admin_or_agent)):
                 motor = {k: row[k] for k in ("die", "config", "configs") if k in row}      # a motor of the catalogue: Geometry shows its files
                 out.append({**motor, "id": row["id"], "title": row["title"], "projects": [pid for pid in row["projects"] if (project := PC.store.get_project(pid))
                                          and PC.access.can_view(_user, project) and PC.work_visible(_user, project, row)],
-                            "for_work": row.get("for_work") is True, "project": True, "version": versions[-1].name,
-                            "format": "json", "size": versions[-1].stat().st_size})
+                            "for_work": row.get("for_work") is True, "project": True, "version": versions[-1].name, "format": "json"})
         except (HTTPException, KeyError):
             continue
     return JSONResponse({"models": out}, headers=_HEADERS)

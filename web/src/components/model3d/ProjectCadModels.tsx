@@ -16,8 +16,8 @@ import { readView, writeView } from '../../lib/viewMemory';
 import { CadError, NO_RIGHT, WriteRight, cadApi, outcome, type CadModel, type CadModelList, type CadVersion, type MyRight } from '../../modules/development/projectCad';
 import { addressOf } from '../../modules/cadEditor/editorLifecycle';
 import type { EditorState, OpenWish, SolidCraftEditorHandle } from '../../modules/cadEditor/SolidCraftEditor';
-import EditorLoadingNote from '../../modules/cadEditor/EditorLoadingNote';
 import { resetPersistentEditor, usePersistentEditorSlot } from '../../modules/cadEditor/persistentEditorHost';
+import EditorLoadingNote from '../../modules/cadEditor/EditorLoadingNote';
 import { packedCache, preparePacked } from '../../modules/cadEditor/packedCache';
 import { PACKED_PREPARING, mayAutoReplace, needsPackedCopy, newestOlderPacked, prefetchPackedTargets, prefetchAllowed, relatedProjectIds } from '../../modules/cadEditor/packedOpening';
 import { developmentApi } from '../../modules/development/api';
@@ -728,7 +728,7 @@ const ProjectCadModelsInner: React.FC<{ projectId: string; first: CadModelList; 
     {pinnedByAssembly !== null && pinnedByAssembly !== undefined && newest > pinnedByAssembly && <Typography data-testid="cad-pinned-version" sx={{ fontSize: 12.5 }}>{t('cad.assembly.usesVersion', { version: String(pinnedByAssembly).padStart(4, '0') })}</Typography>}
     {basedOn > 0 && model && mayDesign && <Box data-testid="cad-design" sx={{ display: 'flex', flexDirection: { xs: 'column', sm: 'row' }, height: 'calc(100vh - 172px)', '@supports (height: 100dvh)': { height: 'calc(100dvh - 172px)' }, minHeight: 420, border: '1px solid var(--line-soft)', borderRadius: 1.5, overflow: 'hidden' }}>
       <Box sx={{ flex: 1, minWidth: 0, minHeight: { xs: 240, sm: 0 }, position: 'relative' }}>
-        {!error && state.phase !== 'ready' && <EditorLoadingNote key={selectionKey} text={(seconds) => t('cad.loading', { seconds })} />}
+        {!error && !waitingForPacked && state.phase !== 'ready' && <EditorLoadingNote key={selectionKey} text={(seconds) => t('cad.loading', { seconds })} />}
         <Box ref={slotRef} data-testid="cad-project-slot" sx={{ width: '100%', height: '100%' }} />
       </Box>
       {parameters.length > 0 && <Box data-testid="cad-parameters" sx={{ width: { xs: '100%', sm: 230 }, maxHeight: { xs: 180, sm: 'none' }, flexShrink: 0, overflowY: 'auto', p: 1, borderLeft: { xs: 0, sm: '1px solid var(--line-soft)' }, borderTop: { xs: '1px solid var(--line-soft)', sm: 0 }, display: 'flex', flexDirection: 'column', gap: 1 }}>

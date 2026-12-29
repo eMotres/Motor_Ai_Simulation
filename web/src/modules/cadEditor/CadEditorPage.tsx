@@ -277,7 +277,7 @@ export default function CadEditorPage() {
   const loading = phase === 'opening';
   return <Box sx={{ display: 'flex', flexDirection: { xs: 'column', sm: 'row' }, minHeight: 0, height: '100%', overflow: 'hidden' }}>
       <Box sx={{ flex: 1, minWidth: 0, minHeight: { xs: 260, sm: 0 }, position: 'relative' }}>
-        {!!selected && !error && phase !== 'ready' && <EditorLoadingNote key={selected} text={(seconds) => `${tr('stage.opening')}, ${seconds} s`} />}
+        {!!selected && !error && !preparingOpen && phase !== 'ready' && <EditorLoadingNote key={selected} text={(seconds) => `${tr('stage.opening')}, ${seconds} s`} />}
         <Box ref={slotRef} data-testid="cad-admin-slot" sx={{ width: '100%', height: '100%' }} />
       </Box>
       <Box component="aside" aria-label={tr('parameters')} sx={{ width: { xs: '100%', sm: 360 }, flexShrink: 0, maxHeight: { xs: '42%', sm: 'none' }, overflowY: 'auto', p: 1,

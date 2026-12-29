@@ -36,6 +36,13 @@ export function changedProfileNames(
   }).sort();
 }
 
+/** The server leaves a value null when it cannot work out its formula (sqrt, sin, "1 deg"): the value SolidCraft opens the version with stands for it. */
+export function filledProfileBaseline(
+  baseline: Readonly<Record<string, number | null>>, opened: Readonly<Record<string, number | null>>,
+): Record<string, number | null> {
+  return Object.fromEntries(Object.entries(baseline).map(([name, value]) => [name, value === null && Object.hasOwn(opened, name) ? opened[name] : value]));
+}
+
 /** Only changed locked parameters are sent to SolidCraft; free work stays in the document. */
 export function profileRestoreChanges(
   baseline: Readonly<Record<string, unknown>>, current: Readonly<Record<string, unknown>>, locked: ReadonlySet<string>,

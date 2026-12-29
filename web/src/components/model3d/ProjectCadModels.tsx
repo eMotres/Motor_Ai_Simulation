@@ -169,8 +169,9 @@ const ProjectCadModelsInner: React.FC<{ projectId: string; first: CadModelList; 
   const typedUnsaved = hasTypedCadChanges(typed, parameters);
   const ownSourceUnsaved = dirty || state.pending || typedUnsaved;
   const localUnsaved = ownSourceUnsaved || assemblyDirty;
-  const now = outcome({ right: right.state, basedOn, newest, dirty: ownSourceUnsaved });
   const canSave = right.state === 'editing' && basedOn === newest;
+  // A click in the editor is only a possible change (state.pending) until the next look at the revision: it guards leaving and may be saved, it is no warning.
+  const now = outcome({ right: right.state, basedOn, newest, dirty: dirty || typedUnsaved || (state.pending && canSave) });
   const displayedVersion = basedOn || pinnedVersion || view?.version || model?.version || 0;
   const assemblyKey = `${projectId}\u0000${picked}\u0000${pinnedVersion ?? newest}`;
   const pinsKnown = pins?.key === assemblyKey;

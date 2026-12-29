@@ -87,11 +87,16 @@ def test_nested_hidden_project_is_generic_404(assembly_client, monkeypatch):
     _pin(assembly_client, middle, hidden, child_project="proj2")
     _pin(assembly_client, root, middle, child_version=2)
     entries = [_entry(assembly_client, middle, 2), _entry(assembly_client, hidden, project="proj2")]
-    _record(assembly_client, root, 2, entries)
+    folder, _ = _record(assembly_client, root, 2, entries)
     visible = PA._visible_project
     monkeypatch.setattr(PA, "_visible_project", lambda request, project: None if project == "proj2" else visible(request, project))
     response = call(assembly_client, "admin", "POST", f"/{root}/versions/2/whole")
     assert response.status_code == 404 and hidden not in response.text and "proj2" not in response.text
+    (folder / "whole.sc").unlink()
+    (folder / "whole.json").write_text(json.dumps({"state": "failed", "message": "secret path"}))
+    response = call(assembly_client, "admin", "POST", f"/{root}/versions/2/whole")
+    assert response.status_code == 404 and hidden not in response.text and "proj2" not in response.text
+    assert "whole_failed" not in response.text and "secret path" not in response.text
 
 
 def test_direct_hidden_project_is_generic_404(assembly_client, monkeypatch):
@@ -152,3 +157,29 @@ def test_whole_rejects_missing_pins_and_damaged_sources(assembly_client):
         assert response.status_code == 404 and child not in response.text
         source.write_bytes(before)
     assert call(assembly_client, "admin", "POST", route).status_code == 200
+
+
+def test_whole_reports_safe_build_state_after_authorizing_pins(assembly_client):
+    root, child = new(assembly_client), new(assembly_client)
+    _pin(assembly_client, root, child)
+    folder, _ = _record(assembly_client, root, 2, [_entry(assembly_client, child)])
+    (folder / "whole.sc").unlink()
+    route = f"/{root}/versions/2/whole"
+    secret = "C:/private/worker/source.sc"
+    for state, code in (("building", "whole_building"), ("failed", "whole_failed")):
+        (folder / "whole.json").write_text(json.dumps({"state": state, "message": secret,
+                                                        "interrupted": 1, "at": 123.0}))
+        response = call(assembly_client, "admin", "POST", route)
+        assert response.status_code == 404
+        assert response.json()["detail"] == {"code": code, "message": "No whole assembly of this version"}
+        assert secret not in response.text and child not in response.text
+
+def test_whole_malformed_records_are_generic(assembly_client):
+    root, child = new(assembly_client), new(assembly_client)
+    _pin(assembly_client, root, child)
+    folder, _ = _record(assembly_client, root, 2, [_entry(assembly_client, child)])
+    route = f"/{root}/versions/2/whole"
+    for record in ([], {"state": "done", "pins": [False]}, {"state": "done", "pins": []}):
+        (folder / "whole.json").write_text(json.dumps(record))
+        response = call(assembly_client, "admin", "POST", route)
+        assert response.status_code == 404 and response.json()["detail"] == "No whole assembly of this version"

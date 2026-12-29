@@ -465,21 +465,34 @@ def _whole_version(request: Request, project_id: str, model_id: str, number: int
         folder = CE.solidcraft_queue.folder(files, model_id, "v%04d.sc" % number)
     except ValueError:
         raise HTTPException(status_code=404, detail="No whole assembly of this version")
+    if files.is_symlink() or not folder.resolve().is_relative_to(files.resolve()):
+        raise HTTPException(status_code=404, detail="No whole assembly of this version")
     record_path, whole_path = folder / "whole.json", folder / "whole.sc"
     try:
+        if record_path.is_symlink() or not record_path.is_file() or not record_path.resolve().is_relative_to(folder.resolve()):
+            raise ValueError
         record = json.loads(record_path.read_text(encoding="utf-8"))
-        data = whole_path.read_bytes()
+        if not isinstance(record, dict):
+            raise ValueError
+        state = record.get("state")
+        if state in {"building", "failed"}:
+            code = "whole_building" if state == "building" else "whole_failed"
+            raise HTTPException(status_code=404, detail={"code": code, "message": "No whole assembly of this version"})
         recorded_pins = record.get("pins")
         normalized = [{"project_id": x.get("project_id"), "model_id": x.get("model_id"), "version": x.get("version"),
                        "sha256": x.get("sha256"), "assembly_sha256": x.get("assembly_sha256")}
                       for x in recorded_pins] if isinstance(recorded_pins, list) else None
         if normalized != pinned or record.get("program") != CE.PINNED_VERSION:
             raise ValueError
-        if (record.get("state") != "done" or record.get("assembly_sha256") != meta.get("assembly_sha256")
-                or record.get("source_sha256") != source_sha
-                or not whole_path.is_file() or hashlib.sha256(data).hexdigest() != record.get("sha256")
-                or record_path.is_symlink() or whole_path.is_symlink()):
+        if record.get("assembly_sha256") != meta.get("assembly_sha256") or record.get("source_sha256") != source_sha:
             raise ValueError
+        if state != "done" or whole_path.is_symlink() or not whole_path.is_file():
+            raise ValueError
+        data = whole_path.read_bytes()
+        if hashlib.sha256(data).hexdigest() != record.get("sha256"):
+            raise ValueError
+    except HTTPException:
+        raise
     except (OSError, ValueError, TypeError, AttributeError):
         raise HTTPException(status_code=404, detail="No whole assembly of this version")
     raw_name = record.get("name") if isinstance(record.get("name"), str) else ""

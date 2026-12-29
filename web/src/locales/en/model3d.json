@@ -121,6 +121,8 @@
   "project": {
     "tab": "Model editor",
     "source": "Model source",
+    "customerModels": "Customer models",
+    "close": "Close",
     "generated": "Generated",
     "uploaded": "Uploaded",
     "generatedTip": "The 3-D model of the project's linked motor configuration, exactly as Configure shows it.",
@@ -157,6 +159,7 @@
   "fieldMap": {"menuTip": "The quantity to draw. Another one keeps the view.", "fit": "Fit", "fitTip": "Show the whole model. Scroll zooms at the cursor, drag moves, a double click fits.", "max": "Max", "maxTip": "Mark the highest and the lowest value with radius, angle and part. They come from the solved values, not from the colours.", "mesh": "Mesh", "meshTip": "Draw the triangles the values were computed on.", "rangeTip": "The highest and the lowest value drawn. The colour bar may end earlier, so that a single element does not flatten the picture."},
   "cad": {
     "source": "Parametric",
+    "loadFailed": "Model list could not be loaded",
     "sourceTip": "The project's own parametric models, changed in the SolidCraft editor. Every save is a new draft; the published version stays as it is.",
     "model": "Model",
     "add": "Add model",
@@ -199,6 +202,8 @@
     "none": "This project has no parametric model yet.",
     "latest": "Latest",
     "whole": "Whole assembly",
+    "wholeBuilding": "The whole assembly is being prepared",
+    "wholeFailed": "The whole assembly could not be prepared",
     "wholeTip": "Shows this model together with the other models pinned in it",
     "design": "Editor",
     "preparing": "The whole assembly is being prepared",
@@ -206,7 +211,7 @@
     "designTip": "Back to the design in SolidCraft",
     "queueCount": "{waiting} waiting",
     "currentView": "Current view",
-    "assembly": {"title": "Assembly", "save": "Save assembly", "reload": "Reload latest", "stale": "This assembly changed while you were editing.", "restricted": "Some parts are hidden", "restrictedTip": "Some parts are omitted because access is restricted.", "incomplete": "Assembly is incomplete", "incompleteTip": "Some stored geometry is not ready or access changed.", "noView": "No assembly view is available", "parts": "Assembly parts", "part": "Part", "version": "Version", "position": "Position (mm)", "rotation": "Rotation (deg)", "newer": "Newer version exists", "update": "Use newer", "remove": "Remove", "noParts": "No parts pinned", "project": "Project", "model": "Model", "add": "Add part", "invalidPlacement": "Enter finite placement values.", "savePartsFirst": "Save or discard the assembly changes before saving the model."},
+    "assembly": {"title": "Assembly", "back": "Assembly", "usesVersion": "The assembly uses v{version}", "save": "Save assembly", "reload": "Reload latest", "stale": "This assembly changed while you were editing.", "restricted": "Some parts are hidden", "restrictedTip": "Some parts are omitted because access is restricted.", "incomplete": "Assembly is incomplete", "incompleteTip": "Some stored geometry is not ready or access changed.", "noView": "No assembly view is available", "parts": "Assembly parts", "part": "Part", "version": "Version", "position": "Position (mm)", "rotation": "Rotation (deg)", "newer": "Newer version exists", "update": "Use newer", "remove": "Remove", "noParts": "No parts pinned", "project": "Project", "model": "Model", "add": "Add part", "invalidPlacement": "Enter finite placement values.", "savePartsFirst": "Save or discard the assembly changes before saving the model."},
     "build": {"waiting": "The view is waiting in the build queue", "building": "Building the 3-D view", "lost": "The view build was interrupted", "failed": "The 3-D view could not be built", "done": "The 3-D view is ready"}
   }
 }

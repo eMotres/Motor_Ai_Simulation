@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { chooseCadView, guardedCadStore, hasTypedCadChanges, isCadAccessRevoked, designToShow, mayStoreCad } from '../cadViewState.ts';
+import { assemblyPartLabel, chooseCadView, guardedCadStore, hasTypedCadChanges, isCadAccessRevoked, designToShow, mayStoreCad, prepareCadNavigation } from '../cadViewState.ts';
 
 test('the page store callback cannot save whole bytes through turn or frame changes', async () => {
   let state = { whole: true, origin: 'whole', right: 'editing', canSave: true };
@@ -43,6 +43,49 @@ test('access revocation is distinct from a transient network failure', () => {
   for (const status of [401, 403, 404]) assert.equal(isCadAccessRevoked({ status }), true);
   assert.equal(isCadAccessRevoked({ status: 500 }), false);
   assert.equal(isCadAccessRevoked(new TypeError('offline')), false);
+});
+
+test('assembly navigation uses the access-filtered part title without exposing identifiers', () => {
+  assert.equal(assemblyPartLabel({ title: 'Motor', project_title: 'Other project' }), 'Motor');
+  assert.equal(assemblyPartLabel({ title: ' ', project_title: 'Gearbox' }), 'Gearbox');
+  assert.equal(assemblyPartLabel({ title: '', project_title: '' }), 'Part');
+});
+
+test('part navigation resolves access before leaving, then uses the part project and newest model', () => {
+  const page = readFileSync(new URL('../ProjectCadModels.tsx', import.meta.url), 'utf8');
+  assert.match(page, /prepareCadNavigation\(/);
+  assert.match(page, /projectId=\{target\?\.projectId \?\? projectId\}/);
+  assert.match(page, /initialModelId=\{target\?\.modelId \?\? rootId\}/);
+  assert.match(page, /pinnedByAssembly=\{target\?\.pin\}/);
+  assert.match(page, /String\(pinnedByAssembly\)\.padStart\(4, '0'\)/);
+});
+
+test('navigation keeps the old right and design on denial, failed load, or cancelled discard', async () => {
+  const events = [];
+  const load = async () => { events.push('load'); return { models: [{ id: 'motor' }] }; };
+  const visible = (list) => list.models.some((model) => model.id === 'motor');
+  const leave = async () => { events.push('leave'); return true; };
+  assert.deepEqual(await prepareCadNavigation(load, visible, leave), { models: [{ id: 'motor' }] });
+  assert.deepEqual(events, ['load', 'leave']);
+  events.length = 0;
+  assert.equal(await prepareCadNavigation(load, () => false, leave), null);
+  assert.deepEqual(events, ['load']);
+  events.length = 0;
+  assert.equal(await prepareCadNavigation(load, visible, async () => { events.push('cancel'); return false; }), null);
+  assert.deepEqual(events, ['load', 'cancel']);
+  events.length = 0;
+  await assert.rejects(() => prepareCadNavigation(async () => { events.push('load'); throw new Error('offline'); }, visible, leave));
+  assert.deepEqual(events, ['load']);
+  events.length = 0;
+  let activeSource = 'assembly';
+  const sourceAtStart = activeSource;
+  assert.equal(await prepareCadNavigation(async () => {
+    events.push('load'); activeSource = 'another model'; return { models: [{ id: 'motor' }] };
+  }, visible, async () => {
+    if (activeSource !== sourceAtStart) return false;
+    return leave();
+  }), null);
+  assert.deepEqual(events, ['load'], 'a stale switch never releases the newly selected model');
 });
 
 test('typed parameter input counts as unsaved before the SDK revision changes', () => {

@@ -73,6 +73,23 @@ t('writes: what the frame may send', () => {
   for (const [m, re] of F.FRAMED_WRITES) assert.ok(ALLOWED.some(([am, ap]) => am === m && re.test(ap)), `${m} ${re} is not named in this test`);
 });
 
+t('the editor may work on a part in another project within the same frame', () => {
+  const part = '/api/projects/other-project/cad/models/part-2';
+  for (const [method, suffix] of [
+    ['POST', '/right'], ['POST', '/right/release'], ['PUT', ''],
+    ['POST', '/versions/4/packed'], ['POST', '/versions/4/whole'], ['PUT', '/parts'],
+  ]) assert.equal(F.framedWriteAllowed(method, part + suffix), true, `${method} ${suffix}`);
+  for (const [method, suffix] of [
+    ['DELETE', '/right'], ['PUT', '/right/release'], ['PUT', '/versions/4/whole'],
+    ['POST', '/publish'], ['POST', '/projects'], ['PUT', '/versions/4/packed'],
+  ]) assert.equal(F.framedWriteAllowed(method, part + suffix), false, `${method} ${suffix}`);
+  for (const bad of [
+    '/api/projects/other-project/../p1/cad/models/part-2/right',
+    '/api/projects/other-project%2fp1/cad/models/part-2/right',
+    '/api/projects/other-project/cad/models/part-2%5cright',
+  ]) assert.equal(F.framedWriteAllowed('POST', bad), false, bad);
+});
+
 t('writes: everything else opens in a tab of its own', () => {
   for (const [m, p] of OWN_TAB) assert.equal(F.framedWriteAllowed(m, p), false, `${m} ${p}`);
   // an allowed path with another method, a longer path, another spelling

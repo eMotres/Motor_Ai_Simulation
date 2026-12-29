@@ -27,6 +27,21 @@ export function chooseCadView(rows: ReadonlyArray<{ version: number; files: CadV
   return { newest, ready };
 }
 
+/** Stable, compact labels used by the assembly breadcrumb.  The server has
+ * already removed parts the reader cannot open; do not make a second guess in
+ * the client or expose an id in the control row. */
+export function assemblyPartLabel(part: { title?: string; project_title?: string }, fallback = 'Part'): string {
+  return String(part.title ?? '').trim() || String(part.project_title ?? '').trim() || fallback;
+}
+
+/** Resolve the next model while the old design and right are intact. */
+export async function prepareCadNavigation<T>(load: () => Promise<T>, visible: (list: T) => boolean,
+  mayLeave: () => Promise<boolean>): Promise<T | null> {
+  const list = await load();
+  if (!visible(list) || !(await mayLeave())) return null;
+  return list;
+}
+
 /** Which version the editor has to open now: a number or null = nothing to do.
  *  Changed work in the editor is never replaced; a version that is already there is not opened twice. */
 export function designToShow(o: { mayDesign: boolean; whole: boolean; right: string; rightVersion: number; pinnedVersion: number | null; newest: number; basedOn: number;

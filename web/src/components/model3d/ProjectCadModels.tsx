@@ -12,7 +12,7 @@ import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { watchChunkImport } from '../../lib/chunkReload';
 import { holdUnsaved } from '../../lib/unsavedPage';
-import { chooseCadView, designToShow, guardedCadStore, hasTypedCadChanges, isCadAccessRevoked } from './cadViewState';
+import { assemblyPartLabel, chooseCadView, designToShow, guardedCadStore, hasTypedCadChanges, isCadAccessRevoked, prepareCadNavigation } from './cadViewState';
 import { readView, writeView } from '../../lib/viewMemory';
 import { isFramed } from '../../lib/framed';
 import { CadError, NO_RIGHT, WriteRight, cadApi, outcome, type CadModel, type CadModelList, type CadVersion, type MyRight } from '../../modules/development/projectCad';
@@ -84,13 +84,20 @@ const AskDialog: React.FC<{ question: Question | null; onDone: () => void }> = (
   </Dialog>;
 };
 
-const ProjectCadModels: React.FC<{ projectId: string; first: CadModelList; language?: string;
-  /** the row of the page that takes the controls; without it they are a row of their own */ row?: HTMLElement | null }> = ({ projectId, first, language, row = null }) => {
+const ProjectCadModelsInner: React.FC<{ projectId: string; first: CadModelList; language?: string; initialModelId?: string;
+  navigation?: React.ReactNode;
+  staffNavigation?: boolean;
+  navigationChild?: boolean;
+  navigationBusy?: boolean;
+  onNavigationSource?: (model: CadModel | null, parts: Awaited<ReturnType<typeof assemblyApi.get>>['parts']) => void;
+  leaveRef?: React.MutableRefObject<(() => Promise<boolean>) | null>;
+  pinnedByAssembly?: number | null;
+  /** the row of the page that takes the controls; without it they are a row of their own */ row?: HTMLElement | null }> = ({ projectId, first, language, initialModelId, navigation, staffNavigation = false, navigationChild = false, navigationBusy = false, onNavigationSource, leaveRef, pinnedByAssembly, row = null }) => {
   const { t } = useTranslation('model3d');
   const pickKey = `project.cad.pick.${projectId}`;
   const [capable] = useState(editorSupported);
   const [list, setList] = useState(first);
-  const [picked, setPicked] = useState(() => { const kept = readView(pickKey, (raw) => (typeof raw === 'string' ? raw : null)); return first.models.some((m) => m.id === kept) ? kept! : first.models[0]?.id ?? ''; });
+  const [picked, setPicked] = useState(() => { const kept = initialModelId ?? readView(pickKey, (raw) => (typeof raw === 'string' ? raw : null)); return first.models.some((m) => m.id === kept) ? kept! : first.models[0]?.id ?? ''; });
   const [versions, setVersions] = useState<CadVersion[]>([]);
   const [right, setRight] = useState<MyRight>(NO_RIGHT);
   const [basedOn, setBasedOn] = useState(0);        // the version the design in the editor was made from; 0 = the editor is closed
@@ -125,14 +132,16 @@ const ProjectCadModels: React.FC<{ projectId: string; first: CadModelList; langu
   const attemptedHolder = useRef<WriteRight | null>(null);
   // beside the chat the model shows by itself: there editing starts when the pointer comes to it, so that reading a room keeps nobody waiting
   const [near, setNear] = useState(() => !isFramed());
-  const [wholeOf, setWholeOf] = useState('');        // an explicit choice to edit only this version's own design
+  const [wholeOf, setWholeOf] = useState(() => navigationChild ? `own:${projectId}\u0000${initialModelId ?? ''}` : '');        // child opens its own newest parametric design
   const [hands, setHands] = useState(true);           // false after "Stop editing": the pointer alone does not take the right again
   const [pins, setPins] = useState<{ key: string; count: number | null } | null>(null);
   const wholeRef = useRef(false);
   const originRef = useRef<'own' | 'whole' | 'unknown'>('unknown');
   const [origin, setOrigin] = useState<'own' | 'whole' | 'unknown'>('unknown');
   const [preparing, setPreparing] = useState(false);
+  const [wholeBuildState, setWholeBuildState] = useState<'building' | 'failed' | null>(null);
   const [pinnedVersion, setPinnedVersion] = useState<number | null>(null);
+  const [assemblyParts, setAssemblyParts] = useState<Awaited<ReturnType<typeof assemblyApi.get>>['parts']>([]);
   const pinnedRef = useRef<number | null>(null);
   const selectionSeq = useRef(0);
   useEffect(() => () => { selectionSeq.current += 1; }, []);
@@ -145,6 +154,7 @@ const ProjectCadModels: React.FC<{ projectId: string; first: CadModelList; langu
   versionsRef.current = versionsOwner.current === picked ? versions : [];
 
   const model = useMemo(() => list.models.find((m) => m.id === picked) ?? null, [list, picked]);
+  useEffect(() => { onNavigationSource?.(model, assemblyParts); }, [model, assemblyParts, onNavigationSource]);
   const newest = Math.max(model?.version ?? 0, right.version);
   const typedUnsaved = hasTypedCadChanges(typed, parameters);
   const ownSourceUnsaved = dirty || state.pending || typedUnsaved;
@@ -288,6 +298,25 @@ const ProjectCadModels: React.FC<{ projectId: string; first: CadModelList; langu
     return () => { live = false; window.clearInterval(timer); };
   }, [mayDesign, projectId, picked, partsVersion]);
 
+  // Keep the breadcrumb sourced from the same access-filtered assembly call as
+  // the scene.  A failed or restricted call deliberately yields no names.
+  useEffect(() => {
+    setAssemblyParts([]);
+    if (!staffNavigation || !picked || partsVersion <= 0) return undefined;
+    let live = true;
+    let checking = false;
+    const probe = () => {
+      if (checking) return;
+      checking = true;
+      void assemblyApi.get(projectId, picked, partsVersion).then((assembly) => {
+        if (live) setAssemblyParts(assembly.parts);
+      }).catch(() => { if (live) setAssemblyParts([]); }).finally(() => { checking = false; });
+    };
+    probe();
+    const timer = window.setInterval(probe, STATUS_MS);
+    return () => { live = false; window.clearInterval(timer); };
+  }, [staffNavigation, projectId, picked, partsVersion]);
+
   useEffect(() => {
     if (whole && basedOn > 0 && originRef.current !== 'whole' && !localUnsaved) setWish({ version: String(basedOn) });
   }, [whole, assemblyKey]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -302,8 +331,9 @@ const ProjectCadModels: React.FC<{ projectId: string; first: CadModelList; langu
       checking = true;
       try {
         await cadApi.whole(projectId, picked, basedOn);
-        if (live && key === activeSelection.current && wholeRef.current) setWish({ version: String(basedOn) });
+        if (live && key === activeSelection.current && wholeRef.current) { setWholeBuildState(null); setWish({ version: String(basedOn) }); }
       } catch (e) {
+        if (live && e instanceof CadError && e.status === 404) setWholeBuildState(e.code === 'whole_failed' ? 'failed' : 'building');
         if (live && isCadAccessRevoked(e) && (e as CadError).status !== 404) setPreparing(false);
       } finally { checking = false; }
     };
@@ -328,6 +358,12 @@ const ProjectCadModels: React.FC<{ projectId: string; first: CadModelList; langu
     if (agreed && assemblyDirtyRef.current) resetAssemblyDraft();
     return agreed;
   };
+  if (leaveRef) leaveRef.current = async () => {
+    if (working || !(await discard())) return false;
+    await holder.current?.leave();
+    return true;
+  };
+  useEffect(() => () => { if (leaveRef) leaveRef.current = null; }, [leaveRef]);
   const openVersion = (n: number) => { touched.current = false; setDirty(false); setTyped({}); setBasedOn(n); setWish({ version: String(n) }); };
   const close = (keepMessage = false) => { setBasedOn(0); setWish(null); setState({ phase: 'idle', busy: false, pending: false }); setParameters([]); setTyped({}); setDirty(false); setNote(''); if (!keepMessage) setTold(''); setError(''); };
 
@@ -379,11 +415,11 @@ const ProjectCadModels: React.FC<{ projectId: string; first: CadModelList; langu
     const askPacked = () => cadApi.packed(projectId, selected, number, turn());
     const ask = requestedWhole ? askWhole : askPacked;
     // 404: this version has no copy with finished bodies, the design itself is opened.
-    let packed = await ask().catch((e) => { if (e instanceof CadError && e.status === 404) { if (requestedWhole && key === activeSelection.current) setPreparing(true); return null; } throw e; });
+    let packed = await ask().catch((e) => { if (e instanceof CadError && e.status === 404) { if (requestedWhole && key === activeSelection.current) { setPreparing(true); setWholeBuildState(e.code === 'whole_failed' ? 'failed' : 'building'); } return null; } throw e; });
     const packedWhole = requestedWhole && !!packed;
     if (requestedWhole && !packed) packed = await askPacked().catch((e) => { if (e instanceof CadError && e.status === 404) return null; throw e; });
     const source = () => cadApi.open(projectId, selected, number, turn());
-    if (packed) { if (packedWhole && key === activeSelection.current) setPreparing(false); const refill = packedWhole ? askWhole : askPacked; return { title: packed.title, version: String(packed.number), whole: packedWhole, file: packed.path.split('/').pop(), name: packed.name,
+    if (packed) { if (packedWhole && key === activeSelection.current) { setPreparing(false); setWholeBuildState(null); } const refill = packedWhole ? askWhole : askPacked; return { title: packed.title, version: String(packed.number), whole: packedWhole, file: packed.path.split('/').pop(), name: packed.name,
       link: addressOf(packed.path, () => refill().then((again) => again.path)), source: () => source().then((got) => got.text) };
     }
     const got = await source();
@@ -477,10 +513,11 @@ const ProjectCadModels: React.FC<{ projectId: string; first: CadModelList; langu
   };
 
   const controls = <>
-      {list.models.length > 0 && <Select size="small" value={picked} disabled={working} onChange={(e) => void pick(String(e.target.value))} inputProps={{ 'aria-label': t('cad.model') }} sx={{ minWidth: 90, flexShrink: 1 }}>
+      {navigation}
+      {!navigationChild && list.models.length > 0 && <Select size="small" value={picked} disabled={working || navigationBusy} onChange={(e) => void pick(String(e.target.value))} inputProps={{ 'aria-label': t('cad.model') }} sx={{ minWidth: 90, flexShrink: 1 }}>
         {list.models.map((m) => <MenuItem key={m.id} value={m.id} sx={{ fontSize: 13 }}>{m.title}</MenuItem>)}
       </Select>}
-      {list.can_edit && <Tooltip title={t('cad.add')}><span><IconButton size="small" disabled={working} onClick={() => setAdding(true)} aria-label={t('cad.add')} data-testid="cad-add"><AddIcon sx={{ fontSize: 20 }} /></IconButton></span></Tooltip>}
+      {!navigationChild && list.can_edit && <Tooltip title={t('cad.add')}><span><IconButton size="small" disabled={working || navigationBusy} onClick={() => setAdding(true)} aria-label={t('cad.add')} data-testid="cad-add"><AddIcon sx={{ fontSize: 20 }} /></IconButton></span></Tooltip>}
       {model && <><Tooltip title={t('cad.statusTip', { waiting: model.right.waiting })}><Chip size="small" data-testid="cad-status" {...status(model)} /></Tooltip>
         {model.right.waiting > 0 && <Chip size="small" variant="outlined" data-testid="cad-queue-count" label={t('cad.queueCount', { waiting: model.right.waiting })} />}</>}
       {model && capable && list.can_edit && (whole || right.state === 'none' || right.state === 'lost') && <Button size="small" variant="contained" sx={btn} disabled={working} onClick={() => void edit()} data-testid="cad-edit">{t(right.state === 'lost' ? 'cad.askAgain' : 'cad.edit')}</Button>}
@@ -503,14 +540,15 @@ const ProjectCadModels: React.FC<{ projectId: string; first: CadModelList; langu
     {told && now !== 'rescue' && <Alert severity="success" onClose={() => setTold('')} sx={{ fontSize: 12.5 }} data-testid="cad-told">{told}</Alert>}
     {now === 'rescue' && origin === 'own' && !whole && <Alert severity="warning" data-testid="cad-rescue" sx={{ fontSize: 12.5 }}
       action={<Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5 }}>
-        <Button size="small" color="inherit" sx={btn} disabled={working} onClick={() => void keepAsModel()} data-testid="cad-keep-model">{t('cad.keepModel')}</Button>
+        {!navigationChild && <Button size="small" color="inherit" sx={btn} disabled={working} onClick={() => void keepAsModel()} data-testid="cad-keep-model">{t('cad.keepModel')}</Button>}
         <Button size="small" color="inherit" sx={btn} disabled={working} onClick={() => void keepAsFile()} data-testid="cad-keep-file">{t('cad.keepFile')}</Button>
       </Box>}>
       {t(basedOn !== newest ? 'cad.stale' : right.state === 'waiting' ? 'cad.changedWaiting' : 'cad.changedNoRight', { version: newest })}
     </Alert>}
     {!model && <Typography sx={{ fontSize: 13, color: 'var(--text-3)' }}>{t('cad.none')}</Typography>}
     {basedOn > 0 && model && !capable && <Alert severity="info" sx={{ fontSize: 12.5 }}>{t('cad.computer')}</Alert>}
-    {whole && preparing && origin === 'own' && <Alert severity="info" data-testid="cad-whole-preparing">{t('cad.preparing')}</Alert>}
+    {whole && preparing && origin === 'own' && <Alert severity={wholeBuildState === 'failed' ? 'error' : 'info'} data-testid="cad-whole-preparing">{wholeBuildState === 'failed' ? t('cad.wholeFailed') : wholeBuildState === 'building' ? t('cad.wholeBuilding') : t('cad.preparing')}</Alert>}
+    {pinnedByAssembly !== null && pinnedByAssembly !== undefined && newest > pinnedByAssembly && <Typography data-testid="cad-pinned-version" sx={{ fontSize: 12.5 }}>{t('cad.assembly.usesVersion', { version: String(pinnedByAssembly).padStart(4, '0') })}</Typography>}
     {basedOn > 0 && model && mayDesign && <Box data-testid="cad-design" onPointerEnter={near || pinned !== 0 ? undefined : () => setNear(true)} onPointerMove={near || pinned !== 0 ? undefined : () => setNear(true)} sx={{ display: 'flex', flexDirection: { xs: 'column', sm: 'row' }, height: 'calc(100vh - 172px)', '@supports (height: 100dvh)': { height: 'calc(100dvh - 172px)' }, minHeight: 420, border: '1px solid var(--line-soft)', borderRadius: 1.5, overflow: 'hidden' }}>
       <Box sx={{ flex: 1, minWidth: 0, minHeight: { xs: 240, sm: 0 } }}>
         <Suspense fallback={<CircularProgress size={18} />}>
@@ -556,6 +594,92 @@ const ProjectCadModels: React.FC<{ projectId: string; first: CadModelList; langu
     <AskDialog question={question} onDone={() => setQuestion(null)} />
     <NewModelDialog open={adding} busy={busy} onClose={() => setAdding(false)} onSubmit={(a, b, c) => void add(a, b, c)} />
   </Box>;
+};
+
+/** Navigation stays mounted while each project's editor is replaced.  The part list
+ * is supplied only by the assembly endpoint, which filters inaccessible projects. */
+const ProjectCadModels: React.FC<{ projectId: string; first: CadModelList; language?: string; staff: boolean; row?: HTMLElement | null }> = ({ projectId, first, language, staff, row = null }) => {
+  const { t } = useTranslation('model3d');
+  const [rootModel, setRootModel] = useState<CadModel | null>(() => {
+    const remembered = readView(`project.cad.pick.${projectId}`, (raw) => typeof raw === 'string' ? raw : null);
+    return first.models.find((model) => model.id === remembered) ?? first.models[0] ?? null;
+  });
+  const [rootList, setRootList] = useState(first);
+  const [parts, setParts] = useState<Awaited<ReturnType<typeof assemblyApi.get>>['parts']>([]);
+  const [target, setTarget] = useState<{ projectId: string; modelId: string; first: CadModelList; pin: number | null; instance: number } | null>(null);
+  const [switchError, setSwitchError] = useState('');
+  const [switching, setSwitching] = useState(false);
+  const switchingRef = useRef(false);
+  const leaveRef = useRef<(() => Promise<boolean>) | null>(null);
+  const sequence = useRef(0);
+  const rootId = rootModel?.id ?? first.models[0]?.id ?? '';
+  const activeRootId = useRef(rootId);
+  activeRootId.current = rootId;
+  const rootVersion = rootModel?.version ?? first.models[0]?.version ?? 0;
+  const onNavigationSource = useCallback((model: CadModel | null, visible: Awaited<ReturnType<typeof assemblyApi.get>>['parts']) => {
+    setRootModel(model);
+    setParts(visible);
+  }, []);
+  useEffect(() => {
+    if (!staff || !target || !rootId || rootVersion <= 0) return undefined;
+    let live = true;
+    let checking = false;
+    const probe = () => {
+      if (checking) return;
+      checking = true;
+      void cadApi.list(projectId).then((list) => {
+        if (!live) return;
+        const current = list.models.find((model) => model.id === rootId);
+        if (!current) { setRootModel(null); setParts([]); return; }
+        setRootModel(current);
+        return assemblyApi.get(projectId, rootId, current.version).then((assembly) => {
+          if (live) setParts(assembly.parts);
+        });
+      }).catch(() => { if (live) setParts([]); }).finally(() => { checking = false; });
+    };
+    probe();
+    const timer = window.setInterval(probe, STATUS_MS);
+    return () => { live = false; window.clearInterval(timer); };
+  }, [staff, target, projectId, rootId, rootVersion]);
+  useEffect(() => () => { sequence.current += 1; }, [projectId]);
+  const navigate = async (part: { project_id: string; model_id: string; version: number } | null, instance = 0) => {
+    if (!staff || switchingRef.current) return;
+    const seq = ++sequence.current;
+    const sourceRootId = rootId;
+    switchingRef.current = true;
+    setSwitching(true); setSwitchError('');
+    try {
+      const nextProject = part?.project_id ?? projectId;
+      const nextModel = part?.model_id ?? rootId;
+      if (!nextModel || (part === null && !target) || (part !== null && target?.projectId === nextProject && target.modelId === nextModel && target.instance === instance)) return;
+      // Resolve access and the exact model before asking the current editor to leave.
+      const nextList = await prepareCadNavigation(
+        () => cadApi.list(nextProject),
+        (list) => list.models.some((candidate) => candidate.id === nextModel),
+        async () => seq === sequence.current && sourceRootId === activeRootId.current && !!(await leaveRef.current?.()),
+      );
+      if (!nextList) return;
+      if (seq !== sequence.current) return;
+      if (!part) setRootList(nextList);
+      setTarget(part ? { projectId: nextProject, modelId: nextModel, first: nextList, pin: part.version, instance } : null);
+    } catch (e) { if (seq === sequence.current) setSwitchError(text(e)); }
+    finally { switchingRef.current = false; if (seq === sequence.current) setSwitching(false); }
+  };
+  const navigation = staff && (parts.length > 0 || target) && <Box data-testid="cad-part-nav" sx={{ display: 'flex', alignItems: 'center', gap: 0.25, flexShrink: 0 }}>
+    <Button size="small" sx={btn} variant={!target ? 'contained' : 'text'} aria-current={!target ? 'page' : undefined} disabled={switching} onClick={() => void navigate(null)} data-testid="cad-part-assembly">{t('cad.assembly.back')}</Button>
+    {parts.map((part, index) => <Button key={`${part.project_id}:${part.model_id}:${index}`} size="small" sx={btn}
+      variant={target?.projectId === part.project_id && target.modelId === part.model_id && target.instance === index ? 'contained' : 'text'}
+      aria-current={target?.projectId === part.project_id && target.modelId === part.model_id && target.instance === index ? 'page' : undefined}
+      disabled={switching}
+      onClick={() => void navigate(part, index)} data-testid={`cad-part-${part.model_id}-${index}`}>{assemblyPartLabel(part, t('cad.assembly.part'))}</Button>)}
+  </Box>;
+  return <>
+    {switchError && <Alert severity="error" onClose={() => setSwitchError('')} sx={{ fontSize: 12.5 }}>{switchError}</Alert>}
+    <ProjectCadModelsInner key={target ? `${target.projectId}:${target.modelId}:${target.instance}` : `root:${projectId}`} projectId={target?.projectId ?? projectId}
+      first={target?.first ?? rootList} initialModelId={target?.modelId ?? rootId} pinnedByAssembly={target?.pin} language={language} row={row}
+      navigation={navigation || <></>} staffNavigation={staff && !target} navigationChild={!!target} navigationBusy={switching}
+      onNavigationSource={target ? undefined : onNavigationSource} leaveRef={leaveRef} />
+  </>;
 };
 
 export default ProjectCadModels;

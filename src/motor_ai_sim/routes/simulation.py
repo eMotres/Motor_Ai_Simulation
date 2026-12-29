@@ -8684,14 +8684,14 @@ def _mech_loss_fields(sbres: dict, *, geo_override: Optional[dict],
     missing_cards = []
     try:
         if _BACKGROUND_RUN.get():
-            return {"bearings_status": "not_asked"}
+            return {}
         # "Is this the motor on screen?" — the same resolved-fingerprint test
         # `get_fem_transient` uses for the field snapshot and the persisted last
         # run, so the three can never disagree about which runs are the user's.
         if geo_override:
             fp = sbres.get("geo_fingerprint") or _geometry_fingerprint(geo_override)
             if not _geo_fp_module().same(fp, _geometry_fingerprint(None)):
-                return {"bearings_status": "not_asked"}
+                return {}
         from motor_ai_sim import mech_losses as _ml
 
         assignment, _die, _cfg = _ml.machine_bearings()
@@ -8732,8 +8732,7 @@ def _mech_loss_fields(sbres: dict, *, geo_override: Optional[dict],
                     str(assignment[end]["card"]) for end in ("A", "B")
                     if isinstance(assignment.get(end), dict) and assignment[end].get("card")))}
     if not mech:
-        return ({"bearings_status": "not_asked"}
-                if not (rpm and float(rpm) > 0.0) else {})
+        return {}
 
     p_brg = float(mech.get("P_bearings_W") or 0.0)
     p_wind = float(mech.get("P_windage_W") or 0.0)

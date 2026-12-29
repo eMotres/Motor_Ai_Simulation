@@ -38,6 +38,16 @@ def _bind_die(model_path, die="synthetic_die"):
     path.write_text(json.dumps(record), encoding="utf-8")
 
 
+def _set_first(model_path, text):
+    import hashlib
+    source = model_path / "v0001.sc"
+    source.write_text(text, encoding="utf-8")
+    note_path = source.with_suffix(".meta.json")
+    note = json.loads(note_path.read_text(encoding="utf-8")) if note_path.exists() else {}
+    note["sha256"] = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    note_path.write_text(json.dumps(note), encoding="utf-8")
+
+
 def _catalogue(monkeypatch, **geometry):
     monkeypatch.setattr(CE, "_profile_catalogue", lambda _model, config_name=None: ({"geometry": geometry}, None))
     CE._differs_seen.clear()
@@ -45,6 +55,26 @@ def _catalogue(monkeypatch, **geometry):
 
 def _listed(client, headers, route="/api/cad-editor/models/synthetic"):
     return {v["number"]: v.get("profile_differs") for v in client.get(route + "/history", headers=headers).json()["versions"]}
+
+
+def test_admin_unlock_agent_stores_and_names_both(gated, monkeypatch):
+    """An issuer unlocks once; an authorized agent consumes it and is audited."""
+    client, model, who = gated
+    (model / "v0001.sc").write_text(motor(40), encoding="utf-8")
+    _catalogue(monkeypatch, stator_diameter=40)
+    route = "/api/cad-editor/models/synthetic"
+    assert client.post(route + "/profile-unlock", headers=who["owner"],
+                      json={"die": "d", "reason": "Profile review"}).status_code == 200
+    saved = client.put(route, headers=who["agent"],
+                       json={"based_on": "v0001.sc", "text": motor(41), "note": "agent change",
+                             "session": "worker-1"})
+    assert saved.status_code == 200, saved.text
+    note = CE._meta(model / "v0002.sc")["profile_unlock"]
+    assert note["who"] == "owner@example.test"
+    assert note["stored_by"] == "agent1@example.test" and note["stored_by_agent"] is True
+    assert note["stored_as"] == "worker-1 (agent1@example.test)"
+    audit = json.loads((model / "profile_audit.json").read_text(encoding="utf-8"))[-1]
+    assert audit["who"] == "owner@example.test" and audit["stored_by"] == "agent1@example.test"
 
 
 def test_other_sketches_with_equal_values_are_no_catalogue_difference(gated, monkeypatch):
@@ -423,3 +453,312 @@ def test_unreadable_base_refuses_page_and_assembly_pins(assembly_client):
                          json={"ticket": write_ticket, "based_on": 1, "parts": []})
     assert pins.status_code == 409 and "base version" in pins.text.lower()
     assert not (path / "v0002.sc").exists()
+
+
+def test_agent_grant_scope_and_one_use(gated, monkeypatch):
+    client, model, who = gated
+    (model / "v0001.sc").write_text(motor(40), encoding="utf-8")
+    route = "/api/cad-editor/models/synthetic"
+    grant = client.post(route + "/profile-unlock", headers=who["owner"],
+                        json={"die": "d", "reason": "Review"})
+    assert grant.status_code == 200
+    assert client.get(route + "/profile", headers=who["agent"]).json()["unlock_expires_at"] == grant.json()["expires_at"]
+    assert profile_unlock.current(model, {"email": "agent1@example.test", "agent": True}, "other", "v0001.sc") is None
+    assert profile_unlock.current(model, {"email": "agent1@example.test", "agent": True}, "d", "v0002.sc") is None
+    assert profile_unlock.current(model, {"email": "agent1@example.test", "agent": True}, "d", "v0001.sc", "model") is None
+    first = client.put(route, headers=who["agent"], json={"based_on": "v0001.sc", "text": motor(40), "note": "same"})
+    assert first.status_code == 200, first.text
+    assert json.loads((model / ".profile-unlock.json").read_text())["used"] is True
+    second = client.put(route, headers=who["agent"], json={"based_on": "v0002.sc", "text": motor(41), "note": "change"})
+    assert second.status_code == 409 and second.json()["detail"]["code"] == "profile_locked"
+    assert client.get(route + "/profile", headers=who["agent"]).json()["unlock_expires_at"] is None
+
+
+def test_issuer_registry_revocation_fails_closed(gated, monkeypatch):
+    client, model, who = gated
+    (model / "v0001.sc").write_text(motor(40), encoding="utf-8")
+    route = "/api/cad-editor/models/synthetic"
+    assert client.post(route + "/profile-unlock", headers=who["owner"],
+                       json={"die": "d", "reason": "Review"}).status_code == 200
+    original = users._load
+    for record in ({"role": "admin", "disabled": True}, {"role": "engineer"},
+                   {"role": "admin", "kind": "agent"}, None):
+        def registry(record=record):
+            value = original()
+            if record is None:
+                value.pop("owner@example.test", None)
+            else:
+                value["owner@example.test"] = record
+            return value
+        with monkeypatch.context() as patch:
+            patch.setattr(users, "_load", registry)
+            refused = client.put(route, headers=who["agent"],
+                                 json={"based_on": "v0001.sc", "text": motor(41), "note": "change"})
+        assert refused.status_code == 409 and refused.json()["detail"]["code"] == "profile_locked"
+        assert not (model / "v0002.sc").exists()
+    with monkeypatch.context() as patch:
+        patch.setattr(users, "_load", lambda: (_ for _ in ()).throw(OSError("registry unavailable")))
+        assert profile_unlock.current(model, {"email": "agent1@example.test"}, "d", "v0001.sc") is None
+    assert json.loads((model / ".profile-unlock.json").read_text())["used"] is False
+
+
+def test_agent_audit_failure_keeps_grant(gated, monkeypatch):
+    client, model, who = gated
+    (model / "v0001.sc").write_text(motor(40), encoding="utf-8")
+    route = "/api/cad-editor/models/synthetic"
+    assert client.post(route + "/profile-unlock", headers=who["owner"],
+                       json={"die": "d", "reason": "Review"}).status_code == 200
+    with monkeypatch.context() as patch:
+        patch.setattr(CE, "_profile_audit", lambda *_args, **_kw: (_ for _ in ()).throw(OSError("audit failed")))
+        refused = client.put(route, headers=who["agent"],
+                             json={"based_on": "v0001.sc", "text": motor(41), "note": "change"})
+    assert refused.status_code == 503 and not (model / "v0002.sc").exists()
+    assert json.loads((model / ".profile-unlock.json").read_text())["used"] is False
+    assert client.put(route, headers=who["agent"],
+                      json={"based_on": "v0001.sc", "text": motor(41), "note": "change"}).status_code == 200
+
+
+def test_project_poll_shows_expiry_only_to_editors(client, monkeypatch):
+    mid = new(client, text=motor(40), title="Synthetic motor")
+    folder = client.models / mid
+    _bind_die(folder, "synthetic_die")
+    monkeypatch.setattr(users, "_load", lambda: {"admin@example.test": {"role": "admin", "kind": "person"}})
+    route = "/api/cad-editor/models/" + mid
+    granted = client.post(route + "/profile-unlock", headers={"Authorization": "Bearer admin"},
+                          json={"die": "synthetic_die", "reason": "Review"})
+    assert granted.status_code == 200, granted.text
+    editor = call(client, "admin", "GET").json()["models"][0]
+    assert editor["profile"] == {"unlock_expires_at": granted.json()["expires_at"]}
+    reader = call(client, "customer", "GET")
+    assert reader.status_code == 200
+    assert "profile" not in reader.json()["models"][0]
+    assert save(client, mid, 1, motor(41), who="admin").status_code == 200
+    assert call(client, "admin", "GET").json()["models"][0]["profile"] == {"unlock_expires_at": None}
+
+
+def test_project_agent_save_audits_both_people_and_ignores_forged_body(gated):
+    client, model, who = gated
+    project_model = model.parent.parent / "project_models" / "prj-example"
+    _set_first(project_model, motor(40))
+    route = "/api/cad-editor/models/prj-example"
+    grant = client.post(route + "/profile-unlock", headers=who["owner"],
+                        json={"unlock_name": "Example plate", "reason": "Review"})
+    assert grant.status_code == 200, grant.text
+    saved = client.put(route, headers=who["agent"],
+                       json={"based_on": "v0001.sc", "text": motor(41), "note": "change",
+                             "session": "worker-1", "stored_by": "forged@example.test"})
+    assert saved.status_code == 200, saved.text
+    note = CE._meta(project_model / "v0002.sc")["profile_unlock"]
+    assert note["who"] == "owner@example.test"
+    assert note["stored_by"] == "agent1@example.test"
+    assert note["stored_by_agent"] is True
+    assert note["stored_as"] == "worker-1 (agent1@example.test)"
+    assert note["unlocked_at"]
+    audit = json.loads((project_model / "profile_audit.json").read_text(encoding="utf-8"))[-1]
+    assert audit["who"] == note["who"] and audit["stored_by"] == note["stored_by"]
+    rows = [json.loads(line) for line in (model.parent.parent.parent / "projects" / "example-project" / "audit.jsonl").read_text().splitlines()]
+    profile_rows = [row for row in rows if row["action"] == "cad.profile_change"]
+    assert len(profile_rows) == 1 and profile_rows[0]["actor_email"] == "agent1@example.test"
+    details = profile_rows[0]["details"]
+    assert all(details[key] == note[key] for key in ("who", "unlocked_at", "stored_by", "stored_by_agent", "stored_as"))
+
+
+def test_another_administrator_consumes_and_is_named(gated):
+    client, model, who = gated
+    (model / "v0001.sc").write_text(motor(40), encoding="utf-8")
+    users.create_user("second@example.test", "password-second", role="admin")
+    second = {"Authorization": "Bearer " + users.issue_token("second@example.test")}
+    route = "/api/cad-editor/models/synthetic"
+    assert client.post(route + "/profile-unlock", headers=who["owner"],
+                       json={"die": "d", "reason": "Review"}).status_code == 200
+    saved = client.put(route, headers=second, json={"based_on": "v0001.sc", "text": motor(41)})
+    assert saved.status_code == 200, saved.text
+    note = CE._meta(model / "v0002.sc")["profile_unlock"]
+    assert note["who"] == "owner@example.test" and note["stored_by"] == "second@example.test"
+    assert note["stored_by_agent"] is False and note["stored_as"] == "second@example.test"
+
+
+def test_agent_return_of_older_profile_needs_fresh_grant(gated):
+    client, model, who = gated
+    (model / "v0001.sc").write_text(motor(40), encoding="utf-8")
+    route = "/api/cad-editor/models/synthetic"
+    assert client.post(route + "/profile-unlock", headers=who["owner"],
+                       json={"die": "d", "reason": "First"}).status_code == 200
+    assert client.put(route, headers=who["agent"],
+                      json={"based_on": "v0001.sc", "text": motor(41), "note": "first"}).status_code == 200
+    refused = client.post(route + "/return", headers=who["agent"],
+                          json={"version": "v0001.sc", "based_on": "v0002.sc"})
+    assert refused.status_code == 409 and refused.json()["detail"]["code"] == "profile_locked"
+    assert client.post(route + "/profile-unlock", headers=who["owner"],
+                       json={"die": "d", "reason": "Return"}).status_code == 200
+    returned = client.post(route + "/return", headers=who["agent"],
+                           json={"version": "v0001.sc", "based_on": "v0002.sc"})
+    assert returned.status_code == 200, returned.text
+    note = CE._meta(model / "v0003.sc")["profile_unlock"]
+    assert note["who"] == "owner@example.test" and note["stored_by"] == "agent1@example.test"
+
+
+def test_project_access_refusal_does_not_consume_unlock(gated):
+    client, model, who = gated
+    project_model = model.parent.parent / "project_models" / "prj-example"
+    _set_first(project_model, motor(40))
+    route = "/api/cad-editor/models/prj-example"
+    assert client.post(route + "/profile-unlock", headers=who["owner"],
+                       json={"unlock_name": "Example plate", "reason": "Review"}).status_code == 200
+    before = (project_model / ".profile-unlock.json").read_bytes()
+    signed_out = client.put(route, json={"based_on": "v0001.sc", "text": motor(41)})
+    assert signed_out.status_code == 401
+    denied = client.put(route, headers=who["plain agent"],
+                        json={"based_on": "v0001.sc", "text": motor(41), "note": "change"})
+    assert denied.status_code in (403, 404)
+    assert (project_model / ".profile-unlock.json").read_bytes() == before
+    assert not (project_model / "v0002.sc").exists()
+
+
+def test_browser_write_right_refuses_agent_then_grant_survives(gated):
+    from motor_ai_sim.development import cad_write_right as right
+    client, model, who = gated
+    project_model = model.parent.parent / "project_models" / "prj-example"
+    _set_first(project_model, motor(40))
+    route = "/api/cad-editor/models/prj-example"
+    assert client.post(route + "/profile-unlock", headers=who["owner"],
+                       json={"unlock_name": "Example plate", "reason": "Review"}).status_code == 200
+    ticket = right.take("prj-example", "owner@example.test")["ticket"]
+    body = {"based_on": "v0001.sc", "text": motor(41), "note": "agent change"}
+    refused = client.put(route, headers=who["agent"], json=body)
+    assert refused.status_code == 409 and "active write right" in refused.text.lower()
+    assert json.loads((project_model / ".profile-unlock.json").read_text())["used"] is False
+    right.release("prj-example", "owner@example.test", ticket)
+    saved = client.put(route, headers=who["agent"], json=body)
+    assert saved.status_code == 200, saved.text
+
+
+def test_two_savers_consume_one_version(gated):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    client, model, who = gated
+    (model / "v0001.sc").write_text(motor(40), encoding="utf-8")
+    route = "/api/cad-editor/models/synthetic"
+    assert client.post(route + "/profile-unlock", headers=who["owner"],
+                       json={"die": "d", "reason": "Review"}).status_code == 200
+    start = Barrier(2)
+    def save_once(value):
+        start.wait()
+        return client.put(route, headers=who["agent"],
+                          json={"based_on": "v0001.sc", "text": motor(value), "note": "change"})
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        responses = list(pool.map(save_once, (41, 42)))
+    assert sorted(response.status_code for response in responses) == [200, 409]
+    assert sorted(path.name for path in model.glob("v????.sc")) == ["v0001.sc", "v0002.sc"]
+    assert json.loads((model / ".profile-unlock.json").read_text())["used"] is True
+
+
+def test_assembly_save_consumes_grant_without_locked_change(client, monkeypatch):
+    mid = new(client, text=motor(40), title="Synthetic motor")
+    folder = client.models / mid
+    _bind_die(folder, "synthetic_die")
+    monkeypatch.setattr(users, "_load", lambda: {"admin@example.test": {"role": "admin", "kind": "person"}})
+    route = "/api/cad-editor/models/" + mid
+    assert client.post(route + "/profile-unlock", headers={"Authorization": "Bearer admin"},
+                       json={"die": "synthetic_die", "reason": "Review"}).status_code == 200
+    result = call(client, "admin", "PUT", f"/{mid}/parts",
+                  json={"ticket": ticket(client, mid), "based_on": 1, "parts": [], "note": "assembly"})
+    assert result.status_code == 200, result.text
+    assert json.loads((folder / ".profile-unlock.json").read_text())["used"] is True
+
+
+def test_route_access_denial_happens_before_unlock_lookup(client, monkeypatch):
+    mid = new(client, text=motor(40), title="Synthetic motor")
+    folder = client.models / mid
+    _bind_die(folder, "synthetic_die")
+    monkeypatch.setattr(users, "_load", lambda: {"admin@example.test": {"role": "admin", "kind": "person"}})
+    route = "/api/cad-editor/models/" + mid
+    accounts = (None, "customer", "factory", "outsider")
+    baseline = {account: call(client, account, "PUT", f"/{mid}",
+                              json={"based_on": "v0001.sc", "text": motor(41)}) for account in accounts}
+    assert all(response.status_code in (401, 403, 404) for response in baseline.values())
+    assert client.post(route + "/profile-unlock", headers={"Authorization": "Bearer admin"},
+                       json={"die": "synthetic_die", "reason": "Review"}).status_code == 200
+    before = (folder / ".profile-unlock.json").read_bytes()
+    with monkeypatch.context() as patch:
+        patch.setattr(profile_unlock, "current", lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("unlock consulted")))
+        for account in accounts:
+            response = call(client, account, "PUT", f"/{mid}", json={"based_on": "v0001.sc", "text": motor(41)})
+            assert (response.status_code, response.json()) == (baseline[account].status_code, baseline[account].json())
+    assert (folder / ".profile-unlock.json").read_bytes() == before
+
+
+def test_agent_expiry_other_model_and_unknown_saver(gated, monkeypatch):
+    from fastapi import HTTPException
+    import pytest
+    client, model, who = gated
+    (model / "v0001.sc").write_text(motor(40), encoding="utf-8")
+    route = "/api/cad-editor/models/synthetic"
+    grant = client.post(route + "/profile-unlock", headers=who["owner"],
+                        json={"die": "d", "reason": "Review"})
+    assert grant.status_code == 200
+    other = model.parent / "other"
+    other.mkdir()
+    assert profile_unlock.current(other, {"email": "agent1@example.test", "agent": True}, "d", "v0001.sc") is None
+    for saver in (None, {}, {"role": "admin"}, {"email": ""}):
+        with pytest.raises(HTTPException) as error:
+            CE._save_locked(model, "v0001.sc", CE._check_design(motor(41)), user=saver)
+        assert error.value.status_code == 409 and error.value.detail["code"] == "profile_locked"
+    assert json.loads((model / ".profile-unlock.json").read_text())["used"] is False
+    with monkeypatch.context() as patch:
+        patch.setattr(profile_unlock, "time", SimpleNamespace(time=lambda: grant.json()["expires_at"]))
+        expired = client.put(route, headers=who["agent"],
+                             json={"based_on": "v0001.sc", "text": motor(41), "note": "change"})
+    assert expired.status_code == 409 and expired.json()["detail"]["code"] == "profile_locked"
+    assert not (model / "v0002.sc").exists()
+
+
+def test_unlock_file_is_not_a_version_or_ticket(gated):
+    client, model, who = gated
+    (model / "v0001.sc").write_text(motor(40), encoding="utf-8")
+    route = "/api/cad-editor/models/synthetic"
+    assert client.post(route + "/profile-unlock", headers=who["owner"],
+                       json={"die": "d", "reason": "Review"}).status_code == 200
+    for suffix in ("/versions/.profile-unlock.json", "/versions/.profile-unlock.json/file"):
+        response = client.get(route + suffix, headers=who["owner"])
+        assert response.status_code == 404
+        assert "owner@example.test" not in response.text
+    ticket = client.post(route + "/ticket", headers=who["owner"],
+                         json={"version": ".profile-unlock.json"})
+    assert ticket.status_code == 404
+    status = client.get(route + "/profile", headers=who["agent"]).json()
+    assert not any(key in status for key in ("who", "email", "stored_by"))
+
+
+def test_adoption_keeps_old_profile_provenance_without_inventing_saver(client):
+    source = CE._models() / "synthetic_old"
+    source.mkdir(parents=True)
+    (source / "model.json").write_text(json.dumps({"id": "synthetic_old", "title": "Motor",
+                                                    "die": "synthetic_die", "config": "L20"}), encoding="utf-8")
+    (source / "v0001.sc").write_text(motor(40), encoding="utf-8")
+    (source / "v0002.sc").write_text(motor(41), encoding="utf-8")
+    old = {"who": "reviewer@example.test", "when": "2026-01-01T00:00:00Z",
+           "reason": "Historical review", "values": [{"key": "stator_diameter", "old": 40, "new": 41}]}
+    (source / "v0002.meta.json").write_text(json.dumps({"profile_unlock": old}), encoding="utf-8")
+    adopted = call(client, "admin", "POST", "/adopt", json={"entry": "synthetic_old"})
+    assert adopted.status_code == 200, adopted.text
+    destination = client.models / adopted.json()["id"]
+    note = CE._meta(destination / "v0002.sc")["profile_unlock"]
+    assert note == old
+    audit = json.loads((destination / "profile_audit.json").read_text(encoding="utf-8"))[-1]
+    assert audit["who"] == old["who"]
+    assert all(field not in audit for field in ("unlocked_at", "stored_by", "stored_by_agent", "stored_as"))
+
+
+def test_administrator_agent_key_cannot_create_or_renew_unlock(gated):
+    client, model, who = gated
+    (model / "v0001.sc").write_text(motor(40), encoding="utf-8")
+    route = "/api/cad-editor/models/synthetic/profile-unlock"
+    first = client.post(route, headers=who["owner"], json={"die": "d", "reason": "Review"})
+    assert first.status_code == 200
+    before = (model / ".profile-unlock.json").read_bytes()
+    key = agent_keys.create_key("owner@example.test", "admin key", scopes=["web_api"])[0]
+    denied = client.post(route, headers={"Authorization": "Bearer " + key},
+                         json={"die": "d", "reason": "Renew"})
+    assert denied.status_code in (401, 403)
+    assert (model / ".profile-unlock.json").read_bytes() == before

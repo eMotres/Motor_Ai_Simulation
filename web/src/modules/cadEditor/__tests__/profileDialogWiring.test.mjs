@@ -39,3 +39,12 @@ test('profile endpoint errors use localized messages', () => {
   assert.ok(page.includes("t('cad.profileUnlockFailed'"));
   assert.ok(page.includes("t('cad.profileNetwork'"));
 });
+
+test('the three second model poll wins over stale local or profile state', () => {
+  assert.ok(api.includes('unlock_expires_at?: number | string | null'));
+  assert.ok(page.includes('const polledUnlockExpiry = model?.profile?.unlock_expires_at;'));
+  assert.ok(page.includes('profileUnlockExpiry(polledUnlockExpiry, profile?.unlock_expires_at'));
+  assert.ok(page.includes('profileUnlockActive(unlockExpiry, unlockClock, list.can_edit && capable)'));
+  assert.ok(page.includes('{unlockActive && <Chip'));
+  assert.ok(page.includes('const locked = derived || (lockedNames.has(p.name) && !unlockActive);'));
+});

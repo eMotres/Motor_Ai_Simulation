@@ -920,7 +920,7 @@ def _profile_audit(p: Path, model: dict[str, Any], change: dict[str, Any]) -> No
     if p.name.startswith("prj-"):
         from motor_ai_sim.development import store
         for project_id in dict.fromkeys(model.get("projects") or []):
-            store.append_audit(project_id, change["who"], "cad.profile_change", "cad", p.name, change)
+            store.append_audit(project_id, change.get("stored_by") or change["who"], "cad.profile_change", "cad", p.name, change)
 
 
 def _store(p: Path, versions: list[Path], based: Any, content: bytes, meta: dict[str, Any], user: dict | None = None) -> dict[str, Any]:
@@ -930,6 +930,9 @@ def _store(p: Path, versions: list[Path], based: Any, content: bytes, meta: dict
         raise HTTPException(409, "based_on is not the newest version")
     if not versions:
         raise HTTPException(409, "model has no imported design")
+    if not isinstance(user, dict) or not str(user.get("email") or user.get("uid") or "").strip():
+        # A stored profile grant is usable only by an authenticated account.
+        user = None
     # Version writers already hold the model lock and have passed their route's
     # access gate.  Use the record beside these versions; a legacy, unregistered
     # folder has no catalogue identity and uses its own previous version.
@@ -984,8 +987,12 @@ def _store(p: Path, versions: list[Path], based: Any, content: bytes, meta: dict
                                       "changes": [{"name": d["key"], "old": d.get("old"), "new": d.get("new")}
                                                   for d in changes]})
         if changes:
+            stored_by = str(user.get("email") or user.get("uid") or "").strip()
             change_record = {"who": grant_record["email"], "when": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-                             "reason": grant_record["reason"], "values": changes, "warnings": warnings}
+                             "reason": grant_record["reason"], "values": changes, "warnings": warnings,
+                             "unlocked_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(float(grant_record["at"]))),
+                             "stored_by": stored_by, "stored_by_agent": bool(user.get("agent")),
+                             "stored_as": str(meta.get("author") or "")}
             meta["profile_unlock"] = change_record
         try:
             status = _profile_status(model, new_doc, p)
@@ -1164,7 +1171,7 @@ def profile_status(mid: str, version: str = "", authorization: str | None = Head
     can_unlock = bool(status["locked"] and status["unlock_name"] and
                       profile_unlock.person_admin(user, authorization, session=True))
     current = profile_unlock.current(p, user, status["unlock_name"], versions[-1].name,
-                                     status["unlock_name_kind"]) if can_unlock else None
+                                     status["unlock_name_kind"])
     return JSONResponse({**status, "can_unlock": can_unlock,
                          "unlock_expires_at": current["expires_at"] if current else None}, headers=_HEADERS)
 

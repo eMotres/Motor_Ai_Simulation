@@ -420,7 +420,15 @@ def list_models(request: Request, project_id: str):
     # The page opens the first one: an assembly stands before its own parts.
     seen.sort(key=lambda r: not CE._meta(_versions(_root() / r["id"])[-1]).get("parts"))
     rows = [_model_row(_root() / r["id"], r, user) for r in seen]
-    return JSONResponse({"models": rows, "can_edit": may_edit(user, project), "can_publish": _admin(user)}, headers=_HEADERS)
+    can_edit = may_edit(user, project)
+    if can_edit:
+        from motor_ai_sim.development import profile_unlock
+        for row, model in zip(rows, seen):
+            p = _root() / model["id"]
+            current = profile_unlock.current(p, user, str(model.get("die") or model.get("title") or ""),
+                                             "v%04d.sc" % row["version"], "die" if model.get("die") else "model")
+            row["profile"] = {"unlock_expires_at": current["expires_at"] if current else None}
+    return JSONResponse({"models": rows, "can_edit": can_edit, "can_publish": _admin(user)}, headers=_HEADERS)
 
 
 @router.post("/{project_id}/cad/models")

@@ -4235,8 +4235,56 @@ def _em_call(fn, kw: Dict[str, Any]) -> Dict[str, Any]:
 #: was then answered from the history with the same failure.
 _FAILED_PASSES: "contextvars.ContextVar[Optional[List[str]]]" = (
     contextvars.ContextVar("coupled_failed_passes", default=None))
-_SOURCE_CONT_EM_BUDGET: "contextvars.ContextVar[Optional[Dict[str, int]]]" = (
+_SOURCE_CONT_EM_BUDGET: "contextvars.ContextVar[Optional[Dict[str, Any]]]" = (
     contextvars.ContextVar("coupled_source_cont_em_budget", default=None))
+
+
+class _SourceRecoveryRefusal(HTTPException):
+    """HTTP refusal whose child-process text stays one plain user sentence."""
+    def __str__(self) -> str:
+        detail = self.detail
+        return str(detail.get("error") if isinstance(detail, dict) else detail)
+
+
+def _source_cont_input_guard(body: Mapping[str, Any], coil_temp_c: Any,
+                             magnet_temp_c: Any) -> None:
+    """Reject unsafe 3-D continuous dispatch inputs before counting/solving."""
+    budget = _SOURCE_CONT_EM_BUDGET.get()
+    if not isinstance(budget, dict):
+        return
+    limits = budget.get("limits") or _source_hot_limits(body)
+    values = {"winding": coil_temp_c, "magnet": magnet_temp_c}
+    bad = {}
+    for part, value in values.items():
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            number = math.nan
+        try:
+            limit = float(limits[part])
+        except (KeyError, TypeError, ValueError):
+            limit = math.nan
+        if not math.isfinite(number) or not math.isfinite(limit) or \
+                number > limit + 1e-6:
+            bad[part] = {"temperature_c": (number if math.isfinite(number)
+                                            else None),
+                         "limit_c": (limit if math.isfinite(limit) else None)}
+    if bad:
+        log.warning("coupled: refusing unsafe source continuous EM input: %s", bad)
+        part = next(iter(bad))
+        temperature = bad[part]["temperature_c"]
+        limit = bad[part]["limit_c"]
+        if temperature is None or limit is None:
+            sentence = ("3-D continuous EM input has a missing or nonfinite %s "
+                        "temperature or card limit." % part)
+        else:
+            sentence = ("3-D continuous EM input %s %.6g C exceeds its "
+                        "%.6g C limit." % (part, temperature, limit))
+        raise _SourceRecoveryRefusal(status_code=422, detail={
+            "error": sentence,
+            "error_code": "coupled_source_input_over_limit",
+            "parts": bad,
+            "limits_c": {p: _ccr._num(v) for p, v in limits.items()}})
 
 
 def _em_run(body: Dict[str, Any], *, coil_temp_c: float,
@@ -4330,16 +4378,21 @@ def _em_run_in(body: Dict[str, Any], *, coil_temp_c: float,
         _check = getattr(_source, "check_cancelled", None)
         if _check is not None:
             _check(body)
+        _source_cont_input_guard(body, coil_temp_c, magnet_temp_c)
         _budget = _SOURCE_CONT_EM_BUDGET.get()
         if _budget is not None:
             _final = bool(_budget["final"])
             _cap = 9 if _final else 7
             if _budget["count"] >= _cap:
-                raise _refuse(
-                    "3-D continuous EM budget exhausted: %d of 9 passes, "
-                    "%d reserved for final 96 angles" %
-                    (_budget["count"], 0 if _final else 2),
-                    ["coupled"], code="coupled_source_em_budget")
+                detail = {"error": "The 3-D continuous EM pass budget is exhausted.",
+                          "error_code": "coupled_source_em_budget",
+                          "used": _budget["count"], "limit": 9,
+                          "final_reserved": 0 if _final else 2,
+                          "current_A_rms": _source_recovery_safe(body.get("I_phase_rms")),
+                          "input_c": _source_recovery_safe({
+                              "winding": coil_temp_c, "magnet": magnet_temp_c})}
+                log.warning("coupled: source EM budget refusal: %s", detail)
+                raise _SourceRecoveryRefusal(status_code=422, detail=detail)
             _budget["count"] += 1
         return _source.solve_em(body=body, coil_temp_c=float(coil_temp_c),
                                 magnet_temp_c=magnet_temp_c,
@@ -6332,6 +6385,20 @@ def _source_hot_recovery_needed(body: Mapping[str, Any], field: Mapping[str, Any
     return any(miss > 25.0 for miss in state["miss_K"].values())
 
 
+def _source_recovery_safe(value: Any) -> Any:
+    """Keep recovery diagnostics finite and JSON-safe."""
+    if isinstance(value, Mapping):
+        return {str(key): _source_recovery_safe(item)
+                for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_source_recovery_safe(item) for item in value]
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if value is None or isinstance(value, (str, int, bool)):
+        return value
+    return str(value)
+
+
 def _source_hot_recover(body: Dict[str, Any], cooling: Dict[str, Any], *,
                         em: Dict[str, Any], field: Dict[str, Any],
                         coil_in: float, magnet_in: Optional[float],
@@ -6344,13 +6411,23 @@ def _source_hot_recover(body: Dict[str, Any], cooling: Dict[str, Any], *,
     from motor_ai_sim.coupled_loss_source import current as _loss_source
 
     source = _loss_source()
-    limits = _source_hot_limits(body)
-    if not limits:
-        raise _refuse("3-D continuous recovery has no finite frozen thermal "
-                      "limit; current=%s A" % body.get("I_phase_rms"),
-                      ["coupled_limits"], code="coupled_source_hot_no_limits")
     requested = float(body["I_phase_rms"])
     notes: List[Dict[str, Any]] = []
+    limits = _source_hot_limits(body)
+
+    def refuse(code: str, sentence: str, **context: Any) -> None:
+        detail = dict(error=sentence, error_code=code,
+                      requested_A_rms=requested, current_A_rms=requested,
+                      limits_c=limits)
+        detail.update(context)
+        detail = _source_recovery_safe(detail)
+        log.warning("coupled: source recovery refusal: %s; actual passes=%s",
+                    detail, _source_recovery_safe(notes))
+        raise _SourceRecoveryRefusal(status_code=422, detail=detail)
+
+    if not limits:
+        refuse("coupled_source_hot_no_limits",
+               "The 3-D continuous run has no finite frozen thermal card limit.")
     original = {"current_A_rms": requested,
                 "temperatures_c": _source_hot_state(field, limits)}
 
@@ -6372,7 +6449,8 @@ def _source_hot_recover(body: Dict[str, Any], cooling: Dict[str, Any], *,
         state = _source_hot_state(mapped, limits)
         row = {"current_A_rms": current_a, "input_c": {"coil": coil_c,
                "magnet": magnet_c, "bearing": bearing_c},
-               "output_c": state, "kind": "real_48"}
+               "output_c": state, "kind": "real_48",
+               "heat_balance": getattr(source, "latest_balance", None)}
         notes.append(row)
         return {"body": at, "em": solved, "field": mapped,
                 "coil_in": coil_c, "magnet_in": magnet_c,
@@ -6391,73 +6469,214 @@ def _source_hot_recover(body: Dict[str, Any], cooling: Dict[str, Any], *,
     zero: Optional[Dict[str, Any]] = None
 
     def settled_zero() -> Dict[str, Any]:
-        # A failed loaded solve can report thousands of degrees.  Start the
-        # no-load field from the specified cooling ambient, never that map.
+        """Use at most four actual zero-current maps inside the frozen cards."""
+        if "winding" not in limits or "magnet" not in limits:
+            refuse("coupled_source_no_load_unverified",
+                   "The zero-current check lacks a winding or magnet card limit.",
+                   current_A_rms=0.0)
         ambient = _ccr._num(cooling.get("ambient_temp"))
         if ambient is None:
             ambient = 25.0
-        # A requested zero-current pass is already an actual field solve.  Its
-        # input is reusable only when finite and inside the frozen cards.
+        if any(ambient > limits[p] for p in ("winding", "magnet")):
+            refuse("coupled_source_no_load_unverified",
+                   "The cooling ambient exceeds a frozen zero-current card limit.",
+                   current_A_rms=0.0, ambient_c=ambient)
+
+        def state_ok(z: Mapping[str, Any]) -> bool:
+            state = z["state"]
+            seat = _bearing_temp(dict(z["field"]))
+            node = ((z["field"].get("cooling") or {}).get("bearing_node") or {})
+            return (state["coil"] is not None and state["magnet"] is not None
+                    and not state["missing"] and
+                    (node.get("mode") != "solved" or
+                     _ccr._num(node.get("t_bearing_max_c")) is not None) and
+                    (seat is None or _ccr._num(seat[0]) is not None) and
+                    all(value is not None and math.isfinite(float(value))
+                        for value in state["judged"].values()))
+
+        def unverified(reason: str, z: Mapping[str, Any]) -> None:
+            state = z["state"]
+            refuse("coupled_source_no_load_unverified",
+                "The actual zero-current thermal check remains unverified.",
+                reason=reason, current_A_rms=0.0, input_c={
+                    "winding": z["coil_in"], "magnet": z["magnet_in"],
+                    "bearing": z["bearing_in"]},
+                output_c=state,
+                zero_passes=(len([r for r in notes
+                                  if r.get("current_A_rms") == 0.0]) +
+                             int(requested == 0.0)))
+
+        def fixed(z: Mapping[str, Any]) -> bool:
+            state = z["state"]
+            pairs = ((z["coil_in"], state["coil"], tol),
+                     (z["magnet_in"], state["magnet"], tol))
+            if z["bearing_in"] is not None or state["bearing"] is not None:
+                pairs += ((z["bearing_in"], state["bearing"], BEARING_TOL_K),)
+            return all(a is not None and b is not None and
+                       abs(float(a) - float(b)) < band for a, b, band in pairs)
+
         initial = _source_hot_state(field, limits)
-        safe_initial = (requested == 0.0 and coil_in is not None and
-                        magnet_in is not None and
-                        _ccr._num(coil_in) is not None and
-                        _ccr._num(magnet_in) is not None and
-                        all(float(v) <= limits.get(part, runaway_c)
-                            for part, v in (("winding", coil_in),
-                                            ("magnet", magnet_in))) and
-                        (bearing_in is None or _ccr._num(bearing_in) is not None))
-        z = ({"body": dict(body, I_phase_rms=0.0), "em": em, "field": field,
-              "coil_in": coil_in, "magnet_in": magnet_in,
-              "bearing_in": bearing_in, "state": initial}
-             if safe_initial else real(0.0, ambient, ambient,
-                                      ambient if bearing_in is not None else None))
+        reuse = (requested == 0.0 and _ccr._num(coil_in) is not None and
+                 _ccr._num(magnet_in) is not None and
+                 abs(float(coil_in) - ambient) <= 1e-6 and
+                 abs(float(magnet_in) - ambient) <= 1e-6 and
+                 float(coil_in) <= limits["winding"] + 1e-6 and
+                 float(magnet_in) <= limits["magnet"] + 1e-6 and
+                 (bearing_in is None or _ccr._num(bearing_in) is not None))
+        cold = ({"body": dict(body, I_phase_rms=0.0), "em": em, "field": field,
+                 "coil_in": coil_in, "magnet_in": magnet_in,
+                 "bearing_in": bearing_in, "state": initial}
+                if reuse else real(0.0, ambient, ambient,
+                                   ambient if bearing_in is not None else None))
+        count = 1  # Includes an already solved zero-current request.
+        if not state_ok(cold):
+            unverified("the first map lacks finite card readings", cold)
+
+        failures = [p for p in ("winding", "magnet")
+                    if cold["state"]["miss_K"].get(p, 0.0) > 0.0]
+        start = cold
+        if failures:
+            boundary = real(0.0, limits["winding"], limits["magnet"],
+                            cold["state"]["bearing"])
+            count += 1
+            if not state_ok(boundary):
+                unverified("the limit-boundary map lacks finite card readings",
+                           boundary)
+            common = [p for p in failures
+                      if boundary["state"]["miss_K"][p] > 0.0 and
+                      boundary["state"]["judged"][p] <=
+                      cold["state"]["judged"][p]]
+            selected = max(common, key=lambda p:
+                           boundary["state"]["miss_K"][p]) if common else None
+            c_out = (cold["state"]["judged"][selected]
+                     if selected is not None else None)
+            b_out = (boundary["state"]["judged"][selected]
+                     if selected is not None else None)
+            b_miss = (boundary["state"]["miss_K"][selected]
+                      if selected is not None else None)
+            if selected is not None:
+                other = "magnet" if selected == "winding" else "winding"
+                other_input = max(ambient, min(
+                    limits[other], cold["state"]["judged"][other],
+                    boundary["state"]["judged"][other]))
+                same_bearing = (boundary["state"]["bearing"] ==
+                                boundary["bearing_in"])
+                mixed = (boundary if other_input == limits[other] and
+                         same_bearing else
+                         real(0.0,
+                              limits["winding"] if selected == "winding"
+                              else other_input,
+                              limits["magnet"] if selected == "magnet"
+                              else other_input,
+                              boundary["state"]["bearing"]))
+                if mixed is not boundary:
+                    count += 1
+                if not state_ok(mixed):
+                    unverified("the mixed-boundary map lacks finite card readings",
+                               mixed)
+                mixed_miss = mixed["state"]["miss_K"][selected]
+                if (mixed is not boundary and
+                        mixed["state"]["judged"][selected] < b_out - 1e-6):
+                    unverified("the mixed-boundary response contradicts "
+                               "the required thermal ordering", mixed)
+                if mixed_miss > 0.0 and mixed["state"]["judged"][selected] <= c_out:
+                    temperature = b_out
+                    detail = {
+                        "error": "No continuous current exists with this cooling: "
+                                 "without load the %s %s %.1f C, above its "
+                                 "%.1f C limit." %
+                                 ("magnets" if selected == "magnet" else "winding",
+                                  "reach" if selected == "magnet" else "reaches",
+                                  temperature, limits[selected]),
+                        "error_code": "coupled_source_no_load_too_hot",
+                        "part": selected, "temperature_c": temperature,
+                        "limit_c": limits[selected],
+                        "over_by_k": b_miss, "current_A_rms": 0.0,
+                        "input_c": {"winding": boundary["coil_in"],
+                                    "magnet": boundary["magnet_in"],
+                                    "bearing": boundary["bearing_in"]},
+                        "mixed_temperature_c":
+                            mixed["state"]["judged"][selected],
+                        "limits_c": dict(limits),
+                        "proof_basis": "zero_current_limit_boundary",
+                        "proof_assumptions": [
+                            "limiting zero-current output is nonincreasing over "
+                            "the admissible temperature box",
+                            "thermal response preserves the tested ordering",
+                            "bearing feedback does not lower the limiting "
+                            "temperature below the sampled boundary",
+                            "no-load heating is a lower bound on loaded heating"],
+                        "samples": {label: {
+                            "current_A_rms": 0.0,
+                            "input_c": {"winding": sample["coil_in"],
+                                        "magnet": sample["magnet_in"],
+                                        "bearing": sample["bearing_in"]},
+                            "output_c": sample["state"]}
+                            for label, sample in (("cold", cold),
+                                                  ("boundary", boundary),
+                                                  ("mixed", mixed))}}
+                    refuse("coupled_source_no_load_too_hot", detail["error"],
+                           current_A_rms=0.0,
+                           **{key: value for key, value in detail.items()
+                              if key not in ("error", "error_code", "current_A_rms",
+                                             "limits_c")})
+                start = mixed
+            elif any(boundary["state"]["miss_K"][p] > 0.0 for p in failures):
+                unverified("the limiting zero-current output rose at the card "
+                           "boundary", boundary)
+            else:
+                start = boundary
+
         history_zero: Dict[str, List[Tuple[float, float]]] = {}
-        for attempt in range(3):
-            out = z["state"]
-            at = {"coil": z["coil_in"], "magnet": z["magnet_in"],
-                  "bearing": z["bearing_in"]}
-            required = ("coil", "magnet") + (("bearing",) if
-                        at["bearing"] is not None or out["bearing"] is not None
-                        else ())
-            if all(out[q] is not None and at[q] is not None and
-                   abs(float(out[q]) - float(at[q])) <
-                   (BEARING_TOL_K if q == "bearing" else tol)
-                   for q in required):
-                if usable(out):
-                    return z
-                if any(miss > 0.0 for miss in out["miss_K"].values()):
-                    raise _refuse("no continuous current: settled actual zero-"
-                                  "current 3-D map is above its limits; input=%s "
-                                  "output=%s limits=%s" % (at, out, limits),
-                                  ["coupled"], code="coupled_source_no_load_too_hot")
-                raise _refuse("settled actual zero-current 3-D map has "
-                              "missing or nonfinite limit readings: input=%s "
-                              "output=%s limits=%s" % (at, out, limits),
-                              ["coupled"], code="coupled_source_no_load_unverified")
-            if (out["coil"] is None or out["magnet"] is None or
-                    max(float(out["coil"]), float(out["magnet"])) >= runaway_c
-                    or attempt == 2):
-                raise _refuse("actual zero-current 3-D map could not be "
-                              "verified: input=%s output=%s limits=%s "
-                              "attempts=%d" % (at, out, limits, attempt + 1),
-                              ["coupled"],
-                              code="coupled_source_no_load_unverified")
-            next_c = _source_next_temperature(
-                history_zero.get("coil", []), float(at["coil"]), float(out["coil"]))
-            next_m = _source_next_temperature(
-                history_zero.get("magnet", []), float(at["magnet"]), float(out["magnet"]))
-            next_b = (None if out["bearing"] is None else
-                      float(out["bearing"]) if at["bearing"] is None else
-                      _source_next_temperature(history_zero.get("bearing", []),
-                                               float(at["bearing"]),
-                                               float(out["bearing"])))
-            for key in required:
-                if at[key] is not None and out[key] is not None:
+        seed = [cold] if start is not cold else []
+        if failures and start is not cold and start is not boundary:
+            seed.append(boundary)
+        for sample in seed:
+            for key in ("coil", "magnet", "bearing"):
+                value = sample["state"][key]
+                entry = sample[{"coil": "coil_in", "magnet": "magnet_in",
+                                "bearing": "bearing_in"}[key]]
+                if entry is not None and value is not None:
                     history_zero.setdefault(key, []).append(
-                        (float(at[key]), float(out[key])))
-            z = real(0.0, next_c, next_m, next_b)
-        raise AssertionError("unreachable zero-current recovery state")
+                        (float(entry), float(value)))
+        z = start
+        max_zero = 4 if reuse else 3
+        while count <= max_zero:
+            if not state_ok(z):
+                unverified("a map lacks finite card readings", z)
+            if fixed(z):
+                if usable(z["state"]):
+                    return z
+                unverified("the settled map is above a card but the boundary "
+                           "proof did not hold", z)
+            if count == max_zero:
+                break
+            out = z["state"]
+            inputs = {"coil": z["coil_in"], "magnet": z["magnet_in"],
+                      "bearing": z["bearing_in"]}
+            next_values = {}
+            for key, part in (("coil", "winding"), ("magnet", "magnet"),
+                              ("bearing", None)):
+                observed = out[key]
+                previous = inputs[key]
+                if observed is None:
+                    next_values[key] = None
+                    continue
+                if previous is None:
+                    step = float(observed)
+                else:
+                    step = _source_next_temperature(
+                        history_zero.get(key, []), float(previous),
+                        float(observed), allow_negative=True)
+                    history_zero.setdefault(key, []).append(
+                        (float(previous), float(observed)))
+                if part is not None:
+                    step = max(ambient, min(step, limits[part]))
+                next_values[key] = step
+            z = real(0.0, next_values["coil"], next_values["magnet"],
+                     next_values["bearing"])
+            count += 1
+        unverified("the bounded actual passes did not settle inside the cards", z)
 
     if reference is None:
         zero = settled_zero()
@@ -6499,10 +6718,10 @@ def _source_hot_recover(body: Dict[str, Any], cooling: Dict[str, Any], *,
                          bearing_temp_c=ref_bearing)
             baseline = probe(0.0)
         if not usable(baseline):
-            raise _refuse("loaded-map copper removal cannot bracket a safe "
-                          "point despite a settled zero-current map: %s" %
-                          baseline, ["coupled"],
-                          code="coupled_source_hot_probe_unverified")
+            refuse("coupled_source_hot_probe_unverified",
+                   "The copper-free thermal probe did not find a safe reference.",
+                   reference_A_rms=ref_current, factor=0.0,
+                   output_c=baseline, zero_output_c=zero["state"])
     upper = 1.0
     high = probe(upper)
     for _ in range(12):
@@ -6511,10 +6730,9 @@ def _source_hot_recover(body: Dict[str, Any], cooling: Dict[str, Any], *,
         upper *= 4.0
         high = probe(upper)
     if usable(high):
-        raise _refuse("thermal probe found no upper limit from %.6g A: "
-                      "factor=%g, output=%s, limits=%s" %
-                      (ref_current, upper, high, limits), ["coupled"],
-                      code="coupled_source_hot_unbounded")
+        refuse("coupled_source_hot_unbounded",
+               "The bounded thermal probes found no upper current limit.",
+               reference_A_rms=ref_current, factor=upper, output_c=high)
     lower, low = 0.0, baseline
     for _ in range(16):
         mid = 0.5 * (lower + upper)
@@ -6531,10 +6749,10 @@ def _source_hot_recover(body: Dict[str, Any], cooling: Dict[str, Any], *,
     ac_share = ac / (dc + ac) if dc + ac > 0.0 else 0.0
     ratio = _tdc.cu_loss_ratio(float(low["coil"]), ref_coil, ac_share)
     if not math.isfinite(ratio) or ratio <= 0.0 or lower <= 0.0:
-        raise _refuse("thermal copper bracket has no finite positive current: "
-                      "factor=%s ratio=%s reference=%s A" %
-                      (lower, ratio, ref_current), ["coupled"],
-                      code="coupled_source_hot_probe_unverified")
+        refuse("coupled_source_hot_probe_unverified",
+               "The thermal copper bracket has no finite positive current.",
+               reference_A_rms=ref_current, factor=lower,
+               copper_ratio=ratio, output_c=low)
     candidate_a = ref_current * math.sqrt(lower / ratio)
     # The probe is only a seed.  The accepted reference is solved in the real
     # field and thermal model; its own card and Br readings must be safe.
@@ -6553,10 +6771,11 @@ def _source_hot_recover(body: Dict[str, Any], cooling: Dict[str, Any], *,
             return actual
         candidate_a *= 0.5
         low = zero["state"] if zero is not None else baseline
-    raise _refuse("real lower-current 3-D pass did not establish a safe "
-                  "reference: requested=%s last=%s limits=%s" %
-                  (original, actual["state"], limits), ["coupled"],
-                  code="coupled_source_hot_candidate_unverified")
+    refuse("coupled_source_hot_candidate_unverified",
+           "The real lower-current 3-D passes did not verify a safe reference.",
+           requested=original,
+           last_candidate_A_rms=actual["body"]["I_phase_rms"],
+           output_c=actual["state"])
 
 
 def _run(body: Dict[str, Any],
@@ -7069,7 +7288,9 @@ def _run(body: Dict[str, Any],
     hold_v_link = _hold_v_link(body) if hold_on else None
     hold_alpha_br = _hold_alpha_br() if hold_on else None
     _source_hot_record: Optional[Dict[str, Any]] = None
-    _source_budget = {"count": 0, "final": False}
+    _source_budget = {"count": 0, "final": False,
+                      "limits": (_source_hot_limits(body) if _has_source and
+                                 solve_to == "continuous" else {})}
     _budget_token = (_SOURCE_CONT_EM_BUDGET.set(_source_budget)
                      if _has_source and solve_to == "continuous" else None)
     try:
@@ -10552,7 +10773,8 @@ def _temp_at_current(seen: List[Tuple[float, float]], i: float,
 
 
 def _source_next_temperature(points: List[Tuple[float, float]],
-                             input_c: float, output_c: float) -> float:
+                             input_c: float, output_c: float,
+                             allow_negative: bool = False) -> float:
     """Extrapolate a measured same-current thermal map only when stable."""
     direct = float(output_c)
     if not points:
@@ -10562,7 +10784,8 @@ def _source_next_temperature(points: List[Tuple[float, float]],
     if abs(denominator) < 1e-9:
         return direct
     slope = (direct - before_out) / denominator
-    if not math.isfinite(slope) or not 0.0 <= slope < 0.8:
+    if not math.isfinite(slope) or not (
+            (slope < 0.8 if allow_negative else 0.0 <= slope < 0.8)):
         return direct
     step = (direct - float(input_c)) / (1.0 - slope)
     if not math.isfinite(step) or abs(step) > 4.0 * max(abs(direct - input_c), 0.1):
@@ -10702,6 +10925,15 @@ def _s1_verify(body: Dict[str, Any], *, cooling: Dict[str, Any], rpm: float,
     _again = False
     for k in range(max(int(max_passes), 1) + _extra + 1):
         if _source_s1:
+            _cards = _source_hot_limits(body)
+            if (_ccr._num(coil_temp_c_guess) is not None and
+                    "winding" in _cards):
+                coil_temp_c_guess = min(float(coil_temp_c_guess),
+                                        _cards["winding"])
+            if (_ccr._num(magnet_temp_c_guess) is not None and
+                    "magnet" in _cards):
+                magnet_temp_c_guess = min(float(magnet_temp_c_guess),
+                                          _cards["magnet"])
             _inputs = {"coil": coil_temp_c_guess,
                        "magnet": magnet_temp_c_guess, "bearing": t_brg}
             _bad_inputs = [q for q in ("coil", "magnet") if

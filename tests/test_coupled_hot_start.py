@@ -47,12 +47,15 @@ def test_default_2d_s1_is_bit_exact_to_release53(monkeypatch, drift):
 class HeatSource:
     def __init__(self, *, zero_c=30.0, slope=0.0,
                  magnet_zero=30.0, magnet_gain=0.02,
-                 loaded_iron=0.0):
+                 loaded_iron=0.0, magnet_slope=0.0,
+                 magnet_cross=0.0):
         self.zero_c = zero_c
         self.slope = slope
         self.magnet_zero = magnet_zero
         self.magnet_gain = magnet_gain
         self.loaded_iron = loaded_iron
+        self.magnet_slope = magnet_slope
+        self.magnet_cross = magnet_cross
         self.calls = []
         self.latest_em = None
         self.stop_after = None
@@ -91,7 +94,9 @@ class HeatSource:
         heat = (float(em["losses_W"]["copper_dc_slot"]) +
                 float(em["losses_W"].get("stator_iron") or 0.0))
         coil = self.zero_c + 0.5 * heat + self.slope * (coil_temp_c - 25.0)
-        magnet = self.magnet_zero + self.magnet_gain * heat
+        magnet = (self.magnet_zero + self.magnet_gain * heat +
+                  self.magnet_slope * (magnet_temp_c - 25.0) +
+                  self.magnet_cross * (coil_temp_c - 25.0))
         return {"components": {"winding": {"avg": coil, "max": coil},
                                "magnet": {"avg": magnet, "max": magnet}}}
 
@@ -99,7 +104,16 @@ class HeatSource:
         self.final = True
 
 
-def _recover(monkeypatch, source, requested):
+class CardSource(HeatSource):
+    def solve_em(self, *, body, coil_temp_c, magnet_temp_c, **kw):
+        from fastapi import HTTPException
+        if coil_temp_c > 80.0 or magnet_temp_c > 90.0:
+            raise HTTPException(status_code=422, detail="unsafe EM input")
+        return super().solve_em(body=body, coil_temp_c=coil_temp_c,
+                                magnet_temp_c=magnet_temp_c, **kw)
+
+
+def _recover(monkeypatch, source, requested, *, coil_in=25.0, magnet_in=25.0):
     from motor_ai_sim.routes import coupled as cp
     from motor_ai_sim import coupled_loss_source as seam
 
@@ -108,13 +122,13 @@ def _recover(monkeypatch, source, requested):
     body = {"I_phase_rms": requested, "rpm": 1000.0,
             "coupled_limits": {"winding_continuous_c": 80.0,
                                "magnet_c": 90.0}}
-    source.solve_em(body=body, coil_temp_c=25.0, magnet_temp_c=25.0)
-    first = source.solve_thermal(body=body, cooling={}, coil_temp_c=25.0,
-                                 magnet_temp_c=25.0, rpm=1000.0,
+    source.solve_em(body=body, coil_temp_c=coil_in, magnet_temp_c=magnet_in)
+    first = source.solve_thermal(body=body, cooling={}, coil_temp_c=coil_in,
+                                 magnet_temp_c=magnet_in, rpm=1000.0,
                                  bearing_temp_c=None, em=source.latest_em)
     result = cp._source_hot_recover(body, {"ambient_temp": 25.0},
                                     em=source.latest_em, field=first,
-                                    coil_in=25.0, magnet_in=25.0,
+                                    coil_in=coil_in, magnet_in=magnet_in,
                                     bearing_in=None, rpm=1000.0,
                                     runaway_c=500.0, tol=1.0, run_id="")
     return result, source.calls
@@ -138,16 +152,111 @@ def test_hot_recovery_low_high_zero_same_answer(monkeypatch):
     assert max(currents) / min(currents) < 1.01
 
 
-def test_hot_recovery_no_load_requires_actual_settled_zero(monkeypatch):
+def test_hot_recovery_no_load_requires_actual_boundary_proof(monkeypatch):
     from fastapi import HTTPException
 
-    source = HeatSource(zero_c=100.0, slope=0.3)
+    source = HeatSource(zero_c=100.0)
     with pytest.raises(HTTPException) as exc:
         _recover(monkeypatch, source, 72.125)
     assert exc.value.detail["error_code"] == "coupled_source_no_load_too_hot"
     zero = [row for row in source.calls if row[0] == 0.0]
     assert len(zero) >= 2
     assert zero[0][1] == 25.0
+    assert exc.value.detail["proof_basis"] == "zero_current_limit_boundary"
+    assert exc.value.detail["over_by_k"] > 0.0
+
+
+@pytest.mark.parametrize("asked_a", [0.0, 2.0, 72.125, 150.0])
+def test_actual_hot_no_load_magnet_proof_for_all_start_currents(monkeypatch, asked_a):
+    from fastapi import HTTPException
+
+    source = CardSource(zero_c=306.0, magnet_zero=359.0)
+    with pytest.raises(HTTPException) as exc:
+        _recover(monkeypatch, source, asked_a)
+    detail = exc.value.detail
+    assert detail["error_code"] == "coupled_source_no_load_too_hot"
+    assert detail["part"] == "magnet"
+    assert detail["temperature_c"] > detail["limit_c"]
+    assert detail["current_A_rms"] == 0.0
+    assert "magnets" in str(exc.value)
+    assert len([row for row in source.calls if row[0] == 0.0]) <= 3
+
+
+def test_zero_request_at_hot_input_still_samples_ambient(monkeypatch):
+    from fastapi import HTTPException
+
+    source = CardSource(zero_c=306.0, magnet_zero=359.0)
+    with pytest.raises(HTTPException) as exc:
+        _recover(monkeypatch, source, 0.0, coil_in=80.0, magnet_in=50.0)
+    assert exc.value.detail["error_code"] == "coupled_source_no_load_too_hot"
+    zero = [row for row in source.calls if row[0] == 0.0]
+    assert zero[0][1:] == (80.0, 50.0)
+    assert zero[1][1:] == (25.0, 25.0)
+
+
+def test_falling_zero_heat_finds_safe_fixed_point(monkeypatch):
+    source = HeatSource(zero_c=100.0, slope=-0.5)
+    result, calls = _recover(monkeypatch, source, 72.125)
+    assert result["recovery"]["no_load"]["coil"] < 80.0
+    assert len([row for row in calls if row[0] == 0.0]) == 3
+    assert all(25.0 <= coil <= 80.0 for current, coil, _ in calls
+               if current == 0.0)
+
+
+def test_steep_falling_magnet_heat_settles_without_unsafe_em_input(monkeypatch):
+    source = CardSource(magnet_zero=300.0, magnet_gain=0.0,
+                        magnet_slope=-4.0)
+    result, calls = _recover(monkeypatch, source, 72.125)
+    assert result["recovery"]["no_load"]["magnet"] < 90.0
+    assert len([r for r in calls if r[0] == 0.0]) == 3
+    assert all(c <= 80.0 and m <= 90.0 for _, c, m in calls)
+
+
+def test_rising_zero_heat_does_not_claim_global_no_current(monkeypatch):
+    from fastapi import HTTPException
+
+    with pytest.raises(HTTPException) as exc:
+        _recover(monkeypatch, HeatSource(zero_c=100.0, slope=0.3), 72.125)
+    assert exc.value.detail["error_code"] == "coupled_source_no_load_unverified"
+
+
+def test_cooler_other_node_breaks_one_card_no_current_claim(monkeypatch):
+    from fastapi import HTTPException
+
+    source = HeatSource(magnet_zero=100.0, magnet_gain=0.0,
+                        magnet_slope=-0.5, magnet_cross=0.5)
+    with pytest.raises(HTTPException) as exc:
+        _recover(monkeypatch, source, 72.125)
+    assert exc.value.detail["error_code"] != "coupled_source_no_load_too_hot"
+    assert len([r for r in source.calls if r[0] == 0.0]) == 3
+
+
+def test_mixed_boundary_order_contradiction_refuses_global_claim(monkeypatch):
+    from fastapi import HTTPException
+
+    source = HeatSource(magnet_zero=100.0, magnet_gain=0.0,
+                        magnet_slope=-8.3 / 65.0, magnet_cross=0.06)
+    with pytest.raises(HTTPException) as exc:
+        _recover(monkeypatch, source, 72.125)
+    assert exc.value.detail["error_code"] == "coupled_source_no_load_unverified"
+    assert "ordering" in exc.value.detail["reason"]
+
+
+def test_zero_refusal_counts_the_initial_actual_zero_pass(monkeypatch):
+    from fastapi import HTTPException
+
+    source = HeatSource(zero_c=100.0)
+    original = source.solve_thermal
+    def missing_magnet(**kw):
+        field = original(**kw)
+        del field["components"]["magnet"]
+        return field
+    source.solve_thermal = missing_magnet
+    with pytest.raises(HTTPException) as exc:
+        _recover(monkeypatch, source, 0.0)
+    assert exc.value.detail["error_code"] == "coupled_source_no_load_unverified"
+    assert exc.value.detail["zero_passes"] == sum(
+        current == 0.0 for current, _, _ in source.calls)
 
 
 def test_loaded_iron_probe_cannot_claim_no_load_impossibility(monkeypatch):
@@ -186,6 +295,22 @@ def test_hot_recovery_missing_card_is_unverified_not_no_current(monkeypatch):
     assert exc.value.detail["error_code"] == "coupled_source_no_load_unverified"
 
 
+def test_hot_recovery_nonfinite_zero_output_is_unverified(monkeypatch):
+    from fastapi import HTTPException
+
+    source = HeatSource(zero_c=100.0)
+    original = source.solve_thermal
+    def nonfinite_magnet(**kw):
+        field = original(**kw)
+        field["components"]["magnet"]["avg"] = float("nan")
+        field["components"]["magnet"]["max"] = float("nan")
+        return field
+    source.solve_thermal = nonfinite_magnet
+    with pytest.raises(HTTPException) as exc:
+        _recover(monkeypatch, source, 72.125)
+    assert exc.value.detail["error_code"] == "coupled_source_no_load_unverified"
+
+
 def test_hot_recovery_respects_magnet_card(monkeypatch):
     source = HeatSource(magnet_gain=2.0)
     result, _ = _recover(monkeypatch, source, 72.125)
@@ -193,19 +318,25 @@ def test_hot_recovery_respects_magnet_card(monkeypatch):
     assert result["body"]["I_phase_rms"] < 6.0
 
 
-def test_source_budget_and_stop_do_not_dispatch_extra_em(monkeypatch):
+def test_source_budget_and_stop_do_not_dispatch_extra_em(monkeypatch, caplog):
     from fastapi import HTTPException
     from motor_ai_sim import coupled_loss_source as seam
     from motor_ai_sim.routes import coupled as cp
 
     source = HeatSource()
     monkeypatch.setattr(seam, "current", lambda: source)
-    token = cp._SOURCE_CONT_EM_BUDGET.set({"count": 7, "final": False})
+    frozen = {"winding": 80.0, "magnet": 90.0}
+    token = cp._SOURCE_CONT_EM_BUDGET.set({"count": 7, "final": False,
+                                           "limits": frozen})
     try:
         with pytest.raises(HTTPException) as exc:
             cp._em_run_in({"I_phase_rms": 2.0}, coil_temp_c=25.0,
                           magnet_temp_c=25.0)
         assert exc.value.detail["error_code"] == "coupled_source_em_budget"
+        assert exc.value.detail["used"] == 7
+        assert exc.value.detail["current_A_rms"] == 2.0
+        assert "{" not in str(exc.value)
+        assert "source EM budget refusal" in caplog.text
         assert source.calls == []
         source.stop_after = 0
         with pytest.raises(cp._LoopCancelled):
@@ -216,7 +347,8 @@ def test_source_budget_and_stop_do_not_dispatch_extra_em(monkeypatch):
     finally:
         cp._SOURCE_CONT_EM_BUDGET.reset(token)
     source.stop_after = None
-    final_token = cp._SOURCE_CONT_EM_BUDGET.set({"count": 9, "final": True})
+    final_token = cp._SOURCE_CONT_EM_BUDGET.set({"count": 9, "final": True,
+                                                 "limits": frozen})
     try:
         with pytest.raises(HTTPException) as exc:
             cp._em_run_in({"I_phase_rms": 2.0}, coil_temp_c=25.0,
@@ -225,6 +357,115 @@ def test_source_budget_and_stop_do_not_dispatch_extra_em(monkeypatch):
         assert cp._SOURCE_CONT_EM_BUDGET.get()["count"] == 9
     finally:
         cp._SOURCE_CONT_EM_BUDGET.reset(final_token)
+
+
+def test_recovery_refusal_has_plain_error_numeric_detail_and_log(monkeypatch,
+                                                                  caplog):
+    from fastapi import HTTPException
+    from motor_ai_sim.routes import coupled as cp
+
+    source = HeatSource()
+    monkeypatch.setattr(cp, "_source_hot_limits", lambda body: {})
+    with pytest.raises(HTTPException) as exc:
+        _recover(monkeypatch, source, 72.125)
+    detail = exc.value.detail
+    assert detail["error_code"] == "coupled_source_hot_no_limits"
+    assert detail["current_A_rms"] == 72.125
+    assert detail["limits_c"] == {}
+    assert str(exc.value) == detail["error"]
+    assert "{" not in str(exc.value)
+    assert "source recovery refusal" in caplog.text
+
+
+def test_recovery_detail_sanitizes_nested_nonfinite_values():
+    from motor_ai_sim.routes import coupled as cp
+
+    value = {"trial": [math.nan, {"heat": math.inf,
+                                  "loss": -math.inf, "valid": 1.5}]}
+    assert cp._source_recovery_safe(value) == {
+        "trial": [None, {"heat": None, "loss": None, "valid": 1.5}]}
+
+
+@pytest.mark.parametrize("coil,magnet", [
+    (None, 25.0), (float("nan"), 25.0), (25.0, None),
+    (25.0, float("inf")), (80.001, 25.0), (25.0, 90.001)])
+def test_source_continuous_guard_refuses_bad_temperatures_before_em(
+        monkeypatch, coil, magnet):
+    from fastapi import HTTPException
+    from motor_ai_sim import coupled_loss_source as seam
+    from motor_ai_sim.routes import coupled as cp
+
+    source = HeatSource()
+    monkeypatch.setattr(seam, "current", lambda: source)
+    budget = {"count": 0, "final": False,
+              "limits": {"winding": 80.0, "magnet": 90.0}}
+    token = cp._SOURCE_CONT_EM_BUDGET.set(budget)
+    try:
+        with pytest.raises(HTTPException) as exc:
+            cp._em_run_in({"I_phase_rms": 2.0}, coil_temp_c=coil,
+                          magnet_temp_c=magnet)
+        assert exc.value.detail["error_code"] == "coupled_source_input_over_limit"
+        assert source.calls == []
+        assert budget["count"] == 0
+        assert "nan" not in str(exc.value.detail).lower()
+        assert "inf" not in str(exc.value.detail).lower()
+    finally:
+        cp._SOURCE_CONT_EM_BUDGET.reset(token)
+
+
+def test_source_continuous_guard_requires_both_frozen_cards(monkeypatch):
+    from fastapi import HTTPException
+    from motor_ai_sim import coupled_loss_source as seam
+    from motor_ai_sim.routes import coupled as cp
+
+    source = HeatSource()
+    monkeypatch.setattr(seam, "current", lambda: source)
+    token = cp._SOURCE_CONT_EM_BUDGET.set(
+        {"count": 0, "final": False, "limits": {"winding": 80.0}})
+    try:
+        with pytest.raises(HTTPException) as exc:
+            cp._em_run_in({"I_phase_rms": 2.0}, coil_temp_c=25.0,
+                          magnet_temp_c=25.0)
+        assert exc.value.detail["parts"]["magnet"]["limit_c"] is None
+        assert source.calls == []
+    finally:
+        cp._SOURCE_CONT_EM_BUDGET.reset(token)
+
+
+def test_source_guard_is_off_without_continuous_context(monkeypatch):
+    from motor_ai_sim import coupled_loss_source as seam
+    from motor_ai_sim.routes import coupled as cp
+    from motor_ai_sim.routes import simulation
+
+    assert cp._SOURCE_CONT_EM_BUDGET.get() is None
+    cp._source_cont_input_guard({}, float("nan"), float("inf"))
+    monkeypatch.setattr(seam, "current", lambda: None)
+    monkeypatch.setattr(simulation, "get_fem_transient",
+                        lambda **kw: {"summary": {"legacy": True}})
+    assert cp._em_run_in({"I_phase_rms": 2.0}, coil_temp_c=81.0,
+                         magnet_temp_c=91.0)["summary"]["legacy"] is True
+
+
+def test_final_retry_cannot_dispatch_above_card(monkeypatch):
+    from fastapi import HTTPException
+    from motor_ai_sim import coupled_loss_source as seam
+    from motor_ai_sim.routes import coupled as cp
+
+    source = HeatSource()
+    source.final = True
+    monkeypatch.setattr(seam, "current", lambda: source)
+    budget = {"count": 7, "final": True,
+              "limits": {"winding": 80.0, "magnet": 90.0}}
+    token = cp._SOURCE_CONT_EM_BUDGET.set(budget)
+    try:
+        with pytest.raises(HTTPException) as exc:
+            cp._em_run_in({"I_phase_rms": 2.0}, coil_temp_c=80.01,
+                          magnet_temp_c=25.0)
+        assert exc.value.detail["error_code"] == "coupled_source_input_over_limit"
+        assert source.calls == []
+        assert budget["count"] == 7
+    finally:
+        cp._SOURCE_CONT_EM_BUDGET.reset(token)
 
 
 @pytest.mark.parametrize("asked_a", [0.0, 2.0, 72.125])

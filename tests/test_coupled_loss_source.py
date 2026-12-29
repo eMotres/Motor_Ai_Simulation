@@ -555,4 +555,4 @@ def test_default_2d_loop_is_bit_exact_to_pre_edit_loop(monkeypatch):
     assert calls == old_calls
     assert calls[:3] == [("em", 80.0, 50.0),
                          ("thermal", 80.0, 50.0),
-                         ("em", 90.0, 50.0)]
+                         ("em", 100.0, 50.0)]

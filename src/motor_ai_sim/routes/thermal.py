@@ -1732,6 +1732,11 @@ def _remember_last(kind: str, result: Dict[str, Any], params: Dict[str, Any],
         log.debug("thermal: per-duty result not recorded", exc_info=True)
         if kind == "duty_cycle":
             return
+    _field_result = (result.get("field") if isinstance(result, dict)
+                     and isinstance(result.get("field"), dict) else result)
+    _field_mech = (((_field_result or {}).get("cooling") or {}).get("mech_losses") or {})
+    if _field_mech.get("bearings_status") in ("card_missing", "unresolved"):
+        return
     # ── …and the FIELD itself, per duty (2026-09-09) ────────────────────────
     # The compact row above is a table cell; the report also draws each duty's
     # own temperature MAP side by side (user: *"let's save all the simulation
@@ -4166,24 +4171,31 @@ def _resolve_mech_losses(geo_ov: Optional[dict], *, rpm: float,
     neither gets ``has_any: False`` and no injection at all.  Never raises: a
     bearing card that cannot be read must not take a temperature map down.
     """
+    from motor_ai_sim import bearings as brg
     out: Dict[str, Any] = {
         "has_any": False, "has_bearings": False,
         "P_bearings_W": 0.0, "P_windage_gap_W": 0.0, "P_windage_faces_W": 0.0,
         "per_end_W": {}, "mech": None, "windage": None,
         "bearing_temp_c": None, "bearing_temp_source": None, "note": "",
+        "bearings_status": "unresolved", "missing_cards": [],
     }
     try:
         if not (rpm and float(rpm) > 0.0):
             out["note"] = "at rest: no friction and no windage"
+            out["bearings_status"] = "not_asked"
             return out
         if geo_ov and _live_fingerprint(geo_ov) != _live_fingerprint(None):
             out["note"] = ("this request carries a candidate geometry, not the "
                            "machine on screen — its bearings are unknown, so no "
                            "mechanical heat is attributed to it")
+            out["bearings_status"] = "not_asked"
             return out
-        from motor_ai_sim import bearings as brg
         from motor_ai_sim import mech_losses as ml
 
+        assignment, _die, _cfg = ml.machine_bearings()
+        if not any(isinstance((assignment or {}).get(end), dict)
+                   and (assignment or {})[end].get("card") for end in ("A", "B")):
+            out["bearings_status"] = "none_named"
         geo = ml.live_geometry(geo_ov)
         mech = ml.machine_mech_losses(
             rpm=float(rpm), geo_override=geo_ov, geometry=geo,
@@ -4192,6 +4204,7 @@ def _resolve_mech_losses(geo_ov: Optional[dict], *, rpm: float,
             cooling_identity=cooling_identity, slot_k=slot_k,
             authorization=authorization)
         if mech:
+            out["bearings_status"] = "ok"
             out["mech"] = mech
             out["has_bearings"] = True
             # The raw bearing block (cards, preload and — since 2026-10-19 —
@@ -4224,11 +4237,67 @@ def _resolve_mech_losses(geo_ov: Optional[dict], *, rpm: float,
                               or out["P_windage_gap_W"] > 0.0
                               or out["P_windage_faces_W"] > 0.0)
         return out
+    except brg.UnknownBearingError:
+        assignment = locals().get("assignment")
+        assignment = assignment if isinstance(assignment, dict) else {}
+        try:
+            named = [str(assignment[end]["card"]) for end in ("A", "B")
+                     if isinstance(assignment.get(end), dict) and assignment[end].get("card")]
+            available = set(brg.list_bearings())
+            missing = [name for name in dict.fromkeys(named) if name not in available]
+            out["card_names"] = list(dict.fromkeys(named))
+        except Exception:  # noqa: BLE001 - classification must not sink the solve
+            missing = []
+        out["bearings_status"] = "card_missing" if missing else "unresolved"
+        out["missing_cards"] = missing
+        out["note"] = ("bearing card missing" if missing else
+                       "the bearing loss could not be resolved")
+        return out
     except Exception as exc:  # noqa: BLE001 — never sink a solve over a catalogue
         log.warning("thermal: the mechanical losses could not be resolved (%s)",
-                    exc)
-        out["note"] = "the mechanical losses could not be resolved: %s" % exc
+                    type(exc).__name__)
+        out["bearings_status"] = ("none_named" if out.get("bearings_status") == "none_named"
+                                   else "unresolved")
+        assignment = locals().get("assignment")
+        assignment = assignment if isinstance(assignment, dict) else {}
+        out["card_names"] = list(dict.fromkeys(
+            str(v.get("card")) for v in assignment.values()
+            if isinstance(v, dict) and v.get("card")))
+        out["note"] = "the mechanical losses could not be resolved"
         return out
+
+
+def _bearing_loss_warning(status: Optional[str], missing_cards: Optional[list] = None,
+                          *, card_names: Optional[list] = None,
+                          bearing_node_off: bool = False) -> Optional[Dict[str, Any]]:
+    """One portable warning for an incomplete mechanical heat result."""
+    codes = {"card_missing": "bearing_card_missing",
+             "unresolved": "bearing_loss_unresolved"}
+    code = codes.get(status or "")
+    if not code:
+        return None
+    omitted = ("Bearing friction and windage are not in this result. " if bearing_node_off
+               else "Bearing friction, the bearing path and windage are not in this result. ")
+    return {"code": code, "message": omitted + "The result was not saved.",
+            "missing_cards": list(missing_cards or []),
+            "card_names": list(card_names or missing_cards or []),
+            "bearing_node_off": bool(bearing_node_off)}
+
+
+def _adorn_cached_bearing_status(result: Dict[str, Any], mech: Dict[str, Any],
+                                 *, bearing_node: str = "auto") -> Dict[str, Any]:
+    """Give an older cached good map the new status without touching its store."""
+    out = dict(result)
+    cooling = dict(out.get("cooling") or {})
+    losses = dict(cooling.get("mech_losses") or {})
+    losses["bearings_status"] = mech.get("bearings_status")
+    if mech.get("bearings_status") in ("card_missing", "unresolved"):
+        losses["missing_cards"] = list(mech.get("missing_cards") or [])
+        losses["card_names"] = list(mech.get("card_names") or [])
+        losses["bearing_node_off"] = str(bearing_node).lower() == "off"
+    cooling["mech_losses"] = losses
+    out["cooling"] = cooling
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -4854,6 +4923,10 @@ def solve_thermal_field(
     if _mech.get("has_any"):
         key = key + ("mech", round(float(_mech["P_bearings_W"]), 3),
                      round(float(_mech["P_windage_gap_W"]), 4))
+    if _mech.get("bearings_status") in ("card_missing", "unresolved"):
+        key = key + ("bearing_loss_status", _mech["bearings_status"],
+                     tuple(_mech.get("missing_cards") or ()),
+                     tuple(_mech.get("card_names") or ()))
     # THE AXIAL PATHS (2026-10-19): on by default, so EVERY map solved before
     # them is another answer — the version rides in the key, and so does the
     # configuration's bearing block (cards, preload, the CAD thermal_path).
@@ -4893,7 +4966,7 @@ def solve_thermal_field(
         if not _hit_ok:
             hit = None
     if hit is not None:
-        out = dict(hit)
+        out = _adorn_cached_bearing_status(hit, _mech, bearing_node=bearing_node)
         out["cached"] = True
         # `solve_time_s` stays the seconds the SOLVE cost when it ran — a cache
         # hit did not make the FEM faster — and `elapsed_s` is what this request
@@ -5644,6 +5717,12 @@ def solve_thermal_field(
                    "bad_value", str(exc), error=str(exc))
     if bearing_node == "off":
         _bn_notes.append("bearing_node = 'off': no bearing / holder path")
+    elif _mech.get("bearings_status") == "card_missing":
+        _bn_notes.append("a named bearing card is missing: bearing friction and "
+                         "the bearing / holder path could not be resolved")
+    elif _mech.get("bearings_status") == "unresolved":
+        _bn_notes.append("the named bearings' losses could not be resolved: "
+                         "there is no bearing / holder path")
     elif not _mech.get("has_bearings"):
         _bn_notes.append("this machine names no bearings: their friction and "
                          "their holders are unknown, so there is no bearing "
@@ -6239,6 +6318,11 @@ def solve_thermal_field(
     if _mech.get("note"):
         _mech_notes.append(str(_mech["note"]))
     mech_losses = {
+        "bearings_status": _mech.get("bearings_status"),
+        **({"missing_cards": list(_mech.get("missing_cards") or []),
+            "card_names": list(_mech.get("card_names") or []),
+            "bearing_node_off": bearing_node == "off"}
+           if _mech.get("bearings_status") in ("card_missing", "unresolved") else {}),
         "has_bearings": bool(_mech.get("has_bearings")),
         "bearing_temp_c": _mech.get("bearing_temp_c"),
         "bearing_temp_source": _mech.get("bearing_temp_source"),
@@ -8059,6 +8143,16 @@ def solve_thermal_field(
     # from a `transient_snapshot` key that only one of them carries.  See
     # `rescale_map_to_nodes` for what the L13 peak record looked like without it.
     result["state"] = "steady"
+    _warn = _bearing_loss_warning(
+        _mech.get("bearings_status"), _mech.get("missing_cards"),
+        card_names=_mech.get("card_names"),
+        bearing_node_off=(bearing_node == "off"))
+    if _warn:
+        result["warnings"] = [_warn]
+        result["recorded"] = False
+        result["not_recorded"] = [{"code": _warn["code"],
+                                   "message": _warn["message"],
+                                   "bearing_node_off": _warn["bearing_node_off"]}]
     result["geometry_fingerprint"] = _live_fingerprint(_geo_ov)
     result["provenance"] = _requested_provenance
     if _em_map is None:
@@ -8282,6 +8376,9 @@ def solve_coupled(
         "P_cu_W": th.get("P_cu_W"), "P_fe_W": th.get("P_fe_W"),
         "P_loss_total_W": th.get("P_loss_total_W"),
         "cooling": th.get("cooling"),
+        **({"warnings": list(th["warnings"])} if th.get("warnings") else {}),
+        **({"recorded": False, "not_recorded": list(th.get("not_recorded") or [])}
+           if th.get("warnings") else {}),
         # WHERE the one loss map came from, and HOW the copper was moved off it.
         "loss_source": th.get("loss_source"),
         "em_run": th.get("em_run"),
@@ -8728,6 +8825,11 @@ def field(
         # filed for the previous one must not be served for it.
         **({"em_run": [_em["run_id"], repr(_em["key"])]} if _em else {}),
     })
+    if _mech_k.get("bearings_status") in ("card_missing", "unresolved"):
+        _history_key = _RH.make_key("thermal.field.bearing_loss", {
+            "base": _history_key, "status": _mech_k["bearings_status"],
+            "missing_cards": _mech_k.get("missing_cards") or [],
+            "card_names": _mech_k.get("card_names") or []})
     if not fresh:
         _hist_hit = _THERMAL_FIELD_HISTORY.get(_history_key)
         if _hist_hit is not None:
@@ -8736,8 +8838,9 @@ def field(
                 _requested_history_provenance,
                 point_matches=True, state_matches=True)
             if _identity_ok:
-                return _load_thermal_field_history_entry(
-                    _hist_hit["entry"], _hist_hit["payload"])
+                return _adorn_cached_bearing_status(
+                    _load_thermal_field_history_entry(
+                        _hist_hit["entry"], _hist_hit["payload"]), _mech_k)
 
     # Two steps: the conduction solve and the post-processing.  No EM frames —
     # there is no EM solve in this route.
@@ -9121,6 +9224,10 @@ def coupled(
             bearings=_effective_coupled_bearing(
                 _coupled_mech_identity.get("assignment") or {}),
             materials=_effective_coupled_material(slot_k=slot_k), state="steady")
+        if _coupled_mech_identity.get("bearings_status") in ("card_missing", "unresolved"):
+            key = key + ("bearing_loss_status", _coupled_mech_identity["bearings_status"],
+                         tuple(_coupled_mech_identity.get("missing_cards") or ()),
+                         tuple(_coupled_mech_identity.get("card_names") or ()))
 
         hit = _COUPLED_CACHE.get(key)
         if hit is not None:
@@ -9132,12 +9239,17 @@ def coupled(
                 hit = None
         if hit is not None:
             out = dict(hit)
+            if isinstance(out.get("field"), dict):
+                out["field"] = _adorn_cached_bearing_status(
+                    out["field"], _coupled_mech_identity,
+                    bearing_node=str(_cool_kw.get("bearing_node") or "auto"))
+                out["cooling"] = out["field"].get("cooling")
             out["cached"] = True
             out["elapsed_s"] = _elapsed(t0)
             _stored_field = hit.get("field") if isinstance(hit.get("field"), dict) else {}
             if isinstance(_stored_field.get("added_heat"), list):
                 _params["added_heat"] = [dict(e) for e in _stored_field["added_heat"]]
-            _remember_last("coupled", hit, _params, hit.get("geometry_fingerprint"))
+            _remember_last("coupled", out, _params, out.get("geometry_fingerprint"))
             out.pop("bore_ignored", None)
             if _bore_ignored:
                 out["bore_ignored"] = _bore_ignored
@@ -9474,6 +9586,16 @@ def _dc_map_match_result(entry: Any, *, point: Dict[str, Any],
         None, rpm=float(point.get("rpm") or 0.0), point=point,
         cooling_identity=cooling, slot_k=_requested_slot_k,
         authorization=authorization)
+    saved_cooling = res.get("cooling") or ((res.get("field") or {}).get("cooling")
+                                        if isinstance(res.get("field"), dict) else {})
+    saved_mech = ((saved_cooling or {}).get("mech_losses") or {})
+    current_bad = _mech_identity.get("bearings_status") in ("card_missing", "unresolved")
+    saved_bad = saved_mech.get("bearings_status") in ("card_missing", "unresolved")
+    if current_bad or saved_bad:
+        if (saved_mech.get("bearings_status") != _mech_identity.get("bearings_status")
+                or list(saved_mech.get("missing_cards") or []) != list(_mech_identity.get("missing_cards") or [])
+                or list(saved_mech.get("card_names") or []) != list(_mech_identity.get("card_names") or [])):
+            return False, "remembered thermal map bearing loss status differs"
     requested = _capture_identity(
         geometry_fingerprint=fp, point=point,
         cooling={**cooling, "slot_k": _requested_slot_k},
@@ -10279,6 +10401,16 @@ def duty_cycle(body: Dict[str, Any] = Body(default_factory=dict),
             "geometry_fingerprint": fp,
             "cooling_source": cooling_source,
         }
+        _steady_mech = ((steady.get("cooling") or {}).get("mech_losses") or {})
+        if _steady_mech.get("bearings_status"):
+            record["bearings_status"] = _steady_mech["bearings_status"]
+        if _steady_mech.get("bearings_status") in ("card_missing", "unresolved"):
+            record["missing_cards"] = list(_steady_mech.get("missing_cards") or [])
+            record["card_names"] = list(_steady_mech.get("card_names") or [])
+            record["bearing_node_off"] = bool(_steady_mech.get("bearing_node_off"))
+            record["warnings"] = list(steady.get("warnings") or [])[:1]
+            record["recorded"] = False
+            record["not_recorded"] = list(steady.get("not_recorded") or [])
         _remember_last("duty_cycle", record,
                        {"die": die, "config": cfg, "duty": duty_name,
                         "duty_cycle": blk, "thermal_settings": settings,

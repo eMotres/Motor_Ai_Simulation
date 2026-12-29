@@ -686,6 +686,94 @@ def _solved_geometry_refuses(die: str, cfg: str, entry: Any) -> Optional[str]:
     return None
 
 
+def _bearing_node_off(entry: Any) -> bool:
+    """Whether the caller explicitly disabled the bearing network."""
+    if isinstance(entry, dict):
+        return bool(entry.get("bearing_node_off")) or any(
+            _bearing_node_off(child) for child in entry.values())
+    if isinstance(entry, list):
+        return any(_bearing_node_off(child) for child in entry)
+    return False
+
+
+def _bearing_loss_refuses(entry: Any) -> Optional[str]:
+    """Do not file a result whose bearing loss block was incomplete.
+
+    The solver continues so callers still receive temperatures; this guard only
+    prevents those temperatures from becoming a motor result.  Status is read
+    from the compact payload, rather than from an explanatory note.
+    """
+    if not isinstance(entry, dict):
+        return None
+    def find(v: Any) -> Optional[Dict[str, Any]]:
+        if isinstance(v, dict):
+            if v.get("bearings_status") in ("card_missing", "unresolved"):
+                return v
+            if v.get("code") in ("bearing_card_missing", "bearing_loss_unresolved"):
+                return v
+            for child in v.values():
+                hit = find(child)
+                if hit:
+                    return hit
+        elif isinstance(v, list):
+            for child in v:
+                hit = find(child)
+                if hit:
+                    return hit
+        return None
+    block = find(entry)
+    if not block:
+        return None
+    status = str(block.get("bearings_status") or
+                 ("card_missing" if block.get("code") == "bearing_card_missing" else "unresolved"))
+    code = "bearing_card_missing" if status == "card_missing" else "bearing_loss_unresolved"
+    off_requested = _bearing_node_off(entry)
+    omitted = ("Bearing friction and windage" if off_requested
+               else "Bearing friction, the bearing path and windage")
+    msg = omitted + " are not in this result; the result was not saved."
+    try:
+        from motor_ai_sim import run_recording as _rr
+        _rr.note_not_recorded({"code": code, "message": msg,
+                               "bearing_node_off": off_requested})
+    except Exception:
+        pass
+    return code + ": " + msg
+
+
+def _carry_bearing_status(out: Dict[str, Any], source: Any) -> Dict[str, Any]:
+    """Copy the compact bearing state without changing any calculated value."""
+    if not isinstance(source, dict):
+        return out
+    found: list[Dict[str, Any]] = []
+    named: list[Dict[str, Any]] = []
+    off_requested = False
+    def visit(v: Any) -> None:
+        nonlocal off_requested
+        if isinstance(v, dict):
+            off_requested = off_requested or bool(v.get("bearing_node_off"))
+            if v.get("missing_cards") or v.get("card_names"):
+                named.append(v)
+            if v.get("bearings_status") in ("ok", "none_named", "card_missing", "unresolved", "not_asked"):
+                found.append(v)
+            for x in v.values():
+                visit(x)
+        elif isinstance(v, list):
+            for x in v:
+                visit(x)
+    visit(source)
+    b = next((v for v in found if v["bearings_status"] in ("card_missing", "unresolved")),
+             found[0] if found else None)
+    if b is not None:
+        out["bearings_status"] = b["bearings_status"]
+        for key in ("missing_cards", "card_names"):
+            names = next((v[key] for v in named if v.get(key)), None)
+            if names:
+                out[key] = list(names)
+        if off_requested:
+            out["bearing_node_off"] = True
+    return out
+
+
 @_filed_in_scope
 def record(die: str, cfg: str, duty: str, kind: str,
            entry: Dict[str, Any]) -> bool:
@@ -705,7 +793,8 @@ def record(die: str, cfg: str, duty: str, kind: str,
             return False
         if not (die and cfg and duty) or kind not in KINDS:
             return False
-        why = _take_refuses(die, cfg) or _solved_geometry_refuses(die, cfg, entry)
+        why = (_bearing_loss_refuses(entry) or _take_refuses(die, cfg)
+               or _solved_geometry_refuses(die, cfg, entry))
         if why:
             log.warning("duty_results: %s of %s/%s/%s not filed: %s", kind, die, cfg, duty, why)
             return False
@@ -752,14 +841,14 @@ def record_alt_carrier(die: str, cfg: str, duty: str, kind: str,
             return False
         if not (die and cfg and duty) or kind not in DRIVEN_KINDS:
             return False
+        why = _bearing_loss_refuses(entry) or _take_refuses(die, cfg)
+        if why:
+            log.warning("duty_results: %s (alt carrier) of %s/%s/%s not filed: %s", kind, die, cfg, duty, why)
+            return False
         f = _entry_carrier(entry)
         if f is None:
             log.warning("duty_results: an alternative carrier needs "
                         "inverter.f_carrier_hz — not recorded")
-            return False
-        why = _take_refuses(die, cfg)
-        if why:
-            log.warning("duty_results: %s (alt carrier) of %s/%s/%s not filed: %s", kind, die, cfg, duty, why)
             return False
         with _store_write_lock():
             doc = read_all()
@@ -1480,7 +1569,7 @@ def compact_thermal(result: Dict[str, Any], params: Dict[str, Any],
            if isinstance(res.get("cooling_air_source")
                          or inner.get("cooling_air_source"), dict) else {}),
     }
-    return out
+    return _carry_bearing_status(out, {"result": res, "params": params})
 
 
 #: The ceiling on a stored series, per node.  400 points is what a chart of one
@@ -1637,7 +1726,7 @@ def compact_duty_cycle(record: Dict[str, Any], params: Dict[str, Any],
                                                   max_samples)
     cycle["n_samples"] = len(cycle.get("t_s") or [])
     out["cycle"] = cycle
-    return out
+    return _carry_bearing_status(out, {"result": rec, "params": params})
 
 
 #: How many speed points of a Campbell sweep a stored record keeps.  The solver
@@ -2013,7 +2102,7 @@ def compact_coupled(out: Dict[str, Any]) -> Dict[str, Any]:
     o = out if isinstance(out, dict) else {}
     c = o.get("coupling") or {}
     mech = c.get("mechanical") if isinstance(c.get("mechanical"), dict) else {}
-    return {
+    result = {
         "computed_at": o.get("computed_at"),
         "geometry_fingerprint": o.get("geometry_fingerprint"),
         **_fp2_block(),
@@ -2171,6 +2260,7 @@ def compact_coupled(out: Dict[str, Any]) -> Dict[str, Any]:
                                    "critical_speeds")),
         "elapsed_s": _f(o.get("elapsed_s")),
     }
+    return _carry_bearing_status(result, out)
 
 
 # ---------------------------------------------------------------------------
@@ -2244,6 +2334,8 @@ def note_coupled(out: Dict[str, Any], *, alt_carrier: bool = False) -> bool:
     # limit state - the search is mirrored there as before; with a point result in place only the S1 / S2 blocks (a
     # rating, a time) are grafted onto it, never the temperatures.
     ok = record(*ctx, "coupled_limit", e)
+    if not ok:
+        return False
     cur = (get(ctx[0], ctx[1]).get(ctx[2]) or {}).get("coupled")
     if cur is None or is_limit_search(cur):
         return record(*ctx, "coupled", e) and ok
@@ -2255,6 +2347,8 @@ def _graft_limit_blocks(ctx: Tuple[str, str, str], limit_entry: Dict[str, Any]) 
     try:
         from motor_ai_sim import run_recording as _rr
         if _rr.suppressed():
+            return False
+        if _bearing_loss_refuses(limit_entry):
             return False
         blocks = {k: limit_entry[k] for k in ("continuous_rating", "time_to_limit")
                   if isinstance(limit_entry.get(k), dict) and limit_entry[k]}
@@ -2305,7 +2399,7 @@ def compact_controller(out: Dict[str, Any]) -> Dict[str, Any]:
     waveform is dropped; the numbers, the map and the assumptions stay.
     """
     topo = out.get("topology") or {}
-    return {
+    result = {
         "computed_at": out.get("computed_at") or _now(),
         "device": out.get("device"),
         "device_row": _pick(out.get("device_row") or {},
@@ -2346,6 +2440,7 @@ def compact_controller(out: Dict[str, Any]) -> Dict[str, Any]:
         "schematic_svg": out.get("schematic_svg"),
         "elapsed_s": _f(out.get("elapsed_s")),
     }
+    return _carry_bearing_status(result, out)
 
 
 def note_controller(out: Dict[str, Any], die: Optional[str] = None,
@@ -2412,7 +2507,7 @@ def compact_em_run(sbres: Dict[str, Any]) -> Dict[str, Any]:
     # the coil an AUTO end-winding factor was billed at (one resolution: the solver's snapshot), kept with the numbers it explains
     cl = res.get("end_winding_coil") if isinstance(res.get("end_winding_coil"), dict) else (
         summary.get("end_winding_coil") if isinstance(summary.get("end_winding_coil"), dict) else None)
-    return {
+    out = {
         "computed_at": res.get("computed_at") or summary.get("computed_at"),
         "geometry_fingerprint": res.get("geo_fingerprint"),
         **_fp2_block(),
@@ -2424,6 +2519,7 @@ def compact_em_run(sbres: Dict[str, Any]) -> Dict[str, Any]:
         # the mesh preset the run was solved with (mesh_presets.record), only when the request named one
         **({"preset": {k: pr.get(k) for k in ("name", "version", "custom", "overridden", "effective", "changed")}} if pr else {}),
     }
+    return _carry_bearing_status(out, res)
 
 
 def note_em_run(sbres: Dict[str, Any]) -> bool:

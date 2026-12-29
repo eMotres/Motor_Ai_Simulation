@@ -88,7 +88,7 @@ export const Run3DFacts: React.FC<{ run: RunDoc | null }> = ({ run }) => {
     ...(thin ? [[t('fact.thin'), typeof thin.across === 'number' ? t('fact.thinHas', { across: fmt(thin.across, 2), at: fmt(thin.at_mm ?? null, 2) }) : t(thin.asked > 0 ? 'fact.thinNone' : 'fact.thinOff')] as [string, string]] : [])];
   return <Card title={t('fact.title')} testId="run3d-facts">
       <Table size="small"><TableBody>{facts.map(([k, v]) => <Tr key={k}><TableCell sx={{ ...cell, pl: 0 }}>{k}</TableCell><TableCell align="right" sx={{ ...cell, pr: 0, whiteSpace: 'normal' }}>{v}</TableCell></Tr>)}</TableBody></Table>
-      {run.warnings.map((w) => <Alert key={w} severity="warning" sx={{ py: 0, mt: 0.5, fontSize: 13 }}>{(/^[a-z_]+$/.test(w) ? t(`warning.${w}`, { defaultValue: w }) : w)}</Alert>)}
+      {run.warnings.filter((w): w is string => typeof w === 'string').map((w) => <Alert key={w} severity="warning" sx={{ py: 0, mt: 0.5, fontSize: 13 }}>{(/^[a-z_]+$/.test(w) ? t(`warning.${w}`, { defaultValue: w }) : w)}</Alert>)}
     </Card>;
 };
 

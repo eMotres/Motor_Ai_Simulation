@@ -205,7 +205,9 @@ def _shaft_side(n3: Mapping[str, float], total: Optional[float], inputs: Mapping
 def _sleeve(doc: Mapping[str, Any]) -> Tuple[bool, bool]:
     """``(is its loss open, because the run never asked)``.  A run says itself what it found out about its sleeve.  One of a version from before that question has a
     sleeve and not a word about it: the total it was filed with may lack a loss, and today's card says nothing about the material of that day."""
-    if set(OPEN_SLEEVE) & set(doc.get("warnings") or ()):
+    warning_codes = {w.get("code") if isinstance(w, Mapping) else w
+                     for w in (doc.get("warnings") or ())}
+    if set(OPEN_SLEEVE) & warning_codes:
         return True, False
     silent = "sleeve_conductivity_S_m" not in (doc.get("solver") or {})
     never = doc.get("solve_type") == "period" and silent and float((doc.get("geometry") or {}).get("sleeve_thickness") or 0.0) > 0.0

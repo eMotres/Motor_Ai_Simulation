@@ -9,6 +9,7 @@
 import type { SixPhaseResult } from './sixPhase';
 import React from 'react';
 import { Box, Button, Chip, Paper, Typography, Tooltip } from '@mui/material';
+import BearingWarningAlert from '../common/BearingWarningAlert';
 import AddToCompareButton from '../compare/AddToCompareButton';
 import { geoSigsDiffer, geoSignature } from '../common/geoSig';
 import { geoSigDiffRows, staleBuildKeysText } from '../../lib/dutyGeometryDiff';
@@ -1426,6 +1427,7 @@ const SummaryTable: React.FC<Props> = ({ summary, loading, fromSweep, liveOp, re
             <Box data-keep ref={historyRef} sx={{ ml: 'auto', display: 'flex' }} />
             <AddToCompareButton />
           </Box>
+          <BearingWarningAlert warnings={[(s as unknown as { warnings?: unknown }).warnings, (s as unknown as { coupling?: { warnings?: unknown } }).coupling?.warnings].flat()} />
           {coupledRows}
           <Box sx={{ opacity: stale ? 0.55 : 1 }}>
             {tiles}
@@ -1446,6 +1448,7 @@ const SummaryTable: React.FC<Props> = ({ summary, loading, fromSweep, liveOp, re
           its tooltip.  Do not resurrect the banner. */}
       <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 2,
         flexWrap: 'wrap', opacity: stale ? 0.55 : 1 }}>
+        <BearingWarningAlert warnings={[(s as unknown as { warnings?: unknown }).warnings, (s as unknown as { coupling?: { warnings?: unknown } }).coupling?.warnings].flat()} compact />
         <Typography sx={{ fontSize: 13, color: 'var(--text-1)', fontWeight: 700 }}>
           {tx('simulationSummaryRealFemResults')}
         </Typography>

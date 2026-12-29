@@ -59,6 +59,8 @@ WITHHELD = ("withheld: measured on the CAD assembly — the full construction "
 #: The bytes that mark a JSON answer as possibly carrying the CAD basis.  A
 #: compact or an indented dump, either way.
 _MARKERS = (b"thermal_path", b"rotor_face_open_fraction", b"cad_overrides",
+            b"bearings_status", b"missing_cards", b"card_names",
+            b"bearing_card_missing", b"bearing_loss_unresolved",
             b"part_materials", b"construction_basis",
             # a forced rotor-face film (its per-path numbers invert the CAD
             # open fraction, re-audit #3 B2) in a record stored before the
@@ -773,7 +775,45 @@ def _is_duty_store(v: Any) -> bool:
 
 def redact(obj: Any) -> Any:
     """``obj`` without the CAD basis (a new object; ``obj`` is not touched)."""
-    return _redact(obj, _Ctx())
+    names = _warning_card_names(obj)
+    return _without_warning_names(_redact(obj, _Ctx()), names)
+
+
+def _warning_card_names(obj: Any) -> frozenset[str]:
+    """Collect only names attached to an incomplete bearing-loss warning."""
+    names: set[str] = set()
+    def visit(value: Any) -> None:
+        if isinstance(value, Mapping):
+            if (value.get("bearings_status") in ("card_missing", "unresolved")
+                    or value.get("code") in ("bearing_card_missing", "bearing_loss_unresolved")):
+                for key in ("missing_cards", "card_names"):
+                    cards = value.get(key)
+                    if isinstance(cards, (list, tuple)):
+                        names.update(str(card) for card in cards if isinstance(card, str) and card)
+            for child in value.values():
+                visit(child)
+        elif isinstance(value, (list, tuple)):
+            for child in value:
+                visit(child)
+    visit(obj)
+    return frozenset(names)
+
+
+def _without_warning_names(value: Any, names: frozenset[str]) -> Any:
+    if not names:
+        return value
+    if isinstance(value, Mapping):
+        return {key: (child if key in ("code", "bearings_status")
+                      else _without_warning_names(child, names))
+                for key, child in value.items()}
+    if isinstance(value, list):
+        return [_without_warning_names(child, names) for child in value]
+    if isinstance(value, tuple):
+        return tuple(_without_warning_names(child, names) for child in value)
+    if isinstance(value, str):
+        for name in sorted(names, key=len, reverse=True):
+            value = value.replace(name, "[bearing card withheld]")
+    return value
 
 
 def _redact(obj: Any, ctx: "_Ctx") -> Any:
@@ -785,6 +825,19 @@ def _redact(obj: Any, ctx: "_Ctx") -> Any:
         _doc = _is_catalog_doc(obj)
         _leads = _COIL_EDIT in str(obj.get("source") or "")
         for k, v in obj.items():
+            if (k == "message" and obj.get("code") in
+                    ("bearing_card_missing", "bearing_loss_unresolved")):
+                omitted = ("Bearing friction and windage" if obj.get("bearing_node_off")
+                           else "Bearing friction, the bearing path and windage")
+                d[k] = omitted + " are not in this result; the result was not saved."
+                continue
+            # Bearing card assignments are construction data.  A solver may
+            # carry them into warnings and compact records, but readers who do
+            # not have the construction grant must see only the fact of the
+            # failure, never the catalogue names.
+            if k in ("missing_cards", "card_names"):
+                d[k] = []
+                continue
             if k in PROTECTED_KEYS or (_leads and k in _COIL_LEAD_KEYS):
                 continue
             if (_doc and str(k).startswith("cad_")

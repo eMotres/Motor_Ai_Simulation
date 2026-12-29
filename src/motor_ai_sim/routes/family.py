@@ -5151,6 +5151,15 @@ def record_duty_result(req: DutyResult, _w: dict = Depends(require_catalog_write
     if found is None:
         raise HTTPException(404, detail=f"duty '{req.duty}' not found in {die}/{cfg}")
     _check_result_destination(die, cfg, req.geo_sig, "a duty result")
+    # This route writes the configuration YAML directly, outside the compact
+    # duty-results ledger. Apply the same status guard before either store moves.
+    from motor_ai_sim import duty_results as _dr
+    _bearing_refusal = _dr._bearing_loss_refuses(req.result)
+    if _bearing_refusal:
+        _code, _message = _bearing_refusal.split(": ", 1)
+        return {"ok": False, "recorded": False,
+                "not_recorded": {"code": _code, "message": _message,
+                                 "bearing_node_off": _dr._bearing_node_off(req.result)}}
     res = _clean_result(req.result)
     res["recorded_at"] = datetime.now().isoformat(timespec="seconds")
     _drive = _drive_of(req.drive)

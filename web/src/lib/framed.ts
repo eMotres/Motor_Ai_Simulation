@@ -53,6 +53,9 @@ export const FRAMED_WRITES: ReadonlyArray<readonly [method: string, path: RegExp
   ['POST', at(`${PROJECT}/cad/models`)],
   ['PUT', at(`${PROJECT}/cad/models/[^/]+`)],
   ['POST', at(`${PROJECT}/cad/models/[^/]+/right(?:/release)?`)],
+  // opening a saved version (its copy with finished bodies) and keeping the places of an assembly's parts
+  ['POST', at(`${PROJECT}/cad/models/[^/]+/versions/[0-9]+/packed`)],
+  ['PUT', at(`${PROJECT}/cad/models/[^/]+/parts`)],
   // one production
   ['POST', at(`/api/model3d/[^/]+/[^/]+/model\\.step/subset`)],
   ['POST', at(`${PRODUCTION}/revisions/preview`)],

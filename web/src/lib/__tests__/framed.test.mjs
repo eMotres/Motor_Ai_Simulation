@@ -33,6 +33,7 @@ const M = '/api/production/CIANO14%2040%20new/L12';
 
 const ALLOWED = [
   ['POST', `${P}/cad/models`], ['PUT', `${P}/cad/models/prj-1`], ['POST', `${P}/cad/models/prj-1/right`], ['POST', `${P}/cad/models/prj-1/right/release`],
+  ['POST', `${P}/cad/models/prj-1/versions/2/packed`], ['PUT', `${P}/cad/models/prj-1/parts`],
   ['PUT', `${P}/schemas/main`], ['PUT', `${P}/spec`], ['PUT', `${P}/type-spec`], ['PUT', `${P}/controller-spec`], ['PUT', `${P}/controller-sim`], ['POST', `${P}/spec/assistant`],
   ['POST', `${P}/spec/proposals/x1/apply`], ['POST', `${P}/spec/proposals/x1/undo`], ['POST', `${P}/spec/proposals/x1/dismiss`],
   ['POST', `${P}/thread`], ['POST', `${P}/thread/read`], ['POST', `${P}/thread/m1/resolve`], ['PATCH', `${P}/motors/note`], ['POST', `${P}/documents`],
@@ -137,4 +138,15 @@ t('the frame starts on the page of its address and keeps an address it may be re
 t('both transports ask before they send', () => {
   assert.match(read('lib/apiAuth.ts'), /framedRefusal\(/);
   assert.match(read('lib/uploadXhr.ts'), /framedRefusal\(/);
+});
+
+t('every write of the project editor, except publishing, is allowed beside the chat', () => {
+  // A new request of the editor that is missing in the list closes the editor in the chat (2026-12-29: the packed copy).
+  const calls = [...(read('modules/development/projectCad.ts') + read('modules/development/projectCadAssembly.ts')).matchAll(/call<[^\n]*?>\([^,\n]+, (`[^`]*`|'[^']*'), '(POST|PUT|PATCH|DELETE)'/g)]
+    .map(([, path, method]) => [method, path.slice(1, -1).replace(/\$\{[^}]*version[^}]*\}/g, '2').replace(/\$\{[^}]*\}/g, 'prj-1')]);
+  assert.ok(calls.length >= 6, `calls found: ${JSON.stringify(calls)}`);
+  for (const [method, path] of calls) {
+    const want = !path.endsWith('/publish');
+    assert.equal(F.framedWriteAllowed(method, `/api/projects/p1/cad/models${path}`), want, `${method} ${path}`);
+  }
 });

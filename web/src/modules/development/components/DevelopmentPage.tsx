@@ -83,7 +83,7 @@ import { mayLeave } from '../../../lib/unsavedPage';
   import { RequirementTable } from './RequirementTable';
   import { checkedMotors, type ProjectRequirements } from '../requirementCheck';
   import { openProjectMotor, openProjectMotorByRef } from '../../../lib/openProjectMotor';
-  import { isFramed, showFramedAddress } from '../../../lib/framed';
+  import { isFramed, reportFramedPageStatus, showFramedAddress } from '../../../lib/framed';
   import { headerFlags, latestAndRecommended, motorColor, orderByGroup, variantKey } from '../motorGroups';
   import HistoryIcon from '@mui/icons-material/History';
   import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
@@ -867,6 +867,9 @@ export default function DevelopmentPage() {
   const backToList = async () => { if (!mayLeave()) return; try { await flushSave(); setSelected(null); setSpec(null); setPendingProjectStatus(null); void refreshProjects(); } catch { setError(tr('saveFailedShort')); } };
   // the phone's / browser's Back closes the open project instead of leaving the app (lib/historyLevels); only while this tab is shown
   const tabShown = (useUIStore((s) => s.activeTab) as string) === 'development';
+  useEffect(() => {
+    if (tabShown) reportFramedPageStatus('development', selected && spec ? 'ready' : error ? 'unavailable' : 'loading');
+  }, [tabShown, selected, spec, loading, error]);
   useHistoryLevel(!!selected && tabShown && !isFramed(), () => { void backToList(); });
   // Keep the normal-help locator current on every project subtab. The backend
   // validates membership before attaching any project guide text.

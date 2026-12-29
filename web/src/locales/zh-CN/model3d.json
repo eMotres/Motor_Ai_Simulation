@@ -214,6 +214,7 @@
     "sectionTip": "检查、剖面分析。在通过轴线的 XZ 平面上剖开整个装配；再次按下可清除。剖面不会保存。",
     "showingOlder": "正在显示版本 {shown}；版本 {newest} 无法构建",
     "design": "编辑器",
+    "loading": "正在加载模型，{seconds} 秒",
     "preparing": "整个装配正在准备中",
     "wholeReadOnly": "整个装配仅供查看。请选择“编辑”保存模型自身的设计。",
     "designTip": "返回 SolidCraft 设计",

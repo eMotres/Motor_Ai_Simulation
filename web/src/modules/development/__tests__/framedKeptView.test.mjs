@@ -18,7 +18,7 @@ test('the page keeps the view only inside a frame, and reads it after the addres
 });
 
 test('a room without a kept view shows the model of its project, when it has one', () => {
-  const page = readFileSync(new URL('../components/DevelopmentPage.tsx', import.meta.url), 'utf8').replace(/\n/g, '\n');
+  const page = readFileSync(new URL('../components/DevelopmentPage.tsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
   assert.match(page, /if \(isFramed\(\) && !link\.view && !link\.die && !kept\) \{\n\s+void cadApi\.list\(link\.id\)/);
   assert.match(page, /list\.models\.length > 0 && currentProjectRef\.current === link\.id && viewRef\.current === 'specification'\) void openTab\('model3d'\)/);
 });

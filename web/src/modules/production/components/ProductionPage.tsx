@@ -48,7 +48,7 @@ import ShopOrdersBlock from './ShopOrderDialog';
 import { isShopOrderId } from '../shopOrders';
 import { isProductionLinkPath, parseProductionLink, type ProductionLink } from '../../../lib/productionLink';
 import { appLinkPath, isAppLinkPath, parseAppLink, peekBareAtLoad, clearBareAtLoad } from '../../../lib/appLink';
-import { isFramed, placeStorage, tellFrameHost } from '../../../lib/framed';
+import { isFramed, placeStorage, reportFramedPageStatus, tellFrameHost } from '../../../lib/framed';
 import { useHistoryLevel } from '../../../lib/historyLevels';
 import { useUIStore } from '../../../stores/uiStore';
 import MotorDesignation from '../../../components/common/MotorDesignation';
@@ -168,11 +168,17 @@ const ProductionPage: React.FC<{ die: string; config: string; onBack?: () => voi
         if (isProductionLinkPath(window.location.pathname) || isAppLinkPath(window.location.pathname)) window.history.replaceState(window.history.state, '', '/');
       } else if (want && want !== window.location.pathname + window.location.search) window.history.replaceState(window.history.state, '', want);
     } catch { /* no history API */ }
-    if (pageShown) tellFrameHost(appLinkPath({ kind: 'production', die, config }));
+    if (pageShown) {
+      tellFrameHost(appLinkPath({ kind: 'production', die, config }));
+      if (isFramed()) window.dispatchEvent(new Event('framed-address'));
+    }
   }, [linkProp, tab, link, die, config, initialTab, itemId, stepSel, modelSel, pageShown]);
   const [loading, setLoading] = useState(true);
   const [nda, setNda] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  useEffect(() => {
+    if (pageShown) reportFramedPageStatus('production', prod && !loading ? 'ready' : !loading && (err || nda) ? 'unavailable' : 'loading');
+  }, [pageShown, prod, loading, err, nda]);
 
   const [ordersOpen, setOrdersOpen] = useState(0);
   const reload = useCallback(async () => {
@@ -283,7 +289,7 @@ const ProductionPage: React.FC<{ die: string; config: string; onBack?: () => voi
         <HeaderTabs tab="production">
           {/* the way out stays in the fixed menu (owner 2026-11-06): on a phone the link above scrolls away with the page */}
           <Box sx={{ display: 'flex', alignItems: 'center', minWidth: 0 }}>
-            {onBack && (factory && narrow ? <PhoneBack label={backLabel ?? t('back')} onClick={onBack} /> : <BackToListButton testId="production-back" label={backLabel ?? t('back')} onClick={onBack} />)}
+            {onBack && ((factory || isFramed()) && narrow ? <PhoneBack label={backLabel ?? t('back')} onClick={onBack} /> : <BackToListButton testId="production-back" label={backLabel ?? t('back')} onClick={onBack} />)}
             <Box sx={{ minWidth: 0, flex: 1 }}>
               {factory ? <FactoryTabs value={tab} tabs={visibleTabs} onChange={(v) => openTab(v as TabId)} onReselect={(v) => { if (v === 'orders') setOrderSel(null); }}
                 counts={{ changes: toAck > 0 ? { n: toAck, urgent: true, tip: `${t('tabs.changes')} (${toAck})` } : undefined,
@@ -404,6 +410,7 @@ export const ProductionTab: React.FC = () => {
   };
   // the phone's / browser's Back goes up from an open production instead of leaving the app (lib/historyLevels)
   const tabShown = (useUIStore((s) => s.activeTab) as string) === 'production';
+  useEffect(() => { if (isFramed() && tabShown && !sel) reportFramedPageStatus('production', 'unavailable'); }, [tabShown, sel]);
   const canGoUp = !isFramed() || returnTab !== null;              // the frame has no list of productions: only a project it was opened from
   useHistoryLevel(!!sel && tabShown && canGoUp, goUp);
   // "Open in Production" from a project (lib/openProduction): the tab may already be mounted, so it listens

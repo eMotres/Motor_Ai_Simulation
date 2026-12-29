@@ -214,6 +214,7 @@
     "sectionTip": "Inspect, Section Analysis. Cuts the whole assembly on the XZ plane through the axis; press again to clear it. The section is not saved.",
     "showingOlder": "Showing version {shown}; version {newest} could not be built",
     "design": "Editor",
+    "loading": "Loading the model, {seconds} s",
     "preparing": "The whole assembly is being prepared",
     "wholeReadOnly": "The whole assembly is for looking only. Choose Edit to save the model's own design.",
     "designTip": "Back to the design in SolidCraft",

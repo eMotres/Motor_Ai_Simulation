@@ -28,7 +28,7 @@ test('the page store callback cannot save whole bytes through turn or frame chan
 });
 
 test('section command toggles only the allowed inspect.section payload', () => {
-  assert.deepEqual(wholeSectionCommand(false), { plane: 'XZ', offset: 0, hatch: true });
+  assert.deepEqual(wholeSectionCommand(false), { plane: 'XZ', offset: 0, flip: true, hatch: true });
   assert.deepEqual(wholeSectionCommand(true), { clear: true });
   assert.equal(Object.keys(wholeSectionCommand(false)).includes('save'), false);
   const page = readFileSync(new URL('../ProjectCadModels.tsx', import.meta.url), 'utf8');

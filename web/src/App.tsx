@@ -1,5 +1,5 @@
 import useMediaQuery from '@mui/material/useMediaQuery';
-import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ThemeProvider,
   CssBaseline,
@@ -57,10 +57,10 @@ import { useUnreadCounts, useUnreadPolling } from './lib/useUnreadMessages';
 import { syncMeshConfigFromServer } from './lib/meshConfigSync';
 import CompareTab from './components/compare/CompareTab';
 import UpdateBanner from './components/common/UpdateBanner';
-import { FRAME_HOST, FRAMED_HOME_TAB, framedIncomingPath, framedReportPath, framedTabAllowed, isFramed, registerFrameHost, suppressFrameAnnouncement } from './lib/framed';
+import { FRAME_HOST, FRAMED_HOME_TAB, framedIncomingPath, framedReportPath, framedTabAllowed, isFramed, postFramedHeader, registerFrameHost, suppressFrameAnnouncement } from './lib/framed';
 import { framedNavigator } from './lib/framedNavigation';
 import { PersistentEditorHostProvider, releasePersistentEditor, resetPersistentEditor } from './modules/cadEditor/persistentEditorHost';
-import { FramedBar, FramedNotice, FramedWaiting } from './components/common/FramedShell';
+import { FramedBack, FramedTitle, OwnTabIcon, FramedNotice, FramedWaiting } from './components/common/FramedShell';
 import { ensureActiveMotor } from './components/common/motorSettings';
 import { useModulePanels } from './modules/moduleTabs';
 import { useTranslation } from 'react-i18next';
@@ -297,6 +297,14 @@ function App() {
   // inside the chat's frame (lib/framed): the pages of FRAMED_TABS only, without the header and the menu around them
   const [framed] = useState(isFramed);
   const [routeEpoch, setRouteEpoch] = useState(0);
+  const [framedHeader, setFramedHeader] = useState({ width: 44, ready: false, unavailable: false });
+  const onFramedHeader = useCallback((width: number, ready: boolean, unavailable = false) => setFramedHeader((old) => old.width === width && old.ready === ready && old.unavailable === unavailable ? old : { width, ready, unavailable }), []);
+  useLayoutEffect(() => {
+    if (!framed || !framedHeader.ready) return;
+    const row = document.querySelector<HTMLElement>('[data-testid="panel-header"]');
+    if (row?.getBoundingClientRect().height === 40 && Math.round(parseFloat(getComputedStyle(row).paddingRight)) === framedHeader.width + 8)
+      postFramedHeader(framedReportPath(window.location.pathname), { ready: true, controlsWidth: framedHeader.width });
+  }, [framed, framedHeader, routeEpoch]);
   const [framedQuestion, setFramedQuestion] = useState<string | null>(null);
   const framedAnswer = useRef<((answer: boolean) => void) | null>(null);
   const answerFramed = (answer: boolean) => {
@@ -935,10 +943,10 @@ function App() {
       <UpdateBanner />
       {/* 100dvh where the browser has it (mobile audit 2026-11): on a phone 100vh is the height WITHOUT the address bar, so the
           bottom of every page - the specification's Back / Next bar, a chat's input - sat under the browser's own toolbar */}
-      <Box sx={{ display: 'flex', flexDirection: 'column', height: '100vh', '@supports (height: 100dvh)': { height: '100dvh' }, overflow: 'hidden', '&:has([data-framed-open]) [data-testid="framed-bar"]': { display: 'none' } }}>
+      <Box sx={{ display: 'flex', flexDirection: 'column', height: '100vh', '@supports (height: 100dvh)': { height: '100dvh' }, overflow: 'hidden' }}>
 
         {/* ── AppBar ── */}
-        {framed ? <FramedBar onBack={activeTab === 'compare' ? () => setActiveTab(FRAMED_HOME_TAB as never) : undefined} /> : <AppBar
+        {!framed && <AppBar
           position="static"
           elevation={0}
           sx={{ backgroundColor: 'background.paper', borderBottom: '1px solid', borderColor: 'divider', flexShrink: 0 }}
@@ -1019,9 +1027,11 @@ function App() {
         {/* ── The panel header row (owner 2026-10-30): the same row on EVERY tab - the panel's label, its sub-tabs
             (the Simulations members here; a panel's own sections come in through <HeaderTabs>) and its actions ── */}
         {/* the Model editor has neither sections nor actions: a row with its name alone is only empty space above the model (owner 2026-12-28) */}
-        {(activeTab as string) !== 'cadEditor' && <PanelHeader
+        {(activeTab as string) !== 'cadEditor' && (!framed || tabs.some((t) => t.id === activeTab)) && <PanelHeader
           /* the chat names the page above its frame: "Projects" there is only a line without use (owner 2026-12-29) */
-          label={framed ? '' : isSimulationTab(activeTab) ? tr('tabs.simulations', { defaultValue: 'Simulations' }) : (tabs.find((x) => x.id === activeTab)?.label ?? '')}
+          label={framed ? <FramedTitle activeTab={activeTab as string} routeEpoch={routeEpoch} onContext={onFramedHeader} /> : isSimulationTab(activeTab) ? tr('tabs.simulations', { defaultValue: 'Simulations' }) : (tabs.find((x) => x.id === activeTab)?.label ?? '')}
+          framed={framed} controlsWidth={framedHeader.width} ready={framedHeader.ready} unavailable={framedHeader.unavailable} framedOwnTab={framed && (framedHeader.ready || activeTab === 'compare') ? <OwnTabIcon /> : undefined}
+          framedBack={framed && activeTab === 'compare' ? <FramedBack onClick={() => setActiveTab(FRAMED_HOME_TAB as never)} /> : undefined}
           tabs={simMembers.length > 0 && isSimulationTab(activeTab) ? (
             <SubTabs value={activeTab} items={simMembers} onChange={(id) => { if (mayLeave()) setActiveTab(id as never); }}
               ariaLabel={tr('tabs.simulations', { defaultValue: 'Simulations' })} testId="simulations-tabs" />

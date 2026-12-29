@@ -192,7 +192,11 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, SolidCraftEdit
   };
 
   const opened = async (sdk: SolidCraft, still: number) => {
-    await bounded(sdk.request('ui.prefs', { nav: 'solidworks', ...look }), MODEL_WORK_MS, tr('notReady'));
+    const before = await bounded(sdk.request('ui.prefs', {}), MODEL_WORK_MS, tr('notReady')) as { up_axis?: string } | undefined;
+    // Y points up as in our Fusion models, so the motor's axis Z lies to the left.  Only the view turns, the geometry stays.
+    await bounded(sdk.request('ui.prefs', { nav: 'solidworks', up_axis: 'y', ...look }), MODEL_WORK_MS, tr('notReady'));
+    if (generation.current !== still) return;
+    if (before?.up_axis !== 'y') await bounded(sdk.execute('view.home', {}), MODEL_WORK_MS, tr('notReady')).catch(() => undefined);
     if (generation.current !== still) return;
     savedRevision.current = revisionKey(await bounded(sdk.request('document.revision'), MODEL_WORK_MS, tr('notReady')));
     if (generation.current !== still) return;

@@ -460,9 +460,12 @@ def ticket(mid: str, body: dict = Body(default={}), _admin: dict = Depends(requi
         target = _file(p, name)
         made = packed_ticket(mid, name, hashlib.sha256(target.read_bytes()).hexdigest()) if (body or {}).get("packed") is True else None
         address = made[0] if made else _new_ticket(mid, name, lambda held: os.link(target, held))
+        packed_state = (solidcraft_queue.packed_state(p.parent, _models().parent / ("project_files" if mid.startswith("prj-") else "files"), mid, name)
+                        if (body or {}).get("packed") is True and not made else None)
     packed_size = (_ticket_path() / (address.split("/")[-2] + ".sc")).stat().st_size if made else None
     return JSONResponse({"path": address, "version": name, "packed": made is not None,
                          **({"name": made[1], "packed_sha256": made[2], "packed_size": packed_size} if made else {}),
+                         **({"packed_state": packed_state} if packed_state else {}),
                          "expires_in": 120},
                         headers=_HEADERS)
 
@@ -780,7 +783,7 @@ def _profile_status(model: dict[str, Any], doc: dict[str, Any], p: Path | None =
     if model.get("config") and str(model["config"]) not in config_names:
         config_names.insert(0, str(model["config"]))
     if not locked:
-        return {"locked": False, "locked_keys": [], "die": die, "unlock_name": unlock_name,
+        return {"locked": False, "locked_keys": [], "derived_keys": [], "die": die, "unlock_name": unlock_name,
                 "unlock_name_kind": unlock_name_kind, "configs": config_names,
                 "in_production": False, "differs": False, "differences": [], "warnings": [],
                 "catalogue_complete": True, "no_catalogue_config": False,
@@ -891,7 +894,7 @@ def _profile_status(model: dict[str, Any], doc: dict[str, Any], p: Path | None =
     keys = profile_lock.protected_names(doc)
     expressions = profile_lock.parameters(doc)
     values = profile_lock.evaluated_values(doc)
-    return {"locked": True, "locked_keys": keys, "die": die, "unlock_name": unlock_name,
+    return {"locked": True, "locked_keys": keys, "derived_keys": profile_lock.formula_names(doc), "die": die, "unlock_name": unlock_name,
             "unlock_name_kind": unlock_name_kind,
             "configs": config_names, "in_production": in_production, "differs": bool(diffs),
             "differences": [{"name": d["key"], "model": d.get("model"), "catalogue": d.get("catalogue")} for d in diffs],

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { assemblyPartLabel, chooseCadView, failedCadFallback, guardedCadStore, hasTypedCadChanges, isCadAccessRevoked, linkedCadModel, designToShow, mayStoreCad, prepareCadNavigation, shownParameters, versionMark } from '../cadViewState.ts';
+import { assemblyPartLabel, chooseCadView, failedCadFallback, guardedCadStore, hasTypedCadChanges, isCadAccessRevoked, linkedCadModel, designToShow, mayStoreCad, prepareCadNavigation, shownParameters, versionMark, editBlock, openWithoutCopy } from '../cadViewState.ts';
 import { wholeSectionCommand } from '../../../modules/cadEditor/editorLifecycle.ts';
 
 test('the page store callback cannot save whole bytes through turn or frame changes', async () => {
@@ -244,4 +244,27 @@ test('locked parameters are counted and stand under the model only when opened, 
   assert.deepEqual(names(true), ['bolt_d', 'bearing_d', 'tooth_width', 'air_gap']);
   assert.equal(shownParameters(all, locked, false).locked, 2);
   assert.deepEqual(shownParameters(all, new Set(), false), { shown: all, locked: 0 });
+});
+
+test('editing begins on the newest version alone, and no turn is taken before', () => {
+  assert.equal(editBlock({ waiting: false, shown: 23, newest: 23 }), '');
+  assert.equal(editBlock({ waiting: false, shown: 0, newest: 1 }), '');
+  assert.equal(editBlock({ waiting: true, shown: 21, newest: 23 }), 'preparing');
+  assert.equal(editBlock({ waiting: true, shown: 23, newest: 23 }), 'preparing');       // nothing stands in the editor yet
+  assert.equal(editBlock({ waiting: false, shown: 21, newest: 23 }), 'older');
+  const page = readFileSync(new URL('../ProjectCadModels.tsx', import.meta.url), 'utf8');
+  assert.match(page, /const edit = \(\) => run\(async \(\) => \{\s*if \(blocked\) return;/);
+  assert.match(page, /disabled=\{working \|\| !!blocked\} onClick=\{\(\) => void edit\(\)\}/);
+  assert.match(page, /wholeRef\.current \|\| olderShown\.current\) return;\s*setDirty/);
+});
+
+test('a copy that will not come is not waited for, and an empty page waits a minute at most', () => {
+  assert.equal(openWithoutCopy({ code: 'packed_failed', shown: null, seconds: 0 }), true);
+  assert.equal(openWithoutCopy({ code: 'packed_failed', shown: 21, seconds: 0 }), true);
+  assert.equal(openWithoutCopy({ code: 'packed_building', shown: null, seconds: 59 }), false);
+  assert.equal(openWithoutCopy({ code: 'packed_building', shown: null, seconds: 60 }), true);
+  assert.equal(openWithoutCopy({ code: 'packed_building', shown: 21, seconds: 299 }), false);
+  assert.equal(openWithoutCopy({ code: 'packed_building', shown: 21, seconds: 300 }), true);
+  const page = readFileSync(new URL('../ProjectCadModels.tsx', import.meta.url), 'utf8');
+  assert.doesNotMatch(page, /packedFailed/);
 });

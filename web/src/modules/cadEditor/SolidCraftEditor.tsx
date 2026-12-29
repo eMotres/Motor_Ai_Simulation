@@ -13,6 +13,7 @@ import { advanceStartup, createBusyMark, openingNeedsGuard, shouldRetryStartup, 
 import { renewKeptEditor } from './keptEditor';
 import { installPackedFrameTransport } from './packedFrameTransport';
 import { createEditorFramePool, frameKey as packedFrameKey, framePoolLimit, withFreshFrameAuthorization } from './editorFramePool';
+import { watchEditorWindows } from './editorWindows';
 import type { ModelParameter, ParameterGraph } from './parameterLogic';
 
 const EDITOR = '/cad-editor/0.75.0/';
@@ -22,6 +23,8 @@ const POLL_MS = 8_000;
 const POLL_LATE = 'poll-late';
 /** A copy with finished bodies opens in seconds; after this time without any news the design itself is opened. */
 const COPY_WORK_MS = 180_000;
+/** A window nobody has looked at for this time keeps no second design in memory. */
+const HIDDEN_KEEP_MS = 180_000;
 type SolidCraft = { request(method: string, params?: Record<string, unknown>): Promise<any>; execute(command: string, params?: Record<string, unknown>): Promise<any> };
 type EditorWindow = Window & typeof globalThis & { solidcraft?: SolidCraft };
 /** What the part is doing while it covers the editor; each is shown with its own time. */
@@ -129,8 +132,12 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, SolidCraftEdit
   const frames = React.useRef(new Map<number, HTMLIFrameElement>());
   const frameRefs = React.useRef(new Map<number, (node: HTMLIFrameElement | null) => void>());
   const activeFrameId = React.useRef(0);
+  /** other windows of ours with an editor open: then only the shown design stays loaded here */
+  const otherWindows = React.useRef(0);
+  const frameLimit = React.useRef(() => framePoolLimit({ phone: /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent),
+    deviceMemory: (navigator as Navigator & { deviceMemory?: number }).deviceMemory, max: otherWindows.current > 0 ? 1 : 2 }));
   const framePool = React.useRef(createEditorFramePool<number>({
-    limit: framePoolLimit({ phone: /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent), deviceMemory: (navigator as Navigator & { deviceMemory?: number }).deviceMemory, max: 2 }),
+    limit: () => frameLimit.current(),
     confirmDirty: () => window.confirm(tr('unsaved')),
     dispose: (entry) => { frames.current.delete(entry.value); setRetained((all) => all.filter((item) => item.id !== entry.value)); },
   }));
@@ -169,6 +176,34 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, SolidCraftEdit
     readyFrames.current.clear(); sectionByFrame.current.clear(); activePackedKey.current = '';
     setRetained([]);
   };
+  /** Frees the loaded designs that are not shown.  One with unsaved changes stays, and nothing is touched while a design is being opened. */
+  const dropKeptFrames = () => {
+    if (busyRef.current.heldBy(generation.current) || phaseRef.current === 'opening') return;
+    const shown = phaseRef.current === 'ready' ? activePackedKey.current : '';
+    for (const key of framePool.current.dropKept(shown)) { readyFrames.current.delete(key); sectionByFrame.current.delete(key); }
+    // A design opened from its text is in no pool; when no page shows it, its frame goes too.
+    if (phaseRef.current === 'idle' && !dirty && !pending && !page.current.unsaved)
+      setRetained((all) => (all.some((slot) => !slot.key) ? all.filter((slot) => !!slot.key) : all));
+  };
+  const dropKeptLatest = React.useRef(dropKeptFrames);
+  dropKeptLatest.current = dropKeptFrames;
+  const windows = React.useRef<ReturnType<typeof watchEditorWindows> | null>(null);
+  React.useEffect(() => {
+    const watch = watchEditorWindows((count) => { otherWindows.current = count; if (count > 0) dropKeptLatest.current(); });
+    windows.current = watch;
+    let hidden: number | undefined;
+    const seen = () => {
+      window.clearInterval(hidden);
+      // Again and again: an opening under way holds the first attempt back.
+      hidden = document.hidden ? window.setInterval(() => dropKeptLatest.current(), HIDDEN_KEEP_MS) : undefined;
+      if (!document.hidden) void watch.look();
+    };
+    seen();
+    document.addEventListener('visibilitychange', seen);
+    return () => { window.clearInterval(hidden); document.removeEventListener('visibilitychange', seen); watch.stop(); windows.current = null; };
+  }, []);
+  const running = retained.length > 0;
+  React.useEffect(() => { windows.current?.running(running); }, [running]);
   const bindFrame = () => {
     unbind();
     const doc = frame.current?.contentDocument;
@@ -302,7 +337,7 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, SolidCraftEdit
     if (still !== generation.current) return;
     if (key && framePool.current.get(key) && !(await framePool.current.release(key))) throw new Error(tr('unsaved'));
     readyFrames.current.delete(key);
-    if (!key && framePool.current.entries().length >= framePoolLimit({ phone: /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent), deviceMemory: (navigator as Navigator & { deviceMemory?: number }).deviceMemory, max: 2 })) {
+    if (!key && framePool.current.entries().length >= frameLimit.current()) {
       const oldest = framePool.current.entries()[0];
       if (oldest && !(await framePool.current.release(oldest.key))) throw new Error(tr('unsaved'));
     }

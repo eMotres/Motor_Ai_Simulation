@@ -138,14 +138,15 @@ export interface TakeReport {
 export interface TakeResultRow { config: string; duty: string; kind: string; status: string; before: Record<string, number>; after: Record<string, number> }
 
 /** The numbers an approver reads, in order: efficiency, shaft torque, loss, V line peak, ripple, J. */
-export const APPROVER_NUMBERS: { id: string; words: string[] }[] = [
-  { id: 'efficiency', words: ['efficiency'] }, { id: 'shaft', words: ['shaft'] }, { id: 'loss', words: ['total_loss', 'loss'] },
+export const APPROVER_NUMBERS: { id: string; words: (string | RegExp)[] }[] = [
+  // the shaft torque alone: `shaft_conv` and the watts of a `shaft_context` are no torque, and without it the cell stays empty
+  { id: 'efficiency', words: ['efficiency'] }, { id: 'shaft', words: [/(^|\.)(t_shaft(_[a-z]+)?_nm|shaft_torque(_nm)?)$/i] }, { id: 'loss', words: ['total_loss', 'loss'] },
   { id: 'vline', words: ['v_line_peak'] }, { id: 'ripple', words: ['ripple'] }, { id: 'j', words: ['current_dens', 'j_rms', 'j_max', 'j_phase'] },
 ];
 
 /** The first key of a headline block that carries one of the words (case-insensitive), or ''. */
-export function headlineKey(block: Record<string, number> | undefined, words: string[]): string {
-  return Object.keys(block ?? {}).find((k) => words.some((w) => k.toLowerCase().includes(w))) ?? '';
+export function headlineKey(block: Record<string, number> | undefined, words: (string | RegExp)[]): string {
+  return Object.keys(block ?? {}).find((k) => words.some((w) => (typeof w === 'string' ? k.toLowerCase().includes(w) : w.test(k)))) ?? '';
 }
 
 /** Whether an account may approve: the list endpoint says so (`can_manage`), never a guess from the name. */

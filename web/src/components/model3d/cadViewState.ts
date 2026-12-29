@@ -58,6 +58,21 @@ export function designToShow(o: { mayDesign: boolean; whole: boolean; right: str
   return wanted > o.basedOn ? wanted : null;
 }
 
+/** Editing begins on the newest version alone (owner 2026-12-29: a turn taken on an older picture blocks everybody and nothing can be stored).
+ *  '' = it may begin; else why not: the newest version is still being opened, or an older one was chosen. */
+export function editBlock(o: { waiting: boolean; shown: number; newest: number }): '' | 'preparing' | 'older' {
+  if (o.waiting) return 'preparing';
+  return o.shown > 0 && o.shown < o.newest ? 'older' : '';
+}
+
+/** The quick copy of a version will not come, or has been waited for long enough: the stored design itself is opened.  With an older version on the
+ *  screen there is something to look at, an empty page waits a minute. */
+export const EMPTY_WAIT_S = 60;
+export const OLDER_WAIT_S = 300;
+export function openWithoutCopy(o: { code: string; shown: number | null; seconds: number }): boolean {
+  return o.code === 'packed_failed' || o.seconds >= (o.shown === null ? EMPTY_WAIT_S : OLDER_WAIT_S);
+}
+
 /** /projects/<id>/model3d?item=<model>[.v<version>] opens that model, and an older version of it, once (owner 2026-12-29: two versions to compare by link).
  *  A model the reader does not have in this project opens nothing special. */
 export function linkedCadModel(item: string | undefined, models: ReadonlyArray<{ id: string }>): { id: string; version: number | null } | null {
@@ -74,7 +89,8 @@ export function versionMark(o: { shown: number; newest: number; pinned: boolean;
 }
 
 /** The parameters shown under the model (owner 2026-12-29: "hide the locked ones, they take much room"): the ones that can be changed, and the locked
- *  ones only when the reader opened them.  The number of locked ones stands on the line that opens them. */
+ *  ones only when the reader opened them.  The number of locked ones stands on the line that opens them.  What the model works out itself is no input
+ *  and stands with the locked ones; `locked` holds both. */
 export function shownParameters<T extends { name: string }>(all: ReadonlyArray<T>, locked: ReadonlySet<string>, open: boolean): { shown: T[]; locked: number } {
   const closed = all.filter((one) => locked.has(one.name));
   return { shown: [...all.filter((one) => !locked.has(one.name)), ...(open ? closed : [])], locked: closed.length };

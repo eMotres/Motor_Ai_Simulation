@@ -494,7 +494,6 @@
     "packedPreparingSeconds": "Preparing the packed model for {seconds}s.",
     "showingWhilePreparing": "Showing version {version} while the newer copy is prepared.",
     "openAnyway": "Open anyway",
-    "packedFailed": "The packed copy could not open.",
     "computerNeeded": "The model editor needs a computer.",
     "notReady": "The model editor is not ready.",
     "notReadyAfterRetry": "The model editor did not start. Close other tabs or programs and press F5.",

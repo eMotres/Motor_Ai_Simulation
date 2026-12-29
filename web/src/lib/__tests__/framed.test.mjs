@@ -28,6 +28,25 @@ t('the addresses of the frame: one project or one production, nothing else', () 
     ['/production/a/b/secrets'], ['/production/a'], ['//evil.example/projects/p-1'], ['/index.html']]) assert.equal(F.framedAddress(path, search), false, path + (search ?? ''));
 });
 
+t('incoming frame navigation requires the host, parent source, and one exact route', () => {
+  const parent = {};
+  const event = (path, origin = F.FRAME_HOST, source = parent) => ({ origin, source, data: { aerostatorOpen: path } });
+  for (const path of ['/projects/p-1', '/projects/p-1/model3d', '/production/die/config']) assert.equal(F.framedIncomingPath(event(path), parent), path);
+  for (const path of ['/projects/p-1/documents', '/projects/p-1/model3d/x', '/projects', '/production/die', '/production/die/config/x', '/projects/a%2Fb']) assert.equal(F.framedIncomingPath(event(path), parent), null);
+  assert.equal(F.framedIncomingPath(event('/projects/p-1', 'https://evil.example'), parent), null);
+  assert.equal(F.framedIncomingPath(event('/projects/p-1', F.FRAME_HOST, {}), parent), null);
+  assert.equal(F.framedIncomingPath({ ...event('/projects/p-1'), data: { aerostatorPage: '/projects/p-1' } }, parent), null);
+  for (const path of ['/production/a%2Fb/c', '/production/a/%5Cc', '/projects/%2e%2e']) assert.equal(F.framedIncomingPath(event(path), parent), null);
+});
+
+t('chat page reports use only canonical project and production routes', () => {
+  assert.equal(F.framedReportPath('/projects/p-1/documents'), '/projects/p-1');
+  assert.equal(F.framedReportPath('/projects/p-1/model3d'), '/projects/p-1/model3d');
+  assert.equal(F.framedReportPath('/production/die/config/bom'), '/production/die/config');
+  assert.equal(F.framedReportPath('/projects/a%2Fb'), null);
+  assert.equal(F.framedReportPath('/'), null);
+});
+
 const P = '/api/projects/p-1';
 const M = '/api/production/CIANO14%2040%20new/L12';
 
@@ -143,7 +162,12 @@ t('the chat is told which page its window shows: the address, to the chat alone'
     F.showFramedAddress('/projects/p-2/model3d?item=x');
     F.tellFrameHost('/production/Die%20one/L12');
     for (const other of ['/', '/projects', '/preferences', null]) F.tellFrameHost(other);
-    assert.deepEqual(sent, [[{ aerostatorPage: '/projects/p-2/model3d' }, 'https://chat.aerostator.com'], [{ aerostatorPage: '/production/Die%20one/L12' }, 'https://chat.aerostator.com']]);
+    assert.deepEqual(sent, [[{ aerostatorPage: '/projects/p-2/model3d', opens: true }, 'https://chat.aerostator.com'], [{ aerostatorPage: '/production/Die%20one/L12', opens: true }, 'https://chat.aerostator.com']]);
+    F.suppressFrameAnnouncement('/production/Die%20one/L12');
+    F.tellFrameHost('/production/Die%20one/L12/bom');
+    assert.equal(sent.length, 2);
+    F.tellFrameHost('/projects/p-2');
+    assert.deepEqual(sent.at(-1), [{ aerostatorPage: '/projects/p-2', opens: true }, F.FRAME_HOST]);
   } finally { delete g.window; }
   assert.ok(readFileSync(new URL('../../../../deploy/nginx.conf', import.meta.url), 'utf8').includes(`frame-ancestors ${F.FRAME_HOST}`));
 });

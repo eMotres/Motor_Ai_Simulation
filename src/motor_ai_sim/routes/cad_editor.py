@@ -294,8 +294,8 @@ def _new_ticket(mid: str, name: str, fill, *, access_record: dict | None = None)
     return f"/api/cad-editor/open/{token}/{name}"
 
 
-def packed_ticket(mid: str, name: str, content_sha256: str, *, access_record: dict | None = None) -> tuple[str, str] | None:
-    """``(address, name of the design)`` of the packed copy of one stored version, None where there is none of exactly this design.  The caller
+def packed_ticket(mid: str, name: str, content_sha256: str, *, access_record: dict | None = None) -> tuple[str, str, str] | None:
+    """``(address, name, packed_sha256)`` of the packed copy of one stored version, None where there is none of exactly this design.  The caller
     has checked who asks.  The editor names a design after its file, so the address ends with the design's own name, as far as an address can."""
     out = _models().parent / ("project_files" if mid.startswith("prj-") else "files")
     found = solidcraft_queue.packed_file(out, mid, name, content_sha256, PINNED_VERSION)
@@ -311,7 +311,7 @@ def packed_ticket(mid: str, name: str, content_sha256: str, *, access_record: di
         _atomic(held, data)
 
     try:
-        return _new_ticket(mid, file, fill, access_record=access_record), own
+        return _new_ticket(mid, file, fill, access_record=access_record), own, sha
     except (OSError, ValueError) as error:                      # the stored version is opened instead
         log.error("cad editor: packed file of %s %s: %s", mid, name, error)
         return None
@@ -415,7 +415,8 @@ def ticket(mid: str, body: dict = Body(default={}), _admin: dict = Depends(requi
         target = _file(p, name)
         made = packed_ticket(mid, name, hashlib.sha256(target.read_bytes()).hexdigest()) if (body or {}).get("packed") is True else None
         address = made[0] if made else _new_ticket(mid, name, lambda held: os.link(target, held))
-    return JSONResponse({"path": address, "version": name, "packed": made is not None, **({"name": made[1]} if made else {}), "expires_in": 120},
+    return JSONResponse({"path": address, "version": name, "packed": made is not None,
+                         **({"name": made[1], "packed_sha256": made[2]} if made else {}), "expires_in": 120},
                         headers=_HEADERS)
 
 

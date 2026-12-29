@@ -364,7 +364,7 @@ def _meta(user: dict, note: str, content: bytes) -> dict:
 
 
 def _lost(exc: write_right.RightLost) -> HTTPException:
-    return HTTPException(status_code=409, detail={"code": "write_right", "message": str(exc)})
+    return HTTPException(status_code=409, detail={"code": exc.code, "message": str(exc)})
 
 
 # ── the models ────────────────────────────────────────────────────────────────
@@ -571,7 +571,9 @@ def _whole_version(request: Request, project_id: str, model_id: str, number: int
                              access_record={"email": PM._email(user), "project_id": project_id, "version": number})
     PM._trace(request, user, project_id, {"id": model_id, "name": "%s v%d" % (row["title"], number),
                                           "sha256": source_sha, "size": len(data)}, "project_cad_source")
-    return JSONResponse({"title": row["title"], **_version_row(p, row, source), "path": address, "name": raw_name or row["title"]}, headers=_HEADERS)
+    return JSONResponse({"title": row["title"], **_version_row(p, row, source), "path": address,
+                         "name": raw_name or row["title"],
+                         "packed_sha256": hashlib.sha256(data).hexdigest()}, headers=_HEADERS)
 
 
 def _in_turn(request: Request, model_id: str, user: dict, job):
@@ -592,11 +594,12 @@ def _packed_version(request: Request, project_id: str, model_id: str, number: in
     made = CE.packed_ticket(model_id, path.name, sha, access_record={"email": PM._email(user), "project_id": project_id, "version": number})
     if made is None:
         raise HTTPException(status_code=404, detail="No packed file of this version")
-    address, own = made
+    address, own, packed_sha256 = made
     size = (CE._ticket_path() / (address.split("/")[-2] + ".sc")).stat().st_size
     PM._trace(request, user, project_id, {"id": model_id, "name": "%s v%d" % (row["title"], number), "sha256": sha, "size": size},
               "project_cad_source")
-    return JSONResponse({"title": row["title"], **_version_row(p, row, path), "path": address, "name": own}, headers=_HEADERS)
+    return JSONResponse({"title": row["title"], **_version_row(p, row, path), "path": address, "name": own,
+                         "packed_sha256": packed_sha256}, headers=_HEADERS)
 
 
 def _source(project_id: str, model_id: str, number: int) -> tuple[Path, dict, Path, bytes, str]:

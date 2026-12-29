@@ -129,21 +129,35 @@ def test_open_change_save_and_open_again_leaves_the_published_version_alone(clie
 def test_the_queue_hands_over_the_last_draft(client, monkeypatch):
     mid = new(client)
     first, second = ticket(client, mid), ticket(client, mid)
-    assert save(client, mid, 1, plate(9.0), tick=second).json()["detail"]["code"] == "write_right"
+    assert save(client, mid, 1, plate(9.0), tick=first).json()["detail"]["code"] == "another_window"
     seen = call(client, "reader", "GET", f"/{mid}/right").json()
-    assert (seen["editor"], seen["waiting"], seen["version"]) == (ADMIN, 1, 1) and "ticket" not in seen
-    saved = save(client, mid, 1, plate(7.0), tick=first)
-    assert saved.status_code == 200 and saved.json()["right"]["editor"] == ADMIN
-    turn = call(client, "admin", "POST", f"/{mid}/right", json={"ticket": second}).json()
-    assert turn["state"] == "editing" and turn["version"] == 2
+    assert (seen["editor"], seen["waiting"], seen["version"]) == (ADMIN, 0, 1) and "ticket" not in seen
+    saved = save(client, mid, 1, plate(7.0), tick=second)
+    assert saved.status_code == 200 and saved.json()["right"]["editor"] is None
     late = save(client, mid, 1, plate(9.0), tick=second)
-    assert late.status_code == 409 and late.json()["detail"]["code"] == "version" and late.json()["detail"]["version"] == 2
+    assert late.status_code == 409 and late.json()["detail"]["code"] == "write_right"
     assert call(client, "staff", "GET", f"/{mid}/versions/2").status_code == 403
-    text = call(client, "admin", "GET", f"/{mid}/versions/2", headers={"X-CAD-Ticket": second}).json()["text"]
+    text = call(client, "admin", "GET", f"/{mid}/versions/2").json()["text"]
     assert json.loads(text)["parameters"][0]["value"] == 7.0
-    done = save(client, mid, 2, plate(9.0), tick=second)
+    done = save(client, mid, 2, plate(9.0))
     assert done.status_code == 200 and (done.json()["number"], done.json()["author"], done.json()["based_on"]) == (3, ADMIN, 2)
     assert len(files(client)) == 3
+
+
+def test_right_route_new_window_replaces_old_ticket_for_same_account(client):
+    mid = new(client)
+    first = call(client, "admin", "POST", f"/{mid}/right", json={}).json()
+    second_response = call(client, "admin", "POST", f"/{mid}/right", json={})
+    assert second_response.status_code == 200
+    second = second_response.json()
+    assert second["state"] == "editing" and second["place"] == 0 and second["ticket"] != first["ticket"]
+    assert call(client, "admin", "GET", f"/{mid}/right").json()["waiting"] == 0
+    stale = call(client, "admin", "POST", f"/{mid}/right", json={"ticket": first["ticket"]})
+    assert stale.status_code == 409 and stale.json()["detail"]["code"] == "another_window"
+    assert save(client, mid, 1, plate(8), tick=first["ticket"]).json()["detail"]["code"] == "another_window"
+    assert call(client, "admin", "POST", f"/{mid}/right/release", json={"ticket": first["ticket"]}).status_code == 200
+    assert call(client, "admin", "POST", f"/{mid}/right", json={"ticket": second["ticket"]}).json()["state"] == "editing"
+    assert save(client, mid, 1, plate(8), tick=second["ticket"]).status_code == 200
 
 
 def test_a_window_that_lost_its_connection_cannot_save(client, monkeypatch):
@@ -163,7 +177,7 @@ def test_one_model_in_two_projects_has_one_queue_and_two_models_have_two(client)
     assert client.get(two + "/versions", headers=head).status_code == 404
     assert call(client, "admin", "POST", f"/{mid}/projects", json={"project_id": "proj2"}).json()["projects"] == 2
     ticket(client, mid)
-    assert client.post(two + "/right", headers=head, json={}).json()["state"] == "waiting"
+    assert client.post(two + "/right", headers=head, json={}).json()["state"] == "editing"
     assert call(client, "admin", "POST", f"/{other}/right", json={}).json()["state"] == "editing"
     assert [m["id"] for m in client.get("/api/projects/proj2/cad/models", headers=head).json()["models"]] == [mid]
     assert call(client, "admin", "POST", f"/{mid}/projects", json={"project_id": "nothing"}).status_code == 404
@@ -567,11 +581,11 @@ def test_source_aliases_and_current_turn_are_denied(client):
     for who in (None, "owner", "customer", "staff", "reader", "factory", "outsider"):
         for path in aliases:
             assert call(client, who, "GET", path).status_code != 200
-    first, waiting = ticket(client, mid), ticket(client, mid)
-    assert call(client, "admin", "GET", aliases[0], headers={"X-CAD-Ticket": waiting}).status_code == 403
-    assert call(client, "admin", "GET", aliases[0], headers={"X-CAD-Ticket": first}).status_code == 200
-    assert call(client, "admin", "POST", f"/{mid}/right/release", json={"ticket": first}).status_code == 200
+    first, current = ticket(client, mid), ticket(client, mid)
     assert call(client, "admin", "GET", aliases[0], headers={"X-CAD-Ticket": first}).status_code == 403
+    assert call(client, "admin", "GET", aliases[0], headers={"X-CAD-Ticket": current}).status_code == 200
+    assert call(client, "admin", "POST", f"/{mid}/right/release", json={"ticket": first}).status_code == 200
+    assert call(client, "admin", "GET", aliases[0], headers={"X-CAD-Ticket": current}).status_code == 200
 
 
 def test_the_packed_copy_has_the_same_rights_as_the_source_and_is_traced(client):
@@ -595,7 +609,10 @@ def test_the_packed_copy_has_the_same_rights_as_the_source_and_is_traced(client)
     got = call(client, "admin", "POST", path, json={}, headers=headers)
     assert got.status_code == 200 and got.json()["number"] == 1 and got.json()["path"].endswith("/80_12_v3.sc")
     assert got.json()["name"] == "../Мотор 80/12 v3"                                                    # the page puts it back at the next save
-    assert client.get(got.json()["path"]).content == body
+    delivered = client.get(got.json()["path"]).content
+    assert delivered == body
+    assert got.json()["packed_sha256"] == hashlib.sha256(delivered).hexdigest()
+    assert got.json()["packed_sha256"] != got.json()["sha256"]
     (built / "open.json").write_text(json.dumps({**record, "model_sha256": "0" * 64}))
     assert call(client, "admin", "POST", path, json={}, headers=headers).status_code == 404
     source.write_text(plate(9.0))                                                                      # a damaged version is never opened
@@ -812,7 +829,9 @@ def test_packed_ticket_rechecks_disabled_issuer(client, monkeypatch):
     response = call(client, "admin", "POST", f"/{mid}/versions/1/packed")
     assert response.status_code == 200
     address = response.json()["path"]
-    assert client.get(address).content == data
+    delivered = client.get(address).content
+    assert delivered == data
+    assert response.json()["packed_sha256"] == hashlib.sha256(delivered).hexdigest()
     monkeypatch.setattr(users, "get_user", lambda email: {"email": email, "role": "admin", "disabled": True})
     assert client.get(address).status_code == 404
 

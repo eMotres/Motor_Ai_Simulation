@@ -74,6 +74,27 @@ def test_real_router_rights_and_bearerless_ticket(bridge):
     assert client.get(path.replace("/open/", "/open/x")).status_code == 404
 
 
+def test_admin_packed_ticket_hash_is_for_the_delivered_bytes(bridge):
+    client, model, original = bridge
+    url = "/api/cad-editor/models/synthetic/ticket"
+    absent = client.post(url, headers=_admin(), json={"version": "v0001.sc", "packed": True})
+    assert absent.status_code == 200 and absent.json()["packed"] is False
+    assert "packed_sha256" not in absent.json()
+    packed = b"synthetic packed bytes\n"
+    folder = model.parent.parent / "files" / "synthetic" / "v0001"
+    folder.mkdir(parents=True)
+    (folder / "open.sc").write_bytes(packed)
+    (folder / "open.json").write_text(json.dumps({
+        "state": "done", "model_sha256": hashlib.sha256(original).hexdigest(),
+        "program": cad.PINNED_VERSION, "sha256": hashlib.sha256(packed).hexdigest(), "name": "Synthetic",
+    }), encoding="utf-8")
+    minted = client.post(url, headers=_admin(), json={"version": "v0001.sc", "packed": True})
+    assert minted.status_code == 200 and minted.json()["packed"] is True
+    delivered = client.get(minted.json()["path"])
+    assert delivered.status_code == 200 and delivered.content == packed
+    assert minted.json()["packed_sha256"] == hashlib.sha256(delivered.content).hexdigest()
+
+
 def test_minted_ticket_shared_storage_expiry_and_retention(bridge, monkeypatch):
     client, model, original = bridge
     first = client.put("/api/cad-editor/models/synthetic", headers=_admin(),

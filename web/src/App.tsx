@@ -14,6 +14,7 @@ import {
   Chip,
   Badge,
   CircularProgress,
+  Dialog, DialogTitle, DialogContent, DialogActions, Button,
 } from '@mui/material';
 import {
   CloudSync as CloudSyncIcon,
@@ -56,7 +57,9 @@ import { useUnreadCounts, useUnreadPolling } from './lib/useUnreadMessages';
 import { syncMeshConfigFromServer } from './lib/meshConfigSync';
 import CompareTab from './components/compare/CompareTab';
 import UpdateBanner from './components/common/UpdateBanner';
-import { FRAMED_HOME_TAB, framedTabAllowed, isFramed } from './lib/framed';
+import { FRAME_HOST, FRAMED_HOME_TAB, framedIncomingPath, framedReportPath, framedTabAllowed, isFramed, registerFrameHost, suppressFrameAnnouncement } from './lib/framed';
+import { framedNavigator } from './lib/framedNavigation';
+import { PersistentEditorHostProvider, releasePersistentEditor, resetPersistentEditor } from './modules/cadEditor/persistentEditorHost';
 import { FramedBar, FramedNotice, FramedWaiting } from './components/common/FramedShell';
 import { ensureActiveMotor } from './components/common/motorSettings';
 import { useModulePanels } from './modules/moduleTabs';
@@ -70,7 +73,7 @@ import { useFactoryContent } from './lib/useFactoryContent';
 import { barEntries, isSimulationTab, barValue, simulationsTarget, SIMULATIONS_BAR_ID, SIMULATION_TAB_IDS } from './lib/simulationsMenu';
 import { oneOf, writeView } from './lib/viewMemory';
 import { useRememberedView } from './lib/useRememberedView';
-import { mayLeave } from './lib/unsavedPage';
+import { mayLeave, unsavedQuestion } from './lib/unsavedPage';
 import { resolveSchemasRoute } from './lib/schemasRoute';
 import { isGearsRoute } from './lib/gearsRoute';
 import { isFlightRoute } from './lib/flightRoute';
@@ -282,11 +285,62 @@ function App() {
   useEffect(() => { saveThemeMode(themeMode); }, [themeMode]);
   const appTheme = useMemo(() => buildAppTheme(themeMode), [themeMode]);
   const { activeTab, setActiveTab } = useUIStore();
+  const { user, isAdmin, role, enforced, defaultMotor, canSolve, resolved: authResolved } = useAuth();
+  const [editorIdentity, setEditorIdentity] = useState<string | null>(null);
+  const accountIdentity = authResolved ? (enforced ? user?.email ?? null : user?.email ?? 'anonymous') : editorIdentity;
+  useEffect(() => {
+    if (!authResolved || accountIdentity === editorIdentity) return;
+    let live = true;
+    void resetPersistentEditor().then(() => { if (live) setEditorIdentity(accountIdentity); });
+    return () => { live = false; };
+  }, [authResolved, accountIdentity, editorIdentity]);
   // inside the chat's frame (lib/framed): the pages of FRAMED_TABS only, without the header and the menu around them
   const [framed] = useState(isFramed);
+  const [routeEpoch, setRouteEpoch] = useState(0);
+  const [framedQuestion, setFramedQuestion] = useState<string | null>(null);
+  const framedAnswer = useRef<((answer: boolean) => void) | null>(null);
+  const answerFramed = (answer: boolean) => {
+    framedAnswer.current?.(answer);
+    framedAnswer.current = null;
+    setFramedQuestion(null);
+  };
   // tabs opened in this page session ('visited' keep-mounted tabs stay mounted after their first visit)
   const [visitedTabs, setVisitedTabs] = useState<ReadonlySet<string>>(() => new Set([activeTab]));
   useEffect(() => { setVisitedTabs((s) => (s.has(activeTab) ? s : new Set(s).add(activeTab))); }, [activeTab]);
+
+  useEffect(() => {
+    if (!framed || !authResolved || (enforced && !user)) return undefined;
+    let live = true;
+    registerFrameHost(window.location.pathname);
+    const navigate = framedNavigator({
+      current: () => window.location.pathname,
+      report: () => framedReportPath(window.location.pathname) ?? '',
+      active: () => live,
+      question: unsavedQuestion,
+      ask: (question) => new Promise<boolean>((resolve) => { framedAnswer.current = resolve; setFramedQuestion(question); }),
+      accept: () => { mayLeave(() => true); },
+      release: releasePersistentEditor,
+      open: (path) => {
+        window.history.replaceState(window.history.state, '', path);
+        setRouteEpoch((old) => old + 1);
+        setActiveTab((path.startsWith('/production/') ? 'production' : FRAMED_HOME_TAB) as never);
+      },
+      send: (message) => {
+        if ('aerostatorPage' in message) {
+          if (!message.aerostatorPage) return;
+          suppressFrameAnnouncement(message.aerostatorPage);
+        }
+        try { window.parent.postMessage(message, FRAME_HOST); } catch { /* parent may be gone */ }
+      },
+    });
+    const receive = (event: MessageEvent) => {
+      const path = framedIncomingPath(event, window.parent);
+      if (!path) return;
+      void navigate(path);
+    };
+    window.addEventListener('message', receive);
+    return () => { live = false; window.removeEventListener('message', receive); framedAnswer.current?.(false); framedAnswer.current = null; setFramedQuestion(null); };
+  }, [framed, setActiveTab, authResolved, enforced, user?.email]);
 
   useEffect(() => {
     const route = resolveSchemasRoute(window.location.href);
@@ -296,7 +350,6 @@ function App() {
     else if (isFlightRoute(window.location.href)) setActiveTab('flight'); // direct link /flight (owner 2026-12-01)
     else if (strengthRoute(window.location.href)) setActiveTab('mechanical3d' as never);   // a link to one strength run (modules/structural/route)
   }, [setActiveTab]);
-  const { user, isAdmin, role, enforced, defaultMotor, canSolve, resolved: authResolved } = useAuth();
   // Interface language (docs/I18N.md): adopt the signed-in user's stored choice.
   const { t: tr, i18n } = useTranslation('common');
   useServerLocale(i18n, useApiReady(), user?.email);
@@ -871,7 +924,13 @@ function App() {
 
   return (
     <ThemeProvider theme={appTheme}>
-      <PanelHeaderProvider>
+      <PersistentEditorHostProvider accountReady={accountIdentity === editorIdentity}>
+      {accountIdentity === editorIdentity && <PanelHeaderProvider key={editorIdentity ?? 'signed-out'}>
+      <Dialog open={framedQuestion !== null} onClose={() => answerFramed(false)} aria-labelledby="framed-leave-title">
+        <DialogTitle id="framed-leave-title">{tr('framedLeave.title')}</DialogTitle>
+        <DialogContent>{framedQuestion}</DialogContent>
+        <DialogActions><Button onClick={() => answerFramed(false)}>{tr('framedLeave.stay')}</Button><Button onClick={() => answerFramed(true)}>{tr('framedLeave.leave')}</Button></DialogActions>
+      </Dialog>
       <CssBaseline />
       <UpdateBanner />
       {/* 100dvh where the browser has it (mobile audit 2026-11): on a phone 100vh is the height WITHOUT the address bar, so the
@@ -979,10 +1038,10 @@ function App() {
           {framed && !tabs.some((t) => t.id === activeTab) && <FramedWaiting />}
           {tabs.map((t) => (
             t.keepMounted && (t.keepMounted === true || visitedTabs.has(t.id) || activeTab === t.id) ? (
-              <Box key={t.id} sx={{ height: '100%', display: activeTab === t.id ? 'block' : 'none' }}>
+              <Box key={framed && (t.id === 'development' || t.id === 'production') ? `${t.id}:${routeEpoch}` : t.id} sx={{ height: '100%', display: activeTab === t.id ? 'block' : 'none' }}>
                 <ErrorBoundary label={t.label}><Suspense fallback={<TabLoading />}>{t.render()}</Suspense></ErrorBoundary>
               </Box>
-            ) : (activeTab === t.id ? <ErrorBoundary key={t.id} label={t.label}><Suspense fallback={<TabLoading />}>{t.render()}</Suspense></ErrorBoundary> : null)
+            ) : (activeTab === t.id ? <ErrorBoundary key={framed ? `${t.id}:${routeEpoch}` : t.id} label={t.label}><Suspense fallback={<TabLoading />}>{t.render()}</Suspense></ErrorBoundary> : null)
           ))}
         </Box>
         </>
@@ -999,7 +1058,8 @@ function App() {
       {user && <ActivityBeat />}
       {/* Publishes the per-user material override to the fetch interceptor (Stage 2b) */}
       <MaterialOverrideSync />
-      </PanelHeaderProvider>
+      </PanelHeaderProvider>}
+      </PersistentEditorHostProvider>
     </ThemeProvider>
   );
 }

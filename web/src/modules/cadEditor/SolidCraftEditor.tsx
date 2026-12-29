@@ -9,15 +9,17 @@ import { Box, LinearProgress, Typography, useTheme } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import { holdUnsaved } from '../../lib/unsavedPage';
 import { editorLook, loadPercent } from './parameterLogic';
-import { openingNeedsGuard, startupDeadline, nameIn, withOwnName, wholeSectionCommand } from './editorLifecycle';
+import { advanceStartup, createBusyMark, openingNeedsGuard, shouldRetryStartup, nameIn, withOwnName, wholeSectionCommand } from './editorLifecycle';
 import { renewKeptEditor } from './keptEditor';
 import { installPackedFrameTransport } from './packedFrameTransport';
 import { createEditorFramePool, frameKey as packedFrameKey, framePoolLimit, withFreshFrameAuthorization } from './editorFramePool';
 import type { ModelParameter, ParameterGraph } from './parameterLogic';
 
 const EDITOR = '/cad-editor/0.75.0/';
-const STARTUP_STALL_MS = 120_000;
 const MODEL_WORK_MS = 900_000;
+/** The look at the revision every second: a late answer is left, the next look asks again. */
+const POLL_MS = 8_000;
+const POLL_LATE = 'poll-late';
 /** A copy with finished bodies opens in seconds; after this time without any news the design itself is opened. */
 const COPY_WORK_MS = 180_000;
 type SolidCraft = { request(method: string, params?: Record<string, unknown>): Promise<any>; execute(command: string, params?: Record<string, unknown>): Promise<any> };
@@ -100,7 +102,8 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, SolidCraftEdit
   const page = React.useRef(props);
   page.current = props;
   const frame = React.useRef<HTMLIFrameElement | null>(null);
-  const busyRef = React.useRef(false);
+  // Held by one opening only: what a model already left behind still waits for (its window may never answer) must not hold up the next one.
+  const busyRef = React.useRef(createBusyMark());
   const generation = React.useRef(0);
   const mounted = React.useRef(true);
   const design = React.useRef<LoadedDesign | null>(null);
@@ -120,12 +123,14 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, SolidCraftEdit
   const packedBytes = React.useRef<Promise<Uint8Array> | null>(null);
   const packedFallback = React.useRef(false);
   const nativePackedFallback = React.useRef(false);
+  const startupAttempt = React.useRef(1);
+  const engineDownloadFinished = React.useRef(false);
   const [retained, setRetained] = React.useState<{ id: number; src: string; key: string }[]>([]);
   const frames = React.useRef(new Map<number, HTMLIFrameElement>());
   const frameRefs = React.useRef(new Map<number, (node: HTMLIFrameElement | null) => void>());
   const activeFrameId = React.useRef(0);
   const framePool = React.useRef(createEditorFramePool<number>({
-    limit: framePoolLimit({ phone: /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent), deviceMemory: (navigator as Navigator & { deviceMemory?: number }).deviceMemory }),
+    limit: framePoolLimit({ phone: /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent), deviceMemory: (navigator as Navigator & { deviceMemory?: number }).deviceMemory, max: 2 }),
     confirmDirty: () => window.confirm(tr('unsaved')),
     dispose: (entry) => { frames.current.delete(entry.value); setRetained((all) => all.filter((item) => item.id !== entry.value)); },
   }));
@@ -183,19 +188,27 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, SolidCraftEdit
   };
   const waitClient = async (still: number): Promise<SolidCraft> => {
     let last: number | null = null;
-    let deadline = Date.now() + STARTUP_STALL_MS;
+    let lastProgressAt = Date.now();
+    let deadline = lastProgressAt + 120_000;
     while (mounted.current && generation.current === still && Date.now() < deadline) {
       try { return client(); } catch { /* still loading */ }
       const bar = frame.current?.contentDocument?.getElementById('solidcraft_progress');
       const now = loadPercent(bar?.getAttribute('aria-valuenow'));
+      const state = advanceStartup({ attempt: startupAttempt.current, now: Date.now(), progressAt: lastProgressAt,
+        previous: last, current: now, downloadFinished: engineDownloadFinished.current,
+        serviceWorkerControlled: !!frame.current?.contentWindow?.navigator.serviceWorker?.controller });
+      lastProgressAt = state.progressAt;
+      engineDownloadFinished.current = state.downloadFinished;
+      deadline = state.deadline;
       if (now !== last) {
-        deadline = startupDeadline(last, now, deadline, Date.now());
         last = now;
         if (now === 100) enter('starting'); else setPercent(now);
       }
       await wait(250);
     }
-    throw new Error(tr('notReady'));
+    const error = new Error(startupAttempt.current > 1 ? tr('notReadyAfterRetry') : tr('notReady')) as Error & { startupTimeout?: boolean };
+    error.startupTimeout = true;
+    throw error;
   };
   const engineError = async (sdk: SolidCraft) => {
     const [inspect, messages] = await Promise.all([sdk.request('ui.inspect'), sdk.request('ui.messages')]);
@@ -211,13 +224,13 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, SolidCraftEdit
   const guarded = async (job: (still: number) => Promise<void>, doing: Stage = 'rebuilding', token?: number) => {
     const still = token ?? generation.current;
     // The revision check every second holds the editor for a moment: a wish of the person waits for it and is never dropped.
-    for (const until = Date.now() + 10_000; busyRef.current;) {
+    for (const until = Date.now() + 10_000; busyRef.current.heldBy(generation.current);) {
       if (still !== generation.current) return;
       if (Date.now() > until) throw new Error(tr('notReady'));
       await wait(50);
     }
     if (still !== generation.current) return;
-    busyRef.current = true;
+    const mark = busyRef.current.take(still);
     if (openingNeedsGuard(false, false, false, true, doing) && phaseRef.current !== 'opening') ensureGuard();
     enter(doing); setBusy(true);
     try {
@@ -226,7 +239,7 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, SolidCraftEdit
       await job(still);
     } catch (e) {
       if (generation.current === still) throw e;
-    } finally { busyRef.current = false; if (mounted.current) setBusy(false); }
+    } finally { if (busyRef.current.free(mark) && mounted.current) setBusy(false); }
   };
 
   const opened = async (sdk: SolidCraft, still: number) => {
@@ -267,7 +280,11 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, SolidCraftEdit
       frameHandled.current = true;
       setPhase('opening'); setFrameKey(warm.value);
       void (async () => { await wait(0); if (still !== generation.current) return; await opened(await waitClient(still), still); })()
-        .catch((error) => { if (still === generation.current) { shut(); page.current.onError?.(message(error)); } });
+        .catch((error) => {
+          if (still !== generation.current) return;
+          if (shouldRetryStartup(startupAttempt.current, !!(error as any)?.startupTimeout)) void retryStartup(next, still, error);
+          else { shut(); page.current.onError?.(message(error)); }
+        });
       return;
     }
     if ('link' in next) {
@@ -285,7 +302,7 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, SolidCraftEdit
     if (still !== generation.current) return;
     if (key && framePool.current.get(key) && !(await framePool.current.release(key))) throw new Error(tr('unsaved'));
     readyFrames.current.delete(key);
-    if (!key && framePool.current.entries().length >= framePoolLimit({ phone: /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent), deviceMemory: (navigator as Navigator & { deviceMemory?: number }).deviceMemory })) {
+    if (!key && framePool.current.entries().length >= framePoolLimit({ phone: /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent), deviceMemory: (navigator as Navigator & { deviceMemory?: number }).deviceMemory, max: 2 })) {
       const oldest = framePool.current.entries()[0];
       if (oldest && !(await framePool.current.release(oldest.key))) throw new Error(tr('unsaved'));
     }
@@ -295,6 +312,34 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, SolidCraftEdit
     frameHandled.current = false;
     setPhase('opening'); setFrameKey(id); setFrameSrc(address.href);
     setRetained((all) => [...all.filter((slot) => !!slot.key), { id, src: address.href, key }]);
+  };
+
+  const retryStartup = async (item: LoadedDesign, still: number, error: unknown): Promise<boolean> => {
+    if (!mounted.current || still !== generation.current) return true;
+    if (!shouldRetryStartup(startupAttempt.current, !!(error as Error & { startupTimeout?: boolean })?.startupTimeout)) return false;
+    if (dirty || pending || page.current.unsaved || framePool.current.get(activePackedKey.current)?.dirty) {
+      shut(false); page.current.onError?.(tr('unsaved'));
+      return true;
+    }
+    startupAttempt.current = 2;
+    setPhase('opening'); enter('starting');
+    // Invalidate every callback from the failed frame before asynchronous cleanup.
+    const active = ++generation.current;
+    try {
+      await framePool.current.clearClean();
+      if (!mounted.current || active !== generation.current) return true;
+      // The active frame can be unpooled. Remove it as well, but keep every dirty frame.
+      setRetained((all) => all.filter((slot) => slot.key && framePool.current.get(slot.key)?.dirty));
+      await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
+      if (!mounted.current || active !== generation.current) return true;
+      frame.current = null; frameHandled.current = true;
+      await restart(item, active);
+    } catch (reason) {
+      if (mounted.current && active === generation.current) {
+        shut(); page.current.onError?.(message(reason));
+      }
+    }
+    return true;
   };
 
   const useFrame = (node: HTMLIFrameElement | null) => {
@@ -380,6 +425,8 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, SolidCraftEdit
       .catch((e) => {
         if (!mounted.current || openingGeneration !== generation.current) return;
         const fail = (reason: unknown) => { shut(); page.current.onError?.(message(reason)); };
+        if (shouldRetryStartup(startupAttempt.current, !!(e as any)?.startupTimeout)) { void retryStartup(item, openingGeneration, e); return; }
+        if ((e as any)?.startupTimeout) { fail(e); return; }
         if ('link' in item && item.packed && !nativePackedFallback.current && !packedFallback.current) {
           nativePackedFallback.current = true; packedFallback.current = true;
           if (activePackedKey.current) { readyFrames.current.delete(activePackedKey.current); framePool.current.forget(activePackedKey.current); }
@@ -413,6 +460,8 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, SolidCraftEdit
         unbind();
         design.current = next; if (next.whole) loadedWhole.current = true; basedOn.current = next.version;
         packedFallback.current = false; nativePackedFallback.current = false;
+        startupAttempt.current = 1;
+        engineDownloadFinished.current = false;
         names.current = 'link' in next ? { given: next.packed ? keptName(next.packed.sha256, next.file) : (next.file ?? '').replace(/\.sc$/, ''), own: next.name } : { given: next.title, own: nameIn(next.text) };
         savedRevision.current = ''; lastObservedRevision.current = '';
         setDirty(false); setPending(false);
@@ -453,12 +502,12 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, SolidCraftEdit
   React.useEffect(() => {
     if (phase !== 'ready') return;
     const poll = window.setInterval(() => {
-      if (busyRef.current || document.hidden) return;
       const still = generation.current;
-      busyRef.current = true;
+      if (busyRef.current.heldBy(still) || document.hidden) return;
+      const mark = busyRef.current.take(still);
       try {
         const sdk = client();
-        void sdk.request('document.revision').then(async (reply) => {
+        void bounded(sdk.request('document.revision'), POLL_MS, POLL_LATE).then(async (reply) => {
           if (still !== generation.current) return;
           const key = revisionKey(reply);
           if (key !== lastObservedRevision.current) {
@@ -470,9 +519,9 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, SolidCraftEdit
             await refresh(sdk, still);
           }
           if (key === savedRevision.current) setPending(false);
-        }).catch((e) => { if (still === generation.current) page.current.onError?.(message(e)); })
-          .finally(() => { busyRef.current = false; });
-      } catch { busyRef.current = false; }
+        }).catch((e) => { if (still === generation.current && message(e) !== POLL_LATE) page.current.onError?.(message(e)); })
+          .finally(() => { busyRef.current.free(mark); });
+      } catch { busyRef.current.free(mark); }
     }, 1000);
     return () => window.clearInterval(poll);
   }, [phase]); // eslint-disable-line react-hooks/exhaustive-deps

@@ -3,7 +3,7 @@ import { Box, Button, Dialog, DialogContent, DialogTitle, Table, TableBody, Tabl
 import { useTranslation } from 'react-i18next';
 import { ConfirmDialog, type ConfirmState } from '../common/PromptDialogs';
 import { fetchPoint3d, removePoint3d, type Point3dView } from './run3dApi';
-import { assumedLine, bearingRingText, bearingRingWarning, changeText, dateText, differenceText, hasMarks, kindText, markText, missingText, numberText, quantityText } from './points3dModel';
+import { assumedLine, bearingRingText, bearingRingWarning, changeText, dateText, differenceText, endsText, hasMarks, kindText, markText, missingText, numberText, quantityText } from './points3dModel';
 import { bearingRingRows } from './run3dModel';
 import { useRememberedView } from '../../lib/useRememberedView';
 
@@ -56,7 +56,8 @@ function MotorPoints3d({ die, config }: { die: string; config: string }) {
               <TableCell sx={cell}>{t('points.quantity')}</TableCell><TableCell sx={cell}>{t('points.twoD')}</TableCell>
               <TableCell sx={cell}>{t('points.threeD')}</TableCell><TableCell sx={cell}>{t('points.difference')}</TableCell>
             </TableRow></TableHead><TableBody>{r.rows.map((x) => <TableRow key={x.key}>
-              <TableCell sx={cell}>{quantityText(x.key, t)}</TableCell><TableCell sx={{ ...cell, color: r.outdated.length ? 'text.disabled' : 'text.primary' }}>{numberText(x.two_d, x.unit)}</TableCell>
+              <TableCell sx={cell}>{quantityText(x.key, t)}</TableCell><TableCell sx={{ ...cell, color: r.outdated.length ? 'text.disabled' : 'text.primary' }}>{numberText(x.two_d, x.unit)}
+                {endsText(x, t) && <Box sx={{ fontSize: 11.5, lineHeight: '14px', color: 'text.secondary' }}>{endsText(x, t)}</Box>}</TableCell>
               <TableCell sx={{ ...cell, color: r.outdated.length ? 'text.disabled' : 'text.primary' }}>{numberText(x.three_d, x.unit)}</TableCell><TableCell sx={{ ...cell, color: r.outdated.length ? 'text.disabled' : 'text.primary' }}>{differenceText(x, t)}</TableCell>
             </TableRow>)}</TableBody></Table>
           </Box>

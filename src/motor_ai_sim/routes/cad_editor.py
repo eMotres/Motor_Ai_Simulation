@@ -1142,6 +1142,17 @@ async def save(mid: str, request: Request, user: dict = Depends(admin_or_agent))
     result = await run_in_threadpool(_save_locked, p, body.get("based_on"), content, author, note, user)
     return JSONResponse(result, headers=_HEADERS)
 
+@router.patch("/models/{mid}")
+def rename_project_model(mid: str, body: dict = Body(...), user: dict = Depends(admin_or_agent)):
+    """The title of a project's model, by whoever may save a version of it here.  A motor's model keeps the name of its motor."""
+    from motor_ai_sim.development import project_cad as PC
+    p, _row_now = _authorized_project_model(mid, user)
+    if set(body) != {"title"}:
+        raise HTTPException(422, "Send exactly title")
+    row = PC.rename(p, user, body["title"], lambda: _authorized_project_model(mid, user))
+    return JSONResponse({"id": mid, "title": row["title"]}, headers=_HEADERS)
+
+
 @router.get("/models/{mid}/profile")
 def profile_status(mid: str, version: str = "", authorization: str | None = Header(default=None),
                    user: dict = Depends(admin_or_agent)):

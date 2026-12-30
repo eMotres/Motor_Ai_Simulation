@@ -6,7 +6,7 @@
   cad-model get ID [--version vNNNN.sc] --out FILE          the newest version, or an older one; prints which version it is
   cad-model put ID FILE --based-on vNNNN.sc --note TEXT     store FILE (a design saved as .json) as the next version
   cad-model put ID FILE --based-on vNNNN.sc --note TEXT --title TITLE  store a version, then rename the model
-  cad-model rename ID --title TITLE                         rename the stored model
+  cad-model rename ID --title TITLE                         rename a stored model of a project (prj-...)
   cad-model return ID vNNNN.sc --based-on vNNNN.sc          the content of an older version becomes the newest one; nothing is deleted
   cad-model new PROJECT FILE --title TITLE --note NOTE      create a model in the project
 
@@ -61,19 +61,7 @@ def _http_reason(error):
 
 
 def _rename(call, model_id, title):
-    answer = json.loads(call(BASE)[1])
-    models = answer.get("models", []) if isinstance(answer, dict) else []
-    if not isinstance(models, list):
-        raise ValueError("the site did not return a model list")
-    model = next((row for row in models if isinstance(row, dict) and row.get("id") == model_id), None)
-    if model is None:
-        raise ValueError("model %s was not found in the accessible model list" % model_id)
-    projects = model.get("projects")
-    if not isinstance(projects, list) or not projects or not isinstance(projects[0], str) or not projects[0]:
-        raise ValueError("the model is not attached to an accessible project")
-    path = "api/projects/%s/cad/models/%s" % (urllib.parse.quote(projects[0], safe=""),
-                                              urllib.parse.quote(model_id, safe=""))
-    call(path, "PATCH", body=json.dumps({"title": title}))
+    call("%s/%s" % (BASE, urllib.parse.quote(model_id, safe="")), "PATCH", body=json.dumps({"title": title}))
 
 
 def design_text(path):

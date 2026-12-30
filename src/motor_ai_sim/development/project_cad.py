@@ -476,6 +476,28 @@ def create(project_id: str, user: dict, title: str, content: bytes, note: str, a
     return _model_row(p, row, user)
 
 
+def rename(p: Path, user: dict, value: Any, allowed=lambda: None) -> dict:
+    """The title of a stored model, for the page and for the agents' bridge; the caller has checked the right, ``allowed`` asks it again
+    under the lock.  Nothing but the title changes; every project that shows the model gets the line in its history."""
+    if isinstance(value, str) and any(ord(ch) < 32 or 127 <= ord(ch) < 160 for ch in value):
+        raise HTTPException(422, "title contains control characters")
+    title, old = _title(value), []
+
+    def change(doc: dict) -> None:
+        old.append(doc["title"])
+        doc["title"] = title
+    with json_store.lock_for(p / "model.json"):              # one thread may take it twice (``file_lock.StoreLock``)
+        allowed()
+        row = json_store.read_json_strict(p / "model.json", None)
+        if not isinstance(row, dict) or not isinstance(row.get("projects"), list):
+            raise HTTPException(404, "Not found")
+        if row["title"] != title:
+            row = _edit_record(p, change)
+    for project_id in dict.fromkeys(row["projects"]) if old else ():
+        _audit(project_id, user, "cad.rename", row["id"], {"old_title": old[0], "new_title": title})
+    return row
+
+
 @router.patch("/{project_id}/cad/models/{model_id}")
 async def set_visibility(request: Request, project_id: str, model_id: str):
     user, _project = _open(request, project_id)
@@ -492,20 +514,7 @@ async def set_visibility(request: Request, project_id: str, model_id: str):
     elif set(body) == {"title"}:
         _open(request, project_id, edit=True)
         p, _row = _model(project_id, model_id)
-        value = body["title"]
-        if isinstance(value, str) and any(ord(ch) < 32 or 127 <= ord(ch) < 160 for ch in value):
-            raise HTTPException(422, "title contains control characters")
-        title = _title(value)
-        def rename_locked():
-            with json_store.lock_for(p / "model.json"):
-                current = _model(project_id, model_id)[1]
-                if current["title"] == title:
-                    return current
-                old = current["title"]
-                changed = _edit_record(p, lambda doc: doc.__setitem__("title", title))
-                _audit(project_id, user, "cad.rename", model_id, {"old_title": old, "new_title": title})
-                return changed
-        row = await run_in_threadpool(rename_locked)
+        row = await run_in_threadpool(rename, p, user, body["title"])
     else:
         raise HTTPException(422, "Send exactly for_work or title")
     return JSONResponse(_model_row(p, row, user), headers=_HEADERS)

@@ -834,8 +834,10 @@ def test_rename_updates_shared_views_without_changing_versions(client, monkeypat
         opened = client.get(path + f"/{mid}/versions/2", headers=headers)
         assert opened.json()["title"] == "Revised plate" and opened.json()["text"] == plate(8)
     assert audit(client).count("cad.rename") == 1
-    record = (client.root / "audit.jsonl").read_text().splitlines()[-1]
-    assert json.loads(record)["details"] == {"old_title": "Test plate", "new_title": "Revised plate"}
+    for pid in ("proj1", "proj2"):                            # every project that shows the model has the line
+        record = json.loads((client.root.parent / pid / "audit.jsonl").read_text().splitlines()[-1])
+        assert record["action"] == "cad.rename"
+        assert record["details"] == {"old_title": "Test plate", "new_title": "Revised plate"}
     assert "Revised plate v2" in client.downloads.read_text()
     bridge = f"/api/cad-editor/models/{mid}"
     headers = {"Authorization": "Bearer admin"}

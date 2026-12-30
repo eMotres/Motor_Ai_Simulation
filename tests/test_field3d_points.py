@@ -23,6 +23,7 @@ def _catalogue():
             "summary": {"I_phase_rms_A": 10.0, "gamma_deg": 12.0, "rpm": 600.0,
                         "coil_temp_C": 60.0, "magnet_temp_used_c": 50.0,
                         "T_shaft_Nm": 3.0, "T_em_avg_Nm": 4.0, "efficiency_pct": 80.0,
+                        "shaft_convention": "fe_on_shaft_k3d_v1",
                         "ripple_pct": 5.0, "v_ll_peak_v": 40.0, "loss_w": 20.0,
                         "loss_mech_w": 2.0, "demag": {"loss_pct": 1.0}}}
     cfg = {"geometry_overrides": {}, "materials": {"magnet": "Synthetic Magnet A"},
@@ -378,6 +379,19 @@ def test_view_reports_changes_bearings_and_renamed_duty(monkeypatch, tmp_path):
     die["geometry"]["magnet_height"] = 3.0
     cfg["materials"]["magnet"] = "Synthetic Magnet B"
     assert p.view("Synthetic Die", "Config A", die, cfg)[0]["outdated"]
+
+
+def test_a_record_without_the_shaft_mark_gives_no_shaft_or_efficiency_comparison():
+    from motor_ai_sim.field3d import point_results as store
+    _, _, duty = _catalogue()
+    entry = {"numbers": {"torque_shaft_Nm": 3.0, "efficiency_pct": 81.0, "torque_mean_Nm": 4.0}}
+    marked = {r["key"]: r for r in store._display_rows(entry, duty)}
+    assert marked["torque_shaft_Nm"]["two_d"] == 3.0 and marked["efficiency_pct"]["diff"] == 1.0
+    del duty["summary"]["shaft_convention"]
+    older = {r["key"]: r for r in store._display_rows(entry, duty)}
+    for key in ("torque_shaft_Nm", "efficiency_pct"):
+        assert older[key]["two_d"] is None and older[key]["diff"] is None and older[key]["three_d"] is not None
+    assert older["torque_mean_Nm"]["two_d"] == 4.0
 
 
 def test_view_uses_null_for_absent_2d_values_and_no_curve_difference(monkeypatch, tmp_path):

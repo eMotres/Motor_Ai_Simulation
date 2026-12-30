@@ -47,6 +47,7 @@ def test_a_new_route_is_noticed_and_closed_things_are_closed():
 
 
 def test_cad_editor_writes_are_closed_for_the_assistant():
+    # This PATCH includes model title edits and administrator-only visibility; both stay in the editor.
     for method, path in (("POST", "/api/cad-editor/models/{mid}/ticket"),
                          ("PUT", "/api/cad-editor/models/{mid}"), ("POST", "/api/cad-editor/models/{mid}/return"),
                          ("POST", "/api/cad-editor/projects/{project_id}/models"),

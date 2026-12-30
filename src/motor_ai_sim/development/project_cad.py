@@ -478,15 +478,36 @@ def create(project_id: str, user: dict, title: str, content: bytes, note: str, a
 
 @router.patch("/{project_id}/cad/models/{model_id}")
 async def set_visibility(request: Request, project_id: str, model_id: str):
-    user, _project = _open(request, project_id, admin=True)
-    p, _row = _model(project_id, model_id)
+    user, _project = _open(request, project_id)
     body = await _body(request)
-    if set(body) != {"for_work"} or not isinstance(body["for_work"], bool):
-        raise HTTPException(422, "Send for_work as a boolean")
-    def mark(doc: dict) -> None:
-        doc["for_work"] = body["for_work"]
-    row = await run_in_threadpool(_edit_record, p, mark)
-    await run_in_threadpool(_audit, project_id, user, "cad.visibility", model_id, {"for_work": row["for_work"]})
+    if set(body) == {"for_work"}:
+        _open(request, project_id, admin=True)
+        if not isinstance(body["for_work"], bool):
+            raise HTTPException(422, "Send for_work as a boolean")
+        p, _row = _model(project_id, model_id)
+        def mark(doc: dict) -> None:
+            doc["for_work"] = body["for_work"]
+        row = await run_in_threadpool(_edit_record, p, mark)
+        await run_in_threadpool(_audit, project_id, user, "cad.visibility", model_id, {"for_work": row["for_work"]})
+    elif set(body) == {"title"}:
+        _open(request, project_id, edit=True)
+        p, _row = _model(project_id, model_id)
+        value = body["title"]
+        if isinstance(value, str) and any(ord(ch) < 32 or 127 <= ord(ch) < 160 for ch in value):
+            raise HTTPException(422, "title contains control characters")
+        title = _title(value)
+        def rename_locked():
+            with json_store.lock_for(p / "model.json"):
+                current = _model(project_id, model_id)[1]
+                if current["title"] == title:
+                    return current
+                old = current["title"]
+                changed = _edit_record(p, lambda doc: doc.__setitem__("title", title))
+                _audit(project_id, user, "cad.rename", model_id, {"old_title": old, "new_title": title})
+                return changed
+        row = await run_in_threadpool(rename_locked)
+    else:
+        raise HTTPException(422, "Send exactly for_work or title")
     return JSONResponse(_model_row(p, row, user), headers=_HEADERS)
 
 

@@ -5,10 +5,12 @@
   cad-model history ID                                      versions, the newest first: number, time, author, note
   cad-model get ID [--version vNNNN.sc] --out FILE          the newest version, or an older one; prints which version it is
   cad-model put ID FILE --based-on vNNNN.sc --note TEXT     store FILE (a design saved as .json) as the next version
+  cad-model put ID FILE --based-on vNNNN.sc --note TEXT --title TITLE  store a version, then rename the model
+  cad-model rename ID --title TITLE                         rename the stored model
   cad-model return ID vNNNN.sc --based-on vNNNN.sc          the content of an older version becomes the newest one; nothing is deleted
   cad-model new PROJECT FILE --title TITLE --note NOTE      create a model in the project
 
-Run it inside a lease:  agent-account run --read-only -- cad-model get ID --out m.sc     (new, put and return need an ordinary writing lease)
+Run it inside a lease:  agent-account run --read-only -- cad-model get ID --out m.sc     (new, put, rename and return need an ordinary writing lease)
 ``--based-on`` is the version the work started from (what ``get`` printed).  When somebody stored a newer one meanwhile, the site refuses: get
 it, make the change again on it.  An edit is made on the same model with its history (``solidcraft-cli run edit.json --in m.sc --save m.json``),
 never on a rebuilt or imported copy, so the single steps can still be undone.  Exit 0 done, 1 refused, 2 wrong use."""
@@ -58,6 +60,22 @@ def _http_reason(error):
     return _single_line(detail) or _single_line(error.reason)
 
 
+def _rename(call, model_id, title):
+    answer = json.loads(call(BASE)[1])
+    models = answer.get("models", []) if isinstance(answer, dict) else []
+    if not isinstance(models, list):
+        raise ValueError("the site did not return a model list")
+    model = next((row for row in models if isinstance(row, dict) and row.get("id") == model_id), None)
+    if model is None:
+        raise ValueError("model %s was not found in the accessible model list" % model_id)
+    projects = model.get("projects")
+    if not isinstance(projects, list) or not projects or not isinstance(projects[0], str) or not projects[0]:
+        raise ValueError("the model is not attached to an accessible project")
+    path = "api/projects/%s/cad/models/%s" % (urllib.parse.quote(projects[0], safe=""),
+                                              urllib.parse.quote(model_id, safe=""))
+    call(path, "PATCH", body=json.dumps({"title": title}))
+
+
 def design_text(path):
     """The design as text; a packed .sc or a STEP is refused here, before anything is sent."""
     data = Path(path).read_bytes()
@@ -83,6 +101,9 @@ def main(argv=None, call=agent_account.api_bytes):
     new.add_argument("--title", required=True)
     new.add_argument("--note", required=True)
     new.add_argument("--session", default=os.environ.get("AGENT_SESSION", ""))
+    rename = sub.add_parser("rename")
+    rename.add_argument("id")
+    rename.add_argument("--title", required=True)
     for name in ("history", "get", "put", "return"):
         p = sub.add_parser(name)
         p.add_argument("id")
@@ -92,6 +113,7 @@ def main(argv=None, call=agent_account.api_bytes):
         if name == "put":
             p.add_argument("file")
             p.add_argument("--note", required=True)
+            p.add_argument("--title")
         if name == "return":
             p.add_argument("version")
         if name in ("put", "return"):
@@ -130,11 +152,24 @@ def main(argv=None, call=agent_account.api_bytes):
             if not isinstance(model_id, str) or not model_id or isinstance(version, bool) or not isinstance(version, int) or not 1 <= version <= 9999:
                 raise ValueError("the site did not return a model id and version number; the model may have been created, check cad-model list before retrying")
             print("created model %s version v%04d.sc" % (model_id, version))
+        elif a.do == "rename":
+            _rename(call, a.id, a.title)
+            print("renamed %s" % a.id)
         else:
             body = {"based_on": a.based_on, "session": a.session}
             body.update({"text": design_text(a.file), "note": a.note} if a.do == "put" else {"version": a.version})
             answer = json.loads(call(url + ("" if a.do == "put" else "/return"), "PUT" if a.do == "put" else "POST", body=json.dumps(body))[1])
             print("stored as %s (based on %s)" % (answer["version"], answer["based_on"]))
+            if a.do == "put" and a.title is not None:
+                try:
+                    _rename(call, a.id, a.title)
+                    print("renamed %s" % a.id)
+                except urllib.error.HTTPError as exc:
+                    print("version IS saved, but the title is not: refused (%s): %s" % (exc.code, _http_reason(exc)), file=sys.stderr)
+                    return 1
+                except Exception as exc:
+                    print("version IS saved, but the title is not: %s" % _single_line(exc), file=sys.stderr)
+                    return 1
         return 0
     except urllib.error.HTTPError as e:
         why = _http_reason(e)

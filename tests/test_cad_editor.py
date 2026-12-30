@@ -584,9 +584,25 @@ def test_agent_creation_defaults_restriction_without_granting_its_author_access(
     assert client.get(base + "/history", headers=who["agent"]).status_code == 200
     assert client.get(base + "/versions/v0001.sc/file", headers=who["agent"]).content == _design().encode()
     assert client.put(base, headers=who["agent"], json={"text": _design(), "note": "Edit", "based_on": "v0001.sc"}).status_code == 200
+    assert client.patch(f"/api/projects/example-project/cad/models/{mid}", headers=who["agent"],
+                        json={"title": "Revised plate"}).status_code in (403, 404)
     assert client.patch(f"/api/projects/example-project/cad/models/{mid}", headers=who["agent"], json={"for_work": False}).status_code in (403, 404)
     store.mutate_project("example-project", lambda p: p.update(members=[]))
     assert client.get(base + "/versions/v0002.sc/file", headers=who["agent"]).status_code == 404
+
+
+def test_gated_project_rename_is_available_to_admin_and_keeps_version_bytes(gated):
+    client, model, who = gated
+    path = "/api/projects/example-project/cad/models/prj-example"
+    source = model.parent.parent / "project_models" / "prj-example" / "v0001.sc"
+    before = source.read_bytes()
+    renamed = client.patch(path, headers=who["owner"], json={"title": "Revised plate"})
+    assert renamed.status_code == 200 and renamed.json()["title"] == "Revised plate"
+    assert source.read_bytes() == before
+    listed = client.get("/api/cad-editor/models", headers=who["owner"]).json()["models"]
+    assert next(item for item in listed if item["id"] == "prj-example")["title"] == "Revised plate"
+    assert client.get("/api/cad-editor/models/prj-example/versions/v0001.sc/file",
+                      headers=who["owner"]).content == before
 
 
 @pytest.mark.parametrize("body,status", [

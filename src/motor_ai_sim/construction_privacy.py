@@ -357,13 +357,15 @@ BUDGET_PUBLIC_KEYS = frozenset({
 #: Paths of the fitted transient network that ride on the CAD basis.
 CAD_NETWORK_G = frozenset({"r_bearings", "s_holders", "r_s_holders",
                            "r_channels", "m_channels",
-                           "stator_coolant", "rotor_coolant"})
+                           "stator_coolant", "rotor_coolant",
+                           "r_w_inside", "winding_inside"})
 CAD_SURFACES = frozenset({"rotor_ends", "magnet_ends"})
 #: Lines of a time-averaged split (``thermal_duty_cycle.average_split``) that
 #: are, or isolate by subtraction, a CAD-derived path.
 CAD_SPLIT_KEYS = frozenset({"rotor_end_faces_W", "magnet_end_faces_W",
                             "bearings_W", "stator_holders_W", "rotor_channels_W",
-                            "magnet_channels_W", "rotor_side_W", "stator_side_W",
+                            "magnet_channels_W", "winding_inside_W",
+                            "rotor_side_W", "stator_side_W",
                             "rotor_pct", "stator_pct", "gap_W"})
 
 
@@ -400,6 +402,11 @@ def cooling_is_cad_sensitive(c: Any) -> bool:
         return True
     hub = c.get("hub_air")
     if isinstance(hub, Mapping) and hub.get("stated"):
+        return True
+    # the air inside a closed machine on faces measured on the assembly (2026-12-30)
+    air = c.get("inside_air")
+    if isinstance(air, Mapping) and (air.get("mode") == "stated" or any(
+            isinstance(e, Mapping) and e.get("faces") == "stated" for e in air.get("ends") or [])):
         return True
     rc = c.get("rotor_channels")
     if isinstance(rc, Mapping):
@@ -503,6 +510,11 @@ def _withhold_cad_paths(c: Mapping[str, Any]) -> Dict[str, Any]:
         if "note" in rc:
             rc2["note"] = NDA_DETAIL
         out["rotor_channels"] = rc2
+    air = out.get("inside_air")
+    if isinstance(air, Mapping) and air.get("mode") not in (None, "off"):
+        # its watts and temperatures lead through the holders
+        out["inside_air"] = {"mode": air.get("mode"), "ends": [], "note": NDA_DETAIL,
+                             "detail": NDA_DETAIL}
     ef = out.get("end_faces")
     if isinstance(ef, Mapping):
         # the rotor / magnet faces always (a compact copy cannot say which film
@@ -567,8 +579,9 @@ def _redact_heat_path_model(m: Mapping[str, Any]) -> Dict[str, Any]:
     out = dict(m)
     sinks = []
     for s_ in m.get("sinks") or []:
-        if isinstance(s_, Mapping) and s_.get("id") in ("end_face_rotor", "end_face_magnet",
-                                                        "bearings"):
+        if isinstance(s_, Mapping) and (s_.get("id") in ("end_face_rotor", "end_face_magnet",
+                                                         "bearings")
+                                        or s_.get("mode") == "inside_air"):
             s_ = {k: (v if k in ("id", "group", "label", "short", "mode", "active",
                                  "placement") else None) for k, v in s_.items()}
             s_["note"] = NDA_DETAIL

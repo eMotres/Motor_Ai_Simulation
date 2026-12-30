@@ -383,6 +383,24 @@ export function buildHeatPathModel(
     note: String(mount.t_sink_source ?? ''),
   }));
 
+  /* THE AIR INSIDE A CLOSED MACHINE (2026-12-30): its ends are shut to the room, so
+     the end turns, the rotor core and the magnets give their heat to the air in there
+     and that air to the end covers.  Mirrors `thermal_heat_paths`. */
+  const ia = d(cooling.inside_air);
+  const iaEnds = (Array.isArray(ia.ends) ? ia.ends : []).map((e) => d(e));
+  const iaOn = ['stated', 'default'].includes(String(ia.mode ?? 'off')) && iaEnds.length > 0;
+  const iaMean = (key: string): number | null => {
+    const got = iaEnds.map((e) => f(e[key])).filter((v): v is number => v !== null);
+    return got.length ? got.reduce((a, b) => a + b, 0) / got.length : null;
+  };
+  const iaMag = iaEnds.reduce((a, e) => a + f0(d(e.from_rotor_parts_W).magnets), 0);
+  const iaW: Record<string, number> = {
+    // what the covers hand back to the core has not left the stator side
+    winding: f0(ia.from_winding_W) - f0(ia.to_core_W),
+    rotor: f0(ia.from_rotor_W) - iaMag,
+    magnet: iaMag,
+  };
+
   /* the four axial end faces */
   const efMode = String(ends.mode ?? 'off');
   const faces: [string, SinkId, 'stator' | 'rotor', string, string,
@@ -397,13 +415,19 @@ export function buildHeatPathModel(
       'magnet ends', env.magnet_r_in_mm, env.magnet_r_out_mm],
   ];
   for (const [node, id, group, label, short, rIn, rOut] of faces) {
-    const blk = d(ends[node]);
+    const inside = iaOn && node in iaW && String(d(ends[node]).mode ?? efMode) === 'off';
+    const blk: Dict = inside ? {
+      mode: 'inside_air', heat_removed_W: iaW[node], n_faces: iaEnds.length,
+      h_total: iaMean('h_W_per_m2K'), t_sink_c: iaMean('t_air_c'),
+      t_mean_c: iaMean(node === 'winding' ? 't_winding_c' : 't_rotor_face_c'),
+    } : d(ends[node]);
+    const zOpen = !inside ? efZ : (iaEnds.length > 1 ? [-1, 1] : [1]);
     const w = f0(blk.heat_removed_W);
     const mode = String(blk.mode ?? efMode);
     const nF = Math.round(f0(blk.n_faces));
     sinks.push(mkSink({
       id, group, mode, label, short, W: w,
-      active: mode === 'still' && Math.abs(w) > 1e-12,
+      active: (mode === 'still' || mode === 'inside_air') && Math.abs(w) > 1e-12,
       h: f(blk.h_total), area: f(blk.area_m2), G: f(blk.G_W_per_K),
       tSurface: f(blk.t_mean_c), tSink: f(blk.t_sink_c),
       placement: node === 'winding'
@@ -411,9 +435,9 @@ export function buildHeatPathModel(
         // side, and that is the surface the film acts on.
         ? {
           kind: 'band', r_in_mm: rIn ?? null, r_out_mm: rOut ?? null,
-          length_mm: r3(lEnd), sides: efZ.length ? efZ : [-1, 1], z_mm: r3(half),
+          length_mm: r3(lEnd), sides: zOpen.length ? zOpen : [-1, 1], z_mm: r3(half),
         }
-        : { kind: 'annulus', r_in_mm: rIn ?? null, r_out_mm: rOut ?? null, sides: efZ, z_mm: r3(half) },
+        : { kind: 'annulus', r_in_mm: rIn ?? null, r_out_mm: rOut ?? null, sides: zOpen, z_mm: r3(half) },
       note: nF ? `${nF} face(s)` : '',
     }));
   }
@@ -796,6 +820,7 @@ export function sinkTooltip(sink: HeatSink): string {
  */
 export function arrowMechanism(sink: Pick<HeatSink, 'id' | 'mode'>): string {
   const mode = sink.mode ?? '';
+  if (mode === 'inside_air') return 'the air inside the closed motor, to the end covers';
   switch (sink.id) {
     case 'mount': return 'conduction into the mount';
     case 'bearings': return 'conduction through the shaft and bearings';

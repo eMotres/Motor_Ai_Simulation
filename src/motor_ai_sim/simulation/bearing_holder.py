@@ -646,6 +646,290 @@ def rotor_hub(cad: Optional[Mapping[str, Any]], *, open_frame: bool,
 
 
 # ---------------------------------------------------------------------------
+# The air inside a housed machine, at its two ends (2026-12-30)
+# ---------------------------------------------------------------------------
+
+#: Rides in the thermal cache key: a map solved without this path is never served
+#: for one with it.
+INSIDE_AIR_VERSION = "2026-12-30.1"
+
+#: The faces of one closed end, stated as ``<name>_mm2`` in
+#: ``bearings.thermal_path.inside_air.<end>``: the turning face (from the shaft to the
+#: rotor's outside radius), the inner side of the bearing holder as far as it hangs on
+#: the bearing seat, the part of it that is the rim (the coolant's side of the arms),
+#: and the coil heads.
+INSIDE_AIR_FACES = ("rotor_face", "holder_face", "rim_face", "winding")
+
+
+def inside_air_faces(cad: Optional[Mapping[str, Any]], *, end: str, r_seat_m: float,
+                     default: Mapping[str, float]) -> Tuple[Dict[str, float], str]:
+    """The four faces of ONE closed end [m2], and ``"stated"`` or ``"default"``.
+
+    Stated: ``bearings.thermal_path.inside_air.<end>`` as measured on the assembly; a
+    rotor face or walls of zero say that this end has no air of its own.
+
+    Default, for a housed machine whose construction data say nothing of it, so that
+    none runs without the path: the rotor's own SECTION as its end face (a real rotor
+    shows hub and webs besides), a flat cover as the wall, inside the stator bore and
+    behind the coil heads (a real one has a boss, ribs and the housing's side besides),
+    and the coil heads' area of the still-air path.  Every one of them is the least the
+    parts can have, so the rotor comes out rather too hot than too cold."""
+    said = (dict((dict(cad or {})).get("inside_air") or {})).get(end)
+    if said is None:
+        r_bore, r_od = float(default["r_bore_m"]), float(default["r_od_m"])
+        return ({"rotor_face": max(float(default["rotor_face_m2"]), 0.0),
+                 "holder_face": math.pi * max(r_bore ** 2 - float(r_seat_m) ** 2, 0.0),
+                 "rim_face": math.pi * max(r_od ** 2 - max(r_bore, float(r_seat_m)) ** 2, 0.0),
+                 "winding": max(float(default["winding_m2"]), 0.0)}, "default")
+    where, names = "bearings.thermal_path.inside_air", ["%s_mm2" % k for k in INSIDE_AIR_FACES]
+    if not isinstance(said, Mapping) or set(said) - set(names):
+        raise ValueError("%s.%s states %s" % (where, end, ", ".join(names)))
+    return ({k: (per_end(said, "%s_mm2" % k, where="%s.%s" % (where, end))[0] or 0.0) * 1e-6
+             for k in INSIDE_AIR_FACES}, "stated")
+
+
+def inside_air(cad: Optional[Mapping[str, Any]], *, ends: Sequence[Mapping[str, Any]],
+               rpm: float, r_rotor_m: float, default: Mapping[str, float],
+               rotor_parts: Sequence[Tuple[str, Sequence[int], float]],
+               winding_tags: Sequence[int], stator_tags: Sequence[int],
+               t_air_c: Mapping[str, float], t_ambient_c: float, symmetry_mult: int,
+               body: Optional[str] = None) -> Dict[str, Any]:
+    """Nodes, links and volume sinks of the closed air spaces at the ends.
+
+    A housed rotor turns in the machine's own air.  Its two end faces give heat to that
+    air, the coil heads exchange with it, and the end covers take it out: a way for the
+    rotor's heat beside the bearings and the air gap.  One air temperature per end,
+    ``cooling_models.end_space_h`` on every wall of it.
+
+    ``ends``: per end ``{"end", "r_seat_m", "holder", "rim"}``, the last two the names
+    of the bearing network's nodes or ``None``.  Without a holder node the cover hands
+    its heat to ``body`` (the housing as a lumped node), else to the stator core: the
+    cover hangs on the housing, which is colder than the core, so that is the safe side.
+    ``rotor_parts``: ``(name, tags, area m2)`` of what the section shows of the turning
+    face; what is left of the whole face belongs to the LAST of them (the hub).
+    A machine at rest has no such path here: natural convection is left out."""
+    said = dict((dict(cad or {})).get("inside_air") or {})
+    unknown = set(said) - {"A", "B", "source"}
+    if unknown:
+        raise ValueError("bearings.thermal_path.inside_air: unknown %s"
+                         % ", ".join(sorted(map(str, unknown))))
+    nodes: List[Dict[str, Any]] = []
+    links: List[Dict[str, Any]] = []
+    sinks: List[Dict[str, Any]] = []
+    out: List[Dict[str, Any]] = []
+    sym = max(int(symmetry_mult), 1)
+    for e in ends:
+        nm = str(e["end"])
+        area, faces = inside_air_faces(cad, end=nm, r_seat_m=float(e.get("r_seat_m") or 0.0),
+                                       default=default)
+        if area["rotor_face"] <= 0.0 or area["holder_face"] + area["rim_face"] <= 0.0:
+            continue
+        film = cm.end_space_h(rpm=rpm, radius_m=r_rotor_m, t_film_c=float(t_air_c.get(nm, 90.0)))
+        h = film["h_W_per_m2K"]
+        if h <= 0.0:
+            continue
+        air = "air%s" % nm
+        nodes.append({"name": air, "G_W_per_K": 0.0, "t_sink_c": t_ambient_c, "symmetry_mult": sym})
+        left = area["rotor_face"]
+        shares = []
+        for i, (part, tags, a) in enumerate(rotor_parts):
+            a = left if i == len(rotor_parts) - 1 else min(max(float(a), 0.0), left)
+            left -= a
+            shares.append((part, tags, a))
+        holder, rim = e.get("holder"), e.get("rim")
+        whole = area["holder_face"] + area["rim_face"]
+        to_holder = 0.0 if not holder else (area["holder_face"] if rim else whole)
+        to_rim = area["rim_face"] if holder and rim else 0.0
+        to_body = whole if not holder and body else 0.0
+        to_core = whole if not holder and not body else 0.0
+        # A cover that sits on the core is a node of its own, stiffly tied to the air: the
+        # conduction solver wants a node to end in a film or in another node.
+        cover = "%s_cover" % air if to_core > 0.0 else None
+        if cover:
+            nodes.append({"name": cover, "G_W_per_K": 0.0, "t_sink_c": t_ambient_c, "symmetry_mult": sym})
+            links.append({"name": "%s_core" % air, "a": air, "b": cover, "G_W_per_K": 1.0e6})
+        for part, tags, a in [*shares, ("winding", winding_tags, area["winding"]),
+                              ("core", stator_tags, to_core)]:
+            if a > 0.0 and tags:
+                sinks.append({"name": "inside_air_%s_%s" % (nm, part), "tags": list(tags),
+                              "G_W_per_K": h * a, "t_sink_c": t_ambient_c,
+                              "node": cover if part == "core" else air, "symmetry_mult": sym})
+        for what, to, a in (("holder", holder, to_holder), ("rim", rim, to_rim), ("body", body, to_body)):
+            if a > 0.0:
+                links.append({"name": "%s_%s" % (air, what), "a": air, "b": str(to), "G_W_per_K": h * a})
+        out.append({"end": nm, "node": air, **({"cover_node": cover} if cover else {}), "faces": faces, **film,
+                    "areas_mm2": {k: round(v * 1e6, 1) for k, v in area.items()},
+                    "G_rotor_W_per_K": h * area["rotor_face"],
+                    "G_winding_W_per_K": h * area["winding"],
+                    "G_holder_W_per_K": h * to_holder, "G_rim_W_per_K": h * to_rim,
+                    "G_body_W_per_K": h * to_body, "G_core_W_per_K": h * to_core})
+    stated = bool(out) and all(e["faces"] == "stated" for e in out)
+    note = ("rotor end faces -> air inside the housing -> end covers, coil heads in the same air; one "
+            "film for all walls, the free disc's; calculated, not measured; %s"
+            % ("faces as measured on the assembly" if stated else
+               "faces by default (bearings.thermal_path.inside_air states none): the rotor's own "
+               "section and a flat cover, the least they can be") if out else
+            "no closed air space at the ends of this rotor")
+    return {"nodes": nodes, "links": links, "sinks": sinks, "ends": out,
+            "mode": ("stated" if stated else "default") if out else "off",
+            "source": said.get("source"), "note": note}
+
+
+def inside_air_flows(solved: Mapping[str, Any], air: Mapping[str, Any], *,
+                     holder_to: str = "stator", t_ambient_c: float = 25.0) -> Dict[str, Any]:
+    """What the solved map sent through the inside air, in machine watts.  An end that
+    carries its own ``delta`` (:func:`with_inside_air`, no bearing node there) hands it on
+    for the transient model, summed under ``delta``."""
+    nodes = {n["name"]: n for n in (solved.get("nodes") or [])}
+    sinks = {s["name"]: s for s in (solved.get("sinks") or [])}
+    lks = {l["name"]: l for l in (solved.get("node_links") or [])}
+    ends, deltas = [], []
+    for e in air.get("ends") or []:
+        n = nodes.get(e["node"]) or {}
+        sym = int(n.get("symmetry_mult") or 1)
+        mine = {k.rsplit("_", 1)[1]: v for k, v in sinks.items()
+                if k.startswith("inside_air_%s_" % e["end"])}
+        w = {k: float(v.get("heat_removed_W") or 0.0) * sym for k, v in mine.items()}
+        wound, core = w.pop("winding", 0.0), -w.pop("core", 0.0)
+        on = [(float(mine[k].get("G_W_per_K") or 0.0), mine[k].get("t_mean_c")) for k in w]
+        weight = sum(g for g, t in on if t is not None)
+        t_rotor = (sum(g * float(t) for g, t in on if t is not None) / weight) if weight > 0.0 else None
+        t_wound = (mine.get("winding") or {}).get("t_mean_c")
+        to = sum(float(v.get("heat_W") or 0.0) * sym for k, v in lks.items()
+                 if k.startswith(e["node"] + "_") and v.get("b") != e.get("cover_node"))
+        if e.get("delta"):
+            deltas.append(e["delta"] if holder_to == "stator" else _delta_through_body(
+                e["delta"], t_rotor_c=t_rotor, t_winding_c=t_wound,
+                t_body_c=(nodes.get(holder_to) or {}).get("t_c"), t_ambient_c=t_ambient_c,
+                body_network={"body_has_own_heat": True}))
+        ends.append({**{k: (round(v, 4) if isinstance(v, float) else v) for k, v in e.items()
+                        if k != "delta"},
+                     "t_air_c": None if n.get("t_c") is None else round(float(n["t_c"]), 2),
+                     "t_rotor_face_c": None if t_rotor is None else round(t_rotor, 2),
+                     "t_winding_c": None if t_wound is None else round(float(t_wound), 2),
+                     "from_rotor_W": round(sum(w.values()), 4),
+                     "from_rotor_parts_W": {k: round(v, 4) for k, v in w.items()},
+                     "from_winding_W": round(wound, 4), "to_covers_W": round(to, 4),
+                     "to_core_W": round(core, 4)})
+    return {"mode": air.get("mode") or "off", "ends": ends,
+            **({} if air.get("mode") not in (None, "off") else {"why": "no_faces"}),
+            **{k: round(sum(x[k] for x in ends), 4)
+               for k in ("from_rotor_W", "from_winding_W", "to_covers_W", "to_core_W")},
+            **({"delta": summed_delta(deltas)} if deltas else {}),
+            "source": air.get("source"), "note": air.get("note")}
+
+
+#: The outside of a group of lumped nodes, for :func:`eliminated`.
+_OUTSIDE = ("rotor", "winding", "stator", "air", "coolant")
+
+
+def eliminated(nodes: Sequence[Mapping[str, Any]], links: Sequence[Mapping[str, Any]],
+               sinks: Sequence[Mapping[str, Any]], *, part_of: Mapping[int, str],
+               coolant_nodes: Sequence[str] = ()
+               ) -> Tuple[Dict[Tuple[str, str], float], Dict[str, float]]:
+    """A group of lumped nodes seen from outside: ``(conductances between any two of
+    _OUTSIDE [W/K], the watts its sources send to each of them with all of them at one
+    temperature)``.  The nodes are eliminated together (Kron), exact for the linear
+    network, so it needs no closed form per shape of the group.
+
+    ``part_of``: mesh tag -> which part of the machine a volume sink acts on.  The sink
+    of a node of ``coolant_nodes`` is the coolant, of any other the room.  A link to a
+    node that is not in the group ends in the body the holders are screwed to, which
+    this module calls the stator's leg throughout."""
+    import numpy as np
+    at = {str(n["name"]): i for i, n in enumerate(nodes)}
+    col = {k: j for j, k in enumerate(_OUTSIDE)}
+    a = np.zeros((len(at), len(at)))
+    b = np.zeros((len(at), len(_OUTSIDE)))
+    q = np.zeros(len(at))
+    for n in nodes:
+        i = at[str(n["name"])]
+        q[i] += float(n.get("q_W") or 0.0)
+        g = max(float(n.get("G_W_per_K") or 0.0), 0.0)
+        a[i, i] += g
+        b[i, col["coolant" if n["name"] in coolant_nodes else "air"]] += g
+    for l in links:
+        i, j, g = at.get(str(l["a"])), at.get(str(l["b"])), float(l["G_W_per_K"])
+        if i is None and j is None:
+            continue
+        if i is None or j is None:
+            k = j if i is None else i
+            a[k, k] += g
+            b[k, col["stator"]] += g
+            continue
+        a[i, i] += g
+        a[j, j] += g
+        a[i, j] -= g
+        a[j, i] -= g
+    for s in sinks:
+        i, g = at[str(s["node"])], float(s["G_W_per_K"])
+        a[i, i] += g
+        b[i, col[part_of[int(s["tags"][0])]]] += g
+    x = np.linalg.solve(a + 1e-12 * np.eye(len(at)), np.column_stack([b, q]))
+    c = b.T @ x
+    return ({(u, v): max(float(c[col[u], col[v]]), 0.0) for u in _OUTSIDE for v in _OUTSIDE if u != v},
+            {u: float(c[col[u], len(_OUTSIDE)]) for u in _OUTSIDE})
+
+
+def with_inside_air(net: Mapping[str, Any], air: Mapping[str, Any], *, solved: Mapping[str, Any],
+                    part_of: Mapping[int, str], t_ambient_c: float) -> None:
+    """The ``delta`` of every end, its air space and what is bolted to its shaft end
+    included: what a lumped transient model carries of the end instead of its nodes.  The
+    air ties the coil heads in, so the delta gets their legs too.  An end without a
+    bearing node keeps its delta in ``air``.
+
+    The sources are the bearing's friction alone, as in :func:`source_split` (heat added
+    to a cover is the transient model's own source).  A part that hangs in other air than
+    the machine's counts with the solved map's watts over the room's temperature."""
+    t_of = {str(n["name"]): n.get("t_c") for n in (solved.get("nodes") or [])}
+    airs = {str(e["end"]): e for e in air.get("ends") or []}
+    reports = {str(r["end"]): r for r in net.get("ends") or []}
+    for nm in sorted({*airs, *reports}):
+        e, rep = airs.get(nm), reports.get(nm)
+        journal = (rep or {}).get("journal_node")
+        if e is None and not journal:
+            continue
+        names = {*((rep or {}).get("nodes") or []), *([journal] if journal else []),
+                 *([e[k] for k in ("node", "cover_node") if e.get(k)] if e else [])}
+        old = dict((rep or {}).get("delta") or {})
+        cold = [n for n in names if str(n).endswith("_rim")]
+        own = []
+        for n in [*(net.get("nodes") or []), *(air.get("nodes") or [])]:
+            if n["name"] not in names:
+                continue
+            n = dict(n)
+            if n["name"].endswith(("_holder", "_rim")):
+                n["q_W"] = 0.0
+            if n["name"] == journal and t_of.get(journal) is not None:
+                over = float(t_of[journal]) - float(t_ambient_c)
+                if over > 1.0:
+                    n["G_W_per_K"] = float(n["G_W_per_K"]) * max(
+                        float(t_of[journal]) - float(n["t_sink_c"]), 0.0) / over
+            own.append(n)
+        g, p = eliminated(
+            own, [l for l in [*(net.get("links") or []), *(air.get("links") or [])]
+                  if l["a"] in names or l["b"] in names],
+            [k for k in [*(net.get("sinks") or []), *(air.get("sinks") or [])] if k.get("node") in names],
+            part_of=part_of, coolant_nodes=cold)
+        out = {"G_rotor_air_W_per_K": g["rotor", "air"] + g["rotor", "coolant"],
+               "G_rotor_stator_W_per_K": g["rotor", "stator"],
+               "G_stator_air_W_per_K": g["stator", "air"] + g["stator", "coolant"],
+               **({"G_rotor_holder_W_per_K": old["G_rotor_holder_W_per_K"]}
+                  if "G_rotor_holder_W_per_K" in old else {}),
+               **({"G_rotor_winding_W_per_K": g["rotor", "winding"],
+                   "G_winding_stator_W_per_K": g["winding", "stator"],
+                   "G_winding_air_W_per_K": g["winding", "air"] + g["winding", "coolant"]} if e else {}),
+               "P_to_rotor_W": p["rotor"], "P_to_stator_W": p["stator"] + p["winding"],
+               "P_to_air_W": p["air"] + p["coolant"]}
+        if cold and old.get("coolant_sink_c") is not None:
+            out.update({"coolant_sink_c": old["coolant_sink_c"],
+                        "G_rotor_coolant_W_per_K": g["rotor", "coolant"],
+                        "G_stator_coolant_W_per_K": g["stator", "coolant"],
+                        **({"G_winding_coolant_W_per_K": g["winding", "coolant"]} if e else {})})
+        (e if rep is None else rep)["delta"] = out
+
+
+# ---------------------------------------------------------------------------
 # The geometry of ONE end, from the configuration's CAD block or the defaults
 # ---------------------------------------------------------------------------
 
@@ -654,7 +938,7 @@ def end_geometry(*, end: str, card: Mapping[str, Any],
                  shaft_area_stack_m2: float, shaft_bore_d_m: float,
                  stator_od_m: float, stator_bore_m: float,
                  level: Optional[str] = None, closed: bool = False,
-                 body_has_covers: bool = False) -> Dict[str, Any]:
+                 body_has_covers: bool = False, inside_air: bool = False) -> Dict[str, Any]:
     """Shaft segments, holder sections and areas for one end [SI].
 
     ``cad`` is the configuration's ``bearings.thermal_path.<end>`` block
@@ -674,7 +958,9 @@ def end_geometry(*, end: str, card: Mapping[str, Any],
     inside of an end cover stands in the machine's own hot air, not in the room,
     so a default cover counts its outer face only; and where a lumped housing
     body carries the covers already (``body_has_covers``), the holder has no
-    film of its own at all.  Without a level nothing of this applies.
+    film of its own at all.  ``inside_air`` (the path of :func:`inside_air` is on)
+    repairs the same, because that path takes the cover's inside for itself.  Without
+    either nothing of this applies.
     """
     cad = dict(cad or {})
     turns = str(cad.get("rotating_ring") or "inner").strip().lower()
@@ -735,7 +1021,7 @@ def end_geometry(*, end: str, card: Mapping[str, Any],
                          "the stator OD, both faces wetted, pads on 10 % of the "
                          "yoke annulus")
     k_h = float(h.get("k_W_per_mK") or K_ALUMINIUM_6061)
-    if level and closed:
+    if (level or inside_air) and closed:
         if body_has_covers:
             film_a = 0.0
             src["holder"] += ("; no film of its own: the housing body's skin "
@@ -744,6 +1030,18 @@ def end_geometry(*, end: str, card: Mapping[str, Any],
             film_a *= 0.5
             src["holder"] += ("; closed machine: the outer face only (the inner "
                               "one stands in the machine's own air)")
+    out_end = dict(cad.get("shaft_end") or {})
+    if out_end:
+        # bolted to the shaft's outside end: {"g_w_per_k": of that part to its air,
+        # "t_sink_c": that air, "joint_mm2": the bolted face}
+        try:
+            out_end = {"G_W_per_K": float(out_end["g_w_per_k"]), "t_sink_c": float(out_end["t_sink_c"]),
+                       "joint_m2": float(out_end["joint_mm2"]) * 1e-6}
+        except (KeyError, TypeError, ValueError):
+            out_end = {"G_W_per_K": 0.0, "joint_m2": 0.0}
+        if not (out_end["G_W_per_K"] > 0.0 and out_end["joint_m2"] > 0.0):
+            raise ValueError("bearings.thermal_path.%s.shaft_end needs g_w_per_k, t_sink_c "
+                             "and joint_mm2" % end)
     joints = [float(a) * 1e-6 for a in (cad.get("shaft_joints_mm2") or [])]
     if any(a <= 0.0 for a in joints):
         raise ValueError("bearings.thermal_path.%s.shaft_joints_mm2: a joint "
@@ -765,6 +1063,7 @@ def end_geometry(*, end: str, card: Mapping[str, Any],
         "level": level,
         "rotating_ring": turns,
         "shaft_joints_m2": joints,
+        "shaft_end": out_end or None,
         "fits": {r: {"fit": str(cad.get(r + "_fit") or f).strip().lower(),
                      "clearance_mm": cad.get(r + "_clearance_mm")}
                  for r, f in (("inner", "loose"), ("outer", "shrunk"))},
@@ -946,9 +1245,22 @@ def network(*, ends: Sequence[Mapping[str, Any]], k_shaft: float, rpm: float,
         n_rot, n_sta = (n_out, n_in) if turns == "outer" else (n_in, n_out)
         # shaft (2-D) → turning ring: stub conduction + the seat, in series
         g_shaft_in = 1.0 / (r_shaft + 1.0 / g_fit_r) if g_fit_r > 0.0 else 0.0
-        sinks.append({"name": "bearing_%s_shaft" % nm, "tags": list(shaft_tags),
-                      "G_W_per_K": g_shaft_in, "t_sink_c": t_ambient_c,
-                      "node": n_rot, "symmetry_mult": sym})
+        out_end = g.get("shaft_end")
+        n_j = "brg%s_journal" % nm
+        if out_end and g_shaft_in > 0.0:
+            # something is bolted to this end of the shaft (a coupling hub): the
+            # journal carries its heat beside the bearing's
+            r_joint_end = CONTACT_R_M2K_W / out_end["joint_m2"]
+            nodes.append({"name": n_j, "G_W_per_K": 1.0 / (r_joint_end + 1.0 / out_end["G_W_per_K"]),
+                          "t_sink_c": out_end["t_sink_c"], "symmetry_mult": sym})
+            sinks.append({"name": "bearing_%s_shaft" % nm, "tags": list(shaft_tags),
+                          "G_W_per_K": 1.0 / r_shaft, "t_sink_c": t_ambient_c,
+                          "node": n_j, "symmetry_mult": sym})
+            links.append({"name": "brg%s_seat" % nm, "a": n_j, "b": n_rot, "G_W_per_K": g_fit_r})
+        else:
+            sinks.append({"name": "bearing_%s_shaft" % nm, "tags": list(shaft_tags),
+                          "G_W_per_K": g_shaft_in, "t_sink_c": t_ambient_c,
+                          "node": n_rot, "symmetry_mult": sym})
         links += [
             {"name": "brg%s_inner_balls" % nm, "a": n_in, "b": n_ba,
              "G_W_per_K": brg["G_inner_balls_W_per_K"]},
@@ -1098,6 +1410,9 @@ def network(*, ends: Sequence[Mapping[str, Any]], k_shaft: float, rpm: float,
                         "G_holder_to_coolant_W_per_K": g_cool,
                         "bearing": brg, "film": film,
                         "G_shaft_to_inner_W_per_K": g_shaft_in,
+                        "G_seat_of_turning_ring_W_per_K": g_fit_r,
+                        "journal_node": n_j if out_end and g_shaft_in > 0.0 else None,
+                        "turning_ring_node": n_rot,
                         "G_holder_to_stator_W_per_K": g_hs,
                         **({"level": lvl, "rotating_ring": turns,
                             "G_rotor_holder_W_per_K": g_r} if lvl else {}),
@@ -1138,6 +1453,16 @@ def summarize(solved: Mapping[str, Any], net: Mapping[str, Any],
                  "outer_ring_c": _t(n_out), "holder_c": _t(n_h)}
         if n_rim:
             temps["holder_rim_c"] = _t(n_rim)
+        # the journal under the turning ring: a node where something is bolted to the
+        # shaft's end, else the ring's temperature and what crosses its seat
+        n_j = rep.get("journal_node")
+        g_seat = float(rep.get("G_seat_of_turning_ring_W_per_K") or 0.0)
+        t_ring = nodes.get(rep.get("turning_ring_node") or n_in, {}).get("t_c")
+        if n_j:
+            temps["journal_c"] = _t(n_j)
+        elif g_seat > 0.0 and t_ring is not None:
+            temps["journal_c"] = round(float(t_ring) + float(s_sh.get("heat_removed_W") or 0.0) * sym / g_seat, 2)
+        end_w = float(nodes.get(n_j, {}).get("heat_removed_W") or 0.0) * sym if n_j else 0.0
         # the BEARING's temperature: its rings and balls (where the grease
         # is), not the holder it sits in
         for k_t in ("inner_ring_c", "balls_c", "outer_ring_c"):
@@ -1149,6 +1474,7 @@ def summarize(solved: Mapping[str, Any], net: Mapping[str, Any],
             "shaft_seat_mean_c": (None if s_sh.get("t_mean_c") is None
                                   else round(float(s_sh["t_mean_c"]), 2)),
             "shaft_to_bearing_W": round(float(s_sh.get("heat_removed_W") or 0.0) * sym, 4),
+            **({"shaft_end_to_outside_W": round(end_w, 4)} if n_j else {}),
             # the sink's own watts: what LEAVES the stator mesh into the holder
             # (negative when a holder feeds the stator)
             "stator_to_holder_W": round(float(s_hs.get("heat_removed_W") or 0.0) * sym, 4),
@@ -1174,37 +1500,43 @@ def summarize(solved: Mapping[str, Any], net: Mapping[str, Any],
                 e["delta"] = _delta_through_body(
                     e["delta"], t_rotor_c=e["shaft_seat_mean_c"],
                     t_body_c=(nodes.get(str(net["holder_to"])) or {}).get("t_c"),
-                    t_ambient_c=t_ambient_c, body_network=net)
-    _dl = [e.get("delta") or {} for e in out_ends]
-    _rims = [float(d["coolant_sink_c"]) for d in _dl
-             if d.get("coolant_sink_c") is not None]
+                    t_ambient_c=t_ambient_c, body_network=net,
+                    t_winding_c=(sinks.get("inside_air_%s_winding" % e["end"]) or {}).get("t_mean_c"))
     return {"ends": out_ends, "t_bearing_max_c": t_max,
-            "delta": {
-                **{k: round(sum(float(d.get(k) or 0.0) for d in _dl), 6)
-                   for k in ("G_rotor_air_W_per_K", "G_rotor_stator_W_per_K",
-                             "G_stator_air_W_per_K", "P_to_rotor_W",
-                             "P_to_stator_W", "P_to_air_W")
-                   + (("G_rotor_coolant_W_per_K",
-                       "G_stator_coolant_W_per_K") if _rims else ())},
-                **({k: round(sum(float(d.get(k) or 0.0) for d in _dl), 6)
-                    for k in ("G_rotor_body_W_per_K", "G_body_air_W_per_K",
-                              "P_to_body_W", "rotor_to_body_W")}
-                   if any("P_to_body_W" in d for d in _dl) else {}),
-                **({"coolant_sink_c": round(_rims[0], 3)} if _rims else {})},
+            "delta": summed_delta([e.get("delta") or {} for e in out_ends]),
             "shaft_to_bearings_W": round(sum(e["shaft_to_bearing_W"] for e in out_ends), 4),
             "stator_to_holders_W": round(sum(e["stator_to_holder_W"] for e in out_ends), 4),
             "holders_to_air_W": round(sum(e["holder_to_air_W"] for e in out_ends), 4),
             "holders_to_coolant_W": round(sum(e["holder_to_coolant_W"]
                                               for e in out_ends), 4),
+            **({"shaft_ends_to_outside_W": round(sum(e.get("shaft_end_to_outside_W") or 0.0
+                                                     for e in out_ends), 4)}
+               if any("shaft_end_to_outside_W" in e for e in out_ends) else {}),
             "friction_W": round(sum(e["friction_W"] for e in out_ends), 4),
             "t_ambient_c": float(t_ambient_c),
             **_level_block(net, out_ends)}
 
 
+def summed_delta(deltas: Sequence[Mapping[str, Any]]) -> Dict[str, Any]:
+    """The deltas of the ends as one: a lumped model has one rotor and one stator."""
+    rims = [float(d["coolant_sink_c"]) for d in deltas if d.get("coolant_sink_c") is not None]
+    body = any("P_to_body_W" in d for d in deltas)
+    wound = any("G_winding_air_W_per_K" in d for d in deltas)
+    keys = (("G_rotor_air_W_per_K", "G_rotor_stator_W_per_K", "G_stator_air_W_per_K",
+             "P_to_rotor_W", "P_to_stator_W", "P_to_air_W")
+            + (("G_rotor_winding_W_per_K", "G_winding_stator_W_per_K", "G_winding_air_W_per_K") if wound else ())
+            + (("G_rotor_coolant_W_per_K", "G_stator_coolant_W_per_K") if rims else ())
+            + (("G_winding_coolant_W_per_K",) if rims and wound else ())
+            + (("G_rotor_body_W_per_K", "G_body_air_W_per_K", "P_to_body_W", "rotor_to_body_W") if body else ())
+            + (("G_winding_body_W_per_K", "winding_to_body_W") if body and wound else ()))
+    return {**{k: round(sum(float(d.get(k) or 0.0) for d in deltas), 6) for k in keys},
+            **({"coolant_sink_c": round(rims[0], 3)} if rims else {})}
+
+
 def _delta_through_body(delta: Mapping[str, Any], *, t_rotor_c: Optional[float],
                         t_body_c: Optional[float], t_ambient_c: float,
-                        body_network: Optional[Mapping[str, Any]] = None
-                        ) -> Dict[str, Any]:
+                        body_network: Optional[Mapping[str, Any]] = None,
+                        t_winding_c: Optional[float] = None) -> Dict[str, Any]:
     """The delta of an end whose holder ends in a lumped HOUSING BODY, for a
     transient network that has no node for that body.
 
@@ -1226,6 +1558,13 @@ def _delta_through_body(delta: Mapping[str, Any], *, t_rotor_c: Optional[float],
         d["P_to_body_W"] = float(d.get("P_to_stator_W") or 0.0)
         d["rotor_to_body_W"] = (None if t_rotor_c is None or t_body_c is None
                                 else g * (float(t_rotor_c) - float(t_body_c)))
+        if "G_winding_stator_W_per_K" in d:
+            # the coil heads' leg through the inside air is the body's too
+            gw = float(d["G_winding_stator_W_per_K"] or 0.0)
+            d["G_winding_body_W_per_K"] = gw
+            d["winding_to_body_W"] = (None if t_winding_c is None or t_body_c is None
+                                      else gw * (float(t_winding_c) - float(t_body_c)))
+            d["G_winding_stator_W_per_K"] = 0.0
         d["G_rotor_stator_W_per_K"] = 0.0
         d["G_stator_air_W_per_K"] = 0.0
         d["P_to_air_W"] = float(d.get("P_to_air_W") or 0.0) + d["P_to_body_W"]
@@ -1237,6 +1576,13 @@ def _delta_through_body(delta: Mapping[str, Any], *, t_rotor_c: Optional[float],
     d["G_rotor_body_W_per_K"] = g
     d["G_rotor_air_W_per_K"] = (float(d.get("G_rotor_air_W_per_K") or 0.0)
                                 + g * max(float(t_rotor_c) - float(t_body_c), 0.0) / dt)
+    if "G_winding_stator_W_per_K" in d:
+        gw = float(d["G_winding_stator_W_per_K"] or 0.0)
+        dw = (0.0 if t_winding_c is None else float(t_winding_c)) - float(t_ambient_c)
+        if dw > 1.0:
+            d["G_winding_air_W_per_K"] = (float(d.get("G_winding_air_W_per_K") or 0.0)
+                                          + gw * max(float(t_winding_c) - float(t_body_c), 0.0) / dw)
+        d["G_winding_stator_W_per_K"] = 0.0
     d["G_rotor_stator_W_per_K"] = 0.0
     d["G_stator_air_W_per_K"] = 0.0
     d["P_to_air_W"] = float(d.get("P_to_air_W") or 0.0) + float(d.get("P_to_stator_W") or 0.0)

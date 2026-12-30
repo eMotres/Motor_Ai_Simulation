@@ -130,7 +130,8 @@ def test_b_the_axial_path_is_kept_out_of_the_two(thermal_result):
 def test_c_the_two_ways_out_add_back_to_what_the_rotor_makes(thermal_result):
     sp = _split((thermal_result.get("cooling") or {}).get("heat_budget") or {})
     assert sp["closure_W"] == pytest.approx(
-        sp["rotor_W"] - sp["gap_W"] - sp["bore_W"] - sp["axial_shaft_ends_W"],
+        sp["rotor_W"] - sp["gap_W"] - sp["bore_W"] - sp["axial_shaft_ends_W"]
+        - (sp.get("inside_air_W") or 0.0),      # a closed motor: the rotor's end faces, into the air inside
         abs=5e-3)
     # …and it really does close, on a solve that converged
     assert abs(sp["closure_W"]) <= max(0.02 * abs(sp["rotor_W"]), 0.5), sp
@@ -153,5 +154,6 @@ def test_d_every_share_is_of_the_rotors_own_generation(thermal_result):
     # the two 2-D paths carry everything the axial one does not, to the closure
     # test_c allows
     assert (sp["gap_pct"] + sp["bore_pct"]
-            + (sp["axial_shaft_ends_pct"] or 0.0)) == pytest.approx(
+            + (sp["axial_shaft_ends_pct"] or 0.0)
+            + (sp.get("inside_air_pct") or 0.0)) == pytest.approx(
                 100.0, abs=max(2.0, 100.0 * 0.5 / rotor))

@@ -454,11 +454,25 @@ def solved_bearing_delta(cooling: Optional[Mapping[str, Any]]) -> Dict[str, Any]
     The legs are handed on as the housing's own, and :func:`network_from_steady`
     eliminates the housing with everything that ends in it, whichever way the heat
     runs.  The map itself is not touched, so one solved earlier is read the same
-    way.  A path that was asked for by level keeps its own reading.  ``{}`` without
-    solved bearing nodes."""
+    way.  A path that was asked for by level keeps its own reading.
+
+    The air inside a closed machine (2026-12-30) is in the holders' delta where they
+    are solved; an end without them has its own (``inside_air.delta``).  ``{}`` with
+    neither."""
     bn = dict((cooling or {}).get("bearing_node") or {})
+    air = dict((cooling or {}).get("inside_air") or {})
+    alone = dict(air.get("delta") or {})
     if bn.get("mode") != "solved":
-        return {}
+        return alone
+    if alone:
+        from motor_ai_sim.simulation.bearing_holder import summed_delta
+        return summed_delta([_holders_delta(cooling, bn, air), alone])
+    return _holders_delta(cooling, bn, air)
+
+
+def _holders_delta(cooling: Mapping[str, Any], bn: Mapping[str, Any],
+                   air: Mapping[str, Any]) -> Dict[str, Any]:
+    """The holders' part of :func:`solved_bearing_delta`."""
     delta = dict(bn.get("delta") or {})
     if (not delta or str(bn.get("holder_to") or "stator") == "stator"
             or bn.get("level") or "P_to_body_W" in delta):
@@ -467,17 +481,15 @@ def solved_bearing_delta(cooling: Optional[Mapping[str, Any]]) -> Dict[str, Any]
     ends = [e for e in (bn.get("ends") or []) if e.get("delta")]
     if body is None or not ends or bn.get("t_ambient_c") is None:
         return delta
-    from motor_ai_sim.simulation.bearing_holder import _delta_through_body
-    moved = [_delta_through_body(e["delta"], t_rotor_c=e.get("shaft_seat_mean_c"),
-                                 t_body_c=float(body),
-                                 t_ambient_c=float(bn["t_ambient_c"]),
-                                 body_network={"body_has_own_heat": True})
-             for e in ends]
-    for k in ("G_rotor_air_W_per_K", "G_rotor_stator_W_per_K", "G_stator_air_W_per_K",
-              "P_to_rotor_W", "P_to_stator_W", "P_to_air_W", "G_rotor_body_W_per_K",
-              "G_body_air_W_per_K", "P_to_body_W", "rotor_to_body_W"):
-        delta[k] = round(sum(float(d.get(k) or 0.0) for d in moved), 6)
-    return delta
+    from motor_ai_sim.simulation.bearing_holder import _delta_through_body, summed_delta
+    wound = {e.get("end"): e.get("t_winding_c") for e in air.get("ends") or []}
+    return {**delta, **summed_delta([
+        _delta_through_body(e["delta"], t_rotor_c=e.get("shaft_seat_mean_c"),
+                            t_body_c=float(body),
+                            t_ambient_c=float(bn["t_ambient_c"]),
+                            body_network={"body_has_own_heat": True},
+                            t_winding_c=wound.get(e.get("end")))
+        for e in ends])}
 
 
 def losses_by_node(summary: Mapping[str, Any],
@@ -1599,7 +1611,11 @@ def network_from_steady(thermal_result: Mapping[str, Any], *,
         # the network's share of `bearings_W` is carried by the delta below
         bearings_w = max(bearings_w - float(_bn.get("shaft_to_bearings_W") or 0.0),
                          0.0)
-    drive = {"w_s": max(P_cu - open_w - _efw["winding"], 0.0),
+    # THE AIR INSIDE A CLOSED MACHINE (2026-12-30): what the coil heads give it does not
+    # cross into the iron either; the way it goes on is in the delta.
+    _ia_wound_w = (float(dict(cooling.get("inside_air") or {}).get("from_winding_W") or 0.0)
+                   if "G_winding_air_W_per_K" in _bn_delta else 0.0)
+    drive = {"w_s": max(P_cu - open_w - _efw["winding"] - _ia_wound_w, 0.0),
              "r_s": gap_w,
              "m_r": max(P_mag - _efw["magnet"] - rch_mag_w, 0.0)}
     if open_w > 0.0 or _efw["winding"] > 0.0:
@@ -1790,6 +1806,23 @@ def network_from_steady(thermal_result: Mapping[str, Any], *,
                 G[_of] = max(G[_of] - _g, 0.0)
                 G[_flow] = _w / _dt if _fit else _g
                 sink[_flow] = _t_in if _fit else float(_t_rim)
+        # ... and the coil heads in the inside air: to the core, to the rotor and out
+        # with the covers (into the room and into the jacket, as one sink between them)
+        if "G_winding_air_W_per_K" in _bn_delta:
+            if node_of["winding"] != node_of["stator"]:
+                G["w_s"] += float(_bn_delta.get("G_winding_stator_W_per_K") or 0.0)
+            G["r_w_inside"] = float(_bn_delta.get("G_rotor_winding_W_per_K") or 0.0)
+            _g_wc = float(_bn_delta.get("G_winding_coolant_W_per_K") or 0.0)
+            _g_wa = max(float(_bn_delta.get("G_winding_air_W_per_K") or 0.0) - _g_wc, 0.0)
+            _t_wc = t_amb if _t_rim is None else float(_t_rim)
+            if _g_wc > 0.0 and abs(_t_wc - t_amb) > SINK_TOL_K:
+                _t_in = sink.get("housing", _t_wc)
+                _w = _g_wc * (means["winding"] - _t_wc)
+                if _w > 0.0 and means["winding"] - _t_in > 1.0:
+                    _g_wc, _t_wc = _w / (means["winding"] - _t_in), _t_in
+            G["winding_inside"] = _g_wa + _g_wc
+            if _g_wc > 0.0 and abs(_t_wc - t_amb) > SINK_TOL_K:
+                sink["winding_inside"] = (_g_wa * t_amb + _g_wc * _t_wc) / (_g_wa + _g_wc)
         links["bearing_node"] = {
             "kind": "physical", "nodes": ["rotor", "stator", "ambient"],
             "G_W_per_K": round(G["r_bearings"] + G["s_holders"]
@@ -1798,7 +1831,11 @@ def network_from_steady(thermal_result: Mapping[str, Any], *,
                       "the delta of its holder star: rotor→air %.4f, "
                       "rotor→stator %.4f, stator→air %.4f W/K"
                       % (float(_bn_delta.get("G_rotor_air_W_per_K") or 0.0),
-                         G["r_s_holders"], G["s_holders"]))}
+                         G["r_s_holders"], G["s_holders"])
+                      + ("; the air inside the closed machine with it: rotor→winding "
+                         "%.4f, winding out through the covers %.4f W/K"
+                         % (G["r_w_inside"], G["winding_inside"])
+                         if "winding_inside" in G else ""))}
     _dt_mag = means["magnet"] - t_amb
     G["r_channels"] = (rch_iron_w / dt_rotor
                        if (rch_iron_w > 0.0 and abs(dt_rotor) > 1e-6) else 0.0)
@@ -1921,14 +1958,18 @@ def network_from_steady(thermal_result: Mapping[str, Any], *,
         if "P_to_body_W" in _bn_delta:
             _rotor_phys += max(float(_bn_delta.get("G_rotor_body_W_per_K") or 0.0), 0.0)
         _g_r = _leg(_rotor_w, means["rotor"], _rotor_phys) if _rotor_phys > 0.0 else 0.0
+        # the coil heads, through the air inside the housing and its covers
+        _wind_w = float(_bn_delta.get("winding_to_body_W") or 0.0)
+        _wind_phys = max(float(_bn_delta.get("G_winding_body_W_per_K") or 0.0), 0.0)
+        _g_w = _leg(_wind_w, means["winding"], _wind_phys) if _wind_phys > 0.0 else 0.0
         _body_air_g = max(float(_bn_delta.get("G_body_air_W_per_K") or 0.0), 0.0)
         _q_body = _housing_added_w + float(_bn_delta.get("P_to_body_W") or 0.0)
         _g_out = _film_g + _body_air_g + _arm_g
         _t_ref = ((_film_g + _body_air_g) * t_amb + _arm_g * _arm_t + _q_body) / _g_out
-        _in_w = _contact_w + _rotor_w + _q_body
+        _in_w = _contact_w + _rotor_w + _wind_w + _q_body
         _out_w = ((_film_g + _body_air_g) * (_t_body - t_amb)
                   + _arm_g * (_t_body - _arm_t))
-        _scale = max(abs(_contact_w) + abs(_rotor_w) + _q_body, abs(_out_w))
+        _scale = max(abs(_contact_w) + abs(_rotor_w) + abs(_wind_w) + _q_body, abs(_out_w))
         if not abs(_in_w - _out_w) <= max(0.05 * _scale, 0.05):
             raise DutyCycleError(
                 "duty_cycle_bad_housing_balance",
@@ -1936,7 +1977,7 @@ def network_from_steady(thermal_result: Mapping[str, Any], *,
                 "%.3f W leave it, so its paths cannot be carried into a network."
                 % (_in_w, _out_w),
                 "Re-solve the steady map.")
-        _sum = _g_s + _g_r + _g_out
+        _sum = _g_s + _g_r + _g_w + _g_out
         housing_G = _g_s * _g_out / _sum
         sink["housing"] = _t_ref
         _virtual_sinks = ("housing",)
@@ -1945,6 +1986,15 @@ def network_from_steady(thermal_result: Mapping[str, Any], *,
             G["r_s_holders"] = float(G.get("r_s_holders") or 0.0) + _g_r * _g_s / _sum
             sink["bearings_body"] = _t_ref
             _virtual_sinks = ("housing", "bearings_body")
+        if _g_w > 0.0:
+            if node_of["winding"] != node_of["stator"]:
+                G["w_s"] += _g_w * _g_s / _sum
+            G["r_w_inside"] = float(G.get("r_w_inside") or 0.0) + _g_w * _g_r / _sum
+            _g_wo, _g_wi = _g_w * _g_out / _sum, float(G.get("winding_inside") or 0.0)
+            sink["winding_inside"] = ((_g_wo * _t_ref + _g_wi * sink.get("winding_inside", t_amb))
+                                      / (_g_wo + _g_wi))
+            G["winding_inside"] = _g_wo + _g_wi
+            _virtual_sinks = _virtual_sinks + ("winding_inside",)
         _start_extra = ((_arm_t,) if _arm_g > 0.0 else ())
         notes.append(
             "the housing takes %.3f W of heat of its own (added heat, bearing friction) and gives heat to the room "
@@ -2249,6 +2299,12 @@ def _flows(T: Mapping[str, float], network: Network) -> Dict[str, float]:
         # holders screwed to the core (positive from rotor to stator)
         "r_s_holders": float(network.G.get("r_s_holders") or 0.0) * (
             0.0 if network.rep("rotor") == network.rep("stator") else (tr - ts)),
+        # THE AIR INSIDE A CLOSED MACHINE (2026-12-30): the coil heads out through the
+        # covers, and internal: rotor → coil heads.
+        "winding_inside": float(network.G.get("winding_inside") or 0.0) * (
+            tw - network.sink("winding_inside")),
+        "r_w_inside": float(network.G.get("r_w_inside") or 0.0) * (
+            0.0 if network.rep("rotor") == network.rep("winding") else (tr - tw)),
     }
     if float(network.G.get("r_bearings_body") or 0.0) > 0.0:
         out["bearings_body"] = float(network.G["r_bearings_body"]) * (
@@ -2274,12 +2330,13 @@ _FLOW_NODE: Dict[str, str] = {
     "stator_holders": "stator", "rotor_channels": "rotor",
     "magnet_channels": "magnet",
     "stator_coolant": "stator", "rotor_coolant": "rotor",
+    "winding_inside": "winding",
 }
 EXTERNAL_FLOWS: Tuple[str, ...] = tuple(_FLOW_NODE)
 #: Which side of the machine each external path belongs to (for the split).
 STATOR_SIDE_FLOWS = ("housing", "mount", "winding_ends", "stator_ends",
                      "winding_open", "stator_gap_flow", "stator_holders",
-                     "stator_coolant")
+                     "stator_coolant", "winding_inside")
 ROTOR_SIDE_FLOWS = ("bore", "shaft_ends", "bearings", "rotor_ends",
                     "bearings_body", "magnet_ends",
                     "rotor_gap_flow", "rotor_channels", "magnet_channels",
@@ -2307,6 +2364,10 @@ def _derivatives(seg: Segment, T: Mapping[str, float], network: Network,
     if _rr != _rs and F.get("r_s_holders"):
         net_w[_rr] -= F["r_s_holders"]
         net_w[_rs] += F["r_s_holders"]
+    _rw = network.rep("winding")
+    if _rr != _rw and F.get("r_w_inside"):
+        net_w[_rr] -= F["r_w_inside"]
+        net_w[_rw] += F["r_w_inside"]
     return ({r: net_w[r] / max(float(caps[r]), 1e-9)
              for r in network.active_nodes}, P, F)
 
@@ -3067,7 +3128,7 @@ def _slow_time_constant(network: Network, C: Mapping[str, float]) -> float:
     (conservative: only the integration horizon depends on it)."""
     nodes = [n for n in NODES if float(C.get(n) or 0.0) > 0.0]
     ground = {"rotor": ("r_bore", "r_shaft", "r_bearings", "r_channels", "rotor_coolant"), "stator": ("s_mount", "s_holders", "stator_coolant"),
-              "magnet": ("m_channels",)}
+              "magnet": ("m_channels",), "winding": ("winding_inside",)}
     worst = 0.0
     k = len(nodes)
     for mask in range(1, (1 << k) - 1):
@@ -3094,6 +3155,7 @@ def _time_constant(network: Network, C: Mapping[str, float]) -> float:
          + float(network.G.get("rotor_coolant") or 0.0)
          + float(network.G.get("r_channels") or 0.0)
          + float(network.G.get("m_channels") or 0.0)
+         + float(network.G.get("winding_inside") or 0.0)
          + still_air_G(network.t_ambient_c + 60.0, network, "housing")
          + sum(still_air_G(network.t_ambient_c + 60.0, network, k)
                for k in _SIDE_KEY.values()))
@@ -3402,6 +3464,9 @@ def average_split(trace: Trace, network: Network) -> Dict[str, Any]:
         "bore_W": round(flows.get("bore", 0.0), 3),
         "shaft_ends_W": round(flows.get("shaft_ends", 0.0), 3),
         "bearings_W": round(flows.get("bearings", 0.0), 3),
+        # The coil heads in the air of a CLOSED machine and out through its covers.
+        **({"winding_inside_W": round(flows["winding_inside"], 3)}
+           if network.G.get("winding_inside") else {}),
         # The OPEN frame's three forced paths (end turns + slot channels are one
         # line, the ventilated gap is two).  0 on every housed machine.
         "winding_open_W": round(flows.get("winding_open", 0.0), 3),

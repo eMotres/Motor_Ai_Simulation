@@ -28,7 +28,7 @@ COOLING_KEYS = (
     "mount_g_w_per_k", "mount_temp_c", "heat_path", "end_faces",
     "end_face_sides", "stator_od_cooling", "od_sleeve_wall_mm",
     "od_sleeve_k", "added_heat", "arm_g_w_per_k", "arm_temp_c",
-    "bearing_node", "rotor_channels", "air_zones", "slot_k",
+    "bearing_node", "rotor_channels", "inside_air", "air_zones", "slot_k",
 )
 
 SCHEMA = 1
@@ -49,6 +49,7 @@ _DEFAULTS = {
     "stator_od_cooling": "direct", "od_sleeve_wall_mm": 1.5,
     "od_sleeve_k": 160.0, "added_heat": None, "arm_g_w_per_k": 0.0,
     "arm_temp_c": None, "bearing_node": "auto", "rotor_channels": "auto",
+    "inside_air": "auto",
     "air_zones": None, "slot_k": 0.0,
 }
 
@@ -104,11 +105,21 @@ def _heat_identity(value: Any) -> Tuple[Tuple[str, float], ...]:
     return tuple(key[1]) if key else ()
 
 
+def _closed(cooling: Mapping[str, Any]) -> bool:
+    """Whether the air at the ends of the machine is its own.  One whose ends stand in the
+    room has none, so its older maps stay valid; the map of a closed one that does not
+    name that path was solved before it existed."""
+    return not (cooling.get("frame") == "open" or (
+        cooling.get("cooling_mode") == "robotics"
+        and str(cooling.get("end_faces") or "").strip().lower() == "still"))
+
+
 def _cooling(value: Any) -> Dict[str, Any]:
     src = dict(value) if isinstance(value, Mapping) else {}
     out = {k: src.get(k, _DEFAULTS[k]) for k in COOLING_KEYS}
     for k in ("cooling_mode", "bore_mode", "air_speed_source", "frame",
-              "heat_path", "stator_od_cooling", "bearing_node", "rotor_channels"):
+              "heat_path", "stator_od_cooling", "bearing_node", "rotor_channels",
+              "inside_air"):
         out[k] = str(out[k] or _DEFAULTS[k]).strip().lower()
 
     mode, bore = out["cooling_mode"], out["bore_mode"]
@@ -138,6 +149,8 @@ def _cooling(value: Any) -> Dict[str, Any]:
             inactive.update(("air_speed_source", "propeller_id", "propeller_position"))
     if out["frame"] != "open":
         inactive.add("open_air_speed_mps")
+    if not _closed(out):
+        inactive.add("inside_air")
     if not (_finite_number(out["mount_g_w_per_k"], "mount conductance") or 0.0):
         inactive.update(("mount_g_w_per_k", "mount_temp_c"))
     elif out["mount_temp_c"] is None:
@@ -305,6 +318,11 @@ def compare(saved: Any, requested: Any, *, point_matches: bool,
         return False, "thermal map ownership provenance does not say which machine, point, state, cooling, bearings, or materials it used"
     if saved.get("schema") != SCHEMA:
         return False, "thermal map ownership provenance does not say which machine, point, state, cooling, bearings, or materials it used"
+    _was, _now = saved.get("cooling"), requested.get("cooling")
+    if (isinstance(_was, Mapping) and isinstance(_now, Mapping) and _closed(_was)
+            and "inside_air" in _now and "inside_air" not in _was):
+        return False, ("thermal map is older than the heat path through the air inside a closed "
+                       "motor; solve the thermal map again")
     required = ("machine", "point", "state", "cooling", "bearings", "materials")
     for snap in (saved, requested):
         if (any(k not in snap for k in required)

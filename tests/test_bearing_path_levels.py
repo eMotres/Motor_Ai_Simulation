@@ -332,7 +332,9 @@ def test_the_route_takes_the_level_of_the_configuration_and_closes(with_bearings
         bn, hp, hb = (r["cooling"][k] for k in ("bearing_node", "heat_path", "heat_budget"))
         assert bn["level"] == x and "not measured" in bn["path"] and not bn["cad"]
         assert bn["holders_to_air_W"] == 0.0                            # the housing counts them
-        assert hp["holders_W"] == pytest.approx(bn["shaft_to_bearings_W"] + 0.6, abs=0.01)
+        inside = r["cooling"]["inside_air"]["to_covers_W"]              # what the air inside hands to the holders
+        assert inside > 0.0
+        assert hp["holders_W"] == pytest.approx(bn["shaft_to_bearings_W"] + 0.6 + inside, abs=0.01)
         assert hp["heat_to_room_W"] == pytest.approx(
             hp["contact"]["heat_W"] + hp["holders_W"], abs=0.02)
         assert hb["bearings_W"] == pytest.approx(bn["shaft_to_bearings_W"], abs=0.01)

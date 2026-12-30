@@ -373,6 +373,10 @@ export interface ThermalRotorHeatSplit {
    *  magnets' own end faces.  0 on every housed machine, and 0 is a statement. */
   axial_end_faces_W?: number;
   axial_end_faces_pct?: number | null;
+  /** off the end faces into the air INSIDE a closed machine and on into its end
+   *  covers (2026-12-30).  Absent on an open one and on an older result. */
+  inside_air_W?: number;
+  inside_air_pct?: number | null;
   closure_W?: number;
   note?: string;
 }
@@ -398,6 +402,9 @@ export interface ThermalStatorHeatSplit {
   end_faces_pct?: number | null;
   end_windings_W?: number;
   slot_channels_W?: number;
+  /** the coil heads into the air inside a closed machine, less what its covers
+   *  hand back to the core (2026-12-30) */
+  inside_air_W?: number;
   closure_W?: number;
   note?: string;
 }
@@ -430,6 +437,11 @@ export interface ThermalHeatBudget {
   /** the robotics heat path's bearings (2026-09-26): rotor → shaft →
    *  bearings → housing / structure.  0 unless heat_path is 'shaft'/'both'. */
   bearings_W?: number;
+  /** the air inside a CLOSED machine (2026-12-30): off the rotor's end faces, off the
+   *  coil heads, and back into the core where its covers have no node of their own. */
+  inside_air_from_rotor_W?: number;
+  inside_air_from_winding_W?: number;
+  inside_air_into_core_W?: number;
   /** the four AXIAL end faces summed (end turns, both cores, the magnets).
    *  0 on a housed machine. */
   end_faces_W?: number;

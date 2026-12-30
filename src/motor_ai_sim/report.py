@@ -14224,6 +14224,17 @@ def thermal_budget_rows(res: Dict[str, Any],
             _b = _ef.get(_k)
             if isinstance(_b, dict) and _b.get("heat_removed_W") is not None:
                 brows.append([_lbl, _fmt(_b.get("heat_removed_W"), 1)])
+    # ── THE AIR INSIDE A CLOSED MACHINE (2026-12-30) ─────────────────────────
+    # Rotor faces and coil heads → the air in the housing → the end covers.  Absent on
+    # an open machine and on a map solved before the path existed.
+    _ia_r = _numf(budget.get("inside_air_from_rotor_W"))
+    _ia_c = _numf(budget.get("inside_air_from_winding_W"))
+    if _ia_r is not None and _ia_c is not None:
+        _ia_back = _numf(budget.get("inside_air_into_core_W")) or 0.0
+        brows.append(["Removed into the air inside the motor (to the end covers)",
+                      _fmt(_ia_r + _ia_c - _ia_back, 1)])
+        brows.append(["  of which off the rotor's end faces", _fmt(_ia_r, 1)])
+        brows.append(["  of which off the coil heads", _fmt(_ia_c - _ia_back, 1)])
     _resid = heat_budget_residual_w(cooling, added_heat_w=(sum(float(row["W"]) for row in _added) if _added else 0.0))
     if _external_active:
         brows.append(["Heat to surroundings", _fmt(_heat_removed_total(cooling), 1)])
@@ -14262,6 +14273,9 @@ def thermal_budget_rows(res: Dict[str, Any],
             brows.append(["  axially, off the rotor and magnet end faces",
                           _pw(sp.get("axial_end_faces_W"),
                               sp.get("axial_end_faces_pct"))])
+        if sp.get("inside_air_W"):
+            brows.append(["  axially, off the rotor's end faces into the air inside the motor",
+                          _pw(sp.get("inside_air_W"), sp.get("inside_air_pct"))])
         # No "rotor balance closes to" row: it is the residual of the three
         # rows above (a fraction of a watt when the split is sound) and the
         # reader does not audit it — user 2026-09-11, "throw it out".
@@ -14293,6 +14307,9 @@ def thermal_budget_rows(res: Dict[str, Any],
         if ss.get("slot_channels_W"):
             brows.append(["  out down the slot ducts (open frame)",
                           _fmt(ss.get("slot_channels_W"), 1)])
+        if ss.get("inside_air_W"):
+            brows.append(["  out off the coil heads into the air inside the motor",
+                          _fmt(ss.get("inside_air_W"), 1)])
     # ── THE HEADLINE: which SIDE of the machine the heat leaves from ────────
     # The user's own question (2026-09-14).  Every watt that leaves this model
     # leaves through a stator-side door (the housing film, the bolted mount,
@@ -14304,11 +14321,12 @@ def thermal_budget_rows(res: Dict[str, Any],
     if _st_side is not None and _ro_side is not None:
         _tot_out = _st_side + _ro_side
         _pct = (lambda w: (100.0 * w / _tot_out) if abs(_tot_out) > 1e-9 else None)
-        brows.append(["Stator side (housing + mount + end faces) [W]",
+        _with_air = " + inside air" if _ia_r is not None else ""
+        brows.append(["Stator side (housing + mount + end faces%s) [W]" % _with_air,
                       _fmt(_st_side, 1)])
         brows.append(["…as a share of everything that left [%]",
                       _fmt(_pct(_st_side), 0)])
-        brows.append(["Rotor side (bore + shaft + end faces) [W]",
+        brows.append(["Rotor side (bore + shaft + end faces%s) [W]" % _with_air,
                       _fmt(_ro_side, 1)])
         brows.append(["…as a share of everything that left [%]",
                       _fmt(_pct(_ro_side), 0)])
@@ -14338,9 +14356,9 @@ def _heat_sides(cooling: Dict[str, Any]
         return None, None
     st = sum(_numf(ss.get(k)) or 0.0 for k in
              ("housing_W", "mount_W", "end_faces_W", "end_windings_W",
-              "slot_channels_W"))
+              "slot_channels_W", "inside_air_W"))
     ro = sum(_numf((rs or {}).get(k)) or 0.0 for k in
-             ("bore_W", "axial_shaft_ends_W", "axial_end_faces_W"))
+             ("bore_W", "axial_shaft_ends_W", "axial_end_faces_W", "inside_air_W"))
     return st, ro
 
 
@@ -19674,11 +19692,21 @@ def _report_added_heat(res: Any, inner: Any = None) -> List[Dict[str, Any]]:
     return []
 
 
+def _inside_air_closure(budget: Dict[str, Any]) -> Optional[float]:
+    """The solver's own closure of a map whose heat also left through the air inside a closed machine: that
+    path ends in the covers and the bearing holders, which the surface rows below do not hold."""
+    if budget.get("inside_air_from_rotor_W") is None or _numf(budget.get("losses_W")) is None:
+        return None
+    return _numf(budget.get("residual_W"))
+
+
 def _heat_removed_total(cooling: Optional[Dict[str, Any]]) -> Optional[float]:
     cooling = cooling if isinstance(cooling, dict) else {}
     budget = cooling.get("heat_budget") if isinstance(cooling.get("heat_budget"), dict) else {}
     if "added_heat_W" in budget:
         return _numf(budget.get("heat_to_surroundings_W"))
+    if _inside_air_closure(budget) is not None:
+        return _numf(budget.get("losses_W")) - _inside_air_closure(budget)
     keys = ("outer", "inner", "shaft_ends", "mount", "end_faces", "end_windings", "slot_channels")
     values = [_numf((cooling.get(k) or {}).get("heat_removed_W"))
               for k in keys if isinstance(cooling.get(k), dict)]
@@ -19697,6 +19725,8 @@ def heat_budget_residual_w(cooling: Optional[Dict[str, Any]], added_heat_w: floa
         # An active external source without the solver's authoritative whole-
         # system accounting cannot be closed from the legacy surface rows.
         return None
+    if _inside_air_closure(b) is not None:
+        return _inside_air_closure(b)
     pin = _numf(b.get("losses_W") or b.get("P_in_W"))
     outs = [_numf((cooling.get(k) or {}).get("heat_removed_W"))
             for k in ("outer", "inner", "shaft_ends", "mount", "end_faces", "end_windings", "slot_channels")

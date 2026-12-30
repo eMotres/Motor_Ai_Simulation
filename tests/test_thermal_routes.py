@@ -662,8 +662,9 @@ def test_the_shaft_ends_close_the_budget_and_report_their_own_conductance(
         se["G_W_per_K"] * (se["t_shaft_mean_c"] - se["t_sink_c"]),
         rel=0.02, abs=0.005)
     # The rotor's own split: everything it makes leaves across the gap, through
-    # the bore, or down the shaft ends — and nowhere else.
-    assert (b["gap_W"] + b["bore_W"] + b["shaft_ends_W"]
+    # the bore, down the shaft ends, or off its end faces into the air inside
+    # the closed housing — and nowhere else.
+    assert (b["gap_W"] + b["bore_W"] + b["shaft_ends_W"] + b["inside_air_from_rotor_W"]
             == pytest.approx(b["rotor_W"], rel=0.05, abs=0.02))
 
 

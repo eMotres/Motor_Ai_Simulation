@@ -1907,6 +1907,33 @@ def disc_behind_wall(clearance_m: Optional[float], omega: float, nu: float) -> f
     return last[1]
 
 
+def end_space_h(*, rpm: float, radius_m: float, t_film_c: float) -> Dict[str, Any]:
+    """The film on the walls of the CLOSED air space at one end of a housed rotor
+    [W/m²·K], one number for the turning face and for the standing walls.
+
+    THE TURNING FACE is a disc of the rotor's radius: ``rotating_disc_nu``, the free
+    disc, Nu = 0.36·Re^0.5 while it is laminar (Cobb & Saunders; other authors 0.32 to
+    0.36), h = Nu·k/R.  Nikitenko (1963) measured nearly twice that, 0.675·Re^0.5, in a
+    CLOSED space with a standing disc in front of it, each at one temperature; both are
+    in the review of Harmand, Pellé, Poncet & Shevchuk (Int. J. Thermal Sciences 67,
+    2013).  So the free disc is the safe side of the published values.
+
+    THE STANDING WALLS (bearing holder, coil heads) have the air of the core over
+    them, which turns at about 0.3 of the rotor's speed: the same film is taken.  The
+    motor formula for the end shield, 20 + 8.7·v^0.7 (as listed by Gronwald & Kern,
+    2021), gives 47 W/m²·K at 5 m/s of air, more than this film does at 3000 rpm.
+
+    NOT in it: radiation (bare metal, 1 to 2 W/m²·K), fan blades or balancing pins on
+    the rotor, air that is blown through.  Nothing here is measured on a machine."""
+    p = air_properties(t_film_c)
+    r = max(float(radius_m), 1e-6)
+    omega = abs(float(rpm)) * 2.0 * math.pi / 60.0
+    re = omega * r * r / p.nu
+    nu, regime = rotating_disc_nu(re, p.pr)
+    return {"h_W_per_m2K": nu * p.k / r, "re_omega": re, "nu": nu, "regime": regime,
+            "t_film_c": float(t_film_c)}
+
+
 def flat_plate_forced_nu(re_l: float, pr: float) -> Tuple[float, str]:
     """(Nu, regime) for a FLAT PLATE in parallel forced flow, average over L.
 

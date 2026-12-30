@@ -4367,8 +4367,13 @@ def solve_thermal_field(
     # ``rotor_channels``: the rotor's open axial windows as ventilated channels
     # on an OPEN frame (``cooling_models.rotor_axial_channels``).  'off' is the
     # map as it was before, bit for bit.
+    # ``inside_air`` (2026-12-30): the rotor's end faces and the coil heads of a CLOSED
+    # machine give their heat to the air inside it and through it to the end covers, on
+    # every housed machine, whatever its construction data say
+    # (``bearing_holder.inside_air``).  An open frame has no such air.
     bearing_node:       str = "auto",
     rotor_channels:     str = "auto",
+    inside_air:         str = "auto",
     # "motor" | "generator" | None (= the shared config's simulation.mode):
     # selects the angle the Electromagnetic run is looked up under — see
     # _solved_gamma_deg.  Never changes the thermal physics itself.
@@ -4879,6 +4884,7 @@ def solve_thermal_field(
                                      "arm_temp_c": t_arm_c,
                                      "bearing_node": bearing_node,
                                      "rotor_channels": rotor_channels,
+                                     "inside_air": inside_air,
                                      "air_zones": (_zones if _zones is not None else air_zones),
                                      "slot_k": slot_k},
                                  slot_k=slot_k)
@@ -4909,6 +4915,7 @@ def solve_thermal_field(
         "added_heat": [dict(e) for e in _added],
         "arm_g_w_per_k": arm_g_w_per_k, "arm_temp_c": t_arm_c,
         "bearing_node": bearing_node, "rotor_channels": rotor_channels,
+        "inside_air": inside_air,
         "air_zones": (_zones if _zones is not None else air_zones),
         "slot_k": slot_k,
     }
@@ -4945,6 +4952,15 @@ def solve_thermal_field(
                    "rotor_channels is 'auto' (the rotor's open axial windows "
                    "are ventilated on an open frame) or 'off'.",
                    error="unknown rotor_channels %r" % (rotor_channels,))
+    inside_air = str(inside_air or "auto").strip().lower()
+    if inside_air not in ("auto", "off"):
+        raise _bad("inside_air", inside_air, "bad_value",
+                   "inside_air is 'auto' (a housed rotor gives heat to the air inside "
+                   "the machine) or 'off'.", error="unknown inside_air %r" % (inside_air,))
+    if inside_air != "off" and str(frame).strip().lower() != "open":
+        key = key + ("inside_air", _bh.INSIDE_AIR_VERSION,
+                     json.dumps(dict((_mech.get("assignment") or {}).get("thermal_path") or {})
+                                .get("inside_air"), sort_keys=True, default=str))
     if bearing_node != "off" or rotor_channels != "off":
         key = key + ("axial_paths", AXIAL_PATHS_VERSION, bearing_node,
                      rotor_channels,
@@ -5686,6 +5702,17 @@ def solve_thermal_field(
                            "t_sink_c": float(ambient_temp),
                            "node": "heat_path", "symmetry_mult": sym})
 
+    # ── THE AIR INSIDE A CLOSED MACHINE (2026-12-30) ─────────────────────────
+    # Closed: on, for every machine; open: off.  The reason is a word the pages and the
+    # stored results can read.
+    _ia_why = ("switched_off" if inside_air == "off" else
+               "open" if frame == "open" else
+               "open_ends" if cooling_mode == "robotics" and end_faces == "still" else
+               "standstill" if not float(rpm) > 0.0 else
+               "no_rotor_or_stator" if not ((tags == DOM_ROTOR).any()
+                                            and (tags == DOM_STATOR).any()) else None)
+    _ia_on = _ia_why is None
+
     # ── THE BEARINGS AND THEIR HOLDERS (2026-10-19) ──────────────────────────
     # Owner: «подшипники не греются так же как обмотка».  Until today the
     # bearing WAS the rotor (the shaft's 2-D mean, 0 K drop) and the rotor had
@@ -5788,6 +5815,7 @@ def solve_thermal_field(
                     # closed: a housed frame whose ends are not open to the room
                     closed=(frame != "open" and not (
                         cooling_mode == "robotics" and end_faces == "still")),
+                    inside_air=_ia_on,
                     # ...and its covers' skin is counted by the housing body, or
                     # by the end caps in the propeller's stream
                     body_has_covers=bool(_hp_housing or (
@@ -5944,23 +5972,28 @@ def solve_thermal_field(
     _ef_n = max(1, min(int(end_face_sides), 2))
     _ef_specs: List[Dict[str, Any]] = []
     _ef_notes: List[str] = []
-    if _ef_on:
-        _ef_k_end, _ef_k_end_src = _end_winding_factor(em, _geo_ov)
+    def _coil_heads(n_sides: int):
+        """The end turns standing out of the core: their exposed area, their length
+        and the end-winding factor both come from."""
+        k_end, k_src = _end_winding_factor(em, _geo_ov)
         try:
             from motor_ai_sim.winding import winding_footprint_mm as _fp2
-            _ef_bar_w_mm = float(_fp2(g) or 0.0)
+            bar_w_mm = float(_fp2(g) or 0.0)
         except (ValueError, TypeError):
-            _ef_bar_w_mm = 0.0
-        if _ef_bar_w_mm <= 0.0:
-            _ef_bar_w_mm = float(g.get("wire_width", 0.0) or 0.0)
-        _ef_bar_t_mm = float(g.get("num_wires_per_slot", 0) or 0) * (
+            bar_w_mm = 0.0
+        if bar_w_mm <= 0.0:
+            bar_w_mm = float(g.get("wire_width", 0.0) or 0.0)
+        bar_t_mm = float(g.get("num_wires_per_slot", 0) or 0) * (
             float(g.get("wire_height", 0.0) or 0.0)
             + float(g.get("wire_spacing_y", 0.0) or 0.0))
-        _ef_ell_m = _end_turn_length_m(_ef_k_end, L)
-        _ew_geom = _cm3.end_winding_area(
-            n_coils=int(_coils_as_wound(cfg, num_slots)[0]), bar_thickness_m=_ef_bar_t_mm * 1e-3,
-            bar_width_m=_ef_bar_w_mm * 1e-3, end_turn_length_m=_ef_ell_m,
-            n_sides=_ef_n)
+        ell_m = _end_turn_length_m(k_end, L)
+        return _cm3.end_winding_area(
+            n_coils=int(_coils_as_wound(cfg, num_slots)[0]), bar_thickness_m=bar_t_mm * 1e-3,
+            bar_width_m=bar_w_mm * 1e-3, end_turn_length_m=ell_m,
+            n_sides=n_sides), ell_m, k_end, k_src
+
+    if _ef_on:
+        _ew_geom, _ef_ell_m, _ef_k_end, _ef_k_end_src = _coil_heads(_ef_n)
         # PER ONE FACE, because `end_face_still` multiplies by `n_faces` itself.
         _a_ew_face = float(_ew_geom["area_per_side_m2"])
         _d_ew = float(_ew_geom["d_equiv_m"]) or math.sqrt(max(_a_ew_face, 1e-12))
@@ -6387,6 +6420,28 @@ def solve_thermal_field(
     # The bearing network's holders and the rotor channels' wall (2026-10-19)
     # iterate the same way, in still and in moving air: radiation and natural
     # convection of the holder move with its wall.
+    # THE INSIDE AIR's two ends: where the cover of each hands its heat to, and the
+    # faces it has when the construction data state none (this section's own).
+    _ia_net: Dict[str, Any] = {"nodes": [], "links": [], "sinks": [], "ends": []}
+    _ia_ends: List[Dict[str, Any]] = []
+    _ia_default: Dict[str, float] = {}
+    if _ia_on:
+        _a_hub = _tag_area_m2(_shaft_mask) * sym
+        _ia_parts = [("iron", [DOM_ROTOR], _tag_area_m2(tags == DOM_ROTOR) * sym),
+                     ("magnets", [DOM_MAG_N, DOM_MAG_S], _tag_area_m2(is_mag) * sym),
+                     ("hub", [DOM_SHAFT] if _a_hub > 0.0 else [DOM_ROTOR], _a_hub)]
+        _ia_default = {
+            "rotor_face_m2": sum(_q[2] for _q in _ia_parts),
+            "winding_m2": (float(_coil_heads(1)[0]["area_per_side_m2"]) if is_coil.any() else 0.0),
+            "r_bore_m": float(stator_inner_m), "r_od_m": float(R_house)}
+        _brg_of = {str(_e["end"]): _e for _e in (_bn_ends if _bn_on else [])}
+        for _end in ("A", "B"):
+            _e = _brg_of.get(_end)
+            _ia_ends.append({
+                "end": _end,
+                "r_seat_m": (0.5e-3 * float(_e["card"].get("D") or 0.0) if _e
+                             else max(float(g.get("rotor_inner_radius") or 0.0) * 1e-3, r_bore_m)),
+                "holder": "brg%s_holder" % _end if _e else None})
     if _bn_on:
         _wall_iterating = _wall_iterating + ["bearing_node"]
     if _rch_on:
@@ -6436,6 +6491,8 @@ def solve_thermal_field(
         # machine in air stopped there, its holder film still at the seed wall.
         for _e in _bn_ends:
             _t_wall["brg%s_holder" % _e["end"]] = _t_wall_seed
+            if _ia_on:
+                _t_wall["air%s" % _e["end"]] = _t_wall_seed
     if _rch_on:
         _t_wall["rotor_channels"] = _t_wall_seed
     _hp_film: Dict[str, Any] = {}
@@ -6658,6 +6715,32 @@ def solve_thermal_field(
             _nodes_pass = list(_nodes_pass) + list(_bn_net["nodes"])
             _bn_links = list(_bn_net["links"])
             _bn_sinks = list(_bn_net["sinks"])
+        # THE AIR INSIDE A CLOSED MACHINE (2026-12-30), at its two ends: the rotor's end
+        # faces and the coil heads against the covers.  Its film hardly moves with its
+        # temperature, so it makes no pass of its own: where the holders are walked in
+        # anyway it follows its own air, else it is taken where the gap's film is, at
+        # the mean of the coolant and the copper.
+        if _ia_on:
+            _rims = {str(n["name"]) for n in (_bn_net["nodes"] if _bn_on else [])}
+            _t_ia = 0.5 * (float(t_sink) + float(coil_temp_c))
+            try:
+                _ia_net = _bh.inside_air(
+                    _bn_cad, ends=[{**_e, "rim": ("brg%s_rim" % _e["end"]
+                                                  if "brg%s_rim" % _e["end"] in _rims else None)}
+                                   for _e in _ia_ends],
+                    rpm=float(rpm), r_rotor_m=float(rotor_outer_m), default=_ia_default,
+                    rotor_parts=_ia_parts,
+                    winding_tags=[DOM_COIL] if is_coil.any() else [],
+                    stator_tags=[DOM_STATOR], body="heat_path" if _hp_housing else None,
+                    t_air_c={_e["end"]: float(_t_wall.get("air%s" % _e["end"], _t_ia))
+                             for _e in _ia_ends},
+                    t_ambient_c=float(ambient_temp), symmetry_mult=sym)
+            except ValueError as exc:
+                raise _bad("bearings.thermal_path", "inside_air", "bad_value",
+                           str(exc), error=str(exc))
+            _nodes_pass = list(_nodes_pass) + list(_ia_net["nodes"])
+            _bn_links = list(_bn_links) + list(_ia_net["links"])
+            _bn_sinks = list(_bn_sinks) + list(_ia_net["sinks"])
         # THE ROTOR CHANNELS (2026-10-19), at this pass's rotor temperature.
         _rch_sinks: List[Dict[str, Any]] = []
         if _rch_on:
@@ -6908,6 +6991,10 @@ def solve_thermal_field(
                         _mv = _wall_move(_k, (_nd_by.get(_k) or {}).get("t_c"))
                         if _suf == "holder":
                             _d = max(_d, _mv)
+                for _e in _ia_net["ends"]:
+                    if _e["node"] in _t_wall:
+                        _d = max(_d, _wall_move(
+                            _e["node"], (_nd_by.get(_e["node"]) or {}).get("t_c")))
             if _rch_on:
                 _tr = [(_sk_by_name.get(_n) or {}).get("t_mean_c")
                        for _n in ("rotor_channels_magnet", "rotor_channels_iron")]
@@ -7063,9 +7150,20 @@ def solve_thermal_field(
     # holders is a STATOR outflow.  Both machine watts, both the solver's own.
     bearing_node_blk: Dict[str, Any] = {"mode": "off", "notes": _bn_notes}
     _bn_stator_w = 0.0
+    if _bn_on and _hp_housing and (arm_g_w_per_k > 0.0 or _added_total_w > 0.0):
+        _bn_net["body_has_own_heat"] = True
+    # what the inside air carried off the rotor and the coil heads into the covers
+    _ia_blk: Dict[str, Any] = {"mode": "off", "why": _ia_why}
+    if _ia_on or (_bn_on and any(_r.get("journal_node") for _r in _bn_net["ends"])):
+        _bh.with_inside_air(
+            _bn_net if _bn_on else {}, _ia_net, t_ambient_c=float(ambient_temp), solved=th,
+            part_of={DOM_ROTOR: "rotor", DOM_MAG_N: "rotor", DOM_MAG_S: "rotor",
+                     DOM_SHAFT: "rotor", DOM_COIL: "winding", DOM_STATOR: "stator"})
+    if _ia_on:
+        _ia_blk = _bh.inside_air_flows(
+            th, _ia_net, holder_to="heat_path" if _hp_housing else "stator",
+            t_ambient_c=float(ambient_temp))
     if _bn_on:
-        if _hp_housing and (arm_g_w_per_k > 0.0 or _added_total_w > 0.0):
-            _bn_net["body_has_own_heat"] = True
         _bn_sum = _bh.summarize(th, _bn_net, t_ambient_c=float(ambient_temp))
         _brg_w += float(_bn_sum["shaft_to_bearings_W"])
         _bn_stator_w = float(_bn_sum["stator_to_holders_W"])
@@ -7087,6 +7185,12 @@ def solve_thermal_field(
                if (_added_w["bearing_cover_front"] > 0.0
                    or _added_w["bearing_cover_rear"] > 0.0) else {}),
         }
+    _ia_rotor_w = float(_ia_blk.get("from_rotor_W") or 0.0)
+    # of the stator side: off the coil heads, and back into the core where no holder
+    # carries the cover
+    _ia_winding_w = float(_ia_blk.get("from_winding_W") or 0.0)
+    _ia_core_w = float(_ia_blk.get("to_core_W") or 0.0)
+    _ia_solved = _ia_blk.get("mode") != "off"
     rotor_channels_blk: Dict[str, Any] = {"mode": "off", "notes": _rch_notes,
                                           "regions": _rch_list}
     _rch_w_mag = float((_sink_by_name0.get("rotor_channels_magnet") or {})
@@ -7158,6 +7262,9 @@ def solve_thermal_field(
                     for v in (th.get("node_links") or [])
                     if str(v.get("name") or "").endswith("_holder_body")), 3)}
                if _bn_on and _bn_level and _hp_housing else {}),
+            **({"inside_air_W": round(sum(float(_e["to_covers_W"]) for _e in _ia_blk["ends"]
+                                          if _e["G_body_W_per_K"] > 0.0), 3)}
+               if any(_e["G_body_W_per_K"] > 0.0 for _e in _ia_blk.get("ends") or []) else {}),
             "note": ("%s Ø%.0f × %.0f mm (sized from the stator), %.1f °C "
                      "carrying %.2f W to %.0f °C still air — touch limit "
                      "%.0f °C" % (_body_name, float(_hp_body["diameter_m"]) * 1e3,
@@ -7553,7 +7660,9 @@ def solve_thermal_field(
               - _mount_w - _ef_w_total - _gf_w - _brg_w - _hfe_w
               # the bearing holders off the stator and the rotor's own
               # channels (2026-10-19) leave the mesh like every path above
-              - _bn_stator_w - _rch_w_mag - _rch_w_iron)
+              - _bn_stator_w - _rch_w_mag - _rch_w_iron
+              # ...and what the inside air took to the covers (2026-12-30)
+              - _ia_rotor_w - _ia_winding_w + _ia_core_w)
 
     # ── WHERE THE ROTOR'S HEAT GOES: out through the gap, or in through the
     #    shaft (2026-09-10) ───────────────────────────────────────────────────
@@ -7628,7 +7737,9 @@ def solve_thermal_field(
         "closure_W": round(_rotor_w - _gap_w - _bore_w - _shaft_w - _brg_w
                            - _ef_w_by_node.get("rotor", 0.0)
                            - _ef_w_by_node.get("magnet", 0.0) - _gf_w_rot
-                           - _rch_w_mag - _rch_w_iron, 3),
+                           - _rch_w_mag - _rch_w_iron - _ia_rotor_w, 3),
+        **({"inside_air_W": round(_ia_rotor_w, 3), "inside_air_pct": _share(_ia_rotor_w)}
+           if _ia_solved else {}),
         "note": ("what the rotor makes and where it goes, on the 2-D "
                  "cross-section: across the AIR GAP into the stator (the outer "
                  "diameter) and off the BORE surface into whatever turns in it "
@@ -7693,7 +7804,8 @@ def solve_thermal_field(
         "bearing_holders_pct": _share_s(_bn_stator_w),
         "closure_W": round(_stator_in_w - _outer_w - _mount_w - _hfe_w
                            - _ef_stator_side_w - _ew_w - _ch_w - _gf_w_sta
-                           - _bn_stator_w, 3),
+                           - _bn_stator_w - _ia_winding_w + _ia_core_w, 3),
+        **({"inside_air_W": round(_ia_winding_w - _ia_core_w, 3)} if _ia_solved else {}),
         "note": ("what the stator side makes and where it goes: ∫q dV outside "
                  "the slip radius plus what crosses the AIR GAP from the rotor, "
                  "against the housing film, the bolted MOUNT (a lumped "
@@ -7711,7 +7823,8 @@ def solve_thermal_field(
                    if (_brg_at_nodes and _bn_on) else None)
     _motor_map_w = _gen_w - float(_added_w["shaft"])
     _bn_external_w = sum(float((bearing_node_blk or {}).get(k) or 0.0)
-                         for k in ("holders_to_air_W", "holders_to_coolant_W"))
+                         for k in ("holders_to_air_W", "holders_to_coolant_W",
+                                   "shaft_ends_to_outside_W"))
     _outer_external_w = 0.0 if _hp_housing else _outer_w
     _body_external_w = _body_w if _hp_body is not None else 0.0
     _heat_surroundings_w = (_outer_external_w + _body_external_w + _bore_w
@@ -7787,6 +7900,11 @@ def solve_thermal_field(
         # THE BEARING HOLDERS (2026-10-19): stator → holders, and the rotor's
         # axial channels.  0 when the network / the channels are off.
         "bearing_holders_from_stator_W": round(_bn_stator_w, 3),
+        # THE INSIDE AIR (2026-12-30): off the rotor's end faces and the coil heads, and
+        # back into the stator core where the covers have no node of their own.
+        **({"inside_air_from_rotor_W": round(_ia_rotor_w, 3),
+            "inside_air_from_winding_W": round(_ia_winding_w, 3),
+            "inside_air_into_core_W": round(_ia_core_w, 3)} if _ia_solved else {}),
         "rotor_channels_W": round(_rch_w_mag + _rch_w_iron, 3),
         "rotor_channels_magnet_W": round(_rch_w_mag, 3),
         # ── THE OPEN FRAME's two paths (2026-09-09) ─────────────────────────
@@ -7978,6 +8096,8 @@ def solve_thermal_field(
             # network as solved (every node, every resistance with its source)
             # and the rotor's own ventilated windows.
             "bearing_node": bearing_node_blk,
+            # ... the air inside a closed machine at its two ends, or why it has none
+            "inside_air": _ia_blk,
             "rotor_channels": rotor_channels_blk,
             # Where the rotor face's open fraction came from (the CAD or the
             # fully-open default) — the end-face films ride on it even with

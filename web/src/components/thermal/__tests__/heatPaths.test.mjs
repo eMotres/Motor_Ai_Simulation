@@ -160,6 +160,7 @@ function sinkTooltip(sink) {
 
 function arrowMechanism(sink) {
   const mode = sink.mode ?? '';
+  if (mode === 'inside_air') return 'the air inside the closed motor, to the end covers';
   switch (sink.id) {
     case 'mount': return 'conduction into the mount';
     case 'bearings': return 'conduction through the shaft and bearings';

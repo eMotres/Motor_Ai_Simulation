@@ -375,6 +375,22 @@ def heat_path_model(result: Optional[Mapping[str, Any]],
         note=str(mount.get("t_sink_source") or ""),
     ))
 
+    # THE AIR INSIDE A CLOSED MACHINE (2026-12-30): its ends are shut to the room, so
+    # the end turns, the rotor core and the magnets give their heat to the air in there
+    # and that air to the end covers.  Same surfaces, another place the watts go.
+    ia = _d(cooling.get("inside_air"))
+    ia_ends = [_d(e) for e in (ia.get("ends") or [])]
+    ia_on = str(ia.get("mode") or "off") in ("stated", "default") and bool(ia_ends)
+
+    def _ia_mean(key: str) -> Optional[float]:
+        got = [v for v in (_f(e.get(key)) for e in ia_ends) if v is not None]
+        return sum(got) / len(got) if got else None
+
+    ia_mag = sum(_f0(_d(e.get("from_rotor_parts_W")).get("magnets")) for e in ia_ends)
+    # what the covers hand back to the core has not left the stator side
+    ia_w = {"winding": _f0(ia.get("from_winding_W")) - _f0(ia.get("to_core_W")),
+            "rotor": _f0(ia.get("from_rotor_W")) - ia_mag, "magnet": ia_mag}
+
     # ── the four axial end faces ────────────────────────────────────────────
     ef_mode = str(ends.get("mode") or "off")
     for node, sid, group, label, short, r_in, r_out in (
@@ -388,18 +404,25 @@ def heat_path_model(result: Optional[Mapping[str, Any]],
          "magnet ends", env.get("magnet_r_in_mm"), env.get("magnet_r_out_mm")),
     ):
         blk = _d(ends.get(node))
+        z_open = ef_z
+        if ia_on and node in ia_w and str(blk.get("mode") or ef_mode) == "off":
+            blk = {"mode": "inside_air", "heat_removed_W": ia_w[node],
+                   "h_total": _ia_mean("h_W_per_m2K"), "t_sink_c": _ia_mean("t_air_c"),
+                   "t_mean_c": _ia_mean("t_winding_c" if node == "winding" else "t_rotor_face_c"),
+                   "n_faces": len(ia_ends)}
+            z_open = [-1, 1] if len(ia_ends) > 1 else [1]
         w = _f0(blk.get("heat_removed_W"))
-        on = str(blk.get("mode") or ef_mode) == "still" and abs(w) > 1e-12
+        on = str(blk.get("mode") or ef_mode) in ("still", "inside_air") and abs(w) > 1e-12
         if node == "winding":
             # The end turns are a BAND, not a flat annulus: they stand ℓ_end
             # proud of the core on each side, and that is the surface the film
             # acts on (shielded perimeter 2t + w, per the solver).
             place = {"kind": "band", "r_in_mm": r_in, "r_out_mm": r_out,
-                     "length_mm": _r(l_end, 3), "sides": ef_z or [-1, 1],
+                     "length_mm": _r(l_end, 3), "sides": z_open or [-1, 1],
                      "z_mm": _r(half, 3)}
         else:
             place = {"kind": "annulus", "r_in_mm": r_in, "r_out_mm": r_out,
-                     "sides": ef_z, "z_mm": _r(half, 3)}
+                     "sides": z_open, "z_mm": _r(half, 3)}
         sinks.append(_sink(
             sid, group=group, mode=str(blk.get("mode") or ef_mode),
             label=label, short=short, w=w, active=on,

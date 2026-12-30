@@ -1495,6 +1495,20 @@ def compact_thermal(result: Dict[str, Any], params: Dict[str, Any],
             **({"bearing_node": dict(cooling.get("bearing_node") or {})}
                if (_added_rows or _arm_active)
                and isinstance(cooling.get("bearing_node"), dict) else {}),
+            # THE AIR INSIDE A CLOSED MACHINE (2026-12-30): what it carried from the
+            # rotor and the coil heads to the end covers, or why there is none.
+            # Absent on a map solved before the path existed.
+            **({"inside_air": {
+                **_pick(cooling.get("inside_air"),
+                        ("mode", "why", "from_rotor_W", "from_winding_W",
+                         "to_covers_W", "to_core_W", "note", "detail")),
+                "ends": [_pick(e, ("end", "faces", "t_air_c", "t_rotor_face_c",
+                                   "t_winding_c", "h_W_per_m2K", "from_rotor_W",
+                                   "from_rotor_parts_W", "from_winding_W",
+                                   "to_covers_W", "to_core_W"))
+                         for e in cooling["inside_air"].get("ends") or []
+                         if isinstance(e, dict)]}}
+               if isinstance(cooling.get("inside_air"), dict) else {}),
             # `model` tells a map solved on the per-gap Nu from an earlier one
             # (absent) — `cooling_models.GAP_MODEL`.
             "gap": _pick(cooling.get("gap"),
@@ -1527,6 +1541,9 @@ def compact_thermal(result: Dict[str, Any], params: Dict[str, Any],
                                   "mount_W", "housing_convection_W",
                                   "housing_radiation_W", "end_faces_W",
                                   "stator_heat_split", "bearings_W",
+                                  "inside_air_from_rotor_W",
+                                  "inside_air_from_winding_W",
+                                  "inside_air_into_core_W",
                                   "added_heat_W", "added_heat_sources",
                                   "heat_to_surroundings_W", "closure_error_W",
                                   "closure_error_pct",
@@ -1626,8 +1643,8 @@ _DC_SPLIT_KEYS = ("basis", "generated_W", "generated_total_W", "stator_side_W",
                   "rotor_side_W", "stator_pct", "rotor_pct", "housing_W",
                   "mount_W", "winding_end_faces_W", "stator_end_faces_W",
                   "rotor_end_faces_W", "magnet_end_faces_W", "bore_W",
-                  "shaft_ends_W", "bearings_W", "gap_W", "winding_to_core_W",
-                  "closure_W",
+                  "shaft_ends_W", "bearings_W", "winding_inside_W", "gap_W",
+                  "winding_to_core_W", "closure_W",
                   "closure_pct", "note")
 _DC_POINT_KEYS = ("rpm", "I_phase_rms", "current_arms", "gamma_deg",
                   "coil_temp_c", "magnet_temp_c", "cooling_mode",

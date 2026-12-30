@@ -71,8 +71,9 @@ def test_rim_heat_warms_its_own_rim_and_leaves_the_bearing_cooler_than_seat_heat
     rise = r["holder_rim_c"] - b["holder_rim_c"]
     assert _end(rim, other)["holder_rim_c"] - _end(base, other)["holder_rim_c"] < 0.5 * rise
 
-    # that end's own balance: everything put into the holder leaves it
-    assert (r["shaft_to_bearing_W"] + r["stator_to_holder_W"] + r["friction_W"] + 5.0
+    # that end's own balance: everything put into the holder leaves it, what the air inside brings with it
+    air = next(e for e in rim["cooling"]["inside_air"]["ends"] if e["end"] == end)
+    assert (r["shaft_to_bearing_W"] + r["stator_to_holder_W"] + r["friction_W"] + 5.0 + air["to_covers_W"]
             == pytest.approx(r["holder_to_air_W"] + r["holder_to_coolant_W"],
                              abs=2e-3))
     budget = rim["cooling"]["heat_budget"]

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { assemblyPartLabel, chooseCadView, failedCadFallback, guardedCadStore, hasTypedCadChanges, isCadAccessRevoked, linkedCadModel, designToShow, mayStoreCad, prepareCadNavigation, shownParameters, versionMark, editBlock, openWithoutCopy } from '../cadViewState.ts';
+import { assemblyPartLabel, chooseCadView, failedCadFallback, guardedCadStore, hasTypedCadChanges, isCadAccessRevoked, linkedCadModel, openingCadModel, designToShow, mayStoreCad, prepareCadNavigation, shownParameters, versionMark, editBlock, openWithoutCopy } from '../cadViewState.ts';
 import { wholeSectionCommand } from '../../../modules/cadEditor/editorLifecycle.ts';
 
 test('the page store callback cannot save whole bytes through turn or frame changes', async () => {
@@ -274,4 +274,14 @@ test('the model a link names survives a first drawing that is thrown away, and o
   const page = readFileSync(new URL('../ProjectCadModels.tsx', import.meta.url), 'utf8');
   assert.match(host, /takeLinkItem=\{holdLinkItem\} onLinkOpened=\{linkOpened\}/);
   assert.match(page, /useEffect\(\(\) => \{ onLinkOpened\?\.\(\); \}, \[\]\)/);
+});
+
+test('a project with a main assembly opens with it, whatever was looked at last', () => {
+  const holder = { id: 'prj-1683925b59ee094c' }, arm = { id: 'prj-36c77f1558ade8c5' };
+  assert.equal(openingCadModel('cobot', [holder, arm], holder.id), arm);
+  assert.equal(openingCadModel('cobot', [holder], null), holder);
+  assert.equal(openingCadModel('another', [holder, arm], arm.id), arm);
+  assert.equal(openingCadModel('another', [holder, arm], null), holder);
+  assert.equal(openingCadModel('constructor', [holder, arm], null), holder);
+  assert.equal(openingCadModel('cobot', [], null), null);
 });

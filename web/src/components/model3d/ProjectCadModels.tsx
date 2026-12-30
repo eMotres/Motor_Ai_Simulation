@@ -11,7 +11,7 @@ import {
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { holdUnsaved } from '../../lib/unsavedPage';
-import { assemblyPartLabel, chooseCadView, designToShow, editBlock, openWithoutCopy, failedCadFallback, guardedCadStore, hasTypedCadChanges, isCadAccessRevoked, linkedCadModel, prepareCadNavigation, shownParameters, versionMark } from './cadViewState';
+import { assemblyPartLabel, chooseCadView, designToShow, editBlock, openWithoutCopy, openingCadModel, failedCadFallback, guardedCadStore, hasTypedCadChanges, isCadAccessRevoked, linkedCadModel, prepareCadNavigation, shownParameters, versionMark } from './cadViewState';
 import { readView, writeView } from '../../lib/viewMemory';
 import { CadError, NO_RIGHT, WriteRight, cadApi, outcome, type CadModel, type CadModelList, type CadVersion, type MyRight } from '../../modules/development/projectCad';
 import { addressOf } from '../../modules/cadEditor/editorLifecycle';
@@ -923,7 +923,7 @@ const ProjectCadModels: React.FC<{ projectId: string; first: CadModelList; langu
   const [rootModel, setRootModel] = useState<CadModel | null>(() => {
     if (linked) return first.models.find((model) => model.id === linked.id) ?? null;
     const remembered = readView(`project.cad.pick.${projectId}`, (raw) => typeof raw === 'string' ? raw : null);
-    return first.models.find((model) => model.id === remembered) ?? first.models[0] ?? null;
+    return openingCadModel(projectId, first.models, remembered);
   });
   const [rootList, setRootList] = useState(first);
   const [parts, setParts] = useState<Awaited<ReturnType<typeof assemblyApi.get>>['parts']>([]);

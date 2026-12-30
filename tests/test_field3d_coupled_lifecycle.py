@@ -97,6 +97,72 @@ def test_route_bearing_is_final_map_reading_only(monkeypatch):
     assert field3d._answer_with_settled_bearing(doc, None) is doc
 
 
+def _ring_field(inner_a=90.0, outer_a=65.0, *, second=True):
+    ends = [{"end": "A", "card": "Synthetic Bearing A", "inner_ring_c": inner_a,
+             "balls_c": 76.0, "outer_ring_c": outer_a, "holder_c": 55.0,
+             "shaft_seat_mean_c": 88.0, "friction_W": 2.0}]
+    if second:
+        ends.append({"end": "B", "card": "Synthetic Bearing B", "inner_ring_c": 68.0,
+                     "balls_c": 67.0, "outer_ring_c": 66.0, "holder_c": 60.0,
+                     "shaft_seat_mean_c": 70.0, "friction_W": 1.0})
+    return {"cooling": {"bearing_node": {"ends": ends}}}
+
+
+def test_bearing_rings_reads_two_one_or_no_final_nodes_without_inventing_temperatures():
+    from motor_ai_sim.field3d import coupled
+
+    rows = coupled.bearing_rings(_ring_field())
+    assert [row["end"] for row in rows] == ["A", "B"]
+    assert rows[0] == {"end": "A", "card": "Synthetic Bearing A", "inner_ring_C": 90.0,
+                       "balls_C": 76.0, "outer_ring_C": 65.0, "holder_C": 55.0,
+                       "shaft_seat_C": 88.0, "difference_K": 25.0}
+    assert [row["end"] for row in coupled.bearing_rings(_ring_field(second=False))] == ["A"]
+    assert coupled.bearing_rings({}) == []
+    assert coupled.bearing_rings({"cooling": {"bearing_node": {"ends": []}}}) == []
+    field = _ring_field(second=False)
+    field["cooling"]["bearing_node"]["ends"][0]["inner_ring_c"] = float("nan")
+    assert coupled.bearing_rings(field) == []
+    field["cooling"]["bearing_node"]["ends"][0]["inner_ring_c"] = True
+    assert coupled.bearing_rings(field) == []
+    field["cooling"]["bearing_node"]["ends"][0]["inner_ring_c"] = 1e308
+    field["cooling"]["bearing_node"]["ends"][0]["outer_ring_c"] = -1e308
+    assert coupled.bearing_rings(field) == []
+    field["cooling"]["bearing_node"]["ends"][0]["inner_ring_c"] = 90.125
+    field["cooling"]["bearing_node"]["ends"][0]["outer_ring_c"] = 65.0
+    field["cooling"]["bearing_node"]["ends"][0]["balls_c"] = float("inf")
+    assert coupled.bearing_rings(field)[0]["inner_ring_C"] == 90.125
+    assert coupled.bearing_rings(field)[0]["balls_C"] is None
+
+
+@pytest.mark.parametrize("difference, warned", [(20.0, False), (20.1, True)])
+def test_final_map_rings_are_saved_in_both_docs_with_existing_warnings(difference, warned):
+    from motor_ai_sim.field3d import coupled
+
+    field = _ring_field(inner_a=85.0 + difference, outer_a=85.0, second=False)
+    field["warnings"] = [{"code": "bearing_card_missing", "end": "B"},
+                         {"code": "synthetic_final_warning"}]
+    old = {"code": "synthetic_existing_warning"}
+    stale = {"code": "bearing_rings_apart", "ends": ["B"], "difference_K": 30.0}
+    thermal = {"warnings": [old, stale], "pass_log": [{"warnings": [{"code": "bearing_rings_apart"}]}]}
+    doc = {"warnings": [old, stale], "thermal": {"warnings": [old, stale]}}
+    coupled._save_bearing_rings(field, thermal, doc)
+    assert thermal["bearing_rings"] == doc["thermal"]["bearing_rings"]
+    assert json.loads(json.dumps(doc))["thermal"]["bearing_rings"] == thermal["bearing_rings"]
+    assert thermal["pass_log"] == [{"warnings": [{"code": "bearing_rings_apart"}]}]
+    for saved in (thermal, doc, doc["thermal"]):
+        codes = [item["code"] for item in saved["warnings"]]
+        assert codes.count("synthetic_existing_warning") == 1
+        assert codes.count("synthetic_final_warning") == 1
+        assert codes.count("bearing_card_missing") == 1
+        assert codes.count("bearing_rings_apart") == int(warned)
+        if warned:
+            assert saved["warnings"][-1] == {"code": "bearing_rings_apart", "ends": ["A"],
+                                              "difference_K": 20.1}
+    coupled._save_bearing_rings({}, thermal, doc)
+    assert "bearing_rings" not in thermal and "bearing_rings" not in doc["thermal"]
+    assert all(w["code"] != "bearing_rings_apart" for w in doc["warnings"])
+
+
 def test_route_bearing_preserves_existing_settled_values(monkeypatch):
     from motor_ai_sim import mech_losses
     from motor_ai_sim.routes import field3d

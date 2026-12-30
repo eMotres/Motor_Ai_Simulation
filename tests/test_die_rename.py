@@ -39,6 +39,105 @@ GEO = {"stator_diameter": 50, "num_seg": 2, "num_slots_per_segment": 6,
        "motor_length": 15, "magnet_height": 7.0, "tooth_width": 4.2}
 
 
+def _field3d_rename_case(tmp_path, monkeypatch, *, dry_run=False, global_scope=True):
+    from motor_ai_sim import workspace
+
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    monkeypatch.setattr(workspace, "shared_root", lambda: shared)
+    path = shared / "field3d_points.json"
+    entry = {"kind": "field", "numbers": {"torque_mean_Nm": 4.0},
+             "history": [{"note": "old synthetic result"}]}
+    original = {"Synthetic Motor Old": {"Config A": {"Point A": entry}},
+                "Other Synthetic Motor": {"Config B": {"Point B": {"kind": "body"}}}}
+    path.write_text(json.dumps(original, indent=3), encoding="utf-8")
+    ctx = DRN.Ctx(fam=object(), old="Synthetic Motor Old", new="Synthetic Motor New",
+                  src_dir=tmp_path / "dies" / "Synthetic Motor Old",
+                  dst_dir=tmp_path / "dies" / "Synthetic Motor New",
+                  dry_run=dry_run, glob_scope=global_scope)
+    return path, original, ctx
+
+
+def test_field3d_die_rename_dry_run_and_rekey_preserve_entries(tmp_path, monkeypatch):
+    from motor_ai_sim import json_store
+
+    path, original, ctx = _field3d_rename_case(tmp_path, monkeypatch, dry_run=True)
+    lock_for, locked = json_store.lock_for, []
+    def counted(target):
+        locked.append(target)
+        return lock_for(target)
+    monkeypatch.setattr(json_store, "lock_for", counted)
+    ctx.src_dir.mkdir(parents=True, exist_ok=True)
+    yaml_file = ctx.src_dir / "die.yaml"
+    ledger_file = ctx.src_dir / ".duty_results.json"
+    yaml_file.write_text("name: Synthetic Motor Old\n", encoding="utf-8")
+    ledger_file.write_text('{"synthetic": true}', encoding="utf-8")
+    two_d_before = (yaml_file.read_bytes(), ledger_file.read_bytes())
+    before = path.read_bytes()
+    DRN.step_field3d_points(ctx)
+    assert path.read_bytes() == before
+    assert [change["store"] for change in ctx.changes] == ["field3d_points"]
+    ctx.dry_run = False
+    DRN.step_field3d_points(ctx)
+    after = json.loads(path.read_text(encoding="utf-8"))
+    assert "Synthetic Motor Old" not in after
+    assert after["Synthetic Motor New"] == original["Synthetic Motor Old"]
+    assert after["Other Synthetic Motor"] == original["Other Synthetic Motor"]
+    assert (yaml_file.read_bytes(), ledger_file.read_bytes()) == two_d_before
+    assert locked == [path, path]
+    for undo in reversed(ctx.undo):
+        undo()
+    assert path.read_bytes() == before
+
+
+def test_field3d_die_rename_stays_in_shared_scope_and_blocks_workspace_orphans(tmp_path, monkeypatch):
+    path, _original, ctx = _field3d_rename_case(tmp_path, monkeypatch, global_scope=False)
+    before = path.read_bytes()
+    DRN.step_field3d_points(ctx)
+    assert path.read_bytes() == before and not ctx.changes
+    assert DRN.step_field3d_points in DRN.GLOBAL_STEPS and DRN.step_field3d_points not in DRN.LOCAL_STEPS
+    assert "step_field3d_points" in DRN.LINK_STEPS
+    monkeypatch.setattr(DRN, "LINK_STEPS", ("step_field3d_points",))
+    assert DRN.linked_stores(object(), "Synthetic Motor Old", ctx.src_dir) == ["field3d_points"]
+
+
+@pytest.mark.parametrize("broken", ["{broken", "[]", '{"Synthetic Motor Old": []}',
+                                           '{"Synthetic Motor Old": {"Config A": []}}',
+                                           '{"Synthetic Motor Old": {"Config A": {"Point A": 4}}}',
+                                           '{"Synthetic Motor Old": {"Config A": {"Point A": {}}}, "Other Synthetic Motor": []}'])
+def test_field3d_die_rename_refuses_broken_store_without_touching_it(tmp_path, monkeypatch, broken):
+    path, _original, ctx = _field3d_rename_case(tmp_path, monkeypatch)
+    path.write_text(broken, encoding="utf-8")
+    before = path.read_bytes()
+    with pytest.raises(DRN.RenameBlocked):
+        DRN.step_field3d_points(ctx)
+    assert path.read_bytes() == before
+
+
+def test_field3d_die_rename_refuses_target_collision(tmp_path, monkeypatch):
+    path, original, ctx = _field3d_rename_case(tmp_path, monkeypatch)
+    original["Synthetic Motor New"] = {"Config C": {"Point C": {"kind": "field"}}}
+    path.write_text(json.dumps(original), encoding="utf-8")
+    before = path.read_bytes()
+    with pytest.raises(DRN.RenameBlocked, match="already has entries"):
+        DRN.step_field3d_points(ctx)
+    assert path.read_bytes() == before
+
+
+def test_field3d_die_rename_transaction_restores_store_after_later_failure(tmp_path, monkeypatch):
+    path, _original, ctx = _field3d_rename_case(tmp_path, monkeypatch)
+    before = path.read_bytes()
+    def fail(_ctx):
+        raise RuntimeError("synthetic later step")
+    monkeypatch.setattr(DRN, "LOCAL_STEPS", ())
+    monkeypatch.setattr(DRN, "GLOBAL_STEPS", (DRN.step_field3d_points, fail))
+    monkeypatch.setattr(DRN, "ARCHIVE_STEPS", (lambda _ctx: None, lambda _ctx: None))
+    with pytest.raises(RuntimeError, match="synthetic later step"):
+        DRN._run_locked(ctx.fam, ctx.old, ctx.new, src_dir=ctx.src_dir, dst_dir=ctx.dst_dir,
+                        dry_run=False, glob_scope=True, actor="synthetic", refuse_links=False)
+    assert path.read_bytes() == before
+
+
 def _key(die, cfg):
     return f"{die.casefold()}\0{cfg.casefold()}"
 

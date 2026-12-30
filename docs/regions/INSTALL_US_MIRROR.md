@@ -46,7 +46,7 @@ sudo systemctl enable --now motres-catalog-mirror.timer motres-directory-sync.ti
 The job creates `/srv/motres/identity/mirror` for 10001 and fetches with `rsync --chown=10001:10001 --chmod=D755,F644`, so no file
 it installs is root-owned.
 
-`--init` adopts the copy already on US and removes, from `.duty_results.json`, `end_effect_passports.json` and `die_access.json`,
+`--init` adopts the copy already on US and removes, from `.duty_results.json`, `field3d_points.json`, `end_effect_passports.json` and `die_access.json`,
 every die that EU does not mirror and that has no folder of its own on US (US-local dies, i.e. closed motors of US accounts,
 are never touched); `die_access.json` entries are removed on an HMAC match only, never merely because a die has no folder. `--prune-leftovers` also deletes the **files** of closed dies that an earlier hand copy left under
 `dies/`, `passports/` and `cad/`. EU sends no die name for this: it sends an HMAC (peer secret) of each excluded die name and US
@@ -67,7 +67,7 @@ watch script). The folder also holds the lock and the mark `unfinished` (a run w
 records what arrived before it plans).
 
 The job deletes only files **it installed** (`/srv/motres/identity/mirror/catalog_mirror_state.json`). A corrupt US
-`.duty_results.json`, `end_effect_passports.json` or `die_access.json` is never overwritten.
+`.duty_results.json`, `field3d_points.json`, `end_effect_passports.json` or `die_access.json` is never overwritten.
 
 ## 2b. Both servers: the alarm when the copy stands still
 

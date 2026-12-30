@@ -398,6 +398,19 @@ def _load_store(p: Path, what: str) -> Dict[str, Any]:
     return d
 
 
+def _field3d_store(path: Path) -> Dict[str, Any]:
+    store = _load_store(path, "the field3d points store")
+    for die, configs in store.items():
+        if not isinstance(die, str) or not isinstance(configs, dict):
+            raise MirrorError("the field3d points store has a broken motor block; nothing merged into it")
+        for config, duties in configs.items():
+            if not isinstance(config, str) or not isinstance(duties, dict):
+                raise MirrorError("the field3d points store has a broken configuration block; nothing merged into it")
+            if any(not isinstance(duty, str) or not isinstance(entry, dict) for duty, entry in duties.items()):
+                raise MirrorError("the field3d points store has a broken point entry; nothing merged into it")
+    return store
+
+
 def _foreign_dies(root: Path, manifest: Dict[str, Any], keep: set, names: set, *, hmac_only: bool = False) -> set:
     """Dies in a US store that are NOT the mirror's and NOT US-local: EU says they are closed (HMAC match), or no folder of
     that name exists on US at all (a stale row).  A die with a folder on US that EU does not know is US-local: never touched."""
@@ -424,6 +437,7 @@ def merge_extracts(extracts: Dict[str, Any], previous: Dict[str, Any], root: Pat
     keep = set(mirrored) | set((extracts.get("dies") or {}))
     duty_path = Path(duty_store) if duty_store else root / CM.DUTY_STORE
     pass_path = Path(passport_store) if passport_store else root / CM.END_EFFECT_STORE
+    field3d_path = root / CM.FIELD3D_STORE
     dies = extracts.get("dies") if isinstance(extracts.get("dies"), dict) else {}
     passports = extracts.get("passports") if isinstance(extracts.get("passports"), dict) else {}
     fps = sorted(str(k) for k, v in passports.items() if isinstance(v, dict))
@@ -453,6 +467,25 @@ def merge_extracts(extracts: Dict[str, Any], previous: Dict[str, Any], root: Pat
         CM._collect_fps(res, still)
         CM._collect_fps(hist, still)
 
+    # Optional field3d key: an older EU extract has no key and must leave this
+    # store untouched.  A present flag owns the previously mirrored dies.
+    if extracts.get("field3d") is True:
+        incoming = {d: v.get("field3d") for d, v in dies.items()
+                    if isinstance(v, dict) and isinstance(v.get("field3d"), dict)}
+        field_dies = sorted(incoming)
+        from motor_ai_sim import json_store
+        with _LOCK, json_store.lock_for(field3d_path):
+            store = _field3d_store(field3d_path)
+            old = set(previous.get("field3d_dies") or [])
+            drop = (old | set(mirrored)) - set(field_dies)
+            if manifest is not None:
+                drop |= _foreign_dies(root, manifest, keep, set(store)) - set(field_dies)
+            for die in drop:
+                store.pop(die, None)
+            for die in field_dies:
+                store[die] = incoming[die]
+            _atomic_write(field3d_path, json.dumps(store, ensure_ascii=False, indent=1))
+
     with _LOCK, _FileLock(pass_path):
         store = _load_store(pass_path, "the end-effect passport store")
         for fp in previous.get("passport_fps") or []:
@@ -480,7 +513,7 @@ def merge_extracts(extracts: Dict[str, Any], previous: Dict[str, Any], root: Pat
             store[die] = {"visibility": MA.VIS_PUBLIC, "clients": []}
         if json.dumps(store, sort_keys=True) != before:
             MA._save_die_access(store)
-    return {"id": extracts.get("id"), "duty_dies": duty_dies, "passport_fps": fps, "access_dies": access_dies,
+    return {"id": extracts.get("id"), "duty_dies": duty_dies, "field3d_dies": field_dies if extracts.get("field3d") is True else previous.get("field3d_dies", []), "passport_fps": fps, "access_dies": access_dies,
             "ts": round(time.time(), 1)}
 
 

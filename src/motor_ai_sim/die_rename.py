@@ -170,6 +170,15 @@ def _json_file_rename(ctx: Ctx, store: str, path: Path, mutate: Callable[[Any], 
     return True
 
 
+def _field3d_tree(doc: Any) -> bool:
+    """The shared point store has three name levels and object entries."""
+    return isinstance(doc, dict) and all(
+        isinstance(configs, dict) and all(
+            isinstance(duties, dict) and all(isinstance(entry, dict) for entry in duties.values())
+            for duties in configs.values())
+        for configs in doc.values())
+
+
 #: the lists of ``project.json`` whose rows name a motor as ``{"die", "config"}``: one list for the die rename and for the move of
 #: a configuration (``config_move.py``) - a new list of that shape is added HERE.
 PROJECT_MOTOR_ROWS = ("linked_motors", "linked_productions", "motor_history", "grant_removal_candidates", "order_requests")
@@ -456,6 +465,35 @@ def step_fields(ctx: Ctx) -> None:
 
 
 # ── step 4: duty results (+ per-kind history) ────────────────────────────────
+
+def step_field3d_points(ctx: Ctx) -> None:
+    """Strictly re-key the shared 3-D point store without changing its entries."""
+    if not ctx.glob_scope:
+        return
+    from motor_ai_sim.workspace import shared_root
+    from motor_ai_sim import json_store
+    path = shared_root() / "field3d_points.json"
+    if not path.is_file():
+        return
+    with json_store.lock_for(path):
+        raw = _read_bytes(path)
+        try:
+            doc = json.loads((raw or b"").decode("utf-8"))
+        except (ValueError, UnicodeDecodeError) as exc:
+            raise RenameBlocked("field3d_points.json is unreadable") from exc
+        if not _field3d_tree(doc):
+            raise RenameBlocked("field3d_points.json is broken")
+        if ctx.old not in doc:
+            return
+        if ctx.new in doc:
+            raise RenameBlocked(f"'{ctx.new}' already has entries in field3d_points.json")
+        ctx.add("field3d_points", path, f"motor key -> '{ctx.new}'")
+        if ctx.dry_run:
+            return
+        doc[ctx.new] = doc.pop(ctx.old)
+        json_store.atomic_write_json(path, doc, indent=1)
+        ctx.undo.append(lambda p=path, b=raw: _restore_bytes(p, b))
+
 
 def step_duty_results(ctx: Ctx) -> None:
     from motor_ai_sim import duty_results as DR
@@ -1091,14 +1129,14 @@ def step_manual(ctx: Ctx) -> None:
 #: workspace-level steps, then the shared-catalog ones (``glob_scope``)
 LOCAL_STEPS = (step_folder, step_derived_from, step_fields, step_duty_results,
                step_context, step_workspace_memory, step_catalog_cards, step_die_archive)
-GLOBAL_STEPS = (step_grants, step_die_access, step_projects, step_project_files, step_production, step_shop_allocations, step_digest, step_motor_revisions, step_display_state, step_production_lifecycle, step_tombstone, step_object_registry, step_public_documents, step_motor_tests, step_flow, step_cad,
+GLOBAL_STEPS = (step_field3d_points, step_grants, step_die_access, step_projects, step_project_files, step_production, step_shop_allocations, step_digest, step_motor_revisions, step_display_state, step_production_lifecycle, step_tombstone, step_object_registry, step_public_documents, step_motor_tests, step_flow, step_cad,
                 step_manual)
 #: configuration archive (coordinator 2026-11-22; round 3 of #820): the new name archived first, the old name dropped last
 ARCHIVE_STEPS = (step_config_archive_publish, step_config_archive)
 
 
 #: the shared-catalog stores that name a die: a WORKSPACE rename does not rewrite them, so it is refused while any names the die
-LINK_STEPS = ("step_grants", "step_die_access", "step_projects", "step_project_files", "step_production", "step_motor_revisions",
+LINK_STEPS = ("step_field3d_points", "step_grants", "step_die_access", "step_projects", "step_project_files", "step_production", "step_motor_revisions",
               "step_display_state", "step_production_lifecycle", "step_motor_tests", "step_flow", "step_cad")
 
 

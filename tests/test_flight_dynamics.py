@@ -374,3 +374,105 @@ def test_a_stopped_batch_run_is_stored_as_stopped(monkeypatch, tmp_path):
     monkeypatch.setattr(jobs, "is_cancelled", lambda rid: True)
     out = runs.start_run(_vehicle(), _mission(duration_s=3.0), background=False)
     assert runs.get_run(out["run_id"])["status"] == "stopped"
+
+
+def test_mission_map_voltage_defaults_and_explicit_value_wins(monkeypatch):
+    from motor_ai_sim import propeller_mission_api as pma
+    from motor_ai_sim.routes import flight as rf
+    from motor_ai_sim.routes import propellers as rp
+    from tests.test_propeller_mission import _raw
+    raw = {**_raw(), "voltage": {"v_dc_grid": 44.0}}
+    monkeypatch.setattr(pma, "resolve_motor", lambda *_: (raw, {"kind": "s1", "name": "Test map"}))
+    monkeypatch.setattr(rp, "_mission_cards", lambda _: [])
+    monkeypatch.setattr(rp, "_mission_access", lambda _: {})
+    base = {"kind": "mission", "die": "TEST DIE", "config": "L1"}
+    resolved = rf._resolve_motor(_vehicle(motor=base), None)
+    assert resolved["motor"]["v_ref"] == 44.0
+    assert rf._resolve_motor(_vehicle(motor={**base, "v_ref": 22.0}), None)["motor"]["v_ref"] == 22.0
+    from motor_ai_sim.flight.models import S1Motor
+    motor = S1Motor(resolved["motor"]["model"], v_ref=resolved["motor"]["v_ref"])
+    assert motor.speed_limit(22.0) == pytest.approx(motor.speed_limit(44.0) / 2)
+
+
+def test_raw_model_caller_still_has_no_implicit_voltage_limit():
+    from tests.test_propeller_mission import _raw
+    raw = {**_raw(), "voltage": {"v_dc_grid": 44.0}}
+    out = sim.simulate(_vehicle(motor={"kind": "s1_raw", "model": raw}), _mission(duration_s=0.1))
+    assert out["motor"]["voltage_limit_modelled"] is False
+    assert any("voltage limit not modelled" in warning for warning in out["warnings"])
+
+
+@pytest.mark.parametrize("kind,card_id", [("estimate", "card1"), ("duties", None)])
+def test_mission_estimate_without_map_voltage_keeps_warning(monkeypatch, kind, card_id):
+    from motor_ai_sim import propeller_mission_api as pma
+    from motor_ai_sim.routes import flight as rf
+    from motor_ai_sim.routes import propellers as rp
+    from tests.test_propeller_mission import _raw
+    raw = {**_raw(), "voltage": {}, "estimate": {"label": "estimated motor"}}
+    monkeypatch.setattr(pma, "resolve_motor", lambda *_: (raw, {"kind": kind, "name": "Test estimate"}))
+    monkeypatch.setattr(rp, "_mission_cards", lambda _: [])
+    monkeypatch.setattr(rp, "_mission_access", lambda _: {})
+    pick = {"kind": "mission", "die": "TEST DIE", "config": "L1", "motor_kind": kind}
+    if card_id:
+        pick["card_id"] = card_id
+    resolved = rf._resolve_motor(_vehicle(motor=pick), None)
+    assert "v_ref" not in resolved["motor"]
+    out = sim.simulate(resolved, _mission(duration_s=0.1))
+    assert any("voltage limit not modelled" in warning for warning in out["warnings"])
+
+
+def test_direct_and_batch_routes_resolve_map_voltage(monkeypatch):
+    from motor_ai_sim import propeller_mission_api as pma
+    from motor_ai_sim.flight import runs
+    from motor_ai_sim.routes import flight as rf
+    from motor_ai_sim.routes import propellers as rp
+    from tests.test_propeller_mission import _raw
+    raw = {**_raw(), "voltage": {"v_dc_grid": 44.0}}
+    monkeypatch.setattr(pma, "resolve_motor", lambda *_: (raw, {"kind": "s1", "name": "Test map"}))
+    monkeypatch.setattr(rp, "_mission_cards", lambda _: [])
+    monkeypatch.setattr(rp, "_mission_access", lambda _: {})
+    monkeypatch.setattr(sim, "simulate", lambda vehicle, mission, **_: vehicle["motor"]["v_ref"])
+    monkeypatch.setattr(runs, "start_run", lambda vehicle, mission: {"v_ref": vehicle["motor"]["v_ref"]})
+    body = {"vehicle": _vehicle(motor={"kind": "mission", "die": "TEST DIE", "config": "L1"}), "mission": _mission()}
+    assert rf.run(body, None, {}) == 44.0
+    assert rf.start_batch_run(body, None, {})["v_ref"] == 44.0
+
+
+def test_options_voltage_uses_last_model_layer_and_cached_scalar(monkeypatch, tmp_path):
+    import json
+    from motor_ai_sim import duty_results as dr
+    from motor_ai_sim import propeller_mission_api as pma
+    from motor_ai_sim import propeller_s1 as s1
+    from motor_ai_sim.routes import family as fam
+    from motor_ai_sim.routes import flight as rf
+    from motor_ai_sim.routes import propellers as rp
+    roots = [tmp_path / "repo", tmp_path / "shared"]
+    for root, value in zip(roots, (30.0, 44.0)):
+        folder = root / "Test die"
+        folder.mkdir(parents=True)
+        (folder / "Map.json").write_text(json.dumps({"voltage": {"v_dc_grid": value}}), encoding="utf-8")
+    monkeypatch.setattr(s1, "model_dirs", lambda: roots)
+    monkeypatch.setattr(s1, "load_model", lambda *_: pytest.fail("options must not load a model"))
+    monkeypatch.setattr(pma, "motor_entries", lambda *_: [
+        {"die": "Test die", "config": "Map", "id": None, "name": "Test map", "kind": "s1"},
+        {"die": None, "config": None, "id": "card", "name": "Test card", "kind": "estimate"},
+        {"die": "Test die", "config": "Duty", "id": None, "name": "Test duty", "kind": "duties"}])
+    monkeypatch.setattr(rp, "_mission_cards", lambda _: [])
+    monkeypatch.setattr(rp, "_mission_access", lambda _: {})
+    monkeypatch.setattr(fam, "config_doc", lambda *_: {})
+    monkeypatch.setattr(dr, "get", lambda *_: {})
+    rf._cached_model_voltage.cache_clear()
+    rows = rf.get_options(None, {})["motors"]
+    assert {m["name"]: m["map_bus_v"] for m in rows} == {"Test map": 44.0, "Test card": None, "Test duty": None}
+    first = rf._cached_model_voltage.cache_info()
+    assert first.misses == 1
+    rf.get_options(None, {})
+    assert rf._cached_model_voltage.cache_info().hits == first.hits + 1
+    model_path = roots[-1] / "Test die" / "Map.json"
+    model_path.write_text(json.dumps({"voltage": {"v_dc_grid": 22.0, "note": "changed"}}), encoding="utf-8")
+    assert next(m for m in rf.get_options(None, {})["motors"] if m["kind"] == "s1")["map_bus_v"] == 22.0
+    assert rf._entry_map_voltage("..", "Map") is None
+    assert rf._entry_map_voltage("Test die", "../Map") is None
+    for value in (0, -1, True, "44", float("inf")):
+        model_path.write_text(json.dumps({"voltage": {"v_dc_grid": value, "note": "changed again"}}), encoding="utf-8")
+        assert rf._entry_map_voltage("Test die", "Map") is None

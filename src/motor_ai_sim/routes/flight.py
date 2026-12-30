@@ -7,6 +7,10 @@ written.  Staff only (engineer or admin, the Gears page's check): analytic, no F
 from __future__ import annotations
 
 from typing import Any, Dict
+import json
+import math
+from pathlib import Path
+from functools import lru_cache
 
 from typing import Optional
 
@@ -17,6 +21,49 @@ from motor_ai_sim.flight.models import FlightError
 from motor_ai_sim.routes.gears import require_staff     # the Gears page's own staff check (engineer or admin)
 
 router = APIRouter(prefix="/api/flight", tags=["flight"])
+
+
+def _positive_voltage(value: Any) -> Optional[float]:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        value = float(value)
+    except OverflowError:
+        return None
+    return value if math.isfinite(value) and value > 0 else None
+
+
+def _model_voltage(model: Any) -> Optional[float]:
+    voltage = model.get("voltage") if isinstance(model, dict) else None
+    return _positive_voltage(voltage.get("v_dc_grid")) if isinstance(voltage, dict) else None
+
+
+@lru_cache(maxsize=256)
+def _cached_model_voltage(path: str, mtime_ns: int, size: int) -> Optional[float]:
+    try:
+        doc = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return None
+    return _model_voltage(doc)
+
+
+def _entry_map_voltage(die: Any, config: Any) -> Optional[float]:
+    """Read only the scalar map voltage. The final existing model layer wins, as in load_model."""
+    try:
+        from motor_ai_sim import propeller_s1 as s1
+        d, c = s1._safe_name(die), s1._safe_name(config)
+        found = None
+        for root in s1.model_dirs():
+            path = root / d / f"{c}.json"
+            if path.is_file():
+                found = path
+        if found is None:
+            return None
+        path = found.resolve()
+        stat = path.stat()
+        return _cached_model_voltage(str(path), stat.st_mtime_ns, stat.st_size)
+    except Exception:  # noqa: BLE001 - optional picker metadata must not hide the options page
+        return None
 
 
 def template() -> Dict[str, Any]:
@@ -70,7 +117,8 @@ def get_options(authorization: Optional[str] = Header(default=None), _staff: Dic
     keep = [(m, a) for m, a in zip(rows, apps) if a != "other"]                # only a configuration that lists other applications and not propeller is left out
     keep.sort(key=lambda x: (x[1] != "propeller", str(x[0].get("name") or "").casefold()))
     motors = [{"die": m.get("die"), "config": m.get("config"), "card_id": m.get("id"), "name": m["name"], "kind": m["kind"], "label": m.get("label"),
-               "I_max_A": m.get("I_max_A"), "application": a, "unusable": problem(m)} for m, a in keep]
+               "I_max_A": m.get("I_max_A"), "application": a, "unusable": problem(m),
+               "map_bus_v": _entry_map_voltage(m.get("die"), m.get("config")) if m.get("kind") == pm.KIND_S1 else None} for m, a in keep]
     props = [{"id": p.id, "model": p.model, "diameter_mm": round(p.diameter_m * 1000.0, 1)} for p in pp.list_propellers() if p.selectable]
     return {"motors": motors, "propellers": props, "chemistries": pm.CHEMISTRIES, "max_steps": sim.API_MAX_STEPS,
             "frame_keys": list(sim.FRAME_KEYS),
@@ -99,6 +147,10 @@ def _resolve_motor(vehicle: Any, authorization: Optional[str]) -> Any:
     except pm.MissionError as exc:
         raise FlightError("motor: %s" % exc)
     new = {k: v for k, v in mo.items() if k in ("v_ref",)}
+    if "v_ref" not in new:
+        v_map = _model_voltage(raw)
+        if v_map is not None:
+            new["v_ref"] = v_map
     return {**vehicle, "motor": {"kind": "s1_raw", "model": raw, "model_kind": info.get("kind"), "name": info.get("name"), **new}}
 
 

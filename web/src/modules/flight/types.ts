@@ -4,7 +4,7 @@ export const FRAME_KEYS = ['mass_kg', 'inertia_kgm2', 'arm_m', 'drag_area_m2', '
 export type FrameKey = typeof FRAME_KEYS[number];
 
 export interface FlightOptions {
-  motors: { die: string | null; config: string | null; card_id: string | null; name: string; kind: 's1' | 'estimate' | 'duties'; label: string | null; I_max_A: number | null; application: 'propeller' | null; unusable: string | null }[];
+  motors: { die: string | null; config: string | null; card_id: string | null; name: string; kind: 's1' | 'estimate' | 'duties'; label: string | null; I_max_A: number | null; application: 'propeller' | null; unusable: string | null; map_bus_v: number | null }[];
   propellers: { id: string; model: string; diameter_mm: number }[];
   chemistries: Record<string, { label: string; v_nom: number; v_min: number; v_max: number }>;
   max_steps: number; motor_filter?: { field: string; propeller: number; not_set: number; left_out: number }; frame_keys: string[]; model: string; note: string;

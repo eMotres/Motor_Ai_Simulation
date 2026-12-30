@@ -1,6 +1,6 @@
 // The editor state of the Flight page and its translation to the request body.  Numbers are kept as the user typed them;
 // ``toBody`` parses and names the field of every refusal (the server checks again).  Pure: tests import this file.
-import type { FrameKey, FrameSource } from './types';
+import type { FlightOptions, FrameKey, FrameSource } from './types';
 
 export type Layout = 'quad_x' | 'hex' | 'octo';
 export type TrajKind = 'hover' | 'goto' | 'helix';
@@ -25,6 +25,25 @@ export const defaultEditor = (): FlightEditor => ({
 });
 
 export const SOURCES: readonly FrameSource[] = ['placeholder', 'measured', 'cad'];
+
+export type MotorOption = FlightOptions['motors'][number];
+
+export const motorKey = (die: string | null, config: string | null, card: string | null, kind: string | null): string =>
+  [die ?? '', config ?? '', card ?? '', kind ?? ''].join('\u0001');
+
+export function chooseMotor(ed: FlightEditor, m: MotorOption): FlightEditor {
+  return { ...ed, die: m.die ?? '', config: m.config ?? '', cardId: m.card_id ?? '', motorKind: m.kind,
+    vRef: m.kind === 's1' && m.map_bus_v != null ? String(m.map_bus_v) : '' };
+}
+
+export function reconcileOptions(ed: FlightEditor, opts: FlightOptions): FlightEditor {
+  const m = opts.motors.find((x) => motorKey(x.die, x.config, x.card_id, x.kind) === motorKey(ed.die, ed.config, ed.cardId, ed.motorKind));
+  const badMotor = (ed.die || ed.config || ed.cardId) && (!m || !!m.unusable);
+  const badProp = ed.propId && !opts.propellers.some((p) => p.id === ed.propId);
+  if (badMotor) return { ...ed, die: '', config: '', cardId: '', motorKind: '', vRef: '', propId: badProp ? '' : ed.propId };
+  return { ...ed, propId: badProp ? '' : ed.propId,
+    vRef: m?.kind === 's1' && ed.vRef.trim() === '' && m.map_bus_v != null ? String(m.map_bus_v) : ed.vRef };
+}
 
 export function validateEditor(raw: unknown): FlightEditor | null {
   if (!raw || typeof raw !== 'object') return null;

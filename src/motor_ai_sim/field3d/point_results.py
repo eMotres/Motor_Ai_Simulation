@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import copy
 import math
+import re
 from typing import Any, Mapping
 
 from motor_ai_sim import json_store
@@ -15,6 +16,7 @@ KNOWN_MISSING = frozenset({"leads_and_star", "bolts_and_holders", "bearing_card"
 KNOWN_ASSUMED = {"sheet_resistivity": "Ohm m", "inside_air_film": "W/(m2 K)",
                  "inside_air_faces": None, "holder_geometry": None, "seat_resistance": "m2 K/W"}
 LIMIT_KEYS = frozenset({"winding_C", "magnet_C", "bearing_C", "voltage_line_peak_V"})
+_RUN_NAME = re.compile(r"\s*\bRun [A-Za-z0-9_.]+(?:-[A-Za-z0-9_.]+)+\s*$")
 DISPLAY = (
     ("torque_shaft_Nm", "N·m", "T_shaft_Nm", "pct"),
     ("torque_mean_Nm", "N·m", "T_em_avg_Nm", "pct"),
@@ -650,6 +652,11 @@ def _outdated(entry: Mapping[str, Any], die_doc: Mapping[str, Any], cfg_doc: Map
     return result
 
 
+def _note_for_people(note: Any) -> str:
+    """The remark without the name of the computing job at its end, which stays in the file."""
+    return _RUN_NAME.sub("", str(note or "")).strip()
+
+
 def view(die: str, config: str, die_doc: Mapping[str, Any], cfg_doc: Mapping[str, Any]) -> list[dict[str, Any]]:
     from .coupled import BEARING_RINGS_APART_K, normalise_bearing_rings
     saved = assigned_rows(rows(die, config), die_doc, cfg_doc)
@@ -673,7 +680,7 @@ def view(die: str, config: str, die_doc: Mapping[str, Any], cfg_doc: Mapping[str
                         "temperatures": entry.get("temperatures"), "bearing_rings": rings,
                         "rings_apart": [ring["end"] for ring in rings
                                         if ring["difference_K"] > BEARING_RINGS_APART_K], "cooling_words": None,
-                        "solver": entry.get("solver") or {}, "note": entry.get("note") or "",
+                        "solver": entry.get("solver") or {}, "note": _note_for_people(entry.get("note")),
                         "assumed": copy.deepcopy(entry.get("assumed") or []),
                         "adopted_utc": entry.get("adopted_utc")})
         except (TypeError, ValueError, AttributeError, KeyError):

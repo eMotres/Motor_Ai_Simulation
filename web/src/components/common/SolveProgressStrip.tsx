@@ -27,7 +27,7 @@ import type { ProgressInfo } from './progressLine';
 import ProgressStageRow from './ProgressStageRow';
 import { etaIsLowerBound, hasStages } from './progressStages';
 import { whenVisible } from '../../lib/pageVisible';
-import { pollDelay } from '../../lib/pollDelay';
+import { startAdaptiveStatusLoop } from '../../lib/statusLoop';
 
 const API = import.meta.env.VITE_API_URL ?? 'http://localhost:8001';
 
@@ -50,6 +50,9 @@ export interface SolveProgressStripProps {
    *  newest run in that router: that fall-back is why the tabs that have no run
    *  id yet need no change at all. */
   runId?: string;
+  active?: boolean;
+  localBusy?: boolean;
+  runSignal?: number;
   /** Fires whenever this strip starts/stops showing a bar for a RUNNING solve
    *  (not a queued one).  Lets a page that mounts two strips against the same
    *  underlying solve — the Simulation tab's coupled orchestrator strip and its
@@ -62,7 +65,7 @@ export interface SolveProgressStripProps {
 
 const SolveProgressStrip: React.FC<SolveProgressStripProps> = ({
   endpoint, unit = 'points', kindLabels, label, pwmFallback = false, runId,
-  onActiveChange,
+  onActiveChange, active, localBusy = false, runSignal,
 }) => {
   const { t } = useTranslation('common');
   const [p, setP] = useState<ProgressInfo | null>(null);
@@ -72,23 +75,39 @@ const SolveProgressStrip: React.FC<SolveProgressStripProps> = ({
 
   useEffect(() => { onActiveChange?.(!!p?.running); }, [p?.running, onActiveChange]);
 
+  const pollState = useRef({ active: active ?? true, busy: localBusy });
+  pollState.current.active = active ?? true;
+  pollState.current.busy = localBusy;
+  const progressLoop = useRef<ReturnType<typeof startAdaptiveStatusLoop> | null>(null);
+  const runIdRef = useRef(runId);
+  runIdRef.current = runId;
+  const initialRunSignal = useRef({ runSignal, runId });
+  useEffect(() => { if (runSignal !== initialRunSignal.current.runSignal || runId !== initialRunSignal.current.runId) {
+      progressLoop.current?.wake();
+    }
+    initialRunSignal.current = { runSignal, runId }; }, [runSignal, runId]);
+  useEffect(() => { progressLoop.current?.update(); }, [active, localBusy]);
   useEffect(() => {
     let alive = true;
-    let timer = 0;
     let failures = 0;
-    const tick = async () => {
-      if (!alive) return;
-      await whenVisible();              // a hidden tab polls nothing (lib/pageVisible)
-      if (!alive) return;
+    let backendBusy = false;
+    let backendActivity = false;
+    const loop = startAdaptiveStatusLoop(async () => {
+      if (active === undefined) await whenVisible();
+      if (!alive) return { base: 1500, busy: false, failures, retryAfter: null };
       let retryAfter: string | null = null;
       try {
-        const url = runId
-          ? `${API}${endpoint}${endpoint.includes('?') ? '&' : '?'}run_id=${encodeURIComponent(runId)}`
+        const requestedRunId = runIdRef.current;
+        const url = requestedRunId
+          ? `${API}${endpoint}${endpoint.includes('?') ? '&' : '?'}run_id=${encodeURIComponent(requestedRunId)}`
           : `${API}${endpoint}`;
         const r = await fetch(url);
         if (r.ok) {
-          const j: ProgressInfo = await r.json();
+          const j: ProgressInfo & { field_busy?: { solving?: number; queued?: number } } = await r.json();
           failures = 0;
+          if (requestedRunId !== runIdRef.current) return { base: 1500, busy: backendActivity, failures, retryAfter };
+          backendBusy = !!j.running || !!j.queued;
+          backendActivity = backendBusy || !!j.field_busy?.solving || !!j.field_busy?.queued;
           // Same object while nothing changed → no re-render of the strip's
           // parent tree every 1.5 s on an idle backend (see TransientCharts).
           if (alive) setP(prev => (prev
@@ -108,14 +127,11 @@ const SolveProgressStrip: React.FC<SolveProgressStripProps> = ({
       }
       // A QUEUED run polls at the running rate: its position is the only thing
       // moving, and it is what the user is waiting to see move.
-      if (alive) timer = window.setTimeout(tick,
-        pollDelay(p?.running || p?.queued ? 350 : 1500, failures,
-          retryAfter));
-    };
-    tick();
-    return () => { alive = false; window.clearTimeout(timer); };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [p?.running, p?.queued, endpoint, runId]);
+      return { base: pollState.current.busy || backendBusy ? 350 : 1500, busy: backendActivity, failures, retryAfter };
+    }, () => pollState.current, 1500, active === undefined ? 1500 : 15000);
+    progressLoop.current = loop;
+    return () => { alive = false; loop.stop(); progressLoop.current = null; };
+  }, [endpoint, active === undefined]);
 
   useEffect(() => {           // 200 ms repaint while running, for the clock
     if (!p?.running) return;

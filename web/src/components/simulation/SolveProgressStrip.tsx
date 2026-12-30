@@ -25,9 +25,9 @@ import Strip from '../common/SolveProgressStrip';
  *  Passing it here makes the bar follow this run rather than "whatever the
  *  server's transient route is doing", which with several accounts is somebody
  *  else's solve.  Omitted, the poll keeps its old no-argument form. */
-const SolveProgressStrip: React.FC<{ runId?: string }> = ({ runId }) => (
+const SolveProgressStrip: React.FC<{ runId?: string; active?: boolean; localBusy?: boolean; runSignal?: number }> = ({ runId, active, localBusy, runSignal }) => (
   <Strip endpoint="/api/simulation/physics/fem_transient/progress"
-    unit="steps" pwmFallback runId={runId} />
+    unit="steps" pwmFallback runId={runId} active={active} localBusy={localBusy} runSignal={runSignal} />
 );
 
 export default SolveProgressStrip;

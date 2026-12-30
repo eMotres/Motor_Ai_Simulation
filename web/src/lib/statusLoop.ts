@@ -21,3 +21,99 @@ export function startStatusLoop(look: () => void, base = STATUS_MS, slow = STATU
   document.addEventListener('visibilitychange', tick);
   return () => { window.clearInterval(timer); window.removeEventListener('focus', tick); document.removeEventListener('visibilitychange', tick); };
 }
+
+import { pollDelay } from './pollDelay.ts';
+
+export interface StatusAnswer {
+  base: number;
+  busy: boolean;
+  failures: number;
+  retryAfter: string | null;
+}
+
+export interface AdaptiveStatusLoop {
+  wake: () => void;
+  update: () => void;
+  stop: () => void;
+}
+
+/** One serial request stream. A wake can advance an idle deadline, but never
+ * an error backoff. Backend activity and local activity both keep base cadence. */
+export function startAdaptiveStatusLoop(
+  look: () => Promise<StatusAnswer>,
+  state: () => { active: boolean; busy: boolean },
+  base: number,
+  slow = STATUS_BESIDE_MS,
+): AdaptiveStatusLoop {
+  let alive = true;
+  let inflight = false;
+  let pendingWake = false;
+  let timer = 0;
+  let last = Date.now();
+  let answer: StatusAnswer = { base, busy: false, failures: 0, retryAfter: null };
+  let deadline = last;
+  let wasAttended = state().active && !document.hidden && document.hasFocus();
+  let wasBusy = state().busy;
+  let wasFocused = !document.hidden && document.hasFocus();
+  const attended = () => state().active && !document.hidden && document.hasFocus();
+  const busy = () => state().busy || answer.busy;
+  const delay = () => pollDelay(busy() || attended() ? answer.base : slow,
+    answer.failures, answer.retryAfter);
+  const arm = (at: number) => {
+    window.clearTimeout(timer);
+    deadline = at;
+    if (alive && !inflight) timer = window.setTimeout(tick, Math.max(0, at - Date.now()));
+  };
+  const tick = async () => {
+    if (!alive || inflight) return;
+    if (Date.now() < deadline) { arm(deadline); return; }
+    inflight = true;
+    window.clearTimeout(timer);
+    try { answer = await look(); }
+    catch { answer = { ...answer, failures: Math.min(answer.failures + 1, 99), retryAfter: null }; }
+    inflight = false;
+    if (!alive) return;
+    last = Date.now();
+    const earliest = last + delay();
+    arm(pendingWake && answer.failures === 0 ? Date.now() : Math.max(Date.now(), earliest));
+    pendingWake = false;
+  };
+  const wake = () => {
+    if (!alive) return;
+    if (inflight) { pendingWake = true; return; }
+    arm(answer.failures ? Math.max(Date.now(), last + delay()) : Date.now());
+  };
+  const update = () => {
+    const nowAttended = attended();
+    const nowBusy = state().busy;
+    if (nowAttended === wasAttended && nowBusy === wasBusy) return;
+    if ((!wasAttended && nowAttended) || (!wasBusy && nowBusy)) {
+      if (!inflight) wake();
+    }
+    else if (!inflight) arm(Math.max(Date.now(), last + delay()));
+    wasAttended = nowAttended;
+    wasBusy = nowBusy;
+  };
+  const onAttention = () => {
+    const nowFocused = !document.hidden && document.hasFocus();
+    if (!wasFocused && nowFocused && !inflight) wake();
+    else if (wasFocused && !nowFocused && !inflight) arm(Math.max(Date.now(), last + delay()));
+    else update();
+    wasFocused = nowFocused;
+    wasAttended = attended();
+  };
+  window.addEventListener('focus', onAttention);
+  window.addEventListener('blur', onAttention);
+  document.addEventListener('visibilitychange', onAttention);
+  tick();
+  return {
+    wake, update,
+    stop: () => {
+      alive = false;
+      window.clearTimeout(timer);
+      window.removeEventListener('focus', onAttention);
+      window.removeEventListener('blur', onAttention);
+      document.removeEventListener('visibilitychange', onAttention);
+    },
+  };
+}

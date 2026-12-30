@@ -14,7 +14,7 @@ import { useTabContextStore } from '../../stores/tabContextStore';
 import { stripContextFor } from '../../lib/stripContext';
 import { askTake, openTakeReportIfHeld } from '../../lib/takes';
 import TabContextStrip from './TabContextStrip';
-import { pageVisible } from '../../lib/pageVisible';
+import { startAdaptiveStatusLoop } from '../../lib/statusLoop';
 import {
   ConfirmDialog, TextPromptDialog, type ConfirmState, type TextPromptState,
 } from './PromptDialogs';
@@ -194,7 +194,6 @@ const ActiveFamilyStrip: React.FC = () => {
     }).catch(() => setCtx(null));
   };
   useEffect(() => {
-    load();
     const onChange = () => { void load(); };
     window.addEventListener('family-changed', onChange);
     window.addEventListener('sim-design-applied', onChange);
@@ -205,15 +204,15 @@ const ActiveFamilyStrip: React.FC = () => {
     // tab) reached this strip only on an F5.  It is what makes the follower
     // below possible at all — and what the header has to do anyway to stop
     // naming a machine somebody else replaced.
-    const id = setInterval(() => {
-      if (!pageVisible()) return;        // a hidden tab polls nothing (lib/pageVisible)
-      setTick(t => t + 1); void load();
-    }, 5000);
+    const loop = startAdaptiveStatusLoop(async () => {
+      setTick(t => t + 1); await load();
+      return { base: 5000, busy: false, failures: 0, retryAfter: null };
+    }, () => ({ active: true, busy: false }), 5000);
     return () => {
       window.removeEventListener('family-changed', onChange);
       window.removeEventListener('sim-design-applied', onChange);
       window.removeEventListener('sim-operating-point', onOp);
-      clearInterval(id);
+      loop.stop();
     };
   }, [identity, enforced, isAdmin, lastMotor]);
 

@@ -46,6 +46,7 @@ interface Props {
   // Ticks on each "Run Simulation" press; forwarded to the FEM panels
   // which only (re)solve on that signal.
   runNonce?:      number;
+  active?:        boolean;
   onBusyChange?:  (busy: boolean) => void;
   // Steps per electrical period (set in the left panel).  Drives both the
   // transient n_steps_per_period and the animation n_frames so they share
@@ -92,7 +93,7 @@ interface Props {
 
 
 // ── main component ────────────────────────────────────────────────────────────
-const PhysicsDashboard: React.FC<Props> = ({ gamma_deg, I_phase_rms, connection = '', runNonce = 0, onBusyChange, steps = 12, fresh = false, onSummary, fieldLosses = true, demag = false, torqueFilter = false, eddyCoupled = true, drive = 'current', vPeak = 0, vDelta = 0, iBlock = 0, waveform = '', battery = null, busCouple = false, chargeMax = false, rpm }) => {
+const PhysicsDashboard: React.FC<Props> = ({ gamma_deg, I_phase_rms, connection = '', runNonce = 0, active = true, onBusyChange, steps = 12, fresh = false, onSummary, fieldLosses = true, demag = false, torqueFilter = false, eddyCoupled = true, drive = 'current', vPeak = 0, vDelta = 0, iBlock = 0, waveform = '', battery = null, busCouple = false, chargeMax = false, rpm }) => {
   // Latest FEM solve payload — kept around so future siblings can reuse it.
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   const [_femPayload, setFemPayload] = React.useState<FemPayload | null>(null);
@@ -302,7 +303,7 @@ const PhysicsDashboard: React.FC<Props> = ({ gamma_deg, I_phase_rms, connection 
           </Box>
         )}
         {/* T(t), P(t), V(t): one FEM solve per time step */}
-        <TransientCharts page historySlot={historySlot} gamma_deg={gamma_deg} I_phase_rms={I_phase_rms} fieldLosses={fieldLosses}
+        <TransientCharts page active={active} historySlot={historySlot} gamma_deg={gamma_deg} I_phase_rms={I_phase_rms} fieldLosses={fieldLosses}
           demag={demag} torqueFilter={torqueFilter} eddyCoupled={eddyCoupled}
           drive={drive} vPeak={vPeak} vDelta={vDelta}
           iBlock={iBlock} waveform={waveform}

@@ -7,8 +7,7 @@
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { healPanelSettingsFromActiveDuty, panelSettingsMissing } from '../../lib/dutySnapshot';
-import { whenVisible } from '../../lib/pageVisible';
-import { pollDelay } from '../../lib/pollDelay';
+import { startAdaptiveStatusLoop } from '../../lib/statusLoop';
 import {
   Box, Typography, TextField, Button, Chip, Divider,
   LinearProgress, Alert, Tooltip, IconButton, Paper,
@@ -883,21 +882,25 @@ const SimulationPanel: React.FC<{ active?: boolean }> = ({ active = false }) => 
   // something is running, 4 s when idle; the state is only replaced when the
   // ANSWER changes (this component is expensive to re-render, and a poll that
   // repaints the whole panel every two seconds would be its own bug).
+  const [simBusy, setSimBusy] = useState(false);
   const [fieldBusy, setFieldBusy] = useState<FieldBusy | null>(null);
   const fieldJobs = (fieldBusy?.solving ?? 0) + (fieldBusy?.queued ?? 0);
+  const fieldPollState = useRef({ active, busy: false });
+  fieldPollState.current.active = active;
+  fieldPollState.current.busy = fitBusy || simBusy;
+  const fieldLoop = useRef<ReturnType<typeof startAdaptiveStatusLoop> | null>(null);
+  useEffect(() => { fieldLoop.current?.update(); }, [active, fitBusy, fieldJobs]);
   useEffect(() => {
     let alive = true;
-    let timer = 0;
     let failures = 0;
+    let fieldRunning = false;
+    let fieldCount = 0;
     const sig = (f: FieldBusy | null) => (f
       ? `${f.solving}/${f.queued}/` + (f.items || [])
           .map(i => `${i.key_short}:${i.state}:${Math.round(i.since_s / 5)}`)
           .join(',')
       : '-');
-    const tick = async () => {
-      if (!alive) return;
-      await whenVisible();              // a hidden tab polls nothing (lib/pageVisible)
-      if (!alive) return;
+    const loop = startAdaptiveStatusLoop(async () => {
       let retryAfter: string | null = null;
       try {
         const r = await fetch(`${API}/api/simulation/physics/fem_transient/progress`);
@@ -905,6 +908,8 @@ const SimulationPanel: React.FC<{ active?: boolean }> = ({ active = false }) => 
           const j = await r.json();
           failures = 0;
           const next: FieldBusy | null = (j && j.field_busy) ? j.field_busy : null;
+          fieldRunning = !!j?.running || !!j?.queued || !!next?.solving || !!next?.queued;
+          fieldCount = (next?.solving ?? 0) + (next?.queued ?? 0);
           if (alive) setFieldBusy(prev => (sig(prev) === sig(next) ? prev : next));
         }
         if (!r.ok) {
@@ -914,13 +919,12 @@ const SimulationPanel: React.FC<{ active?: boolean }> = ({ active = false }) => 
       } catch { /* polling errors are not user-facing */
         failures = Math.min(failures + 1, 99);
       }
-      if (alive) timer = window.setTimeout(tick, pollDelay(fieldJobs > 0 ? 2000 : 4000, failures,
-        retryAfter));
-    };
-    tick();
-    return () => { alive = false; window.clearTimeout(timer); };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fieldJobs > 0]);
+      return { base: fieldCount ? 2000 : 4000,
+        busy: fieldRunning, failures, retryAfter };
+    }, () => fieldPollState.current, 4000);
+    fieldLoop.current = loop;
+    return () => { alive = false; loop.stop(); fieldLoop.current = null; };
+  }, []);
   // What the LAST run actually solved at — shown as the placeholder, so the
   // number to pin is the one on screen instead of something to go hunting for.
   const lastDaxis = React.useMemo<number | null>(() => {
@@ -1058,7 +1062,7 @@ const SimulationPanel: React.FC<{ active?: boolean }> = ({ active = false }) => 
     window.addEventListener('sim-design-applied', on);
     return () => window.removeEventListener('sim-design-applied', on);
   }, [refreshAssign]);
-  const [simBusy,  setSimBusy]  = useState(false);
+  useEffect(() => { fieldPollState.current.busy = simBusy || fitBusy; fieldLoop.current?.update(); }, [simBusy, fitBusy]);
   // Whether the coupled-orchestrator strip is currently showing a bar for a
   // RUNNING solve (set by its onActiveChange) — while true, the plain
   // transient strip below is redundant (see the render site) and hides.
@@ -1271,6 +1275,7 @@ const SimulationPanel: React.FC<{ active?: boolean }> = ({ active = false }) => 
       // caches on every one of these writes.
       body: JSON.stringify(simPhysicsPatch()),
     }).catch(() => {});
+    fieldLoop.current?.wake();
     setRunNonce(n => n + 1);
   };
 
@@ -3121,12 +3126,12 @@ const SimulationPanel: React.FC<{ active?: boolean }> = ({ active = false }) => 
             onActiveChange below.  Renders nothing when the endpoint reports no
             solve, so it costs an idle page one poll. */}
         {coupled && (
-          <CommonProgressStrip endpoint="/api/coupled/progress" unit="steps"
+          <CommonProgressStrip active={active} localBusy={simBusy} runSignal={runNonce} endpoint="/api/coupled/progress" unit="steps"
             kindLabels={{ coupled: 'Coupled EM ↔ thermal' }}
             onActiveChange={setCoupledStripActive} />
         )}
         {showsTransientStrip(coupled, coupledStripActive) && (
-          <SolveProgressStrip runId={runNonce ? String(runNonce) : undefined} />
+          <SolveProgressStrip active={active} localBusy={simBusy} runSignal={runNonce} runId={runNonce ? String(runNonce) : undefined} />
         )}
 
         {/* Header + Physics overview card removed by user request.
@@ -3349,7 +3354,7 @@ const SimulationPanel: React.FC<{ active?: boolean }> = ({ active = false }) => 
 
         {/* ── Physics dashboard (the standard FEM interface) — FIRST so the
             FEM results + fields + transient are the prominent view ── */}
-        <PhysicsDashboard
+        <PhysicsDashboard active={active}
           gamma_deg={phaseOffset}
           I_phase_rms={current}
           rpm={rpm}

@@ -34,21 +34,20 @@ test('pollDelay accepts whole second Retry-After, capped at 60 seconds', () => {
     assert.equal(pollDelay(350, 1, value), 2000);
 });
 
-test('the three target pollers use pollDelay and count refusal failures', () => {
+test('the three target pollers use the shared scheduler and count refusal failures', () => {
   const files = [
     '../../components/simulation/TransientCharts.tsx',
     '../../components/common/SolveProgressStrip.tsx',
     '../../components/simulation/SimulationPanel.tsx',
   ].map(path => fs.readFileSync(new URL(path, import.meta.url), 'utf8'));
-  const normals = ['misses > 3 ? 1500 : 350', 'p?.running || p?.queued ? 350 : 1500', 'fieldJobs > 0 ? 2000 : 4000'];
   files.forEach((source, index) => {
-    assert.match(source, /import \{ pollDelay \} from ['"]\.\.\/\.\.\/lib\/pollDelay['"]/);
-    assert.match(source, /pollDelay\(/);
+    assert.match(source, /import \{ startAdaptiveStatusLoop \} from ['"]\.\.\/\.\.\/lib\/statusLoop['"]/);
+    assert.match(source, /startAdaptiveStatusLoop\(/);
     assert.match(source, /failures = Math\.min\(failures \+ 1, 99\)/);
     assert.match(source, /failures = 0/);
     assert.match(source, /!r\.ok/);
-    assert.ok(source.includes(`pollDelay(${normals[index]}, failures`));
+    assert.match(source, /retryAfter/);
     assert.ok((source.match(/failures = Math\.min\(failures \+ 1, 99\)/g) || []).length >= 2);
-    assert.ok((source.match(/failures = 0/g) || []).length >= 2);
+    assert.ok((source.match(/failures = 0/g) || []).length >= 1);
   });
 });

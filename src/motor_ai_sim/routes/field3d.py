@@ -26,7 +26,7 @@ from fastapi import APIRouter, Header, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
 from motor_ai_sim import jobs as _JOBS, progress as _PROG, workspace as _WSP
-from motor_ai_sim.field3d import compare as C, daxis as DX, engine as E, inputs as I, runner as R, settings as S, store as ST
+from motor_ai_sim.field3d import compare as C, daxis as DX, engine as E, inputs as I, library_print, runner as R, settings as S, store as ST
 from motor_ai_sim.field3d.pack import coil_block, field_block, mesh_block
 from motor_ai_sim.field3d.run_format import MESH_ONLY, Run
 from motor_ai_sim.routes._validation import parse_geo_override, parse_mat_override
@@ -267,6 +267,8 @@ def _outdated(run: Run, plan: Dict[str, Any]) -> List[Dict[str, Any]]:
     if d.get("older"):
         return []                                            # listed only when its geometry is the one in work
     changes = I.changes(d.get("inputs") or {}, plan["inputs"], d.get("geometry"), plan["geometry"], str(d.get("solve_type")))
+    if not any(c["key"] in ("material", "own_cards") for c in changes) and library_print.changed(d.get("library")):
+        changes.append({"key": "own_cards", "from": None, "to": None, "unit": ""})   # the same names, other numbers on a card of the library
     if str(d.get("solve_type")) == "coupled":
         old = (d.get("settings") or {}).get("coupled") or {}
         new = (plan.get("settings") or {}).get("coupled") or {}
@@ -519,7 +521,7 @@ def one(run_id: str, response: Response):
     d = r.doc
     thermal = ST.validate_coupled(r.folder, d) if d.get("solve_type") == "coupled" else None
     two_d = C.stored_2d(d.get("inputs") or {}, d.get("machine_print"), d.get("geometry")) if not d.get("older") else {"missing": "no_duty"}
-    answer = {**{k: (_public_settings(v) if k == "settings" and isinstance(v, dict) else v) for k, v in d.items() if k not in ("files", "machine_print")}, **({"thermal": thermal} if thermal is not None else {}), "run_id": r.id, "link": ST.link(r), "has_coil": r.has_coil(),
+    answer = {**{k: (_public_settings(v) if k == "settings" and isinstance(v, dict) else v) for k, v in d.items() if k not in ("files", "machine_print", "library")}, **({"thermal": thermal} if thermal is not None else {}), "run_id": r.id, "link": ST.link(r), "has_coil": r.has_coil(),
             "states": [{**{k: v for k, v in s.items() if k not in ("file", "names")}, "fields": r.fields(n)} for n, s in enumerate(d.get("states") or [])],
             "tables": C.tables(d, two_d), "bytes": ST.size(r)}
     return _answer_with_settled_bearing(answer, thermal)

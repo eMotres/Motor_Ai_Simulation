@@ -84,6 +84,7 @@ def main(folder: Path) -> int:
         else:
             from .engine import solve
         from .inputs import WINDING, winding_in_work
+        from .library_print import used
         mine, asked = winding_in_work(), {k: spec["inputs"][k] for k in WINDING if spec["inputs"].get(k) is not None}
         if mine != asked:                                    # nothing may be solved with another winding than the one that was checked and is written down
             raise RuntimeError("the winding in the motor file (%s) is not the one this run was asked for (%s)" % (mine or "automatic", asked or "automatic"))
@@ -99,7 +100,8 @@ def main(folder: Path) -> int:
             if cancelled():
                 return 3
         progress("mesh", 0.01)
-        out = RunWriter(folder, {**spec["head"], "inputs": spec["inputs"], "settings": spec["settings"], "geometry": spec["geometry"], **({"only": MESH_ONLY} if alone else {})})
+        out = RunWriter(folder, {**spec["head"], "inputs": spec["inputs"], "settings": spec["settings"], "geometry": spec["geometry"],
+                                 **({"only": MESH_ONLY} if alone else {"library": used(spec)})})
         if alone:
             mesh_only(spec, out)
             from .gap_rows import count

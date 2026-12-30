@@ -963,7 +963,7 @@ if mode == "winding":
     time.sleep(1.0)
     from motor_ai_sim.config import get_config
     spec["settings"]["seen"] = str(dict((get_config() or {}).get("winding") or {}).get("layout") or "")
-w = RunWriter(folder, {**spec["head"], "inputs": spec["inputs"], "geometry": spec["geometry"], "settings": spec["settings"]})
+w = RunWriter(folder, {**spec["head"], "inputs": spec["inputs"], "geometry": spec["geometry"], "settings": spec["settings"], "library": {"version": 1, "files": {}, "cards": []}})
 w.mesh_prism([[0, 1e-3, 0], [0, 0, 1e-3]], [[0], [1], [2]], [0, 1e-3], [[1]], [{"id": 1, "name": "stator_core", "kind": "stator"}], {}, unknowns=9)
 for j in range(spec["settings"]["n_angles"] if spec["head"].get("solve_type") == "period" else 1):
     w.state(1.0 * j, **({"B": np.ones((3, 1))} if j == 0 else {}))
@@ -1197,6 +1197,7 @@ def test_plan_start_progress_list_read_delete(env, folder, solver):             
     assert wait(run_id, h)["status"] == "done"
     one = client.get(f"/api/static3d/runs/{run_id}", headers=h).json()
     assert one["states"][0]["fields"] == ["B"] and one["inputs"]["current_A_rms"] == 10 and one["tables"]["total"]["value"] is None
+    assert "library" not in one and json.loads((folder / "runs" / run_id / "run.json").read_text(encoding="utf-8"))["library"]["cards"] == []               # which cards it had stays in the folder
     m = client.get(f"/api/static3d/runs/{run_id}/mesh.bin", headers=h)
     assert unpack(m.content)["head"]["kind"] == "prism"
     assert client.get(f"/api/static3d/runs/{run_id}/mesh.bin", headers={**h, "If-None-Match": m.headers["etag"]}).status_code == 304

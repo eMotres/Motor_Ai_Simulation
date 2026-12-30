@@ -396,7 +396,7 @@
     "scope": "The 3-D number contains the ends of the motor: the field that leaves at both end faces, and the end turns. The 2-D number is one cross-section times the stack length; its torque also holds the drag of the eddy currents in magnets, shaft and strips, which the 3-D torque does not."
   },
   "missing2d": {
-    "no_duty": "No 2-D numbers: no saved duty point is open",
+    "no_duty": "No 2-D numbers: this 3-D run was started without a saved duty point. Open the point and run it again, then they appear here.",
     "no_run": "No 2-D numbers yet: this point has no 2-D run. Run it on the Electromagnetic 2D page, then they appear here.",
     "other_motor": "No 2-D numbers yet: the stored 2-D run is of another geometry or other materials. Run this point again on the Electromagnetic 2D page, then they appear here.",
     "other_motor_named": "No 2-D numbers yet: the motor on this page is not the one of the stored 2-D run. Otherwise than in the catalogue: {changes}. Run this point again on the Electromagnetic 2D page, then the 2-D numbers appear here.",

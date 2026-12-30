@@ -66,6 +66,10 @@ const m = await import(pathToFileURL(out).href);
 process.on('exit', () => { try { rmSync(tmp, { recursive: true, force: true }); } catch { /* */ } });
 const ready = (i) => new Promise((r) => (i.isInitialized ? r() : i.on('initialized', () => r())));
 await m.fetchFamilyTree();
+// The tab is rendered from that copy, which counts as fresh for 1.5 s only: on a busy machine the later tests came too late
+// and saw an empty tab.  So the clock of this file stands still from here on.
+const loadedAt = Date.now();
+Date.now = () => loadedAt;
 const i18nReady = async (i) => { await ready(i); await i.changeLanguage('en'); await i.loadNamespaces(['common', 'motors', 'controller', 'development']); };                                   // the tree in the memo, as after the tab's first load
 
 // owner 2026-11-17: "the catalog view must be the SAME for everybody" - one by-die catalog, no switch, no Ø folds

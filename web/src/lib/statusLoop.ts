@@ -1,5 +1,6 @@
 /** Status questions of a page that is only looked at now and then.  A window in front asks every `base` ms, a window beside it (another window or
- *  the chat has the focus) every `slow` ms, a hidden one not at all; coming back to it asks at once. */
+ *  the chat has the focus) every `slow` ms, a hidden one not at all; coming back to it asks at once.
+ *  ``place`` is the page that asks: while the application shows another page over it (display: none) it is a hidden one too. */
 export const STATUS_MS = 3_000;
 export const STATUS_BESIDE_MS = 15_000;
 
@@ -9,17 +10,23 @@ export function statusDue(o: { hidden: boolean; focused: boolean; since: number;
   return o.since >= (o.focused ? o.base : o.slow) - o.base / 2;
 }
 
-export function startStatusLoop(look: () => void, base = STATUS_MS, slow = STATUS_BESIDE_MS): () => void {
+/** Is this page of the application on the screen?  No element yet = nothing says that it is not. */
+export const onScreen = (place?: Element | null): boolean => !place || place.getClientRects().length > 0;
+
+export function startStatusLoop(look: () => void, place?: { readonly current: Element | null }, base = STATUS_MS, slow = STATUS_BESIDE_MS): () => void {
   let last = Date.now();
   const tick = () => {
-    if (!statusDue({ hidden: document.hidden, focused: document.hasFocus(), since: Date.now() - last, base, slow })) return;
+    if (!statusDue({ hidden: document.hidden || !onScreen(place?.current), focused: document.hasFocus(), since: Date.now() - last, base, slow })) return;
     last = Date.now();
     look();
   };
   const timer = window.setInterval(tick, base);
   window.addEventListener('focus', tick);
   document.addEventListener('visibilitychange', tick);
-  return () => { window.clearInterval(timer); window.removeEventListener('focus', tick); document.removeEventListener('visibilitychange', tick); };
+  // Its box comes back from no size at all when the page is shown again.
+  const back = place?.current && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(tick) : null;
+  if (back && place?.current) back.observe(place.current);
+  return () => { back?.disconnect(); window.clearInterval(timer); window.removeEventListener('focus', tick); document.removeEventListener('visibilitychange', tick); };
 }
 
 import { pollDelay } from './pollDelay.ts';

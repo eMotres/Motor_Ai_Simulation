@@ -98,8 +98,9 @@ const ProjectCadModelsInner: React.FC<{ projectId: string; first: CadModelList; 
   prefetchRoot?: { projectId: string; modelId: string; version: number };
   onNavigationSource?: (model: CadModel | null, parts: Awaited<ReturnType<typeof assemblyApi.get>>['parts']) => void;
   leaveRef?: React.MutableRefObject<(() => Promise<boolean>) | null>;
+  /** the box of the editor on the page, shared by every loop that asks for it */ place: React.MutableRefObject<HTMLDivElement | null>;
   pinnedByAssembly?: number | null;
-  /** the row of the page that takes the controls; without it they are a row of their own */ row?: HTMLElement | null }> = ({ projectId, first, language, initialModelId, initialVersion = null, navigation, staffNavigation = false, navigationChild = false, navigationBusy = false, prefetchRoot, onNavigationSource, leaveRef, pinnedByAssembly, row = null }) => {
+  /** the row of the page that takes the controls; without it they are a row of their own */ row?: HTMLElement | null }> = ({ projectId, first, language, initialModelId, initialVersion = null, navigation, staffNavigation = false, navigationChild = false, navigationBusy = false, prefetchRoot, onNavigationSource, place, leaveRef, pinnedByAssembly, row = null }) => {
   const { t } = useTranslation('model3d');
   const pickKey = `project.cad.pick.${projectId}`;
   const [capable] = useState(editorSupported);
@@ -274,7 +275,7 @@ const ProjectCadModelsInner: React.FC<{ projectId: string; first: CadModelList; 
       }).finally(() => { probing = false; });
     };
     look();
-    const stop = startStatusLoop(look);
+    const stop = startStatusLoop(look, place);
     const mine = new WriteRight(projectId, picked, (n) => { if (live) setRight(n); }, () => { const was = touched.current; touched.current = false; return was; });
     holder.current = mine;
     rightOwner.current = { key: `${projectId}\u0000${picked}`, mine };
@@ -331,7 +332,7 @@ const ProjectCadModelsInner: React.FC<{ projectId: string; first: CadModelList; 
       } finally { probing = false; }
     };
     void probe();
-    const stop = startStatusLoop(() => void probe());
+    const stop = startStatusLoop(() => void probe(), place);
     return () => { live = false; stop(); };
   }, [projectId, picked, model?.version, pinnedVersion]);
 
@@ -348,7 +349,7 @@ const ProjectCadModelsInner: React.FC<{ projectId: string; first: CadModelList; 
         .catch(() => { if (live) setPins({ key: `${projectId}\u0000${picked}\u0000${partsVersion}`, count: null }); }).finally(() => { checking = false; });
     };
     probe();
-    const stop = startStatusLoop(probe);
+    const stop = startStatusLoop(probe, place);
     return () => { live = false; stop(); };
   }, [mayDesign, projectId, picked, partsVersion]);
 
@@ -367,7 +368,7 @@ const ProjectCadModelsInner: React.FC<{ projectId: string; first: CadModelList; 
       }).catch(() => { if (live) setAssemblyParts([]); }).finally(() => { checking = false; });
     };
     probe();
-    const stop = startStatusLoop(probe);
+    const stop = startStatusLoop(probe, place);
     return () => { live = false; stop(); };
   }, [staffNavigation, projectId, picked, partsVersion]);
 
@@ -391,7 +392,7 @@ const ProjectCadModelsInner: React.FC<{ projectId: string; first: CadModelList; 
         if (live && isCadAccessRevoked(e) && (e as CadError).status !== 404) setPreparing(false);
       } finally { checking = false; }
     };
-    const stop = startStatusLoop(() => void check());
+    const stop = startStatusLoop(() => void check(), place);
     return () => { live = false; stop(); };
   }, [whole, preparing, origin, basedOn, picked, projectId, localUnsaved]);
 
@@ -477,7 +478,7 @@ const ProjectCadModelsInner: React.FC<{ projectId: string; first: CadModelList; 
         } else if (live) setError(text(e));
       } finally { checking = false; }
     };
-    void check(); const stop = startStatusLoop(() => void check());
+    void check(); const stop = startStatusLoop(() => void check(), place);
     return () => { live = false; stop(); };
   }, [waitingForPacked?.key, waitingForPacked?.target, waitingForPacked?.shown, waitingForPacked?.started, dirty, state.pending, typedUnsaved, assemblyDirty, right.state, working, whole, projectId, picked, localUnsaved]);
 
@@ -802,7 +803,7 @@ const ProjectCadModelsInner: React.FC<{ projectId: string; first: CadModelList; 
       <Box sx={{ flex: 1 }} />
     </>;
 
-  return <Box data-testid="project-cad" sx={{ display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0 }}>
+  return <Box ref={place} data-testid="project-cad" sx={{ display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0 }}>
     {row ? createPortal(controls, row) : <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'nowrap', overflowX: 'auto', minWidth: 0 }}>{controls}</Box>}
     {offline && !error && <Alert severity="error" sx={{ fontSize: 12.5 }}>{t('cad.offline', { why: offline })}</Alert>}
     {error && <Alert severity="error" onClose={() => setError('')} sx={{ fontSize: 12.5 }} action={basedOn > 0 && origin === 'own' && editorMounted && localUnsaved
@@ -847,7 +848,7 @@ const ProjectCadModelsInner: React.FC<{ projectId: string; first: CadModelList; 
           {t(`cad.build.${newestBuild?.state ?? view?.state}`, { defaultValue: newestBuild?.state ?? view?.state })}{(newestBuild?.message ?? view?.message) ? `: ${newestBuild?.message ?? view?.message}` : ''}
         </Alert>}
     </Box>}
-    {model && assemblyVersion > 0 && <ProjectCadAssembly
+    {model && assemblyVersion > 0 && <ProjectCadAssembly place={place}
       key={`${projectId}:${picked}:${assemblyVersion}:${assemblyEpoch}`}
       projectId={projectId} modelId={picked} version={assemblyVersion} view={web}
       canEdit={capable && list.can_edit && !whole && origin === 'own' && right.state === 'editing' && basedOn > 0 && pinnedVersion === null && basedOn === newest && !ownSourceUnsaved}
@@ -902,6 +903,7 @@ const ProjectCadModels: React.FC<{ projectId: string; first: CadModelList; langu
   const [switching, setSwitching] = useState(false);
   const switchingRef = useRef(false);
   const leaveRef = useRef<(() => Promise<boolean>) | null>(null);
+  const place = useRef<HTMLDivElement | null>(null);        // the editor's own box: behind another page of the application nothing is asked
   const sequence = useRef(0);
   const rootId = rootModel?.id ?? first.models[0]?.id ?? '';
   const activeRootId = useRef(rootId);
@@ -929,7 +931,7 @@ const ProjectCadModels: React.FC<{ projectId: string; first: CadModelList; langu
       }).catch(() => { if (live) setParts([]); }).finally(() => { checking = false; });
     };
     probe();
-    const stop = startStatusLoop(probe);
+    const stop = startStatusLoop(probe, place);
     return () => { live = false; stop(); };
   }, [staff, target, projectId, rootId, rootVersion]);
   useEffect(() => () => { sequence.current += 1; }, [projectId]);
@@ -971,7 +973,7 @@ const ProjectCadModels: React.FC<{ projectId: string; first: CadModelList; langu
       first={target?.first ?? rootList} initialModelId={target?.modelId ?? rootId} initialVersion={target ? null : linked?.version ?? null} pinnedByAssembly={target?.pin} language={language} row={row}
       prefetchRoot={rootId && rootVersion > 0 ? { projectId, modelId: rootId, version: rootVersion } : undefined}
       navigation={navigation || <></>} staffNavigation={staff && !target} navigationChild={!!target} navigationBusy={switching}
-      onNavigationSource={target ? undefined : onNavigationSource} leaveRef={leaveRef} />
+      onNavigationSource={target ? undefined : onNavigationSource} leaveRef={leaveRef} place={place} />
   </>;
 };
 

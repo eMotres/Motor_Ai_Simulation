@@ -8,8 +8,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
-import { whenVisible } from '../../lib/pageVisible';
-import { pollDelay } from '../../lib/pollDelay';
+import { startAdaptiveStatusLoop } from '../../lib/statusLoop';
 import {
   Box, MenuItem, Paper, Select, Typography, Tooltip, CircularProgress, TextField,
 } from '@mui/material';
@@ -232,6 +231,7 @@ interface Props {
   // (re)computes when this changes — never on raw gamma/current edits —
   // so the user can tweak several parameters and launch one solve.
   runNonce?: number;
+  active?: boolean;
   onBusyChange?: (busy: boolean) => void;
   // Steps per electrical period — now lives in the left panel.
   steps?: number;
@@ -324,6 +324,8 @@ interface ProgressInfo {
   total:     number;
   elapsed_s: number;
   eta_s:     number;
+  queued?: boolean;
+  field_busy?: { solving?: number; queued?: number };
   per_step_s?: number;
   phase:     string;
 }
@@ -368,7 +370,7 @@ function loadLastTransient(): TransientPayload | null {
 }
 
 // (live recompute progress strip: elapsed + points, driven by busy + /progress)
-const TransientCharts: React.FC<Props> = ({ gamma_deg = 0, I_phase_rms = 85, onSummary, runNonce = 0, onBusyChange, steps = 12, fresh = false, fieldLosses = true, demag = false, appliedNote = null, drive = 'current', vPeak = 0, vDelta = 0, iBlock = 0, waveform = '', eddyCoupled = true, battery = null, busCouple = false, chargeMax = false, readOnly = false, payloadOverride = null, page = false, historySlot = null }) => {
+const TransientCharts: React.FC<Props> = ({ gamma_deg = 0, I_phase_rms = 85, onSummary, runNonce = 0, onBusyChange, steps = 12, fresh = false, fieldLosses = true, demag = false, appliedNote = null, drive = 'current', vPeak = 0, vDelta = 0, iBlock = 0, waveform = '', eddyCoupled = true, battery = null, busCouple = false, chargeMax = false, readOnly = false, payloadOverride = null, page = false, historySlot = null, active = true }) => {
   useTranslation('simulation');
   // `steps` (n_steps_per_period) is controlled from the left panel and
   // matches the animation viewer's n_frames so both hit the same backend
@@ -437,16 +439,25 @@ const TransientCharts: React.FC<Props> = ({ gamma_deg = 0, I_phase_rms = 85, onS
   // the backend's `running` flag is the single source of truth for whether a
   // solve is in flight.  Cadence backs off to 1.5 s when idle to stay cheap;
   // tightens to 350 ms while a solve is running so the counter advances live.
+  const pollState = useRef({ active, busy: false });
+  pollState.current.active = active;
+  pollState.current.busy = busy;
+  const progressLoop = useRef<ReturnType<typeof startAdaptiveStatusLoop> | null>(null);
+  const previousRunNonce = useRef(runNonce);
+  useEffect(() => {
+    if (runNonce === previousRunNonce.current) return;
+    previousRunNonce.current = runNonce;
+    progressLoop.current?.wake();
+  }, [runNonce]);
+  useEffect(() => { progressLoop.current?.update(); }, [active, busy]);
   useEffect(() => {
     if (readOnly) return;                 // a read-only view never asks the solver anything
     let alive = true;
     let misses = 0;
     let failures = 0;
-    let timer = 0;
-    const tick = async () => {
-      if (!alive) return;
-      await whenVisible();              // a hidden tab polls nothing (lib/pageVisible)
-      if (!alive) return;
+    let backendBusy = false;
+    let backendTransientBusy = false;
+    const loop = startAdaptiveStatusLoop(async () => {
       let retryAfter: string | null = null;
       try {
         const r = await fetch(`${API}/api/simulation/physics/fem_transient/progress`);
@@ -465,6 +476,8 @@ const TransientCharts: React.FC<Props> = ({ gamma_deg = 0, I_phase_rms = 85, onS
               && prev.total === p.total && prev.phase === p.phase
               && prev.elapsed_s === p.elapsed_s && prev.eta_s === p.eta_s)
               ? prev : p);
+            backendTransientBusy = !!p.running || !!p.queued;
+            backendBusy = backendTransientBusy || !!p.field_busy?.solving || !!p.field_busy?.queued;
             misses = p.running ? 0 : Math.min(misses + 1, 99);
           }
           failures = 0;
@@ -476,12 +489,11 @@ const TransientCharts: React.FC<Props> = ({ gamma_deg = 0, I_phase_rms = 85, onS
       } catch {/* ignore polling errors */
         failures = Math.min(failures + 1, 99);
       }
-      if (alive) timer = window.setTimeout(tick,
-        pollDelay(misses > 3 ? 1500 : 350, failures, retryAfter));
-    };
-    tick();   // immediate first read
-    return () => { alive = false; window.clearTimeout(timer); };
-  }, []);
+      return { base: pollState.current.busy || backendTransientBusy ? 350 : misses > 3 ? 1500 : 350, busy: backendBusy, failures, retryAfter };
+    }, () => pollState.current, 350);
+    progressLoop.current = loop;
+    return () => { alive = false; loop.stop(); progressLoop.current = null; };
+  }, [readOnly]);
 
   // A solve is in flight if EITHER this panel's own fetch is busy OR the backend
   // reports a transient running (covers the field/animation-viewer-triggered

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { assumedLine, assumedText, bearingRingText, bearingRingWarning, changeText, coolingText, dateText, differenceText, hasMarks, kindText, markText, markUnit, missingText, numberText, quantityText } from '../points3dModel.ts';
+import { assumedLine, assumedText, bearingRingText, bearingRingWarning, changeText, coolingText, dateText, differenceText, endsText, hasMarks, kindText, markText, markUnit, missingText, numberText, quantityText } from '../points3dModel.ts';
 import { bearingRingRows } from '../run3dModel.ts';
 
 const en = JSON.parse(readFileSync(new URL('../../../locales/en/field3d.json', import.meta.url), 'utf8')).points;
@@ -33,6 +33,12 @@ test('differences have two decimals at most and are points between two per cent 
   assert.equal(differenceText({ unit: '°C', diff: -9.99999, diff_unit: '°C' }, words), '-10 °C');
   assert.equal(differenceText({ unit: '%', diff: -0.0004, diff_unit: '%' }, words), '0 points');
   for (const diff of [null, undefined, NaN]) assert.equal(differenceText({ unit: '%', diff, diff_unit: '%' }, words), '—');
+});
+
+test('a 2-D torque or voltage says whether the ends of the stack are in it', () => {
+  assert.equal(endsText({ two_d: 9.5, two_d_ends: 'with' }, words), '2-D with end correction');
+  assert.equal(endsText({ two_d: 10, two_d_ends: 'without' }, words), '2-D without end correction');
+  for (const row of [{ two_d: 90, two_d_ends: null }, { two_d: 90 }, { two_d: null, two_d_ends: 'with' }]) assert.equal(endsText(row, words), '');
 });
 
 test('the date is short, without seconds and marks of the machine format', () => {

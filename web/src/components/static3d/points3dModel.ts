@@ -42,6 +42,9 @@ export const numberText = (value: unknown, unit = ''): string => typeof value ==
 export const differenceText = (row: { unit?: string; diff?: unknown; diff_unit?: string }, t: Words): string =>
   typeof row.diff === 'number' && Number.isFinite(row.diff)
     ? numberText(Math.round(row.diff * 100) / 100 || 0, row.unit === '%' ? t('points.percentagePoints') : row.diff_unit) : '—';
+/** Under a 2-D torque or voltage: is what the ends of the stack take in it? */
+export const endsText = (row: { two_d?: unknown; two_d_ends?: string | null }, t: Words): string =>
+  typeof row.two_d === 'number' && (row.two_d_ends === 'with' || row.two_d_ends === 'without') ? t(`points.ends.${row.two_d_ends}`) : '';
 /** The moment a result was taken over, to the minute, in the time of the reader. */
 export const dateText = (iso: string | null | undefined, language?: string): string => {
   const at = iso ? new Date(iso) : null;

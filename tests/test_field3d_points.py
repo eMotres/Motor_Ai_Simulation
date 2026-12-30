@@ -394,6 +394,39 @@ def test_a_record_without_the_shaft_mark_gives_no_shaft_or_efficiency_comparison
     assert older["torque_mean_Nm"]["two_d"] == 4.0
 
 
+def test_the_2d_torque_and_voltage_carry_the_stored_end_correction_and_say_so():
+    """By hand: a solve without ends gives 4.0 N m and 40 V, the ends leave 95 %: 3.8 N m and 38 V.  A 3-D run with
+    3.724 N m and 38.76 V is 2 % below the one and 2 % above the other, not 6.9 % and 3.1 % below both."""
+    from motor_ai_sim.field3d import point_results as store
+    _, _, duty = _catalogue()
+    entry = {"numbers": {"torque_shaft_Nm": 2.94, "torque_mean_Nm": 3.724, "voltage_line_peak_V": 38.76,
+                         "torque_ripple_pct": 6.0, "loss_total_W": 22.0}}
+
+    def shown(ends=None):
+        return {r["key"]: r for r in store._display_rows(entry, duty, ends)}
+
+    def by_hand(rows):
+        assert rows["torque_mean_Nm"]["two_d"] == pytest.approx(3.8) and rows["torque_mean_Nm"]["diff"] == pytest.approx(-2.0)
+        assert rows["torque_mean_Nm"]["two_d_ends"] == "with"
+        assert rows["torque_ripple_pct"]["two_d_ends"] is None and rows["loss_total_W"]["two_d_ends"] is None
+
+    bare = shown()
+    assert bare["torque_mean_Nm"]["two_d"] == 4.0 and bare["voltage_line_peak_V"]["two_d"] == 40.0
+    assert {bare[k]["two_d_ends"] for k in ("torque_mean_Nm", "torque_shaft_Nm", "voltage_line_peak_V")} == {"without"}
+    duty["summary"]["shaft_k3d"] = 0.95                    # a run on the shaft side keeps the factor it was solved with
+    marked = shown({"k_T": 0.90, "k_flux": 0.95})
+    by_hand(marked)
+    assert marked["torque_shaft_Nm"]["two_d"] == 3.0 and marked["torque_shaft_Nm"]["two_d_ends"] == "with"      # it is in there already
+    duty["summary"].update(V_line_peak_V=40.0)
+    volts = shown({"k_flux": 0.95})["voltage_line_peak_V"]
+    assert volts["two_d"] == pytest.approx(38.0) and volts["diff"] == pytest.approx(2.0) and volts["two_d_ends"] == "with"
+    del duty["summary"]["shaft_convention"], duty["summary"]["shaft_k3d"]
+    by_hand(shown({"k_T": 0.95, "k_flux": 0.93}))          # an earlier run: the motor's record of today, the measured factor first
+    duty["summary"]["end3d"] = {"k_flux": 0.95}
+    by_hand(shown())                                       # without a record of today: the factor its own summary kept
+    assert duty["summary"]["T_em_avg_Nm"] == 4.0           # and the stored point is not touched
+
+
 def test_view_uses_null_for_absent_2d_values_and_no_curve_difference(monkeypatch, tmp_path):
     from motor_ai_sim.field3d import point_results as p
 

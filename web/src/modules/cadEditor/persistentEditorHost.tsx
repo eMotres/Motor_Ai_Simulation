@@ -54,6 +54,7 @@ function makeHost() {
       handle = {
         save: (note) => checked((editor) => editor.save(note)),
         exportText: () => checked((editor) => editor.exportText()),
+        verifyChanges: () => checked((editor) => editor.verifyChanges()),
         change: (params) => checked((editor) => editor.change(params)),
         section: () => checked((editor) => editor.section()),
         during: (stage, job) => checked((editor) => editor.during(stage, job)),

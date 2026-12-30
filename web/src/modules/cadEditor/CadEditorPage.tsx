@@ -68,7 +68,7 @@ export default function CadEditorPage() {
     () => json<{ versions: Version[] }>(`/api/cad-editor/models/${encodeURIComponent(id)}/history`))).versions ?? [];
   const run = async (job: () => Promise<void> | undefined) => {
     setError('');
-    try { await job(); } catch (e) { if (alive.current) { setError(message(e)); setDrafts({}); } }
+    try { await job(); } catch (e) { if (alive.current) setError(message(e)); }
   };
 
   React.useEffect(() => {
@@ -101,7 +101,12 @@ export default function CadEditorPage() {
   const rows = parameterRows(app, model, graph);
   const older = isOlder(versions, stored?.version);
   const draftDirty = rows.some((row) => drafts[row.name] !== undefined && drafts[row.name] !== String(row.model ?? ''));
-  const mayDiscard = () => !(dirty || draftDirty || pending) || window.confirm(tr('unsaved'));
+  const draftDirtyRef = React.useRef(draftDirty);
+  draftDirtyRef.current = draftDirty;
+  const mayDiscard = async () => {
+    const changed = editor.current ? await editor.current.verifyChanges() : dirty;
+    return !(draftDirtyRef.current || changed) || window.confirm(tr('unsaved'));
+  };
 
   React.useEffect(() => {
     if (!shouldAutoOpen(selected, stored?.id, attempted.current, phase)) return;
@@ -128,7 +133,8 @@ export default function CadEditorPage() {
           if (!live || selectedRef.current !== preparingOpen.id || !openWithoutCopy({ code: answer.packed_state === 'failed' ? 'packed_failed' : '', shown: preparingOpen.shown === null ? null : 1, seconds: (Date.now() - preparingOpen.started) / 1000 })) return;
           allowLargeSource.current = `${preparingOpen.id}:${preparingOpen.target}`;
         }
-        if (!live || selectedRef.current !== preparingOpen.id) return;
+        if (!live || selectedRef.current !== preparingOpen.id || await editor.current?.verifyChanges()) return;
+        if (!live || selectedRef.current !== preparingOpen.id || draftDirtyRef.current) return;
         setPreparingOpen(null); setWish({ version: preparingOpen.target });
       } catch (e) {
         if (denied(e) && !/HTTP 404/.test(message(e))) { await packedCache.reset(); await resetPersistentEditor(); if (live) { setPreparingOpen(null); setModels([]); setStored(null); setVersions([]); setApp([]); } }
@@ -201,14 +207,15 @@ export default function CadEditorPage() {
       ...(made.packed ? { file: made.path.split('/').pop(), name: made.name, source,
         ...(prepared ? { packed: { modelId: `admin:${id}`, sha256: prepared.ticket.packed_sha256, bytes: prepared.bytes } } : {}) } : {}) };
   };
-  const open = (chosen?: Version) => {
-    if (!stored || busy || phase === 'opening' || !mayDiscard()) return;
+  const open = async (chosen?: Version) => {
+    if (!stored || busy || phase === 'opening' || !(await mayDiscard())) return;
     setError('');
+    setDrafts({});
     attempted.current = selected;
     setWish({ version: chosen?.version });
   };
-  const select = (id: string) => {
-    if (id === selected || busy || phase === 'opening' || !mayDiscard()) return;
+  const select = async (id: string) => {
+    if (id === selected || busy || phase === 'opening' || !(await mayDiscard())) return;
     confirmedSelection.current = true;
     // A model of a project is edited on the page of its project: there it has its queue and its one write right.
     const home = models.find((item) => item.id === id)?.projects?.[0];
@@ -222,12 +229,23 @@ export default function CadEditorPage() {
     const entered = Number(raw);
     if (!row || row.disabledReason || raw.trim() === '' || !Number.isFinite(entered)) { setDrafts((old) => ({ ...old, [name]: String(row?.model ?? '') })); return; }
     if (row.model !== null && Math.abs(entered - row.model) <= 1e-8) return;
-    void run(() => editor.current?.change({ name, expression: expression(entered, row.unit) }));
+    void run(async () => {
+      if (!editor.current) return;
+      await editor.current.change({ name, expression: expression(entered, row.unit) });
+      setDrafts((old) => { if (old[name] !== raw) return old; const next = { ...old }; delete next[name]; return next; });
+    });
   };
   const applyAll = () => {
     const changes: Record<string, string> = {};
     for (const row of rows) if (!row.disabledReason && row.differs && row.target !== null) changes[row.name] = expression(row.target, row.unit);
-    if (Object.keys(changes).length) void run(() => editor.current?.change({ changes }));
+    if (Object.keys(changes).length) {
+      const submitted = Object.fromEntries(Object.keys(changes).map((name) => [name, drafts[name]]));
+      void run(async () => {
+        if (!editor.current) return;
+        await editor.current.change({ changes });
+        setDrafts((old) => { const next = { ...old }; for (const name of Object.keys(changes)) if (next[name] === submitted[name]) delete next[name]; return next; });
+      });
+    }
   };
   // The base is what this page shows as opened: after a return to an older version that is the new version, which holds the same content.
   const store = async (text: string) => {
@@ -248,8 +266,8 @@ export default function CadEditorPage() {
     const all = await history(id);
     if (selectedRef.current === id) setVersions(all);
   });
-  const returnTo = () => {
-    if (!stored || !older || busy || !mayDiscard()) return;
+  const returnTo = async () => {
+    if (!stored || !older || busy || !(await mayDiscard())) return;
     const id = stored.id;
     void run(async () => {
       let done = false;
@@ -272,9 +290,15 @@ export default function CadEditorPage() {
   const { slotRef } = usePersistentEditorSlot(capable && selected ? `admin:${selected}` : '', {
     open: wish, load, save: store, canEdit: true, canSave: !older, unsaved: draftDirty,
     onChanged: setDirty, onState: setState,
-    onParameters: (next, used) => { setModel(next); setGraph(used); setDrafts({}); },
-    onError: (text) => { if (text !== PACKED_PREPARING) setError(text); setDrafts({}); },
-  }, (confirmed) => { const accepted = confirmed || confirmedSelection.current || mayDiscard(); confirmedSelection.current = false; return accepted; }, (handle) => { editor.current = handle; });
+    onParameters: (next, used) => { setModel(next); setGraph(used); },
+    onError: (text) => { if (text !== PACKED_PREPARING) setError(text); },
+  }, async (confirmed) => {
+    const changed = await editor.current?.verifyChanges() ?? false;
+    const accepted = (confirmed || confirmedSelection.current) && (dirty || !changed)
+      || await mayDiscard();
+    confirmedSelection.current = false;
+    return accepted;
+  }, (handle) => { editor.current = handle; });
 
   if (!capable) return <Typography>{tr('computerNeeded')}</Typography>;
   const loading = phase === 'opening';
@@ -290,12 +314,12 @@ export default function CadEditorPage() {
         {error && <Alert severity="error">{error}</Alert>}
         {preparingOpen?.id === selected && <Box data-testid="admin-packed-preparing" sx={{ fontSize: 13 }}>
           {tr('packedPreparingSeconds', { seconds: preparingSeconds })} {preparingOpen.shown && tr('showingWhilePreparing', { version: preparingOpen.shown })}
-          <Button size="small" data-testid="admin-open-anyway" disabled={busy || phase === 'opening'} onClick={() => {
-            if (!mayDiscard()) return;
+          <Button size="small" data-testid="admin-open-anyway" disabled={busy || phase === 'opening'} onClick={() => void (async () => {
+            if (!(await mayDiscard())) return;
             confirmedSelection.current = true;
             allowLargeSource.current = `${preparingOpen.id}:${preparingOpen.target}`;
             setPreparingOpen(null); setWish({ version: preparingOpen.target });
-          }}>{tr('openAnyway')}</Button>
+          })()}>{tr('openAnyway')}</Button>
         </Box>}
         <Typography variant="h6">{tr('parameters')}</Typography>
         <Select size="small" fullWidth value={selected} disabled={busy || loading} onChange={(e) => select(e.target.value)}>

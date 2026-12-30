@@ -54,6 +54,9 @@ export function createEditorFramePool<T>(options: PoolOptions<T> = {}) {
       return remove(entry);
     },
     markDirty(key: string) { const entry = get(key); if (entry) entry.dirty = true; },
+    setDirty(key: string, dirty: boolean) { const entry = get(key); if (entry) entry.dirty = dirty; },
+    /** Detach an active frame from its old version after a save, without disposing it. */
+    detach(key: string) { const entry = get(key); if (entry) entries.splice(entries.indexOf(entry), 1); },
     forget(key: string) { const entry = get(key); if (entry) { entries.splice(entries.indexOf(entry), 1); void options.dispose?.(entry); } },
     /** Lets go of every kept frame that is not shown and holds no unsaved change. */
     dropKept(shown: string) {

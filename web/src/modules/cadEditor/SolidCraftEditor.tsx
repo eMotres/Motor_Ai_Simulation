@@ -14,6 +14,7 @@ import { renewKeptEditor } from './keptEditor';
 import { installPackedFrameTransport } from './packedFrameTransport';
 import { createEditorFramePool, frameKey as packedFrameKey, framePoolLimit, withFreshFrameAuthorization } from './editorFramePool';
 import { watchEditorWindows } from './editorWindows';
+import { createDesignTracker, revisionKey } from './designFingerprint';
 import type { ModelParameter, ParameterGraph } from './parameterLogic';
 
 const EDITOR = '/cad-editor/0.75.0/';
@@ -46,6 +47,8 @@ export interface SolidCraftEditorHandle {
   save(note: string): Promise<void>;
   /** The design as it stands now, also without any right to save. */
   exportText(): Promise<string>;
+  /** Resolve a possible edit immediately before discarding or replacing the frame. */
+  verifyChanges(): Promise<boolean>;
   /** `parameters.change` of the editor: `{name, expression}` or `{changes: {name: expression}}`. */
   change(params: Record<string, unknown>): Promise<void>;
   /** Toggle SolidCraft's unsaved section analysis on the currently loaded document. */
@@ -77,7 +80,6 @@ export interface SolidCraftEditorProps {
 }
 
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
-const revisionKey = (reply: any) => `${reply?.document_id ?? ''}:${reply?.revision ?? ''}`;
 const wait = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms));
 const bounded = async <T,>(job: Promise<T>, timeout: number, reason: string): Promise<T> => {
   let timer: number | undefined;
@@ -117,6 +119,9 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, SolidCraftEdit
   const basedOn = React.useRef('');
   const savedRevision = React.useRef('');
   const lastObservedRevision = React.useRef('');
+  const tracker = React.useRef(createDesignTracker());
+  const trackersByFrame = React.useRef(new Map<string, ReturnType<typeof createDesignTracker>>());
+  const warmOpening = React.useRef(false);
   const stageStarted = React.useRef(Date.now());
   const fileUrl = React.useRef('');
   const frameHandled = React.useRef(false);
@@ -139,7 +144,7 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, SolidCraftEdit
   const framePool = React.useRef(createEditorFramePool<number>({
     limit: () => frameLimit.current(),
     confirmDirty: () => window.confirm(tr('unsaved')),
-    dispose: (entry) => { frames.current.delete(entry.value); setRetained((all) => all.filter((item) => item.id !== entry.value)); },
+    dispose: (entry) => { trackersByFrame.current.delete(entry.key); frames.current.delete(entry.value); setRetained((all) => all.filter((item) => item.id !== entry.value)); },
   }));
   const activePackedKey = React.useRef('');
   const sectionByFrame = React.useRef(new Map<string, boolean>());
@@ -173,6 +178,7 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, SolidCraftEdit
   };
   const dropRetainedFrames = () => {
     for (const entry of framePool.current.entries()) framePool.current.forget(entry.key);
+    trackersByFrame.current.clear();
     readyFrames.current.clear(); sectionByFrame.current.clear(); activePackedKey.current = '';
     setRetained([]);
   };
@@ -208,12 +214,12 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, SolidCraftEdit
     unbind();
     const doc = frame.current?.contentDocument;
     if (!doc) return;
-    const mark = () => { if (page.current.canEdit) { ensureGuard(); setPending(true); } };
+    const mark = () => { if (page.current.canEdit) setPending(true); };
     doc.addEventListener('pointerdown', mark, true);
     doc.addEventListener('keydown', mark, true);
     unbindFrame.current = () => { doc.removeEventListener('pointerdown', mark, true); doc.removeEventListener('keydown', mark, true); };
   };
-  const shut = (clearFrame = true) => { if (activePackedKey.current && (dirty || pending || page.current.unsaved)) framePool.current.markDirty(activePackedKey.current); generation.current += 1; packedTransport.current?.(); packedTransport.current = null; packedBytes.current = null; frameHandled.current = false; sectionActive.current = false; setPhase('idle'); if (clearFrame) setFrameSrc(''); };
+  const shut = (clearFrame = true) => { if (activePackedKey.current) framePool.current.setDirty(activePackedKey.current, tracker.current.dirty || !!page.current.unsaved); generation.current += 1; packedTransport.current?.(); packedTransport.current = null; packedBytes.current = null; frameHandled.current = false; sectionActive.current = false; setPhase('idle'); if (clearFrame) setFrameSrc(''); };
   React.useLayoutEffect(() => { generation.current += 1; }, [props.ownershipEpoch]);
 
   const client = () => {
@@ -266,7 +272,7 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, SolidCraftEdit
     }
     if (still !== generation.current) return;
     const mark = busyRef.current.take(still);
-    if (openingNeedsGuard(false, false, false, true, doing) && phaseRef.current !== 'opening') ensureGuard();
+    if (!loadedWhole.current && openingNeedsGuard(false, false, false, true, doing) && phaseRef.current !== 'opening') ensureGuard();
     enter(doing); setBusy(true);
     try {
       await new Promise<void>((resolve) => window.requestAnimationFrame(() => window.requestAnimationFrame(() => resolve())));
@@ -284,9 +290,42 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, SolidCraftEdit
     if (generation.current !== still) return;
     if (before?.up_axis !== 'y') await bounded(sdk.execute('view.home', {}), MODEL_WORK_MS, tr('notReady')).catch(() => undefined);
     if (generation.current !== still) return;
-    savedRevision.current = revisionKey(await bounded(sdk.request('document.revision'), MODEL_WORK_MS, tr('notReady')));
+    const openingTracker = tracker.current;
+    let openingRevision = await bounded(sdk.request('document.revision'), MODEL_WORK_MS, tr('notReady'));
+    if (generation.current !== still) return;
+    // Let recomputation after import/kept-frame activation settle before freezing the base.
+    let quiet = 0;
+    for (let attempts = 0; quiet < 2 && attempts < 12; attempts++) {
+      await wait(500);
+      if (generation.current !== still) return;
+      const next = await bounded(sdk.request('document.revision'), MODEL_WORK_MS, tr('notReady'));
+      if (generation.current !== still) return;
+      quiet = revisionKey(next) === revisionKey(openingRevision) ? quiet + 1 : 0;
+      openingRevision = next;
+    }
+    savedRevision.current = revisionKey(openingRevision);
     if (generation.current !== still) return;
     lastObservedRevision.current = savedRevision.current;
+    let openingExport: any = null;
+    try {
+      if (warmOpening.current) throw new Error('warm baseline already exists');
+      // A whole assembly is only looked at, so nothing is compared with it later.
+      if (design.current?.whole) throw new Error('no baseline for a whole assembly');
+      openingExport = await bounded(sdk.request('document.export'), MODEL_WORK_MS, tr('notReady'));
+      if (generation.current !== still) return;
+      const after = await bounded(sdk.request('document.revision'), MODEL_WORK_MS, tr('notReady'));
+      if (generation.current !== still) return;
+      if (revisionKey(after) !== savedRevision.current) openingExport = null;
+    } catch { /* an unverified baseline fails closed */ }
+    if (generation.current !== still || openingTracker !== tracker.current) return;
+    if (warmOpening.current) {
+      openingTracker.observe(openingRevision);
+      savedRevision.current = openingTracker.savedRevision;
+      lastObservedRevision.current = revisionKey(openingRevision);
+    } else openingTracker.opened(openingRevision, quiet === 2 ? openingExport : null);
+    warmOpening.current = false;
+    if (activePackedKey.current) trackersByFrame.current.set(activePackedKey.current, tracker.current);
+    if (generation.current !== still) return;
     await refresh(sdk, still);
     if (generation.current === still) { loadedWhole.current = !!design.current?.whole; if (activePackedKey.current) readyFrames.current.add(activePackedKey.current); sectionActive.current = sectionByFrame.current.get(activePackedKey.current) ?? false; page.current.onOrigin?.(loadedWhole.current ? 'whole' : 'own'); setPhase('ready'); setDirty(false); setPending(false); bindFrame(); }
   };
@@ -306,6 +345,8 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, SolidCraftEdit
       ? `${next.whole ? 'whole:' : 'own:'}${packedFrameKey({ modelId: next.packed.modelId, version: next.version, packed_sha256: next.packed.sha256 })}` : '';
     const warm = key ? framePool.current.get(key) : undefined;
     if (warm && 'link' in next && next.packed && !warm.dirty && readyFrames.current.has(key) && frames.current.has(warm.value)) {
+      tracker.current = trackersByFrame.current.get(key) ?? createDesignTracker();
+      warmOpening.current = trackersByFrame.current.has(key);
       activePackedKey.current = key;
       frame.current = frames.current.get(warm.value)!;
       packedBytes.current = null;
@@ -342,6 +383,7 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, SolidCraftEdit
       if (oldest && !(await framePool.current.release(oldest.key))) throw new Error(tr('unsaved'));
     }
     const id = ++nextFrameId.current;
+    tracker.current = createDesignTracker(); warmOpening.current = false;
     if (key && !(await framePool.current.acquire(key, id))) throw new Error(tr('unsaved'));
     activePackedKey.current = key;
     frameHandled.current = false;
@@ -473,7 +515,7 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, SolidCraftEdit
         if (!source || !running) { fail(e); return; }
         // The copy could not be opened: the stored design itself, once, in an editor started anew.
         void guarded(async (still) => {
-          const next = { title: item.title, version: item.version, text: await source() };
+          const next = { title: item.title, version: item.version, whole: item.whole, text: await source() };
           if (still !== generation.current) return;
           design.current = next;
           names.current = { given: next.title, own: nameIn(next.text) };
@@ -499,6 +541,7 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, SolidCraftEdit
         engineDownloadFinished.current = false;
         names.current = 'link' in next ? { given: next.packed ? keptName(next.packed.sha256, next.file) : (next.file ?? '').replace(/\.sc$/, ''), own: next.name } : { given: next.title, own: nameIn(next.text) };
         savedRevision.current = ''; lastObservedRevision.current = '';
+        tracker.current = createDesignTracker(); warmOpening.current = false;
         setDirty(false); setPending(false);
         activePackedKey.current = '';
         page.current.onParameters?.([], {});
@@ -521,9 +564,9 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, SolidCraftEdit
   React.useEffect(() => { mounted.current = true; return () => { mounted.current = false; generation.current += 1; packedTransport.current?.(); packedTransport.current = null; unbind(); releaseGuard(); }; }, []); // eslint-disable-line react-hooks/exhaustive-deps
   React.useEffect(() => { if (!loadedWhole.current) onChanged?.(dirty); }, [dirty]); // eslint-disable-line react-hooks/exhaustive-deps
   React.useEffect(() => { onState?.({ phase, busy, pending }); }, [phase, busy, pending]); // eslint-disable-line react-hooks/exhaustive-deps
-  React.useEffect(() => { if (dirty && activePackedKey.current) framePool.current.markDirty(activePackedKey.current); }, [dirty]);
+  React.useEffect(() => { if (activePackedKey.current) framePool.current.setDirty(activePackedKey.current, dirty || !!page.current.unsaved); }, [dirty, props.unsaved]);
   React.useEffect(() => {
-    if (openingNeedsGuard(dirty, !!props.unsaved, pending, busy, stage)) ensureGuard();
+    if (openingNeedsGuard(dirty, !!props.unsaved, false, busy && !loadedWhole.current, stage)) ensureGuard();
     else releaseGuard();
   }, [dirty, props.unsaved, busy, pending, stage, t]); // eslint-disable-line react-hooks/exhaustive-deps
   React.useEffect(() => {
@@ -545,16 +588,25 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, SolidCraftEdit
         void bounded(sdk.request('document.revision'), POLL_MS, POLL_LATE).then(async (reply) => {
           if (still !== generation.current) return;
           const key = revisionKey(reply);
+          const observation = tracker.current.observe(reply);
           if (key !== lastObservedRevision.current) {
             lastObservedRevision.current = key;
-            if (!loadedWhole.current) {
-              setDirty(key !== savedRevision.current);
-              if (key !== savedRevision.current) page.current.onChanged?.(true);
-            }
             await refresh(sdk, still);
+            if (still !== generation.current) return;
+          } else if (observation.stable && !loadedWhole.current) {
+            const result = await tracker.current.compare(
+              () => bounded(sdk.request('document.export'), POLL_MS, tr('notReady')),
+              () => bounded(sdk.request('document.revision'), POLL_MS, tr('notReady')),
+            );
+            if (still !== generation.current) return;
+            if (result !== null) {
+              setDirty(result); setPending(false);
+              if (result && key !== savedRevision.current) page.current.onChanged?.(true);
+              else page.current.onChanged?.(result);
+            }
           }
-          if (key === savedRevision.current) setPending(false);
-        }).catch((e) => { if (still === generation.current && message(e) !== POLL_LATE) page.current.onError?.(message(e)); })
+          if (key === savedRevision.current && !tracker.current.dirty) { setPending(false); setDirty(false); }
+        }).catch((e) => { if (still === generation.current && message(e) !== POLL_LATE) { setDirty(true); page.current.onChanged?.(true); page.current.onError?.(message(e)); } })
           .finally(() => { busyRef.current.free(mark); });
       } catch { busyRef.current.free(mark); }
     }, 1000);
@@ -572,9 +624,36 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, SolidCraftEdit
     const reply = await client().request('document.export');
     if (loadedWhole.current || still !== generation.current) throw new Error(tr('noRight'));
     if (reply?.format !== 'json' || typeof reply.text !== 'string') throw new Error(tr('exportFailed'));
-    return { ...reply, text: withOwnName(reply.text, names.current.given, names.current.own) };
+    return { ...reply, rawText: reply.text, text: withOwnName(reply.text, names.current.given, names.current.own) };
+  };
+  const verifyChanges = async (): Promise<boolean> => {
+    if (loadedWhole.current || phaseRef.current !== 'ready') return false;
+    const still = generation.current;
+    try {
+      const sdk = client();
+      const deadline = Date.now() + POLL_MS;
+      while (tracker.current.inFlight) { if (Date.now() > deadline) return true; await wait(50); if (still !== generation.current) return true; }
+      let revision = await bounded(sdk.request('document.revision'), POLL_MS, tr('notReady'));
+      if (still !== generation.current) return true;
+      const first = tracker.current.observe(revision);
+      if (first.changed) {
+        await wait(500);
+        if (still !== generation.current) return true;
+        revision = await bounded(sdk.request('document.revision'), POLL_MS, tr('notReady'));
+        if (still !== generation.current) return true;
+        if (tracker.current.observe(revision).changed) return true;
+      }
+      const result = await tracker.current.compare(
+        () => bounded(sdk.request('document.export'), POLL_MS, tr('notReady')),
+        () => bounded(sdk.request('document.revision'), POLL_MS, tr('notReady')),
+      );
+      if (still !== generation.current || result === null) return true;
+      setDirty(result); setPending(false); page.current.onChanged?.(result);
+      return result;
+    } catch { if (still === generation.current) { setDirty(true); page.current.onChanged?.(true); } return true; }
   };
   React.useImperativeHandle(ref, () => ({
+    verifyChanges,
     save: (note) => guarded(async (still) => {
       if (loadedWhole.current || !page.current.canEdit || !page.current.canSave) throw new Error(tr('noRight'));
       const reply = await exported();
@@ -582,8 +661,15 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, SolidCraftEdit
       const result = await page.current.save(reply.text, basedOn.current, note);
       if (still !== generation.current) return;
       basedOn.current = result.version;
-      if (activePackedKey.current) framePool.current.markDirty(activePackedKey.current);
+      if (activePackedKey.current) {
+        trackersByFrame.current.delete(activePackedKey.current);
+        framePool.current.detach(activePackedKey.current);
+        activePackedKey.current = '';
+        setRetained((all) => all.map((slot) => slot.id === frameKey ? { ...slot, key: '' } : slot));
+      }
       await client().request('document.saved', { revision: reply.revision });
+      if (still !== generation.current) return;
+      tracker.current.saved({ ...reply, text: reply.rawText });
       savedRevision.current = revisionKey(reply);
       lastObservedRevision.current = savedRevision.current;
       setDirty(false); setPending(false);
@@ -594,8 +680,25 @@ const SolidCraftEditor = React.forwardRef<SolidCraftEditorHandle, SolidCraftEdit
       const sdk = client();
       await sdk.execute('parameters.change', params);
       if (still !== generation.current) return;
-      setDirty(true);
-      await refresh(sdk, still);
+      try {
+        let current = await bounded(sdk.request('document.revision'), POLL_MS, tr('notReady'));
+        if (still !== generation.current) return;
+        tracker.current.observe(current);
+        await wait(500);
+        if (still !== generation.current) return;
+        current = await bounded(sdk.request('document.revision'), POLL_MS, tr('notReady'));
+        if (still !== generation.current) return;
+        if (tracker.current.observe(current).changed) { setPending(true); await refresh(sdk, still); return; }
+        const result = await tracker.current.compare(
+          () => bounded(sdk.request('document.export'), POLL_MS, tr('notReady')),
+          () => bounded(sdk.request('document.revision'), POLL_MS, tr('notReady')),
+        );
+        if (still === generation.current && result !== null) { setDirty(result); setPending(false); }
+        await refresh(sdk, still);
+      } catch (error) {
+        if (still === generation.current) { setDirty(true); page.current.onChanged?.(true); }
+        throw error;
+      }
     }),
     section: () => guarded(async (still) => {
       if (still !== generation.current || phaseRef.current !== 'ready' || !loadedWhole.current || page.current.canEdit || !page.current.look) throw new Error(tr('noRight'));

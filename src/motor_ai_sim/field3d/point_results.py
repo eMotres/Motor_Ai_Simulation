@@ -8,6 +8,7 @@ from typing import Any, Mapping
 from motor_ai_sim import json_store
 from motor_ai_sim.field3d import card2d, compare, coupled_result, inputs, run_format
 from motor_ai_sim.json_store import StoreUnreadable
+from motor_ai_sim.shaft_convention import has_marker
 
 FILE = "field3d_points.json"
 KNOWN_MISSING = frozenset({"leads_and_star", "bolts_and_holders", "bearing_card", "cooling", "current_harmonics", "inside_air"})
@@ -589,6 +590,8 @@ def resolve_name(die: str, config: str, name: str, die_doc: Mapping[str, Any], c
 def _two_d(duty: Mapping[str, Any], key: str) -> float | None:
     summary = duty.get("summary") or {}
     result = duty.get("result") or {}
+    if key in ("T_shaft_Nm", "efficiency_pct") and not (has_marker(summary) or has_marker(result)):
+        return None                                      # an older record counts the losses elsewhere: nothing to compare with
     if key == "demag.loss_pct":
         value = (summary.get("demag") or result.get("demag") or {}).get("loss_pct")
     elif key == "loss_w":

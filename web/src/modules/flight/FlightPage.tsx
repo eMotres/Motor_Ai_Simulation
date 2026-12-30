@@ -9,10 +9,8 @@ import HelpTip from '../../components/common/HelpTip';
 import { useRememberedView } from '../../lib/useRememberedView';
 import { flightApi } from './api';
 import FlightCharts from './FlightCharts';
-import { SOURCES, defaultEditor, placeholderKeys, toBody, validateEditor, type FlightEditor } from './plain';
+import { SOURCES, chooseMotor, defaultEditor, motorKey, placeholderKeys, reconcileOptions, toBody, validateEditor, type FlightEditor } from './plain';
 import type { BatchState, FlightOptions, FlightRun, FrameKey, FrameSource } from './types';
-
-const motorKey = (die: string | null, config: string | null, card: string | null, kind: string | null) => [die ?? '', config ?? '', card ?? '', kind ?? ''].join('\u0001');
 
 const SRC_COLOR: Record<FrameSource, string> = { placeholder: '#f59e0b', measured: '#34d399', cad: '#38bdf8' };
 
@@ -36,10 +34,9 @@ export default function FlightPage() {
   // a remembered selection that the picker now marks unusable (or no longer lists) is dropped, never flown by surprise
   useEffect(() => {
     if (!opts) return;
-    const m = opts.motors.find((x) => motorKey(x.die, x.config, x.card_id, x.kind) === motorKey(ed.die, ed.config, ed.cardId, ed.motorKind));
-    const badMotor = (ed.die || ed.config || ed.cardId) && (!m || !!m.unusable);
-    const badProp = ed.propId && !opts.propellers.some((p) => p.id === ed.propId);
-    if (badMotor || badProp) setEd({ ...ed, ...(badMotor ? { die: '', config: '', cardId: '', motorKind: '' } : {}), ...(badProp ? { propId: '' } : {}) });
+    const next = reconcileOptions(ed, opts);
+    if (next.propId !== ed.propId || next.die !== ed.die || next.config !== ed.config || next.cardId !== ed.cardId ||
+        next.motorKind !== ed.motorKind || next.vRef !== ed.vRef) setEd(next);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [opts]);
 
@@ -112,7 +109,7 @@ export default function FlightPage() {
       <Paper sx={{ p: 1.5, display: 'flex', flexDirection: 'column', gap: 1.25 }}>
         <Typography sx={{ fontWeight: 700, fontSize: 14 }}>{t('vehicle')}</Typography>
         <TextField select size="small" label={t('motor')} value={ed.die || ed.config || ed.cardId ? motorKey(ed.die, ed.config, ed.cardId, ed.motorKind) : ''} error={!!bad.motor}
-          onChange={(e) => { const m = (opts?.motors ?? []).find((x) => motorKey(x.die, x.config, x.card_id, x.kind) === String(e.target.value)); if (m) setEd({ ...ed, die: m.die ?? '', config: m.config ?? '', cardId: m.card_id ?? '', motorKind: m.kind }); }}
+          onChange={(e) => { const m = (opts?.motors ?? []).find((x) => motorKey(x.die, x.config, x.card_id, x.kind) === String(e.target.value)); if (m) setEd(chooseMotor(ed, m)); }}
           InputLabelProps={{ shrink: true }}>
           {(opts?.motors ?? []).map((m) => <MenuItem key={motorKey(m.die, m.config, m.card_id, m.kind)} value={motorKey(m.die, m.config, m.card_id, m.kind)} disabled={!!m.unusable}>{m.name}{m.kind !== 's1' ? ` · ${t(`motorKind.${m.kind}`)}` : ''}{m.application === null ? ` · ${t('applicationNotSet')}` : ''}{m.unusable ? ` — ${m.unusable}` : ''}</MenuItem>)}
         </TextField>

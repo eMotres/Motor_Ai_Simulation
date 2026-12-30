@@ -8,7 +8,7 @@
   "applicationNotSet": "application not set",
   "propeller": "Propeller",
   "vRef": "Map bus voltage",
-  "vRefTip": "The bus voltage the stored motor map stands for. With it, the voltage limit of the real pack scales the speed range of the motor; without it, the voltage limit is not modelled and the run says so.",
+  "vRefTip": "The bus voltage the stored motor map was made for, filled in from the map. The battery voltage scales the speed limit from it. Empty uses the map's own voltage; a motor model without one is flown without a voltage limit and the run says so.",
   "frame": "Frame",
   "layout": "Rotor layout",
   "layoutName": {

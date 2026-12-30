@@ -68,3 +68,44 @@ if (P) {
     assert.ok(P.validateEditor(P.defaultEditor()));
   });
 }
+
+test('motor selection fills the map voltage and estimates clear it', () => {
+  assert.ok(P);
+  const e = { ...P.defaultEditor(), vRef: '17', cells: '4' };
+  const map = { die: 'Test die', config: 'Map', card_id: null, kind: 's1', map_bus_v: 44 };
+  const selected = P.chooseMotor(e, map);
+  assert.equal(selected.vRef, '44');
+  assert.equal(selected.cells, '4');
+  const typed = { ...selected, vRef: '33' };
+  assert.equal(P.chooseMotor(typed, { ...map, die: null, config: null, card_id: 'card', kind: 'estimate', map_bus_v: null }).vRef, '');
+  assert.equal(P.chooseMotor(typed, { ...map, config: 'Duty', kind: 'duties', map_bus_v: null }).vRef, '');
+  assert.equal(P.chooseMotor(typed, { ...map, config: 'No voltage', map_bus_v: null }).vRef, '');
+});
+
+test('remembered empty voltage hydrates after options; typed value and battery edits stay', () => {
+  assert.ok(P);
+  const map = { die: 'Test die', config: 'Map', card_id: null, kind: 's1', map_bus_v: 44, unusable: null };
+  const opts = { motors: [map], propellers: [{ id: 'P' }] };
+  const remembered = { ...P.defaultEditor(), die: 'Test die', config: 'Map', motorKind: 's1', propId: 'old', vRef: '' };
+  const hydrated = P.reconcileOptions(remembered, opts);
+  assert.equal(hydrated.vRef, '44');
+  assert.equal(hydrated.propId, '');
+  assert.equal(P.reconcileOptions({ ...remembered, vRef: '33' }, opts).vRef, '33');
+  const changedBattery = { ...hydrated, cells: '2' };
+  assert.equal(changedBattery.vRef, '44');
+  assert.equal(P.toBody({ ...changedBattery, propId: 'P' }).vehicle.motor.v_ref, 44);
+  const userCleared = { ...changedBattery, vRef: '' };
+  assert.equal(userCleared.vRef, '');
+  assert.equal('v_ref' in P.toBody({ ...userCleared, propId: 'P' }).vehicle.motor, false);
+  const vanishedCard = { ...remembered, die: '', config: '', cardId: 'vanished', motorKind: 'estimate' };
+  assert.equal(P.reconcileOptions(vanishedCard, opts).cardId, '');
+});
+
+test('page wires options reconciliation once and battery edits use the ordinary field setter', () => {
+  const page = src('FlightPage.tsx');
+  assert.match(page, /setEd\(chooseMotor\(ed, m\)\)/);
+  assert.match(page, /const next = reconcileOptions\(ed, opts\)/);
+  assert.match(page, /\}, \[opts\]\)/);
+  assert.match(page, /\{field\('cells', t\('cells'\)\)\}/);
+  assert.match(page, /next\.cardId !== ed\.cardId/);
+});

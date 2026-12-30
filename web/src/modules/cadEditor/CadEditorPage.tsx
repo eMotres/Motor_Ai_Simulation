@@ -312,14 +312,16 @@ export default function CadEditorPage() {
         <Typography variant="subtitle2">{tr('title')}</Typography>
         {phase === 'idle' && <Typography>{tr('fetchOnce')}</Typography>}
         {error && <Alert severity="error">{error}</Alert>}
-        {preparingOpen?.id === selected && <Box data-testid="admin-packed-preparing" sx={{ fontSize: 13 }}>
-          {tr('packedPreparingSeconds', { seconds: preparingSeconds })} {preparingOpen.shown && tr('showingWhilePreparing', { version: preparingOpen.shown })}
+        {preparingOpen?.id === selected && <Box data-testid="admin-packed-preparing" sx={{ fontSize: 13, display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 0.5 }}>
+          {preparingOpen.shown !== null
+            ? tr('showingWhilePreparing', { target: preparingOpen.target, seconds: preparingSeconds, shown: preparingOpen.shown })
+            : tr('packedPreparingSeconds', { target: preparingOpen.target, seconds: preparingSeconds })}
           <Button size="small" data-testid="admin-open-anyway" disabled={busy || phase === 'opening'} onClick={() => void (async () => {
             if (!(await mayDiscard())) return;
             confirmedSelection.current = true;
             allowLargeSource.current = `${preparingOpen.id}:${preparingOpen.target}`;
             setPreparingOpen(null); setWish({ version: preparingOpen.target });
-          })()}>{tr('openAnyway')}</Button>
+          })()}>{tr('openAnyway', { target: preparingOpen.target })}</Button>
         </Box>}
         <Typography variant="h6">{tr('parameters')}</Typography>
         <Select size="small" fullWidth value={selected} disabled={busy || loading} onChange={(e) => select(e.target.value)}>

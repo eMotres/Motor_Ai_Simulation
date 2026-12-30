@@ -780,13 +780,6 @@ const ProjectCadModelsInner: React.FC<{ projectId: string; first: CadModelList; 
   const mark = versionMark({ shown: displayedVersion, newest, pinned: pinnedVersion !== null, unsaved: localUnsaved });
   const controls = <>
       {navigation}
-      {waitingForPacked && <Box data-testid="cad-packed-preparing" sx={{ display: 'flex', alignItems: 'center', whiteSpace: 'nowrap', gap: 0.5, fontSize: 12.5 }}>
-        {t('cad.packedPreparing', { seconds: preparingSeconds })}{waitingForPacked.shown !== null && ` ${t('cad.showingWhilePreparing', { version: waitingForPacked.shown })}`}
-        <Button size="small" sx={btn} disabled={working || state.busy} onClick={() => void run(async () => {
-          if (!(await drop())) return;
-          openStored(waitingForPacked.key, waitingForPacked.target);
-        })} data-testid="cad-open-anyway">{t('cad.openAnyway')}</Button>
-      </Box>}
       {!waitingForPacked && withoutCopy === `${selectionKey}:${basedOn}` && state.phase !== 'ready' && <Typography data-testid="cad-without-copy" sx={{ fontSize: 12.5, whiteSpace: 'nowrap' }}>{t('cad.withoutCopy')}</Typography>}
       {!navigationChild && list.models.length > 0 && <Select size="small" value={picked} disabled={working || navigationBusy} onChange={(e) => void pick(String(e.target.value))} inputProps={{ 'aria-label': t('cad.model') }} sx={{ minWidth: 90, flexShrink: 1 }}>
         {list.models.map((m) => <MenuItem key={m.id} value={m.id} sx={{ fontSize: 13 }}>{m.title}</MenuItem>)}
@@ -832,6 +825,15 @@ const ProjectCadModelsInner: React.FC<{ projectId: string; first: CadModelList; 
 
   return <Box ref={place} data-testid="project-cad" sx={{ display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0 }}>
     {row ? createPortal(controls, row) : <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'nowrap', overflowX: 'auto', minWidth: 0 }}>{controls}</Box>}
+    {waitingForPacked && <Box data-testid="cad-packed-preparing" sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', minWidth: 0, maxWidth: '100%', gap: 0.5, fontSize: 12.5 }}>
+      {waitingForPacked.shown !== null
+        ? t('cad.showingWhilePreparing', { target: waitingForPacked.target, seconds: preparingSeconds, shown: waitingForPacked.shown })
+        : t('cad.packedPreparing', { target: waitingForPacked.target, seconds: preparingSeconds })}
+      <Button size="small" sx={{ ...btn, whiteSpace: 'normal' }} disabled={working || state.busy} onClick={() => void run(async () => {
+        if (!(await drop())) return;
+        openStored(waitingForPacked.key, waitingForPacked.target);
+      })} data-testid="cad-open-anyway">{t('cad.openAnyway', { target: waitingForPacked.target })}</Button>
+    </Box>}
     {offline && !error && <Alert severity="error" sx={{ fontSize: 12.5 }}>{t('cad.offline', { why: offline })}</Alert>}
     {error && <Alert severity="error" onClose={() => setError('')} sx={{ fontSize: 12.5 }} action={basedOn > 0 && origin === 'own' && editorMounted && localUnsaved
       ? <Button size="small" color="inherit" sx={btn} onClick={() => void keepAsFile()}>{t('cad.keepFile')}</Button> : undefined}>{error}</Alert>}

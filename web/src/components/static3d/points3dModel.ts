@@ -2,6 +2,8 @@ import { BEARING_RINGS_APART_K, type BearingRing } from './run3dModel.ts';
 
 export type Words = (key: string, vars?: Record<string, unknown>) => string;
 export type PointChange = { key: string; part?: string | null; from: unknown; to: unknown; unit?: string };
+/** A card of the library that says something else today than when the result was calculated: `what` are the changed groups, or `gone`. */
+export type OtherCard = { part: string; card: string; what: string[] };
 export type AssumedRow = { what: string; value?: number | null; unit?: string | null; source?: string; parts?: string[] };
 
 export const kindText = (kind: string, t: Words): string => t(`points.kinds.${kind}`, { defaultValue: kind });
@@ -51,6 +53,13 @@ export const dateText = (iso: string | null | undefined, language?: string): str
   return at && !Number.isNaN(at.getTime())
     ? at.toLocaleString(language || undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—';
 };
+
+/** The line about the cards that have other values now. */
+export const cardsText = (cards: OtherCard[] | null | undefined, t: Words): string => cards?.length
+  ? t('points.cards', { list: cards.map((c) => t('points.card.row', {
+    part: t(`matPart.${c.part}`, { defaultValue: t(`points.card.part.${c.part}`, { defaultValue: c.part }) }), card: c.card,
+    what: c.what.map((w) => t(`points.card.what.${w}`, { defaultValue: w })).join(', '),
+  })).join('; ') }) : '';
 
 export const markUnit = (key: string): string => key.endsWith('_C') ? '°C' : key.endsWith('_V') ? 'V' : key.endsWith('_pct') ? '%' : '';
 export const markText = (mark: { key: string; value: number; limit: number }, t: Words): string => {

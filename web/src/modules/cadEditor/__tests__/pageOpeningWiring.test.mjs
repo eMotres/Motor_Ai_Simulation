@@ -5,10 +5,13 @@ import { readFileSync } from 'node:fs';
 const project = readFileSync(new URL('../../../components/model3d/ProjectCadModels.tsx', import.meta.url), 'utf8');
 const admin = readFileSync(new URL('../CadEditorPage.tsx', import.meta.url), 'utf8');
 
-test('both opening paths let a version-scoped stored design through, by itself when no copy will come', () => {
+test('empty opening may retry its stored design; an already shown version only gets an Open offer', () => {
   assert.match(project, /const source = async \(n: number\)[\s\S]*?needsPackedCopy\(sourceSize\(n\), allowLargeSource\.current === `\$\{key\}:\$\{n\}`\)/);
   assert.match(project, /openStored\(waitingForPacked\.key, waitingForPacked\.target\)/);
   assert.match(project, /openWithoutCopy\([\s\S]{0,120}?\) openStored\(key, target\)/);
+  assert.match(project, /if \(checking \|\| shown !== null \|\| document\.hidden\) return;/);
+  assert.match(project, /shown === null && openWithoutCopy/);
+  assert.match(project, /data-testid="cad-latest"/);
   assert.match(admin, /made\?\.packed_state === 'failed'/);
   assert.match(admin, /const source = async \(\)[\s\S]*?needsPackedCopy\(displayed\.size, allowLargeSource\.current === `\$\{id\}:\$\{displayed\.version\}`\)/);
   assert.match(admin, /allowLargeSource\.current = `\$\{preparingOpen\.id\}:\$\{preparingOpen\.target\}`/);

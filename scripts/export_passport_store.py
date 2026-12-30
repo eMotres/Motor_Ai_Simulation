@@ -22,6 +22,7 @@ def export(src: Path) -> Path:
     die, cfg = str(mach["die"]), str(mach["configuration"])
     slim = {
         "schema": rec.get("schema"),
+        "angle_rule": rec.get("angle_rule"),
         "machine": mach,
         "source": str(src.relative_to(ROOT)).replace("\\", "/") if src.is_relative_to(ROOT) else src.name,
         "pwm_variants": [v for v in rec.get("pwm_variants", [])

@@ -166,6 +166,8 @@ def line_chart(series: Sequence[Mapping[str, Any]], *, xlab: str, ylab: str,
     def Y(y):
         return T + (1 - (y - y0) / (y1 - y0 or 1)) * ph
     o = [f'<svg viewBox="0 0 {w} {h}" role="img" aria-label="{esc(title or ylab)}">']
+    if title:
+        o.append(f'<title>{esc(title)}</title>')
     for t in _nice(x0, x1):
         if x0 - 1e-9 <= t <= x1 + 1e-9:
             o.append(f'<line class="gr" x1="{X(t):.1f}" y1="{T}" x2="{X(t):.1f}" y2="{T + ph}"/>'

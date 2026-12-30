@@ -224,7 +224,9 @@ function PointRow({ label, p }: { label: string; p: Point | null | undefined }) 
       <TableCell sx={CELL}>{p.motor_eta != null ? fmt(100 * p.motor_eta, 1) : '-'}</TableCell>
       <TableCell sx={CELL}>{p.T_winding_C != null ? fmt(p.T_winding_C, 0) : '-'}</TableCell>
       <TableCell sx={CELL}>{fmt(p.tip_mach, 2)}</TableCell>
-      <TableCell sx={CELL}>{p.verification ? t(`propMissionCheckVal_${p.verification}`, { defaultValue: p.verification }) : '-'}</TableCell>
+      <TableCell sx={CELL}>{p.angle_unverified
+        ? <Tooltip title={t('angleUnverifiedTip')}><Chip size="small" color="warning" label={t('propMissionCheckVal_unverified')} /></Tooltip>
+        : p.verification ? t(`propMissionCheckVal_${p.verification}`, { defaultValue: p.verification }) : '-'}</TableCell>
     </TableRow>
   );
 }

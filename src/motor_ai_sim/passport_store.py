@@ -73,10 +73,35 @@ _CACHE: Dict[str, Tuple[Tuple[int, int], Dict[str, Any]]] = {}
 
 def _slim(rec: Dict[str, Any]) -> Dict[str, Any]:
     vs = [v for v in (rec.get("pwm_variants") or []) if _usable(v)]
+    stale = (str(rec.get("angle_rule") or "") != "best"
+             and (_has_old_weakening(rec)
+                  or _has_legacy_match_status(rec.get("propeller_match"))
+                  or _has_legacy_match_status(rec.get("s1_rating"))))
     return {"pwm_variants": vs,
             "build": rec.get("build") if isinstance(rec.get("build"), dict) else None,
             # a v1 passport record = a FULL passport card (the pilot's schema tag)
-            "full": str(rec.get("schema") or "").startswith("passport-v1")}
+            "full": str(rec.get("schema") or "").startswith("passport-v1"),
+            **({"superseded": {"reason": "before_best_angle"}} if stale else {})}
+
+def _has_old_weakening(value: Any) -> bool:
+    if isinstance(value, dict):
+        if value.get("mode") == "field weakening" or value.get("gamma_mode") == "field weakening":
+            return True
+        return any(_has_old_weakening(v) for v in value.values())
+    if isinstance(value, list):
+        return any(_has_old_weakening(v) for v in value)
+    return False
+
+
+def _has_legacy_match_status(value: Any) -> bool:
+    """Stored match values, including nested curve cells; keys alone are not points."""
+    if isinstance(value, dict):
+        if value.get("fw_floor") is True or value.get("deeper_fw") is True:
+            return True
+        return any(_has_legacy_match_status(v) for v in value.values())
+    if isinstance(value, list):
+        return any(_has_legacy_match_status(v) for v in value)
+    return value in ("deeper_fw", "fw_floor") if isinstance(value, str) else False
 
 
 def _read(f: Path) -> Optional[Dict[str, Any]]:
@@ -113,6 +138,10 @@ def _records() -> List[Tuple[str, str, Dict[str, Any]]]:
         for f in sorted(die_dir.glob("*.json")):
             rec = _read(f)
             if rec is not None:
+                if rec.get("superseded"):
+                    from motor_ai_sim import config_archive
+                    if config_archive.is_archived(die_dir.name, f.stem):
+                        rec = {k: v for k, v in rec.items() if k != "superseded"}
                 out.append((die_dir.name, f.stem, rec))
     return out
 
@@ -198,7 +227,10 @@ def card_of(card_name: Optional[str], length_mm: Optional[float] = None
     hit = _pick(card_name, length_mm)
     if hit is None or not hit[2].get("full"):
         return None
-    return {"die": hit[0], "config": hit[1], "date": str(hit[2].get("date") or "")}
+    out = {"die": hit[0], "config": hit[1], "date": str(hit[2].get("date") or "")}
+    if hit[2].get("superseded"):
+        out["superseded"] = hit[2]["superseded"]
+    return out
 
 
 def attach(motors: List[Dict[str, Any]]) -> None:

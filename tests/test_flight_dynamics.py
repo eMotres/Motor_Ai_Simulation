@@ -210,6 +210,31 @@ def test_the_run_reports_extrapolated_map_steps():
     assert out["motor"]["regeneration_modelled"] is False
 
 
+def test_s1_electrical_refuses_speed_above_the_cap_without_a_held_value():
+    from motor_ai_sim.flight.models import S1Motor
+    from tests.test_propeller_mission import _raw
+    motor = S1Motor(_raw(), v_ref=22.0)
+    last = motor.electrical(motor.rpm_max * math.pi / 30.0, 0.01, 22.0)
+    missing = motor.electrical(1.01 * motor.rpm_max * math.pi / 30.0, 0.01, 22.0)
+    assert last["P_elec_W"] is not None
+    assert missing == {"I_phase_A": None, "P_elec_W": None, "P_loss_W": None,
+                       "extrapolated": True, "reason": "voltage"}
+    assert motor.max_torque(1.01 * motor.rpm_max * math.pi / 30.0, 22.0) is None
+    assert motor.summary()["angle_unverified"] is True
+
+
+def test_s1_speed_curve_ends_at_an_unusable_interior_row(monkeypatch):
+    from motor_ai_sim.flight.models import S1Motor
+    from tests.test_propeller_mission import _raw
+    original = S1Motor._max_torque_rpm
+    monkeypatch.setattr(S1Motor, "_max_torque_rpm",
+                        lambda self, rpm: None if rpm >= self.rpm_max / 2 else original(self, rpm))
+    motor = S1Motor(_raw(), v_ref=22.0)
+    assert motor._rpm[-1] < motor.rpm_max / 2
+    missing = motor.electrical(motor.rpm_max * math.pi / 30.0 * 0.75, 0.01, 22.0)
+    assert missing["P_elec_W"] is None and missing["reason"] == "loss_data"
+
+
 def test_a_mission_motor_is_resolved_like_the_mission_tab_and_an_estimate_is_labelled(monkeypatch):
     from motor_ai_sim import propeller_mission_api as pma
     from motor_ai_sim.routes import flight as rf

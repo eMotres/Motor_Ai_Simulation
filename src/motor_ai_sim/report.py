@@ -6094,7 +6094,7 @@ def duty_warnings(ctx: Dict[str, Any]) -> List[Dict[str, Any]]:
         out.append(_warn(
             "voltage_headroom", duty, "Line voltage, waveform peak",
             ctx.get("v_line_peak_v"), ctx.get("v_pack_min_v"), "V",
-            "Voltage capability at the empty pack: fewer turns, field weakening at this point, or a higher "
+            "Voltage capability at the empty pack: fewer turns, another connection, a strip, or a higher "
             "minimum pack voltage. Device and insulation stress is the pack maximum plus switching transients.",
             note="limit = the pack minimum; value = the solved line waveform peak, "
                  "2-D peak × k_3d,V"
@@ -6118,7 +6118,7 @@ def duty_warnings(ctx: Dict[str, Any]) -> List[Dict[str, Any]]:
         ctx.get("v_line_fund_v"), ctx.get("v_mod_ceiling_v"), "V",
         "Past the ceiling a two-level bridge cannot make this fundamental at "
         "all: the current controller saturates and the torque collapses. Fewer "
-        "turns, a pack with a higher minimum voltage, more field weakening at "
+        "turns, a pack with a higher minimum voltage, another connection, or a strip at "
         "this point, or a modulation with a higher ceiling (overmodulation up "
         "to six-step, paid for in low-order harmonic current and losses).",
         note=("limit = %s x %s (%s), i.e. modulation index "

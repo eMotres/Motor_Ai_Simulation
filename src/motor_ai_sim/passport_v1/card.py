@@ -359,11 +359,11 @@ def build_record(od: Path, snap: Mapping[str, Any], st: Mapping[str, Any], *,
     for which in ("min", "nom", "max"):
         vdc = float(snap["battery"]["v_" + which])
         vl = PM.v_phase_limit(vdc, m)
-        nb = hm.max_speed(R_hot, vl, I0, gamma_max=float(hm.gamma_mtpa(I0)) + 1e-9)
+        nb = hm.max_speed(R_hot, vl, I0)
         env[which] = {
             "v_dc": vdc, "v_phase_limit_V": vl,
             "base_speed_rated_I_rpm": nb,
-            "max_speed_I0_rpm": hm.max_speed(R_hot, vl, I0),
+            "max_speed_I0_rpm": nb,
             "max_speed_Ipk_rpm": hm.max_speed(R_hot, vl, I_pk),
             "rated_point": dict(zip(("gamma", "mode"),
                                     hm.operating_gamma(I0, n0, R_hot, vl))),
@@ -398,7 +398,8 @@ def build_record(od: Path, snap: Mapping[str, Any], st: Mapping[str, Any], *,
             blk["k_state"] = float(blk["T_Nm"]) / Tm_ if Tm_ else None
             grid.append({"plan": p, **blk})
         else:
-            grid.append({"plan": p, "status": "infeasible: " + str(p.get("mode"))})
+            grid.append({"plan": p, "reason": "voltage" if p.get("gamma") is None else "loss_data",
+                         "status": "infeasible: " + str(p.get("mode"))})
 
     def k_state_at(n, I):
         """k_state on the current row nearest I (rows are the grid currents),
@@ -422,15 +423,19 @@ def build_record(od: Path, snap: Mapping[str, Any], st: Mapping[str, Any], *,
     g_pk, how_pk = hm.operating_gamma(I_pk, n_pk, R_hot, vl_t)
     T_pk_map = hm.at_Ig(I_pk, g_pk)["T"] if g_pk is not None else None
     rows_grid = loss_rows(recs, st)
-    pk_loss = LS.interp_loss(n_pk, I_pk, rows_grid, R_hot)
+    pk_loss = (LS.interp_loss(n_pk, I_pk, rows_grid, R_hot)
+               if g_pk is not None else {"P_total_W": None})
     mech_pk = mech_of(n_pk)
-    k_pk = k_state_at(n_pk, I_pk)
+    k_pk = k_state_at(n_pk, I_pk) if g_pk is not None else None
     T_pk_for_eta = (T_pk_map * k_pk) if (T_pk_map is not None and k_pk) else None
     eff_pk = (LS.efficiency_shaft(T_pk_for_eta, n_pk, pk_loss["P_total_W"],
                                   float(mech_pk.get("P_W") or 0.0))
               if (T_pk_for_eta is not None and pk_loss.get("P_total_W")) else None)
     T_rated_map = float(m1["T_fem_vertex"])
     g_r, how_r = hm.operating_gamma(I0, n0, R_hot, vl_t)
+    if g_r is None or (rated_id and rated_id[0] in recs and
+                       abs(float(recs[rated_id[0]]["kw"]["gamma_deg"]) - g_r) > 0.25):
+        rated_blk = None
     T_rated_map_op = hm.at_Ig(I0, g_r)["T"] if g_r is not None else None
     kvc = kv_rpm_per_V_line(psi_pm_c, pp)
     kvh = kv_rpm_per_V_line(psi_pm_h, pp)
@@ -441,6 +446,7 @@ def build_record(od: Path, snap: Mapping[str, Any], st: Mapping[str, Any], *,
     labels_cold = list(STAGE1_LABELS) + ["COLD 20 °C magnets and winding"]
     labels_hot = list(STAGE1_LABELS) + ["HOT: magnets %.1f °C, winding %.1f °C" % (T_hot_m, T_hot_c)]
     card = {
+        "angle_rule": "best",
         "rated_point": {
             "rpm": n0, "I_rms": I0, "gamma_op": g_r, "gamma_mode": how_r,
             "bus": "v_%s (trajectory bus), m = %g" % (lp["bus"], m),
@@ -456,7 +462,7 @@ def build_record(od: Path, snap: Mapping[str, Any], st: Mapping[str, Any], *,
             "P_loss_em_W": _val(rated_blk and rated_blk["P_loss_em_W"], "W",
                                 "loss-grid FEM total (Cu DC+AC, iron, magnet, shaft)",
                                 rated_id, labels_hot),
-            "P_loss_leads_board_W": _val(P_leads_board_W, "W",
+            "P_loss_leads_board_W": _val(P_leads_board_W if g_r is not None else None, "W",
                                          "external 3-phase I²R loss in lead wires + phase board (outside motor)",
                                          [], labels_hot),
             "P_mech_W": _val(rated_blk and rated_blk["P_mech_W"], "W",
@@ -486,7 +492,8 @@ def build_record(od: Path, snap: Mapping[str, Any], st: Mapping[str, Any], *,
             "P_loss_em_W": _val(pk_loss.get("P_total_W"), "W",
                                 "loss-trajectory interpolation (per-group n^k, linear in I)",
                                 [], labels_hot, notes=pk_loss.get("notes")),
-            "P_mech_W": _val(mech_pk.get("P_W"), "W", "analytic", [], labels_hot),
+            "P_mech_W": _val(mech_pk.get("P_W") if g_pk is not None else None,
+                             "W", "analytic", [], labels_hot),
             "P_shaft_W": _val(eff_pk and eff_pk["P_shaft_W"], "W", "T_operating·w − P_mech", [],
                               labels_hot),
             "eta_shaft": _val(eff_pk and eff_pk["eta_shaft"], "-",
@@ -606,8 +613,8 @@ def build_record(od: Path, snap: Mapping[str, Any], st: Mapping[str, Any], *,
             w: {"base_speed_rated_I_rpm": env[w]["base_speed_rated_I_rpm"],
                 "max_speed_I0_rpm": env[w]["max_speed_I0_rpm"],
                 "max_speed_Ipk_rpm": env[w]["max_speed_Ipk_rpm"],
-                "method": "hot psi-map, V_ph = |R·i + jw·psi| ≤ m·V_dc/√3, FW to gamma 80° "
-                          "(grid limit), m = %g placeholder" % m}
+                "method": "hot psi-map at the best current angle, "
+                          "V_ph = |R·i + jw·psi| ≤ m·V_dc/√3, m = %g placeholder" % m}
             for w in env},
         "mechanical_speed_limit_rpm": {"value": lp["n_mech_limit_rpm"],
                                        "source": lp["n_mech_source"]},
@@ -729,7 +736,7 @@ def build_record(od: Path, snap: Mapping[str, Any], st: Mapping[str, Any], *,
             "interpolation": "Clough–Tocher C¹ in (i_d, i_q), isotropic scale = max |i|",
             "dq_identity_check_max_pct": max(dq_chk) if dq_chk else None,
             "reciprocity_asym_max": max(recip) if recip else None,
-            "refusal": "outside the convex hull or gamma > 80° (FW) → refused",
+            "refusal": "outside the characterised flux-map hull → refused",
         },
         "cold": {"mtpa": st["cold_mtpa"], "k_levels": k_levels,
                  "k_psi_noload_cold_over_hot": psi_pm_c / psi_pm_h,
@@ -743,9 +750,10 @@ def build_record(od: Path, snap: Mapping[str, Any], st: Mapping[str, Any], *,
                                        / math.hypot(*(lambda o: (o["psi_d"], o["psi_q"]))(
                                            hm.at(recs[k]["r"]["i_d_A"], recs[k]["r"]["i_q_A"])))),
                                    "note": "cold/hot |psi| at the same (i_d, i_q): the cold "
-                                           "voltage-limit / FW boundary factor (P21)"}
+                                           "voltage-limit flux-map factor (P21)"}
                                for k in recs
-                               if str(recs[k]["meta"].get("role", "")).startswith("cold fw")}},
+                               if str(recs[k]["meta"].get("role", "")).startswith(
+                                   ("cold fw", "cold flux map"))}},
         "demag": demag,
         "envelope": env,
         "loss_grid": {"plan": {k: v for k, v in lp.items() if k != "points"},

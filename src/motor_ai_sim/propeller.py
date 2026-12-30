@@ -699,7 +699,7 @@ def equilibrium_rpm(prop: Propeller, motor_rpm: Sequence[float], motor_torque_Nm
       * ``torque_equilibrium`` — a genuine crossing inside the table;
       * ``motor_speed_limit`` — the motor out-torques the propeller up to the
         last tabulated rpm, so the speed is capped by the table (voltage /
-        field-weakening limit), not by the propeller;
+        voltage limit), not by the propeller;
       * ``no_motor_torque`` — the motor torque is zero or negative at every
         tabulated rpm: nothing turns (rpm 0).
 

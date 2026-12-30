@@ -191,12 +191,11 @@ class S1Motor:
 
     Each speed row has its OWN torque nodes from 0 to 0.9999 of the largest torque the motor makes at that speed, so every node is a real
     S1 point (``propeller_mission.MotorCtx.point``); a node the S1 refuses is left out.  Below the first row the current and the losses
-    are held at the first row's (the speed is a few percent of the top).  Anything outside the map (torque above what the row can make,
-    no node usable) is NOT hidden: the call is answered by the nearest map value and counted in ``extrapolated_calls`` (the run reports
-    ``map_extrapolated_steps``); the current is never replaced by the cap.
+    are held at the first row's (the speed is a few percent of the top).  A speed beyond the last usable row has no electrical point.
+    Torque beyond the row's sampled nodes is counted in ``extrapolated_calls`` (the run reports ``map_extrapolated_steps``).
 
-    ``v_ref`` is the bus voltage the map stands for; the bus voltage of the flight scales the speed axis (back-EMF ~ speed), the
-    standard flux-weakening scaling.  Without a ``v_ref`` the voltage limit is NOT modelled and the summary says so."""
+    ``v_ref`` is the bus voltage the map stands for; the bus voltage of the flight scales the speed axis (back-EMF ~ speed).
+    Without a ``v_ref`` the voltage limit is not modelled and the summary says so."""
 
     def __init__(self, raw: Mapping[str, Any], ambient_c: float = 25.0, v_ref: Optional[float] = None, n_rpm: int = 16, n_q: int = 17):
         from motor_ai_sim import propeller_s1 as s1
@@ -208,6 +207,8 @@ class S1Motor:
         self.m, self.s1 = m, s1
         self.ambient_c = float(ambient_c)
         self.rpm_max = s1.speed_cap(m)
+        if self.rpm_max is None:
+            raise FlightError("motor model: voltage prevents every speed at the best current angle")
         self.i_max = s1.current_cap(m)
         w = m.get("winding") or {}
         ctx = pm.MotorCtx(raw, turns=int(w.get("turns") or 1), strip_mm=float(w.get("strip_thickness_mm") or 0.0), k=1.0, f=1.0,
@@ -230,8 +231,17 @@ class S1Motor:
         self.extrapolated_calls = 0
         self.nodes_refused = 0
         self.refusals: Dict[str, int] = {}
-        self._rpm = [self.rpm_max * (k + 1) / n_rpm for k in range(n_rpm)]
-        self._tmax = [self._max_torque_rpm(r) for r in self._rpm]
+        candidate_rpm = [self.rpm_max * (k + 1) / n_rpm for k in range(n_rpm)]
+        available = []
+        for r in candidate_rpm:
+            t = self._max_torque_rpm(r)
+            if t is None:
+                break  # an interior missing row ends the curve; never interpolate across it
+            available.append((r, t))
+        self._rpm = [r for r, _ in available]
+        self._tmax = [t for _, t in available]
+        if len(self._rpm) < 2:
+            raise FlightError("motor model: fewer than two usable speed rows")
         self._rows: List[List[Tuple[float, float, float]]] = []          # per row: (torque, current, losses)
         for r, tm in zip(self._rpm, self._tmax):
             row: List[Tuple[float, float, float]] = []
@@ -249,15 +259,15 @@ class S1Motor:
         if not any(self._rows):
             raise FlightError("motor model: the S1 model gave no usable point (every node was refused)")
 
-    def _max_torque_rpm(self, rpm: float) -> float:
+    def _max_torque_rpm(self, rpm: float) -> Optional[float]:
         s1, m = self.s1, self.m
-        best = 0.0
+        values = []
         for i in [float(x) for x in m["grid"]["I_A"]] + [self.i_max]:
             if i <= self.i_max:
                 t = s1.em_torque(m, rpm, i, self.ambient_c)
-                if t is not None and t > best:
-                    best = t
-        return best
+                if t is not None:
+                    values.append(t)
+        return max(values) if values else None
 
     @staticmethod
     def _bracket(xs, x):
@@ -272,10 +282,16 @@ class S1Motor:
         r = abs(omega) / RPM2RAD
         if self.v_ref:
             r *= self.v_ref / max(v_bus, 1e-6)
-        return min(r, self.rpm_max)
+        return r
 
-    def max_torque(self, omega: float, v_bus: float) -> float:
+    def max_torque(self, omega: float, v_bus: float) -> Optional[float]:
         r = self._scaled_rpm(omega, v_bus)
+        if r > self.rpm_max + 1e-9:
+            self.extrapolated_calls += 1
+            return None
+        if r > self._rpm[-1] + 1e-9:
+            self.extrapolated_calls += 1
+            return None
         if r <= self._rpm[0]:
             return self._tmax[0]
         k, x = self._bracket(self._rpm, r)
@@ -300,6 +316,13 @@ class S1Motor:
 
     def electrical(self, omega: float, q_Nm: float, v_bus: float) -> Dict[str, Any]:
         r = self._scaled_rpm(omega, v_bus)
+        if r > self.rpm_max + 1e-9:
+            self.extrapolated_calls += 1
+            return {"I_phase_A": None, "P_elec_W": None, "P_loss_W": None,
+                    "extrapolated": True, "reason": "voltage"}
+        if r > self._rpm[-1] + 1e-9:
+            return {"I_phase_A": None, "P_elec_W": None, "P_loss_W": None,
+                    "extrapolated": True, "reason": "loss_data"}
         q = abs(q_Nm)
         if r <= self._rpm[0]:
             ks, x = [0], 0.0
@@ -307,11 +330,11 @@ class S1Motor:
             k, x = self._bracket(self._rpm, r)
             ks = [k, k + 1]
         vals = [self._row_at(k, q) for k in ks]
-        vals = [v for v in vals if v is not None]
         ext = False
-        if not vals:                                            # no row had a usable node: counted, and the current is the cap only as a stated bound
+        if any(v is None for v in vals):
             self.extrapolated_calls += 1
-            return {"I_phase_A": self.i_max, "P_elec_W": abs(q_Nm * omega), "P_loss_W": 0.0, "extrapolated": True}
+            return {"I_phase_A": None, "P_elec_W": None, "P_loss_W": None,
+                    "extrapolated": True, "reason": "loss_data"}
         if len(vals) == 2:
             i = vals[0][0] + x * (vals[1][0] - vals[0][0])
             loss = vals[0][1] + x * (vals[1][1] - vals[0][1])
@@ -328,6 +351,7 @@ class S1Motor:
     def summary(self) -> Dict[str, Any]:
         return {"kind": "s1", "source": self.source, "labels": self.labels, "I_max_A": self.i_max, "rpm_max": self.rpm_max,
                 "voltage_limit_modelled": self.v_ref is not None, "map_ambient_c": self.ambient_c,
+                "angle_unverified": bool(self.m.get("angle_unverified")),
                 "map_nodes_refused": self.nodes_refused, "map_refusals": dict(self.refusals), "regeneration_modelled": False,
                 "estimate": self.estimate_label}
 

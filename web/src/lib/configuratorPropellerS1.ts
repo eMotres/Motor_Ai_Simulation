@@ -36,8 +36,10 @@ export interface S1Limit {
   extrapolated: boolean;
   power_estimated: boolean;
   below_loss_grid: boolean;
-  /** above the no-load voltage limit: the drive carries d-axis current at this speed */
-  fw_floor?: boolean;
+  /** Voltage check of the passing limit point. */
+  voltage?: { status?: 'ok' | 'infeasible' | 'unverified' } | null;
+  angle_unverified?: boolean;
+  loss_extrapolated?: boolean;
   /** false: the limit's slipstream lies outside the calibration anchors' range; null/absent: no range stated */
   calibration_in_range?: boolean | null;
   /** the scan ended still passing: `rpm` is a lower bound, `range_end` says why it stopped */
@@ -140,7 +142,7 @@ export interface S1Result {
   /** the model's bench ESC (null: the model carries none, the user must give the current) */
   external_esc_default?: S1ExternalEsc | null;
   /** the motor model: a thermal calibration is present when the lumped network was fitted to FEM */
-  model?: { thermal_calibration?: Record<string, unknown> | null };
+  model?: { thermal_calibration?: Record<string, unknown> | null; angle_unverified?: boolean };
 }
 
 const G0 = 9.80665;
@@ -226,11 +228,12 @@ const FLAG_KEYS: Record<string, string> = {
   prop_power_estimated: 'configurePropeller.s1FlagEstimated',
   below_loss_grid_speed: 'configurePropeller.s1FlagBelowGrid',
   below_loss_grid_current: 'configurePropeller.s1FlagBelowGridCurrent',
-  fw_floor: 'configurePropeller.s1FlagFwFloor',
+  loss_extrapolated: 'configurePropeller.s1FlagLossExtrapolated',
+  voltage: 'configurePropeller.s1FlagVoltage',
+  angle_unverified: 'configurePropeller.s1FlagAngleUnverified',
   pwm_omitted: 'configurePropeller.s1FlagPwmOmitted',
   pwm_unavailable: 'configurePropeller.s1FlagPwmUnavailable',
   mech_omitted: 'configurePropeller.s1FlagMechOmitted',
-  voltage_deeper_fw: 'configurePropeller.s1FlagVoltageFw',
   voltage_unverified: 'configurePropeller.s1FlagVoltageUnverified',
   demag_reference_only: 'configurePropeller.s1FlagDemagRef',
   demag_unknown: 'configurePropeller.s1FlagDemagUnknown',
@@ -244,13 +247,15 @@ export type S1Line =
       bindingKey: string; flagKeys: string[]; limit: S1Limit;
       /** the scan ended still passing: print ≥ rpm and the reason, never "up to" */
       lowerBound: boolean; rangeEndKey: string | null }
-  | { kind: 'none'; bindingKey: string };
+  | { kind: 'none'; bindingKey: string; reasonKey?: string; angleUnverifiedKey?: string };
 
 /** What the one Configure line says, or null when there is nothing to say (no answer yet, or an
  *  answer for another propeller / configuration than the one on screen — never a stale number). */
 export function s1Line(r: S1Result | null | undefined, propId: string | null, config: string | null): S1Line | null {
   if (!r || !propId || r.propeller_id !== propId || (config != null && r.config !== config)) return null;
-  if (!r.limit) return { kind: 'none', bindingKey: s1BindingKey(r.first_failure) };
+  if (!r.limit) return { kind: 'none', bindingKey: s1BindingKey(r.first_failure),
+    ...(r.first_failure === 'voltage' ? { reasonKey: 'configurePropeller.s1FlagVoltage' } : {}),
+    ...(r.model?.angle_unverified ? { angleUnverifiedKey: 'configurePropeller.s1FlagAngleUnverified' } : {}) };
   const L = r.limit;
   const flagKeys: string[] = [];
   if (Array.isArray(L.flags)) {
@@ -263,12 +268,15 @@ export function s1Line(r: S1Result | null | undefined, propId: string | null, co
     if (L.extrapolated) flagKeys.push('configurePropeller.s1FlagExtrapolated');
     if (L.power_estimated) flagKeys.push('configurePropeller.s1FlagEstimated');
     if (L.below_loss_grid) flagKeys.push('configurePropeller.s1FlagBelowGrid');
-    if (L.fw_floor) flagKeys.push('configurePropeller.s1FlagFwFloor');
+    if (L.angle_unverified) flagKeys.push('configurePropeller.s1FlagAngleUnverified');
+    if (L.loss_extrapolated) flagKeys.push('configurePropeller.s1FlagLossExtrapolated');
     if (r.model?.thermal_calibration) {
       flagKeys.push(L.calibration_in_range === false
         ? 'configurePropeller.s1FlagCalibratedOutside' : 'configurePropeller.s1FlagCalibrated');
     }
   }
+  if ((L.binding === 'voltage' || L.voltage?.status === 'infeasible')
+      && !flagKeys.includes('configurePropeller.s1FlagVoltage')) flagKeys.push('configurePropeller.s1FlagVoltage');
   if (!r.monotone) flagKeys.push('configurePropeller.s1FlagBands');
   const lowerBound = L.lower_bound === true || L.binding === 'speed_range';
   return { kind: 'limit', rpm: L.rpm, thrust_kgf: L.thrust_N / G0, shaft_W: L.shaft_power_W,

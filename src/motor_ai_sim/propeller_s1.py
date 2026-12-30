@@ -56,8 +56,7 @@ At every speed the converged point must also hold, besides the two temperatures:
   chosen board cooling class -> ``controller``;
 * the phase VOLTAGE at the MINIMUM pack voltage and the operating magnet
   temperature (the passport's hot psi-map, its PM flux shifted by k_psi(T_m),
-  R(T_w)): at the grid's operating angle, else at a deeper field-weakening angle
-  with more current (the losses then taken at that current), else ``voltage``;
+  R(T_w)): the best-current angle must fit, else ``voltage``;
 * the DEMAGNETISATION current limit at the operating magnet temperature (the
   passport's limit at its probe temperature, scaled by the magnet card's knee
   margin HcJ(T) vs the self-demagnetising field; ``demag_basis`` says when only
@@ -175,6 +174,38 @@ def load_model(die: str, config: str) -> Dict[str, Any]:
     return m
 
 
+def _best_angle_grid(m: Dict[str, Any]) -> None:
+    """Discard stored operating cells solved away from the lowest-speed angle.
+
+    Validation has already copied every table, so the file on disk is untouched.
+    A store export without both angle and flux data remains an unverified model.
+    """
+    g = m["grid"]
+    angles = g.get("gamma_deg")
+    if angles is None or m.get("psi_map") is None:
+        m["angle_unverified"] = True
+        return
+    m["angle_unverified"] = False
+    reference = angles[0]
+    for row_index, row in enumerate(angles):
+        for current_index, angle in enumerate(row):
+            base = reference[current_index]
+            if angle is None or base is None or abs(angle - base) > 0.25:
+                g["T_Nm"][row_index][current_index] = None
+                for table in g["loss_W"].values():
+                    table[row_index][current_index] = None
+    for drive in m.get("drives", {}).values():
+        for row_index, rpm in enumerate(drive["rpm"]):
+            for current_index, current in enumerate(drive["I_A"]):
+                stored, _ = grid_at(g["rpm"], g["I_A"], angles, rpm, current, kind="torque")
+                if stored is not None and abs(stored - _mtpa_gamma(m, current)) <= 0.25:
+                    continue
+                for key in ("pwm_extra_W", "controller_loss_W"):
+                    table = drive.get(key)
+                    if table is not None:
+                        table[row_index][current_index] = None
+
+
 def _num(v: Any) -> Optional[float]:
     try:
         x = float(v)
@@ -241,6 +272,9 @@ def validate_model(raw: Mapping[str, Any]) -> Dict[str, Any]:
     if not isinstance(raw, Mapping) or raw.get("schema") not in SCHEMAS:
         raise S1Error(f"model: schema must be one of {SCHEMAS}")
     m: Dict[str, Any] = {k: raw[k] for k in raw}
+    m.pop("_best_speed_cap", None)
+    m.pop("_best_speed_limits", None)
+    m.pop("_best_speed_cap_unreached", None)
     for k in ("R_phase_ohm", "R_temp_C", "magnet_ref_temp_C"):
         if _num(raw.get(k)) is None:
             raise S1Error(f"model: missing {k}")
@@ -274,6 +308,7 @@ def validate_model(raw: Mapping[str, Any]) -> Dict[str, Any]:
         m["external_esc"] = _external_esc_block(raw.get("external_esc"))
     if raw.get("psi_map") is not None:
         m["psi_map"] = _psi_map_of(raw.get("psi_map"))
+    _best_angle_grid(m)
     dm = raw.get("demag")
     if dm is not None:
         if not isinstance(dm, Mapping) or _num(dm.get("I_limit_A")) is None or _num(dm.get("ref_magnet_C")) is None:
@@ -595,10 +630,115 @@ def current_cap(m: Mapping[str, Any]) -> float:
     return min(top, lim) if lim else top
 
 
-def speed_cap(m: Mapping[str, Any]) -> float:
+def speed_cap(m: Mapping[str, Any]) -> Optional[float]:
+    if isinstance(m, dict) and m.get("_best_speed_cap_unreached"):
+        return None
+    if m.get("_best_speed_cap") is not None:
+        return float(m["_best_speed_cap"])
     top = float(m["grid"]["rpm"][-1])
     lim = _num((m.get("limits") or {}).get("rpm_max"))
-    return min(top, lim) if lim else top
+    if m.get("angle_unverified") or not m.get("psi_map"):
+        return min(top, lim) if lim else top
+    vm = m.get("voltage") or {}
+    mod, dc = _num(vm.get("m")), _num(vm.get("v_dc_grid"))
+    if not mod or not dc:
+        return min(top, lim) if lim else top
+    top = lim if lim else 2.0e5
+    from motor_ai_sim.best_angle import max_speed as best_max_speed
+    r = float(m["R_phase_ohm"])
+    temp = float(m["magnet_ref_temp_C"])
+    voltage = lambda current, gamma, rpm: _required_voltage(m, rpm, current, gamma, temp, r)
+    cap_i = current_cap(m)
+    current_axis = sorted(set([0.0, cap_i] + [float(x) for x in m["grid"]["I_A"] if x <= cap_i]))
+    candidates = [a + (b - a) * k / 16 for a, b in zip(current_axis, current_axis[1:]) for k in range(16)]
+    candidates.append(current_axis[-1])
+    speeds = [best_max_speed(lambda current: _mtpa_gamma(m, current), voltage,
+                             mod * dc / SQ3, current, top) for current in candidates]
+    feasible = [x for x in speeds if x is not None]
+    if not feasible:
+        if isinstance(m, dict):
+            m["_best_speed_cap_unreached"] = True
+        return None
+    result = max(feasible)
+    if isinstance(m, dict):
+        m["_best_speed_cap"] = result
+    return result
+
+
+def _required_voltage(m: Mapping[str, Any], rpm: float, current: float, gamma: float,
+                      magnet_c: float, r_phase: float) -> float:
+    value = phase_voltage(m, rpm, current, gamma, magnet_c, r_phase)
+    return value if value is not None else float("inf")
+
+
+def _best_cell(m: Mapping[str, Any], table: Sequence[Sequence[Optional[float]]],
+               rpm: float, current: float, kind: str) -> Tuple[Optional[float], bool]:
+    """A grid-column value through its exact best-angle voltage boundary.
+
+    The last two valid rows permit at most one speed step of loss extension.
+    Torque follows their linear speed slope.  No weakened cell is consulted.
+    """
+    g = m["grid"]
+    speeds, currents = g["rpm"], g["I_A"]
+    vm = m.get("voltage") or {}
+    mod, dc = _num(vm.get("m")), _num(vm.get("v_dc_grid"))
+    if m.get("angle_unverified") or not m.get("psi_map") or not mod or not dc:
+        value, _ = grid_at(speeds, currents, table, rpm, current, kind=kind)
+        return value, False
+    from motor_ai_sim.best_angle import max_speed as best_max_speed
+    voltage = lambda i, angle, speed: _required_voltage(
+        m, speed, i, angle, float(m["magnet_ref_temp_C"]), float(m["R_phase_ohm"]))
+    search_top = _num((m.get("limits") or {}).get("rpm_max")) or 2.0e5
+    if rpm > search_top + 1e-6:
+        return None, False
+    cache = m.setdefault("_best_speed_limits", {}) if isinstance(m, dict) else {}
+    if current not in cache:
+        cache[current] = best_max_speed(lambda i: _mtpa_gamma(m, i), voltage,
+                                        mod * dc / SQ3, current, search_top)
+    boundary = cache[current]
+    if boundary is None or rpm > boundary + 1e-6:
+        return None, False
+    if rpm <= speeds[-1]:
+        existing, _ = grid_at(speeds, currents, table, rpm, current, kind=kind)
+        if existing is not None:
+            return existing, False
+    def column(index: int) -> Tuple[Optional[float], bool]:
+        valid = [(s, row[index]) for s, row in zip(speeds, table) if row[index] is not None]
+        if not valid:
+            return None, False
+        if rpm <= valid[-1][0]:
+            vals = [[row[index]] for row in table]
+            v, _ = grid_at(speeds, [currents[index]], vals, rpm, currents[index], kind=kind)
+            return v, False
+        if len(valid) < 2:
+            return None, False
+        (s0, y0), (s1, y1) = valid[-2:]
+        last_index = next(k for k, s in enumerate(speeds) if s == s1)
+        step = speeds[min(last_index + 1, len(speeds) - 1)] - s1 if last_index + 1 < len(speeds) else s1 - speeds[last_index - 1]
+        if kind == "loss" and rpm > s1 + step + 1e-6:
+            return None, False
+        value = _along_speed(s0, y0, s1, y1, rpm, power_law=kind == "loss")
+        return max(value, 0.0) if kind == "loss" else value, kind == "loss"
+    if current <= currents[0]:
+        value, extrapolated = column(0)
+        if value is None:
+            return None, False
+        if kind == "torque":
+            value *= current / currents[0] if currents[0] else 1.0
+        return value, extrapolated
+    if current > currents[-1]:
+        return None, False
+    lo, hi = _bracket(currents, current)
+    if abs(current - currents[lo]) < 1e-9:
+        return column(lo)
+    if abs(current - currents[hi]) < 1e-9:
+        return column(hi)
+    a, ae = column(lo)
+    b, be = column(hi)
+    if a is None or b is None:
+        return None, False
+    weight = (current - currents[lo]) / (currents[hi] - currents[lo])
+    return a + (b - a) * weight, ae or be
 
 
 def floor_current(m: Mapping[str, Any], rpm: float) -> float:
@@ -620,7 +760,9 @@ def floor_current(m: Mapping[str, Any], rpm: float) -> float:
 
 def em_torque(m: Mapping[str, Any], rpm: float, I: float, t_magnet_c: float) -> Optional[float]:
     g = m["grid"]
-    t, _ = grid_at(g["rpm"], g["I_A"], g["T_Nm"], rpm, I, kind="torque", floors=g.get("I_floor_A"))
+    if floor_current(m, rpm) > 0:
+        return None
+    t, _ = _best_cell(m, g["T_Nm"], rpm, I, "torque")
     if t is None:
         return None
     return float(m["torque_factor"]) * t * flux_factor(m, t_magnet_c)
@@ -628,29 +770,39 @@ def em_torque(m: Mapping[str, Any], rpm: float, I: float, t_magnet_c: float) -> 
 
 def current_for_torque(m: Mapping[str, Any], rpm: float, need_Nm: float, t_magnet_c: float
                        ) -> Tuple[Optional[float], str]:
-    """``(I, status)``: the current that makes ``need_Nm`` at ``rpm``.
+    """Return the least current meeting torque, or a refusal reason.
 
-    ``status`` is ``ok``; ``current`` when the torque still rises at the current
-    cap and falls short there; ``voltage`` when the torque the speed allows peaks
-    below ``need_Nm`` (the grid's field-weakening cells at high speed collapse
-    the torque at high current) or the needed current lies in cells the passport
-    marks infeasible.  The SMALLEST current that makes the torque is returned
-    (the grid is walked segment by segment: torque is linear in I inside one).
-    Above the no-load voltage limit (``floor_current`` > 0) the walk starts at
-    the floor; ``fw_floor`` = the speed alone needs more current than the torque
-    does, and the floor current is returned (the d-axis current that holds the
-    voltage)."""
+    A stored floor above zero means the speed itself is unreachable.
+    """
     cap = current_cap(m)
+    voltage_capped = False
     fl = floor_current(m, rpm)
-    if need_Nm <= 0 and fl <= 0:
-        return 0.0, "ok"
-    if fl >= cap:
+    if fl > 0.0:
         return None, "voltage"
+    speed_limit = speed_cap(m)
+    if speed_limit is None or rpm > speed_limit + 1e-6:
+        return None, "voltage"
+    vm = m.get("voltage") or {}
+    mod, dc = _num(vm.get("m")), _num(vm.get("v_dc_grid"))
+    if not m.get("angle_unverified") and m.get("psi_map") and mod and dc:
+        from motor_ai_sim.best_angle import max_current as best_max_current
+        voltage = lambda current, gamma, speed: _required_voltage(
+            m, speed, current, gamma, float(m["magnet_ref_temp_C"]), float(m["R_phase_ohm"]))
+        available = best_max_current(lambda current: _mtpa_gamma(m, current), voltage,
+                                     mod * dc / SQ3, rpm, cap)
+        if available is None:
+            return None, "voltage"
+        voltage_capped = available < cap - 1e-9
+        cap = min(cap, available)
+    if need_Nm <= 0:
+        if not m.get("angle_unverified") and m.get("psi_map") and em_torque(m, rpm, 0.0, t_magnet_c) is None:
+            return None, ("loss_data" if mod and dc and operating_angle(
+                m, rpm, 0.0, mod * dc / SQ3, float(m["magnet_ref_temp_C"]),
+                float(m["R_phase_ohm"])) is not None else "voltage")
+        return 0.0, "ok"
     pts = [fl] + [float(i) for i in m["grid"]["I_A"] if fl < i < cap] + [cap]
     vals = [em_torque(m, rpm, fl, t_magnet_c) if fl > 0 else 0.0] \
         + [em_torque(m, rpm, i, t_magnet_c) for i in pts[1:]]
-    if fl > 0 and vals[0] is not None and need_Nm <= vals[0]:
-        return fl, "fw_floor"
     best_i, best_t = 0, 0.0
     for k in range(1, len(pts)):
         a, b = vals[k - 1], vals[k]
@@ -667,7 +819,13 @@ def current_for_torque(m: Mapping[str, Any], rpm: float, need_Nm: float, t_magne
             else:
                 hi = mid
         return 0.5 * (lo + hi), "ok"
-    return None, ("current" if best_i == len(pts) - 1 else "voltage")
+    if best_i == 0 and not m.get("angle_unverified") and m.get("psi_map") and mod and dc:
+        if any(value is None and operating_angle(
+                m, rpm, current, mod * dc / SQ3, float(m["magnet_ref_temp_C"]),
+                float(m["R_phase_ohm"])) is not None
+                for current, value in zip(pts[1:], vals[1:])):
+            return None, "loss_data"
+    return None, ("current" if best_i == len(pts) - 1 and not voltage_capped else "voltage")
 
 
 def losses(m: Mapping[str, Any], rpm: float, I: float, t_winding_c: float,
@@ -685,6 +843,7 @@ def losses(m: Mapping[str, Any], rpm: float, I: float, t_winding_c: float,
     r = resistance(m, t_winding_c)
     out: Dict[str, Any] = {"cu_dc": 3.0 * I * I * r}
     below_n = below_i = False
+    loss_extrapolated = False
     unavailable: List[str] = []
     drive_unavailable: List[str] = []
     missing: List[str] = []
@@ -695,7 +854,9 @@ def losses(m: Mapping[str, Any], rpm: float, I: float, t_winding_c: float,
             if not _absent_ok(m, k):
                 missing.append(k)                       # review H10: absent and not declared -> the caller refuses the point
             continue
-        v, bn, bi = grid_eval(g["rpm"], g["I_A"], t, rpm, I, kind="loss", floors=g.get("I_floor_A"))
+        v, extrapolated = _best_cell(m, t, rpm, I, "loss")
+        bn, bi = rpm < g["rpm"][0], I < g["I_A"][0]
+        loss_extrapolated = loss_extrapolated or extrapolated
         below_n, below_i = below_n or bn, below_i or bi
         if v is None:
             unavailable.append(k)
@@ -716,6 +877,7 @@ def losses(m: Mapping[str, Any], rpm: float, I: float, t_winding_c: float,
     out["below_loss_grid_speed"] = below_n
     out["below_loss_grid_current"] = below_i
     out["below_loss_grid"] = below_n or below_i
+    out["loss_extrapolated"] = loss_extrapolated
     out["unavailable"] = unavailable
     out["missing_loss_groups"] = missing
     out["drive_unavailable"] = drive_unavailable
@@ -1030,97 +1192,39 @@ def _mtpa_gamma(m: Mapping[str, Any], I: float) -> float:
 
 def operating_angle(m: Mapping[str, Any], rpm: float, I: float, v_limit: float, t_magnet_c: float,
                     r_phase: float) -> Optional[float]:
-    """The passport's operating-angle rule at another voltage / magnet temperature:
-    the operating line when its voltage fits, else the smallest angle up to the
-    characterised field weakening (``gamma_max_deg``) that fits; None beyond it."""
-    g0 = _mtpa_gamma(m, I)
-    gmax = float(m["psi_map"]["gamma_max_deg"])
-    fits = lambda g: (lambda v: v is not None and v <= v_limit)(          # noqa: E731
-        phase_voltage(m, rpm, I, g, t_magnet_c, r_phase))
-    if fits(g0):
-        return g0
-    if not fits(gmax):
-        return None
-    lo, hi = g0, gmax
-    while hi - lo > 0.02:
-        mid = 0.5 * (lo + hi)
-        if fits(mid):
-            hi = mid
-        else:
-            lo = mid
-    return hi
+    """The best-current angle at this voltage and magnet temperature."""
+    from motor_ai_sim.best_angle import operating_angle as best_operating_angle
+    voltage = lambda current, gamma, speed: _required_voltage(m, speed, current, gamma, t_magnet_c, r_phase)
+    angle, _ = best_operating_angle(lambda current: _mtpa_gamma(m, current), voltage,
+                                    v_limit, I, rpm)
+    return angle
 
 
 def voltage_check(m: Mapping[str, Any], drive: Mapping[str, Any], rpm: float, I: float,
                   t_magnet_c: float, t_winding_c: float, v_dc: Optional[float],
                   i_hint: Optional[float] = None) -> Dict[str, Any]:
-    """Re-check the voltage of the grid's operating point at ``v_dc`` (the minimum
-    pack voltage) with the magnets at ``t_magnet_c`` and the winding at ``t_winding_c``.
+    """Check the best-angle operating point at this bus and temperature.
 
-    ``status``: ``ok`` (the grid's angle fits), ``deeper_fw`` (only a deeper field-
-    weakening angle fits; ``I_A`` is then the smallest current that still makes the
-    point's torque there - more than the grid's), ``infeasible`` (no current up to
-    the cap makes it) or ``unverified`` (no psi-map / pack voltage / modulation
-    limit, or the point lies off the characterised map)."""
+    Status is ``ok``, ``infeasible`` or ``unverified``.
+    """
     vm = m.get("voltage") or {}
     mod = _num(drive.get("m_max")) or _num(vm.get("m"))
     v_grid = _num(vm.get("v_dc_grid"))
-    if not m.get("psi_map") or v_dc is None or not mod or not v_grid:
+    if m.get("angle_unverified") or not m.get("psi_map") or v_dc is None or not mod or not v_grid:
         return {"status": "unverified", "I_A": I}
     r = resistance(m, t_winding_c)
     v_lim = mod * float(v_dc) / SQ3
-    # the grid's operating angle: the passport's rule at its own bus and temperatures
-    g_ref = operating_angle(m, rpm, I, mod * v_grid / SQ3, float(m["magnet_ref_temp_C"]), float(m["R_phase_ohm"]))
-    if g_ref is None:
-        g_ref = _mtpa_gamma(m, I)
+    # Keep the best-angle voltage for diagnostics even when it exceeds this bus.
+    g_ref = _mtpa_gamma(m, I)
     ref = dq_state(m, I, g_ref, t_magnet_c)
     v0 = phase_voltage(m, rpm, I, g_ref, t_magnet_c, r)
     base = {"v_dc": float(v_dc), "V_limit_V": v_lim, "modulation": mod}
     if ref is None or v0 is None:
         return {"status": "unverified", "I_A": I, **base}
-    if v0 <= v_lim:
+    if operating_angle(m, rpm, I, v_lim, t_magnet_c, r) is not None:
         return {"status": "ok", "I_A": I, "gamma_deg": g_ref, "V_V": v0, **base}
-    target = ref["T"]
-    cap = min(current_cap(m), float(m["psi_map"]["I_A"][-1]))
-
-    def ok(i: float) -> Optional[float]:
-        g = operating_angle(m, rpm, i, v_lim, t_magnet_c, r)
-        if g is None:
-            return None
-        s = dq_state(m, i, g, t_magnet_c)
-        return g if (s is not None and s["T"] >= target) else None
-    prev, hit = I, None
-    if i_hint is not None and I < i_hint <= cap:
-        # warm start (the fixed point's previous answer): the edge is usually close by
-        if ok(i_hint) is not None:
-            # review 2026-11-24 (7a): the hint is an UPPER bracket only; the edge is searched below it.  (Before, ``prev = i_hint`` was set
-            # unconditionally, the bracket had zero width and a stale, too high hint current was returned as the answer.)
-            hit = i_hint
-            near = max(I, i_hint - 0.3)
-            if near > I and ok(near) is None:
-                prev = near                                # the edge lies in [near, hint]
-            else:
-                hit, prev = None, I                        # the edge lies below near: full search from the grid's current
-    if hit is None:
-        start = prev
-        for k in range(1, 25):
-            i = start + (cap - start) * k / 24.0
-            if ok(i) is not None:
-                hit = i
-                break
-            prev = i
-    if hit is None:
-        return {"status": "infeasible", "I_A": None, "gamma_deg": None, "V_V": v0, **base}
-    lo, hi = prev, hit
-    while hi - lo > 0.01:
-        mid = 0.5 * (lo + hi)
-        if ok(mid) is not None:
-            hi = mid
-        else:
-            lo = mid
-    return {"status": "deeper_fw", "I_A": hi, "gamma_deg": ok(hi), "V_V": v_lim, "I_grid_A": I, **base}
-
-
+    # A higher current or a negative d-current is not an operating solution.
+    return {"status": "infeasible", "I_A": None, "gamma_deg": None, "V_V": v0, **base}
 # ---------------------------------------------------------------------------
 # Thermal (Configure's lumped estimate, thermalEstimate.ts)
 # ---------------------------------------------------------------------------
@@ -1304,9 +1408,8 @@ def load_point(m: Mapping[str, Any], rpm: float, q_load_Nm: float, h: float, amb
     ``solve_point`` adds it.
 
     ``v_min`` = the pack voltage the point has to run from: the voltage re-check then sits INSIDE the
-    fixed point as in an S1 row - deeper field weakening raises the current, with it the losses and the
-    temperatures (the Mission page and ``continuous_torque``).  None = no pack, no re-check: where it
-    would raise the current the S1 row carries more.  ``web/src/lib/s1Thermal.ts`` evaluates the
+    fixed point as in an S1 row.  None = no pack voltage re-check.
+    ``web/src/lib/s1Thermal.ts`` evaluates the
     ``v_min`` None case for every knob position (Configure's current and temperatures in propeller mode).
     ``state`` other than ``converged`` = no current makes the torque (``status`` says why) / no loss data."""
     w = 2.0 * math.pi * rpm / 60.0
@@ -1433,13 +1536,10 @@ def _fixed_point(m: Mapping[str, Any], rpm: float, q_em: float, h: float, ambien
         I_t, status = current_for_torque(m, rpm, q_em, t_m)
         if I_t is None:
             return {"state": "no_current", "status": status, "t_w": t_w, "t_m": t_m, "it": it, "voltage": vc}
-        hint = vc["I_A"] if (vc and vc.get("status") == "deeper_fw") else None
-        vc = voltage_check(m, drive, rpm, I_t, t_m, t_w, pack.get("v_min"), hint)
+        vc = voltage_check(m, drive, rpm, I_t, t_m, t_w, pack.get("v_min"))
         if vc["status"] == "infeasible":
             return {"state": "no_current", "status": "voltage", "t_w": t_w, "t_m": t_m, "it": it, "voltage": vc}
-        I = max(I_t, float(vc["I_A"]))
-        if I > current_cap(m) + 1e-9:
-            return {"state": "no_current", "status": "current", "t_w": t_w, "t_m": t_m, "it": it, "voltage": vc}
+        I = I_t
         ls = losses(m, rpm, I, t_w, drive)
         if ls["unavailable"] or ls["missing_loss_groups"]:
             return {"state": "loss_data", "groups": ls["unavailable"] + ls["missing_loss_groups"], "I": I, "it": it, "voltage": vc}
@@ -1512,14 +1612,14 @@ def solve_point(m: Mapping[str, Any], prop: pp.Propeller, rpm: float, *, ambient
         "demag_limit_A": None, "demag_basis": None, "voltage": None, "current_grid_A": None,
         "converged": None, "iterations": 0, "below_loss_grid": False, "below_loss_grid_speed": False,
         "below_loss_grid_current": False, "losses_unavailable": [], "drive_losses_unavailable": [], "losses_missing": [],
-        "fw_floor": False, "ok": False, "binding": None, "violations": [],
+        "loss_extrapolated": False, "angle_unverified": bool(m.get("angle_unverified")),
+        "ok": False, "binding": None, "violations": [],
     }
-    if rpm > lims["rpm_max"] + 1e-6:
-        row["binding"] = "speed"
+    if lims["rpm_max"] is None or rpm > lims["rpm_max"] + 1e-6:
+        row["binding"] = ("voltage" if not m.get("angle_unverified") and m.get("psi_map")
+                          and (lims["rpm_max"] is None or abs(float(lims["rpm_max"]) - speed_cap(m)) < 1e-5) else "speed")
         return row
     cal = calibration_of(m)
-    # above the no-load voltage limit the drive carries d-axis current at any load
-    row["fw_floor"] = floor_current(m, rpm) > 0.0
     fp = _fixed_point(m, rpm, q_em, h, ambient_c, cal, drv, pk, 1.0, FIXED_POINT_MAX_IT)
     if fp["state"] == "nonconverged":
         # one more, heavily damped, before calling it: a slow orbit is not a runaway
@@ -1560,6 +1660,7 @@ def solve_point(m: Mapping[str, Any], prop: pp.Propeller, rpm: float, *, ambient
                R_phase_ohm=ls["R_phase_ohm"], below_loss_grid=bool(ls["below_loss_grid"]),
                below_loss_grid_speed=bool(ls["below_loss_grid_speed"]),
                below_loss_grid_current=bool(ls["below_loss_grid_current"]),
+               loss_extrapolated=bool(ls["loss_extrapolated"]),
                drive_losses_unavailable=list(ls["drive_unavailable"]),
                losses_missing=list(ls["missing_loss_groups"]),     # review H10: undeclared absent groups (the point is refused)
                electrical_power_W=p_in, controller_loss_W=pc, battery_power_W=p_batt,
@@ -1688,7 +1789,7 @@ def _side_limit(f: Callable[[float], Dict[str, Any]], cache: Mapping[float, Dict
 def _breakpoints(m: Mapping[str, Any], drive: Mapping[str, Any], prop: pp.Propeller,
                  lo: float, hi: float) -> List[float]:
     """Speeds where the model's answer can jump (a loss-grid / drive-grid speed row,
-    where the field-weakening floor and the feasible cells change; the ends of the
+    where the feasible cells change; the ends of the
     propeller's tested range): scanned on both sides, so a narrow band between two
     coarse samples is not missed."""
     xs = list(m["grid"]["rpm"]) + list(drive.get("rpm") or [])
@@ -1733,7 +1834,7 @@ def _flags(m: Mapping[str, Any], drv: Mapping[str, Any], pk: Mapping[str, Any],
     bus_lim = drv.get("I_bus_cont_A") is not None and pk.get("v_min") is not None
     checks = {"controller": "checked" if (row.get("controller_limit_A") is not None or bus_lim)
               else "unknown",
-              "voltage_min_pack": "checked" if v in ("ok", "deeper_fw") else "unverified",
+              "voltage_min_pack": "checked" if v == "ok" else "unverified",
               "pack_bus_range": {True: "checked", False: "failed", None: "unknown"}[fits],
               "battery_current": "checked" if pk.get("i_max_A") is not None else "unknown",
               "demag": demag}
@@ -1782,17 +1883,17 @@ def _flags(m: Mapping[str, Any], drv: Mapping[str, Any], pk: Mapping[str, Any],
         f.append("below_loss_grid_speed")
     if row.get("below_loss_grid_current"):
         f.append("below_loss_grid_current")
-    if row.get("fw_floor"):
-        f.append("fw_floor")
+    if row.get("loss_extrapolated"):
+        f.append("loss_extrapolated")
+    if row.get("angle_unverified"):
+        f.append("angle_unverified")
     if pwm == "omitted":
         f.append("pwm_omitted")
     elif pwm == "unavailable at this point":
         f.append("pwm_unavailable")
     if mech == "omitted":
         f.append("mech_omitted")
-    if v == "deeper_fw":
-        f.append("voltage_deeper_fw")
-    elif v != "ok":
+    if v != "ok":
         f.append("voltage_unverified")
     if demag == "reference temperature only":
         f.append("demag_reference_only")
@@ -1841,6 +1942,16 @@ def s1_rating(m: Mapping[str, Any], prop: pp.Propeller, *, ambient_c: float = 25
     pk = resolve_pack(m, pack_v_min, pack_v_max, pack_i_max_A)
     lims = continuous_limits(m, winding_limit_c, magnet_limit_c)
     rho = pp.air_density(temp_c=ambient_c, altitude_m=altitude_m)
+    if lims["rpm_max"] is None:
+        return {"propeller_id": prop.id, "propeller": prop.model,
+                "die": m.get("die"), "config": m.get("config"),
+                "ambient_c": float(ambient_c), "altitude_m": float(altitude_m), "rho_kg_m3": rho,
+                "drive": {"id": drv["id"], "kind": drv["kind"]}, "pack": pk,
+                "limits": lims, "rows": [], "refined": [], "bands": [], "monotone": True,
+                "limit": None, "limit_motor": None, "limit_supply": None,
+                "no_continuous_point": True, "first_failure": "voltage",
+                "model": {"source": m.get("source"), "labels": m.get("labels") or [],
+                          "schema": m.get("schema"), "angle_unverified": bool(m.get("angle_unverified"))}}
     prop_end = 1.5 * prop.rpm_range[1]
     hi = float(rpm_max) if rpm_max else min(lims["rpm_max"], prop_end)
     lo = float(rpm_min) if rpm_min else 0.1 * hi
@@ -1896,7 +2007,8 @@ def s1_rating(m: Mapping[str, Any], prop: pp.Propeller, *, ambient_c: float = 25
                  "power_estimated": best["power_estimated"], "below_loss_grid": best["below_loss_grid"],
                  "below_loss_grid_speed": best["below_loss_grid_speed"],
                  "below_loss_grid_current": best["below_loss_grid_current"],
-                 "fw_floor": bool(best.get("fw_floor")),
+                 "loss_extrapolated": bool(best.get("loss_extrapolated")),
+                 "angle_unverified": bool(best.get("angle_unverified")),
                  "controller_limit_A": best["controller_limit_A"],
                  "controller_limit_basis": best.get("controller_limit_basis"),
                  "controller_bus_limit_A": best.get("controller_bus_limit_A"),
@@ -1953,6 +2065,7 @@ def s1_rating(m: Mapping[str, Any], prop: pp.Propeller, *, ambient_c: float = 25
         "no_continuous_point": limit is None,
         "first_failure": (None if first_fail is None else allr[first_fail]["binding"]),
         "model": {"source": m.get("source"), "labels": m.get("labels") or [], "schema": m.get("schema"),
+                  "angle_unverified": bool(m.get("angle_unverified")),
                   "magnet_ref_temp_C": m.get("magnet_ref_temp_C"), "R_temp_C": m.get("R_temp_C"),
                   "flux_temp_coeff_per_K": m.get("flux_temp_coeff_per_K"),
                   "flux_coeff_basis": m.get("flux_coeff_basis"),
@@ -1976,7 +2089,7 @@ def continuous_torque(m: Mapping[str, Any], rpm: float, air_speed_ms: float, *, 
     """The largest continuous LOAD torque the motor holds at ``rpm`` with ``air_speed_ms`` over the housing (no slipstream credit
     unless the caller adds it): ``load_point`` from the pack's minimum voltage at rising torque (from ``step_Nm`` up, then bisection
     between the last passing and the first failing one) until the winding or magnet limit, the current cap or the voltage stops it.
-    The current is the real one, field weakening at that voltage included, and heats the motor.
+    The current is checked at the best angle for that voltage and heats the motor.
     Used to check an opt-in propeller operating point (rpm, power) against the motor (owner 2026-11-22).
     The limits are the S1 rating's (``continuous_limits``).
     ``torque_Nm`` 0.0 = not even the first step holds; ``stops`` = what the next step breaks."""

@@ -14,13 +14,13 @@ const LIMIT = {
   binding: 'magnet', extrapolated: false, power_estimated: false, below_loss_grid: false,
 };
 const R = {
-  propeller_id: 'tmotor_fpv_10x5', die: 'CIANO14 40 new', config: 'L12', ambient_c: 25,
+  propeller_id: 'sample_prop_10x5', die: 'Example motor', config: 'L12', ambient_c: 25,
   limit: LIMIT, no_continuous_point: false, first_failure: 'magnet', monotone: true,
   limits: { winding_C: 200, magnet_C: 150, winding_basis: 'class N', magnet_basis: 'card' },
 };
 
 t('a limit reads speed, thrust in kgf, shaft power and the binding key', () => {
-  const l = S.s1Line(R, 'tmotor_fpv_10x5', 'L12');
+  const l = S.s1Line(R, 'sample_prop_10x5', 'L12');
   assert.equal(l.kind, 'limit');
   assert.equal(l.rpm, 8479);
   assert.ok(Math.abs(l.thrust_kgf - 16.95 / 9.80665) < 1e-12);
@@ -30,38 +30,46 @@ t('a limit reads speed, thrust in kgf, shaft power and the binding key', () => {
 });
 
 t('no line for another propeller, another configuration, or no answer', () => {
-  assert.equal(S.s1Line(R, 'tmotor_p12x4', 'L12'), null);
-  assert.equal(S.s1Line(R, 'tmotor_fpv_10x5', 'L20'), null);
-  assert.equal(S.s1Line(null, 'tmotor_fpv_10x5', 'L12'), null);
+  assert.equal(S.s1Line(R, 'other_prop_12x4', 'L12'), null);
+  assert.equal(S.s1Line(R, 'sample_prop_10x5', 'L20'), null);
+  assert.equal(S.s1Line(null, 'sample_prop_10x5', 'L12'), null);
   assert.equal(S.s1Line(R, null, 'L12'), null);
 });
 
 t('the catalogue and grid flags become tooltip sentences', () => {
   const r = { ...R, monotone: false, limit: { ...LIMIT, extrapolated: true, power_estimated: true, below_loss_grid: true } };
-  assert.deepEqual(S.s1Line(r, 'tmotor_fpv_10x5', 'L12').flagKeys, [
+  assert.deepEqual(S.s1Line(r, 'sample_prop_10x5', 'L12').flagKeys, [
     'configurePropeller.s1FlagExtrapolated', 'configurePropeller.s1FlagEstimated',
     'configurePropeller.s1FlagBelowGrid', 'configurePropeller.s1FlagBands']);
 });
 
-t('field weakening and a calibrated thermal model are stated', () => {
+t('voltage refusal and a calibrated thermal model are stated', () => {
   const r = { ...R, model: { thermal_calibration: { housing_film_factor: 0.17 } },
-    limit: { ...LIMIT, fw_floor: true } };
-  assert.deepEqual(S.s1Line(r, 'tmotor_fpv_10x5', 'L12').flagKeys, [
-    'configurePropeller.s1FlagFwFloor', 'configurePropeller.s1FlagCalibrated']);
-  assert.deepEqual(S.s1Line({ ...R, model: { thermal_calibration: null } }, 'tmotor_fpv_10x5', 'L12').flagKeys, []);
+    limit: { ...LIMIT, binding: 'voltage', voltage: { status: 'ok' } } };
+  assert.deepEqual(S.s1Line(r, 'sample_prop_10x5', 'L12').flagKeys, [
+    'configurePropeller.s1FlagCalibrated', 'configurePropeller.s1FlagVoltage']);
+  const withBackendFlags = { ...R, limit: { ...LIMIT, binding: 'voltage', flags: ['loss_extrapolated'], voltage: { status: 'ok' } } };
+  assert.deepEqual(S.s1Line(withBackendFlags, 'sample_prop_10x5', 'L12').flagKeys, [
+    'configurePropeller.s1FlagLossExtrapolated', 'configurePropeller.s1FlagVoltage']);
+  assert.deepEqual(S.s1Line({ ...R, limit: { ...LIMIT, voltage: { status: 'ok' } } }, 'sample_prop_10x5', 'L12').flagKeys, []);
+  assert.deepEqual(S.s1Line({ ...R, model: { thermal_calibration: null } }, 'sample_prop_10x5', 'L12').flagKeys, []);
 });
 
 t('a limit outside the calibration anchors\' slipstream range says so', () => {
   const cal = { model: { thermal_calibration: { housing_film_factor: 0.5 } } };
   const out = { ...R, ...cal, limit: { ...LIMIT, calibration_in_range: false } };
-  assert.deepEqual(S.s1Line(out, 'tmotor_fpv_10x5', 'L12').flagKeys, ['configurePropeller.s1FlagCalibratedOutside']);
+  assert.deepEqual(S.s1Line(out, 'sample_prop_10x5', 'L12').flagKeys, ['configurePropeller.s1FlagCalibratedOutside']);
   const inside = { ...R, ...cal, limit: { ...LIMIT, calibration_in_range: true } };
-  assert.deepEqual(S.s1Line(inside, 'tmotor_fpv_10x5', 'L12').flagKeys, ['configurePropeller.s1FlagCalibrated']);
+  assert.deepEqual(S.s1Line(inside, 'sample_prop_10x5', 'L12').flagKeys, ['configurePropeller.s1FlagCalibrated']);
 });
 
 t('no continuous point names what failed first', () => {
-  const l = S.s1Line({ ...R, limit: null, no_continuous_point: true, first_failure: 'winding' }, 'tmotor_fpv_10x5', 'L12');
+  const l = S.s1Line({ ...R, limit: null, no_continuous_point: true, first_failure: 'winding' }, 'sample_prop_10x5', 'L12');
   assert.deepEqual(l, { kind: 'none', bindingKey: 'configurePropeller.s1BindWinding' });
+  assert.equal(S.s1Line({ ...R, limit: null, first_failure: 'voltage' }, 'sample_prop_10x5', 'L12').reasonKey,
+    'configurePropeller.s1FlagVoltage');
+  assert.equal(S.s1Line({ ...R, model: { angle_unverified: true }, limit: null }, 'sample_prop_10x5', 'L12').angleUnverifiedKey,
+    'configurePropeller.s1FlagAngleUnverified');
   for (const [b, k] of [['current', 's1BindCurrent'], ['voltage', 's1BindVoltage'], ['speed', 's1BindVoltage'],
     ['speed_range', 's1BindGrid'], ['runaway', 's1BindRunaway'], [null, 's1BindUnknown'],
     ['controller', 's1BindController'], ['battery_current', 's1BindBattery'], ['demag', 's1BindDemag'],
@@ -71,43 +79,43 @@ t('no continuous point names what failed first', () => {
 });
 
 t('a limit is an upper edge unless the scan ended still passing: then a lower bound with its reason', () => {
-  const l = S.s1Line(R, 'tmotor_fpv_10x5', 'L12');
+  const l = S.s1Line(R, 'sample_prop_10x5', 'L12');
   assert.equal(l.lowerBound, false);
   assert.equal(l.rangeEndKey, null);
   const lb = S.s1Line({ ...R, limit: { ...LIMIT, binding: 'speed_range', lower_bound: true, range_end: 'propeller_data' } },
-    'tmotor_fpv_10x5', 'L12');
+    'sample_prop_10x5', 'L12');
   assert.equal(lb.lowerBound, true);
   assert.equal(lb.rangeEndKey, 'configurePropeller.s1EndProp');
   assert.equal(S.s1RangeEndKey('motor_speed_grid'), 'configurePropeller.s1EndGrid');
   assert.equal(S.s1RangeEndKey('requested'), 'configurePropeller.s1EndRequested');
   // an older answer without lower_bound: speed_range still reads as a lower bound
-  assert.equal(S.s1Line({ ...R, limit: { ...LIMIT, binding: 'speed_range' } }, 'tmotor_fpv_10x5', 'L12').lowerBound, true);
+  assert.equal(S.s1Line({ ...R, limit: { ...LIMIT, binding: 'speed_range' } }, 'sample_prop_10x5', 'L12').lowerBound, true);
 });
 
 t('the backend qualification codes become tooltip sentences, unknown codes are skipped', () => {
   const cal = { model: { thermal_calibration: { housing_film_factor: 0.17 } } };
-  const flags = ['slipstream_uncalibrated', 'pwm_omitted', 'mech_omitted', 'voltage_deeper_fw',
+  const flags = ['slipstream_uncalibrated', 'pwm_omitted', 'mech_omitted', 'loss_extrapolated', 'angle_unverified',
     'demag_reference_only', 'drive_unknown', 'battery_current_unknown', 'below_loss_grid_current', 'something_new'];
-  const l = S.s1Line({ ...R, ...cal, limit: { ...LIMIT, flags } }, 'tmotor_fpv_10x5', 'L12');
+  const l = S.s1Line({ ...R, ...cal, limit: { ...LIMIT, flags } }, 'sample_prop_10x5', 'L12');
   assert.deepEqual(l.flagKeys, [
     'configurePropeller.s1FlagCalibrated', 'configurePropeller.s1FlagSlipstream',
     'configurePropeller.s1FlagPwmOmitted', 'configurePropeller.s1FlagMechOmitted',
-    'configurePropeller.s1FlagVoltageFw', 'configurePropeller.s1FlagDemagRef',
+    'configurePropeller.s1FlagLossExtrapolated', 'configurePropeller.s1FlagAngleUnverified', 'configurePropeller.s1FlagDemagRef',
     'configurePropeller.s1FlagDriveUnknown', 'configurePropeller.s1FlagBatteryUnknown',
     'configurePropeller.s1FlagBelowGridCurrent']);
   // thermal extrapolation replaces the plain "calibrated"; an uncalibrated network says so
-  const ex = S.s1Line({ ...R, ...cal, limit: { ...LIMIT, flags: ['thermal_extrapolated'] } }, 'tmotor_fpv_10x5', 'L12');
+  const ex = S.s1Line({ ...R, ...cal, limit: { ...LIMIT, flags: ['thermal_extrapolated'] } }, 'sample_prop_10x5', 'L12');
   assert.deepEqual(ex.flagKeys, ['configurePropeller.s1FlagCalibratedOutside']);
-  const un = S.s1Line({ ...R, limit: { ...LIMIT, flags: ['thermal_uncalibrated', 'drive_failed'] } }, 'tmotor_fpv_10x5', 'L12');
+  const un = S.s1Line({ ...R, limit: { ...LIMIT, flags: ['thermal_uncalibrated', 'drive_failed'] } }, 'sample_prop_10x5', 'L12');
   assert.deepEqual(un.flagKeys, ['configurePropeller.s1FlagThermalUncalibrated', 'configurePropeller.s1FlagDriveFailed']);
 });
 
 t('a bench-calibrated or transferred slipstream and an external ESC are stated', () => {
   const flags = ['slipstream_bench', 'esc_external', 'esc_loss_omitted', 'pwm_omitted'];
-  const l = S.s1Line({ ...R, limit: { ...LIMIT, flags } }, 'tmotor_fpv_10x5', 'L12');
+  const l = S.s1Line({ ...R, limit: { ...LIMIT, flags } }, 'sample_prop_10x5', 'L12');
   assert.deepEqual(l.flagKeys, ['configurePropeller.s1FlagSlipstreamBench', 'configurePropeller.s1FlagEscExternal',
     'configurePropeller.s1FlagEscLoss', 'configurePropeller.s1FlagPwmOmitted']);
-  const tr = S.s1Line({ ...R, limit: { ...LIMIT, flags: ['slipstream_transferred'] } }, 'tmotor_fpv_10x5', 'L12');
+  const tr = S.s1Line({ ...R, limit: { ...LIMIT, flags: ['slipstream_transferred'] } }, 'sample_prop_10x5', 'L12');
   assert.deepEqual(tr.flagKeys, ['configurePropeller.s1FlagSlipstreamTransferred']);
 });
 
@@ -160,13 +168,13 @@ t('there is no board cooling choice: no option helpers, only the label of the se
 
 t('the cache key follows every parameter that changes the answer', () => {
   const k = (drive = 'si_48k', escBusA = null, pack = { min: 18, max: 25.2 }) =>
-    S.s1CacheKey('tmotor_fpv_10x5', 'CIANO14 40 new', 'L12', 25, drive, pack, escBusA);
+    S.s1CacheKey('sample_prop_10x5', 'Example motor', 'L12', 25, drive, pack, escBusA);
   assert.equal(k(), k('si_48k', null, { min: 18, max: 25.2 }));
   assert.notEqual(k(), k('si_48k_x2'));                      // the board build's drive id
   assert.notEqual(k(), k('si_48k', 55));                     // the external ESC's bus current
   assert.notEqual(k(), k('si_48k', null, null));             // no pack window
-  assert.notEqual(S.s1CacheKey('tmotor_fpv_10x5', 'CIANO14 40 new', 'L12', 25, 'si_48k', null, null),
-    S.s1CacheKey('tmotor_fpv_10x5', 'CIANO14 40 new', 'L20', 25, 'si_48k', null, null));
+  assert.notEqual(S.s1CacheKey('sample_prop_10x5', 'Example motor', 'L12', 25, 'si_48k', null, null),
+    S.s1CacheKey('sample_prop_10x5', 'Example motor', 'L20', 25, 'si_48k', null, null));
 });
 
 t('every new S1 key exists in both locales', async () => {

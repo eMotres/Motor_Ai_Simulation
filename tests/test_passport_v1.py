@@ -92,22 +92,21 @@ def test_map_reproduces_a_linear_machine():
     assert not m.at_Ig(150.0, 10.0)["inside"]          # outside the hull: refused
 
 
-def test_voltage_limit_and_field_weakening():
+def test_voltage_limit_at_best_angle():
     m = _lin_map()
     R = 0.009
     vl = PM.v_phase_limit(22.2, 0.95)
     assert vl == pytest.approx(0.95 * 22.2 / math.sqrt(3.0))
     # low speed: MTPA (the q-axis for this linear SPM table)
     g, how = m.operating_gamma(40.0, 3000.0, R, vl)
-    assert how == "mtpa" and g == pytest.approx(0.0)
-    # high speed: FW, the returned angle sits on the limit
+    assert how == "best_angle" and g == pytest.approx(0.0)
+    # High speed at this current has no operating point.
     g, how = m.operating_gamma(40.0, 19500.0, R, vl)
-    assert how == "field weakening"
-    assert m.v_phase(40.0, g, 19500.0, R) == pytest.approx(vl, rel=1e-6)
-    # beyond the characterised arm: refused
+    assert g is None and how == "voltage"
     g, how = m.operating_gamma(10.0, 60000.0, R, vl)
-    assert g is None and "deeper field weakening" in how
+    assert g is None and how == "voltage"
     n = m.max_speed(R, vl, 40.0)
+    assert m.v_phase(40.0, m.gamma_mtpa(40.0), n, R) == pytest.approx(vl, rel=1e-6)
     gl, _ = m.operating_gamma(40.0, n * 0.999, R, vl)
     assert gl is not None and m.operating_gamma(40.0, n * 1.01, R, vl)[0] is None
 
@@ -149,10 +148,9 @@ def test_loss4_plans_the_extension_skips_infeasible_and_reuses(monkeypatch):
 
     class _Map:
         def operating_gamma(self, I, n, R, vlim):
-            # feasible below 3000 rpm at any current, above it only at >= 20 A
-            if n >= 3000 and I < 20:
-                return None, "beyond the FW grid"
-            return (2.0 if n < 3000 else 30.0), ("mtpa" if n < 3000 else "fw")
+            if n >= 3000:
+                return None, "voltage"
+            return 2.0, "best_angle"
 
     class _R:
         def __init__(self):
@@ -184,10 +182,11 @@ def test_loss4_plans_the_extension_skips_infeasible_and_reuses(monkeypatch):
     ids = {(p["rpm"], p["I"]): p.get("id") for p in lp["points"]}
     assert ids[(2500.0, 10.0)] == "old"                  # the settled loss3 point is reused
     assert ids[(3000.0, 10.0)] is None                   # infeasible: planned, not solved
+    assert ids[(3000.0, 25.0)] is None
     new = sorted(j["id"] for j in R.ran)
-    assert new == ["loss4_n2500_I1_g+2", "loss4_n3000_I1_g+30"]
-    j = next(j for j in R.ran if j["id"] == "loss4_n3000_I1_g+30")
-    assert j["meta"]["set"] == "loss4" and j["kw"]["rpm"] == 3000.0 and j["kw"]["n_steps_per_period"] == 60
+    assert new == ["loss4_n2500_I1_g+2"]
+    j = R.ran[0]
+    assert j["meta"]["set"] == "loss4" and j["kw"]["rpm"] == 2500.0 and j["kw"]["n_steps_per_period"] == 60
     assert j["kw"]["magnet_temp_c"] == 69.2 and j["kw"]["coil_temp_c"] == 75.1
     assert set(st["mech"]) == {"2500.0", "3000.0"}
 

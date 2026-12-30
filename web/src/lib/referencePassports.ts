@@ -28,7 +28,7 @@ export interface ReferenceMotor {
    *  a controller and computed variants; legacy duplicates of a geometry do not */
   hasMachine?: boolean;
   /** the FULL passport card (v1 record) behind this machine, from the server; null/absent = none */
-  card?: { die: string; config: string; date: string } | null;
+  card?: { die: string; config: string; date: string; superseded?: { reason: 'before_best_angle' } } | null;
   /** The saved no-load cogging torque of this machine's configuration (owner 2026-10-26); absent = none saved. */
   cogging?: CoggingView | null;
   /** The server's pinned provenance identity; used only to select matching source metadata. */

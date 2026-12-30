@@ -14,7 +14,7 @@ The point is inside the linear range while ``|V_ref| <= m_limit * V_dc / 2``.
 Solved for ``V_dc`` this is the lowest link the point needs at its present
 current and current angle.  Held against the EMPTY pack it answers the question
 the bus is chosen by: does the motor still reach this point at the end of the
-discharge.  A deeper field weakening may still reach it, with more current;
+discharge.  Fewer turns, another connection, a strip, or a stronger battery may still reach it;
 that is another operating point and is not judged here.
 """
 from __future__ import annotations

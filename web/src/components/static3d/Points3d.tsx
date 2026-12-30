@@ -3,14 +3,14 @@ import { Box, Button, Dialog, DialogContent, DialogTitle, Table, TableBody, Tabl
 import { useTranslation } from 'react-i18next';
 import { ConfirmDialog, type ConfirmState } from '../common/PromptDialogs';
 import { fetchPoint3d, removePoint3d, type Point3dView } from './run3dApi';
-import { assumedLine, bearingRingText, bearingRingWarning, changeText, hasMarks, kindText, markText, missingText, numberText, quantityText } from './points3dModel';
+import { assumedLine, bearingRingText, bearingRingWarning, changeText, dateText, differenceText, endsText, hasMarks, kindText, markText, missingText, numberText, quantityText } from './points3dModel';
 import { bearingRingRows } from './run3dModel';
 import { useRememberedView } from '../../lib/useRememberedView';
 
 const cell = { fontSize: 12.5, py: 0.4, px: 0.65 } as const;
 
 function MotorPoints3d({ die, config }: { die: string; config: string }) {
-  const { t } = useTranslation('field3d');
+  const { t, i18n } = useTranslation('field3d');
   const [data, setData] = useState<{ rows: Point3dView[]; can_write: boolean } | null>(null);
   const [ask, setAsk] = useState<ConfirmState | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -56,8 +56,9 @@ function MotorPoints3d({ die, config }: { die: string; config: string }) {
               <TableCell sx={cell}>{t('points.quantity')}</TableCell><TableCell sx={cell}>{t('points.twoD')}</TableCell>
               <TableCell sx={cell}>{t('points.threeD')}</TableCell><TableCell sx={cell}>{t('points.difference')}</TableCell>
             </TableRow></TableHead><TableBody>{r.rows.map((x) => <TableRow key={x.key}>
-              <TableCell sx={cell}>{quantityText(x.key, t)}</TableCell><TableCell sx={{ ...cell, color: r.outdated.length ? 'text.disabled' : 'text.primary' }}>{numberText(x.two_d, x.unit)}</TableCell>
-              <TableCell sx={{ ...cell, color: r.outdated.length ? 'text.disabled' : 'text.primary' }}>{numberText(x.three_d, x.unit)}</TableCell><TableCell sx={{ ...cell, color: r.outdated.length ? 'text.disabled' : 'text.primary' }}>{numberText(x.diff, x.diff_unit)}</TableCell>
+              <TableCell sx={cell}>{quantityText(x.key, t)}</TableCell><TableCell sx={{ ...cell, color: r.outdated.length ? 'text.disabled' : 'text.primary' }}>{numberText(x.two_d, x.unit)}
+                {endsText(x, t) && <Box sx={{ fontSize: 11.5, lineHeight: '14px', color: 'text.secondary' }}>{endsText(x, t)}</Box>}</TableCell>
+              <TableCell sx={{ ...cell, color: r.outdated.length ? 'text.disabled' : 'text.primary' }}>{numberText(x.three_d, x.unit)}</TableCell><TableCell sx={{ ...cell, color: r.outdated.length ? 'text.disabled' : 'text.primary' }}>{differenceText(x, t)}</TableCell>
             </TableRow>)}</TableBody></Table>
           </Box>
           {bearingRingRows(r.bearing_rings).map((ring) => <Box key={ring.end} sx={{ fontSize: 12.5, mt: 0.5 }}>
@@ -70,7 +71,7 @@ function MotorPoints3d({ die, config }: { die: string; config: string }) {
           {r.other_bearings && <Box sx={{ fontSize: 12.5, mt: 0.5 }}>{t('points.bearings', { run: r.other_bearings.run.map((name) => name || t('points.none')).join(', '), stored: r.other_bearings.stored.map((name) => name || t('points.none')).join(', ') })}</Box>}
           <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1.5, mt: 0.5, fontSize: 12.5 }}>
             <Box>{t('points.version')}: {String(r.solver?.version ?? '—')}</Box>
-            <Box>{t('points.date')}: {r.adopted_utc ?? '—'}</Box>
+            <Box>{t('points.date')}: {dateText(r.adopted_utc, i18n.language)}</Box>
             {r.note && <Box>{t('points.note')}: {r.note}</Box>}
           </Box>
           {data.can_write && <Button size="small" color="error" onClick={() => remove(r.duty)} sx={{ fontSize: 12, textTransform: 'none', mt: 0.5 }}>{t('points.remove')}</Button>}

@@ -38,6 +38,19 @@ export const assumedLine = (rows: AssumedRow[] | null | undefined, t: Words): st
 export const quantityText = (name: string, t: Words): string => t(`points.quantities.${name}`, { defaultValue: name });
 export const numberText = (value: unknown, unit = ''): string => typeof value === 'number' && Number.isFinite(value)
   ? `${new Intl.NumberFormat(undefined, { maximumFractionDigits: 3 }).format(value)}${unit ? ` ${unit}` : ''}` : '—';
+/** 3-D less 2-D, two decimals at most; between two values in per cent it is counted in points. */
+export const differenceText = (row: { unit?: string; diff?: unknown; diff_unit?: string }, t: Words): string =>
+  typeof row.diff === 'number' && Number.isFinite(row.diff)
+    ? numberText(Math.round(row.diff * 100) / 100 || 0, row.unit === '%' ? t('points.percentagePoints') : row.diff_unit) : '—';
+/** Under a 2-D torque or voltage: is what the ends of the stack take in it? */
+export const endsText = (row: { two_d?: unknown; two_d_ends?: string | null }, t: Words): string =>
+  typeof row.two_d === 'number' && (row.two_d_ends === 'with' || row.two_d_ends === 'without') ? t(`points.ends.${row.two_d_ends}`) : '';
+/** The moment a result was taken over, to the minute, in the time of the reader. */
+export const dateText = (iso: string | null | undefined, language?: string): string => {
+  const at = iso ? new Date(iso) : null;
+  return at && !Number.isNaN(at.getTime())
+    ? at.toLocaleString(language || undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—';
+};
 
 export const markUnit = (key: string): string => key.endsWith('_C') ? '°C' : key.endsWith('_V') ? 'V' : key.endsWith('_pct') ? '%' : '';
 export const markText = (mark: { key: string; value: number; limit: number }, t: Words): string => {

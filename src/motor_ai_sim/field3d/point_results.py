@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import copy
 import math
+import re
 from typing import Any, Mapping
 
 from motor_ai_sim import json_store
@@ -15,6 +16,7 @@ KNOWN_MISSING = frozenset({"leads_and_star", "bolts_and_holders", "bearing_card"
 KNOWN_ASSUMED = {"sheet_resistivity": "Ohm m", "inside_air_film": "W/(m2 K)",
                  "inside_air_faces": None, "holder_geometry": None, "seat_resistance": "m2 K/W"}
 LIMIT_KEYS = frozenset({"winding_C", "magnet_C", "bearing_C", "voltage_line_peak_V"})
+_RUN_NAME = re.compile(r"\s*\bRun [A-Za-z0-9_.]+(?:-[A-Za-z0-9_.]+)+\s*$")
 DISPLAY = (
     ("torque_shaft_Nm", "N·m", "T_shaft_Nm", "pct"),
     ("torque_mean_Nm", "N·m", "T_em_avg_Nm", "pct"),
@@ -610,17 +612,38 @@ def _two_d(duty: Mapping[str, Any], key: str) -> float | None:
         return None
 
 
-def _display_rows(entry: Mapping[str, Any], duty: Mapping[str, Any]) -> list[dict[str, Any]]:
+def _two_d_with_ends(duty: Mapping[str, Any], key: str, now: Mapping[str, Any] | None = None) -> tuple[float | None, str | None]:
+    """The 2-D value as every page of the application shows it, and whether what the ends of the stack take is in it: ``"with"``
+    the end correction stored for the motor, ``"without"`` where no factor is known, ``None`` where the question does not arise.
+
+    The solve itself knows no ends.  Its bare torque and voltage beside a 3-D run would show the ends as an error of the
+    stored point.  One definition each, the application's own: :mod:`duty_headline` for the torque (a run on the shaft side keeps
+    the factor it was solved with, an earlier one takes that of the motor's record ``now``), :mod:`voltage_3d` for the voltage."""
+    from motor_ai_sim import duty_headline, voltage_3d
+    from motor_ai_sim.end3d_factors import accepted_factor
+    if key == "v_ll_peak_v":
+        shown = voltage_3d.peak(duty, (now or {}).get("k_flux"))
+        value = _two_d(duty, key) if shown["v"] is None else shown["v"]
+        return value, None if value is None else "with" if shown["basis"] == voltage_3d.BASIS_3D else "without"
+    value, summary = _two_d(duty, key), duty.get("summary") or {}
+    if value is None or key not in ("T_em_avg_Nm", "T_shaft_Nm"):
+        return value, None
+    k = accepted_factor(summary.get("shaft_k3d"), "shaft_k3d") if has_marker(summary) else duty_headline.torque_factor(duty, now)[0]
+    return value * (k if k and key == "T_em_avg_Nm" else 1.0), "with" if k else "without"
+
+
+def _display_rows(entry: Mapping[str, Any], duty: Mapping[str, Any], ends: Mapping[str, Any] | None = None) -> list[dict[str, Any]]:
+    """``ends``: the motor's current record of its end correction (:func:`duty_headline.config_end3d`)."""
     numbers = entry.get("numbers") or {}
     temperatures = entry.get("temperatures_C") or {}
     out = []
     for key, unit, partner, how in DISPLAY:
         three = temperatures.get(key) if key in ("winding_C", "magnet_C") else numbers.get(key)
-        two = _two_d(duty, partner)
+        two, at_ends = _two_d_with_ends(duty, partner, ends)
         diff = None
         if three is not None and two is not None and not (entry.get("equivalent") and key in ("torque_ripple_pct", "voltage_line_peak_V")):
             diff = (100 * (three - two) / abs(two) if two else None) if how == "pct" else three - two
-        out.append({"key": key, "unit": unit, "three_d": three, "two_d": two,
+        out.append({"key": key, "unit": unit, "three_d": three, "two_d": two, "two_d_ends": at_ends,
                     "diff": diff, "diff_unit": "%" if how == "pct" else unit})
     return out
 
@@ -650,10 +673,16 @@ def _outdated(entry: Mapping[str, Any], die_doc: Mapping[str, Any], cfg_doc: Map
     return result
 
 
+def _note_for_people(note: Any) -> str:
+    """The remark without the name of the computing job at its end, which stays in the file."""
+    return _RUN_NAME.sub("", str(note or "")).strip()
+
+
 def view(die: str, config: str, die_doc: Mapping[str, Any], cfg_doc: Mapping[str, Any]) -> list[dict[str, Any]]:
     from .coupled import BEARING_RINGS_APART_K, normalise_bearing_rings
     saved = assigned_rows(rows(die, config), die_doc, cfg_doc)
-    from motor_ai_sim import duty_results
+    from motor_ai_sim import duty_headline, duty_results
+    ends = duty_headline.config_end3d(die_doc, cfg_doc) if saved else None
     ledger = duty_results.get(die, config) if any(entry.get("kind") in ("coupled", "body") for _, entry in saved.values()) else {}
     out = []
     for duty in cfg_doc.get("duties") or []:
@@ -666,14 +695,14 @@ def view(die: str, config: str, die_doc: Mapping[str, Any], cfg_doc: Mapping[str
             old_bearings, now_bearings = _bearing_names(entry.get("bearings")), _stored_bearings(cfg_doc)
             rings = normalise_bearing_rings(entry.get("bearing_rings"))
             out.append({"duty": name, "kind": entry.get("kind"), "missing": entry.get("missing") or [],
-                        "equivalent": entry.get("equivalent"), "rows": _display_rows(entry, duty),
+                        "equivalent": entry.get("equivalent"), "rows": _display_rows(entry, duty, ends),
                         "marks": entry.get("marks") or [],
                         "outdated": _outdated(entry, die_doc, cfg_doc, duty, current_cooling),
                         "other_bearings": {"run": old_bearings, "stored": now_bearings} if old_bearings != now_bearings else None,
                         "temperatures": entry.get("temperatures"), "bearing_rings": rings,
                         "rings_apart": [ring["end"] for ring in rings
                                         if ring["difference_K"] > BEARING_RINGS_APART_K], "cooling_words": None,
-                        "solver": entry.get("solver") or {}, "note": entry.get("note") or "",
+                        "solver": entry.get("solver") or {}, "note": _note_for_people(entry.get("note")),
                         "assumed": copy.deepcopy(entry.get("assumed") or []),
                         "adopted_utc": entry.get("adopted_utc")})
         except (TypeError, ValueError, AttributeError, KeyError):

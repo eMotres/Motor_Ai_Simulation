@@ -26,7 +26,6 @@ import { formatProgressLine, formatQueueLine } from './progressLine';
 import type { ProgressInfo } from './progressLine';
 import ProgressStageRow from './ProgressStageRow';
 import { etaIsLowerBound, hasStages } from './progressStages';
-import { whenVisible } from '../../lib/pageVisible';
 import { startAdaptiveStatusLoop } from '../../lib/statusLoop';
 
 const API = import.meta.env.VITE_API_URL ?? 'http://localhost:8001';
@@ -93,8 +92,6 @@ const SolveProgressStrip: React.FC<SolveProgressStripProps> = ({
     let backendBusy = false;
     let backendActivity = false;
     const loop = startAdaptiveStatusLoop(async () => {
-      if (active === undefined) await whenVisible();
-      if (!alive) return { base: 1500, busy: false, failures, retryAfter: null };
       let retryAfter: string | null = null;
       try {
         const requestedRunId = runIdRef.current;

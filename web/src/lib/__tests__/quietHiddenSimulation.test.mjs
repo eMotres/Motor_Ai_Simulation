@@ -135,7 +135,7 @@ test('a local run wakes quiet polling and its progress stays fast off-page', asy
   loop.stop();
 });
 
-test('running in a hidden document retains base cadence through completion', async t => {
+test('running in a window without the focus retains base cadence through completion', async t => {
   const c = harness(t), calls = [];
   const state = { active: false, busy: false };
   let backendBusy = true;
@@ -143,7 +143,7 @@ test('running in a hidden document retains base cadence through completion', asy
     calls.push(Date.now()); return answer(350, { busy: backendBusy });
   }, () => state, 350);
   await c.flush();
-  c.hide(true); c.focus(false);
+  c.focus(false);
   await c.advance(700);
   assert.deepEqual(calls, [0, 350, 700]);
   backendBusy = false;
@@ -175,4 +175,39 @@ test('return during an in-flight poll does not overlap or add a redundant reques
   await c.advance(100000);
   assert.equal(calls.length, 2);
   assert.equal(c.timers.size, 0);
+});
+
+test('a hidden document asks nothing, idle or during a solve, and once when it is shown, with the focus or without', async t => {
+  for (const busy of [false, true]) for (const focus of [true, false]) {
+    const c = harness(t), calls = [];
+    const loop = startAdaptiveStatusLoop(async () => { calls.push(Date.now()); return answer(350, { busy }); }, () => ({ active: true, busy }), 350);
+    await c.advance(0);
+    c.hide(true); c.focus(false); loop.update(); loop.wake();
+    await c.advance(600000);
+    assert.deepEqual(calls, [0]);
+    if (focus) c.focus(true);
+    c.hide(false);
+    await c.advance(0);
+    assert.deepEqual(calls, [0, 600000]);
+    await c.advance(busy || focus ? 350 : 15000);
+    assert.equal(calls.length, 3);
+    loop.stop();
+  }
+});
+
+test('a loop that begins in a hidden document waits, and an answer that comes while hidden starts no timer', async t => {
+  const c = harness(t), calls = [];
+  let respond;
+  c.hide(true);
+  const loop = startAdaptiveStatusLoop(() => { calls.push(Date.now()); return new Promise(r => { respond = r; }); }, () => ({ active: true, busy: false }), 1500);
+  await c.advance(60000);
+  assert.deepEqual(calls, []);
+  c.hide(false); await c.advance(0);
+  assert.deepEqual(calls, [60000]);
+  c.hide(true); respond(answer()); await c.advance(60000);
+  assert.equal(c.timers.size, 0);
+  assert.equal(calls.length, 1);
+  c.hide(false); await c.advance(0);
+  assert.equal(calls.length, 2);
+  loop.stop();
 });

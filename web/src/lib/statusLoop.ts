@@ -38,7 +38,8 @@ export interface AdaptiveStatusLoop {
 }
 
 /** One serial request stream. A wake can advance an idle deadline, but never
- * an error backoff. Backend activity and local activity both keep base cadence. */
+ * an error backoff. Backend activity and local activity both keep base cadence.
+ * A hidden document asks nothing, a solve or not (lib/pageVisible): it reads once when it is shown again. */
 export function startAdaptiveStatusLoop(
   look: () => Promise<StatusAnswer>,
   state: () => { active: boolean; busy: boolean },
@@ -55,6 +56,7 @@ export function startAdaptiveStatusLoop(
   let wasAttended = state().active && !document.hidden && document.hasFocus();
   let wasBusy = state().busy;
   let wasFocused = !document.hidden && document.hasFocus();
+  let wasHidden = document.hidden;
   const attended = () => state().active && !document.hidden && document.hasFocus();
   const busy = () => state().busy || answer.busy;
   const delay = () => pollDelay(busy() || attended() ? answer.base : slow,
@@ -62,10 +64,10 @@ export function startAdaptiveStatusLoop(
   const arm = (at: number) => {
     window.clearTimeout(timer);
     deadline = at;
-    if (alive && !inflight) timer = window.setTimeout(tick, Math.max(0, at - Date.now()));
+    if (alive && !inflight && !document.hidden) timer = window.setTimeout(tick, Math.max(0, at - Date.now()));
   };
   const tick = async () => {
-    if (!alive || inflight) return;
+    if (!alive || inflight || document.hidden) return;
     if (Date.now() < deadline) { arm(deadline); return; }
     inflight = true;
     window.clearTimeout(timer);
@@ -96,10 +98,13 @@ export function startAdaptiveStatusLoop(
   };
   const onAttention = () => {
     const nowFocused = !document.hidden && document.hasFocus();
-    if (!wasFocused && nowFocused && !inflight) wake();
+    const shown = wasHidden && !document.hidden;
+    if (document.hidden) window.clearTimeout(timer);
+    else if ((shown || (!wasFocused && nowFocused)) && !inflight) wake();
     else if (wasFocused && !nowFocused && !inflight) arm(Math.max(Date.now(), last + delay()));
     else update();
     wasFocused = nowFocused;
+    wasHidden = document.hidden;
     wasAttended = attended();
   };
   window.addEventListener('focus', onAttention);

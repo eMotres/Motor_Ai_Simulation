@@ -77,7 +77,7 @@ test('idle polling slows off page or unfocused, then asks once on return', async
   } finally { c.restore(); }
 });
 
-test('busy, queued, and local Run keep cadence while page and window are hidden', async () => {
+test('busy, queued, and local Run keep cadence while another page or window has the attention', async () => {
   const c = clock();
   try {
     const state = { active: false, busy: false };
@@ -85,7 +85,7 @@ test('busy, queued, and local Run keep cadence while page and window are hidden'
     const calls = [];
     const loop = startAdaptiveStatusLoop(async () => { calls.push(Date.now()); return { base: 350, busy: responseBusy, failures: 0, retryAfter: null }; }, () => state, 350);
     await c.advance(0);
-    c.hide(true); c.focus(false);
+    c.focus(false);
     await c.advance(700);
     assert.deepEqual(calls, [0,350,700]);
     responseBusy = false;

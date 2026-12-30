@@ -58,6 +58,7 @@ may_see_die(access, die)       = die_open(access, die) OR the caller can see >= 
 | `/api/model3d/models`, `/api/model3d/{die}/{cfg}/model.glb`, `model.step` | listing and files |
 | catalog cards `/api/catalog`, `/references`, `/{id}/passport`, `/{id}/configure_context` (also its sibling-configuration presets), `/{id}/load`, `/{id}/duplicate` | cards are tied to a configuration by the name `"<die> <config>"` |
 | presets `/api/presets`, `/{id}`, `/{id}/apply`, `/{id}/open`, `/api/static3d/*?preset=` | the presets of a hidden card (by card link or name) |
+| `GET/POST/DELETE /api/static3d/points` | a hidden motor answers like a missing motor; staff and MOTRES agent accounts read the separate 3-D store, other motor viewers get empty rows, and only administrators adopt or remove results; the 2-D ledger stays unchanged |
 | `/api/catalog/cards/{kind}/used_by` | machines the caller may not see are not named |
 | `/api/components`, `/api/components/{id}`, `POST /api/kernel/run` (`component.library`) | motor, controller and pack cards follow their machine's die **and configuration** |
 | open-data publishing (`data_sources.move_blockers`) | a die with a private configuration cannot go to the public repository |

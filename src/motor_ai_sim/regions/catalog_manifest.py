@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 import threading
 import time
@@ -423,6 +424,7 @@ EXTRACT_VERSION = 1
 FP_KEYS = frozenset({"geometry_fingerprint", "geo_fingerprint"})
 DUTY_STORE = ".duty_results.json"
 END_EFFECT_STORE = "end_effect_passports.json"
+FIELD3D_STORE = "field3d_points.json"
 
 
 def _collect_fps(value: Any, out: set, depth: int = 0) -> None:
@@ -479,6 +481,21 @@ PASSPORT_TEXT_KEYS = frozenset({"fidelity", "generated_utc", "adopted_utc", "mac
 PASSPORT_TEXT_PARENTS = frozenset({"materials", "mesh"})
 SAFE_TOKEN = re.compile(r"[A-Za-z0-9 _.:+%-]{0,64}")
 PASSPORT_SAFE = re.compile(r"[A-Za-z0-9 _.:+%,()=/-]{0,80}")
+FIELD3D_KEYS = frozenset({"kind", "missing", "equivalent", "numbers", "temperatures_C", "temperatures",
+                          "cooling", "stored_cooling", "bearings", "point", "geometry", "materials",
+                          "machine", "solver", "limits", "marks", "adopted_utc", "bearing_rings", "assumed"})
+FIELD3D_TEXT_KEYS = frozenset({"kind", "missing", "equivalent", "temperatures", "mode", "connection",
+                               "star_delta", "bearings", "machine", "name", "version", "preset",
+                               "finished_utc", "adopted_utc", "release", "key", "end", "card"})
+FIELD3D_POINT_NUMBERS = frozenset({"current_A_rms", "gamma_deg", "rpm"})
+FIELD3D_POINT_TEXT = frozenset({"mode", "connection", "star_delta"})
+FIELD3D_SOLVER_NUMBERS = frozenset({"positions", "inductance_positions"})
+FIELD3D_SOLVER_TEXT = frozenset({"name", "version", "preset", "finished_utc", "release"})
+FIELD3D_MISSING = frozenset({"leads_and_star", "bolts_and_holders", "bearing_card", "cooling", "current_harmonics", "inside_air"})
+FIELD3D_ASSUMED_UNITS = {"sheet_resistivity": "Ohm m", "inside_air_film": "W/(m2 K)",
+                         "inside_air_faces": None, "holder_geometry": None, "seat_resistance": "m2 K/W"}
+FIELD3D_MATERIAL_KEYS = frozenset({"stator_core", "rotor_core", "magnet", "shaft", "sleeve"})
+FIELD3D_RING_NUMBERS = frozenset({"inner_ring_C", "outer_ring_C", "balls_C", "holder_C", "shaft_seat_C", "difference_K"})
 NAME_MAX = 120
 
 
@@ -554,6 +571,174 @@ def clean_passport(entry: Dict[str, Any], counts: Dict[str, int]) -> Dict[str, A
     return out if isinstance(out, dict) else {}
 
 
+def _field3d_numeric(value: Any, counts: Dict[str, int]) -> Dict[str, float]:
+    """Keep only finite named numeric values; geometry and loss maps have no text fields."""
+    out: Dict[str, float] = {}
+    if not isinstance(value, dict):
+        return out
+    for key, raw in value.items():
+        if name_ok(key) and _field3d_finite(raw):
+            out[key] = raw
+        else:
+            counts["scrubbed"] += 1
+    return out
+
+
+def _field3d_finite(value: Any) -> bool:
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
+
+
+def _field3d_bad_string(value: str) -> bool:
+    from motor_ai_sim.regions import compute as CP
+    return CP._bad_string(value)
+
+
+def _field3d_assumed(value: Any, counts: Dict[str, int]) -> list[Dict[str, Any]]:
+    """Copy assumption facts while excluding their administrator prose."""
+    if not isinstance(value, list):
+        counts["scrubbed"] += 1
+        return []
+    out = []
+    for row in value:
+        if not isinstance(row, dict) or not isinstance(row.get("what"), str) or row.get("what") not in FIELD3D_ASSUMED_UNITS:
+            counts["scrubbed"] += 1
+            continue
+        what = row["what"]
+        raw = row.get("value")
+        if raw is not None and not _field3d_finite(raw):
+            counts["scrubbed"] += 1
+            continue
+        clean: Dict[str, Any] = {"what": what, "value": raw, "unit": FIELD3D_ASSUMED_UNITS[what]}
+        parts = row.get("parts")
+        if parts is not None:
+            if not isinstance(parts, list):
+                counts["scrubbed"] += 1
+                continue
+            safe_parts = [p for p in parts if isinstance(p, str) and 1 <= len(p) <= 40
+                          and SAFE_TOKEN.fullmatch(p) and not _field3d_bad_string(p)]
+            if len(safe_parts) != len(parts):
+                counts["scrubbed"] += len(parts) - len(safe_parts)
+            clean["parts"] = sorted(safe_parts)
+        out.append(clean)
+    return sorted(out, key=lambda row: row["what"])
+
+
+def _field3d_rings(value: Any, counts: Dict[str, int]) -> list[Dict[str, Any]]:
+    if not isinstance(value, list):
+        counts["scrubbed"] += 1
+        return []
+    out = []
+    seen = set()
+    for row in value:
+        if not isinstance(row, dict) or row.get("end") not in ("A", "B") or row["end"] in seen:
+            counts["scrubbed"] += 1
+            continue
+        seen.add(row["end"])
+        clean: Dict[str, Any] = {"end": row["end"]}
+        card = row.get("card")
+        clean["card"] = card if isinstance(card, str) and SAFE_TOKEN.fullmatch(card) and not _field3d_bad_string(card) else None
+        if card is not None and clean["card"] is None:
+            counts["scrubbed"] += 1
+        for key in FIELD3D_RING_NUMBERS:
+            if key in row:
+                if row[key] is None or _field3d_finite(row[key]):
+                    clean[key] = row[key]
+                else:
+                    counts["scrubbed"] += 1
+        counts["scrubbed"] += sum(key not in FIELD3D_RING_NUMBERS | {"end", "card"} for key in row)
+        out.append(clean)
+    return out
+
+
+def clean_field3d(entry: Dict[str, Any], counts: Dict[str, int]) -> Dict[str, Any]:
+    """The regional 3-D row is data for `view`, without author text, history or paths."""
+    kept = {key: value for key, value in entry.items() if key in FIELD3D_KEYS}
+    counts["scrubbed"] += len(entry) - len(kept)
+    for key in ("kind", "temperatures", "machine", "adopted_utc"):
+        if key in kept and not isinstance(kept[key], str):
+            kept.pop(key)
+            counts["scrubbed"] += 1
+    if "equivalent" in kept and kept["equivalent"] is not None and not isinstance(kept["equivalent"], str):
+        kept.pop("equivalent")
+        counts["scrubbed"] += 1
+    for key in ("numbers", "geometry", "temperatures_C", "limits"):
+        if key in kept:
+            kept[key] = _field3d_numeric(kept[key], counts)
+    if "materials" in kept:
+        kept["materials"] = {key: value for key, value in (kept["materials"].items() if isinstance(kept["materials"], dict) else [])
+                             if key in FIELD3D_MATERIAL_KEYS and isinstance(value, str)}
+    if "cooling" in kept:
+        kept["cooling"] = _field3d_cooling(kept["cooling"], counts)
+    if "stored_cooling" in kept:
+        kept["stored_cooling"] = _field3d_cooling(kept["stored_cooling"], counts) if kept["stored_cooling"] is not None else None
+    if "point" in kept:
+        point = kept["point"] if isinstance(kept["point"], dict) else {}
+        kept["point"] = {**{k: v for k, v in point.items() if k in FIELD3D_POINT_TEXT and isinstance(v, str)},
+                         **{k: v for k, v in point.items() if k in FIELD3D_POINT_NUMBERS and _field3d_finite(v)}}
+    if "solver" in kept:
+        solver = kept["solver"] if isinstance(kept["solver"], dict) else {}
+        kept["solver"] = {k: v for k, v in solver.items() if (k in FIELD3D_SOLVER_TEXT and isinstance(v, str))
+                          or (k in FIELD3D_SOLVER_NUMBERS and _field3d_finite(v))}
+    if "marks" in kept:
+        kept["marks"] = [{"key": mark["key"], "value": mark["value"], "limit": mark["limit"]}
+                         for mark in (kept["marks"] if isinstance(kept["marks"], list) else [])
+                         if isinstance(mark, dict) and isinstance(mark.get("key"), str)
+                         and all(_field3d_finite(mark.get(k))
+                                 for k in ("value", "limit"))]
+    if "missing" in kept:
+        kept["missing"] = [x for x in (kept["missing"] if isinstance(kept["missing"], list) else [])
+                            if isinstance(x, str) and x in FIELD3D_MISSING]
+    if "bearings" in kept:
+        bearings = kept["bearings"] if isinstance(kept["bearings"], list) else []
+        kept["bearings"] = [x if isinstance(x, str) and SAFE_TOKEN.fullmatch(x) and not _field3d_bad_string(x)
+                            else None for x in bearings[:2]]
+    if "bearing_rings" in kept:
+        kept["bearing_rings"] = _field3d_rings(kept["bearing_rings"], counts)
+    assumed = _field3d_assumed(kept.pop("assumed", []), counts) if "assumed" in kept else None
+    result = clean_value(kept, counts, text_keys=FIELD3D_TEXT_KEYS,
+                         text_parents=frozenset({"materials"}), safe=SAFE_TOKEN)
+    if isinstance(result, dict) and isinstance(kept.get("solver"), dict) and isinstance(result.get("solver"), dict):
+        # The generic duty-row scrubber drops a `name` field everywhere; the
+        # solver name is a declared token in this entry's own allow-list.
+        name = kept["solver"].get("name")
+        if isinstance(name, str):
+            clean = clean_value(name, counts, "name", text_keys=FIELD3D_TEXT_KEYS,
+                                text_parents=frozenset(), safe=SAFE_TOKEN)
+            if clean is not _GONE:
+                result["solver"]["name"] = clean
+    if isinstance(result, dict) and assumed is not None:
+        result["assumed"] = assumed
+    return result if isinstance(result, dict) else {}
+
+
+def _field3d_cooling(value: Any, counts: Dict[str, int]) -> Dict[str, Any]:
+    """Cooling used by the comparison: numeric settings and named modes only."""
+    return _field3d_cooling_at(value, counts, 0)
+
+
+def _field3d_cooling_at(value: Any, counts: Dict[str, int], depth: int) -> Dict[str, Any]:
+    if not isinstance(value, dict) or depth > 12:
+        return {}
+    out = {}
+    for key, raw in value.items():
+        if not name_ok(key):
+            counts["scrubbed"] += 1
+        elif isinstance(raw, dict):
+            out[key] = _field3d_cooling_at(raw, counts, depth + 1)
+        elif _field3d_finite(raw):
+            out[key] = raw
+        elif key == "mode" and isinstance(raw, str):
+            out[key] = raw
+        else:
+            counts["scrubbed"] += 1
+    return out
+
+
 def _cut_block(block: Any, mirrored: Dict[str, Dict[str, bool]], counts: Dict[str, int],
                fps: set) -> Dict[str, Dict[str, Any]]:
     """``{die: {cfg: ...}}`` -> the same for mirrored dies and configurations only (every other entry is counted)."""
@@ -593,7 +778,8 @@ def build_extracts(root: Path, mirrored: Dict[str, Dict[str, bool]], files: Opti
     """
     from motor_ai_sim import motor_access as MA
     counts = {"mirrored": 0, "closed": 0, "unattributed": 0, "unreadable": 0, "scrubbed": 0, "unknown_kind": 0,
-              "passports_mirrored": 0, "passports_left_out": 0, "access": 0}
+              "passports_mirrored": 0, "passports_left_out": 0, "access": 0,
+              "field3d_mirrored": 0, "field3d_left_out": 0}
     fps: set = set()
     dies: Dict[str, Dict[str, Any]] = {d: {} for d in mirrored}
 
@@ -634,7 +820,37 @@ def build_extracts(root: Path, mirrored: Dict[str, Dict[str, bool]], files: Opti
             dies[die]["access"] = {"visibility": MA.VIS_PUBLIC, "clients": []}
             counts["access"] += 1
     dies = {d: v for d, v in dies.items() if v}
-    body = {"dies": dies, "passports": passports}
+    # Field3D points are a separate store.  Keep the payload numeric/token-only;
+    # EXTRACT_VERSION remains 1 so old peers ignore this optional top-level key.
+    fdoc, fbad = _read_json(Path(root) / FIELD3D_STORE)
+    field3d = {}
+    if fbad:
+        counts["unreadable"] += 1
+    elif fdoc is not None and not isinstance(fdoc, dict):
+        counts["unreadable"] += 1
+    elif isinstance(fdoc, dict):
+        for die, cfgs in fdoc.items():
+            m = mirrored.get(str(die))
+            if not isinstance(cfgs, dict):
+                counts["field3d_left_out"] = counts.get("field3d_left_out", 0) + 1; continue
+            for cfg, duties in cfgs.items():
+                if not m or not m.get(str(cfg)):
+                    counts["field3d_left_out"] += len(duties) if isinstance(duties, dict) else 1
+                    continue
+                if not isinstance(duties, dict):
+                    counts["field3d_left_out"] = counts.get("field3d_left_out", 0) + 1; continue
+                for duty, entry in duties.items():
+                    if not isinstance(entry, dict) or not name_ok(str(duty)):
+                        counts["field3d_left_out"] = counts.get("field3d_left_out", 0) + 1; continue
+                    cleaned = clean_field3d(entry, counts)
+                    if isinstance(cleaned, dict):
+                        field3d.setdefault(str(die), {}).setdefault(str(cfg), {})[str(duty)] = cleaned
+                        counts["field3d_mirrored"] += 1
+    for die, rows in field3d.items():
+        dies.setdefault(die, {})["field3d"] = rows
+    # Version 1 peers ignore the new capability; a missing flag means an old
+    # producer and must not remove the receiving region's existing 3-D rows.
+    body = {"dies": dies, "passports": passports, "field3d": True}
     ident = hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":"), default=str).encode()).hexdigest()
     return {"v": EXTRACT_VERSION, "id": ident, **body, "counts": counts}
 

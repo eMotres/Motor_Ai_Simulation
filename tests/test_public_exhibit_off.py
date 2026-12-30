@@ -86,6 +86,9 @@ CLOSED: list[tuple[str, str]] = [
     ("GET",  "/api/modules"),
     ("GET",  "/api/kernel/capabilities"),
     ("GET",  "/api/static3d/machine"),
+    ("GET",  "/api/static3d/points"),
+    ("POST", "/api/static3d/points"),  # administrator adoption stays behind the exhibit door
+    ("DELETE", "/api/static3d/points"),  # removal stays behind the same door
     ("GET",  "/api/fusion/params.json"),
     ("GET",  "/api/freecad/export"),
     ("GET",  "/api/cad-editor/models"),

@@ -301,3 +301,6 @@ def test_the_view_routes_are_not_solver_routes():
     # they are plain reads behind the project gate, not in the tier table
     assert auth.required_role("GET", "/api/projects/alpha/motors/sim") is None
     assert auth.required_role("GET", "/api/projects/alpha/motors/sim/run") is None
+    # Adoption and removal write the separate shared result store, but start no solve.
+    assert auth.required_role("POST", "/api/static3d/points") == "admin"
+    assert auth.required_role("DELETE", "/api/static3d/points") == "admin"

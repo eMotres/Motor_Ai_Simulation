@@ -35,6 +35,7 @@ is HTTP 500 "rolled back". `?dry_run=1` changes nothing and lists every place th
 |---|---|
 | catalog | the folder, `die.yaml` name, every configuration's `die`, `derived_from.die` of other dies, `.history/<die>/` |
 | `duty_results.json` | the results and the per-kind history (`history`) of the die; the legacy per-die ledger inside the folder |
+| `field3d_points.json` | the shared 3-D results beside those duties; the die key changes and every entry stays unchanged |
 | duty fields | the `die` in the meta of every stored `.npz` field file (the folder travels with the die) |
 | active context | `.family_context.json` (`die`, `released_from`, `transitioned_from.die`) |
 | workspace memory | the per-motor Thermal fields (`.panel_settings.json` `by_motor`), the source link of "My motors" copies |

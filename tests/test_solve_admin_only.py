@@ -268,6 +268,9 @@ REVIEWED_NOT_A_SOLVE = {
     "GET /api/static3d/machine": "left open: Configure's own call or a non-Simulation tab (owner 2026-11-04: only the Simulations workbench is view-only)",
     "GET /api/static3d/passport": "reads a stored result",
     "GET /api/static3d/runs": "the stored 3-D runs of a motor, behind the gate of its 2-D results",
+    "GET /api/static3d/points": "reads a stored result",
+    "POST /api/static3d/points": "administrator adopts a finished result into the separate shared point store; no solve",
+    "DELETE /api/static3d/points": "administrator removes one shared point result; no solve",
     "GET /api/static3d/runs/progress": "job list / progress / cancel / history of runs that already exist",
     "GET /api/static3d/runs/{run_id}": "reads a stored result",
     "GET /api/static3d/runs/{run_id}/coil.bin": "reads a stored result",
@@ -356,7 +359,7 @@ DATA_MODULES = frozenset({
 #: Router modules that can compute: every route in them is admin-only or reviewed above.
 COMPUTE_MODULES = frozenset({
     "simulation", "thermal", "mechanical", "coupled", "controller", "controller_catalog", "bearings", "propellers", "optimization",
-    "static3d", "field3d", "kernel", "pipeline", "freecad", "fusion", "geometry", "system_graph", "design_agent", "compute_nodes", "cogging",
+    "static3d", "field3d", "field3d_points", "kernel", "pipeline", "freecad", "fusion", "geometry", "system_graph", "design_agent", "compute_nodes", "cogging",
     "construction", "components", "report", "model3d", "catalog", "catalog_cards", "motor_view", "history", "jobs_api", "presets",
     "saved_sims", "sweep_config", "wire_stock",
     "structural",                       # REVIEWED 2026-12-26: reading a STEP and a run are solve:user, the rest is in REVIEWED_NOT_A_SOLVE

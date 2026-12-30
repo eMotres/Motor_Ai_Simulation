@@ -211,7 +211,7 @@ def test_ledger_is_the_engineers_only_with_workspaces(method, path, monkeypatch)
 
 
 def test_engineer_is_refused_on_admin_routes_over_http(env):
-    cases = [("POST", "/api/optimization/run"), ("POST", "/api/static3d/solve"), ("GET", "/api/simulation/caches"),
+    cases = [("POST", "/api/optimization/run"), ("POST", "/api/static3d/solve"), ("POST", "/api/static3d/points"), ("DELETE", "/api/static3d/points"), ("GET", "/api/simulation/caches"),
              ("POST", "/api/controller/devices"), ("GET", "/api/auth/users"), ("GET", "/api/admin/stats"),
              ("GET", "/api/model3d/downloads"), ("GET", "/api/nda/signatures"), ("GET", "/api/newsletter/admin/campaigns"),
              ("POST", "/api/auth/users")]

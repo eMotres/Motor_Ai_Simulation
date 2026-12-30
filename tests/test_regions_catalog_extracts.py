@@ -30,6 +30,21 @@ def _row(fp: str, **kw) -> dict:
     return {"thermal": {"kind": "thermal", "geometry_fingerprint": fp, "t_max": 90.0, **kw}}
 
 
+def _field3d_row() -> dict:
+    return {"kind": "coupled", "missing": ["bearing_card"], "equivalent": None,
+            "numbers": {"torque_mean_Nm": 4.0, "loss_total_W": 30.0},
+            "temperatures_C": {"winding_C": 80.0}, "temperatures": "settled",
+            "cooling": {"outer": {"mode": "air", "air_speed_mps": 10.0}},
+            "stored_cooling": {"outer": {"mode": "air", "air_speed_mps": 10.0}},
+            "bearings": ["Synthetic Bearing A", "Synthetic Bearing B"],
+            "point": {"current_A_rms": 10.0, "rpm": 600.0, "gamma_deg": 12.0, "mode": "motor"},
+            "geometry": {"magnet_height": 3.0}, "materials": {"magnet": "Synthetic Magnet A"},
+            "machine": "abcd1234", "solver": {"name": "synthetic", "version": "1.0", "positions": 96},
+            "limits": {"magnet_lost_pct": 2.0},
+            "marks": [{"key": "magnet_lost_pct", "value": 2.6, "limit": 2.0}],
+            "adopted_utc": "2026-12-29T00:00:00Z"}
+
+
 @pytest.fixture()
 def eu(tmp_path, monkeypatch):
     """An EU shared tree: public die PUB (L1 inherits, L2 private), closed die PRIV, selected die SEL with one public cfg."""
@@ -95,6 +110,147 @@ def test_duty_rows_only_of_mirrored_configurations(eu):
     assert c["mirrored"] == 2 and c["unattributed"] == 1               # GHOST
     assert c["closed"] >= 4                                            # PUB/L2, PRIV/C1, SEL/S2, NOSUCH/X
     assert man["extracts"]["id"] == ext["id"] and man["extracts"]["counts"] == c
+
+
+def test_field3d_extract_keeps_only_mirrored_configurations_and_counts_every_left_out_point(eu):
+    _j(eu / "field3d_points.json", {
+        "PUB": {"L1": {"rated": _field3d_row()}, "L2": {"first": _field3d_row(), "second": _field3d_row()},
+                "GHOST": {"old": _field3d_row()}},
+        "PRIV": {"C1": {"closed": _field3d_row()}},
+        "SEL": {"S1": {"open": _field3d_row()}, "S2": {"closed": _field3d_row()}},
+    })
+    man, ext = _build(eu)
+    assert ext["v"] == CM.EXTRACT_VERSION == 1 and ext["field3d"] is True
+    assert set(ext["dies"]["PUB"]["field3d"]) == {"L1"}
+    assert set(ext["dies"]["SEL"]["field3d"]) == {"S1"}
+    assert ext["counts"]["field3d_mirrored"] == 2
+    assert ext["counts"]["field3d_left_out"] == 5
+    assert "PRIV" not in json.dumps(ext) and "GHOST" not in json.dumps(ext)
+    assert man["extracts"]["id"] == ext["id"]
+    # The capability flag is part of the hashed extract body.
+    import hashlib
+    body = {key: ext[key] for key in ("dies", "passports", "field3d")}
+    assert ext["id"] == hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":"), default=str).encode()).hexdigest()
+
+
+def test_field3d_extract_has_a_separate_shape_allow_list_and_safe_tokens(eu):
+    row = _field3d_row()
+    row.update(adopted_by="writer@example.invalid", note="private note", history=[{"note": "old note"}],
+               inputs={"file": "/srv/secret/run.json"}, unknown_text="private text")
+    row["numbers"]["path"] = "/srv/secret/run.json"
+    row["geometry"]["file"] = "C:/secret/model.step"
+    row["materials"]["rotor"] = "buyer@example.invalid"
+    row["bearings"].append("/srv/secret/bearing.json")
+    row["solver"]["release"] = "/srv/secret/release"
+    row["cooling"]["comment"] = "private note"
+    _j(eu / "field3d_points.json", {"PUB": {"L1": {"rated": row}}})
+    _man, ext = _build(eu)
+    got = ext["dies"]["PUB"]["field3d"]["L1"]["rated"]
+    assert set(got) <= CM.FIELD3D_KEYS
+    assert got["geometry"] == {"magnet_height": 3.0}
+    assert got["numbers"] == {"torque_mean_Nm": 4.0, "loss_total_W": 30.0}
+    assert got["materials"] == {"magnet": "Synthetic Magnet A"}
+    assert got["bearings"] == ["Synthetic Bearing A", "Synthetic Bearing B"]
+    assert got["solver"]["name"] == "synthetic" and "release" not in got["solver"]
+    assert got["marks"] == [{"key": "magnet_lost_pct", "value": 2.6, "limit": 2.0}]
+    assert got["stored_cooling"]["outer"]["air_speed_mps"] == 10.0
+    assert ext["counts"]["scrubbed"] >= 7
+    text = json.dumps(ext)
+    for secret in ("@example.invalid", "/srv/secret", "C:/secret", "private note", "old note"):
+        assert secret not in text
+
+
+def test_field3d_scrubber_keeps_bearing_positions_and_ignores_malformed_missing(eu):
+    row = _field3d_row()
+    row["bearings"] = ["/srv/secret/card.json", "Synthetic Bearing B"]
+    row["missing"] = [{"bad": "value"}, ["bearing_card"], "bearing_card"]
+    row["kind"] = {"bad": "field"}
+    _j(eu / "field3d_points.json", {"PUB": {"L1": {"rated": row}}})
+    _man, ext = _build(eu)
+    got = ext["dies"]["PUB"]["field3d"]["L1"]["rated"]
+    assert got["bearings"] == [None, "Synthetic Bearing B"]
+    assert got["missing"] == ["bearing_card"] and "kind" not in got
+
+
+def test_field3d_extract_keeps_only_safe_bearing_ring_rows(eu):
+    row = _field3d_row()
+    row["bearing_rings"] = [
+        {"end": "A", "card": "Synthetic Bearing A", "inner_ring_C": 90.0, "outer_ring_C": 65.0,
+         "balls_C": 78.0, "holder_C": 75.0, "shaft_seat_C": 88.0, "difference_K": 25.0,
+         "path": "/srv/secret/card.json", "comment": "private note"},
+        {"end": "B", "card": "/srv/secret/card.json", "inner_ring_C": 72.0, "outer_ring_C": 70.0,
+         "balls_C": None, "holder_C": float("inf"), "shaft_seat_C": 71.0, "difference_K": 2.0},
+        {"end": "C", "card": "invalid", "inner_ring_C": 50.0},
+        {"end": "A", "card": "duplicate", "inner_ring_C": 50.0},
+    ]
+    _j(eu / "field3d_points.json", {"PUB": {"L1": {"rated": row}}})
+    _man, ext = _build(eu)
+    got = ext["dies"]["PUB"]["field3d"]["L1"]["rated"]["bearing_rings"]
+    assert got == [
+        {"end": "A", "card": "Synthetic Bearing A", "inner_ring_C": 90.0, "outer_ring_C": 65.0,
+         "balls_C": 78.0, "holder_C": 75.0, "shaft_seat_C": 88.0, "difference_K": 25.0},
+        {"end": "B", "card": None, "inner_ring_C": 72.0, "outer_ring_C": 70.0,
+         "balls_C": None, "shaft_seat_C": 71.0, "difference_K": 2.0},
+    ]
+    assert ext["counts"]["scrubbed"] >= 5
+    assert "/srv/secret" not in json.dumps(ext) and "private note" not in json.dumps(ext)
+
+
+def test_field3d_missing_or_unreadable_store_is_empty_and_counted(eu):
+    _man, ext = _build(eu)
+    assert ext["field3d"] is True and ext["counts"]["field3d_mirrored"] == 0
+    assert ext["counts"]["field3d_left_out"] == 0
+    _w(eu / "field3d_points.json", "{broken")
+    man, ext = _build(eu)
+    assert ext["counts"]["unreadable"] == 1 and man["skipped_unreadable"] >= 1
+    assert all("field3d" not in value for value in ext["dies"].values())
+
+
+def test_field3d_assumptions_copy_fixed_facts_only_and_filter_parts(eu):
+    row = _field3d_row()
+    row["assumed"] = [
+        {"what": "sheet_resistivity", "value": 5.5e-7, "source": "private administrator note",
+         "parts": ["stator", "rotor"]},
+        {"what": "inside_air_film", "value": None, "source": "/srv/secret/note", "parts": ["end A"]},
+        {"what": "unknown_fact", "value": 3.0, "unit": "secret"},
+        {"what": "seat_resistance", "value": float("inf"), "parts": ["ok"]},
+        {"what": "holder_geometry", "value": None, "parts": ["x" * 41, "safe"]},
+    ]
+    _j(eu / "field3d_points.json", {"PUB": {"L1": {"rated": row}}})
+    _man, ext = _build(eu)
+    got = ext["dies"]["PUB"]["field3d"]["L1"]["rated"]["assumed"]
+    assert got == [
+        {"what": "holder_geometry", "value": None, "unit": None, "parts": ["safe"]},
+        {"what": "inside_air_film", "value": None, "unit": "W/(m2 K)", "parts": ["end A"]},
+        {"what": "sheet_resistivity", "value": 5.5e-7, "unit": "Ohm m", "parts": ["rotor", "stator"]},
+    ]
+    assert "private administrator note" not in json.dumps(ext)
+    assert "/srv/secret" not in json.dumps(ext)
+
+
+def test_field3d_missing_allowlist_matches_point_results():
+    from motor_ai_sim.field3d import point_results
+    assert CM.FIELD3D_MISSING == point_results.KNOWN_MISSING
+    assert CM.FIELD3D_ASSUMED_UNITS == point_results.KNOWN_ASSUMED
+
+
+def test_field3d_assumptions_reject_malformed_values_and_canonicalize_units(eu):
+    row = _field3d_row()
+    row["assumed"] = [
+        {"what": ["sheet_resistivity"], "value": 1.0},
+        {"what": {"inside_air_film": True}, "value": 1.0},
+        {"what": "inside_air_faces", "value": True, "unit": "wrong"},
+        {"what": "sheet_resistivity", "value": float("nan"), "unit": "wrong"},
+        {"what": "seat_resistance", "value": 1.0, "unit": "free text", "parts": ["x@y", "C:/secret", "a" * 40]},
+        {"what": "inside_air_film", "value": 1.0, "unit": "bogus", "parts": ["a" * 41]},
+    ]
+    _j(eu / "field3d_points.json", {"PUB": {"L1": {"rated": row}}})
+    _man, ext = _build(eu)
+    got = ext["dies"]["PUB"]["field3d"]["L1"]["rated"]["assumed"]
+    assert got == [
+        {"what": "inside_air_film", "value": 1.0, "unit": "W/(m2 K)", "parts": []},
+        {"what": "seat_resistance", "value": 1.0, "unit": "m2 K/W", "parts": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]},
+    ]
 
 
 def test_end_effect_entries_follow_the_fingerprints_of_mirrored_rows(eu):

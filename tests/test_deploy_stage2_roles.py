@@ -36,7 +36,8 @@ def test_role_defaults_to_all_and_only_api_refuses_compute(monkeypatch):
 
 @pytest.mark.parametrize("path", [
     "/api/simulation/physics/fem_transient", "/api/simulation/run", "/api/coupled/run", "/api/thermal/coupled",
-    "/api/mechanical/rotor_stress", "/api/static3d/solve", "/api/optimization/scan", "/api/jobs",
+    "/api/mechanical/rotor_stress", "/api/static3d/solve", "/api/static3d/points",  # shared stored-result writes stay on the worker
+    "/api/optimization/scan", "/api/jobs",
     "/api/jobs/run-1/cancel", "/api/geometry", "/api/geometry/mesh2d", "/api/config", "/api/materials", "/api/parts",
     "/api/winding/config", "/api/mesh/config", "/api/family/report/CIANO28/L155", "/api/family/report/progress",
     "/mcp", "/api/sims/saved", "/api/history", "/api/controller/solve", "/api/system/run", "/api/kernel/run",

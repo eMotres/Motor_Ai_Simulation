@@ -28,7 +28,8 @@ OPT_ADMIN = [("POST", "/api/optimization/scan/cancel"), ("POST", "/api/optimizat
 OPT_KEPT_ADMIN = [("POST", "/api/optimization/scan/clear_cache"), ("POST", "/api/optimization/saved/rebuild"),
                   ("DELETE", "/api/optimization/saved/s1"), ("PUT", "/api/sweep/config"),
                   ("DELETE", "/api/static3d/runs/r3d-20261228T151600-ab12"), ("POST", "/api/static3d/runs/r3d-20261228T151600-ab12/plan"),
-                  ("POST", "/api/static3d/passport/adopt")]
+                  ("POST", "/api/static3d/passport/adopt"),
+                  ("POST", "/api/static3d/points"), ("DELETE", "/api/static3d/points")]
 
 
 @pytest.fixture()

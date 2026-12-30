@@ -101,6 +101,95 @@ def test_plan_apply_round_trip_and_fetch_list(world, capsys):
     assert json.loads(capsys.readouterr().out.strip().splitlines()[-1])["files"] == 3
 
 
+def _field3d_rows(root: Path) -> dict:
+    return json.loads((root / "field3d_points.json").read_text(encoding="utf-8"))
+
+
+def test_field3d_mirror_replaces_rows_and_removes_a_die_that_stops_being_mirrored(world):
+    eu, us = world["eu"], world["us"]
+    row = {"kind": "field", "numbers": {"torque_mean_Nm": 4.0}, "geometry": {"magnet_height": 3.0}}
+    (eu / "field3d_points.json").write_text(json.dumps({"PUB": {"L1": {"rated": row, "peak": row}},
+                                                        "PRIV": {"C1": {"closed": row}}}), encoding="utf-8")
+    (us / "dies/LOCAL").mkdir(parents=True)
+    (us / "dies/LOCAL/die.yaml").write_text("name: LOCAL\n", encoding="utf-8")
+    (us / "field3d_points.json").write_text(json.dumps({"LOCAL": {"X": {"local": row}}}), encoding="utf-8")
+    assert MI.main(["plan", "--init"]) == MI.EXIT_OK
+    _rsync(world)
+    assert MI.main(["apply"]) == MI.EXIT_OK
+    assert set(_field3d_rows(us)) == {"PUB", "LOCAL"}
+    assert set(_field3d_rows(us)["PUB"]["L1"]) == {"rated", "peak"}
+    assert "PRIV" not in _field3d_rows(us)
+    assert MI.load_state()["extracts"]["field3d_dies"] == ["PUB"]
+    (eu / "field3d_points.json").write_text(json.dumps({"PUB": {"L1": {"rated": row}}}), encoding="utf-8")
+    assert MI.main(["plan"]) == MI.EXIT_OK
+    assert MI.main(["apply"]) == MI.EXIT_OK
+    assert set(_field3d_rows(us)["PUB"]["L1"]) == {"rated"}
+    # A die already owned by the mirror is removed even when the new extract has no row for it.
+    (eu / "field3d_points.json").write_text("{}", encoding="utf-8")
+    assert MI.main(["plan"]) == MI.EXIT_OK
+    assert MI.main(["apply"]) == MI.EXIT_OK
+    assert set(_field3d_rows(us)) == {"LOCAL"}
+    assert MI.load_state()["extracts"]["field3d_dies"] == []
+
+
+def test_old_extract_without_field3d_flag_keeps_the_store_and_previous_ownership(world):
+    root = world["us"]
+    root.mkdir(exist_ok=True)
+    original = {"PUB": {"L1": {"rated": {"kind": "field"}}}}
+    path = root / "field3d_points.json"
+    path.write_text(json.dumps(original), encoding="utf-8")
+    before = path.read_bytes()
+    state = MI.merge_extracts({"id": "old", "dies": {}, "passports": {}},
+                              {"field3d_dies": ["PUB"]}, root, mirrored=["PUB"])
+    assert path.read_bytes() == before and state["field3d_dies"] == ["PUB"]
+
+
+def test_field3d_mirror_removes_a_previously_owned_die_no_longer_mirrored(world):
+    root = world["us"]
+    path = root / "field3d_points.json"
+    path.write_text(json.dumps({"PUB": {"L1": {"rated": {"kind": "field"}}},
+                                "LOCAL": {"X": {"local": {"kind": "field"}}}}), encoding="utf-8")
+    state = MI.merge_extracts({"id": "new", "field3d": True, "dies": {}, "passports": {}},
+                              {"field3d_dies": ["PUB"]}, root, mirrored=[])
+    assert state["field3d_dies"] == [] and set(_field3d_rows(root)) == {"LOCAL"}
+
+
+def test_field3d_mirror_keeps_local_rows_prunes_foreign_hmac_and_refuses_corrupt_store(world):
+    root = world["us"]
+    for die in ("PUB", "FOREIGN", "LOCAL"):
+        (root / "dies" / die).mkdir(parents=True)
+        (root / "dies" / die / "die.yaml").write_text(f"name: {die}\n", encoding="utf-8")
+    row = {"kind": "field", "numbers": {"torque_mean_Nm": 4.0}}
+    path = root / "field3d_points.json"
+    path.write_text(json.dumps({"FOREIGN": {"X": {"old": row}}, "LOCAL": {"X": {"local": row}}}), encoding="utf-8")
+    ext = {"id": "new", "field3d": True, "dies": {"PUB": {"field3d": {"L1": {"rated": row}}}}, "passports": {}}
+    manifest = {"excluded_die_hmacs": [CM.die_hmac("FOREIGN", SECRET)]}
+    state = MI.merge_extracts(ext, {}, root, mirrored=["PUB"], manifest=manifest)
+    assert state["field3d_dies"] == ["PUB"]
+    assert set(_field3d_rows(root)) == {"PUB", "LOCAL"}
+    path.write_text("{broken", encoding="utf-8")
+    with pytest.raises(MI.MirrorError, match="field3d points store"):
+        MI.merge_extracts(ext, state, root, mirrored=["PUB"])
+    assert path.read_text(encoding="utf-8") == "{broken"
+    path.write_text(json.dumps({"PUB": {"L1": ["broken"]}}), encoding="utf-8")
+    with pytest.raises(MI.MirrorError, match="broken configuration block"):
+        MI.merge_extracts(ext, state, root, mirrored=["PUB"])
+    assert json.loads(path.read_text(encoding="utf-8")) == {"PUB": {"L1": ["broken"]}}
+
+
+def test_field3d_mirror_takes_the_same_lock_as_the_api_writer(world, monkeypatch):
+    from motor_ai_sim import json_store
+    root = world["us"]
+    real_lock = json_store.lock_for
+    seen = []
+    def observe(path):
+        seen.append(path)
+        return real_lock(path)
+    monkeypatch.setattr(json_store, "lock_for", observe)
+    MI.merge_extracts({"id": "new", "field3d": True, "dies": {}, "passports": {}}, {}, root)
+    assert seen == [root / "field3d_points.json"]
+
+
 def test_apply_without_a_plan_or_after_a_refused_plan_does_nothing(world):
     assert MI.main(["apply"]) == MI.EXIT_PEER
     MI.main(["plan"])                                                     # refused: first run

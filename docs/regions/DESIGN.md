@@ -255,7 +255,7 @@ its own `build()` of the mirror, fetches the `fetch` list by rsync over WireGuar
 module limited to the allow-listed paths), deletes the `delete` list, and refuses to run if the US copy has local edits
 (US never authors the library). `root_id` equal on both = in sync; the Regions card can show it in stage 2.
 
-**Partial shared files (stage 2)**: `.duty_results.json`, `end_effect_passports.json` and `die_access.json` are one file for the
+**Partial shared files (stage 2)**: `.duty_results.json`, `field3d_points.json`, `end_effect_passports.json` and `die_access.json` are one file for the
 whole library, so they are not copied by hash. `GET /api/peer/v1/catalog/extracts` (EU only, signed) returns per-die extracts
 (`regions/catalog_manifest.build_extracts`; the manifest carries their id and counts):
 
@@ -264,6 +264,10 @@ whole library, so they are not copied by hash. `GET /api/peer/v1/catalog/extract
   row), or a malformed store, as `unattributed`; neither is sent. An unreadable store is counted and sends nothing.
 * **end-effect passports**: an entry crosses only when its geometry fingerprint is named by a mirrored row
   (`geometry_fingerprint`) or by a mirrored configuration's passport file; the rest are `passports_left_out`.
+* **3-D point results**: only rows of mirrored dies and public configurations cross. The `field3d_mirrored` and
+  `field3d_left_out` counts include every result. An entry-specific allow-list keeps comparison numbers, safe card names,
+  geometry numbers and solver facts; notes, author names, history, inputs and paths stay on EU. The top-level `field3d`
+  capability flag is included in the extract hash. If it is absent in an older EU extract, US keeps its existing 3-D store.
 * **die access**: only dies whose access is `public`, as `{visibility: public, clients: []}` (a `selected` die's client
   e-mails never cross; other mirrored dies take US's private default).
 

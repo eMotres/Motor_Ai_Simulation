@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { assumedLine, assumedText, bearingRingText, bearingRingWarning, changeText, coolingText, hasMarks, kindText, markText, markUnit, missingText, numberText, quantityText } from '../points3dModel.ts';
+import { assumedLine, assumedText, bearingRingText, bearingRingWarning, changeText, coolingText, dateText, differenceText, hasMarks, kindText, markText, markUnit, missingText, numberText, quantityText } from '../points3dModel.ts';
 import { bearingRingRows } from '../run3dModel.ts';
 
 const en = JSON.parse(readFileSync(new URL('../../../locales/en/field3d.json', import.meta.url), 'utf8')).points;
@@ -25,6 +25,20 @@ test('finite values get units and absent or invalid values stay absent', () => {
   assert.equal(numberText(12.3456, 'W'), '12.346 W');
   assert.equal(numberText(0, '%'), '0 %');
   for (const value of [null, undefined, NaN, Infinity, '0']) assert.equal(numberText(value), '—');
+});
+
+test('differences have two decimals at most and are points between two per cent values', () => {
+  assert.equal(differenceText({ unit: 'N·m', diff: -1.23456, diff_unit: '%' }, words), '-1.23 %');
+  assert.equal(differenceText({ unit: '%', diff: 0.456789, diff_unit: '%' }, words), '0.46 points');
+  assert.equal(differenceText({ unit: '°C', diff: -9.99999, diff_unit: '°C' }, words), '-10 °C');
+  assert.equal(differenceText({ unit: '%', diff: -0.0004, diff_unit: '%' }, words), '0 points');
+  for (const diff of [null, undefined, NaN]) assert.equal(differenceText({ unit: '%', diff, diff_unit: '%' }, words), '—');
+});
+
+test('the date is short, without seconds and marks of the machine format', () => {
+  const text = dateText('2026-03-04T12:34:56.789012Z', 'en-GB');
+  assert.match(text, /^[345] Mar 2026, \d{2}:\d{2}$/);
+  for (const absent of [null, undefined, '', 'yesterday']) assert.equal(dateText(absent), '—');
 });
 
 test('marks use units inferred from backend keys and localized labels', () => {

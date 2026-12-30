@@ -464,6 +464,14 @@ def test_point_route_writes_only_its_store_and_hides_internal_fields(env, monkey
     assert p.rows(DIE, PUB) == {}
 
 
+@pytest.mark.parametrize("filed, shown", [
+    ("field at the stored temperatures. Run abc3d-00-x-f", "field at the stored temperatures."),
+    ("Run abc3d-7_b", ""), ("Run 3 was repeated", "Run 3 was repeated"), ("second Run", "second Run"), ("", ""), (None, "")])
+def test_the_remark_is_shown_without_the_name_of_the_job(filed, shown):
+    from motor_ai_sim.field3d import point_results as p
+    assert p._note_for_people(filed) == shown
+
+
 def test_point_route_removes_a_renamed_duty(env, monkeypatch):
     from motor_ai_sim.field3d import point_results as p
     from motor_ai_sim.routes import family

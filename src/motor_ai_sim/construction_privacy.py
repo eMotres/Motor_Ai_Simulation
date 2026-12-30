@@ -50,7 +50,8 @@ CAD_KEYS = frozenset({"thermal_path", "shaft_segments_mm", "segments_mm",
                       "arm_segments_mm", "contact_core_mm2", "film_area_mm2",
                       "char_len_mm", "rotor_face_open_fraction",
                       "holder_open_fraction", "rotor_face_clearance_mm",
-                      "rotor_hub", "face_mm2", "mouth_mm2"})
+                      "rotor_hub", "face_mm2", "mouth_mm2", "holder_open_fraction_ends",
+                      "rotor_face_mm2", "holder_face_mm2", "rim_face_mm2", "winding_mm2"})
 
 NDA_ONLY = "shown with the signed NDA"
 WITHHELD = ("withheld: measured on the CAD assembly — the full construction "
@@ -257,6 +258,7 @@ def _redact_rotor_channels(rc: Dict[str, Any]) -> Dict[str, Any]:
     if "note" in out:
         out["note"] = _CHANNEL_NEUTRAL
     out["holder_open_fraction"] = None
+    out.pop("holder_open_fraction_ends", None)
     out["holder_open_fraction_source"] = "CAD (%s)" % WITHHELD
     for k in ("face_speed_mps",):
         if k in out:

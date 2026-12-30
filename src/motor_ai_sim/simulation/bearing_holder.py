@@ -550,8 +550,13 @@ def holder_film(*, mode: str, air_speed_mps: float, t_wall_c: float,
 def per_end(block: Any, key: str, *, top: float = float("inf"),
             where: str = "bearings.thermal_path") -> Tuple[Optional[float], Optional[float]]:
     """``block[key]`` for the ends A and B: ``{A: .., B: ..}``, or one number for
-    both; ``None`` where nothing is stated.  A number outside 0..top is refused."""
+    both; ``None`` where nothing is stated.  A number outside 0..top is refused, and
+    so is an end by another name: what is stated is used or refused, never passed over."""
     v = (dict(block or {})).get(key)
+    other = sorted(str(k) for k in v if k not in ("A", "B")) if isinstance(v, Mapping) else []
+    if other:
+        raise ValueError("%s.%s names %s; the two ends are A and B"
+                         % (where, key, ", ".join(other)))
     pair = [v.get("A"), v.get("B")] if isinstance(v, Mapping) else [v, v]
     out: List[Optional[float]] = []
     for x in pair:
@@ -567,6 +572,18 @@ def per_end(block: Any, key: str, *, top: float = float("inf"),
                              % (where, key, x, "" if math.isinf(top) else " to %g" % top))
         out.append(f)
     return out[0], out[1]
+
+
+def rotor_face_opening(cad: Optional[Mapping[str, Any]]) -> Optional[Tuple[float, float]]:
+    """The share of the rotor's end face the bearing holder leaves open, at the ends A
+    and B (``rotor_face_open_fraction``: one number for both, or ``{A: .., B: ..}``);
+    ``None`` where the construction data say nothing.  One end alone is refused: the
+    other would count as fully open without a word."""
+    a, b = per_end(cad, "rotor_face_open_fraction", top=1.0)
+    if (a is None) != (b is None):
+        raise ValueError("bearings.thermal_path.rotor_face_open_fraction states the end %s "
+                         "only; give both ends or one number for both" % ("A" if b is None else "B"))
+    return None if a is None or b is None else (a, b)
 
 
 def rotor_hub(cad: Optional[Mapping[str, Any]], *, open_frame: bool,

@@ -5888,17 +5888,23 @@ def solve_thermal_field(
     # rotor face fully in the wash (what the open frame assumed until now).
     # It rides with ``rotor_channels``: 'off' is the map as it was, faces in
     # the full wash.
+    # One number for both ends or one for each, ``{A: .., B: ..}`` (2026-12-30: a pair
+    # used to end up as 1.0 without a word); anything else is refused.  Each face has
+    # its own share; the stream through the channels passes both ends, so there the
+    # tighter one counts.
     try:
-        if rotor_channels == "off":
-            raise ValueError("rotor_channels off")
-        _phi_face = float(_bn_cad.get("rotor_face_open_fraction"))
+        _phi_ends = _bh.rotor_face_opening(_bn_cad)
+    except ValueError as _exc:
+        raise _bad("bearings", "thermal_path", "bad_value", str(_exc))
+    if rotor_channels == "off":
+        _phi_ends, _phi_src = None, ("rotor_channels = 'off': the face fully in "
+                                     "the wash, as before")
+    elif _phi_ends is None:
+        _phi_src = "no CAD holder: the face is taken fully open"
+    else:
         _phi_src = "CAD (bearings.thermal_path.rotor_face_open_fraction)"
-    except (TypeError, ValueError):
-        _phi_face, _phi_src = 1.0, ("rotor_channels = 'off': the face fully in "
-                                    "the wash, as before" if rotor_channels == "off"
-                                    else "no CAD holder: the face is taken "
-                                         "fully open")
-    _phi_face = min(max(_phi_face, 0.0), 1.0)
+    _phi_ends = _phi_ends or (1.0, 1.0)
+    _phi_face = min(_phi_ends)
     _rotor_v = float(_open_v if _rotor_v_override is None else _rotor_v_override)
     _face_v = _rotor_v * _phi_face
 
@@ -6100,9 +6106,10 @@ def solve_thermal_field(
                 "char_len_m": float(2.0 * rotor_outer_m),
                 "radius_m": float(rotor_outer_m),
                 "film": "open", "holder": [
-                    (0.5, _phi_face, None if _s is None else _s * 1e-3) for _s in _face_gap],
+                    (0.5, _p, None if _s is None else _s * 1e-3)
+                    for _p, _s in zip(_phi_ends, _face_gap)],
                 "has_elements": bool(_mk.any())})
-        if _phi_face < 1.0 and None in _face_gap:
+        if any(_p < 1.0 and _s is None for _p, _s in zip(_phi_ends, _face_gap)):
             _ef_notes.append(
                 "the clearance between the rotor's end faces and the bearing holder is "
                 "not stated (thermal_path.rotor_face_clearance_mm): what the holder "
@@ -6238,10 +6245,11 @@ def solve_thermal_field(
         _rch_notes.append(
             "%d rotor air region(s) found on this section (machine: %d); %d open "
             "onto the gap; the air reaches the rotor face at %.2f m/s (wash "
-            "%.2f m/s × holder open fraction %.2f, %s)"
+            "%.2f m/s × holder open fraction %s, %s)"
             % (len(_rch_list), int(sum(c["count_machine"] for c in _rch_list)),
                sum(1 for c in _rch_list if c["opens_to_gap"]), _face_v,
-               float(_open_v), _phi_face, _phi_src))
+               float(_open_v), "%.2f" % _phi_face if _phi_ends[0] == _phi_ends[1]
+               else "%.2f at A and %.2f at B, the tighter one counts" % _phi_ends, _phi_src))
 
     # ── THE MECHANICAL HEAT (2026-09-08) ─────────────────────────────────────
     # User: *"all losses should be passed into the electromagnetic calculation"* — and
@@ -7203,6 +7211,8 @@ def solve_thermal_field(
             "heat_removed_W": round(_rch_w_mag + _rch_w_iron, 3),
             "magnet_W": round(_rch_w_mag, 3), "iron_W": round(_rch_w_iron, 3),
             "holder_open_fraction": round(_phi_face, 4),
+            **({} if _phi_ends[0] == _phi_ends[1] else {"holder_open_fraction_ends": {
+                _e: round(_p, 4) for _e, _p in zip("AB", _phi_ends)}}),
             "holder_open_fraction_source": _phi_src,
             "notes": _rch_notes, "regions": _rch_list}
     if _hp_body is not None:

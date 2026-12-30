@@ -403,6 +403,35 @@ def test_the_rotor_face_behind_the_holder_keeps_only_its_own_film(client, em_run
     assert said == [False, True, False]
 
 
+def test_each_end_of_the_rotor_has_its_own_open_share(client, em_run, monkeypatch):
+    """``rotor_face_open_fraction`` as a pair ended up as 1.0, the face fully in the
+    stream, without a word (2026-12-30)."""
+    def run(**tp):
+        _state(monkeypatch, **tp)
+        c = _field(client, frame="open", open_air_speed_mps=WASH)["cooling"]
+        return c["end_faces"], c["rotor_channels"]
+
+    gap = {"rotor_face_clearance_mm": 2.0}
+    free, one = run()[0], run(rotor_face_open_fraction=0.4, **gap)
+    same = run(rotor_face_open_fraction={"A": 0.4, "B": 0.4}, **gap)
+    pair = run(rotor_face_open_fraction={"A": 0.75, "B": 0.05}, **gap)
+    for part in ("rotor", "magnet"):
+        assert same[0][part]["h_total"] == one[0][part]["h_total"]
+        # the film of the two faces together goes with the mean of their shares
+        assert pair[0][part]["h_total"] == pytest.approx(one[0][part]["h_total"], rel=0.02)
+        assert pair[0][part]["share_in_stream"] == pytest.approx(0.4)
+        assert pair[0][part]["h_total"] < 0.95 * free[part]["h_total"]
+    assert "holder_open_fraction_ends" not in same[1]
+    if pair[1]["mode"] != "off":                     # through the rotor the tighter end counts
+        assert pair[1]["holder_open_fraction"] == 0.05
+        assert pair[1]["holder_open_fraction_ends"] == {"A": 0.75, "B": 0.05}
+    # the clearance that is missing is asked for at the end that needs it
+    asked = lambda **tp: any("rotor_face_clearance_mm" in n for n in run(**tp)[0]["notes"])  # noqa: E731
+    split = {"A": 1.0, "B": 0.05}
+    assert asked(rotor_face_open_fraction=split, rotor_face_clearance_mm={"A": 2.0})
+    assert not asked(rotor_face_open_fraction=split, rotor_face_clearance_mm={"B": 2.0})
+
+
 def test_an_open_hub_passes_what_its_two_mouths_let_through(client, em_run, monkeypatch):
     """The head of the stream pays an entrance and an exit at each mouth."""
     import math
@@ -457,6 +486,12 @@ def test_a_caller_without_the_agreement_gets_no_measured_hub_number(client, em_r
     ({"rotor_hub": {"bore": "ajar"}}, "rotor_hub.bore"),
     ({"rotor_hub": {**FACES, "open_fraction": 1.3}}, "rotor_hub.open_fraction"),
     ({"rotor_face_clearance_mm": {"A": -1.0}}, "rotor_face_clearance_mm"),
+    ({"rotor_face_clearance_mm": {"front": 1.0}}, "the two ends are A and B"),
+    ({"rotor_face_open_fraction": {"front": 0.7, "rear": 0.1}}, "the two ends are A and B"),
+    ({"rotor_face_open_fraction": {"B": 0.1}}, "the end B only"),
+    ({"rotor_face_open_fraction": [0.7, 0.1]}, "rotor_face_open_fraction"),
+    ({"rotor_face_open_fraction": 1.3}, "rotor_face_open_fraction"),
+    ({"rotor_face_open_fraction": "wide"}, "rotor_face_open_fraction"),
 ])
 def test_a_wrong_construction_number_is_refused(client, em_run, monkeypatch, path, word):
     _state(monkeypatch, **path)

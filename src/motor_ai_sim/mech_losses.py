@@ -488,7 +488,7 @@ def bearing_temp_from_thermal(geometry_fingerprint: Optional[str] = None,
             return None, ("current bearing or material identity does not say what this request uses", "")
         try:
             from motor_ai_sim.thermal_map_identity import (
-                capture, compare, effective_bearing_identity)
+                OLDER_AIR, capture, compare, effective_bearing_identity, with_inside_air)
             requested = capture(
                 geometry_fingerprint=geometry_fingerprint,
                 point=point or {}, cooling=cooling_identity,
@@ -499,6 +499,11 @@ def bearing_temp_from_thermal(geometry_fingerprint: Optional[str] = None,
             owns, reason = compare(provenance, requested,
                                    point_matches=point_ok,
                                    state_matches=state_ok)
+            older_air = not owns and reason == OLDER_AIR
+            if older_air:
+                # older only in the heat path through the inside air: its bearing is still nearer than an assumed one
+                owns, reason = compare(with_inside_air(provenance, requested), requested,
+                                       point_matches=point_ok, state_matches=state_ok)
             if not owns:
                 return None, (reason, "")
         except Exception as exc:  # noqa: BLE001
@@ -507,7 +512,9 @@ def bearing_temp_from_thermal(geometry_fingerprint: Optional[str] = None,
         hit = bearing_temp_from_map(res)
         if hit is None:
             return None, ("the thermal map of this operating point says nothing usable about the bearing", "")
-        return (hit[0], "thermal" if _snapshot_of(res) is None else "limit", hit[1]), ("", "")
+        where = hit[1] + ("; that map is older than the heat path through the air inside a closed motor, "
+                          "solve the thermal map again" if older_air else "")
+        return (hit[0], "thermal" if _snapshot_of(res) is None else "limit", where), ("", "")
     except Exception as exc:  # noqa: BLE001 — a memory is not worth a 500
         log.debug("mech_losses: no thermal bearing temperature (%s)", exc)
         return None, none

@@ -88,7 +88,8 @@ def _run_meta(r: dict, drive: str, prim: str, build_sig, superseded: Optional[di
     }
 
 
-def _duty_row(d: dict, family, build_sig, k_now: Optional[float] = None, stored: Optional[dict] = None, slots: int = 0) -> dict:
+def _duty_row(d: dict, family, build_sig, k_now: Optional[float] = None, stored: Optional[dict] = None, slots: int = 0,
+              closed: bool = False) -> dict:
     from motor_ai_sim import run_currency, voltage_3d
     prim = family._primary_drive(d)
     vpk = voltage_3d.peak(d, k_now)
@@ -97,7 +98,7 @@ def _duty_row(d: dict, family, build_sig, k_now: Optional[float] = None, stored:
     for drive in family._RUN_DRIVES:
         r = (d.get("runs") or {}).get(drive)
         if isinstance(r, dict):
-            runs.append(_run_meta(r, drive, prim, build_sig, run_currency.superseded(d, drive, stored, slots)))
+            runs.append(_run_meta(r, drive, prim, build_sig, run_currency.superseded(d, drive, stored, slots, closed=closed)))
     stale = family.build_sig_moved(res.get("build_sig"), build_sig)
     return {
         "name": d.get("name"), "mode": d.get("mode", "motor"),
@@ -130,7 +131,8 @@ def points_for(open_die: str, config: str, cfg: dict, die_doc: dict, stored: Opt
         classes = {}
     duties = [d for d in (cfg.get("duties") or [])
               if isinstance(d, dict) and d.get("name") and not is_test_duty(d)]
-    from motor_ai_sim import voltage_3d
+    from motor_ai_sim import run_currency, voltage_3d
+    closed = run_currency.closed_motor(stored, open_die, config)
     k_now = voltage_3d.config_k_flux(die_doc, cfg)
     w = cfg.get("winding") if isinstance(cfg.get("winding"), dict) else {}
     return {
@@ -138,7 +140,7 @@ def points_for(open_die: str, config: str, cfg: dict, die_doc: dict, stored: Opt
         "phases": 6 if str(w.get("phases") or "3").strip() == "6" else 3,
         "default_duty": family.config_rated_duty(cfg, classes),
         "duties": [_duty_row(d, family, build_sig, k_now, stored.get(str(d["name"])) if isinstance(stored, dict) else None,
-                             family._slots_of(die_doc, cfg))
+                             family._slots_of(die_doc, cfg), closed)
                    for d in duties],
     }
 

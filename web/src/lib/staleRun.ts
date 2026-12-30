@@ -23,4 +23,6 @@ export const staleRunWords = (r: { superseded?: RunSuperseded | null }): string 
         ? 'solved with other data of the winding conductor than its material card has now; solve it again'
       : r.superseded?.reason === 'before_gap_fix'
         ? 'solved before the air-gap heat-transfer correction'
+      : r.superseded?.reason === 'before_inside_air'
+        ? 'solved before the heat path through the air inside a closed motor was calculated; solve it again'
         : 'solved on a different build/materials';

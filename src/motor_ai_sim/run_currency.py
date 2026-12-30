@@ -20,6 +20,9 @@ from typing import Any, Dict, Iterable, List, Optional
 #: used the former formula.  Judged on the run's own solve time only, never on the time it was saved.
 GAP_FIX_AT = "2026-12-23T07:24:29+00:00"
 
+#: The words of a mark on a coupled answer of a closed motor from before the heat path through its inside air.
+INSIDE_AIR_NOTE = "solved before the heat path through the air inside a closed motor was calculated; solve it again"
+
 #: Saved-run excitation -> the coupled record's (``duty_results._entry_drive``).  The others have no coupled answer to compare with.
 _COUPLED_DRIVE = {"current": "sine", "pwm_voltage": "pwm"}
 
@@ -148,7 +151,31 @@ def bench_ldq(duties: Any, slots: int = 0) -> Optional[Dict[str, Any]]:
     return found
 
 
-def superseded(duty: Any, drive: str, kinds: Any, slots: int = 0, winding_card: Any = None) -> Optional[Dict[str, Any]]:
+def closed_motor(node: Any, die: str = "", cfg: str = "") -> bool:
+    """Do the stored thermal maps of this configuration (``node`` = ``duty_results.get(die, cfg)``) say that the ends of the motor are
+    shut to the room?  ``False`` without a map that says so, and for an archived configuration, which is never recomputed."""
+    shut = False
+    for kinds in _dict(node).values():
+        c = _dict(_dict(_dict(kinds).get("thermal")).get("cooling"))
+        if _dict(c.get("end_windings")).get("mode") == "housed":
+            if _dict(c.get("end_faces")).get("mode") not in (None, "off"):
+                return False
+            shut = True
+    if shut and die and cfg:
+        from motor_ai_sim import config_archive
+        return config_archive.state(die, cfg) != config_archive.ARCHIVED
+    return shut
+
+
+def before_inside_air(row: Any, closed: bool) -> bool:
+    """Is ``row``, a stored coupled answer, one of a closed motor from before the heat path through its inside air
+    (``bearing_holder.inside_air``)?  A newer one names the path (``duty_results.compact_coupled``); at standstill there is none."""
+    r = _dict(row)
+    return bool(closed and r and "inside_air" not in r and _num(_dict(r.get("point")).get("rpm")) != 0.0)
+
+
+def superseded(duty: Any, drive: str, kinds: Any, slots: int = 0, winding_card: Any = None,
+               closed: bool = False) -> Optional[Dict[str, Any]]:
     """Why the saved run of ``duty`` for ``drive`` is not its latest answer, or ``None``.
 
     ``kinds`` is the duty's ledger node (``duty_results.get(die, cfg).get(duty)``).  ``{"reason": "newer_coupled",
@@ -156,7 +183,9 @@ def superseded(duty: Any, drive: str, kinds: Any, slots: int = 0, winding_card: 
     "current_arms", "rpm", "gamma_deg"}``: the run was solved at that point and the duty states another one now.  ``{"reason":
     "before_coil_placement"}``: ``slots`` is a count whose coils stood on other teeth until 2026-12-26 and the run is from
     before (its summary has no ``coil_placement``); a coupled result from before is no newer answer to it.  ``{"reason":
-    "before_gap_fix"}``: the run came from a coupled solve made before the air-gap heat-transfer correction."""
+    "before_gap_fix"}``: the run came from a coupled solve made before the air-gap heat-transfer correction.  ``{"reason":
+    "before_inside_air"}``: it came from a coupled solve of a ``closed`` motor (:func:`closed_motor`) that does not name the heat
+    path through its inside air."""
     duty = _dict(duty)
     run = _dict(duty.get("runs")).get(drive)
     if not isinstance(run, dict):
@@ -179,14 +208,21 @@ def superseded(duty: Any, drive: str, kinds: Any, slots: int = 0, winding_card: 
     solved = when(run.get("computed_at"))
     if run.get("coupled") and solved is not None and solved < when(GAP_FIX_AT):
         return {"reason": "before_gap_fix"}
+    if run.get("coupled") and before_inside_air({**run, "point": {"rpm": _first(_dict(run.get("summary")).get("rpm"), duty.get("rpm"))}},
+                                                closed):
+        return {"reason": "before_inside_air"}
     return None
 
 
-def view(duty: Any, drive: str, kinds: Any, slots: int = 0, winding_card: Any = None) -> Dict[str, Any]:
+def _first(*values: Any) -> Any:
+    return next((v for v in values if v is not None), None)
+
+
+def view(duty: Any, drive: str, kinds: Any, slots: int = 0, winding_card: Any = None, closed: bool = False) -> Dict[str, Any]:
     """The keys a served run row adds: ``superseded`` when it is, ``solver`` when the run's solver version is known (a run saved
     before the stamp existed has none: unknown, and it stays so)."""
     run = _dict(_dict(_dict(duty).get("runs")).get(drive))
-    sup = superseded(duty, drive, kinds, slots, winding_card)
+    sup = superseded(duty, drive, kinds, slots, winding_card, closed)
     return {**({"superseded": sup} if sup else {}),
             **({"solver": dict(run["solver"])} if isinstance(run.get("solver"), dict) and run["solver"] else {})}
 
@@ -209,6 +245,8 @@ def stamp(die: str, cfg: str, duty: str, *sources: Any) -> Dict[str, Any]:
                     out.setdefault("solver", dict(row["solver"]))
                 if kind != "em_run":
                     out["coupled"] = True
+                    if row.get("inside_air"):
+                        out["inside_air"] = str(row["inside_air"])
     except Exception:                                       # noqa: BLE001 - a stamp never fails a save
         pass
     return out
@@ -224,16 +262,17 @@ def of_duty(die: str, cfg: str, duty: str) -> List[Dict[str, Any]]:
         entry = next((d for d in (doc.get("duties") or []) if isinstance(d, dict) and str(d.get("name")) == str(duty)), None)
         card = (((entry or {}).get("materials") or {}).get("slot") or (doc.get("materials") or {}).get("slot")
                 or (_fam._die_doc_for_sig(die).get("materials") or {}).get("slot"))
-        return rows(entry, _dr.get(die, cfg).get(str(duty)), _fam._slots_of(_fam._die_doc_for_sig(die), doc), card)
+        node = _dr.get(die, cfg)
+        return rows(entry, node.get(str(duty)), _fam._slots_of(_fam._die_doc_for_sig(die), doc), card, closed_motor(node, die, cfg))
     except Exception:                                       # noqa: BLE001
         return []
 
 
-def rows(entry: Any, kinds: Any, slots: int = 0, winding_card: Any = None) -> List[Dict[str, Any]]:
+def rows(entry: Any, kinds: Any, slots: int = 0, winding_card: Any = None, closed: bool = False) -> List[Dict[str, Any]]:
     """:func:`of_duty` over a duty entry and a ledger node already in hand."""
     out = []
     for drive, run in _dict(_dict(entry).get("runs")).items():
-        sup = superseded(entry, drive, kinds, slots, winding_card)
+        sup = superseded(entry, drive, kinds, slots, winding_card, closed)
         if sup:
             out.append({"drive": drive, "recorded_at": run.get("recorded_at"), **sup})
     return out

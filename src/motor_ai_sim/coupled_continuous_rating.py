@@ -668,7 +668,10 @@ SPEED_LAW = ("at speed ratio r = n/n_ref: iron by its own Bertotti terms "
              "AC share falls with speed, so holding it is conservative); a "
              "propeller's housing film and every other path its air feeds (end "
              "turns, slot channels, gap stream, holders, rotor windows) follow "
-             "its slipstream speed and the air gap its Taylor number")
+             "its slipstream speed and the air gap its Taylor number; in a "
+             "closed motor the air inside turns with the rotor, and its film on "
+             "the rotor's ends, the coil heads and the holders falls with the "
+             "square root of the speed")
 
 #: The network paths that are blown by the same air as the housing film.  On an
 #: open machine they carry most of the heat (three quarters on the 200 mm one).
@@ -719,9 +722,11 @@ def losses_at_speed(loss: Mapping[str, Any], r: float, *,
 
 def network_at_speed(net: tdc.Network, *, housing_factor: float = 1.0,
                      gap_factor: float = 1.0,
-                     wash_factor: float = 1.0) -> tdc.Network:
-    """``net`` with its FORCED housing film, its gap conductance and the other
-    paths of the propeller's air (:data:`WASH_PATHS`) scaled."""
+                     wash_factor: float = 1.0,
+                     inside_legs: Optional[Mapping[str, float]] = None) -> tdc.Network:
+    """``net`` with its FORCED housing film, its gap conductance, the other
+    paths of the propeller's air (:data:`WASH_PATHS`) and the legs through the
+    air inside a closed motor (``thermal_duty_cycle.inside_air_legs``) scaled."""
     if (abs(float(housing_factor) - 1.0) > 1e-12
             and any(k in (net.virtual_sink_flows or ())
                     for k in ("housing", "bearings_body"))):
@@ -738,6 +743,18 @@ def network_at_speed(net: tdc.Network, *, housing_factor: float = 1.0,
     for key in WASH_PATHS:
         if g.get(key):
             g[key] = float(g[key]) * float(wash_factor)
+    legs = dict(inside_legs or {})
+    star = dict(net.body_star or {}) if legs else {}
+    was = tdc.body_star_legs(star) if star else {}
+    now = tdc.body_star_legs(star, rotor_add=legs.get("rotor_body_add", 0.0),
+                             winding_add=legs.get("winding_body_add", 0.0)) if star else {}
+    for key in {*legs, *was} - {"w_s", "w_s_add", "rotor_body_add", "winding_body_add", "housing"}:
+        if g.get(key):
+            through = min(float(was.get(key) or 0.0), float(g[key]))
+            g[key] = (float(g[key]) - through) * float(legs.get(key, 1.0)) + (now[key] if through else 0.0)
+    if legs and net.rep("winding") != net.rep("stator"):
+        g["w_s"] = max(float(g.get("w_s") or 0.0) + float(legs.get("w_s_add") or 0.0)
+                       + now.get("w_s", 0.0) - was.get("w_s", 0.0), 0.0)
     g_fit = dict(net.G_fit)
     for key, kind in (net.film_kind or {}).items():
         if kind == "forced" and key in g_fit:
@@ -745,6 +762,11 @@ def network_at_speed(net: tdc.Network, *, housing_factor: float = 1.0,
     hg = net.housing_G_fixed
     if hg is not None and (net.film_kind or {}).get("housing") == "forced":
         hg = float(hg) * float(housing_factor)
+    if was.get("housing"):
+        house = now["housing"] / was["housing"]
+        hg = None if hg is None else float(hg) * house
+        if g_fit.get("housing"):
+            g_fit["housing"] = float(g_fit["housing"]) * house
     return replace(net, G=g, G_fit=g_fit, housing_G_fixed=hg)
 
 
@@ -763,7 +785,10 @@ def speed_factors(thermal_result: Mapping[str, Any], cooling: Mapping[str, Any],
     same ratio for the other paths that air feeds (:data:`WASH_PATHS`): held at
     the reference speed they kept most of an open machine's cooling at full
     strength however slowly its propeller turned.  The GAP follows
-    ``cooling_models.taylor_couette_gap`` at the map's own radii.
+    ``cooling_models.taylor_couette_gap`` at the map's own radii.  The AIR
+    INSIDE a closed motor turns with the rotor: ``inside`` is its film's factor
+    and ``inside_legs`` what the network's legs become; both only on a map that
+    has the path.
     """
     from motor_ai_sim.simulation import cooling_models as cm
 
@@ -795,7 +820,14 @@ def speed_factors(thermal_result: Mapping[str, Any], cooling: Mapping[str, Any],
         k1 = cm.taylor_couette_gap(rpm=rpm_ref * r, r_rotor_m=ri, r_bore_m=ro,
                                    t_gap_c=t_gap)["k_eff"]
         gap = float(k1) / float(k0) if k0 else 1.0
-    return {"housing": house, "gap": gap, "wash": house}
+    out: Dict[str, Any] = {"housing": house, "gap": gap, "wash": house}
+    re0 = max((float(_num(e.get("re_omega")) or 0.0) for e in (cl.get("inside_air") or {}).get("ends") or []), default=0.0)
+    if re0 > 0.0:
+        film = cm.rotating_disc_nu(re0 * max(float(r), 0.0))[0] / cm.rotating_disc_nu(re0)[0]
+        legs = tdc.inside_air_legs(cl, film)
+        if legs:
+            out.update(inside=film, inside_legs=legs)
+    return out
 
 
 def _search_speed(loss: Mapping[str, Any], p_cu_ref_w: float,
@@ -831,7 +863,8 @@ def _search_speed(loss: Mapping[str, Any], p_cu_ref_w: float,
             f = dict(factors_at(key) or {})
             net = network_at_speed(network, housing_factor=f.get("housing", 1.0),
                                    gap_factor=f.get("gap", 1.0),
-                                   wash_factor=f.get("wash", 1.0))
+                                   wash_factor=f.get("wash", 1.0),
+                                   inside_legs=f.get("inside_legs"))
             ls = losses_at_speed(loss, key, hold_iron=hold_iron)
             res = _search_scale(ls, p_cu_ref_w, net, caps, limits, duty,
                                 tol_k=tol_k, s_max=1.0)
@@ -1663,7 +1696,7 @@ def _continuous_point(*, ref: Mapping[str, Any], loss: Mapping[str, Any],
                   for k, v in power.items()},
         "basis": res.get("basis"),
         "film_factors": {k: round(float(v), 4)
-                         for k, v in (res.get("factors") or {}).items()},
+                         for k, v in (res.get("factors") or {}).items() if k != "inside_legs"},
         "curve": res.get("curve"),
         "speed_law": SPEED_LAW,
         "load_line": opts.get("load_line") if on_line else None,

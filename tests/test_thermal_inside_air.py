@@ -13,6 +13,7 @@ closed machine came out too hot.  Pinned here:
 """
 from __future__ import annotations
 
+import json
 import math
 
 import numpy as np
@@ -359,3 +360,142 @@ def test_a_map_from_before_the_path_is_solved_again_where_it_matters():
     for kept in (snap(frame="open"), snap(cooling_mode="robotics", end_faces="still")):
         assert "inside_air" not in kept["cooling"]
         assert identity.compare(kept, kept, **same)[0]
+
+
+# ---------------------------------------------------------------------------
+# After the review (2026-12-30): who sees it, what older answers say, other speeds
+# ---------------------------------------------------------------------------
+
+_HIDDEN = ("areas_mm2", "delta_by_film", "holder_film", "G_rotor_winding_W_per_K", "G_winding_air_W_per_K")
+
+
+def _keys(o):
+    if isinstance(o, dict):
+        for k, v in o.items():
+            yield k, v
+            yield from _keys(v)
+    elif isinstance(o, (list, tuple)):
+        for v in o:
+            yield from _keys(v)
+
+
+def _shut(o):
+    """Nothing of the path is left in ``o`` but the word that it was calculated."""
+    for k, v in _keys(o):
+        assert k not in _HIDDEN, k
+        if k == "winding_inside_W" or (k.startswith("inside_air_") and k.endswith(("_W", "_pct"))):
+            assert v is None, k
+        if k == "inside_air" and isinstance(v, dict) and v.get("mode") != "off":
+            assert set(v) == {"mode", "ends", "note", "detail"} and v["ends"] == []
+
+
+@pytest.mark.parametrize("faces", ["default", "default with bearings", "stated"])
+def test_a_caller_without_the_nda_sees_nothing_of_the_path(closed, with_bearings, faces):  # noqa: F811
+    from motor_ai_sim import construction_privacy as cp, duty_results as dr, mcp_tools as mt, report as rep
+    from motor_ai_sim.thermal_heat_paths import heat_path_model
+    res = (closed["auto"] if faces == "default" else with_bearings(level="low") if faces != "stated"
+           else with_bearings(level="low", **STATED))
+    res = json.loads(json.dumps(res, default=str))
+    card = json.loads(json.dumps(dr.compact_thermal(res, {}, None), default=str))
+    net = dc.network_from_steady(res, geometry=L13_GEO, surface_fit=True).as_record()
+    for name, full in (("map", res), ("compact record", card), ("picture", heat_path_model(res)), ("network", net)):
+        assert cp.needs_redaction(json.dumps(full, default=str).encode()), name
+        _shut(cp.redact(full))
+    rows = rep.thermal_budget_rows(cp.redact(res), cp.redact(res))
+    assert not [r for r in rows if "inside the motor" in r[0] or r[0].startswith("End covers")]
+    assert [r for r in rep.thermal_budget_rows(res, res) if "inside the motor" in r[0]]
+    with pytest.raises(AssertionError):
+        mt.assert_no_geometry(res)                          # the washed areas may not leave through the MCP
+    mt.assert_no_geometry({"inside_air": cp.redact(res)["cooling"]["inside_air"]})
+
+
+def test_a_network_that_may_be_shown_goes_without_the_inside_legs(closed, monkeypatch):
+    from motor_ai_sim import construction_privacy as cp
+    monkeypatch.setattr(cp._Ctx, "cad", lambda *a: False)
+    net = dc.network_from_steady(closed["auto"], geometry=L13_GEO, surface_fit=True).as_record()
+    assert net["G_W_per_K"]["r_w_inside"] > 0.0
+    out = cp.redact(net)
+    assert out["G_W_per_K"]["r_w_inside"] is None and out["G_W_per_K"]["winding_inside"] is None
+    assert out["G_W_per_K"]["w_s"] == net["G_W_per_K"]["w_s"]
+    assert "air inside" not in str(out["links"])
+
+
+def test_a_map_at_standstill_is_still_good_and_an_older_one_gives_its_bearing_temperature():
+    from motor_ai_sim import thermal_map_identity as identity
+
+    def snap(rpm, **cooling):
+        return identity.capture(
+            geometry_fingerprint="one", point={"rpm": rpm}, cooling={"cooling_mode": "manual", **cooling},
+            bearings={"raw": None, "assignment": None, "cards": {}, "lubricants": {}},
+            materials={"assignment": {}, "cards": {}, "insulation": {}, "slot_k": 0.0})
+
+    def before(s):
+        return {**s, "cooling": {k: v for k, v in s["cooling"].items() if k != "inside_air"}}
+    same = dict(point_matches=True, state_matches=True)
+    assert identity.compare(before(snap(0.0)), snap(0.0), **same) == (True, "")
+    now = snap(1000.0)
+    assert identity.compare(before(now), now, **same) == (False, identity.OLDER_AIR)
+    assert identity.compare(identity.with_inside_air(before(now), now), now, **same)[0]
+    # only the path may be missing: other cooling still does not match
+    other = snap(1000.0, h_conv=77.0)
+    assert not identity.compare(identity.with_inside_air(before(now), other), other, **same)[0]
+
+
+def test_an_older_coupled_answer_of_a_closed_motor_is_marked_and_nothing_else(monkeypatch):
+    from motor_ai_sim import config_archive as ca, duty_results as dr, run_currency as rc
+    from motor_ai_sim.routes import family as fam
+    shut = {"thermal": {"cooling": {"end_windings": {"mode": "housed"}, "end_faces": {"mode": "off"}}}}
+    free = {"thermal": {"cooling": {"end_windings": {"mode": "housed"}, "end_faces": {"mode": "still"}}}}
+    wash = {"thermal": {"cooling": {"end_windings": {"mode": "end turns in the airflow"}}}}
+    assert rc.closed_motor({"rated": shut, "peak": {}})
+    assert not any(rc.closed_motor(n) for n in ({"rated": free}, {"rated": wash}, {"rated": {}}, {}, None))
+    monkeypatch.setattr(ca, "state", lambda d, c: ca.ARCHIVED if c == "old" else ca.ACTIVE)
+    assert rc.closed_motor({"rated": shut}, "D", "now") and not rc.closed_motor({"rated": shut}, "D", "old")
+    run = {"coupled": True, "computed_at": "2026-12-28T10:00:00+00:00", "summary": {"rpm": 1000.0}}
+    duty = {"name": "rated", "rpm": 1000.0, "runs": {"current": run}}
+    assert rc.superseded(duty, "current", {}, closed=True) == {"reason": "before_inside_air"}
+    assert rc.superseded(duty, "current", {}) is None
+    for keep in ({**run, "inside_air": "default"}, {**run, "coupled": False}, {**run, "summary": {"rpm": 0.0}}):
+        assert rc.superseded({**duty, "rpm": 0.0 if keep["summary"]["rpm"] == 0.0 else 1000.0, "runs": {"current": keep}},
+                             "current", {}, closed=True) is None
+    row = {"i_cont_A": 12.5, "note": "limited by winding"}
+    marked = fam._older_air(row, {"point": {"rpm": 1000.0}}, True)
+    assert marked["i_cont_A"] == 12.5 and marked["superseded"] == {"reason": "before_inside_air"}
+    assert marked["note"].startswith("limited by winding; solved before") and row["note"] == "limited by winding"
+    assert fam._older_air(row, {"point": {"rpm": 1000.0}, "inside_air": "off"}, True) is row
+    new = dr.compact_coupled({"coupling": {"point": {"rpm": 1000.0}}, "thermal": {"cooling": {"inside_air": {"mode": "off"}}}})
+    assert new["inside_air"] == "off" and "inside_air" not in dr.compact_coupled({"coupling": {}})
+
+
+@pytest.mark.parametrize("holders", [False, True], ids=["covers on the core", "covers on the holders"])
+def test_at_another_speed_the_legs_are_those_of_a_solve_there(em_run, with_bearings, monkeypatch, holders):  # noqa: F811
+    """Half the speed: the film of the inside air falls with the square root, and every leg of the fitted network
+    becomes what a map solved with the air of half the speed gives it."""
+    from motor_ai_sim import coupled_continuous_rating as ccr
+    from motor_ai_sim.routes import thermal as th
+    cooling = ROBOT if holders else CLOSED
+
+    def solve(**kw):
+        th._FIELD_CACHE.clear()
+        return with_bearings(**kw) if holders else _route(**CLOSED, **kw)
+    full = solve()
+    f = ccr.speed_factors(full, cooling, 0.5)
+    assert f["inside"] == pytest.approx(0.5 ** 0.5, rel=1e-6)
+    real = bh.inside_air
+    monkeypatch.setattr(bh, "inside_air", lambda *a, rpm, **k: real(*a, rpm=0.5 * rpm, **k))
+    half = solve()
+    monkeypatch.undo()
+    th._FIELD_CACHE.clear()
+    assert half["cooling"]["inside_air"]["from_rotor_W"] < full["cooling"]["inside_air"]["from_rotor_W"]
+    want, was = (dc.network_from_steady(m, geometry=L13_GEO, surface_fit=True).G for m in (half, full))
+    got = ccr.network_at_speed(dc.network_from_steady(full, geometry=L13_GEO, surface_fit=True),
+                               inside_legs=f["inside_legs"]).G
+    print({k: (was[k], got[k], want.get(k)) for k in was})
+    legs = [k for k in ("r_w_inside", "winding_inside", "r_bearings", "s_holders", "r_s_holders",
+                         "r_bearings_body", "w_s") if (was.get(k) or 0.0) > 1e-4]
+    assert "r_w_inside" in legs
+    for leg in legs:
+        assert got[leg] == pytest.approx(want[leg], rel=0.03), leg
+    assert got["r_w_inside"] < 0.8 * was["r_w_inside"]
+    assert "air inside" in ccr.SPEED_LAW
+    assert "inside" not in ccr.speed_factors(_route(**CLOSED, inside_air="off"), CLOSED, 0.5)

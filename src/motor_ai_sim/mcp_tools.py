@@ -62,7 +62,7 @@ GEOMETRY_DENYLIST = frozenset({
     "rotor_face_open_fraction", "holder_open_fraction",
     "rotor_face_clearance_mm", "rotor_hub", "face_mm2", "mouth_mm2",
     "holder_open_fraction_ends", "rotor_face_mm2", "holder_face_mm2", "rim_face_mm2",
-    "winding_mm2",
+    "winding_mm2", "areas_mm2",
     "shaft_joints_mm2", "inner_clearance_mm", "outer_clearance_mm",
 })
 

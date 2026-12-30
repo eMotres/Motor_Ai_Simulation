@@ -25,12 +25,13 @@ REASON_MISSING = "not computed yet"
 REASON_SUPERSEDED = "the stored result predates the contact-solver repair; to be recomputed"
 REASON_GEOMETRY = "the stored result is of another geometry; to be recomputed"
 REASON_COILS = "the stored result was solved before 26 December 2026 with the coils on the teeth between the wound ones; to be recomputed"
+REASON_AIR = "the stored result was solved before the heat path through the air inside a closed motor was calculated; to be recomputed"
 MOTOR_LEVEL = "all duties (the rotor stress is one answer for the motor)"
 
 
 def still_to_compute(die: str, cfg: str, cfg_doc: Dict[str, Any]) -> List[Dict[str, str]]:
     """``[{"duty", "item", "reason"}, ...]`` - what the variant still needs, in duty order, motor-level items last."""
-    from motor_ai_sim import duty_results as dr
+    from motor_ai_sim import duty_results as dr, run_currency
     from motor_ai_sim.development import motor_view
 
     try:
@@ -40,6 +41,7 @@ def still_to_compute(die: str, cfg: str, cfg_doc: Dict[str, Any]) -> List[Dict[s
     from motor_ai_sim.routes import family
     from motor_ai_sim.simulation.geometry_2d import older_coils
     slots = family._slots_of(family._die_doc_for_sig(die), cfg_doc)
+    closed = run_currency.closed_motor(stored, die, cfg)
     rows: List[Dict[str, str]] = []
     for d in (cfg_doc.get("duties") or []):
         if not isinstance(d, dict) or not d.get("name"):
@@ -56,11 +58,16 @@ def still_to_compute(die: str, cfg: str, cfg_doc: Dict[str, Any]) -> List[Dict[s
             rows.append({"duty": name, "item": ITEM_COUPLED, "reason": REASON_MISSING})
         elif isinstance(coupled.get("em"), dict) and coupled["em"] and older_coils(slots, coupled["em"].get("coil_placement")):
             rows.append({"duty": name, "item": ITEM_COUPLED, "reason": REASON_COILS})
+        elif run_currency.before_inside_air(coupled, closed):
+            rows.append({"duty": name, "item": ITEM_COUPLED, "reason": REASON_AIR})
         has_s1 = any(isinstance(r, dict) and r.get("continuous_rating")
                      for r in (kinds.get("coupled_limit"), coupled, kinds.get("continuous_rating"))) \
             or bool(kinds.get("continuous_rating"))
         if not has_s1:
             rows.append({"duty": name, "item": ITEM_S1, "reason": REASON_MISSING})
+        elif any(run_currency.before_inside_air(r, closed) for r in (kinds.get("coupled_limit"), coupled)
+                 if isinstance(r, dict) and r.get("continuous_rating")):
+            rows.append({"duty": name, "item": ITEM_S1, "reason": REASON_AIR})
     # COUPLED RESULTS MADE BEFORE THE OPERATING-POINT STAMP (owner 2026-10-26): they cannot be tied to their duty and
     # are not used by the report - said ONCE, for every duty that has one
     unstamped = []

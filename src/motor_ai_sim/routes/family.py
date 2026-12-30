@@ -2149,7 +2149,18 @@ def _first_num(*vals: Any) -> Any:
     return vals[-1] if vals else None
 
 
-def _run_rows(build_sig: Any, entry: dict, stored: Any = None, slots: int = 0, winding_card: Any = None) -> list[dict]:
+def _older_air(row: Dict[str, Any], coupled: Any, closed: bool) -> Dict[str, Any]:
+    """``row``, the served half of a stored coupled answer, marked when that answer is of a closed motor from before the heat path
+    through its inside air.  Only the mark: no number changes."""
+    from motor_ai_sim import run_currency as _rc
+    if not _rc.before_inside_air(coupled, closed):
+        return row
+    return {**row, "superseded": {"reason": "before_inside_air"},
+            "note": "; ".join(x for x in (str(row.get("note") or "").rstrip(" .;"), _rc.INSIDE_AIR_NOTE) if x)}
+
+
+def _run_rows(build_sig: Any, entry: dict, stored: Any = None, slots: int = 0, winding_card: Any = None,
+              closed: bool = False) -> list[dict]:
     """What the TREE says about a duty's stored runs — never a payload.
     ``stored`` is the duty's ledger node: a coupled result newer than the run marks it (``run_currency``); ``slots`` the
     configuration's slot count, which says whether a run from before 2026-12-26 had its coils on other teeth."""
@@ -2163,7 +2174,7 @@ def _run_rows(build_sig: Any, entry: dict, stored: Any = None, slots: int = 0, w
         st = r.get("settings") if isinstance(r.get("settings"), dict) else {}
         summ = r.get("summary") if isinstance(r.get("summary"), dict) else {}
         res = r.get("result") if isinstance(r.get("result"), dict) else {}
-        cur = _rc.view(entry, drive, stored, slots, winding_card)
+        cur = _rc.view(entry, drive, stored, slots, winding_card, closed)
         rows.append({
             "drive": drive,
             "primary": drive == prim,
@@ -2256,7 +2267,7 @@ def _time_to_limit_row(coupled: Any) -> Optional[Dict[str, Any]]:
     return row
 
 
-def _time_to_limit_kv(coupled: Any) -> Dict[str, Any]:
+def _time_to_limit_kv(coupled: Any, closed: bool = False) -> Dict[str, Any]:
     """``{"time_to_limit": row}`` or ``{}`` — the duty literal splices this.
 
     An ABSENT key, never a null one: "this duty has no time-to-limit answer" and
@@ -2265,7 +2276,7 @@ def _time_to_limit_kv(coupled: Any) -> Dict[str, Any]:
     layer keys beside it are said.
     """
     row = _time_to_limit_row(coupled)
-    return {"time_to_limit": row} if row else {}
+    return {"time_to_limit": _older_air(row, coupled, closed)} if row else {}
 
 
 def _continuous_rating_row(coupled: Any) -> Optional[Dict[str, Any]]:
@@ -2356,12 +2367,12 @@ def _continuous_rating_row(coupled: Any) -> Optional[Dict[str, Any]]:
     return row
 
 
-def _continuous_rating_kv(coupled: Any) -> Dict[str, Any]:
+def _continuous_rating_kv(coupled: Any, closed: bool = False) -> Dict[str, Any]:
     """``{"continuous_rating": row}`` or ``{}`` — the duty literal splices this,
     beside ``_time_to_limit_kv``.  Same absent-not-null rule: "draw no chip" is
     said once by leaving the key out."""
     row = _continuous_rating_row(coupled)
-    return {"continuous_rating": row} if row else {}
+    return {"continuous_rating": _older_air(row, coupled, closed)} if row else {}
 
 
 def _duty_class_kv(name: str, cls: Optional[Dict[str, Any]]) -> Dict[str, Any]:
@@ -2883,6 +2894,8 @@ def _build_config_row(die: dict, c: dict, name: str, _dr_cfg: dict) -> dict:
     ov = c.get("geometry_overrides") or {}
     w = c.get("winding") or {}
     _bsigs, _slots = _build_sigs(die, c), _slots_of(die, c)
+    from motor_ai_sim import run_currency as _rc
+    _closed = _rc.closed_motor(_dr_cfg, str(c.get("die") or ""), str(c.get("name") or ""))
     _bsig = _bsigs[0]
     from motor_ai_sim import duty_headline as _DH, voltage_3d as _V3
     # the configuration's current 3-D record, read once per row: its flux factor for the voltages, its torque factor for the rest
@@ -2988,20 +3001,20 @@ def _build_config_row(die: dict, c: dict, name: str, _dr_cfg: dict) -> dict:
              "primary_drive": _primary_drive(d),
              "runs": _run_rows(_bsigs, d, _dr_cfg.get(str(d.get("name") or "")), _slots,
                                (d.get("materials") or {}).get("slot") or (c.get("materials") or {}).get("slot")
-                               or (die.get("materials") or {}).get("slot")),
+                               or (die.get("materials") or {}).get("slot"), _closed),
              # HOW LONG MAY IT RUN (2026-09-17).  Absent — never null —
              # on a duty with no coupled record, on a record older than
              # the feature, and on a point inside every limit it has.
              # `_time_to_limit_row` says why each of those is an answer.
              **_time_to_limit_kv(
                  (_dr_cfg.get(str(d.get("name") or "")) or {})
-                 .get("coupled")),
+                 .get("coupled"), _closed),
              # THE CONTINUOUS (S1) RATING (2026-09-21) — the other chip
              # beside it, same presence rule and same data path:
              # `_continuous_rating_row` says why "no key" is an answer.
              **_continuous_rating_kv(
                  (_dr_cfg.get(str(d.get("name") or "")) or {})
-                 .get("coupled")),
+                 .get("coupled"), _closed),
              # SHORT-TIME OR CONTINUOUS (owner 2026-10-19), with the
              # label every page prints.  Absent when nothing says.
              **_duty_class_kv(str(d.get("name") or ""),
@@ -5321,7 +5334,8 @@ def get_duty_runs(die: str, cfg: str, duty: str,
     bsig = bsigs[0]
     prim = _primary_drive(entry)
     from motor_ai_sim import duty_results as _dr, run_currency as _rc
-    stored = _dr.get(die, cfg).get(duty)
+    node = _dr.get(die, cfg)
+    stored, closed = node.get(duty), _rc.closed_motor(node, die, cfg)
     out = []
     for drive in _RUN_DRIVES:
         r = (entry.get("runs") or {}).get(drive)
@@ -5337,7 +5351,7 @@ def get_duty_runs(die: str, cfg: str, duty: str,
             payload = None
         cur = _rc.view(entry, drive, stored, _slots_of(d, c),
                        (entry.get("materials") or {}).get("slot") or (c.get("materials") or {}).get("slot")
-                       or (d.get("materials") or {}).get("slot"))
+                       or (d.get("materials") or {}).get("slot"), closed)
         out.append({
             "drive": drive, "primary": drive == prim,
             "recorded_at": r.get("recorded_at"),
@@ -5377,9 +5391,10 @@ def get_duty_run(die: str, cfg: str, duty: str, drive: str,
     rel = r.get("payload_file")
     payload = _read_run_payload(die, str(rel)) if rel else None
     from motor_ai_sim import duty_results as _dr, run_currency as _rc
-    cur = _rc.view(entry, drive, _dr.get(die, cfg).get(duty), _slots_of(d, c),
+    node = _dr.get(die, cfg)
+    cur = _rc.view(entry, drive, node.get(duty), _slots_of(d, c),
                    (entry.get("materials") or {}).get("slot") or (c.get("materials") or {}).get("slot")
-                   or (d.get("materials") or {}).get("slot"))
+                   or (d.get("materials") or {}).get("slot"), _rc.closed_motor(node, die, cfg))
     return {
         "die": die, "config": cfg, "duty": duty, "drive": drive,
         "recorded_at": r.get("recorded_at"),

@@ -1492,7 +1492,9 @@ def compact_thermal(result: Dict[str, Any], params: Dict[str, Any],
             # Keep the bearing seat's solved temperatures and shifted-body
             # delta with active added heat/arm records.  This block is omitted
             # on legacy and zero-source maps so their compact shape is stable.
-            **({"bearing_node": dict(cooling.get("bearing_node") or {})}
+            **({"bearing_node": {**cooling["bearing_node"], **({"ends": [
+                {k: v for k, v in e.items() if k != "delta_by_film"} if isinstance(e, dict) else e
+                for e in cooling["bearing_node"]["ends"]]} if isinstance(cooling["bearing_node"].get("ends"), list) else {})}}
                if (_added_rows or _arm_active)
                and isinstance(cooling.get("bearing_node"), dict) else {}),
             # THE AIR INSIDE A CLOSED MACHINE (2026-12-30): what it carried from the
@@ -2139,6 +2141,10 @@ def compact_coupled(out: Dict[str, Any]) -> Dict[str, Any]:
         # the inverter — the bridge that reached them.  A record with no
         # `drive` predates the PWM loop and is a sinusoid (see `_entry_drive`).
         "drive": c.get("drive") or "sine",
+        # that the heat path through the air inside a closed motor was calculated, or why there is none ("off"): a record
+        # without this key is from before the path (``run_currency.before_inside_air``)
+        **({"inside_air": str(_ia["mode"])} if isinstance((_ia := ((o.get("thermal") or {}).get("cooling") or {}).get(
+            "inside_air")), dict) and _ia.get("mode") else {}),
         # SHORT-TIME OR CONTINUOUS (owner 2026-10-19): read off the blocks
         # below by `duty_class.coupled_fields`, stored flat so the catalog,
         # the datasheet and the duty selector read one key.  Absent when the

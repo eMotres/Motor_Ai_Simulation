@@ -444,6 +444,73 @@ class Profile:
 # Losses per node
 # ---------------------------------------------------------------------------
 
+def at_film(delta: Mapping[str, Any], by_film: Any, film: float) -> Dict[str, Any]:
+    """``delta`` with the film of the inside air at ``film`` times the map's own, between the kept neighbours of ``by_film``."""
+    rows = sorted([*((float(f), d) for f, d in by_film or []), (1.0, delta)], key=lambda r: r[0])
+    f = min(max(float(film), rows[0][0]), rows[-1][0])
+    i = max(next(i for i, r in enumerate(rows) if r[0] >= f), 1) if len(rows) > 1 else 0
+    if len(rows) < 2:
+        return dict(delta)
+    (fa, a), (fb, b) = rows[i - 1], rows[i]
+    w = (f - fa) / (fb - fa)
+    return {k: ((1.0 - w) * float(a.get(k) or 0.0) + w * float(b.get(k) or 0.0)
+                if isinstance(v, float) and k != "coolant_sink_c" else v) for k, v in delta.items()}
+
+
+def _cooling_at_film(cooling: Mapping[str, Any], film: float) -> Dict[str, Any]:
+    """The bearing and inside-air blocks of a solved map with the film of the inside air at ``film`` times its own."""
+    from motor_ai_sim.simulation.bearing_holder import summed_delta
+    out = dict(cooling)
+    bn, air = dict(out.get("bearing_node") or {}), dict(out.get("inside_air") or {})
+    ends = [dict(e, delta=at_film(e.get("delta") or {}, e["delta_by_film"], film)) if e.get("delta_by_film") else e
+            for e in bn.get("ends") or []]
+    if any(e.get("delta_by_film") for e in ends):
+        out["bearing_node"] = {**bn, "ends": ends, "delta": {
+            **(bn.get("delta") or {}), **summed_delta([e.get("delta") or {} for e in ends])}}
+    if air.get("delta_by_film"):
+        out["inside_air"] = {**air, "delta": at_film(air.get("delta") or {}, air["delta_by_film"], film)}
+    return out
+
+
+def inside_air_legs(cooling: Optional[Mapping[str, Any]], film: float) -> Dict[str, float]:
+    """What the legs of a fitted network become when the film of the inside air is ``film`` times the map's: a factor per leg, and
+    under ``"w_s_add"`` the W/K to add to the leg winding -> core, which holds the slot's own conductance too.  ``{}`` on a map
+    without the path."""
+    c = dict(cooling or {})
+    if not (any(e.get("delta_by_film") for e in (c.get("bearing_node") or {}).get("ends") or [])
+            or (c.get("inside_air") or {}).get("delta_by_film")):
+        return {}
+    was, now = solved_bearing_delta(c), solved_bearing_delta(_cooling_at_film(c, film))
+    g = lambda d, *ks: sum(float(d.get("G_%s_W_per_K" % k) or 0.0) for k in ks)          # noqa: E731
+    out: Dict[str, float] = {}
+    for leg, keys, less in (("r_bearings", ("rotor_air",), "rotor_coolant"), ("s_holders", ("stator_air",), "stator_coolant"),
+                            ("r_s_holders", ("rotor_stator",), None),
+                            ("rotor_coolant", ("rotor_coolant",), None), ("stator_coolant", ("stator_coolant",), None),
+                            ("r_w_inside", ("rotor_winding",), None),
+                            ("winding_inside", ("winding_air",), "winding_coolant")):
+        a, b = (g(d, *keys) - (g(d, less) if less else 0.0) for d in (was, now))
+        if a > 1e-9:
+            out[leg] = max(b, 0.0) / a
+    out["w_s_add"] = g(now, "winding_stator") - g(was, "winding_stator")
+    # what ends in a housing that the network eliminates: W/K to add before it is eliminated (:func:`body_star_legs`)
+    out["rotor_body_add"] = g(now, "rotor_body") - g(was, "rotor_body")
+    out["winding_body_add"] = g(now, "winding_body") - g(was, "winding_body")
+    return out
+
+
+def body_star_legs(star: Mapping[str, float], *, rotor_add: float = 0.0, winding_add: float = 0.0) -> Dict[str, float]:
+    """What the elimination of the housing gives each leg of the network [W/K], with the stated conductance of the rotor's and the
+    winding's way into the housing changed by the two additions."""
+    def moved(leg: str, add: float) -> float:
+        g, stated = float(star.get(leg) or 0.0), float(star.get(leg + "_stated") or 0.0)
+        return g * max(stated + add, 0.0) / stated if stated > 0.0 else g
+    s, o = float(star["stator"]), float(star["out"])
+    r, w = moved("rotor", rotor_add), moved("winding", winding_add)
+    total = s + r + w + o
+    return {"housing": s * o / total, "r_bearings_body": r * o / total, "r_s_holders": r * s / total,
+            "w_s": w * s / total, "r_w_inside": w * r / total, "winding_inside": w * o / total}
+
+
 def solved_bearing_delta(cooling: Optional[Mapping[str, Any]]) -> Dict[str, Any]:
     """The bearing / holder network of a solved map as this network carries it.
 
@@ -1211,6 +1278,9 @@ class Network:
     #: Source-shifted references are algebraic sinks, not physical cold-start
     #: temperatures.  Real held-temperature sources such as an arm stay here.
     virtual_sink_flows: Tuple[str, ...] = ()
+    #: The legs that met in the housing before it was eliminated [W/K]: ``stator``, ``rotor``, ``winding``, ``out``, and the stated
+    #: conductances ``rotor_stated`` / ``winding_stated`` the two inner ones stand for.  Not in the record.
+    body_star: Dict[str, float] = field(default_factory=dict)
     t_start_extra_c: Tuple[float, ...] = ()
 
     # -- the active (post-merge) node set ----------------------------------
@@ -1919,6 +1989,7 @@ def network_from_steady(thermal_result: Mapping[str, Any], *,
                      or bool(added_place_w.get("shaft") and _hp.get("contact"))
                      # bearing holders that end in the housing
                      or "P_to_body_W" in _bn_delta)
+    _star: Dict[str, float] = {}
     if _source_shift:
         # THE HOUSING AS ONE ELIMINATED NODE.  Stator (contact), rotor (shaft
         # and bearings), room, arm, added watts and the holders' share of the
@@ -1978,6 +2049,8 @@ def network_from_steady(thermal_result: Mapping[str, Any], *,
                 % (_in_w, _out_w),
                 "Re-solve the steady map.")
         _sum = _g_s + _g_r + _g_w + _g_out
+        _star = {"stator": _g_s, "rotor": _g_r, "winding": _g_w, "out": _g_out,
+                 "rotor_stated": _rotor_phys, "winding_stated": _wind_phys}
         housing_G = _g_s * _g_out / _sum
         sink["housing"] = _t_ref
         _virtual_sinks = ("housing",)
@@ -2105,7 +2178,7 @@ def network_from_steady(thermal_result: Mapping[str, Any], *,
         hot_spot_offset_k=hot_off, node_of=node_of, merged=tuple(merged),
         links=links, housing_G_fixed=housing_G, notes=notes,
         G_fit=G_fit, t_fit_c=t_fit, film_kind=film,
-        virtual_sink_flows=_virtual_sinks, t_start_extra_c=_start_extra,
+        virtual_sink_flows=_virtual_sinks, t_start_extra_c=_start_extra, body_star=_star,
         calibration={
             "duty": calibration_duty,
             "means_c": {n: round(means[n], 2) for n in NODES},

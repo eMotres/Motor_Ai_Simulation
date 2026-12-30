@@ -307,6 +307,21 @@ def effective_bearing_identity(assignment: Any) -> Dict[str, Any]:
         return {"unknown": True, "reason": "effective bearing card values could not be read: %s" % exc}
 
 
+#: Why a map of a closed motor from before the heat path through its inside air does not count.
+OLDER_AIR = ("thermal map is older than the heat path through the air inside a closed "
+             "motor; solve the thermal map again")
+
+
+def with_inside_air(saved: Any, requested: Any) -> Any:
+    """``saved``, a map from before the heat path through the inside air of a closed motor, as if it named the path the way
+    ``requested`` does; any other map as it is.  Everything else that a map must match is still compared."""
+    was, now = (x.get("cooling") if isinstance(x, Mapping) else None for x in (saved, requested))
+    if (isinstance(was, Mapping) and isinstance(now, Mapping) and _closed(was)
+            and "inside_air" in now and "inside_air" not in was):
+        return {**saved, "cooling": {**was, "inside_air": now["inside_air"]}}
+    return saved
+
+
 def compare(saved: Any, requested: Any, *, point_matches: bool,
             state_matches: bool) -> Tuple[bool, str]:
     """Compare ownership after the caller applies release38 point/state rules.
@@ -318,11 +333,12 @@ def compare(saved: Any, requested: Any, *, point_matches: bool,
         return False, "thermal map ownership provenance does not say which machine, point, state, cooling, bearings, or materials it used"
     if saved.get("schema") != SCHEMA:
         return False, "thermal map ownership provenance does not say which machine, point, state, cooling, bearings, or materials it used"
-    _was, _now = saved.get("cooling"), requested.get("cooling")
-    if (isinstance(_was, Mapping) and isinstance(_now, Mapping) and _closed(_was)
-            and "inside_air" in _now and "inside_air" not in _was):
-        return False, ("thermal map is older than the heat path through the air inside a closed "
-                       "motor; solve the thermal map again")
+    _named = with_inside_air(saved, requested)
+    if _named is not saved:
+        _p = saved.get("point")
+        if not (isinstance(_p, Mapping) and _p.get("rpm") == 0.0):
+            return False, OLDER_AIR
+        saved = _named                                  # at standstill the path is off: the map is what a new one would be
     required = ("machine", "point", "state", "cooling", "bearings", "materials")
     for snap in (saved, requested):
         if (any(k not in snap for k in required)

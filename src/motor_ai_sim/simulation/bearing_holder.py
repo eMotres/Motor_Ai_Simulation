@@ -800,7 +800,7 @@ def inside_air_flows(solved: Mapping[str, Any], air: Mapping[str, Any], *,
     nodes = {n["name"]: n for n in (solved.get("nodes") or [])}
     sinks = {s["name"]: s for s in (solved.get("sinks") or [])}
     lks = {l["name"]: l for l in (solved.get("node_links") or [])}
-    ends, deltas = [], []
+    ends, deltas, by_film = [], [], {}
     for e in air.get("ends") or []:
         n = nodes.get(e["node"]) or {}
         sym = int(n.get("symmetry_mult") or 1)
@@ -815,12 +815,15 @@ def inside_air_flows(solved: Mapping[str, Any], air: Mapping[str, Any], *,
         to = sum(float(v.get("heat_W") or 0.0) * sym for k, v in lks.items()
                  if k.startswith(e["node"] + "_") and v.get("b") != e.get("cover_node"))
         if e.get("delta"):
-            deltas.append(e["delta"] if holder_to == "stator" else _delta_through_body(
-                e["delta"], t_rotor_c=t_rotor, t_winding_c=t_wound,
+            at = lambda d: d if holder_to == "stator" else _delta_through_body(          # noqa: E731
+                d, t_rotor_c=t_rotor, t_winding_c=t_wound,                               # noqa: B023
                 t_body_c=(nodes.get(holder_to) or {}).get("t_c"), t_ambient_c=t_ambient_c,
-                body_network={"body_has_own_heat": True}))
+                body_network={"body_has_own_heat": True})
+            deltas.append(at(e["delta"]))
+            for f, d in e.get("delta_by_film") or []:
+                by_film.setdefault(f, []).append(at(d))
         ends.append({**{k: (round(v, 4) if isinstance(v, float) else v) for k, v in e.items()
-                        if k != "delta"},
+                        if k not in ("delta", "delta_by_film")},
                      "t_air_c": None if n.get("t_c") is None else round(float(n["t_c"]), 2),
                      "t_rotor_face_c": None if t_rotor is None else round(t_rotor, 2),
                      "t_winding_c": None if t_wound is None else round(float(t_wound), 2),
@@ -833,6 +836,7 @@ def inside_air_flows(solved: Mapping[str, Any], air: Mapping[str, Any], *,
             **{k: round(sum(x[k] for x in ends), 4)
                for k in ("from_rotor_W", "from_winding_W", "to_covers_W", "to_core_W")},
             **({"delta": summed_delta(deltas)} if deltas else {}),
+            **({"delta_by_film": [[f, summed_delta(d)] for f, d in by_film.items()]} if by_film else {}),
             "source": air.get("source"), "note": air.get("note")}
 
 
@@ -888,6 +892,11 @@ def eliminated(nodes: Sequence[Mapping[str, Any]], links: Sequence[Mapping[str, 
             {u: float(c[col[u], len(_OUTSIDE)]) for u in _OUTSIDE})
 
 
+#: The film of the inside air, as shares of the map's own, at which :func:`with_inside_air` keeps the delta of an end: the air turns
+#: slower with the rotor, and a rating that looks for another speed needs the legs there (``coupled_continuous_rating``).
+INSIDE_AIR_FILMS = (0.01, 0.3, 0.45, 0.6, 0.8, 1.25, 1.6)
+
+
 def with_inside_air(net: Mapping[str, Any], air: Mapping[str, Any], *, solved: Mapping[str, Any],
                     part_of: Mapping[int, str], t_ambient_c: float) -> None:
     """The ``delta`` of every end, its air space and what is bolted to its shaft end
@@ -923,26 +932,37 @@ def with_inside_air(net: Mapping[str, Any], air: Mapping[str, Any], *, solved: M
                     n["G_W_per_K"] = float(n["G_W_per_K"]) * max(
                         float(t_of[journal]) - float(n["t_sink_c"]), 0.0) / over
             own.append(n)
-        g, p = eliminated(
-            own, [l for l in [*(net.get("links") or []), *(air.get("links") or [])]
-                  if l["a"] in names or l["b"] in names],
-            [k for k in [*(net.get("sinks") or []), *(air.get("sinks") or [])] if k.get("node") in names],
-            part_of=part_of, coolant_nodes=cold)
-        out = {"G_rotor_air_W_per_K": g["rotor", "air"] + g["rotor", "coolant"],
-               "G_rotor_stator_W_per_K": g["rotor", "stator"],
-               "G_stator_air_W_per_K": g["stator", "air"] + g["stator", "coolant"],
-               **({"G_rotor_holder_W_per_K": old["G_rotor_holder_W_per_K"]}
-                  if "G_rotor_holder_W_per_K" in old else {}),
-               **({"G_rotor_winding_W_per_K": g["rotor", "winding"],
-                   "G_winding_stator_W_per_K": g["winding", "stator"],
-                   "G_winding_air_W_per_K": g["winding", "air"] + g["winding", "coolant"]} if e else {}),
-               "P_to_rotor_W": p["rotor"], "P_to_stator_W": p["stator"] + p["winding"],
-               "P_to_air_W": p["air"] + p["coolant"]}
-        if cold and old.get("coolant_sink_c") is not None:
-            out.update({"coolant_sink_c": old["coolant_sink_c"],
-                        "G_rotor_coolant_W_per_K": g["rotor", "coolant"],
-                        "G_stator_coolant_W_per_K": g["stator", "coolant"],
-                        **({"G_winding_coolant_W_per_K": g["winding", "coolant"]} if e else {})})
+        links = [l for l in [*(net.get("links") or []), *(air.get("links") or [])]
+                 if l["a"] in names or l["b"] in names]
+        sinks = [k for k in [*(net.get("sinks") or []), *(air.get("sinks") or [])] if k.get("node") in names]
+
+        def seen(film: float) -> Dict[str, Any]:
+            """The delta with the film of the inside air at ``film`` times the map's (1.0e6: the stiff tie of a cover to its air)."""
+            weak = lambda x: ({**x, "G_W_per_K": film * float(x["G_W_per_K"])}          # noqa: E731
+                              if e and film != 1.0 and str(x["name"]).startswith(("inside_air_", "%s_" % e["node"]))
+                              and float(x["G_W_per_K"]) < 1.0e6 else x)
+            g, p = eliminated(own, [weak(l) for l in links], [weak(k) for k in sinks],
+                              part_of=part_of, coolant_nodes=cold)
+            out = {"G_rotor_air_W_per_K": g["rotor", "air"] + g["rotor", "coolant"],
+                   "G_rotor_stator_W_per_K": g["rotor", "stator"],
+                   "G_stator_air_W_per_K": g["stator", "air"] + g["stator", "coolant"],
+                   **({"G_rotor_holder_W_per_K": old["G_rotor_holder_W_per_K"]}
+                      if "G_rotor_holder_W_per_K" in old else {}),
+                   **({"G_rotor_winding_W_per_K": g["rotor", "winding"],
+                       "G_winding_stator_W_per_K": g["winding", "stator"],
+                       "G_winding_air_W_per_K": g["winding", "air"] + g["winding", "coolant"]} if e else {}),
+                   "P_to_rotor_W": p["rotor"], "P_to_stator_W": p["stator"] + p["winding"],
+                   "P_to_air_W": p["air"] + p["coolant"]}
+            if cold and old.get("coolant_sink_c") is not None:
+                out.update({"coolant_sink_c": old["coolant_sink_c"],
+                            "G_rotor_coolant_W_per_K": g["rotor", "coolant"],
+                            "G_stator_coolant_W_per_K": g["stator", "coolant"],
+                            **({"G_winding_coolant_W_per_K": g["winding", "coolant"]} if e else {})})
+            return out
+
+        if e:
+            (e if rep is None else rep)["delta_by_film"] = [[f, seen(f)] for f in INSIDE_AIR_FILMS]
+        out = seen(1.0)
         (e if rep is None else rep)["delta"] = out
 
 
@@ -1508,17 +1528,20 @@ def summarize(solved: Mapping[str, Any], net: Mapping[str, Any],
                         if k != "contact_example"},
             "film": rep["film"],
             "delta": rep.get("delta") or {},
+            **({"delta_by_film": rep["delta_by_film"]} if rep.get("delta_by_film") else {}),
             **({k: rep[k] for k in ("rotating_ring", "G_rotor_holder_W_per_K")}
                if rep.get("level") else {}),
         })
     if str(net.get("holder_to") or "stator") != "stator":
         for e, rep in zip(out_ends, net.get("ends") or []):
             if rep.get("level") or net.get("body_has_own_heat"):
-                e["delta"] = _delta_through_body(
-                    e["delta"], t_rotor_c=e["shaft_seat_mean_c"],
-                    t_body_c=(nodes.get(str(net["holder_to"])) or {}).get("t_c"),
-                    t_ambient_c=t_ambient_c, body_network=net,
-                    t_winding_c=(sinks.get("inside_air_%s_winding" % e["end"]) or {}).get("t_mean_c"))
+                through = dict(t_rotor_c=e["shaft_seat_mean_c"],
+                               t_body_c=(nodes.get(str(net["holder_to"])) or {}).get("t_c"),
+                               t_ambient_c=t_ambient_c, body_network=net,
+                               t_winding_c=(sinks.get("inside_air_%s_winding" % e["end"]) or {}).get("t_mean_c"))
+                e["delta"] = _delta_through_body(e["delta"], **through)
+                if e.get("delta_by_film"):
+                    e["delta_by_film"] = [[f, _delta_through_body(d, **through)] for f, d in e["delta_by_film"]]
     return {"ends": out_ends, "t_bearing_max_c": t_max,
             "delta": summed_delta([e.get("delta") or {} for e in out_ends]),
             "shaft_to_bearings_W": round(sum(e["shaft_to_bearing_W"] for e in out_ends), 4),

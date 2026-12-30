@@ -469,6 +469,8 @@ export interface DutyCycleSplit {
   housing_W?: number;
   mount_W?: number;
   winding_end_faces_W?: number;
+  /** the coil heads into the air INSIDE a closed machine and out with its covers; absent on an open one */
+  winding_inside_W?: number;
   stator_end_faces_W?: number;
   rotor_end_faces_W?: number;
   magnet_end_faces_W?: number;

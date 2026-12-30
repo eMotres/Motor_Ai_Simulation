@@ -51,7 +51,8 @@ CAD_KEYS = frozenset({"thermal_path", "shaft_segments_mm", "segments_mm",
                       "char_len_mm", "rotor_face_open_fraction",
                       "holder_open_fraction", "rotor_face_clearance_mm",
                       "rotor_hub", "face_mm2", "mouth_mm2", "holder_open_fraction_ends",
-                      "rotor_face_mm2", "holder_face_mm2", "rim_face_mm2", "winding_mm2"})
+                      "rotor_face_mm2", "holder_face_mm2", "rim_face_mm2", "winding_mm2",
+                      "areas_mm2"})
 
 NDA_ONLY = "shown with the signed NDA"
 WITHHELD = ("withheld: measured on the CAD assembly — the full construction "
@@ -70,7 +71,10 @@ _MARKERS = (b"thermal_path", b"rotor_face_open_fraction", b"cad_overrides",
             # a fitted transient network / its split in ANY format, marked or
             # not (re-audit #4): the machine decides, not a marker
             b"surface_G_W_per_K", b"raw_fits_W_per_K", b"link_kinds",
-            b"generated_total_W")
+            b"generated_total_W",
+            # the air inside a closed motor: its watts, films and washed areas
+            b"inside_air", b"r_w_inside", b"winding_inside",
+            b"delta_by_film", b"holder_film")
 _CAD_TRUE = re.compile(rb'"cad"\s*:\s*true')
 
 #: The rotor-channel note that prints the measured open fraction.
@@ -577,6 +581,11 @@ def _redact_split(sp: Mapping[str, Any]) -> Dict[str, Any]:
     return out
 
 
+def _withheld_sink(s_: Mapping[str, Any]) -> Dict[str, Any]:
+    out = {k: (v if k in ("id", "group", "label", "short", "mode", "active", "placement") else None) for k, v in s_.items()}
+    return {**out, "note": NDA_DETAIL, "detail": []}
+
+
 def _redact_heat_path_model(m: Mapping[str, Any]) -> Dict[str, Any]:
     out = dict(m)
     sinks = []
@@ -584,10 +593,7 @@ def _redact_heat_path_model(m: Mapping[str, Any]) -> Dict[str, Any]:
         if isinstance(s_, Mapping) and (s_.get("id") in ("end_face_rotor", "end_face_magnet",
                                                          "bearings")
                                         or s_.get("mode") == "inside_air"):
-            s_ = {k: (v if k in ("id", "group", "label", "short", "mode", "active",
-                                 "placement") else None) for k, v in s_.items()}
-            s_["note"] = NDA_DETAIL
-            s_["detail"] = []
+            s_ = _withheld_sink(s_)
         sinks.append(s_)
     out["sinks"] = sinks
     if isinstance(m.get("totals"), Mapping):
@@ -595,6 +601,42 @@ def _redact_heat_path_model(m: Mapping[str, Any]) -> Dict[str, Any]:
                                            "stator_side_pct", "rotor_side_pct")
                              else v) for k, v in m["totals"].items()}
     out["detail"] = NDA_DETAIL
+    return out
+
+
+#: What the heat path through the air inside a closed motor adds to a budget or a split, and its legs in a fitted network.  On
+#: any faces, stated or default, a caller without the gate gets none of it (owner's rule: nothing new for a customer).
+_INSIDE_AIR_G = ("r_w_inside", "winding_inside")
+#: Keys that exist only with the path and say more than a part's temperature: they go whole.
+_INSIDE_AIR_DROP = frozenset({"delta_by_film", "holder_film", "G_rotor_winding_W_per_K", "G_winding_stator_W_per_K",
+                              "G_winding_air_W_per_K", "G_winding_coolant_W_per_K", "G_winding_body_W_per_K",
+                              "winding_to_body_W"})
+_INSIDE_AIR_BASIS = "; the air inside the closed machine with it:"
+
+
+def _is_inside_air_key(k: Any) -> bool:
+    return k == "winding_inside_W" or (str(k).startswith("inside_air_") and str(k).endswith(("_W", "_pct")))
+
+
+def _withhold_inside_air(k: Any, v: Any) -> Any:
+    """The value of the key ``k`` without the inside-air path; a path that is off says only that."""
+    if k == "inside_air" and isinstance(v, Mapping) and v.get("mode") not in (None, "off"):
+        return {"mode": v.get("mode"), "ends": [], "note": NDA_DETAIL, "detail": NDA_DETAIL}
+    if _is_inside_air_key(k) and not isinstance(v, (Mapping, list)):
+        return None
+    return v
+
+
+def _without_inside_legs(n: Mapping[str, Any]) -> Dict[str, Any]:
+    """A fitted network that may be shown, without the legs through the inside air."""
+    out = dict(n)
+    g = n.get("G_W_per_K")
+    if isinstance(g, Mapping) and any(k in g for k in _INSIDE_AIR_G):
+        out["G_W_per_K"] = {k: (None if k in _INSIDE_AIR_G else v) for k, v in g.items()}
+        links = n.get("links")
+        bn = links.get("bearing_node") if isinstance(links, Mapping) else None
+        if isinstance(bn, Mapping) and _INSIDE_AIR_BASIS in str(bn.get("basis") or ""):
+            out["links"] = {**links, "bearing_node": {**bn, "basis": str(bn["basis"]).split(_INSIDE_AIR_BASIS)[0]}}
     return out
 
 
@@ -853,6 +895,8 @@ def _redact(obj: Any, ctx: "_Ctx") -> Any:
             if k in ("missing_cards", "card_names"):
                 d[k] = []
                 continue
+            if k in _INSIDE_AIR_DROP:
+                continue
             if k in PROTECTED_KEYS or (_leads and k in _COIL_LEAD_KEYS):
                 continue
             if (_doc and str(k).startswith("cad_")
@@ -867,7 +911,7 @@ def _redact(obj: Any, ctx: "_Ctx") -> Any:
                               for cfg, rows in byc.items()}
                         for die, byc in v.items()}
                 continue
-            d[k] = _redact(v, ctx)
+            d[k] = _withhold_inside_air(k, _redact(v, ctx))
         if (isinstance(d.get("bearing_node"), Mapping)
                 or isinstance(d.get("rotor_channels"), Mapping)
                 or "holder_open_fraction_source" in d
@@ -876,6 +920,8 @@ def _redact(obj: Any, ctx: "_Ctx") -> Any:
             d = _redact_cooling(d)
         if _is_network(obj) and ctx.cad(obj):
             return _withheld_network(obj)
+        if _is_network(obj):
+            d = _without_inside_legs(d)
         if _is_split(obj) and ctx.cad(obj):
             return _withheld_split(obj)
         if _is_cycle(d) and ctx.cad(obj):
@@ -887,6 +933,8 @@ def _redact(obj: Any, ctx: "_Ctx") -> Any:
             d["losses_W"] = None                       # the per-node split goes
         if "sinks" in d and "schema_version" in d and d.get("construction_basis"):
             d = _redact_heat_path_model(d)
+        elif d.get("mode") == "inside_air" and "group" in d:
+            d = _withheld_sink(d)                      # one arrow of the heat-path picture
         return d
     if isinstance(obj, list):
         return [_redact(v, ctx) for v in obj]

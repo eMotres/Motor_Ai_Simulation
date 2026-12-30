@@ -73,6 +73,15 @@ export function openWithoutCopy(o: { code: string; shown: number | null; seconds
   return o.code === 'packed_failed' || o.seconds >= (o.shown === null ? EMPTY_WAIT_S : OLDER_WAIT_S);
 }
 
+/** Projects that open with their main assembly each time, not with the model looked at last. */
+const MAIN_CAD_MODELS: Readonly<Record<string, string>> = { cobot: 'prj-36c77f1558ade8c5' };
+
+/** The model a project opens with when the address names none: its main assembly, then the one looked at last, then the first. */
+export function openingCadModel<T extends { id: string }>(projectId: string, models: ReadonlyArray<T>, remembered: string | null): T | null {
+  const main = Object.hasOwn(MAIN_CAD_MODELS, projectId) ? MAIN_CAD_MODELS[projectId] : null;
+  return models.find((model) => model.id === main) ?? models.find((model) => model.id === remembered) ?? models[0] ?? null;
+}
+
 /** /projects/<id>/model3d?item=<model>[.v<version>] opens that model, and an older version of it, once (owner 2026-12-29: two versions to compare by link).
  *  A model the reader does not have in this project opens nothing special. */
 export function linkedCadModel(item: string | undefined, models: ReadonlyArray<{ id: string }>): { id: string; version: number | null } | null {

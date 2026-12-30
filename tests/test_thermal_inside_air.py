@@ -420,6 +420,15 @@ def test_a_network_that_may_be_shown_goes_without_the_inside_legs(closed, monkey
     assert "air inside" not in str(out["links"])
 
 
+def test_the_page_and_the_report_say_how_the_covers_meet_the_room(closed, with_bearings):  # noqa: F811
+    from motor_ai_sim import duty_results as dr, report as rep
+    res = with_bearings()
+    assert res["cooling"]["holder_film"] == "in_housing" and res["cooling"]["bearing_node"]["holders_to_air_W"] == 0.0
+    card = dr.compact_thermal(res, {}, None)
+    assert ["End covers to the room", "counted in the housing"] in rep.thermal_budget_rows(card, card)
+    assert "holder_film" not in closed["auto"]["cooling"]       # no bearings, no covers of their own
+
+
 def test_a_map_at_standstill_is_still_good_and_an_older_one_gives_its_bearing_temperature():
     from motor_ai_sim import thermal_map_identity as identity
 

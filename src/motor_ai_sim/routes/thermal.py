@@ -1288,6 +1288,10 @@ def _snap_n_sectors(n_sectors: int, geo_ov) -> int:
 # of them a server may hold at once.  `lru_on_read=True`: these are pure
 # hit/miss caches, nothing reads their order back, so recency is the right
 # thing to evict by.
+#: How the end covers of a closed machine meet the room (``bearing_holder.end_geometry``: ``holder_film``).
+_BN_COVER_WORDS = {
+    "in_housing": "the end covers give no heat to the room by themselves: the housing's skin counts them already",
+    "outer_face": "the end covers give heat to the room from their outer faces only: the inner ones stand in the motor's own air"}
 _FIELD_CACHE_MAX = 8
 _COUPLED_CACHE_MAX = 4
 _MESH_CACHE_MAX = 4
@@ -5830,6 +5834,11 @@ def solve_thermal_field(
                 "p_w": float((_mech.get("per_end_W") or {}).get(_end) or 0.0),
                 "t_c": float(bearing_temp_c if bearing_temp_c is not None
                              else 80.0)})
+        # how the end covers meet the room, where the machine's own air is calculated too
+        _bn_cover = (_bn_ends[0]["geom"]["holder_film"] if _bn_ends and _ia_on else None)
+        _bn_cover = _bn_cover if _bn_cover in _BN_COVER_WORDS else None
+        if _bn_cover:
+            _bn_notes.append(_BN_COVER_WORDS[_bn_cover])
         if not _bn_ends:
             _bn_on = False
             _bn_notes.append("no bearing end could be built")
@@ -8108,6 +8117,7 @@ def solve_thermal_field(
             "bearing_node": bearing_node_blk,
             # ... the air inside a closed machine at its two ends, or why it has none
             "inside_air": _ia_blk,
+            **({"holder_film": _bn_cover} if _bn_on and _bn_cover else {}),
             "rotor_channels": rotor_channels_blk,
             # Where the rotor face's open fraction came from (the CAD or the
             # fully-open default) — the end-face films ride on it even with

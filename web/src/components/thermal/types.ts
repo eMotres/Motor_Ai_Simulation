@@ -542,6 +542,8 @@ export interface ThermalCooling extends ThermalCoolingSurface {
   mount?: ThermalMount;
   /** the robotics heat path's body (2026-09-26) */
   heat_path?: ThermalHeatPath;
+  /** how the end covers of a closed motor meet the room: by the housing's skin alone, or by their outer face */
+  holder_film?: 'in_housing' | 'outer_face';
   /** the four AXIAL end faces (2026-09-14); `mode: 'off'` when housed */
   end_faces?: ThermalEndFaces;
   /** 'housed' | 'open' — how the machine is built (2026-09-09) */

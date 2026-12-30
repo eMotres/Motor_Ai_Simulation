@@ -1511,6 +1511,7 @@ def compact_thermal(result: Dict[str, Any], params: Dict[str, Any],
                          for e in cooling["inside_air"].get("ends") or []
                          if isinstance(e, dict)]}}
                if isinstance(cooling.get("inside_air"), dict) else {}),
+            **({"holder_film": str(cooling["holder_film"])} if cooling.get("holder_film") else {}),
             # `model` tells a map solved on the per-gap Nu from an earlier one
             # (absent) — `cooling_models.GAP_MODEL`.
             "gap": _pick(cooling.get("gap"),

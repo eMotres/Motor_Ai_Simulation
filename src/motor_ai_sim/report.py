@@ -14235,6 +14235,10 @@ def thermal_budget_rows(res: Dict[str, Any],
                       _fmt(_ia_r + _ia_c - _ia_back, 1)])
         brows.append(["  of which off the rotor's end faces", _fmt(_ia_r, 1)])
         brows.append(["  of which off the coil heads", _fmt(_ia_c - _ia_back, 1)])
+    # how the end covers meet the room: their skin is the housing's, or their outer face alone
+    _cover = {"in_housing": "counted in the housing", "outer_face": "outer face only"}.get(str(cooling.get("holder_film")))
+    if _cover:
+        brows.append(["End covers to the room", _cover])
     _resid = heat_budget_residual_w(cooling, added_heat_w=(sum(float(row["W"]) for row in _added) if _added else 0.0))
     if _external_active:
         brows.append(["Heat to surroundings", _fmt(_heat_removed_total(cooling), 1)])

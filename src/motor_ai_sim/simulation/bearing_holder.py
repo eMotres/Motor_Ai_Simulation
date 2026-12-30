@@ -1058,7 +1058,11 @@ def end_geometry(*, end: str, card: Mapping[str, Any],
                          "the stator OD, both faces wetted, pads on 10 % of the "
                          "yoke annulus")
     k_h = float(h.get("k_W_per_mK") or K_ALUMINIUM_6061)
+    own_film = "both_faces"
     if (level or inside_air) and closed:
+        # A cover whose skin the housing counts would give its heat to the room twice with a film of its own.  Without this a
+        # closed machine comes out too cold: by 25 K on a joint in still air.
+        own_film = "in_housing" if body_has_covers else "outer_face" if not h else "stated"
         if body_has_covers:
             film_a = 0.0
             src["holder"] += ("; no film of its own: the housing body's skin "
@@ -1093,6 +1097,7 @@ def end_geometry(*, end: str, card: Mapping[str, Any],
         "holder_arm_segments_m": arms,
         "holder_k": k_h,
         "holder_film_area_m2": film_a,
+        "holder_film": own_film,
         "holder_char_len_m": lc,
         # the holder's rim wetted by the coolant jacket [m²] (0: dry holder)
         "holder_coolant_area_m2": cool_a,

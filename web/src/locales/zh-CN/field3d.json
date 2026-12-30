@@ -635,5 +635,17 @@
       "propeller": "螺旋桨"
     },
     "lossScope": "求解工作点下分配给热模型的热量。模型未包含的轴承及空气热量单独列出。外部附加热量是独立输入，并非电机损耗。上方的电磁损耗总计不含机械损耗。"
+  },
+  "points": {
+    "rings": { "row": "轴承 {end}：内圈 {inner}，外圈 {outer}", "apart": "内外圈温差为 {value} K：此时轴承的运转游隙起决定作用，请先检查游隙，再评估润滑脂寿命。" },
+    "cooling": { "at": "{cooling}，温度 {temperature}", "inner": "内部：{mode}", "coefficient": "传热系数 {value}", "modes": { "air": "空气", "manual": "手动", "liquid": "液体", "none": "无", "robotics": "机壳", "still": "静止空气", "sealed": "密封", "open": "开放" } },
+    "button": "三维结果", "title": "三维结果", "close": "关闭", "quantity": "项目", "twoD": "二维", "threeD": "三维", "difference": "差值", "outdated": "已过时：电机或工况点已改变", "mark": "{key} {value}，限值 {limit}", "version": "求解器", "date": "日期", "note": "备注", "bearings": "使用轴承 {run} 计算；当前存储为 {stored}", "remove": "移除", "removeTitle": "移除此三维结果？", "cancel": "取消", "missingLabel": "未包括", "none": "无", "changeMaterial": "材料 {part}", "changePart": "{part}",
+    "quantities": { "torque_shaft_Nm": "轴端扭矩", "torque_mean_Nm": "气隙扭矩", "efficiency_pct": "效率", "torque_ripple_pct": "扭矩波动", "voltage_line_peak_V": "线电压峰值", "loss_total_W": "总损耗", "winding_C": "绕组温度", "magnet_C": "磁体温度", "bearing_C": "轴承温度", "magnet_lost_pct": "永久退磁" },
+    "change": { "cooling": "冷却", "current": "电流", "current_a": "电流", "current_A_rms": "电流", "angle": "角度", "angle_deg": "角度", "gamma_deg": "角度", "speed": "转速", "speed_rpm": "转速", "rpm": "转速", "mode": "模式", "drive": "驱动", "equivalent": "等效电流", "coil_temp_c": "绕组温度", "magnet_temp_c": "磁体温度", "connection": "接法", "star_delta": "星形/三角形" },
+    "kinds": { "field": "按存储温度的三维场", "coupled": "带发热的三维计算", "body": "机壳内带发热的三维计算" },
+    "assumedLabel": "假设",
+    "assumed": { "sheet_resistivity": "电工钢片电阻率", "inside_air_film": "电机内部空气膜", "inside_air_faces": "内部空气端面", "holder_geometry": "支架几何", "seat_resistance": "座面热阻" },
+    "assumedReasons": { "sheet_resistivity": "硅钢典型值，钢材卡未给出", "inside_air_film": "计算值，非测量值", "inside_air_faces": "未指定内部空气端面", "holder_geometry": "未提供支架几何", "seat_resistance": "未提供座面热阻" },
+    "missing": { "leads_and_star": "引出线和星点", "bolts_and_holders": "螺栓和支架", "bearing_card": "未存储轴承卡：未计入轴承摩擦", "cooling": "未存储冷却：未计算温度", "current_harmonics": "整流器电流谐波", "inside_air": "电机内部空气的散热路径" }
   }
 }

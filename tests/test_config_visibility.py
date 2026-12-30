@@ -400,7 +400,9 @@ SELF_GATED = {           # routes whose natural "missing" answer is not a 404: g
     # configuration, the import is catalog-write plus die-write; tested below
     ("GET", "/api/optimization/runs"), ("GET", "/api/optimization/runs/{run_id}"), ("POST", "/api/optimization/runs/import"),
     # the list of 3-D field runs names the motor in the query: gated in-route, tested below
-    ("GET", "/api/static3d/runs"),
+    ("GET", "/api/static3d/runs"), ("GET", "/api/static3d/points"),
+    # Administrator-only adoption/removal use the same in-route motor gate; the point store is separate from the 2-D ledger.
+    ("POST", "/api/static3d/points"), ("DELETE", "/api/static3d/points"),
     # bearing fit / holder strength: a hidden configuration answers 404 in-route (_gate_config), tested below
     ("GET", "/api/mechanical/bearing_fit"), ("GET", "/api/mechanical/holder_strength"), ("POST", "/api/mechanical/holder_fem_job"),
     # product revisions (Rev A, B ...): a hidden configuration answers 404 like a missing one, writes are staff only (tests/test_motor_revisions.py)
@@ -1760,6 +1762,34 @@ def test_static3d_runs_of_a_hidden_configuration_are_not_listed(env):
         _same_as_missing(a, b, PRIV)
     for who in ("admin", "granted"):
         assert client.get("/api/static3d/runs", params={"die": DIE, "config": PRIV}, headers=env[who]).status_code == 200, who
+
+
+def test_static3d_points_of_a_hidden_configuration_answer_like_a_missing_one(env):
+    # A stored-result read must pass the same motor gate before inspecting the point store.
+    for who in ("eng", "plain", "anon"):
+        a, b = (client.get("/api/static3d/points", params={"die": DIE, "config": c}, headers=env[who])
+                for c in (PRIV, NOSUCH))
+        _same_as_missing(a, b, PRIV)
+    for who in ("admin", "granted"):
+        assert client.get("/api/static3d/points", params={"die": DIE, "config": PRIV}, headers=env[who]).status_code == 200
+
+
+def test_static3d_point_writes_keep_hidden_and_missing_configurations_alike(env):
+    # Admin dependency runs first for non-admins; the motor gate then runs before an admin inspects the point.
+    for who in ("eng", "plain", "anon"):
+        for method in ("POST", "DELETE"):
+            def call(config):
+                names = {"die": DIE, "config": config, "duty": "missing"}
+                if method == "POST":
+                    return client.post("/api/static3d/points", json={**names, "kind": "field", "run": {}}, headers=env[who])
+                return client.delete("/api/static3d/points", params=names, headers=env[who])
+            a, b = call(PRIV), call(NOSUCH)
+            assert a.status_code == b.status_code and a.json() == b.json()
+    for method in ("POST", "DELETE"):
+        names = {"die": DIE, "config": NOSUCH, "duty": "missing"}
+        response = (client.post("/api/static3d/points", json={**names, "kind": "field", "run": {}}, headers=env["admin"])
+                    if method == "POST" else client.delete("/api/static3d/points", params=names, headers=env["admin"]))
+        assert response.status_code == 404
 
 
 def test_static3d_presets_of_a_hidden_configuration_do_not_exist(env, tmp_path, monkeypatch):

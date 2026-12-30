@@ -48,6 +48,7 @@ import { PointChips } from './SimChips';
 import { useTranslation } from 'react-i18next';
 import { refusalShort, saveRefusalOf, type SaveRefusal } from '../../lib/saveRefusal';
 import SaveRefusedDialog from '../common/SaveRefusedDialog';
+import Points3d from '../static3d/Points3d';
 
 /** The duty-cycle chip ("S3 ED 25 % · 60 s") — nothing at all while the feature is off. */
 const cycleChip = (d: { duty_cycle?: Record<string, unknown> | null }): string | null =>
@@ -213,6 +214,7 @@ const SimPointSwitcher: React.FC = () => {
         <Box component="span" sx={{ fontSize: 10, color: 'var(--text-4)', cursor: 'help' }}>points</Box>
       </Tooltip>
       {layout.chips && <PointChips points={points} loaded={d} busy={busy} onPick={(n) => { void load(n); }} />}
+      <Points3d die={duty.die} config={duty.config} />
       {layout.controls && (
         <>
           <Tooltip title="Save the CURRENT Simulation point as a new point of this motor">

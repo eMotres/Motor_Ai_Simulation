@@ -87,7 +87,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
-from motor_ai_sim.die_rename import (PROJECT_MOTOR_ROWS, _null_cm, _read_bytes, _restore_bytes, follow_cards, follow_digest,
+from motor_ai_sim.die_rename import (PROJECT_MOTOR_ROWS, _field3d_tree, _null_cm, _read_bytes, _restore_bytes, follow_cards, follow_digest,
                                      follow_project_files, follow_saved_choices, follow_shop_allocations, rewrite_records)
 
 log = logging.getLogger(__name__)
@@ -407,6 +407,45 @@ def _ledgers(ctx: Ctx) -> List[Path]:
     out = [DR.shared_store_path()] if ctx.glob_scope else []
     out += [r / ".duty_results.json" for r in ctx.ws_roots]
     return _unique_paths(out)
+
+
+def step_field3d_points(ctx: Ctx) -> None:
+    """Move/copy one configuration in the shared 3-D point store."""
+    if not ctx.glob_scope:
+        return
+    from motor_ai_sim.workspace import shared_root
+    from motor_ai_sim import json_store
+    path = shared_root() / "field3d_points.json"
+    if not path.is_file():
+        return
+    source_cfg = ctx.cfg
+    target_cfg = ctx.new_cfg or ctx.cfg
+    with json_store.lock_for(path):
+        raw = _read_bytes(path)
+        try:
+            doc = json.loads((raw or b"").decode("utf-8"))
+        except (ValueError, UnicodeDecodeError) as exc:
+            raise MoveBlocked("field3d_points.json is unreadable") from exc
+        if not _field3d_tree(doc):
+            raise MoveBlocked("field3d_points.json is broken")
+        source_motor = doc.get(ctx.die)
+        if source_motor is None or source_cfg not in source_motor:
+            return
+        target_motor = doc.setdefault(ctx.dst, {})
+        if not isinstance(target_motor, dict):
+            raise MoveBlocked("field3d_points.json target motor is broken")
+        if target_cfg in target_motor:
+            raise MoveBlocked(f"'{ctx.dst}/{target_cfg}' already has entries in field3d_points.json")
+        ctx.add("field3d_points", path, f"configuration -> '{ctx.dst}/{target_cfg}'")
+        if ctx.dry_run:
+            return
+        target_motor[target_cfg] = source_motor[source_cfg]
+        if not ctx.copy:
+            del source_motor[source_cfg]
+            if not source_motor:
+                doc.pop(ctx.die, None)
+        json_store.atomic_write_json(path, doc, indent=1)
+        ctx.undo.append(lambda p=path, b=raw: _restore_bytes(p, b))
 
 
 def step_duty_results(ctx: Ctx) -> None:
@@ -1182,7 +1221,7 @@ def step_config_archive(ctx: Ctx) -> None:
 
 LOCAL_STEPS = (step_files, step_optimization_runs, step_fields, step_duty_results, step_context, step_workspace_memory,
                step_catalog_cards)
-GLOBAL_STEPS = (step_grants, step_projects, step_project_files, step_production_spec_config, step_production,
+GLOBAL_STEPS = (step_field3d_points, step_grants, step_projects, step_project_files, step_production_spec_config, step_production,
                 step_shop_allocations, step_digest, step_motor_tests, step_motor_revisions, step_display_state, step_production_lifecycle, step_object_registry, step_public_documents, step_flow, step_cad,
                 step_manual)
 #: configuration archive (coordinator 2026-11-22; round 3 of #820): the new name archived first, the old name dropped LAST,

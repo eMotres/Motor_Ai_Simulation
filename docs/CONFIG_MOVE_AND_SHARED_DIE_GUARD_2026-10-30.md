@@ -43,6 +43,7 @@ step undoes the earlier ones (HTTP 500 "rolled back").
 |---|---|---|
 | catalog: `<cfg>.yaml` (`die`), `runs/<cfg>/`, `.npz` meta `die`, `.history/<die>/<cfg>.*` | moved | copied |
 | `.duty_results.json` `results` + `history`: shared, every workspace, legacy per-die ledger | re-keyed | copied |
+| `field3d_points.json`: shared 3-D results beside the duties | re-keyed | copied |
 | `.family_context.json` of every workspace (`die`, `released_from`) | re-keyed | — |
 | `.panel_settings.json` (`<die>\|<cfg>`), `user_motors.json` (`src`) | re-keyed | — |
 | catalog cards / presets (`die`, name `<die> <cfg>`) | re-keyed | — |

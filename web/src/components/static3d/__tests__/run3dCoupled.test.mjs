@@ -1,11 +1,37 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { coupledProgress, coupledResult, coupledResultRows, clean3dSettings, editablePlan, heatingMode, inheritedThermalFacts, problemText, requestSettings, COUPLED_LOSS_KEYS } from '../run3dModel.ts';
+import { bearingRingRows, coupledBearingRings, coupledProgress, coupledResult, coupledResultRows, clean3dSettings, editablePlan, heatingMode, inheritedThermalFacts, problemText, requestSettings, COUPLED_LOSS_KEYS } from '../run3dModel.ts';
 
 const read = (p) => JSON.parse(fs.readFileSync(new URL(p, import.meta.url), 'utf8'));
 const EN = read('../../../locales/en/field3d.json');
 const ZH = read('../../../locales/zh-CN/field3d.json');
+
+test('bearing rings keep both ends and finite ring values without inventing optional temperatures', () => {
+  const rows = bearingRingRows([{ end: 'A', card: 'Synthetic Bearing A', inner_ring_C: 90, outer_ring_C: 65, balls_C: 80 },
+    { end: 'B', card: 'Synthetic Bearing B', inner_ring_C: 60, outer_ring_C: 80.1 }]);
+  assert.equal(rows.length, 2);
+  assert.deepEqual(rows[0], { end: 'A', card: 'Synthetic Bearing A', inner_ring_C: 90, outer_ring_C: 65, balls_C: 80, holder_C: null, shaft_seat_C: null, difference_K: 25 });
+  assert.equal(rows[1].difference_K, 20.1);
+  assert.equal(rows[1].balls_C, null);
+  assert.equal(bearingRingRows([{ end: 'A', inner_ring_C: 80.005, outer_ring_C: 60, difference_K: 20 }])[0].difference_K, 20);
+  for (const raw of [null, undefined, {}, []]) assert.deepEqual(bearingRingRows(raw), []);
+  assert.deepEqual(bearingRingRows([{ end: 'A', inner_ring_C: Infinity, outer_ring_C: 20 }, { end: 'B', inner_ring_C: 20, outer_ring_C: NaN }, { end: 'A', inner_ring_C: true, outer_ring_C: 20 }]), []);
+  assert.deepEqual(bearingRingRows([{ end: 'A', inner_ring_C: 1e308, outer_ring_C: -1e308 }]), []);
+});
+
+test('coupled ring rows use the final summary and can read an older final map', () => {
+  const row = { end: 'A', card: 'Synthetic Bearing A', inner_ring_C: 90, outer_ring_C: 65 };
+  assert.equal(coupledBearingRings({ solve_type: 'coupled', thermal: { bearing_rings: [row] } })[0].difference_K, 25);
+  const old = { solve_type: 'coupled', thermal: { field: { cooling: { bearing_node: { ends: [
+    { end: 'B', card: 'Synthetic Bearing B', inner_ring_c: 80, outer_ring_c: 60, shaft_seat_mean_c: 75 },
+  ] } } } } };
+  assert.equal(coupledBearingRings(old)[0].difference_K, 20);
+  assert.equal(coupledBearingRings(old)[0].shaft_seat_C, 75);
+  assert.deepEqual(coupledBearingRings({ solve_type: 'coupled', thermal: {} }), []);
+  assert.deepEqual(coupledBearingRings({ ...old, solve_type: 'period' }), []);
+  assert.deepEqual(coupledBearingRings({ ...old, thermal: { ...old.thermal, bearing_rings: [] } }), []);
+});
 
 test('heating request preserves ordinary settings and takes thermal state only for coupled mode', () => {
   const normal = { solve_type: 'period', n_angles: 96, tol: 0.001, h_gap_mm: 0.2 };

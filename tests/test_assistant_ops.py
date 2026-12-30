@@ -55,6 +55,12 @@ def test_cad_editor_writes_are_closed_for_the_assistant():
         assert decision is not None and decision.status == ops.SHUT and decision.cls == NEVER
 
 
+def test_static3d_point_writes_are_closed_for_the_assistant():
+    for method in ("POST", "DELETE"):
+        decision = ops.coverage(method, "/api/static3d/points")
+        assert decision is not None and decision.status == ops.SHUT and decision.cls == NEVER
+
+
 def test_only_operations_of_the_table_that_work_are_run():
     assert ops.working("order_draft.create") and ops.working("orders.open")
     for name in ("order.details", "page.delete", "orders.delete_all", "", None, "order_draft"):

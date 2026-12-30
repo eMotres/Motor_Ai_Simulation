@@ -8,6 +8,54 @@ from typing import Any, Callable, Mapping
 from .coupled_thermal import (CoupledSourceError, deposited_heat, heat_balance,
                               loss_ledger, thermal_projection)
 
+BEARING_RINGS_APART_K = 20.0  # Above this, running clearance decides more than grease life.
+
+
+def _ring_number(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        number = float(value)
+    except (OverflowError, ValueError):
+        return None
+    return number if math.isfinite(number) else None
+
+
+def normalise_bearing_rings(rows: Any, *, field_keys: bool = False) -> list[dict[str, Any]]:
+    """Keep solved A/B rings with finite temperatures and a measured difference."""
+    if not isinstance(rows, (list, tuple)):
+        return []
+    names = {"inner_ring_C": "inner_ring_c", "balls_C": "balls_c",
+             "outer_ring_C": "outer_ring_c", "holder_C": "holder_c",
+             "shaft_seat_C": "shaft_seat_mean_c"} if field_keys else {
+             key: key for key in ("inner_ring_C", "balls_C", "outer_ring_C", "holder_C", "shaft_seat_C")}
+    result = []
+    seen = set()
+    for item in rows:
+        if not isinstance(item, Mapping) or item.get("end") not in ("A", "B") or item["end"] in seen:
+            continue
+        inner = _ring_number(item.get(names["inner_ring_C"]))
+        outer = _ring_number(item.get(names["outer_ring_C"]))
+        if inner is None or outer is None:
+            continue
+        difference = _ring_number(abs(inner - outer))
+        if difference is None:
+            continue
+        seen.add(item["end"])
+        row = {"end": item["end"], "card": item.get("card") if isinstance(item.get("card"), str) else None}
+        row.update({key: _ring_number(item.get(source)) for key, source in names.items()})
+        row["difference_K"] = round(difference, 2)
+        result.append(row)
+    return result
+
+
+def bearing_rings(field: Mapping[str, Any]) -> list[dict[str, Any]]:
+    if not isinstance(field, Mapping):
+        return []
+    cooling = field.get("cooling")
+    node = cooling.get("bearing_node") if isinstance(cooling, Mapping) else None
+    return normalise_bearing_rings(node.get("ends") if isinstance(node, Mapping) else None, field_keys=True)
+
 
 class Prepared3DSource:
     """One mesh, coil model, and warm field for all temperature passes."""
@@ -249,20 +297,44 @@ def _prepare(spec: Mapping[str, Any], progress: Callable[..., None],
 
 def _carry_bearing_warning(field: Mapping[str, Any], thermal: dict[str, Any],
                            doc: dict[str, Any]) -> None:
-    """Place the final thermal warning once in both saved 3-D documents."""
-    warnings = [w for w in (field.get("warnings") or [])
-                if isinstance(w, dict) and w.get("code") in
-                ("bearing_card_missing", "bearing_loss_unresolved")]
-    if not warnings:
-        return
-    warning = warnings[0]
-    thermal["warnings"] = [warning]
-    thermal["bearings_status"] = ((field.get("cooling") or {})
-                                  .get("mech_losses") or {}).get("bearings_status")
-    doc["warnings"] = [w for w in (doc.get("warnings") or [])
-                       if not (isinstance(w, dict) and w.get("code") in
-                               ("bearing_card_missing", "bearing_loss_unresolved"))] + [warning]
-    doc.setdefault("thermal", {})["warnings"] = [warning]
+    """Keep earlier unrelated warnings and replace stale bearing warnings with final-map ones."""
+    codes = ("bearing_card_missing", "bearing_loss_unresolved")
+    final = [w for w in (field.get("warnings") or []) if isinstance(w, dict)]
+    warnings = [w for w in final if w.get("code") in codes]
+    unrelated = [w for w in final if w.get("code") not in (*codes, "bearing_rings_apart")]
+    for target in (thermal, doc, doc.setdefault("thermal", {})):
+        existing = [w for w in (target.get("warnings") or [])
+                    if not (isinstance(w, dict) and w.get("code") in codes)]
+        for warning in unrelated + warnings:
+            if warning not in existing:
+                existing.append(warning)
+        if "warnings" in target or existing:
+            target["warnings"] = existing
+    if warnings:
+        thermal["bearings_status"] = ((field.get("cooling") or {})
+                                      .get("mech_losses") or {}).get("bearings_status")
+
+
+def _save_bearing_rings(field: Mapping[str, Any], thermal: dict[str, Any], doc: dict[str, Any]) -> None:
+    """Attach only the final map's ring readings and warnings to both documents."""
+    rings = bearing_rings(field)
+    thermal.pop("bearing_rings", None)
+    doc.setdefault("thermal", {}).pop("bearing_rings", None)
+    if rings:
+        thermal["bearing_rings"] = rings
+        doc.setdefault("thermal", {})["bearing_rings"] = rings
+    _carry_bearing_warning(field, thermal, doc)
+    apart = [ring for ring in rings if ring["difference_K"] > BEARING_RINGS_APART_K]
+    warning = None
+    if apart:
+        warning = {"code": "bearing_rings_apart", "ends": [ring["end"] for ring in apart],
+                   "difference_K": max(ring["difference_K"] for ring in apart)}
+    for target in (thermal, doc, doc.setdefault("thermal", {})):
+        if "warnings" not in target and warning is None:
+            continue
+        current = [w for w in (target.get("warnings") or [])
+                   if not (isinstance(w, dict) and w.get("code") == "bearing_rings_apart")]
+        target["warnings"] = current + ([warning] if warning else [])
 
 
 def solve(spec: Mapping[str, Any], out: Any,
@@ -333,7 +405,7 @@ def solve(spec: Mapping[str, Any], out: Any,
             thermal["continuous_rating"] = verdict.get("continuous_rating")
         out.doc["thermal"] = {"file": "thermal.json", "passes": source.pass_count,
                               "heat_balance": source.latest_balance}
-        _carry_bearing_warning(source.latest_thermal, thermal, out.doc)
+        _save_bearing_rings(source.latest_thermal, thermal, out.doc)
         write_json(out.folder / "thermal.json", thermal)
     finally:
         close = getattr(session, "close", None)

@@ -8,7 +8,8 @@ import HelpTip from '../common/HelpTip';
 import LossBarList from '../common/LossBarList';
 import { useRememberedView } from '../../lib/useRememberedView';
 import { Card, useChangeWords } from './run3dUi';
-import { coupledResult, coupledResultRows, fmt, fmtDiff, curvesOf, harmonicsOf, lossParts, MAGNET_LIMIT_PCT, span, thousands, when, type RunDoc, type TableRow } from './run3dModel';
+import { coupledBearingRings, coupledResult, coupledResultRows, fmt, fmtDiff, curvesOf, harmonicsOf, lossParts, MAGNET_LIMIT_PCT, span, thousands, when, type RunDoc, type TableRow } from './run3dModel';
+import { bearingRingText, bearingRingWarning } from './points3dModel';
 
 const cell = { fontSize: 13, py: 0.5, px: 0.5, whiteSpace: 'nowrap' } as const;
 /** Notes that change what a number is worth: they are seen, not only found under the pointer. */
@@ -69,6 +70,10 @@ export const Run3DFigures: React.FC<{ run: RunDoc | null; empty: string }> = ({ 
         {requested !== null && <Box sx={{ fontSize: 12, lineHeight: '15px', color: 'text.secondary' }}>{t('coupled.requested')} {value(requested, unit)}</Box>}
       </Box>)}
     </Box>}
+    {coupledBearingRings(run).map((ring) => <Box key={ring.end} data-testid="run3d-bearing-rings" sx={{ fontSize: 12.5, mb: 0.75 }}>
+      <Box>{bearingRingText(ring, t)}</Box>
+      {bearingRingWarning(ring, t) && <Alert severity="warning" sx={{ py: 0, fontSize: 12.5 }}>{bearingRingWarning(ring, t)}</Alert>}
+    </Box>)}
     {T.two_d.missing && <Alert severity="info" sx={{ py: 0, mb: 0.75, fontSize: 13 }}>{T.two_d.differs?.length ? t('missing2d.other_motor_named', { changes: list(T.two_d.differs) }) : t(`missing2d.${T.two_d.missing}`)}</Alert>}
     {T.two_d.checked === false && <Alert severity="warning" sx={{ py: 0, mb: 0.75, fontSize: 13 }}>{t('unchecked2d')}</Alert>}
     <Tiles rows={T.main.filter(has)} said={said} />

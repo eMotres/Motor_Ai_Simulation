@@ -18,11 +18,14 @@ export interface TableRow { key: string; unit: string; value: number | null; ref
 /** `shaft`: power and efficiency, empty while there is no total; `left_out`: what the total does not hold (keys of `leftOut`). */
 export interface Tables { main: TableRow[]; losses: TableRow[]; total: TableRow; shaft?: TableRow[]; left_out?: string[]; two_d: { missing?: string; differs?: Change[]; computed_at?: string; checked?: boolean; source?: 'run' | 'card'; end_factor?: number } }
 export interface RunState { theta_deg: number; electrical_deg: number | null; current_A: Record<string, number>; fields: string[] }
+export interface BearingRing { end: 'A' | 'B'; card: string | null; inner_ring_C: number; outer_ring_C: number; balls_C: number | null; holder_C: number | null; shaft_seat_C: number | null; difference_K: number }
+// Above 20 K, running clearance needs checking before grease life.
+export const BEARING_RINGS_APART_K = 20;
 export interface RunDoc {
   run_id: string; preset: string; solve_type: string; older?: boolean; created_utc?: string; finished_utc?: string; regions: Region[]; states: RunState[]; has_coil: boolean; warnings: Array<string | { code: string; message?: string; missing_cards?: string[]; card_names?: string[]; bearing_node_off?: boolean }>;
   mesh: { kind: string; cells: number | null; unknowns: number | null }; solver: { wall_s?: number | null; peak_gb?: number | null; converged?: boolean | null; formulation?: string; error_bound?: number | null; error_meaning?: string; magnet_slices?: number | null; magnet_slice_mm?: number | null; copper_beyond_dc_in_slots_W?: number | null; copper_beyond_dc_in_end_turns_W?: number | null; taken_from_the_rotor_W?: Record<string, number> | null; end_turns_up_to_harmonic?: number | null; shaft_conductivity_S_m?: number | null; shaft_conductivity_of_the_card?: boolean | null; sleeve_conductivity_S_m?: number | null; thin_iron?: { asked: number; across?: number; at_mm?: number; few?: number } | null; settled?: { passes?: number | null; current_A_rms?: number | null; coil_temp_c?: number | null; magnet_temp_c?: number | null; bearing_temp_c?: number | null } | null };
   series: Record<string, number[]>; tables: Tables; inputs?: { [key: string]: unknown; current_A_rms?: number | null; coil_temp_c?: number | null; magnet_temp_c?: number | null; bearing_temp_c?: number | null }; symmetry: { sector_deg: number; half_length: boolean };
-  thermal?: { losses_W?: Record<string, unknown>; passes?: number | null; heat_balance?: { heat_not_in_the_thermal_model_W?: Record<string, unknown> | null } | null } | null;
+  thermal?: { bearing_rings?: unknown; field?: { cooling?: { bearing_node?: { ends?: unknown } } }; losses_W?: Record<string, unknown>; passes?: number | null; heat_balance?: { heat_not_in_the_thermal_model_W?: Record<string, unknown> | null } | null } | null;
 }
 export type Settings = Record<string, string | number | boolean>;
 /** The mesh of these settings, built without a solve. */
@@ -289,6 +292,27 @@ export function coupledResultRows(run: RunDoc | null | undefined): Array<{ key: 
     { key: 'magnet', requested: finite(run?.inputs?.magnet_temp_c), result: c.magnet_C, unit: '°C' },
     { key: 'bearing', requested: finite(run?.inputs?.bearing_temp_c), result: c.bearing_C, unit: '°C' },
   ];
+}
+export function bearingRingRows(value: unknown): BearingRing[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((row): BearingRing[] => {
+    if (!row || typeof row !== 'object' || (row.end !== 'A' && row.end !== 'B')) return [];
+    const inner = finite(row.inner_ring_C), outer = finite(row.outer_ring_C);
+    if (inner === null || outer === null) return [];
+    const difference = finite(row.difference_K) ?? finite(Math.round(Math.abs(inner - outer) * 100) / 100);
+    if (difference === null) return [];
+    return [{ end: row.end, card: typeof row.card === 'string' ? row.card : null, inner_ring_C: inner, outer_ring_C: outer,
+      balls_C: finite(row.balls_C), holder_C: finite(row.holder_C), shaft_seat_C: finite(row.shaft_seat_C), difference_K: difference }];
+  });
+}
+export function coupledBearingRings(run: RunDoc | null | undefined): BearingRing[] {
+  if (run?.solve_type !== 'coupled') return [];
+  if (run.thermal?.bearing_rings != null) return bearingRingRows(run.thermal.bearing_rings);
+  const ends = run.thermal?.field?.cooling?.bearing_node?.ends;
+  return bearingRingRows(Array.isArray(ends) ? ends.map((row) => row && typeof row === 'object' ? {
+    end: row.end, card: row.card, inner_ring_C: row.inner_ring_c, outer_ring_C: row.outer_ring_c,
+    balls_C: row.balls_c, holder_C: row.holder_c, shaft_seat_C: row.shaft_seat_mean_c,
+  } : null) : []);
 }
 export function coupledProgress(p: Pick<Progress, 'pass' | 'passes' | 'temperatures_C'>): { pass: number | null; passes: number | null; temperatures: Array<[string, number]> } {
   return { pass: finite(p.pass), passes: finite(p.passes), temperatures: Object.entries(p.temperatures_C ?? {}).filter((x): x is [string, number] => finite(x[1]) !== null) };

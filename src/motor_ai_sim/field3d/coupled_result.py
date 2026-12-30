@@ -9,19 +9,14 @@ from typing import Any, Mapping
 from .coupled_thermal import CoupledSourceError, heat_balance, loss_ledger
 
 
-def validate(folder: Path, doc: Mapping[str, Any]) -> dict[str, Any]:
+def validate_record(doc: Mapping[str, Any], thermal: Mapping[str, Any]) -> dict[str, Any]:
     """Reject an incomplete field or thermal pair before it is shown or stored."""
     if doc.get("solve_type") != "coupled":
         return {}
     ref = doc.get("thermal")
     if not isinstance(ref, Mapping) or ref.get("file") != "thermal.json":
         raise ValueError("coupled run has no thermal sidecar")
-    path = Path(folder) / "thermal.json"
-    try:
-        thermal = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
-        raise ValueError("coupled thermal sidecar cannot be read") from exc
-    if not isinstance(thermal, dict) or not isinstance(thermal.get("field"), dict):
+    if not isinstance(thermal, Mapping) or not isinstance(thermal.get("field"), dict):
         raise ValueError("coupled thermal map is absent")
     verdict = thermal.get("coupling")
     if not isinstance(verdict, dict) or not (verdict.get("converged") is True or verdict.get("mode") == "limited"):
@@ -113,3 +108,18 @@ def validate(folder: Path, doc: Mapping[str, Any]) -> dict[str, Any]:
     if any(len(series) != 96 for series in (doc.get("series") or {}).values()):
         raise ValueError("coupled final curves need 96 angles")
     return thermal
+
+
+def validate(folder: Path, doc: Mapping[str, Any]) -> dict[str, Any]:
+    """Read the sidecar and validate the pair (compatibility wrapper)."""
+    if doc.get("solve_type") != "coupled":
+        return {}
+    ref = doc.get("thermal")
+    if not isinstance(ref, Mapping) or ref.get("file") != "thermal.json":
+        raise ValueError("coupled run has no thermal sidecar")
+    path = Path(folder) / "thermal.json"
+    try:
+        thermal = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ValueError("coupled thermal sidecar cannot be read") from exc
+    return validate_record(doc, thermal)

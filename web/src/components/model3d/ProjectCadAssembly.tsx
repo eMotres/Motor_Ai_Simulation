@@ -37,6 +37,8 @@ export interface ProjectCadAssemblyProps {
   canEdit: boolean;
   ticket?: () => string;
   busy?: boolean;
+  /** the box of the editor on the page: behind another page nothing is asked */
+  place?: { readonly current: Element | null };
   note?: string;
   onSaved: (result: CadAssemblySave) => Promise<void> | void;
   onDirty?: (dirty: boolean) => void;
@@ -197,7 +199,7 @@ const ProjectCadAssembly: React.FC<ProjectCadAssemblyProps> = (props) => {
       }
     };
     void poll();
-    const stop = startStatusLoop(() => void poll(), POLL_MS);
+    const stop = startStatusLoop(() => void poll(), props.place, POLL_MS);
     return () => {
       live = false;
       controller.abort();
@@ -206,7 +208,7 @@ const ProjectCadAssembly: React.FC<ProjectCadAssemblyProps> = (props) => {
       sceneRef.current = null;
       loader.dispose();
     };
-  }, [props.projectId, props.modelId, props.version, view, t]);
+  }, [props.projectId, props.modelId, props.version, props.place, view, t]);
 
   useEffect(() => {
     let live = true;

@@ -14,7 +14,7 @@ import { useTabContextStore } from '../../stores/tabContextStore';
 import { stripContextFor } from '../../lib/stripContext';
 import { askTake, openTakeReportIfHeld } from '../../lib/takes';
 import TabContextStrip from './TabContextStrip';
-import { pageVisible } from '../../lib/pageVisible';
+import { startAdaptiveStatusLoop } from '../../lib/statusLoop';
 import {
   ConfirmDialog, TextPromptDialog, type ConfirmState, type TextPromptState,
 } from './PromptDialogs';
@@ -27,11 +27,11 @@ import { releasedOffers, diffText, type DieDiff, type ReleasedCtxLike } from '..
 import HelpTip from './HelpTip';
 import { rememberDieSettings } from '../../lib/dieSettings';
 import {
-  clearDutyCycle, clearDutyOp, dutyKey, readDutyCycle, rememberDutyOp,
+  activeDuty, clearDutyCycle, clearDutyOp, dutyKey, readDutyCycle, rememberDutyOp,
   setActiveDuty, ASSIGN_KEY, MAGNET_KEY,
 } from '../../lib/dutySettings';
 import {
-  adoptionDecision, dutyApplyInProgress, markContextReleased,
+  adoptionDecision, dutyApplyInProgress, markContextReleased, pointIsOpenHere,
   readAppliedContext, rememberAppliedContext, solveBusyHere, solverRunning,
 } from '../../lib/familyFollow';
 import { followActiveDuty } from '../../lib/dutyLocalApply';
@@ -194,7 +194,6 @@ const ActiveFamilyStrip: React.FC = () => {
     }).catch(() => setCtx(null));
   };
   useEffect(() => {
-    load();
     const onChange = () => { void load(); };
     window.addEventListener('family-changed', onChange);
     window.addEventListener('sim-design-applied', onChange);
@@ -205,15 +204,15 @@ const ActiveFamilyStrip: React.FC = () => {
     // tab) reached this strip only on an F5.  It is what makes the follower
     // below possible at all — and what the header has to do anyway to stop
     // naming a machine somebody else replaced.
-    const id = setInterval(() => {
-      if (!pageVisible()) return;        // a hidden tab polls nothing (lib/pageVisible)
-      setTick(t => t + 1); void load();
-    }, 5000);
+    const loop = startAdaptiveStatusLoop(async () => {
+      setTick(t => t + 1); await load();
+      return { base: 5000, busy: false, failures: 0, retryAfter: null };
+    }, () => ({ active: true, busy: false }), 5000);
     return () => {
       window.removeEventListener('family-changed', onChange);
       window.removeEventListener('sim-design-applied', onChange);
       window.removeEventListener('sim-operating-point', onOp);
-      clearInterval(id);
+      loop.stop();
     };
   }, [identity, enforced, isAdmin, lastMotor]);
 
@@ -300,6 +299,13 @@ const ActiveFamilyStrip: React.FC = () => {
     near(cur, p.current_arms, Math.max(0.05, 0.001 * p.current_arms))
     && near(rpm, p.rpm, 0.5) && near(gam, p.gamma_deg, 0.01)
     && mode === p.mode);
+  // "= on point" in the header and "no point is open" on a page under it cannot both be true.
+  useEffect(() => {
+    if (!mayFollowSharedContext(resolved, enforced, isAdmin) || dutyApplyInProgress() || solveBusyHere()) return;
+    if (!pointIsOpenHere(ctx, readAppliedContext(), activeDuty(), !!p && !drifted)) return;
+    setActiveDuty(String(ctx?.die), String(ctx?.config), String(ctx?.duty));
+    window.dispatchEvent(new CustomEvent('duty-materials-changed'));
+  });
 
   // Switch to another mode of the same configuration: loads that mode's point, materials
   // and last STORED results through the ▶ load (nothing is solved).  A panel that has drifted

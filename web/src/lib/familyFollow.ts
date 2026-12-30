@@ -121,6 +121,14 @@ export function markContextReleased(): void {
   catch { /* quota */ }
 }
 
+/** PURE.  Is the point the header names the one that stands in this panel, although this browser never loaded it itself?  Such a browser only notes
+ *  the machine it finds (``seed``), so the pages that ask "which point is open" found none while the header said "= on point": a run started there
+ *  was filed without its motor and its point. */
+export function pointIsOpenHere(ctx: FamilyCtxLike | null | undefined, applied: AppliedContext | null, open: unknown, onPoint: boolean): boolean {
+  return !open && onPoint && !!ctx && ctx.active === true && ctx.can_write === true && !!ctx.die && !!ctx.config && !!ctx.duty
+    && !!applied && !applied.released && applied.die === ctx.die && applied.config === ctx.config && applied.duty === ctx.duty;
+}
+
 export type AdoptionVerdict = 'skip' | 'seed' | 'adopt' | 'release';
 
 /**

@@ -652,7 +652,8 @@ def _packed_version(request: Request, project_id: str, model_id: str, number: in
     p, row, path, _content, sha = _source(project_id, model_id, number)
     made = CE.packed_ticket(model_id, path.name, sha, access_record={"email": PM._email(user), "project_id": project_id, "version": number})
     if made is None:
-        raise HTTPException(status_code=404, detail="No packed file of this version")
+        state = CE.solidcraft_queue.packed_state(_root(), CE._models().parent / "project_files", model_id, path.name)
+        raise HTTPException(status_code=404, detail={"code": "packed_" + state, "message": "No packed file of this version"})
     address, own, packed_sha256 = made
     size = (CE._ticket_path() / (address.split("/")[-2] + ".sc")).stat().st_size
     PM._trace(request, user, project_id, {"id": model_id, "name": "%s v%d" % (row["title"], number), "sha256": sha, "size": size},

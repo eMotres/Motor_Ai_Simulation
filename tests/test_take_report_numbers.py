@@ -64,3 +64,11 @@ def test_headline_keeps_the_numbers_an_approver_reads_even_when_the_cut_would_dr
     h = tp.headline(row)
     for key in ("numbers.efficiency", "numbers.T_shaft_Nm", "numbers.total_loss_W", "numbers.V_line_peak_solved_V", "numbers.T_ripple_pct", "numbers.current_density_Arms_mm2"):
         assert key in h, (key, sorted(h))
+
+
+def test_the_shaft_column_never_shows_watts():
+    """A row of an electromagnetic run carries ``shaft_conv`` and a ``shaft_context`` in watts: neither is a torque."""
+    row = {"numbers": {**{f"torque_{i}": float(i) for i in range(20)}, "shaft_conv": 1.0}, "shaft_context": {"P_torque_embedded_W": 2.023, "shaft_k3d": 0.96}}
+    assert not any("shaft" in k for k in tp.headline(row))
+    row["numbers"]["T_shaft_Nm"] = 0.61
+    assert [k for k in tp.headline(row) if "shaft" in k] == ["numbers.T_shaft_Nm"]

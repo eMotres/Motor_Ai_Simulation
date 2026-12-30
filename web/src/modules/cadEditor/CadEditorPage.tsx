@@ -9,6 +9,7 @@ import { editorSupported } from './SolidCraftEditor';
 import EditorLoadingNote from './EditorLoadingNote';
 import { resetPersistentEditor, usePersistentEditorSlot } from './persistentEditorHost';
 import { packedCache, preparePacked } from './packedCache';
+import { openWithoutCopy } from '../../components/model3d/cadViewState';
 import { PACKED_PREPARING, mayAutoReplace, needsPackedCopy, newestOlderPacked } from './packedOpening';
 import { invalidateCadReads, sharedCadRead } from '../development/sharedCadReads';
 import { addressOf } from './editorLifecycle';
@@ -56,7 +57,7 @@ export default function CadEditorPage() {
   const [{ phase, busy, pending }, setState] = React.useState<EditorState>({ phase: 'idle', busy: false, pending: false });
   const [error, setError] = React.useState('');
   const [dirty, setDirty] = React.useState(false);
-  const [preparingOpen, setPreparingOpen] = React.useState<{ id: string; target: string; shown: string | null; started: number; failed?: boolean } | null>(null);
+  const [preparingOpen, setPreparingOpen] = React.useState<{ id: string; target: string; shown: string | null; started: number } | null>(null);
   const [preparingSeconds, setPreparingSeconds] = React.useState(0);
   const allowLargeSource = React.useRef('');
   selectedRef.current = selected;
@@ -115,15 +116,18 @@ export default function CadEditorPage() {
     return () => window.clearInterval(timer);
   }, [preparingOpen?.id, preparingOpen?.target, preparingOpen?.started]);
   React.useEffect(() => {
-    if (!preparingOpen || preparingOpen.id !== selected || preparingOpen.failed) return undefined;
+    if (!preparingOpen || preparingOpen.id !== selected) return undefined;
     let live = true, checking = false;
     const check = async () => {
       if (checking || !mayAutoReplace({ dirty, pending, typed: draftDirty, editing: false, busy, visible: !document.hidden })) return;
       checking = true;
       try {
         const path = `/api/cad-editor/models/${encodeURIComponent(preparingOpen.id)}`;
-        const answer = await json<{ packed?: boolean }>(`${path}/ticket`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ version: preparingOpen.target, packed: true }) });
-        if (!answer.packed) return;
+        const answer = await json<{ packed?: boolean; packed_state?: string }>(`${path}/ticket`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ version: preparingOpen.target, packed: true }) });
+        if (!answer.packed) {
+          if (!live || selectedRef.current !== preparingOpen.id || !openWithoutCopy({ code: answer.packed_state === 'failed' ? 'packed_failed' : '', shown: preparingOpen.shown === null ? null : 1, seconds: (Date.now() - preparingOpen.started) / 1000 })) return;
+          allowLargeSource.current = `${preparingOpen.id}:${preparingOpen.target}`;
+        }
         if (!live || selectedRef.current !== preparingOpen.id) return;
         setPreparingOpen(null); setWish({ version: preparingOpen.target });
       } catch (e) {
@@ -133,7 +137,7 @@ export default function CadEditorPage() {
     };
     void check(); const timer = window.setInterval(() => void check(), 3000);
     return () => { live = false; window.clearInterval(timer); };
-  }, [preparingOpen?.id, preparingOpen?.target, preparingOpen?.failed, selected, dirty, pending, draftDirty, busy]);
+  }, [preparingOpen?.id, preparingOpen?.target, preparingOpen?.shown, preparingOpen?.started, selected, dirty, pending, draftDirty, busy]);
 
   // Without a version the newest one is opened; an older one is opened for viewing and cannot be saved over the newest.
   const load = async (version?: string): Promise<LoadedDesign> => {
@@ -151,11 +155,13 @@ export default function CadEditorPage() {
     const latest: Model = chosen ? { ...newest, version: chosen.version, format: chosen.format, size: chosen.size }
       : { ...newest, size: all.find((row) => row.version === newest.version)?.size ?? newest.size };
     const path = `/api/cad-editor/models/${encodeURIComponent(id)}`;
-    const ask = () => json<{ path: string; packed?: boolean; name?: string; packed_sha256?: string; packed_size?: number }>(`${path}/ticket`, {
+    const ask = () => json<{ path: string; packed?: boolean; packed_state?: string; name?: string; packed_sha256?: string; packed_size?: number }>(`${path}/ticket`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ version: latest.version, packed: true }),
     });
     // The copy with finished bodies opens without building every step again; where there is none, the stored design is opened.
     let made = await ask().catch(async (e) => { if (denied(e) && !/HTTP 404/.test(message(e))) { await packedCache.reset(); await resetPersistentEditor(); } if (latest.format === 'json' && /HTTP 404/.test(message(e))) return null; throw e; });
+    // No copy will come: the stored design is opened at once.
+    if (made?.packed_state === 'failed') allowLargeSource.current = `${id}:${latest.version}`;
     let displayed = latest;
     if (!made?.packed && needsPackedCopy(latest.size, allowLargeSource.current === `${id}:${latest.version}`)) {
       setPreparingOpen({ id, target: latest.version, shown: null, started: Date.now() });
@@ -170,11 +176,8 @@ export default function CadEditorPage() {
       setPreparingOpen({ id, target: latest.version, shown: displayed.version, started: Date.now() });
     }
     const source = async () => {
-      if (needsPackedCopy(displayed.size, allowLargeSource.current === `${id}:${displayed.version}`)) {
-        if (selectedRef.current === id) setPreparingOpen((previous) => previous?.id === id && previous.shown === displayed.version
-          ? previous : { id, target: displayed.version, shown: null, started: Date.now(), failed: true });
-        throw new Error(PACKED_PREPARING);
-      }
+      // Asked only when the quick copy of this very version did not open: then the stored design follows by itself.
+      if (needsPackedCopy(displayed.size, allowLargeSource.current === `${id}:${displayed.version}`) && selectedRef.current === id) allowLargeSource.current = `${id}:${displayed.version}`;
       try { return (await json<{ text: string }>(`${path}/versions/${encodeURIComponent(displayed.version)}`)).text; }
       catch (e) { if (denied(e)) { await packedCache.reset(); await resetPersistentEditor(); } throw e; }
     };
@@ -286,7 +289,7 @@ export default function CadEditorPage() {
         {phase === 'idle' && <Typography>{tr('fetchOnce')}</Typography>}
         {error && <Alert severity="error">{error}</Alert>}
         {preparingOpen?.id === selected && <Box data-testid="admin-packed-preparing" sx={{ fontSize: 13 }}>
-          {preparingOpen.failed ? tr('packedFailed') : tr('packedPreparingSeconds', { seconds: preparingSeconds })} {preparingOpen.shown && tr('showingWhilePreparing', { version: preparingOpen.shown })}
+          {tr('packedPreparingSeconds', { seconds: preparingSeconds })} {preparingOpen.shown && tr('showingWhilePreparing', { version: preparingOpen.shown })}
           <Button size="small" data-testid="admin-open-anyway" disabled={busy || phase === 'opening'} onClick={() => {
             if (!mayDiscard()) return;
             confirmedSelection.current = true;

@@ -4,6 +4,7 @@ import {
   TextField, Tooltip, Typography,
 } from '@mui/material';
 import { useTranslation } from 'react-i18next';
+import { startStatusLoop } from '../../lib/statusLoop';
 import { developmentApi } from '../../modules/development/api';
 import { cadApi, type CadModel, type CadVersion } from '../../modules/development/projectCad';
 import {
@@ -196,11 +197,11 @@ const ProjectCadAssembly: React.FC<ProjectCadAssemblyProps> = (props) => {
       }
     };
     void poll();
-    const timer = window.setInterval(() => { if (!document.hidden) void poll(); }, POLL_MS);
+    const stop = startStatusLoop(() => void poll(), POLL_MS);
     return () => {
       live = false;
       controller.abort();
-      window.clearInterval(timer);
+      stop();
       if (sceneRef.current) disposeAssemblyScene(sceneRef.current);
       sceneRef.current = null;
       loader.dispose();

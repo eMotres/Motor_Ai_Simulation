@@ -1,6 +1,6 @@
 export type ProfileDifference = { name: string; model: unknown; catalogue: unknown };
 export type CadProfile = {
-  locked: boolean; locked_keys: string[]; die: string | null; configs: string[];
+  locked: boolean; locked_keys: string[]; /** worked out by the model itself: never an input field */ derived_keys?: string[]; die: string | null; configs: string[];
   in_production: boolean; can_unlock: boolean; differs: boolean;
   differences: ProfileDifference[]; warnings: string[]; unlock_expires_at?: number | string | null;
   unlock_name?: string | null; unlock_name_kind?: 'die' | 'model'; no_catalogue_config?: boolean;

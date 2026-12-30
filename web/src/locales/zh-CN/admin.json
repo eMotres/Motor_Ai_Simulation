@@ -494,7 +494,6 @@
     "packedPreparingSeconds": "正在准备打包模型，已等待 {seconds} 秒。",
     "showingWhilePreparing": "正在显示版本 {version}，同时准备新版本。",
     "openAnyway": "仍然打开",
-    "packedFailed": "打包模型无法打开。",
     "computerNeeded": "模型编辑器需要电脑。",
     "notReady": "模型编辑器尚未就绪。",
     "notReadyAfterRetry": "模型编辑器未能启动。请关闭其他标签页或程序，然后按 F5。",

@@ -466,6 +466,22 @@ def packed_file(out: Path, model: str, version: str, model_sha256: str, program:
     return path, rec["sha256"], str(rec.get("name") or "")
 
 
+def packed_state(models: Path, out: Path, model: str, version: str) -> str:
+    """``building`` while a packed copy of this version can still come, else ``failed``.  Ask it only where ``packed_file`` has none.
+
+    Copies are made of the newest version alone, so a version that was overtaken before its copy was made never gets one."""
+    rec = _pack_record(out, model, version)
+    state = rec.get("state")
+    if state == "building":
+        at = rec.get("at")
+        return "building" if isinstance(at, (int, float)) and time.time() - at < BUILD_LIMIT_S + 60 else "failed"
+    if state:
+        return "failed"
+    folder_ = Path(models) / model
+    stored = sorted(x.name for x in folder_.glob("v[0-9][0-9][0-9][0-9].sc")) if folder_.is_dir() else []
+    return "building" if stored and stored[-1] == version and _is_text(folder_ / version) else "failed"
+
+
 def _is_text(path: Path) -> bool:
     with open(path, "rb") as fh:
         return fh.read(64).lstrip()[:1] == b"{"

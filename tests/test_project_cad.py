@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import shutil
+import time
 import hashlib
 import io
 import zipfile
@@ -837,6 +839,27 @@ def test_packed_ticket_rechecks_disabled_issuer(client, monkeypatch):
     monkeypatch.setattr(users, "get_user", lambda email: {"email": email, "role": "admin", "disabled": True})
     assert client.get(address).status_code == 404
 
+
+
+def test_a_missing_packed_copy_says_whether_it_can_still_come(client):
+    mid = new(client)
+    ask = lambda n: call(client, "admin", "POST", f"/{mid}/versions/{n}/packed")
+    built = client.models.parent / "project_files" / mid / "v0001"
+    code = lambda n=1: (ask(n).status_code, ask(n).json()["detail"]["code"])
+    assert code() == (404, "packed_building")                          # the newest one: the worker makes it
+    built.mkdir(parents=True)
+    state = lambda **rec: (built / "open.json").write_text(json.dumps(rec))
+    state(state="building", at=time.time())
+    assert code() == (404, "packed_building")
+    state(state="building", at=time.time() - 3600)                       # the worker died over it
+    assert code() == (404, "packed_failed")
+    state(state="failed", message="refused")
+    assert code() == (404, "packed_failed")
+    state(state="done", model_sha256="0" * 64)                          # made of something else, and nobody makes it again
+    assert code() == (404, "packed_failed")
+    (built / "open.json").unlink()
+    shutil.copy(client.models / mid / "v0001.sc", client.models / mid / "v0002.sc")
+    assert code() == (404, "packed_failed")                            # overtaken: copies are made of the newest version alone
 
 
 def test_hidden_and_missing_model_are_indistinguishable(client):

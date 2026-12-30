@@ -12,6 +12,7 @@ class StubSource:
         self.final_shift = 0.0
         self.final_bearing_shift = 0.0
         self.persistent_final_shift = False
+        self.final_map = None                                 # winding in -> winding out of the last passes
         self.stop_after_em = False
         self.stop_after_final_thermal = False
 
@@ -45,6 +46,10 @@ class StubSource:
             bearing_c = ((float(kw["bearing_temp_c"] or bearing_c)
                           if self.persistent_final_shift else bearing_c)
                          + self.final_bearing_shift)
+        if self.final and self.final_map is not None:
+            return {"cooling": {"bearing_node": {"mode": "solved", "t_bearing_max_c": bearing_c}},
+                    "components": {"winding": {"avg": self.final_map(float(kw["coil_temp_c"]))},
+                                   "magnet": {"avg": 50.0}}}
         return {"cooling": {"bearing_node": {"mode": "solved",
                                                "t_bearing_max_c": bearing_c}},
                 "components": {"winding": {"avg": (
@@ -210,6 +215,77 @@ def test_final_96_retries_same_current_and_adopts_second_input(monkeypatch):
     assert result["coupling"]["coil_temp_c"] == 83.0
     assert result["coupling"]["residual_coil_K"] == 0.0
     assert source.latest_em["n_angles"] == 96
+
+
+def _hot_magnets(x):
+    """14 K cooler where the loop settled at 80, and the hotter the more is lost for good."""
+    return 66.0 - 0.5 * (x - 80.0)
+
+
+def test_final_96_finds_the_point_that_lies_below_the_loop(monkeypatch):
+    """By hand: the last passes give 66 - (x - 80)/2.  From 80 they miss by -14 K, from 66 by +7 K; the line through
+    both misses is zero at 66 + 14 * 7/21 = 70.667, and there 66 - (70.667 - 80)/2 = 70.667."""
+    from motor_ai_sim.coupled_loss_source import run_with_source
+
+    cp, body = _loop_fixture(monkeypatch)
+    source = StubSource()
+    source.final_map = _hot_magnets
+    result = run_with_source(source, body)["coupling"]
+    finals = [row for row in result["history"] if row.get("phase") == "final_96"]
+    assert [row["T_coil_in"] for row in finals] == pytest.approx([80.0, 66.0, 70.0 + 2.0 / 3.0])
+    assert result["coil_temp_c"] == pytest.approx(70.667, abs=0.006) and result["residual_coil_K"] < 1e-6
+    assert cp._next_final_input({"coil": 66.0, "magnet": 50.0, "bearing": None}, {"coil": 73.0, "magnet": 53.0, "bearing": None},
+                                ({"coil": 80.0, "magnet": 48.0, "bearing": None}, {"coil": 66.0, "magnet": 50.0, "bearing": None})
+                                ) == {"coil": pytest.approx(70.667, abs=1e-3), "magnet": 53.0, "bearing": None}
+
+
+def test_five_last_passes_that_only_come_nearer_are_refused(monkeypatch):
+    """Every pass takes a fifth off the way to 40: -8, -6.4, -5.1, -4.1, -3.3 K, never below 1 K."""
+    from motor_ai_sim.coupled_loss_source import run_with_source
+    from fastapi import HTTPException
+
+    cp, body = _loop_fixture(monkeypatch)
+    source = StubSource()
+    source.final_map = lambda x: x - 0.2 * (x - 40.0)
+    with pytest.raises(HTTPException) as exc:
+        run_with_source(source, body)
+    assert exc.value.detail["error_code"] == "coupled_source_final_not_settled"
+    assert [call[-1] for call in source.calls if call[0] == "em"] == [48] + [96] * cp.SOURCE_FINAL_ATTEMPTS
+
+
+@pytest.mark.parametrize("spent, last_passes, code", [
+    (1, 2, "coupled_source_final_not_settled"),          # passes to spare, and still only the two it always had
+    (8, 1, "coupled_source_em_budget")])                 # eight behind it: one more, and the tenth is refused
+def test_the_continuous_search_keeps_its_limit_of_nine_passes(monkeypatch, spent, last_passes, code):
+    """The point with hot magnets, which needs three last passes at a given current."""
+    from motor_ai_sim.coupled_loss_source import run_with_source
+    from fastapi import HTTPException
+
+    cp, body = _loop_fixture(monkeypatch)
+    body["solve_to"] = "continuous"
+    source, budgets = StubSource(), []
+    source.final_map = _hot_magnets
+    monkeypatch.setattr(cp, "_continuous_rating_for_loop", lambda *a, **kw: {
+        "ok": True, "feasible": True, "I_cont_A_rms": 12.0,
+        "limiting_part": "winding", "limits_c": {"winding": 80.0},
+        "temperatures_c": {"winding": 80.0, "magnet": 50.0}, "winding_basis": "mean"})
+
+    def verified(*a, **kw):
+        budgets.append(cp._SOURCE_CONT_EM_BUDGET.get())
+        budgets[0]["count"] = spent
+        point = dict(body, I_phase_rms=12.0)
+        em = source.solve_em(body=point, coil_temp_c=80.0, magnet_temp_c=50.0)
+        field = source.solve_thermal(body=point, cooling={}, coil_temp_c=80.0, magnet_temp_c=50.0,
+                                     rpm=1000.0, bearing_temp_c=90.0, em=em)
+        return {"verified": True, "passes": 1, "miss_K": 0.0, "I_cont_A_rms": 12.0, "coil_temp_c": 80.0,
+                "magnet_temp_c": 50.0, "em": em, "field": field, "readings_c": {"winding": 80.0},
+                "limiting_part": "winding", "map_c": {"coil": 80.0, "magnet": 50.0}, "settled": True, "residual_K": {}}
+    monkeypatch.setattr(cp, "_s1_verify", verified)
+    with pytest.raises(HTTPException) as exc:
+        run_with_source(source, body)
+    assert exc.value.detail["error_code"] == code
+    assert [call[-1] for call in source.calls if call[0] == "em"].count(96) == last_passes
+    assert budgets[0]["count"] == spent + last_passes <= 9
 
 
 def test_final_96_stop_before_retry(monkeypatch):

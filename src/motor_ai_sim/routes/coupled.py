@@ -4241,6 +4241,31 @@ _FAILED_PASSES: "contextvars.ContextVar[Optional[List[str]]]" = (
 _SOURCE_CONT_EM_BUDGET: "contextvars.ContextVar[Optional[Dict[str, Any]]]" = (
     contextvars.ContextVar("coupled_source_cont_em_budget", default=None))
 
+#: The most 96-angle passes at ONE GIVEN current.  Only they know what the magnets lose for
+#: good, so a point with hot magnets settles below the temperatures of the loop before them.
+#: The search for the continuous current has none of this: it keeps its two last passes, and
+#: ``_source_count_em_attempt`` refuses its tenth pass wherever it is asked for.
+SOURCE_FINAL_ATTEMPTS = 5
+
+
+def _next_final_input(taken: Mapping[str, Optional[float]], given: Mapping[str, Optional[float]],
+                      last: Optional[Tuple[Mapping[str, Optional[float]], Mapping[str, Optional[float]]]]
+                      ) -> Dict[str, Optional[float]]:
+    """The temperatures the next 96-angle pass starts from: what the pass from ``taken`` gave, or,
+    where it and the one before it (``last`` = its ``taken`` and ``given``) missed on opposite sides,
+    the zero of the straight line through the two misses.  Hot magnets that lose more leave less heat,
+    so passing the answer on would swing about the point and not reach it."""
+    out: Dict[str, Optional[float]] = {}
+    for q, x in taken.items():
+        y = given.get(q)
+        out[q] = y
+        if last is None or x is None or y is None or last[0].get(q) is None or last[1].get(q) is None:
+            continue
+        x0, miss, miss0 = float(last[0][q]), float(y) - float(x), float(last[1][q]) - float(last[0][q])
+        if miss * miss0 < 0.0:
+            out[q] = float(x) + (x0 - float(x)) * miss / (miss - miss0)
+    return out
+
 
 class _SourceRecoveryRefusal(HTTPException):
     """HTTP refusal whose child-process text stays one plain user sentence."""
@@ -9253,7 +9278,8 @@ def _run(body: Dict[str, Any],
                               "current=%s input=%s body<%g K" %
                               (_body_96.get("I_phase_rms"), _in_96, tol),
                               ["coupled"], code="coupled_source_final_not_settled")
-            for _attempt_96 in (1, 2):
+            _last_96, _worst_96 = None, math.inf
+            for _attempt_96 in range(1, SOURCE_FINAL_ATTEMPTS + 1):
                 _check_cancelled(run_id)
                 _tok_96 = _ml.BEARING_TEMP_C.set(_in_96["bearing"])
                 try:
@@ -9305,7 +9331,11 @@ def _run(body: Dict[str, Any],
                     "T_em_Nm": (_em_96.get("summary") or {}).get("T_em_avg_Nm")})
                 if not _drift_96:
                     break
-                if (_attempt_96 == 2 or any(
+                # twice as before; further only at a given current, while every pass comes nearer
+                _was_96, _worst_96 = _worst_96, max(_residual_96.values(), default=math.inf)
+                if (_attempt_96 == SOURCE_FINAL_ATTEMPTS or
+                        _attempt_96 >= 2 and (_budget_token is not None or
+                                              _worst_96 > 0.9 * _was_96) or any(
                         _out_96[q] is None or not math.isfinite(float(_out_96[q]))
                         for q in _missing_96)):
                     raise _refuse(
@@ -9314,7 +9344,7 @@ def _run(body: Dict[str, Any],
                         % (float(_body_96.get("I_phase_rms") or 0.0), _in_96,
                            _out_96, _residual_96, _missing_96, tol, BEARING_TOL_K),
                         ["coupled"], code="coupled_source_final_not_settled")
-                _in_96 = dict(_out_96)
+                _last_96, _in_96 = (_in_96, _out_96), _next_final_input(_in_96, _out_96, _last_96)
             em_at = (float(_in_96["coil"]), float(_in_96["magnet"]))
             t_brg = _in_96["bearing"]
             if _s1_final:
